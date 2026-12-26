@@ -3,7 +3,7 @@
 //! bloc et le numéro des questions, jamais un texte.
 
 use domain::bot::graph::joined::{Listed, Told, asked_as};
-use domain::bot::graph::trail::{VersionMark, way};
+use domain::bot::graph::trail::{VersionMark, last_read, way};
 use domain::bot::graph::walk::Origin;
 use domain::bot::graph::{BlockId, Graph};
 use domain::bot::list::AdmittedEntry;
@@ -97,17 +97,23 @@ pub(crate) async fn insert(tx: &mut PgConnection, conversation: &str, judged: &J
     Ok(())
 }
 
-/// Boutons choisis par le visiteur, dans l'ordre et dans chaque langue servie, et d'où il est venu écrire. `None` : version
-/// caviardée depuis, ou illisible.
-pub async fn read(
-    conn: &mut PgConnection,
-    version: i64,
-    from: &str,
-) -> Result<Option<(Vec<Texts<Label>>, Origin)>, RepoError> {
+/// Boutons choisis par le visiteur, dans l'ordre et dans chaque langue servie, et d'où il est venu écrire.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Journey {
+    pub labels: Vec<Texts<Label>>,
+    pub origin: Origin,
+    /// Le dernier bloc qu'il a lu ; `None` : rien avant le formulaire.
+    pub last_read: Option<BlockId>,
+}
+
+/// `None` : version caviardée depuis, ou illisible.
+pub async fn read(conn: &mut PgConnection, version: i64, from: &str) -> Result<Option<Journey>, RepoError> {
     let Some((texts, origin)) = texts(conn, version).await?.zip(Origin::parse(from)) else { return Ok(None) };
-    let labels =
-        in_graph(texts, move |graph| way(graph, origin).map(|labels| labels.into_iter().cloned().collect::<Vec<_>>()));
-    Ok(labels.await.flatten().map(|labels| (labels, origin)))
+    let journey = in_graph(texts, move |graph| {
+        let labels = way(graph, origin)?.into_iter().cloned().collect();
+        Some(Journey { labels, origin, last_read: last_read(graph, origin) })
+    });
+    Ok(journey.await.flatten())
 }
 
 /// L'intitulé d'une question dans chaque langue de la version.

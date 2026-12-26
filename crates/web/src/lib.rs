@@ -35,6 +35,7 @@ mod bot_page;
 mod bot_panel;
 mod bot_plan;
 mod bot_preview;
+mod bot_reports;
 mod bot_switch;
 mod bot_todo;
 mod bulletin_reply;
@@ -567,6 +568,12 @@ fn build(
         .route(
             "/bot/resume",
             get(bot_switch::page).post(bot_switch::resume).layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)),
+        )
+        .route(
+            "/bot/report",
+            get(bot_reports::form)
+                .post(bot_reports::send)
+                .layer(DefaultBodyLimit::max(limits::BOT_REPORT_FORM_MAX_BYTES)),
         )
         .route("/bot/todo", get(bot_todo::todo))
         .route(

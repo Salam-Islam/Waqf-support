@@ -167,20 +167,8 @@
 {%- if let Some(changes) = drawn.changes(&sheet.id) %}
 {% include "bot_changes.html" %}
 {%- endif %}
-{%- for fact in sheet.facts %}
-<div>
-<h3>{{ fact.label }}</h3>
-{%- if fact.said.is_empty() %}
-<p class="reglage-vide">{{ tr.msg("canvas-to-write") }}</p>
-{%- endif %}
-{%- for text in fact.said %}
-{%- if let Some(lang) = text.lang %}
-<p class="reglage-langue">{{ lang.name }}</p>
-{%- endif %}
-<p class="reglage-texte"{% if let Some(lang) = text.lang %} lang="{{ lang.code }}" dir="{{ lang.dir }}"{% else %} dir="auto"{% endif %}{% if text.own %} data-dit{% endif %}>{% for part in text.parts %}{% match part.look %}{% when Look::Link { url, site } %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ part.text }}</a> <small dir="ltr">{{ site }}</small>{% when Look::Bold %}<strong>{{ part.text }}</strong>{% when Look::Cited %}<b>{{ part.text }}</b>{% when Look::Plain %}{{ part.text }}{% endmatch %}{% endfor %}</p>
-{%- endfor %}
-</div>
-{%- endfor %}
+{%- let facts = &sheet.facts %}
+{% include "bot_facts.html" %}
 {%- if let Some(id) = sheet.response && opens %}
 <p><a href="/responses/{{ id.as_uuid() }}">{{ tr.msg("panel-open-response") }}</a></p>
 {%- endif %}
@@ -219,6 +207,9 @@
 </ul>
 {%- endif %}
 </div>
+{%- endif %}
+{%- if opens && sheet.seen %}
+<p><a href="/bot/report?block={{ sheet.id }}{% if live %}&#38;version=live{% endif %}">{{ tr.msg("bot-report-open") }}</a></p>
 {%- endif %}
 </section>
 {%- endfor %}

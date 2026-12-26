@@ -1023,7 +1023,13 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .reglage-texte + .reglage-langue { margin-block-start: var(--u2); }
 .reglage-texte small { color: var(--encre-3); font-size: var(--t-12); }
 .reglage-texte b { font-weight: var(--gras-nom); color: var(--action); }
-/* Signalements du bot (P5-T5d) : ce qui est dit, puis la suite à donner. */
+/* Signaler un texte du bot (P5-T5d) : le bloc en cause, encadré, puis un motif par ligne. */
+.signaler-bloc { max-inline-size: 44rem; margin-block: var(--u4); padding: var(--u4); border: 1px solid var(--trait-doux); border-radius: var(--angle-ligne); }
+.signaler-bloc > h2 { margin: 0; font-size: var(--t-14); }
+.signaler-bloc > div { margin-block-start: var(--u3); }
+.signaler-bloc h3 { margin: 0; color: var(--encre-3); font-size: var(--t-12); font-weight: var(--gras-nom); }
+.signaler-bloc p { margin-block: var(--u1) 0; }
+.response-form .signaler-motifs label { display: flex; margin: var(--u2) 0 0; }
 .signalements p { margin-block: var(--u1) 0; }
 .signalements p:first-child { margin-block-start: 0; }
 .signalement-suite, .signalement-suite label { display: flex; flex-wrap: wrap; gap: var(--u2); align-items: center; }

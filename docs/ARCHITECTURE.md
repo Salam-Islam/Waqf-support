@@ -378,6 +378,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 23 d�
 | GET | `/bot/history?before`, `/bot/history/{numéro}` | agent (D8, `CanFollowBot`), 404 sinon | Historique du bot : les versions, puis ce que l'une change par rapport à celle d'avant | **Existe** (P5-T5c1) |
 | POST | `/bot/stop` | agent (D9, `CanStopBot`), 403 sinon ; clé d'accès au deuxième arrêt en 24 h | Arrêter le bot avec un motif ; signaler un compte peut-être volé sur un bot arrêté | **Existe** (P5-T5c2) |
 | GET, POST | `/bot/resume` | D12 (`CanResumeBot`), 404 ou 403 sinon ; clé d'accès liée à la version montrée ; administrateur seul après un arrêt « compte à risque » | Relancer le bot après lecture de ce qui a changé depuis l'arrêt | **Existe** (P5-T5c2) |
+| GET, POST | `/bot/report?block&version` | agent (D8, `CanFollowBot`), 404 sinon | Signaler un texte du bot, montré tel que le visiteur l'a lu | **Existe** (P5-T5d) |
 | GET | `/bot/todo` | agent (D8, `CanFollowBot`), 404 sinon | « À faire » : signalements ouverts, réponses à ceux de la personne | **Existe** (P5-T5d, signalements) |
 | POST | `/bot/reports/{id}` | D10 (`CanEditBot`), 404 sinon | Dire la suite donnée à un signalement, une seule fois | **Existe** (P5-T5d) |
 | GET/POST | `/bot/…` | viewer (lecture), agent (arrêt, signalement), kb_editor, admin | Éditeur du bot (droits par geste : BOT §10) | **Prévu** (P5-T5 à P5-T8) |

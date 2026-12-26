@@ -52,14 +52,14 @@ fn when(at: String) -> At {
 /// Un signalement prêt pour l'affichage.
 pub(crate) struct Line {
     id: String,
-    block: u32,
+    pub(crate) block: u32,
     /// Parcours et nom du bloc aujourd'hui ; `None` : il n'est plus dans les changements en attente.
     place: Option<(u32, String)>,
-    reason: String,
-    comment: Option<String>,
-    author: String,
-    at: At,
-    version: Option<u64>,
+    pub(crate) reason: String,
+    pub(crate) comment: Option<String>,
+    pub(crate) author: String,
+    pub(crate) at: At,
+    pub(crate) version: Option<u64>,
     settled: Option<(&'static str, String, At)>,
 }
 

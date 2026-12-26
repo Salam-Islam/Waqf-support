@@ -1,12 +1,13 @@
 //! P5-T4c2 : d'où vient, dans le bot, la demande d'un visiteur (F-BOT-4, BOT §9). Textes inventés.
 
 use domain::bot::graph::Filing;
-use domain::bot::graph::trail::{Path, Trail, VersionMark, replay, way};
+use domain::bot::graph::trail::{Path, Trail, VersionMark, last_read, replay, way};
 use domain::bot::graph::walk::{At, Origin, Screen, Tap};
 use domain::bot::graph::{
     AnswerKind, AnswerName, Block, BlockId, BlockKind, Button, Flow, FlowId, FlowKind, Graph, Skip,
 };
 use domain::bot::{Label, Message, Texts};
+use domain::conversation::Priority;
 use domain::{Locale, ResponseId, TagId};
 
 /// Question d'un texte court, sans intitulé ni mot de remplacement.
@@ -111,6 +112,33 @@ fn ac_p5_t4_way_to_the_form() {
     ] {
         assert_eq!(read(forged), None, "{forged:?}");
     }
+}
+
+/// P5-T5d : ce que le visiteur a lu en dernier, jamais le bloc Équipe ni un classement, qui ne disent rien.
+#[test]
+fn ac_p5_t5_last_text_read_before_the_form() {
+    let graph = sample();
+    for (origin, expected) in [
+        (Origin::WriteTeam(at(1, 2, None)), Some(2)),
+        (Origin::Solved(at(1, 4, None)), Some(4)),
+        (Origin::Block(at(1, 5, None)), Some(2)),
+        (Origin::WriteTeam(at(9, 91, Some(6))), Some(91)),
+        (Origin::Gap(at(1, 2, None)), Some(2)),
+        (Origin::WriteTeam(at(1, 7, None)), None),
+    ] {
+        assert_eq!(last_read(&graph, origin), expected.map(b), "{origin:?}");
+    }
+    let mark = |next| BlockKind::Mark { set: Filing::Priority(Priority::High), next: Some(b(next)) };
+    let direct = |blocks| Graph::new(vec![flow(1, FlowKind::Default, blocks)]).unwrap();
+    let told = direct(vec![
+        (1, BlockKind::Start { next: Some(b(2)) }),
+        (2, BlockKind::Message { text: say("Bonjour."), next: Some(b(3)) }),
+        (3, mark(4)),
+        (4, BlockKind::Team),
+    ]);
+    assert_eq!(last_read(&told, Origin::Block(at(1, 4, None))), Some(b(2)));
+    let silent = direct(vec![(1, BlockKind::Start { next: Some(b(3)) }), (3, mark(4)), (4, BlockKind::Team)]);
+    assert_eq!(last_read(&silent, Origin::Block(at(1, 4, None))), None);
 }
 
 /// Une seule écriture par origine ; tout le reste est inconnu.

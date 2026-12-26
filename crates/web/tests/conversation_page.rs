@@ -561,9 +561,22 @@ async fn ac_p5_t4_agent_reads_the_bot_journey() -> R<()> {
             assert_eq!(status, StatusCode::OK);
             match steps {
                 Some(steps) => {
-                    assert!(html.contains(&format!("{title}\n<dd>{steps}</dd>")), "{role} {from:?} : {html}")
+                    assert!(html.contains(&format!("{title}\n<dd>{steps}</dd>")), "{role} {from:?} : {html}");
+                    // P5-T5d : qui suit le bot (D8) signale le dernier bloc que le visiteur a lu, dans sa version ;
+                    // le bloc Équipe ne dit rien.
+                    let (block, version) = match from {
+                        Some("1.2.0.b") => {
+                            assert!(!html.contains("/bot/report"), "{role} : rien lu avant le formulaire");
+                            continue;
+                        }
+                        Some("1.3.0.b") => (2, 3),
+                        Some("1.3.0.d") => (3, 1),
+                        _ => (2, 1),
+                    };
+                    let link = format!(r#"href="/bot/report?block={block}&#38;version={version}""#);
+                    assert_eq!(html.contains(&link), role == "agent", "{role} {from:?} : {html}");
                 }
-                None => assert!(!html.contains(title), "{role} {from:?}"),
+                None => assert!(!html.contains(title) && !html.contains("/bot/report"), "{role} {from:?}"),
             }
         }
     }
