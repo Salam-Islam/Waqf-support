@@ -278,6 +278,10 @@ pub const TABLES: &[Table] = &[
         open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.bot_versions t",
     },
     Table {
+        name: "bot_version_images",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.bot_version_images t",
+    },
+    Table {
         name: "bot_answers",
         open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.bot_answers t",
     },

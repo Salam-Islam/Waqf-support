@@ -45,8 +45,8 @@ Ce document est **protégé** : Claude Code ne le modifie que sur demande explic
     `POST /invitation/{token}/passkey` ;
   - gestes sans donnée : `POST /logout`, `POST /preferences/language`, `POST /ping` (essai du squelette) ;
   - centre d'aide (P4-T2a), éteint par défaut (404) tant que `help_center` ne vaut pas `preview` ou `public` : `GET /{lang}` (accueil),
-    `GET /{lang}/{collection}`, `GET /{lang}/{collection}/{slug}` (article) et `GET /media/{id}` : image servie si une version en ligne la cite,
-    sinon droit D13 (aperçu d'un brouillon, même centre d'aide éteint). Seul le contenu en ligne et dans sa période sort ; le reste donne 404 ;
+    `GET /{lang}/{collection}`, `GET /{lang}/{collection}/{slug}` (article) et `GET /media/{id}` : image servie si une version en ligne la cite, ou
+    si la version en marche du bot la montre (P5-T15f, même centre d'aide éteint) ; sinon droit D13 ou D10 (aperçu d'un brouillon, même centre d'aide éteint). Seul le contenu en ligne et dans sa période sort ; le reste donne 404 ;
     `GET /{lang}/search` (P4-T2b ; articles en ligne seulement, `no-store`, `noindex`, mots cherchés jamais au journal) ; `GET /sitemap.xml`
     (404 sauf si `help_center = "public"`) ; `GET /robots.txt` (toujours servi ; interdit tout sauf en `public` ; ne nomme aucune adresse de
     l'outil). `GET/POST /{lang}/{collection}/{slug}/avis` (P4-T2c) : avis anonyme sur un article en ligne.
@@ -161,7 +161,7 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
   htmx 4 n'évalue aucun code : l'extension `waqf-htmx.js` refuse `eval` (`hx-on`, `js:`) et n'exécute jamais un script reçu ; l'extension `hx-csp` n'est pas utilisée (elle exige des nonces).
 - Page du formulaire du site (P3-T2a, ADR 0024), montrée dans un cadre (iframe) : le site hôte ne peut ni lire ce qui est tapé, ni envoyer à sa place.
   CSP propre : `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; upgrade-insecure-requests; require-trusted-types-for 'script'; trusted-types 'none'; frame-ancestors 'self' <sites de widget_origins>`.
-  Le parcours du bot (`GET /w/v1/bot`, P5-T4a) porte ce formulaire en dernier écran, donc la même CSP (P5-T15c) : les réponses du visiteur restent en mémoire de la page jusqu'à l'envoi, leurs champs sont hors du formulaire et sans nom (rien dans une adresse), l'historique ne garde qu'un numéro, et elles s'affichent par `textContent`. Sans formulaire (démonstration, langue non servie), il a la CSP de l'accueil.
+  Le parcours du bot (`GET /w/v1/bot`, P5-T4a) porte ce formulaire en dernier écran, donc la même CSP (P5-T15c) : les réponses du visiteur restent en mémoire de la page jusqu'à l'envoi, leurs champs sont hors du formulaire et sans nom (rien dans une adresse), l'historique ne garde qu'un numéro, et elles s'affichent par `textContent`. Sans formulaire (démonstration, langue non servie), il a la CSP de l'accueil. Un parcours qui montre une image (P5-T15f, ADR 0027) a `img-src 'self' data:`, et lui seul : seules les copies refaites par `render` sortent, à `/media/{id}`, et seulement tant qu'un article en ligne ou la version du bot en marche les montre.
   Avec l'accueil du cadre (`GET /w/v1/home`, P3-T5 ; un script qui transmet Échap au bouton : `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src data:; base-uri 'none'; form-action 'self'; upgrade-insecure-requests; require-trusted-types-for 'script'; trusted-types 'none'; frame-ancestors 'self' <sites de widget_origins>`), seules pages de l'outil qu'un autre site peut montrer ; `widget_origins` : 20 origines exactes au plus, joker et séparateurs de CSP refusés au démarrage.
   Elle est servie par l'origine de l'outil, comme la page de suivi, sans sous-domaine à part : elle ne montre rien de ce qui est reçu, n'insère aucun
   HTML et ne lit aucun cookie. Elle ne pose pas de cookie et **ne stocke aucun jeton ni aucune donnée**, ni chez elle, ni côté site hôte (ni `localStorage`, ni `sessionStorage`).
@@ -178,7 +178,7 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
   collections et plan du site gardés 10 s en mémoire ; 2 rendus à la
   fois. Au-delà : 429 ou 503, avec `Retry-After`.
 - Avis (P4-T2c) : corps de 8 Kio, 10 par heure et par IP hachée, 100 par réseau ; 100 000 avis et 180 jours au plus ; commentaire jamais au journal.
-- Image envoyée par l'éditeur d'article (P4-T1f3b, `POST /kb/images`) : droit D13, session vérifiée avant de lire le corps ; type jugé par les octets,
+- Image envoyée par l'éditeur d'article (P4-T1f3b, `POST /kb/images`) : droit D13 ou, pour le bot, D10 (P5-T15f), session vérifiée avant de lire le corps ; type jugé par les octets,
   ni nom ni type du fichier reçus ; 10 Mio au plus, 3 envois à la fois avec les fichiers des réponses ; seule la copie PNG reconstruite par `render`
   (8 Mio au plus) est servie, jamais l'original ; 1 000 images et 2 Gio en tout ; jamais citée, effacée après 30 jours.
 - Formulaire de contact (P3-T1d, P3-T3d) : preuve de travail à usage unique, jugée avec le nombre et le poids des fichiers avant d'en recevoir

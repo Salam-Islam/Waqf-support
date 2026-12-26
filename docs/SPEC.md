@@ -41,7 +41,7 @@ personne. « Clé » : la clé d'accès est redemandée au moment du geste (§1,
 | D5 | Macros partagées | Créer, modifier, retirer les macros de l'équipe | non | non | oui | oui | oui |
 | D6 | Catalogue des étiquettes | Créer, renommer, fusionner, archiver une étiquette | non | non | oui | oui | oui |
 | D24 | Réponse groupée | Même réponse à toutes les conversations liées à un bulletin (F-BULLETIN-3) | non | non | oui | oui | oui |
-| D10 | Modifier le bot | Modifier un texte, traduire, modifier la structure, annuler un changement, écarter un signalement | non | non | oui | oui | oui |
+| D10 | Modifier le bot | Modifier un texte, traduire, modifier la structure, annuler un changement, écarter un signalement, envoyer une image dans la bibliothèque commune avec le centre d'aide et revoir celles qui y sont | non | non | oui | oui | oui |
 | D11 | Mettre en ligne le bot | Mettre en ligne, corriger en ligne, retirer un sujet, revenir à une version, approuver la mise en ligne d'un autre | non | non | clé | clé | oui, exige D10 ; date de fin possible |
 | D12 | Relancer le bot | Relancer après un arrêt, après lecture de ce qui a changé | non | non | clé | clé | oui ; date de fin possible |
 | D13 | Modifier le centre d'aide | Créer et modifier articles et bulletins, traduire, proposer à la relecture | non | non | oui | oui | oui |

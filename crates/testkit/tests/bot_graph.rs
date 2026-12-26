@@ -89,3 +89,29 @@ async fn runs_with(pool: &sqlx::PgPool, mark: String) -> TestResult {
     assert_eq!(found, (1, "running".to_owned(), mark));
     Ok(())
 }
+
+/// P5-T15f : une image de test est prête, à son auteur et à sa date ; le bloc la nomme et mène où l'on dit.
+#[tokio::test]
+async fn ac_p5_t15_test_image_is_ready() -> TestResult {
+    const IMAGE: &str = "0193b5f0-0000-7000-8000-0000000000e1";
+    let (pool, _db) = testkit::db::fresh().await?;
+    let agent = "0190a8f0-0000-7000-8000-00000000000a";
+    sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'a@example.org', 'A', 'agent')")
+        .bind(agent)
+        .execute(&pool)
+        .await?;
+    testkit::bot::stored_image(&pool, IMAGE, agent, b"copie", 1_796_205_600_000_000).await?;
+    let found: (String, Vec<u8>, String, i64) = sqlx::query_as(
+        "SELECT state::text, png, author_id::text, extract(epoch FROM created_at)::bigint FROM article_images WHERE id = $1::uuid",
+    )
+    .bind(IMAGE)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(found, ("ready".to_owned(), b"copie".to_vec(), agent.to_owned(), 1_796_205_600));
+    let fr = Locale::parse("fr")?;
+    let kind = testkit::bot::image(&[fr], IMAGE, "Écran", 3)?;
+    let (image, text) = kind.picture().ok_or("aucune image")?;
+    assert_eq!((image.as_uuid().to_string().as_str(), text.get(&fr).map(|t| t.as_str())), (IMAGE, Some("Écran")));
+    assert_eq!(kind.exits(), [Some(domain::bot::graph::BlockId::new(3)?)]);
+    Ok(())
+}

@@ -178,6 +178,13 @@ pub struct CanEditSharedResponses {
     _p: Private,
 }
 
+/// D13 ou D10 : envoyer une image et suivre sa copie. Le centre d'aide et le bot partagent la même bibliothèque d'images.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanAddImages {
+    agent: AgentId,
+    _p: Private,
+}
+
 /// D17 : changer les réglages courants (délais, objectifs, annulation d'une réponse).
 #[derive(Debug, PartialEq, Eq)]
 pub struct CanChangeSettings {
@@ -397,6 +404,11 @@ impl CanEditHelpCenter {
     pub fn agent(&self) -> AgentId {
         self.agent
     }
+    /// Écrire le centre d'aide suffit pour y mettre des images.
+    #[must_use]
+    pub fn images(&self) -> CanAddImages {
+        CanAddImages { agent: self.agent, _p: Private }
+    }
 }
 
 impl CanPublishHelpCenter {
@@ -467,6 +479,13 @@ impl CanEditSharedResponses {
     #[must_use]
     pub fn administers(&self) -> bool {
         self.administers
+    }
+}
+
+impl CanAddImages {
+    #[must_use]
+    pub fn agent(&self) -> AgentId {
+        self.agent
     }
 }
 
@@ -544,6 +563,15 @@ pub fn can_edit_shared_responses(p: &Principal) -> Result<CanEditSharedResponses
     if p.access.allows(Right::SharedMacros) || p.access.allows(Right::EditBot) {
         let administers = p.access.allows(Right::ManageTeam);
         Ok(CanEditSharedResponses { agent: p.agent, administers, _p: Private })
+    } else {
+        Err(Denied::Role)
+    }
+}
+
+/// D13 (centre d'aide) ou D10 (bot) : l'un des deux suffit.
+pub fn can_add_images(p: &Principal) -> Result<CanAddImages, Denied> {
+    if p.access.allows(Right::EditHelpCenter) || p.access.allows(Right::EditBot) {
+        Ok(CanAddImages { agent: p.agent, _p: Private })
     } else {
         Err(Denied::Role)
     }

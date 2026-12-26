@@ -10,13 +10,15 @@
 //! Arrêter exige provisoirement `CanNote` (D9 dans SPEC §0, même population aujourd'hui) ; la relance
 //! exige la clé d'accès, signée pour l'empreinte de la version désignée ([`bot_key`]).
 
+use std::collections::BTreeMap;
+
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditValue};
 use domain::authz::{CanNote, CanResumeBot};
 use domain::bot::StopReason;
 use domain::bot::graph::trail::VersionMark;
 use domain::response::{AllowedLinks, ResponseError};
 use domain::rights::Right;
-use domain::{AgentId, Locale, Timestamp, limits};
+use domain::{AgentId, ArticleImageId, Locale, Timestamp, limits};
 use kb::bot_format::{self, FormatError, GraphExchange};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
@@ -342,6 +344,12 @@ pub struct Pointer {
     changed_at: Option<String>,
 }
 
+impl Pointer {
+    pub(crate) fn version(&self) -> i64 {
+        self.version
+    }
+}
+
 /// `None` : bot arrêté, sans version, ou base servie par une autre instance que celle du dernier démarrage (X39) : une
 /// restauration ne remet jamais en ligne ce qui a été arrêté depuis.
 pub async fn pointer(conn: &mut PgConnection) -> Result<Option<Pointer>, BotStoreError> {
@@ -364,6 +372,8 @@ pub struct Served {
     pub exchange: GraphExchange,
     /// Désigne la version au public sans son numéro.
     pub mark: VersionMark,
+    /// Largeur et hauteur de chaque image qu'elle montre : la page réserve leur place.
+    pub sizes: BTreeMap<ArticleImageId, (i32, i32)>,
 }
 
 /// La version en marche, après le même contrôle que [`check_on_load`], journal d'audit exigé : un écart arrête le bot avec
@@ -382,14 +392,27 @@ pub async fn load_running(
             Err(BotStoreError::Conflict) => continue,
             Err(error) => return Err(error),
         };
+        let sizes = sizes(conn, before.version).await?;
         // Le pointeur a bougé pendant le contrôle : la version contrôlée n'est peut-être plus celle en marche.
         if pointer(conn).await?.as_ref() == Some(&before) {
             let languages = languages.iter().map(|code| Locale::parse(code)).collect::<Result<_, _>>();
             let languages = languages.map_err(|_| BotStoreError::Corrupt)?;
-            return Ok(Some(Served { pointer: before, languages, exchange, mark }));
+            return Ok(Some(Served { pointer: before, languages, exchange, mark, sizes }));
         }
     }
     Err(BotStoreError::Conflict)
+}
+
+async fn sizes(conn: &mut PgConnection, version: i64) -> Result<BTreeMap<ArticleImageId, (i32, i32)>, BotStoreError> {
+    let rows: Vec<(String, i32, i32)> = sqlx::query_as(
+        "SELECT i.id::text, i.width, i.height FROM bot_version_images v JOIN article_images i ON i.id = v.image_id
+         WHERE v.version = $1 AND i.state = 'ready'",
+    )
+    .bind(version)
+    .fetch_all(conn)
+    .await?;
+    let one = |(id, width, height): (String, i32, i32)| Ok((ArticleImageId::parse(&id)?, (width, height)));
+    rows.into_iter().map(one).collect::<Result<_, domain::IdError>>().map_err(|_| BotStoreError::Corrupt)
 }
 
 enum Checked {

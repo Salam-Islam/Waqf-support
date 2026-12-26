@@ -7,13 +7,13 @@ use domain::bot::graph::{
     GraphDraft, GraphError, GraphOp, ScreensError, Skip, from_outline,
 };
 use domain::bot::graph_ready::{Served, check_graph};
-use domain::bot::{BotError, Label, Message, ResponseUse, Texts};
+use domain::bot::{BotError, Description, Label, Message, ResponseUse, Texts};
 use domain::catalogue::CatalogueCode;
 use domain::conversation::Priority;
 use domain::response::{AllowedLinks, ResponseText, ResponseTitle, TextKind};
 use domain::response::{LinkParts, ResponseError};
 use domain::youtube::YouTube;
-use domain::{Locale, ResponseId, TagId};
+use domain::{ArticleImageId, Locale, ResponseId, TagId};
 use kb::bot_format::{
     CitedResponse, FormatError, GRAPH_FORMAT, GraphExchange, OLD_GRAPH_FORMAT, graph_format, read, read_graph,
     read_graph_file, read_graph_for_compare, read_graph_plan, write_graph, write_graph_plan,
@@ -427,6 +427,29 @@ fn ac_p5_t15_links_videos_and_filing_in_the_file() {
     assert!(one_block(2, r#""type":"mark","tag":"0193b5f0-0000-7000-8000-0000000000b1""#).is_ok());
 }
 
+/// P5-T15f : le fichier porte le numéro de l'image, écrit d'une seule façon, et sa description ; jamais au format 2.
+#[test]
+fn ac_p5_t15_image_in_the_file() {
+    let good = r#""type":"image","text":{"fr":"Écran noir"},"image":"0193b5f0-0000-7000-8000-0000000000c1""#;
+    let exchange = one_block(3, good).unwrap();
+    let image = ArticleImageId::parse("0193b5f0-0000-7000-8000-0000000000c1").unwrap();
+    let text = Texts::new(vec![(Locale::parse("fr").unwrap(), Description::parse("Écran noir").unwrap())]).unwrap();
+    assert_eq!(exchange.draft().graph().flows()[0].blocks[1].kind, BlockKind::Image { image, text, next: Some(b(3)) });
+    assert_eq!(read_graph(&write_graph(&exchange).unwrap(), &allowed(), &name()).unwrap(), exchange);
+    for (fields, error) in [
+        (r#""type":"image","text":{"fr":"Écran"}"#, FormatError::Fields),
+        (r#""type":"image","image":"0193b5f0-0000-7000-8000-0000000000c1""#, FormatError::Fields),
+        (r#""type":"image","text":{"fr":"Écran"},"image":"0193B5F0-0000-7000-8000-0000000000C1""#, FormatError::Image),
+        (r#""type":"image","text":{"fr":"Écran"},"image":"https://example.org/a.png""#, FormatError::Image),
+        (r#""type":"image","text":{"fr":"Écran"},"image":null"#, FormatError::Fields),
+        (r#""type":"image","text":{"fr":"Écran"},"url":"https://example.org/a.png""#, FormatError::Fields),
+        (r#""type":"message","text":{"fr":"A"},"image":"0193b5f0-0000-7000-8000-0000000000c1""#, FormatError::Fields),
+    ] {
+        assert_eq!(one_block(3, fields).map(|_| ()), Err(error), "{fields}");
+    }
+    assert_eq!(one_block(2, good).map(|_| ()), Err(FormatError::Fields));
+}
+
 /// Un lien sorti de la liste refuse le fichier et la version en ligne, comme celui d'une réponse ; les changements en attente
 /// se relisent, pour le corriger.
 #[test]
@@ -456,7 +479,7 @@ fn any_op() -> impl proptest::strategy::Strategy<Value = GraphOp> {
     let id = || prop_oneof![1u32..6, 10u32..15, 20u32..23, 100u32..106];
     let text = || Texts::new(vec![(Locale::parse("fr").unwrap(), Message::parse("Suite ?").unwrap())]).unwrap();
     let label = || Texts::new(vec![(Locale::parse("ar").unwrap(), Label::parse("نعم").unwrap())]).unwrap();
-    let kind = (0usize..10, proptest::option::of(id()), proptest::option::of(id()), any::<bool>()).prop_map(
+    let kind = (0usize..11, proptest::option::of(id()), proptest::option::of(id()), any::<bool>()).prop_map(
         move |(k, x, y, swap)| {
             let button = |next: Option<u32>| Button { label: label(), next: next.map(b) };
             let (x, y) = if swap { (y, x) } else { (x, y) };
@@ -484,6 +507,15 @@ fn any_op() -> impl proptest::strategy::Strategy<Value = GraphOp> {
                     BlockKind::Video { title: label(), video: YouTube::parse(url).unwrap(), next: x.map(b) }
                 }
                 6 => BlockKind::SubEnd { exit: 0 },
+                9 => {
+                    let image = format!("0193b5f0-0000-7000-8000-0000000000c{}", y.unwrap_or(0) % 10);
+                    BlockKind::Image {
+                        image: ArticleImageId::parse(&image).unwrap(),
+                        text: Texts::new(vec![(Locale::parse("ar").unwrap(), Description::parse("شاشة").unwrap())])
+                            .unwrap(),
+                        next: x.map(b),
+                    }
+                }
                 _ => BlockKind::Question {
                     name: AnswerName::parse(&format!("Réponse {x:?}")).unwrap(),
                     answer: ANSWERS[usize::try_from(y.unwrap_or(0)).unwrap() % ANSWERS.len()],
@@ -653,6 +685,7 @@ fn ac_p5_t15_example_is_ready() {
         tags: vec![],
         products: vec![],
         links: AllowedLinks::default(),
+        images: vec![],
     };
     let graph = example.draft().graph();
     assert_eq!(check_graph(graph, &state), []);

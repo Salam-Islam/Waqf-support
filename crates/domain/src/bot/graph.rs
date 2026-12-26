@@ -35,10 +35,10 @@ pub use screens::{Body, Choice, Go, Said, Screens, ScreensError, View, Word, scr
 pub use table::{Entry, Row, TableError, compile, compile_within};
 pub use undo::undo;
 
-use super::{Label, Message, Piece, Texts};
+use super::{Description, Label, Message, Piece, Texts};
 use crate::response::LinkParts;
 use crate::youtube::YouTube;
-use crate::{Locale, ResponseId, limits};
+use crate::{ArticleImageId, Locale, ResponseId, limits};
 
 /// Pourquoi un graphe est refusé. Chaque variante nomme le parcours ou le bloc en cause, jamais un texte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -255,6 +255,13 @@ pub enum BlockKind {
         video: YouTube,
         next: Option<BlockId>,
     },
+    /// Image de la bibliothèque commune avec le centre d'aide (F-BOT-15), par son numéro : une version ne montre que la
+    /// copie rangée, jamais une adresse. `text` la décrit à qui ne la voit pas.
+    Image {
+        image: ArticleImageId,
+        text: Texts<Description>,
+        next: Option<BlockId>,
+    },
     /// Appel d'un sous-parcours : une suite par sortie du sous-parcours, dans son ordre.
     GoTo {
         flow: FlowId,
@@ -273,7 +280,8 @@ impl BlockKind {
             | Self::Message { next, .. }
             | Self::Mark { next, .. }
             | Self::Link { next, .. }
-            | Self::Video { next, .. } => vec![*next],
+            | Self::Video { next, .. }
+            | Self::Image { next, .. } => vec![*next],
             Self::Buttons { buttons, .. } => buttons.iter().map(|b| b.next).collect(),
             Self::Question { received, skipped: Skip::Never, .. } => vec![*received],
             Self::Question { received, skipped: Skip::To(skipped), .. } => vec![*received, *skipped],
@@ -289,7 +297,8 @@ impl BlockKind {
             | Self::Message { next, .. }
             | Self::Mark { next, .. }
             | Self::Link { next, .. }
-            | Self::Video { next, .. } => vec![next],
+            | Self::Video { next, .. }
+            | Self::Image { next, .. } => vec![next],
             Self::Buttons { buttons, .. } => buttons.iter_mut().map(|b| &mut b.next).collect(),
             Self::Question { received, skipped: Skip::Never, .. } => vec![received],
             Self::Question { received, skipped: Skip::To(skipped), .. } => vec![received, skipped],
@@ -310,6 +319,7 @@ impl BlockKind {
             | Self::Mark { .. }
             | Self::Link { .. }
             | Self::Video { .. }
+            | Self::Image { .. }
             | Self::GoTo { .. }
             | Self::SubEnd { .. } => &[],
         }
@@ -324,6 +334,7 @@ impl BlockKind {
             | Self::Mark { .. }
             | Self::Link { .. }
             | Self::Video { .. }
+            | Self::Image { .. }
             | Self::GoTo { .. }
             | Self::SubEnd { .. } => false,
         }
@@ -341,6 +352,7 @@ impl BlockKind {
             | Self::Mark { .. }
             | Self::Link { .. }
             | Self::Video { .. }
+            | Self::Image { .. }
             | Self::GoTo { .. }
             | Self::SubEnd { .. } => false,
         }
@@ -356,6 +368,7 @@ impl BlockKind {
             | Self::Mark { .. }
             | Self::Link { .. }
             | Self::Video { .. }
+            | Self::Image { .. }
             | Self::GoTo { .. }
             | Self::SubEnd { .. } => None,
         }
@@ -380,6 +393,7 @@ impl BlockKind {
             | Self::Mark { .. }
             | Self::Link { .. }
             | Self::Video { .. }
+            | Self::Image { .. }
             | Self::GoTo { .. }
             | Self::SubEnd { .. } => None,
         }
@@ -397,6 +411,25 @@ impl BlockKind {
             | Self::Question { .. }
             | Self::Team
             | Self::Mark { .. }
+            | Self::Image { .. }
+            | Self::GoTo { .. }
+            | Self::SubEnd { .. } => None,
+        }
+    }
+
+    /// Image que le bloc montre, et ce qu'elle dit à qui ne la voit pas.
+    pub fn picture(&self) -> Option<(ArticleImageId, &Texts<Description>)> {
+        match self {
+            Self::Image { image, text, .. } => Some((*image, text)),
+            Self::Start { .. }
+            | Self::Message { .. }
+            | Self::Buttons { .. }
+            | Self::Answer(_)
+            | Self::Question { .. }
+            | Self::Team
+            | Self::Mark { .. }
+            | Self::Link { .. }
+            | Self::Video { .. }
             | Self::GoTo { .. }
             | Self::SubEnd { .. } => None,
         }
@@ -415,6 +448,7 @@ impl BlockKind {
             | Self::Mark { .. }
             | Self::Link { .. }
             | Self::Video { .. }
+            | Self::Image { .. }
             | Self::SubEnd { .. } => None,
         }
     }
@@ -552,6 +586,12 @@ impl Graph {
         self.flows.iter().flat_map(|f| &f.blocks).find(|b| b.id == id)
     }
 
+    /// Images que le graphe montre, une fois chacune.
+    pub fn images(&self) -> BTreeSet<ArticleImageId> {
+        let blocks = self.flows.iter().flat_map(|f| &f.blocks);
+        blocks.filter_map(|b| b.kind.picture()).map(|(image, _)| image).collect()
+    }
+
     /// Questions qu'un visiteur a pu lire avant chaque bloc atteint depuis le Début de son parcours.
     pub(super) fn asked_before(&self) -> BTreeMap<BlockId, BTreeSet<BlockId>> {
         asked::asked(&self.flows).before
@@ -603,7 +643,8 @@ fn check_block(
         | BlockKind::Team
         | BlockKind::Mark { .. }
         | BlockKind::Link { .. }
-        | BlockKind::Video { .. } => {}
+        | BlockKind::Video { .. }
+        | BlockKind::Image { .. } => {}
     }
     for target in block.kind.exits().into_iter().flatten() {
         match owner.get(&target) {

@@ -93,7 +93,15 @@ fn alone(blocks: Vec<(u32, BlockKind)>) -> Result<Graph, GraphError> {
 #[cfg(test)]
 fn served(locales: &[&str]) -> Served {
     let locales = locales.iter().map(|c| l(c)).collect();
-    Served { locales, responses: vec![], pages: vec![], tags: vec![], products: vec![], links: AllowedLinks::default() }
+    Served {
+        locales,
+        responses: vec![],
+        pages: vec![],
+        tags: vec![],
+        products: vec![],
+        links: AllowedLinks::default(),
+        images: vec![],
+    }
 }
 
 /// Erreurs du graphe servi en français.

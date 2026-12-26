@@ -146,6 +146,7 @@ ordinaire : son dernier texte enregistré sert tout de suite. Le contrat que la 
 | `bot_reports` | Signalements : sujet, motif (liste fermée), commentaire facultatif, auteur, suite donnée | Le commentaire n'entre ni dans l'audit ni dans les journaux |
 | `bot_reviews` | Revues mensuelles closes | |
 | `conversations` | Dernier bloc et version suivie (`bot_from`, `bot_version`, migration 0141 ; remplacent `bot_path`) ; `bot_answers_lost` : une réponse n'a pas pu être lue (0142) | Écrits à la création, jamais modifiés |
+| `bot_version_images` | Images que montre chaque version (migration 0143, §17) | Écrites avec la version, retirées à son caviardage seulement |
 | `bot_answers` | Réponses données au bot avant d'écrire : question, valeur, version, vérifiée ou non (migration 0142, §17) | Écrites à la création de la demande, jamais modifiées ; supprimées avec l'effacement du contact |
 | `bot_stats_daily` | Jour, version, langue, canal, sujet, événement, nombre | Ni heure, ni adresse, ni identifiant ; purge à 25 mois |
 
@@ -543,7 +544,15 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
 - **Image** : même chemin que les images d'articles (`article_images`, copie par `render`). Publique si la version en marche la cite, même
   centre d'aide éteint. Gardée tant qu'une version non caviardée, le brouillon ou un geste annulable la cite. L'envoyer demande le droit de modifier
   le bot. Le fichier d'échange porte son identifiant, pas son contenu : importée ailleurs, elle est « à remettre ».
-  Ajouter une image la montre en grand à la relecture : son texte n'est lu par aucune vérification.
+  Ajouter une image la montre en grand à la relecture (prévu, P5-T7) : son texte n'est lu par aucune vérification.
+- **Existe** (P5-T15f, `domain::bot::graph`, `store::article_images`, table `bot_version_images`, sans écran d'édition) : le bloc Image. Il se
+  montre avec l'écran suivant, à sa place parmi les messages, et ne se télécharge que quand cet écran s'affiche. Sa description, obligatoire dans
+  chaque langue servie, tient en 300 caractères sur une ligne, sans citation ni coordonnées. Quatre images au plus avec un
+  même écran, leur place réservée : les boutons ne bougent pas quand elles arrivent. La bibliothèque est celle du centre d'aide : qui modifie
+  l'un ou l'autre (D10 ou D13) envoie une image et revoit toutes celles qui y sont rangées. Copie en attente, refusée ou absente : erreur « prêt ».
+  Une image neuve, remplacée ou décrite autrement demande la deuxième personne. Bot arrêté : ses images ne sont plus publiques. Une version caviardée
+  libère les siennes, effacées 30 jours après leur envoi si rien d'autre ne les cite. La règle CSP de la page n'admet les images de l'outil que si le
+  parcours montré en a une.
 
 ### Réponses du visiteur
 
@@ -615,7 +624,7 @@ fonction utilisée n'a ni équivalent ni abandon décidé.
   réglage ne le traite pas. **Existe** (P5-T15a) : une règle qui regarde toutes les sortes les nomme, et une règle de style vérifiée par la CI
   refuse un cas « le reste » dans `domain::bot::graph`.
 - **Changements à risque** (deuxième personne, V1) : question, lien, vidéo, image et liste d'arrivée ajoutés ou modifiés. **Existe** pour la
-  question (P5-T15b) : intitulé, nom, type, mot de remplacement et « on peut passer ».
+  question (P5-T15b : intitulé, nom, type, mot de remplacement et « on peut passer »), le lien et la vidéo (P5-T15e), l'image (P5-T15f).
 - **Insérer** un bloc entre deux autres et **retirer** un bloc en raccordant sont un seul geste chacun, avec son inverse exact. Si une collègue a
   changé un bloc touché depuis, « Annuler » est refusé en la nommant, sans rien perdre. **Existe** (P5-T15a, `GraphOp`) : `InsertBlock` pose le
   bloc sur une sortie, et sa première sortie mène là où elle menait (s'il finit la marche, l'ancienne suite reste, à relier) ;

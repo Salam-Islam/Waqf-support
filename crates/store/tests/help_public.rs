@@ -13,6 +13,8 @@ use store::articles::{self, NewArticle, Place};
 use store::help_public::{self, PublicArticle};
 use store::{article_images, article_shelf};
 
+const HELP: article_images::Open = article_images::Open { help: true, bot: false };
+
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 const PUBLISHER: &str = "0190a8f0-0000-7000-8000-00000000000b";
@@ -95,8 +97,8 @@ impl Desk {
     }
     /// Le public voit-il cette image ? La réponse et la copie vont ensemble.
     async fn sees(&mut self, image: ArticleImageId, micros: i64) -> R<bool> {
-        let seen = article_images::is_public(&mut self.conn, image, at(micros)?).await?;
-        let copy = article_images::for_public(&mut self.conn, image, at(micros)?).await?;
+        let seen = article_images::is_public(&mut self.conn, image, HELP, at(micros)?).await?;
+        let copy = article_images::for_public(&mut self.conn, image, HELP, at(micros)?).await?;
         assert_eq!(copy.is_some(), seen, "{micros}");
         Ok(seen)
     }
@@ -186,7 +188,7 @@ async fn ac_p4_t2_validity_hides_page_and_images() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     let mut desk = desk(&pool).await?;
     let file = ArticleImageFile::parse(b"GIF89a".to_vec())?;
-    let image = article_images::add(&mut desk.conn, &desk.editor, &file, at(0)?).await?;
+    let image = article_images::add(&mut desk.conn, &desk.editor.images(), &file, at(0)?).await?;
     sqlx::query(
         "UPDATE article_images SET state = 'ready', source = NULL, png = 'copie', width = 3, height = 2, settled_at = now()",
     )
@@ -224,8 +226,8 @@ async fn ac_p4_t2_image_public_only_when_live_version_cites_it() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     let mut desk = desk(&pool).await?;
     let file = ArticleImageFile::parse(b"GIF89a".to_vec())?;
-    let image = article_images::add(&mut desk.conn, &desk.editor, &file, at(0)?).await?;
-    let waiting = article_images::add(&mut desk.conn, &desk.editor, &file, at(0)?).await?;
+    let image = article_images::add(&mut desk.conn, &desk.editor.images(), &file, at(0)?).await?;
+    let waiting = article_images::add(&mut desk.conn, &desk.editor.images(), &file, at(0)?).await?;
     sqlx::query(
         "UPDATE article_images SET state = 'ready', source = NULL, png = 'copie', width = 3, height = 2,
                 settled_at = now() WHERE id = $1::uuid",

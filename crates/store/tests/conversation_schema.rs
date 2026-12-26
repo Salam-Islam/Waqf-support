@@ -161,7 +161,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 74] = [
+    let more_objects: [(&str, &str, &str); 75] = [
         // Centre d'aide (P4-T1b, 0096) : rien ne se supprime, une version publiée s'ajoute et ne se modifie jamais.
         ("app_rw", "kb_collections", "INSERT SELECT"),
         ("app_rw", "bulletins", "INSERT SELECT"),
@@ -180,6 +180,8 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         // Bot (P5-T3a, 0040) : versions en ajout seul, pointeur unique jamais créé ni supprimé par l'application,
         // changements en attente sur une ligne, gestes vidés à la mise en ligne.
         ("app_rw", "bot_versions", "INSERT SELECT"),
+        // Images d'une version (P5-T15f, 0143) : le lien ne part qu'avec le caviardage.
+        ("app_rw", "bot_version_images", "DELETE INSERT SELECT"),
         ("app_rw", "bot_live", "SELECT"),
         ("app_rw", "bot_draft", "INSERT SELECT"),
         ("app_rw", "bot_draft_ops", "DELETE INSERT SELECT"),

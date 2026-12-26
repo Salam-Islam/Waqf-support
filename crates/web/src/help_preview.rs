@@ -76,12 +76,13 @@ pub(crate) async fn check(
     body: ArticleBody,
     locale: Locale,
 ) -> Result<Checked, Refusal> {
+    let cap = editor.images();
     let images = cited(&body).unwrap_or_default();
     let Rendered { html, dropped, more_dropped } = rendered(&state.kb_previews, body, locale).await?;
     let blocked = async {
         let mut conn = state.pool.acquire().await?;
         for id in images {
-            if !matches!(article_images::state(&mut conn, editor, id).await?, Some(ImageState::Ready { .. })) {
+            if !matches!(article_images::state(&mut conn, &cap, id).await?, Some(ImageState::Ready { .. })) {
                 return Ok::<_, ArticlesError>(true);
             }
         }

@@ -23,6 +23,7 @@ use sqlx::{Connection, PgConnection, Row};
 use crate::agents;
 use crate::article_images;
 use crate::audit;
+use crate::bot::BotStoreError;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ArticlesError {
@@ -86,6 +87,13 @@ impl From<sqlx::Error> for ArticlesError {
             Some(code) if code == "55P03" => Self::Busy,
             code => Self::Database { code },
         }
+    }
+}
+
+/// Le bot partage les images du centre d'aide : seule la lecture de sa version en marche passe par ici.
+impl From<BotStoreError> for ArticlesError {
+    fn from(error: BotStoreError) -> Self {
+        if let BotStoreError::Database { code } = error { Self::Database { code } } else { Self::Corrupt }
     }
 }
 
