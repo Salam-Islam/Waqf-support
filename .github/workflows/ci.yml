@@ -134,7 +134,7 @@ jobs:
             if git diff --quiet "origin/$BASE_REF...HEAD" -- 'crates/*.rs' ':!crates/*/tests/*'; then
               echo "mutants : aucun code Rust modifié, rien à muter"; rust=false
             fi
-            # Jusqu'à 100 lignes ajoutées, 4 parts suffisent (P2-T22l) : chaque part paie d'abord environ 6 min de préparation, et
+            # Jusqu'à 100 lignes ajoutées, 4 parts suffisent (P2-T22l) : chaque part paie d'abord quelques minutes de préparation, et
             # 20 runners au plus tournent à la fois pour tout le dépôt. Ce compte ne règle que la vitesse, jamais ce qui est muté.
             stat="$(git diff --numstat "origin/$BASE_REF...HEAD" -- 'crates/*.rs' ':!crates/*/tests/*')"
             added="$(awk '{ n += $1 } END { print n + 0 }' <<<"$stat")"
@@ -266,7 +266,12 @@ jobs:
       - if: steps.part.outputs.count != '0'
         run: just db-fast
       - if: steps.part.outputs.count != '0'
-        run: just mutants-diff "origin/$BASE_REF" --in-place $SHARD
+        run: just mutants-witness
+      # Pas de passage à blanc (P2-T22m) : `check` joue déjà tous les tests sans mutant sur la même PR, et chaque part y perdait
+      # 3 à 6 min. Un `check` rouge rend donc ce job sans valeur. Le délai, fixe faute de mesure, est cinq fois le plus long passage
+      # vu ici (366 s) : trop court, il ferait compter comme détecté un mutant que les tests laissent passer.
+      - if: steps.part.outputs.count != '0'
+        run: just mutants-diff "origin/$BASE_REF" --in-place --baseline=skip --timeout 1800 $SHARD
 
   # Tests bout en bout (P0-T7b) : Playwright sous Chromium, contre le vrai binaire. Aucune exécution de script npm à l'installation.
   e2e:

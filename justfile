@@ -171,6 +171,11 @@ mutants-list BASE="origin/main" *ARGS="":
     if [ ! -s target/mutants.diff ]; then exit 0; fi
     cargo mutants --in-diff target/mutants.diff {{mutants_exclusions}} --list {{ARGS}}
 
+# Essai témoin avant une mutation sans passage à blanc (P2-T22m, job CI `mutants`) : un test qui crée sa base et rejoue les
+# migrations doit passer ici. Base en panne : tous les tests échoueraient, et chaque mutant passerait pour détecté.
+mutants-witness:
+    cargo nextest run --locked --cargo-quiet -p store --test database
+
 # Test de mutation sur le seul code Rust modifié depuis BASE (P2-T2a, job CI `mutants`) : cargo-mutants change le code
 # exprès (`>` en `>=`, corps remplacé par `Ok(Default::default())`…) et rejoue les tests des crates touchées. Un mutant
 # « manqué » (aucun test n'échoue) fait échouer la recette : il faut un test, ou une exclusion justifiée ici, en `--exclude`
