@@ -166,4 +166,7 @@
     field.focus();
   });
   document.querySelector(".atelier-gestes").hidden = false;
+  // Venu d'un signalement ou d'une liste : l'adresse nomme le bloc. Pas `#bloc-N` : le navigateur prendrait le clavier pour y aller.
+  const asked = window.location.hash.match(/^#ouvrir-(\d+)$/)?.[1];
+  if (texts.has(asked)) choose(asked, true);
 }

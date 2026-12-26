@@ -378,6 +378,8 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 23 d�
 | GET | `/bot/history?before`, `/bot/history/{numéro}` | agent (D8, `CanFollowBot`), 404 sinon | Historique du bot : les versions, puis ce que l'une change par rapport à celle d'avant | **Existe** (P5-T5c1) |
 | POST | `/bot/stop` | agent (D9, `CanStopBot`), 403 sinon ; clé d'accès au deuxième arrêt en 24 h | Arrêter le bot avec un motif ; signaler un compte peut-être volé sur un bot arrêté | **Existe** (P5-T5c2) |
 | GET, POST | `/bot/resume` | D12 (`CanResumeBot`), 404 ou 403 sinon ; clé d'accès liée à la version montrée ; administrateur seul après un arrêt « compte à risque » | Relancer le bot après lecture de ce qui a changé depuis l'arrêt | **Existe** (P5-T5c2) |
+| GET | `/bot/todo` | agent (D8, `CanFollowBot`), 404 sinon | « À faire » : signalements ouverts, réponses à ceux de la personne | **Existe** (P5-T5d, signalements) |
+| POST | `/bot/reports/{id}` | D10 (`CanEditBot`), 404 sinon | Dire la suite donnée à un signalement, une seule fois | **Existe** (P5-T5d) |
 | GET/POST | `/bot/…` | viewer (lecture), agent (arrêt, signalement), kb_editor, admin | Éditeur du bot (droits par geste : BOT §10) | **Prévu** (P5-T5 à P5-T8) |
 | GET/POST | `/c/{number}/erase` | admin (D3, avec ré-authentification) | Effacer la personne d'une demande : ce qui part et ce qui reste, puis `store::erasure::erase` | **Existe** (P2-T8b2) |
 | GET/POST | `/c/{number}/export` | admin (D3, avec ré-authentification pour cette personne) | Exporter les données de la personne d'une demande : ce que le fichier contient et ce qui reste, puis une archive `.zip` faite en mémoire (`store::contact_export`) | **Existe** (P2-T8b6) |

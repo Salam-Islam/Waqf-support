@@ -1888,6 +1888,27 @@ panel-paths = Pages
 panel-languages = Langues
 panel-channel-site = le bouton du site
 panel-channel-app = l’application
+bot-report-outdated = Le texte est faux ou dépassé
+bot-report-no-answer = Le bot aurait dû répondre à la question
+bot-report-translation = La traduction est fausse : { $v }
+bot-todo-title = À faire
+bot-todo-reports = Signalements
+bot-todo-none = Aucun signalement n’attend de réponse.
+bot-todo-gone = Ce bloc n’est plus dans le bot en préparation.
+bot-todo-by = signalé par
+bot-todo-version = version { $v }
+bot-todo-settle = Suite donnée
+bot-todo-settle-choose = Choisir…
+bot-todo-settle-save = Classer
+bot-todo-settled = Ce signalement est déjà traité.
+bot-todo-done = Signalement classé. Son auteur lira la suite donnée.
+bot-todo-invalid = Choisissez la suite donnée.
+bot-todo-mine = Réponses à vos signalements
+bot-todo-outcome-by = par
+bot-report-outcome-fixed = Corrigé
+bot-report-outcome-up-to-date = Écarté : déjà à jour
+bot-report-outcome-duplicate = Écarté : déjà signalé
+bot-report-outcome-intended = Écarté : le texte est voulu ainsi
 
 # Import d'un bot (P5-T3f)
 bot-import-link = Importer un fichier

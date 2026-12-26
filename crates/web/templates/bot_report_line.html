@@ -1,0 +1,6 @@
+{#- Un signalement (`r`) : pourquoi, qui, quand, sur quelle version, et la précision. #}
+<p><b>{{ r.reason }}</b></p>
+{%- if let Some(comment) = r.comment %}
+<p class="reglage-texte"><bdi>{{ comment }}</bdi></p>
+{%- endif %}
+<p class="hint">{{ tr.msg("bot-todo-by") }} <bdi>{{ r.author }}</bdi> · <time dir="ltr" data-local{% if let Some(iso) = r.at.0 %} datetime="{{ iso }}"{% endif %}>{{ r.at.1 }} UTC</time>{% if let Some(version) = r.version %} · {{ tr.with("bot-todo-version", *version) }}{% endif %}</p>

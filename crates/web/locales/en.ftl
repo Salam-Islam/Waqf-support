@@ -1888,6 +1888,27 @@ panel-paths = Pages
 panel-languages = Languages
 panel-channel-site = the site button
 panel-channel-app = the app
+bot-report-outdated = The text is wrong or out of date
+bot-report-no-answer = The bot should have answered the question
+bot-report-translation = The translation is wrong: { $v }
+bot-todo-title = To do
+bot-todo-reports = Reports
+bot-todo-none = No report is waiting for an answer.
+bot-todo-gone = This block is no longer in the bot being prepared.
+bot-todo-by = reported by
+bot-todo-version = version { $v }
+bot-todo-settle = What was done
+bot-todo-settle-choose = Choose…
+bot-todo-settle-save = Close
+bot-todo-settled = This report has already been handled.
+bot-todo-done = Report closed. Its author will see what was done.
+bot-todo-invalid = Choose what was done.
+bot-todo-mine = Answers to your reports
+bot-todo-outcome-by = by
+bot-report-outcome-fixed = Fixed
+bot-report-outcome-up-to-date = Dismissed: already up to date
+bot-report-outcome-duplicate = Dismissed: already reported
+bot-report-outcome-intended = Dismissed: the text is meant to be so
 
 # Import d'un bot (P5-T3f)
 bot-import-link = Import a file
