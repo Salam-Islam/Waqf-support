@@ -91,11 +91,14 @@ pub async fn read(
     Ok(labels.await.flatten().map(|labels| (labels, origin)))
 }
 
+/// L'intitulé d'une question dans chaque langue de la version.
+pub(crate) type Titles = Vec<(Locale, String)>;
+
 /// Une réponse donnée au bot, déclarée par le visiteur. Pas de `Debug` : donnée personnelle.
 #[derive(Clone, PartialEq, Eq)]
 pub struct GivenAnswer {
     /// L'intitulé que le visiteur a lu, dans chaque langue de la version ; vide : question effacée, ou version inconnue.
-    pub titles: Vec<(Locale, String)>,
+    pub titles: Titles,
     pub value: String,
     /// Faux : bot arrêté ou version remplacée pendant la visite, la valeur est gardée telle quelle.
     pub verified: bool,
@@ -113,22 +116,30 @@ pub async fn answers(conn: &mut PgConnection, conversation: &str) -> Result<Vec<
     let given: Vec<(BlockId, String)> =
         rows.iter().map(|(_, id, _, value)| Ok((question(*id)?, value.clone()))).collect::<Result<_, RepoError>>()?;
     // Écrites ensemble : une seule version pour toutes.
-    let texts = match rows.first() {
-        Some((Some(version), ..)) => texts(conn, *version).await?,
-        _ => None,
-    };
-    let titles = match texts {
-        Some(texts) => {
-            let titled = move |graph: &Graph| {
-                given.iter().map(|(id, _)| asked_as(graph, *id, &given).unwrap_or_default()).collect::<Vec<_>>()
-            };
-            in_graph(texts, titled).await.unwrap_or_default()
-        }
-        None => Vec::new(),
+    let titles = match rows.first() {
+        Some((Some(version), ..)) => titles(conn, *version, vec![given]).await?.into_iter().next().unwrap_or_default(),
+        _ => Vec::new(),
     };
     let mut titles = titles.into_iter();
     let shown = |(_, _, verified, value)| GivenAnswer { titles: titles.next().unwrap_or_default(), value, verified };
     Ok(rows.into_iter().map(shown).collect())
+}
+
+/// Pour chaque envoi fait depuis cette version, l'intitulé de chacune de ses questions, tel que le visiteur l'a lu. Vide : version
+/// caviardée ou illisible. Tous ensemble : une version se lit une seule fois.
+pub(crate) async fn titles(
+    conn: &mut PgConnection,
+    version: i64,
+    sent: Vec<Vec<(BlockId, String)>>,
+) -> Result<Vec<Vec<Titles>>, RepoError> {
+    let Some(texts) = texts(conn, version).await? else { return Ok(Vec::new()) };
+    let titled = move |graph: &Graph| {
+        let one = |given: &Vec<(BlockId, String)>| {
+            given.iter().map(|(id, _)| asked_as(graph, *id, given).unwrap_or_default()).collect::<Vec<_>>()
+        };
+        sent.iter().map(one).collect::<Vec<_>>()
+    };
+    Ok(in_graph(texts, titled).await.unwrap_or_default())
 }
 
 /// Les textes d'une version, sauf caviardée.

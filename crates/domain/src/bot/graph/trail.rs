@@ -75,6 +75,13 @@ impl Tap {
     }
 }
 
+impl At {
+    /// « parcours.bloc.appel », `0` sans appel.
+    pub fn code(self) -> String {
+        format!("{}.{}.{}", self.flow.get(), self.block.get(), self.call.map_or(0, BlockId::get))
+    }
+}
+
 impl Origin {
     pub fn at(self) -> At {
         match self {
@@ -91,8 +98,7 @@ impl Origin {
             Self::Solved(_) => 's',
             Self::Gap(_) => 'g',
         };
-        let At { flow, block, call } = self.at();
-        format!("{}.{}.{}.{kind}", flow.get(), block.get(), call.map_or(0, BlockId::get))
+        format!("{}.{kind}", self.at().code())
     }
 
     /// Seule l'écriture exacte de [`Origin::code`].

@@ -250,7 +250,7 @@ flowchart TB
 | `retention` | avec `traitement` ; ne fait rien sans durée réglée, dans l'application (`service_settings`) ou par `[retention]` | chaque heure, relit les réglages, puis compte (`mode = "count"`) ou marque (`"delete"`) les bruts et les fichiers envoyés dont la durée est passée ; `effacement` supprime leurs contenus (P2-T8b4) |
 | `controle_file` | avec `traitement` | au démarrage puis une fois par jour, compare la file `inbound_queue` au registre et remet en file un email stocké depuis plus d'une heure qu'elle aurait perdu (ligne `ERROR`) |
 | `purge_brouillons` | toujours, avec `reveil` | oublie les brouillons de réponse non enregistrés depuis 30 jours |
-| `purge_acces` | toujours, avec `reveil` | oublie les sessions finies (sauf la dernière de chaque compte) et les invitations expirées depuis 30 jours |
+| `purge_acces` | toujours, avec `reveil` | oublie les sessions finies (sauf la dernière de chaque compte) et les invitations expirées depuis 30 jours ; l'email d'une entrée de liste 24 mois après l'envoi, une entrée faite ou écartée 36 mois après (P5-T16a) |
 | `envoi` | si `send_replies = true` | envoie les annonces d'équipe aux membres (EMAIL §4.5), puis les réponses en file (§6) ou retient celles des boîtes en marche parallèle ; une boîte injoignable est écartée jusqu'à la fin du passage |
 | `controle_envoyes` | si `send_replies = true` | tranche les envois au résultat inconnu en lisant « Envoyés », puis y dépose la copie des réponses envoyées (`sent_copy = append`) (§6) |
 | `accuses` | si `auto_ack = true` (exige `send_replies`) | envoie les accusés de réception en file (EMAIL §4.2), avec un lien de suivi pour une demande du formulaire (P3-T1c) ; ne touche pas à la demande |
@@ -955,7 +955,8 @@ erDiagram
 **Bot** (P5-T3a, format 2 depuis P5-T3e, format 3 depuis P5-T15b) : versions en ajout seul, un pointeur (une ligne, créée arrêtée et sans version), les changements en attente
 (une ligne, graphe au format du fichier d'échange, prochains identifiants de bloc `next_id` et de parcours `next_flow`) et les gestes faits depuis la version en ligne (sorte de geste et cible, jamais de texte) ;
 les écarts marqués par le dernier retour arrière (P5-T3b4b), qui bloquent la mise en ligne tant qu'il en reste ;
-les réponses données au bot avant d'écrire une demande (P5-T15d), déclarées par le visiteur.
+les réponses données au bot avant d'écrire une demande (P5-T15d), déclarées par le visiteur ;
+les listes sans demande et leurs entrées (P5-T16a, `store::bot_lists`), que rien ne remplit encore (bloc et envoi : P5-T16b).
 
 ```mermaid
 erDiagram
@@ -970,6 +971,10 @@ erDiagram
   bot_versions ||--o{ bot_version_images : "montre"
   article_images ||--o{ bot_version_images : "montrée par"
   agents ||--o| bot_approvals : "accord en attente"
+  bot_lists ||--o{ bot_list_entries : "range"
+  bot_versions ||--o{ bot_list_entries : "parcours suivi"
+  bot_list_entries |o--o{ bot_list_entries : "doublons"
+  bot_list_entries ||--o{ bot_list_answers : "réponses au bot"
 
   bot_versions {
     bigint number PK
@@ -1023,6 +1028,30 @@ erDiagram
     bigint version FK
     bigint question
     boolean verified
+    text value
+  }
+  bot_lists {
+    uuid id PK
+    text name
+    timestamptz archived_at
+  }
+  bot_list_entries {
+    uuid id PK
+    uuid list_id FK
+    bigint bot_version FK
+    text bot_at
+    text locale
+    text status
+    timestamptz status_since
+    text note
+    bigint revision
+    uuid merged_into FK
+  }
+  bot_list_answers {
+    uuid entry_id PK
+    smallint rank PK
+    bigint question
+    boolean is_email
     text value
   }
   bot_discarded {

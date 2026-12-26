@@ -449,6 +449,7 @@ async fn ac_p5_t5_viewer_sees_the_online_version_only() -> R {
             "En préparation",
             "/bot/history",
             "a-corriger",
+            "<iframe",
         ] {
             assert!(!html.contains(hidden), "{asked}, {hidden} : {html}");
         }
@@ -462,7 +463,7 @@ async fn ac_p5_t5_viewer_sees_the_online_version_only() -> R {
     sqlx::query("UPDATE bot_live SET state = 'running'").execute(&pool).await?;
     let (_, live) = get(&app, "/bot?version=live", &cookie, "fr").await?;
     assert!(live.contains("n’est pas ouvert sur le site") && live.contains(r#"<a href="/bot">En préparation</a>"#));
-    assert!(block(&live, 2)?.contains("Quel souci ?"), "{live}");
+    assert!(block(&live, 2)?.contains("Quel souci ?") && !live.contains("<iframe"), "{live}");
     // Servie au public, et contrôlée comme pour lui : ses empreintes sont aussi celles du journal d'audit.
     let app = app_serving(&pool, web::BotSource::Live, Some(pool.clone()))?;
     let (_, live) = get(&app, "/bot", &viewer, "fr").await?;
