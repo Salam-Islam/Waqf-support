@@ -1,0 +1,443 @@
+//! Listes sans demande (P5-T16a, F-BOT-17, BOT §17, migration 0145) : les listes de l'équipe (`CanEditBot`) et leurs entrées
+//! (`CanHandleLists`). Chaque geste de l'équipe est inscrit à l'audit dans la même transaction, sans aucun texte.
+//!
+//! Un geste sur une entrée prend d'abord le verrou de sa liste : deux regroupements simultanés ne peuvent pas faire de chaîne. Une
+//! entrée neuve ne l'attend pas.
+
+use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditTarget, AuditValue};
+use domain::authz::{CanEditBot, CanHandleLists};
+use domain::bot::graph::walk::At;
+use domain::bot::graph::{Answer, AnswerKind, BlockId};
+use domain::bot::list::{EntryStatus, ListName};
+use domain::note::NoteBody;
+use domain::{AgentId, BotListId, ListEntryId, Locale, Timestamp, limits};
+use sqlx::{Connection, PgConnection, PgPool};
+
+use crate::audit::{self, AuditStoreError};
+use crate::conversation::RepoError;
+
+/// Attente bornée d'un verrou, comme pour le catalogue d'étiquettes.
+const LOCK_TIMEOUT: &str = "SET LOCAL lock_timeout = '2s'";
+
+/// Clé du verrou consultatif (transactionnel) qui sérialise les gestes sur les listes elles-mêmes.
+const LISTS_LOCK: i64 = 0x7773_6c69_7374; // « wslist » en ASCII
+
+#[derive(Debug, thiserror::Error)]
+pub enum ListError {
+    #[error("une liste en service porte déjà ce nom")]
+    NameTaken,
+    #[error("trop de listes")]
+    Full,
+    /// Liste ou entrée inconnue, supprimée ou effacée depuis.
+    #[error("liste ou entrée absente")]
+    Gone,
+    /// Quelqu'un a modifié l'entrée depuis l'affichage.
+    #[error("page périmée")]
+    Stale,
+    /// L'entrée est un doublon déjà rangé sous une autre : c'est celle-là qui se traite.
+    #[error("entrée rangée sous une autre")]
+    Grouped,
+    #[error("deux entrées de la même liste, et pas la même, se regroupent")]
+    CannotGroup,
+    #[error("entrée d'audit invalide")]
+    AuditEntry(#[from] AuditError),
+    #[error(transparent)]
+    Audit(#[from] AuditStoreError),
+    #[error(transparent)]
+    Store(#[from] RepoError),
+}
+
+impl From<sqlx::Error> for ListError {
+    fn from(error: sqlx::Error) -> Self {
+        match error.as_database_error() {
+            Some(e) if e.is_unique_violation() => Self::NameTaken,
+            _ => Self::Store(error.into()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BotList {
+    pub id: BotListId,
+    pub name: ListName,
+    pub archived: bool,
+    /// Entrées à l'état « nouvelle », sans les doublons rangés.
+    pub unread: i64,
+}
+
+/// Toutes les listes, celles en service d'abord, par nom.
+pub async fn lists(conn: &mut PgConnection) -> Result<Vec<BotList>, RepoError> {
+    let rows: Vec<(String, String, bool, i64)> = sqlx::query_as(
+        "SELECT l.id::text, l.name, l.archived_at IS NOT NULL,
+                (SELECT count(*) FROM bot_list_entries e
+                  WHERE e.list_id = l.id AND e.status = 'new' AND e.merged_into IS NULL)
+         FROM bot_lists l ORDER BY l.archived_at IS NOT NULL, lower(l.name), l.id",
+    )
+    .fetch_all(conn)
+    .await?;
+    rows.into_iter()
+        .map(|(id, name, archived, unread)| {
+            let id = BotListId::parse(&id).map_err(|_| RepoError::Corrupt)?;
+            Ok(BotList { id, name: ListName::parse(&name).map_err(|_| RepoError::Corrupt)?, archived, unread })
+        })
+        .collect()
+}
+
+/// Crée une liste (`bot.list.created`). Au plus `BOT_LISTS_MAX` en service, `BOT_LISTS_TOTAL_MAX` en tout.
+pub async fn create(
+    conn: &mut PgConnection,
+    cap: &CanEditBot,
+    name: &ListName,
+    now: Timestamp,
+) -> Result<BotListId, ListError> {
+    let mut tx = conn.begin().await?;
+    lock_lists(&mut tx).await?;
+    room(&mut tx, 1).await?;
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO bot_lists (name, created_at) VALUES ($1, 'epoch'::timestamptz + $2 * interval '1 microsecond')
+         RETURNING id::text",
+    )
+    .bind(name.as_str())
+    .bind(now.as_unix_micros())
+    .fetch_one(&mut *tx)
+    .await?;
+    let id = BotListId::parse(&id).map_err(|_| RepoError::Corrupt)?;
+    record(&mut tx, cap.agent(), "bot.list.created", of_list(id)?, AuditDetails::new()).await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+/// Renomme une liste (`bot.list.renamed`) ; ses blocs et ses entrées ne changent pas.
+pub async fn rename(
+    conn: &mut PgConnection,
+    cap: &CanEditBot,
+    id: BotListId,
+    name: &ListName,
+) -> Result<(), ListError> {
+    let mut tx = conn.begin().await?;
+    lock_lists(&mut tx).await?;
+    let done = sqlx::query("UPDATE bot_lists SET name = $2 WHERE id = $1::uuid")
+        .bind(id.as_uuid().to_string())
+        .bind(name.as_str())
+        .execute(&mut *tx)
+        .await?;
+    if done.rows_affected() == 0 {
+        return Err(ListError::Gone);
+    }
+    record(&mut tx, cap.agent(), "bot.list.renamed", of_list(id)?, AuditDetails::new()).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Archive une liste (`bot.list.archived`) ou la remet en service (`bot.list.restored`), si elle ne l'était pas déjà. Ses entrées
+/// restent, et se traitent encore.
+pub async fn archive(
+    conn: &mut PgConnection,
+    cap: &CanEditBot,
+    id: BotListId,
+    archived: bool,
+    now: Timestamp,
+) -> Result<(), ListError> {
+    let mut tx = conn.begin().await?;
+    lock_lists(&mut tx).await?;
+    let known: Option<bool> = sqlx::query_scalar("SELECT archived_at IS NOT NULL FROM bot_lists WHERE id = $1::uuid")
+        .bind(id.as_uuid().to_string())
+        .fetch_optional(&mut *tx)
+        .await?;
+    if known.ok_or(ListError::Gone)? == archived {
+        return Ok(());
+    }
+    if !archived {
+        room(&mut tx, 0).await?;
+    }
+    sqlx::query(
+        "UPDATE bot_lists SET archived_at = CASE WHEN $2 THEN 'epoch'::timestamptz + $3 * interval '1 microsecond' END
+         WHERE id = $1::uuid",
+    )
+    .bind(id.as_uuid().to_string())
+    .bind(archived)
+    .bind(now.as_unix_micros())
+    .execute(&mut *tx)
+    .await?;
+    let action = if archived { "bot.list.archived" } else { "bot.list.restored" };
+    record(&mut tx, cap.agent(), action, of_list(id)?, AuditDetails::new()).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn lock_lists(tx: &mut PgConnection) -> Result<(), ListError> {
+    sqlx::query(LOCK_TIMEOUT).execute(&mut *tx).await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(LISTS_LOCK).execute(&mut *tx).await?;
+    Ok(())
+}
+
+/// Reste-t-il la place d'une liste en service de plus, dont `created` neuve ? À appeler sous `lock_lists`.
+async fn room(tx: &mut PgConnection, created: usize) -> Result<(), ListError> {
+    let (active, all): (i64, i64) =
+        sqlx::query_as("SELECT count(*) FILTER (WHERE archived_at IS NULL), count(*) FROM bot_lists")
+            .fetch_one(tx)
+            .await?;
+    let used = |count: i64| usize::try_from(count).unwrap_or(usize::MAX);
+    if used(active) >= limits::BOT_LISTS_MAX || used(all).saturating_add(created) > limits::BOT_LISTS_TOTAL_MAX {
+        return Err(ListError::Full);
+    }
+    Ok(())
+}
+
+/// Ce qu'un visiteur envoie vers une liste : ses réponses, dans l'ordre du parcours rejoué par le serveur.
+pub struct NewEntry<'a> {
+    pub list: BotListId,
+    pub version: i64,
+    pub at: At,
+    pub locale: Locale,
+    pub answers: &'a [(BlockId, AnswerKind, Answer)],
+}
+
+/// Range une entrée, dans la transaction de l'appelant. Une liste archivée depuis reçoit encore : la page était ouverte.
+pub async fn insert(tx: &mut PgConnection, entry: &NewEntry<'_>, now: Timestamp) -> Result<ListEntryId, RepoError> {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO bot_list_entries (list_id, bot_version, bot_at, locale, created_at, status_since)
+         SELECT $1::uuid, $2, $3, $4, t, t FROM (SELECT 'epoch'::timestamptz + $5 * interval '1 microsecond' AS t) AS now
+         RETURNING id::text",
+    )
+    .bind(entry.list.as_uuid().to_string())
+    .bind(entry.version)
+    .bind(entry.at.code())
+    .bind(entry.locale.as_str())
+    .bind(now.as_unix_micros())
+    .fetch_one(&mut *tx)
+    .await?;
+    let answers = entry.answers.iter();
+    let questions: Vec<i64> = answers.clone().map(|(question, ..)| i64::from(question.get())).collect();
+    let emails: Vec<bool> = answers.clone().map(|(_, kind, _)| *kind == AnswerKind::Email).collect();
+    let values: Vec<&str> = answers.map(|(.., value)| value.as_str()).collect();
+    sqlx::query(
+        "INSERT INTO bot_list_answers (entry_id, rank, question, is_email, value)
+         SELECT $1::uuid, a.rank, a.question, a.is_email, a.value
+         FROM unnest($2::bigint[], $3::boolean[], $4::text[]) WITH ORDINALITY AS a (question, is_email, value, rank)",
+    )
+    .bind(&id)
+    .bind(questions)
+    .bind(emails)
+    .bind(values)
+    .execute(tx)
+    .await?;
+    ListEntryId::parse(&id).map_err(|_| RepoError::Corrupt)
+}
+
+/// Une entrée telle que la page l'a montrée.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Seen {
+    pub id: ListEntryId,
+    pub revision: i64,
+}
+
+/// Change l'état d'une entrée et de ses doublons (`bot.entry.status`, avec le nouvel état et le nombre d'entrées changées). Le même état : rien ne change, la durée
+/// de garde ne repart pas.
+pub async fn set_status(
+    conn: &mut PgConnection,
+    cap: &CanHandleLists,
+    entry: Seen,
+    status: EntryStatus,
+    now: Timestamp,
+) -> Result<(), ListError> {
+    let mut tx = conn.begin().await?;
+    let found = lock_entry(&mut tx, entry.id).await?;
+    if found.grouped {
+        return Err(ListError::Grouped);
+    }
+    if found.revision != entry.revision {
+        return Err(ListError::Stale);
+    }
+    if found.status == status.as_str() {
+        return Ok(());
+    }
+    let changed = sqlx::query(
+        "UPDATE bot_list_entries SET status = $2, status_since = 'epoch'::timestamptz + $3 * interval '1 microsecond',
+                revision = revision + 1
+         WHERE id = $1::uuid OR merged_into = $1::uuid",
+    )
+    .bind(entry.id.as_uuid().to_string())
+    .bind(status.as_str())
+    .bind(now.as_unix_micros())
+    .execute(&mut *tx)
+    .await?;
+    let mut details = touched(changed.rows_affected())?;
+    details.insert(AuditCode::from_static("status")?, AuditValue::Code(AuditCode::from_static(status.as_str())?))?;
+    record(&mut tx, cap.agent(), "bot.entry.status", of_entry(entry.id)?, details).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Écrit la note interne, ou l'efface (`bot.entry.noted`).
+pub async fn set_note(
+    conn: &mut PgConnection,
+    cap: &CanHandleLists,
+    entry: Seen,
+    note: Option<&NoteBody>,
+) -> Result<(), ListError> {
+    let mut tx = conn.begin().await?;
+    if lock_entry(&mut tx, entry.id).await?.revision != entry.revision {
+        return Err(ListError::Stale);
+    }
+    sqlx::query("UPDATE bot_list_entries SET note = $2, revision = revision + 1 WHERE id = $1::uuid")
+        .bind(entry.id.as_uuid().to_string())
+        .bind(note.map(NoteBody::as_str))
+        .execute(&mut *tx)
+        .await?;
+    record(&mut tx, cap.agent(), "bot.entry.noted", of_entry(entry.id)?, AuditDetails::new()).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Range `duplicate`, et les doublons qu'elle avait déjà, sous `kept`, dont ils prennent l'état (`bot.entry.grouped`, avec le nombre d'entrées déplacées).
+pub async fn group(
+    conn: &mut PgConnection,
+    cap: &CanHandleLists,
+    duplicate: Seen,
+    kept: Seen,
+) -> Result<(), ListError> {
+    let mut tx = conn.begin().await?;
+    let moved = lock_entry(&mut tx, duplicate.id).await?;
+    let under = lock_entry(&mut tx, kept.id).await?;
+    if duplicate.id == kept.id || moved.list != under.list {
+        return Err(ListError::CannotGroup);
+    }
+    if moved.grouped || under.grouped {
+        return Err(ListError::Grouped);
+    }
+    if (moved.revision, under.revision) != (duplicate.revision, kept.revision) {
+        return Err(ListError::Stale);
+    }
+    let changed = sqlx::query(
+        "UPDATE bot_list_entries e SET merged_into = k.id, status = k.status, status_since = k.status_since,
+                revision = e.revision + 1
+         FROM bot_list_entries k WHERE k.id = $2::uuid AND (e.id = $1::uuid OR e.merged_into = $1::uuid)",
+    )
+    .bind(duplicate.id.as_uuid().to_string())
+    .bind(kept.id.as_uuid().to_string())
+    .execute(&mut *tx)
+    .await?;
+    let mut details = touched(changed.rows_affected())?;
+    details.insert(AuditCode::from_static("into")?, AuditValue::Id(kept.id.as_uuid()))?;
+    record(&mut tx, cap.agent(), "bot.entry.grouped", of_entry(duplicate.id)?, details).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Sort un doublon de sous l'entrée gardée (`bot.entry.ungrouped`) ; il garde l'état qu'elle avait.
+pub async fn ungroup(conn: &mut PgConnection, cap: &CanHandleLists, id: ListEntryId) -> Result<(), ListError> {
+    let mut tx = conn.begin().await?;
+    if !lock_entry(&mut tx, id).await?.grouped {
+        return Ok(());
+    }
+    sqlx::query("UPDATE bot_list_entries SET merged_into = NULL WHERE id = $1::uuid")
+        .bind(id.as_uuid().to_string())
+        .execute(&mut *tx)
+        .await?;
+    record(&mut tx, cap.agent(), "bot.entry.ungrouped", of_entry(id)?, AuditDetails::new()).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Supprime une entrée pour de bon (`bot.entry.deleted`) ; ses doublons redeviennent des entrées.
+pub async fn delete(conn: &mut PgConnection, cap: &CanHandleLists, entry: Seen) -> Result<(), ListError> {
+    let mut tx = conn.begin().await?;
+    if lock_entry(&mut tx, entry.id).await?.revision != entry.revision {
+        return Err(ListError::Stale);
+    }
+    sqlx::query("DELETE FROM bot_list_entries WHERE id = $1::uuid")
+        .bind(entry.id.as_uuid().to_string())
+        .execute(&mut *tx)
+        .await?;
+    record(&mut tx, cap.agent(), "bot.entry.deleted", of_entry(entry.id)?, AuditDetails::new()).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+struct Found {
+    list: String,
+    revision: i64,
+    status: String,
+    grouped: bool,
+}
+
+/// L'entrée, sous le verrou de sa liste jusqu'à la fin de la transaction.
+async fn lock_entry(tx: &mut PgConnection, id: ListEntryId) -> Result<Found, ListError> {
+    let id = id.as_uuid().to_string();
+    sqlx::query(LOCK_TIMEOUT).execute(&mut *tx).await?;
+    // Pas `FOR UPDATE` : il ferait attendre une entrée neuve, dont la clé étrangère lit la liste.
+    sqlx::query(
+        "SELECT 1 FROM bot_lists WHERE id = (SELECT list_id FROM bot_list_entries WHERE id = $1::uuid) FOR NO KEY UPDATE",
+    )
+    .bind(&id)
+    .execute(&mut *tx)
+    .await?;
+    let row: Option<(String, i64, String, bool)> = sqlx::query_as(
+        "SELECT list_id::text, revision, status, merged_into IS NOT NULL FROM bot_list_entries WHERE id = $1::uuid
+         FOR UPDATE",
+    )
+    .bind(&id)
+    .fetch_optional(tx)
+    .await?;
+    let (list, revision, status, grouped) = row.ok_or(ListError::Gone)?;
+    Ok(Found { list, revision, status, grouped })
+}
+
+/// Efface l'email des entrées envoyées depuis plus de `BOT_LIST_EMAIL_KEEP`, puis les entrées faites ou écartées depuis plus de
+/// `BOT_LIST_SETTLED_KEEP`, au plus `ACCESS_PURGE_BATCH_MAX` de chaque ; rend leur nombre. Une entrée ouverte reste.
+pub async fn purge(pool: &PgPool, now: Timestamp) -> Result<u64, RepoError> {
+    let mut gone = 0;
+    if let Ok(cutoff) = now.checked_sub(limits::BOT_LIST_EMAIL_KEEP) {
+        let emails = sqlx::query(
+            "DELETE FROM bot_list_answers WHERE (entry_id, rank) IN (
+               SELECT a.entry_id, a.rank FROM bot_list_answers a JOIN bot_list_entries e ON e.id = a.entry_id
+                WHERE a.is_email AND e.created_at < 'epoch'::timestamptz + $1 * interval '1 microsecond' LIMIT $2)",
+        );
+        gone += limited(emails, pool, cutoff).await?;
+    }
+    if let Ok(cutoff) = now.checked_sub(limits::BOT_LIST_SETTLED_KEEP) {
+        let entries = sqlx::query(
+            "DELETE FROM bot_list_entries WHERE id IN (
+               SELECT id FROM bot_list_entries WHERE status IN ('done', 'discarded')
+                AND status_since < 'epoch'::timestamptz + $1 * interval '1 microsecond' LIMIT $2 FOR UPDATE SKIP LOCKED)",
+        );
+        gone += limited(entries, pool, cutoff).await?;
+    }
+    Ok(gone)
+}
+
+type Query = sqlx::query::Query<'static, sqlx::Postgres, sqlx::postgres::PgArguments>;
+
+async fn limited(delete: Query, pool: &PgPool, cutoff: Timestamp) -> Result<u64, RepoError> {
+    let done = delete.bind(cutoff.as_unix_micros()).bind(limits::ACCESS_PURGE_BATCH_MAX).execute(pool).await?;
+    Ok(done.rows_affected())
+}
+
+/// Combien d'entrées un geste a changées, doublons compris.
+fn touched(entries: u64) -> Result<AuditDetails, AuditError> {
+    let mut details = AuditDetails::new();
+    details.insert(AuditCode::from_static("entries")?, AuditValue::Int(i64::try_from(entries).unwrap_or(i64::MAX)))?;
+    Ok(details)
+}
+
+fn of_list(id: BotListId) -> Result<AuditTarget, AuditError> {
+    AuditTarget::new("bot_list", id.as_uuid())
+}
+
+fn of_entry(id: ListEntryId) -> Result<AuditTarget, AuditError> {
+    AuditTarget::new("bot_list_entry", id.as_uuid())
+}
+
+/// Des identifiants et des codes seulement, jamais un nom de liste ni une réponse.
+async fn record(
+    tx: &mut PgConnection,
+    by: AgentId,
+    action: &'static str,
+    target: AuditTarget,
+    details: AuditDetails,
+) -> Result<(), ListError> {
+    let (actor, action) = (AuditActor::Agent(by), AuditCode::from_static(action)?);
+    audit::append(tx, &AuditEntry { actor, action, target: Some(target), ip_hash: None, details }).await?;
+    Ok(())
+}

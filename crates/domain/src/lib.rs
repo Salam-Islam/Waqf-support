@@ -74,8 +74,8 @@ pub use conversation_number::{
 pub use display_name::{DisplayName, DisplayNameError};
 pub use email::{EmailAddress, EmailError};
 pub use ids::{
-    AgentId, ArticleId, ArticleImageId, BotOpId, BulletinId, CatalogueItemId, CollectionId, ContactId, ConversationId,
-    IdError, MailboxId, MessageId, ResponseId, RuleId, TagId, TagProposalId, TeamId,
+    AgentId, ArticleId, ArticleImageId, BotListId, BotOpId, BulletinId, CatalogueItemId, CollectionId, ContactId,
+    ConversationId, IdError, ListEntryId, MailboxId, MessageId, ResponseId, RuleId, TagId, TagProposalId, TeamId,
 };
 pub use locale::{Locale, LocaleError};
 pub use role::Role;

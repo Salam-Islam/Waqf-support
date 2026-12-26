@@ -180,6 +180,13 @@ pub struct CanProposeTags {
     _p: Private,
 }
 
+/// D2 : lire et traiter les entrées des listes sans demande (P5-T16).
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanHandleLists {
+    agent: AgentId,
+    _p: Private,
+}
+
 /// D23 : réception des emails (sortir une demande des indésirables, page des emails non traités).
 #[derive(Debug, PartialEq, Eq)]
 pub struct CanReception {
@@ -405,6 +412,13 @@ impl CanAssign {
     }
 }
 impl CanEditBot {
+    #[must_use]
+    pub fn agent(&self) -> AgentId {
+        self.agent
+    }
+}
+
+impl CanHandleLists {
     #[must_use]
     pub fn agent(&self) -> AgentId {
         self.agent
@@ -663,6 +677,11 @@ pub fn can_edit_help_center(p: &Principal) -> Result<CanEditHelpCenter, Denied> 
 
 pub fn can_publish_help_center(p: &Principal) -> Result<CanPublishHelpCenter, Denied> {
     allow(p, Right::PublishHelpCenter).map(|()| CanPublishHelpCenter { agent: p.agent, _p: Private })
+}
+
+/// D2 : lire et traiter les entrées des listes sans demande. Créer ou archiver une liste demande D10 (`CanEditBot`).
+pub fn can_handle_lists(p: &Principal) -> Result<CanHandleLists, Denied> {
+    allow(p, Right::HandleConversations).map(|()| CanHandleLists { agent: p.agent, _p: Private })
 }
 
 /// D24, et D2 : chaque message du lot est une réponse publique.

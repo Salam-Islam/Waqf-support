@@ -957,6 +957,14 @@ pub const BOT_ANSWER_NAME_MAX_CHARS: usize = 30;
 pub const BOT_SHORT_ANSWER_MAX_CHARS: usize = 120;
 pub const BOT_LONG_ANSWER_MAX_CHARS: usize = 1_000;
 pub const BOT_DIGITS_ANSWER_MAX_CHARS: usize = 10;
+/// Listes sans demande (P5-T16) : en service au plus, archivées comprises au plus, et nom en caractères.
+pub const BOT_LISTS_MAX: usize = 20;
+pub const BOT_LISTS_TOTAL_MAX: usize = 200;
+pub const BOT_LIST_NAME_MAX_CHARS: usize = 60;
+/// Email d'une entrée, gardé 24 mois après l'envoi ; entrée faite ou écartée, 36 mois après ce geste (BOT §17). En jours pleins,
+/// années bissextiles comprises : jamais effacé avant l'heure.
+pub const BOT_LIST_EMAIL_KEEP: Duration = Duration::from_hours(731 * 24);
+pub const BOT_LIST_SETTLED_KEEP: Duration = Duration::from_hours(1_096 * 24);
 pub const BOT_BUTTONS_MIN: usize = 2;
 pub const BOT_BUTTONS_MAX: usize = 9;
 pub const BOT_SUB_EXITS_MAX: usize = 9;
