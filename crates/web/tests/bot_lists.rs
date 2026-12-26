@@ -158,6 +158,10 @@ async fn ac_p5_t16_lists_screen_filters_and_searches() -> R {
         let seen = [DARK, NIGHT, ASR].map(|id| html.contains(&format!(r#"id="entree-{id}""#)));
         assert_eq!((status, seen), (StatusCode::OK, shown), "{query}");
         assert_eq!(html.contains("Aucune entrée ne correspond."), shown == [false; 3], "{query}");
+        for (code, said) in [("new", "Nouvelle"), ("done", "Faite")] {
+            let chosen = query.contains(&format!("status={code}"));
+            assert_eq!(html.contains(&format!(r#"value="{code}" selected>{said}"#)), chosen, "{query}");
+        }
     }
     // Les liens gardent la recherche ; trop longue, elle ne montre pas tout.
     let html = site.get(&format!("{PAGE}?q=a%26b&status=new"), &site.agent).await?.1;
