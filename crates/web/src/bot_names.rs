@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use domain::bot::graph::{BlockKind, Graph};
 use domain::{ArticleId, Locale, ResponseId};
+use kb::bot_format::CitedResponse;
 use sqlx::PgConnection;
 use store::{articles, catalogue, responses, tags};
 
@@ -14,7 +15,7 @@ use crate::i18n::Tr;
 
 #[derive(Default)]
 pub(crate) struct Cited {
-    pub(crate) responses: Vec<(ResponseId, String)>,
+    pub(crate) responses: Vec<CitedResponse>,
     pub(crate) tags: Vec<tags::CatalogueTag>,
     pub(crate) products: Vec<catalogue::CatalogueItem>,
     pub(crate) articles: Vec<(ArticleId, Locale, String)>,
@@ -36,6 +37,20 @@ fn titles(pages: Vec<(ArticleId, Locale, String)>, lang: &str) -> BTreeMap<Artic
 /// L'erreur ne porte aucun texte du bot.
 pub(crate) type ReadError = Box<dyn std::error::Error + Send + Sync>;
 
+/// Les réponses de `ids` dans la bibliothèque, telles qu'une version les copierait aujourd'hui.
+pub(crate) async fn cited_responses(
+    conn: &mut PgConnection,
+    ids: &[ResponseId],
+) -> Result<Vec<CitedResponse>, ReadError> {
+    let cited = responses::read(conn, ids).await?.into_iter().map(|r| CitedResponse {
+        id: r.id,
+        title: r.title,
+        official: r.official,
+        texts: r.revisions.into_iter().map(|t| (t.lang, t.translation.common().clone())).collect(),
+    });
+    Ok(cited.collect())
+}
+
 impl Cited {
     /// `ids` : les réponses citées par ces graphes.
     pub(crate) async fn read(
@@ -43,7 +58,16 @@ impl Cited {
         ids: &[ResponseId],
         graphs: &[&Graph],
     ) -> Result<Self, ReadError> {
-        let responses = responses::titles(conn, ids).await?;
+        let responses = cited_responses(conn, ids).await?;
+        Self::around(conn, responses, graphs).await
+    }
+
+    /// Les réponses sont déjà lues : une version en ligne porte leur copie.
+    pub(crate) async fn around(
+        conn: &mut PgConnection,
+        responses: Vec<CitedResponse>,
+        graphs: &[&Graph],
+    ) -> Result<Self, ReadError> {
         let tags = tags::list(conn).await?;
         let products = catalogue::list(conn).await?;
         let article =
@@ -56,8 +80,10 @@ impl Cited {
 
     pub(crate) fn names(self, tr: &Tr<'_>) -> Names {
         let products = self.products.into_iter();
+        let text = |r: &CitedResponse| r.texts.iter().map(|(l, text)| (*l, text.authored())).collect();
         Names {
-            responses: self.responses.into_iter().collect(),
+            texts: self.responses.iter().map(|r| (r.id, text(r))).collect(),
+            responses: self.responses.into_iter().map(|r| (r.id, r.title.as_str().to_owned())).collect(),
             tags: self.tags.into_iter().map(|t| (t.id, label_in(&t.labels, tr.lang()).to_owned())).collect(),
             products: products
                 .map(|p| (p.code.as_str().to_owned(), label_in(&p.labels, tr.lang()).to_owned()))

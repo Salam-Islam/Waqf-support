@@ -2,7 +2,9 @@
 //! copie des textes, pointeur, gestes vidés, audit, alerte), quota par compte, rejeu sans second effet, une seule de
 //! deux mises en ligne simultanées. Textes inventés.
 
-use domain::authz::{CanEditBot, CanPublishBot, can_administer_bot, can_edit_bot, can_publish_bot, can_resume_bot};
+use domain::authz::{
+    CanEditBot, CanPublishBot, can_administer_bot, can_edit_bot, can_publish_bot, can_resume_bot, can_see_bot,
+};
 use domain::bot::Message;
 use domain::bot::graph::{BlockId, BlockKind, Button, FlowId, GraphDraft};
 use domain::response::{AllowedLinks, ResponseText, ResponseTitle, TextKind};
@@ -15,7 +17,7 @@ use store::bot::{self, BotStoreError, Live};
 use store::bot_approval::SecondPersonPolicy;
 use store::bot_exchange::{self, ExportOf};
 use store::bot_key::BotKey;
-use store::bot_live::{self, LoadCause, Loaded};
+use store::bot_live::{self, LoadCause, Loaded, Online};
 use store::bot_review::{self, ContentDigest, Review, Rules};
 use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
 
@@ -613,6 +615,28 @@ async fn ac_p5_t3_tampered_version_stops_bot() -> R {
     let mut conn = pool.acquire().await?;
     let alone = bot_live::check_on_load(&mut conn, None, &allowed()?, now()?).await;
     assert_eq!(alone, Ok(Loaded::Refused { version: 1, cause: LoadCause::Tampered }));
+    Ok(())
+}
+
+/// P5-T5a : la version que l'équipe consulte, en marche ou arrêtée ; réécrite, elle est refusée, et consulter n'arrête pas le bot.
+#[tokio::test]
+async fn ac_p5_t5_online_version_is_checked_never_stopped() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let sees = can_see_bot(&testkit::active_principal(AgentId::parse(KB)?, Role::Viewer)?)?;
+    let online = async || {
+        let (mut conn, mut reader) = (pool.acquire().await?, pool.acquire().await?);
+        R::Ok(bot_live::online(&mut conn, Some(&mut reader), &sees, &allowed()?).await?)
+    };
+    prepare(&pool).await?;
+    assert!(matches!(online().await?, Online::NoVersion));
+    first(&pool).await?;
+    assert!(matches!(online().await?, Online::Version { running: false, .. }));
+    sqlx::query("UPDATE bot_live SET state = 'running'").execute(&pool).await?;
+    let Online::Version { running: true, exchange } = online().await? else { return Err("en marche".into()) };
+    assert_eq!(exchange.draft().graph().flows().len(), 1);
+    sqlx::query("UPDATE bot_versions SET texts = replace(texts, 'Voir', 'Fuir')").execute(&pool).await?;
+    assert!(matches!(online().await?, Online::Refused));
+    assert_eq!(bot::live(&mut *pool.acquire().await?).await?, Live::Running { version: 1 });
     Ok(())
 }
 

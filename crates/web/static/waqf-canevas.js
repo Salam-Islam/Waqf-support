@@ -99,16 +99,25 @@
   stage.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 || event.pointerType !== "mouse" || (event.target === stage && onScrollbar(event))) return;
     held = [event.clientX + stage.scrollLeft, event.clientY + stage.scrollTop];
-    stage.setPointerCapture(event.pointerId);
-    stage.dataset.tire = "";
   });
   stage.addEventListener("pointermove", (event) => {
-    if (held) stage.scrollTo(held[0] - event.clientX, held[1] - event.clientY);
+    if (!held) return;
+    const [x, y] = [held[0] - event.clientX, held[1] - event.clientY];
+    if (!stage.hasPointerCapture(event.pointerId)) {
+      // Relâché hors du dessin ; ou pas encore un glisser : un simple clic choisit le bloc (`waqf-editeur.js`).
+      if (event.buttons === 0) held = null;
+      if (!held || Math.hypot(x - stage.scrollLeft, y - stage.scrollTop) < 4) return;
+      stage.setPointerCapture(event.pointerId);
+      stage.dataset.tire = "";
+    }
+    stage.scrollTo(x, y);
   });
-  stage.addEventListener("lostpointercapture", () => {
+  const drop = () => {
     held = null;
     delete stage.dataset.tire;
-  });
+  };
+  stage.addEventListener("pointerup", drop);
+  stage.addEventListener("lostpointercapture", drop);
 
   const go = (event) => {
     const at = new DOMPoint(event.clientX, event.clientY).matrixTransform(map.getScreenCTM().inverse());
@@ -142,13 +151,18 @@
     ArrowDown: (block) => beside(block, 1),
     Home: () => blocks[0],
   };
-  // Avec ce rôle, un lecteur d'écran laisse passer les flèches ; le nom d'un bloc est tout ce qu'il contient.
+  // Avec ce rôle, un lecteur d'écran laisse passer les flèches ; le nom d'un bloc est tout ce qu'il contient ; en choisir un
+  // est l'affaire de `waqf-editeur.js`.
   stage.setAttribute("role", "application");
   stage.setAttribute("aria-describedby", "aide-toile");
   stage.removeAttribute("tabindex");
+  const list = drawing.querySelector("ol");
+  list.setAttribute("role", "listbox");
+  list.setAttribute("aria-labelledby", stage.id);
   for (const block of blocks) {
     block.tabIndex = block === blocks[0] ? 0 : -1;
-    block.setAttribute("aria-labelledby", block.id);
+    block.setAttribute("role", "option");
+    block.setAttribute("aria-selected", "false");
   }
   drawing.addEventListener("focusin", ({ target }) => {
     for (const block of blocks) block.tabIndex = block === target ? 0 : -1;
