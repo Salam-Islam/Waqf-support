@@ -285,9 +285,11 @@ async fn ac_p5_t16_duplicates_follow_the_kept_entry() -> R {
     let mut conn = room.app.acquire().await?;
     assert_eq!(bot_lists::lists(&mut conn).await?.first().map(|l| l.unread), Some(0));
     room.status(c, 1, EntryStatus::Done, now()?).await??;
+    let stale = bot_lists::ungroup(&mut conn, &room.handle, Seen { id: a, revision: 2 }).await;
+    assert!(matches!(stale, Err(ListError::Stale)), "{stale:?}");
     // Deux fois : la seconde ne change rien.
     for _ in 0..2 {
-        bot_lists::ungroup(&mut conn, &room.handle, a).await?;
+        bot_lists::ungroup(&mut conn, &room.handle, Seen { id: a, revision: 3 }).await?;
     }
     assert_eq!(room.entries().await?, ["a done 4", "b done 2 c", "c done 2"]);
     drop(conn);
@@ -297,7 +299,7 @@ async fn ac_p5_t16_duplicates_follow_the_kept_entry() -> R {
     assert_eq!(room.entries().await?, ["a done 4", "b done 3"]);
     let gone = [
         room.delete(c, 2).await?,
-        bot_lists::ungroup(&mut conn, &room.handle, c).await,
+        bot_lists::ungroup(&mut conn, &room.handle, Seen { id: c, revision: 2 }).await,
         room.group((a, 4), (c, 2)).await?,
         room.status(c, 2, EntryStatus::New, now()?).await?,
     ];

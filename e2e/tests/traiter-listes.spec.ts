@@ -1,5 +1,5 @@
-// P5-T16c1 : l'écran « Listes » (`/bot/lists`) dans un vrai navigateur, en français et en arabe, clair et sombre, téléphone
-// compris. Textes et adresses inventés.
+// P5-T16c : l'écran « Listes » (`/bot/lists`) dans un vrai navigateur : lire, changer un état au clavier, noter, regrouper, en
+// français et en arabe, clair et sombre, téléphone compris. Textes et adresses inventés.
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
@@ -64,13 +64,73 @@ async function read(page: Page, info: TestInfo, lang: string) {
     await expect(page.locator("html")).toHaveAttribute("dir", lang === "ar" ? "rtl" : "ltr");
     await page.locator(`.segments a[href="/bot/lists?list=${id("01")}"]`).click();
     await expect(page.locator(".entree")).toHaveCount(3);
+    await page.locator("details.repli > summary").click();
     await look(page, info, `${lang}-${width}-${colorScheme}`);
-    await page.getByRole("searchbox").fill("ليلي");
-    await page.keyboard.press("Enter");
-    await expect(page.locator(".entree")).toHaveCount(1);
+    await page.goto(`/bot/lists/entries/${id("11")}?q=${encodeURIComponent("ليلي")}`);
+    await expect(page.locator('input[name="kept"]')).toHaveCount(1);
+    await look(page, info, `entree-${lang}-${width}-${colorScheme}`);
   }
   expect(problems).toEqual([]);
 }
 
 test("ac_p5_t16_lists_screen_fr_e2e", ({ page }, info) => read(page, info, "fr"));
 test("ac_p5_t16_lists_screen_ar_e2e", ({ page }, info) => read(page, info, "ar"));
+
+test("ac_p5_t16_entries_handled_by_keyboard_e2e", async ({ page }) => {
+  const problems = await open(page, "fr");
+  await page.goto("/bot/lists?status=new");
+  const row = page.locator(`#entree-${id("13")}`);
+  const button = (name: string) => row.getByRole("button", { name, exact: true });
+  // L'état change sur place, le clavier reste sur le bouton, et le geste se défait au même endroit.
+  await button("Retenue").focus();
+  await page.keyboard.press("Enter");
+  await expect(button("Retenue")).toHaveAttribute("aria-pressed", "true");
+  await expect(button("Retenue")).toBeFocused();
+  await button("Nouvelle").click();
+  await expect(button("Nouvelle")).toHaveAttribute("aria-pressed", "true");
+  await expect(row.locator("time")).not.toContainText("UTC");
+  // Noter, puis ranger l'entrée arabe sous l'entrée française.
+  await page.goto(`/bot/lists/entries/${id("12")}`);
+  const note = page.getByRole("textbox", { name: "Note de l’équipe" });
+  await note.fill("Même idée que Samira.");
+  // Un autre geste ne la jette pas : le navigateur demande d'abord, et refuser garde le texte.
+  const asked = page.waitForEvent("dialog");
+  await page.getByRole("button", { name: "Retenue", exact: true }).click();
+  const dialog = await asked;
+  expect(dialog.type()).toBe("beforeunload");
+  await dialog.dismiss();
+  await expect(note).toHaveValue("Même idée que Samira.");
+  // La page est périmée depuis ce geste : le refus remontre la note, qui s'enregistre alors.
+  await page.getByRole("button", { name: "Enregistrer la note" }).click();
+  await expect(page.locator(".form-error")).toBeVisible();
+  await expect(note).toHaveValue("Même idée que Samira.");
+  // Refusée puis remontrée, elle n'est toujours pas enregistrée : un autre geste demande encore.
+  const again = page.waitForEvent("dialog");
+  await page.getByRole("button", { name: "Faite", exact: true }).click();
+  await (await again).dismiss();
+  await expect(note).toHaveValue("Même idée que Samira.");
+  await page.getByRole("button", { name: "Enregistrer la note" }).click();
+  await expect(page.locator(".form-error")).toBeVisible();
+  await page.getByRole("button", { name: "Enregistrer la note" }).click();
+  await expect(page.locator(".form-error")).toHaveCount(0);
+  await page.getByLabel("Chercher dans la même liste").fill("theme");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Ranger sous celle-ci" }).click();
+  await expect(page).toHaveURL(new RegExp(`${id("11")}$`));
+  await expect(page.getByText("envoyée 2 fois")).toBeVisible();
+  await page.getByRole("button", { name: "Sortir des doublons" }).click();
+  await expect(page.getByText("envoyée 2 fois")).toHaveCount(0);
+  // Créer une liste, puis supprimer une entrée.
+  await page.goto("/bot/lists");
+  await page.locator("details.repli > summary").click();
+  await page.getByLabel("Nom de la nouvelle liste").fill("Bénévoles");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".segments .ici")).toHaveText("Bénévoles");
+  await page.goto(`/bot/lists/entries/${id("13")}`);
+  await page.getByText("Supprimer cette entrée").click();
+  await page.getByRole("button", { name: "Supprimer pour de bon" }).click();
+  await expect(page.locator(`#entree-${id("11")}`)).toBeVisible();
+  await expect(page.locator(`#entree-${id("13")}`)).toHaveCount(0);
+  // Les refus voulus plus haut, et rien d'autre.
+  expect(problems.filter((said) => !said.startsWith("info:"))).toEqual(Array(2).fill("error: Failed to load resource: the server responded with a status of 409 (Conflict)"));
+});

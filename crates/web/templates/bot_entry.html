@@ -1,0 +1,96 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("lists-entry") }} · {% endblock %}
+{% block main_attrs %} class="corps"{% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/bot/lists?list={{ r.list }}">{% if let Some(name) = r.list_name %}<bdi>{{ name }}</bdi>{% endif %}</a></p>
+<h1>{{ tr.msg("lists-entry") }}</h1>
+</div>
+</header>
+{%- if let Some(key) = error %}
+<p role="alert" class="form-error" tabindex="-1" autofocus>{{ tr.msg(key) }}</p>
+{%- endif %}
+<ul class="cles" role="list">
+{% include "bot_entry_row.html" %}
+</ul>
+<section aria-labelledby="titre-note">
+<h2 id="titre-note">{{ tr.msg("lists-note") }}</h2>
+<form hx-post="/bot/lists/entries/{{ r.id }}/note" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="revision" value="{{ r.revision }}">
+{%- if let Some(saved) = saved %}
+<p class="entree-note"><b>{{ tr.msg("lists-note-saved") }}</b> <span dir="auto">{{ saved }}</span></p>
+{%- endif %}
+<input type="hidden" id="note-lue" name="noted" value="{{ r.note.as_deref().unwrap_or_default() }}">
+<textarea id="note" name="note" data-garde data-saved="{{ r.note.as_deref().unwrap_or_default() }}" rows="3" maxlength="{{ domain::limits::NOTE_MAX_CHARS }}" dir="auto" aria-labelledby="titre-note" aria-describedby="aide-note">{{ note }}</textarea>
+<p class="hint" id="aide-note">{{ tr.msg("lists-note-help") }}</p>
+<p><button class="btn-2">{{ tr.msg("lists-note-save") }}</button></p>
+</form>
+</section>
+{%- if r.under.is_none() %}
+<section aria-labelledby="titre-doublons">
+<h2 id="titre-doublons">{{ tr.msg("lists-duplicates") }}</h2>
+{%- if !duplicates.is_empty() %}
+<ul class="cles" role="list">
+{%- for d in duplicates %}
+<li class="entree"><p id="dit-{{ d.id }}" class="entree-court">{% for a in d.answers %}<bdi>{{ a.value }}</bdi>{% if !loop.last %} · {% endif %}{% endfor %}</p>
+<div class="entree-gestes">
+<a href="/bot/lists/entries/{{ d.id }}" aria-describedby="dit-{{ d.id }}">{{ tr.msg("lists-open") }}</a>
+<form hx-post="/bot/lists/entries/{{ d.id }}/ungroup" hx-include="#note, #note-lue" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="revision" value="{{ d.revision }}">
+<input type="hidden" name="back" value="{{ r.id }}">
+<button class="btn-3" aria-describedby="dit-{{ d.id }}">{{ tr.msg("lists-ungroup") }}</button>
+</form>
+</div></li>
+{%- endfor %}
+</ul>
+{%- if more_duplicates %}
+<p class="hint">{{ tr.with("lists-only", domain::limits::BOT_LIST_PAGE) }}</p>
+{%- endif %}
+{%- endif %}
+<p class="hint">{{ tr.msg("lists-group-help") }}</p>
+<form class="entrees-cherche" role="search" method="get" action="/bot/lists/entries/{{ r.id }}">
+<label>{{ tr.msg("lists-group-search") }}
+<input type="search" name="q" required value="{{ typed }}" autocomplete="off" spellcheck="false" dir="auto"></label>
+<button class="btn-2">{{ tr.msg("search-submit") }}</button>
+</form>
+{%- if let Some(found) = found %}
+{%- if found.is_empty() %}
+<p>{{ tr.msg("lists-nothing") }}</p>
+{%- endif %}
+<ul class="cles" role="list">
+{%- for k in found %}
+<li class="entree"><p id="dit-{{ k.id }}" class="entree-court">{% for a in k.answers %}<bdi>{{ a.value }}</bdi>{% if !loop.last %} · {% endif %}{% endfor %}</p>
+<div class="entree-gestes">
+<span class="mark mark-status">{{ tr.msg(k.status) }}</span>
+<form hx-post="/bot/lists/entries/{{ r.id }}/group" hx-include="#note, #note-lue" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="revision" value="{{ r.revision }}">
+<input type="hidden" name="q" value="{{ typed }}">
+<input type="hidden" name="kept" value="{{ k.id }}">
+<input type="hidden" name="kept_revision" value="{{ k.revision }}">
+<button class="btn-2" aria-describedby="dit-{{ k.id }}">{{ tr.msg("lists-group") }}</button>
+</form>
+</div></li>
+{%- endfor %}
+</ul>
+{%- if more_found %}
+<p class="hint">{{ tr.with("lists-only", domain::limits::BOT_LIST_PAGE) }} {{ tr.msg("lists-narrow") }}</p>
+{%- endif %}
+{%- endif %}
+</section>
+{%- else %}
+<form hx-post="/bot/lists/entries/{{ r.id }}/ungroup" hx-include="#note, #note-lue" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="revision" value="{{ r.revision }}">
+<button class="btn-2">{{ tr.msg("lists-ungroup") }}</button>
+</form>
+{%- endif %}
+<details class="repli"><summary>{{ tr.msg("lists-delete") }}</summary>
+<div>
+<p>{{ tr.msg("lists-delete-help") }}</p>
+<form hx-post="/bot/lists/entries/{{ r.id }}/delete" hx-include="#note, #note-lue" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="revision" value="{{ r.revision }}">
+<button class="btn-2">{{ tr.msg("lists-delete-confirm") }}</button>
+</form>
+</div>
+</details>
+{% endblock %}
