@@ -639,12 +639,16 @@ Pour ce qui n'attend pas de réponse : une idée, une traduction à corriger, un
     tout par heure. 50 000 entrées par liste ; au-delà, l'envoi est refusé, la page le dit, et une ligne `ERROR` aussi.
   - Ajouter ou modifier le bloc demande une deuxième personne, comme une question : la page y envoie des réponses.
 
-- **Existe** (P5-T16c1 et c2, `web::bot_lists`, `web::bot_entries`, `store::bot_entries`, `/bot/lists`) : l'écran, sauf export et « En faire une
-  demande ». Toutes les listes ensemble par défaut ; l'état se change sur la ligne, qui reste en place pour pouvoir se raviser ; note, doublons et
+- **Existe** (P5-T16c1 à c3, `web::bot_lists`, `web::bot_entries`, `store::bot_entries`, `/bot/lists`) : l'écran. Toutes les listes ensemble par défaut ; l'état se change sur la ligne, qui reste en place pour pouvoir se raviser ; note, doublons et
   suppression sur la page de l'entrée. La recherche ignore accents et casse, lit réponses, emails et notes de toutes les listes, archivées
   comprises, et montre alors aussi les doublons rangés : c'est par elle qu'on retrouve une personne sans fiche.
   Elle lit une forme stockée et indexée (migration 0146). Une liste archivée reste dans la navigation tant qu'elle a des
   nouvelles. Le nombre de nouvelles se recompte au chargement de la page.
+  « En faire une demande » (migration 0147) ouvre la demande comme le formulaire, avec les réponses hors adresse pour message ; une entrée
+  n'en donne qu'une, un doublon rangé peut avoir la sienne, et son état ne change pas. Ni accusé de réception (la personne n'attendait rien),
+  ni répartition : elle s'ouvre sous les yeux de qui l'a faite. Sans boîte en service pour le formulaire, le geste est refusé. L'export CSV
+  suit la recherche affichée, au plus 10 000 entrées et 8 Mio de textes (au-delà, il demande de préciser), un seul à la fois ; les formules y sont
+  neutralisées, même après un séparateur, et un doublon rangé que la recherche trouve y est signalé.
 
 ### Rien de perdu depuis Intercom
 

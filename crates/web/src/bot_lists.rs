@@ -5,6 +5,7 @@
 use askama::Template;
 use axum::body::Bytes;
 use axum::extract::{FromRequestParts, Path, RawQuery, State};
+use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -20,6 +21,9 @@ use crate::admin_tags::field;
 use crate::bot_entries::{Row, row};
 use crate::help_history::parameter;
 use crate::inbox::Nav;
+use crate::rate_limit::Verdict;
+use crate::reports::{csv_file, quoted};
+use crate::response_list::language_name;
 use crate::session::Signed;
 use crate::{AppState, assets, i18n, no_store, render, with_nav};
 
@@ -64,6 +68,10 @@ impl Filter {
 
     /// La même recherche, dans cette liste et à partir de là.
     fn address(&self, list: Option<BotListId>, after: Option<Place>) -> String {
+        format!("/bot/lists?{}", self.query(list, after))
+    }
+
+    fn query(&self, list: Option<BotListId>, after: Option<Place>) -> String {
         let mut query = url::form_urlencoded::Serializer::new(String::new());
         let list = list.map(|id| id.as_uuid().to_string());
         let after = after.map(|place| place.code());
@@ -75,7 +83,7 @@ impl Filter {
                 query.append_pair(name, value);
             }
         }
-        format!("/bot/lists?{}", query.finish())
+        query.finish()
     }
 }
 
@@ -116,6 +124,8 @@ struct ListsPage<'a> {
     rows: Vec<Row>,
     newest: Option<String>,
     older: Option<String>,
+    /// L'export de cette recherche ; `None` : rien à exporter.
+    csv: Option<String>,
     manages: bool,
     refused: Refused,
 }
@@ -151,6 +161,7 @@ pub(crate) fn explained(error: &ListError) -> (StatusCode, Option<&'static str>)
         ListError::NameTaken => "lists-taken",
         ListError::Full => "lists-full",
         ListError::Stale | ListError::Grouped | ListError::CannotGroup => "lists-stale",
+        ListError::CannotAsk => "lists-cannot-ask",
         ListError::Gone => return (StatusCode::NOT_FOUND, None),
         ListError::AuditEntry(_) | ListError::Audit(_) | ListError::Store(_) => {
             tracing::error!(%error, "listes sans demande : erreur");
@@ -193,7 +204,12 @@ async fn show(state: &AppState, headers: &HeaderMap, team: &Team, filter: Filter
             statuses: EntryStatus::ALL.map(|status| (status, status_key(status), filter.asked.status == Some(status))),
             any_status: filter.asked.status.is_none(),
             too_long: filter.too_long,
-            rows: page.entries.into_iter().map(|entry| row(&tr, entry, here.is_none())).collect(),
+            csv: page.entries.first().map(|_| format!("/bot/lists/csv?{}", filter.query(here, None))),
+            rows: page
+                .entries
+                .into_iter()
+                .map(|entry| row(&tr, &state.settings.conversation_prefix, entry, here.is_none()))
+                .collect(),
             newest: filter.asked.after.map(|_| filter.address(here, None)),
             older: last.map(|place| filter.address(here, Some(place))),
             manages: team.edit.is_some(),
@@ -215,6 +231,52 @@ pub(crate) async fn page(
 ) -> Response {
     let Some(filter) = Filter::read(query.as_deref()) else { return StatusCode::NOT_FOUND.into_response() };
     show(&state, &headers, &team, filter, Refused::default()).await
+}
+
+/// Les entrées de cette recherche, sans pages, pour un tableur. Même droit que l'écran ; limité par compte et noté au journal, comme
+/// l'export des chiffres.
+pub(crate) async fn export(
+    State(state): State<AppState>,
+    team: Team,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let Some(filter) = Filter::read(query.as_deref()).filter(|filter| !filter.too_long) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let tr = state.i18n.negotiate(&headers);
+    if state.exports.hit(team.principal.agent(), state.clock.now()) == Verdict::Limited {
+        return no_store((StatusCode::TOO_MANY_REQUESTS, tr.msg("reports-export-limited")).into_response());
+    }
+    // Chacun son tour : le fichier est fait en mémoire.
+    let _turn = state.list_exports.acquire().await;
+    let read = async {
+        let mut conn = state.pool.acquire().await?;
+        let Some(lines) = bot_entries::export(&mut conn, &team.handle, &filter.asked).await? else { return Ok(None) };
+        // Pas d'export sans sa ligne d'audit.
+        bot_lists::exported(&mut conn, &team.handle, filter.asked.list, lines.len()).await?;
+        Ok::<_, ListError>(Some(lines))
+    };
+    let lines = match read.await {
+        Ok(Some(lines)) => lines,
+        Ok(None) => {
+            let said = tr.with("lists-export-many", limits::BOT_LIST_EXPORT_MAX);
+            return no_store((StatusCode::CONFLICT, said).into_response());
+        }
+        Err(error) => return internal(&error),
+    };
+    let titles = ["sent", "list", "status", "language", "text", "email", "note", "times", "grouped"];
+    let head = titles.map(|title| quoted(&tr.msg(&format!("lists-csv-{title}")))).to_vec();
+    let rows = lines.iter().map(|line| {
+        let (status, language) = (tr.msg(status_key(line.status)), language_name(&tr, line.locale.as_str()));
+        let note = line.note.as_deref().unwrap_or_default();
+        let cells = [&line.at, &line.list_name, &status, &language, &line.text, &line.email, note];
+        let grouped = if line.grouped { tr.msg("lists-csv-grouped-yes") } else { String::new() };
+        cells.map(quoted).into_iter().chain([(line.duplicates + 1).to_string(), quoted(&grouped)]).collect()
+    });
+    let headers =
+        [(CONTENT_TYPE, "text/csv; charset=utf-8"), (CONTENT_DISPOSITION, "attachment; filename=\"waqf-lists.csv\"")];
+    no_store((headers, csv_file(std::iter::once(head).chain(rows), &tr)).into_response())
 }
 
 /// La réponse à un geste sur une liste : la page de la liste, ou le refus au-dessus du nom tapé.
@@ -313,6 +375,7 @@ mod tests {
             (ListError::Stale, (conflict, Some("lists-stale"))),
             (ListError::Grouped, (conflict, Some("lists-stale"))),
             (ListError::CannotGroup, (conflict, Some("lists-stale"))),
+            (ListError::CannotAsk, (conflict, Some("lists-cannot-ask"))),
             (ListError::Gone, (StatusCode::NOT_FOUND, None)),
             (ListError::Store(RepoError::Corrupt), (StatusCode::INTERNAL_SERVER_ERROR, None)),
         ] {

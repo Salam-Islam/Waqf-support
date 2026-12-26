@@ -184,6 +184,7 @@ struct AppState {
     uploads: Arc<tokio::sync::Semaphore>,
     /// Export des données d'une personne en cours (P2-T8b6), au plus `CONTACT_EXPORT_SCREENS_AT_ONCE`.
     person_exports: Arc<tokio::sync::Semaphore>,
+    list_exports: Arc<tokio::sync::Semaphore>,
     /// Aperçus d'articles en cours (P4-T1f), au plus `ARTICLE_PREVIEWS_MAX`.
     kb_previews: Arc<tokio::sync::Semaphore>,
     /// Aperçus du bot en cours (P5-T5b), au plus `BOT_PREVIEWS_MAX`.
@@ -363,6 +364,7 @@ fn build(
         blobs: options.blobs,
         uploads: Arc::new(tokio::sync::Semaphore::new(limits::REPLY_FILE_UPLOADS_MAX)),
         person_exports: Arc::new(tokio::sync::Semaphore::new(limits::CONTACT_EXPORT_SCREENS_AT_ONCE)),
+        list_exports: Arc::new(tokio::sync::Semaphore::new(limits::BOT_LIST_EXPORTS_AT_ONCE)),
         reports: options.reports,
         help: Arc::new(help_media::Help::new(options.help)),
         contact_form,
@@ -545,6 +547,7 @@ fn build(
             "/bot/lists",
             get(bot_lists::page).post(bot_lists::create).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
         )
+        .route("/bot/lists/csv", get(bot_lists::export))
         .route(
             "/bot/lists/{id}/{gesture}",
             post(bot_lists::gesture).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),

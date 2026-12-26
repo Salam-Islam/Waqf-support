@@ -3,7 +3,7 @@
 //! être fabriquée sans passer par ces fonctions. Rien ici n'est `Clone` ni `Copy` (relecture de sécurité, M1) :
 //! une capacité vaut pour une commande et ne se garde pas dans un état durable.
 
-use crate::contact_form::AdmittedRequest;
+use crate::contact_form::{AdmittedRequest, ListRequest};
 use crate::ids::AgentId;
 use crate::rights::{Access, Extras, Right};
 use crate::role::Role;
@@ -360,6 +360,11 @@ impl CanIngest {
     /// Ouverture d'une demande par le formulaire de contact (P3-T1b) : exige une demande admise, donc une preuve de travail
     /// vérifiée. Invisible hors de `domain` : seul `AdmittedRequest::open` s'en sert, et n'en rend que des décisions.
     pub(crate) fn for_admitted_request(_admitted: &AdmittedRequest) -> Self {
+        Self { _p: Private }
+    }
+
+    /// Entrée d'une liste devenue demande (P5-T16c3) : `ListRequest` exige lui-même `CanHandleLists`.
+    pub(crate) fn for_list_request(_request: &ListRequest) -> Self {
         Self { _p: Private }
     }
 

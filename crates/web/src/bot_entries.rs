@@ -6,10 +6,10 @@ use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::ListEntryId;
 use domain::bot::list::EntryStatus;
 use domain::note::NoteBody;
 use domain::search::SearchText;
+use domain::{ConversationNumber, ConversationPrefix, ListEntryId};
 use store::bot_entries::{self, Asked, Entry};
 use store::bot_lists::{self, ListError, Seen};
 use store::conversation::RepoError;
@@ -39,6 +39,10 @@ pub(crate) struct Row {
     /// L'entrée gardée, si celle-ci est un doublon rangé.
     pub(crate) under: Option<String>,
     pub(crate) duplicates: i64,
+    /// Numéro de la demande qu'elle est devenue.
+    pub(crate) request: Option<String>,
+    /// On peut encore en faire une demande.
+    pub(crate) askable: bool,
     pub(crate) answers: Vec<Given>,
     /// Sur la page de l'entrée : pas de lien vers elle-même.
     pub(crate) alone: bool,
@@ -46,7 +50,7 @@ pub(crate) struct Row {
     pub(crate) stale: bool,
 }
 
-pub(crate) fn row(tr: &i18n::Tr<'_>, entry: Entry, mixed: bool) -> Row {
+pub(crate) fn row(tr: &i18n::Tr<'_>, prefix: &ConversationPrefix, entry: Entry, mixed: bool) -> Row {
     Row {
         id: entry.seen.id.as_uuid().to_string(),
         revision: entry.seen.revision,
@@ -60,6 +64,8 @@ pub(crate) fn row(tr: &i18n::Tr<'_>, entry: Entry, mixed: bool) -> Row {
         note: entry.note,
         under: entry.under.map(|id| id.as_uuid().to_string()),
         duplicates: entry.duplicates,
+        askable: entry.answerable && entry.request.is_none(),
+        request: entry.request.map(|number| number.to_text(prefix)),
         answers: entry.answers.iter().map(|answer| given(tr, answer)).collect(),
         alone: false,
         stale: false,
@@ -132,12 +138,13 @@ async fn show(
         (None, Err(_)) => (StatusCode::OK, Some("search-too-long")),
         (None, Ok(_)) => (StatusCode::OK, None),
     };
+    let prefix = &state.settings.conversation_prefix;
     let mut page = with_nav(state, headers, &team.principal, "/bot", |tr, csrf_token, nav| {
-        let rows = |entries: Vec<Entry>| entries.into_iter().map(|entry| row(&tr, entry, false)).collect();
+        let rows = |entries: Vec<Entry>| entries.into_iter().map(|entry| row(&tr, prefix, entry, false)).collect();
         let more_found = found.as_ref().is_some_and(|page| page.more);
         let (more_duplicates, duplicates) = (duplicates.more, rows(duplicates.entries));
         let found = found.map(|page| rows(page.entries));
-        let r = Row { alone: true, ..row(&tr, entry, true) };
+        let r = Row { alone: true, ..row(&tr, prefix, entry, true) };
         let note = again.note.or_else(|| r.note.clone()).unwrap_or_default();
         let saved = r.note.clone().filter(|saved| *saved != note);
         render(&EntryPage {
@@ -191,7 +198,8 @@ async fn line(
         Err(error) => return internal(&error),
     };
     let tr = state.i18n.negotiate(headers);
-    let r = Row { stale, ..row(&tr, entry, mixed) };
+    let prefix = &state.settings.conversation_prefix;
+    let r = Row { stale, ..row(&tr, prefix, entry, mixed) };
     let mut part = render(&RowPart { tr, r });
     if stale && part.status().is_success() {
         *part.status_mut() = StatusCode::CONFLICT;
@@ -232,7 +240,7 @@ fn seen(id: &str, revision: &str) -> Option<Seen> {
     Some(Seen { id: ListEntryId::parse(id).ok()?, revision: revision.parse().ok()? })
 }
 
-/// `status`, `note`, `group`, `ungroup` ou `delete`.
+/// `status`, `note`, `group`, `ungroup`, `delete` ou `request` (en faire une demande).
 pub(crate) async fn gesture(
     State(state): State<AppState>,
     team: Team,
@@ -245,6 +253,15 @@ pub(crate) async fn gesture(
     // cache pas celle qu'un collègue vient d'écrire.
     let read = field(&form, "noted").replace("\r\n", "\n");
     let typed = Some(field(&form, "note")).filter(|note| gesture == "note" || note.replace("\r\n", "\n") != read);
+    if gesture == "request" {
+        let (status, why) = match request(&state, &team, entry).await {
+            Ok(number) => return go(&format!("/c/{}", number.to_text(&state.settings.conversation_prefix))),
+            Err((status, None)) => return status.into_response(),
+            Err((status, Some(why))) => (status, why),
+        };
+        let again = Again { error: Some((status, why)), note: typed };
+        return show(&state, &headers, &team, entry.id, (String::new(), again)).await;
+    }
     let Some(asks) = asks(&gesture, &form) else {
         if gesture != "note" {
             return StatusCode::NOT_FOUND.into_response();
@@ -290,6 +307,26 @@ pub(crate) async fn gesture(
             go(&address(back))
         }
     }
+}
+
+/// « En faire une demande » : son numéro, ou le refus à dire. Sans boîte en service pour le formulaire, aucune réponse ne partirait.
+async fn request(
+    state: &AppState,
+    team: &Team,
+    entry: Seen,
+) -> Result<ConversationNumber, (StatusCode, Option<&'static str>)> {
+    let off = (StatusCode::CONFLICT, Some("lists-request-off"));
+    let mailbox = state.contact_form.as_ref().ok_or(off)?.mailbox();
+    let failed = |error: &dyn std::fmt::Display| {
+        tracing::error!(%error, "listes sans demande : demande impossible");
+        (StatusCode::INTERNAL_SERVER_ERROR, None)
+    };
+    if !store::mailboxes::is_live(&state.pool, mailbox).await.map_err(|error| failed(&error))? {
+        return Err(off);
+    }
+    let mut conn = state.pool.acquire().await.map_err(|error| failed(&error))?;
+    let done = bot_lists::request(&mut conn, &team.handle, entry, mailbox, state.clock.now()).await;
+    done.map_err(|error| explained(&error))
 }
 
 fn address(id: ListEntryId) -> String {

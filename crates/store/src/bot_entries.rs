@@ -7,7 +7,7 @@ use domain::authz::CanHandleLists;
 use domain::bot::graph::BlockId;
 use domain::bot::list::{EntryStatus, ListName};
 use domain::search::{SearchText, normalize};
-use domain::{BotListId, ListEntryId, Locale, Timestamp, limits};
+use domain::{BotListId, ConversationNumber, ListEntryId, Locale, Timestamp, limits};
 use sqlx::PgConnection;
 
 use crate::bot_lists::Seen;
@@ -32,6 +32,10 @@ pub struct Entry {
     pub under: Option<ListEntryId>,
     /// Doublons rangés sous elle.
     pub duplicates: i64,
+    /// Numéro de la demande qu'elle est devenue.
+    pub request: Option<ConversationNumber>,
+    /// La personne a laissé son adresse et un texte : on peut en faire une demande.
+    pub answerable: bool,
     /// Dans l'ordre du parcours, toujours jugées sur leur version.
     pub answers: Vec<GivenAnswer>,
 }
@@ -56,7 +60,7 @@ impl Place {
 }
 
 /// Les entrées demandées, de la plus récente à la plus ancienne.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Asked {
     pub list: Option<BotListId>,
     pub status: Option<EntryStatus>,
@@ -76,12 +80,76 @@ pub struct Page {
 
 /// Une page d'au plus `BOT_LIST_PAGE` entrées ; sans recherche, les doublons rangés n'y sont pas.
 pub async fn page(conn: &mut PgConnection, _cap: &CanHandleLists, asked: &Asked) -> Result<Page, RepoError> {
-    // Des mots faits seulement de signes que la recherche ignore ne trouvent rien, plutôt que tout.
-    if asked.words.as_ref().is_some_and(|words| normalize(words.as_str()).trim().is_empty()) {
+    if finds_nothing(asked) {
         return Ok(Page { entries: Vec::new(), more: false });
     }
-    let rows = rows(conn, asked, None, None).await?;
+    let rows = rows(conn, asked, None, None, limits::BOT_LIST_PAGE).await?;
     cut(conn, rows).await
+}
+
+/// Une ligne de l'export CSV. Pas de `Debug` : données personnelles.
+pub struct Line {
+    pub at: String,
+    pub list_name: String,
+    pub status: EntryStatus,
+    pub locale: Locale,
+    /// Elle-même un doublon rangé : seule une recherche de mots en montre.
+    pub grouped: bool,
+    /// Doublons rangés sous elle.
+    pub duplicates: i64,
+    pub text: String,
+    pub email: String,
+    pub note: Option<String>,
+}
+
+/// Toutes les entrées de cette recherche, celles que l'écran montre page à page, lues par paquets ; `None` : plus de
+/// `BOT_LIST_EXPORT_MAX`, ou plus de `BOT_LIST_EXPORT_MAX_BYTES` de textes.
+pub async fn export(
+    conn: &mut PgConnection,
+    _cap: &CanHandleLists,
+    asked: &Asked,
+) -> Result<Option<Vec<Line>>, RepoError> {
+    if finds_nothing(asked) {
+        return Ok(Some(Vec::new()));
+    }
+    let line = |row: Row| -> Result<Line, RepoError> {
+        let said = |email: bool, between: &str| {
+            let of_kind = row.answers.iter().zip(&row.emails).filter(|(_, is_email)| **is_email == email);
+            of_kind.map(|(value, _)| value.as_str()).collect::<Vec<_>>().join(between)
+        };
+        Ok(Line {
+            text: said(false, "\n\n"),
+            email: said(true, ", "),
+            at: row.at,
+            list_name: row.list_name,
+            status: EntryStatus::parse(&row.status).ok_or(RepoError::Corrupt)?,
+            locale: Locale::parse(&row.locale).map_err(|_| RepoError::Corrupt)?,
+            grouped: row.under.is_some(),
+            duplicates: row.duplicates,
+            note: row.note,
+        })
+    };
+    let (mut lines, mut bytes, mut asked) = (Vec::new(), 0_usize, asked.clone());
+    loop {
+        let rows = rows(conn, &asked, None, None, limits::BOT_LIST_EXPORT_BATCH).await?;
+        let Some(last) = rows.last() else { return Ok(Some(lines)) };
+        let id = ListEntryId::parse(&last.id).map_err(|_| RepoError::Corrupt)?;
+        asked.after = Some(Place { sent_us: last.sent_us, id });
+        for row in rows {
+            let line = line(row)?;
+            bytes =
+                bytes.saturating_add(line.text.len() + line.email.len() + line.note.as_ref().map_or(0, String::len));
+            lines.push(line);
+        }
+        if lines.len() > limits::BOT_LIST_EXPORT_MAX || bytes > limits::BOT_LIST_EXPORT_MAX_BYTES {
+            return Ok(None);
+        }
+    }
+}
+
+/// Des mots faits seulement de signes que la recherche ignore ne trouvent rien, plutôt que tout.
+fn finds_nothing(asked: &Asked) -> bool {
+    asked.words.as_ref().is_some_and(|words| normalize(words.as_str()).trim().is_empty())
 }
 
 async fn cut(conn: &mut PgConnection, mut rows: Vec<Row>) -> Result<Page, RepoError> {
@@ -92,13 +160,13 @@ async fn cut(conn: &mut PgConnection, mut rows: Vec<Row>) -> Result<Page, RepoEr
 
 /// Cette entrée, rangée ou non ; `None` : supprimée ou effacée.
 pub async fn one(conn: &mut PgConnection, _cap: &CanHandleLists, id: ListEntryId) -> Result<Option<Entry>, RepoError> {
-    let rows = rows(conn, &Asked::default(), Some(id), None).await?;
+    let rows = rows(conn, &Asked::default(), Some(id), None, 1).await?;
     Ok(titled(conn, rows).await?.pop())
 }
 
 /// Les plus récents doublons rangés sous cette entrée, au plus `BOT_LIST_PAGE`.
 pub async fn duplicates(conn: &mut PgConnection, _cap: &CanHandleLists, kept: ListEntryId) -> Result<Page, RepoError> {
-    let rows = rows(conn, &Asked::default(), None, Some(kept)).await?;
+    let rows = rows(conn, &Asked::default(), None, Some(kept), limits::BOT_LIST_PAGE).await?;
     cut(conn, rows).await
 }
 
@@ -116,16 +184,19 @@ struct Row {
     note: Option<String>,
     under: Option<String>,
     duplicates: i64,
+    request: Option<i64>,
     questions: Vec<i64>,
     answers: Vec<String>,
+    emails: Vec<bool>,
 }
 
-/// Une de plus que la page : il y en a donc d'autres.
+/// Une de plus que `limit` : il y en a donc d'autres.
 async fn rows(
     conn: &mut PgConnection,
     asked: &Asked,
     only: Option<ListEntryId>,
     under: Option<ListEntryId>,
+    limit: usize,
 ) -> Result<Vec<Row>, RepoError> {
     let uuid = |id: ListEntryId| id.as_uuid().to_string();
     let rows = sqlx::query_as(
@@ -134,7 +205,9 @@ async fn rows(
                 (extract(epoch FROM e.created_at) * 1000000)::bigint AS sent_us, e.status, e.note, e.merged_into::text AS under,
                 (SELECT count(*) FROM bot_list_entries d WHERE d.merged_into = e.id) AS duplicates,
                 array(SELECT a.question FROM bot_list_answers a WHERE a.entry_id = e.id ORDER BY a.rank) AS questions,
-                array(SELECT a.value FROM bot_list_answers a WHERE a.entry_id = e.id ORDER BY a.rank) AS answers
+                array(SELECT a.value FROM bot_list_answers a WHERE a.entry_id = e.id ORDER BY a.rank) AS answers,
+                array(SELECT a.is_email FROM bot_list_answers a WHERE a.entry_id = e.id ORDER BY a.rank) AS emails,
+                (SELECT c.number FROM conversations c WHERE c.id = e.conversation_id) AS request
          FROM bot_list_entries e JOIN bot_lists l ON l.id = e.list_id
          WHERE ($1::uuid IS NULL OR e.list_id = $1::uuid) AND ($2::text IS NULL OR e.status = $2)
            AND ($3::text IS NULL OR e.id IN (SELECT a.entry_id FROM bot_list_answers a WHERE a.value_search LIKE $3
@@ -152,13 +225,17 @@ async fn rows(
     .bind(asked.after.map(|place| uuid(place.id)))
     .bind(only.map(uuid))
     .bind(under.map(uuid))
-    .bind(i64::try_from(limits::BOT_LIST_PAGE).unwrap_or(i64::MAX).saturating_add(1))
+    .bind(i64::try_from(limit).unwrap_or(i64::MAX).saturating_add(1))
     .bind(asked.beside.map(uuid))
     // Planifiée avec les vraies valeurs, comme la recherche de demandes : la plupart des filtres sont absents.
     .persistent(false)
     .fetch_all(conn)
     .await?;
     Ok(rows)
+}
+
+pub(crate) fn number(read: i64) -> Result<ConversationNumber, RepoError> {
+    u64::try_from(read).ok().and_then(|n| ConversationNumber::new(n).ok()).ok_or(RepoError::Corrupt)
 }
 
 /// Les entrées dans le même ordre, leurs intitulés lus une fois par version suivie.
@@ -202,6 +279,8 @@ fn entry(row: Row) -> Result<(Entry, Vec<(BlockId, String)>), RepoError> {
         note: row.note,
         under: row.under.map(|id| ListEntryId::parse(&id).map_err(|_| RepoError::Corrupt)).transpose()?,
         duplicates: row.duplicates,
+        request: row.request.map(number).transpose()?,
+        answerable: row.emails.contains(&true) && row.emails.contains(&false),
         answers: row
             .answers
             .into_iter()

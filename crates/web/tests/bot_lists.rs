@@ -6,14 +6,16 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
-use domain::{AgentId, Timestamp};
+use domain::contact_form::DisposableDomains;
+use domain::proof_of_work::Difficulty;
+use domain::{AgentId, EmailAddress, Timestamp};
 use sqlx::PgPool;
 use store::sessions;
 use testkit::FakeClock;
 use tower::ServiceExt;
 use web::client_ip::ClientIpSource;
 use web::session::new_session_token;
-use web::{CsrfKey, IpHashKey, PublicOrigin, Settings};
+use web::{ContactForm, CsrfKey, IpHashKey, PublicOrigin, Settings};
 
 type R<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -49,12 +51,9 @@ async fn signed_in(pool: &PgPool, role: &str) -> R<String> {
     Ok(format!("__Host-sid={}", token.as_str()))
 }
 
-/// Deux listes, et trois entrées : deux idées et un mot, chacune avec un texte (question 2) et une adresse (question 3).
-async fn site() -> R<Site> {
-    let (pool, db) = testkit::db::fresh().await?;
-    testkit::bot::raw_asking(&pool).await?;
+fn settings() -> R<Settings> {
     let origin = PublicOrigin::parse(ORIGIN)?;
-    let settings = Settings {
+    Ok(Settings {
         client_ip: ClientIpSource::parse("proxy", &origin)?,
         public_origin: origin,
         ip_hash_key: IpHashKey::from_hex(&"21".repeat(32))?,
@@ -64,8 +63,30 @@ async fn site() -> R<Site> {
         allowed_links: domain::response::AllowedLinks::default(),
         reply_cancel: domain::reply::CancelWindow::default(),
         sla: domain::sla::SlaPolicy::default(),
-    };
-    let app = web::router(settings, pool.clone(), Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?)))?;
+    })
+}
+
+fn clock() -> R<Arc<FakeClock>> {
+    Ok(Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?)))
+}
+
+/// Le même site, formulaire de contact ouvert ; sa boîte est `contact@example.org`.
+fn with_form(pool: &PgPool) -> R<Router> {
+    let form = ContactForm::new(
+        ContactForm::origins(&[ORIGIN.to_owned()])?,
+        DisposableDomains::default(),
+        Difficulty::default(),
+        EmailAddress::parse("contact@example.org")?,
+        None,
+    );
+    Ok(web::router_with_contact_form(settings()?, pool.clone(), clock()?, form)?)
+}
+
+/// Deux listes, et trois entrées : deux idées et un mot, chacune avec un texte (question 2) et une adresse (question 3).
+async fn site() -> R<Site> {
+    let (pool, db) = testkit::db::fresh().await?;
+    testkit::bot::raw_asking(&pool).await?;
+    let app = web::router(settings()?, pool.clone(), clock()?)?;
     sqlx::query(
         "INSERT INTO bot_lists (id, name, created_at) VALUES ($1::uuid, 'Idées <b>', now()), ($2::uuid, 'Mots', now())",
     )
@@ -382,5 +403,79 @@ async fn ac_p5_t16_lists_managed_from_the_screen() -> R {
     // Base illisible : une erreur, jamais « aucune liste ».
     sqlx::query("ALTER TABLE bot_lists RENAME TO bot_lists_gone").execute(&site.pool).await?;
     assert_eq!(site.get(PAGE, &site.admin).await?.0, StatusCode::INTERNAL_SERVER_ERROR);
+    Ok(())
+}
+
+/// Une case qui commence comme une formule reste du texte ; l'export suit la recherche et se note au journal, sans les mots cherchés.
+#[tokio::test]
+async fn ac_p5_t16_csv_formula_neutralised() -> R {
+    let site = site().await?;
+    for (id, said) in [(DARK, "=1+1"), (NIGHT, "\t@SUM(A1)\nsuite \"citée\""), (ASR, "+33")] {
+        sqlx::query("UPDATE bot_list_answers SET value = $2 WHERE entry_id = $1::uuid AND NOT is_email")
+            .bind(id)
+            .bind(said)
+            .execute(&site.pool)
+            .await?;
+    }
+    sqlx::query("UPDATE bot_list_entries SET note = '-2' WHERE id = $1::uuid").bind(DARK).execute(&site.pool).await?;
+    let csv = format!("{PAGE}/csv");
+    assert!(site.get(&format!("{PAGE}?q=%40SUM"), &site.agent).await?.1.contains(&format!("{csv}?q=%40SUM")));
+    assert_eq!(site.get(&csv, &site.viewer).await?.0, StatusCode::NOT_FOUND);
+    let (status, file) = site.get(&format!("{csv}?list={IDEAS}"), &site.agent).await?;
+    let lines = concat!(
+        "\u{feff}\"Envoyée le (UTC)\";\"Liste\";\"État\";\"Langue\";\"Texte\";\"Adresse\";\"Note de l’équipe\";\"Nombre d’envois\";\"Doublon rangé\"\r\n",
+        "\"2026-11-30 10:02\";\"Idées <b>\";\"Nouvelle\";\"Français\";\"'\t'@SUM(A1)\nsuite \"\"citée\"\"\";\"p2@example.net\";\"\";1;\"\"\r\n",
+        "\"2026-11-30 10:01\";\"Idées <b>\";\"Nouvelle\";\"Français\";\"'=1+1\";\"p1@example.net\";\"'-2\";1;\"\"\r\n",
+    );
+    assert_eq!((status, file.as_str()), (StatusCode::OK, lines));
+    let found = site.get(&format!("{csv}?q=p3%40example.net"), &site.agent).await?.1;
+    assert!(found.contains("\"'+33\"") && found.lines().count() == 2, "{found}");
+    let logged = "SELECT string_agg(details::text || coalesce(target, ''), ' ' ORDER BY seq) FROM audit.audit_log
+                  WHERE action = 'bot.lists.exported'";
+    let logged = site.one(logged).await?;
+    assert!(logged.contains(IDEAS) && !logged.contains("example"), "{logged}");
+    assert_eq!(site.get(&format!("{csv}?q={}", "a".repeat(101)), &site.agent).await?.0, StatusCode::NOT_FOUND);
+    for _ in 2..domain::limits::REPORT_EXPORT_MAX_PER_WINDOW {
+        assert_eq!(site.get(&csv, &site.agent).await?.0, StatusCode::OK);
+    }
+    assert_eq!(site.get(&csv, &site.agent).await?.0, StatusCode::TOO_MANY_REQUESTS);
+    Ok(())
+}
+
+/// « En faire une demande » mène à la demande ; sans boîte en service pour le formulaire, on le dit et rien n'est créé.
+#[tokio::test]
+async fn ac_p5_t16_entry_becomes_a_request_from_the_screen() -> R {
+    let mut site = site().await?;
+    let button = format!("{}/request", entry(DARK));
+    assert!(site.get(&entry(DARK), &site.agent).await?.1.contains(&button));
+    assert_eq!(site.post(&button, &site.viewer, "revision=0").await?.0, StatusCode::NOT_FOUND);
+    let off = "Aucune boîte email n’est en service";
+    let (status, html) = site.on(DARK, "request", "revision=0&note=gardee").await?;
+    assert!(status == StatusCode::CONFLICT && html.contains(off) && html.contains("gardee</textarea>"), "{html}");
+    site.app = with_form(&site.pool)?;
+    let (status, html) = site.on(DARK, "request", "revision=0").await?;
+    assert!(status == StatusCode::CONFLICT && html.contains(off), "boîte absente : {html}");
+    sqlx::query(
+        "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, plus_addressing)
+         VALUES ('contact@example.org', 'reply.example.org', 'imap.example.org', 993, 'smtp.example.org', 587, 'mailbox-a', true)",
+    )
+    .execute(&site.pool)
+    .await?;
+    sqlx::query("UPDATE mailboxes SET send_mode = 'live'").execute(&site.pool).await?;
+    assert_eq!(site.on(DARK, "request", "revision=7").await?.0, StatusCode::CONFLICT);
+    let (status, to) = site.on(DARK, "request", "revision=0").await?;
+    assert!(status == StatusCode::OK && to.starts_with("/c/WS-"), "{to}");
+    assert_eq!(site.on(DARK, "request", "revision=0").await?.1, to);
+    assert_eq!(site.one("SELECT count(*)::text FROM conversations WHERE mailbox_id IS NOT NULL").await?, "1");
+    let html = site.get(&entry(DARK), &site.agent).await?.1;
+    assert!(html.contains(&format!(r#"href="{to}""#)) && !html.contains(&button), "{html}");
+    assert!(site.get(PAGE, &site.agent).await?.1.contains(&format!(r#"href="{to}""#)));
+    let (status, html) = site.get(&to, &site.agent).await?;
+    assert!(status == StatusCode::OK && html.contains("sombre"), "{html}");
+    // Sans adresse, pas de bouton ; forcé, le geste est refusé.
+    sqlx::query("DELETE FROM bot_list_answers WHERE is_email").execute(&site.pool).await?;
+    assert!(!site.get(&entry(NIGHT), &site.agent).await?.1.contains("/request"));
+    let (status, html) = site.on(NIGHT, "request", "revision=0").await?;
+    assert!(status == StatusCode::CONFLICT && html.contains("n’a plus d’adresse"), "{html}");
     Ok(())
 }

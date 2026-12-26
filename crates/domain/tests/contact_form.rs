@@ -6,15 +6,19 @@ use std::cell::Cell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Duration;
 
+use domain::authz::{AccountState, Principal, can_handle_lists};
 use domain::bot::graph::Filed;
 use domain::bot::graph::joined::Joined;
 use domain::contact_form::{
-    ContactMessage, ContactMessageError, DisposableDomains, DomainListError, IdempotencyKey, Refusal, Submission,
+    ContactMessage, ContactMessageError, DisposableDomains, DomainListError, IdempotencyKey, ListRequest, Refusal,
+    Submission,
 };
 use domain::conversation::{Actor, Priority};
 use domain::decide::{Event, State, apply};
 use domain::proof_of_work::{ChallengeCrypto, Difficulty, ProofError, issue, verify};
-use domain::{ConversationId, EmailError, Locale, TagId, Timestamp, limits};
+use domain::rights::Extras;
+use domain::role::Role;
+use domain::{AgentId, ConversationId, EmailError, Locale, TagId, Timestamp, limits};
 use proptest::prelude::*;
 
 const NONCE: [u8; 16] = [7; 16];
@@ -469,4 +473,24 @@ fn ac_p3_t1d_rate_limits_match_spec() {
     assert_eq!(limits::WIDGET_UPLOAD_STALL_MAX, std::time::Duration::from_secs(15));
     assert_eq!(limits::WIDGET_UPLOAD_MAX, minutes(3));
     const { assert!(limits::WIDGET_BODY_MAX_BYTES > limits::WIDGET_MESSAGE_RAW_MAX_BYTES) };
+}
+
+/// Une entrée de liste devient une demande comme au formulaire : le message réunit ses textes, l'adresse reste déclarée.
+#[test]
+fn ac_p5_t16_list_request_opens_like_the_form() {
+    let agent = AgentId::parse("0190a8f0-0000-7000-8000-000000000001").unwrap();
+    let cap =
+        can_handle_lists(&Principal::new(agent, Role::Agent, Extras::EMPTY, AccountState::Active).unwrap()).unwrap();
+    let locale = Locale::parse("ar").unwrap();
+    let ask = |email: &str, texts: &[&str]| ListRequest::new(&cap, email, texts, locale);
+    let request =
+        ask("samira@example.net", &["Un thème sombre pour l'écran", "Merci beaucoup à toute l'équipe"]).unwrap();
+    assert_eq!(request.email().as_str(), "samira@example.net");
+    assert_eq!(request.message().as_str(), "Un thème sombre pour l'écran\n\nMerci beaucoup à toute l'équipe");
+    assert_eq!(request.language().as_ref().map(Locale::as_str), Some("fr"), "lue dans le texte, pas dans la page");
+    let id = ConversationId::parse("0190a8f0-0000-7000-8000-000000000002").unwrap();
+    let opening = request.open(id, now()).unwrap();
+    assert!(!opening.opened.events().is_empty() && opening.language.is_some());
+    assert_eq!(ask("samira", &["x"]).unwrap_err(), Refusal::Email(EmailError::MissingAt));
+    assert_eq!(ask("samira@example.net", &[]).unwrap_err(), Refusal::Message(ContactMessageError::Empty));
 }

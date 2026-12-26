@@ -204,6 +204,11 @@ impl Desk {
         self.form.ack_from.as_str()
     }
 
+    /// La boîte du formulaire : elle accuse réception et envoie les réponses.
+    pub(crate) fn mailbox(&self) -> &EmailAddress {
+        &self.form.ack_from
+    }
+
     pub(crate) fn privacy(&self, lang: &str) -> String {
         self.form.privacy.as_ref().map_or_else(|| privacy_page::address(lang), |urls| urls.of(lang).to_owned())
     }
