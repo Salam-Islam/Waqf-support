@@ -13,7 +13,8 @@ use axum::http::header::{CONTENT_SECURITY_POLICY, REFERRER_POLICY};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Redirect, Response};
 use domain::bot::Label;
-use domain::bot::graph::walk::{Visit, choose};
+use domain::bot::graph::trail::{Trail, VersionMark};
+use domain::bot::graph::walk::{Origin, Visit, choose};
 use domain::bot::graph::{Body, Channel, Choice, FlowId, FlowKind, Go, Graph, Screens, ScreensError, View, VisitPage};
 use domain::response::AllowedLinks;
 use domain::richtext::{Block, Inline};
@@ -29,6 +30,9 @@ use crate::frame::OwnPolicy;
 use crate::help_media::Peer;
 use crate::{AppState, assets, i18n, no_store, render};
 
+/// La page de démonstration (P5-T4d), que le bouton nomme à l'outil comme toute page visitée.
+pub(crate) const DEMO: &str = "/demo";
+
 /// Le bot d'exemple, neutre, seul bot du dépôt (F-BOT-1).
 const EXAMPLE: &[u8] = include_bytes!("../../../docs/bot-exemple.json");
 
@@ -41,11 +45,13 @@ pub(crate) struct Bot {
     graph: Graph,
     languages: Vec<Locale>,
     pages: Vec<(FlowId, Locale, Screens)>,
+    /// Désigne la version en marche dans le lien vers le formulaire ; `None` : bot d'exemple.
+    mark: Option<VersionMark>,
 }
 
 impl Bot {
     /// Tout ou rien : un seul parcours impossible à montrer refuse le bot.
-    fn new(exchange: &GraphExchange, served: &[Locale]) -> Result<Self, ScreensError> {
+    fn new(exchange: &GraphExchange, served: &[Locale], mark: Option<VersionMark>) -> Result<Self, ScreensError> {
         let graph = exchange.draft().graph().clone();
         let spoken = |l: &&Locale| LANGUAGES.iter().any(|(code, ..)| *code == l.as_str());
         let languages: Vec<Locale> = served.iter().filter(spoken).copied().collect();
@@ -55,7 +61,7 @@ impl Bot {
                 pages.push((flow.id, *locale, exchange.screens(flow.id, locale)?));
             }
         }
-        Ok(Self { graph, languages, pages })
+        Ok(Self { graph, languages, pages, mark })
     }
 
     fn speaks(&self, code: &str) -> bool {
@@ -87,7 +93,7 @@ impl Source {
     pub(crate) fn example() -> Option<Self> {
         let exchange = read_graph(EXAMPLE, &AllowedLinks::default(), &Label::parse("Exemple").ok()?).ok()?;
         let served: Vec<Locale> = LANGUAGES.iter().filter_map(|(code, ..)| Locale::parse(code).ok()).collect();
-        Some(Self::Example(Arc::new(Bot::new(&exchange, &served).ok()?)))
+        Some(Self::Example(Arc::new(Bot::new(&exchange, &served, None).ok()?)))
     }
 
     pub(crate) fn live() -> Self {
@@ -96,7 +102,7 @@ impl Source {
 
     /// `None` : rien à montrer. La version en marche se relit à chaque visite par son pointeur ; son contenu, gardé en
     /// mémoire, seulement quand le pointeur a changé, ou `BOT_LOAD_RETRY` après un échec.
-    async fn bot(&self, state: &AppState) -> Option<Arc<Bot>> {
+    pub(crate) async fn bot(&self, state: &AppState) -> Option<Arc<Bot>> {
         let kept = match self {
             Self::Example(bot) => return Some(Arc::clone(bot)),
             Self::Live(kept) => kept,
@@ -144,7 +150,8 @@ async fn loaded(
     let mut conn = pool.acquire().await.map_err(|e| e.to_string())?;
     let running = bot_live::load_running(&mut conn, &mut reader, links, now).await.map_err(|e| e.to_string())?;
     let Some(running) = running else { return Ok(None) };
-    let made = move || Bot::new(&running.exchange, &running.languages).map(|bot| (running.pointer, bot));
+    let made =
+        move || Bot::new(&running.exchange, &running.languages, Some(running.mark)).map(|bot| (running.pointer, bot));
     let made = tokio::task::spawn_blocking(made).await.map_err(|_| "écrans non calculés")?;
     made.map(Some).map_err(|e| e.to_string())
 }
@@ -155,11 +162,18 @@ struct Page<'a> {
     tr: i18n::Tr<'a>,
     /// Langues servies : code, sens, nom, adresse.
     languages: Vec<(&'static str, &'static str, &'static str, String)>,
+    asked: &'a Asked,
     /// `None` : langue non servie, la personne en choisit une autre.
     screens: Option<&'a Screens>,
+    mark: Option<VersionMark>,
 }
 
 impl Page<'_> {
+    /// Ce que le lien vers le formulaire dit du parcours suivi (P5-T4c2).
+    fn from(&self, origin: &Origin) -> Option<String> {
+        self.mark.map(|version| Trail { version, origin: *origin }.encode())
+    }
+
     /// Le premier écran en dernier (voir le gabarit).
     fn ordered<'s>(&self, screens: &'s Screens) -> impl Iterator<Item = (usize, &'s View)> {
         screens.views().iter().enumerate().skip(1).chain(screens.views().iter().enumerate().take(1))
@@ -167,21 +181,26 @@ impl Page<'_> {
 }
 
 /// Ce que l'adresse dit de la visite, déclaré par le visiteur : il choisit un parcours, jamais un droit.
-struct Asked {
+pub(crate) struct Asked {
     page: Option<VisitPage>,
     channel: Channel,
+    /// Ouvert depuis la démonstration, avec le bot d'exemple seulement.
+    pub(crate) demo: bool,
 }
 
 impl Asked {
-    fn read(uri: &Uri) -> Self {
+    pub(crate) fn read(state: &AppState, uri: &Uri) -> Self {
         let query = uri.query().unwrap_or_default().as_bytes();
         let find = |wanted: &str| url::form_urlencoded::parse(query).find(|(name, _)| name == wanted).map(|(_, v)| v);
         let channel = if find("channel").as_deref() == Some("app") { Channel::App } else { Channel::Site };
-        Self { page: find("page").and_then(|page| VisitPage::read(&page)), channel }
+        let page = find("page").and_then(|page| VisitPage::read(&page));
+        let demo = matches!(state.bot, Some(Source::Example(_)))
+            && page.as_ref().is_some_and(|page| page.as_prefix().as_str() == DEMO);
+        Self { page, channel, demo }
     }
 
-    /// La même visite dans une autre langue.
-    fn address(&self, lang: &str) -> String {
+    /// La même visite, dans cette langue : la requête d'une page du cadre.
+    pub(crate) fn address(&self, lang: &str) -> String {
         let mut query = url::form_urlencoded::Serializer::new(String::new());
         query.append_pair("lang", lang);
         if let Some(page) = &self.page {
@@ -192,12 +211,18 @@ impl Asked {
         }
         format!("?{}", query.finish())
     }
+
+    /// L'adresse du formulaire. Venu de la démonstration, il le reste : rien ne s'y envoie.
+    pub(crate) fn form(&self, lang: &str) -> String {
+        if self.demo { format!("/w/v1/form?lang={lang}&page={DEMO}") } else { format!("/w/v1/form?lang={lang}") }
+    }
 }
 
 pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: HeaderMap, peer: Peer) -> Response {
     let Some(desk) = &state.contact_form else { return StatusCode::NOT_FOUND.into_response() };
     let tr = asked_language(&state, &uri, &headers);
-    let form = no_store(Redirect::to(&format!("/w/v1/form?lang={}", tr.lang())).into_response());
+    let asked = Asked::read(&state, &uri);
+    let form = no_store(Redirect::to(&asked.form(tr.lang())).into_response());
     let Some(source) = &state.bot else { return form };
     // Mêmes limites que les pages du centre d'aide, comptées à part.
     if state.help.bot.hit(&state, &headers, peer).is_err() {
@@ -205,7 +230,6 @@ pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: Heade
     }
     let bot = tokio::time::timeout(limits::WIDGET_HOME_WAIT, source.bot(&state)).await;
     let Ok(Some(bot)) = bot else { return form };
-    let asked = Asked::read(&uri);
     let languages: Vec<_> = LANGUAGES
         .iter()
         .filter(|(code, ..)| bot.speaks(code))
@@ -213,7 +237,7 @@ pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: Heade
         .collect();
     let screens = if bot.speaks(tr.lang()) {
         let Ok(locale) = Locale::parse(tr.lang()) else { return form };
-        let found = bot.screens(&Visit { channel: asked.channel, page: asked.page, locale });
+        let found = bot.screens(&Visit { channel: asked.channel, page: asked.page.clone(), locale });
         if found.is_none() {
             return form;
         }
@@ -223,7 +247,7 @@ pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: Heade
     } else {
         None
     };
-    let mut response = no_store(render(&Page { tr, languages, screens }));
+    let mut response = no_store(render(&Page { tr, languages, asked: &asked, screens, mark: bot.mark }));
     let own = response.headers_mut();
     own.insert(CONTENT_SECURITY_POLICY, desk.home_policy());
     own.insert(REFERRER_POLICY, HeaderValue::from_static("strict-origin-when-cross-origin"));
@@ -251,12 +275,18 @@ mod tests {
             let exchange = read_graph(&bytes, &links, &Label::parse("Essai")?).map_err(|e| format!("{e:?}"))?;
             for (code, ..) in LANGUAGES {
                 let locale = Locale::parse(code)?;
-                let bot = Bot::new(&exchange, &[locale])?;
+                let bot = Bot::new(&exchange, &[locale], VersionMark::of(&[0xff; 32]))?;
                 let screens =
                     bot.screens(&Visit { channel: Channel::Site, page: None, locale }).ok_or("aucun parcours")?;
-                let page =
-                    Page { tr: i18n::I18n::load()?.of_address(code), languages: Vec::new(), screens: Some(screens) }
-                        .render()?;
+                let asked = Asked { page: None, channel: Channel::Site, demo: false };
+                let page = Page {
+                    tr: i18n::I18n::load()?.of_address(code),
+                    languages: Vec::new(),
+                    asked: &asked,
+                    screens: Some(screens),
+                    mark: bot.mark,
+                }
+                .render()?;
                 let written = page.split_once("<section").ok_or("aucun écran")?.1.len();
                 assert!(written <= screens.weight(), "{code} : {written} > {}", screens.weight());
                 assert!(!page.contains("\"'<"), "tout est échappé");

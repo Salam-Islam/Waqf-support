@@ -46,8 +46,10 @@ dans `DECISIONS.md`.
   parcours, puis écrit tous ses écrans dans une page (`domain::bot::graph::screens`) : chaque bouton est un lien vers un écran de la même
   page ou vers le formulaire, et la feuille de style n'en montre qu'un. Aucun script ne suit le parcours ; le bouton Retour du navigateur
   revient à l'écran précédent, il n'y a donc pas de bouton « Retour » par écran. Un bouton « équipe » sans message mène droit au formulaire.
+- On y vient par « Poser une question », sur l'accueil du cadre (P5-T4c1), montré seulement quand un bot est en marche. Le bouton du site dit
+  alors le chemin de la page visitée, jamais ce qui suit « ? » ou « # », pour choisir le parcours ; sans bot, il ne dit rien.
 - Un graphe qui demande un identifiant (« ask ») n'a pas encore d'écran : `screens` le refuse, donc il ne se met pas en ligne (écran de
-  saisie avec la configuration des identifiants, P5-T4c).
+  saisie avec la configuration des identifiants, P5-T4e).
 - Trois sortes de sujets : **thème** (ouvre une liste de sujets), **réponse**, **équipe** (qui peut demander un identifiant numérique). Pas de
   question libre : elle ouvrirait la collecte de données personnelles.
 - Les boutons fixes sont ajoutés par le moteur : personne ne peut les oublier ni les retirer. « Je ne sais pas » mène au formulaire en gardant
@@ -143,7 +145,7 @@ ordinaire : son dernier texte enregistré sert tout de suite. Le contrat que la 
 | `bot_approvals` | Dernier accord de chaque approbateur : empreinte approuvée, date (migration 0135) | Un accord vaut pour une empreinte, 7 jours au plus ; vidée à chaque nouvelle version |
 | `bot_reports` | Signalements : sujet, motif (liste fermée), commentaire facultatif, auteur, suite donnée | Le commentaire n'entre ni dans l'audit ni dans les journaux |
 | `bot_reviews` | Revues mensuelles closes | |
-| `conversations` | Dernier sujet et version suivie (remplacent `bot_path`) | |
+| `conversations` | Dernier bloc et version suivie (`bot_from`, `bot_version`, migration 0141 ; remplacent `bot_path`) | Écrits à la création, jamais modifiés |
 | `bot_stats_daily` | Jour, version, langue, canal, sujet, événement, nombre | Ni heure, ni adresse, ni identifiant ; purge à 25 mois |
 
 Ces tables remplacent la table `bot_trees` prévue jusqu'ici. « En ligne » n'est pas un état écrit dans la version : c'est le pointeur ; une
@@ -251,8 +253,10 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
   arrêté.
 - Un parcours commencé sur une version qui vient d'être remplacée se termine sur la table déjà reçue ; ses compteurs sont acceptés 24 heures.
 - Le chemin joint à une demande n'est accepté que pour la version en ligne ou celle remplacée depuis moins de 24 heures ; sinon il est écarté,
-  la demande est créée et la réponse publique est la même. Le serveur ne garde que le dernier sujet et la version (ils remplacent `conversations.bot_path`, P5-T4c) et en déduit le chemin ; l'agent le voit
-  « déclaré par le visiteur ».
+  la demande est créée et la réponse publique est la même. Le serveur ne garde que le dernier bloc et la version (`bot_version`, `bot_from`) et en déduit le chemin ; l'agent le voit
+  « déclaré par le visiteur ». **Existe** (P5-T4c2, `domain::bot::graph::trail`, `store::bot_trail`) : le lien vers le formulaire porte le début de
+  l'empreinte de la version, jamais son numéro ; un bloc qu'aucun visiteur n'atteint est écarté ; une version caviardée ne montre plus rien. Le bot
+  d'exemple ne dit rien.
 - La **source publique** se règle par environnement : « exemple » sur le site d'essai, quelle que soit la base ; « version en ligne » en
   production. Réglage `bot_source` : `off` (absent : pareil), `example` ou `live`
   (P5-T4b ; exige `db_ro_password`, à n'allumer qu'une fois P5-T3c4 en service). Le vrai contenu ne va jamais sur le site d'essai : il se relit en production, dans l'aperçu réservé à l'équipe, bot arrêté.
@@ -261,7 +265,8 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
   script du composant. Un essai technique au début du palier 1 confirme ce montage sous la CSP actuelle ; en cas d'échec, l'aperçu est rendu
   par le serveur à partir de la même table et un test compare les deux rendus.
 - La page publique `/demo` du site d'essai montre un site fictif avec le bouton, dans trois langues ; elle ne charge que le bot d'exemple et ne
-  crée aucune demande.
+  crée aucune demande. **Existe** (P5-T4d, `web::contact_page::demo`) : 404 sans `bot_source = "example"` et `widget_enabled`. Le cadre ouvert
+  depuis elle remplace le formulaire par une page sans champ ni script d'envoi.
 
 ## 10. Droits
 

@@ -449,7 +449,9 @@ CREATE TABLE conversations (
   product          text,                          -- code d'un produit de `catalogue_items` (P3-T3c2 : choisi dans le formulaire)
   topic            text,
   attributes       jsonb NOT NULL DEFAULT '{}',    -- plateforme, versions… (schéma validé dans domain)
-  bot_path         text[] NOT NULL DEFAULT '{}',
+  bot_path         text[] NOT NULL DEFAULT '{}',   -- jamais écrit, remplacé par les deux suivantes ; à retirer une version plus tard
+  bot_version      bigint REFERENCES bot_versions(number), -- 0141 : version du bot suivie avant d'écrire, déclarée par le visiteur
+  bot_from         text,                          -- 0141 : dernier bloc, « parcours.bloc.appel.sorte » ; les deux ou aucune, jamais modifiées
   first_response_due_at timestamptz,            -- non remplie : échéances SLA calculées à la lecture (P2-T4c1), règle écrite une
                                                 --   seule fois : fonction conversation_sla(objectifs, instant), STABLE, search_path
                                                 --   figé, EXECUTE pour app_rw seul (migration 0090), lue par la liste et les compteurs

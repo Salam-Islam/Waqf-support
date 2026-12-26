@@ -142,6 +142,19 @@ async fn ac_p5_t4_public_never_serves_pending() -> R {
     Ok(())
 }
 
+/// F-BOT-4 : chaque lien vers le formulaire dit la version suivie, par une empreinte, et le dernier bloc ; jamais le numéro.
+#[tokio::test]
+async fn ac_p5_t4_form_link_carries_the_trail() -> R {
+    let (pool, _db) = running().await?;
+    let mark: String =
+        sqlx::query_scalar("SELECT left(encode(record_digest, 'hex'), 16) FROM bot_versions").fetch_one(&pool).await?;
+    let (_, page) = get(&in_service(&pool).await?, BOT).await?;
+    for from in ["1.3.0.b", "1.2.0.d", "1.2.0.w"] {
+        assert!(page.contains(&format!(r#"href="/w/v1/form?lang=fr&amp;from={mark}.{from}""#)), "{from} : {page}");
+    }
+    Ok(())
+}
+
 /// Un arrêt se voit à la visite suivante, malgré la version gardée en mémoire ; une relance aussi.
 #[tokio::test]
 async fn ac_p5_t4_stopped_bot_leads_to_the_form() -> R {
@@ -234,6 +247,68 @@ async fn ac_p5_t4_live_fails_closed_to_form() -> R {
     assert_form(&limited, "trop de visites").await?;
     let running: String = sqlx::query_scalar("SELECT state FROM bot_live").fetch_one(&pool).await?;
     assert_eq!(running, "running");
+    Ok(())
+}
+
+/// L'accueil du cadre montre l'entrée du bot seulement quand il est en marche, et lui passe la page et le canal déclarés.
+#[tokio::test]
+async fn ac_p5_t4_home_offers_the_running_bot() -> R {
+    let (pool, _db) = running().await?;
+    let clock = Arc::new(FakeClock::new(now()?));
+    let app = app_at(&pool, Some(pool.clone()), clock.clone())?;
+    let home = "/w/v1/home?lang=fr&page=/aide/app&channel=app";
+    let entry = r#"<a href="/w/v1/bot?lang=fr&#38;page=%2Faide%2Fapp&#38;channel=app">Poser une question</a>"#;
+    let (_, page) = get(&app, home).await?;
+    assert!(
+        page.contains(entry) && page.contains(r#"href="?lang=ar&#38;page=%2Faide%2Fapp&#38;channel=app""#),
+        "{page}"
+    );
+    assert!(page.contains(r#"href="/w/v1/form?lang=fr""#));
+    let (_, bot) = get(&app, &format!("{BOT}?lang=fr&page=/aide/app&channel=app")).await?;
+    assert!(bot.contains(r#"href="/w/v1/home?lang=fr&#38;page=%2Faide%2Fapp&#38;channel=app""#), "{bot}");
+    state(&pool, "stopped").await?;
+    clock.advance(limits::HELP_LISTS_KEPT)?;
+    assert!(!get(&app, home).await?.1.contains("/w/v1/bot"));
+    Ok(())
+}
+
+/// Un bot lent à charger ne fait perdre ni les bulletins ni le formulaire : l'accueil part sans son entrée.
+#[tokio::test]
+async fn ac_p5_t4_slow_bot_keeps_the_home() -> R {
+    let (pool, _db) = running().await?;
+    sqlx::query(
+        "WITH b AS (INSERT INTO bulletins (severity, status, published_at, ends_at, created_by, created_at)
+                    VALUES (3, 'identified', to_timestamp($1), to_timestamp($1 + 3600), $2::uuid, to_timestamp($1)) RETURNING id)
+         INSERT INTO bulletin_texts (bulletin_id, locale, title, message) SELECT id, 'fr', 'Coupure du service', 'Ce soir.' FROM b",
+    )
+    .bind(NOW / 1_000_000)
+    .bind(KB)
+    .execute(&pool)
+    .await?;
+    // Le lecteur du journal n'a plus de connexion : le chargement attend.
+    let options = pool.connect_options().as_ref().clone();
+    let reader = sqlx::postgres::PgPoolOptions::new().max_connections(1).connect_with(options).await?;
+    let held = reader.acquire().await?;
+    let app = app_at(&pool, Some(reader.clone()), Arc::new(FakeClock::new(now()?)))?;
+    let (status, page) = get(&app, "/w/v1/home?lang=fr").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        page.contains("Coupure du service") && page.contains("/w/v1/form") && !page.contains("/w/v1/bot"),
+        "{page}"
+    );
+    drop(held);
+    Ok(())
+}
+
+/// Le bouton du site ne dit la page visitée que si un bot est réglé, et seulement son chemin.
+#[tokio::test]
+async fn ac_p5_t4_button_says_the_page_only_with_a_bot() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (_, with) = get(&app(&pool, None)?, "/w/v1/button.js").await?;
+    assert!(with.contains("const saysPage = true;") && with.contains("encodeURIComponent(location.pathname)"));
+    assert!(!with.contains("location.href") && !with.contains("location.search") && !with.contains("document.title"));
+    let without = include_str!("../static/waqf-bouton.js");
+    assert_eq!(with.replace("const saysPage = true;", "const saysPage = false;"), without);
     Ok(())
 }
 

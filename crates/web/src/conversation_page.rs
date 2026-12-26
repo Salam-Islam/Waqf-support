@@ -10,6 +10,8 @@ use domain::attachment::{Shown, SizeUnit, size_label};
 use domain::authz::{
     can_assign, can_erase_person, can_note, can_open_attachment, can_propose_tags, can_reception, can_reply,
 };
+use domain::bot::graph::walk::Origin;
+use domain::bot::{Label, Texts};
 use domain::history::possible_duplicate;
 use domain::inbox::{InboxView, neutralize_bidi, utc_day};
 use domain::richtext::{Block, Inline, authored_blocks, blocks};
@@ -217,6 +219,8 @@ struct ConversationPage<'a> {
     language: Option<(String, String)>,
     /// Produit choisi dans le formulaire, dans la langue de l'agent (P3-T3c2) ; `None` : rien à montrer.
     product: Option<String>,
+    /// Parcours du bot déclaré par le visiteur (P5-T4c2) : les boutons choisis, puis le bouton fixe par lequel il est venu écrire.
+    bot: Option<Vec<(String, String)>>,
     messages: Vec<Message>,
     /// Événements après le dernier message affiché (P2-T30).
     trailing: Run,
@@ -300,6 +304,25 @@ struct TagChip {
 /// Libellé de l'étiquette dans la langue de l'agent (français par défaut).
 pub(crate) fn tag_label(tag: &CatalogueTag, lang: &str) -> String {
     label_in(&tag.labels, lang).to_owned()
+}
+
+/// Les boutons choisis, dans la langue de l'agent si la version la sert, puis le bouton fixe s'il y en a un : (langue, texte).
+fn bot_way(tr: &i18n::Tr<'_>, labels: &[Texts<Label>], origin: Origin) -> Vec<(String, String)> {
+    let shown = |label: &Texts<Label>| {
+        let own = label.entries().iter().find(|(locale, _)| locale.as_str() == tr.lang());
+        let (locale, text) = own.or(label.entries().first())?;
+        Some((locale.as_str().to_owned(), neutralize_bidi(text.as_str())))
+    };
+    let fixed = match origin {
+        Origin::DontKnow(_) => Some("bot-unknown"),
+        Origin::Solved(_) => Some("bot-solved"),
+        Origin::WriteTeam(_) => Some("home-write"),
+        // Un parcours qui mène droit à l'équipe.
+        Origin::Block(_) | Origin::Gap(_) if labels.is_empty() => Some("details-bot-start"),
+        Origin::Block(_) | Origin::Gap(_) => None,
+    };
+    let fixed = fixed.map(|key| (tr.lang().to_owned(), tr.msg(key).to_string()));
+    labels.iter().filter_map(shown).chain(fixed).collect()
 }
 
 /// Libellé dans la langue de la page (français par défaut).
@@ -493,9 +516,14 @@ pub(crate) async fn page(
             }
             _ => store::attachments::PageFiles { files: Vec::new(), truncated: false },
         };
-        Ok::<_, RepoError>(page.map(|page| (page, agents, recent, catalogue, posed, draft, files, attached)))
+        // Une version illisible n'empêche pas d'ouvrir la demande.
+        let bot = match page.as_ref().and_then(|page| page.head.bot.as_ref()) {
+            Some((version, from)) => store::bot_trail::read(&mut conn, *version, from).await?,
+            None => None,
+        };
+        Ok::<_, RepoError>(page.map(|page| (page, agents, recent, catalogue, posed, draft, files, attached, bot)))
     };
-    let (page, agents, recent, catalogue, posed, draft, files, attached) = match found.await {
+    let (page, agents, recent, catalogue, posed, draft, files, attached, bot) = match found.await {
         Ok(Some(found)) => found,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => {
@@ -687,6 +715,7 @@ pub(crate) async fn page(
                 _ => fr,
             })
         });
+        let bot = bot.as_ref().map(|(labels, origin)| bot_way(&tr, labels, *origin));
         let mut screen = screen;
         screen.localise(&tr);
         let lang = tr.lang().to_owned();
@@ -712,6 +741,7 @@ pub(crate) async fn page(
                 (code.to_owned(), name.to_owned())
             }),
             product,
+            bot,
             recent,
             others_open,
             others_open_total,

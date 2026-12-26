@@ -1216,9 +1216,14 @@ pub const HELP_DESCRIPTION_MAX_CHARS: usize = 160;
 pub const HELP_LISTS_KEPT: Duration = Duration::from_secs(10);
 /// Attente de la base par l'accueil du cadre (P3-T5), en tout : au-delà, la page part sans bulletin ni recherche.
 pub const WIDGET_HOME_WAIT: Duration = Duration::from_secs(2);
+/// Part de cette attente laissée au bot : au-delà, l'accueil part sans son entrée.
+pub const WIDGET_HOME_BOT_WAIT: Duration = Duration::from_millis(500);
+const _: () = assert!(WIDGET_HOME_BOT_WAIT.as_millis() < WIDGET_HOME_WAIT.as_millis());
 /// Chargement de la version en marche du bot (P5-T4b), en tout ; après un échec, le formulaire sert `BOT_LOAD_RETRY` avant un nouvel essai.
 pub const BOT_LOAD_TIMEOUT: Duration = Duration::from_secs(10);
 pub const BOT_LOAD_RETRY: Duration = Duration::from_secs(30);
+/// Une version remplacée du bot : le parcours commencé avant se joint encore à une demande (BOT §9).
+pub const BOT_TRAIL_KEPT: Duration = Duration::from_hours(24);
 /// Recherches du public en même temps : chacune relit tous les textes d'une langue (P4-T2b, 0,1 s pour 300 articles).
 pub const HELP_SEARCHES_MAX: usize = 2;
 /// Réponses montrées pour une recherche.

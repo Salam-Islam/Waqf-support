@@ -20,7 +20,7 @@ const BOLD: usize = 17;
 const LINK: usize = 64;
 const OWN: usize = 48;
 const FIXED: usize = 96;
-const FORM: usize = 32;
+const FORM: usize = 96;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Choice {
@@ -267,7 +267,7 @@ mod tests {
                 (Choice::WriteTeam, Go::Form(Origin::WriteTeam(at))),
             ],
         };
-        let choices = (48 + 3) + (48 + 2 + 32) + 96 + (96 + 32);
+        let choices = (48 + 3) + (48 + 2 + 96) + 96 + (96 + 96);
         assert_eq!(weigh(&view), 272 + (16 + 4) + (16 + 3) + 4 + choices);
     }
 }

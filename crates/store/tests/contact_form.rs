@@ -4,15 +4,17 @@
 
 use std::time::Duration;
 
+use domain::bot::Label;
 use domain::contact_files::{AnnouncedFiles, ContactFile};
 use domain::contact_form::{AdmittedRequest, DisposableDomains, IdempotencyKey, Submission};
 use domain::ports::RawSha256;
 use domain::proof_of_work::{ChallengeCrypto, Difficulty, SolvedChallenge, issue, verify};
 use domain::tracking::TrackingToken;
-use domain::{AgentId, ContactId, ConversationId, EmailAddress, MailboxId, Role, Timestamp, limits};
+use domain::{AgentId, ContactId, ConversationId, EmailAddress, Locale, MailboxId, Role, Timestamp, limits};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use store::ack::{self, Acked};
+use store::bot_trail;
 use store::contact_form::{Creation, Spend, purge, spend};
 use store::conversation::RepoError;
 use store::erasure::{self, Erased, ErasureReauth};
@@ -162,11 +164,22 @@ fn request(n: u8, email: &str, message: &str) -> TestResult<AdmittedRequest> {
 
 /// La même, au sujet d'un produit.
 fn about(n: u8, email: &str, message: &str, product: Option<&str>) -> TestResult<AdmittedRequest> {
+    asked(n, email, message, product, None)
+}
+
+fn asked(
+    n: u8,
+    email: &str,
+    message: &str,
+    product: Option<&str>,
+    from: Option<String>,
+) -> TestResult<AdmittedRequest> {
     let submission = Submission {
         email: email.to_owned(),
         message: message.to_owned(),
         locale: Some("fr".to_owned()),
         product: product.map(str::to_owned),
+        from,
         trap: String::new(),
         challenge: issue([n; 16], Difficulty::default(), now()?, &Easy)?,
         solution: "0".to_owned(),
@@ -577,6 +590,7 @@ async fn submitted(pool: &PgPool, n: u8, email: &str, at: Timestamp) -> TestResu
         message: MESSAGE.to_owned(),
         locale: Some("fr".to_owned()),
         product: None,
+        from: None,
         trap: String::new(),
         challenge: issue([n; 16], Difficulty::default(), at, &Easy)?,
         solution: "0".to_owned(),
@@ -1059,5 +1073,70 @@ async fn ac_p1_t13e_agent_leaving_never_skips_his_rule() -> TestResult {
     }
     gesture.commit().await?;
     assert_eq!(given(&admin, created(arriving.await??)?).await?, (b.clone(), None));
+    Ok(())
+}
+
+/// F-BOT-4, BOT §9 : la version et le dernier bloc suivent la demande si la version est en ligne, ou remplacée depuis moins de
+/// 24 h ; l'agent y lit les boutons choisis, sauf si la version a été caviardée. Le parcours ne change pas une relance.
+#[tokio::test]
+async fn ac_p5_t4_trail_kept_with_the_request() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let fr = Locale::parse("fr")?;
+    let mark = testkit::bot::raw_running(&admin).await?;
+    let from = |code: &str| format!("{mark}.{code}");
+    let kept = async |n: u8, from: String| {
+        let sent = asked(n, EMAIL, MESSAGE, None, Some(from))?;
+        let proof = asked(n, EMAIL, MESSAGE, None, None)?;
+        let id = created(create(&pool, &sent, &key(n)?, now()?).await?)?;
+        assert_eq!(create(&pool, &proof, &key(n)?, now()?).await?, Creation::Replayed { conversation: id });
+        let row: (Option<i64>, Option<String>) =
+            sqlx::query_as("SELECT bot_version, bot_from FROM conversations WHERE id = $1::uuid")
+                .bind(id.to_string())
+                .fetch_one(&admin)
+                .await?;
+        Ok::<_, Box<dyn std::error::Error>>(row.0.zip(row.1))
+    };
+    let known = Some((1, "1.4.0.b".to_owned()));
+    assert_eq!(kept(1, from("1.4.0.b")).await?, known);
+    assert_eq!(kept(2, from("1.9.0.w")).await?, None, "bloc inconnu");
+    let mut conn = pool.acquire().await?;
+    let (labels, origin) = bot_trail::read(&mut conn, 1, "1.4.0.b").await?.ok_or("illisible")?;
+    let shown: Vec<&str> = labels.iter().filter_map(|l| l.get(&fr)).map(Label::as_str).collect();
+    assert_eq!((shown, origin.code()), (vec!["Autre"], "1.4.0.b".to_owned()));
+    assert_eq!(bot_trail::read(&mut conn, 1, "1.9.0.w").await?, None);
+
+    // Une version suivante, à l'instant donné ; l'ancienne reste acceptée 24 h, bornes comprises dans un seul sens.
+    sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'a@example.org', 'A', 'admin')")
+        .bind(ADMIN)
+        .execute(&admin)
+        .await?;
+    sqlx::query(
+        "INSERT INTO bot_versions (number, origin, languages, texts, content_digest, record_digest, author_id, created_at)
+         SELECT 2, 'publish', languages, texts, content_digest, sha256('deux'), $1::uuid, to_timestamp(0) FROM bot_versions",
+    )
+    .bind(ADMIN)
+    .execute(&admin)
+    .await?;
+    sqlx::query("UPDATE bot_live SET version = 2").execute(&admin).await?;
+    let day = i64::try_from(limits::BOT_TRAIL_KEPT.as_micros())?;
+    for (n, ago, expected) in [(3, day - 1, known.clone()), (4, day, None)] {
+        sqlx::query("UPDATE bot_versions SET created_at = 'epoch'::timestamptz + $1 * interval '1 microsecond' WHERE number = 2")
+            .bind(now()?.as_unix_micros() - ago)
+            .execute(&admin)
+            .await?;
+        assert_eq!(kept(n, from("1.4.0.b")).await?, expected, "{ago}");
+    }
+    sqlx::query("UPDATE bot_versions SET created_at = to_timestamp(4000000000) WHERE number = 2")
+        .execute(&admin)
+        .await?;
+    sqlx::query("UPDATE bot_live SET state = 'stopped'").execute(&admin).await?;
+    assert_eq!(kept(5, from("1.4.0.b")).await?, None, "bot arrêté");
+    sqlx::query("UPDATE bot_live SET state = 'running'").execute(&admin).await?;
+    sqlx::query("UPDATE bot_versions SET texts = '', plan = '', note = '', redacted_at = now() WHERE number = 1")
+        .execute(&admin)
+        .await?;
+    assert_eq!(kept(6, from("1.4.0.b")).await?, None, "caviardée");
+    assert_eq!(bot_trail::read(&mut conn, 1, "1.4.0.b").await?, None, "caviardée depuis");
     Ok(())
 }

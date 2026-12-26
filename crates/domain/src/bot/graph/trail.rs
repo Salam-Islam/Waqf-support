@@ -1,0 +1,128 @@
+//! D'où vient, dans le bot, la demande d'un visiteur (P5-T4c2, F-BOT-4, BOT §9) : la version suivie et le dernier bloc, tels
+//! que le lien vers le formulaire les porte. **Déclaré par le visiteur** : rien ici ne prouve qu'il a suivi le parcours ;
+//! [`way`] dit seulement si un visiteur a pu en venir. Aucun texte, aucun identifiant de personne.
+
+use std::collections::BTreeMap;
+
+use super::table::taps;
+use super::walk::{At, Origin, Screen, Tap, start, step};
+use super::{BlockId, BlockKind, FlowId, Graph};
+use crate::bot::{Label, Texts};
+
+/// Début de l'empreinte de l'enregistrement d'une version : la désigne sans dire son numéro au public.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VersionMark([u8; 8]);
+
+impl VersionMark {
+    /// `None` : empreinte trop courte.
+    pub fn of(record_digest: &[u8]) -> Option<Self> {
+        record_digest.first_chunk().copied().map(Self)
+    }
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Trail {
+    pub version: VersionMark,
+    pub origin: Origin,
+}
+
+impl Trail {
+    /// « empreinte.parcours.bloc.appel.sorte », pour une adresse web : chiffres, lettres et points.
+    pub fn encode(&self) -> String {
+        format!("{:016x}.{}", u64::from_be_bytes(self.version.0), self.origin.code())
+    }
+
+    /// Seule l'écriture exacte de [`Trail::encode`] ; tout le reste est inconnu.
+    pub fn parse(input: &str) -> Option<Self> {
+        let (mark, origin) = input.split_once('.')?;
+        let version = VersionMark(u64::from_str_radix(mark, 16).ok()?.to_be_bytes());
+        let trail = Self { version, origin: Origin::parse(origin)? };
+        (trail.encode() == input).then_some(trail)
+    }
+}
+
+impl Origin {
+    pub fn at(self) -> At {
+        match self {
+            Self::Block(at) | Self::WriteTeam(at) | Self::DontKnow(at) | Self::Solved(at) | Self::Gap(at) => at,
+        }
+    }
+
+    /// « parcours.bloc.appel.sorte », `0` sans appel : ce que la base garde.
+    pub fn code(self) -> String {
+        let kind = match self {
+            Self::Block(_) => 'b',
+            Self::WriteTeam(_) => 'w',
+            Self::DontKnow(_) => 'd',
+            Self::Solved(_) => 's',
+            Self::Gap(_) => 'g',
+        };
+        let At { flow, block, call } = self.at();
+        format!("{}.{}.{}.{kind}", flow.get(), block.get(), call.map_or(0, BlockId::get))
+    }
+
+    /// Seule l'écriture exacte de [`Origin::code`].
+    pub fn parse(input: &str) -> Option<Self> {
+        let mut parts = input.split('.');
+        let mut number = || parts.next()?.parse::<u32>().ok();
+        let (flow, block, call) = (FlowId::new(number()?).ok()?, BlockId::new(number()?).ok()?, number()?);
+        let at = At { flow, block, call: BlockId::new(call).ok() };
+        let origin = match parts.next()? {
+            "b" => Self::Block(at),
+            "w" => Self::WriteTeam(at),
+            "d" => Self::DontKnow(at),
+            "s" => Self::Solved(at),
+            "g" => Self::Gap(at),
+            _ => return None,
+        };
+        (origin.code() == input).then_some(origin)
+    }
+}
+
+/// Les boutons du bot qui mènent au formulaire par `origin`, au plus court, dans l'ordre. `None` : aucun visiteur n'a pu en
+/// venir (origine forgée, ou d'une autre version). Finit : chaque écran n'entre qu'une fois, et une version mise en ligne a
+/// peu d'écrans (`BOT_TABLE_MAX_BYTES`).
+pub fn way(graph: &Graph, origin: Origin) -> Option<Vec<&Texts<Label>>> {
+    let at = origin.at();
+    // Dans un sous-parcours, le parcours choisi est celui du bloc qui l'appelle.
+    let root = match at.call {
+        None => at.flow,
+        Some(call) => graph.flows().iter().find(|f| f.blocks.iter().any(|b| b.id == call))?.id,
+    };
+    let first = start(graph, root)?.screen;
+    let mut before: BTreeMap<Screen, Option<(Screen, Tap)>> = BTreeMap::from([(first, None)]);
+    let mut todo = vec![first];
+    let mut rank = 0;
+    while let Some(screen) = todo.get(rank).copied() {
+        rank += 1;
+        if screen == Screen::Team(origin) {
+            break;
+        }
+        for tap in taps() {
+            let Some(next) = step(graph, root, screen, tap).map(|arrival| arrival.screen) else { continue };
+            before.entry(next).or_insert_with(|| {
+                todo.push(next);
+                Some((screen, tap))
+            });
+        }
+    }
+    let mut labels = Vec::new();
+    let mut here = before.get(&Screen::Team(origin))?;
+    while let Some((screen, tap)) = here {
+        if let (Screen::Block(at), Tap::Choice(i)) = (screen, tap) {
+            labels.push(label(graph, at.block, *i)?);
+        }
+        here = before.get(screen)?;
+    }
+    labels.reverse();
+    Some(labels)
+}
+
+fn label(graph: &Graph, block: BlockId, rank: usize) -> Option<&Texts<Label>> {
+    let kind = graph.flows().iter().flat_map(|f| &f.blocks).find(|b| b.id == block).map(|b| &b.kind)?;
+    let BlockKind::Buttons { buttons, .. } = kind else { return None };
+    buttons.get(rank).map(|button| &button.label)
+}

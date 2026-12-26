@@ -163,6 +163,11 @@ async fn ac_p2_t8b_export_holds_everything_about_the_contact() -> TestResult {
     let room = Room::new()?;
     let numbers: Vec<i64> =
         sqlx::query_scalar("SELECT number FROM conversations ORDER BY contact_id").fetch_all(&pool).await?;
+    testkit::bot::raw_running(&pool).await?;
+    sqlx::query("UPDATE conversations SET bot_version = 1, bot_from = '1.4.0.b' WHERE number = $1")
+        .bind(numbers[0])
+        .execute(&pool)
+        .await?;
     let done = run(&pool, &BLOBS, &contact(NADIA)?, &room.out(), Bounds::default()).await??;
     let expected = Exported {
         contact: ContactId::parse(NADIA)?,
@@ -189,7 +194,7 @@ async fn ac_p2_t8b_export_holds_everything_about_the_contact() -> TestResult {
             }],
             "conversations": [{
                 "number": format!("WS-{}", numbers[0]), "subject": "nadia-sujet", "channel": "email", "status": "open",
-                "language": null, "attributes": {"ville": "nadia-ville"}, "tags": ["horaires"], "created_at": "date",
+                "language": null, "attributes": {"ville": "nadia-ville"}, "bot_version": 1, "bot_from": "1.4.0.b", "tags": ["horaires"], "created_at": "date",
                 "messages": [
                     {"from": "contact", "address": "nadia-perso@example.net", "at": "date", "language": null,
                      "text": "nadia-texte", "raw_email": {"state": "present", "file": "000004.eml"}, "files": [

@@ -179,6 +179,7 @@ async fn ac_p0_t7_csrf_covers_every_route() -> R<()> {
         [
             "/{lang}/{collection}/{slug}/avis",
             "/w/v1/home",
+            "/demo",
             "/w/v1/form",
             "/w/v1/bot",
             "/w/v1/button.js",

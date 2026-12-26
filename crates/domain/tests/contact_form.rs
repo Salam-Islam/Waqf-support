@@ -224,6 +224,7 @@ fn proven(challenge: &str) -> Submission {
         message: "Salam,\r\nl'écran est noir.".to_owned(),
         locale: Some("ar-MA".to_owned()),
         product: None,
+        from: None,
         trap: String::new(),
         challenge: challenge.to_owned(),
         solution: String::new(),
@@ -272,6 +273,18 @@ fn ac_p3_t1_pow_required() {
     assert_eq!(refused("", ""), Refusal::Proof(ProofError::Invalid));
     assert_eq!(refused(&challenge(), ""), Refusal::Proof(ProofError::Invalid));
     assert_eq!(refused(&challenge(), "0"), Refusal::Proof(ProofError::Unsolved));
+}
+
+/// Parcours du bot déclaré : gardé s'il est bien écrit, oublié sinon ; jamais un refus (P5-T4c2).
+#[test]
+fn ac_p5_t4_declared_trail_never_refuses_a_request() {
+    let read = |from: &str| {
+        let request = admit(|s| s.from = Some(from.to_owned())).unwrap();
+        request.trail().map(domain::bot::graph::trail::Trail::encode)
+    };
+    assert_eq!(read("001f0203040506ab.1.5.0.b").as_deref(), Some("001f0203040506ab.1.5.0.b"));
+    assert_eq!(read("n'importe quoi"), None);
+    assert_eq!(admit(|_| ()).unwrap().trail(), None);
 }
 
 /// Champ piège rempli, même d'une espace : refus, avant tout calcul sur la preuve.

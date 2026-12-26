@@ -281,7 +281,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
     ];
     // Colonnes des conversations, sans `subject` ni `attributes` (données personnelles).
     let reportable = "id number contact_id mailbox_id channel status status_since snoozed_until status_by_kind status_by_agent \
-        priority assignee_id team_id language product topic bot_path first_response_due_at resolution_due_at \
+        priority assignee_id team_id language product topic bot_path bot_version bot_from first_response_due_at resolution_due_at \
         first_responded_at previous_conversation_id merged_into bulletin_id version created_at updated_at";
     let mutable = "contact_id mailbox_id subject status status_since snoozed_until status_by_kind status_by_agent priority \
         assignee_id team_id language product topic attributes bot_path first_response_due_at resolution_due_at \
@@ -397,7 +397,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_ro", "conversations", "SELECT", reportable.to_string()),
         // Chiffres (P2-T6c, 0136) : le titre d'une réponse type, écrit par l'équipe ; jamais son texte.
         ("app_ro", "responses", "SELECT", "id title archived_at".to_string()),
-        ("app_rw", "conversations", "INSERT", format!("id channel subject attributes created_at {mutable}")),
+        ("app_rw", "conversations", "INSERT", format!("id channel subject attributes created_at bot_version bot_from {mutable}")),
         // `confirmed_email` : adresse du formulaire confirmée par le lien de suivi (P3-T3a, 0112) ; `disowned_at` : reniée par ce lien (0117).
         ("app_rw", "conversations", "UPDATE", format!("{mutable} confirmed_email disowned_at")),
         ("app_rw", "messages", "UPDATE", "delivery body_text body_new_text body_html_clean language".to_string()),

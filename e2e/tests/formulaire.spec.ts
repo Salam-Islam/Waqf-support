@@ -302,3 +302,31 @@ test("ac_p3_t2_without_script_says_where_to_write", async ({ browser }, info) =>
   await page.screenshot({ path: info.outputPath("sans-script.png") });
   await page.close();
 });
+
+// P5-T4c2 : le parcours du bot dit par le lien suit la demande, même après un changement de langue ; sans lui, rien n'est dit.
+test("ac_p5_t4_form_sends_the_bot_trail", async ({ page }) => {
+  const sent: unknown[] = [];
+  // Le corps est un `Blob`, que Playwright ne lit pas : la page le dit elle-même.
+  await page.exposeFunction("told", (body: string) => sent.push(JSON.parse(body).from));
+  await page.addInitScript(() => {
+    const real = window.fetch;
+    window.fetch = async (path, options) => {
+      if (options?.body instanceof Blob) await (window as unknown as { told: (body: string) => Promise<void> }).told(await options.body.text());
+      return real(path, options);
+    };
+  });
+  const trail = "0123456789abcdef.1.2.0.w";
+  await page.goto(`/w/v1/form?lang=ar&from=${trail}`);
+  await page.getByRole("link", { name: "Français", exact: true }).click();
+  await fill(page, "fr", "Venu du bot");
+  await page.getByRole("button", { name: "Envoyer" }).click();
+  await expect(page.getByRole("heading", { name: "Demande envoyée" })).toBeVisible();
+  // Réponse simulée : une adresse n'a droit qu'à dix envois par heure, partagés par tous ces essais.
+  await page.route("**/w/v1/conversations", (route) => route.fulfill({ status: 202, json: { status: "received", message: "Reçu" } }));
+  await page.goto("/w/v1/form?lang=fr");
+  await fill(page, "fr", "Venu sans bot");
+  await page.getByRole("button", { name: "Envoyer" }).click();
+  await expect(page.getByRole("heading", { name: "Demande envoyée" })).toBeVisible();
+  expect(sent).toEqual([trail, undefined]);
+  expect(requests("Venu du bot")).toBe(1);
+});

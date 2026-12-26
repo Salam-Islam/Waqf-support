@@ -16,6 +16,7 @@ use sqlx::{PgConnection, PgPool};
 use crate::ack::{self, Acked};
 use crate::attachments::{self, StoredFile};
 use crate::blobs;
+use crate::bot_trail;
 use crate::conversation::{Change, RepoError, insert_events, notify, write_change};
 use crate::reply_files;
 use crate::routing;
@@ -76,6 +77,11 @@ where
     for file in &stored {
         announced.push(reply_files::announce(pool, file.sha, now).await?);
     }
+    // Avant la transaction : lire une version ne retient ni verrou ni connexion.
+    let followed = match request.trail() {
+        Some(trail) => bot_trail::followed(pool, trail, now).await?,
+        None => None,
+    };
     let mut tx = pool.begin().await.map_err(RepoError::from)?;
     // Deux envois de même clé s'attendent : le second retrouve la réponse du premier.
     sqlx::query("SELECT pg_advisory_xact_lock(('x' || encode(substr($1, 1, 8), 'hex'))::bit(64)::bigint)")
@@ -99,7 +105,7 @@ where
         tx.commit().await.map_err(RepoError::from)?;
         return Ok(done);
     }
-    let Opened { conversation, message, ack } = open(&mut tx, request, ack_from, now).await?;
+    let Opened { conversation, message, ack } = open(&mut tx, request, followed, ack_from, now).await?;
     if !stored.is_empty() {
         // Avant l'accusé, comme à la réception d'un email : son verrou, commun à tous les accusés, se prend en dernier.
         attachments::lock_all(&mut tx, &stored).await?;
@@ -199,10 +205,12 @@ struct Opened {
 /// Contact provisoire **neuf**, sans jamais regarder si l'adresse est connue (F-WIDGET-4b) : ni rattachement, ni ligne
 /// `contact_emails`. Puis la demande, ses événements et le message. La demande appartient à
 /// la boîte `ack_from`, si elle est activée ; sinon elle existe quand même, sans boîte ni accusé. Un produit que le
-/// catalogue ne connaît pas s'oublie ; retiré depuis l'ouverture de la page, il reste.
+/// catalogue ne connaît pas s'oublie ; retiré depuis l'ouverture de la page, il reste. Un parcours du bot forgé ou périmé
+/// s'oublie aussi.
 async fn open(
     tx: &mut PgConnection,
     request: &AdmittedRequest,
+    followed: Option<i64>,
     ack_from: Option<&EmailAddress>,
     now: Timestamp,
 ) -> Result<Opened, RepoError> {
@@ -222,9 +230,10 @@ async fn open(
     let conversation = ConversationId::parse(&id).map_err(|_| RepoError::Corrupt)?;
     let opening = request.open(conversation, now)?;
     sqlx::query(
-        "INSERT INTO conversations (id, contact_id, channel, status, status_since, version, mailbox_id, product)
+        "INSERT INTO conversations (id, contact_id, channel, status, status_since, version, mailbox_id, product,
+                                    bot_version, bot_from)
          VALUES ($1::uuid, $2::uuid, 'widget', 'open', 'epoch'::timestamptz + $3::bigint * interval '1 microsecond', $4,
-                 $5::uuid, (SELECT slug FROM catalogue_items WHERE kind = 'product' AND slug = $6))",
+                 $5::uuid, (SELECT slug FROM catalogue_items WHERE kind = 'product' AND slug = $6), $7, $8)",
     )
     .bind(&id)
     .bind(&contact)
@@ -232,6 +241,8 @@ async fn open(
     .bind(i64::try_from(opening.version.get()).map_err(|_| RepoError::Corrupt)?)
     .bind(&mailbox)
     .bind(request.product().map(CatalogueCode::as_str))
+    .bind(followed)
+    .bind(followed.and(request.trail()).map(|trail| trail.origin.code()))
     .execute(&mut *tx)
     .await?;
     insert_events(tx, &id, opening.opened.events(), AuditActor::System, now).await?;
@@ -263,7 +274,8 @@ fn key_digest(key: &IdempotencyKey) -> [u8; 32] {
 
 /// Empreinte de la demande, salée par la clé (préfixes de longueur : deux découpages différents ne se confondent pas).
 /// Sans la clé, que la base ne garde pas, on ne peut pas essayer des adresses. Le défi n'y entre pas : une relance peut
-/// en porter un neuf. Les fichiers comptent, nom et contenu.
+/// en porter un neuf. Les fichiers comptent, nom et contenu ; pas le parcours du bot, qui ne change
+/// jamais la réponse.
 fn request_digest(key: &IdempotencyKey, request: &AdmittedRequest, files: &[ContactFile]) -> [u8; 32] {
     let locale = request.locale();
     let page = locale.as_ref().map_or("", Locale::as_str);

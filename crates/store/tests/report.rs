@@ -33,10 +33,18 @@ fn period(weeks: u8) -> R<Period> {
 /// Une demande ouverte à `created` (microsecondes), par ce canal ; parcours du bot non vide si `via_bot`. Statut
 /// courant `open` : `event` le change.
 async fn conv(pool: &PgPool, created: i64, channel: &str, via_bot: bool, language: Option<&str>) -> R<String> {
+    if via_bot {
+        sqlx::query(
+            "INSERT INTO bot_versions (number, origin, languages, texts, content_digest, record_digest, created_at)
+             VALUES (1, 'first', '{fr}', '', sha256(''), sha256(''), now()) ON CONFLICT DO NOTHING",
+        )
+        .execute(pool)
+        .await?;
+    }
     let id: String = sqlx::query_scalar(
         "WITH c AS (INSERT INTO contacts (display_name) VALUES (NULL) RETURNING id)
-         INSERT INTO conversations (contact_id, channel, status, status_since, created_at, bot_path, language)
-         SELECT c.id, $2::conv_channel, 'open', t, t, CASE WHEN $3 THEN ARRAY['n1'] ELSE '{}' END, $4
+         INSERT INTO conversations (contact_id, channel, status, status_since, created_at, bot_version, bot_from, language)
+         SELECT c.id, $2::conv_channel, 'open', t, t, CASE WHEN $3 THEN 1 END, CASE WHEN $3 THEN '1.1.0.w' END, $4
          FROM c, (SELECT 'epoch'::timestamptz + $1 * interval '1 microsecond' AS t) AS s
          RETURNING id::text",
     )

@@ -1,9 +1,11 @@
 // Bouton d'aide, à poser sur un site par une seule ligne : <script src="https://<outil>/w/v1/button.js" defer></script>
 // (P3-T2b, ADR 0024). Il ouvre l'accueil (P3-T5), qui mène au formulaire, dans un cadre. Rien d'autre n'est demandé à l'outil avant le clic, et rien
-// n'est gardé dans le navigateur. Langue : attribut `data-lang` de la balise, sinon celle de la page, sinon celle du navigateur.
+// n'est gardé dans le navigateur. Avec un bot, l'adresse dit le chemin de la page (jamais ce qui suit « ? » ou « # »). Langue : attribut `data-lang` de la balise, sinon celle de la page, sinon celle du navigateur.
 (() => {
   const tag = document.currentScript;
   const name = "waqf-aide";
+  // Mis à vrai par l'outil quand un bot choisit son parcours selon la page.
+  const saysPage = false;
   if (!tag?.src) return;
   const { origin } = new URL(tag.src);
   // Titre de l'accueil, « Fermer », « Ouvrir dans un nouvel onglet ».
@@ -49,12 +51,13 @@
     const wanted = [tag.dataset.lang, document.documentElement.lang, ...(navigator.languages ?? [])];
     const lang = wanted.map((code) => code?.toLowerCase().split("-")[0]).find((code) => Object.keys(texts).includes(code)) ?? "fr";
     const [title, close, apart] = texts[lang];
-    const address = `${origin}/w/v1/home?lang=${lang}`;
+    // Relue à chaque ouverture : un site peut changer de page sans se recharger.
+    const address = () => `${origin}/w/v1/home?lang=${lang}${saysPage ? `&page=${encodeURIComponent(location.pathname)}` : ""}`;
 
     const open = make("button", { type: "button", className: "ouvrir", textContent: title });
     const shut = make("button", { type: "button", textContent: close });
     // Repli si le site interdit les cadres, ou n'est pas admis par l'outil : la même page, seule.
-    const alone = make("a", { href: address, target: "_blank", rel: "noopener", textContent: apart });
+    const alone = make("a", { href: address(), target: "_blank", rel: "noopener", textContent: apart });
     const panel = make("dialog", {}, make("div", { className: "barre" }, alone, shut));
     panel.setAttribute("aria-label", title);
     const host = make(name, { lang, dir: lang === "ar" ? "rtl" : "ltr" });
@@ -80,9 +83,10 @@
       frame = null;
     };
     open.addEventListener("click", () => {
-      if (!panel.showModal) return void window.open(address, "_blank", "noopener");
+      alone.href = address();
+      if (!panel.showModal) return void window.open(alone.href, "_blank", "noopener");
       if (!frame) {
-        frame = make("iframe", { src: address, title });
+        frame = make("iframe", { src: alone.href, title });
         frame.addEventListener("load", () => {
           if (panel.open && !panel.querySelector(".barre :focus")) frame.focus();
         });

@@ -80,7 +80,7 @@ test("ac_p3_t2_nothing_loaded_before_the_click", async ({ page }) => {
   expect(asked).toEqual([script]);
   await opener(page).click();
   await expect(home(page)).toBeVisible();
-  expect(asked).toContain(`${tool}/w/v1/home?lang=fr`);
+  expect(asked).toContain(`${tool}/w/v1/home?lang=fr&page=%2F`);
   expect(await page.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie])).toEqual([0, 0, ""]);
 });
 
@@ -254,4 +254,28 @@ test("ac_p3_t2_only_the_frame_can_close", async ({ page }) => {
   await own()?.evaluate(() => parent.postMessage("waqf-fermer", "*"));
   await expect(page).toHaveTitle("waqf-fermer http://localhost:8097");
   await expect(page.getByRole("dialog")).toBeVisible();
+});
+
+// P5-T4c : de l'accueil au bot, puis au formulaire, sans quitter le cadre ; Échap ferme aussi depuis le parcours.
+test("ac_p5_t4_bot_opens_from_the_button", async ({ page }) => {
+  await site(page);
+  await opener(page).click();
+  await inside(page).getByRole("link", { name: "Poser une question", exact: true }).click();
+  const shown = inside(page).locator(".ecran:visible");
+  await shown.getByRole("link", { name: "Mon compte", exact: true }).click();
+  await expect(shown).toContainText("Que voulez-vous faire avec votre compte ?");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await opener(page).click();
+  await inside(page).getByRole("link", { name: "Poser une question", exact: true }).click();
+  await shown.getByRole("link", { name: words.fr.write, exact: true }).click();
+  await expect(field(page)).toBeVisible();
+});
+
+// Un site qui change de page sans se recharger : le bot reçoit la page affichée au clic, sans ses paramètres.
+test("ac_p5_t4_button_says_the_page_shown_at_the_click", async ({ page }) => {
+  await site(page);
+  await page.evaluate(() => history.pushState(null, "", "/aide/compte?secret=1#ancre"));
+  await opener(page).click();
+  await expect(page.locator("iframe")).toHaveAttribute("src", `${tool}/w/v1/home?lang=fr&page=%2Faide%2Fcompte`);
 });

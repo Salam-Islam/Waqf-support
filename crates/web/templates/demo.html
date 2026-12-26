@@ -1,0 +1,41 @@
+{#- Démonstration du site d'essai (P5-T4d, BOT §9), avec le bot d'exemple seulement : un site fictif et son bouton (`/demo`), ou, dans le cadre, ce qui remplace le formulaire (`form`) : ni champ, ni envoi. `?demo` : une copie du bouton gardée par le navigateur avant que le bot soit réglé mènerait au vrai formulaire. -#}
+<!doctype html>
+<html lang="{{ tr.lang() }}" dir="{{ tr.dir() }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" href="data:,">
+<title>{% if form %}{{ tr.msg("form-title") }}{% else %}{{ tr.msg("demo-title") }}{% endif %} | {{ tr.msg("app-name") }}</title>
+<link rel="stylesheet" href="/static/{{ assets::FONT_STYLESHEET.name }}" integrity="{{ assets::FONT_STYLESHEET.integrity }}">
+<link rel="stylesheet" href="/static/{{ assets::HELP_STYLESHEET.name }}" integrity="{{ assets::HELP_STYLESHEET.integrity }}">
+{%- if form %}
+<script src="/static/{{ assets::HOME_SCRIPT.name }}" integrity="{{ assets::HOME_SCRIPT.integrity }}" defer></script>
+{%- else %}
+<script src="/w/v1/button.js?demo" defer></script>
+{%- endif %}
+</head>
+<body>
+<header>
+<p class="marque">{% if form %}{{ tr.msg("app-name") }}{% else %}{{ tr.msg("demo-site") }}{% endif %}</p>
+<nav aria-label="{{ tr.msg("help-languages") }}">
+<ul class="langues" role="list">
+{%- for (code, dir, name) in [("fr", "ltr", "Français"), ("ar", "rtl", "العربية"), ("en", "ltr", "English")] %}
+<li><a href="{{ asked.address(code) }}" lang="{{ code }}" hreflang="{{ code }}" dir="{{ dir }}"{% if *code == tr.lang() %} aria-current="page"{% endif %}>{{ name }}</a></li>
+{%- endfor %}
+</ul>
+</nav>
+</header>
+<main id="main">
+{%- if form %}
+<p class="retour"><a href="/w/v1/home{{ asked.address(tr.lang()) }}">{{ tr.msg("form-home") }}</a></p>
+<h1>{{ tr.msg("form-title") }}</h1>
+<p>{{ tr.msg("demo-form") }}</p>
+{%- else %}
+<h1>{{ tr.msg("demo-title") }}</h1>
+<p>{{ tr.msg("demo-about") }}</p>
+<p>{{ tr.msg("demo-try") }}</p>
+{%- endif %}
+</main>
+</body>
+</html>

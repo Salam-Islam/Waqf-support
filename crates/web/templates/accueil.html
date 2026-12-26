@@ -1,4 +1,4 @@
-{#- Accueil du cadre (P3-T5, F-WIDGET-1), ouvert par le bouton du site : sans jeton ; son seul script transmet Échap au bouton. Le bot (P5-T4) s'ajoutera ici. -#}
+{#- Accueil du cadre (P3-T5, F-WIDGET-1), ouvert par le bouton du site : sans jeton ; son seul script transmet Échap au bouton. Le bot (P5-T4c) s'y montre quand il est en marche. -#}
 <!doctype html>
 <html lang="{{ tr.lang() }}" dir="{{ tr.dir() }}">
 <head>
@@ -17,7 +17,7 @@
 <nav aria-label="{{ tr.msg("help-languages") }}">
 <ul class="langues" role="list">
 {%- for (code, dir, name) in [("fr", "ltr", "Français"), ("ar", "rtl", "العربية"), ("en", "ltr", "English")] %}
-<li><a href="?lang={{ code }}" lang="{{ code }}" hreflang="{{ code }}" dir="{{ dir }}"{% if *code == tr.lang() %} aria-current="page"{% endif %}>{{ name }}</a></li>
+<li><a href="{{ asked.address(code) }}" lang="{{ code }}" hreflang="{{ code }}" dir="{{ dir }}"{% if *code == tr.lang() %} aria-current="page"{% endif %}>{{ name }}</a></li>
 {%- endfor %}
 </ul>
 </nav>
@@ -32,7 +32,10 @@
 <div class="gestes"><button type="submit">{{ tr.msg("help-search") }}</button></div>
 </form>
 {%- endif %}
-<p><a href="/w/v1/form?lang={{ tr.lang() }}">{{ tr.msg("home-write") }}</a></p>
+{%- if bot %}
+<p><a href="/w/v1/bot{{ asked.address(tr.lang()) }}">{{ tr.msg("bot-title") }}</a></p>
+{%- endif %}
+<p><a href="{{ asked.form(tr.lang()) }}">{{ tr.msg("home-write") }}</a></p>
 <h2>{{ tr.msg("home-track") }}</h2>
 <p>{{ tr.msg("home-track-help") }}</p>
 </main>

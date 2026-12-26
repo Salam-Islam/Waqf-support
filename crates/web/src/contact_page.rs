@@ -3,6 +3,8 @@
 //! catalogue (P3-T3c2). Le script
 //! `waqf-formulaire.js` calcule la preuve et envoie ; `contact_form` décide de tout. Sans script, la page dit où écrire.
 
+use std::sync::{Arc, LazyLock};
+
 use askama::Template;
 use axum::extract::State;
 use axum::http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, REFERRER_POLICY};
@@ -13,6 +15,7 @@ use domain::inbox::neutralize_bidi;
 use domain::limits;
 use store::catalogue;
 
+use crate::bot_page::{Asked, Source};
 use crate::conversation_page::label_in;
 use crate::frame::OwnPolicy;
 use crate::help_media::failed;
@@ -57,12 +60,44 @@ impl Page<'_> {
     }
 }
 
+/// CSP du site fictif : le bouton et son cadre, rien d'autre ; aucun site ne le montre dans un cadre.
+const DEMO_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; frame-src 'self'; img-src data:; \
+     base-uri 'none'; form-action 'none'; upgrade-insecure-requests; require-trusted-types-for 'script'; trusted-types 'none'; frame-ancestors 'none'";
+
+#[derive(Template)]
+#[template(path = "demo.html")]
+struct Demo<'a> {
+    tr: i18n::Tr<'a>,
+    asked: Asked,
+    /// Ce qui remplace le formulaire dans le cadre, au lieu du site fictif.
+    form: bool,
+}
+
+/// `GET /demo` (P5-T4d) : 404 sans le formulaire et le bot d'exemple.
+pub(crate) async fn demo(State(state): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
+    if state.contact_form.is_none() || !matches!(state.bot, Some(Source::Example(_))) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let tr = asked_language(&state, &uri, &headers);
+    let mut response = no_store(render(&Demo { tr, asked: Asked::read(&state, &uri), form: false }));
+    response.headers_mut().insert(CONTENT_SECURITY_POLICY, HeaderValue::from_static(DEMO_POLICY));
+    response.extensions_mut().insert(OwnPolicy);
+    response
+}
+
 /// La page gardée `HELP_LISTS_KEPT`. Base muette ou serveur occupé : la page sans le champ produit, jamais une erreur.
 /// `?lang=` (le site qui montre la page, ou le choix de la personne), sinon la langue du navigateur.
 pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
     let Some(desk) = &state.contact_form else { return StatusCode::NOT_FOUND.into_response() };
     let tr = asked_language(&state, &uri, &headers);
     // La lecture abandonnée finit dans sa propre tâche, et rend sa place alors.
+    let asked = Asked::read(&state, &uri);
+    if asked.demo {
+        let mut response = no_store(render(&Demo { tr, asked, form: true }));
+        response.headers_mut().insert(CONTENT_SECURITY_POLICY, desk.home_policy());
+        response.extensions_mut().insert(OwnPolicy);
+        return response;
+    }
     let kept = tokio::time::timeout(limits::WIDGET_HOME_WAIT, kept_form(&state, tr.lang())).await;
     let page = match kept.unwrap_or(Err(StatusCode::SERVICE_UNAVAILABLE)) {
         Ok(page) => Html(page.body).into_response(),
@@ -109,30 +144,45 @@ pub(crate) fn home_policy<'a>(sites: impl Iterator<Item = &'a str>) -> Option<He
     with_sites(HOME_POLICY, sites)
 }
 
+/// Les entrées de l'accueil qui dépendent de la base : une entrée éteinte ne se montre pas.
+#[derive(Default)]
+pub(crate) struct HomeEntries {
+    /// Centre d'aide allumé, avec un article en ligne dans cette langue.
+    search: bool,
+    bulletins: Vec<Shown>,
+    /// Un bot à montrer (P5-T4c). Arrêté depuis moins de `HELP_LISTS_KEPT`, son entrée mène au formulaire.
+    bot: bool,
+}
+
 #[derive(Template)]
 #[template(path = "accueil.html")]
 struct Home<'a> {
     tr: i18n::Tr<'a>,
-    /// Centre d'aide allumé, avec un article en ligne dans cette langue : une entrée éteinte ne se montre pas.
     search: bool,
-    bulletins: Vec<Shown>,
+    bulletins: &'a [Shown],
+    bot: bool,
+    /// La page et le canal déclarés par le site, gardés d'une page du cadre à l'autre.
+    asked: Asked,
 }
 
-/// `GET /w/v1/home` : la même page pour tous, gardée `HELP_LISTS_KEPT`. Base muette ou serveur occupé : la page sans recherche
-/// ni bulletin, jamais une erreur, car elle mène au formulaire.
+/// `GET /w/v1/home` : ses entrées, les mêmes pour tous, sont gardées `HELP_LISTS_KEPT`. Base muette ou serveur occupé : la page sans
+/// recherche, ni bulletin, ni bot, jamais une erreur, car elle mène au formulaire.
 pub(crate) async fn home(State(state): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
     let Some(desk) = &state.contact_form else { return StatusCode::NOT_FOUND.into_response() };
     let tr = asked_language(&state, &uri, &headers);
     // La lecture abandonnée finit dans sa propre tâche, et rend sa place alors.
-    let kept = tokio::time::timeout(limits::WIDGET_HOME_WAIT, kept_home(&state, tr.lang())).await;
-    let page = match kept.unwrap_or(Err(StatusCode::SERVICE_UNAVAILABLE)) {
-        Ok(page) => Html(page.body).into_response(),
-        Err(status) => {
-            tracing::warn!(%status, "accueil du cadre servi sans la base");
-            render(&Home { tr, search: false, bulletins: Vec::new() })
-        }
-    };
-    let mut response = no_store(page);
+    let kept = tokio::time::timeout(limits::WIDGET_HOME_WAIT, home_entries(&state, tr.lang())).await;
+    let entries = kept.unwrap_or(Err(StatusCode::SERVICE_UNAVAILABLE)).unwrap_or_else(|status| {
+        tracing::warn!(%status, "accueil du cadre servi sans la base");
+        Arc::default()
+    });
+    let mut response = no_store(render(&Home {
+        tr,
+        search: entries.search,
+        bulletins: &entries.bulletins,
+        bot: entries.bot,
+        asked: Asked::read(&state, &uri),
+    }));
     let own = response.headers_mut();
     own.insert(CONTENT_SECURITY_POLICY, desk.home_policy());
     own.insert(REFERRER_POLICY, HeaderValue::from_static("strict-origin-when-cross-origin"));
@@ -140,19 +190,29 @@ pub(crate) async fn home(State(state): State<AppState>, uri: Uri, headers: Heade
     response
 }
 
-async fn kept_home(state: &AppState, lang: &str) -> Result<Tagged, StatusCode> {
+async fn home_entries(state: &AppState, lang: &str) -> Result<Arc<HomeEntries>, StatusCode> {
     let locale = language(lang)?;
-    let list = List::Widget(locale);
-    if let Some(page) = fresh(state, &list) {
-        return Ok(page);
-    }
     let now = state.clock.now();
-    let (search, bulletins) = for_widget(state, locale, now).await?;
-    let render = move |state: &AppState| {
-        let page = Home { tr: state.i18n.of_address(locale.as_str()), search, bulletins };
-        page.render().map_err(|error| failed(&error))
+    if let Some((read_at, entries)) = state.help.homes.get(&locale)
+        // Horloge revenue en arrière (`None`) : relu.
+        && now.duration_since(read_at).is_some_and(|age| age < limits::HELP_LISTS_KEPT)
+    {
+        return Ok(entries);
+    }
+    let bot = async {
+        match &state.bot {
+            Some(source) => {
+                matches!(tokio::time::timeout(limits::WIDGET_HOME_BOT_WAIT, source.bot(state)).await, Ok(Some(_)))
+            }
+            None => false,
+        }
     };
-    keep(state, list, now, render).await
+    // Ensemble : un bot qui traîne ne fait perdre ni les bulletins ni la recherche.
+    let (lists, bot) = tokio::join!(for_widget(state, locale, now), bot);
+    let (search, bulletins) = lists?;
+    let entries = Arc::new(HomeEntries { search, bulletins, bot });
+    state.help.homes.keep(locale, (now, Arc::clone(&entries)));
+    Ok(entries)
 }
 
 pub(crate) fn asked_language<'a>(state: &'a AppState, uri: &Uri, headers: &HeaderMap) -> i18n::Tr<'a> {
@@ -163,6 +223,10 @@ pub(crate) fn asked_language<'a>(state: &'a AppState, uri: &Uri, headers: &Heade
 
 /// Script du bouton à poser sur un site (P3-T2b).
 const BUTTON: &str = include_str!("../static/waqf-bouton.js");
+
+/// Le bouton ne dit la page visitée que si un bot peut s'en servir pour choisir son parcours (P5-T4c).
+static BUTTON_WITH_PAGE: LazyLock<String> =
+    LazyLock::new(|| BUTTON.replacen("const saysPage = false;", "const saysPage = true;", 1));
 
 /// Marque la seule réponse qu'un autre site peut charger : `security_headers` y ouvre `Cross-Origin-Resource-Policy`.
 #[derive(Debug, Clone, Copy)]
@@ -175,7 +239,7 @@ pub(crate) async fn button(State(state): State<AppState>) -> Response {
         return StatusCode::NOT_FOUND.into_response();
     }
     let headers = [(CONTENT_TYPE, "text/javascript; charset=utf-8"), (CACHE_CONTROL, "public, max-age=300")];
-    let mut response = (headers, BUTTON).into_response();
+    let mut response = (headers, if state.bot.is_some() { BUTTON_WITH_PAGE.as_str() } else { BUTTON }).into_response();
     response.extensions_mut().insert(ForOtherSites);
     response
 }

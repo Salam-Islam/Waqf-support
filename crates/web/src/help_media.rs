@@ -21,7 +21,7 @@ use domain::article_image::parse_address;
 use domain::attachment::FileKind;
 use domain::audit::IpHash;
 use domain::authz::can_edit_help_center;
-use domain::{ArticleImageId, limits};
+use domain::{ArticleImageId, Locale, Timestamp, limits};
 use futures_util::future::BoxFuture;
 use sqlx::pool::PoolConnection;
 use sqlx::{PgConnection, PgPool, Postgres};
@@ -35,6 +35,7 @@ use tracing::Instrument;
 
 use crate::attachment::COPY_CSP;
 use crate::client_ip::{client_ip, ip_hash, ip_prefix_hash};
+use crate::contact_page::HomeEntries;
 use crate::frame::OwnPolicy;
 use crate::help_public::{Cache, Rendered};
 use crate::help_shelf::Lists;
@@ -58,6 +59,8 @@ pub(crate) struct Help {
     pub(crate) cache: Arc<Rendered>,
     /// Accueils, collections et plan du site, gardés `HELP_LISTS_KEPT`.
     pub(crate) lists: Lists,
+    /// Ce que montre l'accueil du cadre, dans chaque langue, gardé autant.
+    pub(crate) homes: Cache<Locale, (Timestamp, Arc<HomeEntries>)>,
     pub(crate) renders: Arc<Semaphore>,
     /// Lectures et écritures publiques de la base en cours.
     reads: Arc<Semaphore>,
@@ -79,6 +82,8 @@ impl Help {
             feedback: Gate { ips: RateLimiter::feedback(), networks: RateLimiter::feedback_prefix() },
             cache: Arc::new(Cache::new(|page| page.html.as_str().len())),
             lists: Cache::new(|(_, page)| page.body.len()),
+            // Une entrée par langue de l'outil : le nombre suffit.
+            homes: Cache::new(|_| 0),
             renders: Arc::new(Semaphore::new(limits::HELP_RENDERS_MAX)),
             reads: Arc::new(Semaphore::new(limits::HELP_READS_MAX)),
             searches: Arc::new(Semaphore::new(limits::HELP_SEARCHES_MAX)),

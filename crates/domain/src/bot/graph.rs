@@ -14,6 +14,7 @@ pub mod risk;
 mod screens;
 pub mod second_person;
 mod table;
+pub mod trail;
 mod undo;
 pub mod walk;
 pub use compare::{GraphChange, TextOf, compare};

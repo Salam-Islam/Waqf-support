@@ -413,6 +413,10 @@
 <dt>{{ tr.msg("details-product") }}</dt>
 <dd><bdi>{{ name }}</bdi></dd>
 {%- endif %}
+{%- if let Some(steps) = bot %}
+<dt>{{ tr.msg("details-bot") }}</dt>
+<dd>{% for (lang, step) in steps %}{% if !loop.first %} / {% endif %}<bdi lang="{{ lang }}">{{ step }}</bdi>{% endfor %}</dd>
+{%- endif %}
 <dt>{{ tr.msg("details-tags") }}</dt>
 <dd>
 {%- if tags.is_empty() %}
