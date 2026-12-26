@@ -1,5 +1,6 @@
 //! P5-T4c2 : d'où vient, dans le bot, la demande d'un visiteur (F-BOT-4, BOT §9). Textes inventés.
 
+use domain::bot::graph::Filing;
 use domain::bot::graph::trail::{Path, Trail, VersionMark, replay, way};
 use domain::bot::graph::walk::{At, Origin, Screen, Tap};
 use domain::bot::graph::{
@@ -160,7 +161,13 @@ fn joined() -> Graph {
     let main = vec![
         (1, BlockKind::Start { next: Some(b(2)) }),
         (2, list(vec![tap("Email", Some(3)), tap("Autre", Some(5)), tap("Appel", Some(6))])),
-        (3, BlockKind::Mark { tag: TagId::parse("0193b5f0-0000-7000-8000-000000000002").unwrap(), next: Some(b(4)) }),
+        (
+            3,
+            BlockKind::Mark {
+                set: Filing::Tag(TagId::parse("0193b5f0-0000-7000-8000-000000000002").unwrap()),
+                next: Some(b(4)),
+            },
+        ),
         (4, BlockKind::Message { text: say("Bien."), next: Some(b(5)) }),
         (5, BlockKind::Team),
         (6, call(7)),

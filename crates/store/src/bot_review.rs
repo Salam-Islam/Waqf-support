@@ -9,9 +9,10 @@ use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditValue}
 use domain::authz::CanPublishBot;
 use domain::bot::graph::risk::{self, Risk, Risks, Shown};
 use domain::bot::graph::second_person::second_person;
-use domain::bot::graph::{BlockKind, FlowKind, Graph, GraphDraft, ScreensError};
+use domain::bot::graph::{BlockKind, Filing, FlowKind, Graph, GraphDraft, ScreensError};
 use domain::bot::graph_ready::{GraphFinding, Served, check_graph, ready_graph};
 use domain::bot::{Message, ResponseUse};
+use domain::catalogue::CatalogueCode;
 use domain::response::{AllowedLinks, ResponseError, ResponseScope, ResponseText, ResponseTitle, TextKind};
 use domain::rights::Right;
 use domain::{AgentId, BotOpId, Locale, ResponseId, TagId, Timestamp, limits};
@@ -147,8 +148,8 @@ pub(crate) fn content_of(served: &[&str], texts: &[u8]) -> ContentDigest {
 type Meta = (String, String, String, bool, bool);
 type Text = (String, String, String, Vec<String>, Vec<String>);
 
-/// Ce que « prêt » lit à côté du graphe : langues servies, état de chaque réponse citée, étiquettes actives posées par
-/// un bloc Marquer ; avec, pour les réponses que le bot peut montrer, leur texte commun dans les langues servies. Les
+/// Ce que « prêt » lit à côté du graphe : langues servies, état de chaque réponse citée, étiquettes actives et produits posés par
+/// un bloc Classer ; avec, pour les réponses que le bot peut montrer, leur texte commun dans les langues servies. Les
 /// pages autorisées viendront de la configuration du serveur (P5-T10) : aucune d'ici là,
 /// un graphe qui en cite n'est donc pas prêt.
 async fn library(
@@ -157,16 +158,20 @@ async fn library(
     served: &[Locale],
     allowed: &AllowedLinks,
 ) -> Result<(Served, Vec<CitedResponse>), BotStoreError> {
-    let (mut ids, mut marked) = (Vec::new(), Vec::new());
+    let (mut ids, mut marked, mut sold) = (Vec::new(), Vec::new(), Vec::new());
     for block in graph.flows().iter().flat_map(|flow| &flow.blocks) {
         match &block.kind {
             BlockKind::Answer(id) => ids.push(id.as_uuid().to_string()),
-            BlockKind::Mark { tag, .. } => marked.push(tag.as_uuid().to_string()),
+            BlockKind::Mark { set: Filing::Tag(tag), .. } => marked.push(tag.as_uuid().to_string()),
+            BlockKind::Mark { set: Filing::Product(product), .. } => sold.push(product.as_str()),
             BlockKind::Start { .. }
             | BlockKind::Message { .. }
             | BlockKind::Buttons { .. }
             | BlockKind::Question { .. }
             | BlockKind::Team
+            | BlockKind::Mark { set: Filing::Priority(_), .. }
+            | BlockKind::Link { .. }
+            | BlockKind::Video { .. }
             | BlockKind::GoTo { .. }
             | BlockKind::SubEnd { .. } => {}
         }
@@ -179,6 +184,17 @@ async fn library(
             .fetch_all(&mut *conn)
             .await?;
     let tags = tags.iter().map(|t| TagId::parse(t)).collect::<Result<_, _>>().map_err(|_| BotStoreError::Corrupt)?;
+    let products: Vec<String> = sqlx::query_scalar(
+        "SELECT slug FROM catalogue_items WHERE kind = 'product' AND slug = ANY($1) AND NOT retired",
+    )
+    .bind(&sold)
+    .fetch_all(&mut *conn)
+    .await?;
+    let products = products
+        .iter()
+        .map(|p| CatalogueCode::parse(p))
+        .collect::<Result<_, _>>()
+        .map_err(|_| BotStoreError::Corrupt)?;
     let langs: Vec<&str> = served.iter().map(Locale::as_str).collect();
     let metas: Vec<Meta> = sqlx::query_as(
         "SELECT id::text, title, scope, official, archived_at IS NOT NULL FROM responses WHERE id = ANY($1::uuid[])",
@@ -232,7 +248,8 @@ async fn library(
         uses.push((id, state));
         cited.push(CitedResponse { id, title, official, texts: kept });
     }
-    let state = Served { locales: served.to_vec(), responses: uses, pages: Vec::new(), tags };
+    let (locales, links) = (served.to_vec(), allowed.clone());
+    let state = Served { locales, responses: uses, pages: Vec::new(), tags, products, links };
     Ok((state, cited))
 }
 

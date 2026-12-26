@@ -66,6 +66,7 @@ pub mod threading;
 pub mod timestamp;
 pub mod tracking;
 pub mod version;
+pub mod youtube;
 
 pub use conversation_number::{
     ConversationNumber, ConversationNumberError, ConversationPrefix, ConversationPrefixError,

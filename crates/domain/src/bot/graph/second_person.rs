@@ -4,14 +4,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::risk::{Shown, labelled, texts};
+use super::risk::{Shown, labelled, outside, texts};
 use super::{Block, BlockId, BlockKind, FlowId, FlowKind, Graph};
 use crate::{Locale, ResponseId};
 
 /// Pourquoi l'accord d'une deuxième personne est demandé. Un code, jamais un texte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SecondPerson {
-    /// Lien ajouté, ou modifié dans son adresse ou son libellé, dans un texte servi.
+    /// Lien ajouté, ou modifié dans son adresse ou son libellé, dans un texte servi ou un bloc Lien ou Vidéo.
     Link,
     /// Question au visiteur ajoutée ou modifiée, suites comprises, ou nouveau chemin qui y mène.
     Question,
@@ -140,7 +140,8 @@ pub fn second_person(before: &Shown<'_>, after: &Shown<'_>) -> BTreeSet<SecondPe
         let known = old.get(key).map_or_default(|t| labelled(t));
         labelled(text).iter().any(|link| !known.contains(link))
     };
-    if texts(after).iter().any(new_link) {
+    let known = outside(before);
+    if texts(after).iter().any(new_link) || outside(after).iter().any(|(at, link)| known.get(at) != Some(link)) {
         out.insert(SecondPerson::Link);
     }
     let asked = questions(before.graph);

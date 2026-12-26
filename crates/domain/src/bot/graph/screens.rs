@@ -8,14 +8,16 @@ use std::collections::BTreeMap;
 
 use super::walk::{Arrival, At, Origin, Screen, Tap, start, step};
 use super::{AnswerKind, Block, BlockId, BlockKind, FlowId, Graph};
-use crate::bot::{Message, Piece, Texts};
-use crate::response::ResponseText;
+use crate::bot::{Label, Message, Piece, Texts};
+use crate::response::{LinkParts, ResponseText};
 use crate::richtext::{self, Inline, Line, authored_blocks};
+use crate::youtube::YouTube;
 use crate::{Locale, ResponseId, limits};
 
 // Balises écrites autour des textes, en octets au plus : un écran, un paragraphe ou une ligne, un gras, un lien (adresse
 // à part), un bouton du parcours, un bouton fixe, un bouton vers le formulaire et ce qu'il dit du parcours, la place d'une
-// réponse du visiteur, le champ d'une question et ses aides.
+// réponse du visiteur, le champ d'une question et ses aides,
+// un bloc Lien ou Vidéo.
 const VIEW: usize = 272;
 const LINE: usize = 16;
 const BOLD: usize = 17;
@@ -25,6 +27,7 @@ const FIXED: usize = 96;
 const FORM: usize = 96;
 const CITE: usize = 40;
 const ASK: usize = 900;
+const OUTSIDE: usize = 128;
 
 /// Morceau d'un texte à montrer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,10 +101,19 @@ pub enum Body {
     Team,
 }
 
+/// Ce que montre un bloc traversé, avant l'écran qui suit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Said {
+    Text(Vec<Word>),
+    /// Le libellé, et le site où il mène.
+    Link(String, LinkParts),
+    Video(String, YouTube),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct View {
-    /// Messages traversés pour arriver ici, dans l'ordre.
-    pub said: Vec<Vec<Word>>,
+    /// Messages, liens et vidéos traversés pour arriver ici, dans l'ordre.
+    pub said: Vec<Said>,
     pub body: Body,
     pub choices: Vec<(Choice, Go)>,
 }
@@ -135,7 +147,7 @@ pub enum ScreensError {
     TooLarge,
 }
 
-/// Un écran et les messages lus avant lui.
+/// Un écran et ce qui se montre avant lui.
 type Key = (Screen, Vec<BlockId>);
 
 /// Écrans découverts : chacun n'entre qu'une fois.
@@ -163,20 +175,16 @@ pub fn screens<'a>(
     answer: impl Fn(ResponseId) -> Option<&'a ResponseText>,
 ) -> Result<Screens, ScreensError> {
     let blocks: BTreeMap<BlockId, &Block> = graph.flows().iter().flat_map(|f| &f.blocks).map(|b| (b.id, b)).collect();
-    let message = |id: BlockId| blocks.get(&id).and_then(|b| said(&b.kind));
-    let key = |arrival: Arrival| -> Key {
-        (arrival.screen, arrival.passed.into_iter().filter(|id| message(*id).is_some()).collect())
-    };
+    let shown = |id: &BlockId| blocks.get(id).is_some_and(|b| shows(&b.kind));
+    let key = |arrival: Arrival| -> Key { (arrival.screen, arrival.passed.into_iter().filter(shown).collect()) };
     let mut found = Found::default();
     found.rank(key(start(graph, root).ok_or(ScreensError::NoFlow)?));
     let (mut views, mut weight) = (Vec::new(), 0);
     // Finit : chaque écran pèse au moins `VIEW`, et le poids est borné.
     while let Some((screen, passed)) = found.order.get(views.len()).cloned() {
         let here = views.len();
-        let said = |id: &BlockId| {
-            message(*id).and_then(|text| phrase(&blocks, text, *locale)).ok_or(ScreensError::Unshowable(*id))
-        };
-        let said = passed.iter().map(said).collect::<Result<Vec<_>, _>>()?;
+        let one = |id: &BlockId| said(&blocks, *id, *locale).ok_or(ScreensError::Unshowable(*id));
+        let said = passed.iter().map(one).collect::<Result<Vec<_>, _>>()?;
         let labels = match screen {
             Screen::Block(At { block, .. }) => labels(&blocks, block, *locale)?,
             Screen::Solved(_) | Screen::Team(_) => Vec::new(),
@@ -236,10 +244,28 @@ fn phrase(blocks: &BTreeMap<BlockId, &Block>, text: &Texts<Message>, locale: Loc
     text.get(&locale)?.pieces().into_iter().map(word).collect()
 }
 
-/// Texte d'un bloc traversé, montré avec l'écran qui suit.
-fn said(kind: &BlockKind) -> Option<&Texts<Message>> {
+/// Un bloc traversé qui se montre avec l'écran qui suit.
+fn shows(kind: &BlockKind) -> bool {
     match kind {
-        BlockKind::Message { text, .. } => Some(text),
+        BlockKind::Message { .. } | BlockKind::Link { .. } | BlockKind::Video { .. } => true,
+        BlockKind::Start { .. }
+        | BlockKind::Buttons { .. }
+        | BlockKind::Answer(_)
+        | BlockKind::Question { .. }
+        | BlockKind::Team
+        | BlockKind::Mark { .. }
+        | BlockKind::GoTo { .. }
+        | BlockKind::SubEnd { .. } => false,
+    }
+}
+
+/// Ce que montre ce bloc. `None` : rien, ou texte impossible à montrer dans cette langue.
+fn said(blocks: &BTreeMap<BlockId, &Block>, id: BlockId, locale: Locale) -> Option<Said> {
+    let label = |text: &Texts<Label>| text.get(&locale).map(|label| label.as_str().to_owned());
+    match &blocks.get(&id)?.kind {
+        BlockKind::Message { text, .. } => phrase(blocks, text, locale).map(Said::Text),
+        BlockKind::Link { text, to, .. } => Some(Said::Link(label(text)?, to.clone())),
+        BlockKind::Video { title, video, .. } => Some(Said::Video(label(title)?, video.clone())),
         BlockKind::Start { .. }
         | BlockKind::Buttons { .. }
         | BlockKind::Answer(_)
@@ -273,6 +299,8 @@ fn body<'a>(
         | BlockKind::Message { .. }
         | BlockKind::Team
         | BlockKind::Mark { .. }
+        | BlockKind::Link { .. }
+        | BlockKind::Video { .. }
         | BlockKind::GoTo { .. }
         | BlockKind::SubEnd { .. } => None,
     }
@@ -324,9 +352,14 @@ fn weigh(view: &View) -> usize {
         let label = if let Choice::Own(_, label) = choice { OWN + written(label) } else { FIXED };
         label + if matches!(go, Go::Form(_)) { FORM } else { 0 }
     };
-    VIEW + view.said.iter().map(|text| LINE + phrase_weight(text)).sum::<usize>()
-        + body
-        + view.choices.iter().map(choice).sum::<usize>()
+    let said = |said: &Said| match said {
+        Said::Text(text) => LINE + phrase_weight(text),
+        Said::Link(text, to) => OUTSIDE + written(text) + to.url().len() + to.host().len(),
+        Said::Video(title, video) => {
+            OUTSIDE + written(title) + video.url().len() + video.clock().map_or(0, |c| c.len())
+        }
+    };
+    VIEW + view.said.iter().map(said).sum::<usize>() + body + view.choices.iter().map(choice).sum::<usize>()
 }
 
 #[cfg(test)]
@@ -365,7 +398,11 @@ mod tests {
 
         let at = At { flow: FlowId::new(1).unwrap(), block: BlockId::new(2).unwrap(), call: None };
         let view = View {
-            said: vec![says("Bien"), says("Oui")],
+            said: vec![
+                Said::Text(says("Bien")),
+                Said::Link("L'aide".to_owned(), LinkParts::parse("https://a.org/b").unwrap()),
+                Said::Video("Voir".to_owned(), YouTube::parse("https://youtu.be/dQw4w9_Wg-Q?t=90").unwrap()),
+            ],
             body: Body::Buttons(says("Quoi")),
             choices: vec![
                 (Choice::Own(0, "Non".to_owned()), Go::Screen(0)),
@@ -375,6 +412,6 @@ mod tests {
             ],
         };
         let choices = (48 + 3) + (48 + 2 + 96) + 96 + (96 + 96);
-        assert_eq!(weigh(&view), 272 + (16 + 4) + (16 + 3) + 4 + choices);
+        assert_eq!(weigh(&view), 272 + (16 + 4) + (128 + 10 + 15 + 5) + (128 + 4 + 49 + 4) + 4 + choices);
     }
 }

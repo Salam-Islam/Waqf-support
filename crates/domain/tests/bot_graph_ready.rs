@@ -1,6 +1,7 @@
 //! P5-T1e2 : règles « prêt » et conseils du graphe du bot (ADR 0019, BOT §16). Un constat ne porte que des codes et
 //! des identifiants. Textes inventés.
 
+use domain::bot::graph::Filing;
 use domain::bot::graph::walk::{Origin, Screen};
 use domain::bot::graph::{
     AnswerKind, AnswerName, Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, PathPrefix,
@@ -8,6 +9,7 @@ use domain::bot::graph::{
 };
 use domain::bot::graph_ready::{GraphCode, GraphPlace, Served, check_graph, ready_graph};
 use domain::bot::{Label, Level, Message, ResponseUse, Texts};
+use domain::response::AllowedLinks;
 use domain::{Locale, ResponseId, TagId, limits};
 use proptest::prelude::*;
 
@@ -111,6 +113,8 @@ fn served() -> Served {
         responses: vec![(rid(1), ResponseUse::Usable { lengths: vec![(fr(), 40)] })],
         pages: vec![PathPrefix::parse("/aide").unwrap()],
         tags: vec![tag()],
+        products: vec![],
+        links: AllowedLinks::parse(&["aide.example.org/articles"]).unwrap(),
     }
 }
 
@@ -509,7 +513,7 @@ fn ac_p5_t1_graph_ready_tags_and_table() {
     // Bloc Marquer : étiquette active, sinon erreur (archivée ou supprimée depuis l'enregistrement).
     let mark = |t: TagId| {
         let mut blocks = base(1);
-        blocks.insert(1, block(9, BlockKind::Mark { tag: t, next: Some(b(2)) }));
+        blocks.insert(1, block(9, BlockKind::Mark { set: Filing::Tag(t), next: Some(b(2)) }));
         if let Some(Block { kind: BlockKind::Start { next }, .. }) = blocks.first_mut() {
             *next = Some(b(9));
         }

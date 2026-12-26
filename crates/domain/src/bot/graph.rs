@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod asked;
 mod compare;
 mod convert;
+mod filing;
 pub mod joined;
 pub mod layout;
 mod ops;
@@ -27,14 +28,17 @@ mod undo;
 pub mod walk;
 pub use compare::{GraphChange, TextOf, compare};
 pub use convert::{ConvertError, from_outline};
+pub use filing::{Filed, Filing};
 pub use ops::{GraphDraft, GraphOp, GraphOpError};
 pub use question::{Answer, AnswerError, AnswerKind, AnswerName, DIGIT_ZEROS};
-pub use screens::{Body, Choice, Go, Screens, ScreensError, View, Word, screens};
+pub use screens::{Body, Choice, Go, Said, Screens, ScreensError, View, Word, screens};
 pub use table::{Entry, Row, TableError, compile, compile_within};
 pub use undo::undo;
 
 use super::{Label, Message, Piece, Texts};
-use crate::{Locale, ResponseId, TagId, limits};
+use crate::response::LinkParts;
+use crate::youtube::YouTube;
+use crate::{Locale, ResponseId, limits};
 
 /// Pourquoi un graphe est refusé. Chaque variante nomme le parcours ou le bloc en cause, jamais un texte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -233,9 +237,22 @@ pub enum BlockKind {
         skipped: Skip,
     },
     Team,
-    /// Thème, produit ou étiquette posé sur la demande.
+    /// « Classer la demande » : rien à voir pour le visiteur.
     Mark {
-        tag: TagId,
+        set: Filing,
+        next: Option<BlockId>,
+    },
+    /// Lien vers une page d'un site autorisé (F-BOT-15), montré avec l'écran suivant. La liste du jour est relue à « prêt »
+    /// et au chargement de la version.
+    Link {
+        text: Texts<Label>,
+        to: LinkParts,
+        next: Option<BlockId>,
+    },
+    /// Vidéo `YouTube` : un lien, jamais un lecteur (ADR 0027 §8).
+    Video {
+        title: Texts<Label>,
+        video: YouTube,
         next: Option<BlockId>,
     },
     /// Appel d'un sous-parcours : une suite par sortie du sous-parcours, dans son ordre.
@@ -252,7 +269,11 @@ pub enum BlockKind {
 impl BlockKind {
     pub fn exits(&self) -> Vec<Option<BlockId>> {
         match self {
-            Self::Start { next } | Self::Message { next, .. } | Self::Mark { next, .. } => vec![*next],
+            Self::Start { next }
+            | Self::Message { next, .. }
+            | Self::Mark { next, .. }
+            | Self::Link { next, .. }
+            | Self::Video { next, .. } => vec![*next],
             Self::Buttons { buttons, .. } => buttons.iter().map(|b| b.next).collect(),
             Self::Question { received, skipped: Skip::Never, .. } => vec![*received],
             Self::Question { received, skipped: Skip::To(skipped), .. } => vec![*received, *skipped],
@@ -264,7 +285,11 @@ impl BlockKind {
     /// Les mêmes sorties que [`BlockKind::exits`], dans le même ordre, à relier.
     fn exits_mut(&mut self) -> Vec<&mut Option<BlockId>> {
         match self {
-            Self::Start { next } | Self::Message { next, .. } | Self::Mark { next, .. } => vec![next],
+            Self::Start { next }
+            | Self::Message { next, .. }
+            | Self::Mark { next, .. }
+            | Self::Link { next, .. }
+            | Self::Video { next, .. } => vec![next],
             Self::Buttons { buttons, .. } => buttons.iter_mut().map(|b| &mut b.next).collect(),
             Self::Question { received, skipped: Skip::Never, .. } => vec![received],
             Self::Question { received, skipped: Skip::To(skipped), .. } => vec![received, skipped],
@@ -283,6 +308,8 @@ impl BlockKind {
             | Self::Question { .. }
             | Self::Team
             | Self::Mark { .. }
+            | Self::Link { .. }
+            | Self::Video { .. }
             | Self::GoTo { .. }
             | Self::SubEnd { .. } => &[],
         }
@@ -292,9 +319,13 @@ impl BlockKind {
     pub fn is_screen(&self) -> bool {
         match self {
             Self::Buttons { .. } | Self::Answer(_) | Self::Question { .. } | Self::Team => true,
-            Self::Start { .. } | Self::Message { .. } | Self::Mark { .. } | Self::GoTo { .. } | Self::SubEnd { .. } => {
-                false
-            }
+            Self::Start { .. }
+            | Self::Message { .. }
+            | Self::Mark { .. }
+            | Self::Link { .. }
+            | Self::Video { .. }
+            | Self::GoTo { .. }
+            | Self::SubEnd { .. } => false,
         }
     }
 
@@ -308,6 +339,8 @@ impl BlockKind {
             | Self::Answer(_)
             | Self::Team
             | Self::Mark { .. }
+            | Self::Link { .. }
+            | Self::Video { .. }
             | Self::GoTo { .. }
             | Self::SubEnd { .. } => false,
         }
@@ -321,6 +354,8 @@ impl BlockKind {
             | Self::Answer(_)
             | Self::Team
             | Self::Mark { .. }
+            | Self::Link { .. }
+            | Self::Video { .. }
             | Self::GoTo { .. }
             | Self::SubEnd { .. } => None,
         }
@@ -343,6 +378,25 @@ impl BlockKind {
             | Self::Question { .. }
             | Self::Team
             | Self::Mark { .. }
+            | Self::Link { .. }
+            | Self::Video { .. }
+            | Self::GoTo { .. }
+            | Self::SubEnd { .. } => None,
+        }
+    }
+
+    /// Libellé et adresse d'un bloc qui mène hors du bot.
+    pub fn outside(&self) -> Option<(&Texts<Label>, String)> {
+        match self {
+            Self::Link { text, to, .. } => Some((text, to.url())),
+            Self::Video { title, video, .. } => Some((title, video.url())),
+            Self::Start { .. }
+            | Self::Message { .. }
+            | Self::Buttons { .. }
+            | Self::Answer(_)
+            | Self::Question { .. }
+            | Self::Team
+            | Self::Mark { .. }
             | Self::GoTo { .. }
             | Self::SubEnd { .. } => None,
         }
@@ -359,6 +413,8 @@ impl BlockKind {
             | Self::Question { .. }
             | Self::Team
             | Self::Mark { .. }
+            | Self::Link { .. }
+            | Self::Video { .. }
             | Self::SubEnd { .. } => None,
         }
     }
@@ -492,6 +548,10 @@ impl Graph {
         &self.flows
     }
 
+    pub(super) fn block(&self, id: BlockId) -> Option<&Block> {
+        self.flows.iter().flat_map(|f| &f.blocks).find(|b| b.id == id)
+    }
+
     /// Questions qu'un visiteur a pu lire avant chaque bloc atteint depuis le Début de son parcours.
     pub(super) fn asked_before(&self) -> BTreeMap<BlockId, BTreeSet<BlockId>> {
         asked::asked(&self.flows).before
@@ -541,7 +601,9 @@ fn check_block(
         | BlockKind::Answer(_)
         | BlockKind::Question { .. }
         | BlockKind::Team
-        | BlockKind::Mark { .. } => {}
+        | BlockKind::Mark { .. }
+        | BlockKind::Link { .. }
+        | BlockKind::Video { .. } => {}
     }
     for target in block.kind.exits().into_iter().flatten() {
         match owner.get(&target) {

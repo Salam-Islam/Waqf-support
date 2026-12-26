@@ -4,11 +4,14 @@
 //! les plus grands du graphe). Le format 1 se lit aussi, converti par `domain::bot::graph::from_outline`.
 
 use domain::bot::graph::{
-    AnswerKind, AnswerName, Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, GraphDraft,
-    GraphError, PathPrefix, Screens, ScreensError, Skip, Trigger, from_outline, screens,
+    AnswerKind, AnswerName, Block, BlockId, BlockKind, Button, Channel, Filing, Flow, FlowId, FlowKind, Graph,
+    GraphDraft, GraphError, PathPrefix, Screens, ScreensError, Skip, Trigger, from_outline, screens,
 };
 use domain::bot::{Label, Message, Texts};
-use domain::response::AllowedLinks;
+use domain::catalogue::CatalogueCode;
+use domain::conversation::Priority;
+use domain::response::{AllowedLinks, LinkParts, ResponseError};
+use domain::youtube::YouTube;
 use domain::{Locale, ResponseId, TagId, limits};
 use serde::{Deserialize, Serialize};
 
@@ -137,6 +140,12 @@ struct BlockFile {
     #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     tag: Given<String>,
     #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    product: Given<String>,
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    priority: Given<String>,
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    url: Given<String>,
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     flow: Given<u32>,
     #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     exits: Given<Vec<Option<u32>>>,
@@ -155,7 +164,10 @@ enum Sort {
     AskId,
     Question,
     Team,
+    /// « Classer » : une étiquette, un produit ou une priorité.
     Mark,
+    Link,
+    Video,
     GoTo,
     SubEnd,
 }
@@ -179,7 +191,7 @@ struct ButtonFile {
 }
 
 /// Lit un fichier d'échange au format 1, 2 ou 3 ; `name` nomme l'unique parcours d'un fichier au format 1. Les liens des
-/// réponses sont relus avec la liste autorisée du jour.
+/// réponses et des blocs Lien sont relus avec la liste autorisée du jour.
 pub fn read_graph(bytes: &[u8], allowed: &AllowedLinks, name: &Label) -> Result<GraphExchange, FormatError> {
     if bytes.len() > limits::BOT_FILE_MAX_BYTES {
         return Err(FormatError::TooLarge);
@@ -196,6 +208,10 @@ pub fn read_graph(bytes: &[u8], allowed: &AllowedLinks, name: &Label) -> Result<
 /// Comme [`read_graph`], sans le format 1 : le fichier des textes d'une version gardée en base.
 pub fn read_graph_file(bytes: &[u8], allowed: &AllowedLinks) -> Result<GraphExchange, FormatError> {
     let (draft, files) = parse(bytes)?;
+    let refused = |b: &Block| matches!(&b.kind, BlockKind::Link { to, .. } if !allowed.admits(to));
+    if draft.graph().flows().iter().flat_map(|f| &f.blocks).any(refused) {
+        return Err(FormatError::Response(ResponseError::LinkNotAllowed));
+    }
     let responses = cited(answers(draft.graph()), files, allowed)?;
     Ok(GraphExchange { draft, responses })
 }
@@ -319,6 +335,9 @@ fn block(file: BlockFile, old: bool) -> Result<Block, FormatError> {
         ("received", file.received.is_some()),
         ("skipped", file.skipped.is_some()),
         ("tag", file.tag.is_some()),
+        ("product", file.product.is_some()),
+        ("priority", file.priority.is_some()),
+        ("url", file.url.is_some()),
         ("flow", file.flow.is_some()),
         ("exits", file.exits.is_some()),
         ("exit", file.exit.is_some()),
@@ -330,7 +349,9 @@ fn block(file: BlockFile, old: bool) -> Result<Block, FormatError> {
         Sort::Answer => &["response"],
         Sort::AskId if old => &["prompt", "received", "skipped"],
         Sort::Question if !old => &["name", "answer", "text", "fallback", "received", "skipped"],
-        Sort::AskId | Sort::Question => return Err(FormatError::Fields),
+        Sort::Link | Sort::Video if !old => &["next", "text", "url"],
+        Sort::Mark if !old => &["next", "tag", "product", "priority"],
+        Sort::AskId | Sort::Question | Sort::Link | Sort::Video => return Err(FormatError::Fields),
         Sort::Team => &[],
         Sort::Mark => &["next", "tag"],
         Sort::GoTo => &["flow", "exits"],
@@ -369,9 +390,30 @@ fn block(file: BlockFile, old: bool) -> Result<Block, FormatError> {
         },
         Sort::Team => BlockKind::Team,
         Sort::Mark => {
-            let tag = need(file.tag)?;
-            let parsed = TagId::parse(&tag).ok().filter(|t| t.as_uuid().hyphenated().to_string() == tag);
-            BlockKind::Mark { tag: parsed.ok_or(FormatError::Tag)?, next }
+            let set = match (file.tag, file.product, file.priority) {
+                (Some(tag), None, None) => Filing::Tag(tag_id(&tag.ok_or(FormatError::Fields)?)?),
+                (None, Some(code), None) => {
+                    let code = CatalogueCode::parse(&code.ok_or(FormatError::Fields)?);
+                    Filing::Product(code.map_err(|_| FormatError::Filing)?)
+                }
+                (None, None, Some(priority)) => {
+                    let priority = Priority::parse(&priority.ok_or(FormatError::Fields)?);
+                    Filing::Priority(priority.ok_or(FormatError::Filing)?)
+                }
+                _ => return Err(FormatError::Fields),
+            };
+            BlockKind::Mark { set, next }
+        }
+        // Une seule écriture par adresse : celle que `write_graph` rend.
+        Sort::Link => {
+            let (url, text) = (need(file.url)?, texts(need(file.text)?, Label::parse)?);
+            let to = LinkParts::parse(&url).ok().filter(|to| to.url() == url).ok_or(FormatError::Address)?;
+            BlockKind::Link { text, to, next }
+        }
+        Sort::Video => {
+            let (url, title) = (need(file.url)?, texts(need(file.text)?, Label::parse)?);
+            let video = YouTube::parse(&url).filter(|video| video.url() == url).ok_or(FormatError::Address)?;
+            BlockKind::Video { title, video, next }
         }
         Sort::GoTo => BlockKind::GoTo {
             flow: FlowId::new(need(file.flow)?).map_err(invalid)?,
@@ -380,6 +422,10 @@ fn block(file: BlockFile, old: bool) -> Result<Block, FormatError> {
         Sort::SubEnd => BlockKind::SubEnd { exit: need(file.exit)? },
     };
     Ok(Block { id: block_id(file.id)?, kind })
+}
+
+fn tag_id(tag: &str) -> Result<TagId, FormatError> {
+    TagId::parse(tag).ok().filter(|t| t.as_uuid().hyphenated().to_string() == tag).ok_or(FormatError::Tag)
 }
 
 fn answer_kind(file: &AnswerFile) -> AnswerKind {
@@ -492,6 +538,9 @@ fn block_file(block: &Block) -> BlockFile {
         received: None,
         skipped: None,
         tag: None,
+        product: None,
+        priority: None,
+        url: None,
         flow: None,
         exits: None,
         exit: None,
@@ -519,8 +568,21 @@ fn block_file(block: &Block) -> BlockFile {
             };
         }
         BlockKind::Team => file.sort = Sort::Team,
-        BlockKind::Mark { tag, next } => {
-            (file.sort, file.tag, file.next) = (Sort::Mark, some(tag.as_uuid().hyphenated().to_string()), id(*next))
+        BlockKind::Mark { set, next } => {
+            (file.sort, file.next) = (Sort::Mark, id(*next));
+            match set {
+                Filing::Tag(tag) => file.tag = some(tag.as_uuid().hyphenated().to_string()),
+                Filing::Product(product) => file.product = some(product.as_str().to_owned()),
+                Filing::Priority(priority) => file.priority = some(priority.as_str().to_owned()),
+            }
+        }
+        BlockKind::Link { text, to, next } => {
+            (file.sort, file.next) = (Sort::Link, id(*next));
+            (file.text, file.url) = (Some(Some(pairs(text))), some(to.url()));
+        }
+        BlockKind::Video { title, video, next } => {
+            (file.sort, file.next) = (Sort::Video, id(*next));
+            (file.text, file.url) = (Some(Some(pairs(title))), some(video.url()));
         }
         BlockKind::GoTo { flow, exits } => {
             file.sort = Sort::GoTo;

@@ -5,6 +5,7 @@ use domain::bot::graph::walk::{Screen, Tap, start, step};
 use domain::bot::graph::{BlockId, BlockKind, ConvertError, FlowKind, Graph, from_outline};
 use domain::bot::graph_ready::{GraphCode, Served, check_graph};
 use domain::bot::{Label, Level, Line, Message, Outline, ResponseUse, Texts, TopicId, TopicKind, TopicMark, ready};
+use domain::response::AllowedLinks;
 use domain::{Locale, ResponseId};
 use proptest::prelude::*;
 
@@ -170,7 +171,14 @@ fn ac_p5_t1_graph_convert_ready_stays_ready() {
     let answers = responses(&plan);
     assert!(ready(&plan, &served, &answers).is_ok());
     let graph = from_outline(&plan, Label::parse("Parcours").unwrap()).unwrap().graph().clone();
-    let s = Served { locales: served.clone(), responses: answers.clone(), pages: vec![], tags: vec![] };
+    let s = Served {
+        locales: served.clone(),
+        responses: answers.clone(),
+        pages: vec![],
+        tags: vec![],
+        products: vec![],
+        links: AllowedLinks::default(),
+    };
     assert_eq!(check_graph(&graph, &s), []);
     // Une réponse archivée reste une erreur des deux côtés.
     let mut broken = answers;
@@ -280,7 +288,7 @@ proptest! {
         same_walk(&plan, &graph);
         let served = vec![fr(), ar()];
         let answers = responses(&plan);
-        let s = Served { locales: served.clone(), responses: answers.clone(), pages: vec![], tags: vec![] };
+        let s = Served { locales: served.clone(), responses: answers.clone(), pages: vec![], tags: vec![], products: vec![], links: AllowedLinks::default() };
         let graph_errors = check_graph(&graph, &s).iter().any(|f| f.level == Level::Error);
         prop_assert_eq!(graph_errors, ready(&plan, &served, &answers).is_err());
     }

@@ -16,7 +16,7 @@ use domain::bot::Label;
 use domain::bot::graph::trail::{Trail, VersionMark};
 use domain::bot::graph::walk::{Origin, Visit, choose};
 use domain::bot::graph::{
-    AnswerKind, Body, Channel, Choice, DIGIT_ZEROS, FlowId, FlowKind, Go, Graph, Screens, ScreensError, View,
+    AnswerKind, Body, Channel, Choice, DIGIT_ZEROS, FlowId, FlowKind, Go, Graph, Said, Screens, ScreensError, View,
     VisitPage, Word,
 };
 use domain::response::AllowedLinks;
@@ -287,6 +287,40 @@ pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: Heade
 mod tests {
     use super::*;
 
+    /// P5-T15e : un lien et une vidéo s'ouvrent ailleurs, disent où ils mènent, et tiennent dans ce que compte le domaine.
+    #[test]
+    fn ac_p5_t15_link_and_video_name_their_site() -> Result<(), Box<dyn std::error::Error>> {
+        let file = r#"{"format":3,"flows":[{"id":1,"name":"A","kind":"default","blocks":[{"id":1,"type":"start","next":2},
+            {"id":2,"type":"link","text":{"fr":"Lire <l'aide>"},"url":"https://example.org/aide/a","next":3},
+            {"id":3,"type":"video","text":{"fr":"Voir"},"url":"https://www.youtube.com/watch?v=dQw4w9_Wg-Q&t=3723s","next":4},
+            {"id":4,"type":"video","text":{"fr":"Revoir"},"url":"https://www.youtube.com/watch?v=dQw4w9_Wg-Q","next":5},
+            {"id":5,"type":"team"}]}],"responses":[]}"#;
+        let links = AllowedLinks::parse(&["example.org/aide"])?;
+        let exchange = read_graph(file.as_bytes(), &links, &Label::parse("Essai")?).map_err(|e| format!("{e:?}"))?;
+        let locale = Locale::parse("fr")?;
+        let bot = Bot::new(&exchange, &[locale], None)?;
+        let screens = bot.screens(&Visit { channel: Channel::Site, page: None, locale });
+        let asked = Asked { page: None, channel: Channel::Site, demo: false };
+        let tr = i18n::I18n::load()?;
+        let tr = tr.of_address("fr");
+        let html = Page { tr, languages: vec![], asked: &asked, screens, mark: None, form: None }.render()?;
+        let to = r#"" target="_blank" rel="noopener noreferrer">"#;
+        let shown = [
+            ("https://example.org/aide/a", "Lire &#60;l&#39;aide&#62;", "example.org"),
+            ("https://www.youtube.com/watch?v=dQw4w9_Wg-Q&#38;t=3723s", "Voir", "YouTube (1:02:03)"),
+            ("https://www.youtube.com/watch?v=dQw4w9_Wg-Q", "Revoir", "YouTube"),
+        ];
+        let lines: Vec<String> = shown
+            .iter()
+            .map(|(url, text, site)| format!(r#"<p><a href="{url}{to}{text}</a> <small dir="ltr">{site}</small></p>"#))
+            .collect();
+        assert!(html.contains(&lines.concat()), "{html}");
+        for (line, (url, text, _)) in lines.iter().zip(shown) {
+            assert!(line.len() - url.len() - text.len() <= 128, "{line}");
+        }
+        Ok(())
+    }
+
     /// AC-BOT-17 : le poids calculé avant publication majore toujours les écrans écrits, même faits de caractères à échapper.
     #[test]
     fn ac_p5_t4_weight_covers_the_rendered_page() -> Result<(), Box<dyn std::error::Error>> {
@@ -310,6 +344,13 @@ mod tests {
                 _ => {}
             }
         }
+        // Avant le premier écran, un lien et une vidéo : libellé et adresse à échapper.
+        let blocks = json.pointer_mut("/flows/0/blocks").and_then(|b| b.as_array_mut()).ok_or("blocs")?;
+        let next = std::mem::replace(blocks.first_mut().ok_or("début")?.get_mut("next").ok_or("suite")?, 901.into());
+        let text = serde_json::json!({ "fr": short, "ar": "نعم", "en": "Yes" });
+        blocks.push(serde_json::json!({ "id": 901, "type": "link", "text": text, "url": "https://example.org/aide/a", "next": 902 }));
+        blocks.push(serde_json::json!({ "id": 902, "type": "video", "text": text, "next": next,
+            "url": "https://www.youtube.com/watch?v=dQw4w9_Wg-Q&t=3723s" }));
         *json.pointer_mut("/responses/0/texts/fr").ok_or("réponse")? = rich.into();
         let links = AllowedLinks::parse(&["example.org/aide"])?;
         for bytes in [EXAMPLE.to_vec(), serde_json::to_vec(&json)?] {

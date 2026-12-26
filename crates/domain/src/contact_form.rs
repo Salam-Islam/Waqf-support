@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use std::fmt;
 
 use crate::authz::CanIngest;
+use crate::bot::graph::Filed;
 use crate::bot::graph::joined::Joined;
 use crate::bot::graph::trail::Trail;
 use crate::catalogue::CatalogueCode;
@@ -241,6 +242,26 @@ impl AdmittedRequest {
     pub fn route(&self, opened: Conversation, to: Given, now: Timestamp) -> Result<Decided, DomainError> {
         let command = Command::Route { cap: CanIngest::for_admitted_request(self), to };
         decide(&State::Opened(Box::new(opened)), command, now)
+    }
+
+    /// Pose le classement du bot sur la demande que celle-ci vient d'ouvrir (P5-T15e), au nom du système : les décisions, dans
+    /// l'ordre où les écrire. Le produit n'en est pas une : il se fixe à l'ouverture.
+    pub fn file(&self, opened: Conversation, filed: &Filed, now: Timestamp) -> Result<Vec<Decided>, DomainError> {
+        let cap = || CanIngest::for_admitted_request(self);
+        let tags = filed.tags.iter().map(|tag| Command::TagByBot { cap: cap(), tag: *tag });
+        let priority = filed.priority.map(|priority| Command::SetPriorityByBot { cap: cap(), priority });
+        let (mut state, mut done) = (State::Opened(Box::new(opened)), Vec::new());
+        for command in tags.chain(priority) {
+            match decide(&state, command, now) {
+                Ok(decided) => {
+                    state = apply(&state, decided.events())?;
+                    done.push(decided);
+                }
+                Err(DomainError::NoChange | DomainError::TooManyTags) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(done)
     }
 }
 

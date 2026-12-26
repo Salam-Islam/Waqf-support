@@ -134,6 +134,16 @@ pub enum Command {
         cap: CanAssign,
         priority: Priority,
     },
+    /// Étiquette d'un bloc « Classer » du bot (P5-T15e), comme [`Command::Tag`] mais au nom du système.
+    TagByBot {
+        cap: CanIngest,
+        tag: TagId,
+    },
+    /// Priorité d'un bloc « Classer » du bot, de même.
+    SetPriorityByBot {
+        cap: CanIngest,
+        priority: Priority,
+    },
     /// Corrige la langue de la demande (P1-T13c3) ; refusée sans effet si elle est déjà celle-là.
     SetLanguage {
         cap: CanAssign,
@@ -313,6 +323,8 @@ fn command_actor(command: &Command) -> Actor {
         | Command::RecordPublicReplyBounced { .. }
         | Command::SetLanguageFromEmail { .. }
         | Command::Route { .. }
+        | Command::TagByBot { .. }
+        | Command::SetPriorityByBot { .. }
         | Command::WakeSnoozed
         | Command::ReleaseAssignee
         | Command::AutoResolve { .. }
@@ -404,13 +416,19 @@ fn decide_opened(conversation: &Conversation, command: Command, now: Timestamp) 
             let agent = conversation.assignee.ok_or(DomainError::NoChange)?;
             return Ok(vec![Event::Unassigned { agent }]);
         }
-        Command::Tag { tag, .. } => return tag_event(conversation, tag).map(|event| vec![event]),
+        Command::Tag { tag, .. } | Command::TagByBot { tag, .. } => {
+            return tag_event(conversation, tag).map(|event| vec![event]);
+        }
         Command::Untag { tag, .. } if !conversation.tags.contains(&Some(tag)) => return Err(DomainError::NoChange),
         Command::Untag { tag, .. } => return Ok(vec![Event::Untagged { tag }]),
-        Command::SetPriority { priority, .. } if conversation.priority == priority => {
+        Command::SetPriority { priority, .. } | Command::SetPriorityByBot { priority, .. }
+            if conversation.priority == priority =>
+        {
             return Err(DomainError::NoChange);
         }
-        Command::SetPriority { priority, .. } => return Ok(vec![Event::PriorityChanged { to: priority }]),
+        Command::SetPriority { priority, .. } | Command::SetPriorityByBot { priority, .. } => {
+            return Ok(vec![Event::PriorityChanged { to: priority }]);
+        }
         Command::SetLanguage { language, .. } if conversation.language.as_ref() == Some(&language) => {
             return Err(DomainError::NoChange);
         }

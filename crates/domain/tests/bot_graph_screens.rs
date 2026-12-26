@@ -4,7 +4,7 @@
 use domain::bot::graph::trail::replay;
 use domain::bot::graph::walk::{Origin, Screen, Tap};
 use domain::bot::graph::{
-    AnswerKind, AnswerName, Block, BlockId, BlockKind, Body, Button, Choice, Flow, FlowId, FlowKind, Go, Graph,
+    AnswerKind, AnswerName, Block, BlockId, BlockKind, Body, Button, Choice, Flow, FlowId, FlowKind, Go, Graph, Said,
     ScreensError, Skip, View, Word, screens,
 };
 use domain::bot::{Label, Message, Texts};
@@ -95,6 +95,12 @@ fn sample() -> Graph {
 
 /// Un texte sans réponse du visiteur : ce qu'il lit, les réponses citées entre crochets.
 #[cfg(test)]
+fn read_said(said: &Said) -> String {
+    let Said::Text(text) = said else { panic!("un message") };
+    read(text)
+}
+
+#[cfg(test)]
 fn read(words: &[Word]) -> String {
     let word = |word: &Word| match word {
         Word::Text(text) => text.clone(),
@@ -139,7 +145,7 @@ fn ac_p5_t4_screens_follow_the_walk() {
     assert!(matches!(bodies[3], Body::Answer(_)));
     assert!(matches!(bodies[4], Body::Solved));
     assert_eq!(views.len(), 5);
-    let said: Vec<Vec<String>> = views.iter().map(|v| v.said.iter().map(|text| read(text)).collect()).collect();
+    let said: Vec<Vec<String>> = views.iter().map(|v| v.said.iter().map(read_said).collect()).collect();
     assert_eq!(
         said,
         [vec!["Bienvenue."], vec![], vec!["Dites-nous tout."], vec!["Avant tout."], vec![]] as [Vec<&str>; 5]
@@ -297,7 +303,7 @@ fn ac_p5_t15_question_has_a_screen() {
             seen(0, "Et ensuite, [2 ShortText ami] ?"),
         ]
     );
-    assert_eq!(views[2].said.iter().map(|text| read(text)).collect::<Vec<_>>(), ["Numéro [3 Identifier ] noté."]);
+    assert_eq!(views[2].said.iter().map(read_said).collect::<Vec<_>>(), ["Numéro [3 Identifier ] noté."]);
     assert_eq!(shape(&views[0]), pairs(&[("Received", "#1"), ("WriteTeam", "form:write")]));
     let second = [("Received", "#2"), ("Skipped", "#3"), ("WriteTeam", "form:write"), ("Restart", "#0")];
     assert_eq!(shape(&views[1]), pairs(&second));

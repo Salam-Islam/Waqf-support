@@ -12,7 +12,7 @@ use crate::bot::Texts;
 /// Le geste qui annule `change` dans `draft` d'après `live`. `None` si l'élément manque ou si aucun geste n'existe (ordre
 /// des blocs, sans effet pour le visiteur). `decide` peut refuser le geste rendu quand un autre écart doit être annulé
 /// d'abord (suite vers un bloc encore retiré). Les réglages d'une question se remettent seuls, ses suites aussi (« on peut passer »
-/// compris) ; ailleurs, une sorte de bloc ou un nombre de sorties changés reprennent tout le bloc, textes compris ; des suites changées seules laissent les textes.
+/// compris) ; de même l'adresse d'un lien ou d'une vidéo ; ailleurs, une sorte de bloc ou un nombre de sorties changés reprennent tout le bloc, textes compris ; des suites changées seules laissent les textes.
 #[must_use]
 pub fn undo(live: &Graph, draft: &Graph, change: GraphChange) -> Option<GraphOp> {
     match change {
@@ -56,13 +56,17 @@ pub fn undo(live: &Graph, draft: &Graph, change: GraphChange) -> Option<GraphOp>
         }
         GraphChange::Kind(id) => {
             let mut kind = block(live, id)?.1.kind.clone();
-            // Réglages d'une question : son intitulé et ses suites d'aujourd'hui restent.
-            if let (
-                BlockKind::Question { text, received, skipped, .. },
-                BlockKind::Question { text: own, received: next, skipped: skip, .. },
-            ) = (&mut kind, &block(draft, id)?.1.kind)
-            {
-                (*text, *received, *skipped) = (own.clone(), *next, *skip);
+            // Réglages d'une question, adresse d'un lien ou d'une vidéo : le texte et les suites d'aujourd'hui restent.
+            match (&mut kind, &block(draft, id)?.1.kind) {
+                (
+                    BlockKind::Question { text, received, skipped, .. },
+                    BlockKind::Question { text: own, received: next, skipped: skip, .. },
+                ) => (*text, *received, *skipped) = (own.clone(), *next, *skip),
+                (BlockKind::Link { text, next, .. }, BlockKind::Link { text: own, next: to, .. })
+                | (BlockKind::Video { title: text, next, .. }, BlockKind::Video { title: own, next: to, .. }) => {
+                    (*text, *next) = (own.clone(), *to);
+                }
+                _ => {}
             }
             Some(GraphOp::SetBlock { id, kind })
         }
@@ -116,6 +120,10 @@ fn put_text(kind: &mut BlockKind, live: &BlockKind, at: TextOf, locale: Locale) 
         | (BlockKind::Question { text, .. }, BlockKind::Question { text: old, .. }, TextOf::Block) => {
             *text = put(text, old, locale)?;
         }
+        (BlockKind::Link { text, .. }, BlockKind::Link { text: old, .. }, TextOf::Block)
+        | (BlockKind::Video { title: text, .. }, BlockKind::Video { title: old, .. }, TextOf::Block) => {
+            *text = put(text, old, locale)?;
+        }
         (BlockKind::Buttons { buttons, .. }, BlockKind::Buttons { buttons: old, .. }, TextOf::Button(rank)) => {
             let button = buttons.get_mut(rank)?;
             button.label = put(&button.label, &old.get(rank)?.label, locale)?;
@@ -129,6 +137,8 @@ fn put_text(kind: &mut BlockKind, live: &BlockKind, at: TextOf, locale: Locale) 
             | BlockKind::Question { .. }
             | BlockKind::Team
             | BlockKind::Mark { .. }
+            | BlockKind::Link { .. }
+            | BlockKind::Video { .. }
             | BlockKind::GoTo { .. }
             | BlockKind::SubEnd { .. },
             _,

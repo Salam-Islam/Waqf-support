@@ -66,13 +66,20 @@ pub struct LinkParts {
 }
 
 impl LinkParts {
+    /// Une adresse `https://` bien formée, sans dire si elle est autorisée ([`AllowedLinks::admits`]).
+    pub fn parse(url: &str) -> Result<Self, ResponseError> {
+        let rest = url.strip_prefix("https://").ok_or(ResponseError::LinkNotAllowed)?;
+        let (host, path) = rest.find('/').map_or((rest, "/"), |at| rest.split_at(at));
+        let (host, path) = (host.to_ascii_lowercase(), path.to_owned());
+        if host_ok(&host) && path_ok(&path) { Ok(Self { host, path }) } else { Err(ResponseError::LinkNotAllowed) }
+    }
     pub fn host(&self) -> &str {
         &self.host
     }
     pub fn path(&self) -> &str {
         &self.path
     }
-    fn url(&self) -> String {
+    pub fn url(&self) -> String {
         format!("https://{}{}", self.host, self.path)
     }
 }
@@ -117,19 +124,17 @@ impl AllowedLinks {
         entries.iter().map(entry).collect::<Result<_, _>>().map(Self)
     }
 
-    fn check(&self, url: &str) -> Result<LinkParts, ResponseError> {
-        let rest = url.strip_prefix("https://").ok_or(ResponseError::LinkNotAllowed)?;
-        let (host, path) = rest.find('/').map_or((rest, "/"), |at| rest.split_at(at));
-        let host = host.to_ascii_lowercase();
+    /// L'adresse est-elle sous une entrée de la liste ?
+    pub fn admits(&self, link: &LinkParts) -> bool {
         let under = |prefix: &str| {
-            path == prefix || path.strip_prefix(prefix).is_some_and(|tail| tail.starts_with('/') || prefix.is_empty())
+            let tail = link.path.strip_prefix(prefix);
+            tail.is_some_and(|tail| tail.is_empty() || tail.starts_with('/') || prefix.is_empty())
         };
-        let listed = self.0.iter().any(|(h, prefix)| *h == host && under(prefix));
-        if host_ok(&host) && path_ok(path) && listed {
-            Ok(LinkParts { host, path: path.to_owned() })
-        } else {
-            Err(ResponseError::LinkNotAllowed)
-        }
+        self.0.iter().any(|(host, prefix)| *host == link.host && under(prefix))
+    }
+
+    fn check(&self, url: &str) -> Result<LinkParts, ResponseError> {
+        LinkParts::parse(url).ok().filter(|link| self.admits(link)).ok_or(ResponseError::LinkNotAllowed)
     }
 }
 

@@ -65,6 +65,38 @@ pub async fn raw_asking(pool: &PgPool) -> Result<String, Fail> {
     raw_version(pool, texts).await
 }
 
+/// Étiquette que pose [`raw_filing`].
+pub const FILED_TAG: &str = "0193b5f0-0000-7000-8000-0000000000c1";
+
+/// La même, qui classe : « Panne » (2) montre une page (3) et une vidéo (4), puis pose une étiquette (5), la priorité haute (6) et
+/// le produit « horloge » (7) avant l'équipe (8) ; « Autre » y mène tout droit. L'étiquette et le produit sont créés.
+/// Depuis « /horloge », un autre parcours classe (même étiquette, priorité normale, même produit) et s'ouvre sur l'équipe (15).
+pub async fn raw_filing(pool: &PgPool) -> Result<String, Fail> {
+    sqlx::query("INSERT INTO tags (id, slug, label, color) VALUES ($1::uuid, 'panne', '{\"fr\":\"P\",\"ar\":\"P\",\"en\":\"P\"}', '#112233')")
+        .bind(FILED_TAG)
+        .execute(pool)
+        .await?;
+    sqlx::query("INSERT INTO catalogue_items (kind, slug, label_fr, label_ar, label_en, position) VALUES ('product', 'horloge', 'H', 'H', 'H', 1), ('product', 'tableau', 'T', 'T', 'T', 2)")
+        .execute(pool)
+        .await?;
+    let texts = r#"{"format":3,"flows":[{"id":2,"name":"Horloge","kind":"main","trigger":{"channels":["site"],"paths":["/horloge"],"locales":["fr"]},"blocks":[
+        {"id":11,"type":"start","next":12},
+        {"id":12,"type":"mark","tag":"0193b5f0-0000-7000-8000-0000000000c1","next":13},
+        {"id":13,"type":"mark","priority":"normal","next":14},
+        {"id":14,"type":"mark","product":"horloge","next":15},
+        {"id":15,"type":"team"}]},
+        {"id":1,"name":"Accueil","kind":"default","blocks":[
+        {"id":1,"type":"start","next":2},
+        {"id":2,"type":"buttons","text":{"fr":"Quel souci ?"},"buttons":[{"label":{"fr":"Panne"},"next":3},{"label":{"fr":"Autre"},"next":8}]},
+        {"id":3,"type":"link","text":{"fr":"Régler l'heure"},"url":"https://example.org/aide/heure","next":4},
+        {"id":4,"type":"video","text":{"fr":"Voir le réglage"},"url":"https://www.youtube.com/watch?v=dQw4w9_Wg-Q&t=90s","next":5},
+        {"id":5,"type":"mark","tag":"0193b5f0-0000-7000-8000-0000000000c1","next":6},
+        {"id":6,"type":"mark","priority":"high","next":7},
+        {"id":7,"type":"mark","product":"horloge","next":8},
+        {"id":8,"type":"team"}]}],"responses":[]}"#;
+    raw_version(pool, texts).await
+}
+
 async fn raw_version(pool: &PgPool, texts: &str) -> Result<String, Fail> {
     sqlx::query(
         "INSERT INTO bot_versions (number, origin, languages, texts, content_digest, record_digest, created_at)

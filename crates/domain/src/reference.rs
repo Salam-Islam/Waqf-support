@@ -129,7 +129,9 @@ pub fn trigger_of(command: &Command) -> Option<Trigger> {
         | Command::Unassign { .. }
         | Command::ReleaseAssignee
         | Command::Tag { .. }
+        | Command::TagByBot { .. }
         | Command::SetPriority { .. }
+        | Command::SetPriorityByBot { .. }
         | Command::SetLanguage { .. }
         | Command::LinkBulletin { .. }
         | Command::SetLanguageFromEmail { .. }

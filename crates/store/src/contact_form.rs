@@ -5,11 +5,12 @@
 
 use domain::ack::{AckTo, form_ack_to};
 use domain::audit::AuditActor;
+use domain::bot::graph::Filed;
 use domain::catalogue::CatalogueCode;
 use domain::contact_files::ContactFile;
 use domain::contact_form::{AdmittedRequest, IdempotencyKey};
 use domain::proof_of_work::SolvedChallenge;
-use domain::{ConversationId, EmailAddress, Locale, MailboxId, Timestamp, limits};
+use domain::{ConversationId, EmailAddress, Locale, MailboxId, TagId, Timestamp, limits};
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
 
@@ -17,7 +18,7 @@ use crate::ack::{self, Acked};
 use crate::attachments::{self, StoredFile};
 use crate::blobs;
 use crate::bot_trail::{self, Judged};
-use crate::conversation::{Change, RepoError, insert_events, notify, write_change};
+use crate::conversation::{Change, RepoError, insert_events, notify, read, write_change};
 use crate::reply_files;
 use crate::routing;
 
@@ -109,7 +110,8 @@ where
         put().await?;
         attachments::insert(&mut tx, &message, &stored, now).await?;
     }
-    // Après les fichiers : l'agent choisi n'attend pas leur rangement pour changer sa présence.
+    // Après les fichiers : ni l'étiquette ni l'agent choisi n'attendent leur rangement. Le classement d'abord, la répartition le lit.
+    file(&mut tx, request, &judged.told.filed, conversation, now).await?;
     routing::give(&mut tx, conversation, now, |opened, to| request.route(opened, to, now)).await?;
     let mut acked = Acked::Not;
     if let Some((mailbox, to)) = ack {
@@ -202,7 +204,8 @@ struct Opened {
 /// Contact provisoire **neuf**, sans jamais regarder si l'adresse est connue (F-WIDGET-4b) : ni rattachement, ni ligne
 /// `contact_emails`. Puis la demande, ses événements et le message. La demande appartient à
 /// la boîte `ack_from`, si elle est activée ; sinon elle existe quand même, sans boîte ni accusé. Un produit que le
-/// catalogue ne connaît pas s'oublie ; retiré depuis l'ouverture de la page, il reste. Un parcours du bot forgé ou périmé
+/// catalogue ne connaît pas s'oublie ; retiré depuis l'ouverture de la page, il reste. Celui que la personne a choisi passe avant
+/// celui du bot, qui s'oublie s'il est retiré. Un parcours du bot forgé ou périmé
 /// s'oublie aussi ; les réponses au bot que ce parcours n'explique pas, de même, et la demande le dit.
 async fn open(
     tx: &mut PgConnection,
@@ -230,7 +233,8 @@ async fn open(
         "INSERT INTO conversations (id, contact_id, channel, status, status_since, version, mailbox_id, product,
                                     bot_version, bot_from, bot_answers_lost)
          VALUES ($1::uuid, $2::uuid, 'widget', 'open', 'epoch'::timestamptz + $3::bigint * interval '1 microsecond', $4,
-                 $5::uuid, (SELECT slug FROM catalogue_items WHERE kind = 'product' AND slug = $6), $7, $8, $9)",
+                 $5::uuid, coalesce((SELECT slug FROM catalogue_items WHERE kind = 'product' AND slug = $6),
+                                   (SELECT slug FROM catalogue_items WHERE kind = 'product' AND slug = $10 AND NOT retired)), $7, $8, $9)",
     )
     .bind(&id)
     .bind(&contact)
@@ -241,6 +245,7 @@ async fn open(
     .bind(judged.followed)
     .bind(judged.followed.and(request.trail()).map(|trail| trail.origin.code()))
     .bind(judged.told.lost)
+    .bind(judged.told.filed.product.as_ref().map(CatalogueCode::as_str))
     .execute(&mut *tx)
     .await?;
     bot_trail::insert(tx, &id, judged).await?;
@@ -267,6 +272,42 @@ async fn open(
     Ok(Opened { conversation, message, ack: mailbox.zip(to) })
 }
 
+/// Étiquettes et priorité des blocs « Classer » du parcours (P5-T15e), avant la répartition, qui les regarde. Une étiquette
+/// fusionnée depuis la mise en ligne cède la place à celle qui la remplace, comme dans les règles de répartition ; archivée, elle
+/// s'oublie. La demande, elle, est créée.
+async fn file(
+    tx: &mut PgConnection,
+    request: &AdmittedRequest,
+    filed: &Filed,
+    id: ConversationId,
+    now: Timestamp,
+) -> Result<(), RepoError> {
+    let mut filed = filed.clone();
+    if !filed.tags.is_empty() {
+        let wanted: Vec<String> = filed.tags.iter().map(|tag| tag.as_uuid().to_string()).collect();
+        // Verrou jusqu'au COMMIT, dans l'ordre des identifiants : un archivage concurrent attend.
+        let active: Vec<String> = sqlx::query_scalar(
+            "SELECT id::text FROM tags WHERE id IN (SELECT coalesce(merged_into, id) FROM tags WHERE id = ANY($1::uuid[]))
+               AND archived_at IS NULL ORDER BY id FOR SHARE",
+        )
+        .bind(&wanted)
+        .fetch_all(&mut *tx)
+        .await?;
+        filed.tags =
+            active.iter().map(|id| TagId::parse(id).map_err(|_| RepoError::Corrupt)).collect::<Result<_, _>>()?;
+    }
+    if filed.tags.is_empty() && filed.priority.is_none() {
+        return Ok(());
+    }
+    let opened = read(tx, &id.to_string()).await?.ok_or(RepoError::NotFound)?;
+    for decided in request.file(opened, &filed, now)? {
+        let version = decided.expected_version().ok_or(RepoError::Corrupt)?;
+        let change = Change { decided: &decided, now, outbox: &[], audit: None };
+        write_change(tx, change, AuditActor::System, version).await?;
+    }
+    Ok(())
+}
+
 fn key_digest(key: &IdempotencyKey) -> [u8; 32] {
     Sha256::digest(key.as_str()).into()
 }
@@ -274,7 +315,7 @@ fn key_digest(key: &IdempotencyKey) -> [u8; 32] {
 /// Empreinte de la demande, salée par la clé (préfixes de longueur : deux découpages différents ne se confondent pas).
 /// Sans la clé, que la base ne garde pas, on ne peut pas essayer des adresses. Le défi n'y entre pas : une relance peut
 /// en porter un neuf. Les réponses au bot et les fichiers comptent, nom et contenu ; pas le parcours
-/// du bot, qui ne change rien à ce que la personne a écrit.
+/// du bot, qui ne change rien à ce que la personne a écrit : le classement est celui du premier envoi.
 fn request_digest(key: &IdempotencyKey, request: &AdmittedRequest, files: &[ContactFile]) -> [u8; 32] {
     let locale = request.locale();
     let page = locale.as_ref().map_or("", Locale::as_str);

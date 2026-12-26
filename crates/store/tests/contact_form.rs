@@ -1135,7 +1135,11 @@ async fn ac_p5_t4_trail_kept_with_the_request() -> TestResult {
 
 /// Demande `n`, avec ce que la page du bot y joint.
 fn told(n: u8, from: Option<String>, path: &str, answers: &[(u32, &str)]) -> TestResult<AdmittedRequest> {
-    let submission = Submission {
+    Ok(submission(n, from, path, answers)?.admit(&DisposableDomains::default(), &Easy)?)
+}
+
+fn submission(n: u8, from: Option<String>, path: &str, answers: &[(u32, &str)]) -> TestResult<Submission> {
+    Ok(Submission {
         email: EMAIL.to_owned(),
         message: MESSAGE.to_owned(),
         locale: Some("fr".to_owned()),
@@ -1145,8 +1149,7 @@ fn told(n: u8, from: Option<String>, path: &str, answers: &[(u32, &str)]) -> Tes
         trap: String::new(),
         challenge: issue([n; 16], Difficulty::default(), now()?, &Easy)?,
         solution: "0".to_owned(),
-    };
-    Ok(submission.admit(&DisposableDomains::default(), &Easy)?)
+    })
 }
 
 /// Une réponse relue : son intitulé en français, sa valeur, vérifiée ou non.
@@ -1259,6 +1262,95 @@ async fn ac_p5_t15_answers_tell_a_resend() -> TestResult {
     }
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM bot_answers").fetch_one(&admin).await?;
     assert_eq!(count, 1);
+    Ok(())
+}
+
+/// Classement d'une demande : étiquettes, priorité, produit, et l'auteur de chaque événement de classement.
+type Filing = (Vec<String>, String, Option<String>, Vec<String>);
+
+async fn filing(pool: &PgPool, id: ConversationId) -> TestResult<Filing> {
+    Ok(sqlx::query_as(
+        "SELECT array(SELECT tag_id::text FROM conversation_tags WHERE conversation_id = c.id), priority::text, product,
+                array(SELECT type || ' ' || actor_kind FROM conversation_events WHERE conversation_id = c.id
+                        AND type IN ('Tagged', 'PriorityChanged') ORDER BY id)
+         FROM conversations c WHERE id = $1::uuid",
+    )
+    .bind(id.to_string())
+    .fetch_one(pool)
+    .await?)
+}
+
+/// P5-T15e : le chemin rejoué classe la demande ; un chemin forgé, un bot arrêté ou une étiquette archivée n'empêchent rien.
+#[tokio::test]
+async fn ac_p5_t15_followed_path_files_the_request() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let mark = testkit::bot::raw_filing(&admin).await?;
+    let from = || Some(format!("{mark}.1.8.0.b"));
+    let sent = async |n: u8, request: AdmittedRequest| {
+        filing(&admin, created(create(&pool, &request, &key(n)?, now()?).await?)?).await
+    };
+    let tag = vec![testkit::bot::FILED_TAG.to_owned()];
+    let (high, normal, clock) = ("high".to_owned(), "normal".to_owned(), Some("horloge".to_owned()));
+    let both = vec!["Tagged system".to_owned(), "PriorityChanged system".to_owned()];
+    let nothing = (vec![], normal, None, vec![]);
+    let all = (tag, high.clone(), clock.clone(), both.clone());
+    assert_eq!(&sent(1, told(1, from(), "0", &[])?).await?, &all);
+    assert_eq!(sent(2, told(2, from(), "1", &[])?).await?, nothing, "autre branche");
+    assert_eq!(sent(3, told(3, from(), "0.0", &[])?).await?, nothing, "suite forgée");
+    // Le produit choisi par la personne passe avant ; inconnu du catalogue, il laisse la place à celui du bot.
+    let chose = |n, product: &str| {
+        let mut sent = submission(n, from(), "0", &[])?;
+        sent.product = Some(product.to_owned());
+        Ok::<_, Box<dyn std::error::Error>>(sent.admit(&DisposableDomains::default(), &Easy)?)
+    };
+    assert_eq!(sent(4, chose(4, "tableau")?).await?.2.as_deref(), Some("tableau"));
+    assert_eq!(sent(5, chose(5, "inconnu")?).await?.2, clock);
+    // Un parcours qui s'ouvre sur le formulaire classe sans qu'aucun bouton soit touché ; la priorité y est déjà normale.
+    let mut direct = submission(8, Some(format!("{mark}.2.15.0.b")), "", &[])?;
+    direct.joined = Joined::parse(None, []);
+    let direct = direct.admit(&DisposableDomains::default(), &Easy)?;
+    assert_eq!(sent(8, direct).await?, (all.0, "normal".to_owned(), clock.clone(), both[..1].to_vec()), "sans bouton");
+    // Fusionnée depuis, l'étiquette laisse la place à celle qui la remplace ; celle-ci archivée à son tour, rien.
+    let kept = "0193b5f0-0000-7000-8000-0000000000c2";
+    sqlx::query("INSERT INTO tags (id, slug, label, color) VALUES ($1::uuid, 'pannes', '{\"fr\":\"P\",\"ar\":\"P\",\"en\":\"P\"}', '#112233')")
+        .bind(kept)
+        .execute(&admin)
+        .await?;
+    sqlx::query("UPDATE tags SET archived_at = now(), merged_into = $1::uuid WHERE slug = 'panne'")
+        .bind(kept)
+        .execute(&admin)
+        .await?;
+    assert_eq!(
+        sent(9, told(9, from(), "0", &[])?).await?,
+        (vec![kept.to_owned()], high.clone(), clock, both.clone()),
+        "fusionnée"
+    );
+    sqlx::query("UPDATE tags SET archived_at = now()").execute(&admin).await?;
+    sqlx::query("UPDATE catalogue_items SET retired = true").execute(&admin).await?;
+    let priority = (vec![], high, None, both[1..].to_vec());
+    assert_eq!(sent(6, told(6, from(), "0", &[])?).await?, priority, "étiquette archivée, produit retiré");
+    sqlx::query("UPDATE bot_live SET state = 'stopped'").execute(&admin).await?;
+    assert_eq!(sent(7, told(7, from(), "0", &[])?).await?, nothing, "bot arrêté");
+    Ok(())
+}
+
+/// La répartition voit l'étiquette que le bot vient de poser (F-COLLAB-6).
+#[tokio::test]
+async fn ac_p5_t15_bot_tag_drives_the_routing_rule() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let mark = testkit::bot::raw_filing(&admin).await?;
+    let agents = present_agents(&admin, &["amina", "bilal"]).await?;
+    let [first, second] = agents.as_slice() else { return Err("deux agents".into()) };
+    let tagged = rule(&admin, 1, None, &[("agent", first, 100)]).await?;
+    sqlx::query("UPDATE routing_rules SET tag_id = $1::uuid").bind(testkit::bot::FILED_TAG).execute(&admin).await?;
+    let rest = rule(&admin, 2, None, &[("agent", second, 100)]).await?;
+    for (n, path, to) in [(1, "0", (first, &tagged)), (2, "1", (second, &rest)), (3, "0", (first, &tagged))] {
+        let request = told(n, Some(format!("{mark}.1.8.0.b")), path, &[])?;
+        let id = created(create(&pool, &request, &key(n)?, now()?).await?)?;
+        assert_eq!(given(&admin, id).await?, (to.0.clone(), Some(to.1.clone())), "{path}");
+    }
     Ok(())
 }
 

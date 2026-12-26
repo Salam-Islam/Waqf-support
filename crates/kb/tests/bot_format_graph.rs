@@ -1,13 +1,18 @@
 //! P5-T2 et P5-T15b (formats 2 et 3, ADR 0019 et 0027) : lecture du fichier d'échange du graphe du bot, relu en bloc ou refusé en bloc, erreurs
 //! sans valeur du fichier ; le format 1 se lit aussi, converti en graphe. Textes inventés.
 
+use domain::bot::graph::Filing;
 use domain::bot::graph::{
     AnswerKind, AnswerName, Block, BlockId, BlockKind, Button, Channel, ConvertError, Flow, FlowId, FlowKind, Graph,
     GraphDraft, GraphError, GraphOp, ScreensError, Skip, from_outline,
 };
 use domain::bot::graph_ready::{Served, check_graph};
 use domain::bot::{BotError, Label, Message, ResponseUse, Texts};
+use domain::catalogue::CatalogueCode;
+use domain::conversation::Priority;
 use domain::response::{AllowedLinks, ResponseText, ResponseTitle, TextKind};
+use domain::response::{LinkParts, ResponseError};
+use domain::youtube::YouTube;
 use domain::{Locale, ResponseId, TagId};
 use kb::bot_format::{
     CitedResponse, FormatError, GRAPH_FORMAT, GraphExchange, OLD_GRAPH_FORMAT, graph_format, read, read_graph,
@@ -361,6 +366,81 @@ fn ac_p5_t2_graph_written_canonical() {
     assert_eq!(GraphExchange::new(exchange.draft().clone(), vec![]).map(|_| ()), Err(FormatError::MissingResponse));
 }
 
+/// Un bloc posé après le Début de l'unique parcours, dans un fichier au format `format`.
+#[cfg(test)]
+fn one_block(format: u32, fields: &str) -> Result<GraphExchange, FormatError> {
+    let file = format!(
+        r#"{{"format":{format},"flows":[{{"id":1,"name":"A","kind":"default","blocks":[{{"id":1,"type":"start","next":2}},
+            {{"id":2,{fields},"next":3}},{{"id":3,"type":"team"}}]}}],"responses":[]}}"#
+    );
+    read_graph(file.as_bytes(), &allowed(), &name())
+}
+
+/// P5-T15e : chaque bloc neuf se lit et se réécrit à l'identique ; une adresse n'a qu'une écriture, « Classer » qu'une valeur.
+#[test]
+fn ac_p5_t15_links_videos_and_filing_in_the_file() {
+    let kind = |fields: &str| {
+        let exchange = one_block(3, fields)?;
+        let written = write_graph(&exchange)?;
+        assert_eq!(read_graph(&written, &allowed(), &name())?, exchange, "{fields}");
+        assert_eq!(read_graph_plan(&write_graph_plan(exchange.draft().graph())?)?, *exchange.draft().graph());
+        Ok::<_, FormatError>(exchange.draft().graph().flows()[0].blocks[1].kind.clone())
+    };
+    let (text, next) =
+        (Texts::new(vec![(Locale::parse("fr").unwrap(), Label::parse("Voir").unwrap())]).unwrap(), Some(b(3)));
+    let to = LinkParts::parse("https://aide.example.org/articles/a").unwrap();
+    let video = YouTube::parse("https://youtu.be/dQw4w9_Wg-Q?t=90").unwrap();
+    let link = r#""type":"link","text":{"fr":"Voir"},"url":"https://aide.example.org/articles/a""#;
+    let film = r#""type":"video","text":{"fr":"Voir"},"url":"https://www.youtube.com/watch?v=dQw4w9_Wg-Q&t=90s""#;
+    assert_eq!(kind(link), Ok(BlockKind::Link { text: text.clone(), to, next }));
+    assert_eq!(kind(film), Ok(BlockKind::Video { title: text, video, next }));
+    let set = |set| Ok(BlockKind::Mark { set, next });
+    assert_eq!(
+        kind(r#""type":"mark","product":"horloge""#),
+        set(Filing::Product(CatalogueCode::parse("horloge").unwrap()))
+    );
+    assert_eq!(kind(r#""type":"mark","priority":"high""#), set(Filing::Priority(Priority::High)));
+    for (fields, error) in [
+        (r#""type":"mark""#, FormatError::Fields),
+        (r#""type":"mark","tag":null"#, FormatError::Fields),
+        (r#""type":"mark","product":null"#, FormatError::Fields),
+        (r#""type":"mark","priority":null"#, FormatError::Fields),
+        (r#""type":"mark","product":"horloge","priority":"high""#, FormatError::Fields),
+        (r#""type":"mark","product":"Horloge !""#, FormatError::Filing),
+        (r#""type":"mark","priority":"haute""#, FormatError::Filing),
+        (r#""type":"link","text":{"fr":"Voir"}"#, FormatError::Fields),
+        (r#""type":"message","text":{"fr":"Voir"},"url":"https://aide.example.org/articles/a""#, FormatError::Fields),
+        (r#""type":"link","text":{"fr":"Voir"},"url":"https://AIDE.example.org/articles/a""#, FormatError::Address),
+        (r#""type":"link","text":{"fr":"Voir"},"url":"javascript:alert(1)""#, FormatError::Address),
+        (r#""type":"video","text":{"fr":"Voir"},"url":"https://youtu.be/dQw4w9_Wg-Q""#, FormatError::Address),
+        (
+            r#""type":"video","text":{"fr":"Voir"},"url":"https://example.org/watch?v=dQw4w9_Wg-Q""#,
+            FormatError::Address,
+        ),
+    ] {
+        assert_eq!(one_block(3, fields).map(|_| ()), Err(error), "{fields}");
+    }
+    // Le format 2 ne connaît que l'étiquette.
+    for fields in [link, film, r#""type":"mark","product":"horloge""#, r#""type":"mark","priority":"high""#] {
+        assert_eq!(one_block(2, fields).map(|_| ()), Err(FormatError::Fields), "{fields}");
+    }
+    assert!(one_block(2, r#""type":"mark","tag":"0193b5f0-0000-7000-8000-0000000000b1""#).is_ok());
+}
+
+/// Un lien sorti de la liste refuse le fichier et la version en ligne, comme celui d'une réponse ; les changements en attente
+/// se relisent, pour le corriger.
+#[test]
+fn ac_p5_t15_link_block_follows_the_list_of_the_day() {
+    let exchange =
+        one_block(3, r#""type":"link","text":{"fr":"Voir"},"url":"https://aide.example.org/articles/a""#).unwrap();
+    let (written, plan) = (write_graph(&exchange).unwrap(), write_graph_plan(exchange.draft().graph()).unwrap());
+    let refused = Err(FormatError::Response(ResponseError::LinkNotAllowed));
+    let other = AllowedLinks::parse(&["aide.example.org/autre"]).unwrap();
+    assert_eq!(read_graph(&written, &other, &name()).map(|_| ()), refused);
+    assert_eq!(read_graph_file(&written, &other).map(|_| ()), refused);
+    assert!(read_graph_file(&written, &allowed()).is_ok() && read_graph_plan(&plan).is_ok());
+}
+
 const ANSWERS: [AnswerKind; 6] = [
     AnswerKind::ShortText,
     AnswerKind::LongText,
@@ -376,7 +456,7 @@ fn any_op() -> impl proptest::strategy::Strategy<Value = GraphOp> {
     let id = || prop_oneof![1u32..6, 10u32..15, 20u32..23, 100u32..106];
     let text = || Texts::new(vec![(Locale::parse("fr").unwrap(), Message::parse("Suite ?").unwrap())]).unwrap();
     let label = || Texts::new(vec![(Locale::parse("ar").unwrap(), Label::parse("نعم").unwrap())]).unwrap();
-    let kind = (0usize..8, proptest::option::of(id()), proptest::option::of(id()), any::<bool>()).prop_map(
+    let kind = (0usize..10, proptest::option::of(id()), proptest::option::of(id()), any::<bool>()).prop_map(
         move |(k, x, y, swap)| {
             let button = |next: Option<u32>| Button { label: label(), next: next.map(b) };
             let (x, y) = if swap { (y, x) } else { (x, y) };
@@ -386,10 +466,23 @@ fn any_op() -> impl proptest::strategy::Strategy<Value = GraphOp> {
                 2 => BlockKind::Buttons { text: text(), buttons: vec![button(x), button(y)] },
                 3 => BlockKind::Answer(ResponseId::parse("0193b5f0-0000-7000-8000-000000000001").unwrap()),
                 4 => BlockKind::GoTo { flow: FlowId::new(3).unwrap(), exits: vec![x.map(b)] },
-                5 => BlockKind::Mark {
-                    tag: TagId::parse("0193b5f0-0000-7000-8000-0000000000b1").unwrap(),
+                5 => {
+                    let set = match y {
+                        None => Filing::Tag(TagId::parse("0193b5f0-0000-7000-8000-0000000000b1").unwrap()),
+                        Some(1) => Filing::Product(CatalogueCode::parse("horloge").unwrap()),
+                        Some(_) => Filing::Priority(if swap { Priority::High } else { Priority::Low }),
+                    };
+                    BlockKind::Mark { set, next: x.map(b) }
+                }
+                7 => BlockKind::Link {
+                    text: label(),
+                    to: LinkParts::parse("https://aide.example.org/articles/a").unwrap(),
                     next: x.map(b),
                 },
+                8 => {
+                    let url = if swap { "https://youtu.be/dQw4w9_Wg-Q" } else { "https://youtu.be/dQw4w9_Wg-Q?t=90" };
+                    BlockKind::Video { title: label(), video: YouTube::parse(url).unwrap(), next: x.map(b) }
+                }
                 6 => BlockKind::SubEnd { exit: 0 },
                 _ => BlockKind::Question {
                     name: AnswerName::parse(&format!("Réponse {x:?}")).unwrap(),
@@ -553,8 +646,14 @@ fn ac_p5_t15_example_is_ready() {
         (r.id, if r.official { ResponseUse::Official { lengths } } else { ResponseUse::Usable { lengths } })
     };
     let locales: Vec<Locale> = ["fr", "ar", "en"].iter().map(|l| Locale::parse(l).unwrap()).collect();
-    let state =
-        Served { locales, responses: example.responses().iter().map(used).collect(), pages: vec![], tags: vec![] };
+    let state = Served {
+        locales,
+        responses: example.responses().iter().map(used).collect(),
+        pages: vec![],
+        tags: vec![],
+        products: vec![],
+        links: AllowedLinks::default(),
+    };
     let graph = example.draft().graph();
     assert_eq!(check_graph(graph, &state), []);
     let asks = graph.flows()[0].blocks.iter().filter(|b| matches!(b.kind, BlockKind::Question { .. })).count();

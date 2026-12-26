@@ -2,8 +2,8 @@
 //! choix, utilisée par le bouton public comme par l'outil « Qui voit quoi ? » (AC-BOT-11).
 //!
 //! Un écran est un bloc Boutons, Question ou Réponse, l'écran de fin après « C'est réglé », ou le formulaire. Le
-//! Début, les messages, les marques, « Aller à » et les fins de sous-parcours sont traversés ; messages et marques
-//! traversés sont rendus avec l'écran d'arrivée (textes et étiquettes lus avec la version). Les boutons fixes sont
+//! Début, les messages, liens, vidéos, classements, « Aller à » et fins de sous-parcours sont traversés ; ceux qui montrent ou
+//! classent sont rendus avec l'écran d'arrivée (textes et étiquettes lus avec la version). Les boutons fixes sont
 //! ajoutés ici : personne ne peut les oublier. Une sortie sans suite ou un sous-parcours absent mène au formulaire.
 
 use super::super::graph_ready::under;
@@ -80,7 +80,7 @@ pub enum Tap {
     Restart,
 }
 
-/// Écran d'arrivée et blocs Message et Marquer traversés pour y arriver, dans l'ordre.
+/// Écran d'arrivée et blocs Message, Lien, Vidéo et Classer traversés pour y arriver, dans l'ordre.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Arrival {
     pub screen: Screen,
@@ -157,6 +157,8 @@ pub fn offers(graph: &Graph, root: FlowId, screen: Screen, tap: Tap) -> bool {
         | BlockKind::Message { .. }
         | BlockKind::Team
         | BlockKind::Mark { .. }
+        | BlockKind::Link { .. }
+        | BlockKind::Video { .. }
         | BlockKind::GoTo { .. }
         | BlockKind::SubEnd { .. } => false,
     }
@@ -191,6 +193,8 @@ pub fn step(graph: &Graph, root: FlowId, screen: Screen, tap: Tap) -> Option<Arr
             | BlockKind::Question { .. }
             | BlockKind::Team
             | BlockKind::Mark { .. }
+            | BlockKind::Link { .. }
+            | BlockKind::Video { .. }
             | BlockKind::GoTo { .. }
             | BlockKind::SubEnd { .. },
             Tap::Choice(_) | Tap::Received | Tap::Skipped,
@@ -211,7 +215,10 @@ fn walk(graph: &Graph, at: At, from: Option<BlockId>) -> Arrival {
         here.block = id;
         match &block.kind {
             BlockKind::Start { next: n } => next = *n,
-            BlockKind::Message { next: n, .. } | BlockKind::Mark { next: n, .. } => {
+            BlockKind::Message { next: n, .. }
+            | BlockKind::Mark { next: n, .. }
+            | BlockKind::Link { next: n, .. }
+            | BlockKind::Video { next: n, .. } => {
                 passed.push(id);
                 next = *n;
             }

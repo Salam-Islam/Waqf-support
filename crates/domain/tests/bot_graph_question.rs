@@ -8,6 +8,7 @@ use domain::bot::graph::{
 };
 use domain::bot::graph_ready::{GraphCode, GraphPlace, Served, check_graph};
 use domain::bot::{BotError, Label, Level, Message, Piece, Texts};
+use domain::response::AllowedLinks;
 use domain::response::ResponseError;
 use domain::{Locale, limits};
 use proptest::prelude::*;
@@ -92,7 +93,7 @@ fn alone(blocks: Vec<(u32, BlockKind)>) -> Result<Graph, GraphError> {
 #[cfg(test)]
 fn served(locales: &[&str]) -> Served {
     let locales = locales.iter().map(|c| l(c)).collect();
-    Served { locales, responses: vec![], pages: vec![], tags: vec![] }
+    Served { locales, responses: vec![], pages: vec![], tags: vec![], products: vec![], links: AllowedLinks::default() }
 }
 
 /// Erreurs du graphe servi en français.
