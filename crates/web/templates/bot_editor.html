@@ -2,8 +2,10 @@
 {% extends "page.html" %}
 {% block title %}{{ tr.msg("canvas-title") }} · {% endblock %}
 {% block head %}
+{%- if drawn.is_some() %}
 <script src="/static/{{ assets::CANVAS_SCRIPT.name }}" integrity="{{ assets::CANVAS_SCRIPT.integrity }}" defer></script>
 <script src="/static/{{ assets::EDITOR_SCRIPT.name }}" integrity="{{ assets::EDITOR_SCRIPT.integrity }}" defer></script>
+{%- endif %}
 {%- endblock %}
 {% block main_attrs %} class="atelier"{% endblock %}
 {% block main %}
@@ -83,7 +85,7 @@
 <button type="button" id="reglage-ferme" class="button-link">{{ tr.msg("panel-close") }}</button>
 {%- for sheet in drawn.sheets %}
 <section id="fiche-{{ sheet.id }}" tabindex="-1" aria-labelledby="fiche-{{ sheet.id }}-nom" hidden>
-<h2 id="fiche-{{ sheet.id }}-nom"><svg class="icon{% if sheet.icon == "block-start" || sheet.icon == "pass" %} sens{% endif %}" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ sheet.icon }}"/></svg>{{ sheet.kind }}</h2>
+<h2 id="fiche-{{ sheet.id }}-nom"><svg class="icon{% if sheet.icon == "block-start" || sheet.icon == "pass" %} sens{% endif %}" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ sheet.icon }}"/></svg><bdi>{{ sheet.title }}</bdi></h2>
 {%- for fact in sheet.facts %}
 <div>
 <h3>{{ fact.label }}</h3>

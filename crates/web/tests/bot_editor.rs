@@ -24,6 +24,10 @@ type R<T = ()> = Result<T, Box<dyn Error>>;
 const NOW: i64 = 1_796_000_000_000_000;
 
 fn app(pool: &PgPool) -> R<Router> {
+    app_serving(pool, web::BotSource::Off, None)
+}
+
+fn app_serving(pool: &PgPool, bot: web::BotSource, reports: Option<PgPool>) -> R<Router> {
     let origin = PublicOrigin::parse("https://support.example.org")?;
     let settings = Settings {
         client_ip: ClientIpSource::parse("proxy", &origin)?,
@@ -36,7 +40,8 @@ fn app(pool: &PgPool) -> R<Router> {
         reply_cancel: domain::reply::CancelWindow::default(),
         sla: domain::sla::SlaPolicy::default(),
     };
-    Ok(web::router(settings, pool.clone(), Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?)))?)
+    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
+    Ok(web::router_with_bot(settings, pool.clone(), clock, None, (bot, reports))?)
 }
 
 async fn signed_in(pool: &PgPool, role: &str) -> R<(AgentId, String)> {
@@ -319,7 +324,8 @@ async fn ac_p5_t5_panel_says_everything_of_a_block() -> R {
                 r#"lang="ar" dir="rtl" data-dit>ما اسمكم؟</p>"#,
                 "<p class=\"reglage-langue\">Arabe</p>",
                 "Texte court",
-                "Mot de remplacement si la réponse manque</h3>\n<p class=\"reglage-vide\">À écrire",
+                "data-dit>Oui</p>",
+                "Mot de remplacement si la réponse manque</h3>\n<p class=\"reglage-texte\" dir=\"auto\" data-dit>Aucun<",
                 "data-dit>Répondu</p>\n<button type=\"button\" class=\"button-link\" data-vers=\"3\">",
                 r#"data-vers="1"><bdi>Début</bdi>"#,
             ],
@@ -348,6 +354,11 @@ async fn ac_p5_t5_panel_says_everything_of_a_block() -> R {
     }
     assert!(sheet(&html, 9)?.contains(&format!("{fr}Voir la page")), "{html}");
     assert!(!sheet(&html, 1)?.contains("D’où l’on vient"), "rien ne mène au Début");
+    let lost = sheet(&html, 6)?;
+    assert!(!lost.contains("/responses/") && !lost.contains("À écrire"), "réponse introuvable : {lost}");
+    sqlx::query("UPDATE bot_draft SET plan = $1").bind(PLAN.replace(r#","skipped":4"#, "")).execute(&pool).await?;
+    let (_, html) = get(&app, "/bot", &cookie, "fr").await?;
+    assert!(sheet(&html, 2)?.contains("Non, il faut répondre"), "{html}");
     Ok(())
 }
 
@@ -410,6 +421,7 @@ async fn ac_p5_t5_viewer_sees_the_online_version_only() -> R {
     let (status, none) = get(&app, "/bot", &viewer, "fr").await?;
     assert_eq!(status, StatusCode::OK);
     assert!(none.contains("Aucune version n’a encore été mise en ligne.") && !none.contains("bloc-1"), "{none}");
+    assert!(!none.contains("waqf-canevas.js") && !none.contains("waqf-editeur.js"), "rien à dessiner : {none}");
     seed(&pool, agent).await?;
     sqlx::query("DELETE FROM bot_draft").execute(&pool).await?;
     online(&pool, agent).await?;
@@ -431,8 +443,18 @@ async fn ac_p5_t5_viewer_sees_the_online_version_only() -> R {
     assert!(pending.contains(r#"<a href="/bot?version=live">En ligne</a>"#), "{pending}");
     sqlx::query("UPDATE bot_live SET state = 'running'").execute(&pool).await?;
     let (_, live) = get(&app, "/bot?version=live", &cookie, "fr").await?;
-    assert!(live.contains("ce que voient les visiteurs") && live.contains(r#"<a href="/bot">En préparation</a>"#));
+    assert!(live.contains("n’est pas ouvert sur le site") && live.contains(r#"<a href="/bot">En préparation</a>"#));
     assert!(block(&live, 2)?.contains("Quel souci ?"), "{live}");
+    // Servie au public, et contrôlée comme pour lui : ses empreintes sont aussi celles du journal d'audit.
+    let app = app_serving(&pool, web::BotSource::Live, Some(pool.clone()))?;
+    let (_, live) = get(&app, "/bot", &viewer, "fr").await?;
+    assert!(live.contains("ce que voient les visiteurs") && block(&live, 2)?.contains("Quel souci ?"), "{live}");
+    sqlx::query("ALTER TABLE audit.audit_log DISABLE TRIGGER USER").execute(&pool).await?;
+    sqlx::query("UPDATE audit.audit_log SET details = details - 'content' WHERE action = 'bot.version.first'")
+        .execute(&pool)
+        .await?;
+    let (_, live) = get(&app, "/bot", &viewer, "fr").await?;
+    assert!(live.contains("ne passe plus les contrôles") && !live.contains("Quel souci ?"), "{live}");
     Ok(())
 }
 

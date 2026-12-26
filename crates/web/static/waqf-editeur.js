@@ -15,9 +15,9 @@
     for (const sheet of sheets) sheet.hidden = sheet.id !== `fiche-${id}`;
     panel.hidden = false;
     panel.scrollTop = 0;
-    // Le panneau vient de prendre de la place au dessin.
+    // Le panneau vient de prendre de la place au dessin ; sur un petit écran, il le remplace, et le clavier y va aussi.
     byId(`bloc-${id}`).scrollIntoView({ block: "nearest", inline: "nearest" });
-    if (read) byId(`fiche-${id}`).focus();
+    if (read || !byId(`bloc-${id}`).getClientRects().length) byId(`fiche-${id}`).focus();
   };
   const close = () => {
     panel.hidden = true;
@@ -35,8 +35,8 @@
     });
   }
   byId("reglage-ferme").addEventListener("click", close);
-  panel.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") close();
+  document.querySelector(".etabli").addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !panel.hidden) close();
   });
   panel.addEventListener("click", ({ target }) => {
     const to = target.closest("[data-vers]");

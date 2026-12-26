@@ -429,7 +429,7 @@ fn ac_p5_t11_following_the_bot_follows_d8() -> TestResult {
     Ok(())
 }
 
-/// P5-T5 : la version du bot en ligne se voit avec D7, observateur compris (BOT §10), jamais par un compte sans droit.
+/// P5-T5 : la version du bot en ligne se voit avec D7, observateur compris (BOT §10).
 #[test]
 fn ac_p5_t5_online_bot_follows_d7() -> TestResult {
     for role in [Role::Viewer, Role::Agent, Role::Admin, Role::Owner] {

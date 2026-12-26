@@ -2,7 +2,7 @@
 //! l'on y vient. En lecture. Pur, comme `web::bot_canvas`, qui donne le nom et l'icône d'un bloc.
 
 use domain::bot::Texts;
-use domain::bot::graph::{AnswerKind, Block, BlockId, BlockKind, Channel, FlowId, FlowKind};
+use domain::bot::graph::{AnswerKind, Block, BlockId, BlockKind, Channel, FlowId, FlowKind, Skip};
 use domain::{Locale, ResponseId};
 
 use crate::bot_canvas::{Part, Reader};
@@ -41,7 +41,7 @@ pub(crate) struct Way {
 pub(crate) struct Sheet {
     pub(crate) id: u32,
     pub(crate) icon: &'static str,
-    pub(crate) kind: String,
+    pub(crate) title: String,
     pub(crate) facts: Vec<Fact>,
     /// Réponse de la bibliothèque et sous-parcours, à ouvrir ailleurs.
     pub(crate) response: Option<ResponseId>,
@@ -112,7 +112,7 @@ impl Reader<'_> {
         }
         match kind {
             BlockKind::Start { .. } => fact("panel-trigger", self.trigger()),
-            BlockKind::Question { answer, fallback, .. } => {
+            BlockKind::Question { answer, fallback, skipped, .. } => {
                 let answer = match answer {
                     AnswerKind::ShortText => "panel-answer-short",
                     AnswerKind::LongText => "panel-answer-long",
@@ -122,10 +122,18 @@ impl Reader<'_> {
                     AnswerKind::Identifier => "panel-answer-identifier",
                 };
                 fact("panel-answer", value(self.tr.msg(answer)));
-                fact("panel-fallback", self.plain(fallback));
+                let skips = if matches!(skipped, Skip::Never) { "panel-skip-never" } else { "panel-skip-may" };
+                fact("panel-skip", value(self.tr.msg(skips)));
+                // Facultatif (BOT §17) : son absence n'est pas un texte à écrire.
+                let fallback = self.plain(fallback);
+                fact("panel-fallback", if fallback.is_empty() { value(self.tr.msg("panel-none")) } else { fallback });
             }
             BlockKind::Answer(id) => {
-                fact("panel-title", value(self.names.responses.get(id).cloned().unwrap_or_else(|| self.lost())));
+                let Some(title) = self.names.responses.get(id) else {
+                    fact("panel-title", value(self.lost()));
+                    return facts;
+                };
+                fact("panel-title", value(title.clone()));
                 let texts = self.names.texts.get(id).map_or(&[][..], Vec::as_slice).iter();
                 let said = |(l, text): &(Locale, String)| Said {
                     lang: Some(self.lang(l)),
@@ -168,13 +176,13 @@ impl Reader<'_> {
                 .into_iter()
                 .map(|to| Way { said: names.next().unwrap_or_default(), to: to.and_then(|id| self.block(id)) });
             let leads_here = |other: &&Block| other.kind.exits().contains(&Some(block.id));
-            let (icon, kind_name) = self.face(kind);
+            let (icon, _) = self.face(kind);
             Sheet {
                 id: block.id.get(),
                 icon,
-                kind: kind_name,
+                title: self.title(block),
                 facts: self.facts(block),
-                response: kind.response(),
+                response: kind.response().filter(|id| self.names.responses.contains_key(id)),
                 called: kind.called(),
                 ways: ways.collect(),
                 from: self.flow.blocks.iter().filter(leads_here).map(|other| self.go(other)).collect(),

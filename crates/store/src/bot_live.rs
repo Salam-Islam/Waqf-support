@@ -349,8 +349,14 @@ pub enum Online {
     },
 }
 
-/// Lecture seule : les empreintes et les règles sont revérifiées, mais seul [`check_on_load`] arrête le bot.
-pub async fn online(conn: &mut PgConnection, _: &CanSeeBot, allowed: &AllowedLinks) -> Result<Online, BotStoreError> {
+/// Lecture seule : les contrôles sont ceux de [`check_on_load`], qui seul arrête le bot. Sans `audit_reader` (journal non réglé), les
+/// empreintes ne sont comparées qu'au texte.
+pub async fn online(
+    conn: &mut PgConnection,
+    audit_reader: Option<&mut PgConnection>,
+    _: &CanSeeBot,
+    allowed: &AllowedLinks,
+) -> Result<Online, BotStoreError> {
     let (version, running) = match live(conn).await? {
         Live::Running { version } => (version, true),
         Live::Stopped { version: Some(version) } => (version, false),
@@ -358,7 +364,11 @@ pub async fn online(conn: &mut PgConnection, _: &CanSeeBot, allowed: &AllowedLin
     };
     let number = as_i64(version)?;
     let row = version_row(conn, number).await?;
-    Ok(verdict(&row, number, allowed, None).map_or(Online::Refused, |exchange| Online::Version { running, exchange }))
+    let audit = match audit_reader {
+        Some(reader) => Some(audited(reader, number).await?),
+        None => None,
+    };
+    Ok(verdict(&row, number, allowed, audit).map_or(Online::Refused, |exchange| Online::Version { running, exchange }))
 }
 
 /// Le pointeur d'un bot en marche : change à chaque mise en ligne, retour arrière, arrêt ou relance.

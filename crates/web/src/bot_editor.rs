@@ -20,7 +20,7 @@ use store::bot_live::{Online, online};
 use store::{articles, bot, catalogue, responses, tags};
 
 use crate::bot_canvas::{Canvas, Names, Reader, draw};
-use crate::bot_page::EXAMPLE;
+use crate::bot_page::{EXAMPLE, Source};
 use crate::bot_panel::Sheet;
 use crate::conversation_page::label_in;
 use crate::inbox::Nav;
@@ -36,6 +36,8 @@ enum Shown {
     Example,
     Pending,
     Running,
+    /// En ligne, mais le réglage `bot_source` ne la sert pas au public.
+    Closed,
     /// Dernière version en ligne d'un bot arrêté.
     Stopped,
     NoVersion,
@@ -48,6 +50,7 @@ impl Shown {
             Self::Example => "canvas-example",
             Self::Pending => "canvas-draft",
             Self::Running => "canvas-running",
+            Self::Closed => "canvas-closed",
             Self::Stopped => "canvas-stopped",
             Self::NoVersion => "canvas-no-version",
             Self::Refused => "canvas-refused",
@@ -124,23 +127,34 @@ async fn pending(conn: &mut PgConnection) -> Result<(Shown, Graph, Vec<CitedResp
     Ok((Shown::Pending, graph, cited.collect()))
 }
 
-fn version(exchange: &GraphExchange, running: bool) -> (Shown, Option<Graph>, Vec<CitedResponse>) {
-    let shown = if running { Shown::Running } else { Shown::Stopped };
+fn version(exchange: &GraphExchange, running: bool, served: bool) -> (Shown, Option<Graph>, Vec<CitedResponse>) {
+    let shown = match (running, served) {
+        (true, true) => Shown::Running,
+        (true, false) => Shown::Closed,
+        (false, _) => Shown::Stopped,
+    };
     (shown, Some(exchange.draft().graph().clone()), exchange.responses().to_vec())
 }
 
 /// L'erreur ne porte aucun texte du bot.
 async fn read(state: &AppState, live: Option<domain::authz::CanSeeBot>) -> Result<Read, Failure> {
+    // Le lecteur du journal d'abord : en panne, il ne retient aucune connexion de l'équipe.
+    let mut reader = match state.reports.as_ref().filter(|_| live.is_some()) {
+        Some(reports) => Some(reports.acquire().await?),
+        None => None,
+    };
     let mut conn = state.pool.acquire().await?;
     let (shown, graph, responses) = match live {
         None => {
             let (shown, graph, responses) = pending(&mut conn).await?;
             (shown, Some(graph), responses)
         }
-        Some(sees) => match online(&mut conn, &sees, &state.settings.allowed_links).await? {
+        Some(sees) => match online(&mut conn, reader.as_deref_mut(), &sees, &state.settings.allowed_links).await? {
             Online::NoVersion => (Shown::NoVersion, None, Vec::new()),
             Online::Refused => (Shown::Refused, None, Vec::new()),
-            Online::Version { running, exchange } => version(&exchange, running),
+            Online::Version { running, exchange } => {
+                version(&exchange, running, matches!(state.bot, Some(Source::Live(_))))
+            }
         },
     };
     let tags = tags::list(&mut conn).await?;

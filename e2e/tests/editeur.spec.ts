@@ -200,7 +200,7 @@ test("ac_p5_t11_keyboard_follows_links_e2e", async ({ page, context }, info) => 
     await expect(page.getByRole("button", { name: "Dézoomer" })).toBeFocused();
     await page.keyboard.press("Shift+Tab");
     await expect(page.locator("#bloc-2")).toBeFocused();
-    await expect(page.getByText("Flèches : suivre les liens.")).toBeVisible();
+    await expect(page.getByText("Entrée : ouvrir le bloc.")).toBeVisible();
     // Le nom d'un bloc dit tout ce qu'il montre, et où il mène.
     await expect(page.locator("#bloc-1")).toHaveAccessibleName("Début mène à Boutons : Quel souci ?");
     await expect(page.locator("#bloc-2")).toHaveAccessibleName(/^Boutons Quel souci \? Accès : mène à Message : Un instant\. .* Vide : à relier Autre : mène à Message : Bien reçu\.$/);
@@ -244,6 +244,11 @@ test("ac_p5_t5_chosen_block_opens_its_panel_e2e", async ({ page, context }, info
       await expect(page.locator("#bloc-2")).toHaveAttribute("aria-selected", "true");
       expect(await inside(page, "#bloc-2"), "le bloc choisi reste visible à côté du panneau").toBe(true);
       await look(page, info, `panneau-${lang}`);
+      // Échap ferme aussi depuis le bloc.
+      await page.keyboard.press("Escape");
+      await expect(panel).toBeHidden();
+      await expect(page.locator("#bloc-2")).toBeFocused();
+      await page.locator("#bloc-2").click();
       // D'un bloc à son voisin, puis retour sur le dessin.
       await panel.locator("#fiche-2 [data-vers='4']").click();
       await expect(page.locator("#fiche-4")).toBeFocused();
@@ -259,6 +264,19 @@ test("ac_p5_t5_chosen_block_opens_its_panel_e2e", async ({ page, context }, info
       }
       await expect(page.locator(".bloc[aria-selected=true]")).toHaveCount(1);
     }
+    // Petit écran : le panneau remplace le dessin, le clavier le suit, et Échap ramène au bloc.
+    await speak(context, "fr");
+    await page.setViewportSize({ width: 390, height: 760 });
+    await page.goto("/bot");
+    await page.locator("#bloc-1").click();
+    await expect(page.locator("#toile")).toBeHidden();
+    await expect(page.locator("#fiche-1")).toBeFocused();
+    await look(page, info, "panneau-390");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#bloc-1")).toBeFocused();
+    // Rien en ligne : rien à dessiner, et aucun script en erreur.
+    await page.goto("/bot?version=live");
+    await expect(page.getByText("Aucune version n’a encore été mise en ligne.")).toBeVisible();
   });
   expect(problems).toEqual([]);
 });

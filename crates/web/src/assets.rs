@@ -85,10 +85,10 @@ pub(crate) const CANVAS_SCRIPT: Asset = Asset {
     body: include_bytes!("../static/waqf-canevas.js"),
 };
 
-/// Bloc choisi, vue Plan et recherche de l'éditeur (P5-T5a), seul sur `/bot`.
+/// Bloc choisi et son panneau dans l'éditeur (P5-T5a), seul sur `/bot`.
 pub(crate) const EDITOR_SCRIPT: Asset = Asset {
     name: "waqf-editeur.js",
-    integrity: "sha384-3ryHdAJ1wY4+WQHrInyTzj77OlP/ybVIKad0AA9CSB3eESY4GPtoDqssMIOcpTDk",
+    integrity: "sha384-qaFNcAG5VC8Ao3vDZ4PvUB96p+FfGtzqwbtxe6cV3bVswE6k5rxJLAazFd6HfV1C",
     body: include_bytes!("../static/waqf-editeur.js"),
 };
 

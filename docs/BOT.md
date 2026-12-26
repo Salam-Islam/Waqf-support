@@ -656,9 +656,9 @@ autorisés se remplit avant l'import.
   sortie. Pas encore : positions enregistrées.
 - **Existe** (P5-T5a) : **panneau du bloc choisi** (clic, Entrée, Espace ou F2) : ce qu'il dit dans chaque langue, ses réglages, où mène chaque
   sortie et d'où l'on vient, chaque voisin étant un bouton ; « Fermer » ou Échap ramène au bloc. Sous 60 rem, le panneau prend toute la place.
-  **Version en ligne** pour qui a D7 : l'observateur
-  ne voit qu'elle ; qui a D8 passe de « En préparation » à « En ligne ». D'un bot arrêté, la dernière version, dite comme telle. Ses empreintes et ses liens
-  sont revérifiés ; refusée, elle n'est pas montrée.
+  **Version en ligne** pour qui a D7 : l'observateur ne voit qu'elle ; qui a D8 passe de « En préparation » à « En ligne ». D'un bot arrêté, la
+  dernière version, dite comme telle ; si `bot_source` ne sert pas la version en ligne, la page le dit. Elle passe les contrôles du public
+  (empreintes, journal d'audit, liens) ; refusée, elle n'est pas montrée.
 - **Quatre zones** à partir de 1180 px : ajouter, la page des blocs, régler le bloc choisi, « Ce que voit le visiteur ». En dessous : trois onglets
   Blocs, Régler, Essayer. Sur téléphone, « Blocs » s'ouvre sur la vue en liste (W6).
 - **Ajouter** : cliquer (le bloc se relie à la sortie libre du bloc choisi), glisser, ou « + » sur une sortie. Ajouté entre deux blocs, il s'y insère.
