@@ -390,6 +390,8 @@ l'association.
 
 ## 16. Éditeur à canevas et plusieurs parcours (17 déc. 2026, ADR 0019)
 
+> Complétée et en partie remplacée par la §17 (26 déc. 2026) : questions au visiteur, images, articles, liens, aperçu permanent, ordre de livraison.
+
 Le 17 décembre, le propriétaire a validé un éditeur visuel (décisions W1 à W8, `DECISIONS.md`). Il **remplace la règle 1 de la §1** (le plan
 indenté devient une des deux vues d'un graphe borné) et les lignes « Dessin à flèches modifiable » et « Glisser-déposer » de la §14. Tout le
 reste de ce document (versions, mise en ligne, urgence, droits, chiffres, règles de texte) s'applique sans changement. Les §3, §4, §5 et §13
@@ -464,3 +466,76 @@ Ces limites sont des constantes `BOT_*` de `domain::limits`, non réglables.
 | W6 | Sur téléphone, le canevas se lit ; on modifie par la vue Plan |
 | W7 | Profondeur maximale d'un parcours : 12 blocs |
 | W8 | Remplacé le 24 déc. 2026 : le bot en ligne d'abord, avec la vue Plan ; le canevas (lecture, puis modification) ensuite |
+
+## 17. Éditeur modulaire (26 déc. 2026, ADR 0027)
+
+Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librement, « comme Intercom et les autres », avec l'aperçu. Cette section
+**l'emporte sur les §2, §3, §13, §14 et §16** quand elles disent autre chose. Tout ce chapitre est **Prévu**.
+
+### Ce que l'étude des autres outils change
+
+| Constat | Ce que nous faisons |
+|---|---|
+| Intercom : l'aperçu demande d'enregistrer et de corriger d'abord toutes les erreurs ([aide](https://www.intercom.com/help/en/articles/6611595-using-the-bot-builder)) | Aperçu toujours ouvert à côté, qui suit chaque geste, même sur un parcours inachevé |
+| Intercom : versions et retour arrière arrivés en [mars 2026](https://www.intercom.com/changes/en/134017-workflow-version-history-and-rollback) seulement ; le journal ne dit pas ce qui a changé ([demande](https://community.intercom.com/ideas/more-granular-information-in-change-log-15613)) | Annuler et refaire (50 gestes), versions figées, liste de ce qui change bloc par bloc |
+| Intercom : un collègue peut écraser le travail d'un autre, pas de relecture avant la mise en ligne ([demande](https://community.intercom.com/ideas/better-more-collaborative-workflow-edit-process-8273)) | Conflit dit sans perte, page « Relire et mettre en ligne », deuxième personne pour un changement à risque |
+| Intercom : un très grand parcours peut ne plus s'enregistrer ([rapport](https://community.intercom.com/workflows-7/workflow-not-saving-or-setting-live-13623)) | Bornes connues d'avance ; chaque geste s'enregistre seul |
+| Landbot : page encombrée quand le parcours grandit ([avis](https://wotnot.io/blog/landbot-review), écrit par un concurrent) | « Ranger », vue en liste, sous-parcours, conseil au-delà de 80 blocs |
+| Typebot : relier les blocs et régler les variables déroute au début ([avis](https://www.capterra.com/p/233968/Typebot/reviews/)) | « + » sur chaque sortie, menu « Où ça mène », bouton « Insérer : Prénom » au lieu d'un code à taper |
+| Visiteurs : l'absence d'accès facile à une personne est un des premiers motifs d'agacement ([Berkeley](https://cmr.berkeley.edu/2026/04/chatbot-frustration-is-real-hidden-costs-and-best-practices/)) ; ils n'aiment pas taper ce qu'un bouton peut dire ([NN/g](https://www.nngroup.com/articles/chatbots/)) | « Écrire à l'équipe » sur chaque écran ; boutons d'abord, question seulement si l'équipe a besoin de la valeur |
+
+### Blocs
+
+| Bloc | Ce que règle l'équipe | Ce que voit le visiteur |
+|---|---|---|
+| Message | Texte par langue | Le texte, avec l'écran suivant |
+| Question | Intitulé par langue, nom de la réponse, type, mot de remplacement, « on peut passer » | Un champ, « Continuer », « Passer » |
+| Boutons | Texte, 2 à 9 boutons, leur ordre, où mène chacun | Les boutons |
+| Image | Fichier, description par langue (obligatoire) | L'image nettoyée, chargée seulement à son écran |
+| Article | Un article publié du centre d'aide | Titre et résumé dans sa langue, lien vers l'article |
+| Lien | Texte par langue, site de la liste autorisée, page | Le texte et le site où il mène |
+| Réponse | Réponse de la bibliothèque | Le texte, « C'est réglé » |
+| Écrire à l'équipe | Phrase d'accompagnement facultative | Le formulaire, sur la même page |
+| Étiquette | Thème, produit ou étiquette | Rien |
+| Aller à, Fin de sous-parcours | §16 | Rien |
+
+- **Bien formé** : 5 questions au plus sur un chemin ; nom de réponse de 30 caractères, unique dans le bot ; texte court de 120 caractères,
+  nombre et identifiant de 10 chiffres, dans toutes les écritures de chiffres.
+- **Prêt** : une réponse n'est insérée que dans un bloc placé après sa question ; image copiée et saine, décrite dans chaque langue servie ;
+  article publié dans chaque langue servie ; lien dans la liste du jour.
+- Un texte cite une réponse par le numéro de sa question, jamais par son nom : renommer ne casse rien.
+- Si un chemin arrive au texte sans passer par la question, ou si la question est passée, le mot de remplacement s'affiche ; vide est permis.
+- **Article** : seul bloc dont le contenu n'est pas figé. Le corriger au centre d'aide suffit. Le dépublier prévient la personne que le bot le
+  cite ; sa carte disparaît alors du bot et « À faire » le signale.
+- **Image** : même chemin que les images d'articles (`article_images`, copie par `render`). Elle reste tant qu'une version non caviardée la cite.
+  Ajouter une image la montre en grand à la relecture : son texte n'est lu par aucune vérification.
+
+### Réponses du visiteur
+
+- Avant l'envoi, elles n'existent que dans la page. Une ligne le dit sous la première question.
+- À l'envoi, le formulaire les montre ; la personne peut en retirer une.
+- L'agent les voit en tête de la demande, « déclarées par le visiteur », comme du texte. Elles suivent la demande : anonymisation, effacement
+  d'un contact, export d'une personne, export complet.
+- Jamais dans un journal, un compteur, une adresse, un email d'alerte ni l'objet de la demande.
+- Une réponse refusée par le serveur ne bloque pas la demande : elle est écartée, et l'agent voit « une réponse n'a pas pu être lue ».
+
+### Écran
+
+- **Quatre zones** à partir de 1180 px : ajouter, la page des blocs, régler le bloc choisi, « Ce que voit le visiteur ». En dessous : trois onglets
+  Blocs, Régler, Essayer. Sur téléphone, « Blocs » s'ouvre sur la vue en liste (W6).
+- **Ajouter** : cliquer (le bloc se relie à la sortie libre du bloc choisi), glisser, ou « + » sur une sortie. Ajouté entre deux blocs, il s'y insère.
+- **Relier** : tirer un point vers un bloc, ou « Où ça mène ». Un lien qui ferait tourner en rond est refusé, avec la raison.
+- **Supprimer** ne demande rien : « Annuler » le remet. Un bloc à une seule suite se retire sans casser le chemin.
+- **Erreurs** écrites sur le bloc même et dans son réglage. Elles n'empêchent ni d'enregistrer ni d'essayer, seulement de mettre en ligne.
+- **Aperçu** : le rendu du bouton public, demandé au serveur après chaque geste, dans un cadre isolé ; langue au choix, bloc affiché teinté sur la
+  page, « Recommencer ». Il ne crée ni demande ni chiffre. À la fin, il montre ce que l'équipe reçoit.
+- **Maquette** utilisable : <https://claude.ai/artifact/SadA1nsvQeG6kNuReyye9L>. Elle fixe les gestes ; l'habillage suit `design/DIRECTION.md`.
+
+### Décisions du 26 décembre 2026
+
+| N° | Décision |
+|---|---|
+| W9 | Le visiteur peut saisir des informations (remplace W5) : types fermés, 5 au plus, envoyées seulement avec sa demande |
+| W10 | Blocs Image, Article et Lien |
+| W11 | Aperçu toujours visible, même sur un parcours inachevé |
+| W12 | L'éditeur complet avant la mise en ligne du bot (remplace l'ordre du 24 décembre) ; un seul essai avec l'équipe, juste avant (remplace les essais par palier, V2) |

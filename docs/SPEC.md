@@ -311,6 +311,9 @@ Le bot est un parcours à boutons écrit par l'équipe, sans IA jusqu'à P7. L'a
 - **F-BOT-11** : **plusieurs parcours** (BOT §16) : chacun a un déclencheur en liste fermée (canal, préfixe de chemin pris dans la liste des sites autorisés, langue) et un rang de priorité ; un parcours par défaut est toujours en dernier ; le serveur choisit le parcours par une fonction pure unique ; un agent peut arrêter un seul parcours. Une mise en ligne fige tous les parcours ensemble (W2).
 - **F-BOT-12** : **canevas** (BOT §16) : blocs d'un catalogue fermé reliés par des liens, déplacer, zoomer (25 à 200 %), ajuster, mini-carte, grille, ranger automatiquement, sélection multiple, copier-coller, notes internes, couches Traductions, Changements et Chiffres ; la disposition est stockée à part, hors empreinte ; en arabe le canevas se lit de droite à gauche ; sous 60 rem, vue Plan par défaut.
 - **F-BOT-13** : **sous-parcours** réutilisables : sans déclencheur, sorties nommées, appelés par un bloc « Aller à », un seul niveau d'appel.
+- **F-BOT-14** : **question au visiteur** (BOT §17, ADR 0027) : réponse d'un type en liste fermée, gardée dans la page jusqu'à l'envoi de la demande, insérable comme texte dans un message suivant, jointe à la demande et montrée à l'agent comme « déclarée par le visiteur ».
+- **F-BOT-15** : blocs **Image** (copie nettoyée, description par langue), **Article** (article publié du centre d'aide) et **Lien** (site de la liste autorisée).
+- **F-BOT-16** : **aperçu permanent** à côté de l'éditeur, rendu par le même code que le bouton public, après chaque geste, même sur un parcours inachevé ; il ne crée ni demande ni chiffre.
 - **AC-BOT-1** : preuve et propriété : pour tout plan prêt, « Écrire à l'équipe » est à un clic de tout écran et toute marche en avant aboutit à une réponse ou au formulaire en 3 clics au plus (K10, 8 lignes). Depuis le 17 déc. 2026 : sur le graphe, aucun cycle, toute marche en avant finit en 12 blocs au plus et tout bloc à écran est atteignable (K10 réécrite).
 - **AC-BOT-2** : un plan mal formé est refusé à l'enregistrement, même par une requête forgée ou un import, et un plan bien formé mais pas prêt rend toutes ses erreurs, dans l'ordre du plan, sous forme de codes sans texte du bot.
 - **AC-BOT-3** : modifier ou archiver une réponse ne change ni ce que voit le public ni la macro d'une réponse citée en ligne, jusqu'à la mise en ligne.
@@ -329,6 +332,12 @@ Le bot est un parcours à boutons écrit par l'équipe, sans IA jusqu'à P7. L'a
 - **AC-BOT-16** : un agent qui a reçu D11 ou D12 en droit en plus (ce qui remplace la délégation, 17 déc. 2026) ne peut ni le donner, ni mettre en ligne ou relancer pendant le blocage de 24 heures, ni passer outre l'accord d'une deuxième personne.
 - **AC-BOT-17** : un parcours arrêté donne au public la même réponse que l'absence de parcours.
 - **AC-BOT-18** : le contrôle d'accessibilité automatique ne trouve aucune erreur sur la liste des parcours, le canevas, la vue Plan et le panneau, en clair et sombre, en français, arabe et anglais.
+- **AC-BOT-19** : un visiteur qui répond aux questions puis quitte la page n'a rien envoyé au serveur et n'a rien laissé dans le stockage du navigateur.
+- **AC-BOT-20** : une réponse contenant du balisage s'affiche comme texte dans le parcours, dans le formulaire et chez l'agent.
+- **AC-BOT-21** : une réponse forgée (question inconnue ou jamais atteinte, type ou longueur faux) est écartée et la demande est créée.
+- **AC-BOT-22** : l'aperçu et la page publique donnent les mêmes écrans pour le même contenu.
+- **AC-BOT-23** : effacer un contact ou anonymiser une demande efface aussi les réponses données au bot.
+- **AC-BOT-24** : toute suite de gestes suivie d'autant d'annulations (50 au plus) rend le parcours de départ.
 
 ## 12. Centre d'aide (F-HC) et éditeur (F-KB)
 
