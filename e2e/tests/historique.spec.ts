@@ -19,21 +19,22 @@ const plan = (question: string, more: string, first: number) => `{"format":3,"fl
   {"id":2,"type":"buttons","text":{"fr":"${question}"${more}},"buttons":[{"label":{"fr":"Accès"},"next":${first}},{"label":{"fr":"Autre"},"next":4}]},
   {"id":3,"type":"message","text":{"fr":"Un instant."},"next":4},{"id":4,"type":"team"}]}],"responses":[]}`;
 
+// Numéros à part : `parcours.spec.ts` pose sa propre version 1 dans la même base.
 const version = (number: number, languages: string, texts: string, note: string) => `
   INSERT INTO bot_versions (number, origin, languages, plan, texts, content_digest, record_digest, note, author_id, created_at)
   SELECT ${number}, o, '{${languages}}', '', t, c, sha256(convert_to('waqf-bot-version/1' || chr(10) || '${number}' || chr(10) || o || chr(10), 'UTF8') || c || convert_to('${note}', 'UTF8')),
-    '${note}', CASE WHEN ${number} > 1 THEN '${agent}'::uuid END, '2026-12-2${number} 10:05:00Z'
+    '${note}', '${agent}'::uuid, '2026-12-2${number - 40} 10:05:00Z'
   FROM (SELECT o, t, sha256(convert_to('waqf-bot-content/format-3' || chr(10) || '${languages},' || chr(10) || t, 'UTF8')) AS c
-    FROM (SELECT '${number === 1 ? "first" : "publish"}' AS o, '${texts}'::text AS t) AS a) AS b;`;
+    FROM (SELECT 'publish'::text AS o, '${texts}'::text AS t) AS a) AS b;`;
 
 test.describe.configure({ mode: "serial" });
 
 test.beforeAll(() => {
   sql(`INSERT INTO agents (id, email, display_name, role) VALUES ('${agent}', 'historique@example.org', 'Yusuf Historique', 'agent');
     INSERT INTO sessions (id_hash, agent_id, expires_at) VALUES (decode('${createHash("sha256").update(token).digest("hex")}', 'hex'), '${agent}', now() + interval '1 day');
-    ${version(1, "fr", plan("Quel souci ?", "", 3), "")}
-    ${version(2, "fr,ar", plan("Quel est votre besoin ?", ',"ar":"كيف نساعدكم؟"', 4), "Question plus claire, et en arabe.")}
-    UPDATE bot_live SET version = 2;`);
+    ${version(41, "fr", plan("Quel souci ?", "", 3), "")}
+    ${version(42, "fr,ar", plan("Quel est votre besoin ?", ',"ar":"كيف نساعدكم؟"', 4), "Question plus claire, et en arabe.")}
+    UPDATE bot_live SET version = 42;`);
 });
 
 test.beforeEach(async ({ context }) => {
@@ -56,9 +57,9 @@ async function read(page: Page, context: BrowserContext, info: TestInfo, lang: "
     await page.emulateMedia({ colorScheme });
     await page.goto("/bot");
     await page.locator('a[href="/bot/history"]').click();
-    await expect(page.locator(".cles > li")).toHaveCount(2);
+    await expect(page.locator('.cles a[href="/bot/history/41"]')).toBeVisible();
     await look(page, info, `${lang}-${width}-${colorScheme}`);
-    await page.locator('a[href="/bot/history/2"]').click();
+    await page.locator('a[href="/bot/history/42"]').click();
     await expect(page.locator("html")).toHaveAttribute("dir", lang === "ar" ? "rtl" : "ltr");
     await expect(page.locator(".ecarts > li")).toHaveCount(2);
     await expect(page.locator('dd[lang="ar"] ins')).toContainText("كيف نساعدكم؟");
