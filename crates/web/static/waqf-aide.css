@@ -71,11 +71,12 @@ h4, h5, h6 { font-size: 1rem; }
 .avis div { display: flex; flex-wrap: wrap; gap: var(--u2); }
 .avis button { min-inline-size: 6rem; }
 .recherche button, .avis button { padding-inline: var(--u4); border: 0; background: var(--action); color: var(--papier); font-weight: var(--gras-titre); cursor: pointer; }
-.fil, .infos { color: var(--encre-2); }
+.fil, .infos, .mention { color: var(--encre-2); }
 .fil { gap: var(--u2); }
 .fil li + li::before { content: "/" / ""; margin-inline-end: var(--u2); }
-.retard { margin-block: var(--u4) 0; padding: var(--u2) var(--u3); border-inline-start: 3px solid var(--prudence-trait); background: var(--prudence-fond); color: var(--prudence); }
-.bulletin { margin-block: var(--u4); padding: var(--u3) var(--u4); border-inline-start: 3px solid var(--prudence-trait); background: var(--prudence-fond); color: var(--prudence); overflow-wrap: anywhere; }
+.retard, .bulletin { border-inline-start: 3px solid var(--prudence-trait); background: var(--prudence-fond); color: var(--prudence); }
+.retard { margin-block: var(--u4) 0; padding: var(--u2) var(--u3); }
+.bulletin { margin-block: var(--u4); padding: var(--u3) var(--u4); overflow-wrap: anywhere; }
 .bulletin > * { margin-block: 0 var(--u2); }
 .bulletin > :last-child { margin-block-end: 0; }
 article { margin-block-start: var(--u6); }
@@ -94,7 +95,7 @@ em:dir(rtl) { font-style: normal; text-decoration: underline dotted 1px; text-un
 .echanges li { padding: var(--u3) var(--u4); border: var(--trait-l) solid var(--trait-doux); border-radius: var(--angle); }
 .echanges .nous { background: var(--lettre); }
 .echanges p { margin: 0; }
-.echanges .texte { white-space: pre-wrap; }
+.echanges .texte, .joint .texte { white-space: pre-wrap; }
 .qui { display: flex; flex-wrap: wrap; gap: 0 var(--u3); color: var(--encre-2); }
 .fait { margin-block: 0 var(--u4); font-weight: var(--gras-titre); }
 .suivi label { display: block; font-weight: var(--gras-titre); }
@@ -108,21 +109,19 @@ em:dir(rtl) { font-style: normal; text-decoration: underline dotted 1px; text-un
 .suivi [aria-disabled=true] { opacity: .6; cursor: progress; }
 .champ { margin-block: var(--u4); }
 .champ ::file-selector-button { font: inherit; }
-.champ p { margin: 0; color: var(--encre-2); }
+.champ p, .joint p { margin: 0; color: var(--encre-2); }
 .champ .retard { color: var(--prudence); }
-.mention { color: var(--encre-2); }
 #sans-script, .sans-script { animation: sans-script 1s step-end; }
 @keyframes sans-script { from { visibility: hidden; } }
 /* Bot (P5-T4) : le premier écran, écrit en dernier, cède la place à celui que l'adresse désigne. */
 .ecran:not(:last-child, :target), .ecran:target ~ .ecran { display: none; }
 .ecran h2 { font-size: 1.125rem; }
-.choix { display: grid; gap: var(--u2); padding: 0; list-style: none; }
+.choix, .joint ul { display: grid; gap: var(--u2); padding: 0; list-style: none; }
 .choix a { display: block; padding: var(--u2) var(--u4); border: 1px solid var(--trait); border-radius: var(--angle); }
 .choix .fixe { border-color: transparent; }
-.joint ul { display: grid; gap: var(--u3); margin: 0; padding: 0; list-style: none; }
+.joint ul { margin: 0; }
 .joint li { padding-inline-start: var(--u3); border-inline-start: 3px solid var(--trait-doux); }
-.joint p { margin: 0; color: var(--encre-2); }
-.joint .texte { color: var(--encre); white-space: pre-wrap; }
+.joint .texte { color: var(--encre); }
 .piege { position: absolute; inset-inline-start: -999rem; }
 @media (max-width: 48rem) {
   h1 { font-size: 1.5rem; }
