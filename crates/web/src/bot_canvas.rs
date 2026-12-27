@@ -162,6 +162,14 @@ pub(crate) fn face(kind: &BlockKind) -> (&'static str, &'static str) {
     }
 }
 
+/// Le nom de la sortie de rang `exit` du sous-parcours `flow`.
+pub(crate) fn named_exit(graph: &Graph, flow: FlowId, exit: usize) -> Option<&str> {
+    match &graph.flows().iter().find(|other| other.id == flow)?.kind {
+        FlowKind::Sub { exits } => exits.get(exit).map(|name| name.as_str()),
+        FlowKind::Main(_) | FlowKind::Default => None,
+    }
+}
+
 /// Le texte dans la langue de l'écran, sinon en français, sinon dans la première langue écrite.
 fn spoken<'t, T: AsRef<str>>(texts: &'t Texts<T>, lang: &str) -> Option<&'t T> {
     let find = |code: &str| Locale::parse(code).ok().and_then(|locale| texts.get(&locale));
@@ -274,11 +282,7 @@ impl<'a> Reader<'a> {
 
     /// Nom de la sortie de rang `exit` d'un sous-parcours, ou son numéro.
     fn sub_exit(&self, flow: FlowId, exit: usize) -> String {
-        let named = self.flow(flow).and_then(|flow| match &flow.kind {
-            FlowKind::Sub { exits } => exits.get(exit).map(|name| name.as_str().to_owned()),
-            FlowKind::Main(_) | FlowKind::Default => None,
-        });
-        named.unwrap_or_else(|| self.numbered(exit))
+        named_exit(self.graph, flow, exit).map_or_else(|| self.numbered(exit), str::to_owned)
     }
 
     fn numbered(&self, exit: usize) -> String {

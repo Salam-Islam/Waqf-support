@@ -41,10 +41,10 @@
     });
   }
   const relink = (select) => {
-    const { de, rang, etait } = select.dataset;
+    const { de, rang, nom, etait } = select.dataset;
     if (select.value === etait) return;
     select.dataset.etait = select.value;
-    ask(select.id, { gesture: "link", block: de, exit: rang, was: etait, to: select.value });
+    ask(select.id, { gesture: "link", block: de, exit: rang, name: nom ?? "", was: etait, to: select.value });
   };
   // Du « + » d'une sortie, glissé dans le dessin : d'abord où elle peut mener, puis le bloc choisi. C'est la liste « Mène à », remplie à la souris.
   document.addEventListener("waqf:relier", ({ detail }) => {
@@ -107,8 +107,8 @@
       }
       choices = [...req.response.querySelectorAll("option")].map(({ value, textContent }) => new Option(textContent, value));
       sift();
-      // Celui d'aujourd'hui, s'il peut encore servir et que la recherche ne l'écarte pas.
-      const current = [...options.options].find(({ value }) => value === now);
+      // Celui d'aujourd'hui (une sortie : `rang:nom`, le bloc n'en dit que le rang), s'il peut encore servir et que la recherche ne l'écarte pas.
+      const current = [...options.options].find(({ value }) => value === now || value.startsWith(`${now}:`));
       if (current) current.selected = true;
     };
     req.send();
@@ -237,9 +237,9 @@
       if (!way) shut();
       return;
     }
-    const { de, rang, etait } = place;
+    const { de, rang, nom, etait } = place;
     const from = [address, options, file].find((field) => !field.closest("form").hidden);
-    const body = { gesture: "add", block: de, exit: rang, was: etait, kind, address: image ?? from?.value ?? "" };
+    const body = { gesture: "add", block: de, exit: rang, name: nom ?? "", was: etait, kind, address: image ?? from?.value ?? "" };
     // Le nouveau bloc est là où mène la sortie : on l'ouvre, prêt à écrire.
     const then = (calm) => {
       const id = byId(way.id)?.value;
@@ -253,8 +253,11 @@
       return;
     }
     request(from, way.id, body, () => {
-      place.etait = wayOf(place)?.dataset.etait;
-      return place.etait !== undefined;
+      const { etait: now, nom: called } = wayOf(place)?.dataset ?? {};
+      // Ce rang est celui d'une autre sortie, ou la liste des fins est d'avant : la fenêtre se ferme, on recommence sur la page à jour.
+      if (called !== nom || kind === "end") return false;
+      place.etait = now;
+      return now !== undefined;
     }, then);
   };
 
@@ -286,7 +289,7 @@
     const { id, de, etait } = other;
     request(from, id, { gesture: "choose", block: de, was: etait, value }, () => {
       other.etait = byId(id)?.dataset.etait;
-      return other.etait !== undefined;
+      return other.etait !== undefined && other.autre !== "end";
     }, (calm) => {
       if (calm) byId(id)?.focus();
     });
@@ -295,8 +298,8 @@
   document.addEventListener("click", ({ target }) => {
     const plus = target.closest("[data-ajoute]");
     if (plus) {
-      const { etait } = wayOf(plus.dataset).dataset;
-      place = { ...plus.dataset, etait };
+      const { etait, nom } = wayOf(plus.dataset).dataset;
+      place = { ...plus.dataset, etait, nom };
       // Un bloc qui finit le parcours ne se pose pas entre deux blocs.
       const linked = Boolean(etait);
       for (const choice of palette.querySelectorAll("[data-finit]")) choice.hidden = linked;

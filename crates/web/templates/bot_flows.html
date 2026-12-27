@@ -96,14 +96,6 @@
 {%- endif %}
 </div>
 {%- endif %}
-{%- if !subs.is_empty() %}
-<h2>{{ tr.msg("flows-subs") }}</h2>
-<ul class="cles" role="list">
-{%- for (id, name, blocks) in subs %}
-<li><a href="/bot?flow={{ id }}"><bdi>{{ name }}</bdi></a> <span>{{ tr.with("flows-blocks", *blocks) }}</span></li>
-{%- endfor %}
-</ul>
-{%- endif %}
 {%- if edits %}
 <details class="repli" id="nouveau"{% if fresh_open %} open{% endif %}><summary>{{ tr.msg("flows-new") }}</summary>
 <form class="response-form" hx-post="/bot/flows/create" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
@@ -127,6 +119,9 @@
 <button class="btn-2">{{ tr.msg("flows-create") }}</button>
 </form>
 </details>
+{%- endif %}
+{%- if edits || !subs.lines.is_empty() %}
+{% include "bot_subs.html" %}
 {%- endif %}
 {%- endif %}
 {% endblock %}

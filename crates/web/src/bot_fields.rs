@@ -12,6 +12,8 @@ use domain::response::{AllowedLinks, LinkParts, ResponseError};
 use domain::youtube::YouTube;
 use domain::{ArticleId, ArticleImageId, BotListId, Locale, ResponseId, TagId, limits};
 
+use crate::bot_choices::sub_end;
+
 /// Un champ, par le nom qui le désigne dans la page et dans la requête.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Field {
@@ -276,7 +278,7 @@ pub(crate) fn changed(
         (Field::Cited, BlockKind::Image { image, .. }) => {
             *image = ArticleImageId::parse(typed).map_err(|_| NOT_OFFERED)?;
         }
-        (Field::Cited, BlockKind::SubEnd { exit }) => *exit = typed.parse().map_err(|_| NOT_OFFERED)?,
+        (Field::Cited, BlockKind::SubEnd { exit }) => *exit = sub_end(typed).ok_or(NOT_OFFERED)?.0,
         _ => return Err(GONE),
     }
     Ok(kind)

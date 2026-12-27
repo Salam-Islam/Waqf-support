@@ -22,6 +22,12 @@ use crate::i18n::Tr;
 use crate::session::Signed;
 use crate::{AppState, no_store, render};
 
+/// La sortie choisie : `rang:nom`. Le nom fait refuser une liste lue avant qu'une sortie soit retirée.
+pub(crate) fn sub_end(choice: &str) -> Option<(usize, &str)> {
+    let (rank, name) = choice.split_once(':')?;
+    Some((rank.parse().ok()?, name))
+}
+
 /// Un choix : ce que la page renvoie, et son nom.
 type Choice = (String, String);
 
@@ -69,9 +75,11 @@ pub(crate) async fn offered(
                 return Ok(Vec::new());
             };
             match &here.kind {
-                FlowKind::Sub { exits } => {
-                    exits.iter().enumerate().map(|(n, exit)| (n.to_string(), exit.as_str().to_owned())).collect()
-                }
+                FlowKind::Sub { exits } => exits
+                    .iter()
+                    .enumerate()
+                    .map(|(n, exit)| (format!("{n}:{}", exit.as_str()), exit.as_str().to_owned()))
+                    .collect(),
                 FlowKind::Main(_) | FlowKind::Default => {
                     let subs = flows.iter().filter(|flow| matches!(flow.kind, FlowKind::Sub { .. }));
                     subs.map(|flow| (flow.id.get().to_string(), flow.name.as_str().to_owned())).collect()
