@@ -1,10 +1,13 @@
-{#- Éditeur du bot (P5-T11, P5-T5a) : un parcours dessiné et en liste, le panneau du bloc choisi, en lecture. Les places sont dans `data-` : la CSP refuse `style=`, `waqf-canevas.js` les pose. Sans lui, une liste. #}
+{#- Éditeur du bot (P5-T11, P5-T5a, P5-T7) : un parcours dessiné et en liste, le panneau du bloc choisi, en champs pour qui modifie le bot (`waqf-gestes.js` envoie chaque geste et remplace le contenu de `main` par la page reçue). Les places sont dans `data-` : la CSP refuse `style=`, `waqf-canevas.js` les pose. Sans lui, une liste. #}
 {% extends "page.html" %}
 {% block title %}{{ tr.msg("canvas-title") }} · {% endblock %}
 {% block head %}
 {%- if drawn.is_some() %}
 <script src="/static/{{ assets::CANVAS_SCRIPT.name }}" integrity="{{ assets::CANVAS_SCRIPT.integrity }}" defer></script>
 <script src="/static/{{ assets::EDITOR_SCRIPT.name }}" integrity="{{ assets::EDITOR_SCRIPT.integrity }}" defer></script>
+{%- if edits %}
+<script src="/static/{{ assets::GESTURES_SCRIPT.name }}" integrity="{{ assets::GESTURES_SCRIPT.integrity }}" defer></script>
+{%- endif %}
 {%- endif %}
 {%- endblock %}
 {% block main_attrs %} class="atelier"{% endblock %}
@@ -41,7 +44,7 @@
 {%- endif %}
 {%- if !drawn.shades.elsewhere.is_empty() %}
 {%- let changes = &drawn.shades.elsewhere %}
-<details class="a-corriger">
+<details id="changes-ailleurs" class="a-corriger">
 <summary>{{ tr.with("layer-elsewhere", changes.len()) }}</summary>
 <div tabindex="0" role="group" aria-label="{{ tr.with("layer-elsewhere", changes.len()) }}">{% include "bot_changes.html" %}</div>
 </details>
@@ -73,8 +76,20 @@
 {%- if follows %}
 <p><a href="/bot/todo">{{ tr.msg("bot-todo-title") }}</a><br><a href="/bot/history">{{ tr.msg("bot-log-title") }}</a>{% if lists %}<br><a href="/bot/lists">{{ tr.msg("lists-title") }}</a>{% endif %}{% if can_import %}<br><a href="/bot/import">{{ tr.msg("bot-import-link") }}</a>{% endif %}</p>
 {%- endif %}
+{%- if edits %}
+<div id="perdus" class="perdus" role="alert" hidden data-replace="{{ tr.msg("save-replace") }}" data-other="{{ tr.msg("save-keep-other") }}" data-empty="{{ tr.msg("save-empty") }}" data-old="{{ tr.msg("gesture-old-page") }}" data-large="{{ tr.msg("gesture-too-long") }}">
+<p>{{ tr.msg("save-lost") }}</p>
+<div id="perdus-textes"></div>
+<button type="button" id="perdus-ferme" class="button-neutral">{{ tr.msg("panel-close") }}</button>
+</div>
+{%- endif %}
 {%- if drawn.is_some() %}
 <div class="atelier-gestes" hidden>
+{%- if edits %}
+<p id="etat" class="etat" role="status" data-saving="{{ tr.msg("save-saving") }}" data-saved="{{ tr.msg("save-saved") }}" data-refused="{{ tr.msg("save-refused") }}" data-offline="{{ tr.msg("save-offline") }}" data-session="{{ tr.msg("save-session") }}" data-closed="{{ tr.msg("save-closed") }}"></p>
+<button type="button" id="etat-voir" class="button-link" hidden>{{ tr.msg("save-see") }}</button>
+<button type="button" id="etat-encore" class="button-link" hidden>{{ tr.msg("save-retry") }}</button>
+{%- endif %}
 <label class="visually-hidden" for="bot-cherche">{{ tr.msg("plan-search") }}</label>
 <input id="bot-cherche" type="search" maxlength="100" dir="auto" autocomplete="off" spellcheck="false" placeholder="{{ tr.msg("plan-search") }}" aria-describedby="bot-trouve">
 <output id="bot-trouve" data-none="{{ tr.msg("plan-found-none") }}" data-some="{{ tr.msg("plan-found") }}"></output>
@@ -90,7 +105,7 @@
 </header>
 {%- if let Some(drawn) = drawn %}
 {%- let canvas = drawn.canvas %}
-<div class="etabli">
+<div class="etabli"{% if edits %} data-flow="{% for flow in flows %}{% if flow.here %}{{ flow.id }}{% endif %}{% endfor %}" data-layer="{{ layer.code() }}"{% endif %}>
 <div class="canevas">
 {#- Le défilement reste compté depuis la gauche en arabe aussi : le dessin arrive déjà retourné. #}
 <div id="toile" class="toile" dir="ltr" role="region" tabindex="0" aria-label="{{ tr.msg("canvas-drawing") }}">
@@ -167,8 +182,29 @@
 {%- if let Some(changes) = drawn.changes(&sheet.id) %}
 {% include "bot_changes.html" %}
 {%- endif %}
-{%- let facts = &sheet.facts %}
+{%- for fact in sheet.facts %}
+{%- if !fact.inputs.is_empty() %}
+{%- let label = &fact.label %}
+<div>
+{%- if let Some(first) = fact.inputs.first() && first.lang.is_some() %}
+<h3>{{ label }}</h3>
+{%- endif %}
+{%- for input in fact.inputs %}
+{% include "bot_field.html" %}
+{%- endfor %}
+{%- if !fact.cites.is_empty() %}
+<p class="reglage-citer">
+{%- for (name, written) in fact.cites %}
+<button type="button" class="button-neutral" data-cite="{{ written }}"><span>{{ tr.msg("panel-cite") }} <bdi>{{ name }}</bdi></span></button>
+{%- endfor %}
+</p>
+{%- endif %}
+</div>
+{%- continue %}
+{%- endif %}
+{%- let facts = std::slice::from_ref(fact) %}
 {% include "bot_facts.html" %}
+{%- endfor %}
 {%- if let Some(id) = sheet.response && opens %}
 <p><a href="/responses/{{ id.as_uuid() }}">{{ tr.msg("panel-open-response") }}</a></p>
 {%- endif %}
@@ -181,7 +217,17 @@
 <ul>
 {%- for way in sheet.ways %}
 <li>
+{%- let rank = loop.index %}
+{%- let button = tr.msg("panel-button") %}
+{%- let label = format!("{button} {rank}") %}
+{%- if !way.inputs.is_empty() %}
+<p class="champ-titre">{{ label }}</p>
+{%- endif %}
+{%- for input in way.inputs %}
+{% include "bot_field.html" %}
+{%- endfor %}
 {%- for text in way.said %}
+{%- if !way.inputs.is_empty() %}{% break %}{% endif %}
 <p{% if let Some(lang) = text.lang %} lang="{{ lang.code }}" dir="{{ lang.dir }}"{% else %} dir="auto"{% endif %}{% if text.own %} data-dit{% endif %}>{% for part in text.parts %}{{ part.text }}{% endfor %}</p>
 {%- endfor %}
 {%- if let Some(to) = way.to %}

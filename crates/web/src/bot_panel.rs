@@ -1,13 +1,16 @@
 //! Panneau d'un bloc (P5-T5a, BOT §17) : tout ce que l'équipe a écrit dans le bloc, dans chaque langue, où il mène et d'où
-//! l'on y vient. En lecture. Pur, comme `web::bot_canvas`, qui donne le nom et l'icône d'un bloc.
+//! l'on y vient ; en champs pour qui modifie le bot (P5-T7a, `web::bot_fields`), en lecture pour les autres. Pur, comme `web::bot_canvas`, qui donne le nom et l'icône d'un bloc.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use domain::bot::Texts;
-use domain::bot::graph::{AnswerKind, Block, BlockId, BlockKind, Channel, FlowId, FlowKind, Skip};
+use domain::bot::graph::{Block, BlockId, BlockKind, Channel, FlowId, FlowKind, Graph, Skip};
 use domain::richtext::{Inline, authored_line};
-use domain::{Locale, ResponseId};
+use domain::{Locale, ResponseId, limits};
 
 use crate::bot_canvas::{Look, Part, Reader};
 use crate::bot_faults::{Faults, Told};
+use crate::bot_fields::{ANSWERS, Field, Questions, SKIPS, value as field_value};
 use crate::response_list::language_name;
 
 /// Un texte écrit par l'équipe ; sans langue : une valeur (adresse, étiquette, nom).
@@ -24,10 +27,33 @@ pub(crate) struct Lang {
     pub(crate) dir: &'static str,
 }
 
+/// Comment se remplit un champ.
+pub(crate) enum Control {
+    /// Une ligne, et sa longueur au plus.
+    Line(usize),
+    Lines,
+    /// Une adresse web, toujours de gauche à droite.
+    Address,
+    /// Code et nom de chaque choix.
+    Choice(Vec<(&'static str, String)>),
+}
+
+/// Un champ du panneau (`Field::code`), avec ce qu'il contient.
+pub(crate) struct Input {
+    pub(crate) code: String,
+    pub(crate) lang: Option<Lang>,
+    pub(crate) value: String,
+    pub(crate) control: Control,
+}
+
 /// Ce que dit le bloc, sous un titre ; aucun texte : encore à écrire.
 pub(crate) struct Fact {
     pub(crate) label: String,
     pub(crate) said: Vec<Said>,
+    /// Les mêmes textes à modifier ; vide : ce fait se lit seulement.
+    pub(crate) inputs: Vec<Input>,
+    /// Réponses du visiteur que ce texte peut citer : leur nom, et ce qui s'écrit.
+    pub(crate) cites: Vec<(String, String)>,
 }
 
 /// Un autre bloc du même parcours.
@@ -39,6 +65,8 @@ pub(crate) struct Go {
 /// Une sortie, son nom dans chaque langue (aucun pour une suite seule), et le bloc où elle mène.
 pub(crate) struct Way {
     pub(crate) said: Vec<Said>,
+    /// Le texte du bouton, à modifier.
+    pub(crate) inputs: Vec<Input>,
     pub(crate) to: Option<Go>,
 }
 
@@ -75,6 +103,20 @@ pub(crate) fn seen(kind: &BlockKind) -> bool {
         | BlockKind::Mark { .. }
         | BlockKind::GoTo { .. }
         | BlockKind::SubEnd { .. } => false,
+    }
+}
+
+/// Ce que sait le panneau de qui modifie le bot : les langues à écrire, et les réponses que l'on peut citer.
+pub(crate) struct Edits<'a> {
+    languages: &'a [Locale],
+    questions: Questions,
+    /// Questions posées avant chaque bloc.
+    asked: BTreeMap<BlockId, BTreeSet<BlockId>>,
+}
+
+impl<'a> Edits<'a> {
+    pub(crate) fn new(graph: &Graph, languages: &'a [Locale]) -> Self {
+        Self { languages, questions: Questions::of(graph), asked: graph.asked_before() }
     }
 }
 
@@ -158,61 +200,110 @@ impl Reader<'_> {
         }
     }
 
-    pub(crate) fn facts(&self, block: &Block) -> Vec<Fact> {
+    fn input(&self, kind: &BlockKind, field: Field, edits: &Edits<'_>) -> Option<Input> {
+        let names = |choices: &[(&'static str, &str)]| {
+            Control::Choice(choices.iter().map(|(code, key)| (*code, self.tr.msg(key))).collect())
+        };
+        let (lang, control) = match field {
+            Field::Text(l) => (Some(l), Control::Lines),
+            Field::Label(l) if kind.picture().is_some() => (Some(l), Control::Lines),
+            Field::Label(l) | Field::Button(_, l) | Field::Fallback(l) => {
+                (Some(l), Control::Line(limits::BOT_LABEL_MAX_CHARS))
+            }
+            Field::Name => (None, Control::Line(limits::BOT_ANSWER_NAME_MAX_CHARS)),
+            Field::Answer => (None, names(&ANSWERS.map(|(_, code, key)| (code, key)))),
+            Field::Skip => (None, names(&SKIPS)),
+            Field::Address => (None, Control::Address),
+        };
+        let value = field_value(kind, field, &edits.questions)?;
+        Some(Input { code: field.code(), lang: lang.map(|l| self.lang(&l)), value, control })
+    }
+
+    /// Un champ par langue : celle de l'écran, les autres langues servies, puis celles déjà écrites.
+    fn inputs(&self, kind: &BlockKind, edits: Option<&Edits<'_>>, field: impl Fn(Locale) -> Field) -> Vec<Input> {
+        let Some(edits) = edits else { return Vec::new() };
+        let written = |l: &Locale| field_value(kind, field(*l), &edits.questions).is_some_and(|text| !text.is_empty());
+        let mut languages = edits.languages.to_vec();
+        languages.extend(self.locales(kind).into_iter().filter(|l| !edits.languages.contains(l) && written(l)));
+        languages.sort_by_key(|l| l.as_str() != self.tr.lang());
+        languages.into_iter().filter_map(|l| self.input(kind, field(l), edits)).collect()
+    }
+
+    /// Toutes les langues écrites quelque part dans le bloc.
+    fn locales(&self, kind: &BlockKind) -> BTreeSet<Locale> {
+        fn of<T: AsRef<str>>(texts: &Texts<T>) -> impl Iterator<Item = Locale> {
+            texts.entries().iter().map(|(l, _)| *l)
+        }
+        let mut found: BTreeSet<Locale> = kind.text().into_iter().flat_map(of).collect();
+        found.extend(kind.outside().into_iter().flat_map(|(text, _)| of(text)));
+        found.extend(kind.picture().into_iter().flat_map(|(_, text)| of(text)));
+        found.extend(kind.buttons().iter().flat_map(|button| of(&button.label)));
+        if let BlockKind::Question { fallback, .. } = kind {
+            found.extend(of(fallback));
+        }
+        found
+    }
+
+    pub(crate) fn facts(&self, block: &Block, edits: Option<&Edits<'_>>) -> Vec<Fact> {
         let mut facts = Vec::new();
-        let mut fact = |key: &str, said: Vec<Said>| facts.push(Fact { label: self.tr.msg(key), said });
         let kind = &block.kind;
+        let one = |field| edits.and_then(|edits| self.input(kind, field, edits)).into_iter().collect::<Vec<_>>();
+        let each = |field: fn(Locale) -> Field| self.inputs(kind, edits, field);
+        let mut fact = |key: &str, said: Vec<Said>, inputs: Vec<Input>| {
+            facts.push(Fact { label: self.tr.msg(key), said, inputs, cites: Vec::new() });
+        };
         if kind.asks() {
-            fact("panel-name", wrote(self.question(block.id)));
+            fact("panel-name", wrote(self.question(block.id)), one(Field::Name));
         }
         if let Some(texts) = kind.text() {
-            fact("panel-text", self.each(texts, |text| self.parts(text)));
+            fact("panel-text", self.each(texts, |text| self.parts(text)), each(Field::Text));
         }
         match kind {
-            BlockKind::Start { .. } => fact("panel-trigger", self.trigger()),
+            BlockKind::Start { .. } => fact("panel-trigger", self.trigger(), Vec::new()),
             BlockKind::Question { answer, fallback, skipped, .. } => {
-                let answer = match answer {
-                    AnswerKind::ShortText => "panel-answer-short",
-                    AnswerKind::LongText => "panel-answer-long",
-                    AnswerKind::Number => "panel-answer-number",
-                    AnswerKind::Date => "panel-answer-date",
-                    AnswerKind::Email => "panel-answer-email",
-                    AnswerKind::Identifier => "panel-answer-identifier",
-                };
-                fact("panel-answer", value(self.tr.msg(answer)));
+                let answer =
+                    ANSWERS.iter().find(|(known, ..)| known == answer).map(|(.., key)| value(self.tr.msg(key)));
+                fact("panel-answer", answer.unwrap_or_default(), one(Field::Answer));
                 let skips = if matches!(skipped, Skip::Never) { "panel-skip-never" } else { "panel-skip-may" };
-                fact("panel-skip", value(self.tr.msg(skips)));
+                fact("panel-skip", value(self.tr.msg(skips)), one(Field::Skip));
                 // Facultatif (BOT §17) : son absence n'est pas un texte à écrire.
                 let fallback = self.plain(fallback);
-                fact("panel-fallback", if fallback.is_empty() { value(self.tr.msg("panel-none")) } else { fallback });
+                let fallback = if fallback.is_empty() { value(self.tr.msg("panel-none")) } else { fallback };
+                fact("panel-fallback", fallback, each(Field::Fallback));
             }
             BlockKind::Answer(id) => {
                 let Some(title) = self.names.responses.get(id) else {
-                    fact("panel-title", value(self.lost()));
+                    fact("panel-title", value(self.lost()), Vec::new());
                     return facts;
                 };
-                fact("panel-title", wrote(title.clone()));
+                fact("panel-title", wrote(title.clone()), Vec::new());
                 let texts = self.names.texts.get(id).map_or(&[][..], Vec::as_slice).iter();
                 let said =
                     |(l, text): &(Locale, String)| Said { lang: Some(self.lang(l)), parts: written(text), own: true };
-                fact("panel-text", self.mine_first(texts.map(said).collect()));
+                fact("panel-text", self.mine_first(texts.map(said).collect()), Vec::new());
             }
             // Le reste se dit d'un trait : libellé et adresse, image décrite, classement, article, sous-parcours, sortie.
             BlockKind::Link { .. } | BlockKind::Video { .. } | BlockKind::Image { .. } => {
                 if let Some((label, address)) = kind.outside() {
-                    fact("panel-label", self.plain(label));
-                    fact("panel-address", wrote(address));
+                    fact("panel-label", self.plain(label), each(Field::Label));
+                    fact("panel-address", wrote(address), one(Field::Address));
                 }
                 if let Some((_, described)) = kind.picture() {
-                    fact("panel-described", self.plain(described));
+                    fact("panel-described", self.plain(described), each(Field::Label));
                 }
             }
             BlockKind::Mark { .. } | BlockKind::Article { .. } | BlockKind::GoTo { .. } | BlockKind::SubEnd { .. } => {
                 let parts = self.body(kind).unwrap_or_default();
-                fact("panel-what", vec![Said { lang: None, parts, own: true }]);
+                fact("panel-what", vec![Said { lang: None, parts, own: true }], Vec::new());
             }
-            BlockKind::List { .. } => fact("panel-list", self.name(block).map(wrote).unwrap_or_default()),
+            BlockKind::List { .. } => fact("panel-list", self.name(block).map(wrote).unwrap_or_default(), Vec::new()),
             BlockKind::Message { .. } | BlockKind::Buttons { .. } | BlockKind::Team => {}
+        }
+        if let Some((edits, asked)) = edits.and_then(|edits| Some((edits, edits.asked.get(&block.id)?))) {
+            let cites = asked.iter().map(|id| (self.question(*id), edits.questions.cite(*id)));
+            if let Some(text) = facts.iter_mut().find(|fact| fact.inputs.iter().any(|i| i.code.starts_with("text-"))) {
+                text.cites = cites.collect();
+            }
         }
         facts
     }
@@ -221,7 +312,14 @@ impl Reader<'_> {
     pub(crate) fn buttons(&self, block: &Block) -> Vec<Fact> {
         let label = |n: usize| self.tr.with("bot-log-button", n.saturating_add(1).to_string());
         let buttons = block.kind.buttons().iter().enumerate();
-        buttons.map(|(n, button)| Fact { label: label(n), said: self.plain(&button.label) }).collect()
+        buttons
+            .map(|(n, button)| Fact {
+                label: label(n),
+                said: self.plain(&button.label),
+                inputs: Vec::new(),
+                cites: Vec::new(),
+            })
+            .collect()
     }
 
     fn block(&self, id: BlockId) -> Option<Go> {
@@ -229,16 +327,17 @@ impl Reader<'_> {
     }
 
     /// Le panneau de chaque bloc du parcours.
-    pub(crate) fn sheets(&self, faults: &Faults) -> Vec<Sheet> {
+    pub(crate) fn sheets(&self, faults: &Faults, edits: Option<&Edits<'_>>) -> Vec<Sheet> {
         let sheet = |block: &Block| {
             let kind = &block.kind;
             let buttons: Vec<_> = kind.buttons().iter().map(|button| self.plain(&button.label)).collect();
             let names = if buttons.is_empty() { self.exits(kind).into_iter().map(value).collect() } else { buttons };
             let mut names = names.into_iter();
-            let ways = kind
-                .exits()
-                .into_iter()
-                .map(|to| Way { said: names.next().unwrap_or_default(), to: to.and_then(|id| self.block(id)) });
+            let ways = kind.exits().into_iter().enumerate().map(|(rank, to)| Way {
+                said: names.next().unwrap_or_default(),
+                inputs: self.inputs(kind, edits, |l| Field::Button(rank, l)),
+                to: to.and_then(|id| self.block(id)),
+            });
             let leads_here = |other: &&Block| other.kind.exits().contains(&Some(block.id));
             let (icon, _) = self.face(kind);
             Sheet {
@@ -246,7 +345,7 @@ impl Reader<'_> {
                 icon,
                 title: self.title(block),
                 told: faults.blocks.get(&block.id).cloned().unwrap_or_default(),
-                facts: self.facts(block),
+                facts: self.facts(block, edits),
                 response: kind.response().filter(|id| self.names.responses.contains_key(id)),
                 called: kind.called(),
                 ways: ways.collect(),

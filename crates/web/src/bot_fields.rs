@@ -55,6 +55,7 @@ pub(crate) const ANSWERS: [(AnswerKind, &str, &str); 6] = [
     (AnswerKind::Email, "email", "panel-answer-email"),
     (AnswerKind::Identifier, "identifier", "panel-answer-identifier"),
 ];
+pub(crate) const SKIPS: [(&str, &str); 2] = [("may", "panel-skip-may"), ("never", "panel-skip-never")];
 
 impl Field {
     pub(crate) fn code(self) -> String {

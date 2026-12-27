@@ -1017,6 +1017,7 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .reglage section > * + * { margin-block-start: var(--u4); }
 .reglage ul { padding: 0; list-style: none; }
 .reglage li + li { margin-block-start: var(--u2); }
+.reglage li:has(.champ) + li { margin-block-start: var(--u4); }
 .reglage li button { block-size: auto; min-block-size: 1.5rem; padding-block: 0; text-align: start; white-space: normal; font-size: var(--t-13); }
 .reglage-langue { color: var(--encre-3); font-size: var(--t-12); }
 .reglage-texte { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
@@ -1034,6 +1035,21 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .signalements p:first-child { margin-block-start: 0; }
 .signalement-suite, .signalement-suite label { display: flex; flex-wrap: wrap; gap: var(--u2); align-items: center; }
 .reglage-vide { color: var(--encre-3); }
+/* Champs du panneau (P5-T7) : un par langue ; le refus dessous, la saisie gardée. */
+.champ + .champ, .reglage .reglage-citer { margin-block-start: var(--u2); }
+.reglage .champ label { margin: 0 0 2px; color: var(--encre-3); font-size: var(--t-12); }
+.reglage .champ-titre, .reglage .champ .champ-titre { margin-block-end: var(--u1); color: var(--encre-2); font-size: var(--t-12); font-weight: var(--gras-titre); }
+.champ > :is(input, textarea, select) { box-sizing: border-box; inline-size: 100%; max-inline-size: none; margin: 0; font-size: var(--t-14); }
+.champ > textarea { field-sizing: content; min-block-size: 3.5rem; max-block-size: 40dvh; padding-block: 6px; line-height: 1.6; resize: vertical; }
+.champ > [aria-invalid="true"] { border-color: var(--danger-line); }
+.reglage .champ-refus { margin-block-start: var(--u1); color: var(--danger-text); font-size: var(--t-13); overflow-wrap: anywhere; }
+.reglage .champ-refus bdi { color: var(--encre); }
+.perdus { margin-block: var(--u3); padding: var(--u3) var(--u4); border: 1px solid var(--danger-line); border-radius: var(--angle-bloc); }
+.perdus p { margin: 0 0 var(--u2); overflow-wrap: anywhere; white-space: pre-line; }
+.reglage-citer { display: flex; flex-wrap: wrap; gap: var(--u1); }
+.reglage-citer button { min-block-size: 1.75rem; font-size: var(--t-12); }
+.etat { margin: 0; color: var(--encre-2); }
+.etat[data-attention] { color: var(--danger-text); }
 /* Aperçu visiteur (P5-T5b), dans la colonne du panneau : le bloc choisi passe devant, « Fermer » rend l'aperçu. */
 .visiteur { flex: none; display: flex; flex-direction: column; inline-size: 22rem; border-inline-start: var(--trait-l) solid var(--trait-doux); background: var(--papier); }
 .visiteur-tete { padding: var(--u3) var(--u4); border-block-end: var(--trait-l) solid var(--trait-doux); }

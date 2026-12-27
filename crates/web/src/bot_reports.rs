@@ -209,7 +209,7 @@ async fn show(
 
 /// Tout ce que dit le bloc, boutons compris.
 fn told_by(reader: &Reader<'_>, block: &Block) -> Vec<Fact> {
-    let mut facts = reader.facts(block);
+    let mut facts = reader.facts(block, None);
     facts.extend(reader.buttons(block));
     facts
 }

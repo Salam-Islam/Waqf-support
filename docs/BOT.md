@@ -687,8 +687,12 @@ autorisés se remplit avant l'import.
 
 - **Le serveur décide.** L'éditeur envoie un geste, `domain` l'accepte ou le refuse, l'écran affiche le résultat. Les gestes partent un par un, dans
   l'ordre, avec la révision lue et un identifiant : une coupure ou un double clic ne perd et ne double rien. « Enregistré » ne s'affiche qu'après
-  la réponse ; sinon « Pas encore enregistré », et la saisie reste. **Existe** côté serveur (P5-T7a1, `POST /bot`, `web::bot_gesture`, 64 Kio au
-  plus) pour les textes et les réglages d'un bloc ; les champs de l'écran suivent (P5-T7a2).
+  la réponse ; sinon « Pas encore enregistré », et la saisie reste. **Existe** (P5-T7a, `POST /bot`, `web::bot_gesture`, 64 Kio au plus) pour
+  les textes et les réglages d'un bloc. Un champ s'enregistre quand on le quitte (Entrée sur une ligne, Ctrl et S partout) ; il part avec ce qu'il
+  contenait à l'ouverture, donc deux personnes ne se gênent que sur le même champ : le second lit ce qui est écrit, sa saisie reste, et
+  il choisit : remplacer, ou garder l'autre texte. Si le bloc a disparu, son texte reste à copier en tête de page. La réponse est la page entière, dessin, liste, panneau et erreurs ; le script la met à la
+  place de l'ancienne en gardant la saisie, le clavier et l'endroit regardé. Une réponse citée s'écrit par son nom, `{{Prénom}}`, et se garde par
+  son numéro.
 - **Un bloc se décrit à un seul endroit** (`BlockKind`) : le compilateur refuse un nouveau type tant que chaque règle, écran, comparaison, export et
   réglage ne le traite pas. **Existe** (P5-T15a) : une règle qui regarde toutes les sortes les nomme, et une règle de style vérifiée par la CI
   refuse un cas « le reste » dans `domain::bot::graph`.
@@ -739,8 +743,8 @@ autorisés se remplit avant l'import.
   **Prévu** : « Chiffres » (P5-T8).
 - **Aperçu** : le rendu du bouton public, demandé au serveur après chaque geste, dans un cadre isolé ; langue au choix, bloc affiché teinté sur la
   page, « Recommencer ». Il ne crée ni demande ni chiffre. À la fin, il montre ce que l'équipe reçoit. **Existe** (P5-T5b) : le cadre à côté du
-  dessin ou de la liste (le panneau du bloc choisi passe devant ; troisième vue sous 960 px), la langue, « Retour au début » ; un texte manquant nomme le bloc à compléter. **Prévu** : rechargé après chaque geste
-  et montré jusqu'au premier trou d'un parcours inachevé, bloc teinté, ce que l'équipe reçoit (P5-T7) ; version en ligne, pour
+  dessin ou de la liste (le panneau du bloc choisi passe devant ; troisième vue sous 960 px), la langue, « Retour au début » ; un texte manquant nomme le bloc à compléter. Rechargé après chaque geste (P5-T7a). **Prévu** :
+  montré jusqu'au premier trou d'un parcours inachevé, bloc teinté, ce que l'équipe reçoit (P5-T7) ; version en ligne, pour
   l'observateur aussi (P5-T6).
 - **Maquette** utilisable : <https://claude.ai/artifact/SadA1nsvQeG6kNuReyye9L>. Elle fixe les gestes ; l'habillage suit `design/DIRECTION.md`.
 

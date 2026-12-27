@@ -182,8 +182,8 @@ async fn ac_p5_t7_every_field_is_saved() -> R {
     for (rank, (id, field, was, typed, at, after)) in cases.iter().enumerate() {
         let (status, html) = bench.set(u32::try_from(rank)?, id, field, was, typed).await?;
         assert_eq!(status, StatusCode::OK, "{id} {field} : {html}");
-        // La réponse est la page à jour, dessin compris.
-        assert!(html.contains(r#"id="dessin""#), "{id} {field}");
+        // La réponse est la page à jour, avec le champ tel qu'il sera relu.
+        assert!(html.contains(&format!(r#"id="champ-{id}-{field}""#)), "{id} {field}");
         let block = &mut expected["flows"][0]["blocks"][id.parse::<usize>()? - 1];
         let (parent, key) = at.rsplit_once('/').ok_or("chemin")?;
         block.pointer_mut(parent).and_then(Value::as_object_mut).ok_or("parent")?.insert(key.to_owned(), after.clone());
@@ -193,6 +193,26 @@ async fn ac_p5_t7_every_field_is_saved() -> R {
     let (status, _) = bench.set(100, "3", "text-fr", "Bonjour {{Nom}}.\nÀ bientôt.", "  ").await?;
     assert_eq!((status, bench.block(3).await?["text"].clone()), (StatusCode::OK, json!({})));
     assert_eq!(bench.gestures().await?, 15);
+    Ok(())
+}
+
+/// Un champ par langue servie, celle de l'écran d'abord ; une autre langue n'a son champ que là où elle est écrite. Un texte
+/// long s'écrit sur plusieurs lignes, un libellé sur une seule.
+#[tokio::test]
+async fn ac_p5_t7_one_field_per_language() -> R {
+    let bench = Bench::new("admin").await?;
+    let (status, html) = bench.set(0, "4", "text-tr", "", "Sorun nedir?").await?;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let at = |field: &str| html.find(&format!(r#"id="champ-4-{field}""#));
+    let order: Vec<_> = ["text-fr", "text-ar", "text-en", "text-tr"].map(at).into_iter().collect();
+    assert!(order.iter().all(Option::is_some) && order.is_sorted(), "{order:?}");
+    assert_eq!(at("button-0-tr"), None);
+    for field in ["4-text-fr", "4-button-0-fr"] {
+        assert_eq!(html.matches(&format!(r#"id="champ-{field}""#)).count(), 1, "{field}");
+    }
+    for (field, tag) in [("7-label-fr", "textarea"), ("5-label-fr", "input"), ("4-text-fr", "textarea")] {
+        assert!(html.contains(&format!(r#"<{tag} id="champ-{field}""#)), "{field}");
+    }
     Ok(())
 }
 
@@ -304,11 +324,23 @@ async fn ac_p5_t7_unreadable_gesture_refused() -> R {
     Ok(())
 }
 
-/// Seul qui peut modifier le bot (D10) peut écrire.
+/// Seul qui peut modifier le bot (D10) a des champs et peut écrire.
 #[tokio::test]
 async fn ac_p5_t7_only_for_who_edits_the_bot() -> R {
     let bench = Bench::new("agent").await?;
     assert_eq!(bench.set(1, "4", "text-fr", "Quel souci ?", "Un.").await?.0, StatusCode::FORBIDDEN);
     assert_eq!(bench.gestures().await?, 0);
+    let page = async |bench: &Bench, uri: &str| -> R<String> {
+        let req = Request::get(uri).header(header::COOKIE, &bench.cookie).header(header::ACCEPT_LANGUAGE, "fr");
+        body(bench.app.clone().oneshot(req.body(Body::empty())?).await?).await
+    };
+    let html = page(&bench, "/bot").await?;
+    assert!(
+        html.contains("Quel souci ?") && !html.contains("data-champ") && !html.contains("waqf-gestes.js"),
+        "{html}"
+    );
+    let bench = Bench::new("admin").await?;
+    let html = page(&bench, "/bot").await?;
+    assert!(html.contains("data-champ") && html.contains("waqf-gestes.js"), "{html}");
     Ok(())
 }
