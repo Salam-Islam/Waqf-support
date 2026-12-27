@@ -45,6 +45,7 @@ async function visit(page: Page, info: TestInfo, lang: keyof typeof words) {
     const shown = frame.locator(".ecran:visible");
     await expect(shown).toHaveCount(1);
     await page.screenshot({ path: info.outputPath(`demo-${lang}-${width}-bot.png`) });
+    await shown.locator(`a[lang=${lang}]`).click();
     await shown.getByRole("link", { name: w.write, exact: true }).click();
     await expect(frame.getByText(w.end)).toBeVisible();
     await expect(frame.locator("form")).toHaveCount(0);

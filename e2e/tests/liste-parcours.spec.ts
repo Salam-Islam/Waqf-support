@@ -126,6 +126,42 @@ test("ac_p5_t12_refusal_keeps_the_form_open_e2e", async ({ page }) => {
   expect(kept()).toHaveLength(3);
 });
 
+test("ac_p5_t12_sub_flow_made_then_removed_e2e", async ({ page }) => {
+  const problems = listen(page);
+  await page.goto("/bot/flows");
+  const fresh = page.locator("#nouveau-sous");
+  await fresh.locator("summary").click();
+  await fresh.getByLabel("Nom du sous-parcours").fill("Numéro de compte");
+  await fresh.getByLabel("Ses sorties").fill("Donné\nInconnu");
+  await fresh.getByRole("button", { name: "Créer le sous-parcours" }).click();
+  await expect(page).toHaveURL(/\/bot\?flow=4$/);
+  await page.goto("/bot/flows");
+  const sub = row(page, 4);
+  const exits = sub.locator("summary", { hasText: "Ajouter ou retirer une sortie" });
+  await exits.focus();
+  await page.keyboard.press("Enter");
+  await sub.getByLabel("Nom de la nouvelle sortie").fill("inconnu");
+  await page.keyboard.press("Enter");
+  await expect(state(page)).toContainText("deux sorties portent le même nom");
+  await expect(sub.getByLabel("Nom de la nouvelle sortie")).toHaveValue("inconnu");
+  await sub.getByLabel("Nom de la nouvelle sortie").fill("Plus tard");
+  await sub.getByRole("button", { name: "Ajouter la sortie" }).click();
+  await expect(state(page)).toContainText("La sortie est ajoutée.");
+  await expect(state(page)).toBeFocused();
+  await exits.click();
+  await sub.getByRole("button", { name: "Retirer la sortie « Inconnu »" }).click();
+  await expect(state(page)).toContainText("La sortie est retirée.");
+  expect((kept()[3] as unknown as { exits: string[] }).exits).toEqual(["Donné", "Plus tard"]);
+  await sub.getByRole("link", { name: "Dupliquer" }).click();
+  await expect(fresh.getByLabel("Partir de")).toHaveValue("4");
+  await sub.locator("summary", { hasText: "Supprimer" }).click();
+  await sub.getByRole("button", { name: "Supprimer ce sous-parcours" }).click();
+  await expect(state(page)).toContainText("Le parcours est supprimé.");
+  expect(ids()).toEqual([1, 2, 3]);
+  // Le navigateur note le refus voulu, et rien d'autre.
+  expect(problems).toEqual([expect.stringContaining("422")]);
+});
+
 test("ac_p5_t12_who_sees_what_e2e", async ({ page }) => {
   const problems = listen(page);
   await page.goto("/bot/flows");
@@ -157,6 +193,10 @@ test("ac_p5_t12_who_sees_what_e2e", async ({ page }) => {
 
 test("ac_p5_t12_list_readable_everywhere_e2e", async ({ page, context }, info) => {
   const problems = listen(page);
+  // Un sous-parcours appelé, avec une sortie à retirer.
+  const sub = { id: 4, name: "Numéro de compte", kind: "sub", exits: ["Donné", "Inconnu"], blocks: [{ id: 31, type: "start", next: 32 }, { id: 32, type: "sub_end", exit: 0 }] };
+  const caller = { id: 3, name: "Accueil", kind: "default", blocks: [{ id: 21, type: "start", next: 22 }, { id: 22, type: "go_to", flow: 4, exits: [23, 23] }, { id: 23, type: "team" }] };
+  sql(`UPDATE bot_draft SET next_flow = 5, plan = $plan$${JSON.stringify({ format: 3, flows: [...flows.slice(0, 2), caller, sub], responses: [] })}$plan$;`);
   for (const [lang, width] of [["fr", 1440], ["ar", 1440], ["fr", 390], ["ar", 390], ["fr", 320], ["ar", 320]] as const) {
     await speak(context, lang);
     await page.setViewportSize({ width, height: 900 });
@@ -166,6 +206,9 @@ test("ac_p5_t12_list_readable_everywhere_e2e", async ({ page, context }, info) =
     await look(page, info, `${lang}-${width}`);
     await row(page, 2).locator("summary").first().click();
     await page.locator("#nouveau > summary").click();
+    await row(page, 4).locator("summary").nth(0).click();
+    await row(page, 4).locator("summary").nth(1).click();
+    await page.locator("#nouveau-sous > summary").click();
     await look(page, info, `${lang}-${width}-ouvert`);
   }
   expect(problems).toEqual([]);

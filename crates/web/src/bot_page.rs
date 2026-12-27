@@ -214,7 +214,7 @@ async fn loaded(
 pub(crate) struct Page<'a> {
     pub(crate) tr: i18n::Tr<'a>,
     /// Langues servies : code, sens, nom, adresse.
-    pub(crate) languages: Vec<(&'static str, &'static str, &'static str, String)>,
+    pub(crate) languages: Vec<Offered>,
     pub(crate) asked: &'a Asked,
     /// `None` : langue non servie, la personne en choisit une autre.
     pub(crate) screens: Option<&'a Screens>,
@@ -227,7 +227,34 @@ pub(crate) struct Page<'a> {
     pub(crate) preview: Option<&'a Pictures>,
 }
 
+/// Une langue que le visiteur peut prendre.
+pub(crate) struct Offered {
+    code: &'static str,
+    dir: &'static str,
+    name: &'static str,
+    /// La même visite dans cette langue, au premier écran du parcours : la langue vient d'être choisie.
+    href: String,
+    /// « Choisissez votre langue », dans cette langue.
+    invitation: String,
+}
+
+pub(crate) fn offered(i18n: &i18n::I18n, asked: &Asked, speaks: impl Fn(&str) -> bool) -> Vec<Offered> {
+    let offer = |&(code, dir, name): &(&'static str, &'static str, &'static str)| Offered {
+        code,
+        dir,
+        name,
+        href: format!("{}#e0", asked.address(code)),
+        invitation: i18n.of_address(code).msg("bot-choose"),
+    };
+    LANGUAGES.iter().filter(|(code, ..)| speaks(code)).map(offer).collect()
+}
+
 impl Page<'_> {
+    /// Le visiteur choisit sa langue avant le parcours, sauf quand le bot n'en parle qu'une.
+    fn chooses(&self) -> bool {
+        self.screens.is_some() && self.languages.len() > 1
+    }
+
     /// La sorte de champ que lit `waqf-parcours.js`, et le texte qui dit ce qu'on y écrit.
     fn field(&self, answer: &AnswerKind) -> (&'static str, &'static str) {
         match answer {
@@ -335,11 +362,7 @@ pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: Heade
         return form;
     }
     let Some(bot) = today(&state, source).await else { return form };
-    let languages: Vec<_> = LANGUAGES
-        .iter()
-        .filter(|(code, ..)| bot.speaks(code))
-        .map(|(code, dir, name)| (*code, *dir, *name, asked.address(code)))
-        .collect();
+    let languages = offered(&state.i18n, &asked, |code| bot.speaks(code));
     let Ok(locale) = Locale::parse(tr.lang()) else { return form };
     let visit = Visit { channel: asked.channel, page: asked.page.clone(), locale };
     let screens = bot.screens(&visit);

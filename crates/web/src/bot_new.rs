@@ -6,6 +6,7 @@ use domain::bot::graph::{AnswerKind, AnswerName, BlockKind, Button, Flow, FlowKi
 use domain::response::AllowedLinks;
 use domain::{ArticleId, ArticleImageId, BotListId, ResponseId, limits};
 
+use crate::bot_choices::sub_end;
 use crate::bot_fields::{NOT_OFFERED, Refused, filing, link, video};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,7 +169,7 @@ impl New {
                 let Some(Flow { id, kind: FlowKind::Sub { exits }, .. }) = called else { return Err(NOT_OFFERED) };
                 BlockKind::GoTo { flow: *id, exits: vec![None; exits.len()] }
             }
-            Self::End => BlockKind::SubEnd { exit: address.parse().map_err(|_| NOT_OFFERED)? },
+            Self::End => BlockKind::SubEnd { exit: sub_end(address).ok_or(NOT_OFFERED)?.0 },
         })
     }
 }

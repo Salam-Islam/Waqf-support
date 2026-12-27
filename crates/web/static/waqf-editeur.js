@@ -205,4 +205,9 @@
   document.addEventListener("waqf:avant", () => remember());
   document.addEventListener("waqf:dessin", mount);
   mount();
+  // La langue choisie dans l'aperçu (`waqf-apercu.js`) : comme un clic sur son lien au-dessus du cadre. Le cadre n'est cru que là-dessus.
+  window.addEventListener("message", ({ source, data }) => {
+    if (source !== document.querySelector("iframe[name=apercu]")?.contentWindow) return;
+    [...document.querySelectorAll("a[target=apercu]")].find((link) => link.lang === data)?.click();
+  });
 }
