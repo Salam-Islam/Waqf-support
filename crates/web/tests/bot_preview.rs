@@ -198,7 +198,8 @@ async fn ac_p5_t5_preview_same_screens_as_public() -> R {
     for lang in ["fr", "ar", "en"] {
         let (status, _, public) = get(&app, &format!("/w/v1/bot?lang={lang}"), "", "fr").await?;
         assert_eq!(status, StatusCode::OK);
-        let (_, _, preview) = get(&app, &format!("/bot/preview?flow=1&lang={lang}"), &cookie, "fr").await?;
+        let (_, _, preview) =
+            get(&app, &format!("/bot/preview?flow=1&lang={lang}&version=example"), &cookie, "fr").await?;
         assert!(screens(&public).len() > 3, "{public}");
         assert_eq!(screens(&public), screens(&preview), "{lang}");
     }
@@ -211,8 +212,10 @@ async fn ac_p5_t5_preview_only_for_who_follows_the_bot() -> R {
     let app = app(&pool)?;
     let (agent, cookie) = signed_in(&pool, "agent").await?;
     let (_, viewer) = signed_in(&pool, "viewer").await?;
-    // Bot vide : l'exemple, comme sur le dessin.
-    let (status, _, html) = get(&app, "/bot/preview?flow=1", &cookie, "fr").await?;
+    // Bot vide : rien, sauf l'exemple quand on le demande.
+    assert_eq!(get(&app, "/bot/preview?flow=1", &cookie, "fr").await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(get(&app, "/bot/preview?flow=1&version=example", &viewer, "fr").await?.0, StatusCode::NOT_FOUND);
+    let (status, _, html) = get(&app, "/bot/preview?flow=1&version=example", &cookie, "fr").await?;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains(r#"class="ecran" id="e0""#), "{html}");
     seed(&pool, agent, 1).await?;

@@ -1,6 +1,6 @@
 //! Page `/bot` (P5-T11, P5-T5a, P5-T7, BOT §16 et §17) : un parcours du bot, dessiné et en liste, et le panneau du bloc choisi :
 //! la version en ligne pour qui voit le bot (`CanSeeBot`, D7), les changements en attente pour qui le suit (`CanFollowBot`,
-//! D8), et les champs du panneau pour qui le modifie (`CanEditBot`, D10 ; écriture dans `web::bot_gesture`). Tant que le bot est vide, le bot d'exemple, dit comme tel.
+//! D8), et les champs du panneau pour qui le modifie (`CanEditBot`, D10 ; écriture dans `web::bot_gesture`). Un bot vide ne montre aucun dessin ; le bot d'exemple a sa page (`version=example`), dite comme telle.
 //! `waqf-canevas.js` place les blocs aux coordonnées écrites ici, `waqf-editeur.js` montre le panneau, la liste et la
 //! recherche ; sans eux, la page est une liste.
 
@@ -44,7 +44,9 @@ use crate::{AppState, assets, i18n, render, with_nav};
 /// Ce que montre la page.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Shown {
-    /// Le bot est vide : ceci est l'exemple.
+    /// Ni brouillon ni parcours : aucun dessin, que l'on prendrait pour le sien.
+    Empty,
+    /// Le bot d'exemple, demandé par son adresse seulement.
     Example,
     Pending,
     Running,
@@ -59,6 +61,7 @@ pub(crate) enum Shown {
 impl Shown {
     fn says(self) -> &'static str {
         match self {
+            Self::Empty => "canvas-empty",
             Self::Example => "canvas-example",
             Self::Pending => "canvas-draft",
             Self::Running => "canvas-running",
@@ -182,11 +185,12 @@ pub(crate) fn shades(reader: &Reader<'_>, found: &Found) -> Shades {
     }
 }
 
-fn keep(live: bool, layer: Layer) -> String {
-    match (live, layer) {
-        (true, _) => "&version=live".to_owned(),
-        (false, Layer::Texts) => String::new(),
-        (false, layer) => format!("&layer={}", layer.code()),
+/// `version` : la page « En ligne » ou « Exemple » ; aucune pour les changements en attente.
+fn keep(version: Option<&str>, layer: Layer) -> String {
+    match (version, layer) {
+        (Some(version), _) => format!("&version={version}"),
+        (None, Layer::Texts) => String::new(),
+        (None, layer) => format!("&layer={}", layer.code()),
     }
 }
 
@@ -199,6 +203,10 @@ struct Page<'a> {
     says: String,
     /// La version en ligne plutôt que les changements en attente ; seul qui suit le bot (`follows`) choisit.
     live: bool,
+    /// Le bot d'exemple, et rien du vrai.
+    example: bool,
+    /// Bot vide : l'exemple est offert.
+    vacant: bool,
     follows: bool,
     /// Couches offertes ; aucune pour l'exemple et la version en ligne.
     layers: &'static [Layer],
@@ -252,20 +260,17 @@ fn readable(read: Result<Vec<CitedResponse>, ReadError>) -> Result<Option<Vec<Ci
     }
 }
 
+/// `None` : pas de brouillon, ou plus aucun parcours.
 pub(crate) async fn pending(
     conn: &mut PgConnection,
     cap: &CanFollowBot,
     allowed: &AllowedLinks,
     layer: Layer,
-) -> Result<(Shown, Graph, Vec<CitedResponse>, Option<Found>), ReadError> {
+) -> Result<Option<(Graph, Vec<CitedResponse>, Found)>, ReadError> {
     // Un bot jamais mis en ligne se prépare dans toutes les langues de la page publique.
     let first: Vec<Locale> = LANGUAGES.iter().filter_map(|(code, ..)| Locale::parse(code).ok()).collect();
-    // Pas de brouillon, ou plus aucun parcours : l'exemple.
     let checked = check_draft(conn, cap, &first, allowed).await?;
-    let Some(mut checked) = checked.filter(|c| !c.draft.graph().flows().is_empty()) else {
-        let example = read_graph(EXAMPLE, &AllowedLinks::default(), &Label::parse("Exemple")?)?;
-        return Ok((Shown::Example, example.draft().graph().clone(), example.responses().to_vec(), None));
-    };
+    let Some(mut checked) = checked.filter(|c| !c.draft.graph().flows().is_empty()) else { return Ok(None) };
     let graph = checked.draft.graph().clone();
     let responses = |graph: &Graph| -> Vec<ResponseId> {
         graph.flows().iter().flat_map(|f| &f.blocks).filter_map(|b| b.kind.response()).collect()
@@ -303,7 +308,7 @@ pub(crate) async fn pending(
     }
     let steps = bot_undo::next(conn).await?;
     let found = Found { languages: checked.languages, findings: checked.findings, layer, steps };
-    Ok((Shown::Pending, graph, cited, Some(found)))
+    Ok(Some((graph, cited, found)))
 }
 
 fn version(exchange: &GraphExchange, running: bool, served: bool) -> (Shown, Option<Graph>, Vec<CitedResponse>) {
@@ -319,6 +324,7 @@ fn version(exchange: &GraphExchange, running: bool, served: bool) -> (Shown, Opt
 enum Wanted {
     Pending(CanFollowBot, Layer),
     Live(CanSeeBot),
+    Example,
 }
 
 /// L'erreur ne porte aucun texte du bot.
@@ -332,10 +338,16 @@ async fn read(state: &AppState, wanted: Wanted) -> Result<Read, ReadError> {
     let allowed = &state.settings.allowed_links;
     let mut found: Option<Found> = None;
     let (shown, graph, responses) = match wanted {
-        Wanted::Pending(follows, layer) => {
-            let (shown, graph, responses, findings) = pending(&mut conn, &follows, allowed, layer).await?;
-            found = findings;
-            (shown, Some(graph), responses)
+        Wanted::Pending(follows, layer) => match pending(&mut conn, &follows, allowed, layer).await? {
+            Some((graph, responses, findings)) => {
+                found = Some(findings);
+                (Shown::Pending, Some(graph), responses)
+            }
+            None => (Shown::Empty, None, Vec::new()),
+        },
+        Wanted::Example => {
+            let example = read_graph(EXAMPLE, &AllowedLinks::default(), &Label::parse("Exemple")?)?;
+            (Shown::Example, Some(example.draft().graph().clone()), example.responses().to_vec())
         }
         Wanted::Live(sees) => match online(&mut conn, reader.as_deref_mut(), &sees, allowed).await? {
             Online::NoVersion => (Shown::NoVersion, None, Vec::new()),
@@ -349,7 +361,7 @@ async fn read(state: &AppState, wanted: Wanted) -> Result<Read, ReadError> {
     let graphs: Vec<&Graph> = graph.iter().chain(old).collect();
     let cited = Cited::around(&mut conn, responses, &graphs).await?;
     let offsets = if shown == Shown::Pending { bot_layout::all(&mut conn).await? } else { Offsets::new() };
-    let empty = shown == Shown::Example && bot::never_started(&mut conn).await?;
+    let empty = shown == Shown::Empty && bot::never_started(&mut conn).await?;
     Ok(Read { shown, empty, graph, cited, found, offsets })
 }
 
@@ -389,10 +401,16 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
     let cap = can_follow_bot(principal).ok();
     let follows = cap.is_some();
     let lists = can_handle_lists(principal).is_ok();
-    let live = !follows || query().any(|(name, value)| name == "version" && value == "live");
+    let version = |wanted: &str| query().any(|(name, value)| name == "version" && value == wanted);
+    let live = !follows || version("live");
+    let example = !live && version("example");
     let asked = |layer: &Layer| query().any(|(name, value)| name == "layer" && value == layer.code());
-    let layer = Layer::ALL.into_iter().find(asked).filter(|_| !live).unwrap_or(Layer::Texts);
-    let wanted = cap.filter(|_| !live).map_or(Wanted::Live(sees), |cap| Wanted::Pending(cap, layer));
+    let layer = Layer::ALL.into_iter().find(asked).filter(|_| !live && !example).unwrap_or(Layer::Texts);
+    let wanted = match cap.filter(|_| !live) {
+        Some(_) if example => Wanted::Example,
+        Some(cap) => Wanted::Pending(cap, layer),
+        None => Wanted::Live(sees),
+    };
     let read = match read(state, wanted).await {
         Ok(read) => read,
         Err(error) => {
@@ -432,8 +450,8 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
         let steps = found.as_ref().map(|found| found.steps).unwrap_or_default();
         let (flows, says) = (flows.collect(), tr.msg(shown.says()));
         let layers = if found.is_some() { &Layer::ALL[..] } else { &[] };
-        let keep = keep(live, layer);
-        let opens = follows && shown != Shown::Example;
+        let keep = keep(live.then_some("live").or(example.then_some("example")), layer);
+        let opens = follows && !example;
         let can_import = can_administer_bot(principal).is_ok();
         render(&Page {
             tr,
@@ -441,6 +459,8 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
             csrf_token,
             says,
             live,
+            example,
+            vacant: shown == Shown::Empty,
             follows,
             lists,
             layers,
@@ -469,8 +489,9 @@ mod tests {
     /// Changer de parcours garde ce que l'on regardait.
     #[test]
     fn ac_p5_t11_other_flow_keeps_the_view() {
-        assert_eq!(keep(true, Layer::Texts), "&version=live");
-        assert_eq!(keep(false, Layer::Texts), "");
-        assert_eq!(keep(false, Layer::Changes), "&layer=changes");
+        assert_eq!(keep(Some("live"), Layer::Texts), "&version=live");
+        assert_eq!(keep(Some("example"), Layer::Texts), "&version=example");
+        assert_eq!(keep(None, Layer::Texts), "");
+        assert_eq!(keep(None, Layer::Changes), "&layer=changes");
     }
 }

@@ -128,20 +128,38 @@ async fn seed(pool: &PgPool, author: AgentId) -> R {
     Ok(())
 }
 
-/// Bot vide : l'exemple, dit comme tel. Rien n'est posé par un attribut `style=`, que la CSP refuse.
+/// Un bot vide n'en montre aucun, que l'on prendrait pour le sien : l'exemple a sa page, qui se dit partout. Rien n'est posé par un attribut `style=`, que la CSP refuse.
 #[tokio::test]
-async fn ac_p5_t11_empty_bot_shows_the_example() -> R {
+async fn ac_p5_t11_example_never_passes_for_the_bot() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "agent").await?;
     let (status, html) = get(&app, "/bot", &cookie, "fr").await?;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains("Votre bot est encore vide."), "{html}");
+    assert!(html.contains("Votre bot est vide") && html.contains(r#"<a href="/bot?version=example">"#), "{html}");
+    assert!(!html.contains("Ouvrir un compte") && !html.contains("bloc-") && !html.contains("<iframe"), "{html}");
+    let (_, html) = get(&app, "/bot?version=example", &cookie, "fr").await?;
+    assert!(html.contains("<h1>Bot d’exemple</h1>") && html.contains("pas votre bot"), "{html}");
+    assert!(
+        html.contains(r#"aria-current="page">Bot d’exemple</span>"#) && html.contains(r#"<a href="/bot">"#),
+        "{html}"
+    );
+    assert!(
+        html.contains("&amp;lang=fr&amp;version=example\"") && html.contains("Bot d’exemple : Ce que voit"),
+        "{html}"
+    );
+    assert!(html.contains("<title>Bot d’exemple") && !html.contains(r#"href="/bot/review""#), "{html}");
+    assert!(!html.contains("data-deplace") && !html.contains("a-corriger"), "{html}");
     assert!(block(&html, 4)?.contains("Ouvrir un compte"), "titre de la réponse de l'exemple");
     assert!(html.contains(r#"src="/static/waqf-canevas.js""#) && !html.contains(" style="), "{html}");
     assert!(html.contains(r#"<li><a class="rail-lien" href="/bot" aria-current="true">"#), "{html}");
     let (_, inbox) = get(&app, "/inbox", &cookie, "fr").await?;
     assert!(!inbox.contains("waqf-canevas.js"), "script chargé sur sa page seulement");
+    // L'exemple ne cache pas le vrai bot, et qui ne voit que la version en ligne ne le voit pas.
+    let (_, viewer) = signed_in(&pool, "viewer").await?;
+    let (status, html) = get(&app, "/bot?version=example", &viewer, "fr").await?;
+    assert!(status == StatusCode::OK && html.contains("Aucune version n’a encore été mise en ligne."), "{html}");
+    assert!(!html.contains("exemple"), "{html}");
     Ok(())
 }
 
@@ -153,7 +171,7 @@ async fn ac_p5_t11_draft_drawn_block_by_block() -> R {
     seed(&pool, agent).await?;
     let (status, html) = get(&app, "/bot", &cookie, "fr").await?;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains("Les visiteurs voient la version en ligne.") && !html.contains("encore vide"), "{html}");
+    assert!(html.contains("Les visiteurs voient la version en ligne.") && !html.contains("version=example"), "{html}");
     for (id, wanted) in [
         (1, vec!["<span>Début</span>"]),
         (2, vec!["Question : <bdi>Prénom</bdi>", "Votre prénom ?", ">Répondu</span><span", ">Passé</span><span"]),
@@ -575,7 +593,7 @@ async fn ac_p5_t11_unreadable_draft_is_an_error() -> R {
     sqlx::query("UPDATE bot_draft SET plan = '{\"format\":3,\"flows\":[],\"responses\":[]}'").execute(&pool).await?;
     let (status, page) = get(&app, "/bot", &cookie, "fr").await?;
     assert_eq!(status, StatusCode::OK);
-    assert!(page.contains("Voici un exemple"), "aucun parcours");
+    assert!(page.contains("Votre bot est vide"), "aucun parcours");
     sqlx::query("UPDATE bot_draft SET plan = '{}'").execute(&pool).await?;
     assert_eq!(get(&app, "/bot", &cookie, "fr").await?.0, StatusCode::INTERNAL_SERVER_ERROR);
     Ok(())
@@ -588,7 +606,7 @@ async fn ac_p5_t11_errors_told_on_the_block() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (agent, cookie) = signed_in(&pool, "agent").await?;
-    let (_, example) = get(&app, "/bot", &cookie, "fr").await?;
+    let (_, example) = get(&app, "/bot?version=example", &cookie, "fr").await?;
     assert!(!example.contains("a-corriger") && !example.contains("À corriger"), "{example}");
     seed(&pool, agent).await?;
     let (_, html) = get(&app, "/bot", &cookie, "fr").await?;

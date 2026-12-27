@@ -34,7 +34,7 @@ async function follow(page: Page, context: BrowserContext, info: TestInfo, lang:
   for (const [width, height, colorScheme] of [[1440, 900, "light"], [1440, 900, "dark"], [320, 640, "light"]] as const) {
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ colorScheme });
-    await page.goto("/bot");
+    await page.goto("/bot?version=example");
     if (width < 960) await page.locator("button[data-vue=visiteur]").click();
     const frame = page.frameLocator('iframe[name="apercu"]');
     const shown = frame.locator(".ecran:visible");
@@ -47,7 +47,7 @@ async function follow(page: Page, context: BrowserContext, info: TestInfo, lang:
     await expect(shown).toHaveCount(1);
     await expect(shown).not.toHaveAttribute("id", "e0");
   }
-  await expect(page).toHaveURL(/\/bot$/);
+  await expect(page).toHaveURL(/\/bot\?version=example$/);
   expect(problems).toEqual([]);
 }
 
@@ -55,7 +55,7 @@ test("ac_p5_t5_preview_fr_e2e", ({ page, context }, info) => follow(page, contex
 test("ac_p5_t5_preview_ar_e2e", ({ page, context }, info) => follow(page, context, info, "ar"));
 
 test("ac_p5_t5_preview_stays_in_its_frame_e2e", async ({ page }) => {
-  await page.goto("/bot");
+  await page.goto("/bot?version=example");
   const inner = () => page.frames().find((frame) => frame.name() === "apercu")!;
   await expect.poll(() => inner().evaluate(() => document.readyState)).toBe("complete");
   // Styles et polices appliqués malgré l'origine isolée.
@@ -79,16 +79,20 @@ test("ac_p5_t5_preview_stays_in_its_frame_e2e", async ({ page }) => {
   await page.locator('.visiteur a[lang="fr"]').click();
   await frame.locator("#e0 .choix a").first().click();
   await expect(frame.locator("#e0")).toBeHidden();
-  await frame.locator('.ecran:visible a[href="#e0"]').click();
+  await frame.getByRole("link", { name: "Écran précédent" }).click();
   await expect(frame.locator("#e0")).toBeVisible();
-  await expect(page).toHaveURL(/\/bot$/);
+  await frame.locator("#e0 .choix a").first().click();
+  await expect(frame.locator("#e0")).toBeHidden();
+  await frame.getByRole("link", { name: "Retour au début" }).click();
+  await expect(frame.locator("#e0")).toBeVisible();
+  await expect(page).toHaveURL(/\/bot\?version=example$/);
 });
 
 test("ac_p5_t5_preview_shares_its_place_e2e", async ({ page }) => {
   const [preview, panel, plan] = [page.locator(".visiteur"), page.locator("#reglage"), page.locator("#plan")];
   const view = (name: string) => page.locator(`button[data-vue=${name}]`);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/bot");
+  await page.goto("/bot?version=example");
   await expect(preview).toBeVisible();
   await expect(view("visiteur")).toBeHidden();
   // Le bloc choisi passe devant ; « Fermer » rend l'aperçu là où il en était.

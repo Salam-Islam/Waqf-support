@@ -45,7 +45,8 @@ dans `DECISIONS.md`.
 - **Existe** (P5-T4a, `web::bot_page`, `/w/v1/bot`) éteint par défaut (`bot_source`). Le serveur choisit le
   parcours, puis écrit tous ses écrans dans une page (`domain::bot::graph::screens`) : chaque bouton est un lien vers un écran de la même
   page, et la feuille de style n'en montre qu'un. Aucun script ne choisit la suite ; le bouton Retour du navigateur
-  revient à l'écran précédent, il n'y a donc pas de bouton « Retour » par écran. Un bouton « équipe » sans message mène droit à l'écran du formulaire.
+  revient à l'écran précédent. Dans un site, une application ou l'aperçu, rien ne l'offre : chaque écran sauf le premier a donc « Écran
+  précédent » (`waqf-parcours.js`), qui garde les réponses et ne rejoue pas la sortie prise ; il s'efface une fois la demande ou la liste envoyée, que corriger enverrait deux fois. Un bouton « équipe » sans message mène droit à l'écran du formulaire.
 - On y vient par « Poser une question », sur l'accueil du cadre (P5-T4c1), montré seulement quand un bot est en marche. Le bouton du site dit
   alors le chemin de la page visitée, jamais ce qui suit « ? » ou « # », pour choisir le parcours ; sans bot, il ne dit rien.
 - Le formulaire est le dernier écran de la même page (P5-T15c, §17) ; depuis la démonstration, une phrase le remplace. `/w/v1/form` reste le repli
@@ -488,7 +489,7 @@ Ces limites sont des constantes `BOT_*` de `domain::limits`, non réglables.
 
 - **Liste des parcours** : nom, déclencheur en une phrase, état écrit, changements en attente, chiffres sur 4 semaines ; priorité changée par
   glisser-déposer ou Alt ↑ / Alt ↓ ; parcours masqués et sous-parcours inutilisés signalés ; arrêt d'un seul parcours par tout agent.
-- **Canevas** : blocs et liens dessinés, déplacer (glisser, Espace, deux doigts, flèches), zoom 25 à 200 % (moins si « Tout voir » en a besoin) avec détail selon le zoom,
+- **Canevas** : blocs et liens dessinés, déplacer (glisser, Espace, deux doigts, flèches), zoom 25 à 200 % (moins à la main, pour voir en entier un grand parcours) avec détail selon le zoom,
   « Ajuster », mini-carte, grille de 8 px, « Ranger » (disposition en couches déterministe), sélection multiple, copier-coller, notes internes,
   couches « Traductions », « Changements », « Chiffres », erreurs marquées par un texte et une forme, jamais par la couleur seule.
 - **Vue Plan** : le même graphe en Tree View, un bloc à plusieurs entrées montré une fois puis en renvoi ; tous les gestes logiques y existent.
@@ -744,7 +745,7 @@ autorisés se remplit avant l'import.
   reste ouverte. Deux personnes qui déplacent le même bloc : la dernière place l'emporte. La version en ligne se dessine à ses places calculées. Au doigt, le dessin défile sans rien déplacer. **Prévu** : guides, sélection multiple, notes.
 - **Relier à la souris** (P5-T7g, `waqf-canevas.js`, **existe**) : glisser le « + » d'une sortie jusqu'à un bloc. Les blocs qui feraient tourner en rond
   s'effacent, le bloc visé se marque ; lâché ailleurs, ou Échap, rien ne change. Au bord, le dessin défile. Au clavier et au doigt : « Mène à ».
-- **Commencer, appeler, finir** (P5-T7h, **existe**) : un bot vide se commence d'un bouton, avec un parcours « Accueil » (nommé dans la langue de l'écran) et son Début ; un import peut
+- **Commencer, appeler, finir** (P5-T7h, **existe**) : un bot vide ne montre aucun dessin, que l'on prendrait pour le sien ; le bot d'exemple a sa page (`/bot?version=example`), qui se dit exemple dans son titre, ses onglets et son aperçu, sans aucun geste sur le vrai bot. Un bot vide se commence d'un bouton, avec un parcours « Accueil » (nommé dans la langue de l'écran) et son Début ; un import peut
   toujours le remplacer. « Aller à un sous-parcours » n'est offert que dans un parcours, quand il y a un sous-parcours ; il arrive avec une suite par
   sortie : la première reprend le chemin où il se pose, les autres restent à relier. « Fin du sous-parcours » n'est offerte que dans un sous-parcours, avec sa sortie. Créer un parcours : page « Parcours », ci-dessous. Créer un sous-parcours : **prévu**, P5-T12a2.
 - **Liste des parcours** (P5-T12a1, `/bot/flows`, `web::bot_flows`, **existe**) : une page à part, dans l'ordre où le serveur essaie les parcours, chacun
@@ -778,7 +779,7 @@ autorisés se remplit avant l'import.
 
 - **Existe** (P5-T11b, `/bot`, lecture seule, `CanFollowBot`) : un parcours dessiné, un lien par parcours au-dessus ; blocs en HTML et liens en SVG,
   placés par `web::bot_canvas` à partir de `layout` ; défilement de la page elle-même (molette, doigts), glisser à la souris, zoom de 25 à
-  200 % (boutons, Ctrl et molette), « Tout voir », mini-carte, texte seul en grand sous 50 %. Une sorte de bloc ajoutée à `BlockKind` se dessine
+  200 % (boutons, Ctrl et molette), « Tout voir » (jamais sous 40 %, où rien ne se lirait : le bouton dit alors « Vue large »), mini-carte, texte seul en grand sous 50 %. Une sorte de bloc ajoutée à `BlockKind` se dessine
   avec son texte et ses sorties ; seuls son nom et son icône sont à donner (`face`). Sans script, une liste. **Clavier** (P5-T11c) : un seul arrêt de tabulation ; vers l'avant, le bloc
   suivant (le dernier pris) ; vers l'arrière, celui d'où l'on vient ; haut et bas, les autres sorties du même bloc ; Début (Home), le premier bloc ;
   un bloc que rien n'atteint est à côté du Début ; avant et arrière s'inversent en arabe. Un lecteur d'écran lit tout le bloc et où mène chaque

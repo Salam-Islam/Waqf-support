@@ -69,7 +69,7 @@ async function drawn(page: Page, context: BrowserContext, info: TestInfo, lang: 
     for (const colorScheme of ["light", "dark"] as const) {
       await page.setViewportSize({ width, height });
       await page.emulateMedia({ colorScheme });
-      await page.goto("/bot");
+      await page.goto("/bot?version=example");
       await expect(page.locator("html")).toHaveAttribute("dir", lang === "ar" ? "rtl" : "ltr");
       // Sous 60 rem, la liste s'ouvre d'office.
       await page.locator("[data-vue=dessin]").click();
@@ -89,7 +89,7 @@ test("ac_p5_t11_example_drawn_ar_e2e", ({ page, context }, info) => drawn(page, 
 
 test("ac_p5_t11_zoom_move_and_map_e2e", async ({ page }, info) => {
   const problems = listen(page);
-  await page.goto("/bot");
+  await page.goto("/bot?version=example");
   const stage = await box(page, "#toile");
   const [x, y] = [stage.x + 500, stage.y + 300];
 
@@ -568,8 +568,12 @@ test("ac_p5_t11_150_blocks_stay_fluid_e2e", async ({ page }, info) => {
     expect(await loose(page)).toBe(0);
     expect(await inside(page, "#bloc-1")).toBe(true);
     await look(page, info, "150");
-    // Trop grand pour 25 % : « Tout voir » descend plus bas, et montre vraiment tout.
-    await page.getByRole("button", { name: "Tout voir" }).click();
+    // Trop grand pour se lire en entier : le bouton s'arrête avant et ne promet plus « Tout voir » ; dézoomer montre vraiment tout.
+    await expect(page.getByRole("button", { name: "Tout voir" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Vue large" }).click();
+    expect(await zoom(page)).toBe(0.4);
+    const out = page.getByRole("button", { name: "Dézoomer" });
+    while (await out.isEnabled()) await out.click();
     expect(await zoom(page)).toBeLessThan(0.25);
     for (const id of ["#bloc-1", "#bloc-20", "#bloc-150"]) expect(await inside(page, id)).toBe(true);
     await look(page, info, "150-tout");

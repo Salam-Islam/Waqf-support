@@ -1113,8 +1113,9 @@ div[data-boutons] > [data-change=add] { margin-block-start: var(--u3); }
 /* De loin : le texte du bloc seul, en grand ; le reste est encore lu par un lecteur d'écran. */
 [data-loin] .bloc:has(.bloc-texte) .bloc-tete, [data-loin] .bloc :is(li, .bloc-adresse) { opacity: 0; }
 [data-loin] .bloc .bloc-plus { display: none; }
-[data-loin] .bloc-tete { font-size: 22px; }
-[data-loin] .bloc-texte { position: absolute; inset: 0; block-size: auto; padding: 8px 12px; font-size: 22px; line-height: 30px; }
+[data-loin] .bloc-tete { font-size: 26px; line-height: 32px; }
+[data-loin] .bloc-texte { position: absolute; inset: 0; block-size: auto; padding: 6px 10px; font-size: 27px; line-height: 32px; }
+[data-loin] .bloc:has(ul) .bloc-texte p { -webkit-line-clamp: 3; }
 [data-loin] :is(.bloc-couche, .bloc-faute) { position: absolute; inset: auto 0 0; font-size: 20px; }
 [data-loin] .bloc:has(.bloc-faute) .bloc-couche { inset-block-end: 28px; }
 [data-loin] .bloc:has(.bloc-couche, .bloc-faute) .bloc-texte { inset-block-end: 28px; }

@@ -13,7 +13,7 @@
 
   // Question -> réponse acceptée. Une seule valeur par question, même si plusieurs écrans la posent.
   const kept = new Map();
-  // Le chemin suivi : ses sorties, et ce que son dernier lien vers le formulaire dit du bot.
+  // Le chemin suivi : ses sorties, ce que son dernier lien vers le formulaire dit du bot, et `before`, l'écran d'où l'on vient.
   let path = { steps: [], from: undefined };
   // Un chemin par entrée de l'historique, qui n'en garde que le nom : le bouton Retour rend le bon.
   const paths = new Map();
@@ -125,8 +125,11 @@
     screen.querySelector("h2").textContent = done ? box.dataset.fait : box.dataset.titre;
     box.hidden = done;
     box.nextElementSibling.hidden = !done;
-    if (done) fill(screen);
-    else list(box, screen);
+    if (done) {
+      // Reculer et corriger enverrait une seconde fois.
+      turn.remove();
+      fill(screen);
+    } else list(box, screen);
   };
   for (const box of document.querySelectorAll("[data-liste]")) {
     const [send, state, screen] = [box.querySelector(".gestes button"), box.querySelector("[role=status]"), box.closest(".ecran")];
@@ -156,9 +159,22 @@
     });
   }
 
+  // « Écran précédent », pour qui n'a pas le bouton Retour du navigateur : dans un site, dans une application, dans l'aperçu.
+  const back = Object.assign(document.createElement("a"), { className: "fixe", textContent: text.retour });
+  const turn = document.createElement("li");
+  turn.append(back);
+  // La demande est partie : reculer en commencerait une autre. Le reçu prend le curseur en s'affichant.
+  byId("fini")?.addEventListener("focus", () => turn.remove());
+
   // L'écran où l'on arrive, avant qu'il se montre : réponses citées, champ déjà rempli, liste au-dessus du formulaire.
   const prepare = (screen) => {
     clear();
+    turn.remove();
+    if (path.before) {
+      back.href = `#${path.before.id}`;
+      const start = screen.querySelector(".choix .fixe[href='#e0']");
+      screen.querySelector(".choix").insertBefore(turn, start?.parentNode ?? null);
+    }
     fill(screen);
     const field = screen.querySelector("[data-question]");
     if (field && kept.has(field.dataset.question)) field.value = kept.get(field.dataset.question);
@@ -195,11 +211,14 @@
     const { tap, from } = link.dataset;
     const screen = link.closest(".ecran");
     const field = screen.querySelector("[data-question]");
-    if (tap !== "r" && field?.value.trim() && field.value !== kept.get(field.dataset.question) && warned !== link) {
+    // En reculant, un premier texte reste dans son champ ; seul celui qui remplace une réponse gardée se perdrait.
+    const lost = link !== back || kept.has(field?.dataset.question);
+    if (tap !== "r" && lost && field?.value.trim() && field.value !== kept.get(field.dataset.question) && warned !== link) {
       refuse(field, text.oubli);
       warned = link;
       return;
     }
+    if (link === back) return go(path.before.id, path.before.path, (hash) => { location.hash = hash; });
     const id = link.hash.slice(1);
     let steps = id === "e0" ? [] : path.steps;
     if (id !== "e0" && tap) {
@@ -213,7 +232,9 @@
       }
       steps = [...steps, step];
     }
-    go(id, { steps, from: from ?? path.from }, (hash) => { location.hash = hash; });
+    // Au début, on repart de rien.
+    const before = id === "e0" ? undefined : { id: screen.id, path };
+    go(id, { steps, from: from ?? path.from, before }, (hash) => { location.hash = hash; });
   });
   // Entrée vaut « Continuer », sauf dans un texte de plusieurs lignes.
   document.addEventListener("keydown", (event) => {
