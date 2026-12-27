@@ -166,6 +166,7 @@ pub(crate) fn value(kind: &BlockKind, field: Field, questions: &Questions) -> Op
         (Field::Cited, BlockKind::List { list, .. }) => Some(list.as_uuid().to_string()),
         (Field::Cited, BlockKind::Mark { set, .. }) => Some(filing_code(set)),
         (Field::Cited, BlockKind::Image { image, .. }) => Some(image.as_uuid().to_string()),
+        (Field::Cited, BlockKind::SubEnd { exit }) => Some(exit.to_string()),
         _ => None,
     }
 }
@@ -275,6 +276,7 @@ pub(crate) fn changed(
         (Field::Cited, BlockKind::Image { image, .. }) => {
             *image = ArticleImageId::parse(typed).map_err(|_| NOT_OFFERED)?;
         }
+        (Field::Cited, BlockKind::SubEnd { exit }) => *exit = typed.parse().map_err(|_| NOT_OFFERED)?,
         _ => return Err(GONE),
     }
     Ok(kind)

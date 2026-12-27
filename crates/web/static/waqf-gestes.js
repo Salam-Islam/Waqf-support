@@ -13,6 +13,7 @@
   const TRIES = 10;
   // Une page reçue attend au plus trente secondes la fin d'un clic, d'un mot ou d'un choix dans une liste, par pas de 30 ms.
   const WAITS = 1000;
+  const KNOWN = 100;
   const queue = [];
   let [busy, tries, timer, leaving, lastText, spoken, swapping, last] = [false, 0, 0, null, null, null, false, null];
 
@@ -26,6 +27,8 @@
   const reverses = ({ gesture }) => gesture === "undo" || gesture === "redo";
   // Places d'avant de chaque bloc déplacé depuis le dernier changement du bot : « Annuler » les rend d'abord, la dernière en premier.
   const places = [];
+  // Ce que chaque champ a contenu par cette page même : « Annuler » peut le remettre sans que ce soit le texte d'une autre personne.
+  const known = new Map();
   const pending = () => queue.length > 0 || fields().some(typed) || ways().some(chosen);
 
   // Chaque refus est juste après ce qu'il concerne ; ceux d'une fenêtre fermée ne comptent plus.
@@ -106,7 +109,7 @@
 
   // Ce que la personne a fait depuis un geste : la réponse ne lui prend le clavier que si elle n'a touché à rien.
   let acts = 0;
-  for (const act of ["pointerdown", "keydown"]) document.addEventListener(act, () => { acts += 1; }, true);
+  for (const act of ["pointerdown", "keydown", "input"]) document.addEventListener(act, () => { acts += 1; }, true);
   const calm = (item) => item.acts === acts;
 
   // Un clic commencé finit sur ce qu'il visait, et un mot en cours de composition (téléphone, chinois) s'achève : la page attend.
@@ -190,12 +193,18 @@
     // Annuler un déplacement remet les boutons dans leur ordre : ce qui était tapé là ne va pas sur un autre bouton.
     const boards = (root, { dataset: { de } }) => root.querySelector(`[data-boutons][data-de="${de}"]`)?.dataset.boutons;
     const shuffled = (old) => reverses(done?.body ?? {}) && old.dataset.champ.startsWith("button-") && boards(main, old) !== boards(page, old);
+    const { gesture, was: before } = done?.body ?? {};
+    if (gesture === "set") known.set(done.id, [...(known.get(done.id) ?? []), before, page.getElementById(done.id)?.value].slice(-KNOWN));
+    // Les boutons ont changé de rang : leurs textes connus aussi.
+    if (gesture === "buttons") known.clear();
     for (const old of fields()) {
       const id = place(old.id);
       const field = shuffled(old) ? null : page.getElementById(id);
+      // Tapé depuis « Annuler » : ce texte part de ce qu'il a remis, sans conflit avec moi-même. Le texte d'une autre personne, lui, en reste un.
+      const own = field && reverses(done?.body ?? {}) && known.get(id)?.includes(field.value);
       const mine = queue.filter((item) => item.id === old.id);
       const [waiting] = mine;
-      if (waiting && field && done?.id === old.id) waiting.body.was = field.value;
+      if (waiting && field && (own || done?.id === old.id)) waiting.body.was = field.value;
       if (!typed(old) && !waiting) continue;
       if (!field) {
         // Son bloc est dans l'autre parcours : ce texte part quand même.
@@ -205,7 +214,7 @@
         continue;
       }
       for (const item of mine) item.at = id;
-      if (waiting || done?.id !== old.id) field.dataset.was = old.dataset.was;
+      if (waiting || (!own && done?.id !== old.id)) field.dataset.was = old.dataset.was;
       field.value = old.value;
       const said = byId(`${old.id}-refus`);
       if (!said) continue;
@@ -436,6 +445,7 @@
 
   // Annuler, rétablir : le bloc touché s'ouvre, dans son parcours ; le clavier reste sur le bouton s'il peut encore servir.
   const step = (id) => {
+    document.dispatchEvent(new CustomEvent("waqf:recule"));
     const { flow, layer } = document.querySelector(".etabli").dataset;
     const pressed = document.activeElement?.id === id;
     accept(byId(id));
@@ -480,6 +490,7 @@
     if (target.matches("input, textarea") && !(target.matches("[data-champ]") && !typed(target) && !("touche" in target.dataset))) return;
     event.preventDefault();
     if (event.repeat) return;
+    document.dispatchEvent(new CustomEvent("waqf:recule"));
     if (byId(id).disabled && !queue.length) return;
     step(id);
   });

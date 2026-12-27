@@ -17,6 +17,13 @@
 <div>
 <h1>{{ tr.msg("canvas-title") }}</h1>
 <p>{{ says }}</p>
+{%- if starts %}
+<form id="commencer" hx-post="/bot" hx-sync="this:drop" hx-target="#commencer-etat">
+<input type="hidden" name="gesture" value="start">
+<button>{{ tr.msg("start-bot") }}</button>
+<p id="commencer-etat" role="status"></p>
+</form>
+{%- endif %}
 {%- if follows %}
 <nav class="segments" aria-label="{{ tr.msg("canvas-version") }}">
 {% if live %}<span><a href="/bot">{{ tr.msg("canvas-pending") }}</a></span>
@@ -142,13 +149,13 @@
 {%- if !card.exits.is_empty() %}
 <ul role="list">
 {%- for exit in card.exits %}
-<li><span dir="auto">{{ exit.name }}</span><span class="visually-hidden"> : {{ exit.leads }}</span>{% if edits %}<span class="bloc-plus" data-ajoute data-de="{{ card.id }}" data-rang="{{ loop.index0 }}" aria-hidden="true" title="{{ tr.msg("new-title") }}"></span>{% endif %}</li>
+<li><span dir="auto">{{ exit.name }}</span><span class="visually-hidden"> : {{ exit.leads }}</span>{% if edits %}<span class="bloc-plus" data-ajoute data-de="{{ card.id }}" data-rang="{{ loop.index0 }}" aria-hidden="true" title="{{ tr.msg("new-or-link") }}"></span>{% endif %}</li>
 {%- endfor %}
 </ul>
 {%- endif %}
 {%- if let Some(leads) = card.leads %}
 <p class="visually-hidden" dir="auto">{{ leads }}</p>
-{%- if edits %}<span class="bloc-plus" data-ajoute data-de="{{ card.id }}" data-rang="0" aria-hidden="true" title="{{ tr.msg("new-title") }}"></span>{% endif %}
+{%- if edits %}<span class="bloc-plus" data-ajoute data-de="{{ card.id }}" data-rang="0" aria-hidden="true" title="{{ tr.msg("new-or-link") }}"></span>{% endif %}
 {%- endif %}
 </li>
 {%- endfor %}
@@ -303,7 +310,17 @@
 </ul>
 {%- endif %}
 </div>
+{%- endif %}
 {%- if edits %}
+<div class="bouton-tete bloc-place">
+<h3>{{ tr.msg("block-place") }}</h3>
+<div role="group" aria-label="{{ tr.msg("block-place") }}">
+{%- for (key, icon, label) in [("ArrowUp", "up", "place-up"), ("ArrowDown", "down", "place-down"), ("ArrowLeft", "left", "place-left"), ("ArrowRight", "right", "place-right")] %}
+<button type="button" id="pousse-{{ sheet.id }}-{{ icon }}" class="icon-button" data-pousse="{{ key }}" data-de="{{ sheet.id }}" aria-label="{{ tr.msg(label) }}" title="{{ tr.msg(label) }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ icon }}"/></svg></button>
+{%- endfor %}
+</div>
+</div>
+{%- if !sheet.starts %}
 <p><button type="button" id="retire-{{ sheet.id }}" class="button-link danger" data-retire data-de="{{ sheet.id }}" data-etait="{{ sheet.next }}">{{ tr.msg("block-remove") }}</button></p>
 {%- endif %}
 {%- endif %}
@@ -321,9 +338,9 @@
 <dialog id="ajouter" class="ajouter" aria-labelledby="ajouter-titre" data-titre="{{ tr.msg("new-title") }}" data-autre-titre="{{ tr.msg("choose-other") }}" data-boucle="{{ tr.msg("way-loop") }}" data-libre="{{ tr.msg("way-free") }}">
 <h2 id="ajouter-titre">{{ tr.msg("new-title") }}</h2>
 <ul id="ajouter-choix">
-{%- for new in New::ALL %}
+{%- for new in news %}
 {%- let (icon, name, what) = new.face() %}
-<li{% if new.ends() %} data-finit{% endif %}><button type="button" data-sorte="{{ new.code() }}"{% if new.wants_address() %} data-demande="{% if new == New::Video %}{{ tr.msg("new-video-address") }}{% else %}{{ tr.msg("new-link-address") }}{% endif %}"{% endif %}{% if new.chooses() %} data-choisit{% endif %}{% if new.sends() %} data-envoie{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ icon }}"/></svg><span><b>{{ tr.msg(name) }}</b> {{ tr.msg(what) }}</span></button></li>
+<li{% if new.ends() %} data-finit{% endif %}><button type="button" data-sorte="{{ new.code() }}"{% if new.wants_address() %} data-demande="{% if *new == New::Video %}{{ tr.msg("new-video-address") }}{% else %}{{ tr.msg("new-link-address") }}{% endif %}"{% endif %}{% if new.chooses() %} data-choisit{% endif %}{% if new.sends() %} data-envoie{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ icon }}"/></svg><span><b>{{ tr.msg(name) }}</b> {{ tr.msg(what) }}</span></button></li>
 {%- endfor %}
 </ul>
 <form id="ajouter-lien" class="champ" hidden novalidate>

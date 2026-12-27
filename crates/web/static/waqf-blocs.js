@@ -46,6 +46,15 @@
     select.dataset.etait = select.value;
     ask(select.id, { gesture: "link", block: de, exit: rang, was: etait, to: select.value });
   };
+  // Du « + » d'une sortie, glissé dans le dessin : d'abord où elle peut mener, puis le bloc choisi. C'est la liste « Mène à », remplie à la souris.
+  document.addEventListener("waqf:relier", ({ detail }) => {
+    const select = wayOf(detail);
+    fill(select);
+    detail.offer?.([...select.options].filter((option) => option.value && !option.disabled).map(({ value }) => value));
+    if (!detail.vers) return;
+    select.value = detail.vers;
+    relink(select);
+  });
   // Aux flèches, une liste fermée change à chaque touche : le choix part à Entrée, ou en la quittant.
   let [key, swapping] = [null, false];
   for (const near of ["pointerdown", "focusin"]) main.addEventListener(near, () => { key = null; });
@@ -87,7 +96,7 @@
     empty.textContent = empty.dataset.charge;
     const req = new XMLHttpRequest();
     asking = req;
-    req.open("GET", `/bot/choices?kind=${kind}`);
+    req.open("GET", `/bot/choices?kind=${kind}&flow=${main.querySelector(".etabli").dataset.flow}`);
     req.responseType = "document";
     req.timeout = 20_000;
     req.onerror = req.ontimeout = () => { empty.textContent = empty.dataset.echec; };
@@ -377,7 +386,13 @@
     if (!sending) clean();
   });
   byId("ajouter-ferme").addEventListener("click", shut);
+  let fresh = null;
+  const renew = () => {
+    if (fresh) byId("ajouter-choix").replaceWith(fresh);
+    fresh = null;
+  };
   palette.addEventListener("close", () => {
+    renew();
     asking?.abort();
     halt();
     for (const refusal of palette.querySelectorAll(".champ-refus")) refusal.remove();
@@ -386,5 +401,11 @@
     // La page a pu être remplacée derrière : le bouton d'où l'on venait n'est plus le même élément.
     if (document.activeElement === document.body || palette.contains(document.activeElement)) byId(other?.id ?? `ajoute-${place.de}-${place.rang}`)?.focus();
   });
-  document.addEventListener("waqf:dessin", () => main.querySelector("#ajouter")?.remove());
+  // Ce qui peut s'ajouter dépend du parcours, que « Annuler » peut changer ; une palette ouverte garde ce qu'elle montre jusqu'à sa fermeture.
+  document.addEventListener("waqf:dessin", () => {
+    const next = main.querySelector("#ajouter");
+    fresh = next?.querySelector("#ajouter-choix") ?? fresh;
+    next?.remove();
+    if (!palette.open) renew();
+  });
 }
