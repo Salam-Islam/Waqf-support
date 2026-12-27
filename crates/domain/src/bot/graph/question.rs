@@ -24,13 +24,13 @@ impl AnswerName {
     /// `name`, sinon « name 2 », « name 3 »… : le premier que `taken`, en minuscules, n'a pas ; raccourci s'il le faut.
     pub fn free(name: &str, taken: &BTreeSet<String>) -> Result<Self, BotError> {
         let base = Self::parse(name)?;
-        let numbered = (2..=taken.len() + 2).map(|n| {
-            let end = format!(" {n}");
+        let numbered = (1..=taken.len()).map(|n| {
+            let end = format!(" {}", n + 1);
             let kept: String =
                 base.0.chars().take(limits::BOT_ANSWER_NAME_MAX_CHARS.saturating_sub(end.len())).collect();
             format!("{}{end}", kept.trim_end())
         });
-        // Un nom de plus que de noms pris : l'un d'eux au moins est libre.
+        // Avec le nom lui-même, un essai de plus que de noms pris : l'un d'eux au moins est libre.
         let free = std::iter::once(base.0.clone()).chain(numbered).find(|name| !taken.contains(&name.to_lowercase()));
         Self::parse(&free.unwrap_or_default())
     }
