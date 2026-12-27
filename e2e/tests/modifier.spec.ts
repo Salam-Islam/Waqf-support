@@ -773,7 +773,7 @@ test("ac_p5_t7_double_click_moves_one_button_e2e", async ({ page }) => {
 test("ac_p5_t7_choose_what_a_block_shows_e2e", async ({ page, context }, info) => {
   const problems = listen(page);
   const [access, times, lists] = ["01", "02", "03"].map((n) => `0190a8f0-0000-7000-8000-0000000007${n}`);
-  sql(`INSERT INTO responses (id, title, scope, owner_id, verified_at, created_at) VALUES ('${access}', 'Retrouver son accès', 'public', '${agent}', now(), now()), ('${times}', 'Corriger les horaires', 'public', '${agent}', now(), now()) ON CONFLICT DO NOTHING;
+  sql(`INSERT INTO responses (id, title, scope, owner_id, verified_at, created_at) VALUES ('${access}', 'Réactiver une clé perdue', 'public', '${agent}', now(), now()), ('${times}', 'Corriger les horaires', 'public', '${agent}', now(), now()) ON CONFLICT DO NOTHING;
     INSERT INTO response_revisions (response_id, lang, revision, body, author_id, created_at) VALUES ('${access}', 'fr', 1, 'Ouvrez votre compte.', '${agent}', now()), ('${times}', 'fr', 1, 'Ouvrez les réglages.', '${agent}', now()) ON CONFLICT DO NOTHING;
     INSERT INTO bot_lists (id, name, created_at) VALUES ('${lists}', 'Idées', now()) ON CONFLICT DO NOTHING;`);
   await page.goto("/bot");
@@ -790,13 +790,13 @@ test("ac_p5_t7_choose_what_a_block_shows_e2e", async ({ page, context }, info) =
   await palette.getByLabel("Chercher").fill("zzz");
   await expect(palette).toContainText("Aucun");
   await expect(options).toBeHidden();
-  await palette.getByLabel("Chercher").fill("acces");
+  await palette.getByLabel("Chercher").fill("reactiver cle");
   await expect(options.getByRole("option")).toHaveCount(1);
   await look(page, info, "choisir");
   await page.keyboard.press("Enter");
   await expect(palette).toBeHidden();
   await expect(page.locator("#fiche-200")).toBeVisible();
-  await expect(page.locator("#bloc-200")).toContainText("Retrouver son accès");
+  await expect(page.locator("#bloc-200")).toContainText("Réactiver une clé perdue");
   expect(kept(200)).toEqual({ id: 200, type: "answer", response: access });
   // Une autre réponse pour ce bloc : celle d'aujourd'hui est déjà désignée.
   const swap = page.locator("#fiche-200").getByRole("button", { name: "Choisir autre chose" });
