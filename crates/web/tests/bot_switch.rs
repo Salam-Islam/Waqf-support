@@ -285,6 +285,28 @@ async fn ac_p5_t5_state_says_what_visitors_see() -> R {
     Ok(())
 }
 
+/// P5-T17 : un assouplissement des protections qui attend se lit sur les pages du bot, pour qui peut l'annuler.
+#[tokio::test]
+async fn ac_p5_t17_waiting_loosening_is_said_on_the_bot_pages() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let admin = who(&pool, "admin", "admin", None).await?;
+    let agent = who(&pool, "agent", "agent", None).await?;
+    version(&pool, 2, &admin.id, &plan("Bonjour.")).await?;
+    let app = app(&pool)?;
+    let said = async |who: &Who| {
+        Ok::<_, Box<dyn Error>>(get(&app, "/bot/history", who).await?.1.contains("va devenir plus souple"))
+    };
+    assert!(!said(&admin).await?);
+    let waits =
+        "UPDATE service_settings SET bot_lockout_hours = 24, bot_second_person = 'risky', bot_next_lockout_hours = 1,
+                   bot_next_second_person = 'risky', bot_next_at = to_timestamp($1::bigint / 1000000)";
+    sqlx::query(waits).bind(NOW + 1_000_000).execute(&pool).await?;
+    assert_eq!((said(&admin).await?, said(&agent).await?), (true, false));
+    sqlx::query(waits).bind(NOW).execute(&pool).await?;
+    assert!(!said(&admin).await?, "déjà en vigueur");
+    Ok(())
+}
+
 /// X43 : le deuxième arrêt du même compte en 24 heures demande sa clé, signée pour la version montrée.
 #[tokio::test]
 async fn ac_p5_t5_second_stop_needs_reauth() -> R {

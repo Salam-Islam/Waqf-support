@@ -145,6 +145,9 @@ async fn ac_p5_t17_loosening_waits_and_is_told() -> R {
     assert_eq!(stored(&pool).await?.schedule, waiting);
     assert_eq!(save(&pool, rules(48, Always)?, 1, NOW + HOUR).await?, Saved::Changed);
     assert_eq!(stored(&pool).await?.schedule, Schedule { current: rules(48, Always)?, next: None });
+    let (lines, _) = traces(&pool).await?;
+    let dropped = serde_json::json!({"setting": "bot_rules", "cancelled": true});
+    assert_eq!((lines.len(), lines.get(2)), (5, Some(&dropped)), "l'attente remplacée se lit au journal");
     Ok(())
 }
 

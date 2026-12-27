@@ -126,15 +126,19 @@ pub async fn save(
     if bot_key::locked_until(&mut tx, cap.agent(), now).await?.is_some() {
         return Err(RulesError::Locked);
     }
-    let new = old.schedule.ask(wanted, now).map_err(|_| BotStoreError::Corrupt)?;
+    let settled = old.schedule.settled(now);
+    let new = settled.ask(wanted, now).map_err(|_| BotStoreError::Corrupt)?;
     // Jamais enregistrées, les mêmes valeurs s'enregistrent : elles ne suivront plus la configuration du serveur.
-    if seen > 0 && new == old.schedule.settled(now) {
+    if seen > 0 && new == settled {
         // Le geste a été confirmé : sa ré-authentification est consommée quand même.
         tx.commit().await?;
         return Ok(Saved::Unchanged);
     }
     write(&mut tx, new).await?;
-    let before = old.schedule.in_force(now);
+    let before = settled.current;
+    if settled.next.is_some() && new.next != settled.next {
+        dropped(&mut tx, AuditActor::Agent(cap.agent())).await?;
+    }
     let hours = |rules: BotRules| AuditValue::Int(i64::from(rules.lockout.hours()));
     let person = |rules: BotRules| AuditCode::from_static(rules.second.as_str()).map(AuditValue::Code);
     let lines = [
@@ -170,14 +174,33 @@ pub async fn cancel(
         return Ok(Saved::Unchanged);
     }
     write(&mut tx, old.schedule.cancel(now)).await?;
-    let details = vec![
-        ("setting", AuditValue::Code(AuditCode::from_static("bot_rules")?)),
-        ("cancelled", AuditValue::Bool(true)),
-    ];
-    let event = record(&mut tx, AuditActor::Agent(cap.agent()), "settings.changed", details).await?;
+    let event = dropped(&mut tx, AuditActor::Agent(cap.agent())).await?;
     alert(&mut tx, "bot_rules_changed", event).await?;
     tx.commit().await?;
     Ok(Saved::Changed)
+}
+
+/// L'assouplissement qui attendait ne viendra pas : annulé, ou remplacé par une autre demande.
+async fn dropped(tx: &mut Transaction<'_, Postgres>, actor: AuditActor) -> Result<i64, BotStoreError> {
+    let setting = AuditCode::from_static("bot_rules").map_err(|_| BotStoreError::Corrupt)?;
+    let details = vec![("setting", AuditValue::Code(setting)), ("cancelled", AuditValue::Bool(true))];
+    record(tx, actor, "settings.changed", details).await
+}
+
+/// Base restaurée : l'assouplissement qui y attendait a pu être annulé depuis la sauvegarde. Il est retiré, même si sa
+/// date est passée ; les règles d'avant valent, et l'administration est prévenue.
+pub(crate) async fn forget_waiting(tx: &mut Transaction<'_, Postgres>) -> Result<(), BotStoreError> {
+    let changed = sqlx::query(
+        "UPDATE service_settings SET bot_version = bot_version + 1, bot_next_lockout_hours = NULL,
+           bot_next_second_person = NULL, bot_next_at = NULL WHERE bot_next_at IS NOT NULL",
+    )
+    .execute(&mut **tx)
+    .await?;
+    if changed.rows_affected() > 0 {
+        let event = dropped(tx, AuditActor::System).await?;
+        alert(tx, "bot_rules_changed", event).await?;
+    }
+    Ok(())
 }
 
 async fn locked(

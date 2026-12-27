@@ -87,6 +87,11 @@ pub(crate) async fn section(state: &AppState, typed: Option<(String, String)>) -
     })
 }
 
+/// Un assouplissement attend-il encore ? Dit sur les pages du bot, même si l'email d'alerte n'arrive pas.
+pub(crate) async fn waits(state: &AppState) -> Result<bool, BotStoreError> {
+    Ok(stored(state).await?.schedule.settled(state.clock.now()).next.is_some())
+}
+
 /// Les règles qui valent maintenant, pour les pages de mise en ligne.
 pub(crate) async fn in_force(state: &AppState) -> Result<BotRules, BotStoreError> {
     bot_rules::in_force(&mut *state.pool.acquire().await?, state.bot_second, state.clock.now()).await
@@ -117,6 +122,7 @@ struct ConfirmPage<'a> {
     /// Un assouplissement attendait déjà : celui-ci le remplace.
     replaces: bool,
     alone: bool,
+    always: bool,
     version: i64,
     hours: u32,
     second: &'static str,
@@ -180,6 +186,7 @@ pub(crate) async fn confirm(
             from: new.next.map(|(_, at)| moment(at)),
             replaces: old.next.is_some(),
             alone: wanted.second < SecondPersonPolicy::Risky,
+            always: wanted.second == SecondPersonPolicy::Always,
             version,
             hours: wanted.lockout.hours(),
             second: wanted.second.as_str(),

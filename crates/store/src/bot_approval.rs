@@ -13,6 +13,7 @@ use crate::bot::{BotStoreError, Live};
 use crate::bot_key::{self, BotKey};
 use crate::bot_live::{locked, record};
 use crate::bot_review::ContentDigest;
+use crate::bot_rules;
 use crate::sessions::ReauthPurpose;
 
 pub use domain::bot_rules::SecondPersonPolicy;
@@ -73,18 +74,21 @@ pub(crate) async fn given(
     content: &ContentDigest,
     now: Timestamp,
 ) -> Result<Vec<Approval>, BotStoreError> {
+    // Un accord donné pendant ce qui est, avec la durée d'aujourd'hui, le blocage de son auteur ne compte pas.
+    let rules = bot_rules::in_force(tx, SecondPersonPolicy::default(), now).await?;
     let since = now.checked_sub(limits::BOT_APPROVAL_VALIDITY).map_err(|_| BotStoreError::Corrupt)?;
     let rows: Vec<(String, String, String, bool)> = sqlx::query_as(
         "SELECT g.id::text, g.display_name, to_char(a.approved_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'),
                 g.id <> $1::uuid AND NOT EXISTS (SELECT 1 FROM agent_sponsors s WHERE s.agent_id = g.id AND s.sponsor_id = $1::uuid)
          FROM bot_approvals a JOIN agents g ON g.id = a.approver_id
-         WHERE a.content_digest = $2 AND g.disabled_at IS NULL AND a.approved_at > g.security_changed_at
+         WHERE a.content_digest = $2 AND g.disabled_at IS NULL AND a.approved_at >= g.security_changed_at + $4 * interval '1 hour'
            AND a.approved_at > to_timestamp(0) + ($3 / 1000000) * interval '1 second' + ($3 % 1000000) * interval '1 microsecond'
          ORDER BY g.id",
     )
     .bind(author.to_string())
     .bind(content.as_bytes().as_slice())
     .bind(since.as_unix_micros())
+    .bind(i32::try_from(rules.lockout.hours()).map_err(|_| BotStoreError::Corrupt)?)
     .fetch_all(&mut **tx)
     .await?;
     let mut given = Vec::new();

@@ -8,7 +8,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use domain::AgentId;
-use domain::authz::{CanFollowBot, Principal, can_follow_bot, can_resume_bot, can_stop_bot};
+use domain::authz::{CanFollowBot, Principal, can_change_settings, can_follow_bot, can_resume_bot, can_stop_bot};
 use domain::bot::StopReason;
 use serde::Deserialize;
 use store::bot::{BotStoreError, Live};
@@ -60,6 +60,8 @@ pub(crate) struct Switch {
     pub(crate) changed: i64,
     /// Ce compte est bloqué : la page le dit à la place de la clé d'accès.
     pub(crate) lock: Option<Lock>,
+    /// Un assouplissement des protections attend, et cette personne peut l'annuler.
+    pub(crate) loosening: bool,
 }
 
 /// Le geste d'arrêt offert.
@@ -121,6 +123,7 @@ fn switch(status: Status, principal: &Principal, (needs_key, lock): (bool, Optio
         last_served: status.last_served,
         changed: status.changed,
         lock,
+        loosening: false,
     }
 }
 
@@ -135,7 +138,8 @@ pub(crate) async fn read(state: &AppState, cap: &CanFollowBot, principal: &Princ
     };
     // Sans formulaire de contact, la page publique du bot n'existe pas non plus.
     let public = state.contact_form.is_some() && state.bot.as_ref().is_some_and(crate::bot_page::Source::is_live);
-    Ok(switch(status, principal, (needs_key, lock), public))
+    let loosening = can_change_settings(principal).is_ok() && crate::admin_bot_rules::waits(state).await?;
+    Ok(Switch { loosening, ..switch(status, principal, (needs_key, lock), public) })
 }
 
 /// Ce que la relance remettrait en ligne.

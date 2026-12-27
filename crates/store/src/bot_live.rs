@@ -244,7 +244,8 @@ pub enum Instance {
 
 /// Compare l'empreinte de l'instance PostgreSQL qui sert la base (système, ligne de temps, base) à celle relevée au
 /// démarrage précédent. Un écart veut dire une restauration : le bot en marche s'arrête (motif « broken », alerte), un
-/// bot arrêté garde son motif ; l'audit le note dans les deux cas. L'empreinte est ensuite mise à jour.
+/// bot arrêté garde son motif ; l'audit le note dans les deux cas. Un assouplissement des protections qui attendait est
+/// retiré. L'empreinte est ensuite mise à jour.
 pub async fn check_instance(conn: &mut PgConnection, now: Timestamp) -> Result<Instance, BotStoreError> {
     let mut tx = conn.begin().await?;
     let state = locked(&mut tx).await?;
@@ -266,6 +267,7 @@ pub async fn check_instance(conn: &mut PgConnection, now: Timestamp) -> Result<I
     }
     sqlx::query("UPDATE bot_live SET instance = $1 WHERE id = 1").bind(&current).execute(&mut *tx).await?;
     if found == Instance::Restored {
+        bot_rules::forget_waiting(&mut tx).await?;
         let version = match state {
             Live::Running { version } | Live::Stopped { version: Some(version) } => Some(as_i64(version)?),
             Live::Stopped { version: None } => None,

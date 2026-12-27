@@ -254,8 +254,13 @@ async fn ac_p5_t3_approver_checked_when_publishing() -> R {
         (only("role = 'viewer'"), only("role = 'agent'")),
         (ends(NOW), ends(NOW + DAY)),
         (
-            only(&format!("security_changed_at = {}", since(NOW))),
-            only(&format!("security_changed_at = {}", since(NOW - 1))),
+            only(&format!("security_changed_at = {}", since(NOW - DAY + 1))),
+            only(&format!("security_changed_at = {}", since(NOW - DAY))),
+        ),
+        // Donné sous un blocage d'une heure, il ne compte plus si le blocage passe à 25 heures.
+        (
+            "UPDATE service_settings SET bot_lockout_hours = 25, bot_second_person = 'risky'".to_owned(),
+            "UPDATE service_settings SET bot_lockout_hours = NULL, bot_second_person = NULL".to_owned(),
         ),
         (given(NOW - 7 * DAY), given(NOW - 7 * DAY + 1)),
         (sponsored, "DELETE FROM agent_sponsors".to_owned()),

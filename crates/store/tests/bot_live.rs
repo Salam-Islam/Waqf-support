@@ -304,6 +304,38 @@ async fn ac_p5_t3_starts_stopped_after_restore() -> R {
     Ok(())
 }
 
+/// P5-T17 : un assouplissement qui attendait dans la sauvegarde a pu être annulé depuis : une base restaurée le retire,
+/// même arrivé à sa date, avec une ligne au journal et une alerte ; les règles d'avant valent.
+#[tokio::test]
+async fn ac_p5_t17_restore_forgets_a_waiting_loosening() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool, false).await?;
+    let told = "SELECT count(*) FROM outbox WHERE payload->>'template' = 'bot_rules_changed'";
+    let noted =
+        "SELECT count(*) FROM audit.audit_log WHERE action = 'settings.changed' AND details->>'cancelled' = 'true'";
+    sqlx::query("UPDATE bot_live SET instance = '1/1/1'").execute(&pool).await?;
+    assert_eq!(instance(&pool).await?, Instance::Restored);
+    assert_eq!((count(&pool, told).await?, count(&pool, noted).await?), (0, 0), "rien n'attendait");
+    sqlx::query(
+        "UPDATE service_settings SET bot_lockout_hours = 24, bot_second_person = 'risky', bot_next_lockout_hours = 1,
+           bot_next_second_person = 'never', bot_next_at = to_timestamp(0)",
+    )
+    .execute(&pool)
+    .await?;
+    let rules = async || {
+        let mut conn = pool.acquire().await.map_err(BotStoreError::from)?;
+        let now = now().map_err(|_| BotStoreError::Corrupt)?;
+        store::bot_rules::in_force(&mut conn, SecondPersonPolicy::Always, now).await.map(|rules| rules.second)
+    };
+    assert_eq!(instance(&pool).await?, Instance::Same);
+    assert_eq!(rules().await?, SecondPersonPolicy::Never);
+    sqlx::query("UPDATE bot_live SET instance = '1/1/1'").execute(&pool).await?;
+    assert_eq!(instance(&pool).await?, Instance::Restored);
+    assert_eq!(rules().await?, SecondPersonPolicy::Risky);
+    assert_eq!((count(&pool, told).await?, count(&pool, noted).await?), (2, 1));
+    Ok(())
+}
+
 /// Sans version, une base restaurée garde le bot arrêté : l'empreinte est relevée, l'audit le note.
 #[tokio::test]
 async fn ac_p5_t3_restore_without_version() -> R {

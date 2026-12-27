@@ -145,11 +145,18 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
   - **Un compte volé ne baisse pas une protection pour publier aussitôt** : resserrer vaut tout de suite, assouplir attend 24 heures fixes
     (`limits::BOT_RULES_NOTICE`), que le réglage du blocage ne raccourcit pas. Redemander la même chose n'avance pas la date. Le blocage ne
     descend jamais sous 1 heure.
-  - **Trace** : une ligne au journal par réglage (ancienne valeur, nouvelle, attente ou non), une par annulation ; un email à chaque
-    administrateur et propriétaire actif, quand `send_replies` est actif.
+  - **Trace** : une ligne au journal par réglage (ancienne valeur, nouvelle, attente ou non), une par attente annulée ou remplacée ; un email à
+    chaque administrateur et propriétaire actif, quand `send_replies` est actif ; et, sans dépendre de l'email, une phrase avec un lien sur les
+    pages du bot tant que l'assouplissement attend, pour qui peut l'annuler.
+  - Un accord donné moins longtemps après un changement de compte que le blocage d'aujourd'hui ne compte pas, même si le blocage était plus court ce jour-là.
+  - Base restaurée (X39) : un assouplissement qui attendait dans la sauvegarde est retiré, avec journal et alerte ; il a pu être annulé depuis.
+  - La signature vaut pour un réglage sensible (`SensitiveSettings`), pas pour les valeurs demandées, comme pour les durées de conservation ;
+    l'attente et l'annulation couvrent ce cas.
   - Une valeur illisible en base arrête le geste ; elle ne vaut jamais « pas de protection ».
-  - Limite acceptée : dans une association d'une seule personne, l'email d'alerte n'arrive qu'à elle, sur l'adresse du compte. Si cette personne
-    ne le lit pas pendant 24 heures, un voleur qui tient sa clé d'accès obtient l'assouplissement.
+  - Limite acceptée : l'attente ne protège que si une personne prévenue agit. Dans une association d'une seule personne, l'alerte n'arrive qu'à
+    elle. Un voleur qui tient la clé d'accès d'un propriétaire peut aussi désactiver les administrateurs depuis l'écran Équipe, avant ou après
+    sa demande ; ils reçoivent alors l'email de leur désactivation (G5), qui doit suffire à donner l'alarme. Un second propriétaire, que
+    l'écran ne peut pas retirer (G9), garde le pouvoir d'annuler : en avoir deux est le vrai remède.
 - **Configuration du serveur, pas l'écran** : listes de sites (hôte et début de chemin) et de coordonnées officielles, langues, langue source,
   source publique, débuts de chemin que peut viser le déclencheur d'un parcours (tirés de la liste des sites,
   `AllowedLinks::pages` ; refusés à la saisie, puis de nouveau à la mise en ligne, P5-T12a). Un compte volé, même administrateur, ne peut pas les élargir. Un réglage inconnu ou une

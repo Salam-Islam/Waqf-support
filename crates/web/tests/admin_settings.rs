@@ -884,11 +884,13 @@ async fn ac_p5_t17_loosening_confirmed_then_cancelled() -> R<()> {
     assert!(html.contains(&row), "{html}");
     // NOW vaut 2026-11-30 00:53:20 : 24 heures plus tard, à la minute suivante.
     assert!(html.contains(r#"datetime="2026-12-01T00:54Z">2026-12-01 00:54 UTC"#), "{html}");
+    assert!(!html.contains("Il faudra toujours deux personnes"), "{html}");
     assert!(html.contains("Une personne qui publie seule") && !html.contains("celui-ci le remplace"), "{html}");
     assert!(html.contains(r#"data-purpose="sensitive_settings""#) && html.contains(r#"id="settings-bot""#), "{html}");
     let html = confirm("24", "always").await?.1;
     assert!(html.contains("<td>24 heures</td><td>24 heures</td><td>pas de changement</td>"), "{html}");
     assert!(!html.contains("commencera") && !html.contains("Une personne qui publie seule"), "{html}");
+    assert!(html.contains("Il faudra toujours deux personnes"), "{html}");
     let stored = async || {
         Ok::<(i64, Option<i32>), Box<dyn Error>>(
             sqlx::query_as("SELECT bot_version, bot_lockout_hours FROM service_settings").fetch_one(&pool).await?,

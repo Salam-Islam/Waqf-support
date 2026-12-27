@@ -25,6 +25,9 @@
 {%- if alone %}
 <p>{{ tr.msg("bot-rules-alone") }}</p>
 {%- endif %}
+{%- if always %}
+<p>{{ tr.msg("bot-rules-two-needed") }}</p>
+{%- endif %}
 {%- if replaces %}
 <p>{{ tr.msg("bot-rules-replaces") }}</p>
 {%- endif %}
