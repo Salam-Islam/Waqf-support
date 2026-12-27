@@ -1174,3 +1174,68 @@ async fn ac_p5_t6_missing_text_is_said_before_discarded_changes() -> R {
     assert!(html.contains("corrigez d’abord") && !html.contains("tranchez d’abord"), "{html}");
     Ok(())
 }
+
+/// Le compte a changé il y a une heure : la page doit dire quand il pourra de nouveau signer.
+async fn changed_an_hour_ago(pool: &PgPool) -> R<String> {
+    Ok(sqlx::query_scalar(
+        "WITH changed AS (UPDATE agents SET security_changed_at = to_timestamp($1::bigint / 1000000) - interval '1 hour' RETURNING 1)
+         SELECT to_char((to_timestamp($1::bigint / 1000000) + interval '23 hours' + interval '59.999999 seconds') AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI\"Z\"')
+         FROM (SELECT count(*) FROM changed) AS done",
+    )
+    .bind(NOW)
+    .fetch_one(pool)
+    .await?)
+}
+
+/// Le délai et son heure de fin, sans passkey demandée ni geste offert.
+fn says_locked(html: &str, until: &str) {
+    assert!(html.contains("Votre compte a changé il y a moins de 24 heures"), "{html}");
+    assert!(html.contains(&format!(r#"datetime="{until}""#)), "{until} : {html}");
+    for gone in [r#"id="reauth""#, r#"id="bot-gesture""#, r#"id="bot-import""#, r#"id="bot-file""#] {
+        assert!(!html.contains(gone), "{gone} : {html}");
+    }
+}
+
+/// Mettre en ligne, donner son accord, revenir, garder un changement : le délai de 24 heures est dit dès l'ouverture.
+#[tokio::test]
+async fn ac_p5_t6_locked_account_is_told_before_the_key() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = two_versions(&pool).await?;
+    draft(&pool, &team.editor.id, &plan(("Une autre question ?", "سؤال آخر؟"), SAID)).await?;
+    let (alone, two) = (app(&pool)?, app_with(&pool, SecondPersonPolicy::Always)?);
+    let pages = [
+        (&alone, "/bot/review"),
+        (&two, "/bot/review"),
+        (&alone, "/bot/history/2/back"),
+        (&two, "/bot/history/2/back"),
+    ];
+    for (app, page) in pages {
+        let (_, html) = get(app, page, &team.admin).await?;
+        assert!(
+            html.contains(r#"id="reauth""#) && !html.contains("moins de 24 heures (passkey, rôle ou droit). "),
+            "{html}"
+        );
+    }
+    let until = changed_an_hour_ago(&pool).await?;
+    for (app, page) in pages {
+        let (status, html) = get(app, page, &team.admin).await?;
+        assert_eq!(status, StatusCode::OK);
+        says_locked(&html, &until);
+        assert!(html.contains("Ce que les visiteurs verront de différent"), "la relecture reste lisible : {html}");
+    }
+    // Qui ne peut que relire n'a rien à attendre.
+    let (_, html) = get(&alone, "/bot/review", &team.agent).await?;
+    assert!(!html.contains("moins de 24 heures"), "{html}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p5_t6_locked_account_is_told_before_keeping_a_change() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (team, app) = returned(&pool).await?;
+    let page = format!("/bot/discarded/{}?lang=fr&lang=ar", mark(&pool, "text").await?);
+    assert!(get(&app, &page, &team.admin).await?.1.contains(r#"id="reauth""#));
+    let until = changed_an_hour_ago(&pool).await?;
+    says_locked(&get(&app, &page, &team.admin).await?.1, &until);
+    Ok(())
+}

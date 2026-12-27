@@ -119,11 +119,15 @@
 <h2>{{ tr.msg("publish-do") }}</h2>
 <p>{{ tr.msg("approve-next") }}</p>
 {%- when Go::Approve(digest) %}
+{%- let lock = &sheet.s.lock %}
 {%- let live = sheet.version.unwrap_or_default() %}
 {%- let next = format!("{}&approved={}", sheet.here(), digest.to_hex()) %}
 {% include "bot_approve.html" %}
 {%- when Go::Sign(digest) %}
 <h2>{{ tr.msg("publish-do") }}</h2>
+{%- if let Some(lock) = &sheet.s.lock %}
+{% include "bot_locked.html" %}
+{%- else %}
 <form id="bot-gesture" class="response-form" method="post" action="/bot/publish" data-next="/bot/history?done=1" data-error='{{ tr.msg("bot-gesture-error") }}' data-conflict='{{ tr.msg("publish-stale") }}' data-locked='{{ tr.msg("bot-gesture-locked") }}' data-note='{{ tr.msg("publish-note-refused") }}' data-quota='{{ tr.msg("publish-quota") }}' data-approval='{{ tr.msg("publish-blocked-second") }}' data-discarded='{{ tr.msg("publish-discarded") }}'>
 <input type="hidden" name="content" value="{{ digest.to_hex() }}">
 <input type="hidden" name="revision" value="{{ sheet.revision }}">
@@ -135,6 +139,7 @@
 </form>
 {% include "reauth_form.html" %}
 <p id="enrol-status" aria-live="polite"></p>
+{%- endif %}
 {%- endmatch %}
 {%- endmatch %}
 {% endblock %}
