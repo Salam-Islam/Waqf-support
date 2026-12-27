@@ -225,7 +225,7 @@ async fn ac_p5_t7_skip_keeps_or_drops_its_way() -> R {
     assert_eq!(bench.set(2, "2", "skip", "may", "never").await?.0, StatusCode::OK);
     assert_eq!(bench.block(2).await?.get("skipped"), None);
     assert_eq!(bench.set(3, "2", "skip", "never", "may").await?.0, StatusCode::OK);
-    assert_eq!(bench.block(2).await?.get("skipped"), Some(&Value::Null));
+    assert_eq!(bench.block(2).await?.get("skipped"), Some(&json!(3)), "au même endroit que « répondu »");
     assert_eq!(bench.set(4, "2", "skip", "may", "never").await?.0, StatusCode::OK);
     assert_eq!(bench.set(5, "2", "skip", "never", "never").await?.0, StatusCode::OK);
     assert_eq!(bench.gestures().await?, 3);
@@ -342,5 +342,152 @@ async fn ac_p5_t7_only_for_who_edits_the_bot() -> R {
     let bench = Bench::new("admin").await?;
     let html = page(&bench, "/bot").await?;
     assert!(html.contains("data-champ") && html.contains("waqf-gestes.js"), "{html}");
+    Ok(())
+}
+
+impl Bench {
+    /// La forme du bot : `form` sur le bloc `id`, le reste comme la page l'envoie.
+    async fn shape(&self, op: u32, id: &str, form: &[(&str, &str)]) -> R<(StatusCode, String)> {
+        let op = format!("0190a8f0-0000-4000-8000-{op:012}");
+        self.send(&[&[("flow", "1"), ("layer", "texts"), ("op", &op), ("block", id)], form].concat()).await
+    }
+
+    async fn at(&self, path: &str) -> R<Value> {
+        Ok(self.kept().await?.pointer(&format!("/flows/0/blocks/{path}")).ok_or("absent")?.clone())
+    }
+}
+
+/// Relier une sortie, la délier ; un lien qui tourne en rond, ou vers le Début, est refusé avec sa raison.
+#[tokio::test]
+async fn ac_p5_t7_exit_linked_where_asked() -> R {
+    let bench = Bench::new("admin").await?;
+    let link = |exit, was, to| [("gesture", "link"), ("exit", exit), ("was", was), ("to", to)];
+    assert_eq!(bench.shape(1, "4", &link("1", "", "7")).await?.0, StatusCode::OK);
+    assert_eq!(bench.at("3/buttons/1/next").await?, json!(7));
+    assert_eq!(bench.shape(2, "4", &link("1", "", "7")).await?.0, StatusCode::OK, "déjà fait");
+    assert_eq!(bench.gestures().await?, 1);
+    assert_eq!(bench.shape(3, "4", &link("1", "7", "")).await?.0, StatusCode::OK);
+    assert_eq!(bench.at("3/buttons/1/next").await?, Value::Null);
+    for (exit, was, to, status, why) in [
+        ("1", "", "3", StatusCode::UNPROCESSABLE_ENTITY, "en rond"),
+        ("1", "", "4", StatusCode::UNPROCESSABLE_ENTITY, "en rond"),
+        ("1", "", "1", StatusCode::UNPROCESSABLE_ENTITY, "cette forme"),
+        ("1", "", "90", StatusCode::UNPROCESSABLE_ENTITY, "cette forme"),
+        ("1", "5", "7", StatusCode::CONFLICT, "entre-temps"),
+        ("2", "", "7", StatusCode::CONFLICT, "entre-temps"),
+        ("0", "", "7", StatusCode::CONFLICT, "entre-temps"),
+        ("x", "", "7", StatusCode::BAD_REQUEST, ""),
+        ("1", "x", "7", StatusCode::BAD_REQUEST, ""),
+        ("1", "", "0", StatusCode::BAD_REQUEST, ""),
+    ] {
+        let (got, said) = bench.shape(4, "4", &link(exit, was, to)).await?;
+        assert!(got == status && said.contains(why), "{exit} {was} {to} : {got} {said}");
+    }
+    assert_eq!(bench.gestures().await?, 2);
+    Ok(())
+}
+
+/// Chaque sorte se pose sur la sortie, entre les deux blocs, sans texte ; une fin prend la sortie libre.
+#[tokio::test]
+async fn ac_p5_t7_block_added_on_an_exit() -> R {
+    let add = |exit, was, kind, address| {
+        [("gesture", "add"), ("exit", exit), ("was", was), ("kind", kind), ("address", address)]
+    };
+    for (kind, address, made) in [
+        ("message", "", json!({"id": 10, "type": "message", "text": {}, "next": 5})),
+        (
+            "buttons",
+            "",
+            json!({"id": 10, "type": "buttons", "text": {}, "buttons": [{"label": {}, "next": 5}, {"label": {}, "next": null}]}),
+        ),
+        (
+            "question",
+            "",
+            json!({"id": 10, "type": "question", "name": "Réponse", "answer": "short_text", "text": {}, "fallback": {}, "received": 5}),
+        ),
+        (
+            "link",
+            " https://aide.example.org/x ",
+            json!({"id": 10, "type": "link", "text": {}, "url": "https://aide.example.org/x", "next": 5}),
+        ),
+        (
+            "video",
+            "https://youtu.be/dQw4w9_Wg-Q",
+            json!({"id": 10, "type": "video", "text": {}, "url": "https://www.youtube.com/watch?v=dQw4w9_Wg-Q", "next": 5}),
+        ),
+    ] {
+        let bench = Bench::new("admin").await?;
+        let (status, html) = bench.shape(1, "4", &add("0", "5", kind, address)).await?;
+        assert_eq!(status, StatusCode::OK, "{kind} : {html}");
+        assert_eq!(bench.at("9").await?, made);
+        assert_eq!(bench.at("3/buttons/0/next").await?, json!(10));
+        // La page le montre là où mène la sortie : le script y ouvre le bloc.
+        assert!(html.contains(r#"id="fiche-10""#) && html.contains(r#"data-rang="0" data-etait="10""#), "{html}");
+        // Renvoyé après une coupure : un seul bloc.
+        assert_eq!(bench.shape(1, "4", &add("0", "5", kind, address)).await?.0, StatusCode::OK);
+        assert_eq!(bench.gestures().await?, 1);
+    }
+    let bench = Bench::new("admin").await?;
+    assert_eq!(bench.shape(1, "4", &add("1", "", "team", "")).await?.0, StatusCode::OK);
+    assert_eq!(bench.at("9").await?, json!({"id": 10, "type": "team"}));
+    // Deux questions neuves ne portent pas le même nom.
+    for (op, was, name) in [(2, "9", "Réponse"), (3, "11", "Réponse 2"), (4, "12", "Réponse 3")] {
+        let (status, said) = bench.shape(op, "7", &add("0", was, "question", "")).await?;
+        assert_eq!(status, StatusCode::OK, "{said}");
+        assert_eq!(bench.at(&format!("{}/name", op + 8)).await?, json!(name));
+    }
+    for (kind, address, was, status, why) in [
+        ("team", "", "10", StatusCode::UNPROCESSABLE_ENTITY, "finit le parcours"),
+        ("link", "", "", StatusCode::CONFLICT, "entre-temps"),
+        ("link", "", "10", StatusCode::UNPROCESSABLE_ENTITY, "commence par https://"),
+        ("link", "https://ailleurs.example/p", "10", StatusCode::UNPROCESSABLE_ENTITY, "sites autorisés"),
+        ("video", "https://aide.example.org/x", "10", StatusCode::UNPROCESSABLE_ENTITY, "YouTube"),
+        ("start", "", "10", StatusCode::BAD_REQUEST, ""),
+    ] {
+        let (got, said) = bench.shape(9, "4", &add("1", was, kind, address)).await?;
+        assert!(got == status && said.contains(why), "{kind} {address} : {got} {said}");
+    }
+    Ok(())
+}
+
+/// Une seule suite : le chemin se referme. Plusieurs : les entrées se délient. Le Début reste.
+#[tokio::test]
+async fn ac_p5_t7_removed_block_keeps_the_way() -> R {
+    let bench = Bench::new("admin").await?;
+    let remove = |was| [("gesture", "remove"), ("was", was)];
+    assert_eq!(bench.shape(1, "5", &remove("7")).await?.0, StatusCode::CONFLICT);
+    assert_eq!(bench.shape(2, "1", &remove("2")).await?.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bench.shape(3, "5", &remove("6")).await?.0, StatusCode::OK);
+    assert_eq!(bench.at("3/buttons/0/next").await?, json!(6));
+    // Renvoyé : le bloc n'est plus là, et c'est bien ce qui était demandé.
+    assert_eq!(bench.shape(3, "5", &remove("6")).await?.0, StatusCode::OK);
+    assert_eq!(bench.shape(4, "5", &remove("6")).await?.0, StatusCode::CONFLICT);
+    assert_eq!(bench.shape(5, "2", &remove("3 8")).await?.0, StatusCode::OK);
+    assert_eq!(bench.at("0/next").await?, Value::Null);
+    assert_eq!(bench.gestures().await?, 2);
+    Ok(())
+}
+
+/// La palette dit de chaque sorte son nom et à quoi elle sert ; un nom déjà pris est numéroté, même quand c'est la seule question.
+#[tokio::test]
+async fn ac_p5_t7_palette_explains_each_kind() -> R {
+    let bench = Bench::new("admin").await?;
+    let (status, html) = bench.set(1, "2", "name", "Prénom", "Réponse").await?;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    for (icon, name, what) in [
+        ("block-message", "Message", "Un texte à lire"),
+        ("block-buttons", "Boutons", "Le visiteur choisit"),
+        ("block-question", "Question", "Le visiteur écrit"),
+        ("link", "Lien", "Une page d’un site"),
+        ("block-video", "Vidéo", "Une vidéo YouTube"),
+        ("mail", "Écrire à l’équipe", "Le formulaire de contact"),
+    ] {
+        let face = format!("#{icon}\"/></svg><span><b>{name}</b> {what}");
+        assert!(html.contains(&face), "{face}");
+    }
+    assert_eq!(bench.shape(2, "8", &[("gesture", "remove"), ("was", "9")]).await?.0, StatusCode::OK);
+    let add = [("gesture", "add"), ("exit", "0"), ("was", "9"), ("kind", "question"), ("address", "")];
+    assert_eq!(bench.shape(3, "7", &add).await?.0, StatusCode::OK);
+    assert_eq!(bench.at("8/name").await?, json!("Réponse 2"));
     Ok(())
 }

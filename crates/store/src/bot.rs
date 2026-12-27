@@ -212,6 +212,16 @@ async fn replayed(
     if (gesture.as_str(), target, author) == step { Ok(true) } else { Err(BotStoreError::Conflict) }
 }
 
+/// Ce geste est déjà écrit, par cette personne : le renvoyer n'a plus rien à faire, quoi qu'il soit arrivé depuis.
+pub async fn is_done(conn: &mut PgConnection, editor: &CanEditBot, op: BotOpId) -> Result<bool, BotStoreError> {
+    let done = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM bot_draft_ops WHERE op_id = $1::uuid AND author_id = $2::uuid)",
+    )
+    .bind(op.as_uuid().to_string())
+    .bind(editor.agent().as_uuid().to_string());
+    Ok(done.fetch_one(conn).await?)
+}
+
 /// Premiers changements en attente (départ du modèle ; un import passe par [`import`]) : refusé s'il en existe déjà, ou une version.
 pub async fn start(
     conn: &mut PgConnection,

@@ -172,6 +172,16 @@ fn write<T: AsRef<str> + Clone>(
     Ok(())
 }
 
+/// L'adresse d'une page, sur un site de la liste.
+pub(crate) fn link(typed: &str, allowed: &AllowedLinks) -> Result<LinkParts, Refused> {
+    let link = LinkParts::parse(typed.trim()).map_err(|_| Refused("gesture-address"))?;
+    if allowed.admits(&link) { Ok(link) } else { Err(Refused("gesture-site")) }
+}
+
+pub(crate) fn video(typed: &str) -> Result<YouTube, Refused> {
+    YouTube::parse(typed.trim()).ok_or(Refused("gesture-video"))
+}
+
 /// Le bloc avec ce champ remplacé par `typed`. Les suites ne changent pas, sauf celle de « Passer », qui s'en va avec elle.
 pub(crate) fn changed(
     kind: &BlockKind,
@@ -208,21 +218,18 @@ pub(crate) fn changed(
         (Field::Answer, BlockKind::Question { answer, .. }) => {
             *answer = ANSWERS.iter().find(|(_, code, _)| *code == typed).ok_or(GONE)?.0;
         }
-        (Field::Skip, BlockKind::Question { skipped, .. }) => match (typed, &skipped) {
+        (Field::Skip, BlockKind::Question { skipped, received, .. }) => match (typed, &skipped) {
             ("never", _) => *skipped = Skip::Never,
-            ("may", Skip::Never) => *skipped = Skip::To(None),
+            // Passer mène d'abord au même endroit que répondre.
+            ("may", Skip::Never) => *skipped = Skip::To(*received),
             ("may", Skip::To(_)) => {}
             _ => return Err(GONE),
         },
         (Field::Address, BlockKind::Link { to, .. }) => {
-            let link = LinkParts::parse(typed.trim()).map_err(|_| Refused("gesture-address"))?;
-            if !allowed.admits(&link) {
-                return Err(Refused("gesture-site"));
-            }
-            *to = link;
+            *to = link(typed, allowed)?;
         }
         (Field::Address, BlockKind::Video { video, .. }) => {
-            *video = YouTube::parse(typed.trim()).ok_or(Refused("gesture-video"))?;
+            *video = self::video(typed)?;
         }
         _ => return Err(GONE),
     }

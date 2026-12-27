@@ -1043,8 +1043,21 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .champ > :is(input, textarea, select) { box-sizing: border-box; inline-size: 100%; max-inline-size: none; margin: 0; font-size: var(--t-14); }
 .champ > textarea { field-sizing: content; min-block-size: 3.5rem; max-block-size: 40dvh; padding-block: 6px; line-height: 1.6; resize: vertical; }
 .champ > [aria-invalid="true"] { border-color: var(--danger-line); }
-.reglage .champ-refus { margin-block-start: var(--u1); color: var(--danger-text); font-size: var(--t-13); overflow-wrap: anywhere; }
-.reglage .champ-refus bdi { color: var(--encre); }
+.champ-refus { margin-block-start: var(--u1); color: var(--danger-text); font-size: var(--t-13); overflow-wrap: anywhere; }
+.champ-refus bdi { color: var(--encre); }
+/* Ajouter sur une sortie (P5-T7b) : à la souris ou au doigt, sur le dessin ; au clavier, le même geste est dans le panneau. */
+.bloc-plus { position: absolute; inset-inline-end: 5px; inset-block-start: 5px; display: none; box-sizing: border-box; inline-size: 20px; block-size: 20px; border: 1px solid var(--action); border-radius: 50%; background: var(--papier); color: var(--action); cursor: pointer; }
+.bloc-plus::before { content: "+" / ""; display: block; font-size: 16px; line-height: 17px; text-align: center; }
+.bloc li { position: relative; }
+.bloc li .bloc-plus { inset-block-start: 3px; }
+.bloc-plus:hover { background: var(--action); color: var(--papier); }
+.bloc:hover .bloc-plus, .bloc[aria-selected="true"] .bloc-plus { display: block; }
+.ajouter ul { margin: 0 0 var(--u3); padding: 0; list-style: none; }
+.ajouter li button { display: flex; align-items: center; gap: var(--u3); inline-size: 100%; block-size: auto; min-block-size: 3rem; padding: var(--u2) var(--u3); border: 0; border-radius: var(--angle); background: none; color: var(--encre-2); font-size: var(--t-14); font-weight: var(--gras-texte); text-align: start; white-space: normal; }
+.ajouter li button:hover { background: var(--trait-doux); }
+.ajouter li b { display: block; color: var(--encre); }
+.ajouter .champ button { margin-block-start: var(--u3); }
+.ajouter .champ:not([hidden]) { margin-block-end: var(--u3); }
 .perdus { margin-block: var(--u3); padding: var(--u3) var(--u4); border: 1px solid var(--danger-line); border-radius: var(--angle-bloc); }
 .perdus p { margin: 0 0 var(--u2); overflow-wrap: anywhere; white-space: pre-line; }
 .reglage-citer { display: flex; flex-wrap: wrap; gap: var(--u1); }
@@ -1069,6 +1082,7 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 }
 /* De loin : le texte du bloc seul, en grand ; le reste est encore lu par un lecteur d'écran. */
 [data-loin] .bloc:has(.bloc-texte) .bloc-tete, [data-loin] .bloc :is(li, .bloc-adresse) { opacity: 0; }
+[data-loin] .bloc .bloc-plus { display: none; }
 [data-loin] .bloc-tete { font-size: 22px; }
 [data-loin] .bloc-texte { position: absolute; inset: 0; block-size: auto; padding: 8px 12px; font-size: 22px; line-height: 30px; }
 [data-loin] :is(.bloc-couche, .bloc-faute) { position: absolute; inset: auto 0 0; font-size: 20px; }

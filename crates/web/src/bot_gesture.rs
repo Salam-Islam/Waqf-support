@@ -5,36 +5,88 @@
 //! Un champ part avec ce qu'il contenait à l'ouverture (`was`) : deux personnes ne se gênent que sur le même champ, et rien
 //! n'est écrasé sans être lu.
 
+use std::collections::BTreeSet;
+
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{CanEditBot, can_edit_bot};
 use domain::bot::graph::{BlockId, BlockKind, Graph, GraphDraft, GraphError, GraphOp, GraphOpError};
+use domain::response::AllowedLinks;
 use domain::{BotOpId, limits};
 use sqlx::PgConnection;
 use store::bot::{self, BotStoreError};
 
 use crate::bot_fields::{Field, Questions, Refused, changed, value};
+use crate::bot_new::New;
 use crate::session::Signed;
 use crate::{AppState, bot_editor, no_store};
 
 /// Ce que demande la page. Champs manquants ou illisibles : la page n'est pas la nôtre, ou elle est trop vieille.
 enum Asked {
-    Set { block: BlockId, field: Field, was: String, typed: String },
+    Set {
+        block: BlockId,
+        field: Field,
+        was: String,
+        typed: String,
+    },
+    /// La sortie `exit` mène à `to` ; `was` : où elle menait à l'écran.
+    Link {
+        from: BlockId,
+        exit: usize,
+        was: Option<BlockId>,
+        to: Option<BlockId>,
+    },
+    /// Un bloc neuf posé sur cette sortie.
+    Add {
+        from: BlockId,
+        exit: usize,
+        was: Option<BlockId>,
+        new: New,
+        address: String,
+    },
+    /// `was` : ses suites à l'écran.
+    Remove {
+        block: BlockId,
+        was: String,
+    },
+}
+
+/// Où mène une sortie, tel qu'écrit dans la page : un numéro, ou rien.
+fn target(typed: &str) -> Option<Option<BlockId>> {
+    if typed.is_empty() { Some(None) } else { BlockId::new(typed.parse().ok()?).ok().map(Some) }
+}
+
+/// Les suites reliées d'un bloc, dans l'ordre : ce que la page tient, et ce que l'on compare.
+pub(crate) fn targets(kind: &BlockKind) -> String {
+    let ways: Vec<String> = kind.exits().into_iter().flatten().map(|id| id.get().to_string()).collect();
+    ways.join(" ")
 }
 
 impl Asked {
     fn read(form: &[u8]) -> Option<(BotOpId, Self)> {
         let field = |wanted: &str| url::form_urlencoded::parse(form).find(|(name, _)| name == wanted).map(|(_, v)| v);
         let op = BotOpId::parse(&field("op")?).ok()?;
+        let block = || BlockId::new(field("block")?.parse().ok()?).ok();
+        let exit = || field("exit")?.parse().ok();
+        let was = || target(&field("was")?);
         let asked = match field("gesture")?.as_ref() {
             "set" => Self::Set {
-                block: BlockId::new(field("block")?.parse().ok()?).ok()?,
+                block: block()?,
                 field: Field::parse(&field("field")?)?,
                 was: field("was")?.into_owned(),
                 typed: field("value")?.into_owned(),
             },
+            "link" => Self::Link { from: block()?, exit: exit()?, was: was()?, to: target(&field("to")?)? },
+            "add" => Self::Add {
+                from: block()?,
+                exit: exit()?,
+                was: was()?,
+                new: New::parse(&field("kind")?)?,
+                address: field("address").unwrap_or_default().into_owned(),
+            },
+            "remove" => Self::Remove { block: block()?, was: field("was")?.into_owned() },
             _ => return None,
         };
         Some((op, asked))
@@ -55,7 +107,16 @@ impl From<BotStoreError> for Refusal {
     fn from(error: BotStoreError) -> Self {
         let refused = |key| Self(StatusCode::UNPROCESSABLE_ENTITY, key);
         match error {
-            BotStoreError::Edit(GraphOpError::Graph(GraphError::AnswerName(_))) => refused("gesture-name-taken"),
+            BotStoreError::Edit(GraphOpError::Graph(error)) => refused(match error {
+                GraphError::AnswerName(_) => "gesture-name-taken",
+                GraphError::Cycle(_) => "gesture-loop",
+                GraphError::FlowBlocks(_) => "gesture-full",
+                GraphError::TooManyBlocks => "gesture-bot-full",
+                GraphError::TooManyScreens(_) | GraphError::TooManyPathBlocks(_) => "gesture-long-path",
+                GraphError::TooManyQuestions(_) => "gesture-questions",
+                GraphError::QuestionTwice(_) => "gesture-question-twice",
+                _ => "gesture-refused",
+            }),
             BotStoreError::Edit(_) => refused("gesture-refused"),
             BotStoreError::TooLarge => refused("gesture-too-large"),
             BotStoreError::TooManyGestures => refused("gesture-too-many"),
@@ -78,30 +139,80 @@ fn kind_of(graph: &Graph, id: BlockId) -> Option<&BlockKind> {
     blocks.find(|block| block.id == id).map(|block| &block.kind)
 }
 
-/// Le geste à écrire dans `draft` ; `None` : c'est déjà fait (renvoi après une coupure, ou même texte).
-fn plan(draft: &GraphDraft, asked: &Asked, state: &AppState) -> Result<Option<GraphOp>, Refusal> {
-    let Asked::Set { block, field, was, typed } = asked;
-    let questions = Questions::of(draft.graph());
-    let kind = kind_of(draft.graph(), *block).ok_or(GONE)?;
-    let now = value(kind, *field, &questions).ok_or(GONE)?;
-    let after = changed(kind, *field, typed, (&questions, &state.settings.allowed_links));
+/// La sortie mène encore là où la page le montrait.
+fn unchanged(graph: &Graph, from: BlockId, exit: usize, was: Option<BlockId>) -> Result<(), Refusal> {
+    let now = kind_of(graph, from).and_then(|kind| kind.exits().get(exit).copied());
+    if now == Some(was) { Ok(()) } else { Err(GONE) }
+}
+
+/// Le geste à écrire dans `draft` ; `None` : c'est déjà fait (même texte, même lien). `name` : le nom d'une réponse neuve.
+fn plan(draft: &GraphDraft, asked: &Asked, (allowed, name): (&AllowedLinks, &str)) -> Result<Option<GraphOp>, Refusal> {
+    let graph = draft.graph();
+    match asked {
+        Asked::Set { block, field, was, typed } => set(graph, (*block, *field), (was, typed), allowed),
+        Asked::Link { from, exit, was, to } => {
+            if unchanged(graph, *from, *exit, *to).is_ok() {
+                return Ok(None);
+            }
+            unchanged(graph, *from, *exit, *was)?;
+            Ok(Some(GraphOp::Link { from: *from, exit: *exit, to: *to }))
+        }
+        Asked::Add { from, exit, was, new, address } => {
+            unchanged(graph, *from, *exit, *was)?;
+            // Ce qui suivait resterait sans chemin.
+            if new.ends() && was.is_some() {
+                return Err(Refused("gesture-ends").into());
+            }
+            let kind = new.block(address, name, (graph, allowed))?;
+            Ok(Some(GraphOp::InsertBlock { from: *from, exit: *exit, kind }))
+        }
+        Asked::Remove { block, was } => {
+            let kind = kind_of(graph, *block).filter(|kind| targets(kind) == *was).ok_or(GONE)?;
+            if matches!(kind, BlockKind::Start { .. }) {
+                return Err(Refused("gesture-refused").into());
+            }
+            // Une seule suite : ce qui menait au bloc y mène désormais, et le chemin reste entier.
+            let next: BTreeSet<BlockId> = kind.exits().into_iter().flatten().collect();
+            Ok(Some(match next.first() {
+                Some(to) if next.len() == 1 => GraphOp::BypassBlock { id: *block, to: Some(*to) },
+                _ => GraphOp::RemoveBlock { id: *block },
+            }))
+        }
+    }
+}
+
+fn set(
+    graph: &Graph,
+    (block, field): (BlockId, Field),
+    (was, typed): (&str, &str),
+    allowed: &AllowedLinks,
+) -> Result<Option<GraphOp>, Refusal> {
+    let questions = Questions::of(graph);
+    let kind = kind_of(graph, block).ok_or(GONE)?;
+    let now = value(kind, field, &questions).ok_or(GONE)?;
+    let after = changed(kind, field, typed, (&questions, allowed));
     if after.as_ref() == Ok(kind) {
         return Ok(None);
     }
-    if now != *was {
+    if now != was {
         return Err(GONE);
     }
-    Ok(Some(GraphOp::SetBlock { id: *block, kind: after? }))
+    Ok(Some(GraphOp::SetBlock { id: block, kind: after? }))
 }
 
 async fn write(
     conn: &mut PgConnection,
     (state, cap): (&AppState, &CanEditBot),
     (op, asked): (BotOpId, &Asked),
+    name: &str,
 ) -> Result<(), Refusal> {
+    // Renvoyé après une coupure : déjà gardé, même si le bot a changé depuis.
+    if bot::is_done(conn, cap, op).await? {
+        return Ok(());
+    }
     for _ in 0..limits::BOT_VERSION_WRITE_TRIES_MAX {
         let draft = bot::draft(conn).await?.ok_or(GONE)?;
-        let Some(edit) = plan(&draft, asked, state)? else { return Ok(()) };
+        let Some(edit) = plan(&draft, asked, (&state.settings.allowed_links, name))? else { return Ok(()) };
         match bot::apply(conn, cap, op, draft.revision(), edit, state.clock.now()).await {
             Ok(_) => return Ok(()),
             // Écrit ailleurs entre la lecture et l'écriture : le geste se décide de nouveau.
@@ -120,12 +231,14 @@ pub(crate) async fn gesture(
 ) -> Response {
     let Ok(cap) = can_edit_bot(&principal) else { return StatusCode::FORBIDDEN.into_response() };
     let Some((op, asked)) = Asked::read(&form) else { return StatusCode::BAD_REQUEST.into_response() };
+    let tr = state.i18n.negotiate(&headers);
+    let name = tr.msg("canvas-block-answer");
     let done = async {
         let mut conn = state.pool.acquire().await.map_err(BotStoreError::from)?;
-        write(&mut conn, (&state, &cap), (op, &asked)).await
+        write(&mut conn, (&state, &cap), (op, &asked), &name).await
     };
     if let Err(Refusal(status, key)) = done.await {
-        return no_store((status, state.i18n.negotiate(&headers).msg(key)).into_response());
+        return no_store((status, tr.msg(key)).into_response());
     }
     let Ok(query) = std::str::from_utf8(&form) else { return StatusCode::BAD_REQUEST.into_response() };
     bot_editor::show(&state, &principal, &headers, query).await
@@ -134,7 +247,7 @@ pub(crate) async fn gesture(
 #[cfg(test)]
 mod tests {
     use axum::http::StatusCode;
-    use domain::bot::graph::GraphOpError;
+    use domain::bot::graph::{BlockId, FlowId, GraphError, GraphOpError};
     use store::bot::BotStoreError;
 
     use super::{GONE, Refusal};
@@ -143,8 +256,16 @@ mod tests {
     #[test]
     fn ac_p5_t7_store_refusals_told_apart() {
         let refused = StatusCode::UNPROCESSABLE_ENTITY;
+        let shape = |error| BotStoreError::Edit(GraphOpError::Graph(error));
+        let (flow, block) = (FlowId::new(1).unwrap(), BlockId::new(1).unwrap());
         for (error, status, key) in [
             (BotStoreError::Edit(GraphOpError::Unknown), refused, "gesture-refused"),
+            (shape(GraphError::FlowBlocks(flow)), refused, "gesture-full"),
+            (shape(GraphError::TooManyBlocks), refused, "gesture-bot-full"),
+            (shape(GraphError::TooManyScreens(flow)), refused, "gesture-long-path"),
+            (shape(GraphError::TooManyPathBlocks(flow)), refused, "gesture-long-path"),
+            (shape(GraphError::TooManyQuestions(flow)), refused, "gesture-questions"),
+            (shape(GraphError::QuestionTwice(block)), refused, "gesture-question-twice"),
             (BotStoreError::TooLarge, refused, "gesture-too-large"),
             (BotStoreError::TooManyGestures, refused, "gesture-too-many"),
             (BotStoreError::Busy, StatusCode::SERVICE_UNAVAILABLE, "gesture-failed"),

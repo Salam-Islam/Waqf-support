@@ -34,6 +34,7 @@ mod bot_import;
 mod bot_layers;
 mod bot_lists;
 mod bot_names;
+mod bot_new;
 mod bot_page;
 mod bot_panel;
 mod bot_plan;
