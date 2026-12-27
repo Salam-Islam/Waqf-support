@@ -970,7 +970,7 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 /* Le contour garde son épaisseur à l'écran quel que soit le zoom (`--zoom`, posé par le script). */
 .bloc:focus-visible { outline-width: min(24px, 3px / var(--zoom, 1)); outline-offset: 0; scroll-margin: 32px; z-index: 1; }
 .bloc-tete { display: flex; gap: 6px; align-items: center; block-size: 32px; padding-inline: 10px; color: var(--encre-2); font-weight: var(--gras-nom); }
-.bloc-tete span, :is(.bloc-couche, .bloc-faute) > span, .bloc li, .bloc-adresse { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bloc-tete span, :is(.bloc-couche, .bloc-faute) > span, .bloc li, .bloc li > [dir], .bloc-adresse { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bloc-texte { box-sizing: border-box; block-size: 52px; padding: 2px 10px 10px; overflow-wrap: anywhere; }
 .bloc-texte p:only-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .bloc-texte p:not(:only-child) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1048,6 +1048,8 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .bloc-plus { position: absolute; inset-inline-end: 5px; inset-block-start: 5px; display: none; box-sizing: border-box; inline-size: 20px; block-size: 20px; border: 1px solid var(--action); border-radius: 50%; background: var(--papier); color: var(--action); cursor: pointer; }
 .bloc-plus::before { content: "+" / ""; display: block; font-size: 16px; line-height: 17px; text-align: center; }
 .bloc li { position: relative; }
+.bloc li > [dir] { display: block; }
+.bloc li:has(.bloc-plus) > [dir] { margin-inline-end: 20px; }
 .bloc li .bloc-plus { inset-block-start: 3px; }
 .bloc-plus:hover { background: var(--action); color: var(--papier); }
 .bloc:hover .bloc-plus, .bloc[aria-selected="true"] .bloc-plus { display: block; }
@@ -1061,6 +1063,14 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .perdus p { margin: 0 0 var(--u2); overflow-wrap: anywhere; white-space: pre-line; }
 .reglage-citer { display: flex; flex-wrap: wrap; gap: var(--u1); }
 .reglage-citer button { min-block-size: 1.75rem; font-size: var(--t-12); }
+.bouton-tete, .bouton-tete [role=group] { display: flex; align-items: center; }
+.bouton-tete { justify-content: space-between; }
+.bouton-tete button:disabled { opacity: 0.4; }
+.bouton-tete [role=group] { flex-wrap: wrap; }
+.reculer { position: relative; display: flex; }
+.reculer .champ-refus { position: absolute; z-index: 3; inset-block-start: calc(100% + var(--u1)); inset-inline-start: 0; inline-size: max-content; max-inline-size: min(20rem, 80vw); padding: var(--u2) var(--u3); border: var(--trait-l) solid var(--danger-text); border-radius: var(--angle); background: var(--papier); color: var(--danger-text); }
+.reculer .champ-refus p { margin: 0; }
+.reculer button:disabled { opacity: 0.4; }
 .etat { margin: 0; color: var(--encre-2); }
 .etat[data-attention] { color: var(--danger-text); }
 /* Aperçu visiteur (P5-T5b), dans la colonne du panneau : le bloc choisi passe devant, « Fermer » rend l'aperçu. */

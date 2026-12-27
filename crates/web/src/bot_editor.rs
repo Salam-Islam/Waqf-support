@@ -22,6 +22,7 @@ use sqlx::PgConnection;
 use store::bot_history::{self, Content, Kept};
 use store::bot_live::{Online, online};
 use store::bot_review::{check_draft, late};
+use store::bot_undo;
 use store::responses::{LateTranslation, ResponsesError};
 
 use crate::bot_canvas::{Canvas, Look, Names, Reader, draw};
@@ -120,6 +121,8 @@ pub(crate) struct Found {
     /// `None` : un texte cité ne se lit plus.
     pub(crate) findings: Option<Vec<GraphFinding>>,
     layer: Seen,
+    /// Révisions des gestes à annuler et à rétablir.
+    steps: [Option<u64>; 2],
 }
 
 impl Found {
@@ -213,6 +216,10 @@ struct Page<'a> {
     can_import: bool,
     /// Les textes et réglages du panneau sont des champs.
     edits: bool,
+    /// Révisions des gestes à annuler et à rétablir.
+    steps: [Option<u64>; 2],
+    /// Le bloc que l'on vient de changer en annulant : le script l'ouvre.
+    open: Option<u32>,
 }
 
 /// Ce que la page lit en base ; les libellés attendent la langue de l'écran.
@@ -284,7 +291,8 @@ pub(crate) async fn pending(
         let gone: Vec<_> = responses(&before.graph).into_iter().filter(|id| !ids.contains(id)).collect();
         cited.extend(readable(cited_responses(conn, &gone).await)?.unwrap_or_default());
     }
-    let found = Found { languages: checked.languages, findings: checked.findings, layer };
+    let steps = bot_undo::next(conn).await?;
+    let found = Found { languages: checked.languages, findings: checked.findings, layer, steps };
     Ok((Shown::Pending, graph, cited, Some(found)))
 }
 
@@ -383,6 +391,7 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
     let Read { shown, graph, cited, found } = read;
     // Un parcours supprimé depuis : le premier.
     let wanted = query().filter(|(name, _)| name == "flow").find_map(|(_, flow)| flow.parse().ok());
+    let open = query().find(|(name, _)| name == "open").and_then(|(_, block)| block.parse().ok());
     let listed = graph.as_ref().map_or(&[][..], Graph::flows);
     let chosen = listed.iter().find(|f| Some(f.id.get()) == wanted).or_else(|| listed.first());
     let flow = chosen.map(|f| f.id);
@@ -405,6 +414,7 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
             here: Some(f.id) == flow,
             wrong: faults.count(f),
         });
+        let steps = found.as_ref().map(|found| found.steps).unwrap_or_default();
         let (flows, says) = (flows.collect(), tr.msg(shown.says()));
         let layers = if found.is_some() { &Layer::ALL[..] } else { &[] };
         let keep = keep(live, layer);
@@ -428,6 +438,8 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
             preview,
             can_import,
             edits,
+            steps,
+            open,
         })
     })
     .await

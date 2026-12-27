@@ -606,6 +606,170 @@ test("ac_p5_t7_way_chosen_with_arrows_e2e", async ({ page }) => {
   expect((kept(3).buttons as { next: number | null }[])[1].next).toBeNull();
 });
 
+test("ac_p5_t7_undo_from_the_page_e2e", async ({ page, context }, info) => {
+  const problems = listen(page);
+  await page.goto("/bot");
+  const [undo, redo] = [page.getByRole("button", { name: "Annuler", exact: true }), page.getByRole("button", { name: "Rétablir", exact: true })];
+  await expect(undo).toBeDisabled();
+  await page.locator("#bloc-4").click();
+  // Taper puis cliquer « Annuler » : c'est ce texte-là qui s'annule, une fois gardé.
+  await field(page, 4, "text-fr").fill("Un.");
+  await field(page, 4, "text-fr").press("Control+Enter");
+  await expect(state(page)).toHaveText("Enregistré");
+  await field(page, 4, "text-fr").fill("Deux.");
+  await undo.click();
+  await expect(state(page)).toHaveText("Annulé");
+  expect(kept(4).text).toEqual({ fr: "Un." });
+  await expect(field(page, 4, "text-fr")).toHaveValue(/^Un\./);
+  await expect(undo).toBeFocused();
+  // Au clavier, deux fois de suite, depuis le dessin ; le bloc touché s'ouvre.
+  await page.locator("#bloc-2").click();
+  await page.keyboard.press("Control+z");
+  await expect(page.locator("#fiche-4")).toBeVisible();
+  expect(kept(4).text).toEqual({ fr: "Ouvrez votre profil." });
+  await expect(undo).toBeDisabled();
+  await look(page, info, "annuler");
+  await page.keyboard.press("Control+Shift+Z");
+  await page.keyboard.press("Control+y");
+  await expect(redo).toBeDisabled();
+  await expect(state(page)).toHaveText("Rétabli");
+  expect(kept(4).text).toEqual({ fr: "Deux." });
+  // Un texte refusé n'est pas écrit : « Annuler » ne défait pas le geste d'avant à sa place.
+  await field(page, 4, "text-fr").fill("Voir www.exemple.org");
+  await undo.click();
+  await expect(page.locator("#champ-4-text-fr-refus")).toBeVisible();
+  await expect(state(page)).toContainText("Pas enregistré");
+  expect(kept(4).text).toEqual({ fr: "Deux." });
+  // Dans un texte en cours, Ctrl Z reste celui du navigateur.
+  await field(page, 4, "text-fr").press("Control+z");
+  expect(kept(4).text).toEqual({ fr: "Deux." });
+  await field(page, 4, "text-fr").fill("Deux.");
+  await field(page, 4, "text-fr").blur();
+  // Un bloc retiré revient avec ses liens.
+  await page.getByRole("button", { name: "Retirer ce bloc" }).click();
+  await expect(page.locator("#bloc-4")).toHaveCount(0);
+  await undo.click();
+  await expect(page.locator("#fiche-4")).toBeVisible();
+  expect((kept(3).buttons as { next: number }[])[0].next).toBe(4);
+  // Le dernier geste d'une autre personne se refuse avec son nom, dans les trois langues.
+  sql(`INSERT INTO agents (id, email, display_name, role) VALUES ('0190a8f0-0000-7000-8000-0000000000e9', 'samira@example.org', 'Samira', 'agent') ON CONFLICT DO NOTHING;
+    UPDATE bot_draft_ops SET author_id = '0190a8f0-0000-7000-8000-0000000000e9';`);
+  for (const lang of ["fr", "ar"]) {
+    await speak(context, lang);
+    await page.goto("/bot");
+    await page.locator("#annuler").click();
+    await expect(page.locator("#annuler-refus")).toContainText("Samira");
+    await look(page, info, `annuler-refus-${lang}`);
+  }
+  expect(problems.filter((said) => !said.includes("422"))).toEqual([]);
+});
+
+test("ac_p5_t7_rework_the_buttons_e2e", async ({ page, context }, info) => {
+  const problems = listen(page);
+  await page.goto("/bot");
+  await page.locator("#bloc-3").click();
+  const sheet = page.locator("#fiche-3");
+  const labels = () => (kept(3).buttons as { label: { fr?: string }; next: number | null }[]).map(({ label, next }) => `${label.fr ?? ""}>${next ?? ""}`);
+  await expect(sheet.getByRole("button", { name: "Retirer ce bouton" })).toHaveCount(0);
+  // Ajouté, il s'écrit tout de suite.
+  await sheet.getByRole("button", { name: "Ajouter un bouton" }).click();
+  await expect(field(page, 3, "button-2-fr")).toBeFocused();
+  await page.keyboard.type("Horaires");
+  // Un texte pas encore quitté, puis « Monter » : gardé d'abord, déplacé ensuite ; le clavier suit le bouton.
+  await sheet.getByRole("group", { name: "Bouton 3" }).getByRole("button", { name: "Monter ce bouton" }).click();
+  await expect(field(page, 3, "button-1-fr")).toHaveValue("Horaires");
+  await expect(state(page)).toHaveText("Enregistré");
+  expect(labels()).toEqual(["Compte>4", "Horaires>", "Autre>5"]);
+  await expect(page.locator("#monte-3-1")).toBeFocused();
+  await look(page, info, "boutons");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#descend-3-0")).toBeFocused();
+  expect(labels()).toEqual(["Horaires>", "Compte>4", "Autre>5"]);
+  // Un texte refusé suit son bouton.
+  await field(page, 3, "button-1-fr").fill("a@exemple.org");
+  await page.locator("#descend-3-1").click();
+  await expect(field(page, 3, "button-2-fr")).toHaveValue("a@exemple.org");
+  await expect(page.locator("#champ-3-button-2-fr-refus")).toBeVisible();
+  await expect(field(page, 3, "button-1-fr")).toHaveValue("Autre");
+  expect(labels()).toEqual(["Horaires>", "Autre>5", "Compte>4"]);
+  await field(page, 3, "button-2-fr").fill("Compte");
+  await field(page, 3, "button-2-fr").blur();
+  await page.locator("#ote-3-0").click();
+  await expect(page.locator("#ote-3-0")).toHaveCount(0);
+  await expect(sheet).toBeFocused();
+  expect(labels()).toEqual(["Autre>5", "Compte>4"]);
+  await page.keyboard.press("Control+z");
+  await expect(field(page, 3, "button-0-fr")).toHaveValue("Horaires");
+  // Neuf boutons : on dit pourquoi l'on n'en ajoute plus.
+  for (let n = 4; n <= 9; n += 1) {
+    await sheet.getByRole("button", { name: "Ajouter un bouton" }).click();
+    await expect(field(page, 3, `button-${n - 1}-fr`)).toBeFocused();
+  }
+  await expect(sheet).toContainText("Ce bloc a tous les boutons permis.");
+  await expect(sheet.getByRole("button", { name: "Ajouter un bouton" })).toHaveCount(0);
+  await speak(context, "ar");
+  await page.goto("/bot");
+  await page.locator("#bloc-3").click();
+  await look(page, info, "boutons-ar");
+  expect(problems.filter((said) => !said.includes("422"))).toEqual([]);
+});
+
+test("ac_p5_t7_undo_never_goes_too_far_e2e", async ({ page }) => {
+  await page.goto("/bot");
+  await page.locator("#bloc-3").click();
+  await link(page, 3, 1, "4");
+  await expect(state(page)).toHaveText("Enregistré");
+  // Une espace de trop ne s'enregistre pas : « Annuler », demandé pour elle, ne défait pas le lien d'avant.
+  await field(page, 3, "button-0-fr").fill("Compte ");
+  await page.locator("#annuler").click();
+  await expect(field(page, 3, "button-0-fr")).toHaveValue("Compte");
+  await expect(state(page)).toHaveText("Enregistré");
+  expect(gestures()).toBe("1");
+  // Ctrl Z gardé enfoncé dans un texte s'arrête au texte ; Ctrl Y y remet la saisie.
+  await field(page, 3, "text-en").click();
+  await page.keyboard.type("Thanks");
+  for (let n = 0; n < 9; n += 1) await page.keyboard.press("Control+z");
+  await expect(field(page, 3, "text-en")).toHaveValue("");
+  for (let n = 0; n < 9; n += 1) await page.keyboard.press("Control+y");
+  await expect(field(page, 3, "text-en")).toHaveValue("Thanks");
+  expect(gestures()).toBe("1");
+  await field(page, 3, "text-en").fill("");
+  // La réponse d'un « Annuler » ne prend pas le clavier à qui s'est remis à écrire.
+  const release = await held(page);
+  await page.locator("#annuler").click();
+  await field(page, 3, "text-ar").click();
+  release();
+  await expect(state(page)).toHaveText("Annulé");
+  await expect(field(page, 3, "text-ar")).toBeFocused();
+  expect((kept(3).buttons as { next: number }[])[1].next).toBe(5);
+});
+
+test("ac_p5_t7_double_click_moves_one_button_e2e", async ({ page }) => {
+  await page.goto("/bot");
+  await page.locator("#bloc-3").click();
+  for (const [n, name] of [[2, "Trois"], [3, "Quatre"]] as const) {
+    await page.locator("#bouton-plus-3").click();
+    await expect(field(page, 3, `button-${n}-fr`)).toBeFocused();
+    await page.keyboard.type(name);
+    await page.keyboard.press("Enter");
+    await expect(state(page)).toHaveText("Enregistré");
+  }
+  const labels = () => (kept(3).buttons as { label: { fr: string } }[]).map(({ label }) => label.fr);
+  let release = await held(page);
+  await page.locator("#ote-3-1").dblclick();
+  release();
+  await expect(page.locator("#ote-3-3")).toHaveCount(0);
+  await expect(state(page)).toHaveText("Enregistré");
+  expect(labels()).toEqual(["Compte", "Trois", "Quatre"]);
+  await page.unrouteAll();
+  release = await held(page);
+  await page.locator("#monte-3-2").dblclick();
+  release();
+  await expect(field(page, 3, "button-1-fr")).toHaveValue("Quatre");
+  await expect(state(page)).toHaveText("Enregistré");
+  expect(labels()).toEqual(["Compte", "Quatre", "Trois"]);
+});
+
 test("ac_p5_t7_on_a_phone_e2e", async ({ page, context }, info) => {
   const problems = listen(page);
   await page.setViewportSize({ width: 320, height: 700 });

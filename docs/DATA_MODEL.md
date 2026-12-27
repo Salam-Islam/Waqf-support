@@ -943,7 +943,7 @@ CREATE UNIQUE INDEX messages_one_bulletin_reply ON messages (bulletin_id, conver
 -- bot_draft     : une ligne (id = 1), format, revision, next_id, base_version, plan (format du fichier d'échange sans
 --                 réponses, en text octet pour octet, ≤ 4 Mio depuis 0128), updated_by, updated_at.
 -- bot_draft_ops : un geste par ligne, op_id UNIQUE (rejeu sans effet), revision, gesture, target, author_id, created_at,
---                 previous (plan d'avant, gardé pour les 50 derniers gestes seulement). Vidée à la mise en ligne (P5-T3b).
+--                 previous (plan d'avant, gardé pour les 50 derniers gestes que l'on peut encore annuler ou rétablir). Vidée à la mise en ligne (P5-T3b).
 -- 0041 (P5-T3b2) : bot_versions.op_id uuid UNIQUE, identifiant de l'opération de mise en ligne (rejeu sans seconde version),
 --                 absent pour la première version (commande du serveur). texts = fichier d'échange canonique (plan et réponses
 --                 citées, textes des langues servies) ; record_digest = empreinte de l'enregistrement (numéro, origine,
