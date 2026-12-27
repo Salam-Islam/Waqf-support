@@ -1,0 +1,97 @@
+{#- « Relire et mettre en ligne » (P5-T6c, BOT §13) : la page est la confirmation, la clé d'accès la signature. Aucun script de l'éditeur ni de l'aperçu. #}
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("publish-title") }} · {% endblock %}
+{% block main_attrs %} class="corps"{% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/bot">{{ tr.msg("canvas-title") }}</a></p>
+<h1>{{ tr.msg("publish-title") }}</h1>
+</div>
+</header>
+{%- match sheet %}
+{%- when None %}
+<p>{{ tr.msg("publish-empty") }}</p>
+{%- when Some(sheet) %}
+{%- let s = &sheet.s %}
+{% include "bot_state.html" %}
+<p>{{ tr.msg("publish-languages") }} <b>{{ sheet.spoken }}</b></p>
+<details class="repli"><summary>{{ tr.msg("publish-languages-change") }}</summary>
+<form class="response-form" method="get" action="/bot/review">
+<fieldset><legend>{{ tr.msg("publish-languages-choose") }}</legend>
+{%- for choice in sheet.choices %}
+<label><input type="checkbox" name="lang" value="{{ choice.code }}"{% if choice.served %} checked{% endif %}> {{ choice.name }}</label>
+{%- endfor %}
+</fieldset>
+<p><button class="button-neutral">{{ tr.msg("publish-languages-see") }}</button></p>
+</form>
+</details>
+{%- if !sheet.fix.is_empty() %}
+<h2>{{ tr.msg("publish-fix") }}</h2>
+{%- let spots = &sheet.fix %}
+{% include "bot_spots.html" %}
+{%- endif %}
+{%- if !sheet.check.is_empty() || !sheet.late.is_empty() %}
+<h2>{{ tr.msg("publish-check") }}</h2>
+<p class="hint">{{ tr.msg("publish-check-help") }}</p>
+{%- let spots = &sheet.check %}
+{% include "bot_spots.html" %}
+{%- if !sheet.late.is_empty() %}
+<h3>{{ tr.msg("bot-todo-late") }}</h3>
+{%- let late = &sheet.late %}
+{% include "bot_late.html" %}
+{%- endif %}
+{%- endif %}
+{%- if let Some(reasons) = sheet.second %}
+<h2>{{ tr.msg("publish-second") }}</h2>
+<p>{{ tr.msg("publish-second-why") }}</p>
+<ul>
+{%- for reason in reasons %}
+<li>{{ tr.msg(reason) }}</li>
+{%- endfor %}
+</ul>
+{%- endif %}
+{%- match sheet.since %}
+{%- when Some(version) %}
+<h2>{{ tr.msg("publish-changes") }}</h2>
+<p class="hint">{{ tr.with("publish-since", *version) }}{% if !sheet.authors.is_empty() %} {{ tr.msg("publish-authors") }} {% for author in sheet.authors %}<bdi>{{ author }}</bdi>{% if !loop.last %}{{ self::separators(tr).0 }}{% endif %}{% endfor %}{% endif %}</p>
+{%- if sheet.changes.is_empty() && sheet.go == Go::Same %}
+<p>{{ tr.msg("bot-log-same") }}</p>
+{%- endif %}
+{%- when None %}
+<h2>{{ tr.msg("bot-log-content") }}</h2>
+{%- if sheet.uncompared %}
+<p>{{ tr.msg("bot-log-uncompared") }}</p>
+{%- endif %}
+{%- endmatch %}
+{%- let changes = &sheet.changes %}
+{% include "bot_changes.html" %}
+{%- match sheet.go %}
+{%- when Go::Same %}
+{%- when Go::ReadOnly %}
+<h2>{{ tr.msg("publish-do") }}</h2>
+<p>{{ tr.msg("publish-read-only") }}</p>
+{%- when Go::First(digest) %}
+<h2>{{ tr.msg("publish-first") }}</h2>
+<p>{{ tr.msg("publish-first-help") }}</p>
+<p dir="ltr"><code>app bot-first-version --languages {{ sheet.codes }} --digest {{ digest.to_hex() }}</code></p>
+{%- when Go::Blocked(why) %}
+<h2>{{ tr.msg("publish-do") }}</h2>
+<p id="publish-why">{{ tr.msg(why) }}</p>
+<p><button class="btn" type="button" disabled aria-describedby="publish-why">{{ tr.msg("publish-do") }}</button></p>
+{%- when Go::Sign(digest) %}
+<h2>{{ tr.msg("publish-do") }}</h2>
+<form id="bot-gesture" class="response-form" method="post" action="/bot/publish" data-next="/bot/history?done=1" data-error='{{ tr.msg("bot-gesture-error") }}' data-conflict='{{ tr.msg("publish-stale") }}' data-locked='{{ tr.msg("bot-gesture-locked") }}' data-note='{{ tr.msg("publish-note-refused") }}' data-quota='{{ tr.msg("publish-quota") }}' data-approval='{{ tr.msg("publish-blocked-second") }}' data-discarded='{{ tr.msg("publish-discarded") }}'>
+<input type="hidden" name="content" value="{{ digest.to_hex() }}">
+<input type="hidden" name="revision" value="{{ sheet.revision }}">
+<input type="hidden" name="languages" value="{{ sheet.codes }}">
+<label for="publish-note">{{ tr.msg("publish-note") }}</label>
+<p class="hint" id="publish-note-help">{{ tr.msg("publish-note-help") }}</p>
+<textarea id="publish-note" name="note" rows="3" maxlength="{{ limits::BOT_MESSAGE_MAX_CHARS }}" required dir="auto" aria-describedby="publish-note-help">{{ sheet.note }}</textarea>
+<p data-after-reauth hidden><button class="btn">{{ tr.msg("publish-do") }}</button></p>
+</form>
+{% include "reauth_form.html" %}
+<p id="enrol-status" aria-live="polite"></p>
+{%- endmatch %}
+{%- endmatch %}
+{% endblock %}

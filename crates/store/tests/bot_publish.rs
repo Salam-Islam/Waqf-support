@@ -3,9 +3,11 @@
 //! deux mises en ligne simultanées. Textes inventés.
 
 use domain::authz::{
-    CanEditBot, CanPublishBot, can_administer_bot, can_edit_bot, can_publish_bot, can_resume_bot, can_see_bot,
+    CanEditBot, CanFollowBot, CanPublishBot, can_administer_bot, can_edit_bot, can_follow_bot, can_publish_bot,
+    can_resume_bot, can_see_bot,
 };
 use domain::bot::Message;
+use domain::bot::graph::second_person::SecondPerson;
 use domain::bot::graph::{BlockId, BlockKind, Button, FlowId, GraphDraft};
 use domain::response::{AllowedLinks, ResponseText, ResponseTitle, TextKind};
 use domain::role::Role;
@@ -18,6 +20,7 @@ use store::bot_approval::SecondPersonPolicy;
 use store::bot_exchange::{self, ExportOf};
 use store::bot_key::BotKey;
 use store::bot_live::{self, LoadCause, Loaded, Online};
+use store::bot_proposal::{Proposal, Ready, propose};
 use store::bot_review::{self, ContentDigest, Review, Rules};
 use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
 
@@ -1017,6 +1020,9 @@ async fn ac_p5_t4_page_over_limit_never_published() -> R {
     let fits = bot_review::review(&mut conn, &[fr()?], &allowed()?).await?.digest.ok_or("pas prêt")?;
     revise(43, 2, &format!("{last}a")).await?;
     assert_eq!(bot_review::review(&mut conn, &[fr()?], &allowed()?).await.err(), Some(BotStoreError::TooLarge));
+    // La page de relecture le dit et montre quand même le contenu.
+    let told = propose(&mut conn, &follower()?, (None, &[fr()?]), &allowed()?).await?.ok_or("brouillon")?;
+    assert_eq!((told.ready, told.cited.len()), (Ready::TooLarge, 44));
     assert_eq!(
         bot_review::first_version(&mut conn, &[fr()?], &fits, &allowed()?, now()?).await,
         Err(BotStoreError::TooLarge)
@@ -1121,5 +1127,63 @@ async fn ac_p5_t3_alert_carries_risk_codes() -> R {
     assert_eq!(publish(&pool, 4, &seen).await, Ok(4));
     let (risks, _, _) = alert("4").await?;
     assert_eq!(risks, serde_json::json!(["digits", "link", "structure", "uncompared"]));
+    Ok(())
+}
+
+fn follower() -> R<CanFollowBot> {
+    Ok(can_follow_bot(&testkit::active_principal(AgentId::parse(KB)?, Role::Agent)?)?)
+}
+
+/// La page « Relire et mettre en ligne » (P5-T6c) : même empreinte et mêmes constats que la relecture, langues demandées,
+/// sinon celles de la version, sinon les premières ; raisons d'une deuxième personne ; auteurs du brouillon.
+#[tokio::test]
+async fn ac_p5_t6_proposal_matches_the_review() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (cap, links, ar) = (follower()?, allowed()?, Locale::parse("ar")?);
+    let read = async |asked: Option<&[Locale]>, first: &[Locale]| -> R<Option<Proposal>> {
+        let mut conn = pool.acquire().await?;
+        Ok(propose(&mut conn, &cap, (asked, first), &links).await?)
+    };
+    assert_eq!(read(None, &[fr()?]).await?, None, "rien en préparation");
+    prepare(&pool).await?;
+    let seen = read(None, &[fr()?]).await?.ok_or("brouillon")?;
+    let review_now = review(&pool).await?;
+    let digest = content_of(&review_now)?;
+    assert_eq!(seen.ready, Ready::Yes { digest, second: None }, "pas de version à comparer");
+    assert_eq!(
+        (seen.version, seen.languages.as_slice(), seen.draft.revision()),
+        (None, [fr()?].as_slice(), review_now.revision)
+    );
+    assert_eq!((seen.findings, seen.late, seen.authors), (review_now.findings, review_now.late, vec!["A".to_owned()]));
+    let shown: Vec<_> = seen.cited.iter().map(|c| (c.id, c.texts.len())).collect();
+    assert_eq!(shown, [(ResponseId::parse(R1)?, 1)]);
+
+    assert_eq!(first(&pool).await, Ok(1));
+    // Mise en ligne : le brouillon reste, ses gestes sont vidés. Même contenu : une personne suffit.
+    let same = read(None, &[ar]).await?.ok_or("brouillon")?;
+    assert_eq!((same.version, same.languages.as_slice()), (Some(1), [fr()?].as_slice()), "les langues de la version");
+    assert!(matches!(same.ready, Ready::Yes { second: Some(why), .. } if why.is_empty()));
+    assert!(same.authors.is_empty());
+    sqlx::query("UPDATE responses SET official = true").execute(&pool).await?;
+    let official = read(None, &[ar]).await?.ok_or("brouillon")?;
+    assert!(matches!(official.ready, Ready::Yes { second: Some(why), .. } if why.contains(&SecondPerson::Official)));
+    // Une langue demandée passe devant ; ses textes manquent.
+    let other = read(Some(&[ar]), &[fr()?]).await?.ok_or("brouillon")?;
+    assert_eq!((other.ready, other.languages.as_slice()), (Ready::No, [ar].as_slice()));
+    assert!(!other.findings.is_empty());
+
+    let codes = (b'a'..=b'z').flat_map(|c| [format!("{}x", c as char), format!("{}y", c as char)]);
+    let mut many = codes.map(|c| Locale::parse(&c)).collect::<Result<Vec<_>, _>>()?;
+    many.truncate(limits::BOT_LANGUAGES_MAX);
+    assert_eq!(read(Some(&many), &[]).await?.ok_or("brouillon")?.ready, Ready::No);
+    many.push(fr()?);
+    let mut conn = pool.acquire().await?;
+    let refused = propose(&mut conn, &cap, (Some(&many), &[]), &links).await;
+    assert_eq!(refused.err(), Some(BotStoreError::TooLarge));
+
+    // Un texte cité illisible : le bot se montre, sans constat ni empreinte.
+    sqlx::query("UPDATE response_revisions SET body = E'\\x01'").execute(&pool).await?;
+    let lost = read(None, &[fr()?]).await?.ok_or("brouillon")?;
+    assert_eq!((lost.ready, lost.cited.len(), lost.late), (Ready::Unreadable, 0, None));
     Ok(())
 }

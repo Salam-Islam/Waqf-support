@@ -8,6 +8,9 @@
 <h1>{{ tr.msg("bot-log-title") }}</h1>
 </div>
 </header>
+{%- if let Some(version) = s.version && done %}
+<p role="status" tabindex="-1" autofocus>{{ tr.with("publish-done", *version) }}</p>
+{%- endif %}
 {%- if !older %}
 {% include "bot_switch.html" %}
 {%- endif %}

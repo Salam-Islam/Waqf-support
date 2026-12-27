@@ -53,6 +53,7 @@ enum Purpose {
     BotStop,
     BotResume,
     BotImport,
+    BotPublish,
 }
 
 #[derive(Deserialize)]
@@ -60,7 +61,7 @@ pub(crate) struct OptionsRequest {
     purpose: Purpose,
     /// La personne visée, pour un geste qui ne vaut que pour elle (`export_person`).
     contact: Option<String>,
-    /// L'empreinte de la version du bot montrée par la page (`bot_stop`, `bot_resume`), ou celle du fichier choisi (`bot_import`).
+    /// L'empreinte de la version du bot montrée par la page (`bot_stop`, `bot_resume`), celle du contenu relu (`bot_publish`), ou celle du fichier choisi (`bot_import`).
     content: Option<String>,
 }
 
@@ -96,13 +97,13 @@ pub(crate) async fn options(
             let Some(file) = file else { return StatusCode::UNPROCESSABLE_ENTITY.into_response() };
             ReauthPurpose::BotImport(FileDigest::claimed(file))
         }
-        aim @ (Purpose::BotStop | Purpose::BotResume) => {
+        aim @ (Purpose::BotStop | Purpose::BotResume | Purpose::BotPublish) => {
             let content = req.content.as_deref().map(ContentDigest::parse_hex);
             let Some(Ok(content)) = content else { return StatusCode::UNPROCESSABLE_ENTITY.into_response() };
-            if matches!(aim, Purpose::BotStop) {
-                ReauthPurpose::BotStop(content)
-            } else {
-                ReauthPurpose::BotResume(content)
+            match aim {
+                Purpose::BotStop => ReauthPurpose::BotStop(content),
+                Purpose::BotPublish => ReauthPurpose::BotPublish(content),
+                _ => ReauthPurpose::BotResume(content),
             }
         }
     };

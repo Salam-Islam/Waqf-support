@@ -20,7 +20,7 @@
 {%- for said in due.changes %}
 <p>{{ said }}</p>
 {%- endfor %}
-<p><a href="/bot?layer=changes">{{ tr.msg("bot-todo-changes-see") }}</a></p>
+<p><a href="/bot?layer=changes">{{ tr.msg("bot-todo-changes-see") }}</a> · <a href="/bot/review">{{ tr.msg("publish-open") }}</a></p>
 {%- endif %}
 <h2>{{ tr.msg("bot-todo-reports") }}</h2>
 {%- if open.is_empty() %}
@@ -70,14 +70,8 @@
 {%- endif %}
 {%- if !due.late.is_empty() %}
 <h2>{{ tr.msg("bot-todo-late") }}</h2>
-<ul class="cles signalements" role="list">
-{%- for a in due.late %}
-<li><div>
-<p><a href="/responses/{{ a.id }}"><bdi>{{ a.title }}</bdi></a>{% if a.long %} <span class="badge-alerte">{{ tr.msg("bot-todo-late-long") }}</span>{% endif %}</p>
-<p class="hint">{{ tr.with("layer-late", a.languages.as_str()) }}{% if let Some(day) = a.day %} · {{ tr.msg("bot-todo-late-since") }} <time datetime="{{ day }}">{{ tr.day(day) }}</time>{% endif %}</p>
-</div></li>
-{%- endfor %}
-</ul>
+{%- let late = &due.late %}
+{% include "bot_late.html" %}
 {%- endif %}
 {%- if !due.stale.is_empty() %}
 <h2>{{ tr.msg("bot-todo-stale") }}</h2>

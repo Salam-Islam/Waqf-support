@@ -367,7 +367,9 @@ pub(crate) fn changes(before: Option<Shown<'_>>, after: Shown<'_>, names: &Names
         let names: Vec<String> = content.languages.iter().map(|l| language_name(tr, l.as_str())).collect();
         vec![new.fact(About::Languages, "bot-log-languages", names.join(separators(tr).0))]
     };
-    if before.is_none_or(|old| old.languages != after.languages) {
+    // L'ordre ne change rien pour les visiteurs : une version les garde triées, la relecture dans celui de la page.
+    let set = |content: Shown<'_>| content.languages.iter().copied().collect::<BTreeSet<Locale>>();
+    if before.is_none_or(|old| set(old) != set(after)) {
         out.push(change(tr, Target::Languages, tr.msg("bot-log-languages"), before.map(served), Some(served(after))));
     }
     for target in touched(before.map(|content| content.graph), after.graph) {

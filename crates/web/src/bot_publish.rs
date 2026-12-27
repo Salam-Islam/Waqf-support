@@ -1,0 +1,551 @@
+//! « Relire et mettre en ligne » (P5-T6c, BOT §6.1 et §13). `GET /bot/review` montre à qui suit le bot (D8) ce qui bloque, ce
+//! qui est à vérifier et ce que les visiteurs verront de différent ; `POST /bot/publish` met ce contenu en ligne, signé par la
+//! clé d'accès d'une personne qui en a le droit (D11). Toutes les règles sont dans `store::bot_review`, qui refait la
+//! relecture ; ici, seulement ce qui s'affiche.
+
+use askama::Template;
+use axum::Json;
+use axum::extract::{RawQuery, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use domain::authz::{CanFollowBot, can_follow_bot, can_publish_bot};
+use domain::bot::Message;
+use domain::bot::graph::risk::Shown;
+use domain::bot::graph::second_person::SecondPerson;
+use domain::bot::graph::{BlockId, Flow, Graph};
+use domain::{BotOpId, Locale, ResponseId, limits};
+use kb::bot_format::CitedResponse;
+use serde::Deserialize;
+use store::bot::BotStoreError;
+use store::bot_approval::SecondPersonPolicy;
+use store::bot_history::{self, Kept};
+use store::bot_key::BotKey;
+use store::bot_proposal::{Proposal, Ready, propose};
+use store::bot_review::{self, ContentDigest, Publish, Review, Rules};
+
+use crate::bot_canvas::{Names, Reader};
+use crate::bot_changes::{Change, Target, changes, separators};
+use crate::bot_due::{Answer, Titles, late};
+use crate::bot_faults::{Faults, Told, languages};
+use crate::bot_history::{content, failed, not_found};
+use crate::bot_names::{Cited, ReadError, cited_responses};
+use crate::bot_page::LANGUAGES;
+use crate::bot_switch::{self, Switch};
+use crate::i18n::Tr;
+use crate::inbox::Nav;
+use crate::login::refused;
+use crate::reauth::token;
+use crate::response_list::language_name;
+use crate::session::Signed;
+use crate::{AppState, assets, i18n, no_store, render, with_nav};
+
+/// Où aller corriger, dans l'éditeur.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Place {
+    address: String,
+    flow: String,
+    /// `None` : le parcours lui-même.
+    block: Option<String>,
+}
+
+/// Un endroit du bot et ce qu'on en dit ; sans `place`, le bot entier.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Spot {
+    place: Option<Place>,
+    says: Vec<String>,
+}
+
+/// Une langue que la mise en ligne peut servir.
+struct Choice {
+    code: &'static str,
+    name: String,
+    served: bool,
+}
+
+/// Où en est la mise en ligne.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Go {
+    /// Rien ne change pour les visiteurs.
+    Same,
+    /// Le bouton reste visible ; la clé de la phrase qui dit pourquoi il ne sert pas.
+    Blocked(&'static str),
+    /// Ce compte relit, sans pouvoir mettre en ligne.
+    ReadOnly,
+    /// Jamais mis en ligne : la première version se crée sur le serveur, avec cette empreinte.
+    First(ContentDigest),
+    Sign(ContentDigest),
+}
+
+struct Sheet {
+    s: Switch,
+    revision: u64,
+    /// Codes des langues servies, comme la requête les renvoie.
+    codes: String,
+    spoken: String,
+    choices: Vec<Choice>,
+    authors: Vec<String>,
+    fix: Vec<Spot>,
+    check: Vec<Spot>,
+    late: Vec<Answer>,
+    /// Les raisons, quand l'accord d'une deuxième personne est demandé.
+    second: Option<Vec<&'static str>>,
+    /// La version comparée ; `None` : tout le contenu est donné.
+    since: Option<u64>,
+    /// Il y a une version en ligne, mais elle ne se lit plus.
+    uncompared: bool,
+    changes: Vec<Change>,
+    go: Go,
+    note: String,
+}
+
+#[derive(Template)]
+#[template(path = "bot_publish.html")]
+struct Page<'a> {
+    tr: i18n::Tr<'a>,
+    nav: Nav,
+    csrf_token: String,
+    purpose: &'static str,
+    /// `None` : rien n'est en préparation.
+    sheet: Option<Sheet>,
+}
+
+fn reason_key(reason: SecondPerson) -> &'static str {
+    match reason {
+        SecondPerson::Link => "publish-second-link",
+        SecondPerson::Image => "publish-second-image",
+        SecondPerson::Question => "publish-second-question",
+        SecondPerson::Official => "publish-second-official",
+        SecondPerson::Language => "publish-second-language",
+        SecondPerson::Trigger => "publish-second-trigger",
+        SecondPerson::FlowRemoved => "publish-second-flow-removed",
+        SecondPerson::SharedFlow => "publish-second-shared-flow",
+    }
+}
+
+fn spots(
+    graph: &Graph,
+    faults: &Faults,
+    names: &Names,
+    tr: &Tr<'_>,
+    said: impl Fn(&Told) -> &Vec<String>,
+) -> Vec<Spot> {
+    let mut spots = vec![Spot { place: None, says: said(&faults.bot).clone() }];
+    for flow in graph.flows() {
+        let Some(reader) = Reader::new(graph, flow.id, names, tr) else { continue };
+        let name = flow.name.as_str();
+        let told = faults.flows.get(&flow.id).map(&said).cloned().unwrap_or_default();
+        let place = Place { address: format!("/bot?flow={}", flow.id.get()), flow: name.to_owned(), block: None };
+        spots.push(Spot { place: Some(place), says: told });
+        for block in &flow.blocks {
+            let told = faults.blocks.get(&block.id).map(&said).cloned().unwrap_or_default();
+            let place = block_place(flow, block.id, reader.title(block));
+            spots.push(Spot { place: Some(place), says: told });
+        }
+    }
+    spots.retain(|spot| !spot.says.is_empty());
+    spots
+}
+
+fn block_place(flow: &Flow, id: BlockId, title: String) -> Place {
+    let address = format!("/bot?flow={}#ouvrir-{}", flow.id.get(), id.get());
+    Place { address, flow: flow.name.as_str().to_owned(), block: Some(title) }
+}
+
+/// Un texte du bot changé dans une langue et pas dans les autres : sa traduction ne suit peut-être plus. Le graphe ne garde
+/// pas la date de chaque langue, seule la comparaison avec la version en ligne le montre.
+fn behind(changes: &[Change], graph: &Graph, served: &[Locale], tr: &Tr<'_>) -> Vec<Spot> {
+    let mut spots = Vec::new();
+    for change in changes {
+        let Target::Block(id) = change.of else { continue };
+        let Some(flow) = graph.flows().iter().find(|flow| flow.blocks.iter().any(|block| block.id == id)) else {
+            continue;
+        };
+        let mut texts: Vec<(&str, Vec<&str>)> = Vec::new();
+        for line in change.lines.iter().filter(|line| line.before.is_some() && line.after.is_some()) {
+            let Some(lang) = &line.lang else { continue };
+            match texts.iter_mut().find(|(label, _)| *label == line.label) {
+                Some((_, codes)) => codes.push(&lang.code),
+                None => texts.push((&line.label, vec![&lang.code])),
+            }
+        }
+        let says = texts.into_iter().filter_map(|(label, codes)| {
+            let left: Vec<Locale> = served.iter().filter(|l| !codes.contains(&l.as_str())).copied().collect();
+            (!left.is_empty()).then(|| format!("{label} : {}", tr.with("publish-behind", languages(&left, tr))))
+        });
+        let place = block_place(flow, id, change.title.clone());
+        spots.push(Spot { place: Some(place), says: says.collect() });
+    }
+    spots.retain(|spot| !spot.says.is_empty());
+    spots
+}
+
+/// Titres repris dans la note proposée, au plus.
+const NOTE_TITLES: usize = 3;
+
+/// La note proposée : les premiers éléments changés. Vide si elle ne suit pas les règles d'une note.
+fn note(changes: &[Change], tr: &Tr<'_>) -> String {
+    if changes.is_empty() {
+        return String::new();
+    }
+    let titles: Vec<&str> = changes.iter().take(NOTE_TITLES).map(|change| change.title.as_str()).collect();
+    let said = tr.with("publish-note-given", titles.join(separators(tr).1));
+    let more = changes.len().saturating_sub(NOTE_TITLES);
+    let said = if more > 0 { format!("{said} {}", tr.with("publish-note-more", more)) } else { said };
+    Message::parse(&said).map_or_default(|note| note.as_str().to_owned())
+}
+
+/// Ce que l'accord d'une deuxième personne demande de lire ; `None` : une personne suffit.
+fn second(ready: &Ready, policy: SecondPersonPolicy) -> Option<Vec<&'static str>> {
+    let Ready::Yes { second, .. } = ready else { return None };
+    let reasons = match second {
+        None => vec!["publish-second-unknown"],
+        Some(reasons) => reasons.iter().copied().map(reason_key).collect(),
+    };
+    match policy {
+        SecondPersonPolicy::Never => None,
+        SecondPersonPolicy::Risky if reasons.is_empty() => None,
+        SecondPersonPolicy::Risky | SecondPersonPolicy::Always => Some(reasons),
+    }
+}
+
+/// `same` : comparé à la version en ligne, rien ne change.
+fn go(ready: &Ready, (version, same): (Option<u64>, bool), publishes: bool, approved: bool) -> Go {
+    match ready {
+        Ready::No => Go::Blocked("publish-blocked-fix"),
+        Ready::TooLarge => Go::Blocked("publish-blocked-large"),
+        Ready::Unreadable => Go::Blocked("publish-unread"),
+        Ready::Yes { digest, .. } if version.is_none() => Go::First(*digest),
+        Ready::Yes { .. } if same => Go::Same,
+        Ready::Yes { .. } if !publishes => Go::ReadOnly,
+        Ready::Yes { .. } if !approved => Go::Blocked("publish-blocked-second"),
+        Ready::Yes { digest, .. } => Go::Sign(*digest),
+    }
+}
+
+struct Read {
+    s: Switch,
+    proposal: Proposal,
+    before: Option<Kept>,
+    cited: Cited,
+}
+
+/// Les langues de la page publique, dans son ordre : celles d'une première mise en ligne.
+fn first() -> Vec<Locale> {
+    LANGUAGES.iter().filter_map(|(code, ..)| Locale::parse(code).ok()).collect()
+}
+
+async fn read(
+    state: &AppState,
+    cap: &CanFollowBot,
+    principal: &domain::authz::Principal,
+    asked: Option<&[Locale]>,
+) -> Result<Option<Read>, ReadError> {
+    let s = bot_switch::read(state, cap, principal).await?;
+    let mut conn = state.pool.acquire().await?;
+    let found = propose(&mut conn, cap, (asked, &first()), &state.settings.allowed_links).await?;
+    let Some(proposal) = found.filter(|p| !p.draft.graph().flows().is_empty()) else { return Ok(None) };
+    let before = match proposal.version {
+        Some(version) => bot_history::content(&mut conn, cap, version).await?,
+        None => None,
+    };
+    let old = before.as_ref().and_then(content);
+    // Celles que le bot en préparation ne cite plus, pour leur titre.
+    let here = |id: &ResponseId| proposal.cited.iter().any(|c| c.id == *id);
+    let gone: Vec<ResponseId> =
+        old.iter().flat_map(|old| &old.responses).map(|(id, _)| *id).filter(|id| !here(id)).collect();
+    let mut responses = proposal.cited.clone();
+    // Un texte illisible n'empêche pas de relire le reste : la réponse retirée reste sans titre.
+    match cited_responses(&mut conn, &gone).await {
+        Ok(found) => responses.extend(found),
+        Err(error) => tracing::warn!(%error, "relecture du bot : réponse retirée sans titre"),
+    }
+    let graphs: Vec<&Graph> = std::iter::once(proposal.draft.graph()).chain(old.map(|old| &old.graph)).collect();
+    let cited = Cited::around(&mut conn, responses, &graphs).await?;
+    Ok(Some(Read { s, proposal, before, cited }))
+}
+
+fn titles(cited: &[CitedResponse]) -> Titles {
+    cited.iter().map(|c| (c.id, c.title.as_str().to_owned())).collect()
+}
+
+fn sheet(state: &AppState, read: Read, publishes: bool, tr: &Tr<'_>) -> Result<Sheet, ReadError> {
+    let Read { s, proposal: p, before, cited } = read;
+    let (graph, served) = (p.draft.graph(), p.languages.as_slice());
+    let names = cited.names(tr);
+    let faults = Faults::new(&p.findings, served, tr);
+    let responses: Vec<(ResponseId, Vec<(Locale, String)>)> = p
+        .cited
+        .iter()
+        .map(|c| (c.id, c.texts.iter().map(|(locale, text)| (*locale, text.authored())).collect()))
+        .collect();
+    let official: Vec<ResponseId> = p.cited.iter().filter(|c| c.official).map(|c| c.id).collect();
+    let after = Shown { graph, languages: served, responses: &responses, official: &official };
+    let old = before.as_ref().and_then(content);
+    // Sans les textes de la bibliothèque, chaque réponse passerait pour retirée.
+    let changes = match p.ready {
+        Ready::Unreadable => Vec::new(),
+        _ => changes(old.map(bot_history::Content::shown), after, &names, tr),
+    };
+    let mut check = spots(graph, &faults, &names, tr, |told| &told.advice);
+    if old.is_some() {
+        check.extend(behind(&changes, graph, served, tr));
+    }
+    let long_ago = state.clock.now().checked_sub(limits::BOT_TRANSLATION_LATE_AFTER)?;
+    let second = second(&p.ready, SecondPersonPolicy::default()).filter(|_| p.version.is_some());
+    let same = old.is_some() && changes.is_empty();
+    let choices = LANGUAGES.iter().map(|(code, ..)| Choice {
+        code,
+        name: language_name(tr, code),
+        served: served.iter().any(|locale| locale.as_str() == *code),
+    });
+    Ok(Sheet {
+        s,
+        revision: p.draft.revision(),
+        codes: served.iter().map(Locale::as_str).collect::<Vec<_>>().join(","),
+        spoken: languages(served, tr),
+        choices: choices.collect(),
+        fix: spots(graph, &faults, &names, tr, |told| &told.errors),
+        check,
+        late: late(p.late.as_deref().unwrap_or_default(), served, long_ago, &titles(&p.cited), tr),
+        since: p.version.filter(|_| old.is_some()),
+        uncompared: p.version.is_some() && old.is_none(),
+        go: go(&p.ready, (p.version, same), publishes, second.is_none()),
+        second,
+        note: note(&changes, tr),
+        changes,
+        authors: p.authors,
+    })
+}
+
+/// Les langues que demande l'adresse (`lang`, répété), dans l'ordre de la page publique ; aucune connue : `None`.
+fn asked(query: Option<&str>) -> Option<Vec<Locale>> {
+    let query = query.unwrap_or_default().as_bytes();
+    let wants = |code: &str| url::form_urlencoded::parse(query).any(|(name, value)| name == "lang" && value == code);
+    let found: Vec<Locale> = first().into_iter().filter(|locale| wants(locale.as_str())).collect();
+    (!found.is_empty()).then_some(found)
+}
+
+pub(crate) async fn page(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let Ok(cap) = can_follow_bot(&principal) else { return not_found() };
+    let read = match read(&state, &cap, &principal, asked(query.as_deref()).as_deref()).await {
+        Ok(read) => read,
+        Err(error) => return failed(&error),
+    };
+    let publishes = can_publish_bot(&principal).is_ok();
+    with_nav(&state, &headers, &principal, "/bot", |tr, csrf_token, nav| {
+        match read.map(|read| sheet(&state, read, publishes, &tr)).transpose() {
+            Ok(sheet) => render(&Page { purpose: "bot_publish", sheet, tr, nav, csrf_token }),
+            Err(error) => failed(&error),
+        }
+    })
+    .await
+}
+
+/// Le code d'un échec et, pour un refus que la page explique, le nom de son message. Sans nom, un 409 veut dire que la page
+/// n'est plus à jour.
+fn failure(error: &BotStoreError) -> (StatusCode, Option<&'static str>) {
+    let why = match error {
+        BotStoreError::KeyRequired
+        | BotStoreError::NoVersion
+        | BotStoreError::NoDraft
+        | BotStoreError::Conflict
+        | BotStoreError::Changed
+        | BotStoreError::NotReady
+        | BotStoreError::TooLarge => return (StatusCode::CONFLICT, None),
+        BotStoreError::Denied => return (StatusCode::FORBIDDEN, None),
+        BotStoreError::Busy => return (StatusCode::SERVICE_UNAVAILABLE, None),
+        BotStoreError::KeyLocked => "locked",
+        BotStoreError::Quota => "quota",
+        BotStoreError::NeedsApproval => "approval",
+        BotStoreError::Discarded => "discarded",
+        _ => return (StatusCode::INTERNAL_SERVER_ERROR, None),
+    };
+    (StatusCode::CONFLICT, Some(why))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct PublishRequest {
+    op: String,
+    /// Empreinte et révision montrées.
+    content: String,
+    revision: String,
+    languages: String,
+    note: String,
+}
+
+impl PublishRequest {
+    /// `Err` : la note seule est à corriger ; `None` : la page n'est pas la nôtre.
+    fn read(&self) -> Option<Result<Publish, ()>> {
+        let op = BotOpId::parse(&self.op).ok()?;
+        let digest = Some(ContentDigest::parse_hex(&self.content).ok()?);
+        let revision = self.revision.parse().ok()?;
+        let served = self.languages.split(',').map(Locale::parse).collect::<Result<Vec<_>, _>>().ok()?;
+        let seen = Review { revision, findings: Vec::new(), digest, late: None };
+        Some(Message::parse(&self.note).map(|note| Publish { op, served, seen, note }).map_err(|_| ()))
+    }
+}
+
+pub(crate) async fn publish(
+    State(state): State<AppState>,
+    Signed { session, principal }: Signed,
+    headers: HeaderMap,
+    Json(req): Json<PublishRequest>,
+) -> Response {
+    let Ok(cap) = can_publish_bot(&principal) else { return StatusCode::FORBIDDEN.into_response() };
+    let ask = match req.read() {
+        Some(Ok(ask)) => ask,
+        // Avant la clé : sa signature reste utilisable avec une note corrigée.
+        Some(Err(())) => return (StatusCode::UNPROCESSABLE_ENTITY, [("X-Waqf-Refused", "note")]).into_response(),
+        None => return StatusCode::UNPROCESSABLE_ENTITY.into_response(),
+    };
+    let Some(token) = token(&headers) else { return refused(&state, &headers) };
+    let done = async {
+        let (key, second) = (BotKey { session: &session, token: &token }, SecondPersonPolicy::default());
+        let rules = Rules { allowed: &state.settings.allowed_links, second };
+        let mut conn = state.pool.acquire().await?;
+        bot_review::publish(&mut conn, &cap, key, ask, rules, state.clock.now()).await
+    };
+    let error = match done.await {
+        Ok(_) => return no_store(StatusCode::NO_CONTENT.into_response()),
+        Err(BotStoreError::KeyRequired) => return refused(&state, &headers),
+        Err(error) => error,
+    };
+    let (status, why) = failure(&error);
+    if status == StatusCode::INTERNAL_SERVER_ERROR {
+        tracing::error!(%error, "mise en ligne du bot : erreur");
+    }
+    match why {
+        Some(why) => (status, [("X-Waqf-Refused", why)]).into_response(),
+        None => status.into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use axum::http::StatusCode;
+    use domain::bot::graph::second_person::SecondPerson;
+    use store::bot::BotStoreError;
+    use store::bot_approval::SecondPersonPolicy::{Always, Never, Risky};
+    use store::bot_proposal::Ready;
+    use store::bot_review::ContentDigest;
+
+    use super::{BlockId, Go, asked, failure, go, note, reason_key, second};
+    use crate::bot_changes::{Change, Target};
+    use crate::i18n::I18n;
+
+    type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    fn digest() -> R<ContentDigest> {
+        Ok(ContentDigest::parse_hex(&"ab".repeat(32))?)
+    }
+
+    #[test]
+    fn ac_p5_t6_what_the_button_says() -> R {
+        let (d, yes) = (digest()?, Ready::Yes { digest: digest()?, second: None });
+        let live = (Some(3), false);
+        for (ready, key) in [
+            (Ready::No, "publish-blocked-fix"),
+            (Ready::TooLarge, "publish-blocked-large"),
+            (Ready::Unreadable, "publish-unread"),
+        ] {
+            assert_eq!(go(&ready, live, true, true), Go::Blocked(key));
+            assert_eq!(go(&ready, (None, false), false, true), Go::Blocked(key));
+        }
+        assert_eq!(go(&yes, (None, false), false, true), Go::First(d));
+        assert_eq!(go(&yes, (Some(3), true), true, true), Go::Same);
+        assert_eq!(go(&yes, live, false, false), Go::ReadOnly);
+        assert_eq!(go(&yes, live, true, false), Go::Blocked("publish-blocked-second"));
+        assert_eq!(go(&yes, live, true, true), Go::Sign(d));
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p5_t6_second_person_follows_the_setting() -> R {
+        let yes = |second| -> R<Ready> { Ok(Ready::Yes { digest: digest()?, second }) };
+        let (none, link) = (yes(Some(BTreeSet::new()))?, yes(Some(BTreeSet::from([SecondPerson::Link])))?);
+        assert_eq!(second(&none, Risky), None);
+        assert_eq!(second(&none, Always), Some(vec![]));
+        assert_eq!(second(&link, Risky), Some(vec!["publish-second-link"]));
+        assert_eq!(second(&link, Never), None);
+        // Rien à comparer : demandé, comme à la mise en ligne.
+        assert_eq!(second(&yes(None)?, Risky), Some(vec!["publish-second-unknown"]));
+        assert_eq!(second(&Ready::No, Always), None);
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p5_t6_every_reason_has_its_words() -> R {
+        let all = [
+            SecondPerson::Link,
+            SecondPerson::Image,
+            SecondPerson::Question,
+            SecondPerson::Official,
+            SecondPerson::Language,
+            SecondPerson::Trigger,
+            SecondPerson::FlowRemoved,
+            SecondPerson::SharedFlow,
+        ];
+        let keys: BTreeSet<_> = all.into_iter().map(reason_key).collect();
+        assert_eq!(keys.len(), all.len());
+        let i18n = I18n::load()?;
+        for lang in ["fr", "ar", "en"] {
+            let tr = i18n.of_address(lang);
+            assert!(keys.iter().all(|key| tr.msg(key) != *key), "{lang}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p5_t6_publish_failures_are_told_apart() {
+        let conflict = |why| (StatusCode::CONFLICT, why);
+        for (error, said) in [
+            (BotStoreError::Conflict, conflict(None)),
+            (BotStoreError::Changed, conflict(None)),
+            (BotStoreError::NotReady, conflict(None)),
+            (BotStoreError::NoDraft, conflict(None)),
+            (BotStoreError::KeyLocked, conflict(Some("locked"))),
+            (BotStoreError::Quota, conflict(Some("quota"))),
+            (BotStoreError::NeedsApproval, conflict(Some("approval"))),
+            (BotStoreError::Discarded, conflict(Some("discarded"))),
+            (BotStoreError::Denied, (StatusCode::FORBIDDEN, None)),
+            (BotStoreError::Busy, (StatusCode::SERVICE_UNAVAILABLE, None)),
+            (BotStoreError::Corrupt, (StatusCode::INTERNAL_SERVER_ERROR, None)),
+        ] {
+            assert_eq!(failure(&error), said, "{error:?}");
+        }
+    }
+
+    #[test]
+    fn ac_p5_t6_note_names_the_first_changes() -> R {
+        let i18n = I18n::load()?;
+        let tr = i18n.of_address("fr");
+        let change = |n: u32| -> R<Change> {
+            let of = Target::Block(BlockId::new(n)?);
+            Ok(Change { of, title: format!("Bloc {n}"), state: "bot-log-changed", lines: vec![], quiet: "" })
+        };
+        let some = |n: u32| (1..=n).map(change).collect::<R<Vec<_>>>();
+        assert_eq!(note(&[], &tr), "");
+        assert_eq!(note(&some(3)?, &tr), "Modifié : Bloc 1 ; Bloc 2 ; Bloc 3");
+        assert_eq!(note(&some(5)?, &tr), "Modifié : Bloc 1 ; Bloc 2 ; Bloc 3 (et 2 de plus)");
+        // Un titre qui ne peut pas être dans une note : la personne l'écrit.
+        let mut told = some(1)?;
+        told.iter_mut().for_each(|c| c.title = "test@example.org".to_owned());
+        assert_eq!(note(&told, &tr), "");
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p5_t6_asked_languages_are_known_ones() {
+        let codes = |q| asked(q).map(|l| l.iter().map(|l| l.as_str().to_owned()).collect::<Vec<_>>());
+        assert_eq!(codes(None), None);
+        assert_eq!(codes(Some("lang=xx&other=fr")), None);
+        assert_eq!(codes(Some("lang=ar&lang=fr&lang=ar")), Some(vec!["fr".to_owned(), "ar".to_owned()]));
+    }
+}

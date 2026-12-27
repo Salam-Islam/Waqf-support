@@ -381,6 +381,8 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 23 d�
 | GET, POST | `/bot/resume` | D12 (`CanResumeBot`), 404 ou 403 sinon ; clé d'accès liée à la version montrée ; administrateur seul après un arrêt « compte à risque » | Relancer le bot après lecture de ce qui a changé depuis l'arrêt | **Existe** (P5-T5c2) |
 | GET, POST | `/bot/report?block&version` | agent (D8, `CanFollowBot`), 404 sinon | Signaler un texte du bot, montré tel que le visiteur l'a lu | **Existe** (P5-T5d) |
 | GET | `/bot/todo` | agent (D8, `CanFollowBot`), 404 sinon | « À faire » : signalements ouverts, réponses à ceux de la personne | **Existe** (P5-T5d, signalements) |
+| GET | `/bot/review?lang` | agent (D8, `CanFollowBot`), 404 sinon | « Relire et mettre en ligne » : ce qui bloque, ce qui est à vérifier, ce que les visiteurs verront de différent | **Existe** (P5-T6c) |
+| POST | `/bot/publish` | D11 (`CanPublishBot`), clé d'accès signée pour ce contenu, 403 sinon | Mettre en ligne le contenu relu ; 409 si un texte a changé depuis, 422 si la note est refusée | **Existe** (P5-T6c) |
 | POST | `/bot/reports/{id}` | D10 (`CanEditBot`), 404 sinon | Dire la suite donnée à un signalement, une seule fois | **Existe** (P5-T5d) |
 | GET/POST | `/bot/…` | viewer (lecture), agent (arrêt, signalement), kb_editor, admin | Éditeur du bot (droits par geste : BOT §10) | **Prévu** (P5-T5 à P5-T8) |
 | GET/POST | `/c/{number}/erase` | admin (D3, avec ré-authentification) | Effacer la personne d'une demande : ce qui part et ce qui reste, puis `store::erasure::erase` | **Existe** (P2-T8b2) |

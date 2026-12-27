@@ -38,6 +38,7 @@ mod bot_page;
 mod bot_panel;
 mod bot_plan;
 mod bot_preview;
+mod bot_publish;
 mod bot_reports;
 mod bot_switch;
 mod bot_todo;
@@ -581,6 +582,8 @@ fn build(
                 .post(bot_reports::send)
                 .layer(DefaultBodyLimit::max(limits::BOT_REPORT_FORM_MAX_BYTES)),
         )
+        .route("/bot/review", get(bot_publish::page))
+        .route("/bot/publish", post(bot_publish::publish).layer(DefaultBodyLimit::max(limits::BOT_PUBLISH_MAX_BYTES)))
         .route("/bot/todo", get(bot_todo::todo))
         .route(
             "/bot/reports/{id}",
