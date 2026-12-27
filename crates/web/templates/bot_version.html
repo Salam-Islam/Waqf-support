@@ -9,6 +9,9 @@
 {% include "bot_version_line.html" %}
 </div>
 </header>
+{%- if back %}
+<p><a class="button button-neutral" href="/bot/history/{{ line.v.number }}/back">{{ tr.msg("back-open") }}</a></p>
+{%- endif %}
 {%- match shown %}
 {%- when Shown::Redacted %}
 {%- when Shown::Unreadable %}

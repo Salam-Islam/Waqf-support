@@ -9,6 +9,9 @@
 <h1>{{ tr.msg("publish-title") }}</h1>
 </div>
 </header>
+{%- if let Some(key) = told %}
+<p role="status" tabindex="-1" autofocus>{{ tr.msg(key) }}</p>
+{%- endif %}
 {%- match sheet %}
 {%- when None %}
 <p>{{ tr.msg("publish-empty") }}</p>
@@ -42,15 +45,8 @@
 {% include "bot_late.html" %}
 {%- endif %}
 {%- endif %}
-{%- if let Some(reasons) = sheet.second %}
-<h2>{{ tr.msg("publish-second") }}</h2>
-<p>{{ tr.msg("publish-second-why") }}</p>
-<ul>
-{%- for reason in reasons %}
-<li>{{ tr.msg(reason) }}</li>
-{%- endfor %}
-</ul>
-{%- endif %}
+{%- let second = &sheet.second %}
+{% include "bot_second.html" %}
 {%- match sheet.since %}
 {%- when Some(version) %}
 <h2>{{ tr.msg("publish-changes") }}</h2>
@@ -82,6 +78,13 @@
 <h2>{{ tr.msg("publish-do") }}</h2>
 <p id="publish-why">{{ tr.msg(why) }}</p>
 <p><button class="btn" type="button" disabled aria-describedby="publish-why">{{ tr.msg("publish-do") }}</button></p>
+{%- when Go::Approved %}
+<h2>{{ tr.msg("publish-do") }}</h2>
+<p>{{ tr.msg("approve-next") }}</p>
+{%- when Go::Approve(digest) %}
+{%- let live = sheet.version.unwrap_or_default() %}
+{%- let next = format!("{}&approved={}", sheet.here(), digest.to_hex()) %}
+{% include "bot_approve.html" %}
 {%- when Go::Sign(digest) %}
 <h2>{{ tr.msg("publish-do") }}</h2>
 <form id="bot-gesture" class="response-form" method="post" action="/bot/publish" data-next="/bot/history?done=1" data-error='{{ tr.msg("bot-gesture-error") }}' data-conflict='{{ tr.msg("publish-stale") }}' data-locked='{{ tr.msg("bot-gesture-locked") }}' data-note='{{ tr.msg("publish-note-refused") }}' data-quota='{{ tr.msg("publish-quota") }}' data-approval='{{ tr.msg("publish-blocked-second") }}' data-discarded='{{ tr.msg("publish-discarded") }}'>

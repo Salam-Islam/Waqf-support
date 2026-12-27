@@ -8,7 +8,8 @@ mod common;
 
 use common::{CHECK_VIOLATION, INSUFFICIENT_PRIVILEGE, as_role};
 use domain::authz::{
-    CanEditBot, CanPublishBot, can_administer_bot, can_edit_bot, can_edit_shared_responses, can_publish_bot,
+    CanEditBot, CanPublishBot, can_administer_bot, can_edit_bot, can_edit_shared_responses, can_follow_bot,
+    can_publish_bot,
 };
 use domain::bot::Message;
 use domain::bot::graph::{BlockId, BlockKind, Button, FlowId, FlowKind, GraphDraft, GraphOp};
@@ -18,8 +19,9 @@ use domain::{AgentId, BotOpId, Locale, ResponseId, Timestamp, limits};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use store::bot::{self, BotStoreError, Live};
-use store::bot_approval::SecondPersonPolicy;
+use store::bot_approval::{self, SecondPersonPolicy};
 use store::bot_exchange::{self, ExportOf};
+use store::bot_history::Kept as Shown;
 use store::bot_key::BotKey;
 use store::bot_live::{self, Loaded};
 use store::bot_redact;
@@ -176,6 +178,12 @@ async fn digest_of(pool: &PgPool, number: i64) -> R<ContentDigest> {
     Ok(ContentDigest::parse_hex(&bytes.iter().map(|b| format!("{b:02x}")).collect::<String>())?)
 }
 
+/// La version en ligne ; 0 sans version.
+async fn live(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    let live: i64 = sqlx::query_scalar("SELECT coalesce(version, 0) FROM bot_live").fetch_one(pool).await?;
+    Ok(u64::try_from(live).unwrap_or(0))
+}
+
 async fn rollback_with(
     pool: &PgPool,
     n: u32,
@@ -189,6 +197,7 @@ async fn rollback_with(
     let ask = Rollback {
         op: op(n).map_err(fail)?,
         target,
+        live: live(pool).await?,
         seen,
         note: Message::parse("Retour.").map_err(|_| BotStoreError::Corrupt)?,
     };
@@ -1260,5 +1269,73 @@ async fn ac_p5_t15_image_kept_while_version_cites_it() -> R {
     drop(conn);
     assert_eq!(redact(&pool, 5).await?, Ok(()));
     assert_eq!((linked().await?, purged().await?), (vec![], 1), "plus aucune version");
+    Ok(())
+}
+
+/// La page qui propose un retour montre les deux contenus, l'empreinte à signer et si une deuxième personne est demandée,
+/// comme le retour lui-même.
+#[tokio::test]
+async fn ac_p5_t6_rollback_page_shows_both_versions() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let reader = can_follow_bot(&testkit::active_principal(AgentId::parse(KB)?, Role::Agent)?)?;
+    let links = allowed()?;
+    let look = async |target: u64, second, links: &AllowedLinks| -> R<Option<bot_rollback::Proposal>> {
+        let mut conn = pool.acquire().await?;
+        Ok(bot_rollback::propose(&mut conn, &reader, target, Rules { allowed: links, second }, now()?).await?)
+    };
+    use SecondPersonPolicy::{Always, Never, Risky};
+    for none in [0, 2, 3, u64::MAX] {
+        assert_eq!(look(none, Risky, &links).await?, None, "{none}");
+    }
+    let found = look(1, Risky, &links).await?.ok_or("rien")?;
+    assert_eq!((found.live, found.second, found.link_refused, found.approvals.len()), (2, false, false, 0));
+    let (Shown::Content(before), Shown::Content(after)) = (&found.before, &found.after) else {
+        return Err("illisible".into());
+    };
+    assert_eq!(after.digest, digest_of(&pool, 1).await?);
+    assert_eq!(before.digest, digest_of(&pool, 2).await?);
+    for (policy, asked) in [(Never, false), (Always, true)] {
+        assert_eq!(look(1, policy, &links).await?.ok_or("rien")?.second, asked, "{policy:?}");
+    }
+    assert!(look(1, Risky, &AllowedLinks::default()).await?.ok_or("rien")?.link_refused);
+
+    // Une version de plus : la première n'est plus celle juste avant.
+    assert_eq!(rollback(&pool, 5, 1).await?, 3);
+    assert_eq!(look(1, Risky, &links).await?.map(|p| (p.live, p.second)), Some((3, true)));
+    assert_eq!(look(1, Never, &links).await?.map(|p| p.second), Some(false));
+    assert_eq!(look(2, Risky, &links).await?.map(|p| p.second), Some(false));
+    let approver = can_publish_bot(&testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?)?;
+    let seen = digest_of(&pool, 1).await?;
+    let session = sign(&pool, ADMIN, ReauthPurpose::BotApprove(seen)).await?;
+    let key = BotKey { session: &session, token: &TOKEN };
+    bot_approval::approve(&mut *pool.acquire().await?, &approver, key, (seen, live(&pool).await?), now()?).await?;
+    let given = look(1, Risky, &links).await?.ok_or("rien")?.approvals;
+    assert_eq!(given.iter().map(|a| (a.by.to_string(), a.counts)).collect::<Vec<_>>(), [(ADMIN.to_owned(), true)]);
+
+    // Textes réécrits en base : dit illisible, sans empreinte à signer.
+    sqlx::raw_sql("ALTER TABLE bot_versions DISABLE TRIGGER USER; UPDATE bot_versions SET note = 'x' WHERE number = 1")
+        .execute(&pool)
+        .await?;
+    let found = look(1, Risky, &links).await?.ok_or("rien")?;
+    assert_eq!((found.after, found.approvals), (Shown::Unreadable, vec![]));
+    Ok(())
+}
+
+/// Une autre version mise en ligne depuis la page : le retour l'effacerait sans que personne l'ait vu, il est refusé.
+#[tokio::test]
+async fn ac_p5_t6_rollback_needs_the_version_shown() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let seen = digest_of(&pool, 1).await?;
+    let links = allowed()?;
+    for (shown, said) in [(3, Err(BotStoreError::Changed)), (2, Ok(3))] {
+        let ask = Rollback { op: op(20)?, target: 1, live: shown, seen, note: Message::parse("Retour.")? };
+        let session = sign(&pool, KB, ReauthPurpose::BotRollback(seen)).await?;
+        let key = BotKey { session: &session, token: &TOKEN };
+        let mut conn = pool.acquire().await?;
+        let done = bot_rollback::rollback(&mut conn, None, &publisher()?, key, ask, rules(&links), now()?).await;
+        assert_eq!(done, said, "{shown}");
+    }
     Ok(())
 }

@@ -1,0 +1,60 @@
+{#- Revenir à une version (P5-T6d, BOT §13) : la page est la confirmation, la clé d'accès la signature. Le bouton plein laisse la version en ligne. #}
+{% extends "page.html" %}
+{% block title %}{{ tr.with("back-title", number) }} · {% endblock %}
+{% block main_attrs %} class="corps"{% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/bot/history/{{ number }}">{{ tr.with("bot-log-version", number) }}</a></p>
+<h1>{{ tr.with("back-title", number) }}</h1>
+</div>
+</header>
+{%- if let Some(key) = told %}
+<p role="status" tabindex="-1" autofocus>{{ tr.msg(key) }}</p>
+{%- endif %}
+{% include "bot_state.html" %}
+<p>{{ tr.msg("back-help") }}</p>
+{% include "bot_second.html" %}
+{%- if compared %}
+<h2>{{ tr.msg("publish-changes") }}</h2>
+<p class="hint">{{ tr.with("publish-since", live) }}</p>
+{%- if go == Go::Same %}
+<p>{{ tr.msg("bot-log-same") }}</p>
+{%- endif %}
+{%- else %}
+<h2>{{ tr.msg("bot-log-content") }}</h2>
+<p>{{ tr.msg("bot-log-uncompared") }}</p>
+{%- endif %}
+{% include "bot_changes.html" %}
+{%- match go %}
+{%- when Go::Same | Go::First(_) %}
+{%- when Go::ReadOnly %}
+<h2>{{ tr.msg("back-do") }}</h2>
+<p>{{ tr.msg("publish-read-only") }}</p>
+{%- when Go::Blocked(why) %}
+<h2>{{ tr.msg("back-do") }}</h2>
+<p role="alert" class="form-error">{{ tr.msg(why) }}</p>
+{%- when Go::Approved %}
+<h2>{{ tr.msg("back-do") }}</h2>
+<p>{{ tr.msg("approve-next") }}</p>
+{%- when Go::Approve(digest) %}
+{%- let next = format!("{}?approved={}", self.here(), digest.to_hex()) %}
+{% include "bot_approve.html" %}
+{%- when Go::Sign(digest) %}
+<h2>{{ tr.msg("back-do") }}</h2>
+<div class="laisser">
+<p><a class="button" href="/bot/history">{{ tr.with("back-leave", live) }}</a></p>
+<form id="bot-gesture" class="response-form" method="post" action="/bot/rollback" data-next="/bot/history?done=1" data-error='{{ tr.msg("bot-gesture-error") }}' data-conflict='{{ tr.msg("back-stale") }}' data-locked='{{ tr.msg("bot-gesture-locked") }}' data-note='{{ tr.msg("publish-note-refused") }}' data-quota='{{ tr.msg("back-quota") }}' data-approval='{{ tr.msg("publish-blocked-second") }}' data-link='{{ tr.msg("back-link") }}' data-unreadable='{{ tr.msg("bot-log-unreadable") }}'>
+<input type="hidden" name="target" value="{{ number }}">
+<input type="hidden" name="live" value="{{ live }}">
+<input type="hidden" name="content" value="{{ digest.to_hex() }}">
+<label for="back-note">{{ tr.msg("publish-note") }}</label>
+<p class="hint" id="back-note-help">{{ tr.msg("back-note-help") }}</p>
+<textarea id="back-note" name="note" rows="2" maxlength="{{ limits::BOT_MESSAGE_MAX_CHARS }}" required dir="auto" aria-describedby="back-note-help">{{ tr.with("back-note", number) }}</textarea>
+<p data-after-reauth hidden><button class="button-neutral">{{ tr.with("back-title", number) }}</button></p>
+</form>
+{% include "reauth_form.html" %}
+</div>
+<p id="enrol-status" aria-live="polite"></p>
+{%- endmatch %}
+{% endblock %}

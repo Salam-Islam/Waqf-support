@@ -19,6 +19,7 @@ mod admin_team_invite;
 mod admin_team_member;
 mod assets;
 mod attachment;
+mod bot_back;
 mod bot_canvas;
 mod bot_cards;
 mod bot_changes;
@@ -130,6 +131,7 @@ use domain::limits;
 use domain::ports::{BlobStore, Clock, TaskHealth};
 use domain::service_settings::ServiceSettings;
 use sqlx::PgPool;
+use store::bot_approval::SecondPersonPolicy;
 use store::service_settings::Live;
 use tower_http::limit::RequestBodyLimitLayer;
 use webauthn_rs::prelude::{Url, Webauthn, WebauthnBuilder};
@@ -209,6 +211,8 @@ struct AppState {
     contact_form: Option<Arc<contact_form::Desk>>,
     /// Bot public (P5-T4) ; sans lui, son adresse mène au formulaire.
     bot: Option<bot_page::Source>,
+    /// Quand la mise en ligne du bot demande l'accord d'une deuxième personne (P5-T6e).
+    bot_second: SecondPersonPolicy,
 }
 
 /// Ce que l'application sert en plus ; par défaut, rien de tout cela.
@@ -224,6 +228,8 @@ pub struct Options {
     pub contact_form: Option<ContactForm>,
     /// Bot public (P5-T4), éteint sauf réglage ; il n'est servi qu'avec le formulaire.
     pub bot: BotSource,
+    /// Accord d'une deuxième personne avant de mettre le bot en ligne (P5-T6e) ; changements à risque sauf réglage.
+    pub bot_second: SecondPersonPolicy,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -309,6 +315,17 @@ pub fn router_with_bot(
     build(settings, pool, clock, None, Shared::default(), options)
 }
 
+/// L'application web seule, avec ce réglage de la deuxième personne et la base lue au rôle `app_ro` (tests de P5-T6).
+pub fn router_with_second_person(
+    settings: Settings,
+    pool: PgPool,
+    clock: Arc<dyn Clock + Send + Sync>,
+    bot_second: SecondPersonPolicy,
+    reports: Option<PgPool>,
+) -> Result<Router, RouterError> {
+    build(settings, pool, clock, None, Shared::default(), Options { bot_second, reports, ..Options::default() })
+}
+
 /// L'application web seule, dont les flux `/events` reçoivent ce qui est publié dans `changes` (tests du temps réel).
 pub fn router_with_changes(
     settings: Settings,
@@ -379,6 +396,7 @@ fn build(
         help: Arc::new(help_media::Help::new(options.help)),
         contact_form,
         bot,
+        bot_second: options.bot_second,
         kb_previews: Arc::new(tokio::sync::Semaphore::new(limits::ARTICLE_PREVIEWS_MAX)),
         bot_previews: Arc::new(tokio::sync::Semaphore::new(limits::BOT_PREVIEWS_MAX)),
         exports: Arc::new(rate_limit::RateLimiter::report_export()),
@@ -574,6 +592,7 @@ fn build(
         .route("/bot/choices", get(bot_choices::page))
         .route("/bot/history", get(bot_history::list))
         .route("/bot/history/{number}", get(bot_history::version))
+        .route("/bot/history/{number}/back", get(bot_back::page))
         .route("/bot/stop", post(bot_switch::stop).layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)))
         .route(
             "/bot/resume",
@@ -587,6 +606,8 @@ fn build(
         )
         .route("/bot/review", get(bot_publish::page))
         .route("/bot/publish", post(bot_publish::publish).layer(DefaultBodyLimit::max(limits::BOT_PUBLISH_MAX_BYTES)))
+        .route("/bot/rollback", post(bot_back::rollback).layer(DefaultBodyLimit::max(limits::BOT_PUBLISH_MAX_BYTES)))
+        .route("/bot/approve", post(bot_publish::approve).layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)))
         .route("/bot/todo", get(bot_todo::todo))
         .route(
             "/bot/reports/{id}",

@@ -35,6 +35,7 @@ use serde::Deserialize;
 use sqlx::Connection;
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPoolOptions};
 use store::ack::AutoAcks;
+use store::bot_approval::SecondPersonPolicy;
 use store::contact_export::{Bounds, Target, Who};
 use store::mailboxes::{MailboxConfig, MailboxError};
 use store::send_mode::Waiting;
@@ -127,6 +128,9 @@ struct Config {
     /// Bot public (P5-T4) : `off` (absent : pareil), `example` (bot d'exemple du dépôt) ou `live` (version en ligne). Sans effet sans `widget_enabled`.
     #[serde(default)]
     bot_source: Option<String>,
+    /// Accord d'une deuxième personne avant de mettre le bot en ligne (P5-T6e) : `risky` (absent : pareil), `always` ou `never`.
+    #[serde(default)]
+    bot_second_person: Option<String>,
     /// Délai d'annulation d'une réponse, en secondes (P1-T9c5) : de 0 (aucune annulation) à 30. Absent : 10.
     #[serde(default)]
     reply_cancel_secs: Option<u64>,
@@ -235,6 +239,19 @@ fn help_center(config: &Config) -> Result<web::HelpCenter> {
 /// Le réglage `bot_source` de la configuration.
 fn bot_source(config: &Config) -> Result<web::BotSource> {
     Ok(config.bot_source.as_deref().map(web::BotSource::parse).transpose()?.unwrap_or_default())
+}
+
+/// Le rappel écrit au journal à chaque démarrage quand la règle des deux personnes est levée.
+fn weakened(policy: SecondPersonPolicy) -> Option<&'static str> {
+    (policy == SecondPersonPolicy::Never).then_some(
+        "bot_second_person = \"never\" : une seule personne suffit pour mettre en ligne un changement à risque du bot",
+    )
+}
+
+/// Le réglage `bot_second_person` de la configuration.
+fn bot_second_person(config: &Config) -> Result<SecondPersonPolicy> {
+    let Some(value) = config.bot_second_person.as_deref() else { return Ok(SecondPersonPolicy::default()) };
+    SecondPersonPolicy::parse(value).context("bot_second_person : \"risky\", \"always\" ou \"never\"")
 }
 
 /// La version en ligne ne se montre qu'après comparaison avec le journal d'audit, lu au rôle `app_ro`.
@@ -1454,6 +1471,10 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     log_help_center(help);
     let contact_form = contact_form(&config)?;
     let bot = bot_source(&config)?;
+    let bot_second = bot_second_person(&config)?;
+    if let Some(warning) = weakened(bot_second) {
+        tracing::warn!("{warning}");
+    }
     let settings = web::Settings {
         public_origin: web::PublicOrigin::parse(&config.public_origin)?,
         csrf_key: web::CsrfKey::from_hex(&secret("csrf_key")?)?,
@@ -1618,7 +1639,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     check_bot_reader(bot, reports.is_some())?;
     let clock = Arc::new(web::SystemClock);
     let shared = web::Shared { changes, service: Some(live) };
-    let options = web::Options { blobs, reports, help, contact_form, bot };
+    let options = web::Options { blobs, reports, help, contact_form, bot, bot_second };
     let app = web::router_with_tasks(settings, pool, clock, Arc::new(health), shared, options)?;
     let listen = config.listen;
     let listener = tokio::net::TcpListener::bind(listen).await.context("écoute impossible")?;
@@ -2769,6 +2790,34 @@ mod tests {
         }
         for bad in ["", "on", "Public", "true"] {
             assert!(help_center(&parse_config(&format!("help_center = \"{bad}\"\n{dev}"))?.0).is_err(), "{bad}");
+        }
+        Ok(())
+    }
+
+    /// P5-T6e : l'accord d'une deuxième personne ne s'enlève que par une ligne écrite exprès ; une faute empêche de démarrer.
+    #[test]
+    fn ac_p5_t6_second_person_setting() -> anyhow::Result<()> {
+        use super::{
+            SecondPersonPolicy::{Always, Never, Risky},
+            bot_second_person,
+        };
+        let dev = include_str!("../../../deploy/dev/config.toml");
+        for shipped in [dev, include_str!("../../../deploy/staging/config.toml")] {
+            assert_eq!(bot_second_person(&parse_config(shipped)?.0)?, Risky);
+        }
+        for (value, expected) in [("risky", Risky), ("always", Always), ("never", Never)] {
+            assert_eq!(
+                bot_second_person(&parse_config(&format!("bot_second_person = \"{value}\"\n{dev}"))?.0)?,
+                expected
+            );
+        }
+        let warned = [Risky, Always, Never].map(|policy| super::weakened(policy).is_some());
+        assert_eq!(warned, [false, false, true]);
+        for bad in ["", "off", "Never", "false"] {
+            assert!(
+                bot_second_person(&parse_config(&format!("bot_second_person = \"{bad}\"\n{dev}"))?.0).is_err(),
+                "{bad}"
+            );
         }
         Ok(())
     }

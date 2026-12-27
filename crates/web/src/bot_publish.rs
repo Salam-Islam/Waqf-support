@@ -1,6 +1,6 @@
 //! « Relire et mettre en ligne » (P5-T6c, BOT §6.1 et §13). `GET /bot/review` montre à qui suit le bot (D8) ce qui bloque, ce
 //! qui est à vérifier et ce que les visiteurs verront de différent ; `POST /bot/publish` met ce contenu en ligne, signé par la
-//! clé d'accès d'une personne qui en a le droit (D11). Toutes les règles sont dans `store::bot_review`, qui refait la
+//! clé d'accès d'une personne qui en a le droit (D11). `POST /bot/approve` donne l'accord d'une deuxième personne (P5-T6e). Toutes les règles sont dans `store::bot_review`, qui refait la
 //! relecture ; ici, seulement ce qui s'affiche.
 
 use askama::Template;
@@ -8,16 +8,16 @@ use axum::Json;
 use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::authz::{CanFollowBot, can_follow_bot, can_publish_bot};
+use domain::authz::{CanFollowBot, Principal, can_follow_bot, can_publish_bot};
 use domain::bot::Message;
 use domain::bot::graph::risk::Shown;
 use domain::bot::graph::second_person::SecondPerson;
 use domain::bot::graph::{BlockId, Flow, Graph};
-use domain::{BotOpId, Locale, ResponseId, limits};
+use domain::{AgentId, BotOpId, Locale, ResponseId, limits};
 use kb::bot_format::CitedResponse;
 use serde::Deserialize;
 use store::bot::BotStoreError;
-use store::bot_approval::SecondPersonPolicy;
+use store::bot_approval::{self, Approval, SecondPersonPolicy};
 use store::bot_history::{self, Kept};
 use store::bot_key::BotKey;
 use store::bot_proposal::{Proposal, Ready, propose};
@@ -31,8 +31,9 @@ use crate::bot_history::{content, not_found};
 use crate::bot_names::{Cited, ReadError, cited_responses};
 use crate::bot_page::LANGUAGES;
 use crate::bot_switch::{self, Switch};
+use crate::help_history::parameter;
 use crate::i18n::Tr;
-use crate::inbox::Nav;
+use crate::inbox::{Nav, iso_minute};
 use crate::login::refused;
 use crate::reauth::token;
 use crate::response_list::language_name;
@@ -64,7 +65,7 @@ struct Choice {
 
 /// Où en est la mise en ligne.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Go {
+pub(crate) enum Go {
     /// Rien ne change pour les visiteurs.
     Same,
     /// Le bouton reste visible ; la clé de la phrase qui dit pourquoi il ne sert pas.
@@ -74,6 +75,22 @@ enum Go {
     /// Jamais mis en ligne : la première version se crée sur le serveur, avec cette empreinte.
     First(ContentDigest),
     Sign(ContentDigest),
+    /// Il manque l'accord d'une deuxième personne : ce compte peut donner le sien, qu'une autre mettra en ligne.
+    Approve(ContentDigest),
+    /// Son accord est donné : la suite est à une autre personne.
+    Approved,
+}
+
+/// L'accord d'une deuxième personne : pourquoi il est demandé, et ceux déjà donnés.
+pub(crate) struct Second {
+    pub(crate) reasons: Vec<&'static str>,
+    pub(crate) given: Vec<Given>,
+}
+
+pub(crate) struct Given {
+    pub(crate) approval: Approval,
+    pub(crate) datetime: Option<String>,
+    pub(crate) mine: bool,
 }
 
 struct Sheet {
@@ -87,10 +104,12 @@ struct Sheet {
     fix: Vec<Spot>,
     check: Vec<Spot>,
     late: Vec<Answer>,
-    /// Les raisons, quand l'accord d'une deuxième personne est demandé.
-    second: Option<Vec<&'static str>>,
+    /// `None` : une personne suffit.
+    second: Option<Second>,
     /// La version comparée ; `None` : tout le contenu est donné.
     since: Option<u64>,
+    /// La version en ligne ; `None` : jamais mis en ligne.
+    version: Option<u64>,
     /// Il y a une version en ligne, mais elle ne se lit plus.
     uncompared: bool,
     changes: Vec<Change>,
@@ -98,6 +117,13 @@ struct Sheet {
     same: bool,
     go: Go,
     note: String,
+}
+
+impl Sheet {
+    /// Cette page, avec ses langues.
+    fn here(&self) -> String {
+        format!("/bot/review?lang={}", self.codes.replace(',', "&lang="))
+    }
 }
 
 #[derive(Template)]
@@ -109,6 +135,8 @@ struct Page<'a> {
     purpose: &'static str,
     /// `None` : rien n'est en préparation.
     sheet: Option<Sheet>,
+    /// La personne vient de donner son accord : a-t-il été gardé pour ce qui est montré ?
+    told: Option<&'static str>,
 }
 
 fn reason_key(reason: SecondPerson) -> &'static str {
@@ -219,22 +247,42 @@ fn second(ready: &Ready, policy: SecondPersonPolicy) -> Option<Vec<&'static str>
     match policy {
         SecondPersonPolicy::Never => None,
         SecondPersonPolicy::Risky if reasons.is_empty() => None,
+        SecondPersonPolicy::Always if reasons.is_empty() => Some(vec!["publish-second-always"]),
         SecondPersonPolicy::Risky | SecondPersonPolicy::Always => Some(reasons),
     }
 }
 
-/// `same` : comparé à la version en ligne, rien ne change.
-fn go(ready: &Ready, (version, same): (Option<u64>, bool), publishes: bool, approved: bool) -> Go {
+/// `same` : comparé à la version en ligne, rien ne change. `needs` : l'accord d'une deuxième personne est demandé.
+pub(crate) fn go(ready: &Ready, (version, same): (Option<u64>, bool), reader: Option<AgentId>, needs: bool) -> Go {
     match ready {
         Ready::No => Go::Blocked("publish-blocked-fix"),
         Ready::TooLarge => Go::Blocked("publish-blocked-large"),
         Ready::Unreadable => Go::Blocked("publish-unread"),
         Ready::Yes { digest, .. } if version.is_none() => Go::First(*digest),
         Ready::Yes { .. } if same => Go::Same,
-        Ready::Yes { .. } if !publishes => Go::ReadOnly,
-        Ready::Yes { .. } if !approved => Go::Blocked("publish-blocked-second"),
-        Ready::Yes { digest, .. } => Go::Sign(*digest),
+        Ready::Yes { digest, approvals, .. } => match reader {
+            None => Go::ReadOnly,
+            Some(_) if !needs || approvals.iter().any(|a| a.counts) => Go::Sign(*digest),
+            Some(reader) if approvals.iter().any(|a| a.by == reader) => Go::Approved,
+            Some(_) => Go::Approve(*digest),
+        },
     }
+}
+
+/// Ce que dit la page juste après un accord donné au contenu `approved` (l'adresse peut être envoyée à un collègue). Un
+/// contenu changé pendant la signature en demande un autre.
+pub(crate) fn told(go: &Go, approved: &str) -> Option<&'static str> {
+    match go {
+        Go::Approved => Some("approve-done"),
+        Go::Approve(shown) if shown.to_hex() != approved => Some("approve-changed"),
+        _ => None,
+    }
+}
+
+pub(crate) fn given(ready: &Ready, reader: AgentId) -> Vec<Given> {
+    let Ready::Yes { approvals, .. } = ready else { return Vec::new() };
+    let one = |a: &Approval| Given { datetime: iso_minute(&a.at), mine: a.by == reader, approval: a.clone() };
+    approvals.iter().map(one).collect()
 }
 
 struct Read {
@@ -252,12 +300,13 @@ fn first() -> Vec<Locale> {
 async fn read(
     state: &AppState,
     cap: &CanFollowBot,
-    principal: &domain::authz::Principal,
+    principal: &Principal,
     asked: Option<&[Locale]>,
 ) -> Result<Option<Read>, ReadError> {
     let s = bot_switch::read(state, cap, principal).await?;
     let mut conn = state.pool.acquire().await?;
-    let found = propose(&mut conn, cap, (asked, &first()), &state.settings.allowed_links).await?;
+    let (links, now) = (&state.settings.allowed_links, state.clock.now());
+    let found = propose(&mut conn, cap, (asked, &first()), links, now).await?;
     let Some(proposal) = found.filter(|p| !p.draft.graph().flows().is_empty()) else { return Ok(None) };
     let before = match proposal.version {
         Some(version) => bot_history::content(&mut conn, cap, version).await?,
@@ -288,7 +337,7 @@ fn titles(cited: &[CitedResponse]) -> Titles {
     cited.iter().map(|c| (c.id, c.title.as_str().to_owned())).collect()
 }
 
-fn sheet(state: &AppState, read: Read, publishes: bool, tr: &Tr<'_>) -> Result<Sheet, ReadError> {
+fn sheet(state: &AppState, read: Read, principal: &Principal, tr: &Tr<'_>) -> Result<Sheet, ReadError> {
     let Read { s, proposal: p, before, cited } = read;
     let (graph, served) = (p.draft.graph(), p.languages.as_slice());
     let names = cited.names(tr);
@@ -312,7 +361,8 @@ fn sheet(state: &AppState, read: Read, publishes: bool, tr: &Tr<'_>) -> Result<S
     }
     mark_unserved(&mut changes, served, tr);
     let long_ago = state.clock.now().checked_sub(limits::BOT_TRANSLATION_LATE_AFTER)?;
-    let second = second(&p.ready, SecondPersonPolicy::default()).filter(|_| p.version.is_some());
+    let second = second(&p.ready, state.bot_second).filter(|_| p.version.is_some());
+    let reader = can_publish_bot(principal).ok().map(|cap| cap.agent());
     let same = old.is_some() && changes.is_empty() && p.ready != Ready::Unreadable;
     let choices =
         LANGUAGES.iter().map(|(code, ..)| Choice { code, name: language_name(tr, code), served: speaks(served, code) });
@@ -327,9 +377,10 @@ fn sheet(state: &AppState, read: Read, publishes: bool, tr: &Tr<'_>) -> Result<S
         late: late(p.late.as_deref().unwrap_or_default(), served, long_ago, &titles(&p.cited), tr),
         same,
         since: p.version.filter(|_| old.is_some()),
+        version: p.version,
         uncompared: p.version.is_some() && old.is_none(),
-        go: go(&p.ready, (p.version, same), publishes, second.is_none()),
-        second,
+        go: go(&p.ready, (p.version, same), reader, second.is_some()),
+        second: second.map(|reasons| Second { reasons, given: given(&p.ready, principal.agent()) }),
         note: note(&changes, tr),
         changes,
         authors: p.authors,
@@ -351,14 +402,19 @@ pub(crate) async fn page(
     RawQuery(query): RawQuery,
 ) -> Response {
     let Ok(cap) = can_follow_bot(&principal) else { return not_found() };
+    let approved = parameter(query.as_deref(), "approved");
     let read = match read(&state, &cap, &principal, asked(query.as_deref()).as_deref()).await {
         Ok(read) => read,
         Err(error) => return failed(&error),
     };
-    let publishes = can_publish_bot(&principal).is_ok();
     with_nav(&state, &headers, &principal, "/bot", |tr, csrf_token, nav| {
-        match read.map(|read| sheet(&state, read, publishes, &tr)).transpose() {
-            Ok(sheet) => render(&Page { purpose: "bot_publish", sheet, tr, nav, csrf_token }),
+        match read.map(|read| sheet(&state, read, &principal, &tr)).transpose() {
+            Ok(sheet) => {
+                let approves = sheet.as_ref().is_some_and(|sheet| matches!(sheet.go, Go::Approve(_)));
+                let purpose = if approves { "bot_approve" } else { "bot_publish" };
+                let told = sheet.as_ref().zip(approved.as_deref()).and_then(|(sheet, seen)| told(&sheet.go, seen));
+                render(&Page { purpose, sheet, told, tr, nav, csrf_token })
+            }
             Err(error) => failed(&error),
         }
     })
@@ -375,6 +431,7 @@ fn failure(error: &BotStoreError) -> (StatusCode, Option<&'static str>) {
         | BotStoreError::Conflict
         | BotStoreError::Changed
         | BotStoreError::NotReady
+        | BotStoreError::Redacted
         | BotStoreError::TooLarge => return (StatusCode::CONFLICT, None),
         BotStoreError::Denied => return (StatusCode::FORBIDDEN, None),
         BotStoreError::Busy => return (StatusCode::SERVICE_UNAVAILABLE, None),
@@ -382,8 +439,9 @@ fn failure(error: &BotStoreError) -> (StatusCode, Option<&'static str>) {
         BotStoreError::Quota => "quota",
         BotStoreError::NeedsApproval => "approval",
         BotStoreError::Discarded => "discarded",
+        BotStoreError::LinkRefused => "link",
         error => {
-            tracing::error!(%error, "mise en ligne du bot : erreur");
+            tracing::error!(%error, "mise en ligne, accord ou retour du bot : erreur");
             return (StatusCode::INTERNAL_SERVER_ERROR, None);
         }
     };
@@ -427,14 +485,46 @@ pub(crate) async fn publish(
     };
     let Some(token) = token(&headers) else { return refused(&state, &headers) };
     let done = async {
-        let (key, second) = (BotKey { session: &session, token: &token }, SecondPersonPolicy::default());
+        let (key, second) = (BotKey { session: &session, token: &token }, state.bot_second);
         let rules = Rules { allowed: &state.settings.allowed_links, second };
         let mut conn = state.pool.acquire().await?;
         bot_review::publish(&mut conn, &cap, key, ask, rules, state.clock.now()).await
     };
-    let error = match done.await {
-        Ok(_) => return no_store(StatusCode::NO_CONTENT.into_response()),
-        Err(BotStoreError::KeyRequired) => return refused(&state, &headers),
+    answer(&state, &headers, done.await.map(|_| ()))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ApproveRequest {
+    /// La version en ligne montrée.
+    live: String,
+    /// Empreinte montrée.
+    content: String,
+}
+
+/// L'accord au contenu relu. Il ne met rien en ligne et ne vaut que pour ce contenu.
+pub(crate) async fn approve(
+    State(state): State<AppState>,
+    Signed { session, principal }: Signed,
+    headers: HeaderMap,
+    Json(req): Json<ApproveRequest>,
+) -> Response {
+    let Ok(cap) = can_publish_bot(&principal) else { return StatusCode::FORBIDDEN.into_response() };
+    let (Ok(seen), Ok(live)) = (ContentDigest::parse_hex(&req.content), req.live.parse()) else {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    };
+    let Some(token) = token(&headers) else { return refused(&state, &headers) };
+    let done = async {
+        let key = BotKey { session: &session, token: &token };
+        let mut conn = state.pool.acquire().await?;
+        bot_approval::approve(&mut conn, &cap, key, (seen, live), state.clock.now()).await
+    };
+    answer(&state, &headers, done.await)
+}
+
+pub(crate) fn answer(state: &AppState, headers: &HeaderMap, done: Result<(), BotStoreError>) -> Response {
+    let error = match done {
+        Ok(()) => return no_store(StatusCode::NO_CONTENT.into_response()),
+        Err(BotStoreError::KeyRequired) => return refused(state, headers),
         Err(error) => error,
     };
     let (status, why) = failure(&error);
@@ -455,7 +545,7 @@ mod tests {
     use store::bot_proposal::Ready;
     use store::bot_review::ContentDigest;
 
-    use super::{BlockId, Go, asked, failure, go, note, reason_key, second};
+    use super::{AgentId, Approval, BlockId, Go, asked, failure, go, note, reason_key, second, told};
     use crate::bot_changes::{Change, Target};
     use crate::i18n::I18n;
 
@@ -467,30 +557,44 @@ mod tests {
 
     #[test]
     fn ac_p5_t6_what_the_button_says() -> R {
-        let (d, yes) = (digest()?, Ready::Yes { digest: digest()?, second: None });
+        let yes = |approvals| -> R<Ready> { Ok(Ready::Yes { digest: digest()?, second: None, approvals }) };
+        let me = AgentId::parse("0190a8f0-0000-7000-8000-00000000000a")?;
+        let other = AgentId::parse("0190a8f0-0000-7000-8000-00000000000b")?;
+        let approval =
+            |by, counts| Approval { by, name: "Salma".to_owned(), at: "2026-12-27 10:00".to_owned(), counts };
+        let (d, bare) = (digest()?, yes(vec![])?);
         let live = (Some(3), false);
         for (ready, key) in [
             (Ready::No, "publish-blocked-fix"),
             (Ready::TooLarge, "publish-blocked-large"),
             (Ready::Unreadable, "publish-unread"),
         ] {
-            assert_eq!(go(&ready, live, true, true), Go::Blocked(key));
-            assert_eq!(go(&ready, (None, false), false, true), Go::Blocked(key));
+            assert_eq!(go(&ready, live, Some(me), false), Go::Blocked(key));
+            assert_eq!(go(&ready, (None, false), None, false), Go::Blocked(key));
         }
-        assert_eq!(go(&yes, (None, false), false, true), Go::First(d));
-        assert_eq!(go(&yes, (Some(3), true), true, true), Go::Same);
-        assert_eq!(go(&yes, live, false, false), Go::ReadOnly);
-        assert_eq!(go(&yes, live, true, false), Go::Blocked("publish-blocked-second"));
-        assert_eq!(go(&yes, live, true, true), Go::Sign(d));
+        assert_eq!(go(&bare, (None, false), None, false), Go::First(d));
+        assert_eq!(go(&bare, (Some(3), true), Some(me), true), Go::Same);
+        assert_eq!(go(&bare, live, None, true), Go::ReadOnly);
+        assert_eq!(go(&bare, live, Some(me), false), Go::Sign(d));
+        assert_eq!(go(&bare, live, Some(me), true), Go::Approve(d));
+        // Son propre accord, ou celui d'une personne qu'on a invitée, ne suffit pas ; celui d'une autre, oui.
+        assert_eq!(go(&yes(vec![approval(me, false)])?, live, Some(me), true), Go::Approved);
+        assert_eq!(go(&yes(vec![approval(other, false)])?, live, Some(me), true), Go::Approve(d));
+        assert_eq!(go(&yes(vec![approval(me, false), approval(other, true)])?, live, Some(me), true), Go::Sign(d));
+        assert_eq!(told(&Go::Approved, &d.to_hex()), Some("approve-done"));
+        assert_eq!(told(&Go::Approve(d), "x"), Some("approve-changed"));
+        assert_eq!(told(&Go::Approve(d), &d.to_hex()), None, "l'adresse envoyée à qui doit encore donner le sien");
+        assert_eq!(told(&Go::Sign(d), "x"), None);
         Ok(())
     }
 
     #[test]
     fn ac_p5_t6_second_person_follows_the_setting() -> R {
-        let yes = |second| -> R<Ready> { Ok(Ready::Yes { digest: digest()?, second }) };
+        let yes = |second| -> R<Ready> { Ok(Ready::Yes { digest: digest()?, second, approvals: vec![] }) };
         let (none, link) = (yes(Some(BTreeSet::new()))?, yes(Some(BTreeSet::from([SecondPerson::Link])))?);
         assert_eq!(second(&none, Risky), None);
-        assert_eq!(second(&none, Always), Some(vec![]));
+        assert_eq!(second(&none, Always), Some(vec!["publish-second-always"]));
+        assert_eq!(second(&link, Always), Some(vec!["publish-second-link"]));
         assert_eq!(second(&link, Risky), Some(vec!["publish-second-link"]));
         assert_eq!(second(&link, Never), None);
         // Rien à comparer : demandé, comme à la mise en ligne.
@@ -533,6 +637,8 @@ mod tests {
             (BotStoreError::Quota, conflict(Some("quota"))),
             (BotStoreError::NeedsApproval, conflict(Some("approval"))),
             (BotStoreError::Discarded, conflict(Some("discarded"))),
+            (BotStoreError::LinkRefused, conflict(Some("link"))),
+            (BotStoreError::Redacted, conflict(None)),
             (BotStoreError::Denied, (StatusCode::FORBIDDEN, None)),
             (BotStoreError::Busy, (StatusCode::SERVICE_UNAVAILABLE, None)),
             (BotStoreError::Corrupt, (StatusCode::INTERNAL_SERVER_ERROR, None)),

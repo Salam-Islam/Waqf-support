@@ -10,13 +10,14 @@ use axum::http::{Request, StatusCode, header};
 use data_encoding::{BASE64URL_NOPAD, HEXLOWER};
 use domain::{AgentId, Timestamp, limits};
 use sqlx::PgPool;
+use store::bot_approval::SecondPersonPolicy;
 use store::bot_review::ContentDigest;
 use store::sessions::{self, ReauthPurpose, ReauthTokenHash};
 use testkit::FakeClock;
 use tower::ServiceExt;
 use web::client_ip::ClientIpSource;
 use web::session::new_session_token;
-use web::{BotSource, CsrfKey, IpHashKey, PublicOrigin, Settings};
+use web::{CsrfKey, IpHashKey, PublicOrigin, Settings};
 
 type R<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -25,6 +26,15 @@ const NOW: i64 = 1_796_000_000_000_000;
 const TOKEN: [u8; 32] = [9; 32];
 
 fn app(pool: &PgPool) -> R<Router> {
+    app_with(pool, SecondPersonPolicy::default())
+}
+
+fn app_with(pool: &PgPool, second: SecondPersonPolicy) -> R<Router> {
+    app_read(pool, second, None)
+}
+
+/// `reports` : la base lue au rôle `app_ro`, dont le journal d'audit.
+fn app_read(pool: &PgPool, second: SecondPersonPolicy, reports: Option<PgPool>) -> R<Router> {
     let origin = PublicOrigin::parse(ORIGIN)?;
     let settings = Settings {
         client_ip: ClientIpSource::parse("proxy", &origin)?,
@@ -38,7 +48,7 @@ fn app(pool: &PgPool) -> R<Router> {
         sla: domain::sla::SlaPolicy::default(),
     };
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
-    Ok(web::router_with_bot(settings, pool.clone(), clock, None, (BotSource::Off, None))?)
+    Ok(web::router_with_second_person(settings, pool.clone(), clock, second, reports)?)
 }
 
 struct Who {
@@ -404,7 +414,11 @@ async fn ac_p5_t6_review_blocks_what_is_not_ready() -> R {
     let (_, html) = get(&app, "/bot/review?lang=fr&lang=xx", &team.admin).await?;
     assert!(!html.contains("À corriger avant la mise en ligne"));
     assert!(html.contains("une langue servie est ajoutée ou retirée"));
-    assert!(html.contains("l’accord d’une deuxième personne manque") && Seen::of(&html).is_err());
+    assert!(html.contains("Donner votre accord") && Seen::of(&html).is_err());
+    assert!(
+        html.contains(r#"data-next="/bot/review?lang=fr&#38;approved="#),
+        "la même page, avec ses langues : {html}"
+    );
     assert!(html.contains(r#"value="fr" checked>"#) && html.contains(r#"value="ar">"#));
     Ok(())
 }
@@ -419,7 +433,7 @@ async fn ac_p5_t6_risky_change_needs_second_person() -> R {
     sqlx::query("UPDATE responses SET official = true").execute(&pool).await?;
     let (_, html) = get(&app, "/bot/review", &team.admin).await?;
     assert!(html.contains("Accord d’une deuxième personne") && html.contains("procédure officielle"), "{html}");
-    assert!(Seen::of(&html).is_err(), "aucune clé à signer sans l'accord");
+    assert!(Seen::of(&html).is_err(), "rien à mettre en ligne sans l'accord");
     // Une demande directe ne passe pas non plus.
     let digest = {
         let mut conn = pool.acquire().await?;
@@ -577,6 +591,252 @@ async fn ac_p5_t6_review_says_what_it_cannot_read() -> R {
     Ok(())
 }
 
+/// À deux, chacun depuis la page : l'une donne son accord, l'autre met en ligne ; la version garde les deux noms.
+#[tokio::test]
+async fn ac_p5_t6_one_approves_another_publishes() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(NEW, SAID)).await?;
+    let second = who(&pool, "relecture", "admin", None).await?;
+    let app = app(&pool)?;
+    sqlx::query("UPDATE responses SET official = true").execute(&pool).await?;
+    let (_, html) = get(&app, "/bot/review", &second).await?;
+    assert!(html.contains(r#"data-purpose="bot_approve""#) && html.contains(r#"action="/bot/approve""#), "{html}");
+    let content = ContentDigest::parse_hex(&field(&html, "content")?)?;
+    let body = format!(r#"{{"op":"x","live":"2","content":"{}"}}"#, content.to_hex());
+    let approve = "/bot/approve";
+    assert_eq!(post(&app, approve, &second, &body, false).await?.0, StatusCode::UNAUTHORIZED);
+    // La clé d'une mise en ligne ne donne pas un accord ; un éditeur sans D11 non plus.
+    sign(&pool, &second, ReauthPurpose::BotPublish(content)).await?;
+    assert_eq!(post(&app, approve, &second, &body, true).await?.0, StatusCode::UNAUTHORIZED);
+    sign(&pool, &team.editor, ReauthPurpose::BotApprove(content)).await?;
+    assert_eq!(post(&app, approve, &team.editor, &body, true).await?.0, StatusCode::FORBIDDEN);
+    let wrong = post(&app, approve, &second, r#"{"live":"2","content":"zz"}"#, true).await?;
+    assert_eq!(wrong.0, StatusCode::UNPROCESSABLE_ENTITY);
+    sign(&pool, &second, ReauthPurpose::BotApprove(content)).await?;
+    assert_eq!(post(&app, approve, &second, &body, true).await?, DONE);
+    assert_eq!(live(&pool).await?.0, Some(2), "un accord ne met rien en ligne");
+
+    // L'accord donné pour une différence avec une autre version en ligne n'est pas gardé.
+    sign(&pool, &second, ReauthPurpose::BotApprove(content)).await?;
+    let old = body.replace(r#""live":"2""#, r#""live":"1""#);
+    assert_eq!(post(&app, approve, &second, &old, true).await?, (StatusCode::CONFLICT, None));
+
+    let (_, mine) = get(&app, "/bot/review?approved=1", &second).await?;
+    assert!(mine.contains("C’est fait : votre accord est donné."), "{mine}");
+    let (_, mine) = get(&app, "/bot/review", &second).await?;
+    assert!(!mine.contains("C’est fait"));
+    assert!(mine.contains("Vous avez donné votre accord") && mine.contains("peut maintenant le faire"), "{mine}");
+    assert!(field(&mine, "content").is_err(), "plus rien à signer");
+    let (_, html) = get(&app, "/bot/review", &team.admin).await?;
+    assert!(html.contains("Accord donné par <b><bdi>Aïcha &#60;relecture&#62;</bdi></b>"), "{html}");
+    let seen = Seen::of(&html)?;
+    assert_eq!(seen.content, content.to_hex());
+    sign(&pool, &team.admin, seen.purpose()?).await?;
+    assert_eq!(post(&app, PATH, &team.admin, &seen.body(1, "Procédure."), true).await?, DONE);
+    let approver: Option<String> =
+        sqlx::query_scalar("SELECT approver_id::text FROM bot_versions WHERE number = 3").fetch_one(&pool).await?;
+    assert_eq!(approver, Some(second.id));
+    Ok(())
+}
+
+/// L'accord d'une personne qu'on a soi-même invitée se montre, avec la raison pour laquelle il ne compte pas.
+#[tokio::test]
+async fn ac_p5_t6_approval_of_ones_own_guest_is_explained() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(NEW, SAID)).await?;
+    let guest = who(&pool, "relecture", "admin", None).await?;
+    let app = app(&pool)?;
+    sqlx::query("UPDATE responses SET official = true").execute(&pool).await?;
+    let content = ContentDigest::parse_hex(&field(&get(&app, "/bot/review", &guest).await?.1, "content")?)?;
+    sign(&pool, &guest, ReauthPurpose::BotApprove(content)).await?;
+    let body = format!(r#"{{"live":"2","content":"{}"}}"#, content.to_hex());
+    assert_eq!(post(&app, "/bot/approve", &guest, &body, true).await?, DONE);
+    sqlx::query("INSERT INTO agent_sponsors (agent_id, sponsor_id) VALUES ($1::uuid, $2::uuid)")
+        .bind(&guest.id)
+        .bind(&team.admin.id)
+        .execute(&pool)
+        .await?;
+    let (_, html) = get(&app, "/bot/review", &team.admin).await?;
+    assert!(html.contains("Il ne compte pas pour vous") && Seen::of(&html).is_err(), "{html}");
+    Ok(())
+}
+
+/// Le réglage du serveur : `never`, une personne suffit même pour un changement à risque ; `always`, il en faut deux pour tout.
+#[tokio::test]
+async fn ac_p5_t6_second_person_setting_reaches_the_page() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(NEW, SAID)).await?;
+    let always = app_with(&pool, SecondPersonPolicy::Always)?;
+    let (_, html) = get(&always, "/bot/review", &team.admin).await?;
+    assert!(html.contains("toute mise en ligne le demande sur ce site") && Seen::of(&html).is_err(), "{html}");
+    let plain = Seen::of(&get(&app(&pool)?, "/bot/review", &team.admin).await?.1)?;
+    sign(&pool, &team.admin, plain.purpose()?).await?;
+    assert_eq!(post(&always, PATH, &team.admin, &plain.body(1, "Question."), true).await?, refused("approval"));
+    sqlx::query("UPDATE responses SET official = true").execute(&pool).await?;
+    let never = app_with(&pool, SecondPersonPolicy::Never)?;
+    let (_, html) = get(&never, "/bot/review", &team.admin).await?;
+    assert!(!html.contains("Accord d’une deuxième personne"), "{html}");
+    let seen = Seen::of(&html)?;
+    sign(&pool, &team.admin, seen.purpose()?).await?;
+    assert_eq!(post(&never, PATH, &team.admin, &seen.body(2, "Procédure."), true).await?, DONE);
+    Ok(())
+}
+
+const BACK: &str = "/bot/rollback";
+
+/// Version 2 (`OLD`), puis version 3 (`NEW`) en ligne.
+async fn two_versions(pool: &PgPool) -> R<Team> {
+    let team = setup(pool, &plan(NEW, SAID)).await?;
+    version(pool, 3, &team.agent.id, &kept(&plan(NEW, SAID))).await?;
+    Ok(team)
+}
+
+fn back(html: &str, op: u8, note: &str) -> R<(String, ContentDigest)> {
+    let (target, live, content) = (field(html, "target")?, field(html, "live")?, field(html, "content")?);
+    let op = format!("0193b5f0-0000-7000-8000-0000000000{op:02x}");
+    let body = format!(r#"{{"op":"{op}","target":"{target}","live":"{live}","content":"{content}","note":"{note}"}}"#);
+    Ok((body, ContentDigest::parse_hex(&content)?))
+}
+
+/// La page dit ce que les visiteurs verraient de différent, laisse la version par défaut, et remet l'ancienne avec la clé.
+#[tokio::test]
+async fn ac_p5_t6_returns_to_the_previous_version() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = two_versions(&pool).await?;
+    let app = app(&pool)?;
+    let (_, list) = get(&app, "/bot/history", &team.admin).await?;
+    assert!(list.contains(r#"href="/bot/history/2/back""#) && list.contains("Revenir à la version 2…"), "{list}");
+    let (status, html) = get(&app, "/bot/history/2/back", &team.admin).await?;
+    assert_eq!(status, StatusCode::OK);
+    for said in ["Comparé à la version 3.", "Quel souci ?", "Laisser la version 3", "Retour à la version 2."] {
+        assert!(html.contains(said), "{said} : {html}");
+    }
+    assert!(html.contains("Quel &#60;b&#62;besoin&#60;/b&#62; ?") && !html.contains("<b>besoin"));
+    assert!(html.contains(r#"data-purpose="bot_rollback""#) && !html.contains("Accord d’une deuxième personne"));
+    // Le geste par défaut ne change rien ; revenir n'est pas le bouton plein.
+    assert!(html.contains(r#"<a class="button" href="/bot/history">"#) && !html.contains(r#"<button class="btn""#));
+
+    let (body, content) = back(&html, 1, "Retour.")?;
+    assert_eq!(post(&app, BACK, &team.admin, &body, false).await?.0, StatusCode::UNAUTHORIZED);
+    // La clé d'une mise en ligne du même contenu ne vaut pas pour un retour.
+    sign(&pool, &team.admin, ReauthPurpose::BotPublish(content)).await?;
+    assert_eq!(post(&app, BACK, &team.admin, &body, true).await?.0, StatusCode::UNAUTHORIZED);
+    sign(&pool, &team.admin, ReauthPurpose::BotRollback(content)).await?;
+    for (bad, why) in [("", Some("note".to_owned())), ("Voir test@example.org", Some("note".to_owned()))] {
+        let (body, _) = back(&html, 1, bad)?;
+        assert_eq!(post(&app, BACK, &team.admin, &body, true).await?, (StatusCode::UNPROCESSABLE_ENTITY, why));
+    }
+    for bad in [body.replace(r#""target":"2""#, r#""target":"x""#), body.replace(&content.to_hex(), "zz")] {
+        assert_eq!(post(&app, BACK, &team.admin, &bad, true).await?, (StatusCode::UNPROCESSABLE_ENTITY, None));
+    }
+    assert_eq!(live(&pool).await?.0, Some(3));
+    assert_eq!(post(&app, BACK, &team.admin, &body, true).await?, DONE);
+    assert_eq!(live(&pool).await?, (Some(4), 3, "stopped".into()));
+    let (origin, note): (String, String) =
+        sqlx::query_as("SELECT origin, note FROM bot_versions WHERE number = 4").fetch_one(&pool).await?;
+    assert_eq!((origin.as_str(), note.as_str()), ("rollback", "Retour."));
+    // Refaite avec une autre opération, la page est périmée : la version en ligne n'est plus celle montrée.
+    let (body, _) = back(&html, 2, "Retour.")?;
+    sign(&pool, &team.admin, ReauthPurpose::BotRollback(content)).await?;
+    assert_eq!(post(&app, BACK, &team.admin, &body, true).await?, (StatusCode::CONFLICT, None));
+    Ok(())
+}
+
+/// Qui suit le bot lit la page ; seul D11 agit. Rien à remettre : 404, ou aucun lien.
+#[tokio::test]
+async fn ac_p5_t6_return_rights_and_targets() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = two_versions(&pool).await?;
+    let app = app(&pool)?;
+    let viewer = who(&pool, "lecture", "viewer", None).await?;
+    let path = "/bot/history/2/back";
+    let (_, html) = get(&app, path, &team.admin).await?;
+    let (body, _) = back(&html, 1, "Retour.")?;
+    let (status, read) = get(&app, path, &team.editor).await?;
+    assert!(status == StatusCode::OK && read.contains("Vous pouvez relire.") && field(&read, "content").is_err());
+    assert_eq!(post(&app, BACK, &team.editor, &body, true).await?.0, StatusCode::FORBIDDEN);
+    assert_eq!(get(&app, path, &viewer).await?.0, StatusCode::NOT_FOUND);
+    for none in ["1", "3", "4", "x"] {
+        assert_eq!(
+            get(&app, &format!("/bot/history/{none}/back"), &team.admin).await?.0,
+            StatusCode::NOT_FOUND,
+            "{none}"
+        );
+    }
+    let offered = async |page: &str, who: &Who| -> R<bool> { Ok(get(&app, page, who).await?.1.contains("/2/back")) };
+    for page in ["/bot/history", "/bot/history/2"] {
+        assert!(offered(page, &team.admin).await? && !offered(page, &team.editor).await?, "{page}");
+    }
+    assert!(!get(&app, "/bot/history/3", &team.admin).await?.1.contains("/back"), "la version en ligne");
+    assert!(!offered("/bot/history?before=3", &team.admin).await?, "seulement en tête");
+    // Caviardée : plus rien à remettre.
+    sqlx::raw_sql("ALTER TABLE bot_versions DISABLE TRIGGER USER; UPDATE bot_versions SET texts = '', note = '', redacted_at = now() WHERE number = 2")
+        .execute(&pool)
+        .await?;
+    assert_eq!(get(&app, path, &team.admin).await?.0, StatusCode::NOT_FOUND);
+    for page in ["/bot/history", "/bot/history/2"] {
+        assert!(!offered(page, &team.admin).await?, "{page}");
+    }
+    Ok(())
+}
+
+/// Plus loin que la version d'avant : l'accord d'une autre personne, donné sur la même page.
+#[tokio::test]
+async fn ac_p5_t6_older_version_needs_a_second_person() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = two_versions(&pool).await?;
+    version(&pool, 4, &team.agent.id, &kept(&plan(("Autre ?", "غيره؟"), SAID))).await?;
+    let second = who(&pool, "relecture", "admin", None).await?;
+    let app = app(&pool)?;
+    let path = "/bot/history/2/back";
+    let (_, html) = get(&app, path, &second).await?;
+    assert!(
+        html.contains("cette version n’est pas celle juste avant") && html.contains(r#"data-purpose="bot_approve""#)
+    );
+    assert!(html.contains(r#"data-next="/bot/history/2/back?approved="#), "{html}");
+    let content = ContentDigest::parse_hex(&field(&html, "content")?)?;
+    sign(&pool, &second, ReauthPurpose::BotApprove(content)).await?;
+    let approval = format!(r#"{{"live":"4","content":"{}"}}"#, content.to_hex());
+    assert_eq!(post(&app, "/bot/approve", &second, &approval, true).await?, DONE);
+    let (_, mine) = get(&app, &format!("{path}?approved=1"), &second).await?;
+    assert!(mine.contains("Vous avez donné votre accord") && mine.contains("C’est fait : votre accord est donné."));
+    // Une autre version a pu passer pendant la signature : la page le dit au lieu de redemander sans raison.
+    let (_, late) = get(&app, "/bot/history/3/back?approved=1", &second).await?;
+    assert!(!late.contains("votre accord"), "la version d'avant n'en demande pas : {late}");
+    let (_, html) = get(&app, path, &team.admin).await?;
+    assert!(html.contains("Accord donné par"), "{html}");
+    let (body, _) = back(&html, 1, "Retour.")?;
+    sign(&pool, &team.admin, ReauthPurpose::BotRollback(content)).await?;
+    assert_eq!(post(&app, BACK, &team.admin, &body, true).await?, DONE);
+    assert_eq!(live(&pool).await?.0, Some(5));
+    // `always` : même la version d'avant.
+    let (_, html) = get(&app_with(&pool, SecondPersonPolicy::Always)?, "/bot/history/4/back", &team.admin).await?;
+    assert!(html.contains("toute mise en ligne le demande sur ce site"), "{html}");
+    Ok(())
+}
+
+/// Un contenu qui ne peut pas revenir le dit avant la clé : lien retiré de la liste, ligne réécrite, ou rien de changé.
+#[tokio::test]
+async fn ac_p5_t6_return_impossible_is_said_first() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(NEW, SAID)).await?;
+    let linked = kept(&plan(OLD, SAID)).replace("Réinitialisez.", "Voir [l'aide](https://help.example.org/a).");
+    version(&pool, 3, &team.agent.id, &linked).await?;
+    version(&pool, 4, &team.agent.id, &kept(&plan(OLD, SAID))).await?;
+    let app = app(&pool)?;
+    let (_, html) = get(&app, "/bot/history/3/back", &team.admin).await?;
+    assert!(html.contains("n’est plus dans la liste autorisée") && field(&html, "content").is_err(), "{html}");
+    let (_, html) = get(&app, "/bot/history/2/back", &team.admin).await?;
+    assert!(html.contains("Rien ne change pour les visiteurs.") && field(&html, "content").is_err(), "{html}");
+    sqlx::raw_sql("ALTER TABLE bot_versions DISABLE TRIGGER USER; UPDATE bot_versions SET note = 'x' WHERE number = 3")
+        .execute(&pool)
+        .await?;
+    let (_, html) = get(&app, "/bot/history/3/back", &team.admin).await?;
+    assert!(html.contains("ou a été modifiée hors de l’outil") && field(&html, "content").is_err(), "{html}");
+    assert!(!get(&app, "/bot/history", &team.admin).await?.1.contains("/3/back"));
+    Ok(())
+}
+
 /// L'endroit à vérifier est celui du bloc changé, même s'il n'est pas dans le premier parcours.
 #[tokio::test]
 async fn ac_p5_t6_place_to_check_is_the_blocks_own_flow() -> R {
@@ -627,6 +887,20 @@ async fn ac_p5_t6_replaced_answer_keeps_its_title() -> R {
     draft(&pool, &team.editor.id, &plan(OLD, SAID).replace(ANSWER, other)).await?;
     let (_, html) = get(&app(&pool)?, "/bot/review", &team.admin).await?;
     assert!(html.contains("Compte bloqué") && html.contains("Accès perdu"), "{html}");
+    Ok(())
+}
+
+/// Une ligne réécrite que seul le journal d'audit trahit : le retour la refuse et la page le dit.
+#[tokio::test]
+async fn ac_p5_t6_rewritten_version_refused_with_a_reason() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = two_versions(&pool).await?;
+    // Ces versions n'ont pas de ligne d'audit : avec le lecteur du journal, elles passent pour réécrites.
+    let audited = app_read(&pool, SecondPersonPolicy::default(), Some(pool.clone()))?;
+    let (body, content) = back(&get(&audited, "/bot/history/2/back", &team.admin).await?.1, 1, "Retour.")?;
+    sign(&pool, &team.admin, ReauthPurpose::BotRollback(content)).await?;
+    assert_eq!(post(&audited, BACK, &team.admin, &body, true).await?, refused("unreadable"));
+    assert_eq!(live(&pool).await?.0, Some(3));
     Ok(())
 }
 

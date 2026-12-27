@@ -13,6 +13,9 @@
 {%- endif %}
 {%- if !older %}
 {% include "bot_switch.html" %}
+{%- if let Some(number) = back %}
+<p><a class="button button-neutral" href="/bot/history/{{ number }}/back">{{ tr.with("back-previous", *number) }}</a></p>
+{%- endif %}
 {%- endif %}
 {%- if lines.is_empty() && !older %}
 <p>{{ tr.msg("bot-log-empty") }}</p>
