@@ -9,6 +9,9 @@
 <h1>{{ tr.msg("publish-title") }}</h1>
 </div>
 </header>
+{%- if let Some(key) = error %}
+<p role="alert" class="form-error" tabindex="-1" autofocus>{{ tr.msg(key) }}</p>
+{%- endif %}
 {%- if let Some(key) = told %}
 <p role="status" tabindex="-1" autofocus>{{ tr.msg(key) }}</p>
 {%- endif %}
@@ -44,6 +47,40 @@
 {%- let late = &sheet.late %}
 {% include "bot_late.html" %}
 {%- endif %}
+{%- endif %}
+{%- if !sheet.aside.is_empty() %}
+<h2>{{ tr.msg("aside-title") }}</h2>
+<p>{{ tr.msg("aside-help") }}</p>
+<ul class="cles signalements" role="list">
+{%- for a in sheet.aside %}
+<li>
+<div id="ecarte-{{ a.id }}">
+<p><b><bdi>{{ a.title }}</bdi></b></p>
+<p class="hint">{{ a.what }}</p>
+</div>
+<div class="ecarte-suite">
+{%- if let Undo::No(Some(why)) = a.undo %}
+<p class="hint">{{ tr.msg(why) }}</p>
+{%- endif %}
+{%- if a.undo == Undo::Yes && edits %}
+<form action="/bot/discarded/{{ a.id }}" method="post" hx-post="/bot/discarded/{{ a.id }}" hx-sync="this:drop" hx-swap="none">
+<input type="hidden" name="revision" value="{{ sheet.revision }}">
+{%- if let Some(seen) = a.seen %}
+<input type="hidden" name="seen" value="{{ seen }}">
+{%- endif %}
+{%- for lang in sheet.codes.split(',') %}
+<input type="hidden" name="lang" value="{{ lang }}">
+{%- endfor %}
+<button class="button-neutral" aria-describedby="ecarte-{{ a.id }}">{{ tr.msg("aside-undo") }}</button>
+</form>
+{%- endif %}
+{%- if publishes %}
+<a class="button button-neutral" href="/bot/discarded/{{ a.id }}?{{ sheet.query() }}" aria-describedby="ecarte-{{ a.id }}">{{ tr.msg("aside-keep") }}</a>
+{%- endif %}
+</div>
+</li>
+{%- endfor %}
+</ul>
 {%- endif %}
 {%- let second = &sheet.second %}
 {% include "bot_second.html" %}

@@ -17,6 +17,7 @@ use sqlx::{Connection, PgConnection};
 use crate::bot::{self, BotStoreError};
 use crate::bot_approval::{self, Approval};
 use crate::bot_review::{self, ContentDigest, content, library, number_u64, second_person_reasons};
+use crate::bot_rollback::{self, Waiting};
 use crate::responses::LateTranslation;
 
 /// Peut-on mettre ce contenu en ligne ?
@@ -53,6 +54,8 @@ pub struct Proposal {
     pub late: Option<Vec<LateTranslation>>,
     /// Qui a fait les changements en attente.
     pub authors: Vec<String>,
+    /// Écarts d'un retour arrière à annuler ou à confirmer avant cette mise en ligne.
+    pub discarded: Vec<Waiting>,
 }
 
 /// `None` : aucun changement en attente. `asked` : les langues demandées, sinon celles de la version désignée, sinon `first`.
@@ -91,7 +94,17 @@ pub async fn propose(
         Ok(read) => read,
         Err(BotStoreError::Corrupt) => {
             let (cited, findings, ready) = (Vec::new(), Vec::new(), Ready::Unreadable);
-            return Ok(Some(Proposal { draft, version, languages, cited, findings, ready, late: None, authors }));
+            return Ok(Some(Proposal {
+                draft,
+                version,
+                languages,
+                cited,
+                findings,
+                ready,
+                late: None,
+                authors,
+                discarded: Vec::new(),
+            }));
         }
         Err(error) => return Err(error),
     };
@@ -108,6 +121,12 @@ pub async fn propose(
         Err(BotStoreError::TooLarge) => Ready::TooLarge,
         Err(error) => return Err(error),
     };
+    let (discarded, ready) = match bot_rollback::blocking(&mut tx, &languages).await {
+        Ok(discarded) => (discarded, ready),
+        // La version en ligne ne se lit plus : rien ne dit ce que le retour a écarté, et la mise en ligne serait refusée.
+        Err(BotStoreError::Corrupt) => (Vec::new(), Ready::Unreadable),
+        Err(error) => return Err(error),
+    };
     tx.commit().await?;
-    Ok(Some(Proposal { draft, version, languages, cited, findings, ready, late, authors }))
+    Ok(Some(Proposal { draft, version, languages, cited, findings, ready, late, authors, discarded }))
 }

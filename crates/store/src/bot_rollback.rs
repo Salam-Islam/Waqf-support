@@ -221,8 +221,11 @@ async fn once(
     let restored = Content::read(languages.clone(), texts.as_bytes())?;
     // Dernière mise en ligne caviardée : les changements en attente la remplacent, gestes compris. Un geste voulu est
     // alors marqué lui aussi et se confirme ; rien de ce qu'elle a laissé en attente ne repart sans être vu.
-    let pending =
-        if gone { waiting(&mut tx, served, &restored).await? } else { Content::read(served, pending.as_bytes())? };
+    let pending = if gone {
+        waiting(&mut tx, served, bot::cited(&restored.graph)).await?
+    } else {
+        Content::read(served, pending.as_bytes())?
+    };
     let marks = marks(&restored, &pending)?;
     let new = NewVersion {
         origin: "rollback",
@@ -475,11 +478,15 @@ impl Content {
 }
 
 /// Les changements en attente comme un contenu : leur graphe et les derniers textes de la bibliothèque, dans les langues
-/// `served`. Une réponse que seule la version remise cite compte aussi : reliée plus tard, elle repartirait sans marque.
-async fn waiting(tx: &mut PgConnection, served: Vec<String>, restored: &Content) -> Result<Content, BotStoreError> {
+/// `served`. Les réponses `others`, que seule la version remise cite, comptent aussi : reliée plus tard, elle repartirait sans marque.
+async fn waiting(
+    tx: &mut PgConnection,
+    served: Vec<String>,
+    others: Vec<ResponseId>,
+) -> Result<Content, BotStoreError> {
     let draft = bot::draft(tx).await?.ok_or(BotStoreError::NoDraft)?;
     let mut ids = bot::cited(draft.graph());
-    ids.extend(restored.responses.iter().map(|(id, _)| *id));
+    ids.extend(others);
     ids.sort_unstable();
     ids.dedup();
     let held = responses::read(tx, &ids).await.map_err(BotStoreError::Response)?;
@@ -526,6 +533,34 @@ pub(crate) async fn kept_marks(
     if left.is_empty() {
         return Ok(Vec::new());
     }
+    let next = Content::read(languages.to_vec(), next)?;
+    let mut kept = Vec::new();
+    for (d, fate) in judged(tx, left, &next).await? {
+        match fate {
+            Fate::Blocks { .. } => return Err(BotStoreError::Discarded),
+            Fate::Hidden => kept.push(d.id),
+            Fate::Undone => {}
+        }
+    }
+    Ok(kept)
+}
+
+/// Ce que devient une marque si ce contenu part en ligne.
+enum Fate {
+    /// L'écart repartirait : à annuler ou à confirmer d'abord. `undo` : il y a un contenu en ligne à reprendre.
+    Blocks {
+        undo: bool,
+    },
+    /// Texte de réponse que ce contenu ne montre pas : la marque attend.
+    Hidden,
+    Undone,
+}
+
+async fn judged(
+    tx: &mut PgConnection,
+    left: Vec<Discarded>,
+    next: &Content,
+) -> Result<Vec<(Discarded, Fate)>, BotStoreError> {
     let live = content_at(tx, None).await?;
     // Presque toujours un seul retour ; une marque gardée peut venir d'un retour plus ancien.
     let mut backs: BTreeMap<i64, Option<Content>> = BTreeMap::new();
@@ -534,25 +569,55 @@ pub(crate) async fn kept_marks(
             slot.insert(back_at(tx, d.version).await?);
         }
     }
-    let next = Content::read(languages.to_vec(), next)?;
-    let changes = marks(&live, &next)?;
-    let mut kept = Vec::new();
-    for d in &left {
-        let blocks = if let (Some(response), Some(lang)) = (&d.response, &d.lang) {
-            let text = next.text(response, lang);
-            if text.is_none() {
-                kept.push(d.id);
-            }
-            text.is_some()
-                && text != live.text(response, lang).or_else(|| backs.get(&d.version)?.as_ref()?.text(response, lang))
-        } else {
-            changes.iter().any(|m| still(d, m))
-        };
-        if blocks {
-            return Err(BotStoreError::Discarded);
+    let changes = marks(&live, next)?;
+    let fate = |d: &Discarded| {
+        if let (Some(response), Some(lang)) = (&d.response, &d.lang) {
+            let Some(text) = next.text(response, lang) else { return Fate::Hidden };
+            let back = || backs.get(&d.version)?.as_ref()?.text(response, lang);
+            let place = live.text(response, lang).or_else(back);
+            return if Some(text) == place { Fate::Undone } else { Fate::Blocks { undo: place.is_some() } };
         }
+        // Le même écart, et non un autre qui a depuis remanié son bloc : [`undo`] ne reprend que lui.
+        let undo = changes.iter().any(|m| same(d, m));
+        if changes.iter().any(|m| still(d, m)) { Fate::Blocks { undo } } else { Fate::Undone }
+    };
+    Ok(left.into_iter().map(|d| (fate(&d), d)).map(|(fate, d)| (d, fate)).collect())
+}
+
+/// Un écart qui bloque la prochaine mise en ligne (P5-T6d).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Waiting {
+    pub mark: Discarded,
+    /// Il y a un contenu en ligne à reprendre pour cet écart ([`undo`], [`undo_response`]) ; sinon, il se confirme ou se
+    /// corrige dans l'éditeur.
+    pub undo: bool,
+    /// Pour le texte d'une réponse : sa dernière révision dans cette langue, celle que [`undo_response`] remplace.
+    pub revision: Option<u32>,
+}
+
+/// Les écarts à annuler ou à confirmer pour que les changements en attente partent en ligne dans ces langues : ceux que la
+/// mise en ligne refuserait.
+pub(crate) async fn blocking(tx: &mut PgConnection, languages: &[Locale]) -> Result<Vec<Waiting>, BotStoreError> {
+    let left = discarded(tx).await?;
+    if left.is_empty() {
+        return Ok(Vec::new());
     }
-    Ok(kept)
+    let served = languages.iter().map(|l| l.as_str().to_owned()).collect();
+    let next = waiting(tx, served, Vec::new()).await?;
+    let judged = judged(tx, left, &next).await?;
+    let blocks = judged.into_iter().filter_map(|(mark, fate)| match fate {
+        Fate::Blocks { undo } => Some((mark, undo)),
+        Fate::Hidden | Fate::Undone => None,
+    });
+    let marks: Vec<(Discarded, bool)> = blocks.collect();
+    let ids = marks.iter().filter_map(|(m, _)| m.response.as_deref()).map(ResponseId::parse);
+    let ids = ids.collect::<Result<Vec<_>, _>>().map_err(|_| BotStoreError::Corrupt)?;
+    let held = responses::read(tx, &ids).await.map_err(BotStoreError::Response)?;
+    let revision = |mark: &Discarded| {
+        let response = held.iter().find(|r| mark.response.as_deref() == Some(r.id.as_uuid().to_string().as_str()))?;
+        response.revisions.iter().find(|r| mark.lang.as_deref() == Some(r.lang.as_str())).map(|r| r.revision)
+    };
+    Ok(marks.into_iter().map(|(mark, undo)| Waiting { revision: revision(&mark), undo, mark }).collect())
 }
 
 /// Vrai si l'écart `m` du futur contenu garde active la marque `d` : le même écart, ou, sur le même bloc, un changement

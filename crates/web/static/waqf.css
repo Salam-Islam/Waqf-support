@@ -1036,6 +1036,11 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .response-form .signaler-motifs label { display: flex; margin: var(--u2) 0 0; }
 .signalements p { margin-block: var(--u1) 0; }
 .signalements p:first-child { margin-block-start: 0; }
+.ecarte-suite { display: flex; flex-wrap: wrap; gap: var(--u2); }
+[id^="ecarte-"] { flex: 1 1 20rem; }
+/* Où aller depuis l'éditeur : mettre en ligne d'abord. Étroit : « Enregistrement… » ne doit pas resserrer le titre et faire descendre les onglets sous un clic. */
+.page-tete > .suites { display: flex; flex-wrap: wrap; gap: var(--u1) var(--u4); align-items: center; }
+@media (min-width: 48rem) { .page-tete > .suites { max-inline-size: clamp(9.5rem, 40vw - 15rem, 19rem); } }
 .signalement-suite, .signalement-suite label { display: flex; flex-wrap: wrap; gap: var(--u2); align-items: center; }
 .reglage-vide { color: var(--encre-3); }
 /* Champs du panneau (P5-T7) : un par langue ; le refus dessous, la saisie gardée. */

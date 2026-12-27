@@ -131,7 +131,7 @@ document.addEventListener("DOMContentLoaded", () => {
     event.preventDefault();
     const signing = file;
     try {
-      const { publicKey } = await (await post("/reauth/options", { purpose: reauth.dataset.purpose, contact: take?.dataset.contact, content: file?.digest ?? bot?.elements.content?.value })).json();
+      const { publicKey } = await (await post("/reauth/options", { purpose: reauth.dataset.purpose, contact: take?.dataset.contact, content: file?.digest ?? bot?.elements.content?.value, mark: bot?.elements.mark?.value, revision: bot?.elements.revision?.value })).json();
       publicKey.challenge = decode(publicKey.challenge);
       for (const c of publicKey.allowCredentials ?? []) c.id = decode(c.id);
       const cred = await navigator.credentials.get({ publicKey });

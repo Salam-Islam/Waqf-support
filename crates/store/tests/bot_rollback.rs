@@ -24,6 +24,7 @@ use store::bot_exchange::{self, ExportOf};
 use store::bot_history::Kept as Shown;
 use store::bot_key::BotKey;
 use store::bot_live::{self, Loaded};
+use store::bot_proposal;
 use store::bot_redact;
 use store::bot_review::{self, ContentDigest, Rules};
 use store::bot_rollback::{self, Rollback};
@@ -604,6 +605,12 @@ async fn ac_p5_t3_discarded_language_marked() -> R {
     assert_eq!(marked(&pool).await?, [response]);
     assert_eq!(publish_in(&pool, 8, &both).await, Err(BotStoreError::Discarded));
     assert_eq!(undo_response(&pool, response, 2, &allowed()?).await?, Err(BotStoreError::NoUndo));
+    // La page le dit d'avance : ni la version en ligne ni celle du retour n'ont ce texte.
+    let reader = can_follow_bot(&testkit::active_principal(AgentId::parse(KB)?, Role::Agent)?)?;
+    let page =
+        bot_proposal::propose(&mut conn, &reader, (Some(&both), &[]), &allowed()?, now()?).await?.ok_or("rien")?;
+    let shown: Vec<(i64, bool)> = page.discarded.iter().map(|w| (w.mark.id, w.undo)).collect();
+    assert_eq!(shown, [(response, false)]);
     assert_eq!(confirm(&pool, response).await, Ok(()));
     assert_eq!(publish_in(&pool, 9, &both).await, Ok(6));
     // Retour de nouveau : la langue seule suffit à bloquer, puis se confirme avec une ligne d'audit.
@@ -1322,6 +1329,40 @@ async fn ac_p5_t6_rollback_page_shows_both_versions() -> R {
     Ok(())
 }
 
+/// La page de relecture liste exactement les écarts que la mise en ligne refuserait dans ces langues : ni ceux déjà
+/// annulés, ni le texte d'une réponse que ce contenu ne montre pas.
+#[tokio::test]
+async fn ac_p5_t6_page_lists_what_blocks_after_a_return() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let reader = can_follow_bot(&testkit::active_principal(AgentId::parse(KB)?, Role::Agent)?)?;
+    let listed = async |served: &[Locale]| -> R<Vec<(String, Option<u32>)>> {
+        let mut conn = pool.acquire().await?;
+        let links = allowed()?;
+        let found =
+            bot_proposal::propose(&mut conn, &reader, (Some(served), &[]), &links, now()?).await?.ok_or("rien")?;
+        assert!(found.discarded.iter().all(|w| w.undo), "tout se reprend");
+        Ok(found.discarded.into_iter().map(|w| (w.mark.change, w.revision)).collect())
+    };
+    let (fr, en) = (fr()?, Locale::parse("en")?);
+    assert_eq!(listed(&[fr]).await?, []);
+    assert_eq!(rollback(&pool, 5, 1).await?, 3);
+    let (text, response) = (("text".to_owned(), None), ("response".to_owned(), Some(2)));
+    assert_eq!(listed(&[fr]).await?, [text.clone(), response.clone()]);
+    // Sans le français, le texte de la réponse ne se montre pas ; celui du bot reste.
+    assert_eq!(listed(&[en]).await?, [text]);
+    rename(&pool, 6, 0, "Mot de passe oublié").await?;
+    assert_eq!(listed(&[fr]).await?.len(), 2, "corrigé n'est pas annulé");
+    let mark = mark_of(&pool, "text").await?;
+    let revision = bot::draft(&mut *pool.acquire().await?).await?.ok_or("rien")?.revision();
+    bot_rollback::undo(&mut *pool.acquire().await?, &editor()?, op(7)?, mark, revision, now()?).await?;
+    assert_eq!(listed(&[fr]).await?, [response]);
+    assert_eq!(undo_response(&pool, mark_of(&pool, "response").await?, 2, &allowed()?).await?, Ok(3));
+    assert_eq!(listed(&[fr]).await?, []);
+    assert_eq!(publish(&pool, 8).await?, 4);
+    Ok(())
+}
+
 /// Une autre version mise en ligne depuis la page : le retour l'effacerait sans que personne l'ait vu, il est refusé.
 #[tokio::test]
 async fn ac_p5_t6_rollback_needs_the_version_shown() -> R {
@@ -1337,5 +1378,34 @@ async fn ac_p5_t6_rollback_needs_the_version_shown() -> R {
         let done = bot_rollback::rollback(&mut conn, None, &publisher()?, key, ask, rules(&links), now()?).await;
         assert_eq!(done, said, "{shown}");
     }
+    Ok(())
+}
+
+/// Un texte écarté puis repris, dont le bloc est remanié ensuite : il bloque de nouveau, sans rien à reprendre.
+#[tokio::test]
+async fn ac_p5_t6_reshaped_block_has_nothing_to_take_back() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    assert_eq!(rollback(&pool, 5, 1).await?, 3);
+    let text = mark_of(&pool, "text").await?;
+    let revision = bot::draft(&mut *pool.acquire().await?).await?.ok_or("rien")?.revision();
+    bot_rollback::undo(&mut *pool.acquire().await?, &editor()?, op(7)?, text, revision, now()?).await?;
+    let block: i64 =
+        sqlx::query_scalar("SELECT block FROM bot_discarded WHERE id = $1").bind(text).fetch_one(&pool).await?;
+    edit(&pool, 8, u32::try_from(block)?, BlockKind::Team).await?;
+    let reader = can_follow_bot(&testkit::active_principal(AgentId::parse(KB)?, Role::Agent)?)?;
+    let (served, links) = ([fr()?], allowed()?);
+    let mut conn = pool.acquire().await?;
+    let page = bot_proposal::propose(&mut conn, &reader, (Some(&served), &[]), &links, now()?).await?.ok_or("rien")?;
+    assert_eq!(page.discarded.iter().find(|w| w.mark.id == text).map(|w| w.undo), Some(false));
+
+    // La version en ligne ne se lit plus : la page le dit, au lieu d'une panne.
+    sqlx::raw_sql(
+        "ALTER TABLE bot_versions DISABLE TRIGGER USER; UPDATE bot_versions SET texts = '{}' WHERE number = 3",
+    )
+    .execute(&pool)
+    .await?;
+    let page = bot_proposal::propose(&mut conn, &reader, (Some(&served), &[]), &links, now()?).await?.ok_or("rien")?;
+    assert_eq!((page.ready, page.discarded), (bot_proposal::Ready::Unreadable, vec![]));
     Ok(())
 }

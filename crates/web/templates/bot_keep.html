@@ -1,0 +1,23 @@
+{#- Garder un changement écarté par un retour (P5-T6d, BOT §6.5) : ce qu'il remettrait en ligne, puis la clé d'accès. #}
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("keep-title") }} · {% endblock %}
+{% block main_attrs %} class="corps"{% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="{{ next }}">{{ tr.msg("publish-title") }}</a></p>
+<h1>{{ tr.msg("keep-title") }}</h1>
+</div>
+</header>
+<p>{{ tr.msg("keep-help") }}</p>
+<h2>{{ tr.msg("publish-changes") }}</h2>
+<p class="hint">{{ tr.msg("keep-what") }} {{ aside.what }}</p>
+{% include "bot_changes.html" %}
+<form id="bot-gesture" method="post" action="/bot/confirm" data-next="{{ next }}" data-error='{{ tr.msg("bot-gesture-error") }}' data-conflict='{{ tr.msg("aside-stale") }}' data-locked='{{ tr.msg("bot-gesture-locked") }}'>
+<input type="hidden" name="mark" value="{{ aside.id }}">
+<input type="hidden" name="revision" value="{{ revision }}">
+<p data-after-reauth hidden><button class="btn">{{ tr.msg("keep-do") }}</button></p>
+</form>
+{% include "reauth_form.html" %}
+<p id="enrol-status" aria-live="polite"></p>
+{% endblock %}

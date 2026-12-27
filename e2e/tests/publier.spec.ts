@@ -175,6 +175,21 @@ test("ac_p5_t6_review_then_publish_e2e", async ({ page, context }, info) => {
   await look(page, info, "revenir-signe");
   await page.keyboard.press("Enter");
   await expect(page.getByText(`C’est fait : la version ${next + 1} est en place.`)).toBeVisible();
+
+  // Le changement écarté attend une décision : le garder se signe, le reprendre est un geste.
+  await page.goto("/bot/review");
+  await expect(publish).toBeDisabled();
+  await everywhere(page, context, info, "ecarte");
+  await page.getByRole("link", { name: "Garder ce changement…" }).click();
+  await everywhere(page, context, info, "garder");
+  await page.locator("#reauth button").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Garder ce changement" })).toBeFocused();
+  await page.getByRole("link", { name: "Relire et mettre en ligne" }).click();
+  await page.getByRole("button", { name: "Reprendre le contenu en place" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Rien ne change pour les visiteurs.")).toBeVisible();
+  await expect(page.getByText("Changements écartés par le retour")).toHaveCount(0);
   // Le refus de la note est une réponse 422, que Chromium écrit dans sa console.
   expect(problems.filter((said) => !said.includes("status of 422"))).toEqual([]);
 });

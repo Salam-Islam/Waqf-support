@@ -24,6 +24,7 @@ mod bot_canvas;
 mod bot_cards;
 mod bot_changes;
 mod bot_choices;
+mod bot_discarded;
 mod bot_due;
 mod bot_editor;
 mod bot_entries;
@@ -606,6 +607,13 @@ fn build(
         )
         .route("/bot/review", get(bot_publish::page))
         .route("/bot/publish", post(bot_publish::publish).layer(DefaultBodyLimit::max(limits::BOT_PUBLISH_MAX_BYTES)))
+        .route("/bot/confirm", post(bot_discarded::confirm).layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)))
+        .route(
+            "/bot/discarded/{id}",
+            get(bot_discarded::page)
+                .post(bot_discarded::undo)
+                .layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)),
+        )
         .route("/bot/rollback", post(bot_back::rollback).layer(DefaultBodyLimit::max(limits::BOT_PUBLISH_MAX_BYTES)))
         .route("/bot/approve", post(bot_publish::approve).layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)))
         .route("/bot/todo", get(bot_todo::todo))

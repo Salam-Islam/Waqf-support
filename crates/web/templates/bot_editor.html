@@ -75,7 +75,7 @@
 {%- endmatch %}
 </div>
 {%- if follows %}
-<p><a href="/bot/review">{{ tr.msg("publish-open") }}</a><br><a href="/bot/todo">{{ tr.msg("bot-todo-title") }}</a><br><a href="/bot/history">{{ tr.msg("bot-log-title") }}</a>{% if lists %}<br><a href="/bot/lists">{{ tr.msg("lists-title") }}</a>{% endif %}{% if can_import %}<br><a href="/bot/import">{{ tr.msg("bot-import-link") }}</a>{% endif %}</p>
+<p class="suites"><a class="button button-neutral" href="/bot/review">{{ tr.msg("publish-open") }}</a> <a href="/bot/todo">{{ tr.msg("bot-todo-title") }}</a> <a href="/bot/history">{{ tr.msg("bot-log-title") }}</a>{% if lists %} <a href="/bot/lists">{{ tr.msg("lists-title") }}</a>{% endif %}{% if can_import %} <a href="/bot/import">{{ tr.msg("bot-import-link") }}</a>{% endif %}</p>
 {%- endif %}
 {%- if edits %}
 <div id="perdus" class="perdus" role="alert" hidden data-replace="{{ tr.msg("save-replace") }}" data-other="{{ tr.msg("save-keep-other") }}" data-empty="{{ tr.msg("save-empty") }}" data-old="{{ tr.msg("gesture-old-page") }}" data-moved="{{ tr.msg("gesture-moved") }}" data-large="{{ tr.msg("gesture-too-long") }}">
