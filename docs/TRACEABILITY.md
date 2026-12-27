@@ -26,6 +26,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-RBAC-5-2 | P5-T14 | `ac_p5_t14_lockout_after_grant_and_role_change` |
 | AC-RBAC-5-3 | P5-T14 | `ac_p5_t14_account_at_risk_resume_admin_only`, `ac_p5_t14_account_at_risk_stop_escalates`, `ac_p5_t14_resume_counts_admins_under_lock` |
 | AC-RBAC-5-4 | P5-T14 | `ac_p5_t14_who_can_what_page`, `ac_p5_t14_who_can_what_page_bounded`, `ac_p5_t14_single_owner_warning` |
+| AC-RBAC-6-1 | P2-T39 | `ac_p2_t39_rights_table_exhaustive` (à écrire), `ac_p2_t39_owner_never_loses_a_right` (à écrire) |
 | AC-AUTH-1 | P0-T8a, P0-T8b | `ac_p0_t8a_invitation_to_passkey_e2e` (Chromium, enrôlement) ; `ac_p0_t8b_invite_to_login_e2e` (Chromium, jusqu'à la connexion, P0-T8b2b2) |
 | AC-AUTH-2 | P0-T8a | `ac_p0_t8a_invitation_single_use`, `ac_p0_t8a_invitation_concurrent_accepts_single_winner` |
 | AC-AUTH-3 | P0-T8b, P2-T21 | `ac_p0_t8b_session_expires_after_idle`, `ac_p0_t8b_session_expires_after_7_days`, `ac_p2_t21_login_brings_back_to_the_page` (retour à la page demandée) |
@@ -133,6 +134,9 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-NOTIF-4 | P1-T10 | `ac_p1_t10_mention_and_assignment_notices_queued`, `ac_p1_t10_mention_and_assignment_emailed` |
 | AC-ADMIN-1-1 | P2-T8a | `ac_p2_t8a_settings_keep_the_server_limits`, `ac_p2_t8a_out_of_range_setting_is_named`, `ac_p2_t8a_first_response_never_after_resolution`, `ac_p2_t8a_saved_group_replaces_only_itself`, `ac_p2_t8a_defaults_delete_nothing`, `ac_p2_t8a_configured_targets_until_first_save`, `ac_p2_t8a_who_changes_settings`, `ac_p2_t8a_saved_settings_win_and_are_audited`, `ac_p2_t8a_stale_settings_page_refused`, `ac_p2_t8a_sensitive_settings_require_reauth`, `ac_p2_t8a_late_reading_never_undoes_a_change`, `ac_p2_t8a_never_is_kept_even_when_already_shown`, `ac_p2_t8a_closing_stops_within_a_pass_and_on_unreadable_settings`, `ac_p2_t8a_database_keeps_the_limits`, `ac_p2_t8a_deadlines_follow_the_saved_settings`, `ac_p2_t8a_retention_follows_the_saved_settings` |
 | AC-ADMIN-1-2 | P2-T8a | `ac_p2_t8a_settings_page_by_role`, `ac_p2_t8a_everyday_saved_or_explained`, `ac_p2_t8a_lasting_confirmed_with_the_key`, `ac_p2_t8a_count_matches_what_is_due`, `ac_p2_t8a_settings_page_e2e`, `ac_p2_t8a_settings_form_limit` (navigateur, FR et AR, clavier, axe) |
+| AC-ADMIN-3-1 | P2-T35 | `ac_p2_t35_name_shown_everywhere` (à écrire) |
+| AC-ADMIN-4-1 | P2-T36 | `ac_p2_t36_solo_never_needs_a_second_person` (à écrire), `ac_p2_t36_profile_shows_before_applying` (à écrire) |
+| AC-ADMIN-5-1 | P2-T38 | `ac_p2_t38_send_login_separate` (à écrire), `ac_p2_t38_test_names_what_fails` (à écrire) |
 
 ## 2. Exigences sans critère chiffré (tâche de réalisation)
 
