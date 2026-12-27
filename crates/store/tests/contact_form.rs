@@ -1104,9 +1104,10 @@ async fn ac_p5_t4_trail_kept_with_the_request() -> TestResult {
     assert_eq!(kept(1, from("1.4.0.b")).await?, known);
     assert_eq!(kept(2, from("1.9.0.w")).await?, None, "bloc inconnu");
     let mut conn = pool.acquire().await?;
-    let (labels, origin) = bot_trail::read(&mut conn, 1, "1.4.0.b").await?.ok_or("illisible")?;
-    let shown: Vec<&str> = labels.iter().filter_map(|l| l.get(&fr)).map(Label::as_str).collect();
-    assert_eq!((shown, origin.code()), (vec!["Autre"], "1.4.0.b".to_owned()));
+    let journey = bot_trail::read(&mut conn, 1, "1.4.0.b").await?.ok_or("illisible")?;
+    let shown: Vec<&str> = journey.labels.iter().filter_map(|l| l.get(&fr)).map(Label::as_str).collect();
+    assert_eq!((shown, journey.origin.code()), (vec!["Autre"], "1.4.0.b".to_owned()));
+    assert_eq!(journey.last_read.map(|block| block.get()), Some(2), "le bloc Équipe ne dit rien (P5-T5d)");
     assert_eq!(bot_trail::read(&mut conn, 1, "1.9.0.w").await?, None);
 
     // Une version suivante, à l'instant donné ; l'ancienne reste acceptée 24 h, bornes comprises dans un seul sens.

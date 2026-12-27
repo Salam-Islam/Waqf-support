@@ -82,6 +82,28 @@ pub(crate) struct Sheet {
     pub(crate) ways: Vec<Way>,
     pub(crate) from: Vec<Go>,
     pub(crate) starts: bool,
+    /// Un visiteur y lit quelque chose : il se signale (P5-T5d).
+    pub(crate) seen: bool,
+}
+
+/// Le visiteur y lit-il quelque chose ? Les autres rangent, aiguillent ou ouvrent le formulaire, sans texte de l'équipe.
+pub(crate) fn seen(kind: &BlockKind) -> bool {
+    match kind {
+        BlockKind::Message { .. }
+        | BlockKind::Question { .. }
+        | BlockKind::Buttons { .. }
+        | BlockKind::Answer(_)
+        | BlockKind::Link { .. }
+        | BlockKind::Video { .. }
+        | BlockKind::Image { .. }
+        | BlockKind::Article { .. }
+        | BlockKind::List { .. } => true,
+        BlockKind::Start { .. }
+        | BlockKind::Team
+        | BlockKind::Mark { .. }
+        | BlockKind::GoTo { .. }
+        | BlockKind::SubEnd { .. } => false,
+    }
 }
 
 /// Ce que sait le panneau de qui modifie le bot : les langues à écrire, et les réponses que l'on peut citer.
@@ -222,7 +244,7 @@ impl Reader<'_> {
         found
     }
 
-    fn facts(&self, block: &Block, edits: Option<&Edits<'_>>) -> Vec<Fact> {
+    pub(crate) fn facts(&self, block: &Block, edits: Option<&Edits<'_>>) -> Vec<Fact> {
         let mut facts = Vec::new();
         let kind = &block.kind;
         let one = |field| edits.and_then(|edits| self.input(kind, field, edits)).into_iter().collect::<Vec<_>>();
@@ -286,6 +308,20 @@ impl Reader<'_> {
         facts
     }
 
+    /// Le libellé de chaque bouton, que le panneau range avec ses sorties.
+    pub(crate) fn buttons(&self, block: &Block) -> Vec<Fact> {
+        let label = |n: usize| self.tr.with("bot-log-button", n.saturating_add(1).to_string());
+        let buttons = block.kind.buttons().iter().enumerate();
+        buttons
+            .map(|(n, button)| Fact {
+                label: label(n),
+                said: self.plain(&button.label),
+                inputs: Vec::new(),
+                cites: Vec::new(),
+            })
+            .collect()
+    }
+
     fn block(&self, id: BlockId) -> Option<Go> {
         self.flow.blocks.iter().find(|block| block.id == id).map(|block| self.go(block))
     }
@@ -315,6 +351,7 @@ impl Reader<'_> {
                 ways: ways.collect(),
                 from: self.flow.blocks.iter().filter(leads_here).map(|other| self.go(other)).collect(),
                 starts: matches!(kind, BlockKind::Start { .. }),
+                seen: seen(kind),
             }
         };
         self.flow.blocks.iter().map(sheet).collect()

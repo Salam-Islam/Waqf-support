@@ -384,9 +384,13 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
   « Sujet retiré. [Annuler] ». Annuler défait le dernier geste de la personne par l'opération inverse, refusé avec la raison si une collègue a
   modifié la cible depuis. Pas de glisser-déposer. Un thème plein n'offre plus « Ajouter » ; seul le retrait d'un thème non vide ouvre un
   dialogue, qui compte ses sujets.
+- **Signaler un texte** (**Existe**, P5-T5d, `/bot/report`, `web::bot_reports`) : depuis le panneau d'un bloc où le visiteur lit quelque chose, ou depuis une
+  demande venue du bot : c'est alors le dernier texte lu avant le formulaire, sur le chemin que la demande affiche. La page montre le bloc tel qu'il a été lu (la version suivie par le visiteur, avec ses textes copiés ; sinon les
+  changements en attente, dits comme tels ; une version effacée ou modifiée depuis est nommée), puis un motif (texte faux ou dépassé, le bot aurait dû répondre, traduction fausse dans une langue
+  où le bloc est écrit) et une précision facultative. La même personne ne signale pas deux fois la même chose tant qu'elle attend une réponse.
 - **À faire** (**Existe pour les signalements**, P5-T5d, `/bot/todo`, `web::bot_todo`) : les signalements ouverts, vus par qui suit le bot (D8), classés par qui
-  le modifie (D10) : corrigé, déjà à jour, déjà signalé, voulu ainsi ; la suite est définitive, et son auteur la lit 30 jours. **Prévu**
-  (P5-T5d1c, le geste « Signaler » ; P5-T5d2, P5-T8) : traductions à mettre à jour (au-delà de 14 jours en tête), réponses non vérifiées depuis six mois et thèmes
+  le modifie (D10) : corrigé, déjà à jour, déjà signalé, voulu ainsi ; la suite est définitive, et son auteur la lit 30 jours. La version
+  lue s'ouvre d'ici. **Prévu** (P5-T5d2, P5-T8) : traductions à mettre à jour (au-delà de 14 jours en tête), réponses non vérifiées depuis six mois et thèmes
   souvent transmis à l'équipe, changements en attente. Close par « Revue faite » ; sinon rappel à 7 puis 14 jours. Signale une seule personne
   ayant mis en ligne en 90 jours, ou moins de deux administrateurs actifs.
 - **Vocabulaire** : thème, sujet, réponse, changement en attente, version en ligne, mettre en ligne, clé d'accès. Les mots « nœud », « arbre »,

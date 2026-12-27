@@ -125,34 +125,48 @@ test("ac_p5_t5_stop_and_resume_e2e", async ({ page, context }, info) => {
   expect(problems).toEqual([]);
 });
 
-// P5-T5d : « À faire », au clavier, dans les deux langues, en clair, en sombre et sur un téléphone.
-test("ac_p5_t5_todo_answers_a_report_e2e", async ({ page, context }, info) => {
+// P5-T5d : signaler un texte depuis son bloc, puis y répondre dans « À faire », au clavier, dans les deux langues et sur un téléphone.
+test("ac_p5_t5_report_a_text_e2e", async ({ page, context }, info) => {
   const problems: string[] = [];
   page.on("console", (msg) => problems.push(`${msg.type()}: ${msg.text()}`));
   page.on("pageerror", (error) => problems.push(String(error)));
   sql(`UPDATE agents SET role = 'admin' WHERE id = '${agent}'; DELETE FROM bot_reports;`);
   for (const lang of ["fr", "ar"] as const) {
-    sql(`INSERT INTO bot_reports (block, version, reason, lang, comment, author_id, created_at)
-         VALUES (2, 42, 'translation', 'ar', 'La question a changé.', '${agent}', now());`);
     await context.addCookies([{ name: "__Host-waqf-lang", value: lang, url: "https://localhost:8081", secure: true }]);
-    await page.goto("/bot/todo");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/bot?version=live#ouvrir-2");
+    // L'adresse nomme le bloc : son panneau est ouvert, le clavier dedans.
+    await expect(page.locator("#fiche-2")).toBeFocused();
+    const link = page.locator('#fiche-2 a[href^="/bot/report"]');
+    await link.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".signaler-bloc")).toContainText("كيف نساعدكم؟");
+    for (const [width, colorScheme] of [[1440, "light"], [1440, "dark"], [320, "light"]] as const) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme });
+      await look(page, info, `signaler-${lang}-${width}-${colorScheme}`);
+    }
+    await page.locator('input[value="translation:ar"]').focus();
+    await page.keyboard.press("Space");
+    await page.locator("textarea").fill("La question a changé.");
+    await page.locator("form.response-form button").focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("status")).toBeFocused();
+    await expect(page.locator(".cles")).toContainText("La question a changé.");
+    await look(page, info, `signale-${lang}`);
+    await page.locator('.back a[href="/bot/todo"]').click();
     for (const [width, colorScheme] of [[1440, "light"], [1440, "dark"], [320, "light"]] as const) {
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme });
       await look(page, info, `a-faire-${lang}-${width}-${colorScheme}`);
     }
     await page.locator("select[name=outcome]").selectOption("up_to_date");
-    await page.locator(".signalement-suite button").focus();
-    await page.keyboard.press("Enter");
+    await page.locator(".signalement-suite button").click();
     await expect(page.locator(".signalement-suite")).toHaveCount(0);
     await expect(page.getByRole("status")).toBeFocused();
     await expect(page.locator(".cles li")).toHaveCount(lang === "fr" ? 1 : 2);
     await look(page, info, `traite-${lang}`);
   }
-  // L'adresse nomme le bloc : son panneau est ouvert, le clavier dedans.
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/bot?version=live#ouvrir-2");
-  await expect(page.locator("#fiche-2")).toBeFocused();
-  sql(`UPDATE agents SET role = 'agent' WHERE id = '${agent}'; DELETE FROM bot_reports;`);
+  sql(`UPDATE agents SET role = 'agent' WHERE id = '${agent}';`);
   expect(problems).toEqual([]);
 });

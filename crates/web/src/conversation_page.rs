@@ -8,7 +8,8 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::attachment::{Shown, SizeUnit, size_label};
 use domain::authz::{
-    can_assign, can_erase_person, can_note, can_open_attachment, can_propose_tags, can_reception, can_reply,
+    can_assign, can_erase_person, can_follow_bot, can_note, can_open_attachment, can_propose_tags, can_reception,
+    can_reply,
 };
 use domain::bot::graph::walk::Origin;
 use domain::bot::{Label, Texts};
@@ -222,6 +223,8 @@ struct ConversationPage<'a> {
     product: Option<String>,
     /// Parcours du bot déclaré par le visiteur (P5-T4c2) : les boutons choisis, puis le bouton fixe par lequel il est venu écrire.
     bot: Option<Vec<(String, String)>>,
+    /// Le bloc du bot d'où il est venu écrire, et sa version : à signaler, pour qui suit le bot (P5-T5d).
+    bot_block: Option<(u32, i64)>,
     /// Réponses données au bot, déclarées par le visiteur (P5-T15d).
     given: Vec<Given>,
     /// Bot arrêté ou version remplacée pendant la visite.
@@ -743,7 +746,11 @@ pub(crate) async fn page(
                 _ => fr,
             })
         });
-        let bot = bot.as_ref().map(|(labels, origin)| bot_way(&tr, labels, *origin));
+        let follows = can_follow_bot(&principal).is_ok();
+        let version = head.bot.as_ref().map(|(version, _)| *version).filter(|_| follows);
+        let read = bot.as_ref().and_then(|journey| journey.last_read);
+        let bot_block = read.zip(version).map(|(block, version)| (block.get(), version));
+        let bot = bot.as_ref().map(|journey| bot_way(&tr, &journey.labels, journey.origin));
         let given = told.iter().map(|answer| given(&tr, answer)).collect();
         let mut screen = screen;
         screen.localise(&tr);
@@ -771,6 +778,7 @@ pub(crate) async fn page(
             }),
             product,
             bot,
+            bot_block,
             given,
             given_unverified: told.iter().any(|answer| !answer.verified),
             given_lost: head.bot_answers_lost,

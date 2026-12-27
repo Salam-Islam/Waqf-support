@@ -26,7 +26,9 @@ export default defineConfig({
     // Après les autres : ses articles ont besoin d'un compte, et l'invitation du premier admin exige une base sans compte.
     { name: "aide", testMatch: "aide.spec.ts", dependencies: ["chromium"], use: desktop },
     // Son propre serveur : le formulaire du site allumé (P3-T2a).
-    { name: "formulaire", testMatch: ["formulaire.spec.ts", "bouton.spec.ts", "demonstration.spec.ts", "parcours.spec.ts", "listes.spec.ts", "editeur.spec.ts", "historique.spec.ts", "traiter-listes.spec.ts", "apercu.spec.ts"], use: { ...desktop, baseURL: "http://localhost:8081" } },
+    { name: "formulaire", testMatch: ["formulaire.spec.ts", "bouton.spec.ts", "demonstration.spec.ts", "parcours.spec.ts", "listes.spec.ts", "editeur.spec.ts", "historique.spec.ts", "traiter-listes.spec.ts", "apercu.spec.ts"], use: { ...desktop, baseURL: "http://localhost:8081" },
+      // Un fichier à la fois : `editeur`, `historique` et `listes` changent la version en ligne et l'état du bot, uniques dans la base.
+      workers: 1 },
     // Après « formulaire » : les mêmes changements en attente du bot, que l'on modifie ici.
     { name: "modifier", testMatch: "modifier.spec.ts", dependencies: ["formulaire"], use: { ...desktop, baseURL: "http://localhost:8081" } },
   ],
