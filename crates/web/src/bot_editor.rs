@@ -405,7 +405,7 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
     let live = !follows || version("live");
     let example = !live && version("example");
     let asked = |layer: &Layer| query().any(|(name, value)| name == "layer" && value == layer.code());
-    let layer = Layer::ALL.into_iter().find(asked).filter(|_| !live && !example).unwrap_or(Layer::Texts);
+    let layer = Layer::ALL.into_iter().find(asked).unwrap_or(Layer::Texts);
     let wanted = match cap.filter(|_| !live) {
         Some(_) if example => Wanted::Example,
         Some(cap) => Wanted::Pending(cap, layer),
