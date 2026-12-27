@@ -465,3 +465,11 @@ fn ac_p5_t7_edit_limit_matches_docs() {
 fn ac_p5_t6_publish_limit() {
     assert_eq!(limits::BOT_PUBLISH_MAX_BYTES, 4_096); // 4 Kio, P5-T6c
 }
+
+/// La borne d'un bloc déplacé est aussi celle de la base (migration 0149).
+#[test]
+fn ac_p5_t7_layout_limit_matches_migration() {
+    let sql = include_str!("../../store/migrations/0149_bot_layout.sql");
+    let bounds = format!("BETWEEN -{0} AND {0}", limits::BOT_LAYOUT_OFFSET_MAX);
+    assert_eq!(sql.matches(&bounds).count(), 2);
+}

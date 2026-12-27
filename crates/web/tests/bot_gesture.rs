@@ -750,3 +750,29 @@ async fn ac_p5_t7_image_block_from_a_sent_file() -> R {
     assert_eq!(bench.get("/bot/choices?kind=image").await?.0, StatusCode::NOT_FOUND);
     Ok(())
 }
+
+/// Un bloc déplacé : la page le montre ailleurs, le bot ne change pas ; « Ranger » n'est offert que s'il sert.
+#[tokio::test]
+async fn ac_p5_t7_place_is_not_a_gesture() -> R {
+    let bench = Bench::new("admin").await?;
+    let place = |places| [("gesture", "place"), ("places", places)];
+    let tidy = |html: &str| html.contains(r#"<button type="button" id="ranger" class="button-link">"#);
+    let (_, html) = bench.get("/bot").await?;
+    assert!(html.contains("data-deplace") && html.contains(r#"id="ranger""#) && !tidy(&html));
+    let (status, html) = bench.shape(1, "4", &place("4:80:-40 9:0:8")).await?;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"data-dx="80" data-dy="-40""#) && html.contains(r#"data-dx="0" data-dy="8""#), "{html}");
+    assert!(tidy(&html));
+    assert_eq!(bench.gestures().await?, 0);
+    let many = vec!["4:8:8"; 151].join(" ");
+    for bad in ["", "4", "4:8", "4:8:8:8", "0:8:8", "4:x:8", "4:20001:0", "4:8:8  9:8:8", many.as_str()] {
+        assert_eq!(bench.shape(2, "4", &place(bad)).await?.0, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    assert_eq!(bench.shape(2, "4", &place("77:8:8")).await?.0, StatusCode::CONFLICT);
+    let (_, html) = bench.shape(3, "4", &place("4:0:0 9:0:0")).await?;
+    assert!(!tidy(&html) && !html.contains(r#"data-dx="80""#));
+    // Qui ne modifie pas le bot ne déplace rien.
+    let (_, html) = Bench::new("agent").await?.get("/bot").await?;
+    assert!(!html.contains("data-deplace") && !html.contains(r#"id="ranger""#));
+    Ok(())
+}

@@ -221,7 +221,12 @@ async fn ac_p5_t3_import_first_content() -> R {
         cited(R1, "Connexion", false, &[("fr", "Voir [aide](https://aide.example.org/compte/x)."), ("ar", "نص.")])?,
         cited(R2, "Règles", true, &[("en", "Rules."), ("ar", "قواعد.")])?,
     ])?;
+    run(&pool, "INSERT INTO bot_layout (block, x, y) VALUES (9, 8, 8)").await?;
     assert_eq!(send(&pool, 1, None, &bytes).await?, done(0, 2, 0, &[])?);
+    // Les places gardées valaient pour d'autres numéros ; le même fichier, renvoyé, ne défait pas les nouvelles.
+    let places = "SELECT count(*) FROM bot_layout";
+    assert_eq!(count(&pool, places).await?, 0);
+    run(&pool, "INSERT INTO bot_layout (block, x, y) VALUES (2, 8, 8)").await?;
     let pending = draft(&pool).await?;
     assert_eq!((pending.next_block(), pending.next_flow()), (6, 2));
     assert_eq!(pending.graph(), bot_format::read_graph_file(&bytes, &allowed()?)?.draft().graph());
@@ -240,6 +245,7 @@ async fn ac_p5_t3_import_first_content() -> R {
     assert_eq!(unsigned(&pool, 1, None, &bytes).await?, done(0, 0, 0, &[])?);
     assert_eq!(send(&pool, 2, Some(0), &bytes).await?, done(0, 0, 0, &[])?);
     assert_eq!(count(&pool, "SELECT count(*) FROM response_revisions").await?, 4);
+    assert_eq!(count(&pool, places).await?, 1);
     // Le même identifiant pour un autre fichier ne se tait pas.
     let other = file(vec![cited(R1, "Connexion", false, &[("fr", "Autre.")])?])?;
     assert_eq!(send(&pool, 1, Some(0), &other).await?, Err(BotStoreError::Conflict));

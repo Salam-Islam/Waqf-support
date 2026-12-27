@@ -1,11 +1,14 @@
 //! P5-T7c : annuler et rétablir les gestes du bot (BOT §17, AC-BOT-24). Textes inventés.
 
+use std::collections::BTreeMap;
+
 use domain::authz::{CanEditBot, can_edit_bot};
-use domain::bot::graph::{BlockId, GraphDraft, GraphOp};
+use domain::bot::graph::{BlockId, BlockKind, GraphDraft, GraphOp};
 use domain::role::Role;
 use domain::{AgentId, BotOpId, Timestamp, limits};
 use sqlx::PgPool;
 use store::bot::{self, BotStoreError};
+use store::bot_layout::{self, Offset};
 use store::bot_undo::{self, Outcome, Way};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -147,5 +150,21 @@ async fn ac_p5_t7_undo_own_last_gesture() -> R {
     let name = domain::bot::Label::parse("Autre nom")?;
     bench.apply(&kb, GraphOp::SetFlow { id: flow.id, name, kind: flow.kind }).await?;
     assert_eq!(bench.back(&kb, Way::Undo).await?.0, None);
+    Ok(())
+}
+
+/// Une place gardée suit le bloc quand on annule, sauf si son numéro désigne alors un autre bloc (un import défait).
+#[tokio::test]
+async fn ac_p5_t7_undo_keeps_places_of_the_same_blocks() -> R {
+    let (mut bench, kb) = Bench::new().await?;
+    let place = BTreeMap::from([(BlockId::new(2)?, Offset::new(8, 8).ok_or("hors du dessin")?)]);
+    bot_layout::set(&mut *bench.pool.acquire().await?, &kb, &place).await?;
+    bench.apply(&kb, gesture(0)?).await?;
+    bench.back(&kb, Way::Undo).await?;
+    bench.back(&kb, Way::Redo).await?;
+    assert_eq!(bot_layout::all(&mut *bench.pool.acquire().await?).await?, place);
+    bench.apply(&kb, GraphOp::SetBlock { id: BlockId::new(2)?, kind: BlockKind::Team }).await?;
+    bench.back(&kb, Way::Undo).await?;
+    assert!(bot_layout::all(&mut *bench.pool.acquire().await?).await?.is_empty());
     Ok(())
 }

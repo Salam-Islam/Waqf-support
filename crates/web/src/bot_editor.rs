@@ -20,6 +20,7 @@ use domain::{Locale, ResponseId};
 use kb::bot_format::{CitedResponse, GraphExchange, read_graph};
 use sqlx::PgConnection;
 use store::bot_history::{self, Content, Kept};
+use store::bot_layout::{self, Offsets};
 use store::bot_live::{Online, online};
 use store::bot_review::{check_draft, late};
 use store::bot_undo;
@@ -229,6 +230,8 @@ struct Read {
     cited: Cited,
     /// Aucun pour l'exemple et pour la version en ligne.
     found: Option<Found>,
+    /// Blocs déplacés à la main, dans les changements en attente seulement : un import a pu renuméroter les blocs depuis la mise en ligne.
+    offsets: Offsets,
 }
 
 /// `None` : un de ces textes ne se lit plus.
@@ -338,14 +341,15 @@ async fn read(state: &AppState, wanted: Wanted) -> Result<Read, ReadError> {
     let old = found.as_ref().and_then(Found::old);
     let graphs: Vec<&Graph> = graph.iter().chain(old).collect();
     let cited = Cited::around(&mut conn, responses, &graphs).await?;
-    Ok(Read { shown, graph, cited, found })
+    let offsets = if shown == Shown::Pending { bot_layout::all(&mut conn).await? } else { Offsets::new() };
+    Ok(Read { shown, graph, cited, found, offsets })
 }
 
 fn drawn(
     (graph, flow): (&Graph, FlowId),
     names: &Names,
     faults: &Faults,
-    (found, edits): (Option<&Found>, bool),
+    (found, edits, offsets): (Option<&Found>, bool, &Offsets),
     tr: &i18n::Tr<'_>,
 ) -> Option<Drawn> {
     let edits = found.filter(|_| edits).map(|found| Edits::new(graph, &found.languages));
@@ -353,7 +357,7 @@ fn drawn(
     let shades = found.map(|found| shades(&reader, found)).unwrap_or_default();
     let wrong = faults.wrong(reader.flow).into_iter().map(|block| reader.go(block)).collect();
     Some(Drawn {
-        canvas: draw(&reader, faults, &shades)?,
+        canvas: draw(&reader, faults, &shades, offsets)?,
         plan: reader.plan(),
         sheets: reader.sheets(faults, edits.as_ref()),
         wrong,
@@ -388,7 +392,7 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
-    let Read { shown, graph, cited, found } = read;
+    let Read { shown, graph, cited, found, offsets } = read;
     // Un parcours supprimé depuis : le premier.
     let wanted = query().filter(|(name, _)| name == "flow").find_map(|(_, flow)| flow.parse().ok());
     let open = query().find(|(name, _)| name == "open").and_then(|(_, block)| block.parse().ok());
@@ -404,7 +408,7 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
         let drawn = graph
             .as_ref()
             .zip(flow)
-            .and_then(|(graph, flow)| drawn((graph, flow), &names, &faults, (found.as_ref(), edits), &tr));
+            .and_then(|(graph, flow)| drawn((graph, flow), &names, &faults, (found.as_ref(), edits, &offsets), &tr));
         let check = check(found.as_ref(), &faults, chosen, &tr);
         let preview = drawn.as_ref().zip(flow).filter(|_| !live).map(|(_, id)| (id.get(), language(None, tr.lang())));
         let flows = listed.iter().map(|f| FlowLink {

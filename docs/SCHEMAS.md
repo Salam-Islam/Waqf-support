@@ -1016,6 +1016,11 @@ erDiagram
     text previous
     bytea file_digest
   }
+  bot_layout {
+    bigint block PK
+    integer x
+    integer y
+  }
   bot_approvals {
     uuid approver_id PK
     bytea content_digest
