@@ -1,6 +1,6 @@
 {#- Éditeur du bot (P5-T11, P5-T5a, P5-T7) : un parcours dessiné et en liste, le panneau du bloc choisi, en champs pour qui modifie le bot (`waqf-gestes.js` envoie chaque geste et remplace le contenu de `main` par la page reçue). Les places sont dans `data-` : la CSP refuse `style=`, `waqf-canevas.js` les pose. Sans lui, une liste. #}
 {% extends "page.html" %}
-{% block title %}{{ tr.msg("canvas-title") }} · {% endblock %}
+{% block title %}{% if example %}{{ tr.msg("canvas-example-name") }}{% else %}{{ tr.msg("canvas-title") }}{% endif %} · {% endblock %}
 {% block head %}
 {%- if drawn.is_some() %}
 <script src="/static/{{ assets::CANVAS_SCRIPT.name }}" integrity="{{ assets::CANVAS_SCRIPT.integrity }}" defer></script>
@@ -15,8 +15,11 @@
 {% block main %}
 <header class="page-tete">
 <div>
-<h1>{{ tr.msg("canvas-title") }}</h1>
+<h1>{% if example %}{{ tr.msg("canvas-example-name") }}{% else %}{{ tr.msg("canvas-title") }}{% endif %}</h1>
 <p>{{ says }}</p>
+{%- if vacant %}
+<p><a href="/bot?version=example">{{ tr.msg("canvas-see-example") }}</a></p>
+{%- endif %}
 {%- if starts %}
 <form id="commencer" hx-post="/bot" hx-sync="this:drop" hx-target="#commencer-etat">
 <input type="hidden" name="gesture" value="start">
@@ -26,10 +29,11 @@
 {%- endif %}
 {%- if follows %}
 <nav class="segments" aria-label="{{ tr.msg("canvas-version") }}">
-{% if live %}<span><a href="/bot">{{ tr.msg("canvas-pending") }}</a></span>
-<span class="ici" aria-current="page">{{ tr.msg("canvas-live") }}</span>
-{%- else %}<span class="ici" aria-current="page">{{ tr.msg("canvas-pending") }}</span>
-<span><a href="/bot?version=live">{{ tr.msg("canvas-live") }}</a></span>{% endif %}
+{% if live || example %}<span><a href="/bot">{{ tr.msg("canvas-pending") }}</a></span>{% else %}<span class="ici" aria-current="page">{{ tr.msg("canvas-pending") }}</span>{% endif %}
+{% if live %}<span class="ici" aria-current="page">{{ tr.msg("canvas-live") }}</span>{% else %}<span><a href="/bot?version=live">{{ tr.msg("canvas-live") }}</a></span>{% endif %}
+{%- if example %}
+<span class="ici" aria-current="page">{{ tr.msg("canvas-example-name") }}</span>
+{%- endif %}
 </nav>
 {%- endif %}
 {%- if flows.len() > 1 %}
@@ -81,7 +85,7 @@
 </details>
 {%- endmatch %}
 </div>
-{%- if follows %}
+{%- if follows && !example %}
 <p class="suites"><a class="button button-neutral" href="/bot/review">{{ tr.msg("publish-open") }}</a> <a href="/bot/flows">{{ tr.msg("flows-link") }}</a> <a href="/bot/todo">{{ tr.msg("bot-todo-title") }}</a> <a href="/bot/history">{{ tr.msg("bot-log-title") }}</a>{% if lists %} <a href="/bot/lists">{{ tr.msg("lists-title") }}</a>{% endif %}{% if can_import %} <a href="/bot/import">{{ tr.msg("bot-import-link") }}</a>{% endif %}</p>
 {%- endif %}
 {%- if edits %}
@@ -167,7 +171,7 @@
 <button type="button" id="zoom-out" class="icon-button" aria-label="{{ tr.msg("canvas-zoom-out") }}" title="{{ tr.msg("canvas-zoom-out") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#minus"/></svg></button>
 <output id="zoom" dir="ltr">100 %</output>
 <button type="button" id="zoom-in" class="icon-button" aria-label="{{ tr.msg("canvas-zoom-in") }}" title="{{ tr.msg("canvas-zoom-in") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#plus"/></svg></button>
-<button type="button" id="zoom-fit" class="button-link">{{ tr.msg("canvas-fit") }}</button>
+<button type="button" id="zoom-fit" class="button-link" data-tout="{{ tr.msg("canvas-fit") }}" data-large="{{ tr.msg("canvas-fit-wide") }}">{{ tr.msg("canvas-fit") }}</button>
 {%- if edits %}
 <button type="button" id="ranger" class="button-link"{% if !canvas.moved() %} hidden{% endif %}>{{ tr.msg("canvas-tidy") }}</button>
 {%- endif %}

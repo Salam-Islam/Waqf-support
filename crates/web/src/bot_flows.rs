@@ -23,7 +23,7 @@ use store::bot::{self, BotStoreError};
 
 use crate::bot_changes::{address, seen, separators};
 use crate::bot_discarded::fresh_op;
-use crate::bot_editor::{Shown, pending};
+use crate::bot_editor::pending;
 use crate::bot_faults::{Faults, Told};
 use crate::bot_gesture::{GONE, Refusal, decided};
 use crate::bot_layers::Layer;
@@ -424,7 +424,7 @@ async fn show(
         let mut conn = state.pool.acquire().await?;
         pending(&mut conn, &cap, allowed, Layer::Texts).await
     };
-    let (shown, graph, _, found) = match read.await {
+    let read = match read.await {
         Ok(read) => read,
         Err(error) => {
             tracing::error!(%error, "parcours du bot : erreur");
@@ -436,16 +436,18 @@ async fn show(
         None => None,
     };
     let mut page = with_nav(state, headers, principal, "/bot", |tr, csrf_token, nav| {
-        let real = shown != Shown::Example;
-        let findings = found.as_ref().and_then(|found| found.findings.as_deref()).unwrap_or_default();
+        let findings = read.as_ref().and_then(|(.., found)| found.findings.as_deref()).unwrap_or_default();
+        // Aucun tant que le bot est vide.
+        let graph = read.as_ref().map(|(graph, ..)| graph);
         let faults = Faults::new(findings, &[], &tr);
-        let ranks = 0..if real { public(&graph).len() } else { 0 };
-        let lines: Vec<Line> = ranks.filter_map(|rank| line((&graph, rank), &faults, &mut answer, &tr)).collect();
+        let ranks = graph.into_iter().flat_map(|graph| (0..public(graph).len()).map(move |rank| (graph, rank)));
+        let lines: Vec<Line> = ranks.filter_map(|at| line(at, &faults, &mut answer, &tr)).collect();
         // Ce qui reste à montrer d'une saisie refusée : celle d'un nouveau parcours, ou d'un parcours supprimé entre-temps.
         let typed = answer.typed.take().map(|(typed, _)| typed);
         let from = from.filter(|from| lines.iter().any(|line| line.id.to_string() == *from));
         let fresh_open = typed.is_some() || from.is_some();
-        let subs = graph.flows().iter().filter(|flow| real && matches!(flow.kind, FlowKind::Sub { .. }));
+        let flows = graph.map(Graph::flows).unwrap_or_default().iter();
+        let subs = flows.filter(|flow| matches!(flow.kind, FlowKind::Sub { .. }));
         let pages: Vec<String> = allowed.pages().iter().map(address).collect();
         render(&FlowsPage {
             edits: can_edit_bot(principal).is_ok(),
@@ -454,7 +456,7 @@ async fn show(
             no_default: lines.iter().all(|line| line.main),
             subs: subs.map(|flow| (flow.id.get(), flow.name.as_str().to_owned(), flow.blocks.len())).collect(),
             lines,
-            order: order(&graph),
+            order: graph.map(order).unwrap_or_default(),
             fresh: typed.unwrap_or_else(|| Typed { from: from.unwrap_or_default(), ..Typed::default() }),
             fresh_open,
             languages: choices(&offered(None), &tr),

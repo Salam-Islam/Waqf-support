@@ -9,6 +9,8 @@
   const STEP = 1.25;
   // En dessous, un texte de 14 px ne se lit plus : `data-loin` n'en garde que l'essentiel, en grand.
   const FAR = 0.5;
+  // « Tout voir » s'arrête là : plus petit, même l'essentiel ne se lit plus. La mini-carte montre le reste.
+  const READABLE = 0.4;
   // Zoom d'ouverture au moins : un grand parcours s'ouvre sur son Début, lisible, plutôt qu'en entier.
   const OPENING = 0.75;
 
@@ -159,7 +161,7 @@
     byId("zoom-in").addEventListener("click", () => setZoom(zoom * STEP));
     byId("zoom-out").addEventListener("click", () => setZoom(zoom / STEP));
     byId("zoom-fit").addEventListener("click", () => {
-      setZoom(fitting());
+      setZoom(Math.max(READABLE, fitting()));
       toStart();
     });
     // Ctrl et molette, ou pincer sur un pavé tactile ; la molette seule fait défiler.
@@ -474,6 +476,9 @@
           drawing.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
         }
       }
+      // Le bouton ne promet pas de tout montrer quand rien ne se lirait.
+      const fit = byId("zoom-fit");
+      fit.textContent = fitting() < READABLE ? fit.dataset.large : fit.dataset.tout;
       showMap();
     });
     watching.observe(stage);
