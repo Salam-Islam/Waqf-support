@@ -18,8 +18,8 @@ use domain::bot::Label;
 use domain::bot::graph::trail::{Trail, VersionMark};
 use domain::bot::graph::walk::{Origin, Visit, choose};
 use domain::bot::graph::{
-    AnswerKind, Body, Channel, Choice, DIGIT_ZEROS, FlowId, FlowKind, Go, Graph, Said, Screens, ScreensError, View,
-    VisitPage, Word,
+    AnswerKind, Body, Channel, Choice, DIGIT_ZEROS, Flow, FlowId, FlowKind, Go, Graph, Said, Screens, ScreensError,
+    View, VisitPage, Word,
 };
 use domain::response::AllowedLinks;
 use domain::richtext::{Block, Inline};
@@ -66,8 +66,7 @@ impl Bot {
     /// Tout ou rien : un seul parcours impossible à montrer refuse le bot.
     fn new(exchange: &GraphExchange, served: &[Locale], mark: Option<VersionMark>) -> Result<Self, ScreensError> {
         let graph = exchange.draft().graph().clone();
-        let spoken = |l: &&Locale| LANGUAGES.iter().any(|(code, ..)| *code == l.as_str());
-        let languages: Vec<Locale> = served.iter().filter(spoken).copied().collect();
+        let languages = spoken(served);
         let mut pages = Vec::new();
         for flow in graph.flows().iter().filter(|flow| !matches!(flow.kind, FlowKind::Sub { .. })) {
             for locale in &languages {
@@ -81,10 +80,45 @@ impl Bot {
         self.languages.iter().any(|l| l.as_str() == code)
     }
 
-    fn screens(&self, visit: &Visit) -> Option<&Screens> {
-        let flow = choose(&self.graph, &[], visit)?;
-        self.pages.iter().find(|(id, locale, _)| *id == flow && *locale == visit.locale).map(|(.., screens)| screens)
+    pub(crate) fn meets(&self, visit: &Visit) -> Met<'_> {
+        meets(&self.graph, &self.languages, visit)
     }
+
+    fn screens(&self, visit: &Visit) -> Option<&Screens> {
+        let Met::Flow(flow) = self.meets(visit) else { return None };
+        self.pages.iter().find(|(id, locale, _)| *id == flow.id && *locale == visit.locale).map(|(.., screens)| screens)
+    }
+}
+
+/// Parmi les langues servies, celles que la page parle.
+pub(crate) fn spoken(served: &[Locale]) -> Vec<Locale> {
+    served.iter().filter(|l| LANGUAGES.iter().any(|(code, ..)| *code == l.as_str())).copied().collect()
+}
+
+/// Ce qu'un visiteur trouve en ouvrant le bot.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Met<'g> {
+    Form,
+    /// Le bot ne parle pas sa langue : il en choisit une autre.
+    OtherLanguage,
+    Flow(&'g Flow),
+}
+
+/// La seule décision, pour la page publique comme pour « Qui voit quoi ? » (AC-BOT-11). `languages` : voir [`spoken`].
+pub(crate) fn meets<'g>(graph: &'g Graph, languages: &[Locale], visit: &Visit) -> Met<'g> {
+    if languages.is_empty() {
+        return Met::Form;
+    }
+    if !languages.contains(&visit.locale) {
+        return Met::OtherLanguage;
+    }
+    let flow = choose(graph, &[], visit);
+    graph.flows().iter().find(|other| Some(other.id) == flow).map_or(Met::Form, Met::Flow)
+}
+
+/// Le bot que le public voit en ce moment ; `None` : le formulaire.
+pub(crate) async fn today(state: &AppState, source: &Source) -> Option<Arc<Bot>> {
+    tokio::time::timeout(limits::WIDGET_HOME_WAIT, source.bot(state)).await.ok().flatten()
 }
 
 /// Le dernier chargement de la version en marche : quand, pour quel pointeur, et le bot s'il a réussi.
@@ -300,25 +334,18 @@ pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: Heade
     if state.help.bot.hit(&state, &headers, peer).is_err() {
         return form;
     }
-    let bot = tokio::time::timeout(limits::WIDGET_HOME_WAIT, source.bot(&state)).await;
-    let Ok(Some(bot)) = bot else { return form };
+    let Some(bot) = today(&state, source).await else { return form };
     let languages: Vec<_> = LANGUAGES
         .iter()
         .filter(|(code, ..)| bot.speaks(code))
         .map(|(code, dir, name)| (*code, *dir, *name, asked.address(code)))
         .collect();
-    let screens = if bot.speaks(tr.lang()) {
-        let Ok(locale) = Locale::parse(tr.lang()) else { return form };
-        let found = bot.screens(&Visit { channel: asked.channel, page: asked.page.clone(), locale });
-        if found.is_none() {
-            return form;
-        }
-        found
-    } else if languages.is_empty() {
+    let Ok(locale) = Locale::parse(tr.lang()) else { return form };
+    let visit = Visit { channel: asked.channel, page: asked.page.clone(), locale };
+    let screens = bot.screens(&visit);
+    if screens.is_none() && bot.meets(&visit) != Met::OtherLanguage {
         return form;
-    } else {
-        None
-    };
+    }
     let form = async {
         if screens.is_some() && !asked.demo {
             Some(Form::after_bot(&state, desk, tr.lang(), asked.address(tr.lang())).await)

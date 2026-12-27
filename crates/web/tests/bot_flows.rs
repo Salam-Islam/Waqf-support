@@ -549,3 +549,98 @@ async fn ac_p5_t12_forged_form_refused() -> R {
     assert_eq!(bench.ids().await?, [1, 2, 3, 4]);
     Ok(())
 }
+
+/// L'outil « Qui voit quoi ? » dans la page.
+fn asker(html: &str) -> R<&str> {
+    let from = html.split_once(r#"id="qui""#).ok_or("sans outil")?.1;
+    Ok(from.split("</details>").next().unwrap_or(from))
+}
+
+/// Le texte de la réponse de « Qui voit quoi ? », sans balises.
+fn answered(html: &str) -> R<String> {
+    let from =
+        html.split_once(r#"id="qui-reponse""#).and_then(|(_, rest)| rest.split_once('>')).ok_or("sans réponse")?.1;
+    let to = from.split("</div>").next().ok_or("réponse mal formée")?;
+    let texts = to.split('<').filter_map(|part| part.split_once('>').map_or(Some(part), |(_, text)| Some(text)));
+    Ok(texts.map(str::trim).filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" | "))
+}
+
+/// AC-BOT-11 : le premier parcours qui correspond, page, langue et canal compris ; ici, aucun bot n'est servi au public.
+#[tokio::test]
+async fn ac_p5_t12_who_sees_the_first_matching_flow() -> R {
+    // Un agent suit le bot sans le modifier : il a l'outil.
+    let bench = Bench::with("agent", &plan()).await?;
+    let (_, html) = bench.get("/bot/flows").await?;
+    assert!(
+        html.contains(r#"<details class="repli" id="qui"><summary>"#),
+        "fermé tant que rien n'est demandé : {html}"
+    );
+    assert!(
+        html.contains(r#"name="channel" value="site" checked"#)
+            && html.contains(r#"name="language" value="fr" checked"#)
+    );
+    assert_eq!(asker(&html)?.matches(r#"" checked>"#).count(), 2, "{html}");
+    for (asked, name, page) in [
+        (
+            "channel=app&language=ar&page=/ancien",
+            "Application | Depuis : l’application",
+            "Page prise en compte : \u{2066}/ancien\u{2069}",
+        ),
+        (
+            "channel=site&language=ar&page=https://site.example.org/ancien/x?y",
+            "Arabe | Pages : \u{2066}/ancien\u{2069} ; Langues : Arabe",
+            "Page prise en compte : \u{2066}/ancien/x\u{2069}",
+        ),
+        (
+            "channel=site&language=fr&page=/ancien",
+            "Accueil | Tous les autres visiteurs",
+            "Page prise en compte : \u{2066}/ancien\u{2069}",
+        ),
+        (
+            "channel=site&language=ar&page=",
+            "Accueil | Tous les autres visiteurs",
+            "Page inconnue : les parcours limités à certaines pages sont ignorés.",
+        ),
+    ] {
+        let (status, html) = bench.get(&format!("/bot/flows?{asked}")).await?;
+        assert_eq!(status, StatusCode::OK);
+        let wanted = format!(
+            "Aujourd’hui | Aucun bot n’est montré aux visiteurs sur ce serveur. | Avec le bot en préparation, une fois en ligne et en marche | {name} | {page}"
+        );
+        assert_eq!(answered(&html)?, wanted, "{asked}");
+        assert!(html.contains(r#"id="qui" open>"#) && html.contains(r#"tabindex="-1" autofocus>"#), "{html}");
+        // Ce qui était tapé reste, pour changer un seul critère.
+        assert_eq!(asker(&html)?.matches(r#"" checked>"#).count(), 2, "{html}");
+        for typed in asked.split('&').take(2) {
+            let (field, value) = typed.split_once('=').ok_or("critère")?;
+            assert!(html.contains(&format!(r#"name="{field}" value="{value}" checked>"#)), "{typed} : {html}");
+        }
+    }
+    let (_, html) = bench.get("/bot/flows?channel=site&language=ar&page=/ancien").await?;
+    assert!(html.contains(r#"<a href="/bot?flow=3"><bdi>Arabe</bdi></a>"#), "{html}");
+    assert_eq!(html.matches("autofocus").count(), 1, "{html}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p5_t12_unreadable_page_is_said() -> R {
+    let bench = Bench::with("admin", &plan()).await?;
+    let (_, html) = bench.get("/bot/flows?channel=site&language=fr&page=fr/aide").await?;
+    assert!(html.contains("Adresse illisible : commencez par") && html.contains(r#"value="fr/aide""#), "{html}");
+    assert!(html.contains(r#"aria-describedby="qui-aide qui-refus" aria-invalid="true" autofocus>"#), "{html}");
+    assert!(html.contains(r#"id="qui" open>"#) && answered(&html).is_err(), "{html}");
+    let empty = Bench::new("admin").await?.get("/bot/flows?channel=site&language=fr&page=").await?.1;
+    assert!(!empty.contains(r#"id="qui""#), "rien à demander d'un bot vide : {empty}");
+    Ok(())
+}
+
+/// Sans parcours pour tous les autres, le visiteur voit le formulaire.
+#[tokio::test]
+async fn ac_p5_t12_visitor_without_a_flow_sees_the_form() -> R {
+    let mut plan = plan();
+    plan["flows"] = json!([plan["flows"][0]]);
+    let bench = Bench::with("admin", &plan).await?;
+    let (_, html) = bench.get("/bot/flows?channel=site&language=fr&page=").await?;
+    assert!(answered(&html)?.contains("Pas de parcours : il voit le formulaire de contact."), "{html}");
+    Ok(())
+}

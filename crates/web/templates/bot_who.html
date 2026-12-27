@@ -1,0 +1,44 @@
+{#- « Qui voit quoi ? » (P5-T12a, AC-BOT-11) : `w`, le visiteur décrit et sa réponse ; `languages` et `channels` viennent de la page. -#}
+<details class="repli" id="qui"{% if w.answer.is_some() %} open{% endif %}><summary>{{ tr.msg("flows-who") }}</summary>
+<form class="response-form" method="get" action="/bot/flows">
+<p class="hint">{{ tr.msg("flows-who-intro") }}</p>
+<fieldset>
+<legend>{{ tr.msg("flows-channels") }}</legend>
+{%- for (_, code, name) in channels %}
+<label><input type="radio" name="channel" value="{{ code }}"{% if *code == w.channel %} checked{% endif %}> {{ tr.msg(name) }}</label>
+{%- endfor %}
+</fieldset>
+<fieldset>
+<legend>{{ tr.msg("flows-languages") }}</legend>
+{%- for (code, name) in languages %}
+<label><input type="radio" name="language" value="{{ code }}"{% if *code == w.language %} checked{% endif %}> {{ name }}</label>
+{%- endfor %}
+</fieldset>
+{%- let bad = matches!(w.answer, Some(Answered::BadPage)) %}
+<div class="champ">
+<label for="qui-page">{{ tr.msg("flows-who-page") }}</label>
+<input id="qui-page" name="page" dir="ltr" autocomplete="off" spellcheck="false" value="{{ w.page }}" aria-describedby="qui-aide{% if bad %} qui-refus" aria-invalid="true" autofocus{% else %}"{% endif %}>
+{%- if bad %}
+<p class="champ-refus" id="qui-refus">{{ tr.msg("flows-who-bad-page") }}</p>
+{%- endif %}
+<p class="hint" id="qui-aide">{{ tr.msg("flows-who-page-help") }}</p>
+</div>
+<button class="btn-2">{{ tr.msg("flows-who-ask") }}</button>
+</form>
+{%- if let Some(Answered::Follows { page, lines }) = &w.answer %}
+<div class="qui-reponse" id="qui-reponse" role="group" aria-label='{{ tr.msg("flows-who") }}' tabindex="-1" autofocus>
+<dl>
+{%- for (title, follows) in lines %}
+<dt>{{ tr.msg(title) }}</dt>
+{%- match follows %}
+{%- when Follows::Flow { name, seen, open } %}
+<dd><b>{% if let Some(id) = open %}<a href="/bot?flow={{ id }}"><bdi>{{ name }}</bdi></a>{% else %}<bdi>{{ name }}</bdi>{% endif %}</b> <span>{{ seen }}</span></dd>
+{%- when Follows::Says(key) %}
+<dd>{{ tr.msg(key) }}</dd>
+{%- endmatch %}
+{%- endfor %}
+</dl>
+<p>{% if let Some(page) = page %}{{ tr.with("flows-who-read", page.as_str()) }}{% else %}{{ tr.msg("flows-who-no-page") }}{% endif %}</p>
+</div>
+{%- endif %}
+</details>

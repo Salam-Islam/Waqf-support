@@ -59,6 +59,15 @@ impl domain::ports::TaskHealth for Healthy {
 }
 
 fn app_serving(pool: &PgPool, clock: Arc<dyn Clock + Send + Sync>, form: bool, options: web::Options) -> R<Router> {
+    app_linked(pool, clock, form, (options, AllowedLinks::default()))
+}
+
+fn app_linked(
+    pool: &PgPool,
+    clock: Arc<dyn Clock + Send + Sync>,
+    form: bool,
+    (options, allowed_links): (web::Options, AllowedLinks),
+) -> R<Router> {
     let origin = PublicOrigin::parse("https://support.example.org")?;
     let settings = Settings {
         client_ip: ClientIpSource::parse("proxy", &origin)?,
@@ -67,7 +76,7 @@ fn app_serving(pool: &PgPool, clock: Arc<dyn Clock + Send + Sync>, form: bool, o
         csrf_key: CsrfKey::from_hex(&"11".repeat(32))?,
         csrf_key_previous: None,
         conversation_prefix: domain::ConversationPrefix::parse("WS")?,
-        allowed_links: AllowedLinks::default(),
+        allowed_links,
         reply_cancel: domain::reply::CancelWindow::default(),
         sla: domain::sla::SlaPolicy::default(),
     };
@@ -128,6 +137,10 @@ async fn running() -> R<(PgPool, testkit::db::TestDb)> {
 
 /// La même, avec ce plan ; l'image `IMAGE` est prête, l'article `ARTICLE` est en ligne.
 async fn running_with(plan: &GraphDraft) -> R<(PgPool, testkit::db::TestDb)> {
+    running_in(plan, &[Locale::parse("fr")?], &AllowedLinks::default()).await
+}
+
+async fn running_in(plan: &GraphDraft, served: &[Locale], links: &AllowedLinks) -> R<(PgPool, testkit::db::TestDb)> {
     let (pool, db) = testkit::db::fresh().await?;
     sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'kb@example.org', 'A', 'agent')")
         .bind(KB)
@@ -140,13 +153,22 @@ async fn running_with(plan: &GraphDraft) -> R<(PgPool, testkit::db::TestDb)> {
     let mut conn = pool.acquire().await?;
     let editor = can_edit_bot(&testkit::active_principal(AgentId::parse(KB)?, Role::KbEditor)?)?;
     bot::start(&mut conn, &editor, op(1)?, plan, now()?).await?;
-    let (fr, links) = ([Locale::parse("fr")?], AllowedLinks::default());
-    let seen = bot_review::review(&mut conn, &fr, &links).await?.digest.ok_or("pas prêt")?;
-    bot_review::first_version(&mut conn, &fr, &seen, &links, now()?).await?;
+    let seen = bot_review::review(&mut conn, served, links).await?.digest.ok_or("pas prêt")?;
+    bot_review::first_version(&mut conn, served, &seen, links, now()?).await?;
     bot_live::check_instance(&mut conn, now()?).await?;
     drop(conn);
     state(&pool, "running").await?;
     Ok((pool, db))
+}
+
+/// Le cookie d'une session de `KB`.
+async fn signed_in(pool: &PgPool) -> R<String> {
+    let (token, hash) = web::session::new_session_token()?;
+    let mut tx = pool.begin().await?;
+    let at = Timestamp::from_unix_micros(i64::try_from(std::time::UNIX_EPOCH.elapsed()?.as_micros())?)?;
+    store::sessions::create(&mut tx, &hash, AgentId::parse(KB)?, at).await?;
+    tx.commit().await?;
+    Ok(format!("__Host-sid={}", token.as_str()))
 }
 
 fn op(n: u32) -> R<BotOpId> {
@@ -200,14 +222,10 @@ async fn ac_p5_t5_preview_same_as_the_running_version() -> R {
     ])?;
     let (pool, _db) = running_with(&plan).await?;
     let app = in_service(&pool).await?;
-    let (token, hash) = web::session::new_session_token()?;
-    let mut tx = pool.begin().await?;
-    let at = Timestamp::from_unix_micros(i64::try_from(std::time::UNIX_EPOCH.elapsed()?.as_micros())?)?;
-    store::sessions::create(&mut tx, &hash, AgentId::parse(KB)?, at).await?;
-    tx.commit().await?;
+    let cookie = signed_in(&pool).await?;
     let flow = plan.graph().flows().first().ok_or("parcours")?.id.get();
     let request = Request::get(format!("/bot/preview?flow={flow}&lang=fr"))
-        .header(header::COOKIE, format!("__Host-sid={}", token.as_str()))
+        .header(header::COOKIE, cookie)
         .header("x-waqf-client-ip", "192.0.2.7");
     let preview = app.clone().oneshot(request.body(Body::empty())?).await?;
     assert_eq!(preview.status(), StatusCode::OK);
@@ -514,5 +532,70 @@ async fn ac_p5_t15_unpublished_article_card_hidden() -> R {
     sql("ALTER TABLE kb_collections RENAME TO ailleurs").await?;
     clock.advance(limits::HELP_LISTS_KEPT)?;
     assert_eq!(shown(&app).await?, "", "centre d'aide illisible");
+    Ok(())
+}
+
+/// AC-BOT-11 : pour chaque visite, « Qui voit quoi ? » nomme le parcours que la page publique montre, ou dit le formulaire.
+#[tokio::test]
+async fn ac_p5_t12_who_sees_what_agrees_with_the_public_page() -> R {
+    let blocks = |first: u32, text: &str| {
+        let texts = serde_json::json!({ "fr": text, "ar": text });
+        serde_json::json!([{"id": first, "type": "start", "next": first + 1},
+            {"id": first + 1, "type": "message", "text": texts, "next": first + 2}, {"id": first + 2, "type": "team"}])
+    };
+    let file = serde_json::json!({"format": 3, "responses": [], "flows": [
+        {"id": 1, "name": "Mobile", "kind": "main", "trigger": {"channels": ["app"], "paths": [], "locales": []}, "blocks": blocks(1, "Écran mobile")},
+        {"id": 2, "name": "Compte", "kind": "main", "trigger": {"channels": [], "paths": ["/fr/compte"], "locales": []}, "blocks": blocks(4, "Écran compte")},
+        {"id": 3, "name": "Arabe", "kind": "main", "trigger": {"channels": ["site"], "paths": [], "locales": ["ar"]}, "blocks": blocks(7, "Écran arabe")},
+        {"id": 4, "name": "Accueil", "kind": "default", "blocks": blocks(10, "Écran accueil")}]});
+    let links = AllowedLinks::parse(&["site.example.org/fr"])?;
+    let exchange =
+        kb::bot_format::read_graph(file.to_string().as_bytes(), &links, &domain::bot::Label::parse("Essai")?)
+            .map_err(|e| format!("{e:?}"))?;
+    let (pool, _db) = running_in(exchange.draft(), &[Locale::parse("fr")?, Locale::parse("ar")?], &links).await?;
+    let options = web::Options { bot: BotSource::Live, reports: Some(pool.clone()), ..web::Options::default() };
+    let app = app_linked(&pool, Arc::new(web::SystemClock), true, (options, links))?;
+    let cookie = signed_in(&pool).await?;
+    let who = async |asked: &str| -> R<String> {
+        let request = Request::get(format!("/bot/flows?{asked}"))
+            .header(header::COOKIE, &cookie)
+            .header(header::ACCEPT_LANGUAGE, "fr")
+            .header("x-waqf-client-ip", "192.0.2.7");
+        let res = app.clone().oneshot(request.body(Body::empty())?).await?;
+        assert_eq!(res.status(), StatusCode::OK);
+        let html = String::from_utf8(to_bytes(res.into_body(), 1 << 20).await?.to_vec())?;
+        let today = html.split_once("<dt>Aujourd’hui</dt>").ok_or("sans réponse")?.1;
+        Ok(today.split("<dt>").next().unwrap_or_default().to_owned())
+    };
+    let names = ["mobile", "compte", "arabe", "accueil"];
+    let mut met = Vec::new();
+    // Le dernier chemin, comme le navigateur l'encode : le public n'en lit que le début.
+    let encoded = "/fr/compte/%D8%B9%D9%86";
+    for lang in ["fr", "ar"] {
+        for channel in ["site", "app"] {
+            for page in ["", "/fr/comptes", encoded] {
+                let query = url::form_urlencoded::Serializer::new(format!("channel={channel}&"))
+                    .append_pair("page", page)
+                    .finish();
+                let (_, public) = get(&app, &format!("{BOT}?lang={lang}&{query}")).await?;
+                let shown: Vec<_> = names.into_iter().filter(|n| public.contains(&format!("Écran {n}"))).collect();
+                let said = who(&format!("language={lang}&{query}")).await?.to_lowercase();
+                let told: Vec<_> = names.into_iter().filter(|n| said.contains(&format!("<bdi>{n}</bdi>"))).collect();
+                assert_eq!((shown.len(), &shown), (1, &told), "{lang} {query} : {said}");
+                assert!(!said.contains("href="), "la version en ligne ne s'ouvre pas dans l'éditeur : {said}");
+                met.extend(shown);
+            }
+        }
+    }
+    let app_only = ["mobile"; 3];
+    let site = [["accueil", "accueil", "compte"], ["arabe", "arabe", "compte"]];
+    assert_eq!(met, [site[0], app_only, site[1], app_only].concat());
+    // Une langue que cette version ne sert pas, puis un bot arrêté.
+    let (status, public) = get(&app, &format!("{BOT}?lang=en")).await?;
+    assert!(status == StatusCode::OK && names.iter().all(|name| !public.contains(&format!("Écran {name}"))));
+    assert!(who("language=en&channel=site&page=").await?.contains("le bot ne parle pas sa langue"));
+    state(&pool, "stopped").await?;
+    assert_form(&app, "arrêté").await?;
+    assert!(who("language=fr&channel=site&page=").await?.contains("Le bot est arrêté ou indisponible"));
     Ok(())
 }

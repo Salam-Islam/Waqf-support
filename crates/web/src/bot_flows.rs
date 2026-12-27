@@ -29,6 +29,7 @@ use crate::bot_gesture::{GONE, Refusal, decided};
 use crate::bot_layers::Layer;
 use crate::bot_lists::go;
 use crate::bot_page::LANGUAGES;
+use crate::bot_who::{Answer as Answered, Follows, Visitor, Who, who};
 use crate::help_history::parameter;
 use crate::inbox::Nav;
 use crate::response_list::language_name;
@@ -357,6 +358,8 @@ struct FlowsPage<'a> {
     fresh: Typed,
     fresh_open: bool,
     languages: Vec<Choice>,
+    /// « Qui voit quoi ? » ; `None` : le bot est vide.
+    who: Option<Who>,
     channels: [(Channel, &'static str, &'static str); 2],
     /// Débuts de page permis ; vide : aucun.
     starts: String,
@@ -409,7 +412,7 @@ fn line((graph, rank): (&Graph, usize), faults: &Faults, answer: &mut Answer, tr
 
 async fn show(
     (state, headers, principal): (&AppState, &HeaderMap, &Principal),
-    from: Option<String>,
+    (from, visitor): (Option<String>, Option<Visitor>),
     (status, mut answer): (StatusCode, Answer),
 ) -> Response {
     let Ok(cap) = can_follow_bot(principal) else { return StatusCode::NOT_FOUND.into_response() };
@@ -427,6 +430,10 @@ async fn show(
             tracing::error!(%error, "parcours du bot : erreur");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
+    };
+    let who = match &found {
+        Some(found) => Some(who(state, visitor, (&graph, &found.languages), &state.i18n.negotiate(headers)).await),
+        None => None,
     };
     let mut page = with_nav(state, headers, principal, "/bot", |tr, csrf_token, nav| {
         let real = shown != Shown::Example;
@@ -451,6 +458,7 @@ async fn show(
             fresh: typed.unwrap_or_else(|| Typed { from: from.unwrap_or_default(), ..Typed::default() }),
             fresh_open,
             languages: choices(&offered(None), &tr),
+            who,
             channels: CHANNELS,
             starts: pages.join(separators(&tr).0),
             op: op.as_uuid().to_string(),
@@ -467,7 +475,7 @@ async fn show(
     page
 }
 
-/// `from` : le parcours à dupliquer.
+/// `from` : le parcours à dupliquer ; `channel`, `language` et `page` : le visiteur de « Qui voit quoi ? ».
 pub(crate) async fn page(
     State(state): State<AppState>,
     Signed { principal, .. }: Signed,
@@ -475,7 +483,8 @@ pub(crate) async fn page(
     RawQuery(query): RawQuery,
 ) -> Response {
     let from = parameter(query.as_deref(), "from");
-    show((&state, &headers, &principal), from, (StatusCode::OK, Answer::default())).await
+    let asked = (from, Visitor::read(query.as_deref()));
+    show((&state, &headers, &principal), asked, (StatusCode::OK, Answer::default())).await
 }
 
 /// Ce qu'un geste a donné.
@@ -550,5 +559,5 @@ pub(crate) async fn gesture(
         }
         (Err(Refusal(status, key)), _) => (status, Answer { says: says(key, true), ..Answer::default() }),
     };
-    show((&state, &headers, &principal), None, answer).await
+    show((&state, &headers, &principal), (None, None), answer).await
 }
