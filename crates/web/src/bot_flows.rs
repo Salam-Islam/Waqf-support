@@ -431,8 +431,10 @@ async fn show(
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
-    let who = match &found {
-        Some(found) => Some(who(state, visitor, (&graph, &found.languages), &state.i18n.negotiate(headers)).await),
+    let who = match &read {
+        Some((graph, _, found)) => {
+            Some(who(state, visitor, (graph, &found.languages), &state.i18n.negotiate(headers)).await)
+        }
         None => None,
     };
     let mut page = with_nav(state, headers, principal, "/bot", |tr, csrf_token, nav| {
