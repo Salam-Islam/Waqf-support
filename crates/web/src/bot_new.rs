@@ -5,10 +5,10 @@ use std::collections::BTreeSet;
 
 use domain::bot::Texts;
 use domain::bot::graph::{AnswerKind, AnswerName, BlockKind, Button, Graph, Skip};
-use domain::limits;
 use domain::response::AllowedLinks;
+use domain::{ArticleId, BotListId, ResponseId, limits};
 
-use crate::bot_fields::{Refused, link, video};
+use crate::bot_fields::{NOT_OFFERED, Refused, filing, link, video};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum New {
@@ -18,11 +18,25 @@ pub(crate) enum New {
     Link,
     Video,
     Team,
+    Answer,
+    Article,
+    List,
+    Mark,
 }
 
 impl New {
-    pub(crate) const ALL: [Self; 6] =
-        [Self::Message, Self::Buttons, Self::Question, Self::Link, Self::Video, Self::Team];
+    pub(crate) const ALL: [Self; 10] = [
+        Self::Message,
+        Self::Buttons,
+        Self::Question,
+        Self::Answer,
+        Self::Article,
+        Self::Link,
+        Self::Video,
+        Self::Mark,
+        Self::List,
+        Self::Team,
+    ];
 
     pub(crate) fn code(self) -> &'static str {
         match self {
@@ -32,6 +46,10 @@ impl New {
             Self::Link => "link",
             Self::Video => "video",
             Self::Team => "team",
+            Self::Answer => "answer",
+            Self::Article => "article",
+            Self::List => "list",
+            Self::Mark => "mark",
         }
     }
 
@@ -48,6 +66,10 @@ impl New {
             Self::Link => ("link", "canvas-block-link", "new-link"),
             Self::Video => ("block-video", "canvas-block-video", "new-video"),
             Self::Team => ("mail", "canvas-block-team", "new-team"),
+            Self::Answer => ("check", "canvas-block-answer", "new-answer"),
+            Self::Article => ("book", "canvas-block-article", "new-article"),
+            Self::List => ("list", "canvas-block-list", "new-list"),
+            Self::Mark => ("tag", "canvas-block-file", "new-mark"),
         }
     }
 
@@ -55,9 +77,25 @@ impl New {
         matches!(self, Self::Link | Self::Video)
     }
 
+    /// Il va chercher ce qu'il montre ou ce qu'il pose : on le choisit d'abord (`web::bot_choices`).
+    pub(crate) fn chooses(self) -> bool {
+        matches!(self, Self::Answer | Self::Article | Self::List | Self::Mark)
+    }
+
+    /// La sorte d'un bloc qui va chercher quelque chose.
+    pub(crate) fn chosen(kind: &BlockKind) -> Option<Self> {
+        match kind {
+            BlockKind::Answer(_) => Some(Self::Answer),
+            BlockKind::Article { .. } => Some(Self::Article),
+            BlockKind::List { .. } => Some(Self::List),
+            BlockKind::Mark { .. } => Some(Self::Mark),
+            _ => None,
+        }
+    }
+
     /// Le parcours finit là : rien ne se pose après, donc jamais entre deux blocs.
     pub(crate) fn ends(self) -> bool {
-        matches!(self, Self::Team)
+        matches!(self, Self::Team | Self::Answer | Self::List)
     }
 
     /// `name` : le nom d'une réponse dans la langue de l'écran, numéroté s'il est pris.
@@ -85,6 +123,15 @@ impl New {
             Self::Link => BlockKind::Link { text: Texts::new(Vec::new())?, to: link(address, allowed)?, next: None },
             Self::Video => BlockKind::Video { title: Texts::new(Vec::new())?, video: video(address)?, next: None },
             Self::Team => BlockKind::Team,
+            Self::Answer => BlockKind::Answer(ResponseId::parse(address).map_err(|_| NOT_OFFERED)?),
+            Self::Article => {
+                BlockKind::Article { article: ArticleId::parse(address).map_err(|_| NOT_OFFERED)?, next: None }
+            }
+            Self::List => {
+                let list = BotListId::parse(address).map_err(|_| NOT_OFFERED)?;
+                BlockKind::List { list, thanks: Texts::new(Vec::new())? }
+            }
+            Self::Mark => BlockKind::Mark { set: filing(address)?, next: None },
         })
     }
 }
@@ -113,7 +160,8 @@ mod tests {
     fn ac_p5_t7_palette_kinds_read_back() {
         for new in New::ALL {
             assert_eq!(New::parse(new.code()), Some(new));
-            assert_eq!(new.ends(), new == New::Team, "{new:?}");
+            assert_eq!(new.ends(), [New::Team, New::Answer, New::List].contains(&new), "{new:?}");
+            assert_eq!(new.chooses(), [New::Answer, New::Article, New::List, New::Mark].contains(&new), "{new:?}");
             assert_eq!(new.wants_address(), [New::Link, New::Video].contains(&new), "{new:?}");
         }
         assert_eq!(New::parse("start"), None);

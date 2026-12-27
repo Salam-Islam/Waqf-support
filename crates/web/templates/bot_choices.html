@@ -1,0 +1,8 @@
+{#- Ce qu'un bloc peut aller chercher (P5-T7d) : `waqf-blocs.js` en reprend les options. -#}
+<!DOCTYPE html>
+<title>.</title>
+<select>
+{%- for (value, name) in choices %}
+<option value="{{ value }}">{{ name }}</option>
+{%- endfor %}
+</select>

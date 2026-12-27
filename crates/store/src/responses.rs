@@ -1265,6 +1265,18 @@ pub async fn list(conn: &mut PgConnection) -> Result<Listed, ResponsesError> {
     Ok(Listed { rows, truncated })
 }
 
+/// Titre des réponses publiques et actives, celles qu'un bloc du bot peut montrer (P5-T7d) ; au plus `RESPONSE_LIST_MAX`, par titre.
+pub async fn public_titles(conn: &mut PgConnection) -> Result<Vec<(ResponseId, String)>, ResponsesError> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id::text, title FROM responses WHERE scope = 'public' AND archived_at IS NULL
+         ORDER BY lower(title), title, id LIMIT $1",
+    )
+    .bind(i64::try_from(limits::RESPONSE_LIST_MAX).unwrap_or(i64::MAX))
+    .fetch_all(conn)
+    .await?;
+    rows.into_iter().map(|(id, title)| Ok((ResponseId::parse(&id)?, title))).collect()
+}
+
 fn summary(row: SummaryRow, revisions: &[(String, Revision)]) -> Result<Summary, ResponsesError> {
     let (id, title, scope, official, owner, archived, source_lang, languages) = row;
     let origin = Locale::parse(&source_lang).map_err(|_| ResponsesError::Corrupt)?;

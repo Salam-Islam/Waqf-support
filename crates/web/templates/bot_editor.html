@@ -213,6 +213,9 @@
 {%- let facts = std::slice::from_ref(fact) %}
 {% include "bot_facts.html" %}
 {%- endfor %}
+{%- if let Some((kind, now)) = &sheet.choice %}
+<p><button type="button" id="autre-{{ sheet.id }}" class="button-neutral" data-autre="{{ kind }}" data-de="{{ sheet.id }}" data-etait="{{ now }}">{{ tr.msg("choose-other") }}</button></p>
+{%- endif %}
 {%- if let Some(id) = sheet.response && opens %}
 <p><a href="/responses/{{ id.as_uuid() }}">{{ tr.msg("panel-open-response") }}</a></p>
 {%- endif %}
@@ -309,18 +312,26 @@
 {%- endif %}
 </div>
 {%- if edits %}
-<dialog id="ajouter" class="ajouter" aria-labelledby="ajouter-titre" data-boucle="{{ tr.msg("way-loop") }}" data-libre="{{ tr.msg("way-free") }}">
+<dialog id="ajouter" class="ajouter" aria-labelledby="ajouter-titre" data-titre="{{ tr.msg("new-title") }}" data-autre-titre="{{ tr.msg("choose-other") }}" data-boucle="{{ tr.msg("way-loop") }}" data-libre="{{ tr.msg("way-free") }}">
 <h2 id="ajouter-titre">{{ tr.msg("new-title") }}</h2>
 <ul id="ajouter-choix">
 {%- for new in New::ALL %}
 {%- let (icon, name, what) = new.face() %}
-<li{% if new.ends() %} data-finit{% endif %}><button type="button" data-sorte="{{ new.code() }}"{% if new.wants_address() %} data-demande="{% if new == New::Video %}{{ tr.msg("new-video-address") }}{% else %}{{ tr.msg("new-link-address") }}{% endif %}"{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ icon }}"/></svg><span><b>{{ tr.msg(name) }}</b> {{ tr.msg(what) }}</span></button></li>
+<li{% if new.ends() %} data-finit{% endif %}><button type="button" data-sorte="{{ new.code() }}"{% if new.wants_address() %} data-demande="{% if new == New::Video %}{{ tr.msg("new-video-address") }}{% else %}{{ tr.msg("new-link-address") }}{% endif %}"{% endif %}{% if new.chooses() %} data-choisit{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ icon }}"/></svg><span><b>{{ tr.msg(name) }}</b> {{ tr.msg(what) }}</span></button></li>
 {%- endfor %}
 </ul>
 <form id="ajouter-lien" class="champ" hidden novalidate>
 <label for="ajouter-adresse" id="ajouter-aide"></label>
 <input id="ajouter-adresse" type="url" dir="ltr" autocomplete="off" spellcheck="false" placeholder="https://">
 <button class="button-neutral">{{ tr.msg("new-add") }}</button>
+</form>
+<form id="ajouter-parmi" class="champ" hidden novalidate>
+<label for="ajouter-cherche">{{ tr.msg("choose-search") }}</label>
+<input id="ajouter-cherche" type="search" dir="auto" autocomplete="off" spellcheck="false" aria-controls="ajouter-options">
+<label for="ajouter-options" class="visually-hidden" id="ajouter-parmi-nom"></label>
+<select id="ajouter-options" size="9"></select>
+<p id="ajouter-vide" role="status" data-vide="{{ tr.msg("choose-none") }}" data-trouve="{{ tr.msg("choose-found") }}" data-introuvable="{{ tr.msg("choose-found-none") }}" data-session="{{ tr.msg("choose-session") }}" data-charge="{{ tr.msg("choose-loading") }}" data-echec="{{ tr.msg("choose-failed") }}"></p>
+<button class="button-neutral">{{ tr.msg("choose-take") }}</button>
 </form>
 <button type="button" id="ajouter-ferme" class="button-link">{{ tr.msg("panel-close") }}</button>
 </dialog>

@@ -12,6 +12,7 @@ use crate::bot_canvas::{Look, Part, Reader};
 use crate::bot_faults::{Faults, Told};
 use crate::bot_fields::{ANSWERS, Field, Questions, SKIPS, seal, value as field_value};
 use crate::bot_gesture::targets;
+use crate::bot_new::New;
 use crate::response_list::language_name;
 
 /// Un texte écrit par l'équipe ; sans langue : une valeur (adresse, étiquette, nom).
@@ -87,6 +88,8 @@ pub(crate) struct Sheet {
     pub(crate) starts: bool,
     /// Ses suites, telles que le serveur les relira pour retirer le bloc.
     pub(crate) next: String,
+    /// Ce que le bloc va chercher ailleurs, à remplacer : la sorte du bloc et le choix d'aujourd'hui.
+    pub(crate) choice: Option<(&'static str, String)>,
     /// L'état de ses boutons, et s'il y a encore place pour un de plus, puis pour un de moins ; `None` : pas de boutons.
     pub(crate) buttons: Option<(String, bool, bool)>,
     /// Un visiteur y lit quelque chose : il se signale (P5-T5d).
@@ -221,6 +224,8 @@ impl Reader<'_> {
             Field::Answer => (None, names(&ANSWERS.map(|(_, code, key)| (code, key)))),
             Field::Skip => (None, names(&SKIPS)),
             Field::Address => (None, Control::Address),
+            // Choisi dans une fenêtre, jamais tapé.
+            Field::Cited => return None,
         };
         let value = field_value(kind, field, &edits.questions)?;
         Some(Input { code: field.code(), lang: lang.map(|l| self.lang(&l)), value, control })
@@ -360,6 +365,9 @@ impl Reader<'_> {
                 from: self.flow.blocks.iter().filter(leads_here).map(|other| self.go(other)).collect(),
                 starts: matches!(kind, BlockKind::Start { .. }),
                 next: targets(kind),
+                choice: edits.and_then(|edits| {
+                    Some((New::chosen(kind)?.code(), field_value(kind, Field::Cited, &edits.questions)?))
+                }),
                 buttons: matches!(kind, BlockKind::Buttons { .. }).then(|| {
                     let count = kind.buttons().len();
                     (seal(kind.buttons()), count < limits::BOT_BUTTONS_MAX, count > limits::BOT_BUTTONS_MIN)

@@ -153,6 +153,15 @@ fn spoken<'t, T: AsRef<str>>(texts: &'t Texts<T>, lang: &str) -> Option<&'t T> {
     find(lang).or_else(|| find("fr")).or_else(|| texts.entries().first().map(|(_, text)| text))
 }
 
+pub(crate) fn priority_key(priority: Priority) -> &'static str {
+    match priority {
+        Priority::Low => "priority-low",
+        Priority::Normal => "priority-normal",
+        Priority::High => "priority-high",
+        Priority::Urgent => "priority-urgent",
+    }
+}
+
 /// Un parcours lu dans la langue de l'écran : ce que disent ses blocs et leurs sorties.
 pub(crate) struct Reader<'a> {
     pub(crate) graph: &'a Graph,
@@ -213,15 +222,7 @@ impl<'a> Reader<'a> {
         let (key, value) = match set {
             Filing::Tag(id) => ("canvas-tag", self.names.tags.get(id).cloned()),
             Filing::Product(code) => ("canvas-product", self.names.products.get(code.as_str()).cloned()),
-            Filing::Priority(priority) => {
-                let value = match priority {
-                    Priority::Low => "priority-low",
-                    Priority::Normal => "priority-normal",
-                    Priority::High => "priority-high",
-                    Priority::Urgent => "priority-urgent",
-                };
-                ("canvas-priority", Some(self.tr.msg(value)))
-            }
+            Filing::Priority(priority) => ("canvas-priority", Some(self.tr.msg(priority_key(*priority)))),
         };
         format!("{} : {}", self.tr.msg(key), value.unwrap_or_else(|| self.lost()))
     }

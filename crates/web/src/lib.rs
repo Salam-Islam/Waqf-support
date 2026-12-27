@@ -22,6 +22,7 @@ mod attachment;
 mod bot_canvas;
 mod bot_cards;
 mod bot_changes;
+mod bot_choices;
 mod bot_due;
 mod bot_editor;
 mod bot_entries;
@@ -570,6 +571,7 @@ fn build(
             post(bot_entries::gesture).layer(DefaultBodyLimit::max(limits::NOTE_FORM_MAX_BYTES)),
         )
         .route("/bot/preview", get(bot_preview::page))
+        .route("/bot/choices", get(bot_choices::page))
         .route("/bot/history", get(bot_history::list))
         .route("/bot/history/{number}", get(bot_history::version))
         .route("/bot/stop", post(bot_switch::stop).layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)))
