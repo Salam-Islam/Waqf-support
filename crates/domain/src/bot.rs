@@ -211,6 +211,14 @@ impl Message {
     pub fn pieces(&self) -> Vec<Piece> {
         split(&self.0)
     }
+    /// Le même texte, chaque réponse citée prise à la question que `there` donne à sa place ; relu comme un texte saisi.
+    pub(crate) fn citing(&self, there: impl Fn(BlockId) -> BlockId) -> Result<Self, BotError> {
+        let pieces = self.pieces().into_iter().map(|piece| match piece {
+            Piece::Text(text) => text,
+            Piece::Answer(id) => format!("{{{{{}}}}}", there(id).get()),
+        });
+        Self::parse(&pieces.collect::<String>())
+    }
     /// Le texte que lit un visiteur sans réponse, `word` donnant le mot de remplacement, ne montre pas de coordonnées :
     /// deux moitiés de numéro acceptées chacune seule s'y rejoignent.
     pub(crate) fn hides_contact_details<'a>(&self, word: impl Fn(BlockId) -> Option<&'a Label>) -> bool {

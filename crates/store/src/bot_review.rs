@@ -243,8 +243,7 @@ type Text = (String, String, String, Vec<String>, Vec<String>);
 
 /// Ce que « prêt » lit à côté du graphe : langues servies, état de chaque réponse citée, étiquettes actives et produits posés par
 /// un bloc Classer, images dont la copie est prête, articles publiés, listes en service ; avec, pour les réponses que le bot peut montrer, leur texte commun dans les langues servies. Les
-/// pages autorisées viendront de la configuration du serveur (P5-T10) : aucune d'ici là,
-/// un graphe qui en cite n'est donc pas prêt.
+/// pages qu'un déclencheur peut viser viennent de la liste des sites autorisés du serveur.
 pub(crate) async fn library(
     conn: &mut PgConnection,
     graph: &Graph,
@@ -373,7 +372,8 @@ pub(crate) async fn library(
         cited.push(CitedResponse { id, title, official, texts: kept });
     }
     let (locales, links) = (served.to_vec(), allowed.clone());
-    let state = Served { locales, responses: uses, pages: Vec::new(), tags, products, links, images, articles, lists };
+    let state =
+        Served { locales, responses: uses, pages: allowed.pages(), tags, products, links, images, articles, lists };
     Ok((state, cited))
 }
 

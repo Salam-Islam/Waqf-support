@@ -2319,3 +2319,5 @@ keep-title = Garder ce changement
 keep-help = Un retour l’a retiré du bot. Si vous le gardez, il repartira avec la prochaine mise en ligne. Vérifiez que ce n’est pas lui qui posait problème.
 keep-what = Changement à garder :
 keep-do = Garder ce changement
+flows-full = Le bot a déjà tous les parcours permis.
+flows-copy-long = Un texte ou un nom de réponse est trop long pour être recopié : raccourcissez-le un peu, puis recommencez.

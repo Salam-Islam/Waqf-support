@@ -6,6 +6,7 @@
 use std::cmp::Ordering;
 use std::mem::replace;
 
+use super::copy::copied;
 use super::{Block, BlockId, BlockKind, Flow, FlowId, FlowKind, Graph, GraphError};
 use crate::bot::Label;
 use crate::limits;
@@ -31,6 +32,9 @@ pub enum GraphOpError {
     /// Le nombre de sorties d'un sous-parcours ne change que par `NewExit` et `RemoveExit`.
     #[error("nombre de sorties à changer par son geste")]
     ExitCount,
+    /// Recopié, un texte de ce bloc ou le nom de sa réponse ne tient plus : le raccourcir d'abord.
+    #[error("un texte du bloc {0:?} ne tient plus une fois recopié")]
+    CopyText(BlockId),
 }
 
 /// Un geste logique. Un nouveau bloc va à la fin de son parcours ; un nouveau parcours à déclencheur juste avant le
@@ -78,6 +82,12 @@ pub enum GraphOp {
         to: Option<BlockId>,
     },
     NewFlow {
+        name: Label,
+        kind: FlowKind,
+    },
+    /// Nouveau parcours, avec les blocs de `from` sous des numéros neufs ; rangé comme `NewFlow`.
+    CopyFlow {
+        from: FlowId,
         name: Label,
         kind: FlowKind,
     },
@@ -130,6 +140,7 @@ impl GraphOp {
             Self::SetBlock { .. } => "set_block",
             Self::Link { .. } => "link",
             Self::NewFlow { .. } => "new_flow",
+            Self::CopyFlow { .. } => "copy_flow",
             Self::RemoveFlow { .. } => "remove_flow",
             Self::RestoreFlow { .. } => "restore_flow",
             Self::SetFlow { .. } => "set_flow",
@@ -152,6 +163,7 @@ impl GraphOp {
             Self::RestoreBlock { block, .. } => Some(block.id.0),
             Self::RestoreFlow { flow, .. } => Some(flow.id.0),
             Self::NewBlock { flow, .. }
+            | Self::CopyFlow { from: flow, .. }
             | Self::RemoveFlow { id: flow }
             | Self::SetFlow { id: flow, .. }
             | Self::MoveFlow { id: flow, .. }
@@ -236,14 +248,16 @@ impl GraphDraft {
                 GraphOp::Link { from, exit, to: old }
             }
             GraphOp::NewFlow { name, kind } => {
-                let id = FlowId::new(next_flow).map_err(GraphOpError::Graph)?;
-                next_flow = next_flow.checked_add(1).ok_or(GraphOpError::Exhausted)?;
+                let id = fresh_flow(&mut next_flow)?;
                 let start = Block { id: fresh_block()?, kind: BlockKind::Start { next: None } };
-                let at = match kind {
-                    FlowKind::Main(_) => flows.iter().position(|f| f.kind == FlowKind::Default),
-                    FlowKind::Default | FlowKind::Sub { .. } => None,
-                };
-                flows.insert(at.unwrap_or(flows.len()), Flow { id, name, kind, blocks: vec![start] });
+                add_flow(&mut flows, Flow { id, name, kind, blocks: vec![start] });
+                GraphOp::RemoveFlow { id }
+            }
+            GraphOp::CopyFlow { from, name, kind } => {
+                let source = flows.iter().find(|f| f.id == from).ok_or(GraphOpError::Unknown)?;
+                let id = fresh_flow(&mut next_flow)?;
+                let copy = copied(source, (id, name, kind), self.graph.answer_names(), fresh_block)?;
+                add_flow(&mut flows, copy);
                 GraphOp::RemoveFlow { id }
             }
             GraphOp::RemoveFlow { id } => {
@@ -291,6 +305,21 @@ impl GraphDraft {
         // Même contrôle qu'à la relecture : un geste ne rend jamais un brouillon que le stockage refuserait de relire.
         Ok((Self::new(graph, revision, next_block, next_flow)?, inverse))
     }
+}
+
+fn fresh_flow(next: &mut u32) -> Result<FlowId, GraphOpError> {
+    let id = FlowId::new(*next).map_err(GraphOpError::Graph)?;
+    *next = next.checked_add(1).ok_or(GraphOpError::Exhausted)?;
+    Ok(id)
+}
+
+/// Un parcours à déclencheur juste avant le parcours par défaut, les autres à la fin.
+fn add_flow(flows: &mut Vec<Flow>, flow: Flow) {
+    let at = match flow.kind {
+        FlowKind::Main(_) => flows.iter().position(|f| f.kind == FlowKind::Default),
+        FlowKind::Default | FlowKind::Sub { .. } => None,
+    };
+    flows.insert(at.unwrap_or(flows.len()), flow);
 }
 
 fn insert_block(

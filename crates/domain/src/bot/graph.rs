@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod asked;
 mod compare;
 mod convert;
+mod copy;
 mod filing;
 pub mod joined;
 pub mod layout;
@@ -398,6 +399,26 @@ impl BlockKind {
         }
     }
 
+    /// Le même texte que [`BlockKind::text`], à changer.
+    fn text_mut(&mut self) -> Option<&mut Texts<Message>> {
+        match self {
+            Self::Message { text, .. }
+            | Self::Buttons { text, .. }
+            | Self::Question { text, .. }
+            | Self::List { thanks: text, .. } => Some(text),
+            Self::Start { .. }
+            | Self::Answer(_)
+            | Self::Team
+            | Self::Mark { .. }
+            | Self::Link { .. }
+            | Self::Video { .. }
+            | Self::Image { .. }
+            | Self::Article { .. }
+            | Self::GoTo { .. }
+            | Self::SubEnd { .. } => None,
+        }
+    }
+
     /// Questions dont le texte du bloc cite la réponse, toutes langues confondues.
     pub fn cited(&self) -> BTreeSet<BlockId> {
         let texts = self.text().map_or(&[][..], Texts::entries);
@@ -627,6 +648,14 @@ impl Graph {
     pub fn images(&self) -> BTreeSet<ArticleImageId> {
         let blocks = self.flows.iter().flat_map(|f| &f.blocks);
         blocks.filter_map(|b| b.kind.picture()).map(|(image, _)| image).collect()
+    }
+
+    /// Noms de réponse pris, en minuscules : deux questions du bot ne portent pas le même.
+    pub fn answer_names(&self) -> BTreeSet<String> {
+        let name = |b: &Block| {
+            if let BlockKind::Question { name, .. } = &b.kind { Some(name.as_str().to_lowercase()) } else { None }
+        };
+        self.flows.iter().flat_map(|f| &f.blocks).filter_map(name).collect()
     }
 
     /// Questions qu'un visiteur a pu lire avant chaque bloc atteint depuis le Début de son parcours.

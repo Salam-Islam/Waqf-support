@@ -7,7 +7,8 @@ use std::collections::BTreeSet;
 
 use domain::bot::graph::risk::Shown;
 use domain::bot::graph::{
-    AnswerKind, Block, BlockId, BlockKind, Channel, Filing, Flow, FlowId, FlowKind, Graph, GraphChange, compare,
+    AnswerKind, Block, BlockId, BlockKind, Channel, Filing, Flow, FlowId, FlowKind, Graph, GraphChange, PathPrefix,
+    compare,
 };
 use domain::bot::{Piece, Texts};
 use domain::{Locale, ResponseId};
@@ -290,35 +291,40 @@ impl Side<'_> {
         let after = self.tr.with("bot-log-rank-after", names.join(separators(self.tr).0));
         Some(vec![
             self.fact(About::Name, "bot-log-name", flow.name.as_str().to_owned()),
-            self.keyed(About::Seen, "bot-log-seen", self.seen(&flow.kind), format!("{:?}", flow.kind)),
+            self.keyed(About::Seen, "bot-log-seen", seen(self.tr, &flow.kind), format!("{:?}", flow.kind)),
             Fact { exact: format!("{} ({after})", rank + 1), ..place },
         ])
     }
+}
 
-    /// Qui voit le parcours.
-    fn seen(&self, kind: &FlowKind) -> String {
-        let (comma, stop) = separators(self.tr);
-        let trigger = match kind {
-            FlowKind::Default => return self.tr.msg("bot-log-seen-default"),
-            FlowKind::Sub { exits } => {
-                let exits: Vec<String> = exits.iter().map(|exit| format!("« {} »", exit.as_str())).collect();
-                return self.tr.with("bot-log-seen-sub", exits.join(comma));
-            }
-            FlowKind::Main(trigger) => trigger,
-        };
-        let channel = |channel: &Channel| match channel {
-            Channel::Site => self.tr.msg("bot-log-site"),
-            Channel::App => self.tr.msg("bot-log-app"),
-        };
-        let lists = [
-            ("bot-log-seen-channels", trigger.channels.iter().map(channel).collect::<Vec<_>>()),
-            ("bot-log-seen-pages", trigger.paths.iter().map(|path| path.as_str().to_owned()).collect()),
-            ("bot-log-seen-languages", trigger.locales.iter().map(|l| language_name(self.tr, l.as_str())).collect()),
-        ];
-        let said = lists.into_iter().filter(|(_, list)| !list.is_empty());
-        let said: Vec<String> = said.map(|(key, list)| self.tr.with(key, list.join(comma))).collect();
-        if said.is_empty() { self.tr.msg("bot-log-seen-all") } else { said.join(stop) }
-    }
+/// Début de chemin isolé : dans une phrase arabe, ses « / » restent à leur place.
+pub(crate) fn address(page: &PathPrefix) -> String {
+    format!("\u{2066}{}\u{2069}", page.as_str())
+}
+
+/// Qui voit le parcours.
+pub(crate) fn seen(tr: &Tr<'_>, kind: &FlowKind) -> String {
+    let (comma, stop) = separators(tr);
+    let trigger = match kind {
+        FlowKind::Default => return tr.msg("bot-log-seen-default"),
+        FlowKind::Sub { exits } => {
+            let exits: Vec<String> = exits.iter().map(|exit| format!("« {} »", exit.as_str())).collect();
+            return tr.with("bot-log-seen-sub", exits.join(comma));
+        }
+        FlowKind::Main(trigger) => trigger,
+    };
+    let channel = |channel: &Channel| match channel {
+        Channel::Site => tr.msg("bot-log-site"),
+        Channel::App => tr.msg("bot-log-app"),
+    };
+    let lists = [
+        ("bot-log-seen-channels", trigger.channels.iter().map(channel).collect::<Vec<_>>()),
+        ("bot-log-seen-pages", trigger.paths.iter().map(address).collect()),
+        ("bot-log-seen-languages", trigger.locales.iter().map(|l| language_name(tr, l.as_str())).collect()),
+    ];
+    let said = lists.into_iter().filter(|(_, list)| !list.is_empty());
+    let said: Vec<String> = said.map(|(key, list)| tr.with(key, list.join(comma))).collect();
+    if said.is_empty() { tr.msg("bot-log-seen-all") } else { said.join(stop) }
 }
 
 /// Parcours et blocs touchés, une fois chacun, dans l'ordre de la comparaison. Un parcours ajouté ou retiré touche tous
@@ -566,11 +572,10 @@ mod tests {
             ]
         );
         let i18n = crate::i18n::I18n::load()?;
-        let (names, tr) = (Names::default(), i18n.of_address("fr"));
+        let tr = i18n.of_address("fr");
         let first = content(&before.join(","), "")?;
-        let seen = super::Side { graph: &first.graph, names: &names, tr: &tr };
         let kind = &first.graph.flows().first().ok_or("parcours")?.kind;
-        assert_eq!(seen.seen(kind), "Depuis : le site ; Pages : /aide ; Langues : Arabe");
+        assert_eq!(super::seen(&tr, kind), "Depuis : le site ; Pages : \u{2066}/aide\u{2069} ; Langues : Arabe");
         Ok(())
     }
 

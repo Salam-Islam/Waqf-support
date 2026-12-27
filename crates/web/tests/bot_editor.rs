@@ -440,7 +440,7 @@ async fn ac_p5_t5_panel_says_when_a_flow_opens() -> R {
     for (trigger, wanted) in [
         (
             r#"{"channels":["site","app"],"paths":["/fr/"],"locales":["ar","sw"]}"#,
-            vec!["Depuis : le bouton du site, l’application<", "Pages : /fr/<", "Langues : Arabe, SW<"],
+            vec!["Depuis : le bouton du site, l’application<", "Pages : \u{2066}/fr/\u{2069}<", "Langues : Arabe, SW<"],
         ),
         (r#"{"channels":[],"paths":[],"locales":[]}"#, vec!["Toujours<"]),
     ] {

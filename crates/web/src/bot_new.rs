@@ -1,8 +1,6 @@
 //! Un bloc neuf du bot (P5-T7b, BOT §17) : ce que la palette sait ajouter, et comment chaque sorte arrive. Un bloc arrive sans
 //! texte : la vérification dit ce qu'il reste à écrire. Ce qui mène ailleurs demande son adresse d'abord. Pur.
 
-use std::collections::BTreeSet;
-
 use domain::bot::Texts;
 use domain::bot::graph::{AnswerKind, AnswerName, BlockKind, Button, Flow, FlowKind, Graph, Skip};
 use domain::response::AllowedLinks;
@@ -138,7 +136,7 @@ impl New {
         Ok(match self {
             Self::Message => BlockKind::Message { text: Texts::new(Vec::new())?, next: None },
             Self::Question => BlockKind::Question {
-                name: free_name(graph, name)?,
+                name: AnswerName::free(name, &graph.answer_names())?,
                 answer: AnswerKind::ShortText,
                 text: Texts::new(Vec::new())?,
                 fallback: Texts::new(Vec::new())?,
@@ -173,22 +171,6 @@ impl New {
             Self::End => BlockKind::SubEnd { exit: address.parse().map_err(|_| NOT_OFFERED)? },
         })
     }
-}
-
-/// `name`, sinon « name 2 », « name 3 »… : deux questions ne portent pas le même nom.
-fn free_name(graph: &Graph, name: &str) -> Result<AnswerName, Refused> {
-    let taken: BTreeSet<String> = graph
-        .flows()
-        .iter()
-        .flat_map(|flow| &flow.blocks)
-        .filter_map(|block| match &block.kind {
-            BlockKind::Question { name, .. } => Some(name.as_str().to_lowercase()),
-            _ => None,
-        })
-        .collect();
-    let numbered = (2..=taken.len() + 1).map(|n| format!("{name} {n}"));
-    let free = std::iter::once(name.to_owned()).chain(numbered).find(|name| !taken.contains(&name.to_lowercase()));
-    Ok(AnswerName::parse(&free.ok_or(Refused("gesture-refused"))?)?)
 }
 
 #[cfg(test)]

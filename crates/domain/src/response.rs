@@ -4,6 +4,7 @@
 //! Limites reprises par P5-T1a : pas de normalisation Unicode (dépendance à proposer), repli limité aux chiffres et
 //! aux signes pleine chasse, signes diacritiques reconnus par plages.
 
+use crate::bot::graph::PathPrefix;
 use crate::limits;
 use crate::richtext::{Inline, authored_line};
 use crate::{ConversationNumber, ConversationPrefix, Locale};
@@ -122,6 +123,17 @@ impl AllowedLinks {
             Ok((host.to_owned(), prefix.trim_end_matches('/').to_owned()))
         };
         entries.iter().map(entry).collect::<Result<_, _>>().map(Self)
+    }
+
+    /// Débuts de chemin des sites autorisés : les seules pages qu'un déclencheur du bot peut viser (BOT §16). Un site entier
+    /// donne « / ».
+    pub fn pages(&self) -> Vec<PathPrefix> {
+        let mut pages = Vec::new();
+        for (_, prefix) in &self.0 {
+            let page = PathPrefix::parse(if prefix.is_empty() { "/" } else { prefix });
+            pages.extend(page.ok().filter(|page| !pages.contains(page)));
+        }
+        pages
     }
 
     /// L'adresse est-elle sous une entrée de la liste ?

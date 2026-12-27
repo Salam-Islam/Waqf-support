@@ -380,3 +380,14 @@ fn ac_p6_t1_international_domain_is_a_web_address() {
         assert!(!web_like(word), "{word}");
     }
 }
+
+/// Les pages qu'un déclencheur du bot peut viser : chaque début une fois, « / » pour un site entier.
+#[test]
+fn ac_p5_t12_allowed_links_give_trigger_pages() {
+    let pages = |entries: &[&str]| {
+        let pages = AllowedLinks::parse(entries).unwrap().pages();
+        pages.iter().map(|page| page.as_str().to_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(pages(&["example.org/aide", "example.net/", "example.com/aide"]), ["/aide", "/"]);
+    assert_eq!(pages(&[]), [""; 0]);
+}

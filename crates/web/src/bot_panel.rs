@@ -204,7 +204,7 @@ impl Reader<'_> {
                 };
                 let all = [
                     list("panel-channels", trigger.channels.iter().map(channel).collect()),
-                    list("panel-paths", trigger.paths.iter().map(|path| path.as_str().to_owned()).collect()),
+                    list("panel-paths", trigger.paths.iter().map(crate::bot_changes::address).collect()),
                     list("panel-languages", trigger.locales.iter().map(|l| self.lang(l).name).collect()),
                 ];
                 let all: Vec<Said> = all.into_iter().flatten().flatten().collect();

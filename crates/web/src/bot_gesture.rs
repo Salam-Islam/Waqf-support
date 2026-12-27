@@ -146,7 +146,7 @@ const START_OP: &str = "0193b5f0-0000-7000-8000-000000000b07";
 
 /// Un geste non écrit : le code de la réponse et la clé de sa phrase.
 #[derive(Debug, PartialEq, Eq)]
-struct Refusal(StatusCode, &'static str);
+pub(crate) struct Refusal(pub(crate) StatusCode, pub(crate) &'static str);
 
 impl From<Refused> for Refusal {
     fn from(Refused(key): Refused) -> Self {
@@ -163,11 +163,13 @@ impl From<BotStoreError> for Refusal {
                 GraphError::Cycle(_) => "gesture-loop",
                 GraphError::FlowBlocks(_) => "gesture-full",
                 GraphError::TooManyBlocks => "gesture-bot-full",
+                GraphError::TooManyFlows => "flows-full",
                 GraphError::TooManyScreens(_) | GraphError::TooManyPathBlocks(_) => "gesture-long-path",
                 GraphError::TooManyQuestions(_) => "gesture-questions",
                 GraphError::QuestionTwice(_) => "gesture-question-twice",
                 _ => "gesture-refused",
             }),
+            BotStoreError::Edit(GraphOpError::CopyText(_)) => refused("flows-copy-long"),
             BotStoreError::Edit(_) => refused("gesture-refused"),
             BotStoreError::TooLarge => refused("gesture-too-large"),
             BotStoreError::TooManyGestures => refused("gesture-too-many"),
@@ -183,7 +185,7 @@ impl From<BotStoreError> for Refusal {
 }
 
 /// Le champ, ou son bloc, n'est plus celui que montrait la page.
-const GONE: Refusal = Refusal(StatusCode::CONFLICT, "gesture-changed");
+pub(crate) const GONE: Refusal = Refusal(StatusCode::CONFLICT, "gesture-changed");
 
 fn kind_of(graph: &Graph, id: BlockId) -> Option<&BlockKind> {
     let mut blocks = graph.flows().iter().flat_map(|flow| &flow.blocks);
@@ -321,11 +323,22 @@ async fn write(
         }
     }
     let name = tr.msg("canvas-block-answer");
+    let plan = |draft: &GraphDraft| plan(draft, asked, (&state.settings.allowed_links, &name));
+    decided(conn, (state, cap), op, plan).await.map(|_| ())
+}
+
+/// Écrit le geste que `plan` décide sur les changements en attente du moment, et rend leur suite ; `None` : c'est déjà fait.
+pub(crate) async fn decided(
+    conn: &mut PgConnection,
+    (state, cap): (&AppState, &CanEditBot),
+    op: BotOpId,
+    plan: impl Fn(&GraphDraft) -> Result<Option<GraphOp>, Refusal>,
+) -> Result<Option<GraphDraft>, Refusal> {
     for _ in 0..limits::BOT_VERSION_WRITE_TRIES_MAX {
         let draft = bot::draft(conn).await?.ok_or(GONE)?;
-        let Some(edit) = plan(&draft, asked, (&state.settings.allowed_links, &name))? else { return Ok(()) };
+        let Some(edit) = plan(&draft)? else { return Ok(None) };
         match bot::apply(conn, cap, op, draft.revision(), edit, state.clock.now()).await {
-            Ok(_) => return Ok(()),
+            Ok(after) => return Ok(Some(after)),
             // Écrit ailleurs entre la lecture et l'écriture : le geste se décide de nouveau.
             Err(BotStoreError::Conflict | BotStoreError::Busy) => {}
             Err(error) => return Err(error.into()),
@@ -441,6 +454,8 @@ mod tests {
             (BotStoreError::Edit(GraphOpError::Unknown), refused, "gesture-refused"),
             (shape(GraphError::FlowBlocks(flow)), refused, "gesture-full"),
             (shape(GraphError::TooManyBlocks), refused, "gesture-bot-full"),
+            (shape(GraphError::TooManyFlows), refused, "flows-full"),
+            (BotStoreError::Edit(GraphOpError::CopyText(block)), refused, "flows-copy-long"),
             (shape(GraphError::TooManyScreens(flow)), refused, "gesture-long-path"),
             (shape(GraphError::TooManyPathBlocks(flow)), refused, "gesture-long-path"),
             (shape(GraphError::TooManyQuestions(flow)), refused, "gesture-questions"),
