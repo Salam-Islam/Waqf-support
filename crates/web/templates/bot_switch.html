@@ -12,13 +12,11 @@
 <details class="repli"><summary>{% if s.running %}{{ tr.msg("bot-stop-open") }}{% else %}{{ tr.msg("bot-stop-worse") }}{% endif %}</summary>
 <div>
 <p>{% if s.running %}{% if s.public %}{{ tr.msg("bot-stop-help") }} {% endif %}{{ tr.msg("bot-stop-told") }}{% else %}{{ tr.msg("bot-stop-worse-help") }}{% endif %}</p>
-{%- if let Stop::WithKey(_) = s.stop %}
-<p>{{ tr.msg("bot-stop-again") }}</p>
-{%- endif %}
 {%- if let (Stop::WithKey(_), Some(lock)) = (&s.stop, &s.lock) %}
 {% include "bot_locked.html" %}
 {%- else %}
 {%- if let Stop::WithKey(_) = s.stop %}
+<p>{{ tr.msg("bot-stop-again") }}</p>
 {% include "reauth_form.html" %}
 {%- endif %}
 <form id="bot-gesture" class="response-form" method="post" action="/bot/stop"{% if let Stop::WithKey(_) = s.stop %} data-after-reauth hidden{% endif %} data-error='{{ tr.msg("bot-gesture-error") }}' data-conflict='{{ tr.msg("bot-gesture-stale") }}' data-locked='{{ tr.msg("bot-gesture-locked") }}'>
