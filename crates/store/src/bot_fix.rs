@@ -1,25 +1,26 @@
 //! Mettre en ligne une seule correction, ou retirer un sujet (P5-T6, BOT §6.2 et §6.3). La nouvelle version part de la version
-//! en ligne, relue et contrôlée comme au chargement, et n'en change qu'un élément : le texte d'une réponse (celui du jour dans
+//! en ligne, dont les empreintes sont contrôlées comme au chargement, et n'en change qu'un élément : le texte d'une réponse (celui du jour dans
 //! la bibliothèque), les textes d'un bloc (ceux des changements en attente), ou un sujet qui mène désormais à l'équipe. Les
 //! autres réponses gardent leur copie ; les changements en attente et leurs gestes restent tels quels. Mêmes contrôles que la
 //! mise en ligne (`bot_review::publish`) : empreinte montrée, deuxième personne (V1), clé d'accès du geste (AC-BOT-4), quota.
-//! Un défaut que la version en ligne a déjà n'empêche rien : seul un défaut de plus refuse, pour qu'un retrait passe toujours.
+//! Un défaut que la version en ligne a déjà n'empêche rien : seul un défaut de plus refuse.
+//! Un lien sorti de la liste n'est jamais remis en ligne : seul passe le geste qui l'enlève.
 
 use domain::authz::{CanFollowBot, CanPublishBot};
-use domain::bot::graph::{BlockId, GraphDraft, correct, withdraw};
+use domain::bot::graph::{BlockId, GraphDraft, compare, correct, withdraw};
 use domain::bot::graph_ready::check_graph;
 use domain::bot::{Level, Message, ResponseUse};
-use domain::response::AllowedLinks;
+use domain::response::{AllowedLinks, ResponseError};
 use domain::rights::Right;
 use domain::{BotOpId, Locale, ResponseId, Timestamp, limits};
-use kb::bot_format::CitedResponse;
+use kb::bot_format::{self, FormatError};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
 use crate::bot::{self, BotStoreError, Live};
 use crate::bot_approval;
 use crate::bot_history::{self, Content, Kept};
 use crate::bot_key::{self, BotKey};
-use crate::bot_live::{LoadCause, VersionRow, audited, locked, verdict, version_row};
+use crate::bot_live::{VersionRow, audited, intact, locked, version_row};
 use crate::bot_proposal::Ready;
 use crate::bot_review::{
     ContentDigest, NewVersion, Rules, Stored, approver, library_of, number_u64, quota, read_shown, replayed,
@@ -54,6 +55,8 @@ pub struct Proposal {
     /// `None` : ce changement ne peut pas partir seul (`ready` dit pourquoi).
     pub after: Option<Content>,
     pub ready: Ready,
+    /// Ce qui resterait en ligne porte un lien sorti de la liste.
+    pub link_refused: bool,
     /// Ce texte a été écarté par un retour arrière : il se tranche d'abord.
     pub discarded: bool,
 }
@@ -77,13 +80,14 @@ pub async fn propose(
         Ok(built) => built,
         Err(BotStoreError::Alone) => return Ok(None),
         Err(error) => {
+            let link_refused = error == BotStoreError::LinkRefused;
             let ready = match error {
                 BotStoreError::NotReady => Ready::No,
                 BotStoreError::TooLarge => Ready::TooLarge,
                 BotStoreError::LinkRefused | BotStoreError::Corrupt => Ready::Unreadable,
                 error => return Err(error),
             };
-            return Ok(Some(Proposal { live, before, after: None, ready, discarded: false }));
+            return Ok(Some(Proposal { live, before, after: None, ready, link_refused, discarded: false }));
         }
     };
     let discarded = match set_aside(&mut tx, what, &copy).await {
@@ -98,7 +102,7 @@ pub async fn propose(
     let (graph, languages, responses, official) = read_shown(&copy)?;
     tx.commit().await?;
     let after = Content { digest, languages, graph, responses, official };
-    Ok(Some(Proposal { live, before, after: Some(after), ready, discarded }))
+    Ok(Some(Proposal { live, before, after: Some(after), ready, link_refused: false, discarded }))
 }
 
 /// Met en ligne ce seul changement, dans une seule transaction. Rend le numéro de la version ; une opération rejouée par le même
@@ -205,48 +209,52 @@ async fn set_aside(tx: &mut Transaction<'_, Postgres>, what: What, copy: &Stored
     Ok(())
 }
 
-/// La version en ligne avec ce seul changement. `Alone` : il n'y en a pas ; `NotReady` : il ajoute un défaut qui bloque.
+/// La version en ligne avec ce seul changement. `Alone` : il n'y en a pas ; `NotReady` : il ajoute un défaut qui bloque ;
+/// `LinkRefused` : ce qui resterait en ligne porte un lien sorti de la liste (retirer le sujet qui le porte passe donc).
 async fn build(
     tx: &mut Transaction<'_, Postgres>,
     what: What,
     (row, number, audit): (&VersionRow, i64, Option<Audited>),
     allowed: &AllowedLinks,
 ) -> Result<(Stored, ContentDigest), BotStoreError> {
-    let exchange = verdict(row, number, allowed, audit).map_err(|cause| match cause {
-        LoadCause::LinkRefused => BotStoreError::LinkRefused,
-        LoadCause::Tampered | LoadCause::Unreadable => BotStoreError::Corrupt,
-    })?;
-    let served: Vec<Locale> =
-        row.1.iter().map(|code| Locale::parse(code)).collect::<Result<_, _>>().map_err(|_| BotStoreError::Corrupt)?;
-    let live = exchange.draft();
+    intact(row, number, audit).map_err(|_| BotStoreError::Corrupt)?;
+    let texts = row.2.as_bytes();
+    let live = bot_format::read_graph_draft(texts).map_err(|_| BotStoreError::Corrupt)?;
+    let online = read_shown(&Stored { languages: row.1.clone(), texts: row.2.clone() })?;
+    let (_, served, copies, official) = &online;
     let (graph, asked) = match what {
-        What::Response(id) => (live.graph().clone(), Some(id)),
+        What::Response(id) if bot::cited(live.graph()).contains(&id) => (live.graph().clone(), Some(id)),
+        What::Response(_) => return Err(BotStoreError::Alone),
         What::Block(id) => {
             let draft = bot::draft(tx).await?.ok_or(BotStoreError::Alone)?;
-            (correct(live.graph(), draft.graph(), id).ok_or(BotStoreError::Alone)?, None)
+            let changes = compare(live.graph(), draft.graph());
+            (correct(live.graph(), draft.graph(), &changes, id).ok_or(BotStoreError::Alone)?, None)
         }
         What::Withdraw(id) => (withdraw(live.graph(), id).ok_or(BotStoreError::Alone)?, None),
     };
     // Ce que lit « prêt » pour la version en ligne : la bibliothèque du jour, sauf les réponses, dont elle garde la copie.
     let asked: Vec<ResponseId> = asked.into_iter().collect();
-    let (mut was, fresh) = library_of(tx, live.graph(), &asked, &served, allowed).await?;
+    let (mut was, fresh) = library_of(tx, live.graph(), &asked, served, allowed).await?;
     let mut next = was.clone();
-    was.responses = exchange.responses().iter().map(kept).collect();
+    was.responses = copies.iter().map(|(id, texts)| kept(*id, texts, official.contains(id))).collect();
     next.responses.extend(was.responses.iter().filter(|(id, _)| !asked.contains(id)).cloned());
     let before = check_graph(live.graph(), &was);
     if check_graph(&graph, &next).iter().any(|f| f.level == Level::Error && !before.contains(f)) {
         return Err(BotStoreError::NotReady);
     }
-    let cited = bot::cited(&graph);
-    let same = exchange.responses().iter().filter(|c| cited.contains(&c.id) && !asked.contains(&c.id)).cloned();
-    let responses = same.chain(fresh).collect();
+    let mut responses = bot_format::read_answers(texts, &graph, &asked, allowed).map_err(|error| match error {
+        FormatError::Response(ResponseError::LinkNotAllowed) => BotStoreError::LinkRefused,
+        _ => BotStoreError::Corrupt,
+    })?;
+    responses.extend(fresh);
     let draft = GraphDraft::new(graph, live.revision(), live.next_block(), live.next_flow());
-    let built = stored(&draft.map_err(|_| BotStoreError::Corrupt)?, &served, responses)?;
-    if built.1.as_bytes().as_slice() == row.3.as_slice() { Err(BotStoreError::Alone) } else { Ok(built) }
+    let built = stored(&draft.map_err(|_| BotStoreError::Corrupt)?, served, responses)?;
+    // Un titre de réponse seul changé ne se voit nulle part : rien à mettre en ligne seul.
+    if read_shown(&built.0)? == online { Err(BotStoreError::Alone) } else { Ok(built) }
 }
 
 /// L'état d'une réponse d'après sa copie en ligne.
-fn kept(cited: &CitedResponse) -> (ResponseId, ResponseUse) {
-    let lengths = cited.texts.iter().map(|(locale, text)| (*locale, text.authored().chars().count())).collect();
-    (cited.id, if cited.official { ResponseUse::Official { lengths } } else { ResponseUse::Usable { lengths } })
+fn kept(id: ResponseId, texts: &[(Locale, String)], official: bool) -> (ResponseId, ResponseUse) {
+    let lengths = texts.iter().map(|(locale, text)| (*locale, text.chars().count())).collect();
+    (id, if official { ResponseUse::Official { lengths } } else { ResponseUse::Usable { lengths } })
 }

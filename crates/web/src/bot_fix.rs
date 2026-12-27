@@ -9,7 +9,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{CanFollowBot, Principal, can_follow_bot, can_publish_bot};
 use domain::bot::Message;
-use domain::bot::graph::{BlockId, Graph, correct};
+use domain::bot::graph::{BlockId, Graph, compare, correct};
 use domain::{BotOpId, ResponseId, limits};
 use serde::Deserialize;
 use store::bot::BotStoreError;
@@ -22,7 +22,7 @@ use crate::bot_canvas::{Names, Reader};
 use crate::bot_changes::{Change, Target, changes};
 use crate::bot_history::{cited, failed, not_found};
 use crate::bot_names::{Cited, ReadError};
-use crate::bot_publish::{Go, Second, answer, given, go, note, second, told};
+use crate::bot_publish::{Go, Second, answer, given, go, mark_unserved, note, second, told};
 use crate::bot_switch::{self, Switch};
 use crate::help_history::parameter;
 use crate::i18n::Tr;
@@ -47,9 +47,10 @@ fn what(code: &str) -> Option<What> {
 /// Ce que la page de relecture offre de mettre en ligne seul, de `live` à `draft` : le texte d'une réponse déjà citée en ligne,
 /// ou les seuls textes d'un bloc.
 pub(crate) fn offer(changes: &mut [Change], live: &Content, draft: &Graph) {
+    let all = compare(&live.graph, draft);
     for change in changes {
         change.alone = match change.of {
-            Target::Block(id) => correct(&live.graph, draft, id).map(|_| format!("block-{}", id.get())),
+            Target::Block(id) => correct(&live.graph, draft, &all, id).map(|_| format!("block-{}", id.get())),
             Target::Response(id) => live
                 .responses
                 .iter()
@@ -131,13 +132,17 @@ pub(crate) async fn page(
     let withdraws = matches!(what, What::Withdraw(_));
     with_nav(&state, &headers, &principal, "/bot", |tr, csrf_token, nav| {
         let names = cited.names(&tr);
-        let changes = p
+        let mut changes = p
             .after
             .as_ref()
             .map(|after| changes(Some(p.before.shown()), after.shown(), &names, &tr))
             .unwrap_or_default();
+        if let Some(after) = &p.after {
+            mark_unserved(&mut changes, &after.languages, &tr);
+        }
         let reasons = second(&p.ready, state.bot_second);
         let go = match go(&p.ready, (Some(p.live), false), reader, reasons.is_some()) {
+            Go::Blocked(_) if p.link_refused => Go::Blocked("fix-link"),
             Go::Blocked("publish-blocked-fix") if withdraws => Go::Blocked("withdraw-blocked"),
             Go::Blocked("publish-blocked-fix") => Go::Blocked("fix-blocked"),
             Go::Sign(_) | Go::Approve(_) if p.discarded => Go::Blocked("fix-discarded"),

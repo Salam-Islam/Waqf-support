@@ -234,9 +234,22 @@ async fn once(
     )
     .fetch_one(&mut *tx)
     .await?;
+    // Un bloc que les changements en attente ont tel que le retour le remet : rien de lui n'est écarté (sujet retiré, puis rendu).
+    let draft = bot::draft(&mut tx).await?;
+    let given_back = |id: Option<i64>| {
+        let kind = |graph: &Graph| {
+            graph
+                .flows()
+                .iter()
+                .flat_map(|f| &f.blocks)
+                .find(|b| Some(i64::from(b.id.get())) == id)
+                .map(|b| b.kind.clone())
+        };
+        draft.as_ref().and_then(|draft| kind(draft.graph())).is_some_and(|now| Some(now) == kind(&restored.graph))
+    };
     if alone {
         for mark in self::marks(&restored, &content_at(&mut tx, None).await?)? {
-            if !marks.contains(&mark) {
+            if !given_back(mark.block) && !marks.contains(&mark) {
                 marks.push(mark);
             }
         }
@@ -259,7 +272,7 @@ async fn once(
         .filter(|d| {
             // Avec une correction seule, un ancien retour peut avoir écarté ce que les deux contenus ci-dessus n'ont plus.
             let unseen = matches!((&d.response, &d.lang), (Some(response), Some(lang)) if hidden(response, lang));
-            (alone || unseen) && !again(d)
+            ((alone && !(d.change == "kind" && given_back(d.block))) || unseen) && !again(d)
         })
         .map(|d| d.id)
         .collect();

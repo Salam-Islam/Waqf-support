@@ -617,12 +617,26 @@ pub(crate) async fn audited(
 }
 
 /// Le contenu d'une version saine, sinon la cause du refus. `audit` : `Some(None)` quand le journal n'a pas exactement une mise en ligne lisible.
-pub(crate) fn verdict(
+fn verdict(
     row: &VersionRow,
     number: i64,
     allowed: &AllowedLinks,
     audit: Option<Option<(String, String, Option<String>)>>,
 ) -> Result<GraphExchange, LoadCause> {
+    intact(row, number, audit)?;
+    match bot_format::read_graph_file(row.2.as_bytes(), allowed) {
+        Ok(exchange) => Ok(exchange),
+        Err(FormatError::Response(ResponseError::LinkNotAllowed)) => Err(LoadCause::LinkRefused),
+        Err(_) => Err(LoadCause::Unreadable),
+    }
+}
+
+/// Les empreintes de la ligne, recalculées, et celles du journal d'audit : `Tampered` si une ne correspond pas.
+pub(crate) fn intact(
+    row: &VersionRow,
+    number: i64,
+    audit: Option<Option<(String, String, Option<String>)>>,
+) -> Result<(), LoadCause> {
     let (origin, languages, texts, content, record, note, author) = row;
     let codes: Vec<&str> = languages.iter().map(String::as_str).collect();
     let recomputed = content_of(&codes, texts.as_bytes());
@@ -637,9 +651,5 @@ pub(crate) fn verdict(
             return Err(LoadCause::Tampered);
         }
     }
-    match bot_format::read_graph_file(texts.as_bytes(), allowed) {
-        Ok(exchange) => Ok(exchange),
-        Err(FormatError::Response(ResponseError::LinkNotAllowed)) => Err(LoadCause::LinkRefused),
-        Err(_) => Err(LoadCause::Unreadable),
-    }
+    Ok(())
 }

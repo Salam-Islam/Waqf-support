@@ -177,7 +177,7 @@ opaque propre à la version, jamais son numéro.
 2. **Mettre en ligne une correction** (**Existe**, P5-T6b, `store::bot_fix`). Même transaction, mêmes contrôles, avec sa propre clé d'accès. La
    nouvelle version part de la version en ligne et remplace un seul élément, toutes langues : une réponse, ou les textes d'un bloc (pas ses
    sorties ni sa sorte). Seule une faute que la correction ajoute la refuse : une faute déjà en ligne ne doit pas empêcher de corriger
-   ailleurs. Un texte écarté (point 5) ne repart pas par ce chemin. Le reste demeure en attente.
+   ailleurs. Exception : un lien sorti de la liste ne se remet jamais en ligne ; corriger ou retirer le sujet qui le porte passe, le reste attend. Un texte écarté (point 5) ne repart pas par ce chemin. Le reste demeure en attente.
 3. **Retirer un sujet maintenant** (**Existe**, P5-T6b). Correction particulière : le bloc devient « Équipe » ; ce que lui seul ouvrait part avec
    lui. Les changements en attente ne bougent pas : le sujet y est marqué comme écarté, et la mise en ligne suivante demande s'il revient.
 4. **Mettre en ligne sans un sujet incomplet.** La version est construite sans les sujets ajoutés que la personne écarte ; ils restent en attente.
@@ -187,7 +187,8 @@ opaque propre à la version, jamais son numéro.
    l'élément a repris exactement la valeur en ligne ; tout autre texte, même corrigé, se confirme, et de même quand le bloc a changé de sorte ou de sorties).
    Une langue servie d'un seul côté est marquée aussi. Le texte d'une réponse s'annule par une nouvelle révision de la bibliothèque ; une
    traduction remise ainsi est « à revoir ». La marque d'une réponse que la version en ligne ne montre plus attend qu'elle soit citée de nouveau. Les macros reviennent aussi.
-   Après une correction seule ou un retrait, un retour marque aussi l'écart avec la version quittée, et garde les marques qui restaient.
+   Après une correction seule ou un retrait, un retour marque aussi l'écart avec la version quittée, et garde les marques qui restaient ;
+   un sujet retiré qu'il rend tel que les changements en attente l'ont n'est plus marqué.
    Le retour ne compte pas dans le quota des mises en ligne ; il a le sien, 10 par compte sur 24 heures écoulées.
 6. **Arrêter, relancer.** L'indicateur d'arrêt est posé puis levé ; la version désignée ne change pas. Pendant un arrêt, les rédacteurs peuvent
    mettre en place une version corrigée, servie seulement à la relance. L'écran de relance montre la différence entre la dernière version

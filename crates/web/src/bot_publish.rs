@@ -225,7 +225,7 @@ fn speaks(served: &[Locale], code: &str) -> bool {
 }
 
 /// Un texte dans une langue non servie est signé avec le reste, mais personne ne le verra : la page le dit.
-fn mark_unserved(changes: &mut [Change], served: &[Locale], tr: &Tr<'_>) {
+pub(crate) fn mark_unserved(changes: &mut [Change], served: &[Locale], tr: &Tr<'_>) {
     for line in changes.iter_mut().flat_map(|change| &mut change.lines) {
         if line.lang.as_ref().is_some_and(|lang| !speaks(served, &lang.code)) {
             line.label = tr.with("publish-unserved", line.label.as_str());
@@ -464,6 +464,7 @@ fn failure(error: &BotStoreError) -> (StatusCode, Option<&'static str>) {
         | BotStoreError::NoDraft
         | BotStoreError::Conflict
         | BotStoreError::Changed
+        | BotStoreError::Alone
         | BotStoreError::NotReady
         | BotStoreError::Redacted
         | BotStoreError::TooLarge => return (StatusCode::CONFLICT, None),
@@ -665,6 +666,7 @@ mod tests {
         for (error, said) in [
             (BotStoreError::Conflict, conflict(None)),
             (BotStoreError::Changed, conflict(None)),
+            (BotStoreError::Alone, conflict(None)),
             (BotStoreError::NotReady, conflict(None)),
             (BotStoreError::NoDraft, conflict(None)),
             (BotStoreError::KeyLocked, conflict(Some("locked"))),

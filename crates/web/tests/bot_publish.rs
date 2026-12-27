@@ -1386,3 +1386,30 @@ async fn ac_p5_t6_discarded_change_is_not_offered_alone() -> R {
     assert!(html.contains("ce changement a été écarté du bot") && !html.contains(r#"id="reauth""#), "{html}");
     Ok(())
 }
+
+/// Une langue que le bot ne sert pas part avec le reste : la page le dit, comme la relecture.
+#[tokio::test]
+async fn ac_p5_t6_lone_change_names_what_visitors_will_not_see() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(NEW, r#""en":"One moment.","fr":"Un instant.","ar":"لحظة.""#)).await?;
+    let (_, html) = get(&app(&pool)?, "/bot/fix/block-4", &team.admin).await?;
+    assert!(html.contains("One moment.") && html.contains("non montré aux visiteurs"), "{html}");
+    Ok(())
+}
+
+/// Un lien interdit resterait en ligne : la page le dit. Retirer le sujet qui le porte se signe.
+#[tokio::test]
+async fn ac_p5_t6_lone_change_page_names_a_stale_link() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(NEW, BOTH)).await?;
+    let linked = kept(&plan(OLD, SAID)).replace("Réinitialisez.", "Voir [ici](https://ancien.example.org/page).");
+    version(&pool, 3, &team.agent.id, &linked).await?;
+    let app = app(&pool)?;
+    let (_, html) = get(&app, "/bot/fix/block-4", &team.admin).await?;
+    assert!(html.contains("la version en ligne garde un lien") && !html.contains(r#"id="reauth""#), "{html}");
+    let (_, html) = get(&app, "/bot/fix/withdraw-3", &team.admin).await?;
+    assert!(html.contains(r#"data-purpose="bot_withdraw""#) && html.contains(r#"id="reauth""#), "{html}");
+    let until = changed_an_hour_ago(&pool).await?;
+    says_locked(&get(&app, "/bot/fix/withdraw-3", &team.admin).await?.1, &until);
+    Ok(())
+}

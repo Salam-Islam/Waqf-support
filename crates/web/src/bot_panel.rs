@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use domain::article_image::address;
 use domain::bot::Texts;
-use domain::bot::graph::{Block, BlockId, BlockKind, Channel, FlowId, FlowKind, Graph, Skip, withdraw};
+use domain::bot::graph::{Block, BlockId, BlockKind, Channel, FlowId, FlowKind, Graph, Skip, is_subject};
 use domain::richtext::{Inline, authored_line};
 use domain::{Locale, ResponseId, limits};
 
@@ -382,7 +382,7 @@ impl Reader<'_> {
                     (seal(kind.buttons()), count < limits::BOT_BUTTONS_MAX, count > limits::BOT_BUTTONS_MIN)
                 }),
                 seen: seen(kind),
-                leaves: withdraw(self.graph, block.id).is_some(),
+                leaves: is_subject(kind),
             }
         };
         self.flow.blocks.iter().map(sheet).collect()

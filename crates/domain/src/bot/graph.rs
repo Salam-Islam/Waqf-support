@@ -29,7 +29,7 @@ mod take_back;
 pub mod trail;
 mod undo;
 pub mod walk;
-pub use alone::{correct, withdraw};
+pub use alone::{correct, is_subject, withdraw};
 pub use compare::{GraphChange, TextOf, compare};
 pub use convert::{ConvertError, from_outline};
 pub use filing::{Filed, Filing};

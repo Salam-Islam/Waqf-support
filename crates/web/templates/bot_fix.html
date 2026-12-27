@@ -44,7 +44,7 @@
 {%- if let Some(lock) = &s.lock %}
 {% include "bot_locked.html" %}
 {%- else %}
-<form id="bot-gesture" class="response-form" method="post" action="/bot/fix" data-next="/bot/history?done=1" data-error='{{ tr.msg("bot-gesture-error") }}' data-conflict='{{ tr.msg("publish-stale") }}' data-locked='{{ tr.msg("bot-gesture-locked") }}' data-note='{{ tr.msg("publish-note-refused") }}' data-quota='{% if withdraws %}{{ tr.msg("withdraw-quota") }}{% else %}{{ tr.msg("publish-quota") }}{% endif %}' data-approval='{{ tr.msg("publish-blocked-second") }}' data-discarded='{{ tr.msg("publish-discarded") }}' data-link='{{ tr.msg("publish-unread") }}' data-unreadable='{{ tr.msg("publish-unread") }}'>
+<form id="bot-gesture" class="response-form" method="post" action="/bot/fix" data-next="/bot/history?done=1" data-error='{{ tr.msg("bot-gesture-error") }}' data-conflict='{{ tr.msg("publish-stale") }}' data-locked='{{ tr.msg("bot-gesture-locked") }}' data-note='{{ tr.msg("publish-note-refused") }}' data-quota='{% if withdraws %}{{ tr.msg("withdraw-quota") }}{% else %}{{ tr.msg("publish-quota") }}{% endif %}' data-approval='{{ tr.msg("publish-blocked-second") }}' data-discarded='{{ tr.msg("publish-discarded") }}' data-link='{{ tr.msg("fix-link") }}' data-unreadable='{{ tr.msg("publish-unread") }}'>
 <input type="hidden" name="what" value="{{ code }}">
 <input type="hidden" name="live" value="{{ live }}">
 <input type="hidden" name="content" value="{{ digest.to_hex() }}">

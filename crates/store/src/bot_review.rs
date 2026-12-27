@@ -816,6 +816,10 @@ fn published(
     if let Some(approver) = approver {
         details.insert(code("approver")?, AuditValue::Id(approver.as_uuid())).map_err(|_| BotStoreError::Corrupt)?;
     }
+    // Une correction seule ou un sujet retiré se distinguent d'une mise en ligne entière.
+    if let Some(alone) = ["fix", "withdraw"].into_iter().find(|alone| *alone == origin) {
+        details.insert(code("alone")?, AuditValue::Code(code(alone)?)).map_err(|_| BotStoreError::Corrupt)?;
+    }
     Ok(AuditEntry {
         actor,
         action: code(match origin {

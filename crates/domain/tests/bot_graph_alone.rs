@@ -50,17 +50,21 @@ fn graph(changed: &[(u32, BlockKind)]) -> Graph {
     Graph::new(vec![flow]).unwrap()
 }
 
+fn alone(live: &Graph, draft: &Graph, id: BlockId) -> Option<Graph> {
+    correct(live, draft, &compare(live, draft), id)
+}
+
 /// Les textes du bloc choisi, dans toutes ses langues ; ses suites et les autres blocs restent ceux de la version en ligne.
 #[test]
 fn ac_p5_t6_only_the_texts_of_this_block_are_corrected() {
     let live = graph(&[]);
     let draft = graph(&[(3, say(&[("fr", "Bonjour"), ("en", "Hello")], 5)), (4, say(&[("fr", "Autre")], 5))]);
-    let next = correct(&live, &draft, id(3)).unwrap();
+    let next = alone(&live, &draft, id(3)).unwrap();
     assert_eq!(next, graph(&[(3, say(&[("fr", "Bonjour"), ("en", "Hello")], 4))]));
 
     let named = graph(&[(2, buttons(&[("Coup de main", 3), ("Équipe", 5)]))]);
     let text = GraphChange::Text { block: id(2), at: TextOf::Button(0), locale: lang("fr") };
-    assert_eq!(compare(&live, &correct(&live, &named, id(2)).unwrap()), [text]);
+    assert_eq!(compare(&live, &alone(&live, &named, id(2)).unwrap()), [text]);
 }
 
 /// Rien à corriger seul : même texte, suites seules, autre sorte, boutons reliés ailleurs, bloc ajouté ou retiré.
@@ -74,9 +78,9 @@ fn ac_p5_t6_what_is_more_than_a_text_is_not_corrected_alone() {
         (2, buttons(&[("Coup de main", 5), ("Équipe", 3)])),
         (2, buttons(&[("Coup de main", 3), ("Équipe", 5), ("Autre", 5)])),
     ] {
-        assert_eq!(correct(&live, &graph(&[(n, kind.clone())]), id(n)), None, "{kind:?}");
+        assert_eq!(alone(&live, &graph(&[(n, kind.clone())]), id(n)), None, "{kind:?}");
     }
-    assert_eq!(correct(&live, &live, id(9)), None);
+    assert_eq!(alone(&live, &live, id(9)), None);
 }
 
 /// Le sujet reste à sa place et mène à l'équipe ; ce qui ne menait qu'à lui part avec.

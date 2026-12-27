@@ -4,10 +4,10 @@
 use domain::authz::{CanEditBot, CanPublishBot, can_edit_bot, can_follow_bot, can_publish_bot};
 use domain::bot::Message;
 use domain::bot::graph::second_person::SecondPerson;
-use domain::bot::graph::{BlockId, BlockKind, Button, Graph, GraphDraft, GraphOp};
+use domain::bot::graph::{BlockId, BlockKind, Button, Filing, Graph, GraphDraft, GraphOp};
 use domain::response::AllowedLinks;
 use domain::role::Role;
-use domain::{AgentId, BotOpId, Locale, ResponseId, Timestamp, limits};
+use domain::{AgentId, BotOpId, Locale, ResponseId, TagId, Timestamp, limits};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use store::bot::{self, BotStoreError};
@@ -349,6 +349,8 @@ async fn ac_p5_t6_withdrawn_subject_stays_out_until_decided() -> R {
     let origin: String =
         sqlx::query_scalar("SELECT origin FROM bot_versions WHERE number = 2").fetch_one(&pool).await?;
     assert_eq!(origin, "withdraw");
+    let noted = "SELECT count(*) FROM audit.audit_log WHERE action = 'bot.version.published' AND details->>'alone' = 'withdraw'";
+    assert_eq!(count(&pool, noted).await?, 1, "l'audit distingue un retrait");
     assert_eq!(marks(&pool).await?, [("kind".to_owned(), Some(5), false)]);
     assert_eq!(propose(&pool, gone(5)?).await?, None, "déjà retiré");
     assert_eq!(publish(&pool, 11).await?, Err(BotStoreError::Discarded));
@@ -369,16 +371,138 @@ async fn ac_p5_t6_withdrawn_subject_stays_out_until_decided() -> R {
     Ok(())
 }
 
-/// Un retrait passe même quand la version en ligne a déjà un défaut du jour, mais n'en ajoute pas.
+/// Un défaut que la version en ligne a déjà ailleurs (étiquette archivée depuis) ne bloque ni correction ni retrait.
 #[tokio::test]
 async fn ac_p5_t6_old_fault_does_not_stop_a_withdrawal() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
-    sqlx::query("UPDATE responses SET archived_at = now() WHERE id = $1::uuid").bind(R2).execute(&pool).await?;
-    assert_eq!(put(&pool, 10, gone(3)?).await?, Ok(2));
+    let tag = "0193b5f0-0000-7000-8000-0000000000c1";
+    sqlx::query("INSERT INTO tags (id, slug, label, color) VALUES ($1::uuid, 'compte', '{\"fr\":\"C\",\"ar\":\"C\",\"en\":\"C\"}', '#112233')")
+        .bind(tag)
+        .execute(&pool)
+        .await?;
+    let kind = BlockKind::Mark { set: Filing::Tag(TagId::parse(tag)?), next: Some(BlockId::new(4)?) };
+    edit(&pool, 10, GraphOp::SetBlock { id: BlockId::new(6)?, kind }).await?;
+    assert_eq!(publish(&pool, 11).await?, Ok(2));
+    sqlx::query("UPDATE tags SET archived_at = now() WHERE id = $1::uuid").bind(tag).execute(&pool).await?;
+    say(&pool, 12, 5, "Ouvrez une page.", 6).await?;
+    assert_eq!(put(&pool, 13, block(5)?).await?, Ok(3));
+    assert_eq!(put(&pool, 14, gone(3)?).await?, Ok(4));
     let (graph, texts) = served(&pool).await?;
-    assert_eq!(kind(&graph, 3), Some(&BlockKind::Team));
-    assert_eq!(texts.len(), 1, "la réponse retirée part avec son sujet");
+    assert_eq!((self::kind(&graph, 3), texts.len()), (Some(&BlockKind::Team), 1), "la réponse part avec son sujet");
+    Ok(())
+}
+
+/// Un lien sorti de la liste ne se remet pas en ligne ; corriger ou retirer le sujet qui le porte passe.
+#[tokio::test]
+async fn ac_p5_t6_stale_link_leaves_with_its_subject() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    assert_eq!(put(&pool, 10, gone(7)?).await?, Ok(2));
+    sqlx::query(
+        "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, author_id, created_at)
+         VALUES ($1::uuid, 'fr', 3, 'Sans lien.', '[]', $2::uuid, now())",
+    )
+    .bind(R1)
+    .bind(KB)
+    .execute(&pool)
+    .await?;
+    let today = AllowedLinks::parse(&["autre.example.org/page"])?;
+    let mut conn = pool.acquire().await?;
+    let shown = bot_fix::propose(&mut conn, &follower()?, block(5)?, &today, now()?).await?.ok_or("rien")?;
+    assert_eq!((shown.after, shown.ready, shown.link_refused), (None, Ready::Unreadable, true));
+    for (n, what) in [(11, response(R1)?), (12, gone(3)?)] {
+        let shown = bot_fix::propose(&mut conn, &follower()?, what, &today, now()?).await?.ok_or("rien")?;
+        assert!(!shown.link_refused);
+        let content = digest(&shown)?;
+        let session = sign(&pool, KB, purpose(what, content)).await?;
+        let ask = Fix { op: op(n)?, what, live: shown.live, seen: content, note: Message::parse("Lien.")? };
+        let key = BotKey { session: &session, token: &TOKEN };
+        let rules = Rules { allowed: &today, second: SecondPersonPolicy::Never };
+        // Le premier est essayé puis défait, pour partir du même lien.
+        assert_eq!(bot_fix::put(&mut conn, None, &publisher(KB)?, key, ask, rules, now()?).await, Ok(shown.live + 1));
+        if n == 11 {
+            assert_eq!(rollback(&pool, 20, 2).await?, Ok(4));
+        }
+    }
+    Ok(())
+}
+
+/// Entre la page et la signature, le changement est annulé, ou la réponse n'est plus en ligne : rien à mettre en ligne seul,
+/// sans dire la version illisible. Un titre de réponse, que personne ne voit, non plus.
+#[tokio::test]
+async fn ac_p5_t6_change_gone_since_the_page() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let never = SecondPersonPolicy::Never;
+    let content = digest(&propose(&pool, block(5)?).await?.ok_or("rien")?)?;
+    say(&pool, 10, 5, "Ouvrez la page.", 6).await?;
+    let signed = ReauthPurpose::BotFix(content);
+    assert_eq!(put_with(&pool, 11, block(5)?, (1, content), signed, never).await?, Err(BotStoreError::Alone));
+
+    assert_eq!(put(&pool, 12, response(R1)?).await?, Ok(2));
+    sqlx::query("UPDATE responses SET title = 'Autre titre' WHERE id = $1::uuid").bind(R1).execute(&pool).await?;
+    assert_eq!(propose(&pool, response(R1)?).await?, None, "le titre seul");
+    revise(&pool, R1, 3, "Encore [une page](lien:1).").await?;
+    let content = digest(&propose(&pool, response(R1)?).await?.ok_or("rien")?)?;
+    assert_eq!(put(&pool, 13, gone(3)?).await?, Ok(3));
+    assert_eq!(propose(&pool, response(R1)?).await?, None, "plus citée");
+    let signed = ReauthPurpose::BotFix(content);
+    assert_eq!(put_with(&pool, 14, response(R1)?, (3, content), signed, never).await?, Err(BotStoreError::Alone));
+    Ok(())
+}
+
+/// Un sujet retiré par erreur, puis rendu par un retour : rien n'était écarté, une correction neuve part normalement.
+#[tokio::test]
+async fn ac_p5_t6_withdrawal_undone_by_a_return_leaves_no_mark() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    assert_eq!(publish(&pool, 10).await?, Ok(2));
+    assert_eq!(put(&pool, 11, gone(5)?).await?, Ok(3));
+    assert_eq!(rollback(&pool, 12, 2).await?, Ok(4));
+    assert_eq!(marks(&pool).await?, []);
+    say(&pool, 13, 5, "Texte neuf.", 6).await?;
+    assert_eq!(put(&pool, 14, block(5)?).await?, Ok(5));
+    // Avec un texte encore en attente sur ce sujet, la marque reste : il a pu être en ligne avant le retrait.
+    say(&pool, 15, 5, "Texte en attente.", 6).await?;
+    assert_eq!(put(&pool, 16, gone(5)?).await?, Ok(6));
+    assert_eq!(rollback(&pool, 17, 5).await?, Ok(7));
+    assert!(marks(&pool).await?.contains(&("kind".to_owned(), Some(5), false)));
+    Ok(())
+}
+
+/// Un compte changé depuis moins de 24 heures ne peut ni corriger ni retirer ; de deux gestes au même moment, un seul passe.
+#[tokio::test]
+async fn ac_p5_t6_lone_change_waits_and_runs_once() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let since = |hours: i64| {
+        sqlx::query(
+            "UPDATE agents SET security_changed_at = to_timestamp($1::bigint / 1000000) - $2 * interval '1 hour'",
+        )
+        .bind(NOW)
+        .bind(hours)
+        .execute(&pool)
+    };
+    since(1).await?;
+    for (n, what) in [(10, block(5)?), (11, gone(5)?)] {
+        assert_eq!(put(&pool, n, what).await?, Err(BotStoreError::KeyLocked));
+    }
+    since(48).await?;
+    let content = digest(&propose(&pool, block(5)?).await?.ok_or("rien")?)?;
+    let session = sign(&pool, KB, ReauthPurpose::BotFix(content)).await?;
+    let allowed = allowed()?;
+    let one = async |n: u32| -> R<Result<u64, BotStoreError>> {
+        let mut conn = pool.acquire().await?;
+        let ask = Fix { op: op(n)?, what: block(5)?, live: 1, seen: content, note: Message::parse("Une.")? };
+        let key = BotKey { session: &session, token: &TOKEN };
+        let rules = Rules { allowed: &allowed, second: SecondPersonPolicy::Never };
+        Ok(bot_fix::put(&mut conn, None, &publisher(KB)?, key, ask, rules, now()?).await)
+    };
+    let (first, second) = tokio::join!(one(12), one(13));
+    let done = [first?, second?];
+    assert_eq!(done.iter().filter(|d| **d == Ok(2)).count(), 1, "{done:?}");
+    assert_eq!(count(&pool, "SELECT count(*) FROM bot_versions").await?, 2);
     Ok(())
 }
 
