@@ -393,6 +393,7 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
   proposé pour la version d'avant, et sur la page de chaque ancienne version (**Existe**, P5-T6d, `/bot/history/{n}/back`, `web::bot_back`) :
   ce que les visiteurs verraient de différent, l'accord d'une deuxième personne si ce n'est pas la version d'avant, une note, et le bouton plein
   « Laisser la version N » ; revenir est le bouton neutre, après la clé d'accès. Un lien sorti de la liste ou une version illisible se dit avant la clé.
+- **Compte bloqué 24 heures** (`SECURITY.md` §4bis) : toute page du bot qui demande la clé d'accès dit le délai et son heure de fin à la place du bouton (`bot_locked.html`).
   Ensuite, « Relire et mettre en ligne » liste les changements écartés par le retour qui bloquent, et eux seuls (`bot_rollback::blocking`, même
   règle que la mise en ligne) : chacun se reprend d'un geste (la valeur en ligne revient, dans la bibliothèque pour le texte d'une réponse ; sans valeur en ligne, la page dit quoi faire) ou se
   garde avec la clé d'accès (`web::bot_discarded`). Une langue se tranche par le choix des langues, l'ordre des blocs seulement en le gardant.

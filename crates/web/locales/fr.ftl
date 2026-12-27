@@ -1799,6 +1799,8 @@ bot-resume-link = Cette version contient un lien qui n’est plus dans la liste 
 bot-gesture-error = Rien n’a changé. Réessayez.
 bot-gesture-stale = L’état du bot a changé depuis l’ouverture de cette page : rechargez-la, puis recommencez.
 bot-gesture-locked = Votre compte a changé il y a moins de 24 heures (passkey, rôle ou droit) : ce geste attend la fin de ce délai. Demandez à une autre personne.
+bot-locked = Votre compte a changé il y a moins de 24 heures (passkey, rôle ou droit). Par sécurité, ce geste attend la fin de ce délai. D’ici là, demandez à une autre personne.
+bot-locked-until = Vous pourrez le faire à partir de cette heure :
 
 # Éditeur du bot : dessin du parcours (P5-T11).
 rail-bot = Bot
