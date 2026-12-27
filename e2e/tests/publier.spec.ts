@@ -73,7 +73,7 @@ async function everywhere(page: Page, context: BrowserContext, info: TestInfo, n
 }
 
 test("ac_p5_t6_review_then_publish_e2e", async ({ page, context }, info) => {
-  test.setTimeout(120_000);
+  test.setTimeout(240_000);
   const problems = listen(page);
   const invitation = randomBytes(32);
   sql(`INSERT INTO agent_invitations (token_hash, email, role, created_by, expires_at)
@@ -204,7 +204,50 @@ test("ac_p5_t6_review_then_publish_e2e", async ({ page, context }, info) => {
   await page.getByRole("button", { name: "Reprendre le contenu en place" }).focus();
   await page.keyboard.press("Enter");
   await expect(page.getByText("Rien ne change pour les visiteurs.")).toBeVisible();
-  await expect(page.getByText("Changements écartés par le retour")).toHaveCount(0);
+  await expect(page.getByText("Changements écartés")).toHaveCount(0);
+
+  // Deux changements attendent : n'en mettre en ligne qu'un, au clavier ; l'autre attend toujours.
+  draft(plan("Que cherchez-vous ?", '"fr":"Un instant, merci.","ar":"لحظة من فضلكم، شكرًا."'));
+  await page.goto("/bot/review");
+  await everywhere(page, context, info, "deux-changements");
+  await page.getByRole("link", { name: "Mettre en ligne seulement ce changement…" }).last().click();
+  await expect(page.locator("main")).toContainText("Un instant, merci.");
+  await expect(page.locator("main")).not.toContainText("Que cherchez-vous ?");
+  await everywhere(page, context, info, "un-seul");
+  await page.locator("#reauth button").focus();
+  await page.keyboard.press("Enter");
+  await expect(publish).toBeFocused();
+  await look(page, info, "un-seul-signe");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText(`C’est fait : la version ${next + 2} est en place.`)).toBeVisible();
+  await page.goto("/bot/review");
+  await expect(page.locator("main")).toContainText("Que cherchez-vous ?");
+  await expect(page.locator("main")).not.toContainText("Un instant, merci.");
+
+  // Retirer un sujet depuis la version en ligne : par défaut, on le laisse ; il mène ensuite à l'équipe.
+  await page.goto("/bot?version=live#ouvrir-3");
+  await page.locator("#fiche-3").getByRole("link", { name: "Retirer ce sujet…" }).click();
+  await expect(page.getByRole("link", { name: `Laisser la version ${next + 2}` })).toBeVisible();
+  await everywhere(page, context, info, "retirer");
+  await page.locator("#reauth button").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Retirer le sujet" })).toBeFocused();
+  await look(page, info, "retirer-signe");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText(`C’est fait : la version ${next + 3} est en place.`)).toBeVisible();
+  // Le brouillon l'a encore : il attend une décision, et le reprendre le retire aussi du brouillon.
+  await page.goto("/bot/review");
+  await expect(publish).toBeDisabled();
+  await everywhere(page, context, info, "retire");
+  const take = page.getByRole("button", { name: "Reprendre le contenu en place" });
+  await take.last().focus();
+  await page.keyboard.press("Enter");
+  await expect(take).toHaveCount(1);
+  await expect(page.locator("main")).toContainText("Que cherchez-vous ?");
+  await expect(page.locator("main")).not.toContainText("Un instant, merci.");
+  // La question, déjà écartée par le retour plus haut, se tranche à part.
+  await take.click();
+  await expect(page.getByText("Rien ne change pour les visiteurs.")).toBeVisible();
   // Le refus de la note est une réponse 422, que Chromium écrit dans sa console.
   expect(problems.filter((said) => !said.includes("status of 422"))).toEqual([]);
 });

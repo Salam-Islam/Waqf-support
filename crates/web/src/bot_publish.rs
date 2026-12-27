@@ -3,7 +3,7 @@
 //! clé d'accès d'une personne qui en a le droit (D11). `POST /bot/approve` donne l'accord d'une deuxième personne (P5-T6e). Toutes les règles sont dans `store::bot_review`, qui refait la
 //! relecture ; ici, seulement ce qui s'affiche.
 
-use crate::bot_take_back;
+use crate::{bot_fix, bot_take_back};
 use askama::Template;
 use axum::Json;
 use axum::extract::{RawQuery, State};
@@ -237,7 +237,7 @@ fn mark_unserved(changes: &mut [Change], served: &[Locale], tr: &Tr<'_>) {
 const NOTE_TITLES: usize = 3;
 
 /// La note proposée : les premiers éléments changés. Vide si elle ne suit pas les règles d'une note.
-fn note(changes: &[Change], tr: &Tr<'_>) -> String {
+pub(crate) fn note(changes: &[Change], tr: &Tr<'_>) -> String {
     if changes.is_empty() {
         return String::new();
     }
@@ -249,7 +249,7 @@ fn note(changes: &[Change], tr: &Tr<'_>) -> String {
 }
 
 /// Ce que l'accord d'une deuxième personne demande de lire ; `None` : une personne suffit.
-fn second(ready: &Ready, policy: SecondPersonPolicy) -> Option<Vec<&'static str>> {
+pub(crate) fn second(ready: &Ready, policy: SecondPersonPolicy) -> Option<Vec<&'static str>> {
     let Ready::Yes { second, .. } = ready else { return None };
     let reasons = match second {
         None => vec!["publish-second-unknown"],
@@ -405,6 +405,12 @@ pub(crate) fn sheet(state: &AppState, read: Read, principal: &Principal, tr: &Tr
     };
     if let (Some(old), Some(version), Ok(_)) = (old, p.version, can_edit_bot(principal)) {
         bot_take_back::offer(&mut sheet, version, (&old.graph, graph));
+    }
+    // Un changement parmi d'autres, ou que d'autres retiennent : il peut partir sans eux.
+    if let (Some(old), Some(_)) = (old, reader)
+        && (sheet.changes.len() > 1 || matches!(sheet.go, Go::Blocked(_)))
+    {
+        bot_fix::offer(&mut sheet.changes, old, graph);
     }
     Ok(sheet)
 }
@@ -688,6 +694,7 @@ mod tests {
                 lines: vec![],
                 quiet: "",
                 take: None,
+                alone: None,
             })
         };
         let some = |n: u32| (1..=n).map(change).collect::<R<Vec<_>>>();

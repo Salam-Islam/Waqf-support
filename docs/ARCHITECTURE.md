@@ -385,6 +385,8 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 23 d�
 | GET | `/bot/todo` | agent (D8, `CanFollowBot`), 404 sinon | « À faire » : signalements ouverts, réponses à ceux de la personne | **Existe** (P5-T5d, signalements) |
 | GET | `/bot/review?lang` | agent (D8, `CanFollowBot`), 404 sinon | « Relire et mettre en ligne » : ce qui bloque, ce qui est à vérifier, ce que les visiteurs verront de différent | **Existe** (P5-T6c) |
 | POST | `/bot/publish` | D11 (`CanPublishBot`), clé d'accès signée pour ce contenu, 403 sinon | Mettre en ligne le contenu relu ; 409 si un texte a changé depuis, 422 si la note est refusée | **Existe** (P5-T6c) |
+| GET | `/bot/fix/{response-id, block-n ou withdraw-n}` | agent (D8, `CanFollowBot`), 404 sinon | Ce que mettre en ligne ce seul changement, ou retirer ce sujet, changerait, et le geste signé | **Existe** (P5-T6b) |
+| POST | `/bot/fix` | D11 (`CanPublishBot`), clé d'accès signée pour ce contenu et ce geste, 403 sinon | Mettre en ligne ce seul changement, ou retirer ce sujet ; 409 si la page est périmée, 422 si la note est refusée | **Existe** (P5-T6b) |
 | POST | `/bot/approve` | D11 (`CanPublishBot`), clé d'accès signée pour ce contenu, 403 sinon | Donner son accord au contenu relu, qu'une autre personne met en ligne | **Existe** (P5-T6e) |
 | GET | `/bot/history/{numéro}/back` | agent (D8, `CanFollowBot`), 404 sinon | Ce que revenir à cette version changerait, et le geste signé | **Existe** (P5-T6d) |
 | POST | `/bot/rollback` | D11 (`CanPublishBot`), clé d'accès signée pour ce contenu, 403 sinon | Remettre une ancienne version en ligne, sous un nouveau numéro | **Existe** (P5-T6d) |
