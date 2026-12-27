@@ -163,9 +163,11 @@ pub(crate) async fn page(
     // Le calcul des écrans, hors du fil des requêtes comme sur la page publique.
     let compiled = tokio::task::spawn_blocking(move || {
         let screens = exchange.screens(flow, &locale);
-        // Les langues où ce parcours se montre en entier : celles que son visiteur pourrait choisir.
+        // Les langues où ce parcours se montre en entier. Le visiteur n'aura que celles, servies, que son déclencheur admet.
         let complete = |(code, ..): &(&'static str, _, _)| {
-            Locale::parse(code).is_ok_and(|other| exchange.screens(flow, &other).is_ok()).then_some(*code)
+            let other = Locale::parse(code).ok()?;
+            let shown = if other == locale { screens.is_ok() } else { exchange.screens(flow, &other).is_ok() };
+            shown.then_some(*code)
         };
         let spoken: Vec<&str> = LANGUAGES.iter().filter(|_| asks).filter_map(complete).collect();
         (exchange, screens, spoken)

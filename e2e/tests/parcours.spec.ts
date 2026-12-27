@@ -450,6 +450,32 @@ test("ac_p5_t15_typed_answer_not_lost_by_leaving", async ({ page }) => {
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
 });
 
+// P5-T9 : revenu jusqu'au choix de la langue avec une réponse, en prendre une autre prévient aussi, sans cacher l'écran.
+test("ac_p5_t9_answer_not_lost_by_another_language_e2e", async ({ page }) => {
+  const { w, shown, field, link } = await bot(page);
+  await page.goto("/w/v1/bot?lang=fr");
+  const notice = page.getByText("Quitter cette page effacera ce que vous avez écrit.");
+  await link("Français");
+  await link(w.other);
+  await link(w.idea);
+  await field.fill("Amina");
+  await link(w.next);
+  for (let back = 0; back < 4; back++) await page.goBack();
+  await expect(shown).toHaveAttribute("id", "langue");
+  await link("English");
+  await expect(notice).toBeVisible();
+  await expect(shown).toHaveAttribute("id", "langue");
+  // Sa propre langue reprend le parcours : rien à perdre, et le premier appui est annulé.
+  await link("Français");
+  await expect(shown).toContainText("Bonjour et bienvenue.");
+  await page.goBack();
+  await expect(notice).toBeHidden();
+  await link("English");
+  await expect(notice).toBeVisible();
+  await link("English");
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+});
+
 // Page rechargée, ou adresse d'un écran ouverte telle quelle : le chemin est inconnu, donc retour au début, sans réponse.
 test("ac_p5_t15_unknown_path_starts_again", async ({ page }) => {
   const { w, sent, shown, field, link, submit } = await bot(page);

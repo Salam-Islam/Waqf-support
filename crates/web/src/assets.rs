@@ -67,7 +67,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
 /// Script du formulaire du site (P3-T2a), seul sur sa page et dernier écran du bot ; l'interface de l'équipe ne le charge pas.
 pub(crate) const FORM_SCRIPT: Asset = Asset {
     name: "waqf-formulaire.js",
-    integrity: "sha384-51XwwXYK2OQcj6qgk0N6G0u3EPl3fBAh6LeJkqO1x8GRWBiPVdPdAJi+ie+x4dzN",
+    integrity: "sha384-ym9BgiZtQjRqnU4c0G0ZRqkOh/nCtYKw6WpYkG53ltSITPyg5PESHomwA8ig4R5C",
     body: include_bytes!("../static/waqf-formulaire.js"),
 };
 

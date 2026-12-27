@@ -50,7 +50,7 @@ dans `DECISIONS.md`.
 - **La langue d'abord.** **Existe** (P5-T9b, `web::bot_page`) : quand le bot est servi dans plusieurs langues, le premier écran invite à choisir,
   dans chacune d'elles, avec un gros bouton par langue. Celle de la page ouvre le parcours sans rien demander au serveur ; une autre le recharge dans
   cette langue. « Retour au début » mène au premier écran du parcours, sans reposer la question ; une autre demande, après
-  un envoi, est une visite neuve et la repose. Un petit menu de langues reste en haut. Une
+  un envoi, est une visite neuve et la repose. Ensuite, un petit menu de langues reste en haut. Une
   seule langue : rien à choisir. Le choix n'est gardé nulle part : ni cookie, ni mesure.
 - On y vient par « Poser une question », sur l'accueil du cadre (P5-T4c1), montré seulement quand un bot est en marche. Le bouton du site dit
   alors le chemin de la page visitée, jamais ce qui suit « ? » ou « # », pour choisir le parcours ; sans bot, il ne dit rien.
