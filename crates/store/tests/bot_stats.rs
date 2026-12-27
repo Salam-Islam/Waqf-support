@@ -307,3 +307,15 @@ async fn ac_p5_t8_figures_restart_after_an_import() -> R {
     assert_eq!(room.figures().await?, ["2 shown 7 false"]);
     Ok(())
 }
+
+/// Une correction, un retrait et un retour gardent la numérotation : leurs compteurs s'ajoutent.
+#[tokio::test]
+async fn ac_p5_t8_figures_of_every_kind_of_version() -> R {
+    let room = room().await?;
+    for (number, origin) in [(2, "publish"), (3, "fix"), (4, "withdraw"), (5, "rollback")] {
+        room.version(number, origin, "now()").await?;
+        room.counter("2026-11-10", number, "shown", 10).await?;
+    }
+    assert_eq!(room.figures().await?, ["2 shown 40 false"]);
+    Ok(())
+}

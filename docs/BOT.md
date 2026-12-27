@@ -344,9 +344,12 @@ sécurité de ces gestes (clé d'accès liée au contenu, blocage de 24 heures, 
 - **Existe** (P5-T8b1, `/bot/figures`, `domain::bot::figures`, `web::bot_figures`) : la page « Chiffres du bot », ouverte à qui voit le bot (D7). Un
   tableau par parcours de la version en ligne, un écran par ligne, dans l'ordre du plan. « À regarder » en montre cinq au plus : les
   écrans qu'au moins 20 % des visites (20 visites ou plus) quittent sans suite, et les réponses après lesquelles autant vont au
-  formulaire. Quitter une réponse n'est pas compté comme une perte : elle a pu suffire. Un chiffre douteux est marqué et n'entre pas dans cette liste. Un import
+  formulaire. Quitter une réponse n'est pas compté comme une perte : elle a pu suffire. Un chiffre douteux est marqué et n'entre pas dans cette liste ; un nombre masqué dans le tableau l'est aussi dans la liste. Un import
   numérote les blocs à sa façon : dès sa mise en ligne, seules les versions qui gardent cette numérotation s'additionnent. Sans accès au
-  journal d'audit (`app_ro`), qui date les imports, la page dit que les chiffres ne sont pas disponibles.
+  journal d'audit (`app_ro`), qui date les imports, la page dit que les chiffres ne sont pas disponibles. Limites acceptées : un import annulé
+  avant la mise en ligne fait aussi repartir les chiffres (son annulation n'est pas au journal ; les compteurs restent en base) ; comparer
+  4 et 13 semaines, deux lundis ou deux écrans voisins peut laisser deviner un petit nombre. Il ne dit rien d'une personne : ces
+  compteurs n'ont ni identifiant, ni jour affiché.
 - L'identifiant numérique demandé au visiteur ne vit que dans la demande créée.
 - Aucun texte du bot, aucune note, aucune saisie n'entre dans les journaux, l'audit, les messages d'erreur publics ni les emails : seulement des
   numéros et des codes.

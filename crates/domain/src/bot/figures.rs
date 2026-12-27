@@ -89,8 +89,9 @@ impl Totals {
         let parts = if seen.is_some() { report_mask::parts(&exits) } else { BTreeMap::new() };
         Figures {
             seen,
+            // La part suit le nombre : l'une dirait l'autre.
+            left: parts.get(&Exit::Left).and_then(|left| report_mask::share(*left, self.seen)),
             exits: exits.into_keys().map(|exit| (exit, parts.get(&exit).copied())).collect(),
-            left: report_mask::share(self.left(), self.seen),
             requests: report_mask::count(requests),
             doubtful: self.doubtful,
         }
@@ -110,23 +111,28 @@ pub enum Why {
 pub struct Watched {
     pub block: BlockId,
     pub why: Why,
-    pub count: u64,
+    /// `None` : masqué dans le tableau, donc ici aussi.
+    pub count: Option<u64>,
 }
 
 /// Les `BOT_WATCH_MAX` blocs qui perdent le plus de visites, le plus grand nombre d'abord ; ni ceux dont le chiffre est douteux ou petit,
 /// ni ceux qui en perdent moins de `BOT_WATCH_PERCENT_MIN` %. Partir après une réponse n'est pas une perte : elle a pu suffire.
 pub fn to_watch(screens: &[(BlockId, Totals, &[Event])]) -> Vec<Watched> {
     let watched = |(block, totals, possible): &(BlockId, Totals, &[Event])| {
-        let (why, count) =
-            if possible.contains(&Event::Solved) { (Why::Team, totals.team) } else { (Why::Left, totals.left()) };
-        let enough = totals.seen >= limits::REPORT_PERCENT_MIN && report_mask::count(count).is_some();
-        let often = count.saturating_mul(100) >= totals.seen.saturating_mul(limits::BOT_WATCH_PERCENT_MIN);
-        (enough && often && !totals.doubtful).then_some(Watched { block: *block, why, count })
+        let (why, exit, lost) = if possible.contains(&Event::Solved) {
+            (Why::Team, Exit::Team, totals.team)
+        } else {
+            (Why::Left, Exit::Left, totals.left())
+        };
+        let enough = totals.seen >= limits::REPORT_PERCENT_MIN && report_mask::count(lost).is_some();
+        let often = lost.saturating_mul(100) >= totals.seen.saturating_mul(limits::BOT_WATCH_PERCENT_MIN);
+        let count = totals.shown(possible, 0).exits.get(&exit).copied().flatten();
+        (enough && often && !totals.doubtful).then_some((lost, Watched { block: *block, why, count }))
     };
-    let mut found: Vec<Watched> = screens.iter().filter_map(watched).collect();
-    found.sort_by_key(|watched| (std::cmp::Reverse(watched.count), watched.block));
+    let mut found: Vec<(u64, Watched)> = screens.iter().filter_map(watched).collect();
+    found.sort_by_key(|(lost, watched)| (std::cmp::Reverse(*lost), watched.block));
     found.truncate(limits::BOT_WATCH_MAX);
-    found
+    found.into_iter().map(|(_, watched)| watched).collect()
 }
 
 /// D'où vient une version.

@@ -54,8 +54,9 @@ fn ac_p5_t8_small_figures_are_masked() -> R {
     // 40 vus, 30 suites, 7 vers l'équipe, 3 partis : 3 se déduirait, 7 se masque avec lui.
     let one = shown(&[(Shown, 40), (Next, 30), (Team, 7)], BUTTONS)?;
     assert_eq!(one.exits, BTreeMap::from([(Exit::Next, Some(30)), (Exit::Team, None), (Exit::Left, None)]));
-    assert_eq!(one.left, Some(Share::AtMost(10)));
-    assert_eq!(shown(&[(Shown, 19), (Next, 9)], BUTTONS)?.left, None, "aucun pourcentage sous 20");
+    assert_eq!(one.left, None, "la part dirait le nombre masqué");
+    let under = shown(&[(Shown, 19), (Next, 9)], BUTTONS)?;
+    assert_eq!((under.exits.get(&Exit::Left), under.left), (Some(&Some(10)), None), "aucun pourcentage sous 20");
     let block = totals(&[(Shown, 40)])?;
     assert_eq!([4, 5].map(|requests| block.shown(BUTTONS, requests).requests), [None, Some(5)]);
     Ok(())
@@ -103,12 +104,23 @@ fn ac_p5_t8_what_to_look_at_first() -> R {
         // Un cinquième, mais « moins de 5 ».
         screen(9, BUTTONS, &[(Shown, 20), (Next, 16)])?,
     ];
-    let watched = |block, why, count| -> R<_> { Ok(Watched { block: id(block)?, why, count }) };
+    let watched = |block, why, count| -> R<_> { Ok(Watched { block: id(block)?, why, count: Some(count) }) };
     let wanted =
         [watched(3, Why::Team, 50)?, watched(1, Why::Left, 40)?, watched(8, Why::Left, 40)?, watched(7, Why::Left, 5)?];
     assert_eq!(to_watch(&screens), wanted);
     let many: Vec<_> = (1..=6).map(|n| screen(n, BUTTONS, &[(Shown, 100)])).collect::<R<_>>()?;
     assert_eq!(to_watch(&many).len(), domain::limits::BOT_WATCH_MAX);
+    Ok(())
+}
+
+/// Un nombre que le tableau masque ne se lit pas dans « À regarder » : 100 vus, 75 suites et 22 départs diraient 3 vers le formulaire.
+#[test]
+fn ac_p5_t8_watch_list_keeps_the_mask() -> R {
+    let left = totals(&[(Shown, 100), (Next, 75), (Team, 3)])?;
+    let team = totals(&[(Shown, 100), (Next, 40), (Solved, 38), (Team, 20)])?;
+    let watched = to_watch(&[(id(1)?, left, BUTTONS), (id(2)?, team, ANSWER)]);
+    let wanted = [(1, Why::Left), (2, Why::Team)].map(|(block, why)| (block, why, None));
+    assert_eq!(watched.iter().map(|w| (w.block.get(), w.why, w.count)).collect::<Vec<_>>(), wanted);
     Ok(())
 }
 

@@ -97,7 +97,7 @@ fn cells(tr: &i18n::Tr<'_>, figures: &Figures) -> Vec<Cell> {
             Some(n) => number(*n, "reports-few-or-masked"),
             None => Cell { text: None, hidden: true },
         };
-        if let (Exit::Left, false, Some(part)) = (exit, cell.hidden, figures.left) {
+        if let (Exit::Left, Some(part)) = (exit, figures.left) {
             cell.text = cell.text.map(|n| format!("{n} ({})", share(tr, part)));
         }
         cells.push(cell);
@@ -137,11 +137,13 @@ fn tables(tr: &i18n::Tr<'_>, graph: &Graph, names: &Names, read: &Read) -> Optio
     let watch = to_watch(&screens).into_iter().filter_map(|watched| {
         let block = watched.block.get();
         let (flow, title) = place(block)?;
-        let key = match watched.why {
-            Why::Left => "figures-watch-left",
-            Why::Team => "figures-watch-team",
+        let why = match (watched.why, watched.count) {
+            (Why::Left, Some(n)) => tr.with("figures-watch-left", n),
+            (Why::Team, Some(n)) => tr.with("figures-watch-team", n),
+            (Why::Left, None) => tr.msg("figures-watch-left-masked"),
+            (Why::Team, None) => tr.msg("figures-watch-team-masked"),
         };
-        Some(WatchView { flow, block, title, why: tr.with(key, watched.count) })
+        Some(WatchView { flow, block, title, why })
     });
     let watch = watch.collect();
     let doubtful = flows.iter().flat_map(|flow| &flow.lines).any(|line| line.doubtful);

@@ -767,13 +767,53 @@ async fn ac_p5_t8_figures_screen() -> R {
     let few = "moins de 5";
     assert_eq!(row(&html, 2)?, [title, "100", masked, not_offered, masked, "57 (57 %)", few]);
     assert_eq!(row(&html, 3)?, ["Écrire à l’équipe", few, masked, not_offered, masked, masked, few]);
-    assert!(html.contains("57 visites parties sans suite") && !html.contains("douteux"), "{html}");
+    assert_eq!(html.matches("<th scope=\"row\">").count(), 2, "les écrans, une fois chacun : {html}");
+    let watched = html.split_once("<ol>").and_then(|(_, rest)| rest.split_once("</ol>")).ok_or("à regarder")?.0;
+    assert!(watched.contains(title) && watched.contains("57 visites parties sans suite"), "{watched}");
+    assert!(!html.contains("douteux"));
     assert!(html.contains(r#"href="/bot?version=live&#38;flow=1#ouvrir-2""#), "{html}");
     let long = figures(&app, &cookie, "?weeks=13", "fr").await?;
     assert_eq!(row(&long, 2)?[1..3], ["200", "140"]);
     assert_eq!(long.matches(r#"?weeks=13" class="ici" aria-current="true""#).count(), 1);
     // Une période inconnue rend la première.
     assert_eq!(row(&figures(&app, &cookie, "?weeks=2", "fr").await?, 2)?[1], "100");
+    Ok(())
+}
+
+/// Le premier jour, le dernier, et celui où la semaine en cours se verra.
+#[tokio::test]
+async fn ac_p5_t8_figures_name_their_days() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    let html = figures(&app, &cookie, "", "fr").await?;
+    let days: Vec<(i32, i32, i32)> = sqlx::query_as(
+        "SELECT extract(day FROM d)::int, extract(month FROM d)::int, extract(year FROM d)::int
+         FROM (SELECT date_trunc('week', now() AT TIME ZONE 'UTC') + n * interval '1 day' AS d FROM unnest(ARRAY[-28, -1, 7]) AS n) AS days",
+    )
+    .fetch_all(&pool)
+    .await?;
+    let months = "janvier février mars avril mai juin juillet août septembre octobre novembre décembre";
+    let said = |(day, month, year): &(i32, i32, i32)| {
+        let month = months.split(' ').nth(usize::try_from(month - 1).unwrap_or_default()).unwrap_or_default();
+        format!("{} {month} {year}", if *day == 1 { "1er".to_owned() } else { day.to_string() })
+    };
+    let [first, last, next] = days.iter().map(said).collect::<Vec<_>>().try_into().map_err(|_| "jours")?;
+    assert!(html.contains(&format!("{first} – {last}.")), "{first} {last} {html}");
+    assert!(html.contains(&next), "{next} {html}");
+    Ok(())
+}
+
+/// Une perte masquée dans le tableau : la liste la dit sans nombre.
+#[tokio::test]
+async fn ac_p5_t8_watch_list_hides_masked_numbers() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    counters(&pool, 1, &[("shown", 100), ("next", 75), ("team", 3)]).await?;
+    let html = figures(&app, &cookie, "", "fr").await?;
+    let watched = html.split_once("<ol>").and_then(|(_, rest)| rest.split_once("</ol>")).ok_or("à regarder")?.0;
+    assert!(watched.contains("Souvent quitté sans suite (nombre masqué)") && !watched.contains("visites"), "{watched}");
     Ok(())
 }
 
