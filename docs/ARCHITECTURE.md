@@ -387,6 +387,9 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 23 d�
 | POST | `/bot/approve` | D11 (`CanPublishBot`), clé d'accès signée pour ce contenu, 403 sinon | Donner son accord au contenu relu, qu'une autre personne met en ligne | **Existe** (P5-T6e) |
 | GET | `/bot/history/{numéro}/back` | agent (D8, `CanFollowBot`), 404 sinon | Ce que revenir à cette version changerait, et le geste signé | **Existe** (P5-T6d) |
 | POST | `/bot/rollback` | D11 (`CanPublishBot`), clé d'accès signée pour ce contenu, 403 sinon | Remettre une ancienne version en ligne, sous un nouveau numéro | **Existe** (P5-T6d) |
+| POST | `/bot/discarded/{écart}` | D10 (`CanEditBot`), 404 sinon | Reprendre la valeur en ligne d'un changement écarté par un retour | **Existe** (P5-T6d) |
+| GET | `/bot/discarded/{écart}?lang` | D11 (`CanPublishBot`), 404 sinon | Garder un changement écarté : ce qu'il remettrait en ligne, et le geste signé | **Existe** (P5-T6d) |
+| POST | `/bot/confirm` | D11 (`CanPublishBot`), clé d'accès signée pour cet écart et cette révision, 403 sinon | Garder un changement écarté | **Existe** (P5-T6d) |
 | POST | `/bot/reports/{id}` | D10 (`CanEditBot`), 404 sinon | Dire la suite donnée à un signalement, une seule fois | **Existe** (P5-T5d) |
 | GET/POST | `/bot/…` | viewer (lecture), agent (arrêt, signalement), kb_editor, admin | Éditeur du bot (droits par geste : BOT §10) | **Prévu** (P5-T5 à P5-T8) |
 | GET/POST | `/c/{number}/erase` | admin (D3, avec ré-authentification) | Effacer la personne d'une demande : ce qui part et ce qui reste, puis `store::erasure::erase` | **Existe** (P2-T8b2) |

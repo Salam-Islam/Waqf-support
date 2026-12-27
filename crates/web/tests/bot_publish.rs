@@ -837,6 +837,151 @@ async fn ac_p5_t6_return_impossible_is_said_first() -> R {
     Ok(())
 }
 
+/// Un formulaire de la page de relecture, sans clé : statut, adresse suivante et page rendue.
+async fn form(app: &Router, path: &str, who: &Who, body: &str) -> R<(StatusCode, Option<String>, String)> {
+    let res =
+        app.clone().oneshot(Request::get("/login").header(header::COOKIE, &who.cookie).body(Body::empty())?).await?;
+    let cookie = res.headers().get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?;
+    let cookie = cookie.split(';').next().ok_or("cookie vide")?.to_owned();
+    let html = String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?;
+    let csrf = html.split(r#"<meta name="csrf-token" content=""#).nth(1).and_then(|s| s.split('"').next());
+    let req = Request::post(path)
+        .header(header::COOKIE, format!("{cookie}; {}", who.cookie))
+        .header("HX-CSRF", csrf.ok_or("pas de jeton")?)
+        .header("HX-Request", "true")
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::ACCEPT_LANGUAGE, "fr")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+    let res = app.clone().oneshot(req.body(Body::from(body.to_owned()))?).await?;
+    let next = res.headers().get("HX-Redirect").map(|to| to.to_str().map(str::to_owned)).transpose()?;
+    let status = res.status();
+    Ok((status, next, String::from_utf8(to_bytes(res.into_body(), 1 << 23).await?.to_vec())?))
+}
+
+/// La version 3 change une question et le texte de la réponse ; le retour à la version 2 écarte les deux.
+async fn returned(pool: &PgPool) -> R<(Team, Router)> {
+    let team = setup(pool, &plan(NEW, SAID)).await?;
+    text(pool, &team.admin.id, "fr", 2, "Réinitialisez tout.").await?;
+    let texts = kept(&plan(NEW, SAID)).replace("Réinitialisez.", "Réinitialisez tout.");
+    version(pool, 3, &team.agent.id, &texts).await?;
+    let app = app(pool)?;
+    let (body, content) = back(&get(&app, "/bot/history/2/back", &team.admin).await?.1, 1, "Retour.")?;
+    sign(pool, &team.admin, ReauthPurpose::BotRollback(content)).await?;
+    assert_eq!(post(&app, BACK, &team.admin, &body, true).await?, DONE);
+    Ok((team, app))
+}
+
+async fn mark(pool: &PgPool, change: &str) -> R<i64> {
+    Ok(sqlx::query_scalar("SELECT id FROM bot_discarded WHERE change = $1").bind(change).fetch_one(pool).await?)
+}
+
+/// Après un retour, la page liste ce qu'il a écarté et ne se signe pas ; chacun se reprend ou se garde, puis tout repart.
+#[tokio::test]
+async fn ac_p5_t6_discarded_changes_are_settled_on_the_page() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (team, app) = returned(&pool).await?;
+    let (_, html) = get(&app, "/bot/review", &team.admin).await?;
+    for said in [
+        "Changements écartés par le retour",
+        "texte (Français)",
+        "texte de la réponse (Français)",
+        "Pas encore possible",
+    ] {
+        assert!(html.contains(said), "{said} : {html}");
+    }
+    assert!(Seen::of(&html).is_err(), "rien à signer avant d'avoir tranché");
+    assert!(html.contains("tranchez d’abord"), "{html}");
+    let (question, answer) = (mark(&pool, "text").await?, mark(&pool, "response").await?);
+
+    // Le texte de la réponse reprend celui de la version en ligne, dans la bibliothèque ; il faut la révision montrée.
+    let revision = field(&html, "revision")?;
+    let body = |seen: u32| format!("revision={revision}&seen={seen}&lang=fr&lang=ar");
+    let path = format!("/bot/discarded/{answer}");
+    let (status, next, _) = form(&app, &path, &team.editor, &body(1)).await?;
+    let stale = "/bot/review?lang=fr&lang=ar&refused=aside-stale";
+    assert_eq!((status, next.as_deref()), (StatusCode::OK, Some(stale)));
+    let (_, html) = get(&app, stale, &team.editor).await?;
+    assert!(html.contains("a été modifié depuis l’ouverture de la page") && html.contains("Relire et mettre en ligne"));
+    let done = (StatusCode::OK, Some("/bot/review?lang=fr&lang=ar".to_owned()));
+    let (status, next, _) = form(&app, &path, &team.editor, &body(2)).await?;
+    assert_eq!((status, next), done);
+    let text: String =
+        sqlx::query_scalar("SELECT body FROM response_revisions WHERE lang = 'fr' ORDER BY revision DESC LIMIT 1")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(text, "Réinitialisez.");
+
+    // La question se garde, avec la clé : la page montre seulement ce changement.
+    let (_, html) = get(&app, "/bot/review?lang=fr", &team.admin).await?;
+    assert!(
+        !html.contains("texte de la réponse") && html.contains(&format!("/bot/discarded/{question}?lang=fr")),
+        "{html}"
+    );
+    let (status, html) = get(&app, &format!("/bot/discarded/{question}?lang=fr"), &team.admin).await?;
+    assert!(status == StatusCode::OK && html.contains(r#"data-purpose="bot_confirm""#), "{html}");
+    assert!(html.contains("Quel souci ?") && !html.contains("Langues servies"), "seulement ce changement : {html}");
+    assert!(html.contains(r#"data-next="/bot/review?lang=fr""#));
+    let (kept, seen) = (field(&html, "mark")?, field(&html, "revision")?);
+    let body = format!(r#"{{"op":"x","mark":"{kept}","revision":"{seen}"}}"#);
+    assert_eq!(post(&app, "/bot/confirm", &team.admin, &body, false).await?.0, StatusCode::UNAUTHORIZED);
+    let signed = ReauthPurpose::BotConfirm { mark: question, revision: seen.parse()? };
+    sign(&pool, &team.admin, ReauthPurpose::BotConfirm { mark: question + 1, revision: seen.parse()? }).await?;
+    assert_eq!(post(&app, "/bot/confirm", &team.admin, &body, true).await?.0, StatusCode::UNAUTHORIZED);
+    sign(&pool, &team.admin, signed).await?;
+    let bad = body.replace(&format!(r#""{kept}""#), r#""x""#);
+    assert_eq!(post(&app, "/bot/confirm", &team.admin, &bad, true).await?.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(post(&app, "/bot/confirm", &team.admin, &body, true).await?, DONE);
+
+    // Tout est tranché : la mise en ligne se signe, et part.
+    let (_, html) = get(&app, "/bot/review", &team.admin).await?;
+    assert!(!html.contains("Changements écartés par le retour"), "{html}");
+    let seen = Seen::of(&html)?;
+    sign(&pool, &team.admin, seen.purpose()?).await?;
+    assert_eq!(post(&app, PATH, &team.admin, &seen.body(5, "De nouveau."), true).await?, DONE);
+    assert_eq!(live(&pool).await?.0, Some(5));
+    Ok(())
+}
+
+/// Reprendre un texte du bot le remet dans les changements en attente ; périmé ou déjà tranché, rien ne change.
+#[tokio::test]
+async fn ac_p5_t6_discarded_text_taken_back() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (team, app) = returned(&pool).await?;
+    let question = mark(&pool, "text").await?;
+    let path = format!("/bot/discarded/{question}");
+    let revision: i64 = sqlx::query_scalar("SELECT revision FROM bot_draft").fetch_one(&pool).await?;
+    let (_, next, _) = form(&app, &path, &team.editor, &format!("revision={}", revision - 1)).await?;
+    assert_eq!(next.as_deref(), Some("/bot/review?refused=aside-stale"));
+    assert_eq!(
+        get(&app, "/bot/review?refused=approve-done", &team.editor).await?.1.matches(r#"role="alert""#).count(),
+        0
+    );
+    assert_eq!(form(&app, &path, &team.agent, &format!("revision={revision}")).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(form(&app, "/bot/discarded/x", &team.editor, "revision=1").await?.0, StatusCode::NOT_FOUND);
+    let (status, next, _) = form(&app, &path, &team.editor, &format!("revision={revision}&lang=fr")).await?;
+    assert_eq!((status, next.as_deref()), (StatusCode::OK, Some("/bot/review?lang=fr")));
+    let plan: String = sqlx::query_scalar("SELECT plan FROM bot_draft").fetch_one(&pool).await?;
+    assert!(plan.contains("Quel souci ?"), "{plan}");
+    // Plus rien à garder : retour à la relecture. Deux fois : dit, sans effet.
+    assert_eq!(get(&app, &path, &team.admin).await?.0, StatusCode::SEE_OTHER);
+    let (_, next, _) = form(&app, &path, &team.editor, &format!("revision={}", revision + 1)).await?;
+    assert_eq!(next.as_deref(), Some("/bot/review?refused=aside-first"));
+    // Qui modifie sans mettre en ligne reprend, sans pouvoir garder.
+    let (_, html) = get(&app, "/bot/review", &team.editor).await?;
+    assert!(html.contains("Reprendre le contenu en place") && !html.contains("Garder ce changement"), "{html}");
+    let (_, html) = get(&app, "/bot/review", &team.agent).await?;
+    assert!(html.contains("Changements écartés") && !html.contains("Reprendre le contenu en place"), "{html}");
+    assert!(html.contains("Vous pouvez relire.") && !html.contains("tranchez d’abord"), "{html}");
+    for who in [&team.editor, &team.agent] {
+        assert_eq!(get(&app, &path, who).await?.0, StatusCode::NOT_FOUND);
+        assert_eq!(
+            post(&app, "/bot/confirm", who, r#"{"mark":"1","revision":"1"}"#, true).await?.0,
+            StatusCode::FORBIDDEN
+        );
+    }
+    Ok(())
+}
+
 /// L'endroit à vérifier est celui du bloc changé, même s'il n'est pas dans le premier parcours.
 #[tokio::test]
 async fn ac_p5_t6_place_to_check_is_the_blocks_own_flow() -> R {
@@ -911,5 +1056,17 @@ async fn ac_p5_t6_review_outage_is_an_error() -> R {
     let team = setup(&pool, &plan(OLD, SAID)).await?;
     sqlx::query("ALTER TABLE bot_draft RENAME TO ailleurs").execute(&pool).await?;
     assert_eq!(get(&app(&pool)?, "/bot/review", &team.admin).await?.0, StatusCode::INTERNAL_SERVER_ERROR);
+    Ok(())
+}
+
+/// Un texte manque et un changement attend : la page dit d'abord de corriger, ce que trancher ne ferait pas.
+#[tokio::test]
+async fn ac_p5_t6_missing_text_is_said_before_discarded_changes() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (team, app) = returned(&pool).await?;
+    draft(&pool, &team.editor.id, &plan(NEW, r#""fr":"Un instant.""#)).await?;
+    let (_, html) = get(&app, "/bot/review", &team.admin).await?;
+    assert!(html.contains("Changements écartés par le retour"), "{html}");
+    assert!(html.contains("corrigez d’abord") && !html.contains("tranchez d’abord"), "{html}");
     Ok(())
 }

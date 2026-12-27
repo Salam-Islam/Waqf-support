@@ -490,5 +490,17 @@ async fn ac_p5_t5_reauth_needs_shown_version() -> R {
         let body = format!(r#"{{"purpose":"{purpose}","content":"{}"}}"#, content.to_hex());
         assert_ne!(post(&app, "/reauth/options", &agent, &body, false).await?.0, StatusCode::UNPROCESSABLE_ENTITY);
     }
+    // Garder un changement écarté : l'écart et la révision montrés.
+    for (rest, good) in [
+        ("", false),
+        (r#","mark":"4""#, false),
+        (r#","revision":"2""#, false),
+        (r#","mark":"x","revision":"2""#, false),
+        (r#","mark":"4","revision":"2""#, true),
+    ] {
+        let body = format!(r#"{{"purpose":"bot_confirm"{rest}}}"#);
+        let status = post(&app, "/reauth/options", &agent, &body, false).await?.0;
+        assert_eq!(status != StatusCode::UNPROCESSABLE_ENTITY, good, "{body}");
+    }
     Ok(())
 }

@@ -8,7 +8,7 @@ use axum::Json;
 use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::authz::{CanFollowBot, Principal, can_follow_bot, can_publish_bot};
+use domain::authz::{CanFollowBot, Principal, can_edit_bot, can_follow_bot, can_publish_bot};
 use domain::bot::Message;
 use domain::bot::graph::risk::Shown;
 use domain::bot::graph::second_person::SecondPerson;
@@ -25,6 +25,7 @@ use store::bot_review::{self, ContentDigest, Publish, Review, Rules};
 
 use crate::bot_canvas::{Names, Reader};
 use crate::bot_changes::{Change, Target, changes, separators};
+use crate::bot_discarded::{Aside, Undo, asides, refusal_said};
 use crate::bot_due::{Answer, Titles, late};
 use crate::bot_faults::{Faults, Told, languages};
 use crate::bot_history::{content, not_found};
@@ -93,9 +94,9 @@ pub(crate) struct Given {
     pub(crate) mine: bool,
 }
 
-struct Sheet {
+pub(crate) struct Sheet {
     s: Switch,
-    revision: u64,
+    pub(crate) revision: u64,
     /// Codes des langues servies, comme la requête les renvoie.
     codes: String,
     spoken: String,
@@ -104,6 +105,8 @@ struct Sheet {
     fix: Vec<Spot>,
     check: Vec<Spot>,
     late: Vec<Answer>,
+    /// Changements écartés par un retour, à trancher d'abord.
+    pub(crate) aside: Vec<Aside>,
     /// `None` : une personne suffit.
     second: Option<Second>,
     /// La version comparée ; `None` : tout le contenu est donné.
@@ -112,7 +115,7 @@ struct Sheet {
     version: Option<u64>,
     /// Il y a une version en ligne, mais elle ne se lit plus.
     uncompared: bool,
-    changes: Vec<Change>,
+    pub(crate) changes: Vec<Change>,
     /// Comparé à la version en ligne, rien ne change.
     same: bool,
     go: Go,
@@ -121,8 +124,12 @@ struct Sheet {
 
 impl Sheet {
     /// Cette page, avec ses langues.
-    fn here(&self) -> String {
-        format!("/bot/review?lang={}", self.codes.replace(',', "&lang="))
+    pub(crate) fn here(&self) -> String {
+        format!("/bot/review?{}", self.query())
+    }
+
+    fn query(&self) -> String {
+        format!("lang={}", self.codes.replace(',', "&lang="))
     }
 }
 
@@ -135,6 +142,9 @@ struct Page<'a> {
     purpose: &'static str,
     /// `None` : rien n'est en préparation.
     sheet: Option<Sheet>,
+    edits: bool,
+    publishes: bool,
+    error: Option<&'static str>,
     /// La personne vient de donner son accord : a-t-il été gardé pour ce qui est montré ?
     told: Option<&'static str>,
 }
@@ -285,7 +295,7 @@ pub(crate) fn given(ready: &Ready, reader: AgentId) -> Vec<Given> {
     approvals.iter().map(one).collect()
 }
 
-struct Read {
+pub(crate) struct Read {
     s: Switch,
     proposal: Proposal,
     before: Option<Kept>,
@@ -297,7 +307,7 @@ fn first() -> Vec<Locale> {
     LANGUAGES.iter().filter_map(|(code, ..)| Locale::parse(code).ok()).collect()
 }
 
-async fn read(
+pub(crate) async fn read(
     state: &AppState,
     cap: &CanFollowBot,
     principal: &Principal,
@@ -328,7 +338,7 @@ async fn read(
     Ok(Some(Read { s, proposal, before, cited }))
 }
 
-fn failed(error: &ReadError) -> Response {
+pub(crate) fn failed(error: &ReadError) -> Response {
     tracing::error!(%error, "relecture du bot : erreur");
     StatusCode::INTERNAL_SERVER_ERROR.into_response()
 }
@@ -337,7 +347,7 @@ fn titles(cited: &[CitedResponse]) -> Titles {
     cited.iter().map(|c| (c.id, c.title.as_str().to_owned())).collect()
 }
 
-fn sheet(state: &AppState, read: Read, principal: &Principal, tr: &Tr<'_>) -> Result<Sheet, ReadError> {
+pub(crate) fn sheet(state: &AppState, read: Read, principal: &Principal, tr: &Tr<'_>) -> Result<Sheet, ReadError> {
     let Read { s, proposal: p, before, cited } = read;
     let (graph, served) = (p.draft.graph(), p.languages.as_slice());
     let names = cited.names(tr);
@@ -364,6 +374,12 @@ fn sheet(state: &AppState, read: Read, principal: &Principal, tr: &Tr<'_>) -> Re
     let second = second(&p.ready, state.bot_second).filter(|_| p.version.is_some());
     let reader = can_publish_bot(principal).ok().map(|cap| cap.agent());
     let same = old.is_some() && changes.is_empty() && p.ready != Ready::Unreadable;
+    let aside = asides(&p.discarded, &changes, tr);
+    let go = match go(&p.ready, (p.version, same), reader, second.is_some()) {
+        first @ (Go::Blocked(_) | Go::ReadOnly) => first,
+        _ if !aside.is_empty() => Go::Blocked("publish-blocked-aside"),
+        go => go,
+    };
     let choices =
         LANGUAGES.iter().map(|(code, ..)| Choice { code, name: language_name(tr, code), served: speaks(served, code) });
     Ok(Sheet {
@@ -379,7 +395,8 @@ fn sheet(state: &AppState, read: Read, principal: &Principal, tr: &Tr<'_>) -> Re
         since: p.version.filter(|_| old.is_some()),
         version: p.version,
         uncompared: p.version.is_some() && old.is_none(),
-        go: go(&p.ready, (p.version, same), reader, second.is_some()),
+        go,
+        aside,
         second: second.map(|reasons| Second { reasons, given: given(&p.ready, principal.agent()) }),
         note: note(&changes, tr),
         changes,
@@ -388,7 +405,7 @@ fn sheet(state: &AppState, read: Read, principal: &Principal, tr: &Tr<'_>) -> Re
 }
 
 /// Les langues que demande l'adresse (`lang`, répété), dans l'ordre de la page publique ; aucune connue : `None`.
-fn asked(query: Option<&str>) -> Option<Vec<Locale>> {
+pub(crate) fn asked(query: Option<&str>) -> Option<Vec<Locale>> {
     let query = query.unwrap_or_default().as_bytes();
     let wants = |code: &str| url::form_urlencoded::parse(query).any(|(name, value)| name == "lang" && value == code);
     let found: Vec<Locale> = first().into_iter().filter(|locale| wants(locale.as_str())).collect();
@@ -402,18 +419,21 @@ pub(crate) async fn page(
     RawQuery(query): RawQuery,
 ) -> Response {
     let Ok(cap) = can_follow_bot(&principal) else { return not_found() };
-    let approved = parameter(query.as_deref(), "approved");
-    let read = match read(&state, &cap, &principal, asked(query.as_deref()).as_deref()).await {
+    let query = query.as_deref();
+    let (approved, refused) = (parameter(query, "approved"), parameter(query, "refused"));
+    let read = match read(&state, &cap, &principal, asked(query).as_deref()).await {
         Ok(read) => read,
         Err(error) => return failed(&error),
     };
+    let (edits, publishes) = (can_edit_bot(&principal).is_ok(), can_publish_bot(&principal).is_ok());
+    let error = refused.as_deref().and_then(refusal_said);
     with_nav(&state, &headers, &principal, "/bot", |tr, csrf_token, nav| {
         match read.map(|read| sheet(&state, read, &principal, &tr)).transpose() {
             Ok(sheet) => {
                 let approves = sheet.as_ref().is_some_and(|sheet| matches!(sheet.go, Go::Approve(_)));
                 let purpose = if approves { "bot_approve" } else { "bot_publish" };
                 let told = sheet.as_ref().zip(approved.as_deref()).and_then(|(sheet, seen)| told(&sheet.go, seen));
-                render(&Page { purpose, sheet, told, tr, nav, csrf_token })
+                render(&Page { purpose, sheet, edits, publishes, error, told, tr, nav, csrf_token })
             }
             Err(error) => failed(&error),
         }

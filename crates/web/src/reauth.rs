@@ -56,6 +56,7 @@ enum Purpose {
     BotPublish,
     BotApprove,
     BotRollback,
+    BotConfirm,
 }
 
 #[derive(Deserialize)]
@@ -65,6 +66,9 @@ pub(crate) struct OptionsRequest {
     contact: Option<String>,
     /// L'empreinte de la version du bot montrée par la page (`bot_stop`, `bot_resume`), celle du contenu relu (`bot_publish`, `bot_approve`) ou à remettre (`bot_rollback`), ou celle du fichier choisi (`bot_import`).
     content: Option<String>,
+    /// L'écart à confirmer, et la révision des changements en attente où il a été lu (`bot_confirm`).
+    mark: Option<String>,
+    revision: Option<String>,
 }
 
 /// Empreinte du jeton présenté par la requête pour `purpose`, s'il a la bonne forme.
@@ -110,6 +114,14 @@ pub(crate) async fn options(
             let file = req.content.and_then(|hex| HEXLOWER.decode(hex.as_bytes()).ok()?.try_into().ok());
             let Some(file) = file else { return StatusCode::UNPROCESSABLE_ENTITY.into_response() };
             ReauthPurpose::BotImport(FileDigest::claimed(file))
+        }
+        Purpose::BotConfirm => {
+            let mark = req.mark.and_then(|mark| mark.parse().ok());
+            let revision = req.revision.and_then(|revision| revision.parse().ok());
+            let (Some(mark), Some(revision)) = (mark, revision) else {
+                return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+            };
+            ReauthPurpose::BotConfirm { mark, revision }
         }
         aim @ (Purpose::BotStop
         | Purpose::BotResume
