@@ -450,3 +450,9 @@ fn ac_p4_t4_group_reply_limits() {
 fn ac_p5_t5_preview_images_limit() {
     assert_eq!((limits::BOT_PREVIEWS_MAX, limits::BOT_PREVIEW_IMAGES_MAX_BYTES), (4, 8_388_608));
 }
+
+/// Un geste de l'éditeur porte au plus deux textes : celui d'avant et le nouveau.
+#[test]
+fn ac_p5_t7_edit_limit_matches_docs() {
+    assert_eq!(limits::BOT_EDIT_MAX_BYTES, 65_536); // 64 Kio, BOT §17
+}
