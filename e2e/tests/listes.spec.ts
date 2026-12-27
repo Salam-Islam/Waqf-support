@@ -57,7 +57,7 @@ async function open(page: Page, lang: Lang) {
     const body = html.slice(0, at) + screen + html.slice(at, asking) + html.slice(asking).replace(/href="#ecrire"(?=[^>]* data-tap="r")/, 'href="#e90"');
     await route.fulfill({ response, body });
   });
-  await page.goto(`/w/v1/bot?lang=${lang}`);
+  await page.goto(`/w/v1/bot?lang=${lang}#e0`);
   const shown = page.locator(".ecran:visible");
   const link = (name: string) => shown.getByRole("link", { name, exact: true }).click();
   const toIdea = async () => {

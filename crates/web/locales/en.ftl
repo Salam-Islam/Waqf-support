@@ -1121,6 +1121,7 @@ bot-back = Previous screen
 bot-answer = Answer
 bot-done = Glad to hear it! We are here if you need us.
 bot-team = For this question, write to the team
+bot-choose = Choose your language
 bot-language = These answers are not available in your language yet. Choose another one, or write to the team.
 bot-continue = Continue
 bot-skip = Skip

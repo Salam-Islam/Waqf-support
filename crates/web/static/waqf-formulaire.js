@@ -198,7 +198,7 @@
   let warned = false;
   const typed = () => length() > 0 || journey().typed;
   const leave = (event) => {
-    if (done || !typed() || !event.target.closest("a")) return;
+    if (done || !typed() || !event.target.closest("a:not([href^='#'])")) return;
     if (warned) {
       done = true;
       return;
@@ -210,10 +210,10 @@
     trouble.hidden = false;
     trouble.textContent = text.leaving;
   };
-  for (const links of document.querySelectorAll(".langues, .retour")) links.addEventListener("click", leave);
+  for (const links of document.querySelectorAll(".langues, .retour, #langue .choix")) links.addEventListener("click", leave);
   // Reprendre la page annule le premier appui.
   const back = (event) => {
-    if (!warned || event.target.closest(".langues a, .retour a")) return;
+    if (!warned || event.target.closest(".langues a, .retour a, #langue a[href^='?']")) return;
     warned = false;
     clear();
   };

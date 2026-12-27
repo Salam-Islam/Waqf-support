@@ -206,13 +206,32 @@ async fn ac_p5_t4_page_in_each_language() -> R {
     Ok(())
 }
 
+/// P5-T9 : le visiteur choisit sa langue d'abord, invité dans chacune ; la sienne ouvre le parcours sans rien demander.
+#[tokio::test]
+async fn ac_p5_t9_language_chosen_before_the_journey() -> R {
+    for (lang, own, other) in [("fr", "Français", "ar"), ("ar", "العربية", "fr")] {
+        let html = example(&format!("{BOT}?lang={lang}")).await?;
+        // Écrit après le premier écran du parcours : la feuille de style montre le dernier.
+        let (before, choice) = html.split_once(r#"<section class="ecran" id="langue""#).ok_or("choix absent")?;
+        assert!(before.contains(r#"id="e0""#) && !choice.contains("<section"), "{lang}");
+        for (code, said) in [("fr", "Choisissez votre langue"), ("ar", "اختر لغتك"), ("en", "Choose your language")]
+        {
+            assert_eq!(choice.matches(&format!(r#"<bdi lang="{code}">{said}</bdi>"#)).count(), 1, "{lang}, {code}");
+        }
+        assert!(choice.contains(&format!(r##"<a href="#e0" lang="{lang}""##)) && choice.contains(own), "{lang}");
+        assert!(choice.contains(&format!(r#"<a href="?lang={other}#e0" lang="{other}""#)), "{lang}");
+        assert!(!html.contains("waqf-apercu.js"), "le script de l'aperçu n'est pas pour le public");
+    }
+    Ok(())
+}
+
 /// Changer de langue garde la page et le canal déclarés ; une page qui ne se lit pas est oubliée, jamais recopiée.
 #[tokio::test]
 async fn ac_p5_t4_language_link_keeps_the_visit() -> R {
     let html = example(&format!("{BOT}?lang=fr&page=/aide/app&channel=app")).await?;
-    assert!(values(&html, "href").contains(&"?lang=ar&#38;page=%2Faide%2Fapp&#38;channel=app"), "{html}");
+    assert!(values(&html, "href").contains(&"?lang=ar&#38;page=%2Faide%2Fapp&#38;channel=app#e0"), "{html}");
     let html = example(&format!("{BOT}?lang=fr&page=javascript:x%22%3E%3Cb%3E&channel=tv")).await?;
-    assert!(values(&html, "href").contains(&"?lang=ar"), "{html}");
+    assert!(values(&html, "href").contains(&"?lang=ar#e0"), "{html}");
     assert!(!html.contains("javascript:"), "{html}");
     Ok(())
 }
