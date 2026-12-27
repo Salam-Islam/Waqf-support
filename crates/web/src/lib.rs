@@ -251,7 +251,8 @@ pub enum RouterError {
     ExampleBot,
 }
 
-/// Partie WebAuthn (ADR 0008) : l'identifiant de la partie de confiance est le nom d'hôte de l'origine publique.
+/// Partie WebAuthn (ADR 0008) : l'identifiant de la partie de confiance est le nom d'hôte de l'origine publique. Le nom
+/// affiché est remplacé par celui de l'organisation à chaque enrôlement.
 fn webauthn(origin: &PublicOrigin) -> Result<(Webauthn, String), RouterError> {
     let url = Url::parse(origin.as_str()).map_err(|_| RouterError::Webauthn)?;
     let rp_id = url.host_str().ok_or(RouterError::Webauthn)?.to_owned();
@@ -380,7 +381,7 @@ fn build(
     };
     let state = AppState {
         settings: Arc::new(settings),
-        i18n: Arc::new(i18n::I18n::load()?),
+        i18n: Arc::new(i18n::I18n::load()?.named_by(service.clone())),
         pool,
         clock,
         tasks,
@@ -762,6 +763,10 @@ fn build(
             get(admin_organisation::page)
                 .post(admin_organisation::save)
                 .layer(DefaultBodyLimit::max(limits::ORGANISATION_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/admin/organisation/tool-name",
+            post(admin_organisation::save_name).layer(DefaultBodyLimit::max(limits::TOOL_NAME_FORM_MAX_BYTES)),
         )
         .route("/admin/settings/signature", post(admin_settings::save_signature))
         .route("/admin/settings/routing", post(admin_settings::save_routing))

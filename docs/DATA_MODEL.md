@@ -748,11 +748,14 @@ CREATE TABLE service_settings (
   sent_file_days     integer,                        -- 0 : jamais ; sinon 90 à 3 650
   -- Signature des réponses (migration 0120, P2-T32b), dans le quotidien mais avec sa propre version. Domaine
   -- `signature_text` : 1 à 300 caractères, 4 lignes au plus, ni ligne vide ni espace aux bords, ni contrôle (hors saut de
-  -- ligne) ni marque bidirectionnelle. NULL : « Waqf Support ». Au journal : le nom du réglage, jamais le texte.
+  -- ligne) ni marque bidirectionnelle. NULL : le nom de l'outil. Au journal : le nom du réglage, jamais le texte.
   signature_version  bigint NOT NULL DEFAULT 0,
   signature_fr       signature_text,
   signature_ar       signature_text,
   signature_en       signature_text,
+  -- Nom de l'outil (migration 0154, P2-T35a), avec sa propre version. NULL : « Waqf Support ». Journal : jamais le texte.
+  tool_version       bigint NOT NULL DEFAULT 0,
+  tool_name          organisation_line,              -- 40 caractères au plus
   routing_on         boolean NOT NULL DEFAULT true,  -- répartition des nouvelles demandes (migration 0121, P1-T13d)
   -- Association (migration 0122, P2-T34), imprimée dans la politique publique ; entière ou NULL, avec sa propre version.
   -- Domaine `organisation_line` : 1 à 120 caractères, une ligne, mêmes refus que `signature_text`. Journal : jamais le texte.
@@ -830,6 +833,7 @@ CREATE TABLE outbox (
   settle_checks    smallint NOT NULL DEFAULT 0 CHECK (settle_checks BETWEEN 0 AND 3),  -- 0018 : contrôles d'« Envoyés » déjà faits après un unknown_result (limits::SETTLE_CHECK_DELAYS_SECS)
   recipient        text CHECK (recipient IS NULL OR (length(recipient) <= 254 AND recipient ~ '^[^@[:space:][:cntrl:]<>]+@[^@[:space:][:cntrl:]<>]+$')),
   signatures       text[],                        -- (0120) signatures fr, ar, en figées à la mise en file d'un send_email ; ne changent plus
+  tool_name        text,                          -- (0154) nom de l'outil figé avec elles ; NULL : celui d'origine
                    -- 0026 (G4) : destinataire figé à la mise en file (adresse du contact à cet instant), recopié par un renvoi ; NULL seulement pour les lignes d'avant 0026 et les autres genres (l'envoi retombe alors sur recipient::primary ; repli à retirer une version plus tard). Déclencheur outbox_frozen_columns : genre, message_id et recipient ne changent plus une fois écrits, et recipient ne revient jamais à NULL. Donnée personnelle
   lease_until      timestamptz,                   -- 0024 : bail d'envoi, posé à la réservation, retiré quand une issue est inscrite ; échu sans issue = fin en unknown_result, jamais de renvoi automatique
   created_at       timestamptz NOT NULL DEFAULT now()

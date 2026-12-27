@@ -471,6 +471,9 @@ pub const AGENT_DISPLAY_NAME_MAX_CHARS: usize = 80;
 pub const TEAM_SIGNATURE_MAX_CHARS: usize = 300;
 pub const TEAM_SIGNATURE_MAX_LINES: usize = 4;
 
+/// Nom de l'outil (P2-T35a), qui suit celui de l'agent dans l'expéditeur d'un email ; même borne en base (migration 0154).
+pub const TOOL_NAME_MAX_CHARS: usize = 40;
+
 /// L'association (P2-T34) : son nom, son hébergeur et sa messagerie, sur une ligne ; son adresse a les bornes d'une signature.
 /// Durée des sauvegardes, en jours. Mêmes bornes en base (migration 0122).
 pub const ORGANISATION_LINE_MAX_CHARS: usize = 120;
@@ -1075,6 +1078,8 @@ pub const SETTINGS_FORM_MAX_BYTES: usize = KIB;
 
 /// Corps du formulaire de l'association (P2-T34) : ses champs pleins, encodés, en font moins de 10 Kio.
 pub const ORGANISATION_FORM_MAX_BYTES: usize = 16 * KIB;
+/// Formulaire du nom de l'outil : au plus 12 octets par caractère une fois encodé.
+pub const TOOL_NAME_FORM_MAX_BYTES: usize = KIB;
 /// Page d'invitation (P5-T14d2b4) : liens vivants montrés au plus.
 pub const OPEN_INVITATIONS_MAX: u16 = 100;
 /// Annonces d'équipe par email (P5-T14e1) : une annonce pas encore partie après ce délai est abandonnée (elle

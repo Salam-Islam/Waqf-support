@@ -11,6 +11,7 @@ use domain::retention::{RetentionMode, RetentionPolicy};
 use domain::routing::Routing;
 use domain::service_settings::{Everyday, Lasting, ServiceSettings};
 use domain::signature::Signatures;
+use domain::tool_name::ToolName;
 use domain::{AgentId, Role, Timestamp};
 use sqlx::PgPool;
 use store::routing;
@@ -486,5 +487,50 @@ async fn ac_p1_t13d_routing_off_gives_nothing_and_is_journaled() -> R {
     .fetch_all(&pool)
     .await?;
     assert_eq!(journal, ["routing off", "routing on"]);
+    Ok(())
+}
+
+/// P2-T35a : le nom de l'outil a sa propre version, une ligne de journal sans le nom, et vaut tout de suite ici, puis à la
+/// relecture dans un autre processus.
+#[tokio::test]
+async fn ac_p2_t35_name_saved_stale_and_audited_without_text() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let (live, other) = (Live::new(ServiceSettings::default()), Live::new(ServiceSettings::default()));
+    let name = ToolName::parse("Aide Exemple")?;
+    let cap = everyday_cap()?;
+    assert_eq!(service_settings::save_tool_name(&mut conn, &cap, &live, name.clone(), 0).await?, Saved::Changed);
+    assert_eq!(service_settings::tool_name(&mut *conn).await?, (name.clone(), 1));
+    assert_eq!((live.tool(), other.tool()), (name.clone(), ToolName::default()));
+    other.reload(&pool).await?;
+    assert_eq!(other.tool(), name);
+    assert_eq!(service_settings::save_tool_name(&mut conn, &cap, &live, name.clone(), 1).await?, Saved::Unchanged);
+    let stale = service_settings::save_tool_name(&mut conn, &cap, &live, ToolName::default(), 0).await;
+    assert!(matches!(stale, Err(SaveError::Stale)), "{stale:?}");
+    assert_eq!(live.tool(), name);
+    let entries: Vec<(String, String)> =
+        sqlx::query_as("SELECT action, details::text FROM audit.audit_log ORDER BY seq").fetch_all(&pool).await?;
+    assert_eq!(entries, [("settings.changed".to_owned(), r#"{"setting": "tool_name"}"#.to_owned())]);
+    // Vidé : la colonne redevient NULL, le nom d'origine revient.
+    service_settings::save_tool_name(&mut conn, &cap, &live, ToolName::default(), 1).await?;
+    let stored: (i64, Option<String>) =
+        sqlx::query_as("SELECT tool_version, tool_name::text FROM service_settings").fetch_one(&pool).await?;
+    assert_eq!((stored, live.tool()), ((2, None), ToolName::default()));
+    Ok(())
+}
+
+/// La base tient les mêmes règles que le domaine.
+#[tokio::test]
+async fn ac_p2_t35_database_refuses_bad_names() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let update = async |value: String| {
+        sqlx::query("UPDATE service_settings SET tool_name = $1").bind(value).execute(&pool).await
+    };
+    update("é".repeat(40)).await?;
+    for bad in ["".to_owned(), " a".to_owned(), "a\nb".to_owned(), "a\tb".to_owned(), "é".repeat(41)] {
+        assert_eq!(sqlstate(update(bad.clone()).await)?.as_deref(), Some(CHECK_VIOLATION), "{bad:?}");
+    }
     Ok(())
 }

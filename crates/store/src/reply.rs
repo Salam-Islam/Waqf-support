@@ -257,9 +257,11 @@ pub async fn resend_unknown(
     };
     let recipient = recipient.filter(|r| EmailAddress::parse(r).is_ok()).ok_or(RepoError::NoRecipient)?;
     sqlx::query(
-        "INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, not_before, next_attempt_at)
-         VALUES ('send_email', $1, $2, $4::uuid, $5, 'epoch'::timestamptz + $3 * interval '1 microsecond',
-                 'epoch'::timestamptz + $3 * interval '1 microsecond')",
+        "INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, not_before, next_attempt_at, signatures,
+                             tool_name)
+         SELECT 'send_email', $1, $2, $4::uuid, $5, 'epoch'::timestamptz + $3 * interval '1 microsecond',
+                'epoch'::timestamptz + $3 * interval '1 microsecond',
+                ARRAY[signature_fr, signature_ar, signature_en]::text[], tool_name FROM service_settings",
     )
     .bind(format!("send_email:{message}:{rows}"))
     .bind(&payload)

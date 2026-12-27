@@ -7,6 +7,7 @@
 use domain::limits;
 use domain::ports::{Clock, OutboundMail, OutgoingMail, SendFailure};
 use domain::timestamp::Timestamp;
+use domain::tool_name::ToolName;
 use domain::{ConversationNumber, ConversationPrefix, EmailAddress, Locale};
 use mail::compose::DEFAULT_LOCALE;
 use mail::notice::{OutgoingNotice, compose};
@@ -81,8 +82,9 @@ where
     if refusal.as_ref().is_some_and(|refusal| refusal.waiting) {
         return Ok(Outcome::Idle);
     }
+    let (tool, _) = store::service_settings::tool_name(pool).await?;
     let Some(claimed) = notices::claim(pool, &cap, now).await? else { return Ok(Outcome::Idle) };
-    let mail = match prepare(&mailbox, &claimed, origin, prefix, now) {
+    let mail = match prepare(&mailbox, &claimed, origin, prefix, &tool, now) {
         Ok(mail) => mail,
         Err(code) => {
             tracing::warn!(code, "annonce abandonnée avant l'envoi");
@@ -135,6 +137,7 @@ fn prepare(
     claimed: &ClaimedNotice,
     origin: &str,
     prefix: &ConversationPrefix,
+    tool: &ToolName,
     now: Timestamp,
 ) -> Result<OutgoingMail, &'static str> {
     const COMPOSE: &str = "compose_failed";
@@ -158,6 +161,7 @@ fn prepare(
         conversation: conversation.as_deref(),
         origin,
         now,
+        tool,
     };
     let composed = compose(&notice).map_err(|_| COMPOSE)?;
     Ok(OutgoingMail { from, to, raw: composed.raw })

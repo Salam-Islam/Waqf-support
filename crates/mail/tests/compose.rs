@@ -7,6 +7,7 @@ use std::path::Path;
 use domain::attachment::{FileKind, FileName};
 use domain::reply::ReplyBody;
 use domain::reply_token::{RecipientToken, ReplySigner, recipients_token};
+use domain::tool_name::ToolName;
 use domain::{ConversationId, EmailAddress, Locale, MessageId, Timestamp, limits};
 use mail::compose::{
     ComposeError, ComposedEmail, EmailPreview, OutgoingReply, ReplyAddress, ReplyAttachment, compose, preview_html,
@@ -43,6 +44,7 @@ struct Fixture {
     message: MessageId,
     locale: Locale,
     body: ReplyBody,
+    tool: ToolName,
 }
 
 fn fixture(locale: &str, body: &str) -> R<Fixture> {
@@ -53,11 +55,13 @@ fn fixture(locale: &str, body: &str) -> R<Fixture> {
         message: MessageId::parse(MESSAGE)?,
         locale: Locale::parse(locale)?,
         body: ReplyBody::parse(body)?,
+        tool: ToolName::default(),
     })
 }
 
 fn build<'a>(f: &'a Fixture, edit: impl FnOnce(&mut OutgoingReply<'a>)) -> R<ComposedEmail> {
     let mut reply = OutgoingReply {
+        tool: &f.tool,
         mailbox: &f.mailbox,
         reply_domain: "reply.example.org",
         agent_name: "Aïcha",
@@ -427,6 +431,7 @@ fn ac_p1_t19c_preview_is_the_html_part_of_the_email() -> R<()> {
         let f = fixture(locale, body)?;
         let email = build(&f, |r| r.quoted = quoted)?;
         let preview = preview_html(&EmailPreview {
+            tool: &ToolName::default(),
             signature: None,
             locale: &f.locale,
             agent_name: "Aïcha",
@@ -635,6 +640,7 @@ fn ac_p1_t6_our_own_email_quoted_by_outlook_is_trimmed() -> R<()> {
     for locale in ["fr", "ar", "en"] {
         let f = fixture(locale, "Bonjour Nadia,\nvotre écran est corrigé.")?;
         let html = preview_html(&EmailPreview {
+            tool: &ToolName::default(),
             signature: None,
             locale: &f.locale,
             agent_name: "Aïcha",
@@ -726,6 +732,7 @@ fn ac_p2_t32_preview_is_the_sent_html() -> R<()> {
             r.quoted = None;
         })?;
         let shown = preview_html(&EmailPreview {
+            tool: &ToolName::default(),
             locale: &f.locale,
             agent_name,
             number: "WS-1234",
@@ -736,5 +743,24 @@ fn ac_p2_t32_preview_is_the_sent_html() -> R<()> {
         assert_eq!(parts(&sent)?.1, shown);
         assert!(shown.contains("<span dir=\"auto\">Waqf team</span>"), "{shown}");
     }
+    Ok(())
+}
+
+/// P2-T35a : le nom choisi remplace celui d'origine partout dans l'email, échappé dans le HTML ; rien d'autre ne change.
+#[test]
+fn ac_p2_t35_reply_carries_the_chosen_name() -> R<()> {
+    let mut f = fixture("ar", "Salam.")?;
+    let (plain_before, html_before) = parts(&build(&f, |_| {})?)?;
+    assert_eq!((plain_before.matches("Waqf Support").count(), html_before.matches("Waqf Support").count()), (1, 2));
+    f.tool = ToolName::parse("<Aide>")?;
+    let after = build(&f, |_| {})?;
+    let from = MessageParser::default().parse(&after.raw).and_then(|m| m.from()?.first()?.name().map(str::to_owned));
+    assert_eq!(from.as_deref(), Some("Aïcha — <Aide>"));
+    let (plain, html) = parts(&after)?;
+    assert_eq!(plain, plain_before.replace("Waqf Support", "<Aide>"));
+    assert_eq!(html, html_before.replace("Waqf Support", "&lt;Aide&gt;"));
+    // Un agent sans nom : l'initiale est celle de l'outil.
+    let html = parts(&build(&f, |r| r.agent_name = "")?)?.1;
+    assert!(html.contains(">A</td>") && html.contains(">&lt;Aide&gt;</strong></td>"), "{html}");
     Ok(())
 }

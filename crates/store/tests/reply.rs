@@ -1967,3 +1967,28 @@ async fn ac_p4_t4_group_reply_checked_under_lock() -> TestResult {
     assert_eq!((waiting.rows.len(), waiting.total, waiting.left_out), (0, 0, 1));
     Ok(())
 }
+
+/// P2-T35a : le nom en vigueur est figé à la mise en file, comme la signature ; un renvoi décidé par un humain prend ceux
+/// du moment.
+#[tokio::test]
+async fn ac_p2_t35_name_frozen_at_queue() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    sqlx::query("UPDATE service_settings SET tool_name = 'Premier', signature_fr = 'Un'").execute(&pool).await?;
+    let (id, message) = queued_reply(&pool).await?;
+    sqlx::query("UPDATE service_settings SET tool_name = 'Second', signature_fr = 'Deux'").execute(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    let context = send::context(&mut *app.acquire().await?, &claimed).await?.ok_or("contexte absent")?;
+    assert_eq!((context.tool.chosen(), context.signatures.texts()[0]), (Some("Premier"), Some("Un")));
+    for change in ["UPDATE outbox SET tool_name = NULL", "UPDATE outbox SET tool_name = 'x'"] {
+        assert!(sqlx::query(change).execute(&app).await.is_err(), "figé par la base : {change}");
+    }
+
+    assert!(claim_at(&app, T0 + 301 * SECOND).await?.is_none(), "résultat inconnu");
+    let cap = can_reply(&testkit::active_principal(AgentId::parse(AGENT)?, Role::Agent)?)?;
+    store::reply::resend_unknown(&app, &cap, &id, &message, at_us(T0 + 400 * SECOND)?).await?;
+    let again = claim_at(&app, T0 + 401 * SECOND).await?.ok_or("le renvoi doit partir")?;
+    let context = send::context(&mut *app.acquire().await?, &again).await?.ok_or("contexte absent")?;
+    assert_eq!((context.tool.chosen(), context.signatures.texts()[0]), (Some("Second"), Some("Deux")));
+    Ok(())
+}

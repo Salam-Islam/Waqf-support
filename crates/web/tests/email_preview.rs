@@ -376,13 +376,16 @@ async fn ac_p2_t32_preview_shows_the_signature_that_is_queued() -> R<()> {
     let (app, _clock) = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "Aïcha", "agent").await?;
     let n = conversation(&pool, "ar", "السلام عليكم").await?;
-    sqlx::query("UPDATE service_settings SET signature_fr = 'En français', signature_ar = '<دعم>'")
-        .execute(&pool)
-        .await?;
+    sqlx::query(
+        "UPDATE service_settings SET signature_fr = 'En français', signature_ar = '<دعم>', tool_name = 'Aide <1>'",
+    )
+    .execute(&pool)
+    .await?;
     assert_eq!(ask(&app, n, &agent, "وعليكم السلام").await?.status, StatusCode::OK);
     let html = frame(&app, n, &agent).await?.body;
     assert!(html.contains("<span dir=\"auto\">&lt;دعم&gt;</span></td>"), "{html}");
-    assert!(!html.contains("En français") && !html.contains("<br>Waqf Support</td>"), "{html}");
+    assert!(html.contains(">Aide &lt;1&gt;</p>"), "{html}");
+    assert!(!html.contains("En français") && !html.contains("Waqf Support"), "{html}");
     let req = Request::post(format!("/c/WS-{n}/reply"))
         .header(header::COOKIE, &agent.cookies)
         .header(header::ORIGIN, ORIGIN)

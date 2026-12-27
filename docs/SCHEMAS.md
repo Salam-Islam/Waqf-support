@@ -759,6 +759,7 @@ erDiagram
     uuid message_id FK
     text recipient
     text_array signatures
+    text tool_name
     timestamptz not_before
     timestamptz lease_until
     timestamptz held_at
@@ -912,6 +913,8 @@ erDiagram
     boolean org_outside_eu
     timestamptz privacy_updated_at
     boolean routing_on
+    bigint tool_version
+    organisation_line tool_name
   }
   routing_rules {
     uuid id PK

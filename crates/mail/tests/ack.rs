@@ -2,6 +2,7 @@
 
 use domain::parsed::{ParseOutcome, ParsedEmail};
 use domain::reply_token::{RecipientToken, ReplySigner, recipients_token};
+use domain::tool_name::ToolName;
 use domain::{ConversationId, EmailAddress, Locale, Timestamp};
 use mail::ack::{OutgoingAck, compose};
 use mail::compose::ReplyAddress;
@@ -46,6 +47,7 @@ fn compose_with(
     link: Option<&str>,
 ) -> R<Sent> {
     let ack = OutgoingAck {
+        tool: &ToolName::default(),
         mailbox: &EmailAddress::parse("support@example.org")?,
         reply_domain: "reply.example.org",
         reply_address: address,
@@ -146,6 +148,7 @@ fn ac_p1_t16_ack_refuses_a_row_id_that_is_not_a_uuid() -> R<()> {
     let (mailbox, to) = (EmailAddress::parse("support@example.org")?, EmailAddress::parse("nadia@example.net")?);
     let (conversation, locale) = (ConversationId::parse(CONVERSATION)?, Locale::parse("fr")?);
     let ack = OutgoingAck {
+        tool: &ToolName::default(),
         mailbox: &mailbox,
         reply_domain: "reply.example.org",
         reply_address: ReplyAddress::Signed,

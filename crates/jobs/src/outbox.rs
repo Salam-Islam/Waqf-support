@@ -413,6 +413,7 @@ pub(crate) fn prepare(
         now,
         files,
         signature: context.signatures.for_locale(&locale),
+        tool: &context.tool,
     };
     let composed = compose(&reply, signer).map_err(|_| COMPOSE)?;
     Ok(OutgoingMail { from: mailbox, to, raw: composed.raw })

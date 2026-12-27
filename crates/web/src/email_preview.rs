@@ -66,11 +66,12 @@ pub(crate) async fn post(
         let mut conn = state.pool.acquire().await.map_err(RepoError::from)?;
         let Some(context) = store::send::preview_context(&mut conn, &id).await? else { return Ok(None) };
         let agent = store::agents::display_name(&mut conn, principal.agent()).await?.unwrap_or_default();
-        // La signature en vigueur : celle que la mise en file figera.
+        // La signature et le nom en vigueur : ceux que la mise en file figera.
         let (signatures, _) = store::service_settings::signatures(&mut conn).await?;
-        Ok::<_, RepoError>(Some((context, agent, signatures)))
+        let (tool, _) = store::service_settings::tool_name(&mut *conn).await?;
+        Ok::<_, RepoError>(Some((context, agent, signatures, tool)))
     };
-    let (context, agent, signatures) = match read.await {
+    let (context, agent, signatures, tool) = match read.await {
         Ok(Some(found)) => found,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => {
@@ -91,6 +92,7 @@ pub(crate) async fn post(
         body: &body,
         quoted: context.quoted.as_deref(),
         signature: signatures.for_locale(&locale),
+        tool: &tool,
     });
     if !state.previews.put_evicting((*session.as_bytes(), number.get()), html, state.clock.now()) {
         tracing::error!("aperçu : table des aperçus inutilisable");

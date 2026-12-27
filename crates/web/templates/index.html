@@ -2,7 +2,7 @@
 {% block title %}{% endblock %}
 {% block content %}
 <main id="main">
-<h1>{{ tr.msg("app-name") }}</h1>
+<h1>{{ tr.app_name() }}</h1>
 <p>{{ tr.msg("home-intro") }}</p>
 <p><a class="button" href="/login">{{ tr.msg("login-title") }}</a></p>
 <button type="button" class="button-neutral" hx-post="/ping" hx-sync="this:drop" hx-target="#pong">{{ tr.msg("ping-button") }}</button>

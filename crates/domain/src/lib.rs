@@ -64,6 +64,7 @@ pub mod tag;
 pub mod text_diff;
 pub mod threading;
 pub mod timestamp;
+pub mod tool_name;
 pub mod tracking;
 pub mod version;
 pub mod youtube;

@@ -16,13 +16,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <link rel="icon" href="data:,">
-<title>{{ tr.msg("track-title") }}{% if !number.is_empty() %} {{ number }}{% endif %} | {{ tr.msg("app-name") }}</title>
+<title>{{ tr.msg("track-title") }}{% if !number.is_empty() %} {{ number }}{% endif %} | {{ tr.app_name() }}</title>
 <link rel="stylesheet" href="/static/{{ assets::FONT_STYLESHEET.name }}" integrity="{{ assets::FONT_STYLESHEET.integrity }}">
 <link rel="stylesheet" href="/static/{{ assets::HELP_STYLESHEET.name }}" integrity="{{ assets::HELP_STYLESHEET.integrity }}">
 </head>
 <body>
 <header>
-<p class="marque">{{ tr.msg("app-name") }}</p>
+<p class="marque">{{ tr.app_name() }}</p>
 {%- if !number.is_empty() %}
 <p class="marque" dir="ltr">{{ number }}</p>
 {%- endif %}
