@@ -328,9 +328,9 @@ impl ResponseText {
         if text.trim().is_empty() {
             return Err(ResponseError::Empty);
         }
-        let max = match kind {
-            TextKind::Common => limits::RESPONSE_TEXT_MAX_CHARS,
-            TextKind::Email => limits::RESPONSE_EMAIL_TEXT_MAX_CHARS,
+        let (max, links_max) = match kind {
+            TextKind::Common => (limits::RESPONSE_TEXT_MAX_CHARS, limits::RESPONSE_LINKS_MAX),
+            TextKind::Email => (limits::RESPONSE_EMAIL_TEXT_MAX_CHARS, limits::RESPONSE_EMAIL_LINKS_MAX),
         };
         if text.chars().count() > max {
             return Err(ResponseError::TooLong);
@@ -370,7 +370,7 @@ impl ResponseText {
             visible.push('\n');
             template.push(out);
         }
-        if links.len() > limits::RESPONSE_LINKS_MAX {
+        if links.len() > links_max {
             return Err(ResponseError::TooManyLinks);
         }
         let template = template.join("\n");

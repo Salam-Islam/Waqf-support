@@ -125,7 +125,7 @@ fn ac_p5_t1_text_limits_exact_and_plus_one() {
         |n: usize| (1..=n).map(|i| format!("[Aide {i}](https://example.org/aide/{i})")).collect::<Vec<_>>().join(" ");
     assert!(answer(&links(limits::BOT_ANSWER_LINKS_MAX)).is_ok());
     assert_eq!(answer(&links(limits::BOT_ANSWER_LINKS_MAX + 1)), Err(ResponseError::TooManyLinks));
-    assert_eq!((limits::BOT_ANSWER_MAX_CHARS, limits::BOT_ANSWER_LINKS_MAX), (1_200, 3));
+    assert_eq!((limits::BOT_ANSWER_MAX_CHARS, limits::BOT_ANSWER_LINKS_MAX), (1_200, 10));
 }
 
 #[test]

@@ -97,12 +97,9 @@ pub enum Body {
     /// Texte d'un bloc Boutons.
     Buttons(Vec<Word>),
     /// Question au visiteur : le bloc qui la pose, la forme de la réponse, l'intitulé.
-    Question {
-        id: BlockId,
-        answer: AnswerKind,
-        text: Vec<Word>,
-    },
-    Answer(Vec<richtext::Block>),
+    Question { id: BlockId, answer: AnswerKind, text: Vec<Word> },
+    /// Le bouton de l'équipe qui y mène, le premier trouvé (aucun : le parcours y va seul), et le texte de la réponse.
+    Answer(Option<String>, Vec<richtext::Block>),
     /// Les réponses à relire et à envoyer vers une liste, puis ce remerciement.
     List(Vec<Word>),
     /// Après « C'est réglé ».
@@ -194,6 +191,8 @@ pub fn screens<'a>(
     let mut found = Found::default();
     found.rank(key(start(graph, root).ok_or(ScreensError::NoFlow)?));
     let (mut views, mut weight) = (Vec::new(), 0);
+    // Un écran se découvre par un bouton d'un écran d'avant : son nom est connu quand vient son tour.
+    let mut names: BTreeMap<usize, String> = BTreeMap::new();
     // Finit : chaque écran pèse au moins `VIEW`, et le poids est borné.
     while let Some((screen, passed)) = found.order.get(views.len()).cloned() {
         let here = views.len();
@@ -204,7 +203,8 @@ pub fn screens<'a>(
             Screen::Solved(_) | Screen::Team(_) => Vec::new(),
         };
         let body = match screen {
-            Screen::Block(at) => body(&blocks, at.block, *locale, &answer).ok_or(ScreensError::Unshowable(at.block))?,
+            Screen::Block(at) => body(&blocks, at.block, *locale, &answer, names.remove(&here))
+                .ok_or(ScreensError::Unshowable(at.block))?,
             Screen::Solved(_) => Body::Solved,
             Screen::Team(_) => Body::Team,
         };
@@ -225,6 +225,9 @@ pub fn screens<'a>(
                 (Screen::Team(origin), passed) if passed.is_empty() => Go::Form(origin),
                 next => Go::Screen(found.rank(next)),
             };
+            if let (Choice::Own(_, label), Go::Screen(to)) = (&choice, &go) {
+                names.entry(*to).or_insert_with(|| label.clone());
+            }
             if go != Go::Screen(here) {
                 choices.push((choice, go));
             }
@@ -311,6 +314,7 @@ fn body<'a>(
     id: BlockId,
     locale: Locale,
     answer: impl Fn(ResponseId) -> Option<&'a ResponseText>,
+    name: Option<String>,
 ) -> Option<Body> {
     match &blocks.get(&id)?.kind {
         BlockKind::Buttons { text, .. } => phrase(blocks, text, locale).map(Body::Buttons),
@@ -318,7 +322,7 @@ fn body<'a>(
             Some(Body::Question { id, answer: *answer, text: phrase(blocks, text, locale)? })
         }
         BlockKind::List { thanks, .. } => phrase(blocks, thanks, locale).map(Body::List),
-        BlockKind::Answer(id) => Some(Body::Answer(authored_blocks(&answer(*id)?.authored()))),
+        BlockKind::Answer(id) => Some(Body::Answer(name, authored_blocks(&answer(*id)?.authored()))),
         BlockKind::Start { .. }
         | BlockKind::Message { .. }
         | BlockKind::Team
@@ -365,14 +369,14 @@ fn weigh(view: &View) -> usize {
         Body::Buttons(text) => phrase_weight(text),
         Body::Question { text, .. } => ASK + phrase_weight(text),
         Body::List(thanks) => LIST + phrase_weight(thanks),
-        Body::Answer(blocks) => blocks
-            .iter()
-            .map(|block| match block {
+        Body::Answer(name, blocks) => {
+            let block = |block: &richtext::Block| match block {
                 richtext::Block::Paragraph(lines)
                 | richtext::Block::Bullets(lines)
                 | richtext::Block::Numbered(lines) => LINE + lines.iter().map(line).sum::<usize>(),
-            })
-            .sum(),
+            };
+            name.as_deref().map_or(0, written) + blocks.iter().map(block).sum::<usize>()
+        }
         Body::Solved | Body::Team => 0,
     };
     let choice = |(choice, go): &(Choice, Go)| {
@@ -422,8 +426,9 @@ mod tests {
             Inline::Named { label: "aide".to_owned(), url: "https://a.b/c".to_owned() },
         ];
         let written = 16 + 3 + (17 + 2) + (64 + 2 * 11) + (64 + 4 + 13);
-        assert_eq!(one(Body::Answer(vec![richtext::Block::Paragraph(vec![line.clone()])])), 272 + 16 + written);
-        assert_eq!(one(Body::Answer(vec![richtext::Block::Bullets(vec![line.clone(), line])])), 272 + 16 + 2 * written);
+        assert_eq!(one(Body::Answer(None, vec![richtext::Block::Paragraph(vec![line.clone()])])), 272 + 16 + written);
+        let bullets = vec![richtext::Block::Bullets(vec![line.clone(), line])];
+        assert_eq!(one(Body::Answer(Some("À <b".to_owned()), bullets)), 272 + (2 + 1 + 5 + 1) + 16 + 2 * written);
 
         let at = At { flow: FlowId::new(1).unwrap(), block: BlockId::new(2).unwrap(), call: None };
         let view = View {

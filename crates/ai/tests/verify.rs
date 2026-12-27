@@ -121,6 +121,14 @@ mod tests {
         }
     }
 
+    /// Un texte de l'équipe porte jusqu'à dix liens ; un brouillon, trois.
+    #[test]
+    fn ac_p6_t5_draft_links_bounded() {
+        let link = " [l'aide](https://example.org/aide/ecran)";
+        assert_eq!(blocked(&format!("{GOOD} Voir{}.", link.repeat(3))), None);
+        assert_eq!(blocked(&format!("{GOOD} Voir{}.", link.repeat(4))), Some(Blocked::Link));
+    }
+
     #[test]
     fn ac_p6_t5_contract_strict() {
         let good = reply(GOOD).to_string();

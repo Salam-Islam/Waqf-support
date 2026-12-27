@@ -70,7 +70,7 @@ exigé qu'à la mise en ligne. Un **conseil** ne bloque jamais.
 | Texte d'un bouton | 60 caractères au plus, non vide | Présent dans chaque langue servie | Au-delà de 40 |
 | Message d'un thème | 300 caractères au plus | Présent dans chaque langue servie | |
 | Texte d'une réponse pour le bot | 1 200 caractères au plus | Présent dans chaque langue servie | Au-delà de 600 |
-| Liens par réponse | 3 au plus | | |
+| Liens par réponse | 10 au plus (3 dans un texte d'email, 3 dans un brouillon de l'IA) ; chacun vers la liste autorisée | | |
 | Lignes du plan | 100 au plus (91 possibles avec 9 thèmes de 9 sujets) | | |
 | Caractères | Écritures admises par langue ; aucun caractère de contrôle, de direction ou invisible ; 4 signes diacritiques au plus par lettre | | |
 | Liens | Hôte et début de chemin pris dans la liste autorisée ; ni identifiant, ni port, ni paramètres hors motif listé | Revérifiés avec la liste du jour | |
@@ -551,7 +551,7 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
 | Article | Un article publié du centre d'aide | Titre et résumé dans sa langue, lien vers l'article |
 | Vidéo | Titre par langue, adresse YouTube, début en secondes | Titre et « YouTube » ; s'ouvre ailleurs, sans lecteur ni traceur |
 | Lien | Texte par langue, site de la liste autorisée, page | Le texte et le site où il mène |
-| Réponse | Réponse de la bibliothèque | Le texte, « C'est réglé » |
+| Réponse | Réponse de la bibliothèque | Le nom du bouton qui y mène (sans bouton : « Réponse »), le texte, « C'est réglé » |
 | Écrire à l'équipe | Phrase d'accompagnement facultative | Le formulaire, sur la même page |
 | Ajouter à une liste | La liste, le remerciement par langue | Ce qu'il va envoyer, « Envoyer », puis le remerciement ; aucune demande |
 | Classer la demande | Une étiquette, un produit ou une priorité par bloc (un thème se dit par une étiquette ; la répartition suit l'étiquette, F-COLLAB-6) | Rien |
@@ -695,7 +695,7 @@ Pour ce qui n'attend pas de réponse : une idée, une traduction à corriger, un
 
 Vérifié le 26 déc. 2026, hors du dépôt : chaque fonction utilisée par le parcours en service a un équivalent. Rien ne passe en ligne tant qu'une
 fonction utilisée n'a ni équivalent ni abandon décidé.
-Une réponse de plus de trois liens se convertit en déplaçant ses liens dans des blocs Vidéo et Lien placés avant elle ; la liste des sites
+Une réponse de plus de dix liens se convertit en déplaçant ses liens dans des blocs Vidéo et Lien placés avant elle ; la liste des sites
 autorisés se remplit avant l'import.
 
 ### Fiable par construction

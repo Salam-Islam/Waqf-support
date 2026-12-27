@@ -84,8 +84,10 @@ fn ac_p1_t12_link_outside_list_rejected() {
 #[test]
 fn ac_p1_t12_too_many_links_rejected() {
     let link = "[aide](https://example.org/aide) ";
-    assert!(common(&link.repeat(3)).is_ok());
-    assert_eq!(common(&link.repeat(4)).unwrap_err(), ResponseError::TooManyLinks);
+    assert!(common(&link.repeat(10)).is_ok());
+    assert_eq!(common(&link.repeat(11)).unwrap_err(), ResponseError::TooManyLinks);
+    assert!(email(&link.repeat(3)).is_ok());
+    assert_eq!(email(&link.repeat(4)).unwrap_err(), ResponseError::TooManyLinks);
 }
 
 #[test]
