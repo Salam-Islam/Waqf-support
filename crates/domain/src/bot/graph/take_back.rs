@@ -25,8 +25,7 @@ pub fn take_back(live: &Graph, draft: &GraphDraft, part: Part) -> Option<(GraphD
     for op in ops {
         after = after.decide(op).ok()?.0;
     }
-    let left = compare(live, after.graph()).into_iter().any(|change| of(change) == Some(part));
-    if left || after.graph() == draft.graph() {
+    if after.graph() == draft.graph() {
         return None;
     }
     let after =
@@ -52,23 +51,6 @@ pub fn can_take_back(live: &Graph, draft: &Graph, part: Part) -> bool {
             },
             (was, is) => was.is_some() || is.is_some(),
         },
-    }
-}
-
-/// L'ordre des blocs n'a pas de geste, ni d'effet pour les visiteurs : il n'est à personne.
-fn of(change: GraphChange) -> Option<Part> {
-    match change {
-        GraphChange::FlowAdded(id)
-        | GraphChange::FlowRemoved(id)
-        | GraphChange::FlowMoved(id)
-        | GraphChange::FlowName(id)
-        | GraphChange::FlowKind(id) => Some(Part::Flow(id)),
-        GraphChange::BlockOrder(_) => None,
-        GraphChange::BlockAdded(id)
-        | GraphChange::BlockRemoved(id)
-        | GraphChange::Kind(id)
-        | GraphChange::Links(id)
-        | GraphChange::Text { block: id, .. } => Some(Part::Block(id)),
     }
 }
 
@@ -135,7 +117,7 @@ fn skipped_to(live: &Graph, draft: &Graph, home: FlowId, id: BlockId) -> Vec<Blo
     let mut at = 0;
     while let Some(from) = found.get(at).copied() {
         at += 1;
-        if from == id || pointing(draft, home, from).is_empty() {
+        if pointing(draft, home, from).is_empty() {
             let next = block(live, from).into_iter().flat_map(|(_, b)| b.kind.exits()).flatten();
             for to in next {
                 if !found.contains(&to) {
