@@ -1,4 +1,4 @@
-//! Aperçu du bot pour l'équipe (P5-T5b, BOT §9 et §17) : `GET /bot/preview?flow=&lang=`, dans un cadre isolé à côté du canevas.
+//! Aperçu du bot pour l'équipe (P5-T5b, BOT §9 et §17) : `GET /bot/preview?flow=&lang=` (et `version=example`), dans un cadre isolé à côté du canevas.
 //! Mêmes écrans, même gabarit et même script que la page publique (`bot_page`), calculés sur les changements en attente. Le
 //! cadre est une origine à part (`sandbox` sans `allow-same-origin`, ici et dans la page) : ni la page de l'éditeur, ni la
 //! session, ni un appel à l'outil ne lui sont ouverts ; il ne crée rien et ne compte rien. Les images encore privées lui sont
@@ -48,17 +48,17 @@ struct Read {
     cited: Cited,
 }
 
-async fn read(state: &AppState, cap: &CanFollowBot) -> Result<Read, ReadError> {
-    let mut conn = state.pool.acquire().await?;
-    let draft = store::bot_preview::draft(&mut conn, cap).await?;
-    // Comme l'éditeur : bot vide, l'exemple.
-    let Some(exchange) = draft.filter(|exchange| !exchange.draft().graph().flows().is_empty()) else {
+/// `None` : bot vide. L'exemple ne remplace jamais le vrai bot : il se demande.
+async fn read(state: &AppState, cap: &CanFollowBot, example: bool) -> Result<Option<Read>, ReadError> {
+    if example {
         let exchange = read_graph(EXAMPLE, &AllowedLinks::default(), &Label::parse("Exemple")?)?;
-        return Ok(Read { exchange, cited: Cited::default() });
-    };
+        return Ok(Some(Read { exchange, cited: Cited::default() }));
+    }
+    let mut conn = state.pool.acquire().await?;
+    let Some(exchange) = store::bot_preview::draft(&mut conn, cap).await? else { return Ok(None) };
     let ids: Vec<ResponseId> = exchange.responses().iter().map(|response| response.id).collect();
     let cited = Cited::read(&mut conn, &ids, &[exchange.draft().graph()]).await?;
-    Ok(Read { exchange, cited })
+    Ok(Some(Read { exchange, cited }))
 }
 
 /// Les images de ces écrans, écrites dans la page tant qu'elles tiennent dans `BOT_PREVIEW_IMAGES_MAX_BYTES`.
@@ -143,8 +143,13 @@ pub(crate) async fn page(
         let why = team.msg("bot-preview-busy");
         return refused(StatusCode::TOO_MANY_REQUESTS, team, why);
     };
-    let Read { exchange, cited } = match read(&state, &cap).await {
-        Ok(read) => read,
+    let example = find("version").as_deref() == Some("example");
+    let Read { exchange, cited } = match read(&state, &cap, example).await {
+        Ok(Some(read)) => read,
+        Ok(None) => {
+            let why = team.msg("bot-preview-gone");
+            return refused(StatusCode::NOT_FOUND, team, why);
+        }
         Err(error) => return failed(&error, team),
     };
     let known = |id: &FlowId| exchange.draft().graph().flows().iter().any(|flow| flow.id == *id);

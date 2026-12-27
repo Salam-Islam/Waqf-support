@@ -74,14 +74,14 @@ pub(crate) const FORM_SCRIPT: Asset = Asset {
 /// Script du parcours du bot (P5-T15c) : questions au visiteur.
 pub(crate) const JOURNEY_SCRIPT: Asset = Asset {
     name: "waqf-parcours.js",
-    integrity: "sha384-wA8hdGvV0feKEj8gMDyWB/7qH3jtGvGlFFbtMUDN2fM2FTV8pjF3/Rr/LYh+9RV1",
+    integrity: "sha384-hj9u+dV9nGiFQxl7x+Ov/b6GUnG589nFTwczvEs7QNy1FlJn5qs3QPHq2jECZKzF",
     body: include_bytes!("../static/waqf-parcours.js"),
 };
 
 /// Script du dessin du bot dans l'éditeur (P5-T11), seul sur `/bot`.
 pub(crate) const CANVAS_SCRIPT: Asset = Asset {
     name: "waqf-canevas.js",
-    integrity: "sha384-e+xMCAPUmdSfMm92U51Z4nwn/EzVDfIQxXFeMEdYpgMgar25z9YgcZlexOjbnEE4",
+    integrity: "sha384-bP9WwwD1noQX83jSNRt0FeYe76d5WmluS1PcjK+dJsRDEmkAE4a934OSRDg2EqYc",
     body: include_bytes!("../static/waqf-canevas.js"),
 };
 
@@ -117,7 +117,7 @@ pub(crate) const HOME_SCRIPT: Asset = Asset {
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-IMj5jxkRQ2fbsRmC+1LWHWvWkSm4BKO/OQKQQezZc4H/S+gdLG/+74nDwyV2n8QJ",
+    integrity: "sha384-RgBq/5rdD9OxR4a5LgxlUXDSlo31dHScCQBDh7eYcMtdjrFSnRPKfK2Xu1mARtcV",
     body: include_bytes!("../static/waqf.css"),
 };
 

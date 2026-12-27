@@ -94,8 +94,12 @@ async function journey(page: Page, info: TestInfo, lang: Lang) {
   await expect(shown.getByText("Amina, <merci>")).toBeHidden();
   await look("relire");
   expect(posts).toEqual([]);
+  // Reculer pour corriger : avant l'envoi seulement.
+  const back = page.locator(".choix a", { hasText: /Écran précédent|الشاشة السابقة/ });
+  await expect(back).toHaveCount(1);
   await send.click();
   await expect(title).toHaveText(w.sent);
+  await expect(back).toHaveCount(0);
   const thanks = shown.locator("[tabindex='-1']:visible");
   await expect(thanks).toBeFocused();
   await expect(thanks).toContainText("Amina, <merci>");
@@ -108,6 +112,7 @@ async function journey(page: Page, info: TestInfo, lang: Lang) {
   await page.goBack();
   await page.goForward();
   await expect(title).toHaveText(w.sent);
+  await expect(back).toHaveCount(0);
   // Rien ne serait perdu : quitter la page ne demande rien.
   await page.getByRole("link", { name: w.back }).click();
   await expect(page).toHaveURL(/\/w\/v1\/home/);

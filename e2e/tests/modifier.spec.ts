@@ -1459,3 +1459,42 @@ test("ac_p5_t7_on_a_phone_e2e", async ({ page, context }, info) => {
   }
   expect(problems).toEqual([]);
 });
+
+// Un bot de la taille d'un vrai : 75 blocs, dont une colonne de 64. « Tout voir » ne rend pas le dessin illisible.
+const large = () => {
+  const text = (fr: string) => ({ fr, ar: `نص ${fr}`, en: fr });
+  const themes = Array.from({ length: 8 }, (_, n) => n + 3);
+  const button = (label: string, next: number) => ({ label: text(label), next });
+  return [
+    { id: 1, type: "start", next: 2 },
+    { id: 2, type: "buttons", text: text("Bienvenue. Quel est votre sujet ?"), buttons: themes.map((id) => button(`Sujet ${id - 2}`, id)) },
+    ...themes.map((id) => ({ id, type: "buttons", text: text(`Que voulez-vous faire pour le sujet ${id - 2} ?`), buttons: Array.from({ length: 8 }, (_, n) => button(`Choix ${n + 1}`, id * 10 + n)) })),
+    ...themes.flatMap((id) => Array.from({ length: 8 }, (_, n) => ({ id: id * 10 + n, type: "message", text: text(`Voici comment régler le point ${n + 1} du sujet ${id - 2}.`), next: 199 }))),
+    { id: 199, type: "team" },
+  ];
+};
+const draw = (blocks: object[]) => sql(`UPDATE bot_draft SET plan = '${JSON.stringify({ format: 3, flows: [{ id: 1, name: "Grand", kind: "default", blocks }], responses: [] })}', next_id = 300;`);
+
+test("ac_p5_t11_large_bot_stays_readable_e2e", async ({ page, context }, info) => {
+  const problems = listen(page);
+  draw(large());
+  for (const [lang, wide] of [["fr", "Vue large"], ["ar", "عرض واسع"]] as const) {
+    await speak(context, lang);
+    await page.goto("/bot");
+    await expect(page.locator(".bloc")).toHaveCount(75);
+    await page.getByRole("button", { name: wide, exact: true }).click();
+    // Le début reste sous les yeux, et ce qu'un bloc montre s'y lit : au moins 10 px à l'écran.
+    await expect(page.locator("#bloc-1")).toBeInViewport({ ratio: 1 });
+    const size = await page.locator("#bloc-2 .bloc-texte").evaluate((text: HTMLElement) => parseFloat(getComputedStyle(text).fontSize) * text.getBoundingClientRect().width / text.offsetWidth);
+    expect(size).toBeGreaterThanOrEqual(10);
+    await expect(page.locator("#mini-carte")).toBeVisible();
+    await look(page, info, `large-${lang}`);
+  }
+  // Un petit bot se montre toujours en entier, et le bouton le dit.
+  await speak(context, "fr");
+  draw([{ id: 1, type: "start", next: 2 }, { id: 2, type: "team" }]);
+  await page.goto("/bot");
+  await page.getByRole("button", { name: "Tout voir", exact: true }).click();
+  for (const id of [1, 2]) await expect(page.locator(`#bloc-${id}`)).toBeInViewport({ ratio: 1 });
+  expect(problems).toEqual([]);
+});

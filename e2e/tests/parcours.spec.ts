@@ -599,3 +599,78 @@ test("ac_p5_t15_agent_reads_the_answers", async ({ browser }, info) => {
     await context.close();
   }
 });
+
+// Dans un site, une application ou l'aperçu, rien n'offre le bouton Retour du navigateur : la page a le sien.
+async function previous(page: Page, info: TestInfo, lang: Lang, name: string) {
+  await page.goto(`/w/v1/bot?lang=${lang}`);
+  const w = words[lang];
+  const shown = page.locator(".ecran:visible");
+  const back = shown.getByRole("link", { name, exact: true });
+  await expect(shown).toHaveAttribute("id", "e0");
+  await expect(back).toHaveCount(0);
+  await shown.getByRole("link", { name: w.theme, exact: true }).click();
+  await shown.getByRole("link", { name: w.topic, exact: true }).click();
+  await expect(shown.getByRole("heading", { name: w.answer, exact: true })).toBeVisible();
+  await page.screenshot({ path: info.outputPath(`parcours-retour-${lang}.png`), fullPage: true });
+  // Un double clic ne recule que d'un écran ; au clavier, l'écran rendu a le curseur.
+  await back.dblclick();
+  await expect(shown.getByRole("heading", { name: w.asks })).toBeVisible();
+  await back.press("Enter");
+  await expect(shown).toHaveAttribute("id", "e0");
+  await expect(shown).toBeFocused();
+  await expect(back).toHaveCount(0);
+  // Le formulaire a le sien aussi ; « Retour au début » repart de rien.
+  await shown.getByRole("link", { name: w.theme, exact: true }).click();
+  await shown.getByRole("link", { name: w.topic, exact: true }).click();
+  await shown.getByRole("link", { name: w.write, exact: true }).click();
+  await expect(shown).toHaveAttribute("id", "ecrire");
+  await back.click();
+  await expect(shown.getByRole("heading", { name: w.answer, exact: true })).toBeVisible();
+  // Avec les boutons du navigateur : ils défont et refont ce pas, comme tout lien.
+  await page.goBack();
+  await expect(shown).toHaveAttribute("id", "ecrire");
+  await page.goForward();
+  await expect(shown.getByRole("heading", { name: w.answer, exact: true })).toBeVisible();
+  await back.click();
+  await expect(shown.getByRole("heading", { name: w.asks })).toBeVisible();
+  await shown.getByRole("link", { name: w.restart, exact: true }).click();
+  await expect(shown).toHaveAttribute("id", "e0");
+  await expect(back).toHaveCount(0);
+}
+test("ac_p5_t15_previous_screen_fr", ({ page }, info) => previous(page, info, "fr", "Écran précédent"));
+test("ac_p5_t15_previous_screen_ar", ({ page }, info) => previous(page, info, "ar", "الشاشة السابقة"));
+
+// Reculer, corriger, avancer : une seule sortie et une seule réponse partent, la dernière.
+test("ac_p5_t15_previous_screen_corrects_the_answer", async ({ page }) => {
+  const { w, sent, problems, field, title, link, submit } = await bot(page, "fr");
+  await link(w.other);
+  await link(w.idea);
+  await field.fill("Amin");
+  await link(w.next);
+  await expect(title).toHaveText(w.hello("Amin"));
+  await field.fill("Un rappel");
+  await link("Écran précédent");
+  await expect(title).toHaveText(w.first);
+  await expect(field).toHaveValue("Amin");
+  await field.fill("Amina");
+  await link(w.next);
+  await expect(title).toHaveText(w.hello("Amina"));
+  await expect(field).toHaveValue("Un rappel");
+  await link(w.next);
+  await expect(title).toHaveText(w.form);
+  // Une réponse gardée, changée sans « Continuer » : reculer prévient d'abord.
+  await link("Écran précédent");
+  await field.fill("Un autre rappel");
+  await link("Écran précédent");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(field).toHaveValue("Un autre rappel");
+  await link(w.next);
+  await expect(title).toHaveText(w.form);
+  await submit();
+  // Partie : plus rien à reprendre.
+  await expect(page.getByRole("heading", { name: w.sent })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Écran précédent" })).toHaveCount(0);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ path: "4.1.r.r", answers: [{ question: 20, value: "Amina" }, { question: 21, value: "Un autre rappel" }] });
+  expect(problems).toEqual([]);
+});
