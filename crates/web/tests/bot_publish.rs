@@ -629,3 +629,13 @@ async fn ac_p5_t6_replaced_answer_keeps_its_title() -> R {
     assert!(html.contains("Compte bloqué") && html.contains("Accès perdu"), "{html}");
     Ok(())
 }
+
+/// Une panne de la base est dite comme une panne, jamais comme une page vide.
+#[tokio::test]
+async fn ac_p5_t6_review_outage_is_an_error() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(OLD, SAID)).await?;
+    sqlx::query("ALTER TABLE bot_draft RENAME TO ailleurs").execute(&pool).await?;
+    assert_eq!(get(&app(&pool)?, "/bot/review", &team.admin).await?.0, StatusCode::INTERNAL_SERVER_ERROR);
+    Ok(())
+}
