@@ -229,12 +229,13 @@ pub struct NewEntry<'a> {
 }
 
 /// Range une entrée, dans la transaction de l'appelant ; faux : elle y est déjà.
+/// `ON CONFLICT` sans colonne : `UNIQUE (id, list_id)` arbitre aussi, sinon deux envois simultanés peuvent finir en erreur.
 pub async fn insert(tx: &mut PgConnection, entry: &NewEntry<'_>, now: Timestamp) -> Result<bool, RepoError> {
     let id = entry.id.as_uuid().to_string();
     let done = sqlx::query(
         "INSERT INTO bot_list_entries (id, list_id, bot_version, bot_at, locale, created_at, status_since)
          SELECT $1::uuid, $2::uuid, $3, $4, $5, t, t FROM (SELECT 'epoch'::timestamptz + $6 * interval '1 microsecond' AS t) AS now
-         ON CONFLICT (id) DO NOTHING",
+         ON CONFLICT DO NOTHING",
     )
     .bind(&id)
     .bind(entry.list.as_uuid().to_string())
