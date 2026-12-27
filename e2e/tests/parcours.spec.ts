@@ -25,7 +25,7 @@ async function journey(page: Page, info: TestInfo, lang: Lang) {
     for (const colorScheme of ["light", "dark"] as const) {
       await page.setViewportSize({ width, height });
       await page.emulateMedia({ colorScheme });
-      await page.goto(`/w/v1/bot?lang=${lang}`);
+      await page.goto(`/w/v1/bot?lang=${lang}#e0`);
       await expect(page.locator("html")).toHaveAttribute("dir", w.dir);
       await expect(page.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
       const look = async (name: string) => {
@@ -74,8 +74,58 @@ async function journey(page: Page, info: TestInfo, lang: Lang) {
 test("ac_p5_t4_example_journey_fr", async ({ page }, info) => journey(page, info, "fr"));
 test("ac_p5_t4_example_journey_ar", async ({ page }, info) => journey(page, info, "ar"));
 
+// P5-T9 : la langue d'abord, dite dans chacune ; la sienne ouvre le parcours sans rien demander, une autre le recharge dedans.
+async function choosing(page: Page, info: TestInfo, lang: "fr" | "ar") {
+  const [own, other, name, hello] = lang === "fr" ? ["Français", "ar", "العربية", words.ar.hello] as const : ["العربية", "fr", "Français", words.fr.hello] as const;
+  const problems: string[] = [];
+  page.on("console", (msg) => problems.push(`${msg.type()}: ${msg.text()}`));
+  page.on("pageerror", (error) => problems.push(String(error)));
+  const w = words[lang];
+  const shown = page.locator(".ecran:visible");
+  const menu = page.getByRole("navigation");
+  for (const [width, colorScheme] of [[1440, "light"], [390, "dark"], [320, "light"]] as const) {
+    await page.setViewportSize({ width, height: 740 });
+    await page.emulateMedia({ colorScheme });
+    await page.goto(`/w/v1/bot?lang=${lang}`);
+    await expect(shown).toHaveCount(1);
+    await expect(shown.getByRole("heading")).toHaveText(["Choisissez votre langueاختر لغتكChoose your language"]);
+    expect(await shown.getByRole("link").allInnerTexts()).toEqual(["Français", "العربية", "English"]);
+    // Les mêmes liens, en petit, au-dessus : seulement une fois la langue choisie.
+    await expect(menu).toBeHidden();
+    for (const one of await shown.getByRole("link").all()) expect((await one.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id)).toEqual([]);
+    await page.screenshot({ path: info.outputPath(`langue-${lang}-${width}-${colorScheme}.png`), fullPage: true });
+  }
+  let requests = 0;
+  page.on("request", () => requests++);
+  await shown.getByRole("link", { name: own, exact: true }).press("Enter");
+  await expect(shown).toContainText(w.hello);
+  await expect(shown).toBeFocused();
+  await expect(menu).toBeVisible();
+  expect(requests).toBe(0);
+  // Revenir au début ne la redemande pas ; le bouton Retour du navigateur, si.
+  await shown.getByRole("link", { name: w.theme, exact: true }).click();
+  await shown.getByRole("link", { name: w.restart, exact: true }).click();
+  await expect(shown).toContainText(w.hello);
+  for (let back = 0; back < 3; back++) await page.goBack();
+  await expect(shown).toHaveAttribute("id", "langue");
+  await shown.getByRole("link", { name, exact: true }).click();
+  await expect(page.locator("html")).toHaveAttribute("lang", other);
+  await expect(shown).toContainText(hello);
+  // En cours de route, le menu du haut change de langue, au premier écran.
+  await shown.getByRole("link", { name: words[other].theme, exact: true }).click();
+  await menu.getByRole("link", { name: own, exact: true }).click();
+  await expect(page.locator("html")).toHaveAttribute("lang", lang);
+  await expect(shown).toContainText(w.hello);
+  expect(problems).toEqual([]);
+}
+
+test("ac_p5_t9_language_chosen_first_fr_e2e", ({ page }, info) => choosing(page, info, "fr"));
+test("ac_p5_t9_language_chosen_first_ar_e2e", ({ page }, info) => choosing(page, info, "ar"));
+
 test("ac_p5_t4_journey_keyboard_moves_focus_to_the_screen", async ({ page }) => {
-  await page.goto("/w/v1/bot?lang=fr");
+  await page.goto("/w/v1/bot?lang=fr#e0");
   await page.locator(".ecran:visible").getByRole("link", { name: "Mon compte", exact: true }).focus();
   await page.keyboard.press("Enter");
   await expect(page.locator(".ecran:visible")).toBeFocused();
@@ -89,7 +139,7 @@ test("ac_p5_t4_journey_keyboard_moves_focus_to_the_screen", async ({ page }) => 
 // Un texte arabe qui contient un mot latin : la phrase se lit de droite à gauche, le mot de gauche à droite, le point à la fin.
 test("ac_p5_t4_rtl_mixed_text_journey", async ({ page }, info) => {
   await page.setViewportSize({ width: 390, height: 740 });
-  await page.goto("/w/v1/bot?lang=ar");
+  await page.goto("/w/v1/bot?lang=ar#e0");
   const shown = page.locator(".ecran:visible");
   await shown.getByRole("link", { name: "جهاز متصل", exact: true }).click();
   await shown.getByRole("link", { name: "الجهاز لا يستجيب", exact: true }).click();
@@ -140,7 +190,7 @@ async function bot(page: Page, lang: Lang = "fr", query = "") {
   // Rien n'arrive au serveur : un défi d'essai suffit, et n'use pas les 30 permis par adresse en 10 minutes.
   await page.route("**/w/v1/challenge", (route) => route.fulfill({ json: { challenge: "essai", bits: 1 } }));
   await page.route("**/w/v1/conversations", (route) => route.fulfill({ status: 202, json: { status: "received", message: "Reçu" } }));
-  await page.goto(`/w/v1/bot?lang=${lang}${query}`);
+  await page.goto(`/w/v1/bot?lang=${lang}${query}#e0`);
   const shown = page.locator(".ecran:visible");
   return {
     w, urls, sent, problems, shown,
@@ -460,7 +510,7 @@ test("ac_p5_t15_page_reads_like_the_server", async ({ page }) => {
 // Sans script, une question se passe, son mot de remplacement s'affiche, et le dernier écran dit où écrire.
 test("ac_p5_t15_question_passes_without_script", async ({ browser }, info) => {
   const page = await browser.newPage({ javaScriptEnabled: false });
-  await page.goto("http://localhost:8081/w/v1/bot?lang=fr");
+  await page.goto("http://localhost:8081/w/v1/bot?lang=fr#e0");
   const shown = page.locator(".ecran:visible");
   for (const name of [asked.fr.other, asked.fr.idea]) await shown.getByRole("link", { name, exact: true }).click();
   await expect(shown.getByText("Sans JavaScript, vous ne pouvez pas répondre ici")).toBeVisible();
@@ -480,6 +530,8 @@ test("ac_p5_t15_another_request_starts_again", async ({ page }) => {
   await link(w.write);
   await submit();
   await page.getByRole("link", { name: "Écrire une autre demande" }).click();
+  // Une visite neuve : la langue d'abord.
+  await shown.getByRole("link", { name: "Français", exact: true }).click();
   await expect(shown).toContainText("Bonjour et bienvenue.");
   expect(page.url()).toContain("page=%2Faide");
   expect(sent).toHaveLength(1);
@@ -504,6 +556,7 @@ test("ac_p5_t15_nothing_new_after_sending", async ({ page }) => {
   answer();
   await sending;
   await link(w.restart);
+  await link("Français");
   await expect(shown).toContainText("Bonjour et bienvenue.");
   await link(w.write);
   await expect(shown.locator("form")).toBeVisible();
@@ -544,7 +597,7 @@ test("ac_p5_t15_double_click_takes_one_exit", async ({ page }) => {
 
 // Le site qui affiche la page n'apprend qu'un mot, une fois : ni le texte, ni le nombre de frappes.
 test("ac_p5_t15_host_cannot_count_keystrokes", async ({ page }) => {
-  await page.route("**/hote", (route) => route.fulfill({ contentType: "text/html", body: `<!doctype html><title>Hôte</title><script>window.words = []; addEventListener("message", (e) => words.push(e.data));</script><iframe src="/w/v1/bot?lang=fr" width="400" height="700"></iframe>` }));
+  await page.route("**/hote", (route) => route.fulfill({ contentType: "text/html", body: `<!doctype html><title>Hôte</title><script>window.words = []; addEventListener("message", (e) => words.push(e.data));</script><iframe src="/w/v1/bot?lang=fr#e0" width="400" height="700"></iframe>` }));
   await page.goto("/hote");
   const frame = page.frameLocator("iframe");
   const shown = frame.locator(".ecran:visible");
@@ -602,7 +655,7 @@ test("ac_p5_t15_agent_reads_the_answers", async ({ browser }, info) => {
 
 // Dans un site, une application ou l'aperçu, rien n'offre le bouton Retour du navigateur : la page a le sien.
 async function previous(page: Page, info: TestInfo, lang: Lang, name: string) {
-  await page.goto(`/w/v1/bot?lang=${lang}`);
+  await page.goto(`/w/v1/bot?lang=${lang}#e0`);
   const w = words[lang];
   const shown = page.locator(".ecran:visible");
   const back = shown.getByRole("link", { name, exact: true });

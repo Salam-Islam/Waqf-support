@@ -419,6 +419,18 @@ async fn ac_p5_t4_button_says_the_page_only_with_a_bot() -> R {
     Ok(())
 }
 
+/// P5-T9 : un bot servi dans une seule langue n'a rien à demander.
+#[tokio::test]
+async fn ac_p5_t9_single_language_is_not_asked() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let (status, page) = get(&app, &format!("{BOT}?lang=fr")).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.contains(r#"id="e0""#) && page.contains("Quel souci"), "{page}");
+    assert!(!page.contains(r#"id="langue""#) && !page.contains("Choisissez votre langue"), "{page}");
+    Ok(())
+}
+
 /// Langue non servie : la personne choisit parmi les langues servies, ou écrit à l'équipe ; le menu ne montre qu'elles.
 #[tokio::test]
 async fn ac_p5_t4_language_not_served_offers_the_others() -> R {
@@ -428,7 +440,7 @@ async fn ac_p5_t4_language_not_served_offers_the_others() -> R {
     assert_eq!(status, StatusCode::OK);
     assert!(page.contains(r#"<html lang="ar" dir="rtl">"#));
     assert!(
-        page.contains(r#"<a href="?lang=fr&#38;page=%2Faide" lang="fr" hreflang="fr" dir="ltr">Français</a>"#),
+        page.contains(r#"<a href="?lang=fr&#38;page=%2Faide#e0" lang="fr" hreflang="fr" dir="ltr">Français</a>"#),
         "{page}"
     );
     assert!(page.contains(r#"href="/w/v1/form?lang=ar""#));

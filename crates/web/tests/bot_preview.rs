@@ -145,7 +145,9 @@ async fn ac_p5_t5_preview_frame_isolated() -> R {
     let (_, headers, editor) = get(&app, "/bot?flow=1", &cookie, "fr").await?;
     assert!(headers[header::CONTENT_SECURITY_POLICY].to_str()?.contains("frame-src 'self'"), "{headers:?}");
     assert!(
-        editor.contains(&format!(r#"<iframe name="apercu" src="/bot/preview?flow=1&amp;lang=fr" sandbox="{sandbox}""#)),
+        editor.contains(&format!(
+            r#"<iframe name="apercu" src="/bot/preview?flow=1&amp;lang=fr&amp;ask=1" sandbox="{sandbox}""#
+        )),
         "{editor}"
     );
     assert!(
@@ -203,6 +205,31 @@ async fn ac_p5_t5_preview_same_screens_as_public() -> R {
         assert!(screens(&public).len() > 3, "{public}");
         assert_eq!(screens(&public), screens(&preview), "{lang}");
     }
+    Ok(())
+}
+
+/// P5-T9 : l'équipe voit le même choix de langue que le visiteur ; rien à choisir quand le parcours n'est prêt que dans une langue.
+#[tokio::test]
+async fn ac_p5_t9_preview_asks_the_language_like_the_public_page() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (agent, cookie) = signed_in(&pool, "agent").await?;
+    let choice = |html: &str| html.split_once(r#"id="langue""#).map(|(_, after)| after.to_owned());
+    for lang in ["fr", "ar", "en"] {
+        let (_, _, public) = get(&app, &format!("/w/v1/bot?lang={lang}"), "", "fr").await?;
+        let uri = format!("/bot/preview?flow=1&lang={lang}&version=example");
+        // La langue une fois choisie, ou après un geste, le cadre ouvre le parcours.
+        let (_, _, chosen) = get(&app, &uri, &cookie, "fr").await?;
+        assert!(choice(&chosen).is_none() && !chosen.contains("waqf-apercu.js"), "{lang}");
+        let (_, _, preview) = get(&app, &format!("{uri}&ask=1"), &cookie, "fr").await?;
+        let shown = |html: &str| choice(html).and_then(|c| Some(c.split_once("</section>")?.0.to_owned()));
+        assert!(shown(&public).is_some_and(|screen| screen.matches("<li>").count() == 3), "{public}");
+        assert_eq!(shown(&public), shown(&preview), "{lang}");
+        assert!(preview.contains("waqf-apercu.js"), "{lang}");
+    }
+    seed(&pool, agent, 1).await?;
+    let (_, _, html) = get(&app, "/bot/preview?flow=1&lang=fr&ask=1", &cookie, "fr").await?;
+    assert!(html.contains(r#"id="e0""#) && choice(&html).is_none() && !html.contains("waqf-apercu.js"), "{html}");
     Ok(())
 }
 

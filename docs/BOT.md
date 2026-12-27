@@ -47,6 +47,11 @@ dans `DECISIONS.md`.
   page, et la feuille de style n'en montre qu'un. Aucun script ne choisit la suite ; le bouton Retour du navigateur
   revient à l'écran précédent. Dans un site, une application ou l'aperçu, rien ne l'offre : chaque écran sauf le premier a donc « Écran
   précédent » (`waqf-parcours.js`), qui garde les réponses et ne rejoue pas la sortie prise ; il s'efface une fois la demande ou la liste envoyée, que corriger enverrait deux fois. Un bouton « équipe » sans message mène droit à l'écran du formulaire.
+- **La langue d'abord.** **Existe** (P5-T9b, `web::bot_page`) : quand le bot est servi dans plusieurs langues, le premier écran invite à choisir,
+  dans chacune d'elles, avec un gros bouton par langue. Celle de la page ouvre le parcours sans rien demander au serveur ; une autre le recharge dans
+  cette langue. « Retour au début » mène au premier écran du parcours, sans reposer la question ; une autre demande, après
+  un envoi, est une visite neuve et la repose. Un petit menu de langues reste en haut. Une
+  seule langue : rien à choisir. Le choix n'est gardé nulle part : ni cookie, ni mesure.
 - On y vient par « Poser une question », sur l'accueil du cadre (P5-T4c1), montré seulement quand un bot est en marche. Le bouton du site dit
   alors le chemin de la page visitée, jamais ce qui suit « ? » ou « # », pour choisir le parcours ; sans bot, il ne dit rien.
 - Le formulaire est le dernier écran de la même page (P5-T15c, §17) ; depuis la démonstration, une phrase le remplace. `/w/v1/form` reste le repli
@@ -281,7 +286,8 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
   par le serveur à partir de la même table et un test compare les deux rendus. **Existe** (P5-T5b, `GET /bot/preview?flow=&lang=`,
   `web::bot_preview`) : essai concluant. Les changements en attente passent par la même compilation, le même gabarit et le même script que la page
   publique, avec les derniers textes de la bibliothèque. Le cadre est une origine à part (`sandbox` sans `allow-same-origin`, dans la page et dans la
-  réponse) : ni cookie, ni appel, ni formulaire ; la langue se choisit donc hors du cadre. Les images encore privées sont écrites dans la page (8 Mio en
+  réponse) : ni cookie, ni appel, ni formulaire. Il montre le même choix de langue que le visiteur (P5-T9b), et ne peut que le
+  dire à l'éditeur (`waqf-apercu.js`), qui recharge le cadre dans cette langue, au premier écran, comme après chaque geste : l'éditeur n'accepte de lui qu'un code de langue déjà proposé au-dessus. Les images encore privées sont écrites dans la page (8 Mio en
   tout, chaque apparition comptée, leur description au-delà) ; quatre aperçus se préparent à la fois. Les fichiers `/static/`, publics, répondent `Access-Control-Allow-Origin: *`, sans quoi leur empreinte ne se
   vérifie pas depuis cette origine.
 - La page publique `/demo` du site d'essai montre un site fictif avec le bouton, dans trois langues ; elle ne charge que le bot d'exemple et ne

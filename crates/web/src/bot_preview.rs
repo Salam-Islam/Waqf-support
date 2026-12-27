@@ -19,7 +19,7 @@ use kb::bot_format::{GraphExchange, read_graph};
 
 use crate::bot_canvas::Reader;
 use crate::bot_names::{Cited, ReadError};
-use crate::bot_page::{Asked, EXAMPLE, LANGUAGES, Page, Pictures, Sizes};
+use crate::bot_page::{Asked, EXAMPLE, LANGUAGES, Page, Pictures, Sizes, offered};
 use crate::frame::OwnPolicy;
 use crate::session::Signed;
 use crate::{AppState, assets, bot_cards, i18n, no_store, render};
@@ -158,12 +158,19 @@ pub(crate) async fn page(
         let why = team.msg("bot-preview-gone");
         return refused(StatusCode::NOT_FOUND, team, why);
     };
+    // La langue vient d'être choisie, ou un geste vient d'être fait : seule l'ouverture de l'éditeur la demande.
+    let asks = find("ask").is_some();
     // Le calcul des écrans, hors du fil des requêtes comme sur la page publique.
     let compiled = tokio::task::spawn_blocking(move || {
         let screens = exchange.screens(flow, &locale);
-        (exchange, screens)
+        // Les langues où ce parcours se montre en entier : celles que son visiteur pourrait choisir.
+        let complete = |(code, ..): &(&'static str, _, _)| {
+            Locale::parse(code).is_ok_and(|other| exchange.screens(flow, &other).is_ok()).then_some(*code)
+        };
+        let spoken: Vec<&str> = LANGUAGES.iter().filter(|_| asks).filter_map(complete).collect();
+        (exchange, screens, spoken)
     });
-    let (exchange, screens) = match compiled.await {
+    let (exchange, screens, spoken) = match compiled.await {
         Ok(compiled) => compiled,
         Err(error) => return failed(&error.into(), team),
     };
@@ -179,10 +186,11 @@ pub(crate) async fn page(
         Ok(read) => read,
         Err(error) => return failed(&error, team),
     };
+    let asked = Asked { page: None, channel: Channel::Site, demo: false };
     closed(render(&Page {
         tr: state.i18n.of_address(lang),
-        languages: Vec::new(),
-        asked: &Asked { page: None, channel: Channel::Site, demo: false },
+        languages: offered(&state.i18n, &asked, |code| spoken.contains(&code)),
+        asked: &asked,
         screens: Some(&screens),
         mark: None,
         sizes: &sizes,

@@ -234,7 +234,8 @@
     // L'état et les textes perdus restent les mêmes éléments : un lecteur d'écran suit ceux qu'il connaît.
     for (const id of ["etat", "etat-voir", "etat-encore", "perdus"]) page.getElementById(id).replaceWith(byId(id));
     const frame = next.querySelector("iframe");
-    if (frame && spoken) frame.src = frame.src.replace(/\blang=[^&]*/, `lang=${spoken}`);
+    // Sans `ask` : la personne qui modifie ne choisit pas la langue à chaque enregistrement.
+    if (frame) frame.src = (spoken ? frame.src.replace(/\blang=[^&]*/, `lang=${spoken}`) : frame.src).replace("&ask=1", "");
     const back = spot();
     document.dispatchEvent(new CustomEvent("waqf:avant"));
     // Retirer un champ actif le fait « quitter » : ce n'est pas la personne qui l'a quitté.

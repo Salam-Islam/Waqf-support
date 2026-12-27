@@ -40,6 +40,9 @@ async function follow(page: Page, context: BrowserContext, info: TestInfo, lang:
     const shown = frame.locator(".ecran:visible");
     await expect(frame.locator("html")).toHaveAttribute("dir", lang === "ar" ? "rtl" : "ltr");
     await expect(shown).toHaveCount(1);
+    await expect(shown).toHaveAttribute("id", "langue");
+    await look(page, info, `langue-${lang}-${width}-${colorScheme}`);
+    await shown.locator(`a[lang=${lang}]`).click();
     await expect(shown).toHaveAttribute("id", "e0");
     await look(page, info, `${lang}-${width}-${colorScheme}`);
     // Jusqu'au bout : le premier choix à chaque écran, puis la phrase qui remplace le formulaire.
@@ -72,8 +75,15 @@ test("ac_p5_t5_preview_stays_in_its_frame_e2e", async ({ page }) => {
   });
   expect(refused).toEqual([true, true, true, true]);
   // Changer de langue ne recharge que le cadre ; « Retour au début » reste dans le cadre.
-  await page.locator('.visiteur a[lang="ar"]').click();
   const frame = page.frameLocator('iframe[name="apercu"]');
+  await frame.locator("#langue a[lang=en]").click();
+  await expect(frame.locator("html")).toHaveAttribute("lang", "en");
+  await expect(frame.locator("#e0")).toBeVisible();
+  // Le cadre ne fait que choisir une langue : tout autre message est ignoré, comme celui d'une autre fenêtre.
+  await inner().evaluate(() => { for (const said of ["de", "/bot/import", { lang: "ar" }]) parent.postMessage(said, "*"); });
+  await page.evaluate(() => window.postMessage("ar", "*"));
+  await expect(frame.locator("html")).toHaveAttribute("lang", "en");
+  await page.locator('.visiteur a[lang="ar"]').click();
   await expect(frame.locator("html")).toHaveAttribute("lang", "ar");
   await expect(page.locator("html")).toHaveAttribute("lang", "fr");
   await page.locator('.visiteur a[lang="fr"]').click();
@@ -97,6 +107,7 @@ test("ac_p5_t5_preview_shares_its_place_e2e", async ({ page }) => {
   await expect(view("visiteur")).toBeHidden();
   // Le bloc choisi passe devant ; « Fermer » rend l'aperçu là où il en était.
   const frame = page.frameLocator('iframe[name="apercu"]');
+  await frame.locator("#langue a[lang=fr]").click();
   await frame.locator("#e0 .choix a").first().click();
   await expect(frame.locator("#e0")).toBeHidden();
   await page.locator(".bloc").first().click();
