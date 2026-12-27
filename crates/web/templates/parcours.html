@@ -1,4 +1,4 @@
-{#- Parcours du bot (P5-T4a, ADR 0024) : tous les écrans, un seul visible. Le bouton d'un écran est un lien vers le suivant dans la page (`:target`) : aucun script ne choisit la suite. Le premier écran est écrit en dernier, pour que la feuille de style le cache quand un autre est choisi. Le formulaire est un écran de plus (P5-T15c, ADR 0027), donc les réponses du visiteur ne quittent la page qu'avec sa demande, ou avec le bouton d'un écran « liste » (P5-T16b) qui les montre avant ; depuis la démonstration ou dans l'aperçu de l'équipe, une phrase remplace les deux. Les champs des questions sont hors de tout formulaire et sans nom : rien ne peut les mettre dans une adresse. -#}
+{#- Parcours du bot (P5-T4a, ADR 0024) : tous les écrans, un seul visible. Le bouton d'un écran est un lien vers le suivant dans la page (`:target`) : aucun script ne choisit la suite. Le premier écran est écrit en dernier, pour que la feuille de style le cache quand un autre est choisi ; après lui, le choix de la langue (P5-T9), montré tant qu'aucun écran n'est choisi. Le formulaire est un écran de plus (P5-T15c, ADR 0027), donc les réponses du visiteur ne quittent la page qu'avec sa demande, ou avec le bouton d'un écran « liste » (P5-T16b) qui les montre avant ; depuis la démonstration ou dans l'aperçu de l'équipe, une phrase remplace les deux. Les champs des questions sont hors de tout formulaire et sans nom : rien ne peut les mettre dans une adresse. -#}
 <!doctype html>
 <html lang="{{ tr.lang() }}" dir="{{ tr.dir() }}">
 <head>
@@ -12,6 +12,9 @@
 {%- if screens.is_some() %}
 <script src="/static/{{ assets::JOURNEY_SCRIPT.name }}" integrity="{{ assets::JOURNEY_SCRIPT.integrity }}"{% if preview.is_some() %} crossorigin="anonymous"{% endif %} defer></script>
 {%- endif %}
+{%- if preview.is_some() && self.chooses() %}
+<script src="/static/{{ assets::PREVIEW_SCRIPT.name }}" integrity="{{ assets::PREVIEW_SCRIPT.integrity }}" crossorigin="anonymous" defer></script>
+{%- endif %}
 {%- if form.is_some() %}
 <script src="/static/{{ assets::FORM_SCRIPT.name }}" integrity="{{ assets::FORM_SCRIPT.integrity }}" defer></script>
 {%- else if preview.is_none() %}
@@ -24,8 +27,8 @@
 {%- if screens.is_some() && preview.is_none() %}
 <nav aria-label="{{ tr.msg("help-languages") }}">
 <ul class="langues" role="list">
-{%- for (code, dir, name, href) in languages %}
-<li><a href="{{ href }}" lang="{{ code }}" hreflang="{{ code }}" dir="{{ dir }}"{% if *code == tr.lang() %} aria-current="page"{% endif %}>{{ name }}</a></li>
+{%- for one in languages %}
+<li><a href="{{ one.href }}" lang="{{ one.code }}" hreflang="{{ one.code }}" dir="{{ one.dir }}"{% if one.code == tr.lang() %} aria-current="page"{% endif %}>{{ one.name }}</a></li>
 {%- endfor %}
 </ul>
 </nav>
@@ -51,11 +54,21 @@
 {%- for (rank, view) in self.ordered(screens) %}
 {% call screen(rank, view) %}{% endcall %}
 {%- endfor %}
+{%- if self.chooses() %}
+<section class="ecran" id="langue" tabindex="-1" aria-labelledby="langue-titre">
+<h2 id="langue-titre">{% for one in languages %}{% if !loop.first %}<br>{% endif %}<bdi lang="{{ one.code }}">{{ one.invitation }}</bdi>{% endfor %}</h2>
+<ul class="choix" role="list">
+{%- for one in languages %}
+<li><a href="{% if one.code == tr.lang() %}#e0{% else %}{{ one.href }}{% endif %}" lang="{{ one.code }}" hreflang="{{ one.code }}" dir="{{ one.dir }}">{{ one.name }}</a></li>
+{%- endfor %}
+</ul>
+</section>
+{%- endif %}
 {%- when None %}
 <p>{{ tr.msg("bot-language") }}</p>
 <ul class="choix" role="list">
-{%- for (code, dir, name, href) in languages %}
-<li><a href="{{ href }}" lang="{{ code }}" hreflang="{{ code }}" dir="{{ dir }}">{{ name }}</a></li>
+{%- for one in languages %}
+<li><a href="{{ one.href }}" lang="{{ one.code }}" hreflang="{{ one.code }}" dir="{{ one.dir }}">{{ one.name }}</a></li>
 {%- endfor %}
 <li><a href="{{ asked.form(tr.lang()) }}" class="fixe">{{ tr.msg("home-write") }}</a></li>
 </ul>

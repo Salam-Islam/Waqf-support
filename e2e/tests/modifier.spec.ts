@@ -1246,6 +1246,7 @@ test("ac_p5_t7_call_a_sub_flow_e2e", async ({ page }, info) => {
   await add(20, 0, "end", "Réglé");
   // La fin se change après coup.
   await page.locator('[data-autre="end"]').click();
+  await expect(page.locator("#ajouter-options option:checked")).toHaveText("Réglé");
   await page.locator("#ajouter-options").selectOption({ label: "Pas réglé" });
   await page.locator("#ajouter-parmi button").click();
   await expect(page.locator(".bloc").last()).toContainText("Pas réglé");
@@ -1255,6 +1256,24 @@ test("ac_p5_t7_call_a_sub_flow_e2e", async ({ page }, info) => {
   await expect(card).toContainText("Connexion");
   await expect(card.locator("li")).toHaveCount(2);
   await look(page, info, "sous-parcours");
+  // Un bloc se pose sur une de ses sorties comme sur celle d'un autre bloc.
+  const way = page.locator("#suite-201-1");
+  await card.click();
+  await page.locator("#ajoute-201-1").click();
+  await page.locator('[data-sorte="message"]').click();
+  await expect(state(page)).toHaveText("Enregistré");
+  await expect(way).not.toHaveValue("");
+  await page.locator("#annuler").click();
+  await expect(way).toHaveValue("");
+  // La première devient une autre sortie pendant que l'on choisit quoi poser : rien ne se pose sur celle qui a pris ce rang.
+  await page.locator("#ajoute-201-0").click();
+  await page.locator('[data-sorte="link"]').click();
+  await page.locator("#ajouter-adresse").fill("https://site.example.org/fr");
+  sql(`UPDATE bot_draft SET revision = revision + 1, plan = replace(plan, '"Réglé"', '"Tard"');`);
+  await page.locator("#ajouter-lien button").click();
+  await expect(page.locator("#ajouter")).toBeHidden();
+  await expect(page.locator("#suite-201-0")).toHaveValue("4");
+  await expect(page.locator("#suite-201-0")).toHaveAttribute("data-nom", "Tard");
   // Annuler ramène dans le sous-parcours, et la palette suit : on y finit, on n'y appelle rien.
   await page.locator("#annuler").click();
   await expect(card).toHaveCount(0);
@@ -1266,7 +1285,8 @@ test("ac_p5_t7_call_a_sub_flow_e2e", async ({ page }, info) => {
   await page.locator("#bloc-20 [data-ajoute]").click();
   await expect(page.locator('[data-sorte="end"]')).toBeVisible();
   await expect(page.locator('[data-sorte="call"]')).toHaveCount(0);
-  expect(problems).toEqual([]);
+  // Le refus voulu, et rien d'autre.
+  expect(problems).toEqual([expect.stringContaining("409 (Conflict)")]);
 });
 
 test("ac_p5_t7_typing_right_after_undo_e2e", async ({ page }) => {

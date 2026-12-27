@@ -261,6 +261,7 @@ test("ac_p5_t4_bot_opens_from_the_button", async ({ page }) => {
   await site(page);
   await opener(page).click();
   await inside(page).getByRole("link", { name: "Poser une question", exact: true }).click();
+  await inside(page).locator("#langue").getByRole("link", { name: "Français", exact: true }).click();
   const shown = inside(page).locator(".ecran:visible");
   await shown.getByRole("link", { name: "Mon compte", exact: true }).click();
   await expect(shown).toContainText("Que voulez-vous faire avec votre compte ?");
@@ -268,6 +269,7 @@ test("ac_p5_t4_bot_opens_from_the_button", async ({ page }) => {
   await expect(page.getByRole("dialog")).toBeHidden();
   await opener(page).click();
   await inside(page).getByRole("link", { name: "Poser une question", exact: true }).click();
+  await inside(page).locator("#langue").getByRole("link", { name: "Français", exact: true }).click();
   await shown.getByRole("link", { name: words.fr.write, exact: true }).click();
   await expect(field(page)).toBeVisible();
 });
@@ -286,11 +288,13 @@ test("ac_p5_t15_typed_answer_kept_when_the_panel_closes", async ({ page }) => {
   await opener(page).click();
   const shown = inside(page).locator(".ecran:visible");
   await inside(page).getByRole("link", { name: "Poser une question", exact: true }).click();
+  await inside(page).locator("#langue").getByRole("link", { name: "Français", exact: true }).click();
   await shown.getByRole("link", { name: "Autre chose", exact: true }).click();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toBeHidden();
   await opener(page).click();
   await inside(page).getByRole("link", { name: "Poser une question", exact: true }).click();
+  await inside(page).locator("#langue").getByRole("link", { name: "Français", exact: true }).click();
   for (const name of ["Autre chose", "Proposer une idée"]) await shown.getByRole("link", { name, exact: true }).click();
   await shown.locator("[data-question]").fill("Amina");
   await page.keyboard.press("Escape");

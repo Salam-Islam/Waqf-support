@@ -840,7 +840,10 @@ async fn ac_p5_t7_call_and_end_a_sub_flow() -> R {
     // Les choix suivent le parcours où l'on est.
     for (query, shown) in [
         ("kind=call&flow=1", vec![r#"<option value="2">Connexion</option>"#]),
-        ("kind=end&flow=2", vec![r#"<option value="0">Réglé</option>"#, r#"<option value="1">Pas réglé</option>"#]),
+        (
+            "kind=end&flow=2",
+            vec![r#"<option value="0:Réglé">Réglé</option>"#, r#"<option value="1:Pas réglé">Pas réglé</option>"#],
+        ),
         ("kind=call&flow=2", vec![]),
         ("kind=end&flow=1", vec![]),
         ("kind=end", vec![]),
@@ -852,23 +855,22 @@ async fn ac_p5_t7_call_and_end_a_sub_flow() -> R {
     let add = |kind, address| [("gesture", "add"), ("exit", "0"), ("was", ""), ("kind", kind), ("address", address)];
     // Demandés à la main là où ils n'ont pas leur place : refusés, sans rien écrire.
     for (n, block, kind, address) in
-        [(1, "9", "end", "0"), (2, "20", "call", "2"), (3, "20", "end", "2"), (4, "9", "call", "1")]
+        [(1, "9", "end", "0:Réglé"), (2, "20", "call", "2"), (3, "20", "end", "2:Autre"), (4, "9", "call", "1")]
     {
-        assert_eq!(
-            bench.shape(n, block, &add(kind, address)).await?.0,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "{kind} {address}"
-        );
+        let (status, html) = bench.shape(n, block, &add(kind, address)).await?;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{kind} {address}");
+        // Pas offert là : refusé pour cela, avant de chercher ce que donnerait le bot.
+        assert!(html.contains("Ce choix n’est plus disponible"), "{kind} {address} : {html}");
     }
     assert_eq!(bench.gestures().await?, 0);
-    let (status, html) = bench.shape(5, "20", &add("end", "0")).await?;
+    let (status, html) = bench.shape(5, "20", &add("end", "0:Réglé")).await?;
     assert_eq!(status, StatusCode::OK, "{html}");
     let end = bench.kept().await?.pointer("/flows/1/blocks/1").ok_or("fin")?.clone();
     assert_eq!((end.get("type"), end.get("exit")), (Some(&"sub_end".into()), Some(&0.into())), "{end}");
     // Une autre sortie pour la même fin.
     let id = end.get("id").ok_or("numéro")?.to_string();
     assert!(bench.get("/bot?flow=2").await?.1.contains(r#"data-autre="end""#));
-    let (status, html) = bench.shape(6, &id, &[("gesture", "choose"), ("was", "0"), ("value", "1")]).await?;
+    let (status, html) = bench.shape(6, &id, &[("gesture", "choose"), ("was", "0"), ("value", "1:Pas réglé")]).await?;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert_eq!(bench.kept().await?.pointer("/flows/1/blocks/1/exit"), Some(&1.into()));
     let call = [("gesture", "add"), ("exit", "1"), ("was", ""), ("kind", "call"), ("address", "2")];
@@ -882,5 +884,51 @@ async fn ac_p5_t7_call_and_end_a_sub_flow() -> R {
     let blocks = bench.kept().await?.pointer("/flows/0/blocks").cloned().ok_or("blocs")?;
     let last = blocks.as_array().and_then(|blocks| blocks.last()).ok_or("bloc")?.clone();
     assert_eq!(last.get("exits"), Some(&serde_json::json!([5, null])), "{last}");
+    Ok(())
+}
+
+/// Une collègue retire une sortie d'un sous-parcours : les suivantes changent de rang, et une page déjà ouverte n'en prend pas une autre.
+#[tokio::test]
+async fn ac_p5_t12_exit_removed_meanwhile_is_not_another() -> R {
+    let bench = Bench::new("admin").await?;
+    let mut kept = bench.kept().await?;
+    let sub = serde_json::json!({ "id": 2, "name": "Connexion", "kind": "sub", "exits": ["Perdu", "Réglé", "Tard"],
+        "blocks": [{ "id": 20, "type": "start" }] });
+    kept.pointer_mut("/flows").and_then(Value::as_array_mut).ok_or("parcours")?.push(sub);
+    let sql = "UPDATE bot_draft SET plan = $1, next_id = 30, next_flow = 3";
+    sqlx::query(sql).bind(kept.to_string()).execute(&bench.pool).await?;
+    let call = [("gesture", "add"), ("exit", "1"), ("was", ""), ("kind", "call"), ("address", "2")];
+    let (status, html) = bench.shape(1, "4", &call).await?;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let named = |html: &str, rank: u32, name: &str| {
+        html.contains(&format!(r#"data-de="30" data-rang="{rank}" data-nom="{name}" data-etait="""#))
+    };
+    assert!(named(&html, 0, "Perdu") && named(&html, 1, "Réglé") && named(&html, 2, "Tard"), "{html}");
+    assert_eq!(html.matches("data-nom=").count(), 3, "seulement les sorties d'un sous-parcours");
+    // « Perdu » retirée.
+    let mut kept = bench.kept().await?;
+    *kept.pointer_mut("/flows/1/exits").ok_or("sorties")? = serde_json::json!(["Réglé", "Tard"]);
+    let blocks = kept.pointer_mut("/flows/0/blocks").and_then(Value::as_array_mut).ok_or("blocs")?;
+    *blocks.last_mut().and_then(|block| block.pointer_mut("/exits")).ok_or("suites")? = serde_json::json!([null, null]);
+    let mine = kept.to_string();
+    sqlx::query("UPDATE bot_draft SET plan = $1").bind(&mine).execute(&bench.pool).await?;
+    let link = |name| [("gesture", "link"), ("exit", "1"), ("name", name), ("was", ""), ("to", "5")];
+    let add = |name| [("gesture", "add"), ("exit", "1"), ("name", name), ("was", ""), ("kind", "message")];
+    let end = |choice| [("gesture", "add"), ("exit", "0"), ("was", ""), ("kind", "end"), ("address", choice)];
+    for (n, block, form, refused) in [
+        (2, "30", &link("Réglé")[..], StatusCode::CONFLICT),
+        (3, "30", &link("")[..], StatusCode::CONFLICT),
+        (4, "30", &add("Réglé")[..], StatusCode::CONFLICT),
+        (5, "20", &end("1:Réglé")[..], StatusCode::UNPROCESSABLE_ENTITY),
+        (6, "20", &end("1")[..], StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        assert_eq!(bench.shape(n, block, form).await?.0, refused, "{form:?}");
+    }
+    assert_eq!(bench.kept().await?, serde_json::from_str::<Value>(&mine)?);
+    let (status, html) = bench.shape(7, "30", &link("Tard")).await?;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let kept = bench.kept().await?;
+    let blocks = kept.pointer("/flows/0/blocks").and_then(Value::as_array).ok_or("blocs")?;
+    assert_eq!(blocks.last().and_then(|block| block.get("exits")), Some(&serde_json::json!([null, 5])));
     Ok(())
 }

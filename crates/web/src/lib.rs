@@ -45,6 +45,7 @@ mod bot_plan;
 mod bot_preview;
 mod bot_publish;
 mod bot_reports;
+mod bot_subs;
 mod bot_switch;
 mod bot_take_back;
 mod bot_todo;

@@ -23,7 +23,6 @@
   --texte: 740px;
   --angle-signe: 4px;
   --angle: 6px;
-  --trait-l: 1px;
 }
 @media screen and (prefers-color-scheme: dark) {
   :root {
@@ -42,7 +41,7 @@
 body { margin: 0; background: var(--papier); color: var(--encre); font-family: var(--outil); line-height: 1.65; }
 body:dir(rtl) { line-height: 1.9; }
 header, main { inline-size: calc(100% - 2 * var(--u4)); max-inline-size: var(--texte); margin-inline: auto; }
-header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u2) var(--u6); justify-content: space-between; padding-block: var(--u4); border-block-end: var(--trait-l) solid var(--trait-doux); }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u2) var(--u6); justify-content: space-between; padding-block: var(--u4); border-block-end: 1px solid var(--trait-doux); }
 main { padding-block: var(--u6) var(--u8); overflow-wrap: anywhere; }
 a { color: var(--action); text-underline-offset: .2em; }
 :focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
@@ -62,9 +61,9 @@ h4, h5, h6 { font-size: 1rem; }
 .recherche { display: flex; flex-wrap: wrap; gap: var(--u2); margin-block: var(--u4) var(--u6); }
 .recherche label { flex: 1 0 100%; }
 .recherche :is(input, button), .avis :is(textarea, button) { min-block-size: 44px; box-sizing: border-box; border-radius: var(--angle); font: inherit; }
-.recherche input, .avis textarea { flex: 1 1 12rem; min-inline-size: 0; padding-inline: var(--u3); border: var(--trait-l) solid var(--trait); background: var(--papier); color: var(--encre); }
+.recherche input, .avis textarea { flex: 1 1 12rem; min-inline-size: 0; padding-inline: var(--u3); border: 1px solid var(--trait); background: var(--papier); color: var(--encre); }
 .avis textarea { display: block; inline-size: 100%; padding-block: var(--u2); }
-.avis { margin-block-start: var(--u8); border-block-start: var(--trait-l) solid var(--trait-doux); }
+.avis { margin-block-start: var(--u8); border-block-start: 1px solid var(--trait-doux); }
 .avis p { margin-block: var(--u1) var(--u3); color: var(--encre-2); }
 .avis div { display: flex; flex-wrap: wrap; gap: var(--u2); }
 .avis button { min-inline-size: 6rem; }
@@ -78,9 +77,9 @@ h4, h5, h6 { font-size: 1rem; }
 .bulletin > * { margin-block: 0 var(--u2); }
 .bulletin > :last-child { margin-block-end: 0; }
 article { margin-block-start: var(--u6); }
-article img, .ecran img { box-sizing: border-box; max-inline-size: 100%; block-size: auto; border: var(--trait-l) solid var(--trait-doux); border-radius: var(--angle); }
+article img, .ecran img { box-sizing: border-box; max-inline-size: 100%; block-size: auto; border: 1px solid var(--trait-doux); border-radius: var(--angle); }
 article li { margin-block: var(--u1); }
-article hr { border: 0; border-block-start: var(--trait-l) solid var(--trait-doux); margin-block: var(--u6); }
+article hr { border: 0; border-block-start: 1px solid var(--trait-doux); margin-block: var(--u6); }
 blockquote { margin: var(--u4) 0; padding-inline-start: var(--u4); border-inline-start: 3px solid var(--trait); color: var(--encre-2); }
 code { font-family: var(--touche); background: var(--lettre); border-radius: var(--angle-signe); padding-inline: var(--u1); }
 pre { background: var(--lettre); border-radius: var(--angle); padding: var(--u3); white-space: pre-wrap; }
@@ -89,16 +88,16 @@ em:dir(rtl) { font-style: normal; text-decoration: underline dotted 1px; text-un
 .saut { position: absolute; inset-inline-start: var(--u2); inset-block-start: -5rem; padding: var(--u2) var(--u4); background: var(--papier); }
 .saut:focus { inset-block-start: var(--u2); }
 .echanges { display: grid; gap: var(--u4); margin: var(--u6) 0; padding: 0; list-style: none; }
-.echanges li { padding: var(--u3) var(--u4); border: var(--trait-l) solid var(--trait-doux); border-radius: var(--angle); }
+.echanges li { padding: var(--u3) var(--u4); border: 1px solid var(--trait-doux); border-radius: var(--angle); }
 .echanges .nous { background: var(--lettre); }
 .echanges p { margin: 0; }
 .echanges .texte, .joint .texte { white-space: pre-wrap; }
 .qui { display: flex; flex-wrap: wrap; gap: 0 var(--u3); color: var(--encre-2); }
 .fait { margin-block: 0 var(--u4); font-weight: var(--gras-titre); }
 .suivi label { display: block; font-weight: var(--gras-titre); }
-.suivi :is(textarea, input, select) { box-sizing: border-box; inline-size: 100%; margin-block: var(--u2) var(--u3); padding: var(--u2) var(--u3); border: var(--trait-l) solid var(--trait); border-radius: var(--angle); background: var(--papier); color: var(--encre); font: inherit; resize: vertical; }
+.suivi :is(textarea, input, select) { box-sizing: border-box; inline-size: 100%; margin-block: var(--u2) var(--u3); padding: var(--u2) var(--u3); border: 1px solid var(--trait); border-radius: var(--angle); background: var(--papier); color: var(--encre); font: inherit; resize: vertical; }
 .gestes { display: flex; flex-wrap: wrap; gap: var(--u3); margin-block-end: var(--u3); }
-.suivi button { min-block-size: 44px; padding: var(--u2) var(--u4); border: var(--trait-l) solid var(--action); border-radius: var(--angle); background: var(--action); color: var(--papier); font: inherit; font-weight: var(--gras-titre); cursor: pointer; }
+.suivi button { min-block-size: 44px; padding: var(--u2) var(--u4); border: 1px solid var(--action); border-radius: var(--angle); background: var(--action); color: var(--papier); font: inherit; font-weight: var(--gras-titre); cursor: pointer; }
 .suivi .second { border-color: var(--trait); background: var(--papier); color: var(--encre); }
 .suivi :is(input, select) { min-block-size: 44px; }
 .suivi [aria-invalid] { border-color: var(--prudence-trait); outline: 1px solid var(--prudence-trait); }
@@ -109,8 +108,9 @@ em:dir(rtl) { font-style: normal; text-decoration: underline dotted 1px; text-un
 .champ .retard { color: var(--prudence); }
 #sans-script, .sans-script { animation: sans-script 1s step-end; }
 @keyframes sans-script { from { visibility: hidden; } }
-/* Bot : le premier écran, écrit en dernier, cède à la cible. */
+/* Bot : le dernier écran cède à la cible ; le choix de la langue remplace le menu. */
 .ecran:not(:last-child, :target), .ecran:target ~ .ecran { display: none; }
+body:has(#langue):not(:has(:target)) nav { display: none; }
 h1:has(~ .ecran) { margin: 0; color: var(--encre-2); font-size: 1rem; }
 .ecran h2 { font-size: 1.25rem; }
 .choix, .joint ul { display: grid; gap: var(--u2) var(--u4); padding: 0; list-style: none; }
