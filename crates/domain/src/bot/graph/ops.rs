@@ -161,7 +161,7 @@ impl GraphOp {
         }
     }
 
-    /// Inverse d'un retrait : ne vient que de la pile d'annulation du serveur, jamais d'une requête.
+    /// Inverse d'un retrait : n'est fabriqué que par le serveur, jamais d'une requête.
     pub fn is_restore(&self) -> bool {
         matches!(self, Self::RestoreBlock { .. } | Self::RestoreFlow { .. } | Self::RestoreExit { .. })
     }

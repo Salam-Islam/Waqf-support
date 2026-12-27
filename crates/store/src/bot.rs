@@ -15,6 +15,9 @@ use crate::responses::ResponsesError;
 
 /// Code du geste d'import dans `bot_draft_ops`.
 const IMPORT: &str = "import";
+/// Annuler et rétablir ([`crate::bot_undo`]) : un geste de plus dans `bot_draft_ops`.
+pub(crate) const UNDO: &str = "undo";
+pub(crate) const REDO: &str = "redo";
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum BotStoreError {
@@ -306,7 +309,17 @@ pub(crate) async fn applied(
         return Err(BotStoreError::Conflict);
     }
     let (after, _) = before.decide(edit).map_err(BotStoreError::Edit)?;
-    let previous = plan_json(before.graph())?;
+    let step = Step { author: editor.agent(), op, revision: 0, code, target, file: None, previous: None, now };
+    replace(tx, (&before, &after), step).await?;
+    Ok(after)
+}
+
+/// Écrit `after` à la place de `before`, et le geste qui y mène : sa révision et le graphe d'avant viennent d'ici.
+pub(crate) async fn replace(
+    tx: &mut PgConnection,
+    (before, after): (&GraphDraft, &GraphDraft),
+    step: Step,
+) -> Result<(), BotStoreError> {
     let revision = i64::try_from(after.revision()).map_err(|_| BotStoreError::Edit(GraphOpError::Exhausted))?;
     sqlx::query(
         "UPDATE bot_draft SET revision = $1, next_id = $2, next_flow = $3, plan = $4, updated_by = $5::uuid,
@@ -318,14 +331,12 @@ pub(crate) async fn applied(
     .bind(i64::from(after.next_block()))
     .bind(i64::from(after.next_flow()))
     .bind(plan_json(after.graph())?)
-    .bind(editor.agent().as_uuid().to_string())
-    .bind(now.as_unix_micros())
+    .bind(step.author.as_uuid().to_string())
+    .bind(step.now.as_unix_micros())
     .bind(i32::try_from(GRAPH_FORMAT).map_err(|_| BotStoreError::Corrupt)?)
     .execute(&mut *tx)
     .await?;
-    let step = Step { author: editor.agent(), op, revision, code, target, file: None, previous: Some(previous), now };
-    record(tx, step).await?;
-    Ok(after)
+    record(tx, Step { revision, previous: Some(plan_json(before.graph())?), ..step }).await
 }
 
 /// Cet import (même identifiant, même auteur) est-il déjà écrit ? `Conflict` si l'identifiant a servi à autre chose, ou
@@ -413,24 +424,30 @@ pub(crate) async fn import(tx: &mut PgConnection, ask: &Import<'_>, now: Timesta
 }
 
 /// Une ligne de `bot_draft_ops` : code et cible, jamais de texte.
-struct Step {
-    author: AgentId,
-    op: BotOpId,
-    revision: i64,
-    code: &'static str,
-    target: Option<i64>,
+pub(crate) struct Step {
+    pub author: AgentId,
+    pub op: BotOpId,
+    pub revision: i64,
+    pub code: &'static str,
+    pub target: Option<i64>,
     /// Import seulement : empreinte du fichier.
-    file: Option<FileDigest>,
-    previous: Option<String>,
-    now: Timestamp,
+    pub file: Option<FileDigest>,
+    pub previous: Option<String>,
+    pub now: Timestamp,
 }
 
-/// Écrit un geste, puis n'y garde le graphe d'avant que pour les `BOT_UNDO_MAX` derniers.
+/// Écrit un geste. Un nouveau geste vide ce qui restait à rétablir ; puis le graphe d'avant n'est gardé que pour les `BOT_UNDO_MAX`
+/// derniers gestes qui en ont encore un : annuler en rend un et en garde un, donc cinquante gestes s'annulent tous.
 async fn record(conn: &mut PgConnection, step: Step) -> Result<(), BotStoreError> {
     let Step { author, op, revision, code, target, file, previous, now } = step;
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM bot_draft_ops").fetch_one(&mut *conn).await?;
     if usize::try_from(count).map_err(|_| BotStoreError::Corrupt)? >= limits::BOT_DRAFT_OPS_MAX {
         return Err(BotStoreError::TooManyGestures);
+    }
+    if ![UNDO, REDO].contains(&code) {
+        sqlx::query("UPDATE bot_draft_ops SET previous = NULL WHERE previous IS NOT NULL AND gesture = 'undo'")
+            .execute(&mut *conn)
+            .await?;
     }
     sqlx::query(
         "INSERT INTO bot_draft_ops (op_id, revision, gesture, target, author_id, created_at, previous, file_digest)
@@ -449,7 +466,8 @@ async fn record(conn: &mut PgConnection, step: Step) -> Result<(), BotStoreError
     .await?;
     sqlx::query(
         "UPDATE bot_draft_ops SET previous = NULL
-         WHERE previous IS NOT NULL AND id <= (SELECT id FROM bot_draft_ops ORDER BY id DESC OFFSET $1 LIMIT 1)",
+         WHERE previous IS NOT NULL AND id <= (
+             SELECT id FROM bot_draft_ops WHERE previous IS NOT NULL ORDER BY id DESC OFFSET $1 LIMIT 1)",
     )
     .bind(i64::try_from(limits::BOT_UNDO_MAX).map_err(|_| BotStoreError::Corrupt)?)
     .execute(&mut *conn)

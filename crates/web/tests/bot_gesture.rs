@@ -491,3 +491,120 @@ async fn ac_p5_t7_palette_explains_each_kind() -> R {
     assert_eq!(bench.at("8/name").await?, json!("Réponse 2"));
     Ok(())
 }
+
+/// Annuler puis rétablir depuis la page : elle dit ce que l'on peut défaire, et le bloc touché s'ouvre dans son parcours.
+#[tokio::test]
+async fn ac_p5_t7_undone_from_the_page() -> R {
+    let bench = Bench::new("admin").await?;
+    let step = |way, was| [("gesture", way), ("was", was)];
+    let link = [("gesture", "link"), ("exit", "1"), ("was", ""), ("to", "7")];
+    let (_, html) = bench.shape(1, "4", &link).await?;
+    assert!(
+        html.contains(r#"data-recule="undo" data-was="1""#)
+            && html.contains(r#"data-recule="redo" data-was="" disabled"#)
+    );
+    let (status, html) = bench.shape(2, "4", &step("undo", "1")).await?;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"data-ouvre="4""#), "{html}");
+    assert!(
+        html.contains(r#"data-recule="undo" data-was="" disabled"#)
+            && html.contains(r#"data-recule="redo" data-was="2""#)
+    );
+    assert_eq!(bench.at("3/buttons/1/next").await?, Value::Null);
+    // Renvoyé après une coupure : pas annulé deux fois.
+    assert_eq!(bench.shape(2, "4", &step("undo", "1")).await?.0, StatusCode::OK);
+    assert_eq!(bench.gestures().await?, 2);
+    assert_eq!(bench.shape(3, "4", &step("redo", "2")).await?.0, StatusCode::OK);
+    assert_eq!(bench.at("3/buttons/1/next").await?, json!(7));
+    for (way, was, status) in [
+        ("undo", "1", StatusCode::CONFLICT),
+        ("undo", "x", StatusCode::BAD_REQUEST),
+        ("ecrire", "3", StatusCode::BAD_REQUEST),
+    ] {
+        assert_eq!(bench.shape(4, "4", &step(way, was)).await?.0, status, "{way} {was}");
+    }
+    // Le dernier geste d'une autre personne : refusé, avec son nom.
+    sqlx::query(
+        "INSERT INTO agents (id, email, display_name, role) VALUES (uuidv7(), 'samira@example.org', 'Samira', 'agent')",
+    )
+    .execute(&bench.pool)
+    .await?;
+    sqlx::query(
+        "UPDATE bot_draft_ops SET author_id = (SELECT id FROM agents WHERE display_name = 'Samira') WHERE revision = 3",
+    )
+    .execute(&bench.pool)
+    .await?;
+    let (status, said) = bench.shape(5, "4", &step("undo", "3")).await?;
+    assert!(status == StatusCode::UNPROCESSABLE_ENTITY && said.contains("Samira"), "{status} {said}");
+    Ok(())
+}
+
+/// Un bouton de plus, déplacé, retiré : ses textes et sa suite le suivent ; l'état des boutons doit être celui de l'écran.
+#[tokio::test]
+async fn ac_p5_t7_buttons_reworked() -> R {
+    let bench = Bench::new("admin").await?;
+    let state = |html: &str| -> R<String> {
+        let rest = html.split_once(r#"data-boutons=""#).ok_or("aucun bouton")?.1;
+        Ok(rest.split_once('"').ok_or("illisible")?.0.to_owned())
+    };
+    let send = |change, rank, was| [("gesture", "buttons"), ("change", change), ("rank", rank), ("was", was)];
+    let before = bench.at("3/buttons").await?;
+    let first = bench.at("3/buttons/0").await?;
+    let (_, html) = bench.shape(1, "4", &[("gesture", "link"), ("exit", "1"), ("was", ""), ("to", "")]).await?;
+    let offers = |html: &str, change: &str| html.matches(&format!(r#"data-change="{change}""#)).count();
+    assert_eq!((offers(&html, "add"), offers(&html, "remove")), (1, 0), "deux boutons au moins");
+    let was = state(&html)?;
+    let (status, html) = bench.shape(2, "4", &send("add", "", &was)).await?;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert_eq!(bench.at("3/buttons/2").await?, json!({"label": {}, "next": null}));
+    assert_eq!((offers(&html, "add"), offers(&html, "remove")), (1, 3));
+    let was = state(&html)?;
+    let (_, html) = bench.shape(3, "4", &send("down", "0", &was)).await?;
+    assert_eq!(bench.at("3/buttons/1").await?, first);
+    let old = state(&html)?;
+    let (_, html) = bench.shape(4, "4", &send("up", "1", &old)).await?;
+    assert_eq!(bench.at("3/buttons/0").await?, first);
+    // Une page en retard, un bouton qui n'existe pas, un bloc sans boutons.
+    assert_eq!(bench.shape(5, "4", &send("remove", "2", &old)).await?.0, StatusCode::CONFLICT);
+    let was = state(&html)?;
+    assert_eq!(bench.shape(5, "4", &send("up", "9", &was)).await?.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bench.shape(5, "5", &send("add", "", &was)).await?.0, StatusCode::CONFLICT);
+    let was = state(&html)?;
+    assert_eq!(bench.shape(5, "4", &send("up", "", &was)).await?.0, StatusCode::BAD_REQUEST);
+    let (_, html) = bench.shape(6, "4", &send("remove", "2", &was)).await?;
+    assert_eq!(bench.at("3/buttons").await?, before);
+    let was = state(&html)?;
+    let (status, said) = bench.shape(7, "4", &send("remove", "0", &was)).await?;
+    assert!(status == StatusCode::UNPROCESSABLE_ENTITY && said.contains("au moins deux"), "{status} {said}");
+    let mut full = bench.shape(8, "4", &[("gesture", "link"), ("exit", "1"), ("was", ""), ("to", "")]).await?.1;
+    for op in 9..16 {
+        assert_eq!(offers(&full, "add"), 1, "{op}");
+        let was = state(&full)?;
+        full = bench.shape(op, "4", &[("gesture", "buttons"), ("change", "add"), ("rank", ""), ("was", &was)]).await?.1;
+    }
+    assert_eq!((offers(&full, "add"), offers(&full, "remove")), (0, 9));
+    assert!(full.contains("Ce bloc a tous les boutons permis"), "{full}");
+    Ok(())
+}
+
+/// Le geste défait est montré dans son parcours, même demandé depuis un autre.
+#[tokio::test]
+async fn ac_p5_t7_undo_shows_its_flow() -> R {
+    let bench = Bench::new("admin").await?;
+    let mut two = plan();
+    let other = json!({"id": 2, "name": "Autre", "kind": "main", "trigger": {"channels": [], "paths": ["/autre"], "locales": []},
+        "blocks": [{"id": 10, "type": "start", "next": null}]});
+    two["flows"].as_array_mut().ok_or("parcours")?.insert(0, other);
+    sqlx::query("UPDATE bot_draft SET plan = $1, next_id = 11, next_flow = 3")
+        .bind(two.to_string())
+        .execute(&bench.pool)
+        .await?;
+    let link = [("gesture", "link"), ("exit", "1"), ("was", ""), ("to", "7")];
+    assert_eq!(bench.shape(1, "4", &link).await?.0, StatusCode::OK);
+    let op = "0190a8f0-0000-4000-8000-000000000002";
+    let undo = [("gesture", "undo"), ("flow", "2"), ("layer", "texts"), ("op", op), ("was", "1")];
+    let (status, html) = bench.send(&undo).await?;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"data-flow="1""#) && html.contains(r#"data-ouvre="4""#), "{html}");
+    Ok(())
+}

@@ -2,11 +2,13 @@
 //! [`Field`] sert à écrire le champ dans la page ([`value`]) et à lire ce qui en revient ([`changed`]) : un champ montré est
 //! toujours un champ que le serveur sait relire. Pur ; les règles des textes restent dans `domain`.
 
-use domain::Locale;
-use domain::bot::graph::{AnswerKind, AnswerName, BlockId, BlockKind, Graph, Skip};
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use domain::bot::graph::{AnswerKind, AnswerName, BlockId, BlockKind, Button, Graph, Skip};
 use domain::bot::{BotError, Description, Label, Message, Piece, Texts};
 use domain::response::{AllowedLinks, LinkParts, ResponseError};
 use domain::youtube::YouTube;
+use domain::{Locale, limits};
 
 /// Un champ, par le nom qui le désigne dans la page et dans la requête.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -236,12 +238,65 @@ pub(crate) fn changed(
     Ok(kind)
 }
 
+/// Ce que l'on fait des boutons d'un bloc ; le rang est celui de la page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Rework {
+    Add,
+    Remove(usize),
+    Up(usize),
+    Down(usize),
+}
+
+impl Rework {
+    pub(crate) fn parse(code: &str, rank: Option<usize>) -> Option<Self> {
+        match (code, rank) {
+            ("add", None) => Some(Self::Add),
+            ("remove", Some(rank)) => Some(Self::Remove(rank)),
+            ("up", Some(rank)) => Some(Self::Up(rank)),
+            ("down", Some(rank)) => Some(Self::Down(rank)),
+            _ => None,
+        }
+    }
+}
+
+/// L'état des boutons, en un mot que la page renvoie : textes et suites. Une autre personne en a changé un : le mot n'est plus le même.
+pub(crate) fn seal(buttons: &[Button]) -> String {
+    let mut hasher = DefaultHasher::new();
+    for button in buttons {
+        button.next.map(BlockId::get).hash(&mut hasher);
+        for (locale, label) in button.label.entries() {
+            (locale.as_str(), label.as_ref()).hash(&mut hasher);
+        }
+        '|'.hash(&mut hasher);
+    }
+    format!("{:016x}", hasher.finish())
+}
+
+/// Un bouton de plus, à écrire et à relier ; ou un bouton retiré ou déplacé, avec ses textes et sa suite.
+pub(crate) fn reworked(buttons: &[Button], rework: Rework) -> Result<Vec<Button>, Refused> {
+    const GONE: Refused = Refused("gesture-refused");
+    let mut buttons = buttons.to_vec();
+    match rework {
+        Rework::Add if buttons.len() >= limits::BOT_BUTTONS_MAX => return Err(Refused("gesture-buttons-full")),
+        Rework::Add => buttons.push(Button { label: Texts::new(Vec::new())?, next: None }),
+        Rework::Remove(_) if buttons.len() <= limits::BOT_BUTTONS_MIN => return Err(Refused("gesture-buttons-few")),
+        Rework::Remove(rank) if rank < buttons.len() => {
+            buttons.remove(rank);
+        }
+        Rework::Up(rank) if (1..buttons.len()).contains(&rank) => buttons.swap(rank - 1, rank),
+        Rework::Down(rank) if rank + 1 < buttons.len() => buttons.swap(rank, rank + 1),
+        Rework::Remove(_) | Rework::Up(_) | Rework::Down(_) => return Err(GONE),
+    }
+    Ok(buttons)
+}
+
 #[cfg(test)]
 mod tests {
-    use domain::bot::BotError;
-    use domain::bot::graph::BlockId;
+    use domain::bot::graph::{BlockId, Button};
+    use domain::bot::{BotError, Label, Texts};
+    use domain::{Locale, limits};
 
-    use super::{Questions, Refused};
+    use super::{Questions, Refused, Rework, reworked, seal};
 
     /// Un nom importé avec une accolade ne se relirait pas : la réponse se cite alors par son numéro, et se relit.
     #[test]
@@ -254,6 +309,46 @@ mod tests {
             assert_eq!(questions.stored(cited), format!("{{{{{block}}}}}"));
         }
         assert_eq!(questions.stored("a {{ PRÉNOM }}b{{x}} {{fin"), "a {{2}}b{{x}} {{fin");
+        Ok(())
+    }
+
+    /// Au plus neuf boutons, au moins deux ; chacun part avec ses textes et sa suite, et rien ne sort du bloc.
+    #[test]
+    fn ac_p5_t7_full_block_offers_no_add() -> Result<(), Box<dyn std::error::Error>> {
+        let button = |n: u32| -> Result<Button, Box<dyn std::error::Error>> {
+            Ok(Button { label: Texts::new(Vec::new())?, next: Some(BlockId::new(n)?) })
+        };
+        let ways = |buttons: &[Button]| buttons.iter().map(|b| b.next.map_or(0, BlockId::get)).collect::<Vec<_>>();
+        let three = [button(1)?, button(2)?, button(3)?];
+        for (rework, after) in [
+            (Rework::Add, vec![1, 2, 3, 0]),
+            (Rework::Remove(0), vec![2, 3]),
+            (Rework::Remove(2), vec![1, 2]),
+            (Rework::Up(1), vec![2, 1, 3]),
+            (Rework::Up(2), vec![1, 3, 2]),
+            (Rework::Down(0), vec![2, 1, 3]),
+            (Rework::Down(1), vec![1, 3, 2]),
+        ] {
+            let done = reworked(&three, rework).map_err(|e| e.0)?;
+            assert_eq!(ways(&done), after, "{rework:?}");
+            assert_ne!(seal(&done), seal(&three), "{rework:?}");
+        }
+        for lost in [Rework::Remove(3), Rework::Up(0), Rework::Up(3), Rework::Down(2), Rework::Down(9)] {
+            assert_eq!(reworked(&three, lost), Err(Refused("gesture-refused")), "{lost:?}");
+        }
+        let two = three.get(..limits::BOT_BUTTONS_MIN).ok_or("moins de deux")?;
+        assert_eq!(reworked(two, Rework::Remove(0)), Err(Refused("gesture-buttons-few")));
+        let most = vec![button(1)?; limits::BOT_BUTTONS_MAX];
+        assert_eq!(reworked(&most, Rework::Add), Err(Refused("gesture-buttons-full")));
+        assert_eq!(reworked(&most[1..], Rework::Add).map(|b| b.len()), Ok(limits::BOT_BUTTONS_MAX));
+        // Le mot suit aussi les textes.
+        let label = Texts::new(vec![(Locale::parse("fr")?, Label::parse("Oui")?)])?;
+        let named = [Button { label, next: Some(BlockId::new(1)?) }];
+        assert_ne!(seal(&named), seal(&[button(1)?]));
+        assert_eq!(seal(&named), seal(&named.clone()));
+        for (code, rank) in [("add", Some(1)), ("remove", None), ("up", None), ("down", None), ("sort", Some(1))] {
+            assert_eq!(Rework::parse(code, rank), None, "{code}");
+        }
         Ok(())
     }
 

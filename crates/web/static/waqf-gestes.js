@@ -14,7 +14,7 @@
   // Une page reçue attend au plus trente secondes la fin d'un clic, d'un mot ou d'un choix dans une liste, par pas de 30 ms.
   const WAITS = 1000;
   const queue = [];
-  let [busy, tries, timer, leaving, lastText, spoken, swapping] = [false, 0, 0, null, null, null, false];
+  let [busy, tries, timer, leaving, lastText, spoken, swapping, last] = [false, 0, 0, null, null, null, false, null];
 
   // `was` : ce que le serveur gardait, à notre connaissance ; il refuse d'écraser autre chose.
   const start = (root) => {
@@ -23,6 +23,7 @@
   const typed = (field) => field.value !== field.dataset.was;
   const ways = () => [...main.querySelectorAll("[data-suite]")];
   const chosen = (way) => way.value !== way.dataset.etait;
+  const reverses = ({ gesture }) => gesture === "undo" || gesture === "redo";
   const pending = () => queue.length > 0 || fields().some(typed) || ways().some(chosen);
 
   // Chaque refus est juste après ce qu'il concerne ; ceux d'une fenêtre fermée ne comptent plus.
@@ -30,14 +31,16 @@
   const wrong = () => refusals().map((said) => said.previousElementSibling).find((at) => byId("reglage").contains(at));
   const say = (what) => {
     byId("etat").textContent = byId("etat").dataset[what];
-    byId("etat").toggleAttribute("data-attention", !["saving", "saved"].includes(what));
+    byId("etat").toggleAttribute("data-attention", !["saving", "saved", "undo", "redo"].includes(what));
     byId("etat-encore").hidden = !["offline", "session"].includes(what);
     byId("etat-voir").hidden = what !== "refused" || !wrong();
   };
   const settled = () => {
-    if (refusals().length || !byId("perdus").hidden) say("refused");
+    // Un « Annuler » refusé n'a rien laissé à enregistrer : sa raison est sous le bouton.
+    if (refusals().some((said) => !said.closest(".reculer")) || !byId("perdus").hidden) say("refused");
+    else if (refusals().length) byId("etat").textContent = "";
     else if (fields().some(typed)) byId("etat").textContent = "";
-    else say("saved");
+    else say(last === "undo" || last === "redo" ? last : "saved");
   };
 
   const accept = (field) => {
@@ -151,15 +154,25 @@
   };
 
   // Un geste en attente part avec le bloc tel qu'on l'a vu. Si seul un autre geste de cette page l'a changé, il part avec le nouveau.
-  const seen = (at) => at?.dataset.etait;
+  const seen = (at) => at?.dataset.etait ?? at?.closest("[data-boutons]")?.dataset.boutons;
   const refresh = (page, done) => {
     const aside = new Set([done.id, ...queue.map(({ id }) => id)]);
     const rest = (root) => JSON.stringify([...root.querySelectorAll("[data-champ], [data-suite]")]
       .filter(({ id, dataset }) => dataset.de === done.body.block && !aside.has(id)).map(({ id, dataset }) => [id, dataset.was ?? dataset.etait]));
     if (rest(main) !== rest(page)) return;
-    for (const item of queue.filter(({ body }) => body.gesture === "remove" && body.block === done.body.block)) {
+    for (const item of queue.filter(({ body }) => ["remove", "buttons"].includes(body.gesture) && body.block === done.body.block)) {
       item.body.was = seen(page.getElementById(item.id)) ?? item.body.was;
     }
+  };
+
+  // Un bouton du bloc retiré ou déplacé : les champs des autres changent de rang, et ce qui y est tapé les suit.
+  const moved = (body) => (id) => {
+    const [, block, rank, lang] = id.match(/^champ-(\d+)-button-(\d+)-(.+)$/) ?? [];
+    if (body?.gesture !== "buttons" || block !== body.block || body.change === "add") return id;
+    const [now, at] = [Number(rank), Number(body.rank)];
+    const other = { up: at - 1, down: at + 1 }[body.change];
+    const to = body.change === "remove" ? (now === at ? null : now - (now > at)) : now === at ? other : now === other ? at : now;
+    return to === null ? "" : `champ-${block}-button-${to}-${lang}`;
   };
 
   // `done` : le geste que cette page vient de confirmer ; pour son champ, le serveur fait foi (espaces retirés, adresse complétée).
@@ -170,24 +183,39 @@
     start(next);
     await released();
     if (done?.body.field === "name") renamed(done.body.was, page.getElementById(done.id)?.value ?? done.body.value);
+    const place = moved(done?.body);
+    const elsewhere = next.querySelector(".etabli").dataset.flow !== main.querySelector(".etabli").dataset.flow;
+    // Annuler un déplacement remet les boutons dans leur ordre : ce qui était tapé là ne va pas sur un autre bouton.
+    const boards = (root, { dataset: { de } }) => root.querySelector(`[data-boutons][data-de="${de}"]`)?.dataset.boutons;
+    const shuffled = (old) => reverses(done?.body ?? {}) && old.dataset.champ.startsWith("button-") && boards(main, old) !== boards(page, old);
     for (const old of fields()) {
-      const field = page.getElementById(old.id);
-      const waiting = queue.find((item) => item.id === old.id);
+      const id = place(old.id);
+      const field = shuffled(old) ? null : page.getElementById(id);
+      const mine = queue.filter((item) => item.id === old.id);
+      const [waiting] = mine;
       if (waiting && field && done?.id === old.id) waiting.body.was = field.value;
       if (!typed(old) && !waiting) continue;
       if (!field) {
+        // Son bloc est dans l'autre parcours : ce texte part quand même.
+        if (waiting && elsewhere) continue;
         lose(old);
-        queue.splice(0, queue.length, ...queue.filter((item) => item.id !== old.id));
+        queue.splice(0, queue.length, ...queue.filter((item) => !mine.includes(item)));
         continue;
       }
+      for (const item of mine) item.at = id;
       if (waiting || done?.id !== old.id) field.dataset.was = old.dataset.was;
       field.value = old.value;
       const said = byId(`${old.id}-refus`);
       if (!said) continue;
+      said.id = `${id}-refus`;
       Object.assign(field.dataset, { refuse: old.dataset.refuse }, "conflit" in old.dataset && { conflit: "" });
       // Déjà lue à voix haute : la remettre ne la redit pas.
       said.querySelector("[role]")?.removeAttribute("role");
       show(field, said);
+    }
+    for (const item of queue.filter(({ at }) => at)) {
+      [item.id, item.body.field] = [item.at, page.getElementById(item.at).dataset.champ];
+      delete item.at;
     }
     if (done) refresh(page, done);
     const opened = [...main.querySelectorAll("details[id][open]")].map((details) => details.id);
@@ -281,7 +309,7 @@
       const page = await load();
       const kept = page.getElementById(item.id)?.value;
       await swap(page);
-      queue.splice(0, queue.length, ...queue.filter(({ id }) => id !== item.id));
+      queue.splice(0, queue.length, ...queue.filter(({ id, body }) => id !== item.id && !reverses(body)));
       const field = byId(item.id);
       if (!field) return;
       field.dataset.was = kept;
@@ -289,6 +317,8 @@
       return;
     }
     queue.shift();
+    // « Annuler » demandé pour ce texte-là : il n'est pas écrit, et le geste d'avant n'a rien demandé.
+    queue.splice(0, queue.length, ...queue.filter(({ body }) => !reverses(body)));
     const later = queue.find(({ id }) => id === item.id);
     if (later) {
       later.body.was = item.body.was;
@@ -316,6 +346,14 @@
     try {
       while (queue.length) {
         const [item] = queue;
+        // Annuler porte sur le dernier geste au moment de l'envoyer : un texte tapé juste avant vient peut-être d'être gardé.
+        if (reverses(item.body)) {
+          item.body.was = byId(item.id).dataset.was;
+          if (!item.body.was || byId(item.id).disabled) {
+            queue.shift();
+            continue;
+          }
+        }
         say("saving");
         const answer = await ask("POST", "/bot", new URLSearchParams(item.body));
         if (answer.status === 401 || answer.why) {
@@ -325,6 +363,10 @@
         if (answer.status === 403) throw new Error("closed");
         if (answer.status === 200) {
           queue.shift();
+          last = item.body.gesture;
+          // Un texte quitté qui n'a rien changé n'est pas un geste : « Annuler », demandé pour lui, ne défait pas celui d'avant.
+          const idle = last === "set" && answer.page?.getElementById("annuler")?.dataset.was === byId("annuler").dataset.was;
+          if (idle) queue.splice(0, queue.length, ...queue.filter(({ body }) => !reverses(body)));
           // C'est gardé. Si la page reçue ne se lit pas, on la redemande en entier plutôt que de montrer un dessin périmé.
           await swap(answer.page, item).then(() => item.then?.(calm(item))).catch(() => window.location.reload());
         } else if ([400, 409, 413, 422].includes(answer.status)) {
@@ -384,6 +426,41 @@
     if (!queue.length && byId("etat").textContent === byId("etat").dataset.refused) settled();
   });
 
+  // Annuler, rétablir : le bloc touché s'ouvre, dans son parcours ; le clavier reste sur le bouton s'il peut encore servir.
+  const step = (id) => {
+    const { flow, layer } = document.querySelector(".etabli").dataset;
+    const pressed = document.activeElement?.id === id;
+    accept(byId(id));
+    const then = (calm) => {
+      const { ouvre, flow: now } = document.querySelector(".etabli").dataset;
+      const url = new URL(window.location.href);
+      if ((url.searchParams.get("flow") ?? flow) !== now) {
+        url.searchParams.set("flow", now);
+        window.history.replaceState(null, "", url);
+      }
+      if (!calm) return;
+      if (ouvre && byId(`bloc-${ouvre}`)) document.dispatchEvent(new CustomEvent("waqf:ouvre", { detail: ouvre }));
+      if (pressed && !byId(id).disabled) byId(id).focus();
+    };
+    queue.push({ id, acts, then, body: { op: crypto.randomUUID(), gesture: byId(id).dataset.recule, flow, layer } });
+    tries = 0;
+    send();
+  };
+  // Dans un texte en cours, Ctrl Z reste celui du navigateur ; ailleurs, il annule le dernier changement du bot.
+  document.addEventListener("keydown", (event) => {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.isComposing || document.querySelector("dialog[open]")) return;
+    const key = /^[a-z]$/i.test(event.key) ? event.key.toLowerCase() : { KeyZ: "z", KeyY: "y" }[event.code];
+    const id = key === "y" || (key === "z" && event.shiftKey) ? "retablir" : key === "z" ? "annuler" : null;
+    if (!id) return;
+    const { target } = event;
+    // Un texte retouché, même revenu à son point de départ, garde l'annulation du navigateur.
+    if (target.matches("input, textarea") && !(target.matches("[data-champ]") && !typed(target) && !("touche" in target.dataset))) return;
+    event.preventDefault();
+    if (event.repeat) return;
+    if (byId(id).disabled && !queue.length) return;
+    step(id);
+  });
+
   start(main);
   // « change » ne suffit pas : il ne vient pas pour un texte inséré par un bouton, ni pour un champ remis en place par `swap`.
   for (const left of ["change", "focusout"]) {
@@ -392,6 +469,7 @@
     });
   }
   main.addEventListener("input", ({ target }) => {
+    target.dataset.touche = "";
     if (target.matches("[data-champ]") && !queue.length && !byId("etat").hasAttribute("data-attention")) byId("etat").textContent = "";
   });
   main.addEventListener("keydown", (event) => {
@@ -412,6 +490,11 @@
   main.addEventListener("click", ({ target }) => {
     // La langue choisie dans l'aperçu y reste après un enregistrement.
     spoken = target.closest("a[target=apercu]")?.lang ?? spoken;
+    const recule = target.closest("[data-recule]");
+    if (recule) {
+      step(recule.id);
+      return;
+    }
     if (target.closest("#perdus-ferme")) {
       byId("perdus-textes").replaceChildren();
       byId("perdus").hidden = true;

@@ -12,13 +12,15 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{CanEditBot, can_edit_bot};
-use domain::bot::graph::{BlockId, BlockKind, Graph, GraphDraft, GraphError, GraphOp, GraphOpError};
+use domain::bot::graph::{BlockId, BlockKind, FlowId, Graph, GraphDraft, GraphError, GraphOp, GraphOpError};
 use domain::response::AllowedLinks;
 use domain::{BotOpId, limits};
 use sqlx::PgConnection;
+use store::agents;
 use store::bot::{self, BotStoreError};
+use store::bot_undo::{self, Outcome, Way};
 
-use crate::bot_fields::{Field, Questions, Refused, changed, value};
+use crate::bot_fields::{Field, Questions, Refused, Rework, changed, reworked, seal, value};
 use crate::bot_new::New;
 use crate::session::Signed;
 use crate::{AppState, bot_editor, no_store};
@@ -51,6 +53,14 @@ enum Asked {
         block: BlockId,
         was: String,
     },
+    /// Ajouter, retirer ou déplacer un bouton ; `was` : l'état des boutons à l'écran.
+    Buttons {
+        block: BlockId,
+        rework: Rework,
+        was: String,
+    },
+    /// Annuler ou rétablir le geste de cette révision, la dernière à l'écran.
+    Step(Way, u64),
 }
 
 /// Où mène une sortie, tel qu'écrit dans la page : un numéro, ou rien.
@@ -87,7 +97,12 @@ impl Asked {
                 address: field("address").unwrap_or_default().into_owned(),
             },
             "remove" => Self::Remove { block: block()?, was: field("was")?.into_owned() },
-            _ => return None,
+            "buttons" => {
+                let rank = field("rank").filter(|rank| !rank.is_empty()).map(|rank| rank.parse());
+                let rework = Rework::parse(&field("change")?, rank.transpose().ok()?)?;
+                Self::Buttons { block: block()?, rework, was: field("was")?.into_owned() }
+            }
+            code => Self::Step(Way::ALL.into_iter().find(|way| way.code() == code)?, field("was")?.parse().ok()?),
         };
         Some((op, asked))
     }
@@ -149,6 +164,8 @@ fn unchanged(graph: &Graph, from: BlockId, exit: usize, was: Option<BlockId>) ->
 fn plan(draft: &GraphDraft, asked: &Asked, (allowed, name): (&AllowedLinks, &str)) -> Result<Option<GraphOp>, Refusal> {
     let graph = draft.graph();
     match asked {
+        // Décidé par `step_back` : le graphe gardé, jamais un geste de la page.
+        Asked::Step(..) => Err(GONE),
         Asked::Set { block, field, was, typed } => set(graph, (*block, *field), (was, typed), allowed),
         Asked::Link { from, exit, was, to } => {
             if unchanged(graph, *from, *exit, *to).is_ok() {
@@ -165,6 +182,14 @@ fn plan(draft: &GraphDraft, asked: &Asked, (allowed, name): (&AllowedLinks, &str
             }
             let kind = new.block(address, name, (graph, allowed))?;
             Ok(Some(GraphOp::InsertBlock { from: *from, exit: *exit, kind }))
+        }
+        Asked::Buttons { block, rework, was } => {
+            let Some(BlockKind::Buttons { text, buttons }) = kind_of(graph, *block) else { return Err(GONE) };
+            if seal(buttons) != *was {
+                return Err(GONE);
+            }
+            let kind = BlockKind::Buttons { text: text.clone(), buttons: reworked(buttons, *rework)? };
+            Ok(Some(GraphOp::SetBlock { id: *block, kind }))
         }
         Asked::Remove { block, was } => {
             let kind = kind_of(graph, *block).filter(|kind| targets(kind) == *was).ok_or(GONE)?;
@@ -223,6 +248,30 @@ async fn write(
     Err(BotStoreError::Busy.into())
 }
 
+/// Où regarder après avoir annulé ou rétabli : le bloc touché et son parcours. `Err` : le dernier geste est celui d'une autre
+/// personne, dont voici le nom.
+type Back = Result<Option<(FlowId, BlockId)>, String>;
+
+async fn step_back(
+    conn: &mut PgConnection,
+    (state, cap): (&AppState, &CanEditBot),
+    op: BotOpId,
+    step: (Way, u64),
+) -> Result<Back, Refusal> {
+    let (block, before, after) = match bot_undo::step(conn, cap, op, step, state.clock.now()).await? {
+        Outcome::Done { block, before, after } => (block, before, after),
+        Outcome::Already => return Ok(Ok(None)),
+        Outcome::Theirs(author) => {
+            let name = agents::display_name(conn, author).await.map_err(BotStoreError::from)?;
+            return Ok(Err(name.unwrap_or_default()));
+        }
+    };
+    // Retiré par ce geste, le bloc n'est plus que dans le graphe d'avant.
+    let mut flows = after.graph().flows().iter().chain(before.graph().flows());
+    let place = |id| flows.find(|flow| flow.blocks.iter().any(|b| b.id == id)).map(|flow| (flow.id, id));
+    Ok(Ok(block.and_then(place)))
+}
+
 pub(crate) async fn gesture(
     State(state): State<AppState>,
     Signed { principal, .. }: Signed,
@@ -235,13 +284,24 @@ pub(crate) async fn gesture(
     let name = tr.msg("canvas-block-answer");
     let done = async {
         let mut conn = state.pool.acquire().await.map_err(BotStoreError::from)?;
-        write(&mut conn, (&state, &cap), (op, &asked), &name).await
+        if let Asked::Step(way, seen) = asked {
+            return step_back(&mut conn, (&state, &cap), op, (way, seen)).await;
+        }
+        write(&mut conn, (&state, &cap), (op, &asked), &name).await?;
+        Ok(Ok(None))
     };
-    if let Err(Refusal(status, key)) = done.await {
-        return no_store((status, tr.msg(key)).into_response());
-    }
+    let place = match done.await {
+        Ok(Ok(place)) => place,
+        Ok(Err(name)) => {
+            return no_store((StatusCode::UNPROCESSABLE_ENTITY, tr.with("gesture-theirs", name)).into_response());
+        }
+        Err(Refusal(status, key)) => return no_store((status, tr.msg(key)).into_response()),
+    };
     let Ok(query) = std::str::from_utf8(&form) else { return StatusCode::BAD_REQUEST.into_response() };
-    bot_editor::show(&state, &principal, &headers, query).await
+    // La page suit le bloc touché, même dans un autre parcours : la première valeur compte.
+    let there = place.map(|(flow, block)| format!("flow={}&open={}&", flow.get(), block.get())).unwrap_or_default();
+    let query = format!("{there}{query}");
+    bot_editor::show(&state, &principal, &headers, &query).await
 }
 
 #[cfg(test)]

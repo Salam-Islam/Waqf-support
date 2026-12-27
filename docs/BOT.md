@@ -486,7 +486,7 @@ Ces limites sont des constantes `BOT_*` de `domain::limits`, non réglables.
 
 ### Enregistrement et versions
 
-- Chaque geste logique est une opération décidée par `domain`, avec identifiant de rejeu et inverse (annuler, 50 gestes). La **disposition**
+- Chaque geste logique est une opération décidée par `domain`, avec identifiant de rejeu ; annuler (50 gestes) remet le graphe gardé avant le dernier (§17). La **disposition**
   (positions, notes) est envoyée groupée dans `bot_layout`, sans audit ; elle n'entre ni dans l'empreinte signée ni dans la table d'écrans.
 - Une mise en ligne fige **tous les parcours ensemble** ; la relecture montre une comparaison sur le canevas et en liste. Changements à risque
   ajoutés (V1) : déclencheur ajouté ou modifié, priorité qui change le parcours vu, sous-parcours appelé par deux parcours ou plus modifié,
@@ -702,14 +702,20 @@ autorisés se remplit avant l'import.
   changé un bloc touché depuis, « Annuler » est refusé en la nommant, sans rien perdre. **Existe** (P5-T15a, `GraphOp`) : `InsertBlock` pose le
   bloc sur une sortie, et sa première sortie mène là où elle menait (s'il finit la marche, l'ancienne suite reste, à relier) ;
   `BypassBlock` retire le bloc et fait mener ses entrées à la suite donnée. Annuler un retrait ne relie que les sorties encore dans l'état laissé par le
-  geste. Défait dans l'ordre inverse, chaque geste rend exactement l'état d'avant ; refuser d'annuler (une insertion, un texte) quand une collègue a
-  changé le bloc entre-temps, en la nommant, revient à la pile d'annulation (P5-T7).
+  geste. Défait dans l'ordre inverse, chaque geste rend exactement l'état d'avant. Ces inverses servent à
+  l'historique ; dans l'éditeur, annuler ne vaut que pour le tout dernier geste (plus bas).
   Dans l'éditeur (P5-T7b, `web::bot_new`, `waqf-blocs.js`, **existe**) : le « + » d'une sortie, ou « Ajouter un bloc ici » dans le panneau, ouvre la
   palette (message, boutons, question, lien, vidéo, demande à l'équipe) ; le bloc neuf arrive sans texte, à remplir, et s'ouvre. « Mène à » relie, change
   ou coupe une sortie ; un bloc qui ferait tourner en rond est grisé. « Retirer ce bloc » referme le chemin quand le bloc n'a qu'une suite,
   sinon laisse ses entrées à relier. Chaque geste part avec la suite que montrait la page : changée entre-temps, rien n'est écrit et l'écran se met à jour.
   Un refus n'arrête pas les autres gestes demandés, et une réponse tardive ne prend jamais le clavier à qui écrit déjà ailleurs. Rendre une question
   facultative fait mener « Passer » au même endroit que la réponse.
+- **Boutons d'un bloc** (P5-T7c, **existe**) : ajouter, monter, descendre, retirer, avec leurs textes et leur suite ; deux au moins, neuf au plus, et
+  l'écran le dit au lieu d'offrir un geste refusé.
+- **Annuler et rétablir** (P5-T7c, `store::bot_undo`, **existe**) : les 50 derniers gestes, import compris, dans l'ordre inverse, d'un bouton ou de
+  Ctrl Z et Ctrl Maj Z (dans un texte en cours, Ctrl Z reste celui du navigateur). Le bloc touché s'ouvre, dans son parcours. Annuler est un geste de
+  plus, jamais un effacement du journal : il remet le graphe gardé avant le geste. Il ne vaut donc que pour le tout dernier : si c'est celui d'une
+  autre personne, il est refusé en la nommant. Un nouveau geste vide ce qui restait à rétablir ; la mise en ligne vide tout.
 - **Un seul rendu** pour l'aperçu et le public.
 - **Preuves et essais** : suites de gestes au hasard (jamais de graphe illisible, annuler revient au départ, format aller-retour identique) ;
   chaque parcours permis finit et garde un accès à l'équipe (K10) ; navigateur en français et en arabe, clavier, téléphone, coupure
