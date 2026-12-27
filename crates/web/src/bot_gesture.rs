@@ -12,7 +12,8 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{CanAddImages, CanEditBot, can_add_images, can_edit_bot};
-use domain::bot::graph::{BlockId, BlockKind, FlowId, Graph, GraphDraft, GraphError, GraphOp, GraphOpError};
+use domain::bot::Label;
+use domain::bot::graph::{BlockId, BlockKind, FlowId, FlowKind, Graph, GraphDraft, GraphError, GraphOp, GraphOpError};
 use domain::response::AllowedLinks;
 use domain::{ArticleImageId, BotOpId, limits};
 use sqlx::PgConnection;
@@ -63,6 +64,8 @@ enum Asked {
         rework: Rework,
         was: String,
     },
+    /// Commencer un bot : un parcours, son Début, rien d'autre.
+    Start,
     /// Poser des blocs ailleurs dans le dessin : le bot ne change pas.
     Place(Offsets),
     /// Annuler ou rétablir le geste de cette révision, la dernière à l'écran.
@@ -96,6 +99,10 @@ fn places(typed: &str) -> Option<Offsets> {
 impl Asked {
     fn read(form: &[u8]) -> Option<(BotOpId, Self)> {
         let field = |wanted: &str| url::form_urlencoded::parse(form).find(|(name, _)| name == wanted).map(|(_, v)| v);
+        // Il n'y a qu'un départ : tous portent le même numéro, et un double clic ne fait rien de plus.
+        if field("gesture")? == "start" {
+            return Some((BotOpId::parse(START_OP).ok()?, Self::Start));
+        }
         let op = BotOpId::parse(&field("op")?).ok()?;
         let block = || BlockId::new(field("block")?.parse().ok()?).ok();
         let exit = || field("exit")?.parse().ok();
@@ -134,6 +141,8 @@ impl Asked {
         Some((op, asked))
     }
 }
+
+const START_OP: &str = "0193b5f0-0000-7000-8000-000000000b07";
 
 /// Un geste non écrit : le code de la réponse et la clé de sa phrase.
 #[derive(Debug, PartialEq, Eq)]
@@ -192,7 +201,7 @@ fn plan(draft: &GraphDraft, asked: &Asked, (allowed, name): (&AllowedLinks, &str
     let graph = draft.graph();
     match asked {
         // Décidés avant : `step_back` remet le graphe gardé, et une place n'est pas dans le graphe.
-        Asked::Step(..) | Asked::Place(_) => Err(GONE),
+        Asked::Step(..) | Asked::Place(_) | Asked::Start => Err(GONE),
         Asked::Set { block, field, was, typed } => set(graph, (*block, *field), (was, typed), allowed),
         Asked::Link { from, exit, was, to } => {
             if unchanged(graph, *from, *exit, *to).is_ok() {
@@ -252,16 +261,27 @@ fn set(
     Ok(Some(GraphOp::SetBlock { id: block, kind: after? }))
 }
 
-/// Ce que le geste va chercher hors du bot : à vérifier avant de l'écrire.
-async fn wanted<'a>(conn: &mut PgConnection, asked: &'a Asked) -> Result<Option<(New, &'a str)>, Refusal> {
-    Ok(match asked {
-        Asked::Add { new, address, .. } => (new.chooses() || new.sends()).then_some((*new, address.as_str())),
-        Asked::Set { block, field: Field::Cited, typed, .. } => {
-            let draft = bot::draft(conn).await?.ok_or(GONE)?;
-            kind_of(draft.graph(), *block).and_then(New::chosen).map(|new| (new, typed.as_str()))
-        }
-        _ => None,
-    })
+/// Ce qu'un bloc du parcours `flow` va chercher.
+struct Wanted<'a> {
+    new: New,
+    flow: Option<FlowId>,
+    choice: &'a str,
+}
+
+/// Ce que le geste va chercher hors du bloc : à vérifier avant de l'écrire.
+async fn wanted<'a>(conn: &mut PgConnection, asked: &'a Asked) -> Result<Option<Wanted<'a>>, Refusal> {
+    let (block, choice) = match asked {
+        Asked::Add { from, new, address, .. } if new.chooses() || new.sends() => (from, address),
+        Asked::Set { block, field: Field::Cited, typed, .. } => (block, typed),
+        _ => return Ok(None),
+    };
+    let draft = bot::draft(conn).await?.ok_or(GONE)?;
+    let new = match asked {
+        Asked::Add { new, .. } => Some(*new),
+        _ => kind_of(draft.graph(), *block).and_then(New::chosen),
+    };
+    let flow = draft.graph().flows().iter().find(|flow| flow.blocks.iter().any(|b| b.id == *block)).map(|flow| flow.id);
+    Ok(new.map(|new| Wanted { new, flow, choice }))
 }
 
 /// Une image encore rangée et lisible ; sa copie peut se préparer encore, ce que la vérification signale.
@@ -286,11 +306,11 @@ async fn write(
     if bot::is_done(conn, cap, op).await? {
         return Ok(());
     }
-    if let Some((new, choice)) = wanted(conn, asked).await? {
+    if let Some(Wanted { new, flow, choice }) = wanted(conn, asked).await? {
         let usable = if new.sends() {
             stored(conn, images, choice).await?
         } else {
-            let offered = offered(conn, new, tr).await.map_err(|error| {
+            let offered = offered(conn, new, flow, tr).await.map_err(|error| {
                 tracing::error!(%error, "choix d'un bloc du bot : erreur");
                 Refusal(StatusCode::INTERNAL_SERVER_ERROR, "gesture-failed")
             })?;
@@ -338,6 +358,27 @@ async fn step_back(
     Ok(Ok(block.and_then(place)))
 }
 
+/// Un bot vide : « Accueil » et son Début, à continuer dans le dessin. Déjà commencé, par un double clic ou une autre personne : la page
+/// le montrera.
+async fn start(
+    conn: &mut PgConnection,
+    state: &AppState,
+    cap: &CanEditBot,
+    op: BotOpId,
+    tr: &Tr<'_>,
+) -> Result<(), Refusal> {
+    let first = || -> Result<GraphDraft, GraphOpError> {
+        let name = Label::parse(&tr.msg("start-flow")).map_err(|_| GraphOpError::Unknown)?;
+        let empty = GraphDraft::new(Graph::new(Vec::new()).map_err(GraphOpError::Graph)?, 0, 1, 1)?;
+        Ok(empty.decide(GraphOp::NewFlow { name, kind: FlowKind::Default })?.0)
+    };
+    let first = first().map_err(BotStoreError::Edit)?;
+    match bot::start(conn, cap, op, &first, state.clock.now()).await {
+        Ok(_) | Err(BotStoreError::Started | BotStoreError::Conflict) => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
 pub(crate) async fn gesture(
     State(state): State<AppState>,
     Signed { principal, .. }: Signed,
@@ -354,6 +395,10 @@ pub(crate) async fn gesture(
         if let Asked::Step(way, seen) = asked {
             return step_back(&mut conn, (&state, &cap), op, (way, seen)).await;
         }
+        if let Asked::Start = asked {
+            start(&mut conn, &state, &cap, op, &tr).await?;
+            return Ok(Ok(None));
+        }
         if let Asked::Place(places) = &asked {
             bot_layout::set(&mut conn, &cap, places).await?;
             return Ok(Ok(None));
@@ -368,6 +413,9 @@ pub(crate) async fn gesture(
         }
         Err(Refusal(status, key)) => return no_store((status, tr.msg(key)).into_response()),
     };
+    if let Asked::Start = asked {
+        return no_store([("HX-Redirect", "/bot")].into_response());
+    }
     let Ok(query) = std::str::from_utf8(&form) else { return StatusCode::BAD_REQUEST.into_response() };
     // La page suit le bloc touché, même dans un autre parcours : la première valeur compte.
     let there = place.map(|(flow, block)| format!("flow={}&open={}&", flow.get(), block.get())).unwrap_or_default();

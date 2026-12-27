@@ -156,6 +156,13 @@ pub async fn draft(conn: &mut PgConnection) -> Result<Option<GraphDraft>, BotSto
     row.map(read).transpose()
 }
 
+/// Ni changements en attente, ni version même arrêtée : un bot peut commencer.
+pub async fn never_started(conn: &mut PgConnection) -> Result<bool, BotStoreError> {
+    let empty =
+        sqlx::query_scalar("SELECT NOT EXISTS (SELECT 1 FROM bot_draft) AND NOT EXISTS (SELECT 1 FROM bot_versions)");
+    Ok(empty.fetch_one(conn).await?)
+}
+
 /// Les changements en attente, verrouillés jusqu'à la fin de la transaction (mise en ligne).
 pub(crate) async fn draft_locked(conn: &mut PgConnection) -> Result<GraphDraft, BotStoreError> {
     let row: Option<(i32, i64, i64, i64, String)> =
@@ -240,11 +247,7 @@ pub async fn start(
     if replayed(&mut tx, op, ("start", None, editor.agent())).await? {
         return draft(&mut tx).await?.ok_or(BotStoreError::NoDraft);
     }
-    let taken: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM bot_draft) OR EXISTS (SELECT 1 FROM bot_versions)")
-            .fetch_one(&mut *tx)
-            .await?;
-    if taken {
+    if !never_started(&mut tx).await? {
         return Err(BotStoreError::Started);
     }
     sqlx::query(

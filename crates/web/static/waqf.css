@@ -946,6 +946,8 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .seule > main.atelier { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
 .seule > main.atelier > * { max-inline-size: none; }
 .atelier > .page-tete { margin: 0; padding: var(--u4) var(--u6); border-block-end: var(--trait-l) solid var(--trait-doux); }
+/* Place gardée : « Enregistrement… » ne pousse pas l'en-tête pendant un clic. */
+.page-tete .etat { min-inline-size: 7rem; margin: 0; text-align: end; }
 .atelier .segments { margin-block-start: var(--u2); }
 .page-tete > .atelier-gestes { flex: 0 1 auto; }
 .atelier-gestes { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u2); margin-inline-start: auto; font-size: var(--t-13); }
@@ -959,6 +961,7 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .toile { display: flex; box-sizing: border-box; flex: 1; min-block-size: 0; overflow: auto; background: var(--cote); cursor: grab; user-select: none; scrollbar-width: thin; }
 .toile[data-tire] { cursor: grabbing; }
 .toile:focus-visible { outline-offset: -2px; }
+#commencer { margin-block: var(--u3); }
 #monde { flex: none; margin: auto; }
 #dessin { position: relative; transform-origin: 0 0; }
 #dessin :is(ol, ul) { margin: 0; padding: 0; list-style: none; }
@@ -967,6 +970,9 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .liens { display: none; }
 [data-pose] > .liens { display: block; position: absolute; inline-size: 100%; block-size: 100%; overflow: visible; }
 .liens path { fill: none; stroke: var(--trait); stroke-width: 1.5; }
+.liens [data-neuf] { stroke: var(--action); stroke-width: 2; stroke-dasharray: 6 4; }
+.bloc[data-refuse] { opacity: .4; }
+.toile[data-tire] .bloc[data-vise] { border-color: var(--action); box-shadow: 0 0 0 2px var(--action); }
 .bloc { box-sizing: border-box; inline-size: 232px; margin-block-end: var(--u3); border: var(--trait-l) solid var(--trait); border-radius: var(--angle-ligne); background: var(--papier); overflow: hidden; font-size: var(--t-13); line-height: 20px; }
 [data-pose] .bloc { position: absolute; margin: 0; }
 .bloc p { margin: 0; }
@@ -1012,7 +1018,7 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .a-corriger li button { block-size: auto; min-block-size: 1.5rem; padding-block: 0; text-align: start; white-space: normal; font-size: var(--t-13); }
 .plan-sortie { color: var(--encre-2); font-weight: var(--gras-nom); }
 .reglage { flex: none; box-sizing: border-box; inline-size: 22rem; overflow-y: auto; padding: var(--u4); border-inline-start: var(--trait-l) solid var(--trait-doux); background: var(--papier); font-size: var(--t-13); }
-.reglage > button { float: inline-end; }
+.reglage > button { float: inline-end; margin-inline-start: var(--u3); }
 .reglage section:focus-visible { outline-offset: 2px; }
 .reglage :is(h2, h3, p, ul) { margin: 0; }
 .reglage h2 { display: flex; gap: 6px; align-items: center; min-block-size: 2rem; font-size: var(--t-14); }
@@ -1057,7 +1063,7 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .bloc-plus::before { content: "+" / ""; display: block; font-size: 16px; line-height: 17px; text-align: center; }
 .bloc li { position: relative; }
 .bloc li > [dir] { display: block; }
-.bloc li:has(.bloc-plus) > [dir] { margin-inline-end: 20px; }
+.bloc li:has(.bloc-plus) { padding-inline-end: 30px; }
 .bloc li .bloc-plus { inset-block-start: 3px; }
 .bloc-plus:hover { background: var(--action); color: var(--papier); }
 .bloc:hover .bloc-plus, .bloc[aria-selected="true"] .bloc-plus { display: block; }
@@ -1079,6 +1085,8 @@ div[data-boutons] > [data-change=add] { margin-block-start: var(--u3); }
 .bouton-tete { justify-content: space-between; }
 .bouton-tete button:disabled { opacity: 0.4; }
 .bouton-tete [role=group] { flex-wrap: wrap; }
+.bloc-place { display: none; }
+@media (min-width: 60rem) { main:has(#plan[hidden]) .bloc-place { display: flex; } }
 .reculer { position: relative; display: flex; }
 .reculer .champ-refus { position: absolute; z-index: 3; inset-block-start: calc(100% + var(--u1)); inset-inline-start: 0; inline-size: max-content; max-inline-size: min(20rem, 80vw); padding: var(--u2) var(--u3); border: var(--trait-l) solid var(--danger-text); border-radius: var(--angle); background: var(--papier); color: var(--danger-text); }
 .reculer .champ-refus p { margin: 0; }
