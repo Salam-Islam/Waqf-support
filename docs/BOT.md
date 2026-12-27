@@ -371,7 +371,7 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
   de différent avec tous les auteurs, note pour l'équipe). Le bouton reste visible quand la mise en ligne est bloquée, et dit pourquoi. La note
   est préremplie, ne peut pas être vide et suit les règles des textes du bot. « Annuler ce changement » un par un ; pas de « tout abandonner ».
   Aucun « Êtes-vous sûr ? » : la page est la confirmation, la clé d'accès la signature. Qui suit le bot (D8) lit la page ; seul D11 y met en
-  ligne. Tout est lu dans un même état de la base : l'empreinte signée vaut pour ce qui est montré, et un texte changé depuis fait refuser.
+  ligne. Le contenu, ses constats et son empreinte sont lus dans un même état de la base : l'empreinte signée vaut pour ce qui est montré, et un texte changé depuis fait refuser.
   Un texte du bot changé dans une langue et pas dans les autres est « à vérifier ». Les langues servies se choisissent ici ; par défaut, celles
   de la version en ligne. Un bot trop lourd le dit. Avant la première version, la page donne la commande du serveur à lancer. **Prévu** :
   donner l'accord de la deuxième personne (P5-T6e), « Annuler ce changement » un par un.

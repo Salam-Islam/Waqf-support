@@ -54,8 +54,8 @@
 {%- match sheet.since %}
 {%- when Some(version) %}
 <h2>{{ tr.msg("publish-changes") }}</h2>
-<p class="hint">{{ tr.with("publish-since", *version) }}{% if !sheet.authors.is_empty() %} {{ tr.msg("publish-authors") }} {% for author in sheet.authors %}<bdi>{{ author }}</bdi>{% if !loop.last %}{{ self::separators(tr).0 }}{% endif %}{% endfor %}{% endif %}</p>
-{%- if sheet.changes.is_empty() && sheet.go == Go::Same %}
+<p class="hint">{{ tr.with("publish-since", *version) }}</p>
+{%- if sheet.same %}
 <p>{{ tr.msg("bot-log-same") }}</p>
 {%- endif %}
 {%- when None %}
@@ -64,6 +64,9 @@
 <p>{{ tr.msg("bot-log-uncompared") }}</p>
 {%- endif %}
 {%- endmatch %}
+{%- if !sheet.authors.is_empty() %}
+<p class="hint">{{ tr.msg("publish-authors") }} {% for author in sheet.authors %}<bdi>{{ author }}</bdi>{% if !loop.last %}{{ self::separators(tr).0 }}{% endif %}{% endfor %}</p>
+{%- endif %}
 {%- let changes = &sheet.changes %}
 {% include "bot_changes.html" %}
 {%- match sheet.go %}

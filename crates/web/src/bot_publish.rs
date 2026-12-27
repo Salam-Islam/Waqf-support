@@ -27,7 +27,7 @@ use crate::bot_canvas::{Names, Reader};
 use crate::bot_changes::{Change, Target, changes, separators};
 use crate::bot_due::{Answer, Titles, late};
 use crate::bot_faults::{Faults, Told, languages};
-use crate::bot_history::{content, failed, not_found};
+use crate::bot_history::{content, not_found};
 use crate::bot_names::{Cited, ReadError, cited_responses};
 use crate::bot_page::LANGUAGES;
 use crate::bot_switch::{self, Switch};
@@ -94,6 +94,8 @@ struct Sheet {
     /// Il y a une version en ligne, mais elle ne se lit plus.
     uncompared: bool,
     changes: Vec<Change>,
+    /// Comparé à la version en ligne, rien ne change.
+    same: bool,
     go: Go,
     note: String,
 }
@@ -162,7 +164,7 @@ fn behind(changes: &[Change], graph: &Graph, served: &[Locale], tr: &Tr<'_>) -> 
         };
         let mut texts: Vec<(&str, Vec<&str>)> = Vec::new();
         for line in change.lines.iter().filter(|line| line.before.is_some() && line.after.is_some()) {
-            let Some(lang) = &line.lang else { continue };
+            let Some(lang) = line.lang.as_ref().filter(|lang| speaks(served, &lang.code)) else { continue };
             match texts.iter_mut().find(|(label, _)| *label == line.label) {
                 Some((_, codes)) => codes.push(&lang.code),
                 None => texts.push((&line.label, vec![&lang.code])),
@@ -177,6 +179,19 @@ fn behind(changes: &[Change], graph: &Graph, served: &[Locale], tr: &Tr<'_>) -> 
     }
     spots.retain(|spot| !spot.says.is_empty());
     spots
+}
+
+fn speaks(served: &[Locale], code: &str) -> bool {
+    served.iter().any(|locale| locale.as_str() == code)
+}
+
+/// Un texte dans une langue non servie est signé avec le reste, mais personne ne le verra : la page le dit.
+fn mark_unserved(changes: &mut [Change], served: &[Locale], tr: &Tr<'_>) {
+    for line in changes.iter_mut().flat_map(|change| &mut change.lines) {
+        if line.lang.as_ref().is_some_and(|lang| !speaks(served, &lang.code)) {
+            line.label = tr.with("publish-unserved", line.label.as_str());
+        }
+    }
 }
 
 /// Titres repris dans la note proposée, au plus.
@@ -264,6 +279,11 @@ async fn read(
     Ok(Some(Read { s, proposal, before, cited }))
 }
 
+fn failed(error: &ReadError) -> Response {
+    tracing::error!(%error, "relecture du bot : erreur");
+    StatusCode::INTERNAL_SERVER_ERROR.into_response()
+}
+
 fn titles(cited: &[CitedResponse]) -> Titles {
     cited.iter().map(|c| (c.id, c.title.as_str().to_owned())).collect()
 }
@@ -282,7 +302,7 @@ fn sheet(state: &AppState, read: Read, publishes: bool, tr: &Tr<'_>) -> Result<S
     let after = Shown { graph, languages: served, responses: &responses, official: &official };
     let old = before.as_ref().and_then(content);
     // Sans les textes de la bibliothèque, chaque réponse passerait pour retirée.
-    let changes = match p.ready {
+    let mut changes = match p.ready {
         Ready::Unreadable => Vec::new(),
         _ => changes(old.map(bot_history::Content::shown), after, &names, tr),
     };
@@ -290,14 +310,12 @@ fn sheet(state: &AppState, read: Read, publishes: bool, tr: &Tr<'_>) -> Result<S
     if old.is_some() {
         check.extend(behind(&changes, graph, served, tr));
     }
+    mark_unserved(&mut changes, served, tr);
     let long_ago = state.clock.now().checked_sub(limits::BOT_TRANSLATION_LATE_AFTER)?;
     let second = second(&p.ready, SecondPersonPolicy::default()).filter(|_| p.version.is_some());
-    let same = old.is_some() && changes.is_empty();
-    let choices = LANGUAGES.iter().map(|(code, ..)| Choice {
-        code,
-        name: language_name(tr, code),
-        served: served.iter().any(|locale| locale.as_str() == *code),
-    });
+    let same = old.is_some() && changes.is_empty() && p.ready != Ready::Unreadable;
+    let choices =
+        LANGUAGES.iter().map(|(code, ..)| Choice { code, name: language_name(tr, code), served: speaks(served, code) });
     Ok(Sheet {
         s,
         revision: p.draft.revision(),
@@ -307,6 +325,7 @@ fn sheet(state: &AppState, read: Read, publishes: bool, tr: &Tr<'_>) -> Result<S
         fix: spots(graph, &faults, &names, tr, |told| &told.errors),
         check,
         late: late(p.late.as_deref().unwrap_or_default(), served, long_ago, &titles(&p.cited), tr),
+        same,
         since: p.version.filter(|_| old.is_some()),
         uncompared: p.version.is_some() && old.is_none(),
         go: go(&p.ready, (p.version, same), publishes, second.is_none()),
@@ -363,7 +382,10 @@ fn failure(error: &BotStoreError) -> (StatusCode, Option<&'static str>) {
         BotStoreError::Quota => "quota",
         BotStoreError::NeedsApproval => "approval",
         BotStoreError::Discarded => "discarded",
-        _ => return (StatusCode::INTERNAL_SERVER_ERROR, None),
+        error => {
+            tracing::error!(%error, "mise en ligne du bot : erreur");
+            return (StatusCode::INTERNAL_SERVER_ERROR, None);
+        }
     };
     (StatusCode::CONFLICT, Some(why))
 }
@@ -416,9 +438,6 @@ pub(crate) async fn publish(
         Err(error) => error,
     };
     let (status, why) = failure(&error);
-    if status == StatusCode::INTERNAL_SERVER_ERROR {
-        tracing::error!(%error, "mise en ligne du bot : erreur");
-    }
     match why {
         Some(why) => (status, [("X-Waqf-Refused", why)]).into_response(),
         None => status.into_response(),

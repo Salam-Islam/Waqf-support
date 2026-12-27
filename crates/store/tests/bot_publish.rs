@@ -1172,6 +1172,19 @@ async fn ac_p5_t6_proposal_matches_the_review() -> R {
     assert_eq!((other.ready, other.languages.as_slice()), (Ready::No, [ar].as_slice()));
     assert!(!other.findings.is_empty());
 
+    // Une traduction en retard est dite ici comme à la relecture.
+    sqlx::query(
+        "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, source_fr_revision, author_id, created_at)
+         VALUES ($1::uuid, 'ar', 1, 'نص', '[]', 1, $2::uuid, now())",
+    )
+    .bind(R1)
+    .bind(KB)
+    .execute(&pool)
+    .await?;
+    revise(&pool, 2, "Voir [l'aide](lien:1), puis revenir.").await?;
+    let behind = read(Some(&[fr()?, ar]), &[]).await?.ok_or("brouillon")?.late.ok_or("âge illisible")?;
+    assert_eq!(behind.iter().map(|late| late.locale).collect::<Vec<_>>(), [ar]);
+
     let codes = (b'a'..=b'z').flat_map(|c| [format!("{}x", c as char), format!("{}y", c as char)]);
     let mut many = codes.map(|c| Locale::parse(&c)).collect::<Result<Vec<_>, _>>()?;
     many.truncate(limits::BOT_LANGUAGES_MAX);

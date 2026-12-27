@@ -141,7 +141,7 @@ fn kept(plan: &str) -> String {
 async fn draft(pool: &PgPool, author: &str, plan: &str) -> R {
     sqlx::query(
         "INSERT INTO bot_draft (id, format, revision, next_id, next_flow, plan, updated_by, updated_at)
-         VALUES (1, 3, 4, 20, 2, $1, $2::uuid, now()) ON CONFLICT (id) DO UPDATE SET plan = $1, revision = bot_draft.revision + 1",
+         VALUES (1, 3, 4, 20, 3, $1, $2::uuid, now()) ON CONFLICT (id) DO UPDATE SET plan = $1, revision = bot_draft.revision + 1",
     )
     .bind(plan)
     .bind(author)
@@ -334,7 +334,7 @@ async fn ac_p5_t6_publishes_what_was_read_with_a_key() -> R {
     }
     // Le même renvoi (coupure après l'écriture) ne crée pas une version de plus.
     sign(&pool, &team.admin, seen.purpose()?).await?;
-    post(&app, PATH, &team.admin, &body, true).await?;
+    assert_eq!(post(&app, PATH, &team.admin, &body, true).await?, DONE);
     assert_eq!(live(&pool).await?.1, 2);
     Ok(())
 }
@@ -398,6 +398,8 @@ async fn ac_p5_t6_review_blocks_what_is_not_ready() -> R {
     assert!(html.contains("À corriger avant la mise en ligne") && html.contains("/bot?flow=1#ouvrir-4"), "{html}");
     assert!(html.contains(r#"disabled aria-describedby="publish-why""#));
     assert!(html.contains("corrigez d’abord") && Seen::of(&html).is_err());
+    // Un texte retiré n'est pas un texte modifié : seul le bloc 2 est à vérifier.
+    assert_eq!(html.matches("modifié, mais pas dans ces langues").count(), 1, "{html}");
     // Servi en français seulement, ce texte ne manque plus ; retirer une langue demande l'accord d'une autre personne.
     let (_, html) = get(&app, "/bot/review?lang=fr&lang=xx", &team.admin).await?;
     assert!(!html.contains("À corriger avant la mise en ligne"));
@@ -488,11 +490,89 @@ async fn ac_p5_t6_review_gives_the_first_version_command() -> R {
     let (langs, digest) = command(&html)?;
     assert_eq!(langs, "fr,ar");
     assert!(Seen::of(&html).is_err() && !html.contains("Accord d’une deuxième personne"));
+    assert!(!html.contains("ne se lit plus") && !html.contains("Rien ne change"), "{html}");
     // L'empreinte affichée est celle que la commande accepte.
     let mut conn = pool.acquire().await?;
     let langs = [domain::Locale::parse("fr")?, domain::Locale::parse("ar")?];
     let (digest, allowed) = (ContentDigest::parse_hex(&digest)?, domain::response::AllowedLinks::default());
     let now = Timestamp::from_unix_micros(NOW)?;
     assert_eq!(store::bot_review::first_version(&mut conn, &langs, &digest, &allowed, now).await?, 1);
+    Ok(())
+}
+
+/// Plusieurs parcours et plusieurs textes changés dans un bloc : chaque oubli est nommé à sa place, dans les langues servies
+/// seulement ; un texte anglais, que personne ne verra, est montré comme tel.
+#[tokio::test]
+async fn ac_p5_t6_review_names_each_forgotten_translation() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let other = r#""flows":[{"id":2,"name":"Prières","kind":"main","trigger":{"channels":[],"paths":["/horaires"],"locales":[]},"blocks":[
+        {"id":11,"type":"start","next":12},{"id":12,"type":"message","text":{"fr":"Bonjour.","ar":"أهلا."},"next":13},{"id":13,"type":"team"}]},"#;
+    let two = |plan: String| plan.replace(r#""flows":["#, other);
+    let before = two(plan(OLD, SAID));
+    let team = setup_first(
+        &pool,
+        &before
+            .replace("Bonjour.", "Bienvenue.")
+            .replace(r#""fr":"Quel souci ?","ar":"ما المشكلة؟""#, r#""fr":"Quel besoin ?","ar":"ما حاجتكم؟""#)
+            .replace(r#""fr":"Accès""#, r#""fr":"Mon accès""#)
+            .replace(r#""ar":"لحظة.""#, r#""ar":"لحظة.","en":"One moment.""#),
+    )
+    .await?;
+    version(&pool, 2, &team.agent.id, &kept(&before.replace(r#""ar":"لحظة.""#, r#""ar":"لحظة.","en":"Wait.""#)))
+        .await?;
+    let (_, html) = get(&app(&pool)?, "/bot/review", &team.admin).await?;
+    let check = html
+        .split("À vérifier</h2>")
+        .nth(1)
+        .ok_or_else(|| format!("rien à vérifier : {html}"))?
+        .split("<h2>")
+        .next()
+        .ok_or("?")?;
+    assert_eq!(check.matches("modifié, mais pas dans ces langues : Arabe").count(), 2, "{check}");
+    assert!(check.contains("/bot?flow=1#ouvrir-2") && check.contains("/bot?flow=2#ouvrir-12"), "{check}");
+    assert!(!check.contains("ouvrir-4"), "l'anglais n'est pas servi : {check}");
+    assert!(html.contains("Texte, non montré aux visiteurs (Anglais)"), "{html}");
+    Ok(())
+}
+
+/// Une réponse que le bot ne cite plus garde son titre ; une traduction en retard mène à sa réponse.
+#[tokio::test]
+async fn ac_p5_t6_review_names_library_answers() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(NEW, SAID)).await?;
+    let app = app(&pool)?;
+    text(&pool, &team.admin.id, "fr", 2, "Réinitialisez votre accès.").await?;
+    let (_, html) = get(&app, "/bot/review", &team.admin).await?;
+    let check = html
+        .split("À vérifier</h2>")
+        .nth(1)
+        .ok_or_else(|| format!("rien à vérifier : {html}"))?
+        .split("<h2>")
+        .next()
+        .ok_or("?")?;
+    assert!(check.contains(ANSWER) && check.contains("Accès perdu"), "{check}");
+    let without = plan(NEW, SAID)
+        .replace(&format!(r#"{{"id":3,"type":"answer","response":"{ANSWER}"}}"#), r#"{"id":3,"type":"team"}"#);
+    draft(&pool, &team.editor.id, &without).await?;
+    let (_, html) = get(&app, "/bot/review", &team.admin).await?;
+    assert!(html.contains("retiré") && html.contains("Accès perdu"), "{html}");
+    Ok(())
+}
+
+/// Une version en ligne ou un texte cité qui ne se lit plus est dit, jamais pris pour « rien ne change » ni pour un retrait.
+#[tokio::test]
+async fn ac_p5_t6_review_says_what_it_cannot_read() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(OLD, SAID)).await?;
+    let app = app(&pool)?;
+    sqlx::query("UPDATE response_revisions SET body = E'\\x01'").execute(&pool).await?;
+    let (_, html) = get(&app, "/bot/review", &team.admin).await?;
+    assert!(html.contains("ne peut être ni relu ni mis en ligne") && Seen::of(&html).is_err());
+    assert!(!html.contains("Rien ne change") && !html.contains(">retiré<"), "{html}");
+    sqlx::query("UPDATE response_revisions SET body = 'Réinitialisez.'").execute(&pool).await?;
+    version(&pool, 3, &team.agent.id, "abîmé").await?;
+    let (_, html) = get(&app, "/bot/review", &team.admin).await?;
+    assert!(html.contains("La version d’avant ne se lit plus"), "{html}");
+    assert!(html.contains("tout compte comme nouveau") && !html.contains("Rien ne change"));
     Ok(())
 }
