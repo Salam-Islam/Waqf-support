@@ -684,7 +684,8 @@ autorisés se remplit avant l'import.
 
 - **Le serveur décide.** L'éditeur envoie un geste, `domain` l'accepte ou le refuse, l'écran affiche le résultat. Les gestes partent un par un, dans
   l'ordre, avec la révision lue et un identifiant : une coupure ou un double clic ne perd et ne double rien. « Enregistré » ne s'affiche qu'après
-  la réponse ; sinon « Pas encore enregistré », et la saisie reste.
+  la réponse ; sinon « Pas encore enregistré », et la saisie reste. **Existe** côté serveur (P5-T7a1, `POST /bot`, `web::bot_gesture`, 64 Kio au
+  plus) pour les textes et les réglages d'un bloc ; les champs de l'écran suivent (P5-T7a2).
 - **Un bloc se décrit à un seul endroit** (`BlockKind`) : le compilateur refuse un nouveau type tant que chaque règle, écran, comparaison, export et
   réglage ne le traite pas. **Existe** (P5-T15a) : une règle qui regarde toutes les sortes les nomme, et une règle de style vérifiée par la CI
   refuse un cas « le reste » dans `domain::bot::graph`.

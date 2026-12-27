@@ -932,6 +932,8 @@ pub const BOT_VERSION_WRITE_TRIES_MAX: usize = 3;
 pub const BOT_HISTORY_PAGE: usize = 50;
 /// Corps d'un arrêt ou d'une relance du bot (P5-T5c) : un motif et une empreinte.
 pub const BOT_GESTURE_MAX_BYTES: usize = KIB;
+/// Une modification du bot (P5-T7) : le texte d'avant et celui d'après ; assez large pour dire « trop long » à un texte collé.
+pub const BOT_EDIT_MAX_BYTES: usize = 64 * KIB;
 /// Aperçus du bot préparés en même temps (P5-T5b) ; au-delà, le cadre demande de recommencer.
 pub const BOT_PREVIEWS_MAX: usize = 4;
 /// Images écrites dans un aperçu du bot, chaque apparition comptée ; au-delà, leur description.

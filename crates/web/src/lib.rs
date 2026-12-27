@@ -26,6 +26,8 @@ mod bot_editor;
 mod bot_entries;
 mod bot_entry;
 mod bot_faults;
+mod bot_fields;
+mod bot_gesture;
 mod bot_history;
 mod bot_import;
 mod bot_layers;
@@ -546,7 +548,10 @@ fn build(
             "/responses/{id}/manage",
             post(response_manage::manage).layer(DefaultBodyLimit::max(limits::RESPONSE_FORM_MAX_BYTES)),
         )
-        .route("/bot", get(bot_editor::page))
+        .route(
+            "/bot",
+            get(bot_editor::page).post(bot_gesture::gesture).layer(DefaultBodyLimit::max(limits::BOT_EDIT_MAX_BYTES)),
+        )
         .route(
             "/bot/lists",
             get(bot_lists::page).post(bot_lists::create).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
