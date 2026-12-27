@@ -21,9 +21,13 @@
     for (const field of fields(root)) field.dataset.was = field.value;
   };
   const typed = (field) => field.value !== field.dataset.was;
-  const pending = () => queue.length > 0 || fields().some(typed);
+  const ways = () => [...main.querySelectorAll("[data-suite]")];
+  const chosen = (way) => way.value !== way.dataset.etait;
+  const pending = () => queue.length > 0 || fields().some(typed) || ways().some(chosen);
 
-  const wrong = () => main.querySelector("[aria-invalid=true]");
+  // Chaque refus est juste après ce qu'il concerne ; ceux d'une fenêtre fermée ne comptent plus.
+  const refusals = () => [...document.querySelectorAll(".champ-refus")].filter((said) => !said.closest("dialog:not([open])"));
+  const wrong = () => refusals().map((said) => said.previousElementSibling).find((at) => byId("reglage").contains(at));
   const say = (what) => {
     byId("etat").textContent = byId("etat").dataset[what];
     byId("etat").toggleAttribute("data-attention", !["saving", "saved"].includes(what));
@@ -31,7 +35,7 @@
     byId("etat-voir").hidden = what !== "refused" || !wrong();
   };
   const settled = () => {
-    if (wrong() || !byId("perdus").hidden) say("refused");
+    if (refusals().length || !byId("perdus").hidden) say("refused");
     else if (fields().some(typed)) byId("etat").textContent = "";
     else say("saved");
   };
@@ -42,7 +46,7 @@
   };
   const show = (field, said) => {
     field.after(said);
-    field.setAttribute("aria-invalid", "true");
+    if (!field.matches("button")) field.setAttribute("aria-invalid", "true");
     field.setAttribute("aria-describedby", said.id);
   };
   const button = (text, click) => {
@@ -55,6 +59,8 @@
   const refuse = (field, why, other) => {
     accept(field);
     const [said, text] = [document.createElement("div"), document.createElement("p")];
+    // Le champ peut avoir changé d'élément, ou de rang, depuis le refus.
+    const here = () => said.previousElementSibling;
     [said.id, said.className] = [`${field.id}-refus`, "champ-refus"];
     text.setAttribute("role", "alert");
     text.textContent = why;
@@ -69,19 +75,20 @@
       const choices = document.createElement("div");
       choices.className = "reglage-citer";
       choices.append(button(byId("perdus").dataset.replace, () => {
-        const here = byId(field.id);
-        save(here, true);
-        here.focus();
+        const at = here();
+        save(at, true);
+        at.focus();
       }), button(byId("perdus").dataset.other, () => {
-        const here = byId(field.id);
-        here.value = here.dataset.was;
-        accept(here);
-        here.focus();
+        const at = here();
+        at.value = at.dataset.was;
+        accept(at);
+        at.focus();
         if (!queue.length) settled();
       }));
       said.append(choices);
     }
     show(field, said);
+    return said;
   };
   // Le bloc ou le réglage a disparu : ce qui y était tapé reste lisible en tête de page, à copier.
   const lose = (field) => {
@@ -91,6 +98,11 @@
     byId("perdus-textes").append(text);
     byId("perdus").hidden = false;
   };
+
+  // Ce que la personne a fait depuis un geste : la réponse ne lui prend le clavier que si elle n'a touché à rien.
+  let acts = 0;
+  for (const act of ["pointerdown", "keydown"]) document.addEventListener(act, () => { acts += 1; }, true);
+  const calm = (item) => item.acts === acts;
 
   // Un clic commencé finit sur ce qu'il visait, et un mot en cours de composition (téléphone, chinois) s'achève : la page attend.
   let [held, composing] = [false, false];
@@ -126,7 +138,7 @@
   // Une question renommée : les textes en attente la citent par son nouveau nom, comme ceux du serveur.
   const renamed = (from, to) => {
     const cited = (text) => text.replaceAll(`{{${from}}}`, `{{${to}}}`);
-    for (const { body } of queue) [body.was, body.value] = [cited(body.was), cited(body.value)];
+    for (const { body } of queue) if (body.gesture === "set") [body.was, body.value] = [cited(body.was), cited(body.value)];
     for (const field of main.querySelectorAll("textarea[data-champ]")) {
       const [value, was] = [cited(field.value), cited(field.dataset.was)];
       if (value !== field.value) {
@@ -135,6 +147,18 @@
         if (field === document.activeElement) field.setSelectionRange(...caret);
       }
       field.dataset.was = was;
+    }
+  };
+
+  // Un geste en attente part avec le bloc tel qu'on l'a vu. Si seul un autre geste de cette page l'a changé, il part avec le nouveau.
+  const seen = (at) => at?.dataset.etait;
+  const refresh = (page, done) => {
+    const aside = new Set([done.id, ...queue.map(({ id }) => id)]);
+    const rest = (root) => JSON.stringify([...root.querySelectorAll("[data-champ], [data-suite]")]
+      .filter(({ id, dataset }) => dataset.de === done.body.block && !aside.has(id)).map(({ id, dataset }) => [id, dataset.was ?? dataset.etait]));
+    if (rest(main) !== rest(page)) return;
+    for (const item of queue.filter(({ body }) => body.gesture === "remove" && body.block === done.body.block)) {
+      item.body.was = seen(page.getElementById(item.id)) ?? item.body.was;
     }
   };
 
@@ -165,6 +189,7 @@
       said.querySelector("[role]")?.removeAttribute("role");
       show(field, said);
     }
+    if (done) refresh(page, done);
     const opened = [...main.querySelectorAll("details[id][open]")].map((details) => details.id);
     for (const id of opened) page.getElementById(id)?.setAttribute("open", "");
     // L'état et les textes perdus restent les mêmes éléments : un lecteur d'écran suit ceux qu'il connaît.
@@ -175,6 +200,16 @@
     document.dispatchEvent(new CustomEvent("waqf:avant"));
     // Retirer un champ actif le fait « quitter » : ce n'est pas la personne qui l'a quitté.
     swapping = true;
+    // Une suite pas encore confirmée reste telle que la personne l'a choisie.
+    for (const old of ways()) if (chosen(old) || queue.some(({ id, body }) => id === old.id && body.gesture === "link")) page.getElementById(old.id)?.replaceWith(old);
+    // La raison d'un refus reste lisible le temps des gestes déjà demandés.
+    for (const said of main.querySelectorAll(".champ-refus[data-reste]")) {
+      const at = page.getElementById(said.id.replace(/-refus$/, ""));
+      if (!at || said.dataset.reste === "0") continue;
+      said.dataset.reste -= 1;
+      said.querySelector("[role]")?.removeAttribute("role");
+      show(at, said);
+    }
     main.replaceChildren(...next.childNodes);
     swapping = false;
     token().content = page.querySelector('meta[name="csrf-token"]').content;
@@ -206,9 +241,42 @@
     return page;
   };
 
+  // La limite de taille et une page trop vieille arrêtent la demande avant qu'une phrase ne soit écrite.
+  const why = ({ status, text }) => ({ 400: byId("perdus").dataset.old, 413: byId("perdus").dataset.large })[status] ?? text;
+
+  // Une forme refusée : rien n'est changé, la page à jour si elle ne l'était plus, et la raison là où l'on a demandé. Les autres
+  // gestes demandés partent quand même : chacun a sa réponse.
+  const shapeRefused = async (item, answer) => {
+    const page = answer.status === 409 ? await load() : null;
+    const same = ({ id, body }) => id === item.id && body.gesture === item.body.gesture;
+    queue.shift();
+    if (page) {
+      queue.splice(0, queue.length, ...queue.filter((other) => !same(other)));
+      await swap(page);
+    } else {
+      const later = queue.find(same);
+      if (later) {
+        later.body.was = item.body.was;
+        return;
+      }
+    }
+    const place = byId(item.refused?.() ?? item.id);
+    if (!place) return;
+    if (!page && item.body.gesture === "link") {
+      place.dataset.etait = item.body.was;
+      if (place.value === item.body.to) place.value = item.body.was;
+    }
+    refuse(place, page ? byId("perdus").dataset.moved : why(answer)).dataset.reste = queue.length;
+    if (calm(item)) place.focus();
+  };
+
   // Un refus : rien n'est écrit, la saisie reste, et la phrase est sous le champ.
-  const refused = async (item, { status, text }) => {
-    if (status === 409) {
+  const refused = async (item, answer) => {
+    if (item.body.gesture !== "set") {
+      await shapeRefused(item, answer);
+      return;
+    }
+    if (answer.status === 409) {
       // Changé entre-temps : la page à jour, puis le choix entre les deux textes.
       const page = await load();
       const kept = page.getElementById(item.id)?.value;
@@ -217,7 +285,7 @@
       const field = byId(item.id);
       if (!field) return;
       field.dataset.was = kept;
-      if (typed(field)) refuse(field, text, kept);
+      if (typed(field)) refuse(field, answer.text, kept);
       return;
     }
     queue.shift();
@@ -231,12 +299,12 @@
     field.dataset.was = item.body.was;
     // Déjà corrigé pendant l'envoi : le refus ne parle plus de ce texte-ci, qui partira en quittant le champ.
     if (field.value !== item.body.value) return;
-    // La limite de taille et une page trop vieille arrêtent la demande avant qu'une phrase ne soit écrite.
-    refuse(field, { 400: byId("perdus").dataset.old, 413: byId("perdus").dataset.large }[status] ?? text);
+    refuse(field, why(answer));
   };
 
   const failed = (what) => {
     say(what);
+    for (const item of queue) item.wait?.();
     leaving = null;
     tries += 1;
     if (tries <= TRIES) timer = setTimeout(send, Math.min(30, 2 ** tries) * 1000);
@@ -258,7 +326,7 @@
         if (answer.status === 200) {
           queue.shift();
           // C'est gardé. Si la page reçue ne se lit pas, on la redemande en entier plutôt que de montrer un dessin périmé.
-          await swap(answer.page, item).catch(() => window.location.reload());
+          await swap(answer.page, item).then(() => item.then?.(calm(item))).catch(() => window.location.reload());
         } else if ([400, 409, 413, 422].includes(answer.status)) {
           leaving = null;
           await refused(item, answer);
@@ -300,6 +368,22 @@
     send();
   };
 
+  // Relier, ajouter, retirer (`waqf-blocs.js`) : `then` une fois la page à jour, `refused` dit où écrire un refus, `wait` est
+  // appelé si le serveur ne répond pas. Un double clic ne demande qu'une fois.
+  document.addEventListener("waqf:geste", ({ detail: { id, body, ...calls } }) => {
+    const twice = ({ body: other }) => ["gesture", "block", "exit"].every((name) => other[name] === body[name]);
+    if (body.gesture !== "link" && queue.some(twice)) return;
+    const { flow, layer } = document.querySelector(".etabli").dataset;
+    accept(byId(id));
+    queue.push({ id, acts, ...calls, body: { op: crypto.randomUUID(), flow, layer, ...body } });
+    tries = 0;
+    send();
+  });
+  // Un refus vient de disparaître avec sa fenêtre.
+  document.addEventListener("waqf:etat", () => {
+    if (!queue.length && byId("etat").textContent === byId("etat").dataset.refused) settled();
+  });
+
   start(main);
   // « change » ne suffit pas : il ne vient pas pour un texte inséré par un bouton, ni pour un champ remis en place par `swap`.
   for (const left of ["change", "focusout"]) {
@@ -335,7 +419,7 @@
       return;
     }
     if (target.closest("#etat-voir")) {
-      document.dispatchEvent(new CustomEvent("waqf:ouvre", { detail: wrong().dataset.de }));
+      document.dispatchEvent(new CustomEvent("waqf:ouvre", { detail: wrong().closest("section").id.slice("fiche-".length) }));
       wrong().focus();
       return;
     }

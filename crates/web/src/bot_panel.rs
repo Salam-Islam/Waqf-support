@@ -11,6 +11,7 @@ use domain::{Locale, ResponseId, limits};
 use crate::bot_canvas::{Look, Part, Reader};
 use crate::bot_faults::{Faults, Told};
 use crate::bot_fields::{ANSWERS, Field, Questions, SKIPS, value as field_value};
+use crate::bot_gesture::targets;
 use crate::response_list::language_name;
 
 /// Un texte écrit par l'équipe ; sans langue : une valeur (adresse, étiquette, nom).
@@ -67,6 +68,8 @@ pub(crate) struct Way {
     pub(crate) said: Vec<Said>,
     /// Le texte du bouton, à modifier.
     pub(crate) inputs: Vec<Input>,
+    /// Rang de la sortie.
+    pub(crate) rank: usize,
     pub(crate) to: Option<Go>,
 }
 
@@ -82,6 +85,8 @@ pub(crate) struct Sheet {
     pub(crate) ways: Vec<Way>,
     pub(crate) from: Vec<Go>,
     pub(crate) starts: bool,
+    /// Ses suites, telles que le serveur les relira pour retirer le bloc.
+    pub(crate) next: String,
     /// Un visiteur y lit quelque chose : il se signale (P5-T5d).
     pub(crate) seen: bool,
 }
@@ -336,6 +341,7 @@ impl Reader<'_> {
             let ways = kind.exits().into_iter().enumerate().map(|(rank, to)| Way {
                 said: names.next().unwrap_or_default(),
                 inputs: self.inputs(kind, edits, |l| Field::Button(rank, l)),
+                rank,
                 to: to.and_then(|id| self.block(id)),
             });
             let leads_here = |other: &&Block| other.kind.exits().contains(&Some(block.id));
@@ -351,6 +357,7 @@ impl Reader<'_> {
                 ways: ways.collect(),
                 from: self.flow.blocks.iter().filter(leads_here).map(|other| self.go(other)).collect(),
                 starts: matches!(kind, BlockKind::Start { .. }),
+                next: targets(kind),
                 seen: seen(kind),
             }
         };
