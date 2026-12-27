@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use domain::bot::Texts;
 use domain::bot::graph::{AnswerKind, AnswerName, BlockKind, Button, Graph, Skip};
 use domain::response::AllowedLinks;
-use domain::{ArticleId, BotListId, ResponseId, limits};
+use domain::{ArticleId, ArticleImageId, BotListId, ResponseId, limits};
 
 use crate::bot_fields::{NOT_OFFERED, Refused, filing, link, video};
 
@@ -17,6 +17,7 @@ pub(crate) enum New {
     Buttons,
     Link,
     Video,
+    Image,
     Team,
     Answer,
     Article,
@@ -25,14 +26,15 @@ pub(crate) enum New {
 }
 
 impl New {
-    pub(crate) const ALL: [Self; 10] = [
+    pub(crate) const ALL: [Self; 11] = [
         Self::Message,
         Self::Buttons,
         Self::Question,
         Self::Answer,
         Self::Article,
-        Self::Link,
+        Self::Image,
         Self::Video,
+        Self::Link,
         Self::Mark,
         Self::List,
         Self::Team,
@@ -45,6 +47,7 @@ impl New {
             Self::Buttons => "buttons",
             Self::Link => "link",
             Self::Video => "video",
+            Self::Image => "image",
             Self::Team => "team",
             Self::Answer => "answer",
             Self::Article => "article",
@@ -65,6 +68,7 @@ impl New {
             Self::Buttons => ("block-buttons", "canvas-block-buttons", "new-buttons"),
             Self::Link => ("link", "canvas-block-link", "new-link"),
             Self::Video => ("block-video", "canvas-block-video", "new-video"),
+            Self::Image => ("block-image", "canvas-block-image", "new-image"),
             Self::Team => ("mail", "canvas-block-team", "new-team"),
             Self::Answer => ("check", "canvas-block-answer", "new-answer"),
             Self::Article => ("book", "canvas-block-article", "new-article"),
@@ -82,6 +86,11 @@ impl New {
         matches!(self, Self::Answer | Self::Article | Self::List | Self::Mark)
     }
 
+    /// Un fichier à envoyer d'abord, par `POST /kb/images`.
+    pub(crate) fn sends(self) -> bool {
+        matches!(self, Self::Image)
+    }
+
     /// La sorte d'un bloc qui va chercher quelque chose.
     pub(crate) fn chosen(kind: &BlockKind) -> Option<Self> {
         match kind {
@@ -89,6 +98,7 @@ impl New {
             BlockKind::Article { .. } => Some(Self::Article),
             BlockKind::List { .. } => Some(Self::List),
             BlockKind::Mark { .. } => Some(Self::Mark),
+            BlockKind::Image { .. } => Some(Self::Image),
             _ => None,
         }
     }
@@ -122,6 +132,10 @@ impl New {
             },
             Self::Link => BlockKind::Link { text: Texts::new(Vec::new())?, to: link(address, allowed)?, next: None },
             Self::Video => BlockKind::Video { title: Texts::new(Vec::new())?, video: video(address)?, next: None },
+            Self::Image => {
+                let image = ArticleImageId::parse(address).map_err(|_| NOT_OFFERED)?;
+                BlockKind::Image { image, text: Texts::new(Vec::new())?, next: None }
+            }
             Self::Team => BlockKind::Team,
             Self::Answer => BlockKind::Answer(ResponseId::parse(address).map_err(|_| NOT_OFFERED)?),
             Self::Article => {
@@ -162,6 +176,7 @@ mod tests {
             assert_eq!(New::parse(new.code()), Some(new));
             assert_eq!(new.ends(), [New::Team, New::Answer, New::List].contains(&new), "{new:?}");
             assert_eq!(new.chooses(), [New::Answer, New::Article, New::List, New::Mark].contains(&new), "{new:?}");
+            assert_eq!(new.sends(), new == New::Image);
             assert_eq!(new.wants_address(), [New::Link, New::Video].contains(&new), "{new:?}");
         }
         assert_eq!(New::parse("start"), None);

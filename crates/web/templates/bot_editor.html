@@ -190,6 +190,9 @@
 {%- if let Some(changes) = drawn.changes(&sheet.id) %}
 {% include "bot_changes.html" %}
 {%- endif %}
+{%- if let Some(address) = &sheet.picture %}
+<p class="reglage-image"><a href="{{ address }}" target="_blank" rel="noopener noreferrer"><img src="{{ address }}" alt="{{ tr.msg("image-open") }}" loading="lazy"></a></p>
+{%- endif %}
 {%- for fact in sheet.facts %}
 {%- if !fact.inputs.is_empty() %}
 {%- let label = &fact.label %}
@@ -317,7 +320,7 @@
 <ul id="ajouter-choix">
 {%- for new in New::ALL %}
 {%- let (icon, name, what) = new.face() %}
-<li{% if new.ends() %} data-finit{% endif %}><button type="button" data-sorte="{{ new.code() }}"{% if new.wants_address() %} data-demande="{% if new == New::Video %}{{ tr.msg("new-video-address") }}{% else %}{{ tr.msg("new-link-address") }}{% endif %}"{% endif %}{% if new.chooses() %} data-choisit{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ icon }}"/></svg><span><b>{{ tr.msg(name) }}</b> {{ tr.msg(what) }}</span></button></li>
+<li{% if new.ends() %} data-finit{% endif %}><button type="button" data-sorte="{{ new.code() }}"{% if new.wants_address() %} data-demande="{% if new == New::Video %}{{ tr.msg("new-video-address") }}{% else %}{{ tr.msg("new-link-address") }}{% endif %}"{% endif %}{% if new.chooses() %} data-choisit{% endif %}{% if new.sends() %} data-envoie{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ icon }}"/></svg><span><b>{{ tr.msg(name) }}</b> {{ tr.msg(what) }}</span></button></li>
 {%- endfor %}
 </ul>
 <form id="ajouter-lien" class="champ" hidden novalidate>
@@ -332,6 +335,13 @@
 <select id="ajouter-options" size="9"></select>
 <p id="ajouter-vide" role="status" data-vide="{{ tr.msg("choose-none") }}" data-trouve="{{ tr.msg("choose-found") }}" data-introuvable="{{ tr.msg("choose-found-none") }}" data-session="{{ tr.msg("choose-session") }}" data-charge="{{ tr.msg("choose-loading") }}" data-echec="{{ tr.msg("choose-failed") }}"></p>
 <button class="button-neutral">{{ tr.msg("choose-take") }}</button>
+</form>
+<form id="ajouter-image" class="champ" hidden novalidate data-max-octets="{{ domain::limits::ARTICLE_IMAGE_MAX_BYTES }}" data-max-ms="{{ domain::limits::REPLY_FILE_UPLOAD_MAX.as_millis() }}">
+<label for="ajouter-fichier">{{ tr.msg("image-file") }}</label>
+<input id="ajouter-fichier" type="file" accept="image/jpeg,image/png,image/gif,image/webp" aria-describedby="ajouter-image-aide">
+<p id="ajouter-image-aide" class="hint">{{ tr.msg("kb-image-file-help") }}</p>
+<p id="ajouter-image-etat" role="status" data-aucun="{{ tr.msg("image-none") }}" data-lourd="{{ tr.msg("image-too-big") }}" data-format="{{ tr.msg("image-format") }}" data-plein="{{ tr.msg("image-full") }}" data-occupe="{{ tr.msg("image-busy") }}" data-session="{{ tr.msg("choose-session") }}" data-droit="{{ tr.msg("image-denied") }}" data-echec="{{ tr.msg("image-failed") }}" data-envoi="{{ tr.msg("image-sending") }}" data-prepare="{{ tr.msg("image-preparing") }}" data-illisible="{{ tr.msg("image-refused") }}"></p>
+<button class="button-neutral">{{ tr.msg("image-send") }}</button>
 </form>
 <button type="button" id="ajouter-ferme" class="button-link">{{ tr.msg("panel-close") }}</button>
 </dialog>
