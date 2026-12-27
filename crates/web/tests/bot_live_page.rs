@@ -704,3 +704,111 @@ async fn ac_p5_t8_example_bot_counts_nothing() -> R {
     assert_eq!(counted(&pool).await?, Vec::<String>::new());
     Ok(())
 }
+
+/// `/bot/figures` lue par un observateur, dans cette langue.
+async fn figures(app: &Router, cookie: &str, query: &str, lang: &str) -> R<String> {
+    let request = Request::get(format!("/bot/figures{query}"))
+        .header(header::COOKIE, cookie)
+        .header(header::ACCEPT_LANGUAGE, lang)
+        .header("x-waqf-client-ip", "192.0.2.7");
+    let res = app.clone().oneshot(request.body(Body::empty())?).await?;
+    assert_eq!(res.status(), StatusCode::OK);
+    Ok(String::from_utf8(to_bytes(res.into_body(), 1 << 20).await?.to_vec())?)
+}
+
+/// Les cases d'un écran, texte seul.
+fn row(html: &str, block: u32) -> R<Vec<String>> {
+    let table = html.split_once("<tbody>").ok_or("tableau")?.1;
+    let line = table.split("</tr>").find(|line| line.contains(&format!("#ouvrir-{block}\""))).ok_or("ligne")?;
+    let text = |cell: &str| {
+        let parts = cell.split('<').map(|part| part.split_once('>').map_or(part, |(_, text)| text));
+        parts.collect::<String>().trim().to_owned()
+    };
+    Ok(line.split("<td>").map(text).collect())
+}
+
+/// Compteurs du bloc 2, `days` jours avant le lundi de cette semaine (UTC).
+async fn counters(pool: &PgPool, days: i32, counts: &[(&str, i32)]) -> R {
+    for (event, count) in counts {
+        sqlx::query(
+            "INSERT INTO bot_stats_daily VALUES (date_trunc('week', now() AT TIME ZONE 'UTC')::date - $1, 1, 'fr', 'site', 2, $2, $3)",
+        )
+        .bind(days)
+        .bind(event)
+        .bind(count)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
+/// AC-BOT-8 : l'observateur lit les chiffres de la version en ligne, petits nombres masqués, sur la période choisie.
+#[tokio::test]
+async fn ac_p5_t8_figures_screen() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    sqlx::query("UPDATE agents SET role = 'viewer'").execute(&pool).await?;
+    let html = figures(&app, &cookie, "", "fr").await?;
+    assert!(
+        html.contains("Aucune visite n’est comptée") && html.contains("La semaine en cours s’affichera ici"),
+        "{html}"
+    );
+    assert!(!html.contains("<table"));
+    counters(&pool, 0, &[("shown", 1_000)]).await?;
+    counters(&pool, 1, &[("shown", 60), ("next", 30)]).await?;
+    counters(&pool, 28, &[("shown", 40), ("next", 10), ("team", 3)]).await?;
+    counters(&pool, 29, &[("shown", 100), ("next", 100)]).await?;
+    let html = figures(&app, &cookie, "", "fr").await?;
+    let title = "Boutons : Quel souci ?";
+    // 3 passages au formulaire se masquent, et la plus petite des autres issues avec eux.
+    let masked = "moins de 5 ou masqué";
+    let not_offered = "—sans objet";
+    let few = "moins de 5";
+    assert_eq!(row(&html, 2)?, [title, "100", masked, not_offered, masked, "57 (57 %)", few]);
+    assert_eq!(row(&html, 3)?, ["Écrire à l’équipe", few, masked, not_offered, masked, masked, few]);
+    assert!(html.contains("57 visites parties sans suite") && !html.contains("douteux"), "{html}");
+    assert!(html.contains(r#"href="/bot?version=live&#38;flow=1#ouvrir-2""#), "{html}");
+    let long = figures(&app, &cookie, "?weeks=13", "fr").await?;
+    assert_eq!(row(&long, 2)?[1..3], ["200", "140"]);
+    assert_eq!(long.matches(r#"?weeks=13" class="ici" aria-current="true""#).count(), 1);
+    // Une période inconnue rend la première.
+    assert_eq!(row(&figures(&app, &cookie, "?weeks=2", "fr").await?, 2)?[1], "100");
+    Ok(())
+}
+
+/// Un compteur au plafond se dit douteux, et n'est pas « à regarder ».
+#[tokio::test]
+async fn ac_p5_t8_doubtful_figures_are_said() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    counters(&pool, 1, &[("shown", limits::BOT_COUNT_DAY_MAX)]).await?;
+    let html = figures(&app, &cookie, "", "fr").await?;
+    assert_eq!(row(&html, 2)?[..2], ["Boutons : Quel souci ? douteux", "5000"]);
+    assert!(html.contains("un robot, sans doute") && html.contains("Rien à signaler"), "{html}");
+    let ar = figures(&app, &cookie, "", "ar").await?;
+    assert!(ar.contains(r#"dir="rtl""#) && ar.contains("مشكوك فيه") && !ar.contains("figures-"), "{ar}");
+    Ok(())
+}
+
+/// Ce qui empêche de lire les chiffres se dit : pas de version, ou pas d'accès au journal des imports.
+#[tokio::test]
+async fn ac_p5_t8_missing_figures_are_explained() -> R {
+    let (pool, _db) = running().await?;
+    counters(&pool, 1, &[("shown", 50)]).await?;
+    let cookie = signed_in(&pool).await?;
+    let clock = Arc::new(web::SystemClock);
+    let blind = app_with(&pool, clock.clone(), true, (BotSource::Live, None))?;
+    let html = figures(&blind, &cookie, "", "fr").await?;
+    assert!(html.contains("ne sont pas disponibles") && !html.contains("<table"), "{html}");
+    // Un bot arrêté garde ses chiffres.
+    state(&pool, "stopped").await?;
+    let app = app_with(&pool, clock, true, (BotSource::Live, Some(pool.clone())))?;
+    let html = figures(&app, &cookie, "", "fr").await?;
+    assert!(html.contains("Le bot est arrêté") && row(&html, 2)?[1] == "50", "{html}");
+    sqlx::query("UPDATE bot_live SET version = NULL").execute(&pool).await?;
+    let html = figures(&app, &cookie, "", "fr").await?;
+    assert!(html.contains("Aucune version n’a encore été mise en ligne") && !html.contains("<table"), "{html}");
+    Ok(())
+}

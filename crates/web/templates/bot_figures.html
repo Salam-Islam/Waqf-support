@@ -1,0 +1,66 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("figures-title") }} · {% endblock %}
+{% block main_attrs %} class="corps"{% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/bot">{{ tr.msg("canvas-title") }}</a></p>
+<h1>{{ tr.msg("figures-title") }}</h1>
+<p>{{ days[0] }} – {{ days[1] }}. {{ tr.msg("figures-intro") }}</p>
+</div>
+<nav class="segments" aria-label="{{ tr.msg("reports-period") }}">
+{%- for n in domain::limits::REPORT_PERIODS %}
+<a href="/bot/figures?weeks={{ n }}"{% if n == weeks %} class="ici" aria-current="true"{% endif %}>{{ tr.with("reports-weeks", *n) }}</a>
+{%- endfor %}
+</nav>
+</header>
+{%- if let Some(reason) = missing %}
+<p>{{ tr.msg(reason) }}</p>
+{%- else %}
+{%- match tables %}
+{%- when None %}
+<p>{{ tr.msg("figures-none") }}</p>
+<p>{{ next }}</p>
+{%- when Some(t) %}
+<section>
+<h2>{{ tr.msg("figures-watch") }}</h2>
+{%- if t.watch.is_empty() %}
+<p>{{ tr.msg("figures-watch-none") }}</p>
+{%- else %}
+<ol>
+{%- for w in t.watch %}
+<li><a href="/bot?version=live&#38;flow={{ w.flow }}#ouvrir-{{ w.block }}"><bdi>{{ w.title }}</bdi></a> <span class="hint">{{ w.why }}</span></li>
+{%- endfor %}
+</ol>
+{%- endif %}
+</section>
+{%- if t.doubtful %}
+<div class="warnings"><p>{{ tr.msg("figures-doubtful-why") }}</p></div>
+{%- endif %}
+{%- for flow in t.flows %}
+<section>
+<h2 id="parcours-{{ flow.id }}"><bdi>{{ flow.name }}</bdi>{% if flow.sub %} ({{ tr.msg("canvas-sub") }}){% endif %}</h2>
+<div class="tableau" role="region" aria-labelledby="parcours-{{ flow.id }}" tabindex="0">
+<table class="tags">
+<thead>
+<tr><th scope="col">{{ tr.msg("figures-screen") }}</th><th scope="col">{{ tr.msg("figures-seen") }}</th><th scope="col">{{ tr.msg("figures-next-screen") }}</th><th scope="col">{{ tr.msg("figures-done") }}</th><th scope="col">{{ tr.msg("figures-team") }}</th><th scope="col">{{ tr.msg("figures-left") }}</th><th scope="col">{{ tr.msg("figures-requests") }}</th></tr>
+</thead>
+<tbody>
+{%- for line in flow.lines %}
+<tr><th scope="row"><a href="/bot?version=live&#38;flow={{ flow.id }}#ouvrir-{{ line.block }}"><bdi>{{ line.title }}</bdi></a>{% if line.doubtful %} <span class="mark">{{ tr.msg("figures-doubtful") }}</span>{% endif %}</th>
+{%- for cell in line.cells %}<td>{% if let Some(text) = cell.text %}{% if cell.hidden %}<span class="hint">{{ text }}</span>{% else %}{{ text }}{% endif %}{% else %}<span class="hint" aria-hidden="true">—</span><span class="visually-hidden">{{ tr.msg("figures-not-offered") }}</span>{% endif %}</td>{% endfor %}</tr>
+{%- endfor %}
+</tbody>
+</table>
+</div>
+</section>
+{%- endfor %}
+<section>
+<h2>{{ tr.msg("figures-read") }}</h2>
+<p>{{ says }}</p>
+<p>{{ tr.msg("figures-how") }}</p>
+<p>{{ tr.msg("figures-trust") }}</p>
+</section>
+{%- endmatch %}
+{%- endif %}
+{% endblock %}

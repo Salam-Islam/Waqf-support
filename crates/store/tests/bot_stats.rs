@@ -2,8 +2,10 @@
 
 use std::time::Duration;
 
-use domain::bot::count::Batch;
-use domain::{Timestamp, limits};
+use domain::authz::can_see_bot;
+use domain::bot::count::{Batch, Event};
+use domain::report::Period;
+use domain::{AgentId, Role, Timestamp, limits};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use store::bot_stats::{self, Known};
@@ -185,5 +187,123 @@ async fn ac_p5_t8_stats_purged_after_retention() -> R {
     assert_eq!(store::access_purge::purge(&room.app, late).await?, 2);
     assert_eq!(room.rows().await?, ["2026-12-04 1 fr site 2 shown 1"]);
     assert_eq!(bot_stats::purge(&room.app, Timestamp::from_unix_micros(0)?).await?, 0);
+    Ok(())
+}
+
+impl Room {
+    /// Une autre version, du jour `at` (texte SQL) ; son contenu diffère de toute autre.
+    async fn version(&self, number: i64, origin: &str, at: &str) -> R {
+        sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ('0190a8f0-0000-7000-8000-0000000000ee', 'v@example.org', 'V', 'agent') ON CONFLICT DO NOTHING")
+            .execute(&self.admin)
+            .await?;
+        let sql = format!(
+            "INSERT INTO bot_versions (number, origin, languages, texts, content_digest, record_digest, author_id, created_at)
+             SELECT $1, $2, languages, texts, sha256($1::text::bytea), sha256($1::text::bytea), '0190a8f0-0000-7000-8000-0000000000ee', {at}
+             FROM bot_versions WHERE number = 1"
+        );
+        sqlx::query(sqlx::AssertSqlSafe(sql)).bind(number).bind(origin).execute(&self.admin).await?;
+        Ok(())
+    }
+
+    async fn counter(&self, day: &str, version: i64, event: &str, count: i32) -> R {
+        sqlx::query("INSERT INTO bot_stats_daily VALUES ($1::date, $2, 'fr', 'site', 2, $3, $4)")
+            .bind(day)
+            .bind(version)
+            .bind(event)
+            .bind(count)
+            .execute(&self.admin)
+            .await?;
+        Ok(())
+    }
+
+    /// Les chiffres des quatre semaines d'avant `NOW` (2 au 29 novembre 2026), aux rôles de l'application : « bloc événement
+    /// nombre plafonné », puis « bloc demandes ».
+    async fn figures(&self) -> R<Vec<String>> {
+        let connect = PgPoolOptions::new().after_connect(|conn, _| {
+            Box::pin(async move {
+                sqlx::query("SET ROLE app_ro").execute(conn).await?;
+                Ok(())
+            })
+        });
+        let journal = connect.connect_with((*self.admin.connect_options()).clone()).await?;
+        let agent = AgentId::parse("0190a8f0-0000-7000-8000-0000000000ee")?;
+        let sees = can_see_bot(&testkit::active_principal(agent, Role::Viewer)?)?;
+        let period = Period::ending_before(at(Duration::ZERO)?, 4)?;
+        let (mut conn, mut journal) = (self.app.acquire().await?, journal.acquire().await?);
+        let read = bot_stats::figures(&mut conn, &mut journal, &sees, &period).await?;
+        let mut told: Vec<String> = read
+            .counts
+            .iter()
+            .map(|c| format!("{} {} {} {}", c.block.get(), Event::code(c.event), c.count, c.capped))
+            .collect();
+        told.sort();
+        told.extend(read.requests.iter().map(|(block, n)| format!("{} {n}", block.get())));
+        Ok(told)
+    }
+}
+
+/// Des semaines entières seulement, langues et versions du même bot confondues ; un seul jour au plafond se dit.
+#[tokio::test]
+async fn ac_p5_t8_figures_of_whole_weeks() -> R {
+    let room = room().await?;
+    room.version(2, "publish", "now()").await?;
+    let full = limits::BOT_COUNT_DAY_MAX;
+    for (day, version, event, count) in [
+        ("2026-11-01", 1, "shown", 1_000),
+        ("2026-11-02", 1, "shown", 10),
+        ("2026-11-29", 1, "shown", 20),
+        ("2026-11-29", 2, "shown", 5),
+        ("2026-11-30", 2, "shown", 1_000),
+        ("2026-11-10", 1, "team", full - 1),
+        ("2026-11-11", 1, "next", full),
+        ("2026-11-12", 1, "next", 1),
+    ] {
+        room.counter(day, version, event, count).await?;
+    }
+    assert_eq!(room.figures().await?, ["2 next 5001 true", "2 shown 35 false", "2 team 4999 false"]);
+    Ok(())
+}
+
+/// Les demandes créées depuis un bloc pendant ces semaines, quelle que soit la façon dont on y est venu.
+#[tokio::test]
+async fn ac_p5_t8_requests_counted_by_block() -> R {
+    let room = room().await?;
+    for (at, version, from) in [
+        ("2026-11-01 23:59:59.999999+00", Some(1), Some("1.2.0.b")),
+        ("2026-11-02 00:00:00+00", Some(1), Some("1.2.0.b")),
+        ("2026-11-29 23:59:59.999999+00", Some(1), Some("1.2.0.w")),
+        ("2026-11-15 12:00:00+00", Some(1), Some("1.3.0.d")),
+        ("2026-11-15 12:00:00+00", None, None),
+        ("2026-11-30 00:00:00+00", Some(1), Some("1.3.0.d")),
+    ] {
+        sqlx::query(
+            "WITH c AS (INSERT INTO contacts DEFAULT VALUES RETURNING id)
+             INSERT INTO conversations (contact_id, channel, status, status_since, created_at, bot_version, bot_from)
+             SELECT id, 'widget', 'open', now(), $1::timestamptz, $2, $3 FROM c",
+        )
+        .bind(at)
+        .bind(version)
+        .bind(from)
+        .execute(&room.admin)
+        .await?;
+    }
+    assert_eq!(room.figures().await?, ["2 2", "3 1"]);
+    Ok(())
+}
+
+/// Après un import mis en ligne, les compteurs d'avant désignent d'autres blocs : ils n'entrent plus.
+#[tokio::test]
+async fn ac_p5_t8_figures_restart_after_an_import() -> R {
+    let room = room().await?;
+    room.version(2, "publish", "now() - interval '1 hour'").await?;
+    room.counter("2026-11-10", 1, "shown", 10).await?;
+    room.counter("2026-11-10", 2, "shown", 20).await?;
+    sqlx::query("SELECT audit.audit_append('system', NULL, 'bot.imported', NULL, NULL, '{}')")
+        .execute(&room.app)
+        .await?;
+    assert_eq!(room.figures().await?, ["2 shown 30 false"], "importé, pas encore en ligne");
+    room.version(3, "publish", "now() + interval '1 hour'").await?;
+    room.counter("2026-11-20", 3, "shown", 7).await?;
+    assert_eq!(room.figures().await?, ["2 shown 7 false"]);
     Ok(())
 }

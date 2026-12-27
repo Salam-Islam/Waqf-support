@@ -336,11 +336,17 @@ sécurité de ces gestes (clé d'accès liée au contenu, blocage de 24 heures, 
   ne se corrige plus. `team` dit que le visiteur est allé au formulaire, pas qu'il a écrit. Seuls les blocs qui ont un écran comptent. Un
   compteur s'arrête à 5 000 par jour (`BOT_COUNT_DAY_MAX`) : c'est lui qui rend un chiffre « douteux ». La version, le bloc et la langue sont
   comparés à la version en service ; ce que le visiteur déclare avoir fait ne se prouve pas : une seule adresse peut atteindre un plafond en
-  une demi-journée environ, ou fausser un chiffre sans l'atteindre (à dire à l'écran, P5-T8b). Le choix de la langue ne se compte pas. Le
+  une demi-journée environ, ou fausser un chiffre sans l'atteindre (l'écran le dit). Le choix de la langue ne se compte pas. Le
   formulaire de contact ouvert sans passer par le bot non plus.
-- Affichage : treize semaines entières pour un sujet, quatre ou treize pour un thème, jamais au jour près ; trois issues (réglé, transmis à
-  l'équipe, parti sans répondre) ; « moins de 5 » sous 5 et aucun pourcentage sous 20 affichages, export compris ; à côté des clics, le nombre de
-  demandes réellement créées depuis ce sujet. Les chiffres suivent le sujet renommé ou déplacé ; l'aperçu et la démonstration n'y entrent pas.
+- Affichage : quatre ou treize semaines entières (UTC), jamais au jour près ; quatre issues (vers un autre écran, terminé, vers le formulaire,
+  parti sans suite) ; « moins de 5 » sous 5 et aucun pourcentage sous 20 affichages, export compris ; à côté des clics, le nombre de
+  demandes réellement créées depuis ce bloc. Les chiffres suivent le bloc renommé ou déplacé ; l'aperçu et la démonstration n'y entrent pas.
+- **Existe** (P5-T8b1, `/bot/figures`, `domain::bot::figures`, `web::bot_figures`) : la page « Chiffres du bot », ouverte à qui voit le bot (D7). Un
+  tableau par parcours de la version en ligne, un écran par ligne, dans l'ordre du plan. « À regarder » en montre cinq au plus : les
+  écrans qu'au moins 20 % des visites (20 visites ou plus) quittent sans suite, et les réponses après lesquelles autant vont au
+  formulaire. Quitter une réponse n'est pas compté comme une perte : elle a pu suffire. Un chiffre douteux est marqué et n'entre pas dans cette liste. Un import
+  numérote les blocs à sa façon : dès sa mise en ligne, seules les versions qui gardent cette numérotation s'additionnent. Sans accès au
+  journal d'audit (`app_ro`), qui date les imports, la page dit que les chiffres ne sont pas disponibles.
 - L'identifiant numérique demandé au visiteur ne vit que dans la demande créée.
 - Aucun texte du bot, aucune note, aucune saisie n'entre dans les journaux, l'audit, les messages d'erreur publics ni les emails : seulement des
   numéros et des codes.
@@ -424,7 +430,7 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
   lue s'ouvre d'ici. Puis ce que le bot en préparation demande, vide si rien n'attend : ce qu'une mise en ligne changerait, les articles
   dont la carte ne s'affiche pas en ce moment (pas en ligne, hors période, centre d'aide éteint ; avec les langues), les traductions qui ne suivent plus l'original (la plus ancienne en tête, marquée
   au-delà de 14 jours) et les réponses non vérifiées depuis six mois (183 jours).
-  Une réponse réservée aux agents ou archivée n'entre dans aucune de ces listes. Un texte de la bibliothèque qui ne se lit plus est dit, jamais compté « à jour ». **Prévu** (P5-T8) : thèmes souvent transmis à
+  Une réponse réservée aux agents ou archivée n'entre dans aucune de ces listes. Un texte de la bibliothèque qui ne se lit plus est dit, jamais compté « à jour ». **Prévu** (P5-T8b3) : thèmes souvent transmis à
   l'équipe. Close par « Revue faite » ; sinon rappel à 7 puis 14 jours. Signale une seule personne
   ayant mis en ligne en 90 jours, ou moins de deux administrateurs actifs.
 - **Vocabulaire** : thème, sujet, réponse, changement en attente, version en ligne, mettre en ligne, clé d'accès. Les mots « nœud », « arbre »,
@@ -832,7 +838,7 @@ autorisés se remplit avant l'import.
   attente. « Traductions » : dans quelles langues vérifiées un texte du bloc manque, ou ne suit plus l'original (réponses de la bibliothèque), et
   le compte en tête de page. « Changements » : ce qu'une mise en ligne changerait depuis la version désignée, réponses de la bibliothèque
   comprises ; le détail est dans le panneau du bloc, et ce qu'aucun bloc ne montre (langues, parcours, blocs retirés) en tête de page.
-  **Prévu** : « Chiffres » (P5-T8b).
+  **Prévu** : « Chiffres » (P5-T8b2) ; en attendant, la page `/bot/figures` les donne en tableaux.
 - **Aperçu** : le rendu du bouton public, demandé au serveur après chaque geste, dans un cadre isolé ; langue au choix, bloc affiché teinté sur la
   page, « Recommencer ». Il ne crée ni demande ni chiffre. À la fin, il montre ce que l'équipe reçoit. **Existe** (P5-T5b) : le cadre à côté du
   dessin ou de la liste (le panneau du bloc choisi passe devant ; troisième vue sous 960 px), la langue, « Retour au début » ; un texte manquant nomme le bloc à compléter. Rechargé après chaque geste (P5-T7a). **Prévu** :
