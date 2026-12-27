@@ -225,12 +225,12 @@ fn cited(citations: &[Citation], sources: &[SentSource]) -> Result<(Vec<SourceId
 fn checked(asked: &Asked<'_>, language: Locale, text: &str, times: &[String]) -> Result<String, Blocked> {
     // V4 : les règles d'une réponse écrite par l'équipe (liens nommés vers la liste blanche seulement, aucun signe
     // invisible, ni adresse ni long numéro). Un repère d'adresse web remettrait celle du contact : refusé aussi.
-    ResponseText::parse_input(text, TextKind::Common, asked.allowed).map_err(|error| match error {
+    let parsed = ResponseText::parse_input(text, TextKind::Common, asked.allowed).map_err(|error| match error {
         ResponseError::EmailAddress | ResponseError::Number => Blocked::PersonalData,
         ResponseError::WebAddress | ResponseError::LinkNotAllowed | ResponseError::TooManyLinks => Blocked::Link,
         _ => Blocked::Contract,
     })?;
-    if asked.question.brings_link(text) {
+    if parsed.links().len() > limits::AI_DRAFT_LINKS_MAX || asked.question.brings_link(text) {
         return Err(Blocked::Link);
     }
     let draft = asked.question.restore(text).map_err(|_| Blocked::UnknownTag)?;

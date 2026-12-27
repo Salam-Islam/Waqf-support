@@ -140,9 +140,9 @@ fn ac_p5_t4_screens_follow_the_walk() {
     let views = page.views();
     let bodies: Vec<&Body> = views.iter().map(|v| &v.body).collect();
     assert!(matches!(bodies[0], Body::Buttons(t) if read(t) == "Quel sujet ?"));
-    assert!(matches!(bodies[1], Body::Answer(blocks) if blocks.len() == 2));
+    assert!(matches!(bodies[1], Body::Answer(_, blocks) if blocks.len() == 2));
     assert!(matches!(bodies[2], Body::Team));
-    assert!(matches!(bodies[3], Body::Answer(_)));
+    assert!(matches!(bodies[3], Body::Answer(..)));
     assert!(matches!(bodies[4], Body::Solved));
     assert_eq!(views.len(), 5);
     let said: Vec<Vec<String>> = views.iter().map(|v| v.said.iter().map(read_said).collect()).collect();
@@ -166,6 +166,52 @@ fn ac_p5_t4_screens_follow_the_walk() {
     assert_eq!(shape(&views[2]), pairs(&[("Form", "form"), ("Restart", "#0")]));
     assert_eq!(shape(&views[3]), pairs(&last));
     assert_eq!(shape(&views[4]), pairs(&[("WriteTeam", "form:solved"), ("Restart", "#0")]));
+}
+
+/// Une réponse porte le nom du bouton qui y mène, même après un message, dans la langue de la page ; deux libellés, ou un
+/// chemin sans bouton : aucun nom, jamais celui d'un bouton qu'il n'a pas touché.
+#[test]
+fn ac_p5_t9_answer_named_after_its_button() {
+    let said = text("Voilà.");
+    let names = |graph: &Graph| -> Vec<Option<String>> {
+        let page = screens(graph, f(1), &fr(), |_| Some(&said)).unwrap();
+        let name = |view: &View| match &view.body {
+            Body::Answer(name, _) => Some(name.clone()),
+            _ => None,
+        };
+        page.views().iter().filter_map(name).collect()
+    };
+    let button = |label: &str| Some(label.to_owned());
+    assert_eq!(names(&sample()), [button("Compte"), button("Appel")]);
+    let two = |first: &str, second: &str| {
+        let buttons = vec![tap(first, Some(3)), tap(second, Some(3))];
+        let main = vec![
+            block(1, BlockKind::Start { next: Some(b(2)) }),
+            block(2, BlockKind::Buttons { text: say("Quoi ?"), buttons }),
+            block(3, answer()),
+        ];
+        Graph::new(vec![flow(1, FlowKind::Default, main)]).unwrap()
+    };
+    assert_eq!(names(&two("Un", "Un")), [button("Un")]);
+    assert_eq!(names(&two("Un", "Deux")), [None]);
+    // Un bouton et une question mènent à la même réponse : la question n'a pas de libellé.
+    let ask = BlockKind::Question {
+        name: AnswerName::parse("Ville").unwrap(),
+        answer: AnswerKind::ShortText,
+        text: say("Quelle ville ?"),
+        fallback: Texts::new(Vec::new()).unwrap(),
+        received: Some(b(3)),
+        skipped: Skip::To(None),
+    };
+    let main = vec![
+        block(1, BlockKind::Start { next: Some(b(2)) }),
+        block(2, BlockKind::Buttons { text: say("Quoi ?"), buttons: vec![tap("Un", Some(3)), tap("Deux", Some(4))] }),
+        block(3, answer()),
+        block(4, ask),
+    ];
+    assert_eq!(names(&Graph::new(vec![flow(1, FlowKind::Default, main)]).unwrap()), [None]);
+    let alone = vec![block(1, BlockKind::Start { next: Some(b(2)) }), block(2, answer())];
+    assert_eq!(names(&Graph::new(vec![flow(1, FlowKind::Default, alone)]).unwrap()), [None]);
 }
 
 /// Un parcours dont le premier écran est l'équipe a quand même un écran, sans « Retour au début ».

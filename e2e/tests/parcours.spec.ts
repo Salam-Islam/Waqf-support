@@ -8,8 +8,8 @@ import AxeBuilder from "@axe-core/playwright";
 import { type Page, type TestInfo, expect, test } from "@playwright/test";
 
 const words = {
-  fr: { dir: "ltr", title: "Poser une question", hello: "Bonjour et bienvenue.", theme: "Mon compte", asks: "Que voulez-vous faire avec votre compte ?", topic: "Ouvrir un compte", answer: "Réponse", solved: "C’est réglé", done: "Tant mieux ! Nous restons là si besoin.", restart: "Retour au début", write: "Écrire à l’équipe", form: "Écrire au support" },
-  ar: { dir: "rtl", title: "طرح سؤال", hello: "أهلًا وسهلًا.", theme: "حسابي", asks: "ماذا تريدون أن تفعلوا بحسابكم؟", topic: "فتح حساب", answer: "الجواب", solved: "حُلَّت المشكلة", done: "الحمد لله! نحن هنا إن احتجت إلينا.", restart: "العودة إلى البداية", write: "راسل الفريق", form: "راسل فريق الدعم" },
+  fr: { dir: "ltr", title: "Poser une question", hello: "Bonjour et bienvenue.", theme: "Mon compte", asks: "Que voulez-vous faire avec votre compte ?", topic: "Ouvrir un compte", solved: "C’est réglé", done: "Tant mieux ! Nous restons là si besoin.", restart: "Retour au début", write: "Écrire à l’équipe", form: "Écrire au support" },
+  ar: { dir: "rtl", title: "طرح سؤال", hello: "أهلًا وسهلًا.", theme: "حسابي", asks: "ماذا تريدون أن تفعلوا بحسابكم؟", topic: "فتح حساب", solved: "حُلَّت المشكلة", done: "الحمد لله! نحن هنا إن احتجت إلينا.", restart: "العودة إلى البداية", write: "راسل الفريق", form: "راسل فريق الدعم" },
 } as const;
 type Lang = keyof typeof words;
 
@@ -49,7 +49,7 @@ async function journey(page: Page, info: TestInfo, lang: Lang) {
       await expect(shown.getByRole("heading", { name: w.asks })).toBeVisible();
       await look("theme");
       await link(w.topic).click();
-      await expect(shown.getByRole("heading", { name: w.answer, exact: true })).toBeVisible();
+      await expect(shown.getByRole("heading", { name: w.topic, exact: true })).toBeVisible();
       await look("reponse");
       await page.goBack();
       await expect(shown.getByRole("heading", { name: w.asks })).toBeVisible();

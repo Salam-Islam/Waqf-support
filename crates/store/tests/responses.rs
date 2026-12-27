@@ -186,6 +186,37 @@ async fn ac_p1_t12_corrupt_rows_rejected_on_read() -> R {
     Ok(())
 }
 
+/// Dix liens au texte commun et trois au texte d'email se gardent et se relisent ; un de plus, écrit à la main, est refusé
+/// par la base.
+#[tokio::test]
+async fn ac_p5_t9_ten_links_kept() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let kb = kb(&pool).await?;
+    let link = "[aide](https://example.org/aide) ";
+    let original = translation(&link.repeat(10), Some(&link.repeat(3)))?;
+    let scope = ResponseScope::Public;
+    let new = NewResponse { title: title()?, scope, official: false, origin: locale("fr")?, original };
+    let mut conn = pool.acquire().await?;
+    let id = responses::create(&mut conn, Editor::Kb(&kb), &new, now()?).await?;
+    let read = responses::get(&mut conn, id).await?;
+    let [fr] = read.revisions.as_slice() else { return Err("une seule langue attendue".into()) };
+    let counts = (fr.translation.common().links().len(), fr.translation.email().map(|email| email.links().len()));
+    assert_eq!(counts, (10, Some(3)));
+    for (column, most) in [("body_links", 10), ("email_links", 3)] {
+        for (count, refused) in [(most, None), (most + 1, Some(CHECK_VIOLATION))] {
+            let links = format!("[{}]", vec![r#"{"host":"example.org","path":"/aide"}"#; count].join(","));
+            let sql = if column == "body_links" {
+                "UPDATE response_revisions SET body_links = $1::jsonb"
+            } else {
+                "UPDATE response_revisions SET email_links = $1::jsonb"
+            };
+            let result = sqlx::query(sql).bind(links).execute(&pool).await;
+            assert_eq!(sqlstate(result)?.as_deref(), refused, "{column} {count}");
+        }
+    }
+    Ok(())
+}
+
 /// Lecture bornée : `RESPONSE_LANGUAGES_MAX` langues se lisent, une de plus rend la réponse illisible.
 #[tokio::test]
 async fn ac_p1_t12_languages_bounded_on_read() -> R {

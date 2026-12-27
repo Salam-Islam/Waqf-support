@@ -617,9 +617,9 @@ CREATE TABLE response_revisions (
   lang               text NOT NULL,                 -- code de langue (2 ou 3 lettres)
   revision           integer NOT NULL,              -- 1, 2, 3… par langue
   body               text NOT NULL,                 -- texte commun (1 200 car.), liens en repères `[libellé](lien:N)`
-  body_links         jsonb NOT NULL DEFAULT '[]',   -- [{"host","path"}], 3 au plus
+  body_links         jsonb NOT NULL DEFAULT '[]',   -- [{"host","path"}], 10 au plus (0150 ; 3 avant)
   email_body         text,                          -- texte d'email distinct (5 000 car.), seul à porter des variables
-  email_links        jsonb,
+  email_links        jsonb,                         -- idem, 3 au plus
   source_fr_revision integer,                       -- avant 0053 : révision du français traduite (jamais pour le français)
   source_lang        text GENERATED ALWAYS AS (…'fr' si source_fr_revision…) STORED,
   -- Depuis 0053 (ADR 0022, migration « expand ») : langue et révision de l'original traduit, ensemble, jamais `lang`,

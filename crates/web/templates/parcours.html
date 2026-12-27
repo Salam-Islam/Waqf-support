@@ -97,7 +97,7 @@
 {%- when Body::Buttons(text) %}{% call words(text) %}{% endcall %}</h2>
 {%- when Body::Question with { id, answer, text } %}{% call words(text) %}{% endcall %}</h2>{% call field(rank, id, answer) %}{% endcall %}
 {%- when Body::List(thanks) %}{% call collected(thanks) %}{% endcall %}
-{%- when Body::Answer(blocks) %}{{ tr.msg("bot-answer") }}</h2>
+{%- when Body::Answer(name, blocks) %}{% if let Some(name) = name %}{{ name }}{% else %}{{ tr.msg("bot-answer") }}{% endif %}</h2>
 {%- for block in blocks %}{% match block %}{% when Block::Paragraph(lines) %}<p>{% for line in lines %}{% if !loop.first %}<br>{% endif %}{% call rich(line) %}{% endcall %}{% endfor %}</p>{% when Block::Bullets(lines) %}<ul>{% call list(lines) %}{% endcall %}</ul>{% when Block::Numbered(lines) %}<ol>{% call list(lines) %}{% endcall %}</ol>{% endmatch %}{% endfor %}
 {%- when Body::Solved %}{{ tr.msg("bot-done") }}</h2>
 {%- when Body::Team %}{{ tr.msg("bot-team") }}</h2>

@@ -782,8 +782,10 @@ pub const DUPLICATE_WINDOW: Duration = Duration::from_hours(24);
 pub const RESPONSE_TEXT_MAX_CHARS: usize = 1_200;
 /// Bibliothèque de réponses : texte d'email d'une réponse (variables, formule de politesse), en caractères au plus.
 pub const RESPONSE_EMAIL_TEXT_MAX_CHARS: usize = 5_000;
-/// Bibliothèque de réponses : liens par texte, au plus.
-pub const RESPONSE_LINKS_MAX: usize = 3;
+/// Bibliothèque de réponses : liens du texte commun (macro et bot), au plus. La base la répète (migration 0150).
+pub const RESPONSE_LINKS_MAX: usize = 10;
+/// Bibliothèque de réponses : liens du texte d'email, au plus. La base la répète (migration 0150).
+pub const RESPONSE_EMAIL_LINKS_MAX: usize = 3;
 /// Bibliothèque de réponses : signes diacritiques à la suite sur une même lettre, au plus.
 pub const RESPONSE_MARKS_MAX: usize = 4;
 /// Bibliothèque de réponses : chiffres à la suite (séparateurs retirés) admis ; un de plus ressemble à un numéro.
@@ -1021,6 +1023,8 @@ pub const BOT_TABLE_MAX_BYTES: usize = 256 * KIB;
 const _: () = assert!(BOT_THEMES_MAX * (1 + BOT_TOPICS_PER_THEME_MAX) < BOT_LINES_MAX);
 /// IA (ADR 0025 §1) : plafonds d'un profil de modèle, quel que soit le modèle. Contexte en jetons.
 pub const AI_CONTEXT_TOKENS_CEILING: u32 = 200_000;
+/// IA : liens d'un brouillon, au plus : moins qu'un texte écrit par l'équipe.
+pub const AI_DRAFT_LINKS_MAX: usize = 3;
 /// IA : sortie d'un appel, en jetons, au plus (tient largement sous `AI_REPLY_MAX_BYTES`).
 pub const AI_OUTPUT_TOKENS_CEILING: u32 = 16_000;
 const _: () = assert!(AI_OUTPUT_TOKENS_CEILING as usize * 8 <= AI_REPLY_MAX_BYTES);
