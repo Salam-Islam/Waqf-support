@@ -1,6 +1,7 @@
 //! Question au visiteur (P5-T15b, F-BOT-14, BOT §17, ADR 0027) : le nom que l'équipe donne à la réponse, son type en liste
 //! fermée, et la lecture de ce que le visiteur a saisi, avec les mêmes bornes pour la page et pour le serveur.
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use super::BlockId;
@@ -19,6 +20,19 @@ impl AnswerName {
     /// Nom d'une question qui n'en avait pas (identifiant des formats 1 et 2) : unique, car le numéro du bloc l'est.
     pub fn numbered(id: BlockId) -> Self {
         Self(format!("Réponse {}", id.get()))
+    }
+    /// `name`, sinon « name 2 », « name 3 »… : le premier que `taken`, en minuscules, n'a pas ; raccourci s'il le faut.
+    pub fn free(name: &str, taken: &BTreeSet<String>) -> Result<Self, BotError> {
+        let base = Self::parse(name)?;
+        let numbered = (2..=taken.len() + 2).map(|n| {
+            let end = format!(" {n}");
+            let kept: String =
+                base.0.chars().take(limits::BOT_ANSWER_NAME_MAX_CHARS.saturating_sub(end.len())).collect();
+            format!("{}{end}", kept.trim_end())
+        });
+        // Un nom de plus que de noms pris : l'un d'eux au moins est libre.
+        let free = std::iter::once(base.0.clone()).chain(numbered).find(|name| !taken.contains(&name.to_lowercase()));
+        Self::parse(&free.unwrap_or_default())
     }
     /// Nom vide, pour les preuves Kani seulement (voir `Label::kani_blank`).
     #[cfg(kani)]

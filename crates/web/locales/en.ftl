@@ -2316,3 +2316,5 @@ keep-title = Keep this change
 keep-help = A return removed it from the bot. If you keep it, it will go out with the next publication. Check that it is not what caused the problem.
 keep-what = Change to keep:
 keep-do = Keep this change
+flows-full = The bot already has as many paths as allowed.
+flows-copy-long = A text or an answer name is too long to be copied: shorten it a little, then try again.

@@ -401,6 +401,7 @@ fn ac_p5_t1_graph_ops_codes_without_text() {
         (GraphOp::SetBlock { id: b(3), kind: BlockKind::Team }, "set_block", Some(3)),
         (GraphOp::Link { from: b(1), exit: 0, to: None }, "link", Some(1)),
         (GraphOp::NewFlow { name: name("X"), kind: FlowKind::Default }, "new_flow", None),
+        (GraphOp::CopyFlow { from: f(1), name: name("X"), kind: FlowKind::Default }, "copy_flow", Some(1)),
         (GraphOp::RemoveFlow { id: f(1) }, "remove_flow", Some(1)),
         (
             GraphOp::RestoreFlow { at: 0, flow: sample().graph().flows().first().unwrap().clone() },
@@ -453,6 +454,11 @@ fn any_op() -> impl Strategy<Value = GraphOp> {
         (0usize..3).prop_map(|k| GraphOp::NewFlow {
             name: name("Nouveau"),
             kind: [site(), FlowKind::Default, FlowKind::Sub { exits: vec![name("Fin")] }].get(k).unwrap().clone(),
+        }),
+        (1u32..6, any::<bool>()).prop_map(|(n, sub)| GraphOp::CopyFlow {
+            from: f(n),
+            name: name("Copie"),
+            kind: if sub { FlowKind::Sub { exits: vec![name("Fin")] } } else { site() },
         }),
         (1u32..6).prop_map(|n| GraphOp::RemoveFlow { id: f(n) }),
         (1u32..6, 0usize..5).prop_map(|(n, to)| GraphOp::MoveFlow { id: f(n), to }),
@@ -652,4 +658,106 @@ proptest! {
         prop_assert_eq!((draft.next_block(), draft.next_flow()), (blocks, flows));
         prop_assert_eq!(draft.graph(), &end);
     }
+}
+
+/// Le parcours 1 de [`sample`], où une question (9) est citée par le message (10) qui la suit.
+#[cfg(test)]
+fn asking(answer: &str, text: &str) -> GraphDraft {
+    let cites =
+        BlockKind::Message { text: Texts::new(vec![(fr(), Message::parse(text).unwrap())]).unwrap(), next: Some(b(4)) };
+    let mut draft = sample();
+    for op in [
+        GraphOp::NewBlock { flow: f(1), kind: question(answer, None, Some(b(4))) },
+        GraphOp::NewBlock { flow: f(1), kind: cites },
+        GraphOp::Link { from: b(9), exit: 0, to: Some(b(10)) },
+        GraphOp::Link { from: b(2), exit: 0, to: Some(b(9)) },
+    ] {
+        draft = draft.decide(op).unwrap().0;
+    }
+    draft
+}
+
+#[cfg(test)]
+fn app() -> FlowKind {
+    FlowKind::Main(Trigger { channels: vec![Channel::App], paths: vec![], locales: vec![] })
+}
+
+#[test]
+fn ac_p5_t12_copied_flow_has_its_own_blocks() {
+    let draft = asking("Prénom", "Merci {{9}}.");
+    let next = round_trip(&draft, GraphOp::CopyFlow { from: f(1), name: name("Application"), kind: app() });
+    // Juste avant le parcours par défaut : ceux d'avant gardent leurs visiteurs.
+    let ids: Vec<FlowId> = next.graph().flows().iter().map(|fl| fl.id).collect();
+    assert_eq!(ids, [f(1), f(4), f(2), f(3)]);
+    let source = draft.graph().flows().first().unwrap();
+    assert_eq!(next.graph().flows().first(), Some(source), "l'original ne change pas");
+    let copy = next.graph().flows().get(1).unwrap();
+    assert_eq!((copy.name.as_str(), &copy.kind), ("Application", &app()));
+    let answer = source.blocks.get(2).unwrap().kind.clone();
+    let cites = BlockKind::Message {
+        text: Texts::new(vec![(fr(), Message::parse("Merci {{15}}.").unwrap())]).unwrap(),
+        next: Some(b(14)),
+    };
+    let expected = [
+        block(11, BlockKind::Start { next: Some(b(12)) }),
+        block(12, buttons(&[Some(15), Some(14)])),
+        block(13, answer),
+        block(14, BlockKind::Team),
+        block(15, question("Prénom 2", Some(b(16)), Some(b(14)))),
+        block(16, cites),
+    ];
+    assert_eq!(copy.blocks, expected);
+    assert_eq!((next.next_block(), next.next_flow()), (17, 5));
+}
+
+#[test]
+fn ac_p5_t12_copied_flow_calls_the_same_sub_flow() {
+    let goto = BlockKind::GoTo { flow: f(3), exits: vec![Some(b(3))] };
+    let (draft, _) = sample().decide(GraphOp::SetBlock { id: b(4), kind: goto }).unwrap();
+    let next = round_trip(&draft, GraphOp::CopyFlow { from: f(1), name: name("Application"), kind: app() });
+    let copy = next.graph().flows().get(1).unwrap();
+    assert_eq!(copy.blocks.get(3), Some(&block(12, BlockKind::GoTo { flow: f(3), exits: vec![Some(b(11))] })));
+}
+
+#[test]
+fn ac_p5_t12_copied_sub_flow_keeps_its_exits() {
+    let sub = |exits: &[&str]| FlowKind::Sub { exits: exits.iter().map(|t| name(t)).collect() };
+    let copy = |kind| GraphOp::CopyFlow { from: f(3), name: name("Autre"), kind };
+    let next = round_trip(&sample(), copy(sub(&["Terminé"])));
+    let added = next.graph().flows().last().unwrap();
+    assert_eq!((added.id, &added.kind), (f(4), &sub(&["Terminé"])));
+    assert_eq!(added.blocks.get(1), Some(&block(10, BlockKind::SubEnd { exit: 0 })));
+    assert_eq!(sample().decide(copy(sub(&["Un", "Deux"]))), Err(GraphOpError::ExitCount));
+    // Une fin n'a de sens que dans un sous-parcours.
+    assert_eq!(sample().decide(copy(app())), Err(GraphOpError::Graph(GraphError::Exits(b(10)))));
+}
+
+#[test]
+fn ac_p5_t12_copy_refused_without_effect() {
+    let copy = |from: u32, kind| GraphOp::CopyFlow { from: f(from), name: name("Autre"), kind };
+    let draft = sample();
+    assert_eq!(draft.decide(copy(9, app())), Err(GraphOpError::Unknown));
+    let second = draft.decide(copy(1, FlowKind::Default));
+    assert_eq!(second, Err(GraphOpError::Graph(GraphError::DefaultMisplaced(f(4)))));
+    let last = GraphDraft::new(draft.graph().clone(), 0, u32::MAX, 4).unwrap();
+    assert_eq!(last.decide(copy(1, app())), Err(GraphOpError::Exhausted));
+    let last = GraphDraft::new(draft.graph().clone(), 0, 9, u32::MAX).unwrap();
+    assert_eq!(last.decide(copy(1, app())), Err(GraphOpError::Exhausted));
+    // « {{9}} » devient « {{15}} » : un caractère de trop pour un texte à sa limite.
+    let full = format!("{}{{{{9}}}}", "a".repeat(limits::BOT_MESSAGE_MAX_CHARS - 5));
+    assert_eq!(asking("Prénom", &full).decide(copy(1, app())), Err(GraphOpError::CopyText(b(10))));
+}
+
+#[test]
+fn ac_p5_t12_free_answer_name() {
+    let taken = |names: &[&str]| names.iter().map(|t| (*t).to_owned()).collect();
+    let free = |name: &str, names: &[&str]| AnswerName::free(name, &taken(names)).unwrap().as_str().to_owned();
+    assert_eq!(free("Ville", &["prénom"]), "Ville");
+    assert_eq!(free("Prénom", &["prénom"]), "Prénom 2");
+    assert_eq!(free("Prénom", &["prénom", "prénom 2", "prénom 3"]), "Prénom 4");
+    // Déjà à la limite : raccourci, sans blanc avant le numéro.
+    let long = format!("{} b", "a".repeat(limits::BOT_ANSWER_NAME_MAX_CHARS - 2));
+    let kept = format!("{} 2", "a".repeat(limits::BOT_ANSWER_NAME_MAX_CHARS - 2));
+    assert_eq!(free(&long, &[&long]), kept);
+    assert!(AnswerName::free(" ", &taken(&[])).is_err());
 }

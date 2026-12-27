@@ -3,8 +3,8 @@
 //! inventés.
 
 use domain::authz::{CanEditBot, can_edit_bot};
-use domain::bot::graph::Filing;
 use domain::bot::graph::{AnswerKind, AnswerName, BlockId, BlockKind, Button, FlowId, GraphDraft, GraphOp, Skip};
+use domain::bot::graph::{Filing, FlowKind, PathPrefix, Trigger};
 use domain::bot::graph_ready::{GraphCode as Code, GraphFinding as Finding, GraphPlace as Place};
 use domain::bot::{Label, Level, Message, Texts};
 use domain::catalogue::CatalogueCode;
@@ -417,5 +417,24 @@ async fn ac_p5_t11_check_draft_reads_findings() -> R {
     sqlx::query("UPDATE response_revisions SET body = E'\\x01'").execute(&pool).await?;
     let seen = bot_review::check_draft(&mut conn, &cap, &first, &allowed()?).await?.ok_or("brouillon")?;
     assert_eq!((seen.draft.graph(), seen.findings), (graph.graph(), None));
+    Ok(())
+}
+
+/// Un parcours visible sur une page se met en ligne si la page est sous un début de la liste du serveur, et seulement là.
+#[tokio::test]
+async fn ac_p5_t12_flow_page_checked_against_allowed_links() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut draft = plan(R2, "Connexion")?;
+    let paths = [PathPrefix::parse("/compte/aide")?, PathPrefix::parse("/comptes")?];
+    for (name, path) in ["Compte", "Comptes"].into_iter().zip(paths) {
+        let kind = FlowKind::Main(Trigger { channels: vec![], paths: vec![path], locales: vec![] });
+        draft = draft.decide(GraphOp::NewFlow { name: Label::parse(name)?, kind })?.0;
+    }
+    setup(&pool, &draft).await?;
+    let refused: Vec<_> = errors(&review(&pool, &["fr", "en"], &allowed()?).await?)
+        .into_iter()
+        .filter(|(code, _)| *code == Code::PathNotAllowed)
+        .collect();
+    assert_eq!(refused, [(Code::PathNotAllowed, Place::Flow(FlowId::new(3)?))]);
     Ok(())
 }
