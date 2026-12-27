@@ -12,6 +12,7 @@ use domain::bot::graph::{Block, BlockId, BlockKind, Filing, Flow, FlowId, FlowKi
 use domain::bot::{Message, Piece, Texts};
 use domain::conversation::Priority;
 use domain::{ArticleId, BotListId, Locale, ResponseId, TagId};
+use store::bot_layout::{Offset, Offsets};
 
 use crate::bot_faults::{Faults, Told};
 use crate::bot_layers::{Mark, Shades};
@@ -95,6 +96,9 @@ pub(crate) struct Card {
     pub(crate) id: u32,
     pub(crate) x: usize,
     pub(crate) y: usize,
+    /// Écart avec sa place calculée, dans le sens de lecture : ce que l'on voit, puis ce qui est gardé ; nul : jamais déplacé.
+    pub(crate) offset: Offset,
+    pub(crate) kept: Offset,
     pub(crate) height: usize,
     pub(crate) icon: &'static str,
     pub(crate) kind: String,
@@ -117,14 +121,25 @@ pub(crate) struct Card {
     pub(crate) next: String,
 }
 
-/// Un parcours dessiné ; `links` : l'attribut `d` de chaque lien.
+/// Un lien dessiné : ses deux blocs, la hauteur de son départ dans le premier, et son tracé (attribut `d`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Wire {
+    pub(crate) from: u32,
+    pub(crate) to: u32,
+    pub(crate) out: usize,
+    pub(crate) path: String,
+}
+
+/// Un parcours dessiné.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Canvas {
     pub(crate) width: usize,
     pub(crate) height: usize,
     pub(crate) card_width: usize,
     pub(crate) cards: Vec<Card>,
-    pub(crate) links: Vec<String>,
+    /// Hauteur d'une arrivée dans son bloc.
+    pub(crate) into: usize,
+    pub(crate) links: Vec<Wire>,
 }
 
 /// Icône et nom d'une sorte de bloc.
@@ -335,6 +350,8 @@ impl<'a> Reader<'a> {
             id: block.id.get(),
             x: 0,
             y: 0,
+            offset: Offset::default(),
+            kept: Offset::default(),
             height,
             icon,
             kind: kind_name,
@@ -351,8 +368,57 @@ impl<'a> Reader<'a> {
     }
 }
 
+impl Canvas {
+    /// Au moins un bloc est hors de sa place calculée : « Ranger » sert à quelque chose.
+    pub(crate) fn moved(&self) -> bool {
+        self.cards.iter().any(|card| card.kept != Offset::default())
+    }
+}
+
+/// Où va chaque bloc déplacé, sans tenir compte des bords ; posé sur un autre, il va juste au-dessus ou juste au-dessous, au plus près. `cards` :
+/// numéro, place calculée et hauteur.
+fn settle(cards: &[(BlockId, (i32, i32), i32)], offsets: &Offsets) -> BTreeMap<BlockId, (i32, i32)> {
+    let (wide, apart) = (signed(WIDTH), signed(STACK));
+    let own = |id: &BlockId| offsets.get(id).filter(|offset| **offset != Offset::default());
+    let still = cards.iter().filter(|(id, ..)| own(id).is_none());
+    let mut taken: Vec<((i32, i32), i32)> = still.map(|(_, at, height)| (*at, *height)).collect();
+    let mut out = BTreeMap::new();
+    for (id, (x, y), height) in cards {
+        let Some(offset) = own(id) else { continue };
+        let x = x + offset.x();
+        taken.sort_unstable_by_key(|((_, top), _)| *top);
+        let wanted = y + offset.y();
+        // Toujours dans le même sens, chaque bloc gêneur ne sert qu'une fois : on finit sous le dernier, ou au-dessus du premier.
+        let over = |y: i32, top: i32, tall: i32| y < top + tall && top < y + height;
+        let beside =
+            || taken.iter().filter(|((left, _), _)| (left - x).abs() < wide).map(|((_, top), tall)| (*top, *tall));
+        let (mut below, mut above) = (wanted, wanted);
+        for (top, tall) in beside() {
+            below = if over(below, top, tall) { top + tall + apart } else { below };
+        }
+        for (top, tall) in beside().rev() {
+            above = if over(above, top, tall) { top - apart - height } else { above };
+        }
+        let y = if wanted - above < below - wanted { above } else { below };
+        taken.push(((x, y), *height));
+        out.insert(*id, (x, y));
+    }
+    out
+}
+
+fn signed(n: usize) -> i32 {
+    i32::try_from(n).unwrap_or(i32::MAX)
+}
+
+fn unsigned(n: i32) -> usize {
+    usize::try_from(n).unwrap_or(0)
+}
+
 /// Un lien en cours de tracé, d'une colonne à la suivante ; tout est compté de gauche à droite, le miroir vient à l'écriture.
 struct Link {
+    source: BlockId,
+    /// Hauteur du départ dans son bloc.
+    out: usize,
     from: usize,
     to: usize,
     target: BlockId,
@@ -406,8 +472,8 @@ fn lanes(links: &[&Link], gaps: &[(usize, usize)]) -> BTreeMap<BlockId, usize> {
     out
 }
 
-/// Le parcours dessiné : une colonne par étape, chaque colonne centrée.
-pub(crate) fn draw(reader: &Reader<'_>, faults: &Faults, shades: &Shades) -> Option<Canvas> {
+/// Le parcours dessiné : une colonne par étape, chaque colonne centrée ; puis les blocs déplacés à la main, reliés tout droit.
+pub(crate) fn draw(reader: &Reader<'_>, faults: &Faults, shades: &Shades, offsets: &Offsets) -> Option<Canvas> {
     let Reader { graph, flow, tr, .. } = reader;
     let mut placed: Vec<_> = layout(graph, flow.id)?
         .into_iter()
@@ -430,15 +496,34 @@ pub(crate) fn draw(reader: &Reader<'_>, faults: &Faults, shades: &Shades) -> Opt
         let bottom = bottoms.get(&cell.column).copied().unwrap_or(tallest);
         card.y += EDGE + (tallest - bottom) / 2;
     }
-    let (width, height) = (MARGINS + bottoms.len() * STEP - GAP, tallest + MARGINS);
+    let grid = (MARGINS + bottoms.len() * STEP - GAP, tallest + MARGINS);
+    let sizes: Vec<_> = placed
+        .iter()
+        .map(|(_, card, block)| (block.id, (signed(card.x), signed(card.y)), signed(card.height)))
+        .collect();
+    let moved = settle(&sizes, offsets);
+    // Un bloc sorti par le haut ou par le début pousse tout le dessin d'autant.
+    let ends = |id: &BlockId| sizes.iter().find(|(known, ..)| known == id).map_or(0, |(.., height)| *height);
+    let first = |least: Option<i32>| unsigned(signed(EDGE) - least.unwrap_or(i32::MAX).min(signed(EDGE)));
+    let (sx, sy) = (first(moved.values().map(|(x, _)| *x).min()), first(moved.values().map(|(_, y)| *y).min()));
+    let right = moved.values().map(|(x, _)| unsigned(x + signed(WIDTH + EDGE))).max().unwrap_or(0);
+    let low = moved.iter().map(|(id, (_, y))| unsigned(y + ends(id) + signed(EDGE))).max().unwrap_or(0);
+    let (width, height) = (grid.0.max(right) + sx, grid.1.max(low) + sy);
     // En arabe, tout se lit de droite à gauche : le dessin se retourne d'un bloc.
-    let mirror = |x: usize| if tr.dir() == "rtl" { width - x } else { x };
+    let mirror = |x: usize| if tr.dir() == "rtl" { width - (x + sx) } else { x + sx };
     let left = |column: usize| EDGE + column * STEP;
     // Du bord d'une colonne à celui de la suivante : entre les deux, il n'y a jamais de bloc.
     let curve = |column: usize, from: usize, to: usize| {
         let (start, end) = (left(column) + WIDTH, left(column + 1));
         let [b, c, d] = [start + GAP / 2, end - GAP / 2, end].map(mirror);
-        format!("C{b} {from} {c} {to} {d} {to}")
+        format!("C{b} {} {c} {} {d} {}", from + sy, to + sy, to + sy)
+    };
+    // Le même calcul que `waqf-canevas.js` pendant un glisser.
+    let direct = |(x1, y1): (i32, i32), (x2, y2): (i32, i32)| {
+        let bend = ((x2 - x1).abs() / 2).clamp(signed(GAP / 2), signed(STEP / 2));
+        let flip = |x: i32| if tr.dir() == "rtl" { signed(width) - (x + signed(sx)) } else { x + signed(sx) };
+        let (y1, y2) = (y1 + signed(sy), y2 + signed(sy));
+        format!("M{} {y1}C{} {y1} {} {y2} {} {y2}", flip(x1), flip(x1 + bend), flip(x2 - bend), flip(x2))
     };
     let entry: BTreeMap<BlockId, (usize, usize)> =
         placed.iter().map(|(cell, card, block)| (block.id, (cell.column, card.y + HEAD_MIDDLE))).collect();
@@ -451,8 +536,8 @@ pub(crate) fn draw(reader: &Reader<'_>, faults: &Faults, shades: &Shades) -> Opt
             } else {
                 card.y + card.height + EXIT_BASE - (card.exits.len() - rank) * EXIT
             };
-            let path = format!("M{} {y}", mirror(card.x + WIDTH));
-            links.push(Link { from: cell.column, to, target, y, end, path });
+            let path = format!("M{} {}", mirror(card.x + WIDTH), y + sy);
+            links.push(Link { source: block.id, out: y - card.y, from: cell.column, to, target, y, end, path });
         }
     }
     // Un lien va toujours vers une colonne suivante (`layout`) ; celles qu'il traverse se passent entre deux blocs.
@@ -477,9 +562,31 @@ pub(crate) fn draw(reader: &Reader<'_>, faults: &Faults, shades: &Shades) -> Opt
             link.y = y;
         }
     }
-    let links = links.into_iter().map(|link| link.path).collect();
-    let cards = placed.into_iter().map(|(_, card, _)| Card { x: mirror(card.x).min(mirror(card.x + WIDTH)), ..card });
-    Some(Canvas { width, height, card_width: WIDTH, cards: cards.collect(), links })
+    let at = |id: BlockId| {
+        let grid = || sizes.iter().find(|(known, ..)| *known == id).map(|(_, at, _)| *at);
+        moved.get(&id).copied().or_else(grid).unwrap_or_default()
+    };
+    let links = links.into_iter().map(|link| {
+        let ((x1, y1), (x2, y2)) = (at(link.source), at(link.target));
+        let loose = moved.contains_key(&link.source) || moved.contains_key(&link.target);
+        let path = if loose {
+            direct((x1 + signed(WIDTH), y1 + signed(link.out)), (x2, y2 + signed(HEAD_MIDDLE)))
+        } else {
+            link.path
+        };
+        Wire { from: link.source.get(), to: link.target.get(), out: link.out, path }
+    });
+    let links = links.collect();
+    let cards = placed.into_iter().map(|(_, card, block)| {
+        let (x, y) = at(block.id);
+        // Où il est vraiment : la page repart de là.
+        let offset = Offset::new(x - signed(card.x), y - signed(card.y)).unwrap_or_default();
+        let x = unsigned(x + signed(sx));
+        let x = if tr.dir() == "rtl" { width - x - WIDTH } else { x };
+        let kept = offsets.get(&block.id).copied().unwrap_or_default();
+        Card { x, y: unsigned(y + signed(sy)), offset, kept, ..card }
+    });
+    Some(Canvas { width, height, card_width: WIDTH, cards: cards.collect(), into: HEAD_MIDDLE, links })
 }
 
 #[cfg(test)]
@@ -487,7 +594,9 @@ mod tests {
     use domain::bot::graph::{AnswerKind, AnswerName, BlockId, BlockKind, FlowId, GraphDraft, Skip};
     use domain::response::AllowedLinks;
 
-    use super::{Canvas, EXIT, HEAD, Link, Names, Reader, STACK, WIDTH, draw, lanes, spread};
+    use store::bot_layout::{Offset, Offsets};
+
+    use super::{Canvas, EXIT, HEAD, Link, Names, Reader, STACK, WIDTH, draw, lanes, settle, signed, spread};
     use crate::bot_faults::Faults;
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -500,13 +609,13 @@ mod tests {
         let i18n = crate::i18n::I18n::load()?;
         let (names, tr) = (Names::default(), i18n.of_address(lang));
         let reader = Reader::new(draft.graph(), FlowId::new(1)?, &names, &tr).ok_or("parcours inconnu")?;
-        Ok(draw(&reader, faults, &crate::bot_layers::Shades::default()).ok_or("sans dessin")?)
+        Ok(draw(&reader, faults, &crate::bot_layers::Shades::default(), &Offsets::new()).ok_or("sans dessin")?)
     }
 
     /// Un lien passe derrière un bloc : points de chaque trait, un tous les vingtièmes. Un bout de lien touche le bord, sans entrer.
     fn hidden(canvas: &Canvas) -> R<Vec<String>> {
         let mut found = Vec::new();
-        for link in &canvas.links {
+        for link in canvas.links.iter().map(|link| &link.path) {
             let mut at = (0.0_f64, 0.0_f64);
             let mut points = Vec::new();
             for step in link.replace('C', "|C").replace('H', "|H").split('|') {
@@ -579,7 +688,7 @@ mod tests {
                 sound(&canvas);
                 assert!(canvas.cards.iter().all(|card| card.fault.is_some() == (card.id % 3 == 0)));
                 assert_eq!(hidden(&canvas)?, Vec::<String>::new(), "{size} blocs, {lang}");
-                long += canvas.links.iter().filter(|link| link.contains('H')).count();
+                long += canvas.links.iter().filter(|link| link.path.contains('H')).count();
             }
         }
         assert!(long > 500, "trop peu de liens longs : {long}");
@@ -608,7 +717,7 @@ mod tests {
     fn ac_p5_t11_long_link_takes_the_nearest_gap() -> R {
         let target = BlockId::new(9)?;
         for (y, end, told) in [(110, 110, 88), (135, 135, 152), (110, 300, 152)] {
-            let link = Link { from: 0, to: 2, target, y, end, path: String::new() };
+            let link = Link { source: target, out: 0, from: 0, to: 2, target, y, end, path: String::new() };
             assert_eq!(lanes(&[&link], &[(0, 100), (140, 300)]).get(&target), Some(&told));
         }
         let fr = [domain::Locale::parse("fr")?];
@@ -627,7 +736,7 @@ mod tests {
         let canvas = drawn(&draft, "fr")?;
         let third = canvas.cards.iter().find(|card| card.id == 3).ok_or("bloc 3")?;
         let below = format!(" {}H{}", third.y + third.height + STACK / 2, third.x + WIDTH);
-        assert!(canvas.links.iter().any(|link| link.contains(&below)), "{below} : {:?}", canvas.links);
+        assert!(canvas.links.iter().any(|link| link.path.contains(&below)), "{below} : {:?}", canvas.links);
         // Celui qui arrive dans la colonne par le même vide ne le pousse pas non plus.
         let message = |next| -> R<_> { Ok(BlockKind::Message { text: text()?, next: to(next)? }) };
         let draft = testkit::bot::single_flow(vec![
@@ -641,7 +750,7 @@ mod tests {
         let canvas = drawn(&draft, "fr")?;
         let upper = canvas.cards.iter().find(|card| card.id == 4).ok_or("bloc 4")?;
         let between = format!(" {}H{}", upper.y + upper.height + STACK / 2, upper.x + WIDTH);
-        assert!(canvas.links.iter().any(|link| link.contains(&between)), "{between} : {:?}", canvas.links);
+        assert!(canvas.links.iter().any(|link| link.path.contains(&between)), "{between} : {:?}", canvas.links);
         Ok(())
     }
 
@@ -667,7 +776,7 @@ mod tests {
         assert_eq!(at, [(1, 40, 97, 38), (2, 360, 43, 146), (3, 680, 40, 90), (4, 680, 154, 38)]);
         // Du Début à l'en-tête des boutons, puis de chaque bouton, à mi-hauteur de sa ligne, à son bloc.
         assert_eq!(
-            canvas.links,
+            canvas.links.iter().map(|link| link.path.as_str()).collect::<Vec<_>>(),
             ["M272 113C316 113 316 59 360 59", "M592 142C636 142 636 56 680 56", "M592 170C636 170 636 170 680 170",]
         );
         Ok(())
@@ -682,7 +791,7 @@ mod tests {
         for (a, b) in fr.cards.iter().zip(&ar.cards) {
             assert_eq!((a.id, a.y, a.x + WIDTH), (b.id, b.y, fr.width - b.x));
         }
-        assert_eq!(ar.links.first().map(String::as_str), Some("M680 113C636 113 636 59 592 59"));
+        assert_eq!(ar.links.first().map(|link| link.path.as_str()), Some("M680 113C636 113 636 59 592 59"));
         Ok(())
     }
 
@@ -781,6 +890,90 @@ mod tests {
         assert_eq!(canvas.links.len(), linked);
         for card in &canvas.cards {
             assert!(card.height >= HEAD + card.exits.len() * EXIT, "{card:?}");
+        }
+        Ok(())
+    }
+
+    /// Un bloc déplacé garde son écart, ses liens le suivent tout droit, et le dessin s'agrandit de tous les côtés.
+    #[test]
+    fn ac_p5_t7_moved_block_keeps_its_offset() -> R {
+        let draft = testkit::bot::small("0190a8f0-0000-7000-8000-00000000000a")?;
+        let (names, i18n) = (Names::default(), crate::i18n::I18n::load()?);
+        let at = |id, x, y| -> R<Offsets> { Ok([(BlockId::new(id)?, Offset::new(x, y).ok_or("loin")?)].into()) };
+        let place = |lang: &str, offsets: &Offsets| -> R<Canvas> {
+            let tr = i18n.of_address(lang);
+            let reader = Reader::new(draft.graph(), FlowId::new(1)?, &names, &tr).ok_or("parcours inconnu")?;
+            let shades = crate::bot_layers::Shades::default();
+            Ok(draw(&reader, &Faults::default(), &shades, offsets).ok_or("sans dessin")?)
+        };
+        let still = place("fr", &Offsets::new())?;
+        let find = |canvas: &Canvas, id| canvas.cards.iter().find(|card| card.id == id).cloned().ok_or("bloc");
+        // Le Début, par le haut et par la gauche : tout le reste descend et recule d'autant.
+        let moved = place("fr", &at(1, -80, -200)?)?;
+        let (start, next) = (find(&moved, 1)?, find(&moved, 2)?);
+        assert_eq!((start.x, start.y, (start.offset.x(), start.offset.y())), (40, 40, (-80, -200)));
+        assert_eq!((next.x, next.y, next.offset), (360 + 80, 43 + 143, Offset::default()));
+        assert_eq!((moved.width, moved.height), (still.width + 80, still.height + 143));
+        assert_eq!(moved.links.first().map(|l| l.path.as_str()), Some("M272 56C356 56 356 202 440 202"));
+        assert!(moved.moved() && !still.moved());
+        // Les liens que rien n'a touchés gardent leur tracé.
+        assert_eq!(moved.links.get(1).map(|l| l.path.as_str()), Some("M672 285C716 285 716 199 760 199"));
+        let turned = place("ar", &at(1, -80, -200)?)?;
+        let paths: Vec<_> = turned.links.iter().take(2).map(|l| l.path.as_str()).collect();
+        assert_eq!(paths, ["M760 56C676 56 676 202 592 202", "M360 285C316 285 316 199 272 199"]);
+        // La hauteur ajoutée en bas est celle du bloc descendu, pas d'un autre.
+        assert_eq!(place("fr", &at(2, 0, 400)?)?.height, 443 + 146 + 40);
+        // Deux blocs tout proches : le lien garde sa courbe.
+        let near = place("fr", &at(1, 40, 0)?)?;
+        assert_eq!(near.links.first().map(|l| l.path.as_str()), Some("M312 113C356 113 316 59 360 59"));
+        // Loin à droite et en bas ; en arabe, le même dessin retourné.
+        let (fr, ar) = (place("fr", &at(4, 400, 304)?)?, place("ar", &at(4, 400, 304)?)?);
+        assert_eq!((fr.width, fr.height), (1080 + 232 + 40, 458 + 38 + 40));
+        for (a, b) in fr.cards.iter().zip(&ar.cards) {
+            assert_eq!((a.id, a.y, a.x + WIDTH, a.offset), (b.id, b.y, fr.width - b.x, b.offset));
+        }
+        assert_eq!(ar.links.get(2).map(|l| l.path.as_str()), Some("M760 170C600 170 432 474 272 474"));
+        // Posé sur un autre bloc, il va juste au-dessus ou juste au-dessous, au plus près ; la page repart de là, et la place
+        // demandée reste gardée.
+        let over = find(&place("fr", &at(4, -300, 10)?)?, 4)?;
+        assert_eq!((over.x, over.y, over.offset.y(), over.kept.y()), (380, 43 + 146 + 24, 59, 10));
+        let over = find(&place("fr", &at(4, -300, -60)?)?, 4)?;
+        assert_eq!((over.y, over.offset.y(), over.kept.y()), (40, 43 - 24 - 38 - 154, -60));
+        // Plusieurs blocs jetés au même endroit : aucun n'en cache un autre.
+        for y in (-200..=200).step_by(40) {
+            let heap: Offsets = [at(1, 640, y)?, at(2, 300, y / 2)?, at(4, 0, -y)?].into_iter().flatten().collect();
+            let cards = place("fr", &heap)?.cards;
+            for (n, a) in cards.iter().enumerate() {
+                for b in cards.iter().skip(n + 1) {
+                    let aside = a.x.abs_diff(b.x) >= WIDTH;
+                    assert!(aside || a.y + a.height <= b.y || b.y + b.height <= a.y, "{y} : {a:?} {b:?}");
+                }
+            }
+        }
+        // Un bloc qui a seulement été poussé peut encore se ranger.
+        assert!(place("fr", &at(4, 0, -20)?)?.moved());
+        Ok(())
+    }
+
+    /// Un bloc de 40 posé près d'un bloc de 50, à 100 du haut : ce qui se touche ne se cache pas ; à égale distance, dessous.
+    #[test]
+    fn ac_p5_t7_moved_block_touches_without_hiding() -> R {
+        let (one, two, wide) = (BlockId::new(1)?, BlockId::new(2)?, signed(WIDTH));
+        let cards = [(one, (0, 0), 40), (two, (0, 100), 50)];
+        for (x, y, top) in [
+            (0, 150, 150),
+            (0, 149, 174),
+            (0, 60, 60),
+            (0, 61, 36),
+            (0, 104, 36),
+            (0, 105, 174),
+            (wide, 105, 105),
+            (-wide, 105, 105),
+            (wide - 1, 105, 174),
+            (1 - wide, 105, 174),
+        ] {
+            let offsets = [(one, Offset::new(x, y).ok_or("loin")?)].into();
+            assert_eq!(settle(&cards, &offsets), [(one, (x, top))].into(), "{x}, {y}");
         }
         Ok(())
     }

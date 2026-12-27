@@ -1,6 +1,7 @@
-// Dessin d'un parcours du bot (P5-T11) : pose chaque bloc à la place calculée par le serveur (`web::bot_canvas`), puis
+// Dessin d'un parcours du bot (P5-T11, P5-T7f) : pose chaque bloc à la place calculée par le serveur (`web::bot_canvas`), puis
 // déplacement, zoom, « Tout voir », mini-carte, et les flèches du clavier qui suivent les liens. La page défile pour de vrai
-// (`#toile`) : molette, doigts et barres de défilement marchent sans rien écrire ici. Rien n'est enregistré.
+// (`#toile`) : molette, doigts et barres de défilement marchent sans rien écrire ici. Seule la place d'un bloc déplacé se garde, par
+// `waqf-gestes.js`.
 "use strict";
 {
   const MIN = 0.25;
@@ -14,7 +15,30 @@
   const byId = (id) => document.getElementById(id);
   // Gardés quand un geste remplace la page (`waqf-gestes.js`) : le zoom, et où se trouvait à l'écran le bloc que l'on regardait.
   let [kept, place, watching, stop] = [null, null, null, null];
-  let remember = () => {};
+  let [remember, follow, abandon] = [() => {}, () => {}, () => {}];
+  // Blocs déplacés, en attente de la réponse du serveur : leur écart avec la place calculée, dans le sens de lecture, en pixels.
+  const [GRID, NUDGE, FARTHEST] = [8, 40, 20_000];
+  const wish = new Map();
+  let [nudged, timer] = [null, null];
+  // `moves` : `[bloc, écart voulu, écart d'avant]` ; `back` défera d'un seul « Annuler ».
+  const hope = (moves) => {
+    for (const [block, to] of moves) wish.set(block, to);
+    return () => {
+      for (const [block, to] of moves) if (wish.get(block) === to) wish.delete(block);
+    };
+  };
+  const send = (id, moves, then) => {
+    const written = (at) => moves.map((move) => `${move[0]}:${move[at].x}:${move[at].y}`).join(" ");
+    const kept = hope(moves);
+    document.dispatchEvent(new CustomEvent("waqf:geste", { detail: { id, body: { gesture: "place", places: written(1) }, back: written(2), kept, then, refused: () => "annuler" } }));
+  };
+  const flush = () => {
+    clearTimeout(timer);
+    const { block, from } = nudged ?? {};
+    nudged = null;
+    if (byId(`bloc-${block}`)) send(`bloc-${block}`, [[block, wish.get(block), from]]);
+    else if (block) wish.delete(block);
+  };
 
   const mount = () => {
     const [stage, world, drawing, map, view] = ["toile", "monde", "dessin", "mini-carte", "mini-vue"].map(byId);
@@ -27,11 +51,41 @@
       element.style.height = `${h}px`;
     };
     const blocks = [...drawing.querySelectorAll(".bloc")];
+    const [movable, flip] = ["deplace" in drawing.dataset, drawing.dir === "rtl" ? -1 : 1];
+    const idOf = (block) => block.id.slice("bloc-".length);
+    // La place gardée ; et celle que l'on voit, ailleurs si elle aurait caché un autre bloc.
+    const asked = (block) => wish.get(idOf(block)) ?? { x: Number(block.dataset.gx), y: Number(block.dataset.gy) };
+    const offset = (block) => wish.get(idOf(block)) ?? { x: Number(block.dataset.dx), y: Number(block.dataset.dy) };
+    const spot = (block) => {
+      const { x, y } = offset(block);
+      return [Number(block.dataset.x) + flip * (x - block.dataset.dx), Number(block.dataset.y) + y - block.dataset.dy];
+    };
+    const lay = (block) => {
+      const [x, y] = spot(block);
+      [block.style.left, block.style.top] = [`${x}px`, `${y}px`];
+    };
+    const wires = drawing.querySelector(".liens");
+    // Un bloc bouge : ses liens le suivent tout droit, comme le serveur les tracera (`web::bot_canvas`).
+    const move = (block) => {
+      lay(block);
+      const id = idOf(block);
+      for (const wire of wires.querySelectorAll(`[data-de="${id}"], [data-vers="${id}"]`)) {
+        const [[x1, y1], [x2, y2]] = [wire.dataset.de, wire.dataset.vers].map((end) => spot(byId(`bloc-${end}`)));
+        const wide = block.offsetWidth;
+        const [start, end] = flip > 0 ? [x1 + wide, x2] : [x1, x2 + wide];
+        const [from, to] = [y1 + Number(wire.dataset.depart), y2 + Number(wires.dataset.arrivee)];
+        const bend = flip * Math.max(44, Math.min(160, Math.abs(end - start) / 2));
+        wire.setAttribute("d", `M${start} ${from}C${start + bend} ${from} ${end - bend} ${to} ${end} ${to}`);
+      }
+    };
     for (const block of blocks) {
-      block.style.left = `${block.dataset.x}px`;
-      block.style.top = `${block.dataset.y}px`;
       block.style.height = `${block.dataset.height}px`;
+      lay(block);
     }
+    follow = () => {
+      for (const id of wish.keys()) if (byId(`bloc-${id}`)) move(byId(`bloc-${id}`));
+    };
+    follow();
     size(drawing, width, height);
     drawing.dataset.pose = "";
     document.querySelector(".outils").hidden = false;
@@ -68,6 +122,7 @@
       drawing.style.transform = `scale(${zoom})`;
       drawing.style.setProperty("--zoom", zoom);
       size(world, width * zoom, height * zoom);
+      world.style.translate = "";
       drawing.toggleAttribute("data-loin", zoom < FAR);
       const after = drawing.getBoundingClientRect();
       stage.scrollBy(after.x + x * zoom - px, after.y + y * zoom - py);
@@ -94,18 +149,65 @@
     stage.addEventListener("wheel", (event) => {
       if (!event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
+      if (dragged) return;
       const turn = Math.max(-50, Math.min(50, event.deltaY));
       setZoom(zoom * Math.exp(-turn / 200), event.clientX, event.clientY);
     }, { passive: false });
 
     // Glisser à la souris ; au doigt, le défilement du navigateur suffit.
     const onScrollbar = (event) => event.offsetX > stage.clientWidth || event.offsetY > stage.clientHeight;
-    let held = null;
+    let [held, dragged] = [null, null];
+    const limit = (n) => Math.max(-FARTHEST, Math.min(FARTHEST, Math.round(n / GRID) * GRID));
     stage.addEventListener("pointerdown", (event) => {
       if (event.button !== 0 || event.pointerType !== "mouse" || (event.target === stage && onScrollbar(event))) return;
+      const block = movable && !event.target.closest("[data-ajoute]") && event.target.closest(".bloc");
+      if (block) {
+        flush();
+        dragged = { block, seen: offset(block), from: asked(block), before: wish.get(idOf(block)), x: event.clientX + stage.scrollLeft, y: event.clientY + stage.scrollTop };
+        return;
+      }
       held = [event.clientX + stage.scrollLeft, event.clientY + stage.scrollTop];
     });
+    const drag = (event) => {
+      const [x, y] = [event.clientX + stage.scrollLeft - dragged.x, event.clientY + stage.scrollTop - dragged.y];
+      if (!stage.hasPointerCapture(event.pointerId)) {
+        if (event.buttons === 0) dragged = null;
+        if (!dragged || Math.hypot(x, y) < 4) return;
+        stage.setPointerCapture(event.pointerId);
+        stage.dataset.tire = "";
+        dragged.block.dataset.tire = "";
+      }
+      wish.set(idOf(dragged.block), { x: limit(dragged.seen.x + (flip * x) / zoom), y: limit(dragged.seen.y + y / zoom) });
+      move(dragged.block);
+    };
+    // Posé, ou remis d'où il vient par Échap.
+    const release = (keep) => {
+      if (!dragged) return;
+      const { block, seen: at, from, before } = dragged;
+      const [id, to, moved] = [idOf(block), offset(block), "tire" in block.dataset];
+      dragged = null;
+      delete block.dataset.tire;
+      if (keep && moved && (to.x !== at.x || to.y !== at.y)) {
+        send(block.id, [[id, to, from]]);
+        return;
+      }
+      if (!moved) return;
+      if (before) wish.set(id, before);
+      else wish.delete(id);
+      move(block);
+    };
+    // La page va être remplacée : ce que l'on tenait n'y sera plus.
+    abandon = () => release(false);
+    stage.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !dragged) return;
+      event.stopPropagation();
+      release(false);
+    });
     stage.addEventListener("pointermove", (event) => {
+      if (dragged) {
+        drag(event);
+        return;
+      }
       if (!held) return;
       const [x, y] = [held[0] - event.clientX, held[1] - event.clientY];
       if (!stage.hasPointerCapture(event.pointerId)) {
@@ -118,6 +220,7 @@
       stage.scrollTo(x, y);
     });
     const drop = () => {
+      release(true);
       held = null;
       delete stage.dataset.tire;
     };
@@ -174,6 +277,35 @@
       // À la souris, le bloc est déjà sous les yeux : le déplacer gênerait un glisser.
       if (target.matches(":focus-visible")) target.scrollIntoView({ block: "nearest", inline: "nearest" });
     });
+    // Alt et une flèche : le bloc lui-même bouge, d'une case ; il part quand la main s'arrête.
+    const sides = { ArrowLeft: [-flip, 0], ArrowRight: [flip, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    drawing.addEventListener("keydown", (event) => {
+      const side = event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && sides[event.key];
+      const block = event.target.closest(".bloc");
+      if (!movable || !side || !block) {
+        if (event.key !== "Alt") flush();
+        return;
+      }
+      event.preventDefault();
+      const [id, from] = [idOf(block), asked(block)];
+      if (nudged?.block !== id) {
+        flush();
+        nudged = { block: id, from };
+      }
+      wish.set(id, { x: limit(from.x + side[0] * NUDGE), y: limit(from.y + side[1] * NUDGE) });
+      move(block);
+      block.scrollIntoView({ block: "nearest", inline: "nearest" });
+      clearTimeout(timer);
+      timer = setTimeout(flush, 600);
+    });
+    drawing.addEventListener("focusout", flush);
+    byId("ranger")?.addEventListener("click", () => {
+      flush();
+      const moved = blocks.filter((block) => asked(block).x || asked(block).y);
+      if (moved.length) send("ranger", moved.map((block) => [idOf(block), { x: 0, y: 0 }, asked(block)]), (calm) => {
+        if (calm) byId("zoom-fit").focus();
+      });
+    });
     drawing.addEventListener("keydown", (event) => {
       const move = moves[event.key];
       if (!move || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
@@ -217,6 +349,12 @@
       if (!same) return false;
       const [outer, now] = [stage.getBoundingClientRect(), byId(same.id).getBoundingClientRect()];
       stage.scrollBy(now.x - outer.x - same.x, now.y - outer.y - same.y);
+      // Un dessin plus petit que l'écran ne défile pas, il se centre : il glisse d'autant, sans jamais sortir de l'écran.
+      const [got, all] = [byId(same.id).getBoundingClientRect(), world.getBoundingClientRect()];
+      const slide = (by, room) => Math.max(-Math.max(0, room), Math.min(Math.max(0, room), by));
+      const x = slide(same.x - got.x + outer.x, (stage.clientWidth - all.width) / 2);
+      const y = slide(same.y - got.y + outer.y, (stage.clientHeight - all.height) / 2);
+      world.style.translate = `${x}px ${y}px`;
       return true;
     };
 
@@ -239,7 +377,18 @@
     });
     watching.observe(stage);
   };
-  document.addEventListener("waqf:avant", () => remember());
+  document.addEventListener("waqf:avant", () => {
+    abandon();
+    remember();
+  });
   document.addEventListener("waqf:dessin", mount);
+  // « Annuler » rend des places : les blocs y vont tout de suite, sans attendre la réponse.
+  document.addEventListener("waqf:places", ({ detail }) => {
+    detail.kept = hope(detail.body.places.split(" ").map((one) => {
+      const [block, x, y] = one.split(":");
+      return [block, { x: Number(x), y: Number(y) }];
+    }));
+    follow();
+  });
   mount();
 }

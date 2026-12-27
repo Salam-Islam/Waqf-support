@@ -5,8 +5,11 @@
 //! Le graphe entier est remis : ce n'est juste que si rien d'autre n'a changé depuis. Donc seul le tout dernier geste s'annule, et celui
 //! d'une autre personne se refuse en la nommant.
 
+use std::collections::BTreeMap;
+use std::mem::{Discriminant, discriminant};
+
 use domain::authz::CanEditBot;
-use domain::bot::graph::{BlockId, GraphDraft};
+use domain::bot::graph::{BlockId, BlockKind, Graph, GraphDraft};
 use domain::{AgentId, BotOpId, Timestamp};
 use kb::bot_format;
 use sqlx::{Connection, PgConnection};
@@ -59,6 +62,15 @@ fn aims_at_block(gesture: &str) -> bool {
     !gesture.ends_with("_flow") && !gesture.ends_with("_exit") && gesture != "new_block"
 }
 
+/// Un même numéro désigne deux sortes de blocs : ce que seul un import, défait ou rétabli, peut faire.
+fn renumbered(before: &Graph, after: &Graph) -> bool {
+    let kinds = |graph: &Graph| -> BTreeMap<BlockId, Discriminant<BlockKind>> {
+        graph.flows().iter().flat_map(|flow| &flow.blocks).map(|block| (block.id, discriminant(&block.kind))).collect()
+    };
+    let now = kinds(after);
+    kinds(before).iter().any(|(id, kind)| now.get(id).is_some_and(|other| other != kind))
+}
+
 /// Pour chaque sens, la révision du geste que l'on déferait ; `None` : rien à défaire.
 pub async fn next(conn: &mut PgConnection) -> Result<[Option<u64>; 2], BotStoreError> {
     let [undo, redo]: [Option<i64>; 2] = sqlx::query_as::<_, (Option<i64>, Option<i64>)>(
@@ -104,6 +116,10 @@ pub async fn step(
     let target = target.filter(|_| aims_at_block(&gesture));
     let done = Step { author, op, revision: 0, code: way.code(), target, file: None, previous: None, now };
     bot::replace(&mut tx, (&before, &after), done).await?;
+    // Un import a ses propres numéros : une place gardée irait à un autre bloc.
+    if renumbered(before.graph(), after.graph()) {
+        sqlx::query("DELETE FROM bot_layout").execute(&mut *tx).await?;
+    }
     tx.commit().await?;
     let block = target.and_then(|id| u32::try_from(id).ok()).and_then(|id| BlockId::new(id).ok());
     Ok(Outcome::Done { block, before, after })

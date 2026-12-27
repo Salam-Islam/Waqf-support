@@ -407,6 +407,8 @@ pub(crate) async fn import(tx: &mut PgConnection, ask: &Import<'_>, now: Timesta
         .bind(now.as_unix_micros())
         .execute(&mut *tx)
         .await?;
+        // Le fichier numérote ses blocs à sa façon : une place gardée irait à un autre.
+        sqlx::query("DELETE FROM bot_layout").execute(&mut *tx).await?;
     }
     let previous = before.map(|b| plan_json(b.graph())).transpose()?;
     let step = Step {

@@ -24,6 +24,8 @@
   const ways = () => [...main.querySelectorAll("[data-suite]")];
   const chosen = (way) => way.value !== way.dataset.etait;
   const reverses = ({ gesture }) => gesture === "undo" || gesture === "redo";
+  // Places d'avant de chaque bloc déplacé depuis le dernier changement du bot : « Annuler » les rend d'abord, la dernière en premier.
+  const places = [];
   const pending = () => queue.length > 0 || fields().some(typed) || ways().some(chosen);
 
   // Chaque refus est juste après ce qu'il concerne ; ceux d'une fenêtre fermée ne comptent plus.
@@ -239,8 +241,10 @@
       show(at, said);
     }
     main.replaceChildren(...next.childNodes);
+    if (places.length) byId("annuler").disabled = false;
     swapping = false;
     token().content = page.querySelector('meta[name="csrf-token"]').content;
+    done?.kept?.();
     document.dispatchEvent(new CustomEvent("waqf:dessin"));
     back();
   };
@@ -276,7 +280,9 @@
   // gestes demandés partent quand même : chacun a sa réponse.
   const shapeRefused = async (item, answer) => {
     const page = answer.status === 409 ? await load() : null;
-    const same = ({ id, body }) => id === item.id && body.gesture === item.body.gesture;
+    // Chaque déplacement parle d'autres blocs, ou d'une autre place : un refus ne vaut que pour lui.
+    const same = ({ id, body }) => id === item.id && body.gesture === item.body.gesture && body.gesture !== "place";
+    item.kept?.();
     queue.shift();
     if (page) {
       queue.splice(0, queue.length, ...queue.filter((other) => !same(other)));
@@ -363,10 +369,12 @@
         if (answer.status === 403) throw new Error("closed");
         if (answer.status === 200) {
           queue.shift();
-          last = item.body.gesture;
+          last = item.unplaces ? "undo" : item.body.gesture;
           // Un texte quitté qui n'a rien changé n'est pas un geste : « Annuler », demandé pour lui, ne défait pas celui d'avant.
           const idle = last === "set" && answer.page?.getElementById("annuler")?.dataset.was === byId("annuler").dataset.was;
           if (idle) queue.splice(0, queue.length, ...queue.filter(({ body }) => !reverses(body)));
+          if (item.back && !item.undone) places.push(item.back);
+          if (!idle && item.body.gesture !== "place") places.length = 0;
           // C'est gardé. Si la page reçue ne se lit pas, on la redemande en entier plutôt que de montrer un dessin périmé.
           await swap(answer.page, item).then(() => item.then?.(calm(item))).catch(() => window.location.reload());
         } else if ([400, 409, 413, 422].includes(answer.status)) {
@@ -414,7 +422,7 @@
   // appelé si le serveur ne répond pas. Un double clic ne demande qu'une fois.
   document.addEventListener("waqf:geste", ({ detail: { id, body, ...calls } }) => {
     const twice = ({ body: other }) => ["gesture", "block", "exit"].every((name) => other[name] === body[name]);
-    if (body.gesture !== "link" && queue.some(twice)) return;
+    if (body.gesture !== "link" && body.gesture !== "place" && queue.some(twice)) return;
     const { flow, layer } = document.querySelector(".etabli").dataset;
     accept(byId(id));
     queue.push({ id, acts, ...calls, body: { op: crypto.randomUUID(), flow, layer, ...body } });
@@ -431,6 +439,21 @@
     const { flow, layer } = document.querySelector(".etabli").dataset;
     const pressed = document.activeElement?.id === id;
     accept(byId(id));
+    // Un bloc vient d'être déplacé : c'est cela que l'on annule, sans toucher au bot.
+    const before = queue.findLast(({ unplaces, undone }) => !unplaces && !undone);
+    const back = id === "annuler" && (before ? before.back : places.pop());
+    if (back) {
+      if (before) before.undone = true;
+      const again = (calm) => {
+        if (calm && pressed && !byId(id).disabled) byId(id).focus();
+      };
+      const item = { id, acts, then: again, unplaces: true, body: { op: crypto.randomUUID(), gesture: "place", places: back, flow, layer } };
+      document.dispatchEvent(new CustomEvent("waqf:places", { detail: item }));
+      queue.push(item);
+      tries = 0;
+      send();
+      return;
+    }
     const then = (calm) => {
       const { ouvre, flow: now } = document.querySelector(".etabli").dataset;
       const url = new URL(window.location.href);

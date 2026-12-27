@@ -3,7 +3,7 @@
 //! phrase, dans la langue de la personne ; rien n'est écrit et sa saisie reste dans le champ.
 //!
 //! Un champ part avec ce qu'il contenait à l'ouverture (`was`) : deux personnes ne se gênent que sur le même champ, et rien
-//! n'est écrasé sans être lu.
+//! n'est écrasé sans être lu. Seule la place d'un bloc dans le dessin, qui ne change rien au bot, prend la dernière demandée.
 
 use std::collections::BTreeSet;
 
@@ -19,6 +19,7 @@ use sqlx::PgConnection;
 use store::agents;
 use store::article_images::{self, ImageState};
 use store::bot::{self, BotStoreError};
+use store::bot_layout::{self, Offset, Offsets};
 use store::bot_undo::{self, Outcome, Way};
 
 use crate::bot_choices::offered;
@@ -62,6 +63,8 @@ enum Asked {
         rework: Rework,
         was: String,
     },
+    /// Poser des blocs ailleurs dans le dessin : le bot ne change pas.
+    Place(Offsets),
     /// Annuler ou rétablir le geste de cette révision, la dernière à l'écran.
     Step(Way, u64),
 }
@@ -75,6 +78,19 @@ fn target(typed: &str) -> Option<Option<BlockId>> {
 pub(crate) fn targets(kind: &BlockKind) -> String {
     let ways: Vec<String> = kind.exits().into_iter().flatten().map(|id| id.get().to_string()).collect();
     ways.join(" ")
+}
+
+/// `bloc:x:y`, séparés par une espace : l'écart voulu de chaque bloc avec sa place calculée. Au moins un, et pas plus que n'en a un
+/// parcours.
+fn places(typed: &str) -> Option<Offsets> {
+    let read = |place: &str| {
+        let mut parts = place.split(':');
+        let id = BlockId::new(parts.next()?.parse().ok()?).ok()?;
+        let offset = Offset::new(parts.next()?.parse().ok()?, parts.next()?.parse().ok()?)?;
+        parts.next().is_none().then_some((id, offset))
+    };
+    let places: Vec<_> = typed.split(' ').take(limits::BOT_FLOW_BLOCKS_MAX + 1).map(read).collect::<Option<_>>()?;
+    (places.len() <= limits::BOT_FLOW_BLOCKS_MAX).then(|| places.into_iter().collect())
 }
 
 impl Asked {
@@ -112,6 +128,7 @@ impl Asked {
                 let rework = Rework::parse(&field("change")?, rank.transpose().ok()?)?;
                 Self::Buttons { block: block()?, rework, was: field("was")?.into_owned() }
             }
+            "place" => Self::Place(places(&field("places")?)?),
             code => Self::Step(Way::ALL.into_iter().find(|way| way.code() == code)?, field("was")?.parse().ok()?),
         };
         Some((op, asked))
@@ -174,8 +191,8 @@ fn unchanged(graph: &Graph, from: BlockId, exit: usize, was: Option<BlockId>) ->
 fn plan(draft: &GraphDraft, asked: &Asked, (allowed, name): (&AllowedLinks, &str)) -> Result<Option<GraphOp>, Refusal> {
     let graph = draft.graph();
     match asked {
-        // Décidé par `step_back` : le graphe gardé, jamais un geste de la page.
-        Asked::Step(..) => Err(GONE),
+        // Décidés avant : `step_back` remet le graphe gardé, et une place n'est pas dans le graphe.
+        Asked::Step(..) | Asked::Place(_) => Err(GONE),
         Asked::Set { block, field, was, typed } => set(graph, (*block, *field), (was, typed), allowed),
         Asked::Link { from, exit, was, to } => {
             if unchanged(graph, *from, *exit, *to).is_ok() {
@@ -336,6 +353,10 @@ pub(crate) async fn gesture(
         let mut conn = state.pool.acquire().await.map_err(BotStoreError::from)?;
         if let Asked::Step(way, seen) = asked {
             return step_back(&mut conn, (&state, &cap), op, (way, seen)).await;
+        }
+        if let Asked::Place(places) = &asked {
+            bot_layout::set(&mut conn, &cap, places).await?;
+            return Ok(Ok(None));
         }
         write(&mut conn, (&state, &cap, &images), (op, &asked), &tr).await?;
         Ok(Ok(None))

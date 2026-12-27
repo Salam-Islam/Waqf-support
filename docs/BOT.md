@@ -496,7 +496,7 @@ Ces limites sont des constantes `BOT_*` de `domain::limits`, non réglables.
 ### Enregistrement et versions
 
 - Chaque geste logique est une opération décidée par `domain`, avec identifiant de rejeu ; annuler (50 gestes) remet le graphe gardé avant le dernier (§17). La **disposition**
-  (positions, notes) est envoyée groupée dans `bot_layout`, sans audit ; elle n'entre ni dans l'empreinte signée ni dans la table d'écrans.
+  (place des blocs déplacés : **existe**, §17 ; notes : **prévu**) est gardée à part, dans `bot_layout`, sans audit ; elle n'entre ni dans l'empreinte signée ni dans la table d'écrans.
 - Une mise en ligne fige **tous les parcours ensemble** ; la relecture montre une comparaison sur le canevas et en liste. Changements à risque
   ajoutés (V1) : déclencheur ajouté ou modifié, priorité qui change le parcours vu, sous-parcours appelé par deux parcours ou plus modifié,
   parcours supprimé.
@@ -731,6 +731,11 @@ autorisés se remplit avant l'import.
   Ctrl Z et Ctrl Maj Z (dans un texte en cours, Ctrl Z reste celui du navigateur). Le bloc touché s'ouvre, dans son parcours. Annuler est un geste de
   plus, jamais un effacement du journal : il remet le graphe gardé avant le geste. Il ne vaut donc que pour le tout dernier : si c'est celui d'une
   autre personne, il est refusé en la nommant. Un nouveau geste vide ce qui restait à rétablir ; la mise en ligne vide tout.
+- **Déplacer un bloc** (P5-T7f, `store::bot_layout`, `waqf-canevas.js`, **existe**) : glisser à la souris (Échap abandonne) ou Alt et une flèche, sur
+  une grille de 8 px ; ses liens le suivent. Seul l'**écart** avec la place calculée est gardé : un bloc ajouté ou retiré ailleurs décale tout le
+  parcours ensemble, et le bloc garde son écart. Là où un bloc en cacherait un autre, l'un des deux se dessine juste au-dessus ou au-dessous, au plus près ; la place demandée reste gardée. « Ranger » rend à tous leur place calculée. Ni la version, ni
+  l'empreinte, ni le journal ne changent. « Annuler » rend d'abord les places déplacées depuis le dernier changement du bot, tant que la page
+  reste ouverte. Deux personnes qui déplacent le même bloc : la dernière place l'emporte. La version en ligne se dessine à ses places calculées. Au doigt, le dessin défile sans rien déplacer. **Prévu** : guides, sélection multiple, notes.
 - **Un seul rendu** pour l'aperçu et le public.
 - **Preuves et essais** : suites de gestes au hasard (jamais de graphe illisible, annuler revient au départ, format aller-retour identique) ;
   chaque parcours permis finit et garde un accès à l'équipe (K10) ; navigateur en français et en arabe, clavier, téléphone, coupure

@@ -952,6 +952,8 @@ pub const BOT_FILE_ID_MAX: u32 = 1_000_000;
 // déclencheur et longueur de chacun en caractères.
 pub const BOT_FLOWS_MAX: usize = 20;
 pub const BOT_FLOW_BLOCKS_MAX: usize = 150;
+/// Plus grand écart d'un bloc déplacé à la main avec sa place calculée, en pixels ; répété par la migration 0149.
+pub const BOT_LAYOUT_OFFSET_MAX: u32 = 20_000;
 pub const BOT_BLOCKS_MAX: usize = 600;
 pub const BOT_PATH_SCREENS_MAX: usize = 12;
 pub const BOT_PATH_BLOCKS_MAX: usize = 40;
