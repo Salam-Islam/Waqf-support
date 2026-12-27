@@ -6,7 +6,7 @@ import path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { type BrowserContext, type Page, type TestInfo, expect, test } from "@playwright/test";
 
-const agent = "0190a8f0-0000-7000-8000-0000000000e9";
+const agent = "0190a8f0-0000-7000-8000-0000000000b6";
 
 function sql(input: string) {
   const args = ["compose", "-f", "deploy/dev/compose.yaml", "exec", "-T", "postgres", "psql", "-qAtX", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "waqf_e2e_formulaire"];
