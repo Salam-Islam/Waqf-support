@@ -10,7 +10,7 @@ use domain::{Locale, ResponseId, limits};
 
 use crate::bot_canvas::{Look, Part, Reader};
 use crate::bot_faults::{Faults, Told};
-use crate::bot_fields::{ANSWERS, Field, Questions, SKIPS, value as field_value};
+use crate::bot_fields::{ANSWERS, Field, Questions, SKIPS, seal, value as field_value};
 use crate::bot_gesture::targets;
 use crate::response_list::language_name;
 
@@ -87,6 +87,8 @@ pub(crate) struct Sheet {
     pub(crate) starts: bool,
     /// Ses suites, telles que le serveur les relira pour retirer le bloc.
     pub(crate) next: String,
+    /// L'état de ses boutons, et s'il y a encore place pour un de plus, puis pour un de moins ; `None` : pas de boutons.
+    pub(crate) buttons: Option<(String, bool, bool)>,
     /// Un visiteur y lit quelque chose : il se signale (P5-T5d).
     pub(crate) seen: bool,
 }
@@ -358,6 +360,10 @@ impl Reader<'_> {
                 from: self.flow.blocks.iter().filter(leads_here).map(|other| self.go(other)).collect(),
                 starts: matches!(kind, BlockKind::Start { .. }),
                 next: targets(kind),
+                buttons: matches!(kind, BlockKind::Buttons { .. }).then(|| {
+                    let count = kind.buttons().len();
+                    (seal(kind.buttons()), count < limits::BOT_BUTTONS_MAX, count > limits::BOT_BUTTONS_MIN)
+                }),
                 seen: seen(kind),
             }
         };

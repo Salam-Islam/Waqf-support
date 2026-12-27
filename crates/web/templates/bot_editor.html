@@ -87,9 +87,15 @@
 {%- if drawn.is_some() %}
 <div class="atelier-gestes" hidden>
 {%- if edits %}
-<p id="etat" class="etat" role="status" data-saving="{{ tr.msg("save-saving") }}" data-saved="{{ tr.msg("save-saved") }}" data-refused="{{ tr.msg("save-refused") }}" data-offline="{{ tr.msg("save-offline") }}" data-session="{{ tr.msg("save-session") }}" data-closed="{{ tr.msg("save-closed") }}"></p>
+{%- let [undo, redo] = steps %}
+{#- Après l'état : son texte change au moment du clic, et pousserait les boutons sous la souris. #}
+<p id="etat" class="etat" role="status" data-saving="{{ tr.msg("save-saving") }}" data-saved="{{ tr.msg("save-saved") }}" data-undo="{{ tr.msg("save-undone") }}" data-redo="{{ tr.msg("save-redone") }}" data-refused="{{ tr.msg("save-refused") }}" data-offline="{{ tr.msg("save-offline") }}" data-session="{{ tr.msg("save-session") }}" data-closed="{{ tr.msg("save-closed") }}"></p>
 <button type="button" id="etat-voir" class="button-link" hidden>{{ tr.msg("save-see") }}</button>
 <button type="button" id="etat-encore" class="button-link" hidden>{{ tr.msg("save-retry") }}</button>
+<div class="reculer">
+<button type="button" id="annuler" class="icon-button" data-recule="undo" data-was="{% if let Some(n) = undo %}{{ n }}{% endif %}"{% if undo.is_none() %} disabled{% endif %} aria-keyshortcuts="Control+Z" aria-label="{{ tr.msg("undo") }}" title="{{ tr.msg("undo-title") }}"><svg class="icon sens" aria-hidden="true"><use href="/static/waqf-icons.svg#undo"/></svg></button>
+<button type="button" id="retablir" class="icon-button" data-recule="redo" data-was="{% if let Some(n) = redo %}{{ n }}{% endif %}"{% if redo.is_none() %} disabled{% endif %} aria-keyshortcuts="Control+Shift+Z" aria-label="{{ tr.msg("redo") }}" title="{{ tr.msg("redo-title") }}"><svg class="icon sens" aria-hidden="true"><use href="/static/waqf-icons.svg#redo"/></svg></button>
+</div>
 {%- endif %}
 <label class="visually-hidden" for="bot-cherche">{{ tr.msg("plan-search") }}</label>
 <input id="bot-cherche" type="search" maxlength="100" dir="auto" autocomplete="off" spellcheck="false" placeholder="{{ tr.msg("plan-search") }}" aria-describedby="bot-trouve">
@@ -106,7 +112,7 @@
 </header>
 {%- if let Some(drawn) = drawn %}
 {%- let canvas = drawn.canvas %}
-<div class="etabli"{% if edits %} data-flow="{% for flow in flows %}{% if flow.here %}{{ flow.id }}{% endif %}{% endfor %}" data-layer="{{ layer.code() }}"{% endif %}>
+<div class="etabli"{% if edits %} data-flow="{% for flow in flows %}{% if flow.here %}{{ flow.id }}{% endif %}{% endfor %}" data-layer="{{ layer.code() }}"{% if let Some(open) = open %} data-ouvre="{{ open }}"{% endif %}{% endif %}>
 <div class="canevas">
 {#- Le défilement reste compté depuis la gauche en arabe aussi : le dessin arrive déjà retourné. #}
 <div id="toile" class="toile" dir="ltr" role="region" tabindex="0" aria-label="{{ tr.msg("canvas-drawing") }}">
@@ -136,7 +142,7 @@
 {%- if !card.exits.is_empty() %}
 <ul role="list">
 {%- for exit in card.exits %}
-<li dir="auto">{{ exit.name }}<span class="visually-hidden"> : {{ exit.leads }}</span>{% if edits %}<span class="bloc-plus" data-ajoute data-de="{{ card.id }}" data-rang="{{ loop.index0 }}" aria-hidden="true" title="{{ tr.msg("new-title") }}"></span>{% endif %}</li>
+<li><span dir="auto">{{ exit.name }}</span><span class="visually-hidden"> : {{ exit.leads }}</span>{% if edits %}<span class="bloc-plus" data-ajoute data-de="{{ card.id }}" data-rang="{{ loop.index0 }}" aria-hidden="true" title="{{ tr.msg("new-title") }}"></span>{% endif %}</li>
 {%- endfor %}
 </ul>
 {%- endif %}
@@ -223,7 +229,18 @@
 {%- let button = tr.msg("panel-button") %}
 {%- let label = format!("{button} {rank}") %}
 {%- if !way.inputs.is_empty() %}
+<div class="bouton-tete">
 <p class="champ-titre">{{ label }}</p>
+{%- if let Some((state, _, fewer)) = &sheet.buttons %}
+<div role="group" aria-label="{{ label }}" data-boutons="{{ state }}" data-de="{{ sheet.id }}" data-rang="{{ way.rank }}">
+<button type="button" id="monte-{{ sheet.id }}-{{ way.rank }}" class="icon-button" data-change="up"{% if loop.first %} disabled{% endif %} aria-label="{{ tr.msg("button-up") }}" title="{{ tr.msg("button-up") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#up"/></svg></button>
+<button type="button" id="descend-{{ sheet.id }}-{{ way.rank }}" class="icon-button" data-change="down"{% if loop.last %} disabled{% endif %} aria-label="{{ tr.msg("button-down") }}" title="{{ tr.msg("button-down") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#down"/></svg></button>
+{%- if *fewer %}
+<button type="button" id="ote-{{ sheet.id }}-{{ way.rank }}" class="icon-button" data-change="remove" aria-label="{{ tr.msg("button-remove") }}" title="{{ tr.msg("button-remove") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#close"/></svg></button>
+{%- endif %}
+</div>
+{%- endif %}
+</div>
 {%- endif %}
 {%- for input in way.inputs %}
 {% include "bot_field.html" %}
@@ -253,6 +270,15 @@
 </li>
 {%- endfor %}
 </ul>
+{%- if edits %}
+{%- if let Some((state, more, _)) = &sheet.buttons %}
+{%- if *more %}
+<div data-boutons="{{ state }}" data-de="{{ sheet.id }}"><button type="button" id="bouton-plus-{{ sheet.id }}" class="button-neutral" data-change="add">{{ tr.msg("button-add") }}</button></div>
+{%- else %}
+<p class="reglage-vide">{{ tr.msg("button-full") }}</p>
+{%- endif %}
+{%- endif %}
+{%- endif %}
 </div>
 {%- endif %}
 {%- if !sheet.starts %}

@@ -156,12 +156,12 @@ async fn ac_p5_t11_draft_drawn_block_by_block() -> R {
     assert!(html.contains("Les visiteurs voient la version en ligne.") && !html.contains("encore vide"), "{html}");
     for (id, wanted) in [
         (1, vec!["<span>Début</span>"]),
-        (2, vec!["Question : <bdi>Prénom</bdi>", "Votre prénom ?", ">Répondu<span", ">Passé<span"]),
+        (2, vec!["Question : <bdi>Prénom</bdi>", "Votre prénom ?", ">Répondu</span><span", ">Passé</span><span"]),
         (3, vec!["Message", "Merci <b>Prénom</b>, &#60;i&#62;bienvenue&#60;/i&#62;."]),
-        (4, vec!["Boutons", "Quel souci ?", ">Connexion<span", ">À écrire<span", ">Autre<span"]),
+        (4, vec!["Boutons", "Quel souci ?", ">Connexion</span><span", ">À écrire</span><span", ">Autre</span><span"]),
         (5, vec!["<span>Réponse</span>", "Retrouver son accès"]),
         (6, vec!["Introuvable"]),
-        (7, vec!["Aller à un sous-parcours", "Vérifier", ">Réglé<span", ">Pas réglé<span"]),
+        (7, vec!["Aller à un sous-parcours", "Vérifier", ">Réglé</span><span", ">Pas réglé</span><span"]),
         (8, vec!["Classer la demande", "Étiquette : Accès"]),
         (9, vec!["<span>Lien</span>", "Voir la page", r#"dir="ltr">aide.example.org/p</p>"#]),
         (10, vec!["Écrire à l’équipe"]),
@@ -194,12 +194,18 @@ async fn ac_p5_t11_links_are_said() -> R {
         (
             2,
             "3 4",
-            vec!["Répondu<span class=\"visually-hidden\"> : mène à Message : Merci Prénom, &#60;i&#62;bien", "Passé<"],
+            vec![
+                "Répondu</span><span class=\"visually-hidden\"> : mène à Message : Merci Prénom, &#60;i&#62;bien",
+                "Passé<",
+            ],
         ),
         (
             4,
             "5 7",
-            vec!["mène à Réponse : Retrouver son accès<", "À écrire<span class=\"visually-hidden\"> : à relier<"],
+            vec![
+                "mène à Réponse : Retrouver son accès<",
+                "À écrire</span><span class=\"visually-hidden\"> : à relier<",
+            ],
         ),
         (7, "8 9", vec!["mène à Classer la demande : Étiquette : Accès<", "mène à Lien : Voir la page<"]),
         (9, "10", vec!["mène à Écrire à l’équipe<"]),

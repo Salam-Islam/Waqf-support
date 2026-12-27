@@ -28,6 +28,7 @@ pub mod bot_reports;
 pub mod bot_review;
 pub mod bot_rollback;
 pub mod bot_trail;
+pub mod bot_undo;
 pub mod bounce;
 pub mod bouncing;
 pub mod bulletin_reply;

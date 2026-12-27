@@ -122,6 +122,8 @@ test("ac_p5_t6_review_then_publish_e2e", async ({ page, context }, info) => {
   await page.locator("#reauth button").focus();
   await page.keyboard.press("Enter");
   await expect(publish).toBeFocused();
+  // Une fois confirmé, plus rien ne demande de confirmer.
+  await expect(page.getByText(/confirmez d.abord que/)).toBeHidden();
   await look(page, info, "signe");
   await page.keyboard.press("Enter");
   await expect(page.locator("#enrol-status")).toContainText("La note ne peut pas");

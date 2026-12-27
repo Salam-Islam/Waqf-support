@@ -105,6 +105,23 @@
     });
   };
 
+  // Un bouton du bloc : ajouté, on l'écrit ; déplacé, le clavier le suit ; retiré, on reste dans le bloc.
+  const rework = ({ id, dataset: { change }, parentElement: { dataset: { de, rang } } }) => {
+    ask(id, { gesture: "buttons", block: de, change, rank: rang ?? "", was: byId(id).closest("[data-boutons]").dataset.boutons }, { then: (calm) => {
+      const sheet = byId(`fiche-${de}`);
+      if (!calm || !sheet) return;
+      const labels = [...sheet.querySelectorAll('[data-change="up"]')];
+      const to = {
+        add: () => labels.at(-1)?.closest("li").querySelector("[data-champ]"),
+        up: () => labels[rang - 1],
+        down: () => sheet.querySelectorAll('[data-change="down"]')[Number(rang) + 1],
+        remove: () => sheet,
+      }[change]();
+      // Arrivé en haut ou en bas, son bouton ne sert plus : l'autre sens.
+      if (to) (to.disabled ? [...to.parentElement.children].find((other) => !other.disabled) : to).focus();
+    } });
+  };
+
   document.addEventListener("click", ({ target }) => {
     const plus = target.closest("[data-ajoute]");
     if (plus) {
@@ -128,6 +145,11 @@
       show(kind.dataset.sorte);
       byId("ajouter-aide").textContent = kind.dataset.demande;
       address.focus();
+      return;
+    }
+    const change = target.closest("[data-change]");
+    if (change) {
+      rework(change);
       return;
     }
     const drop = target.closest("[data-retire]");
