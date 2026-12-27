@@ -24,7 +24,7 @@ pub(crate) struct Cited {
 }
 
 /// Le titre de chaque article dans la langue de l'écran, sinon en français, sinon dans la première.
-fn titles(pages: Vec<(ArticleId, Locale, String)>, lang: &str) -> BTreeMap<ArticleId, String> {
+pub(crate) fn titles(pages: Vec<(ArticleId, Locale, String)>, lang: &str) -> BTreeMap<ArticleId, String> {
     let rank = |locale: Locale| (locale.as_str() != lang, locale.as_str() != "fr");
     let mut best: BTreeMap<ArticleId, ((bool, bool), String)> = BTreeMap::new();
     for (id, locale, title) in pages {

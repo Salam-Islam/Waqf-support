@@ -104,6 +104,12 @@ impl Bench {
         })
     }
 
+    async fn get(&self, path: &str) -> R<(StatusCode, String)> {
+        let req = Request::get(path).header(header::COOKIE, &self.cookie).header(header::ACCEPT_LANGUAGE, "fr");
+        let res = self.app.clone().oneshot(req.body(Body::empty())?).await?;
+        Ok((res.status(), body(res).await?))
+    }
+
     async fn send(&self, form: &[(&str, &str)]) -> R<(StatusCode, String)> {
         let form = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(form).finish();
         let req = Request::post("/bot")
@@ -606,5 +612,104 @@ async fn ac_p5_t7_undo_shows_its_flow() -> R {
     let (status, html) = bench.send(&undo).await?;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains(r#"data-flow="1""#) && html.contains(r#"data-ouvre="4""#), "{html}");
+    Ok(())
+}
+
+/// Une réponse, un article, une liste, un classement : on choisit parmi ce qui peut servir ; rien d'archivé, de privé ni de pas
+/// publié n'entre dans le bot, même demandé à la main.
+#[tokio::test]
+async fn ac_p5_t7_link_unusable_response_refused() -> R {
+    let id = |n: u32| format!("0190a8f0-0000-7000-8000-{n:012}");
+    let bench = Bench::new("admin").await?;
+    let sql = "INSERT INTO responses (id, title, scope, owner_id, verified_at, created_at, archived_at)
+         SELECT v.id::uuid, v.title, v.scope, a.id, now(), now(), CASE WHEN v.gone THEN now() END FROM (SELECT min(id::text)::uuid AS id FROM agents) a,
+         (VALUES ('0190a8f0-0000-7000-8000-000000000001', 'Son accès <b>', 'public', false), ('0190a8f0-0000-7000-8000-000000000002', 'Interne', 'agents', false),
+                 ('0190a8f0-0000-7000-8000-000000000003', 'Ancienne', 'public', true)) AS v (id, title, scope, gone);
+       INSERT INTO bot_lists (id, name, created_at, archived_at) VALUES ('0190a8f0-0000-7000-8000-000000000004', 'Idées', now(), NULL),
+         ('0190a8f0-0000-7000-8000-000000000005', 'Vieilles idées', now(), now());
+       INSERT INTO tags (id, slug, label, color, archived_at) VALUES
+         ('0190a8f0-0000-7000-8000-000000000006', 'acces', '{\"fr\":\"Accès\",\"ar\":\"الدخول\",\"en\":\"Access\"}', '#2743b8', NULL),
+         ('0190a8f0-0000-7000-8000-000000000007', 'vieux', '{\"fr\":\"Vieux\",\"ar\":\"قديم\",\"en\":\"Old\"}', '#2743b8', now());
+       INSERT INTO catalogue_items (kind, slug, label_fr, label_ar, label_en, position, retired) VALUES
+         ('product', 'ecran', 'Écran', 'شاشة', 'Screen', 1, false), ('product', 'borne', 'Borne', 'محطة', 'Kiosk', 2, true), ('theme', 'son', 'Son', 'صوت', 'Sound', 1, false)";
+    sqlx::raw_sql(sql).execute(&bench.pool).await?;
+    let author: String = sqlx::query_scalar("SELECT id::text FROM agents LIMIT 1").fetch_one(&bench.pool).await?;
+    let (first, second) = (id(8), id(9));
+    let page =
+        |id, original, lang, title| testkit::articles::Page { id, original, lang, slug: "a", title, body: "Texte." };
+    testkit::articles::publish(&bench.pool, &author, page(&first, &first, "fr", "Régler le son")).await?;
+    testkit::articles::publish(&bench.pool, &author, page(&second, &first, "ar", "ضبط الصوت")).await?;
+    let mark = |n| format!("tag:{}", id(n));
+    for (kind, offers, never, made) in [
+        (
+            "answer",
+            vec![(id(1), "Son accès &#60;b&#62;")],
+            vec![id(2), id(3), "x".to_owned()],
+            json!({"id": 10, "type": "answer", "response": id(1)}),
+        ),
+        (
+            "article",
+            vec![(id(8), "Régler le son")],
+            vec![id(9), id(3)],
+            json!({"id": 10, "type": "article", "article": id(8), "next": null}),
+        ),
+        ("list", vec![(id(4), "Idées")], vec![id(5)], json!({"id": 10, "type": "list", "list": id(4), "text": {}})),
+        (
+            "mark",
+            vec![
+                (mark(6), "Étiquette : Accès"),
+                ("product:ecran".to_owned(), "Produit : Écran"),
+                ("priority:high".to_owned(), "Priorité : haute"),
+            ],
+            vec![mark(7), "product:borne".to_owned(), "product:son".to_owned(), "priority:x".to_owned(), id(6)],
+            json!({"id": 10, "type": "mark", "tag": id(6), "next": null}),
+        ),
+    ] {
+        let (status, html) = bench.get(&format!("/bot/choices?kind={kind}")).await?;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        for (value, name) in &offers {
+            assert!(html.contains(&format!(r#"<option value="{value}">{name}</option>"#)), "{kind} {value} : {html}");
+        }
+        sqlx::raw_sql("DELETE FROM bot_draft_ops").execute(&bench.pool).await?;
+        sqlx::query("UPDATE bot_draft SET plan = $1, next_id = 10")
+            .bind(plan().to_string())
+            .execute(&bench.pool)
+            .await?;
+        let add = |address| [("gesture", "add"), ("exit", "1"), ("was", ""), ("kind", kind), ("address", address)];
+        for value in never.iter().map(String::as_str).chain([""]) {
+            assert!(value.is_empty() || !html.contains(&format!("\"{value}\"")), "{kind} {value} : {html}");
+            let (status, said) = bench.shape(1, "4", &add(value)).await?;
+            assert!(
+                status == StatusCode::UNPROCESSABLE_ENTITY && said.contains("plus disponible"),
+                "{kind} {value} : {status} {said}"
+            );
+        }
+        let (first, _) = offers.first().ok_or("rien d'offert")?;
+        let (status, html) = bench.shape(2, "4", &add(first)).await?;
+        assert_eq!(status, StatusCode::OK, "{kind} : {html}");
+        assert_eq!(bench.at("9").await?, made, "{kind}");
+        assert!(html.contains(&format!(r#"data-autre="{kind}" data-de="10" data-etait="{first}""#)), "{html}");
+        // Changé pour le même choix : rien à écrire ; pour un choix refusé : rien d'écrit.
+        let choose = |was, value| [("gesture", "choose"), ("was", was), ("value", value)];
+        assert_eq!(bench.shape(3, "10", &choose(first, first)).await?.0, StatusCode::OK);
+        let bad = never.first().ok_or("rien de refusé")?;
+        assert_eq!(bench.shape(4, "10", &choose(first, bad)).await?.0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(bench.gestures().await?, 1);
+        if let Some((other, _)) = offers.get(1) {
+            assert_eq!(bench.shape(5, "10", &choose(bad, other)).await?.0, StatusCode::CONFLICT);
+            assert_eq!(bench.shape(6, "10", &choose(first, other)).await?.0, StatusCode::OK);
+            assert_eq!(bench.at("9/product").await?, json!("ecran"));
+            assert_eq!(bench.shape(7, "10", &choose(other, "priority:high")).await?.0, StatusCode::OK);
+            assert_eq!(bench.at("9/priority").await?, json!("high"));
+        }
+    }
+    assert_eq!(
+        bench.shape(8, "3", &[("gesture", "choose"), ("was", ""), ("value", &id(1))]).await?.0,
+        StatusCode::CONFLICT
+    );
+    for path in ["/bot/choices", "/bot/choices?kind=message", "/bot/choices?kind=x"] {
+        assert_eq!(bench.get(path).await?.0, StatusCode::NOT_FOUND, "{path}");
+    }
+    assert_eq!(Bench::new("agent").await?.get("/bot/choices?kind=answer").await?.0, StatusCode::FORBIDDEN);
     Ok(())
 }

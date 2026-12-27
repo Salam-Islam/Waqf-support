@@ -1058,6 +1058,8 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .ajouter li button:hover { background: var(--trait-doux); }
 .ajouter li b { display: block; color: var(--encre); }
 .ajouter .champ button { margin-block-start: var(--u3); }
+#ajouter-options { margin-block-start: var(--u2); }
+div[data-boutons] > [data-change=add] { margin-block-start: var(--u3); }
 .ajouter .champ:not([hidden]) { margin-block-end: var(--u3); }
 .perdus { margin-block: var(--u3); padding: var(--u3) var(--u4); border: 1px solid var(--danger-line); border-radius: var(--angle-bloc); }
 .perdus p { margin: 0 0 var(--u2); overflow-wrap: anywhere; white-space: pre-line; }

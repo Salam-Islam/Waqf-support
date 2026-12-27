@@ -705,11 +705,14 @@ autorisés se remplit avant l'import.
   geste. Défait dans l'ordre inverse, chaque geste rend exactement l'état d'avant. Ces inverses servent à
   l'historique ; dans l'éditeur, annuler ne vaut que pour le tout dernier geste (plus bas).
   Dans l'éditeur (P5-T7b, `web::bot_new`, `waqf-blocs.js`, **existe**) : le « + » d'une sortie, ou « Ajouter un bloc ici » dans le panneau, ouvre la
-  palette (message, boutons, question, lien, vidéo, demande à l'équipe) ; le bloc neuf arrive sans texte, à remplir, et s'ouvre. « Mène à » relie, change
+  palette (message, boutons, question, réponse, article, lien, vidéo, classement, liste, demande à l'équipe) ; le bloc neuf arrive sans texte, à remplir, et s'ouvre. « Mène à » relie, change
   ou coupe une sortie ; un bloc qui ferait tourner en rond est grisé. « Retirer ce bloc » referme le chemin quand le bloc n'a qu'une suite,
   sinon laisse ses entrées à relier. Chaque geste part avec la suite que montrait la page : changée entre-temps, rien n'est écrit et l'écran se met à jour.
   Un refus n'arrête pas les autres gestes demandés, et une réponse tardive ne prend jamais le clavier à qui écrit déjà ailleurs. Rendre une question
   facultative fait mener « Passer » au même endroit que la réponse.
+- **Choisir ce que le bloc va chercher** (P5-T7d, `web::bot_choices`, **existe**) : réponse, article, liste ou classement se choisissent par leur nom,
+  avec une recherche, parmi ce qui peut servir aujourd'hui (publique et active, publié, en service). Le serveur revérifie au moment d'écrire :
+  on n'y choisit rien d'archivé ni de privé. Annuler remet le choix d'avant sans le revérifier : la relecture avant la mise en ligne le signale.
 - **Boutons d'un bloc** (P5-T7c, **existe**) : ajouter, monter, descendre, retirer, avec leurs textes et leur suite ; deux au moins, neuf au plus, et
   l'écran le dit au lieu d'offrir un geste refusé.
 - **Annuler et rétablir** (P5-T7c, `store::bot_undo`, **existe**) : les 50 derniers gestes, import compris, dans l'ordre inverse, d'un bouton ou de

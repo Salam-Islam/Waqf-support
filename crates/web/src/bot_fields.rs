@@ -4,11 +4,13 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use domain::bot::graph::{AnswerKind, AnswerName, BlockId, BlockKind, Button, Graph, Skip};
+use domain::bot::graph::{AnswerKind, AnswerName, BlockId, BlockKind, Button, Filing, Graph, Skip};
 use domain::bot::{BotError, Description, Label, Message, Piece, Texts};
+use domain::catalogue::CatalogueCode;
+use domain::conversation::Priority;
 use domain::response::{AllowedLinks, LinkParts, ResponseError};
 use domain::youtube::YouTube;
-use domain::{Locale, limits};
+use domain::{ArticleId, BotListId, Locale, ResponseId, TagId, limits};
 
 /// Un champ, par le nom qui le désigne dans la page et dans la requête.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +26,8 @@ pub(crate) enum Field {
     Answer,
     Skip,
     Address,
+    /// Ce que le bloc va chercher ailleurs : réponse, article, liste ou classement (`web::bot_choices`).
+    Cited,
 }
 
 /// Pourquoi un champ est refusé : une clé de message, jamais le texte tapé.
@@ -70,6 +74,7 @@ impl Field {
             Self::Answer => "answer".to_owned(),
             Self::Skip => "skip".to_owned(),
             Self::Address => "address".to_owned(),
+            Self::Cited => "cited".to_owned(),
         }
     }
 
@@ -77,7 +82,8 @@ impl Field {
         let locale = |code: &str| Locale::parse(code).ok();
         match code.split_once('-') {
             None => {
-                [Self::Name, Self::Answer, Self::Skip, Self::Address].into_iter().find(|field| field.code() == code)
+                let fields = [Self::Name, Self::Answer, Self::Skip, Self::Address, Self::Cited];
+                fields.into_iter().find(|field| field.code() == code)
             }
             Some(("text", l)) => locale(l).map(Self::Text),
             Some(("label", l)) => locale(l).map(Self::Label),
@@ -155,8 +161,34 @@ pub(crate) fn value(kind: &BlockKind, field: Field, questions: &Questions) -> Op
         (Field::Skip, BlockKind::Question { skipped, .. }) => {
             Some(if matches!(skipped, Skip::Never) { "never" } else { "may" }.to_owned())
         }
+        (Field::Cited, BlockKind::Answer(id)) => Some(id.as_uuid().to_string()),
+        (Field::Cited, BlockKind::Article { article, .. }) => Some(article.as_uuid().to_string()),
+        (Field::Cited, BlockKind::List { list, .. }) => Some(list.as_uuid().to_string()),
+        (Field::Cited, BlockKind::Mark { set, .. }) => Some(filing_code(set)),
         _ => None,
     }
+}
+
+/// Un classement, tel que la page l'envoie.
+pub(crate) fn filing_code(set: &Filing) -> String {
+    match set {
+        Filing::Tag(tag) => format!("tag:{}", tag.as_uuid()),
+        Filing::Product(product) => format!("product:{}", product.as_str()),
+        Filing::Priority(priority) => format!("priority:{}", priority.as_str()),
+    }
+}
+
+/// Un choix illisible, ou qui n'est plus offert.
+pub(crate) const NOT_OFFERED: Refused = Refused("gesture-not-offered");
+
+pub(crate) fn filing(typed: &str) -> Result<Filing, Refused> {
+    let set = match typed.split_once(':') {
+        Some(("tag", tag)) => TagId::parse(tag).ok().map(Filing::Tag),
+        Some(("product", product)) => CatalogueCode::parse(product).ok().map(Filing::Product),
+        Some(("priority", priority)) => Priority::parse(priority).map(Filing::Priority),
+        _ => None,
+    };
+    set.ok_or(NOT_OFFERED)
 }
 
 /// Le texte de cette langue remplacé ; effacé, il manque, ce que la vérification signale.
@@ -233,6 +265,12 @@ pub(crate) fn changed(
         (Field::Address, BlockKind::Video { video, .. }) => {
             *video = self::video(typed)?;
         }
+        (Field::Cited, BlockKind::Answer(id)) => *id = ResponseId::parse(typed).map_err(|_| NOT_OFFERED)?,
+        (Field::Cited, BlockKind::Article { article, .. }) => {
+            *article = ArticleId::parse(typed).map_err(|_| NOT_OFFERED)?;
+        }
+        (Field::Cited, BlockKind::List { list, .. }) => *list = BotListId::parse(typed).map_err(|_| NOT_OFFERED)?,
+        (Field::Cited, BlockKind::Mark { set, .. }) => *set = filing(typed)?,
         _ => return Err(GONE),
     }
     Ok(kind)

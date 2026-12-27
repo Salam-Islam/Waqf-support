@@ -1409,3 +1409,29 @@ async fn ac_p5_t11_titles_of_cited_responses() -> R {
     assert_eq!(responses::read(&mut conn, &[]).await?, []);
     Ok(())
 }
+
+/// Les réponses qu'un bloc du bot peut montrer (P5-T7d) : publiques et actives, par titre.
+#[tokio::test]
+async fn ac_p5_t7_public_titles_only() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let kb = kb(&pool).await?;
+    let mut ids = Vec::new();
+    for (scope, name) in [
+        (ResponseScope::Public, "Zéro"),
+        (ResponseScope::Public, "accès"),
+        (ResponseScope::Agents, "Interne"),
+        (ResponseScope::Public, "Ancienne"),
+    ] {
+        let id = create(&pool, Editor::Kb(&kb), scope, false).await?;
+        sqlx::query("UPDATE responses SET title = $2, archived_at = CASE WHEN $2 = 'Ancienne' THEN now() END WHERE id = $1::uuid")
+            .bind(id.as_uuid().to_string())
+            .bind(name)
+            .execute(&pool)
+            .await?;
+        ids.push((id, name.to_owned()));
+    }
+    let shown = responses::public_titles(&mut *pool.acquire().await?).await?;
+    let [zero, access, ..] = ids.as_slice() else { return Err("réponses".into()) };
+    assert_eq!(shown, [access.clone(), zero.clone()]);
+    Ok(())
+}
