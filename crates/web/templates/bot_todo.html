@@ -15,6 +15,13 @@
 {%- if let Some(key) = error %}
 <p role="alert" class="form-error" tabindex="-1" autofocus>{{ tr.msg(key) }}</p>
 {%- endif %}
+{%- if !due.changes.is_empty() %}
+<h2>{{ tr.msg("bot-todo-changes") }}</h2>
+{%- for said in due.changes %}
+<p>{{ said }}</p>
+{%- endfor %}
+<p><a href="/bot?layer=changes">{{ tr.msg("bot-todo-changes-see") }}</a></p>
+{%- endif %}
 <h2>{{ tr.msg("bot-todo-reports") }}</h2>
 {%- if open.is_empty() %}
 <p>{{ tr.msg("bot-todo-none") }}</p>
@@ -39,6 +46,50 @@
 </form>
 {%- endif %}
 </li>
+{%- endfor %}
+</ul>
+{%- endif %}
+{%- if due.unchecked %}
+<p>{{ tr.msg("bot-todo-unchecked") }}</p>
+{%- endif %}
+{%- if due.closed || !due.cards.is_empty() %}
+<h2>{{ tr.msg("bot-todo-cards") }}</h2>
+{%- endif %}
+{%- if due.closed %}
+<p>{{ tr.msg("bot-todo-cards-closed") }}</p>
+{%- endif %}
+{%- if !due.cards.is_empty() %}
+<ul class="cles signalements" role="list">
+{%- for r in due.cards %}
+<li><div>
+{% include "bot_report_block.html" %}
+<p class="hint">{{ tr.with("bot-todo-cards-missing", r.languages.as_str()) }}</p>
+</div></li>
+{%- endfor %}
+</ul>
+{%- endif %}
+{%- if !due.late.is_empty() %}
+<h2>{{ tr.msg("bot-todo-late") }}</h2>
+<ul class="cles signalements" role="list">
+{%- for a in due.late %}
+<li><div>
+<p><a href="/responses/{{ a.id }}"><bdi>{{ a.title }}</bdi></a>{% if a.long %} <span class="badge-alerte">{{ tr.msg("bot-todo-late-long") }}</span>{% endif %}</p>
+<p class="hint">{{ tr.with("layer-late", a.languages.as_str()) }}{% if let Some(day) = a.day %} · {{ tr.msg("bot-todo-late-since") }} <time datetime="{{ day }}">{{ tr.day(day) }}</time>{% endif %}</p>
+</div></li>
+{%- endfor %}
+</ul>
+{%- endif %}
+{%- if !due.stale.is_empty() %}
+<h2>{{ tr.msg("bot-todo-stale") }}</h2>
+<p class="hint">{{ tr.msg("bot-todo-stale-help") }}</p>
+<ul class="cles signalements" role="list">
+{%- for a in due.stale %}
+<li><div>
+<p><a href="/responses/{{ a.id }}"><bdi>{{ a.title }}</bdi></a></p>
+{%- if let Some(day) = a.day %}
+<p class="hint">{{ tr.msg("responses-verified") }} <time datetime="{{ day }}">{{ tr.day(day) }}</time></p>
+{%- endif %}
+</div></li>
 {%- endfor %}
 </ul>
 {%- endif %}

@@ -22,6 +22,7 @@ mod attachment;
 mod bot_canvas;
 mod bot_cards;
 mod bot_changes;
+mod bot_due;
 mod bot_editor;
 mod bot_entries;
 mod bot_entry;

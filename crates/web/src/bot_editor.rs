@@ -39,7 +39,7 @@ use crate::{AppState, assets, i18n, render, with_nav};
 
 /// Ce que montre la page.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Shown {
+pub(crate) enum Shown {
     /// Le bot est vide : ceci est l'exemple.
     Example,
     Pending,
@@ -113,12 +113,19 @@ enum Check {
 }
 
 /// Ce que la page sait des changements en attente.
-struct Found {
+pub(crate) struct Found {
     /// Servies par la version désignée, ou par la première.
-    languages: Vec<Locale>,
+    pub(crate) languages: Vec<Locale>,
     /// `None` : un texte cité ne se lit plus.
-    findings: Option<Vec<GraphFinding>>,
+    pub(crate) findings: Option<Vec<GraphFinding>>,
     layer: Seen,
+}
+
+impl Found {
+    /// Le bot de la version comparée.
+    pub(crate) fn old(&self) -> Option<&Graph> {
+        self.layer.before().map(|before| &before.graph)
+    }
 }
 
 /// Ce que la couche choisie lit en plus.
@@ -152,7 +159,7 @@ fn check(found: Option<&Found>, faults: &Faults, flow: Option<&Flow>, tr: &i18n:
     Check::Done { count, told: vec![faults.bot.clone(), own], languages: languages(&found.languages, tr) }
 }
 
-fn shades(reader: &Reader<'_>, found: &Found) -> Shades {
+pub(crate) fn shades(reader: &Reader<'_>, found: &Found) -> Shades {
     let languages = found.languages.as_slice();
     match &found.layer {
         Seen::Texts => Shades::default(),
@@ -214,7 +221,18 @@ struct Read {
     found: Option<Found>,
 }
 
-async fn pending(
+/// `None` : un de ces textes ne se lit plus.
+fn readable(read: Result<Vec<CitedResponse>, ReadError>) -> Result<Option<Vec<CitedResponse>>, ReadError> {
+    match read {
+        Ok(found) => Ok(Some(found)),
+        Err(error) => match error.downcast_ref() {
+            Some(ResponsesError::Corrupt) => Ok(None),
+            _ => Err(error),
+        },
+    }
+}
+
+pub(crate) async fn pending(
     conn: &mut PgConnection,
     cap: &CanFollowBot,
     allowed: &AllowedLinks,
@@ -224,7 +242,7 @@ async fn pending(
     let first: Vec<Locale> = LANGUAGES.iter().filter_map(|(code, ..)| Locale::parse(code).ok()).collect();
     // Pas de brouillon, ou plus aucun parcours : l'exemple.
     let checked = check_draft(conn, cap, &first, allowed).await?;
-    let Some(checked) = checked.filter(|c| !c.draft.graph().flows().is_empty()) else {
+    let Some(mut checked) = checked.filter(|c| !c.draft.graph().flows().is_empty()) else {
         let example = read_graph(EXAMPLE, &AllowedLinks::default(), &Label::parse("Exemple")?)?;
         return Ok((Shown::Example, example.draft().graph().clone(), example.responses().to_vec(), None));
     };
@@ -233,8 +251,14 @@ async fn pending(
         graph.flows().iter().flat_map(|f| &f.blocks).filter_map(|b| b.kind.response()).collect()
     };
     let ids = responses(&graph);
-    // Un texte de la bibliothèque ne se lit plus : le reste du bot se montre.
-    let mut cited = if checked.findings.is_some() { cited_responses(conn, &ids).await? } else { Vec::new() };
+    // Un texte de la bibliothèque ne se lit plus, même un texte d'email que le bot ne montre pas : le reste du bot se montre.
+    let mut cited = Vec::new();
+    if checked.findings.is_some() {
+        match readable(cited_responses(conn, &ids).await)? {
+            Some(found) => cited = found,
+            None => checked.findings = None,
+        }
+    }
     let layer = match layer {
         Layer::Texts => Seen::Texts,
         Layer::Translations => Seen::Translations(late(conn, &ids, &checked.languages).await?),
@@ -255,12 +279,7 @@ async fn pending(
     if let Some(before) = layer.before() {
         // Celles que le brouillon ne cite plus, pour leur titre.
         let gone: Vec<_> = responses(&before.graph).into_iter().filter(|id| !ids.contains(id)).collect();
-        match cited_responses(conn, &gone).await {
-            Ok(found) => cited.extend(found),
-            Err(error) => {
-                let Some(ResponsesError::Corrupt) = error.downcast_ref() else { return Err(error) };
-            }
-        }
+        cited.extend(readable(cited_responses(conn, &gone).await)?.unwrap_or_default());
     }
     let found = Found { languages: checked.languages, findings: checked.findings, layer };
     Ok((Shown::Pending, graph, cited, Some(found)))
@@ -305,7 +324,7 @@ async fn read(state: &AppState, wanted: Wanted) -> Result<Read, ReadError> {
             }
         },
     };
-    let old = found.as_ref().and_then(|found| found.layer.before()).map(|old| &old.graph);
+    let old = found.as_ref().and_then(Found::old);
     let graphs: Vec<&Graph> = graph.iter().chain(old).collect();
     let cited = Cited::around(&mut conn, responses, &graphs).await?;
     Ok(Read { shown, graph, cited, found })
