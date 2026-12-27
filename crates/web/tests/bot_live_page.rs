@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
-use axum::http::{Request, StatusCode, header};
+use axum::http::{HeaderMap, Request, StatusCode, header};
 use domain::authz::can_edit_bot;
 use domain::bot::graph::{BlockId, BlockKind, Button, GraphDraft, GraphOp};
 use domain::contact_form::DisposableDomains;
@@ -609,5 +609,98 @@ async fn ac_p5_t12_who_sees_what_agrees_with_the_public_page() -> R {
     state(&pool, "stopped").await?;
     assert_form(&app, "arrêté").await?;
     assert!(who("language=fr&channel=site&page=").await?.contains("Le bot est arrêté ou indisponible"));
+    Ok(())
+}
+
+/// Ce que la page envoie quand le visiteur la quitte (P5-T8a), depuis `from`.
+async fn tell(app: &Router, body: String, from: &str, ip: &str) -> R<(StatusCode, HeaderMap, usize)> {
+    let req = Request::post(EVENTS).header(header::ORIGIN, from).header("x-waqf-client-ip", ip);
+    let (parts, body) = app.clone().oneshot(req.body(Body::from(body))?).await?.into_parts();
+    Ok((parts.status, parts.headers, to_bytes(body, 1 << 10).await?.len()))
+}
+
+async fn counted(pool: &PgPool) -> R<Vec<String>> {
+    let rows = "SELECT concat_ws(' ', version, lang, channel, block, event, count) FROM bot_stats_daily ORDER BY block, event, channel";
+    Ok(sqlx::query_scalar(rows).fetch_all(pool).await?)
+}
+
+const EVENTS: &str = "/w/v1/bot/events";
+const OURS: &str = "https://support.example.org";
+
+/// La page dit la version que les chiffres désignent ; ce qu'elle envoie se compte, au rôle de l'application.
+#[tokio::test]
+async fn ac_p5_t8_page_events_are_counted() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let (_, page) = get(&app, &format!("{BOT}?lang=fr&channel=app")).await?;
+    let version = page.split_once(r#" data-version=""#).and_then(|(_, rest)| rest.split_once('"')).ok_or("version")?.0;
+    assert!(page.contains(r#" data-canal="app">"#) && page.contains(r#"id="e0" data-bloc="2""#), "{page}");
+    let body =
+        serde_json::json!({ "version": version, "lang": "fr", "channel": "app", "events": ["2.shown", "2.team"] });
+    for _ in 0..2 {
+        let (status, headers, size) = tell(&app, body.to_string(), OURS, "192.0.2.7").await?;
+        assert_eq!((status, size), (StatusCode::NO_CONTENT, 0));
+        assert_eq!(headers.get(header::CACHE_CONTROL).map(|v| v.as_bytes()), Some(&b"no-store"[..]));
+        assert!(!headers.contains_key(header::SET_COOKIE));
+    }
+    assert_eq!(counted(&pool).await?, ["1 fr app 2 shown 2", "1 fr app 2 team 2"]);
+    Ok(())
+}
+
+/// AC-BOT-8 : ce qui ne compte pas reçoit la réponse de ce qui compte, au mot près.
+#[tokio::test]
+async fn ac_p5_t8_bad_event_ignored_same_reply() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let mark: String =
+        sqlx::query_scalar("SELECT left(encode(record_digest, 'hex'), 16) FROM bot_versions").fetch_one(&pool).await?;
+    let body = |version: &str, events: &[&str]| {
+        serde_json::json!({ "version": version, "lang": "fr", "channel": "site", "events": events }).to_string()
+    };
+    let good = tell(&app, body(&mark, &["2.shown"]), OURS, "192.0.2.7").await?;
+    let heavy = format!("{}{}", body(&mark, &["2.shown"]), " ".repeat(limits::BOT_EVENTS_MAX_BYTES));
+    let many = vec!["2.shown"; limits::BOT_EVENTS_MAX + 1];
+    let extra = body(&mark, &["2.shown"]).replacen('{', r#"{"email":"a@example.org","#, 1);
+    for (why, sent, from) in [
+        ("hors liste", body(&mark, &["2.clicked"]), OURS),
+        ("incohérent", body(&mark, &["2.solved", "1.shown"]), OURS),
+        ("version inconnue", body("00000000000000ff", &["2.shown"]), OURS),
+        ("version illisible", body("'; DROP", &["2.shown"]), OURS),
+        ("trop d'événements", body(&mark, &many), OURS),
+        ("trop lourd", heavy, OURS),
+        ("champ en plus", extra, OURS),
+        ("illisible", "{".to_owned(), OURS),
+        ("autre site", body(&mark, &["2.shown"]), "https://www.example.org"),
+    ] {
+        assert_eq!(tell(&app, sent, from, "192.0.2.7").await?, good, "{why}");
+    }
+    assert_eq!(counted(&pool).await?, ["1 fr site 2 shown 1"]);
+    // Une adresse seule ne compte pas sans fin ; une autre compte encore.
+    for _ in 0..limits::BOT_EVENTS_PER_IP {
+        assert_eq!(tell(&app, body(&mark, &["2.next"]), OURS, "198.51.100.7").await?, good);
+    }
+    assert_eq!(tell(&app, body(&mark, &["2.next"]), OURS, "198.51.100.7").await?, good);
+    assert_eq!(tell(&app, body(&mark, &["2.next"]), OURS, "203.0.113.7").await?, good);
+    let next = format!("1 fr site 2 next {}", limits::BOT_EVENTS_PER_IP + 1);
+    assert_eq!(counted(&pool).await?, [next.as_str(), "1 fr site 2 shown 1"]);
+    Ok(())
+}
+
+/// Le bot d'exemple et le formulaire éteint ne comptent rien, même pour une version en marche dans la base.
+#[tokio::test]
+async fn ac_p5_t8_example_bot_counts_nothing() -> R {
+    let (pool, _db) = running().await?;
+    let mark: String =
+        sqlx::query_scalar("SELECT left(encode(record_digest, 'hex'), 16) FROM bot_versions").fetch_one(&pool).await?;
+    let body =
+        serde_json::json!({ "version": mark, "lang": "fr", "channel": "site", "events": ["2.shown"] }).to_string();
+    let clock = Arc::new(web::SystemClock);
+    let example = app_with(&pool, clock.clone(), true, (BotSource::Example, None))?;
+    let (_, page) = get(&example, &format!("{BOT}?lang=fr")).await?;
+    assert!(page.contains(r#"id="e0""#) && !page.contains("data-version"), "{page}");
+    assert_eq!(tell(&example, body.clone(), OURS, "192.0.2.7").await?.0, StatusCode::NO_CONTENT);
+    let off = app_with(&pool, clock, false, (BotSource::Live, None))?;
+    assert_eq!(tell(&off, body, OURS, "192.0.2.7").await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(counted(&pool).await?, Vec::<String>::new());
     Ok(())
 }

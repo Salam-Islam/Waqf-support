@@ -151,6 +151,7 @@
         return;
       }
       delivered.add(JSON.stringify(detail.request));
+      leave(screen.dataset.bloc, "listed");
       const left = new Set((detail.request.answers ?? []).map(({ question }) => String(question)));
       const gone = (field) => !field.value || (left.has(field.dataset.question) && read(field) === kept.get(field.dataset.question));
       if ([...kept.keys()].every((question) => left.has(question)) && fields.every(gone)) safe = written();
@@ -158,6 +159,39 @@
       box.nextElementSibling.focus();
     });
   }
+
+  // Chiffres anonymes (P5-T8a, BOT §11) : les écrans vus, et comment chacun a été quitté, envoyés quand la page se cache ou se ferme.
+  // Ni réponse, ni identifiant. Dans une visite, un bloc est vu une fois, et sa dernière sortie seule compte.
+  const [seen, left, told] = [new Set(), new Map(), new Set()];
+  let current;
+  // La sortie d'un bloc. Une idée rangée le reste, où que l'on aille ensuite.
+  const leave = (block, how) => left.get(block) === "listed" || left.set(block, how);
+  const arrive = (screen) => {
+    const { bloc, regle } = current?.dataset ?? {};
+    const how = screen.id === "ecrire" ? "team" : screen.dataset.regle ? "solved" : "next";
+    if (screen !== current && bloc) leave(bloc, how);
+    if (regle && how === "team") leave(regle, how);
+    current = screen;
+    const block = screen.dataset.bloc;
+    if (!block) return;
+    seen.add(block);
+    if (left.get(block) !== "listed") left.delete(block);
+  };
+  const tell = () => {
+    if (!text.version) return;
+    const events = [];
+    const add = (block, event, once) => {
+      if (told.has(once)) return;
+      told.add(once);
+      events.push(`${block}.${event}`);
+    };
+    for (const block of seen) add(block, "shown", block);
+    for (const [block, how] of left) add(block, how, `${block}.`);
+    const { version, canal: channel } = text;
+    while (events.length) navigator.sendBeacon("/w/v1/bot/events", JSON.stringify({ version, lang: document.documentElement.lang, channel, events: events.splice(0, 20) }));
+  };
+  addEventListener("pagehide", tell);
+  document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && tell());
 
   // « Écran précédent », pour qui n'a pas le bouton Retour du navigateur : dans un site, dans une application, dans l'aperçu.
   const back = Object.assign(document.createElement("a"), { className: "fixe", textContent: text.retour });
@@ -168,6 +202,7 @@
 
   // L'écran où l'on arrive, avant qu'il se montre : réponses citées, champ déjà rempli, liste au-dessus du formulaire.
   const prepare = (screen) => {
+    arrive(screen);
     clear();
     turn.remove();
     if (path.before) {
@@ -264,5 +299,9 @@
   for (const part of document.querySelectorAll(".saisie")) part.hidden = false;
   for (const part of document.querySelectorAll(".sans-script")) part.hidden = true;
   if (location.hash) restart();
-  else remember();
+  else {
+    // Quand la langue se choisit d'abord, le premier écran n'est pas encore montré.
+    if (!byId("langue")) arrive(first);
+    remember();
+  }
 })();

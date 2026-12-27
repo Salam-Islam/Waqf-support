@@ -183,6 +183,19 @@ pub enum Channel {
     App,
 }
 
+impl Channel {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Site => "site",
+            Self::App => "app",
+        }
+    }
+
+    pub fn parse(code: &str) -> Option<Self> {
+        [Self::Site, Self::App].into_iter().find(|channel| channel.code() == code)
+    }
+}
+
 /// Conjonction de critères en liste fermée (W3) ; une liste vide ne filtre pas. Ni cookie, ni identifiant, ni historique.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Trigger {

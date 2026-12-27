@@ -74,7 +74,7 @@ pub(crate) const FORM_SCRIPT: Asset = Asset {
 /// Script du parcours du bot (P5-T15c) : questions au visiteur.
 pub(crate) const JOURNEY_SCRIPT: Asset = Asset {
     name: "waqf-parcours.js",
-    integrity: "sha384-hj9u+dV9nGiFQxl7x+Ov/b6GUnG589nFTwczvEs7QNy1FlJn5qs3QPHq2jECZKzF",
+    integrity: "sha384-MJbecZwKrVrMOxX9Yg0DaZbY0paB2oyWtpRPjOjEWJIxd2WcF9DSDGegIM54ewuv",
     body: include_bytes!("../static/waqf-parcours.js"),
 };
 

@@ -168,6 +168,15 @@ fn ac_p5_t4_screens_follow_the_walk() {
     assert_eq!(shape(&views[4]), pairs(&[("WriteTeam", "form:solved"), ("Restart", "#0")]));
 }
 
+/// P5-T8a : chaque écran dit le bloc que ses chiffres comptent ; après « C'est réglé », la réponse quittée.
+#[test]
+fn ac_p5_t8_screen_names_its_block() {
+    let answer = text("Voici.");
+    let page = screens(&sample(), f(1), &fr(), |_| Some(&answer)).unwrap();
+    let blocks: Vec<u32> = page.views().iter().map(|view| view.block.get()).collect();
+    assert_eq!(blocks, [3, 4, 6, 4, 4]);
+}
+
 /// Une réponse porte le nom du bouton qui y mène, même après un message, dans la langue de la page ; deux libellés, ou un
 /// chemin sans bouton : aucun nom, jamais celui d'un bouton qu'il n'a pas touché.
 #[test]

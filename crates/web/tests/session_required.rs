@@ -47,6 +47,8 @@ const PUBLIC: [&str; 35] = [
     "GET /w/v1/home",
     "GET /w/v1/button.js",
     "GET /w/v1/track/{token}",
+    // Chiffres anonymes du bot (P5-T8a).
+    "POST /w/v1/bot/events",
     "POST /w/v1/conversations",
     "POST /w/v1/entries",
     "POST /w/v1/track/{token}",

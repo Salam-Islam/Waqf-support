@@ -1,0 +1,97 @@
+//! Chiffres anonymes du bot (P5-T8a, F-BOT-10, BOT §11) : compteurs par jour, version, langue, canal, bloc et événement. L'écriture est
+//! publique : rien de ce qui est reçu n'y entre sans avoir été comparé à la version suivie. Ni heure, ni personne, ni texte.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use domain::bot::count::{Batch, Subjects};
+use domain::bot::graph::Graph;
+use domain::{Locale, Timestamp, limits};
+use sqlx::{PgConnection, PgPool};
+use tokio::sync::Mutex;
+
+use crate::bot_trail::{in_graph, in_service, texts};
+use crate::conversation::RepoError;
+
+/// Ce que chaque version peut compter, gardé en mémoire : une version ne change pas, et son graphe est long à lire. La base dit à chaque
+/// envoi si elle est encore en service.
+#[derive(Default)]
+pub struct Known(Mutex<BTreeMap<i64, Arc<Counted>>>);
+
+struct Counted {
+    languages: Vec<Locale>,
+    subjects: Subjects,
+}
+
+impl Known {
+    /// Un seul calcul à la fois : les autres envois attendent le sien. `None` : version caviardée depuis, ou illisible.
+    async fn of(&self, conn: &mut PgConnection, version: i64) -> Result<Option<Arc<Counted>>, RepoError> {
+        let mut known = self.0.lock().await;
+        if let Some(counted) = known.get(&version) {
+            return Ok(Some(Arc::clone(counted)));
+        }
+        let Some(texts) = texts(conn, version).await? else { return Ok(None) };
+        let languages: Vec<String> = sqlx::query_scalar("SELECT unnest(languages) FROM bot_versions WHERE number = $1")
+            .bind(version)
+            .fetch_all(conn)
+            .await?;
+        let languages = languages.iter().filter_map(|code| Locale::parse(code).ok()).collect();
+        let Some(subjects) = in_graph(texts, |graph: &Graph| Subjects::of(graph)).await else { return Ok(None) };
+        let counted = Arc::new(Counted { languages, subjects });
+        known.insert(version, Arc::clone(&counted));
+        // Les plus anciennes d'abord.
+        while known.len() > limits::BOT_COUNTED_VERSIONS_MAX {
+            known.pop_first();
+        }
+        Ok(Some(counted))
+    }
+}
+
+/// Compte ce que la version suivie peut compter ; rend le nombre de compteurs changés. Zéro, sans dire pourquoi : version inconnue,
+/// remplacée depuis plus de `BOT_TRAIL_KEPT`, bot arrêté, langue non servie, événements impossibles, ou compteurs à leur plafond du
+/// jour (`BOT_COUNT_DAY_MAX`). À appeler dans une transaction.
+pub async fn record(conn: &mut PgConnection, known: &Known, batch: &Batch, now: Timestamp) -> Result<u64, RepoError> {
+    let Some((version, true)) = in_service(conn, batch.version(), now).await? else { return Ok(0) };
+    let Some(counted) = known.of(conn, version).await? else { return Ok(0) };
+    if !counted.languages.contains(&batch.locale()) {
+        return Ok(0);
+    }
+    let fits = batch.events().iter().filter(|(block, event)| counted.subjects.counts(*block, *event));
+    let (blocks, events): (Vec<i64>, Vec<&str>) =
+        fits.map(|(block, event)| (i64::from(block.get()), event.code())).unzip();
+    if blocks.is_empty() {
+        return Ok(0);
+    }
+    // Toujours dans le même ordre : deux envois simultanés ne s'attendent pas l'un l'autre.
+    let done = sqlx::query(
+        "INSERT INTO bot_stats_daily AS s (day, version, lang, channel, block, event, count)
+         SELECT (('epoch'::timestamptz + $1 * interval '1 microsecond') AT TIME ZONE 'UTC')::date, $2, $3, $4, e.block, e.event, 1
+         FROM unnest($5::bigint[], $6::text[]) AS e (block, event) ORDER BY e.block, e.event
+         ON CONFLICT (day, version, lang, channel, block, event) DO UPDATE SET count = s.count + 1 WHERE s.count < $7",
+    )
+    .bind(now.as_unix_micros())
+    .bind(version)
+    .bind(batch.locale().as_str())
+    .bind(batch.channel().code())
+    .bind(blocks)
+    .bind(events)
+    .bind(limits::BOT_COUNT_DAY_MAX)
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected())
+}
+
+/// Oublie les jours plus vieux que `BOT_COUNT_KEEP`, au plus `ACCESS_PURGE_BATCH_MAX` compteurs ; rend leur nombre.
+pub async fn purge(pool: &PgPool, now: Timestamp) -> Result<u64, RepoError> {
+    let Ok(cutoff) = now.checked_sub(limits::BOT_COUNT_KEEP) else { return Ok(0) };
+    let done = sqlx::query(
+        "DELETE FROM bot_stats_daily WHERE (day, version, lang, channel, block, event) IN (
+           SELECT day, version, lang, channel, block, event FROM bot_stats_daily
+            WHERE day < (('epoch'::timestamptz + $1 * interval '1 microsecond') AT TIME ZONE 'UTC')::date ORDER BY day LIMIT $2)",
+    )
+    .bind(cutoff.as_unix_micros())
+    .bind(limits::ACCESS_PURGE_BATCH_MAX)
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected())
+}
