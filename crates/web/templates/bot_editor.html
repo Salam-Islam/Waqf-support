@@ -7,6 +7,7 @@
 <script src="/static/{{ assets::EDITOR_SCRIPT.name }}" integrity="{{ assets::EDITOR_SCRIPT.integrity }}" defer></script>
 {%- if edits %}
 <script src="/static/{{ assets::GESTURES_SCRIPT.name }}" integrity="{{ assets::GESTURES_SCRIPT.integrity }}" defer></script>
+<script src="/static/{{ assets::SHAPES_SCRIPT.name }}" integrity="{{ assets::SHAPES_SCRIPT.integrity }}" defer></script>
 {%- endif %}
 {%- endif %}
 {%- endblock %}
@@ -77,7 +78,7 @@
 <p><a href="/bot/todo">{{ tr.msg("bot-todo-title") }}</a><br><a href="/bot/history">{{ tr.msg("bot-log-title") }}</a>{% if lists %}<br><a href="/bot/lists">{{ tr.msg("lists-title") }}</a>{% endif %}{% if can_import %}<br><a href="/bot/import">{{ tr.msg("bot-import-link") }}</a>{% endif %}</p>
 {%- endif %}
 {%- if edits %}
-<div id="perdus" class="perdus" role="alert" hidden data-replace="{{ tr.msg("save-replace") }}" data-other="{{ tr.msg("save-keep-other") }}" data-empty="{{ tr.msg("save-empty") }}" data-old="{{ tr.msg("gesture-old-page") }}" data-large="{{ tr.msg("gesture-too-long") }}">
+<div id="perdus" class="perdus" role="alert" hidden data-replace="{{ tr.msg("save-replace") }}" data-other="{{ tr.msg("save-keep-other") }}" data-empty="{{ tr.msg("save-empty") }}" data-old="{{ tr.msg("gesture-old-page") }}" data-moved="{{ tr.msg("gesture-moved") }}" data-large="{{ tr.msg("gesture-too-long") }}">
 <p>{{ tr.msg("save-lost") }}</p>
 <div id="perdus-textes"></div>
 <button type="button" id="perdus-ferme" class="button-neutral">{{ tr.msg("panel-close") }}</button>
@@ -135,12 +136,13 @@
 {%- if !card.exits.is_empty() %}
 <ul role="list">
 {%- for exit in card.exits %}
-<li dir="auto">{{ exit.name }}<span class="visually-hidden"> : {{ exit.leads }}</span></li>
+<li dir="auto">{{ exit.name }}<span class="visually-hidden"> : {{ exit.leads }}</span>{% if edits %}<span class="bloc-plus" data-ajoute data-de="{{ card.id }}" data-rang="{{ loop.index0 }}" aria-hidden="true" title="{{ tr.msg("new-title") }}"></span>{% endif %}</li>
 {%- endfor %}
 </ul>
 {%- endif %}
 {%- if let Some(leads) = card.leads %}
 <p class="visually-hidden" dir="auto">{{ leads }}</p>
+{%- if edits %}<span class="bloc-plus" data-ajoute data-de="{{ card.id }}" data-rang="0" aria-hidden="true" title="{{ tr.msg("new-title") }}"></span>{% endif %}
 {%- endif %}
 </li>
 {%- endfor %}
@@ -175,7 +177,7 @@
 <aside id="reglage" class="reglage" aria-label="{{ tr.msg("panel-title-chosen") }}" hidden>
 <button type="button" id="reglage-ferme" class="button-link">{{ tr.msg("panel-close") }}</button>
 {%- for sheet in drawn.sheets %}
-<section id="fiche-{{ sheet.id }}" tabindex="-1" aria-labelledby="fiche-{{ sheet.id }}-nom" hidden>
+<section id="fiche-{{ sheet.id }}"{% if sheet.starts %} data-debut{% endif %} tabindex="-1" aria-labelledby="fiche-{{ sheet.id }}-nom" hidden>
 <h2 id="fiche-{{ sheet.id }}-nom"><svg class="icon{% if sheet.icon == "block-start" || sheet.icon == "pass" %} sens{% endif %}" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ sheet.icon }}"/></svg><bdi data-dit>{{ sheet.title }}</bdi></h2>
 {%- let told = &sheet.told %}
 {% include "bot_faults.html" %}
@@ -230,7 +232,20 @@
 {%- if !way.inputs.is_empty() %}{% break %}{% endif %}
 <p{% if let Some(lang) = text.lang %} lang="{{ lang.code }}" dir="{{ lang.dir }}"{% else %} dir="auto"{% endif %}{% if text.own %} data-dit{% endif %}>{% for part in text.parts %}{{ part.text }}{% endfor %}</p>
 {%- endfor %}
+{%- if edits %}
+<div class="champ">
+<label for="suite-{{ sheet.id }}-{{ way.rank }}"><span id="sortie-{{ sheet.id }}-{{ way.rank }}" class="visually-hidden">{% if !way.inputs.is_empty() %}{{ label }} : {% else %}{% for text in way.said %}{% if loop.first %}{% for part in text.parts %}{{ part.text }}{% endfor %} : {% endif %}{% endfor %}{% endif %}</span>{{ tr.msg("way-to") }}</label>
+<select id="suite-{{ sheet.id }}-{{ way.rank }}" data-suite data-de="{{ sheet.id }}" data-rang="{{ way.rank }}" data-etait="{% if let Some(to) = way.to %}{{ to.id }}{% endif %}">
+{%- if let Some(to) = way.to %}<option value="{{ to.id }}" selected>{{ to.title }}</option>{% else %}<option value="" selected>{{ tr.msg("way-free") }}</option>{% endif -%}
+</select>
+</div>
+<p class="reglage-citer">
+<button type="button" id="ajoute-{{ sheet.id }}-{{ way.rank }}" class="button-neutral" data-ajoute data-de="{{ sheet.id }}" data-rang="{{ way.rank }}" aria-describedby="sortie-{{ sheet.id }}-{{ way.rank }}">{{ tr.msg("new-here") }}</button>
 {%- if let Some(to) = way.to %}
+<button type="button" class="button-link" data-vers="{{ to.id }}">{{ tr.msg("way-see") }}</button>
+{%- endif %}
+</p>
+{%- else if let Some(to) = way.to %}
 <button type="button" class="button-link" data-vers="{{ to.id }}"><bdi>{{ to.title }}</bdi></button>
 {%- else %}
 <p class="reglage-vide">{{ tr.msg("canvas-unlinked") }}</p>
@@ -248,11 +263,14 @@
 {%- else %}
 <ul>
 {%- for from in sheet.from %}
-<li><button type="button" class="button-link" data-vers="{{ from.id }}"><bdi>{{ from.title }}</bdi></button></li>
+<li><button type="button" class="button-link" data-origine data-vers="{{ from.id }}"><bdi>{{ from.title }}</bdi></button></li>
 {%- endfor %}
 </ul>
 {%- endif %}
 </div>
+{%- if edits %}
+<p><button type="button" id="retire-{{ sheet.id }}" class="button-link danger" data-retire data-de="{{ sheet.id }}" data-etait="{{ sheet.next }}">{{ tr.msg("block-remove") }}</button></p>
+{%- endif %}
 {%- endif %}
 {%- if opens && sheet.seen %}
 <p><a href="/bot/report?block={{ sheet.id }}{% if live %}&#38;version=live{% endif %}">{{ tr.msg("bot-report-open") }}</a></p>
@@ -264,5 +282,22 @@
 {% include "bot_preview_panel.html" %}
 {%- endif %}
 </div>
+{%- if edits %}
+<dialog id="ajouter" class="ajouter" aria-labelledby="ajouter-titre" data-boucle="{{ tr.msg("way-loop") }}" data-libre="{{ tr.msg("way-free") }}">
+<h2 id="ajouter-titre">{{ tr.msg("new-title") }}</h2>
+<ul id="ajouter-choix">
+{%- for new in New::ALL %}
+{%- let (icon, name, what) = new.face() %}
+<li{% if new.ends() %} data-finit{% endif %}><button type="button" data-sorte="{{ new.code() }}"{% if new.wants_address() %} data-demande="{% if new == New::Video %}{{ tr.msg("new-video-address") }}{% else %}{{ tr.msg("new-link-address") }}{% endif %}"{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ icon }}"/></svg><span><b>{{ tr.msg(name) }}</b> {{ tr.msg(what) }}</span></button></li>
+{%- endfor %}
+</ul>
+<form id="ajouter-lien" class="champ" hidden novalidate>
+<label for="ajouter-adresse" id="ajouter-aide"></label>
+<input id="ajouter-adresse" type="url" dir="ltr" autocomplete="off" spellcheck="false" placeholder="https://">
+<button class="button-neutral">{{ tr.msg("new-add") }}</button>
+</form>
+<button type="button" id="ajouter-ferme" class="button-link">{{ tr.msg("panel-close") }}</button>
+</dialog>
+{%- endif %}
 {%- endif %}
 {% endblock %}

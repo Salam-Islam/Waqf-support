@@ -118,7 +118,7 @@ test("ac_p5_t7_refused_text_stays_e2e", async ({ page }, info) => {
   await text.fill("Écrivez à aide@example.org");
   await text.press("Control+s");
   await expect(page.locator("#champ-4-text-fr-refus")).toContainText("Pas d’adresse email");
-  await expect(state(page)).toHaveText("Pas enregistré : un champ est à corriger");
+  await expect(state(page)).toHaveText("Pas enregistré : lisez le message dans le panneau");
   await expect(text).toHaveValue("Écrivez à aide@example.org");
   await look(page, info, "refus");
   // Un autre geste ne l'efface pas.
@@ -270,7 +270,8 @@ test("ac_p5_t7_keyboard_stays_after_saving_e2e", async ({ page }) => {
   await page.locator("#bloc-3").click();
   await page.locator("#champ-3-button-0-en").fill("Account");
   await page.keyboard.press("Tab");
-  const way = page.locator("#fiche-3 [data-vers='4']");
+  await page.keyboard.press("Tab");
+  const way = page.locator("#fiche-3 [data-ajoute]").first();
   await expect(way).toBeFocused();
   await expect(state(page)).toHaveText("Enregistré");
   await expect(way).toBeFocused();
@@ -285,7 +286,7 @@ test("ac_p5_t7_vanished_block_text_kept_e2e", async ({ page }, info) => {
   sql(`UPDATE bot_draft SET plan = $plan$${plan}$plan$;`);
   await field(page, 4, "text-fr").press("Control+Enter");
   await expect(page.locator("#perdus")).toContainText("Un long texte.");
-  await expect(state(page)).toHaveText("Pas enregistré : un champ est à corriger");
+  await expect(state(page)).toHaveText("Pas enregistré : lisez le message dans le panneau");
   await look(page, info, "perdu");
   await page.locator("#perdus").getByRole("button", { name: "Fermer" }).click();
   await expect(page.locator("#perdus")).toBeHidden();
@@ -387,6 +388,222 @@ test("ac_p5_t7_leaving_waits_for_the_save_e2e", async ({ page }) => {
   await field(page, 4, "text-en").press("Control+Enter");
   await expect(state(page)).toHaveText("Enregistré");
   await expect(page.locator(".bloc-couche").first()).toBeVisible();
+});
+
+const suite = (page: Page, id: number, rank: number) => page.locator(`#suite-${id}-${rank}`);
+/** Choisit où mène une sortie, comme une personne : la liste se remplit quand on y vient. */
+async function link(page: Page, id: number, rank: number, to: string) {
+  await suite(page, id, rank).focus();
+  await suite(page, id, rank).selectOption(to);
+}
+
+test("ac_p5_t7_link_an_exit_e2e", async ({ page }, info) => {
+  const problems = listen(page);
+  await page.goto("/bot");
+  await page.locator("#bloc-3").click();
+  await link(page, 3, 1, "4");
+  await expect(state(page)).toHaveText("Enregistré");
+  await expect(page.locator("#fiche-4 [data-origine]")).toHaveCount(1);
+  expect((kept(3).buttons as { next: number }[]).map(({ next }) => next)).toEqual([4, 4]);
+  await expect(suite(page, 3, 1)).toBeFocused();
+  // D'où l'on vient ferait tourner en rond : montré, pas offert. Le Début n'est jamais une suite.
+  const before = suite(page, 3, 1).locator("option[value='2']");
+  await expect(before).toBeDisabled();
+  await expect(before).toContainText("déjà avant ce bloc");
+  await expect(suite(page, 3, 1).locator("option[value='1']")).toHaveCount(0);
+  await look(page, info, "relier");
+  await link(page, 3, 1, "");
+  await expect(page.locator("#bloc-3 .bloc-faute")).toBeVisible();
+  await expect.poll(() => (kept(3).buttons as { next: number | null }[])[1].next).toBeNull();
+  expect(problems).toEqual([]);
+});
+
+test("ac_p5_t7_add_a_block_e2e", async ({ page, context }, info) => {
+  const problems = listen(page);
+  for (const lang of ["fr", "ar"]) {
+    await speak(context, lang);
+    await page.goto("/bot");
+    // Depuis le dessin, par le « + » d'une sortie : entre les deux blocs, sans casser le chemin.
+    await page.locator("#bloc-3").hover();
+    await page.locator("#bloc-3 .bloc-plus").first().click();
+    await expect(page.locator("#ajouter")).toBeVisible();
+    await expect(page.locator("#ajouter [data-sorte='team']")).toBeHidden();
+    await look(page, info, `palette-${lang}`);
+    await page.locator("#ajouter [data-sorte='message']").click();
+    const id = Number(sql("SELECT next_id FROM bot_draft"));
+    await expect(page.locator("[id^=fiche-]:not([hidden]) textarea").first()).toBeFocused();
+    const added = lang === "fr" ? 200 : 201;
+    expect(id).toBeLessThanOrEqual(added + 1);
+    await page.keyboard.type(lang === "fr" ? "Un instant." : "لحظة.");
+    await page.keyboard.press("Control+Enter");
+    await expect(page.locator(`#bloc-${added}`)).toContainText(lang === "fr" ? "Un instant." : "لحظة.");
+    expect((kept(3).buttons as { next: number }[])[0].next).toBe(added);
+    expect(kept(added).next).toBe(lang === "fr" ? 4 : 200);
+    await look(page, info, `ajoute-${lang}`);
+  }
+  expect(problems).toEqual([]);
+});
+
+test("ac_p5_t7_add_what_needs_an_address_e2e", async ({ page }) => {
+  await page.goto("/bot");
+  await page.locator("#bloc-4").click();
+  await page.locator("#fiche-4 [data-ajoute]").click();
+  await page.locator("#ajouter [data-sorte='video']").click();
+  const address = page.getByLabel("Adresse de la vidéo YouTube");
+  await expect(address).toBeFocused();
+  await address.fill("https://aide.example.org/film");
+  await address.press("Enter");
+  await expect(page.locator("#ajouter")).toContainText("Ce n’est pas l’adresse d’une vidéo YouTube.");
+  await expect(address).toHaveValue("https://aide.example.org/film");
+  await address.fill("https://youtu.be/dQw4w9_Wg-Q");
+  await address.press("Enter");
+  await expect(page.locator("#ajouter")).toBeHidden();
+  await expect(page.locator("#fiche-200")).toBeVisible();
+  await expect(field(page, 200, "address")).toHaveValue("https://www.youtube.com/watch?v=dQw4w9_Wg-Q");
+  await expect(state(page)).toHaveText("Enregistré");
+  // Fermer la palette ne change rien et rend le clavier au bouton.
+  await page.locator("#fiche-200 [data-ajoute]").click();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#ajouter")).toBeHidden();
+  await expect(page.locator("#fiche-200 [data-ajoute]")).toBeFocused();
+  expect(sql("SELECT count(*) FROM bot_draft_ops")).toBe("1");
+});
+
+test("ac_p5_t7_remove_a_block_e2e", async ({ page }) => {
+  const problems = listen(page);
+  await page.goto("/bot");
+  await page.locator("#bloc-4").click();
+  await page.getByRole("button", { name: "Retirer ce bloc" }).click();
+  await expect(page.locator("#bloc-4")).toHaveCount(0);
+  expect((kept(3).buttons as { next: number }[]).map(({ next }) => next)).toEqual([5, 5]);
+  await expect(page.locator("#fiche-3")).toBeFocused();
+  // Le Début ne se retire pas.
+  await page.locator("#bloc-1").click();
+  await expect(page.locator("#fiche-1 [data-retire]")).toHaveCount(0);
+  expect(problems).toEqual([]);
+});
+
+test("ac_p5_t7_shape_changed_meanwhile_e2e", async ({ page, context }) => {
+  await page.goto("/bot");
+  await page.locator("#bloc-3").click();
+  const other = await context.newPage();
+  await other.goto("/bot");
+  await other.locator("#bloc-3").click();
+  await link(other, 3, 0, "5");
+  await expect(state(other)).toHaveText("Enregistré");
+  await link(page, 3, 0, "");
+  await expect(page.locator("#fiche-3")).toContainText("Le bot a changé entre-temps");
+  await expect(suite(page, 3, 0)).toHaveValue("5");
+  expect((kept(3).buttons as { next: number }[])[0].next).toBe(5);
+  await link(page, 3, 0, "4");
+  await expect(state(page)).toHaveText("Enregistré");
+  expect((kept(3).buttons as { next: number }[])[0].next).toBe(4);
+});
+
+/** Chaque enregistrement attend `release` : ce que la personne fait pendant ce temps se voit. */
+async function held(page: Page) {
+  let release = () => {};
+  const open = new Promise<void>((done) => { release = done; });
+  await page.route("**/bot", async (route) => {
+    if (route.request().method() === "POST") await open;
+    await route.continue();
+  });
+  return release;
+}
+const gestures = () => sql("SELECT count(*) FROM bot_draft_ops");
+
+test("ac_p5_t7_slow_answers_never_disturb_e2e", async ({ page }) => {
+  await page.goto("/bot");
+  await page.locator("#bloc-4").click();
+  let release = await held(page);
+  // Entrée deux fois : un seul bloc, et rien ne reste « pas enregistré ».
+  await page.locator("#fiche-4 [data-ajoute]").click();
+  await page.locator("#ajouter [data-sorte='video']").click();
+  await page.keyboard.type("https://youtu.be/dQw4w9_Wg-Q");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  // Fermée, puis rouverte pour une autre sortie : la réponse ne ferme pas celle-ci.
+  await page.keyboard.press("Escape");
+  await page.locator("#bloc-3").click();
+  await page.locator("#ajoute-3-1").click();
+  release();
+  await expect(page.locator("#bloc-200")).toBeVisible();
+  await expect(state(page)).toHaveText("Enregistré");
+  await expect(page.locator("#ajouter")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#ajoute-3-1")).toBeFocused();
+  expect(gestures()).toBe("1");
+  // Le clavier reste où l'on écrit quand la réponse d'un ajout arrive ; un double clic ne retire qu'un bloc.
+  await page.unrouteAll();
+  release = await held(page);
+  await page.locator("#ajoute-3-1").click();
+  await page.locator("#ajouter [data-sorte='message']").click();
+  await field(page, 3, "text-fr").click();
+  await page.keyboard.press("End");
+  release();
+  await expect(page.locator("#bloc-201")).toBeVisible();
+  await expect(field(page, 3, "text-fr")).toBeFocused();
+  await page.locator("#bloc-201").click();
+  await page.unrouteAll();
+  release = await held(page);
+  await page.locator("#retire-201").dblclick();
+  release();
+  await expect(page.locator("#bloc-201")).toHaveCount(0);
+  await expect(state(page)).toHaveText("Enregistré");
+  expect(gestures()).toBe("3");
+});
+
+test("ac_p5_t7_one_refusal_keeps_the_others_e2e", async ({ page }, info) => {
+  await page.goto("/bot");
+  await page.locator("#bloc-3").click();
+  let calls = 0;
+  let release = () => {};
+  const open = new Promise<void>((done) => { release = done; });
+  await page.route("**/bot", async (route) => {
+    calls += 1;
+    if (calls > 1) return route.continue();
+    await open;
+    return route.fulfill({ status: 422, contentType: "text/plain; charset=utf-8", body: "Le chemin deviendrait trop long." });
+  });
+  await link(page, 3, 0, "5");
+  await link(page, 3, 1, "4");
+  await field(page, 3, "button-1-en").fill("Other");
+  await field(page, 3, "button-1-en").press("Enter");
+  release();
+  await expect(page.locator("#suite-3-0-refus")).toContainText("trop long");
+  await expect(suite(page, 3, 0)).toHaveValue("4");
+  await expect.poll(gestures).toBe("2");
+  await expect(suite(page, 3, 1)).toHaveValue("4");
+  // Les gestes suivants sont gardés, et la raison du refus se lit encore.
+  await expect(state(page)).toHaveText("Pas enregistré : lisez le message dans le panneau");
+  await expect(page.locator("#suite-3-0-refus")).toBeVisible();
+  await look(page, info, "refus-relier");
+  await page.locator("#bloc-4").click();
+  await page.locator("#etat-voir").click();
+  await expect(suite(page, 3, 0)).toBeFocused();
+  await link(page, 3, 0, "5");
+  await expect(state(page)).toHaveText("Enregistré");
+  expect((kept(3).buttons as { next: number }[]).map(({ next }) => next)).toEqual([5, 4]);
+});
+
+test("ac_p5_t7_way_chosen_with_arrows_e2e", async ({ page }) => {
+  await page.goto("/bot");
+  await page.locator("#bloc-3").click();
+  await suite(page, 3, 1).focus();
+  // De « Écrire à l'équipe » à « À relier », ligne par ligne : seul le choix fini compte.
+  await page.keyboard.press("Home");
+  await expect(suite(page, 3, 1)).toHaveValue("");
+  await page.keyboard.press("ArrowDown");
+  await expect(suite(page, 3, 1)).toHaveValue("4");
+  await page.waitForTimeout(300);
+  expect(gestures()).toBe("0");
+  await page.keyboard.press("Enter");
+  await expect(state(page)).toHaveText("Enregistré");
+  await expect(suite(page, 3, 1)).toBeFocused();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Tab");
+  await expect.poll(gestures).toBe("2");
+  expect((kept(3).buttons as { next: number | null }[])[1].next).toBeNull();
 });
 
 test("ac_p5_t7_on_a_phone_e2e", async ({ page, context }, info) => {

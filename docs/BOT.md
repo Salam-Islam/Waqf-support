@@ -704,6 +704,12 @@ autorisés se remplit avant l'import.
   `BypassBlock` retire le bloc et fait mener ses entrées à la suite donnée. Annuler un retrait ne relie que les sorties encore dans l'état laissé par le
   geste. Défait dans l'ordre inverse, chaque geste rend exactement l'état d'avant ; refuser d'annuler (une insertion, un texte) quand une collègue a
   changé le bloc entre-temps, en la nommant, revient à la pile d'annulation (P5-T7).
+  Dans l'éditeur (P5-T7b, `web::bot_new`, `waqf-blocs.js`, **existe**) : le « + » d'une sortie, ou « Ajouter un bloc ici » dans le panneau, ouvre la
+  palette (message, boutons, question, lien, vidéo, demande à l'équipe) ; le bloc neuf arrive sans texte, à remplir, et s'ouvre. « Mène à » relie, change
+  ou coupe une sortie ; un bloc qui ferait tourner en rond est grisé. « Retirer ce bloc » referme le chemin quand le bloc n'a qu'une suite,
+  sinon laisse ses entrées à relier. Chaque geste part avec la suite que montrait la page : changée entre-temps, rien n'est écrit et l'écran se met à jour.
+  Un refus n'arrête pas les autres gestes demandés, et une réponse tardive ne prend jamais le clavier à qui écrit déjà ailleurs. Rendre une question
+  facultative fait mener « Passer » au même endroit que la réponse.
 - **Un seul rendu** pour l'aperçu et le public.
 - **Preuves et essais** : suites de gestes au hasard (jamais de graphe illisible, annuler revient au départ, format aller-retour identique) ;
   chaque parcours permis finit et garde un accès à l'équipe (K10) ; navigateur en français et en arabe, clavier, téléphone, coupure

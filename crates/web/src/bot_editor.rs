@@ -29,6 +29,7 @@ use crate::bot_changes::Change;
 use crate::bot_faults::{Faults, Told, languages};
 use crate::bot_layers::{Before, Layer, Mark, Shades};
 use crate::bot_names::{Cited, ReadError, cited_responses};
+use crate::bot_new::New;
 use crate::bot_page::{EXAMPLE, LANGUAGES, Source};
 use crate::bot_panel::{Control, Edits, Go, Sheet};
 use crate::bot_plan::{Line, Note, Row};

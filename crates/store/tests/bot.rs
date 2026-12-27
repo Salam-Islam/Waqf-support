@@ -156,10 +156,14 @@ async fn ac_p5_t3_replayed_operation_no_second_effect() -> R {
     let again = bot::apply(&mut conn, &kb, op(2)?, 0, link(3)?, now()?).await?;
     assert_eq!(again, once);
     assert_eq!(bot::draft(&mut conn).await?, Some(once.clone()));
+    // L'éditeur le demande avant de décider : fait par elle, jamais par une autre, ni un geste inconnu.
+    let other = editor(&pool, KB2).await?;
+    assert!(bot::is_done(&mut conn, &kb, op(2)?).await?);
+    assert!(!bot::is_done(&mut conn, &other, op(2)?).await?);
+    assert!(!bot::is_done(&mut conn, &kb, op(3)?).await?);
     let ops: i64 = sqlx::query_scalar("SELECT count(*) FROM bot_draft_ops").fetch_one(&pool).await?;
     assert_eq!(ops, 2);
     // Le même identifiant pour un autre geste, une autre cible ou un autre auteur n'est pas un rejeu.
-    let other = editor(&pool, KB2).await?;
     for (who, edit) in [
         (&kb, GraphOp::RemoveBlock { id: BlockId::new(1)? }),
         (&kb, GraphOp::Link { from: BlockId::new(2)?, exit: 0, to: None }),
