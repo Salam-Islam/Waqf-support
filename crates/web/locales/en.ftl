@@ -2162,7 +2162,7 @@ lists-csv-grouped-yes = yes
 
 # Review and publish (P5-T6c)
 publish-title = Review and publish
-publish-open = Review and publish…
+publish-open = Publish…
 publish-empty = Nothing is being prepared: there is nothing to publish.
 publish-languages = Languages shown:
 publish-languages-change = Change the languages

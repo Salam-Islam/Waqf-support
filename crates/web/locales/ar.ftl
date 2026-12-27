@@ -2195,7 +2195,7 @@ lists-csv-grouped-yes = نعم
 
 # المراجعة والنشر (P5-T6c)
 publish-title = المراجعة والنشر
-publish-open = المراجعة والنشر…
+publish-open = نشر…
 publish-empty = لا شيء قيد التحضير: لا يوجد ما يُنشر.
 publish-languages = اللغات المعروضة:
 publish-languages-change = تغيير اللغات

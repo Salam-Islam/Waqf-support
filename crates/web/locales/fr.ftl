@@ -2165,7 +2165,7 @@ lists-csv-grouped-yes = oui
 
 # Relire et mettre en ligne (P5-T6c)
 publish-title = Relire et mettre en ligne
-publish-open = Relire et mettre en ligne…
+publish-open = Mettre en ligne…
 publish-empty = Rien n’est en préparation : il n’y a rien à mettre en ligne.
 publish-languages = Langues servies :
 publish-languages-change = Changer les langues

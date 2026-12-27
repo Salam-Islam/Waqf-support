@@ -95,7 +95,7 @@ test("ac_p5_t6_review_then_publish_e2e", async ({ page, context }, info) => {
   // Un texte manque en arabe : la page mène au bloc à corriger, sans rien à signer.
   draft(missing);
   await page.goto("/bot");
-  await page.getByRole("link", { name: "Relire et mettre en ligne…" }).click();
+  await page.getByRole("link", { name: "Mettre en ligne…" }).click();
   await expect(publish).toBeDisabled();
   await expect(page.locator("#reauth")).toHaveCount(0);
   await everywhere(page, context, info, "a-corriger");
@@ -130,10 +130,13 @@ test("ac_p5_t6_review_then_publish_e2e", async ({ page, context }, info) => {
   await publish.focus();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/bot\/history\?done=1$/);
-  await expect(page.getByText("C’est fait : la version 62 est en place.")).toBeVisible();
+  // D'autres essais laissent des versions dans la même base : le numéro est le suivant du plus grand.
+  const done = sql("SELECT version FROM bot_live;");
+  expect(done).toBe(sql("SELECT max(number) FROM bot_versions;"));
+  await expect(page.getByText(`C’est fait : la version ${done} est en place.`)).toBeVisible();
   await expect(page.getByText("Question plus claire à l’accueil.").first()).toBeVisible();
   await look(page, info, "fait");
-  expect(sql("SELECT version FROM bot_live;")).toBe("62");
+  expect(sql(`SELECT note FROM bot_versions WHERE number = ${done};`)).toBe("Question plus claire à l’accueil.");
 
   // Plus rien à mettre en ligne.
   await page.goto("/bot/review");
