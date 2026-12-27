@@ -1004,7 +1004,7 @@ CREATE UNIQUE INDEX messages_one_bulletin_reply ON messages (bulletin_id, conver
 --                 `purge_acces`) : supprimé 366 jours après la suite donnée. app_ro : aucun droit.
 -- 0151 (P5-T8a, `store::bot_stats`) : bot_stats_daily, chiffres anonymes du bot : (day en UTC, version → bot_versions, lang, channel (site,
 --                 app), block, event (shown, next, solved, team, listed)) PK, count. Aucune autre colonne sans revoir la politique de
---                 confidentialité. [DOM] 5 000 au plus par ligne. Conservation (`bot_stats::purge`, tâche `purge_acces`) : 758 jours.
+--                 confidentialité. [DOM] 5 000 au plus par ligne. Conservation (`bot_stats::purge`, tâche `purge_acces`) : 757 jours.
 --                 app_rw : SELECT, INSERT, DELETE, UPDATE (count). app_ro : aucun droit.
 -- 0149 (P5-T7, `store::bot_layout`) : bot_layout, blocs déplacés à la main dans le dessin des changements en attente : block (numéro)
 --                 PK, x, y (écart avec la place calculée, pixels, sens de lecture ; ±20 000, pas tous deux nuls). Sans ligne : place

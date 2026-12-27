@@ -24,7 +24,12 @@ async function open(page: Page, lang = "fr", counted = true) {
   await page.goto(`/w/v1/bot?lang=${lang}`);
   const shown = page.locator(".ecran:visible");
   const block = () => shown.getAttribute("data-bloc");
-  const tap = (code: string) => shown.locator(`[data-tap="${code}"]`).click();
+  // Le changement d'écran suit le clic : attendu ici, pour lire ensuite le bon.
+  const tap = async (code: string) => {
+    const from = await shown.getAttribute("id");
+    await shown.locator(`[data-tap="${code}"]`).click();
+    await expect(shown).not.toHaveAttribute("id", from ?? "");
+  };
   // Le visiteur passe à un autre onglet.
   const hide = () => page.evaluate(() => {
     Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
@@ -71,8 +76,49 @@ test("ac_p5_t8_last_exit_counts_once", async ({ page }) => {
   await tap("0");
   await expect(shown).not.toHaveAttribute("data-bloc", home ?? "");
   const last = await block();
-  await page.goto("about:blank");
+  await hide();
   await expect.poll(() => sent.slice().sort()).toEqual([`${home}.next`, `${home}.shown`, `${last}.shown`].sort());
+});
+
+test("ac_p5_t8_solved_again_after_the_form", async ({ page }) => {
+  const { sent, shown, block, tap, hide } = await open(page);
+  await shown.getByRole("link", { name: "Français" }).click();
+  while (!(await shown.locator('[data-tap="s"]').count())) await tap("0");
+  const answer = await block();
+  await tap("s");
+  await tap("w");
+  await expect(page.locator("#ecrire")).toBeVisible();
+  await page.goBack();
+  await expect(shown).toHaveAttribute("data-regle", answer ?? "");
+  await hide();
+  await expect.poll(() => sent).toContain(`${answer}.solved`);
+  expect(sent).not.toContain(`${answer}.team`);
+});
+
+// Lue, puis « Écran précédent » : cette réponse n'a rien réglé.
+test("ac_p5_t8_going_back_is_not_an_exit", async ({ page }) => {
+  const { sent, shown, block, tap, hide } = await open(page);
+  await shown.getByRole("link", { name: "Français" }).click();
+  while (!(await shown.locator('[data-tap="s"]').count())) await tap("0");
+  const answer = await block();
+  await shown.getByRole("link", { name: "Écran précédent" }).click();
+  const before = await block();
+  await hide();
+  await expect.poll(() => sent).toContain(`${answer}.shown`);
+  expect(sent.filter((event) => event.startsWith(`${answer}.`))).toEqual([`${answer}.shown`]);
+  expect(before).not.toBe(answer);
+});
+
+// Le site ferme le panneau en retirant le cadre.
+test("ac_p5_t8_removed_frame_still_tells", async ({ page }) => {
+  const { sent, bodies } = await open(page);
+  await page.goto("/demo?lang=fr");
+  bodies.length = sent.length = 0;
+  await page.evaluate(() => document.body.append(Object.assign(document.createElement("iframe"), { id: "essai", src: "/w/v1/bot?lang=fr#e0", width: 400, height: 600 })));
+  await expect(page.frameLocator("#essai").locator("#e0")).toBeVisible();
+  await page.evaluate(() => document.getElementById("essai")?.remove());
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]).toMatch(/^\d+\.shown$/);
 });
 
 test("ac_p5_t8_example_page_sends_nothing", async ({ page }) => {

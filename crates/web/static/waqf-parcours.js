@@ -1,7 +1,7 @@
 // Page du parcours du bot (P5-T15c, ADR 0027, BOT §17) : les questions au visiteur. Aucune règle de parcours ici : Rust a écrit
 // tous les écrans et tous les liens ; le script vérifie une saisie, la recopie dans les textes qui la citent, et tient la suite
 // des sorties prises. Les réponses restent en mémoire : ni adresse, ni stockage. Elles partent avec la demande,
-// ou vers une liste quand la personne appuie sur « Envoyer » (P5-T16b) : `waqf-formulaire.js` fait les deux envois.
+// ou vers une liste quand la personne appuie sur « Envoyer » (P5-T16b) : `waqf-formulaire.js` fait tous les envois.
 (() => {
   const byId = (id) => document.getElementById(id);
   const first = byId("e0");
@@ -160,35 +160,42 @@
     });
   }
 
-  // Chiffres anonymes (P5-T8a, BOT §11) : les écrans vus, et comment chacun a été quitté, envoyés quand la page se cache ou se ferme.
+  // Chiffres anonymes (P5-T8a, BOT §11) : les écrans vus, et comment chacun a été quitté, dits quand la page se cache ou se ferme ;
+  // `waqf-formulaire.js` les envoie.
   // Ni réponse, ni identifiant. Dans une visite, un bloc est vu une fois, et sa dernière sortie seule compte.
   const [seen, left, told] = [new Set(), new Map(), new Set()];
   let current;
   // La sortie d'un bloc. Une idée rangée le reste, où que l'on aille ensuite.
-  const leave = (block, how) => left.get(block) === "listed" || left.set(block, how);
-  const arrive = (screen) => {
+  const leave = (which, how) => left.get(which) === "listed" || left.set(which, how);
+  // `returned` : revenu en arrière, l'écran quitté reste sans sortie, comme pour qui s'en va.
+  const arrive = (screen, returned) => {
     const { bloc, regle } = current?.dataset ?? {};
     const how = screen.id === "ecrire" ? "team" : screen.dataset.regle ? "solved" : "next";
-    if (screen !== current && bloc) leave(bloc, how);
+    if (screen !== current && bloc && !returned) leave(bloc, how);
     if (regle && how === "team") leave(regle, how);
+    // Revenu du formulaire : c'est de nouveau réglé.
+    if (screen.dataset.regle) leave(screen.dataset.regle, "solved");
     current = screen;
-    const block = screen.dataset.bloc;
-    if (!block) return;
-    seen.add(block);
-    if (left.get(block) !== "listed") left.delete(block);
+    const shown = screen.dataset.bloc;
+    if (!shown) return;
+    seen.add(shown);
+    if (left.get(shown) !== "listed") left.delete(shown);
   };
   const tell = () => {
-    if (!text.version) return;
+    if (!text.version || !form) return;
     const events = [];
-    const add = (block, event, once) => {
+    const add = (which, event, once) => {
       if (told.has(once)) return;
       told.add(once);
-      events.push(`${block}.${event}`);
+      events.push(`${which}.${event}`);
     };
-    for (const block of seen) add(block, "shown", block);
-    for (const [block, how] of left) add(block, how, `${block}.`);
+    for (const which of seen) add(which, "shown", which);
+    for (const [which, how] of left) add(which, how, `${which}.`);
     const { version, canal: channel } = text;
-    while (events.length) navigator.sendBeacon("/w/v1/bot/events", JSON.stringify({ version, lang: document.documentElement.lang, channel, events: events.splice(0, 20) }));
+    while (events.length) {
+      const detail = { version, lang: document.documentElement.lang, channel, events: events.splice(0, 20) };
+      form.dispatchEvent(new CustomEvent("waqf-compter", { detail }));
+    }
   };
   addEventListener("pagehide", tell);
   document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && tell());
@@ -201,8 +208,8 @@
   byId("fini")?.addEventListener("focus", () => turn.remove());
 
   // L'écran où l'on arrive, avant qu'il se montre : réponses citées, champ déjà rempli, liste au-dessus du formulaire.
-  const prepare = (screen) => {
-    arrive(screen);
+  const prepare = (screen, returned) => {
+    arrive(screen, returned);
     clear();
     turn.remove();
     if (path.before) {
@@ -225,9 +232,9 @@
     here = name;
     history.replaceState(name, "");
   };
-  const go = (id, next, follow) => {
+  const go = (id, next, follow, returned) => {
     path = next;
-    prepare(byId(id));
+    prepare(byId(id), returned);
     moving = true;
     follow(`#${id}`);
     moving = false;
@@ -253,7 +260,7 @@
       warned = link;
       return;
     }
-    if (link === back) return go(path.before.id, path.before.path, (hash) => { location.hash = hash; });
+    if (link === back) return go(path.before.id, path.before.path, (hash) => { location.hash = hash; }, true);
     const id = link.hash.slice(1);
     let steps = id === "e0" ? [] : path.steps;
     if (id !== "e0" && tap) {
@@ -287,8 +294,9 @@
     // Après l'événement : le navigateur n'a pas fini d'aller à l'écran de cette adresse, que `:target` ne désigne pas encore.
     if (!known) return void setTimeout(restart);
     path = known;
+    const returned = rank(history.state) < rank(here);
     here = history.state;
-    prepare(byId(location.hash.slice(1)) ?? first);
+    prepare(byId(location.hash.slice(1)) ?? first, returned);
   });
 
   form?.addEventListener("waqf-joindre", ({ detail }) => {

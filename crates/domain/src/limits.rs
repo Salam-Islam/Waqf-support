@@ -1011,10 +1011,12 @@ pub const BOT_EVENTS_PER_IP: u32 = 60;
 pub const BOT_EVENTS_PER_NETWORK: u32 = 600;
 /// Un même compteur s'arrête là chaque jour : atteint, il est douteux (un robot, sans doute).
 pub const BOT_COUNT_DAY_MAX: i32 = 5_000;
-/// Compteurs gardés 25 mois au plus (CNIL, mesure d'audience) : en jours, les 25 mois les plus courts.
-pub const BOT_COUNT_KEEP: Duration = Duration::from_hours(758 * 24);
-/// Versions dont la mémoire garde ce que chaque bloc peut compter : celle en ligne, et celles remplacées depuis peu.
-pub const BOT_COUNTED_VERSIONS_MAX: usize = 8;
+/// Compteurs gardés 25 mois au plus (CNIL, mesure d'audience) : les 25 mois les plus courts, moins le jour en cours.
+pub const BOT_COUNT_KEEP: Duration = Duration::from_hours(757 * 24);
+/// Versions dont la mémoire garde ce que chaque bloc peut compter (quelques dizaines de Kio chacune) : plus que n'en remplacent 24 h.
+pub const BOT_COUNTED_VERSIONS_MAX: usize = 64;
+/// Envois comptés à la fois : ils touchent les mêmes lignes, et ne prennent qu'une des places publiques de la base.
+pub const BOT_COUNTS_AT_ONCE: usize = 1;
 pub const BOT_BUTTONS_MIN: usize = 2;
 pub const BOT_BUTTONS_MAX: usize = 9;
 pub const BOT_SUB_EXITS_MAX: usize = 9;

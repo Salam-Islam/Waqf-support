@@ -34,6 +34,7 @@ use serde_json::{Value, json};
 use store::bot_stats::Known;
 use store::contact_form::Creation;
 use store::conversation::RepoError;
+use tokio::sync::Semaphore;
 use url::Url;
 
 use crate::client_ip::{client_ip, ip_hash, ip_prefix_hash};
@@ -144,6 +145,7 @@ pub(crate) struct Desk {
     /// Chiffres du bot (P5-T8a) : leurs envois, et ce que chaque version peut compter.
     counts: Gate,
     pub(crate) counted: Arc<Known>,
+    pub(crate) counters: Arc<Semaphore>,
     /// Page de suivi (P3-T3b).
     tracking: Gate,
     uploads: Uploads,
@@ -200,6 +202,7 @@ impl Desk {
             entries: Quota::new("listes sans demande"),
             counts: Gate::new(limits::BOT_EVENTS_PER_IP, limits::BOT_EVENTS_PER_NETWORK),
             counted: Arc::default(),
+            counters: Arc::new(Semaphore::new(limits::BOT_COUNTS_AT_ONCE)),
             tracking: Gate::new(limits::TRACKING_RATE_PER_IP, limits::TRACKING_RATE_PER_NETWORK),
             uploads: Uploads::new(),
         })

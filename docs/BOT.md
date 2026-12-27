@@ -329,12 +329,14 @@ sécurité de ces gestes (clé d'accès liée au contenu, blocage de 24 heures, 
 - Événements en liste fermée, lots de 20 événements et 4 Kio au plus, débit borné, aucun lot journalisé. Un événement hors liste, incohérent
   avec le sujet, ou d'une version remplacée depuis plus de 24 heures est ignoré, avec la même réponse qu'un succès. Au-delà d'un plafond
   journalier par sujet, les chiffres sont marqués « douteux » et sortent de « À faire ».
-- **Existe** (P5-T8a, `domain::bot::count`, `web::bot_events`, `waqf-parcours.js`) : la page dit les écrans vus (`shown`) et comment chacun a été
+- **Existe** (P5-T8a, `domain::bot::count`, `web::bot_events` ; `waqf-parcours.js` compte, `waqf-formulaire.js` envoie) : la page dit les écrans vus (`shown`) et comment chacun a été
   quitté (`next`, `solved`, `team`, `listed`), quand elle se cache ou se ferme. Dans une visite, un bloc est vu une fois, et sa dernière sortie
-  seule compte ; vu sans sortie, le visiteur est parti sans répondre. Si la page s'est cachée entre-temps (autre onglet), la sortie déjà dite
+  seule compte ; vu sans sortie, le visiteur est parti, ou revenu en arrière, sans répondre. Une visite est un chargement de la page : la
+  recharger, ou changer de langue en route, en commence une autre. Si la page s'est cachée entre-temps (autre onglet), la sortie déjà dite
   ne se corrige plus. `team` dit que le visiteur est allé au formulaire, pas qu'il a écrit. Seuls les blocs qui ont un écran comptent. Un
   compteur s'arrête à 5 000 par jour (`BOT_COUNT_DAY_MAX`) : c'est lui qui rend un chiffre « douteux ». La version, le bloc et la langue sont
-  comparés à la version en service ; ce que le visiteur déclare avoir fait ne se prouve pas. Le choix de la langue ne se compte pas. Le
+  comparés à la version en service ; ce que le visiteur déclare avoir fait ne se prouve pas : une seule adresse peut atteindre un plafond en
+  une demi-journée environ, ou fausser un chiffre sans l'atteindre (à dire à l'écran, P5-T8b). Le choix de la langue ne se compte pas. Le
   formulaire de contact ouvert sans passer par le bot non plus.
 - Affichage : treize semaines entières pour un sujet, quatre ou treize pour un thème, jamais au jour près ; trois issues (réglé, transmis à
   l'équipe, parti sans répondre) ; « moins de 5 » sous 5 et aucun pourcentage sous 20 affichages, export compris ; à côté des clics, le nombre de

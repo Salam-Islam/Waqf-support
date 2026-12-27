@@ -374,8 +374,9 @@ fn ac_p4_t2c_feedback_limits_match_brief() {
     assert_eq!((limits::BOT_REPORT_ANSWER_SHOWN, limits::BOT_REPORT_SETTLED_KEEP), (hour * 24 * 30, hour * 24 * 366));
     assert_eq!((limits::BOT_EVENTS_MAX, limits::BOT_EVENTS_MAX_BYTES), (20, 4_096)); // P5-T8a, BOT §11
     assert_eq!((limits::BOT_EVENTS_PER_IP, limits::BOT_EVENTS_PER_NETWORK), (60, 600));
-    assert_eq!((limits::BOT_COUNT_DAY_MAX, limits::BOT_COUNTED_VERSIONS_MAX), (5_000, 8));
-    assert_eq!(limits::BOT_COUNT_KEEP, hour * 24 * 758, "25 mois au plus");
+    assert_eq!((limits::BOT_COUNT_DAY_MAX, limits::BOT_COUNTED_VERSIONS_MAX), (5_000, 64));
+    assert_eq!(limits::BOT_COUNTS_AT_ONCE, 1);
+    assert_eq!(limits::BOT_COUNT_KEEP, hour * 24 * 757, "25 mois au plus");
     assert_eq!((limits::BOT_LIST_ENTRIES_MAX, limits::BOT_LIST_NEARLY_FULL), (50_000, 45_000));
     assert_eq!(
         (limits::BOT_TRANSLATION_LATE_AFTER, limits::BOT_ANSWER_REVIEW_AFTER),

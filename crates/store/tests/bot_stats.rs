@@ -109,7 +109,9 @@ async fn ac_p5_t8_nothing_counted_out_of_service() -> R {
     sqlx::query("UPDATE bot_live SET state = 'running'").execute(&room.admin).await?;
     assert_eq!(room.send("fr", &["2.shown"], now).await?, 1);
     sqlx::query("ALTER TABLE bot_versions DISABLE TRIGGER USER").execute(&room.admin).await?;
-    sqlx::query("UPDATE bot_versions SET redacted_at = now()").execute(&room.admin).await?;
+    sqlx::query("UPDATE bot_versions SET redacted_at = now(), texts = '', plan = '', note = ''")
+        .execute(&room.admin)
+        .await?;
     assert_eq!(room.send("fr", &["2.shown"], now).await?, 0, "caviardée");
     assert_eq!(room.rows().await?.len(), 1);
     Ok(())
@@ -120,9 +122,11 @@ async fn ac_p5_t8_nothing_counted_out_of_service() -> R {
 async fn ac_p5_t8_replaced_version_counts_for_a_day() -> R {
     let room = room().await?;
     sqlx::query(
-        "INSERT INTO bot_versions (number, origin, languages, texts, content_digest, record_digest, created_at)
-         SELECT 2, origin, languages, texts, content_digest, sha256('suivante'), to_timestamp(0) + $1 * interval '1 microsecond'
-         FROM bot_versions",
+        "WITH author AS (INSERT INTO agents (email, display_name, role) VALUES ('a@example.org', 'A', 'agent') RETURNING id)
+         INSERT INTO bot_versions (number, origin, languages, texts, content_digest, record_digest, author_id, created_at)
+         SELECT 2, 'publish', languages, texts, content_digest, sha256('suivante'), author.id,
+                to_timestamp(0) + $1 * interval '1 microsecond'
+         FROM bot_versions, author",
     )
     .bind(NOW)
     .execute(&room.admin)
