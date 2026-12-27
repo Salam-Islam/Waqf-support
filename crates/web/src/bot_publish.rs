@@ -3,6 +3,7 @@
 //! clé d'accès d'une personne qui en a le droit (D11). `POST /bot/approve` donne l'accord d'une deuxième personne (P5-T6e). Toutes les règles sont dans `store::bot_review`, qui refait la
 //! relecture ; ici, seulement ce qui s'affiche.
 
+use crate::bot_take_back;
 use askama::Template;
 use axum::Json;
 use axum::extract::{RawQuery, State};
@@ -128,7 +129,7 @@ impl Sheet {
         format!("/bot/review?{}", self.query())
     }
 
-    fn query(&self) -> String {
+    pub(crate) fn query(&self) -> String {
         format!("lang={}", self.codes.replace(',', "&lang="))
     }
 }
@@ -382,7 +383,7 @@ pub(crate) fn sheet(state: &AppState, read: Read, principal: &Principal, tr: &Tr
     };
     let choices =
         LANGUAGES.iter().map(|(code, ..)| Choice { code, name: language_name(tr, code), served: speaks(served, code) });
-    Ok(Sheet {
+    let mut sheet = Sheet {
         s,
         revision: p.draft.revision(),
         codes: served.iter().map(Locale::as_str).collect::<Vec<_>>().join(","),
@@ -401,7 +402,11 @@ pub(crate) fn sheet(state: &AppState, read: Read, principal: &Principal, tr: &Tr
         note: note(&changes, tr),
         changes,
         authors: p.authors,
-    })
+    };
+    if let (Some(old), Some(version), Ok(_)) = (old, p.version, can_edit_bot(principal)) {
+        bot_take_back::offer(&mut sheet, version, (&old.graph, graph));
+    }
+    Ok(sheet)
 }
 
 /// Les langues que demande l'adresse (`lang`, répété), dans l'ordre de la page publique ; aucune connue : `None`.
@@ -421,6 +426,7 @@ pub(crate) async fn page(
     let Ok(cap) = can_follow_bot(&principal) else { return not_found() };
     let query = query.as_deref();
     let (approved, refused) = (parameter(query, "approved"), parameter(query, "refused"));
+    let taken = parameter(query, "taken").is_some() && refused.is_none();
     let read = match read(&state, &cap, &principal, asked(query).as_deref()).await {
         Ok(read) => read,
         Err(error) => return failed(&error),
@@ -433,6 +439,8 @@ pub(crate) async fn page(
                 let approves = sheet.as_ref().is_some_and(|sheet| matches!(sheet.go, Go::Approve(_)));
                 let purpose = if approves { "bot_approve" } else { "bot_publish" };
                 let told = sheet.as_ref().zip(approved.as_deref()).and_then(|(sheet, seen)| told(&sheet.go, seen));
+                let told =
+                    told.or(sheet.as_ref().filter(|_| taken).map(|sheet| bot_take_back::done(!sheet.fix.is_empty())));
                 render(&Page { purpose, sheet, edits, publishes, error, told, tr, nav, csrf_token })
             }
             Err(error) => failed(&error),
@@ -673,7 +681,14 @@ mod tests {
         let tr = i18n.of_address("fr");
         let change = |n: u32| -> R<Change> {
             let of = Target::Block(BlockId::new(n)?);
-            Ok(Change { of, title: format!("Bloc {n}"), state: "bot-log-changed", lines: vec![], quiet: "" })
+            Ok(Change {
+                of,
+                title: format!("Bloc {n}"),
+                state: "bot-log-changed",
+                lines: vec![],
+                quiet: "",
+                take: None,
+            })
         };
         let some = |n: u32| (1..=n).map(change).collect::<R<Vec<_>>>();
         assert_eq!(note(&[], &tr), "");

@@ -126,6 +126,13 @@ test("ac_p5_t6_review_then_publish_e2e", async ({ page, context }, info) => {
   await page.goto("/bot/review");
   await expect(page.locator("ins")).toContainText("Quel est votre besoin ?");
   await everywhere(page, context, info, "pret");
+  // Un changement s'annule au clavier : la page se relit sans lui. On le remet pour la suite.
+  await page.getByRole("button", { name: "Annuler ce changement" }).first().focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("C’est fait : le changement est annulé.")).toBeFocused();
+  await expect(page.locator("main")).not.toContainText("Quel est votre besoin ?");
+  draft(after);
+  await page.goto("/bot/review");
   await expect(publish).toBeHidden();
   const note = page.getByLabel("Note pour l’équipe");
   await expect(note).toHaveValue(/^Modifié : /);

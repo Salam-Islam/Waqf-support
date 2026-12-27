@@ -982,6 +982,110 @@ async fn ac_p5_t6_discarded_text_taken_back() -> R {
     Ok(())
 }
 
+/// « Annuler ce changement », ligne par ligne : la page se relit sans lui, et rien d'autre ne bouge.
+#[tokio::test]
+async fn ac_p5_t6_one_change_undone_from_the_page() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let said = SAID.replace("Un instant.", "Un petit instant.");
+    let team = setup(&pool, &plan(NEW, &said)).await?;
+    let app = app(&pool)?;
+    let (_, html) = get(&app, "/bot/review?lang=fr", &team.editor).await?;
+    assert_eq!(html.matches("Annuler ce changement").count(), 2, "{html}");
+    let action = |html: &str, part: &str| -> R<String> {
+        let from = format!(r#"hx-post="/bot/changes/{part}?"#);
+        let (_, rest) = html.split_once(&from).ok_or("pas de bouton")?;
+        let (query, _) = rest.split_once('"').ok_or("pas de fin")?;
+        Ok(format!("/bot/changes/{part}?{}", query.replace("&#38;", "&").replace("&amp;", "&")))
+    };
+    let (second, fourth) = (action(&html, "block-2")?, action(&html, "block-4")?);
+    // Qui relit sans modifier n'a pas le bouton, ni le geste.
+    let (_, html) = get(&app, "/bot/review", &team.agent).await?;
+    assert!(html.contains("besoin") && !html.contains("Annuler ce changement"), "{html}");
+    assert_eq!(form(&app, &second, &team.agent, "").await?.0, StatusCode::NOT_FOUND);
+    for bad in ["/bot/changes/block-2", "/bot/changes/block-2?live=2", "/bot/changes/response-2?revision=1&live=2"] {
+        assert_eq!(form(&app, bad, &team.editor, "").await?.0, StatusCode::NOT_FOUND, "{bad}");
+    }
+
+    let done = "/bot/review?lang=fr&taken=1";
+    let (status, next, _) = form(&app, &second, &team.editor, "").await?;
+    assert_eq!((status, next.as_deref()), (StatusCode::OK, Some(done)));
+    let (_, html) = get(&app, done, &team.editor).await?;
+    assert!(html.contains("le changement est annulé") && !html.contains("besoin"), "{html}");
+    assert!(html.contains("Un petit instant.") && html.contains("/bot/changes/block-4?"), "{html}");
+    // La page d'avant est périmée : dit, sans effet, et jamais avec « C'est fait ».
+    let (_, next, _) = form(&app, &fourth, &team.editor, "").await?;
+    let stale = "/bot/review?lang=fr&refused=aside-stale";
+    assert_eq!(next.as_deref(), Some(stale));
+    let (_, html) = get(&app, &format!("{stale}&taken=1"), &team.editor).await?;
+    assert!(html.contains("a été modifié depuis") && !html.contains("le changement est annulé"), "{html}");
+    // Rien à annuler dans ce bloc.
+    let none = action(&html, "block-4")?.replace("block-4", "block-3");
+    let (_, next, _) = form(&app, &none, &team.editor, "").await?;
+    assert_eq!(next.as_deref(), Some("/bot/review?lang=fr&refused=take-first"));
+    assert!(get(&app, next.as_deref().ok_or("")?, &team.editor).await?.1.contains("dépend d’un autre"));
+    let (_, next, _) = form(&app, &action(&html, "block-4")?, &team.editor, "").await?;
+    assert_eq!(next.as_deref(), Some(done));
+    let (_, html) = get(&app, "/bot/review", &team.editor).await?;
+    assert!(!html.contains("Annuler ce changement") && !html.contains("instant"), "{html}");
+    // Une panne est une panne.
+    sqlx::query("ALTER TABLE bot_draft RENAME TO ailleurs").execute(&pool).await?;
+    assert_eq!(form(&app, &second, &team.editor, "").await?.0, StatusCode::INTERNAL_SERVER_ERROR);
+    Ok(())
+}
+
+/// Annuler le changement qu'un retour a écarté le tranche aussi : la page qui le garde n'a pas ce bouton, et plus rien ne bloque.
+#[tokio::test]
+async fn ac_p5_t6_undoing_a_change_settles_what_was_set_aside() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (team, app) = returned(&pool).await?;
+    let question = mark(&pool, "text").await?;
+    let (_, html) = get(&app, &format!("/bot/discarded/{question}"), &team.admin).await?;
+    assert!(html.contains("Quel souci ?") && !html.contains("Annuler ce changement"), "{html}");
+    let (_, html) = get(&app, "/bot/review", &team.admin).await?;
+    assert!(html.contains(&format!("/bot/discarded/{question}")) && html.contains("Annuler ce changement"), "{html}");
+    let revision = field(&html, "revision")?;
+    let path = format!("/bot/changes/block-2?revision={revision}&live=4");
+    assert_eq!(form(&app, &path, &team.admin, "").await?.1.as_deref(), Some("/bot/review?taken=1"));
+    let (_, html) = get(&app, "/bot/review?taken=1", &team.admin).await?;
+    assert!(
+        html.contains("le changement est annulé.") && !html.contains(&format!("/bot/discarded/{question}")),
+        "{html}"
+    );
+    Ok(())
+}
+
+/// Le geste laisse un texte à corriger : la page le dit au lieu de laisser croire que tout est prêt.
+#[tokio::test]
+async fn ac_p5_t6_undone_change_with_something_left_to_correct() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(NEW, r#""fr":"Un instant.""#)).await?;
+    let app = app(&pool)?;
+    let (_, next, _) = form(&app, "/bot/changes/block-2?revision=4&live=2", &team.editor, "").await?;
+    let next = next.ok_or("refusé")?;
+    assert_eq!(next, "/bot/review?taken=1");
+    assert!(get(&app, &next, &team.editor).await?.1.contains("Il reste quelque chose à corriger"));
+    Ok(())
+}
+
+/// Un parcours renommé s'annule ; ce qui se règle ailleurs (langue, texte d'une réponse) et l'ordre des blocs n'ont pas de bouton.
+#[tokio::test]
+async fn ac_p5_t6_only_what_a_gesture_undoes_has_the_button() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(OLD, SAID).replace("Accueil", "Bienvenue")).await?;
+    text(&pool, &team.admin.id, "fr", 2, "Autrement.").await?;
+    let app = app(&pool)?;
+    let (_, html) = get(&app, "/bot/review?lang=fr", &team.editor).await?;
+    assert!(html.contains("Bienvenue") && html.contains("Autrement.") && html.contains("Langues servies"), "{html}");
+    assert_eq!(html.matches("Annuler ce changement").count(), 1, "{html}");
+    assert!(html.contains("/bot/changes/flow-1?"), "{html}");
+    let (first, last) = (r#"{"id":4,"type":"message","text":{"#, r#"{"id":5,"type":"team"}"#);
+    let moved = plan(OLD, SAID).replace(&format!(",\n        {last}"), "").replace(first, &format!("{last},{first}"));
+    draft(&pool, &team.editor.id, &moved).await?;
+    let (_, html) = get(&app, "/bot/review", &team.editor).await?;
+    assert!(html.contains("ordre") && !html.contains("Annuler ce changement"), "{html}");
+    Ok(())
+}
+
 /// L'endroit à vérifier est celui du bloc changé, même s'il n'est pas dans le premier parcours.
 #[tokio::test]
 async fn ac_p5_t6_place_to_check_is_the_blocks_own_flow() -> R {

@@ -83,25 +83,25 @@ pub fn undo(live: &Graph, draft: &Graph, change: GraphChange) -> Option<GraphOp>
     }
 }
 
-fn flow(graph: &Graph, id: FlowId) -> Option<&Flow> {
+pub(super) fn flow(graph: &Graph, id: FlowId) -> Option<&Flow> {
     graph.flows().iter().find(|f| f.id == id)
 }
 
 /// Place à donner au parcours dans `draft`, lui-même mis à part, pour qu'il retrouve son rang de `live` parmi les
 /// parcours présents des deux côtés : c'est ce rang que `compare` regarde.
-fn place(live: &Graph, draft: &Graph, id: FlowId) -> Option<usize> {
+pub(super) fn place(live: &Graph, draft: &Graph, id: FlowId) -> Option<usize> {
     let others: Vec<FlowId> = draft.flows().iter().map(|f| f.id).filter(|f| *f != id).collect();
     let rank = live.flows().iter().filter(|f| f.id == id || others.contains(&f.id)).position(|f| f.id == id)?;
     let mut shared = (0..others.len()).filter(|i| others.get(*i).is_some_and(|f| flow(live, *f).is_some()));
     Some(shared.nth(rank).unwrap_or(others.len()))
 }
 
-fn block(graph: &Graph, id: BlockId) -> Option<(&Flow, &Block)> {
+pub(super) fn block(graph: &Graph, id: BlockId) -> Option<(&Flow, &Block)> {
     graph.flows().iter().find_map(|f| f.blocks.iter().find(|b| b.id == id).map(|b| (f, b)))
 }
 
 /// Le bloc de la version en ligne à sa place, relié depuis les sorties encore libres qui y menaient.
-fn restore(live: &Graph, draft: &Graph, id: BlockId) -> Option<GraphOp> {
+pub(super) fn restore(live: &Graph, draft: &Graph, id: BlockId) -> Option<GraphOp> {
     let (from, old) = block(live, id)?;
     let into = flow(draft, from.id)?;
     let at = from.blocks.iter().position(|b| b.id == id)?.min(into.blocks.len());

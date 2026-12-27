@@ -46,6 +46,8 @@ pub(crate) struct Change {
     pub(crate) lines: Vec<Line>,
     /// Phrase à montrer quand aucune ligne ne décrit l'écart.
     pub(crate) quiet: &'static str,
+    /// « Annuler ce changement » : l'adresse du geste ; `None` : pas d'annulation ici.
+    pub(crate) take: Option<String>,
 }
 
 /// De quoi parle une ligne : la même des deux côtés, même si son libellé change (nom d'un bouton).
@@ -138,7 +140,7 @@ fn change(tr: &Tr<'_>, of: Target, title: String, old: Option<Vec<Fact>>, new: O
         (about, Line { label, lang: spoken(tr, about), before: Some(value), after: None })
     }));
     let lines = lines.into_iter().filter(|(about, _)| whole || *about != About::Kind).map(|(_, line)| line);
-    Change { of, title, state, lines: lines.collect(), quiet: "bot-log-other" }
+    Change { of, title, state, lines: lines.collect(), quiet: "bot-log-other", take: None }
 }
 
 fn each<T: AsRef<str>>(

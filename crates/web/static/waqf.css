@@ -789,6 +789,7 @@ main > .warnings { margin-block: 0.75rem; }
 .ecarts { margin: 0; padding: 0; list-style: none; }
 .ecarts > li { padding-block: var(--u4); border-block-end: 1px solid var(--hairline); overflow-wrap: anywhere; }
 .ecarts h3 { margin: 0; }
+.ecarts > li > form { margin-block-start: var(--u3); }
 .ecarts dl { margin: 0; }
 .ecarts dt { margin-block-start: var(--u3); color: var(--encre-3); font-size: var(--t-13); }
 .ecarts dd { margin: 0; max-inline-size: var(--texte); }

@@ -45,6 +45,7 @@ mod bot_preview;
 mod bot_publish;
 mod bot_reports;
 mod bot_switch;
+mod bot_take_back;
 mod bot_todo;
 mod bulletin_reply;
 mod bulletins_page;
@@ -607,6 +608,10 @@ fn build(
         )
         .route("/bot/review", get(bot_publish::page))
         .route("/bot/publish", post(bot_publish::publish).layer(DefaultBodyLimit::max(limits::BOT_PUBLISH_MAX_BYTES)))
+        .route(
+            "/bot/changes/{part}",
+            post(bot_take_back::take).layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)),
+        )
         .route("/bot/confirm", post(bot_discarded::confirm).layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)))
         .route(
             "/bot/discarded/{id}",
