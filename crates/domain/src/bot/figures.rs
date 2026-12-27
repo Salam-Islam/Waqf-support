@@ -98,6 +98,73 @@ impl Totals {
     }
 }
 
+/// Comment finissent les visites, une semaine ou toute la période : commencées, terminées, vers le formulaire, parties sans suite.
+/// `None` : moins de 5, ou masqué avec un voisin.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Ends {
+    pub seen: Option<u64>,
+    pub done: Option<u64>,
+    pub team: Option<u64>,
+    pub left: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Visits {
+    pub weeks: Vec<Ends>,
+    pub total: Ends,
+    pub doubtful: bool,
+}
+
+/// Les visites du bot, semaine par semaine. Une visite commence au premier écran d'un parcours (`entries`) ; celle qui n'est ni terminée
+/// ni passée au formulaire est partie. Chaque ligne et chaque colonne s'additionne : aucune ne garde une seule case masquée, que les
+/// autres donneraient.
+pub fn visits(entries: &[BlockId], weeks: &[Vec<Count>]) -> Visits {
+    let ends = |counts: &Vec<Count>| {
+        let sum = |wanted: &dyn Fn(&Count) -> bool| {
+            counts.iter().filter(|count| wanted(count)).fold(0_u64, |sum, count| sum.saturating_add(count.count))
+        };
+        let seen = sum(&|count| count.event == Event::Shown && entries.contains(&count.block));
+        let done = sum(&|count| matches!(count.event, Event::Solved | Event::Listed));
+        let team = sum(&|count| count.event == Event::Team);
+        [seen, done, team, seen.saturating_sub(done).saturating_sub(team)]
+    };
+    let mut rows: Vec<[u64; 4]> = weeks.iter().map(ends).collect();
+    let total = rows.iter().fold([0_u64; 4], |[a, b, c, d], [e, f, g, h]| {
+        [a.saturating_add(*e), b.saturating_add(*f), c.saturating_add(*g), d.saturating_add(*h)]
+    });
+    rows.push(total);
+    let cells: BTreeMap<(usize, usize), u64> = rows
+        .iter()
+        .enumerate()
+        .flat_map(|(row, cells)| cells.iter().enumerate().map(move |(column, n)| ((row, column), *n)))
+        .collect();
+    let mut shown: BTreeMap<(usize, usize), u64> =
+        cells.iter().filter(|(_, n)| report_mask::count(**n).is_some()).map(|(at, n)| (*at, *n)).collect();
+    let lines: Vec<Vec<(usize, usize)>> = (0..rows.len())
+        .map(|row| (0..4).map(|column| (row, column)).collect())
+        .chain((0..4).map(|column| (0..rows.len()).map(|row| (row, column)).collect()))
+        .collect();
+    // Chaque tour masque une case : il y en a un nombre fini.
+    while let Some(least) = lines.iter().find_map(|line: &Vec<(usize, usize)>| {
+        let mut hidden = line.iter().filter(|at| !shown.contains_key(at));
+        let alone = hidden.next().filter(|_| hidden.next().is_none())?;
+        let small = cells.get(alone).is_some_and(|n| *n > 0);
+        let kept = line.iter().filter_map(|at| shown.get(at).map(|n| (*n, *at)));
+        kept.min().filter(|_| small).map(|(_, at)| at)
+    }) {
+        shown.remove(&least);
+    }
+    let read = |row: usize| {
+        let cell = |column| shown.get(&(row, column)).copied();
+        Ends { seen: cell(0), done: cell(1), team: cell(2), left: cell(3) }
+    };
+    Visits {
+        weeks: (0..weeks.len()).map(read).collect(),
+        total: read(weeks.len()),
+        doubtful: weeks.iter().flatten().any(|count| count.capped),
+    }
+}
+
 /// Pourquoi un bloc est à regarder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Why {

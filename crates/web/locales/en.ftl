@@ -2446,3 +2446,23 @@ figures-not-offered = not applicable
 figures-read = Reading these figures
 figures-how = “Finish”: the person said “That solved it”, or sent their answer. “Leave”: they left the bot, or went back. After an answer, leaving may mean it was enough.
 figures-trust = These figures are anonymous and reported by the browser: someone can distort them. They start again from zero when the bot goes online after an import.
+figures-ended-done = Finished
+figures-ended-team = To the form
+figures-ended-left = Left
+figures-ends = How visits end
+figures-ends-chart = Curves by week: visits finished, to the form, left. The numbers are below, in “All the numbers”.
+figures-week-of = Week of { $v }
+figures-week = Week of
+figures-path = The visitors’ path
+figures-path-how = The wider a ribbon, the more visits the screen it leads to had; a thin line: they come from several screens, are below 5, or their number is doubtful. The bar of a screen shows how people leave it.
+figures-visits = { $v ->
+    [one] { $v } visit
+   *[other] { $v } visits
+}
+figures-visits-few = fewer than 5 visits
+figures-more = { $v ->
+    [one] { $v } other branch
+   *[other] { $v } other branches
+}
+figures-masked = Hidden
+figures-all = All the numbers

@@ -718,7 +718,7 @@ async fn figures(app: &Router, cookie: &str, query: &str, lang: &str) -> R<Strin
 
 /// Les cases d'un écran, texte seul.
 fn row(html: &str, block: u32) -> R<Vec<String>> {
-    let table = html.split_once("<tbody>").ok_or("tableau")?.1;
+    let table = html.split_once("<h3 id=\"parcours-").ok_or("tableau")?.1;
     let line = table.split("</tr>").find(|line| line.contains(&format!("#ouvrir-{block}\""))).ok_or("ligne")?;
     let text = |cell: &str| {
         let parts = cell.split('<').map(|part| part.split_once('>').map_or(part, |(_, text)| text));
@@ -749,7 +749,7 @@ async fn ac_p5_t8_figures_screen() -> R {
     let app = in_service(&pool).await?;
     let cookie = signed_in(&pool).await?;
     sqlx::query("UPDATE agents SET role = 'viewer'").execute(&pool).await?;
-    let html = figures(&app, &cookie, "", "fr").await?;
+    let html = figures(&app, &cookie, "?weeks=4", "fr").await?;
     assert!(
         html.contains("Aucune visite n’est comptée") && html.contains("La semaine en cours s’affichera ici"),
         "{html}"
@@ -759,7 +759,7 @@ async fn ac_p5_t8_figures_screen() -> R {
     counters(&pool, 1, &[("shown", 60), ("next", 30)]).await?;
     counters(&pool, 28, &[("shown", 40), ("next", 10), ("team", 3)]).await?;
     counters(&pool, 29, &[("shown", 100), ("next", 100)]).await?;
-    let html = figures(&app, &cookie, "", "fr").await?;
+    let html = figures(&app, &cookie, "?weeks=4", "fr").await?;
     let title = "Boutons : Quel souci ?";
     // 3 passages au formulaire se masquent, et la plus petite des autres issues avec eux.
     let masked = "moins de 5 ou masqué";
@@ -767,16 +767,20 @@ async fn ac_p5_t8_figures_screen() -> R {
     let few = "moins de 5";
     assert_eq!(row(&html, 2)?, [title, "100", masked, not_offered, masked, "57 (57 %)", few]);
     assert_eq!(row(&html, 3)?, ["Écrire à l’équipe", few, masked, not_offered, masked, masked, few]);
-    assert_eq!(html.matches("<th scope=\"row\">").count(), 2, "les écrans, une fois chacun : {html}");
-    let watched = html.split_once("<ol>").and_then(|(_, rest)| rest.split_once("</ol>")).ok_or("à regarder")?.0;
+    assert_eq!(html.matches("<th scope=\"row\"><a").count(), 2, "les écrans, une fois chacun : {html}");
+    let watched = html
+        .split_once("<ol class=\"a-regarder\">")
+        .and_then(|(_, rest)| rest.split_once("</ol>"))
+        .ok_or("à regarder")?
+        .0;
     assert!(watched.contains(title) && watched.contains("57 visites parties sans suite"), "{watched}");
-    assert!(!html.contains("douteux"));
+    assert!(!html.contains("Un chiffre « douteux »") && !html.contains(">douteux<"));
     assert!(html.contains(r#"href="/bot?version=live&#38;flow=1#ouvrir-2""#), "{html}");
-    let long = figures(&app, &cookie, "?weeks=13", "fr").await?;
+    let long = figures(&app, &cookie, "", "fr").await?;
     assert_eq!(row(&long, 2)?[1..3], ["200", "140"]);
     assert_eq!(long.matches(r#"?weeks=13" class="ici" aria-current="true""#).count(), 1);
     // Une période inconnue rend la première.
-    assert_eq!(row(&figures(&app, &cookie, "?weeks=2", "fr").await?, 2)?[1], "100");
+    assert_eq!(row(&figures(&app, &cookie, "?weeks=2", "fr").await?, 2)?[1], "200");
     Ok(())
 }
 
@@ -789,7 +793,7 @@ async fn ac_p5_t8_figures_name_their_days() -> R {
     let html = figures(&app, &cookie, "", "fr").await?;
     let days: Vec<(i32, i32, i32)> = sqlx::query_as(
         "SELECT extract(day FROM d)::int, extract(month FROM d)::int, extract(year FROM d)::int
-         FROM (SELECT date_trunc('week', now() AT TIME ZONE 'UTC') + n * interval '1 day' AS d FROM unnest(ARRAY[-28, -1, 7]) AS n) AS days",
+         FROM (SELECT date_trunc('week', now() AT TIME ZONE 'UTC') + n * interval '1 day' AS d FROM unnest(ARRAY[-91, -1, 7]) AS n) AS days",
     )
     .fetch_all(&pool)
     .await?;
@@ -804,6 +808,42 @@ async fn ac_p5_t8_figures_name_their_days() -> R {
     Ok(())
 }
 
+/// Les courbes, le schéma et la barre d'un écran disent les mêmes nombres que les tableaux.
+#[tokio::test]
+async fn ac_p5_t8_figures_are_drawn() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    counters(&pool, 1, &[("shown", 100), ("next", 60), ("team", 10)]).await?;
+    counters(&pool, 8, &[("shown", 50), ("next", 20), ("team", 20)]).await?;
+    let html = figures(&app, &cookie, "?weeks=4", "fr").await?;
+    let tile = html.split_once("<ul class=\"mesures\">").ok_or("mesures")?.1;
+    let numbers: Vec<_> = tile.split("<b>").skip(1).take(4).filter_map(|t| t.split_once('<')).map(|(n, _)| n).collect();
+    assert_eq!(numbers, ["150", "—", "30", "120"], "{html}");
+    assert_eq!(html.matches("80 %").count(), 1, "part des départs");
+    // Deux semaines vides, puis 30 et 90 départs sur une échelle de 200.
+    assert!(html.contains(r#"d="M250 85L350 55""#), "{html}");
+    let scheme =
+        html.split_once("<svg class=\"chemin\"").and_then(|(_, rest)| rest.split_once("</section>")).ok_or("schéma")?.0;
+    assert_eq!(scheme.matches("class=\"etape\"").count(), 2, "{scheme}");
+    assert!(scheme.contains("150 visites") && scheme.contains("moins de 5 visites"), "{scheme}");
+    assert!(scheme.contains("Continuent : 80 ; Vont au formulaire : 30 ; Partent sans suite : 40"), "{scheme}");
+    assert!(scheme.contains(r#"<rect class="part-equipe" x="533" width="200""#), "{scheme}");
+    let arabic = figures(&app, &cookie, "?weeks=4", "ar").await?;
+    let first = |html: &str| {
+        html.split_once("<foreignObject x=\"").and_then(|(_, r)| r.split_once('"')).map(|(x, _)| x.to_owned())
+    };
+    assert_eq!(
+        (first(&html), first(&arabic)),
+        (Some("0".to_owned()), Some("312".to_owned())),
+        "en arabe, le chemin part de la droite"
+    );
+    // Un nombre douteux se dit aussi dans le schéma.
+    counters(&pool, 2, &[("shown", limits::BOT_COUNT_DAY_MAX)]).await?;
+    assert!(figures(&app, &cookie, "?weeks=4", "fr").await?.contains("5150 visites (douteux)"));
+    Ok(())
+}
+
 /// Une perte masquée dans le tableau : la liste la dit sans nombre.
 #[tokio::test]
 async fn ac_p5_t8_watch_list_hides_masked_numbers() -> R {
@@ -812,7 +852,11 @@ async fn ac_p5_t8_watch_list_hides_masked_numbers() -> R {
     let cookie = signed_in(&pool).await?;
     counters(&pool, 1, &[("shown", 100), ("next", 75), ("team", 3)]).await?;
     let html = figures(&app, &cookie, "", "fr").await?;
-    let watched = html.split_once("<ol>").and_then(|(_, rest)| rest.split_once("</ol>")).ok_or("à regarder")?.0;
+    let watched = html
+        .split_once("<ol class=\"a-regarder\">")
+        .and_then(|(_, rest)| rest.split_once("</ol>"))
+        .ok_or("à regarder")?
+        .0;
     assert!(watched.contains("Souvent quitté sans suite (nombre masqué)") && !watched.contains("visites"), "{watched}");
     Ok(())
 }

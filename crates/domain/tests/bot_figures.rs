@@ -4,7 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use domain::Timestamp;
 use domain::bot::count::Event::{self, Listed, Next, Shown, Solved, Team};
-use domain::bot::figures::{Count, Exit, Figures, Origin, Release, Totals, Watched, Why, same_numbering, to_watch};
+use domain::bot::figures::{
+    Count, Ends, Exit, Figures, Origin, Release, Totals, Watched, Why, same_numbering, to_watch, visits,
+};
 use domain::bot::graph::BlockId;
 use domain::report_mask::Share;
 
@@ -162,5 +164,63 @@ fn ac_p5_t8_import_starts_new_figures() -> R {
     assert_eq!(same_numbering(&releases(&again)?, &[import]), set(&[3, 5]));
     // Le fichier exporté d'une version, réimporté tel quel, a les mêmes numéros.
     assert_eq!(same_numbering(&releases(&[(First, 1), (Publish, 2), (Publish, 1)])?, &[import]), set(&[1, 2, 3]));
+    Ok(())
+}
+
+/// Une semaine : [commencées au bloc 1, terminées, vers le formulaire].
+fn week([seen, done, team]: [u64; 3]) -> R<Vec<Count>> {
+    let count = |block, event, count| -> R<_> { Ok(Count { block: id(block)?, event, count, capped: false }) };
+    // Le bloc 2 est vu au milieu d'une visite : il n'en commence pas une.
+    Ok(vec![
+        count(1, Shown, seen)?,
+        count(2, Shown, 900)?,
+        count(1, Next, 900)?,
+        count(2, Solved, done)?,
+        count(2, Team, team)?,
+    ])
+}
+
+fn ends(cells: [u64; 4]) -> Ends {
+    let [seen, done, team, left] = cells.map(|n| (n > 0).then_some(n));
+    Ends { seen, done, team, left }
+}
+
+/// Une visite commence au premier écran, et finit d'une seule façon.
+#[test]
+fn ac_p5_t8_visits_by_week() -> R {
+    let mut weeks = vec![week([100, 40, 30])?, week([50, 20, 10])?];
+    weeks.push(vec![Count { block: id(2)?, event: Listed, count: 5, capped: false }]);
+    let told = visits(&[id(1)?], &weeks);
+    assert_eq!(told.weeks.first(), Some(&ends([100, 40, 30, 30])));
+    assert_eq!(told.weeks.get(1), Some(&ends([50, 20, 10, 20])));
+    assert_eq!((told.total, told.doubtful), (ends([150, 65, 40, 50]), false));
+    if let Some(count) = weeks.last_mut().and_then(|week| week.last_mut()) {
+        count.capped = true;
+    }
+    assert!(visits(&[id(1)?], &weeks).doubtful);
+    Ok(())
+}
+
+/// Aucun petit nombre ne se retrouve par le total de sa semaine, ni par celui de la période.
+#[test]
+fn ac_p5_t8_no_line_gives_a_masked_number() -> R {
+    // 3 visites vers le formulaire la deuxième semaine, et aucune autre petite case.
+    let told = visits(&[id(1)?], &[week([100, 40, 30])?, week([60, 40, 3])?, week([90, 30, 20])?]);
+    let rows: Vec<[Option<u64>; 4]> =
+        told.weeks.iter().chain([&told.total]).map(|e| [e.seen, e.done, e.team, e.left]).collect();
+    assert_eq!(rows.get(1), Some(&[Some(60), Some(40), None, None]), "la plus petite de sa ligne se masque avec elle");
+    let hidden = |cells: Vec<Option<u64>>| cells.iter().filter(|n| n.is_none()).count();
+    for row in &rows {
+        assert_ne!(hidden(row.to_vec()), 1, "{rows:?}");
+    }
+    for column in 0..4 {
+        assert_ne!(hidden(rows.iter().filter_map(|row| row.get(column).copied()).collect()), 1, "{rows:?}");
+    }
+    assert_eq!(told.total.seen, Some(250));
+    // Une case vide n'apprend rien : ses voisines restent.
+    let none = visits(&[id(1)?], &[week([100, 70, 30])?, week([50, 20, 30])?]);
+    assert_eq!(none.total, ends([150, 90, 60, 0]));
+    // Rien que des petits nombres.
+    assert_eq!(visits(&[id(1)?], &[week([3, 1, 1])?]).total, Ends::default());
     Ok(())
 }

@@ -87,10 +87,10 @@ pub async fn record(conn: &mut PgConnection, known: &Known, batch: &Batch, now: 
     Ok(done.rows_affected())
 }
 
-/// Chiffres d'une période : les compteurs de chaque bloc, et les demandes créées depuis lui.
+/// Chiffres d'une période : les compteurs de chaque bloc, semaine par semaine, et les demandes créées depuis lui.
 #[derive(Debug, Default)]
 pub struct Read {
-    pub counts: Vec<Count>,
+    pub weeks: Vec<Vec<Count>>,
     pub requests: BTreeMap<BlockId, u64>,
 }
 
@@ -121,11 +121,11 @@ pub async fn figures(
     .await?;
     let imports = imports.into_iter().map(instant).collect::<Result<Vec<_>, _>>()?;
     let versions: Vec<i64> = same_numbering(&releases, &imports).into_iter().collect();
-    let counts: Vec<(i64, String, i64, bool)> = sqlx::query_as(
-        "SELECT block, event, sum(count)::bigint, bool_or(count >= $4) FROM bot_stats_daily
+    let counts: Vec<(i32, i64, String, i64, bool)> = sqlx::query_as(
+        "SELECT (day - (('epoch'::timestamptz + $1 * interval '1 microsecond') AT TIME ZONE 'UTC')::date) / 7 AS week, block, event, sum(count)::bigint, bool_or(count >= $4) FROM bot_stats_daily
          WHERE day >= (('epoch'::timestamptz + $1 * interval '1 microsecond') AT TIME ZONE 'UTC')::date
            AND day < (('epoch'::timestamptz + $2 * interval '1 microsecond') AT TIME ZONE 'UTC')::date AND version = ANY($3)
-         GROUP BY block, event",
+         GROUP BY week, block, event",
     )
     .bind(period.start_micros())
     .bind(period.end_micros())
@@ -133,10 +133,12 @@ pub async fn figures(
     .bind(limits::BOT_COUNT_DAY_MAX)
     .fetch_all(&mut *conn)
     .await?;
-    let count = |(id, event, count, capped): (i64, String, i64, bool)| {
+    let mut weeks: Vec<Vec<Count>> = period.each().map(|_| Vec::new()).collect();
+    for (week, id, event, count, capped) in counts {
+        let week = usize::try_from(week).ok().and_then(|week| weeks.get_mut(week)).ok_or(RepoError::Corrupt)?;
         let event = Event::parse(&event).ok_or(RepoError::Corrupt)?;
-        Ok(Count { block: block(id)?, event, count: whole(count)?, capped })
-    };
+        week.push(Count { block: block(id)?, event, count: whole(count)?, capped });
+    }
     // Le deuxième nombre de `bot_from` (`Origin::code`) est le bloc.
     let requests: Vec<(i64, i64)> = sqlx::query_as(
         "SELECT split_part(bot_from, '.', 2)::bigint AS block, count(*) FROM conversations
@@ -150,7 +152,7 @@ pub async fn figures(
     .fetch_all(conn)
     .await?;
     Ok(Read {
-        counts: counts.into_iter().map(count).collect::<Result<_, RepoError>>()?,
+        weeks,
         requests: requests.into_iter().map(|(id, n)| Ok((block(id)?, whole(n)?))).collect::<Result<_, RepoError>>()?,
     })
 }

@@ -216,7 +216,7 @@ impl Room {
         Ok(())
     }
 
-    /// Les chiffres des quatre semaines d'avant `NOW` (2 au 29 novembre 2026), aux rôles de l'application : « bloc événement
+    /// Les chiffres des quatre semaines d'avant `NOW` (2 au 29 novembre 2026), aux rôles de l'application : « semaine: bloc événement
     /// nombre plafonné », puis « bloc demandes ».
     async fn figures(&self) -> R<Vec<String>> {
         let connect = PgPoolOptions::new().after_connect(|conn, _| {
@@ -232,9 +232,11 @@ impl Room {
         let (mut conn, mut journal) = (self.app.acquire().await?, journal.acquire().await?);
         let read = bot_stats::figures(&mut conn, &mut journal, &sees, &period).await?;
         let mut told: Vec<String> = read
-            .counts
+            .weeks
             .iter()
-            .map(|c| format!("{} {} {} {}", c.block.get(), Event::code(c.event), c.count, c.capped))
+            .enumerate()
+            .flat_map(|(week, counts)| counts.iter().map(move |c| (week, c)))
+            .map(|(week, c)| format!("{week}: {} {} {} {}", c.block.get(), Event::code(c.event), c.count, c.capped))
             .collect();
         told.sort();
         told.extend(read.requests.iter().map(|(block, n)| format!("{} {n}", block.get())));
@@ -260,7 +262,10 @@ async fn ac_p5_t8_figures_of_whole_weeks() -> R {
     ] {
         room.counter(day, version, event, count).await?;
     }
-    assert_eq!(room.figures().await?, ["2 next 5001 true", "2 shown 35 false", "2 team 4999 false"]);
+    assert_eq!(
+        room.figures().await?,
+        ["0: 2 shown 10 false", "1: 2 next 5001 true", "1: 2 team 4999 false", "3: 2 shown 25 false"]
+    );
     Ok(())
 }
 
@@ -301,10 +306,10 @@ async fn ac_p5_t8_figures_restart_after_an_import() -> R {
     sqlx::query("SELECT audit.audit_append('system', NULL, 'bot.imported', NULL, NULL, '{}')")
         .execute(&room.app)
         .await?;
-    assert_eq!(room.figures().await?, ["2 shown 30 false"], "importé, pas encore en ligne");
+    assert_eq!(room.figures().await?, ["1: 2 shown 30 false"], "importé, pas encore en ligne");
     room.version(3, "publish", "now() + interval '1 hour'").await?;
     room.counter("2026-11-20", 3, "shown", 7).await?;
-    assert_eq!(room.figures().await?, ["2 shown 7 false"]);
+    assert_eq!(room.figures().await?, ["2: 2 shown 7 false"]);
     Ok(())
 }
 
@@ -316,6 +321,6 @@ async fn ac_p5_t8_figures_of_every_kind_of_version() -> R {
         room.version(number, origin, "now()").await?;
         room.counter("2026-11-10", number, "shown", 10).await?;
     }
-    assert_eq!(room.figures().await?, ["2 shown 40 false"]);
+    assert_eq!(room.figures().await?, ["1: 2 shown 40 false"]);
     Ok(())
 }
