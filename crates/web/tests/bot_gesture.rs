@@ -196,6 +196,26 @@ async fn ac_p5_t7_every_field_is_saved() -> R {
     Ok(())
 }
 
+/// Un champ par langue servie, celle de l'écran d'abord ; une autre langue n'a son champ que là où elle est écrite. Un texte
+/// long s'écrit sur plusieurs lignes, un libellé sur une seule.
+#[tokio::test]
+async fn ac_p5_t7_one_field_per_language() -> R {
+    let bench = Bench::new("admin").await?;
+    let (status, html) = bench.set(0, "4", "text-tr", "", "Sorun nedir?").await?;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let at = |field: &str| html.find(&format!(r#"id="champ-4-{field}""#));
+    let order: Vec<_> = ["text-fr", "text-ar", "text-en", "text-tr"].map(at).into_iter().collect();
+    assert!(order.iter().all(Option::is_some) && order.is_sorted(), "{order:?}");
+    assert_eq!(at("button-0-tr"), None);
+    for field in ["4-text-fr", "4-button-0-fr"] {
+        assert_eq!(html.matches(&format!(r#"id="champ-{field}""#)).count(), 1, "{field}");
+    }
+    for (field, tag) in [("7-label-fr", "textarea"), ("5-label-fr", "input"), ("4-text-fr", "textarea")] {
+        assert!(html.contains(&format!(r#"<{tag} id="champ-{field}""#)), "{field}");
+    }
+    Ok(())
+}
+
 /// « Passer » : la retirer enlève sa suite, la remettre laisse une sortie à relier ; la garder ne touche à rien.
 #[tokio::test]
 async fn ac_p5_t7_skip_keeps_or_drops_its_way() -> R {

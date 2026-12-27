@@ -17,7 +17,9 @@ function sql(input: string) {
 test.describe.configure({ mode: "serial" });
 
 test.beforeAll(() => {
-  sql(`INSERT INTO agents (id, email, display_name, role) VALUES ('${agent}', 'corriger@example.org', 'Modifier', 'admin') ON CONFLICT DO NOTHING;
+  // Aucune version en marche, quoi qu'aient laissé les essais d'avant : le bot parle français, arabe et anglais.
+  sql(`UPDATE bot_live SET version = NULL, state = 'stopped';
+    INSERT INTO agents (id, email, display_name, role) VALUES ('${agent}', 'corriger@example.org', 'Modifier', 'admin') ON CONFLICT DO NOTHING;
     INSERT INTO sessions (id_hash, agent_id, expires_at) VALUES (decode('${createHash("sha256").update(token).digest("hex")}', 'hex'), '${agent}', now() + interval '1 day');`);
 });
 
