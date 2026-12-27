@@ -962,8 +962,10 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 #monde { flex: none; margin: auto; }
 #dessin { position: relative; transform-origin: 0 0; }
 #dessin :is(ol, ul) { margin: 0; padding: 0; list-style: none; }
+.bloc[data-tire] { z-index: 2; border-color: var(--action); cursor: grabbing; }
+.toile[data-tire] .bloc-plus { display: none; }
 .liens { display: none; }
-[data-pose] > .liens { display: block; position: absolute; inline-size: 100%; block-size: 100%; }
+[data-pose] > .liens { display: block; position: absolute; inline-size: 100%; block-size: 100%; overflow: visible; }
 .liens path { fill: none; stroke: var(--trait); stroke-width: 1.5; }
 .bloc { box-sizing: border-box; inline-size: 232px; margin-block-end: var(--u3); border: var(--trait-l) solid var(--trait); border-radius: var(--angle-ligne); background: var(--papier); overflow: hidden; font-size: var(--t-13); line-height: 20px; }
 [data-pose] .bloc { position: absolute; margin: 0; }

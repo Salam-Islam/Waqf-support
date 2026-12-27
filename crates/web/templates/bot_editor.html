@@ -111,19 +111,19 @@
 {%- endif %}
 </header>
 {%- if let Some(drawn) = drawn %}
-{%- let canvas = drawn.canvas %}
+{%- let canvas = &drawn.canvas %}
 <div class="etabli"{% if edits %} data-flow="{% for flow in flows %}{% if flow.here %}{{ flow.id }}{% endif %}{% endfor %}" data-layer="{{ layer.code() }}"{% if let Some(open) = open %} data-ouvre="{{ open }}"{% endif %}{% endif %}>
 <div class="canevas">
 {#- Le défilement reste compté depuis la gauche en arabe aussi : le dessin arrive déjà retourné. #}
 <div id="toile" class="toile" dir="ltr" role="region" tabindex="0" aria-label="{{ tr.msg("canvas-drawing") }}">
 <div id="monde">
-<div id="dessin" dir="{{ tr.dir() }}" data-width="{{ canvas.width }}" data-height="{{ canvas.height }}">
-<svg class="liens" aria-hidden="true">
-{%- for link in canvas.links %}<path d="{{ link }}"/>{% endfor -%}
+<div id="dessin" dir="{{ tr.dir() }}" data-width="{{ canvas.width }}" data-height="{{ canvas.height }}"{% if edits %} data-deplace{% endif %}>
+<svg class="liens" aria-hidden="true" data-arrivee="{{ canvas.into }}">
+{%- for link in canvas.links %}<path d="{{ link.path }}" data-de="{{ link.from }}" data-vers="{{ link.to }}" data-depart="{{ link.out }}"/>{% endfor -%}
 </svg>
 <ol role="list">
 {%- for card in canvas.cards %}
-<li class="bloc" id="bloc-{{ card.id }}" data-x="{{ card.x }}" data-y="{{ card.y }}" data-height="{{ card.height }}" data-next="{{ card.next }}">
+<li class="bloc" id="bloc-{{ card.id }}" data-x="{{ card.x }}" data-y="{{ card.y }}" data-height="{{ card.height }}" data-dx="{{ card.offset.x() }}" data-dy="{{ card.offset.y() }}" data-gx="{{ card.kept.x() }}" data-gy="{{ card.kept.y() }}" data-next="{{ card.next }}">
 <p class="bloc-tete"><svg class="icon{% if card.icon == "block-start" || card.icon == "pass" %} sens{% endif %}" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ card.icon }}"/></svg><span>{{ card.kind }}{% if let Some(name) = card.name %} : <bdi>{{ name }}</bdi>{% endif %}</span></p>
 {%- if card.has_body %}
 <div class="bloc-texte">
@@ -161,7 +161,10 @@
 <output id="zoom" dir="ltr">100 %</output>
 <button type="button" id="zoom-in" class="icon-button" aria-label="{{ tr.msg("canvas-zoom-in") }}" title="{{ tr.msg("canvas-zoom-in") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#plus"/></svg></button>
 <button type="button" id="zoom-fit" class="button-link">{{ tr.msg("canvas-fit") }}</button>
-<p id="aide-toile">{{ tr.msg("canvas-keys") }}</p>
+{%- if edits %}
+<button type="button" id="ranger" class="button-link"{% if !canvas.moved() %} hidden{% endif %}>{{ tr.msg("canvas-tidy") }}</button>
+{%- endif %}
+<p id="aide-toile">{{ tr.msg("canvas-keys") }}{% if edits %} {{ tr.msg("canvas-keys-move") }}{% endif %}</p>
 </div>
 <svg id="mini-carte" class="mini-carte" viewBox="0 0 {{ canvas.width }} {{ canvas.height }}" aria-hidden="true" hidden>
 {%- for card in canvas.cards %}<rect x="{{ card.x }}" y="{{ card.y }}" width="{{ canvas.card_width }}" height="{{ card.height }}"/>{% endfor -%}

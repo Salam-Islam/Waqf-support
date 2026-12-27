@@ -34,11 +34,11 @@ const blocks = [
 test.beforeEach(async ({ context }) => {
   await context.addCookies([{ name: "__Host-sid", value: token.toString("base64url"), url: "https://localhost:8081", secure: true, httpOnly: true, sameSite: "Strict" }]);
   const plan = JSON.stringify({ format: 3, flows: [{ id: 1, name: "Essai", kind: "default", blocks }], responses: [] });
-  sql(`DELETE FROM bot_draft_ops; DELETE FROM bot_draft; INSERT INTO bot_draft (id, format, revision, next_id, next_flow, plan, updated_by, updated_at) VALUES (1, 3, 0, 200, 2, $plan$${plan}$plan$, '${agent}', now());`);
+  sql(`DELETE FROM bot_layout; DELETE FROM bot_draft_ops; DELETE FROM bot_draft; INSERT INTO bot_draft (id, format, revision, next_id, next_flow, plan, updated_by, updated_at) VALUES (1, 3, 0, 200, 2, $plan$${plan}$plan$, '${agent}', now());`);
 });
 
 test.afterAll(() => {
-  sql("DELETE FROM bot_draft_ops; DELETE FROM bot_draft;");
+  sql("DELETE FROM bot_layout; DELETE FROM bot_draft_ops; DELETE FROM bot_draft;");
 });
 
 const speak = (context: BrowserContext, lang: string) =>
@@ -959,6 +959,144 @@ test("ac_p5_t7_image_sent_from_a_block_e2e", async ({ page, context }, info) => 
   expect(kept(200).image).not.toBe(first);
   expect(kept(200)).toMatchObject({ text: { fr: "Écran noir" }, next: 5 });
   expect(problems.filter((said) => !/ (415|401|429|413|403) |ERR_FAILED/.test(said))).toEqual([]);
+});
+
+const offset = (id: number) => sql(`SELECT x || ',' || y FROM bot_layout WHERE block = ${id}`);
+const box = async (page: Page, id: number) => (await page.locator(`#bloc-${id}`).boundingBox())!;
+async function drag(page: Page, id: number, by: [number, number], drop = true) {
+  const { x, y } = await box(page, id);
+  await page.mouse.move(x + 40, y + 12);
+  await page.mouse.down();
+  for (const part of [0.3, 0.7, 1]) await page.mouse.move(x + 40 + by[0] * part, y + 12 + by[1] * part);
+  if (drop) await page.mouse.up();
+}
+
+test("ac_p5_t7_block_dragged_elsewhere_e2e", async ({ page, context }, info) => {
+  const problems = listen(page);
+  await page.goto("/bot");
+  await page.locator("#zoom-in").click();
+  const zoom = (Number.parseInt((await page.locator("#zoom").textContent())!, 10)) / 100;
+  const [start, still] = [await box(page, 4), await box(page, 2)];
+  // Pendant le geste, le bloc et ses liens suivent ; Échap le remet, sans rien envoyer.
+  const wire = page.locator('.liens [data-de="4"]');
+  const before = await wire.getAttribute("d");
+  await drag(page, 4, [30, 100], false);
+  await expect(page.locator("#bloc-4")).toHaveAttribute("data-tire", "");
+  expect(await wire.getAttribute("d")).not.toBe(before);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  expect(await box(page, 4)).toEqual(start);
+  expect(sql("SELECT count(*) FROM bot_layout")).toBe("0");
+  // Posé : gardé, au même endroit de l'écran, sur une grille de 8 ; le bot n'a pas changé, et la fiche ne s'ouvre pas.
+  await drag(page, 4, [30, 100]);
+  await expect(state(page)).toHaveText("Enregistré");
+  const [dx, dy] = offset(4).split(",").map(Number);
+  expect([dx % 8, dy % 8, Math.abs(dx - 30 / zoom) <= 4, Math.abs(dy - 100 / zoom) <= 4]).toEqual([0, 0, true, true]);
+  const moved = await box(page, 4);
+  expect(Math.abs(moved.x - start.x - dx * zoom) + Math.abs(moved.y - start.y - dy * zoom)).toBeLessThan(3);
+  expect(Math.abs((await box(page, 2)).x - still.x)).toBeLessThan(3);
+  expect(gestures()).toBe("0");
+  await expect(page.locator("#reglage")).toBeHidden();
+  await look(page, info, "deplacer");
+  // Plus haut que tout le reste, puis rechargé : la même place.
+  await drag(page, 4, [0, -260]);
+  await expect(state(page)).toHaveText("Enregistré");
+  const high = offset(4);
+  await page.reload();
+  expect(Number(high.split(",")[1])).toBeLessThan(-100);
+  expect((await box(page, 4)).y).toBeLessThan((await box(page, 3)).y);
+  // « Annuler » rend les places une à une, sans toucher au bot ; ensuite, le bot lui-même.
+  await drag(page, 4, [0, 60]);
+  await expect(state(page)).toHaveText("Enregistré");
+  await page.locator("#bloc-3").focus();
+  await page.keyboard.press("Control+z");
+  await expect(state(page)).toHaveText("Annulé");
+  expect(offset(4)).toBe(high);
+  await expect(page.locator("#annuler")).toBeDisabled();
+  // Un clic ouvre toujours la fiche ; relié autrement, le bloc garde son écart.
+  await page.locator("#bloc-4").click();
+  await expect(page.locator("#fiche-4")).toBeVisible();
+  await link(page, 4, 0, "");
+  await expect(state(page)).toHaveText("Enregistré");
+  expect(offset(4)).toBe(high);
+  // « Ranger », puis « Annuler ».
+  await page.locator("#ranger").click();
+  await expect(page.locator("#ranger")).toBeHidden();
+  expect(offset(4)).toBe("");
+  await page.locator("#annuler").click();
+  await expect(page.locator("#ranger")).toBeVisible();
+  expect(offset(4)).toBe(high);
+  await page.locator("#annuler").click();
+  await expect.poll(() => kept(4).next).toBe(5);
+  // Une réponse arrive pendant que l'on tient un autre bloc, et une touche est enfoncée : il est lâché, rien n'est inventé.
+  await page.goto("/bot");
+  const release = await held(page);
+  await page.locator("#bloc-4").focus();
+  await page.keyboard.press("Alt+ArrowDown");
+  await page.waitForTimeout(700);
+  await drag(page, 2, [0, 90], false);
+  await page.keyboard.press("Shift");
+  release();
+  await expect(state(page)).toHaveText("Enregistré");
+  await page.mouse.up();
+  await page.waitForTimeout(100);
+  expect(offset(2)).toBe("");
+  await expect(page.locator("#bloc-2")).toHaveAttribute("data-dy", "0");
+  const natural = await page.locator("#bloc-2").getAttribute("data-y");
+  expect(await page.locator("#bloc-2").evaluate((block) => block.style.top)).toBe(`${natural}px`);
+  await page.locator("#annuler").click();
+  await expect.poll(() => offset(4)).toBe(high);
+  // En arabe, le même écart, retourné.
+  await speak(context, "ar");
+  await page.goto("/bot");
+  const right = await box(page, 4);
+  await drag(page, 4, [-48, 0]);
+  await expect(state(page)).toHaveText("تم الحفظ");
+  expect(Number(offset(4).split(",")[0])).toBeGreaterThan(Number(high.split(",")[0]));
+  expect(Math.abs((await box(page, 4)).x - right.x + 48)).toBeLessThan(6);
+  await look(page, info, "deplacer-ar");
+  expect(problems).toEqual([]);
+});
+
+test("ac_p5_t7_move_without_dragging_e2e", async ({ page }) => {
+  await page.goto("/bot");
+  await page.locator("#bloc-4").focus();
+  // Alt et les flèches, plusieurs fois : un seul envoi, le clavier reste sur le bloc ; un seul « Annuler » le remet.
+  const release = await held(page);
+  for (const key of ["ArrowDown", "ArrowDown", "ArrowRight"]) await page.keyboard.press(`Alt+${key}`);
+  const shown = await box(page, 4);
+  await page.keyboard.press("Control+z");
+  await page.keyboard.press("Alt+ArrowUp");
+  release();
+  await expect.poll(() => offset(4)).toBe("0,-40");
+  await expect(page.locator("#bloc-4")).toBeFocused();
+  expect((await box(page, 4)).y).toBeLessThan(shown.y);
+  // Deux blocs déplacés coup sur coup, deux « Annuler » : chacun revient, et le bot n'est pas touché.
+  await page.locator("#bloc-4").click();
+  await link(page, 4, 0, "");
+  await expect(state(page)).toHaveText("Enregistré");
+  const again = await held(page);
+  await page.locator("#bloc-4").focus();
+  await page.keyboard.press("Alt+ArrowDown");
+  await page.locator("#bloc-2").focus();
+  await page.keyboard.press("Alt+ArrowUp");
+  await page.keyboard.press("Control+z");
+  await page.keyboard.press("Control+z");
+  again();
+  await expect(state(page)).toHaveText("Annulé");
+  await expect.poll(() => [offset(4), offset(2), gestures()]).toEqual(["0,-40", "", "1"]);
+  await page.keyboard.press("Control+z");
+  await expect(page.locator("#suite-4-0")).toHaveValue("5");
+  await page.locator("#bloc-4").focus();
+  // Sans Alt, les flèches suivent toujours les liens.
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator("#bloc-5")).toBeFocused();
+  // Retiré par une autre personne pendant qu'on le déplace : dit, et l'écran se met à jour.
+  await page.locator("#bloc-4").focus();
+  sql(`UPDATE bot_draft SET plan = regexp_replace(plan, '"(id|next)": ?4\\M', '"\\1": 40', 'g'), next_id = 41, revision = revision + 1;`);
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect(page.locator("#bloc-4")).toHaveCount(0);
+  await expect(page.locator(".reculer")).toContainText("Le bot a changé entre-temps");
 });
 
 test("ac_p5_t7_on_a_phone_e2e", async ({ page, context }, info) => {
