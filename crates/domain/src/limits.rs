@@ -992,6 +992,9 @@ pub const BOT_REPORT_FORM_MAX_BYTES: usize = 8 * KIB;
 /// La suite donnée est montrée à l'auteur pendant ce temps ; un signalement traité est supprimé après l'autre.
 pub const BOT_REPORT_ANSWER_SHOWN: Duration = Duration::from_hours(30 * 24);
 pub const BOT_REPORT_SETTLED_KEEP: Duration = Duration::from_hours(366 * 24);
+/// « À faire » (BOT §13) : une traduction en retard depuis plus longtemps est dite telle, et une réponse du bot se relit tous les six mois.
+pub const BOT_TRANSLATION_LATE_AFTER: Duration = Duration::from_hours(14 * 24);
+pub const BOT_ANSWER_REVIEW_AFTER: Duration = Duration::from_hours(183 * 24);
 pub const BOT_BUTTONS_MIN: usize = 2;
 pub const BOT_BUTTONS_MAX: usize = 9;
 pub const BOT_SUB_EXITS_MAX: usize = 9;

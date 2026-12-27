@@ -81,6 +81,42 @@ pub async fn late(
     }
 }
 
+/// Celles de ces réponses que le bot peut montrer, avec leur titre : publiques et pas archivées, comme dans `library`.
+pub async fn showable(
+    conn: &mut PgConnection,
+    responses: &[ResponseId],
+) -> Result<Vec<(ResponseId, String)>, BotStoreError> {
+    let ids: Vec<String> = responses.iter().map(|id| id.as_uuid().to_string()).collect();
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id::text, title FROM responses WHERE id = ANY($1::uuid[]) AND scope = 'public' AND archived_at IS NULL ORDER BY id",
+    )
+    .bind(&ids)
+    .fetch_all(conn)
+    .await?;
+    let read = |(id, title): (String, String)| Ok((ResponseId::parse(&id).map_err(|_| BotStoreError::Corrupt)?, title));
+    rows.into_iter().map(read).collect()
+}
+
+/// Ces réponses vérifiées pour la dernière fois avant `before`, la plus ancienne d'abord.
+pub async fn unverified(
+    conn: &mut PgConnection,
+    responses: &[ResponseId],
+    before: Timestamp,
+) -> Result<Vec<(ResponseId, Timestamp)>, BotStoreError> {
+    let ids: Vec<String> = responses.iter().map(|id| id.as_uuid().to_string()).collect();
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT id::text, (extract(epoch FROM verified_at) * 1000000)::bigint FROM responses
+         WHERE id = ANY($1::uuid[]) AND verified_at < 'epoch'::timestamptz + $2 * interval '1 microsecond'
+         ORDER BY verified_at, id",
+    )
+    .bind(&ids)
+    .bind(before.as_unix_micros())
+    .fetch_all(conn)
+    .await?;
+    let read = |(id, at): (String, i64)| Some((ResponseId::parse(&id).ok()?, Timestamp::from_unix_micros(at).ok()?));
+    rows.into_iter().map(|row| read(row).ok_or(BotStoreError::Corrupt)).collect()
+}
+
 /// Relit les changements en attente avec l'état du jour de la bibliothèque, sans rien écrire.
 pub async fn review(
     conn: &mut PgConnection,

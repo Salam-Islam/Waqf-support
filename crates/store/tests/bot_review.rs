@@ -226,6 +226,37 @@ async fn ac_p5_t3_review_digest_follows_content() -> R {
     Ok(())
 }
 
+/// À relire : vérifiée avant la date, pas à la date ; la plus ancienne d'abord ; celles demandées seulement. Le bot ne montre ni une
+/// réponse archivée, ni une réservée aux agents.
+#[tokio::test]
+async fn ac_p5_t5_answers_to_review_by_age() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool, &plan(R2, "Connexion")?).await?;
+    let mut conn = pool.acquire().await?;
+    let (one, two) = (domain::ResponseId::parse(R1)?, domain::ResponseId::parse(R2)?);
+    for (id, at) in [(R1, 2_000_i64), (R2, 1_000)] {
+        sqlx::query("UPDATE responses SET verified_at = to_timestamp($2) WHERE id = $1::uuid")
+            .bind(id)
+            .bind(at)
+            .execute(&mut *conn)
+            .await?;
+    }
+    let at = |seconds: i64| domain::Timestamp::from_unix_micros(seconds * 1_000_000);
+    let both = [one, two];
+    assert_eq!(bot_review::unverified(&mut conn, &both, at(1_000)?).await?, []);
+    assert_eq!(bot_review::unverified(&mut conn, &both, at(2_000)?).await?, [(two, at(1_000)?)]);
+    assert_eq!(bot_review::unverified(&mut conn, &both, at(2_001)?).await?, [(two, at(1_000)?), (one, at(2_000)?)]);
+    assert_eq!(bot_review::unverified(&mut conn, &[one], at(9_000)?).await?, [(one, at(2_000)?)]);
+    sqlx::query("UPDATE responses SET archived_at = now() WHERE id = $1::uuid").bind(R1).execute(&mut *conn).await?;
+    let shown = async |conn: &mut sqlx::PgConnection| -> R<Vec<_>> {
+        Ok(bot_review::showable(conn, &both).await?.into_iter().map(|(id, title)| (id, !title.is_empty())).collect())
+    };
+    assert_eq!(shown(&mut conn).await?, [(two, true)]);
+    sqlx::query("UPDATE responses SET scope = 'agents'").execute(&mut *conn).await?;
+    assert_eq!(shown(&mut conn).await?, []);
+    Ok(())
+}
+
 /// Traductions en retard sur l'original (V3) : signalées avec la date du premier changement manqué, sans bloquer.
 #[tokio::test]
 async fn ac_p5_t3_review_dates_late_translations() -> R {

@@ -388,10 +388,13 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
   demande venue du bot : c'est alors le dernier texte lu avant le formulaire, sur le chemin que la demande affiche. La page montre le bloc tel qu'il a été lu (la version suivie par le visiteur, avec ses textes copiés ; sinon les
   changements en attente, dits comme tels ; une version effacée ou modifiée depuis est nommée), puis un motif (texte faux ou dépassé, le bot aurait dû répondre, traduction fausse dans une langue
   où le bloc est écrit) et une précision facultative. La même personne ne signale pas deux fois la même chose tant qu'elle attend une réponse.
-- **À faire** (**Existe pour les signalements**, P5-T5d, `/bot/todo`, `web::bot_todo`) : les signalements ouverts, vus par qui suit le bot (D8), classés par qui
+- **À faire** (**Existe**, P5-T5d, `/bot/todo`, `web::bot_todo` et `web::bot_due`) : les signalements ouverts, vus par qui suit le bot (D8), classés par qui
   le modifie (D10) : corrigé, déjà à jour, déjà signalé, voulu ainsi ; la suite est définitive, et son auteur la lit 30 jours. La version
-  lue s'ouvre d'ici. **Prévu** (P5-T5d2, P5-T8) : traductions à mettre à jour (au-delà de 14 jours en tête), réponses non vérifiées depuis six mois et thèmes
-  souvent transmis à l'équipe, changements en attente. Close par « Revue faite » ; sinon rappel à 7 puis 14 jours. Signale une seule personne
+  lue s'ouvre d'ici. Puis ce que le bot en préparation demande, vide si rien n'attend : ce qu'une mise en ligne changerait, les articles
+  dont la carte ne s'affiche pas en ce moment (pas en ligne, hors période, centre d'aide éteint ; avec les langues), les traductions qui ne suivent plus l'original (la plus ancienne en tête, marquée
+  au-delà de 14 jours) et les réponses non vérifiées depuis six mois (183 jours).
+  Une réponse réservée aux agents ou archivée n'entre dans aucune de ces listes. Un texte de la bibliothèque qui ne se lit plus est dit, jamais compté « à jour ». **Prévu** (P5-T8) : thèmes souvent transmis à
+  l'équipe. Close par « Revue faite » ; sinon rappel à 7 puis 14 jours. Signale une seule personne
   ayant mis en ligne en 90 jours, ou moins de deux administrateurs actifs.
 - **Vocabulaire** : thème, sujet, réponse, changement en attente, version en ligne, mettre en ligne, clé d'accès. Les mots « nœud », « arbre »,
   « orphelin », « brouillon », « fiche » et les noms techniques des rôles n'apparaissent pas à l'écran (un test le vérifie). Messages en phrases
@@ -564,7 +567,7 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
   qui la remplace ; une étiquette archivée ou un produit retiré s'oublie : la demande est créée quand même. Un renvoi garde le classement du premier envoi.
 - **Article** : seul bloc dont le contenu n'est pas figé. Titre et résumé sont relus à part du bot gardé en mémoire (10 s au plus), et comptés à
   leur longueur maximale dans le poids de la page : corriger un article ne peut jamais éteindre le bot. Le dépublier prévient la personne que le bot le
-  cite ; sa carte disparaît alors, le reste du parcours demeure, et « À faire » le signale (prévu, P5-T5d). Centre d'aide éteint : la carte ne s'affiche pas.
+  cite ; sa carte disparaît alors, le reste du parcours demeure, et « À faire » le signale. Centre d'aide éteint : la carte ne s'affiche pas.
 - **Existe** (P5-T15g, `domain::bot::graph`, `store::help_public::cards`, `web::bot_cards` ; l'éditeur le montre par son titre en ligne, « Introuvable » sans page en ligne) : le bloc Article. Il porte le
   numéro de l'original, rien d'autre : la page prend la traduction dans la langue du visiteur, et l'ouvre dans un nouvel onglet. La carte se
   montre avec l'écran suivant, à sa place parmi les messages. Une page en ligne manque dans une langue servie : erreur « prêt ». Hors de sa période

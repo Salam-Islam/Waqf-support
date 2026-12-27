@@ -1,7 +1,6 @@
 //! « À faire » du bot (P5-T5d, F-BOT-8, BOT §13). `/bot/todo` montre les signalements qui attendent une réponse à qui suit le bot (D8),
-//! et les réponses données à ceux de la personne ; un rédacteur y dit ce qu'il en a fait (D10).
-
-use std::collections::BTreeMap;
+//! et les réponses données à ceux de la personne ; un rédacteur y dit ce qu'il en a fait (D10). Puis ce que `bot_due` relève dans le
+//! bot en préparation.
 
 use askama::Template;
 use axum::body::Bytes;
@@ -9,14 +8,14 @@ use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{Principal, can_edit_bot, can_follow_bot};
-use domain::bot::graph::{BlockId, Graph};
+use domain::bot::graph::Graph;
 use domain::bot::report::{ReportOutcome, ReportReason};
 use domain::{BotReportId, ResponseId};
-use store::bot;
 use store::bot_reports::{self, Report, ReportError};
 
 use crate::admin_tags::field;
 use crate::bot_canvas::Reader;
+use crate::bot_due::{self, Due, Places, due};
 use crate::bot_history::{failed, not_found};
 use crate::bot_names::{Cited, ReadError};
 use crate::help_history::parameter;
@@ -63,7 +62,7 @@ pub(crate) struct Line {
     settled: Option<(&'static str, String, At)>,
 }
 
-pub(crate) fn line(tr: &i18n::Tr<'_>, places: &BTreeMap<BlockId, (u32, String)>, report: Report) -> Line {
+pub(crate) fn line(tr: &i18n::Tr<'_>, places: &Places, report: Report) -> Line {
     Line {
         id: report.id.as_uuid().to_string(),
         block: report.block.get(),
@@ -96,6 +95,7 @@ struct TodoPage<'a> {
     nav: Nav,
     csrf_token: String,
     edits: bool,
+    due: Due,
     open: Vec<Line>,
     answered: Vec<Line>,
     error: Option<&'static str>,
@@ -114,34 +114,31 @@ async fn list(
         let mut conn = state.pool.acquire().await?;
         let open = bot_reports::open(&mut conn, &cap).await?;
         let answered = bot_reports::answered(&mut conn, &cap, state.clock.now()).await?;
-        // Sans signalement, le bot ne se relit pas.
-        let graph = match open.is_empty() && answered.is_empty() {
-            true => None,
-            false => bot::draft(&mut conn).await?.map(|draft| draft.graph().clone()),
-        };
-        let cited = match &graph {
-            Some(graph) => pending(&mut conn, graph).await?,
-            None => Cited::default(),
-        };
-        Ok::<_, ReadError>((open, answered, graph, cited))
+        let due = bot_due::read(state, &mut conn, &cap).await?;
+        Ok::<_, ReadError>((open, answered, due))
     };
-    let (open, answered, graph, cited) = match read.await {
+    let (open, answered, read) = match read.await {
         Ok(read) => read,
         Err(error) => return failed(&error),
     };
     let edits = can_edit_bot(principal).is_ok();
     let mut res = with_nav(state, headers, principal, "/bot", |tr, csrf_token, nav| {
-        let names = cited.names(&tr);
-        let mut places = BTreeMap::new();
-        for flow in graph.iter().flat_map(|graph| graph.flows()) {
-            let Some(reader) = graph.as_ref().and_then(|graph| Reader::new(graph, flow.id, &names, &tr)) else {
-                continue;
-            };
-            places.extend(flow.blocks.iter().map(|block| (block.id, (flow.id.get(), reader.title(block)))));
-        }
+        let names = read.as_ref().map(|read| read.cited.clone().names(&tr)).unwrap_or_default();
+        let readers: Vec<Reader<'_>> = read
+            .iter()
+            .flat_map(|read| read.graph.flows().iter().map(|flow| (&read.graph, flow.id)))
+            .filter_map(|(graph, flow)| Reader::new(graph, flow, &names, &tr))
+            .collect();
+        let named = |reader: &Reader<'_>| -> Vec<_> {
+            let flow = reader.flow;
+            flow.blocks.iter().map(|block| (block.id, (flow.id.get(), reader.title(block)))).collect()
+        };
+        let places: Places = readers.iter().flat_map(named).collect();
+        let due =
+            read.as_ref().zip(readers.first()).map(|(read, reader)| due(read, reader, &places)).unwrap_or_default();
         let lines = |reports: Vec<Report>| reports.into_iter().map(|report| line(&tr, &places, report)).collect();
         let (open, answered) = (lines(open), lines(answered));
-        render(&TodoPage { tr, nav, csrf_token, edits, open, answered, error: refused.map(|(_, key)| key), done })
+        render(&TodoPage { tr, nav, csrf_token, edits, due, open, answered, error: refused.map(|(_, key)| key), done })
     })
     .await;
     if let Some((status, _)) = refused.filter(|_| res.status().is_success()) {

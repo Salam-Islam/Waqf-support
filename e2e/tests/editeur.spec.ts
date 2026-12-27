@@ -511,6 +511,47 @@ test("ac_p5_t11_layers_e2e", async ({ page, context }, info) => {
   expect(problems).toEqual([]);
 });
 
+// P5-T5d : « À faire » dit ce que le bot en préparation demande ; titre long, deux langues, téléphone.
+test("ac_p5_t5_todo_needs_e2e", async ({ page, context }, info) => {
+  const problems = listen(page);
+  const [late, old] = ["0190a8f0-0000-7000-8000-0000000000d1", "0190a8f0-0000-7000-8000-0000000000d2"];
+  sql(`INSERT INTO responses (id, title, scope, owner_id, source_lang, verified_at, created_at) VALUES
+      ('${late}', 'Retrouver l’accès à son compte quand on a perdu son adresse', 'public', '${agent}', 'fr', now(), now()),
+      ('${old}', 'Changer d’adresse', 'public', '${agent}', 'fr', now() - interval '200 days', now()) ON CONFLICT DO NOTHING;
+    INSERT INTO response_revisions (response_id, lang, revision, body, source_fr_revision, author_id, created_at) VALUES
+      ('${late}', 'fr', 1, 'Écrivez-nous.', NULL, '${agent}', now() - interval '40 days'), ('${late}', 'ar', 1, 'اكتبوا لنا.', 1, '${agent}', now() - interval '39 days'),
+      ('${late}', 'fr', 2, 'Écrivez-nous depuis le formulaire.', NULL, '${agent}', now() - interval '20 days'),
+      ('${old}', 'fr', 1, 'Ouvrez votre compte.', NULL, '${agent}', now()), ('${old}', 'ar', 1, 'افتحوا حسابكم.', 1, '${agent}', now()) ON CONFLICT DO NOTHING;`);
+  const blocks = [
+    { id: 1, type: "start", next: 2 },
+    { id: 2, type: "buttons", text: { fr: "Quel est votre besoin ?" }, buttons: [{ label: { fr: "Accès" }, next: 3 }, { label: { fr: "Autre" }, next: 5 }] },
+    { id: 3, type: "article", article: "0193b5f0-0000-7000-8000-0000000000d3", next: 4 },
+    { id: 4, type: "answer", response: late },
+    { id: 5, type: "answer", response: old },
+  ];
+  await withFlow(blocks, async () => {
+    for (const lang of ["fr", "ar"]) {
+      await speak(context, lang);
+      await page.goto("/bot/todo");
+      await expect(page.locator(`a[href="/responses/${late}"]`)).toHaveCount(1);
+      await expect(page.locator(".badge-alerte")).toHaveCount(1);
+      await expect(page.locator(`a[href="/responses/${old}"]`)).toHaveCount(1);
+      for (const [width, colorScheme] of [[1440, "light"], [1440, "dark"], [320, "light"]] as const) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ colorScheme });
+        await look(page, info, `a-faire-${lang}-${width}-${colorScheme}`);
+      }
+      // Changements, signalements, articles (centre d'aide éteint ici), traductions, réponses.
+      await expect(page.locator("#main h2")).toHaveCount(5);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.locator('a[href="/bot?layer=changes"]').click();
+      await expect(page.locator('a[href$="layer=translations"]')).toBeVisible();
+      await expect(page.locator('a[href$="layer=changes"]')).toHaveCount(0);
+    }
+  });
+  expect(problems).toEqual([]);
+});
+
 test("ac_p5_t11_150_blocks_stay_fluid_e2e", async ({ page }, info) => {
   const buttons = Array.from({ length: 18 }, (_, i) => ({
     id: i + 2, type: "buttons", text: { fr: `Question ${i + 2} : que voulez-vous faire avec votre compte aujourd'hui ?` },

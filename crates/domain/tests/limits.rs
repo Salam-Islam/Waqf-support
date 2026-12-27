@@ -374,6 +374,10 @@ fn ac_p4_t2c_feedback_limits_match_brief() {
     assert_eq!((limits::BOT_REPORTS_OPEN_PER_AUTHOR, limits::BOT_REPORT_FORM_MAX_BYTES), (50, 8 * 1_024));
     assert_eq!((limits::BOT_REPORT_ANSWER_SHOWN, limits::BOT_REPORT_SETTLED_KEEP), (hour * 24 * 30, hour * 24 * 366));
     assert_eq!((limits::BOT_LIST_ENTRIES_MAX, limits::BOT_LIST_NEARLY_FULL), (50_000, 45_000));
+    assert_eq!(
+        (limits::BOT_TRANSLATION_LATE_AFTER, limits::BOT_ANSWER_REVIEW_AFTER),
+        (hour * 24 * 14, hour * 24 * 183)
+    );
     assert_eq!((limits::BOT_LIST_EMAIL_KEEP, limits::BOT_LIST_SETTLED_KEEP), (hour * 24 * 731, hour * 24 * 1_096));
     assert_eq!(limits::ARTICLE_FEEDBACK_KEEP, hour * 24 * 180);
 }

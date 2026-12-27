@@ -22,8 +22,13 @@ const NOW: i64 = 1_796_000_000_000_000;
 const ORIGIN: &str = "https://support.example.org";
 
 fn app(pool: &PgPool) -> R<Router> {
+    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
+    Ok(web::router_with_bot(settings()?, pool.clone(), clock, None, (web::BotSource::Off, None))?)
+}
+
+fn settings() -> R<Settings> {
     let origin = PublicOrigin::parse(ORIGIN)?;
-    let settings = Settings {
+    Ok(Settings {
         client_ip: ClientIpSource::parse("proxy", &origin)?,
         public_origin: origin,
         ip_hash_key: IpHashKey::from_hex(&"21".repeat(32))?,
@@ -33,9 +38,7 @@ fn app(pool: &PgPool) -> R<Router> {
         allowed_links: domain::response::AllowedLinks::default(),
         reply_cancel: domain::reply::CancelWindow::default(),
         sla: domain::sla::SlaPolicy::default(),
-    };
-    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
-    Ok(web::router_with_bot(settings, pool.clone(), clock, None, (web::BotSource::Off, None))?)
+    })
 }
 
 /// Identifiant et cookie de session.
@@ -550,5 +553,152 @@ async fn ac_p5_t5_todo_needs_the_right() -> R {
     assert_eq!(stored(&pool).await?, ["2|-|outdated|-|-|-"]);
     sqlx::query("ALTER TABLE bot_reports DROP COLUMN settled_at").execute(&pool).await?;
     assert_eq!(post(&app, &path, &admin, &fixed).await?.0, StatusCode::INTERNAL_SERVER_ERROR);
+    Ok(())
+}
+
+/// « À faire » relève aussi ce que l'équipe ne verrait pas sans chercher, sans rien inventer quand un texte ne se lit plus.
+#[tokio::test]
+async fn ac_p5_t5_todo_says_what_the_bot_needs() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (agent, cookie) = signed_in(&pool, "agent", "Aïcha").await?;
+    let titles = ["Changements en attente", "Articles qui ne", "Traductions à mettre à jour", "Réponses à relire"];
+    let (_, html) = get(&app, "/bot/todo", &cookie).await?;
+    assert!(titles.iter().all(|title| !html.contains(title)), "l'exemple n'attend rien : {html}");
+    let day = 86_400_000_000_i64;
+    for (sql, micros) in [
+        (
+            "INSERT INTO responses (id, title, scope, owner_id, source_lang, verified_at, created_at)
+             VALUES ($1::uuid, 'Retrouver <i>son accès', 'public', $2::uuid, 'fr', 'epoch'::timestamptz + $3 * interval '1 microsecond', now())",
+            NOW - 184 * day,
+        ),
+        (
+            "INSERT INTO response_revisions (response_id, lang, revision, body, author_id, created_at)
+             VALUES ($1::uuid, 'fr', 1, 'Texte du jour.', $2::uuid, 'epoch'::timestamptz + $3 * interval '1 microsecond')",
+            NOW - 30 * day,
+        ),
+        (
+            "INSERT INTO response_revisions (response_id, lang, revision, body, author_id, source_fr_revision, created_at)
+             VALUES ($1::uuid, 'ar', 1, 'نص', $2::uuid, 1, 'epoch'::timestamptz + $3 * interval '1 microsecond')",
+            NOW - 29 * day,
+        ),
+    ] {
+        sqlx::query(sql).bind(ANSWER).bind(agent.to_string()).bind(micros).execute(&pool).await?;
+    }
+    let bot = |text: &str, responses: &str| {
+        format!(
+            r#"{{"format":3,"flows":[{{"id":1,"name":"Accueil","kind":"default","blocks":[
+            {{"id":1,"type":"start","next":2}},{{"id":2,"type":"message","text":{{"fr":"{text}","ar":"أهلا"}},"next":3}},
+            {{"id":3,"type":"article","article":"0193b5f0-0000-7000-8000-0000000000a1","next":4}},
+            {{"id":4,"type":"answer","response":"{ANSWER}"}}]}}],"responses":[{responses}]}}"#
+        )
+    };
+    draft(&pool, agent, &bot("Bonjour.", "")).await?;
+    let (status, html) = get(&app, "/bot/todo", &cookie).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Rien n’est encore en ligne"), "{html}");
+    let copy = format!(
+        r#"{{"id":"{ANSWER}","title":"Retrouver <i>son accès","official":false,"texts":{{"fr":"Texte du jour.","ar":"نص"}}}}"#
+    );
+    version(&pool, 3, agent, &bot("Bienvenue.", &copy)).await?;
+    let (_, html) = get(&app, "/bot/todo", &cookie).await?;
+    assert!(html.contains("Changements depuis la dernière mise en ligne : 1."), "{html}");
+    assert!(html.contains(r#"<a href="/bot?layer=changes">"#), "{html}");
+    assert!(html.contains("Le centre d’aide est éteint") && !html.contains("Rien à montrer"), "{html}");
+    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
+    let app = web::router_with_help(settings()?, pool.clone(), clock, web::HelpCenter::Public)?;
+    let (_, html) = get(&app, "/bot/todo", &cookie).await?;
+    assert!(!html.contains("Le centre d’aide est éteint"), "{html}");
+    let (_, cards) = html.split_once("Articles qui ne s’affichent pas").ok_or("pas d'article")?;
+    assert!(cards.contains(r#"<a href="/bot?flow=1#ouvrir-3">"#), "{html}");
+    assert!(cards.contains("Rien à montrer aujourd’hui : Français, Arabe"), "{html}");
+    assert!(!html.contains("Traductions à mettre à jour"), "à jour : {html}");
+    let (_, stale) = html.split_once("Réponses à relire").ok_or("rien à relire")?;
+    let link = format!(r#"<a href="/responses/{ANSWER}"><bdi>Retrouver &#60;i&#62;son accès</bdi></a>"#);
+    assert!(stale.contains(&link) && stale.contains("Vérifiée le <time"), "{html}");
+
+    sqlx::query(
+        "INSERT INTO response_revisions (response_id, lang, revision, body, author_id, created_at)
+         VALUES ($1::uuid, 'fr', 2, 'Texte corrigé.', $2::uuid, 'epoch'::timestamptz + $3 * interval '1 microsecond')",
+    )
+    .bind(ANSWER)
+    .bind(agent.to_string())
+    .bind(NOW - 15 * day)
+    .execute(&pool)
+    .await?;
+    sqlx::query("UPDATE responses SET verified_at = 'epoch'::timestamptz + $1 * interval '1 microsecond'")
+        .bind(NOW - 182 * day)
+        .execute(&pool)
+        .await?;
+    let (_, html) = get(&app, "/bot/todo", &cookie).await?;
+    let (_, late) = html.split_once("Traductions à mettre à jour").ok_or("pas de retard")?;
+    assert!(late.contains(&link) && late.contains("À revoir : Arabe") && late.contains("Plus de 14 jours"), "{html}");
+    assert!(!html.contains("Réponses à relire"), "{html}");
+
+    // Un article en ligne a sa carte, dans sa langue et pendant sa période.
+    sqlx::raw_sql(
+        "INSERT INTO kb_collections (slug, titles) VALUES ('compte', '{\"fr\":\"Compte\"}');
+         INSERT INTO articles (id, collection_id, translation_group, locale, slug, title, body_md, author_id, updated_at)
+           SELECT '0193b5f0-0000-7000-8000-0000000000a1', c.id, '0193b5f0-0000-7000-8000-0000000000a1', 'fr', 'acces', 'Mon accès', 'x', a.id, now()
+           FROM kb_collections c, agents a;
+         INSERT INTO article_versions (article_id, number, title, body_md, author_id, created_at)
+           SELECT id, 1, title, body_md, author_id, now() FROM articles;
+         UPDATE articles SET status = 'published', live_version = 1;",
+    )
+    .execute(&pool)
+    .await?;
+    let (_, html) = get(&app, "/bot/todo", &cookie).await?;
+    assert!(html.contains("Rien à montrer aujourd’hui : Arabe<") && html.contains("Mon accès"), "{html}");
+    sqlx::query("UPDATE article_versions SET valid_until = 'epoch'::timestamptz + $1 * interval '1 microsecond'")
+        .bind(NOW)
+        .execute(&pool)
+        .await?;
+    let (_, html) = get(&app, "/bot/todo", &cookie).await?;
+    assert!(html.contains("Rien à montrer aujourd’hui : Français, Arabe"), "{html}");
+
+    // Retiré du bot : son titre se lit encore dans les changements.
+    let without = bot("Bienvenue.", "").replace(r#""next":3}"#, r#""next":4}"#);
+    let (head, tail) = without.split_once(r#"{"id":3"#).ok_or("article")?;
+    let (_, tail) = tail.split_once("},").ok_or("suite")?;
+    draft(&pool, agent, &format!("{head}{tail}")).await?;
+    let (_, html) = get(&app, "/bot?layer=changes", &cookie).await?;
+    assert!(html.contains("Mon accès"), "{html}");
+    let (_, html) = get(&app, "/bot/todo", &cookie).await?;
+    assert!(!html.contains("Articles qui ne"), "{html}");
+
+    // Réservée aux agents ou archivée : une erreur du bot, dite sur son bloc, pas une traduction à faire.
+    for (hide, back) in [("scope = 'agents'", "scope = 'public'"), ("archived_at = now()", "archived_at = NULL")] {
+        for (set, told) in [(hide, false), (back, true)] {
+            let mut sql = sqlx::QueryBuilder::new("UPDATE responses SET ");
+            sql.push(set).build().execute(&pool).await?;
+            let (_, html) = get(&app, "/bot/todo", &cookie).await?;
+            assert_eq!(html.contains("Traductions à mettre à jour"), told, "{set} : {html}");
+        }
+    }
+
+    // Un texte abîmé, même celui d'un email que le bot ne montre pas : dit, jamais « à jour » ; l'éditeur s'ouvre, et ce qui ne
+    // dépend pas de ce texte se lit encore.
+    sqlx::query("UPDATE responses SET verified_at = 'epoch'").execute(&pool).await?;
+    for broken in ["email_body = '[x](lien:9)', email_links = '[]'", "body = '[x](lien:9)'"] {
+        let mut sql = sqlx::QueryBuilder::new("UPDATE response_revisions SET ");
+        sql.push(broken).push(" WHERE lang = 'fr' AND revision = 2").build().execute(&pool).await?;
+        for (path, says) in [
+            ("/bot/todo", "Les traductions n’ont pas pu être vérifiées"),
+            ("/bot", "Les erreurs n’ont pas pu être cherchées"),
+            ("/bot?layer=changes", "Comparaison impossible"),
+        ] {
+            let (status, html) = get(&app, path, &cookie).await?;
+            assert_eq!(status, StatusCode::OK, "{broken}, {path}");
+            assert!(html.contains(says) && html.contains("Bienvenue.") != (path == "/bot/todo"), "{path} : {html}");
+            assert!(!html.contains("Traductions à mettre à jour"), "{html}");
+            assert_eq!(html.contains("Réponses à relire") && html.contains(&link), path == "/bot/todo", "{html}");
+        }
+    }
+
+    // Rien à mettre en ligne, rien d'autre qui attend : la page ne dit rien de plus.
+    draft(&pool, agent, &plan("Pareil.")).await?;
+    version(&pool, 4, agent, &plan("Pareil.")).await?;
+    let (_, html) = get(&app, "/bot/todo", &cookie).await?;
+    assert!(titles.iter().all(|title| !html.contains(title)), "{html}");
     Ok(())
 }
