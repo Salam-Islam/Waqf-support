@@ -388,6 +388,17 @@ async fn ac_p5_t5_report_shows_the_answer_as_copied() -> R {
     assert!(html.contains("Texte copié.") && !html.contains("Texte du jour."), "{html}");
     let (_, html) = get(&app, "/bot/report?block=2", &cookie).await?;
     assert!(html.contains("Texte du jour.") && !html.contains("Texte copié."), "{html}");
+    // Une langue que le bot ne parle pas ne se propose pas, et ne compte pas comme une deuxième langue.
+    sqlx::query(
+        "INSERT INTO response_revisions (response_id, lang, revision, body, source_fr_revision, author_id, created_at)
+         VALUES ($1::uuid, 'de', 1, 'Heutiger Text.', 1, $2::uuid, now())",
+    )
+    .bind(ANSWER)
+    .bind(agent.to_string())
+    .execute(&pool)
+    .await?;
+    let (_, html) = get(&app, "/bot/report?block=2", &cookie).await?;
+    assert!(html.contains("Heutiger Text.") && !html.contains("translation:"), "{html}");
     post(&app, "/bot/report", &cookie, &[("block", "2"), ("version", "3"), ("reason", "outdated")]).await?;
     let (_, html) = get(&app, "/bot/todo", &cookie).await?;
     assert!(html.contains("Retrouver son accès</bdi>"), "{html}");

@@ -262,8 +262,8 @@ pub(crate) async fn form(
 /// Le motif envoyé, parmi ceux que la page offre pour ce bloc.
 fn sent_reason(sent: &str, id: BlockId, found: &Subject, tr: &i18n::Tr<'_>) -> Option<ReportReason> {
     let names = names(found.cited.clone(), found.copied.clone(), tr);
-    let flow = found.graph.flows().iter().find(|flow| flow.blocks.iter().any(|block| block.id == id))?;
-    let block = flow.blocks.iter().find(|block| block.id == id)?;
+    let mut blocks = found.graph.flows().iter().flat_map(|flow| flow.blocks.iter().map(move |block| (flow, block)));
+    let (flow, block) = blocks.find(|(_, block)| block.id == id)?;
     let facts = told_by(&Reader::new(&found.graph, flow.id, &names, tr)?, block);
     reasons(&facts).into_iter().find(|reason| reason_value(*reason) == sent)
 }
