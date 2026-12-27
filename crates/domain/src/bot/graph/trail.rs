@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use super::table::taps;
 use super::walk::{Arrival, At, Origin, Screen, Tap, start, step};
-use super::{BlockId, FlowId, Graph};
+use super::{BlockId, BlockKind, FlowId, Graph};
 use crate::bot::{Label, Texts};
 
 /// Début de l'empreinte de l'enregistrement d'une version : la désigne sans dire son numéro au public.
@@ -179,11 +179,10 @@ fn root(graph: &Graph, at: At) -> Option<FlowId> {
     }
 }
 
-/// Les boutons du bot qui mènent au formulaire par `origin`, au plus court, dans l'ordre. `None` : aucun visiteur n'a pu en
-/// venir (origine forgée, ou d'une autre version). Finit : chaque écran n'entre qu'une fois, et une version mise en ligne a
+/// Les écrans et les boutons qui mènent au formulaire par `origin`, au plus court, dans l'ordre. `None` : aucun visiteur n'a pu
+/// en venir (origine forgée, ou d'une autre version). Finit : chaque écran n'entre qu'une fois, et une version mise en ligne a
 /// peu d'écrans (`BOT_TABLE_MAX_BYTES`).
-pub fn way(graph: &Graph, origin: Origin) -> Option<Vec<&Texts<Label>>> {
-    let root = root(graph, origin.at())?;
+fn shortest(graph: &Graph, root: FlowId, origin: Origin) -> Option<Vec<(Screen, Tap)>> {
     let first = start(graph, root)?.screen;
     let mut before: BTreeMap<Screen, Option<(Screen, Tap)>> = BTreeMap::from([(first, None)]);
     let mut todo = vec![first];
@@ -201,16 +200,42 @@ pub fn way(graph: &Graph, origin: Origin) -> Option<Vec<&Texts<Label>>> {
             });
         }
     }
-    let mut labels = Vec::new();
+    let mut steps = Vec::new();
     let mut here = before.get(&Screen::Team(origin))?;
-    while let Some((screen, tap)) = here {
-        if let (Screen::Block(at), Tap::Choice(i)) = (screen, tap) {
-            labels.push(label(graph, at.block, *i)?);
-        }
-        here = before.get(screen)?;
+    while let Some(taken) = here {
+        steps.push(*taken);
+        here = before.get(&taken.0)?;
     }
-    labels.reverse();
+    steps.reverse();
+    Some(steps)
+}
+
+/// Les boutons du bot sur ce chemin. `None` : aucun visiteur n'a pu en venir.
+pub fn way(graph: &Graph, origin: Origin) -> Option<Vec<&Texts<Label>>> {
+    let mut labels = Vec::new();
+    for (screen, tap) in shortest(graph, root(graph, origin.at())?, origin)? {
+        if let (Screen::Block(at), Tap::Choice(rank)) = (screen, tap) {
+            labels.push(label(graph, at.block, rank)?);
+        }
+    }
     Some(labels)
+}
+
+/// Le dernier bloc lu sur ce chemin : montré juste avant le formulaire, sinon l'écran d'où il part. Le bloc Équipe et un
+/// classement ne disent rien. `None` : le visiteur n'a rien lu, ou n'a pas pu en venir.
+pub fn last_read(graph: &Graph, origin: Origin) -> Option<BlockId> {
+    let root = root(graph, origin.at())?;
+    let last = shortest(graph, root, origin)?.last().copied();
+    let arrival = match last {
+        Some((screen, tap)) => step(graph, root, screen, tap)?,
+        None => start(graph, root)?,
+    };
+    let told = |id: &BlockId| graph.block(*id).is_some_and(|block| !matches!(block.kind, BlockKind::Mark { .. }));
+    let screen = last.and_then(|(screen, _)| match screen {
+        Screen::Block(at) | Screen::Solved(at) => Some(at.block),
+        Screen::Team(_) => None,
+    });
+    arrival.passed.into_iter().rev().find(told).or(screen)
 }
 
 fn label(graph: &Graph, block: BlockId, rank: usize) -> Option<&Texts<Label>> {

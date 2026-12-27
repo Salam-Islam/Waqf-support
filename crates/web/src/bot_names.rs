@@ -14,7 +14,7 @@ use crate::bot_canvas::Names;
 use crate::conversation_page::label_in;
 use crate::i18n::Tr;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct Cited {
     pub(crate) responses: Vec<CitedResponse>,
     pub(crate) tags: Vec<tags::CatalogueTag>,

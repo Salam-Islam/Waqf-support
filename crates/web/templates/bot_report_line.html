@@ -3,4 +3,4 @@
 {%- if let Some(comment) = r.comment %}
 <p class="reglage-texte"><bdi>{{ comment }}</bdi></p>
 {%- endif %}
-<p class="hint">{{ tr.msg("bot-todo-by") }} <bdi>{{ r.author }}</bdi> · <time dir="ltr" data-local{% if let Some(iso) = r.at.0 %} datetime="{{ iso }}"{% endif %}>{{ r.at.1 }} UTC</time>{% if let Some(version) = r.version %} · {{ tr.with("bot-todo-version", *version) }}{% endif %}</p>
+<p class="hint">{{ tr.msg("bot-todo-by") }} <bdi>{{ r.author }}</bdi> · <time dir="ltr" data-local{% if let Some(iso) = r.at.0 %} datetime="{{ iso }}"{% endif %}>{{ r.at.1 }} UTC</time>{% if let Some(version) = r.version %} · <a href="/bot/report?block={{ r.block }}&#38;version={{ version }}">{{ tr.with("bot-todo-version", *version) }}</a>{% endif %}</p>
