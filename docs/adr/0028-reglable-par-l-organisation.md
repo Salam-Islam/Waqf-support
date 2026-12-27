@@ -2,7 +2,9 @@
 
 - Statut : accepté (27 décembre 2026, demande du propriétaire : « le plus modulaire, configurable possible pour s'adapter à différentes
   organisations » ; forme proposée par Claude).
-- Complète : ADR 0014 (une organisation par instance, rien de propre à elle dans le code) et ADR 0020 (rôles et droits).
+- Complète : ADR 0014 (une organisation par instance, rien de propre à elle dans le code).
+- Ne change pas encore : ADR 0016 (réglages du bot gardés au serveur) et ADR 0020 (droits de chaque rôle fixes) ; voir « Attend l'accord du
+  propriétaire ».
 
 ## Contexte
 
@@ -33,6 +35,15 @@ reçues, délais de relecture, droits de chaque rôle).
 6. **Service extérieur derrière un port** (email, IA, stockage) : changer de fournisseur est un réglage, pas du code.
 7. **Peu de réglages visibles à la fois** : groupés par sujet, l'état actuel lisible sans ouvrir, l'avancé replié. Un réglage que personne ne
    comprend est un défaut, comme une valeur en dur.
+
+## Attend l'accord du propriétaire
+
+Ces règles protègent d'un compte volé. Elles restent en vigueur (SECURITY §4bis) jusqu'à son accord, donné lot par lot sur une proposition précise :
+
+- les réglages du bot gardés au serveur, ADR 0016 : source publique et langues (P2-T37a, P2-T41), liens permis (P2-T37c), accord d'une deuxième
+  personne (P5-T17, tâche à part) ;
+- l'ajout ou le changement d'une boîte mail depuis l'écran, migration 0020 (P2-T38c) ;
+- les droits de chaque rôle, ADR 0020, qui reportait les rôles sur mesure (P2-T39).
 
 ## Ce que cet ADR n'autorise pas
 

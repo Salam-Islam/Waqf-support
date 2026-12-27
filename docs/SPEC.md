@@ -103,10 +103,10 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
   - **AC-RBAC-5-3** : après un arrêt pour « compte à risque », un agent qui a D12 ne peut pas relancer ; un administrateur le peut.
   - **AC-RBAC-5-4** : la page « Équipe » liste chaque compte actif avec son rôle, ses droits en plus et leur date de fin ; avec un seul
     propriétaire actif, l'avertissement de G13 s'affiche aux administrateurs et aux propriétaires.
-- **F-RBAC-6** (prévu, ADR 0028) : le propriétaire règle ce que l'agent et l'administrateur peuvent faire, dans les limites du socle : le
+- **F-RBAC-6** (prévu, attend l'accord du propriétaire : ADR 0020 l'avait reporté, ADR 0028) : le propriétaire règle ce que l'agent et l'administrateur peuvent faire, dans les limites du socle : le
   propriétaire garde tous les droits, un droit à clé garde sa clé, F-RBAC-4 et F-RBAC-5 restent vrais. Sans réglage, le tableau ci-dessus.
   - **AC-RBAC-6-1** (P2-T39) : pour chaque tableau enregistré, un droit est accordé exactement à qui il est coché ; aucun tableau n'ôte un droit
-    au propriétaire ni ne dispense de la clé.
+    au propriétaire, ne donne à un autre un droit réservé au propriétaire (D19 à D21), ni ne dispense de la clé.
 - Bot : tout `agent` PEUT arrêter le bot en urgence (D9) ; la relance (D12), l'import, l'export et le caviardage (D22) suivent le tableau. La
   table complète des gestes est dans BOT §10.
 - Reportés exprès (R7, à revoir après l'essai avec les deux pilotes) : rôles sur mesure, conversations réservées à une équipe ou à l'assigné,
