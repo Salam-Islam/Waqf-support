@@ -169,9 +169,11 @@ async fn ac_p5_t12_list_says_who_sees_each_flow_in_order() -> R {
     assert!(row(&html, 1)?.contains("<p>Depuis : l’application</p>"), "{html}");
     assert!(row(&html, 3)?.contains("<p>Pages : \u{2066}/ancien\u{2069} ; Langues : Arabe</p>"), "{html}");
     assert!(row(&html, 4)?.contains("<p>Tous les autres visiteurs</p>"), "{html}");
+    assert!(row(&html, 4)?.contains(r#"value="Accueil""#), "son nom attend dans son formulaire : {html}");
     // Une page hors de la liste du jour se dit là où on la corrige.
     assert!(row(&html, 3)?.contains("Le Début vise une page non autorisée"), "{html}");
     assert!(!row(&html, 1)?.contains("À corriger"));
+    assert_eq!(html.matches(r#"<li><a href="/bot?flow="#).count(), 1, "un seul sous-parcours : {html}");
     // Le sous-parcours n'a pas de rang ; le dernier n'a ni flèche ni suppression.
     assert!(place(2).is_none() && html.contains(r#"<a href="/bot?flow=2"><bdi>Numéro</bdi></a>"#), "{html}");
     let last = row(&html, 4)?;
@@ -282,6 +284,7 @@ async fn ac_p5_t12_duplicated_flow_keeps_its_blocks() -> R {
     let bench = Bench::with("admin", &plan()).await?;
     let (_, html) = bench.get("/bot/flows?from=4").await?;
     assert!(html.contains(r#"<option value="4" selected>Une copie de « Accueil »</option>"#), "{html}");
+    assert_eq!(html.matches(" selected>").count(), 1, "une seule source : {html}");
     assert!(html.contains(r#"<details class="repli" id="nouveau" open>"#), "{html}");
     let (_, html) = bench.get("/bot/flows?from=2").await?;
     assert!(html.contains(r#"<details class="repli" id="nouveau">"#), "un sous-parcours ne se copie pas ici");
@@ -356,6 +359,9 @@ async fn ac_p5_t12_name_and_trigger_edited() -> R {
     let (_, html) = bench.get("/bot/flows").await?;
     let form = row(&html, 3)?;
     assert!(form.contains("\n/ancien</textarea>") && form.contains(r#"value="ar" checked"#), "{form}");
+    assert_eq!(form.matches(r#"" checked"#).count(), 1, "sa langue, rien d'autre : {form}");
+    assert!(form.contains(r#"value="Arabe""#), "son nom attend dans son formulaire : {form}");
+    assert_eq!(form.matches(r#"name="language" value="ar""#).count(), 1, "l'arabe proposé une fois : {form}");
     let seen = was(&html, 3, "edit")?;
     // Une page déjà là reste permise, même sortie de la liste du jour ; une nouvelle non.
     let edit =
