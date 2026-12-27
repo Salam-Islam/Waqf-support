@@ -421,3 +421,31 @@ async fn ac_p5_t6_approval_needs_the_version_shown() -> R {
     assert_eq!(bot_approval::approve(&mut conn, &by, key, (seen, before), at(NOW)?).await, Ok(()));
     Ok(())
 }
+
+/// P5-T17 : le réglage enregistré l'emporte sur celui du serveur. « Sauf un administrateur » suit le rôle en base de qui
+/// met en ligne ou revient en arrière, jamais celui de sa session.
+#[tokio::test]
+async fn ac_p5_t17_saved_rule_decides_who_publishes_alone() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    risky(&pool).await?;
+    let set = async |policy: &str| {
+        run(&pool, &format!("UPDATE service_settings SET bot_lockout_hours = 24, bot_second_person = '{policy}'")).await
+    };
+    set("risky").await?;
+    assert_eq!(publish(&pool, 10, SecondPersonPolicy::Never).await?, NEEDED);
+    set("risky_agents").await?;
+    assert_eq!(publish(&pool, 10, SecondPersonPolicy::Never).await?, NEEDED, "un agent");
+    run(&pool, &format!("DELETE FROM agent_grants WHERE agent_id = '{KB}'")).await?;
+    run(&pool, &format!("UPDATE agents SET role = 'admin' WHERE id = '{KB}'")).await?;
+    assert_eq!(publish(&pool, 10, SecondPersonPolicy::Always).await?, Ok(2), "un administrateur");
+    rename(&pool, 11, "Code perdu").await?;
+    assert_eq!(publish(&pool, 12, SecondPersonPolicy::Always).await?, Ok(3));
+    set("risky").await?;
+    assert_eq!(rollback(&pool, 13, 1, SecondPersonPolicy::Never).await?, NEEDED);
+    set("risky_agents").await?;
+    assert_eq!(rollback(&pool, 13, 1, SecondPersonPolicy::Always).await?, Ok(4));
+    set("always").await?;
+    assert_eq!(rollback(&pool, 14, 3, SecondPersonPolicy::Never).await?, NEEDED, "même la version précédente");
+    Ok(())
+}

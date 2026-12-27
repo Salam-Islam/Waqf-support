@@ -437,7 +437,9 @@ fn ac_p5_t3_file_ids_leave_room() {
 
 #[test]
 fn ac_p5_t3_key_lockout_is_24_hours() {
-    assert_eq!(limits::BOT_KEY_LOCKOUT, Duration::from_hours(24));
+    let lockout = (limits::BOT_KEY_LOCKOUT_MIN_HOURS, limits::BOT_KEY_LOCKOUT_HOURS, limits::BOT_KEY_LOCKOUT_MAX_HOURS);
+    assert_eq!(lockout, (1, 24, 168));
+    assert_eq!(limits::BOT_RULES_NOTICE, Duration::from_hours(24));
     assert_eq!(limits::BOT_APPROVAL_VALIDITY, Duration::from_hours(7 * 24));
     assert_eq!(limits::BOT_STOP_WITHOUT_KEY_EVERY, Duration::from_hours(24));
 }

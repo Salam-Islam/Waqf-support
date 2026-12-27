@@ -912,6 +912,12 @@ erDiagram
     boolean org_outside_eu
     timestamptz privacy_updated_at
     boolean routing_on
+    bigint bot_version
+    int bot_lockout_hours
+    text bot_second_person
+    int bot_next_lockout_hours
+    text bot_next_second_person
+    timestamptz bot_next_at
   }
   routing_rules {
     uuid id PK

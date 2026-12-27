@@ -58,6 +58,7 @@
 {%- endfor %}
 <p><button class="button-neutral">{{ tr.msg("settings-signature-save") }}</button></p>
 </form>
+{% include "admin_bot_rules.html" %}
 <h2 id="durable">{{ tr.msg("settings-lasting") }}</h2>
 <p>{{ tr.msg("settings-lasting-help") }}{% if !owner %} {{ tr.msg("settings-owner-only") }}{% endif %}</p>
 <form class="reglages-form" action="/admin/settings/lasting" method="get">

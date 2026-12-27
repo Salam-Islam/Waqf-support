@@ -15,7 +15,7 @@ use store::bot::{BotStoreError, Live};
 use store::bot_history::{self, Kept};
 use store::bot_key::{self, BotKey};
 use store::bot_live::{self, Status};
-use store::bot_review::ContentDigest;
+use store::bot_review::{ContentDigest, Rules};
 
 use crate::bot_changes::{Change, changes};
 use crate::bot_history::{cited, content, failed, not_found};
@@ -26,7 +26,7 @@ use crate::reauth::token;
 use crate::session::Signed;
 use crate::{AppState, assets, i18n, no_store, render, with_nav};
 
-/// Fin du blocage de 24 heures du compte (G6), dite avant de demander la clé d'accès : tout geste signé serait refusé.
+/// Fin du blocage du compte (G6), dite avant de demander la clé d'accès : tout geste signé serait refusé.
 pub(crate) struct Lock {
     /// Heure pour `datetime`, puis telle qu'écrite (UTC).
     pub(crate) iso: Option<String>,
@@ -311,9 +311,10 @@ pub(crate) async fn resume(
             Some(pool) => Some(pool.acquire().await?),
             None => None,
         };
-        let (key, links) = (BotKey { session: &session, token: &token }, &state.settings.allowed_links);
+        let key = BotKey { session: &session, token: &token };
+        let rules = Rules { allowed: &state.settings.allowed_links, second: state.bot_second };
         let mut conn = state.pool.acquire().await?;
-        bot_live::resume(&mut conn, reader.as_deref_mut(), &cap, (key, seen), links, state.clock.now()).await
+        bot_live::resume(&mut conn, reader.as_deref_mut(), &cap, (key, seen), rules, state.clock.now()).await
     };
     let done = done.await;
     answer(&state, &headers, true, done)

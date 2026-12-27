@@ -11,9 +11,10 @@ use domain::{AgentId, Timestamp};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use store::bot::{self, BotStoreError, Live};
+use store::bot_approval::SecondPersonPolicy;
 use store::bot_key::BotKey;
 use store::bot_live::{self, Instance, Status};
-use store::bot_review::ContentDigest;
+use store::bot_review::{ContentDigest, Rules};
 use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -86,7 +87,8 @@ async fn resume_as(
     let content = live_content(pool).await?;
     let session = sign(pool, id, ReauthPurpose::BotResume(content)).await?;
     let key = BotKey { session: &session, token: &TOKEN };
-    bot_live::resume(conn, None, &cap, (key, seen(pool).await?), &allowed, now().map_err(|_| BotStoreError::Corrupt)?)
+    let rules = Rules { allowed: &allowed, second: SecondPersonPolicy::Risky };
+    bot_live::resume(conn, None, &cap, (key, seen(pool).await?), rules, now().map_err(|_| BotStoreError::Corrupt)?)
         .await
 }
 
@@ -521,5 +523,23 @@ async fn ac_p5_t3_second_stop_needs_key() -> R {
     sqlx::query(run).execute(&pool).await?;
     sqlx::query("UPDATE agents SET disabled_at = now() WHERE id = $1::uuid").bind(ADMIN2).execute(&pool).await?;
     assert_eq!(stop_as(&pool, ADMIN2, None, NOW).await?, Err(BotStoreError::Denied));
+    Ok(())
+}
+
+/// P5-T17 : une équipe d'une seule personne relance seule quand le réglage la laisse publier seule ; sinon il en faut deux.
+#[tokio::test]
+async fn ac_p5_t17_lone_admin_resumes_when_publishing_alone() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool, true).await?;
+    sqlx::query("UPDATE agents SET disabled_at = now() WHERE id = $1::uuid").bind(ADMIN2).execute(&pool).await?;
+    for (policy, alone) in [("always", false), ("risky", false), ("risky_agents", true), ("never", true)] {
+        sqlx::query("UPDATE service_settings SET bot_lockout_hours = 24, bot_second_person = $1")
+            .bind(policy)
+            .execute(&pool)
+            .await?;
+        stop(&pool, StopReason::AccountAtRisk).await?;
+        let expected = if alone { Ok(Live::Running { version: 2 }) } else { Err(BotStoreError::TooFewAdmins) };
+        assert_eq!(resume(&pool).await, expected, "{policy}");
+    }
     Ok(())
 }

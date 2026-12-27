@@ -15,28 +15,7 @@ use crate::bot_live::{locked, record};
 use crate::bot_review::ContentDigest;
 use crate::sessions::ReauthPurpose;
 
-/// Quand demander l'accord : réglage du serveur, hors de portée de l'écran.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SecondPersonPolicy {
-    /// Changements à risque seulement (`domain::bot::graph::second_person`).
-    #[default]
-    Risky,
-    Always,
-    Never,
-}
-
-impl SecondPersonPolicy {
-    /// Le réglage `bot_second_person` ; `None` : valeur inconnue, le démarrage est refusé.
-    #[must_use]
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "risky" => Some(Self::Risky),
-            "always" => Some(Self::Always),
-            "never" => Some(Self::Never),
-            _ => None,
-        }
-    }
-}
+pub use domain::bot_rules::SecondPersonPolicy;
 
 /// Donne son accord au contenu de cette empreinte, celle montrée à la relecture face à la version `live` ; remplace l'accord précédent de la même
 /// personne. Audit : l'empreinte.

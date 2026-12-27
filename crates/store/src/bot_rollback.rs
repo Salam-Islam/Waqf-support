@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 
 use crate::bot::{self, BotStoreError, applied, draft_locked};
-use crate::bot_approval::{self, Approval, SecondPersonPolicy};
+use crate::bot_approval::{self, Approval};
 use crate::bot_history::{self, Kept};
 use crate::bot_key::{self, BotKey};
 use crate::bot_live::{audited, locked, record};
@@ -30,6 +30,7 @@ use crate::bot_review::{
     ContentDigest, NewVersion, Rules, Stored, content_of, has_version, number_u64, quota, record_digest, replayed,
     write_version,
 };
+use crate::bot_rules;
 use crate::responses::{self, Editor};
 use crate::sessions::ReauthPurpose;
 
@@ -122,18 +123,14 @@ pub async fn propose(
             Err(_) => after = Kept::Unreadable,
         }
     }
+    let second = bot_rules::asks(&mut tx, reader.agent(), (rules.second, older(live, target)), now).await?;
     tx.commit().await?;
-    let second = needs_second(rules.second, live, target);
     Ok(Some(Proposal { live, before, after, link_refused, second, approvals }))
 }
 
-/// La version précédente se remet seul, sauf si le serveur demande toujours l'accord.
-fn needs_second(policy: SecondPersonPolicy, live: u64, target: u64) -> bool {
-    match policy {
-        SecondPersonPolicy::Never => false,
-        SecondPersonPolicy::Risky => target.checked_add(1) != Some(live),
-        SecondPersonPolicy::Always => true,
-    }
+/// Une version plus ancienne que la précédente : son retour est un changement à risque.
+fn older(live: u64, target: u64) -> bool {
+    target.checked_add(1) != Some(live)
 }
 
 /// origine, langues, textes, empreinte du contenu, empreinte de l'enregistrement, note, auteur, caviardée.
@@ -204,8 +201,9 @@ async fn once(
     if digest != ask.seen {
         return Err(BotStoreError::Changed);
     }
-    // La version précédente se remet seul (urgence, BOT §7), sauf si le serveur demande toujours l'accord.
-    let approver = if needs_second(rules.second, number_u64(live)?, ask.target) {
+    // La version précédente se remet seul (urgence, BOT §7), sauf si l'accord est toujours demandé.
+    let risky = older(number_u64(live)?, ask.target);
+    let approver = if bot_rules::asks(&mut tx, editor.agent(), (rules.second, risky), now).await? {
         Some(bot_approval::second_person(&mut tx, editor.agent(), &digest, now).await?)
     } else {
         None

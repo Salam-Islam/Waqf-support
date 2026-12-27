@@ -92,7 +92,7 @@ Ce document est **protégé** : Claude Code ne le modifie que sur demande explic
 | G3 | Clé d'accès redemandée pour les gestes marqués « clé » (§3) | Existe en partie |
 | G4 | Compte désactivé : tous les droits et toutes les sessions tombent tout de suite | Existe : la requête suivante est refusée. Seul reste : un flux temps réel déjà ouvert (`/events`) relit sa session avant une annonce, toutes les 30 s au plus (`EVENTS_SESSION_RECHECK`). Il peut donc encore dire pendant 30 s environ quelle demande a changé (un identifiant, jamais un contenu), puis se ferme à l'annonce suivante, ou au bout de 5 min s'il est muet |
 | G5 | Chaque changement de rôle ou de droit est écrit au journal d'audit et annoncé par email à la personne, à tous les administrateurs et à tous les propriétaires | Existe (`store::team`, `store::notices`, `jobs::notices`, P5-T14d1 et e1 : audit et annonce dans la même transaction, email dans la langue de chaque lecteur quand `send_replies` est actif ; une annonce qui ne partira pas (24 heures passées, tentatives épuisées, résultat inconnu, lecteur qui n'a plus à la recevoir) est close et signalée au journal) |
-| G6 | Aucun geste à clé d'accès pendant 24 heures après la création du compte, un changement de rôle, un droit en plus coché, l'ajout d'une clé d'accès ou l'usage d'un code de secours | Existe côté serveur pour mettre en ligne, revenir à une version, confirmer un écart et relancer (`store::bot_key`, `agents.security_changed_at`, P5-T3c) ; à l'écran pour arrêter et relancer (P5-T5c), la mise en ligne et le retour à une version restent à faire (P5-T6). Ne s'applique pas aux gestes de l'équipe (D16), décision du propriétaire du 19 déc. 2026 : ré-authentification par passkey et emails G5 à la place |
+| G6 | Aucun geste à clé d'accès du bot pendant un délai réglé par un propriétaire (24 heures par défaut, de 1 à 168 heures, P5-T17) après la création du compte, un changement de rôle, un droit en plus coché, l'ajout d'une clé d'accès ou l'usage d'un code de secours | Existe pour tous ces gestes, côté serveur (`store::bot_key`, `agents.security_changed_at`, P5-T3c) et à l'écran, qui dit la fin du délai avant de demander la clé (P5-T5c, P5-T6). Ne s'applique pas aux gestes de l'équipe (D16), décision du propriétaire du 19 déc. 2026 : ré-authentification par passkey et emails G5 à la place |
 | G7 | Les tâches automatiques (réception, envoi des emails) ont leurs propres droits et ne passent par aucun rôle | Existe |
 | G8 | Personne ne change son propre rôle ni ses propres droits | Existe (`rights::may_change` appelé par `store::team`, P5-T14d1 ; base : `agent_grants_not_self`) ; appelé par les gestes de l'écran Équipe (P5-T14d2b) |
 | G9 | Un propriétaire n'est nommé ou retiré que par une commande lancée sur le serveur, écrite au journal et annoncée par email aux autres propriétaires ; la commande refuse de retirer le dernier | Existe en partie (`app owner-add`, `owner-remove`, P5-T14b2 : audit et annonce écrite dans l'outbox, envoyée par `jobs::notices` quand `send_replies` est actif ; tient au code : `app_rw` peut modifier `agents`) |
@@ -102,7 +102,7 @@ Ce document est **protégé** : Claude Code ne le modifie que sur demande explic
 | G13 | S'il ne reste qu'un propriétaire actif, un avertissement s'affiche aux propriétaires et aux administrateurs jusqu'à ce qu'un deuxième soit nommé | Existe en partie : sur `/admin/team` seulement (P5-T14d2a), avec un avertissement à part quand il n'en reste aucun ; pas encore sur l'écran principal |
 
 - Un droit en plus retiré, ou arrivé à sa date de fin (D11 et D12 seulement, 1 à 90 jours ou sans fin), tombe dès l'action suivante ; il ne
-  se donne pas en cascade et ne dispense ni du blocage de 24 heures ni de la deuxième personne.
+  se donne pas en cascade et ne dispense ni du blocage après un changement de compte ni de la deuxième personne.
 - Pourquoi le serveur pour les propriétaires : si un propriétaire pouvait en nommer un autre depuis l'application, le voleur d'un seul compte
   de propriétaire pourrait écarter tous les autres. L'accès au serveur est une deuxième barrière, gardée par une clé distincte ; c'est aussi la
   porte qui crée le premier compte et rétablit un propriétaire qui a perdu ses clés d'accès et ses codes de secours.
@@ -126,19 +126,32 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
   transaction de mise en ligne : un texte de la bibliothèque changé entre la relecture et la signature fait échouer la mise en ligne.
   Depuis le 17 déc. 2026 (ADR 0020) : rédacteur = agent avec D10 et D11 ; la relance peut être confiée à un agent par le droit en plus D12
   (clé d'accès, date de fin possible), sauf après un arrêt pour « compte à risque » (G11).
-- **Blocage de 24 heures** : aucun geste à clé d'accès du bot, ni accord, pendant 24 heures écoulées après l'ajout d'une clé d'accès, l'usage
+- **Blocage après un changement de compte** (24 heures par défaut, réglable, voir « Réglages des protections ») : aucun geste à clé d'accès du bot, ni accord, pendant ce délai écoulé après l'ajout d'une clé d'accès, l'usage
   d'un code de récupération, la création du compte, un changement de rôle ou un droit en plus coché. Chacun de ces événements alerte le
   titulaire, les administrateurs et les propriétaires (G5, G6 au §4, qui étend ce blocage à tous les gestes à clé).
-- **Deuxième personne** (décision du propriétaire V1) : réglage du serveur, hors de portée de l'écran (`changements à risque` par défaut,
-  `toujours`, `jamais`). Changements à risque : lien ajouté ou modifié, demande d'identifiant ajoutée ou modifiée, sujet délicat touché ou dont
+- **Deuxième personne** (décision du propriétaire V1) : `changements à risque` par défaut, `toujours`, `changements à risque sauf si un
+  administrateur ou un propriétaire publie`, ou `jamais` (réglable, voir « Réglages des protections »). Changements à risque : lien ajouté ou modifié, demande d'identifiant ajoutée ou modifiée, sujet délicat touché ou dont
   la marque est retirée, langue ajoutée ou retirée, retour à une version autre que la précédente. L'accord vient d'un autre rédacteur ou
   administrateur, hors blocage, que le demandeur n'a ni créé ni promu ; il vaut pour une empreinte précise et toute modification l'annule. Les
   chemins courts (correction seule, retrait d'un sujet) y sont soumis.
 - **Arrêt d'urgence** : tout agent, sans clé d'accès, motif en liste fermée ; un deuxième arrêt du même compte en 24 heures exige sa clé
   d'accès. Relance par un administrateur, ou par un agent qui a le droit en plus D12 (hors arrêt pour « compte à risque », G11), après
-  lecture de la différence, clé d'accès liée à l'empreinte de la version désignée. Au moins deux administrateurs.
+  lecture de la différence, clé d'accès liée à l'empreinte de la version désignée. Au moins deux administrateurs actifs, sauf pour qui peut
+  mettre en ligne seul un changement à risque (P5-T17) : une personne seule n'a pas de deuxième administrateur.
+- **Réglages des protections** (P5-T17, demande du propriétaire du 27 déc. 2026, `/admin/settings#bot`, `domain::bot_rules`, `store::bot_rules`) :
+  une association peut n'avoir qu'une personne, ou séparer les droits ; elle règle donc le blocage et la deuxième personne à l'écran.
+  - **Qui** : un propriétaire (D20), avec sa clé d'accès, et jamais depuis un compte lui-même bloqué. Un administrateur (D17) lit ces réglages et
+    annule sans clé un assouplissement en attente : annuler ne fait que protéger.
+  - **Un compte volé ne baisse pas une protection pour publier aussitôt** : resserrer vaut tout de suite, assouplir attend 24 heures fixes
+    (`limits::BOT_RULES_NOTICE`), que le réglage du blocage ne raccourcit pas. Redemander la même chose n'avance pas la date. Le blocage ne
+    descend jamais sous 1 heure.
+  - **Trace** : une ligne au journal par réglage (ancienne valeur, nouvelle, attente ou non), une par annulation ; un email à chaque
+    administrateur et propriétaire actif, quand `send_replies` est actif.
+  - Une valeur illisible en base arrête le geste ; elle ne vaut jamais « pas de protection ».
+  - Limite acceptée : dans une association d'une seule personne, l'email d'alerte n'arrive qu'à elle, sur l'adresse du compte. Si cette personne
+    ne le lit pas pendant 24 heures, un voleur qui tient sa clé d'accès obtient l'assouplissement.
 - **Configuration du serveur, pas l'écran** : listes de sites (hôte et début de chemin) et de coordonnées officielles, langues, langue source,
-  réglage de la deuxième personne, source publique, débuts de chemin que peut viser le déclencheur d'un parcours (tirés de la liste des sites,
+  source publique, débuts de chemin que peut viser le déclencheur d'un parcours (tirés de la liste des sites,
   `AllowedLinks::pages` ; refusés à la saisie, puis de nouveau à la mise en ligne, P5-T12a). Un compte volé, même administrateur, ne peut pas les élargir. Un réglage inconnu ou une
   liste vide empêchent le démarrage.
 - **Contenu** : liens stockés en parties et reconstruits par le serveur ; coordonnées refusées sur une copie repliée du texte ; caractères de

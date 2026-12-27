@@ -94,8 +94,8 @@ exigé qu'à la mise en ligne. Un **conseil** ne bloque jamais.
   chiffres latins, séparateurs retirés) : un numéro écrit en chiffres arabes orientaux ou espacé ne passe pas.
 - Un lien est **stocké en parties** (hôte pris dans la liste, chemin limité aux lettres, chiffres et `/ _ . -`) et reconstruit par le serveur.
   Une vidéo passe par un lien typé dont l'hébergeur figure dans la configuration.
-- Aucune règle de contenu ne dépend de l'heure. Trois règles de sécurité en dépendent, en durée écoulée par l'horloge injectée : le blocage de
-  24 heures (§10), le quota de mises en ligne (§6), la fenêtre de 24 heures des compteurs (§11).
+- Aucune règle de contenu ne dépend de l'heure. Quatre règles de sécurité en dépendent, en durée écoulée par l'horloge injectée : le blocage d'un compte
+  qui vient de changer (§10), l'attente d'un assouplissement des protections (`SECURITY.md` §4bis), le quota de mises en ligne (§6), la fenêtre de 24 heures des compteurs (§11).
 - La normalisation Unicode vient de `unicode-normalization` (dépendance directe de `domain` acceptée par le propriétaire le 16 déc. 2026).
   Un texte du bot est enregistré en forme NFC ; les longueurs se comptent sur la forme NFC, les signes diacritiques sur la forme NFD
   (lettre et signes séparés) et les coordonnées se cherchent aussi sur la forme NFKC. Exemples communs : `fixtures/bot/lengths.txt`
@@ -217,7 +217,7 @@ opaque propre à la version, jamais son numéro.
 | Une réponse en ligne est fausse | « Retirer ce sujet maintenant » : le sujet mène à l'équipe | Rédacteur ou administrateur, clé d'accès |
 | La dernière mise en ligne a cassé quelque chose | « Revenir à la version d'avant » | Rédacteur ou administrateur, clé d'accès |
 | Doute sérieux, compte peut-être volé | « Arrêter le bot » : le public ne voit plus que le formulaire | Tout agent, sans clé d'accès (V4) ; motif en liste fermée ; un deuxième arrêt du même compte en 24 h exige sa clé d'accès |
-| Reprise après un arrêt | « Relancer le bot », après lecture de ce qui a changé depuis l'arrêt | Administrateur, ou agent à qui on a donné le droit de relancer (D12, sauf après un arrêt « compte à risque », G11), clé d'accès ; il faut au moins deux administrateurs |
+| Reprise après un arrêt | « Relancer le bot », après lecture de ce qui a changé depuis l'arrêt | Administrateur, ou agent à qui on a donné le droit de relancer (D12, sauf après un arrêt « compte à risque », G11), clé d'accès ; il faut au moins deux administrateurs actifs, sauf pour qui peut publier seul un changement à risque (P5-T17) |
 
 Les quatre gestes fonctionnent sur téléphone (390 px).
 
@@ -316,11 +316,11 @@ l'on a coché D10 (modifier) et, pour les gestes à clé, D11 (mettre en ligne) 
 
 Deux changements par rapport au tableau du 15 déc. 2026 : le mot « rédacteur » désigne un agent qui a D10 et D11 (une personne qui traduit
 peut n'avoir que D10), et la **relance** devient un droit en plus (D12) que l'administrateur peut confier à une personne nommée, pour 1 à 90
-jours ou sans fin. D11 et D12 donnés en plus ne se donnent pas en cascade et ne dispensent ni du blocage de 24 heures (y compris après le droit
+jours ou sans fin. D11 et D12 donnés en plus ne se donnent pas en cascade et ne dispensent ni du blocage après un changement de compte (y compris après le droit
 coché) ni de la deuxième personne (V1). Après un arrêt pour « compte à risque », seul un administrateur relance (G11) ; un arrêt « compte à risque » sur un bot déjà
 arrêté pour un autre motif aggrave le motif. Modifier un texte et modifier la structure passent aujourd'hui par la même capacité
 (`CanEditBot`, D10) ; un droit « traduire » demandera de les séparer. Les règles de
-sécurité de ces gestes (clé d'accès liée au contenu, blocage de 24 heures, deuxième personne, réglages du serveur) sont dans `SECURITY.md` §4bis.
+sécurité de ces gestes (clé d'accès liée au contenu, blocage du compte, deuxième personne et leur réglage, réglages du serveur) sont dans `SECURITY.md` §4bis.
 
 ## 11. Chiffres et vie privée
 
@@ -342,10 +342,10 @@ sécurité de ces gestes (clé d'accès liée au contenu, blocage de 24 heures, 
 
 | N° | Décision |
 |---|---|
-| V1 | Une deuxième personne donne son accord pour les seuls changements à risque : lien ajouté ou modifié, demande d'identifiant ajoutée ou modifiée, réponse marquée « procédure officielle » touchée ou dont la marque est retirée, langue ajoutée ou retirée, retour à une version autre que la précédente |
+| V1 | Une deuxième personne donne son accord pour les seuls changements à risque : lien ajouté ou modifié, demande d'identifiant ajoutée ou modifiée, réponse marquée « procédure officielle » touchée ou dont la marque est retirée, langue ajoutée ou retirée, retour à une version autre que la précédente. Depuis le 27 déc. 2026, chaque association règle cette règle et le blocage du compte (P5-T17) |
 | V2 | Paliers 1 et 2 construits ; le palier 3 se décide après l'essai du palier 2 |
 | V3 | Une traduction en retard est un avertissement daté ; un texte manquant bloque |
-| V4 | Tout agent arrête le bot sans clé d'accès ; l'administrateur seul relance ; au moins deux administrateurs (relance délégable par le droit D12 depuis l'ADR 0020, sauf après un arrêt « compte à risque ») |
+| V4 | Tout agent arrête le bot sans clé d'accès ; l'administrateur seul relance ; au moins deux administrateurs (relance délégable par le droit D12 depuis l'ADR 0020, sauf après un arrêt « compte à risque » ; une personne qui publie seule relance seule, P5-T17) |
 | V5 | Un responsable du bot et un suppléant nommés, revue mensuelle de 30 minutes guidée par la vue « À faire » |
 | V6 | Le bot de l'ancien outil reste en service jusqu'à la réussite de l'essai du palier 2, avec un plafond en mois fixé par le propriétaire |
 
@@ -382,8 +382,8 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
   Un texte du bot changé dans une langue et pas dans les autres est « à vérifier ». Les langues servies se choisissent ici ; par défaut, celles
   de la version en ligne. Un bot trop lourd le dit. Avant la première version, la page donne la commande du serveur à lancer. L'accord d'une deuxième
   personne se donne ici (P5-T6e, `POST /bot/approve`) : qui a D11 donne le sien, signé pour ce contenu ; une autre met en ligne. La page dit qui
-  l'a donné et quand, et pourquoi il ne compte pas pour vous si vous avez invité son auteur. Réglage du serveur `bot_second_person` : `risky`
-  (absent : pareil), `always` ou `never`. Accord et retour envoient
+  l'a donné et quand, et pourquoi il ne compte pas pour vous si vous avez invité son auteur. Quand il est demandé se règle dans « Délais et conservation »
+  (P5-T17, `/admin/settings#bot`) ; avant le premier réglage, `bot_second_person` du serveur vaut. La page suit le rôle de qui la lit. Accord et retour envoient
   aussi la version en ligne montrée : si une autre l'a remplacée, le geste est refusé.
   « Annuler ce changement » (`POST /bot/changes/{bloc ou parcours}`, `web::bot_take_back`, `domain::bot::graph::take_back`) : la ligne d'un bloc ou d'un
   parcours reprend en un geste ce que la version en ligne en dit ; un bloc ajouté ou retiré emporte ou retrouve ses liens, le chemin restant fermé autant que possible. S'il reste à corriger, la page le dit. Pas de bouton pour les blocs d'un parcours ajouté ou retiré (le parcours s'annule entier), ni pour un nombre de sorties qu'un import a changé. Le geste s'annule comme un autre geste. Refusé si la page est
@@ -402,7 +402,7 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
   Ensuite, « Relire et mettre en ligne » liste les changements écartés par le retour qui bloquent, et eux seuls (`bot_rollback::blocking`, même
   règle que la mise en ligne) : chacun se reprend d'un geste (la valeur en ligne revient, dans la bibliothèque pour le texte d'une réponse ; sans valeur en ligne, la page dit quoi faire) ou se
   garde avec la clé d'accès (`web::bot_discarded`). Une langue se tranche par le choix des langues, l'ordre des blocs seulement en le gardant.
-- **Compte bloqué 24 heures** (`SECURITY.md` §4bis) : toute page du bot qui demande la clé d'accès dit le délai et son heure de fin à la place du bouton (`bot_locked.html`).
+- **Compte bloqué après un changement** (`SECURITY.md` §4bis) : toute page du bot qui demande la clé d'accès dit le délai et son heure de fin à la place du bouton (`bot_locked.html`).
 - **Réorganiser** (palier 3, remplacé par le canevas et la vue Plan de la §16 ; texte gardé pour le cas d'un seul parcours) : « Monter », « Descendre », « Déplacer… », « Retirer », appliqués aux changements en attente, avec une bande
   « Sujet retiré. [Annuler] ». Annuler défait le dernier geste de la personne par l'opération inverse, refusé avec la raison si une collègue a
   modifié la cible depuis. Pas de glisser-déposer. Un thème plein n'offre plus « Ajouter » ; seul le retrait d'un thème non vide ouvre un
@@ -516,7 +516,7 @@ Ces limites sont des constantes `BOT_*` de `domain::limits`, non réglables.
   parcours supprimé.
 - Chiffres (§11) comptés par **bloc** ; entonnoir par parcours ; liste « À regarder » des blocs qui perdent le plus de visiteurs.
 - L'administrateur confie « mettre en ligne » (D11) et « relancer » (D12) à un agent nommé par un droit en plus, pour 1 à 90 jours ou sans
-  fin, sans contourner le blocage de 24 heures ni la deuxième personne (§10 ; P5-T13 absorbée par P5-T14, 17 déc. 2026).
+  fin, sans contourner le blocage du compte ni la deuxième personne (§10 ; P5-T13 absorbée par P5-T14, 17 déc. 2026).
 
 ### Décisions du propriétaire (17 déc. 2026)
 

@@ -922,8 +922,13 @@ pub const BOT_PUBLISH_PER_DAY_MAX: usize = 20;
 /// (chaque retour écrit une version entière et alerte chaque administrateur).
 pub const BOT_ROLLBACK_PER_DAY_MAX: usize = 10;
 /// Aucun geste du bot à clé d'accès pendant cette durée après la création du compte, une clé ajoutée, un code de secours
-/// utilisé, un rôle changé ou un droit en plus coché (G6, AC-BOT-7).
-pub const BOT_KEY_LOCKOUT: Duration = Duration::from_hours(24);
+/// utilisé, un rôle changé ou un droit en plus coché (G6, AC-BOT-7), tant que le propriétaire n'en a pas choisi une autre
+/// entre les deux bornes (P5-T17). Jamais zéro : l'email d'alerte doit arriver avant le premier geste.
+pub const BOT_KEY_LOCKOUT_HOURS: u32 = 24;
+pub const BOT_KEY_LOCKOUT_MIN_HOURS: u32 = 1;
+pub const BOT_KEY_LOCKOUT_MAX_HOURS: u32 = 168;
+/// Attente avant qu'un assouplissement des protections du bot prenne effet (P5-T17) : fixe, elle ne se règle pas.
+pub const BOT_RULES_NOTICE: Duration = Duration::from_hours(24);
 /// Durée d'un accord donné par une deuxième personne à un contenu du bot (V1) : au plus une semaine.
 pub const BOT_APPROVAL_VALIDITY: Duration = Duration::from_hours(168);
 /// Un compte arrête le bot sans clé d'accès une fois sur cette durée ; ensuite il la présente (V4).

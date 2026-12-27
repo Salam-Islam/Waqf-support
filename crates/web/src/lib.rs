@@ -5,6 +5,7 @@ mod access_log;
 mod add_passkey;
 mod address;
 mod admin_audit;
+mod admin_bot_rules;
 mod admin_catalogue;
 mod admin_emails;
 mod admin_gaps;
@@ -799,6 +800,13 @@ fn build(
                 .post(admin_settings::save_lasting)
                 .layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
         )
+        .route(
+            "/admin/settings/bot",
+            get(admin_bot_rules::confirm)
+                .post(admin_bot_rules::save)
+                .layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
+        )
+        .route("/admin/settings/bot/cancel", post(admin_bot_rules::cancel))
         .route("/passkeys", get(passkeys::page))
         .route("/passkeys/remove", post(passkeys::remove))
         .route("/recovery-codes", get(renew_codes::page).post(renew_codes::renew))

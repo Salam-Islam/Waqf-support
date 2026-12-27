@@ -519,7 +519,7 @@ async fn changed_an_hour_ago(pool: &PgPool) -> R<String> {
 
 /// Le délai et son heure de fin, sans passkey demandée ni geste offert.
 fn says_locked(html: &str, until: &str) {
-    assert!(html.contains("Votre compte a changé il y a moins de 24 heures"), "{html}");
+    assert!(html.contains("Votre compte a changé il y a peu"), "{html}");
     assert!(html.contains(&format!(r#"datetime="{until}""#)), "{until} : {html}");
     for gone in [r#"id="reauth""#, r#"id="bot-gesture""#, r#"id="bot-import""#, r#"id="bot-file""#] {
         assert!(!html.contains(gone), "{gone} : {html}");
@@ -534,10 +534,7 @@ async fn ac_p5_t6_locked_account_is_told_before_stop_and_resume() -> R {
     let (admin, agent, _) = setup(&pool).await?;
     let until = changed_an_hour_ago(&pool).await?;
     let (_, html) = get(&app, "/bot/history", &agent).await?;
-    assert!(
-        html.contains(r#"id="bot-gesture""#) && !html.contains("moins de 24 heures (passkey, rôle ou droit). "),
-        "{html}"
-    );
+    assert!(html.contains(r#"id="bot-gesture""#) && !html.contains("il y a peu (passkey, rôle ou droit). "), "{html}");
     assert_eq!(post(&app, "/bot/stop", &agent, r#"{"reason":"other"}"#, false).await?, OK);
     says_locked(&get(&app, "/bot/resume", &admin).await?.1, &until);
     sqlx::query("UPDATE bot_live SET state = 'running', stop_reason = NULL").execute(&pool).await?;
