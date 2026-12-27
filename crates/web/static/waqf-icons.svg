@@ -40,6 +40,8 @@
 <symbol id="block-image" viewBox="0 0 16 16"><path d="M2 3h12v10H2z M2 11l3.5-3.5 3 3 2-2L14 12 M10.5 5.8v.4"/></symbol>
 <symbol id="block-end" viewBox="0 0 16 16"><path d="M4 14V2.5h8L10 5.5l2 3H4"/></symbol>
 <symbol id="up" viewBox="0 0 16 16"><path d="M8 13V3M3.500 7.500L8 3l4.500 4.500"/></symbol>
+<symbol id="left" viewBox="0 0 16 16"><path d="M13 8H3M7.500 3.500L3 8l4.500 4.500"/></symbol>
+<symbol id="right" viewBox="0 0 16 16"><path d="M3 8h10M8.500 3.500L13 8l-4.500 4.500"/></symbol>
 <symbol id="down" viewBox="0 0 16 16"><path d="M8 3v10M3.500 8.500L8 13l4.500-4.500"/></symbol>
 <symbol id="close" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
 <symbol id="undo" viewBox="0 0 16 16"><path d="M6 3.5L2.500 7L6 10.500M2.500 7H10a3.500 3.500 0 010 7H7"/></symbol>

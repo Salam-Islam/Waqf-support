@@ -1058,6 +1058,114 @@ test("ac_p5_t7_block_dragged_elsewhere_e2e", async ({ page, context }, info) => 
   expect(problems).toEqual([]);
 });
 
+test("ac_p5_t7_link_dragged_to_a_block_e2e", async ({ page, context }, info) => {
+  const problems = listen(page);
+  const pull = async (from: number, rank: number, to: [number, number]) => {
+    await page.locator(`#bloc-${from}`).hover();
+    const plus = (await page.locator(`#bloc-${from} [data-ajoute][data-rang="${rank}"]`).boundingBox())!;
+    await page.mouse.move(plus.x + 8, plus.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(plus.x + 20, plus.y + 20);
+    await page.mouse.move(...to, { steps: 5 });
+  };
+  const middle = async (id: number): Promise<[number, number]> => {
+    const { x, y, width, height } = await box(page, id);
+    return [x + width / 2, y + height / 2];
+  };
+  await page.goto("/bot");
+  await page.locator("#zoom-fit").click();
+  // Le lien suit la souris ; ce qui tournerait en rond s'efface, et le bloc visé se montre.
+  await pull(3, 0, await middle(5));
+  await expect(page.locator(".liens [data-neuf]")).toHaveCount(1);
+  await expect(page.locator("#bloc-5")).toHaveAttribute("data-vise", "");
+  await expect(page.locator(".bloc[data-refuse]")).toHaveCount(2);
+  const drawn = (await page.locator(".liens [data-neuf]").boundingBox())!;
+  expect(drawn.y).toBeGreaterThan((await box(page, 3)).y);
+  await look(page, info, "glisser-lien");
+  await page.mouse.up();
+  await expect(state(page)).toHaveText("Enregistré");
+  expect(gestures()).toBe("1");
+  await expect(page.locator("#suite-3-0")).toHaveValue("5");
+  await expect(page.locator("#ajouter")).toBeHidden();
+  await expect(page.locator("#reglage")).toBeHidden();
+  // Lâché dans le vide, sur un bloc d'où l'on vient, ou abandonné par Échap : rien.
+  await pull(3, 0, [(await middle(3))[0], (await box(page, 3)).y - 60]);
+  await page.mouse.up();
+  await pull(3, 0, await middle(2));
+  await page.mouse.up();
+  await pull(3, 0, await middle(4));
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(page.locator(".liens [data-neuf], .bloc[data-refuse], .bloc[data-vise]")).toHaveCount(0);
+  expect(gestures()).toBe("1");
+  // Un simple clic ouvre toujours la palette.
+  await page.locator("#bloc-3").hover();
+  await page.locator('#bloc-3 [data-ajoute][data-rang="0"]').click();
+  await expect(page.locator("#ajouter")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.locator("#annuler").click();
+  await expect(page.locator("#suite-3-0")).toHaveValue("4");
+  // Un clic qui tremble reste un clic.
+  await page.locator("#bloc-3").hover();
+  const plus = (await page.locator('#bloc-3 [data-ajoute][data-rang="0"]').boundingBox())!;
+  await page.mouse.move(plus.x + 3, plus.y + 3);
+  await page.mouse.down();
+  await page.mouse.move(plus.x + 9, plus.y + 8, { steps: 3 });
+  await page.mouse.up();
+  await expect(page.locator("#ajouter")).toBeVisible();
+  await page.keyboard.press("Escape");
+  // Refusé par le serveur, panneau fermé : le lien reste où il était, et l'état dit où lire pourquoi.
+  await page.route("**/bot", (route) => (route.request().method() === "POST" ? route.fulfill({ status: 422, contentType: "text/plain; charset=utf-8", body: "Chemin trop long." }) : route.continue()));
+  await pull(3, 0, await middle(5));
+  await page.mouse.up();
+  await expect(page.locator("#etat-voir")).toBeVisible();
+  await expect(page.locator("#suite-3-0")).toHaveValue("4");
+  await page.unroute("**/bot");
+  await page.goto("/bot");
+  // Une réponse arrive pendant que l'on tire un lien : il est lâché, sans rien relier.
+  const release = await held(page);
+  await page.locator("#bloc-4").focus();
+  await page.keyboard.press("Alt+ArrowDown");
+  await page.waitForTimeout(700);
+  await pull(3, 1, await middle(4));
+  await page.keyboard.press("Shift");
+  release();
+  await expect(state(page)).toHaveText("Enregistré");
+  await page.mouse.up();
+  await expect(page.locator(".liens [data-neuf], .bloc[data-refuse], .bloc[data-vise], .toile[data-tire]")).toHaveCount(0);
+  await expect(page.locator("#suite-3-1")).toHaveValue("5");
+  await page.locator("#annuler").click();
+  await expect.poll(() => offset(4)).toBe("");
+  // En arabe, de droite à gauche ; près du bord, le dessin défile.
+  await speak(context, "ar");
+  await page.goto("/bot");
+  await page.locator("#zoom-in").click();
+  await page.locator("#zoom-in").click();
+  await page.locator("#zoom-in").click();
+  await page.locator("#bloc-3").scrollIntoViewIfNeeded();
+  const stage = (await page.locator("#toile").boundingBox())!;
+  const scrolled = () => page.locator("#toile").evaluate((toile) => toile.scrollLeft);
+  const from = await scrolled();
+  await pull(3, 0, [stage.x + 10, (await middle(3))[1]]);
+  await expect.poll(scrolled).toBeLessThan(from - 100);
+  // Échap arrête tout, défilement compris.
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  const still = await scrolled();
+  await page.waitForTimeout(200);
+  expect(await scrolled()).toBe(still);
+  await page.locator("#bloc-3").scrollIntoViewIfNeeded();
+  await page.locator("#toile").evaluate((toile, left) => { toile.scrollLeft = left; }, from);
+  await pull(3, 0, [stage.x + 10, (await middle(3))[1]]);
+  await expect.poll(async () => (await box(page, 5)).x).toBeGreaterThan(stage.x + 30);
+  await page.mouse.move(stage.x + stage.width / 2, stage.y + stage.height / 2);
+  await page.mouse.move(...(await middle(5)), { steps: 3 });
+  await page.mouse.up();
+  await expect(state(page)).toHaveText("تم الحفظ");
+  await expect(page.locator("#suite-3-0")).toHaveValue("5");
+  expect(problems.filter((problem) => !problem.includes("status of 422"))).toEqual([]);
+});
+
 test("ac_p5_t7_move_without_dragging_e2e", async ({ page }) => {
   await page.goto("/bot");
   await page.locator("#bloc-4").focus();
@@ -1097,6 +1205,242 @@ test("ac_p5_t7_move_without_dragging_e2e", async ({ page }) => {
   await page.keyboard.press("Alt+ArrowUp");
   await expect(page.locator("#bloc-4")).toHaveCount(0);
   await expect(page.locator(".reculer")).toContainText("Le bot a changé entre-temps");
+});
+
+test("ac_p5_t7_start_from_nothing_e2e", async ({ page }, info) => {
+  const problems = listen(page);
+  // Un bot déjà en ligne un jour ne se recommence pas ; les versions des essais d'avant s'effacent sans leurs contrôles.
+  sql("DELETE FROM bot_draft_ops; DELETE FROM bot_draft; SET session_replication_role = replica; DELETE FROM bot_versions;");
+  await page.goto("/bot");
+  await look(page, info, "bot-vide");
+  await page.getByRole("button", { name: "Commencer un bot" }).click();
+  // Un Début seul ; le premier bloc se pose sur sa sortie.
+  await expect(page.locator(".bloc")).toHaveCount(1);
+  await page.locator("#bloc-1").hover();
+  await page.locator("#bloc-1 [data-ajoute]").click();
+  await expect(page.locator('[data-sorte="call"], [data-sorte="end"]')).toHaveCount(0);
+  await page.locator('[data-sorte="message"]').click();
+  await expect(page.locator(".bloc")).toHaveCount(2);
+  await expect(page.locator("#fiche-2 [data-champ]").first()).toBeFocused();
+  await page.keyboard.type("Bonjour.");
+  await page.locator("h1").click();
+  await expect(state(page)).toHaveText("Enregistré");
+  await look(page, info, "bot-commence");
+  expect(problems).toEqual([]);
+});
+
+test("ac_p5_t7_call_a_sub_flow_e2e", async ({ page }, info) => {
+  const sub = { id: 2, name: "Connexion", kind: "sub", exits: ["Réglé", "Pas réglé"], blocks: [{ id: 20, type: "start", next: null }] };
+  sql(`UPDATE bot_draft SET next_flow = 3, plan = jsonb_insert(plan::jsonb, '{flows,1}', $sub$${JSON.stringify(sub)}$sub$)::text;`);
+  const problems = listen(page);
+  const add = async (from: number, rank: number, kind: string, name: string) => {
+    await page.locator(`#bloc-${from}`).click();
+    await page.locator(`#ajoute-${from}-${rank}`).click();
+    await page.locator(`[data-sorte="${kind}"]`).click();
+    await page.locator("#ajouter-options").selectOption({ label: name });
+    await page.locator("#ajouter-parmi button").click();
+    await expect(page.locator("#ajouter")).toBeHidden();
+    await expect(state(page)).toHaveText("Enregistré");
+  };
+  await page.goto("/bot?flow=2");
+  await add(20, 0, "end", "Réglé");
+  // La fin se change après coup.
+  await page.locator('[data-autre="end"]').click();
+  await page.locator("#ajouter-options").selectOption({ label: "Pas réglé" });
+  await page.locator("#ajouter-parmi button").click();
+  await expect(page.locator(".bloc").last()).toContainText("Pas réglé");
+  await page.goto("/bot");
+  await add(3, 0, "call", "Connexion");
+  const card = page.locator('#bloc-201');
+  await expect(card).toContainText("Connexion");
+  await expect(card.locator("li")).toHaveCount(2);
+  await look(page, info, "sous-parcours");
+  // Annuler ramène dans le sous-parcours, et la palette suit : on y finit, on n'y appelle rien.
+  await page.locator("#annuler").click();
+  await expect(card).toHaveCount(0);
+  await page.locator("#annuler").click();
+  await expect(page.locator(".bloc").last()).toContainText("Réglé");
+  await page.locator("#annuler").click();
+  await expect(page.locator(".bloc")).toHaveCount(1);
+  await page.locator("#bloc-20").hover();
+  await page.locator("#bloc-20 [data-ajoute]").click();
+  await expect(page.locator('[data-sorte="end"]')).toBeVisible();
+  await expect(page.locator('[data-sorte="call"]')).toHaveCount(0);
+  expect(problems).toEqual([]);
+});
+
+test("ac_p5_t7_typing_right_after_undo_e2e", async ({ page }) => {
+  await page.goto("/bot");
+  await page.locator("#bloc-4").click();
+  await field(page, 4, "text-fr").fill("Premier essai");
+  await field(page, 4, "text-fr").blur();
+  await expect(state(page)).toHaveText("Enregistré");
+  // Tapé avant la réponse à « Annuler », quitté avant ou après elle : ce n'est pas un conflit avec une autre personne.
+  for (const [text, early] of [["Deuxième", true], ["Troisième", false]] as const) {
+    const release = await held(page);
+    await page.locator("#annuler").click();
+    await field(page, 4, "text-fr").fill(text);
+    if (early) await field(page, 4, "text-fr").blur();
+    release();
+    if (early) await expect(state(page)).toHaveText("Enregistré");
+    else await expect(page.locator("#retablir")).toBeEnabled();
+    await expect(field(page, 4, "text-fr")).toHaveValue(text);
+    await field(page, 4, "text-fr").blur();
+    await expect(state(page)).toHaveText("Enregistré");
+    await expect(page.locator(".champ-refus")).toHaveCount(0);
+    expect(kept(4).text).toEqual({ fr: text });
+    await page.unrouteAll();
+  }
+  // Une autre personne a changé ce texte-là pendant ce temps : l'écraser se décide toujours.
+  await field(page, 4, "text-en").fill("Mine.");
+  await field(page, 4, "text-en").blur();
+  await expect(state(page)).toHaveText("Enregistré");
+  const release = await held(page);
+  await field(page, 4, "text-en").fill("Mine again.");
+  await field(page, 4, "text-en").blur();
+  sql("UPDATE bot_draft SET plan = replace(plan, 'Troisième', 'Le sien'), revision = revision + 1;");
+  await page.locator("#annuler").click();
+  await field(page, 4, "text-fr").fill("Le mien");
+  await field(page, 4, "text-fr").blur();
+  release();
+  await expect(page.locator("#champ-4-text-fr-refus")).toContainText("Le sien");
+  await expect(field(page, 4, "text-fr")).toHaveValue("Le mien");
+  expect(kept(4).text).toEqual({ fr: "Le sien", en: "Mine." });
+});
+
+// AC-BOT-13 : chaque geste sans souris, en n'arrivant à chaque bouton que par Tab ou les touches annoncées.
+test("ac_p5_t7_every_gesture_has_keyboard_path", async ({ page }) => {
+  const problems = listen(page);
+  await page.goto("/bot");
+  const { press, type } = { press: (key: string) => page.keyboard.press(key), type: (text: string) => page.keyboard.type(text) };
+  const tab = async (to: string, key = "Tab") => {
+    for (let step = 0; step < 80; step += 1) {
+      if (await page.locator(to).first().evaluate((element) => element === document.activeElement)) return;
+      await press(key);
+    }
+    throw new Error(`${to} hors d'atteinte au clavier`);
+  };
+  const saved = (word = "Enregistré") => expect(state(page)).toHaveText(word);
+  // Aller à un bloc par ses liens, l'ouvrir.
+  await tab("#bloc-1");
+  for (const next of [2, 3, 4]) {
+    await press("ArrowRight");
+    await expect(page.locator(`#bloc-${next}`)).toBeFocused();
+  }
+  // Le déplacer, le ranger.
+  await press("Alt+ArrowDown");
+  await expect.poll(() => offset(4)).toBe("0,40");
+  await tab("#ranger", "Shift+Tab");
+  await press("Enter");
+  await expect.poll(() => offset(4)).toBe("");
+  // Les flèches du panneau, puis Ctrl Z aussitôt : c'est ce déplacement qui s'annule, et rien d'autre.
+  await press("Shift+Tab");
+  await tab("#bloc-4");
+  await press("Enter");
+  await tab("#pousse-4-down");
+  await press("Enter");
+  await expect.poll(() => offset(4)).toBe("0,40");
+  await press("Enter");
+  await press("Control+z");
+  await saved("Annulé");
+  expect([offset(4), gestures()]).toEqual(["0,40", "0"]);
+  await press("Control+z");
+  await expect.poll(() => offset(4)).toBe("");
+  // Voir de plus près, puis tout voir.
+  const wide = (await box(page, 4)).width;
+  await tab("#zoom-in");
+  await press("Enter");
+  expect((await box(page, 4)).width).toBeGreaterThan(wide);
+  await tab("#zoom-fit");
+  await press("Enter");
+  // Corriger un texte.
+  await tab("#bloc-4");
+  await press("Enter");
+  await expect(page.locator("#fiche-4")).toBeVisible();
+  await tab("#champ-4-text-fr");
+  await press("Control+a");
+  await type("Regardez votre profil.");
+  // Changer ce qui suit, puis relier de nouveau.
+  await tab("#suite-4-0");
+  await saved();
+  expect(kept(4).text).toEqual({ fr: "Regardez votre profil." });
+  await press("Home");
+  await tab("#ajoute-4-0");
+  await saved();
+  expect(kept(4).next ?? null).toBeNull();
+  await tab("#suite-4-0", "Shift+Tab");
+  await press("End");
+  await tab("#ajoute-4-0");
+  await saved();
+  expect(kept(4).next).toBe(5);
+  // Ajouter un bloc, puis le retirer.
+  await press("Enter");
+  await tab("#ajouter [data-sorte=message]");
+  await press("Enter");
+  await expect(page.locator("#fiche-200")).toBeVisible();
+  await saved();
+  await tab("#retire-200");
+  await press("Enter");
+  await expect(page.locator("#bloc-200")).toHaveCount(0);
+  await saved();
+  // Annuler et rétablir, par les touches puis par les boutons.
+  await press("Control+z");
+  await expect(page.locator("#bloc-200")).toHaveCount(1);
+  await press("Control+Shift+z");
+  await expect(page.locator("#bloc-200")).toHaveCount(0);
+  await saved("Rétabli");
+  await tab("#annuler", "Shift+Tab");
+  await press("Enter");
+  await expect(page.locator("#bloc-200")).toHaveCount(1);
+  await tab("#retablir");
+  await press("Enter");
+  await expect(page.locator("#bloc-200")).toHaveCount(0);
+  // Les boutons d'un bloc : ajouter, monter, retirer.
+  await tab("[role=option][tabindex='0']");
+  await press("Home");
+  for (let step = 0; step < 2; step += 1) await press("ArrowRight");
+  await expect(page.locator("#bloc-3")).toBeFocused();
+  await press("Enter");
+  await tab("#bouton-plus-3");
+  await press("Enter");
+  await expect(page.locator("#ote-3-2")).toBeAttached();
+  await tab("#monte-3-1", "Shift+Tab");
+  await press("Enter");
+  await expect(field(page, 3, "button-0-fr")).toHaveValue("Autre");
+  await tab("#descend-3-0", "Shift+Tab");
+  await press("Enter");
+  await expect(field(page, 3, "button-0-fr")).toHaveValue("Compte");
+  await tab("#ote-3-2");
+  await press("Enter");
+  await expect(page.locator("#ote-3-2")).toHaveCount(0);
+  await saved();
+  expect(problems).toEqual([]);
+});
+
+// À un seul pointeur, sans glisser : le même pas que le clavier ; deux clics font un seul geste, « Annuler » aussitôt après le reprend.
+test("ac_p5_t7_move_by_clicks_e2e", async ({ page }, info) => {
+  await page.goto("/bot");
+  await page.locator("#bloc-4").click();
+  const from = await box(page, 4);
+  const move = page.locator("#fiche-4").getByRole("group", { name: "Place dans le dessin" });
+  await move.getByRole("button", { name: "Déplacer vers le bas" }).dblclick();
+  await move.getByRole("button", { name: "Déplacer vers la droite" }).click();
+  expect((await box(page, 4)).y).toBeGreaterThan(from.y);
+  await expect.poll(() => offset(4)).toBe("40,80");
+  await expect(move.getByRole("button", { name: "Déplacer vers la droite" })).toBeFocused();
+  await look(page, info, "place");
+  await move.getByRole("button", { name: "Déplacer vers le haut" }).click();
+  await page.locator("#annuler").click();
+  await expect(state(page)).toHaveText("Annulé");
+  expect([offset(4), gestures()]).toEqual(["40,80", "0"]);
+  // Le Début aussi.
+  await page.locator("#bloc-1").click();
+  await page.locator("#pousse-1-up").click();
+  await expect.poll(() => offset(1)).toBe("0,-40");
+  await page.locator("#bloc-4").click();
+  // La vue Plan ne montre pas de places.
+  await page.locator('[data-vue="plan"]').click();
+  await expect(move).toBeHidden();
 });
 
 test("ac_p5_t7_on_a_phone_e2e", async ({ page, context }, info) => {
