@@ -118,9 +118,84 @@
   });
   const show = (what, form) => {
     wanted = what;
-    for (const id of ["ajouter-choix", "ajouter-lien", "ajouter-parmi"]) byId(id).hidden = id !== form;
+    for (const id of ["ajouter-choix", "ajouter-lien", "ajouter-parmi", "ajouter-image"]) byId(id).hidden = id !== form;
     byId("ajouter-titre").textContent = palette.dataset[other ? "autreTitre" : "titre"];
   };
+  // Une image part d'abord seule, puis le serveur en prépare la copie : le bloc n'est demandé qu'ensuite. Fenêtre fermée ou autre fichier
+  // choisi entre-temps : l'envoi s'arrête, et une image que rien ne montre s'efface d'elle-même. Copie très lente : le bloc arrive, la
+  // vérification le dit.
+  const [file, told] = ["ajouter-fichier", "ajouter-image-etat"].map(byId);
+  const REFUSED = { 401: "session", 403: "session", 404: "droit", 409: "plein", 413: "lourd", 415: "format", 429: "occupe" };
+  const [PAUSE_MS, LOOK_MS, READY_MS] = [1500, 8000, 30_000];
+  // L'envoi en cours, à arrêter ; `run` : son rang.
+  let [flying, run] = [null, 0];
+  const call = (method, url, { body, wait, type }) => new Promise((done) => {
+    const req = new XMLHttpRequest();
+    flying = req;
+    req.open(method, url);
+    req.responseType = type ?? "";
+    req.timeout = wait;
+    if (body) {
+      req.setRequestHeader("HX-CSRF", document.querySelector('meta[name="csrf-token"]').content);
+      req.setRequestHeader("Content-Type", "application/octet-stream");
+    }
+    req.onloadend = () => done({ status: req.status, said: req.response });
+    req.send(body);
+  });
+  const halt = () => {
+    run += 1;
+    flying?.abort();
+    flying = null;
+  };
+  const picture = async (then) => {
+    halt();
+    const [chosen, mine] = [file.files[0], run];
+    const over = () => mine !== run;
+    const tell = (key) => { told.textContent = told.dataset[key]; };
+    const wrong = (key) => {
+      [flying, sending] = [null, false];
+      tell(key);
+      file.focus();
+    };
+    if (!chosen) return wrong("aucun");
+    if (chosen.size > Number(file.form.dataset.maxOctets)) return wrong("lourd");
+    sending = true;
+    tell("envoi");
+    const send = () => call("POST", "/kb/images", { body: chosen, wait: Number(file.form.dataset.maxMs) });
+    let sent = await send();
+    if (!over() && sent.status === 403) {
+      // Reconnectée dans un autre onglet : le jeton de cette page est celui de la session d'avant.
+      const page = await call("GET", window.location.href, { wait: LOOK_MS, type: "document" });
+      const token = page.said?.querySelector?.('meta[name="csrf-token"]');
+      if (over()) return undefined;
+      if (token) document.querySelector('meta[name="csrf-token"]').content = token.content;
+      sent = await send();
+    }
+    if (over()) return undefined;
+    if (sent.status !== 201) return wrong(REFUSED[sent.status] ?? "echec");
+    const id = sent.said.slice("/media/".length);
+    tell("prepare");
+    for (const end = performance.now() + READY_MS; performance.now() < end;) {
+      const { status, said } = await call("GET", `/kb/images/${id}`, { wait: LOOK_MS });
+      if (over()) return undefined;
+      if (said === "ready") break;
+      if (said === "too_heavy" || said === "unreadable") return wrong("illisible");
+      if (status === 401 || status === 404) return wrong(REFUSED[status]);
+      await new Promise((done) => { window.setTimeout(done, PAUSE_MS); });
+      if (over()) return undefined;
+    }
+    flying = null;
+    told.textContent = "";
+    return then(id);
+  };
+  // Le champ sans refus, avec son aide.
+  const clean = () => {
+    told.textContent = "";
+    byId(`${file.id}-refus`)?.remove();
+    file.removeAttribute("aria-invalid");
+    file.setAttribute("aria-describedby", "ajouter-image-aide");
+  };
+
   // L'adresse ou le choix part (`from`) ; la fenêtre attend la réponse. Un refus s'y écrit, `again` remettant à jour ce qu'elle savait ;
   // fermée ou servant à autre chose, il s'écrit à l'endroit d'où l'on venait (`back`).
   const request = (from, back, body, again, then) => {
@@ -147,15 +222,15 @@
       },
     });
   };
-  const add = (kind) => {
+  const add = (kind, image) => {
     const way = wayOf(place);
-    if (sending || !way) {
+    if ((sending && image === undefined) || !way) {
       if (!way) shut();
       return;
     }
     const { de, rang, etait } = place;
-    const from = [address, options].find((field) => !field.closest("form").hidden);
-    const body = { gesture: "add", block: de, exit: rang, was: etait, kind, address: from?.value ?? "" };
+    const from = [address, options, file].find((field) => !field.closest("form").hidden);
+    const body = { gesture: "add", block: de, exit: rang, was: etait, kind, address: image ?? from?.value ?? "" };
     // Le nouveau bloc est là où mène la sortie : on l'ouvre, prêt à écrire.
     const then = (calm) => {
       const id = byId(way.id)?.value;
@@ -191,6 +266,23 @@
     } });
   };
 
+  const ready = (kind) => {
+    show(kind, "ajouter-image");
+    file.value = "";
+    clean();
+    file.focus();
+  };
+  // Autre chose pour le même bloc.
+  const choose = (from, value) => {
+    const { id, de, etait } = other;
+    request(from, id, { gesture: "choose", block: de, was: etait, value }, () => {
+      other.etait = byId(id)?.dataset.etait;
+      return other.etait !== undefined;
+    }, (calm) => {
+      if (calm) byId(id)?.focus();
+    });
+  };
+
   document.addEventListener("click", ({ target }) => {
     const plus = target.closest("[data-ajoute]");
     if (plus) {
@@ -208,6 +300,10 @@
     }
     const kind = target.closest("[data-sorte]");
     if (kind) {
+      if ("envoie" in kind.dataset) {
+        ready(kind.dataset.sorte);
+        return;
+      }
       if ("choisit" in kind.dataset) {
         show(kind.dataset.sorte, "ajouter-parmi");
         byId("ajouter-parmi-nom").textContent = kind.querySelector("b").textContent;
@@ -227,10 +323,14 @@
     const swap = target.closest("[data-autre]");
     if (swap) {
       other = { ...swap.dataset, id: swap.id };
-      show(other.autre, "ajouter-parmi");
-      byId("ajouter-parmi-nom").textContent = palette.dataset.autreTitre;
       [visit, sending] = [visit + 1, false];
       palette.showModal();
+      if (other.autre === "image") {
+        ready(other.autre);
+        return;
+      }
+      show(other.autre, "ajouter-parmi");
+      byId("ajouter-parmi-nom").textContent = palette.dataset.autreTitre;
       offer(other.autre, other.etait);
       search.focus();
       return;
@@ -262,17 +362,24 @@
       add(wanted);
       return;
     }
-    const { id, de, etait } = other;
-    request(options, id, { gesture: "choose", block: de, was: etait, value: options.value }, () => {
-      other.etait = byId(id)?.dataset.etait;
-      return other.etait !== undefined;
-    }, (calm) => {
-      if (calm) byId(id)?.focus();
-    });
+    choose(options, options.value);
+  });
+  file.form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!sending) picture((image) => (other ? choose(file, image) : add(wanted, image)));
+  });
+  // Un autre fichier pendant l'envoi : c'est lui que l'on veut.
+  file.addEventListener("change", () => {
+    if (flying) {
+      halt();
+      sending = false;
+    }
+    if (!sending) clean();
   });
   byId("ajouter-ferme").addEventListener("click", shut);
   palette.addEventListener("close", () => {
     asking?.abort();
+    halt();
     for (const refusal of palette.querySelectorAll(".champ-refus")) refusal.remove();
     for (const at of palette.querySelectorAll("[aria-invalid]")) for (const name of ["aria-invalid", "aria-describedby"]) at.removeAttribute(name);
     document.dispatchEvent(new CustomEvent("waqf:etat"));

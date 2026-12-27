@@ -875,7 +875,7 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 #kb-image { margin-block-end: var(--u3); }
 #kb-image input { inline-size: 100%; }
 #kb-image-file { padding-block: var(--u1); }
-#kb-image-file::file-selector-button { font: inherit; }
+:is(#kb-image-file, #ajouter-fichier)::file-selector-button { font: inherit; }
 #kb-preview { overflow-wrap: anywhere; line-height: 1.6; }
 #kb-preview h2 { font-size: var(--t-20); }
 #kb-preview blockquote { margin: var(--u3) 0; padding-inline-start: var(--u4); border-inline-start: 3px solid var(--trait); color: var(--encre-2); }
@@ -1059,6 +1059,8 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .ajouter li b { display: block; color: var(--encre); }
 .ajouter .champ button { margin-block-start: var(--u3); }
 #ajouter-options { margin-block-start: var(--u2); }
+#ajouter-fichier { block-size: auto; padding-block: var(--u2); }
+.reglage-image img { display: block; max-inline-size: 100%; max-block-size: 12rem; border: 1px solid var(--trait); border-radius: var(--angle); }
 div[data-boutons] > [data-change=add] { margin-block-start: var(--u3); }
 .ajouter .champ:not([hidden]) { margin-block-end: var(--u3); }
 .perdus { margin-block: var(--u3); padding: var(--u3) var(--u4); border: 1px solid var(--danger-line); border-radius: var(--angle-bloc); }
