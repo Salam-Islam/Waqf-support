@@ -746,7 +746,14 @@ autorisés se remplit avant l'import.
   s'effacent, le bloc visé se marque ; lâché ailleurs, ou Échap, rien ne change. Au bord, le dessin défile. Au clavier et au doigt : « Mène à ».
 - **Commencer, appeler, finir** (P5-T7h, **existe**) : un bot vide se commence d'un bouton, avec un parcours « Accueil » (nommé dans la langue de l'écran) et son Début ; un import peut
   toujours le remplacer. « Aller à un sous-parcours » n'est offert que dans un parcours, quand il y a un sous-parcours ; il arrive avec une suite par
-  sortie : la première reprend le chemin où il se pose, les autres restent à relier. « Fin du sous-parcours » n'est offerte que dans un sous-parcours, avec sa sortie. Créer un parcours ou un sous-parcours : **prévu**, P5-T12a.
+  sortie : la première reprend le chemin où il se pose, les autres restent à relier. « Fin du sous-parcours » n'est offerte que dans un sous-parcours, avec sa sortie. Créer un parcours : page « Parcours », ci-dessous. Créer un sous-parcours : **prévu**, P5-T12a2.
+- **Liste des parcours** (P5-T12a1, `/bot/flows`, `web::bot_flows`, **existe**) : une page à part, dans l'ordre où le serveur essaie les parcours, chacun
+  avec qui le voit en une phrase et ce qui est à corriger. Qui modifie le bot (D10) y crée un parcours, vide ou copié d'un autre, le renomme, change
+  qui le voit (site ou application, langues, pages), le monte ou le descend d'un rang, le supprime. Un nouveau parcours se place juste avant celui de
+  tous les autres visiteurs et s'ouvre dans l'éditeur. Il lui faut au moins un critère ; cocher les deux provenances vaut n'en cocher aucune. Le parcours de tous les autres
+  reste dernier et ne se supprime pas. Une copie a ses propres blocs, liens et noms de réponses ; elle appelle les mêmes sous-parcours. Chaque
+  formulaire part avec l'état lu : changé entre-temps par une autre personne, rien n'est écrasé, et la saisie reste. **Prévu** : sous-parcours, « Qui
+  voit quoi ? » (a2), chiffres, arrêt d'un seul parcours.
 - **Table d'équivalence des gestes** (AC-BOT-13, P5-T7i, **existe** pour les gestes ci-dessus ; les flèches du panneau n'apparaissent qu'à côté du dessin, donc
   jamais sous 60 rem ni dans la vue Plan). Tout le reste (réglages, choix, image, sous-parcours, bot vide) est fait de boutons, de listes et de champs
   ordinaires, à la même place pour tous :

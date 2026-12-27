@@ -1,0 +1,20 @@
+{#- Qui voit un parcours (P5-T12a) : `typed`, `languages` et `on`, le nom du formulaire, viennent de la page. -#}
+<fieldset>
+<legend>{{ tr.msg("flows-channels") }}</legend>
+{%- for (_, code, name) in channels %}
+<label><input type="checkbox" name="channel" value="{{ code }}"{% if typed.comes_from(code) %} checked{% endif %}> {{ tr.msg(name) }}</label>
+{%- endfor %}
+</fieldset>
+<fieldset>
+<legend>{{ tr.msg("flows-languages") }}</legend>
+{%- for (code, name) in languages %}
+<label><input type="checkbox" name="language" value="{{ code }}"{% if typed.speaks(code) %} checked{% endif %}> {{ name }}</label>
+{%- endfor %}
+</fieldset>
+<div class="champ">
+<label for="pages-{{ on }}">{{ tr.msg("flows-pages") }}</label>
+<textarea id="pages-{{ on }}" name="pages" rows="2" dir="ltr" autocomplete="off" spellcheck="false" aria-describedby="pages-aide-{{ on }}">
+{{ typed.pages }}</textarea>
+<p class="hint" id="pages-aide-{{ on }}">{% if starts.is_empty() %}{{ tr.msg("flows-pages-none") }}{% else %}{{ tr.msg("flows-pages-help") }} {{ tr.with("flows-pages-allowed", starts.as_str()) }}{% endif %}</p>
+</div>
+<p class="hint">{{ tr.msg("flows-who-help") }}</p>

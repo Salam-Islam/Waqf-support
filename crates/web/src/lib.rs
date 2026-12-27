@@ -31,6 +31,7 @@ mod bot_entries;
 mod bot_entry;
 mod bot_faults;
 mod bot_fields;
+mod bot_flows;
 mod bot_gesture;
 mod bot_history;
 mod bot_import;
@@ -575,6 +576,11 @@ fn build(
         .route(
             "/bot",
             get(bot_editor::page).post(bot_gesture::gesture).layer(DefaultBodyLimit::max(limits::BOT_EDIT_MAX_BYTES)),
+        )
+        .route("/bot/flows", get(bot_flows::page))
+        .route(
+            "/bot/flows/{gesture}",
+            post(bot_flows::gesture).layer(DefaultBodyLimit::max(limits::BOT_FLOW_FORM_MAX_BYTES)),
         )
         .route(
             "/bot/lists",
