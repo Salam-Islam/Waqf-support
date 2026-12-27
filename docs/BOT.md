@@ -367,10 +367,14 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
 - **Deux personnes en même temps** : refus seulement si le même texte, dans la même langue, a changé (pour la structure, si l'ordre du plan a
   changé) ; l'écran montre les deux textes, garde la saisie, propose « Garder mon texte » ou « Garder le texte de X ». Une saisie non
   enregistrée survit à un rechargement et à une session expirée, pour le même compte et le même onglet seulement, et s'efface à la déconnexion.
-- **Relire et mettre en ligne** : cinq parties (à corriger, à vérifier sans blocage, accord d'une deuxième personne, ce que les visiteurs verront
+- **Relire et mettre en ligne** (**Existe**, P5-T6c, `/bot/review`, `web::bot_publish`, `store::bot_proposal`) : cinq parties (à corriger, à vérifier sans blocage, accord d'une deuxième personne, ce que les visiteurs verront
   de différent avec tous les auteurs, note pour l'équipe). Le bouton reste visible quand la mise en ligne est bloquée, et dit pourquoi. La note
   est préremplie, ne peut pas être vide et suit les règles des textes du bot. « Annuler ce changement » un par un ; pas de « tout abandonner ».
-  Aucun « Êtes-vous sûr ? » : la page est la confirmation, la clé d'accès la signature.
+  Aucun « Êtes-vous sûr ? » : la page est la confirmation, la clé d'accès la signature. Qui suit le bot (D8) lit la page ; seul D11 y met en
+  ligne. Le contenu, ses constats et son empreinte sont lus dans un même état de la base : l'empreinte signée vaut pour ce qui est montré, et un texte changé depuis fait refuser.
+  Un texte du bot changé dans une langue et pas dans les autres est « à vérifier ». Les langues servies se choisissent ici ; par défaut, celles
+  de la version en ligne. Un bot trop lourd le dit. Avant la première version, la page donne la commande du serveur à lancer. **Prévu** :
+  donner l'accord de la deuxième personne (P5-T6e), « Annuler ce changement » un par un.
 - **Historique** (**Existe**, P5-T5c1, `/bot/history`, `web::bot_history`) : les versions, 50 par page, avec qui, quand, l'accord et la note ; une version
   montre ce qu'elle change par rapport à celle d'avant (`web::bot_changes`) : parcours, blocs, réponses et langues, l'avant et l'après de chaque
   texte dans sa langue, et où mène chaque sortie. Les empreintes de la ligne sont recalculées (note et
@@ -753,7 +757,7 @@ autorisés se remplit avant l'import.
   **Existe** (P5-T11d1), pour les changements en attente : la première erreur du bloc et le nombre des autres, toutes dans son panneau, avec les
   conseils ; en tête de page, le compte et la liste des blocs à corriger, chacun menant à son bloc. Langues vérifiées : celles de la version
   désignée, ou français, arabe et anglais avant la première. Si un texte cité de la bibliothèque ne se lit plus, la page dit qu'elle ne sait pas.
-  Le poids de la page publique, lui, n'est vérifié qu'à la relecture (P5-T6).
+  Le poids de la page publique, lui, n'est vérifié qu'à la relecture (`/bot/review`).
 - **Couches** : « Montrer : Textes, Traductions, Changements » ajoute une ligne à chaque bloc. **Existe** (P5-T11d2), pour les changements en
   attente. « Traductions » : dans quelles langues vérifiées un texte du bloc manque, ou ne suit plus l'original (réponses de la bibliothèque), et
   le compte en tête de page. « Changements » : ce qu'une mise en ligne changerait depuis la version désignée, réponses de la bibliothèque

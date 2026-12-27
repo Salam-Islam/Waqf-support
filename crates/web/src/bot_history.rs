@@ -58,6 +58,8 @@ struct ListPage<'a> {
     /// Faux sur la première page seulement.
     older: bool,
     next: Option<u64>,
+    /// Une version vient d'être mise en ligne depuis `bot_publish`.
+    done: bool,
 }
 
 /// Ce que la page d'une version montre sous son en-tête.
@@ -100,6 +102,7 @@ pub(crate) async fn list(
         Some(Ok(before)) => Some(before),
         Some(Err(_)) => return not_found(),
     };
+    let done = parameter(query.as_deref(), "done").is_some();
     let read = async {
         let s = bot_switch::read(&state, &cap, &principal).await?;
         Ok::<_, ReadError>((s, bot_history::versions(&mut *state.pool.acquire().await?, &cap, before).await?))
@@ -111,7 +114,7 @@ pub(crate) async fn list(
     let next = versions.last().filter(|_| more).map(|v| v.number);
     with_nav(&state, &headers, &principal, "/bot", |tr, csrf_token, nav| {
         let lines = versions.into_iter().map(|v| line(&tr, v)).collect();
-        render(&ListPage { purpose: "bot_stop", s, lines, older: before.is_some(), next, tr, nav, csrf_token })
+        render(&ListPage { purpose: "bot_stop", s, lines, older: before.is_some(), next, done, tr, nav, csrf_token })
     })
     .await
 }

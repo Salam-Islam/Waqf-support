@@ -1,0 +1,149 @@
+// P5-T6 : relire les changements en attente et les mettre en ligne (`/bot/review`) dans un vrai navigateur, avec une vraie clé
+// d'accès (authentificateur virtuel de Chromium), en français et en arabe, clair et sombre, téléphone compris.
+import { execFileSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import path from "node:path";
+import AxeBuilder from "@axe-core/playwright";
+import { type BrowserContext, type Page, type TestInfo, expect, test } from "@playwright/test";
+
+const agent = "0190a8f0-0000-7000-8000-0000000000b6";
+
+function sql(input: string) {
+  const args = ["compose", "-f", "deploy/dev/compose.yaml", "exec", "-T", "postgres", "psql", "-qAtX", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "waqf_e2e_formulaire"];
+  return execFileSync("docker", args, { cwd: path.resolve(__dirname, "../.."), input }).toString().trim();
+}
+
+// `wait` : le message d'attente, dans ses langues.
+const plan = (question: string, wait: string) => `{"format":3,"flows":[{"id":1,"name":"Accueil","kind":"default","blocks":[
+  {"id":1,"type":"start","next":2},
+  {"id":2,"type":"buttons","text":{"fr":"${question}","ar":"كيف نساعدكم؟"},"buttons":[{"label":{"fr":"Accès au compte","ar":"الدخول إلى الحساب"},"next":3},{"label":{"fr":"Autre","ar":"غير ذلك"},"next":4}]},
+  {"id":3,"type":"message","text":{${wait}},"next":4},{"id":4,"type":"team"}]}],"responses":[]}`;
+const both = '"fr":"Un instant, l’équipe vous répond.","ar":"لحظة من فضلكم، سيجيبكم الفريق."';
+const before = plan("Quel souci ?", both);
+const after = plan("Quel est votre besoin ?", both);
+const missing = plan("Quel est votre besoin ?", '"fr":"Un instant, l’équipe vous répond."');
+
+const draft = (text: string) =>
+  sql(`INSERT INTO bot_draft (id, format, revision, next_id, next_flow, plan, updated_by, updated_at) VALUES (1, 3, 0, 200, 2, $plan$${text}$plan$, '${agent}', now())
+    ON CONFLICT (id) DO UPDATE SET plan = excluded.plan, revision = bot_draft.revision + 1;`);
+
+let live = "";
+test.beforeAll(() => {
+  live = sql("SELECT coalesce(version::text, 'NULL') FROM bot_live;");
+  sql(`INSERT INTO agents (id, email, display_name, role) VALUES ('${agent}', 'publier@example.org', 'Salma Relecture', 'owner');
+    INSERT INTO bot_versions (number, origin, languages, plan, texts, content_digest, record_digest, note, author_id, created_at)
+    SELECT 61, o, '{fr,ar}', '', t, c, sha256(convert_to('waqf-bot-version/1' || chr(10) || '61' || chr(10) || o || chr(10), 'UTF8') || c), '', '${agent}'::uuid, '2026-12-20 10:05:00Z'
+    FROM (SELECT o, t, sha256(convert_to('waqf-bot-content/format-3' || chr(10) || 'fr,ar,' || chr(10) || t, 'UTF8')) AS c
+      FROM (SELECT 'publish'::text AS o, $plan$${before}$plan$::text AS t) AS a) AS b;
+    UPDATE bot_live SET version = 61;`);
+});
+// Les fichiers suivants retrouvent la base jetable comme avant.
+test.afterAll(() => {
+  sql(`DELETE FROM bot_draft; UPDATE bot_live SET version = ${live};`);
+});
+
+function listen(page: Page) {
+  const problems: string[] = [];
+  page.on("console", (msg) => problems.push(`${msg.type()}: ${msg.text()}`));
+  page.on("pageerror", (error) => problems.push(String(error)));
+  return problems;
+}
+
+const speak = (context: BrowserContext, value: "fr" | "ar") =>
+  context.addCookies([{ name: "__Host-waqf-lang", value, url: "https://localhost:8081", secure: true }]);
+
+async function look(page: Page, info: TestInfo, name: string) {
+  expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(" ")}`)).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name).toBe(true);
+  await page.screenshot({ path: info.outputPath(`publier-${name}.png`), fullPage: true });
+}
+
+/** La page ouverte, en arabe puis en français, clair, sombre et sur un téléphone. */
+async function everywhere(page: Page, context: BrowserContext, info: TestInfo, name: string) {
+  for (const lang of ["ar", "fr"] as const) {
+    await speak(context, lang);
+    for (const [width, colorScheme] of [[1440, "dark"], [320, "light"], [1440, "light"]] as const) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme });
+      await page.reload();
+      await expect(page.locator("html")).toHaveAttribute("dir", lang === "ar" ? "rtl" : "ltr");
+      await look(page, info, `${name}-${lang}-${width}-${colorScheme}`);
+    }
+  }
+}
+
+test("ac_p5_t6_review_then_publish_e2e", async ({ page, context }, info) => {
+  const problems = listen(page);
+  const invitation = randomBytes(32);
+  sql(`INSERT INTO agent_invitations (token_hash, email, role, created_by, expires_at)
+      VALUES (decode('${createHash("sha256").update(invitation).digest("hex")}', 'hex'), 'mise-en-ligne@example.org', 'admin', '${agent}', now() + interval '1 hour');`);
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", { options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+  await page.goto(`/invitation/${invitation.toString("base64url")}`);
+  await page.getByLabel("Votre nom affiché").fill("Idris Publication");
+  await page.getByRole("button", { name: "Créer ma passkey" }).click();
+  await expect(page.locator("#enrol-status")).toHaveText("Votre passkey est enregistrée.");
+  // Compte et clé anciens : le délai de 24 heures après un changement de compte est passé.
+  sql("UPDATE agents SET security_changed_at = now() - interval '2 days' WHERE email = 'mise-en-ligne@example.org';");
+  await page.goto("/login");
+  await page.getByLabel("Adresse email", { exact: true }).fill("mise-en-ligne@example.org");
+  await page.getByRole("button", { name: "Se connecter" }).click();
+  await expect(page.locator("#login-status")).toContainText("Vous êtes connecté");
+  const publish = page.locator("main").getByRole("button", { name: "Mettre en ligne", exact: true });
+
+  // Un texte manque en arabe : la page mène au bloc à corriger, sans rien à signer.
+  draft(missing);
+  await page.goto("/bot");
+  await page.getByRole("link", { name: "Mettre en ligne…" }).click();
+  await expect(publish).toBeDisabled();
+  await expect(page.locator("#reauth")).toHaveCount(0);
+  await everywhere(page, context, info, "a-corriger");
+  await page.locator('a[href="/bot?flow=1#ouvrir-3"]').first().click();
+  await expect(page.locator("#fiche-3")).toBeFocused();
+
+  // Sans l'arabe, une langue de moins : l'accord d'une deuxième personne est demandé.
+  await page.goto("/bot/review");
+  await page.getByText("Changer les langues").click();
+  await page.getByLabel("Arabe", { exact: true }).uncheck();
+  await page.getByRole("button", { name: "Relire avec ces langues" }).click();
+  await expect(page.getByText("une langue servie est ajoutée ou retirée")).toBeVisible();
+  await everywhere(page, context, info, "deuxieme-personne");
+
+  // Corrigé : relire, écrire la note, signer, mettre en ligne, tout au clavier.
+  draft(after);
+  await page.goto("/bot/review");
+  await expect(page.locator("ins")).toContainText("Quel est votre besoin ?");
+  await everywhere(page, context, info, "pret");
+  await expect(publish).toBeHidden();
+  const note = page.getByLabel("Note pour l’équipe");
+  await expect(note).toHaveValue(/^Modifié : /);
+  await note.fill("Appelez le 06 12 34 56 78.");
+  await page.locator("#reauth button").focus();
+  await page.keyboard.press("Enter");
+  await expect(publish).toBeFocused();
+  // Une fois confirmé, plus rien ne demande de confirmer.
+  await expect(page.getByText(/confirmez d.abord que/)).toBeHidden();
+  await look(page, info, "signe");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#enrol-status")).toContainText("La note ne peut pas");
+  await look(page, info, "note-refusee");
+  await note.fill("Question plus claire à l’accueil.");
+  await publish.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/bot\/history\?done=1$/);
+  // D'autres essais laissent des versions dans la même base : le numéro est le suivant du plus grand.
+  const done = sql("SELECT version FROM bot_live;");
+  expect(done).toBe(sql("SELECT max(number) FROM bot_versions;"));
+  await expect(page.getByText(`C’est fait : la version ${done} est en place.`)).toBeVisible();
+  await expect(page.getByText("Question plus claire à l’accueil.").first()).toBeVisible();
+  await look(page, info, "fait");
+  expect(sql(`SELECT note FROM bot_versions WHERE number = ${done};`)).toBe("Question plus claire à l’accueil.");
+
+  // Plus rien à mettre en ligne.
+  await page.goto("/bot/review");
+  await expect(publish).toHaveCount(0);
+  await look(page, info, "rien");
+  // Le refus de la note est une réponse 422, que Chromium écrit dans sa console.
+  expect(problems.filter((said) => !said.includes("status of 422"))).toEqual([]);
+});

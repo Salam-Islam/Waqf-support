@@ -478,7 +478,7 @@ async fn ac_p5_t5_reauth_needs_shown_version() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, agent, content) = setup(&pool).await?;
-    for purpose in ["bot_stop", "bot_resume"] {
+    for purpose in ["bot_stop", "bot_resume", "bot_publish"] {
         for content in ["", r#","content":"00""#, r#","content":null"#] {
             let body = format!(r#"{{"purpose":"{purpose}"{content}}}"#);
             assert_eq!(

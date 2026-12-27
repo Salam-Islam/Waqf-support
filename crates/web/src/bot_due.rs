@@ -109,7 +109,13 @@ fn day(at: Timestamp) -> String {
 }
 
 /// Une ligne par réponse, en retard depuis le plus longtemps d'abord ; sans date connue, à la fin.
-fn late(late: &[LateTranslation], served: &[Locale], long_ago: Timestamp, titles: &Titles, tr: &Tr<'_>) -> Vec<Answer> {
+pub(crate) fn late(
+    late: &[LateTranslation],
+    served: &[Locale],
+    long_ago: Timestamp,
+    titles: &Titles,
+    tr: &Tr<'_>,
+) -> Vec<Answer> {
     let mut found: BTreeMap<ResponseId, (Vec<Locale>, Option<Timestamp>)> = BTreeMap::new();
     for one in late {
         let (locales, since) = found.entry(one.response).or_default();
@@ -126,7 +132,7 @@ fn late(late: &[LateTranslation], served: &[Locale], long_ago: Timestamp, titles
     found.into_iter().map(answer).collect()
 }
 
-type Titles = BTreeMap<ResponseId, String>;
+pub(crate) type Titles = BTreeMap<ResponseId, String>;
 
 fn named(id: ResponseId, titles: &Titles) -> Answer {
     let title = titles.get(&id).cloned().unwrap_or_default();

@@ -5,10 +5,12 @@
 //! ne porte jamais de variable d'email (refusée à l'écriture) : `ResponseUse::EmailVariables` n'est donc pas produit ici.
 //! Un texte stocké qui ne passe plus les règles du jour, autres que la liste des liens, rend le bot illisible (`Corrupt`).
 
+use std::collections::BTreeSet;
+
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditValue};
 use domain::authz::{CanFollowBot, CanPublishBot};
 use domain::bot::graph::risk::{self, Risk, Risks, Shown};
-use domain::bot::graph::second_person::second_person;
+use domain::bot::graph::second_person::{SecondPerson, second_person};
 use domain::bot::graph::{BlockKind, Filing, FlowKind, Graph, GraphDraft, ScreensError};
 use domain::bot::graph_ready::{GraphFinding, Served, check_graph, ready_graph};
 use domain::bot::{Message, ResponseUse};
@@ -195,7 +197,7 @@ const OLD_ENCODING: &[u8] = b"waqf-bot-content/format-2\n";
 
 /// Ce qu'une version garde de ce graphe prêt (`NotReady` sinon) et son empreinte ; un parcours dont la page dépasse
 /// `BOT_TABLE_MAX_BYTES` dans une langue servie est refusé ici, à la relecture comme à la mise en ligne.
-fn content(
+pub(crate) fn content(
     draft: &GraphDraft,
     state: &Served,
     cited: Vec<CitedResponse>,
@@ -243,7 +245,7 @@ type Text = (String, String, String, Vec<String>, Vec<String>);
 /// un bloc Classer, images dont la copie est prête, articles publiés, listes en service ; avec, pour les réponses que le bot peut montrer, leur texte commun dans les langues servies. Les
 /// pages autorisées viendront de la configuration du serveur (P5-T10) : aucune d'ici là,
 /// un graphe qui en cite n'est donc pas prêt.
-async fn library(
+pub(crate) async fn library(
     conn: &mut PgConnection,
     graph: &Graph,
     served: &[Locale],
@@ -720,8 +722,17 @@ async fn live_shown(tx: &mut Transaction<'_, Postgres>) -> Result<Option<Result<
 
 /// Ce contenu demande-t-il l'accord d'une deuxième personne (V1) ? Oui aussi quand la version en ligne est illisible.
 async fn needs_second_person(tx: &mut Transaction<'_, Postgres>, copy: &Stored) -> Result<bool, BotStoreError> {
-    let Some(Ok(before)) = live_shown(tx).await? else { return Ok(true) };
-    Ok(!second_person(&shown(&before), &shown(&read_shown(copy)?)).is_empty())
+    Ok(second_person_reasons(tx, copy).await?.is_none_or(|reasons| !reasons.is_empty()))
+}
+
+/// Pourquoi l'accord d'une deuxième personne est demandé ; vide : il ne l'est pas. `None` : pas de version en ligne à
+/// comparer, ou illisible, l'accord est donc demandé.
+pub(crate) async fn second_person_reasons(
+    tx: &mut Transaction<'_, Postgres>,
+    copy: &Stored,
+) -> Result<Option<BTreeSet<SecondPerson>>, BotStoreError> {
+    let Some(Ok(before)) = live_shown(tx).await? else { return Ok(None) };
+    Ok(Some(second_person(&shown(&before), &shown(&read_shown(copy)?))))
 }
 
 /// Codes de risque du contenu `after` face à la version en ligne. Une version en ligne illisible n'empêche pas de la

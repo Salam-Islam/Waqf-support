@@ -1,0 +1,641 @@
+//! P5-T6c : relire les changements en attente et les mettre en ligne depuis l'écran, sur une vraie base : ce que la page dit,
+//! ce qui bloque, la clé d'accès liée au contenu montré, et chaque refus. Textes inventés.
+
+use std::error::Error;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, StatusCode, header};
+use data_encoding::{BASE64URL_NOPAD, HEXLOWER};
+use domain::{AgentId, Timestamp, limits};
+use sqlx::PgPool;
+use store::bot_review::ContentDigest;
+use store::sessions::{self, ReauthPurpose, ReauthTokenHash};
+use testkit::FakeClock;
+use tower::ServiceExt;
+use web::client_ip::ClientIpSource;
+use web::session::new_session_token;
+use web::{BotSource, CsrfKey, IpHashKey, PublicOrigin, Settings};
+
+type R<T = ()> = Result<T, Box<dyn Error>>;
+
+const ORIGIN: &str = "https://support.example.org";
+const NOW: i64 = 1_796_000_000_000_000;
+const TOKEN: [u8; 32] = [9; 32];
+
+fn app(pool: &PgPool) -> R<Router> {
+    let origin = PublicOrigin::parse(ORIGIN)?;
+    let settings = Settings {
+        client_ip: ClientIpSource::parse("proxy", &origin)?,
+        public_origin: origin,
+        ip_hash_key: IpHashKey::from_hex(&"21".repeat(32))?,
+        csrf_key: CsrfKey::from_hex(&"11".repeat(32))?,
+        csrf_key_previous: None,
+        conversation_prefix: domain::ConversationPrefix::parse("WS")?,
+        allowed_links: domain::response::AllowedLinks::default(),
+        reply_cancel: domain::reply::CancelWindow::default(),
+        sla: domain::sla::SlaPolicy::default(),
+    };
+    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
+    Ok(web::router_with_bot(settings, pool.clone(), clock, None, (BotSource::Off, None))?)
+}
+
+struct Who {
+    id: String,
+    cookie: String,
+    session: Vec<u8>,
+}
+
+/// Compte ancien (hors du délai après un changement de compte), session ouverte. `extra` : droit en plus.
+async fn who(pool: &PgPool, name: &str, role: &str, extra: Option<&str>) -> R<Who> {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role, security_changed_at)
+         VALUES ($1 || '@example.org', 'Aïcha <' || $1 || '>', $2::agent_role, to_timestamp(0)) RETURNING id::text",
+    )
+    .bind(name)
+    .bind(role)
+    .fetch_one(pool)
+    .await?;
+    if let Some(extra) = extra {
+        sqlx::query(
+            "INSERT INTO agent_grants (agent_id, grant_name, granted_by, granted_at)
+             SELECT $1::uuid, $2::agent_grant, id, to_timestamp(0) FROM agents WHERE role = 'admin' LIMIT 1",
+        )
+        .bind(&id)
+        .bind(extra)
+        .execute(pool)
+        .await?;
+    }
+    let (token, hash) = new_session_token()?;
+    let mut tx = pool.begin().await?;
+    sessions::create(&mut tx, &hash, AgentId::parse(&id)?, Timestamp::from_unix_micros(NOW)?).await?;
+    tx.commit().await?;
+    Ok(Who { id, cookie: format!("__Host-sid={}", token.as_str()), session: hash.as_bytes().to_vec() })
+}
+
+/// Sa clé d'accès vient de signer pour `purpose`.
+async fn sign(pool: &PgPool, who: &Who, purpose: ReauthPurpose) -> R {
+    let token = ReauthTokenHash::of(&TOKEN, purpose);
+    Ok(testkit::bot::signed(pool, &who.id, &who.session, token.as_bytes(), NOW).await?)
+}
+
+async fn get(app: &Router, uri: &str, who: &Who) -> R<(StatusCode, String)> {
+    let req = Request::get(uri).header(header::COOKIE, &who.cookie).header(header::ACCEPT_LANGUAGE, "fr");
+    let res = app.clone().oneshot(req.body(Body::empty())?).await?;
+    let status = res.status();
+    Ok((status, String::from_utf8(to_bytes(res.into_body(), 1 << 23).await?.to_vec())?))
+}
+
+/// Statut et raison du refus (`X-Waqf-Refused`).
+async fn post(app: &Router, path: &str, who: &Who, body: &str, signed: bool) -> R<(StatusCode, Option<String>)> {
+    let res =
+        app.clone().oneshot(Request::get("/login").header(header::COOKIE, &who.cookie).body(Body::empty())?).await?;
+    let cookie = res.headers().get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?;
+    let cookie = cookie.split(';').next().ok_or("cookie vide")?.to_owned();
+    let html = String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?;
+    let after = html.split(r#"<meta name="csrf-token" content=""#).nth(1).ok_or("pas de jeton")?;
+    let csrf = after.split('"').next().ok_or("jeton mal formé")?;
+    let mut req = Request::post(path)
+        .header(header::COOKIE, format!("{cookie}; {}", who.cookie))
+        .header("HX-CSRF", csrf)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::CONTENT_TYPE, "application/json");
+    if signed {
+        req = req.header("X-Waqf-Reauth", BASE64URL_NOPAD.encode(&TOKEN));
+    }
+    let res = app.clone().oneshot(req.body(Body::from(body.to_owned()))?).await?;
+    let why = res.headers().get("X-Waqf-Refused").map(|why| why.to_str().map(str::to_owned)).transpose()?;
+    Ok((res.status(), why))
+}
+
+const ANSWER: &str = "0193b5f0-0000-7000-8000-0000000000a1";
+
+/// Accueil : une question (français, arabe), un message, une réponse de la bibliothèque, l'équipe.
+fn plan((fr, ar): (&str, &str), message: &str) -> String {
+    format!(
+        r#"{{"format":3,"flows":[{{"id":1,"name":"Accueil","kind":"default","blocks":[
+        {{"id":1,"type":"start","next":2}},
+        {{"id":2,"type":"buttons","text":{{"fr":"{fr}","ar":"{ar}"}},"buttons":[
+          {{"label":{{"fr":"Accès","ar":"الدخول"}},"next":3}},{{"label":{{"fr":"Autre","ar":"غير ذلك"}},"next":4}}]}},
+        {{"id":3,"type":"answer","response":"{ANSWER}"}},
+        {{"id":4,"type":"message","text":{{{message}}},"next":5}},
+        {{"id":5,"type":"team"}}]}}],"responses":[]}}"#
+    )
+}
+
+const SAID: &str = r#""fr":"Un instant.","ar":"لحظة.""#;
+const OLD: (&str, &str) = ("Quel souci ?", "ما المشكلة؟");
+const NEW: (&str, &str) = ("Quel <b>besoin</b> ?", "ما المشكلة؟");
+
+/// La même, comme une version la garde : avec la copie de la réponse.
+fn kept(plan: &str) -> String {
+    plan.replace(
+        r#""responses":[]"#,
+        &format!(
+            r#""responses":[{{"id":"{ANSWER}","title":"Accès perdu","official":false,"texts":{{"ar":"أعد الضبط.","fr":"Réinitialisez."}}}}]"#
+        ),
+    )
+}
+
+async fn draft(pool: &PgPool, author: &str, plan: &str) -> R {
+    sqlx::query(
+        "INSERT INTO bot_draft (id, format, revision, next_id, next_flow, plan, updated_by, updated_at)
+         VALUES (1, 3, 4, 20, 3, $1, $2::uuid, now()) ON CONFLICT (id) DO UPDATE SET plan = $1, revision = bot_draft.revision + 1",
+    )
+    .bind(plan)
+    .bind(author)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn text(pool: &PgPool, author: &str, lang: &str, revision: i32, body: &str) -> R {
+    sqlx::query(
+        "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, author_id, source_fr_revision, created_at)
+         VALUES ($1::uuid, $2, $3, $4, '[]', $5::uuid, CASE WHEN $2 = 'fr' THEN NULL ELSE 1 END, now())",
+    )
+    .bind(ANSWER)
+    .bind(lang)
+    .bind(revision)
+    .bind(body)
+    .bind(author)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Une version aux empreintes exactes, désignée ; rend l'empreinte de son contenu.
+async fn version(pool: &PgPool, number: i64, author: &str, texts: &str) -> R<ContentDigest> {
+    let content: Vec<u8> = sqlx::query_scalar(
+        "INSERT INTO bot_versions (number, origin, languages, plan, texts, content_digest, record_digest, author_id, created_at)
+         SELECT $1, 'publish', '{fr,ar}', '', t, c,
+                sha256(convert_to('waqf-bot-version/1' || chr(10) || $1 || chr(10) || 'publish' || chr(10), 'UTF8') || c),
+                $2::uuid, now()
+         FROM (SELECT t, sha256(convert_to('waqf-bot-content/format-3' || chr(10) || 'fr,ar,' || chr(10) || t, 'UTF8')) AS c
+               FROM (SELECT $3::text AS t) AS texts) AS content
+         RETURNING content_digest",
+    )
+    .bind(number)
+    .bind(author)
+    .bind(texts)
+    .fetch_one(pool)
+    .await?;
+    sqlx::query("UPDATE bot_live SET version = $1").bind(number).execute(pool).await?;
+    Ok(ContentDigest::parse_hex(&HEXLOWER.encode(&content))?)
+}
+
+struct Team {
+    admin: Who,
+    editor: Who,
+    agent: Who,
+}
+
+/// Une équipe, une réponse en deux langues, la version 2 en place et `after` en préparation.
+async fn setup(pool: &PgPool, after: &str) -> R<Team> {
+    let team = setup_first(pool, after).await?;
+    version(pool, 2, &team.agent.id, &kept(&plan(OLD, SAID))).await?;
+    Ok(team)
+}
+
+/// La même, sans aucune version.
+async fn setup_first(pool: &PgPool, after: &str) -> R<Team> {
+    let admin = who(pool, "admin", "admin", None).await?;
+    who(pool, "admin2", "admin", None).await?;
+    let editor = who(pool, "editeur", "agent", Some("bot_edit")).await?;
+    let agent = who(pool, "agent", "agent", None).await?;
+    sqlx::query(
+        "INSERT INTO responses (id, title, scope, owner_id, verified_at, created_at)
+         VALUES ($1::uuid, 'Accès perdu', 'public', $2::uuid, now(), now())",
+    )
+    .bind(ANSWER)
+    .bind(&admin.id)
+    .execute(pool)
+    .await?;
+    text(pool, &admin.id, "fr", 1, "Réinitialisez.").await?;
+    text(pool, &admin.id, "ar", 1, "أعد الضبط.").await?;
+    draft(pool, &editor.id, after).await?;
+    Ok(Team { admin, editor, agent })
+}
+
+/// Ce que la page fait signer, comme le navigateur le renvoie.
+struct Seen {
+    content: String,
+    revision: String,
+    languages: String,
+}
+
+fn field(html: &str, name: &str) -> R<String> {
+    let start = format!(r#"<input type="hidden" name="{name}" value=""#);
+    let after = html.split(&start).nth(1).ok_or_else(|| format!("champ {name} absent"))?;
+    Ok(after.split('"').next().ok_or("champ mal formé")?.to_owned())
+}
+
+impl Seen {
+    fn of(html: &str) -> R<Self> {
+        Ok(Self {
+            content: field(html, "content")?,
+            revision: field(html, "revision")?,
+            languages: field(html, "languages")?,
+        })
+    }
+
+    fn body(&self, op: u8, note: &str) -> String {
+        format!(
+            r#"{{"op":"0193b5f0-0000-7000-8000-0000000000{op:02x}","content":"{}","revision":"{}","languages":"{}","note":"{note}"}}"#,
+            self.content, self.revision, self.languages
+        )
+    }
+
+    fn purpose(&self) -> R<ReauthPurpose> {
+        Ok(ReauthPurpose::BotPublish(ContentDigest::parse_hex(&self.content)?))
+    }
+}
+
+async fn live(pool: &PgPool) -> R<(Option<i64>, i64, String)> {
+    Ok(sqlx::query_as("SELECT version, (SELECT count(*) FROM bot_versions), state FROM bot_live")
+        .fetch_one(pool)
+        .await?)
+}
+
+const PATH: &str = "/bot/publish";
+const DONE: (StatusCode, Option<String>) = (StatusCode::NO_CONTENT, None);
+
+fn refused(why: &str) -> (StatusCode, Option<String>) {
+    (StatusCode::CONFLICT, Some(why.to_owned()))
+}
+
+#[tokio::test]
+async fn ac_p5_t6_review_page_says_what_changes() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(NEW, SAID)).await?;
+    let (status, html) = get(&app(&pool)?, "/bot/review", &team.admin).await?;
+    assert_eq!(status, StatusCode::OK);
+    for said in ["Comparé à la version 2.", "Ce que les visiteurs verront de différent", "Quel souci ?", "Français"]
+    {
+        assert!(html.contains(said), "{said}");
+    }
+    assert!(html.contains("Quel &#60;b&#62;besoin&#60;/b&#62; ?") && !html.contains("<b>besoin"));
+    // Le français a changé, pas l'arabe : à vérifier, sans bloquer, avec le chemin du bloc.
+    assert!(html.contains("modifié, mais pas dans ces langues : Arabe"), "{html}");
+    assert!(html.contains("/bot?flow=1#ouvrir-2"));
+    // Ce qui n'a pas changé n'est pas montré ; rien ne bloque et une personne suffit.
+    assert!(!html.contains("Un instant.") && !html.contains("À corriger avant"));
+    assert!(!html.contains("Accord d’une deuxième personne"));
+    assert!(html.contains("Modifié : "));
+    assert!(html.contains(r#"data-purpose="bot_publish""#));
+    assert_eq!(live(&pool).await?.0, Some(2), "relire ne met rien en ligne");
+    Ok(())
+}
+
+/// Le canevas, l'aperçu et leurs scripts ne sont pas sur la page qui signe.
+#[tokio::test]
+async fn ac_p5_t6_review_page_has_no_component_script() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(NEW, SAID)).await?;
+    let (_, html) = get(&app(&pool)?, "/bot/review", &team.admin).await?;
+    for script in ["waqf-gestes", "waqf-canevas", "waqf-blocs", "waqf-panneau", "<iframe"] {
+        assert!(!html.contains(script), "{script}");
+    }
+    let scripts = html.matches("<script").count();
+    let (_, plain) = get(&app(&pool)?, "/bot/history", &team.admin).await?;
+    assert!(scripts <= plain.matches("<script").count() + 1, "{scripts}");
+    Ok(())
+}
+
+/// Enregistrer ne montre rien au public : seule la mise en ligne signée change la version en place.
+#[tokio::test]
+async fn ac_p5_t6_publishes_what_was_read_with_a_key() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(NEW, SAID)).await?;
+    let app = app(&pool)?;
+    let seen = Seen::of(&get(&app, "/bot/review", &team.admin).await?.1)?;
+    assert_eq!(seen.languages, "fr,ar");
+    let body = seen.body(1, "Question plus claire.");
+    assert_eq!(post(&app, PATH, &team.admin, &body, false).await?.0, StatusCode::UNAUTHORIZED);
+    // Une clé signée pour un autre contenu ne vaut pas pour celui-ci.
+    let other = ReauthPurpose::BotPublish(ContentDigest::parse_hex(&"ab".repeat(32))?);
+    sign(&pool, &team.admin, other).await?;
+    assert_eq!(post(&app, PATH, &team.admin, &body, true).await?.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(live(&pool).await?, (Some(2), 1, "stopped".into()));
+
+    sign(&pool, &team.admin, seen.purpose()?).await?;
+    assert_eq!(post(&app, PATH, &team.admin, &body, true).await?, DONE);
+    // L'arrêt général reste : mettre en ligne n'ouvre pas le bot au public.
+    assert_eq!(live(&pool).await?, (Some(3), 2, "stopped".into()));
+    let (note, author): (String, String) =
+        sqlx::query_as("SELECT note, author_id::text FROM bot_versions WHERE number = 3").fetch_one(&pool).await?;
+    assert_eq!((note.as_str(), author), ("Question plus claire.", team.admin.id.clone()));
+    let (_, done) = get(&app, "/bot/history?done=1", &team.admin).await?;
+    assert!(done.contains("C’est fait : la version 3 est en place."));
+    // Relue avec les mêmes langues, choisies dans un autre ordre que celui de la version : rien ne change.
+    for path in ["/bot/review", "/bot/review?lang=ar&lang=fr"] {
+        assert!(get(&app, path, &team.admin).await?.1.contains("Rien ne change pour les visiteurs."), "{path}");
+    }
+    // Le même renvoi (coupure après l'écriture) ne crée pas une version de plus.
+    sign(&pool, &team.admin, seen.purpose()?).await?;
+    assert_eq!(post(&app, PATH, &team.admin, &body, true).await?, DONE);
+    assert_eq!(live(&pool).await?.1, 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p5_t6_publish_refuses_a_text_changed_since() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(NEW, SAID)).await?;
+    let app = app(&pool)?;
+    let seen = Seen::of(&get(&app, "/bot/review", &team.admin).await?.1)?;
+    // La réponse de la bibliothèque change après la lecture : ce contenu n'est plus celui qui a été relu.
+    text(&pool, &team.admin.id, "fr", 2, "Réinitialisez votre accès.").await?;
+    sign(&pool, &team.admin, seen.purpose()?).await?;
+    let got = post(&app, PATH, &team.admin, &seen.body(1, "Question."), true).await?;
+    assert_eq!(got, (StatusCode::CONFLICT, None));
+    // Le bot en préparation aussi.
+    let seen = Seen::of(&get(&app, "/bot/review", &team.admin).await?.1)?;
+    draft(&pool, &team.editor.id, &plan(("Quoi ?", "ما؟"), SAID)).await?;
+    sign(&pool, &team.admin, seen.purpose()?).await?;
+    let got = post(&app, PATH, &team.admin, &seen.body(2, "Question."), true).await?;
+    assert_eq!(got, (StatusCode::CONFLICT, None));
+    assert_eq!(live(&pool).await?.0, Some(2));
+    Ok(())
+}
+
+/// Une note refusée se corrige sans signer de nouveau ; une demande mal formée est refusée avant toute lecture.
+#[tokio::test]
+async fn ac_p5_t6_publish_refusals_keep_note() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(NEW, SAID)).await?;
+    let app = app(&pool)?;
+    let (_, html) = get(&app, "/bot/review", &team.admin).await?;
+    assert!(html.contains(r#"data-note=""#) || html.contains("data-note='"));
+    let seen = Seen::of(&html)?;
+    sign(&pool, &team.admin, seen.purpose()?).await?;
+    let long = "a".repeat(limits::BOT_MESSAGE_MAX_CHARS + 1);
+    for bad in ["", "Écrire à test@example.org", &long] {
+        let got = post(&app, PATH, &team.admin, &seen.body(1, bad), true).await?;
+        assert_eq!(got, (StatusCode::UNPROCESSABLE_ENTITY, Some("note".into())), "{bad}");
+    }
+    let good = seen.body(1, "Question.");
+    for (from, to) in
+        [("0193b5f0-0000-7000-8000", "x"), (&seen.content, "zz"), (r#""4""#, r#""-1""#), ("fr,ar", "fr,,ar")]
+    {
+        let got = post(&app, PATH, &team.admin, &good.replace(from, to), true).await?;
+        assert_eq!(got, (StatusCode::UNPROCESSABLE_ENTITY, None), "{to}");
+    }
+    let heavy = seen.body(1, &"a".repeat(limits::BOT_PUBLISH_MAX_BYTES));
+    assert_eq!(post(&app, PATH, &team.admin, &heavy, true).await?.0, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(post(&app, PATH, &team.admin, &good, true).await?, DONE, "la clé sert encore");
+    Ok(())
+}
+
+/// Un texte manque en arabe : la page le dit à sa place, le bouton reste visible et fermé.
+#[tokio::test]
+async fn ac_p5_t6_review_blocks_what_is_not_ready() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(NEW, r#""fr":"Un instant.""#)).await?;
+    let app = app(&pool)?;
+    let (_, html) = get(&app, "/bot/review", &team.admin).await?;
+    assert!(html.contains("À corriger avant la mise en ligne") && html.contains("/bot?flow=1#ouvrir-4"), "{html}");
+    assert!(html.contains(r#"disabled aria-describedby="publish-why""#));
+    assert!(html.contains("corrigez d’abord") && Seen::of(&html).is_err());
+    // Un texte retiré n'est pas un texte modifié : seul le bloc 2 est à vérifier.
+    assert_eq!(html.matches("modifié, mais pas dans ces langues").count(), 1, "{html}");
+    // Servi en français seulement, ce texte ne manque plus ; retirer une langue demande l'accord d'une autre personne.
+    let (_, html) = get(&app, "/bot/review?lang=fr&lang=xx", &team.admin).await?;
+    assert!(!html.contains("À corriger avant la mise en ligne"));
+    assert!(html.contains("une langue servie est ajoutée ou retirée"));
+    assert!(html.contains("l’accord d’une deuxième personne manque") && Seen::of(&html).is_err());
+    assert!(html.contains(r#"value="fr" checked>"#) && html.contains(r#"value="ar">"#));
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p5_t6_risky_change_needs_second_person() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(NEW, SAID)).await?;
+    let app = app(&pool)?;
+    let seen = Seen::of(&get(&app, "/bot/review", &team.admin).await?.1)?;
+    // La réponse citée devient « procédure officielle » après la lecture.
+    sqlx::query("UPDATE responses SET official = true").execute(&pool).await?;
+    let (_, html) = get(&app, "/bot/review", &team.admin).await?;
+    assert!(html.contains("Accord d’une deuxième personne") && html.contains("procédure officielle"), "{html}");
+    assert!(Seen::of(&html).is_err(), "aucune clé à signer sans l'accord");
+    // Une demande directe ne passe pas non plus.
+    let digest = {
+        let mut conn = pool.acquire().await?;
+        let langs = [domain::Locale::parse("fr")?, domain::Locale::parse("ar")?];
+        store::bot_review::review(&mut conn, &langs, &domain::response::AllowedLinks::default()).await?.digest
+    };
+    let seen = Seen { content: digest.ok_or("pas d'empreinte")?.to_hex(), ..seen };
+    sign(&pool, &team.admin, seen.purpose()?).await?;
+    assert_eq!(post(&app, PATH, &team.admin, &seen.body(1, "Question."), true).await?, refused("approval"));
+    assert_eq!(live(&pool).await?.0, Some(2));
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p5_t6_review_rights() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(NEW, SAID)).await?;
+    let app = app(&pool)?;
+    let viewer = who(&pool, "lecteur", "viewer", None).await?;
+    let publisher = who(&pool, "editrice", "agent", Some("bot_publish")).await?;
+    // Mettre en ligne exige aussi le droit de modifier (D11, D10).
+    sqlx::query(
+        "INSERT INTO agent_grants (agent_id, grant_name, granted_by, granted_at) VALUES ($1::uuid, 'bot_edit', $2::uuid, to_timestamp(0))",
+    )
+    .bind(&publisher.id)
+    .bind(&team.admin.id)
+    .execute(&pool)
+    .await?;
+    assert_eq!(get(&app, "/bot/review", &viewer).await?.0, StatusCode::NOT_FOUND);
+    assert!(Seen::of(&get(&app, "/bot/review", &publisher).await?.1).is_ok());
+    let (status, html) = get(&app, "/bot/review", &team.editor).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Vous pouvez relire.") && Seen::of(&html).is_err());
+    let seen = Seen::of(&get(&app, "/bot/review", &team.admin).await?.1)?;
+    for who in [&viewer, &team.agent, &team.editor] {
+        let got = post(&app, PATH, who, &seen.body(1, "Question."), true).await?;
+        assert_eq!(got.0, StatusCode::FORBIDDEN);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p5_t6_review_nothing_to_publish() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(OLD, SAID)).await?;
+    let app = app(&pool)?;
+    let (_, html) = get(&app, "/bot/review", &team.admin).await?;
+    assert!(html.contains("Rien ne change") || html.contains("aucune différence"), "{html}");
+    assert!(Seen::of(&html).is_err() && !html.contains("publish-why"));
+    sqlx::query("DELETE FROM bot_draft").execute(&pool).await?;
+    let (_, html) = get(&app, "/bot/review", &team.admin).await?;
+    assert!(html.contains("Rien n’est en préparation"));
+    Ok(())
+}
+
+/// Jamais mis en ligne : la page donne la commande du serveur, pas un bouton.
+#[tokio::test]
+async fn ac_p5_t6_review_gives_the_first_version_command() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup_first(&pool, &plan(NEW, SAID)).await?;
+    let app = app(&pool)?;
+    let command = |html: &str| -> R<(String, String)> {
+        let after = html.split("app bot-first-version --languages ").nth(1).ok_or("pas de commande")?;
+        let (langs, digest) = after.split('<').next().ok_or("?")?.split_once(" --digest ").ok_or("pas d'empreinte")?;
+        Ok((langs.to_owned(), digest.to_owned()))
+    };
+    let (_, html) = get(&app, "/bot/review?lang=ar&lang=fr", &team.editor).await?;
+    let (langs, digest) = command(&html)?;
+    assert_eq!(langs, "fr,ar");
+    assert!(Seen::of(&html).is_err() && !html.contains("Accord d’une deuxième personne"));
+    assert!(!html.contains("ne se lit plus") && !html.contains("Rien ne change"), "{html}");
+    // L'empreinte affichée est celle que la commande accepte.
+    let mut conn = pool.acquire().await?;
+    let langs = [domain::Locale::parse("fr")?, domain::Locale::parse("ar")?];
+    let (digest, allowed) = (ContentDigest::parse_hex(&digest)?, domain::response::AllowedLinks::default());
+    let now = Timestamp::from_unix_micros(NOW)?;
+    assert_eq!(store::bot_review::first_version(&mut conn, &langs, &digest, &allowed, now).await?, 1);
+    Ok(())
+}
+
+/// Plusieurs parcours et plusieurs textes changés dans un bloc : chaque oubli est nommé à sa place, dans les langues servies
+/// seulement ; un texte anglais, que personne ne verra, est montré comme tel.
+#[tokio::test]
+async fn ac_p5_t6_review_names_each_forgotten_translation() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let other = r#""flows":[{"id":2,"name":"Prières","kind":"main","trigger":{"channels":[],"paths":["/horaires"],"locales":[]},"blocks":[
+        {"id":11,"type":"start","next":12},{"id":12,"type":"message","text":{"fr":"Bonjour.","ar":"أهلا."},"next":13},{"id":13,"type":"team"}]},"#;
+    let two = |plan: String| plan.replace(r#""flows":["#, other);
+    let before = two(plan(OLD, SAID));
+    let team = setup_first(
+        &pool,
+        &before
+            .replace("Bonjour.", "Bienvenue.")
+            .replace(r#""fr":"Quel souci ?","ar":"ما المشكلة؟""#, r#""fr":"Quel besoin ?","ar":"ما حاجتكم؟""#)
+            .replace(r#""fr":"Accès""#, r#""fr":"Mon accès""#)
+            .replace(r#""ar":"لحظة.""#, r#""ar":"لحظة.","en":"One moment.""#),
+    )
+    .await?;
+    version(&pool, 2, &team.agent.id, &kept(&before.replace(r#""ar":"لحظة.""#, r#""ar":"لحظة.","en":"Wait.""#)))
+        .await?;
+    let (_, html) = get(&app(&pool)?, "/bot/review", &team.admin).await?;
+    let check = html
+        .split("À vérifier</h2>")
+        .nth(1)
+        .ok_or_else(|| format!("rien à vérifier : {html}"))?
+        .split("<h2>")
+        .next()
+        .ok_or("?")?;
+    assert_eq!(check.matches("modifié, mais pas dans ces langues : Arabe").count(), 2, "{check}");
+    assert!(check.contains("/bot?flow=1#ouvrir-2") && check.contains("/bot?flow=2#ouvrir-12"), "{check}");
+    assert!(!check.contains("ouvrir-4"), "l'anglais n'est pas servi : {check}");
+    assert!(html.contains("Texte, non montré aux visiteurs (Anglais)"), "{html}");
+    Ok(())
+}
+
+/// Une réponse que le bot ne cite plus garde son titre ; une traduction en retard mène à sa réponse.
+#[tokio::test]
+async fn ac_p5_t6_review_names_library_answers() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(NEW, SAID)).await?;
+    let app = app(&pool)?;
+    text(&pool, &team.admin.id, "fr", 2, "Réinitialisez votre accès.").await?;
+    let (_, html) = get(&app, "/bot/review", &team.admin).await?;
+    let check = html
+        .split("À vérifier</h2>")
+        .nth(1)
+        .ok_or_else(|| format!("rien à vérifier : {html}"))?
+        .split("<h2>")
+        .next()
+        .ok_or("?")?;
+    assert!(check.contains(ANSWER) && check.contains("Accès perdu"), "{check}");
+    let without = plan(NEW, SAID)
+        .replace(&format!(r#"{{"id":3,"type":"answer","response":"{ANSWER}"}}"#), r#"{"id":3,"type":"team"}"#);
+    draft(&pool, &team.editor.id, &without).await?;
+    let (_, html) = get(&app, "/bot/review", &team.admin).await?;
+    assert!(html.contains("retiré") && html.contains("Accès perdu"), "{html}");
+    Ok(())
+}
+
+/// Une version en ligne ou un texte cité qui ne se lit plus est dit, jamais pris pour « rien ne change » ni pour un retrait.
+#[tokio::test]
+async fn ac_p5_t6_review_says_what_it_cannot_read() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(OLD, SAID)).await?;
+    let app = app(&pool)?;
+    sqlx::query("UPDATE response_revisions SET body = E'\\x01'").execute(&pool).await?;
+    let (_, html) = get(&app, "/bot/review", &team.admin).await?;
+    assert!(html.contains("ne peut être ni relu ni mis en ligne") && Seen::of(&html).is_err());
+    assert!(!html.contains("Rien ne change") && !html.contains(">retiré<"), "{html}");
+    sqlx::query("UPDATE response_revisions SET body = 'Réinitialisez.'").execute(&pool).await?;
+    version(&pool, 3, &team.agent.id, "abîmé").await?;
+    let (_, html) = get(&app, "/bot/review", &team.admin).await?;
+    assert!(html.contains("La version d’avant ne se lit plus"), "{html}");
+    assert!(html.contains("tout compte comme nouveau") && !html.contains("Rien ne change"));
+    Ok(())
+}
+
+/// L'endroit à vérifier est celui du bloc changé, même s'il n'est pas dans le premier parcours.
+#[tokio::test]
+async fn ac_p5_t6_place_to_check_is_the_blocks_own_flow() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let site = r#""flows":[{"id":2,"name":"Site","kind":"main","trigger":{"channels":[],"paths":["/horaires"],"locales":[]},"blocks":[
+        {"id":10,"type":"start","next":11},{"id":11,"type":"team"}]},"#;
+    let two = |plan: String| plan.replace(r#""flows":["#, site);
+    let team = setup_first(&pool, &two(plan(NEW, SAID))).await?;
+    version(&pool, 2, &team.agent.id, &two(kept(&plan(OLD, SAID)))).await?;
+    let (status, html) = get(&app(&pool)?, "/bot/review", &team.admin).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("modifié, mais pas dans ces langues : Arabe"), "{html}");
+    assert!(html.contains("/bot?flow=1#ouvrir-2") && !html.contains("/bot?flow=2#ouvrir-2"), "{html}");
+    Ok(())
+}
+
+/// Un texte changé dans toutes ses langues n'est pas à vérifier.
+#[tokio::test]
+async fn ac_p5_t6_text_changed_in_every_language_is_not_late() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(("Autre ?", "غيره؟"), SAID)).await?;
+    let (_, html) = get(&app(&pool)?, "/bot/review", &team.admin).await?;
+    assert!(html.contains("Autre ?") && !html.contains("modifié, mais pas dans"), "{html}");
+    Ok(())
+}
+
+/// Une réponse remplacée par une autre garde son titre dans la liste de ce qui change.
+#[tokio::test]
+async fn ac_p5_t6_replaced_answer_keeps_its_title() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(OLD, SAID)).await?;
+    let other = "0193b5f0-0000-7000-8000-0000000000a2";
+    sqlx::query(
+        "INSERT INTO responses (id, title, scope, owner_id, verified_at, created_at)
+         VALUES ($1::uuid, 'Compte bloqué', 'public', $2::uuid, now(), now())",
+    )
+    .bind(other)
+    .bind(&team.admin.id)
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, author_id, source_fr_revision, created_at)
+         SELECT $1::uuid, lang, revision, body, body_links, author_id, source_fr_revision, created_at FROM response_revisions",
+    )
+    .bind(other)
+    .execute(&pool)
+    .await?;
+    draft(&pool, &team.editor.id, &plan(OLD, SAID).replace(ANSWER, other)).await?;
+    let (_, html) = get(&app(&pool)?, "/bot/review", &team.admin).await?;
+    assert!(html.contains("Compte bloqué") && html.contains("Accès perdu"), "{html}");
+    Ok(())
+}
+
+/// Une panne de la base est dite comme une panne, jamais comme une page vide.
+#[tokio::test]
+async fn ac_p5_t6_review_outage_is_an_error() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(OLD, SAID)).await?;
+    sqlx::query("ALTER TABLE bot_draft RENAME TO ailleurs").execute(&pool).await?;
+    assert_eq!(get(&app(&pool)?, "/bot/review", &team.admin).await?.0, StatusCode::INTERNAL_SERVER_ERROR);
+    Ok(())
+}

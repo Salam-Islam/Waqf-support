@@ -53,6 +53,7 @@ enum Purpose {
     BotStop,
     BotResume,
     BotImport,
+    BotPublish,
 }
 
 #[derive(Deserialize)]
@@ -60,7 +61,7 @@ pub(crate) struct OptionsRequest {
     purpose: Purpose,
     /// La personne visée, pour un geste qui ne vaut que pour elle (`export_person`).
     contact: Option<String>,
-    /// L'empreinte de la version du bot montrée par la page (`bot_stop`, `bot_resume`), ou celle du fichier choisi (`bot_import`).
+    /// L'empreinte de la version du bot montrée par la page (`bot_stop`, `bot_resume`), celle du contenu relu (`bot_publish`), ou celle du fichier choisi (`bot_import`).
     content: Option<String>,
 }
 
@@ -72,6 +73,16 @@ pub(crate) fn presented(headers: &HeaderMap, purpose: ReauthPurpose) -> Option<R
 /// Jeton brut présenté, s'il a la bonne forme : `store` le compare lui-même au geste et au contenu relus en base.
 pub(crate) fn token(headers: &HeaderMap) -> Option<[u8; 32]> {
     BASE64URL_NOPAD.decode(headers.get(TOKEN_HEADER)?.as_bytes()).ok()?.try_into().ok()
+}
+
+/// Le geste du bot que la clé signe pour ce contenu ; `None` : ce geste n'en a pas.
+fn on_content(aim: &Purpose, content: ContentDigest) -> Option<ReauthPurpose> {
+    match aim {
+        Purpose::BotStop => Some(ReauthPurpose::BotStop(content)),
+        Purpose::BotResume => Some(ReauthPurpose::BotResume(content)),
+        Purpose::BotPublish => Some(ReauthPurpose::BotPublish(content)),
+        _ => None,
+    }
 }
 
 pub(crate) async fn options(
@@ -96,14 +107,11 @@ pub(crate) async fn options(
             let Some(file) = file else { return StatusCode::UNPROCESSABLE_ENTITY.into_response() };
             ReauthPurpose::BotImport(FileDigest::claimed(file))
         }
-        aim @ (Purpose::BotStop | Purpose::BotResume) => {
+        aim @ (Purpose::BotStop | Purpose::BotResume | Purpose::BotPublish) => {
             let content = req.content.as_deref().map(ContentDigest::parse_hex);
-            let Some(Ok(content)) = content else { return StatusCode::UNPROCESSABLE_ENTITY.into_response() };
-            if matches!(aim, Purpose::BotStop) {
-                ReauthPurpose::BotStop(content)
-            } else {
-                ReauthPurpose::BotResume(content)
-            }
+            let signed = content.and_then(Result::ok).and_then(|content| on_content(&aim, content));
+            let Some(signed) = signed else { return StatusCode::UNPROCESSABLE_ENTITY.into_response() };
+            signed
         }
     };
     let found = async {
@@ -216,5 +224,28 @@ pub(crate) async fn finish(
         (Ok(true), None) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         (Ok(false), _) => refused(&state, &headers),
         (Err(error), _) => failure(&error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use store::bot_review::ContentDigest;
+    use store::sessions::ReauthPurpose;
+
+    use super::{Purpose, on_content};
+
+    /// Chaque geste du bot a sa propre signature : celle d'un arrêt ne met rien en ligne.
+    #[test]
+    fn ac_p5_t6_each_bot_gesture_signs_its_own_purpose() -> Result<(), Box<dyn std::error::Error>> {
+        let content = ContentDigest::parse_hex(&"ab".repeat(32))?;
+        for (aim, signed) in [
+            (Purpose::BotStop, Some(ReauthPurpose::BotStop(content))),
+            (Purpose::BotResume, Some(ReauthPurpose::BotResume(content))),
+            (Purpose::BotPublish, Some(ReauthPurpose::BotPublish(content))),
+            (Purpose::ManageTeam, None),
+        ] {
+            assert_eq!(on_content(&aim, content), signed);
+        }
+        Ok(())
     }
 }

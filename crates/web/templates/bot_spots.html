@@ -1,0 +1,15 @@
+{#- Des endroits du bot (`spots`), chacun avec ce qu'on en dit et un lien vers son bloc. #}
+{%- if !spots.is_empty() %}
+<ul class="cles signalements" role="list">
+{%- for spot in spots %}
+<li><div>
+{%- if let Some(place) = spot.place %}
+<p><a href="{{ place.address }}"><bdi>{{ place.flow }}</bdi>{% if let Some(block) = place.block %} › <bdi>{{ block }}</bdi>{% endif %}</a></p>
+{%- endif %}
+{%- for text in spot.says %}
+<p{% if spot.place.is_some() %} class="hint"{% endif %}>{{ text }}</p>
+{%- endfor %}
+</div></li>
+{%- endfor %}
+</ul>
+{%- endif %}

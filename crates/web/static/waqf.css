@@ -484,6 +484,7 @@ bdi { overflow-wrap: anywhere; }
 .btn-3:hover { background: var(--trait-doux); color: var(--encre); }
 .btn-3[hidden] { display: none; }
 .btn-3:disabled { background: none; opacity: 0.45; }
+.btn:disabled { opacity: 0.45; cursor: default; }
 :is(.conv-actions, .reply-bar, .fiche) > .icon-button, .menu > .icon-button, .reply-tools .icon-button { inline-size: var(--bouton); block-size: var(--bouton); border-radius: var(--angle); }
 /* Panneau de droite (DIRECTION §2) : contact, puis classement. Son bouton reste dans le coin, ouvert ou replié ; sous
    1360 px le panneau passe par-dessus la page. */

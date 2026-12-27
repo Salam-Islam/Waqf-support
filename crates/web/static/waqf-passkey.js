@@ -1,7 +1,7 @@
 // Enrôlement d'une passkey depuis la page d'invitation (P0-T8a), puis codes de récupération (P0-T8b3b) ; ajout d'une
 // passkey à son compte (page `/passkeys/new`, même formulaire `#enrol`, sans nom), précédé si besoin d'une
 // ré-authentification (formulaire `#reauth`, P0-T8b4c) ; nouveaux codes de récupération (formulaire `#codes`) ;
-// retrait d'une passkey depuis `/passkeys` (liste `#passkeys`) ; gestes de l'écran Équipe (`#team-member`) ; arrêt et relance du bot (`#bot-gesture`), import d'un bot (`#bot-import`). Rien n'est injecté en HTML : `textContent` seulement.
+// retrait d'une passkey depuis `/passkeys` (liste `#passkeys`) ; gestes de l'écran Équipe (`#team-member`) ; arrêt, relance et mise en ligne du bot (`#bot-gesture`), import d'un bot (`#bot-import`). Rien n'est injecté en HTML : `textContent` seulement.
 // Chargé dans <head> : on attend que la page soit lue, sinon `#enrol` n'existe pas encore.
 document.addEventListener("DOMContentLoaded", () => {
   const form = document.getElementById("enrol");
@@ -160,6 +160,8 @@ document.addEventListener("DOMContentLoaded", () => {
       for (const button of document.querySelectorAll("[data-after-reauth]")) button.hidden = false;
       status.textContent = "";
       if (file) load.querySelector("button").focus();
+      // Le bouton de confirmation vient de disparaître : le clavier va à celui qui le remplace (mise en ligne du bot).
+      document.querySelector("#bot-gesture [data-after-reauth] button")?.focus();
     } catch (error) {
       // Ici, un 401 est la passkey refusée : son propre message.
       explain(error?.message === "401" ? null : error, reauth.dataset);
@@ -301,15 +303,17 @@ document.addEventListener("DOMContentLoaded", () => {
       send.disabled = false;
     }
   });
-  // Arrêter ou relancer le bot (P5-T5c2) : un seul envoi ; un refus dit par le serveur a son texte dans la page.
+  // Arrêter, relancer ou mettre en ligne le bot (P5-T5c2, P5-T6c) : un seul envoi ; un refus dit par le serveur a son texte dans
+  // la page. Renvoyé après une coupure, le geste garde son identifiant : il n'a pas de second effet.
+  const op = bot && crypto.randomUUID();
   bot?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const go = bot.querySelector("button");
-    if (go.disabled) return;
+    if (go.disabled || go.closest("[hidden]")) return;
     go.disabled = true;
     try {
-      await post(bot.getAttribute("action"), Object.fromEntries(new FormData(bot)));
-      location.assign("/bot/history");
+      await post(bot.getAttribute("action"), { op, ...Object.fromEntries(new FormData(bot)) });
+      location.assign(bot.dataset.next ?? "/bot/history");
     } catch (error) {
       const own = bot.dataset[error.message];
       if (own) status.textContent = own;

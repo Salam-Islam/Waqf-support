@@ -460,3 +460,8 @@ fn ac_p5_t5_preview_images_limit() {
 fn ac_p5_t7_edit_limit_matches_docs() {
     assert_eq!(limits::BOT_EDIT_MAX_BYTES, 65_536); // 64 Kio, BOT §17
 }
+
+#[test]
+fn ac_p5_t6_publish_limit() {
+    assert_eq!(limits::BOT_PUBLISH_MAX_BYTES, 4_096); // 4 Kio, P5-T6c
+}
