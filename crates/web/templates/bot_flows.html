@@ -1,0 +1,129 @@
+{#- Liste des parcours du bot (P5-T12a, BOT §16) : dans l'ordre où le serveur les essaie, chacun avec qui le voit. Chaque geste rend la page entière. #}
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("flows-title") }} · {% endblock %}
+{% block main_attrs %} class="corps"{% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/bot">{{ tr.msg("canvas-title") }}</a></p>
+<h1>{{ tr.msg("flows-title") }}</h1>
+<p>{{ tr.msg("flows-intro") }}</p>
+{%- if !edits %}
+<p>{{ tr.msg("flows-reader") }}</p>
+{%- endif %}
+</div>
+</header>
+{%- if let Some((key, wrong)) = says %}
+<p id="parcours-etat"{% if *wrong %} role="alert" class="form-error"{% else %} role="status"{% endif %}{% if !moved %} tabindex="-1" autofocus{% endif %}>{{ tr.msg(key) }}</p>
+{%- endif %}
+{%- if lines.is_empty() %}
+<p>{{ tr.msg("flows-empty") }} <a href="/bot">{{ tr.msg("flows-open-editor") }}</a></p>
+{%- else %}
+<ol class="cles parcours-liste" role="list">
+{%- for l in lines %}
+<li id="parcours-{{ l.id }}">
+<div class="parcours-tete">
+<div>
+<h2><span class="parcours-rang">{{ loop.index }}</span> <bdi>{{ l.name }}</bdi></h2>
+<p>{{ l.seen }}</p>
+</div>
+{%- if edits && l.main %}
+<div class="parcours-place">
+{%- for arrow in l.arrows %}
+<form hx-post="/bot/flows/{{ arrow.gesture }}" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="flow" value="{{ l.id }}">
+<input type="hidden" name="was" value="{{ order }}">
+{%- if let Some(past) = &arrow.past %}
+<button class="icon-button" aria-label="{{ past }}" title="{{ past }}"{% if arrow.focus %} autofocus{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ arrow.gesture }}"/></svg></button>
+{%- else %}
+<span class="icon-button" aria-hidden="true"></span>
+{%- endif %}
+</form>
+{%- endfor %}
+</div>
+{%- endif %}
+</div>
+{%- let told = &l.told %}
+{% include "bot_faults.html" %}
+<p class="parcours-gestes">
+<a href="/bot?flow={{ l.id }}">{{ tr.msg("flows-draw") }} <span class="visually-hidden"><bdi>{{ l.name }}</bdi></span></a>
+{%- if edits %}
+<a href="/bot/flows?from={{ l.id }}#nouveau">{{ tr.msg("flows-copy") }} <span class="visually-hidden"><bdi>{{ l.name }}</bdi></span></a>
+{%- endif %}
+<span>{{ tr.with("flows-blocks", l.blocks) }}</span>
+</p>
+{%- if edits %}
+<details class="repli"{% if l.open %} open{% endif %}><summary>{{ tr.msg("flows-edit") }} <span class="visually-hidden"><bdi>{{ l.name }}</bdi></span></summary>
+<form class="response-form" hx-post="/bot/flows/edit" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="flow" value="{{ l.id }}">
+<input type="hidden" name="was" value="{{ l.settings }}">
+<label>{{ tr.msg("flows-name") }}
+<input name="name" required maxlength="{{ domain::limits::BOT_LABEL_MAX_CHARS }}" autocomplete="off" dir="auto" value="{{ l.typed.name }}"{% if l.open %} aria-describedby="parcours-etat"{% endif %}></label>
+{%- if l.main %}
+{%- let typed = &l.typed %}
+{%- let languages = &l.languages %}
+{%- let on = &l.id %}
+{% include "bot_flow_fields.html" %}
+{%- endif %}
+<button class="btn-2">{{ tr.msg("flows-save") }}</button>
+</form>
+</details>
+{%- if l.main %}
+<details class="repli"><summary>{{ tr.msg("flows-remove") }} <span class="visually-hidden"><bdi>{{ l.name }}</bdi></span></summary>
+<form hx-post="/bot/flows/remove" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="flow" value="{{ l.id }}">
+<input type="hidden" name="was" value="{{ l.whole }}">
+<p>{{ tr.msg("flows-remove-help") }}</p>
+<button class="btn-2 danger">{{ tr.msg("flows-remove-do") }}</button>
+</form>
+</details>
+{%- endif %}
+{%- endif %}
+</li>
+{%- endfor %}
+</ol>
+{%- if no_default %}
+<div class="warnings"><p>{{ tr.msg("flows-no-default") }}</p>
+{%- if edits %}
+<form hx-post="/bot/flows/create" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="kind" value="default">
+<input type="hidden" name="op" value="{{ default_op }}">
+<button class="btn-2">{{ tr.msg("flows-create-default") }}</button>
+</form>
+{%- endif %}
+</div>
+{%- endif %}
+{%- if !subs.is_empty() %}
+<h2>{{ tr.msg("flows-subs") }}</h2>
+<ul class="cles" role="list">
+{%- for (id, name, blocks) in subs %}
+<li><a href="/bot?flow={{ id }}"><bdi>{{ name }}</bdi></a> <span>{{ tr.with("flows-blocks", *blocks) }}</span></li>
+{%- endfor %}
+</ul>
+{%- endif %}
+{%- if edits %}
+<details class="repli" id="nouveau"{% if fresh_open %} open{% endif %}><summary>{{ tr.msg("flows-new") }}</summary>
+<form class="response-form" hx-post="/bot/flows/create" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="kind" value="main">
+<input type="hidden" name="op" value="{{ op }}">
+<p class="hint">{{ tr.msg("flows-new-place") }}</p>
+<label>{{ tr.msg("flows-name") }}
+<input name="name" required maxlength="{{ domain::limits::BOT_LABEL_MAX_CHARS }}" autocomplete="off" dir="auto" value="{{ fresh.name }}"></label>
+<div class="champ">
+<label for="partir">{{ tr.msg("flows-from") }}</label>
+<select id="partir" name="from">
+<option value="">{{ tr.msg("flows-from-nothing") }}</option>
+{%- for l in lines %}
+<option value="{{ l.id }}"{% if fresh.starts_from(&l.id) %} selected{% endif %}>{{ tr.with("flows-from-copy", l.name.as_str()) }}</option>
+{%- endfor %}
+</select>
+</div>
+{%- let typed = &fresh %}
+{%- let on = "nouveau" %}
+{% include "bot_flow_fields.html" %}
+<button class="btn-2">{{ tr.msg("flows-create") }}</button>
+</form>
+</details>
+{%- endif %}
+{%- endif %}
+{% endblock %}

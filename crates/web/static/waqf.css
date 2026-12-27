@@ -1154,3 +1154,17 @@ div[data-boutons] > [data-change=add] { margin-block-start: var(--u3); }
 .entrees-cherche :is(input, select), .listes-gerer input { display: block; inline-size: 100%; }
 .liste-gerer { display: flex; flex-wrap: wrap; gap: 0 var(--u2); align-items: end; }
 .liste-gerer > a { margin-block-end: var(--u5); font-size: var(--t-13); }
+
+/* Liste des parcours du bot (P5-T12a) : le rang, qui le voit, et ses deux flèches au bout de la ligne. */
+.parcours-liste > li { flex-direction: column; align-items: stretch; justify-content: start; gap: var(--u2); }
+.parcours-tete { display: flex; gap: var(--u4); align-items: flex-start; justify-content: space-between; }
+.parcours-tete > div:first-child { min-inline-size: 0; overflow-wrap: anywhere; }
+.parcours-tete h2 { margin: 0; font-size: var(--t-15); }
+.parcours-rang { color: var(--encre-3); font-variant-numeric: tabular-nums; }
+.parcours-liste p { margin: 0; color: var(--encre-2); font-size: var(--t-13); }
+.parcours-place { display: flex; flex: none; gap: var(--u1); }
+.parcours-place form { display: flex; }
+.parcours-place .icon-button { inline-size: var(--bouton); block-size: var(--bouton); border-radius: var(--angle); }
+.parcours-gestes { display: flex; flex-wrap: wrap; gap: var(--u1) var(--u4); }
+.parcours-liste .repli { margin-block-start: 0; }
+.parcours-liste form p { margin-block-end: var(--u3); }
