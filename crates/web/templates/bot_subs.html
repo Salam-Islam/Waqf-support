@@ -1,0 +1,106 @@
+{#- Sous-parcours du bot (P5-T12a3) : `subs` vient de la page. -#}
+<h2>{{ tr.msg("flows-subs") }}</h2>
+<p class="hint">{{ tr.msg("flows-subs-help") }}</p>
+{%- if !subs.lines.is_empty() %}
+<ul class="cles parcours-liste" role="list">
+{%- for l in subs.lines %}
+<li id="parcours-{{ l.id }}">
+<div class="parcours-tete">
+<div>
+<h3><bdi>{{ l.name }}</bdi></h3>
+<p>{{ tr.msg("flows-exits") }}{% for exit in l.exits %} « <bdi>{{ exit.name }}</bdi> »{% endfor %}</p>
+{%- if let Some(callers) = &l.callers %}
+<p>{{ tr.with("flows-sub-callers", callers.as_str()) }}</p>
+{%- endif %}
+</div>
+</div>
+{%- let told = &l.told %}
+{% include "bot_faults.html" %}
+<p class="parcours-gestes">
+<a href="/bot?flow={{ l.id }}">{{ tr.msg("flows-draw") }} <span class="visually-hidden"><bdi>{{ l.name }}</bdi></span></a>
+{%- if edits %}
+<a href="/bot/flows?from={{ l.id }}#nouveau-sous">{{ tr.msg("flows-copy") }} <span class="visually-hidden"><bdi>{{ l.name }}</bdi></span></a>
+{%- endif %}
+<span>{{ tr.with("flows-blocks", l.blocks) }}</span>
+</p>
+{%- if edits %}
+<details class="repli"{% if l.open %} open{% endif %}><summary>{{ tr.msg("flows-edit") }} <span class="visually-hidden"><bdi>{{ l.name }}</bdi></span></summary>
+<form class="response-form" hx-post="/bot/flows/edit" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="flow" value="{{ l.id }}">
+<input type="hidden" name="was" value="{{ l.settings }}">
+<label>{{ tr.msg("flows-sub-name") }}
+<input name="name" required maxlength="{{ domain::limits::BOT_LABEL_MAX_CHARS }}" autocomplete="off" dir="auto" value="{{ l.typed.name }}"{% if l.open %} aria-describedby="parcours-etat"{% endif %}></label>
+{%- for exit in l.typed.exits %}
+<label>{{ tr.with("flows-exit", loop.index) }}
+<input name="exit" required maxlength="{{ domain::limits::BOT_LABEL_MAX_CHARS }}" autocomplete="off" dir="auto" value="{{ exit }}"{% if l.open %} aria-describedby="parcours-etat"{% endif %}></label>
+{%- endfor %}
+<button class="btn-2">{{ tr.msg("flows-save") }}</button>
+</form>
+</details>
+<details class="repli"{% if l.exit.is_some() %} open{% endif %}><summary>{{ tr.msg("flows-exits-edit") }} <span class="visually-hidden"><bdi>{{ l.name }}</bdi></span></summary>
+{%- if l.room || l.exit.is_some() %}
+<form class="response-form" hx-post="/bot/flows/exit-add" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="flow" value="{{ l.id }}">
+<input type="hidden" name="was" value="{{ l.now }}">
+<label>{{ tr.msg("flows-exit-new") }}
+<input name="exit" required maxlength="{{ domain::limits::BOT_LABEL_MAX_CHARS }}" autocomplete="off" dir="auto" value="{{ l.exit.as_deref().unwrap_or_default() }}"{% if l.exit.is_some() %} aria-describedby="parcours-etat"{% endif %}></label>
+<button class="btn-2">{{ tr.msg("flows-exit-add") }}</button>
+</form>
+{%- endif %}
+{%- for exit in l.exits %}
+{%- if exit.removable %}
+<form hx-post="/bot/flows/exit-remove" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="flow" value="{{ l.id }}">
+<input type="hidden" name="was" value="{{ l.now }}">
+<input type="hidden" name="rank" value="{{ loop.index0 }}">
+<button class="btn-2 danger"><span>{{ tr.msg("flows-exit-remove") }} « <bdi>{{ exit.name }}</bdi> »</span></button>
+</form>
+{%- endif %}
+{%- endfor %}
+<p class="hint">{{ tr.msg("flows-exit-remove-help") }}</p>
+</details>
+{%- if l.callers.is_none() %}
+<details class="repli"><summary>{{ tr.msg("flows-remove") }} <span class="visually-hidden"><bdi>{{ l.name }}</bdi></span></summary>
+<form hx-post="/bot/flows/remove" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="flow" value="{{ l.id }}">
+<input type="hidden" name="was" value="{{ l.whole }}">
+<p>{{ tr.msg("flows-sub-remove-help") }}</p>
+<button class="btn-2 danger">{{ tr.msg("flows-sub-remove-do") }}</button>
+</form>
+</details>
+{%- else %}
+<p>{{ tr.msg("flows-sub-remove-first") }}</p>
+{%- endif %}
+{%- endif %}
+</li>
+{%- endfor %}
+</ul>
+{%- endif %}
+{%- if edits %}
+<details class="repli" id="nouveau-sous"{% if subs.open %} open{% endif %}><summary>{{ tr.msg("flows-sub-new") }}</summary>
+<form class="response-form" hx-post="/bot/flows/create" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="kind" value="sub">
+<input type="hidden" name="op" value="{{ sub_op }}">
+<label>{{ tr.msg("flows-sub-name") }}
+<input name="name" required maxlength="{{ domain::limits::BOT_LABEL_MAX_CHARS }}" autocomplete="off" dir="auto" value="{{ subs.fresh.name }}"{% if subs.refused %} aria-describedby="parcours-etat"{% endif %}></label>
+{%- if !subs.lines.is_empty() %}
+<div class="champ">
+<label for="partir-sous">{{ tr.msg("flows-from") }}</label>
+<select id="partir-sous" name="from">
+<option value="">{{ tr.msg("flows-sub-from-nothing") }}</option>
+{%- for l in subs.lines %}
+<option value="{{ l.id }}"{% if subs.fresh.starts_from(&l.id) %} selected{% endif %}>{{ tr.with("flows-from-copy", l.name.as_str()) }}</option>
+{%- endfor %}
+</select>
+</div>
+{%- endif %}
+<div class="champ">
+<label for="sorties">{{ tr.msg("flows-exits-new") }}</label>
+<textarea id="sorties" name="exit" rows="2" dir="auto" autocomplete="off" aria-describedby="{% if subs.refused %}parcours-etat {% endif %}sorties-aide">
+{{ subs.exits() }}</textarea>
+<p class="hint" id="sorties-aide">{{ tr.msg("flows-exits-new-help") }}{% if !subs.lines.is_empty() %} {{ tr.msg("flows-exits-copy-help") }}{% endif %}</p>
+</div>
+<button class="btn-2">{{ tr.msg("flows-sub-create") }}</button>
+</form>
+</details>
+{%- endif %}

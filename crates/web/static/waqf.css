@@ -1169,6 +1169,11 @@ div[data-boutons] > [data-change=add] { margin-block-start: var(--u3); }
 .parcours-gestes { display: flex; flex-wrap: wrap; gap: var(--u1) var(--u4); }
 .parcours-liste .repli { margin-block-start: 0; }
 .parcours-liste form p { margin-block-end: var(--u3); }
+.parcours-liste .repli > p { margin: 0 var(--u4) var(--u4); }
+.parcours-tete h3 { margin: 0; font-size: var(--t-15); }
+.parcours-liste .fautes h3 { margin: 0; font-size: var(--t-13); }
+.parcours-liste .fautes ul { margin: 0; padding-inline-start: var(--u4); list-style: disc; }
+.parcours-liste .fautes li { display: list-item; padding: 0; border: 0; font-size: var(--t-13); }
 .qui-reponse dl { margin: 0; }
 .qui-reponse dt { color: var(--encre-3); font-size: var(--t-12); }
 .qui-reponse dd { margin: 0 0 var(--u3); font-size: var(--t-14); overflow-wrap: anywhere; }

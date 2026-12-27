@@ -29,6 +29,7 @@ use crate::bot_gesture::{GONE, Refusal, decided};
 use crate::bot_layers::Layer;
 use crate::bot_lists::go;
 use crate::bot_page::LANGUAGES;
+use crate::bot_subs::{self, Change, Subs};
 use crate::bot_who::{Answer as Answered, Follows, Visitor, Who, who};
 use crate::help_history::parameter;
 use crate::inbox::Nav;
@@ -41,14 +42,16 @@ const CHANNELS: [(Channel, &str, &str); 2] =
 
 /// Un formulaire de parcours, tel que tapé : montré à nouveau après un refus.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct Typed {
-    name: String,
+pub(crate) struct Typed {
+    pub(crate) name: String,
     channels: Vec<String>,
     languages: Vec<String>,
     /// Une page par ligne.
     pages: String,
     /// Le parcours à recopier ; vide : aucun.
-    from: String,
+    pub(crate) from: String,
+    /// Les sorties d'un sous-parcours, telles que tapées ; vide : le formulaire d'un parcours.
+    pub(crate) exits: Vec<String>,
 }
 
 impl Typed {
@@ -64,13 +67,31 @@ impl Typed {
             languages: all("language"),
             pages: one("pages"),
             from: one("from"),
+            exits: all("exit"),
         }
     }
 
+    /// Un formulaire neuf, à partir de ce parcours ; vide : de rien.
+    pub(crate) fn copying(from: &str) -> Self {
+        Self { from: from.to_owned(), ..Self::default() }
+    }
+
+    /// Un sous-parcours sans nom, avec cette sortie.
+    pub(crate) fn leaving(exit: String) -> Self {
+        Self { exits: vec![exit], ..Self::default() }
+    }
+
     /// Le formulaire d'un parcours tel qu'il est gardé.
-    fn of(flow: &Flow) -> Self {
+    pub(crate) fn of(flow: &Flow) -> Self {
         let name = flow.name.as_str().to_owned();
-        let FlowKind::Main(trigger) = &flow.kind else { return Self { name, ..Self::default() } };
+        let trigger = match &flow.kind {
+            FlowKind::Main(trigger) => trigger,
+            FlowKind::Sub { exits } => {
+                let exits = exits.iter().map(|exit| exit.as_str().to_owned()).collect();
+                return Self { name, exits, ..Self::default() };
+            }
+            FlowKind::Default => return Self { name, ..Self::default() },
+        };
         let channels = CHANNELS.iter().filter(|(channel, ..)| trigger.channels.contains(channel));
         let pages: Vec<&str> = trigger.paths.iter().map(PathPrefix::as_str).collect();
         Self {
@@ -78,7 +99,7 @@ impl Typed {
             channels: channels.map(|(_, code, _)| (*code).to_owned()).collect(),
             languages: trigger.locales.iter().map(|locale| locale.as_str().to_owned()).collect(),
             pages: pages.join("\n"),
-            from: String::new(),
+            ..Self::default()
         }
     }
 
@@ -140,7 +161,7 @@ impl Typed {
         self.languages.iter().any(|typed| typed == code)
     }
 
-    fn starts_from(&self, id: &u32) -> bool {
+    pub(crate) fn starts_from(&self, id: &u32) -> bool {
         self.from == id.to_string()
     }
 }
@@ -163,14 +184,14 @@ fn offered(trigger: Option<&Trigger>) -> Vec<Locale> {
 }
 
 /// L'état de ce que montre la page, en un mot qu'elle renvoie : changé entre-temps, le mot n'est plus le même.
-fn seal(state: &impl Debug) -> String {
+pub(crate) fn seal(state: &impl Debug) -> String {
     let mut hasher = DefaultHasher::new();
     format!("{state:?}").hash(&mut hasher);
     format!("{:016x}", hasher.finish())
 }
 
 /// Le nom et le déclencheur : corriger un bloc du parcours n'en gêne pas le réglage.
-fn settings(flow: &Flow) -> String {
+pub(crate) fn settings(flow: &Flow) -> String {
     seal(&(&flow.name, &flow.kind))
 }
 
@@ -184,11 +205,16 @@ fn order(graph: &Graph) -> String {
     ids.join(" ")
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum New {
+    Main,
+    Default,
+    Sub,
+}
+
 /// Ce que demande un formulaire.
 enum Asked {
-    Create {
-        default: bool,
-    },
+    Create(New),
     Edit {
         flow: FlowId,
         was: String,
@@ -203,6 +229,11 @@ enum Asked {
         flow: FlowId,
         was: String,
     },
+    Exit {
+        flow: FlowId,
+        was: String,
+        change: Change,
+    },
 }
 
 impl Asked {
@@ -212,10 +243,18 @@ impl Asked {
         };
         let flow = || FlowId::new(field("flow")?.parse().ok()?).ok();
         Some(match gesture {
-            "create" => Self::Create { default: field("kind")? == "default" },
+            "create" => Self::Create(match field("kind")?.as_str() {
+                "default" => New::Default,
+                "sub" => New::Sub,
+                _ => New::Main,
+            }),
             "edit" => Self::Edit { flow: flow()?, was: field("was")? },
             "up" | "down" => Self::Move { flow: flow()?, up: gesture == "up", was: field("was")? },
             "remove" => Self::Remove { flow: flow()?, was: field("was")? },
+            "exit-add" => Self::Exit { flow: flow()?, was: field("was")?, change: Change::Add },
+            "exit-remove" => {
+                Self::Exit { flow: flow()?, was: field("was")?, change: Change::Remove(field("rank")?.parse().ok()?) }
+            }
             _ => return None,
         })
     }
@@ -223,14 +262,16 @@ impl Asked {
     /// La phrase d'un geste gardé.
     fn done(&self) -> &'static str {
         match self {
-            Self::Create { .. } | Self::Edit { .. } => "flows-saved",
+            Self::Create(_) | Self::Edit { .. } => "flows-saved",
             Self::Move { .. } => "flows-moved",
             Self::Remove { .. } => "flows-removed",
+            Self::Exit { change: Change::Add, .. } => "flows-exit-added",
+            Self::Exit { change: Change::Remove(_), .. } => "flows-exit-removed",
         }
     }
 }
 
-fn refused(key: &'static str) -> Refusal {
+pub(crate) fn refused(key: &'static str) -> Refusal {
     Refusal(StatusCode::UNPROCESSABLE_ENTITY, key)
 }
 
@@ -240,12 +281,13 @@ fn plan(graph: &Graph, asked: &Asked, (typed, allowed): (&Typed, &AllowedLinks))
     let find = |id: FlowId| graph.flows().iter().find(|flow| flow.id == id);
     match asked {
         // Une autre personne vient de le créer.
-        Asked::Create { default: true } if graph.flows().iter().any(|flow| flow.kind == FlowKind::Default) => Ok(None),
-        Asked::Create { default } => {
+        Asked::Create(New::Default) if graph.flows().iter().any(|flow| flow.kind == FlowKind::Default) => Ok(None),
+        Asked::Create(New::Sub) => bot_subs::create(graph, typed.label().map_err(refused)?, typed).map(Some),
+        Asked::Create(new) => {
             let name = typed.label().map_err(refused)?;
-            let kind = match default {
-                true => FlowKind::Default,
-                false => FlowKind::Main(typed.trigger(None, allowed).map_err(refused)?),
+            let kind = match new {
+                New::Main => FlowKind::Main(typed.trigger(None, allowed).map_err(refused)?),
+                New::Default | New::Sub => FlowKind::Default,
             };
             if typed.from.is_empty() {
                 return Ok(Some(GraphOp::NewFlow { name, kind }));
@@ -255,17 +297,24 @@ fn plan(graph: &Graph, asked: &Asked, (typed, allowed): (&Typed, &AllowedLinks))
             Ok(Some(GraphOp::CopyFlow { from, name, kind }))
         }
         Asked::Edit { flow, was } => {
-            let flow = find(*flow).ok_or(changed("flows-gone-kept"))?;
+            let gone = if typed.exits.is_empty() { "flows-gone-kept" } else { "flows-sub-gone-kept" };
+            let flow = find(*flow).ok_or(changed(gone))?;
             let name = typed.label().map_err(refused)?;
             let kind = match &flow.kind {
                 FlowKind::Main(old) => FlowKind::Main(typed.trigger(Some(old), allowed).map_err(refused)?),
-                other => other.clone(),
+                FlowKind::Sub { exits } => {
+                    // Ses sorties ont pu changer de nombre ou de place : le dire d'abord.
+                    let stale = |key| if settings(flow) == *was { refused(key) } else { changed("flows-sub-changed") };
+                    FlowKind::Sub { exits: bot_subs::renamed(exits, typed).map_err(stale)? }
+                }
+                FlowKind::Default => FlowKind::Default,
             };
             if (&name, &kind) == (&flow.name, &flow.kind) {
                 return Ok(None);
             }
             if settings(flow) != *was {
-                return Err(changed("flows-changed"));
+                let sub = matches!(flow.kind, FlowKind::Sub { .. });
+                return Err(changed(if sub { "flows-sub-changed" } else { "flows-changed" }));
             }
             Ok(Some(GraphOp::SetFlow { id: flow.id, name, kind }))
         }
@@ -286,7 +335,11 @@ fn plan(graph: &Graph, asked: &Asked, (typed, allowed): (&Typed, &AllowedLinks))
             if flow.kind == FlowKind::Default {
                 return Err(refused("flows-keep-default"));
             }
-            if public(graph).len() == 1 {
+            if matches!(flow.kind, FlowKind::Sub { .. }) {
+                if !bot_subs::callers(graph, flow.id).is_empty() {
+                    return Err(refused("flows-sub-called"));
+                }
+            } else if public(graph).len() == 1 {
                 return Err(refused("flows-last"));
             }
             if seal(flow) != *was {
@@ -294,18 +347,28 @@ fn plan(graph: &Graph, asked: &Asked, (typed, allowed): (&Typed, &AllowedLinks))
             }
             Ok(Some(GraphOp::RemoveFlow { id: flow.id }))
         }
+        Asked::Exit { flow, was, change } => {
+            let gone = if *change == Change::Add { "flows-sub-gone-kept" } else { "flows-gone" };
+            let flow = find(*flow).ok_or(changed(gone))?;
+            if settings(flow) != *was {
+                return Err(changed("flows-exits-changed"));
+            }
+            bot_subs::exit(flow, *change, typed).map(Some).map_err(refused)
+        }
     }
 }
 
 /// Ce que dit la page après un geste.
 #[derive(Default)]
-struct Answer {
+pub(crate) struct Answer {
     /// Clé, et si c'est un refus.
     says: Option<(&'static str, bool)>,
     /// Le parcours visé ; `None` : le nouveau.
-    flow: Option<FlowId>,
+    pub(crate) flow: Option<FlowId>,
+    /// Le nom refusé d'une sortie à ajouter à ce parcours.
+    pub(crate) exit: Option<String>,
     /// La saisie refusée d'un formulaire de parcours, et l'état qu'elle avait vu ; `None` : à partir de celui d'aujourd'hui.
-    typed: Option<(Typed, Option<String>)>,
+    pub(crate) typed: Option<(Typed, Option<String>)>,
     /// Déplacé vers le haut (`true`) ou le bas : le clavier reste sur la même flèche.
     moved: Option<bool>,
 }
@@ -351,7 +414,7 @@ struct FlowsPage<'a> {
     /// Une flèche reprend le clavier : la phrase ne le prend pas.
     moved: bool,
     lines: Vec<Line>,
-    subs: Vec<(u32, String, usize)>,
+    subs: Subs,
     order: String,
     no_default: bool,
     /// Le formulaire d'un nouveau parcours, et s'il est ouvert.
@@ -366,6 +429,7 @@ struct FlowsPage<'a> {
     op: String,
     /// Celui de « Le créer » : deux formulaires ne passent pas pour le même geste renvoyé.
     default_op: String,
+    sub_op: String,
 }
 
 fn choices(locales: &[Locale], tr: &i18n::Tr<'_>) -> Vec<Choice> {
@@ -416,7 +480,7 @@ async fn show(
     (status, mut answer): (StatusCode, Answer),
 ) -> Response {
     let Ok(cap) = can_follow_bot(principal) else { return StatusCode::NOT_FOUND.into_response() };
-    let (Some(op), Some(default_op)) = (fresh_op(), fresh_op()) else {
+    let (Some(op), Some(default_op), Some(sub_op)) = (fresh_op(), fresh_op(), fresh_op()) else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
     let allowed = &state.settings.allowed_links;
@@ -445,21 +509,20 @@ async fn show(
         let ranks = graph.into_iter().flat_map(|graph| (0..public(graph).len()).map(move |rank| (graph, rank)));
         let lines: Vec<Line> = ranks.filter_map(|at| line(at, &faults, &mut answer, &tr)).collect();
         // Ce qui reste à montrer d'une saisie refusée : celle d'un nouveau parcours, ou d'un parcours supprimé entre-temps.
+        let subs = Subs::new(graph, &faults, (&mut answer, from.as_deref()), &tr);
         let typed = answer.typed.take().map(|(typed, _)| typed);
         let from = from.filter(|from| lines.iter().any(|line| line.id.to_string() == *from));
         let fresh_open = typed.is_some() || from.is_some();
-        let flows = graph.map(Graph::flows).unwrap_or_default().iter();
-        let subs = flows.filter(|flow| matches!(flow.kind, FlowKind::Sub { .. }));
         let pages: Vec<String> = allowed.pages().iter().map(address).collect();
         render(&FlowsPage {
             edits: can_edit_bot(principal).is_ok(),
             says: answer.says,
             moved: lines.iter().any(|line| line.arrows.iter().any(|arrow| arrow.focus)),
             no_default: lines.iter().all(|line| line.main),
-            subs: subs.map(|flow| (flow.id.get(), flow.name.as_str().to_owned(), flow.blocks.len())).collect(),
+            subs,
             lines,
             order: graph.map(order).unwrap_or_default(),
-            fresh: typed.unwrap_or_else(|| Typed { from: from.unwrap_or_default(), ..Typed::default() }),
+            fresh: typed.unwrap_or_else(|| Typed::copying(&from.unwrap_or_default())),
             fresh_open,
             languages: choices(&offered(None), &tr),
             who,
@@ -467,6 +530,7 @@ async fn show(
             starts: pages.join(separators(&tr).0),
             op: op.as_uuid().to_string(),
             default_op: default_op.as_uuid().to_string(),
+            sub_op: sub_op.as_uuid().to_string(),
             tr,
             nav,
             csrf_token,
@@ -525,7 +589,7 @@ pub(crate) async fn gesture(
     let Ok(cap) = can_edit_bot(&principal) else { return StatusCode::FORBIDDEN.into_response() };
     let Some(asked) = Asked::read(&gesture, &form) else { return StatusCode::BAD_REQUEST.into_response() };
     // Renvoyée après une coupure, une création garde son numéro : jamais deux parcours. Les autres gestes se reconnaissent à `was`.
-    let op = if let Asked::Create { .. } = asked {
+    let op = if let Asked::Create(_) = asked {
         let typed = parameter(std::str::from_utf8(&form).ok(), "op");
         let Some(op) = typed.and_then(|op| BotOpId::parse(&op).ok()) else {
             return StatusCode::BAD_REQUEST.into_response();
@@ -536,14 +600,14 @@ pub(crate) async fn gesture(
         op
     };
     let mut typed = Typed::read(&form);
-    if let Asked::Create { default: true } = asked {
+    if let Asked::Create(New::Default) = asked {
         typed = Typed { name: state.i18n.negotiate(&headers).msg("flows-default-name"), ..Typed::default() };
     }
     let done = write(&state, &cap, op, (&asked, &typed)).await;
     let says = |key, wrong| Some((key, wrong));
     let answer = match (done, &asked) {
         // Le nouveau parcours s'ouvre dans l'éditeur, à dessiner.
-        (Ok(Written::Now(Some(after))), Asked::Create { default: false }) => {
+        (Ok(Written::Now(Some(after))), Asked::Create(New::Main | New::Sub)) => {
             return go(&format!("/bot?flow={}", after.next_flow().saturating_sub(1)));
         }
         (Ok(Written::Before), _) => (StatusCode::OK, Answer { says: says("flows-before", false), ..Answer::default() }),
@@ -556,9 +620,13 @@ pub(crate) async fn gesture(
             // Une saisie qui en remplace une autre se redemande une fois, à partir de l'état désormais montré.
             let was = if status == StatusCode::CONFLICT { None } else { Some(was.clone()) };
             let typed = Some((typed, was));
-            (status, Answer { says: says(key, true), flow: Some(*flow), typed, moved: None })
+            (status, Answer { says: says(key, true), flow: Some(*flow), typed, ..Answer::default() })
         }
-        (Err(Refusal(status, key)), Asked::Create { default: false }) => {
+        (Err(Refusal(status, key)), Asked::Exit { flow, change: Change::Add, .. }) => {
+            let exit = typed.exits.into_iter().next();
+            (status, Answer { says: says(key, true), flow: Some(*flow), exit, ..Answer::default() })
+        }
+        (Err(Refusal(status, key)), Asked::Create(New::Main | New::Sub)) => {
             (status, Answer { says: says(key, true), typed: Some((typed, None)), ..Answer::default() })
         }
         (Err(Refusal(status, key)), _) => (status, Answer { says: says(key, true), ..Answer::default() }),

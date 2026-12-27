@@ -272,7 +272,7 @@
 {%- if edits %}
 <div class="champ">
 <label for="suite-{{ sheet.id }}-{{ way.rank }}"><span id="sortie-{{ sheet.id }}-{{ way.rank }}" class="visually-hidden">{% if !way.inputs.is_empty() %}{{ label }} : {% else %}{% for text in way.said %}{% if loop.first %}{% for part in text.parts %}{{ part.text }}{% endfor %} : {% endif %}{% endfor %}{% endif %}</span>{{ tr.msg("way-to") }}</label>
-<select id="suite-{{ sheet.id }}-{{ way.rank }}" data-suite data-de="{{ sheet.id }}" data-rang="{{ way.rank }}" data-etait="{% if let Some(to) = way.to %}{{ to.id }}{% endif %}">
+<select id="suite-{{ sheet.id }}-{{ way.rank }}" data-suite data-de="{{ sheet.id }}" data-rang="{{ way.rank }}"{% if let Some(name) = &way.name %} data-nom="{{ name }}"{% endif %} data-etait="{% if let Some(to) = way.to %}{{ to.id }}{% endif %}">
 {%- if let Some(to) = way.to %}<option value="{{ to.id }}" selected>{{ to.title }}</option>{% else %}<option value="" selected>{{ tr.msg("way-free") }}</option>{% endif -%}
 </select>
 </div>

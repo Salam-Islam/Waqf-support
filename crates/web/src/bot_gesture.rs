@@ -23,7 +23,8 @@ use store::bot::{self, BotStoreError};
 use store::bot_layout::{self, Offset, Offsets};
 use store::bot_undo::{self, Outcome, Way};
 
-use crate::bot_choices::offered;
+use crate::bot_canvas::named_exit;
+use crate::bot_choices::{offered, sub_end};
 use crate::bot_fields::{Field, NOT_OFFERED, Questions, Refused, Rework, changed, reworked, seal, value};
 use crate::bot_new::New;
 use crate::i18n::Tr;
@@ -41,14 +42,14 @@ enum Asked {
     /// La sortie `exit` mène à `to` ; `was` : où elle menait à l'écran.
     Link {
         from: BlockId,
-        exit: usize,
+        exit: Exit,
         was: Option<BlockId>,
         to: Option<BlockId>,
     },
     /// Un bloc neuf posé sur cette sortie.
     Add {
         from: BlockId,
-        exit: usize,
+        exit: Exit,
         was: Option<BlockId>,
         new: New,
         address: String,
@@ -70,6 +71,12 @@ enum Asked {
     Place(Offsets),
     /// Annuler ou rétablir le geste de cette révision, la dernière à l'écran.
     Step(Way, u64),
+}
+
+/// La sortie d'un bloc : son rang, et pour un sous-parcours appelé le nom que montrait la page. En retirer une décale les suivantes.
+struct Exit {
+    rank: usize,
+    name: String,
 }
 
 /// Où mène une sortie, tel qu'écrit dans la page : un numéro, ou rien.
@@ -105,7 +112,10 @@ impl Asked {
         }
         let op = BotOpId::parse(&field("op")?).ok()?;
         let block = || BlockId::new(field("block")?.parse().ok()?).ok();
-        let exit = || field("exit")?.parse().ok();
+        let exit = || {
+            let name = field("name").unwrap_or_default().into_owned();
+            Some(Exit { rank: field("exit")?.parse().ok()?, name })
+        };
         let was = || target(&field("was")?);
         let asked = match field("gesture")?.as_ref() {
             "set" => Self::Set {
@@ -192,10 +202,18 @@ fn kind_of(graph: &Graph, id: BlockId) -> Option<&BlockKind> {
     blocks.find(|block| block.id == id).map(|block| &block.kind)
 }
 
-/// La sortie mène encore là où la page le montrait.
-fn unchanged(graph: &Graph, from: BlockId, exit: usize, was: Option<BlockId>) -> Result<(), Refusal> {
-    let now = kind_of(graph, from).and_then(|kind| kind.exits().get(exit).copied());
-    if now == Some(was) { Ok(()) } else { Err(GONE) }
+/// La sortie est encore celle que montrait la page, et mène encore là où elle le montrait.
+fn unchanged(graph: &Graph, from: BlockId, exit: &Exit, was: Option<BlockId>) -> Result<(), Refusal> {
+    let kind = kind_of(graph, from).ok_or(GONE)?;
+    let same = kind.called().and_then(|flow| named_exit(graph, flow, exit.rank)).unwrap_or_default() == exit.name;
+    if same && kind.exits().get(exit.rank) == Some(&was) { Ok(()) } else { Err(GONE) }
+}
+
+/// La fin choisie est encore une sortie du sous-parcours où est le bloc `at`.
+fn still_ends(graph: &Graph, at: BlockId, choice: &str) -> Result<(), Refusal> {
+    let flow = graph.flows().iter().find(|flow| flow.blocks.iter().any(|block| block.id == at)).ok_or(GONE)?;
+    let (rank, name) = sub_end(choice).ok_or(NOT_OFFERED)?;
+    if named_exit(graph, flow.id, rank) == Some(name) { Ok(()) } else { Err(NOT_OFFERED.into()) }
 }
 
 /// Le geste à écrire dans `draft` ; `None` : c'est déjà fait (même texte, même lien). `name` : le nom d'une réponse neuve.
@@ -204,22 +222,30 @@ fn plan(draft: &GraphDraft, asked: &Asked, (allowed, name): (&AllowedLinks, &str
     match asked {
         // Décidés avant : `step_back` remet le graphe gardé, et une place n'est pas dans le graphe.
         Asked::Step(..) | Asked::Place(_) | Asked::Start => Err(GONE),
-        Asked::Set { block, field, was, typed } => set(graph, (*block, *field), (was, typed), allowed),
+        Asked::Set { block, field, was, typed } => {
+            if matches!((field, kind_of(graph, *block)), (Field::Cited, Some(BlockKind::SubEnd { .. }))) {
+                still_ends(graph, *block, typed)?;
+            }
+            set(graph, (*block, *field), (was, typed), allowed)
+        }
         Asked::Link { from, exit, was, to } => {
-            if unchanged(graph, *from, *exit, *to).is_ok() {
+            if unchanged(graph, *from, exit, *to).is_ok() {
                 return Ok(None);
             }
-            unchanged(graph, *from, *exit, *was)?;
-            Ok(Some(GraphOp::Link { from: *from, exit: *exit, to: *to }))
+            unchanged(graph, *from, exit, *was)?;
+            Ok(Some(GraphOp::Link { from: *from, exit: exit.rank, to: *to }))
         }
         Asked::Add { from, exit, was, new, address } => {
-            unchanged(graph, *from, *exit, *was)?;
+            if *new == New::End {
+                still_ends(graph, *from, address)?;
+            }
+            unchanged(graph, *from, exit, *was)?;
             // Ce qui suivait resterait sans chemin.
             if new.ends() && was.is_some() {
                 return Err(Refused("gesture-ends").into());
             }
             let kind = new.block(address, name, (graph, allowed))?;
-            Ok(Some(GraphOp::InsertBlock { from: *from, exit: *exit, kind }))
+            Ok(Some(GraphOp::InsertBlock { from: *from, exit: exit.rank, kind }))
         }
         Asked::Buttons { block, rework, was } => {
             let Some(BlockKind::Buttons { text, buttons }) = kind_of(graph, *block) else { return Err(GONE) };
@@ -283,7 +309,8 @@ async fn wanted<'a>(conn: &mut PgConnection, asked: &'a Asked) -> Result<Option<
         _ => kind_of(draft.graph(), *block).and_then(New::chosen),
     };
     let flow = draft.graph().flows().iter().find(|flow| flow.blocks.iter().any(|b| b.id == *block)).map(|flow| flow.id);
-    Ok(new.map(|new| Wanted { new, flow, choice }))
+    // Une fin se cherche dans le bot : `plan` la vérifie sur ce qu'il change.
+    Ok(new.filter(|new| *new != New::End).map(|new| Wanted { new, flow, choice }))
 }
 
 /// Une image encore rangée et lisible ; sa copie peut se préparer encore, ce que la vérification signale.

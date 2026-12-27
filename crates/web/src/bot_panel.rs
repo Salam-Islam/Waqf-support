@@ -9,7 +9,7 @@ use domain::bot::graph::{Block, BlockId, BlockKind, Channel, FlowId, FlowKind, G
 use domain::richtext::{Inline, authored_line};
 use domain::{Locale, ResponseId, limits};
 
-use crate::bot_canvas::{Look, Part, Reader};
+use crate::bot_canvas::{Look, Part, Reader, named_exit};
 use crate::bot_faults::{Faults, Told};
 use crate::bot_fields::{ANSWERS, Field, Questions, SKIPS, seal, value as field_value};
 use crate::bot_gesture::targets;
@@ -72,6 +72,8 @@ pub(crate) struct Way {
     pub(crate) inputs: Vec<Input>,
     /// Rang de la sortie.
     pub(crate) rank: usize,
+    /// Son nom, pour une sortie de sous-parcours : `bot_gesture` le compare.
+    pub(crate) name: Option<String>,
     pub(crate) to: Option<Go>,
 }
 
@@ -352,6 +354,7 @@ impl Reader<'_> {
                 said: names.next().unwrap_or_default(),
                 inputs: self.inputs(kind, edits, |l| Field::Button(rank, l)),
                 rank,
+                name: kind.called().and_then(|flow| named_exit(self.graph, flow, rank)).map(str::to_owned),
                 to: to.and_then(|id| self.block(id)),
             });
             let leads_here = |other: &&Block| other.kind.exits().contains(&Some(block.id));
