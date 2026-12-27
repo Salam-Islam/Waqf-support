@@ -857,11 +857,10 @@ async fn ac_p5_t7_call_and_end_a_sub_flow() -> R {
     for (n, block, kind, address) in
         [(1, "9", "end", "0:Réglé"), (2, "20", "call", "2"), (3, "20", "end", "2:Autre"), (4, "9", "call", "1")]
     {
-        assert_eq!(
-            bench.shape(n, block, &add(kind, address)).await?.0,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "{kind} {address}"
-        );
+        let (status, html) = bench.shape(n, block, &add(kind, address)).await?;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{kind} {address}");
+        // Pas offert là : refusé pour cela, avant de chercher ce que donnerait le bot.
+        assert!(html.contains("Ce choix n’est plus disponible"), "{kind} {address} : {html}");
     }
     assert_eq!(bench.gestures().await?, 0);
     let (status, html) = bench.shape(5, "20", &add("end", "0:Réglé")).await?;
