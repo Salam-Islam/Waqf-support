@@ -384,6 +384,16 @@ mod tests {
 
     const ARTICLE: &str = "0193b5f0-0000-7000-8000-0000000000a1";
 
+    /// Une langue servie que la page ne parle pas : son visiteur en choisit une autre, il ne lit pas une page sans texte.
+    #[test]
+    fn ac_p5_t12_unspoken_language_is_not_kept() -> Result<(), domain::LocaleError> {
+        let [fr, de, ar] = ["fr", "de", "ar"].map(Locale::parse);
+        let (fr, de, ar) = (fr?, de?, ar?);
+        assert_eq!(spoken(&[fr, de, ar]), [fr, ar]);
+        assert_eq!(spoken(&[de]), []);
+        Ok(())
+    }
+
     /// P5-T15g : une carte dit son titre et son résumé comme du texte, et tient dans ce que compte le domaine ; sans carte, il ne
     /// reste aucune ligne vide.
     #[test]
