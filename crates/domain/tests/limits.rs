@@ -472,3 +472,9 @@ fn ac_p5_t7_layout_limit_matches_migration() {
     let bounds = format!("BETWEEN -{0} AND {0}", limits::BOT_LAYOUT_OFFSET_MAX);
     assert_eq!(sql.matches(&bounds).count(), 2);
 }
+
+/// Un nom, des cases et dix pages, encodés, tiennent.
+#[test]
+fn ac_p5_t12_flow_form_limit() {
+    assert_eq!(limits::BOT_FLOW_FORM_MAX_BYTES, 16_384); // 16 Kio, P5-T12a
+}

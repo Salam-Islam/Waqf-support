@@ -567,6 +567,7 @@ mod tests {
         let nasty = "\"'<&>".repeat(20);
         let rich =
             "**\"<\"**\n\n- a\n- [a](https://example.org/aide/a)\n\n1. b\n2. [c](https://example.org/aide/b)\n\na\nb";
+        let rich = format!("{rich}{}", "\n[a](https://example.org/aide/a)".repeat(8));
         let mut json: serde_json::Value = serde_json::from_slice(EXAMPLE)?;
         let blocks = json.pointer_mut("/flows/0/blocks").and_then(|b| b.as_array_mut()).ok_or("blocs")?;
         let short = "\"'<&>".repeat(4);

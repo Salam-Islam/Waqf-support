@@ -116,7 +116,7 @@ fn ac_p5_t1_text_limits_exact_and_plus_one() {
     assert_eq!(Message::parse(&"é".repeat(limits::BOT_MESSAGE_MAX_CHARS + 1)), Err(too_long));
     assert_eq!((limits::BOT_LABEL_MAX_CHARS, limits::BOT_MESSAGE_MAX_CHARS), (60, 300));
 
-    // Texte d'une réponse pour le bot : 1 200 caractères et 3 liens (bibliothèque de réponses).
+    // Texte d'une réponse pour le bot : 1 200 caractères et 10 liens (bibliothèque de réponses).
     let allowed = AllowedLinks::parse(&["example.org/aide"]).unwrap();
     let answer = |text: &str| ResponseText::parse(text, TextKind::Common, &allowed);
     assert!(answer(&"a".repeat(limits::BOT_ANSWER_MAX_CHARS)).is_ok());

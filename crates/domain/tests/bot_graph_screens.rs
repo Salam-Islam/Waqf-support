@@ -168,8 +168,8 @@ fn ac_p5_t4_screens_follow_the_walk() {
     assert_eq!(shape(&views[4]), pairs(&[("WriteTeam", "form:solved"), ("Restart", "#0")]));
 }
 
-/// Une réponse porte le nom du bouton qui y mène, même après un message, dans la langue de la page ; deux boutons : le
-/// premier ; sans bouton : aucun nom.
+/// Une réponse porte le nom du bouton qui y mène, même après un message, dans la langue de la page ; deux libellés, ou un
+/// chemin sans bouton : aucun nom, jamais celui d'un bouton qu'il n'a pas touché.
 #[test]
 fn ac_p5_t9_answer_named_after_its_button() {
     let said = text("Voilà.");
@@ -183,12 +183,33 @@ fn ac_p5_t9_answer_named_after_its_button() {
     };
     let button = |label: &str| Some(label.to_owned());
     assert_eq!(names(&sample()), [button("Compte"), button("Appel")]);
+    let two = |first: &str, second: &str| {
+        let buttons = vec![tap(first, Some(3)), tap(second, Some(3))];
+        let main = vec![
+            block(1, BlockKind::Start { next: Some(b(2)) }),
+            block(2, BlockKind::Buttons { text: say("Quoi ?"), buttons }),
+            block(3, answer()),
+        ];
+        Graph::new(vec![flow(1, FlowKind::Default, main)]).unwrap()
+    };
+    assert_eq!(names(&two("Un", "Un")), [button("Un")]);
+    assert_eq!(names(&two("Un", "Deux")), [None]);
+    // Un bouton et une question mènent à la même réponse : la question n'a pas de libellé.
+    let ask = BlockKind::Question {
+        name: AnswerName::parse("Ville").unwrap(),
+        answer: AnswerKind::ShortText,
+        text: say("Quelle ville ?"),
+        fallback: Texts::new(Vec::new()).unwrap(),
+        received: Some(b(3)),
+        skipped: Skip::To(None),
+    };
     let main = vec![
         block(1, BlockKind::Start { next: Some(b(2)) }),
-        block(2, BlockKind::Buttons { text: say("Quoi ?"), buttons: vec![tap("Un", Some(3)), tap("Deux", Some(3))] }),
+        block(2, BlockKind::Buttons { text: say("Quoi ?"), buttons: vec![tap("Un", Some(3)), tap("Deux", Some(4))] }),
         block(3, answer()),
+        block(4, ask),
     ];
-    assert_eq!(names(&Graph::new(vec![flow(1, FlowKind::Default, main)]).unwrap()), [button("Un")]);
+    assert_eq!(names(&Graph::new(vec![flow(1, FlowKind::Default, main)]).unwrap()), [None]);
     let alone = vec![block(1, BlockKind::Start { next: Some(b(2)) }), block(2, answer())];
     assert_eq!(names(&Graph::new(vec![flow(1, FlowKind::Default, alone)]).unwrap()), [None]);
 }

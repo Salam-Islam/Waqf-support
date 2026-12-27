@@ -98,7 +98,7 @@ pub enum Body {
     Buttons(Vec<Word>),
     /// Question au visiteur : le bloc qui la pose, la forme de la réponse, l'intitulé.
     Question { id: BlockId, answer: AnswerKind, text: Vec<Word> },
-    /// Le bouton de l'équipe qui y mène, le premier trouvé (aucun : le parcours y va seul), et le texte de la réponse.
+    /// Le libellé que touche le visiteur pour y venir, s'il est le même par tous les chemins, et le texte de la réponse.
     Answer(Option<String>, Vec<richtext::Block>),
     /// Les réponses à relire et à envoyer vers une liste, puis ce remerciement.
     List(Vec<Word>),
@@ -191,8 +191,8 @@ pub fn screens<'a>(
     let mut found = Found::default();
     found.rank(key(start(graph, root).ok_or(ScreensError::NoFlow)?));
     let (mut views, mut weight) = (Vec::new(), 0);
-    // Un écran se découvre par un bouton d'un écran d'avant : son nom est connu quand vient son tour.
-    let mut names: BTreeMap<usize, String> = BTreeMap::new();
+    // Le bouton de l'équipe qui mène à chaque écran ; aucun si un chemin y va autrement ou par un autre libellé.
+    let mut names: BTreeMap<usize, Option<String>> = BTreeMap::from([(0, None)]);
     // Finit : chaque écran pèse au moins `VIEW`, et le poids est borné.
     while let Some((screen, passed)) = found.order.get(views.len()).cloned() {
         let here = views.len();
@@ -203,8 +203,7 @@ pub fn screens<'a>(
             Screen::Solved(_) | Screen::Team(_) => Vec::new(),
         };
         let body = match screen {
-            Screen::Block(at) => body(&blocks, at.block, *locale, &answer, names.remove(&here))
-                .ok_or(ScreensError::Unshowable(at.block))?,
+            Screen::Block(at) => body(&blocks, at.block, *locale, &answer).ok_or(ScreensError::Unshowable(at.block))?,
             Screen::Solved(_) => Body::Solved,
             Screen::Team(_) => Body::Team,
         };
@@ -225,10 +224,14 @@ pub fn screens<'a>(
                 (Screen::Team(origin), passed) if passed.is_empty() => Go::Form(origin),
                 next => Go::Screen(found.rank(next)),
             };
-            if let (Choice::Own(_, label), Go::Screen(to)) = (&choice, &go) {
-                names.entry(*to).or_insert_with(|| label.clone());
-            }
             if go != Go::Screen(here) {
+                if let Go::Screen(to) = go {
+                    let label = if let Choice::Own(_, label) = &choice { Some(label.clone()) } else { None };
+                    let name = names.entry(to).or_insert_with(|| label.clone());
+                    if *name != label {
+                        *name = None;
+                    }
+                }
                 choices.push((choice, go));
             }
         }
@@ -245,6 +248,15 @@ pub fn screens<'a>(
             return Err(ScreensError::TooLarge);
         }
         views.push(view);
+    }
+    for (rank, view) in views.iter_mut().enumerate() {
+        if let Body::Answer(title, _) = &mut view.body {
+            *title = names.remove(&rank).flatten();
+            weight += title.as_deref().map_or(0, written);
+        }
+    }
+    if weight > limits::BOT_TABLE_MAX_BYTES {
+        return Err(ScreensError::TooLarge);
     }
     Ok(Screens { views, weight })
 }
@@ -314,7 +326,6 @@ fn body<'a>(
     id: BlockId,
     locale: Locale,
     answer: impl Fn(ResponseId) -> Option<&'a ResponseText>,
-    name: Option<String>,
 ) -> Option<Body> {
     match &blocks.get(&id)?.kind {
         BlockKind::Buttons { text, .. } => phrase(blocks, text, locale).map(Body::Buttons),
@@ -322,7 +333,7 @@ fn body<'a>(
             Some(Body::Question { id, answer: *answer, text: phrase(blocks, text, locale)? })
         }
         BlockKind::List { thanks, .. } => phrase(blocks, thanks, locale).map(Body::List),
-        BlockKind::Answer(id) => Some(Body::Answer(name, authored_blocks(&answer(*id)?.authored()))),
+        BlockKind::Answer(id) => Some(Body::Answer(None, authored_blocks(&answer(*id)?.authored()))),
         BlockKind::Start { .. }
         | BlockKind::Message { .. }
         | BlockKind::Team

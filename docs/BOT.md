@@ -70,7 +70,7 @@ exigé qu'à la mise en ligne. Un **conseil** ne bloque jamais.
 | Texte d'un bouton | 60 caractères au plus, non vide | Présent dans chaque langue servie | Au-delà de 40 |
 | Message d'un thème | 300 caractères au plus | Présent dans chaque langue servie | |
 | Texte d'une réponse pour le bot | 1 200 caractères au plus | Présent dans chaque langue servie | Au-delà de 600 |
-| Liens par réponse | 10 au plus (3 dans un texte d'email, 3 dans un brouillon de l'IA) ; chacun vers la liste autorisée | | |
+| Liens par réponse | 10 au plus (3 dans un texte d'email distinct, 3 dans un brouillon de l'IA) ; sans texte d'email distinct, l'agent insère le texte commun avec tous ses liens ; chacun vers la liste autorisée | | |
 | Lignes du plan | 100 au plus (91 possibles avec 9 thèmes de 9 sujets) | | |
 | Caractères | Écritures admises par langue ; aucun caractère de contrôle, de direction ou invisible ; 4 signes diacritiques au plus par lettre | | |
 | Liens | Hôte et début de chemin pris dans la liste autorisée ; ni identifiant, ni port, ni paramètres hors motif listé | Revérifiés avec la liste du jour | |
@@ -551,7 +551,7 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
 | Article | Un article publié du centre d'aide | Titre et résumé dans sa langue, lien vers l'article |
 | Vidéo | Titre par langue, adresse YouTube, début en secondes | Titre et « YouTube » ; s'ouvre ailleurs, sans lecteur ni traceur |
 | Lien | Texte par langue, site de la liste autorisée, page | Le texte et le site où il mène |
-| Réponse | Réponse de la bibliothèque | Le nom du bouton qui y mène (sans bouton : « Réponse »), le texte, « C'est réglé » |
+| Réponse | Réponse de la bibliothèque | Le nom du bouton qui y mène, s'il est le même par tous les chemins (sinon « Réponse » ; un bouton « Oui » donne un titre « Oui »), le texte, « C'est réglé » |
 | Écrire à l'équipe | Phrase d'accompagnement facultative | Le formulaire, sur la même page |
 | Ajouter à une liste | La liste, le remerciement par langue | Ce qu'il va envoyer, « Envoyer », puis le remerciement ; aucune demande |
 | Classer la demande | Une étiquette, un produit ou une priorité par bloc (un thème se dit par une étiquette ; la répartition suit l'étiquette, F-COLLAB-6) | Rien |
@@ -746,7 +746,14 @@ autorisés se remplit avant l'import.
   s'effacent, le bloc visé se marque ; lâché ailleurs, ou Échap, rien ne change. Au bord, le dessin défile. Au clavier et au doigt : « Mène à ».
 - **Commencer, appeler, finir** (P5-T7h, **existe**) : un bot vide se commence d'un bouton, avec un parcours « Accueil » (nommé dans la langue de l'écran) et son Début ; un import peut
   toujours le remplacer. « Aller à un sous-parcours » n'est offert que dans un parcours, quand il y a un sous-parcours ; il arrive avec une suite par
-  sortie : la première reprend le chemin où il se pose, les autres restent à relier. « Fin du sous-parcours » n'est offerte que dans un sous-parcours, avec sa sortie. Créer un parcours ou un sous-parcours : **prévu**, P5-T12a.
+  sortie : la première reprend le chemin où il se pose, les autres restent à relier. « Fin du sous-parcours » n'est offerte que dans un sous-parcours, avec sa sortie. Créer un parcours : page « Parcours », ci-dessous. Créer un sous-parcours : **prévu**, P5-T12a2.
+- **Liste des parcours** (P5-T12a1, `/bot/flows`, `web::bot_flows`, **existe**) : une page à part, dans l'ordre où le serveur essaie les parcours, chacun
+  avec qui le voit en une phrase et ce qui est à corriger. Qui modifie le bot (D10) y crée un parcours, vide ou copié d'un autre, le renomme, change
+  qui le voit (site ou application, langues, pages), le monte ou le descend d'un rang, le supprime. Un nouveau parcours se place juste avant celui de
+  tous les autres visiteurs et s'ouvre dans l'éditeur. Il lui faut au moins un critère ; cocher les deux provenances vaut n'en cocher aucune. Le parcours de tous les autres
+  reste dernier et ne se supprime pas. Une copie a ses propres blocs, liens et noms de réponses ; elle appelle les mêmes sous-parcours. Chaque
+  formulaire part avec l'état lu : changé entre-temps par une autre personne, rien n'est écrasé, et la saisie reste. **Prévu** : sous-parcours, « Qui
+  voit quoi ? » (a2), chiffres, arrêt d'un seul parcours.
 - **Table d'équivalence des gestes** (AC-BOT-13, P5-T7i, **existe** pour les gestes ci-dessus ; les flèches du panneau n'apparaissent qu'à côté du dessin, donc
   jamais sous 60 rem ni dans la vue Plan). Tout le reste (réglages, choix, image, sous-parcours, bot vide) est fait de boutons, de listes et de champs
   ordinaires, à la même place pour tous :

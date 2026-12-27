@@ -938,6 +938,8 @@ pub const BOT_GESTURE_MAX_BYTES: usize = KIB;
 pub const BOT_PUBLISH_MAX_BYTES: usize = 4 * KIB;
 /// Une modification du bot (P5-T7) : le texte d'avant et celui d'après ; assez large pour dire « trop long » à un texte collé.
 pub const BOT_EDIT_MAX_BYTES: usize = 64 * KIB;
+/// Un parcours du bot, son nom et son déclencheur (P5-T12a) : dix débuts de chemin encodés y tiennent largement.
+pub const BOT_FLOW_FORM_MAX_BYTES: usize = 16 * KIB;
 /// Aperçus du bot préparés en même temps (P5-T5b) ; au-delà, le cadre demande de recommencer.
 pub const BOT_PREVIEWS_MAX: usize = 4;
 /// Images écrites dans un aperçu du bot, chaque apparition comptée ; au-delà, leur description.

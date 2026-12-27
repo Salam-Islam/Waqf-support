@@ -139,7 +139,7 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
   lecture de la différence, clé d'accès liée à l'empreinte de la version désignée. Au moins deux administrateurs.
 - **Configuration du serveur, pas l'écran** : listes de sites (hôte et début de chemin) et de coordonnées officielles, langues, langue source,
   réglage de la deuxième personne, source publique, débuts de chemin que peut viser le déclencheur d'un parcours (tirés de la liste des sites,
-  `AllowedLinks::pages`, vérifiés à la mise en ligne, P5-T12a). Un compte volé, même administrateur, ne peut pas les élargir. Un réglage inconnu ou une
+  `AllowedLinks::pages` ; refusés à la saisie, puis de nouveau à la mise en ligne, P5-T12a). Un compte volé, même administrateur, ne peut pas les élargir. Un réglage inconnu ou une
   liste vide empêchent le démarrage.
 - **Contenu** : liens stockés en parties et reconstruits par le serveur ; coordonnées refusées sur une copie repliée du texte ; caractères de
   contrôle, de direction et invisibles refusés ; tous les textes affichés comme du texte ; le composant de parcours ne contient aucune fonction
