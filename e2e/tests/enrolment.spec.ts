@@ -1984,6 +1984,90 @@ test("ac_p1_t7_reply_waits_for_the_upload_e2e", async ({ browser }, info) => {
   }
 });
 
+test("ac_p1_t7_joined_file_survives_an_older_read_e2e", async ({ browser }, info) => {
+  // Un fichier joint pendant que la page se relit (temps réel, ou geste accepté) reste sous le champ : la page relue,
+  // écrite par le serveur avant l'ajout, ne remet pas l'ancienne liste. Un fichier retiré ne revient pas non plus.
+  // L'ordre est forcé : la relecture est lue avant l'ajout, et remise à htmx après.
+  for (const reread of ["fond", "geste"]) {
+    const number = replyableConversation(`Fichier et relecture (${reread})`);
+    const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+    const errors = consoleErrors(tab);
+    // Le geste se relit seul : sans flux, aucune autre relecture ne se mêle à la sienne.
+    if (reread === "geste") await tab.route("**/events", (route) => route.fulfill({ status: 204 }));
+    const stream = tab.waitForResponse((r) => r.url().endsWith("/events"));
+    await tab.goto(`/c/WS-${number}`);
+    expect((await stream).status()).toBe(reread === "geste" ? 204 : 200);
+    await tab.evaluate(() => {
+      const held: (() => void)[] = [];
+      let merged = 0;
+      Object.assign(window, { waqfRetenues: () => held.length, waqfFondues: () => merged, waqfLaisser: () => held.splice(0).forEach((go) => go()) });
+      const real = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        const answer = await real(input, init);
+        if (!/^\/c\/[^/?]+(\?|$)/.test(String(input)) || (init?.method ?? "GET") !== "GET") return answer;
+        const text = await answer.text();
+        const opened = new Promise<void>((resolve) => held.push(resolve));
+        answer.text = () => opened.then(() => text);
+        return answer;
+      };
+      document.addEventListener("htmx:finally:request", (event) => {
+        if ((event as CustomEvent).detail?.ctx?.target?.id === "main") merged += 1;
+      });
+    });
+    type Probe = { waqfRetenues: () => number; waqfFondues: () => number; waqfLaisser: () => void };
+    const heldReads = () => tab.evaluate(() => (window as unknown as Probe).waqfRetenues());
+    const merges = () => tab.evaluate(() => (window as unknown as Probe).waqfFondues());
+    // Une relecture lue maintenant par le serveur, gardée jusqu'à `release`.
+    let urgent = false;
+    const startRead = async () => {
+      if (reread === "fond") {
+        sql(`SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${number}`);
+      } else {
+        urgent = !urgent;
+        await tab.locator("#triage-priority").selectOption(urgent ? "urgent" : "normal");
+        await tab.locator("form", { has: tab.locator("#triage-priority") }).locator("button[data-save]").click();
+      }
+      await expect.poll(heldReads).toBeGreaterThan(0);
+    };
+    const release = async () => {
+      const before = await merges();
+      await tab.evaluate(() => (window as unknown as Probe).waqfLaisser());
+      await expect.poll(merges).toBeGreaterThan(before);
+    };
+    const files = tab.locator("#reply-files li");
+    await startRead();
+    await tab.locator("#reply-attach-input").setInputFiles({ name: "écran.png", mimeType: "image/png", buffer: onePixel });
+    await expect(files).toHaveCount(1);
+    await release();
+    await expect(files, `${reread} : fichier joint`).toHaveCount(1);
+    await startRead();
+    await files.getByRole("button").click();
+    await expect(files).toHaveCount(0);
+    await release();
+    await expect(files, `${reread} : fichier retiré`).toHaveCount(0);
+    // Une relecture partie après l'ajout montre toujours la liste du serveur (fichier retiré dans un autre onglet).
+    await tab.locator("#reply-attach-input").setInputFiles({ name: "deux.png", mimeType: "image/png", buffer: onePixel });
+    await expect(files).toHaveCount(1);
+    sql(`DELETE FROM reply_files f USING conversations c WHERE c.id = f.conversation_id AND c.number = ${number}`);
+    await startRead();
+    await release();
+    await expect(files, `${reread} : liste du serveur`).toHaveCount(0);
+    // Retrait refusé (fichier déjà parti ailleurs) pendant une relecture : le fichier ne reste pas affiché pour autant.
+    await tab.locator("#reply-attach-input").setInputFiles({ name: "trois.png", mimeType: "image/png", buffer: onePixel });
+    await expect(files).toHaveCount(1);
+    sql(`DELETE FROM reply_files f USING conversations c WHERE c.id = f.conversation_id AND c.number = ${number}`);
+    await startRead();
+    const refused = tab.waitForResponse((r) => r.url().endsWith("/remove") && r.status() === 404);
+    await files.getByRole("button").click();
+    await (await refused).finished();
+    await release();
+    await expect(files, `${reread} : retrait refusé`).toHaveCount(0);
+    await expect(tab.locator("#reply-files[hx-morph-skip]")).toHaveCount(0);
+    expect(errors.filter((text) => !text.includes("404 (Not Found)"))).toEqual([]);
+    await context.close();
+  }
+});
+
 test("ac_p1_t7_attach_refusals_stay_readable_e2e", async ({ browser }, info) => {
   // Audit du 22 déc. 2026 (E1) : chaque refus s'affiche avec le nom de son fichier et survit au fichier suivant accepté ;
   // au-delà de 5 fichiers choisis, le reste est annoncé ; des fichiers ajoutés pendant un envoi attendent leur tour.

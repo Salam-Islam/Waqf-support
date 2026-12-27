@@ -591,13 +591,39 @@
       if (!list) return resolve();
       const ended = (event) => {
         // Par son identifiant : la liste est remplacée par sa version relue.
-        if (event.detail?.ctx?.sourceElement?.id !== list.id) return;
+        const ctx = event.detail?.ctx;
+        if (ctx?.sourceElement?.id !== list.id) return;
+        // Coupée par une relecture plus récente (`hx-sync`) : c'est la fin de celle-là qui compte.
+        const signal = ctx.request?.signal;
+        if (signal?.aborted && signal.reason !== "timeout") return;
         document.removeEventListener("htmx:finally:request", ended);
         resolve();
       };
       document.addEventListener("htmx:finally:request", ended);
       htmx.trigger(list, "filesChanged");
     });
+  // La page relue (temps réel, ou geste accepté) porte aussi cette liste. Demandée avant la dernière mise à jour de la
+  // liste, elle la montrerait comme avant : fichier joint disparu de l'écran, ou fichier retiré revenu. La liste en place
+  // est alors gardée, puis relue seule : l'ordre d'arrivée ne dit pas laquelle des deux le serveur a lue en dernier. Un
+  // envoi de fichier en cours la relit déjà. Une page demandée après la remplace, comme toujours.
+  let listings = 0;
+  const askedAt = new WeakMap();
+  const isPage = (ctx) => ctx?.target?.id === "main";
+  document.addEventListener("htmx:before:request", (event) => {
+    const ctx = event.detail?.ctx;
+    if (isPage(ctx)) askedAt.set(ctx, listings);
+  });
+  document.addEventListener("htmx:before:swap", (event) => {
+    const ctx = event.detail?.ctx;
+    if (ctx?.target?.id === "reply-files") listings += 1;
+    if (isPage(ctx) && (askedAt.get(ctx) ?? listings) !== listings) document.getElementById("reply-files")?.setAttribute("hx-morph-skip", "");
+  });
+  document.addEventListener("htmx:finally:swap", (event) => {
+    const list = document.getElementById("reply-files");
+    if (!isPage(event.detail?.ctx) || !list?.hasAttribute("hx-morph-skip")) return;
+    list.removeAttribute("hx-morph-skip");
+    if (!attaching) htmx.trigger(list, "filesChanged");
+  });
   const attach = async (chosen) => {
     const words = document.getElementById("reply-attach")?.dataset;
     if (!words?.upload || chosen.length === 0) return;

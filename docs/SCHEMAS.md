@@ -434,7 +434,8 @@ enregistré toutes les 5 secondes (`/c/{numéro}/draft`, table `drafts`).
 L'onglet dit quel brouillon il connaît (`seen`, l'instant de `updated_at`) : s'il y en a un plus récent, 409 avec ce texte,
 et rien n'est écrasé ni effacé. Cet instant avance toujours, même si l'horloge recule.
 L'agent peut aussi joindre des fichiers (P1-T7d1, `web::reply_files`, table `reply_files`) : le script envoie chaque fichier
-en corps brut (`POST /c/{numéro}/files/new`), le contenu est rangé sous son empreinte et la liste se relit sous le champ.
+en corps brut (`POST /c/{numéro}/files/new`), le contenu est rangé sous son empreinte et la liste se relit sous le champ. Une page relue (temps réel, geste accepté) demandée
+avant la dernière mise à jour de cette liste ne la remplace pas : la liste est relue seule.
 Trois envois au plus en même temps ; un envoi sans un octet reçu pendant 30 s, ou de plus de 15 min, est coupé (408) et rend sa
 place. « Envoyer » pendant un envoi de fichier : la réponse attend dans la page, puis part avec ses fichiers.
 À la mise en file, ces fichiers sont rattachés au message dans la même transaction (P1-T7d2), si le lot est celui que le
