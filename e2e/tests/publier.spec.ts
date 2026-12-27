@@ -255,6 +255,15 @@ test("ac_p5_t17_protections_e2e", async ({ page, context }, info) => {
   expect(sql(kept)).toBe("48|risky|48|risky_agents");
   await expect(page.getByText("Un changement attend.")).toBeVisible();
   await everywhere(page, context, info, "protections-attente");
+  // Dit aussi sur les pages du bot, avec le lien pour annuler.
+  await page.goto("/bot/history");
+  await expect(page.getByText("Une protection du bot va devenir plus souple.")).toBeVisible();
+  await everywhere(page, context, info, "protections-bot");
+  await page.getByRole("link", { name: "Voir ou annuler" }).click();
+  await expect(page).toHaveURL(/\/admin\/settings#bot$/);
+  await page.locator("#main").evaluate((main) => (main.scrollTop = 0));
+  await page.locator("#bot").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath("publier-protections-partie-fr.png") });
   expect(sql("SELECT count(*) > 0 FROM outbox WHERE payload->>'template' = 'bot_rules_changed';")).toBe("t");
 
   // Annuler ne demande pas de clé.
