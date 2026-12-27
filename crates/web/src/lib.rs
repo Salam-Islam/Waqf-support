@@ -48,6 +48,7 @@ mod bot_reports;
 mod bot_switch;
 mod bot_take_back;
 mod bot_todo;
+mod bot_who;
 mod bulletin_reply;
 mod bulletins_page;
 pub mod client_ip;

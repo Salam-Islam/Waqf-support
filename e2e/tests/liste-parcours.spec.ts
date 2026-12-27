@@ -126,11 +126,42 @@ test("ac_p5_t12_refusal_keeps_the_form_open_e2e", async ({ page }) => {
   expect(kept()).toHaveLength(3);
 });
 
+test("ac_p5_t12_who_sees_what_e2e", async ({ page }) => {
+  const problems = listen(page);
+  await page.goto("/bot/flows");
+  const tool = page.locator("#qui");
+  await tool.locator("summary").focus();
+  await page.keyboard.press("Enter");
+  await tool.getByRole("radio", { name: "Arabe" }).check();
+  await tool.getByLabel("Page où il se trouve").fill("https://site.example.org/ar/aide?q=1");
+  await page.keyboard.press("Enter");
+  const answer = page.locator("#qui-reponse");
+  await expect(answer).toBeFocused();
+  await expect(answer).toBeInViewport();
+  // Le bot d'exemple est servi aujourd'hui ; celui en préparation a un parcours pour l'arabe.
+  await expect(answer.locator("dd").nth(1)).toContainText("Aide en arabe");
+  await expect(answer).toContainText("/ar/aide");
+  await expect(tool.getByRole("radio", { name: "Arabe" })).toBeChecked();
+  // Un seul critère changé : un autre parcours.
+  await tool.getByRole("radio", { name: "L’application" }).check();
+  await tool.getByLabel("Page où il se trouve").fill("aide");
+  await tool.getByRole("button", { name: "Voir son parcours" }).click();
+  await expect(tool.getByLabel("Page où il se trouve")).toBeFocused();
+  await expect(tool).toContainText("Adresse illisible");
+  await tool.getByLabel("Page où il se trouve").fill("");
+  await page.keyboard.press("Enter");
+  await answer.getByRole("link", { name: "Application" }).click();
+  await expect(page).toHaveURL(/\/bot\?flow=1$/);
+  expect(problems).toEqual([]);
+});
+
 test("ac_p5_t12_list_readable_everywhere_e2e", async ({ page, context }, info) => {
   const problems = listen(page);
   for (const [lang, width] of [["fr", 1440], ["ar", 1440], ["fr", 390], ["ar", 390], ["fr", 320], ["ar", 320]] as const) {
     await speak(context, lang);
     await page.setViewportSize({ width, height: 900 });
+    await page.goto("/bot/flows?channel=app&language=ar&page=/ar/aide");
+    await look(page, info, `${lang}-${width}-qui`);
     await page.goto("/bot/flows");
     await look(page, info, `${lang}-${width}`);
     await row(page, 2).locator("summary").first().click();

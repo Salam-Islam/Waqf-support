@@ -747,14 +747,18 @@ autorisés se remplit avant l'import.
   s'effacent, le bloc visé se marque ; lâché ailleurs, ou Échap, rien ne change. Au bord, le dessin défile. Au clavier et au doigt : « Mène à ».
 - **Commencer, appeler, finir** (P5-T7h, **existe**) : un bot vide ne montre aucun dessin, que l'on prendrait pour le sien ; le bot d'exemple a sa page (`/bot?version=example`), qui se dit exemple dans son titre, ses onglets et son aperçu, sans aucun geste sur le vrai bot. Un bot vide se commence d'un bouton, avec un parcours « Accueil » (nommé dans la langue de l'écran) et son Début ; un import peut
   toujours le remplacer. « Aller à un sous-parcours » n'est offert que dans un parcours, quand il y a un sous-parcours ; il arrive avec une suite par
-  sortie : la première reprend le chemin où il se pose, les autres restent à relier. « Fin du sous-parcours » n'est offerte que dans un sous-parcours, avec sa sortie. Créer un parcours : page « Parcours », ci-dessous. Créer un sous-parcours : **prévu**, P5-T12a2.
+  sortie : la première reprend le chemin où il se pose, les autres restent à relier. « Fin du sous-parcours » n'est offerte que dans un sous-parcours, avec sa sortie. Créer un parcours : page « Parcours », ci-dessous. Créer un sous-parcours : **prévu**, P5-T12a3.
 - **Liste des parcours** (P5-T12a1, `/bot/flows`, `web::bot_flows`, **existe**) : une page à part, dans l'ordre où le serveur essaie les parcours, chacun
   avec qui le voit en une phrase et ce qui est à corriger. Qui modifie le bot (D10) y crée un parcours, vide ou copié d'un autre, le renomme, change
   qui le voit (site ou application, langues, pages), le monte ou le descend d'un rang, le supprime. Un nouveau parcours se place juste avant celui de
   tous les autres visiteurs et s'ouvre dans l'éditeur. Il lui faut au moins un critère ; cocher les deux provenances vaut n'en cocher aucune. Le parcours de tous les autres
   reste dernier et ne se supprime pas. Une copie a ses propres blocs, liens et noms de réponses ; elle appelle les mêmes sous-parcours. Chaque
-  formulaire part avec l'état lu : changé entre-temps par une autre personne, rien n'est écrasé, et la saisie reste. **Prévu** : sous-parcours, « Qui
-  voit quoi ? » (a2), chiffres, arrêt d'un seul parcours.
+  formulaire part avec l'état lu : changé entre-temps par une autre personne, rien n'est écrasé, et la saisie reste. **Prévu** : sous-parcours (a3),
+  chiffres, arrêt d'un seul parcours.
+- **« Qui voit quoi ? »** (P5-T12a2, AC-BOT-11, `web::bot_who`, **existe**) : sur la même page, pour qui suit le bot (D8). On décrit un visiteur
+  (site ou application, langue, page, dont on peut coller l'adresse entière) et la page nomme le parcours qu'il suit aujourd'hui, et celui qu'il
+  suivra une fois le bot en préparation mis en ligne. La réponse vient de la même fonction que la page publique (`bot_page::meets`) : bot arrêté ou
+  sans parcours pour lui, le formulaire ; langue que le bot ne sert pas, il en choisit une autre. Rien n'est gardé.
 - **Table d'équivalence des gestes** (AC-BOT-13, P5-T7i, **existe** pour les gestes ci-dessus ; les flèches du panneau n'apparaissent qu'à côté du dessin, donc
   jamais sous 60 rem ni dans la vue Plan). Tout le reste (réglages, choix, image, sous-parcours, bot vide) est fait de boutons, de listes et de champs
   ordinaires, à la même place pour tous :

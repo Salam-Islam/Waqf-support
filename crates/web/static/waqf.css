@@ -1169,3 +1169,8 @@ div[data-boutons] > [data-change=add] { margin-block-start: var(--u3); }
 .parcours-gestes { display: flex; flex-wrap: wrap; gap: var(--u1) var(--u4); }
 .parcours-liste .repli { margin-block-start: 0; }
 .parcours-liste form p { margin-block-end: var(--u3); }
+.qui-reponse dl { margin: 0; }
+.qui-reponse dt { color: var(--encre-3); font-size: var(--t-12); }
+.qui-reponse dd { margin: 0 0 var(--u3); font-size: var(--t-14); overflow-wrap: anywhere; }
+.qui-reponse :is(dd > span, p) { color: var(--encre-2); font-size: var(--t-13); }
+.qui-reponse p { margin: 0; overflow-wrap: anywhere; }

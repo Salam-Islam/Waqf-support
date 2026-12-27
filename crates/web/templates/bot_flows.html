@@ -19,6 +19,9 @@
 {%- if lines.is_empty() %}
 <p>{{ tr.msg("flows-empty") }} <a href="/bot">{{ tr.msg("flows-open-editor") }}</a></p>
 {%- else %}
+{%- if let Some(w) = &who %}
+{% include "bot_who.html" %}
+{%- endif %}
 <ol class="cles parcours-liste" role="list">
 {%- for l in lines %}
 <li id="parcours-{{ l.id }}">
