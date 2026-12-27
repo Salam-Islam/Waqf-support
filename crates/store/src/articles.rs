@@ -669,11 +669,22 @@ pub async fn live_titles(
     conn: &mut PgConnection,
     originals: &[ArticleId],
 ) -> Result<Vec<(ArticleId, Locale, String)>, ArticlesError> {
-    let originals: Vec<String> = originals.iter().map(|id| id.as_uuid().to_string()).collect();
+    titles_of(conn, Some(originals.iter().map(|id| id.as_uuid().to_string()).collect())).await
+}
+
+/// Les mêmes titres, pour tous les articles en ligne (P5-T7d : choisir l'article d'un bloc). Au plus `ARTICLES_MAX` articles.
+pub async fn all_live_titles(conn: &mut PgConnection) -> Result<Vec<(ArticleId, Locale, String)>, ArticlesError> {
+    titles_of(conn, None).await
+}
+
+async fn titles_of(
+    conn: &mut PgConnection,
+    originals: Option<Vec<String>>,
+) -> Result<Vec<(ArticleId, Locale, String)>, ArticlesError> {
     let rows: Vec<(String, String, String)> = sqlx::query_as(
         "SELECT a.translation_group::text, a.locale, v.title
          FROM articles a JOIN article_versions v ON v.article_id = a.id AND v.number = a.live_version
-         WHERE a.translation_group = ANY($1::uuid[]) ORDER BY a.translation_group, a.locale",
+         WHERE $1::uuid[] IS NULL OR a.translation_group = ANY($1::uuid[]) ORDER BY a.translation_group, a.locale",
     )
     .bind(originals)
     .fetch_all(conn)

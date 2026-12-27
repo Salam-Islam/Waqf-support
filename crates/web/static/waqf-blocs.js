@@ -8,8 +8,8 @@
   const palette = byId("ajouter");
   document.body.append(palette);
   const address = byId("ajouter-adresse");
-  // Où ajouter et avec quelle suite, telle qu'on la voyait ; la sorte demandée ; le rang de cette ouverture de la palette, et si elle attend sa réponse.
-  let [place, wanted, visit, sending] = [null, null, 0, false];
+  // Quel bloc changer (`other`), ou bien où ajouter et avec quelle suite, telle qu'on la voyait ; la sorte demandée ; le rang de cette ouverture de la palette, et si elle attend sa réponse.
+  let [place, other, wanted, visit, sending] = [null, null, null, 0, false];
 
   const ask = (id, body, calls) => document.dispatchEvent(new CustomEvent("waqf:geste", { detail: { id, body, ...calls } }));
   const open = (id) => document.dispatchEvent(new CustomEvent("waqf:ouvre", { detail: id }));
@@ -64,11 +64,88 @@
   document.addEventListener("waqf:avant", () => { swapping = true; });
   document.addEventListener("waqf:dessin", () => { swapping = false; });
 
+  const [options, search, empty] = ["ajouter-options", "ajouter-cherche", "ajouter-vide"].map(byId);
   const shut = () => palette.close();
-  const show = (what) => {
+
+  // Une réponse, un article, une liste, un classement : ce que le serveur offre à cet instant. Seule la dernière demande compte.
+  let [choices, asking] = [[], null];
+  const fold = (text) => text.normalize("NFD").replace(/[\p{M}\u0640]/gu, "").toLowerCase();
+  const sift = () => {
+    const words = fold(search.value).split(/\s+/).filter(Boolean);
+    const found = choices.filter(({ label }) => words.every((word) => fold(label).includes(word)));
+    options.replaceChildren(...found);
+    options.hidden = !found.length;
+    if (found.length && options.selectedIndex < 0) options.selectedIndex = 0;
+    const { trouve, introuvable, vide } = empty.dataset;
+    empty.textContent = found.length ? `${trouve} : ${found.length}` : choices.length ? introuvable : vide;
+  };
+  const offer = (kind, now) => {
+    asking?.abort();
+    choices = [];
+    search.value = "";
+    options.hidden = true;
+    empty.textContent = empty.dataset.charge;
+    const req = new XMLHttpRequest();
+    asking = req;
+    req.open("GET", `/bot/choices?kind=${kind}`);
+    req.responseType = "document";
+    req.timeout = 20_000;
+    req.onerror = req.ontimeout = () => { empty.textContent = empty.dataset.echec; };
+    req.onload = () => {
+      if (req.status !== 200) {
+        empty.textContent = req.status === 401 ? empty.dataset.session : empty.dataset.echec;
+        return;
+      }
+      choices = [...req.response.querySelectorAll("option")].map(({ value, textContent }) => new Option(textContent, value));
+      sift();
+      // Celui d'aujourd'hui, s'il peut encore servir et que la recherche ne l'écarte pas.
+      const current = [...options.options].find(({ value }) => value === now);
+      if (current) current.selected = true;
+    };
+    req.send();
+  };
+  search.addEventListener("input", sift);
+  search.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowDown" || options.hidden) return;
+    event.preventDefault();
+    options.focus();
+  });
+  options.addEventListener("dblclick", () => byId("ajouter-parmi").requestSubmit());
+  options.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    byId("ajouter-parmi").requestSubmit();
+  });
+  const show = (what, form) => {
     wanted = what;
-    byId("ajouter-choix").hidden = what !== null;
-    byId("ajouter-lien").hidden = what === null;
+    for (const id of ["ajouter-choix", "ajouter-lien", "ajouter-parmi"]) byId(id).hidden = id !== form;
+    byId("ajouter-titre").textContent = palette.dataset[other ? "autreTitre" : "titre"];
+  };
+  // L'adresse ou le choix part (`from`) ; la fenêtre attend la réponse. Un refus s'y écrit, `again` remettant à jour ce qu'elle savait ;
+  // fermée ou servant à autre chose, il s'écrit à l'endroit d'où l'on venait (`back`).
+  const request = (from, back, body, again, then) => {
+    const mine = visit;
+    const here = () => palette.open && visit === mine;
+    const leave = () => {
+      if (here()) shut();
+    };
+    sending = true;
+    ask(from.id, body, {
+      wait: leave,
+      refused: () => {
+        if (!here()) return back;
+        sending = false;
+        if (again()) return from.id;
+        shut();
+        return back;
+      },
+      then: (calm) => {
+        // Restée devant la fenêtre, la personne attend la suite, même si elle a appuyé deux fois.
+        const waited = here();
+        leave();
+        then(calm || waited);
+      },
+    });
   };
   const add = (kind) => {
     const way = wayOf(place);
@@ -77,32 +154,24 @@
       return;
     }
     const { de, rang, etait } = place;
-    const from = byId("ajouter-lien").hidden ? null : address;
-    const mine = visit;
-    const here = () => palette.open && visit === mine;
-    const leave = () => {
-      if (here()) shut();
+    const from = [address, options].find((field) => !field.closest("form").hidden);
+    const body = { gesture: "add", block: de, exit: rang, was: etait, kind, address: from?.value ?? "" };
+    // Le nouveau bloc est là où mène la sortie : on l'ouvre, prêt à écrire.
+    const then = (calm) => {
+      const id = byId(way.id)?.value;
+      if (!id || !calm) return;
+      open(id);
+      byId(`fiche-${id}`)?.querySelector("[data-champ]")?.focus();
     };
-    // L'adresse part avec le bloc ; la palette attend la réponse, où un refus s'écrit.
-    if (from) sending = true;
-    else shut();
-    ask((from ?? way).id, { gesture: "add", block: de, exit: rang, was: etait, kind, address: from?.value ?? "" }, {
-      wait: leave,
-      refused: () => {
-        if (!here()) return way.id;
-        sending = false;
-        place.etait = wayOf(place)?.dataset.etait ?? etait;
-        return from.id;
-      },
-      then: (calm) => {
-        leave();
-        // Le nouveau bloc est là où mène la sortie : on l'ouvre, prêt à écrire.
-        const id = byId(way.id)?.value;
-        if (!id || !calm) return;
-        open(id);
-        byId(`fiche-${id}`)?.querySelector("[data-champ]")?.focus();
-      },
-    });
+    if (!from) {
+      shut();
+      ask(way.id, body, { then });
+      return;
+    }
+    request(from, way.id, body, () => {
+      place.etait = wayOf(place)?.dataset.etait;
+      return place.etait !== undefined;
+    }, then);
   };
 
   // Un bouton du bloc : ajouté, on l'écrit ; déplacé, le clavier le suit ; retiré, on reste dans le bloc.
@@ -131,20 +200,39 @@
       const linked = Boolean(etait);
       for (const choice of palette.querySelectorAll("[data-finit]")) choice.hidden = linked;
       address.value = "";
-      show(null);
+      other = null;
+      show(null, "ajouter-choix");
       [visit, sending] = [visit + 1, false];
       palette.showModal();
       return;
     }
     const kind = target.closest("[data-sorte]");
     if (kind) {
+      if ("choisit" in kind.dataset) {
+        show(kind.dataset.sorte, "ajouter-parmi");
+        byId("ajouter-parmi-nom").textContent = kind.querySelector("b").textContent;
+        offer(kind.dataset.sorte);
+        search.focus();
+        return;
+      }
       if (!("demande" in kind.dataset)) {
         add(kind.dataset.sorte);
         return;
       }
-      show(kind.dataset.sorte);
+      show(kind.dataset.sorte, "ajouter-lien");
       byId("ajouter-aide").textContent = kind.dataset.demande;
       address.focus();
+      return;
+    }
+    const swap = target.closest("[data-autre]");
+    if (swap) {
+      other = { ...swap.dataset, id: swap.id };
+      show(other.autre, "ajouter-parmi");
+      byId("ajouter-parmi-nom").textContent = palette.dataset.autreTitre;
+      [visit, sending] = [visit + 1, false];
+      palette.showModal();
+      offer(other.autre, other.etait);
+      search.focus();
       return;
     }
     const change = target.closest("[data-change]");
@@ -167,13 +255,29 @@
     event.preventDefault();
     add(wanted);
   });
+  byId("ajouter-parmi").addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (sending || options.hidden || !options.value) return;
+    if (!other) {
+      add(wanted);
+      return;
+    }
+    const { id, de, etait } = other;
+    request(options, id, { gesture: "choose", block: de, was: etait, value: options.value }, () => {
+      other.etait = byId(id)?.dataset.etait;
+      return other.etait !== undefined;
+    }, (calm) => {
+      if (calm) byId(id)?.focus();
+    });
+  });
   byId("ajouter-ferme").addEventListener("click", shut);
   palette.addEventListener("close", () => {
+    asking?.abort();
     for (const refusal of palette.querySelectorAll(".champ-refus")) refusal.remove();
     for (const at of palette.querySelectorAll("[aria-invalid]")) for (const name of ["aria-invalid", "aria-describedby"]) at.removeAttribute(name);
     document.dispatchEvent(new CustomEvent("waqf:etat"));
     // La page a pu être remplacée derrière : le bouton d'où l'on venait n'est plus le même élément.
-    if (document.activeElement === document.body || palette.contains(document.activeElement)) byId(`ajoute-${place.de}-${place.rang}`)?.focus();
+    if (document.activeElement === document.body || palette.contains(document.activeElement)) byId(other?.id ?? `ajoute-${place.de}-${place.rang}`)?.focus();
   });
   document.addEventListener("waqf:dessin", () => main.querySelector("#ajouter")?.remove());
 }

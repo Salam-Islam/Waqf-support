@@ -158,6 +158,15 @@ async fn ac_p5_t15_cards_read_the_live_page() -> R {
     let named: Vec<_> = named.iter().map(|(id, lang, title)| (*id, lang.as_str(), title.as_str())).collect();
     let [id, _] = ids;
     assert_eq!(named, [(id, "ar", "سكون"), (id, "en", "Sleep"), (id, "fr", "Veille")]);
+    let every = articles::all_live_titles(&mut *pool.acquire().await?).await?;
+    let mut every: Vec<_> =
+        every.iter().map(|(id, lang, title)| (id.as_uuid().to_string(), lang.as_str(), title.as_str())).collect();
+    every.sort_unstable();
+    let mut all: Vec<_> =
+        [("ar", "سكون"), ("en", "Sleep"), ("fr", "Veille")].map(|(l, t)| (FRENCH.to_owned(), l, t)).into();
+    all.push((OTHER.to_owned(), "fr", "Veille"));
+    all.sort_unstable();
+    assert_eq!(every, all);
     // Une page abîmée n'emporte pas les autres.
     let all = "UPDATE article_versions SET valid_from = NULL, valid_until = NULL";
     sqlx::query(all).execute(&pool).await?;

@@ -20,8 +20,10 @@ use store::agents;
 use store::bot::{self, BotStoreError};
 use store::bot_undo::{self, Outcome, Way};
 
-use crate::bot_fields::{Field, Questions, Refused, Rework, changed, reworked, seal, value};
+use crate::bot_choices::offered;
+use crate::bot_fields::{Field, NOT_OFFERED, Questions, Refused, Rework, changed, reworked, seal, value};
 use crate::bot_new::New;
+use crate::i18n::Tr;
 use crate::session::Signed;
 use crate::{AppState, bot_editor, no_store};
 
@@ -85,6 +87,13 @@ impl Asked {
             "set" => Self::Set {
                 block: block()?,
                 field: Field::parse(&field("field")?)?,
+                was: field("was")?.into_owned(),
+                typed: field("value")?.into_owned(),
+            },
+            // Une autre réponse, un autre article… pour le même bloc.
+            "choose" => Self::Set {
+                block: block()?,
+                field: Field::Cited,
                 was: field("was")?.into_owned(),
                 typed: field("value")?.into_owned(),
             },
@@ -225,19 +234,41 @@ fn set(
     Ok(Some(GraphOp::SetBlock { id: block, kind: after? }))
 }
 
+/// Ce que le geste va chercher hors du bot : à vérifier avant de l'écrire.
+async fn wanted<'a>(conn: &mut PgConnection, asked: &'a Asked) -> Result<Option<(New, &'a str)>, Refusal> {
+    Ok(match asked {
+        Asked::Add { new, address, .. } => new.chooses().then_some((*new, address.as_str())),
+        Asked::Set { block, field: Field::Cited, typed, .. } => {
+            let draft = bot::draft(conn).await?.ok_or(GONE)?;
+            kind_of(draft.graph(), *block).and_then(New::chosen).map(|new| (new, typed.as_str()))
+        }
+        _ => None,
+    })
+}
+
 async fn write(
     conn: &mut PgConnection,
     (state, cap): (&AppState, &CanEditBot),
     (op, asked): (BotOpId, &Asked),
-    name: &str,
+    tr: &Tr<'_>,
 ) -> Result<(), Refusal> {
     // Renvoyé après une coupure : déjà gardé, même si le bot a changé depuis.
     if bot::is_done(conn, cap, op).await? {
         return Ok(());
     }
+    if let Some((new, choice)) = wanted(conn, asked).await? {
+        let offered = offered(conn, new, tr).await.map_err(|error| {
+            tracing::error!(%error, "choix d'un bloc du bot : erreur");
+            Refusal(StatusCode::INTERNAL_SERVER_ERROR, "gesture-failed")
+        })?;
+        if !offered.iter().any(|(id, _)| id == choice) {
+            return Err(NOT_OFFERED.into());
+        }
+    }
+    let name = tr.msg("canvas-block-answer");
     for _ in 0..limits::BOT_VERSION_WRITE_TRIES_MAX {
         let draft = bot::draft(conn).await?.ok_or(GONE)?;
-        let Some(edit) = plan(&draft, asked, (&state.settings.allowed_links, name))? else { return Ok(()) };
+        let Some(edit) = plan(&draft, asked, (&state.settings.allowed_links, &name))? else { return Ok(()) };
         match bot::apply(conn, cap, op, draft.revision(), edit, state.clock.now()).await {
             Ok(_) => return Ok(()),
             // Écrit ailleurs entre la lecture et l'écriture : le geste se décide de nouveau.
@@ -281,13 +312,12 @@ pub(crate) async fn gesture(
     let Ok(cap) = can_edit_bot(&principal) else { return StatusCode::FORBIDDEN.into_response() };
     let Some((op, asked)) = Asked::read(&form) else { return StatusCode::BAD_REQUEST.into_response() };
     let tr = state.i18n.negotiate(&headers);
-    let name = tr.msg("canvas-block-answer");
     let done = async {
         let mut conn = state.pool.acquire().await.map_err(BotStoreError::from)?;
         if let Asked::Step(way, seen) = asked {
             return step_back(&mut conn, (&state, &cap), op, (way, seen)).await;
         }
-        write(&mut conn, (&state, &cap), (op, &asked), &name).await?;
+        write(&mut conn, (&state, &cap), (op, &asked), &tr).await?;
         Ok(Ok(None))
     };
     let place = match done.await {

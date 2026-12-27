@@ -770,6 +770,97 @@ test("ac_p5_t7_double_click_moves_one_button_e2e", async ({ page }) => {
   expect(labels()).toEqual(["Compte", "Quatre", "Trois"]);
 });
 
+test("ac_p5_t7_choose_what_a_block_shows_e2e", async ({ page, context }, info) => {
+  const problems = listen(page);
+  const [access, times, lists] = ["01", "02", "03"].map((n) => `0190a8f0-0000-7000-8000-0000000007${n}`);
+  sql(`INSERT INTO responses (id, title, scope, owner_id, verified_at, created_at) VALUES ('${access}', 'Retrouver son accès', 'public', '${agent}', now(), now()), ('${times}', 'Corriger les horaires', 'public', '${agent}', now(), now()) ON CONFLICT DO NOTHING;
+    INSERT INTO response_revisions (response_id, lang, revision, body, author_id, created_at) VALUES ('${access}', 'fr', 1, 'Ouvrez votre compte.', '${agent}', now()), ('${times}', 'fr', 1, 'Ouvrez les réglages.', '${agent}', now()) ON CONFLICT DO NOTHING;
+    INSERT INTO bot_lists (id, name, created_at) VALUES ('${lists}', 'Idées', now()) ON CONFLICT DO NOTHING;`);
+  await page.goto("/bot");
+  await page.locator("#bloc-3").click();
+  await link(page, 3, 0, "");
+  await expect(state(page)).toHaveText("Enregistré");
+  const palette = page.getByRole("dialog", { name: "Ajouter un bloc" });
+  const add = page.locator("#fiche-3").getByRole("button", { name: "Ajouter un bloc ici" });
+  await add.first().click();
+  await palette.getByRole("button", { name: /^Réponse/ }).click();
+  // Chercher sans accent, puis Entrée depuis le champ.
+  const options = palette.getByRole("listbox");
+  await expect(options.getByRole("option", { name: "Corriger les horaires" })).toBeAttached();
+  await palette.getByLabel("Chercher").fill("zzz");
+  await expect(palette).toContainText("Aucun");
+  await expect(options).toBeHidden();
+  await palette.getByLabel("Chercher").fill("acces");
+  await expect(options.getByRole("option")).toHaveCount(1);
+  await look(page, info, "choisir");
+  await page.keyboard.press("Enter");
+  await expect(palette).toBeHidden();
+  await expect(page.locator("#fiche-200")).toBeVisible();
+  await expect(page.locator("#bloc-200")).toContainText("Retrouver son accès");
+  expect(kept(200)).toEqual({ id: 200, type: "answer", response: access });
+  // Une autre réponse pour ce bloc : celle d'aujourd'hui est déjà désignée.
+  const swap = page.locator("#fiche-200").getByRole("button", { name: "Choisir autre chose" });
+  await swap.click();
+  const other = page.getByRole("dialog", { name: "Choisir autre chose" });
+  await expect(other.getByRole("listbox")).toHaveValue(access);
+  // Archivée pendant que la fenêtre est ouverte : refusé, avec sa raison, et la fenêtre reste.
+  sql(`UPDATE responses SET archived_at = now() WHERE id = '${times}';`);
+  await other.getByRole("listbox").selectOption(times);
+  await other.getByRole("button", { name: "Choisir", exact: true }).click();
+  await expect(other).toContainText("Ce choix n’est plus disponible");
+  sql(`UPDATE responses SET archived_at = NULL WHERE id = '${times}';`);
+  await other.getByRole("button", { name: "Choisir", exact: true }).click();
+  await expect(other).toBeHidden();
+  await expect(page.locator("#bloc-200")).toContainText("Corriger les horaires");
+  await expect(swap).toBeFocused();
+  // En arabe : un classement entre deux blocs, une liste au bout.
+  await speak(context, "ar");
+  await page.goto("/bot");
+  await page.locator("#bloc-3").click();
+  await page.locator("#fiche-3 [data-ajoute]").nth(1).click();
+  await expect(page.locator("#ajouter [data-sorte=list]")).toBeHidden();
+  await page.locator("#ajouter [data-sorte=mark]").click();
+  await page.locator("#ajouter-options").selectOption("priority:high");
+  await look(page, info, "choisir-ar");
+  await page.locator("#ajouter-parmi button").click();
+  await expect(page.locator("#fiche-201")).toBeVisible();
+  expect(kept(201)).toEqual({ id: 201, type: "mark", priority: "high", next: 5 });
+  expect(problems.filter((said) => !said.includes("422"))).toEqual([]);
+});
+
+test("ac_p5_t7_choice_changed_meanwhile_e2e", async ({ page }) => {
+  await page.goto("/bot");
+  await page.locator("#bloc-4").click();
+  await page.locator("#ajoute-4-0").click();
+  await page.locator("#ajouter [data-sorte=mark]").click();
+  await page.locator("#ajouter-options").selectOption("priority:high");
+  // Entrée gardée enfoncée : un seul bloc.
+  const release = await held(page);
+  await page.locator("#ajouter-options").press("Enter");
+  await page.locator("#ajouter-options").press("Enter");
+  release();
+  await expect(page.locator("#fiche-200")).toBeVisible();
+  await expect(state(page)).toHaveText("Enregistré");
+  expect(gestures()).toBe("1");
+  await page.unrouteAll();
+  // Changé par une autre personne pendant que la fenêtre est ouverte : dit une fois, puis le choix passe.
+  const [swap, options] = [page.locator("#autre-200"), page.locator("#ajouter-options")];
+  await swap.click();
+  await expect(options).toHaveValue("priority:high");
+  sql("UPDATE bot_draft SET plan = replace(plan, '\"high\"', '\"low\"'), revision = revision + 1;");
+  await options.selectOption("priority:urgent");
+  await options.press("Enter");
+  await expect(page.locator("#ajouter")).toContainText("Le bot a changé entre-temps");
+  await options.press("Enter");
+  await expect(page.locator("#ajouter")).toBeHidden();
+  await expect(swap).toBeFocused();
+  expect(kept(200).priority).toBe("urgent");
+  // Session finie : la fenêtre le dit, au lieu d'inviter à réessayer sans fin.
+  await page.route("**/bot/choices*", (route) => route.fulfill({ status: 401, contentType: "text/plain", body: "" }));
+  await swap.click();
+  await expect(page.locator("#ajouter")).toContainText("Votre session est finie");
+});
+
 test("ac_p5_t7_on_a_phone_e2e", async ({ page, context }, info) => {
   const problems = listen(page);
   await page.setViewportSize({ width: 320, height: 700 });
