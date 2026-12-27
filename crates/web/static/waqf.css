@@ -656,7 +656,7 @@ button, .button {
   cursor: pointer;
   text-decoration: none;
 }
-.button-neutral { border-color: var(--field); background: var(--bg); color: var(--text); }
+.button-neutral, .laisser #reauth button { border-color: var(--field); background: var(--bg); color: var(--text); }
 .button-link { min-block-size: 2rem; padding-inline: 0; border: 0; background: none; color: var(--accent); font-weight: var(--gras-texte); text-decoration: underline; }
 .reply-bar .reply-preview { flex: none; min-block-size: 1.75rem; padding-inline: 0.25rem; font-size: 0.8125rem; }
 /* Le bouton est un conteneur flex : l'espace avant le compte à rebours y disparaît, on le rend par une marge. */

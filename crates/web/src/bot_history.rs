@@ -7,10 +7,12 @@ use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::ResponseId;
-use domain::authz::{CanFollowBot, can_follow_bot};
+use domain::authz::{CanFollowBot, Principal, can_follow_bot, can_publish_bot};
 use domain::bot::graph::Graph;
 use sqlx::PgConnection;
+use store::bot::Live;
 use store::bot_history::{self, Content, History, Kept, Version};
+use store::bot_live;
 
 use crate::bot_changes::{Change, changes, separators};
 use crate::bot_names::{Cited, ReadError};
@@ -58,8 +60,10 @@ struct ListPage<'a> {
     /// Faux sur la première page seulement.
     older: bool,
     next: Option<u64>,
-    /// Une version vient d'être mise en ligne depuis `bot_publish`.
+    /// Une version vient d'être mise en ligne depuis `bot_publish` ou `bot_back`.
     done: bool,
+    /// La version d'avant celle en ligne, si cette personne peut la remettre.
+    back: Option<u64>,
 }
 
 /// Ce que la page d'une version montre sous son en-tête.
@@ -79,6 +83,8 @@ struct VersionPage<'a> {
     csrf_token: String,
     line: Line,
     shown: Shown,
+    /// Cette personne peut remettre cette version en ligne.
+    back: bool,
 }
 
 pub(crate) fn failed(error: &ReadError) -> Response {
@@ -113,10 +119,18 @@ pub(crate) async fn list(
     };
     let next = versions.last().filter(|_| more).map(|v| v.number);
     with_nav(&state, &headers, &principal, "/bot", |tr, csrf_token, nav| {
+        let previous = |v: &&Version| before.is_none() && v.number.checked_add(1) == s.version;
+        let back = versions.iter().find(previous).filter(|v| can_back(&principal, s.version, v)).map(|v| v.number);
         let lines = versions.into_iter().map(|v| line(&tr, v)).collect();
-        render(&ListPage { purpose: "bot_stop", s, lines, older: before.is_some(), next, done, tr, nav, csrf_token })
+        let older = before.is_some();
+        render(&ListPage { purpose: "bot_stop", s, lines, older, next, done, back, tr, nav, csrf_token })
     })
     .await
+}
+
+/// Une version plus ancienne que celle en ligne, encore lisible, pour qui peut mettre en ligne (D11).
+fn can_back(principal: &Principal, live: Option<u64>, v: &Version) -> bool {
+    can_publish_bot(principal).is_ok() && live.is_some_and(|live| v.number < live) && v.intact && !v.redacted
 }
 
 /// Ce que ces contenus citent.
@@ -129,6 +143,8 @@ pub(crate) async fn cited(conn: &mut PgConnection, kept: [Option<&Kept>; 2]) -> 
 }
 
 struct Read {
+    /// La version en ligne.
+    live: Option<u64>,
     version: Version,
     kept: Kept,
     /// `None` : la première version.
@@ -155,7 +171,11 @@ async fn read(state: &AppState, cap: &CanFollowBot, number: u64) -> Result<Optio
         None => None,
     };
     let cited = cited(&mut conn, [Some(&kept), previous.as_ref()]).await?;
-    Ok(Some(Read { version, kept, previous, cited }))
+    let live = match bot_live::status(&mut conn, cap).await?.live {
+        Live::Running { version } => Some(version),
+        Live::Stopped { version } => version,
+    };
+    Ok(Some(Read { live, version, kept, previous, cited }))
 }
 
 pub(crate) async fn version(
@@ -166,11 +186,12 @@ pub(crate) async fn version(
 ) -> Response {
     let Ok(cap) = can_follow_bot(&principal) else { return not_found() };
     let Ok(number) = number.parse::<u64>() else { return not_found() };
-    let Read { version, kept, previous, cited } = match read(&state, &cap, number).await {
+    let Read { live, version, kept, previous, cited } = match read(&state, &cap, number).await {
         Ok(Some(read)) => read,
         Ok(None) => return not_found(),
         Err(error) => return failed(&error),
     };
+    let back = can_back(&principal, live, &version);
     with_nav(&state, &headers, &principal, "/bot", |tr, csrf_token, nav| {
         let names = cited.names(&tr);
         let shown = match (&kept, &previous) {
@@ -182,7 +203,7 @@ pub(crate) async fn version(
                 Shown::Changes(changes(before.map(Content::shown), after.shown(), &names, &tr), before.is_some())
             }
         };
-        render(&VersionPage { line: line(&tr, version), shown, tr, nav, csrf_token })
+        render(&VersionPage { line: line(&tr, version), shown, back, tr, nav, csrf_token })
     })
     .await
 }

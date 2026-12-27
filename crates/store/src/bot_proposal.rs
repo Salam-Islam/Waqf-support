@@ -4,17 +4,18 @@
 
 use std::collections::BTreeSet;
 
-use domain::Locale;
 use domain::authz::CanFollowBot;
 use domain::bot::graph::GraphDraft;
 use domain::bot::graph::second_person::SecondPerson;
 use domain::bot::graph_ready::{GraphFinding, check_graph};
 use domain::response::AllowedLinks;
+use domain::{Locale, Timestamp};
 use domain::{ResponseId, limits};
 use kb::bot_format::CitedResponse;
 use sqlx::{Connection, PgConnection};
 
 use crate::bot::{self, BotStoreError};
+use crate::bot_approval::{self, Approval};
 use crate::bot_review::{self, ContentDigest, content, library, number_u64, second_person_reasons};
 use crate::responses::LateTranslation;
 
@@ -26,6 +27,8 @@ pub enum Ready {
         /// Pourquoi l'accord d'une deuxième personne est demandé (V1) ; vide : il ne l'est pas. `None` : la version en
         /// ligne manque ou ne se compare pas.
         second: Option<BTreeSet<SecondPerson>>,
+        /// Les accords valables sur ce contenu, pour la personne qui lit.
+        approvals: Vec<Approval>,
     },
     /// Des constats bloquent.
     No,
@@ -55,9 +58,10 @@ pub struct Proposal {
 /// `None` : aucun changement en attente. `asked` : les langues demandées, sinon celles de la version désignée, sinon `first`.
 pub async fn propose(
     conn: &mut PgConnection,
-    _: &CanFollowBot,
+    reader: &CanFollowBot,
     (asked, first): (Option<&[Locale]>, &[Locale]),
     allowed: &AllowedLinks,
+    now: Timestamp,
 ) -> Result<Option<Proposal>, BotStoreError> {
     let mut tx = conn.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
@@ -95,7 +99,11 @@ pub async fn propose(
     let late = bot_review::late(&mut tx, &shown, &languages).await?;
     let findings = check_graph(draft.graph(), &state);
     let ready = match content(&draft, &state, cited.clone()) {
-        Ok((copy, digest)) => Ready::Yes { digest, second: second_person_reasons(&mut tx, &copy).await? },
+        Ok((copy, digest)) => Ready::Yes {
+            digest,
+            second: second_person_reasons(&mut tx, &copy).await?,
+            approvals: bot_approval::given(&mut tx, reader.agent(), &digest, now).await?,
+        },
         Err(BotStoreError::NotReady) => Ready::No,
         Err(BotStoreError::TooLarge) => Ready::TooLarge,
         Err(error) => return Err(error),

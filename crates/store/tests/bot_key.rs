@@ -127,10 +127,16 @@ async fn publish(pool: &PgPool, n: u32) -> R<Result<u64, BotStoreError>> {
     .await)
 }
 
+/// La version en ligne ; 0 sans version.
+async fn live(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    let live: i64 = sqlx::query_scalar("SELECT coalesce(version, 0) FROM bot_live").fetch_one(pool).await?;
+    Ok(u64::try_from(live).unwrap_or(0))
+}
+
 async fn rollback(pool: &PgPool, n: u32, seen: ContentDigest) -> R<Result<u64, BotStoreError>> {
     let by = can_publish_bot(&testkit::active_principal(AgentId::parse(KB)?, Role::KbEditor)?)?;
     let session = SessionHash::of_token(&SESSION);
-    let ask = Rollback { op: op(n)?, target: 1, seen, note: Message::parse("Retour.")? };
+    let ask = Rollback { op: op(n)?, target: 1, live: live(pool).await?, seen, note: Message::parse("Retour.")? };
     let key = BotKey { session: &session, token: &TOKEN };
     let mut conn = pool.acquire().await?;
     Ok(bot_rollback::rollback(

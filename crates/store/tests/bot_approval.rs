@@ -1,6 +1,6 @@
 //! P5-T3c : accord d'une deuxième personne (V1, SECURITY §4bis) pour les changements du bot à risque.
 
-use domain::authz::{can_edit_bot, can_manage_team, can_publish_bot};
+use domain::authz::{can_edit_bot, can_follow_bot, can_manage_team, can_publish_bot};
 use domain::bot::Message;
 use domain::response::AllowedLinks;
 use domain::rights::{Extra, GrantLength};
@@ -9,6 +9,7 @@ use sqlx::PgPool;
 use store::bot::{self, BotStoreError};
 use store::bot_approval::{self, SecondPersonPolicy};
 use store::bot_key::BotKey;
+use store::bot_proposal::{Ready, propose};
 use store::bot_review::{self, ContentDigest, Publish, Rules};
 use store::bot_rollback::{self, Rollback};
 use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
@@ -146,9 +147,15 @@ async fn approve_with(
     let key = BotKey { session: &session, token: &TOKEN };
     let mut conn = pool.acquire().await?;
     sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
-    let done = bot_approval::approve(&mut conn, &by, key, seen, at(when)?).await;
+    let done = bot_approval::approve(&mut conn, &by, key, (seen, live(pool).await?), at(when)?).await;
     sqlx::query("RESET ROLE").execute(&mut *conn).await?;
     Ok(done)
+}
+
+/// La version en ligne ; 0 sans version.
+async fn live(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    let live: i64 = sqlx::query_scalar("SELECT coalesce(version, 0) FROM bot_live").fetch_one(pool).await?;
+    Ok(u64::try_from(live).unwrap_or(0))
 }
 
 async fn approve(pool: &PgPool, agent: &str, seen: ContentDigest, when: i64) -> R {
@@ -177,7 +184,13 @@ async fn rollback(pool: &PgPool, n: u32, target: i64, second: SecondPersonPolicy
     let by = can_publish_bot(&testkit::active_principal(AgentId::parse(KB)?, Role::KbEditor)?)?;
     let session = SessionHash::of_token(&SESSION);
     let key = BotKey { session: &session, token: &TOKEN };
-    let ask = Rollback { op: op(n)?, target: u64::try_from(target)?, seen, note: Message::parse("Retour.")? };
+    let ask = Rollback {
+        op: op(n)?,
+        target: u64::try_from(target)?,
+        live: live(pool).await?,
+        seen,
+        note: Message::parse("Retour.")?,
+    };
     let allowed = allowed()?;
     let mut conn = pool.acquire().await?;
     Ok(bot_rollback::rollback(&mut conn, None, &by, key, ask, Rules { allowed: &allowed, second }, at(NOW)?).await)
@@ -334,5 +347,77 @@ async fn ac_p5_t3_sponsor_recorded() -> R {
     team::set_role(&mut conn, &manager, AgentId::parse(THIRD)?, Role::Admin, at(NOW)?).await?;
     let found: Option<String> = sqlx::query_scalar(sponsors).fetch_one(&pool).await?;
     assert_eq!(found, Some(format!("{SECOND}{OWNER},{THIRD}{OWNER}")));
+    Ok(())
+}
+
+/// La page montre les accords encore valables, et dit pour qui ils comptent : exactement ceux que la mise en ligne accepte.
+#[tokio::test]
+async fn ac_p5_t6_page_shows_the_approvals_that_count() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    risky(&pool).await?;
+    let shown = async |reader: &str, when: i64| -> R<Vec<(String, String, bool)>> {
+        let cap = can_follow_bot(&testkit::active_principal(AgentId::parse(reader)?, Role::Agent)?)?;
+        let mut conn = pool.acquire().await?;
+        let found = propose(&mut conn, &cap, (None, &[]), &allowed()?, at(when)?).await?.ok_or("brouillon")?;
+        let Ready::Yes { approvals, .. } = found.ready else { return Err("pas prêt".into()) };
+        Ok(approvals.into_iter().map(|a| (a.by.to_string(), a.at, a.counts)).collect())
+    };
+    assert_eq!(shown(KB, NOW).await?, []);
+    let seen = reviewed(&pool).await?;
+    approve(&pool, KB, seen, NOW).await?;
+    approve(&pool, SECOND, seen, NOW).await?;
+    let day: String =
+        sqlx::query_scalar("SELECT to_char(to_timestamp($1 / 1000000) AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI')")
+            .bind(NOW)
+            .fetch_one(&pool)
+            .await?;
+    let line = |by: &str, counts| (by.to_owned(), day.clone(), counts);
+    assert_eq!(shown(KB, NOW).await?, [line(KB, false), line(SECOND, true)]);
+    assert_eq!(shown(THIRD, NOW).await?, [line(KB, true), line(SECOND, true)]);
+    // `KB` a invité `SECOND` : son accord se montre, sans compter pour `KB`.
+    run(&pool, &format!("INSERT INTO agent_sponsors (agent_id, sponsor_id) VALUES ('{SECOND}', '{KB}')")).await?;
+    assert_eq!(shown(KB, NOW).await?, [line(KB, false), line(SECOND, false)]);
+    assert_eq!(publish(&pool, 10, SecondPersonPolicy::Risky).await?, NEEDED);
+    // Droit retiré, compte désactivé, accord trop vieux ou contenu changé : plus rien à montrer.
+    run(&pool, &format!("DELETE FROM agent_grants WHERE agent_id = '{SECOND}'")).await?;
+    assert_eq!(shown(THIRD, NOW).await?, [line(KB, true)]);
+    assert_eq!(shown(THIRD, NOW + 7 * DAY - 1).await?, [line(KB, true)]);
+    assert_eq!(shown(THIRD, NOW + 7 * DAY).await?, []);
+    run(&pool, &format!("UPDATE agents SET disabled_at = now() WHERE id = '{KB}'")).await?;
+    assert_eq!(shown(THIRD, NOW).await?, []);
+    run(&pool, &format!("UPDATE agents SET disabled_at = NULL WHERE id = '{KB}'")).await?;
+    rename(&pool, 11, "Code perdu").await?;
+    assert_eq!(shown(THIRD, NOW).await?, []);
+    Ok(())
+}
+
+#[test]
+fn ac_p5_t6_second_person_values() {
+    use SecondPersonPolicy::{Always, Never, Risky};
+    for (value, read) in
+        [("risky", Some(Risky)), ("always", Some(Always)), ("never", Some(Never)), ("", None), ("Never", None)]
+    {
+        assert_eq!(SecondPersonPolicy::parse(value), read, "{value}");
+    }
+}
+
+/// L'accord vaut pour la différence montrée : une autre version en ligne depuis, il n'est pas gardé.
+#[tokio::test]
+async fn ac_p5_t6_approval_needs_the_version_shown() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    risky(&pool).await?;
+    let (seen, before) = (reviewed(&pool).await?, live(&pool).await?);
+    sign(&pool, SECOND, ReauthPurpose::BotApprove(seen), NOW).await?;
+    let by = can_publish_bot(&testkit::active_principal(AgentId::parse(SECOND)?, Role::KbEditor)?)?;
+    let session = SessionHash::of_token(&SESSION);
+    let key = BotKey { session: &session, token: &TOKEN };
+    let mut conn = pool.acquire().await?;
+    for other in [before + 1, before - 1] {
+        let done = bot_approval::approve(&mut conn, &by, key, (seen, other), at(NOW)?).await;
+        assert_eq!(done, Err(BotStoreError::Changed), "{other}");
+    }
+    assert_eq!(bot_approval::approve(&mut conn, &by, key, (seen, before), at(NOW)?).await, Ok(()));
     Ok(())
 }

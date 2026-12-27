@@ -1021,7 +1021,7 @@ async fn ac_p5_t4_page_over_limit_never_published() -> R {
     revise(43, 2, &format!("{last}a")).await?;
     assert_eq!(bot_review::review(&mut conn, &[fr()?], &allowed()?).await.err(), Some(BotStoreError::TooLarge));
     // La page de relecture le dit et montre quand même le contenu.
-    let told = propose(&mut conn, &follower()?, (None, &[fr()?]), &allowed()?).await?.ok_or("brouillon")?;
+    let told = propose(&mut conn, &follower()?, (None, &[fr()?]), &allowed()?, now()?).await?.ok_or("brouillon")?;
     assert_eq!((told.ready, told.cited.len()), (Ready::TooLarge, 44));
     assert_eq!(
         bot_review::first_version(&mut conn, &[fr()?], &fits, &allowed()?, now()?).await,
@@ -1083,6 +1083,7 @@ async fn ac_p5_t3_bot_lifecycle_with_application_rights() -> R {
     let ask = store::bot_rollback::Rollback {
         op: op(12)?,
         target: 1,
+        live: 2,
         seen: ContentDigest::parse_hex(&first)?,
         note: note("Retour.")?,
     };
@@ -1142,14 +1143,14 @@ async fn ac_p5_t6_proposal_matches_the_review() -> R {
     let (cap, links, ar) = (follower()?, allowed()?, Locale::parse("ar")?);
     let read = async |asked: Option<&[Locale]>, first: &[Locale]| -> R<Option<Proposal>> {
         let mut conn = pool.acquire().await?;
-        Ok(propose(&mut conn, &cap, (asked, first), &links).await?)
+        Ok(propose(&mut conn, &cap, (asked, first), &links, now()?).await?)
     };
     assert_eq!(read(None, &[fr()?]).await?, None, "rien en préparation");
     prepare(&pool).await?;
     let seen = read(None, &[fr()?]).await?.ok_or("brouillon")?;
     let review_now = review(&pool).await?;
     let digest = content_of(&review_now)?;
-    assert_eq!(seen.ready, Ready::Yes { digest, second: None }, "pas de version à comparer");
+    assert_eq!(seen.ready, Ready::Yes { digest, second: None, approvals: vec![] }, "pas de version à comparer");
     assert_eq!(
         (seen.version, seen.languages.as_slice(), seen.draft.revision()),
         (None, [fr()?].as_slice(), review_now.revision)
@@ -1191,7 +1192,7 @@ async fn ac_p5_t6_proposal_matches_the_review() -> R {
     assert_eq!(read(Some(&many), &[]).await?.ok_or("brouillon")?.ready, Ready::No);
     many.push(fr()?);
     let mut conn = pool.acquire().await?;
-    let refused = propose(&mut conn, &cap, (Some(&many), &[]), &links).await;
+    let refused = propose(&mut conn, &cap, (Some(&many), &[]), &links, now()?).await;
     assert_eq!(refused.err(), Some(BotStoreError::TooLarge));
 
     // Un texte cité illisible : le bot se montre, sans constat ni empreinte.

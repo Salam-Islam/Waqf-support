@@ -9,7 +9,7 @@ use domain::rights::Right;
 use domain::{AgentId, Timestamp, limits};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
-use crate::bot::BotStoreError;
+use crate::bot::{BotStoreError, Live};
 use crate::bot_key::{self, BotKey};
 use crate::bot_live::{locked, record};
 use crate::bot_review::ContentDigest;
@@ -25,18 +25,38 @@ pub enum SecondPersonPolicy {
     Never,
 }
 
-/// Donne son accord au contenu de cette empreinte, celle montrée à la relecture ; remplace l'accord précédent de la même
+impl SecondPersonPolicy {
+    /// Le réglage `bot_second_person` ; `None` : valeur inconnue, le démarrage est refusé.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "risky" => Some(Self::Risky),
+            "always" => Some(Self::Always),
+            "never" => Some(Self::Never),
+            _ => None,
+        }
+    }
+}
+
+/// Donne son accord au contenu de cette empreinte, celle montrée à la relecture face à la version `live` ; remplace l'accord précédent de la même
 /// personne. Audit : l'empreinte.
 pub async fn approve(
     conn: &mut PgConnection,
     approver: &CanPublishBot,
     key: BotKey<'_>,
-    seen: ContentDigest,
+    (seen, live): (ContentDigest, u64),
     now: Timestamp,
 ) -> Result<(), BotStoreError> {
     let mut tx = conn.begin().await?;
     // Même verrou que la mise en ligne : un accord ne se glisse pas entre sa lecture et son effacement.
-    locked(&mut tx).await?;
+    let (Live::Running { version: now_live } | Live::Stopped { version: Some(now_live) }) = locked(&mut tx).await?
+    else {
+        return Err(BotStoreError::NoVersion);
+    };
+    // Une autre version en ligne depuis : la différence relue n'est plus celle qui partirait.
+    if now_live != live {
+        return Err(BotStoreError::Changed);
+    }
     let signed = (Right::PublishBot, ReauthPurpose::BotApprove(seen));
     bot_key::require(&mut tx, approver.agent(), key, signed, now).await?;
     sqlx::query(
@@ -55,6 +75,49 @@ pub async fn approve(
     Ok(())
 }
 
+/// Un accord encore valable : récent, d'un compte actif qui a toujours D11 et n'a connu aucun changement de sécurité depuis.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Approval {
+    pub by: AgentId,
+    pub name: String,
+    /// Minute, en UTC.
+    pub at: String,
+    /// Il compte si la personne demandée met en ligne : ce n'est pas le sien, et elle n'a ni invité ni promu son auteur.
+    pub counts: bool,
+}
+
+/// Les accords encore valables sur ce contenu, vus par qui voudrait le mettre en ligne (`author`), dans l'ordre des
+/// identifiants. Au plus un par compte.
+pub(crate) async fn given(
+    tx: &mut Transaction<'_, Postgres>,
+    author: AgentId,
+    content: &ContentDigest,
+    now: Timestamp,
+) -> Result<Vec<Approval>, BotStoreError> {
+    let since = now.checked_sub(limits::BOT_APPROVAL_VALIDITY).map_err(|_| BotStoreError::Corrupt)?;
+    let rows: Vec<(String, String, String, bool)> = sqlx::query_as(
+        "SELECT g.id::text, g.display_name, to_char(a.approved_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'),
+                g.id <> $1::uuid AND NOT EXISTS (SELECT 1 FROM agent_sponsors s WHERE s.agent_id = g.id AND s.sponsor_id = $1::uuid)
+         FROM bot_approvals a JOIN agents g ON g.id = a.approver_id
+         WHERE a.content_digest = $2 AND g.disabled_at IS NULL AND a.approved_at > g.security_changed_at
+           AND a.approved_at > to_timestamp(0) + ($3 / 1000000) * interval '1 second' + ($3 % 1000000) * interval '1 microsecond'
+         ORDER BY g.id",
+    )
+    .bind(author.to_string())
+    .bind(content.as_bytes().as_slice())
+    .bind(since.as_unix_micros())
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut given = Vec::new();
+    for (id, name, at, counts) in rows {
+        let by = AgentId::parse(&id).map_err(|_| BotStoreError::Corrupt)?;
+        if bot_key::still_allowed(tx, by, Right::PublishBot, now).await? {
+            given.push(Approval { by, name, at, counts });
+        }
+    }
+    Ok(given)
+}
+
 /// La deuxième personne qui a approuvé ce contenu pour `author`, sinon `NeedsApproval`. Le demandeur et les candidats sont
 /// pris en partage dans l'ordre des identifiants, comme l'écran Équipe, avant la clé du demandeur.
 pub(crate) async fn second_person(
@@ -63,25 +126,14 @@ pub(crate) async fn second_person(
     content: &ContentDigest,
     now: Timestamp,
 ) -> Result<AgentId, BotStoreError> {
-    let since = now.checked_sub(limits::BOT_APPROVAL_VALIDITY).map_err(|_| BotStoreError::Corrupt)?;
-    let candidates: Vec<(String, bool)> = sqlx::query_as(
-        "SELECT g.id::text, coalesce(g.id <> $1::uuid AND g.disabled_at IS NULL
-                AND a.approved_at > to_timestamp(0) + ($3 / 1000000) * interval '1 second' + ($3 % 1000000) * interval '1 microsecond'
-                AND a.approved_at > g.security_changed_at
-                AND NOT EXISTS (SELECT 1 FROM agent_sponsors s WHERE s.agent_id = g.id AND s.sponsor_id = $1::uuid), false)
-         FROM agents g LEFT JOIN bot_approvals a ON a.approver_id = g.id AND a.content_digest = $2
-         WHERE g.id = $1::uuid OR a.approver_id IS NOT NULL ORDER BY g.id FOR SHARE OF g",
+    sqlx::query(
+        "SELECT 1 FROM agents g WHERE g.id = $1::uuid OR g.id IN (SELECT approver_id FROM bot_approvals WHERE content_digest = $2)
+         ORDER BY g.id FOR SHARE",
     )
     .bind(author.to_string())
     .bind(content.as_bytes().as_slice())
-    .bind(since.as_unix_micros())
     .fetch_all(&mut **tx)
     .await?;
-    for (id, counts) in candidates {
-        let id = AgentId::parse(&id).map_err(|_| BotStoreError::Corrupt)?;
-        if counts && bot_key::still_allowed(tx, id, Right::PublishBot, now).await? {
-            return Ok(id);
-        }
-    }
-    Err(BotStoreError::NeedsApproval)
+    let given = given(tx, author, content, now).await?;
+    given.iter().find(|approval| approval.counts).map(|approval| approval.by).ok_or(BotStoreError::NeedsApproval)
 }

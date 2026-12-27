@@ -373,8 +373,11 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
   Aucun « Êtes-vous sûr ? » : la page est la confirmation, la clé d'accès la signature. Qui suit le bot (D8) lit la page ; seul D11 y met en
   ligne. Le contenu, ses constats et son empreinte sont lus dans un même état de la base : l'empreinte signée vaut pour ce qui est montré, et un texte changé depuis fait refuser.
   Un texte du bot changé dans une langue et pas dans les autres est « à vérifier ». Les langues servies se choisissent ici ; par défaut, celles
-  de la version en ligne. Un bot trop lourd le dit. Avant la première version, la page donne la commande du serveur à lancer. **Prévu** :
-  donner l'accord de la deuxième personne (P5-T6e), « Annuler ce changement » un par un.
+  de la version en ligne. Un bot trop lourd le dit. Avant la première version, la page donne la commande du serveur à lancer. L'accord d'une deuxième
+  personne se donne ici (P5-T6e, `POST /bot/approve`) : qui a D11 donne le sien, signé pour ce contenu ; une autre met en ligne. La page dit qui
+  l'a donné et quand, et pourquoi il ne compte pas pour vous si vous avez invité son auteur. Réglage du serveur `bot_second_person` : `risky`
+  (absent : pareil), `always` ou `never`. Accord et retour envoient
+  aussi la version en ligne montrée : si une autre l'a remplacée, le geste est refusé. **Prévu** : « Annuler ce changement » un par un.
 - **Historique** (**Existe**, P5-T5c1, `/bot/history`, `web::bot_history`) : les versions, 50 par page, avec qui, quand, l'accord et la note ; une version
   montre ce qu'elle change par rapport à celle d'avant (`web::bot_changes`) : parcours, blocs, réponses et langues, l'avant et l'après de chaque
   texte dans sa langue, et où mène chaque sortie. Les empreintes de la ligne sont recalculées (note et
@@ -382,8 +385,10 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
   recalculées se lit ici comme intacte : seule la mise en marche la compare au journal d'audit (§6.6).
   L'état du bot est en tête de page (en marche ou
   arrêté, motif, qui, quand, et si ce site montre ou non cette version au public), avec « Arrêter le bot… » (motif à choisir, aucun coché
-  d'avance) et « Relancer le bot… » (`/bot/resume`, P5-T5c2, `web::bot_switch`). Reste (P5-T6d) :
-  retour arrière par un dialogue dont le bouton par défaut est « Laisser la version N ».
+  d'avance) et « Relancer le bot… » (`/bot/resume`, P5-T5c2, `web::bot_switch`). « Revenir à la version N… » y est
+  proposé pour la version d'avant, et sur la page de chaque ancienne version (**Existe**, P5-T6d, `/bot/history/{n}/back`, `web::bot_back`) :
+  ce que les visiteurs verraient de différent, l'accord d'une deuxième personne si ce n'est pas la version d'avant, une note, et le bouton plein
+  « Laisser la version N » ; revenir est le bouton neutre, après la clé d'accès. Un lien sorti de la liste ou une version illisible se dit avant la clé.
 - **Réorganiser** (palier 3, remplacé par le canevas et la vue Plan de la §16 ; texte gardé pour le cas d'un seul parcours) : « Monter », « Descendre », « Déplacer… », « Retirer », appliqués aux changements en attente, avec une bande
   « Sujet retiré. [Annuler] ». Annuler défait le dernier geste de la personne par l'opération inverse, refusé avec la raison si une collègue a
   modifié la cible depuis. Pas de glisser-déposer. Un thème plein n'offre plus « Ajouter » ; seul le retrait d'un thème non vide ouvre un

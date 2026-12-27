@@ -1,0 +1,13 @@
+{#- Accord d'une deuxième personne (`second`) : pourquoi il est demandé, et ceux déjà donnés. #}
+{%- if let Some(second) = second %}
+<h2>{{ tr.msg("publish-second") }}</h2>
+<p>{{ tr.msg("publish-second-why") }}</p>
+<ul>
+{%- for reason in second.reasons %}
+<li>{{ tr.msg(reason) }}</li>
+{%- endfor %}
+</ul>
+{%- for given in second.given %}
+<p>{% if given.mine %}{{ tr.msg("approve-mine") }}{% else %}{{ tr.msg("approve-by") }} <b><bdi>{{ given.approval.name }}</bdi></b>{% endif %} · <time dir="ltr" data-local{% if let Some(d) = given.datetime %} datetime="{{ d }}"{% endif %}>{{ given.approval.at }} UTC</time>{% if !given.mine && !given.approval.counts %}<br><span class="hint">{{ tr.msg("approve-not-counted") }}</span>{% endif %}</p>
+{%- endfor %}
+{%- endif %}

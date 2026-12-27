@@ -10,7 +10,7 @@
 //! signée pour le contenu remis ou pour l'écart confirmé ([`bot_key`]).
 
 use domain::audit::{AuditActor, AuditCode, AuditValue};
-use domain::authz::{CanEditBot, CanPublishBot};
+use domain::authz::{CanEditBot, CanFollowBot, CanPublishBot};
 use domain::bot::Message;
 use domain::bot::graph::{self, BlockId, FlowId, Graph, GraphChange, GraphDraft, TextOf, compare};
 use domain::response::{AllowedLinks, ResponseError, ResponseText, TextKind};
@@ -22,7 +22,8 @@ use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 
 use crate::bot::{self, BotStoreError, applied, draft_locked};
-use crate::bot_approval::{self, SecondPersonPolicy};
+use crate::bot_approval::{self, Approval, SecondPersonPolicy};
+use crate::bot_history::{self, Kept};
 use crate::bot_key::{self, BotKey};
 use crate::bot_live::{audited, locked, record};
 use crate::bot_review::{
@@ -37,6 +38,8 @@ use crate::sessions::ReauthPurpose;
 pub struct Rollback {
     pub op: BotOpId,
     pub target: u64,
+    /// La version en ligne montrée, à laquelle la personne a comparé la version visée.
+    pub live: u64,
     pub seen: ContentDigest,
     pub note: Message,
 }
@@ -75,6 +78,64 @@ pub async fn rollback(
     Err(BotStoreError::Busy)
 }
 
+/// Ce que montre la page qui propose un retour (P5-T6d), lu dans un même état de la base.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Proposal {
+    /// La version en ligne.
+    pub live: u64,
+    pub before: Kept,
+    /// La version à remettre.
+    pub after: Kept,
+    /// Elle cite un lien ou des coordonnées sortis de la liste du jour : elle ne se remet pas.
+    pub link_refused: bool,
+    /// L'accord d'une deuxième personne est demandé.
+    pub second: bool,
+    /// Les accords encore valables sur ce contenu, pour la personne qui lit.
+    pub approvals: Vec<Approval>,
+}
+
+/// `None` : cette version ne se remet pas (inconnue, en ligne, plus récente, ou aucune en ligne). [`rollback`] revérifie tout, journal d'audit compris.
+pub async fn propose(
+    conn: &mut PgConnection,
+    reader: &CanFollowBot,
+    target: u64,
+    rules: Rules<'_>,
+    now: Timestamp,
+) -> Result<Option<Proposal>, BotStoreError> {
+    let mut tx = conn.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
+    let live: Option<i64> = sqlx::query_scalar("SELECT version FROM bot_live WHERE id = 1").fetch_one(&mut *tx).await?;
+    let Some(live) = live.map(number_u64).transpose()?.filter(|live| target < *live) else { return Ok(None) };
+    let Some(after) = bot_history::content(&mut tx, reader, target).await? else { return Ok(None) };
+    let before = bot_history::content(&mut tx, reader, live).await?.ok_or(BotStoreError::Corrupt)?;
+    let (mut after, mut link_refused, mut approvals) = (after, false, Vec::new());
+    if let Kept::Content(content) = &after {
+        let texts: String = sqlx::query_scalar("SELECT texts FROM bot_versions WHERE number = $1")
+            .bind(i64::try_from(target).map_err(|_| BotStoreError::Corrupt)?)
+            .fetch_one(&mut *tx)
+            .await?;
+        approvals = bot_approval::given(&mut tx, reader.agent(), &content.digest, now).await?;
+        match bot_format::read_graph_file(texts.as_bytes(), rules.allowed) {
+            Ok(_) => {}
+            Err(FormatError::Response(ResponseError::LinkNotAllowed)) => link_refused = true,
+            // Un texte que les règles d'aujourd'hui refusent : le retour le refuserait aussi, autant le dire avant la clé.
+            Err(_) => after = Kept::Unreadable,
+        }
+    }
+    tx.commit().await?;
+    let second = needs_second(rules.second, live, target);
+    Ok(Some(Proposal { live, before, after, link_refused, second, approvals }))
+}
+
+/// La version précédente se remet seul, sauf si le serveur demande toujours l'accord.
+fn needs_second(policy: SecondPersonPolicy, live: u64, target: u64) -> bool {
+    match policy {
+        SecondPersonPolicy::Never => false,
+        SecondPersonPolicy::Risky => target.checked_add(1) != Some(live),
+        SecondPersonPolicy::Always => true,
+    }
+}
+
 /// origine, langues, textes, empreinte du contenu, empreinte de l'enregistrement, note, auteur, caviardée.
 type Row = (String, Vec<String>, String, Vec<u8>, Vec<u8>, String, Option<String>, bool);
 
@@ -103,6 +164,9 @@ async fn once(
         return Err(BotStoreError::Conflict);
     }
     let (Some(live), true) = (live, has_version(&mut tx).await?) else { return Err(BotStoreError::NoVersion) };
+    if number_u64(live)? != ask.live {
+        return Err(BotStoreError::Changed);
+    }
     let target = i64::try_from(ask.target).map_err(|_| BotStoreError::NoVersion)?;
     if !(1..live).contains(&target) {
         return Err(BotStoreError::NoVersion);
@@ -141,10 +205,10 @@ async fn once(
         return Err(BotStoreError::Changed);
     }
     // La version précédente se remet seul (urgence, BOT §7), sauf si le serveur demande toujours l'accord.
-    let approver = match rules.second {
-        SecondPersonPolicy::Never => None,
-        SecondPersonPolicy::Risky if target == live - 1 => None,
-        _ => Some(bot_approval::second_person(&mut tx, editor.agent(), &digest, now).await?),
+    let approver = if needs_second(rules.second, number_u64(live)?, ask.target) {
+        Some(bot_approval::second_person(&mut tx, editor.agent(), &digest, now).await?)
+    } else {
+        None
     };
     bot_key::require(&mut tx, editor.agent(), key, (Right::PublishBot, ReauthPurpose::BotRollback(digest)), now)
         .await?;

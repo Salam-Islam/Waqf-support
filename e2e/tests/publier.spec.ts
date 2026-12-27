@@ -73,6 +73,7 @@ async function everywhere(page: Page, context: BrowserContext, info: TestInfo, n
 }
 
 test("ac_p5_t6_review_then_publish_e2e", async ({ page, context }, info) => {
+  test.setTimeout(120_000);
   const problems = listen(page);
   const invitation = randomBytes(32);
   sql(`INSERT INTO agent_invitations (token_hash, email, role, created_by, expires_at)
@@ -109,6 +110,16 @@ test("ac_p5_t6_review_then_publish_e2e", async ({ page, context }, info) => {
   await page.getByRole("button", { name: "Relire avec ces langues" }).click();
   await expect(page.getByText("une langue servie est ajoutée ou retirée")).toBeVisible();
   await everywhere(page, context, info, "deuxieme-personne");
+  // Donner son accord, au clavier ; la page garde ses langues et passe la suite à une autre personne.
+  await page.locator("#reauth button").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Donner mon accord" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Vous avez donné votre accord")).toBeVisible();
+  await expect(page).toHaveURL(/\/bot\/review\?lang=fr&approved=[0-9a-f]{64}$/);
+  await expect(page.getByText("C’est fait : votre accord est donné.")).toBeFocused();
+  await expect(page.locator("#reauth")).toHaveCount(0);
+  await everywhere(page, context, info, "accord-donne");
 
   // Corrigé : relire, écrire la note, signer, mettre en ligne, tout au clavier.
   draft(after);
@@ -144,6 +155,26 @@ test("ac_p5_t6_review_then_publish_e2e", async ({ page, context }, info) => {
   await page.goto("/bot/review");
   await expect(publish).toHaveCount(0);
   await look(page, info, "rien");
+
+  // Une version de plus, puis le retour à celle d'avant : par défaut, on laisse la version en ligne.
+  draft(plan("De quoi avez-vous besoin ?", both));
+  await page.goto("/bot/review");
+  await page.locator("#reauth button").click();
+  await expect(publish).toBeFocused();
+  await publish.click();
+  await expect(page).toHaveURL(/\/bot\/history\?done=1$/);
+  const next = Number(done) + 1;
+  await everywhere(page, context, info, "historique");
+  await page.getByRole("link", { name: `Revenir à la version ${done}…` }).click();
+  await expect(page.locator("del")).toContainText("De quoi avez-vous besoin ?");
+  await everywhere(page, context, info, "revenir");
+  await expect(page.getByRole("link", { name: `Laisser la version ${next}` })).toBeVisible();
+  await page.locator("#reauth button").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: `Revenir à la version ${done}` })).toBeFocused();
+  await look(page, info, "revenir-signe");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText(`C’est fait : la version ${next + 1} est en place.`)).toBeVisible();
   // Le refus de la note est une réponse 422, que Chromium écrit dans sa console.
   expect(problems.filter((said) => !said.includes("status of 422"))).toEqual([]);
 });
