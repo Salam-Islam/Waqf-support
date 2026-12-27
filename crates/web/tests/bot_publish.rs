@@ -602,3 +602,30 @@ async fn ac_p5_t6_text_changed_in_every_language_is_not_late() -> R {
     assert!(html.contains("Autre ?") && !html.contains("modifié, mais pas dans"), "{html}");
     Ok(())
 }
+
+/// Une réponse remplacée par une autre garde son titre dans la liste de ce qui change.
+#[tokio::test]
+async fn ac_p5_t6_replaced_answer_keeps_its_title() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(OLD, SAID)).await?;
+    let other = "0193b5f0-0000-7000-8000-0000000000a2";
+    sqlx::query(
+        "INSERT INTO responses (id, title, scope, owner_id, verified_at, created_at)
+         VALUES ($1::uuid, 'Compte bloqué', 'public', $2::uuid, now(), now())",
+    )
+    .bind(other)
+    .bind(&team.admin.id)
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, author_id, source_fr_revision, created_at)
+         SELECT $1::uuid, lang, revision, body, body_links, author_id, source_fr_revision, created_at FROM response_revisions",
+    )
+    .bind(other)
+    .execute(&pool)
+    .await?;
+    draft(&pool, &team.editor.id, &plan(OLD, SAID).replace(ANSWER, other)).await?;
+    let (_, html) = get(&app(&pool)?, "/bot/review", &team.admin).await?;
+    assert!(html.contains("Compte bloqué") && html.contains("Accès perdu"), "{html}");
+    Ok(())
+}
