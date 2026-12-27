@@ -1,5 +1,5 @@
 //! Ce qu'un bloc du bot va chercher ailleurs (P5-T7d, BOT §17) : une réponse de la bibliothèque, un article du centre d'aide, une
-//! liste, un classement. `GET /bot/choices?kind=` donne ce qui peut servir aujourd'hui, par son nom ; le geste qui suit est
+//! liste, un classement ; ou ailleurs dans le bot : un sous-parcours, une de ses sorties. `GET /bot/choices?kind=` donne ce qui peut servir aujourd'hui, par son nom ; le geste qui suit est
 //! vérifié contre la même liste ([`offered`]) : on n'y met rien d'archivé, de privé ni de pas publié.
 
 use askama::Template;
@@ -7,11 +7,11 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use domain::authz::can_edit_bot;
-use domain::bot::graph::Filing;
+use domain::bot::graph::{Filing, FlowId, FlowKind};
 use domain::catalogue::CatalogueKind;
 use domain::conversation::Priority;
 use sqlx::PgConnection;
-use store::{articles, bot_lists, catalogue, responses, tags};
+use store::{articles, bot, bot_lists, catalogue, responses, tags};
 
 use crate::bot_canvas::priority_key;
 use crate::bot_fields::filing_code;
@@ -26,7 +26,13 @@ use crate::{AppState, no_store, render};
 type Choice = (String, String);
 
 /// Rien pour une sorte de bloc qui ne va rien chercher.
-pub(crate) async fn offered(conn: &mut PgConnection, new: New, tr: &Tr<'_>) -> Result<Vec<Choice>, ReadError> {
+/// `flow` : le parcours du bloc, qui décide des sorties et des sous-parcours offerts.
+pub(crate) async fn offered(
+    conn: &mut PgConnection,
+    new: New,
+    flow: Option<FlowId>,
+    tr: &Tr<'_>,
+) -> Result<Vec<Choice>, ReadError> {
     let named = |name: &str, label: &str| format!("{} : {label}", tr.msg(name));
     Ok(match new {
         New::Answer => {
@@ -56,6 +62,22 @@ pub(crate) async fn offered(conn: &mut PgConnection, new: New, tr: &Tr<'_>) -> R
                 .map(|p| (filing_code(&Filing::Priority(p)), named("canvas-priority", &tr.msg(priority_key(p)))));
             tags.chain(products).chain(priorities).collect()
         }
+        New::Call | New::End => {
+            let Some(draft) = bot::draft(conn).await? else { return Ok(Vec::new()) };
+            let flows = draft.graph().flows();
+            let Some(here) = flows.iter().find(|f| Some(f.id) == flow).filter(|f| new.fits(f, draft.graph())) else {
+                return Ok(Vec::new());
+            };
+            match &here.kind {
+                FlowKind::Sub { exits } => {
+                    exits.iter().enumerate().map(|(n, exit)| (n.to_string(), exit.as_str().to_owned())).collect()
+                }
+                FlowKind::Main(_) | FlowKind::Default => {
+                    let subs = flows.iter().filter(|flow| matches!(flow.kind, FlowKind::Sub { .. }));
+                    subs.map(|flow| (flow.id.get().to_string(), flow.name.as_str().to_owned())).collect()
+                }
+            }
+        }
         New::Message | New::Buttons | New::Question | New::Link | New::Video | New::Image | New::Team => Vec::new(),
     })
 }
@@ -75,13 +97,14 @@ pub(crate) async fn page(
     if can_edit_bot(&principal).is_err() {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let mut query = url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes());
-    let kind = query.find(|(name, _)| name == "kind").map(|(_, kind)| kind);
-    let Some(new) = kind.and_then(|kind| New::parse(&kind)).filter(|new| new.chooses()) else {
+    let query = uri.query().unwrap_or_default().as_bytes();
+    let asked = |wanted: &str| url::form_urlencoded::parse(query).find(|(name, _)| name == wanted).map(|(_, v)| v);
+    let flow = asked("flow").and_then(|flow| FlowId::new(flow.parse().ok()?).ok());
+    let Some(new) = asked("kind").and_then(|kind| New::parse(&kind)).filter(|new| new.chooses()) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let tr = state.i18n.negotiate(&headers);
-    let choices = async { offered(&mut *state.pool.acquire().await?, new, &tr).await };
+    let choices = async { offered(&mut *state.pool.acquire().await?, new, flow, &tr).await };
     match choices.await {
         Ok(choices) => no_store(render(&Page { choices })),
         Err(error) => {

@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use domain::bot::Texts;
-use domain::bot::graph::{AnswerKind, AnswerName, BlockKind, Button, Graph, Skip};
+use domain::bot::graph::{AnswerKind, AnswerName, BlockKind, Button, Flow, FlowKind, Graph, Skip};
 use domain::response::AllowedLinks;
 use domain::{ArticleId, ArticleImageId, BotListId, ResponseId, limits};
 
@@ -23,10 +23,12 @@ pub(crate) enum New {
     Article,
     List,
     Mark,
+    Call,
+    End,
 }
 
 impl New {
-    pub(crate) const ALL: [Self; 11] = [
+    pub(crate) const ALL: [Self; 13] = [
         Self::Message,
         Self::Buttons,
         Self::Question,
@@ -37,7 +39,9 @@ impl New {
         Self::Link,
         Self::Mark,
         Self::List,
+        Self::Call,
         Self::Team,
+        Self::End,
     ];
 
     pub(crate) fn code(self) -> &'static str {
@@ -53,6 +57,8 @@ impl New {
             Self::Article => "article",
             Self::List => "list",
             Self::Mark => "mark",
+            Self::Call => "call",
+            Self::End => "end",
         }
     }
 
@@ -74,6 +80,8 @@ impl New {
             Self::Article => ("book", "canvas-block-article", "new-article"),
             Self::List => ("list", "canvas-block-list", "new-list"),
             Self::Mark => ("tag", "canvas-block-file", "new-mark"),
+            Self::Call => ("pass", "canvas-block-goto", "new-call"),
+            Self::End => ("block-end", "canvas-block-end", "new-end"),
         }
     }
 
@@ -83,7 +91,7 @@ impl New {
 
     /// Il va chercher ce qu'il montre ou ce qu'il pose : on le choisit d'abord (`web::bot_choices`).
     pub(crate) fn chooses(self) -> bool {
-        matches!(self, Self::Answer | Self::Article | Self::List | Self::Mark)
+        matches!(self, Self::Answer | Self::Article | Self::List | Self::Mark | Self::Call | Self::End)
     }
 
     /// Un fichier à envoyer d'abord, par `POST /kb/images`.
@@ -99,13 +107,24 @@ impl New {
             BlockKind::List { .. } => Some(Self::List),
             BlockKind::Mark { .. } => Some(Self::Mark),
             BlockKind::Image { .. } => Some(Self::Image),
+            BlockKind::SubEnd { .. } => Some(Self::End),
             _ => None,
+        }
+    }
+
+    /// A-t-il sa place dans ce parcours ? Un sous-parcours s'appelle depuis un parcours, et finit par une de ses sorties.
+    pub(crate) fn fits(self, flow: &Flow, graph: &Graph) -> bool {
+        let sub = matches!(flow.kind, FlowKind::Sub { .. });
+        match self {
+            Self::Call => !sub && graph.flows().iter().any(|flow| matches!(flow.kind, FlowKind::Sub { .. })),
+            Self::End => sub,
+            _ => true,
         }
     }
 
     /// Le parcours finit là : rien ne se pose après, donc jamais entre deux blocs.
     pub(crate) fn ends(self) -> bool {
-        matches!(self, Self::Team | Self::Answer | Self::List)
+        matches!(self, Self::Team | Self::Answer | Self::List | Self::End)
     }
 
     /// `name` : le nom d'une réponse dans la langue de l'écran, numéroté s'il est pris.
@@ -146,6 +165,12 @@ impl New {
                 BlockKind::List { list, thanks: Texts::new(Vec::new())? }
             }
             Self::Mark => BlockKind::Mark { set: filing(address)?, next: None },
+            Self::Call => {
+                let called = graph.flows().iter().find(|flow| flow.id.get().to_string() == address);
+                let Some(Flow { id, kind: FlowKind::Sub { exits }, .. }) = called else { return Err(NOT_OFFERED) };
+                BlockKind::GoTo { flow: *id, exits: vec![None; exits.len()] }
+            }
+            Self::End => BlockKind::SubEnd { exit: address.parse().map_err(|_| NOT_OFFERED)? },
         })
     }
 }
@@ -174,8 +199,9 @@ mod tests {
     fn ac_p5_t7_palette_kinds_read_back() {
         for new in New::ALL {
             assert_eq!(New::parse(new.code()), Some(new));
-            assert_eq!(new.ends(), [New::Team, New::Answer, New::List].contains(&new), "{new:?}");
-            assert_eq!(new.chooses(), [New::Answer, New::Article, New::List, New::Mark].contains(&new), "{new:?}");
+            assert_eq!(new.ends(), [New::Team, New::Answer, New::List, New::End].contains(&new), "{new:?}");
+            let picked = [New::Answer, New::Article, New::List, New::Mark, New::Call, New::End];
+            assert_eq!(new.chooses(), picked.contains(&new), "{new:?}");
             assert_eq!(new.sends(), new == New::Image);
             assert_eq!(new.wants_address(), [New::Link, New::Video].contains(&new), "{new:?}");
         }

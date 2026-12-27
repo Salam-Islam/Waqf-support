@@ -81,7 +81,7 @@ pub(crate) const JOURNEY_SCRIPT: Asset = Asset {
 /// Script du dessin du bot dans l'éditeur (P5-T11), seul sur `/bot`.
 pub(crate) const CANVAS_SCRIPT: Asset = Asset {
     name: "waqf-canevas.js",
-    integrity: "sha384-b6KQKVA3EsoWPoKkhHl23IbJ7rzUCm2SD5N7cgL7JMjT4MNdZ8GFuSKrR79NQsXE",
+    integrity: "sha384-e+xMCAPUmdSfMm92U51Z4nwn/EzVDfIQxXFeMEdYpgMgar25z9YgcZlexOjbnEE4",
     body: include_bytes!("../static/waqf-canevas.js"),
 };
 
@@ -95,14 +95,14 @@ pub(crate) const EDITOR_SCRIPT: Asset = Asset {
 /// Ajouter, relier et retirer un bloc du bot (P5-T7b), avec le précédent.
 pub(crate) const SHAPES_SCRIPT: Asset = Asset {
     name: "waqf-blocs.js",
-    integrity: "sha384-//HJSg3aN66nNOjqiPXbbldGBpSRH0sgnLu3lswN1qOOLcZ1GZ3Wty9X6mSZxMMa",
+    integrity: "sha384-cW6MTP6uIqoovJKgZC1tb5N3eb/DtpXV4ZVzZGIHZLGIlsRUvgWVcl0HkFShX09S",
     body: include_bytes!("../static/waqf-blocs.js"),
 };
 
 /// Gestes de l'éditeur du bot (P5-T7), seul sur `/bot`, pour qui modifie le bot.
 pub(crate) const GESTURES_SCRIPT: Asset = Asset {
     name: "waqf-gestes.js",
-    integrity: "sha384-l8SgZ2G8cr7IOhU22Qxtyab7jo3UrzUowvompRYoPI6Gkh7/ZHwzR2xXVO57eSgA",
+    integrity: "sha384-Q0N7U3R9w6N7MiAjdLMB1EWKwF+5LABy5NlgbigqqhV6G5M1nMJX8EY24/na8e7Z",
     body: include_bytes!("../static/waqf-gestes.js"),
 };
 
@@ -117,7 +117,7 @@ pub(crate) const HOME_SCRIPT: Asset = Asset {
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-lT1x8pXCPQoNQDvwAq6twONjxjlLkY2d2UQ6GuGkC8kGKlsff0Cg+MC14etqcDFN",
+    integrity: "sha384-Je323i1EuJQmnWocM2/G/T0cMDKPof9BAHEto6g2JqBgk9hnw9kA45g8lIu7frKI",
     body: include_bytes!("../static/waqf.css"),
 };
 

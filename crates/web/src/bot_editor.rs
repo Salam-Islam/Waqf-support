@@ -19,6 +19,7 @@ use domain::response::AllowedLinks;
 use domain::{Locale, ResponseId};
 use kb::bot_format::{CitedResponse, GraphExchange, read_graph};
 use sqlx::PgConnection;
+use store::bot;
 use store::bot_history::{self, Content, Kept};
 use store::bot_layout::{self, Offsets};
 use store::bot_live::{Online, online};
@@ -217,6 +218,10 @@ struct Page<'a> {
     can_import: bool,
     /// Les textes et réglages du panneau sont des champs.
     edits: bool,
+    /// Bot vide, et la personne peut le commencer.
+    starts: bool,
+    /// Ce que la palette offre dans ce parcours.
+    news: Vec<New>,
     /// Révisions des gestes à annuler et à rétablir.
     steps: [Option<u64>; 2],
     /// Le bloc que l'on vient de changer en annulant : le script l'ouvre.
@@ -226,6 +231,8 @@ struct Page<'a> {
 /// Ce que la page lit en base ; les libellés attendent la langue de l'écran.
 struct Read {
     shown: Shown,
+    /// Ni brouillon ni version : on peut commencer. Un bot vidé de ses parcours reste un bot.
+    empty: bool,
     graph: Option<Graph>,
     cited: Cited,
     /// Aucun pour l'exemple et pour la version en ligne.
@@ -342,7 +349,8 @@ async fn read(state: &AppState, wanted: Wanted) -> Result<Read, ReadError> {
     let graphs: Vec<&Graph> = graph.iter().chain(old).collect();
     let cited = Cited::around(&mut conn, responses, &graphs).await?;
     let offsets = if shown == Shown::Pending { bot_layout::all(&mut conn).await? } else { Offsets::new() };
-    Ok(Read { shown, graph, cited, found, offsets })
+    let empty = shown == Shown::Example && bot::never_started(&mut conn).await?;
+    Ok(Read { shown, empty, graph, cited, found, offsets })
 }
 
 fn drawn(
@@ -392,7 +400,7 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
-    let Read { shown, graph, cited, found, offsets } = read;
+    let Read { shown, empty, graph, cited, found, offsets } = read;
     // Un parcours supprimé depuis : le premier.
     let wanted = query().filter(|(name, _)| name == "flow").find_map(|(_, flow)| flow.parse().ok());
     let open = query().find(|(name, _)| name == "open").and_then(|(_, block)| block.parse().ok());
@@ -418,6 +426,9 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
             here: Some(f.id) == flow,
             wrong: faults.count(f),
         });
+        let starts = empty && can_edit_bot(principal).is_ok();
+        let fits = |new: &New| graph.as_ref().zip(chosen).is_some_and(|(graph, flow)| new.fits(flow, graph));
+        let news = New::ALL.into_iter().filter(fits).collect();
         let steps = found.as_ref().map(|found| found.steps).unwrap_or_default();
         let (flows, says) = (flows.collect(), tr.msg(shown.says()));
         let layers = if found.is_some() { &Layer::ALL[..] } else { &[] };
@@ -442,6 +453,8 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
             preview,
             can_import,
             edits,
+            starts,
+            news,
             steps,
             open,
         })

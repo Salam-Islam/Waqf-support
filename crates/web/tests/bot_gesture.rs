@@ -776,3 +776,111 @@ async fn ac_p5_t7_place_is_not_a_gesture() -> R {
     assert!(!html.contains("data-deplace") && !html.contains(r#"id="ranger""#));
     Ok(())
 }
+
+/// Un bot vide se commence d'un bouton : un parcours et son Début. Un double clic, ou une seconde personne, n'en fait pas deux.
+#[tokio::test]
+async fn ac_p5_t7_start_an_empty_bot() -> R {
+    let bench = Bench::new("admin").await?;
+    let button = r#"<input type="hidden" name="gesture" value="start">"#;
+    assert!(!bench.get("/bot").await?.1.contains(button), "déjà commencé");
+    // Rien n'est remplacé.
+    let before = bench.kept().await?;
+    assert_eq!(bench.send(&[("gesture", "start")]).await?.0, StatusCode::OK);
+    assert_eq!(bench.kept().await?, before);
+    sqlx::query("DELETE FROM bot_draft").execute(&bench.pool).await?;
+    assert!(bench.get("/bot").await?.1.contains(button));
+    for _ in 0..2 {
+        assert_eq!(bench.send(&[("gesture", "start")]).await?.0, StatusCode::OK);
+        let flows = serde_json::json!([{ "id": 1, "name": "Accueil", "kind": "default", "blocks": [{ "id": 1, "type": "start", "next": null }] }]);
+        assert_eq!(bench.kept().await?.pointer("/flows"), Some(&flows));
+    }
+    let (_, html) = bench.get("/bot").await?;
+    assert!(html.contains(r#"id="ajoute-1-0""#) && !html.contains(button));
+    // Une autre personne a cliqué la première.
+    let (other, _) = agent(&bench.pool, "agent").await?;
+    sqlx::query("UPDATE bot_draft_ops SET author_id = $1::uuid").bind(other.to_string()).execute(&bench.pool).await?;
+    assert_eq!(bench.send(&[("gesture", "start")]).await?.0, StatusCode::OK);
+    assert_eq!(bench.gestures().await?, 1);
+    // Un bot vidé de ses parcours n'est pas un bot à commencer : le bouton n'y ferait rien.
+    sqlx::query(r#"UPDATE bot_draft SET plan = '{"format": 3, "responses": [], "flows": []}'"#)
+        .execute(&bench.pool)
+        .await?;
+    assert!(!bench.get("/bot").await?.1.contains(button));
+    // Une version, même arrêtée : le bot existe déjà.
+    sqlx::query("DELETE FROM bot_draft").execute(&bench.pool).await?;
+    sqlx::query(
+        "INSERT INTO bot_versions (number, origin, languages, plan, texts, content_digest, record_digest, created_at)
+         VALUES (1, 'first', '{fr}', '{}', '{}', sha256('a'), sha256('b'), now())",
+    )
+    .execute(&bench.pool)
+    .await?;
+    assert!(!bench.get("/bot").await?.1.contains(button));
+    // Qui ne modifie pas le bot ne le commence pas.
+    let other = Bench::new("agent").await?;
+    sqlx::query("DELETE FROM bot_draft").execute(&other.pool).await?;
+    assert!(!other.get("/bot").await?.1.contains(button));
+    assert_eq!(other.send(&[("gesture", "start")]).await?.0, StatusCode::FORBIDDEN);
+    Ok(())
+}
+
+/// Un sous-parcours s'appelle depuis un parcours, et finit par une de ses sorties ; chacun n'est offert que là où il sert.
+#[tokio::test]
+async fn ac_p5_t7_call_and_end_a_sub_flow() -> R {
+    let bench = Bench::new("admin").await?;
+    let offers = |html: &str| [html.contains(r#"data-sorte="call""#), html.contains(r#"data-sorte="end""#)];
+    assert_eq!(offers(&bench.get("/bot").await?.1), [false, false], "aucun sous-parcours");
+    let mut kept = bench.kept().await?;
+    let sub = serde_json::json!({ "id": 2, "name": "Connexion", "kind": "sub", "exits": ["Réglé", "Pas réglé"],
+        "blocks": [{ "id": 20, "type": "start" }] });
+    kept.pointer_mut("/flows").and_then(Value::as_array_mut).ok_or("parcours")?.push(sub);
+    let sql = "UPDATE bot_draft SET plan = $1, next_id = 30, next_flow = 3";
+    sqlx::query(sql).bind(kept.to_string()).execute(&bench.pool).await?;
+    assert_eq!(offers(&bench.get("/bot").await?.1), [true, false]);
+    assert_eq!(offers(&bench.get("/bot?flow=2").await?.1), [false, true]);
+    // Les choix suivent le parcours où l'on est.
+    for (query, shown) in [
+        ("kind=call&flow=1", vec![r#"<option value="2">Connexion</option>"#]),
+        ("kind=end&flow=2", vec![r#"<option value="0">Réglé</option>"#, r#"<option value="1">Pas réglé</option>"#]),
+        ("kind=call&flow=2", vec![]),
+        ("kind=end&flow=1", vec![]),
+        ("kind=end", vec![]),
+    ] {
+        let (status, html) = bench.get(&format!("/bot/choices?{query}")).await?;
+        assert_eq!((status, html.matches("<option").count()), (StatusCode::OK, shown.len()), "{query} : {html}");
+        assert!(shown.iter().all(|option| html.contains(option)), "{query} : {html}");
+    }
+    let add = |kind, address| [("gesture", "add"), ("exit", "0"), ("was", ""), ("kind", kind), ("address", address)];
+    // Demandés à la main là où ils n'ont pas leur place : refusés, sans rien écrire.
+    for (n, block, kind, address) in
+        [(1, "9", "end", "0"), (2, "20", "call", "2"), (3, "20", "end", "2"), (4, "9", "call", "1")]
+    {
+        assert_eq!(
+            bench.shape(n, block, &add(kind, address)).await?.0,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{kind} {address}"
+        );
+    }
+    assert_eq!(bench.gestures().await?, 0);
+    let (status, html) = bench.shape(5, "20", &add("end", "0")).await?;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let end = bench.kept().await?.pointer("/flows/1/blocks/1").ok_or("fin")?.clone();
+    assert_eq!((end.get("type"), end.get("exit")), (Some(&"sub_end".into()), Some(&0.into())), "{end}");
+    // Une autre sortie pour la même fin.
+    let id = end.get("id").ok_or("numéro")?.to_string();
+    assert!(bench.get("/bot?flow=2").await?.1.contains(r#"data-autre="end""#));
+    let (status, html) = bench.shape(6, &id, &[("gesture", "choose"), ("was", "0"), ("value", "1")]).await?;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert_eq!(bench.kept().await?.pointer("/flows/1/blocks/1/exit"), Some(&1.into()));
+    let call = [("gesture", "add"), ("exit", "1"), ("was", ""), ("kind", "call"), ("address", "2")];
+    let (status, html) = bench.shape(7, "4", &call).await?;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Réglé") && html.contains("Pas réglé"), "une suite par sortie");
+    // Posé entre deux blocs, il garde le chemin par sa première sortie.
+    let call = [("gesture", "add"), ("exit", "0"), ("was", "5"), ("kind", "call"), ("address", "2")];
+    let (status, html) = bench.shape(8, "4", &call).await?;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let blocks = bench.kept().await?.pointer("/flows/0/blocks").cloned().ok_or("blocs")?;
+    let last = blocks.as_array().and_then(|blocks| blocks.last()).ok_or("bloc")?.clone();
+    assert_eq!(last.get("exits"), Some(&serde_json::json!([5, null])), "{last}");
+    Ok(())
+}

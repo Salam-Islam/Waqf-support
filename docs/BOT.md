@@ -731,11 +731,31 @@ autorisés se remplit avant l'import.
   Ctrl Z et Ctrl Maj Z (dans un texte en cours, Ctrl Z reste celui du navigateur). Le bloc touché s'ouvre, dans son parcours. Annuler est un geste de
   plus, jamais un effacement du journal : il remet le graphe gardé avant le geste. Il ne vaut donc que pour le tout dernier : si c'est celui d'une
   autre personne, il est refusé en la nommant. Un nouveau geste vide ce qui restait à rétablir ; la mise en ligne vide tout.
-- **Déplacer un bloc** (P5-T7f, `store::bot_layout`, `waqf-canevas.js`, **existe**) : glisser à la souris (Échap abandonne) ou Alt et une flèche, sur
-  une grille de 8 px ; ses liens le suivent. Seul l'**écart** avec la place calculée est gardé : un bloc ajouté ou retiré ailleurs décale tout le
+- **Déplacer un bloc** (P5-T7f, `store::bot_layout`, `waqf-canevas.js`, **existe**) : glisser à la souris (Échap abandonne), Alt et une flèche, ou
+  les quatre flèches du panneau (« Place dans le dessin », pour qui ne peut pas glisser), sur une grille de 8 px ; ses liens le suivent. Seul l'**écart** avec la place calculée est gardé : un bloc ajouté ou retiré ailleurs décale tout le
   parcours ensemble, et le bloc garde son écart. Là où un bloc en cacherait un autre, l'un des deux se dessine juste au-dessus ou au-dessous, au plus près ; la place demandée reste gardée. « Ranger » rend à tous leur place calculée. Ni la version, ni
   l'empreinte, ni le journal ne changent. « Annuler » rend d'abord les places déplacées depuis le dernier changement du bot, tant que la page
   reste ouverte. Deux personnes qui déplacent le même bloc : la dernière place l'emporte. La version en ligne se dessine à ses places calculées. Au doigt, le dessin défile sans rien déplacer. **Prévu** : guides, sélection multiple, notes.
+- **Relier à la souris** (P5-T7g, `waqf-canevas.js`, **existe**) : glisser le « + » d'une sortie jusqu'à un bloc. Les blocs qui feraient tourner en rond
+  s'effacent, le bloc visé se marque ; lâché ailleurs, ou Échap, rien ne change. Au bord, le dessin défile. Au clavier et au doigt : « Mène à ».
+- **Commencer, appeler, finir** (P5-T7h, **existe**) : un bot vide se commence d'un bouton, avec un parcours « Accueil » (nommé dans la langue de l'écran) et son Début ; un import peut
+  toujours le remplacer. « Aller à un sous-parcours » n'est offert que dans un parcours, quand il y a un sous-parcours ; il arrive avec une suite par
+  sortie : la première reprend le chemin où il se pose, les autres restent à relier. « Fin du sous-parcours » n'est offerte que dans un sous-parcours, avec sa sortie. Créer un parcours ou un sous-parcours : **prévu**, P5-T12a.
+- **Table d'équivalence des gestes** (AC-BOT-13, P5-T7i, **existe** pour les gestes ci-dessus ; les flèches du panneau n'apparaissent qu'à côté du dessin, donc
+  jamais sous 60 rem ni dans la vue Plan). Tout le reste (réglages, choix, image, sous-parcours, bot vide) est fait de boutons, de listes et de champs
+  ordinaires, à la même place pour tous :
+
+  | Geste | À la souris | En simples clics | Au clavier |
+  |---|---|---|---|
+  | Ouvrir un bloc | Clic | Clic | Flèches le long des liens, Entrée |
+  | Déplacer un bloc | Glisser | Flèches « Place dans le dessin » | Alt et une flèche |
+  | Rendre toutes les places | « Ranger » | « Ranger » | « Ranger » |
+  | Relier une sortie | Glisser son « + » | « Mène à » | « Mène à » |
+  | Ajouter un bloc | « + » du bloc | « Ajouter un bloc ici » | « Ajouter un bloc ici » |
+  | Retirer un bloc | « Retirer ce bloc » | « Retirer ce bloc » | « Retirer ce bloc » |
+  | Ajouter, monter, descendre, retirer un bouton | Boutons du panneau | Boutons du panneau | Boutons du panneau |
+  | Annuler, rétablir | Boutons en tête | Boutons en tête | Ctrl Z, Ctrl Maj Z, ou les boutons |
+  | Agrandir, tout voir | Ctrl et molette | « + », « − », « Tout voir » | « + », « − », « Tout voir » |
 - **Un seul rendu** pour l'aperçu et le public.
 - **Preuves et essais** : suites de gestes au hasard (jamais de graphe illisible, annuler revient au départ, format aller-retour identique) ;
   chaque parcours permis finit et garde un accès à l'équipe (K10) ; navigateur en français et en arabe, clavier, téléphone, coupure
