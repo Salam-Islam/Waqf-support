@@ -4,7 +4,7 @@
 <ul class="ecarts diff" role="list">
 {%- for change in changes %}
 <li>
-<h3><bdi>{{ change.title }}</bdi> <span class="mark mark-status">{{ tr.msg(change.state) }}</span></h3>
+<h3{% if change.take.is_some() %} id="change-{{ loop.index }}"{% endif %}><bdi>{{ change.title }}</bdi> <span class="mark mark-status">{{ tr.msg(change.state) }}</span></h3>
 {%- if change.lines.is_empty() %}
 <p class="hint">{{ tr.msg(change.quiet) }}</p>
 {%- else %}
@@ -17,6 +17,9 @@
 </dd>
 {%- endfor %}
 </dl>
+{%- endif %}
+{%- if let Some(action) = change.take %}
+<form action="{{ action }}" method="post" hx-post="{{ action }}" hx-sync="this:drop" hx-swap="none"><button class="button-neutral" aria-describedby="change-{{ loop.index }}">{{ tr.msg("take-back") }}</button></form>
 {%- endif %}
 </li>
 {%- endfor %}

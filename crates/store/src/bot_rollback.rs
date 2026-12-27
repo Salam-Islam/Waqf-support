@@ -507,6 +507,11 @@ async fn back_at(conn: &mut PgConnection, number: i64) -> Result<Option<Content>
     }
 }
 
+/// Le graphe de la version en ligne ; `Redacted` si elle est caviardée.
+pub(crate) async fn live_graph(conn: &mut PgConnection) -> Result<Graph, BotStoreError> {
+    Ok(content_at(conn, None).await?.graph)
+}
+
 /// Le contenu de la version `number`, ou de celle en ligne ; `Redacted` si elle est caviardée.
 async fn content_at(conn: &mut PgConnection, number: Option<i64>) -> Result<Content, BotStoreError> {
     let (languages, texts, redacted): (Vec<String>, String, bool) = sqlx::query_as(

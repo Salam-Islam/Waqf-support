@@ -23,6 +23,7 @@ pub mod risk;
 mod screens;
 pub mod second_person;
 mod table;
+mod take_back;
 pub mod trail;
 mod undo;
 pub mod walk;
@@ -33,6 +34,7 @@ pub use ops::{GraphDraft, GraphOp, GraphOpError};
 pub use question::{Answer, AnswerError, AnswerKind, AnswerName, DIGIT_ZEROS};
 pub use screens::{Body, Choice, Go, Said, Screens, ScreensError, View, Word, screens};
 pub use table::{Entry, Row, TableError, compile, compile_within};
+pub use take_back::{Part, can_take_back, take_back};
 pub use undo::undo;
 
 use super::{Description, Label, Message, Piece, Texts};

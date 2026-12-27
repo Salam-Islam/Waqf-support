@@ -388,6 +388,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 23 d�
 | GET | `/bot/history/{numéro}/back` | agent (D8, `CanFollowBot`), 404 sinon | Ce que revenir à cette version changerait, et le geste signé | **Existe** (P5-T6d) |
 | POST | `/bot/rollback` | D11 (`CanPublishBot`), clé d'accès signée pour ce contenu, 403 sinon | Remettre une ancienne version en ligne, sous un nouveau numéro | **Existe** (P5-T6d) |
 | POST | `/bot/discarded/{écart}` | D10 (`CanEditBot`), 404 sinon | Reprendre la valeur en ligne d'un changement écarté par un retour | **Existe** (P5-T6d) |
+| POST | `/bot/changes/{block-n ou flow-n}?revision&live&lang` | D10 (`CanEditBot`), 404 sinon | « Annuler ce changement » : ce bloc ou ce parcours reprend sa valeur en ligne | **Existe** (P5-T6) |
 | GET | `/bot/discarded/{écart}?lang` | D11 (`CanPublishBot`), 404 sinon | Garder un changement écarté : ce qu'il remettrait en ligne, et le geste signé | **Existe** (P5-T6d) |
 | POST | `/bot/confirm` | D11 (`CanPublishBot`), clé d'accès signée pour cet écart et cette révision, 403 sinon | Garder un changement écarté | **Existe** (P5-T6d) |
 | POST | `/bot/reports/{id}` | D10 (`CanEditBot`), 404 sinon | Dire la suite donnée à un signalement, une seule fois | **Existe** (P5-T5d) |

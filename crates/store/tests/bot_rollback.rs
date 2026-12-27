@@ -12,7 +12,9 @@ use domain::authz::{
     can_publish_bot,
 };
 use domain::bot::Message;
-use domain::bot::graph::{BlockId, BlockKind, Button, FlowId, FlowKind, GraphDraft, GraphOp};
+use domain::bot::graph::{
+    BlockId, BlockKind, Button, FlowId, FlowKind, GraphChange, GraphDraft, GraphOp, Part, compare,
+};
 use domain::response::AllowedLinks;
 use domain::role::Role;
 use domain::{AgentId, BotOpId, Locale, ResponseId, Timestamp, limits};
@@ -28,6 +30,8 @@ use store::bot_proposal;
 use store::bot_redact;
 use store::bot_review::{self, ContentDigest, Rules};
 use store::bot_rollback::{self, Rollback};
+use store::bot_take_back;
+use store::bot_undo::{self, Way};
 use store::responses::{Editor, ResponsesError};
 use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
 
@@ -438,6 +442,49 @@ async fn ac_p5_t3_discarded_change_undone_by_one_gesture() -> R {
     assert_eq!(publish(&pool, 22).await, Err(BotStoreError::Discarded));
     revise(&pool, 3, "Voir [l'aide](lien:1).").await?;
     assert_eq!(publish(&pool, 23).await, Ok(4));
+    Ok(())
+}
+
+/// « Annuler ce changement » : un geste de l'application, qui s'annule à son tour ; une page périmée, d'un côté ou de l'autre, et
+/// une ligne sans rien à annuler ne changent rien.
+#[tokio::test]
+async fn ac_p5_t6_one_change_taken_back_by_one_gesture() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    let Live::Stopped { version: Some(live) } = bot::live(&mut conn).await? else { return Err("lancé".into()) };
+    let before = bot::draft(&mut conn).await?.ok_or("aucun brouillon")?;
+    rename(&pool, 30, 0, "Un autre nom").await?;
+    let renamed = bot::draft(&mut conn).await?.ok_or("aucun brouillon")?;
+    let revision = renamed.revision();
+    let changed = compare(before.graph(), renamed.graph());
+    let Some(GraphChange::Text { block, .. }) = changed.first().copied() else { return Err("pas un texte".into()) };
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let take = async |conn: &mut sqlx::PgConnection, n, live, revision| {
+        let asked = (Part::Block(block), bot_take_back::Shown { live, revision });
+        Ok::<_, Box<dyn std::error::Error>>(bot_take_back::take(conn, &editor()?, op(n)?, asked, now()?).await)
+    };
+    assert_eq!(take(&mut conn, 31, live + 1, revision).await?, Err(BotStoreError::Conflict));
+    assert_eq!(take(&mut conn, 31, live, revision + 1).await?, Err(BotStoreError::Conflict));
+    assert_eq!(bot::draft(&mut conn).await?.as_ref(), Some(&renamed));
+    assert_eq!(take(&mut conn, 31, live, revision).await?, Ok(()));
+    let after = bot::draft(&mut conn).await?.ok_or("aucun brouillon")?;
+    assert_eq!((after.graph(), after.revision()), (before.graph(), revision + 1));
+    assert_eq!(take(&mut conn, 32, live, revision + 1).await?, Err(BotStoreError::NoUndo));
+    // Le journal garde un code et un numéro, et le geste s'annule comme un autre.
+    let last: (String, Option<i64>) =
+        sqlx::query_as("SELECT gesture, target FROM bot_draft_ops ORDER BY id DESC LIMIT 1")
+            .fetch_one(&mut *conn)
+            .await?;
+    assert_eq!(last, ("set_block".to_owned(), Some(i64::from(block.get()))));
+    bot_undo::step(&mut conn, &editor()?, op(33)?, (Way::Undo, revision + 1), now()?).await?;
+    let again = bot::draft(&mut conn).await?.ok_or("aucun brouillon")?;
+    assert_eq!(again.graph(), renamed.graph());
+    // Bot lancé : le geste marche pareil.
+    sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+    let running = "UPDATE bot_live SET state = 'running', stop_reason = NULL WHERE id = 1";
+    sqlx::query(running).execute(&mut *conn).await?;
+    assert_eq!(take(&mut conn, 34, live, revision + 2).await?, Ok(()));
     Ok(())
 }
 

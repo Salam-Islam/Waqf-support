@@ -377,7 +377,10 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
   personne se donne ici (P5-T6e, `POST /bot/approve`) : qui a D11 donne le sien, signé pour ce contenu ; une autre met en ligne. La page dit qui
   l'a donné et quand, et pourquoi il ne compte pas pour vous si vous avez invité son auteur. Réglage du serveur `bot_second_person` : `risky`
   (absent : pareil), `always` ou `never`. Accord et retour envoient
-  aussi la version en ligne montrée : si une autre l'a remplacée, le geste est refusé. **Prévu** : « Annuler ce changement » un par un.
+  aussi la version en ligne montrée : si une autre l'a remplacée, le geste est refusé.
+  « Annuler ce changement » (`POST /bot/changes/{bloc ou parcours}`, `web::bot_take_back`, `domain::bot::graph::take_back`) : la ligne d'un bloc ou d'un
+  parcours reprend en un geste ce que la version en ligne en dit ; un bloc ajouté ou retiré emporte ou retrouve ses liens, le chemin restant fermé autant que possible. S'il reste à corriger, la page le dit. Pas de bouton pour les blocs d'un parcours ajouté ou retiré (le parcours s'annule entier), ni pour un nombre de sorties qu'un import a changé. Le geste s'annule comme un autre geste. Refusé si la page est
+  périmée ou si un autre changement est à annuler d'abord. Les langues se choisissent plus haut, le texte d'une réponse se corrige dans la bibliothèque.
 - **Historique** (**Existe**, P5-T5c1, `/bot/history`, `web::bot_history`) : les versions, 50 par page, avec qui, quand, l'accord et la note ; une version
   montre ce qu'elle change par rapport à celle d'avant (`web::bot_changes`) : parcours, blocs, réponses et langues, l'avant et l'après de chaque
   texte dans sa langue, et où mène chaque sortie. Les empreintes de la ligne sont recalculées (note et

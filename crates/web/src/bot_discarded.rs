@@ -11,7 +11,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use domain::authz::{can_edit_bot, can_edit_shared_responses, can_follow_bot, can_publish_bot};
 use domain::bot::graph::{BlockId, FlowId};
 use domain::ports::SecretRng;
-use domain::{BotOpId, ResponseId};
+use domain::{BotOpId, Locale, ResponseId};
 use serde::Deserialize;
 use store::bot::BotStoreError;
 use store::bot_key::BotKey;
@@ -157,7 +157,9 @@ pub(crate) async fn page(
         let Some(aside) = sheet.aside.into_iter().find(|aside| aside.id == id) else {
             return no_store(Redirect::to(&next).into_response());
         };
-        let changes = sheet.changes.into_iter().filter(|change| Some(change.of) == aside.of).collect();
+        let changes = sheet.changes.into_iter().filter(|change| Some(change.of) == aside.of);
+        // Cette page garde le changement : elle ne propose pas de l'annuler.
+        let changes = changes.map(|change| Change { take: None, ..change }).collect();
         render(&Page { purpose: "bot_confirm", aside, changes, revision: sheet.revision, next, tr, nav, csrf_token })
     })
     .await
@@ -189,8 +191,8 @@ pub(crate) async fn confirm(
 }
 
 /// Les phrases d'un refus, que la page relue montre (`refused`).
-const REFUSALS: [&str; 6] =
-    ["aside-stale", "aside-first", "aside-link", "aside-archived", "aside-busy", "gesture-too-many"];
+const REFUSALS: [&str; 7] =
+    ["take-first", "aside-stale", "aside-first", "aside-link", "aside-archived", "aside-busy", "gesture-too-many"];
 
 /// Une adresse ne fait dire à la page que l'une de ces phrases.
 pub(crate) fn refusal_said(asked: &str) -> Option<&'static str> {
@@ -198,7 +200,7 @@ pub(crate) fn refusal_said(asked: &str) -> Option<&'static str> {
 }
 
 /// La phrase d'un refus ; `None` : une panne, journalisée.
-fn refusal(error: &BotStoreError) -> Option<&'static str> {
+pub(crate) fn refusal(error: &BotStoreError) -> Option<&'static str> {
     Some(match error {
         BotStoreError::Conflict | BotStoreError::NoVersion | BotStoreError::NoDraft => "aside-stale",
         BotStoreError::Response(ResponsesError::Conflict) => "aside-stale",
@@ -225,12 +227,7 @@ pub(crate) async fn undo(
         return not_found();
     };
     let (seen, languages) = (field(&form, "seen").parse::<u32>().ok(), asked(std::str::from_utf8(&form).ok()));
-    let mut random = [0; 16];
-    let op = OsSecretRng.fill_secret(&mut random).ok().map(|()| uuid::Builder::from_random_bytes(random).into_uuid());
-    let Some(op) = op.and_then(|op| BotOpId::parse(&op.to_string()).ok()) else {
-        tracing::error!("aléa indisponible : geste du bot refusé");
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-    };
+    let Some(op) = fresh_op() else { return StatusCode::INTERNAL_SERVER_ERROR.into_response() };
     let done = async {
         let mut conn = state.pool.acquire().await?;
         let (links, now) = (&state.settings.allowed_links, state.clock.now());
@@ -241,15 +238,34 @@ pub(crate) async fn undo(
             None => bot_rollback::undo(&mut conn, &cap, op, id, revision, now).await.map(|_| ()),
         }
     };
-    // Refusé ou fait, la page se recharge entière : ce qu'elle propose de signer a pu changer, et son script le lit au départ.
-    let mut next: Vec<String> = languages.iter().flatten().map(|l| format!("lang={}", l.as_str())).collect();
-    if let Err(error) = done.await {
-        let Some(told) = refusal(&error) else {
-            tracing::error!(%error, "changement écarté du bot : erreur");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        };
-        next.push(format!("refused={told}"));
+    let told = match done.await {
+        Ok(()) => None,
+        Err(error) => match refusal(&error) {
+            Some(told) => Some(format!("refused={told}")),
+            None => {
+                tracing::error!(%error, "changement écarté du bot : erreur");
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+        },
+    };
+    reread(languages.as_deref(), told)
+}
+
+/// Un geste que la page n'a pas numéroté ; `None` : pas d'aléa, journalisé.
+pub(crate) fn fresh_op() -> Option<BotOpId> {
+    let mut random = [0; 16];
+    let op = OsSecretRng.fill_secret(&mut random).ok().map(|()| uuid::Builder::from_random_bytes(random).into_uuid());
+    let op = op.and_then(|op| BotOpId::parse(&op.to_string()).ok());
+    if op.is_none() {
+        tracing::error!("aléa indisponible : geste du bot refusé");
     }
+    op
+}
+
+/// Refusé ou fait, la page se recharge entière : ce qu'elle propose de signer a pu changer, et son script le lit au départ.
+pub(crate) fn reread(languages: Option<&[Locale]>, told: Option<String>) -> Response {
+    let languages = languages.into_iter().flatten().map(|l| format!("lang={}", l.as_str()));
+    let next: Vec<String> = languages.chain(told).collect();
     no_store([("HX-Redirect", format!("/bot/review?{}", next.join("&")))].into_response())
 }
 
@@ -319,7 +335,7 @@ mod tests {
         let button = Discarded { button: Some(1), lang: Some("ar".to_owned()), ..mark("text") };
         let changed = |id: u32| -> R<Change> {
             let (of, title) = (Target::Block(BlockId::new(id)?), format!("Bloc {id}"));
-            Ok(Change { of, title, state: "bot-log-changed", lines: Vec::new(), quiet: "" })
+            Ok(Change { of, title, state: "bot-log-changed", lines: Vec::new(), quiet: "", take: None })
         };
         let undo = false;
         let waiting = [
