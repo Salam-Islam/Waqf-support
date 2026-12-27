@@ -582,8 +582,8 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
 - **Image** : même chemin que les images d'articles (`article_images`, copie par `render`). Publique si la version en marche la cite, même
   centre d'aide éteint. Gardée tant qu'une version non caviardée, le brouillon ou un geste annulable la cite. L'envoyer demande le droit de modifier
   le bot. Le fichier d'échange porte son identifiant, pas son contenu : importée ailleurs, elle est « à remettre ».
-  Ajouter une image la montre en grand à la relecture (prévu, P5-T7) : son texte n'est lu par aucune vérification.
-- **Existe** (P5-T15f, `domain::bot::graph`, `store::article_images`, table `bot_version_images`, sans écran d'édition) : le bloc Image. Il se
+  Sa fiche la montre, et l'ouvre en grand dans un onglet (P5-T7e) ; le texte écrit dans l'image n'est lu par aucune vérification.
+- **Existe** (P5-T15f, `domain::bot::graph`, `store::article_images`, table `bot_version_images` ; envoi depuis le bloc, P5-T7e) : le bloc Image. Il se
   montre avec l'écran suivant, à sa place parmi les messages, et ne se télécharge que quand cet écran s'affiche. Sa description, obligatoire dans
   chaque langue servie, tient en 300 caractères sur une ligne, sans citation ni coordonnées. Quatre images au plus avec un
   même écran, leur place réservée : les boutons ne bougent pas quand elles arrivent. La bibliothèque est celle du centre d'aide : qui modifie
@@ -717,6 +717,9 @@ autorisés se remplit avant l'import.
 - **Choisir ce que le bloc va chercher** (P5-T7d, `web::bot_choices`, **existe**) : réponse, article, liste ou classement se choisissent par leur nom,
   avec une recherche, parmi ce qui peut servir aujourd'hui (publique et active, publié, en service). Le serveur revérifie au moment d'écrire :
   on n'y choisit rien d'archivé ni de privé. Annuler remet le choix d'avant sans le revérifier : la relecture avant la mise en ligne le signale.
+- **Image d'un bloc** (P5-T7e, **existe**) : le fichier part seul par `POST /kb/images`, sans son nom, puis la fenêtre attend sa copie, 30 s environ,
+  avant de demander le bloc, qui s'ouvre sur sa description. Fenêtre fermée, ou autre fichier choisi entre-temps : l'envoi s'arrête et rien n'est ajouté. Copie plus lente : le bloc arrive, et
+  « pas encore prête » bloque la mise en ligne. Une image refusée ou inconnue n'entre pas dans le bot.
 - **Boutons d'un bloc** (P5-T7c, **existe**) : ajouter, monter, descendre, retirer, avec leurs textes et leur suite ; deux au moins, neuf au plus, et
   l'écran le dit au lieu d'offrir un geste refusé.
 - **Annuler et rétablir** (P5-T7c, `store::bot_undo`, **existe**) : les 50 derniers gestes, import compris, dans l'ordre inverse, d'un bouton ou de

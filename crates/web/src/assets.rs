@@ -95,7 +95,7 @@ pub(crate) const EDITOR_SCRIPT: Asset = Asset {
 /// Ajouter, relier et retirer un bloc du bot (P5-T7b), avec le précédent.
 pub(crate) const SHAPES_SCRIPT: Asset = Asset {
     name: "waqf-blocs.js",
-    integrity: "sha384-7X/FiamJZEsD6IdVauRJ9a1azI0ua4MC9e27LPNZrhICWEhdgRIlZLpyHBIp6gBo",
+    integrity: "sha384-//HJSg3aN66nNOjqiPXbbldGBpSRH0sgnLu3lswN1qOOLcZ1GZ3Wty9X6mSZxMMa",
     body: include_bytes!("../static/waqf-blocs.js"),
 };
 
@@ -117,7 +117,7 @@ pub(crate) const HOME_SCRIPT: Asset = Asset {
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-gpEceMxQDIXmLQMallsuc8CdDtFjhj9B45LtfMaxRgPDBrysf3nEy5nQ2EZsiFzI",
+    integrity: "sha384-oMmvuM9FAgHH1psbZn4OeghWNdLXo22aIRXEqBfSKHRaUHbvD81j10zqYkN2X3b+",
     body: include_bytes!("../static/waqf.css"),
 };
 

@@ -861,6 +861,106 @@ test("ac_p5_t7_choice_changed_meanwhile_e2e", async ({ page }) => {
   await expect(page.locator("#ajouter")).toContainText("Votre session est finie");
 });
 
+test("ac_p5_t7_image_sent_from_a_block_e2e", async ({ page, context }, info) => {
+  const problems = listen(page);
+  // Un carré uni, et sa copie déjà faite : la préparation (`render`) a ses propres essais.
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGNQd36CFTEMLQkA2XxNwe5yRSEAAAAASUVORK5CYII=";
+  const settle = (how: string) => sql(`UPDATE article_images SET source = NULL, settled_at = now(), ${how} WHERE state = 'pending';`);
+  const copied = `state = 'ready', png = decode('${png}', 'base64'), width = 8, height = 8`;
+  sql("DELETE FROM article_images;");
+  const file = (name: string, mimeType: string, content: string) => ({ name, mimeType, buffer: Buffer.from(content, "base64") });
+  await page.goto("/bot");
+  await page.locator("#bloc-4").click();
+  await page.locator("#ajoute-4-0").click();
+  const palette = page.locator("#ajouter");
+  await palette.locator("[data-sorte=image]").click();
+  const input = palette.getByLabel("Fichier de l’image");
+  await expect(input).toBeFocused();
+  // Rien de choisi, puis pas une image : dit sur place, rien d'ajouté.
+  const send = palette.getByRole("button", { name: "Envoyer l’image" });
+  await send.click();
+  await expect(palette).toContainText("Choisissez un fichier.");
+  await input.setInputFiles(file("texte.png", "image/png", "bm9u"));
+  await expect(palette).not.toContainText("Choisissez un fichier.");
+  await send.click();
+  await expect(palette).toContainText("n’est pas une image");
+  await input.setInputFiles(file("secret.png", "image/png", png));
+  await look(page, info, "image-envoi");
+  await send.click();
+  await send.click();
+  await expect(palette).toContainText("Préparation de l’image");
+  expect(gestures()).toBe("0");
+  settle("state = 'refused', refusal = 'unreadable'");
+  await expect(palette).toContainText("Cette image ne se lit pas");
+  await send.click();
+  await expect(palette).toContainText("Préparation de l’image");
+  settle(copied);
+  await expect(palette).toBeHidden();
+  // Le bloc s'ouvre sur sa description, l'image au-dessus de son bouton.
+  await expect(field(page, 200, "label-fr")).toBeFocused();
+  await page.keyboard.type("Écran noir");
+  await page.keyboard.press("Control+s");
+  await expect(state(page)).toHaveText("Enregistré");
+  expect(kept(200)).toMatchObject({ type: "image", text: { fr: "Écran noir" }, next: 5 });
+  const shown = page.locator("#fiche-200 img");
+  await expect.poll(() => shown.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(8);
+  await look(page, info, "image");
+  // Session finie, puis retrouvée dans un autre onglet : la fenêtre le dit, puis le même envoi passe avec le jeton du jour.
+  const swap = page.locator("#autre-200");
+  await swap.click();
+  await expect(input).toHaveAttribute("aria-describedby", "ajouter-image-aide");
+  await input.setInputFiles(file("b.png", "image/png", png));
+  for (const [status, said] of [[401, "Votre session est finie"], [429, "D’autres envois sont en cours"], [413, "dépasse 10 Mio"]] as const) {
+    await page.route("**/kb/images", (route) => route.fulfill({ status, body: "" }), { times: 1 });
+    await send.click();
+    await expect(palette).toContainText(said);
+  }
+  await page.route("**/kb/images", (route) => route.abort(), { times: 1 });
+  await send.click();
+  await expect(palette).toContainText("L’image n’est pas partie");
+  await page.evaluate(() => { document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')!.content = "vieux"; });
+  await send.click();
+  await expect(palette).toContainText("Préparation de l’image");
+  // Session finie pendant la préparation ; puis un autre fichier choisi en route : le premier ne part pas dans le bot.
+  await page.route("**/kb/images/*", (route) => route.fulfill({ status: 401, body: "" }), { times: 1 });
+  await expect(palette).toContainText("Votre session est finie");
+  await send.click();
+  await expect(palette).toContainText("Préparation de l’image");
+  await input.setInputFiles(file("c.png", "image/png", png));
+  await expect(palette).not.toContainText("Préparation de l’image");
+  settle(copied);
+  await page.waitForTimeout(2_000);
+  await expect(palette).toBeVisible();
+  expect(gestures()).toBe("2");
+  await page.keyboard.press("Escape");
+  // Fermée pendant l'envoi : rien n'est ajouté.
+  await swap.click();
+  await input.setInputFiles(file("b.png", "image/png", png));
+  await send.click();
+  await expect(palette).toContainText("Préparation de l’image");
+  await page.keyboard.press("Escape");
+  settle(copied);
+  await expect(swap).toBeFocused();
+  await page.waitForTimeout(2_000);
+  expect(gestures()).toBe("2");
+  const first = kept(200).image;
+  // Une autre image, en arabe : le reste du bloc ne change pas.
+  await speak(context, "ar");
+  await page.goto("/bot?open=200");
+  await page.locator("#bloc-200").click();
+  await swap.click();
+  await palette.locator("input[type=file]").setInputFiles(file("c.png", "image/png", png));
+  await look(page, info, "image-ar");
+  await palette.locator("#ajouter-image button").click();
+  await expect(palette).toContainText("جارٍ تجهيز");
+  settle(copied);
+  await expect(palette).toBeHidden();
+  await expect(swap).toBeFocused();
+  expect(kept(200).image).not.toBe(first);
+  expect(kept(200)).toMatchObject({ text: { fr: "Écran noir" }, next: 5 });
+  expect(problems.filter((said) => !/ (415|401|429|413|403) |ERR_FAILED/.test(said))).toEqual([]);
+});
+
 test("ac_p5_t7_on_a_phone_e2e", async ({ page, context }, info) => {
   const problems = listen(page);
   await page.setViewportSize({ width: 320, height: 700 });

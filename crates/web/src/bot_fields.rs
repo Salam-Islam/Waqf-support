@@ -10,7 +10,7 @@ use domain::catalogue::CatalogueCode;
 use domain::conversation::Priority;
 use domain::response::{AllowedLinks, LinkParts, ResponseError};
 use domain::youtube::YouTube;
-use domain::{ArticleId, BotListId, Locale, ResponseId, TagId, limits};
+use domain::{ArticleId, ArticleImageId, BotListId, Locale, ResponseId, TagId, limits};
 
 /// Un champ, par le nom qui le désigne dans la page et dans la requête.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,7 +26,7 @@ pub(crate) enum Field {
     Answer,
     Skip,
     Address,
-    /// Ce que le bloc va chercher ailleurs : réponse, article, liste ou classement (`web::bot_choices`).
+    /// Ce que le bloc va chercher ailleurs : réponse, article, liste, classement (`web::bot_choices`) ou image.
     Cited,
 }
 
@@ -165,6 +165,7 @@ pub(crate) fn value(kind: &BlockKind, field: Field, questions: &Questions) -> Op
         (Field::Cited, BlockKind::Article { article, .. }) => Some(article.as_uuid().to_string()),
         (Field::Cited, BlockKind::List { list, .. }) => Some(list.as_uuid().to_string()),
         (Field::Cited, BlockKind::Mark { set, .. }) => Some(filing_code(set)),
+        (Field::Cited, BlockKind::Image { image, .. }) => Some(image.as_uuid().to_string()),
         _ => None,
     }
 }
@@ -271,6 +272,9 @@ pub(crate) fn changed(
         }
         (Field::Cited, BlockKind::List { list, .. }) => *list = BotListId::parse(typed).map_err(|_| NOT_OFFERED)?,
         (Field::Cited, BlockKind::Mark { set, .. }) => *set = filing(typed)?,
+        (Field::Cited, BlockKind::Image { image, .. }) => {
+            *image = ArticleImageId::parse(typed).map_err(|_| NOT_OFFERED)?;
+        }
         _ => return Err(GONE),
     }
     Ok(kind)

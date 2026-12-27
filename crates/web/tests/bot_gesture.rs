@@ -713,3 +713,40 @@ async fn ac_p5_t7_link_unusable_response_refused() -> R {
     assert_eq!(Bench::new("agent").await?.get("/bot/choices?kind=answer").await?.0, StatusCode::FORBIDDEN);
     Ok(())
 }
+
+/// L'image d'un bloc : envoyée d'abord, posée ensuite par son numéro ; ni inconnue, ni refusée par la copie.
+#[tokio::test]
+async fn ac_p5_t7_image_block_from_a_sent_file() -> R {
+    let id = |n: u32| format!("0190a8f0-0000-7000-8000-{n:012}");
+    let bench = Bench::new("admin").await?;
+    let sql = r"INSERT INTO article_images (id, source, author_id, created_at)
+         SELECT v.id::uuid, '\x01', a.id, now() FROM (SELECT min(id::text)::uuid AS id FROM agents) a,
+         (VALUES ('0190a8f0-0000-7000-8000-000000000001'), ('0190a8f0-0000-7000-8000-000000000002'), ('0190a8f0-0000-7000-8000-000000000003')) AS v (id);
+       UPDATE article_images SET state = 'ready', source = NULL, png = '\x01', width = 1, height = 1, settled_at = now()
+         WHERE id = '0190a8f0-0000-7000-8000-000000000002';
+       UPDATE article_images SET state = 'refused', source = NULL, refusal = 'unreadable', settled_at = now()
+         WHERE id = '0190a8f0-0000-7000-8000-000000000003'";
+    sqlx::raw_sql(sql).execute(&bench.pool).await?;
+    let add = |address| [("gesture", "add"), ("exit", "1"), ("was", ""), ("kind", "image"), ("address", address)];
+    let nevers = [id(3), id(4), "x".to_owned(), String::new()];
+    for never in &nevers {
+        let (status, said) = bench.shape(1, "4", &add(never)).await?;
+        assert!(
+            status == StatusCode::UNPROCESSABLE_ENTITY && said.contains("Envoyez-la de nouveau"),
+            "{never} : {said}"
+        );
+    }
+    // Sa copie se prépare encore : le bloc arrive, la vérification le dira.
+    let (one, two, refused) = (id(1), id(2), id(3));
+    let (status, html) = bench.shape(2, "4", &add(&one)).await?;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert_eq!(bench.at("9").await?, json!({"id": 10, "type": "image", "text": {}, "image": id(1), "next": null}));
+    assert!(html.contains(&format!(r#"<a href="/media/{}" target="_blank""#, id(1))), "{html}");
+    assert!(html.contains(&format!(r#"data-autre="image" data-de="10" data-etait="{}""#, id(1))), "{html}");
+    let choose = |value| [("gesture", "choose"), ("was", one.as_str()), ("value", value)];
+    assert_eq!(bench.shape(3, "10", &choose(&refused)).await?.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bench.shape(4, "10", &choose(&two)).await?.0, StatusCode::OK);
+    assert_eq!(bench.at("9/image").await?, json!(two));
+    assert_eq!(bench.get("/bot/choices?kind=image").await?.0, StatusCode::NOT_FOUND);
+    Ok(())
+}

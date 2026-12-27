@@ -11,12 +11,13 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::authz::{CanEditBot, can_edit_bot};
+use domain::authz::{CanAddImages, CanEditBot, can_add_images, can_edit_bot};
 use domain::bot::graph::{BlockId, BlockKind, FlowId, Graph, GraphDraft, GraphError, GraphOp, GraphOpError};
 use domain::response::AllowedLinks;
-use domain::{BotOpId, limits};
+use domain::{ArticleImageId, BotOpId, limits};
 use sqlx::PgConnection;
 use store::agents;
+use store::article_images::{self, ImageState};
 use store::bot::{self, BotStoreError};
 use store::bot_undo::{self, Outcome, Way};
 
@@ -237,7 +238,7 @@ fn set(
 /// Ce que le geste va chercher hors du bot : à vérifier avant de l'écrire.
 async fn wanted<'a>(conn: &mut PgConnection, asked: &'a Asked) -> Result<Option<(New, &'a str)>, Refusal> {
     Ok(match asked {
-        Asked::Add { new, address, .. } => new.chooses().then_some((*new, address.as_str())),
+        Asked::Add { new, address, .. } => (new.chooses() || new.sends()).then_some((*new, address.as_str())),
         Asked::Set { block, field: Field::Cited, typed, .. } => {
             let draft = bot::draft(conn).await?.ok_or(GONE)?;
             kind_of(draft.graph(), *block).and_then(New::chosen).map(|new| (new, typed.as_str()))
@@ -246,9 +247,21 @@ async fn wanted<'a>(conn: &mut PgConnection, asked: &'a Asked) -> Result<Option<
     })
 }
 
+/// Une image encore rangée et lisible ; sa copie peut se préparer encore, ce que la vérification signale.
+async fn stored(conn: &mut PgConnection, cap: &CanAddImages, id: &str) -> Result<bool, Refusal> {
+    let Ok(id) = ArticleImageId::parse(id) else { return Ok(false) };
+    match article_images::state(conn, cap, id).await {
+        Ok(state) => Ok(matches!(state, Some(ImageState::Pending | ImageState::Ready { .. }))),
+        Err(error) => {
+            tracing::error!(%error, "image d'un bloc du bot : erreur");
+            Err(Refusal(StatusCode::INTERNAL_SERVER_ERROR, "gesture-failed"))
+        }
+    }
+}
+
 async fn write(
     conn: &mut PgConnection,
-    (state, cap): (&AppState, &CanEditBot),
+    (state, cap, images): (&AppState, &CanEditBot, &CanAddImages),
     (op, asked): (BotOpId, &Asked),
     tr: &Tr<'_>,
 ) -> Result<(), Refusal> {
@@ -257,12 +270,17 @@ async fn write(
         return Ok(());
     }
     if let Some((new, choice)) = wanted(conn, asked).await? {
-        let offered = offered(conn, new, tr).await.map_err(|error| {
-            tracing::error!(%error, "choix d'un bloc du bot : erreur");
-            Refusal(StatusCode::INTERNAL_SERVER_ERROR, "gesture-failed")
-        })?;
-        if !offered.iter().any(|(id, _)| id == choice) {
-            return Err(NOT_OFFERED.into());
+        let usable = if new.sends() {
+            stored(conn, images, choice).await?
+        } else {
+            let offered = offered(conn, new, tr).await.map_err(|error| {
+                tracing::error!(%error, "choix d'un bloc du bot : erreur");
+                Refusal(StatusCode::INTERNAL_SERVER_ERROR, "gesture-failed")
+            })?;
+            offered.iter().any(|(id, _)| id == choice)
+        };
+        if !usable {
+            return Err(if new.sends() { Refused("image-gone") } else { NOT_OFFERED }.into());
         }
     }
     let name = tr.msg("canvas-block-answer");
@@ -309,7 +327,9 @@ pub(crate) async fn gesture(
     headers: HeaderMap,
     form: Bytes,
 ) -> Response {
-    let Ok(cap) = can_edit_bot(&principal) else { return StatusCode::FORBIDDEN.into_response() };
+    let (Ok(cap), Ok(images)) = (can_edit_bot(&principal), can_add_images(&principal)) else {
+        return StatusCode::FORBIDDEN.into_response();
+    };
     let Some((op, asked)) = Asked::read(&form) else { return StatusCode::BAD_REQUEST.into_response() };
     let tr = state.i18n.negotiate(&headers);
     let done = async {
@@ -317,7 +337,7 @@ pub(crate) async fn gesture(
         if let Asked::Step(way, seen) = asked {
             return step_back(&mut conn, (&state, &cap), op, (way, seen)).await;
         }
-        write(&mut conn, (&state, &cap), (op, &asked), &tr).await?;
+        write(&mut conn, (&state, &cap, &images), (op, &asked), &tr).await?;
         Ok(Ok(None))
     };
     let place = match done.await {

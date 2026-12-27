@@ -56,7 +56,7 @@ pub(crate) async fn offered(conn: &mut PgConnection, new: New, tr: &Tr<'_>) -> R
                 .map(|p| (filing_code(&Filing::Priority(p)), named("canvas-priority", &tr.msg(priority_key(p)))));
             tags.chain(products).chain(priorities).collect()
         }
-        New::Message | New::Buttons | New::Question | New::Link | New::Video | New::Team => Vec::new(),
+        New::Message | New::Buttons | New::Question | New::Link | New::Video | New::Image | New::Team => Vec::new(),
     })
 }
 

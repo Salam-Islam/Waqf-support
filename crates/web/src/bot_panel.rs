@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use domain::article_image::address;
 use domain::bot::Texts;
 use domain::bot::graph::{Block, BlockId, BlockKind, Channel, FlowId, FlowKind, Graph, Skip};
 use domain::richtext::{Inline, authored_line};
@@ -90,6 +91,8 @@ pub(crate) struct Sheet {
     pub(crate) next: String,
     /// Ce que le bloc va chercher ailleurs, à remplacer : la sorte du bloc et le choix d'aujourd'hui.
     pub(crate) choice: Option<(&'static str, String)>,
+    /// L'adresse de son image, pour qui peut la revoir avant la mise en ligne.
+    pub(crate) picture: Option<String>,
     /// L'état de ses boutons, et s'il y a encore place pour un de plus, puis pour un de moins ; `None` : pas de boutons.
     pub(crate) buttons: Option<(String, bool, bool)>,
     /// Un visiteur y lit quelque chose : il se signale (P5-T5d).
@@ -368,6 +371,7 @@ impl Reader<'_> {
                 choice: edits.and_then(|edits| {
                     Some((New::chosen(kind)?.code(), field_value(kind, Field::Cited, &edits.questions)?))
                 }),
+                picture: edits.and_then(|_| kind.picture()).map(|(image, _)| address(image)),
                 buttons: matches!(kind, BlockKind::Buttons { .. }).then(|| {
                     let count = kind.buttons().len();
                     (seal(kind.buttons()), count < limits::BOT_BUTTONS_MAX, count > limits::BOT_BUTTONS_MIN)
