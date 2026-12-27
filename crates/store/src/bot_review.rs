@@ -203,7 +203,15 @@ pub(crate) fn content(
     cited: Vec<CitedResponse>,
 ) -> Result<(Stored, ContentDigest), BotStoreError> {
     let done = ready_graph(draft.graph(), state).map_err(|_| BotStoreError::NotReady)?;
-    let served = done.served();
+    stored(draft, done.served(), cited)
+}
+
+/// [`content`] sans la vérification du domaine, que l'appelant a faite. `served` : triées et sans doublon.
+pub(crate) fn stored(
+    draft: &GraphDraft,
+    served: &[Locale],
+    cited: Vec<CitedResponse>,
+) -> Result<(Stored, ContentDigest), BotStoreError> {
     let exchange = GraphExchange::new(draft.clone(), cited).map_err(|_| BotStoreError::Corrupt)?;
     for flow in draft.graph().flows().iter().filter(|f| !matches!(f.kind, FlowKind::Sub { .. })) {
         for locale in served {
@@ -250,11 +258,22 @@ pub(crate) async fn library(
     served: &[Locale],
     allowed: &AllowedLinks,
 ) -> Result<(Served, Vec<CitedResponse>), BotStoreError> {
-    let (mut ids, mut marked, mut sold, mut pages) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    library_of(conn, graph, &bot::cited(graph), served, allowed).await
+}
+
+/// [`library`] qui ne lit que ces réponses : un texte abîmé d'une autre ne gêne pas.
+pub(crate) async fn library_of(
+    conn: &mut PgConnection,
+    graph: &Graph,
+    responses: &[ResponseId],
+    served: &[Locale],
+    allowed: &AllowedLinks,
+) -> Result<(Served, Vec<CitedResponse>), BotStoreError> {
+    let ids: Vec<String> = responses.iter().map(|id| id.as_uuid().to_string()).collect();
+    let (mut marked, mut sold, mut pages) = (Vec::new(), Vec::new(), Vec::new());
     let mut filled = Vec::new();
     for block in graph.flows().iter().flat_map(|flow| &flow.blocks) {
         match &block.kind {
-            BlockKind::Answer(id) => ids.push(id.as_uuid().to_string()),
             BlockKind::Mark { set: Filing::Tag(tag), .. } => marked.push(tag.as_uuid().to_string()),
             BlockKind::Mark { set: Filing::Product(product), .. } => sold.push(product.as_str()),
             BlockKind::Article { article, .. } => pages.push(article.as_uuid().to_string()),
@@ -262,6 +281,7 @@ pub(crate) async fn library(
             BlockKind::Start { .. }
             | BlockKind::Message { .. }
             | BlockKind::Buttons { .. }
+            | BlockKind::Answer(_)
             | BlockKind::Question { .. }
             | BlockKind::Team
             | BlockKind::Mark { set: Filing::Priority(_), .. }
@@ -272,8 +292,6 @@ pub(crate) async fn library(
             | BlockKind::SubEnd { .. } => {}
         }
     }
-    ids.sort();
-    ids.dedup();
     let tags: Vec<String> =
         sqlx::query_scalar("SELECT id::text FROM tags WHERE id = ANY($1::uuid[]) AND archived_at IS NULL")
             .bind(&marked)
@@ -479,17 +497,13 @@ async fn publish_once(
     if content != seen {
         return Err(BotStoreError::Changed);
     }
-    let approver = match rules.second {
-        SecondPersonPolicy::Never => None,
-        SecondPersonPolicy::Risky if !needs_second_person(&mut tx, &copy).await? => None,
-        _ => Some(bot_approval::second_person(&mut tx, editor.agent(), &content, now).await?),
-    };
+    let approver = approver(&mut tx, editor, rules.second, (&copy, &content), now).await?;
     // Signature liée à l'empreinte recalculée ici, pas à celle de la requête.
     bot_key::require(&mut tx, editor.agent(), key, (Right::PublishBot, ReauthPurpose::BotPublish(content)), now)
         .await?;
     // Écarts d'un retour arrière ni annulés ni confirmés : ils seraient remis en ligne sans que personne l'ait voulu.
     let kept = bot_rollback::kept_marks(&mut tx, &copy.languages, copy.texts.as_bytes()).await?;
-    quota(&mut tx, editor.agent(), "publish", limits::BOT_PUBLISH_PER_DAY_MAX, now).await?;
+    quota(&mut tx, editor.agent(), &["publish", "fix"], limits::BOT_PUBLISH_PER_DAY_MAX, now).await?;
     let new =
         NewVersion { origin: "publish", author: Some(editor.agent()), approver, op: Some(op), note: ask.note.as_str() };
     let number = write_version(&mut tx, new, &copy, &content, now).await?;
@@ -549,20 +563,20 @@ async fn first_once(
     number_u64(number)
 }
 
-/// Refuse (`Quota`) si ce compte a déjà créé `max` versions de cette origine sur les dernières 24 heures écoulées.
+/// Refuse (`Quota`) si ce compte a déjà créé `max` versions de ces origines sur les dernières 24 heures écoulées.
 pub(crate) async fn quota(
     tx: &mut Transaction<'_, Postgres>,
     author: AgentId,
-    origin: &str,
+    origins: &[&str],
     max: usize,
     now: Timestamp,
 ) -> Result<(), BotStoreError> {
     let recent: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM bot_versions WHERE author_id = $1::uuid AND origin = $2 AND created_at > to_timestamp(0)
+        "SELECT count(*) FROM bot_versions WHERE author_id = $1::uuid AND origin = ANY($2) AND created_at > to_timestamp(0)
            + ($3 / 1000000) * interval '1 second' + ($3 % 1000000) * interval '1 microsecond' - interval '24 hours'",
     )
     .bind(author.as_uuid().to_string())
-    .bind(origin)
+    .bind(origins)
     .bind(now.as_unix_micros())
     .fetch_one(&mut **tx)
     .await?;
@@ -591,8 +605,8 @@ pub(crate) struct Stored {
 }
 
 /// Écrit la version et ses suites, dans la transaction de l'appelant : version, pointeur (état inchangé), changements
-/// en attente rattachés à la version (révision suivante ; gestes vidés, sauf après un retour arrière où ils restent en
-/// attente), alerte aux administrateurs, audit.
+/// en attente rattachés à la version (révision suivante ; gestes vidés par une mise en ligne de tous les changements ;
+/// après une correction, un retrait ou un retour arrière, ils restent en attente), alerte aux administrateurs, audit.
 pub(crate) async fn write_version(
     tx: &mut Transaction<'_, Postgres>,
     new: NewVersion<'_>,
@@ -643,7 +657,7 @@ pub(crate) async fn write_version(
         .await?;
     // Un accord valait pour passer de l'ancienne version à celle-ci.
     sqlx::query("DELETE FROM bot_approvals").execute(&mut **tx).await?;
-    if new.origin != "rollback" {
+    if matches!(new.origin, "first" | "publish") {
         sqlx::query("DELETE FROM bot_draft_ops").execute(&mut **tx).await?;
     }
     let template = if new.origin == "rollback" { "bot_rolled_back" } else { "bot_published" };
@@ -718,6 +732,21 @@ async fn live_shown(tx: &mut Transaction<'_, Postgres>) -> Result<Option<Result<
     .fetch_optional(&mut **tx)
     .await?;
     Ok(live.map(|(languages, texts)| read_shown(&Stored { languages, texts })))
+}
+
+/// La deuxième personne dont ce contenu demande l'accord (V1), qui l'a donné ; `None` : une seule suffit.
+pub(crate) async fn approver(
+    tx: &mut Transaction<'_, Postgres>,
+    editor: &CanPublishBot,
+    policy: SecondPersonPolicy,
+    (copy, content): (&Stored, &ContentDigest),
+    now: Timestamp,
+) -> Result<Option<AgentId>, BotStoreError> {
+    Ok(match policy {
+        SecondPersonPolicy::Never => None,
+        SecondPersonPolicy::Risky if !needs_second_person(tx, copy).await? => None,
+        _ => Some(bot_approval::second_person(tx, editor.agent(), content, now).await?),
+    })
 }
 
 /// Ce contenu demande-t-il l'accord d'une deuxième personne (V1) ? Oui aussi quand la version en ligne est illisible.

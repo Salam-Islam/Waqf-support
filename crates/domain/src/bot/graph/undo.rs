@@ -118,7 +118,7 @@ pub(super) fn restore(live: &Graph, draft: &Graph, id: BlockId) -> Option<GraphO
     Some(GraphOp::RestoreBlock { flow: from.id, at, block: old.clone(), relink, instead: None })
 }
 
-fn put_text(kind: &mut BlockKind, live: &BlockKind, at: TextOf, locale: Locale) -> Option<()> {
+pub(super) fn put_text(kind: &mut BlockKind, live: &BlockKind, at: TextOf, locale: Locale) -> Option<()> {
     match (kind, live, at) {
         (BlockKind::Message { text, .. }, BlockKind::Message { text: old, .. }, TextOf::Block)
         | (BlockKind::Buttons { text, .. }, BlockKind::Buttons { text: old, .. }, TextOf::Block)

@@ -583,9 +583,9 @@ async fn check_once(
 }
 
 /// origine, langues, textes, empreinte du contenu, empreinte de l'enregistrement, note, auteur.
-type VersionRow = (String, Vec<String>, String, Vec<u8>, Vec<u8>, String, Option<String>);
+pub(crate) type VersionRow = (String, Vec<String>, String, Vec<u8>, Vec<u8>, String, Option<String>);
 
-async fn version_row(conn: &mut PgConnection, number: i64) -> Result<VersionRow, BotStoreError> {
+pub(crate) async fn version_row(conn: &mut PgConnection, number: i64) -> Result<VersionRow, BotStoreError> {
     Ok(sqlx::query_as(
         "SELECT origin, languages, texts, content_digest, record_digest, note, author_id::text
          FROM bot_versions WHERE number = $1",
@@ -617,7 +617,7 @@ pub(crate) async fn audited(
 }
 
 /// Le contenu d'une version saine, sinon la cause du refus. `audit` : `Some(None)` quand le journal n'a pas exactement une mise en ligne lisible.
-fn verdict(
+pub(crate) fn verdict(
     row: &VersionRow,
     number: i64,
     allowed: &AllowedLinks,

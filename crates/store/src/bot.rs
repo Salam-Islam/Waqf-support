@@ -84,6 +84,9 @@ pub enum BotStoreError {
     /// ou pas avant un autre.
     #[error("écart à corriger à la main, à confirmer, ou à annuler après un autre")]
     NoUndo,
+    /// Correction ou retrait qui n'existe pas seul (P5-T6) : rien à corriger, plus qu'un texte, ou pas un sujet.
+    #[error("ce changement ne se met pas en ligne seul")]
+    Alone,
     /// La chaîne d'audit, le pointeur ou le brouillon ont été changés par d'autres à chaque essai
     /// (`BOT_VERSION_WRITE_TRIES_MAX`) : à refaire.
     #[error("journal d'audit occupé")]

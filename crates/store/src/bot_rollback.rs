@@ -12,7 +12,7 @@
 use domain::audit::{AuditActor, AuditCode, AuditValue};
 use domain::authz::{CanEditBot, CanFollowBot, CanPublishBot};
 use domain::bot::Message;
-use domain::bot::graph::{self, BlockId, FlowId, Graph, GraphChange, GraphDraft, TextOf, compare};
+use domain::bot::graph::{self, BlockId, BlockKind, FlowId, Graph, GraphChange, GraphDraft, TextOf, compare};
 use domain::response::{AllowedLinks, ResponseError, ResponseText, TextKind};
 use domain::rights::Right;
 use domain::{BotOpId, Locale, ResponseId, Timestamp, limits};
@@ -21,7 +21,7 @@ use sqlx::{Connection, PgConnection, Postgres, Transaction};
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 
-use crate::bot::{self, BotStoreError, applied, draft_locked};
+use crate::bot::{self, BotStoreError, Step, applied, draft_locked};
 use crate::bot_approval::{self, Approval, SecondPersonPolicy};
 use crate::bot_history::{self, Kept};
 use crate::bot_key::{self, BotKey};
@@ -217,7 +217,7 @@ async fn once(
         Err(FormatError::Response(ResponseError::LinkNotAllowed)) => return Err(BotStoreError::LinkRefused),
         Err(_) => return Err(BotStoreError::Corrupt),
     }
-    quota(&mut tx, editor.agent(), "rollback", limits::BOT_ROLLBACK_PER_DAY_MAX, now).await?;
+    quota(&mut tx, editor.agent(), &["rollback"], limits::BOT_ROLLBACK_PER_DAY_MAX, now).await?;
     let restored = Content::read(languages.clone(), texts.as_bytes())?;
     // Dernière mise en ligne caviardée : les changements en attente la remplacent, gestes compris. Un geste voulu est
     // alors marqué lui aussi et se confirme ; rien de ce qu'elle a laissé en attente ne repart sans être vu.
@@ -226,7 +226,21 @@ async fn once(
     } else {
         Content::read(served, pending.as_bytes())?
     };
-    let marks = marks(&restored, &pending)?;
+    let mut marks = marks(&restored, &pending)?;
+    // Une correction ou un retrait mis en ligne seul depuis cette mise en ligne : ce que le retour en écarte se marque aussi.
+    let alone: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM bot_versions WHERE origin IN ('fix', 'withdraw')
+           AND number > (SELECT max(number) FROM bot_versions WHERE origin IN ('first', 'publish')))",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if alone {
+        for mark in self::marks(&restored, &content_at(&mut tx, None).await?)? {
+            if !marks.contains(&mark) {
+                marks.push(mark);
+            }
+        }
+    }
     let new = NewVersion {
         origin: "rollback",
         author: Some(editor.agent()),
@@ -238,13 +252,15 @@ async fn once(
     // Les nouvelles marques remplacent les anciennes, sauf celle d'une réponse que l'un des deux contenus ne montre pas :
     // elle n'a pas pu être comparée, et reste avec son retour.
     let hidden = |response: &str, lang: &str| [&restored, &pending].iter().any(|c| c.text(response, lang).is_none());
-    let again = |d: &Discarded| marks.iter().any(|m| m.response == d.response && m.lang == d.lang);
+    let again = |d: &Discarded| marks.iter().any(|m| same(d, m));
     let kept: Vec<i64> = discarded(&mut tx)
         .await?
         .iter()
-        .filter(
-            |d| matches!((&d.response, &d.lang), (Some(response), Some(lang)) if hidden(response, lang) && !again(d)),
-        )
+        .filter(|d| {
+            // Avec une correction seule, un ancien retour peut avoir écarté ce que les deux contenus ci-dessus n'ont plus.
+            let unseen = matches!((&d.response, &d.lang), (Some(response), Some(lang)) if hidden(response, lang));
+            (alone || unseen) && !again(d)
+        })
         .map(|d| d.id)
         .collect();
     sqlx::query("DELETE FROM bot_discarded WHERE id <> ALL($1)").bind(kept).execute(&mut *tx).await?;
@@ -410,12 +426,35 @@ pub async fn undo(
         .into_iter()
         .find(|c| mark(*c).is_ok_and(|m| same(&gone, &m)))
         .ok_or(BotStoreError::NoUndo)?;
+    if let GraphChange::Kind(block) = change
+        && live.flows().iter().flat_map(|f| &f.blocks).any(|b| b.id == block && b.kind == BlockKind::Team)
+    {
+        return withdrawn(tx, editor, op, (&draft, block), now).await;
+    }
     let back = graph::undo(&live, draft.graph(), change).ok_or(BotStoreError::NoUndo)?;
     // Refusé par le domaine : un autre écart est à annuler d'abord.
     let after = applied(&mut tx, editor, op, seen, back, now).await.map_err(|e| match e {
         BotStoreError::Edit(_) => BotStoreError::NoUndo,
         other => other,
     })?;
+    tx.commit().await?;
+    Ok(after)
+}
+
+/// Un sujet qui mène à l'équipe en ligne est retiré des changements en attente aussi, avec les blocs où il était seul à mener.
+async fn withdrawn(
+    mut tx: Transaction<'_, Postgres>,
+    editor: &CanEditBot,
+    op: BotOpId,
+    (draft, block): (&GraphDraft, BlockId),
+    now: Timestamp,
+) -> Result<GraphDraft, BotStoreError> {
+    let graph = graph::withdraw(draft.graph(), block).ok_or(BotStoreError::NoUndo)?;
+    let revision = draft.revision().checked_add(1).ok_or(BotStoreError::Corrupt)?;
+    let after = GraphDraft::new(graph, revision, draft.next_block(), draft.next_flow()).map_err(BotStoreError::Edit)?;
+    let (code, target) = ("set_block", Some(i64::from(block.get())));
+    let step = Step { author: editor.agent(), op, revision: 0, code, target, file: None, previous: None, now };
+    bot::replace(&mut tx, (draft, &after), step).await?;
     tx.commit().await?;
     Ok(after)
 }
@@ -635,7 +674,7 @@ fn still(d: &Discarded, m: &Mark) -> bool {
 }
 
 /// Un écart écarté par le retour : codes et identifiants, jamais de texte.
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 struct Mark {
     change: &'static str,
     flow: Option<i64>,
