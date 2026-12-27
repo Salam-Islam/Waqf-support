@@ -576,3 +576,29 @@ async fn ac_p5_t6_review_says_what_it_cannot_read() -> R {
     assert!(html.contains("tout compte comme nouveau") && !html.contains("Rien ne change"));
     Ok(())
 }
+
+/// L'endroit à vérifier est celui du bloc changé, même s'il n'est pas dans le premier parcours.
+#[tokio::test]
+async fn ac_p5_t6_place_to_check_is_the_blocks_own_flow() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let site = r#""flows":[{"id":2,"name":"Site","kind":"main","trigger":{"channels":[],"paths":["/horaires"],"locales":[]},"blocks":[
+        {"id":10,"type":"start","next":11},{"id":11,"type":"team"}]},"#;
+    let two = |plan: String| plan.replace(r#""flows":["#, site);
+    let team = setup_first(&pool, &two(plan(NEW, SAID))).await?;
+    version(&pool, 2, &team.agent.id, &two(kept(&plan(OLD, SAID)))).await?;
+    let (status, html) = get(&app(&pool)?, "/bot/review", &team.admin).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("modifié, mais pas dans ces langues : Arabe"), "{html}");
+    assert!(html.contains("/bot?flow=1#ouvrir-2") && !html.contains("/bot?flow=2#ouvrir-2"), "{html}");
+    Ok(())
+}
+
+/// Un texte changé dans toutes ses langues n'est pas à vérifier.
+#[tokio::test]
+async fn ac_p5_t6_text_changed_in_every_language_is_not_late() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(("Autre ?", "غيره؟"), SAID)).await?;
+    let (_, html) = get(&app(&pool)?, "/bot/review", &team.admin).await?;
+    assert!(html.contains("Autre ?") && !html.contains("modifié, mais pas dans"), "{html}");
+    Ok(())
+}
