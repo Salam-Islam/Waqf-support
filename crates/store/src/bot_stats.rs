@@ -39,12 +39,15 @@ impl Known {
         let Some(subjects) = in_graph(texts, |graph: &Graph| Subjects::of(graph)).await else { return Ok(None) };
         let counted = Arc::new(Counted { languages, subjects });
         known.insert(version, Arc::clone(&counted));
-        // Les plus anciennes d'abord.
-        while known.len() > limits::BOT_COUNTED_VERSIONS_MAX {
-            known.pop_first();
-        }
+        forget_oldest(&mut known);
         Ok(Some(counted))
     }
+}
+
+/// Garde les `BOT_COUNTED_VERSIONS_MAX` versions les plus récentes ; une seule entre à la fois.
+fn forget_oldest<V>(known: &mut BTreeMap<i64, V>) {
+    let oldest = known.keys().rev().nth(limits::BOT_COUNTED_VERSIONS_MAX).copied();
+    oldest.and_then(|version| known.remove(&version));
 }
 
 /// Compte ce que la version suivie peut compter ; rend le nombre de compteurs changés. Zéro, sans dire pourquoi : version inconnue,
@@ -94,4 +97,20 @@ pub async fn purge(pool: &PgPool, now: Timestamp) -> Result<u64, RepoError> {
     .execute(pool)
     .await?;
     Ok(done.rows_affected())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ac_p5_t8_memory_keeps_the_latest_versions() {
+        let max = i64::try_from(limits::BOT_COUNTED_VERSIONS_MAX).unwrap_or(0);
+        let mut known: BTreeMap<i64, ()> = (1..=max).map(|version| (version, ())).collect();
+        forget_oldest(&mut known);
+        assert!(known.keys().copied().eq(1..=max), "pleine, rien ne sort : {known:?}");
+        known.insert(max + 1, ());
+        forget_oldest(&mut known);
+        assert!(known.keys().copied().eq(2..=max + 1), "la plus ancienne sort : {known:?}");
+    }
 }
