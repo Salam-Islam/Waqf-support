@@ -718,7 +718,9 @@ mod tests {
 
     use store::bot_layout::{Offset, Offsets};
 
-    use super::{Canvas, EXIT, HEAD, Link, Names, Reader, STACK, WIDTH, draw, lanes, settle, signed, spread};
+    use super::{
+        Canvas, EXIT, HEAD, Link, Names, Reader, STACK, WIDTH, Wish, draw, lanes, settle, signed, spread, stacked,
+    };
     use crate::bot_faults::Faults;
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -817,6 +819,51 @@ mod tests {
         Ok(())
     }
 
+    /// Des blocs qui se gênent se partagent l'écart selon leur poids ; les autres vont où ils veulent ; l'ordre et l'écart restent.
+    #[test]
+    fn ac_p5_t7_stacked_blocks_share_the_gap() {
+        for (wanted, told) in [
+            (vec![(10, 16), (200, 16)], vec![10, 200]),
+            // 50 de haut et 24 d'écart : ils se touchent juste, puis veulent la même place, puis l'ordre inverse.
+            (vec![(10, 16), (84, 16)], vec![10, 84]),
+            (vec![(100, 16), (100, 16)], vec![63, 137]),
+            (vec![(174, 16), (0, 16)], vec![50, 124]),
+            // Celui que rien ne tire cède : 100 et 26, pesés 16 contre 1.
+            (vec![(100, 16), (100, 1)], vec![95, 169]),
+            (vec![(100, 1), (100, 16)], vec![30, 104]),
+            // Trois en chaîne : le troisième pousse le deuxième, puis le premier.
+            (vec![(0, 16), (80, 16), (74, 16)], vec![-22, 52, 126]),
+            (vec![(-300, 16), (80, 16), (80, 16)], vec![-300, 43, 117]),
+        ] {
+            let wanted: Vec<_> = wanted.into_iter().map(|(top, weight)| Wish { top, weight, height: 50 }).collect();
+            assert_eq!(stacked(&wanted), told);
+        }
+    }
+
+    /// Chaque famille a sa couleur ; un bloc qui ne montre rien n'a pas celle d'un bloc qui parle.
+    #[test]
+    fn ac_p5_t7_block_family_follows_its_kind() -> R {
+        let name = domain::bot::Label::parse("Exemple")?;
+        let exchange = kb::bot_format::read_graph(crate::bot_page::EXAMPLE, &AllowedLinks::default(), &name)?;
+        let canvas = drawn(exchange.draft(), "fr")?;
+        let families: std::collections::BTreeSet<_> = canvas.cards.iter().map(|card| (card.icon, card.tone)).collect();
+        let wanted = [
+            ("block-start", "debut"),
+            ("block-message", "dit"),
+            ("block-buttons", "demande"),
+            ("block-question", "demande"),
+            ("check", "repond"),
+            ("mail", "equipe"),
+        ];
+        assert_eq!(families, wanted.into());
+        // Ceux que l'exemple n'a pas.
+        let flow = FlowId::new(1)?;
+        for kind in [BlockKind::GoTo { flow, exits: Vec::new() }, BlockKind::SubEnd { exit: 0 }] {
+            assert_eq!(super::tone(&kind), "range");
+        }
+        Ok(())
+    }
+
     /// Deux liens au même endroit s'écartent, sans sortir du vide.
     #[test]
     fn ac_p5_t11_links_side_by_side() {
@@ -857,15 +904,15 @@ mod tests {
         ])?;
         let canvas = drawn(&draft, "fr")?;
         let third = canvas.cards.iter().find(|card| card.id == 3).ok_or("bloc 3")?;
-        let below = format!(" {}H{}", third.y + third.height + STACK / 2, third.x + WIDTH);
-        assert!(canvas.links.iter().any(|link| link.path.contains(&below)), "{below} : {:?}", canvas.links);
+        let above = format!(" {}H{}", third.y - STACK / 2, third.x + WIDTH);
+        assert!(canvas.links.iter().any(|link| link.path.contains(&above)), "{above} : {:?}", canvas.links);
         // Celui qui arrive dans la colonne par le même vide ne le pousse pas non plus.
         let message = |next| -> R<_> { Ok(BlockKind::Message { text: text()?, next: to(next)? }) };
         let draft = testkit::bot::single_flow(vec![
             BlockKind::Start { next: to(2)? },
             BlockKind::Buttons { text: text()?, buttons: vec![button(4)?, button(6)?, button(3)?] },
             message(5)?,
-            message(5)?,
+            BlockKind::Message { text: text()?, next: None },
             message(6)?,
             BlockKind::Team,
         ])?;
@@ -892,14 +939,15 @@ mod tests {
         let draft = testkit::bot::small("0190a8f0-0000-7000-8000-00000000000a")?;
         let canvas = drawn(&draft, "fr")?;
         sound(&canvas);
-        // Trois colonnes ; la plus haute (réponse, équipe) fait 90 + 24 + 38 = 152 pixels.
-        assert_eq!((canvas.width, canvas.height), (2 * 40 + 3 * 232 + 2 * 88, 152 + 80));
+        // Trois colonnes. Le Début fait face aux boutons ; la réponse et l'équipe se partagent l'écart avec leur bouton : l'une 43 pixels
+        // au-dessus, l'autre 43 pixels au-dessous.
+        assert_eq!((canvas.width, canvas.height), (2 * 40 + 3 * 232 + 2 * 88, 194 + 38 + 40));
         let at: Vec<_> = canvas.cards.iter().map(|c| (c.id, c.x, c.y, c.height)).collect();
-        assert_eq!(at, [(1, 40, 97, 38), (2, 360, 43, 146), (3, 680, 40, 90), (4, 680, 154, 38)]);
+        assert_eq!(at, [(1, 40, 40, 38), (2, 360, 40, 146), (3, 680, 80, 90), (4, 680, 194, 38)]);
         // Du Début à l'en-tête des boutons, puis de chaque bouton, à mi-hauteur de sa ligne, à son bloc.
         assert_eq!(
             canvas.links.iter().map(|link| link.path.as_str()).collect::<Vec<_>>(),
-            ["M272 113C316 113 316 59 360 59", "M592 142C636 142 636 56 680 56", "M592 170C636 170 636 170 680 170",]
+            ["M272 56C316 56 316 56 360 56", "M592 139C636 139 636 96 680 96", "M592 167C636 167 636 210 680 210",]
         );
         Ok(())
     }
@@ -913,7 +961,7 @@ mod tests {
         for (a, b) in fr.cards.iter().zip(&ar.cards) {
             assert_eq!((a.id, a.y, a.x + WIDTH), (b.id, b.y, fr.width - b.x));
         }
-        assert_eq!(ar.links.first().map(|link| link.path.as_str()), Some("M680 113C636 113 636 59 592 59"));
+        assert_eq!(ar.links.first().map(|link| link.path.as_str()), Some("M680 56C636 56 636 56 592 56"));
         Ok(())
     }
 
@@ -1034,33 +1082,33 @@ mod tests {
         let moved = place("fr", &at(1, -80, -200)?)?;
         let (start, next) = (find(&moved, 1)?, find(&moved, 2)?);
         assert_eq!((start.x, start.y, (start.offset.x(), start.offset.y())), (40, 40, (-80, -200)));
-        assert_eq!((next.x, next.y, next.offset), (360 + 80, 43 + 143, Offset::default()));
-        assert_eq!((moved.width, moved.height), (still.width + 80, still.height + 143));
-        assert_eq!(moved.links.first().map(|l| l.path.as_str()), Some("M272 56C356 56 356 202 440 202"));
+        assert_eq!((next.x, next.y, next.offset), (360 + 80, 40 + 200, Offset::default()));
+        assert_eq!((moved.width, moved.height), (still.width + 80, still.height + 200));
+        assert_eq!(moved.links.first().map(|l| l.path.as_str()), Some("M272 56C356 56 356 256 440 256"));
         assert!(moved.moved() && !still.moved());
         // Les liens que rien n'a touchés gardent leur tracé.
-        assert_eq!(moved.links.get(1).map(|l| l.path.as_str()), Some("M672 285C716 285 716 199 760 199"));
+        assert_eq!(moved.links.get(1).map(|l| l.path.as_str()), Some("M672 339C716 339 716 296 760 296"));
         let turned = place("ar", &at(1, -80, -200)?)?;
         let paths: Vec<_> = turned.links.iter().take(2).map(|l| l.path.as_str()).collect();
-        assert_eq!(paths, ["M760 56C676 56 676 202 592 202", "M360 285C316 285 316 199 272 199"]);
+        assert_eq!(paths, ["M760 56C676 56 676 256 592 256", "M360 339C316 339 316 296 272 296"]);
         // La hauteur ajoutée en bas est celle du bloc descendu, pas d'un autre.
-        assert_eq!(place("fr", &at(2, 0, 400)?)?.height, 443 + 146 + 40);
+        assert_eq!(place("fr", &at(2, 0, 400)?)?.height, 440 + 146 + 40);
         // Deux blocs tout proches : le lien garde sa courbe.
         let near = place("fr", &at(1, 40, 0)?)?;
-        assert_eq!(near.links.first().map(|l| l.path.as_str()), Some("M312 113C356 113 316 59 360 59"));
+        assert_eq!(near.links.first().map(|l| l.path.as_str()), Some("M312 56C356 56 316 56 360 56"));
         // Loin à droite et en bas ; en arabe, le même dessin retourné.
         let (fr, ar) = (place("fr", &at(4, 400, 304)?)?, place("ar", &at(4, 400, 304)?)?);
-        assert_eq!((fr.width, fr.height), (1080 + 232 + 40, 458 + 38 + 40));
+        assert_eq!((fr.width, fr.height), (1080 + 232 + 40, 498 + 38 + 40));
         for (a, b) in fr.cards.iter().zip(&ar.cards) {
             assert_eq!((a.id, a.y, a.x + WIDTH, a.offset), (b.id, b.y, fr.width - b.x, b.offset));
         }
-        assert_eq!(ar.links.get(2).map(|l| l.path.as_str()), Some("M760 170C600 170 432 474 272 474"));
+        assert_eq!(ar.links.get(2).map(|l| l.path.as_str()), Some("M760 167C600 167 432 514 272 514"));
         // Posé sur un autre bloc, il va juste au-dessus ou juste au-dessous, au plus près ; la page repart de là, et la place
         // demandée reste gardée.
-        let over = find(&place("fr", &at(4, -300, 10)?)?, 4)?;
-        assert_eq!((over.x, over.y, over.offset.y(), over.kept.y()), (380, 43 + 146 + 24, 59, 10));
-        let over = find(&place("fr", &at(4, -300, -60)?)?, 4)?;
-        assert_eq!((over.y, over.offset.y(), over.kept.y()), (40, 43 - 24 - 38 - 154, -60));
+        let over = find(&place("fr", &at(4, -300, -20)?)?, 4)?;
+        assert_eq!((over.x, over.y, over.offset.y(), over.kept.y()), (380, 40 + 146 + 24, 16, -20));
+        let over = find(&place("fr", &at(4, -300, -130)?)?, 4)?;
+        assert_eq!((over.y, over.offset.y(), over.kept.y()), (40, 40 - 24 - 38 - 194, -130));
         // Plusieurs blocs jetés au même endroit : aucun n'en cache un autre.
         for y in (-200..=200).step_by(40) {
             let heap: Offsets = [at(1, 640, y)?, at(2, 300, y / 2)?, at(4, 0, -y)?].into_iter().flatten().collect();
@@ -1073,7 +1121,7 @@ mod tests {
             }
         }
         // Un bloc qui a seulement été poussé peut encore se ranger.
-        assert!(place("fr", &at(4, 0, -20)?)?.moved());
+        assert!(place("fr", &at(4, 0, -40)?)?.moved());
         Ok(())
     }
 

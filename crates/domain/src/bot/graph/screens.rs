@@ -420,7 +420,7 @@ mod tests {
     /// Le poids à l'octet près : une borne trop basse laisserait passer une page trop lourde.
     #[test]
     fn ac_p5_t4_weight_is_exact() {
-        let one = |body: Body| weigh(&View { said: Vec::new(), body, choices: Vec::new() });
+        let one = |body: Body| weigh(&View { blocks: Vec::new(), said: Vec::new(), body, choices: Vec::new() });
         assert_eq!(one(Body::Team), 272);
         assert_eq!(one(Body::Buttons(says("a\n&"))), 272 + 1 + 16 + 5);
         let cited = |answer, fallback: &str| Word::Answer {
@@ -446,6 +446,7 @@ mod tests {
 
         let at = At { flow: FlowId::new(1).unwrap(), block: BlockId::new(2).unwrap(), call: None };
         let view = View {
+            blocks: Vec::new(),
             said: vec![
                 Said::Text(says("Bien")),
                 Said::Link("L'aide".to_owned(), LinkParts::parse("https://a.org/b").unwrap()),

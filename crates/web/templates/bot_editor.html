@@ -153,7 +153,7 @@
 <div id="monde">
 <div id="dessin" dir="{{ tr.dir() }}" data-width="{{ canvas.width }}" data-height="{{ canvas.height }}"{% if edits %} data-deplace{% endif %}>
 <svg class="liens" aria-hidden="true" data-arrivee="{{ canvas.into }}">
-<defs>{% for id in ["fleche", "fleche-liee"] %}<marker id="{{ id }}" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto"><path d="M1 1L6 4L1 7"/></marker>{% endfor %}</defs>
+<defs>{% for id in ["fleche", "fleche-liee"] %}<marker id="{{ id }}" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto"><polyline points="1 1 6 4 1 7"/></marker>{% endfor %}</defs>
 <g marker-end="url(#fleche)">
 {%- for link in canvas.links %}<path d="{{ link.path }}" data-de="{{ link.from }}" data-vers="{{ link.to }}" data-depart="{{ link.out }}"/>{% endfor -%}
 </g></svg>

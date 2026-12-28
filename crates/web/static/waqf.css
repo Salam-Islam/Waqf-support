@@ -958,6 +958,7 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .bot-titre h1 { font-size: 18px; line-height: 1.3; }
 .bot-titre p { margin: 0; font-size: var(--t-12); }
 .bot-couche p { margin: 0; }
+.bot-couche .menu-choix { inset-inline: 0 auto; }
 .bot-suites { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u2); margin-inline-start: auto; }
 .bot-suites > p { margin: 0; }
 .bot-suites .button { min-block-size: 34px; padding-inline: 14px; font-size: var(--t-13); }
@@ -982,7 +983,8 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .vues [aria-pressed="true"] { border-color: var(--action); background: var(--action-fond); color: var(--action); }
 .etabli { flex: 1; display: flex; min-block-size: 0; }
 .canevas { position: relative; display: flex; flex-direction: column; flex: 1; min-inline-size: 0; min-block-size: 0; }
-.toile { display: flex; box-sizing: border-box; flex: 1; min-block-size: 0; overflow: auto; background: var(--cote) radial-gradient(var(--trait-doux) 1.2px, transparent 1.2px) 0 0 / 22px 22px local; cursor: grab; user-select: none; scrollbar-width: thin; }
+/* En bas, la barre du zoom flotte : un bloc atteint au clavier s'arrête au-dessus. */
+.toile { display: flex; box-sizing: border-box; scroll-padding-block-end: 72px; flex: 1; min-block-size: 0; overflow: auto; background: var(--cote) radial-gradient(var(--trait-doux) 1.2px, transparent 1.2px) 0 0 / 22px 22px local; cursor: grab; user-select: none; scrollbar-width: thin; }
 .toile[data-tire] { cursor: grabbing; }
 .toile:focus-visible { outline-offset: -2px; }
 #commencer { margin-block: var(--u3); }
@@ -993,10 +995,10 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .toile[data-tire] .bloc-plus { display: none; }
 .liens { display: none; }
 [data-pose] > .liens { display: block; position: absolute; inline-size: 100%; block-size: 100%; overflow: visible; }
-.liens path { fill: none; stroke: color-mix(in srgb, var(--trait) 65%, var(--cote)); stroke-width: 1.5; }
+.liens :is(path, polyline) { fill: none; stroke: color-mix(in srgb, var(--trait) 65%, var(--cote)); stroke-width: 1.5; }
 .liens [data-lie] { stroke: var(--action); stroke-width: 2.5; }
-.liens #fleche path { stroke: var(--trait); }
-.liens #fleche-liee path { stroke: var(--action); }
+.liens #fleche polyline { stroke: var(--trait); }
+.liens #fleche-liee polyline { stroke: var(--action); }
 .liens [data-neuf] { stroke: var(--action); stroke-width: 2; stroke-dasharray: 6 4; }
 .bloc[data-refuse] { opacity: .4; }
 .toile[data-tire] .bloc[data-vise] { border-color: var(--action); box-shadow: 0 0 0 2px var(--action); }
@@ -1010,9 +1012,9 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 [data-pose] .bloc { position: absolute; margin: 0; }
 .bloc p { margin: 0; }
 /* Le contour garde son épaisseur à l'écran quel que soit le zoom (`--zoom`, posé par le script). */
-.bloc:focus-visible { outline-width: min(24px, 3px / var(--zoom, 1)); outline-offset: 0; scroll-margin: 32px; z-index: 1; }
+.bloc:focus-visible { outline-width: min(24px, 3px / var(--zoom, 1)); outline-offset: 0; scroll-margin: 12px 32px; z-index: 1; }
 .bloc-tete { display: flex; gap: 6px; align-items: center; block-size: 32px; padding-inline: 10px; background: var(--genre-fond); color: var(--genre); font-weight: var(--gras-nom); }
-.bloc:not(:has(.bloc-texte, ul)) .bloc-tete { block-size: 36px; }
+.bloc:not(:has(.bloc-texte, ul)) { background: var(--genre-fond); }
 .bloc-tete span, :is(.bloc-couche, .bloc-faute) > span, .bloc li, .bloc li > [dir], .bloc-adresse { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bloc-texte { box-sizing: border-box; block-size: 52px; padding: 6px 10px; overflow-wrap: anywhere; }
 .bloc-texte p:only-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
@@ -1030,6 +1032,7 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .bloc[aria-selected="true"] { border-color: var(--action); box-shadow: 0 0 0 2px var(--action); }
 /* L'écran que montre l'aperçu. */
 .etabli:has(> .reglage[hidden]):not([data-seul]) .bloc[data-vu] { border-color: var(--action); box-shadow: 0 0 0 4px var(--action-fond); }
+.bloc[data-hors] { --genre: var(--encre-3); --genre-fond: var(--cote); }
 .bloc[data-hors], .bloc[data-hors] * { color: var(--encre-3); }
 .bloc[data-hors]:not([aria-selected="true"]) { border-color: var(--trait-doux); background: var(--cote); }
 .plan { flex: 1; min-inline-size: 0; overflow: auto; padding: var(--u4) var(--u6); }
@@ -1198,6 +1201,10 @@ div[data-boutons] > [data-change=add] { margin-block-start: var(--u3); }
   :is(.bot-tete, .bot-barre, .bot-couche) { padding-inline: var(--u4); }
   .bot-suites, .atelier-gestes { flex: 1 1 100%; }
   .bot-suites .button { min-block-size: 40px; }
+  /* Un menu ouvert prend toute la largeur, sous sa rangée : il sortirait de l'écran. */
+  :is(.bot-suites, .bot-couche) { position: relative; }
+  :is(.bot-suites, .bot-couche) > .menu { position: static; }
+  :is(.bot-suites, .bot-couche) > .menu > .menu-choix { inset-inline: 0; inline-size: auto; }
   .atelier-gestes input { flex: 1; min-inline-size: 0; min-block-size: 40px; }
   .atelier-gestes .bascule { flex: 1 1 100%; }
   .atelier-gestes .bascule > button { flex: 1; justify-content: center; min-block-size: 36px; }
@@ -1206,7 +1213,7 @@ div[data-boutons] > [data-change=add] { margin-block-start: var(--u3); }
   .canevas { block-size: 60dvh; }
   .mini-carte { display: none; }
 }
-@media (forced-colors: active) { .liens path, .mini-carte rect { stroke: CanvasText; } }
+@media (forced-colors: active) { .liens :is(path, polyline), .mini-carte rect { stroke: CanvasText; } }
 /* Listes sans demande (P5-T16c) : ce que la personne a écrit d'abord, l'état et les gestes dessous. */
 .cles .entree { flex-direction: column; align-items: stretch; gap: var(--u2); overflow-wrap: anywhere; }
 .entree :is(dl, dd, p) { margin: 0; }
