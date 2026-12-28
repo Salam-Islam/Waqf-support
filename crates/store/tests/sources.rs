@@ -233,6 +233,12 @@ async fn ac_p6_t2_sources_plan_on_full_library() -> R {
     // Titre et texte, trois langues, pour les seules réponses de la borne.
     assert_eq!(calls, i64::try_from(limits::AI_SOURCES_SCANNED_MAX * 3 * 2)?);
     assert!(find(&mut conn, "fab", "fr").await?.is_empty(), "au-delà de la borne");
+    // Le sommaire (ADR 0029) dit aussi ce qu'il n'a pas lu. Les 101 premières ont été vérifiées à cet instant ou après.
+    let all = sources::cards(&mut conn, None).await?;
+    assert_eq!((all.cards.len(), all.stale, all.unread), (limits::AI_SOURCES_SCANNED_MAX, 0, 1));
+    let since = Timestamp::from_unix_micros((1_796_205_600 - 101) * 1_000_000)?;
+    let fresh = sources::cards(&mut conn, Some(since)).await?;
+    assert_eq!((fresh.cards.len(), fresh.stale, fresh.unread), (101, limits::AI_SOURCES_SCANNED_MAX - 100, 0));
     let heavy = ('a'..='x').map(|c| format!("conseil{c}")).collect::<Vec<_>>().join(" ");
     let mut times = Vec::new();
     for _ in 0..5 {
@@ -264,6 +270,55 @@ async fn ac_p6_t2_weak_match_is_no_source() -> R {
     let others = "alpha bravo delta golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra";
     assert_eq!(library.ids(&format!("rouge vert bleu {others}")).await?, [id], "trois mots sur dix-neuf");
     assert!(library.ids(&format!("rouge vert bleu {others} tango uniform")).await?.is_empty(), "trois sur vingt et un");
+    Ok(())
+}
+
+/// Fiches du sommaire (ADR 0029) : publiques, actives, vérifiées assez récemment, chacune dans sa langue d'origine, la plus
+/// récemment vérifiée d'abord ; les dépassées sont comptées. Avec les droits de l'application.
+#[tokio::test]
+async fn ac_p6_t2_summary_cards_are_public_and_fresh() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let library = Library { pool: &pool, kb: kb(&pool).await? };
+    let add = async |scope, lang, title, at| library.add(scope, lang, title, "Texte de la fiche.", at).await;
+    let old = add(ResponseScope::Public, "fr", "Ancienne", 10).await?;
+    let limit = add(ResponseScope::Public, "ar", "شاشة", 20).await?;
+    let recent = add(ResponseScope::Public, "fr", "Récente", 30).await?;
+    let archived = add(ResponseScope::Public, "fr", "Archivée", 40).await?;
+    add(ResponseScope::Agents, "fr", "Interne", 40).await?;
+    library.revise(recent, "en", (None, Some(1)), Some("Recent"), "Text.").await?;
+    let mut conn = pool.acquire().await?;
+    responses::set_state(&mut conn, Editor::Kb(&library.kb), archived, ResponseState::Archived, at(50)?).await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let all = sources::cards(&mut conn, None).await?;
+    assert_eq!((ids(&all.cards), all.stale), (vec![recent, limit, old], 0));
+    let fresh = sources::cards(&mut conn, Some(at(20)?)).await?;
+    assert_eq!((ids(&fresh.cards), fresh.stale), (vec![recent, limit], 1));
+    let titles: Vec<(&str, &str)> = fresh.cards.iter().map(|c| (c.lang.as_str(), c.title.as_str())).collect();
+    assert_eq!(titles, [("fr", "Récente"), ("ar", "شاشة")]);
+    Ok(())
+}
+
+/// Fiches choisies : dans l'ordre du choix et la langue demandée ; celle qui a été archivée, réservée aux agents ou dépassée
+/// depuis le sommaire manque.
+#[tokio::test]
+async fn ac_p6_t2_chosen_cards_checked_again() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let library = Library { pool: &pool, kb: kb(&pool).await? };
+    let mut cards = Vec::new();
+    for n in 0..5 {
+        cards.push(library.add(ResponseScope::Public, "fr", "Fiche", "Texte de la fiche.", 10 * n).await?);
+    }
+    library.revise(cards[4], "en", (None, Some(1)), Some("Card"), "Text of the card.").await?;
+    let mut conn = pool.acquire().await?;
+    let asked = |order: &[usize]| order.iter().map(|n| SourceId::Response(cards[*n])).collect::<Vec<_>>();
+    let found = sources::chosen(&mut conn, &asked(&[2, 4, 0, 1, 3]), locale("en")?, None).await?;
+    assert_eq!(ids(&found), [cards[2], cards[4], cards[0], cards[1], cards[3]]);
+    assert_eq!((found[1].title.as_str(), found[0].lang.as_str()), ("Card", "fr"));
+    responses::set_state(&mut conn, Editor::Kb(&library.kb), cards[2], ResponseState::Archived, at(60)?).await?;
+    responses::set_scope(&mut conn, &library.kb, cards[1], ResponseScope::Agents, false).await?;
+    let found = sources::chosen(&mut conn, &asked(&[2, 4, 0, 1, 3]), locale("fr")?, Some(at(30)?)).await?;
+    assert_eq!(ids(&found), [cards[4], cards[3]]);
+    assert!(sources::chosen(&mut conn, &[], locale("fr")?, None).await?.is_empty());
     Ok(())
 }
 

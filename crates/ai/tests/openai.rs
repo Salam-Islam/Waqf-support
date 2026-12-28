@@ -64,7 +64,7 @@ fn ok_body(content: &str, finish: &str) -> String {
 }
 
 fn profile(hosting: Hosting, timeout: Duration) -> Result<Profile, ProfileError> {
-    Profile::new("essai", hosting, 8_000, 3_000, timeout)
+    Profile::new("essai", hosting, 16_000, 3_000, timeout)
 }
 
 fn local() -> Result<Profile, ProfileError> {

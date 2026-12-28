@@ -1063,6 +1063,43 @@ test("ac_p1_t23_messages_read_like_a_chat_e2e", async ({ browser }, info) => {
   }
 });
 
+test("ac_p1_t23_previous_exchanges_in_the_same_thread_e2e", async ({ browser }, info) => {
+  // P1-T23b : l'échange précédent arrive au-dessus sans quitter la demande ; le focus va à son titre, ses heures sont
+  // celles du navigateur, et une relecture de la page le garde.
+  const number = urgentConversation("Échange ouvert");
+  sql(`INSERT INTO conversations (contact_id, channel, subject, status, status_since, status_by_kind, created_at)
+       SELECT contact_id, 'email', 'Échange d''avant', 'resolved', now(), 'system', now() - interval '9 days'
+       FROM conversations WHERE number = ${number}`);
+  sql(`INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, created_at)
+       SELECT p.id, 'inbound', p.contact_id, 'Déjà vu la semaine dernière', p.created_at FROM conversations p
+       JOIN conversations v ON v.contact_id = p.contact_id AND v.number = ${number} WHERE p.subject = 'Échange d''avant'`);
+  for (const [language, width] of [["fr", 1440], ["ar", 390]] as const) {
+    const label = `${language} ${width}`;
+    const { context, tab } = await signedInTab(browser, info, { language, width });
+    await tab.goto(`/c/WS-${number}?view=open`);
+    await expect(tab.getByText("Déjà vu la semaine dernière")).toHaveCount(0);
+    await tab.locator(".avant-plus button").focus();
+    await tab.keyboard.press("Enter");
+    const before = tab.locator(".avant-demande");
+    await expect(before.locator(".bubble")).toHaveText("Déjà vu la semaine dernière");
+    await expect(before.locator("h2")).toBeFocused();
+    await expect(before.locator("h2")).toBeInViewport();
+    await expect(before.locator(".message-meta time")).not.toContainText("UTC");
+    await expect(before.locator(".day")).toHaveCount(1);
+    await expect(tab.locator(".avant-ici")).toBeVisible();
+    await expect(tab.locator(".avant-plus")).toHaveCount(0);
+    expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), label).toBe(true);
+    // Un nouveau message relit la page : l'échange chargé reste.
+    const news = `Nouveau message ${language}`;
+    sql(`INSERT INTO messages (conversation_id, kind, author_contact_id, body_text) SELECT id, 'inbound', contact_id, '${news}'
+         FROM conversations WHERE number = ${number}`);
+    sql(`SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${number}`);
+    await expect(tab.locator(".bubble", { hasText: news })).toBeVisible({ timeout: 15_000 });
+    await expect(before.locator(".bubble")).toHaveCount(1);
+    await context.close();
+  }
+});
+
 /** Libellés des options visibles de la palette, dans l'ordre. */
 const visibleOptions = () =>
   page.locator('#palette [role="option"]:not([hidden]) .palette-label').allTextContents();
@@ -7063,4 +7100,36 @@ test("ac_p2_t8b_erase_screen_e2e", async ({ browser }, info) => {
   await page.goto(`/c/${number}`);
   await expect(page.locator("#main")).not.toContainText("Safia");
   expect(problems).toEqual([]);
+});
+
+test("ac_p2_t37_public_page_e2e", async ({ browser }, info) => {
+  // P2-T37a (F-ADMIN-1) : la page « Site public », au clavier.
+  const words = {
+    fr: { title: "Site public" },
+    ar: { title: "الموقع العام" },
+  } as const;
+  for (const [language, colorScheme, width] of [
+    ["fr", "light", 1280], ["ar", "dark", 1280], ["fr", "dark", 390], ["ar", "light", 390],
+  ] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    const w = words[language];
+    const name = `p2-t37-${language}-${colorScheme}-${width}`;
+    const errors: string[] = [];
+    tab.on("pageerror", (err) => errors.push(err.message));
+    const sound = async (screen: string) => {
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} ${screen} : rien ne déborde`).toBe(true);
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${name} ${screen} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await tab.screenshot({ path: info.outputPath(`${name}-${screen}.png`), fullPage: true });
+    };
+    await tab.goto("/admin");
+    await tab.locator('main a[href="/admin/public#centre-aide"]').press("Enter");
+    await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
+    await sound("page");
+    await tab.locator("#centre-aide form button").press("Enter");
+    await expect(tab.locator("#centre-aide").getByRole("status")).toBeVisible();
+    await sound("enregistre");
+    expect(errors, name).toEqual([]);
+    await context.close();
+  }
 });

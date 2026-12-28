@@ -11,6 +11,7 @@ mod admin_emails;
 mod admin_gaps;
 mod admin_home;
 mod admin_organisation;
+mod admin_public;
 mod admin_routing;
 mod admin_rules;
 mod admin_settings;
@@ -153,8 +154,9 @@ use crate::inbox::Nav;
 
 pub use clock::SystemClock;
 pub use contact_form::{ContactForm, ContactFormError, PrivacyUrls};
+pub use domain::public_site::HelpCenter;
 pub use i18n::I18nError;
-pub use settings::{BotSource, CsrfKey, HelpCenter, IpHashKey, PublicOrigin, Settings, SettingsError};
+pub use settings::{BotSource, CsrfKey, IpHashKey, PublicOrigin, Settings, SettingsError};
 
 /// En-têtes posés sur **toutes** les réponses, valeurs exactes de SECURITY §5.
 const SECURITY_HEADERS: [(&str, &str); 7] = [
@@ -228,6 +230,14 @@ struct AppState {
     bot_second: SecondPersonPolicy,
 }
 
+impl AppState {
+    /// L'état du centre d'aide : celui de l'écran, sinon celui du serveur.
+    fn help_center(&self) -> HelpCenter {
+        let site = self.service.site();
+        if site.unread { HelpCenter::Off } else { site.help.unwrap_or(self.help.server) }
+    }
+}
+
 /// Ce que l'application sert en plus ; par défaut, rien de tout cela.
 #[derive(Default)]
 pub struct Options {
@@ -283,6 +293,16 @@ pub fn router_with_reports(
     reports: PgPool,
 ) -> Result<Router, RouterError> {
     let options = Options { reports: Some(reports), ..Options::default() };
+    build(settings, pool, clock, None, Shared::default(), options)
+}
+
+/// L'application web seule, avec ces options (tests).
+pub fn router_with_options(
+    settings: Settings,
+    pool: PgPool,
+    clock: Arc<dyn Clock + Send + Sync>,
+    options: Options,
+) -> Result<Router, RouterError> {
     build(settings, pool, clock, None, Shared::default(), options)
 }
 
@@ -511,6 +531,7 @@ fn build(
         .route("/c/{number}/tag", post(triage::tag).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route("/c/{number}/untag", post(triage::untag).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route("/c/{number}/presence", post(presence::beat).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
+        .route("/c/{number}/previous", get(conversation_page::previous::exchange))
         .route("/c/{number}/m/{message}/html", get(frame::html))
         .route("/c/{number}/a/{id}", get(attachment::copy))
         .route("/c/{number}/a/{id}/thumb", get(attachment::preview))
@@ -781,6 +802,8 @@ fn build(
             "/admin/organisation/tool-name",
             post(admin_organisation::save_name).layer(DefaultBodyLimit::max(limits::TOOL_NAME_FORM_MAX_BYTES)),
         )
+        .route("/admin/public", get(admin_public::page))
+        .route("/admin/public/help", post(admin_public::save_help))
         .route("/admin/settings/signature", post(admin_settings::save_signature))
         .route("/admin/settings/routing", post(admin_settings::save_routing))
         .route("/admin/routing", get(admin_routing::page))

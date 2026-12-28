@@ -8,6 +8,7 @@
 //! - [`form`] : fiche à choix fermés, seule chose tirée d'un message qui part vers un modèle externe ;
 //! - [`guard`] : heures, avis religieux et compte de mosquée, que l'IA ne traite jamais ;
 //! - [`verify`] : contrat de sortie du modèle et ses vérifications, avant de montrer quoi que ce soit ;
+//! - [`summary`] : sommaire des fiches que le modèle lit pour choisir (ADR 0029) ;
 //! - [`draft`] : un brouillon, de la question à la réponse vérifiée ;
 //! - [`personal`] : noms, adresses et secrets annoncés ou déjà connus, pour le masquage ;
 //! - [`budget`] : plafond journalier d'appels et de jetons, vérifié avant chaque appel ;
@@ -26,4 +27,5 @@ pub mod personal;
 pub mod profile;
 pub mod redact;
 pub mod scripted;
+pub mod summary;
 pub mod verify;

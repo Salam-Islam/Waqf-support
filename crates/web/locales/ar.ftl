@@ -110,6 +110,8 @@ mark-sla-late = متأخرة
 mark-sla-soon = تتأخر قريبًا
 day-today = اليوم
 conversation-older = رسائل أقدم:
+previous-load = عرض المحادثة السابقة
+previous-here = الطلب الحالي
 conversation-latest = العودة إلى أحدث الرسائل
 conversation-show-all = عرض الكل
 conversation-show-quoted = التوقيع والرسالة المقتبسة
@@ -2640,3 +2642,13 @@ settings-seconds = { $v ->
     [many] { $v } ثانية
    *[other] { $v } ثانية
 }
+public-title = الموقع العام
+public-intro = ما يجده الزوار دون تسجيل الدخول. يسري التغيير فورًا، وقد يحتفظ المتصفح بصفحة مفتوحة من قبل 5 دقائق.
+public-owner = لا يفتحه للعموم إلا المالك.
+public-help-off = مغلق: صفحاته غير موجودة
+public-help-preview = معاينة: ظاهر لمن لديه العنوان، ومخفي عن محركات البحث
+public-help-public = للعموم: ظاهر للجميع ولمحركات البحث
+public-help-hint = لا تظهر إلا المقالات المنشورة. ننصح بالمعاينة أثناء المراجعة ثم الفتح للعموم.
+public-help-see = عرض مركز المساعدة
+public-help-save = حفظ مركز المساعدة
+public-mode = اختر حالة لمركز المساعدة.

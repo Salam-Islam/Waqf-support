@@ -5,8 +5,9 @@
 //! - marge (gabarit de discussion du serveur, écart de l'estimation) : un huitième du contexte ;
 //! - entrée, en jetons : contexte − marge − sortie ;
 //! - requête, en caractères : trois par jeton d'entrée ;
-//! - question du contact, en octets : un sixième de la requête ;
-//! - texte masqué en une fois, en caractères : les deux tiers de la requête, `AI_REDACT_CHARS_CEILING` au plus.
+//! - sommaire des fiches et consignes, en caractères : les trois quarts de la requête (ADR 0029) ;
+//! - question du contact, en octets (trois caractères chacun) : un neuvième de la requête ;
+//! - texte masqué en une fois, en caractères : quatre fois la question, `AI_REDACT_CHARS_CEILING` au plus.
 
 use std::time::Duration;
 
@@ -70,7 +71,7 @@ impl Profile {
         Ok(profile)
     }
 
-    /// Le petit modèle local : les valeurs qui étaient des constantes.
+    /// Le petit modèle local (ADR 0029).
     pub fn local() -> Self {
         Self {
             name: "local".to_owned(),
@@ -113,10 +114,15 @@ impl Profile {
     }
 
     pub fn question_max_bytes(&self) -> usize {
-        self.request_max_chars() / 6
+        self.request_max_chars() / (9 * limits::AI_TOKEN_WEIGHT)
+    }
+
+    /// Partie qui ne change pas d'une demande à l'autre : consignes et sommaire. Le reste va à la question et aux fiches.
+    pub fn summary_max_chars(&self) -> usize {
+        self.request_max_chars() / 4 * 3
     }
 
     pub fn redact_max_chars(&self) -> usize {
-        (self.request_max_chars() * 2 / 3).min(limits::AI_REDACT_CHARS_CEILING)
+        (self.question_max_bytes() * 4).min(limits::AI_REDACT_CHARS_CEILING)
     }
 }

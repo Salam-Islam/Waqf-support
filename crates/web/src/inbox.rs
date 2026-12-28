@@ -65,9 +65,9 @@ pub(crate) fn when(updated_us: i64, now: i64) -> (Option<u32>, Option<&'static s
     }
 }
 
-/// Aperçu affiché : sans contrôle bidirectionnel, blancs réduits à une espace ; `None` s'il ne reste rien.
+/// Aperçu affiché : nom des images au lieu de leur marque, sans contrôle bidirectionnel, blancs réduits à une espace ; `None` s'il ne reste rien.
 pub(crate) fn preview_text(text: &str) -> Option<String> {
-    let line = neutralize_bidi(text).split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = neutralize_bidi(&domain::quote::name_images(text)).split_whitespace().collect::<Vec<_>>().join(" ");
     (!line.is_empty()).then_some(line)
 }
 

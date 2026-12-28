@@ -207,3 +207,21 @@ async fn ac_p1_t15_other_requests_carry_assignee_id_and_queued_reply() -> TestRe
     assert_eq!(seen, vec![("assignee", Some(agent.clone()), false), ("en-file", None, true), ("envoyee", None, false)]);
     Ok(())
 }
+
+/// P1-T23b : `earlier` ne vaut que s'il existe une demande de la même personne plus ancienne que celle qu'on lit.
+#[tokio::test]
+async fn ac_p1_t23_earlier_request_is_known() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (nadia, omar) = (contact(&pool, "Nadia").await?, contact(&pool, "Omar").await?);
+    conversation(&pool, &omar, "autre personne").await?;
+    let first = conversation(&pool, &nadia, "première").await?;
+    let second = conversation(&pool, &nadia, "deuxième").await?;
+    let mut conn = pool.acquire().await?;
+    for (id, expected) in [(first, false), (second, true)] {
+        let AddressRequests::Listed { earlier, total, .. } = address_requests(&mut conn, &id).await? else {
+            return Err("liste attendue".into());
+        };
+        assert_eq!((earlier, total), (expected, 1));
+    }
+    Ok(())
+}

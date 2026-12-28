@@ -144,7 +144,7 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
     // Un fait daté, pas une tâche : cette page n'a pas de geste « vu ».
     let mail =
         read.unprocessed.as_ref().map_or_else(|| tr.msg("hub-no-mail"), |at| tr.with("hub-last-mail", tr.day(at)));
-    let help = match state.help.mode {
+    let help = match state.help_center() {
         HelpCenter::Off => "hub-off",
         HelpCenter::Preview => "hub-help-preview",
         HelpCenter::Public => "hub-public",
@@ -200,7 +200,7 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
             "hub-visitors",
             vec![
                 server("hub-form", form),
-                server("rail-kb", help),
+                link(everyday, "/admin/public#centre-aide", "rail-kb", tr.msg(help)),
                 server("rail-bot", read.bot),
                 protection("setting-bot_lockout_hours", tr.with("settings-hours", read.rules.lockout.hours())),
                 protection("setting-bot_second_person", tr.msg(second_key(read.rules.second))),

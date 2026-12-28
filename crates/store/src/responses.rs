@@ -572,13 +572,13 @@ pub(crate) async fn late_common(
         .collect()
 }
 
-/// Texte commun à donner comme source de l'IA pour chaque réponse de `ids`, dans leur ordre : dans la langue `lang`,
-/// sinon en anglais, sinon l'original (F-MACRO-3) ; jamais une traduction en retard sur l'original. Sans titre dans
-/// cette langue, celui de la réponse.
+/// Texte commun à donner comme source de l'IA pour chaque réponse de `ids`, dans leur ordre : l'original si `lang` est
+/// `None` ; sinon dans la langue `lang`, sinon en anglais, sinon l'original (F-MACRO-3) ; jamais une traduction en retard
+/// sur l'original. Sans titre dans cette langue, celui de la réponse.
 pub(crate) async fn current_common(
     tx: &mut PgConnection,
     ids: &[String],
-    lang: Locale,
+    lang: Option<Locale>,
 ) -> Result<Vec<Source>, ResponsesError> {
     let metas: Vec<(String, String, String)> =
         sqlx::query_as("SELECT id::text, title, source_lang FROM responses WHERE id = ANY($1::uuid[])")
@@ -595,7 +595,8 @@ pub(crate) async fn current_common(
         let original = own(origin).ok_or(ResponsesError::Corrupt)?;
         let wanted = split_both(&original.translation).0;
         let up_to_date = |r: &&Revision| r.lang == origin || !common_late(Some(&wanted), r);
-        let chosen = [lang, english].into_iter().find_map(|l| own(l).filter(up_to_date)).unwrap_or(original);
+        let wished = lang.map_or_default(|lang| vec![lang, english]);
+        let chosen = wished.into_iter().find_map(|l| own(l).filter(up_to_date)).unwrap_or(original);
         sources.push(Source {
             id: SourceId::Response(ResponseId::parse(id)?),
             lang: chosen.lang,

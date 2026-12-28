@@ -110,6 +110,8 @@ mark-sla-late = En retard
 mark-sla-soon = Bientôt en retard
 day-today = Aujourd'hui
 conversation-older = Messages plus anciens :
+previous-load = Afficher l'échange précédent
+previous-here = Demande actuelle
 conversation-latest = Revenir aux derniers messages
 conversation-show-all = Afficher tout
 conversation-show-quoted = Signature et message cité
@@ -2608,3 +2610,13 @@ settings-seconds = { $v ->
     [one] { $v } seconde
    *[other] { $v } secondes
 }
+public-title = Site public
+public-intro = Ce que les visiteurs trouvent sans se connecter. Un changement vaut tout de suite ; un navigateur peut garder 5 minutes une page déjà ouverte.
+public-owner = Seul un propriétaire peut ouvrir au public.
+public-help-off = Éteint : ses pages n'existent pas
+public-help-preview = Aperçu : visible avec l'adresse, caché des moteurs de recherche
+public-help-public = Public : visible par tous, moteurs de recherche compris
+public-help-hint = Seuls les articles publiés se montrent. Conseillé : l'aperçu le temps de relire, puis public.
+public-help-see = Voir le centre d'aide
+public-help-save = Enregistrer le centre d'aide
+public-mode = Choisissez un état pour le centre d'aide.

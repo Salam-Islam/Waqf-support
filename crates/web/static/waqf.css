@@ -419,6 +419,15 @@ bdi { overflow-wrap: anywhere; }
 .day { margin-block-start: var(--u3); font-weight: var(--gras-nom); }
 .changes > summary { cursor: pointer; }
 .changes .change, .changes .day { margin-block-start: var(--u3); }
+/* Échanges précédents de la personne (P1-T23b), au-dessus de la demande : un titre entre deux traits ouvre chacun. */
+.avant, .avant-demande { display: flex; flex-direction: column; gap: var(--u4); }
+.avant-plus { margin: 0; text-align: center; }
+.avant h2, .avant-ici { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--u1) var(--u2); margin: var(--u3) 0 0; color: var(--encre-3); font-size: var(--t-12); font-weight: var(--gras-texte); overflow-wrap: anywhere; }
+/* Le titre reste en vue pendant qu'on lit son échange : on sait toujours laquelle, et si son adresse est confirmée. */
+.avant h2 { position: sticky; inset-block-start: calc(-1 * var(--u5)); z-index: 1; margin: 0; padding-block: var(--u2); background: var(--papier); }
+.avant h2 > a { font-size: var(--t-13); font-weight: var(--gras-nom); }
+.avant :is(h2, .avant-ici)::before, .avant :is(h2, .avant-ici)::after { content: ""; flex: 1 1 0; border-block-start: 1px solid var(--trait-doux); }
+.avant:not(:has(.avant-demande)) .avant-ici { display: none; }
 /* Réponses données au bot avant d'écrire (P5-T15d), en tête du fil, alignées sur le texte des messages. */
 .au-bot { display: flex; flex-direction: column; gap: var(--u2); padding-inline-start: calc(var(--u9) + var(--u3)); color: var(--encre-3); font-size: var(--t-12); overflow-wrap: anywhere; }
 .au-bot :is(h2, p, dl, dd) { margin: 0; }
@@ -655,6 +664,7 @@ a:is(.btn, .btn-2, .btn-3, .button-neutral) { text-decoration: none; }
   .conv-header, .fil, .saisie { padding-inline: var(--u4); }
   .demande > main { display: flex; flex-direction: column; }
   .fil, .saisie { flex: none; overflow: visible; }
+  .avant h2 { inset-block-start: 0; }
   .reply-bar { position: static; }
   .fiche[open] { position: fixed; inset: 0; z-index: var(--z-flotte); inline-size: auto; }
   .fiche[open] > summary { position: fixed; }

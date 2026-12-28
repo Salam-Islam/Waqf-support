@@ -18,7 +18,6 @@
 </details>
 {%- endif %}
 {%- endmacro %}
-{% macro rich_line(line, links) %}{% for part in line %}{% match part %}{% when Inline::Text(text) %}{{ text }}{% when Inline::Link(address) %}{% if links %}<a href="{{ address }}" target="_blank" rel="noopener noreferrer"><bdi dir="ltr">{{ address }}</bdi></a>{% else %}<bdi dir="ltr">{{ address }}</bdi>{% endif %}{% when Inline::Bold(text) %}<strong>{{ text }}</strong>{% when Inline::Named with { label, url } %}{% if links %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ label }}</a>{% else %}{{ label }} (<bdi dir="ltr">{{ url }}</bdi>){% endif %}{% endmatch %}{% endfor %}{% endmacro %}
 {% block screen_class %} demande{% endblock %}
 {% block title %}{{ number }} · {{ subject }} · {% endblock %}
 {% block main %}
@@ -131,6 +130,13 @@
 </div>
 {%- endif %}
 {%- endif %}
+{%- if earlier_requests && older == 0 %}
+{#- Échanges précédents (P1-T23b), un par clic ; gardés quand la page se relit. #}
+<div class="avant" id="avant-{{ conversation_id }}" hx-morph-skip>
+<p class="avant-plus"><button type="button" class="btn-2" hx-get="/c/{{ number }}/previous" hx-target="closest .avant-plus" hx-swap="outerHTML" hx-sync="this:drop">{{ tr.msg("previous-load") }}</button></p>
+<p class="avant-ici">{{ tr.msg("previous-here") }}</p>
+</div>
+{%- endif %}
 {%- if older > 0 %}{% if let Some(first) = messages.first() %}
 <p class="thread-note"><a href="/c/{{ number }}?view={{ screen.view }}{{ screen.filter_query }}&before={{ first.id }}">{{ tr.msg("conversation-older") }} {{ older }}</a></p>
 {%- endif %}{% endif %}
@@ -158,81 +164,7 @@
 {%- for m in messages %}
 {%- call changes(&m.changes) %}{% endcall %}
 {%- call day_mark(&m.day) %}{% endcall %}
-<article class="message {% if m.note %}note{% else if m.inbound %}message-inbound{% else %}message-outbound{% endif %}{% if m.grouped %} message-grouped{% endif %}{% if m.unsent() %} message-unsent{% endif %}" id="msg-{{ m.id }}">
-{% if !m.grouped %}<span class="avatar" aria-hidden="true">{{ m.initials }}</span>
-{% endif %}<div class="message-main">
-<p class="message-meta">{% if m.note %}<span class="note-mot"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#lock"/></svg>{{ tr.msg("note-label") }}</span> {% endif %}<bdi>{{ m.author }}</bdi> <time dir="ltr"{% if let Some(d) = m.datetime %} datetime="{{ d }}"{% endif %} title="{{ m.at }} UTC">{{ m.shown }} UTC</time>
-{%- if m.inbound %} <span class="message-channel" title="{{ tr.msg("channel-email") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#mail"/></svg><span class="visually-hidden">{{ tr.msg("channel-email") }}</span></span>{% endif %}
-{%- if let Some(key) = m.delivery %} <span id="delivery-{{ m.id }}" class="{% if m.delivery_failed %}badge badge-danger{% else %}badge-delivery{% endif %}"{% if m.refresh %} hx-get="/c/{{ number }}" hx-select="#delivery-{{ m.id }}" hx-swap="outerHTML ignoreTitle:true" hx-headers='{"X-Waqf-Background":"1"}' hx-trigger="load delay:{{ refresh_secs }}s"{% endif %}>{{ tr.msg(key) }}</span>{% endif %}</p>
-{%- if !m.warnings.is_empty() %}
-<div class="warnings" role="note">
-{%- for w in m.warnings %}
-<p>{{ tr.msg(w) }}{% if *w == "warn-sender-mismatch" %} <bdi dir="ltr">{{ m.from_address }}</bdi>{% endif %}</p>
-{%- endfor %}
-</div>
-{%- endif %}
-<div class="enveloppe">
-{%- if m.bubble %}
-<div class="bubble">
-{%- if m.blocks.is_empty() %}
-<p>{{ tr.msg("conversation-no-text") }}</p>
-{%- else %}
-<div class="rich{% if m.long %} rich-long{% endif %}">
-{%- for block in m.blocks %}
-{% match block %}
-{%- when Block::Paragraph(lines) -%}
-<p dir="auto">{% for line in lines %}{% if !loop.first %}<br>{% endif %}{% call rich_line(line, m.links) %}{% endcall %}{% endfor %}</p>
-{%- when Block::Bullets(lines) -%}
-<ul dir="auto">{% for line in lines %}<li>{% call rich_line(line, m.links) %}{% endcall %}</li>{% endfor %}</ul>
-{%- when Block::Numbered(lines) -%}
-<ol dir="auto">{% for line in lines %}<li>{% call rich_line(line, m.links) %}{% endcall %}</li>{% endfor %}</ol>
-{%- endmatch %}
-{%- endfor %}
-</div>
-{%- if m.long %}
-<label class="rich-toggle"><input type="checkbox" class="visually-hidden"><span class="when-closed">{{ tr.msg("conversation-show-rest") }}</span><span class="when-open">{{ tr.msg("conversation-show-less") }}</span></label>
-{%- endif %}
-{%- endif %}
-</div>
-{%- endif %}
-{%- if let Some(key) = m.more %}
-{#- « ••• » à côté de la bulle (P1-T23) : un clic ouvre l'email tel qu'il a été écrit, puis son texte brut. #}
-<details class="more{% if m.cut %} more-cut{% endif %}"><summary title="{{ tr.msg(key) }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#more"/></svg><span class="visually-hidden">{{ tr.msg(key) }}</span></summary>
-{%- if m.has_html %}
-<iframe src="/c/{{ number }}/m/{{ m.id }}/html" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" loading="lazy" title="{{ tr.msg("conversation-html-title") }}" width="100%" height="240"></iframe>
-{%- endif %}
-{%- if let Some(rest) = m.rest %}
-{%- if m.has_html %}
-<details><summary>{{ tr.msg("conversation-show-text") }}</summary>
-{%- endif %}
-<pre dir="auto">{{ rest }}</pre>
-{%- if m.has_html %}
-</details>
-{%- endif %}
-{%- endif %}
-</details>
-{%- endif %}
-</div>
-{%- if !m.files.is_empty() %}
-<ul class="pj" aria-label="{{ tr.msg("attachments-label") }}">
-{%- for f in m.files %}
-<li id="pj-{{ f.id }}">{% if let Opens::Copy = f.opens %}<a href="/c/{{ number }}/a/{{ f.id }}" target="_blank" rel="noopener noreferrer"><img src="/c/{{ number }}/a/{{ f.id }}/thumb" alt="" loading="lazy"><bdi>{{ f.name }}</bdi></a>{% else %}<bdi>{{ f.name }}</bdi>{% endif %} <span class="pj-taille">{{ f.size }} {{ tr.msg(f.unit) }}</span>{% if let Opens::Not(key) = f.opens %} <span class="pj-etat">{{ tr.msg(key) }}</span>{% endif %}</li>
-{%- endfor %}
-</ul>
-{%- endif %}
-{%- if !m.mentioned.is_empty() %}
-<p class="note-pour">{{ tr.msg("note-for") }} {% for name in m.mentioned %}<bdi>{{ name }}</bdi>{% if !loop.last %}, {% endif %}{% endfor %}</p>
-{%- endif %}
-{%- if m.resend %}
-<form class="inline-form" hx-post="/c/{{ number }}/resend" hx-sync="this:drop" hx-target="#resend-status-{{ m.id }}">
-<input type="hidden" name="message" value="{{ m.id }}">
-<button>{{ tr.msg("resend-send") }}</button>
-<p id="resend-status-{{ m.id }}" role="status"></p>
-</form>
-{%- endif %}
-
-</div>
-</article>
+{% include "message.html" %}
 {%- endfor %}
 {%- call changes(&trailing) %}{% endcall %}
 {%- if earlier %}

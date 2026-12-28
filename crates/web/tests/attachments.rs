@@ -529,6 +529,8 @@ async fn ac_p1_t23_shown_image_replaces_its_mark() -> R<()> {
     let page = get(&app, &uri, Some(&agent)).await?.text();
     let message = article(&page, &m)?;
     assert!(!message.contains("[image: photo.png]") && message.contains("[image: logo.png]"), "{message}");
+    // La liste à côté nomme l'image, sans la marque.
+    assert!(page.contains("Voici photo.png logo.png"), "{page}");
     write("[image: photo.png]").await?;
     let page = get(&app, &uri, Some(&agent)).await?.text();
     let message = article(&page, &m)?;

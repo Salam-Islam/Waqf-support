@@ -15,22 +15,23 @@ fn large() -> Result<Profile, ProfileError> {
 }
 
 #[test]
-fn ac_p6_t9_local_profile_unchanged() -> R {
+fn ac_p6_t9_local_profile_values() -> R {
     let local = Profile::local();
     assert_eq!((local.name(), local.hosting()), ("local", Hosting::Local));
-    assert_eq!((local.context_tokens(), local.output_tokens()), (8_000, 3_000));
+    assert_eq!((local.context_tokens(), local.output_tokens()), (24_000, 3_000));
     assert_eq!(local.timeout(), Duration::from_mins(10));
-    assert_eq!(local.input_tokens(), 4_000);
-    assert_eq!(local.request_max_chars(), 12_000);
+    assert_eq!(local.input_tokens(), 18_000);
+    assert_eq!(local.request_max_chars(), 54_000);
     assert_eq!(local.question_max_bytes(), 2_000);
     assert_eq!(local.redact_max_chars(), 8_000);
+    assert_eq!(local.summary_max_chars(), 40_500);
     // Les mêmes bornes à l'usage.
     redact(&local, &"a".repeat(8_000), &[])?;
     assert_eq!(redact(&local, &"a".repeat(8_001), &[]), Err(LlmError::RequestTooLarge));
     let data = redact(&local, "", &[])?;
     let new = |chars, output| ChatRequest::new(&local, &"a".repeat(chars), &data, output, Reasoning::On).map(|_| ());
-    assert_eq!(new(12_000, 3_000), Ok(()));
-    assert_eq!(new(12_001, 1), Err(LlmError::RequestTooLarge));
+    assert_eq!(new(54_000, 3_000), Ok(()));
+    assert_eq!(new(54_001, 1), Err(LlmError::RequestTooLarge));
     Ok(())
 }
 
@@ -42,22 +43,22 @@ fn ac_p6_t9_profile_over_the_ceiling_refused() -> R {
     assert_eq!(new("p", 200_000, 16_000, Duration::from_mins(10)), Ok(()));
     assert_eq!(new("p", 200_001, 16_000, minute), Err(ProfileError::Context));
     assert_eq!(new("p", 200_000, 16_001, minute), Err(ProfileError::Output));
-    assert_eq!(new("p", 8_000, 0, minute), Err(ProfileError::Output));
-    assert_eq!(new("p", 8_000, 3_000, Duration::ZERO), Err(ProfileError::Timeout));
-    assert_eq!(new("p", 8_000, 3_000, Duration::from_mins(10) + Duration::from_nanos(1)), Err(ProfileError::Timeout));
-    // La sortie laisse au moins 1 000 jetons d'entrée, marge d'un huitième comprise : 8 000 − 1 000 − 6 000.
-    assert_eq!(new("p", 8_000, 6_000, minute), Ok(()));
-    assert_eq!(new("p", 8_000, 6_001, minute), Err(ProfileError::NoRoomForInput));
-    assert_eq!(new("p", 8_000, 9_000, minute), Err(ProfileError::NoRoomForInput));
+    assert_eq!(new("p", 16_000, 0, minute), Err(ProfileError::Output));
+    assert_eq!(new("p", 16_000, 3_000, Duration::ZERO), Err(ProfileError::Timeout));
+    assert_eq!(new("p", 16_000, 3_000, Duration::from_mins(10) + Duration::from_nanos(1)), Err(ProfileError::Timeout));
+    // La sortie laisse au moins 10 000 jetons d'entrée, marge d'un huitième retirée : 16 000 − 2 000 − 4 000.
+    assert_eq!(new("p", 16_000, 4_000, minute), Ok(()));
+    assert_eq!(new("p", 16_000, 4_001, minute), Err(ProfileError::NoRoomForInput));
+    assert_eq!(new("p", 16_000, 15_000, minute), Err(ProfileError::NoRoomForInput));
     assert_eq!(new("p", 0, 1, minute), Err(ProfileError::NoRoomForInput));
-    assert_eq!(new(&"é".repeat(40), 8_000, 3_000, minute), Ok(()));
+    assert_eq!(new(&"é".repeat(40), 16_000, 3_000, minute), Ok(()));
     for name in ["", "a\nb", &"é".repeat(41)] {
-        assert_eq!(new(name, 8_000, 3_000, minute), Err(ProfileError::Name), "{name:?}");
+        assert_eq!(new(name, 16_000, 3_000, minute), Err(ProfileError::Name), "{name:?}");
     }
-    // Au plafond, le masquage reste borné à 200 000 caractères ; la sortie demandée reste celle du profil.
+    // Au plafond, le masquage reste borné ; la sortie demandée reste celle du profil.
     let large = large()?;
-    assert_eq!((large.request_max_chars(), large.question_max_bytes()), (477_000, 79_500));
-    assert_eq!(large.redact_max_chars(), 200_000);
+    assert_eq!((large.request_max_chars(), large.question_max_bytes()), (477_000, 17_666));
+    assert_eq!(large.redact_max_chars(), 70_664);
     let data = redact(&large, "", &[])?;
     let request = ChatRequest::new(&large, "c", &data, u32::MAX, Reasoning::Off)?;
     assert!(format!("{request:?}").contains("max_output_tokens: 16000"), "{request:?}");
