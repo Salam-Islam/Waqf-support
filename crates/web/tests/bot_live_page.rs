@@ -1253,6 +1253,7 @@ async fn ac_p5_t8_figures_export_refusals_leave_no_line() -> R {
 
     // La vraie raison, comme la page : sans version en ligne, on ne dit pas « aucune visite ».
     let app = app_with(&pool, clock, true, (BotSource::Live, Some(pool.clone())))?;
+    state(&pool, "stopped").await?;
     sqlx::query("UPDATE bot_live SET version = NULL").execute(&pool).await?;
     let (status, _, text) = export(&app, &cookie, asked, "fr").await?;
     assert_eq!((status, text.as_str()), (StatusCode::NOT_FOUND, "Aucune version n’a encore été mise en ligne."));
