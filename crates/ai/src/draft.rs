@@ -156,9 +156,7 @@ pub async fn write<C: LlmClient>(
 ) -> Result<Written, NoDraft> {
     let Material { profile, summary, lang, allowed, .. } = *material;
     let Choice { question, request, reply, ids: _ } = choice;
-    let reminder = [Blocked::Contract, Blocked::Language, Blocked::Promise].map(|b| again(b).map_or(0, weight));
-    let before = weight(summary.text()) + bytes_weight(&reply) + reminder.into_iter().max().unwrap_or(0);
-    let context = assemble(profile, before, WRITE, lang, sources, question, nonce)?;
+    let context = assemble(profile, already(summary, &reply), WRITE, lang, sources, question, nonce)?;
     let asked = Asked { profile, lang, question: &context.question, sources: &context.sources, allowed };
     let attempt = async |instructions: String| -> Result<Result<Outcome, Blocked>, LlmError> {
         let request = request.clone().followed_by(profile, &reply, instructions)?;
@@ -173,6 +171,12 @@ pub async fn write<C: LlmClient>(
         Ok(outcome) => outcome,
     };
     Ok(Written { outcome, question_cut: context.question_cut })
+}
+
+/// Poids de ce que la conversation porte en plus de la question et des fiches : sommaire, choix, et le plus long rappel.
+fn already(summary: &Summary, reply: &str) -> usize {
+    let reminders = [Blocked::Contract, Blocked::Language, Blocked::Promise].map(|b| again(b).map_or(0, weight));
+    weight(summary.text()) + bytes_weight(reply) + reminders.into_iter().max().unwrap_or(0)
 }
 
 /// Refuse un brouillon qui recopie une consigne : `AI_RULES_ECHO_WORDS` mots de suite des nôtres.
@@ -379,6 +383,18 @@ mod tests {
         // Le second essai compte dans le budget.
         let llm = scripted(vec![reply(CHOSEN), reply(&answer(TEXT))]);
         assert_eq!(attempt(&llm, QUESTION, true, 2).await?, Err(NoDraft::Model(LlmError::BudgetExhausted)));
+        Ok(())
+    }
+
+    /// La place du sommaire, du choix et du plus long rappel est comptée avant de prendre des fiches.
+    #[test]
+    fn ac_p6_t2_room_kept_for_the_reminder() -> R {
+        let summary = Summary::build(&Profile::local(), RULES, &sources()?);
+        let longest = again(Blocked::Contract).map(weight).ok_or("rappel")?;
+        for other in [Blocked::Language, Blocked::Promise] {
+            assert!(again(other).is_some_and(|text| weight(text) < longest));
+        }
+        assert_eq!(already(&summary, "abc"), weight(summary.text()) + 9 + longest);
         Ok(())
     }
 
