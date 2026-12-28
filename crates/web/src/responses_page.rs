@@ -57,6 +57,8 @@ struct NewPage<'a> {
     languages: [(&'static str, &'static str); LANGUAGES.len()],
     /// Langue d'origine de l'équipe (code).
     team_origin: String,
+    /// Langue proposée quand celle de la demande est inconnue (F-MACRO-3).
+    team_unknown: String,
 }
 
 pub(crate) fn internal(error: &dyn std::fmt::Display) -> Response {
@@ -112,10 +114,13 @@ async fn show(
     };
     let team = async {
         let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
-        responses::team_source_lang(&mut conn).await
+        Ok::<_, ResponsesError>((
+            responses::team_source_lang(&mut conn).await?,
+            responses::team_unknown_lang(&mut conn).await?,
+        ))
     };
-    let team_origin = match team.await {
-        Ok(team) => team.as_str().to_owned(),
+    let (team_origin, team_unknown) = match team.await {
+        Ok((origin, unknown)) => (origin.as_str().to_owned(), unknown.as_str().to_owned()),
         Err(error) => return internal(&error),
     };
     if draft.origin.is_empty() {
@@ -124,7 +129,7 @@ async fn show(
     let mut res = with_csrf(state, headers, |tr, csrf_token| {
         let (languages, kb_editor) = (LANGUAGES, rights.kb.is_some());
         let writer = rights.agent().as_uuid().hyphenated().to_string();
-        render(&NewPage { tr, csrf_token, lib, writer, kb_editor, error, draft, languages, team_origin })
+        render(&NewPage { tr, csrf_token, lib, writer, kb_editor, error, draft, languages, team_origin, team_unknown })
     });
     if res.status().is_success() {
         *res.status_mut() = status;
@@ -232,17 +237,23 @@ pub(crate) async fn create(State(state): State<AppState>, rights: Rights, header
     }
 }
 
-/// Règle la langue d'origine des nouvelles réponses (ADR 0022) : qui gère les réponses partagées, une langue de la liste
-/// de l'outil (code exact) ; 403 sans ce droit, 400 pour une autre langue.
+/// Règle une langue de l'équipe : celle d'origine des nouvelles réponses (`lang`, ADR 0022) ou celle proposée quand la
+/// langue d'une demande est inconnue (`unknown`, F-MACRO-3). Qui gère les réponses partagées, une langue de la liste de
+/// l'outil (code exact) ; 403 sans ce droit, 400 pour une autre langue.
 pub(crate) async fn settings(State(state): State<AppState>, rights: Rights, form: Bytes) -> Response {
     let Some(kb) = rights.kb else { return StatusCode::FORBIDDEN.into_response() };
-    let code = field(&form, "lang");
+    let unknown = field(&form, "unknown");
+    let code = if unknown.is_empty() { field(&form, "lang") } else { unknown.clone() };
     let Some(lang) = known_language(&code).and_then(|(code, _)| Locale::parse(code).ok()) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
     let done = async {
         let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
-        responses::set_team_source_lang(&mut conn, &kb, &lang).await
+        if unknown.is_empty() {
+            responses::set_team_source_lang(&mut conn, &kb, &lang).await
+        } else {
+            responses::set_team_unknown_lang(&mut conn, &kb, &lang).await
+        }
     };
     match done.await {
         Ok(_) => no_store([("HX-Redirect", "/responses/new")].into_response()),

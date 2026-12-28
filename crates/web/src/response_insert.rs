@@ -103,12 +103,15 @@ pub(crate) async fn list(
     let read = async {
         let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
         match responses::insert_context(&mut conn, number).await? {
-            Some(context) => responses::list(&mut conn).await.map(|listed| Some((context, listed))),
+            Some(context) => {
+                let unknown = responses::team_unknown_lang(&mut conn).await?;
+                responses::list(&mut conn).await.map(|listed| Some((context, listed, unknown)))
+            }
             None => Ok(None),
         }
     };
     match read.await {
-        Ok(Some((context, listed))) => {
+        Ok(Some((context, listed, unknown))) => {
             let wanted = contact_language(&context);
             let rows: Vec<_> = listed
                 .rows
@@ -116,11 +119,12 @@ pub(crate) async fn list(
                 .filter(|row| row.state == ResponseState::Active)
                 .map(|row| {
                     // Langue choisie d'office pour ce contact (F-MACRO-3) ; l'agent peut en prendre une autre.
-                    let (pick, fallback) = match choose_language(&row.languages, &row.source_lang, wanted.as_ref()) {
-                        LanguageChoice::Exact(lang) => (Some(lang), false),
-                        LanguageChoice::Fallback(lang) => (Some(lang), true),
-                        LanguageChoice::Missing => (None, false),
-                    };
+                    let (pick, fallback) =
+                        match choose_language(&row.languages, &row.source_lang, wanted.as_ref(), &unknown) {
+                            LanguageChoice::Exact(lang) => (Some(lang), false),
+                            LanguageChoice::Fallback(lang) => (Some(lang), true),
+                            LanguageChoice::Missing => (None, false),
+                        };
                     let (title, title_lang) = shown_title(row, &ui);
                     json!({
                         "id": row.id.as_uuid().hyphenated().to_string(),
@@ -179,9 +183,10 @@ pub(crate) async fn insert(
             ResponsesError::Corrupt
         })?;
         let agents = store::agents::assignable(&mut conn).await?;
-        Ok((context, response, agent, catalogue, agents))
+        let unknown = responses::team_unknown_lang(&mut conn).await?;
+        Ok((context, response, agent, catalogue, agents, unknown))
     };
-    let (context, response, agent, catalogue, agents) = match read.await {
+    let (context, response, agent, catalogue, agents, unknown) = match read.await {
         Ok(read) => read,
         Err(ResponsesError::UnknownResponse) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => return internal(&error),
@@ -199,7 +204,8 @@ pub(crate) async fn insert(
             Some(lang) => (lang, false),
             None => return StatusCode::NOT_FOUND.into_response(),
         },
-        None => match choose_language(&available, &response.source_lang, contact_language(&context).as_ref()) {
+        None => match choose_language(&available, &response.source_lang, contact_language(&context).as_ref(), &unknown)
+        {
             LanguageChoice::Exact(lang) => (lang, false),
             LanguageChoice::Fallback(lang) => (lang, true),
             LanguageChoice::Missing => {
