@@ -182,3 +182,13 @@ fn ac_p6_t2_translation_has_the_same_shape() -> R {
     assert!(!french.same_shape(&outline("## A\n\na")?));
     Ok(())
 }
+
+/// Trop imbriqué : pas lu, jusqu'à la borne exacte (la page, les citations et le paragraphe comptent).
+#[test]
+fn ac_p6_t2_article_too_deep_is_not_read() -> R {
+    let quotes = |depth: usize| ArticleBody::parse(&format!("{}x", "> ".repeat(depth)));
+    let most = limits::ARTICLE_HTML_MAX_DEPTH - 2;
+    assert!(Outline::read(&quotes(most)?).is_some());
+    assert!(Outline::read(&quotes(most + 1)?).is_none());
+    Ok(())
+}
