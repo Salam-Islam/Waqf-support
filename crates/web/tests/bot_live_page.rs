@@ -1328,6 +1328,8 @@ async fn ac_p5_t8_todo_names_the_screens_to_look_at() -> R {
         let part = html.split_once(title).ok_or("à regarder")?.1;
         Ok(part.split_once("</ul>").ok_or("liste")?.0.to_owned())
     };
+    // Aucune visite encore : rien à dire, et surtout pas qu'un import a eu lieu.
+    assert!(!staff(&app, &cookie, "/bot/todo").await?.contains(title));
     // Chacun est quitté moins d'une fois sur cinq.
     counters(&pool, 1, &[("shown", 100), ("next", 90)]).await?;
     assert!(!staff(&app, &cookie, "/bot/todo").await?.contains(title));
@@ -1417,6 +1419,7 @@ async fn ac_p5_t8_monthly_review_of_the_bot() -> R {
             status == StatusCode::UNPROCESSABLE_ENTITY && html.contains("Revoir le bot tous les"),
             "{wrong} : {html}"
         );
+        assert!(html.contains(&format!("value=\"{wrong}\"")), "la saisie reste à corriger : {html}");
     }
     assert_eq!(send(&app, &cookie, set, "bot_review_days=90").await?.0, StatusCode::OK);
     let html = part(&staff(&app, &cookie, "/bot/todo").await?).ok_or("revue")?;

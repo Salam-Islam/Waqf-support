@@ -47,9 +47,34 @@ async fn ac_p5_t8_review_done_once() -> R {
     let soon = now.checked_add(limits::BOT_REVIEW_ONCE)?;
     bot_reviews::done(&mut conn, &second, soon.checked_sub(Duration::from_micros(1))?).await?;
     assert_eq!(bot_reviews::last(&mut conn, &reads).await?, Some((now, "Samira".to_owned())));
+    // Deux doublons déjà : la ligne d'audit est celle de la vraie revue, seule.
+    assert_eq!(audited(&pool, "bot.review.done").await?.len(), 1);
     bot_reviews::done(&mut conn, &second, soon).await?;
     assert_eq!(bot_reviews::last(&mut conn, &reads).await?, Some((soon, "Karim".to_owned())));
     assert_eq!(audited(&pool, "bot.review.done").await?, [serde_json::json!({}), serde_json::json!({})]);
+    Ok(())
+}
+
+/// Sans revue, le délai se compte de la première mise en ligne, pas de la dernière ; un bot jamais en ligne n'en a pas.
+#[tokio::test]
+async fn ac_p5_t8_review_counts_from_the_first_version_online() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let samira = admin(&pool, "Samira").await?;
+    let reads = can_follow_bot(&samira)?;
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    assert_eq!(bot_reviews::first_online(&mut conn, &reads).await?, None);
+    sqlx::query(
+        "INSERT INTO bot_versions (number, origin, languages, texts, content_digest, record_digest, author_id, created_at)
+         SELECT n, CASE n WHEN 1 THEN 'first' ELSE 'publish' END, '{fr}', '{}', sha256('a'), sha256(n::text::bytea),
+                CASE n WHEN 1 THEN NULL ELSE $1::uuid END, to_timestamp(1796205600) + (n - 1) * interval '1 day'
+         FROM generate_series(1, 2) AS n",
+    )
+    .bind(samira.agent().to_string())
+    .execute(&pool)
+    .await?;
+    let first = Timestamp::from_unix_micros(1_796_205_600_000_000)?;
+    assert_eq!(bot_reviews::first_online(&mut conn, &reads).await?, Some(first));
     Ok(())
 }
 
