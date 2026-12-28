@@ -1,6 +1,8 @@
 //! Chiffres du bot (P5-T8b, F-BOT-10, BOT §11) : `GET /bot/figures?weeks=13|4`, pour qui voit le bot (`CanSeeBot`, D7). Comment
 //! finissent les visites, semaine par semaine ; le chemin des visiteurs, écran par écran ; ce qu'il faut regarder d'abord ; et tous les
 //! nombres en tableaux. Semaines entières, petits nombres masqués (`domain::bot::figures`), tracés dans `bot_chart`. Lecture seule.
+//!
+//! Les mêmes nombres, sur quatre semaines, dans la couche « Chiffres » du dessin ([`shades`]) et la liste des parcours ([`Recent`]).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -9,19 +11,20 @@ use askama::Template;
 use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::authz::can_see_bot;
+use domain::authz::{CanSeeBot, Principal, can_see_bot};
 use domain::bot::count::{Event, possible};
-use domain::bot::figures::{Count, Ends, Exit, Figures, Totals, Visits, Why, to_watch, visits};
-use domain::bot::graph::{BlockId, FlowKind, Graph};
+use domain::bot::figures::{Count, Ends, Exit, Figures, Totals, Visits, Watched, Why, begun, to_watch, visits};
+use domain::bot::graph::{Block, BlockId, Flow, FlowId, FlowKind, Graph};
 use domain::limits;
 use domain::report::Period;
 use domain::report_mask::{self, Share};
-use store::bot_stats::{self, Read};
+use store::bot_stats::{self, Of, Read};
 
 use crate::bot_canvas::{Names, Reader};
 use crate::bot_chart::{self, CARD, Curve, Ribbon, Slice};
 use crate::bot_editor::live;
 use crate::bot_history::not_found;
+use crate::bot_layers::{Mark, Shades};
 use crate::bot_names::ReadError;
 use crate::bot_plan::Row;
 use crate::help_history::parameter;
@@ -73,10 +76,10 @@ struct SchemeView {
 }
 
 /// Les issues d'un écran bout à bout, et leur lecture en mots.
-#[derive(Clone)]
-struct Bar {
-    slices: Vec<Slice>,
-    told: String,
+#[derive(Debug, Clone)]
+pub(crate) struct Bar {
+    pub(crate) slices: Vec<Slice>,
+    pub(crate) told: String,
 }
 
 struct WatchView {
@@ -169,7 +172,7 @@ fn bar(tr: &i18n::Tr<'_>, seen: Option<u64>, parts: &[(&'static str, &'static st
 }
 
 /// Les issues d'un écran.
-fn exits(tr: &i18n::Tr<'_>, figures: &Figures) -> Bar {
+fn exits_bar(tr: &i18n::Tr<'_>, figures: &Figures) -> Bar {
     let parts = EXITS.map(|(exit, class, name)| (class, name, figures.exits.get(&exit).copied().flatten()));
     bar(tr, figures.seen, &parts)
 }
@@ -197,7 +200,7 @@ fn scheme(reader: &Reader<'_>, shown: &BTreeMap<BlockId, Figures>, rtl: bool) ->
             title: reader.title(block),
             seen: told(reader.tr, figures.seen),
             more: node.more,
-            bar: exits(reader.tr, figures),
+            bar: exits_bar(reader.tr, figures),
             doubtful: figures.doubtful,
         })
     });
@@ -269,12 +272,133 @@ fn cells(tr: &i18n::Tr<'_>, figures: &Figures) -> Vec<Cell> {
     cells
 }
 
-/// `None` : rien de compté.
-fn tables(tr: &i18n::Tr<'_>, graph: &Graph, names: &Names, read: &Read, period: &Period) -> Option<Tables> {
+/// Les compteurs de chaque bloc, semaines confondues.
+fn by_block(read: &Read) -> BTreeMap<BlockId, Vec<Count>> {
     let mut counts: BTreeMap<BlockId, Vec<Count>> = BTreeMap::new();
     for count in read.weeks.iter().flat_map(|week| &week.counts) {
         counts.entry(count.block).or_default().push(*count);
     }
+    counts
+}
+
+fn totals(block: &Block, counts: &BTreeMap<BlockId, Vec<Count>>) -> Totals {
+    Totals::of(block.id, counts.get(&block.id).map_or(&[], Vec::as_slice))
+}
+
+/// Les chiffres d'un écran dans le panneau de son bloc.
+#[derive(Debug)]
+pub(crate) struct Told {
+    pub(crate) seen: String,
+    pub(crate) bar: Bar,
+    /// Trait, nom et nombre de chaque issue offerte.
+    pub(crate) exits: Vec<(&'static str, &'static str, String)>,
+    pub(crate) requests: String,
+    pub(crate) doubtful: bool,
+}
+
+/// Les quatre dernières semaines entières. `None` : pas d'accès aux chiffres.
+pub(crate) struct Recent(Option<(Period, Read)>);
+
+impl Recent {
+    /// `draft` : pour les blocs des changements en attente. Une panne ici ne cache ni le dessin ni la liste : elle est journalisée.
+    pub(crate) async fn read(state: &AppState, principal: &Principal, draft: bool) -> Self {
+        let read = async {
+            let (now, [weeks, _]) = (state.clock.now(), limits::REPORT_PERIODS);
+            let period = Period::ending_before(now, weeks)?;
+            let of = if draft { Of::Draft(now) } else { Of::Online };
+            let read = counted(state, &can_see_bot(principal)?, &period, of).await?;
+            Ok::<_, ReadError>(read.map(|read| (period, read)))
+        };
+        Self(read.await.unwrap_or_else(|error| {
+            tracing::error!(%error, "chiffres du bot : erreur");
+            None
+        }))
+    }
+
+    fn watched(&self, graph: &Graph) -> Vec<Watched> {
+        let Some((_, read)) = &self.0 else { return Vec::new() };
+        let counts = by_block(read);
+        let blocks = graph.flows().iter().flat_map(|flow| &flow.blocks).filter(|block| block.kind.is_screen());
+        to_watch(&blocks.map(|block| (block.id, totals(block, &counts), possible(&block.kind))).collect::<Vec<_>>())
+    }
+
+    /// Ce que la liste dit de chaque parcours déjà en ligne : ses visites, et combien de ses écrans sont à regarder.
+    pub(crate) fn flows(&self, graph: &Graph, tr: &i18n::Tr<'_>) -> BTreeMap<FlowId, (String, usize)> {
+        let Some((_, read)) = &self.0 else { return BTreeMap::new() };
+        let watched = self.watched(graph);
+        let mut begun = begun(&read.flows);
+        let line = |flow: &Flow| {
+            let (count, doubtful) = begun.remove(&flow.id)?;
+            let here = watched.iter().filter(|w| flow.blocks.iter().any(|block| block.id == w.block)).count();
+            Some((flow.id, (doubted(tr, count, doubtful), here)))
+        };
+        graph.flows().iter().filter_map(line).collect()
+    }
+}
+
+/// « 312 visites (douteux) ».
+fn doubted(tr: &i18n::Tr<'_>, seen: Option<u64>, doubtful: bool) -> String {
+    let told = told(tr, seen);
+    if doubtful { format!("{told} ({})", tr.msg("figures-doubtful")) } else { told }
+}
+
+/// La couche « Chiffres » d'un parcours : les visites de chaque écran, et ceux qu'il faut regarder d'abord dans tout le bot.
+pub(crate) fn shades(reader: &Reader<'_>, recent: &Recent) -> Shades {
+    let (tr, mut shades) = (reader.tr, Shades::default());
+    let Some((period, read)) = &recent.0 else {
+        shades.says.push(tr.msg("reports-unavailable"));
+        return shades;
+    };
+    let counts = by_block(read);
+    if counts.is_empty() && read.requests.is_empty() {
+        shades.says.push(tr.msg(if read.renumbered { "layer-figures-imported" } else { "figures-none" }));
+        return shades;
+    }
+    let [first, last] = [period.start_micros(), period.end_micros() - 1].map(|day| tr.day(&date(day)));
+    shades.says.push(tr.with("layer-figures-days", format!("{first} – {last}")));
+    let watched = recent.watched(reader.graph);
+    for block in reader.flow.blocks.iter().filter(|block| block.kind.is_screen()) {
+        let requests = read.requests.get(&block.id).copied().unwrap_or_default();
+        let figures = totals(block, &counts).shown(possible(&block.kind), requests);
+        let seen = doubted(tr, figures.seen, figures.doubtful);
+        let why = watched.iter().find(|watched| watched.block == block.id).map(|watched| {
+            match (watched.why, watched.count) {
+                (Why::Left, Some(n)) => tr.with("layer-figures-left", n),
+                (Why::Team, Some(n)) => tr.with("layer-figures-team", n),
+                (Why::Left, None) => tr.msg("layer-figures-left-masked"),
+                (Why::Team, None) => tr.msg("layer-figures-team-masked"),
+            }
+        });
+        let mark = match why {
+            Some(why) => Mark { sign: "!", text: format!("{seen} · {why}"), todo: true },
+            None => Mark { sign: "•", text: seen.clone(), todo: false },
+        };
+        shades.marks.insert(block.id, mark);
+        let mut cells = cells(tr, &figures).into_iter().filter_map(|cell| cell.text);
+        let requests = cells.next_back().unwrap_or_default();
+        let offered = EXITS.into_iter().filter(|(exit, ..)| figures.exits.contains_key(exit));
+        let exits = offered.zip(cells.skip(1)).map(|((_, class, name), text)| (class, name, text)).collect();
+        let told = Told { seen, bar: exits_bar(tr, &figures), exits, requests, doubtful: figures.doubtful };
+        shades.figures.insert(block.id.get(), told);
+    }
+    if shades.figures.values().any(|told| told.doubtful) {
+        shades.says.push(tr.msg("figures-doubtful-why"));
+    }
+    shades
+}
+
+/// `None` : pas d'accès au journal des imports.
+async fn counted(state: &AppState, sees: &CanSeeBot, period: &Period, of: Of) -> Result<Option<Read>, ReadError> {
+    let Some(reports) = &state.reports else { return Ok(None) };
+    let (mut journal, mut conn) = (reports.acquire().await?, state.pool.acquire().await?);
+    // Sans formulaire en marche, rien n'est gardé en mémoire : les versions se relisent.
+    let known = state.contact_form.as_ref().map(|desk| Arc::clone(&desk.counted)).unwrap_or_default();
+    Ok(Some(bot_stats::figures(&mut conn, &mut journal, &known, sees, period, of).await?))
+}
+
+/// `None` : rien de compté.
+fn tables(tr: &i18n::Tr<'_>, graph: &Graph, names: &Names, read: &Read, period: &Period) -> Option<Tables> {
+    let counts = by_block(read);
     if counts.is_empty() && read.requests.is_empty() {
         return None;
     }
@@ -292,11 +416,10 @@ fn tables(tr: &i18n::Tr<'_>, graph: &Graph, names: &Names, read: &Read, period: 
             if !block.kind.is_screen() || shown.contains_key(&block.id) {
                 continue;
             }
-            let (totals, possible) =
-                (Totals::of(block.id, counts.get(&block.id).map_or(&[], Vec::as_slice)), possible(&block.kind));
+            let (totals, possible) = (totals(block, &counts), possible(&block.kind));
             let figures = totals.shown(possible, read.requests.get(&block.id).copied().unwrap_or_default());
             let said = reader.said(block).unwrap_or_else(|| title.clone());
-            bars.insert(block.id.get(), (id, said, exits(tr, &figures)));
+            bars.insert(block.id.get(), (id, said, exits_bar(tr, &figures)));
             let cells = cells(tr, &figures);
             lines.push(Line { block: block.id.get(), title, cells, doubtful: figures.doubtful });
             shown.insert(block.id, figures);
@@ -342,15 +465,7 @@ pub(crate) async fn page(
     let read = async {
         let period = Period::ending_before(state.clock.now(), weeks)?;
         let shown = live(&state, &principal).await?;
-        let read = match &state.reports {
-            None => None,
-            Some(reports) => {
-                let (mut journal, mut conn) = (reports.acquire().await?, state.pool.acquire().await?);
-                // Sans formulaire en marche, rien n'est gardé en mémoire : les versions se relisent.
-                let known = state.contact_form.as_ref().map(|desk| Arc::clone(&desk.counted)).unwrap_or_default();
-                Some(bot_stats::figures(&mut conn, &mut journal, &known, &sees, &period).await?)
-            }
-        };
+        let read = counted(&state, &sees, &period, Of::Online).await?;
         Ok::<_, ReadError>((period, shown, read))
     };
     let (period, (says, version), read) = match read.await {

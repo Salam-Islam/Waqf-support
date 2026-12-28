@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use domain::authz::CanSeeBot;
 use domain::bot::count::{Batch, Event, Subjects};
-use domain::bot::figures::{Count, Origin, Release, Week, entries, same_numbering};
-use domain::bot::graph::{BlockId, Graph};
+use domain::bot::figures::{Begun, Count, Origin, Release, Week, entries, numbered_as_draft, same_numbering};
+use domain::bot::graph::{BlockId, FlowId, Graph};
 use domain::report::Period;
 use domain::{Locale, Timestamp, limits};
 use sqlx::{PgConnection, PgPool};
@@ -24,7 +24,7 @@ pub struct Known(Mutex<BTreeMap<i64, Arc<Counted>>>);
 struct Counted {
     languages: Vec<Locale>,
     subjects: Subjects,
-    entries: Vec<BlockId>,
+    entries: BTreeMap<FlowId, BlockId>,
 }
 
 impl Known {
@@ -40,7 +40,7 @@ impl Known {
             .fetch_all(conn)
             .await?;
         let languages = languages.iter().filter_map(|code| Locale::parse(code).ok()).collect();
-        let read = |graph: &Graph| (Subjects::of(graph), entries(graph).into_iter().collect());
+        let read = |graph: &Graph| (Subjects::of(graph), entries(graph));
         let Some((subjects, entries)) = in_graph(texts, read).await else { return Ok(None) };
         let counted = Arc::new(Counted { languages, subjects, entries });
         known.insert(version, Arc::clone(&counted));
@@ -94,6 +94,19 @@ pub async fn record(conn: &mut PgConnection, known: &Known, batch: &Batch, now: 
 pub struct Read {
     pub weeks: Vec<Week>,
     pub requests: BTreeMap<BlockId, u64>,
+    /// Visites commencées dans chaque parcours des versions comptées.
+    pub flows: BTreeMap<FlowId, Begun>,
+    /// Le bot a été en ligne, mais aucune version n'a les numéros de blocs demandés.
+    pub renumbered: bool,
+}
+
+/// Les blocs dont on veut les chiffres.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Of {
+    /// Ceux de la dernière version.
+    Online,
+    /// Ceux des changements en attente, à cet instant.
+    Draft(Timestamp),
 }
 
 /// Une version : numéro, origine, empreinte du contenu, date.
@@ -107,6 +120,7 @@ pub async fn figures(
     known: &Known,
     _cap: &CanSeeBot,
     period: &Period,
+    of: Of,
 ) -> Result<Read, RepoError> {
     let mut rows: Vec<ReleaseRow> = sqlx::query_as(
         "SELECT number, origin, content_digest, (extract(epoch FROM created_at) * 1000000)::bigint
@@ -123,7 +137,11 @@ pub async fn figures(
     .fetch_all(journal)
     .await?;
     let imports = imports.into_iter().map(instant).collect::<Result<Vec<_>, _>>()?;
-    let versions: Vec<i64> = same_numbering(&releases, &imports).into_iter().collect();
+    let versions = match of {
+        Of::Online => same_numbering(&releases, &imports),
+        Of::Draft(now) => numbered_as_draft(&releases, &imports, now),
+    };
+    let versions: Vec<i64> = versions.into_iter().collect();
     let counts: Vec<(i32, i64, String, i64, bool)> = sqlx::query_as(
         "SELECT (day - (('epoch'::timestamptz + $1 * interval '1 microsecond') AT TIME ZONE 'UTC')::date) / 7 AS week, block, event, sum(count)::bigint, bool_or(count >= $4) FROM bot_stats_daily
          WHERE day >= (('epoch'::timestamptz + $1 * interval '1 microsecond') AT TIME ZONE 'UTC')::date
@@ -142,10 +160,7 @@ pub async fn figures(
         let event = Event::parse(&event).ok_or(RepoError::Corrupt)?;
         week.counts.push(Count { block: block(id)?, event, count: whole(count)?, capped });
     }
-    for (week, begun) in begun(conn, known, period, &versions).await? {
-        let week = usize::try_from(week).ok().and_then(|week| weeks.get_mut(week)).ok_or(RepoError::Corrupt)?;
-        week.begun = whole(begun)?;
-    }
+    let flows = begun(conn, known, period, &versions, &mut weeks).await?;
     // Le deuxième nombre de `bot_from` (`Origin::code`) est le bloc.
     let requests: Vec<(i64, i64)> = sqlx::query_as(
         "SELECT split_part(bot_from, '.', 2)::bigint AS block, count(*) FROM conversations
@@ -161,16 +176,20 @@ pub async fn figures(
     Ok(Read {
         weeks,
         requests: requests.into_iter().map(|(id, n)| Ok((block(id)?, whole(n)?))).collect::<Result<_, RepoError>>()?,
+        flows,
+        renumbered: versions.is_empty() && !releases.is_empty(),
     })
 }
 
-/// Visites commencées chaque semaine : celles du premier écran, qui change d'une version à l'autre.
+/// Visites commencées chaque semaine, écrites dans `weeks`, et dans chaque parcours : celles du premier écran, qui change d'une version
+/// à l'autre.
 async fn begun(
     conn: &mut PgConnection,
     known: &Known,
     period: &Period,
     versions: &[i64],
-) -> Result<Vec<(i32, i64)>, RepoError> {
+    weeks: &mut [Week],
+) -> Result<BTreeMap<FlowId, Begun>, RepoError> {
     let counted: Vec<i64> = sqlx::query_scalar(
         "SELECT DISTINCT version FROM bot_stats_daily
          WHERE day >= (('epoch'::timestamptz + $1 * interval '1 microsecond') AT TIME ZONE 'UTC')::date
@@ -182,29 +201,47 @@ async fn begun(
     .bind(versions)
     .fetch_all(&mut *conn)
     .await?;
-    let (mut firsts, mut last) = ((Vec::new(), Vec::new()), Vec::new());
+    let (mut firsts, mut last) = (BTreeMap::new(), BTreeMap::new());
+    let mut flows: BTreeMap<FlowId, Begun> = BTreeMap::new();
     for version in counted {
         // Une version caviardée ne se lit plus : la suivante dit le mieux où elle commençait.
         if let Some(counted) = known.of(conn, version).await? {
             last.clone_from(&counted.entries);
         }
-        firsts.extend(last.iter().map(|block| (version, i64::from(block.get()))));
+        flows.extend(last.keys().map(|flow| (*flow, Begun::default())));
+        firsts.insert(version, last.clone());
     }
-    let (versions, blocks): (Vec<i64>, Vec<i64>) = firsts;
-    Ok(sqlx::query_as(
-        "SELECT (day - (('epoch'::timestamptz + $1 * interval '1 microsecond') AT TIME ZONE 'UTC')::date) / 7 AS week, sum(count)::bigint
+    let asked =
+        firsts.iter().flat_map(|(version, flows)| flows.values().map(|block| (*version, i64::from(block.get()))));
+    let (versions, blocks): (Vec<i64>, Vec<i64>) = asked.unzip();
+    let rows: Vec<(i32, i64, i64, i64, bool)> = sqlx::query_as(
+        "SELECT (day - (('epoch'::timestamptz + $1 * interval '1 microsecond') AT TIME ZONE 'UTC')::date) / 7 AS week, version, block,
+           sum(count)::bigint, bool_or(count >= $5)
          FROM bot_stats_daily
          WHERE day >= (('epoch'::timestamptz + $1 * interval '1 microsecond') AT TIME ZONE 'UTC')::date
            AND day < (('epoch'::timestamptz + $2 * interval '1 microsecond') AT TIME ZONE 'UTC')::date
            AND event = 'shown' AND (version, block) IN (SELECT * FROM unnest($3::bigint[], $4::bigint[]))
-         GROUP BY week",
+         GROUP BY week, version, block",
     )
     .bind(period.start_micros())
     .bind(period.end_micros())
     .bind(versions)
     .bind(blocks)
+    .bind(limits::BOT_COUNT_DAY_MAX)
     .fetch_all(conn)
-    .await?)
+    .await?;
+    for (week, version, id, count, capped) in rows {
+        let week = usize::try_from(week).ok().and_then(|week| weeks.get_mut(week)).ok_or(RepoError::Corrupt)?;
+        let (id, count) = (block(id)?, whole(count)?);
+        week.begun = week.begun.saturating_add(count);
+        // Deux parcours peuvent commencer dans le même sous-parcours : ses visites comptent pour chacun.
+        for (flow, _) in firsts.get(&version).into_iter().flatten().filter(|(_, first)| **first == id) {
+            let begun = flows.entry(*flow).or_default();
+            begun.count = begun.count.saturating_add(count);
+            begun.capped |= capped;
+        }
+    }
+    Ok(flows)
 }
 
 fn release((number, origin, content, at): ReleaseRow) -> Result<Release, RepoError> {

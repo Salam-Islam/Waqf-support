@@ -2219,6 +2219,15 @@ layer-elsewhere = خارج هذه الكتل: { $v }
 layer-added = أُضيف
 layer-changed = عُدّل
 layer-changed-what = عُدّل: { $v }
+layer-figures = الأرقام
+layer-figures-days = زيارات كل شاشة، { $v }.
+layer-figures-imported = هذا الروبوت مستورد: لا توجد زيارات لكتله بعد. ستُحسب بعد نشره.
+layer-figures-left = غادرت: { $v }
+layer-figures-team = إلى النموذج: { $v }
+layer-figures-left-masked = كثيرًا ما يغادرون
+layer-figures-team-masked = كثيرًا إلى النموذج
+layer-figures-all = كل الأرقام
+layer-figures-panel = الزيارات خلال 4 أسابيع
 
 # قوائم بلا طلب (P5-T16c)
 lists-title = القوائم
@@ -2419,6 +2428,8 @@ flows-open-editor = فتح محرر الروبوت
 flows-subs = المسارات الفرعية
 flows-draw = فتح الرسم
 flows-blocks = عدد الكتل: { $v }
+flows-visits = خلال 4 أسابيع: { $v }
+flows-watch = شاشات تستحق النظر: { $v }
 flows-up = وضعه قبل: { $v }
 flows-down = وضعه بعد: { $v }
 flows-edit = تعديل

@@ -8,7 +8,7 @@ use domain::report::Period;
 use domain::{AgentId, Role, Timestamp, limits};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
-use store::bot_stats::{self, Known};
+use store::bot_stats::{self, Known, Of};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -231,6 +231,10 @@ impl Room {
 
     /// Aux rôles de l'application.
     async fn read(&self) -> R<bot_stats::Read> {
+        self.read_of(Of::Online).await
+    }
+
+    async fn read_of(&self, of: Of) -> R<bot_stats::Read> {
         let connect = PgPoolOptions::new().after_connect(|conn, _| {
             Box::pin(async move {
                 sqlx::query("SET ROLE app_ro").execute(conn).await?;
@@ -242,7 +246,7 @@ impl Room {
         let sees = can_see_bot(&testkit::active_principal(agent, Role::Viewer)?)?;
         let period = Period::ending_before(at(Duration::ZERO)?, 4)?;
         let (mut conn, mut journal) = (self.app.acquire().await?, journal.acquire().await?);
-        Ok(bot_stats::figures(&mut conn, &mut journal, &self.known, &sees, &period).await?)
+        Ok(bot_stats::figures(&mut conn, &mut journal, &self.known, &sees, &period, of).await?)
     }
 }
 
@@ -351,5 +355,27 @@ async fn ac_p5_t8_visits_begin_where_their_version_did() -> R {
         Ok::<Vec<u64>, Box<dyn std::error::Error>>(room.read().await?.weeks.iter().map(|week| week.begun).collect())
     };
     assert_eq!(begun().await?, [10, 7, 0, 0]);
+    let flows: Vec<_> = room.read().await?.flows.into_iter().map(|(flow, f)| (flow.get(), f.count, f.capped)).collect();
+    assert_eq!(flows, [(1, 17, false)], "le même parcours, toutes versions confondues");
+    room.counter("2026-11-11", 1, "shown", limits::BOT_COUNT_DAY_MAX).await?;
+    assert!(room.read().await?.flows.into_values().all(|f| f.capped), "un jour au plafond");
+    Ok(())
+}
+
+/// Les blocs en préparation gardent leurs compteurs, jusqu'à un import : il n'y en a alors aucun, et cela se dit.
+#[tokio::test]
+async fn ac_p5_t8_draft_reads_the_figures_of_its_blocks() -> R {
+    let room = room().await?;
+    let later = Timestamp::from_unix_micros(i64::from(u32::MAX) * 1_000_000)?;
+    room.counter("2026-11-10", 1, "shown", 10).await?;
+    let read = room.read_of(Of::Draft(later)).await?;
+    assert_eq!((read.weeks.iter().map(|week| week.begun).sum::<u64>(), read.renumbered), (10, false));
+    sqlx::query("SELECT audit.audit_append('system', NULL, 'bot.imported', NULL, NULL, '{}')")
+        .execute(&room.app)
+        .await?;
+    let read = room.read_of(Of::Draft(later)).await?;
+    assert!(read.renumbered && read.flows.is_empty() && read.weeks.iter().all(|week| week.counts.is_empty()));
+    let read = room.read().await?;
+    assert_eq!((read.flows.len(), read.renumbered), (1, false), "la version en ligne garde les siens");
     Ok(())
 }

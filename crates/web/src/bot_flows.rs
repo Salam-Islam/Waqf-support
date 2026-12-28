@@ -25,6 +25,7 @@ use crate::bot_changes::{address, seen, separators};
 use crate::bot_discarded::fresh_op;
 use crate::bot_editor::pending;
 use crate::bot_faults::{Faults, Told};
+use crate::bot_figures::Recent;
 use crate::bot_gesture::{GONE, Refusal, decided};
 use crate::bot_layers::Layer;
 use crate::bot_lists::go;
@@ -390,6 +391,8 @@ struct Line {
     name: String,
     /// Qui le voit, en une phrase.
     seen: String,
+    /// Ses visites sur quatre semaines, et le nombre de ses écrans à regarder ; aucune s'il n'a pas encore été en ligne.
+    visits: Option<(String, usize)>,
     blocks: usize,
     /// Règle les visiteurs, se déplace et se supprime ; sinon le parcours de tous les autres.
     main: bool,
@@ -462,6 +465,7 @@ fn line((graph, rank): (&Graph, usize), faults: &Faults, answer: &mut Answer, tr
         id: flow.id.get(),
         name: flow.name.as_str().to_owned(),
         seen: seen(tr, &flow.kind),
+        visits: None,
         blocks: flow.blocks.len(),
         main: trigger.is_some(),
         arrows,
@@ -501,13 +505,22 @@ async fn show(
         }
         None => None,
     };
+    let recent = match &read {
+        Some(_) => Some(Recent::read(state, principal, true).await),
+        None => None,
+    };
     let mut page = with_nav(state, headers, principal, "/bot", |tr, csrf_token, nav| {
         let findings = read.as_ref().and_then(|(.., found)| found.findings.as_deref()).unwrap_or_default();
         // Aucun tant que le bot est vide.
         let graph = read.as_ref().map(|(graph, ..)| graph);
         let faults = Faults::new(findings, &[], &tr);
         let ranks = graph.into_iter().flat_map(|graph| (0..public(graph).len()).map(move |rank| (graph, rank)));
-        let lines: Vec<Line> = ranks.filter_map(|at| line(at, &faults, &mut answer, &tr)).collect();
+        let mut visits = graph.zip(recent.as_ref()).map(|(graph, recent)| recent.flows(graph, &tr)).unwrap_or_default();
+        let lines = ranks.filter_map(|(graph, rank)| {
+            let line = line((graph, rank), &faults, &mut answer, &tr)?;
+            Some(Line { visits: FlowId::new(line.id).ok().and_then(|id| visits.remove(&id)), ..line })
+        });
+        let lines: Vec<Line> = lines.collect();
         // Ce qui reste à montrer d'une saisie refusée : celle d'un nouveau parcours, ou d'un parcours supprimé entre-temps.
         let subs = Subs::new(graph, &faults, (&mut answer, from.as_deref()), &tr);
         let typed = answer.typed.take().map(|(typed, _)| typed);

@@ -979,3 +979,102 @@ async fn ac_p5_t8_missing_figures_are_explained() -> R {
     assert!(html.contains("Aucune version n’a encore été mise en ligne") && !html.contains("<table"), "{html}");
     Ok(())
 }
+
+/// Une page de l'équipe, en français.
+async fn staff(app: &Router, cookie: &str, uri: &str) -> R<String> {
+    let request = Request::get(uri).header(header::COOKIE, cookie).header(header::ACCEPT_LANGUAGE, "fr");
+    let res = app.clone().oneshot(request.header("x-waqf-client-ip", "192.0.2.7").body(Body::empty())?).await?;
+    assert_eq!(res.status(), StatusCode::OK, "{uri}");
+    Ok(String::from_utf8(to_bytes(res.into_body(), 1 << 21).await?.to_vec())?)
+}
+
+/// Ce que la couche écrit sur un bloc : à regarder ou non, et sa phrase.
+fn layer(html: &str, block: u32) -> Option<(bool, String)> {
+    let card = html.split_once(&format!("id=\"bloc-{block}\""))?.1.split_once("</li>")?.0;
+    let mark = card.split_once("<p class=\"bloc-couche\"")?.1;
+    let text = mark.split_once("<span>")?.1.split_once("</span>")?.0;
+    Some((mark.starts_with(" data-reste"), text.to_owned()))
+}
+
+/// P5-T8b5 : les visites se lisent sur le dessin, en ligne et en préparation, et dans le panneau du bloc ; petits nombres masqués.
+#[tokio::test]
+async fn ac_p5_t8_figures_layer_on_the_drawing() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    let (draft, live) = ("/bot?layer=figures", "/bot?version=live&layer=figures");
+    for uri in [draft, live] {
+        let html = staff(&app, &cookie, uri).await?;
+        assert!(html.contains("Aucune visite n’est comptée") && layer(&html, 2).is_none(), "{html}");
+        assert!(!html.contains("reglage-chiffres"), "{html}");
+    }
+    counters(&pool, 1, &[("shown", 100), ("next", 40), ("team", 3)]).await?;
+    // Cinq semaines plus tôt : hors des quatre dernières.
+    counters(&pool, 29, &[("shown", 500)]).await?;
+    for uri in [draft, live] {
+        let html = staff(&app, &cookie, uri).await?;
+        assert_eq!(layer(&html, 1), None, "le début n'est pas un écran");
+        assert_eq!(layer(&html, 2), Some((true, "100 visites · 57 sans suite".to_owned())), "{uri}");
+        assert_eq!(layer(&html, 3), Some((false, "moins de 5 visites".to_owned())), "{uri}");
+        let sheet = html.split_once("id=\"fiche-2\"").and_then(|(_, rest)| rest.split_once("</dl>")).ok_or("fiche")?.0;
+        let told: Vec<&str> =
+            sheet.split("<dd>").skip(1).filter_map(|cell| cell.split_once('<')).map(|(n, _)| n).collect();
+        assert_eq!(told, ["moins de 5 ou masqué", "moins de 5 ou masqué", "57 (57 %)", "moins de 5"], "{sheet}");
+        assert!(sheet.contains("<p>100 visites</p>") && sheet.contains("class=\"barre\""), "{sheet}");
+        assert!(html.contains(r#"<a href="/bot/figures?weeks=4">"#), "{html}");
+    }
+    // Les textes seuls se retrouvent, dans la même version.
+    let html = staff(&app, &cookie, live).await?;
+    assert!(html.contains(r#"href="/bot?flow=1&#38;version=live&#38;layer=texts""#), "{html}");
+    let plain = staff(&app, &cookie, "/bot").await?;
+    assert!(layer(&plain, 2).is_none() && !plain.contains("reglage-chiffres"), "{plain}");
+    // L'observateur les lit aussi, sur la version en ligne.
+    sqlx::query("UPDATE agents SET role = 'viewer'").execute(&pool).await?;
+    let html = staff(&app, &cookie, draft).await?;
+    assert_eq!(layer(&html, 2), Some((true, "100 visites · 57 sans suite".to_owned())));
+    // Un nombre douteux se dit, et n'est pas à regarder.
+    counters(&pool, 2, &[("shown", limits::BOT_COUNT_DAY_MAX)]).await?;
+    let html = staff(&app, &cookie, draft).await?;
+    assert_eq!(layer(&html, 2), Some((false, "5100 visites (douteux)".to_owned())));
+    assert!(html.contains("un robot, sans doute"), "{html}");
+    Ok(())
+}
+
+/// Ce qui empêche de lire les chiffres se dit, sans cacher le dessin ; un import renumérote les blocs en préparation.
+#[tokio::test]
+async fn ac_p5_t8_figures_layer_says_what_is_missing() -> R {
+    let (pool, _db) = running().await?;
+    let cookie = signed_in(&pool).await?;
+    counters(&pool, 1, &[("shown", 100)]).await?;
+    let blind = app(&pool, None)?;
+    let html = staff(&blind, &cookie, "/bot?layer=figures").await?;
+    assert!(html.contains("ne sont pas disponibles") && html.contains("id=\"bloc-2\"") && layer(&html, 2).is_none());
+    assert!(!staff(&blind, &cookie, "/bot/flows").await?.contains("Sur 4 semaines"));
+    let app = in_service(&pool).await?;
+    sqlx::query("SELECT audit.audit_append('system', NULL, 'bot.imported', NULL, NULL, '{}')").execute(&pool).await?;
+    let html = staff(&app, &cookie, "/bot?layer=figures").await?;
+    assert!(html.contains("Ce bot vient d’un import") && layer(&html, 2).is_none(), "{html}");
+    assert!(!staff(&app, &cookie, "/bot/flows").await?.contains("Sur 4 semaines"));
+    let html = staff(&app, &cookie, "/bot?version=live&layer=figures").await?;
+    assert_eq!(layer(&html, 2).map(|(_, text)| text), Some("100 visites · 100 sans suite".to_owned()));
+    Ok(())
+}
+
+/// La liste des parcours dit les visites de chacun, et mène aux écrans à regarder.
+#[tokio::test]
+async fn ac_p5_t8_flows_list_says_the_visits() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    counters(&pool, 1, &[("shown", 100), ("next", 95)]).await?;
+    let html = staff(&app, &cookie, "/bot/flows").await?;
+    assert!(
+        html.contains("<span>Sur 4 semaines : 100 visites</span>") && !html.contains("Écrans à regarder"),
+        "{html}"
+    );
+    counters(&pool, 2, &[("shown", 100)]).await?;
+    let html = staff(&app, &cookie, "/bot/flows").await?;
+    assert!(html.contains("<span>Sur 4 semaines : 200 visites</span>"), "{html}");
+    assert!(html.contains("<a href=\"/bot?flow=1&#38;layer=figures\">Écrans à regarder : 1 "), "{html}");
+    Ok(())
+}
