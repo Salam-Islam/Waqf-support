@@ -1313,3 +1313,33 @@ async fn ac_p5_t8_figures_export_is_safe_in_a_spreadsheet() -> R {
     assert_eq!(csv.lines().filter(|line| line.ends_with(";\"douteux\"")).count(), 1, "{csv}");
     Ok(())
 }
+
+/// P5-T8b3 : « À faire » nomme les écrans que beaucoup quittent sans suite et les réponses qui mènent souvent à l'équipe, avec les mêmes
+/// masques que la page des chiffres ; il se tait quand rien n'est à regarder, et dit une panne.
+#[tokio::test]
+async fn ac_p5_t8_todo_names_the_screens_to_look_at() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    let title = "<h2>Écrans à regarder</h2>";
+    let watched = |html: &str| -> R<String> {
+        let part = html.split_once(title).ok_or("à regarder")?.1;
+        Ok(part.split_once("</ul>").ok_or("liste")?.0.to_owned())
+    };
+    // Chacun est quitté moins d'une fois sur cinq.
+    counters(&pool, 1, &[("shown", 100), ("next", 90)]).await?;
+    assert!(!staff(&app, &cookie, "/bot/todo").await?.contains(title));
+    counters(&pool, 8, &[("shown", 100), ("next", 40)]).await?;
+    let html = watched(&staff(&app, &cookie, "/bot/todo").await?)?;
+    assert!(html.contains("70 visites parties sans suite") && html.contains("Sur quatre semaines"), "{html}");
+    assert!(html.contains(r#"<a href="/bot?flow=1#ouvrir-2"><bdi>Boutons : Quel souci ?</bdi></a>"#), "{html}");
+    assert!(html.contains(r#"href="/bot/figures?weeks=4""#) && html.matches("<li>").count() == 1, "{html}");
+    // 3 passages au formulaire cachent aussi le nombre des départs.
+    counters(&pool, 8, &[("team", 3)]).await?;
+    let html = watched(&staff(&app, &cookie, "/bot/todo").await?)?;
+    assert!(html.contains("Souvent quitté sans suite (nombre masqué)") && !html.contains("67"), "{html}");
+    sqlx::query("ALTER TABLE bot_stats_daily RENAME TO away").execute(&pool).await?;
+    let html = staff(&app, &cookie, "/bot/todo").await?;
+    assert!(html.contains("<h2>Signalements</h2>") && html.contains("Les chiffres ne répondent pas"), "{html}");
+    Ok(())
+}

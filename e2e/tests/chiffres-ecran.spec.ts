@@ -131,6 +131,15 @@ test("ac_p5_t8_figures_screen_e2e", async ({ page, context }, info) => {
       await page.locator("details.repli > summary").click();
       await look(`export-${lang}`);
     }
+    // Les écrans à regarder se retrouvent dans « À faire ».
+    for (const lang of ["ar", "fr"]) {
+      await speak(lang);
+      await page.goto("/bot/todo");
+      await expect(page.locator('.signalements a[href^="/bot?flow=1#ouvrir-"]')).not.toHaveCount(0);
+      await look(`a-faire-${lang}`);
+    }
+    await page.goto("/bot/figures");
+    await page.locator("details.repli > summary").click();
     for (const table of ["weeks", "screens"]) {
       await page.locator(`a[href="/bot/figures/csv?table=${table}&weeks=13"]`).focus();
       const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Enter")]);

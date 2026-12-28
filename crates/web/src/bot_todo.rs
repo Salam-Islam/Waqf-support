@@ -16,6 +16,7 @@ use store::bot_reports::{self, Report, ReportError};
 use crate::admin_tags::field;
 use crate::bot_canvas::Reader;
 use crate::bot_due::{self, Due, Places, due};
+use crate::bot_figures::Recent;
 use crate::bot_history::{failed, not_found};
 use crate::bot_names::{Cited, ReadError};
 use crate::help_history::parameter;
@@ -88,6 +89,13 @@ pub(crate) fn internal(error: &ReportError) -> Response {
     StatusCode::INTERNAL_SERVER_ERROR.into_response()
 }
 
+/// Un écran que beaucoup quittent sans suite, ou une réponse qui mène souvent à l'équipe (P5-T8b3).
+struct Look {
+    block: u32,
+    place: Option<(u32, String)>,
+    why: String,
+}
+
 #[derive(Template)]
 #[template(path = "bot_todo.html")]
 struct TodoPage<'a> {
@@ -96,6 +104,9 @@ struct TodoPage<'a> {
     csrf_token: String,
     edits: bool,
     due: Due,
+    look: Vec<Look>,
+    /// Pourquoi on ne sait pas quels écrans regarder.
+    unread: Option<&'static str>,
     open: Vec<Line>,
     answered: Vec<Line>,
     error: Option<&'static str>,
@@ -121,6 +132,7 @@ async fn list(
         Ok(read) => read,
         Err(error) => return failed(&error),
     };
+    let recent = if read.is_some() { Some(Recent::read(state, principal, true).await) } else { None };
     let edits = can_edit_bot(principal).is_ok();
     let mut res = with_nav(state, headers, principal, "/bot", |tr, csrf_token, nav| {
         let names = read.as_ref().map(|read| read.cited.clone().names(&tr)).unwrap_or_default();
@@ -136,9 +148,17 @@ async fn list(
         let places: Places = readers.iter().flat_map(named).collect();
         let due =
             read.as_ref().zip(readers.first()).map(|(read, reader)| due(read, reader, &places)).unwrap_or_default();
+        let looked = read.as_ref().zip(recent).map(|(read, recent)| recent.to_look_at(&read.graph, &tr));
+        let (look, unread) = match looked.unwrap_or_else(|| Ok(Vec::new())) {
+            Ok(look) => (look, None),
+            Err(why) => (Vec::new(), Some(why)),
+        };
+        let look = look.into_iter();
+        let look = look.map(|(id, why)| Look { block: id.get(), place: places.get(&id).cloned(), why }).collect();
         let lines = |reports: Vec<Report>| reports.into_iter().map(|report| line(&tr, &places, report)).collect();
         let (open, answered) = (lines(open), lines(answered));
-        render(&TodoPage { tr, nav, csrf_token, edits, due, open, answered, error: refused.map(|(_, key)| key), done })
+        let error = refused.map(|(_, key)| key);
+        render(&TodoPage { tr, nav, csrf_token, edits, due, look, unread, open, answered, error, done })
     })
     .await;
     if let Some((status, _)) = refused.filter(|_| res.status().is_success()) {

@@ -336,6 +336,14 @@ impl Recent {
         to_watch(&blocks.map(|block| (block.id, totals(block, &counts), possible(&block.kind))).collect::<Vec<_>>())
     }
 
+    /// Les écrans à regarder d'abord et pourquoi, ou la phrase qui dit pourquoi on ne sait pas.
+    pub(crate) fn to_look_at(&self, graph: &Graph, tr: &i18n::Tr<'_>) -> Result<Vec<(BlockId, String)>, &'static str> {
+        if let Err(why) = &self.0 {
+            return Err(why);
+        }
+        Ok(self.watched(graph).iter().map(|watched| (watched.block, why(tr, watched))).collect())
+    }
+
     /// Ce que la liste dit de chaque parcours déjà en ligne : ses visites, et combien de ses écrans sont à regarder.
     pub(crate) fn flows(&self, graph: &Graph, tr: &i18n::Tr<'_>) -> BTreeMap<FlowId, (String, usize)> {
         let Ok((_, read)) = &self.0 else { return BTreeMap::new() };
@@ -350,6 +358,15 @@ impl Recent {
             Some((flow.id, (doubted(tr, told, doubtful), here)))
         };
         graph.flows().iter().filter_map(line).collect()
+    }
+}
+
+fn why(tr: &i18n::Tr<'_>, watched: &Watched) -> String {
+    match (watched.why, watched.count) {
+        (Why::Left, Some(n)) => tr.with("figures-watch-left", n),
+        (Why::Team, Some(n)) => tr.with("figures-watch-team", n),
+        (Why::Left, None) => tr.msg("figures-watch-left-masked"),
+        (Why::Team, None) => tr.msg("figures-watch-team-masked"),
     }
 }
 
@@ -450,12 +467,7 @@ fn tables(tr: &i18n::Tr<'_>, graph: &Graph, names: &Names, read: &Read, period: 
     let watch = to_watch(&screens).into_iter().filter_map(|watched| {
         let block = watched.block.get();
         let (flow, title, bar) = bars.get(&block)?.clone();
-        let why = match (watched.why, watched.count) {
-            (Why::Left, Some(n)) => tr.with("figures-watch-left", n),
-            (Why::Team, Some(n)) => tr.with("figures-watch-team", n),
-            (Why::Left, None) => tr.msg("figures-watch-left-masked"),
-            (Why::Team, None) => tr.msg("figures-watch-team-masked"),
-        };
+        let why = why(tr, &watched);
         Some(WatchView { flow, block, title, why, bar })
     });
     let watch = watch.collect();
