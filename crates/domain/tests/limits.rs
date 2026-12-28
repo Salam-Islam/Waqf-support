@@ -499,3 +499,10 @@ fn ac_p5_t12_flow_form_limit() {
 fn ac_p5_t6_withdrawals_have_their_own_limit() {
     assert_eq!((limits::BOT_PUBLISH_PER_DAY_MAX, limits::BOT_WITHDRAW_PER_DAY_MAX), (20, 20));
 }
+
+/// P2-T13c : une image d'article (16 Mio) écrite en hexadécimal tient dans une ligne de l'import.
+#[test]
+fn ac_p2_t13_import_line_holds_the_largest_row() {
+    assert_eq!(domain::limits::FULL_IMPORT_LINE_MAX_BYTES, 268_435_456);
+    assert_eq!(domain::limits::FULL_IMPORT_MANIFEST_MAX_BYTES, 1_048_576);
+}
