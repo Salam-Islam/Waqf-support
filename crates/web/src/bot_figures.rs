@@ -3,6 +3,7 @@
 //! nombres en tableaux. Semaines entières, petits nombres masqués (`domain::bot::figures`), tracés dans `bot_chart`. Lecture seule.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use askama::Template;
 use axum::extract::{RawQuery, State};
@@ -55,6 +56,8 @@ struct NodeView {
     block: u32,
     x: usize,
     y: usize,
+    /// Sans la sorte, pour tenir dans la carte ; `title` a les deux.
+    said: String,
     title: String,
     seen: String,
     more: usize,
@@ -100,6 +103,7 @@ struct WeekView {
     /// Le même sans l'année.
     short: String,
     values: Vec<(&'static str, &'static str, Option<u64>)>,
+    doubtful: bool,
 }
 
 /// Une période où au moins une visite est comptée.
@@ -174,7 +178,8 @@ fn scheme(reader: &Reader<'_>, shown: &BTreeMap<BlockId, Figures>, rtl: bool) ->
             block: node.id.get(),
             x: node.x,
             y: node.y,
-            title: reader.name(block).unwrap_or_else(|| reader.title(block)),
+            said: reader.said(block).unwrap_or_else(|| reader.title(block)),
+            title: reader.title(block),
             seen: figures
                 .seen
                 .map_or_else(|| reader.tr.msg("figures-visits-few"), |n| reader.tr.with("figures-visits", n)),
@@ -191,17 +196,20 @@ type Pick = fn(&Ends) -> Option<u64>;
 
 /// Les quatre mesures et leurs semaines.
 fn over_time(tr: &i18n::Tr<'_>, visits: &Visits, period: &Period) -> (Vec<Measure>, Vec<u64>, Vec<WeekView>) {
-    let measures: [(&str, &str, Pick); 4] = [
-        ("part-visites", "figures-seen", |ends| ends.seen),
+    let measures: Vec<(&'static str, &'static str, Pick)> = [
+        ("part-visites", "figures-seen", (|ends| ends.seen) as Pick),
         ("part-fini", "figures-ended-done", |ends| ends.done),
         ("part-equipe", "figures-ended-team", |ends| ends.team),
         ("part-parti", "figures-ended-left", |ends| ends.left),
-    ];
+    ]
+    .into_iter()
+    .filter(|(class, ..)| visits.ending || *class != "part-fini")
+    .collect();
     let along = |read: Pick| visits.weeks.iter().map(read).collect::<Vec<_>>();
     let highest = |values: &[Option<u64>]| values.iter().flatten().max().copied().unwrap_or_default();
     let common = measures.iter().skip(1).map(|(.., read)| highest(&along(*read))).max().unwrap_or_default();
     let common = bot_chart::step(common);
-    let views = measures.map(|(class, name, read)| {
+    let views = measures.iter().map(|&(class, name, read)| {
         let (values, total) = (along(read), read(&visits.total));
         let part = total.zip(visits.total.seen).filter(|_| class != "part-visites");
         Measure {
@@ -220,9 +228,10 @@ fn over_time(tr: &i18n::Tr<'_>, visits: &Visits, period: &Period) -> (Vec<Measur
             day,
             short,
             values: measures.iter().map(|(class, name, read)| (*class, *name, read(ends))).collect(),
+            doubtful: ends.doubtful,
         }
     });
-    (views.into(), bot_chart::ticks(common), weeks.collect())
+    (views.collect(), bot_chart::ticks(common), weeks.collect())
 }
 
 fn cells(tr: &i18n::Tr<'_>, figures: &Figures) -> Vec<Cell> {
@@ -247,19 +256,19 @@ fn cells(tr: &i18n::Tr<'_>, figures: &Figures) -> Vec<Cell> {
 
 /// `None` : rien de compté.
 fn tables(tr: &i18n::Tr<'_>, graph: &Graph, names: &Names, read: &Read, period: &Period) -> Option<Tables> {
-    let counts: Vec<Count> = read.weeks.iter().flatten().copied().collect();
+    let mut counts: BTreeMap<BlockId, Vec<Count>> = BTreeMap::new();
+    for count in read.weeks.iter().flat_map(|week| &week.counts) {
+        counts.entry(count.block).or_default().push(*count);
+    }
     if counts.is_empty() && read.requests.is_empty() {
         return None;
     }
     let mut screens: Vec<(BlockId, Totals, &[Event])> = Vec::new();
-    let (mut flows, mut entries) = (Vec::new(), Vec::new());
+    let mut flows = Vec::new();
     let mut bars: BTreeMap<u32, (u32, String, Bar)> = BTreeMap::new();
     for reader in graph.flows().iter().filter_map(|flow| Reader::new(graph, flow.id, names, tr)) {
         let (id, name) = (reader.flow.id.get(), reader.flow.name.as_str().to_owned());
         let sub = matches!(reader.flow.kind, FlowKind::Sub { .. });
-        if !sub {
-            entries.extend(bot_chart::entry(reader.flow));
-        }
         let (mut lines, mut shown): (Vec<Line>, BTreeMap<BlockId, Figures>) = (Vec::new(), BTreeMap::new());
         // Dans l'ordre du parcours, chacun une fois.
         for row in reader.plan() {
@@ -268,7 +277,8 @@ fn tables(tr: &i18n::Tr<'_>, graph: &Graph, names: &Names, read: &Read, period: 
             if !block.kind.is_screen() || shown.contains_key(&block.id) {
                 continue;
             }
-            let (totals, possible) = (Totals::of(block.id, &counts), possible(&block.kind));
+            let (totals, possible) =
+                (Totals::of(block.id, counts.get(&block.id).map_or(&[], Vec::as_slice)), possible(&block.kind));
             let figures = totals.shown(possible, read.requests.get(&block.id).copied().unwrap_or_default());
             bars.insert(block.id.get(), (id, title.clone(), bar(tr, &figures)));
             let cells = cells(tr, &figures);
@@ -291,11 +301,13 @@ fn tables(tr: &i18n::Tr<'_>, graph: &Graph, names: &Names, read: &Read, period: 
         Some(WatchView { flow, block, title, why, bar })
     });
     let watch = watch.collect();
-    let visits = visits(&entries, &read.weeks);
+    let ending =
+        screens.iter().any(|(.., possible)| possible.contains(&Event::Solved) || possible.contains(&Event::Listed));
+    let visits = visits(&read.weeks, ending);
     let (measures, ticks, weeks) = over_time(tr, &visits, period);
     flows.retain(|flow| !flow.lines.is_empty());
     let path = flows.iter().any(|flow| flow.scheme.is_some());
-    Some(Tables { measures, ticks, weeks, watch, flows, path, doubtful: visits.doubtful })
+    Some(Tables { measures, ticks, weeks, watch, flows, path, doubtful: visits.total.doubtful })
 }
 
 pub(crate) async fn page(
@@ -316,7 +328,9 @@ pub(crate) async fn page(
             None => None,
             Some(reports) => {
                 let (mut journal, mut conn) = (reports.acquire().await?, state.pool.acquire().await?);
-                Some(bot_stats::figures(&mut conn, &mut journal, &sees, &period).await?)
+                // Sans formulaire en marche, rien n'est gardé en mémoire : les versions se relisent.
+                let known = state.contact_form.as_ref().map(|desk| Arc::clone(&desk.counted)).unwrap_or_default();
+                Some(bot_stats::figures(&mut conn, &mut journal, &known, &sees, &period).await?)
             }
         };
         Ok::<_, ReadError>((period, shown, read))

@@ -818,8 +818,8 @@ async fn ac_p5_t8_figures_are_drawn() -> R {
     counters(&pool, 8, &[("shown", 50), ("next", 20), ("team", 20)]).await?;
     let html = figures(&app, &cookie, "?weeks=4", "fr").await?;
     let tile = html.split_once("<ul class=\"mesures\">").ok_or("mesures")?.1;
-    let numbers: Vec<_> = tile.split("<b>").skip(1).take(4).filter_map(|t| t.split_once('<')).map(|(n, _)| n).collect();
-    assert_eq!(numbers, ["150", "—", "30", "120"], "{html}");
+    let numbers: Vec<_> = tile.split("<b>").skip(1).take(3).filter_map(|t| t.split_once('<')).map(|(n, _)| n).collect();
+    assert_eq!(numbers, ["150", "30", "120"], "rien à terminer : {html}");
     assert_eq!(html.matches("80 %").count(), 1, "part des départs");
     // Deux semaines vides, puis 30 et 90 départs sur une échelle de 200.
     assert!(html.contains(r#"d="M250 85L350 55""#), "{html}");
@@ -827,8 +827,10 @@ async fn ac_p5_t8_figures_are_drawn() -> R {
         html.split_once("<svg class=\"chemin\"").and_then(|(_, rest)| rest.split_once("</section>")).ok_or("schéma")?.0;
     assert_eq!(scheme.matches("class=\"etape\"").count(), 2, "{scheme}");
     assert!(scheme.contains("150 visites") && scheme.contains("moins de 5 visites"), "{scheme}");
-    assert!(scheme.contains("Continuent : 80 ; Vont au formulaire : 30 ; Partent sans suite : 40"), "{scheme}");
+    assert!(scheme.contains("Continuent : 80 ; Vont au formulaire : 30 ; Partent sans suite : 40\""), "{scheme}");
     assert!(scheme.contains(r#"<rect class="part-equipe" x="533" width="200""#), "{scheme}");
+    assert!(scheme.contains("<bdi>Quel souci ?</bdi>"), "{scheme}");
+    assert!(html.contains("<th scope=\"col\">Vers le formulaire</th>") && !html.contains(">Terminées<"));
     let arabic = figures(&app, &cookie, "?weeks=4", "ar").await?;
     let first = |html: &str| {
         html.split_once("<foreignObject x=\"").and_then(|(_, r)| r.split_once('"')).map(|(x, _)| x.to_owned())
@@ -838,9 +840,22 @@ async fn ac_p5_t8_figures_are_drawn() -> R {
         (Some("0".to_owned()), Some("312".to_owned())),
         "en arabe, le chemin part de la droite"
     );
+    // Le bloc 3 aussi : 90 des 150 visites y vont, dont 3 au formulaire.
+    let third = "INSERT INTO bot_stats_daily VALUES (date_trunc('week', now() AT TIME ZONE 'UTC')::date - 1, 1, 'fr', 'site', 3, $1, $2)";
+    for (event, count) in [("shown", 90), ("next", 40), ("team", 3)] {
+        sqlx::query(third).bind(event).bind(count).execute(&pool).await?;
+    }
+    let html = figures(&app, &cookie, "?weeks=4", "fr").await?;
+    assert!(html.contains(r#"stroke-width="33""#) && html.contains(" ; Masqué\""), "{html}");
+    assert!(!html.contains("(douteux)") && !html.contains(">douteux<"));
     // Un nombre douteux se dit aussi dans le schéma.
     counters(&pool, 2, &[("shown", limits::BOT_COUNT_DAY_MAX)]).await?;
-    assert!(figures(&app, &cookie, "?weeks=4", "fr").await?.contains("5150 visites (douteux)"));
+    let html = figures(&app, &cookie, "?weeks=4", "fr").await?;
+    assert!(
+        html.contains("5150 visites (douteux)") && html.contains(r#"stroke-width="56""#),
+        "sans écraser les autres : {html}"
+    );
+    assert_eq!(html.matches("<span class=\"mark\">douteux</span>").count(), 2, "sa semaine et son écran");
     Ok(())
 }
 

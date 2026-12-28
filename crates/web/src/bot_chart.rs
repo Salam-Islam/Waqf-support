@@ -99,8 +99,8 @@ fn after(flow: &Flow, from: &Block) -> Vec<BlockId> {
     found
 }
 
-/// Le premier écran d'un parcours.
-pub(crate) fn entry(flow: &Flow) -> Option<BlockId> {
+/// Le premier écran de ce parcours même ; celui d'un sous-parcours a son schéma.
+fn entry(flow: &Flow) -> Option<BlockId> {
     let start = flow.blocks.iter().find(|block| matches!(block.kind, BlockKind::Start { .. }))?;
     after(flow, start).first().copied()
 }
@@ -110,7 +110,7 @@ pub(crate) struct Node {
     pub(crate) id: BlockId,
     pub(crate) x: usize,
     pub(crate) y: usize,
-    /// Suites non tracées.
+    /// Suites sans ruban : au-delà des plus visitées, ou déjà tracées sous un autre écran.
     pub(crate) more: usize,
 }
 
@@ -141,7 +141,9 @@ pub(crate) fn scheme(flow: &Flow, seen: &BTreeMap<BlockId, Option<u64>>, rtl: bo
         let Some(block) = flow.blocks.iter().find(|block| block.id == id) else { continue };
         let column = columns.get(&id).copied().unwrap_or_default();
         let mut own = Vec::new();
-        for target in after(flow, block) {
+        let targets = after(flow, block);
+        for target in &targets {
+            let target = *target;
             *origins.entry(target).or_default() += 1;
             if let Entry::Vacant(place) = columns.entry(target) {
                 place.insert(column + 1);
@@ -152,8 +154,8 @@ pub(crate) fn scheme(flow: &Flow, seen: &BTreeMap<BlockId, Option<u64>>, rtl: bo
         // Les plus visités d'abord, sinon l'ordre du parcours.
         own.sort_by_key(|id| std::cmp::Reverse(visits(id)));
         let most = if column == 0 { own.len() } else { limits::BOT_FIGURES_NEXT_MAX };
-        let more = own.len().saturating_sub(most);
         own.truncate(most);
+        let more = targets.len().saturating_sub(own.len());
         kept.insert(id, (own, more));
     }
     // Chaque écran sans suite tracée prend un rang ; les autres se placent au milieu des leurs. Parcours en profondeur : un écran
@@ -277,16 +279,17 @@ mod tests {
         let seen = counts.iter().map(|(id, n)| Ok((BlockId::new(*id)?, *n))).collect::<R<BTreeMap<_, _>>>()?;
         let drawn = scheme(flow, &seen, false).ok_or("schéma")?;
         let nodes: Vec<_> = drawn.nodes.iter().map(|n| (n.id.get(), n.x, n.y, n.more)).collect();
-        // 5, masqué, est le moins visité : il n'est pas tracé, mais compté.
+        // 5, masqué, est le moins visité, et 4 est tracé sous le premier écran : comptés, sans ruban.
         assert_eq!(
             nodes,
-            [(2, 0, 184, 0), (3, 312, 92, 1), (4, 312, 276, 0), (8, 624, 0, 0), (6, 624, 92, 0), (9, 624, 184, 0)]
+            [(2, 0, 184, 0), (3, 312, 92, 2), (4, 312, 276, 0), (8, 624, 0, 0), (6, 624, 92, 0), (9, 624, 184, 0)]
         );
         assert_eq!((drawn.width, drawn.height), (848, 352));
         // 4 se joint de deux écrans : un trait, sans largeur.
         let widths: Vec<_> = drawn.ribbons.iter().map(|r| r.width).collect();
         assert_eq!(widths, [28, 1, 14, 5, 2]);
         assert_eq!(drawn.ribbons.first().map(|r| r.path.as_str()), Some("M224 222C268 222 268 130 312 130"));
+        assert_eq!(drawn.ribbons.get(1).map(|r| r.path.as_str()), Some("M224 236C268 236 268 314 312 314"));
         let turned = scheme(flow, &seen, true).ok_or("schéma")?;
         assert_eq!(turned.nodes.first().map(|n| n.x), Some(624));
         assert_eq!(turned.ribbons.first().map(|r| r.path.as_str()), Some("M624 222C580 222 580 130 536 130"));

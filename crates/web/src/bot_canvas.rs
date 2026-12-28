@@ -289,18 +289,23 @@ impl<'a> Reader<'a> {
         format!("{} {}", self.tr.msg("canvas-exit"), exit + 1)
     }
 
+    /// Son nom, sinon ce qu'il dit ; `None` : il n'a que sa sorte.
+    pub(crate) fn said(&self, block: &Block) -> Option<String> {
+        self.name(block).or_else(|| {
+            let parts = self.body(&block.kind)?;
+            let written = !parts.is_empty();
+            Some(if written {
+                parts.into_iter().map(|part| part.text).collect()
+            } else {
+                self.tr.msg("canvas-to-write")
+            })
+        })
+    }
+
     /// Un bloc en une ligne : sa sorte, puis le début de ce qu'il dit.
     pub(crate) fn title(&self, block: &Block) -> String {
         let kind = self.face(&block.kind).1;
-        let said = if let Some(name) = self.name(block) {
-            name
-        } else {
-            match self.body(&block.kind) {
-                None => return kind,
-                Some(parts) if parts.is_empty() => self.tr.msg("canvas-to-write"),
-                Some(parts) => parts.into_iter().map(|part| part.text).collect(),
-            }
-        };
+        let Some(said) = self.said(block) else { return kind };
         match said.char_indices().nth(EXCERPT) {
             Some((end, _)) => format!("{kind} : {}…", said.get(..end).unwrap_or_default().trim_end()),
             None => format!("{kind} : {said}"),

@@ -3,12 +3,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use domain::Timestamp;
+use domain::bot::Label;
 use domain::bot::count::Event::{self, Listed, Next, Shown, Solved, Team};
 use domain::bot::figures::{
-    Count, Ends, Exit, Figures, Origin, Release, Totals, Watched, Why, same_numbering, to_watch, visits,
+    Count, Ends, Exit, Figures, Origin, Release, Totals, Visits, Watched, Week, Why, entries, same_numbering, to_watch,
+    visits,
 };
-use domain::bot::graph::BlockId;
+use domain::bot::graph::{Block, BlockId, BlockKind, Channel, Flow, FlowId, FlowKind, Graph, Trigger};
 use domain::report_mask::Share;
+use proptest::prelude::*;
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -167,60 +170,137 @@ fn ac_p5_t8_import_starts_new_figures() -> R {
     Ok(())
 }
 
-/// Une semaine : [commencées au bloc 1, terminées, vers le formulaire].
-fn week([seen, done, team]: [u64; 3]) -> R<Vec<Count>> {
+/// Une semaine : [commencées, terminées, vers le formulaire].
+fn week([begun, done, team]: [u64; 3]) -> R<Week> {
     let count = |block, event, count| -> R<_> { Ok(Count { block: id(block)?, event, count, capped: false }) };
-    // Le bloc 2 est vu au milieu d'une visite : il n'en commence pas une.
-    Ok(vec![
-        count(1, Shown, seen)?,
-        count(2, Shown, 900)?,
-        count(1, Next, 900)?,
-        count(2, Solved, done)?,
-        count(2, Team, team)?,
-    ])
+    // Les écrans vus au milieu d'une visite n'en commencent pas une.
+    let counts = vec![count(2, Shown, 900)?, count(1, Next, 900)?, count(2, Solved, done)?, count(2, Team, team)?];
+    Ok(Week { begun, counts })
 }
 
 fn ends(cells: [u64; 4]) -> Ends {
     let [seen, done, team, left] = cells.map(|n| (n > 0).then_some(n));
-    Ends { seen, done, team, left }
+    Ends { seen, done, team, left, doubtful: false }
+}
+
+/// Lignes puis total, comme à l'écran.
+fn rows(told: &Visits) -> Vec<[Option<u64>; 4]> {
+    told.weeks.iter().chain([&told.total]).map(|e| [e.seen, e.done, e.team, e.left]).collect()
 }
 
 /// Une visite commence au premier écran, et finit d'une seule façon.
 #[test]
 fn ac_p5_t8_visits_by_week() -> R {
     let mut weeks = vec![week([100, 40, 30])?, week([50, 20, 10])?];
-    weeks.push(vec![Count { block: id(2)?, event: Listed, count: 5, capped: false }]);
-    let told = visits(&[id(1)?], &weeks);
+    let listed = Count { block: id(2)?, event: Listed, count: 5, capped: true };
+    weeks.push(Week { begun: 0, counts: vec![listed] });
+    let told = visits(&weeks, true);
     assert_eq!(told.weeks.first(), Some(&ends([100, 40, 30, 30])));
     assert_eq!(told.weeks.get(1), Some(&ends([50, 20, 10, 20])));
-    assert_eq!((told.total, told.doubtful), (ends([150, 65, 40, 50]), false));
-    if let Some(count) = weeks.last_mut().and_then(|week| week.last_mut()) {
-        count.capped = true;
-    }
-    assert!(visits(&[id(1)?], &weeks).doubtful);
+    assert_eq!(told.weeks.get(2), Some(&Ends { doubtful: true, ..ends([0, 5, 0, 0]) }), "la semaine plafonnée le dit");
+    assert_eq!(told.total, Ends { doubtful: true, ..ends([150, 65, 40, 50]) });
     Ok(())
 }
 
-/// Aucun petit nombre ne se retrouve par le total de sa semaine, ni par celui de la période.
+/// Un petit nombre ne se retrouve ni par le total de sa semaine, ni par celui de la période.
 #[test]
 fn ac_p5_t8_no_line_gives_a_masked_number() -> R {
     // 3 visites vers le formulaire la deuxième semaine, et aucune autre petite case.
-    let told = visits(&[id(1)?], &[week([100, 40, 30])?, week([60, 40, 3])?, week([90, 30, 20])?]);
-    let rows: Vec<[Option<u64>; 4]> =
-        told.weeks.iter().chain([&told.total]).map(|e| [e.seen, e.done, e.team, e.left]).collect();
-    assert_eq!(rows.get(1), Some(&[Some(60), Some(40), None, None]), "la plus petite de sa ligne se masque avec elle");
-    let hidden = |cells: Vec<Option<u64>>| cells.iter().filter(|n| n.is_none()).count();
-    for row in &rows {
-        assert_ne!(hidden(row.to_vec()), 1, "{rows:?}");
-    }
-    for column in 0..4 {
-        assert_ne!(hidden(rows.iter().filter_map(|row| row.get(column).copied()).collect()), 1, "{rows:?}");
-    }
+    let told = visits(&[week([100, 40, 30])?, week([60, 40, 3])?, week([90, 30, 20])?], true);
+    assert_eq!(
+        rows(&told).get(1),
+        Some(&[Some(60), Some(40), None, None]),
+        "la plus petite de sa ligne se masque avec elle"
+    );
     assert_eq!(told.total.seen, Some(250));
-    // Une case vide n'apprend rien : ses voisines restent.
-    let none = visits(&[id(1)?], &[week([100, 70, 30])?, week([50, 20, 30])?]);
+    // La semaine à zéro se lit dans sa ligne : elle ne couvre pas le 1 de la suivante.
+    let told = visits(&[week([88, 10, 12])?, week([90, 6, 7])?, week([67, 8, 0])?, week([120, 0, 1])?], true);
+    let team: Vec<_> = rows(&told).iter().map(|[_, _, team, _]| *team).collect();
+    assert_eq!(team, [Some(12), None, None, None, Some(20)]);
+    // Un zéro seul n'apprend rien d'un petit nombre : ses voisines restent.
+    let none = visits(&[week([100, 70, 30])?, week([50, 20, 30])?], true);
     assert_eq!(none.total, ends([150, 90, 60, 0]));
     // Rien que des petits nombres.
-    assert_eq!(visits(&[id(1)?], &[week([3, 1, 1])?]).total, Ends::default());
+    assert_eq!(visits(&[week([3, 1, 1])?], true).total, Ends::default());
+    Ok(())
+}
+
+/// Un bot qui n'offre pas de terminer : cette mesure est sans objet, et ne peut pas en couvrir une autre.
+#[test]
+fn ac_p5_t8_no_way_to_end_hides_nothing() -> R {
+    let told = visits(&[week([100, 0, 3])?], false);
+    assert!(!told.ending);
+    assert_eq!(told.total, ends([100, 0, 0, 0]), "97 parties diraient 3 au formulaire");
+    assert!(visits(&[week([100, 9, 30])?], false).ending, "une version passée l'offrait");
+    assert!(visits(&[week([100, 0, 30])?], true).ending);
+    Ok(())
+}
+
+proptest! {
+    /// Une case masquée se calcule si et seulement si, dans le graphe des lignes et des colonnes reliées par les cases masquées, elle est
+    /// le seul passage entre les deux siennes. Aucune case de 1 à 4 ne l'est.
+    #[test]
+    fn ac_p5_t8_no_small_number_can_be_worked_out(
+        weeks in prop::collection::vec((0_u64..40, 0_u64..12, 0_u64..12), 1..14),
+        ending in any::<bool>(),
+    ) {
+        let begun = |(left, done, team): &(u64, u64, u64)| [left + done + team, *done, *team];
+        let weeks = weeks.iter().map(|cells| week(begun(cells))).collect::<R<Vec<_>>>();
+        let weeks = weeks.map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let told = visits(&weeks, ending);
+        let mut real: Vec<[u64; 4]> = weeks.iter().map(|week| {
+            let of = |event| week.counts.iter().filter(|c| c.event == event).map(|c| c.count).sum::<u64>();
+            [week.begun, of(Solved), of(Team), week.begun - of(Solved) - of(Team)]
+        }).collect();
+        real.push([0, 1, 2, 3].map(|column| real.iter().map(|row| row[column]).sum()));
+        let shown = rows(&told);
+        let columns: Vec<usize> = (0..4).filter(|column| told.ending || *column != 1).collect();
+        let hidden: Vec<(usize, usize)> = (0..real.len())
+            .flat_map(|row| columns.iter().map(move |column| (row, *column)))
+            .filter(|(row, column)| shown[*row][*column].is_none())
+            .collect();
+        for cell in &hidden {
+            // De sa ligne, atteindre sa colonne sans passer par elle.
+            let (mut lines, mut across) = (vec![cell.0], Vec::new());
+            for _ in 0..hidden.len() {
+                for (row, column) in hidden.iter().filter(|other| *other != cell) {
+                    if lines.contains(row) && !across.contains(column) { across.push(*column); }
+                    if across.contains(column) && !lines.contains(row) { lines.push(*row); }
+                }
+            }
+            let n = real[cell.0][cell.1];
+            prop_assert!(across.contains(&cell.1) || n == 0 || n >= 5, "{n} en {cell:?} : {shown:?}");
+        }
+    }
+}
+
+/// Une visite commence au premier écran, même quand le parcours commence par un sous-parcours.
+#[test]
+fn ac_p5_t8_visits_begin_in_a_sub_flow() -> R {
+    let block = |n, kind| -> R<_> { Ok(Block { id: id(n)?, kind }) };
+    let to = |n| -> R<_> { Ok(Some(id(n)?)) };
+    let flow = |n, kind, blocks| -> R<_> { Ok(Flow { id: FlowId::new(n)?, name: Label::parse("P")?, kind, blocks }) };
+    let site = || {
+        let channels = [Channel::Site].into();
+        FlowKind::Main(Trigger { channels, locales: Vec::new(), paths: Vec::new() })
+    };
+    let graph = Graph::new(vec![
+        flow(1, site(), vec![block(1, BlockKind::Start { next: to(2)? })?, block(2, BlockKind::Team)?])?,
+        flow(
+            2,
+            FlowKind::Default,
+            vec![
+                block(3, BlockKind::Start { next: to(4)? })?,
+                block(4, BlockKind::GoTo { flow: FlowId::new(3)?, exits: vec![to(5)?] })?,
+                block(5, BlockKind::Team)?,
+            ],
+        )?,
+        flow(
+            3,
+            FlowKind::Sub { exits: vec![Label::parse("Fini")?] },
+            vec![block(6, BlockKind::Start { next: to(7)? })?, block(7, BlockKind::Team)?],
+        )?,
+    ])?;
+    assert_eq!(entries(&graph), BTreeSet::from([id(2)?, id(7)?]));
     Ok(())
 }
