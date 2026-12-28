@@ -107,11 +107,11 @@ async fn ac_p3_t2_form_speaks_the_language_of_the_site() -> R {
     let app = app(&[])?;
     for (uri, browser, lang, dir, title) in [
         (FORM, "fr", "fr", "ltr", "Écrire au support"),
-        (FORM, "ar-MA,ar;q=0.9", "ar", "rtl", "راسل فريق الدعم"),
+        (FORM, "ar-MA,ar;q=0.9", "ar", "rtl", "راسلوا فريق الدعم"),
         (FORM, "de", "fr", "ltr", "Écrire au support"),
-        ("/w/v1/form?lang=ar", "fr", "ar", "rtl", "راسل فريق الدعم"),
+        ("/w/v1/form?lang=ar", "fr", "ar", "rtl", "راسلوا فريق الدعم"),
         ("/w/v1/form?x=1&lang=en", "ar", "en", "ltr", "Write to support"),
-        ("/w/v1/form?lang=xx", "ar", "ar", "rtl", "راسل فريق الدعم"),
+        ("/w/v1/form?lang=xx", "ar", "ar", "rtl", "راسلوا فريق الدعم"),
     ] {
         let (status, _, html) = get(&app, uri, browser).await?;
         assert_eq!(status, StatusCode::OK);

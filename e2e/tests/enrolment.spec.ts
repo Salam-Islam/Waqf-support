@@ -4250,7 +4250,7 @@ test("ac_p1_t22_banner_after_each_gesture", async ({ browser }, info) => {
   // champ, avec le geste inverse et la suivante. « Continuer ici » rend le champ et son texte. Tout au clavier, sans erreur.
   const words = {
     fr: { resolved: "Demande résolue.", paused: "Demande en pause.", anyway: "Résoudre sans répondre" },
-    ar: { resolved: "تمت معالجة الطلب.", paused: "تم تأجيل الطلب.", anyway: "إنهاء دون رد" },
+    ar: { resolved: "تم إنهاء الطلب.", paused: "تم تأجيل الطلب.", anyway: "إنهاء دون رد" },
   };
   for (const language of ["fr", "ar"] as const) {
     const number = replyableConversation(`Bandeau ${language}`);
@@ -6905,7 +6905,7 @@ test("ac_p2_t34_organisation_page_e2e", async ({ browser }, info) => {
 test("ac_p2_t35_tool_name_page_e2e", async ({ browser }, info) => {
   // P2-T35a (F-ADMIN-3) : le nom de l'outil changé au clavier, lu aussitôt dans le titre de l'onglet, puis par un visiteur ;
   // vidé, celui d'origine revient. Nom inventé.
-  const words = { fr: { long: "Texte trop long", origin: "Waqf Support" }, ar: { long: "النص طويل جدا", origin: "دعم الوقف" } } as const;
+  const words = { fr: { long: "Texte trop long", origin: "Waqf Support" }, ar: { long: "النص طويل جدًا", origin: "دعم الوقف" } } as const;
   for (const [language, colorScheme, width] of [["fr", "light", 1280], ["ar", "dark", 390]] as const) {
     const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
     const problems: string[] = [];

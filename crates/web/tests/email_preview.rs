@@ -174,7 +174,7 @@ async fn ac_p1_t19c_preview_shows_the_email_in_an_isolated_frame() -> R<()> {
     assert_eq!(ask(&app, n, &agent, "وعليكم السلام").await?.status, StatusCode::OK);
     let shown = frame(&app, n, &agent).await?;
     assert!(shown.body.starts_with("<!DOCTYPE html>\n<html lang=\"ar\" dir=\"rtl\">"), "{}", shown.body);
-    assert!(shown.body.contains("رسالتك:"), "{}", shown.body);
+    assert!(shown.body.contains("رسالتكم:"), "{}", shown.body);
     Ok(())
 }
 
