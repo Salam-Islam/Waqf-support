@@ -6922,3 +6922,35 @@ test("ac_p2_t8b_erase_screen_e2e", async ({ browser }, info) => {
   await expect(page.locator("#main")).not.toContainText("Safia");
   expect(problems).toEqual([]);
 });
+
+test("ac_p2_t37_public_page_e2e", async ({ browser }, info) => {
+  // P2-T37a (F-ADMIN-1) : la page « Site public », au clavier.
+  const words = {
+    fr: { title: "Site public" },
+    ar: { title: "الموقع العام" },
+  } as const;
+  for (const [language, colorScheme, width] of [
+    ["fr", "light", 1280], ["ar", "dark", 1280], ["fr", "dark", 390], ["ar", "light", 390],
+  ] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    const w = words[language];
+    const name = `p2-t37-${language}-${colorScheme}-${width}`;
+    const errors: string[] = [];
+    tab.on("pageerror", (err) => errors.push(err.message));
+    const sound = async (screen: string) => {
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} ${screen} : rien ne déborde`).toBe(true);
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${name} ${screen} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await tab.screenshot({ path: info.outputPath(`${name}-${screen}.png`), fullPage: true });
+    };
+    await tab.goto("/admin");
+    await tab.locator('main a[href="/admin/public#centre-aide"]').press("Enter");
+    await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
+    await sound("page");
+    await tab.locator("#centre-aide form button").press("Enter");
+    await expect(tab.locator("#centre-aide").getByRole("status")).toBeVisible();
+    await sound("enregistre");
+    expect(errors, name).toEqual([]);
+    await context.close();
+  }
+});

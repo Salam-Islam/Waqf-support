@@ -39,6 +39,7 @@ pub mod parsed;
 pub mod ports;
 pub mod presence;
 pub mod proof_of_work;
+pub mod public_site;
 pub mod quote;
 pub mod reconcile;
 pub mod reply;

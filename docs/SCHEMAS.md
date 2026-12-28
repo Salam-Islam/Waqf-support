@@ -915,6 +915,8 @@ erDiagram
     boolean routing_on
     bigint tool_version
     organisation_line tool_name
+    bigint help_version
+    text help_center
   }
   routing_rules {
     uuid id PK

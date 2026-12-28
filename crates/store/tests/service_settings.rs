@@ -570,3 +570,17 @@ async fn ac_p2_t36_overview_counts_what_is_in_use() -> R {
     assert_eq!(service_settings::overview(&pool).await?, expected);
     Ok(())
 }
+
+/// P2-T37a : la base refuse un état inconnu, ou jamais enregistré.
+#[tokio::test]
+async fn ac_p2_t37_database_refuses_bad_switches() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let update = async |set: &str| {
+        sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE service_settings SET {set}"))).execute(&pool).await
+    };
+    for bad in ["help_center = 'preview'", "help_version = 1", "help_version = 1, help_center = 'ouvert'"] {
+        assert_eq!(sqlstate(update(bad).await)?.as_deref(), Some(CHECK_VIOLATION), "{bad}");
+    }
+    update("help_version = 1, help_center = 'preview'").await?;
+    Ok(())
+}

@@ -233,7 +233,8 @@ fn log_help_center(mode: web::HelpCenter) {
 
 /// Le réglage `help_center` de la configuration.
 fn help_center(config: &Config) -> Result<web::HelpCenter> {
-    Ok(config.help_center.as_deref().map(web::HelpCenter::parse).transpose()?.unwrap_or_default())
+    let Some(value) = config.help_center.as_deref() else { return Ok(web::HelpCenter::default()) };
+    web::HelpCenter::parse(value).context("help_center doit valoir \"off\", \"preview\" ou \"public\"")
 }
 
 /// Le réglage `bot_source` de la configuration.
@@ -1468,7 +1469,6 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     });
     let acks = auto_acks(&config)?;
     let help = help_center(&config)?;
-    log_help_center(help);
     let contact_form = contact_form(&config)?;
     let bot = bot_source(&config)?;
     let bot_second = bot_second_person(&config)?;
@@ -1494,6 +1494,12 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     let pool = store::setup::app_pool_options().connect_lazy_with(options);
     check_mailboxes_at_startup(&pool, &config).await?;
     check_privacy_at_startup(&pool, &config).await?;
+    // Avant la première page : un centre d'aide éteint à l'écran ne se montre pas, même un instant.
+    if let Err(error) = live.reload(&pool).await {
+        live.hold_public();
+        tracing::warn!(%error, "réglages non lus au démarrage : centre d'aide fermé en attendant");
+    }
+    log_help_center(live.site().help.unwrap_or(help));
     // Version du bot contrôlée au démarrage (BOT §8, X38) : réécrite en base ou lien sorti de la liste, le bot est arrêté
     // avec une alerte. Le journal d'audit se lit avec `app_ro` quand son secret est là ; sinon, empreintes seules. Comme
     // le contrôle du rôle, une base injoignable n'empêche pas le service de démarrer : avertissement seulement.

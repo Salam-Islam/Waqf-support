@@ -52,7 +52,8 @@ const CACHE: &str = "public, max-age=300";
 
 /// L'état du centre d'aide public, commun à toutes les requêtes.
 pub(crate) struct Help {
-    pub(crate) mode: HelpCenter,
+    /// L'état du serveur, tant que rien n'est enregistré à l'écran (`AppState::help_center`).
+    pub(crate) server: HelpCenter,
     pub(crate) pages: Gate,
     images: Gate,
     /// Visites du parcours du bot (P5-T4) : elles n'usent pas la limite des articles.
@@ -80,9 +81,9 @@ pub(crate) struct Help {
 }
 
 impl Help {
-    pub(crate) fn new(mode: HelpCenter) -> Self {
+    pub(crate) fn new(server: HelpCenter) -> Self {
         Self {
-            mode,
+            server,
             pages: Gate { ips: RateLimiter::help_pages(), networks: RateLimiter::help_pages_prefix() },
             images: Gate { ips: RateLimiter::help_images(), networks: RateLimiter::help_images_prefix() },
             bot: Gate { ips: RateLimiter::help_pages(), networks: RateLimiter::help_pages_prefix() },
@@ -274,7 +275,7 @@ pub(crate) async fn image(
 ) -> Response {
     let id = path.ok().and_then(|Path(id)| parse_address(&format!("/media/{id}")));
     let Some(id) = id else { return StatusCode::NOT_FOUND.into_response() };
-    let mode = state.help.mode;
+    let mode = state.help_center();
     let open = Open {
         help: mode != HelpCenter::Off,
         bot: state.contact_form.is_some() && matches!(state.bot, Some(Source::Live(_))),

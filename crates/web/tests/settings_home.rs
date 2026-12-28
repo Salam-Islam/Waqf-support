@@ -206,7 +206,7 @@ async fn ac_p2_t36_state_read_without_opening() -> R {
         ("/admin/tags", "0 en service"),
         ("/admin/emails", "Aucun"),
         ("Formulaire de contact", "Éteint (se règle sur le serveur)"),
-        ("Centre d&#39;aide", "Éteint (se règle sur le serveur)"),
+        ("#centre-aide", "Éteint"),
         (">Bot<", "Éteint (se règle sur le serveur)"),
     ] {
         let line = line(&html, mark)?;
@@ -248,8 +248,8 @@ async fn ac_p2_t36_state_read_without_opening() -> R {
         [(HelpCenter::Preview, "Visible, caché des moteurs de recherche"), (HelpCenter::Public, "Public")]
     {
         let app = web::router_with_help(settings()?, pool.clone(), clock()?, mode)?;
-        let line = line(&get(&app, HOME, &owner, "fr").await?.1, "Centre d&#39;aide")?;
-        assert!(line.ends_with(&format!("{state} (se règle sur le serveur)")), "{line}");
+        let line = line(&get(&app, HOME, &owner, "fr").await?.1, "#centre-aide")?;
+        assert!(line.ends_with(state), "{line}");
     }
     let form = || -> R<ContactForm> {
         let from = EmailAddress::parse("support@example.org")?;

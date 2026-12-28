@@ -855,10 +855,10 @@ async fn ac_p4_t2_stylesheet_small_and_on_tokens() -> R {
 #[test]
 fn ac_p4_t2_help_center_values() -> R {
     for (value, mode) in [("off", HelpCenter::Off), ("preview", HelpCenter::Preview), ("public", HelpCenter::Public)] {
-        assert_eq!(HelpCenter::parse(value)?, mode);
+        assert_eq!((HelpCenter::parse(value), mode.as_str()), (Some(mode), value));
     }
     for bad in ["", "Public", "on"] {
-        assert!(HelpCenter::parse(bad).is_err(), "{bad}");
+        assert_eq!(HelpCenter::parse(bad), None, "{bad}");
     }
     Ok(())
 }
