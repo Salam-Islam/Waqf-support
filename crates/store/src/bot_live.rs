@@ -589,9 +589,9 @@ async fn check_once(
 }
 
 /// origine, langues, textes, empreinte du contenu, empreinte de l'enregistrement, note, auteur.
-type VersionRow = (String, Vec<String>, String, Vec<u8>, Vec<u8>, String, Option<String>);
+pub(crate) type VersionRow = (String, Vec<String>, String, Vec<u8>, Vec<u8>, String, Option<String>);
 
-async fn version_row(conn: &mut PgConnection, number: i64) -> Result<VersionRow, BotStoreError> {
+pub(crate) async fn version_row(conn: &mut PgConnection, number: i64) -> Result<VersionRow, BotStoreError> {
     Ok(sqlx::query_as(
         "SELECT origin, languages, texts, content_digest, record_digest, note, author_id::text
          FROM bot_versions WHERE number = $1",
@@ -629,6 +629,20 @@ fn verdict(
     allowed: &AllowedLinks,
     audit: Option<Option<(String, String, Option<String>)>>,
 ) -> Result<GraphExchange, LoadCause> {
+    intact(row, number, audit)?;
+    match bot_format::read_graph_file(row.2.as_bytes(), allowed) {
+        Ok(exchange) => Ok(exchange),
+        Err(FormatError::Response(ResponseError::LinkNotAllowed)) => Err(LoadCause::LinkRefused),
+        Err(_) => Err(LoadCause::Unreadable),
+    }
+}
+
+/// Les empreintes de la ligne, recalculées, et celles du journal d'audit : `Tampered` si une ne correspond pas.
+pub(crate) fn intact(
+    row: &VersionRow,
+    number: i64,
+    audit: Option<Option<(String, String, Option<String>)>>,
+) -> Result<(), LoadCause> {
     let (origin, languages, texts, content, record, note, author) = row;
     let codes: Vec<&str> = languages.iter().map(String::as_str).collect();
     let recomputed = content_of(&codes, texts.as_bytes());
@@ -643,9 +657,5 @@ fn verdict(
             return Err(LoadCause::Tampered);
         }
     }
-    match bot_format::read_graph_file(texts.as_bytes(), allowed) {
-        Ok(exchange) => Ok(exchange),
-        Err(FormatError::Response(ResponseError::LinkNotAllowed)) => Err(LoadCause::LinkRefused),
-        Err(_) => Err(LoadCause::Unreadable),
-    }
+    Ok(())
 }

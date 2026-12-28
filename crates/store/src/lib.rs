@@ -17,6 +17,7 @@ pub mod bot;
 pub mod bot_approval;
 pub mod bot_entries;
 pub mod bot_exchange;
+pub mod bot_fix;
 pub mod bot_history;
 pub mod bot_key;
 pub mod bot_layout;

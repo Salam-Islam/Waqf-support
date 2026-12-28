@@ -35,6 +35,7 @@ mod bot_events;
 mod bot_faults;
 mod bot_fields;
 mod bot_figures;
+mod bot_fix;
 mod bot_flows;
 mod bot_gesture;
 mod bot_history;
@@ -625,6 +626,8 @@ fn build(
             "/bot/changes/{part}",
             post(bot_take_back::take).layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)),
         )
+        .route("/bot/fix/{element}", get(bot_fix::page))
+        .route("/bot/fix", post(bot_fix::put).layer(DefaultBodyLimit::max(limits::BOT_PUBLISH_MAX_BYTES)))
         .route("/bot/confirm", post(bot_discarded::confirm).layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)))
         .route(
             "/bot/discarded/{id}",

@@ -4,7 +4,7 @@
 //! relecture ; ici, seulement ce qui s'affiche.
 
 use crate::admin_bot_rules::in_force;
-use crate::bot_take_back;
+use crate::{bot_fix, bot_take_back};
 use askama::Template;
 use axum::Json;
 use axum::extract::{RawQuery, State};
@@ -226,7 +226,7 @@ fn speaks(served: &[Locale], code: &str) -> bool {
 }
 
 /// Un texte dans une langue non servie est signé avec le reste, mais personne ne le verra : la page le dit.
-fn mark_unserved(changes: &mut [Change], served: &[Locale], tr: &Tr<'_>) {
+pub(crate) fn mark_unserved(changes: &mut [Change], served: &[Locale], tr: &Tr<'_>) {
     for line in changes.iter_mut().flat_map(|change| &mut change.lines) {
         if line.lang.as_ref().is_some_and(|lang| !speaks(served, &lang.code)) {
             line.label = tr.with("publish-unserved", line.label.as_str());
@@ -238,7 +238,7 @@ fn mark_unserved(changes: &mut [Change], served: &[Locale], tr: &Tr<'_>) {
 const NOTE_TITLES: usize = 3;
 
 /// La note proposée : les premiers éléments changés. Vide si elle ne suit pas les règles d'une note.
-fn note(changes: &[Change], tr: &Tr<'_>) -> String {
+pub(crate) fn note(changes: &[Change], tr: &Tr<'_>) -> String {
     if changes.is_empty() {
         return String::new();
     }
@@ -250,7 +250,7 @@ fn note(changes: &[Change], tr: &Tr<'_>) -> String {
 }
 
 /// Ce que l'accord d'une deuxième personne demande de lire ; `None` : la personne qui lit suffit, d'après son rôle.
-fn second(ready: &Ready, (policy, reader): (SecondPersonPolicy, Role)) -> Option<Vec<&'static str>> {
+pub(crate) fn second(ready: &Ready, (policy, reader): (SecondPersonPolicy, Role)) -> Option<Vec<&'static str>> {
     let Ready::Yes { second, .. } = ready else { return None };
     let reasons = match second {
         None => vec!["publish-second-unknown"],
@@ -408,6 +408,12 @@ pub(crate) fn sheet(state: &AppState, read: Read, principal: &Principal, tr: &Tr
     if let (Some(old), Some(version), Ok(_)) = (old, p.version, can_edit_bot(principal)) {
         bot_take_back::offer(&mut sheet, version, (&old.graph, graph));
     }
+    // Un changement parmi d'autres, ou que d'autres retiennent : il peut partir sans eux.
+    if let (Some(old), Some(_)) = (old, reader)
+        && (sheet.changes.len() > 1 || matches!(sheet.go, Go::Blocked(_)))
+    {
+        bot_fix::offer(&mut sheet.changes, old, graph);
+    }
     Ok(sheet)
 }
 
@@ -460,6 +466,7 @@ fn failure(error: &BotStoreError) -> (StatusCode, Option<&'static str>) {
         | BotStoreError::NoDraft
         | BotStoreError::Conflict
         | BotStoreError::Changed
+        | BotStoreError::Alone
         | BotStoreError::NotReady
         | BotStoreError::Redacted
         | BotStoreError::TooLarge => return (StatusCode::CONFLICT, None),
@@ -664,6 +671,7 @@ mod tests {
         for (error, said) in [
             (BotStoreError::Conflict, conflict(None)),
             (BotStoreError::Changed, conflict(None)),
+            (BotStoreError::Alone, conflict(None)),
             (BotStoreError::NotReady, conflict(None)),
             (BotStoreError::NoDraft, conflict(None)),
             (BotStoreError::KeyLocked, conflict(Some("locked"))),
@@ -693,6 +701,7 @@ mod tests {
                 lines: vec![],
                 quiet: "",
                 take: None,
+                alone: None,
             })
         };
         let some = |n: u32| (1..=n).map(change).collect::<R<Vec<_>>>();

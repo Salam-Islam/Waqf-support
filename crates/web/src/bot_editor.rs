@@ -9,7 +9,8 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{
-    CanFollowBot, CanSeeBot, Principal, can_administer_bot, can_edit_bot, can_follow_bot, can_handle_lists, can_see_bot,
+    CanFollowBot, CanSeeBot, Principal, can_administer_bot, can_edit_bot, can_follow_bot, can_handle_lists,
+    can_publish_bot, can_see_bot,
 };
 use domain::bot::Label;
 use domain::bot::graph::risk::Shown as Side;
@@ -226,6 +227,8 @@ struct Page<'a> {
     can_import: bool,
     /// Les textes et réglages du panneau sont des champs.
     edits: bool,
+    /// Version en ligne, et la personne peut en retirer un sujet (D11).
+    withdraws: bool,
     /// Bot vide, et la personne peut le commencer.
     starts: bool,
     /// Ce que la palette offre dans ce parcours.
@@ -482,6 +485,7 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
             preview,
             can_import,
             edits,
+            withdraws: live && can_publish_bot(principal).is_ok(),
             starts,
             news,
             steps,

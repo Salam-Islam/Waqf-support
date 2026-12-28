@@ -488,3 +488,9 @@ fn ac_p5_t7_layout_limit_matches_migration() {
 fn ac_p5_t12_flow_form_limit() {
     assert_eq!(limits::BOT_FLOW_FORM_MAX_BYTES, 16_384); // 16 Kio, P5-T12a
 }
+
+/// Sujets retirés : autant que les mises en ligne, comptés à part (BOT §6).
+#[test]
+fn ac_p5_t6_withdrawals_have_their_own_limit() {
+    assert_eq!((limits::BOT_PUBLISH_PER_DAY_MAX, limits::BOT_WITHDRAW_PER_DAY_MAX), (20, 20));
+}

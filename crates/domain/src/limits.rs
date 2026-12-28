@@ -916,11 +916,13 @@ pub const BOT_ANSWER_ADVICE_CHARS: usize = 600;
 pub const BOT_UNDO_MAX: usize = 50;
 /// Gestes gardés entre deux mises en ligne (BOT §5) : au-delà, le geste est refusé (pas de journal sans borne).
 pub const BOT_DRAFT_OPS_MAX: usize = 5_000;
-/// Mises en ligne d'un compte sur 24 heures écoulées (BOT §6) ; revenir à la version d'avant et retirer un sujet n'y comptent pas.
+/// Mises en ligne et corrections seules d'un compte sur 24 heures écoulées (BOT §6) ; revenir à la version d'avant et retirer un sujet n'y comptent pas.
 pub const BOT_PUBLISH_PER_DAY_MAX: usize = 20;
 /// Retours à la version d'avant d'un compte sur 24 heures écoulées : hors du quota des mises en ligne, mais bornés
 /// (chaque retour écrit une version entière et alerte chaque administrateur).
 pub const BOT_ROLLBACK_PER_DAY_MAX: usize = 10;
+/// Sujets retirés par un compte sur 24 heures écoulées : hors du quota des mises en ligne, mais bornés pour la même raison.
+pub const BOT_WITHDRAW_PER_DAY_MAX: usize = 20;
 /// Aucun geste du bot à clé d'accès pendant cette durée après la création du compte, une clé ajoutée, un code de secours
 /// utilisé, un rôle changé ou un droit en plus coché (G6, AC-BOT-7), tant que le propriétaire n'en a pas choisi une autre
 /// entre les deux bornes (P5-T17). Jamais zéro : l'email d'alerte doit arriver avant le premier geste.

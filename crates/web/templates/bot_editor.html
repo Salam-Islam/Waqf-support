@@ -365,6 +365,9 @@
 {%- if opens && sheet.seen %}
 <p><a href="/bot/report?block={{ sheet.id }}{% if live %}&#38;version=live{% endif %}">{{ tr.msg("bot-report-open") }}</a></p>
 {%- endif %}
+{%- if withdraws && sheet.leaves %}
+<p><a href="/bot/fix/withdraw-{{ sheet.id }}">{{ tr.msg("withdraw-open") }}</a></p>
+{%- endif %}
 </section>
 {%- endfor %}
 </aside>

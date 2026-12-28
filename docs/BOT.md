@@ -174,10 +174,12 @@ opaque propre à la version, jamais son numéro.
    bibliothèque changé après la relecture fait donc échouer la mise en ligne. L'alerte porte, face à la version qui était en ligne, les
    langues touchées et des codes de risque (X48) : traduction changée sans le français, chiffres ajoutés ou déplacés, lien touché,
    parcours public changé, ancienne version illisible ; jamais un texte. Aucun code ne veut pas dire aucun risque. L'email d'alerte ne les écrit pas encore.
-2. **Mettre en ligne une correction.** Même transaction. La nouvelle version part de la version en ligne et remplace un seul élément, toutes
-   langues : une réponse, ou les textes courts d'un sujet. Le dialogue montre l'avant et l'après de chaque langue et demande la note. Le reste
-   demeure en attente.
-3. **Retirer un sujet maintenant.** Correction particulière : le sujet reste à sa place et mène à l'équipe ; la vérification passe toujours.
+2. **Mettre en ligne une correction** (**Existe**, P5-T6b, `store::bot_fix`). Même transaction, mêmes contrôles, avec sa propre clé d'accès. La
+   nouvelle version part de la version en ligne et remplace un seul élément, toutes langues : une réponse, ou les textes d'un bloc (pas ses
+   sorties ni sa sorte). Seule une faute que la correction ajoute la refuse : une faute déjà en ligne ne doit pas empêcher de corriger
+   ailleurs. Exception : un lien sorti de la liste ne se remet jamais en ligne ; corriger ou retirer le sujet qui le porte passe, le reste attend. Un texte écarté (point 5) ne repart pas par ce chemin. Le reste demeure en attente.
+3. **Retirer un sujet maintenant** (**Existe**, P5-T6b). Correction particulière : le bloc devient « Équipe » ; ce que lui seul ouvrait part avec
+   lui. Les changements en attente ne bougent pas : le sujet y est marqué comme écarté, et la mise en ligne suivante demande s'il revient.
 4. **Mettre en ligne sans un sujet incomplet.** La version est construite sans les sujets ajoutés que la personne écarte ; ils restent en attente.
 5. **Revenir à une version.** Copie du contenu d'une ancienne version sous un nouveau numéro, après revérification des liens et des coordonnées
    avec les listes du jour. Les écarts entre la version quittée et la version remise restent en attente, marqués « écartés par le retour
@@ -185,6 +187,8 @@ opaque propre à la version, jamais son numéro.
    l'élément a repris exactement la valeur en ligne ; tout autre texte, même corrigé, se confirme, et de même quand le bloc a changé de sorte ou de sorties).
    Une langue servie d'un seul côté est marquée aussi. Le texte d'une réponse s'annule par une nouvelle révision de la bibliothèque ; une
    traduction remise ainsi est « à revoir ». La marque d'une réponse que la version en ligne ne montre plus attend qu'elle soit citée de nouveau. Les macros reviennent aussi.
+   Après une correction seule ou un retrait, un retour marque aussi l'écart avec la version quittée, et garde les marques qui restaient ;
+   un sujet retiré qu'il rend tel que les changements en attente l'ont n'est plus marqué.
    Le retour ne compte pas dans le quota des mises en ligne ; il a le sien, 10 par compte sur 24 heures écoulées.
 6. **Arrêter, relancer.** L'indicateur d'arrêt est posé puis levé ; la version désignée ne change pas. Pendant un arrêt, les rédacteurs peuvent
    mettre en place une version corrigée, servie seulement à la relance. L'écran de relance montre la différence entre la dernière version
@@ -206,7 +210,8 @@ opaque propre à la version, jamais son numéro.
   d'administration lancée sur le serveur, après vérification. Le bot démarre arrêté ; l'administrateur le relance quand l'équipe a relu.
 - De deux mises en ligne simultanées, une seule réussit. Une action rejouée (double clic, renvoi après coupure) porte un identifiant
   d'opération et n'a pas de second effet.
-- **Quota** : 20 mises en ligne par compte sur 24 heures écoulées ; revenir à la version précédente et retirer un sujet n'y sont pas soumis.
+- **Quota** : 20 mises en ligne ou corrections seules par compte sur 24 heures écoulées. Revenir et retirer un sujet n'y comptent pas : ils ont
+  leurs propres limites (10 et 20), pour qu'un quota épuisé n'empêche jamais une urgence.
 - Après chaque mise en ligne, toute l'équipe voit « X a mis en ligne la version N ». Les administrateurs reçoivent un email qui ne contient
   aucun texte du bot, seulement des codes : langues touchées, traduction changée sans changement du français, chiffres ajoutés, lien touché.
 
@@ -214,7 +219,7 @@ opaque propre à la version, jamais son numéro.
 
 | Situation | Geste | Qui |
 |---|---|---|
-| Une réponse en ligne est fausse | « Retirer ce sujet maintenant » : le sujet mène à l'équipe | Rédacteur ou administrateur, clé d'accès |
+| Une réponse en ligne est fausse | « Retirer ce sujet… », dans le panneau du bloc de la version en ligne : le sujet mène à l'équipe | Rédacteur ou administrateur, clé d'accès |
 | La dernière mise en ligne a cassé quelque chose | « Revenir à la version d'avant » | Rédacteur ou administrateur, clé d'accès |
 | Doute sérieux, compte peut-être volé | « Arrêter le bot » : le public ne voit plus que le formulaire | Tout agent, sans clé d'accès (V4) ; motif en liste fermée ; un deuxième arrêt du même compte en 24 h exige sa clé d'accès |
 | Reprise après un arrêt | « Relancer le bot », après lecture de ce qui a changé depuis l'arrêt | Administrateur, ou agent à qui on a donné le droit de relancer (D12, sauf après un arrêt « compte à risque », G11), clé d'accès ; il faut au moins deux administrateurs actifs, sauf pour qui peut publier seul un changement à risque (P5-T17) |
@@ -431,6 +436,10 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
   Ensuite, « Relire et mettre en ligne » liste les changements écartés par le retour qui bloquent, et eux seuls (`bot_rollback::blocking`, même
   règle que la mise en ligne) : chacun se reprend d'un geste (la valeur en ligne revient, dans la bibliothèque pour le texte d'une réponse ; sans valeur en ligne, la page dit quoi faire) ou se
   garde avec la clé d'accès (`web::bot_discarded`). Une langue se tranche par le choix des langues, l'ordre des blocs seulement en le gardant.
+- **Un seul changement** (**Existe**, P5-T6b, `/bot/fix/{élément}`, `web::bot_fix`) : quand plusieurs changements attendent, ou que l'ensemble est
+  bloqué, chaque ligne de la relecture qui peut partir seule porte « Mettre en ligne seulement ce changement… ». La page montre l'avant et
+  l'après de ce seul changement et le fait signer. « Retirer ce sujet… » s'ouvre depuis la version en ligne (`/bot?version=live`) ; « Laisser
+  la version N » y est le bouton plein. Un geste impossible se dit avant la clé.
 - **Compte bloqué après un changement** (`SECURITY.md` §4bis) : toute page du bot qui demande la clé d'accès dit le délai et son heure de fin à la place du bouton (`bot_locked.html`).
 - **Réorganiser** (palier 3, remplacé par le canevas et la vue Plan de la §16 ; texte gardé pour le cas d'un seul parcours) : « Monter », « Descendre », « Déplacer… », « Retirer », appliqués aux changements en attente, avec une bande
   « Sujet retiré. [Annuler] ». Annuler défait le dernier geste de la personne par l'opération inverse, refusé avec la raison si une collègue a
