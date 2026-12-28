@@ -63,7 +63,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-NAV-2 | P1-T22 (lot T22e) | `ac_p1_t22_team_page_in_plain_words`, `ac_p1_t22_days_are_written_out`, `ac_p1_t22_arabic_one_and_two_have_their_own_form` |
 | AC-NAV-3 | P1-T22 (lot T22e), P0-T8b | `ac_p1_t22_home_goes_to_requests_and_account_page_gathers`, `ac_p0_t8b_logout_other_sessions` |
 | AC-NAV-4 | P1-T22 (lot T22j) | `ac_p1_t22_unknown_address_says_so_and_leads_home`, `ac_p1_t22_unknown_address_reveals_nothing` |
-| AC-NAV-5 | P1-T22 (lot T22k) | `ac_p1_t22_refused_screen_says_so_instead_of_blank_page` |
+| AC-NAV-5 | P1-T22 (lot T22k) | `ac_p1_t22_refused_screen_says_so_instead_of_blank_page`, `ac_p1_t22_refusal_page_only_on_a_team_screen` |
 | AC-INBOX-13 | P1-T23 (lot T23a) | `ac_p1_t23_messages_read_like_a_chat_e2e` (navigateur, FR et AR, 1440 et 390 px), `ac_p1_t23_old_email_loses_its_quote_header`, `ac_p1_t23_image_mark_goes_when_its_file_is_shown` (domaine), `ac_p1_t23_old_email_shows_only_its_own_words`, `ac_p1_t23_shown_image_replaces_its_mark` (web) |
 | AC-INBOX-14 | P1-T23 (lot T23b) | `ac_p1_t23_previous_exchanges_in_the_same_thread_e2e` (navigateur), `ac_p1_t23_previous_exchanges_one_by_one`, `ac_p1_t23_previous_exchange_hidden_from_unverified_address` (web), `ac_p1_t23_earlier_request_is_known` (base), `ac_p1_t23_preview_names_images` (aperçu de la liste) |
 | AC-INBOX-12 | P1-T22 (lot T22a) | `ac_p1_t22_token_contrasts_pass_aa` |
