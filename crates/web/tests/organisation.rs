@@ -397,6 +397,12 @@ async fn ac_p2_t35_name_shown_everywhere() -> R {
     let (status, html) = post_form(&app, NAME_PAGE, &admin, &typed).await?;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Réglages enregistrés.") && html.contains(r#"value="Aide &#60;Exemple&#62;""#), "{html}");
+    // Dit dans la partie enregistrée, pas dans l'autre.
+    let (part, rest) = html
+        .split_once(r#"<section id="nom-outil">"#)
+        .and_then(|(_, rest)| rest.split_once("</section>"))
+        .ok_or("partie")?;
+    assert!(part.contains("Réglages enregistrés.") && !rest.contains("Réglages enregistrés."), "{html}");
     for (path, who) in pages {
         let html = get(&app, path, who).await?.2.replace(r#"placeholder="Waqf Support""#, "");
         assert!(html.contains("Aide &#60;Exemple&#62;") && !html.contains("Waqf Support"), "{path} : {html}");
