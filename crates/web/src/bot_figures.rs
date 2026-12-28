@@ -548,14 +548,16 @@ impl Sheet {
         let mut lines = Vec::new();
         match self {
             Self::Screens => {
-                let mut head = vec![text("bot-log-flow"), text("figures-screen"), text("figures-seen")];
+                let mut head = ["bot-log-flow", "figures-block", "figures-screen", "figures-seen"].map(text).to_vec();
                 head.extend(EXITS.map(|(.., name)| text(name)));
-                head.extend(["figures-left-share", "figures-requests", "figures-reliable"].map(text));
+                head.extend(["figures-left-share", "figures-requests", "reports-note"].map(text));
                 lines.push(head);
                 for (flow, line) in tables.flows.iter().flat_map(|flow| flow.lines.iter().map(move |line| (flow, line)))
                 {
                     let figures = &line.figures;
-                    let mut cells = [&flow.name, &line.title].map(|name| quoted(&neutralize_bidi(name))).to_vec();
+                    let named = |name: &str| quoted(&neutralize_bidi(name));
+                    // Deux écrans peuvent commencer par les mêmes mots : le numéro les distingue.
+                    let mut cells = vec![named(&flow.name), line.block.to_string(), named(&line.title)];
                     cells.push(number(figures.seen, "reports-few"));
                     cells.extend(EXITS.map(|(exit, ..)| match figures.exits.get(&exit) {
                         Some(n) => number(*n, "reports-few-or-masked"),
@@ -569,7 +571,7 @@ impl Sheet {
             Self::Weeks => {
                 let mut head = vec![text("figures-week")];
                 head.extend(tables.measures.iter().map(|measure| text(measure.name)));
-                head.push(text("figures-reliable"));
+                head.push(text("reports-note"));
                 lines.push(head);
                 for (week, shown) in period.each().zip(&tables.weeks) {
                     let mut cells = vec![quoted(&date(week.start_micros()))];
@@ -603,12 +605,12 @@ pub(crate) async fn export(
     if state.exports.hit(principal.agent(), state.clock.now()) == Verdict::Limited {
         return refused(StatusCode::TOO_MANY_REQUESTS, "reports-export-limited");
     }
-    let (period, (_, version), read) = match find(&state, &principal, &sees, weeks).await {
+    let (period, (says, version), read) = match find(&state, &principal, &sees, weeks).await {
         Ok(found) => found,
         Err(error) => return failed(&error),
     };
-    let tables =
-        version.zip(read).and_then(|((graph, cited), read)| tables(&tr, &graph, &cited.names(&tr), &read, &period));
+    let Some((graph, cited)) = version else { return refused(StatusCode::NOT_FOUND, says) };
+    let tables = read.and_then(|read| tables(&tr, &graph, &cited.names(&tr), &read, &period));
     let Some(tables) = tables else { return refused(StatusCode::NOT_FOUND, "figures-none") };
     let entry = exported("bot.figures.exported", (table, weeks), None, principal.agent(), &period);
     let file = format!("waqf-bot-{table}-{weeks}-{}.csv", date(period.start_micros()));

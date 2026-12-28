@@ -1162,14 +1162,14 @@ async fn ac_p5_t8_figures_export_is_masked_and_audited() -> R {
     assert_eq!(
         lines,
         [
-            "\"Parcours\";\"Écran\";\"Visites\";\"Continuent\";\"Terminent\";\"Vont au formulaire\";\"Partent sans suite\";\
-             \"Part partie sans suite\";\"Demandes reçues\";\"Fiabilité\""
+            "\"Parcours\";\"Numéro du bloc\";\"Écran\";\"Visites\";\"Continuent\";\"Terminent\";\"Vont au formulaire\";\"Partent sans suite\";\
+             \"Part des visites sans suite\";\"Demandes reçues\";\"Remarque\""
                 .to_owned(),
             format!(
-                "\"Accueil\";\"Boutons : Quel souci ?\";100;{masked};\"sans objet\";{masked};57;\"57 %\";{few};\"\""
+                "\"Accueil\";2;\"Boutons : Quel souci ?\";100;{masked};\"sans objet\";{masked};57;\"57 %\";{few};\"\""
             ),
             format!(
-                "\"Accueil\";\"Écrire à l’équipe\";{few};{masked};\"sans objet\";{masked};{masked};\"\";{few};\"\""
+                "\"Accueil\";3;\"Écrire à l’équipe\";{few};{masked};\"sans objet\";{masked};{masked};\"\";{few};\"\""
             ),
         ]
     );
@@ -1241,13 +1241,39 @@ async fn ac_p5_t8_figures_export_refusals_leave_no_line() -> R {
     assert!(status == StatusCode::SERVICE_UNAVAILABLE && text.contains("ne sont pas disponibles"), "{text}");
     assert_eq!(exports_audited(&pool).await?, []);
 
-    let app = app_with(&pool, clock, true, (BotSource::Live, Some(pool.clone())))?;
-    for n in 1..=limits::REPORT_EXPORT_MAX_PER_WINDOW {
+    let app = app_with(&pool, clock.clone(), true, (BotSource::Live, Some(pool.clone())))?;
+    // Un seul compte d'exports avec les chiffres de l'équipe.
+    staff(&app, &cookie, "/reports/csv?table=weeks").await?;
+    for n in 2..=limits::REPORT_EXPORT_MAX_PER_WINDOW {
         assert_eq!(export(&app, &cookie, asked, "fr").await?.0, StatusCode::OK, "export {n}");
     }
     let (status, _, text) = export(&app, &cookie, asked, "fr").await?;
     assert!(status == StatusCode::TOO_MANY_REQUESTS && text.starts_with("Trop d'exports"), "{text}");
-    assert_eq!(exports_audited(&pool).await?.len(), usize::try_from(limits::REPORT_EXPORT_MAX_PER_WINDOW)?);
+    assert_eq!(exports_audited(&pool).await?.len(), usize::try_from(limits::REPORT_EXPORT_MAX_PER_WINDOW)? - 1);
+
+    // La vraie raison, comme la page : sans version en ligne, on ne dit pas « aucune visite ».
+    let app = app_with(&pool, clock, true, (BotSource::Live, Some(pool.clone())))?;
+    sqlx::query("UPDATE bot_live SET version = NULL").execute(&pool).await?;
+    let (status, _, text) = export(&app, &cookie, asked, "fr").await?;
+    assert_eq!((status, text.as_str()), (StatusCode::NOT_FOUND, "Aucune version n’a encore été mise en ligne."));
+    Ok(())
+}
+
+/// Une ligne d'audit impossible à écrire : pas de fichier.
+#[tokio::test]
+async fn ac_p5_t8_no_figures_export_without_its_line() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    counters(&pool, 1, &[("shown", 60)]).await?;
+    sqlx::query(
+        "ALTER TABLE audit.audit_log ADD CONSTRAINT no_export CHECK (action <> 'bot.figures.exported') NOT VALID",
+    )
+    .execute(&pool)
+    .await?;
+    let (status, headers, text) = export(&app, &cookie, "?table=weeks&weeks=4", "fr").await?;
+    assert_eq!((status, text.as_str()), (StatusCode::INTERNAL_SERVER_ERROR, ""));
+    assert_eq!(headers.get(header::CONTENT_DISPOSITION), None);
     Ok(())
 }
 
@@ -1265,6 +1291,8 @@ async fn ac_p5_t8_figures_export_is_safe_in_a_spreadsheet() -> R {
     let (_, _, csv) = export(&app, &cookie, "?table=screens&weeks=4", "fr").await?;
     let line = csv.lines().nth(1).ok_or("ligne")?;
     assert!(line.starts_with("\"'=1+1\";") && line.ends_with(";\"douteux\""), "{csv}");
+    let (_, _, arabic) = export(&app, &cookie, "?table=screens&weeks=4", "ar").await?;
+    assert!(arabic.starts_with("\u{feff}\"المسار\",\"رقم") && !arabic.contains("figures-"), "{arabic}");
     let (_, _, csv) = export(&app, &cookie, "?table=weeks&weeks=4", "fr").await?;
     assert_eq!(csv.lines().filter(|line| line.ends_with(";\"douteux\"")).count(), 1, "{csv}");
     Ok(())

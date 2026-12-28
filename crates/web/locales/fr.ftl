@@ -2548,8 +2548,8 @@ figures-more = { $v ->
 figures-masked = Masqué
 figures-all = Tous les nombres
 figures-export-screens = Exporter tous les écrans en CSV
-figures-left-share = Part partie sans suite
-figures-reliable = Fiabilité
+figures-block = Numéro du bloc
+figures-left-share = Part des visites sans suite
 
 # Protections de la mise en ligne du bot (P5-T17)
 setting-bot_lockout_hours = Délai après un changement de compte (heures)

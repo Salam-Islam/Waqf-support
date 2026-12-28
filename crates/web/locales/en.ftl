@@ -2545,8 +2545,8 @@ figures-more = { $v ->
 figures-masked = Hidden
 figures-all = All the numbers
 figures-export-screens = Export all the screens as CSV
+figures-block = Block number
 figures-left-share = Share who leave
-figures-reliable = Reliability
 
 # Protections de la mise en ligne du bot (P5-T17)
 setting-bot_lockout_hours = Delay after an account change (hours)

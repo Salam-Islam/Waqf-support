@@ -2570,8 +2570,8 @@ figures-more = مسارات أخرى: { $v }
 figures-masked = محجوب
 figures-all = كل الأعداد
 figures-export-screens = تصدير كل الشاشات بصيغة CSV
+figures-block = رقم الكتلة
 figures-left-share = نسبة المغادرين
-figures-reliable = الموثوقية
 
 # Protections de la mise en ligne du bot (P5-T17)
 setting-bot_lockout_hours = المهلة بعد تغيير في الحساب (بالساعات)
