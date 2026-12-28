@@ -155,6 +155,18 @@ fn free_port() -> Result<u16, Box<dyn Error>> {
     Ok(std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
 }
 
+/// Mêmes droits que sur le serveur (`setup-server.sh` : `root:10999`, 0440) : l'application refuse un secret que d'autres
+/// peuvent lire. Par un conteneur, car le test n'est pas root ; l'image est celle de PostgreSQL, déjà utile à la pile.
+fn lock_secrets(secrets: &std::path::Path) -> TestResult {
+    let compose = include_str!("../../../deploy/staging/compose.yaml");
+    let image = compose.lines().filter_map(|line| line.trim().strip_prefix("image: "));
+    let postgres = image.into_iter().find(|image| image.starts_with("postgres:")).ok_or("image de PostgreSQL")?;
+    let mount = format!("{}:/secrets", secrets.display());
+    let lock = "chown 0:10999 /secrets/* && chmod 0440 /secrets/*";
+    docker(&["run", "--rm", "--volume", &mount, "--entrypoint", "sh", postgres, "-c", lock])?;
+    Ok(())
+}
+
 /// La pile de `deploy/staging/compose.yaml` avec l'image testée, des secrets jetables et des ports libres ; rend aussi
 /// son dossier de travail et son port HTTPS. Le dossier vient en premier, donc est supprimé en dernier : l'arrêt de la pile lit
 /// encore ses fichiers.
@@ -174,6 +186,7 @@ fn staging_stack() -> Result<(DirGuard, Stack, u16), Box<dyn Error>> {
     ] {
         std::fs::write(secrets.join(name), format!("{value}\n"))?;
     }
+    lock_secrets(&secrets)?;
     // L'image locale n'a pas de digest de registre : elle remplace celle de GHCR pour ce test seulement.
     let image = image();
     let services = APP_SERVICES_OVERRIDE.iter().map(|s| format!("  {s}:\n    image: {image}\n")).collect::<String>();
