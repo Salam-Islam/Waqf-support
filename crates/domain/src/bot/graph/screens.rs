@@ -123,6 +123,8 @@ pub enum Said {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct View {
+    /// Les blocs montrés ici, dans l'ordre ; ni « C'est réglé » ni le formulaire n'en ont un à eux.
+    pub blocks: Vec<BlockId>,
     /// Messages, liens, vidéos, images et articles traversés pour arriver ici, dans l'ordre.
     pub said: Vec<Said>,
     pub body: Body,
@@ -241,7 +243,8 @@ pub fn screens<'a>(
                 choices.push((Choice::Restart, Go::Screen(0)));
             }
         }
-        let view = View { said, body, choices };
+        let own = if let Screen::Block(at) = screen { Some(at.block) } else { None };
+        let view = View { blocks: passed.into_iter().chain(own).collect(), said, body, choices };
         weight += weigh(&view);
         let images = view.said.iter().filter(|said| matches!(said, Said::Image(..))).count();
         if weight > limits::BOT_TABLE_MAX_BYTES || images > limits::BOT_SCREEN_IMAGES_MAX {
@@ -417,7 +420,7 @@ mod tests {
     /// Le poids à l'octet près : une borne trop basse laisserait passer une page trop lourde.
     #[test]
     fn ac_p5_t4_weight_is_exact() {
-        let one = |body: Body| weigh(&View { said: Vec::new(), body, choices: Vec::new() });
+        let one = |body: Body| weigh(&View { blocks: Vec::new(), said: Vec::new(), body, choices: Vec::new() });
         assert_eq!(one(Body::Team), 272);
         assert_eq!(one(Body::Buttons(says("a\n&"))), 272 + 1 + 16 + 5);
         let cited = |answer, fallback: &str| Word::Answer {
@@ -443,6 +446,7 @@ mod tests {
 
         let at = At { flow: FlowId::new(1).unwrap(), block: BlockId::new(2).unwrap(), call: None };
         let view = View {
+            blocks: Vec::new(),
             said: vec![
                 Said::Text(says("Bien")),
                 Said::Link("L'aide".to_owned(), LinkParts::parse("https://a.org/b").unwrap()),

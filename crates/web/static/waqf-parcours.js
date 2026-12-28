@@ -200,6 +200,8 @@
   };
   const restart = () => go("e0", { steps: [], from: undefined }, (hash) => location.replace(hash));
 
+  // L'aperçu de l'équipe va droit à un écran (`waqf-apercu.js`), sans chemin derrière lui.
+  document.addEventListener("waqf-ecran", ({ detail }) => go(detail, { steps: [], from: undefined }, (hash) => location.replace(hash)));
   document.addEventListener("click", (event) => {
     const link = event.target.closest(".choix a[href^='#']");
     if (!link || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;

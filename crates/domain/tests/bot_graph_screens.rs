@@ -168,6 +168,15 @@ fn ac_p5_t4_screens_follow_the_walk() {
     assert_eq!(shape(&views[4]), pairs(&[("WriteTeam", "form:solved"), ("Restart", "#0")]));
 }
 
+/// Chaque écran dit de quels blocs il est fait, dans l'ordre où le visiteur les lit ; « C'est réglé » n'en a pas.
+#[test]
+fn ac_p5_t7_screen_names_its_blocks() {
+    let answer = text("Voici.");
+    let page = screens(&sample(), f(1), &fr(), |_| Some(&answer)).unwrap();
+    let blocks: Vec<Vec<u32>> = page.views().iter().map(|v| v.blocks.iter().map(|id| id.get()).collect()).collect();
+    assert_eq!(blocks, [vec![2, 3], vec![4], vec![5], vec![91, 4], vec![]] as [Vec<u32>; 5]);
+}
+
 /// Une réponse porte le nom du bouton qui y mène, même après un message, dans la langue de la page ; deux libellés, ou un
 /// chemin sans bouton : aucun nom, jamais celui d'un bouton qu'il n'a pas touché.
 #[test]
