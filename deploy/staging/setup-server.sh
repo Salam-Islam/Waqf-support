@@ -5,7 +5,7 @@
 #
 # Ce que le script fait :
 #   1. mises à jour de sécurité automatiques (unattended-upgrades) ;
-#   2. SSH : clé seulement, root refusé, seuls `debian` et `deploy` admis ;
+#   2. SSH : clé seulement, root refusé, seuls le compte d'administration (`debian` par défaut) et `deploy` admis ;
 #   3. pare-feu (waqf-firewall.sh, à côté de ce script) : tout refusé en entrée sauf 80/tcp, 443/tcp et SSH ; si WireGuard
 #      est configuré (/etc/wireguard/wg0.conf), son port UDP est ouvert et SSH n'est joignable que par wg0, sinon 22/tcp ;
 #   4. Docker Engine + plugin compose depuis le dépôt officiel Docker (empreinte de la clé vérifiée) ;
@@ -20,6 +20,14 @@ set -euo pipefail
 [[ $EUID -eq 0 ]] || { echo "Lancer avec sudo : sudo bash $0" >&2; exit 1; }
 . /etc/os-release
 [[ ${ID:-} == debian && ${VERSION_ID:-} == 13 ]] || { echo "Ce script est prévu pour Debian 13 seulement." >&2; exit 1; }
+
+# Compte d'administration gardé en SSH à côté de `deploy` (P2-T50b) : `debian` par défaut (image d'OVHcloud), celui de la
+# personne qui installe avec install.sh. Vérifié avant toute écriture : un nom faux couperait l'accès au serveur.
+readonly ADMIN=${WAQF_ADMIN_USER:-debian}
+[[ $ADMIN =~ ^[a-z_][a-z0-9_-]{0,31}$ && $ADMIN != root && $ADMIN != deploy ]] || { echo "Compte d'administration refusé : $ADMIN" >&2; exit 1; }
+admin_home=$(getent passwd "$ADMIN" | cut -d: -f6) || { echo "Compte $ADMIN absent." >&2; exit 1; }
+readonly admin_keys=$admin_home/.ssh/authorized_keys
+[[ -s $admin_keys ]] || { echo "Clé SSH de $ADMIN introuvable." >&2; exit 1; }
 
 readonly COSIGN_VERSION=3.1.7
 # Sommes SHA-256 des paquets de CETTE version, relevées le 22 déc. 2026 (version 3.1.7, égales au fichier de sommes de la release) et relues dans la PR. Changer de version
@@ -43,18 +51,17 @@ if ! id deploy >/dev/null 2>&1; then
 	adduser --disabled-password --gecos "" deploy >/dev/null
 fi
 install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
-# Première fois : même clé que `debian` (la seule connue du serveur). Une clé déjà posée pour deploy (clé dédiée) n'est
+# Première fois : même clé que le compte d'administration (la seule connue du serveur). Une clé déjà posée pour deploy (clé dédiée) n'est
 # jamais remplacée par une relance (P2-T22e, audit M1).
-[[ -s /home/debian/.ssh/authorized_keys ]] || { echo "Clé SSH de debian introuvable." >&2; exit 1; }
-[[ -s /home/deploy/.ssh/authorized_keys ]] || install -m 600 -o deploy -g deploy /home/debian/.ssh/authorized_keys /home/deploy/.ssh/authorized_keys
+[[ -s /home/deploy/.ssh/authorized_keys ]] || install -m 600 -o deploy -g deploy "$admin_keys" /home/deploy/.ssh/authorized_keys
 
 echo "== 3/7 SSH : clé seulement, pas de root"
-cat >/etc/ssh/sshd_config.d/00-waqf.conf <<'EOF'
+cat >/etc/ssh/sshd_config.d/00-waqf.conf <<EOF
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin no
 PubkeyAuthentication yes
-AllowUsers debian deploy
+AllowUsers $ADMIN deploy
 EOF
 sshd -t
 systemctl reload ssh

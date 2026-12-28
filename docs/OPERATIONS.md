@@ -227,6 +227,8 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
   5. Chaque geste est au journal d'audit (`mailbox.send_mode.changed`, avec les modes avant et après et le nombre de réponses retenues, précédé d'un `reply.held` par réponse retenue). Le mode déjà en place ou une adresse inconnue sont refusés sans rien changer. Pour voir le mode : `SELECT address, send_mode FROM mailboxes;`.
 
 Mise en place du serveur (une fois) :
+- **Nouvelle organisation, en une commande** (P2-T50b) : `sudo bash deploy/install.sh`, guide `docs/INSTALLER.md`. Il contrôle la machine, demande un « oui », puis enchaîne les étapes ci-dessous et le lien du premier compte. Il n'est pas fait pour le staging ni pour une mise à jour : sur une application en service, il ne change rien.
+- Compte d'administration : `debian` par défaut ; sur une machine où il s'appelle autrement, `sudo WAQF_ADMIN_USER=<compte> bash setup-server.sh` (compte existant, avec une clé SSH, ni `root` ni `deploy`), **à redonner à chaque relance** : lui et `deploy` sont les seuls admis en SSH. `install.sh` le fait seul.
 - **Script** (P0-T9c2) : `deploy/staging/setup-server.sh`, lancé une fois en root sur Debian 13 (`sudo bash setup-server.sh`, depuis le dossier qui contient aussi
   `waqf-backup.service` et `waqf-backup.timer`), fait ce qui suit sauf le jeton GHCR, l'installation de WireGuard et le premier déploiement ; il est relançable sans danger et n'affiche aucun secret.
   Pare-feu (`waqf-firewall.sh`, P2-T22a) : si `/etc/wireguard/wg0.conf` existe, son `ListenPort` (UDP) est ouvert et SSH n'est joignable que par `wg0` ; sinon 22/tcp est ouvert. Une relance garde donc WireGuard ; un `wg0.conf` sans port lisible arrête le script avant toute règle.
@@ -240,6 +242,12 @@ Mise en place du serveur (une fois) :
   (et `cosign-release` dans `ci.yml`), et faire relire les sommes dans la PR ; le test `ac_p0_t9c_server_cosign_matches_ci` et le script refusent une version dont les sommes n'ont pas suivi.
   Puis relancer `setup-server.sh` sur le serveur : il réinstalle cosign si la version diffère.
 - `docker login ghcr.io` de l'utilisateur deploy avec un jeton `read:packages` à durée limitée (paquet privé) ; aucune clé ni jeton dans la CI.
+- **Rendre l'image publique un jour** (décision du propriétaire du 28 déc. 2026 : privée pour le moment, tout doit être prêt). Le geste est à lui et **ne se défait pas** (GitHub ne remet pas un paquet public en privé) ; toutes les images déjà publiées le deviennent d'un coup. Avant :
+  1. L'image ne contient que les deux programmes, bâtis depuis le dépôt public (`.dockerignore` est une liste blanche, aucun secret). Relire ces deux fichiers (`Dockerfile`, `.dockerignore`) s'ils ont changé.
+  2. La veille est verte sur l'image en service. Effacer du paquet les anciennes images, sauf celles du retour arrière du staging : elles gardent des failles corrigées depuis.
+  3. GitHub, page du paquet, « Package settings », « Change visibility », « Public ».
+  4. Vérifier depuis une machine sans compte : `docker pull ghcr.io/salam-islam/waqf-support:<commit>`.
+  5. Retirer « Accès à l'image » et l'encadré de `docs/INSTALLER.md`, corriger ce chapitre, `deploy/install.sh` (message d'accès) et `docs/PLAN.md` ; retirer le jeton du compte `deploy` (`docker logout ghcr.io`) et le révoquer.
 - Paquet GHCR privé : après le premier push, réglages du paquet sur GitHub, visibilité « Private » ; sans jeton,
   `curl -sI https://ghcr.io/v2/salam-islam/waqf-support/manifests/<digest>` doit répondre 401.
 - Dossier `WAQF_BLOBS` (`/srv/waqf/blobs`, brut des emails reçus) : à l'utilisateur 65532 de l'image, en 0700, créé par `setup-server.sh` et monté dans `app` seulement

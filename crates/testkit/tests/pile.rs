@@ -140,7 +140,7 @@ fn ac_p2_t22e_initdb_sets_database_settings() -> TestResult {
 #[test]
 fn ac_p2_t22e_setup_keeps_keys_strict() -> TestResult {
     let script = read("setup-server.sh")?;
-    let copy = "[[ -s /home/deploy/.ssh/authorized_keys ]] || install -m 600 -o deploy -g deploy /home/debian/.ssh/authorized_keys /home/deploy/.ssh/authorized_keys";
+    let copy = "[[ -s /home/deploy/.ssh/authorized_keys ]] || install -m 600 -o deploy -g deploy \"$admin_keys\" /home/deploy/.ssh/authorized_keys";
     assert!(has_line(&script, copy), "copie des clés seulement si deploy n'en a aucune");
     assert!(script.contains("awk -F: '$1==\"pub\"' <<<\"$keys\" | wc -l"), "nombre de clés primaires compté");
     assert!(script.contains("[[ $primaries -eq 1 && $actual == \"$DOCKER_KEY_FPR\" ]]"), "une seule clé, la bonne");

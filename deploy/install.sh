@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# Première installation chez une organisation, en une commande (P2-T50b, guide : docs/INSTALLER.md). Sur une machine
+# neuve et réservée à l'outil, Debian 13, depuis un compte qui a sudo et une clé SSH :
+#   git clone https://github.com/salam-islam/waqf-support && sudo bash waqf-support/deploy/install.sh
+# Pose deux questions (domaine, adresse du premier propriétaire), contrôle la machine, demande « oui », puis enchaîne
+# setup-server.sh (serveur), first-deploy.sh (application) et bootstrap-admin (lien du premier compte).
+# Avant le « oui », rien n'est écrit. L'image est celle du commit de ces fichiers, et sa signature doit le prouver.
+# Relançable : une installation interrompue reprend ; une application déjà en service n'est jamais modifiée, seul le lien
+# du premier compte est redemandé (refusé dès qu'un compte existe). Mettre à jour : staging/release.sh, pas ce script.
+# --check : contrôles seulement. WAQF_DOMAIN et WAQF_OWNER_EMAIL : réponses données d'avance.
+# WAQF_PREFIX (tests seulement) : dossier mis devant les chemins du serveur.
+set -euo pipefail
+umask 022
+
+readonly IMAGE=ghcr.io/salam-islam/waqf-support
+readonly IDENTITY=https://github.com/Salam-Islam/Waqf-support/.github/workflows/ci.yml@refs/heads/main
+readonly ISSUER=https://token.actions.githubusercontent.com
+readonly DOMAIN_PATTERN='^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'
+readonly EMAIL_PATTERN='^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$'
+readonly PREFIX=${WAQF_PREFIX:-}
+readonly ROOT=$PREFIX/srv/waqf
+readonly TARGET=$ROOT/staging # nom historique du dossier, le même pour tous
+readonly MIN_MEMORY_KIB=$((3500 * 1024)) # « 4 Go » annoncés par un hébergeur, moins ce que garde le noyau
+readonly MIN_FREE_KIB=$((15 * 1024 * 1024))
+
+die() {
+	echo "install.sh : $*" >&2
+	exit 1
+}
+
+as_deploy() { runuser -u deploy -- env HOME="$PREFIX/home/deploy" "$@"; }
+
+ask() { # ask <question> : réponse sur la sortie standard
+	local answer
+	read -r -p "$1 " answer || die "réponse attendue"
+	printf '%s' "$answer"
+}
+
+owner_link() {
+	echo "== Lien du premier compte (valable 48 h, affiché une seule fois : ne le collez nulle part)"
+	as_deploy "$TARGET/waqf-compose" run --rm app bootstrap-admin --email "$OWNER" /etc/waqf/config.toml ||
+		die "pas de lien : un compte existe déjà, ou un lien encore valable a été donné (docs/OPERATIONS.md §2)"
+}
+
+check_only=0
+if [[ ${1:-} == --check ]]; then
+	check_only=1
+	shift
+fi
+[[ $# -eq 0 ]] || die "usage : sudo bash install.sh [--check]"
+[[ $EUID -eq 0 || -n $PREFIX ]] || die "à lancer avec sudo"
+readonly HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+readonly REPO=$(dirname "$HERE")
+
+DOMAIN=${WAQF_DOMAIN:-$(ask "Adresse web de l'outil (par exemple support.mon-association.org) :")}
+[[ $DOMAIN =~ $DOMAIN_PATTERN ]] || die "adresse web invalide : $DOMAIN (sans https://, sans /, en minuscules)"
+OWNER=${WAQF_OWNER_EMAIL:-$(ask "Adresse email du premier propriétaire :")}
+[[ $OWNER =~ $EMAIL_PATTERN ]] || die "adresse email invalide : $OWNER"
+readonly DOMAIN OWNER
+
+if [[ -e $ROOT/state/current-digest ]]; then
+	echo "L'application est déjà installée : rien n'est modifié."
+	((check_only == 1)) || owner_link
+	exit 0
+fi
+
+# Commit de ces fichiers : dépôt cloné et non modifié, ou archive GitHub d'un commit complet (nom du dossier).
+if [[ -e $REPO/.git ]]; then
+	command -v git >/dev/null || die "git absent : sudo apt install git"
+	repo_git() { git -c safe.directory="$REPO" -C "$REPO" "$@"; }
+	COMMIT=$(repo_git rev-parse HEAD) || die "commit illisible dans $REPO"
+	[[ -z $(repo_git status --porcelain -- deploy) ]] || die "fichiers de deploy/ modifiés : repartir d'un clone neuf"
+else
+	COMMIT=${REPO##*-}
+fi
+[[ $COMMIT =~ ^[0-9a-f]{40}$ ]] || die "version inconnue : cloner le dépôt avec git (docs/INSTALLER.md)"
+readonly COMMIT
+
+echo "== Contrôles (rien n'est écrit)"
+problems=()
+problem() { problems+=("$1"); }
+[[ $(. "$PREFIX/etc/os-release" && echo "${ID:-} ${VERSION_ID:-}") == "debian 13" ]] || problem "il faut Debian 13"
+[[ $(uname -m) == x86_64 ]] || problem "il faut un processeur x86-64 (l'image n'existe pas encore pour ARM)"
+memory=$(awk '$1 == "MemTotal:" { print $2 }' "$PREFIX/proc/meminfo")
+((memory >= MIN_MEMORY_KIB)) || problem "il faut 4 Go de mémoire au moins"
+free=$(df --output=avail -k "$PREFIX/" | tail -1)
+((free >= MIN_FREE_KIB)) || problem "il faut 15 Gio libres sur le disque au moins"
+# Le serveur n'admettra plus que ce compte (et deploy) en SSH, par clé, sur le port 22 : tout ce qui couperait l'accès
+# de la personne qui installe est refusé ici.
+admin=${SUDO_USER:-root}
+if [[ $admin == root || $admin == deploy ]]; then
+	problem "lancer depuis un compte personnel qui a sudo, pas depuis « $admin »"
+else
+	home=$(getent passwd "$admin" | cut -d: -f6)
+	[[ -s $PREFIX$home/.ssh/authorized_keys ]] || problem "le compte $admin n'a pas de clé SSH : la connexion par mot de passe va être coupée"
+fi
+[[ $(sshd -T 2>/dev/null | awk '$1 == "port" { print $2 }') == 22 ]] || problem "SSH doit écouter sur le port 22 seul (le pare-feu ferme les autres)"
+own_caddy=""
+! command -v docker >/dev/null || own_caddy=$(docker ps --quiet --filter label=com.docker.compose.project=waqf-staging --filter label=com.docker.compose.service=caddy 2>/dev/null || true)
+for port in 80 443; do
+	[[ -n $own_caddy || -z $(ss -Hltn "sport = :$port") ]] || problem "le port $port est déjà pris par un autre programme"
+done
+addresses=$(getent ahosts "$DOMAIN" | awk '{ print $1 }' | sort -u || true)
+[[ -n $addresses ]] || problem "$DOMAIN ne mène nulle part : créer d'abord l'enregistrement DNS vers cette machine"
+if ((${#problems[@]} > 0)); then
+	printf '   à corriger : %s\n' "${problems[@]}" >&2
+	die "${#problems[@]} point(s) à corriger, rien n'a été changé"
+fi
+echo "   machine prête, version $COMMIT"
+own=$(ip -o addr show scope global | awk '{ sub("/.*", "", $4); print $4 }')
+grep -qxFf <(printf '%s\n' "$own") <<<"$addresses" ||
+	echo "   attention : $DOMAIN mène à $(tr '\n' ' ' <<<"$addresses"), pas à une adresse de cette machine. Normal chez certains hébergeurs ; sinon le certificat HTTPS échouera."
+((check_only == 0)) || exit 0
+
+cat <<TXT
+
+Ce qui va changer sur cette machine, à réserver à l'outil :
+  - SSH : par clé seulement, pour « $admin » et « deploy » ; plus de mot de passe, plus de root ;
+  - pare-feu : remis à zéro, seuls SSH, 80 et 443 restent ouverts ;
+  - Docker et cosign installés ; mises à jour de sécurité de Debian et sauvegarde chaque nuit activées ;
+  - l'application en ligne sur https://$DOMAIN
+Gardez cette fenêtre ouverte jusqu'à avoir réussi une nouvelle connexion SSH.
+
+TXT
+[[ $(ask "Continuer ? (écrire oui)") == oui ]] || die "arrêt, rien n'a été changé"
+
+echo "== Préparation du serveur"
+WAQF_ADMIN_USER=$admin bash "$HERE/staging/setup-server.sh"
+
+echo "== Version à installer"
+# Tant que l'image est privée (décision du propriétaire), il faut un accès, donné par lui et gardé par le seul compte deploy.
+DIGEST=$(as_deploy docker buildx imagetools inspect "$IMAGE:$COMMIT" --format '{{.Manifest.Digest}}') || {
+	echo "   Le serveur est prêt, mais l'image de la version $COMMIT n'est pas lisible. Deux causes possibles :" >&2
+	echo "   - pas d'accès : sudo -u deploy -H docker login ghcr.io (docs/INSTALLER.md, « Accès à l'image »), puis relancer ;" >&2
+	echo "   - version toute neuve, pas encore publiée : attendre une heure, puis relancer." >&2
+	die "image non lisible, application pas installée"
+}
+[[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || die "réponse inattendue du registre d'images"
+as_deploy cosign verify "$IMAGE@$DIGEST" --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" \
+	--certificate-github-workflow-sha "$COMMIT" >/dev/null ||
+	die "image non signée, ou construite depuis un autre commit que $COMMIT"
+
+echo "== Application"
+while IFS= read -r -d '' file; do
+	mode=644
+	[[ ! -x $file ]] || mode=755
+	install -D -m "$mode" "$file" "$TARGET/${file#"$HERE/staging/"}"
+done < <(find "$HERE/staging" -type f -print0)
+chown -R --reference="$TARGET" "$TARGET"
+as_deploy env WAQF_DOMAIN="$DOMAIN" "$TARGET/first-deploy.sh" "$DIGEST" ||
+	die "application pas démarrée (voir le message plus haut) ; corriger, puis relancer ce script"
+owner_link
+echo
+echo "INSTALLÉ : https://$DOMAIN (version $COMMIT)"
+echo "Ouvrez le lien ci-dessus pour créer votre clé d'accès, puis suivez docs/INSTALLER.md pour la boîte mail."
