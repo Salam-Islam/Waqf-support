@@ -4107,7 +4107,7 @@ test("ac_p1_t22_small_defects_before_the_demo_e2e", async ({ browser }, info) =>
 
   // En arabe, un nom latin trop long perd sa fin, jamais son début : son bloc tient dans la ligne.
   const arabic = await signedInTab(browser, info, { language: "ar", width: 390 });
-  for (const [uri, name] of [["/inbox?view=open", ".conv-name bdi"], ["/search?q=Petits+d%C3%A9fauts", ".res b bdi"]] as const) {
+  for (const [uri, name] of [["/inbox?view=open&sort=recent", ".conv-name bdi"], ["/search?q=Petits+d%C3%A9fauts", ".res b bdi"]] as const) {
     await arabic.tab.goto(uri);
     const shown = arabic.tab.locator(name).filter({ hasText: long }).first();
     await expect(shown, uri).toBeVisible();
