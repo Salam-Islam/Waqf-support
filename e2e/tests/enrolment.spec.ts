@@ -558,6 +558,7 @@ async function openRailMenu(tab: Page) {
 // P2-T12b : au téléphone, la navigation tient sur une ligne (elle en prenait trois) ; le reste est derrière « Menu », au
 // clavier comme au doigt, en français, en arabe et en anglais, de 320 à 390 px.
 test("ac_p2_t12_phone_navigation_is_one_row", async ({ browser }, info) => {
+  test.setTimeout(90_000); // sept écrans, chacun sur quatre pages
   seedInbox();
   const number = sql("SELECT number FROM conversations WHERE subject = 'Horaires du vendredi décalés'");
   for (const [language, colorScheme, width] of [
@@ -583,7 +584,11 @@ test("ac_p2_t12_phone_navigation_is_one_row", async ({ browser }, info) => {
       });
       expect(bar.high, where).toBeLessThanOrEqual(60);
       expect(bar, where).toMatchObject({ rows: 1, outside: [], small: [], page: true });
+      // « Menu » porte la marque de l'endroit quand la page ouverte y est rangée.
       const button = tab.locator("#rail-menu");
+      const marked = await button.evaluate((e) => getComputedStyle(e).backgroundColor !== "rgba(0, 0, 0, 0)");
+      expect(marked, `${where} : marque`).toBe(["/admin", "/responses"].includes(path));
+      if (marked) continue; // le même menu : ouvert une fois sur la file, une fois sur une demande
       const menu = tab.locator("#rail-plus");
       await expect(menu, where).toBeHidden();
       await button.press("Enter");
@@ -603,7 +608,7 @@ test("ac_p2_t12_phone_navigation_is_one_row", async ({ browser }, info) => {
       await expect(menu, where).toBeHidden();
       await expect(button, where).toBeFocused();
     }
-    // Une page rangée dans le menu : « Menu » porte la marque de l'endroit, et un clic à côté ferme.
+    // Un clic à côté ferme.
     await tab.goto("/inbox?view=open");
     await tab.locator("#rail-menu").click();
     await tab.mouse.click(width / 2, 880);
@@ -615,6 +620,22 @@ test("ac_p2_t12_phone_navigation_is_one_row", async ({ browser }, info) => {
     await (await reread).finished();
     await tab.waitForTimeout(200);
     await expect(tab.locator("#rail-plus")).toBeVisible();
+    // La palette ouverte au clavier depuis le menu rend le focus à « Menu », profil replié.
+    await tab.locator(".profile-menu > summary").press("Enter");
+    await tab.keyboard.press("Control+k");
+    await expect(tab.locator("#palette")).toBeVisible();
+    await tab.keyboard.press("Escape");
+    await expect(tab.locator("#rail-menu")).toBeFocused();
+    await expect(tab.locator(".profile-menu")).not.toHaveAttribute("open", "");
+    // En absence, la marque tient sur la même ligne, liste dépliée comprise.
+    sql("UPDATE agents SET available = false");
+    await tab.goto(`/c/WS-${number}?view=open`);
+    await tab.locator("#volet-fold").click();
+    sql("UPDATE agents SET available = true");
+    await expect(tab.locator(".rail-menu-absent")).toBeInViewport({ ratio: 1 });
+    expect((await tab.locator(".rail").boundingBox())!.height).toBeLessThanOrEqual(60);
+    expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await tab.locator("#rail-menu").click();
     await tab.locator("#rail-plus a[href='/responses']").click();
     await tab.waitForURL("**/responses");
     // Fenêtre élargie menu ouvert (téléphone tourné) : il se ferme, la navigation complète revient.
@@ -707,7 +728,7 @@ test("ac_p1_t21_volet_folds_and_remembers", async ({ browser }, info) => {
   await tab.keyboard.press("?");
   await expect(tab.locator("#shortcuts-help")).toBeVisible();
   await tab.keyboard.press("Escape");
-  await expect(tab.locator("#palette-open")).toBeVisible();
+  await expect(tab.locator("#rail-menu")).toBeVisible();
   // Fenêtre large et basse (portable zoomé) : la navigation tient, la page ne défile pas.
   await tab.setViewportSize({ width: 910, height: 433 });
   expect(await tab.evaluate(() => document.documentElement.scrollHeight <= innerHeight)).toBe(true);
@@ -828,7 +849,8 @@ test("ac_p1_t8e_icon_buttons_have_names", async ({ browser }, info) => {
         uses: uses.length,
         missing: uses.filter((href) => !href.startsWith("/static/waqf-icons.svg#") || !text.includes(`id="${href.split("#")[1]}"`)),
         decorative: [...document.querySelectorAll("svg.icon")].every((s) => s.getAttribute("aria-hidden") === "true"),
-        drawn: [...document.querySelectorAll("svg.icon")].every((s) => (s as SVGSVGElement).getBBox().width > 0),
+        // « Menu » n'existe à l'écran qu'au téléphone (P2-T12b).
+        drawn: [...document.querySelectorAll("svg.icon")].filter((s) => !s.closest("#rail-menu")).every((s) => (s as SVGSVGElement).getBBox().width > 0),
       };
     });
     expect(found.buttons.length, language).toBeGreaterThanOrEqual(2);

@@ -80,6 +80,14 @@
       if (event.target instanceof Element && event.target.closest("#palette-open, #shortcuts-open")) close();
     };
     menu.addEventListener("click", dialogs, true);
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "?" || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k")) close();
+    }, true);
+    // Le profil resté ouvert dans le menu fermé prendrait le prochain Échap.
+    menu.addEventListener("toggle", (event) => {
+      const profile = menu.querySelector("details[open]");
+      if (event.target === menu && event.newState === "closed" && profile) profile.open = false;
+    });
   }
   // Panneau d'une demande (P1-T22b) : ouvert d'office dès 85rem, où le dernier choix est gardé (`waqf.fiche`) ; en dessous
   // il passe par-dessus la page : fermé d'office, Échap le referme.
