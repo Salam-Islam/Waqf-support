@@ -581,7 +581,10 @@ fn stacked(wanted: &[Wish]) -> Vec<i32> {
     let mut above = 0;
     for wish in wanted {
         let mut group = ((wish.top - above) * wish.weight, wish.weight, 1);
-        while let Some((sum, weight, count)) = groups.pop_if(|(sum, weight, _)| *sum / *weight > group.0 / group.1) {
+        // À égalité, réunir les deux groupes ou non donne les mêmes hauteurs.
+        while let Some((sum, weight, count)) =
+            groups.pop_if(|(sum, weight, _)| (*sum / *weight).cmp(&(group.0 / group.1)).is_gt())
+        {
             group = (group.0 + sum, group.1 + weight, group.2 + count);
         }
         groups.push(group);
@@ -719,7 +722,8 @@ mod tests {
     use store::bot_layout::{Offset, Offsets};
 
     use super::{
-        Canvas, EXIT, HEAD, Link, Names, Reader, STACK, WIDTH, Wish, draw, lanes, settle, signed, spread, stacked,
+        Canvas, EXIT, HEAD, Link, Names, Reader, STACK, Tie, WIDTH, Wish, align, draw, lanes, settle, signed, spread,
+        stacked, ties,
     };
     use crate::bot_faults::Faults;
 
@@ -838,6 +842,47 @@ mod tests {
             let wanted: Vec<_> = wanted.into_iter().map(|(top, weight)| Wish { top, weight, height: 50 }).collect();
             assert_eq!(stacked(&wanted), told);
         }
+    }
+
+    /// Un bloc suit son parent le plus haut, à égalité celui de gauche ; sans lien, une colonne garde ses écarts.
+    #[test]
+    fn ac_p5_t7_block_follows_its_first_parent() -> R {
+        let fr = [domain::Locale::parse("fr")?];
+        let to = |ids: &[u32]| -> R<BlockKind> {
+            let button = |id: &u32| -> R<_> {
+                Ok(domain::bot::graph::Button {
+                    label: testkit::bot::label(&fr, "Oui")?,
+                    next: Some(BlockId::new(*id)?),
+                })
+            };
+            let buttons = ids.iter().map(button).collect::<R<Vec<_>>>()?;
+            Ok(BlockKind::Buttons { text: testkit::bot::message(&fr, "Quoi ?")?, buttons })
+        };
+        let said = || -> R<_> {
+            Ok(BlockKind::Message { text: testkit::bot::message(&fr, "Voici.")?, next: Some(BlockId::new(5)?) })
+        };
+        // Le 5 est visé par le 2 (deux colonnes avant), le 3 et le 4 : le 2 et le 3 sont en haut, le 4 dessous.
+        let start = BlockKind::Start { next: Some(BlockId::new(2)?) };
+        let draft = testkit::bot::single_flow(vec![start, to(&[5, 3, 4])?, said()?, said()?, BlockKind::Team])?;
+        let (i18n, names) = (crate::i18n::I18n::load()?, Names::default());
+        let tr = i18n.of_address("fr");
+        let reader = Reader::new(draft.graph(), FlowId::new(1)?, &names, &tr).ok_or("parcours inconnu")?;
+        let cells = domain::bot::graph::layout::layout(draft.graph(), FlowId::new(1)?).ok_or("sans cases")?;
+        let mut placed: Vec<_> = cells
+            .into_iter()
+            .zip(&reader.flow.blocks)
+            .map(|((_, cell), b)| (cell, reader.card(b, None, None), b))
+            .collect();
+        placed.sort_by_key(|(cell, ..)| *cell);
+        let found: Vec<_> = ties(&placed).iter().map(|t| (t.source.get(), t.target.get(), t.near)).collect();
+        assert_eq!(found, [(1, 2, true), (2, 3, true), (2, 4, true), (2, 5, false)]);
+        let alone = [vec![(BlockId::new(1)?, 50), (BlockId::new(2)?, 30), (BlockId::new(3)?, 50)]];
+        assert_eq!(align(&alone, &[]).into_values().collect::<Vec<_>>(), [0, 74, 128]);
+        // Le 2 mène au 3 par une sortie dix pixels plus bas : le 3 est dix pixels sous le 2, qui repousse le 1.
+        let columns = [vec![(BlockId::new(1)?, 50), (BlockId::new(2)?, 50)], vec![(BlockId::new(3)?, 50)]];
+        let tie = Tie { source: BlockId::new(2)?, target: BlockId::new(3)?, drop: 10, near: true };
+        assert_eq!(align(&columns, &[tie]).into_values().collect::<Vec<_>>(), [-79, -5, 5]);
+        Ok(())
     }
 
     /// Chaque famille a sa couleur ; un bloc qui ne montre rien n'a pas celle d'un bloc qui parle.
