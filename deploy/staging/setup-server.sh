@@ -163,6 +163,8 @@ systemctl daemon-reload
 # redémarrerait Docker). Le script remplace ses règles d'un seul coup et ne pose chaque saut qu'une fois.
 /usr/local/sbin/waqf-egress.sh
 systemctl enable --now waqf-egress.service >/dev/null
+# Après le filtre, qu'il exige. Un Docker déjà installé mais arrêté ferait échouer la suite.
+systemctl enable --now docker.service >/dev/null
 units=(waqf-backup.service waqf-backup.timer waqf-backup-check.service waqf-backup-check.timer
 	waqf-restore-check.service waqf-restore-check.timer)
 missing=0
