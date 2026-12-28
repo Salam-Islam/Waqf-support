@@ -68,6 +68,8 @@ struct Blobs {
     absent: Option<u8>,
     damaged: Option<u8>,
     down: bool,
+    /// Plus aucun contenu, sur un disque qui répond.
+    empty: bool,
     /// Seul contenu que le disque ne sait pas lire.
     unreadable: Option<u8>,
     /// Pendant la lecture d'un contenu, une personne est effacée par une autre connexion.
@@ -101,7 +103,7 @@ impl BlobStore for Blobs {
         match () {
             () if self.down || self.unreadable == first => Err(BlobError::Unavailable),
             () if self.damaged == first => Err(BlobError::Corrupted),
-            () if self.absent == first => Ok(None),
+            () if self.empty || self.absent == first => Ok(None),
             () => Ok(Some(key.to_hex().into_bytes())),
         }
     }
@@ -288,6 +290,9 @@ async fn ac_p2_t13_one_unreadable_file_does_not_stop_the_export() -> TestResult 
     assert_eq!((done.files, done.missing), (6, 1));
     let line = serde_json::json!({ "sha256": "02".repeat(32), "state": "unreadable", "bytes": null });
     assert_eq!(lines(&dir.join("files.jsonl"))?[1], line);
+    // Des fichiers tous perdus ne sont pas une panne : la base part quand même, et l'export le dit.
+    let lost = run(&pool, &Blobs { empty: true, ..Blobs::default() }, &room.0.join("perdus")).await??;
+    assert_eq!((lost.files, lost.missing), (0, 7));
     Ok(())
 }
 
@@ -307,7 +312,6 @@ async fn ac_p2_t13_export_stops_before_filling_the_disk() -> TestResult {
     assert!(matches!(stopped, Err(FullExportError::Stopped)), "{stopped:?}");
     assert_eq!(names(&room.0)?, BTreeSet::new());
     assert_eq!(audited(&pool).await?, Vec::<String>::new());
-    // La vraie mesure : un nombre plausible, et une erreur pour un dossier absent.
     Ok(())
 }
 

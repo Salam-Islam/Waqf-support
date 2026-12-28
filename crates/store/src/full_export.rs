@@ -578,6 +578,11 @@ fn within_bounds(files: usize) -> Result<(), FullExportError> {
     if files > limits::FULL_EXPORT_FILES_MAX { Err(FullExportError::TooLarge) } else { Ok(()) }
 }
 
+/// Trop de contenus illisibles : c'est le stockage qui est en panne, pas un fichier.
+fn too_many(unreadable: usize) -> bool {
+    unreadable > limits::FULL_EXPORT_UNREADABLE_MAX
+}
+
 /// Copie chaque contenu dans `files/<empreinte>`, et dit son état dans `files.jsonl`. Un contenu absent ou abîmé n'arrête
 /// pas l'export : il serait impossible de partir à cause d'un seul fichier. Un stockage en panne, si : aucun contenu lu,
 /// ou trop de contenus illisibles.
@@ -603,7 +608,7 @@ fn copy_files<B: BlobStore + ?Sized>(
             Err(BlobError::Corrupted | BlobError::TooLarge) => ("damaged", None),
             Err(BlobError::Unavailable) => {
                 unreadable = unreadable.saturating_add(1);
-                if unreadable > limits::FULL_EXPORT_UNREADABLE_MAX {
+                if too_many(unreadable) {
                     return Err(FullExportError::Blobs);
                 }
                 ("unreadable", None)
@@ -705,7 +710,7 @@ mod tests {
     use std::path::Path;
     use std::sync::atomic::AtomicBool;
 
-    use super::{FullExportError, Guard, Meter, TABLES, within_bounds};
+    use super::{FullExportError, Guard, Meter, TABLES, too_many, within_bounds};
 
     /// Chaque fichier porte bien la table de son nom.
     #[test]
@@ -730,6 +735,11 @@ mod tests {
         let (free, asked) = DISK.get();
         DISK.set((free, asked + 1));
         Ok(free)
+    }
+
+    #[test]
+    fn ac_p2_t13_one_hundred_unreadable_files_are_told_not_more() {
+        assert!(!too_many(100) && too_many(101));
     }
 
     /// La place est relue tous les 64 Mio, avec ce qui va s'écrire ; la taille totale est bornée à l'octet près.
