@@ -1,0 +1,68 @@
+// P2-T12c : l'outil installé sur un téléphone (F-INBOX-6). Ce que le service worker garde et montre, dans un vrai navigateur.
+import { expect, test } from "@playwright/test";
+
+test.use({ viewport: { width: 390, height: 844 } });
+
+/// Le service worker actif a rempli son cache : ce sont ses seules adresses gardées.
+const keptPaths = async () => {
+  await navigator.serviceWorker.ready;
+  const paths: string[] = [];
+  for (const name of await caches.keys()) {
+    for (const request of await (await caches.open(name)).keys()) paths.push(new URL(request.url).pathname);
+  }
+  return paths;
+};
+
+for (const [lang, dir, title, retry] of [
+  ["fr", "ltr", "Pas de connexion", "Réessayer"],
+  ["ar", "rtl", "لا يوجد اتصال", "إعادة المحاولة"],
+]) {
+  test(`ac_p2_t12_offline_page_e2e (${lang})`, async ({ browser }) => {
+    const context = await browser.newContext({ locale: lang });
+    const page = await context.newPage();
+    const problems: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error" || msg.type() === "warning") problems.push(msg.text());
+    });
+    page.on("pageerror", (error) => problems.push(error.message));
+
+    await page.goto("/login");
+    const kept = await page.evaluate(keptPaths);
+    expect(kept.sort()).toEqual(["/offline", "/static/waqf-fonts.css", "/static/waqf.css"]);
+
+    // Une page vue avec le service worker actif n'est pas gardée.
+    const login = await page.reload();
+    expect(login?.fromServiceWorker()).toBe(true);
+    await expect(page.locator("#login")).toBeVisible();
+    expect((await page.evaluate(keptPaths)).sort()).toEqual(kept);
+    expect(problems).toEqual([]);
+
+    await context.setOffline(true);
+    await page.goto("/login?next=/inbox");
+    await expect(page.locator("html")).toHaveAttribute("dir", dir);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
+    // Mise en forme comprise : le bouton a la couleur de l'outil.
+    await expect(page.getByRole("link", { name: retry })).toHaveCSS("text-decoration-line", "none");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+    // Le réseau revient : « Réessayer » ouvre la page demandée, adresse comprise.
+    await context.setOffline(false);
+    await page.getByRole("link", { name: retry }).click();
+    await expect(page.locator("#login")).toBeVisible();
+    expect(new URL(page.url()).search).toBe("?next=/inbox");
+    await context.close();
+  });
+}
+
+// Chrome lit le manifeste comme pour l'installer : aucune erreur, et l'installation est offerte.
+test("ac_p2_t12_chrome_finds_the_tool_installable_e2e", async ({ page }) => {
+  await page.goto("/login");
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
+  const chrome = await page.context().newCDPSession(page);
+  const manifest = await chrome.send("Page.getAppManifest");
+  expect(manifest.errors).toEqual([]);
+  expect(manifest.url).toContain("/manifest.webmanifest");
+  const refused = (await chrome.send("Page.getInstallabilityErrors")).installabilityErrors.map((error) => error.errorId);
+  // Un contexte de test est une fenêtre privée : c'est la seule raison admise.
+  expect(refused.filter((reason) => reason !== "in-incognito")).toEqual([]);
+});

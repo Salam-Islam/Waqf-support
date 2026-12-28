@@ -22,7 +22,7 @@ const ORIGIN: &str = "https://support.example.org";
 const NOW: i64 = 1_796_000_000_000_000;
 
 /// Routes servies sans session, et rien d'autre. En ajouter une se décide (SECURITY §3), une par une.
-const PUBLIC: [&str; 36] = [
+const PUBLIC: [&str; 39] = [
     "GET /",
     // Démonstration du site d'essai (P5-T4d) : 404 sans le bot d'exemple, comme ici.
     "GET /demo",
@@ -30,6 +30,10 @@ const PUBLIC: [&str; 36] = [
     "GET /invitation/{token}",
     "GET /login",
     // Centre d'aide public (P4-T2a) : 404 tant que `help_center = "off"`, comme ici.
+    // L'outil installé sur un téléphone (P2-T12c) : les mêmes pour tous, rien de personnel.
+    "GET /manifest.webmanifest",
+    "GET /offline",
+    "GET /sw.js",
     "GET /media/{id}",
     // Politique de confidentialité (P2-T34) : 404 tant que l'association n'est pas remplie.
     "GET /privacy/{lang}",
