@@ -371,6 +371,8 @@ async fn ac_p2_t37_only_the_owner_opens_to_the_public() -> R {
     assert_eq!(post_form(&app, HELP, &admin, &help("0", "preview")).await?.0, StatusCode::OK);
     assert_eq!(post_form(&app, HELP, &owner, &help("1", "public")).await?.0, StatusCode::OK);
     assert_eq!(post_form(&app, FORM, &owner, &OPEN).await?.0, StatusCode::OK);
+    let html = get(&app, PAGE, &admin).await?.2;
+    assert!(!html.contains(" disabled"), "déjà ouverts : un administrateur peut les refermer : {html}");
     let changed = reopened();
     assert_eq!(post_form(&app, FORM, &admin, &changed).await?.0, StatusCode::OK);
     assert_eq!(post_form(&app, HELP, &admin, &help("2", "off")).await?.0, StatusCode::OK);
@@ -396,7 +398,10 @@ async fn ac_p2_t37_refusals_name_what_is_missing() -> R {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.contains("politique de confidentialité") && html.contains("www.example.org"), "{html}");
     assert_eq!(wrong_fields(&html), ["open"], "{html}");
+    assert!(html.contains(r#"id="manque""#), "{html}");
     policy(&pool).await?;
+    let html = get(&app_on, PAGE, &owner).await?.2;
+    assert!(!html.contains(r#"id="manque""#) && !html.contains(" disabled"), "plus rien ne manque : {html}");
     let many = "a.example.org\n".repeat(21);
     for (name, value, message) in [
         ("mailbox", "", "Choisissez une boîte"),
@@ -423,6 +428,12 @@ async fn ac_p2_t37_refusals_name_what_is_missing() -> R {
         assert_eq!(status, StatusCode::CONFLICT, "{path} : {html}");
     }
     assert_eq!(get(&app_on, "/w/v1/form", "").await?.0, StatusCode::OK);
+    let html = get(&app_on, PAGE, &owner).await?.2;
+    let twice = html.matches(&format!(r#"<option value="{MAILBOX}""#)).count();
+    assert!(twice == 1 && !html.contains("(hors service)"), "{html}");
+    sqlx::query("UPDATE mailboxes SET enabled = false").execute(&pool).await?;
+    assert!(get(&app_on, PAGE, &owner).await?.2.contains("(hors service)"));
+    sqlx::query("UPDATE mailboxes SET enabled = true").execute(&pool).await?;
 
     // Un serveur sans accusés de réception ne peut pas ouvrir, et un formulaire déjà ouvert s'y ferme.
     let mute = web::router(settings()?, pool.clone(), clock()?)?;
