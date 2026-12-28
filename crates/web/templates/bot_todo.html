@@ -118,4 +118,17 @@
 {%- endfor %}
 </ul>
 {%- endif %}
+{%- if let Some(r) = review %}
+<h2 id="revue">{{ tr.msg("bot-review-title") }}</h2>
+<p>{{ r.says }}{% if let Some(key) = r.late %} <span class="mark">{{ tr.msg(key) }}</span>{% endif %}</p>
+{%- if let Some((day, by)) = r.last %}
+<p class="hint">{{ tr.with("bot-review-last", day.as_str()) }} {{ tr.msg("bot-todo-outcome-by") }} <bdi>{{ by }}</bdi></p>
+{%- endif %}
+{%- if edits %}
+<p class="hint">{{ tr.msg("bot-review-help") }}</p>
+<form action="/bot/todo/review" method="post" hx-post="/bot/todo/review" hx-sync="this:drop">
+<button class="button-neutral">{{ tr.msg("bot-review-done") }}</button>
+</form>
+{%- endif %}
+{%- endif %}
 {% endblock %}

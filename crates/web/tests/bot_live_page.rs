@@ -1343,3 +1343,76 @@ async fn ac_p5_t8_todo_names_the_screens_to_look_at() -> R {
     assert!(html.contains("<h2>Signalements</h2>") && html.contains("Les chiffres ne répondent pas"), "{html}");
     Ok(())
 }
+
+/// Une demande d'écriture de l'équipe : son code et où elle mène.
+async fn send(app: &Router, cookie: &str, uri: &str, form: &str) -> R<(StatusCode, String, String)> {
+    let request = Request::get("/login").header(header::COOKIE, cookie).header("x-waqf-client-ip", "192.0.2.7");
+    let res = app.clone().oneshot(request.body(Body::empty())?).await?;
+    let seed = res.headers().get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?;
+    let seed = seed.split(';').next().ok_or("cookie vide")?.to_owned();
+    let html = String::from_utf8(to_bytes(res.into_body(), 1 << 20).await?.to_vec())?;
+    let token = html.split_once(r#"<meta name="csrf-token" content=""#).ok_or("pas de jeton")?.1;
+    let request = Request::post(uri)
+        .header(header::COOKIE, format!("{seed}; {cookie}"))
+        .header("HX-CSRF", token.split('"').next().ok_or("jeton mal formé")?)
+        .header(header::ORIGIN, "https://support.example.org")
+        .header(header::ACCEPT_LANGUAGE, "fr")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header("x-waqf-client-ip", "192.0.2.7");
+    let res = app.clone().oneshot(request.body(Body::from(form.to_owned()))?).await?;
+    let to = res.headers().get("hx-redirect").and_then(|to| to.to_str().ok()).unwrap_or_default().to_owned();
+    Ok((res.status(), to, String::from_utf8(to_bytes(res.into_body(), 1 << 20).await?.to_vec())?))
+}
+
+/// P5-T8b3b : la revue se dit faite par qui modifie le bot, se rappelle en retard jusque dans l'éditeur, et suit l'intervalle de
+/// l'organisation, jusqu'à « jamais ».
+#[tokio::test]
+async fn ac_p5_t8_monthly_review_of_the_bot() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    let part = |html: &str| html.split_once("<h2 id=\"revue\">").map(|(_, part)| part.to_owned());
+    sqlx::query("UPDATE agents SET role = 'agent'").execute(&pool).await?;
+    let html = part(&staff(&app, &cookie, "/bot/todo").await?).ok_or("revue")?;
+    assert!(html.contains("n’a encore été faite") && !html.contains("Revue faite"), "un agent lit : {html}");
+    assert_eq!(send(&app, &cookie, "/bot/todo/review", "").await?.0, StatusCode::NOT_FOUND);
+    sqlx::query("UPDATE agents SET role = 'admin'").execute(&pool).await?;
+    assert!(staff(&app, &cookie, "/bot/todo").await?.contains(">Revue faite</button>"));
+    let (status, to, _) = send(&app, &cookie, "/bot/todo/review", "").await?;
+    assert_eq!((status, to.as_str()), (StatusCode::OK, "/bot/todo#revue"));
+    let html = part(&staff(&app, &cookie, "/bot/todo").await?).ok_or("revue")?;
+    assert!(
+        html.contains("La prochaine revue est à faire à partir du") && html.contains("Dernière revue le"),
+        "{html}"
+    );
+    for (days, said) in [(31, ""), (38, "Plus de 7 jours de retard"), (45, "Plus de 14 jours de retard")] {
+        sqlx::query("UPDATE bot_reviews SET reviewed_at = now() - $1 * interval '1 day'")
+            .bind(days)
+            .execute(&pool)
+            .await?;
+        let html = part(&staff(&app, &cookie, "/bot/todo").await?).ok_or("revue")?;
+        assert!(html.contains("La revue est à faire depuis le") && html.contains(said), "{days} : {html}");
+        let editor = staff(&app, &cookie, "/bot").await?;
+        assert_eq!(html.contains("class=\"mark\""), !said.is_empty(), "{days} : {html}");
+        assert_eq!(editor.contains("Revue du bot : Plus de"), !said.is_empty(), "{days}");
+        assert!(editor.contains(said));
+    }
+    // L'intervalle est un réglage ; vide : jamais.
+    let set = "/admin/settings/bot-review";
+    for wrong in ["6", "367", "x"] {
+        let (status, _, html) = send(&app, &cookie, set, &format!("bot_review_days={wrong}")).await?;
+        assert!(
+            status == StatusCode::UNPROCESSABLE_ENTITY && html.contains("Revoir le bot tous les"),
+            "{wrong} : {html}"
+        );
+    }
+    assert_eq!(send(&app, &cookie, set, "bot_review_days=90").await?.0, StatusCode::OK);
+    let html = part(&staff(&app, &cookie, "/bot/todo").await?).ok_or("revue")?;
+    assert!(html.contains("La prochaine revue"), "{html}");
+    assert!(staff(&app, &cookie, "/admin").await?.contains("90 jours"));
+    assert_eq!(send(&app, &cookie, set, "bot_review_days=").await?.0, StatusCode::OK);
+    assert_eq!(part(&staff(&app, &cookie, "/bot/todo").await?), None);
+    sqlx::query("UPDATE agents SET role = 'agent'").execute(&pool).await?;
+    assert_eq!(send(&app, &cookie, set, "bot_review_days=30").await?.0, StatusCode::NOT_FOUND);
+    Ok(())
+}

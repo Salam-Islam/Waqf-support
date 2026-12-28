@@ -14,7 +14,7 @@ use domain::inbox::neutralize_bidi;
 use domain::outgoing::Sending;
 use domain::routing::Routing;
 use domain::search::{SearchText, Words, normalize};
-use domain::service_settings::{Everyday, Field, Lasting, ServiceSettings};
+use domain::service_settings::{BOT_REVIEW, Everyday, Field, Lasting, ServiceSettings};
 use store::bot::BotStoreError;
 use store::conversation::RepoError;
 use store::inbound::{self, InboundError};
@@ -74,6 +74,8 @@ struct Read {
     bot: &'static str,
     /// Protections de la mise en ligne du bot qui valent maintenant (P5-T17).
     rules: BotRules,
+    /// Jours entre deux revues du bot.
+    review: u32,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -93,7 +95,8 @@ async fn read(state: &AppState, principal: &Principal) -> Result<Read, ReadError
         Err(_) => None,
     };
     let rules = in_force(state).await?;
-    Ok(Read { settings, overview: overview(&state.pool).await?, unprocessed, bot: bot(state).await, rules })
+    let review = store::bot_reviews::every(&mut *state.pool.acquire().await.map_err(RepoError::from)?).await?.days();
+    Ok(Read { settings, overview: overview(&state.pool).await?, unprocessed, bot: bot(state).await, rules, review })
 }
 
 /// Même règle que « Qui voit quoi ? » (`bot_who`) : sans formulaire de contact, la page publique du bot n'existe pas.
@@ -219,6 +222,12 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
                 server("rail-bot", read.bot),
                 protection("setting-bot_lockout_hours", tr.with("settings-hours", read.rules.lockout.hours())),
                 protection("setting-bot_second_person", tr.msg(second_key(read.rules.second))),
+                link(
+                    everyday,
+                    "/admin/settings#bot_review_days",
+                    "bot-review-title",
+                    spoken(tr, &BOT_REVIEW, read.review),
+                ),
             ],
         ),
         ("hub-data", kept.chain([copy]).collect()),

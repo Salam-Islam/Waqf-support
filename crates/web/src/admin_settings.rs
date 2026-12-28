@@ -12,15 +12,17 @@ use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{Principal, can_change_sensitive_settings, can_change_settings};
+use domain::bot::review::ReviewEvery;
 use domain::limits;
 use domain::routing::Routing;
-use domain::service_settings::{Everyday, Field, Lasting, SettingError};
+use domain::service_settings::{BOT_REVIEW, Everyday, Field, Lasting, SettingError};
 use domain::signature::{SignatureError, Signatures};
 use serde::Deserialize;
 use store::conversation::{Aging, PgRepo, RepoError};
 use store::retention;
 use store::service_settings::{
-    SaveError, Saved, SettingsReauth, save_everyday, save_lasting as store_lasting, save_signatures, signatures,
+    SaveError, Saved, SettingsReauth, save_bot_review as store_review, save_everyday, save_lasting as store_lasting,
+    save_signatures, signatures,
 };
 use store::sessions::ReauthPurpose;
 
@@ -33,6 +35,7 @@ use crate::{AppState, admin_bot_rules, assets, i18n, no_store, render, with_nav}
 
 const EVERYDAY: &[Field; 10] = &Everyday::FIELDS;
 const LASTING: &[Field; 3] = &Lasting::FIELDS;
+const REVIEW: &[Field; 1] = &[BOT_REVIEW];
 
 /// Un champ prêt pour l'affichage : `value` vide veut dire « jamais » (`Field::never`).
 struct Input {
@@ -128,6 +131,8 @@ struct SettingsPage<'a> {
     signatures: Vec<Sign>,
     signature_max: usize,
     bot: admin_bot_rules::Section,
+    /// Jours entre deux revues du bot (P5-T8b3b).
+    review: Vec<Input>,
     /// La personne peut changer les réglages sensibles (D20) : fermeture, suppression, protections du bot.
     owner: bool,
 }
@@ -203,6 +208,7 @@ pub(crate) struct Draft {
     signatures: Option<(i64, [String; 3])>,
     /// Durée et accord (protections du bot).
     bot: Option<(String, String)>,
+    review: Option<[String; 1]>,
 }
 
 impl Draft {
@@ -227,12 +233,13 @@ pub(crate) async fn show(
     let read = async {
         let mut conn = state.pool.acquire().await?;
         let routing = store::routing::state(&mut conn).await?;
-        Ok::<_, RepoError>((signatures(&mut conn).await?, routing))
+        let every = store::bot_reviews::every(&mut conn).await?;
+        Ok::<_, RepoError>((signatures(&mut conn).await?, routing, every))
     };
-    let ((signed, signature_version), routing) = match read.await {
-        Ok(((signed, current), routing)) => {
+    let ((signed, signature_version), routing, every) = match read.await {
+        Ok(((signed, current), routing, every)) => {
             let typed = draft.signatures.unwrap_or_else(|| (current, signed.texts().map(|t| t.unwrap_or("").into())));
-            ((typed.1, typed.0), routing)
+            ((typed.1, typed.0), routing, every)
         }
         Err(error) => return internal(&error),
     };
@@ -258,6 +265,8 @@ pub(crate) async fn show(
     }
     let lasting = draft.lasting.unwrap_or_else(|| shown(LASTING, set.lasting().values()));
     let lasting = LASTING.iter().zip(lasting).map(input).collect();
+    let review = draft.review.unwrap_or_else(|| shown(REVIEW, [every.days()]));
+    let review = REVIEW.iter().zip(review).map(input).collect();
     let signatures: Vec<Sign> = SIGNATURES
         .into_iter()
         .zip(signed)
@@ -286,6 +295,7 @@ pub(crate) async fn show(
             signatures,
             signature_max: limits::TEAM_SIGNATURE_MAX_CHARS,
             bot,
+            review,
             owner,
         })
     })
@@ -350,6 +360,32 @@ pub(crate) async fn save_routing(
     let Ok(cap) = can_change_settings(&principal) else { return StatusCode::NOT_FOUND.into_response() };
     let Some(to) = Routing::parse(&field(&form, "routing")) else { return StatusCode::BAD_REQUEST.into_response() };
     let saved = async { store::service_settings::save_routing(&mut *state.pool.acquire().await?, &cap, to).await };
+    let notice = match saved.await {
+        Ok(Saved::Changed) => Notice::Saved,
+        Ok(Saved::Unchanged) => Notice::Unchanged,
+        Err(error) => return internal(&error),
+    };
+    show(&state, &headers, &principal, StatusCode::OK, Some(notice), Draft::default()).await
+}
+
+/// Jours entre deux revues du bot (P5-T8b3b) ; vide : jamais.
+pub(crate) async fn save_bot_review(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    form: Bytes,
+) -> Response {
+    let Ok(cap) = can_change_settings(&principal) else { return StatusCode::NOT_FOUND.into_response() };
+    let typed = typed(REVIEW, &form);
+    let every = match numbers(REVIEW, &typed).and_then(|[days]| ReviewEvery::from_days(days)) {
+        Ok(every) => every,
+        Err(error) => {
+            let draft = Draft { review: Some(typed), ..Draft::default() };
+            let (code, notice) = (StatusCode::UNPROCESSABLE_ENTITY, Some(Notice::Wrong(error)));
+            return show(&state, &headers, &principal, code, notice, draft).await;
+        }
+    };
+    let saved = async { store_review(&mut *state.pool.acquire().await?, &cap, every).await };
     let notice = match saved.await {
         Ok(Saved::Changed) => Notice::Saved,
         Ok(Saved::Unchanged) => Notice::Unchanged,

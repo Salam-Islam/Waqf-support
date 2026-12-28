@@ -59,6 +59,16 @@
 <p><button class="button-neutral">{{ tr.msg("settings-signature-save") }}</button></p>
 </form>
 {% include "admin_bot_rules.html" %}
+<h2 id="revue">{{ tr.msg("bot-review-title") }}</h2>
+<p class="hint">{{ tr.msg("bot-review-setting-help") }}</p>
+<form class="reglages-form" hx-post="/admin/settings/bot-review" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+{%- for f in review %}
+<label>{{ tr.msg(f.label) }}
+{% call number(f, "aide-" ~ f.field.name) %}{% endcall %}></label>
+{% call hint(f) %}{% endcall %}
+{%- endfor %}
+<p><button class="button-neutral">{{ tr.msg("settings-save") }}</button></p>
+</form>
 <h2 id="durable">{{ tr.msg("settings-lasting") }}</h2>
 <p>{{ tr.msg("settings-lasting-help") }}{% if !owner %} {{ tr.msg("settings-owner-only") }}{% endif %}</p>
 <form class="reglages-form" action="/admin/settings/lasting" method="get">

@@ -1054,6 +1054,9 @@ pub const BOT_REPORT_FORM_MAX_BYTES: usize = 8 * KIB;
 /// La suite donnée est montrée à l'auteur pendant ce temps ; un signalement traité est supprimé après l'autre.
 pub const BOT_REPORT_ANSWER_SHOWN: Duration = Duration::from_hours(30 * 24);
 pub const BOT_REPORT_SETTLED_KEEP: Duration = Duration::from_hours(366 * 24);
+/// Retards auxquels la revue du bot est rappelée (P5-T8b3b), et délai où une deuxième « revue faite » ne compte pas.
+pub const BOT_REVIEW_REMINDERS: [Duration; 2] = [Duration::from_hours(7 * 24), Duration::from_hours(14 * 24)];
+pub const BOT_REVIEW_ONCE: Duration = Duration::from_hours(1);
 /// « À faire » (BOT §13) : une traduction en retard depuis plus longtemps est dite telle, et une réponse du bot se relit tous les six mois.
 pub const BOT_TRANSLATION_LATE_AFTER: Duration = Duration::from_hours(14 * 24);
 pub const BOT_ANSWER_REVIEW_AFTER: Duration = Duration::from_hours(183 * 24);

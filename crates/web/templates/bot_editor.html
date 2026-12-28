@@ -65,7 +65,7 @@
 <details class="menu" id="bot-gerer" data-menu><summary class="button button-neutral">{{ tr.msg("bot-manage") }} <svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#chevron"/></svg></summary>
 <div class="menu-choix" role="group" aria-label="{{ tr.msg("bot-manage") }}">
 <a href="/bot/flows">{{ tr.msg("flows-link") }}</a>
-<a href="/bot/todo">{{ tr.msg("bot-todo-title") }}</a>
+<a href="/bot/todo">{{ tr.msg("bot-todo-title") }}{% if let Some(late) = review %} <span class="mark">{{ tr.msg("bot-review-title") }} : {{ tr.msg(late) }}</span>{% endif %}</a>
 <a href="/bot/figures">{{ tr.msg("figures-title") }}</a>
 <a href="/bot/history">{{ tr.msg("bot-log-title") }}</a>
 {%- if lists %}

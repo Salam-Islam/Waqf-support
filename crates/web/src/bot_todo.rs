@@ -7,11 +7,13 @@ use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::authz::{Principal, can_edit_bot, can_follow_bot};
+use domain::authz::{CanFollowBot, Principal, can_edit_bot, can_follow_bot};
 use domain::bot::graph::Graph;
 use domain::bot::report::{ReportOutcome, ReportReason};
-use domain::{BotReportId, ResponseId};
+use domain::bot::review::{Late, Standing};
+use domain::{BotReportId, ResponseId, Timestamp};
 use store::bot_reports::{self, Report, ReportError};
+use store::bot_reviews;
 
 use crate::admin_tags::field;
 use crate::bot_canvas::Reader;
@@ -21,6 +23,7 @@ use crate::bot_history::{failed, not_found};
 use crate::bot_names::{Cited, ReadError};
 use crate::help_history::parameter;
 use crate::inbox::{Nav, iso_minute};
+use crate::reports::date;
 use crate::response_list::language_name;
 use crate::session::Signed;
 use crate::{AppState, assets, i18n, no_store, render, with_nav};
@@ -96,6 +99,34 @@ struct Look {
     why: String,
 }
 
+/// Où en est la revue du bot (P5-T8b3b) : ce qu'on en dit, le retard, la dernière (jour et auteur).
+struct Review {
+    says: String,
+    late: Option<&'static str>,
+    last: Option<(String, String)>,
+}
+
+/// `None` : l'organisation n'en veut pas.
+fn review(tr: &i18n::Tr<'_>, standing: Standing, last: Option<(Timestamp, String)>) -> Option<Review> {
+    let day = |at: Timestamp| tr.day(&date(at.as_unix_micros()));
+    let says = match standing {
+        Standing::Off => return None,
+        Standing::First => tr.msg("bot-review-first"),
+        Standing::Next(at) => tr.with("bot-review-next", day(at)),
+        Standing::Due(since, _) => tr.with("bot-review-due", day(since)),
+    };
+    Some(Review { says, late: late(standing), last: last.map(|(at, by)| (day(at), by)) })
+}
+
+/// Rappel d'une revue en retard.
+fn late(standing: Standing) -> Option<&'static str> {
+    match standing {
+        Standing::Due(_, Late::Week) => Some("bot-review-late-7"),
+        Standing::Due(_, Late::Fortnight) => Some("bot-review-late-14"),
+        _ => None,
+    }
+}
+
 #[derive(Template)]
 #[template(path = "bot_todo.html")]
 struct TodoPage<'a> {
@@ -107,6 +138,7 @@ struct TodoPage<'a> {
     look: Vec<Look>,
     /// Pourquoi on ne sait pas quels écrans regarder.
     unread: Option<&'static str>,
+    review: Option<Review>,
     open: Vec<Line>,
     answered: Vec<Line>,
     error: Option<&'static str>,
@@ -126,9 +158,10 @@ async fn list(
         let open = bot_reports::open(&mut conn, &cap).await?;
         let answered = bot_reports::answered(&mut conn, &cap, state.clock.now()).await?;
         let due = bot_due::read(state, &mut conn, &cap).await?;
-        Ok::<_, ReadError>((open, answered, due))
+        let review = standing(state, &mut conn, &cap).await?;
+        Ok::<_, ReadError>((open, answered, due, review))
     };
-    let (open, answered, read) = match read.await {
+    let (open, answered, read, (standing, last)) = match read.await {
         Ok(read) => read,
         Err(error) => return failed(&error),
     };
@@ -157,8 +190,9 @@ async fn list(
         let look = look.map(|(id, why)| Look { block: id.get(), place: places.get(&id).cloned(), why }).collect();
         let lines = |reports: Vec<Report>| reports.into_iter().map(|report| line(&tr, &places, report)).collect();
         let (open, answered) = (lines(open), lines(answered));
+        let review = review(&tr, standing, last);
         let error = refused.map(|(_, key)| key);
-        render(&TodoPage { tr, nav, csrf_token, edits, due, look, unread, open, answered, error, done })
+        render(&TodoPage { tr, nav, csrf_token, edits, due, look, unread, review, open, answered, error, done })
     })
     .await;
     if let Some((status, _)) = refused.filter(|_| res.status().is_success()) {
@@ -174,6 +208,43 @@ pub(crate) async fn todo(
     RawQuery(query): RawQuery,
 ) -> Response {
     list(&state, &headers, &principal, None, parameter(query.as_deref(), "done").is_some()).await
+}
+
+/// Où en est la revue, et la dernière.
+async fn standing(
+    state: &AppState,
+    conn: &mut sqlx::PgConnection,
+    cap: &CanFollowBot,
+) -> Result<(Standing, Option<(Timestamp, String)>), ReadError> {
+    let last = bot_reviews::last(conn, cap).await?;
+    let at = last.as_ref().map(|(at, _)| *at);
+    Ok((bot_reviews::every(conn).await?.standing(at, state.clock.now())?, last))
+}
+
+/// Le rappel d'une revue en retard, à côté du lien vers « À faire ». Une panne ici ne cache pas l'éditeur.
+pub(crate) async fn reminder(state: &AppState, principal: &Principal) -> Option<&'static str> {
+    let cap = can_follow_bot(principal).ok()?;
+    let read = async {
+        let mut conn = state.pool.acquire().await?;
+        Ok::<_, ReadError>(standing(state, &mut conn, &cap).await?.0)
+    };
+    match read.await {
+        Ok(standing) => late(standing),
+        Err(error) => {
+            tracing::error!(%error, "revue du bot : erreur");
+            None
+        }
+    }
+}
+
+/// « Revue faite » (P5-T8b3b).
+pub(crate) async fn reviewed(State(state): State<AppState>, Signed { principal, .. }: Signed) -> Response {
+    let Ok(cap) = can_edit_bot(&principal) else { return not_found() };
+    let done = async { bot_reviews::done(&mut *state.pool.acquire().await?, &cap, state.clock.now()).await };
+    match done.await {
+        Ok(()) => no_store([("HX-Redirect", "/bot/todo#revue")].into_response()),
+        Err(error) => internal(&error),
+    }
 }
 
 pub(crate) async fn settle(
