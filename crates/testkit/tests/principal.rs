@@ -310,7 +310,8 @@ fn ac_p2_t8b_replay_capability_only_in_erasure_job() -> TestResult {
     Ok(())
 }
 
-/// Une interdiction du `clippy.toml` racine manque dans celui d'`app` : seulement celle de la commande d'export (P2-T8b3).
+/// Une interdiction du `clippy.toml` racine manque dans celui d'`app` : seulement celles des commandes d'export d'un
+/// contact (P2-T8b3) et d'import complet (P2-T13c).
 #[test]
 fn ac_p2_t8b_export_app_keeps_other_clippy_bans() -> TestResult {
     let bans = |path: &str| -> Result<Vec<String>, Box<dyn Error>> {
@@ -319,12 +320,14 @@ fn ac_p2_t8b_export_app_keeps_other_clippy_bans() -> TestResult {
     };
     let kept = bans("crates/app/clippy.toml")?;
     let lifted: Vec<String> = bans("clippy.toml")?.into_iter().filter(|ban| !kept.contains(ban)).collect();
-    let [only] = lifted.as_slice() else { return Err(format!("une seule levée attendue : {lifted:?}").into()) };
-    assert!(only.contains("CanExportPerson::for_server_command"), "{only}");
+    let [export, import] = lifted.as_slice() else { return Err(format!("deux levées attendues : {lifted:?}").into()) };
+    assert!(export.contains("CanExportPerson::for_server_command"), "{export}");
+    assert!(import.contains("CanImportEverything::for_server_command"), "{import}");
     Ok(())
 }
 
-/// P2-T8b3 : la capacité d'exporter les données d'un contact n'est créée que par la commande du serveur.
+/// P2-T8b3 : la capacité d'exporter les données d'un contact, et celle d'importer un export complet (P2-T13c), ne sont créées que
+/// par une commande du serveur.
 #[test]
 fn ac_p2_t8b_export_capability_only_in_server_command() -> TestResult {
     let root = root();

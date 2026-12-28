@@ -243,6 +243,21 @@ pub struct CanExportEverything {
     _p: Private,
 }
 
+/// D21 : remettre un export complet dans une base vide (P2-T13c). Aucun compte n'existe encore : seule la commande du
+/// serveur le fait, avec le mot de passe de `migrator`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanImportEverything {
+    _p: Private,
+}
+
+impl CanImportEverything {
+    /// Réservé à la commande du serveur (`crates/app/src/main.rs`), comme `CanExportPerson::for_server_command`.
+    #[must_use]
+    pub fn for_server_command() -> Self {
+        Self { _p: Private }
+    }
+}
+
 impl CanAdministerBot {
     #[must_use]
     pub fn agent(&self) -> AgentId {
