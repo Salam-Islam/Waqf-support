@@ -373,7 +373,8 @@ sécurité de ces gestes (clé d'accès liée au contenu, blocage du compte, deu
 - **Existe** (P5-T8b5) : les mêmes nombres là où l'on travaille, sur quatre semaines et masqués pareil. Couche « Chiffres » du dessin (§17) et
   liste des parcours : visites commencées dans chacun, et combien de ses écrans sont à regarder. Un bloc en préparation garde son numéro, donc
   ses visites, sauf après un import (`bot::figures::numbered_as_draft`) : l'écran le dit. Le petit nombre d'un parcours masque aussi le plus
-  petit des autres. Un parcours jamais mis en ligne ne dit rien. Une panne des chiffres ne cache ni le dessin ni la liste.
+  petit des autres. Un parcours jamais mis en ligne ne dit rien. Une panne des chiffres, ou plus de 2 secondes d'attente,
+  ne cache ni le dessin (qui le dit) ni la liste.
 - L'identifiant numérique demandé au visiteur ne vit que dans la demande créée.
 - Aucun texte du bot, aucune note, aucune saisie n'entre dans les journaux, l'audit, les messages d'erreur publics ni les emails : seulement des
   numéros et des codes.

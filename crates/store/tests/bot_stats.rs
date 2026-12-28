@@ -379,3 +379,28 @@ async fn ac_p5_t8_draft_reads_the_figures_of_its_blocks() -> R {
     assert_eq!((read.flows.len(), read.renumbered), (1, false), "la version en ligne garde les siens");
     Ok(())
 }
+
+/// Chaque visite va au parcours où elle commence ; deux parcours qui commencent dans le même sous-parcours la comptent chacun, le bot
+/// une seule fois.
+#[tokio::test]
+async fn ac_p5_t8_visits_counted_by_flow() -> R {
+    let room = room().await?;
+    let texts = r#"{"format":3,"responses":[],"flows":[
+        {"id":1,"name":"App","kind":"main","trigger":{"channels":["app"],"paths":[],"locales":[]},"blocks":[{"id":1,"type":"start","next":5},{"id":5,"type":"go_to","flow":3,"exits":[6]},{"id":6,"type":"team"}]},
+        {"id":2,"name":"Site","kind":"main","trigger":{"channels":["site"],"paths":[],"locales":[]},"blocks":[{"id":7,"type":"start","next":8},{"id":8,"type":"go_to","flow":3,"exits":[9]},{"id":9,"type":"team"}]},
+        {"id":3,"name":"Commun","kind":"sub","exits":["Fin"],"blocks":[{"id":3,"type":"start","next":2},{"id":2,"type":"question","text":{"fr":"Quoi ?"},"name":"Quoi","answer":"short_text","fallback":{},"received":10},{"id":10,"type":"sub_end","exit":0}]},
+        {"id":4,"name":"Tous","kind":"default","blocks":[{"id":11,"type":"start","next":12},{"id":12,"type":"team"}]}]}"#;
+    sqlx::query("UPDATE bot_versions SET texts = $1").bind(texts).execute(&room.admin).await?;
+    for (block, count) in [(2, 10), (12, 6), (9, 50)] {
+        sqlx::query("INSERT INTO bot_stats_daily VALUES ('2026-11-10', 1, 'fr', 'site', $1, 'shown', $2)")
+            .bind(block)
+            .bind(count)
+            .execute(&room.admin)
+            .await?;
+    }
+    let read = room.read().await?;
+    let flows: Vec<_> = read.flows.into_iter().map(|(flow, begun)| (flow.get(), begun.count)).collect();
+    assert_eq!(flows, [(1, 10), (2, 10), (4, 6)]);
+    assert_eq!(read.weeks.iter().map(|week| week.begun).sum::<u64>(), 16);
+    Ok(())
+}

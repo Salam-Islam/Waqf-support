@@ -8,7 +8,10 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use domain::authz::can_edit_bot;
-use domain::bot::graph::{AnswerKind, AnswerName, BlockId, BlockKind, Button, GraphDraft, GraphOp, Skip};
+use domain::bot::graph::{
+    AnswerKind, AnswerName, Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, GraphDraft,
+    GraphOp, Skip, Trigger,
+};
 use domain::contact_form::DisposableDomains;
 use domain::ports::Clock;
 use domain::proof_of_work::Difficulty;
@@ -1011,8 +1014,17 @@ async fn ac_p5_t8_figures_layer_on_the_drawing() -> R {
     counters(&pool, 1, &[("shown", 100), ("next", 40), ("team", 3)]).await?;
     // Cinq semaines plus tôt : hors des quatre dernières.
     counters(&pool, 29, &[("shown", 500)]).await?;
+    // Les mêmes jours que la page des chiffres.
+    let page = figures(&app, &cookie, "?weeks=4", "fr").await?;
+    let days = page
+        .split_once("<h1>")
+        .and_then(|(_, r)| r.split_once("<p>"))
+        .and_then(|(_, r)| r.split_once(". "))
+        .ok_or("jours")?
+        .0;
     for uri in [draft, live] {
         let html = staff(&app, &cookie, uri).await?;
+        assert!(html.contains(&format!("Visites de chaque écran, {days}.")), "{days} : {html}");
         assert_eq!(layer(&html, 1), None, "le début n'est pas un écran");
         assert_eq!(layer(&html, 2), Some((true, "100 visites · 57 sans suite".to_owned())), "{uri}");
         assert_eq!(layer(&html, 3), Some((false, "moins de 5 visites".to_owned())), "{uri}");
@@ -1053,28 +1065,64 @@ async fn ac_p5_t8_figures_layer_says_what_is_missing() -> R {
     let app = in_service(&pool).await?;
     sqlx::query("SELECT audit.audit_append('system', NULL, 'bot.imported', NULL, NULL, '{}')").execute(&pool).await?;
     let html = staff(&app, &cookie, "/bot?layer=figures").await?;
-    assert!(html.contains("Ce bot vient d’un import") && layer(&html, 2).is_none(), "{html}");
+    assert!(html.contains("Un import a eu lieu depuis la mise en ligne") && layer(&html, 2).is_none(), "{html}");
     assert!(!staff(&app, &cookie, "/bot/flows").await?.contains("Sur 4 semaines"));
     let html = staff(&app, &cookie, "/bot?version=live&layer=figures").await?;
     assert_eq!(layer(&html, 2).map(|(_, text)| text), Some("100 visites · 100 sans suite".to_owned()));
+    // Une panne des chiffres seuls : le dessin et la liste restent.
+    sqlx::query("ALTER TABLE bot_stats_daily RENAME TO ailleurs").execute(&pool).await?;
+    let html = staff(&app, &cookie, "/bot?version=live&layer=figures").await?;
+    assert!(html.contains("ne répondent pas pour le moment") && html.contains("id=\"bloc-2\""), "{html}");
+    let html = staff(&app, &cookie, "/bot/flows").await?;
+    assert!(html.contains("<bdi>Accueil</bdi>") && !html.contains("Sur 4 semaines"), "{html}");
     Ok(())
 }
 
-/// La liste des parcours dit les visites de chacun, et mène aux écrans à regarder.
+/// La liste des parcours dit les visites de chacun, et mène à ses écrans à regarder ; un parcours presque vide masque aussi le plus petit
+/// des autres.
 #[tokio::test]
 async fn ac_p5_t8_flows_list_says_the_visits() -> R {
-    let (pool, _db) = running().await?;
+    // Trois parcours : boutons (2, 5, 8), puis équipe.
+    let fr = [Locale::parse("fr")?];
+    let flow = |n: u32, kind| -> R<_> {
+        let id = |rank| BlockId::new(3 * (n - 1) + rank);
+        let tap = |text| R::Ok(Button { label: testkit::bot::label(&fr, text)?, next: Some(id(3)?) });
+        let ask = BlockKind::Buttons {
+            text: testkit::bot::message(&fr, "Quel souci ?")?,
+            buttons: vec![tap("A")?, tap("B")?],
+        };
+        let kinds = [BlockKind::Start { next: Some(id(2)?) }, ask, BlockKind::Team];
+        let blocks = (1..).zip(kinds).map(|(rank, kind)| Ok(Block { id: id(rank)?, kind })).collect::<R<_>>()?;
+        Ok(Flow { id: FlowId::new(n)?, name: domain::bot::Label::parse(&format!("P{n}"))?, kind, blocks })
+    };
+    let from = |channel| FlowKind::Main(Trigger { channels: [channel].into(), locales: Vec::new(), paths: Vec::new() });
+    let flows = vec![flow(1, from(Channel::App))?, flow(2, from(Channel::Site))?, flow(3, FlowKind::Default)?];
+    let (pool, _db) = running_with(&GraphDraft::new(Graph::new(flows)?, 0, 10, 4)?).await?;
     let app = in_service(&pool).await?;
     let cookie = signed_in(&pool).await?;
-    counters(&pool, 1, &[("shown", 100), ("next", 95)]).await?;
-    let html = staff(&app, &cookie, "/bot/flows").await?;
-    assert!(
-        html.contains("<span>Sur 4 semaines : 100 visites</span>") && !html.contains("Écrans à regarder"),
-        "{html}"
-    );
-    counters(&pool, 2, &[("shown", 100)]).await?;
-    let html = staff(&app, &cookie, "/bot/flows").await?;
-    assert!(html.contains("<span>Sur 4 semaines : 200 visites</span>"), "{html}");
-    assert!(html.contains("<a href=\"/bot?flow=1&#38;layer=figures\">Écrans à regarder : 1 "), "{html}");
+    // Une version sans aucune visite comptée ne dit rien.
+    assert!(!staff(&app, &cookie, "/bot/flows").await?.contains("Sur 4 semaines"));
+    let count = async |block: i64, event: &str, count: i32| {
+        let row = "INSERT INTO bot_stats_daily VALUES (date_trunc('week', now() AT TIME ZONE 'UTC')::date - 1, 1, 'fr', 'site', $1, $2, $3)";
+        sqlx::query(row).bind(block).bind(event).bind(count).execute(&pool).await
+    };
+    for (block, event, n) in [(2, "shown", 100), (2, "next", 95), (5, "shown", 40), (8, "shown", 30), (8, "next", 30)] {
+        count(block, event, n).await?;
+    }
+    let told = async || -> R<Vec<(String, bool)>> {
+        let html = staff(&app, &cookie, "/bot/flows").await?;
+        let line = |(flow, line): (usize, &str)| {
+            let visits = line.split_once("<span>Sur 4 semaines : ").and_then(|(_, rest)| rest.split_once("</span>"));
+            let watch = format!("<a href=\"/bot?flow={}&#38;layer=figures\">Écrans à regarder : 1 ", flow + 1);
+            assert_eq!(line.contains(&watch), line.contains("Écrans à regarder"), "{line}");
+            Ok((visits.ok_or("visites")?.0.to_owned(), line.contains(&watch)))
+        };
+        html.split("<li id=\"parcours-").skip(1).enumerate().map(line).collect()
+    };
+    let said = |visits: &str, watch| (visits.to_owned(), watch);
+    assert_eq!(told().await?, [said("100 visites", false), said("40 visites", true), said("30 visites", false)]);
+    sqlx::query("UPDATE bot_stats_daily SET count = 3 WHERE block = 8").execute(&pool).await?;
+    let few = "moins de 5 ou masqué";
+    assert_eq!(told().await?, [said("100 visites", false), said(few, true), said(few, false)]);
     Ok(())
 }

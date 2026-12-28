@@ -122,8 +122,8 @@ pub struct Begun {
     pub capped: bool,
 }
 
-/// Les visites de chaque parcours, avec `true` si elles sont douteuses. `None` : moins de 5, ou masqué avec un voisin, que le total du bot
-/// donnerait.
+/// Les visites de chaque parcours, avec `true` si elles sont douteuses. `None` : moins de 5, ou masqué avec un voisin : cette liste et le
+/// total du bot ne le donnent pas (les écrans, comptés un par un, peuvent le laisser deviner : BOT §11).
 pub fn begun(flows: &BTreeMap<FlowId, Begun>) -> BTreeMap<FlowId, (Option<u64>, bool)> {
     let parts = report_mask::parts(&flows.iter().map(|(flow, begun)| (*flow, begun.count)).collect());
     flows.iter().map(|(flow, begun)| (*flow, (parts.get(flow).copied(), begun.capped))).collect()

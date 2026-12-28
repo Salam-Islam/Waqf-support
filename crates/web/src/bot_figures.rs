@@ -4,7 +4,7 @@
 //!
 //! Les mêmes nombres, sur quatre semaines, dans la couche « Chiffres » du dessin ([`shades`]) et la liste des parcours ([`Recent`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use askama::Template;
@@ -296,11 +296,11 @@ pub(crate) struct Told {
     pub(crate) doubtful: bool,
 }
 
-/// Les quatre dernières semaines entières. `None` : pas d'accès aux chiffres.
-pub(crate) struct Recent(Option<(Period, Read)>);
+/// Les quatre dernières semaines entières, ou la phrase qui dit pourquoi elles manquent.
+pub(crate) struct Recent(Result<(Period, Read), &'static str>);
 
 impl Recent {
-    /// `draft` : pour les blocs des changements en attente. Une panne ici ne cache ni le dessin ni la liste : elle est journalisée.
+    /// `draft` : pour les blocs des changements en attente. Une panne ou une base lente ici ne cache ni le dessin ni la liste : elle est journalisée.
     pub(crate) async fn read(state: &AppState, principal: &Principal, draft: bool) -> Self {
         let read = async {
             let (now, [weeks, _]) = (state.clock.now(), limits::REPORT_PERIODS);
@@ -309,14 +309,21 @@ impl Recent {
             let read = counted(state, &can_see_bot(principal)?, &period, of).await?;
             Ok::<_, ReadError>(read.map(|read| (period, read)))
         };
-        Self(read.await.unwrap_or_else(|error| {
-            tracing::error!(%error, "chiffres du bot : erreur");
-            None
-        }))
+        Self(match tokio::time::timeout(limits::BOT_FIGURES_WAIT, read).await {
+            Ok(Ok(read)) => read.ok_or("reports-unavailable"),
+            Ok(Err(error)) => {
+                tracing::error!(%error, "chiffres du bot : erreur");
+                Err("layer-figures-failed")
+            }
+            Err(_) => {
+                tracing::warn!("chiffres du bot : trop longs à lire");
+                Err("layer-figures-failed")
+            }
+        })
     }
 
     fn watched(&self, graph: &Graph) -> Vec<Watched> {
-        let Some((_, read)) = &self.0 else { return Vec::new() };
+        let Ok((_, read)) = &self.0 else { return Vec::new() };
         let counts = by_block(read);
         let blocks = graph.flows().iter().flat_map(|flow| &flow.blocks).filter(|block| block.kind.is_screen());
         to_watch(&blocks.map(|block| (block.id, totals(block, &counts), possible(&block.kind))).collect::<Vec<_>>())
@@ -324,30 +331,35 @@ impl Recent {
 
     /// Ce que la liste dit de chaque parcours déjà en ligne : ses visites, et combien de ses écrans sont à regarder.
     pub(crate) fn flows(&self, graph: &Graph, tr: &i18n::Tr<'_>) -> BTreeMap<FlowId, (String, usize)> {
-        let Some((_, read)) = &self.0 else { return BTreeMap::new() };
+        let Ok((_, read)) = &self.0 else { return BTreeMap::new() };
         let watched = self.watched(graph);
         let mut begun = begun(&read.flows);
         let line = |flow: &Flow| {
             let (count, doubtful) = begun.remove(&flow.id)?;
-            let here = watched.iter().filter(|w| flow.blocks.iter().any(|block| block.id == w.block)).count();
-            Some((flow.id, (doubted(tr, count, doubtful), here)))
+            let blocks: BTreeSet<BlockId> = flow.blocks.iter().map(|block| block.id).collect();
+            let here = watched.iter().filter(|watched| blocks.contains(&watched.block)).count();
+            // Masqué ne veut pas toujours dire petit.
+            let told = count.map_or_else(|| tr.msg("reports-few-or-masked"), |_| told(tr, count));
+            Some((flow.id, (doubted(tr, told, doubtful), here)))
         };
         graph.flows().iter().filter_map(line).collect()
     }
 }
 
 /// « 312 visites (douteux) ».
-fn doubted(tr: &i18n::Tr<'_>, seen: Option<u64>, doubtful: bool) -> String {
-    let told = told(tr, seen);
+fn doubted(tr: &i18n::Tr<'_>, told: String, doubtful: bool) -> String {
     if doubtful { format!("{told} ({})", tr.msg("figures-doubtful")) } else { told }
 }
 
 /// La couche « Chiffres » d'un parcours : les visites de chaque écran, et ceux qu'il faut regarder d'abord dans tout le bot.
 pub(crate) fn shades(reader: &Reader<'_>, recent: &Recent) -> Shades {
     let (tr, mut shades) = (reader.tr, Shades::default());
-    let Some((period, read)) = &recent.0 else {
-        shades.says.push(tr.msg("reports-unavailable"));
-        return shades;
+    let (period, read) = match &recent.0 {
+        Ok((period, read)) => (period, read),
+        Err(why) => {
+            shades.says.push(tr.msg(why));
+            return shades;
+        }
     };
     let counts = by_block(read);
     if counts.is_empty() && read.requests.is_empty() {
@@ -360,7 +372,7 @@ pub(crate) fn shades(reader: &Reader<'_>, recent: &Recent) -> Shades {
     for block in reader.flow.blocks.iter().filter(|block| block.kind.is_screen()) {
         let requests = read.requests.get(&block.id).copied().unwrap_or_default();
         let figures = totals(block, &counts).shown(possible(&block.kind), requests);
-        let seen = doubted(tr, figures.seen, figures.doubtful);
+        let seen = doubted(tr, told(tr, figures.seen), figures.doubtful);
         let why = watched.iter().find(|watched| watched.block == block.id).map(|watched| {
             match (watched.why, watched.count) {
                 (Why::Left, Some(n)) => tr.with("layer-figures-left", n),

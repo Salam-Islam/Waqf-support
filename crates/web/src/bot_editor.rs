@@ -447,7 +447,7 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
     };
     let Read { shown, empty, graph, cited, found, offsets } = read;
     let recent = match layer {
-        Layer::Figures if graph.is_some() => Some(Recent::read(state, principal, !live).await),
+        Layer::Figures => Some(Recent::read(state, principal, !live).await),
         _ => None,
     };
     // Un parcours supprimé depuis : le premier.

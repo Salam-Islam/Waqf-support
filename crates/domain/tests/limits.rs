@@ -382,6 +382,7 @@ fn ac_p4_t2c_feedback_limits_match_brief() {
     assert_eq!(limits::BOT_COUNTS_AT_ONCE, 1);
     assert_eq!((limits::BOT_WATCH_MAX, limits::BOT_WATCH_PERCENT_MIN), (5, 20)); // P5-T8b
     assert_eq!(limits::BOT_FIGURES_NEXT_MAX, 3); // P5-T8b2
+    assert_eq!(limits::BOT_FIGURES_WAIT, std::time::Duration::from_secs(2)); // P5-T8b5
     assert_eq!(limits::BOT_FIGURES_VERSIONS_MAX, 1_000);
     assert_eq!(limits::BOT_COUNT_KEEP, hour * 24 * 757, "25 mois au plus");
     assert_eq!((limits::BOT_LIST_ENTRIES_MAX, limits::BOT_LIST_NEARLY_FULL), (50_000, 45_000));
