@@ -15,6 +15,8 @@ use sqlx::{PgConnection, Row};
 /// Version du format, écrite dans l'en-tête signé. Contexte de domaine : la clé ne signe rien d'autre que ce format.
 const FORMAT: &str = "audit-export-v1";
 const EXPORT_CONTEXT: &[u8] = b"audit-export-v1\n";
+/// Contexte de la sous-clé tirée d'un autre secret du serveur.
+const DERIVED_KEY_CONTEXT: &[u8] = b"waqf:audit-export:v1";
 const SIGNATURE_PREFIX: &str = "hmac-sha256:";
 const KEY_MIN_BYTES: usize = 32;
 /// Place gardée pour la ligne de fin et la signature (moins de 200 octets) dans la borne d'un fichier.
@@ -73,6 +75,17 @@ impl AuditExportKey {
         let kid = HEXLOWER.encode(digest.get(..8).unwrap_or_default());
         let mac = Hmac::new_from_slice(bytes).map_err(|_| AuditStoreError::KeyTooShort)?;
         Ok(Self { mac, kid })
+    }
+
+    /// Sous-clé du secret en hexadécimal `ip_hash_key`, qui suit déjà un déménagement (OPERATIONS §3) : elle ne signe que
+    /// ces exports. Un secret illisible est dit trop court.
+    pub fn derive_from_hex(hex: &str) -> Result<Self, AuditStoreError> {
+        let secret = data_encoding::HEXLOWER_PERMISSIVE.decode(hex.trim().as_bytes()).unwrap_or_default();
+        if secret.len() < KEY_MIN_BYTES {
+            return Err(AuditStoreError::KeyTooShort);
+        }
+        let parent = Hmac::<Sha256>::new_from_slice(&secret).map_err(|_| AuditStoreError::KeyTooShort)?;
+        Self::from_bytes(&parent.chain_update(DERIVED_KEY_CONTEXT).finalize().into_bytes())
     }
 
     pub fn kid(&self) -> &str {

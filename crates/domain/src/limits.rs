@@ -118,6 +118,22 @@ pub const RETENTION_PERIOD: Duration = Duration::from_hours(1);
 /// Export complet (P2-T13b) : contenus (emails bruts, fichiers) au plus. Seules leurs empreintes, 32 octets chacune, sont
 /// tenues en mémoire ; au-delà, l'export est refusé en entier, jamais tronqué.
 pub const FULL_EXPORT_FILES_MAX: usize = 1_000_000;
+/// Taille d'un export complet (P2-T13d), au plus ; au-delà, il est refusé en entier.
+pub const FULL_EXPORT_MAX_BYTES: u64 = 200 * 1024 * 1024 * 1024;
+/// Place qui reste toujours libre sur le disque pendant un export : un disque plein arrêterait PostgreSQL.
+pub const FULL_EXPORT_FREE_MIN_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// La place libre est relue à chaque fois que l'export a écrit autant.
+pub const FULL_EXPORT_FREE_CHECK_BYTES: u64 = 64 * 1024 * 1024;
+/// Contenus que le disque ne sait plus lire, au plus : au-delà, c'est le stockage qui est en panne et l'export s'arrête.
+pub const FULL_EXPORT_UNREADABLE_MAX: usize = 100;
+/// Durée de garde d'une copie complète, toutes les données en clair : une protection, pas un réglage.
+pub const FULL_EXPORT_KEEP: Duration = Duration::from_hours(7 * 24);
+/// Ménage des copies complètes, et signe de vie pendant une longue copie.
+pub const FULL_EXPORT_SWEEP_INTERVAL: Duration = Duration::from_mins(1);
+/// Une copie notée en préparation depuis plus longtemps, alors qu'aucune ne s'écrit, n'a plus personne pour la finir.
+pub const FULL_EXPORT_ORPHAN_AFTER: Duration = Duration::from_mins(2);
+/// La page relit l'état d'une copie en préparation.
+pub const FULL_EXPORT_REFRESH_SECS: u64 = 5;
 /// Import complet (P2-T13c) : une ligne d'un fichier, tenue en mémoire. La plus grosse est une image d'article, écrite en
 /// hexadécimal ; au-delà, l'import est refusé en entier.
 pub const FULL_IMPORT_LINE_MAX_BYTES: usize = 256 * MIB;
