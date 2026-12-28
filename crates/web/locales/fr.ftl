@@ -2197,6 +2197,16 @@ layer-elsewhere = Ailleurs que sur ces blocs : { $v }
 layer-added = Ajouté
 layer-changed = Modifié
 layer-changed-what = Modifié : { $v }
+layer-figures = Chiffres
+layer-figures-days = Visites de chaque écran, { $v }.
+layer-figures-imported = Un import a eu lieu depuis la mise en ligne : les visites d’avant ne se rattachent plus à ces blocs. Elles restent sur la version en ligne.
+layer-figures-failed = Les chiffres ne répondent pas pour le moment. Rechargez la page dans un instant.
+layer-figures-left = { $v } sans suite
+layer-figures-team = { $v } au formulaire
+layer-figures-left-masked = souvent sans suite
+layer-figures-team-masked = souvent au formulaire
+layer-figures-all = Tous les chiffres
+layer-figures-panel = Visites sur 4 semaines
 
 # Listes sans demande (P5-T16c)
 lists-title = Listes
@@ -2400,6 +2410,8 @@ flows-open-editor = Ouvrir l’éditeur du bot
 flows-subs = Sous-parcours
 flows-draw = Ouvrir le dessin
 flows-blocks = Blocs : { $v }
+flows-visits = Sur 4 semaines : { $v }
+flows-watch = Écrans à regarder : { $v }
 flows-up = Placer avant : { $v }
 flows-down = Placer après : { $v }
 flows-edit = Modifier

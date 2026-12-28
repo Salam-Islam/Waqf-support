@@ -370,6 +370,11 @@ sécurité de ces gestes (clé d'accès liée au contenu, blocage du compte, deu
   avant la mise en ligne fait aussi repartir les chiffres (son annulation n'est pas au journal ; les compteurs restent en base) ; comparer
   4 et 13 semaines, deux lundis ou deux écrans voisins peut laisser deviner un petit nombre. Il ne dit rien d'une personne : ces
   compteurs n'ont ni identifiant, ni jour affiché.
+- **Existe** (P5-T8b5) : les mêmes nombres là où l'on travaille, sur quatre semaines et masqués pareil. Couche « Chiffres » du dessin (§17) et
+  liste des parcours : visites commencées dans chacun, et combien de ses écrans sont à regarder. Un bloc en préparation garde son numéro, donc
+  ses visites, sauf après un import (`bot::figures::numbered_as_draft`) : l'écran le dit. Le petit nombre d'un parcours masque aussi le plus
+  petit des autres. Un parcours jamais mis en ligne ne dit rien. Une panne des chiffres, ou plus de 2 secondes d'attente,
+  ne cache ni le dessin (qui le dit) ni la liste.
 - L'identifiant numérique demandé au visiteur ne vit que dans la demande créée.
 - Aucun texte du bot, aucune note, aucune saisie n'entre dans les journaux, l'audit, les messages d'erreur publics ni les emails : seulement des
   numéros et des codes.
@@ -862,11 +867,12 @@ autorisés se remplit avant l'import.
   conseils ; en tête de page, le compte et la liste des blocs à corriger, chacun menant à son bloc. Langues vérifiées : celles de la version
   désignée, ou français, arabe et anglais avant la première. Si un texte cité de la bibliothèque ne se lit plus, la page dit qu'elle ne sait pas.
   Le poids de la page publique, lui, n'est vérifié qu'à la relecture (`/bot/review`).
-- **Couches** : « Montrer : Textes, Traductions, Changements » ajoute une ligne à chaque bloc. **Existe** (P5-T11d2), pour les changements en
+- **Couches** : « Montrer : Textes, Traductions, Changements, Chiffres » ajoute une ligne à chaque bloc. **Existe** (P5-T11d2), pour les changements en
   attente. « Traductions » : dans quelles langues vérifiées un texte du bloc manque, ou ne suit plus l'original (réponses de la bibliothèque), et
   le compte en tête de page. « Changements » : ce qu'une mise en ligne changerait depuis la version désignée, réponses de la bibliothèque
   comprises ; le détail est dans le panneau du bloc, et ce qu'aucun bloc ne montre (langues, parcours, blocs retirés) en tête de page.
-  **Prévu** : « Chiffres » (P5-T8b5) ; la page `/bot/figures` les montre déjà en courbes, en schéma et en tableaux.
+  « Chiffres ». **Existe** (P5-T8b5, `web::bot_figures`), pour la version en ligne et pour les changements en attente : les visites de chaque
+  écran sur les quatre dernières semaines entières, et ce qu'en perdent les écrans « à regarder » (§11) ; le détail est dans le panneau du bloc.
 - **Aperçu** : le rendu du bouton public, demandé au serveur après chaque geste, dans un cadre isolé ; langue au choix, bloc affiché teinté sur la
   page, « Recommencer ». Il ne crée ni demande ni chiffre. À la fin, il montre ce que l'équipe reçoit. **Existe** (P5-T5b) : le cadre à côté du
   dessin ou de la liste (le panneau du bloc choisi passe devant ; troisième vue sous 960 px), la langue, « Retour au début » ; un texte manquant nomme le bloc à compléter. Rechargé après chaque geste (P5-T7a), au même écran ; il va à l'écran du bloc choisi, et le dessin marque les blocs de l'écran montré (P5-T7j). **Prévu** :

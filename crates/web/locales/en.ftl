@@ -2197,6 +2197,16 @@ layer-elsewhere = Not on these blocks: { $v }
 layer-added = Added
 layer-changed = Changed
 layer-changed-what = Changed: { $v }
+layer-figures = Figures
+layer-figures-days = Visits of each screen, { $v }.
+layer-figures-imported = An import took place since the bot went online: earlier visits can no longer be linked to these blocks. They stay on the online version.
+layer-figures-failed = The figures are not responding right now. Reload the page in a moment.
+layer-figures-left = { $v } left
+layer-figures-team = { $v } to the form
+layer-figures-left-masked = often left
+layer-figures-team-masked = often to the form
+layer-figures-all = All the figures
+layer-figures-panel = Visits over 4 weeks
 
 # Request-free lists (P5-T16c)
 lists-title = Lists
@@ -2397,6 +2407,8 @@ flows-open-editor = Open the bot editor
 flows-subs = Sub-paths
 flows-draw = Open the drawing
 flows-blocks = Blocks: { $v }
+flows-visits = Over 4 weeks: { $v }
+flows-watch = Screens worth a look: { $v }
 flows-up = Place before: { $v }
 flows-down = Place after: { $v }
 flows-edit = Edit

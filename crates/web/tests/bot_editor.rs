@@ -525,7 +525,8 @@ async fn ac_p5_t5_viewer_sees_the_online_version_only() -> R {
             "/bot/history",
             "a-corriger",
             "<iframe",
-            "layer=",
+            "layer=translations",
+            "layer=changes",
             "bloc-couche",
         ] {
             assert!(!html.contains(hidden), "{asked}, {hidden} : {html}");
@@ -768,7 +769,7 @@ async fn ac_p5_t11_changes_layer() -> R {
     let (_, texts) = get(&app, "/bot", &cookie, "fr").await?;
     assert!(!sheet(&texts, 2)?.contains("</del>"), "{texts}");
     let (_, live) = get(&app, "/bot?version=live&layer=changes", &cookie, "fr").await?;
-    assert!(!live.contains("Lequel ?") && !live.contains("layer="), "{live}");
+    assert!(!live.contains("Lequel ?") && !live.contains("layer=changes") && !live.contains("bloc-couche"), "{live}");
     // Une réponse que le brouillon ne cite plus garde son titre ; abîmée, elle n'empêche pas de comparer.
     sqlx::query(
         r#"UPDATE bot_draft SET plan = regexp_replace(plan, '"type":\s*"answer",\s*"response":\s*"[^"]*"', '"type":"team"')"#,

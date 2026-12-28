@@ -1073,6 +1073,8 @@ pub const BOT_COUNTED_VERSIONS_MAX: usize = 64;
 pub const BOT_COUNTS_AT_ONCE: usize = 1;
 /// « À regarder » (P5-T8b) : blocs montrés au plus, et part des visites perdues qui les y met, en pour cent.
 pub const BOT_WATCH_MAX: usize = 5;
+/// Les chiffres sur le dessin et dans la liste des parcours (P5-T8b5) : au-delà, la page se montre sans eux.
+pub const BOT_FIGURES_WAIT: Duration = Duration::from_secs(2);
 pub const BOT_WATCH_PERCENT_MIN: u64 = 20;
 /// Suites d'un écran tracées dans le schéma des chiffres du bot, les plus visitées d'abord ; celles du premier écran le sont toutes.
 pub const BOT_FIGURES_NEXT_MAX: usize = 3;

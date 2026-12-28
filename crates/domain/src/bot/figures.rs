@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::count::Event;
 use super::graph::walk::{self, Arrival, Screen, start};
-use super::graph::{BlockId, Graph};
+use super::graph::{BlockId, FlowId, Graph};
 use crate::report_mask::{self, Share};
 use crate::{Timestamp, limits};
 
@@ -106,13 +106,27 @@ pub struct Week {
     pub counts: Vec<Count>,
 }
 
-/// Les écrans où commence une visite : le premier de chaque parcours à déclencheur ou par défaut, même dans un sous-parcours.
-pub fn entries(graph: &Graph) -> BTreeSet<BlockId> {
+/// L'écran où commence une visite de chaque parcours à déclencheur ou par défaut : son premier, même dans un sous-parcours.
+pub fn entries(graph: &Graph) -> BTreeMap<FlowId, BlockId> {
     let first = |arrival: Arrival| match arrival.screen {
         Screen::Block(at) | Screen::Team(walk::Origin::Block(at)) => Some(at.block),
         Screen::Solved(_) | Screen::Team(_) => None,
     };
-    graph.flows().iter().filter_map(|flow| start(graph, flow.id).and_then(first)).collect()
+    graph.flows().iter().filter_map(|flow| Some((flow.id, start(graph, flow.id).and_then(first)?))).collect()
+}
+
+/// Les visites commencées dans un parcours, pas encore masquées : ne se montrent que par [`begun`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Begun {
+    pub count: u64,
+    pub capped: bool,
+}
+
+/// Les visites de chaque parcours, avec `true` si elles sont douteuses. `None` : moins de 5, ou masqué avec un voisin : cette liste et le
+/// total du bot ne le donnent pas (les écrans, comptés un par un, peuvent le laisser deviner : BOT §11).
+pub fn begun(flows: &BTreeMap<FlowId, Begun>) -> BTreeMap<FlowId, (Option<u64>, bool)> {
+    let parts = report_mask::parts(&flows.iter().map(|(flow, begun)| (*flow, begun.count)).collect());
+    flows.iter().map(|(flow, begun)| (*flow, (parts.get(flow).copied(), begun.capped))).collect()
 }
 
 /// Comment finissent les visites, une semaine ou toute la période : commencées, terminées, vers le formulaire, parties sans suite.
@@ -273,4 +287,14 @@ pub fn same_numbering(releases: &[Release], imports: &[Timestamp]) -> BTreeSet<i
     }
     let last = known.last().map(|(_, numbering)| *numbering);
     known.into_iter().filter(|(_, numbering)| Some(*numbering) == last).map(|(release, _)| release.number).collect()
+}
+
+/// Les versions dont les blocs portent les numéros des changements en attente : aucune, si un import les a renumérotés depuis.
+pub fn numbered_as_draft(releases: &[Release], imports: &[Timestamp], now: Timestamp) -> BTreeSet<i64> {
+    // Les mettre en ligne maintenant, avec un contenu encore jamais vu.
+    let draft = Release { number: i64::MAX, origin: Origin::Publish, content: [0; 32], at: now };
+    let releases: Vec<Release> = releases.iter().cloned().chain([draft]).collect();
+    let mut same = same_numbering(&releases, imports);
+    same.remove(&i64::MAX);
+    same
 }
