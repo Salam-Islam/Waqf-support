@@ -6,6 +6,7 @@
 //! `app agent-reset --email <adresse> [chemin/config.toml]` ferme tous les accès d'un compte et affiche un lien d'une heure ;
 //! `app mailbox-send-mode --address <adresse> parallel [--force]|live [chemin/config.toml]` coupe ou rallume l'envoi des réponses
 //! d'une boîte (marche parallèle, P2-T10a) ;
+//! `app import-all --from <dossier> [chemin/config.toml]` remet un export complet dans une base neuve (P2-T13c) ;
 //! `app images-retry [chemin/config.toml]` remet en attente les images que le service `render`, en panne, n'a pas copiées ;
 //! `app migrate [--bootstrap <superutilisateur>] [chemin/config.toml]` joue les migrations (P0-T9b, ARCHITECTE §8).
 //! Ce fichier ne contient jamais de secret (ARCHITECTURE §10) :
@@ -189,6 +190,15 @@ fn form_ack_from(config: &Config) -> Result<Option<EmailAddress>> {
     let Some(address) = &config.form_ack_from else { return Ok(None) };
     anyhow::ensure!(config.auto_ack, "form_ack_from exige auto_ack = true");
     Ok(Some(EmailAddress::parse(address).map_err(|_| anyhow::anyhow!("form_ack_from : adresse refusée"))?))
+}
+
+/// Ce que le serveur fixe pour un formulaire ouvert à l'écran (P2-T37a).
+fn form_ground(config: &Config) -> Result<web::FormGround> {
+    let difficulty = config.widget_pow_bits.map_or(Some(Difficulty::default()), Difficulty::parse);
+    let difficulty = difficulty.context("widget_pow_bits : de 8 à 24")?;
+    let privacy = config.widget_privacy.as_ref();
+    let privacy = privacy.map(|p| web::PrivacyUrls::parse(&p.fr, p.ar.as_deref(), p.en.as_deref())).transpose()?;
+    Ok(web::FormGround { difficulty, privacy, acks: auto_acks(config)? == AutoAcks::On })
 }
 
 /// Les réglages `widget_*`. Une liste ou une difficulté mal écrite se voit au démarrage, formulaire éteint compris.
@@ -442,6 +452,29 @@ async fn images_retry(config: &Config) -> Result<u64> {
     Ok(count)
 }
 
+/// Import d'un export complet (P2-T13c) dans la base neuve de ce serveur : les données en `migrator`, propriétaire des
+/// tables, la ligne d'audit sous le rôle de l'application. La ligne rendue ne porte que des nombres.
+async fn import_all(config: &Config, dir: &Path) -> Result<String> {
+    let blob_dir =
+        config.blob_dir.as_deref().context("blob_dir absent de la configuration : où ranger les fichiers ?")?;
+    let blobs = store::blobs::FsBlobStore::open(blob_dir).context("stockage des fichiers illisible")?;
+    let now = Timestamp::from_unix_micros(i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros())?)?;
+    let options = database_options(config, "migrator_password")?.username("migrator");
+    let mut conn = PgConnection::connect_with(&options).await.context("connexion de migrator à la base impossible")?;
+    let mut app = PgConnection::connect_with(&database_options(config, "db_password")?)
+        .await
+        .context("connexion de l'application à la base impossible")?;
+    let cap = domain::authz::CanImportEverything::for_server_command();
+    let done =
+        store::full_import::import(&mut conn, &mut app, &blobs, &cap, dir, now).await.context("import refusé")?;
+    tracing::info!(rows = done.rows, files = done.files, missing = done.missing, held = done.held, "données importées");
+    Ok(format!(
+        "import terminé : {} ligne(s), {} fichier(s), {} déjà absent(s) à l'export ; {} envoi(s) en attente arrêté(s), ils \
+         ne partiront pas ; boîtes en marche parallèle : aucune réponse ne part avant « mailbox-send-mode … live »",
+        done.rows, done.files, done.missing, done.held
+    ))
+}
+
 /// Au démarrage : rôle superutilisateur ou propriétaire refusé. Base injoignable : on démarre quand même, `/readyz`
 /// répond 503 tant qu'elle ne l'est pas, et le pool de l'application revérifie le rôle à chaque nouvelle connexion.
 async fn check_role_at_startup(options: PgConnectOptions) -> Result<()> {
@@ -509,9 +542,18 @@ fn check_found(
     }
 }
 
+/// Le formulaire enregistré à l'écran (P2-T37a) est-il ouvert ? `None` : jamais enregistré, ou base muette ; celui du
+/// serveur compte alors.
+async fn saved_form(pool: &sqlx::PgPool) -> Option<bool> {
+    let read = async { store::service_settings::public_site(&mut *pool.acquire().await?).await };
+    read.await.ok()?.form.map(|form| form.state.is_open())
+}
+
 async fn check_mailboxes_at_startup(pool: &sqlx::PgPool, config: &Config) -> Result<()> {
     let (from, found) = (form_ack_from(config)?, store::mailboxes::enabled(pool).await);
-    if let Ok(mailboxes) = &found {
+    if let Ok(mailboxes) = &found
+        && saved_form(pool).await.is_none()
+    {
         check_form_ack_from(from.as_ref(), mailboxes).context("démarrage refusé")?;
     }
     check_found(found, credentials_dir().as_deref(), config.blob_dir.as_deref()).context("démarrage refusé")
@@ -520,7 +562,7 @@ async fn check_mailboxes_at_startup(pool: &sqlx::PgPool, config: &Config) -> Res
 /// Le formulaire allumé sans `widget_privacy` mène à la politique que l'outil publie (P2-T34) : elle doit exister. Une base
 /// injoignable n'empêche pas de démarrer, comme pour les boîtes.
 async fn check_privacy_at_startup(pool: &sqlx::PgPool, config: &Config) -> Result<()> {
-    if !config.widget_enabled || config.widget_privacy.is_some() {
+    if config.widget_privacy.is_some() || !saved_form(pool).await.unwrap_or(config.widget_enabled) {
         return Ok(());
     }
     let read = async { store::service_settings::organisation(&mut *pool.acquire().await?).await };
@@ -532,7 +574,7 @@ fn privacy_ready(filled: std::result::Result<bool, store::conversation::RepoErro
     match filled {
         Ok(filled) => anyhow::ensure!(
             filled,
-            "widget_enabled exige widget_privacy, ou la page « Association et confidentialité » remplie"
+            "le formulaire de contact ouvert exige widget_privacy, ou la page « Association et confidentialité » remplie"
         ),
         Err(store::conversation::RepoError::Corrupt) => anyhow::bail!("association illisible en base"),
         Err(error) => tracing::warn!(%error, "politique de confidentialité non vérifiée au démarrage"),
@@ -1134,6 +1176,7 @@ const USAGE: &str = "usage : app [config.toml] | app bootstrap-admin --email <ad
                      | app mailbox-send-mode --address <adresse> parallel [--force]|live [config.toml] \
                      | app migrate [--bootstrap <superutilisateur>] [config.toml] \
                      | app contact-export --contact <identifiant>|--email <adresse ou -> --out <dossier> [config.toml] \
+                     | app import-all --from <dossier> [config.toml] \
                      | app images-retry [config.toml] \
                      | app audit-check <ligne> <empreinte> [config.toml] \
                      | app bot-first-version --languages <fr,ar,…> --digest <empreinte relue> [config.toml]";
@@ -1148,6 +1191,7 @@ enum Command {
     MailboxSendMode(String, SendMode, Waiting),
     /// Sans contact : l'adresse se lit sur l'entrée standard.
     ContactExport(Option<Who>, PathBuf),
+    ImportAll(PathBuf),
     Migrate,
     MigrateBootstrap(String),
     AuditCheck(store::audit_anchor::Head),
@@ -1196,6 +1240,12 @@ fn parse_args(args: &[String]) -> Result<(Command, PathBuf)> {
                     _ => anyhow::bail!(USAGE),
                 };
                 (Command::ContactExport(who, PathBuf::from(dir)), rest)
+            }
+            _ => anyhow::bail!(USAGE),
+        },
+        [command, rest @ ..] if command == "import-all" => match rest {
+            [flag, dir, rest @ ..] if flag == "--from" && !dir.starts_with('-') => {
+                (Command::ImportAll(PathBuf::from(dir)), rest)
             }
             _ => anyhow::bail!(USAGE),
         },
@@ -1394,6 +1444,12 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
             writeln!(std::io::stdout(), "{line}").context("résultat non affiché")?;
             return Ok(ExitCode::SUCCESS);
         }
+        Command::ImportAll(ref dir) => {
+            logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
+            let line = import_all(&config, dir).await?;
+            writeln!(std::io::stdout(), "{line}").context("résultat non affiché")?;
+            return Ok(ExitCode::SUCCESS);
+        }
         Command::Migrate => {
             logs.finish().with(log_filter(level)).init();
             return migrate(&config, None).await.map(|()| ExitCode::SUCCESS);
@@ -1470,7 +1526,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     });
     let acks = auto_acks(&config)?;
     let help = help_center(&config)?;
-    let contact_form = contact_form(&config)?;
+    let (contact_form, form_ground) = (contact_form(&config)?, Some(form_ground(&config)?));
     let bot = bot_source(&config)?;
     let bot_second = bot_second_person(&config)?;
     if let Some(warning) = weakened(bot_second) {
@@ -1498,7 +1554,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     // Avant la première page : un centre d'aide éteint à l'écran ne se montre pas, même un instant.
     if let Err(error) = live.reload(&pool).await {
         live.hold_public();
-        tracing::warn!(%error, "réglages non lus au démarrage : centre d'aide fermé en attendant");
+        tracing::warn!(%error, "réglages non lus au démarrage : centre d'aide et formulaire fermés en attendant");
     }
     log_help_center(live.site().help.unwrap_or(help));
     // Version du bot contrôlée au démarrage (BOT §8, X38) : réécrite en base ou lien sorti de la liste, le bot est arrêté
@@ -1646,7 +1702,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     check_bot_reader(bot, reports.is_some())?;
     let clock = Arc::new(web::SystemClock);
     let shared = web::Shared { changes, service: Some(live) };
-    let options = web::Options { blobs, reports, help, contact_form, bot, bot_second };
+    let options = web::Options { blobs, reports, help, contact_form, form_ground, bot, bot_second };
     let app = web::router_with_tasks(settings, pool, clock, Arc::new(health), shared, options)?;
     let listen = config.listen;
     let listener = tokio::net::TcpListener::bind(listen).await.context("écoute impossible")?;
@@ -2042,6 +2098,34 @@ mod tests {
             .acquire_timeout(Duration::from_millis(200))
             .connect_lazy("postgres://127.0.0.1:1/absente")?;
         check_privacy_at_startup(&gone, &ours).await
+    }
+
+    /// P2-T37a : une fois le formulaire enregistré à l'écran, celui du fichier n'est plus contrôlé : ni sa boîte, ni la
+    /// politique à laquelle il mènerait n'empêchent de démarrer. Sans accusés de réception, l'écran ne peut pas l'ouvrir.
+    #[tokio::test]
+    async fn ac_p2_t37_startup_follows_the_screen() -> anyhow::Result<()> {
+        let staging = include_str!("../../../deploy/staging/config.toml");
+        let lit =
+            "send_replies = true\nauto_ack = true\nform_ack_from = \"support@example.org\"\nwidget_enabled = true";
+        let (off, on) = (parse_config(staging)?.0, parse_config(&format!("{lit}\n{staging}"))?.0);
+        assert!(!super::form_ground(&off)?.acks && super::form_ground(&on)?.acks);
+        let (pool, _db) = testkit::db::fresh().await.map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        assert!(check_mailboxes_at_startup(&pool, &on).await.is_err());
+        assert!(check_privacy_at_startup(&pool, &on).await.is_err());
+        sqlx::query("UPDATE service_settings SET form_version = 1").execute(&pool).await?;
+        check_mailboxes_at_startup(&pool, &on).await?;
+        check_privacy_at_startup(&pool, &on).await?;
+        // Ouvert à l'écran, il lui faut une politique, même si le fichier le laisse éteint.
+        sqlx::query(
+            "WITH b AS (INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+                        VALUES ('aide@example.org', 'r.example.org', 'i.example.org', 993, 's.example.org', 587, 'mailbox-a')
+                        RETURNING id)
+             UPDATE service_settings SET form_on = true, form_mailbox = b.id FROM b",
+        )
+        .execute(&pool)
+        .await?;
+        assert!(check_privacy_at_startup(&pool, &off).await.is_err());
+        Ok(())
     }
 
     /// P3-T1c : le démarrage lui-même refuse le mauvais réglage, avant toute lecture en base.
@@ -2646,6 +2730,22 @@ mod tests {
             &["contact-export", "--nom", id, "--out", "d"],
             &["contact-export", "--contact", id, "--vers", "d"],
             &["contact-export", "--contact", id, "--out", "--force"],
+        ] {
+            assert!(parse_args(&args(bad)).is_err(), "{bad:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p2_t13_import_command_line() -> anyhow::Result<()> {
+        let parsed = parse_args(&args(&["import-all", "--from", "/imports/e", "c.toml"]))?;
+        assert_eq!(parsed, (Command::ImportAll("/imports/e".into()), "c.toml".into()));
+        for bad in [
+            &["import-all"][..],
+            &["import-all", "--from"],
+            &["import-all", "/imports/e"],
+            &["import-all", "--out", "/imports/e"],
+            &["import-all", "--from", "--force"],
         ] {
             assert!(parse_args(&args(bad)).is_err(), "{bad:?}");
         }

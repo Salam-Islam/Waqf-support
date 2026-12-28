@@ -252,7 +252,7 @@ async fn bound_session(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
-async fn bound(conn: &mut PgConnection, setting: &str, bound: Duration) -> Result<(), sqlx::Error> {
+pub(crate) async fn bound(conn: &mut PgConnection, setting: &str, bound: Duration) -> Result<(), sqlx::Error> {
     let bound = format!("{}ms", bound.as_millis());
     sqlx::query("SELECT set_config($1, $2, false)").bind(setting).bind(bound).execute(conn).await?;
     Ok(())

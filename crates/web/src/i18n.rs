@@ -133,16 +133,25 @@ impl Tr<'_> {
         catalog.bundle.format_pattern(pattern, args, &mut errors).into_owned()
     }
 
+    /// Le même jour, mois abrégé (« 23 déc. 2026 ») : liste des demandes, où la place manque (P1-T22j).
+    pub(crate) fn brief_day(&self, iso: &str) -> String {
+        self.written_day(iso, "months-brief")
+    }
+
     /// Un jour `AAAA-MM-JJ` en toutes lettres (« 23 décembre 2026 ») ; ce qui suit (une heure) est gardé, et un texte
     /// d'une autre forme rendu tel quel.
     pub(crate) fn day(&self, iso: &str) -> String {
+        self.written_day(iso, "months")
+    }
+
+    fn written_day(&self, iso: &str, months: &'static str) -> String {
         let read = || {
             let (date, rest) = iso.split_at_checked(10)?;
             let mut parts = date.split('-');
             let year = parts.next()?;
             let month = parts.next()?.parse::<usize>().ok()?.checked_sub(1)?;
             let day = parts.next()?.parse::<u8>().ok()?;
-            let months = self.msg("months");
+            let months = self.msg(months);
             let first = if day == 1 && self.lang() == "fr" { "er" } else { "" };
             Some(format!("{day}{first} {} {year}{rest}", months.split(' ').nth(month)?))
         };
@@ -170,6 +179,33 @@ mod tests {
             assert_eq!(day("fr", odd), odd);
         }
         Ok(())
+    }
+
+    #[test]
+    fn ac_p1_t22_brief_days_fit_the_list() -> Result<(), super::I18nError> {
+        let i18n = super::I18n::load()?;
+        for (lang, iso, brief) in [
+            ("fr", "2026-12-20", "20 déc. 2026"),
+            ("fr", "2026-05-01", "1er mai 2026"),
+            ("en", "2026-09-02", "2 Sep 2026"),
+            ("ar", "2026-08-09", "9 أغسطس 2026"),
+            ("fr", "", ""),
+        ] {
+            let mut headers = axum::http::HeaderMap::new();
+            headers.extend(lang.parse().ok().map(|lang| (axum::http::header::ACCEPT_LANGUAGE, lang)));
+            assert_eq!(i18n.negotiate(&headers).brief_day(iso), brief);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p1_t22_twelve_months_in_every_language() {
+        for (code, source) in CATALOGS {
+            for key in ["months = ", "months-brief = "] {
+                let months = source.lines().find_map(|line| line.strip_prefix(key)).unwrap_or_default();
+                assert_eq!(months.split(' ').count(), 12, "{code} : {key}");
+            }
+        }
     }
 
     fn ids(source: &str) -> Vec<&str> {

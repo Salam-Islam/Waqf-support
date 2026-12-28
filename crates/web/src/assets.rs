@@ -23,7 +23,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-htmx.js",
-        integrity: "sha384-1nEo7ES6j3g2zy/OchGIf8SkhY/J0BS9cCHrYBZ/rATkjnNsxnSSo9QeSPV4e4j9",
+        integrity: "sha384-0X952IQmIO1k+A/f29NRFju9IGAnJNML0nMIKoUkMr8P6af/SsMI5Aq8fbW61/GW",
         body: include_bytes!("../static/waqf-htmx.js"),
     },
     Asset {
@@ -34,7 +34,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     // Avant `waqf-compose.js`, qui lui rend les actions de macro au chargement (événement `restore`).
     Asset {
         name: "waqf-palette.js",
-        integrity: "sha384-NHF8EYPj4U08xNjYyNlQYgUfZONfeAeXntzcXIBynSkR+wZtqQ4v8bEtSAVl5WH4",
+        integrity: "sha384-5JtdPvY/eY5qTMiqrjTHglWGVGju1zqxRkV9h2Kmdc49FmQa01U7BI6dTdxgQdhO",
         body: include_bytes!("../static/waqf-palette.js"),
     },
     Asset {
@@ -124,7 +124,7 @@ pub(crate) const HOME_SCRIPT: Asset = Asset {
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-PV/LxQVrXWvJnotInJbVWbkBsmiRqW0WyWxvAa59LG31/KyYXteIxrldGrIgLZix",
+    integrity: "sha384-LDnUihN4B3YS3juAYa0w4ie0nnA+OwpCx/8H2bwRWOKyH0B2K4+UftIum8xg/dAp",
     body: include_bytes!("../static/waqf.css"),
 };
 

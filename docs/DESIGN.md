@@ -62,7 +62,7 @@ rester utilisable et ne jamais déborder sur un téléphone.
   remet le texte et les actions d'avant la première insertion, focus au champ ; taper dans le champ ou Modifier adopte
   le texte (trait plein en 200 ms, curseur à la fin). Ctrl Z jusqu'au texte d'avant vaut Écarter (actions en file
   comprises) ; une frappe pendant la lecture d'une seconde réponse adopte la première, et Écarter, écrit comme une
-  saisie, se rattrape par Ctrl Z. L'insertion est annoncée (« Réponse proposée : Modifier ou Écarter, juste dessous »).
+  saisie, se rattrape par Ctrl Z. L'insertion est annoncée (« Réponse proposée : Modifier ou Écarter »).
   Avec le focus dans le champ, un anneau lapis s'ajoute. « Envoyer » reste le seul bouton
   plein, et reste un geste de la personne.
 - Champ d'ordre (P1-T21d2, CIBLE §7 et §9) : au-dessus de la réponse, un champ à trait (lapis au focus), caché depuis P1-T22b tant que

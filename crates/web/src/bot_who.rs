@@ -120,7 +120,7 @@ pub(crate) async fn who(
 
 async fn now(state: &AppState, visit: &Visit, tr: &Tr<'_>) -> Follows {
     // Sans formulaire de contact, la page publique du bot n'existe pas.
-    let (Some(source), Some(_)) = (&state.bot, &state.contact_form) else { return Follows::Says("flows-who-off") };
+    let (Some(source), Some(_)) = (&state.bot, &state.desk()) else { return Follows::Says("flows-who-off") };
     match today(state, source).await {
         Some(bot) => Follows::of(bot.meets(visit), false, tr),
         None => Follows::Says("flows-who-stopped"),

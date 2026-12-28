@@ -143,7 +143,7 @@ pub(crate) async fn page(
     uri: Uri,
     headers: HeaderMap,
 ) -> Response {
-    let Some(desk) = &state.contact_form else { return StatusCode::NOT_FOUND.into_response() };
+    let Some(desk) = state.desk() else { return StatusCode::NOT_FOUND.into_response() };
     let work = async |token: TrackingToken| {
         let Some(mut shown) = current(&state, &token).await? else { return Ok(gone()) };
         shown.notice = match (&shown.view, uri.query()) {
@@ -153,7 +153,7 @@ pub(crate) async fn page(
         };
         Ok(Done::Show(StatusCode::OK, shown))
     };
-    serve(&state, desk, &headers, peer, &token, work).await
+    serve(&state, &desk, &headers, peer, &token, work).await
 }
 
 /// Un geste de la page : `do=confirm`, `do=disown`, ou `do=reply` avec `message`.
@@ -164,7 +164,7 @@ pub(crate) async fn act(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    let Some(desk) = &state.contact_form else { return StatusCode::NOT_FOUND.into_response() };
+    let Some(desk) = state.desk() else { return StatusCode::NOT_FOUND.into_response() };
     if headers.get(ORIGIN).is_none_or(|from| from != state.settings.public_origin.as_str()) {
         return no_store(StatusCode::FORBIDDEN.into_response());
     }
@@ -193,7 +193,7 @@ pub(crate) async fn act(
             _ => Ok(later(StatusCode::BAD_REQUEST)),
         }
     };
-    serve(&state, desk, &headers, peer, &token, work).await
+    serve(&state, &desk, &headers, peer, &token, work).await
 }
 
 async fn reply(state: &AppState, token: &TrackingToken, typed: &str) -> Result<Done, RepoError> {

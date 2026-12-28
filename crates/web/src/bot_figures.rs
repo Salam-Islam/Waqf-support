@@ -3,7 +3,6 @@
 //! nombres en tableaux. Semaines entières, petits nombres masqués (`domain::bot::figures`), tracés dans `bot_chart`. Lecture seule.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use askama::Template;
 use axum::extract::{RawQuery, State};
@@ -347,7 +346,7 @@ pub(crate) async fn page(
             Some(reports) => {
                 let (mut journal, mut conn) = (reports.acquire().await?, state.pool.acquire().await?);
                 // Sans formulaire en marche, rien n'est gardé en mémoire : les versions se relisent.
-                let known = state.contact_form.as_ref().map(|desk| Arc::clone(&desk.counted)).unwrap_or_default();
+                let known = state.desk().map(|desk| std::sync::Arc::clone(&desk.counters.counted)).unwrap_or_default();
                 Some(bot_stats::figures(&mut conn, &mut journal, &known, &sees, &period).await?)
             }
         };

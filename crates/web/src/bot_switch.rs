@@ -137,7 +137,7 @@ pub(crate) async fn read(state: &AppState, cap: &CanFollowBot, principal: &Princ
         Err(_) => false,
     };
     // Sans formulaire de contact, la page publique du bot n'existe pas non plus.
-    let public = state.contact_form.is_some() && state.bot.as_ref().is_some_and(crate::bot_page::Source::is_live);
+    let public = state.desk().is_some() && state.bot.as_ref().is_some_and(crate::bot_page::Source::is_live);
     let loosening = can_change_settings(principal).is_ok() && crate::admin_bot_rules::waits(state).await?;
     Ok(Switch { loosening, ..switch(status, principal, (needs_key, lock), public) })
 }

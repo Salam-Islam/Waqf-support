@@ -31,6 +31,9 @@
 {%- endfor %}
 </ul>
 {%- endif %}
+{%- if rows.is_empty() %}
+<p>{{ tr.msg("admin-tags-none") }}</p>
+{%- else %}
 <div class="tableau" role="region" aria-label='{{ tr.msg("admin-tags-title") }}' tabindex="0">
 <table class="tags" aria-describedby="tags-intro">
 <thead>
@@ -73,6 +76,7 @@
 </tbody>
 </table>
 </div>
+{%- endif %}
 <h2>{{ tr.msg("admin-tags-new") }}</h2>
 {%- if let Some(key) = error %}
 <p role="alert" class="form-error" tabindex="-1" autofocus>{{ tr.msg(key) }}</p>

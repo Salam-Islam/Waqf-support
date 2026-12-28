@@ -255,7 +255,13 @@
     syncAll();
     const zone = form.getAttribute("hx-target");
     const status = zone ? document.querySelector(zone) : null;
-    if (status instanceof HTMLElement && status.dataset.saved) status.textContent = status.dataset.saved;
+    if (status instanceof HTMLElement && status.dataset.saved) {
+      // Dans son propre élément : une réussite n'a pas la couleur d'un refus (P1-T22j).
+      const saved = document.createElement("span");
+      saved.className = "enregistre";
+      saved.textContent = status.dataset.saved;
+      status.replaceChildren(saved);
+    }
     // Note ajoutée ou réponse envoyée (P1-T20) : le fil est ramené en bas, où elle paraît (avec « Annuler l'envoi »).
     if (form.isConnected && form.matches(".note-form, form.reply")) {
       const area = form.querySelector("textarea");
@@ -382,7 +388,7 @@
   // Versions autour des derniers gestes acceptés, dites par le serveur (`X-Waqf-Version`) : trouvée, puis laissée. Un geste
   // qui trouve la version laissée par le précédent prolonge la suite : tout ce qu'elle couvre vient de cet onglet.
   let around = [NaN, NaN];
-  const LIVE_KEPT_ZONES = ["reply-status", "triage-status", "note-status", "delivery-news", "cancel-expired"];
+  const LIVE_KEPT_ZONES = ["reply-status", "triage-status", "note-status", "reply-insert-note", "delivery-news", "cancel-expired"];
   const replyField = () => document.querySelector("form.reply textarea");
   const replyVersion = (root) => root?.querySelector('form.reply input[name="version"]');
   // Un choix du panneau différent de celui que la page a rendu : pas encore enregistré.

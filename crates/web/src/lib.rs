@@ -99,6 +99,7 @@ pub mod invitation;
 pub mod login;
 mod login_recovery;
 mod message_action;
+mod missing_page;
 mod note;
 mod os_rng;
 mod parole;
@@ -153,7 +154,7 @@ use webauthn_rs::prelude::{Url, Webauthn, WebauthnBuilder};
 use crate::inbox::Nav;
 
 pub use clock::SystemClock;
-pub use contact_form::{ContactForm, ContactFormError, PrivacyUrls};
+pub use contact_form::{ContactForm, ContactFormError, FormGround, PrivacyUrls};
 pub use domain::public_site::HelpCenter;
 pub use i18n::I18nError;
 pub use settings::{BotSource, CsrfKey, IpHashKey, PublicOrigin, Settings, SettingsError};
@@ -222,8 +223,8 @@ struct AppState {
     exports: Arc<rate_limit::RateLimiter<domain::AgentId>>,
     /// Centre d'aide public (P4-T2a) : réglage, limites par IP, rendus gardés.
     help: Arc<help_media::Help>,
-    /// Formulaire de contact public (P3-T1d) ; éteint, ses adresses répondent 404.
-    contact_form: Option<Arc<contact_form::Desk>>,
+    /// Formulaire de contact public (P3-T1d) ; éteint, ses adresses répondent 404 (`AppState::desk`).
+    door: Arc<contact_form::Door>,
     /// Bot public (P5-T4) ; sans lui, son adresse mène au formulaire.
     bot: Option<bot_page::Source>,
     /// Quand la mise en ligne du bot demande l'accord d'une deuxième personne (P5-T6e).
@@ -235,6 +236,11 @@ impl AppState {
     fn help_center(&self) -> HelpCenter {
         let site = self.service.site();
         if site.unread { HelpCenter::Off } else { site.help.unwrap_or(self.help.server) }
+    }
+
+    /// Le formulaire de contact, s'il est ouvert.
+    fn desk(&self) -> Option<Arc<contact_form::Desk>> {
+        self.door.desk(&self.service.site())
     }
 }
 
@@ -249,6 +255,8 @@ pub struct Options {
     pub help: HelpCenter,
     /// Formulaire de contact public (P3-T1d), éteint sauf réglage.
     pub contact_form: Option<ContactForm>,
+    /// Ce qu'il faut pour l'ouvrir à l'écran (P2-T37a) ; absent, celui de `contact_form`.
+    pub form_ground: Option<FormGround>,
     /// Bot public (P5-T4), éteint sauf réglage ; il n'est servi qu'avec le formulaire.
     pub bot: BotSource,
     /// Accord d'une deuxième personne avant de mettre le bot en ligne (P5-T6e) ; changements à risque sauf réglage.
@@ -400,8 +408,8 @@ fn build(
     let service = shared.service.unwrap_or_else(|| {
         Live::new(ServiceSettings { sla: settings.sla, cancel: settings.reply_cancel, ..ServiceSettings::default() })
     });
-    let desk = |form| contact_form::Desk::new(form, &settings).map(Arc::new).ok_or(RouterError::ContactForm);
-    let contact_form = options.contact_form.map(desk).transpose()?;
+    let door = contact_form::Door::new(options.contact_form, options.form_ground, &settings);
+    let door = Arc::new(door.ok_or(RouterError::ContactForm)?);
     let bot = match options.bot {
         BotSource::Off => None,
         BotSource::Example => Some(bot_page::Source::example().ok_or(RouterError::ExampleBot)?),
@@ -428,7 +436,7 @@ fn build(
         list_exports: Arc::new(tokio::sync::Semaphore::new(limits::BOT_LIST_EXPORTS_AT_ONCE)),
         reports: options.reports,
         help: Arc::new(help_media::Help::new(options.help)),
-        contact_form,
+        door,
         bot,
         bot_second: options.bot_second,
         kb_previews: Arc::new(tokio::sync::Semaphore::new(limits::ARTICLE_PREVIEWS_MAX)),
@@ -804,6 +812,10 @@ fn build(
         )
         .route("/admin/public", get(admin_public::page))
         .route("/admin/public/help", post(admin_public::save_help))
+        .route(
+            "/admin/public/form",
+            post(admin_public::save_form).layer(DefaultBodyLimit::max(limits::PUBLIC_FORM_MAX_BYTES)),
+        )
         .route("/admin/settings/signature", post(admin_settings::save_signature))
         .route("/admin/settings/routing", post(admin_settings::save_routing))
         .route("/admin/routing", get(admin_routing::page))
@@ -913,6 +925,8 @@ fn build(
         .route("/w/v1/conversations", post(contact_form::submit))
         .route("/w/v1/entries", post(bot_entry::submit))
         .route("/w/v1/track/{token}", get(tracking_page::page).post(tracking_page::act))
+        // Adresse inconnue (P1-T22j) : une page au lieu d'un écran blanc.
+        .layer(from_fn_with_state(state.clone(), missing_page::layer))
         // Une ligne de journal par requête, de champs fixes (P2-T19) : gabarit de route, jamais l'URL réelle.
         .layer(from_fn(access_log::layer))
         .layer(map_response(security_headers))

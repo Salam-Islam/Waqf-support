@@ -263,7 +263,9 @@ pub(crate) async fn page(
     let text = parsed.clone().ok().flatten();
     let query = match &parsed {
         Err(_) => Err("search-too-long"),
-        Ok(Some(text)) => Query::parse(text).map_err(refusal),
+        Ok(Some(text)) => {
+            Query::parse(text).map(|query| query.or_number(&state.settings.conversation_prefix)).map_err(refusal)
+        }
         Ok(None) => Ok(Query::default()),
     };
     let can_bulk = can_assign(&principal).is_ok();
