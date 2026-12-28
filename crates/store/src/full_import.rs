@@ -368,3 +368,28 @@ impl Lines {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::{FullImportError, Lines, one_more, read_bounded};
+
+    /// Les bornes de lecture sont exactes ; une ligne trop longue ou coupée est refusée, jamais tronquée.
+    #[test]
+    fn ac_p2_t13_import_reads_within_exact_bounds() -> Result<(), Box<dyn std::error::Error>> {
+        let path = std::env::temp_dir().join(format!("waqf-import-bornes-{}", std::process::id()));
+        fs::write(&path, "abc\nde\n")?;
+        assert_eq!(read_bounded(&path, 7)?, Some(b"abc\nde\n".to_vec()));
+        assert_eq!(read_bounded(&path, 6)?, None);
+        let mut lines = Lines::open(&path)?;
+        assert_eq!(lines.next(4)?, Some(b"abc\n".to_vec()));
+        assert_eq!(lines.next(4)?, Some(b"de\n".to_vec()));
+        assert_eq!(lines.next(4)?, None);
+        assert!(matches!(Lines::open(&path)?.next(3), Err(FullImportError::Damaged(_))));
+        fs::write(&path, "abc")?;
+        assert!(matches!(Lines::open(&path)?.next(4), Err(FullImportError::Damaged(_))));
+        assert_eq!(one_more(4), 5);
+        Ok(fs::remove_file(&path)?)
+    }
+}

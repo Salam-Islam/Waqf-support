@@ -478,3 +478,10 @@ fn ac_p5_t7_layout_limit_matches_migration() {
 fn ac_p5_t12_flow_form_limit() {
     assert_eq!(limits::BOT_FLOW_FORM_MAX_BYTES, 16_384); // 16 Kio, P5-T12a
 }
+
+/// P2-T13c : une image d'article (16 Mio) écrite en hexadécimal tient dans une ligne de l'import.
+#[test]
+fn ac_p2_t13_import_line_holds_the_largest_row() {
+    assert_eq!(domain::limits::FULL_IMPORT_LINE_MAX_BYTES, 268_435_456);
+    assert_eq!(domain::limits::FULL_IMPORT_MANIFEST_MAX_BYTES, 1_048_576);
+}
