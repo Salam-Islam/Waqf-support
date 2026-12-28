@@ -3,7 +3,8 @@
 //! clé d'accès d'une personne qui en a le droit (D11). `POST /bot/approve` donne l'accord d'une deuxième personne (P5-T6e). Toutes les règles sont dans `store::bot_review`, qui refait la
 //! relecture ; ici, seulement ce qui s'affiche.
 
-use crate::bot_take_back;
+use crate::admin_bot_rules::in_force;
+use crate::{bot_fix, bot_take_back};
 use askama::Template;
 use axum::Json;
 use axum::extract::{RawQuery, State};
@@ -14,7 +15,7 @@ use domain::bot::Message;
 use domain::bot::graph::risk::Shown;
 use domain::bot::graph::second_person::SecondPerson;
 use domain::bot::graph::{BlockId, Flow, Graph};
-use domain::{AgentId, BotOpId, Locale, ResponseId, limits};
+use domain::{AgentId, BotOpId, Locale, ResponseId, Role, limits};
 use kb::bot_format::CitedResponse;
 use serde::Deserialize;
 use store::bot::BotStoreError;
@@ -96,7 +97,7 @@ pub(crate) struct Given {
 }
 
 pub(crate) struct Sheet {
-    s: Switch,
+    pub(crate) s: Switch,
     pub(crate) revision: u64,
     /// Codes des langues servies, comme la requête les renvoie.
     codes: String,
@@ -225,7 +226,7 @@ fn speaks(served: &[Locale], code: &str) -> bool {
 }
 
 /// Un texte dans une langue non servie est signé avec le reste, mais personne ne le verra : la page le dit.
-fn mark_unserved(changes: &mut [Change], served: &[Locale], tr: &Tr<'_>) {
+pub(crate) fn mark_unserved(changes: &mut [Change], served: &[Locale], tr: &Tr<'_>) {
     for line in changes.iter_mut().flat_map(|change| &mut change.lines) {
         if line.lang.as_ref().is_some_and(|lang| !speaks(served, &lang.code)) {
             line.label = tr.with("publish-unserved", line.label.as_str());
@@ -237,7 +238,7 @@ fn mark_unserved(changes: &mut [Change], served: &[Locale], tr: &Tr<'_>) {
 const NOTE_TITLES: usize = 3;
 
 /// La note proposée : les premiers éléments changés. Vide si elle ne suit pas les règles d'une note.
-fn note(changes: &[Change], tr: &Tr<'_>) -> String {
+pub(crate) fn note(changes: &[Change], tr: &Tr<'_>) -> String {
     if changes.is_empty() {
         return String::new();
     }
@@ -248,19 +249,17 @@ fn note(changes: &[Change], tr: &Tr<'_>) -> String {
     Message::parse(&said).map_or_default(|note| note.as_str().to_owned())
 }
 
-/// Ce que l'accord d'une deuxième personne demande de lire ; `None` : une personne suffit.
-fn second(ready: &Ready, policy: SecondPersonPolicy) -> Option<Vec<&'static str>> {
+/// Ce que l'accord d'une deuxième personne demande de lire ; `None` : la personne qui lit suffit, d'après son rôle.
+pub(crate) fn second(ready: &Ready, (policy, reader): (SecondPersonPolicy, Role)) -> Option<Vec<&'static str>> {
     let Ready::Yes { second, .. } = ready else { return None };
     let reasons = match second {
         None => vec!["publish-second-unknown"],
         Some(reasons) => reasons.iter().copied().map(reason_key).collect(),
     };
-    match policy {
-        SecondPersonPolicy::Never => None,
-        SecondPersonPolicy::Risky if reasons.is_empty() => None,
-        SecondPersonPolicy::Always if reasons.is_empty() => Some(vec!["publish-second-always"]),
-        SecondPersonPolicy::Risky | SecondPersonPolicy::Always => Some(reasons),
+    if !policy.asks(reader, !reasons.is_empty()) {
+        return None;
     }
+    Some(if reasons.is_empty() { vec!["publish-second-always"] } else { reasons })
 }
 
 /// `same` : comparé à la version en ligne, rien ne change. `needs` : l'accord d'une deuxième personne est demandé.
@@ -299,6 +298,8 @@ pub(crate) fn given(ready: &Ready, reader: AgentId) -> Vec<Given> {
 pub(crate) struct Read {
     s: Switch,
     proposal: Proposal,
+    /// L'accord demandé aujourd'hui.
+    policy: SecondPersonPolicy,
     before: Option<Kept>,
     cited: Cited,
 }
@@ -336,7 +337,8 @@ pub(crate) async fn read(
     }
     let graphs: Vec<&Graph> = std::iter::once(proposal.draft.graph()).chain(old.map(|old| &old.graph)).collect();
     let cited = Cited::around(&mut conn, responses, &graphs).await?;
-    Ok(Some(Read { s, proposal, before, cited }))
+    let policy = in_force(state).await?.second;
+    Ok(Some(Read { s, proposal, policy, before, cited }))
 }
 
 pub(crate) fn failed(error: &ReadError) -> Response {
@@ -349,7 +351,7 @@ fn titles(cited: &[CitedResponse]) -> Titles {
 }
 
 pub(crate) fn sheet(state: &AppState, read: Read, principal: &Principal, tr: &Tr<'_>) -> Result<Sheet, ReadError> {
-    let Read { s, proposal: p, before, cited } = read;
+    let Read { s, proposal: p, policy, before, cited } = read;
     let (graph, served) = (p.draft.graph(), p.languages.as_slice());
     let names = cited.names(tr);
     let faults = Faults::new(&p.findings, served, tr);
@@ -372,7 +374,7 @@ pub(crate) fn sheet(state: &AppState, read: Read, principal: &Principal, tr: &Tr
     }
     mark_unserved(&mut changes, served, tr);
     let long_ago = state.clock.now().checked_sub(limits::BOT_TRANSLATION_LATE_AFTER)?;
-    let second = second(&p.ready, state.bot_second).filter(|_| p.version.is_some());
+    let second = second(&p.ready, (policy, principal.role())).filter(|_| p.version.is_some());
     let reader = can_publish_bot(principal).ok().map(|cap| cap.agent());
     let same = old.is_some() && changes.is_empty() && p.ready != Ready::Unreadable;
     let aside = asides(&p.discarded, &changes, tr);
@@ -405,6 +407,12 @@ pub(crate) fn sheet(state: &AppState, read: Read, principal: &Principal, tr: &Tr
     };
     if let (Some(old), Some(version), Ok(_)) = (old, p.version, can_edit_bot(principal)) {
         bot_take_back::offer(&mut sheet, version, (&old.graph, graph));
+    }
+    // Un changement parmi d'autres, ou que d'autres retiennent : il peut partir sans eux.
+    if let (Some(old), Some(_)) = (old, reader)
+        && (sheet.changes.len() > 1 || matches!(sheet.go, Go::Blocked(_)))
+    {
+        bot_fix::offer(&mut sheet.changes, old, graph);
     }
     Ok(sheet)
 }
@@ -458,6 +466,7 @@ fn failure(error: &BotStoreError) -> (StatusCode, Option<&'static str>) {
         | BotStoreError::NoDraft
         | BotStoreError::Conflict
         | BotStoreError::Changed
+        | BotStoreError::Alone
         | BotStoreError::NotReady
         | BotStoreError::Redacted
         | BotStoreError::TooLarge => return (StatusCode::CONFLICT, None),
@@ -569,11 +578,11 @@ mod tests {
     use axum::http::StatusCode;
     use domain::bot::graph::second_person::SecondPerson;
     use store::bot::BotStoreError;
-    use store::bot_approval::SecondPersonPolicy::{Always, Never, Risky};
+    use store::bot_approval::SecondPersonPolicy::{Always, Never, Risky, RiskyAgents};
     use store::bot_proposal::Ready;
     use store::bot_review::ContentDigest;
 
-    use super::{AgentId, Approval, BlockId, Go, asked, failure, go, note, reason_key, second, told};
+    use super::{AgentId, Approval, BlockId, Go, Role, asked, failure, go, note, reason_key, second, told};
     use crate::bot_changes::{Change, Target};
     use crate::i18n::I18n;
 
@@ -620,14 +629,17 @@ mod tests {
     fn ac_p5_t6_second_person_follows_the_setting() -> R {
         let yes = |second| -> R<Ready> { Ok(Ready::Yes { digest: digest()?, second, approvals: vec![] }) };
         let (none, link) = (yes(Some(BTreeSet::new()))?, yes(Some(BTreeSet::from([SecondPerson::Link])))?);
-        assert_eq!(second(&none, Risky), None);
-        assert_eq!(second(&none, Always), Some(vec!["publish-second-always"]));
-        assert_eq!(second(&link, Always), Some(vec!["publish-second-link"]));
-        assert_eq!(second(&link, Risky), Some(vec!["publish-second-link"]));
-        assert_eq!(second(&link, Never), None);
+        assert_eq!(second(&none, (Risky, Role::Owner)), None);
+        assert_eq!(second(&none, (Always, Role::Owner)), Some(vec!["publish-second-always"]));
+        assert_eq!(second(&link, (Always, Role::Owner)), Some(vec!["publish-second-link"]));
+        assert_eq!(second(&link, (Risky, Role::Owner)), Some(vec!["publish-second-link"]));
+        assert_eq!(second(&link, (Never, Role::Owner)), None);
         // Rien à comparer : demandé, comme à la mise en ligne.
-        assert_eq!(second(&yes(None)?, Risky), Some(vec!["publish-second-unknown"]));
-        assert_eq!(second(&Ready::No, Always), None);
+        assert_eq!(second(&yes(None)?, (Risky, Role::Owner)), Some(vec!["publish-second-unknown"]));
+        // « Sauf un administrateur » : l'agent demande, le propriétaire non.
+        assert_eq!(second(&link, (RiskyAgents, Role::Owner)), None);
+        assert_eq!(second(&link, (RiskyAgents, Role::Agent)), Some(vec!["publish-second-link"]));
+        assert_eq!(second(&Ready::No, (Always, Role::Owner)), None);
         Ok(())
     }
 
@@ -659,6 +671,7 @@ mod tests {
         for (error, said) in [
             (BotStoreError::Conflict, conflict(None)),
             (BotStoreError::Changed, conflict(None)),
+            (BotStoreError::Alone, conflict(None)),
             (BotStoreError::NotReady, conflict(None)),
             (BotStoreError::NoDraft, conflict(None)),
             (BotStoreError::KeyLocked, conflict(Some("locked"))),
@@ -688,6 +701,7 @@ mod tests {
                 lines: vec![],
                 quiet: "",
                 take: None,
+                alone: None,
             })
         };
         let some = |n: u32| (1..=n).map(change).collect::<R<Vec<_>>>();

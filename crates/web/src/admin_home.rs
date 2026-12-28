@@ -6,14 +6,17 @@ use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{Principal, can_change_settings, can_manage_tags, can_manage_team, can_read_audit, can_reception};
+use domain::bot_rules::BotRules;
 use domain::inbox::neutralize_bidi;
 use domain::routing::Routing;
 use domain::search::{SearchText, Words, normalize};
 use domain::service_settings::{Everyday, Field, Lasting, ServiceSettings};
+use store::bot::BotStoreError;
 use store::conversation::RepoError;
 use store::inbound::{self, InboundError};
 use store::service_settings::{Overview, overview};
 
+use crate::admin_bot_rules::{in_force, second_key};
 use crate::admin_settings::{internal, label};
 use crate::bot_page::{Source, today};
 use crate::inbox::Nav;
@@ -62,6 +65,8 @@ struct Read {
     unprocessed: Option<String>,
     /// Clé de traduction : ce que le public trouve à l'adresse du bot.
     bot: &'static str,
+    /// Protections de la mise en ligne du bot qui valent maintenant (P5-T17).
+    rules: BotRules,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -70,6 +75,8 @@ enum ReadError {
     Repo(#[from] RepoError),
     #[error(transparent)]
     Inbound(#[from] InboundError),
+    #[error(transparent)]
+    Bot(#[from] BotStoreError),
 }
 
 async fn read(state: &AppState, principal: &Principal) -> Result<Read, ReadError> {
@@ -78,7 +85,8 @@ async fn read(state: &AppState, principal: &Principal) -> Result<Read, ReadError
         Ok(cap) => inbound::unprocessed(&state.pool, &cap, 1).await?.pop().map(|email| email.received_at),
         Err(_) => None,
     };
-    Ok(Read { settings, overview: overview(&state.pool).await?, unprocessed, bot: bot(state).await })
+    let rules = in_force(state).await?;
+    Ok(Read { settings, overview: overview(&state.pool).await?, unprocessed, bot: bot(state).await, rules })
 }
 
 /// Même règle que « Qui voit quoi ? » (`bot_who`) : sans formulaire de contact, la page publique du bot n'existe pas.
@@ -120,6 +128,11 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
     let server = |key: &str, state: &str| {
         let state = format!("{} {}", tr.msg(state), tr.msg("hub-on-server"));
         everyday.then(|| Item { href: None, label: tr.msg(key), state })
+    };
+    // Le propriétaire les change, un administrateur les lit.
+    let protection = |key: &str, state: String| {
+        let label = tr.msg(key).split(" (").next().unwrap_or_default().to_owned();
+        everyday.then(|| Item { href: Some("/admin/settings#bot".to_owned()), label, state })
     };
     let first = Everyday::FIELDS.iter().zip(live.everyday().values()).find(|(f, _)| f.name == "sla_normal_first_hours");
     let target = first.map(|(field, value)| tr.with("hub-target", spoken(tr, field, value))).unwrap_or_default();
@@ -186,6 +199,8 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
                 link(everyday, "/admin/public#formulaire", "hub-form", tr.msg(form)),
                 link(everyday, "/admin/public#centre-aide", "rail-kb", tr.msg(help)),
                 server("rail-bot", read.bot),
+                protection("setting-bot_lockout_hours", tr.with("settings-hours", read.rules.lockout.hours())),
+                protection("setting-bot_second_person", tr.msg(second_key(read.rules.second))),
             ],
         ),
         ("hub-data", Lasting::FIELDS.iter().map(|field| duration(field.name)).collect()),

@@ -160,8 +160,8 @@ document.addEventListener("DOMContentLoaded", () => {
       for (const button of document.querySelectorAll("[data-after-reauth]")) button.hidden = false;
       status.textContent = "";
       if (file) load.querySelector("button").focus();
-      // Le bouton de confirmation vient de disparaître : le clavier va à celui qui le remplace (mise en ligne du bot).
-      document.querySelector("#bot-gesture [data-after-reauth] button")?.focus();
+      // Le bouton de confirmation vient de disparaître : le clavier va à celui qui le remplace (bot et ses protections).
+      document.querySelector("#bot-gesture [data-after-reauth] button, #settings-bot button")?.focus();
     } catch (error) {
       // Ici, un 401 est la passkey refusée : son propre message.
       explain(error?.message === "401" ? null : error, reauth.dataset);
@@ -228,22 +228,28 @@ document.addEventListener("DOMContentLoaded", () => {
       remove: boxes.filter((box) => !box.checked && "held" in box.dataset).map((box) => box.value),
     };
   });
-  // Réglages qui ferment ou suppriment (P2-T8a) : un enregistrement par confirmation, puis retour à la page.
-  const lasting = document.getElementById("settings-lasting");
-  lasting?.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const save = lasting.querySelector("button");
-    if (save.disabled) return;
-    save.disabled = true;
-    try {
-      const values = [...new FormData(lasting)].map(([name, value]) => [name, Number(value)]);
-      await post("/admin/settings/lasting", Object.fromEntries(values));
-      location.assign("/admin/settings?saved=1");
-    } catch (error) {
-      explain(error, lasting.dataset);
-      save.disabled = false;
-    }
-  });
+  // Réglages sensibles : ce qui ferme ou supprime (P2-T8a), protections du bot (P5-T17). Un enregistrement par
+  // confirmation, puis retour à la page.
+  const setting = (id, path, read) => {
+    const form = document.getElementById(id);
+    form?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const save = form.querySelector("button");
+      if (save.disabled) return;
+      save.disabled = true;
+      try {
+        const values = [...new FormData(form)].map(([name, value]) => [name, read(value)]);
+        await post(path, Object.fromEntries(values));
+        location.assign("/admin/settings?saved=1");
+      } catch (error) {
+        if (error.message === "locked") status.textContent = form.dataset.locked;
+        else explain(error, form.dataset);
+        save.disabled = false;
+      }
+    });
+  };
+  setting("settings-lasting", "/admin/settings/lasting", Number);
+  setting("settings-bot", "/admin/settings/bot", String);
   // Effacement d'une personne (P2-T8b2) : un seul envoi ; la page relue dit que c'est fait.
   const erase = document.getElementById("erase-person");
   erase?.addEventListener("submit", async (event) => {

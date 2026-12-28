@@ -300,6 +300,11 @@ impl Page<'_> {
         self.form.as_ref().filter(|_| self.mark.is_some())
     }
 
+    /// La version dont les écrans se comptent (P5-T8a). `None` : démonstration, bot d'exemple ou aperçu.
+    fn counts(&self) -> Option<VersionMark> {
+        self.sends().and(self.mark)
+    }
+
     /// Le premier écran en dernier (voir le gabarit).
     fn ordered<'s>(&self, screens: &'s Screens) -> impl Iterator<Item = (usize, &'s View)> {
         screens.views().iter().enumerate().skip(1).chain(screens.views().iter().enumerate().take(1))
@@ -340,7 +345,7 @@ impl Asked {
             query.append_pair("page", page.as_prefix().as_str());
         }
         if self.channel == Channel::App {
-            query.append_pair("channel", "app");
+            query.append_pair("channel", self.channel.code());
         }
         format!("?{}", query.finish())
     }

@@ -72,25 +72,30 @@ async function everywhere(page: Page, context: BrowserContext, info: TestInfo, n
   }
 }
 
-test("ac_p5_t6_review_then_publish_e2e", async ({ page, context }, info) => {
-  test.setTimeout(120_000);
-  const problems = listen(page);
+/** Un administrateur neuf, sa clé d'accès virtuelle et sa session. */
+async function signIn(page: Page, context: BrowserContext, email: string, name: string) {
   const invitation = randomBytes(32);
   sql(`INSERT INTO agent_invitations (token_hash, email, role, created_by, expires_at)
-      VALUES (decode('${createHash("sha256").update(invitation).digest("hex")}', 'hex'), 'mise-en-ligne@example.org', 'admin', '${agent}', now() + interval '1 hour');`);
+      VALUES (decode('${createHash("sha256").update(invitation).digest("hex")}', 'hex'), '${email}', 'admin', '${agent}', now() + interval '1 hour');`);
   const cdp = await context.newCDPSession(page);
   await cdp.send("WebAuthn.enable");
   await cdp.send("WebAuthn.addVirtualAuthenticator", { options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
   await page.goto(`/invitation/${invitation.toString("base64url")}`);
-  await page.getByLabel("Votre nom affiché").fill("Idris Publication");
+  await page.getByLabel("Votre nom affiché").fill(name);
   await page.getByRole("button", { name: "Créer ma passkey" }).click();
   await expect(page.locator("#enrol-status")).toHaveText("Votre passkey est enregistrée.");
   // Compte et clé anciens : le délai de 24 heures après un changement de compte est passé.
-  sql("UPDATE agents SET security_changed_at = now() - interval '2 days' WHERE email = 'mise-en-ligne@example.org';");
+  sql(`UPDATE agents SET security_changed_at = now() - interval '2 days' WHERE email = '${email}';`);
   await page.goto("/login");
-  await page.getByLabel("Adresse email", { exact: true }).fill("mise-en-ligne@example.org");
+  await page.getByLabel("Adresse email", { exact: true }).fill(email);
   await page.getByRole("button", { name: "Se connecter" }).click();
   await expect(page.locator("#login-status")).toContainText("Vous êtes connecté");
+}
+
+test("ac_p5_t6_review_then_publish_e2e", async ({ page, context }, info) => {
+  test.setTimeout(240_000);
+  const problems = listen(page);
+  await signIn(page, context, "mise-en-ligne@example.org", "Idris Publication");
   const publish = page.locator("main").getByRole("button", { name: "Mettre en ligne", exact: true });
 
   // Un texte manque en arabe : la page mène au bloc à corriger, sans rien à signer.
@@ -126,6 +131,14 @@ test("ac_p5_t6_review_then_publish_e2e", async ({ page, context }, info) => {
   await page.goto("/bot/review");
   await expect(page.locator("ins")).toContainText("Quel est votre besoin ?");
   await everywhere(page, context, info, "pret");
+  // Compte changé à l'instant : l'heure où il pourra signer est dite dès l'ouverture, sans demander la clé d'accès.
+  sql("UPDATE agents SET security_changed_at = now() WHERE email = 'mise-en-ligne@example.org';");
+  await page.goto("/bot/review");
+  await expect(page.getByText("Vous pourrez le faire à partir de cette heure :").locator("time")).toHaveAttribute("datetime", /Z$/);
+  await expect(page.locator("#reauth")).toHaveCount(0);
+  await everywhere(page, context, info, "delai");
+  sql("UPDATE agents SET security_changed_at = now() - interval '2 days' WHERE email = 'mise-en-ligne@example.org';");
+  await page.goto("/bot/review");
   // Un changement s'annule au clavier : la page se relit sans lui. On le remet pour la suite.
   await page.getByRole("button", { name: "Annuler ce changement" }).first().focus();
   await page.keyboard.press("Enter");
@@ -196,7 +209,112 @@ test("ac_p5_t6_review_then_publish_e2e", async ({ page, context }, info) => {
   await page.getByRole("button", { name: "Reprendre le contenu en place" }).focus();
   await page.keyboard.press("Enter");
   await expect(page.getByText("Rien ne change pour les visiteurs.")).toBeVisible();
-  await expect(page.getByText("Changements écartés par le retour")).toHaveCount(0);
+  await expect(page.getByText("Changements écartés")).toHaveCount(0);
+
+  // Deux changements attendent : n'en mettre en ligne qu'un, au clavier ; l'autre attend toujours.
+  draft(plan("Que cherchez-vous ?", '"fr":"Un instant, merci.","ar":"لحظة من فضلكم، شكرًا."'));
+  await page.goto("/bot/review");
+  await everywhere(page, context, info, "deux-changements");
+  await page.getByRole("link", { name: "Mettre en ligne seulement ce changement…" }).last().click();
+  await expect(page.locator("main")).toContainText("Un instant, merci.");
+  await expect(page.locator("main")).not.toContainText("Que cherchez-vous ?");
+  await everywhere(page, context, info, "un-seul");
+  await page.locator("#reauth button").focus();
+  await page.keyboard.press("Enter");
+  await expect(publish).toBeFocused();
+  await look(page, info, "un-seul-signe");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText(`C’est fait : la version ${next + 2} est en place.`)).toBeVisible();
+  await page.goto("/bot/review");
+  await expect(page.locator("main")).toContainText("Que cherchez-vous ?");
+  await expect(page.locator("main")).not.toContainText("Un instant, merci.");
+
+  // Retirer un sujet depuis la version en ligne : par défaut, on le laisse ; il mène ensuite à l'équipe.
+  await page.goto("/bot?version=live#ouvrir-3");
+  await page.locator("#fiche-3").getByRole("link", { name: "Retirer ce sujet…" }).click();
+  await expect(page.getByRole("link", { name: `Laisser la version ${next + 2}` })).toBeVisible();
+  await everywhere(page, context, info, "retirer");
+  await page.locator("#reauth button").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Retirer le sujet" })).toBeFocused();
+  await look(page, info, "retirer-signe");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText(`C’est fait : la version ${next + 3} est en place.`)).toBeVisible();
+  // Le brouillon l'a encore : il attend une décision, et le reprendre le retire aussi du brouillon.
+  await page.goto("/bot/review");
+  await expect(publish).toBeDisabled();
+  await everywhere(page, context, info, "retire");
+  const take = page.getByRole("button", { name: "Reprendre le contenu en place" });
+  await take.last().focus();
+  await page.keyboard.press("Enter");
+  await expect(take).toHaveCount(1);
+  await expect(page.locator("main")).toContainText("Que cherchez-vous ?");
+  await expect(page.locator("main")).not.toContainText("Un instant, merci.");
+  // La question, déjà écartée par le retour plus haut, se tranche à part.
+  await take.click();
+  await expect(page.getByText("Rien ne change pour les visiteurs.")).toBeVisible();
   // Le refus de la note est une réponse 422, que Chromium écrit dans sa console.
   expect(problems.filter((said) => !said.includes("status of 422"))).toEqual([]);
+});
+
+test("ac_p5_t17_protections_e2e", async ({ page, context }, info) => {
+  test.setTimeout(120_000);
+  const problems = listen(page);
+  const email = "protections@example.org";
+  await signIn(page, context, email, "Maryam Propriétaire");
+  // Un propriétaire ne se nomme que sur le serveur.
+  sql(`UPDATE agents SET role = 'owner', security_changed_at = now() - interval '2 days' WHERE email = '${email}';`);
+  const kept = "SELECT bot_lockout_hours, bot_second_person, bot_next_lockout_hours, bot_next_second_person FROM service_settings;";
+  const save = page.getByRole("button", { name: "Enregistrer ces protections" });
+  await page.goto("/admin/settings");
+  await expect(page.getByLabel("Délai après un changement de compte")).toHaveValue("24");
+  await everywhere(page, context, info, "protections");
+
+  // Au clavier : la durée plus longue vaut tout de suite, l'accord plus souple attend 24 heures.
+  await page.getByLabel("Délai après un changement de compte").fill("48");
+  await page.getByLabel("Accord d’une deuxième personne").selectOption("risky_agents");
+  await page.locator('form[action="/admin/settings/bot"] button').focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: "Confirmer les protections du bot" })).toBeVisible();
+  await expect(page.locator(".tags tbody tr td:last-child")).toHaveText(["tout de suite", "dans 24 heures"]);
+  await expect(save).toBeHidden();
+  await everywhere(page, context, info, "protections-confirmer");
+  await page.locator("#reauth button").focus();
+  await page.keyboard.press("Enter");
+  await expect(save).toBeFocused();
+  // Le compte change pendant la signature : c'est dit, et rien n'est enregistré.
+  sql(`UPDATE agents SET security_changed_at = now() WHERE email = '${email}';`);
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#enrol-status")).toContainText("Votre compte a changé il y a peu");
+  expect(sql(kept)).toBe("|||");
+  await page.reload();
+  await expect(page.locator("#reauth")).toHaveCount(0);
+  await everywhere(page, context, info, "protections-delai");
+  sql(`UPDATE agents SET security_changed_at = now() - interval '3 days' WHERE email = '${email}';`);
+  await page.reload();
+  await page.locator("#reauth button").click();
+  await save.click();
+  await expect(page.getByRole("status").filter({ hasText: "Réglages enregistrés." })).toBeVisible();
+  expect(sql(kept)).toBe("48|risky|48|risky_agents");
+  await expect(page.getByText("Un changement attend.")).toBeVisible();
+  await everywhere(page, context, info, "protections-attente");
+  // Dit aussi sur les pages du bot, avec le lien pour annuler.
+  await page.goto("/bot/history");
+  await expect(page.getByText("Une protection du bot va devenir plus souple.")).toBeVisible();
+  await everywhere(page, context, info, "protections-bot");
+  await page.getByRole("link", { name: "Voir ou annuler" }).click();
+  await expect(page).toHaveURL(/\/admin\/settings#bot$/);
+  await page.locator("#main").evaluate((main) => (main.scrollTop = 0));
+  await page.locator("#bot").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath("publier-protections-partie-fr.png") });
+  expect(sql("SELECT count(*) > 0 FROM outbox WHERE payload->>'template' = 'bot_rules_changed';")).toBe("t");
+
+  // Annuler ne demande pas de clé.
+  await page.getByRole("button", { name: "Annuler ce changement" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Changement annulé")).toBeVisible();
+  await expect(page.getByText("Un changement attend.")).toHaveCount(0);
+  expect(sql(kept)).toBe("48|risky||");
+  sql("UPDATE service_settings SET bot_version = 0, bot_lockout_hours = NULL, bot_second_person = NULL;");
+  expect(problems.filter((text) => !/409 \(Conflict\)/.test(text))).toEqual([]);
 });

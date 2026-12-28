@@ -1,0 +1,61 @@
+{#- Mettre en ligne une seule correction, ou retirer un sujet (P5-T6, BOT §13) : la page est la confirmation, la clé d'accès la signature. #}
+{% extends "page.html" %}
+{% block title %}{{ tr.msg(self.title()) }} · {% endblock %}
+{% block main_attrs %} class="corps"{% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back">{% if withdraws %}<a href="/bot?version=live">{{ tr.msg("canvas-title") }}</a>{% else %}<a href="/bot/review">{{ tr.msg("publish-title") }}</a>{% endif %}</p>
+<h1>{{ tr.msg(self.title()) }}</h1>
+</div>
+</header>
+{%- if let Some(key) = told %}
+<p role="status" tabindex="-1" autofocus>{{ tr.msg(key) }}</p>
+{%- endif %}
+{% include "bot_state.html" %}
+<p>{% if withdraws %}{{ tr.msg("withdraw-help") }}{% else %}{{ tr.msg("fix-help") }}{% endif %}</p>
+{% include "bot_second.html" %}
+{%- if !changes.is_empty() %}
+<h2>{{ tr.msg("publish-changes") }}</h2>
+<p class="hint">{{ tr.with("publish-since", live) }}</p>
+{% include "bot_changes.html" %}
+{%- endif %}
+{%- match go %}
+{%- when Go::Same | Go::First(_) %}
+{%- when Go::ReadOnly %}
+<h2>{{ tr.msg(self.title()) }}</h2>
+<p>{{ tr.msg("publish-read-only") }}</p>
+{%- when Go::Blocked(why) %}
+<h2>{{ tr.msg(self.title()) }}</h2>
+<p role="alert" class="form-error">{{ tr.msg(why) }}</p>
+{%- when Go::Approved %}
+<h2>{{ tr.msg(self.title()) }}</h2>
+<p>{{ tr.msg("approve-next") }}</p>
+{%- when Go::Approve(digest) %}
+{%- let lock = &s.lock %}
+{%- let next = format!("/bot/fix/{}?approved={}", self.code, digest.to_hex()) %}
+{% include "bot_approve.html" %}
+{%- when Go::Sign(digest) %}
+<h2>{{ tr.msg(self.title()) }}</h2>
+<div{% if withdraws %} class="laisser"{% endif %}>
+{%- if withdraws %}
+<p><a class="button" href="/bot?version=live">{{ tr.with("back-leave", live) }}</a></p>
+{%- endif %}
+{%- if let Some(lock) = &s.lock %}
+{% include "bot_locked.html" %}
+{%- else %}
+<form id="bot-gesture" class="response-form" method="post" action="/bot/fix" data-next="/bot/history?done=1" data-error='{{ tr.msg("bot-gesture-error") }}' data-conflict='{{ tr.msg("publish-stale") }}' data-locked='{{ tr.msg("bot-gesture-locked") }}' data-note='{{ tr.msg("publish-note-refused") }}' data-quota='{% if withdraws %}{{ tr.msg("withdraw-quota") }}{% else %}{{ tr.msg("publish-quota") }}{% endif %}' data-approval='{{ tr.msg("publish-blocked-second") }}' data-discarded='{{ tr.msg("publish-discarded") }}' data-link='{{ tr.msg("fix-link") }}' data-unreadable='{{ tr.msg("publish-unread") }}'>
+<input type="hidden" name="what" value="{{ code }}">
+<input type="hidden" name="live" value="{{ live }}">
+<input type="hidden" name="content" value="{{ digest.to_hex() }}">
+<label for="fix-note">{{ tr.msg("publish-note") }}</label>
+<p class="hint" id="fix-note-help">{{ tr.msg("publish-note-help") }}</p>
+<textarea id="fix-note" name="note" rows="3" maxlength="{{ limits::BOT_MESSAGE_MAX_CHARS }}" required dir="auto" aria-describedby="fix-note-help">{{ note }}</textarea>
+<p data-after-reauth hidden>{% if withdraws %}<button class="button-neutral">{{ tr.msg("withdraw-do") }}</button>{% else %}<button class="btn">{{ tr.msg("publish-do") }}</button>{% endif %}</p>
+</form>
+{% include "reauth_form.html" %}
+<p id="enrol-status" aria-live="polite"></p>
+{%- endif %}
+</div>
+{%- endmatch %}
+{% endblock %}

@@ -11,6 +11,7 @@ pub mod auth;
 pub mod authz;
 pub mod bot;
 pub mod bot_flow;
+pub mod bot_rules;
 pub mod bounce;
 pub mod bulletin;
 pub mod canary;
