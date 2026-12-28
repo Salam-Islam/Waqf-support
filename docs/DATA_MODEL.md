@@ -1100,8 +1100,8 @@ CREATE TABLE tracking_tokens (
 -- ===== IA =====
 -- État : Existe (migration 0161, P6-T5b2, `store::ai_runs`), rien ne l'appelle encore :
 -- ai_runs : un passage de l'IA, demandé par un agent ; aussi sa file d'attente. id, conversation_id, message_id (message reçu lu),
---           requested_by → agents, requested_at, lang (langue de la réponse), started_at, finished_at, calls, input_tokens,
---           output_tokens (le pire au départ, puis la dépense réelle : leur somme du jour UTC est le budget dépensé), model, rules_version,
+--           requested_by → agents, requested_at, lang (langue de la réponse), started_at, finished_at, calls, input_used,
+--           output_used (le pire au départ, puis la dépense réelle : leur somme du jour UTC est le budget dépensé), model, rules_version,
 --           question_cut ; à la fin, soit proposal (answer, question), soit reason (liste fermée `domain::ai_run::Reason`). Aucun texte.
 --           [DB] un seul passage pas fini par demande. [DOM] 20 pas finis au plus en tout, un seul fait à la fois.
 -- ai_drafts : run_id PK, body : le texte proposé, valeurs du contact remises, comme un brouillon d'agent.

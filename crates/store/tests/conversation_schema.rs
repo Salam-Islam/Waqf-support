@@ -351,7 +351,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
             "app_rw",
             "ai_runs",
             "UPDATE",
-            "started_at finished_at calls input_tokens output_tokens model rules_version proposal reason question_cut"
+            "started_at finished_at calls input_used output_used model rules_version proposal reason question_cut"
                 .to_string(),
         ),
         ("app_rw", "reply_actions", "UPDATE", "applied_at".to_string()),

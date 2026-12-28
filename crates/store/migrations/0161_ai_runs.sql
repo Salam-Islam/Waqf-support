@@ -11,8 +11,9 @@ CREATE TABLE public.ai_runs (
   finished_at     timestamptz,
   -- Le pire est compté au départ, puis remplacé par la dépense réelle : un arrêt en plein passage reste compté.
   calls           integer NOT NULL DEFAULT 0 CHECK (calls >= 0),
-  input_tokens    bigint NOT NULL DEFAULT 0 CHECK (input_tokens >= 0),
-  output_tokens   bigint NOT NULL DEFAULT 0 CHECK (output_tokens >= 0),
+  -- Jetons lus, puis écrits (« token » dans un nom de colonne est réservé aux secrets, INV-9).
+  input_used      bigint NOT NULL DEFAULT 0 CHECK (input_used >= 0),
+  output_used     bigint NOT NULL DEFAULT 0 CHECK (output_used >= 0),
   model           text CHECK (char_length(model) BETWEEN 1 AND 200),
   rules_version   integer CHECK (rules_version > 0),
   proposal        text CHECK (proposal IN ('answer', 'question')),
@@ -26,7 +27,7 @@ CREATE TABLE public.ai_runs (
 -- Un passage à la fois par demande.
 CREATE UNIQUE INDEX ai_runs_open ON public.ai_runs (conversation_id) WHERE finished_at IS NULL;
 CREATE INDEX ai_runs_latest ON public.ai_runs (conversation_id, requested_at DESC);
--- Dépense du jour, et purges.
+-- Dépense du jour.
 CREATE INDEX ai_runs_started ON public.ai_runs (started_at);
 
 -- Le texte proposé, valeurs du contact remises : comme un brouillon d'agent (`drafts`), et oublié comme lui (30 jours).
@@ -53,7 +54,7 @@ ALTER TABLE public.ai_drafts OWNER TO migrator;
 ALTER TABLE public.ai_run_sources OWNER TO migrator;
 
 -- app_ro : aucun droit, un brouillon est une donnée personnelle.
-GRANT SELECT, INSERT, DELETE, UPDATE (started_at, finished_at, calls, input_tokens, output_tokens, model, rules_version, proposal,
+GRANT SELECT, INSERT, DELETE, UPDATE (started_at, finished_at, calls, input_used, output_used, model, rules_version, proposal,
   reason, question_cut) ON public.ai_runs TO app_rw;
 GRANT SELECT, INSERT, DELETE ON public.ai_drafts TO app_rw;
 GRANT SELECT, INSERT ON public.ai_run_sources TO app_rw;
@@ -62,6 +63,13 @@ GRANT SELECT, INSERT ON public.ai_run_sources TO app_rw;
 -- la demande de quelqu'un d'autre ; rien de neuf ensuite (0091).
 CREATE FUNCTION public.refuse_run_of_erased() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
+  -- Un effacement en cours de la personne de la demande ou de l'auteur du message : attendu, puis vu par le contrôle qui suit
+  -- (demandes puis contacts, comme lui).
+  IF TG_OP = 'INSERT' THEN
+    PERFORM 1 FROM public.contacts p WHERE p.id IN (
+      SELECT unnest(ARRAY[c.contact_id, m.author_contact_id]) FROM public.messages m JOIN public.conversations c ON c.id = m.conversation_id
+       WHERE m.id = NEW.message_id) ORDER BY p.id FOR KEY SHARE;
+  END IF;
   IF public.message_of_erased(NEW.message_id) THEN
     RAISE EXCEPTION 'demande effacée' USING ERRCODE = 'object_not_in_prerequisite_state';
   END IF;

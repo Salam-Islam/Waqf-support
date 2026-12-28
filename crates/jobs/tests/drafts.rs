@@ -41,13 +41,30 @@ async fn ac_p1_t12_draft_purge_pass() -> TestResult {
     .bind(keep)
     .execute(&pool)
     .await?;
+    // Et celui de l'IA, même âge (P6-T5b2).
+    sqlx::query(
+        "WITH m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+                    SELECT id, 'inbound', contact_id, 'Salam' FROM conversations RETURNING id, conversation_id),
+              r AS (INSERT INTO ai_runs (conversation_id, message_id, requested_by, lang, model, rules_version, proposal,
+                                         requested_at, started_at, finished_at)
+                    SELECT m.conversation_id, m.id, a.id, 'fr', 'essai', 1, 'answer', t.at, t.at, t.at FROM m, agents a,
+                           (SELECT 'epoch'::timestamptz + ($1 - ($2 + 1) * 1000000) * interval '1 microsecond' AS at) t
+                    WHERE a.email = 'a@example.org' RETURNING id)
+         INSERT INTO ai_drafts (run_id, body) SELECT id, 'Ancien' FROM r",
+    )
+    .bind(NOW)
+    .bind(keep)
+    .execute(&pool)
+    .await?;
     let clock = testkit::FakeClock::new(Timestamp::from_unix_micros(NOW)?);
     let (capture, _guard) = support::Capture::install();
     let mut pause = StopAtFirst(Vec::new());
     jobs::drafts::run(&pool, &clock, &mut pause).await;
-    assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 1, "purge_brouillons")]);
+    assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 2, "purge_brouillons")]);
     assert_eq!(pause.0, [limits::DRAFT_PURGE_INTERVAL]);
     let left: Vec<String> = sqlx::query_scalar("SELECT body FROM drafts").fetch_all(&pool).await?;
     assert_eq!(left, ["Récent"]);
+    let proposed: i64 = sqlx::query_scalar("SELECT count(*) FROM ai_drafts").fetch_one(&pool).await?;
+    assert_eq!(proposed, 0);
     Ok(())
 }

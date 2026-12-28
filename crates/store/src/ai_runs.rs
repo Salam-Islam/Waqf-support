@@ -113,7 +113,7 @@ pub async fn claim(conn: &mut PgConnection, plan: Plan<'_>, now: Timestamp) -> R
     let row: Option<Row> = sqlx::query_as(
         "WITH taken AS (
            UPDATE ai_runs SET started_at = 'epoch'::timestamptz + $1 * interval '1 microsecond', model = $2, rules_version = $3,
-                              calls = $4, input_tokens = $5, output_tokens = $6
+                              calls = $4, input_used = $5, output_used = $6
            WHERE id = (SELECT id FROM ai_runs WHERE started_at IS NULL ORDER BY requested_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
            RETURNING id, lang, message_id)
          SELECT r.id::text, r.lang, coalesce(m.body_new_text, m.body_text),
@@ -175,7 +175,7 @@ pub async fn finish(
     let conversation: Option<String> = sqlx::query_scalar(
         "UPDATE ai_runs SET finished_at = greatest('epoch'::timestamptz + $2 * interval '1 microsecond', started_at),
                             proposal = $3, reason = $4, question_cut = $5,
-                            calls = $6, input_tokens = $7, output_tokens = $8
+                            calls = $6, input_used = $7, output_used = $8
          WHERE id = $1::uuid AND started_at IS NOT NULL AND finished_at IS NULL RETURNING conversation_id::text",
     )
     .bind(id.as_uuid().to_string())
@@ -255,10 +255,11 @@ pub async fn interrupt(conn: &mut PgConnection, now: Timestamp) -> Result<u64, R
     u64::try_from(count).map_err(|_| RepoError::Corrupt)
 }
 
-/// Dépense du jour UTC de `now`, d'après les passages commencés ce jour-là : elle fait foi, l'application n'en garde pas d'autre.
+/// Dépense du jour UTC de `now`, d'après les passages commencés ce jour-là : elle fait foi, l'application n'en garde pas
+/// d'autre. Un contact effacé emporte la dépense de ses passages : le budget protège le serveur, l'effacement passe avant.
 pub async fn spent(conn: &mut PgConnection, now: Timestamp) -> Result<Usage, RepoError> {
     let (calls, input, output): (i64, i64, i64) = sqlx::query_as(
-        "SELECT coalesce(sum(calls), 0)::bigint, coalesce(sum(input_tokens), 0)::bigint, coalesce(sum(output_tokens), 0)::bigint
+        "SELECT coalesce(sum(calls), 0)::bigint, coalesce(sum(input_used), 0)::bigint, coalesce(sum(output_used), 0)::bigint
          FROM ai_runs WHERE started_at >= 'epoch'::timestamptz + $1 * interval '1 day'",
     )
     .bind(utc_day(now.as_unix_micros()))
@@ -301,7 +302,7 @@ pub async fn latest(
          WHERE r.conversation_id = $1::uuid
            AND r.id = (SELECT id FROM ai_runs WHERE conversation_id = $1::uuid ORDER BY requested_at DESC, id DESC LIMIT 1)
            AND NOT EXISTS (SELECT 1 FROM messages p WHERE p.conversation_id = r.conversation_id AND p.kind = 'public_reply'
-                             AND p.delivery IN ('queued', 'sent') AND (p.created_at, p.id) > (m.created_at, m.id))",
+                             AND p.delivery IN ('queued', 'held', 'sent') AND (p.created_at, p.id) > (m.created_at, m.id))",
     )
     .bind(conversation.to_string())
     .fetch_optional(&mut *conn)
@@ -350,7 +351,7 @@ pub async fn purge(pool: &PgPool, now: Timestamp) -> Result<u64, RepoError> {
     .await?;
     let deleted = sqlx::query(
         "DELETE FROM ai_runs WHERE id IN (
-           SELECT id FROM ai_runs WHERE requested_at < 'epoch'::timestamptz + $1 * interval '1 microsecond'
+           SELECT id FROM ai_runs WHERE coalesce(started_at, requested_at) < 'epoch'::timestamptz + $1 * interval '1 microsecond'
                     - CASE WHEN finished_at IS NULL THEN $2 ELSE $3 END * interval '1 second' LIMIT $4)",
     )
     .bind(now.as_unix_micros())

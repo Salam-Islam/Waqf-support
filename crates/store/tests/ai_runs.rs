@@ -232,6 +232,37 @@ async fn ac_p6_t5_run_refused_when_it_makes_no_sense() -> R {
     Ok(())
 }
 
+/// Un passage demandé pendant l'effacement de l'auteur du message, dans la demande d'un autre : il attend, puis est refusé.
+#[tokio::test]
+async fn ac_p6_t5_ask_waits_for_an_erasure_under_way() -> R {
+    let b = bench().await?;
+    let (_, karim) = (b.request("nadia").await?, b.request("karim").await?);
+    b.message(karim, "Salam", None, 0).await?;
+    let nadia = "UPDATE messages SET author_contact_id = (SELECT id FROM contacts WHERE display_name = 'nadia')";
+    sqlx::query(nadia).execute(&b.pool).await?;
+    let mut erasing = b.pool.begin().await?;
+    sqlx::query("SELECT erase_contact(id, now()) FROM contacts WHERE display_name = 'nadia'")
+        .execute(&mut *erasing)
+        .await?;
+    let waiting =
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
+    let commit = async {
+        for _ in 0..200 {
+            if sqlx::query_scalar::<_, i64>(waiting).fetch_one(&b.pool).await? > 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        erasing.commit().await
+    };
+    let (asked, committed) = tokio::join!(ask(&b.app, &b.cap, karim, at(1)?), commit);
+    committed?;
+    assert!(matches!(asked, Err(RepoError::Erased)), "{asked:?}");
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM ai_runs").fetch_one(&b.pool).await?;
+    assert_eq!(left, 0);
+    Ok(())
+}
+
 /// Le plus ancien d'abord. Un nouveau message rend le brouillon dépassé ; une réponse de l'équipe, même en file, le retire, pas
 /// une réponse annulée ni une note.
 #[tokio::test]
@@ -256,9 +287,14 @@ async fn ac_p6_t5_draft_follows_the_conversation() -> R {
     assert!(b.seen(second).await?.is_some_and(|latest| !latest.outdated));
     b.message(second, "Autre chose", None, 6).await?;
     assert!(b.seen(second).await?.is_some_and(|latest| latest.outdated));
+    // Retenue pendant la marche parallèle : l'équipe a répondu quand même.
     let secs = at(7)?.as_unix_micros();
     sqlx::query(reply).bind(second.to_string()).bind("public_reply").bind("queued").bind(secs).execute(&b.pool).await?;
-    assert_eq!(b.seen(second).await?, None);
+    for delivery in ["queued", "sent", "held"] {
+        let set = "UPDATE messages SET delivery = $1::message_delivery WHERE kind = 'public_reply' AND delivery <> 'cancelled'";
+        sqlx::query(set).bind(delivery).execute(&b.pool).await?;
+        assert_eq!(b.seen(second).await?, None, "{delivery}");
+    }
     // Un nouveau passage lit le nouveau message : l'ancien ne se montre plus.
     b.message(second, "Encore", None, 8).await?;
     b.asked(second, 9).await?;
@@ -327,5 +363,19 @@ async fn ac_p6_t5_draft_text_forgotten_before_its_trace() -> R {
         assert_eq!(left().await?, rows.1);
         assert!(!matches!(b.state(done).await?, Some(State::Written(_))) || rows.1.1 == 1);
     }
+    Ok(())
+}
+
+/// Un passage pris tard n'est pas oublié en plein calcul : son jour court depuis son départ.
+#[tokio::test]
+async fn ac_p6_t5_a_run_taken_late_is_not_forgotten() -> R {
+    let b = bench().await?;
+    let id = b.request("nadia").await?;
+    b.message(id, "Salam", None, 0).await?;
+    b.asked(id, 0).await?;
+    let day = i64::try_from(limits::AI_RUN_OPEN_MAX_AGE.as_secs())?;
+    assert!(b.taken(day).await?.is_some());
+    assert_eq!(purge(&b.app, at(day + 1)?).await?, 0);
+    assert_eq!(purge(&b.app, at(2 * day + 1)?).await?, 1);
     Ok(())
 }
