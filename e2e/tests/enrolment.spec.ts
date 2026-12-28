@@ -549,6 +549,106 @@ test("ac_p1_t8d_no_overflow_at_390px", async ({ browser }, info) => {
   }
 });
 
+/** Au téléphone, les pages, les réglages et le profil sont derrière « Menu » (P2-T12b) ; ailleurs, déjà à l'écran. */
+async function openRailMenu(tab: Page) {
+  const button = tab.locator("#rail-menu");
+  if (await button.isVisible()) await button.press("Enter");
+}
+
+// P2-T12b : au téléphone, la navigation tient sur une ligne (elle en prenait trois) ; le reste est derrière « Menu », au
+// clavier comme au doigt, en français, en arabe et en anglais, de 320 à 390 px.
+test("ac_p2_t12_phone_navigation_is_one_row", async ({ browser }, info) => {
+  test.setTimeout(90_000); // sept écrans, chacun sur quatre pages
+  seedInbox();
+  const number = sql("SELECT number FROM conversations WHERE subject = 'Horaires du vendredi décalés'");
+  for (const [language, colorScheme, width] of [
+    ["fr", "light", 360], ["ar", "light", 360], ["fr", "dark", 390], ["ar", "dark", 390], ["en", "light", 320], ["fr", "light", 320], ["ar", "light", 320],
+  ] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    const errors: string[] = [];
+    tab.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) errors.push(msg.text()); });
+    tab.on("pageerror", (err) => errors.push(err.message));
+    for (const path of ["/inbox?view=open", `/c/WS-${number}?view=open`, "/admin", "/responses"]) {
+      const where = `${language} ${width} ${path}`;
+      await tab.goto(path);
+      const bar = await tab.evaluate(() => {
+        const box = (e: Element) => e.getBoundingClientRect();
+        const seen = [...document.querySelectorAll(".rail :is(a, button, summary)")].filter((e) => e.checkVisibility());
+        return {
+          high: box(document.querySelector(".rail")!).height,
+          rows: new Set(seen.map((e) => Math.round(box(e).top + box(e).height / 2))).size,
+          outside: seen.filter((e) => box(e).left < 0 || box(e).right > innerWidth || e.scrollWidth > e.clientWidth + 4).map((e) => e.id),
+          small: seen.filter((e) => box(e).width < 40 || box(e).height < 44).map((e) => e.id),
+          page: document.documentElement.scrollWidth <= innerWidth,
+        };
+      });
+      expect(bar.high, where).toBeLessThanOrEqual(60);
+      expect(bar, where).toMatchObject({ rows: 1, outside: [], small: [], page: true });
+      // « Menu » porte la marque de l'endroit quand la page ouverte y est rangée.
+      const button = tab.locator("#rail-menu");
+      const marked = await button.evaluate((e) => getComputedStyle(e).backgroundColor !== "rgba(0, 0, 0, 0)");
+      expect(marked, `${where} : marque`).toBe(["/admin", "/responses"].includes(path));
+      if (marked) continue; // le même menu : ouvert une fois sur la file, une fois sur une demande
+      const menu = tab.locator("#rail-plus");
+      await expect(menu, where).toBeHidden();
+      await button.press("Enter");
+      await expect(menu, where).toBeInViewport({ ratio: 1 });
+      await expect(menu.locator("a[href='/responses']"), where).toBeVisible();
+      await expect(menu.locator("#reglages"), where).toBeVisible();
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${where} : ${v.id}`)).toEqual([]);
+      // Le profil s'ouvre dans le menu ; Échap ferme l'un, puis l'autre, et le focus revient au bouton.
+      const profile = menu.locator(".profile-menu > summary");
+      await profile.press("Enter");
+      await expect(menu.locator(".profile-choices button").last(), where).toBeVisible();
+      await tab.keyboard.press("Escape");
+      await expect(menu.locator(".profile-choices"), where).toBeHidden();
+      await expect(menu, where).toBeVisible();
+      await tab.keyboard.press("Escape");
+      await expect(menu, where).toBeHidden();
+      await expect(button, where).toBeFocused();
+    }
+    // Un clic à côté ferme.
+    await tab.goto("/inbox?view=open");
+    await tab.locator("#rail-menu").click();
+    await tab.mouse.click(width / 2, 880);
+    await expect(tab.locator("#rail-plus")).toBeHidden();
+    // La relecture en arrière-plan de la file ne ferme pas le menu ouvert.
+    await tab.locator("#rail-menu").click();
+    const reread = tab.waitForResponse((r) => r.request().headers()["x-waqf-background"] === "1");
+    sql(`SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${number}`);
+    await (await reread).finished();
+    await tab.waitForTimeout(200);
+    await expect(tab.locator("#rail-plus")).toBeVisible();
+    // La palette ouverte au clavier depuis le menu rend le focus à « Menu », profil replié.
+    await tab.locator(".profile-menu > summary").press("Enter");
+    await tab.keyboard.press("Control+k");
+    await expect(tab.locator("#palette")).toBeVisible();
+    await tab.keyboard.press("Escape");
+    await expect(tab.locator("#rail-menu")).toBeFocused();
+    await expect(tab.locator(".profile-menu")).not.toHaveAttribute("open", "");
+    // En absence, la marque tient sur la même ligne, liste dépliée comprise.
+    sql("UPDATE agents SET available = false");
+    await tab.goto(`/c/WS-${number}?view=open`);
+    await tab.locator("#volet-fold").click();
+    sql("UPDATE agents SET available = true");
+    await expect(tab.locator(".rail-menu-absent")).toBeInViewport({ ratio: 1 });
+    expect((await tab.locator(".rail").boundingBox())!.height).toBeLessThanOrEqual(60);
+    expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await tab.locator("#rail-menu").click();
+    await tab.locator("#rail-plus a[href='/responses']").click();
+    await tab.waitForURL("**/responses");
+    // Fenêtre élargie menu ouvert (téléphone tourné) : il se ferme, la navigation complète revient.
+    await tab.locator("#rail-menu").click();
+    await tab.setViewportSize({ width: 900, height: 500 });
+    await expect(tab.locator("#rail-menu")).toBeHidden();
+    await expect.poll(() => tab.locator("#rail-plus").evaluate((e) => e.matches(":popover-open"))).toBe(false);
+    await expect(tab.locator("#reglages")).toBeVisible();
+    expect(errors, language).toEqual([]);
+    await context.close();
+  }
+});
+
 test("ac_p1_t8d_stylesheet_applies_under_csp", async ({ browser }, info) => {
   // La feuille de style est réellement appliquée sous la CSP stricte (pas de style en ligne) : aucune violation.
   seedInbox();
@@ -628,7 +728,7 @@ test("ac_p1_t21_volet_folds_and_remembers", async ({ browser }, info) => {
   await tab.keyboard.press("?");
   await expect(tab.locator("#shortcuts-help")).toBeVisible();
   await tab.keyboard.press("Escape");
-  await expect(tab.locator("#palette-open")).toBeVisible();
+  await expect(tab.locator("#rail-menu")).toBeVisible();
   // Fenêtre large et basse (portable zoomé) : la navigation tient, la page ne défile pas.
   await tab.setViewportSize({ width: 910, height: 433 });
   expect(await tab.evaluate(() => document.documentElement.scrollHeight <= innerHeight)).toBe(true);
@@ -664,6 +764,7 @@ test("ac_p1_t22_navigation_tabs_and_menus", async ({ browser }, info) => {
       await expect(tab.locator("#tab-pending")).toHaveAttribute("aria-current", "page");
       await expect(tab.locator("#view-open")).toHaveAttribute("aria-current", "true");
       for (const menu of [".tri", ".profile-menu"]) {
+        if (menu === ".profile-menu") await openRailMenu(tab);
         const summary = tab.locator(`${menu} > summary`);
         await summary.focus();
         await tab.keyboard.press("Enter");
@@ -748,7 +849,8 @@ test("ac_p1_t8e_icon_buttons_have_names", async ({ browser }, info) => {
         uses: uses.length,
         missing: uses.filter((href) => !href.startsWith("/static/waqf-icons.svg#") || !text.includes(`id="${href.split("#")[1]}"`)),
         decorative: [...document.querySelectorAll("svg.icon")].every((s) => s.getAttribute("aria-hidden") === "true"),
-        drawn: [...document.querySelectorAll("svg.icon")].every((s) => (s as SVGSVGElement).getBBox().width > 0),
+        // « Menu » n'existe à l'écran qu'au téléphone (P2-T12b).
+        drawn: [...document.querySelectorAll("svg.icon")].filter((s) => !s.closest("#rail-menu")).every((s) => (s as SVGSVGElement).getBBox().width > 0),
       };
     });
     expect(found.buttons.length, language).toBeGreaterThanOrEqual(2);
@@ -3991,6 +4093,7 @@ test("ac_p1_t22_other_pages_share_the_navigation_e2e", async ({ browser }, info)
     // Menu du profil : il mène au compte, et Échap le ferme sans quitter la page.
     await tab.goto("/search?period=all");
     const profile = tab.locator(".profile-menu > summary");
+    await openRailMenu(tab);
     await profile.press("Enter");
     await expect(tab.locator(".profile-choices")).toBeInViewport({ ratio: 1 });
     await tab.keyboard.press("Escape");
@@ -6687,6 +6790,7 @@ test("ac_p2_t6b_team_figures_e2e", async ({ browser }, info) => {
     const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
     const w = words[language];
     await tab.goto("/inbox?view=mine");
+    await openRailMenu(tab);
     await tab.locator(".rail-pages").getByRole("link", { name: w.nav }).click();
     await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
     await expect(tab.locator('.rail-lien[href="/reports"]')).toHaveAttribute("aria-current", "true");
@@ -6741,6 +6845,7 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
       await tab.screenshot({ path: info.outputPath(`${name}-${screen}.png`), fullPage: true });
     };
     await tab.goto("/inbox?view=mine");
+    await openRailMenu(tab);
     await tab.locator("#reglages").click();
     await tab.locator('#reglages-liste a[href="/admin/settings#reply_cancel_secs"]').click();
     await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
@@ -6807,6 +6912,7 @@ test("ac_p2_t36_one_settings_page_e2e", async ({ browser }, info) => {
       await tab.screenshot({ path: info.outputPath(`${name}-${screen}.png`), fullPage: true });
     };
     await tab.goto("/inbox?view=mine");
+    await openRailMenu(tab);
     await tab.locator("#reglages").press("Enter");
     await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
     await expect(tab.locator("#reglages")).toHaveAttribute("aria-current", "page");
@@ -6866,6 +6972,7 @@ test("ac_p2_t34_organisation_page_e2e", async ({ browser }, info) => {
       await on.screenshot({ path: info.outputPath(`${name}-${screen}.png`), fullPage: true });
     };
     await tab.goto("/inbox?view=mine");
+    await openRailMenu(tab);
     await tab.locator("#reglages").click();
     await tab.locator('#reglages-liste a[href="/admin/organisation#confidentialite"]').click();
     await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
