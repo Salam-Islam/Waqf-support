@@ -402,6 +402,7 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
   Ensuite, « Relire et mettre en ligne » liste les changements écartés par le retour qui bloquent, et eux seuls (`bot_rollback::blocking`, même
   règle que la mise en ligne) : chacun se reprend d'un geste (la valeur en ligne revient, dans la bibliothèque pour le texte d'une réponse ; sans valeur en ligne, la page dit quoi faire) ou se
   garde avec la clé d'accès (`web::bot_discarded`). Une langue se tranche par le choix des langues, l'ordre des blocs seulement en le gardant.
+- **Compte bloqué 24 heures** (`SECURITY.md` §4bis) : toute page du bot qui demande la clé d'accès dit le délai et son heure de fin à la place du bouton (`bot_locked.html`).
 - **Réorganiser** (palier 3, remplacé par le canevas et la vue Plan de la §16 ; texte gardé pour le cas d'un seul parcours) : « Monter », « Descendre », « Déplacer… », « Retirer », appliqués aux changements en attente, avec une bande
   « Sujet retiré. [Annuler] ». Annuler défait le dernier geste de la personne par l'opération inverse, refusé avec la raison si une collègue a
   modifié la cible depuis. Pas de glisser-déposer. Un thème plein n'offre plus « Ajouter » ; seul le retrait d'un thème non vide ouvre un

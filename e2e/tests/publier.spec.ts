@@ -126,6 +126,14 @@ test("ac_p5_t6_review_then_publish_e2e", async ({ page, context }, info) => {
   await page.goto("/bot/review");
   await expect(page.locator("ins")).toContainText("Quel est votre besoin ?");
   await everywhere(page, context, info, "pret");
+  // Compte changé à l'instant : l'heure où il pourra signer est dite dès l'ouverture, sans demander la clé d'accès.
+  sql("UPDATE agents SET security_changed_at = now() WHERE email = 'mise-en-ligne@example.org';");
+  await page.goto("/bot/review");
+  await expect(page.getByText("Vous pourrez le faire à partir de cette heure :").locator("time")).toHaveAttribute("datetime", /Z$/);
+  await expect(page.locator("#reauth")).toHaveCount(0);
+  await everywhere(page, context, info, "delai");
+  sql("UPDATE agents SET security_changed_at = now() - interval '2 days' WHERE email = 'mise-en-ligne@example.org';");
+  await page.goto("/bot/review");
   // Un changement s'annule au clavier : la page se relit sans lui. On le remet pour la suite.
   await page.getByRole("button", { name: "Annuler ce changement" }).first().focus();
   await page.keyboard.press("Enter");

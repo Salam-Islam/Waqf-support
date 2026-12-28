@@ -504,3 +504,43 @@ async fn ac_p5_t5_reauth_needs_shown_version() -> R {
     }
     Ok(())
 }
+
+/// Le compte a changé il y a une heure : la page doit dire quand il pourra de nouveau signer.
+async fn changed_an_hour_ago(pool: &PgPool) -> R<String> {
+    Ok(sqlx::query_scalar(
+        "WITH changed AS (UPDATE agents SET security_changed_at = to_timestamp($1::bigint / 1000000) - interval '1 hour' RETURNING 1)
+         SELECT to_char((to_timestamp($1::bigint / 1000000) + interval '23 hours' + interval '59.999999 seconds') AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI\"Z\"')
+         FROM (SELECT count(*) FROM changed) AS done",
+    )
+    .bind(NOW)
+    .fetch_one(pool)
+    .await?)
+}
+
+/// Le délai et son heure de fin, sans passkey demandée ni geste offert.
+fn says_locked(html: &str, until: &str) {
+    assert!(html.contains("Votre compte a changé il y a moins de 24 heures"), "{html}");
+    assert!(html.contains(&format!(r#"datetime="{until}""#)), "{until} : {html}");
+    for gone in [r#"id="reauth""#, r#"id="bot-gesture""#, r#"id="bot-import""#, r#"id="bot-file""#] {
+        assert!(!html.contains(gone), "{gone} : {html}");
+    }
+}
+
+/// Relancer et arrêter une deuxième fois demandent la clé : le délai est dit avant. Le premier arrêt, sans clé, reste offert.
+#[tokio::test]
+async fn ac_p5_t6_locked_account_is_told_before_stop_and_resume() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (admin, agent, _) = setup(&pool).await?;
+    let until = changed_an_hour_ago(&pool).await?;
+    let (_, html) = get(&app, "/bot/history", &agent).await?;
+    assert!(
+        html.contains(r#"id="bot-gesture""#) && !html.contains("moins de 24 heures (passkey, rôle ou droit). "),
+        "{html}"
+    );
+    assert_eq!(post(&app, "/bot/stop", &agent, r#"{"reason":"other"}"#, false).await?, OK);
+    says_locked(&get(&app, "/bot/resume", &admin).await?.1, &until);
+    sqlx::query("UPDATE bot_live SET state = 'running', stop_reason = NULL").execute(&pool).await?;
+    says_locked(&get(&app, "/bot/history", &agent).await?.1, &until);
+    Ok(())
+}

@@ -4,7 +4,7 @@
 
 use domain::rights::{Access, Right, active_extras};
 use domain::{AgentId, Role, Timestamp, limits};
-use sqlx::{Postgres, Transaction};
+use sqlx::{PgConnection, Postgres, Transaction};
 
 use crate::agents;
 use crate::bot::BotStoreError;
@@ -54,6 +54,29 @@ pub(crate) async fn require(
         (true, true) => Err(BotStoreError::KeyLocked),
         (true, false) => Ok(()),
     }
+}
+
+/// Fin du blocage de 24 heures de ce compte, pour l'écran : la première minute entière (UTC) où `require` ne refuse plus
+/// `KeyLocked`. `None` : pas de blocage à cet instant.
+pub async fn locked_until(
+    conn: &mut PgConnection,
+    agent: AgentId,
+    now: Timestamp,
+) -> Result<Option<String>, BotStoreError> {
+    let since = now.checked_sub(limits::BOT_KEY_LOCKOUT).map_err(|_| BotStoreError::Corrupt)?;
+    let lockout = i64::try_from(limits::BOT_KEY_LOCKOUT.as_secs()).map_err(|_| BotStoreError::Corrupt)?;
+    Ok(sqlx::query_scalar(
+        "SELECT to_char(date_trunc('minute', security_changed_at + $3 * interval '1 second' + interval '59.999999 seconds') AT TIME ZONE 'UTC',
+                        'YYYY-MM-DD HH24:MI')
+         FROM agents
+         WHERE id = $1::uuid
+           AND security_changed_at > to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond'",
+    )
+    .bind(agent.to_string())
+    .bind(since.as_unix_micros())
+    .bind(lockout)
+    .fetch_optional(conn)
+    .await?)
 }
 
 /// Ce compte a-t-il ce droit aujourd'hui, par son rôle ou un droit en plus encore actif ? L'appelant tient sa ligne.

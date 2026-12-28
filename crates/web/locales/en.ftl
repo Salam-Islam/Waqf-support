@@ -1800,6 +1800,8 @@ bot-resume-link = This version contains a link that is no longer in the list of 
 bot-gesture-error = Nothing has changed. Try again.
 bot-gesture-stale = The bot has changed since this page was opened: reload it, then try again.
 bot-gesture-locked = Your account changed less than 24 hours ago (passkey, role or right): this action must wait until then. Ask someone else.
+bot-locked = Your account changed less than 24 hours ago (passkey, role or right). For safety, this action must wait. Until then, ask someone else.
+bot-locked-until = You can do it from this time:
 
 # Éditeur du bot : dessin du parcours (P5-T11).
 rail-bot = Bot

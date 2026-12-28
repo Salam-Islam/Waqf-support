@@ -96,7 +96,7 @@ pub(crate) struct Given {
 }
 
 pub(crate) struct Sheet {
-    s: Switch,
+    pub(crate) s: Switch,
     pub(crate) revision: u64,
     /// Codes des langues servies, comme la requête les renvoie.
     codes: String,

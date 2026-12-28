@@ -311,3 +311,35 @@ async fn ac_p5_t3_import_log_without_content() -> R {
     assert_eq!(import_lines()?, [Level::ERROR]);
     Ok(())
 }
+
+/// Le compte a changé il y a une heure : la page doit dire quand il pourra de nouveau signer.
+async fn changed_an_hour_ago(pool: &PgPool) -> R<String> {
+    Ok(sqlx::query_scalar(
+        "WITH changed AS (UPDATE agents SET security_changed_at = to_timestamp($1::bigint / 1000000) - interval '1 hour' RETURNING 1)
+         SELECT to_char((to_timestamp($1::bigint / 1000000) + interval '23 hours' + interval '59.999999 seconds') AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI\"Z\"')
+         FROM (SELECT count(*) FROM changed) AS done",
+    )
+    .bind(NOW)
+    .fetch_one(pool)
+    .await?)
+}
+
+/// Le délai et son heure de fin, sans passkey demandée ni geste offert.
+fn says_locked(html: &str, until: &str) {
+    assert!(html.contains("Votre compte a changé il y a moins de 24 heures"), "{html}");
+    assert!(html.contains(&format!(r#"datetime="{until}""#)), "{until} : {html}");
+    for gone in [r#"id="reauth""#, r#"id="bot-gesture""#, r#"id="bot-import""#, r#"id="bot-file""#] {
+        assert!(!html.contains(gone), "{gone} : {html}");
+    }
+}
+
+#[tokio::test]
+async fn ac_p5_t6_locked_account_is_told_before_choosing_a_file() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let admin = who(&pool, "admin").await?;
+    assert!(get(&app, "/bot/import", &admin.cookie).await?.1.contains(r#"id="bot-file""#));
+    let until = changed_an_hour_ago(&pool).await?;
+    says_locked(&get(&app, "/bot/import", &admin.cookie).await?.1, &until);
+    Ok(())
+}
