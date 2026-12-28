@@ -1,5 +1,5 @@
 /* Site inventé qui montre le bot (P5-T5e), avec `waqf.css` et ses jetons. Tailles, places et bascule en plein écran du bouton et de la fenêtre : celles de `waqf-bouton.js`. */
-.essai { display: flex; flex-direction: column; box-sizing: border-box; max-inline-size: none; block-size: 100vh; block-size: 100dvh; margin: 0; padding: 0; background: var(--lettre); }
+.essai { display: flex; flex-direction: column; box-sizing: border-box; max-inline-size: none; block-size: 100vh; block-size: 100dvh; min-block-size: 30rem; margin: 0; padding: 0; background: var(--lettre); }
 .essai-barre { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--u2) var(--u4); padding: var(--u2) var(--u4); border-block-end: var(--trait-l) solid var(--trait-doux); background: var(--papier); }
 .essai-barre > div:not(.bascule) { flex: 1 1 18rem; }
 .essai-barre h1 { margin: 0; font-size: var(--t-15); font-weight: var(--gras-titre); }

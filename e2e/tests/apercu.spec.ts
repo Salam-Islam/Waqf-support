@@ -233,6 +233,11 @@ async function visitSite(page: Page, context: BrowserContext, info: TestInfo, la
     await page.getByRole("button", { name: w.close, exact: true }).focus();
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
+    // Aussi quand le clavier est dans le bot.
+    await button.press("Enter");
+    await shown.locator(".choix a").first().focus();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
   }
   await page.getByRole("link", { name: w.back }).click();
   await expect(page).toHaveURL(/\/bot\?version=example$/);
@@ -252,7 +257,11 @@ test("ac_p5_t5_site_language_from_the_bot_e2e", async ({ page }) => {
   // Le site garde sa langue, et n'obéit qu'à une langue offerte, dite par ce cadre.
   await expect(page.locator("#site")).toHaveAttribute("lang", "fr");
   const inner = page.frames().find((one) => one.url().includes("/bot/preview"))!;
-  await inner.evaluate(() => { for (const said of ["de", "/bot/import", { lang: "en" }]) parent.postMessage(said, "*"); });
+  const loaded: string[] = [];
+  page.on("request", (request) => loaded.push(new URL(request.url()).searchParams.get("lang") ?? ""));
   await page.evaluate(() => window.postMessage("en", "*"));
-  await expect(frame.locator("html")).toHaveAttribute("lang", "ar");
+  await inner.evaluate(() => { for (const said of ["de", "/bot/import", { lang: "en" }, "fr"]) parent.postMessage(said, "*"); });
+  // Le dernier message est bon : seul lui a rechargé le cadre.
+  await expect(frame.locator("html")).toHaveAttribute("lang", "fr");
+  expect(loaded.filter(Boolean)).toEqual(["fr"]);
 });

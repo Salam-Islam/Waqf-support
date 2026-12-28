@@ -429,6 +429,13 @@ async fn ac_p5_t5_site_opens_the_flow_a_visitor_gets() -> R {
     let (status, _, html) = get(&app, &format!("{visitor}&lang=fr"), &cookie, "fr").await?;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("souci") && !html.contains(r#"id="langue""#), "« /vide » n'est pas l'accueil : {html}");
+    // Aucun parcours pour lui : le formulaire, comme le dit « Qui voit quoi ? ».
+    let kind = r#""kind":"default""#;
+    let elsewhere = PLAN.replace(kind, r#""kind":"main","trigger":{"channels":["app"],"paths":[],"locales":[]}"#);
+    sqlx::query("UPDATE bot_draft SET plan = $1").bind(elsewhere).execute(&pool).await?;
+    let (status, _, html) = get(&app, &format!("{visitor}&lang=fr"), &cookie, "fr").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("il voit le formulaire de contact") && !html.contains("souci"), "{html}");
     // L'arabe a son propre parcours : le visiteur choisit sa langue, puis suit le sien.
     let arabic = r#"{"id":5,"name":"Arabe","kind":"main","trigger":{"channels":["site"],"paths":[],"locales":["ar"]},"blocks":[
         {"id":31,"type":"start","next":32},{"id":32,"type":"buttons","text":{"ar":"مرحبا"},"buttons":[{"label":{"ar":"نعم"},"next":33},{"label":{"ar":"لا"},"next":33}]},{"id":33,"type":"team"}]},"#;
@@ -439,6 +446,19 @@ async fn ac_p5_t5_site_opens_the_flow_a_visitor_gets() -> R {
         assert!(html.contains(said), "{lang} : {html}");
         let asked = html.split_once(r#"id="langue""#).and_then(|(_, after)| after.split_once("</section>"));
         assert!(asked.is_some_and(|(asked, _)| asked.matches("<li>").count() == 2), "{lang} : {html}");
+    }
+    // Le bot en ligne ne sert que le français : l'arabe, même prêt, n'est ni offert ni montré, comme au public.
+    sqlx::query(
+        "INSERT INTO bot_versions (number, origin, languages, texts, content_digest, record_digest, created_at)
+         VALUES (1, 'first', '{fr}', '{}', sha256('a'), sha256('b'), now())",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query("UPDATE bot_live SET version = 1").execute(&pool).await?;
+    for lang in ["fr", "ar"] {
+        let (_, _, html) = get(&app, &format!("{visitor}&lang={lang}"), &cookie, "fr").await?;
+        assert!(html.contains(r#"<html lang="fr""#) && html.contains("souci"), "{lang} : {html}");
+        assert!(!html.contains("مرحبا") && !html.contains(r#"id="langue""#), "{lang} : {html}");
     }
     Ok(())
 }

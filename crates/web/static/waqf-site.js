@@ -1,5 +1,5 @@
 // Site inventé qui montre le bot (P5-T5e) : le bouton « Aide », sa fenêtre et la taille de l'écran, comme `waqf-bouton.js` sur un vrai site.
-// Le bot est dans le cadre isolé de l'aperçu : il ne peut que dire quelle langue vient d'être choisie (`waqf-apercu.js`).
+// Le bot est dans le cadre isolé de l'aperçu : il ne peut que dire quelle langue vient d'être choisie, ou Échap (`waqf-apercu.js`).
 "use strict";
 {
   const byId = (id) => document.getElementById(id);
@@ -23,6 +23,10 @@
     panel.show();
     frame.focus();
   });
+  // La page du cadre arrive après lui : le clavier y revient, sauf s'il est déjà sur « Fermer ».
+  frame.addEventListener("load", () => {
+    if (panel.open && document.activeElement !== byId("aide-ferme")) frame.focus();
+  });
   panel.addEventListener("close", () => {
     page.inert = false;
     veil.hidden = true;
@@ -37,6 +41,7 @@
   // Seulement une langue offerte par le site, dite par ce cadre.
   addEventListener("message", ({ source, data }) => {
     if (source !== frame.contentWindow) return;
+    if (data === "waqf-fermer" && panel.open) close();
     if ([...site.querySelectorAll(".site-tete a")].some((link) => link.lang === data)) ask(data);
   });
   byId("tailles").addEventListener("click", ({ target }) => {

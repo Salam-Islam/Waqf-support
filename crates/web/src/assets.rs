@@ -81,7 +81,7 @@ pub(crate) const JOURNEY_SCRIPT: Asset = Asset {
 /// Aperçu du bot (P5-T9) : dit à l'éditeur la langue choisie dans le cadre et les numéros des blocs montrés, rien d'autre. La page publique ne le charge pas.
 pub(crate) const PREVIEW_SCRIPT: Asset = Asset {
     name: "waqf-apercu.js",
-    integrity: "sha384-kGnhcVEamx2D/rPGUmGA2xiG9r1eALug13XYw9OpTPIoD0xYTWArCU9xgLuMIhMg",
+    integrity: "sha384-/siylz/xpmaGC8/w27FZCRVuUtAkEyQgjzu6VeD1zaeB/tAMOJbfhGfBcMBJZ+FW",
     body: include_bytes!("../static/waqf-apercu.js"),
 };
 
@@ -154,12 +154,12 @@ pub(crate) const JOURNEY_STYLESHEET: Asset = Asset {
 /// Site inventé qui montre le bot à l'équipe (P5-T5e), seuls sur `/bot/site`.
 pub(crate) const SITE_STYLESHEET: Asset = Asset {
     name: "waqf-site.css",
-    integrity: "sha384-KosZBzpct0YIDp9kN2JktM9G0G+C/o1CS+ZunU4bAUeM1+60R/AFc4arH7hjVHKR",
+    integrity: "sha384-7tEgbJ+fET5Z7lZmKfQD5F5la9JvPNj9jPqNnnCgr+0IOQguUVf9HscJtcetrTdP",
     body: include_bytes!("../static/waqf-site.css"),
 };
 pub(crate) const SITE_SCRIPT: Asset = Asset {
     name: "waqf-site.js",
-    integrity: "sha384-6p/pSE9S/et5wltH1Z1ljufTRHRep/0i84NemwifteSmmJh8wvy/CyO8bFmykDWK",
+    integrity: "sha384-K8XMXVkfwXjWZ/TrPuM5SaDZy/qnfTveUtS6grFM+I8vc+YKRnVMKxb7aHzAiRtc",
     body: include_bytes!("../static/waqf-site.js"),
 };
 
