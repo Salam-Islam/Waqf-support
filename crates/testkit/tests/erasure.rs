@@ -29,6 +29,7 @@ async fn ac_p2_t8b_inv7_detector_finds_every_trace() -> TestResult {
     let dir = dir("witness")?;
     store_files(&dir)?;
     let nadia_tables = [
+        "public.ai_drafts",
         "public.attachments",
         "public.bot_answers",
         "public.bot_list_answers",
@@ -51,6 +52,7 @@ async fn ac_p2_t8b_inv7_detector_finds_every_trace() -> TestResult {
     let mut karim = personal_data_left(&pool, Some(&dir), "KARIM").await?;
     karim.sort();
     let mut expected: Vec<String> = [
+        "public.ai_drafts",
         "public.attachments",
         "public.bot_answers",
         "public.bot_list_answers",

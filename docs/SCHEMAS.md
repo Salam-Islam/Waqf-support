@@ -250,7 +250,7 @@ flowchart TB
 | `effacement` | avec `traitement` | copie chaque contact effacé dans la liste hors base `<blob_dir>/erasures.list`, efface de nouveau ceux de la liste qu'une restauration a ramenés, purge les bruts dont l'empreinte est effacée, supprime du stockage les contenus effacés qui ne servent plus (P2-T8b) ; `releve` et `traitement` attendent son premier passage |
 | `retention` | avec `traitement` ; ne fait rien sans durée réglée, dans l'application (`service_settings`) ou par `[retention]` | chaque heure, relit les réglages, puis compte (`mode = "count"`) ou marque (`"delete"`) les bruts et les fichiers envoyés dont la durée est passée ; `effacement` supprime leurs contenus (P2-T8b4) |
 | `controle_file` | avec `traitement` | au démarrage puis une fois par jour, compare la file `inbound_queue` au registre et remet en file un email stocké depuis plus d'une heure qu'elle aurait perdu (ligne `ERROR`) |
-| `purge_brouillons` | toujours, avec `reveil` | oublie les brouillons de réponse non enregistrés depuis 30 jours |
+| `purge_brouillons` | toujours, avec `reveil` | oublie les brouillons de réponse non enregistrés depuis 30 jours, et ceux de l'IA (texte 30 jours, trace 12 mois) |
 | `purge_acces` | toujours, avec `reveil` | oublie les sessions finies (sauf la dernière de chaque compte) et les invitations expirées depuis 30 jours ; l'email d'une entrée de liste 24 mois après l'envoi, une entrée faite ou écartée 36 mois après (P5-T16a) ; un signalement du bot un an après la suite donnée (P5-T5d) ; un compteur du bot après 757 jours (P5-T8a) |
 | `envoi` | sauf verrou (`send_replies = false`, secret absent) ; attend l'écran (P2-T37b) | envoie les annonces d'équipe aux membres (EMAIL §4.5), puis les réponses en file (§6) ou retient celles des boîtes en marche parallèle ; une boîte injoignable est écartée jusqu'à la fin du passage |
 | `controle_envoyes` | comme `envoi`, aussi quand l'écran dit « Rien » | tranche les envois au résultat inconnu en lisant « Envoyés », puis y dépose la copie des réponses envoyées (`sent_copy = append`) (§6) |
@@ -997,6 +997,11 @@ erDiagram
   agents ||--o| bot_approvals : "accord en attente"
   agents ||--o{ bot_reports : "auteur, suite"
   agents ||--o{ bot_reviews : "revue faite"
+  agents ||--o{ ai_runs : "demande un brouillon"
+  conversations ||--o{ ai_runs : "brouillons de l'IA"
+  messages ||--o{ ai_runs : "message lu"
+  ai_runs ||--o| ai_drafts : "texte proposé"
+  ai_runs ||--o{ ai_run_sources : "fiches citées"
   bot_versions |o--o{ bot_reports : "version lue"
   bot_versions ||--o{ bot_stats_daily : "écrans vus"
   bot_lists ||--o{ bot_list_entries : "range"
@@ -1075,6 +1080,24 @@ erDiagram
     text outcome
     uuid settled_by FK
     timestamptz settled_at
+  }
+  ai_runs {
+    uuid id PK
+    uuid conversation_id FK
+    uuid message_id FK
+    uuid requested_by FK
+    text proposal
+    text reason
+  }
+  ai_drafts {
+    uuid run_id PK
+    text body
+  }
+  ai_run_sources {
+    uuid run_id PK
+    smallint place PK
+    text kind
+    uuid source_id
   }
   bot_reviews {
     uuid id PK

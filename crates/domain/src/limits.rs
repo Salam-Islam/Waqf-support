@@ -908,6 +908,12 @@ pub const AI_SUMMARY_EXCERPT_CHARS: usize = 80;
 pub const AI_SUMMARY_LINE_MIN_CHARS: usize = 25;
 /// IA : mots de suite communs à nos consignes et à un brouillon qui font une consigne recopiée.
 pub const AI_RULES_ECHO_WORDS: usize = 8;
+/// IA (P6-T5b2) : passages demandés et pas finis, toutes demandes confondues, au plus. Un seul est fait à la fois.
+pub const AI_RUNS_OPEN_MAX: i64 = 20;
+/// IA : un passage pas fini depuis ce délai est oublié (IA éteinte entre-temps).
+pub const AI_RUN_OPEN_MAX_AGE: Duration = Duration::from_hours(24);
+/// IA : trace d'un passage (coût, issue, fiches citées), gardée 12 mois ; son texte, comme un brouillon (`DRAFT_KEEP`).
+pub const AI_RUN_KEEP: Duration = Duration::from_hours(365 * 24);
 /// IA : réponses comparées à une question, et fiches lues pour le sommaire, au plus, les plus récemment vérifiées d'abord.
 pub const AI_SOURCES_SCANNED_MAX: usize = 500;
 /// IA (ADR 0025) : article donné en une seule fiche jusqu'à cette taille, en caractères ; au-delà, une fiche par section.

@@ -523,3 +523,11 @@ fn ac_p2_t13_full_copy_limits() {
     assert_eq!(limits::FULL_EXPORT_SWEEP_INTERVAL.as_secs(), 60);
     assert_eq!(limits::FULL_EXPORT_ORPHAN_AFTER.as_secs(), 120);
 }
+
+/// P6-T5b2 : passages de l'IA en attente et durées de garde ; le texte part avec les brouillons, bien avant la trace.
+#[test]
+fn ac_p6_t5_run_limits() {
+    assert_eq!(limits::AI_RUNS_OPEN_MAX, 20);
+    assert_eq!(limits::AI_RUN_OPEN_MAX_AGE.as_secs(), 86_400);
+    assert_eq!(limits::AI_RUN_KEEP.as_secs(), 31_536_000);
+}

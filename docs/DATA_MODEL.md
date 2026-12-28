@@ -4,11 +4,9 @@
 > - **Existe** : créée par une migration de `crates/store/migrations/` au 9 déc. 2026 (numéro indiqué). Les migrations font foi sur les colonnes : en cas d'écart, c'est la migration qui a raison.
 > - **Prévu** : aucune migration ne la crée ; la tâche de `docs/PLAN.md` qui la livre est indiquée, par ex. « Prévu (P4-T1) ».
 >
-> Tables **Prévues** (5) : `drafts`, `redirects`,
-> `kb_feedback`, `ai_runs`, `ai_feedback`. Table **existante mais jamais lue ni écrite par le code** : `settings`
+> Tables **Prévues** (3) : `redirects`, `kb_feedback`, `ai_feedback`. Table **existante mais jamais lue ni écrite par le code** : `settings`
 > (créée par 0001 en avance).
-> L'extension `pg_trgm` **Existe** (migration 0065, P2-T5b, créée par `migrator`, extension de confiance) ; `unaccent` n'est plus prévue (la fonction `search_normalize`, migration 0062, **Existe** et retire les accents ; ADR 0023). Extensions créées : `citext` et `pg_trgm`. Le type `kb_status` **Existe** (0096). Le type `kb_authority` **Existe** (0099). Le type `bulletin_status` **Existe** (0127). Les types `ai_task` et `ai_verdict`
-> sont **Prévus** avec leurs tables. Dans la liste d'effacement RGPD, les lignes sur des tables **Prévues** sont donc aussi **Prévues**.
+> L'extension `pg_trgm` **Existe** (migration 0065, P2-T5b, créée par `migrator`, extension de confiance) ; `unaccent` n'est plus prévue (la fonction `search_normalize`, migration 0062, **Existe** et retire les accents ; ADR 0023). Extensions créées : `citext` et `pg_trgm`. Le type `kb_status` **Existe** (0096). Le type `kb_authority` **Existe** (0099). Le type `bulletin_status` **Existe** (0127). Dans la liste d'effacement RGPD, les lignes sur des tables **Prévues** sont donc aussi **Prévues**.
 
 Règles :
 - Les migrations sont gérées par `sqlx migrate`, numérotées, **jamais modifiées après fusion**. Une évolution suit le schéma *expand → migrate → contract* : 3 migrations, aucune interruption de service.
@@ -1100,26 +1098,18 @@ CREATE TABLE tracking_tokens (
 );
 
 -- ===== IA =====
-CREATE TYPE ai_task AS ENUM ('answer','draft','summary','translate','tags','judge');
-CREATE TYPE ai_verdict AS ENUM ('answered','abstained','blocked','error');
--- État : Prévu (P6-T1). Aucune migration ne la crée.
-CREATE TABLE ai_runs (
-  id               uuid PRIMARY KEY DEFAULT uuidv7(),
-  task             ai_task NOT NULL,
-  conversation_id  uuid REFERENCES conversations(id) ON DELETE SET NULL,
-  provider         text NOT NULL, model text NOT NULL,
-  prompt_version   text NOT NULL,                 -- hash du gabarit
-  source_ids       uuid[] NOT NULL DEFAULT '{}',  -- articles/bulletins fournis
-  cited_ids        uuid[] NOT NULL DEFAULT '{}',
-  input_tokens     int NOT NULL, cached_tokens int NOT NULL DEFAULT 0, output_tokens int NOT NULL,
-  cost_microusd    bigint NOT NULL,
-  verdict          ai_verdict NOT NULL,
-  block_reasons    text[] NOT NULL DEFAULT '{}',
-  shadow           boolean NOT NULL DEFAULT false,
-  output_redacted  jsonb,                         -- sortie, sans données personnelles
-  latency_ms       int NOT NULL,
-  at               timestamptz NOT NULL DEFAULT now()
-);
+-- État : Existe (migration 0161, P6-T5b2, `store::ai_runs`), rien ne l'appelle encore :
+-- ai_runs : un passage de l'IA, demandé par un agent ; aussi sa file d'attente. id, conversation_id, message_id (message reçu lu),
+--           requested_by → agents, requested_at, lang (langue de la réponse), started_at, finished_at, calls, input_tokens,
+--           output_tokens (le pire au départ, puis la dépense réelle : leur somme du jour UTC est le budget dépensé), model, rules_version,
+--           question_cut ; à la fin, soit proposal (answer, question), soit reason (liste fermée `domain::ai_run::Reason`). Aucun texte.
+--           [DB] un seul passage pas fini par demande. [DOM] 20 pas finis au plus en tout, un seul fait à la fois.
+-- ai_drafts : run_id PK, body : le texte proposé, valeurs du contact remises, comme un brouillon d'agent.
+-- ai_run_sources : (run_id, place) PK, kind (response, article, bulletin), source_id, version et section d'un article, title : fiches
+--           citées. Sans clé étrangère : la trace reste si la fiche disparaît.
+--           Conservation (`ai_runs::purge`, tâche `purge_brouillons`) : texte 30 jours (`DRAFT_KEEP`), passage jamais fini un jour, trace
+--           12 mois. app_ro : aucun droit.
+-- Une autre fonction de l'IA (résumé, traduction) ajoutera sa colonne `task` avec son code.
 -- État : Prévu (P6-T5). Aucune migration ne la crée.
 CREATE TABLE ai_feedback (ai_run_id uuid REFERENCES ai_runs(id) ON DELETE CASCADE,
                           by_agent uuid REFERENCES agents(id), by_contact boolean NOT NULL DEFAULT false,
@@ -1289,7 +1279,8 @@ l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse
 | `tracking_tokens` | **Fait (0104)** : révoqués, dans la transaction qui marque le contact effacé (empreinte seule en base, aucune donnée personnelle) |
 | `bot_answers` | **Fait (0142)** : lignes de ses conversations supprimées, dans la transaction qui marque le contact effacé ; aucune ligne neuve ensuite |
 | `bot_list_entries`, `bot_list_answers` | **Fait (0145)** : toute entrée dont une réponse « email » est une adresse du contact, y compris celle qu'annonçaient ses emails sans être sur sa fiche, supprimée en entier dans la transaction qui marque le contact effacé (même règle qu'ailleurs pour une adresse annoncée qui est celle d'une autre fiche : elle reste) ; et l'entrée dont une demande du contact est née (0147), même si son email a déjà été purgé. Une adresse ou un nom écrits dans un texte libre ne se retrouvent pas seuls : recherche par un administrateur (P5-T16c). Sans contact, ni l'effacement ni l'export d'une fiche ne la trouvent : une entrée se cherche par son email et se supprime à la main (P5-T16c) ; restaurer une sauvegarde d'avant la ferait revenir |
-| `ai_runs`, `ai_feedback` | `output_redacted` et `comment` à NULL pour les conversations du contact |
+| `ai_runs`, `ai_drafts`, `ai_run_sources` | **Fait (0161)** : passages de ses demandes, et ceux qui répondent à un de ses messages dans la demande d'un autre, supprimés avec leur texte dans la transaction qui marque le contact effacé ; aucun neuf ensuite |
+| `ai_feedback` | `comment` à NULL pour les conversations du contact |
 | `kb_feedback` | non concerné (anonyme) |
 | `bot_layout` | non concerné : place des blocs du bot dans le dessin, sans lien avec une personne |
 | `bot_stats_daily` | non concerné : des nombres par jour, sans lien avec une personne |

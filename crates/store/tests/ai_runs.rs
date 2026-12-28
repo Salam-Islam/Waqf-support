@@ -1,0 +1,331 @@
+//! P6-T5b2 : passages de l'IA (`store::ai_runs`), au rôle de l'application. Données inventées, domaines `example.*`.
+
+use std::time::Duration;
+
+use domain::ai_run::{Proposal, Reason, Usage};
+use domain::article::ArticleVersion;
+use domain::authz::{CanReply, can_reply};
+use domain::role::Role;
+use domain::source::SourceId;
+use domain::{AgentId, AiRunId, ArticleId, BulletinId, ConversationId, ResponseId, Timestamp, limits};
+use sqlx::PgPool;
+use sqlx::postgres::{PgListener, PgPoolOptions};
+use store::ai_runs::{
+    Asked, Cited, Job, Latest, Plan, State, Written, ask, claim, finish, interrupt, latest, purge, spent,
+};
+use store::conversation::RepoError;
+
+type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+/// 1er décembre 2026, 10 h 40 UTC.
+const NOW: i64 = 1_796_121_600_000_000;
+const WORST: Usage = Usage { calls: 3, input_tokens: 54_000, output_tokens: 6_060 };
+const PLAN: Plan<'static> = Plan { model: "modele-essai", rules_version: 2, worst: WORST };
+
+fn at(secs: i64) -> R<Timestamp> {
+    Ok(Timestamp::from_unix_micros(NOW + secs * 1_000_000)?)
+}
+
+struct Bench {
+    /// Superutilisateur : prépare et relit.
+    pool: PgPool,
+    /// Le rôle de l'application.
+    app: PgPool,
+    cap: CanReply,
+    _db: testkit::db::TestDb,
+}
+
+async fn bench() -> R<Bench> {
+    let (pool, db) = testkit::db::fresh().await?;
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) VALUES ('aisha@example.org', 'Aïsha', 'agent') RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let cap = can_reply(&testkit::active_principal(AgentId::parse(&id)?, Role::Agent)?)?;
+    let app = PgPoolOptions::new()
+        .after_connect(|conn, _| {
+            Box::pin(async move {
+                sqlx::query("SET ROLE app_rw").execute(conn).await?;
+                Ok(())
+            })
+        })
+        .connect_with((*pool.connect_options()).clone())
+        .await?;
+    Ok(Bench { pool, app, cap, _db: db })
+}
+
+impl Bench {
+    /// Une demande de `name`, sans message.
+    async fn request(&self, name: &str) -> R<ConversationId> {
+        let id: String = sqlx::query_scalar(
+            "WITH c AS (INSERT INTO contacts (display_name, unverified_email) VALUES ($1, $1 || '-autre@example.com') RETURNING id),
+                  e AS (INSERT INTO contact_emails (email, contact_id) SELECT $1 || '@example.net', id FROM c)
+             INSERT INTO conversations (contact_id, channel, status, status_since) SELECT id, 'email', 'open', now() FROM c
+             RETURNING id::text",
+        )
+        .bind(name)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(ConversationId::parse(&id)?)
+    }
+
+    /// Un message du contact de la demande, reçu `secs` après [`NOW`].
+    async fn message(&self, conversation: ConversationId, text: &str, lang: Option<&str>, secs: i64) -> R {
+        sqlx::query(
+            "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, body_new_text, language, created_at)
+             SELECT id, 'inbound', contact_id, $2 || ' > cité', $2, $3, 'epoch'::timestamptz + $4 * interval '1 microsecond'
+             FROM conversations WHERE id = $1::uuid",
+        )
+        .bind(conversation.to_string())
+        .bind(text)
+        .bind(lang)
+        .bind(at(secs)?.as_unix_micros())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn asked(&self, conversation: ConversationId, secs: i64) -> R<Asked> {
+        Ok(ask(&self.app, &self.cap, conversation, at(secs)?).await?)
+    }
+
+    async fn taken(&self, secs: i64) -> R<Option<Job>> {
+        Ok(claim(&mut *self.app.acquire().await?, PLAN, at(secs)?).await?)
+    }
+
+    async fn done(&self, id: AiRunId, outcome: Result<&Written, Reason>, used: Usage, secs: i64) -> R<bool> {
+        Ok(finish(&mut *self.app.acquire().await?, id, outcome, used, at(secs)?).await?)
+    }
+
+    async fn seen(&self, conversation: ConversationId) -> R<Option<Latest>> {
+        Ok(latest(&mut *self.app.acquire().await?, &self.cap, conversation).await?)
+    }
+
+    async fn state(&self, conversation: ConversationId) -> R<Option<State>> {
+        Ok(self.seen(conversation).await?.map(|latest| latest.state))
+    }
+
+    async fn spent(&self, secs: i64) -> R<Usage> {
+        Ok(spent(&mut *self.app.acquire().await?, at(secs)?).await?)
+    }
+}
+
+fn written(body: &str) -> Written {
+    Written { proposal: Proposal::Answer, body: body.to_owned(), question_cut: false, sources: Vec::new() }
+}
+
+/// De la demande d'un agent au brouillon montré : l'attente, le passage en cours, puis le texte et ses fiches dans l'ordre. La
+/// tâche reçoit le message sans sa citation, la langue, et tout ce qu'il faut masquer.
+#[tokio::test]
+async fn ac_p6_t5_run_from_the_ask_to_the_draft() -> R {
+    let b = bench().await?;
+    let id = b.request("nadia").await?;
+    b.message(id, "Ancienne question", Some("en"), 0).await?;
+    b.message(id, "Où est le lien ?", Some("ar"), 1).await?;
+    assert_eq!(b.seen(id).await?, None);
+    assert_eq!(b.asked(id, 5).await?, Asked::Queued);
+    assert_eq!(b.state(id).await?, Some(State::Waiting));
+    assert_eq!(b.asked(id, 6).await?, Asked::Already);
+
+    let job = b.taken(10).await?.ok_or("passage")?;
+    assert_eq!((job.message.as_str(), job.lang.as_str()), ("Où est le lien ?", "ar"));
+    assert_eq!(job.names, ["nadia"]);
+    let mut addresses = job.addresses.clone();
+    addresses.sort();
+    assert_eq!(addresses, ["nadia-autre@example.com", "nadia@example.net"]);
+    let shown = format!("{job:?}");
+    assert!(shown.contains("octets") && !shown.contains("nadia") && !shown.contains("lien"), "{shown}");
+    assert_eq!(b.state(id).await?, Some(State::Running));
+    assert_eq!(b.asked(id, 11).await?, Asked::Already);
+    assert!(b.taken(11).await?.is_none(), "un passage n'est pris qu'une fois");
+
+    let mut heard = PgListener::connect_with(&b.pool).await?;
+    heard.listen("conv_changed").await?;
+    let draft = Written {
+        question_cut: true,
+        sources: vec![
+            Cited {
+                source: SourceId::Article {
+                    id: ArticleId::parse("0190a8f0-0000-7000-8000-0000000000f1")?,
+                    version: ArticleVersion::new(4)?,
+                    section: Some(0),
+                },
+                title: "Guide › Liens".to_owned(),
+            },
+            Cited {
+                source: SourceId::Response(ResponseId::parse("0190a8f0-0000-7000-8000-0000000000f2")?),
+                title: "Le lien".to_owned(),
+            },
+            Cited {
+                source: SourceId::Bulletin(BulletinId::parse("0190a8f0-0000-7000-8000-0000000000f3")?),
+                title: "Incident en cours".to_owned(),
+            },
+            Cited {
+                source: SourceId::Article {
+                    id: ArticleId::parse("0190a8f0-0000-7000-8000-0000000000f4")?,
+                    version: ArticleVersion::new(1)?,
+                    section: None,
+                },
+                title: "Page".to_owned(),
+            },
+        ],
+        ..written("Le lien est en bas.")
+    };
+    let used = Usage { calls: 2, input_tokens: 9_000, output_tokens: 300 };
+    assert!(b.done(job.id, Ok(&draft), used, 70).await?);
+    let told = tokio::time::timeout(Duration::from_secs(5), heard.recv()).await??;
+    assert_eq!(told.payload(), id.to_string());
+    assert_eq!(b.seen(id).await?, Some(Latest { id: job.id, state: State::Written(draft.clone()), outdated: false }));
+    assert!(!format!("{draft:?}").contains("lien"));
+    assert!(!b.done(job.id, Err(Reason::Refused), used, 71).await?, "fini une seule fois");
+    assert_eq!(b.state(id).await?, Some(State::Written(draft)));
+    Ok(())
+}
+
+/// La langue de la demande passe avant celle du message ; sans aucune des deux, celle des réponses de l'équipe.
+#[tokio::test]
+async fn ac_p6_t5_run_language() -> R {
+    let b = bench().await?;
+    for (of_request, of_message, expected) in
+        [(Some("en"), Some("ar"), "en"), (None, Some("ar"), "ar"), (None, None, "fr")]
+    {
+        let id = b.request("samir").await?;
+        b.message(id, "Bonjour", of_message, 0).await?;
+        sqlx::query("UPDATE conversations SET language = $2 WHERE id = $1::uuid")
+            .bind(id.to_string())
+            .bind(of_request)
+            .execute(&b.pool)
+            .await?;
+        sqlx::query("DELETE FROM contact_emails").execute(&b.pool).await?;
+        assert_eq!(b.asked(id, 1).await?, Asked::Queued);
+        assert_eq!(b.taken(2).await?.ok_or("passage")?.lang.as_str(), expected);
+    }
+    Ok(())
+}
+
+/// Rien à lire, demande inconnue, contact effacé, trop d'attente : chacun son mot, et aucune ligne écrite.
+#[tokio::test]
+async fn ac_p6_t5_run_refused_when_it_makes_no_sense() -> R {
+    let b = bench().await?;
+    let id = b.request("nadia").await?;
+    assert_eq!(b.asked(id, 0).await?, Asked::NoMessage);
+    let unknown = ConversationId::parse("0190a8f0-0000-7000-8000-0000000000ff")?;
+    assert!(matches!(ask(&b.app, &b.cap, unknown, at(0)?).await, Err(RepoError::NotFound)));
+    b.message(id, "Salam", None, 0).await?;
+    let fill = "WITH c AS (INSERT INTO contacts (display_name) SELECT 'x' FROM generate_series(1, $1) RETURNING id),
+                     v AS (INSERT INTO conversations (contact_id, channel, status, status_since)
+                           SELECT id, 'email', 'open', now() FROM c RETURNING id)
+                INSERT INTO ai_runs (conversation_id, message_id, requested_by, requested_at, lang)
+                SELECT v.id, (SELECT id FROM messages LIMIT 1), (SELECT id FROM agents), 'epoch', 'fr' FROM v";
+    sqlx::query(fill).bind(limits::AI_RUNS_OPEN_MAX - 1).execute(&b.pool).await?;
+    assert_eq!(b.asked(id, 1).await?, Asked::Queued, "la dernière place");
+    assert_eq!(b.asked(id, 2).await?, Asked::Already, "plein, mais la sienne y est");
+    let other = b.request("karim").await?;
+    b.message(other, "Salam", None, 0).await?;
+    assert_eq!(b.asked(other, 3).await?, Asked::Full);
+    sqlx::query("DELETE FROM ai_runs").execute(&b.pool).await?;
+    sqlx::query("SELECT erase_contact(id, now()) FROM contacts WHERE display_name = 'karim'").execute(&b.pool).await?;
+    assert!(matches!(ask(&b.app, &b.cap, other, at(4)?).await, Err(RepoError::Erased)));
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM ai_runs").fetch_one(&b.pool).await?;
+    assert_eq!(left, 0);
+    Ok(())
+}
+
+/// Le plus ancien d'abord. Un nouveau message rend le brouillon dépassé ; une réponse de l'équipe, même en file, le retire, pas
+/// une réponse annulée ni une note.
+#[tokio::test]
+async fn ac_p6_t5_draft_follows_the_conversation() -> R {
+    let b = bench().await?;
+    let (first, second) = (b.request("nadia").await?, b.request("karim").await?);
+    for id in [first, second] {
+        b.message(id, "Salam", None, 0).await?;
+    }
+    b.asked(second, 1).await?;
+    b.asked(first, 2).await?;
+    let job = b.taken(3).await?.ok_or("passage")?;
+    assert_eq!((b.state(second).await?, b.state(first).await?), (Some(State::Running), Some(State::Waiting)));
+    b.done(job.id, Ok(&written("Bonjour")), WORST, 4).await?;
+    let reply = "INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery, created_at)
+                 SELECT $1::uuid, $2::message_kind, id, 'x', $3::message_delivery,
+                        'epoch'::timestamptz + $4 * interval '1 microsecond' FROM agents";
+    for (kind, delivery) in [("internal_note", "none"), ("public_reply", "cancelled")] {
+        let secs = at(5)?.as_unix_micros();
+        sqlx::query(reply).bind(second.to_string()).bind(kind).bind(delivery).bind(secs).execute(&b.pool).await?;
+    }
+    assert!(b.seen(second).await?.is_some_and(|latest| !latest.outdated));
+    b.message(second, "Autre chose", None, 6).await?;
+    assert!(b.seen(second).await?.is_some_and(|latest| latest.outdated));
+    let secs = at(7)?.as_unix_micros();
+    sqlx::query(reply).bind(second.to_string()).bind("public_reply").bind("queued").bind(secs).execute(&b.pool).await?;
+    assert_eq!(b.seen(second).await?, None);
+    // Un nouveau passage lit le nouveau message : l'ancien ne se montre plus.
+    b.message(second, "Encore", None, 8).await?;
+    b.asked(second, 9).await?;
+    assert!(b.seen(second).await?.is_some_and(|latest| latest.state == State::Waiting && !latest.outdated));
+    Ok(())
+}
+
+/// La dépense du jour UTC se relit en base : au pire tant qu'un passage n'est pas fini, réelle ensuite. Un arrêt en plein passage
+/// la laisse au pire ; un passage en attente reste à faire.
+#[tokio::test]
+async fn ac_p6_t5_spending_survives_a_restart() -> R {
+    let b = bench().await?;
+    let ids = [b.request("nadia").await?, b.request("karim").await?, b.request("samir").await?];
+    for (secs, id) in (0..).zip(ids) {
+        b.message(id, "Salam", None, 0).await?;
+        b.asked(id, secs).await?;
+    }
+    let [first, second, third] = ids;
+    assert_eq!(b.spent(10).await?, Usage::default());
+    let job = b.taken(10).await?.ok_or("passage")?;
+    assert_eq!(b.spent(10).await?, WORST);
+    let used = Usage { calls: 1, input_tokens: 100, output_tokens: 7 };
+    b.done(job.id, Err(Reason::NotCovered), used, 11).await?;
+    assert_eq!(b.state(first).await?, Some(State::Nothing(Reason::NotCovered)));
+    assert_eq!(b.spent(12).await?, used);
+    let cut = b.taken(12).await?.ok_or("passage")?;
+    let both = Usage { calls: 4, input_tokens: 54_100, output_tokens: 6_067 };
+    assert_eq!(b.spent(13).await?, both);
+    assert_eq!(interrupt(&mut *b.app.acquire().await?, at(14)?).await?, 1);
+    assert_eq!(interrupt(&mut *b.app.acquire().await?, at(14)?).await?, 0);
+    assert_eq!(b.state(second).await?, Some(State::Nothing(Reason::Interrupted)));
+    assert!(!b.done(cut.id, Ok(&written("x")), used, 15).await?);
+    assert_eq!(b.state(third).await?, Some(State::Waiting));
+    assert_eq!(b.spent(15).await?, both);
+    // 10 h 40 : le jour UTC finit 48 000 secondes plus tard.
+    assert_eq!(b.spent(47_999).await?, both);
+    assert_eq!(b.spent(48_000).await?, Usage::default());
+    Ok(())
+}
+
+/// Le texte part après 30 jours, la trace après 12 mois, un passage jamais fini après un jour ; pas une seconde avant.
+#[tokio::test]
+async fn ac_p6_t5_draft_text_forgotten_before_its_trace() -> R {
+    let b = bench().await?;
+    let (done, waiting) = (b.request("nadia").await?, b.request("karim").await?);
+    for id in [done, waiting] {
+        b.message(id, "Salam", None, 0).await?;
+        b.asked(id, 0).await?;
+    }
+    let job = b.taken(0).await?.ok_or("passage")?;
+    b.done(job.id, Ok(&written("Bonjour")), WORST, 0).await?;
+    let left = async || -> R<(i64, i64)> {
+        Ok(sqlx::query_as("SELECT count(*), count(body) FROM ai_runs LEFT JOIN ai_drafts ON run_id = id")
+            .fetch_one(&b.pool)
+            .await?)
+    };
+    let secs = |age: Duration| i64::try_from(age.as_secs());
+    for (age, removed, rows) in [
+        (limits::AI_RUN_OPEN_MAX_AGE, (0, 1), ((2, 1), (1, 1))),
+        (limits::DRAFT_KEEP, (0, 1), ((1, 1), (1, 0))),
+        (limits::AI_RUN_KEEP, (0, 1), ((1, 0), (0, 0))),
+    ] {
+        assert_eq!(purge(&b.app, at(secs(age)?)?).await?, removed.0);
+        assert_eq!(left().await?, rows.0);
+        assert_eq!(purge(&b.app, at(secs(age)? + 1)?).await?, removed.1);
+        assert_eq!(left().await?, rows.1);
+        assert!(!matches!(b.state(done).await?, Some(State::Written(_))) || rows.1.1 == 1);
+    }
+    Ok(())
+}
