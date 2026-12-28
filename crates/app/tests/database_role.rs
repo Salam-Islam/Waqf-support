@@ -8,6 +8,8 @@ use std::process::{Child, Command, Stdio};
 use std::str::FromStr;
 use std::time::{Duration, Instant};
 
+use domain::authz::can_export_everything;
+use domain::{AgentId, Role, Timestamp};
 use sqlx::postgres::{PgConnectOptions, PgSslMode};
 use sqlx::{ConnectOptions, Connection, PgConnection};
 
@@ -121,5 +123,40 @@ async fn ac_p0_t9b_migrate_command_names_late_migration() -> TestResult {
     base.close().await?;
     sqlx::raw_sql("DROP DATABASE ws_app_migrate WITH (FORCE)").execute(&mut admin).await?;
     fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+/// Un export complet entre dans la base neuve d'un autre serveur par la commande, puis le propriétaire retrouve son
+/// accès par `agent-reset` : les clés d'accès ne voyagent pas (P2-T13c).
+#[tokio::test]
+async fn ac_p2_t13_import_command_fills_a_new_server() -> TestResult {
+    let root = std::env::temp_dir().join(format!("waqf-app-import-{}", std::process::id()));
+    let (from, _from_db) = testkit::db::fresh().await?;
+    testkit::erasure::seed(&from).await?;
+    let (to, to_db) = testkit::db::fresh().await?;
+    sqlx::query("ALTER TABLE _sqlx_migrations OWNER TO migrator").execute(&to).await?;
+    let config = prepare(&root, &server()?.database(to_db.name().as_str()).username("app_rw"))?;
+    let blobs = root.join("blobs");
+    for dir in [&root, &blobs] {
+        fs::create_dir_all(dir)?;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    }
+    fs::write(&config, format!("{}blob_dir = \"{}\"\n", fs::read_to_string(&config)?, blobs.display()))?;
+    let owner = testkit::active_principal(AgentId::parse(testkit::erasure::ADMIN)?, Role::Owner)?;
+    let (dir, now) = (root.join("export"), Timestamp::from_unix_micros(1_796_205_600_000_000)?);
+    let stored = store::blobs::FsBlobStore::open(&blobs)?;
+    store::full_export::export(&mut *from.acquire().await?, &stored, &can_export_everything(&owner)?, &dir, now)
+        .await?;
+
+    let source = dir.to_str().ok_or("chemin")?;
+    let (done, journal) = finish(&root, &["import-all", "--from", source], &config)?;
+    assert!(done && journal.contains("import terminé"), "{journal}");
+    let contacts: i64 = sqlx::query_scalar("SELECT count(*) FROM contacts").fetch_one(&to).await?;
+    assert_eq!(contacts, 2);
+    let (again, journal) = finish(&root, &["import-all", "--from", source], &config)?;
+    assert!(!again && journal.contains("la base n'est pas vide"), "{journal}");
+    let (reset, journal) = finish(&root, &["agent-reset", "--email", "admin@example.org"], &config)?;
+    assert!(reset && journal.contains("http://localhost/"), "{journal}");
+    fs::remove_dir_all(&root)?;
     Ok(())
 }

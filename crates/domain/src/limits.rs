@@ -118,6 +118,11 @@ pub const RETENTION_PERIOD: Duration = Duration::from_hours(1);
 /// Export complet (P2-T13b) : contenus (emails bruts, fichiers) au plus. Seules leurs empreintes, 32 octets chacune, sont
 /// tenues en mémoire ; au-delà, l'export est refusé en entier, jamais tronqué.
 pub const FULL_EXPORT_FILES_MAX: usize = 1_000_000;
+/// Import complet (P2-T13c) : une ligne d'un fichier, tenue en mémoire. La plus grosse est une image d'article, écrite en
+/// hexadécimal ; au-delà, l'import est refusé en entier.
+pub const FULL_IMPORT_LINE_MAX_BYTES: usize = 256 * MIB;
+/// Le même, pour `manifest.json`.
+pub const FULL_IMPORT_MANIFEST_MAX_BYTES: usize = MIB;
 /// Export des données d'un contact (P2-T8b3) : au-delà d'une borne, l'export est refusé en entier, jamais tronqué. Messages
 /// (et demandes), texte des messages gardé en mémoire, fichiers copiés, et taille totale du dossier.
 pub const CONTACT_EXPORT_MESSAGES_MAX: usize = 20_000;

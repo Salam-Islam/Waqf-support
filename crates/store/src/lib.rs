@@ -43,6 +43,7 @@ pub mod conversation;
 pub mod drafts;
 pub mod erasure;
 pub mod full_export;
+pub mod full_import;
 pub mod gap_board;
 pub mod help_public;
 pub mod inbound;

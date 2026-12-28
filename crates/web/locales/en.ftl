@@ -1476,6 +1476,7 @@ audit-a-contact-erasure-followup = Follow-up of a contact erasure
 audit-a-contact-erasure-replayed = Erasure replayed after a restore
 audit-a-contact-exported = Contact data exported
 audit-a-data-exported = All data exported
+audit-a-data-imported = All data imported from another server
 audit-a-conversation-language_set = Request language set
 audit-a-conversation-not_spam = Request moved out of spam
 audit-a-kb_collection-created = Help center section created

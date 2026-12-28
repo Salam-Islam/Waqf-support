@@ -479,6 +479,19 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   (nombre de conversations, dernier message reçu, chaîne d'audit). Le résultat est consigné.
 - Objectifs : RPO 15 min, RTO 4 h.
 
+### Déménager sur un autre serveur (P2-T13c)
+
+L'export complet n'a pas encore d'écran (P2-T13d) : cette procédure sert dès qu'il existe. Le dossier contient **toute** la correspondance, en clair : le transporter chiffré, le supprimer des deux serveurs à la fin.
+1. **Nouveau serveur** : l'installer avec la **même version** que l'ancien, sans `bootstrap-admin` (une base qui a déjà une invitation est refusée), puis `./waqf-compose stop app`.
+   Y recopier `reply_key` (et `reply_key_previous` s'il existe), sinon les réponses aux anciens emails ouvrent de nouvelles demandes, et les secrets des boîtes, sous les mêmes noms.
+2. **Ancien serveur** : l'arrêter avant l'export, si possible. Ce qui y arrive ou en part après l'export n'est pas dans le nouveau.
+3. Déposer le dossier dans `/srv/waqf/imports/<nom>`, à l'utilisateur 65532, en 0700 (fichiers 0600), puis, `WAQF_SECRETS` étant le dossier des secrets de `staging.env` :
+   `./waqf-compose run --rm -v /srv/waqf/imports:/imports:ro -v <WAQF_SECRETS>/migrator_password:/run/secrets/migrator_password:ro app import-all --from /imports/<nom> /etc/waqf/config.toml`.
+   La réponse donne des nombres : lignes, fichiers, fichiers déjà absents, envois arrêtés. En cas de refus, rien n'est entré en base : corriger, relancer.
+4. Le propriétaire retrouve son accès : `./waqf-compose run --rm app agent-reset --email <adresse> /etc/waqf/config.toml` (les clés d'accès sont liées à l'adresse du site, elles ne voyagent pas). De même pour chaque compte de l'équipe.
+5. `./waqf-compose up -d app`. Les emails arrivent, **aucune réponse ne part** : les boîtes sont en marche parallèle. Les réponses arrêtées sont listées sur la page des écarts ; les relire, et renvoyer à la main celles que l'ancien serveur n'a pas envoyées.
+6. Ancien serveur arrêté pour de bon : `./waqf-compose run --rm app mailbox-send-mode --address <boîte> live /etc/waqf/config.toml` pour chaque boîte. Le bot, arrêté par le changement de serveur, se relance depuis son écran. Relire les réglages qui citent l'ancien serveur (hébergeur de la page de confidentialité).
+
 ## 4. Surveillance
 - **Prévu** (P2-T7c) — une sonde sur une **autre machine** (Uptime Kuma, ou un service gratuit) : `/healthz` (`/readyz` n'est pas public), centre d'aide, widget ; alerte par
   email et Telegram/Signal. L'état de la base est suivi par le healthcheck de compose et par les tests de fumée de `deploy.sh`.

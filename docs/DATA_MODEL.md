@@ -1184,9 +1184,20 @@ Si le renommage final échoue, la ligne d'audit reste sans dossier. Format `full
   `left_out` (`table`, `reason`) et `files` (`present`, `missing`).
 
 Toute table du schéma `public` (sauf `_sqlx_migrations`, tenue par sqlx) est dans `TABLES` ou dans `LEFT_OUT` avec sa raison : secrets (sessions, codes de secours, invitations, liens de suivi), clés
-d'accès liées au domaine, et tables éphémères. Le journal d'audit (schéma `audit`) a son propre export signé. Contrairement à l'export d'un contact, celui-ci
+d'accès liées au domaine, relevé d'empreintes du journal d'audit (`audit_anchors`, faux ailleurs) et tables éphémères. Le journal d'audit (schéma `audit`) a son propre export signé. Contrairement à l'export d'un contact, celui-ci
 contient tout : notes internes, brouillons, noms des agents. Comme une sauvegarde, il garde
-les données de qui serait effacé après lui. **Prévu** : import (T13c), écran et journal d'audit signé (T13d).
+les données de qui serait effacé après lui. **Prévu** : écran et journal d'audit signé (T13d).
+
+**Import (existe, P2-T13c)** : `store::full_import::import`, par la seule commande `app import-all` (capacité `CanImportEverything`, OPERATIONS §3), dans une base neuve
+de la **même version** (`schema_version`) et vide (hors `audit_anchors` et les réglages posés par les migrations). Une seule transaction, en `migrator` :
+- déclencheurs et clés étrangères suspendus, chaque ligne posée par la requête `insert` de sa table et relue à l'identique (colonnes calculées à part), empreinte et nombre
+  de lignes comparés au manifeste, compteurs recalés, puis clés étrangères revérifiées par PostgreSQL sur toutes les lignes et déclencheurs remis ;
+- `outbox` : tout ce qui attendait est annulé (`cancelled_at` ; réponses et accusés aussi `held_at`, message `held`). Un envoi en cours (bail) finit en « résultat inconnu »,
+  jamais renvoyé, comme après une panne ;
+- `mailboxes.send_mode` passe à `parallel` ; `contact_erasures.listed_at` et `erased_raws.listed_at` sont vidés : la tâche `effacement` réécrit la liste hors base du nouveau serveur ;
+- les contenus sont rangés après contrôle de leur empreinte ; l'audit `data.imported` (nombres seulement) est validé juste avant la transaction.
+Un refus ne laisse rien en base (des contenus peuvent rester rangés, réécrits à l'identique au nouvel essai). Le manifeste montre un dossier **abîmé**, pas un dossier **falsifié** : il
+n'est pas signé. **Nouvelle table** : écrire aussi sa requête `insert` ; nouveau compteur : l'ajouter à `COUNTERS` (des tests le rappellent).
 
 ## Liste d'effacement RGPD (SPEC F-CONTACT-4)
 
