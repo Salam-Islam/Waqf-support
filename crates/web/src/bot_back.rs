@@ -22,6 +22,7 @@ use store::bot_proposal::Ready;
 use store::bot_review::{ContentDigest, Rules};
 use store::bot_rollback::{self, Proposal, Rollback};
 
+use crate::admin_bot_rules::in_force;
 use crate::bot_changes::{Change, changes};
 use crate::bot_history::{cited, content, failed, not_found};
 use crate::bot_names::{Cited, ReadError};
@@ -61,6 +62,7 @@ impl Page<'_> {
 struct Read {
     s: Switch,
     proposal: Proposal,
+    policy: SecondPersonPolicy,
     cited: Cited,
 }
 
@@ -76,7 +78,7 @@ async fn read(
     let found = bot_rollback::propose(&mut conn, cap, number, rules, state.clock.now()).await?;
     let Some(proposal) = found.filter(|p| p.after != Kept::Redacted) else { return Ok(None) };
     let cited = cited(&mut conn, [Some(&proposal.after), Some(&proposal.before)]).await?;
-    Ok(Some(Read { s, proposal, cited }))
+    Ok(Some(Read { s, proposal, policy: in_force(state).await?.second, cited }))
 }
 
 pub(crate) async fn page(
@@ -88,7 +90,7 @@ pub(crate) async fn page(
 ) -> Response {
     let Ok(cap) = can_follow_bot(&principal) else { return not_found() };
     let Ok(number) = number.parse::<u64>() else { return not_found() };
-    let Read { s, proposal: p, cited } = match read(&state, &cap, &principal, number).await {
+    let Read { s, proposal: p, policy, cited } = match read(&state, &cap, &principal, number).await {
         Ok(Some(read)) => read,
         Ok(None) => return not_found(),
         Err(error) => return failed(&error),
@@ -114,8 +116,7 @@ pub(crate) async fn page(
         } else {
             go(&ready, (Some(p.live), same), reader, p.second)
         };
-        let reason =
-            if state.bot_second == SecondPersonPolicy::Always { "publish-second-always" } else { "back-older" };
+        let reason = if policy == SecondPersonPolicy::Always { "publish-second-always" } else { "back-older" };
         let asked = p.second && matches!(go, Go::ReadOnly | Go::Sign(_) | Go::Approve(_) | Go::Approved);
         let second = asked.then(|| Second { reasons: vec![reason], given: given(&ready, principal.agent()) });
         let purpose = if matches!(go, Go::Approve(_)) { "bot_approve" } else { "bot_rollback" };

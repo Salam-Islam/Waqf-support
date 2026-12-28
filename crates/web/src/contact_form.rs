@@ -32,9 +32,11 @@ use domain::{EmailAddress, Timestamp, limits};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use serde_json::{Value, json};
+use store::bot_stats::Known;
 use store::contact_form::Creation;
 use store::conversation::RepoError;
 use store::service_settings::{PublicSite, ServerForm};
+use tokio::sync::Semaphore;
 use url::Url;
 
 use crate::client_ip::{client_ip, ip_hash, ip_prefix_hash};
@@ -222,6 +224,10 @@ pub(crate) struct Counters {
     requests: Quota,
     /// Envois vers une liste sans demande (P5-T16b), comptés à part : une vague d'idées ne ferme jamais le formulaire.
     entries: Quota,
+    /// Chiffres du bot (P5-T8a) : leurs envois, et ce que chaque version peut compter.
+    counts: Gate,
+    counted: Arc<Known>,
+    counters: Arc<Semaphore>,
     /// Page de suivi (P3-T3b).
     tracking: Gate,
     uploads: Uploads,
@@ -273,6 +279,9 @@ impl Counters {
             challenges: Gate::new(limits::WIDGET_RATE_CHALLENGES_PER_IP, limits::WIDGET_RATE_CHALLENGES_PER_NETWORK),
             requests: Quota::new("formulaire de contact"),
             entries: Quota::new("listes sans demande"),
+            counts: Gate::new(limits::BOT_EVENTS_PER_IP, limits::BOT_EVENTS_PER_NETWORK),
+            counted: Arc::default(),
+            counters: Arc::new(Semaphore::new(limits::BOT_COUNTS_AT_ONCE)),
             tracking: Gate::new(limits::TRACKING_RATE_PER_IP, limits::TRACKING_RATE_PER_NETWORK),
             uploads: Uploads::new(),
         })
@@ -291,6 +300,16 @@ impl Desk {
 
     pub(crate) fn entries(&self) -> &Quota {
         &self.counters.entries
+    }
+
+    /// Ce que chaque version du bot peut compter (P5-T8a).
+    pub(crate) fn counted(&self) -> Arc<Known> {
+        Arc::clone(&self.counters.counted)
+    }
+
+    /// Les places des envois de chiffres.
+    pub(crate) fn counting_places(&self) -> &Arc<Semaphore> {
+        &self.counters.counters
     }
 
     /// L'adresse de la boîte du formulaire, où écrire en cas de souci.
@@ -318,6 +337,11 @@ impl Desk {
     /// Compte une requête de la page de suivi.
     pub(crate) fn tracking(&self, state: &AppState, headers: &HeaderMap, peer: Peer) -> Result<(), No> {
         self.counters.tracking.pass(state, headers, peer).map(|_| ())
+    }
+
+    /// Compte un envoi des chiffres du bot.
+    pub(crate) fn counting(&self, state: &AppState, headers: &HeaderMap, peer: Peer) -> Result<(), No> {
+        self.counters.counts.pass(state, headers, peer).map(|_| ())
     }
 
     pub(crate) fn key(&self) -> &ChallengeKey {

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use domain::article_image::address;
 use domain::bot::Texts;
-use domain::bot::graph::{Block, BlockId, BlockKind, Channel, FlowId, FlowKind, Graph, Skip};
+use domain::bot::graph::{Block, BlockId, BlockKind, Channel, FlowId, FlowKind, Graph, Skip, is_subject};
 use domain::richtext::{Inline, authored_line};
 use domain::{Locale, ResponseId, limits};
 
@@ -99,6 +99,8 @@ pub(crate) struct Sheet {
     pub(crate) buttons: Option<(String, bool, bool)>,
     /// Un visiteur y lit quelque chose : il se signale (P5-T5d).
     pub(crate) seen: bool,
+    /// Il peut mener à l'équipe à la place (P5-T6).
+    pub(crate) leaves: bool,
 }
 
 /// Le visiteur y lit-il quelque chose ? Les autres rangent, aiguillent ou ouvrent le formulaire, sans texte de l'équipe.
@@ -380,6 +382,7 @@ impl Reader<'_> {
                     (seal(kind.buttons()), count < limits::BOT_BUTTONS_MAX, count > limits::BOT_BUTTONS_MIN)
                 }),
                 seen: seen(kind),
+                leaves: is_subject(kind),
             }
         };
         self.flow.blocks.iter().map(sheet).collect()

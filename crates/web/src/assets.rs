@@ -49,7 +49,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-passkey.js",
-        integrity: "sha384-c+9UPWAfdXCL4ZK+oZUOLa/t2MOocC9D6ebspVQ483XnijtONhMJ3i+FRnUgEXn9",
+        integrity: "sha384-L7uCix2vHPNvtJxux8t54VP+1UW2OB8UbHm+IHNI4MQOS2NpkpxbV93r3Axou2cX",
         body: include_bytes!("../static/waqf-passkey.js"),
     },
     Asset {
@@ -67,49 +67,49 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
 /// Script du formulaire du site (P3-T2a), seul sur sa page et dernier écran du bot ; l'interface de l'équipe ne le charge pas.
 pub(crate) const FORM_SCRIPT: Asset = Asset {
     name: "waqf-formulaire.js",
-    integrity: "sha384-ym9BgiZtQjRqnU4c0G0ZRqkOh/nCtYKw6WpYkG53ltSITPyg5PESHomwA8ig4R5C",
+    integrity: "sha384-oOGHoKhyobVuEP/xagQnF0Haf8Zi55oGVSwfH0iCTMYdb+5rKrc4NWhpOvN3ozOV",
     body: include_bytes!("../static/waqf-formulaire.js"),
 };
 
 /// Script du parcours du bot (P5-T15c) : questions au visiteur.
 pub(crate) const JOURNEY_SCRIPT: Asset = Asset {
     name: "waqf-parcours.js",
-    integrity: "sha384-hj9u+dV9nGiFQxl7x+Ov/b6GUnG589nFTwczvEs7QNy1FlJn5qs3QPHq2jECZKzF",
+    integrity: "sha384-bam5TlQOJxRtjbIm9T7+8Mamq9L1ZAkAEbS0eIXONJtstslORjOQ1hvBNPBRG0qB",
     body: include_bytes!("../static/waqf-parcours.js"),
 };
 
-/// Aperçu du bot (P5-T9) : dit à l'éditeur la langue choisie dans le cadre, rien d'autre. La page publique ne le charge pas.
+/// Aperçu du bot (P5-T9) : dit à l'éditeur la langue choisie dans le cadre et les numéros des blocs montrés, rien d'autre. La page publique ne le charge pas.
 pub(crate) const PREVIEW_SCRIPT: Asset = Asset {
     name: "waqf-apercu.js",
-    integrity: "sha384-5C687e2YO1CzN/1dkVBayUKh91mm7xp0k0QUZIVRqm47NmdFEqU+iUzLY1c4S1OE",
+    integrity: "sha384-kGnhcVEamx2D/rPGUmGA2xiG9r1eALug13XYw9OpTPIoD0xYTWArCU9xgLuMIhMg",
     body: include_bytes!("../static/waqf-apercu.js"),
 };
 
 /// Script du dessin du bot dans l'éditeur (P5-T11), seul sur `/bot`.
 pub(crate) const CANVAS_SCRIPT: Asset = Asset {
     name: "waqf-canevas.js",
-    integrity: "sha384-bP9WwwD1noQX83jSNRt0FeYe76d5WmluS1PcjK+dJsRDEmkAE4a934OSRDg2EqYc",
+    integrity: "sha384-yQ0e+hYm4z/dg32rd9/+DpuxIXqokQ+jeI+iv5ILlZu+qGQdrTSL2l1iFg4q9Xii",
     body: include_bytes!("../static/waqf-canevas.js"),
 };
 
 /// Bloc choisi et son panneau, vue Plan et recherche dans l'éditeur (P5-T5a), seul sur `/bot`.
 pub(crate) const EDITOR_SCRIPT: Asset = Asset {
     name: "waqf-editeur.js",
-    integrity: "sha384-EzOsY+CKpUVhZh8Y9wTqyDt+xyrWj41nr8c5VezbfVK6aWPFTiIRziKlnLc9Etud",
+    integrity: "sha384-EzlHCMmH2bwA8zydUhgL2LM5QkblIbWmEzKfPykFk6Kca5vizWzrCEmLx7okqryg",
     body: include_bytes!("../static/waqf-editeur.js"),
 };
 
 /// Ajouter, relier et retirer un bloc du bot (P5-T7b), avec le précédent.
 pub(crate) const SHAPES_SCRIPT: Asset = Asset {
     name: "waqf-blocs.js",
-    integrity: "sha384-dA5lFOY9pNrBtuqRfQl4Mu7rIrLxy/JN6xevs9I2c22bxlHVWhCvLUrs/0Rkguyi",
+    integrity: "sha384-TBy38SivNO2ZHEBZadmjCKkLh5zFaNIwTibJKdnFIc0JXJHxNbzN+nxnstnoH4OD",
     body: include_bytes!("../static/waqf-blocs.js"),
 };
 
 /// Gestes de l'éditeur du bot (P5-T7), seul sur `/bot`, pour qui modifie le bot.
 pub(crate) const GESTURES_SCRIPT: Asset = Asset {
     name: "waqf-gestes.js",
-    integrity: "sha384-k0iWePs92tcN4eP9QnKry37FrhGv/rLOfSNMdwGNLxRObaW56J/V5rHkk8h2FDGn",
+    integrity: "sha384-JoRBTg3roKKkRSkLWHitp50nnPMGIZ7JTSeCmfjU3P5fxVB+Mxq1owGkav6ga4Sc",
     body: include_bytes!("../static/waqf-gestes.js"),
 };
 
@@ -124,7 +124,7 @@ pub(crate) const HOME_SCRIPT: Asset = Asset {
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-R7PiFqdPWQBDOm8A4YKiY1ac44ZJcvYfwonKe6brD0ZL8ewmDsYBfQAu5KYNEwoW",
+    integrity: "sha384-x0a4/t/holoW/tz7g5ltlIAdnjICovxEl5fXEOegELEaPtGSXjWHN8jlNdQPPriR",
     body: include_bytes!("../static/waqf.css"),
 };
 
@@ -140,8 +140,15 @@ pub(crate) const FONT_STYLESHEET: Asset = Asset {
 /// sont ceux de `docs/design/jetons.json` (test `ac_p4_t2_stylesheet_small_and_on_tokens`).
 pub(crate) const HELP_STYLESHEET: Asset = Asset {
     name: "waqf-aide.css",
-    integrity: "sha384-ocYxhBM7hu0+Fn61i21oEZQD41EtzTWxBdK6RNQf+6f0+krFrdYcMfwEWzDmA5Zn",
+    integrity: "sha384-bBfTa4F7D+6xiIYezqNezS8fEBO7odeuLDyZ5GuDKKLv7qcYygKG1mKHUH5ioVrf",
     body: include_bytes!("../static/waqf-aide.css"),
+};
+
+/// Écrans du bot, page publique et aperçu de l'équipe : en plus de la feuille des pages publiques, qui a les jetons.
+pub(crate) const JOURNEY_STYLESHEET: Asset = Asset {
+    name: "waqf-bot.css",
+    integrity: "sha384-8bfuDi0tbeDO2x8WwDE3JdXhINT+fi1OmaIogYEi5v/Kf/oJpGghdB0QY1ArFL1k",
+    body: include_bytes!("../static/waqf-bot.css"),
 };
 
 /// Fichiers de police (paquets npm de Fontsource `@fontsource-variable/readex-pro` 5.3.1 et
@@ -170,7 +177,9 @@ pub(crate) async fn serve(Path(file): Path<String>) -> Response {
 }
 
 fn file_of(file: &str) -> Response {
-    if let Some(sheet) = [&STYLESHEET, &FONT_STYLESHEET, &HELP_STYLESHEET].into_iter().find(|sheet| sheet.name == file)
+    if let Some(sheet) = [&STYLESHEET, &FONT_STYLESHEET, &HELP_STYLESHEET, &JOURNEY_STYLESHEET]
+        .into_iter()
+        .find(|sheet| sheet.name == file)
     {
         return ([(CONTENT_TYPE, "text/css; charset=utf-8")], sheet.body).into_response();
     }

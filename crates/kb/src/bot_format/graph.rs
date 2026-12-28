@@ -220,12 +220,39 @@ pub fn read_graph(bytes: &[u8], allowed: &AllowedLinks, name: &Label) -> Result<
 /// Comme [`read_graph`], sans le format 1 : le fichier des textes d'une version gardée en base.
 pub fn read_graph_file(bytes: &[u8], allowed: &AllowedLinks) -> Result<GraphExchange, FormatError> {
     let (draft, files) = parse(bytes)?;
-    let refused = |b: &Block| matches!(&b.kind, BlockKind::Link { to, .. } if !allowed.admits(to));
-    if draft.graph().flows().iter().flat_map(|f| &f.blocks).any(refused) {
-        return Err(FormatError::Response(ResponseError::LinkNotAllowed));
-    }
+    links(draft.graph(), allowed)?;
     let responses = cited(answers(draft.graph()), files, allowed)?;
     Ok(GraphExchange { draft, responses })
+}
+
+/// Le graphe d'un fichier gardé en base et ses prochains identifiants, sans relire les liens : pour en tirer un autre contenu,
+/// dont [`read_answers`] relit alors les liens.
+pub fn read_graph_draft(bytes: &[u8]) -> Result<GraphDraft, FormatError> {
+    parse(bytes).map(|(draft, _)| draft)
+}
+
+/// Les réponses de ce fichier que `graph` cite, sauf `except`. Les liens relus avec la liste du jour sont ceux du seul contenu
+/// gardé : ceux des réponses rendues et ceux des blocs de `graph`.
+pub fn read_answers(
+    bytes: &[u8],
+    graph: &Graph,
+    except: &[ResponseId],
+    allowed: &AllowedLinks,
+) -> Result<Vec<CitedResponse>, FormatError> {
+    links(graph, allowed)?;
+    let kept: Vec<ResponseId> = answers(graph).into_iter().filter(|id| !except.contains(id)).collect();
+    let mut files = parse(bytes)?.1;
+    files.retain(|file| response_id(&file.id).is_ok_and(|id| kept.contains(&id)));
+    cited(kept, files, allowed)
+}
+
+/// Les adresses des blocs Lien, relues avec la liste du jour.
+fn links(graph: &Graph, allowed: &AllowedLinks) -> Result<(), FormatError> {
+    let refused = |b: &Block| matches!(&b.kind, BlockKind::Link { to, .. } if !allowed.admits(to));
+    if graph.flows().iter().flat_map(|f| &f.blocks).any(refused) {
+        return Err(FormatError::Response(ResponseError::LinkNotAllowed));
+    }
+    Ok(())
 }
 
 /// Relit un graphe écrit par [`write_graph_plan`] : révision 0, prochains identifiants au plancher (ceux de la base

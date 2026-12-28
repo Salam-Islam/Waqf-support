@@ -130,7 +130,7 @@ struct Config {
     /// Bot public (P5-T4) : `off` (absent : pareil), `example` (bot d'exemple du dépôt) ou `live` (version en ligne). Sans effet sans `widget_enabled`.
     #[serde(default)]
     bot_source: Option<String>,
-    /// Accord d'une deuxième personne avant de mettre le bot en ligne (P5-T6e) : `risky` (absent : pareil), `always` ou `never`.
+    /// Accord d'une deuxième personne avant de mettre le bot en ligne (P5-T6e) : `risky` (absent : pareil), `always`, `risky_agents` ou `never`. Ne vaut que jusqu'au premier réglage fait à l'écran (P5-T17).
     #[serde(default)]
     bot_second_person: Option<String>,
     /// Délai d'annulation d'une réponse, en secondes (P1-T9c5) : de 0 (aucune annulation) à 30. Absent : 10.
@@ -282,14 +282,15 @@ fn bot_source(config: &Config) -> Result<web::BotSource> {
 /// Le rappel écrit au journal à chaque démarrage quand la règle des deux personnes est levée.
 fn weakened(policy: SecondPersonPolicy) -> Option<&'static str> {
     (policy == SecondPersonPolicy::Never).then_some(
-        "bot_second_person = \"never\" : une seule personne suffit pour mettre en ligne un changement à risque du bot",
+        "bot_second_person = \"never\" : une seule personne suffit pour mettre en ligne un changement à risque du bot, \
+         tant qu'un propriétaire n'a rien réglé à l'écran",
     )
 }
 
 /// Le réglage `bot_second_person` de la configuration.
 fn bot_second_person(config: &Config) -> Result<SecondPersonPolicy> {
     let Some(value) = config.bot_second_person.as_deref() else { return Ok(SecondPersonPolicy::default()) };
-    SecondPersonPolicy::parse(value).context("bot_second_person : \"risky\", \"always\" ou \"never\"")
+    SecondPersonPolicy::parse(value).context("bot_second_person : \"risky\", \"always\", \"risky_agents\" ou \"never\"")
 }
 
 /// La version en ligne ne se montre qu'après comparaison avec le journal d'audit, lu au rôle `app_ro`.
@@ -3084,14 +3085,15 @@ mod tests {
     #[test]
     fn ac_p5_t6_second_person_setting() -> anyhow::Result<()> {
         use super::{
-            SecondPersonPolicy::{Always, Never, Risky},
+            SecondPersonPolicy::{Always, Never, Risky, RiskyAgents},
             bot_second_person,
         };
         let dev = include_str!("../../../deploy/dev/config.toml");
         for shipped in [dev, include_str!("../../../deploy/staging/config.toml")] {
             assert_eq!(bot_second_person(&parse_config(shipped)?.0)?, Risky);
         }
-        for (value, expected) in [("risky", Risky), ("always", Always), ("never", Never)] {
+        for (value, expected) in [("risky", Risky), ("always", Always), ("risky_agents", RiskyAgents), ("never", Never)]
+        {
             assert_eq!(
                 bot_second_person(&parse_config(&format!("bot_second_person = \"{value}\"\n{dev}"))?.0)?,
                 expected

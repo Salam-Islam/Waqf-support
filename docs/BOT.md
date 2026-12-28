@@ -94,8 +94,8 @@ exigé qu'à la mise en ligne. Un **conseil** ne bloque jamais.
   chiffres latins, séparateurs retirés) : un numéro écrit en chiffres arabes orientaux ou espacé ne passe pas.
 - Un lien est **stocké en parties** (hôte pris dans la liste, chemin limité aux lettres, chiffres et `/ _ . -`) et reconstruit par le serveur.
   Une vidéo passe par un lien typé dont l'hébergeur figure dans la configuration.
-- Aucune règle de contenu ne dépend de l'heure. Trois règles de sécurité en dépendent, en durée écoulée par l'horloge injectée : le blocage de
-  24 heures (§10), le quota de mises en ligne (§6), la fenêtre de 24 heures des compteurs (§11).
+- Aucune règle de contenu ne dépend de l'heure. Quatre règles de sécurité en dépendent, en durée écoulée par l'horloge injectée : le blocage d'un compte
+  qui vient de changer (§10), l'attente d'un assouplissement des protections (`SECURITY.md` §4bis), le quota de mises en ligne (§6), la fenêtre de 24 heures des compteurs (§11).
 - La normalisation Unicode vient de `unicode-normalization` (dépendance directe de `domain` acceptée par le propriétaire le 16 déc. 2026).
   Un texte du bot est enregistré en forme NFC ; les longueurs se comptent sur la forme NFC, les signes diacritiques sur la forme NFD
   (lettre et signes séparés) et les coordonnées se cherchent aussi sur la forme NFKC. Exemples communs : `fixtures/bot/lengths.txt`
@@ -155,7 +155,7 @@ ordinaire : son dernier texte enregistré sert tout de suite. Le contrat que la 
 | `bot_lists`, `bot_list_entries`, `bot_list_answers` | Listes sans demande, leurs entrées et les réponses des visiteurs (migration 0145, §17) | Une liste s'archive ; une entrée se supprime ; une réponse ne se modifie pas |
 | `bot_version_images` | Images que montre chaque version (migration 0143, §17) | Écrites avec la version, retirées à son caviardage seulement |
 | `bot_answers` | Réponses données au bot avant d'écrire : question, valeur, version, vérifiée ou non (migration 0142, §17) | Écrites à la création de la demande, jamais modifiées ; supprimées avec l'effacement du contact |
-| `bot_stats_daily` | Jour, version, langue, canal, sujet, événement, nombre | Ni heure, ni adresse, ni identifiant ; purge à 25 mois |
+| `bot_stats_daily` | Jour (UTC), version, langue, canal, bloc, événement, nombre (migration 0151, `store::bot_stats`) | Ni heure, ni adresse, ni identifiant ; 5 000 au plus par compteur et par jour ; purge à 25 mois |
 
 Ces tables remplacent la table `bot_trees` prévue jusqu'ici. « En ligne » n'est pas un état écrit dans la version : c'est le pointeur ; une
 version qui cesse d'être en ligne n'est donc pas modifiée.
@@ -174,10 +174,12 @@ opaque propre à la version, jamais son numéro.
    bibliothèque changé après la relecture fait donc échouer la mise en ligne. L'alerte porte, face à la version qui était en ligne, les
    langues touchées et des codes de risque (X48) : traduction changée sans le français, chiffres ajoutés ou déplacés, lien touché,
    parcours public changé, ancienne version illisible ; jamais un texte. Aucun code ne veut pas dire aucun risque. L'email d'alerte ne les écrit pas encore.
-2. **Mettre en ligne une correction.** Même transaction. La nouvelle version part de la version en ligne et remplace un seul élément, toutes
-   langues : une réponse, ou les textes courts d'un sujet. Le dialogue montre l'avant et l'après de chaque langue et demande la note. Le reste
-   demeure en attente.
-3. **Retirer un sujet maintenant.** Correction particulière : le sujet reste à sa place et mène à l'équipe ; la vérification passe toujours.
+2. **Mettre en ligne une correction** (**Existe**, P5-T6b, `store::bot_fix`). Même transaction, mêmes contrôles, avec sa propre clé d'accès. La
+   nouvelle version part de la version en ligne et remplace un seul élément, toutes langues : une réponse, ou les textes d'un bloc (pas ses
+   sorties ni sa sorte). Seule une faute que la correction ajoute la refuse : une faute déjà en ligne ne doit pas empêcher de corriger
+   ailleurs. Exception : un lien sorti de la liste ne se remet jamais en ligne ; corriger ou retirer le sujet qui le porte passe, le reste attend. Un texte écarté (point 5) ne repart pas par ce chemin. Le reste demeure en attente.
+3. **Retirer un sujet maintenant** (**Existe**, P5-T6b). Correction particulière : le bloc devient « Équipe » ; ce que lui seul ouvrait part avec
+   lui. Les changements en attente ne bougent pas : le sujet y est marqué comme écarté, et la mise en ligne suivante demande s'il revient.
 4. **Mettre en ligne sans un sujet incomplet.** La version est construite sans les sujets ajoutés que la personne écarte ; ils restent en attente.
 5. **Revenir à une version.** Copie du contenu d'une ancienne version sous un nouveau numéro, après revérification des liens et des coordonnées
    avec les listes du jour. Les écarts entre la version quittée et la version remise restent en attente, marqués « écartés par le retour
@@ -185,6 +187,8 @@ opaque propre à la version, jamais son numéro.
    l'élément a repris exactement la valeur en ligne ; tout autre texte, même corrigé, se confirme, et de même quand le bloc a changé de sorte ou de sorties).
    Une langue servie d'un seul côté est marquée aussi. Le texte d'une réponse s'annule par une nouvelle révision de la bibliothèque ; une
    traduction remise ainsi est « à revoir ». La marque d'une réponse que la version en ligne ne montre plus attend qu'elle soit citée de nouveau. Les macros reviennent aussi.
+   Après une correction seule ou un retrait, un retour marque aussi l'écart avec la version quittée, et garde les marques qui restaient ;
+   un sujet retiré qu'il rend tel que les changements en attente l'ont n'est plus marqué.
    Le retour ne compte pas dans le quota des mises en ligne ; il a le sien, 10 par compte sur 24 heures écoulées.
 6. **Arrêter, relancer.** L'indicateur d'arrêt est posé puis levé ; la version désignée ne change pas. Pendant un arrêt, les rédacteurs peuvent
    mettre en place une version corrigée, servie seulement à la relance. L'écran de relance montre la différence entre la dernière version
@@ -206,7 +210,8 @@ opaque propre à la version, jamais son numéro.
   d'administration lancée sur le serveur, après vérification. Le bot démarre arrêté ; l'administrateur le relance quand l'équipe a relu.
 - De deux mises en ligne simultanées, une seule réussit. Une action rejouée (double clic, renvoi après coupure) porte un identifiant
   d'opération et n'a pas de second effet.
-- **Quota** : 20 mises en ligne par compte sur 24 heures écoulées ; revenir à la version précédente et retirer un sujet n'y sont pas soumis.
+- **Quota** : 20 mises en ligne ou corrections seules par compte sur 24 heures écoulées. Revenir et retirer un sujet n'y comptent pas : ils ont
+  leurs propres limites (10 et 20), pour qu'un quota épuisé n'empêche jamais une urgence.
 - Après chaque mise en ligne, toute l'équipe voit « X a mis en ligne la version N ». Les administrateurs reçoivent un email qui ne contient
   aucun texte du bot, seulement des codes : langues touchées, traduction changée sans changement du français, chiffres ajoutés, lien touché.
 
@@ -214,10 +219,10 @@ opaque propre à la version, jamais son numéro.
 
 | Situation | Geste | Qui |
 |---|---|---|
-| Une réponse en ligne est fausse | « Retirer ce sujet maintenant » : le sujet mène à l'équipe | Rédacteur ou administrateur, clé d'accès |
+| Une réponse en ligne est fausse | « Retirer ce sujet… », dans le panneau du bloc de la version en ligne : le sujet mène à l'équipe | Rédacteur ou administrateur, clé d'accès |
 | La dernière mise en ligne a cassé quelque chose | « Revenir à la version d'avant » | Rédacteur ou administrateur, clé d'accès |
 | Doute sérieux, compte peut-être volé | « Arrêter le bot » : le public ne voit plus que le formulaire | Tout agent, sans clé d'accès (V4) ; motif en liste fermée ; un deuxième arrêt du même compte en 24 h exige sa clé d'accès |
-| Reprise après un arrêt | « Relancer le bot », après lecture de ce qui a changé depuis l'arrêt | Administrateur, ou agent à qui on a donné le droit de relancer (D12, sauf après un arrêt « compte à risque », G11), clé d'accès ; il faut au moins deux administrateurs |
+| Reprise après un arrêt | « Relancer le bot », après lecture de ce qui a changé depuis l'arrêt | Administrateur, ou agent à qui on a donné le droit de relancer (D12, sauf après un arrêt « compte à risque », G11), clé d'accès ; il faut au moins deux administrateurs actifs, sauf pour qui peut publier seul un changement à risque (P5-T17) |
 
 Les quatre gestes fonctionnent sur téléphone (390 px).
 
@@ -316,11 +321,11 @@ l'on a coché D10 (modifier) et, pour les gestes à clé, D11 (mettre en ligne) 
 
 Deux changements par rapport au tableau du 15 déc. 2026 : le mot « rédacteur » désigne un agent qui a D10 et D11 (une personne qui traduit
 peut n'avoir que D10), et la **relance** devient un droit en plus (D12) que l'administrateur peut confier à une personne nommée, pour 1 à 90
-jours ou sans fin. D11 et D12 donnés en plus ne se donnent pas en cascade et ne dispensent ni du blocage de 24 heures (y compris après le droit
+jours ou sans fin. D11 et D12 donnés en plus ne se donnent pas en cascade et ne dispensent ni du blocage après un changement de compte (y compris après le droit
 coché) ni de la deuxième personne (V1). Après un arrêt pour « compte à risque », seul un administrateur relance (G11) ; un arrêt « compte à risque » sur un bot déjà
 arrêté pour un autre motif aggrave le motif. Modifier un texte et modifier la structure passent aujourd'hui par la même capacité
 (`CanEditBot`, D10) ; un droit « traduire » demandera de les séparer. Les règles de
-sécurité de ces gestes (clé d'accès liée au contenu, blocage de 24 heures, deuxième personne, réglages du serveur) sont dans `SECURITY.md` §4bis.
+sécurité de ces gestes (clé d'accès liée au contenu, blocage du compte, deuxième personne et leur réglage, réglages du serveur) sont dans `SECURITY.md` §4bis.
 
 ## 11. Chiffres et vie privée
 
@@ -329,23 +334,52 @@ sécurité de ces gestes (clé d'accès liée au contenu, blocage de 24 heures, 
 - Événements en liste fermée, lots de 20 événements et 4 Kio au plus, débit borné, aucun lot journalisé. Un événement hors liste, incohérent
   avec le sujet, ou d'une version remplacée depuis plus de 24 heures est ignoré, avec la même réponse qu'un succès. Au-delà d'un plafond
   journalier par sujet, les chiffres sont marqués « douteux » et sortent de « À faire ».
-- Affichage : treize semaines entières pour un sujet, quatre ou treize pour un thème, jamais au jour près ; trois issues (réglé, transmis à
-  l'équipe, parti sans répondre) ; « moins de 5 » sous 5 et aucun pourcentage sous 20 affichages, export compris ; à côté des clics, le nombre de
-  demandes réellement créées depuis ce sujet. Les chiffres suivent le sujet renommé ou déplacé ; l'aperçu et la démonstration n'y entrent pas.
+- **Existe** (P5-T8a, `domain::bot::count`, `web::bot_events` ; `waqf-parcours.js` compte, `waqf-formulaire.js` envoie) : la page dit les écrans vus (`shown`) et comment chacun a été
+  quitté (`next`, `solved`, `team`, `listed`), quand elle se cache ou se ferme. Dans une visite, un bloc est vu une fois, et sa dernière sortie
+  seule compte ; vu sans sortie, le visiteur est parti, ou revenu en arrière, sans répondre. Une visite est un chargement de la page : la
+  recharger, ou changer de langue en route, en commence une autre. Si la page s'est cachée entre-temps (autre onglet), la sortie déjà dite
+  ne se corrige plus. `team` dit que le visiteur est allé au formulaire, pas qu'il a écrit. Seuls les blocs qui ont un écran comptent. Un
+  compteur s'arrête à 5 000 par jour (`BOT_COUNT_DAY_MAX`) : c'est lui qui rend un chiffre « douteux ». La version, le bloc et la langue sont
+  comparés à la version en service ; ce que le visiteur déclare avoir fait ne se prouve pas : une seule adresse peut atteindre un plafond en
+  une demi-journée environ, ou fausser un chiffre sans l'atteindre (l'écran le dit). Le choix de la langue ne se compte pas. Le
+  formulaire de contact ouvert sans passer par le bot non plus.
+- Affichage : quatre ou treize semaines entières (UTC), jamais au jour près ; quatre issues (vers un autre écran, terminé, vers le formulaire,
+  parti sans suite) ; « moins de 5 » sous 5 et aucun pourcentage sous 20 affichages, export compris ; à côté des clics, le nombre de
+  demandes réellement créées depuis ce bloc. Les chiffres suivent le bloc renommé ou déplacé ; l'aperçu et la démonstration n'y entrent pas.
+- **Existe** (P5-T8b2, demande du propriétaire du 28 déc. 2026 ; `bot::figures::visits`, `web::bot_chart`) : la page montre d'abord des courbes et un
+  schéma, les tableaux sont repliés dessous. Treize semaines par défaut. **Visites** : celles commencées au premier écran d'un parcours à
+  déclencheur ou par défaut (`bot::figures::entries`), celui de leur version : ajouter un écran devant ne change pas les semaines passées. S'il est
+  dans un sous-parcours, ses passages depuis d'autres parcours comptent aussi. Chacune est terminée, passée au formulaire ou partie, une courbe
+  par semaine ; revenir d'une issue pour en prendre une autre compte pour les deux. Un nombre masqué ne se calcule ni par sa ligne ni par sa
+  colonne : on masque aussi la plus petite voisine (propriété testée). « Terminées » disparaît si le bot n'offre pas de terminer. Limite
+  connue : quand un seul écran offre une issue, les totaux du haut peuvent dire ce que son tableau masque. En tête, le nombre
+  de visites, puis une barre et une courbe par façon de finir, et ce qu'il faut regarder. **Le chemin des visiteurs** : un
+  schéma par parcours, une carte par écran avec ses issues ; le ruban est large comme les visites de l'écran où il mène, sauf si plusieurs
+  écrans y mènent (on ne compte pas le bouton choisi), si le nombre est masqué ou douteux : un trait. Trois suites au plus par écran, les plus
+  visitées (`BOT_FIGURES_NEXT_MAX`) ; toutes celles du premier. Celles qui n'ont pas de ruban, ou déjà tracées sous un autre écran, sont comptées. SVG écrit par le serveur, sans script.
+- **Existe** (P5-T8b1, `/bot/figures`, `domain::bot::figures`, `web::bot_figures`) : la page « Chiffres du bot », ouverte à qui voit le bot (D7). Un
+  tableau par parcours de la version en ligne, un écran par ligne, dans l'ordre du plan. « À regarder » en montre cinq au plus : les
+  écrans qu'au moins 20 % des visites (20 visites ou plus) quittent sans suite, et les réponses après lesquelles autant vont au
+  formulaire. Quitter une réponse n'est pas compté comme une perte : elle a pu suffire. Un chiffre douteux est marqué et n'entre pas dans cette liste ; un nombre masqué dans le tableau l'est aussi dans la liste. Un import
+  numérote les blocs à sa façon : dès sa mise en ligne, seules les versions qui gardent cette numérotation s'additionnent. Sans accès au
+  journal d'audit (`app_ro`), qui date les imports, la page dit que les chiffres ne sont pas disponibles. Limites acceptées : un import annulé
+  avant la mise en ligne fait aussi repartir les chiffres (son annulation n'est pas au journal ; les compteurs restent en base) ; comparer
+  4 et 13 semaines, deux lundis ou deux écrans voisins peut laisser deviner un petit nombre. Il ne dit rien d'une personne : ces
+  compteurs n'ont ni identifiant, ni jour affiché.
 - L'identifiant numérique demandé au visiteur ne vit que dans la demande créée.
 - Aucun texte du bot, aucune note, aucune saisie n'entre dans les journaux, l'audit, les messages d'erreur publics ni les emails : seulement des
   numéros et des codes.
-- Deux lignes sont à ajouter à la politique de confidentialité de l'association (compteurs anonymes, empreinte d'IP en mémoire) avant l'import
-  du vrai contenu.
+- La politique de confidentialité que l'outil publie dit ces compteurs et l'empreinte d'IP en mémoire. Une association qui publie la sienne
+  (`widget_privacy`) y ajoute ces deux lignes avant de mettre son bot en ligne.
 
 ## 12. Décisions du propriétaire (15 déc. 2026)
 
 | N° | Décision |
 |---|---|
-| V1 | Une deuxième personne donne son accord pour les seuls changements à risque : lien ajouté ou modifié, demande d'identifiant ajoutée ou modifiée, réponse marquée « procédure officielle » touchée ou dont la marque est retirée, langue ajoutée ou retirée, retour à une version autre que la précédente |
+| V1 | Une deuxième personne donne son accord pour les seuls changements à risque : lien ajouté ou modifié, demande d'identifiant ajoutée ou modifiée, réponse marquée « procédure officielle » touchée ou dont la marque est retirée, langue ajoutée ou retirée, retour à une version autre que la précédente. Depuis le 27 déc. 2026, chaque association règle cette règle et le blocage du compte (P5-T17) |
 | V2 | Paliers 1 et 2 construits ; le palier 3 se décide après l'essai du palier 2 |
 | V3 | Une traduction en retard est un avertissement daté ; un texte manquant bloque |
-| V4 | Tout agent arrête le bot sans clé d'accès ; l'administrateur seul relance ; au moins deux administrateurs (relance délégable par le droit D12 depuis l'ADR 0020, sauf après un arrêt « compte à risque ») |
+| V4 | Tout agent arrête le bot sans clé d'accès ; l'administrateur seul relance ; au moins deux administrateurs (relance délégable par le droit D12 depuis l'ADR 0020, sauf après un arrêt « compte à risque » ; une personne qui publie seule relance seule, P5-T17) |
 | V5 | Un responsable du bot et un suppléant nommés, revue mensuelle de 30 minutes guidée par la vue « À faire » |
 | V6 | Le bot de l'ancien outil reste en service jusqu'à la réussite de l'essai du palier 2, avec un plafond en mois fixé par le propriétaire |
 
@@ -382,8 +416,8 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
   Un texte du bot changé dans une langue et pas dans les autres est « à vérifier ». Les langues servies se choisissent ici ; par défaut, celles
   de la version en ligne. Un bot trop lourd le dit. Avant la première version, la page donne la commande du serveur à lancer. L'accord d'une deuxième
   personne se donne ici (P5-T6e, `POST /bot/approve`) : qui a D11 donne le sien, signé pour ce contenu ; une autre met en ligne. La page dit qui
-  l'a donné et quand, et pourquoi il ne compte pas pour vous si vous avez invité son auteur. Réglage du serveur `bot_second_person` : `risky`
-  (absent : pareil), `always` ou `never`. Accord et retour envoient
+  l'a donné et quand, et pourquoi il ne compte pas pour vous si vous avez invité son auteur. Quand il est demandé se règle dans « Délais et conservation »
+  (P5-T17, `/admin/settings#bot`) ; avant le premier réglage, `bot_second_person` du serveur vaut. La page suit le rôle de qui la lit. Accord et retour envoient
   aussi la version en ligne montrée : si une autre l'a remplacée, le geste est refusé.
   « Annuler ce changement » (`POST /bot/changes/{bloc ou parcours}`, `web::bot_take_back`, `domain::bot::graph::take_back`) : la ligne d'un bloc ou d'un
   parcours reprend en un geste ce que la version en ligne en dit ; un bloc ajouté ou retiré emporte ou retrouve ses liens, le chemin restant fermé autant que possible. S'il reste à corriger, la page le dit. Pas de bouton pour les blocs d'un parcours ajouté ou retiré (le parcours s'annule entier), ni pour un nombre de sorties qu'un import a changé. Le geste s'annule comme un autre geste. Refusé si la page est
@@ -402,6 +436,11 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
   Ensuite, « Relire et mettre en ligne » liste les changements écartés par le retour qui bloquent, et eux seuls (`bot_rollback::blocking`, même
   règle que la mise en ligne) : chacun se reprend d'un geste (la valeur en ligne revient, dans la bibliothèque pour le texte d'une réponse ; sans valeur en ligne, la page dit quoi faire) ou se
   garde avec la clé d'accès (`web::bot_discarded`). Une langue se tranche par le choix des langues, l'ordre des blocs seulement en le gardant.
+- **Un seul changement** (**Existe**, P5-T6b, `/bot/fix/{élément}`, `web::bot_fix`) : quand plusieurs changements attendent, ou que l'ensemble est
+  bloqué, chaque ligne de la relecture qui peut partir seule porte « Mettre en ligne seulement ce changement… ». La page montre l'avant et
+  l'après de ce seul changement et le fait signer. « Retirer ce sujet… » s'ouvre depuis la version en ligne (`/bot?version=live`) ; « Laisser
+  la version N » y est le bouton plein. Un geste impossible se dit avant la clé.
+- **Compte bloqué après un changement** (`SECURITY.md` §4bis) : toute page du bot qui demande la clé d'accès dit le délai et son heure de fin à la place du bouton (`bot_locked.html`).
 - **Réorganiser** (palier 3, remplacé par le canevas et la vue Plan de la §16 ; texte gardé pour le cas d'un seul parcours) : « Monter », « Descendre », « Déplacer… », « Retirer », appliqués aux changements en attente, avec une bande
   « Sujet retiré. [Annuler] ». Annuler défait le dernier geste de la personne par l'opération inverse, refusé avec la raison si une collègue a
   modifié la cible depuis. Pas de glisser-déposer. Un thème plein n'offre plus « Ajouter » ; seul le retrait d'un thème non vide ouvre un
@@ -415,7 +454,7 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
   lue s'ouvre d'ici. Puis ce que le bot en préparation demande, vide si rien n'attend : ce qu'une mise en ligne changerait, les articles
   dont la carte ne s'affiche pas en ce moment (pas en ligne, hors période, centre d'aide éteint ; avec les langues), les traductions qui ne suivent plus l'original (la plus ancienne en tête, marquée
   au-delà de 14 jours) et les réponses non vérifiées depuis six mois (183 jours).
-  Une réponse réservée aux agents ou archivée n'entre dans aucune de ces listes. Un texte de la bibliothèque qui ne se lit plus est dit, jamais compté « à jour ». **Prévu** (P5-T8) : thèmes souvent transmis à
+  Une réponse réservée aux agents ou archivée n'entre dans aucune de ces listes. Un texte de la bibliothèque qui ne se lit plus est dit, jamais compté « à jour ». **Prévu** (P5-T8b3) : thèmes souvent transmis à
   l'équipe. Close par « Revue faite » ; sinon rappel à 7 puis 14 jours. Signale une seule personne
   ayant mis en ligne en 90 jours, ou moins de deux administrateurs actifs.
 - **Vocabulaire** : thème, sujet, réponse, changement en attente, version en ligne, mettre en ligne, clé d'accès. Les mots « nœud », « arbre »,
@@ -515,7 +554,7 @@ Ces limites sont des constantes `BOT_*` de `domain::limits`, non réglables.
   parcours supprimé.
 - Chiffres (§11) comptés par **bloc** ; entonnoir par parcours ; liste « À regarder » des blocs qui perdent le plus de visiteurs.
 - L'administrateur confie « mettre en ligne » (D11) et « relancer » (D12) à un agent nommé par un droit en plus, pour 1 à 90 jours ou sans
-  fin, sans contourner le blocage de 24 heures ni la deuxième personne (§10 ; P5-T13 absorbée par P5-T14, 17 déc. 2026).
+  fin, sans contourner le blocage du compte ni la deuxième personne (§10 ; P5-T13 absorbée par P5-T14, 17 déc. 2026).
 
 ### Décisions du propriétaire (17 déc. 2026)
 
@@ -795,7 +834,7 @@ autorisés se remplit avant l'import.
 ### Écran
 
 - **Existe** (P5-T11b, `/bot`, lecture seule, `CanFollowBot`) : un parcours dessiné, un lien par parcours au-dessus ; blocs en HTML et liens en SVG,
-  placés par `web::bot_canvas` à partir de `layout` ; défilement de la page elle-même (molette, doigts), glisser à la souris, zoom de 25 à
+  placés par `web::bot_canvas` à partir de `layout`, chaque bloc en face de la sortie qui y mène (P5-T7j) ; défilement de la page elle-même (molette, doigts), glisser à la souris, zoom de 25 à
   200 % (boutons, Ctrl et molette), « Tout voir » (jamais sous 40 %, où rien ne se lirait : le bouton dit alors « Vue large »), mini-carte, texte seul en grand sous 50 %. Une sorte de bloc ajoutée à `BlockKind` se dessine
   avec son texte et ses sorties ; seuls son nom et son icône sont à donner (`face`). Sans script, une liste. **Clavier** (P5-T11c) : un seul arrêt de tabulation ; vers l'avant, le bloc
   suivant (le dernier pris) ; vers l'arrière, celui d'où l'on vient ; haut et bas, les autres sorties du même bloc ; Début (Home), le premier bloc ;
@@ -823,11 +862,11 @@ autorisés se remplit avant l'import.
   attente. « Traductions » : dans quelles langues vérifiées un texte du bloc manque, ou ne suit plus l'original (réponses de la bibliothèque), et
   le compte en tête de page. « Changements » : ce qu'une mise en ligne changerait depuis la version désignée, réponses de la bibliothèque
   comprises ; le détail est dans le panneau du bloc, et ce qu'aucun bloc ne montre (langues, parcours, blocs retirés) en tête de page.
-  **Prévu** : « Chiffres » (P5-T8).
+  **Prévu** : « Chiffres » (P5-T8b5) ; la page `/bot/figures` les montre déjà en courbes, en schéma et en tableaux.
 - **Aperçu** : le rendu du bouton public, demandé au serveur après chaque geste, dans un cadre isolé ; langue au choix, bloc affiché teinté sur la
   page, « Recommencer ». Il ne crée ni demande ni chiffre. À la fin, il montre ce que l'équipe reçoit. **Existe** (P5-T5b) : le cadre à côté du
-  dessin ou de la liste (le panneau du bloc choisi passe devant ; troisième vue sous 960 px), la langue, « Retour au début » ; un texte manquant nomme le bloc à compléter. Rechargé après chaque geste (P5-T7a). **Prévu** :
-  montré jusqu'au premier trou d'un parcours inachevé, bloc teinté, ce que l'équipe reçoit (P5-T7) ; version en ligne, pour
+  dessin ou de la liste (le panneau du bloc choisi passe devant ; troisième vue sous 960 px), la langue, « Retour au début » ; un texte manquant nomme le bloc à compléter. Rechargé après chaque geste (P5-T7a), au même écran ; il va à l'écran du bloc choisi, et le dessin marque les blocs de l'écran montré (P5-T7j). **Prévu** :
+  montré jusqu'au premier trou d'un parcours inachevé, ce que l'équipe reçoit (P5-T7) ; version en ligne, pour
   l'observateur aussi (P5-T6).
 - **Maquette** utilisable : <https://claude.ai/artifact/SadA1nsvQeG6kNuReyye9L>. Elle fixe les gestes ; l'habillage suit `design/DIRECTION.md`.
 

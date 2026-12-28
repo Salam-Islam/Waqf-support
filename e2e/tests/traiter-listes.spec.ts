@@ -60,6 +60,7 @@ async function read(page: Page, info: TestInfo, lang: string) {
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ colorScheme });
     await page.goto("/bot");
+    await page.locator("#bot-gerer summary").click();
     await page.locator('a[href="/bot/lists"]').click();
     await expect(page.locator("html")).toHaveAttribute("dir", lang === "ar" ? "rtl" : "ltr");
     await page.locator(`.segments a[href="/bot/lists?list=${id("01")}"]`).click();

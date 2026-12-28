@@ -29,6 +29,9 @@
 <p>{{ tr.msg("bot-resume-whole") }}</p>
 {% include "bot_changes.html" %}
 {%- endmatch %}
+{%- if let Some(lock) = &s.lock %}
+{% include "bot_locked.html" %}
+{%- else %}
 {% include "reauth_form.html" %}
 <form id="bot-gesture" method="post" action="/bot/resume" data-after-reauth hidden data-error='{{ tr.msg("bot-gesture-error") }}' data-conflict='{{ tr.msg("bot-gesture-stale") }}' data-locked='{{ tr.msg("bot-gesture-locked") }}' data-admin='{{ tr.msg("bot-resume-admin") }}' data-admins='{{ tr.msg("bot-resume-admins") }}' data-link='{{ tr.msg("bot-resume-link") }}' data-unreadable='{{ tr.msg("bot-log-unreadable") }}'>
 <input type="hidden" name="content" value="{{ digest.to_hex() }}">
@@ -36,5 +39,6 @@
 <button class="btn">{{ tr.msg("bot-resume") }}</button>
 </form>
 <p id="enrol-status" aria-live="polite"></p>
+{%- endif %}
 {%- endmatch %}
 {% endblock %}
