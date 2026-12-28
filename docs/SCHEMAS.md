@@ -759,6 +759,7 @@ erDiagram
     uuid message_id FK
     text recipient
     text_array signatures
+    text tool_name
     timestamptz not_before
     timestamptz lease_until
     timestamptz held_at
@@ -918,6 +919,8 @@ erDiagram
     int bot_next_lockout_hours
     text bot_next_second_person
     timestamptz bot_next_at
+    bigint tool_version
+    organisation_line tool_name
   }
   routing_rules {
     uuid id PK

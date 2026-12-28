@@ -771,3 +771,20 @@ async fn ac_p3_t1d_capped_ack_deferred_and_counted() -> R<()> {
     assert_eq!(capture.messages(TEXT).len(), 0, "plus rien n'attend");
     Ok(())
 }
+
+/// P2-T35a : un accusé et son expéditeur portent le nom choisi.
+#[tokio::test]
+async fn ac_p2_t35_ack_carries_the_chosen_name() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    sqlx::query("UPDATE service_settings SET tool_name = 'Aide Exemple'").execute(&pool).await?;
+    let mut f = Fixture::new(pool, "nom").await?;
+    f.receive(MailFolder::Inbox, simple("nadia@example.net"), AutoAcks::On).await?;
+    let fake = Fake::default();
+    f.send(&fake, T0).await?;
+    let [mail] = <[_; 1]>::try_from(fake.calls()).map_err(|_| "un seul accusé attendu")?;
+    let raw = String::from_utf8_lossy(&mail.raw).into_owned();
+    assert!(raw.contains("From: \"Aide Exemple\" <support@example.org>\r\n"), "{raw}");
+    assert!(parsed(&mail)?.text.is_some_and(|text| text.trim_end().ends_with("\nAide Exemple")), "{raw}");
+    assert!(!raw.contains("Waqf Support"), "{raw}");
+    Ok(())
+}

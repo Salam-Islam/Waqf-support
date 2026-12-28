@@ -79,21 +79,37 @@ async fn get(app: &Router, path: &str, cookie: &str) -> R<(StatusCode, HeaderMap
 }
 
 async fn post(app: &Router, who: &str, fields: &[(&str, &str)]) -> R<(StatusCode, String)> {
-    let (_, headers, html) = get(app, "/login", who).await?;
+    post_form(app, PAGE, who, fields).await
+}
+
+async fn post_form(app: &Router, path: &str, who: &str, fields: &[(&str, &str)]) -> R<(StatusCode, String)> {
+    let form = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(fields).finish();
+    let (status, _, html) = post_to(app, path, "/login", who, "application/x-www-form-urlencoded", form).await?;
+    Ok((status, html))
+}
+
+/// `page` : où lire le jeton CSRF.
+async fn post_to(
+    app: &Router,
+    path: &str,
+    page: &str,
+    who: &str,
+    kind: &str,
+    body: String,
+) -> R<(StatusCode, HeaderMap, String)> {
+    let (_, headers, html) = get(app, page, who).await?;
     let cookie = headers.get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?;
     let cookie = cookie.split(';').next().ok_or("cookie vide")?;
     let after = html.split(r#"<meta name="csrf-token" content=""#).nth(1).ok_or("pas de jeton")?;
     let csrf = after.split('"').next().ok_or("jeton mal formé")?;
-    let form = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(fields).finish();
-    let request = Request::post(PAGE)
+    let request = Request::post(path)
         .header("x-waqf-client-ip", "192.0.2.7")
         .header(header::COOKIE, format!("{cookie}; {who}"))
         .header("HX-CSRF", csrf)
         .header(header::ORIGIN, ORIGIN)
-        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-        .body(Body::from(form))?;
-    let (status, _, html) = send(app, request).await?;
-    Ok((status, html))
+        .header(header::CONTENT_TYPE, kind)
+        .body(Body::from(body))?;
+    send(app, request).await
 }
 
 const ADDRESS: &str = "1 rue des Exemples\n75000 Paris, France";
@@ -338,4 +354,120 @@ fn ac_p2_t34_no_ai_while_the_policy_says_so() {
         assert!(!manifest.lines().any(|line| line.trim_start().starts_with("ai ") || line.starts_with("ai.")));
     }
     assert!(include_str!("../locales/fr.ftl").contains("aucune intelligence artificielle ne lit vos messages"));
+}
+
+const NAME_PAGE: &str = "/admin/organisation/tool-name";
+
+/// Ce que `/invitation/…/options` et `/passkeys/new/options` donnent à l'appareil comme nom.
+async fn device_name(app: &Router, path: &str, page: &str, who: &str, json: &str) -> R<serde_json::Value> {
+    let (status, _, body) = post_to(app, path, page, who, "application/json", json.to_owned()).await?;
+    assert_eq!(status, StatusCode::OK, "{path} : {body}");
+    let options: serde_json::Value = serde_json::from_str(&body)?;
+    Ok(options.pointer("/publicKey/rp/name").ok_or("nom absent")?.clone())
+}
+
+/// AC-ADMIN-3-1 : le nom choisi remplace celui d'origine sur les pages publiques, à la connexion, dans l'outil et sur
+/// l'appareil qui garde la passkey ; vidé, celui d'origine revient.
+#[tokio::test]
+async fn ac_p2_t35_name_shown_everywhere() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app_with_form(&pool, None)?;
+    let admin = account(&pool, "admin", 1).await?;
+    let (token, hash) = web::invitation::new_invitation_token()?;
+    let inviter: String = sqlx::query_scalar("SELECT id::text FROM agents").fetch_one(&pool).await?;
+    let (guest, now) = (EmailAddress::parse("invitee@example.org")?, Timestamp::from_unix_micros(NOW)?);
+    let (role, inviter) = (domain::role::Role::Agent, domain::AgentId::parse(&inviter)?);
+    store::invitations::create(&mut *pool.acquire().await?, &hash, &guest, role, inviter, now).await?;
+    let invitation = format!("/invitation/{}", token.as_str());
+    let options = format!("{invitation}/options");
+    let pages = [("/", ""), ("/login", ""), ("/w/v1/form?lang=fr", ""), (PAGE, admin.as_str()), (&invitation, "")];
+
+    for (path, who) in pages {
+        let (status, _, html) = get(&app, path, who).await?;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert!(html.contains("Waqf Support"), "{path} : {html}");
+    }
+    let guest = r#"{"display_name":"Aïcha"}"#;
+    assert_eq!(device_name(&app, &options, &invitation, "", guest).await?, "Waqf Support");
+
+    let arabic = "/w/v1/home?lang=ar";
+    assert!(get(&app, arabic, "").await?.2.contains("دعم الوقف"));
+
+    let typed = [("tool_version", "0"), ("tool_name", " Aide <Exemple> ")];
+    let (status, html) = post_form(&app, NAME_PAGE, &admin, &typed).await?;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Réglages enregistrés.") && html.contains(r#"value="Aide &#60;Exemple&#62;""#), "{html}");
+    // Dit dans la partie enregistrée, pas dans l'autre.
+    let (part, rest) = html
+        .split_once(r#"<section id="nom-outil">"#)
+        .and_then(|(_, rest)| rest.split_once("</section>"))
+        .ok_or("partie")?;
+    assert!(part.contains("Réglages enregistrés.") && !rest.contains("Réglages enregistrés."), "{html}");
+    for (path, who) in pages {
+        let html = get(&app, path, who).await?.2.replace(r#"placeholder="Waqf Support""#, "");
+        assert!(html.contains("Aide &#60;Exemple&#62;") && !html.contains("Waqf Support"), "{path} : {html}");
+    }
+    let html = get(&app, arabic, "").await?.2;
+    assert!(html.contains("Aide &#60;Exemple&#62;") && !html.contains("دعم الوقف"), "{html}");
+    assert_eq!(device_name(&app, &options, &invitation, "", guest).await?, "Aide <Exemple>");
+    let adding = account(&pool, "agent", 2).await?;
+    sqlx::query("UPDATE sessions SET kind = 'recovery' WHERE id_hash = sha256($1)")
+        .bind([2u8; 32].as_slice())
+        .execute(&pool)
+        .await?;
+    assert_eq!(device_name(&app, "/passkeys/new/options", "/login", &adding, "{}").await?, "Aide <Exemple>");
+
+    let (status, _) = post_form(&app, NAME_PAGE, &admin, &[("tool_version", "1"), ("tool_name", "")]).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(get(&app, "/login", "").await?.2.contains("Waqf Support"));
+    Ok(())
+}
+
+/// D17 pour écrire ; un refus dit pourquoi et garde la saisie ; une page périmée n'écrase rien.
+#[tokio::test]
+async fn ac_p2_t35_name_refusals() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let name = |version, name| [("tool_version", version), ("tool_name", name)];
+    for (seed, role) in [(1, "agent"), (2, "viewer")] {
+        let who = account(&pool, role, seed).await?;
+        assert_eq!(post_form(&app, NAME_PAGE, &who, &name("0", "X")).await?.0, StatusCode::NOT_FOUND, "{role}");
+    }
+    let admin = account(&pool, "admin", 3).await?;
+    let long = "é".repeat(limits::TOOL_NAME_MAX_CHARS + 1);
+    for (typed, message) in [
+        (long.as_str(), "Texte trop long : Nom de l&#39;outil"),
+        ("a\tb", "caractère non permis : Nom de l&#39;outil"),
+        ("\u{200B}", "caractère non permis : Nom de l&#39;outil"),
+    ] {
+        let (status, html) = post_form(&app, NAME_PAGE, &admin, &name("0", typed)).await?;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(html.contains(message) && html.contains(typed), "{html}");
+        assert!(html.contains(r#"aria-invalid="true" aria-describedby="aide-nom reglage-erreur""#), "{html}");
+    }
+    assert_eq!(post_form(&app, NAME_PAGE, &admin, &name("0", "Premier")).await?.0, StatusCode::OK);
+    let (_, html) = post_form(&app, NAME_PAGE, &admin, &name("1", "Premier")).await?;
+    assert!(html.contains(r#"name="tool_version" value="1""#), "{html}");
+    // Une version illisible n'est jamais celle de la base.
+    assert_eq!(post_form(&app, NAME_PAGE, &admin, &name("illisible", "Second")).await?.0, StatusCode::CONFLICT);
+    let (status, html) = post_form(&app, NAME_PAGE, &admin, &name("0", "Second")).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(html.contains(r#"value="Premier""#) && !html.contains("Second"), "{html}");
+    Ok(())
+}
+
+/// Aucune page n'affiche le nom d'origine sans passer par le réglage ; seul le champ du réglage le montre, en exemple.
+#[test]
+fn ac_p2_t35_every_page_asks_for_the_chosen_name() -> R {
+    let mut seen = 0;
+    for file in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/templates"))? {
+        let path = file?.path();
+        let text = std::fs::read_to_string(&path)?;
+        seen += text.matches("tr.app_name()").count();
+        if !path.ends_with("admin_organisation.html") {
+            assert!(!text.contains("app-name") && !text.contains("Waqf Support"), "{}", path.display());
+        }
+    }
+    assert!(seen > 10, "{seen}");
+    Ok(())
 }

@@ -617,7 +617,7 @@ fn blob_store(test: &str) -> Result<FsBlobStore, Error> {
     Ok(FsBlobStore::open(&dir)?)
 }
 
-/// P2-T32b : la réponse part avec la signature figée sur sa ligne, pas avec le réglage du moment, et la copie est celle
+/// P2-T32b et P2-T35a : la réponse part avec la signature et le nom figés sur sa ligne, pas avec le réglage du moment, et la copie est celle
 /// envoyée même si le réglage a changé entre-temps.
 #[tokio::test]
 async fn ac_p2_t32_sent_and_copy_keep_the_queued_signature() -> TestResult {
@@ -626,9 +626,9 @@ async fn ac_p2_t32_sent_and_copy_keep_the_queued_signature() -> TestResult {
     sqlx::query("UPDATE outbox SET signatures = NULL").execute(&pool).await?;
     sqlx::raw_sql(
         "ALTER TABLE outbox DISABLE TRIGGER outbox_frozen_columns;
-         UPDATE outbox SET signatures = ARRAY['Signature figee', NULL, NULL] WHERE kind = 'send_email';
+         UPDATE outbox SET signatures = ARRAY['Signature figee', NULL, NULL], tool_name = 'Nom fige' WHERE kind = 'send_email';
          ALTER TABLE outbox ENABLE TRIGGER outbox_frozen_columns;
-         UPDATE service_settings SET signature_fr = 'Signature suivante'",
+         UPDATE service_settings SET signature_fr = 'Signature suivante', tool_name = 'Nom suivant'",
     )
     .execute(&pool)
     .await?;
@@ -637,6 +637,7 @@ async fn ac_p2_t32_sent_and_copy_keep_the_queued_signature() -> TestResult {
     let raw = String::from_utf8_lossy(&mail.raw).into_owned();
     assert!(raw.contains("Signature figee") && !raw.contains("Signature suivante"), "{raw}");
     assert!(!raw.contains("\r\nWaqf Support\r\n"), "{raw}");
+    assert!(raw.contains("Nom fige") && !raw.contains("Nom suivant"), "{raw}");
     sqlx::query("UPDATE service_settings SET signature_fr = NULL").execute(&pool).await?;
     let folder = Folder::default();
     assert_eq!(pass(&app, &folder, DUE).await?, copied(1, 0, 0));
