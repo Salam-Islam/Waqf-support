@@ -125,6 +125,8 @@ pub enum Said {
 pub struct View {
     /// Le bloc que cet écran montre, celui que comptent les chiffres (`bot::count`). Après « C'est réglé », la réponse quittée.
     pub block: BlockId,
+    /// Les blocs montrés ici, dans l'ordre ; ni « C'est réglé » ni le formulaire n'en ont un à eux.
+    pub blocks: Vec<BlockId>,
     /// Messages, liens, vidéos, images et articles traversés pour arriver ici, dans l'ordre.
     pub said: Vec<Said>,
     pub body: Body,
@@ -247,7 +249,8 @@ pub fn screens<'a>(
             Screen::Block(at) | Screen::Solved(at) => at.block,
             Screen::Team(origin) => origin.at().block,
         };
-        let view = View { block, said, body, choices };
+        let own = if let Screen::Block(at) = screen { Some(at.block) } else { None };
+        let view = View { block, blocks: passed.into_iter().chain(own).collect(), said, body, choices };
         weight += weigh(&view);
         let images = view.said.iter().filter(|said| matches!(said, Said::Image(..))).count();
         if weight > limits::BOT_TABLE_MAX_BYTES || images > limits::BOT_SCREEN_IMAGES_MAX {
@@ -423,8 +426,8 @@ mod tests {
     /// Le poids à l'octet près : une borne trop basse laisserait passer une page trop lourde.
     #[test]
     fn ac_p5_t4_weight_is_exact() {
-        let one =
-            |body: Body| weigh(&View { block: BlockId::new(2).unwrap(), said: Vec::new(), body, choices: Vec::new() });
+        let block = BlockId::new(2).unwrap();
+        let one = |body: Body| weigh(&View { block, blocks: Vec::new(), said: Vec::new(), body, choices: Vec::new() });
         assert_eq!(one(Body::Team), 296);
         assert_eq!(one(Body::Buttons(says("a\n&"))), 296 + 1 + 16 + 5);
         let cited = |answer, fallback: &str| Word::Answer {
@@ -451,6 +454,7 @@ mod tests {
         let at = At { flow: FlowId::new(1).unwrap(), block: BlockId::new(2).unwrap(), call: None };
         let view = View {
             block: at.block,
+            blocks: Vec::new(),
             said: vec![
                 Said::Text(says("Bien")),
                 Said::Link("L'aide".to_owned(), LinkParts::parse("https://a.org/b").unwrap()),

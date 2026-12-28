@@ -12,6 +12,9 @@
 {%- if expected.is_some() %}
 <p>{{ tr.msg("bot-import-replaces") }}</p>
 {%- endif %}
+{%- if let Some(lock) = lock %}
+{% include "bot_locked.html" %}
+{%- else %}
 <form class="response-form">
 <label for="bot-file">{{ tr.msg("bot-import-file") }}</label>
 <input id="bot-file" type="file" accept=".json,application/json" data-max="{{ max }}">
@@ -21,6 +24,7 @@
 <button class="btn">{{ tr.msg("bot-import-do") }}</button>
 </form>
 <p id="enrol-status" aria-live="polite"></p>
+{%- endif %}
 <section id="bot-imported" tabindex="-1" hidden>
 <p>{{ tr.msg("bot-import-done") }} <a href="/bot">{{ tr.msg("bot-import-see") }}</a></p>
 <h2 id="bot-gaps-title" hidden>{{ tr.msg("bot-import-gaps") }}</h2>

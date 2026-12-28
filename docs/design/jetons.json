@@ -23,6 +23,8 @@
     "ia-fond": "#E3F3F3",
     "fait": "#2B6536",
     "fait-fond": "#E0F0E1",
+    "equipe": "#7A2B5E",
+    "equipe-fond": "#F7E6F0",
     "trait": "#858272",
     "trait-doux": "#E3DED1",
     "outil": "\"Readex Pro\",\"Segoe UI\",system-ui,sans-serif",
@@ -87,6 +89,8 @@
     "ia-fond": "#173A40",
     "fait": "#9BD3A3",
     "fait-fond": "#213A28",
+    "equipe": "#EBAFD3",
+    "equipe-fond": "#43263A",
     "trait": "#7E869C",
     "trait-doux": "#333A4D",
     "ombre": "0 8px 24px rgba(0,0,0,.5)"

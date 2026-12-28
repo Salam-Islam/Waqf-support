@@ -138,3 +138,44 @@ test("ac_p5_t5_preview_shares_its_place_e2e", async ({ page }) => {
   await expect(page.locator("#toile")).toBeVisible();
   await expect(preview).toBeHidden();
 });
+
+test("ac_p5_t7_preview_follows_the_chosen_block_e2e", async ({ page }) => {
+  const problems: string[] = [];
+  page.on("console", (msg) => problems.push(`${msg.type()}: ${msg.text()}`));
+  page.on("pageerror", (error) => problems.push(String(error)));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/bot?version=example");
+  const [preview, panel, frame] = [page.locator(".visiteur"), page.locator("#reglage"), page.frameLocator('iframe[name="apercu"]')];
+  const shown = frame.locator(".ecran:visible");
+  await expect(shown).toHaveAttribute("id", "langue");
+  // Le bloc choisi, puis « Aperçu » : l'écran où le visiteur le lit, marqué dans le dessin ; le clavier reste dans l'éditeur.
+  await page.locator("#bloc-3").click();
+  await page.locator("#cote-apercu").click();
+  await expect(panel).toBeHidden();
+  await expect(preview).toBeVisible();
+  await expect(shown).toHaveAttribute("data-blocs", /(^| )3 /);
+  await expect(page.locator("#bloc-3")).toHaveAttribute("data-vu", "");
+  await expect(page.locator("#cote-bloc")).toBeFocused();
+  await expect(page.locator('.visiteur a[lang="fr"]')).toHaveAttribute("aria-current", "true");
+  // Le visiteur avance : le dessin le suit.
+  await shown.locator(".choix a").first().click();
+  await expect(page.locator("#bloc-3")).not.toHaveAttribute("data-vu", "");
+  await expect(page.locator(".bloc[data-vu]")).not.toHaveCount(0);
+  // « Bloc » rend le panneau, du même bloc.
+  await page.locator("#cote-bloc").click();
+  await expect(page.locator("#fiche-3")).toBeVisible();
+  // Masqué, il laisse la place, et le reste à la page suivante.
+  await page.locator("#reglage-ferme").click();
+  const width = async () => (await page.locator("#toile").boundingBox())!.width;
+  const narrow = await width();
+  await page.locator("#apercu-ferme").click();
+  await expect(preview).toBeHidden();
+  await expect(page.locator("#apercu-montre")).toBeFocused();
+  expect(await width()).toBeGreaterThan(narrow + 300);
+  await page.reload();
+  await expect(preview).toBeHidden();
+  await page.locator("#apercu-montre").click();
+  await expect(preview).toBeVisible();
+  await expect(page.locator("#apercu-montre")).toHaveAttribute("aria-pressed", "true");
+  expect(problems).toEqual([]);
+});
