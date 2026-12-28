@@ -300,7 +300,7 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
   que suivrait un visiteur de cette page (canal site, chemin `/`), par la même décision que la page publique (`bot_page::meets`) et parmi les langues servies, choisi à nouveau quand il change de langue. La page elle-même ne porte aucun texte du bot. Différences avec un vrai
   site : la fenêtre ouvre le bot sans passer par l'accueil du cadre, une phrase remplace le formulaire, et la langue une fois choisie se change par celles du site, pas dans la fenêtre.
 - La page publique `/demo` du site d'essai montre un site fictif avec le bouton, dans trois langues ; elle ne charge que le bot d'exemple et ne
-  crée aucune demande. **Existe** (P5-T4d, `web::contact_page::demo`) : 404 sans `bot_source = "example"` et `widget_enabled`. Le cadre ouvert
+  crée aucune demande. **Existe** (P5-T4d, `web::contact_page::demo`) : 404 sans `bot_source = "example"` et formulaire ouvert. Le cadre ouvert
   depuis elle remplace le formulaire par une page sans champ ni script d'envoi.
 
 ## 10. Droits

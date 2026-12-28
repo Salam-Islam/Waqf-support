@@ -1143,6 +1143,8 @@ pub const SETTINGS_FORM_MAX_BYTES: usize = KIB;
 pub const ORGANISATION_FORM_MAX_BYTES: usize = 16 * KIB;
 /// Formulaire du nom de l'outil : au plus 12 octets par caractère une fois encodé.
 pub const TOOL_NAME_FORM_MAX_BYTES: usize = KIB;
+/// Formulaire du formulaire de contact (P2-T37a) : une liste pleine de domaines jetables y tient.
+pub const PUBLIC_FORM_MAX_BYTES: usize = 512 * KIB;
 /// Page d'invitation (P5-T14d2b4) : liens vivants montrés au plus.
 pub const OPEN_INVITATIONS_MAX: u16 = 100;
 /// Annonces d'équipe par email (P5-T14e1) : une annonce pas encore partie après ce délai est abandonnée (elle

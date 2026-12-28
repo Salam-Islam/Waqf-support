@@ -1,5 +1,15 @@
 {% extends "page.html" %}
 {% block title %}{{ tr.msg("public-title") }} · {% endblock %}
+{% macro marks(name) %}{% if self.wrong(name) %} aria-invalid="true"{% endif %} aria-describedby="aide-{{ name }}{% if self.wrong(name) %} erreur-formulaire{% endif %}{% if name == "open" && missing.is_some() %} manque{% endif %}"{% endmacro %}
+{% macro said(notice, id) %}
+{%- if let Some(n) = notice %}
+{%- if n.is_error() %}
+<p role="alert" id="{{ id }}" class="form-error" tabindex="-1" autofocus dir="auto">{{ n.text(tr) }}</p>
+{%- else %}
+<p role="status" class="fait">{{ n.text(tr) }}</p>
+{%- endif %}
+{%- endif %}
+{% endmacro %}
 {% block main %}
 <header class="page-tete">
 <div>
@@ -9,13 +19,7 @@
 </header>
 <section id="centre-aide">
 <h2>{{ tr.msg("rail-kb") }}</h2>
-{%- if let Some(n) = notice %}
-{%- if n.is_error() %}
-<p role="alert" id="erreur-aide" class="form-error" tabindex="-1" autofocus dir="auto">{{ tr.msg(n.key()) }}</p>
-{%- else %}
-<p role="status" class="fait">{{ tr.msg(n.key()) }}</p>
-{%- endif %}
-{%- endif %}
+{% call said(self.said(Part::Help), "erreur-aide") %}{% endcall %}
 <form class="reglages-form" hx-post="/admin/public/help" hx-sync="this:drop" hx-target="#centre-aide" hx-select="#centre-aide" hx-swap="outerHTML">
 <input type="hidden" name="help_version" value="{{ help_version }}">
 <fieldset aria-describedby="aide-help">
@@ -30,5 +34,39 @@
 {%- endif %}
 <p><button class="button-neutral">{{ tr.msg("public-help-save") }}</button></p>
 </form>
+</section>
+<section id="formulaire">
+<h2>{{ tr.msg("hub-form") }}</h2>
+{% call said(self.said(Part::Form), "erreur-formulaire") %}{% endcall %}
+<p>{{ tr.msg("public-form-intro") }}</p>
+{%- if let Some(why) = missing %}
+<p id="manque">{{ why.text(tr) }}{% if let Notice::Policy = why %} <a href="/admin/organisation#confidentialite">{{ tr.msg("org-policy") }}</a>{% endif %}</p>
+{%- endif %}
+<form class="reglages-form" hx-post="/admin/public/form" hx-sync="this:drop" hx-target="#formulaire" hx-select="#formulaire" hx-swap="outerHTML">
+<input type="hidden" name="form_version" value="{{ form.version }}">
+<label><input type="checkbox" name="open" value="1"{% if form.open %} checked{% endif %}{% if locked %} disabled{% endif %}{% call marks("open") %}{% endcall %}> {{ tr.msg("public-form-open") }}</label>
+<p class="hint" id="aide-open">{{ tr.msg("public-form-open-hint") }}{% if !owner %} {{ tr.msg("public-owner") }}{% endif %}</p>
+<label>{{ tr.msg("public-mailbox") }}
+<select name="mailbox" dir="ltr"{% call marks("mailbox") %}{% endcall %}>
+<option value="">{{ tr.msg("public-mailbox-none") }}</option>
+{%- for (address, live) in mailboxes %}
+<option value="{{ address }}"{% if *address == form.mailbox %} selected{% endif %}>{{ address }}{% if !live %} {{ tr.msg("public-mailbox-out") }}{% endif %}</option>
+{%- endfor %}
+</select></label>
+<p class="hint" id="aide-mailbox">{{ tr.msg("public-mailbox-hint") }}</p>
+<label>{{ tr.msg("public-sites") }}
+<textarea name="sites" rows="3" dir="ltr" spellcheck="false" autocomplete="off"{% call marks("sites") %}{% endcall %}>{{ form.sites }}</textarea></label>
+<p class="hint" id="aide-sites">{{ tr.with("public-sites-hint", limits::WIDGET_ORIGINS_MAX) }}</p>
+<label>{{ tr.msg("public-disposable") }}
+<textarea name="disposable" rows="3" dir="ltr" spellcheck="false" autocomplete="off"{% call marks("disposable") %}{% endcall %}>{{ form.disposable }}</textarea></label>
+<p class="hint" id="aide-disposable">{{ tr.msg("public-disposable-hint") }}</p>
+<p><button>{{ tr.msg("public-form-save") }}</button></p>
+</form>
+{%- if open %}
+<h3>{{ tr.msg("public-button") }}</h3>
+<p>{{ tr.msg("public-button-help") }}</p>
+<pre dir="ltr"><code>&lt;script src="{{ origin }}/w/v1/button.js" defer&gt;&lt;/script&gt;</code></pre>
+<p><a href="/w/v1/form?lang={{ tr.lang() }}" target="_blank" rel="noopener">{{ tr.msg("public-form-see") }}</a></p>
+{%- endif %}
 </section>
 {% endblock %}

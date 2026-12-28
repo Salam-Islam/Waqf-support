@@ -41,18 +41,18 @@ struct Entry {
 
 /// 202, sans numéro, que l'entrée soit neuve ou déjà rangée ; le remerciement est dans la page.
 pub(crate) async fn submit(State(state): State<AppState>, peer: Peer, headers: HeaderMap, body: Body) -> Response {
-    let Some(desk) = &state.contact_form else { return StatusCode::NOT_FOUND.into_response() };
+    let Some(desk) = state.desk() else { return StatusCode::NOT_FOUND.into_response() };
     if headers.get(ORIGIN).is_none_or(|from| from != state.settings.public_origin.as_str()) {
         return forbidden();
     }
     let mut parts = body.into_data_stream();
-    let done = match desk.entries.pass(&state, &headers, peer) {
-        Ok(network) => in_time(receive(&state, desk, &headers, network, &mut parts)).await,
+    let done = match desk.entries().pass(&state, &headers, peer) {
+        Ok(network) => in_time(receive(&state, &desk, &headers, network, &mut parts)).await,
         Err(no) => Err(no),
     };
     spent(&mut parts, &done).await;
     let done = done.map(|()| (StatusCode::ACCEPTED, Json(json!({ "status": "received" }))).into_response());
-    finish(&state, desk, &headers, done)
+    finish(&state, &desk, &headers, done)
 }
 
 async fn receive(
@@ -76,12 +76,12 @@ async fn receive(
         ListRefusal::Proof(_) => No::Challenge,
     })?;
     let now = state.clock.now();
-    if !desk.entries.has_room(&network, now) {
+    if !desk.entries().has_room(&network, now) {
         return Err(No::TooMany);
     }
     match store::bot_lists::send(&state.pool, &entry, &key, now).await.map_err(failed)? {
         Sent::Created => {
-            desk.entries.count(network, now);
+            desk.entries().count(network, now);
             if let Err(error) = store::contact_form::purge(&state.pool, now).await {
                 tracing::warn!(%error, "listes sans demande : défis échus non oubliés");
             }

@@ -16,7 +16,6 @@ use store::conversation::RepoError;
 use store::service_settings::{SaveError, Saved, organisation, save_organisation, save_tool_name, tool_name};
 
 use crate::admin_settings::{field, internal};
-use crate::contact_form::Desk;
 use crate::inbox::Nav;
 use crate::session::Signed;
 use crate::{AppState, assets, i18n, privacy_page, render, with_nav};
@@ -175,24 +174,22 @@ pub(crate) async fn save(
         backup_days: field(&form, "backup_days"),
         outside_eu: !field(&form, "outside_eu").is_empty(),
     };
-    let needed = state.contact_form.as_deref().is_some_and(Desk::needs_our_notice);
-    let new = match Organisation::parse(&typed) {
-        Ok(None) if needed => Err(Notice::Needed),
-        Ok(new) => Ok(new),
-        Err((name, error)) => Err(Notice::Wrong(name, error)),
+    let refuse = async |notice, typed| {
+        let (code, draft) = (StatusCode::UNPROCESSABLE_ENTITY, Some(Draft::Organisation(seen, typed)));
+        show(&state, &headers, &principal, code, Some((Part::Policy, notice)), draft).await
     };
-    let new = match new {
+    let new = match Organisation::parse(&typed) {
         Ok(new) => new,
-        Err(notice) => {
-            let (code, draft) = (StatusCode::UNPROCESSABLE_ENTITY, Some(Draft::Organisation(seen, typed)));
-            return show(&state, &headers, &principal, code, Some((Part::Policy, notice)), draft).await;
-        }
+        Err((name, error)) => return refuse(Notice::Wrong(name, error), typed).await,
     };
     let saved = async {
         let mut conn = state.pool.acquire().await?;
-        save_organisation(&mut conn, &cap, new.as_ref(), seen, state.clock.now()).await
+        save_organisation(&mut conn, &cap, (new.as_ref(), &state.door.server()), seen, state.clock.now()).await
     };
-    outcome(&state, &headers, &principal, Part::Policy, saved.await).await
+    match saved.await {
+        Err(SaveError::Policy) => refuse(Notice::Needed, typed).await,
+        saved => outcome(&state, &headers, &principal, Part::Policy, saved).await,
+    }
 }
 
 /// La page après un enregistrement.

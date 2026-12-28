@@ -320,15 +320,12 @@ async fn ac_p1_t16_turned_off_writes_nothing_and_stops_the_queue() -> R<()> {
 /// adresse ni sujet.
 #[tokio::test]
 async fn ac_p1_t16_failed_ack_leaves_the_request_alone() -> R<()> {
-    let (pool, _db) = testkit::db::fresh().await?;
     for (test, failure, code) in [
         ("refus", SendFailure::Permanent { code: Some(550) }, "smtp_permanent:550"),
         ("inconnu", SendFailure::Unknown, "unknown_result"),
     ] {
-        sqlx::raw_sql("TRUNCATE mailboxes, conversations, contacts, outbox, inbound_emails, email_meta CASCADE")
-            .execute(&pool)
-            .await?;
-        let mut f = Fixture::new(pool.clone(), test).await?;
+        let (pool, _db) = testkit::db::fresh().await?;
+        let mut f = Fixture::new(pool, test).await?;
         f.receive(MailFolder::Inbox, simple("nadia@example.net"), AutoAcks::On).await?;
         let before = f.request().await?;
         let fake = Fake::failing(failure);

@@ -1,7 +1,7 @@
 # Intégrer le formulaire de contact (P3-T4)
 
-Le formulaire est **éteint par défaut**. Tant que `widget_enabled` est absent, ses adresses répondent 404 et aucun bouton
-n'apparaît. Seul le propriétaire l'allume (réglages et conditions : `docs/OPERATIONS.md` §2).
+Le formulaire est **éteint par défaut** : ses adresses répondent 404 et aucun bouton n'apparaît. Seul un propriétaire l'ouvre, dans
+« Réglages », « Site public » (conditions : `docs/OPERATIONS.md` §2). La page donne la ligne à copier.
 
 Dans ce qui suit, `https://<outil>` est l'adresse de l'outil de support.
 
@@ -12,7 +12,7 @@ Dans ce qui suit, `https://<outil>` est l'adresse de l'outil de support.
 ```
 
 - Le bouton « Aide » ouvre un accueil court : bulletins en cours, recherche du centre d'aide, « Écrire à l'équipe ».
-- Le site doit figurer dans `widget_origins` (origine exacte, sans chemin).
+- Le site doit figurer dans « Sites qui peuvent montrer le formulaire » (adresse exacte, sans chemin).
 - Sans `type="module"` ni attribut `integrity`.
 - Langue : `data-lang="ar"` sur la balise, sinon `<html lang>`, sinon le navigateur (français, arabe, anglais).
 - Si le site a une CSP : ajouter `https://<outil>` à `script-src` et à `frame-src`.

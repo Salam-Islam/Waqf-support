@@ -5,7 +5,7 @@ use domain::auth::AuthservId;
 use domain::ids::MailboxId;
 use domain::limits;
 use domain::mailbox::SecretName;
-use sqlx::PgPool;
+use sqlx::{PgExecutor, PgPool};
 
 #[derive(Debug, thiserror::Error)]
 pub enum MailboxError {
@@ -54,6 +54,13 @@ pub struct MailboxConfig {
 pub async fn is_live(pool: &PgPool, address: &EmailAddress) -> Result<bool, MailboxError> {
     let live = "SELECT EXISTS (SELECT 1 FROM mailboxes WHERE address = $1::citext AND enabled AND send_mode = 'live')";
     Ok(sqlx::query_scalar(live).bind(address.as_str()).fetch_one(pool).await?)
+}
+
+/// Les adresses des boîtes en service, dans l'ordre alphabétique.
+pub async fn live(db: impl PgExecutor<'_>) -> Result<Vec<String>, MailboxError> {
+    let most = i64::try_from(limits::MAX_MAILBOXES).unwrap_or(i64::MAX);
+    let live = "SELECT address::text FROM mailboxes WHERE enabled AND send_mode = 'live' ORDER BY address LIMIT $1";
+    Ok(sqlx::query_scalar(live).bind(most).fetch_all(db).await?)
 }
 
 type Row = (String, String, Option<String>, Option<String>, String, i32, String, String, Option<String>, String, bool);
