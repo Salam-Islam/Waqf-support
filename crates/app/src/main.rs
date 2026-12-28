@@ -744,6 +744,11 @@ async fn settle_unknown(
     Exit::Stopped
 }
 
+/// Un envoi en cours s'arrête quand l'outil s'arrête, ou quand l'écran ne le permet plus (P2-T37b).
+fn halts(stopping: bool, allowed: bool) -> bool {
+    stopping || !allowed
+}
+
 /// Envoi des réponses (P1-T9b2b) : une ligne de l'outbox à la fois, jusqu'à `OUTBOX_BATCH_MAX` par cycle, puis une pause.
 /// Les annonces d'équipe (P5-T14e1b) partent dans la même boucle, avant les réponses : une alerte de
 /// sécurité n'attend pas une boîte lente (leur alerte est dans `jobs::notices`).
@@ -780,7 +785,7 @@ async fn send_replies(
             verdict.clear();
             return;
         }
-        let quiet = || stop.stopping() || !live.serves_team();
+        let quiet = || halts(stop.stopping(), live.serves_team());
         let notices = jobs::notices::run_batch(&pool, &origin, &prefix, &open, &web::SystemClock, quiet);
         let (timed, sent) = jobs::pass_log::watch(Task::Notices, notices).await;
         match sent {
@@ -791,7 +796,7 @@ async fn send_replies(
             }
         }
         // Relu avant chaque email : éteindre à l'écran arrête l'envoi tout de suite. Les baux échus, eux, sont toujours classés.
-        let stopping = || stop.stopping() || off();
+        let stopping = || halts(stop.stopping(), !off());
         let replies =
             jobs::outbox::run_batch(&pool, keys.signer(), &prefix, blobs.as_ref(), &open, &web::SystemClock, stopping);
         let (timed, sent) = jobs::pass_log::watch(Task::Sending, replies).await;
@@ -831,7 +836,7 @@ async fn send_acks(
         if !live.outgoing().acks() {
             return;
         }
-        let (signer, stopping) = (keys.signer(), || stop.stopping() || !live.outgoing().acks());
+        let (signer, stopping) = (keys.signer(), || halts(stop.stopping(), live.outgoing().acks()));
         if let Err(error) =
             jobs::ack::run_batch(&pool, signer, &prefix, &links, &open, &web::SystemClock, stopping).await
         {
@@ -2283,6 +2288,12 @@ mod tests {
         stop.send(true)?;
         assert_eq!(task.await?, super::Exit::Stopped);
         Ok(())
+    }
+
+    #[test]
+    fn ac_p2_t37_sending_halts_when_asked_or_switched_off() {
+        assert!(!super::halts(false, true));
+        assert!(super::halts(true, true) && super::halts(false, false) && super::halts(true, false));
     }
 
     /// P2-T37b : la tâche des accusés n'en prend aucun quand l'écran ne laisse partir que les réponses, et les prend sinon.
