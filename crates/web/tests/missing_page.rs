@@ -121,3 +121,34 @@ async fn ac_p1_t22_unknown_address_reveals_nothing() -> R<()> {
     }
     Ok(())
 }
+
+/// Droit refusé (AC-NAV-5) : la page le dit, dans la langue du navigateur ; un script garde sa réponse vide.
+#[tokio::test]
+async fn ac_p1_t22_refused_screen_says_so_instead_of_blank_page() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let cookie = signed_in(&pool).await?;
+    sqlx::query("UPDATE agents SET role = 'viewer'").execute(&pool).await?;
+    let file = "/c/WS-1/a/00000000-0000-4000-8000-000000000000";
+    for (language, title) in [("fr", "Accès refusé"), ("en", "Access denied"), ("ar", "الدخول غير مسموح")]
+    {
+        let headers = [("accept", HTML), ("accept-language", language), ("cookie", cookie.as_str())];
+        let (status, cache, set, html) = get(&app, file, &headers).await?;
+        assert_eq!((status, cache.as_str(), set), (StatusCode::FORBIDDEN, "no-store", false));
+        assert!(html.contains(&format!("<h1>{title}</h1>")), "{html}");
+        assert!(html.contains(&format!("<html lang=\"{language}\"")) && html.contains("<a href=\"/\">"), "{html}");
+        assert!(!html.contains("<script") && !html.contains("Aicha"), "{html}");
+    }
+    for headers in
+        [&[("cookie", cookie.as_str())][..], &[("accept", HTML), ("hx-request", "true"), ("cookie", cookie.as_str())]]
+    {
+        let (status, _, _, body) = get(&app, file, headers).await?;
+        assert_eq!((status, body.as_str()), (StatusCode::FORBIDDEN, ""), "{headers:?}");
+    }
+    // Un envoi refusé par la protection CSRF n'est pas un droit manquant : la page ne le remplace pas.
+    let post = Request::post("/c/WS-1/note").header("accept", HTML).header("cookie", cookie.as_str());
+    let res = app.clone().oneshot(post.body(Body::empty())?).await?;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    assert_eq!(to_bytes(res.into_body(), 1 << 16).await?.len(), 0);
+    Ok(())
+}
