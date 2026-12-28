@@ -178,7 +178,7 @@ impl Letter {
 
     /// L'espace ou le retour à la ligne dû ; l'espace n'est en gras qu'entre deux mots en gras.
     fn place(&mut self, strong: bool) {
-        if std::mem::take(&mut self.cell) && self.line_chars > 0 {
+        if std::mem::take(&mut self.cell) {
             if self.line_chars > CELL_JOIN_MAX_CHARS {
                 self.end_line();
             } else {
@@ -292,7 +292,7 @@ impl Letter {
             "a" => {
                 self.close_link();
                 if !closes && let Some(url) = attribute(tag, "href") {
-                    self.link = Some(Link { url, gap: std::mem::take(&mut self.gap), ..Link::default() });
+                    self.link = Some(Link { url, ..Link::default() });
                 }
             }
             "img" => {

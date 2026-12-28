@@ -129,6 +129,8 @@ fn ac_p1_t23_letter_link_shows_where_it_goes() {
     ] {
         assert_eq!(read(html), expected, "{html}");
     }
+    // Un `>` écrit tel quel entre guillemets ne ferme pas la balise.
+    assert_eq!(written(&blocks("<p title=\"x > y\">z</p>", true)), "z");
     let warned = blocks("<a href=\"https://b.example/long\">Ouvrir</a>", false);
     assert_eq!(written(&warned), "Ouvrir \u{2066}b.example\u{2069}");
 }
@@ -158,6 +160,13 @@ fn ac_p1_t23_letter_lines_and_lists() {
             "**Ville Adhan Iqama**\n\nIci – 6 h",
         ),
         ("<table><tr><td>a</td><td>&nbsp;</td><td>b</td></tr></table>", "a b"),
+        ("<table><tr><th>A</th></tr></table><table><tr><td>a</td><td></td><td>b</td></tr></table>", "**A**\n\na b"),
+        ("<img alt=\"Logo\"> a", "Logo a"),
+        // Une longue adresse compte dans la ligne qu'une cellule continue.
+        (
+            "<table><tr><td>https://b.example/une-adresse-de-plus-de-quarante</td><td>b</td></tr></table>",
+            "<https://b.example/une-adresse-de-plus-de-quarante>\nb",
+        ),
         // Deux colonnes de texte ne se lisent pas bout à bout.
         (
             "<table><tr><td>Une première colonne de texte assez longue</td><td>La seconde</td></tr></table>",
@@ -180,6 +189,16 @@ fn ac_p1_t23_letter_lines_and_lists() {
 /// Les mots repères (`q12q`) de `text`, dans l'ordre.
 fn marks(text: &str) -> Vec<&str> {
     text.split('q').filter(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())).collect()
+}
+
+/// Un texte continu est un seul morceau.
+#[test]
+fn ac_p1_t23_letter_text_is_one_piece() {
+    let text = Inline::Text("a b c ".to_owned());
+    assert_eq!(
+        blocks("a b <i>c</i> <b>d</b>", true),
+        [Block::Paragraph(vec![vec![text, Inline::Bold("d".to_owned())]])]
+    );
 }
 
 proptest! {
