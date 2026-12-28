@@ -884,8 +884,16 @@ pub const AI_SUMMARY_EXCERPT_CHARS: usize = 80;
 pub const AI_SUMMARY_LINE_MIN_CHARS: usize = 25;
 /// IA : mots de suite communs à nos consignes et à un brouillon qui font une consigne recopiée.
 pub const AI_RULES_ECHO_WORDS: usize = 8;
-/// IA : réponses de la bibliothèque comparées à une question, au plus, les plus récemment vérifiées d'abord.
+/// IA : réponses comparées à une question, et fiches lues pour le sommaire, au plus, les plus récemment vérifiées d'abord.
 pub const AI_SOURCES_SCANNED_MAX: usize = 500;
+/// IA (ADR 0025) : article donné en une seule fiche jusqu'à cette taille, en caractères ; au-delà, une fiche par section.
+/// Trois fiches de cette taille tiennent d'ordinaire à côté du sommaire dans le profil local.
+pub const AI_ARTICLE_WHOLE_MAX_CHARS: usize = 3_000;
+/// IA : une section avec ses introductions et les encadrés de l'article, en caractères au plus ; plus longue, elle n'est
+/// pas une source, et l'équipe le sait.
+pub const AI_SECTION_MAX_CHARS: usize = 6_000;
+/// IA : titres qui découpent un article, au plus ; au-delà, l'article n'est pas une source.
+pub const AI_ARTICLE_SECTIONS_MAX: usize = 50;
 /// IA : part de la question (en rareté des mots) qu'une réponse doit contenir pour être une source, en pour cent ; en
 /// dessous, l'IA s'abstient.
 pub const AI_SOURCE_MIN_SHARE_PERCENT: u32 = 30;

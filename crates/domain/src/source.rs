@@ -1,25 +1,130 @@
 //! Sources validées de l'IA (AI §3, P6-T2) : ce qu'une personne habilitée a écrit et publié, jamais un ticket. Une source
-//! n'existe qu'avec un texte de la bibliothèque (`ResponseText`), donc jamais avec le texte brut d'un message. Ce module
-//! prépare aussi les mots d'une question ; la recherche est dans `store::sources`, l'assemblage dans `ai::context`.
+//! n'existe qu'avec une réponse de la bibliothèque, une page du centre d'aide ou un bulletin, jamais avec le texte brut d'un
+//! message. Ce module prépare aussi les mots d'une question ; la recherche est dans `store::sources`, l'assemblage dans `ai::context`.
 
+use std::fmt;
+
+use crate::article::{ArticleTitle, ArticleVersion};
+use crate::bulletin::BulletinText;
 use crate::response::{ResponseText, ResponseTitle};
 use crate::search::normalize;
-use crate::{Locale, ResponseId, limits};
+use crate::{ArticleId, BulletinId, Locale, ResponseId, limits};
 
-/// Type et identifiant d'une source. Les articles du centre d'aide (P4) auront leur variante quand ils existeront.
+/// Type et identifiant d'une source, ou d'une section d'article ; son texte (`Display`) est ce que le modèle cite.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceId {
     /// Réponse publique et active de la bibliothèque.
     Response(ResponseId),
+    /// Page en ligne du centre d'aide. `section` : numéro donné par `kb::article_sections` ; `None` : la page entière.
+    Article { id: ArticleId, version: ArticleVersion, section: Option<u16> },
+    /// Bulletin montré au public.
+    Bulletin(BulletinId),
 }
 
-/// Une source dans une langue, entière (jamais découpée).
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl fmt::Display for SourceId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Response(id) => write!(f, "{}", id.as_uuid()),
+            Self::Bulletin(id) => write!(f, "{}", id.as_uuid()),
+            Self::Article { id, section: None, .. } => write!(f, "{}", id.as_uuid()),
+            Self::Article { id, section: Some(section), .. } => write!(f, "{}#{section}", id.as_uuid()),
+        }
+    }
+}
+
+/// Un article entier ou une de ses sections, préparé par `kb::article_sections`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ArticlePart {
+    /// Titres qui mènent à la section, du plus général au plus précis ; vide pour l'article entier.
+    pub heading: String,
+    /// Ce que le modèle lit : introductions, section et encadrés.
+    pub text: String,
+    /// Ce qui appartient à la section seule : dit son sujet au sommaire.
+    pub own: String,
+}
+
+/// Une source dans une langue. Seuls ces constructeurs en font une : son texte vient donc d'un type que l'équipe publie.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Source {
-    pub id: SourceId,
-    pub lang: Locale,
-    pub title: ResponseTitle,
-    pub text: ResponseText,
+    id: SourceId,
+    lang: Locale,
+    title: String,
+    text: String,
+    subject: Option<String>,
+}
+
+/// La taille seulement : un texte ne part pas au journal.
+impl fmt::Debug for Source {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Source({}, {}, {} octets)", self.id, self.lang, self.text.len())
+    }
+}
+
+impl Source {
+    #[must_use]
+    pub fn response(id: ResponseId, lang: Locale, title: &ResponseTitle, text: &ResponseText) -> Self {
+        let (title, text) = (title.as_str().to_owned(), text.authored());
+        Self { id: SourceId::Response(id), lang, title, text, subject: None }
+    }
+
+    #[must_use]
+    pub fn article(
+        (id, version, section): (ArticleId, ArticleVersion, Option<u16>),
+        lang: Locale,
+        title: &ArticleTitle,
+        part: ArticlePart,
+    ) -> Self {
+        let title = match part.heading.as_str() {
+            "" => title.as_str().to_owned(),
+            heading => format!("{} › {heading}", title.as_str()),
+        };
+        Self { id: SourceId::Article { id, version, section }, lang, title, text: part.text, subject: Some(part.own) }
+    }
+
+    /// Le titre dit au modèle que c'est un incident en cours : le texte du bulletin ne le dit pas toujours.
+    #[must_use]
+    pub fn bulletin(id: BulletinId, lang: Locale, text: &BulletinText) -> Self {
+        let title = format!("Incident en cours : {}", text.title.as_str());
+        let mut body = text.message.as_str().to_owned();
+        if let Some(workaround) = &text.workaround {
+            body.push('\n');
+            body.push_str(workaround.as_str());
+        }
+        Self { id: SourceId::Bulletin(id), lang, title, text: body, subject: None }
+    }
+
+    #[must_use]
+    pub fn id(&self) -> SourceId {
+        self.id
+    }
+
+    #[must_use]
+    pub fn lang(&self) -> Locale {
+        self.lang
+    }
+
+    #[must_use]
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    /// Le texte donné au modèle, entier.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Le texte dont le sommaire montre le début : celui de la section, sans l'introduction de l'article.
+    #[must_use]
+    pub fn subject(&self) -> &str {
+        self.subject.as_deref().unwrap_or(&self.text)
+    }
+
+    /// Une partie d'un article, à annoncer comme un extrait (ADR 0025).
+    #[must_use]
+    pub fn is_extract(&self) -> bool {
+        matches!(self.id, SourceId::Article { section: Some(_), .. })
+    }
 }
 
 /// Mots utiles d'une question déjà masquée, sans ses repères (`ai::context::Question::words`) : normalisés comme le texte cherché (`search::normalize`), distincts, sans mot vide de

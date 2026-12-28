@@ -21,20 +21,23 @@ pub struct Summary {
     left_out: usize,
 }
 
-/// Ordre de création : les identifiants (UUID v7) commencent par leur date.
-fn created(id: SourceId) -> u128 {
+/// Ordre de création : les identifiants (UUID v7) commencent par leur date. Les sections d'un article se suivent. Les
+/// bulletins, qui ne durent pas, viennent après tout le reste : leur départ ne fait relire que la fin.
+fn created(id: SourceId) -> (bool, u128, Option<u16>) {
     match id {
-        SourceId::Response(id) => id.as_uuid().as_u128(),
+        SourceId::Response(id) => (false, id.as_uuid().as_u128(), None),
+        SourceId::Article { id, section, .. } => (false, id.as_uuid().as_u128(), section),
+        SourceId::Bulletin(id) => (true, id.as_uuid().as_u128(), None),
     }
 }
 
 /// Titre, puis le début du texte tel qu'il s'affiche, sur une seule ligne et sans chevron.
 fn line(card: &Source) -> String {
-    let text = visible(&card.text.authored());
+    let text = visible(card.subject());
     let telling = |line: &&str| line.chars().count() >= limits::AI_SUMMARY_LINE_MIN_CHARS;
     let start = text.lines().find(telling).or_else(|| text.lines().next()).unwrap_or_default();
     let start: String = start.chars().take(limits::AI_SUMMARY_EXCERPT_CHARS).collect();
-    format!("{} : {}", card.title.as_str(), start.trim()).chars().map(neutral).collect()
+    format!("{} : {}", card.title(), start.trim()).chars().map(neutral).collect()
 }
 
 impl Summary {
@@ -50,7 +53,7 @@ impl Summary {
             let cost = widest + weight(&line);
             if spent + cost <= profile.summary_max_chars() {
                 spent += cost;
-                kept.push((card.id, line));
+                kept.push((card.id(), line));
             }
         }
         kept.sort_by_key(|(id, _)| created(*id));
@@ -113,15 +116,15 @@ mod tests {
     fn ac_p6_t2_choice_is_numbers_of_the_summary_only() -> Result<(), Box<dyn std::error::Error>> {
         let allowed = AllowedLinks::parse(&["example.org/aide"])?;
         let card = |n: u32| -> Result<Source, Box<dyn std::error::Error>> {
-            Ok(Source {
-                id: SourceId::Response(ResponseId::parse(&format!("0190a8f0-0000-7000-8000-{n:012x}"))?),
-                lang: Locale::parse("fr")?,
-                title: ResponseTitle::parse("Titre")?,
-                text: ResponseText::parse("Texte", TextKind::Common, &allowed)?,
-            })
+            Ok(Source::response(
+                ResponseId::parse(&format!("0190a8f0-0000-7000-8000-{n:012x}"))?,
+                Locale::parse("fr")?,
+                &ResponseTitle::parse("Titre")?,
+                &ResponseText::parse("Texte", TextKind::Common, &allowed)?,
+            ))
         };
         let cards = (1..=6).map(card).collect::<Result<Vec<_>, _>>()?;
-        let ids: Vec<SourceId> = cards.iter().map(|card| card.id).collect();
+        let ids: Vec<SourceId> = cards.iter().map(|card| card.id()).collect();
         let summary = Summary::build(&Profile::local(), "Consignes.", &cards);
         assert_eq!(
             summary.chosen(r#"{"fiches": [6, 1, 6]}"#),

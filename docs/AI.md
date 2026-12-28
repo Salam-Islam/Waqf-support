@@ -43,14 +43,14 @@ Batch : −50 %. Bedrock régional (EU) : +10 %.
 ## 3. Construction du contexte : le sommaire des fiches (ADR 0029)
 
 ```
-1. Fiches au sommaire = publiques ∧ actives ∧ vérifiées depuis le délai réglé   (store::sources::cards)
+1. Fiches au sommaire = réponses et articles en ligne ∧ vérifiés depuis le délai réglé, bulletins en cours   (store::sources::cards)
 2. Début stable = consignes + une ligne par fiche, dans l'ordre de création     (ai::summary::Summary)
 3. Demande masquée → le modèle rend {"fiches": [numéros]}, ou une liste vide     (ai::draft::choose)
 4. Texte des 3 premières fiches, relues en base, dans la même conversation      (store::sources::chosen)
 5. Brouillon en JSON, vérifié (§4)                                               (ai::draft::write)
 ```
 
-**Existe (P6-T2b1), rien ne l'appelle encore** :
+**Existe (P6-T2b1, P6-T2b2), rien ne l'appelle encore** :
 - **Une ligne** : numéro, titre, puis les 80 premiers caractères de la première ligne d'au moins 25 caractères (sinon la première), tels
   qu'ils s'affichent, dans la langue d'origine de la fiche, chevrons neutralisés. Consignes et sommaire : trois quarts de la requête au
   plus (local : 40 500 caractères). Une ligne qui ne tient pas est laissée de côté et comptée (`Summary::left_out`) ; les fiches les plus
@@ -60,12 +60,25 @@ Batch : −50 %. Bedrock régional (EU) : +10 %.
 - **Relecture en base** : une fiche archivée, réservée aux agents ou dépassée depuis le sommaire manque, et la suivante prend sa place.
 - **Délai de fraîcheur** : donné par l'appelant (réglage à l'écran avec P6-T5b2) ; `Cards::stale` compte les fiches écartées, et `Cards::unread` celles au-delà
   de 500, pas lues.
-- **Prévu** : articles du centre d'aide par sections et bulletins actifs (P6-T2b2), fiches « après action » écartées (P6-T2b3).
+- **Articles du centre d'aide** (P6-T2b2) : la version en ligne de l'original, dans sa période, même si les pages publiques sont éteintes. Vérifié le
+  jour de sa publication ou du dernier « toujours juste ». Un original retiré emporte ses traductions.
+- **Découpage** (`kb::article_sections`) : un article de 3 000 caractères au plus, ou sans titre, fait une seule fiche. Sinon une fiche par section, du
+  titre au titre suivant (niveaux 1 à 3) : titre « Article › Chapitre › Section », introductions au-dessus d'elle et tous les encadrés (citations) de
+  l'article, annoncée « (extrait) ». Son début au sommaire est le sien, pas l'introduction. Au-delà de 6 000 caractères, une fiche n'existe pas ;
+  au-delà de 50 morceaux, l'article non plus : comptés (`Cards::too_long`), jamais coupés. Une image devient son texte de remplacement, un lien interne son
+  libellé.
+- **Langue d'un article** : celle demandée, sinon l'anglais, sinon l'original ; une traduction seulement si elle traduit le texte en ligne et, pour une
+  section, si elle a les mêmes titres aux mêmes niveaux. Un article republié entre le sommaire et la rédaction manque : ses numéros peuvent désigner un
+  autre texte.
+- **Bulletins en cours** (`store::bulletins::served`) : placés d'abord, écrits à la fin du sommaire (leur départ ne fait relire que la fin), titrés
+  « Incident en cours ». Le délai de fraîcheur ne les touche pas : ils ont leur propre fin.
+- **Citation** : `source_id` est l'identifiant de la réponse, de la page ou du bulletin, suivi de `#` et du numéro pour une section.
+- **Prévu** : fiches « après action » écartées (P6-T2b3) ; produit et version de l'application d'un article (à donner avec P6-T5b2).
 
 **Existe (P6-T2a, sans écran, rien ne l'appelle encore)**. La recherche par mots partira quand le sommaire sera branché et mesuré :
 - **Sources** (`store::sources::find`) : seulement les réponses de la bibliothèque **publiques et actives**, que seul qui gère les réponses
   partagées peut écrire. Une réponse réservée aux agents (tout agent en crée), archivée ou une ancienne révision n'est jamais une source ; ni
-  un ticket : `domain::source::Source` n'accepte qu'un texte de la bibliothèque (`ResponseText`). Articles et bulletins : P6-T2b2.
+  un ticket : `domain::source::Source` ne se construit que d'une réponse, d'une page ou d'un bulletin. Cette recherche ne lit ni article ni bulletin.
 - **Recherche** : les mots utiles de la question **masquée**, repères retirés (`ai::context::Question::words` ; 24 au plus, sans chiffre, trois lettres au moins, sans mots vides, sans particules arabes collées ni
   pluriel simple) sont cherchés n'importe où dans le titre et le texte normalisés de la dernière révision de chaque langue ; un mot pèse
   trois fois plus dans le titre, et d'autant plus qu'il est rare. Les 500 réponses les plus récemment vérifiées au plus, 5 sources au plus.
@@ -97,7 +110,7 @@ Batch : −50 %. Bedrock régional (EU) : +10 %.
   garde contre une régression ; il ne mesure pas la qualité réelle (P6-T6).
 - **Estimation mesurée** (28 déc. 2026, découpage de Gemma 4) : 3,7 à 5,1 octets par jeton pour nos textes français, anglais et arabes ; 280
   lignes de sommaire, 8 200 jetons. L'estimation de 3 octets est donc prudente. Un identifiant coûte 36 jetons, un chiffre un jeton.
-- Un article qui ne tient pas n'est pas coupé : il est écarté. Tailles et données selon le profil : ADR 0025, §5 plus bas.
+- Une fiche qui ne tient pas n'est pas coupée : elle est écartée. Tailles et données selon le profil : ADR 0025, §5 plus bas.
 
 ## 4. Contrat de sortie (A4 et A5)
 
@@ -108,7 +121,7 @@ Le modèle DOIT répondre en JSON conforme à ce schéma (sorties structurées d
   "decision": "answer" | "ask_clarification" | "handoff",
   "language": "fr" | "ar" | "en" | "...",
   "answer_markdown": "string (≤ 1200 caractères) | null",
-  "citations": [ { "source_id": "uuid", "quote": "extrait exact, 12 à 200 caractères" } ],
+  "citations": [ { "source_id": "id de la source (uuid, ou uuid#section)", "quote": "extrait exact, 12 à 200 caractères" } ],
   "clarifying_question": "string (≤ 500 caractères) | null",
   "handoff_reason": "not_covered" | "sensitive" | "religious" | "frustration" | "unclear" | null,
   "confidence": 0.0

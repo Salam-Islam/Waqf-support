@@ -120,7 +120,7 @@ domain ──► (rien d'externe sauf std, thiserror, unicode-normalization, uui
 | `BlobStore` | Brut des emails, rangé par son SHA-256 (`put` calcule la clé, `get` la revérifie, 25 Mio au plus) ; bloquant | `FsBlobStore` (`store::blobs`, disque local) ; S3 en P2, même port | `FsBlobStore` sur un dossier jetable | **Existe** (disque local) ; S3 **Prévu** (P2) |
 | `VirusScanner` | Analyse | `ClamdScanner` | `FakeScanner` | **Prévu** (P1-T7) : ni trait ni adaptateur |
 | `LlmClient` | Appels LLM | `OpenAiCompatible` (un seul adaptateur, ADR 0018) | `ScriptedLlm` (réponses enregistrées) | **Existe** dans la crate `ai` (`ai::llm::LlmClient`, `ai::openai`, `ai::scripted`), pas encore branché au service (P6-T1) |
-| Sommaire des fiches (ADR 0029) | Fiches que l'IA peut lire, puis texte de celles qu'elle choisit | `store::sources` (`cards`, `chosen`), `ai::summary` : fonctions, sans trait | fiches inventées | **Existe**, pas encore branché (P6-T2b1) |
+| Sommaire des fiches (ADR 0029) | Réponses, articles et bulletins que l'IA peut lire, puis texte de ceux qu'elle choisit | `store::sources` (`cards`, `chosen`), `kb::article_sections`, `ai::summary` : fonctions, sans trait | fiches inventées | **Existe**, pas encore branché (P6-T2b1, P6-T2b2) |
 | `Repo` | Persistance | `PgRepo` | `PgRepo` sur base de test (on teste le vrai SQL) ; **exception** : `MemoryRepo` pour la seule simulation (voir ci-dessous) | Pas de trait hors de `sim`. **Existe** : `store::conversation::PgRepo` (struct concrète, testée sur un vrai PostgreSQL) ; `sim::memory::MemoryRepo` et le trait `sim::repo::Repo` (P2-T1a) |
 
 **Existe (P2-T1a)** — **Exception pour la simulation** : la crate `sim` utilise un `MemoryRepo`, qui passe **exactement la même batterie de tests de contrat**

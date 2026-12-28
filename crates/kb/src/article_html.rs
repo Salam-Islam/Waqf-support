@@ -111,7 +111,7 @@ const ANCHOR_PREFIX: &str = "s-";
 /// La boîte rendue porte la langue et le sens d'écriture de l'article, quels que soient ceux de la page autour.
 /// Du calcul seulement, qui suit la taille du texte ; un texte hors bornes est refusé, jamais coupé.
 pub fn render(body: &ArticleBody, locale: Locale) -> Result<Rendered, RenderError> {
-    if body.as_str().lines().any(|line| containers(line) > limits::ARTICLE_HTML_MAX_DEPTH) {
+    if too_deep(body.as_str()) {
         return Err(RenderError::TooDeep);
     }
     let cited = cited(body).map_err(|_| RenderError::TooManyImages)?;
@@ -122,6 +122,11 @@ pub fn render(body: &ArticleBody, locale: Locale) -> Result<Rendered, RenderErro
     let dir = if locale.is_rtl() { "rtl" } else { "ltr" };
     let html = clean(&format!("<div lang=\"{locale}\" dir=\"{dir}\">{}</div>", page.out)).map(ArticleHtml)?;
     Ok(Rendered { html, dropped: page.dropped, more_dropped: page.more_dropped })
+}
+
+/// À voir avant toute lecture du Markdown.
+pub(crate) fn too_deep(body: &str) -> bool {
+    body.lines().any(|line| containers(line) > limits::ARTICLE_HTML_MAX_DEPTH)
 }
 
 /// Marques de citation et de liste au début d'une ligne : `> - 1. a` en a trois. Comptées avant la lecture : des
