@@ -1774,6 +1774,24 @@ bot-preview-hidden = The bot cannot show this answer: it is archived, kept for t
 bot-preview-failed = The preview could not open. Reload the page in a moment.
 bot-preview-busy = Too many previews are opening at once. Reload the page in a moment.
 bot-preview-gone = This path no longer exists. Reload the page.
+site-open = See it on a site
+site-title = The bot on a site
+site-about = The site is made up. The bot is yours, with the changes in preparation. Nothing is sent.
+site-about-example = The site and the bot are examples. Nothing is sent.
+site-back = Back to the bot
+site-size = Screen size
+site-computer = Computer
+site-phone = Phone
+site-help = Help
+site-close = Close
+site-welcome = Welcome to the mosque
+site-welcome-text = Find out about life at the mosque, its classes and its announcements.
+site-news-1 = Children’s classes
+site-news-1-text = Registration for the new term is open at the front desk.
+site-news-2 = Food collection
+site-news-2-text = Leave your donations in the hall. Volunteers hand them out every week.
+site-news-3 = Lend a hand
+site-news-3-text = The team is looking for volunteers to welcome people and look after the building.
 
 # Stop and restart the bot (P5-T5c).
 bot-state = Bot status
