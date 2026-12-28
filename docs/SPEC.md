@@ -195,6 +195,7 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
   - **AC-NAV-2** : la page des comptes s'appelle « Équipe » partout, inviter est un bouton, et une date se lit en toutes lettres dans la langue de l'agent (« 23 décembre 2026 »).
   - **AC-NAV-3** : `/` mène un agent connecté à ses demandes et un visiteur à une page d'accueil qui offre de se connecter ; « Mon compte et sécurité » (`/passkeys`, depuis le menu du profil) réunit les passkeys, les codes de récupération et la déconnexion des autres sessions, avec les mêmes confirmations qu'avant ; après une confirmation, les autres gestes de la page marchent encore (déconnexion, langue, autres sessions) ; des codes ou un lien d'invitation montrés une seule fois ne se perdent pas d'un clic : quitter la page demande confirmation tant qu'ils ne sont pas copiés.
   - **AC-NAV-4** (P1-T22j) : une adresse inconnue, une demande qui n'existe pas ou un écran dont le refus est un 404 donnent au navigateur la même page « Page introuvable » (404), dans sa langue, avec un lien vers l'accueil, sans nom ni cookie ; un script ou un échange htmx reçoit toujours un 404 vide.
+  - **AC-NAV-5** (P1-T22k) : un écran dont le refus est un 403, ouvert par un navigateur, dit « Accès refusé » au lieu d'une page blanche, dans sa langue, avec un lien vers l'accueil, sans nom ni cookie ; un script, un échange htmx ou un envoi de formulaire refusé gardent une réponse vide.
 
 ## 5. Conversation (F-CONV)
 

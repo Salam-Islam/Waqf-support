@@ -954,7 +954,7 @@ fn build(
         .route("/w/v1/conversations", post(contact_form::submit))
         .route("/w/v1/entries", post(bot_entry::submit))
         .route("/w/v1/track/{token}", get(tracking_page::page).post(tracking_page::act))
-        // Adresse inconnue (P1-T22j) : une page au lieu d'un écran blanc.
+        // Adresse inconnue ou droit refusé (P1-T22j, k) : une page au lieu d'un écran blanc.
         .layer(from_fn_with_state(state.clone(), missing_page::layer))
         // Une ligne de journal par requête, de champs fixes (P2-T19) : gabarit de route, jamais l'URL réelle.
         .layer(from_fn(access_log::layer))
