@@ -87,6 +87,10 @@ async fn post_form(app: &Router, path: &str, who: &str, fields: &[(&str, &str)])
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
         .body(Body::from(form))?;
     let (status, _, html) = send(app, request).await?;
+    // Un refus se dit comme une erreur, un enregistrement comme une bonne nouvelle.
+    let refused = [StatusCode::FORBIDDEN, StatusCode::CONFLICT, StatusCode::UNPROCESSABLE_ENTITY].contains(&status);
+    assert_eq!(html.contains(r#"role="alert" id="erreur-"#), refused, "{status} : {html}");
+    assert_eq!(html.contains(r#"role="status" class="fait""#), status == StatusCode::OK, "{status} : {html}");
     Ok((status, html))
 }
 
