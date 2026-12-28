@@ -253,8 +253,11 @@ bdi { overflow-wrap: anywhere; }
 [dir="rtl"] .icon.sens, .plie #volet-fold .icon { transform: scaleX(-1); }
 [dir="rtl"] .plie #volet-fold .icon { transform: none; }
 .rail :is(.rail-vues, .rail-pages) { display: flex; flex-direction: column; gap: 2px; }
-.rail-pages { margin-block-start: var(--u2); border-block-start: 1px solid var(--nuit-2); padding-block-start: var(--u2); }
+.rail-pages { margin-block-start: var(--u1); border-block-start: 1px solid var(--nuit-2); padding-block-start: var(--u2); }
 .rail-lien { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; box-sizing: border-box; min-block-size: 52px; padding: var(--u1) 2px; border-radius: var(--angle-ligne); line-height: 1.25; text-align: center; list-style: none; cursor: pointer; }
+#rail-menu { display: none; border: 0; background: none; color: inherit; font: inherit; }
+#rail-plus { display: contents; color: inherit; }
+#rail-plus > * { position: relative; }
 .rail-lien .icon { inline-size: 20px; block-size: 20px; stroke-width: 1.3; }
 .rail-lien:hover, .rail-lien[aria-current] { background: var(--nuit-2); color: var(--sur-nuit); }
 .rail-lien[aria-current] { font-weight: var(--gras-titre); }
@@ -271,7 +274,8 @@ bdi { overflow-wrap: anywhere; }
 .rail .profile-menu { flex: none; }
 .rail .profile-menu > summary { justify-content: center; }
 .rail .profile-menu > summary:has(.rail-absent) { flex-direction: column; gap: var(--u1); }
-.rail-absent { padding-inline: var(--u1); border-radius: var(--angle-signe); background: var(--sur-nuit-2); color: var(--nuit); font-size: var(--t-11); font-weight: var(--gras-titre); text-align: center; }
+:is(.rail-absent, .rail-menu-absent) { padding-inline: var(--u1); border-radius: var(--angle-signe); background: var(--sur-nuit-2); color: var(--nuit); font-size: var(--t-11); font-weight: var(--gras-titre); text-align: center; }
+.rail-menu-absent { padding-inline: 2px; white-space: nowrap; }
 .rail .profile-choices { inset-block-end: 0; inset-inline: calc(100% + var(--u2)) auto; min-inline-size: 13rem; color: var(--encre); font-size: var(--t-13); }
 .profile-choices .profile-nom { color: var(--encre); font-size: var(--t-14); font-weight: var(--gras-titre); }
 .liste { position: relative; display: flex; flex-direction: column; box-sizing: border-box; inline-size: var(--liste); min-block-size: 0; border-inline-end: 1px solid var(--trait-doux); background: var(--lettre); color: var(--encre); }
@@ -322,7 +326,7 @@ bdi { overflow-wrap: anywhere; }
   .rail { gap: 2px; padding-block: var(--u1); }
   .rail-lien { min-block-size: 36px; gap: 1px; padding-block: 2px; line-height: 1.1; }
   .rail-lien .icon { inline-size: 17px; block-size: 17px; }
-  .rail-pages { margin-block-start: 2px; padding-block-start: 2px; }
+  .rail-pages { margin-block-start: 0; padding-block-start: 2px; }
 }
 @media (max-height: 28rem) {
   .rail-lien { min-block-size: 28px; gap: 0; padding-block: 0; }
@@ -334,21 +338,43 @@ bdi { overflow-wrap: anywhere; }
 /* Au téléphone, une zone à la fois : la navigation en haut, puis la liste ou la demande. */
 @media (max-width: 47.9375rem) {
   .volet { flex-direction: column; inline-size: auto; }
-  .rail { flex-flow: row wrap; align-items: center; gap: var(--u1); inline-size: auto; padding: var(--u1) var(--u2); }
-  .rail nav { display: contents; }
-  .rail :is(.rail-vues, .rail-pages, .rail-pied) { flex: 1; flex-direction: row; align-items: center; justify-content: space-around; margin: 0; padding: 0; border: 0; }
-  .rail .rail-vues { flex-basis: calc(100% - 3rem); }
-  .rail-lien { min-block-size: 48px; min-inline-size: 60px; padding-inline: var(--u1); }
+  /* La navigation : une seule ligne (P2-T12b), des cibles de 44 px au moins ; le reste dans un menu en dessous. */
+  .rail { flex-direction: row; align-items: center; gap: 2px; inline-size: auto; padding: var(--u1) var(--u2); }
+  .rail > nav { flex: 1 1 auto; }
+  .rail .rail-vues { flex-direction: row; }
+  .rail-vues > li { flex: 1 1 auto; }
+  .rail-lien, #rail-menu { min-block-size: 48px; min-inline-size: 44px; padding: var(--u1) 2px; }
+  .rail-lien:has(.count) { min-inline-size: 50px; }
+  #rail-menu { display: flex; flex: 0 1 auto; }
+  .rail:has(#rail-plus [aria-current]) #rail-menu, .rail:has(:popover-open) #rail-menu { background: var(--nuit-2); color: var(--sur-nuit); font-weight: var(--gras-titre); }
+  #volet-fold { flex: none; inline-size: 44px; block-size: 48px; margin: 0; }
   .rail > .lattice, .screen:not(.demande, .ouverte) #volet-fold, .sans-volet { display: none; }
-  .rail-clavier { display: flex; }
-  /* Les menus s'ouvrent sous toute la navigation : elle peut tenir sur trois lignes, leur bouton être n'importe où. Des lignes de 44 px, pour le doigt. */
-  :is(.rail > *, .rail .profile-menu) { position: static; }
-  .rail .profile-choices { inset-block: calc(100% + var(--u1)) auto; inset-inline: var(--u2); }
-  .plie .rail :is(.rail-pages, .rail-pied) { display: none; }
+  #rail-plus { display: none; position: fixed; inset: 60px var(--u2) auto; overflow-y: auto; box-sizing: border-box; inline-size: auto; max-block-size: calc(100dvh - 60px - var(--u2)); margin: 0; padding: var(--u2); border: 1px solid var(--trait-doux); border-radius: var(--angle-ligne); background: var(--papier); box-shadow: var(--ombre); color: var(--encre); font-size: var(--t-14); }
+  #rail-plus:popover-open { display: block; }
+  /* Navigateur sans `popover` (avant 2024) : tout reste sous les vues, sans bouton. */
+  @supports not selector(:popover-open) {
+    .rail { flex-wrap: wrap; }
+    #rail-menu { display: none; }
+    #rail-plus { display: block; position: static; inline-size: 100%; max-block-size: none; }
+  }
+  #rail-plus :is(a, summary, button):focus-visible { outline-color: var(--action); }
+  #rail-plus .rail-pages { margin: 0; padding: 0; border: 0; }
+  #rail-plus .rail-pied { gap: 2px; margin: var(--u1) 0 0; border-block-start: 1px solid var(--trait-doux); padding-block-start: var(--u1); }
+  #rail-plus :is(.rail-lien, .rail-clavier > .icon-button, .profile-menu > summary) { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: var(--u3); box-sizing: border-box; inline-size: 100%; min-block-size: 44px; padding: 0 var(--u2); border-radius: var(--angle); color: var(--encre); font-size: inherit; font-weight: var(--gras-texte); text-align: start; }
+  #rail-plus .icon { margin: 0; inline-size: 20px; block-size: 20px; stroke-width: 1.3; }
+  #rail-plus :is(.rail-lien, .icon-button, .profile-menu > summary):hover, #rail-plus .profile-menu[open] > summary { background: var(--lettre); }
+  #rail-plus :is(.rail-lien, summary)[aria-current] { background: var(--action-fond); color: var(--action-fort); font-weight: var(--gras-titre); }
+  .rail-clavier { display: flex; flex-direction: column; gap: 2px; }
+  .rail-clavier > .icon-button::after { content: attr(title); }
+  #rail-plus .profile-menu > summary .visually-hidden { position: static; inline-size: auto; block-size: auto; overflow: visible; clip-path: none; white-space: normal; }
+  /* Le nom est déjà sur la ligne au-dessus. */
+  #rail-plus .profile-nom { display: none; }
+  #rail-plus .profile-choices { position: static; border-radius: 0; box-shadow: none; }
   .liste { flex: 1; inline-size: auto; border: 0; }
   .screen:not(.demande, .ouverte, .seule) .volet { min-block-size: 100dvh; }
   .volet-js:not(.plie) .volet { position: fixed; inset: 0; z-index: var(--z-flotte); overflow-y: auto; }
 }
+@media (max-width: 22rem) { .rail > nav, #rail-menu { font-size: var(--t-11); } }
 /* Aucune demande choisie : une étoile et la phrase, au milieu. */
 .empty-hint { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--u4); margin: 0; padding: var(--u6); color: var(--encre-2); text-align: center; }
 .empty-hint .icon { pointer-events: none; inline-size: var(--u12); block-size: var(--u12); color: var(--trait); stroke-width: 0.6; }
@@ -745,7 +771,7 @@ kbd { padding: 0.0625rem 0.5rem; border: 1px solid var(--field); border-radius: 
 .palette [role="option"] { display: flex; justify-content: space-between; align-items: center; gap: var(--u4); min-block-size: 2.5rem; box-sizing: border-box; padding-inline: var(--u3); border-radius: var(--angle); color: var(--encre); font-size: var(--t-15); cursor: pointer; }
 .palette [role="option"]:hover { background: var(--trait-doux); }
 .palette [role="option"][aria-selected="true"] { background: var(--action-fond); box-shadow: inset 0 0 0 1px var(--action); }
-@media (forced-colors: active) { .palette [role="option"][aria-selected="true"], .conversation[aria-current="true"], :is(.rail-lien, .liste-onglets a)[aria-current] { outline: 2px solid Highlight; outline-offset: -2px; } }
+@media (forced-colors: active) { .palette [role="option"][aria-selected="true"], .conversation[aria-current="true"], :is(.rail-lien, .liste-onglets a)[aria-current], .rail:has(#rail-plus [aria-current]) #rail-menu { outline: 2px solid Highlight; outline-offset: -2px; } }
 .touche { flex: none; padding: 0 6px; border: 1px solid currentColor; border-radius: 3px; background: none; color: inherit; font-family: var(--touche); font-size: var(--t-11); white-space: nowrap; }
 .palette [hidden] { display: none; }
 .palette-status { margin: 0; }

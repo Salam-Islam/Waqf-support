@@ -559,7 +559,8 @@ async fn ac_p1_t19c_agent_reply_shows_bold_and_labelled_link() -> R<()> {
     let all = articles(&page);
     let (received, reply) = (all.first().ok_or("message reçu")?, all.get(1).ok_or("réponse")?);
     assert!(reply.contains("Appuyez sur <strong>Enregistrer</strong>, puis lisez "), "{reply}");
-    let link = "<a href=\"https://example.org/aide?page=2\" target=\"_blank\" rel=\"noopener noreferrer\"><bdi>le guide ";
+    let link =
+        "<a href=\"https://example.org/aide?page=2\" target=\"_blank\" rel=\"noopener noreferrer\"><bdi>le guide ";
     assert!(reply.contains(link) && !reply.contains("\"complet\"") && reply.contains("complet"), "{reply}");
     assert!(!reply.contains("**") && !reply.contains("]("), "{reply}");
     assert!(!received.contains("<strong>Enregistrer") && received.contains("**Enregistrer**"), "{received}");

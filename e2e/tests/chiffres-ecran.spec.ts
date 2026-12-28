@@ -124,6 +124,18 @@ test("ac_p5_t8_figures_screen_e2e", async ({ page, context }, info) => {
     await page.locator('a[href="/bot?flow=1&layer=figures"]').focus();
     await page.keyboard.press("Enter");
     await expect(page.locator(".bloc-couche[data-reste]")).not.toHaveCount(0);
+    // Qui suit le bot exporte les tableaux, au clavier.
+    for (const lang of ["ar", "fr"]) {
+      await speak(lang);
+      await page.goto("/bot/figures");
+      await page.locator("details.repli > summary").click();
+      await look(`export-${lang}`);
+    }
+    for (const table of ["weeks", "screens"]) {
+      await page.locator(`a[href="/bot/figures/csv?table=${table}&weeks=13"]`).focus();
+      const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Enter")]);
+      expect(download.suggestedFilename()).toMatch(new RegExp(`^waqf-bot-${table}-13-\\d{4}-\\d{2}-\\d{2}\\.csv$`));
+    }
   } finally {
     sql(`DELETE FROM bot_stats_daily WHERE version = 21; DELETE FROM bot_draft; UPDATE bot_live SET version = ${live};`);
   }

@@ -581,6 +581,8 @@ rail-responses = Réponses types
 rail-team = Équipe
 rail-reports = Chiffres
 rail-settings = Réglages
+rail-menu = Menu
+rail-pages = Pages
 other-views = Autres listes
 filter-more = Trier et filtrer cette liste
 shortcut-volet = Replier ou ouvrir la liste
@@ -1464,6 +1466,7 @@ audit-a-bot-entry-requested = Entrée d'une liste devenue une demande
 audit-a-bot-entry-status = État d'une entrée de liste changé
 audit-a-bot-entry-ungrouped = Entrée d'une liste séparée de son doublon
 audit-a-bot-exported = Bot exporté
+audit-a-bot-figures-exported = Chiffres du bot exportés
 audit-a-bot-imported = Bot importé dans les changements en attente
 audit-a-bot-list-archived = Liste sans demande archivée
 audit-a-bot-list-created = Liste sans demande créée
@@ -2546,6 +2549,9 @@ figures-more = { $v ->
 }
 figures-masked = Masqué
 figures-all = Tous les nombres
+figures-export-screens = Exporter tous les écrans en CSV
+figures-block = Numéro du bloc
+figures-left-share = Part des visites sans suite
 
 # Protections de la mise en ligne du bot (P5-T17)
 setting-bot_lockout_hours = Délai après un changement de compte (heures)

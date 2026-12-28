@@ -589,6 +589,8 @@ rail-responses = ردود نموذجية
 rail-team = الفريق
 rail-reports = الأرقام
 rail-settings = الإعدادات
+rail-menu = المزيد
+rail-pages = الصفحات
 other-views = قوائم أخرى
 filter-more = فرز هذه القائمة وتصفيتها
 shortcut-volet = طي القائمة أو فتحها
@@ -1494,6 +1496,7 @@ audit-a-bot-entry-requested = تحويل عنصر من قائمة إلى طلب
 audit-a-bot-entry-status = تغيير حالة عنصر في قائمة
 audit-a-bot-entry-ungrouped = فصل عنصر في قائمة عن مكرّره
 audit-a-bot-exported = تصدير الروبوت
+audit-a-bot-figures-exported = تصدير أرقام الروبوت
 audit-a-bot-imported = استيراد الروبوت إلى التغييرات المعلّقة
 audit-a-bot-list-archived = أرشفة قائمة دون طلبات
 audit-a-bot-list-created = إنشاء قائمة دون طلبات
@@ -2572,6 +2575,9 @@ figures-visits-few = أقل من 5 زيارات
 figures-more = مسارات أخرى: { $v }
 figures-masked = محجوب
 figures-all = كل الأعداد
+figures-export-screens = تصدير كل الشاشات بصيغة CSV
+figures-block = رقم الكتلة
+figures-left-share = نسبة المغادرين
 
 # Protections de la mise en ligne du bot (P5-T17)
 setting-bot_lockout_hours = المهلة بعد تغيير في الحساب (بالساعات)

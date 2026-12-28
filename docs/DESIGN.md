@@ -101,6 +101,10 @@ rester utilisable et ne jamais déborder sur un téléphone.
   nombres. Bouton en tête de la navigation ou touche `[` (qui suit le réglage des touches seules). Le dernier choix est gardé
   sur l'appareil (`localStorage`, clé `waqf.volet`). Sous 48 rem, la navigation passe en haut et la liste occupe l'écran ;
   sur une demande, elle s'ouvre par le bouton et le choix n'est pas gardé.
+- Navigation au téléphone (P2-T12b, sous 48 rem) : une seule ligne de 56 px, dès 320 px de large : le bouton de la liste (sur une
+  demande), les quatre vues et « Menu ». « Menu » ouvre dessous, sur fond de papier, les pages, les réglages, les commandes,
+  l'aide et le profil, chacun avec son mot, en lignes de 44 px. Il porte la marque de l'endroit quand la page ouverte y est rangée,
+  et « En absence » à la place de son icône. Échap ou un clic à côté le ferme (`popover` du navigateur : il s'ouvre sans script).
 - Une ligne : initiales (décor), nom, âge, objet, début du dernier message, puis en mots ce qui sort de l'ordinaire :
   « Priorité urgente » ou « haute », en retard, expéditeur non vérifié, « Mon brouillon ». Le statut n'y est pas répété : la
   vue le dit déjà (sauf dans Mentions, qui mélange les statuts).
