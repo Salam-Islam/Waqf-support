@@ -1278,6 +1278,21 @@ async fn ac_p5_t8_no_figures_export_without_its_line() -> R {
     Ok(())
 }
 
+/// Des comptes illisibles se disent en panne, à l'écran comme au fichier : jamais une réponse vide qui passe pour bonne.
+#[tokio::test]
+async fn ac_p5_t8_figures_say_when_they_cannot_be_read() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    sqlx::query("ALTER TABLE bot_stats_daily RENAME TO ailleurs").execute(&pool).await?;
+    let (status, _, text) = export(&app, &cookie, "?table=weeks&weeks=4", "fr").await?;
+    assert_eq!((status, text.as_str()), (StatusCode::INTERNAL_SERVER_ERROR, ""));
+    assert_eq!(exports_audited(&pool).await?, []);
+    let page = Request::get("/bot/figures?weeks=4").header(header::COOKIE, &cookie).body(Body::empty())?;
+    assert_eq!(app.oneshot(page).await?.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    Ok(())
+}
+
 /// Un nom qu'un tableur lirait comme une formule reste du texte, et un compteur au plafond se dit douteux.
 #[tokio::test]
 async fn ac_p5_t8_figures_export_is_safe_in_a_spreadsheet() -> R {
