@@ -203,6 +203,7 @@ async fn ac_p2_t36_state_read_without_opening() -> R {
         ("#repartition", "Allumée"),
         ("#signature", "Aucune"),
         ("#auto_close_hours", "jamais"),
+        ("#reply_cancel_secs", "10 secondes"),
         ("#auto_resolve_hours", "168 heures"),
         ("/admin/team", "1 personne"),
         ("/admin/tags", "0 en service"),
