@@ -452,3 +452,44 @@ async fn ac_p1_t22_responses_share_the_navigation() -> R<()> {
     assert!(seen().await? > before);
     Ok(())
 }
+
+/// AC-MACRO-10 : à la lecture, le gras, les liens et les listes s'affichent mis en forme ; les marques restent dans les
+/// champs de saisie, et une balise tapée dans le texte reste du texte.
+#[tokio::test]
+async fn ac_p1_t22_response_read_with_its_formatting() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "b@example.org", "agent").await?;
+    let body = "Ouvrez les **réglages** <b>ici</b>, puis [la page](https://example.org/aide).\n\n1. Ouvrir\n2. Fermer";
+    let email = "Détail **long**\n\n- un\n- deux";
+    let created = form(&[("title", "Heure"), ("scope", "agents"), ("body", body), ("email", email)]);
+    assert_eq!(post(&app, "/responses", &agent, &created, true).await?.0, StatusCode::OK);
+    let id: String = sqlx::query_scalar("SELECT id::text FROM responses").fetch_one(&pool).await?;
+    // Sans les champs de saisie, où les marques restent ce qu'on tape.
+    let read = |html: String| {
+        let mut parts = html.split("<textarea");
+        let mut out = parts.next().unwrap_or_default().to_owned();
+        out.extend(parts.filter_map(|p| p.split_once("</textarea>").map(|(_, rest)| rest.to_owned())));
+        out
+    };
+    let original = read(get(&app, &format!("/responses/{id}?lang=fr"), &agent).await?.1);
+    for shown in
+        ["<strong>réglages</strong>", "<strong>long</strong>", "href=\"https://example.org/aide\"", ">la page</a>"]
+    {
+        assert!(original.contains(shown), "{shown} absent : {original}");
+    }
+    assert!(original.contains("<ol") && original.contains("<li>Ouvrir</li>") && original.contains("<li>un</li>"));
+    assert!(original.contains("&#60;b&#62;ici") && !original.contains("<b>ici"), "{original}");
+    assert!(!original.contains("**") && !original.contains("](https"), "{original}");
+    // La comparaison d'une traduction : l'original et la traduction sont mis en forme eux aussi.
+    let english =
+        form(&[("lang", "en"), ("source", "1"), ("expected", ""), ("body", "Open the **settings**."), ("email", "")]);
+    assert_eq!(post(&app, &format!("/responses/{id}/revise"), &agent, &english, true).await?.0, StatusCode::OK);
+    let compared = read(get(&app, &format!("/responses/{id}?lang=en"), &agent).await?.1);
+    assert!(compared.contains("passage-original"), "{compared}");
+    assert!(compared.contains("<strong>réglages</strong>") && compared.contains("<strong>settings</strong>"));
+    assert!(!compared.contains("**"), "{compared}");
+    // Qui compare doit voir où mène un lien, pas seulement son libellé.
+    assert!(compared.contains("<bdi dir=\"ltr\">https://example.org/aide</bdi>"), "{compared}");
+    Ok(())
+}

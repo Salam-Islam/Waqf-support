@@ -1,5 +1,5 @@
 {#- Un message du fil : la demande ouverte (`conversation.html`) et les échanges précédents (`previous.html`). #}
-{% macro rich_line(line, links) %}{% for part in line %}{% match part %}{% when Inline::Text(text) %}{{ text }}{% when Inline::Link(address) %}{% if links %}<a href="{{ address }}" target="_blank" rel="noopener noreferrer"><bdi dir="ltr">{{ address }}</bdi></a>{% else %}<bdi dir="ltr">{{ address }}</bdi>{% endif %}{% when Inline::Bold(text) %}<strong>{{ text }}</strong>{% when Inline::Named with { label, url } %}{% if links %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ label }}</a>{% else %}{{ label }} (<bdi dir="ltr">{{ url }}</bdi>){% endif %}{% endmatch %}{% endfor %}{% endmacro %}
+{%- import "rich.html" as rich -%}
 <article class="message {% if m.note %}note{% else if m.inbound %}message-inbound{% else %}message-outbound{% endif %}{% if m.grouped %} message-grouped{% endif %}{% if m.unsent() %} message-unsent{% endif %}" id="msg-{{ m.id }}">
 {% if !m.grouped %}<span class="avatar" aria-hidden="true">{{ m.initials }}</span>
 {% endif %}<div class="message-main">
@@ -20,16 +20,7 @@
 <p>{{ tr.msg("conversation-no-text") }}</p>
 {%- else %}
 <div class="rich{% if m.long %} rich-long{% endif %}">
-{%- for block in m.blocks %}
-{% match block %}
-{%- when Block::Paragraph(lines) -%}
-<p dir="auto">{% for line in lines %}{% if !loop.first %}<br>{% endif %}{% call rich_line(line, m.links) %}{% endcall %}{% endfor %}</p>
-{%- when Block::Bullets(lines) -%}
-<ul dir="auto">{% for line in lines %}<li>{% call rich_line(line, m.links) %}{% endcall %}</li>{% endfor %}</ul>
-{%- when Block::Numbered(lines) -%}
-<ol dir="auto">{% for line in lines %}<li>{% call rich_line(line, m.links) %}{% endcall %}</li>{% endfor %}</ol>
-{%- endmatch %}
-{%- endfor %}
+{%- call rich::blocks(&m.blocks, m.links) %}{% endcall %}
 </div>
 {%- if m.long %}
 <label class="rich-toggle"><input type="checkbox" class="visually-hidden"><span class="when-closed">{{ tr.msg("conversation-show-rest") }}</span><span class="when-open">{{ tr.msg("conversation-show-less") }}</span></label>
