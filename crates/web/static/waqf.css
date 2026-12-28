@@ -969,7 +969,8 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .bascule > :is(a, span, button), .bascule > li > a { display: inline-flex; align-items: center; min-block-size: 28px; padding: 0 10px; border: 0; border-radius: var(--angle); background: none; color: var(--encre-2); font-size: var(--t-13); font-weight: var(--gras-nom); text-decoration: none; white-space: nowrap; }
 .bascule > :is(a, button):not([aria-pressed="true"]):hover, .bascule > li > a:hover { background: var(--lettre); color: var(--encre); }
 .bascule > :is(.ici, [aria-pressed="true"]), .bascule > li > a[aria-current="true"] { background: var(--action-fond); color: var(--action); }
-.bascule [hidden] { display: none; }
+.bascule[hidden], .bascule [hidden] { display: none; }
+@media (forced-colors: active) { .bascule > :is(.ici, [aria-pressed="true"]), .bascule > li > a[aria-current="true"] { outline: 2px solid Highlight; outline-offset: -2px; } button[data-manque]::after { background: CanvasText; forced-color-adjust: none; } }
 .bot-parcours { flex-wrap: nowrap; min-inline-size: 0; max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
 .atelier .bot-parcours { margin: 0; padding-block: 2px; }
 /* Place gardée : « Enregistrement… » ne pousse pas l'en-tête pendant un clic. */
@@ -1069,7 +1070,8 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .cote-tete > .langues > li { display: flex; }
 .reglage > .cote-tete { position: sticky; z-index: 1; inset-block-start: 0; margin-inline: calc(-1 * var(--u4)); margin-block-end: var(--u3); border-block-end: var(--trait-l) solid var(--trait-doux); background: var(--papier); }
 button[data-manque]::after { content: ""; inline-size: 7px; block-size: 7px; margin-inline-start: 6px; border-radius: 50%; background: var(--prudence-trait); }
-[data-tue], .reglage[data-une] .reglage-langue { display: none; }
+button[data-fautif]::after { background: var(--alerte); }
+[data-tue], .reglage[data-une] .reglage-langue:not([data-autre]) { display: none; }
 /* Une seule langue : son nom est déjà choisi au-dessus. */
 .reglage[data-une] [data-langue] > label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* Le panneau vient de changer sous les yeux : pas de contour autour de toute la fiche. */
@@ -1153,7 +1155,6 @@ div[data-boutons] > [data-change=add] { margin-block-start: var(--u3); }
 .visiteur .langues { margin: 0; list-style: none; }
 .visiteur h2 { margin: 0; font-size: var(--t-14); line-height: 32px; }
 /* Sans bloc choisi, un titre ; avec, le choix entre les deux. */
-.cote-tete:has(> .bascule > #cote-bloc[hidden]) > .bascule:has(> #cote-bloc), .cote-tete:has(> .bascule > #cote-bloc:not([hidden])) > h2 { display: none; }
 /* La fenêtre du visiteur, posée sur la table. */
 .visiteur iframe { flex: 1; box-sizing: border-box; inline-size: calc(100% - 2 * var(--u4)); min-block-size: 0; margin: var(--u4); border: var(--trait-l) solid var(--trait); border-radius: var(--angle-bloc); background: var(--papier); }
 .etabli:has(> .reglage:not([hidden])) > .visiteur { display: none; }
@@ -1164,6 +1165,7 @@ div[data-boutons] > [data-change=add] { margin-block-start: var(--u3); }
   .etabli:has(> .reglage:not([hidden])) .mini-carte { display: none; }
 }
 @media (min-width: 60rem) {
+  .cote-tete:has(> .bascule > #cote-bloc[hidden]) > .bascule:has(> #cote-bloc), .cote-tete:has(> .bascule > #cote-bloc:not([hidden])) > h2 { display: none; }
   .bascule > [data-vue="visiteur"], .etabli[data-seul] > .visiteur { display: none; }
 }
 /* Une zone à la fois : le bloc choisi prend la place, « Fermer » y ramène. */
@@ -1173,7 +1175,7 @@ div[data-boutons] > [data-change=add] { margin-block-start: var(--u3); }
   .etabli:not([data-ouverte="visiteur"]) > .visiteur, .etabli[data-ouverte="visiteur"] > :is(.canevas, .plan) { display: none; }
   .reglage { flex: 1; inline-size: auto; border: 0; }
   /* La vue se choisit alors dans la barre d'outils. */
-  #apercu-montre, .cote-tete > .bascule:first-child:not(#langue-textes), .visiteur .cote-tete > .icon-button { display: none; }
+  #apercu-montre, .cote-tete > .bascule:not(#langue-textes), .visiteur .cote-tete > .icon-button { display: none; }
   .cote-tete > #langue-textes { flex: 1; }
   .cote-tete > .icon-button { order: 3; }
   .etabli:has(> .reglage:not([hidden])) > :is(.canevas, .plan) { display: none; }

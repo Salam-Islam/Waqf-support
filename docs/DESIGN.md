@@ -155,7 +155,7 @@ rester utilisable et ne jamais déborder sur un téléphone.
     en-tête prend la couleur de sa famille (`web::bot_canvas::tone`) : il parle (neutre), il demande (lapis), il répond (vert), il passe à l'équipe (`--equipe`, prune),
     le Début (nuit). L'icône et le nom disent la même chose : jamais la couleur seule. Il se place en face du bouton qui y mène ; ses liens ressortent en lapis quand
     il est choisi ou survolé. Ouverture à 90 %, le Début sous les yeux ; la barre du zoom et la mini-carte flottent sur le dessin, sans recouvrir le bloc atteint au clavier.
-  - **Colonne de côté** (22 rem, du côté où finit la lecture) : « Bloc » ou « Aperçu ». Le bloc choisi montre une langue à la fois, avec un point sur celle où un texte
+  - **Colonne de côté** (23 rem, du côté où finit la lecture) : « Bloc » ou « Aperçu ». Le bloc choisi montre une langue à la fois, avec un point sur celle où un texte
     manque, ou « Toutes » ; chaque bouton du bloc est un groupe à trait. L'aperçu est la page du visiteur dans une fenêtre posée sur `--lettre` ; il suit le bloc
     choisi, garde son écran après un enregistrement et se masque. Langue et colonne masquée sont gardées par le navigateur. Sous 60 rem, une zone à la fois ; un menu ouvert prend toute la largeur.
   - Un bloc hors de la recherche, ou où un lien tiré ne peut pas arriver, pâlit sans disparaître. Vue « Liste » : 12 px par niveau, une sortie en gras, ce qui manque entre parenthèses.

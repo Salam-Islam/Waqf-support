@@ -26,7 +26,7 @@
   const follow = (id) => document.querySelector("iframe[name=apercu]")?.contentWindow.postMessage(id, "*");
   // Gardés quand un geste remplace la page (`waqf-gestes.js`) : bloc choisi, vue ouverte, mots cherchés, défilements.
   let kept = null;
-  let [remember, open, voice] = [() => {}, () => {}, () => {}];
+  let [remember, open, voice, judge] = [() => {}, () => {}, () => {}, () => {}];
 
   const mount = () => {
     const [canvas, plan, panel, field, found] = [document.querySelector(".canevas"), byId("plan"), byId("reglage"), byId("bot-cherche"), byId("bot-trouve")];
@@ -70,22 +70,35 @@
       const names = new Map(texts.map(({ dataset }) => [dataset.langue, dataset.nomLangue]));
       const shown = tongue === "*" || names.has(tongue) ? tongue : [...names.keys()][0];
       panel.toggleAttribute("data-une", shown !== "*" && names.size > 1);
-      for (const text of texts) text.toggleAttribute("data-tue", shown !== "*" && text.dataset.langue !== shown);
+      // Un texte sans la langue choisie, qui se lit seulement, reste montré dans les siennes, avec leur nom.
+      for (const text of texts) {
+        const said = shown === "*" || [...text.parentElement.children].some(({ dataset }) => dataset.langue === shown);
+        text.toggleAttribute("data-autre", !said);
+        text.toggleAttribute("data-tue", said && shown !== "*" && text.dataset.langue !== shown);
+      }
       tongues.hidden = names.size < 2;
       tongues.replaceChildren(...[...names, ["*", tongues.dataset.toutes]].map(([code, name]) => {
         const button = document.createElement("button");
         [button.type, button.textContent] = ["button", name];
         button.dataset.parle = code;
         button.setAttribute("aria-pressed", code === shown);
-        const empty = texts.some((text) => text.dataset.langue === code && text.querySelector("[data-champ]:not([data-champ^=fallback])")?.value === "");
-        if (empty) {
-          button.dataset.manque = "";
-          button.title = tongues.dataset.manque;
-          button.setAttribute("aria-label", `${name} (${tongues.dataset.manque})`);
-        }
         return button;
       }));
+      flag();
     };
+    // Sur chaque langue : un texte refusé, ou encore à écrire.
+    const flag = () => {
+      for (const button of tongues.children) {
+        const fields = [...byId(`fiche-${chosen}`)?.querySelectorAll(`[data-langue="${button.dataset.parle}"] [data-champ]`) ?? []];
+        const wrong = fields.some((field) => field.hasAttribute("aria-invalid"));
+        const lack = wrong ? tongues.dataset.fautif : fields.some((field) => field.value === "" && !field.dataset.champ.startsWith("fallback")) && tongues.dataset.manque;
+        button.toggleAttribute("data-manque", Boolean(lack));
+        button.toggleAttribute("data-fautif", wrong);
+        button.title = lack || "";
+        button.setAttribute("aria-label", lack ? `${button.textContent} (${lack})` : button.textContent);
+      }
+    };
+    judge = flag;
     tongues.addEventListener("click", ({ target }) => {
       const code = target.closest("[data-parle]")?.dataset.parle;
       if (!code) return;
@@ -127,8 +140,9 @@
     const close = () => {
       panel.hidden = true;
       const back = plan.hidden ? byId(`bloc-${chosen}`) : rowOf(chosen);
-      // La recherche cache peut-être sa ligne.
-      (back.hidden ? field : back).focus();
+      // La recherche cache peut-être sa ligne ; la vue du visiteur, tout le dessin.
+      const shown = back.getClientRects().length > 0 ? back : field;
+      (shown.getClientRects().length > 0 ? shown : views.find((view) => view.getAttribute("aria-pressed") === "true"))?.focus();
     };
 
     // Entrée, Espace ou F2 mène dans le panneau ; à la souris, le clavier reste sur le bloc.
@@ -306,19 +320,32 @@
   }, true);
   document.addEventListener("waqf:ouvre", ({ detail }) => open(detail));
   document.addEventListener("waqf:parle", ({ detail }) => voice(detail));
+  document.addEventListener("waqf:refus", () => judge());
   document.addEventListener("waqf:avant", () => remember());
   document.addEventListener("waqf:dessin", mount);
   mount();
   // Ce que dit l'aperçu (`waqf-apercu.js`) : la langue choisie, comme un clic sur son lien au-dessus du cadre ; ou les blocs de l'écran
   // montré, marqués dans le dessin, et repris après un enregistrement (`waqf-gestes.js`). Le cadre n'est cru que là-dessus.
+  const speaks = (lang) => {
+    for (const link of document.querySelectorAll("a[target=apercu]")) link.setAttribute("aria-current", link.lang === lang);
+  };
+  const seen = (blocks) => {
+    document.querySelector("iframe[name=apercu]").dataset.bloc = blocks.at(-1) ?? "";
+    for (const block of document.querySelectorAll(".bloc")) block.toggleAttribute("data-vu", blocks.includes(block.id.slice("bloc-".length)));
+  };
+  // Une autre langue recommence au premier écran, ou dit ce qui lui manque : cette page-là n'envoie rien.
+  document.addEventListener("click", ({ target }) => {
+    const link = target.closest("a[target=apercu]");
+    if (!link) return;
+    speaks(link.lang);
+    seen([]);
+  });
   window.addEventListener("message", ({ source, data }) => {
     const frame = document.querySelector("iframe[name=apercu]");
     if (source !== frame?.contentWindow) return;
     if (/^(\d+ )*$/.test(data?.blocs)) {
-      const seen = data.blocs.split(" ").filter(Boolean);
-      frame.dataset.bloc = seen.at(-1) ?? "";
-      for (const block of document.querySelectorAll(".bloc")) block.toggleAttribute("data-vu", seen.includes(block.id.slice("bloc-".length)));
-      for (const link of document.querySelectorAll("a[target=apercu]")) link.setAttribute("aria-current", link.lang === data.langue);
+      seen(data.blocs.split(" ").filter(Boolean));
+      speaks(data.langue);
       return;
     }
     [...document.querySelectorAll("a[target=apercu]")].find((link) => link.lang === data)?.click();

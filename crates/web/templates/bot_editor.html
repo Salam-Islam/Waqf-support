@@ -224,7 +224,7 @@
 {%- if preview.is_some() %}
 <div class="bascule" role="group" aria-label="{{ tr.msg("side-title") }}"><span class="ici" aria-current="true">{{ tr.msg("side-block") }}</span><button type="button" id="cote-apercu">{{ tr.msg("side-preview") }}</button></div>
 {%- endif %}
-<div id="langue-textes" class="bascule" role="group" aria-label="{{ tr.msg("side-language") }}" data-toutes="{{ tr.msg("side-all") }}" data-manque="{{ tr.msg("canvas-to-write") }}" hidden></div>
+<div id="langue-textes" class="bascule" role="group" aria-label="{{ tr.msg("side-language") }}" data-toutes="{{ tr.msg("side-all") }}" data-manque="{{ tr.msg("canvas-to-write") }}" data-fautif="{{ tr.msg("fault-title") }}" hidden></div>
 <button type="button" id="reglage-ferme" class="icon-button" aria-label="{{ tr.msg("panel-close") }}" title="{{ tr.msg("panel-close") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#close"/></svg></button>
 </div>
 {%- for sheet in drawn.sheets %}
@@ -298,7 +298,7 @@
 {%- endfor %}
 {%- for text in way.said %}
 {%- if !way.inputs.is_empty() %}{% break %}{% endif %}
-<p{% if let Some(lang) = text.lang %} lang="{{ lang.code }}" dir="{{ lang.dir }}"{% else %} dir="auto"{% endif %}{% if text.own %} data-dit{% endif %}>{% for part in text.parts %}{{ part.text }}{% endfor %}</p>
+<p{% if let Some(lang) = text.lang %} data-langue="{{ lang.code }}" data-nom-langue="{{ lang.name }}" lang="{{ lang.code }}" dir="{{ lang.dir }}"{% else %} dir="auto"{% endif %}{% if text.own %} data-dit{% endif %}>{% for part in text.parts %}{{ part.text }}{% endfor %}</p>
 {%- endfor %}
 {%- if edits %}
 <div class="champ">

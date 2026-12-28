@@ -78,7 +78,7 @@ pub(crate) const JOURNEY_SCRIPT: Asset = Asset {
     body: include_bytes!("../static/waqf-parcours.js"),
 };
 
-/// Aperçu du bot (P5-T9) : dit à l'éditeur la langue choisie dans le cadre, rien d'autre. La page publique ne le charge pas.
+/// Aperçu du bot (P5-T9) : dit à l'éditeur la langue choisie dans le cadre et les numéros des blocs montrés, rien d'autre. La page publique ne le charge pas.
 pub(crate) const PREVIEW_SCRIPT: Asset = Asset {
     name: "waqf-apercu.js",
     integrity: "sha384-kGnhcVEamx2D/rPGUmGA2xiG9r1eALug13XYw9OpTPIoD0xYTWArCU9xgLuMIhMg",
@@ -95,7 +95,7 @@ pub(crate) const CANVAS_SCRIPT: Asset = Asset {
 /// Bloc choisi et son panneau, vue Plan et recherche dans l'éditeur (P5-T5a), seul sur `/bot`.
 pub(crate) const EDITOR_SCRIPT: Asset = Asset {
     name: "waqf-editeur.js",
-    integrity: "sha384-ou5Kbqv/ugbb7jIhugaZH12Q/9FVaAd8PijY429THg+X5UKSz8kLYFBCcIPHWg7M",
+    integrity: "sha384-EzlHCMmH2bwA8zydUhgL2LM5QkblIbWmEzKfPykFk6Kca5vizWzrCEmLx7okqryg",
     body: include_bytes!("../static/waqf-editeur.js"),
 };
 
@@ -109,7 +109,7 @@ pub(crate) const SHAPES_SCRIPT: Asset = Asset {
 /// Gestes de l'éditeur du bot (P5-T7), seul sur `/bot`, pour qui modifie le bot.
 pub(crate) const GESTURES_SCRIPT: Asset = Asset {
     name: "waqf-gestes.js",
-    integrity: "sha384-vA+mwQJPtnLYeFIv4S190XbOQ3gMh4ln1Ncvc+eQD6e+DcTSkeHeF1cWXla/07jv",
+    integrity: "sha384-JoRBTg3roKKkRSkLWHitp50nnPMGIZ7JTSeCmfjU3P5fxVB+Mxq1owGkav6ga4Sc",
     body: include_bytes!("../static/waqf-gestes.js"),
 };
 
@@ -124,7 +124,7 @@ pub(crate) const HOME_SCRIPT: Asset = Asset {
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-QwIF8pQh2NPw8eXpT5SLGcfWbVOBAMUxwk2yvpHkKzU0E/cgqFg10szQ2R8gTUpD",
+    integrity: "sha384-RXEAtQ/S9fnVtOkSxColpVYzeCEbVw7yn9ruFWThgf77DFJmiSWMxj7elZ95VTYB",
     body: include_bytes!("../static/waqf.css"),
 };
 

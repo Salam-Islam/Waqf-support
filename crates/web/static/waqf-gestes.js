@@ -51,6 +51,7 @@
   const accept = (field) => {
     for (const name of ["aria-invalid", "aria-describedby", "data-refuse", "data-conflit"]) field.removeAttribute(name);
     byId(`${field.id}-refus`)?.remove();
+    document.dispatchEvent(new CustomEvent("waqf:refus"));
   };
   const show = (field, said) => {
     field.after(said);
@@ -96,6 +97,7 @@
       said.append(choices);
     }
     show(field, said);
+    document.dispatchEvent(new CustomEvent("waqf:refus"));
     return said;
   };
   // Le bloc ou le réglage a disparu : ce qui y était tapé reste lisible en tête de page, à copier.
@@ -239,7 +241,11 @@
       frame.src = (spoken ? frame.src.replace(/\blang=[^&]*/, `lang=${spoken}`) : frame.src).replace("&ask=1", "");
       // L'écran que l'on regardait, retrouvé par son bloc.
       const seen = main.querySelector("iframe")?.dataset.bloc;
-      if (seen) frame.src += `&block=${seen}`;
+      if (seen) {
+        frame.src += `&block=${seen}`;
+        // Gardé tout de suite : un autre geste peut suivre avant que le cadre l'ait dit.
+        frame.dataset.bloc = seen;
+      }
     }
     const back = spot();
     document.dispatchEvent(new CustomEvent("waqf:avant"));
