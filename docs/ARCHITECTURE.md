@@ -341,7 +341,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 23 d�
   La langue est celle que l'agent a choisie dans le menu du profil (cookie `__Host-waqf-lang`, P1-T20d), sinon celle d'`Accept-Language` (première langue livrée citée, sinon le français) ; `dir="rtl"` suit `Locale::is_rtl`.
 - La feuille de style `waqf.css` est servie de la même façon (`/static/waqf.css`, empreinte SRI figée dans `web::assets`, aucun style en ligne).
 - htmx 4.0.2 est servi par l'application (`/static/`, jamais un CDN) avec une empreinte SRI figée dans `web::assets`. L'extension maison `waqf-htmx.js`
-  l'adapte à la CSP stricte : politique Trusted Types `htmx`, aucune évaluation de code (htmx 4 n'a plus `allowEval`), scripts des réponses jamais exécutés,
+  l'adapte à la CSP stricte : politique Trusted Types `htmx`, aucune évaluation de code (htmx 4 n'a plus `allowEval`), scripts des réponses jamais exécutés, seule adresse de script admise `/sw.js`,
   en-tête `HX-CSRF` ajouté à chaque requête (P0-T7c). Les styles d'indicateur de htmx sont désactivés (`includeIndicatorCSS: false`).
 
 ### Routes principales (cible)

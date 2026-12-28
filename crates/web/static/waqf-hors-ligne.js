@@ -20,6 +20,19 @@ addEventListener("fetch", (event) => {
   if (request.method !== "GET" || url.origin !== location.origin) return;
   const page = request.mode === "navigate" && request.destination === "document";
   if (!page && !Object.hasOwn(SETUP.files, url.pathname)) return;
-  const spare = page ? SETUP.offline : url.pathname;
-  event.respondWith(fetch(request).catch(async (lost) => (await kept(spare)) ?? Promise.reject(lost)));
+  event.respondWith(answer(request, page ? SETUP.offline : url.pathname));
 });
+// 502 et 504 : le relais (Caddy) répond à la place de l'outil arrêté, par exemple pendant une livraison ; l'outil ne les envoie jamais.
+async function answer(request, spare) {
+  let got;
+  let lost;
+  try {
+    got = await fetch(request);
+    if (got.status !== 502 && got.status !== 504) return got;
+  } catch (error) {
+    lost = error;
+  }
+  const found = (await kept(spare)) ?? got;
+  if (!found) throw lost;
+  return found;
+}

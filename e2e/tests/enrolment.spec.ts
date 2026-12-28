@@ -549,6 +549,26 @@ test("ac_p1_t8d_no_overflow_at_390px", async ({ browser }, info) => {
   }
 });
 
+test("ac_p2_t12_nothing_read_is_kept_on_the_phone_e2e", async ({ browser }, info) => {
+  // AC-INBOX-16 : après la file et une demande lues avec le service worker actif, l'appareil n'a gardé aucune des deux.
+  seedInbox();
+  const number = sql("SELECT number FROM conversations WHERE subject = 'Horaires du vendredi décalés'");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr", width: 390 });
+  await tab.goto("/inbox?view=open");
+  await tab.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
+  for (const path of ["/inbox?view=open", `/c/WS-${number}`]) {
+    expect((await tab.goto(path))?.fromServiceWorker(), path).toBe(true);
+  }
+  await expect(tab.getByRole("heading", { level: 1 })).toHaveText("Horaires du vendredi décalés");
+  const kept = await tab.evaluate(async () => {
+    const names = await caches.keys();
+    const requests = await Promise.all(names.map(async (name) => (await caches.open(name)).keys()));
+    return requests.flat().map((request) => new URL(request.url).pathname).sort();
+  });
+  expect(kept).toEqual(["/offline", "/static/waqf-fonts.css", "/static/waqf.css"]);
+  await context.close();
+});
+
 test("ac_p1_t8d_stylesheet_applies_under_csp", async ({ browser }, info) => {
   // La feuille de style est réellement appliquée sous la CSP stricte (pas de style en ligne) : aucune violation.
   seedInbox();

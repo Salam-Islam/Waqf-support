@@ -41,7 +41,7 @@ Ce document est **protégé** : Claude Code ne le modifie que sur demande explic
   publique ci-dessous. Le test `ac_p2_t21_public_routes_declared` lit toutes les routes du code et les compare à cette liste. En ajouter une
   se décide, une par une :
   - pages et fichiers : `GET /`, `GET /login`, `GET /invitation/{token}`, `GET /static/{file}`, et pour l'outil installé sur un téléphone (P2-T12c)
-    `GET /manifest.webmanifest`, `GET /offline`, `GET /sw.js` : les mêmes pour tous, sans lecture de la base ni donnée personnelle ;
+    `GET /manifest.webmanifest`, `GET /offline`, `GET /sw.js` : ne dépendent que de la langue et du nom de l'outil, sans lecture de la base ni donnée personnelle ;
   - connexion et invitation : `POST /login/options`, `POST /login/finish`, `POST /login/recovery`, `POST /invitation/{token}/options`,
     `POST /invitation/{token}/passkey` ;
   - gestes sans donnée : `POST /logout`, `POST /preferences/language`, `POST /ping` (essai du squelette) ;

@@ -1,4 +1,6 @@
 // P2-T12c : l'outil installé sur un téléphone (F-INBOX-6). Ce que le service worker garde et montre, dans un vrai navigateur.
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import { expect, test } from "@playwright/test";
 
 test.use({ viewport: { width: 390, height: 844 } });
@@ -53,6 +55,44 @@ for (const [lang, dir, title, retry] of [
     await context.close();
   });
 }
+
+// Session finie, outil déjà installé : une page de l'outil mène à la connexion, qui y ramène (jamais une page vide).
+test("ac_p2_t12_ended_session_leads_to_login_e2e", async ({ page }) => {
+  await page.goto("/login");
+  await page.evaluate(keptPaths);
+  const response = await page.goto("/inbox?view=open");
+  expect(response?.fromServiceWorker()).toBe(true);
+  await expect(page.locator("#login")).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("next")).toBe("/inbox?view=open");
+});
+
+// Serveur en cours de mise à jour : le relais devant l'outil répond 502 à sa place, et la page le dit pareil.
+test("ac_p2_t12_stopped_server_shows_the_offline_page_e2e", async ({ page, baseURL }) => {
+  let stopped = false;
+  const relay = http.createServer((asked, answer) => {
+    if (stopped) return void answer.writeHead(502).end();
+    http.get(new URL(asked.url ?? "/", baseURL), { headers: asked.headers }, (got) => {
+      answer.writeHead(got.statusCode ?? 500, got.headers);
+      got.pipe(answer);
+    });
+  });
+  await new Promise<void>((ready) => relay.listen(0, "localhost", ready));
+  try {
+    await page.goto(`http://localhost:${(relay.address() as AddressInfo).port}/login`);
+    await page.evaluate(keptPaths);
+    stopped = true;
+    await page.reload();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Pas de connexion");
+    // Les feuilles de style aussi viennent de l'appareil.
+    await expect(page.getByRole("link", { name: "Réessayer" })).toHaveCSS("text-decoration-line", "none");
+    stopped = false;
+    await page.getByRole("link", { name: "Réessayer" }).click();
+    await expect(page.locator("#login")).toBeVisible();
+  } finally {
+    relay.closeAllConnections();
+    relay.close();
+  }
+});
 
 // Chrome lit le manifeste comme pour l'installer : aucune erreur, et l'installation est offerte.
 test("ac_p2_t12_chrome_finds_the_tool_installable_e2e", async ({ page }) => {
