@@ -23,7 +23,9 @@ set -euo pipefail
 
 # Compte d'administration gardé en SSH à côté de `deploy` (P2-T50b) : `debian` par défaut (image d'OVHcloud), celui de la
 # personne qui installe avec install.sh. Vérifié avant toute écriture : un nom faux couperait l'accès au serveur.
-readonly ADMIN=${WAQF_ADMIN_USER:-debian}
+# Sans variable, une relance garde le compte déjà admis : celui de la personne qui a installé ne perd jamais son accès.
+known_admin=$(sed -n 's/^AllowUsers \([a-z_][a-z0-9_-]*\) deploy$/\1/p' /etc/ssh/sshd_config.d/00-waqf.conf 2>/dev/null || true)
+readonly ADMIN=${WAQF_ADMIN_USER:-${known_admin:-debian}}
 [[ $ADMIN =~ ^[a-z_][a-z0-9_-]{0,31}$ && $ADMIN != root && $ADMIN != deploy ]] || { echo "Compte d'administration refusé : $ADMIN" >&2; exit 1; }
 admin_home=$(getent passwd "$ADMIN" | cut -d: -f6) || { echo "Compte $ADMIN absent." >&2; exit 1; }
 readonly admin_keys=$admin_home/.ssh/authorized_keys
@@ -85,7 +87,7 @@ if ! command -v docker >/dev/null; then
 	echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/debian $VERSION_CODENAME stable" \
 		>/etc/apt/sources.list.d/docker.list
 	apt-get update -qq
-	apt-get install -y -qq docker-ce docker-ce-cli containerd.io docker-compose-plugin >/dev/null
+	apt-get install -y -qq docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin >/dev/null
 fi
 usermod -aG docker deploy
 docker compose version

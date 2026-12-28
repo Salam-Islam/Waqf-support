@@ -228,7 +228,7 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
 
 Mise en place du serveur (une fois) :
 - **Nouvelle organisation, en une commande** (P2-T50b) : `sudo bash deploy/install.sh`, guide `docs/INSTALLER.md`. Il contrôle la machine, demande un « oui », puis enchaîne les étapes ci-dessous et le lien du premier compte. Il n'est pas fait pour le staging ni pour une mise à jour : sur une application en service, il ne change rien.
-- Compte d'administration : `debian` par défaut ; sur une machine où il s'appelle autrement, `sudo WAQF_ADMIN_USER=<compte> bash setup-server.sh` (compte existant, avec une clé SSH, ni `root` ni `deploy`), **à redonner à chaque relance** : lui et `deploy` sont les seuls admis en SSH. `install.sh` le fait seul.
+- Compte d'administration : `debian` par défaut ; sur une machine où il s'appelle autrement, `sudo WAQF_ADMIN_USER=<compte> bash setup-server.sh` (compte existant, avec une clé SSH, ni `root` ni `deploy`) ; une relance sans la variable garde le compte déjà admis. Lui et `deploy` sont les seuls admis en SSH. `install.sh` donne la variable lui-même.
 - **Script** (P0-T9c2) : `deploy/staging/setup-server.sh`, lancé une fois en root sur Debian 13 (`sudo bash setup-server.sh`, depuis le dossier qui contient aussi
   `waqf-backup.service` et `waqf-backup.timer`), fait ce qui suit sauf le jeton GHCR, l'installation de WireGuard et le premier déploiement ; il est relançable sans danger et n'affiche aucun secret.
   Pare-feu (`waqf-firewall.sh`, P2-T22a) : si `/etc/wireguard/wg0.conf` existe, son `ListenPort` (UDP) est ouvert et SSH n'est joignable que par `wg0` ; sinon 22/tcp est ouvert. Une relance garde donc WireGuard ; un `wg0.conf` sans port lisible arrête le script avant toute règle.

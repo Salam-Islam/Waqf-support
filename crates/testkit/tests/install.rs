@@ -42,7 +42,7 @@ impl Sandbox {
         fs::write(archive.join("staging/initdb/10-waqf.sql"), "neuf\n")?;
         fs::write(this.0.join("server/etc/os-release"), "ID=debian\nVERSION_ID=\"13\"\n")?;
         fs::write(this.0.join("server/proc/meminfo"), "MemTotal:        4000000 kB\n")?;
-        fs::write(this.0.join("server/home/admin/.ssh/authorized_keys"), "ssh-ed25519 AAAA fictive\n")?;
+        fs::write(this.0.join("server/home/admin/.ssh/authorized_keys"), "cle fictive\n")?;
         let log = this.0.join("calls.log");
         let log = log.display();
         script(
@@ -62,7 +62,7 @@ impl Sandbox {
             &format!("echo \"compose $*\" >> '{log}'; echo https://support.example.org/invitation/lien-fictif"),
         )?;
         let tools = [
-            ("runuser", "[ \"$1 $2 $3\" = '-u deploy --' ] || exit 9; shift 3; exec \"$@\""),
+            ("runuser", "[ \"$1 $2 $3 $PWD\" = '-u deploy -- /' ] || exit 9; shift 3; exec \"$@\""),
             ("uname", "echo \"${FAKE_ARCH:-x86_64}\""),
             ("df", "echo Avail; echo \"${FAKE_FREE:-99999999}\""),
             ("sshd", "printf 'port %s\\n' ${FAKE_SSH_PORTS:-22}"),
@@ -72,10 +72,11 @@ impl Sandbox {
                 "getent",
                 "case \"$1\" in passwd) echo \"$2:x:1000:1000::/home/$2:/bin/bash\";; ahosts) [ -n \"${FAKE_NO_DNS:-}\" ] && exit 2; echo \"${FAKE_DNS:-192.0.2.10} STREAM\";; esac",
             ),
+            ("ssh-keygen", "[ -s \"$2\" ] && [ -z \"${FAKE_BAD_KEY:-}\" ]"),
             ("cosign", "case \"$*\" in *\"${FAKE_UNSIGNED:-aucune}\"*) exit 1;; esac"),
             (
                 "docker",
-                "case \"$1\" in ps) printf '%s' \"${FAKE_CADDY:-}\";; buildx) [ -z \"${FAKE_NO_IMAGE:-}\" ] || exit 1; echo \"${FAKE_DIGEST:-DIGEST}\";; esac",
+                "case \"$1\" in ps) printf '%s' \"${FAKE_CADDY:-}\";; compose) [ -z \"${FAKE_NO_COMPOSE:-}\" ];; buildx) [ \"$2\" != version ] || exit ${FAKE_NO_BUILDX:-0}; [ -z \"${FAKE_NO_IMAGE:-}\" ] || exit 1; echo \"${FAKE_DIGEST:-DIGEST}\";; esac",
             ),
         ];
         for (tool, body) in tools {
@@ -185,6 +186,9 @@ fn ac_p2_t50_install_refuses_an_unfit_machine() -> TestResult {
         (("SUDO_USER", "root"), "compte personnel"),
         (("SUDO_USER", "deploy"), "compte personnel"),
         (("SUDO_USER", "sanscle"), "clé SSH"),
+        (("FAKE_BAD_KEY", "1"), "clé SSH"),
+        (("FAKE_NO_COMPOSE", "1"), "buildx"),
+        (("FAKE_NO_BUILDX", "1"), "buildx"),
     ] {
         let sandbox = Sandbox::new("inapte")?;
         let out = sandbox.run(&[], ANSWERS, &[env])?;
@@ -212,7 +216,14 @@ fn ac_p2_t50_install_refuses_an_unfit_machine() -> TestResult {
 fn ac_p2_t50_install_warns_when_domain_points_elsewhere() -> TestResult {
     let sandbox = Sandbox::new("dns")?;
     let out = sandbox.run(&["--check"], ANSWERS, &[("FAKE_DNS", "198.51.100.7")])?;
-    assert!(out.status.success() && text(&out).contains("attention : support.example.org mène à 198.51.100.7"));
+    assert!(
+        out.status.success()
+            && text(&out).contains("attention : support.example.org mène à 198.51.100.7 qui n'est pas")
+    );
+    // Une seule bonne adresse sur deux (ancienne IPv6 oubliée) : le certificat peut échouer, c'est dit aussi.
+    let both = "192.0.2.10 STREAM\n2001:db8::7";
+    let out = sandbox.run(&["--check"], ANSWERS, &[("FAKE_DNS", both)])?;
+    assert!(text(&out).contains("mène à 2001:db8::7 qui n'est pas"), "{}", text(&out));
     Ok(())
 }
 
@@ -286,8 +297,9 @@ fn ac_p2_t50_install_resumes_and_never_updates() -> TestResult {
     let out = sandbox.run(&[], ANSWERS, &[("FAKE_DEPLOY_FAIL", "1")])?;
     assert!(!out.status.success() && text(&out).contains("relancer ce script"), "{}", text(&out));
     assert!(!sandbox.calls().contains("bootstrap-admin"), "pas de lien sans application : {}", sandbox.calls());
-    // Reprise : les ports sont tenus par le Caddy de la pile, ce n'est pas un autre programme.
-    let out = sandbox.run(&[], ANSWERS, &[("FAKE_BUSY", "443"), ("FAKE_CADDY", "abc123")])?;
+    // Reprise : les ports sont tenus par le Caddy de la pile, ce n'est pas un autre programme ; le disque
+    // a déjà reçu Docker et les images.
+    let out = sandbox.run(&[], ANSWERS, &[("FAKE_BUSY", "443"), ("FAKE_CADDY", "abc123"), ("FAKE_FREE", "3000000")])?;
     assert!(out.status.success(), "{}", text(&out));
     // Déjà en service : ni serveur ni version touchés, seul le lien du premier compte est redemandé.
     let count = |start: &str| sandbox.calls().lines().filter(|l| l.starts_with(start)).count();

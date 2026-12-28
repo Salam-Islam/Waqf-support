@@ -22,6 +22,7 @@ readonly ROOT=$PREFIX/srv/waqf
 readonly TARGET=$ROOT/staging # nom historique du dossier, le même pour tous
 readonly MIN_MEMORY_KIB=$((3500 * 1024)) # « 4 Go » annoncés par un hébergeur, moins ce que garde le noyau
 readonly MIN_FREE_KIB=$((15 * 1024 * 1024))
+readonly MIN_FREE_RESUME_KIB=$((2 * 1024 * 1024)) # reprise : Docker et les images sont déjà là (même seuil que release.sh)
 
 die() {
 	echo "install.sh : $*" >&2
@@ -39,7 +40,7 @@ ask() { # ask <question> : réponse sur la sortie standard
 owner_link() {
 	echo "== Lien du premier compte (valable 48 h, affiché une seule fois : ne le collez nulle part)"
 	as_deploy "$TARGET/waqf-compose" run --rm app bootstrap-admin --email "$OWNER" /etc/waqf/config.toml ||
-		die "pas de lien : un compte existe déjà, ou un lien encore valable a été donné (docs/OPERATIONS.md §2)"
+		die "pas de lien (raison affichée plus haut). Le plus souvent, un compte existe déjà ou un lien encore valable a été donné : docs/OPERATIONS.md §2"
 }
 
 check_only=0
@@ -51,6 +52,8 @@ fi
 [[ $EUID -eq 0 || -n $PREFIX ]] || die "à lancer avec sudo"
 readonly HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 readonly REPO=$(dirname "$HERE")
+# `deploy` garde le dossier courant : lancé depuis un dossier personnel fermé (0700), Docker Compose échouerait.
+cd /
 
 DOMAIN=${WAQF_DOMAIN:-$(ask "Adresse web de l'outil (par exemple support.mon-association.org) :")}
 [[ $DOMAIN =~ $DOMAIN_PATTERN ]] || die "adresse web invalide : $DOMAIN (sans https://, sans /, en minuscules)"
@@ -67,7 +70,7 @@ fi
 # Commit de ces fichiers : dépôt cloné et non modifié, ou archive GitHub d'un commit complet (nom du dossier).
 if [[ -e $REPO/.git ]]; then
 	command -v git >/dev/null || die "git absent : sudo apt install git"
-	repo_git() { git -c safe.directory="$REPO" -C "$REPO" "$@"; }
+	repo_git() { GIT_OPTIONAL_LOCKS=0 git -c safe.directory="$REPO" -C "$REPO" "$@"; }
 	COMMIT=$(repo_git rev-parse HEAD) || die "commit illisible dans $REPO"
 	[[ -z $(repo_git status --porcelain -- deploy) ]] || die "fichiers de deploy/ modifiés : repartir d'un clone neuf"
 else
@@ -84,7 +87,11 @@ problem() { problems+=("$1"); }
 memory=$(awk '$1 == "MemTotal:" { print $2 }' "$PREFIX/proc/meminfo")
 ((memory >= MIN_MEMORY_KIB)) || problem "il faut 4 Go de mémoire au moins"
 free=$(df --output=avail -k "$PREFIX/" | tail -1)
-((free >= MIN_FREE_KIB)) || problem "il faut 15 Gio libres sur le disque au moins"
+if [[ -d $TARGET ]]; then
+	((free >= MIN_FREE_RESUME_KIB)) || problem "il faut 2 Gio libres sur le disque pour reprendre"
+else
+	((free >= MIN_FREE_KIB)) || problem "il faut 15 Gio libres sur le disque au moins"
+fi
 # Le serveur n'admettra plus que ce compte (et deploy) en SSH, par clé, sur le port 22 : tout ce qui couperait l'accès
 # de la personne qui installe est refusé ici.
 admin=${SUDO_USER:-root}
@@ -92,11 +99,16 @@ if [[ $admin == root || $admin == deploy ]]; then
 	problem "lancer depuis un compte personnel qui a sudo, pas depuis « $admin »"
 else
 	home=$(getent passwd "$admin" | cut -d: -f6)
-	[[ -s $PREFIX$home/.ssh/authorized_keys ]] || problem "le compte $admin n'a pas de clé SSH : la connexion par mot de passe va être coupée"
+	ssh-keygen -lf "$PREFIX$home/.ssh/authorized_keys" >/dev/null 2>&1 || problem "le compte $admin n'a pas de clé SSH valable : la connexion par mot de passe va être coupée"
 fi
 [[ $(sshd -T 2>/dev/null | awk '$1 == "port" { print $2 }') == 22 ]] || problem "SSH doit écouter sur le port 22 seul (le pare-feu ferme les autres)"
 own_caddy=""
-! command -v docker >/dev/null || own_caddy=$(docker ps --quiet --filter label=com.docker.compose.project=waqf-staging --filter label=com.docker.compose.service=caddy 2>/dev/null || true)
+if command -v docker >/dev/null; then
+	own_caddy=$(docker ps --quiet --filter label=com.docker.compose.project=waqf-staging --filter label=com.docker.compose.service=caddy 2>/dev/null || true)
+	# setup-server.sh garde un Docker déjà installé : il lui faut ces deux compléments.
+	docker compose version >/dev/null 2>&1 && docker buildx version >/dev/null 2>&1 ||
+		problem "Docker est déjà installé sans « compose » ou « buildx » : le retirer, le script installera le bon"
+fi
 for port in 80 443; do
 	[[ -n $own_caddy || -z $(ss -Hltn "sport = :$port") ]] || problem "le port $port est déjà pris par un autre programme"
 done
@@ -108,8 +120,9 @@ if ((${#problems[@]} > 0)); then
 fi
 echo "   machine prête, version $COMMIT"
 own=$(ip -o addr show scope global | awk '{ sub("/.*", "", $4); print $4 }')
-grep -qxFf <(printf '%s\n' "$own") <<<"$addresses" ||
-	echo "   attention : $DOMAIN mène à $(tr '\n' ' ' <<<"$addresses"), pas à une adresse de cette machine. Normal chez certains hébergeurs ; sinon le certificat HTTPS échouera."
+other=$(grep -vxFf <(printf '%s\n' "$own") <<<"$addresses" || true)
+[[ -z $other ]] ||
+	echo "   attention : $DOMAIN mène à $(tr '\n' ' ' <<<"$other")qui n'est pas une adresse de cette machine. Normal chez certains hébergeurs ; sinon le certificat HTTPS échouera."
 ((check_only == 0)) || exit 0
 
 cat <<TXT
@@ -132,7 +145,7 @@ echo "== Version à installer"
 DIGEST=$(as_deploy docker buildx imagetools inspect "$IMAGE:$COMMIT" --format '{{.Manifest.Digest}}') || {
 	echo "   Le serveur est prêt, mais l'image de la version $COMMIT n'est pas lisible. Deux causes possibles :" >&2
 	echo "   - pas d'accès : sudo -u deploy -H docker login ghcr.io (docs/INSTALLER.md, « Accès à l'image »), puis relancer ;" >&2
-	echo "   - version toute neuve, pas encore publiée : attendre une heure, puis relancer." >&2
+	echo "   - version toute neuve, pas encore publiée : attendre une heure et relancer, sinon « git pull » puis relancer." >&2
 	die "image non lisible, application pas installée"
 }
 [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || die "réponse inattendue du registre d'images"

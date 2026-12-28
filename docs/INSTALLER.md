@@ -80,9 +80,9 @@ Relancer `install.sh` est sans danger : il reprend une installation interrompue 
 | Message | Quoi faire |
 |---|---|
 | « à corriger : … » | Rien n'a été changé. Corriger chaque point, puis relancer. |
-| « image non lisible » | Accès manquant (voir plus haut), ou version de moins d'une heure : attendre, puis relancer. |
+| « image non lisible » | Accès manquant (voir plus haut), ou version pas encore publiée : attendre une heure et relancer ; si cela dure, `git -C waqf-support pull`, puis relancer. |
 | « signature absente ou invalide », « image non signée » | Ne pas contourner. Relancer plus tard ; si cela dure, prévenir le projet. |
-| « tests de fumée en échec » | Le plus souvent, le domaine ne mène pas encore à la machine, donc pas de certificat HTTPS. Vérifier le DNS, attendre, relancer. |
+| « tests de fumée en échec » | Le plus souvent, le domaine ne mène pas encore à la machine, donc pas de certificat HTTPS. Vérifier le DNS (et une ancienne adresse IPv6 oubliée), attendre, relancer. |
 | « pas de lien » | Un compte existe déjà, ou un premier lien est encore valable. Lien perdu : [`OPERATIONS.md`](OPERATIONS.md) §2. |
 
 ## Ensuite

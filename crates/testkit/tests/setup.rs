@@ -55,7 +55,7 @@ fn ac_p0_t9c_setup_server_hardening() -> TestResult {
         "KbdInteractiveAuthentication no",
         "PermitRootLogin no",
         "AllowUsers $ADMIN deploy",
-        "readonly ADMIN=${WAQF_ADMIN_USER:-debian}",
+        "readonly ADMIN=${WAQF_ADMIN_USER:-${known_admin:-debian}}",
         "bash \"$here/waqf-firewall.sh\"",
         "groupadd --gid 10999 waqf-secrets",
         "install -d -m 750 -o root -g waqf-secrets /srv/waqf/secrets",
@@ -87,6 +87,56 @@ fn ac_p0_t9c_setup_server_hardening() -> TestResult {
     }
     assert!(script.contains("openssl rand -hex 32"), "secrets aléatoires");
     assert!(!script.contains("echo \"$(cat"), "aucun secret affiché");
+    Ok(())
+}
+
+/// P2-T50 : les lignes de `setup-server.sh` qui choisissent le compte d'administration et écrivent la configuration SSH,
+/// réellement jouées dans un dossier jetable. Un mauvais compte couperait l'accès au serveur.
+#[test]
+fn ac_p2_t50_ssh_keeps_the_right_admin() -> TestResult {
+    let script = read("setup-server.sh")?;
+    let slice = |from: &str, to: &str| -> Result<String, Box<dyn Error>> {
+        let start = script.find(from).ok_or(format!("{from} absent"))?;
+        let len = script[start..].find(to).ok_or(format!("{to} absent"))?;
+        Ok(script[start..start + len].to_owned())
+    };
+    let choose = slice("known_admin=", "readonly COSIGN_VERSION=")?;
+    let write = slice("cat >/etc/ssh/", "sshd -t")?;
+    let dir = std::env::temp_dir().join(format!("waqf-ssh-{}", std::process::id()));
+    let conf = dir.join("etc/ssh/sshd_config.d/00-waqf.conf");
+    let run = |known: Option<&str>, asked: Option<&str>| -> Result<Option<String>, Box<dyn Error>> {
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("etc/ssh/sshd_config.d"))?;
+        for user in ["debian", "amina"] {
+            fs::create_dir_all(dir.join(user).join(".ssh"))?;
+            fs::write(dir.join(user).join(".ssh/authorized_keys"), "cle\n")?;
+        }
+        if let Some(line) = known {
+            fs::write(&conf, format!("PermitRootLogin no\n{line}\n"))?;
+        }
+        let root = dir.display();
+        let fake = format!("getent() {{ [ \"$2\" != inconnu ] && echo \"$2:x:1:1::{root}/$2:/bin/bash\"; }}");
+        let body =
+            format!("set -euo pipefail\n{fake}\n{choose}\n{write}").replace("/etc/ssh/", &format!("{root}/etc/ssh/"));
+        let mut command = Command::new("bash");
+        command.args(["-c", &body]).env_clear().env("PATH", "/usr/bin:/bin");
+        if let Some(name) = asked {
+            command.env("WAQF_ADMIN_USER", name);
+        }
+        let ok = command.output()?.status.success();
+        let text = fs::read_to_string(&conf).unwrap_or_default();
+        Ok(ok.then(|| text.lines().filter(|l| l.starts_with("AllowUsers")).collect()))
+    };
+    let allowed = |name: &str| Some(format!("AllowUsers {name} deploy"));
+    assert_eq!(run(None, None)?, allowed("debian"), "serveur neuf sans variable");
+    assert_eq!(run(Some("AllowUsers debian deploy"), None)?, allowed("debian"), "staging relancé");
+    assert_eq!(run(None, Some("amina"))?, allowed("amina"), "compte de la personne qui installe");
+    assert_eq!(run(Some("AllowUsers amina deploy"), None)?, allowed("amina"), "relance sans variable : accès gardé");
+    for refused in ["root", "deploy", "inconnu", "sanscle", "a b", "*"] {
+        assert_eq!(run(None, Some(refused))?, None, "{refused} refusé");
+        assert!(!conf.exists(), "{refused} : rien d'écrit");
+    }
+    let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
 

@@ -14,6 +14,8 @@ die() {
 }
 
 readonly DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# Le dossier de qui lance peut être fermé à `deploy` (0700) : Docker Compose y échouerait.
+cd "$DIR"
 [[ -r $DIR/staging.env ]] || die "staging.env illisible dans $DIR (écrit par first-deploy.sh)"
 set -a
 # shellcheck source=/dev/null
