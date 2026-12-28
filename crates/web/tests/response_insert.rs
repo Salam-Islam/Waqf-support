@@ -386,7 +386,7 @@ async fn ac_p1_t21_proposal_gestures_under_field() -> R<()> {
     let (gestures, _) = after.split_once("</p>").ok_or("fin des gestes")?;
     assert_eq!(
         gestures,
-        "<p class=\"prop-gestes\" id=\"prop-gestes\" data-morph-keep=\"hidden\" hidden data-note=\"Réponse proposée : Modifier ou Écarter, juste dessous\"><button type=\"button\" class=\"btn-2\" id=\"prop-edit\">Modifier</button> <button type=\"button\" class=\"btn-2\" id=\"prop-discard\">Écarter</button>",
+        "<p class=\"prop-gestes\" id=\"prop-gestes\" data-morph-keep=\"hidden\" hidden data-note=\"Réponse proposée : Modifier ou Écarter\"><button type=\"button\" class=\"btn-2\" id=\"prop-edit\">Modifier</button> <button type=\"button\" class=\"btn-2\" id=\"prop-discard\">Écarter</button>",
         "{after}"
     );
     let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
@@ -513,6 +513,35 @@ async fn ac_p1_t21_insert_falls_back_to_origin() -> R<()> {
     );
     let got = json(&get(&app, &format!("/c/{german}/responses/{id}?lang=fr"), &editor).await?.1)?;
     assert_eq!((got["lang"].clone(), got["late"].clone()), (serde_json::json!("fr"), serde_json::json!(true)));
+    Ok(())
+}
+
+/// P1-T22j : un repli dit pourquoi. Langue de la demande inconnue : `unknown`, pour ne pas annoncer « pas de traduction
+/// dans la langue de la demande » ; langue connue sans traduction, langue trouvée ou choisie par l'agent : non.
+#[tokio::test]
+async fn ac_p1_t22_fallback_tells_an_unknown_language() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let editor = signed_in(&app, &pool, "karim@example.org", "kb_editor").await?;
+    create(&app, &editor, "Adhan", "public").await?;
+    let id = id_of(&pool, "Adhan").await?;
+    for (language, chosen, fallback, unknown) in [
+        (None, "", true, true),
+        (None, "?lang=fr", false, false),
+        (Some("de"), "", true, false),
+        (Some("fr"), "", false, false),
+    ] {
+        let number = conversation(&pool, Some("Nadia"), language).await?;
+        let got = json(&get(&app, &format!("/c/{number}/responses/{id}{chosen}"), &editor).await?.1)?;
+        assert_eq!(
+            (got["fallback"].clone(), got["unknown"].clone()),
+            (serde_json::json!(fallback), serde_json::json!(unknown)),
+            "{language:?} {chosen}"
+        );
+    }
+    let number = conversation(&pool, Some("Nadia"), None).await?;
+    let (_, page) = get(&app, &format!("/c/{number}"), &editor).await?;
+    assert!(page.contains("data-unknown=\"Langue de la demande inconnue. Langue du texte inséré :\""), "{page}");
     Ok(())
 }
 

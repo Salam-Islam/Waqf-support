@@ -2,8 +2,6 @@
 //! le visiteur la quitte. Ni cookie ni session ; l'IP ne sert qu'à la limite, en mémoire. La réponse est toujours la même : elle ne dit
 //! ni ce qui a compté, ni pourquoi. Rien de ce qui est reçu ne va au journal.
 
-use std::sync::Arc;
-
 use axum::body::{Body, to_bytes};
 use axum::extract::State;
 use axum::http::header::ORIGIN;
@@ -28,7 +26,7 @@ struct Sent {
 }
 
 pub(crate) async fn count(State(state): State<AppState>, peer: Peer, headers: HeaderMap, body: Body) -> Response {
-    if state.contact_form.is_none() {
+    if state.desk().is_none() {
         return StatusCode::NOT_FOUND.into_response();
     }
     // Refus, délai et panne se taisent : le visiteur est déjà parti.
@@ -38,7 +36,7 @@ pub(crate) async fn count(State(state): State<AppState>, peer: Peer, headers: He
 
 /// `None` : rien n'a été compté.
 async fn counted(state: &AppState, peer: Peer, headers: &HeaderMap, body: Body) -> Option<()> {
-    let desk = state.contact_form.as_ref()?;
+    let desk = state.desk()?;
     // Le bot d'exemple et la démonstration ne comptent rien.
     state.bot.as_ref().filter(|source| source.is_live())?;
     headers.get(ORIGIN).filter(|from| *from == state.settings.public_origin.as_str())?;
@@ -47,8 +45,8 @@ async fn counted(state: &AppState, peer: Peer, headers: &HeaderMap, body: Body) 
     let Sent { version, lang, channel, events } = serde_json::from_slice(&body).ok()?;
     let batch = Batch::read(&version, &lang, &channel, &events)?;
     // Une place à part d'abord : une vague d'envois n'en prend jamais plus d'une à l'aide et au bot.
-    let turn = place(&desk.counters).await.ok()?;
-    let (known, now) = (Arc::clone(&desk.counted), state.clock.now());
+    let turn = place(desk.counting_places()).await.ok()?;
+    let (known, now) = (std::sync::Arc::clone(&desk.counters.counted), state.clock.now());
     let write = state.help.write(&state.pool, move |conn| {
         Box::pin(async move {
             // Rendue avec l'écriture, même si le visiteur est parti.

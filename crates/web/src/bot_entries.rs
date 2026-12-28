@@ -316,16 +316,16 @@ async fn request(
     entry: Seen,
 ) -> Result<ConversationNumber, (StatusCode, Option<&'static str>)> {
     let off = (StatusCode::CONFLICT, Some("lists-request-off"));
-    let mailbox = state.contact_form.as_ref().ok_or(off)?.mailbox();
+    let mailbox = state.desk().ok_or(off)?.mailbox().clone();
     let failed = |error: &dyn std::fmt::Display| {
         tracing::error!(%error, "listes sans demande : demande impossible");
         (StatusCode::INTERNAL_SERVER_ERROR, None)
     };
-    if !store::mailboxes::is_live(&state.pool, mailbox).await.map_err(|error| failed(&error))? {
+    if !store::mailboxes::is_live(&state.pool, &mailbox).await.map_err(|error| failed(&error))? {
         return Err(off);
     }
     let mut conn = state.pool.acquire().await.map_err(|error| failed(&error))?;
-    let done = bot_lists::request(&mut conn, &team.handle, entry, mailbox, state.clock.now()).await;
+    let done = bot_lists::request(&mut conn, &team.handle, entry, &mailbox, state.clock.now()).await;
     done.map_err(|error| explained(&error))
 }
 

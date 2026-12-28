@@ -6,12 +6,12 @@ use std::sync::{Arc, PoisonError, RwLock};
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditValue};
 use domain::authz::{CanChangeSensitiveSettings, CanChangeSettings};
 use domain::organisation::{Organisation, Typed};
-use domain::public_site::HelpCenter;
+use domain::public_site::{FormSettings, FormState, HelpCenter};
 use domain::routing::Routing;
 use domain::service_settings::{Everyday, Field, Lasting, ServiceSettings};
 use domain::signature::Signatures;
 use domain::tool_name::ToolName;
-use domain::{AgentId, Timestamp};
+use domain::{AgentId, EmailAddress, Timestamp};
 use sqlx::{Connection, PgConnection, PgExecutor, PgPool, Postgres, Transaction};
 
 use crate::audit::{self, AuditStoreError};
@@ -28,6 +28,12 @@ pub enum SaveError {
     /// Ouvrir au public est un geste du propriétaire (D20).
     #[error("réservé au propriétaire")]
     OwnerOnly,
+    /// Boîte inconnue, coupée ou en marche parallèle.
+    #[error("boîte du formulaire hors service")]
+    Mailbox,
+    /// Le formulaire ouvert mène à la politique que l'outil publie : l'un ne va pas sans l'autre.
+    #[error("politique de confidentialité absente ou nécessaire")]
+    Policy,
     #[error(transparent)]
     Repo(#[from] RepoError),
     #[error(transparent)]
@@ -65,13 +71,26 @@ pub struct Loaded {
     pub versions: (i64, i64),
 }
 
-/// Ce que le public trouve (P2-T37a). `None` : jamais enregistré, la configuration du serveur vaut encore.
+/// Ce que le public trouve (P2-T37a), et la version de chaque groupe. `None` : jamais enregistré, la configuration du
+/// serveur vaut encore.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PublicSite {
     pub help: Option<HelpCenter>,
     pub help_version: i64,
+    /// Partagé : sa liste de domaines peut être longue.
+    pub form: Option<Arc<FormSettings>>,
+    pub form_version: i64,
     /// Base muette depuis le démarrage (`Live::hold_public`) : ce qui est enregistré n'est pas encore connu.
     pub unread: bool,
+}
+
+/// Ce que dit la configuration du serveur du formulaire de contact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerForm {
+    /// Vaut tant que rien n'est enregistré.
+    pub form: FormSettings,
+    /// Le formulaire mène à la politique que l'outil publie, pas à une adresse du serveur.
+    pub our_policy: bool,
 }
 
 /// Réglages en mémoire, partagés par les tâches et les écrans. `reload` les relit en base ; la tâche `echeances` le fait à
@@ -137,12 +156,15 @@ impl Live {
         self.site.write().unwrap_or_else(PoisonError::into_inner).unread = true;
     }
 
-    /// Comme `publish`.
+    /// Comme `publish`, groupe par groupe.
     fn publish_site(&self, new: PublicSite) {
         let mut current = self.site.write().unwrap_or_else(PoisonError::into_inner);
         current.unread = false;
         if new.help_version >= current.help_version {
             (current.help, current.help_version) = (new.help, new.help_version);
+        }
+        if new.form_version >= current.form_version {
+            (current.form, current.form_version) = (new.form, new.form_version);
         }
     }
 
@@ -435,11 +457,39 @@ pub async fn save_tool_name(
     Ok(Saved::Changed)
 }
 
+#[derive(sqlx::FromRow)]
+struct SiteRow {
+    help_center: Option<String>,
+    help_version: i64,
+    form_version: i64,
+    form_on: bool,
+    form_sites: Vec<String>,
+    form_disposable: Vec<String>,
+    mailbox: Option<String>,
+}
+
 pub async fn public_site(conn: &mut PgConnection) -> Result<PublicSite, RepoError> {
-    let (help, help_version): (Option<String>, i64) =
-        sqlx::query_as("SELECT help_center, help_version FROM service_settings").fetch_one(conn).await?;
-    let help = help.map(|mode| HelpCenter::parse(&mode).ok_or(RepoError::Corrupt)).transpose()?;
-    Ok(PublicSite { help, help_version, unread: false })
+    let row: SiteRow = sqlx::query_as(
+        "SELECT s.help_center, s.help_version, s.form_version, s.form_on, s.form_sites, s.form_disposable,
+                b.address::text AS mailbox
+         FROM service_settings s LEFT JOIN mailboxes b ON b.id = s.form_mailbox",
+    )
+    .fetch_one(conn)
+    .await?;
+    let help = row.help_center.map(|mode| HelpCenter::parse(&mode).ok_or(RepoError::Corrupt)).transpose()?;
+    let mailbox = row.mailbox.map(|address| EmailAddress::parse(&address)).transpose();
+    let state = match (row.form_on, mailbox.map_err(|_| RepoError::Corrupt)?) {
+        (true, mailbox) => FormState::Open(mailbox.ok_or(RepoError::Corrupt)?),
+        (false, mailbox) => FormState::Closed(mailbox),
+    };
+    let form = FormSettings { state, sites: row.form_sites, disposable: row.form_disposable };
+    Ok(PublicSite {
+        help,
+        help_version: row.help_version,
+        form: (row.form_version > 0).then(|| Arc::new(form)),
+        form_version: row.form_version,
+        unread: false,
+    })
 }
 
 /// Enregistre l'état du centre d'aide, si la page montrait encore la version en vigueur (`seen`), et le met en service.
@@ -468,10 +518,79 @@ pub async fn save_help_center(
     let update = "UPDATE service_settings SET help_version = help_version + 1, help_center = $1 RETURNING help_version";
     site.help_version = sqlx::query_scalar(update).bind(to.as_str()).fetch_one(&mut *tx).await?;
     site.help = Some(to);
-    append_switch(&mut tx, cap.agent(), "help_center", [old.as_str(), to.as_str()]).await?;
+    append_switch(&mut tx, cap.agent(), "help_center", [old.as_str(), to.as_str()], &[]).await?;
     tx.commit().await?;
     live.publish_site(site);
     Ok(Saved::Changed)
+}
+
+/// De même, pour le formulaire de contact. Ouvert, sa boîte doit être en service, et la politique à laquelle il mène, publiée.
+pub async fn save_contact_form(
+    conn: &mut PgConnection,
+    (cap, owner): (&CanChangeSettings, Option<&CanChangeSensitiveSettings>),
+    live: &Live,
+    (server, new): (&ServerForm, FormSettings),
+    seen: i64,
+) -> Result<Saved, SaveError> {
+    let mut tx = conn.begin().await?;
+    sqlx::query("SELECT 1 FROM service_settings FOR UPDATE").execute(&mut *tx).await?;
+    let mut site = public_site(&mut tx).await?;
+    if site.form_version != seen {
+        return Err(SaveError::Stale);
+    }
+    if site.form.as_deref() == Some(&new) {
+        return Ok(Saved::Unchanged);
+    }
+    let old = site.form.as_deref().unwrap_or(&server.form);
+    if new.state.is_open() && !old.state.is_open() && owner.is_none() {
+        return Err(SaveError::OwnerOnly);
+    }
+    if new.state.is_open() && server.our_policy && organisation(&mut tx).await?.organisation.is_none() {
+        return Err(SaveError::Policy);
+    }
+    let mailbox = match new.state.mailbox() {
+        Some(address) => Some(form_mailbox(&mut tx, address, &new.state).await?.ok_or(SaveError::Mailbox)?),
+        None => None,
+    };
+    site.form_version = sqlx::query_scalar(
+        "UPDATE service_settings SET form_version = form_version + 1, form_on = $1, form_sites = $2,
+                form_disposable = $3, form_mailbox = $4::uuid RETURNING form_version",
+    )
+    .bind(new.state.is_open())
+    .bind(&new.sites)
+    .bind(&new.disposable)
+    .bind(mailbox)
+    .fetch_one(&mut *tx)
+    .await?;
+    let word = |open| if open { "on" } else { "off" };
+    let changed = [
+        ("mailbox", old.state.mailbox() != new.state.mailbox()),
+        ("sites", old.sites != new.sites),
+        ("disposable", old.disposable != new.disposable),
+    ];
+    let changed: Vec<_> = changed.into_iter().filter(|(_, changed)| *changed).map(|(name, _)| name).collect();
+    let states = [word(old.state.is_open()), word(new.state.is_open())];
+    append_switch(&mut tx, cap.agent(), "contact_form", states, &changed).await?;
+    tx.commit().await?;
+    site.form = Some(Arc::new(new));
+    live.publish_site(site);
+    Ok(Saved::Changed)
+}
+
+/// L'identifiant de la boîte `address` ; pour un formulaire ouvert, elle doit être activée et envoyer ses emails.
+async fn form_mailbox(
+    conn: &mut PgConnection,
+    address: &EmailAddress,
+    state: &FormState,
+) -> Result<Option<String>, RepoError> {
+    let id = sqlx::query_scalar(
+        "SELECT id::text FROM mailboxes WHERE address = $1::citext AND (NOT $2 OR (enabled AND send_mode = 'live'))",
+    )
+    .bind(address.as_str())
+    .bind(state.is_open())
+    .fetch_optional(conn)
+    .await?;
+    Ok(id)
 }
 
 /// L'association (P2-T34), la version de ce groupe, et le jour (UTC) du dernier changement de la politique.
@@ -520,7 +639,7 @@ pub async fn privacy(conn: &mut PgConnection, live: &Live) -> Result<(StoredOrga
 pub async fn save_organisation(
     conn: &mut PgConnection,
     cap: &CanChangeSettings,
-    new: Option<&Organisation>,
+    (new, server): (Option<&Organisation>, &ServerForm),
     seen: i64,
     now: Timestamp,
 ) -> Result<Saved, SaveError> {
@@ -532,6 +651,12 @@ pub async fn save_organisation(
     }
     if old.organisation.as_ref() == new {
         return Ok(Saved::Unchanged);
+    }
+    if new.is_none() && server.our_policy {
+        let form = public_site(&mut tx).await?.form;
+        if form.as_deref().unwrap_or(&server.form).state.is_open() {
+            return Err(SaveError::Policy);
+        }
     }
     let days = new.map(|new| i32::from(new.backup_days()));
     let typed = new.map(Organisation::typed);
@@ -577,6 +702,22 @@ pub async fn save_routing(conn: &mut PgConnection, cap: &CanChangeSettings, to: 
     Ok(Saved::Changed)
 }
 
+/// Une ligne pour un interrupteur : son nom, son état avant et après, et le nom de ce qui change d'autre, sans valeur.
+async fn append_switch(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: AgentId,
+    setting: &'static str,
+    [from, to]: [&'static str; 2],
+    changed: &[&'static str],
+) -> Result<(), SaveError> {
+    let mut details = AuditDetails::new();
+    let states = [("setting", setting), ("from", from), ("to", to)];
+    for (key, value) in states.into_iter().chain(changed.iter().map(|name| (*name, "changed"))) {
+        details.insert(AuditCode::from_static(key)?, AuditValue::Code(AuditCode::from_static(value)?))?;
+    }
+    append_change(tx, agent, details).await
+}
+
 /// Une ligne `settings.changed` au journal.
 async fn append_change(
     tx: &mut Transaction<'_, Postgres>,
@@ -612,19 +753,4 @@ async fn audit_changes(
         append_change(tx, agent, details).await?;
     }
     Ok(())
-}
-
-/// Une ligne pour un interrupteur : son nom, son état avant et après.
-async fn append_switch(
-    tx: &mut Transaction<'_, Postgres>,
-    agent: AgentId,
-    setting: &'static str,
-    [from, to]: [&'static str; 2],
-) -> Result<(), SaveError> {
-    let mut details = AuditDetails::new();
-    let states = [("setting", setting), ("from", from), ("to", to)];
-    for (key, value) in states {
-        details.insert(AuditCode::from_static(key)?, AuditValue::Code(AuditCode::from_static(value)?))?;
-    }
-    append_change(tx, agent, details).await
 }

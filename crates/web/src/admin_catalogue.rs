@@ -149,7 +149,9 @@ async fn show(
 }
 
 pub(crate) async fn page(State(state): State<AppState>, Admin(_, principal): Admin, headers: HeaderMap) -> Response {
-    show(&state, &headers, &principal, StatusCode::OK, None, (Draft::default(), None)).await
+    // L'ordre est obligatoire : proposé d'avance, l'agent ne le change que s'il y tient (P1-T22j).
+    let draft = Draft { position: "0".to_owned(), ..Draft::default() };
+    show(&state, &headers, &principal, StatusCode::OK, None, (draft, None)).await
 }
 
 pub(crate) async fn add(

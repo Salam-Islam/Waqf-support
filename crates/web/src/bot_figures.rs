@@ -404,7 +404,7 @@ async fn counted(state: &AppState, sees: &CanSeeBot, period: &Period, of: Of) ->
     let Some(reports) = &state.reports else { return Ok(None) };
     let (mut journal, mut conn) = (reports.acquire().await?, state.pool.acquire().await?);
     // Sans formulaire en marche, rien n'est gardé en mémoire : les versions se relisent.
-    let known = state.contact_form.as_ref().map(|desk| Arc::clone(&desk.counted)).unwrap_or_default();
+    let known = state.desk().map(|desk| Arc::clone(&desk.counters.counted)).unwrap_or_default();
     Ok(Some(bot_stats::figures(&mut conn, &mut journal, &known, sees, period, of).await?))
 }
 

@@ -44,7 +44,7 @@
 {%- endfor %}
 </select></label>
 <label>{{ tr.msg("catalogue-code") }}
-<input name="code" required maxlength="40" pattern="[a-z0-9]+(\-[a-z0-9]+)*" dir="ltr" autocomplete="off" aria-describedby="code-help" value="{{ draft.code }}"></label>
+<input name="code" required maxlength="40" pattern="[a-z0-9]+(-[a-z0-9]+)*" dir="ltr" autocomplete="off" aria-describedby="code-help" value="{{ draft.code }}"></label>
 <p class="hint" id="code-help">{{ tr.msg("catalogue-code-help") }}</p>
 <label>{{ tr.msg("admin-tags-label-fr") }}
 <input name="fr" required maxlength="60" lang="fr" value="{{ draft.fr }}"></label>

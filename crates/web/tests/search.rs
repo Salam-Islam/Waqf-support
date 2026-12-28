@@ -249,6 +249,8 @@ async fn ac_p1_t21_search_groups_one_way_at_a_time() -> R<()> {
     assert!(!html.contains(&format!("/c/{}", ws(f))) && !html.contains(&format!("/c/{}", ws(g))), "{html}");
     // Le regroupement choisi est marqué ; les autres le changent en gardant les mots.
     assert!(html.contains(r#"href="/search?q=%C3%A9cran&#38;by=person&amp;period=recent""#), "{html}");
+    // Ces groupes sont les agents à qui la demande est assignée, pas les contacts : même mot que le filtre (P1-T22j).
+    assert!(html.contains(">assignation</a>") && !html.contains(">personne</a>"), "{html}");
     assert!(html.contains(r#"aria-current="true">étiquette"#), "{html}");
     // Colonne d'état : « à moi », le nom du collègue, « libre ».
     for (n, state) in [(a, "à moi"), (b, "<bdi>yanis</bdi>"), (c, "libre")] {
@@ -330,6 +332,8 @@ async fn ac_p2_t5_search_page_normalizes_and_filters() -> R<()> {
     assert_eq!(shown(&get(&app, &page("tag:panne-ecran"), Some(&agent), "fr").await?.1), [n(french)]);
     assert_eq!(shown(&get(&app, &page("lang:ar"), Some(&agent), "fr").await?.1), [n(arabic)]);
     assert_eq!(shown(&get(&app, &page("from:omar@example.net"), Some(&agent), "fr").await?.1), [n(french)]);
+    // Le numéro d'une demande, seul, la fait trouver (P1-T22j).
+    assert_eq!(shown(&get(&app, &page(&n(arabic)), Some(&agent), "fr").await?.1), [n(arabic)]);
     // Le champ garde ce qui a été tapé, filtres compris.
     let html = get(&app, &page("écran tag:panne-ecran"), Some(&agent), "fr").await?.1;
     assert!(html.contains(r#"value="écran tag:panne-ecran""#) && !html.contains(r#"role="alert""#), "{html}");
