@@ -98,7 +98,12 @@ async fn save(
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
         .body(Body::from(format!("version={version}&sending={sending}{canary}")))?;
     let (parts, body) = app.clone().oneshot(request).await?.into_parts();
-    Ok((parts.status, String::from_utf8(to_bytes(body, 1 << 20).await?.to_vec())?))
+    let (status, html) = (parts.status, String::from_utf8(to_bytes(body, 1 << 20).await?.to_vec())?);
+    // Un refus se dit comme une erreur, un enregistrement comme une bonne nouvelle.
+    let refused = [StatusCode::FORBIDDEN, StatusCode::CONFLICT, StatusCode::UNPROCESSABLE_ENTITY].contains(&status);
+    assert_eq!(html.contains(r#"role="alert" id="erreur-envoi""#), refused, "{status} : {html}");
+    assert_eq!(html.contains(r#"role="status" class="fait""#), status == StatusCode::OK, "{status} : {html}");
+    Ok((status, html))
 }
 
 async fn mailbox(pool: &PgPool, address: &str, known: bool) -> R {
