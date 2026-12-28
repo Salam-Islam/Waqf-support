@@ -1312,6 +1312,13 @@ async fn ac_p5_t6_lone_change_offered_only_when_it_helps() -> R {
     draft(&pool, &team.editor.id, &plan(NEW, r#""fr":"Un instant.""#)).await?;
     let (_, html) = get(&app, "/bot/review", &team.admin).await?;
     assert!(html.contains("Pas encore possible") && html.contains("/bot/fix/block-2"), "{html}");
+    // Une réponse retirée des changements en attente n'a pas de texte à mettre en ligne.
+    let told = r#""type":"message","text":{"fr":"Voilà.","ar":"تفضلوا."},"next":5"#;
+    let without = plan(NEW, BOTH).replace(&format!(r#""type":"answer","response":"{ANSWER}""#), told);
+    draft(&pool, &team.editor.id, &without).await?;
+    let (_, html) = get(&app, "/bot/review", &team.admin).await?;
+    assert!(html.contains("/bot/fix/block-4") && !html.contains("/bot/fix/response-"), "{html}");
+    draft(&pool, &team.editor.id, &plan(NEW, r#""fr":"Un instant.""#)).await?;
     // Ce qui manque à celui-ci le retient aussi, seul : la page le dit et ne fait rien signer.
     let (_, html) = get(&app, "/bot/fix/block-4", &team.admin).await?;
     assert!(html.contains("Ce changement ne peut pas partir seul") && !html.contains(r#"id="reauth""#), "{html}");
@@ -1331,7 +1338,7 @@ async fn ac_p5_t6_subject_withdrawn_from_the_live_version() -> R {
         assert!(!get(&app, uri, who).await?.1.contains(link), "{uri}");
     }
     let (_, html) = get(&app, "/bot/fix/withdraw-3", &team.admin).await?;
-    for said in ["Retirer ce sujet", "Laisser la version 2", "Sujet retiré : ", "Accès perdu"] {
+    for said in ["Retirer ce sujet", "Laisser la version 2", "Sujet retiré : Réponse : Accès perdu"] {
         assert!(html.contains(said), "{said} : {html}");
     }
     assert!(html.contains(r#"data-purpose="bot_withdraw""#));
@@ -1382,6 +1389,10 @@ async fn ac_p5_t6_lone_change_page_follows_the_rights() -> R {
 async fn ac_p5_t6_discarded_change_is_not_offered_alone() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     let (team, app) = returned(&pool).await?;
+    assert!(get(&app, "/bot/review", &team.admin).await?.1.contains("/bot/fix/block-2"));
+    let keep = format!("/bot/discarded/{}", mark(&pool, "text").await?);
+    let (_, html) = get(&app, &keep, &team.admin).await?;
+    assert!(html.contains("besoin") && !html.contains("/bot/fix/"), "cette page garde le changement : {html}");
     let (_, html) = get(&app, "/bot/fix/block-2", &team.admin).await?;
     assert!(html.contains("ce changement a été écarté du bot") && !html.contains(r#"id="reauth""#), "{html}");
     Ok(())
@@ -1411,5 +1422,24 @@ async fn ac_p5_t6_lone_change_page_names_a_stale_link() -> R {
     assert!(html.contains(r#"data-purpose="bot_withdraw""#) && html.contains(r#"id="reauth""#), "{html}");
     let until = changed_an_hour_ago(&pool).await?;
     says_locked(&get(&app, "/bot/fix/withdraw-3", &team.admin).await?.1, &until);
+    Ok(())
+}
+
+/// Un sujet dont une autre partie a besoin (sa réponse est reprise plus loin) ne se retire pas seul : la page le dit.
+#[tokio::test]
+async fn ac_p5_t6_needed_subject_is_not_withdrawn() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(OLD, SAID)).await?;
+    let needed = r#"{"format":3,"flows":[
+      {"id":1,"name":"Accueil","kind":"default","blocks":[
+        {"id":1,"type":"start","next":2},{"id":2,"type":"go_to","flow":2,"exits":[3]},
+        {"id":3,"type":"message","text":{"fr":"Merci {{12}}.","ar":"شكرًا {{12}}."},"next":4},{"id":4,"type":"team"}]},
+      {"id":2,"name":"Nom","kind":"sub","exits":["Fini"],"blocks":[
+        {"id":11,"type":"start","next":12},
+        {"id":12,"type":"question","name":"Prénom","answer":"short_text","text":{"fr":"Votre prénom ?","ar":"ما اسمكم؟"},"fallback":{"fr":"à vous","ar":"لكم"},"received":13,"skipped":13},
+        {"id":13,"type":"sub_end","exit":0}]}],"responses":[]}"#;
+    version(&pool, 3, &team.agent.id, needed).await?;
+    let (_, html) = get(&app(&pool)?, "/bot/fix/withdraw-12", &team.admin).await?;
+    assert!(html.contains("Ce sujet ne peut pas être retiré seul") && !html.contains(r#"id="reauth""#), "{html}");
     Ok(())
 }

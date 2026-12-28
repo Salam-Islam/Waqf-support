@@ -110,3 +110,26 @@ fn ac_p5_t6_start_team_and_unknown_blocks_are_not_withdrawn() {
     let flows = graph(&[]).flows().iter().cloned().chain([sub]).collect();
     assert_eq!(withdraw(&Graph::new(flows).unwrap(), id(8)), None);
 }
+
+/// Un sujet du second parcours : seul son parcours change.
+#[test]
+fn ac_p5_t6_subject_withdrawn_in_its_own_flow() {
+    let block = |n, kind| Block { id: id(n), kind };
+    let kinds = [
+        (7, BlockKind::Start { next: Some(id(8)) }),
+        (8, say(&[("fr", "Ici")], 9)),
+        (9, BlockKind::SubEnd { exit: 0 }),
+    ];
+    let sub = Flow {
+        id: FlowId::new(2).unwrap(),
+        name: Label::parse("Sous").unwrap(),
+        kind: FlowKind::Sub { exits: vec![Label::parse("Fin").unwrap()] },
+        blocks: kinds.into_iter().map(|(n, kind)| block(n, kind)).collect(),
+    };
+    let live = Graph::new(graph(&[]).flows().iter().cloned().chain([sub]).collect()).unwrap();
+    let gone = withdraw(&live, id(8)).unwrap();
+    assert_eq!(
+        compare(&live, &gone),
+        [GraphChange::Kind(id(8)), GraphChange::Links(id(8)), GraphChange::BlockRemoved(id(9))]
+    );
+}

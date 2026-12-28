@@ -331,6 +331,12 @@ async fn ac_p5_t6_only_this_response_goes_live() -> R {
     );
     assert_eq!(propose(&pool, response(R1)?).await?, None);
     assert_eq!(propose(&pool, response("0193b5f0-0000-7000-8000-0000000000af")?).await?, None, "pas citée en ligne");
+    // Un conseil (réponse longue) n'est pas une faute.
+    let long =
+        format!("Voir [l'aide](lien:1). {}", "mot ".repeat(limits::BOT_ANSWER_ADVICE_CHARS / 4)).trim_end().to_owned();
+    revise(&pool, R1, 3, &long).await?;
+    assert_eq!(put(&pool, 11, response(R1)?).await?, Ok(3));
+    revise(&pool, R1, 4, "Lisez [la page](lien:1).").await?;
     // Une réponse que le bot ne peut plus montrer ne se corrige pas seule.
     sqlx::query("UPDATE responses SET archived_at = now() WHERE id = $1::uuid").bind(R1).execute(&pool).await?;
     let shown = propose(&pool, response(R1)?).await?.ok_or("rien")?;
@@ -467,7 +473,31 @@ async fn ac_p5_t6_withdrawal_undone_by_a_return_leaves_no_mark() -> R {
     say(&pool, 15, 5, "Texte en attente.", 6).await?;
     assert_eq!(put(&pool, 16, gone(5)?).await?, Ok(6));
     assert_eq!(rollback(&pool, 17, 5).await?, Ok(7));
-    assert!(marks(&pool).await?.contains(&("kind".to_owned(), Some(5), false)));
+    let left = ("kind".to_owned(), Some(5), false);
+    assert!(marks(&pool).await?.contains(&left));
+    // Elle reste aussi après un autre retour, qui ne touche pas à ce sujet.
+    revise(&pool, R1, 3, "Encore [une page](lien:1).").await?;
+    assert_eq!(put(&pool, 18, response(R1)?).await?, Ok(8));
+    assert_eq!(rollback(&pool, 19, 7).await?, Ok(9));
+    assert!(marks(&pool).await?.contains(&left));
+    Ok(())
+}
+
+/// Une autre sorte de bloc, écartée par un retour : la reprendre rend le bloc en ligne, sans l'envoyer à l'équipe.
+#[tokio::test]
+async fn ac_p5_t6_other_kind_taken_back_is_not_a_withdrawal() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let answer = BlockKind::Answer(ResponseId::parse(R2)?);
+    edit(&pool, 10, GraphOp::SetBlock { id: BlockId::new(6)?, kind: answer }).await?;
+    assert_eq!(publish(&pool, 11).await?, Ok(2));
+    assert_eq!(rollback(&pool, 12, 1).await?, Ok(3));
+    let mut conn = pool.acquire().await?;
+    let all = bot_rollback::discarded(&mut conn).await?;
+    let mark = all.iter().find(|d| d.change == "kind" && d.block == Some(6)).ok_or("pas de marque")?;
+    let revision = bot::draft(&mut conn).await?.ok_or("aucun")?.revision();
+    let draft = bot_rollback::undo(&mut conn, &editor()?, op(13)?, mark.id, revision, now()?).await?;
+    assert_eq!(told(draft.graph(), 6).as_deref(), Some("Puis patientez."));
     Ok(())
 }
 
