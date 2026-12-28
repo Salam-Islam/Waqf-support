@@ -255,21 +255,16 @@ bdi { overflow-wrap: anywhere; }
 .rail :is(.rail-vues, .rail-pages) { display: flex; flex-direction: column; gap: 2px; }
 .rail-pages { margin-block-start: var(--u2); border-block-start: 1px solid var(--nuit-2); padding-block-start: var(--u2); }
 .rail-lien { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; box-sizing: border-box; min-block-size: 52px; padding: var(--u1) 2px; border-radius: var(--angle-ligne); line-height: 1.25; text-align: center; list-style: none; cursor: pointer; }
-.rail-lien::-webkit-details-marker { display: none; }
 .rail-lien .icon { inline-size: 20px; block-size: 20px; stroke-width: 1.3; }
-.rail-lien:hover, .rail-lien[aria-current], details[open] > .rail-lien { background: var(--nuit-2); color: var(--sur-nuit); }
+.rail-lien:hover, .rail-lien[aria-current] { background: var(--nuit-2); color: var(--sur-nuit); }
 .rail-lien[aria-current] { font-weight: var(--gras-titre); }
 .rail-lien .count { position: absolute; inset-block-start: 4px; inset-inline-start: calc(50% + 8px); min-inline-size: 17px; box-sizing: border-box; margin: 0; padding: 0 var(--u1); border-radius: var(--angle-signe); background: var(--sur-nuit-2); color: var(--nuit); font-size: var(--t-11); font-weight: var(--gras-titre); line-height: 16px; }
 .rail-pied { display: flex; flex-direction: column; gap: var(--u1); margin-block-start: auto; }
 .rail-clavier { display: flex; justify-content: center; gap: var(--u1); }
 .rail-clavier > .icon-button { inline-size: 32px; block-size: 28px; color: inherit; }
 .rail-clavier > .icon-button:hover, .rail .profile-menu > summary:hover, .rail .profile-menu:is([open], :has(> [aria-current])) > summary { background: var(--nuit-2); color: var(--sur-nuit); }
-.reglages { position: relative; }
-.rail-menu { position: absolute; z-index: var(--z-flotte); inset-block-end: 0; inset-inline-start: calc(100% + var(--u2)); min-inline-size: 12rem; padding: var(--u1); border: 1px solid var(--trait-doux); border-radius: var(--angle-ligne); background: var(--papier); box-shadow: var(--ombre); color: var(--encre); font-size: var(--t-13); }
-.rail-menu a { display: flex; align-items: center; gap: var(--u2); min-block-size: 32px; padding: 0 var(--u2); border-radius: var(--angle); }
-.rail-menu a:hover { background: var(--lettre); }
-.rail-menu a[aria-current], .profile-lien a[aria-current] { font-weight: var(--gras-titre); }
-.rail .rail-menu a:focus-visible, .rail .profile-choices :is(a, button):focus-visible { outline-color: var(--action); }
+.profile-lien a[aria-current] { font-weight: var(--gras-titre); }
+.rail .profile-choices :is(a, button):focus-visible { outline-color: var(--action); }
 .profile-choices .profile-lien { margin-block: var(--u1) 0; padding: var(--u1) 0 0; border-block-start: 1px solid var(--trait-doux); font-size: inherit; }
 .profile-lien a { display: flex; align-items: center; min-block-size: 2rem; padding-inline: var(--u2); border-radius: var(--angle); color: var(--encre); }
 .profile-lien a:hover { background: var(--lettre); }
@@ -347,9 +342,8 @@ bdi { overflow-wrap: anywhere; }
   .rail > .lattice, .screen:not(.demande, .ouverte) #volet-fold, .sans-volet { display: none; }
   .rail-clavier { display: flex; }
   /* Les menus s'ouvrent sous toute la navigation : elle peut tenir sur trois lignes, leur bouton être n'importe où. Des lignes de 44 px, pour le doigt. */
-  :is(.rail > *, .rail .reglages, .rail .profile-menu) { position: static; }
-  .rail-menu, .rail .profile-choices { inset-block: calc(100% + var(--u1)) auto; inset-inline: var(--u2); }
-  .rail-menu a { min-block-size: 44px; }
+  :is(.rail > *, .rail .profile-menu) { position: static; }
+  .rail .profile-choices { inset-block: calc(100% + var(--u1)) auto; inset-inline: var(--u2); }
   .plie .rail :is(.rail-pages, .rail-pied) { display: none; }
   .liste { flex: 1; inline-size: auto; border: 0; }
   .screen:not(.demande, .ouverte, .seule) .volet { min-block-size: 100dvh; }

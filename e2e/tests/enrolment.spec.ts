@@ -645,7 +645,7 @@ test("ac_p1_t21_volet_folds_and_remembers", async ({ browser }, info) => {
 });
 
 test("ac_p1_t22_navigation_tabs_and_menus", async ({ browser }, info) => {
-  // P1-T22c : navigation, onglets, « Trier et filtrer », « Réglages » et profil, au clavier, en français et en arabe, clair et
+  // P1-T22c : navigation, onglets, « Trier et filtrer » et profil, au clavier, en français et en arabe, clair et
   // sombre : chaque menu tient dans la fenêtre, se ferme avec Échap et rend le focus ; la palette ouvre un onglet rangé.
   seedInbox();
   for (const language of ["fr", "ar"]) {
@@ -663,7 +663,7 @@ test("ac_p1_t22_navigation_tabs_and_menus", async ({ browser }, info) => {
       await tab.waitForURL(/view=pending/);
       await expect(tab.locator("#tab-pending")).toHaveAttribute("aria-current", "page");
       await expect(tab.locator("#view-open")).toHaveAttribute("aria-current", "true");
-      for (const menu of [".tri", ".reglages", ".profile-menu"]) {
+      for (const menu of [".tri", ".profile-menu"]) {
         const summary = tab.locator(`${menu} > summary`);
         await summary.focus();
         await tab.keyboard.press("Enter");
@@ -6598,8 +6598,8 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
       await tab.screenshot({ path: info.outputPath(`${name}-${screen}.png`), fullPage: true });
     };
     await tab.goto("/inbox?view=mine");
-    await tab.locator("details.reglages > summary").click();
-    await tab.locator('.rail-menu a[href="/admin/settings"]').click();
+    await tab.locator("#reglages").click();
+    await tab.locator('#reglages-liste a[href="/admin/settings#reply_cancel_secs"]').click();
     await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
     await sound("page");
     const cancel = tab.locator('input[name="reply_cancel_secs"]');
@@ -6640,6 +6640,62 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
   expect(problems.filter((text) => !/409 \(Conflict\)/.test(text))).toEqual([]);
 });
 
+test("ac_p2_t36_one_settings_page_e2e", async ({ browser }, info) => {
+  // P2-T36a (F-ADMIN-4) : la page unique « Réglages », trouvée et parcourue au clavier. La recherche filtre pendant la frappe, sans
+  // perdre le focus ni la saisie. Français et arabe, clair et sombre, large et téléphone, axe sans violation.
+  const words = {
+    fr: { title: "Réglages", typed: "signature", nothing: "Aucun réglage ne correspond." },
+    ar: { title: "الإعدادات", typed: "توقيع", nothing: "لا يوجد إعداد مطابق." },
+  } as const;
+  for (const [language, colorScheme, width] of [
+    ["fr", "light", 1280], ["ar", "dark", 1280], ["fr", "dark", 390], ["ar", "light", 390],
+  ] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    const w = words[language];
+    const name = `p2-t36-${language}-${colorScheme}-${width}`;
+    const errors: string[] = [];
+    tab.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) errors.push(msg.text()); });
+    tab.on("pageerror", (err) => errors.push(err.message));
+    const sound = async (screen: string) => {
+      await expect(tab.locator("html")).toHaveAttribute("dir", language === "ar" ? "rtl" : "ltr");
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} ${screen} : rien ne déborde`).toBe(true);
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${name} ${screen} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await tab.screenshot({ path: info.outputPath(`${name}-${screen}.png`), fullPage: true });
+    };
+    await tab.goto("/inbox?view=mine");
+    await tab.locator("#reglages").press("Enter");
+    await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
+    await expect(tab.locator("#reglages")).toHaveAttribute("aria-current", "page");
+    const rows = tab.locator("#reglages-liste li");
+    const all = await rows.count();
+    expect(all).toBeGreaterThan(15);
+    await sound("page");
+    const search = tab.locator('main input[name="q"]');
+    const announced = await tab.locator("#reglages-nombre").elementHandle();
+    await search.focus();
+    await tab.keyboard.type(w.typed);
+    await expect(rows).toHaveCount(1);
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue(w.typed);
+    await sound("recherche");
+    expect(await announced?.evaluate((zone) => zone.isConnected && zone.textContent !== ""), "zone d'état gardée").toBe(true);
+    await tab.keyboard.type("zzz");
+    await expect(tab.getByRole("status").filter({ hasText: w.nothing })).toBeVisible();
+    // Entrée ne recharge pas la page ; tout effacer rend la liste entière.
+    await tab.keyboard.press("ControlOrMeta+a");
+    await tab.keyboard.press("Delete");
+    await tab.keyboard.press("Enter");
+    await expect(rows).toHaveCount(all);
+    await expect(search).toBeFocused();
+    await tab.locator('#reglages-liste a[href="/admin/settings#signature"]').press("Enter");
+    await expect(tab.locator("#signature")).toBeInViewport();
+    await expect(tab.locator("#reglages")).toHaveAttribute("aria-current", "true");
+    expect(errors, name).toEqual([]);
+    await context.close();
+  }
+});
+
 test("ac_p2_t34_organisation_page_e2e", async ({ browser }, info) => {
   // P2-T34 (F-GDPR-2) : l'association remplie au clavier depuis la navigation, puis la politique lue par un visiteur sans
   // session. Français et arabe, clair et sombre, large et téléphone, axe sans violation. Association inventée.
@@ -6667,8 +6723,8 @@ test("ac_p2_t34_organisation_page_e2e", async ({ browser }, info) => {
       await on.screenshot({ path: info.outputPath(`${name}-${screen}.png`), fullPage: true });
     };
     await tab.goto("/inbox?view=mine");
-    await tab.locator("details.reglages > summary").click();
-    await tab.locator('.rail-menu a[href="/admin/organisation"]').click();
+    await tab.locator("#reglages").click();
+    await tab.locator('#reglages-liste a[href="/admin/organisation#confidentialite"]').click();
     await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
     await expect(tab.locator("#politique a")).toHaveCount(0);
     // Un champ oublié est nommé, et la saisie reste.

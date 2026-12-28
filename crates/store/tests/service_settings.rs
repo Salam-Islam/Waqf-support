@@ -15,7 +15,7 @@ use domain::tool_name::ToolName;
 use domain::{AgentId, Role, Timestamp};
 use sqlx::PgPool;
 use store::routing;
-use store::service_settings::{self, Live, SaveError, Saved, SettingsReauth};
+use store::service_settings::{self, Live, Overview, SaveError, Saved, SettingsReauth};
 use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -532,5 +532,41 @@ async fn ac_p2_t35_database_refuses_bad_names() -> R {
     for bad in ["".to_owned(), " a".to_owned(), "a\nb".to_owned(), "a\tb".to_owned(), "é".repeat(41)] {
         assert_eq!(sqlstate(update(bad.clone()).await)?.as_deref(), Some(CHECK_VIOLATION), "{bad:?}");
     }
+    Ok(())
+}
+
+/// P2-T36a : l'état lu d'un coup pour la page « Réglages » ; ce qui est désactivé, archivé, coupé ou retiré ne compte pas.
+#[tokio::test]
+async fn ac_p2_t36_overview_counts_what_is_in_use() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let empty = service_settings::overview(&pool).await?;
+    let mut expected =
+        Overview { routing: Routing::On, policy: false, signatures: 0, people: 0, rules: 0, tags: 0, catalogue: 0 };
+    // Les entrées livrées par une migration, s'il y en a, comptent dès le départ.
+    (expected.tags, expected.catalogue) = (empty.tags, empty.catalogue);
+    assert_eq!(empty, expected);
+    for write in [
+        "INSERT INTO agents (email, display_name, role, disabled_at) VALUES
+         ('a@example.org', 'A', 'owner', NULL), ('b@example.org', 'B', 'agent', NULL), ('c@example.org', 'C', 'agent', now())",
+        "INSERT INTO tags (slug, label, color, archived_at) VALUES
+         ('t-un', '{\"fr\":\"U\",\"ar\":\"U\",\"en\":\"U\"}', '#2e7d32', NULL),
+         ('t-deux', '{\"fr\":\"U\",\"ar\":\"U\",\"en\":\"U\"}', '#2e7d32', now())",
+        "INSERT INTO catalogue_items (kind, slug, label_fr, label_ar, label_en, position, retired) VALUES
+         ('product', 'p-un', 'U', 'U', 'U', 1, false), ('product', 'p-deux', 'U', 'U', 'U', 2, true)",
+        "INSERT INTO routing_rules (name, position, enabled) VALUES ('R1', 1, true), ('R2', 2, true), ('R3', 3, false)",
+        "UPDATE service_settings SET routing_on = false, signature_fr = 'S', signature_en = 'S'",
+    ] {
+        sqlx::query(write).execute(&pool).await.map_err(|error| format!("{write} : {error}"))?;
+    }
+    let expected = Overview {
+        routing: Routing::Off,
+        signatures: 2,
+        people: 2,
+        rules: 2,
+        tags: expected.tags + 1,
+        catalogue: expected.catalogue + 1,
+        ..expected
+    };
+    assert_eq!(service_settings::overview(&pool).await?, expected);
     Ok(())
 }

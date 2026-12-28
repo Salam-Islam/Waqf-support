@@ -1219,10 +1219,14 @@ settings-max = الحد الأقصى { $v }.
 settings-proposed = الموصى به: { $v }.
 settings-never = أبدًا
 settings-hours = { $v ->
+    [one] ساعة واحدة
+    [two] ساعتان
     [few] { $v } ساعات
    *[other] { $v } ساعة
 }
 settings-days = { $v ->
+    [one] يوم واحد
+    [two] يومان
     [few] { $v } أيام
     [many] { $v } يومًا
    *[other] { $v } يوم
@@ -2573,3 +2577,60 @@ bot-rules-error = لم تُحفظ الحماية. حاول مرة أخرى.
 bot-rules-two-needed = سيلزم دائمًا شخصان يمكنهما النشر، حتى للعودة إلى نسخة سابقة. ومن يعمل وحده لن يتمكن من النشر.
 bot-rules-loosening = ستصبح إحدى إجراءات حماية الروبوت أخف قريبًا.
 bot-rules-see = عرض أو إلغاء
+
+# Page « Réglages » (P2-T36a)
+hub-intro = كل الإعدادات مع حالتها الحالية. افتح أي سطر لتغييره.
+hub-search = البحث عن إعداد
+hub-found = { $v ->
+    [zero] لا يوجد إعداد مطابق.
+    [one] إعداد واحد مطابق.
+    [two] إعدادان مطابقان.
+    [few] { $v } إعدادات مطابقة.
+    [many] { $v } إعدادًا مطابقًا.
+   *[other] { $v } إعداد مطابق.
+}
+hub-organisation = الجهة
+hub-team = الفريق والصلاحيات
+hub-requests = الطلبات
+hub-emails = البريد
+hub-visitors = ما يراه الزوار
+hub-data = حفظ البيانات
+hub-rules = قواعد التوزيع وفرقه
+hub-targets = أهداف الرد
+hub-target = أول رد، أولوية عادية: { $v }
+hub-form = نموذج التواصل
+hub-on-server = (يُضبط على الخادم)
+hub-online = منشورة
+hub-offline = غير منشورة
+hub-routing-on = مفعّل
+hub-routing-off = متوقف
+hub-last-mail = آخرها: { $v } (UTC)
+hub-no-mail = لا يوجد
+hub-no-delay = دون مهلة، يُرسل الرد فورًا
+hub-bot-stopped = متوقف أو غير متاح
+hub-on = مفعّل
+hub-off = متوقف
+hub-public = متاح للجميع
+hub-help-preview = ظاهر، ومخفي عن محركات البحث
+hub-bot-example = روبوت تجريبي
+hub-active = قيد الاستعمال: { $v }
+hub-people = { $v ->
+    [one] شخص واحد
+    [two] شخصان
+    [few] { $v } أشخاص
+    [many] { $v } شخصًا
+   *[other] { $v } شخص
+}
+hub-languages = { $v ->
+    [zero] لا يوجد
+    [one] لغة واحدة
+    [two] لغتان
+   *[other] { $v } لغات
+}
+settings-seconds = { $v ->
+    [one] ثانية واحدة
+    [two] ثانيتان
+    [few] { $v } ثوانٍ
+    [many] { $v } ثانية
+   *[other] { $v } ثانية
+}

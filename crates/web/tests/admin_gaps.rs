@@ -88,8 +88,8 @@ async fn ac_p2_t10_gap_board_admin_only() -> R<()> {
     let admin = signed_in(&app, &pool, "a@example.org", "admin").await?;
     let (code, _) = get(&app, "/admin/gaps", &admin).await?;
     assert_eq!(code, StatusCode::OK);
-    let (_, inbox) = get(&app, "/inbox", &admin).await?;
-    assert!(inbox.contains(r#"href="/admin/gaps""#), "{inbox}");
+    let (_, home) = get(&app, "/admin", &admin).await?;
+    assert!(home.contains(r#"href="/admin/gaps""#), "{home}");
     Ok(())
 }
 

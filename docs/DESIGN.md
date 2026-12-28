@@ -84,12 +84,12 @@ rester utilisable et ne jamais déborder sur un téléphone.
   cachées par `:has()` tant que rien n'est coché ; aucune fenêtre. Le compte rendu (« Demandes étiquetées : 1 · restées
   telles quelles : 2 ») est une ligne `role="status"` sous les segments ; un refus s'écrit sous les gestes.
 - Navigation (P1-T22c) : une icône et un mot par entrée, jamais une icône seule. Un nombre seulement pour ce qui attend
-  quelqu'un : À moi (à traiter), Libres, Mentions non lues ; « Toutes » n'en a pas. En bas, « Réglages » (menu, selon les
-  droits), les commandes (Ctrl K), l'aide du clavier et le profil.
+  quelqu'un : À moi (à traiter), Libres, Mentions non lues ; « Toutes » n'en a pas. En bas, « Réglages » (une page, selon
+  les droits), les commandes (Ctrl K), l'aide du clavier et le profil.
 - Autres pages (P1-T22e, `page.html`) : la même navigation, au même endroit, puis une colonne qui défile. En tête, le titre
   (20 px), une phrase, et l'action principale de l'autre côté ; un seul bouton plein. Une page de second rang (une personne, une
   invitation, une passkey) porte au-dessus de son titre un lien vers la page qui la contient. L'entrée marquée est celle de la page
-  ou de celle qui la contient ; dans « Réglages », la page ouverte aussi. Une date s'écrit en toutes lettres (« 23 décembre 2026 »). Au
+  ou de celle qui la contient ; « Réglages » (P2-T36a) mène à une page qui range chaque réglage par sujet : son nom à gauche, son état à droite. Une date s'écrit en toutes lettres (« 23 décembre 2026 »). Au
   téléphone, la navigation est en haut et un tableau trop large défile seul.
 - Une vue a une seule place (P1-T22c) : trois onglets « À traiter », « En attente », « En pause » pour « À moi » et pour
   « Toutes » ; « En retard » en tête de liste, sur fond rouge clair, seulement s'il y en a ; le reste (bientôt en retard,

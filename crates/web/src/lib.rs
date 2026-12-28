@@ -9,6 +9,7 @@ mod admin_bot_rules;
 mod admin_catalogue;
 mod admin_emails;
 mod admin_gaps;
+mod admin_home;
 mod admin_organisation;
 mod admin_routing;
 mod admin_rules;
@@ -750,6 +751,7 @@ fn build(
             "/admin/tags/{id}/restore",
             post(admin_tags::restore).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
         )
+        .route("/admin", get(admin_home::page))
         .route(
             "/admin/settings",
             get(admin_settings::page)

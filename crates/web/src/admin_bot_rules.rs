@@ -31,7 +31,7 @@ const HOURS: &str = "bot_lockout_hours";
 const SECOND: &str = "bot_second_person";
 
 /// Clé de traduction d'un choix d'accord.
-fn second_key(policy: SecondPersonPolicy) -> &'static str {
+pub(crate) fn second_key(policy: SecondPersonPolicy) -> &'static str {
     match policy {
         SecondPersonPolicy::Always => "bot-rules-always",
         SecondPersonPolicy::Risky => "bot-rules-risky",
