@@ -355,8 +355,7 @@ async fn ac_p5_t14_admin_routes_follow_rights() -> R<()> {
     assert_eq!(get(&app, "/admin/tags", &owner).await?.0, StatusCode::OK);
     assert_eq!(get(&app, "/admin/emails", &owner).await?.0, StatusCode::OK);
     let tagger = signed_in(&app, &pool, "tagger@example.org", "agent").await?;
-    let (_, inbox) = get(&app, "/admin", &tagger).await?;
-    assert!(!inbox.contains("/admin/tags"), "sans le droit, pas de lien");
+    assert_eq!(get(&app, "/admin", &tagger).await?.0, StatusCode::NOT_FOUND, "sans le droit, pas de page");
     sqlx::query(
         "INSERT INTO agent_grants (agent_id, grant_name, granted_by, granted_at)
          SELECT t.id, 'tag_catalog', o.id, now() FROM agents t, agents o

@@ -15,7 +15,7 @@ use store::inbound::{self, InboundError};
 use store::service_settings::{Overview, overview};
 
 use crate::admin_settings::{internal, label};
-use crate::bot_page::Source;
+use crate::bot_page::{Source, today};
 use crate::inbox::Nav;
 use crate::session::Signed;
 use crate::{AppState, HelpCenter, assets, i18n, render, with_nav};
@@ -39,6 +39,8 @@ struct HomePage<'a> {
     nav: Nav,
     csrf_token: String,
     typed: String,
+    /// Réglages trouvés, pour une recherche.
+    found: Option<usize>,
     too_long: bool,
     topics: Vec<Topic>,
 }
@@ -56,8 +58,10 @@ pub(crate) fn has_settings(principal: &Principal) -> bool {
 struct Read {
     settings: ServiceSettings,
     overview: Overview,
-    /// Un email attend un regard, pour qui a le droit de les voir (D23).
-    unprocessed: bool,
+    /// Quand est arrivé le dernier email que l'outil n'a pas pu traiter, pour qui a le droit de les voir (D23).
+    unprocessed: Option<String>,
+    /// Clé de traduction : ce que le public trouve à l'adresse du bot.
+    bot: &'static str,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -71,16 +75,26 @@ enum ReadError {
 async fn read(state: &AppState, principal: &Principal) -> Result<Read, ReadError> {
     let settings = state.service.reload(&state.pool).await?.settings;
     let unprocessed = match can_reception(principal) {
-        Ok(cap) => !inbound::unprocessed(&state.pool, &cap, 1).await?.is_empty(),
-        Err(_) => false,
+        Ok(cap) => inbound::unprocessed(&state.pool, &cap, 1).await?.pop().map(|email| email.received_at),
+        Err(_) => None,
     };
-    Ok(Read { settings, overview: overview(&state.pool).await?, unprocessed })
+    Ok(Read { settings, overview: overview(&state.pool).await?, unprocessed, bot: bot(state).await })
 }
 
-/// Une durée en toutes lettres ; 0 : jamais.
+/// Même règle que « Qui voit quoi ? » (`bot_who`) : sans formulaire de contact, la page publique du bot n'existe pas.
+async fn bot(state: &AppState) -> &'static str {
+    match (&state.bot, &state.contact_form) {
+        (None, _) | (_, None) => "hub-off",
+        (Some(Source::Example(_)), _) => "hub-bot-example",
+        (Some(source), _) if today(state, source).await.is_some() => "hub-on",
+        _ => "hub-bot-stopped",
+    }
+}
+
+/// Une durée en toutes lettres ; 0 : jamais, ou aucun délai où « jamais » n'est pas un choix.
 pub(crate) fn spoken(tr: &i18n::Tr<'_>, field: &Field, value: u32) -> String {
     let unit = match field.name {
-        _ if value == 0 => return tr.msg("settings-never"),
+        _ if value == 0 => return tr.msg(if field.never { "settings-never" } else { "hub-no-delay" }),
         name if name.ends_with("_secs") => "settings-seconds",
         name if name.ends_with("_hours") => "settings-hours",
         _ => "settings-days",
@@ -111,18 +125,15 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
     let target = first.map(|(field, value)| tr.with("hub-target", spoken(tr, field, value))).unwrap_or_default();
     let policy = if known.policy { "hub-online" } else { "hub-offline" };
     let routing = if known.routing == Routing::On { "hub-routing-on" } else { "hub-routing-off" };
-    let mail = if read.unprocessed { "hub-to-look" } else { "hub-nothing" };
+    // Un fait daté, pas une tâche : cette page n'a pas de geste « vu ».
+    let mail =
+        read.unprocessed.as_ref().map_or_else(|| tr.msg("hub-no-mail"), |at| tr.with("hub-last-mail", tr.day(at)));
     let help = match state.help.mode {
         HelpCenter::Off => "hub-off",
         HelpCenter::Preview => "hub-help-preview",
         HelpCenter::Public => "hub-public",
     };
     let form = if state.contact_form.is_some() { "hub-on" } else { "hub-off" };
-    let bot = match &state.bot {
-        None => "hub-off",
-        Some(Source::Example(_)) => "hub-bot-example",
-        Some(Source::Live(_)) => "hub-on",
-    };
     let active = |count| tr.with("hub-active", count);
     let groups = [
         (
@@ -165,11 +176,11 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
                     tr.with("hub-languages", known.signatures),
                 ),
                 duration("reply_cancel_secs"),
-                link(can_reception(principal).is_ok(), "/admin/emails", "admin-emails-title", tr.msg(mail)),
+                link(can_reception(principal).is_ok(), "/admin/emails", "admin-emails-title", mail),
                 link(can_reception(principal).is_ok(), "/admin/gaps", "gaps-title", String::new()),
             ],
         ),
-        ("hub-visitors", vec![server("hub-form", form), server("rail-kb", help), server("rail-bot", bot)]),
+        ("hub-visitors", vec![server("hub-form", form), server("rail-kb", help), server("rail-bot", read.bot)]),
         ("hub-data", Lasting::FIELDS.iter().map(|field| duration(field.name)).collect()),
     ];
     let topics =
@@ -215,7 +226,8 @@ pub(crate) async fn page(
         if let Some(words) = &words {
             topics = matching(topics, words);
         }
-        render(&HomePage { tr, nav, csrf_token, typed, too_long, topics })
+        let found = words.is_some().then(|| topics.iter().map(|topic| topic.items.len()).sum());
+        render(&HomePage { tr, nav, csrf_token, typed, found, too_long, topics })
     })
     .await
 }

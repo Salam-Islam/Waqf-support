@@ -142,7 +142,7 @@ async fn ac_p2_t34_page_needs_the_everyday_right() -> R {
     for (seed, role) in [(1, "agent"), (2, "viewer")] {
         let who = account(&pool, role, seed).await?;
         assert_eq!(get(&app, PAGE, &who).await?.0, StatusCode::NOT_FOUND, "{role}");
-        assert!(!get(&app, "/admin", &who).await?.2.contains(PAGE), "{role}");
+        assert_eq!(get(&app, "/admin", &who).await?.0, StatusCode::NOT_FOUND, "{role}");
         assert_eq!(post(&app, &who, &filled("0", &[])).await?.0, StatusCode::NOT_FOUND, "{role}");
     }
     let forged = Request::post(PAGE).header(header::ORIGIN, ORIGIN).body(Body::from("version=0"))?;

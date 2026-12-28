@@ -204,7 +204,7 @@ async fn ac_p2_t36_state_read_without_opening() -> R {
         ("#auto_resolve_hours", "168 heures"),
         ("/admin/team", "1 personne"),
         ("/admin/tags", "0 en service"),
-        ("/admin/emails", "Rien à regarder"),
+        ("/admin/emails", "Aucun"),
         ("Formulaire de contact", "Éteint (se règle sur le serveur)"),
         ("Centre d&#39;aide", "Éteint (se règle sur le serveur)"),
         (">Bot<", "Éteint (se règle sur le serveur)"),
@@ -251,6 +251,29 @@ async fn ac_p2_t36_state_read_without_opening() -> R {
         let line = line(&get(&app, HOME, &owner, "fr").await?.1, "Centre d&#39;aide")?;
         assert!(line.ends_with(&format!("{state} (se règle sur le serveur)")), "{line}");
     }
+    let form = || -> R<ContactForm> {
+        let from = EmailAddress::parse("support@example.org")?;
+        Ok(ContactForm::new(Vec::new(), DisposableDomains::default(), Difficulty::default(), from, None))
+    };
+    // Sans formulaire, la page publique du bot n'existe pas ; réglé mais sans version en ligne, il n'est pas « allumé ».
+    for (form, source, state) in [
+        (None, BotSource::Example, "Éteint"),
+        (None, BotSource::Live, "Éteint"),
+        (Some(form()?), BotSource::Live, "Arrêté ou indisponible"),
+    ] {
+        let app = web::router_with_bot(settings()?, pool.clone(), clock()?, form, (source, Some(pool.clone())))?;
+        let line = line(&get(&app, HOME, &owner, "fr").await?.1, ">Bot<")?;
+        assert_eq!(line, format!("Bot {state} (se règle sur le serveur)"));
+    }
+    // Zéro n'est pas « jamais » : la réponse part tout de suite.
+    sqlx::query(
+        "UPDATE service_settings SET everyday_version = 1, reply_cancel_secs = 0, auto_resolve_hours = 168, sla_low_first_hours = 1,
+                sla_low_resolution_hours = 1, sla_normal_first_hours = 1, sla_normal_resolution_hours = 1, sla_high_first_hours = 1,
+                sla_high_resolution_hours = 1, sla_urgent_first_hours = 1, sla_urgent_resolution_hours = 1",
+    ).execute(&pool).await?;
+    let (_, html) = get(&app_off, HOME, &owner, "fr").await?;
+    let line = line(&html, "#reply_cancel_secs")?;
+    assert!(line.ends_with("envoyée Aucun délai, la réponse part tout de suite"), "{line}");
     Ok(())
 }
 
@@ -268,12 +291,14 @@ async fn ac_p2_t36_search_finds_a_setting() -> R {
         // Le titre du sujet compte aussi.
         ("organisation", "fr", vec!["/admin/organisation#confidentialite", "/admin/organisation#nom-outil"]),
         ("%D8%AA%D9%88%D9%82%D9%8A%D8%B9", "ar", vec!["/admin/settings#signature"]),
+        ("%D8%AA%D9%8E%D9%88%D9%92%D9%82%D9%8A%D8%B9", "ar", vec!["/admin/settings#signature"]),
         ("horoscope", "fr", vec![]),
     ] {
         let (status, html) = get(&app, &format!("{HOME}?q={typed}"), &owner, language).await?;
         let expected: BTreeSet<String> = expected.into_iter().map(str::to_owned).collect();
         assert_eq!((status, links(&html)?), (StatusCode::OK, expected.clone()), "{typed}");
         assert_eq!(html.contains("Aucun réglage"), expected.is_empty(), "{typed}");
+        assert_eq!(html.contains("1 réglage trouvé."), language == "fr" && expected.len() == 1, "{typed}");
         // Un sujet sans réglage trouvé ne laisse pas son titre.
         let list = html.split_once(r#"id="reglages-liste""#).ok_or("liste")?.1;
         assert_eq!(list.matches("<h2").count(), usize::from(!expected.is_empty()), "{typed}");

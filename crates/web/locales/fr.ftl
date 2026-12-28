@@ -2439,7 +2439,11 @@ flows-who-no-page = Page inconnue : les parcours limités à certaines pages son
 # Page « Réglages » (P2-T36a)
 hub-intro = Tous les réglages, avec leur état. Ouvrez une ligne pour la changer.
 hub-search = Chercher un réglage
-hub-none = Aucun réglage ne correspond.
+hub-found = { $v ->
+    [0] Aucun réglage ne correspond.
+    [one] { $v } réglage trouvé.
+   *[other] { $v } réglages trouvés.
+}
 hub-organisation = Organisation
 hub-team = Équipe et droits
 hub-requests = Demandes
@@ -2455,8 +2459,10 @@ hub-online = En ligne
 hub-offline = Pas en ligne
 hub-routing-on = Allumée
 hub-routing-off = Coupée
-hub-to-look = À regarder
-hub-nothing = Rien à regarder
+hub-last-mail = Dernier : { $v } (UTC)
+hub-no-mail = Aucun
+hub-no-delay = Aucun délai, la réponse part tout de suite
+hub-bot-stopped = Arrêté ou indisponible
 hub-on = Allumé
 hub-off = Éteint
 hub-public = Public

@@ -6634,12 +6634,14 @@ test("ac_p2_t36_one_settings_page_e2e", async ({ browser }, info) => {
     expect(all).toBeGreaterThan(15);
     await sound("page");
     const search = tab.locator('main input[name="q"]');
+    const announced = await tab.locator("#reglages-nombre").elementHandle();
     await search.focus();
     await tab.keyboard.type(w.typed);
     await expect(rows).toHaveCount(1);
     await expect(search).toBeFocused();
     await expect(search).toHaveValue(w.typed);
     await sound("recherche");
+    expect(await announced?.evaluate((zone) => zone.isConnected && zone.textContent !== ""), "zone d'état gardée").toBe(true);
     await tab.keyboard.type("zzz");
     await expect(tab.getByRole("status").filter({ hasText: w.nothing })).toBeVisible();
     // Entrée ne recharge pas la page ; tout effacer rend la liste entière.

@@ -145,7 +145,7 @@ async fn ac_p2_t8a_settings_page_by_role() -> R<()> {
         }
         assert_eq!(post(&app, PAGE, &who, &everyday(0, "48", "5", 1, 2), false).await?.0, StatusCode::NOT_FOUND);
         assert_eq!(post(&app, LASTING, &who, body, true).await?.0, StatusCode::NOT_FOUND);
-        assert!(!get(&app, "/admin", &who).await?.1.contains(PAGE));
+        assert_eq!(get(&app, "/admin", &who).await?.0, StatusCode::NOT_FOUND);
     }
     let (_, admin) = account(&pool, "a@example.org", "admin", Some(3)).await?;
     let (status, html) = get(&app, PAGE, &admin).await?;

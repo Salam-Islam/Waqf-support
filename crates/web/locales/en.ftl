@@ -2436,7 +2436,11 @@ flows-who-no-page = Unknown page: paths limited to certain pages are ignored.
 # Page « Réglages » (P2-T36a)
 hub-intro = Every setting, with its current state. Open a line to change it.
 hub-search = Find a setting
-hub-none = No setting matches.
+hub-found = { $v ->
+    [0] No setting matches.
+    [one] { $v } setting found.
+   *[other] { $v } settings found.
+}
 hub-organisation = Organisation
 hub-team = Team and rights
 hub-requests = Requests
@@ -2452,8 +2456,10 @@ hub-online = Online
 hub-offline = Not online
 hub-routing-on = On
 hub-routing-off = Off
-hub-to-look = To look at
-hub-nothing = Nothing to look at
+hub-last-mail = Latest: { $v } (UTC)
+hub-no-mail = None
+hub-no-delay = No delay, the reply leaves at once
+hub-bot-stopped = Stopped or unavailable
 hub-on = On
 hub-off = Off
 hub-public = Public
