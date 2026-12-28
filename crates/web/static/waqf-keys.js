@@ -67,6 +67,20 @@
       fold.focus();
     };
   }
+  // Menu du téléphone (P2-T12b) : le navigateur l'ouvre et le ferme seul (`popover`). Il se ferme aussi quand la fenêtre
+  // s'élargit, et avant la palette ou l'aide, pour que le focus revienne à son bouton quand elles se ferment.
+  function setupRailMenu() {
+    const menu = document.getElementById("rail-plus");
+    if (!menu?.hidePopover) return;
+    const close = () => {
+      if (menu.matches(":popover-open")) menu.hidePopover();
+    };
+    window.matchMedia("(max-width: 47.9375rem)").addEventListener("change", close);
+    const dialogs = (event) => {
+      if (event.target instanceof Element && event.target.closest("#palette-open, #shortcuts-open")) close();
+    };
+    menu.addEventListener("click", dialogs, true);
+  }
   // Panneau d'une demande (P1-T22b) : ouvert d'office dès 85rem, où le dernier choix est gardé (`waqf.fiche`) ; en dessous
   // il passe par-dessus la page : fermé d'office, Échap le referme.
   function setupFiche() {
@@ -94,13 +108,14 @@
     });
     document.addEventListener("keydown", (event) => {
       if (event.key !== "Escape" || event.defaultPrevented || wide.matches || !fiche.open) return;
-      if (document.querySelector("dialog[open], details[data-menu][open]")) return;
+      if (document.querySelector("dialog[open], details[data-menu][open], :popover-open")) return;
       fiche.open = false;
       button.focus();
     });
   }
   document.addEventListener("DOMContentLoaded", () => {
     setupFiche();
+    setupRailMenu();
     let toggleVolet = null;
     try {
       toggleVolet = setupVolet();
