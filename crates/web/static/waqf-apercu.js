@@ -15,8 +15,16 @@
   // Le premier écran où ce bloc se montre ; un bloc que le visiteur ne voit pas (Début, classement) ne change rien.
   const show = (block) => {
     const screen = /^\d+$/.test(block) && document.querySelector(`.ecran[data-blocs~="${block}"]`);
-    if (screen) document.dispatchEvent(new CustomEvent("waqf-ecran", { detail: screen.id }));
+    if (!screen) return;
+    // Le clavier reste dans l'éditeur : l'écran ne le prend que si le visiteur l'a choisi lui-même.
+    screen.removeAttribute("tabindex");
+    document.dispatchEvent(new CustomEvent("waqf-ecran", { detail: screen.id }));
+    scrollTo(0, 0);
   };
+  // Il l'a choisi : l'écran suivant prend le clavier, comme sur la page publique.
+  document.addEventListener("click", () => {
+    for (const screen of document.querySelectorAll(".ecran")) screen.tabIndex = -1;
+  }, true);
   addEventListener("hashchange", tell);
   addEventListener("message", ({ source, data }) => {
     if (source === parent && typeof data === "string") show(data);

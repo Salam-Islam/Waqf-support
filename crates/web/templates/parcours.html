@@ -9,6 +9,7 @@
 <title>{{ tr.msg("bot-title") }} | {{ tr.msg("app-name") }}</title>
 <link rel="stylesheet" href="/static/{{ assets::FONT_STYLESHEET.name }}" integrity="{{ assets::FONT_STYLESHEET.integrity }}"{% if preview.is_some() %} crossorigin="anonymous"{% endif %}>
 <link rel="stylesheet" href="/static/{{ assets::HELP_STYLESHEET.name }}" integrity="{{ assets::HELP_STYLESHEET.integrity }}"{% if preview.is_some() %} crossorigin="anonymous"{% endif %}>
+<link rel="stylesheet" href="/static/{{ assets::JOURNEY_STYLESHEET.name }}" integrity="{{ assets::JOURNEY_STYLESHEET.integrity }}"{% if preview.is_some() %} crossorigin="anonymous"{% endif %}>
 {%- if screens.is_some() %}
 <script src="/static/{{ assets::JOURNEY_SCRIPT.name }}" integrity="{{ assets::JOURNEY_SCRIPT.integrity }}"{% if preview.is_some() %} crossorigin="anonymous"{% endif %} defer></script>
 {%- endif %}

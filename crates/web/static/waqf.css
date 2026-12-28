@@ -967,7 +967,7 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .bascule { display: inline-flex; flex-wrap: wrap; flex: none; max-inline-size: 100%; gap: 2px; padding: 2px; border: var(--trait-l) solid var(--trait-doux); border-radius: var(--angle-ligne); background: var(--papier); font-size: var(--t-13); }
 .bascule > :is(a, span, button), .bascule > li > a { display: inline-flex; align-items: center; min-block-size: 28px; padding: 0 10px; border: 0; border-radius: var(--angle); background: none; color: var(--encre-2); font-size: var(--t-13); font-weight: var(--gras-nom); text-decoration: none; white-space: nowrap; }
 .bascule > :is(a, button):not([aria-pressed="true"]):hover, .bascule > li > a:hover { background: var(--lettre); color: var(--encre); }
-.bascule > :is(.ici, [aria-pressed="true"]), .bascule > li > a[aria-current] { background: var(--action-fond); color: var(--action); }
+.bascule > :is(.ici, [aria-pressed="true"]), .bascule > li > a[aria-current="true"] { background: var(--action-fond); color: var(--action); }
 .bascule [hidden] { display: none; }
 .bot-parcours { flex-wrap: nowrap; min-inline-size: 0; max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
 .atelier .bot-parcours { margin: 0; padding-block: 2px; }
@@ -1000,7 +1000,6 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .liens #fleche polyline { stroke: var(--trait); }
 .liens #fleche-liee polyline { stroke: var(--action); }
 .liens [data-neuf] { stroke: var(--action); stroke-width: 2; stroke-dasharray: 6 4; }
-.bloc[data-refuse] { opacity: .4; }
 .toile[data-tire] .bloc[data-vise] { border-color: var(--action); box-shadow: 0 0 0 2px var(--action); }
 /* La couleur d'un bloc dit sa famille ; son nom et son icône aussi. */
 [data-genre] { --genre: var(--encre-2); --genre-fond: var(--lettre); }
@@ -1032,9 +1031,9 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .bloc[aria-selected="true"] { border-color: var(--action); box-shadow: 0 0 0 2px var(--action); }
 /* L'écran que montre l'aperçu. */
 .etabli:has(> .reglage[hidden]):not([data-seul]) .bloc[data-vu] { border-color: var(--action); box-shadow: 0 0 0 4px var(--action-fond); }
-.bloc[data-hors] { --genre: var(--encre-3); --genre-fond: var(--cote); }
-.bloc[data-hors], .bloc[data-hors] * { color: var(--encre-3); }
-.bloc[data-hors]:not([aria-selected="true"]) { border-color: var(--trait-doux); background: var(--cote); }
+.bloc:is([data-hors], [data-refuse]) { --genre: var(--encre-3); --genre-fond: var(--cote); }
+.bloc:is([data-hors], [data-refuse]), .bloc:is([data-hors], [data-refuse]) * { color: var(--encre-3); }
+.bloc:is([data-hors], [data-refuse]):not([aria-selected="true"]) { border-color: var(--trait-doux); background: var(--cote); }
 .plan { flex: 1; min-inline-size: 0; overflow: auto; padding: var(--u4) var(--u6); }
 .plan ul { margin: 0; padding: 0; list-style: none; }
 .plan li { display: flex; gap: 6px; align-items: baseline; padding: 6px var(--u2); padding-inline-start: calc(var(--u2) + min(var(--niveau, 0), 16) * var(--u3)); border-radius: var(--angle-ligne); font-size: var(--t-14); cursor: pointer; }

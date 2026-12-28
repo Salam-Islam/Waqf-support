@@ -109,26 +109,7 @@ em:dir(rtl) { font-style: normal; text-decoration: underline dotted 1px; text-un
 .champ .retard { color: var(--prudence); }
 #sans-script, .sans-script { animation: sans-script 1s step-end; }
 @keyframes sans-script { from { visibility: hidden; } }
-/* Bot : le dernier écran cède à la cible ; le choix de la langue remplace le menu. */
-.ecran:not(:last-child, :target), .ecran:target ~ .ecran { display: none; }
-body:has(#langue):not(:has(:target)) nav { display: none; }
-h1:has(~ .ecran) { margin: 0; color: var(--encre-2); font-size: 1rem; }
-.ecran h2 { font-size: 1.25rem; }
-/* Ce que dit le bot, puis ce qu'il demande. */
-.ecran > [id^="s"] { inline-size: fit-content; max-inline-size: 100%; box-sizing: border-box; margin-block-start: var(--u3); padding: var(--u3) var(--u4); border-radius: var(--angle-ligne); border-start-start-radius: var(--angle-signe); background: var(--lettre); }
-.ecran > [id^="s"] > p { margin-block: 0; }
-.ecran > [id^="s"] > p + p { margin-block-start: var(--u3); }
-.choix, .joint ul { display: grid; gap: var(--u2) var(--u4); padding: 0; list-style: none; }
-.choix { display: flex; flex-wrap: wrap; }
-.choix li { flex: 1 0 100%; }
-.choix li:has(.fixe) { flex: 0 1 auto; }
-.choix a { display: flex; align-items: center; justify-content: space-between; gap: var(--u3); min-block-size: 48px; box-sizing: border-box; padding: var(--u2) var(--u4); border: 1px solid var(--trait); border-radius: var(--angle-ligne); color: var(--encre); text-decoration: none; }
-/* Le sens de la suite, retourné en arabe. */
-.choix a:not(.fixe)::after { content: ""; flex: none; inline-size: 7px; block-size: 7px; border-block-start: 2px solid var(--action); border-inline-end: 2px solid var(--action); rotate: 45deg; }
-.choix a:not(.fixe):dir(rtl)::after { rotate: -45deg; }
-.choix a:not(.fixe):hover { border-color: var(--action); background: var(--lettre); }
-.choix .fixe { padding-inline: 0; border-color: transparent; color: var(--action); text-decoration: underline; }
-.joint ul { margin: 0; }
+.joint ul { display: grid; gap: var(--u2) var(--u4); margin: 0; padding: 0; list-style: none; }
 .joint li { padding-inline-start: var(--u3); border-inline-start: 3px solid var(--trait-doux); }
 .joint .texte { color: var(--encre); }
 .piege { position: absolute; inset-inline-start: -999rem; }

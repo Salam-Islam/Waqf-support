@@ -318,7 +318,7 @@
       const seen = data.blocs.split(" ").filter(Boolean);
       frame.dataset.bloc = seen.at(-1) ?? "";
       for (const block of document.querySelectorAll(".bloc")) block.toggleAttribute("data-vu", seen.includes(block.id.slice("bloc-".length)));
-      for (const link of document.querySelectorAll("a[target=apercu]")) link.toggleAttribute("aria-current", link.lang === data.langue);
+      for (const link of document.querySelectorAll("a[target=apercu]")) link.setAttribute("aria-current", link.lang === data.langue);
       return;
     }
     [...document.querySelectorAll("a[target=apercu]")].find((link) => link.lang === data)?.click();

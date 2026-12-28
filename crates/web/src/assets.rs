@@ -81,7 +81,7 @@ pub(crate) const JOURNEY_SCRIPT: Asset = Asset {
 /// Aperçu du bot (P5-T9) : dit à l'éditeur la langue choisie dans le cadre, rien d'autre. La page publique ne le charge pas.
 pub(crate) const PREVIEW_SCRIPT: Asset = Asset {
     name: "waqf-apercu.js",
-    integrity: "sha384-ftFHWaKtUrtsm7eVT+TnB65Ce/XTM4tAA8xhbnj3GPkwyaEgt07+H3V7qfVJ+9gT",
+    integrity: "sha384-o6LW3r7LmGO+ae1D7E1+Pwa8sn6DSPtTXNcMFzkXciQf67IfMblnwfg9D7bnTbyS",
     body: include_bytes!("../static/waqf-apercu.js"),
 };
 
@@ -95,7 +95,7 @@ pub(crate) const CANVAS_SCRIPT: Asset = Asset {
 /// Bloc choisi et son panneau, vue Plan et recherche dans l'éditeur (P5-T5a), seul sur `/bot`.
 pub(crate) const EDITOR_SCRIPT: Asset = Asset {
     name: "waqf-editeur.js",
-    integrity: "sha384-yH0a3N4HtfSRKb429Ea+Xj5lZgZj2cjOQVdmozhWrg+mmsMHs7+L4smAuOxqsbs5",
+    integrity: "sha384-ou5Kbqv/ugbb7jIhugaZH12Q/9FVaAd8PijY429THg+X5UKSz8kLYFBCcIPHWg7M",
     body: include_bytes!("../static/waqf-editeur.js"),
 };
 
@@ -124,7 +124,7 @@ pub(crate) const HOME_SCRIPT: Asset = Asset {
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-Mmri/PZJylV+dpxTYmSPlNfQZO8S/nuiDWNRN3vkXTu4nq26UAM6us5sz5kYkFkz",
+    integrity: "sha384-4CAfDe+tpGO8wT9dv2mmeR27QakNC3qNgNgWCyGMO/3tDQyvN3Kp8B3ptXWrHgSj",
     body: include_bytes!("../static/waqf.css"),
 };
 
@@ -140,8 +140,15 @@ pub(crate) const FONT_STYLESHEET: Asset = Asset {
 /// sont ceux de `docs/design/jetons.json` (test `ac_p4_t2_stylesheet_small_and_on_tokens`).
 pub(crate) const HELP_STYLESHEET: Asset = Asset {
     name: "waqf-aide.css",
-    integrity: "sha384-2rJNMHe6wmY52I5H+5AJeyDklaQh/fvybLjoE+2ZsX3jIacrzbtX5dnHoTpSWh5Y",
+    integrity: "sha384-bBfTa4F7D+6xiIYezqNezS8fEBO7odeuLDyZ5GuDKKLv7qcYygKG1mKHUH5ioVrf",
     body: include_bytes!("../static/waqf-aide.css"),
+};
+
+/// Écrans du bot, page publique et aperçu de l'équipe : en plus de la feuille des pages publiques, qui a les jetons.
+pub(crate) const JOURNEY_STYLESHEET: Asset = Asset {
+    name: "waqf-bot.css",
+    integrity: "sha384-vu0l/e06cpiIgqMZsZMp4JVkNXdoXrGx89aOonS3giAjEKxomH+dr3Q5Wjds0Xjg",
+    body: include_bytes!("../static/waqf-bot.css"),
 };
 
 /// Fichiers de police (paquets npm de Fontsource `@fontsource-variable/readex-pro` 5.3.1 et
@@ -170,7 +177,9 @@ pub(crate) async fn serve(Path(file): Path<String>) -> Response {
 }
 
 fn file_of(file: &str) -> Response {
-    if let Some(sheet) = [&STYLESHEET, &FONT_STYLESHEET, &HELP_STYLESHEET].into_iter().find(|sheet| sheet.name == file)
+    if let Some(sheet) = [&STYLESHEET, &FONT_STYLESHEET, &HELP_STYLESHEET, &JOURNEY_STYLESHEET]
+        .into_iter()
+        .find(|sheet| sheet.name == file)
     {
         return ([(CONTENT_TYPE, "text/css; charset=utf-8")], sheet.body).into_response();
     }
