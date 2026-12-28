@@ -3,7 +3,7 @@
 use std::error::Error;
 use std::path::Path;
 
-use domain::quote::{NewText, new_text, shown_text, without_image_marks};
+use domain::quote::{NewText, name_images, new_text, shown_text, without_image_marks};
 use proptest::prelude::*;
 
 type R<T> = Result<T, Box<dyn Error>>;
@@ -301,4 +301,18 @@ fn ac_p1_t23_image_mark_goes_when_its_file_is_shown() {
     assert_eq!(marks(&[]), text);
     assert_eq!(marks(&["a.png"]), "Voici \n[image: a.png]\n[image: b.png]");
     assert_eq!(marks(&["b.png", "a.png", "a.png", "c.png"]), "Voici \n\n");
+}
+
+/// P1-T23b : dans un aperçu, une image est nommée sans sa marque, même coupée ; un autre crochet reste.
+#[test]
+fn ac_p1_t23_preview_names_images() {
+    for (text, expected) in [
+        ("Voici [image: a.png] et [image: b.jpg].", "Voici a.png et b.jpg."),
+        ("[image: photo", "photo"),
+        ("Page [1] sans image", "Page [1] sans image"),
+        ("[image: a.png] voir [2]", "a.png voir [2]"),
+        ("", ""),
+    ] {
+        assert_eq!(name_images(text), expected);
+    }
 }

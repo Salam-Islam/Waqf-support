@@ -550,9 +550,9 @@ Hors de cette tâche : la voix elle-même (transcription sur le serveur, ADR 002
 **[x] P1-T22h** : « adresse non confirmée » au lieu de « adresse inconnue » ; un champ vidé efface son brouillon, vérifié dans un navigateur. Tests : AC-INBOX-5, `ac_p1_t22_emptied_field_erases_the_saved_draft`.
 **[x] P1-T22i** : « adresse non confirmée » disparaît quand les emails de l'adresse de réponse, dans la demande, sont authentifiés (DMARC) ; elle s'affichait partout. Test : `ac_p1_t22_address_confirmed_by_its_authenticated_emails`.
 
-**[~] P1-T23 — Lire les emails comme une discussion** (ajoutée le 28 déc. 2026, demande du propriétaire : « moche à lire, il faut cliquer, pas bien clair », « quelque chose qui ressemble à un chat »).
+**[x] P1-T23 — Lire les emails comme une discussion** (ajoutée le 28 déc. 2026, demande du propriétaire : « moche à lire, il faut cliquer, pas bien clair », « quelque chose qui ressemble à un chat »).
 **[x] P1-T23a** : bulles du contact et de l'équipe de part et d'autre, email d'origine à un clic à côté de la bulle, citations et marques d'image nettoyées à l'affichage. Tests : AC-INBOX-13.
-**[ ] P1-T23b** : échanges précédents de la même personne dans le même fil, au-dessus de la demande, chargés à la demande ; mêmes limites que l'historique (P1-T15) : rien pour une adresse non confirmée.
+**[x] P1-T23b** : échanges précédents de la même personne dans le même fil, au-dessus de la demande, un par clic ; mêmes limites que l'historique (P1-T15) : rien pour une adresse non confirmée. Dans l'aperçu de la liste, une image porte son nom sans `[image: …]`. Tests : AC-INBOX-14.
 
 ---
 

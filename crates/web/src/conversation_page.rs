@@ -137,10 +137,21 @@ pub(crate) fn initials(name: &str) -> String {
     letters().take(if latin { 2 } else { 1 }).flat_map(char::to_uppercase).collect()
 }
 
+/// Auteur d'un message, pour le regrouper : agent, note ou non, nom affiché, adresse.
+type Author = (Option<String>, bool, String, String);
+
 impl Message {
     /// Réponse annulée : elle n'est jamais partie.
     fn unsent(&self) -> bool {
         self.delivery == Some("reply-cancelled")
+    }
+
+    /// Suite du même auteur le même jour, sans rien entre les deux (`joined`) : pas de nouvel en-tête. Une note ne se
+    /// regroupe ni avec une réponse du même agent, ni l'inverse.
+    fn group(&mut self, agent: Option<String>, joined: bool, previous: &mut Option<Author>) {
+        let author = Some((agent, self.note, self.author.clone(), self.from_address.clone()));
+        self.grouped = joined && self.day.is_none() && *previous == author && self.warnings.is_empty();
+        *previous = author;
     }
 
     fn of(row: MessageRow, files: &[store::attachments::ShownFile], plugged: bool) -> Self {
@@ -224,6 +235,10 @@ impl Message {
     }
 }
 
+// À côté des autres pages : les tests de sécurité lisent `src/` à plat. Module enfant, pour lire `Message`.
+#[path = "conversation_previous.rs"]
+pub(crate) mod previous;
+
 #[derive(Template)]
 #[template(path = "conversation.html")]
 struct ConversationPage<'a> {
@@ -261,6 +276,8 @@ struct ConversationPage<'a> {
     trailing: Run,
     /// Messages plus anciens que ceux de la page ; le premier affiché sert de repère à leur lien.
     older: i64,
+    /// La personne a des demandes d'avant celle-ci : le fil propose de les lire au-dessus (P1-T23b).
+    earlier_requests: bool,
     /// La page montre une tranche ancienne : un lien ramène aux derniers messages.
     earlier: bool,
     /// Trop de pièces jointes pour une page : celles des messages les plus anciens ne sont pas listées (P1-T7c1).
@@ -707,13 +724,7 @@ pub(crate) async fn page(
             let agent = row.author_agent_id.clone();
             let mut message = Message::of(row, &files.files, plugged);
             message.day = days.mark(row_at_us, &message.at);
-            // Une note ne se regroupe ni avec une réponse du même agent, ni l'inverse : elle garde son en-tête.
-            let author = Some((agent, message.note, message.author.clone(), message.from_address.clone()));
-            message.grouped = between.lines.is_empty()
-                && message.day.is_none()
-                && previous_author == author
-                && message.warnings.is_empty();
-            previous_author = author;
+            message.group(agent, between.lines.is_empty(), &mut previous_author);
             message.changes = between;
             // Marche parallèle (P2-T10a) : le renvoi serait refusé, il n'est pas offert.
             message.resend &= me.is_some() && !head.parallel;
@@ -751,6 +762,7 @@ pub(crate) async fn page(
         let query = uri.query().unwrap_or_default();
         crate::done::read(query, prefix, &number, &head.status, assignee, &t.me, &t.head)
     });
+    let earlier_requests = matches!(recent, Some(AddressRequests::Listed { earlier: true, .. }));
     let (recent, others_open_total, others_hidden) = match recent {
         Some(AddressRequests::Listed { created_us, in_progress, requests, .. }) => {
             let this = (Timestamp::from_unix_micros(created_us).ok(), head.subject.as_str());
@@ -819,6 +831,7 @@ pub(crate) async fn page(
             messages,
             trailing,
             older,
+            earlier_requests,
             earlier,
             files_truncated: files.truncated,
             reply_version,

@@ -509,8 +509,8 @@ pub enum AddressRequests {
     /// Demande d'un contact provisoire (adresse non confirmée) : leur nombre seulement, rien de leur contenu.
     Hidden { total: i64 },
     /// Les `RECENT_REQUESTS_MAX` premières (confirmées en cours d'abord, puis les plus récentes), et les totaux exacts ;
-    /// `in_progress` ne compte que les demandes en cours d'adresse confirmée.
-    Listed { created_us: i64, total: i64, in_progress: i64, requests: Vec<OtherRequest> },
+    /// `in_progress` ne compte que les demandes en cours d'adresse confirmée ; `earlier` : une au moins est plus ancienne.
+    Listed { created_us: i64, total: i64, in_progress: i64, earlier: bool, requests: Vec<OtherRequest> },
 }
 
 #[derive(sqlx::FromRow)]
@@ -519,6 +519,7 @@ struct AddressRow {
     me_created_us: i64,
     total: i64,
     in_progress: i64,
+    earlier: bool,
     number: Option<i64>,
     subject: Option<String>,
     status: Option<String>,
@@ -551,6 +552,7 @@ pub async fn address_requests(conn: &mut PgConnection, id: &str) -> Result<Addre
                         WHERE c.id <> (SELECT id FROM me))
          SELECT me.provisional, (extract(epoch FROM me.created_at) * 1000000)::bigint AS me_created_us,
                 count(o.id) OVER () AS total, count(o.id) FILTER (WHERE o.in_progress AND o.confirmed) OVER () AS in_progress,
+                coalesce(bool_or((o.created_at, o.id) < (me.created_at, me.id)) OVER (), false) AS earlier,
                 CASE WHEN me.provisional THEN NULL ELSE o.number END AS number, CASE WHEN me.provisional THEN NULL ELSE o.subject END AS subject,
                 CASE WHEN me.provisional THEN NULL ELSE o.status::text END AS status, o.in_progress AS other_in_progress, NOT o.confirmed AS unconfirmed,
                 CASE WHEN me.provisional THEN NULL ELSE a.display_name END AS assignee_name,
@@ -566,12 +568,19 @@ pub async fn address_requests(conn: &mut PgConnection, id: &str) -> Result<Addre
     .fetch_all(conn)
     .await?;
     let Some(first) = rows.first() else {
-        return Ok(AddressRequests::Listed { created_us: 0, total: 0, in_progress: 0, requests: Vec::new() });
+        return Ok(AddressRequests::Listed {
+            created_us: 0,
+            total: 0,
+            in_progress: 0,
+            earlier: false,
+            requests: Vec::new(),
+        });
     };
     if first.provisional {
         return Ok(AddressRequests::Hidden { total: first.total });
     }
-    let (created_us, total, in_progress) = (first.me_created_us, first.total, first.in_progress);
+    let (created_us, total) = (first.me_created_us, first.total);
+    let (in_progress, earlier) = (first.in_progress, first.earlier);
     let mut requests = Vec::with_capacity(rows.len());
     for r in rows {
         let assignee_id = r.assignee_id.as_deref().map(AgentId::parse).transpose().map_err(|_| RepoError::Corrupt)?;
@@ -599,7 +608,7 @@ pub async fn address_requests(conn: &mut PgConnection, id: &str) -> Result<Addre
             created_us,
         });
     }
-    Ok(AddressRequests::Listed { created_us, total, in_progress, requests })
+    Ok(AddressRequests::Listed { created_us, total, in_progress, earlier, requests })
 }
 
 /// Une demande de la page d'historique (P1-T15b) ; textes tels qu'en base, à neutraliser et échapper à l'affichage.

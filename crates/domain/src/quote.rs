@@ -132,6 +132,18 @@ pub fn without_image_marks<'a>(text: &str, files: impl Iterator<Item = &'a str>)
     files.fold(text.to_owned(), |text, name| text.replacen(&format!("[image: {name}]"), "", 1))
 }
 
+/// Aperçu d'une ligne : une marque `[image: nom]` y devient le nom du fichier (P1-T23). Une marque coupée par la fin de
+/// l'aperçu perd seulement son début.
+#[must_use]
+pub fn name_images(text: &str) -> String {
+    let mut parts = text.split("[image: ");
+    let mut named = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        named.push_str(&part.replacen(']', "", 1));
+    }
+    named
+}
+
 /// Début du corps écrit par la personne elle-même, sans la citation ni la signature de fin ; vide s'il n'en reste
 /// rien (un email qui ne fait que citer). Sert à ce qui ne doit lire que ses mots, comme la détection de langue.
 #[must_use]
