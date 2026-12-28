@@ -167,3 +167,29 @@ fn ac_p4_t2b_words_normalized_once_each() {
     assert_eq!(list("\u{064E} \u{0640}"), None, "rien ne reste");
     assert_eq!(list("ecran \u{064E}").as_deref(), Some("ecran"), "un mot vide ne compte pas");
 }
+
+/// P1-T22j : les mots qui sont, à eux seuls, le numéro d'une demande la font trouver ; le préfixe de l'instance est
+/// facultatif, en majuscules ou non, et les chiffres peuvent être arabes.
+#[test]
+fn ac_p1_t22_words_may_be_a_request_number() {
+    let prefix = domain::ConversationPrefix::parse("WS").unwrap();
+    let number = |text: &str| query(text).unwrap().unwrap().or_number(&prefix).number().map(|n| n.get());
+    for text in ["WS-1003", "ws-1003", " 1003 ", "WS-١٠٠٣", "1003 lang:fr"] {
+        assert_eq!(number(text), Some(1003), "{text}");
+    }
+    for text in [
+        "AB-1003",
+        "WS1003",
+        "WS-",
+        "WS-01003",
+        "0",
+        "-1003",
+        "WS-WS-1003",
+        "WS-1003 écran",
+        "lang:fr",
+        "99999999999999999999",
+    ] {
+        assert_eq!(number(text), None, "{text}");
+    }
+    assert_eq!(query("WS-1003").unwrap().unwrap().number(), None);
+}

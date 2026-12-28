@@ -55,15 +55,18 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-SEARCH-2-1 | P1-T21 (lot T21e1) | `ac_p1_t21_search_matches_subject_contact_and_messages`, `ac_p1_t21_search_results_bounded_newest_first`, `ac_p1_t21_search_text_is_cleaned_and_bounded`, `ac_p1_t21_search_parameters_parse_exactly` |
 | AC-SEARCH-2-2 | P1-T21 (lot T21e1) | `ac_p1_t21_search_rejects_bad_parameters`, `ac_p1_t21_search_requires_session` |
 | AC-SEARCH-2-3 | P1-T21 (lot T21e1) | `ac_p1_t21_search_groups_by_size_empty_last`, `ac_p1_t21_search_groups_one_way_at_a_time`, `ac_p1_t21_search_reachable_from_queue_and_palette`, `ac_p1_t21_search_keyboard_and_preview` (navigateur, FR clair et AR sombre, axe) |
+| AC-SEARCH-2-4 | P1-T22 (lot T22j), P2-T5 | `ac_p1_t22_words_may_be_a_request_number`, `ac_p1_t22_search_finds_a_request_by_number`, `ac_p2_t5_search_page_normalizes_and_filters` |
 | AC-SEARCH-3-1 | P1-T21 (lot T21e2) | `ac_p1_t21_bulk_picks_parse_and_bound`, `ac_p1_t21_bulk_refuses_bad_requests` |
 | AC-SEARCH-3-2 | P1-T21 (lot T21e2) | `ac_p1_t21_bulk_tag_one_commit_each`, `ac_p1_t21_bulk_assign_one_commit_each`, `ac_p1_t21_bulk_hidden_from_viewer` |
 | AC-SEARCH-3-3 | P1-T21 (lot T21e2) | `ac_p1_t21_bulk_keyboard_and_mouse` (navigateur, FR clair et AR sombre, axe) |
 | AC-NAV-1 | P1-T22 (lot T22e) | `ac_p1_t22_other_pages_share_the_navigation`, `ac_p1_t22_other_pages_share_the_navigation_e2e` (navigateur, FR et AR, clair et sombre, 1440, 1280×529 et 390 px, axe) |
 | AC-NAV-2 | P1-T22 (lot T22e) | `ac_p1_t22_team_page_in_plain_words`, `ac_p1_t22_days_are_written_out` |
 | AC-NAV-3 | P1-T22 (lot T22e), P0-T8b | `ac_p1_t22_home_goes_to_requests_and_account_page_gathers`, `ac_p0_t8b_logout_other_sessions` |
+| AC-NAV-4 | P1-T22 (lot T22j) | `ac_p1_t22_unknown_address_says_so_and_leads_home`, `ac_p1_t22_unknown_address_reveals_nothing` |
 | AC-INBOX-13 | P1-T23 (lot T23a) | `ac_p1_t23_messages_read_like_a_chat_e2e` (navigateur, FR et AR, 1440 et 390 px), `ac_p1_t23_old_email_loses_its_quote_header`, `ac_p1_t23_image_mark_goes_when_its_file_is_shown` (domaine), `ac_p1_t23_old_email_shows_only_its_own_words`, `ac_p1_t23_shown_image_replaces_its_mark` (web) |
 | AC-INBOX-14 | P1-T23 (lot T23b) | `ac_p1_t23_previous_exchanges_in_the_same_thread_e2e` (navigateur), `ac_p1_t23_previous_exchanges_one_by_one`, `ac_p1_t23_previous_exchange_hidden_from_unverified_address` (web), `ac_p1_t23_earlier_request_is_known` (base), `ac_p1_t23_preview_names_images` (aperçu de la liste) |
 | AC-INBOX-12 | P1-T22 (lot T22a) | `ac_p1_t22_token_contrasts_pass_aa` |
+| AC-INBOX-15 | P1-T22 (lot T22j), P1-T21 | `ac_p1_t22_brief_days_fit_the_list`, `ac_p1_t22_twelve_months_in_every_language`, `ac_p1_t22_fallback_tells_an_unknown_language`, `ac_p1_t22_no_tag_says_so`, `ac_p1_t22_new_catalogue_entry_has_a_place`, `ac_p1_t21_search_groups_one_way_at_a_time`, `ac_p1_t22_small_defects_before_the_demo_e2e` (navigateur) |
 | AC-INBOX-3 | P1-T21 (lot T21a) | `ac_p1_t21_tokens_match_design_reference`, `ac_p1_t21_fonts_served_with_fixed_hash`, `ac_p1_t21_fonts_stylesheet_only_local_urls`, `ac_p1_t21_fonts_applied_without_external_request` (navigateur, FR et AR) ; les contrastes des nouveaux jetons restent vérifiés par le test axe de la ligne AC-INBOX-2 |
 | AC-CONV-1 | P0-T3 | `prop_transitions_only_from_table`, `ac_p0_t3_table_exhaustive`, preuve K1 (`kani_transition_total_and_sound`) |
 | AC-CONV-2 | P2-T4b | `ac_p2_t4_auto_resolve_at_168_hours`, `ac_p2_t4_auto_resolve_refused_just_before_168_hours`, `ac_p2_t4_pending_resolved_after_168_hours`, `ac_p2_t4_resolved_closed_after_720_hours`, `ac_p2_t4_auto_resolve_yields_to_contact_message` |

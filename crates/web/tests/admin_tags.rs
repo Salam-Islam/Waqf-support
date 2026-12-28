@@ -107,6 +107,23 @@ async fn tag_id(pool: &PgPool, slug: &str) -> R<String> {
     Ok(sqlx::query_scalar("SELECT id::text FROM tags WHERE slug = $1").bind(slug).fetch_one(pool).await?)
 }
 
+/// P1-T22j : sans étiquette, une phrase ; jamais un tableau réduit à ses titres de colonnes.
+#[tokio::test]
+async fn ac_p1_t22_no_tag_says_so() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let admin = signed_in(&app, &pool, "a@example.org", "admin").await?;
+    let empty = "Aucune étiquette pour l&#39;instant.";
+    let (code, html) = get(&app, "/admin/tags", &admin).await?;
+    assert!(code == StatusCode::OK && html.contains(empty) && !html.contains("<table"), "{html}");
+    sqlx::query("INSERT INTO tags (slug, label, color) VALUES ('son', '{\"fr\":\"Son\",\"ar\":\"صوت\",\"en\":\"Sound\"}', '#2e7d32')")
+        .execute(&pool)
+        .await?;
+    let html = get(&app, "/admin/tags", &admin).await?.1;
+    assert!(!html.contains(empty) && html.contains("<table"), "{html}");
+    Ok(())
+}
+
 #[tokio::test]
 async fn ac_p1_t11_admin_tags_page_lists_catalogue() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;

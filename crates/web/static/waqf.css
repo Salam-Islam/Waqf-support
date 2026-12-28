@@ -228,7 +228,7 @@ bdi { overflow-wrap: anywhere; }
 /* Trois lignes au plus : qui et quand, le sujet (couleur du texte), puis un aperçu atténué. Une ligne chacun.
    La coupe se fait sur le <bdi> (qui porte la direction du texte) : un sujet en français dans une page en arabe
    garde son début et perd sa fin, jamais l'inverse. */
-:is(.conv-subject, .preview) bdi { display: inline-block; max-inline-size: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; vertical-align: bottom; }
+:is(.conv-name, .conv-subject, .preview, .res b, .res .o, .res .q) bdi { display: inline-block; max-inline-size: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; vertical-align: bottom; }
 .list-empty, .list-more { padding-inline: 1rem; }
 .mark-warn { color: var(--warn-text); }
 .back { margin-block: 0 0.5rem; font-size: 0.875rem; }
@@ -489,6 +489,7 @@ bdi { overflow-wrap: anywhere; }
 .note-mentions [aria-selected="true"] { background: var(--prudence-fond); color: var(--encre); font-weight: var(--gras-nom); }
 #note-status { margin: 0; padding: 0 var(--u4) var(--u3); color: var(--alerte); font-size: var(--t-13); }
 #note-status:empty { display: none; }
+#note-status .enregistre { color: var(--fait); }
 .more pre { margin: 0; color: var(--encre-2); font-family: var(--outil); font-size: var(--t-13); }
 .rich { display: flex; flex-direction: column; gap: 0.625rem; }
 .rich :is(p, ul, ol) { margin: 0; }
@@ -529,6 +530,7 @@ details.history { padding: var(--u1) var(--u3); border: 0; background: var(--let
 .message-channel { display: inline-flex; align-items: center; gap: 0.25rem; }
 .message-channel .icon { inline-size: 0.8125rem; block-size: 0.8125rem; }
 .btn-2 { display: inline-flex; align-items: center; justify-content: center; gap: var(--u2); min-block-size: var(--bouton); padding: 0 13px; border: 1px solid var(--trait); border-radius: var(--angle); background: var(--papier); color: var(--encre); font-size: var(--t-13); font-weight: var(--gras-nom); }
+a:is(.btn, .btn-2, .btn-3, .button-neutral) { text-decoration: none; }
 .btn-2:hover { background: var(--lettre); }
 .btn-2:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
 /* Geste secondaire : sans trait, un fond au survol. */
@@ -769,6 +771,7 @@ main > .warnings { margin-block: 0.75rem; }
 .tag-form input[type="color"] { padding-inline: 0.25rem; inline-size: 4rem; }
 .response-form fieldset { border: 0; padding: 0; margin-block: 0.75rem; }
 .response-form fieldset label { display: inline-flex; align-items: center; gap: 0.375rem; margin-inline-end: 1.5rem; }
+.response-form .langue label { display: block; margin-inline-end: 0; }
 .response-form label > select { display: block; margin-block-start: 0.25rem; }
 .response-form .regle-part { display: flex; flex-wrap: wrap; align-items: end; gap: 0.5rem 1rem; margin-block: 0.75rem; }
 .response-form .regle-part label { display: block; margin: 0; }
@@ -792,7 +795,7 @@ main > .warnings { margin-block: 0.75rem; }
 .palette-title-lang { flex: none; font-size: 0.75rem; color: var(--muted); margin-inline-start: 0.375rem; }
 /* Réponses types (P1-T22d) : à côté de la liste, l'en-tête, les langues en onglets, puis une seule langue qui défile ;
    chaque passage de l'original à gauche, sa traduction à droite. Au téléphone, une zone et une colonne. */
-.reponses .conv-name { white-space: normal; overflow-wrap: anywhere; }
+.reponses .conv-name, .reponses .conv-name bdi { white-space: normal; overflow-wrap: anywhere; }
 .retour { display: none; margin: 0; font-size: var(--t-13); }
 .retour a { display: inline-block; min-block-size: 24px; }
 .menu-choix a { display: flex; align-items: center; flex: none; min-block-size: 32px; padding: 0 10px; border-radius: var(--angle); color: var(--encre); font-size: var(--t-13); text-decoration: none; }
@@ -990,6 +993,7 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 @media (max-width: 47.9375rem) {
   .seule > main { padding: var(--u4); overflow: visible; }
   .recherche .colonnes { flex-direction: column; }
+  .recherche .col { inline-size: 100%; }
   .recherche .apercu { position: static; inline-size: 100%; }
   .res { flex-wrap: wrap; gap: 2px 10px; }
   .res b { inline-size: auto; flex: 1; }

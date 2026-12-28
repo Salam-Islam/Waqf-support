@@ -317,3 +317,44 @@ async fn ac_p2_t5_app_role_writes_stored_forms() -> TestResult {
     assert!(refused.is_err(), "{refused:?}");
     Ok(())
 }
+
+/// P1-T22j : le numéro d'une demande la fait trouver, hors de la période aussi, sans les indésirables ; les autres filtres
+/// s'appliquent, et les mots restent cherchés dans les textes.
+#[tokio::test]
+async fn ac_p1_t22_search_finds_a_request_by_number() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (old, _) = conv(&pool, "Omar", "omar@example.net", "Écran noir", "resolved", 40 * 86_400).await?;
+    let (spam, _) = conv(&pool, "Spam", "spam@example.net", "Promo", "spam", 60).await?;
+    let (quoted, _) = conv(&pool, "Inès", "ines@example.net", &format!("Suite de WS-{old}"), "open", 120).await?;
+    conv(&pool, "Bilal", "bilal@example.net", "Autre", "open", 180).await?;
+    let prefix = domain::ConversationPrefix::parse("WS")?;
+    let since = Some(Timestamp::from_unix_micros((NOW - 30 * 86_400) * 1_000_000)?);
+    for (text, expected) in [
+        // La demande cherchée d'abord, même plus ancienne que celle qui la cite.
+        (format!("ws-{old}"), vec![old, quoted]),
+        (format!("ws-{old} from:omar@example.net"), vec![old]),
+        (format!("ws-{old} from:bilal@example.net"), vec![]),
+        (format!("ws-{spam}"), vec![]),
+    ] {
+        let mut conn = pool.acquire().await?;
+        let page = search::find(&mut conn, &words(&text)?.or_number(&prefix), since).await?;
+        let numbers: Vec<i64> = page.rows.iter().map(|row| row.number).collect();
+        assert_eq!(numbers, expected, "{text}");
+    }
+    // Plus de demandes récentes citent ce numéro que la page n'en montre : la demande cherchée n'est pas coupée.
+    sqlx::query(
+        "WITH c AS (INSERT INTO contacts (display_name) VALUES ('Hafsa') RETURNING id)
+         INSERT INTO conversations (contact_id, channel, status, status_since, subject, updated_at)
+         SELECT c.id, 'email', 'open', now(), 'Suite de WS-' || $1, to_timestamp($2::bigint)
+         FROM c, generate_series(1, $3)",
+    )
+    .bind(old.to_string())
+    .bind(NOW)
+    .bind(i32::from(domain::limits::SEARCH_RESULTS_MAX) + 1)
+    .execute(&pool)
+    .await?;
+    let mut conn = pool.acquire().await?;
+    let page = search::find(&mut conn, &words(&format!("ws-{old}"))?.or_number(&prefix), None).await?;
+    assert!(page.more && page.rows.first().is_some_and(|row| row.number == old), "{:?}", page.rows.first());
+    Ok(())
+}
