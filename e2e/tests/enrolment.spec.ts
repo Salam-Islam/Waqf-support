@@ -4353,7 +4353,7 @@ test("ac_p1_t22_banner_after_each_gesture", async ({ browser }, info) => {
   // champ, avec le geste inverse et la suivante. « Continuer ici » rend le champ et son texte. Tout au clavier, sans erreur.
   const words = {
     fr: { resolved: "Demande résolue.", paused: "Demande en pause.", anyway: "Résoudre sans répondre" },
-    ar: { resolved: "تمت معالجة الطلب.", paused: "تم تأجيل الطلب.", anyway: "إنهاء دون رد" },
+    ar: { resolved: "تم إنهاء الطلب.", paused: "تم تأجيل الطلب.", anyway: "إنهاء دون رد" },
   };
   for (const language of ["fr", "ar"] as const) {
     const number = replyableConversation(`Bandeau ${language}`);
@@ -7012,7 +7012,7 @@ test("ac_p2_t34_organisation_page_e2e", async ({ browser }, info) => {
 test("ac_p2_t35_tool_name_page_e2e", async ({ browser }, info) => {
   // P2-T35a (F-ADMIN-3) : le nom de l'outil changé au clavier, lu aussitôt dans le titre de l'onglet, puis par un visiteur ;
   // vidé, celui d'origine revient. Nom inventé.
-  const words = { fr: { long: "Texte trop long", origin: "Waqf Support" }, ar: { long: "النص طويل جدا", origin: "دعم الوقف" } } as const;
+  const words = { fr: { long: "Texte trop long", origin: "Waqf Support" }, ar: { long: "النص طويل جدًا", origin: "دعم الوقف" } } as const;
   for (const [language, colorScheme, width] of [["fr", "light", 1280], ["ar", "dark", 390]] as const) {
     const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
     const problems: string[] = [];
@@ -7153,6 +7153,51 @@ test("ac_p2_t8b_export_screen_e2e", async ({ browser }, info) => {
   expect(zip.includes("export.json") && zip.includes("message-de-salma")).toBe(true);
   await expect(page.locator("#enrol-status")).toContainText("Le fichier est téléchargé.");
   await expect(button).toBeHidden();
+  expect(problems).toEqual([]);
+});
+
+test("ac_p2_t13_full_copy_screen_e2e", async ({ browser }, info) => {
+  // P2-T13d (F-GDPR-3) : des réglages à la page, la vraie clé, puis la copie faite par le service et la page qui se met à jour
+  // seule ; suppression. Français et arabe, clair et sombre, large et téléphone, axe sans violation. Données inventées.
+  test.setTimeout(120_000);
+  const words = {
+    fr: { title: "Copie de toutes les données", ready: "La copie est prête, sur le serveur." },
+    ar: { title: "نسخة من جميع البيانات", ready: "النسخة جاهزة على الخادم." },
+  } as const;
+  const views = [["fr", "light", 1440], ["ar", "dark", 1440], ["fr", "dark", 390], ["ar", "light", 390]] as const;
+  const look = async (state: "demande" | "prete") => {
+    for (const [language, colorScheme, width] of views) {
+      const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+      await tab.goto("/admin/export");
+      await expect(tab.getByRole("heading", { level: 1, name: words[language].title })).toBeVisible();
+      if (state === "prete") await expect(tab.getByRole("status")).toContainText(words[language].ready);
+      else await expect(tab.locator("#export-everything button")).toBeHidden();
+      const name = `p2-t13d-${state}-${language}-${colorScheme}-${width}`;
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} : rien ne déborde`).toBe(true);
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${name} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await tab.screenshot({ path: info.outputPath(`${name}.png`), fullPage: true });
+      await context.close();
+    }
+  };
+  await look("demande");
+  sql("UPDATE agent_passkeys SET passkey_json = jsonb_set(passkey_json, '{cred,counter}', '0')");
+  problems.length = 0;
+  await page.goto("/admin/export");
+  await page.locator("#reauth button").click();
+  const button = page.locator("#export-everything button");
+  await expect(button).toBeVisible();
+  await button.click();
+  // La page relue seule montre un lien quand c'est fini.
+  await page.getByRole("link", { name: "La préparation est finie. Voir le résultat" }).click({ timeout: 60_000 });
+  await expect(page.getByRole("status").filter({ hasText: "La copie est prête" })).toBeVisible();
+  const folder = path.join("/tmp/waqf_e2e-blobs", (await page.locator("#copie-dossier").textContent()) ?? "");
+  expect(fs.readdirSync(folder)).toEqual(expect.arrayContaining(["manifest.json", "messages.jsonl", "audit-000001.jsonl", "files"]));
+  expect(fs.statSync(folder).mode & 0o777).toBe(0o700);
+  await look("prete");
+  await page.getByRole("button", { name: "Supprimer la copie" }).click();
+  await expect(page.getByText("La copie est supprimée.")).toBeVisible();
+  await expect.poll(() => fs.existsSync(folder), { timeout: 70_000 }).toBe(false);
   expect(problems).toEqual([]);
 });
 

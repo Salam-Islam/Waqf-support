@@ -6,8 +6,8 @@ use domain::Timestamp;
 use domain::bot::Label;
 use domain::bot::count::Event::{self, Listed, Next, Shown, Solved, Team};
 use domain::bot::figures::{
-    Count, Ends, Exit, Figures, Origin, Release, Totals, Visits, Watched, Week, Why, entries, same_numbering, to_watch,
-    visits,
+    Begun, Count, Ends, Exit, Figures, Origin, Release, Totals, Visits, Watched, Week, Why, begun, entries,
+    numbered_as_draft, same_numbering, to_watch, visits,
 };
 use domain::bot::graph::{Block, BlockId, BlockKind, Channel, Flow, FlowId, FlowKind, Graph, Trigger};
 use domain::report_mask::Share;
@@ -305,6 +305,39 @@ fn ac_p5_t8_visits_begin_in_a_sub_flow() -> R {
             vec![block(6, BlockKind::Start { next: to(7)? })?, block(7, BlockKind::Team)?],
         )?,
     ])?;
-    assert_eq!(entries(&graph), BTreeSet::from([id(2)?, id(7)?]));
+    assert_eq!(entries(&graph), BTreeMap::from([(FlowId::new(1)?, id(2)?), (FlowId::new(2)?, id(7)?)]));
+    Ok(())
+}
+
+/// Un import renumérote les blocs en préparation : les compteurs d'avant ne sont plus les leurs, jusqu'à la mise en ligne.
+#[test]
+fn ac_p5_t8_draft_keeps_its_figures_until_an_import() -> R {
+    use Origin::{First, Publish, Rollback};
+    let set = |numbers: &[i64]| BTreeSet::from_iter(numbers.iter().copied());
+    let online = releases(&[(First, 1), (Publish, 2)])?;
+    assert_eq!(numbered_as_draft(&online, &[], at(9)?), set(&[1, 2]));
+    assert_eq!(numbered_as_draft(&online, &[at(5)?], at(9)?), set(&[]), "importé depuis");
+    assert_eq!(numbered_as_draft(&online, &[at(2)?], at(9)?), set(&[2]), "importé, puis mis en ligne");
+    // Le public est revenu à la version 1 ; ce qui est en préparation suit toujours la 2.
+    let back = releases(&[(First, 1), (Publish, 2), (Rollback, 1)])?;
+    assert_eq!(numbered_as_draft(&back, &[at(2)?], at(9)?), set(&[2]));
+    assert_eq!(numbered_as_draft(&[], &[], at(9)?), set(&[]));
+    Ok(())
+}
+
+/// Le nombre d'un parcours ne se retrouve pas par le total du bot et les autres parcours.
+#[test]
+fn ac_p5_t8_visits_of_each_flow_are_masked() -> R {
+    let told = |counts: &[(u32, u64, bool)]| -> R<Vec<(Option<u64>, bool)>> {
+        let flows =
+            counts.iter().map(|(n, count, capped)| Ok((FlowId::new(*n)?, Begun { count: *count, capped: *capped })));
+        Ok(begun(&flows.collect::<R<_>>()?).into_values().collect())
+    };
+    assert_eq!(told(&[(1, 40, false), (2, 12, true)])?, [(Some(40), false), (Some(12), true)]);
+    assert_eq!(
+        told(&[(1, 40, false), (2, 3, false), (3, 12, false)])?,
+        [(Some(40), false), (None, false), (None, false)]
+    );
+    assert_eq!(told(&[(1, 0, false)])?, [(None, false)]);
     Ok(())
 }

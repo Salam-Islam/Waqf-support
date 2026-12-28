@@ -113,6 +113,7 @@ fn config(id: MailboxId, junk: Option<&str>) -> Result<MailboxConfig, Error> {
     Ok(MailboxConfig {
         id,
         secret_ref: domain::mailbox::SecretName::parse("mailbox-support")?,
+        send_secret: None,
         junk_folder: junk.map(str::to_owned),
         sent_folder: None,
         imap_host: "imap".into(),

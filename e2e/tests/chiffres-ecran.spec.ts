@@ -94,8 +94,38 @@ test("ac_p5_t8_figures_screen_e2e", async ({ page, context }, info) => {
     await page.locator('.chemin a[href$="#ouvrir-2"]').focus();
     await page.keyboard.press("Enter");
     await expect(page.locator("#fiche-2")).toBeFocused();
+    // Les mêmes nombres sur le dessin, et dans le panneau du bloc choisi.
+    await page.locator('a[href$="version=live&layer=figures"]').click();
+    await expect(page.locator(".bloc-couche")).toHaveCount(8);
+    for (const lang of ["fr", "ar"]) {
+      await speak(lang);
+      for (const [width, height, colorScheme] of [[1440, 900, "light"], [1440, 900, "dark"], [390, 800, "light"], [320, 640, "light"]] as const) {
+        await page.setViewportSize({ width, height });
+        await page.emulateMedia({ colorScheme });
+        await page.goto("about:blank");
+        await page.goto("/bot?version=live&layer=figures#ouvrir-2");
+        await expect(page.locator("#fiche-2 .reglage-chiffres dd")).toHaveCount(4);
+        await expect(page.locator("#fiche-2 .reglage-chiffres")).toBeVisible();
+        // Chaque ligne tient sur son bloc.
+        const cut = await page.locator(".bloc-couche > span").evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.textContent));
+        expect(cut).toEqual([]);
+        await look(`dessin-${lang}-${width}-${colorScheme}`);
+      }
+    }
+    // En préparation aussi, depuis la liste des parcours, pour qui suit le bot.
+    sql(`UPDATE agents SET role = 'agent' WHERE id = '${agent}';
+      INSERT INTO bot_draft (id, format, revision, next_id, next_flow, plan, updated_by, updated_at) VALUES (1, 3, 0, 20, 5, '${JSON.stringify({ ...JSON.parse(plan), responses: [] })}', '${agent}', now());`);
+    await page.goto("/bot/flows");
+    await look("liste-ar");
+    await speak("fr");
+    await page.goto("/bot/flows");
+    await expect(page.getByText(/^Sur 4 semaines : \d+ visites$/)).toBeVisible();
+    await look("liste-fr");
+    await page.locator('a[href="/bot?flow=1&layer=figures"]').focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".bloc-couche[data-reste]")).not.toHaveCount(0);
   } finally {
-    sql(`DELETE FROM bot_stats_daily WHERE version = 21; UPDATE bot_live SET version = ${live};`);
+    sql(`DELETE FROM bot_stats_daily WHERE version = 21; DELETE FROM bot_draft; UPDATE bot_live SET version = ${live};`);
   }
   expect(problems).toEqual([]);
 });

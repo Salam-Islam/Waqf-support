@@ -11,7 +11,7 @@ use crate::conversation::RepoError;
 use crate::ingest::Pending;
 use crate::send::MailboxSmtp;
 
-type WatchedRow = (String, String, String, String, i32, String, bool, Option<i64>, bool);
+type WatchedRow = (String, String, String, String, i32, String, String, bool, Option<i64>, bool);
 
 fn seconds(duration: std::time::Duration) -> Result<i64, RepoError> {
     i64::try_from(duration.as_secs()).map_err(|_| RepoError::Corrupt)
@@ -84,7 +84,8 @@ pub struct Watched {
 /// Les boîtes activées et l'état de leur canari à `now`, au plus `MAX_MAILBOXES`.
 pub async fn watched(pool: &PgPool, now: Timestamp) -> Result<Vec<Watched>, RepoError> {
     let rows: Vec<WatchedRow> = sqlx::query_as(
-        "SELECT b.id::text, b.address::text, b.reply_domain, b.smtp_host, b.smtp_port, b.secret_ref, b.plus_addressing,
+        "SELECT b.id::text, b.address::text, b.reply_domain, b.smtp_host, b.smtp_port,
+                coalesce(b.smtp_user, b.address::text), coalesce(b.smtp_secret_ref, b.secret_ref), b.plus_addressing,
                 (SELECT (extract(epoch FROM max(p.sent_at)) * 1000000)::bigint FROM canary_probes p
                   WHERE p.mailbox_id = b.id AND p.sent_at <= 'epoch'::timestamptz + $1 * interval '1 microsecond'),
                 coalesce((SELECT p.seen_at IS NULL FROM canary_probes p
@@ -101,7 +102,7 @@ pub async fn watched(pool: &PgPool, now: Timestamp) -> Result<Vec<Watched>, Repo
     .fetch_all(pool)
     .await?;
     rows.into_iter()
-        .map(|(id, address, reply_domain, host, port, secret_ref, plus_addressing, last_us, lost)| {
+        .map(|(id, address, reply_domain, host, port, user, secret_ref, plus_addressing, last_us, lost)| {
             Ok(Watched {
                 mailbox: MailboxId::parse(&id).map_err(|_| RepoError::Corrupt)?,
                 smtp: MailboxSmtp {
@@ -109,6 +110,7 @@ pub async fn watched(pool: &PgPool, now: Timestamp) -> Result<Vec<Watched>, Repo
                     reply_domain,
                     host,
                     port: u16::try_from(port).map_err(|_| RepoError::Corrupt)?,
+                    user,
                     secret_ref,
                     plus_addressing,
                 },

@@ -5,7 +5,8 @@
 # WAQF_HTTPS_PORT (facultatif, 443 par défaut), WAQF_BACKUPS (dossier des sauvegardes ; /srv/waqf/backups par défaut, le
 # dossier que posent setup-server.sh et waqf-backup.service), WAQF_CONFIG (config.toml de l'application ; celui de ce
 # dossier par défaut). Si cette configuration règle `audit_anchor_to` (empreinte d'audit, docs/OPERATIONS.md §2),
-# l'option compose.audit.yaml est ajoutée à la pile : elle exige le secret db_ro_password.
+# l'option compose.audit.yaml est ajoutée à la pile : elle exige le secret db_ro_password. De même,
+# `WAQF_SEND_SECRET=oui` ajoute compose.send.yaml, qui exige le secret mailbox-send (P2-T38a).
 # Étapes : signature et attestation SBOM vérifiées (identité exacte du workflow de main) avant toute commande Docker ;
 # image tirée ; dès qu'une base existe, sauvegarde (backup.sh --before-migration) juste avant la migration, et sans
 # sauvegarde réussie rien n'est migré (le retour arrière remet l'ancienne image, jamais l'ancien schéma) ;
@@ -45,6 +46,12 @@ files=(--file "$DIR/compose.yaml")
 if grep -Eq '^[[:space:]]*audit_anchor_to[[:space:]]*=' "$CONFIG"; then
 	files+=(--file "$DIR/compose.audit.yaml")
 fi
+# Option du fournisseur d'envoi séparé (P2-T38a) : un secret de plus pour app. Toute autre valeur est une faute de frappe.
+case ${WAQF_SEND_SECRET:-non} in
+oui) files+=(--file "$DIR/compose.send.yaml") ;;
+non) ;;
+*) die "WAQF_SEND_SECRET : « oui » ou « non » attendu (staging.env)" ;;
+esac
 readonly files
 # Empreintes des fichiers montés (P2-T22e) : étiquettes des services qui les lisent, qu'un fichier changé recrée.
 config_sha=$(sha256sum <"$CONFIG") || die "empreinte de $CONFIG impossible"

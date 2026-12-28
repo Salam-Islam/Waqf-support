@@ -54,6 +54,12 @@
 <a href="/bot/flows?from={{ l.id }}#nouveau">{{ tr.msg("flows-copy") }} <span class="visually-hidden"><bdi>{{ l.name }}</bdi></span></a>
 {%- endif %}
 <span>{{ tr.with("flows-blocks", l.blocks) }}</span>
+{%- if let Some((visits, watch)) = &l.visits %}
+<span>{{ tr.with("flows-visits", visits.as_str()) }}</span>
+{%- if *watch > 0 %}
+<a href="/bot?flow={{ l.id }}&#38;layer=figures">{{ tr.with("flows-watch", *watch) }} <span class="visually-hidden"><bdi>{{ l.name }}</bdi></span></a>
+{%- endif %}
+{%- endif %}
 </p>
 {%- if edits %}
 <details class="repli"{% if l.open %} open{% endif %}><summary>{{ tr.msg("flows-edit") }} <span class="visually-hidden"><bdi>{{ l.name }}</bdi></span></summary>

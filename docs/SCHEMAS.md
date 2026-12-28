@@ -17,7 +17,7 @@ avec la liste de la section 12.
 | Base de données | PostgreSQL 18, sans réseau, jointe par un socket Unix | §2, §9, §10 |
 | Copie des images | `render`, même image, conteneur sans réseau ni secret | §2, §5 |
 | Fichiers | brut des emails et pièces jointes, sur le disque du serveur | §2 |
-| Extérieur | la boîte mail du support (IMAP et SMTP), rien d'autre | §1 |
+| Extérieur | la boîte mail du support (IMAP et SMTP), et un service d'envoi SMTP séparé s'il est réglé (P2-T38a), rien d'autre | §1 |
 | Personnes | quatre rôles emboîtés, huit droits en plus cochables sur un agent, des capacités typées | §13 |
 
 Il n'y a **ni Redis, ni file de messages, ni moteur de recherche, ni microservice** : la file d'envoi est une table (`outbox`), le
@@ -194,7 +194,7 @@ flowchart TD
 
 Sources : `crates/app/src/main.rs` (lancement, contrôlé par le test), `crates/jobs/src/`, `crates/domain/src/limits.rs`, `docs/OPERATIONS.md` §4.
 
-Le conteneur `app` est **un seul processus** : le serveur web et dix-sept tâches de fond, chacune surveillée. Il n'y a pas de service
+Le conteneur `app` est **un seul processus** : le serveur web et dix-neuf tâches de fond, chacune surveillée. Il n'y a pas de service
 « worker » séparé : à l'échelle visée (quelques milliers de demandes par mois), un second service coûterait plus qu'il ne rapporte.
 
 <!-- schema: tasks -->
@@ -202,7 +202,7 @@ Le conteneur `app` est **un seul processus** : le serveur web et dix-sept tâche
 flowchart TB
   subgraph proc["Processus app"]
     web["Serveur web<br/>pages et sondes"]
-    subgraph tasks["Dix-sept tâches de fond, surveillées et relancées"]
+    subgraph tasks["Dix-neuf tâches de fond, surveillées et relancées"]
       direction LR
       subgraph watch["Échéances et contrôles"]
         direction TB
@@ -214,6 +214,7 @@ flowchart TB
         rapprochement["rapprochement"]
         empreinte_audit["empreinte_audit"]
         temps_reel["temps_reel"]
+        copie_complete["copie_complete"]
       end
       subgraph outbound["Courrier envoyé"]
         direction TB
@@ -260,6 +261,7 @@ flowchart TB
 | `rapprochement` | si les secrets des boîtes sont lisibles (`$CREDENTIALS_DIRECTORY`) | une fois par jour et par boîte, compare la boîte IMAP (lecture seule) au registre des emails reçus ; alerte sur un écart ou un rapport impossible (EMAIL §4.7) |
 | `temps_reel` | toujours | écoute `NOTIFY conv_changed` (demande écrite, email reçu, envoi en échec ou au résultat inconnu) et le diffuse aux flux `/events` des navigateurs (identifiant seul ; « tout relire » après une coupure) ; sans annonce pendant 25 s, vérifie que la base répond encore, sinon change de connexion (ligne `WARN`) |
 | `empreinte_audit` | si `audit_anchor_to` est renseigné (secret `db_ro_password` exigé) | envoie hors du serveur le numéro et l'empreinte de la dernière ligne d'audit |
+| `copie_complete` | si `blob_dir` est lisible | écrit la copie de toutes les données qu'un propriétaire vient de demander (§12) ; chaque minute hors écriture, et avant chaque copie, supprime de `<blob_dir>/exports/` tout ce qui n'est pas la copie prête, et celle-ci au bout de 7 jours ou dès qu'une personne ou un texte du bot est effacé (P2-T13d) |
 
 À l'arrêt, chaque lot (`envoi`, `traitement`, `copie_images`) finit l'élément en cours sans commencer le suivant. Les délais courent ensemble : 250 s pour
 `envoi`, 10 s pour les autres tâches, 30 s pour les requêtes web (OPERATIONS, « Arrêt de `app` »).
@@ -276,7 +278,7 @@ Surveillance, en trois étages :
 
 Limite à connaître : **rien ne lit encore `/tasksz` automatiquement**. L'alerte externe est prévue (P2-T7) ; aujourd'hui la sonde se
 lit à la main sur le serveur. L'empreinte d'audit est une option de la pile de staging (`compose.audit.yaml`, ajoutée par `deploy.sh` quand la configuration règle `audit_anchor_to`) : elle
-monte le secret `db_ro_password` dans `app` et déclare la commande ponctuelle `audit-check`. Sans ce secret, les chiffres de l'équipe ne sont pas servis (503, P2-T6b1) et la page du journal d'audit ne lit rien (P2-T24).
+monte le secret `db_ro_password` dans `app` et déclare la commande ponctuelle `audit-check`. Sans ce secret, les chiffres de l'équipe ne sont pas servis (503, P2-T6b1) et la page du journal d'audit ne lit rien (P2-T24). De même, `compose.send.yaml` (ajoutée si `staging.env` contient `WAQF_SEND_SECRET=oui`, P2-T38a) monte dans `app` le secret `mailbox-send` d'un fournisseur d'envoi séparé.
 
 ## 5. Réception d'un email
 
@@ -1318,7 +1320,7 @@ Présent en partie seulement :
 - **Durées de conservation** (P2-T8b4) : le brut des emails et les fichiers envoyés ont leur réglage, éteint par défaut : `service_settings` (P2-T8a, `store::service_settings`), sinon `[retention]` ; l'anonymisation des vieilles conversations (P2-T8b5) n'existe pas.
 - **Lecture du journal d'audit** (P2-T24) : `/admin/audit` (capacité `CanReadAudit`, D18), `store::audit_read` au rôle `app_ro`. Lecture seule, sans export.
 - **Export d'un contact (RGPD)** : `store::contact_export` (capacité `CanExportPerson`), `export.json` et fichiers numérotés, audit `contact.exported` (format : DATA_MODEL). Deux voies : la commande du serveur `app contact-export`, dans un dossier neuf ; la page `/c/{numéro}/export` (D3 et ré-authentification « clé » pour cette personne, consommée avec l'audit), dans une archive `.zip` faite en mémoire (`store::zip`), bornée plus bas, une à la fois.
-- **Export complet de portabilité** (P2-T13a, T13b, T13d1) : `store::full_export` (capacité `CanExportEverything`, D21) écrit les tables, les contenus gardés et le manifeste dans un dossier privé, avec l'audit `data.exported` ; `store::full_copies` note les copies demandées (table `full_exports`) et fait leur ménage. Aucun écran ne l'appelle encore (T13d2).
+- **Export complet de portabilité** (P2-T13a, b, d) : `/admin/export` (`web::admin_export`, D21 et ré-authentification « clé » pour ce geste) note la demande (`store::full_copies`, table `full_exports`), prévient les administrateurs et propriétaires, et la passe par la mémoire à la tâche `copie_complete` (`jobs::full_export`). `store::full_export` écrit les tables, les contenus gardés, le journal d'audit signé et le manifeste dans `<blob_dir>/exports/<id>`, avec l'audit `data.exported` ; place libre et taille bornées. Rien ne passe par le navigateur.
 - **Import complet** (P2-T13c) : `store::full_import` (capacité `CanImportEverything`), par la commande `app import-all` en `migrator`, dans une base neuve de la même version ; aucun envoi en attente ne repart, boîtes en marche parallèle, audit `data.imported`.
 - **Bot** : son graphe et ses règles (`domain::bot_flow`), son fichier d'échange (`kb`), sa mise en ligne, son retour arrière et son arrêt (`store`) existent ; `/bot` montre ses changements en attente et sa version en ligne (`web::bot_editor`) et modifie leurs textes, leurs réglages et leur forme : ajouter, relier, retirer un bloc (`web::bot_gesture`, `web::bot_new`), `/bot/review` les fait relire, reçoit l'accord d'une deuxième personne puis les met en ligne (`web::bot_publish`), `/bot/history` ses versions et ce que chacune a changé (`web::bot_history`), d'où l'on revient à l'une d'elles (`web::bot_back`), `/bot/import` remplace ses changements en attente par un fichier (`web::bot_import`), `/bot/figures` dit combien de visites chaque écran a reçues et comment elles l'ont quitté (`web::bot_figures`), et sa page publique (`web::bot_page`, `/w/v1/bot`), éteinte par défaut, montre le bot d'exemple ou la version en marche, avec ses questions et le formulaire en dernier écran ; elle compte les écrans vus de la version en marche (`web::bot_events`, `store::bot_stats`).
 - **Formulaire de contact** : ses règles (`domain::contact_form`), sa preuve de travail (`domain::proof_of_work`, clé `web::contact_challenge`) et l'usage unique d'un défi (`store::contact_form`, table `contact_form_challenges`, sans lien avec les autres) existent (P3-T1a), ainsi que la création de la demande en une transaction (`store::contact_form::create`, relances dans `contact_form_replies`, P3-T1b ; ses fichiers joints dans `attachments`, `domain::contact_files`, P3-T3d) ; l'accusé de réception et son lien de suivi (`tracking_tokens`, P3-T1c) partent par la tâche `accuses` si `form_ack_from` est réglé ; deux adresses publiques les appellent (`web::contact_form`, P3-T1d1), éteintes sauf `widget_enabled = true`, comme la page du formulaire qui les appelle (`web::contact_page`, P3-T2a ; elle lit les produits de `catalogue_items`, et le produit choisi va dans `conversations.product`, P3-T3c2), que le bouton posé sur un site ouvre dans un cadre (`waqf-bouton.js`, P3-T2b) et la page de suivi (`web::tracking_page`, `store::tracking`, P3-T3) : confirmer, « ce n'est pas moi » (indésirable au nom du système), répondre.

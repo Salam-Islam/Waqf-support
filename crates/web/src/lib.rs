@@ -8,6 +8,7 @@ mod admin_audit;
 mod admin_bot_rules;
 mod admin_catalogue;
 mod admin_emails;
+mod admin_export;
 mod admin_gaps;
 mod admin_home;
 mod admin_organisation;
@@ -229,6 +230,8 @@ struct AppState {
     bot: Option<bot_page::Source>,
     /// Quand la mise en ligne du bot demande l'accord d'une deuxième personne (P5-T6e).
     bot_second: SecondPersonPolicy,
+    /// Copies complètes à écrire (P2-T13d), une à la fois ; sans elle, le service n'a pas de dossier où les mettre.
+    copies: Option<tokio::sync::mpsc::Sender<store::full_copies::Order>>,
 }
 
 impl AppState {
@@ -266,6 +269,8 @@ pub struct Options {
     pub bot: BotSource,
     /// Accord d'une deuxième personne avant de mettre le bot en ligne (P5-T6e) ; changements à risque sauf réglage.
     pub bot_second: SecondPersonPolicy,
+    /// File de la tâche qui écrit les copies complètes (P2-T13d).
+    pub copies: Option<tokio::sync::mpsc::Sender<store::full_copies::Order>>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -337,6 +342,16 @@ pub fn router_with_help(
     help: HelpCenter,
 ) -> Result<Router, RouterError> {
     build(settings, pool, clock, None, Shared::default(), Options { help, ..Options::default() })
+}
+
+/// L'application web seule, avec la file des copies complètes (tests de P2-T13d).
+pub fn router_with_copies(
+    settings: Settings,
+    pool: PgPool,
+    clock: Arc<dyn Clock + Send + Sync>,
+    copies: tokio::sync::mpsc::Sender<store::full_copies::Order>,
+) -> Result<Router, RouterError> {
+    build(settings, pool, clock, None, Shared::default(), Options { copies: Some(copies), ..Options::default() })
 }
 
 /// L'application web seule, avec le formulaire de contact allumé (tests de P3-T1d).
@@ -444,6 +459,7 @@ fn build(
         door,
         bot,
         bot_second: options.bot_second,
+        copies: options.copies,
         kb_previews: Arc::new(tokio::sync::Semaphore::new(limits::ARTICLE_PREVIEWS_MAX)),
         bot_previews: Arc::new(tokio::sync::Semaphore::new(limits::BOT_PREVIEWS_MAX)),
         exports: Arc::new(rate_limit::RateLimiter::report_export()),
@@ -559,6 +575,14 @@ fn build(
         .route("/admin/audit", get(admin_audit::page))
         .route("/admin/emails", get(admin_emails::page))
         .route("/admin/gaps", get(admin_gaps::page))
+        .route(
+            "/admin/export",
+            post(admin_export::start).layer(DefaultBodyLimit::max(limits::AUTH_BODY_MAX_BYTES)).get(admin_export::page),
+        )
+        .route(
+            "/admin/export/remove",
+            post(admin_export::remove).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
+        )
         .route("/admin/team", get(admin_team::page))
         .route(
             "/admin/team/invite/revoke",

@@ -8,7 +8,7 @@ const tool = "http://localhost:8081";
 const script = `${tool}/w/v1/button.js`;
 const words = {
   fr: { dir: "ltr", title: "Aide", write: "Écrire à l’équipe", form: "Écrire au support", back: "Retour à l’aide", close: "Fermer", apart: "Ouvrir dans un nouvel onglet", message: "Votre message", email: "Votre adresse email", send: "Envoyer" },
-  ar: { dir: "rtl", title: "المساعدة", write: "راسل الفريق", form: "راسل فريق الدعم", back: "العودة إلى المساعدة", close: "إغلاق", apart: "فتح في علامة تبويب جديدة", message: "رسالتك", email: "عنوان بريدك الإلكتروني", send: "إرسال" },
+  ar: { dir: "rtl", title: "المساعدة", write: "راسلوا الفريق", form: "راسلوا فريق الدعم", back: "العودة إلى المساعدة", close: "إغلاق", apart: "فتح في علامة تبويب جديدة", message: "رسالتكم", email: "عنوان بريدكم الإلكتروني", send: "إرسال" },
   en: { dir: "ltr", title: "Help", write: "Write to the team", form: "Write to support", back: "Back to help", close: "Close", apart: "Open in a new tab", message: "Your message", email: "Your email address", send: "Send" },
 } as const;
 type Lang = keyof typeof words;

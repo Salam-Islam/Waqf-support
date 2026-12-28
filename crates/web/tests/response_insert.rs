@@ -361,7 +361,7 @@ async fn ac_p1_t12_insert_returns_macro_actions() -> R<()> {
     assert_eq!(got["actions"][1], serde_json::json!({ "name": "macro_assign", "value": other_id, "label": "OMAR" }));
     assert_eq!(
         got["actions"][2],
-        serde_json::json!({ "name": "macro_status", "value": "resolve", "label": "تمت المعالجة" })
+        serde_json::json!({ "name": "macro_status", "value": "resolve", "label": "إنهاء الطلب" })
     );
     assert_eq!(got["actions"].as_array().map(Vec::len), Some(3));
     // Compte désactivé : l'assignation est omise.

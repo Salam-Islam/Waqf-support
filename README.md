@@ -126,7 +126,7 @@ secrets et l'analyse de l'image. Méthode : [`docs/TESTING.md`](docs/TESTING.md)
 
 ## Installer et développer
 
-- **Installer sur un serveur** : [`docs/OPERATIONS.md`](docs/OPERATIONS.md) (Debian, Docker Compose, un nom de domaine, une boîte mail IMAP et SMTP).
+- **Installer dans votre organisation** : [`docs/INSTALLER.md`](docs/INSTALLER.md), guide court (une machine Debian, un nom de domaine, une boîte mail). Détail : [`docs/OPERATIONS.md`](docs/OPERATIONS.md).
 - **Développer** : il faut Rust stable, Docker et [`just`](https://github.com/casey/just).
 
 ```sh

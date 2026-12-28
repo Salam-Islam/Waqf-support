@@ -125,6 +125,7 @@ const PREPARE: &[&str] = &[
     "response",
     "insert",
     "رد جاهز",
+    "رد نموذجي",
     "ادرج",
 ];
 
@@ -173,7 +174,7 @@ const GESTURES: &[(Gesture, &[&str])] = &[
         Gesture::Unsnooze,
         &["reprendre", "reprends", "reveiller", "reveille", "resume", "unsnooze", "wake", "استئناف", "استانف"],
     ),
-    (Gesture::Resolve, &["resoudre", "resous", "resolve", "حل"]),
+    (Gesture::Resolve, &["resoudre", "resous", "resolve", "حل", "انهاء"]),
     (Gesture::Reopen, &["rouvrir", "reouvrir", "reopen", "اعد فتح"]),
     (Gesture::Priority, &["priorite", "prioritaire", "urgent", "urgente", "priority", "اولوية", "عاجل"]),
     (Gesture::Language, &["langue", "language", "لغة"]),

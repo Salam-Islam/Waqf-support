@@ -454,6 +454,12 @@ pub struct Guard<'a> {
     pub free: fn(&Path) -> std::io::Result<u64>,
 }
 
+/// Octets que ce compte peut encore écrire sur le disque de `dir`.
+pub fn free_bytes(dir: &Path) -> std::io::Result<u64> {
+    let disk = rustix::fs::statvfs(dir)?;
+    Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
+}
+
 /// Compte ce qui s'écrit, et refuse avant d'écrire : trop gros, plus assez de place, service qui s'arrête.
 struct Meter<'a> {
     guard: Guard<'a>,

@@ -141,7 +141,7 @@ fn texts(locale: &Locale) -> Texts {
             lang: "ar",
             rtl: true,
             closing: "مع أطيب التحيات،",
-            quote_intro: "رسالتك:",
+            quote_intro: "رسالتكم:",
             footer: ("للرد علينا، يكفي الرد على هذه الرسالة. رقم طلبكم: ", "."),
         },
         _ => Texts {
