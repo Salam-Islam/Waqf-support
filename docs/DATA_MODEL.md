@@ -1211,7 +1211,7 @@ Jamais dans l'export : notes internes (celles des demandes et `contacts.notes`),
 
 ## Export complet de portabilité (SPEC F-GDPR-3)
 
-**Existe en partie (P2-T13a, T13b, T13d1)** : `store::full_export::export` (capacité `CanExportEverything`, D21) ; rien ne l'appelle encore, l'écran et sa tâche de fond viennent avec T13d2. Le dossier (0700,
+**Existe (P2-T13a, T13b, T13d)** : `store::full_export::export` (capacité `CanExportEverything`, D21), lancé depuis `/admin/export` et fait par la tâche `copie_complete`. Le dossier (0700,
 fichiers 0600) paraît entier sous son nom, après la ligne d'audit `data.exported` (auteur et nombres), ou pas du tout ; si une personne est effacée pendant la copie, l'export est refusé.
 Si le renommage final échoue, la ligne d'audit reste sans dossier. Format `full-export-v1` :
 - `<table>.jsonl` : une ligne JSON par ligne de la table (`to_jsonb` de PostgreSQL : `bytea` en `\x…`, dates ISO 8601), colonnes calculées comprises ;
@@ -1229,7 +1229,7 @@ d'accès liées au domaine, relevé d'empreintes du journal d'audit (`audit_anch
 contient tout : notes internes, brouillons, noms des agents. Comme une sauvegarde, il garde
 les données de qui serait effacé après lui : la copie du serveur est donc supprimée dès qu'une personne est effacée ou qu'une version du bot est caviardée.
 
-**Copies demandées (existe sans écran, P2-T13d1)** : table `full_exports` (migration 0159, `store::full_copies`), une ligne par demande : `status` (`running`, `ready`, `failed`, `removed`), auteur, dates,
+**Copies demandées (existe, P2-T13d)** : table `full_exports` (migration 0159, `store::full_copies`), une ligne par demande : `status` (`running`, `ready`, `failed`, `removed`), auteur, dates,
 `failure` ou `removal` (listes fermées), et pour une copie faite `files`, `missing`, `bytes`, `audit_rows`, `erasures` (personnes effacées et versions du bot caviardées quand elle a été lue). Une seule `running` ou `ready` à la fois
 (index `full_exports_one`). La ligne dit l'état, elle ne lance rien : la demande va à la tâche par la mémoire, avec la capacité du propriétaire. La copie est le dossier `<blob_dir>/exports/<id>`.
 Audit : `data.export.requested`, `data.exported` (nombres), `data.export.removed` (raison). La table n'est pas dans l'export.

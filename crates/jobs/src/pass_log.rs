@@ -32,6 +32,7 @@ pub enum Task {
     Reconcile,
     Erasure,
     Retention,
+    FullExport,
 }
 
 impl Task {
@@ -56,6 +57,7 @@ impl Task {
             Self::Reconcile => "rapprochement",
             Self::Erasure => "effacement",
             Self::Retention => "retention",
+            Self::FullExport => "copie_complete",
         }
     }
 }
