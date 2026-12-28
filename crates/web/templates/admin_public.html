@@ -1,0 +1,34 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("public-title") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<h1>{{ tr.msg("public-title") }}</h1>
+<p>{{ tr.msg("public-intro") }}</p>
+</div>
+</header>
+<section id="centre-aide">
+<h2>{{ tr.msg("rail-kb") }}</h2>
+{%- if let Some(n) = notice %}
+{%- if n.is_error() %}
+<p role="alert" id="erreur-aide" class="form-error" tabindex="-1" autofocus dir="auto">{{ tr.msg(n.key()) }}</p>
+{%- else %}
+<p role="status" class="fait">{{ tr.msg(n.key()) }}</p>
+{%- endif %}
+{%- endif %}
+<form class="reglages-form" hx-post="/admin/public/help" hx-sync="this:drop" hx-target="#centre-aide" hx-select="#centre-aide" hx-swap="outerHTML">
+<input type="hidden" name="help_version" value="{{ help_version }}">
+<fieldset aria-describedby="aide-help">
+<legend class="visually-hidden">{{ tr.msg("rail-kb") }}</legend>
+{%- for mode in HelpCenter::ALL %}
+<label><input type="radio" name="help" value="{{ mode.as_str() }}"{% if mode == help %} checked{% endif %}{% if mode == HelpCenter::Public && !owner && mode != help %} disabled{% endif %}> {{ tr.msg(&format!("public-help-{}", mode.as_str())) }}</label>
+{%- endfor %}
+</fieldset>
+<p class="hint" id="aide-help">{{ tr.msg("public-help-hint") }}{% if !owner %} {{ tr.msg("public-owner") }}{% endif %}</p>
+{%- if help != HelpCenter::Off %}
+<p><a href="/{{ tr.lang() }}" target="_blank" rel="noopener">{{ tr.msg("public-help-see") }}</a></p>
+{%- endif %}
+<p><button class="button-neutral">{{ tr.msg("public-help-save") }}</button></p>
+</form>
+</section>
+{% endblock %}

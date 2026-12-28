@@ -2599,3 +2599,13 @@ settings-seconds = { $v ->
     [one] { $v } second
    *[other] { $v } seconds
 }
+public-title = Public site
+public-intro = What visitors find without signing in. A change applies right away; a browser can keep a page already open for 5 minutes.
+public-owner = Only an owner can open it to the public.
+public-help-off = Off: its pages do not exist
+public-help-preview = Preview: visible with the address, hidden from search engines
+public-help-public = Public: visible to everyone, search engines included
+public-help-hint = Only published articles are shown. Recommended: preview while you proofread, then public.
+public-help-see = View the help centre
+public-help-save = Save the help centre
+public-mode = Choose a state for the help centre.
