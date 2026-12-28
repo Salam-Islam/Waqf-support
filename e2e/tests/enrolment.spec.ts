@@ -4123,6 +4123,8 @@ test("ac_p1_t22_small_defects_before_the_demo_e2e", async ({ browser }, info) =>
   await expect(search).toHaveAttribute("placeholder", "Chercher une réponse type…");
   await expect(search).toHaveAccessibleName("Chercher une réponse type");
   await tab.keyboard.type("heure pri");
+  // Entrée seulement une fois la réponse choisie : la liste des réponses arrive après l'ouverture de la palette.
+  await expect(tab.locator("#palette").getByRole("option", { name: "Changer l'heure de la prière" })).toHaveAttribute("aria-selected", "true");
   await tab.keyboard.press("Enter");
   // La page relue en fond (une note, un collègue) n'efface pas cet avertissement.
   const inserted = tab.locator("#reply-insert-note");
