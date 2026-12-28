@@ -1017,6 +1017,11 @@ pub const BOT_COUNT_KEEP: Duration = Duration::from_hours(757 * 24);
 pub const BOT_COUNTED_VERSIONS_MAX: usize = 64;
 /// Envois comptés à la fois : ils touchent les mêmes lignes, et ne prennent qu'une des places publiques de la base.
 pub const BOT_COUNTS_AT_ONCE: usize = 1;
+/// « À regarder » (P5-T8b) : blocs montrés au plus, et part des visites perdues qui les y met, en pour cent.
+pub const BOT_WATCH_MAX: usize = 5;
+pub const BOT_WATCH_PERCENT_MIN: u64 = 20;
+/// Versions relues, les plus récentes, pour savoir lesquelles numérotent leurs blocs comme celle en ligne.
+pub const BOT_FIGURES_VERSIONS_MAX: i64 = 1_000;
 pub const BOT_BUTTONS_MIN: usize = 2;
 pub const BOT_BUTTONS_MAX: usize = 9;
 pub const BOT_SUB_EXITS_MAX: usize = 9;

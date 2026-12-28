@@ -4,8 +4,11 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use domain::bot::count::{Batch, Subjects};
-use domain::bot::graph::Graph;
+use domain::authz::CanSeeBot;
+use domain::bot::count::{Batch, Event, Subjects};
+use domain::bot::figures::{Count, Origin, Release, same_numbering};
+use domain::bot::graph::{BlockId, Graph};
+use domain::report::Period;
 use domain::{Locale, Timestamp, limits};
 use sqlx::{PgConnection, PgPool};
 use tokio::sync::Mutex;
@@ -82,6 +85,98 @@ pub async fn record(conn: &mut PgConnection, known: &Known, batch: &Batch, now: 
     .execute(conn)
     .await?;
     Ok(done.rows_affected())
+}
+
+/// Chiffres d'une période : les compteurs de chaque bloc, et les demandes créées depuis lui.
+#[derive(Debug, Default)]
+pub struct Read {
+    pub counts: Vec<Count>,
+    pub requests: BTreeMap<BlockId, u64>,
+}
+
+/// Une version : numéro, origine, empreinte du contenu, date.
+type ReleaseRow = (i64, String, Vec<u8>, i64);
+
+/// Les chiffres du bot sur `period`, versions du même bot confondues ([`same_numbering`]). `journal` : lecteur du journal d'audit
+/// (`app_ro`), le seul endroit qui garde la date de chaque import.
+pub async fn figures(
+    conn: &mut PgConnection,
+    journal: &mut PgConnection,
+    _cap: &CanSeeBot,
+    period: &Period,
+) -> Result<Read, RepoError> {
+    let mut rows: Vec<ReleaseRow> = sqlx::query_as(
+        "SELECT number, origin, content_digest, (extract(epoch FROM created_at) * 1000000)::bigint
+         FROM bot_versions ORDER BY number DESC LIMIT $1",
+    )
+    .bind(limits::BOT_FIGURES_VERSIONS_MAX)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.reverse();
+    let releases = rows.into_iter().map(release).collect::<Result<Vec<_>, _>>()?;
+    let imports: Vec<i64> = sqlx::query_scalar(
+        "SELECT (extract(epoch FROM at) * 1000000)::bigint FROM audit.audit_log WHERE action = 'bot.imported' ORDER BY seq",
+    )
+    .fetch_all(journal)
+    .await?;
+    let imports = imports.into_iter().map(instant).collect::<Result<Vec<_>, _>>()?;
+    let versions: Vec<i64> = same_numbering(&releases, &imports).into_iter().collect();
+    let counts: Vec<(i64, String, i64, bool)> = sqlx::query_as(
+        "SELECT block, event, sum(count)::bigint, bool_or(count >= $4) FROM bot_stats_daily
+         WHERE day >= (('epoch'::timestamptz + $1 * interval '1 microsecond') AT TIME ZONE 'UTC')::date
+           AND day < (('epoch'::timestamptz + $2 * interval '1 microsecond') AT TIME ZONE 'UTC')::date AND version = ANY($3)
+         GROUP BY block, event",
+    )
+    .bind(period.start_micros())
+    .bind(period.end_micros())
+    .bind(&versions)
+    .bind(limits::BOT_COUNT_DAY_MAX)
+    .fetch_all(&mut *conn)
+    .await?;
+    let count = |(id, event, count, capped): (i64, String, i64, bool)| {
+        let event = Event::parse(&event).ok_or(RepoError::Corrupt)?;
+        Ok(Count { block: block(id)?, event, count: whole(count)?, capped })
+    };
+    // Le deuxième nombre de `bot_from` (`Origin::code`) est le bloc.
+    let requests: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT split_part(bot_from, '.', 2)::bigint AS block, count(*) FROM conversations
+         WHERE created_at >= 'epoch'::timestamptz + $1 * interval '1 microsecond'
+           AND created_at < 'epoch'::timestamptz + $2 * interval '1 microsecond' AND bot_version = ANY($3)
+         GROUP BY block",
+    )
+    .bind(period.start_micros())
+    .bind(period.end_micros())
+    .bind(&versions)
+    .fetch_all(conn)
+    .await?;
+    Ok(Read {
+        counts: counts.into_iter().map(count).collect::<Result<_, RepoError>>()?,
+        requests: requests.into_iter().map(|(id, n)| Ok((block(id)?, whole(n)?))).collect::<Result<_, RepoError>>()?,
+    })
+}
+
+fn release((number, origin, content, at): ReleaseRow) -> Result<Release, RepoError> {
+    let origin = match origin.as_str() {
+        "first" => Origin::First,
+        "publish" => Origin::Publish,
+        "fix" | "withdraw" => Origin::Fix,
+        "rollback" => Origin::Rollback,
+        _ => return Err(RepoError::Corrupt),
+    };
+    let content = content.try_into().map_err(|_| RepoError::Corrupt)?;
+    Ok(Release { number, origin, content, at: instant(at)? })
+}
+
+fn instant(micros: i64) -> Result<Timestamp, RepoError> {
+    Timestamp::from_unix_micros(micros).map_err(|_| RepoError::Corrupt)
+}
+
+fn block(id: i64) -> Result<BlockId, RepoError> {
+    u32::try_from(id).ok().and_then(|id| BlockId::new(id).ok()).ok_or(RepoError::Corrupt)
+}
+
+fn whole(n: i64) -> Result<u64, RepoError> {
+    u64::try_from(n).map_err(|_| RepoError::Corrupt)
 }
 
 /// Oublie les jours plus vieux que `BOT_COUNT_KEEP`, au plus `ACCESS_PURGE_BATCH_MAX` compteurs ; rend leur nombre.

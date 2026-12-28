@@ -19,6 +19,7 @@ use unicode_normalization::UnicodeNormalization;
 pub mod count;
 mod diff;
 mod edit;
+pub mod figures;
 pub mod graph;
 pub mod graph_ready;
 pub mod list;

@@ -32,6 +32,7 @@ mod bot_entry;
 mod bot_events;
 mod bot_faults;
 mod bot_fields;
+mod bot_figures;
 mod bot_flows;
 mod bot_gesture;
 mod bot_history;
@@ -601,6 +602,7 @@ fn build(
         )
         .route("/bot/preview", get(bot_preview::page))
         .route("/bot/choices", get(bot_choices::page))
+        .route("/bot/figures", get(bot_figures::page))
         .route("/bot/history", get(bot_history::list))
         .route("/bot/history/{number}", get(bot_history::version))
         .route("/bot/history/{number}/back", get(bot_back::page))

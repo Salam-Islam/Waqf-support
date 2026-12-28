@@ -97,7 +97,8 @@ impl Subjects {
     }
 }
 
-fn possible(kind: &BlockKind) -> &'static [Event] {
+/// Ce que ce bloc peut compter ; rien s'il n'a pas d'écran.
+pub fn possible(kind: &BlockKind) -> &'static [Event] {
     match kind {
         BlockKind::Buttons { .. } | BlockKind::Question { .. } | BlockKind::Team => {
             &[Event::Shown, Event::Next, Event::Team]

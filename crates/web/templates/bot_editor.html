@@ -66,6 +66,7 @@
 <div class="menu-choix" role="group" aria-label="{{ tr.msg("bot-manage") }}">
 <a href="/bot/flows">{{ tr.msg("flows-link") }}</a>
 <a href="/bot/todo">{{ tr.msg("bot-todo-title") }}</a>
+<a href="/bot/figures">{{ tr.msg("figures-title") }}</a>
 <a href="/bot/history">{{ tr.msg("bot-log-title") }}</a>
 {%- if lists %}
 <a href="/bot/lists">{{ tr.msg("lists-title") }}</a>
@@ -75,6 +76,8 @@
 {%- endif %}
 </div></details>
 <a class="button" href="/bot/review">{{ tr.msg("publish-open") }}</a>
+{%- else if !example %}
+<a class="button button-neutral" href="/bot/figures">{{ tr.msg("figures-title") }}</a>
 {%- endif %}
 </div>
 </div>
