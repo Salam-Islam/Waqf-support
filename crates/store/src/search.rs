@@ -3,7 +3,8 @@
 //! calculées par `search_normalize` à l'écriture, migration 0062, P2-T5a) de l'objet, le nom et les adresses du contact,
 //! et le texte des messages échangés : reçus, et réponses publiques en file ou envoyées. Jamais une note interne, ni une
 //! réponse annulée ou en échec ; jamais une demande indésirable. Filtres `tag:` (slug), `lang:` (langue de la demande) et
-//! `from:` (une adresse du contact), F-SEARCH-1.
+//! `from:` (une adresse du contact), F-SEARCH-1. Une demande dont le numéro est cherché est trouvée hors de la période aussi
+//! (P1-T22j).
 //! P2-T5b (ADR 0023) : `LIKE '%…%'` avec `\`, `%` et `_` échappés (même sens que `strpos`, test d'équivalence), que les
 //! index GIN de `pg_trgm` (migration 0065) servent dès que les mots contiennent un trigramme de lettres ou de chiffres ; le planificateur choisit entre l'index et
 //! la lecture des seules demandes de la période. La période et `limits::SEARCH_RESULTS_MAX` bornent le résultat, les plus
@@ -52,8 +53,8 @@ pub async fn find(conn: &mut PgConnection, query: &Query, since: Option<Timestam
         "WITH hit AS (
            SELECT c.id FROM conversations c
            WHERE c.status <> 'spam'
-             AND ($2::bigint IS NULL OR c.updated_at >= 'epoch'::timestamptz + $2::bigint * interval '1 microsecond')
-             AND ($1::text IS NULL
+             AND ($2::bigint IS NULL OR c.number = $9 OR c.updated_at >= 'epoch'::timestamptz + $2::bigint * interval '1 microsecond')
+             AND ($1::text IS NULL OR c.number = $9
                   OR c.subject_search LIKE $1
                   OR EXISTS (SELECT 1 FROM contacts ct WHERE ct.id = c.contact_id AND ct.name_search LIKE $1)
                   OR EXISTS (SELECT 1 FROM contact_emails ce WHERE ce.contact_id = c.contact_id
@@ -99,6 +100,7 @@ pub async fn find(conn: &mut PgConnection, query: &Query, since: Option<Timestam
     .bind(query.tag().map(TagSlug::as_str))
     .bind(query.lang().map(Locale::as_str))
     .bind(query.from().map(EmailAddress::as_str))
+    .bind(query.number().map(|n| i64::try_from(n.get())).transpose().map_err(|_| RepoError::Corrupt)?)
     // Requête préparée sans nom, donc planifiée à chaque fois avec les vraies valeurs : le plan générique que PostgreSQL
     // peut choisir après cinq exécutions d'une requête nommée ignore le motif et la période et lit l'index des messages
     // une fois par demande (0,47 s mesurées sur 100 000 messages pour un mot rare, contre 6 ms).

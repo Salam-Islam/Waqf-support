@@ -230,7 +230,13 @@
     syncAll();
     const zone = form.getAttribute("hx-target");
     const status = zone ? document.querySelector(zone) : null;
-    if (status instanceof HTMLElement && status.dataset.saved) status.textContent = status.dataset.saved;
+    if (status instanceof HTMLElement && status.dataset.saved) {
+      // Dans son propre élément : une réussite n'a pas la couleur d'un refus (P1-T22j).
+      const saved = document.createElement("span");
+      saved.className = "enregistre";
+      saved.textContent = status.dataset.saved;
+      status.replaceChildren(saved);
+    }
     // Note ajoutée ou réponse envoyée (P1-T20) : le fil est ramené en bas, où elle paraît (avec « Annuler l'envoi »).
     if (form.isConnected && form.matches(".note-form, form.reply")) {
       const area = form.querySelector("textarea");

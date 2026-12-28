@@ -202,8 +202,8 @@ async fn ac_p1_t8d_relative_time_rendered() -> R<()> {
             || row(&html, "t-now")?.contains(">à l'instant</time>")
     );
     assert!(row(&html, "t-hours")?.contains(">3 h</time>"), "{}", row(&html, "t-hours")?);
-    // 40 jours avant le 2026-11-30 : 2026-10-21 (date UTC, sans heure).
-    assert!(row(&html, "t-old")?.contains(">2026-10-21</time>"), "{}", row(&html, "t-old")?);
+    // 40 jours avant le 2026-11-30 : 2026-10-21 (date UTC, sans heure), écrit comme on le lit (P1-T22j).
+    assert!(row(&html, "t-old")?.contains(">21 oct. 2026</time>"), "{}", row(&html, "t-old")?);
     Ok(())
 }
 
@@ -282,7 +282,8 @@ async fn ac_p1_t8d_row_links_keep_view() -> R<()> {
     Ok(())
 }
 
-/// Heure relative en arabe (« 4 س ») : pas de `dir="ltr"` (le texte s'afficherait à l'envers) ; une date, elle, reste en `ltr`.
+/// Heure relative en arabe (« 4 س ») : pas de `dir="ltr"` (le texte s'afficherait à l'envers) ; de même pour
+/// une date, dont le mois est écrit en lettres (P1-T22j).
 #[tokio::test]
 async fn ac_p1_t8d_relative_time_has_no_ltr_in_arabic() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -298,6 +299,6 @@ async fn ac_p1_t8d_relative_time_has_no_ltr_in_arabic() -> R<()> {
     let hours = row(&html, "t-hours")?;
     assert!(hours.contains(">4 س</time>") && !hours.contains("<time dir="), "{hours}");
     let old = row(&html, "t-old")?;
-    assert!(old.contains("<time dir=\"ltr\" datetime=") && old.contains(">2026-10-21</time>"), "{old}");
+    assert!(old.contains("<time datetime=\"2026-10-21T") && old.contains(">21 أكتوبر 2026</time>"), "{old}");
     Ok(())
 }

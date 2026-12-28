@@ -222,6 +222,7 @@ pub(crate) async fn insert(
             Json(json!({
                 "lang": lang.as_str(),
                 "fallback": fallback,
+                "unknown": fallback && contact_language(&context).is_none(),
                 "late": late,
                 "text": rendered.text,
                 "empty": rendered.empty,

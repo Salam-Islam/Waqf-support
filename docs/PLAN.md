@@ -549,6 +549,7 @@ Hors de cette tâche : la voix elle-même (transcription sur le serveur, ADR 002
 **[x] P1-T22e** : autres pages (recherche, équipe, étiquettes, emails non traités, compte) dans la même coquille, téléphone compris ; dates en toutes lettres ; `/` mène aux demandes, les gestes de compte sont réunis dans « Mon compte et sécurité ». Tests : AC-NAV-1 à AC-NAV-3.
 **[x] P1-T22h** : « adresse non confirmée » au lieu de « adresse inconnue » ; un champ vidé efface son brouillon, vérifié dans un navigateur. Tests : AC-INBOX-5, `ac_p1_t22_emptied_field_erases_the_saved_draft`.
 **[x] P1-T22i** : « adresse non confirmée » disparaît quand les emails de l'adresse de réponse, dans la demande, sont authentifiés (DMARC) ; elle s'affichait partout. Test : `ac_p1_t22_address_confirmed_by_its_authenticated_emails`.
+**[x] P1-T22j** : petits défauts trouvés en essayant toute l'application avant la présentation du 29 déc. 2026 (note ajoutée en rouge, dates `AAAA-MM-JJ` dans la liste, noms latins coupés par le début en arabe, textes trompeurs, champs mal rangés, demande introuvable par son numéro, page blanche pour une adresse inconnue). Tests : AC-INBOX-13, AC-SEARCH-2-4, AC-NAV-4.
 
 ---
 

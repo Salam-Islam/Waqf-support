@@ -65,7 +65,7 @@
 <form class="response-form" method="post" action="/kb/bulletins" hx-post="/kb/bulletins" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <p class="hint">{{ tr.msg("kb-bulletin-new-help") }}</p>
 {%- for f in fields %}
-<fieldset><legend>{{ f.language }}</legend>
+<fieldset class="langue"><legend>{{ f.language }}</legend>
 <label>{{ tr.msg("kb-bulletin-title") }}
 <input name="title-{{ f.code }}" maxlength="150" autocomplete="off" lang="{{ f.code }}" dir="{{ f.dir }}" value="{{ f.title }}"></label>
 <label>{{ tr.msg("kb-bulletin-message") }}

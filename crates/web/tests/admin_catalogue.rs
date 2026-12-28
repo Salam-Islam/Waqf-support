@@ -93,6 +93,24 @@ async fn post(app: &Router, path: &str, session: &str, body: &str) -> R<(StatusC
 
 const ITEM: &str = "kind=product&code=tv&fr=T%C3%A9l%C3%A9&ar=x&en=TV&position=1";
 
+/// P1-T22j : l'ordre d'affichage est obligatoire, il est donc rempli d'avance ; une saisie refusée garde le sien, vide
+/// compris.
+#[tokio::test]
+async fn ac_p1_t22_new_catalogue_entry_has_a_place() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, admin) = account(&pool, "a@example.org", "admin", Some(1)).await?;
+    let place = |value: &str| format!(r#"max="999" inputmode="numeric" value="{value}""#);
+    let html = get(&app, PAGE, &admin).await?.1;
+    assert!(html.contains(&place("0")), "{html}");
+    for typed in ["7", ""] {
+        let refused = post(&app, PAGE, &admin, &format!("kind=product&code=X&position={typed}")).await?;
+        assert_eq!(refused.0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(refused.1.contains(&place(typed)), "{}", refused.1);
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn ac_p2_t33_catalogue_screen_needs_right_and_edits() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;

@@ -317,3 +317,29 @@ async fn ac_p2_t5_app_role_writes_stored_forms() -> TestResult {
     assert!(refused.is_err(), "{refused:?}");
     Ok(())
 }
+
+/// P1-T22j : le numéro d'une demande la fait trouver, hors de la période aussi, sans les indésirables ; les autres filtres
+/// s'appliquent, et les mots restent cherchés dans les textes.
+#[tokio::test]
+async fn ac_p1_t22_search_finds_a_request_by_number() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (old, _) = conv(&pool, "Omar", "omar@example.net", "Écran noir", "resolved", 40 * 86_400).await?;
+    let (spam, _) = conv(&pool, "Spam", "spam@example.net", "Promo", "spam", 60).await?;
+    let (quoted, _) = conv(&pool, "Inès", "ines@example.net", &format!("Suite de WS-{old}"), "open", 120).await?;
+    conv(&pool, "Bilal", "bilal@example.net", "Autre", "open", 180).await?;
+    let prefix = domain::ConversationPrefix::parse("WS")?;
+    let since = Some(Timestamp::from_unix_micros((NOW - 30 * 86_400) * 1_000_000)?);
+    for (text, expected) in [
+        (format!("ws-{old}"), vec![old, quoted]),
+        (format!("ws-{old} from:omar@example.net"), vec![old]),
+        (format!("ws-{old} from:bilal@example.net"), vec![]),
+        (format!("ws-{spam}"), vec![]),
+    ] {
+        let mut conn = pool.acquire().await?;
+        let page = search::find(&mut conn, &words(&text)?.or_number(&prefix), since).await?;
+        let mut numbers: Vec<i64> = page.rows.iter().map(|row| row.number).collect();
+        numbers.sort_unstable();
+        assert_eq!(numbers, expected, "{text}");
+    }
+    Ok(())
+}

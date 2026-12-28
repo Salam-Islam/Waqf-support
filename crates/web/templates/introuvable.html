@@ -1,0 +1,23 @@
+{#- Adresse inconnue (P1-T22j) : la même page pour tous, sans session, sans jeton ni script. -#}
+<!doctype html>
+<html lang="{{ tr.lang() }}" dir="{{ tr.dir() }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" href="data:,">
+<title>{{ tr.msg("help-missing-title") }} | {{ tr.app_name() }}</title>
+<link rel="stylesheet" href="/static/{{ assets::FONT_STYLESHEET.name }}" integrity="{{ assets::FONT_STYLESHEET.integrity }}">
+<link rel="stylesheet" href="/static/{{ assets::HELP_STYLESHEET.name }}" integrity="{{ assets::HELP_STYLESHEET.integrity }}">
+</head>
+<body>
+<header>
+<p class="marque"><bdi>{{ tr.app_name() }}</bdi></p>
+</header>
+<main id="main">
+<h1>{{ tr.msg("help-missing-title") }}</h1>
+<p>{{ tr.msg("missing-page") }}</p>
+<p><a href="/">{{ tr.msg("missing-page-home") }}</a></p>
+</main>
+</body>
+</html>

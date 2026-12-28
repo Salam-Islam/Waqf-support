@@ -162,6 +162,7 @@ pub struct Query {
     tag: Option<TagSlug>,
     lang: Option<Locale>,
     from: Option<EmailAddress>,
+    number: Option<ConversationNumber>,
 }
 
 impl Query {
@@ -192,6 +193,22 @@ impl Query {
         }
         query.words = Some(words);
         Ok(query)
+    }
+
+    /// Cherche aussi la demande dont les mots sont, à eux seuls, le numéro (P1-T22j) : « WS-1003 », « ws-1003 » ou « 1003 ».
+    #[must_use]
+    pub fn or_number(mut self, prefix: &ConversationPrefix) -> Self {
+        self.number = self.words.as_deref().and_then(|words| {
+            let lower = prefix.as_str().to_ascii_lowercase();
+            let digits = words.strip_prefix(&lower).and_then(|rest| rest.strip_prefix('-')).unwrap_or(words);
+            ConversationNumber::parse(&format!("{}-{digits}", prefix.as_str()), prefix).ok()
+        });
+        self
+    }
+
+    #[must_use]
+    pub fn number(&self) -> Option<ConversationNumber> {
+        self.number
     }
 
     /// Mots normalisés, `None` sans mot.
