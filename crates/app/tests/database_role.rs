@@ -145,8 +145,15 @@ async fn ac_p2_t13_import_command_fills_a_new_server() -> TestResult {
     let owner = testkit::active_principal(AgentId::parse(testkit::erasure::ADMIN)?, Role::Owner)?;
     let (dir, now) = (root.join("export"), Timestamp::from_unix_micros(1_796_205_600_000_000)?);
     let stored = store::blobs::FsBlobStore::open(&blobs)?;
-    store::full_export::export(&mut *from.acquire().await?, &stored, &can_export_everything(&owner)?, &dir, now)
-        .await?;
+    store::full_export::export(
+        &mut *from.acquire().await?,
+        &stored,
+        &can_export_everything(&owner)?,
+        &dir,
+        (None, store::full_export::Guard { stop: &std::sync::atomic::AtomicBool::new(false), free: |_| Ok(u64::MAX) }),
+        now,
+    )
+    .await?;
 
     let source = dir.to_str().ok_or("chemin")?;
     let (done, journal) = finish(&root, &["import-all", "--from", source], &config)?;
