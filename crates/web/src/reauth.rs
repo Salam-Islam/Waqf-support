@@ -56,6 +56,8 @@ enum Purpose {
     BotPublish,
     BotApprove,
     BotRollback,
+    BotFix,
+    BotWithdraw,
     BotConfirm,
 }
 
@@ -64,7 +66,7 @@ pub(crate) struct OptionsRequest {
     purpose: Purpose,
     /// La personne visée, pour un geste qui ne vaut que pour elle (`export_person`).
     contact: Option<String>,
-    /// L'empreinte de la version du bot montrée par la page (`bot_stop`, `bot_resume`), celle du contenu relu (`bot_publish`, `bot_approve`) ou à remettre (`bot_rollback`), ou celle du fichier choisi (`bot_import`).
+    /// L'empreinte de la version du bot montrée par la page (`bot_stop`, `bot_resume`), celle du contenu relu (`bot_publish`, `bot_approve`, `bot_fix`, `bot_withdraw`) ou à remettre (`bot_rollback`), ou celle du fichier choisi (`bot_import`).
     content: Option<String>,
     /// L'écart à confirmer, et la révision des changements en attente où il a été lu (`bot_confirm`).
     mark: Option<String>,
@@ -89,6 +91,8 @@ fn on_content(aim: &Purpose, content: ContentDigest) -> Option<ReauthPurpose> {
         Purpose::BotPublish => Some(ReauthPurpose::BotPublish(content)),
         Purpose::BotApprove => Some(ReauthPurpose::BotApprove(content)),
         Purpose::BotRollback => Some(ReauthPurpose::BotRollback(content)),
+        Purpose::BotFix => Some(ReauthPurpose::BotFix(content)),
+        Purpose::BotWithdraw => Some(ReauthPurpose::BotWithdraw(content)),
         _ => None,
     }
 }
@@ -127,7 +131,9 @@ pub(crate) async fn options(
         | Purpose::BotResume
         | Purpose::BotPublish
         | Purpose::BotApprove
-        | Purpose::BotRollback) => {
+        | Purpose::BotRollback
+        | Purpose::BotFix
+        | Purpose::BotWithdraw) => {
             let content = req.content.as_deref().map(ContentDigest::parse_hex);
             let signed = content.and_then(Result::ok).and_then(|content| on_content(&aim, content));
             let Some(signed) = signed else { return StatusCode::UNPROCESSABLE_ENTITY.into_response() };
@@ -264,6 +270,8 @@ mod tests {
             (Purpose::BotPublish, Some(ReauthPurpose::BotPublish(content))),
             (Purpose::BotApprove, Some(ReauthPurpose::BotApprove(content))),
             (Purpose::BotRollback, Some(ReauthPurpose::BotRollback(content))),
+            (Purpose::BotFix, Some(ReauthPurpose::BotFix(content))),
+            (Purpose::BotWithdraw, Some(ReauthPurpose::BotWithdraw(content))),
             (Purpose::ManageTeam, None),
         ] {
             assert_eq!(on_content(&aim, content), signed);

@@ -72,6 +72,7 @@ async function look(page: Page, info: TestInfo, name: string) {
 test("ac_p5_t12_order_changes_at_the_keyboard_e2e", async ({ page }) => {
   const problems = listen(page);
   await page.goto("/bot");
+  await page.getByText("Gérer le bot", { exact: true }).click();
   await page.getByRole("link", { name: "Parcours", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Parcours du bot");
   await row(page, 2).getByRole("button", { name: "Placer avant : Application" }).focus();

@@ -919,14 +919,21 @@ pub const BOT_ANSWER_ADVICE_CHARS: usize = 600;
 pub const BOT_UNDO_MAX: usize = 50;
 /// Gestes gardés entre deux mises en ligne (BOT §5) : au-delà, le geste est refusé (pas de journal sans borne).
 pub const BOT_DRAFT_OPS_MAX: usize = 5_000;
-/// Mises en ligne d'un compte sur 24 heures écoulées (BOT §6) ; revenir à la version d'avant et retirer un sujet n'y comptent pas.
+/// Mises en ligne et corrections seules d'un compte sur 24 heures écoulées (BOT §6) ; revenir à la version d'avant et retirer un sujet n'y comptent pas.
 pub const BOT_PUBLISH_PER_DAY_MAX: usize = 20;
 /// Retours à la version d'avant d'un compte sur 24 heures écoulées : hors du quota des mises en ligne, mais bornés
 /// (chaque retour écrit une version entière et alerte chaque administrateur).
 pub const BOT_ROLLBACK_PER_DAY_MAX: usize = 10;
+/// Sujets retirés par un compte sur 24 heures écoulées : hors du quota des mises en ligne, mais bornés pour la même raison.
+pub const BOT_WITHDRAW_PER_DAY_MAX: usize = 20;
 /// Aucun geste du bot à clé d'accès pendant cette durée après la création du compte, une clé ajoutée, un code de secours
-/// utilisé, un rôle changé ou un droit en plus coché (G6, AC-BOT-7).
-pub const BOT_KEY_LOCKOUT: Duration = Duration::from_hours(24);
+/// utilisé, un rôle changé ou un droit en plus coché (G6, AC-BOT-7), tant que le propriétaire n'en a pas choisi une autre
+/// entre les deux bornes (P5-T17). Jamais zéro : l'email d'alerte doit arriver avant le premier geste.
+pub const BOT_KEY_LOCKOUT_HOURS: u32 = 24;
+pub const BOT_KEY_LOCKOUT_MIN_HOURS: u32 = 1;
+pub const BOT_KEY_LOCKOUT_MAX_HOURS: u32 = 168;
+/// Attente avant qu'un assouplissement des protections du bot prenne effet (P5-T17) : fixe, elle ne se règle pas.
+pub const BOT_RULES_NOTICE: Duration = Duration::from_hours(24);
 /// Durée d'un accord donné par une deuxième personne à un contenu du bot (V1) : au plus une semaine.
 pub const BOT_APPROVAL_VALIDITY: Duration = Duration::from_hours(168);
 /// Un compte arrête le bot sans clé d'accès une fois sur cette durée ; ensuite il la présente (V4).
@@ -1006,6 +1013,27 @@ pub const BOT_REPORT_SETTLED_KEEP: Duration = Duration::from_hours(366 * 24);
 /// « À faire » (BOT §13) : une traduction en retard depuis plus longtemps est dite telle, et une réponse du bot se relit tous les six mois.
 pub const BOT_TRANSLATION_LATE_AFTER: Duration = Duration::from_hours(14 * 24);
 pub const BOT_ANSWER_REVIEW_AFTER: Duration = Duration::from_hours(183 * 24);
+/// Chiffres du bot (P5-T8a, BOT §11) : événements d'un envoi, son corps, envois par IP et par réseau par `WIDGET_RATE_WINDOW` (une
+/// visite en fait un à trois ; une mosquée ou un opérateur mobile partage une adresse).
+pub const BOT_EVENTS_MAX: usize = 20;
+pub const BOT_EVENTS_MAX_BYTES: usize = 4 * KIB;
+pub const BOT_EVENTS_PER_IP: u32 = 60;
+pub const BOT_EVENTS_PER_NETWORK: u32 = 600;
+/// Un même compteur s'arrête là chaque jour : atteint, il est douteux (un robot, sans doute).
+pub const BOT_COUNT_DAY_MAX: i32 = 5_000;
+/// Compteurs gardés 25 mois au plus (CNIL, mesure d'audience) : les 25 mois les plus courts, moins le jour en cours.
+pub const BOT_COUNT_KEEP: Duration = Duration::from_hours(757 * 24);
+/// Versions dont la mémoire garde ce que chaque bloc peut compter (quelques dizaines de Kio chacune) : plus que n'en remplacent 24 h.
+pub const BOT_COUNTED_VERSIONS_MAX: usize = 64;
+/// Envois comptés à la fois : ils touchent les mêmes lignes, et ne prennent qu'une des places publiques de la base.
+pub const BOT_COUNTS_AT_ONCE: usize = 1;
+/// « À regarder » (P5-T8b) : blocs montrés au plus, et part des visites perdues qui les y met, en pour cent.
+pub const BOT_WATCH_MAX: usize = 5;
+pub const BOT_WATCH_PERCENT_MIN: u64 = 20;
+/// Suites d'un écran tracées dans le schéma des chiffres du bot, les plus visitées d'abord ; celles du premier écran le sont toutes.
+pub const BOT_FIGURES_NEXT_MAX: usize = 3;
+/// Versions relues, les plus récentes, pour savoir lesquelles numérotent leurs blocs comme celle en ligne.
+pub const BOT_FIGURES_VERSIONS_MAX: i64 = 1_000;
 pub const BOT_BUTTONS_MIN: usize = 2;
 pub const BOT_BUTTONS_MAX: usize = 9;
 pub const BOT_SUB_EXITS_MAX: usize = 9;

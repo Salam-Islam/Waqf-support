@@ -90,6 +90,9 @@
     return got.error === "challenge" ? attempt(...all) : got;
   };
 
+  // Chiffres du parcours (P5-T8a), au moment où la page se ferme : sans réponse attendue, une perte n'est pas dite.
+  form.addEventListener("waqf-compter", ({ detail }) => navigator.sendBeacon("/w/v1/bot/events", JSON.stringify(detail)));
+
   // Vers une liste sans demande (P5-T16b), pour l'écran du parcours qui le demande : même preuve, sans adresse email ni fichier.
   // Renvoyé tel quel après une coupure, le même contenu garde sa clé : il n'est rangé qu'une fois.
   let entry = {};

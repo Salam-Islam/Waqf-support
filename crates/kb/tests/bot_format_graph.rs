@@ -15,8 +15,9 @@ use domain::response::{LinkParts, ResponseError};
 use domain::youtube::YouTube;
 use domain::{ArticleId, ArticleImageId, BotListId, Locale, ResponseId, TagId};
 use kb::bot_format::{
-    CitedResponse, FormatError, GRAPH_FORMAT, GraphExchange, OLD_GRAPH_FORMAT, graph_format, read, read_graph,
-    read_graph_file, read_graph_for_compare, read_graph_plan, write_graph, write_graph_plan,
+    CitedResponse, FormatError, GRAPH_FORMAT, GraphExchange, OLD_GRAPH_FORMAT, graph_format, read, read_answers,
+    read_graph, read_graph_draft, read_graph_file, read_graph_for_compare, read_graph_plan, write_graph,
+    write_graph_plan,
 };
 use std::path::Path;
 
@@ -657,6 +658,35 @@ fn ac_p5_t3_rollback_compares_without_link_list() {
     assert_eq!(official, [id]);
     assert_eq!(responses, [(id, vec![("fr".to_owned(), body.to_owned())])]);
     assert!(read_graph_for_compare(b"{\"format\": 3}").is_err());
+}
+
+/// Une version dont on n'enlève ou ne remplace qu'un élément : seuls les liens de ce qui reste sont relus avec la liste du jour.
+#[test]
+fn ac_p5_t6_only_what_stays_follows_the_link_list() {
+    let id = |n: u32| ResponseId::parse(&format!("0193b5f0-0000-7000-8000-{n:012}")).unwrap();
+    let answer = |n, host| {
+        let list = AllowedLinks::parse(&[&format!("{host}/page")]).unwrap();
+        let text = ResponseText::parse(&format!("Voir [là](https://{host}/page)."), TextKind::Common, &list).unwrap();
+        let texts = vec![(Locale::parse("fr").unwrap(), text)];
+        CitedResponse { id: id(n), title: ResponseTitle::parse("Titre").unwrap(), official: false, texts }
+    };
+    let (old, good) = (answer(1, "ancien.example.org"), answer(2, "aide.example.org"));
+    let both = lone(vec![BlockKind::Answer(id(1)), BlockKind::Answer(id(2))]);
+    let draft = GraphDraft::new(both.clone(), 0, 9, 2).unwrap();
+    let file = write_graph(&GraphExchange::new(draft, vec![old, good.clone()]).unwrap()).unwrap();
+    let today = AllowedLinks::parse(&["aide.example.org/page"]).unwrap();
+    let refused = Err(FormatError::Response(ResponseError::LinkNotAllowed));
+
+    assert_eq!(read_graph_draft(&file).unwrap().graph(), &both);
+    assert_eq!(read_answers(&file, &both, &[], &today), refused);
+    assert_eq!(read_answers(&file, &both, &[id(1)], &today).unwrap(), std::slice::from_ref(&good));
+    assert_eq!(read_answers(&file, &lone(vec![BlockKind::Answer(id(2))]), &[], &today).unwrap(), [good]);
+    // Une réponse citée que le fichier n'a pas ; un bloc Lien gardé.
+    assert!(read_answers(&file, &lone(vec![BlockKind::Answer(id(3))]), &[], &today).is_err());
+    let url = r#""type":"link","text":{"fr":"Voir"},"url":"https://aide.example.org/articles/a""#;
+    let link = one_block(3, url).unwrap();
+    assert_eq!(read_answers(&file, link.draft().graph(), &[], &today), refused);
+    assert_eq!(read_answers(&file, link.draft().graph(), &[], &allowed()).unwrap(), []);
 }
 
 #[cfg(test)]
