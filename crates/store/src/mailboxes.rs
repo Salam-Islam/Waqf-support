@@ -63,6 +63,25 @@ pub async fn live(db: impl PgExecutor<'_>) -> Result<Vec<String>, MailboxError> 
     Ok(sqlx::query_scalar(live).bind(most).fetch_all(db).await?)
 }
 
+/// Ce qui manque à une boîte en service pour que tout l'envoi marche.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct Gaps {
+    pub address: String,
+    /// Sans `authserv_id`, aucun accusé de réception ne part (EMAIL §4.2).
+    pub no_acks: bool,
+    /// Sans `sent_folder`, un envoi au résultat inconnu n'est pas retrouvé dans « Envoyés » (EMAIL §4.4).
+    pub no_check: bool,
+}
+
+pub async fn gaps(db: impl PgExecutor<'_>) -> Result<Vec<Gaps>, MailboxError> {
+    let most = i64::try_from(limits::MAX_MAILBOXES).unwrap_or(i64::MAX);
+    let gaps = "SELECT address::text, authserv_id IS NULL AS no_acks, sent_folder IS NULL AND sent_copy = 'server' AS no_check
+                FROM mailboxes
+                WHERE enabled AND send_mode = 'live' AND (authserv_id IS NULL OR sent_folder IS NULL AND sent_copy = 'server')
+                ORDER BY address LIMIT $1";
+    Ok(sqlx::query_as(gaps).bind(most).fetch_all(db).await?)
+}
+
 type Row = (String, String, Option<String>, Option<String>, String, i32, String, String, Option<String>, String, bool);
 
 pub async fn enabled(pool: &PgPool) -> Result<Vec<MailboxConfig>, MailboxError> {

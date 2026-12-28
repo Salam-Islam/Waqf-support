@@ -2593,6 +2593,7 @@ hub-no-delay = No delay, the reply leaves at once
 hub-bot-stopped = Stopped or unavailable
 hub-on = On
 hub-off = Off
+hub-to-confirm = To confirm: another address
 hub-public = Public
 hub-help-preview = Visible, hidden from search engines
 hub-bot-example = Example bot
@@ -2628,7 +2629,7 @@ public-mailbox-none = Choose a mailbox
 public-mailbox-out = (out of service)
 public-mailbox-hint = Only mailboxes in service are listed.
 public-mailbox-missing = Choose a mailbox in service: without it, nobody would receive a reply.
-public-no-acks = The form cannot open: acknowledgements are turned off on the server.
+public-no-acks = The form cannot open: acknowledgements are turned off.
 public-no-policy = The form cannot open without a privacy policy to show.
 public-sites = Sites that can show the form
 public-sites-hint = One per line, without a path: www.example.org. At most: { $v }. Empty: only its direct address.
@@ -2642,3 +2643,34 @@ public-form-save = Save the form
 public-button = Put the help button on a site
 public-button-help = Copy this line into the pages of a site on the list.
 public-form-see = View the form
+# Outgoing email (/admin/sending, P2-T37b)
+sending-title = Outgoing email
+sending-intro = What the tool sends on its own and what your replies send. A change applies right away.
+sending-people = To the people who write to you
+sending-off = Nothing: the team's replies wait
+sending-replies = The team's replies
+sending-replies-acks = The team's replies and an acknowledgement
+sending-hint = The acknowledgement goes out once per new request, at most one per person per day. Without it, the contact form closes, tracking links already sent no longer open, and waiting acknowledgements will not go out. “Nothing” does not stop announcements to the team, such as security alerts.
+sending-canary = Canary email
+sending-canary-hint = Each mailbox writes to itself once an hour; monitoring warns if the email does not come back. No one else receives it.
+sending-save = Save outgoing email
+sending-owner = Only an owner can send more email.
+sending-mode = Choose what goes out to the people who write to you.
+sending-locked = The server does not allow this: nothing changed.
+sending-lock-server = Sending is turned off on the server, and this screen cannot turn it on.
+sending-lock-secrets = Nothing can go out: the server does not have the mailbox passwords.
+sending-lock-reply-key = Replies cannot go out: the server is missing the “reply_key” key.
+sending-elsewhere = Nothing goes out, announcements to the team included: sending was set up at another address of the tool. If this installation is the right one, an owner saves it again.
+sending-waiting-none = No email waiting.
+sending-waiting-replies = { $v ->
+    [one] { $v } reply waiting: it goes out as soon as sending is on.
+   *[other] { $v } replies waiting: they go out as soon as sending is on.
+ }
+sending-waiting-notices = { $v ->
+    [one] At most { $v } announcement to the team waiting: it goes out once an owner saves.
+   *[other] At most { $v } announcements to the team waiting: they go out once an owner saves.
+ }
+sending-gaps = What is missing
+sending-gap-acks = no acknowledgement, because the sender cannot be verified (“authserv_id”).
+sending-gap-check = an email with an unknown outcome is not looked up in sent messages (“sent_folder”).
+sending-gaps-hint = This is set on the server, mailbox by mailbox.

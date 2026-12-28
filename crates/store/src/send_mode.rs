@@ -32,9 +32,9 @@ pub enum SendModeError {
     Waiting(u64),
     /// Plus de réponses en attente que `SEND_MODE_HOLD_MAX` : refus sans rien écrire. Le message dit comment en sortir.
     #[error(
-        "plus de {max} réponses en attente pour cette boîte : rien n'a changé. Le travailleur d'envoi (send_replies = true) \
+        "plus de {max} réponses en attente pour cette boîte : rien n'a changé. Le travailleur d'envoi (envoi allumé) \
          les envoie si la boîte est en service, ou les retient par {batch} à chaque passage si elle est en marche parallèle ; \
-         relancer la commande quand il en reste {max} au plus. Avec send_replies = false, rien ne bouge : voir OPERATIONS §2",
+         relancer la commande quand il en reste {max} au plus. Envoi éteint (à l'écran, ou par send_replies = false), rien ne bouge : voir OPERATIONS §2",
         max = limits::SEND_MODE_HOLD_MAX,
         batch = limits::HOLD_BATCH_MAX
     )]

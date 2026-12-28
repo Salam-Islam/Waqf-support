@@ -433,6 +433,11 @@ impl Verdict {
         Ok(())
     }
 
+    /// Envoi éteint à l'écran (P2-T37b) : une réponse qui attend n'est pas en panne.
+    pub fn clear(&self) {
+        self.0.store(false, Ordering::Relaxed);
+    }
+
     pub fn blocked(&self) -> bool {
         self.0.load(Ordering::Relaxed)
     }

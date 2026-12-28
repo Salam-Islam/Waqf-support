@@ -61,7 +61,7 @@ fn app(pool: &PgPool, file: bool) -> R<Router> {
     let options = Options {
         help: if file { HelpCenter::Preview } else { HelpCenter::Off },
         contact_form: file.then(form).transpose()?,
-        form_ground: Some(FormGround { difficulty: Difficulty::default(), privacy: None, acks: true }),
+        form_ground: Some(FormGround { difficulty: Difficulty::default(), privacy: None }),
         ..Options::default()
     };
     Ok(web::router_with_options(settings()?, pool.clone(), clock()?, options)?)
@@ -277,7 +277,7 @@ async fn ac_p2_t37_first_save_of_the_same_value_is_kept() -> R {
 async fn ac_p2_t37_nothing_opens_before_the_first_read() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     let live = store::service_settings::Live::new(domain::service_settings::ServiceSettings::default());
-    live.hold_public();
+    live.hold();
     let form = ContactForm::new(
         Vec::new(),
         DisposableDomains::default(),
@@ -438,7 +438,7 @@ async fn ac_p2_t37_refusals_name_what_is_missing() -> R {
     // Un serveur sans accusés de réception ne peut pas ouvrir, et un formulaire déjà ouvert s'y ferme.
     let mute = web::router(settings()?, pool.clone(), clock()?)?;
     let html = get(&mute, PAGE, &owner).await?.2;
-    assert!(html.contains("les accusés de réception sont éteints sur le serveur"), "{html}");
+    assert!(html.contains("les accusés de réception sont éteints"), "{html}");
     assert_eq!(get(&mute, "/w/v1/form", "").await?.0, StatusCode::NOT_FOUND);
     let again = reopened();
     let (status, html) = post_form(&mute, FORM, &owner, &again).await?;

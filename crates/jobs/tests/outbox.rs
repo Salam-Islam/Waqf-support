@@ -674,6 +674,10 @@ async fn ac_p1_t9c_wait_for_a_broken_mailbox_is_bounded() -> TestResult {
     assert_eq!(run(&app, &fake, T0 + day - 3_600_000_000).await?, Outcome::Retry);
     verdict.refresh(&app).await?;
     assert!(verdict.blocked());
+    verdict.clear();
+    assert!(!verdict.blocked(), "envoi éteint à l'écran : plus rien en panne");
+    verdict.refresh(&app).await?;
+    assert!(verdict.blocked());
     assert_eq!(run(&app, &fake, T0 + day).await?, Outcome::Failed);
     assert_eq!(state(&pool).await?, (Some("smtp_transient".to_owned()), "failed".to_owned()));
     assert_eq!(conversation(&pool).await?.0, "open");

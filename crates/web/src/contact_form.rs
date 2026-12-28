@@ -138,8 +138,6 @@ pub struct FormGround {
     pub difficulty: Difficulty,
     /// `None` : la politique que l'outil publie lui-même.
     pub privacy: Option<PrivacyUrls>,
-    /// Le serveur envoie les accusés de réception ; sinon, le formulaire reste fermé.
-    pub acks: bool,
 }
 
 /// Le formulaire, ouvert ou fermé : ce qui est enregistré à l'écran, sinon la configuration du serveur.
@@ -154,8 +152,7 @@ pub(crate) struct Door {
 impl Door {
     pub(crate) fn new(server: Option<ContactForm>, ground: Option<FormGround>, settings: &Settings) -> Option<Self> {
         let counters = Arc::new(Counters::new(settings)?);
-        let of_server =
-            |form: &ContactForm| FormGround { difficulty: form.difficulty, privacy: form.privacy.clone(), acks: true };
+        let of_server = |form: &ContactForm| FormGround { difficulty: form.difficulty, privacy: form.privacy.clone() };
         let ground = ground.or_else(|| server.as_ref().map(of_server));
         let server = match server {
             Some(form) => Some(Arc::new(Desk::new(form, Arc::clone(&counters))?)),
@@ -179,12 +176,7 @@ impl Door {
 
     fn build(&self, form: &FormSettings) -> Option<Arc<Desk>> {
         let FormState::Open(ack_from) = &form.state else { return None };
-        let Some(ground) = self.ground.clone().filter(|ground| ground.acks) else {
-            tracing::error!(
-                "formulaire de contact ouvert à l'écran, fermé ici : accusés de réception éteints au serveur"
-            );
-            return None;
-        };
+        let ground = self.ground.clone()?;
         let origins = ContactForm::origins(&form.sites).ok();
         let read = origins.zip(DisposableDomains::parse(&form.disposable).ok()).and_then(|(origins, disposable)| {
             let form = ContactForm::new(origins, disposable, ground.difficulty, ack_from.clone(), ground.privacy);
@@ -196,9 +188,8 @@ impl Door {
         read.map(Arc::new)
     }
 
-    /// Le serveur envoie-t-il les accusés de réception ?
     pub(crate) fn can_open(&self) -> bool {
-        self.ground.as_ref().is_some_and(|ground| ground.acks)
+        self.ground.is_some()
     }
 
     /// Le formulaire du serveur, comme point de départ de l'écran.
