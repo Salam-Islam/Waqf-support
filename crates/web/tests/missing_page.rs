@@ -90,6 +90,9 @@ async fn ac_p1_t22_unknown_address_says_so_and_leads_home() -> R<()> {
     // Une page trouvée n'est jamais remplacée.
     let (status, _, _, html) = get(&app, "/login", &[("accept", HTML), ("accept-language", "fr")]).await?;
     assert!(status == StatusCode::OK && !html.contains("Page introuvable"), "{html}");
+    // Une réponse vide qui n'est pas un 404 non plus : la redirection vers la connexion reste une redirection.
+    let (status, _, _, body) = get(&app, "/inbox", &[("accept", HTML)]).await?;
+    assert_eq!((status, body.as_str()), (StatusCode::SEE_OTHER, ""));
     Ok(())
 }
 
