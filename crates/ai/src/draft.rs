@@ -223,12 +223,12 @@ mod tests {
 
     fn sources() -> R<Vec<Source>> {
         let allowed = AllowedLinks::parse(&["example.org/aide"])?;
-        Ok(vec![Source {
-            id: SourceId::Response(ResponseId::parse(ID)?),
-            lang: Locale::parse("fr")?,
-            title: ResponseTitle::parse("Écran noir")?,
-            text: ResponseText::parse(TEXT, TextKind::Common, &allowed)?,
-        }])
+        Ok(vec![Source::response(
+            ResponseId::parse(ID)?,
+            Locale::parse("fr")?,
+            &ResponseTitle::parse("Écran noir")?,
+            &ResponseText::parse(TEXT, TextKind::Common, &allowed)?,
+        )])
     }
 
     const CHOSEN: &str = r#"{"fiches": [1]}"#;
@@ -265,7 +265,7 @@ mod tests {
             Ok(choice) => choice,
             Err(refused) => return Ok(Err(refused)),
         };
-        assert_eq!(choice.ids(), [sources[0].id]);
+        assert_eq!(choice.ids(), [sources[0].id()]);
         Ok(write(llm, &ledger, now, &material, choice, &sources, Nonce::fixed()).await)
     }
 
@@ -495,12 +495,12 @@ mod tests {
         let long = "شاشة ".repeat(limits::RESPONSE_TEXT_MAX_CHARS / 5);
         let cards = (0..600)
             .map(|n| {
-                Ok(Source {
-                    id: SourceId::Response(ResponseId::parse(&format!("0190a8f0-0000-7000-8000-{n:012x}"))?),
-                    lang: Locale::parse("ar")?,
-                    title: ResponseTitle::parse("شاشة المسجد سوداء")?,
-                    text: ResponseText::parse(long.trim(), TextKind::Common, &allowed)?,
-                })
+                Ok(Source::response(
+                    ResponseId::parse(&format!("0190a8f0-0000-7000-8000-{n:012x}"))?,
+                    Locale::parse("ar")?,
+                    &ResponseTitle::parse("شاشة المسجد سوداء")?,
+                    &ResponseText::parse(long.trim(), TextKind::Common, &allowed)?,
+                ))
             })
             .collect::<R<Vec<_>>>()?;
         let summary = Summary::build(profile, RULES, &cards);

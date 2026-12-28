@@ -257,6 +257,8 @@ fn ac_p6_t2_context_limits_match_doc() {
     assert_eq!((limits::AI_SUMMARY_EXCERPT_CHARS, limits::AI_SUMMARY_LINE_MIN_CHARS), (80, 25));
     assert_eq!((limits::AI_RULES_ECHO_WORDS, limits::AI_INPUT_TOKENS_MIN), (8, 10_000));
     assert_eq!((limits::AI_SOURCES_MAX, limits::AI_SOURCES_SCANNED_MAX), (5, 500));
+    assert_eq!((limits::AI_ARTICLE_WHOLE_MAX_CHARS, limits::AI_SECTION_MAX_CHARS), (3_000, 6_000));
+    assert_eq!((limits::AI_ARTICLE_SECTIONS_MAX, limits::AI_SECTION_HEADING_MAX_CHARS), (50, 200));
     assert_eq!((limits::AI_QUESTION_WORDS_MAX, limits::AI_QUESTION_WORD_MIN_CHARS), (24, 3));
     assert_eq!((limits::AI_QUESTION_MAX_BYTES, limits::AI_QUESTION_UNSURE_TAIL_CHARS), (2_000, 200));
     assert_eq!(limits::AI_REDACT_REACH, 5);

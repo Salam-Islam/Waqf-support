@@ -241,19 +241,17 @@ pub fn assemble(
         if sent.len() == limits::AI_DRAFT_SOURCES_MAX {
             break;
         }
-        let id = match source.id {
-            SourceId::Response(id) => id.as_uuid(),
-        };
-        let title: String = source.title.as_str().chars().map(neutral).collect();
-        let text: String = source.text.authored().chars().map(neutral).collect();
-        let marker = format!("<<<SOURCE {tag} id={id} langue={}>>>", source.lang);
-        let body = format!("\n{title}\n{text}\n");
+        let title: String = source.title().chars().map(neutral).collect();
+        let text: String = source.text().chars().map(neutral).collect();
+        let marker = format!("<<<SOURCE {tag} id={} langue={}>>>", source.id(), source.lang());
+        let extract = if source.is_extract() { " (extrait)" } else { "" };
+        let body = format!("\n{title}{extract}\n{text}\n");
         let cost = bytes_weight(&marker) + weight(&body);
         if spent + cost <= profile.request_max_chars() {
             spent += cost;
             instructions.push_str(&marker);
             instructions.push_str(&body);
-            sent.push(SentSource { id: source.id, text });
+            sent.push(SentSource { id: source.id(), text });
         }
     }
     if sent.is_empty() {
@@ -269,8 +267,10 @@ mod tests {
     use super::*;
     use crate::llm::{ChatRequest, Reasoning};
     use crate::profile::Profile;
-    use domain::ResponseId;
+    use domain::article::{ArticleTitle, ArticleVersion};
     use domain::response::{AllowedLinks, ResponseText, ResponseTitle, TextKind};
+    use domain::source::ArticlePart;
+    use domain::{ArticleId, ResponseId};
     use proptest::prelude::*;
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -285,12 +285,12 @@ mod tests {
 
     fn source(n: u8, title: &str, text: &str) -> R<Source> {
         let allowed = AllowedLinks::parse(&["example.org/aide"])?;
-        Ok(Source {
-            id: SourceId::Response(ResponseId::parse(&format!("0190a8f0-0000-7000-8000-0000000000{n:02x}"))?),
-            lang: Locale::parse("fr")?,
-            title: ResponseTitle::parse(title)?,
-            text: ResponseText::parse(text, TextKind::Common, &allowed)?,
-        })
+        Ok(Source::response(
+            ResponseId::parse(&format!("0190a8f0-0000-7000-8000-0000000000{n:02x}"))?,
+            Locale::parse("fr")?,
+            &ResponseTitle::parse(title)?,
+            &ResponseText::parse(text, TextKind::Common, &allowed)?,
+        ))
     }
 
     fn build(sources: &[Source], question: &str) -> R<Context> {
@@ -346,7 +346,7 @@ mod tests {
         assert_eq!(context.question.text(), "Mon écran est noir, [EMAIL_1]");
         assert!(!context.question_cut);
         let ids: Vec<SourceId> = context.sources.iter().map(|s| s.id).collect();
-        assert_eq!(ids, [sources[0].id, sources[1].id]);
+        assert_eq!(ids, [sources[0].id(), sources[1].id()]);
         assert_eq!(context.sources[1].text, "Réglages › Heure", "le texte cité est celui que le modèle a lu");
         ChatRequest::new(
             &Profile::local(),
@@ -355,6 +355,26 @@ mod tests {
             limits::AI_OUTPUT_TOKENS_MAX,
             Reasoning::On,
         )?;
+        Ok(())
+    }
+
+    /// Une section s'annonce comme un extrait, et porte son numéro : deux sections d'un article ne se confondent pas.
+    #[test]
+    fn ac_p6_t2_section_announced_as_an_extract() -> R {
+        let section = |number: Option<u16>, heading: &str| -> R<Source> {
+            let part = ArticlePart { heading: heading.into(), text: "Débranchez.".into(), own: "Débranchez.".into() };
+            let id = ArticleId::parse("0190a8f0-0000-7000-8000-000000000001")?;
+            let place = (id, ArticleVersion::new(4)?, number);
+            Ok(Source::article(place, Locale::parse("fr")?, &ArticleTitle::parse("Boîtier")?, part))
+        };
+        let context = build(&[section(Some(3), "Éteindre <vite>")?, section(None, "")?], "Mon écran est noir")?;
+        let id = "id=0190a8f0-0000-7000-8000-000000000001";
+        for source in [
+            format!("<<<SOURCE {TAG} {id}#3 langue=fr>>>\nBoîtier › Éteindre ‹vite› (extrait)\nDébranchez.\n"),
+            format!("<<<SOURCE {TAG} {id} langue=fr>>>\nBoîtier\nDébranchez.\n"),
+        ] {
+            assert!(context.instructions.contains(&source), "{}", context.instructions);
+        }
         Ok(())
     }
 
@@ -544,13 +564,13 @@ mod tests {
         let context = build(&sources, &question)?;
         assert!(total(&context) <= ROOM, "{}", total(&context));
         let ids: Vec<SourceId> = context.sources.iter().map(|s| s.id).collect();
-        assert_eq!(ids, [sources[0].id, sources[1].id, sources[4].id]);
-        assert_eq!(context.sources[0].text, sources[0].text.authored(), "jamais coupée");
+        assert_eq!(ids, [sources[0].id(), sources[1].id(), sources[4].id()]);
+        assert_eq!(context.sources[0].text, sources[0].text(), "jamais coupée");
         // Courtes : au plus `AI_DRAFT_SOURCES_MAX`, les premières.
         let many = (1..=7).map(|n| source(n, "Titre", "Texte")).collect::<R<Vec<_>>>()?;
         let context = build(&many, "écran")?;
         assert_eq!(context.sources.len(), limits::AI_DRAFT_SOURCES_MAX);
-        assert_eq!(context.sources.last().map(|s| s.id), Some(many[2].id));
+        assert_eq!(context.sources.last().map(|s| s.id), Some(many[2].id()));
         // Une question que le masquage allonge reste bornée ; des consignes trop longues : refus typé.
         let context = build(&many, &format!("a {}", "@ ".repeat(3_000)))?;
         assert!(context.question_cut && context.question.text().len() <= limits::AI_QUESTION_MAX_BYTES);
@@ -715,12 +735,12 @@ mod tests {
         let long = "é".repeat(limits::RESPONSE_TEXT_MAX_CHARS);
         let sources = (1..=5)
             .map(|n| {
-                Ok(Source {
-                    id: SourceId::Response(ResponseId::parse(&format!("0190a8f0-0000-7000-8000-00000000000{n}"))?),
-                    lang: Locale::parse("fr")?,
-                    title: ResponseTitle::parse("Titre")?,
-                    text: ResponseText::parse(&long, TextKind::Common, &allowed)?,
-                })
+                Ok(Source::response(
+                    ResponseId::parse(&format!("0190a8f0-0000-7000-8000-00000000000{n}"))?,
+                    Locale::parse("fr")?,
+                    &ResponseTitle::parse("Titre")?,
+                    &ResponseText::parse(&long, TextKind::Common, &allowed)?,
+                ))
             })
             .collect::<Result<Vec<_>, Box<dyn std::error::Error>>>()?;
         let asked = "mot ".repeat(1_000);

@@ -10,7 +10,7 @@ use domain::authz::{CanAdministerBot, CanEditSharedResponses, CanReply};
 use domain::response::{LinkParts, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation};
 use domain::response_actions::{MacroActions, MacroAssign};
 use domain::response_passage::{self, PassageRow, Rewritten};
-use domain::source::{Source, SourceId};
+use domain::source::Source;
 use domain::{AgentId, ConversationNumber, IdError, Locale, ResponseId, Timestamp, limits};
 use kb::bot_format::CitedResponse;
 use sqlx::{Connection, PgConnection};
@@ -597,12 +597,8 @@ pub(crate) async fn current_common(
         let up_to_date = |r: &&Revision| r.lang == origin || !common_late(Some(&wanted), r);
         let wished = lang.map_or_default(|lang| vec![lang, english]);
         let chosen = wished.into_iter().find_map(|l| own(l).filter(up_to_date)).unwrap_or(original);
-        sources.push(Source {
-            id: SourceId::Response(ResponseId::parse(id)?),
-            lang: chosen.lang,
-            title: chosen.title.clone().map_or_else(|| stored_title(title), Ok)?,
-            text: chosen.translation.common().clone(),
-        });
+        let title = chosen.title.clone().map_or_else(|| stored_title(title), Ok)?;
+        sources.push(Source::response(ResponseId::parse(id)?, chosen.lang, &title, chosen.translation.common()));
     }
     Ok(sources)
 }
