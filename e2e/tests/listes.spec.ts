@@ -30,7 +30,7 @@ test.beforeAll(() => {
 
 const words = {
   fr: { other: "Autre chose", idea: "Proposer une idée", next: "Continuer", title: "Relire et envoyer", send: "Envoyer", remove: "Retirer", sent: "C’est envoyé", empty: "Vous n’avez rien écrit", reminder: "Vous attendez une réponse ?", write: "Écrire à l’équipe", restart: "Retour au début", back: "Retour à l’aide" },
-  ar: { other: "شيء آخر", idea: "اقتراح فكرة", next: "متابعة", title: "المراجعة والإرسال", send: "إرسال", remove: "إزالة", sent: "تم الإرسال", empty: "لم تكتب شيئًا", reminder: "هل تنتظر ردًّا؟", write: "راسل الفريق", restart: "العودة إلى البداية", back: "العودة إلى المساعدة" },
+  ar: { other: "شيء آخر", idea: "اقتراح فكرة", next: "متابعة", title: "المراجعة والإرسال", send: "إرسال", remove: "إزالة", sent: "تم الإرسال", empty: "لم تكتبوا شيئًا", reminder: "هل تنتظرون ردًّا؟", write: "راسلوا الفريق", restart: "العودة إلى البداية", back: "العودة إلى المساعدة" },
 } as const;
 type Lang = keyof typeof words;
 
