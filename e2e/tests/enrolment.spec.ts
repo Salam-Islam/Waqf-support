@@ -1063,6 +1063,36 @@ test("ac_p1_t23_messages_read_like_a_chat_e2e", async ({ browser }, info) => {
   }
 });
 
+test("ac_p1_t23_letter_reads_in_the_bubble_e2e", async ({ browser }, info) => {
+  // P1-T23c : une lettre d'information se lit sans clic, sans adresse de suivi ; seul le site d'un lien est cliquable. L'original
+  // isolé reste à un clic et tient dans la largeur du téléphone.
+  const number = urgentConversation("Lettre d''information");
+  const link = "https://suivi.lettre.example/c?u=8f2c0b7d6e5a49318f2c0b7d6e5a4931";
+  sql(`INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, body_html_clean)
+       SELECT id, 'inbound', contact_id, 'LES COURS REPRENNENT ( ${link} )',
+              '<table width="600"><tbody><tr><td><h1>Les cours reprennent</h1><ul><li>Samedi</li></ul><p><a href="${link}">Inscription</a></p></td></tr></tbody></table>'
+       FROM conversations WHERE number = ${number}`);
+  for (const [language, width] of [["fr", 1440], ["ar", 1440], ["fr", 390], ["ar", 390]] as const) {
+    const label = `${language} ${width}`;
+    const { context, tab } = await signedInTab(browser, info, { language, width });
+    await tab.goto(`/c/WS-${number}?view=open`);
+    const message = tab.locator("article.message", { hasText: "Inscription" });
+    const bubble = message.locator(".bubble");
+    await expect(bubble.locator("strong")).toHaveText("Les cours reprennent");
+    await expect(bubble.locator("li")).toHaveText("Samedi");
+    await expect(bubble.getByRole("link")).toHaveText("suivi.lettre.example");
+    await expect(bubble.getByRole("link")).toHaveAttribute("href", link);
+    await expect(bubble).not.toContainText("https://");
+    await message.locator("details.more > summary").click();
+    const frame = message.frameLocator("iframe");
+    await expect(frame.locator("h1")).toHaveText("Les cours reprennent");
+    const [shown, inside] = [(await message.locator("iframe").boundingBox())!, (await frame.locator("table").boundingBox())!];
+    expect(inside.x >= shown.x && inside.x + inside.width <= shown.x + shown.width, label).toBe(true);
+    expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), label).toBe(true);
+    await context.close();
+  }
+});
+
 test("ac_p1_t23_previous_exchanges_in_the_same_thread_e2e", async ({ browser }, info) => {
   // P1-T23b : l'échange précédent arrive au-dessus sans quitter la demande ; le focus va à son titre, ses heures sont
   // celles du navigateur, et une relecture de la page le garde.

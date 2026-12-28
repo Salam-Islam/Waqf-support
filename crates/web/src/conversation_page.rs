@@ -1,6 +1,8 @@
 //! Page d'une conversation (P1-T8b), en lecture seule. Texte nouveau d'abord (P1-T6a), corps complet sous « Afficher
 //! tout » ; le HTML d'un email s'ouvre à la demande dans une iframe isolée servie par `frame` (P1-T6c). Un numéro inconnu donne 404.
 
+use std::collections::HashSet;
+
 use askama::Template;
 use axum::extract::{Path, State};
 use axum::http::Uri;
@@ -70,6 +72,8 @@ struct Message {
     rest: Option<String>,
     /// Une bulle à montrer : le texte, ou la phrase qui dit qu'il n'y en a pas.
     bubble: bool,
+    /// Email mis en page, lu dans son HTML (P1-T23c) : l'original s'ouvre dans un cadre plus haut.
+    letter: bool,
     /// Du texte est caché sous « ••• » : le bouton se voit davantage que s'il n'ouvre que la version HTML (P1-T23).
     cut: bool,
     /// Libellé du bouton « ••• », s'il a quelque chose à ouvrir (reste du texte ou version HTML).
@@ -137,6 +141,48 @@ pub(crate) fn initials(name: &str) -> String {
     letters().take(if latin { 2 } else { 1 }).flat_map(char::to_uppercase).collect()
 }
 
+/// Le texte de blocs mis en forme, sans leurs adresses web.
+fn plain(blocks: &[Block]) -> String {
+    let lines = blocks.iter().flat_map(|(Block::Paragraph(l) | Block::Bullets(l) | Block::Numbered(l))| l);
+    let part = |part: &Inline| match part {
+        Inline::Text(text) | Inline::Bold(text) | Inline::Named { label: text, .. } => text.clone(),
+        Inline::Link(_) => " ".to_owned(),
+    };
+    lines.map(|line| line.iter().map(part).collect::<String>() + "\n").collect()
+}
+
+/// Les mots d'un texte, sans les adresses web, la casse ni la ponctuation.
+fn words(text: &str) -> impl Iterator<Item = String> {
+    text.split_whitespace()
+        .filter(|word| !word.contains("://"))
+        .flat_map(|word| word.split(|c: char| !c.is_alphanumeric()))
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+}
+
+/// Un email mis en page, lu dans son HTML (P1-T23c).
+struct Letter {
+    blocks: Vec<Block>,
+    chars: usize,
+    /// Sa version texte a des mots que ce HTML n'a pas.
+    differs: bool,
+}
+
+/// `None` si le HTML n'a pas la moitié des mots de la version texte (images sans description, deux contenus différents) :
+/// le texte reste alors la lecture, celle de la liste et de la recherche.
+fn letter(html: &str, text: &str, links: bool) -> Option<Letter> {
+    let blocks = mail::letter::blocks(html, links);
+    let read = plain(&blocks);
+    let known: HashSet<String> = words(&read).collect();
+    let (all, missing) = words(text)
+        .fold((0_usize, 0_usize), |(all, missing), word| (all + 1, missing + usize::from(!known.contains(&word))));
+    (!blocks.is_empty() && missing * 2 <= all).then(|| Letter {
+        blocks,
+        chars: read.chars().count(),
+        differs: missing > 0,
+    })
+}
+
 /// Auteur d'un message, pour le regrouper : agent, note ou non, nom affiché, adresse.
 type Author = (Option<String>, bool, String, String);
 
@@ -177,7 +223,16 @@ impl Message {
         // Gras et lien avec libellé : seulement dans un texte écrit par un agent (réponse P1-T19c, note P1-T10), jamais
         // dans un texte reçu.
         let note = row.kind == "internal_note";
-        let blocks = if row.kind == "public_reply" || note { authored_blocks(shown) } else { blocks(shown) };
+        let warned = warnings.iter().any(|(on, _)| *on);
+        let letter = row.letter.as_deref().and_then(|html| letter(html, shown, !warned));
+        let is_letter = letter.is_some();
+        let differs = letter.as_ref().is_some_and(|letter| letter.differs);
+        let chars = letter.as_ref().map_or_else(|| shown.chars().count(), |letter| letter.chars);
+        let blocks = match letter {
+            Some(letter) => letter.blocks,
+            None if row.kind == "public_reply" || note => authored_blocks(shown),
+            None => blocks(shown),
+        };
         let lines: usize =
             blocks.iter().map(|(Block::Paragraph(l) | Block::Bullets(l) | Block::Numbered(l))| l.len()).sum();
         // Le reste : ce qui suit le texte nouveau quand il ouvre le message, sinon tout le texte d'origine.
@@ -185,20 +240,24 @@ impl Message {
             Some(after) => (after.trim().to_owned(), "conversation-show-quoted"),
             None => (row.body.clone(), "conversation-show-all"),
         });
+        // Lue dans son HTML : sa version texte, qui peut dire autre chose, reste sous « ••• ».
+        let rest = rest.or_else(|| is_letter.then(|| (row.body.clone(), "conversation-show-all")));
         let rest = rest.filter(|(text, _)| !text.is_empty());
         let author = neutralize_bidi(row.author_name.as_deref().unwrap_or_default());
         let warnings: Vec<_> = warnings.into_iter().filter(|(on, _)| *on).map(|(_, key)| key).collect();
         Self {
             grouped: false,
-            long: lines > limits::MESSAGE_FOLD_LINES || shown.chars().count() > limits::MESSAGE_FOLD_CHARS,
+            long: lines > limits::MESSAGE_FOLD_LINES || chars > limits::MESSAGE_FOLD_CHARS,
             links: warnings.is_empty(),
             more: match &rest {
-                Some(_) if row.has_html => Some("conversation-show-original"),
+                Some(_) if row.has_html && !is_letter => Some("conversation-show-original"),
+                Some(_) if row.has_html => Some("conversation-show-html"),
                 Some((_, key)) => Some(key),
                 None => row.has_html.then_some("conversation-show-html"),
             },
             bubble,
-            cut: rest.is_some(),
+            cut: if is_letter { differs } else { rest.is_some() },
+            letter: is_letter,
             rest: rest.map(|(text, _)| text),
             blocks,
             id: row.id,
