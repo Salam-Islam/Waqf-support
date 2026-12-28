@@ -910,7 +910,7 @@ async fn process(
     // Un email effacé, stocké dans une base restaurée, n'est pas traité avant le rejeu des effacements.
     let processing = async {
         // De même avant la première lecture des réglages : éteints par défaut, les accusés en attente seraient annulés.
-        if erasure.wait(&mut pause).await && known(&live, &pool, &mut pause).await {
+        if known(&erasure, &live, &pool, &mut pause).await {
             jobs::processing::run(&pool, &blobs, settings, &web::SystemClock, &mut pause).await;
         }
     };
@@ -925,9 +925,12 @@ async fn process(
     Exit::Stopped
 }
 
-/// Attend que les réglages aient été lus en base une fois ; `false` : l'arrêt est demandé.
-async fn known(live: &Live, pool: &sqlx::PgPool, pause: &mut StopPause) -> bool {
+/// Attend le rejeu des effacements, puis que les réglages aient été lus en base une fois ; `false` : l'arrêt est demandé.
+async fn known(erasure: &jobs::erasure::Verdict, live: &Live, pool: &sqlx::PgPool, pause: &mut StopPause) -> bool {
     use jobs::reception::Pause;
+    if !erasure.wait(pause).await {
+        return false;
+    }
     while live.is_held() {
         let Err(error) = live.reload(pool).await else { break };
         tracing::warn!(%error, "traitement des emails en attente : réglages non lus");
@@ -2433,11 +2436,16 @@ mod tests {
         let mut pause = super::StopPause { stop: stopped, beats: super::Heartbeats::default(), beat: None };
         live.hold();
         assert!(!live.outgoing().acks());
-        assert!(super::known(&live, &pool, &mut pause).await && live.outgoing().acks());
+        let erasure = jobs::erasure::Verdict::default();
+        erasure.set(&Ok(jobs::erasure::Pass::default()));
+        assert!(super::known(&erasure, &live, &pool, &mut pause).await && live.outgoing().acks());
         let mute = sqlx::postgres::PgPoolOptions::new().connect_lazy("postgres://127.0.0.1:1/absente")?;
         live.hold();
         stop.send(true)?;
-        assert!(!super::known(&live, &mute, &mut pause).await, "arrêt demandé, rien de lu : rien n'est traité");
+        let stopped = super::known(&erasure, &live, &mute, &mut pause).await;
+        assert!(!stopped, "arrêt demandé, rien de lu : rien n'est traité");
+        let before = jobs::erasure::Verdict::default();
+        assert!(!super::known(&before, &live, &pool, &mut pause).await, "effacements pas encore rejoués");
         Ok(())
     }
 
