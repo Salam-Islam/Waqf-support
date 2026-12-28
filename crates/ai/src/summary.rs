@@ -22,7 +22,8 @@ pub struct Summary {
 }
 
 /// Ordre de création : les identifiants (UUID v7) commencent par leur date. Les sections d'un article se suivent. Les
-/// bulletins, qui ne durent pas, viennent après tout le reste : leur départ ne fait relire que la fin.
+/// bulletins, qui ne durent pas, viennent après tout le reste : leur départ ne fait relire que la fin,
+/// sauf si le sommaire était plein : leur place revient à d'autres fiches.
 fn created(id: SourceId) -> (bool, u128, Option<u16>) {
     match id {
         SourceId::Response(id) => (false, id.as_uuid().as_u128(), None),

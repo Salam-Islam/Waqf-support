@@ -43,7 +43,8 @@ pub struct ArticlePart {
     pub own: String,
 }
 
-/// Une source dans une langue. Seuls ces constructeurs en font une : son texte vient donc d'un type que l'équipe publie.
+/// Une source dans une langue, faite par ces seuls constructeurs. Le compilateur ne prouve pas d'où vient le texte d'un
+/// [`ArticlePart`] : il ne se prend que de `kb::article_sections`, sur une page en ligne lue par `store::sources`.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Source {
     id: SourceId,

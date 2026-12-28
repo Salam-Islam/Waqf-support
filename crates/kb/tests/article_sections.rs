@@ -97,24 +97,80 @@ fn ac_p6_t2_long_section_left_out_and_counted() -> R {
     Ok(())
 }
 
-/// Images et liens internes : leurs mots seulement. Un lien https écrit en entier reste.
+/// Images et liens internes : leurs mots seulement. Un lien https reste, même écrit par référence.
 #[test]
 fn ac_p6_t2_images_and_inner_links_become_words() -> R {
-    let body = "Voir ![Le bouton\nrouge](/media/0190a8f0-0000-7000-8000-000000000001), [la **page**](/fr/aide), \
-                [le site](https://example.org/aide), [ici][r], [![logo](/media/x)](https://example.org/a), <https://example.org/b>.\n\n\
-                ## [Titre](/fr/x) `code`\n\n[r]: https://example.org/r\n";
-    let outline = outline(body)?;
-    let whole = outline.part(None).ok_or("entier")?;
-    assert!(
-        whole.text.starts_with(
-            "Voir (image : Le bouton rouge), la page, [le site](https://example.org/aide), ici, \
-             [(image : logo)](https://example.org/a), <https://example.org/b>.\n\n## Titre `code`"
-        ),
-        "{}",
-        whole.text
+    let body = "Voir ![Le bouton\nrouge ![**b**](/x)](/media/0190a8f0-0000-7000-8000-000000000001), [la **page**](/fr/aide), \
+                [le site](https://example.org/aide), [ici][r], [![logo](/media/x)](https://example.org/a), \
+                <https://example.org/b>, [x](http://example.org), <a@example.org>, [y](https://a@example.org/x).\n\n\
+                ## [Titre](/fr/x) `code`\n\nTexte.\n\n[r]: https://example.org/r\n";
+    let whole = outline(body)?.part(None).ok_or("entier")?;
+    assert_eq!(
+        whole.text,
+        "Voir (image : Le bouton rouge b), la **page**, [le site](https://example.org/aide), [ici](https://example.org/r), \
+         [(image : logo)](https://example.org/a), https://example.org/b, x, a@example.org, y.\n\n## Titre code\n\nTexte."
     );
-    let titled = self::outline("## [Titre](/fr/x) `code`&#8238;\n\nTexte.")?.part(Some(1)).ok_or("section")?;
+    let titled = outline("## [Titre](/fr/x) `code`&#8238;\n\nTexte.")?.part(Some(1)).ok_or("section")?;
     assert_eq!(titled.heading, "Titre code");
+    Ok(())
+}
+
+/// Ce que la page ne montre pas n'atteint pas l'IA : commentaires par référence, même en double, titre d'un lien, langue du code.
+#[test]
+fn ac_p6_t2_hidden_text_never_reaches_the_model() -> R {
+    let body = "[//]: # (secret un)\n[//]: # (secret deux)\n\nVoir [l'aide](https://example.org/aide \"secret trois\").\n\n\
+                ![Bouton](/media/x \"secret quatre\")\n\n```secret-cinq\nligne 1\nligne 2\n```\n\n> [a]: /x 'secret six'\n> Attention.\n\n\
+                - [b]: /x 'secret sept'\n\n  Point.";
+    assert_eq!(
+        outline(body)?.part(None).ok_or("entier")?.text,
+        "Voir [l'aide](https://example.org/aide).\n\n(image : Bouton)\n\nligne 1\nligne 2\n\n> Attention.\n\n- Point."
+    );
+    Ok(())
+}
+
+/// Listes, citations, titres et lignes gardent leur forme lisible.
+#[test]
+fn ac_p6_t2_lists_and_quotes_stay_readable() -> R {
+    let body = "3. Un\n4. Deux\n   - a\n   - b\n\n     suite\n\n> Cité  \n> encore\n>\n> > dedans\n\n***\n\n#### Petit\n\n<b>x</b> \\*y\n\n<p>\nz\n</p>";
+    assert_eq!(
+        outline(body)?.part(None).ok_or("entier")?.text,
+        "3. Un\n4. Deux\n  - a\n  - b\n    suite\n\n> Cité\n> encore\n> \n> > dedans\n\n#### Petit\n\n<b>x</b> *y\n\n<p>\nz\n</p>"
+    );
+    Ok(())
+}
+
+/// Un encadré écrit dans une liste accompagne aussi les autres sections, une seule fois ; le reste de la liste, non.
+#[test]
+fn ac_p6_t2_warning_inside_a_list_is_kept() -> R {
+    let list = "1. Ouvrez.\n\n   > Coupez le courant.\n   >\n   > > Vraiment.";
+    let body = format!("## A\n\n{list}\n\n## B\n\n{}", long("b", 3_000));
+    let (parts, _) = outline(&body)?.parts();
+    assert_eq!(parts[0].1.text, "1. Ouvrez.\n  > Coupez le courant.\n  > \n  > > Vraiment.");
+    assert_eq!(parts[1].1.text, format!("> Coupez le courant.\n> \n> > Vraiment.\n\n{}", long("b", 3_000)));
+    Ok(())
+}
+
+/// Un texte dont tous les sous-titres sont vides reste une section : rien ne disparaît sans être compté.
+#[test]
+fn ac_p6_t2_text_above_empty_headings_is_not_lost() -> R {
+    let (parts, too_long) = outline(&format!("{}\n\n## Contact", long("i", 4_000)))?.parts();
+    assert_eq!((numbers(&parts), too_long), (vec![Some(0)], 0));
+    assert_eq!((parts[0].1.heading.as_str(), parts[0].1.text.len()), ("", 4_000));
+    let body = format!("## Panne\n\nTexte.\n\n### À compléter\n\n## Son\n\n{}", long("s", 3_000));
+    let (parts, too_long) = outline(&body)?.parts();
+    assert_eq!((numbers(&parts), too_long, parts[0].1.text.as_str()), (vec![Some(1), Some(3)], 0, "Texte."));
+    Ok(())
+}
+
+/// Un paragraphe devenu titre par erreur ne remplit pas le sommaire : sa section est comptée comme trop longue.
+#[test]
+fn ac_p6_t2_section_heading_bounded() -> R {
+    let body = |chars: usize| format!("## AB\n\n### {}\n\nTexte.\n\n## Son\n\n{}", long("é", chars), long("s", 3_000));
+    // « AB › » : cinq caractères.
+    let (parts, too_long) = outline(&body(limits::AI_SECTION_HEADING_MAX_CHARS - 5))?.parts();
+    assert_eq!((numbers(&parts), too_long), (vec![Some(2), Some(3)], 0));
+    let (parts, too_long) = outline(&body(limits::AI_SECTION_HEADING_MAX_CHARS - 4))?.parts();
+    assert_eq!((numbers(&parts), too_long), (vec![Some(3)], 1));
     Ok(())
 }
 

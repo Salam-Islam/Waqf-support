@@ -64,13 +64,16 @@ Batch : −50 %. Bedrock régional (EU) : +10 %.
   jour de sa publication ou du dernier « toujours juste ». Un original retiré emporte ses traductions.
 - **Découpage** (`kb::article_sections`) : un article de 3 000 caractères au plus, ou sans titre, fait une seule fiche. Sinon une fiche par section, du
   titre au titre suivant (niveaux 1 à 3) : titre « Article › Chapitre › Section », introductions au-dessus d'elle et tous les encadrés (citations) de
-  l'article, annoncée « (extrait) ». Son début au sommaire est le sien, pas l'introduction. Au-delà de 6 000 caractères, une fiche n'existe pas ;
-  au-delà de 50 morceaux, l'article non plus : comptés (`Cards::too_long`), jamais coupés. Une image devient son texte de remplacement, un lien interne son
-  libellé.
+  l'article, même écrits dans une liste, annoncée « (extrait) ». Son début au sommaire est le sien, pas l'introduction. Au-delà de 6 000 caractères de
+  texte ou de 200 de titres, une fiche n'existe pas ; au-delà de 50 morceaux, l'article non plus : comptés (`Cards::too_long`), jamais coupés.
+- **Seulement ce que la page montre** : le texte est réécrit depuis la lecture du Markdown. Un commentaire (`[//]: # (…)`), le titre d'un lien ou la langue
+  d'un bloc de code n'atteignent pas l'IA. Une image devient son texte de remplacement, un lien qui n'est pas en https son libellé.
 - **Langue d'un article** : celle demandée, sinon l'anglais, sinon l'original ; une traduction seulement si elle traduit le texte en ligne et, pour une
   section, si elle a les mêmes titres aux mêmes niveaux. Un article republié entre le sommaire et la rédaction manque : ses numéros peuvent désigner un
   autre texte.
-- **Bulletins en cours** (`store::bulletins::served`) : placés d'abord, écrits à la fin du sommaire (leur départ ne fait relire que la fin), titrés
+- **Limites** : une traduction qui échange deux sections de même niveau garde le même plan, et la mauvaise section est lue. Un lien https d'un article vers un
+  site hors de la liste blanche, recopié par le modèle, bloque le brouillon (V4) : à régler au branchement (P6-T5b2).
+- **Bulletins en cours** (`store::bulletins::served`) : placés d'abord, écrits à la fin du sommaire (leur départ ne fait relire que la fin, sauf si le sommaire était plein : leur place revient à d'autres fiches), titrés
   « Incident en cours ». Le délai de fraîcheur ne les touche pas : ils ont leur propre fin.
 - **Citation** : `source_id` est l'identifiant de la réponse, de la page ou du bulletin, suivi de `#` et du numéro pour une section.
 - **Prévu** : fiches « après action » écartées (P6-T2b3) ; produit et version de l'application d'un article (à donner avec P6-T5b2).

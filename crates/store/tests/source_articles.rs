@@ -157,6 +157,17 @@ fn page(id: ArticleId, version: i64, section: Option<u16>) -> R<SourceId> {
     Ok(SourceId::Article { id, version: ArticleVersion::new(version)?, section })
 }
 
+/// Métadonnées d'un article valable de l'heure `from` à l'heure `until`.
+fn period(from: i64, until: i64) -> R<ArticleInfo> {
+    Ok(ArticleInfo {
+        products: Codes::parse(&[])?,
+        platforms: Codes::parse(&[])?,
+        app_range: None,
+        authority: Authority::Team,
+        validity: Validity::new(Some(at(from)?), Some(at(until)?))?,
+    })
+}
+
 /// Un article assez long pour être découpé en deux sections.
 fn two_sections(first: &str, second: &str) -> String {
     format!("Intro.\n\n## Un\n\n{first}{}\n\n## Deux\n\n{second}", "a".repeat(limits::AI_ARTICLE_WHOLE_MAX_CHARS))
@@ -204,15 +215,8 @@ async fn ac_p6_t2_article_out_of_its_period_is_no_card() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     let mut desk = desk(&pool).await?;
     let id = desk.draft(Place::Original(desk.shelf), "fr").await?;
-    let info = ArticleInfo {
-        products: Codes::parse(&[])?,
-        platforms: Codes::parse(&[])?,
-        app_range: None,
-        authority: Authority::Team,
-        validity: Validity::new(Some(at(2)?), Some(at(4)?))?,
-    };
     let from = desk.from(id).await?;
-    article_shelf::describe(&mut desk.conn, &desk.editor, from, &info, at(0)?).await?;
+    article_shelf::describe(&mut desk.conn, &desk.editor, from, &period(2, 4)?, at(0)?).await?;
     desk.publish(id, ("Ramadan", "Horaires de la mosquée."), None, 0).await?;
     let asked = [page(id, 1, None)?];
     for (hours, seen) in [(1, 0), (2, 1), (3, 1), (4, 0)] {
@@ -282,6 +286,18 @@ async fn ac_p6_t2_article_language_choice() -> R {
     desk.publish(short, ("Son", "Baissez."), None, 0).await?;
     assert_eq!(ids(&desk.chosen(&[page(short, 3, None)?], "de", 1).await?), [page(short, 3, None)?]);
     desk.step(german, PublishStep::Archive).await?;
+    // Une traduction hors de sa propre période laisse la place à l'original ; un original retiré emporte la sienne.
+    let page_id = desk.page("Image", "Ouvrez.", 0).await?;
+    let limited = desk.draft(Place::Translation { of: page_id, source: ArticleVersion::new(1)? }, "de").await?;
+    let from = desk.from(limited).await?;
+    article_shelf::describe(&mut desk.conn, &desk.editor, from, &period(2, 4)?, at(0)?).await?;
+    desk.publish(limited, ("Bild", "Offen."), Some(1), 0).await?;
+    let asked = [page(page_id, 1, None)?];
+    for (hours, expected) in [(1, page_id), (2, limited), (3, limited), (4, page_id)] {
+        assert_eq!(ids(&desk.chosen(&asked, "de", hours).await?), [page(expected, 1, None)?], "{hours}");
+    }
+    desk.step(page_id, PublishStep::Unpublish).await?;
+    assert!(desk.chosen(&asked, "de", 2).await?.is_empty());
     Ok(())
 }
 

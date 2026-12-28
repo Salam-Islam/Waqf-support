@@ -2,142 +2,243 @@
 //! d'un titre au suivant (niveaux 1 à 3) et part entière ou pas du tout, avec les textes d'introduction au-dessus d'elle et tous
 //! les encadrés (citations) de l'article, dans leur ordre : un avertissement écrit ailleurs reste vrai.
 //!
-//! Une image devient son texte de remplacement, un lien interne ou refusé son libellé : le modèle n'en ferait rien, et une
-//! réponse qui les recopierait serait bloquée (V4).
-
-use std::ops::Range;
-use std::slice;
+//! Le texte est réécrit depuis ce que la page montre, jamais recopié du Markdown : ce que le public ne voit pas (définition de
+//! référence, titre d'un lien, langue d'un bloc de code) n'atteint pas l'IA. Une image devient son texte de remplacement, un
+//! lien qui n'est pas en https son libellé : une réponse qui les recopierait serait bloquée (V4).
 
 use domain::article::{ArticleBody, displayable};
 use domain::limits;
+use domain::richtext::is_web_address;
 use domain::source::ArticlePart;
-use pulldown_cmark::{Event, HeadingLevel, LinkType, Parser, Tag};
+use pulldown_cmark::{Event, HeadingLevel, LinkType, Parser, Tag, TagEnd};
 
 use crate::article_html::too_deep;
 
-/// Un titre et le texte qui le suit, jusqu'au titre suivant. Le premier, sans titre, est l'introduction de l'article.
+/// Un titre et les blocs qui le suivent, jusqu'au titre suivant. Le premier, sans titre, est l'introduction de l'article.
+#[derive(Default)]
 struct Node {
     level: u8,
     heading: String,
-    content: Range<usize>,
+    blocks: Vec<Block>,
 }
 
-/// Une image ou un lien à remplacer par ses mots.
-struct Swap {
-    at: Range<usize>,
-    words: String,
+struct Block {
+    text: String,
+    /// Les encadrés de ce bloc : lui-même, ou ceux d'une liste.
+    boxes: Vec<String>,
 }
 
 /// Plan d'un article.
 pub struct Outline {
-    body: String,
     nodes: Vec<Node>,
-    boxes: Vec<Range<usize>>,
-    swaps: Vec<Swap>,
 }
 
 /// Fiches d'un article : numéro de la section (`None` : l'article entier) et son texte.
 pub type Parts = Vec<(Option<u16>, ArticlePart)>;
 
-fn one_line(words: &str) -> String {
-    let shown: String = words.chars().filter(|c| displayable(*c)).collect();
-    shown.split_whitespace().collect::<Vec<_>>().join(" ")
+/// Un conteneur ouvert, et son texte sans la marque qu'il ajoutera à ses lignes.
+enum Frame {
+    Page,
+    /// Numéro du prochain point, si la liste en a.
+    List(Option<u64>),
+    Item,
+    Quote,
 }
 
-/// Les mots qui remplacent cet élément : `Some(true)` pour une image, `Some(false)` pour un lien, `None` s'il reste écrit tel quel.
-fn swapped(tag: &Tag<'_>) -> Option<bool> {
-    match tag {
-        Tag::Image { .. } => Some(true),
-        Tag::Link { link_type: LinkType::Autolink | LinkType::Email, .. } => None,
-        // Un lien par référence perdrait son adresse, écrite ailleurs dans l'article.
-        Tag::Link { link_type: LinkType::Inline, dest_url, .. } if dest_url.starts_with("https://") => None,
-        Tag::Link { .. } => Some(false),
-        _ => None,
+struct Writer {
+    nodes: Vec<Node>,
+    frames: Vec<(Frame, String)>,
+    /// Ce qui fermera chaque élément ouvert qui n'est pas un conteneur.
+    open: Vec<String>,
+    /// Encadrés du bloc en cours.
+    boxes: Vec<String>,
+    /// Images ouvertes : dedans, seul le texte compte.
+    images: usize,
+}
+
+/// Lignes de `text`, la première après `first`, les autres après `rest`.
+fn marked(text: &str, first: &str, rest: &str) -> String {
+    let mark = |(n, line): (usize, &str)| format!("{}{line}", if n == 0 { first } else { rest });
+    text.trim_end().lines().enumerate().map(mark).collect::<Vec<_>>().join("\n")
+}
+
+impl Writer {
+    fn push(&mut self, text: &str) {
+        if let Some((_, out)) = self.frames.last_mut() {
+            out.extend(text.chars().filter(|c| displayable(*c)));
+        }
     }
+
+    /// Sépare un bloc du précédent : une ligne vide, ou un simple retour dans une liste.
+    fn separate(&mut self) {
+        if let Some((frame, out)) = self.frames.last_mut()
+            && !out.is_empty()
+        {
+            out.push_str(if matches!(frame, Frame::List(_) | Frame::Item) { "\n" } else { "\n\n" });
+        }
+    }
+
+    fn top_level(&self) -> bool {
+        self.frames.len() == 1 && self.open.is_empty()
+    }
+
+    fn start(&mut self, tag: &Tag<'_>) {
+        let frame = match tag {
+            Tag::List(first) => Some(Frame::List(*first)),
+            Tag::Item => Some(Frame::Item),
+            Tag::BlockQuote(_) => Some(Frame::Quote),
+            _ => None,
+        };
+        if let Some(frame) = frame {
+            self.separate();
+            self.frames.push((frame, String::new()));
+            return;
+        }
+        let end = match tag {
+            Tag::Heading { level, .. } if self.top_level() && *level <= HeadingLevel::H3 => {
+                self.nodes.push(Node { level: *level as u8, ..Node::default() });
+                String::new()
+            }
+            Tag::Heading { level, .. } => {
+                self.separate();
+                self.push(&format!("{} ", "#".repeat(*level as usize)));
+                String::new()
+            }
+            Tag::Paragraph | Tag::HtmlBlock | Tag::CodeBlock(_) => {
+                self.separate();
+                String::new()
+            }
+            Tag::Image { .. } => {
+                self.images += 1;
+                if self.images == 1 {
+                    self.push("(image : ");
+                    ")".to_owned()
+                } else {
+                    String::new()
+                }
+            }
+            Tag::Strong if self.images == 0 => {
+                self.push("**");
+                "**".to_owned()
+            }
+            Tag::Link { link_type, dest_url, .. }
+                if self.images == 0
+                    && !matches!(link_type, LinkType::Autolink | LinkType::Email)
+                    && dest_url.starts_with("https://")
+                    && is_web_address(dest_url) =>
+            {
+                self.push("[");
+                format!("]({dest_url})")
+            }
+            _ => String::new(),
+        };
+        self.open.push(end);
+    }
+
+    fn end(&mut self, tag: TagEnd) {
+        if matches!(tag, TagEnd::List(_) | TagEnd::Item | TagEnd::BlockQuote(_)) {
+            let Some((frame, text)) = self.frames.pop() else { return };
+            let text = match frame {
+                Frame::Item => match self.frames.last_mut() {
+                    Some((Frame::List(Some(next)), _)) => {
+                        let mark = format!("{next}. ");
+                        *next = next.saturating_add(1);
+                        marked(&text, &mark, "  ")
+                    }
+                    _ => marked(&text, "- ", "  "),
+                },
+                Frame::Quote => {
+                    let quote = marked(&text, "> ", "> ");
+                    // Un encadré dans un autre part déjà avec lui.
+                    if !self.frames.iter().any(|(frame, _)| matches!(frame, Frame::Quote)) && !quote.is_empty() {
+                        self.boxes.push(quote.clone());
+                    }
+                    quote
+                }
+                Frame::List(_) | Frame::Page => text,
+            };
+            if let Some((_, out)) = self.frames.last_mut() {
+                out.push_str(&text);
+            }
+        } else {
+            let end = self.open.pop().unwrap_or_default();
+            self.push(&end);
+            if tag == TagEnd::Image {
+                self.images = self.images.saturating_sub(1);
+            }
+        }
+        if self.top_level() {
+            self.end_block(tag);
+        }
+    }
+
+    /// Un bloc de premier niveau est complet : un titre qui coupe nomme sa section, tout autre bloc s'y ajoute.
+    fn end_block(&mut self, tag: TagEnd) {
+        let text = self.frames.last_mut().map(|(_, out)| std::mem::take(out)).unwrap_or_default();
+        let boxes = std::mem::take(&mut self.boxes);
+        let Some(node) = self.nodes.last_mut() else { return };
+        if matches!(tag, TagEnd::Heading(level) if level <= HeadingLevel::H3) {
+            node.heading = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        } else if !text.trim().is_empty() {
+            node.blocks.push(Block { text: text.trim_end().to_owned(), boxes });
+        }
+    }
+}
+
+/// Assemble ces textes ; `None` : rien, ou plus de `AI_SECTION_MAX_CHARS`. S'arrête dès que c'est trop long.
+fn join<'a>(texts: impl Iterator<Item = &'a str>) -> Option<String> {
+    let (mut out, mut chars) = (String::new(), 0);
+    for text in texts {
+        let gap = if out.is_empty() { "" } else { "\n\n" };
+        chars += gap.len() + text.chars().count();
+        if chars > limits::AI_SECTION_MAX_CHARS {
+            return None;
+        }
+        out.push_str(gap);
+        out.push_str(text);
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 impl Outline {
     /// `None` : trop imbriqué pour être lu, comme pour `article_html::render`.
     #[must_use]
     pub fn read(body: &ArticleBody) -> Option<Self> {
-        let body = body.as_str();
-        if too_deep(body) {
+        if too_deep(body.as_str()) {
             return None;
         }
-        let mut nodes = vec![Node { level: 0, heading: String::new(), content: 0..body.len() }];
-        let (mut boxes, mut swaps): (Vec<Range<usize>>, Vec<Swap>) = (Vec::new(), Vec::new());
-        let mut depth = 0_usize;
-        // Profondeur du titre en cours, et de l'élément à remplacer.
-        let (mut heading, mut swap): (Option<usize>, Option<usize>) = (None, None);
-        for (event, at) in Parser::new(body).into_offset_iter() {
+        let mut writer = Writer {
+            nodes: vec![Node::default()],
+            frames: vec![(Frame::Page, String::new())],
+            open: Vec::new(),
+            boxes: Vec::new(),
+            images: 0,
+        };
+        for event in Parser::new(body.as_str()) {
             match event {
-                Event::Start(tag) => {
-                    match &tag {
-                        Tag::Heading { level, .. } if depth == 0 && *level <= HeadingLevel::H3 => {
-                            if let Some(before) = nodes.last_mut() {
-                                before.content.end = at.start;
-                            }
-                            nodes.push(Node {
-                                level: *level as u8,
-                                heading: String::new(),
-                                content: at.end..body.len(),
-                            });
-                            heading = Some(depth);
-                        }
-                        Tag::BlockQuote(_) if depth == 0 => boxes.push(at.clone()),
-                        _ => {}
-                    }
-                    if swap.is_none()
-                        && let Some(image) = swapped(&tag)
-                    {
-                        swaps.push(Swap { at, words: if image { "image : ".to_owned() } else { String::new() } });
-                        swap = Some(depth);
-                    }
-                    depth += 1;
+                Event::Start(tag) => writer.start(&tag),
+                Event::End(tag) => writer.end(tag),
+                Event::Text(words) | Event::Code(words) | Event::Html(words) | Event::InlineHtml(words) => {
+                    writer.push(&words);
                 }
-                Event::End(_) => {
-                    depth = depth.saturating_sub(1);
-                    heading = heading.filter(|opened| *opened != depth);
-                    swap = swap.filter(|opened| *opened != depth);
-                }
-                Event::Text(words) | Event::Code(words) | Event::InlineHtml(words) => {
-                    if let (Some(_), Some(node)) = (heading, nodes.last_mut()) {
-                        node.heading.push_str(&words);
-                    }
-                    if let (Some(_), Some(swap)) = (swap, swaps.last_mut()) {
-                        swap.words.push_str(&words);
-                    }
-                }
-                Event::SoftBreak | Event::HardBreak => {
-                    if let (Some(_), Some(node)) = (heading, nodes.last_mut()) {
-                        node.heading.push(' ');
-                    }
-                    if let (Some(_), Some(swap)) = (swap, swaps.last_mut()) {
-                        swap.words.push(' ');
-                    }
-                }
+                Event::SoftBreak => writer.push(" "),
+                Event::HardBreak => writer.push(if writer.images == 0 { "\n" } else { " " }),
+                // Un trait, et les extensions jamais demandées à l'analyse.
                 _ => {}
             }
-        }
-        for swap in &mut swaps {
-            swap.words = one_line(&swap.words);
-            if swap.words.starts_with("image :") {
-                swap.words = format!("({})", swap.words);
+            if writer.frames.len() + writer.open.len() > limits::ARTICLE_HTML_MAX_DEPTH {
+                return None;
             }
         }
-        for node in &mut nodes {
-            node.heading = one_line(&node.heading);
-        }
-        Some(Self { body: body.to_owned(), nodes, boxes, swaps })
+        Some(Self { nodes: writer.nodes })
     }
 
     /// Les fiches de l'article, et combien de morceaux sont trop longs pour en être une.
     #[must_use]
     pub fn parts(&self) -> (Parts, usize) {
-        let short = self
-            .part(None)
-            .filter(|p| self.nodes.len() == 1 || p.text.chars().count() <= limits::AI_ARTICLE_WHOLE_MAX_CHARS);
-        if let Some(whole) = short {
+        let short =
+            |p: &ArticlePart| self.nodes.len() == 1 || p.text.chars().count() <= limits::AI_ARTICLE_WHOLE_MAX_CHARS;
+        if let Some(whole) = self.part(None).filter(short) {
             return (vec![(None, whole)], 0);
         }
         if self.nodes.len() == 1 || self.nodes.len() > limits::AI_ARTICLE_SECTIONS_MAX {
@@ -153,37 +254,54 @@ impl Outline {
         (parts, too_long)
     }
 
-    /// L'article entier ou une de ses sections ; `None` : elle n'existe pas, est vide, ou dépasse `AI_SECTION_MAX_CHARS`.
+    /// L'article entier ou une de ses sections ; `None` : elle n'existe pas, n'a pas de texte, ou dépasse
+    /// `AI_SECTION_MAX_CHARS` (ses titres : `AI_SECTION_HEADING_MAX_CHARS`).
     #[must_use]
     pub fn part(&self, section: Option<u16>) -> Option<ArticlePart> {
-        let Some(number) = section else {
-            let text = self.join(&[Range { start: 0, end: self.body.len() }])?;
-            return Some(ArticlePart { heading: String::new(), own: text.clone(), text });
-        };
+        let Some(number) = section else { return self.whole() };
         if !self.leaves().contains(&number) {
             return None;
         }
         let number = usize::from(number);
         let node = self.nodes.get(number)?;
         // Les titres au-dessus : chacun est le dernier d'un niveau plus haut que le suivant.
-        let mut path = vec![node];
-        for above in self.nodes.iter().take(number).rev() {
-            if path.last().is_some_and(|below| above.level < below.level) {
+        let mut path = vec![number];
+        let mut level = node.level;
+        for (above, node) in self.nodes.iter().enumerate().take(number).rev() {
+            if node.level < level {
                 path.push(above);
+                level = node.level;
             }
         }
         path.reverse();
-        let mut pieces: Vec<Range<usize>> = path.iter().map(|node| node.content.clone()).collect();
-        let outside = |one: &&Range<usize>| !pieces.iter().any(|p| p.start <= one.start && one.end <= p.end);
-        let outside: Vec<Range<usize>> = self.boxes.iter().filter(outside).cloned().collect();
-        pieces.extend(outside);
-        pieces.sort_by_key(|piece| piece.start);
-        let headings: Vec<&str> = path.iter().map(|node| node.heading.as_str()).filter(|h| !h.is_empty()).collect();
+        let headings = path.iter().filter_map(|n| self.nodes.get(*n)).map(|node| node.heading.as_str());
+        let heading = headings.filter(|h| !h.is_empty()).collect::<Vec<_>>().join(" › ");
+        if heading.chars().count() > limits::AI_SECTION_HEADING_MAX_CHARS {
+            return None;
+        }
+        let texts = self.nodes.iter().enumerate().flat_map(|(n, node)| {
+            let inside = path.contains(&n);
+            node.blocks.iter().flat_map(move |block| {
+                let (own, boxes) = if inside { (Some(&block.text), &[][..]) } else { (None, &block.boxes[..]) };
+                own.into_iter().chain(boxes).map(String::as_str)
+            })
+        });
         Some(ArticlePart {
-            heading: headings.join(" › "),
-            own: self.join(slice::from_ref(&node.content))?,
-            text: self.join(&pieces)?,
+            heading,
+            text: join(texts)?,
+            own: join(node.blocks.iter().map(|block| block.text.as_str()))?,
         })
+    }
+
+    fn whole(&self) -> Option<ArticlePart> {
+        let headings: Vec<String> =
+            self.nodes.iter().map(|node| format!("{} {}", "#".repeat(node.level.into()), node.heading)).collect();
+        let texts = self.nodes.iter().zip(&headings).flat_map(|(node, heading)| {
+            let heading = (!node.heading.is_empty()).then_some(heading.as_str());
+            heading.into_iter().chain(node.blocks.iter().map(|block| block.text.as_str()))
+        });
+        let text = join(texts)?;
+        Some(ArticlePart { heading: String::new(), own: text.clone(), text })
     }
 
     /// Mêmes titres, aux mêmes niveaux : la section `n` de l'un traduit la section `n` de l'autre.
@@ -192,37 +310,12 @@ impl Outline {
         self.nodes.iter().map(|node| node.level).eq(other.nodes.iter().map(|node| node.level))
     }
 
-    /// Titres sans sous-titre et avec du texte. Un texte au-dessus de sous-titres part avec chacun d'eux.
+    /// Les titres avec du texte, sauf ceux dont un sous-titre en a aussi : leur texte part avec lui.
     fn leaves(&self) -> Vec<u16> {
-        let after = self.nodes.iter().skip(1).map(|node| node.level).chain([0]);
-        let last = |(_, (node, next)): &(u16, (&Node, u8))| {
-            let written = self.body.get(node.content.clone()).is_some_and(|text| !text.trim().is_empty());
-            *next <= node.level && written
+        let leaf = |(n, node): (u16, &Node)| {
+            let mut below = self.nodes.iter().skip(usize::from(n) + 1).take_while(|below| below.level > node.level);
+            (!node.blocks.is_empty() && below.all(|below| below.blocks.is_empty())).then_some(n)
         };
-        (0..).zip(self.nodes.iter().zip(after)).filter(last).map(|(number, _)| number).collect()
-    }
-
-    /// Ces morceaux, images et liens remplacés ; `None` : rien, ou trop long. La taille est comptée avant toute copie.
-    fn join(&self, pieces: &[Range<usize>]) -> Option<String> {
-        let bytes: usize = pieces.iter().map(ExactSizeIterator::len).sum();
-        if bytes > 4 * limits::AI_SECTION_MAX_CHARS {
-            return None;
-        }
-        let mut texts = Vec::new();
-        for piece in pieces {
-            let (mut text, mut from) = (String::new(), piece.start);
-            for swap in self.swaps.iter().filter(|swap| piece.start <= swap.at.start && swap.at.end <= piece.end) {
-                text.push_str(self.body.get(from..swap.at.start)?);
-                text.push_str(&swap.words);
-                from = swap.at.end;
-            }
-            text.push_str(self.body.get(from..piece.end)?);
-            let text = text.trim_matches('\n').trim_end();
-            if !text.is_empty() {
-                texts.push(text.to_owned());
-            }
-        }
-        let text = texts.join("\n\n");
-        (!text.is_empty() && text.chars().count() <= limits::AI_SECTION_MAX_CHARS).then_some(text)
+        (0..).zip(&self.nodes).filter_map(leaf).collect()
     }
 }
