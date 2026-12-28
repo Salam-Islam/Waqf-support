@@ -1,6 +1,6 @@
 //! Page `/admin/organisation` (P2-T34, SPEC F-GDPR-2, D17) : l'association dit qui elle est, et la politique de
 //! confidentialité (`privacy_page`) est en ligne dès que tout est rempli. Tout vider la retire, sauf si le formulaire du
-//! site y mène.
+//! site y mène. Le nom de l'outil (P2-T35a, F-ADMIN-3) s'y règle à part.
 
 use askama::Template;
 use axum::body::Bytes;
@@ -8,15 +8,25 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{Principal, can_change_settings};
+use domain::display_name::DisplayNameError;
 use domain::limits;
 use domain::organisation::{Organisation, OrganisationError, Typed};
-use store::service_settings::{SaveError, Saved, organisation, save_organisation};
+use domain::tool_name::ToolName;
+use store::conversation::RepoError;
+use store::service_settings::{SaveError, Saved, organisation, save_organisation, save_tool_name, tool_name};
 
 use crate::admin_settings::{field, internal};
 use crate::contact_form::Desk;
 use crate::inbox::Nav;
 use crate::session::Signed;
 use crate::{AppState, assets, i18n, privacy_page, render, with_nav};
+
+/// Les deux formulaires de la page. Un enregistrement ne remplace que le sien : la saisie de l'autre reste.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Name,
+    Policy,
+}
 
 #[derive(Clone, Copy)]
 enum Notice {
@@ -27,6 +37,7 @@ enum Notice {
     Needed,
     /// Le champ refusé, et pourquoi.
     Wrong(&'static str, OrganisationError),
+    WrongName(DisplayNameError),
 }
 
 impl Notice {
@@ -36,6 +47,8 @@ impl Notice {
             Self::Unchanged => tr.msg("settings-unchanged"),
             Self::Stale => tr.msg("settings-stale"),
             Self::Needed => tr.msg("org-needed"),
+            Self::WrongName(DisplayNameError::TooLong) => tr.with("org-long", tr.msg("tool-name")),
+            Self::WrongName(_) => tr.with("settings-signature-forbidden", tr.msg("tool-name")),
             Self::Wrong(name, error) => {
                 let why = match error {
                     OrganisationError::Missing => "org-missing",
@@ -55,7 +68,11 @@ impl Notice {
     }
 
     fn is_on(self, field: &str) -> bool {
-        matches!(self, Self::Wrong(name, _) if name == field)
+        match self {
+            Self::Wrong(name, _) => name == field,
+            Self::WrongName(_) => field == "tool_name",
+            _ => false,
+        }
     }
 }
 
@@ -65,39 +82,62 @@ struct Page<'a> {
     tr: i18n::Tr<'a>,
     nav: Nav,
     csrf_token: String,
-    notice: Option<Notice>,
+    notice: Option<(Part, Notice)>,
     version: i64,
     typed: Typed,
+    tool_version: i64,
+    tool_name: String,
     /// Adresse de la politique, quand elle est en ligne.
     online: Option<String>,
 }
 
 impl Page<'_> {
     fn wrong(&self, field: &str) -> bool {
-        self.notice.is_some_and(|notice| notice.is_on(field))
+        self.notice.is_some_and(|(_, notice)| notice.is_on(field))
+    }
+
+    /// Le message du formulaire `part`.
+    fn said(&self, part: Part) -> Option<Notice> {
+        self.notice.filter(|(about, _)| *about == part).map(|(_, notice)| notice)
     }
 }
 
-/// `draft` : la saisie refusée et la version de sa page, montrées à la place de ce qui est en base.
+/// Une saisie refusée et la version de sa page.
+enum Draft {
+    Organisation(i64, Typed),
+    Name(i64, String),
+}
+
+/// `draft` : montré à la place de ce qui est en base.
 async fn show(
     state: &AppState,
     headers: &HeaderMap,
     principal: &Principal,
     status: StatusCode,
-    notice: Option<Notice>,
-    draft: Option<(i64, Typed)>,
+    notice: Option<(Part, Notice)>,
+    draft: Option<Draft>,
 ) -> Response {
-    let read = async { organisation(&mut *state.pool.acquire().await?).await };
-    let stored = match read.await {
+    let read = async {
+        let mut conn = state.pool.acquire().await?;
+        let stored = organisation(&mut conn).await?;
+        Ok::<_, RepoError>((stored, tool_name(&mut *conn).await?))
+    };
+    let (stored, (name, tool_version)) = match read.await {
         Ok(stored) => stored,
         Err(error) => return internal(&error),
     };
     let online = stored.organisation.is_some();
     let current = stored.organisation.as_ref().map(Organisation::typed).unwrap_or_default();
-    let (version, typed) = draft.unwrap_or((stored.version, current));
+    let (mut version, mut typed) = (stored.version, current);
+    let (mut tool_version, mut tool_name) = (tool_version, name.chosen().unwrap_or_default().to_owned());
+    match draft {
+        Some(Draft::Organisation(seen, draft)) => (version, typed) = (seen, draft),
+        Some(Draft::Name(seen, draft)) => (tool_version, tool_name) = (seen, draft),
+        None => {}
+    }
     let mut res = with_nav(state, headers, principal, "/admin/organisation", |tr, csrf_token, nav| {
         let online = online.then(|| privacy_page::address(tr.lang()));
-        render(&Page { tr, nav, csrf_token, notice, version, typed, online })
+        render(&Page { tr, nav, csrf_token, notice, version, typed, tool_version, tool_name, online })
     })
     .await;
     if res.status().is_success() {
@@ -144,19 +184,61 @@ pub(crate) async fn save(
     let new = match new {
         Ok(new) => new,
         Err(notice) => {
-            let (code, draft) = (StatusCode::UNPROCESSABLE_ENTITY, Some((seen, typed)));
-            return show(&state, &headers, &principal, code, Some(notice), draft).await;
+            let (code, draft) = (StatusCode::UNPROCESSABLE_ENTITY, Some(Draft::Organisation(seen, typed)));
+            return show(&state, &headers, &principal, code, Some((Part::Policy, notice)), draft).await;
         }
     };
     let saved = async {
         let mut conn = state.pool.acquire().await?;
         save_organisation(&mut conn, &cap, new.as_ref(), seen, state.clock.now()).await
     };
-    let (code, notice) = match saved.await {
+    outcome(&state, &headers, &principal, Part::Policy, saved.await).await
+}
+
+/// La page après un enregistrement.
+async fn outcome(
+    state: &AppState,
+    headers: &HeaderMap,
+    principal: &Principal,
+    part: Part,
+    saved: Result<Saved, SaveError>,
+) -> Response {
+    let (code, notice) = match saved {
         Ok(Saved::Changed) => (StatusCode::OK, Notice::Saved),
         Ok(Saved::Unchanged) => (StatusCode::OK, Notice::Unchanged),
         Err(SaveError::Stale) => (StatusCode::CONFLICT, Notice::Stale),
         Err(error) => return internal(&error),
     };
-    show(&state, &headers, &principal, code, Some(notice), None).await
+    show(state, headers, principal, code, Some((part, notice)), None).await
+}
+
+/// `POST /admin/organisation/tool-name` : le nom de l'outil ; vide, celui d'origine revient.
+pub(crate) async fn save_name(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    form: Bytes,
+) -> Response {
+    let Ok(cap) = can_change_settings(&principal) else { return StatusCode::NOT_FOUND.into_response() };
+    let (seen, typed) = (field(&form, "tool_version").parse().unwrap_or(-1), field(&form, "tool_name"));
+    let new = match ToolName::parse(&typed) {
+        Ok(new) => new,
+        Err(error) => {
+            let (code, notice) = (StatusCode::UNPROCESSABLE_ENTITY, Notice::WrongName(error));
+            return show(
+                &state,
+                &headers,
+                &principal,
+                code,
+                Some((Part::Name, notice)),
+                Some(Draft::Name(seen, typed)),
+            )
+            .await;
+        }
+    };
+    let saved = async {
+        let mut conn = state.pool.acquire().await?;
+        save_tool_name(&mut conn, &cap, &state.service, new, seen).await
+    };
+    outcome(&state, &headers, &principal, Part::Name, saved.await).await
 }

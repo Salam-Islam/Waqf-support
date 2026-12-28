@@ -453,7 +453,7 @@ mod tests {
             actions: Vec::new(),
             here: "/kb",
             tools: Vec::new(),
-            settings: Vec::new(),
+            settings: false,
             agent_id: none(),
             agent: none(),
             agent_initial: none(),

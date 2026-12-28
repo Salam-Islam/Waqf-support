@@ -1,0 +1,258 @@
+//! Page `/admin` (P2-T36a, SPEC F-ADMIN-4) : tous les réglages au même endroit, rangés par sujet, chacun avec son état. Chaque
+//! ligne n'apparaît que pour qui a le droit de la page où elle mène ; cette page refait son contrôle.
+
+use askama::Template;
+use axum::extract::{RawQuery, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use domain::authz::{Principal, can_change_settings, can_manage_tags, can_manage_team, can_read_audit, can_reception};
+use domain::bot_rules::BotRules;
+use domain::inbox::neutralize_bidi;
+use domain::routing::Routing;
+use domain::search::{SearchText, Words, normalize};
+use domain::service_settings::{Everyday, Field, Lasting, ServiceSettings};
+use store::bot::BotStoreError;
+use store::conversation::RepoError;
+use store::inbound::{self, InboundError};
+use store::service_settings::{Overview, overview};
+
+use crate::admin_bot_rules::{in_force, second_key};
+use crate::admin_settings::{internal, label};
+use crate::bot_page::{Source, today};
+use crate::inbox::Nav;
+use crate::session::Signed;
+use crate::{AppState, HelpCenter, assets, i18n, render, with_nav};
+
+/// Un réglage : son nom, son état, et où il se change. `None` : sur le serveur.
+struct Item {
+    href: Option<String>,
+    label: String,
+    state: String,
+}
+
+struct Topic {
+    title: String,
+    items: Vec<Item>,
+}
+
+#[derive(Template)]
+#[template(path = "admin_home.html")]
+struct HomePage<'a> {
+    tr: i18n::Tr<'a>,
+    nav: Nav,
+    csrf_token: String,
+    typed: String,
+    /// Réglages trouvés, pour une recherche.
+    found: Option<usize>,
+    too_long: bool,
+    topics: Vec<Topic>,
+}
+
+/// Une de ces pages au moins s'ouvre pour cette personne.
+pub(crate) fn has_settings(principal: &Principal) -> bool {
+    [
+        can_change_settings(principal).is_ok(),
+        can_manage_tags(principal).is_ok(),
+        can_manage_team(principal).is_ok(),
+        can_read_audit(principal).is_ok(),
+        can_reception(principal).is_ok(),
+    ]
+    .contains(&true)
+}
+
+/// Ce que la page lit en base.
+struct Read {
+    settings: ServiceSettings,
+    overview: Overview,
+    /// Quand est arrivé le dernier email que l'outil n'a pas pu traiter, pour qui a le droit de les voir (D23).
+    unprocessed: Option<String>,
+    /// Clé de traduction : ce que le public trouve à l'adresse du bot.
+    bot: &'static str,
+    /// Protections de la mise en ligne du bot qui valent maintenant (P5-T17).
+    rules: BotRules,
+}
+
+#[derive(Debug, thiserror::Error)]
+enum ReadError {
+    #[error(transparent)]
+    Repo(#[from] RepoError),
+    #[error(transparent)]
+    Inbound(#[from] InboundError),
+    #[error(transparent)]
+    Bot(#[from] BotStoreError),
+}
+
+async fn read(state: &AppState, principal: &Principal) -> Result<Read, ReadError> {
+    let settings = state.service.reload(&state.pool).await?.settings;
+    let unprocessed = match can_reception(principal) {
+        Ok(cap) => inbound::unprocessed(&state.pool, &cap, 1).await?.pop().map(|email| email.received_at),
+        Err(_) => None,
+    };
+    let rules = in_force(state).await?;
+    Ok(Read { settings, overview: overview(&state.pool).await?, unprocessed, bot: bot(state).await, rules })
+}
+
+/// Même règle que « Qui voit quoi ? » (`bot_who`) : sans formulaire de contact, la page publique du bot n'existe pas.
+async fn bot(state: &AppState) -> &'static str {
+    match (&state.bot, &state.contact_form) {
+        (None, _) | (_, None) => "hub-off",
+        (Some(Source::Example(_)), _) => "hub-bot-example",
+        (Some(source), _) if today(state, source).await.is_some() => "hub-on",
+        _ => "hub-bot-stopped",
+    }
+}
+
+/// Une durée en toutes lettres ; 0 : jamais, ou aucun délai où « jamais » n'est pas un choix.
+pub(crate) fn spoken(tr: &i18n::Tr<'_>, field: &Field, value: u32) -> String {
+    let unit = match field.name {
+        _ if value == 0 => return tr.msg(if field.never { "settings-never" } else { "hub-no-delay" }),
+        name if name.ends_with("_secs") => "settings-seconds",
+        name if name.ends_with("_hours") => "settings-hours",
+        _ => "settings-days",
+    };
+    tr.with(unit, value)
+}
+
+/// Les réglages que `principal` atteint, par sujet.
+fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Read) -> Vec<Topic> {
+    let (known, live) = (&read.overview, &read.settings);
+    let everyday = can_change_settings(principal).is_ok();
+    let link = |allowed: bool, href: &str, key: &str, state: String| {
+        allowed.then(|| Item { href: Some(href.to_owned()), label: tr.msg(key), state })
+    };
+    let duration = |name: &str| {
+        let days = Everyday::FIELDS.iter().zip(live.everyday().values());
+        let (field, value) =
+            days.chain(Lasting::FIELDS.iter().zip(live.lasting().values())).find(|(f, _)| f.name == name)?;
+        // L'unité est dans l'état : « (heures) » ne sert que devant un champ vide.
+        let label = tr.msg(&label(name)).split(" (").next().unwrap_or_default().to_owned();
+        everyday.then(|| Item { href: Some(format!("/admin/settings#{name}")), label, state: spoken(tr, field, value) })
+    };
+    let server = |key: &str, state: &str| {
+        let state = format!("{} {}", tr.msg(state), tr.msg("hub-on-server"));
+        everyday.then(|| Item { href: None, label: tr.msg(key), state })
+    };
+    // Le propriétaire les change, un administrateur les lit.
+    let protection = |key: &str, state: String| {
+        let label = tr.msg(key).split(" (").next().unwrap_or_default().to_owned();
+        everyday.then(|| Item { href: Some("/admin/settings#bot".to_owned()), label, state })
+    };
+    let first = Everyday::FIELDS.iter().zip(live.everyday().values()).find(|(f, _)| f.name == "sla_normal_first_hours");
+    let target = first.map(|(field, value)| tr.with("hub-target", spoken(tr, field, value))).unwrap_or_default();
+    let policy = if known.policy { "hub-online" } else { "hub-offline" };
+    let routing = if known.routing == Routing::On { "hub-routing-on" } else { "hub-routing-off" };
+    // Un fait daté, pas une tâche : cette page n'a pas de geste « vu ».
+    let mail =
+        read.unprocessed.as_ref().map_or_else(|| tr.msg("hub-no-mail"), |at| tr.with("hub-last-mail", tr.day(at)));
+    let help = match state.help_center() {
+        HelpCenter::Off => "hub-off",
+        HelpCenter::Preview => "hub-help-preview",
+        HelpCenter::Public => "hub-public",
+    };
+    let form = if state.contact_form.is_some() { "hub-on" } else { "hub-off" };
+    let active = |count| tr.with("hub-active", count);
+    let groups = [
+        (
+            "hub-organisation",
+            vec![
+                link(everyday, "/admin/organisation#nom-outil", "tool-name", neutralize_bidi(&tr.app_name())),
+                link(everyday, "/admin/organisation#confidentialite", "org-policy", tr.msg(policy)),
+            ],
+        ),
+        (
+            "hub-team",
+            vec![
+                link(
+                    can_manage_team(principal).is_ok(),
+                    "/admin/team",
+                    "rail-team",
+                    tr.with("hub-people", known.people),
+                ),
+                link(everyday, "/admin/settings#repartition", "settings-routing", tr.msg(routing)),
+                link(everyday, "/admin/routing", "hub-rules", active(known.rules)),
+                link(can_read_audit(principal).is_ok(), "/admin/audit", "audit-title", String::new()),
+            ],
+        ),
+        (
+            "hub-requests",
+            vec![
+                link(everyday, "/admin/settings#objectifs", "hub-targets", target),
+                duration("auto_resolve_hours"),
+                link(can_manage_tags(principal).is_ok(), "/admin/tags", "admin-tags-title", active(known.tags)),
+                link(everyday, "/admin/catalogue", "catalogue-title", active(known.catalogue)),
+            ],
+        ),
+        (
+            "hub-emails",
+            vec![
+                link(
+                    everyday,
+                    "/admin/settings#signature",
+                    "settings-signature",
+                    tr.with("hub-languages", known.signatures),
+                ),
+                duration("reply_cancel_secs"),
+                link(can_reception(principal).is_ok(), "/admin/emails", "admin-emails-title", mail),
+                link(can_reception(principal).is_ok(), "/admin/gaps", "gaps-title", String::new()),
+            ],
+        ),
+        (
+            "hub-visitors",
+            vec![
+                server("hub-form", form),
+                link(everyday, "/admin/public#centre-aide", "rail-kb", tr.msg(help)),
+                server("rail-bot", read.bot),
+                protection("setting-bot_lockout_hours", tr.with("settings-hours", read.rules.lockout.hours())),
+                protection("setting-bot_second_person", tr.msg(second_key(read.rules.second))),
+            ],
+        ),
+        ("hub-data", Lasting::FIELDS.iter().map(|field| duration(field.name)).collect()),
+    ];
+    let topics =
+        groups.map(|(title, items)| Topic { title: tr.msg(title), items: items.into_iter().flatten().collect() });
+    topics.into_iter().filter(|topic| !topic.items.is_empty()).collect()
+}
+
+/// Ne garde que les réglages dont le sujet, le nom et l'état portent ensemble tous les mots.
+fn matching(mut topics: Vec<Topic>, words: &Words) -> Vec<Topic> {
+    for topic in &mut topics {
+        let title = topic.title.clone();
+        topic.items.retain(|item| {
+            let text = normalize(&format!("{title} {} {}", item.label, item.state));
+            words.as_slice().iter().all(|word| text.contains(word))
+        });
+    }
+    topics.retain(|topic| !topic.items.is_empty());
+    topics
+}
+
+pub(crate) async fn page(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Response {
+    if !has_settings(&principal) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let query = query.unwrap_or_default();
+    let typed = url::form_urlencoded::parse(query.as_bytes()).find(|(key, _)| key == "q");
+    let typed = typed.map(|(_, value)| value.into_owned()).unwrap_or_default();
+    let (words, too_long) = match SearchText::parse(&typed) {
+        Ok(text) => (text.as_ref().and_then(Words::parse), false),
+        Err(_) => (None, true),
+    };
+    let read = match read(&state, &principal).await {
+        Ok(read) => read,
+        Err(error) => return internal(&error),
+    };
+    with_nav(&state, &headers, &principal, "/admin", |tr, csrf_token, nav| {
+        let mut topics = topics(&state, &principal, &tr, &read);
+        if let Some(words) = &words {
+            topics = matching(topics, words);
+        }
+        let found = words.is_some().then(|| topics.iter().map(|topic| topic.items.len()).sum());
+        render(&HomePage { tr, nav, csrf_token, typed, found, too_long, topics })
+    })
+    .await
+}

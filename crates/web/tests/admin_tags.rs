@@ -286,14 +286,14 @@ async fn ac_p1_t11_admin_tags_link_for_admin_only() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let admin = signed_in(&app, &pool, "a@example.org", "admin").await?;
-    let (status, html) = get(&app, "/inbox", &admin).await?;
+    let (status, html) = get(&app, "/admin", &admin).await?;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains(r#"<a href="/admin/tags">"#) && html.contains("</svg>Étiquettes</a>"), "{html}");
+    assert!(html.contains(r#"<a href="/admin/tags">Étiquettes</a>"#), "{html}");
     for (email, role) in [("b@example.org", "agent"), ("c@example.org", "viewer"), ("d@example.org", "kb_editor")] {
         let other = signed_in(&app, &pool, email, role).await?;
         let (status, html) = get(&app, "/inbox", &other).await?;
         assert_eq!(status, StatusCode::OK, "{role}");
-        assert!(!html.contains("/admin/"), "{role} : {html}");
+        assert!(!html.contains(r#"href="/admin"#), "{role} : {html}");
     }
     Ok(())
 }
@@ -355,8 +355,7 @@ async fn ac_p5_t14_admin_routes_follow_rights() -> R<()> {
     assert_eq!(get(&app, "/admin/tags", &owner).await?.0, StatusCode::OK);
     assert_eq!(get(&app, "/admin/emails", &owner).await?.0, StatusCode::OK);
     let tagger = signed_in(&app, &pool, "tagger@example.org", "agent").await?;
-    let (_, inbox) = get(&app, "/inbox", &tagger).await?;
-    assert!(!inbox.contains("/admin/tags"), "sans le droit, pas de lien");
+    assert_eq!(get(&app, "/admin", &tagger).await?.0, StatusCode::NOT_FOUND, "sans le droit, pas de page");
     sqlx::query(
         "INSERT INTO agent_grants (agent_id, grant_name, granted_by, granted_at)
          SELECT t.id, 'tag_catalog', o.id, now() FROM agents t, agents o
@@ -366,8 +365,8 @@ async fn ac_p5_t14_admin_routes_follow_rights() -> R<()> {
     .await?;
     assert_eq!(get(&app, "/admin/tags", &tagger).await?.0, StatusCode::OK);
     assert_eq!(get(&app, "/admin/emails", &tagger).await?.0, StatusCode::NOT_FOUND);
-    let (_, inbox) = get(&app, "/inbox", &tagger).await?;
-    assert!(inbox.contains("/admin/tags") && !inbox.contains("/admin/emails"), "liens selon les droits");
+    let (_, home) = get(&app, "/admin", &tagger).await?;
+    assert!(home.contains("/admin/tags") && !home.contains("/admin/emails"), "liens selon les droits");
     // Le geste aussi, et l'audit est à son nom.
     assert_eq!(post(&app, "/admin/tags", &tagger, GOOD, true).await?.0, StatusCode::OK);
     let by_tagger: bool = sqlx::query_scalar(

@@ -5,10 +5,13 @@ mod access_log;
 mod add_passkey;
 mod address;
 mod admin_audit;
+mod admin_bot_rules;
 mod admin_catalogue;
 mod admin_emails;
 mod admin_gaps;
+mod admin_home;
 mod admin_organisation;
+mod admin_public;
 mod admin_routing;
 mod admin_rules;
 mod admin_settings;
@@ -23,14 +26,18 @@ mod bot_back;
 mod bot_canvas;
 mod bot_cards;
 mod bot_changes;
+mod bot_chart;
 mod bot_choices;
 mod bot_discarded;
 mod bot_due;
 mod bot_editor;
 mod bot_entries;
 mod bot_entry;
+mod bot_events;
 mod bot_faults;
 mod bot_fields;
+mod bot_figures;
+mod bot_fix;
 mod bot_flows;
 mod bot_gesture;
 mod bot_history;
@@ -45,6 +52,7 @@ mod bot_plan;
 mod bot_preview;
 mod bot_publish;
 mod bot_reports;
+mod bot_site;
 mod bot_subs;
 mod bot_switch;
 mod bot_take_back;
@@ -145,8 +153,9 @@ use crate::inbox::Nav;
 
 pub use clock::SystemClock;
 pub use contact_form::{ContactForm, ContactFormError, PrivacyUrls};
+pub use domain::public_site::HelpCenter;
 pub use i18n::I18nError;
-pub use settings::{BotSource, CsrfKey, HelpCenter, IpHashKey, PublicOrigin, Settings, SettingsError};
+pub use settings::{BotSource, CsrfKey, IpHashKey, PublicOrigin, Settings, SettingsError};
 
 /// En-têtes posés sur **toutes** les réponses, valeurs exactes de SECURITY §5.
 const SECURITY_HEADERS: [(&str, &str); 7] = [
@@ -220,6 +229,14 @@ struct AppState {
     bot_second: SecondPersonPolicy,
 }
 
+impl AppState {
+    /// L'état du centre d'aide : celui de l'écran, sinon celui du serveur.
+    fn help_center(&self) -> HelpCenter {
+        let site = self.service.site();
+        if site.unread { HelpCenter::Off } else { site.help.unwrap_or(self.help.server) }
+    }
+}
+
 /// Ce que l'application sert en plus ; par défaut, rien de tout cela.
 #[derive(Default)]
 pub struct Options {
@@ -251,7 +268,8 @@ pub enum RouterError {
     ExampleBot,
 }
 
-/// Partie WebAuthn (ADR 0008) : l'identifiant de la partie de confiance est le nom d'hôte de l'origine publique.
+/// Partie WebAuthn (ADR 0008) : l'identifiant de la partie de confiance est le nom d'hôte de l'origine publique. Le nom
+/// affiché est remplacé par celui de l'organisation à chaque enrôlement.
 fn webauthn(origin: &PublicOrigin) -> Result<(Webauthn, String), RouterError> {
     let url = Url::parse(origin.as_str()).map_err(|_| RouterError::Webauthn)?;
     let rp_id = url.host_str().ok_or(RouterError::Webauthn)?.to_owned();
@@ -274,6 +292,16 @@ pub fn router_with_reports(
     reports: PgPool,
 ) -> Result<Router, RouterError> {
     let options = Options { reports: Some(reports), ..Options::default() };
+    build(settings, pool, clock, None, Shared::default(), options)
+}
+
+/// L'application web seule, avec ces options (tests).
+pub fn router_with_options(
+    settings: Settings,
+    pool: PgPool,
+    clock: Arc<dyn Clock + Send + Sync>,
+    options: Options,
+) -> Result<Router, RouterError> {
     build(settings, pool, clock, None, Shared::default(), options)
 }
 
@@ -380,7 +408,7 @@ fn build(
     };
     let state = AppState {
         settings: Arc::new(settings),
-        i18n: Arc::new(i18n::I18n::load()?),
+        i18n: Arc::new(i18n::I18n::load()?.named_by(service.clone())),
         pool,
         clock,
         tasks,
@@ -502,6 +530,7 @@ fn build(
         .route("/c/{number}/tag", post(triage::tag).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route("/c/{number}/untag", post(triage::untag).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route("/c/{number}/presence", post(presence::beat).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
+        .route("/c/{number}/previous", get(conversation_page::previous::exchange))
         .route("/c/{number}/m/{message}/html", get(frame::html))
         .route("/c/{number}/a/{id}", get(attachment::copy))
         .route("/c/{number}/a/{id}/thumb", get(attachment::preview))
@@ -599,7 +628,9 @@ fn build(
             post(bot_entries::gesture).layer(DefaultBodyLimit::max(limits::NOTE_FORM_MAX_BYTES)),
         )
         .route("/bot/preview", get(bot_preview::page))
+        .route("/bot/site", get(bot_site::page))
         .route("/bot/choices", get(bot_choices::page))
+        .route("/bot/figures", get(bot_figures::page))
         .route("/bot/history", get(bot_history::list))
         .route("/bot/history/{number}", get(bot_history::version))
         .route("/bot/history/{number}/back", get(bot_back::page))
@@ -620,6 +651,8 @@ fn build(
             "/bot/changes/{part}",
             post(bot_take_back::take).layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)),
         )
+        .route("/bot/fix/{element}", get(bot_fix::page))
+        .route("/bot/fix", post(bot_fix::put).layer(DefaultBodyLimit::max(limits::BOT_PUBLISH_MAX_BYTES)))
         .route("/bot/confirm", post(bot_discarded::confirm).layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)))
         .route(
             "/bot/discarded/{id}",
@@ -739,6 +772,7 @@ fn build(
             "/admin/tags/{id}/restore",
             post(admin_tags::restore).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
         )
+        .route("/admin", get(admin_home::page))
         .route(
             "/admin/settings",
             get(admin_settings::page)
@@ -763,6 +797,12 @@ fn build(
                 .post(admin_organisation::save)
                 .layer(DefaultBodyLimit::max(limits::ORGANISATION_FORM_MAX_BYTES)),
         )
+        .route(
+            "/admin/organisation/tool-name",
+            post(admin_organisation::save_name).layer(DefaultBodyLimit::max(limits::TOOL_NAME_FORM_MAX_BYTES)),
+        )
+        .route("/admin/public", get(admin_public::page))
+        .route("/admin/public/help", post(admin_public::save_help))
         .route("/admin/settings/signature", post(admin_settings::save_signature))
         .route("/admin/settings/routing", post(admin_settings::save_routing))
         .route("/admin/routing", get(admin_routing::page))
@@ -799,6 +839,13 @@ fn build(
                 .post(admin_settings::save_lasting)
                 .layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
         )
+        .route(
+            "/admin/settings/bot",
+            get(admin_bot_rules::confirm)
+                .post(admin_bot_rules::save)
+                .layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
+        )
+        .route("/admin/settings/bot/cancel", post(admin_bot_rules::cancel))
         .route("/passkeys", get(passkeys::page))
         .route("/passkeys/remove", post(passkeys::remove))
         .route("/recovery-codes", get(renew_codes::page).post(renew_codes::renew))
@@ -855,6 +902,7 @@ fn build(
         .route("/demo", get(contact_page::demo))
         .route("/w/v1/form", get(contact_page::page))
         .route("/w/v1/bot", get(bot_page::page))
+        .route("/w/v1/bot/events", post(bot_events::count))
         .route("/w/v1/button.js", get(contact_page::button))
         .route("/w/v1/challenge", get(contact_form::challenge))
         .route("/w/v1/conversations", post(contact_form::submit))

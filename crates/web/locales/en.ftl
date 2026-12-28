@@ -109,15 +109,19 @@ mark-sla-late = Overdue
 mark-sla-soon = Due soon
 day-today = Today
 conversation-older = Older messages:
+previous-load = Show the previous exchange
+previous-here = Current request
 conversation-latest = Back to the latest messages
 conversation-show-all = Show all
 conversation-show-quoted = Signature and quoted message
 conversation-show-rest = Show the rest
 conversation-show-less = Show less
 channel-email = email
-conversation-show-html = Show formatting (HTML)
+conversation-show-html = Original email
+conversation-show-original = Original email and quoted message
+conversation-show-text = Plain text of what is hidden
 conversation-html-title = Email HTML content, isolated
-conversation-no-text = This message has no plain text: see its formatting below.
+conversation-no-text = This message has no plain text: open the original email with the “•••” button.
 attachments-truncated = Too many attachments: those of the oldest messages are not listed.
 attachments-label = Attachments
 attachment-waiting = Preview not available yet
@@ -127,7 +131,7 @@ size-bytes = B
 size-kib = KB
 size-mib = MB
 warn-sender-mismatch = The sender is not a known address of this contact. Real address:
-warn-unverified-attach = This sender is not authenticated: nothing proves this message comes from the contact. Check before acting.
+warn-unverified-attach = Sender not authenticated: check that it really is the contact before acting.
 warn-dmarc = Sender authentication failed (DMARC): do not trust the displayed address.
 warn-ambiguous-from = Ambiguous sender (zero or several addresses).
 warn-impersonation = The display name imitates our organisation.
@@ -1198,8 +1202,14 @@ settings-min = Minimum { $v }.
 settings-max = Maximum { $v }.
 settings-proposed = Recommended: { $v }.
 settings-never = never
-settings-hours = { $v } hours
-settings-days = { $v } days
+settings-hours = { $v ->
+    [one] { $v } hour
+   *[other] { $v } hours
+}
+settings-days = { $v ->
+    [one] { $v } day
+   *[other] { $v } days
+}
 settings-confirm-title = Confirm closing and deletion
 settings-confirm-intro = Nothing is saved yet. What gets closed or deleted will not come back.
 settings-column = Setting
@@ -1286,7 +1296,7 @@ routing-trial-rule = Rule that decides
 routing-trial-part = Rule that decides for its share, the rest going by chance
 routing-trial-absent = By chance, as nobody is available for the rule
 settings-signature = Reply signature
-settings-signature-help = Shown under the agent's name, instead of “Waqf Support”. Plain text, up to 4 lines and 300 characters. Empty field: “Waqf Support”. Other languages use English. Replies already sent or waiting keep their signature.
+settings-signature-help = Shown under the agent's name, instead of the tool's name. Plain text, up to 4 lines and 300 characters. Empty field: the tool's name. Other languages use English. Replies already sent or waiting keep their signature.
 settings-signature-save = Save signature
 settings-signature-long = Nothing was saved. 300 characters at most: { $v }.
 settings-signature-lines = Nothing was saved. 4 lines at most: { $v }.
@@ -1607,6 +1617,10 @@ org-intro = These details fill in the privacy policy, the page that tells the pu
 org-online = The privacy policy is online, in French, Arabic and English.
 org-read = Read it (new tab)
 org-offline = The privacy policy is not online. It will be as soon as every field is saved.
+tool-name = Name of the tool
+tool-name-help = Shown to the public and to the team: pages, sign-in, emails. Up to 40 characters. Empty field: the original name. Replies already sent or waiting keep the old name.
+tool-name-save = Save name
+org-policy = Privacy policy
 org-name = Name of the organisation
 org-address = Postal address and country
 org-contact = Email for questions about data
@@ -1629,6 +1643,7 @@ privacy-what = The information we receive
 privacy-what-form = Through the form: your email address, your message and any files you choose to attach.
 privacy-what-bot = Through the site's bot: your answers to its questions. They reach us only if you send a request, and are attached to it.
 privacy-what-list = An idea or a correction sent through the bot without expecting a reply: its text, and your first name or email address if you give them.
+privacy-what-count = How the bot is used, as numbers only: how many times each of its screens is seen and how it is left, per day, per language, per version of the bot, on a website or in an app. These numbers are kept for 25 months at most. They contain no IP address, no answer and nothing that points to a person.
 privacy-what-email = By email: your address, display name, subject, message, attachments and the technical details every email carries.
 privacy-what-follow = While we follow up: our replies and the notes needed to handle your request.
 privacy-what-ip = Your IP address: the form, the bot, the tracking page, the help pages and this page keep a fingerprint of it in memory, for as long as needed to limit abuse. It is not stored with a request sent through the form, nor with an idea sent through the bot. The technical details of an email may contain its sender's IP address.
@@ -1636,7 +1651,7 @@ privacy-what-feedback = Your feedback on a help page, if you give any. It is not
 privacy-needed = To reply, we need your email address and your message. Files are optional.
 privacy-sensitive = Please do not send passwords, health information or identity documents, unless we ask for a specific document. Your message may suggest your religious beliefs: we do not ask for them and only use them to reply to you.
 privacy-why = Why we use it
-privacy-basis = To answer your request, keep track of it and protect the service from abuse. The legal basis is our legitimate interest in handling the requests we receive.
+privacy-basis = To answer your request, keep track of it, protect the service from abuse and improve the bot, using numbers only. The legal basis is our legitimate interest in handling the requests we receive and keeping the bot useful.
 privacy-auto = No decision about you is made entirely automatically, and no artificial intelligence reads your messages in our support tool.
 privacy-seen = Who can see it
 privacy-seen-team = Members of our support team who have personal access.
@@ -1673,7 +1688,7 @@ privacy-rights-how = Reply to one of our emails or write to the email address ab
 privacy-erased = After an erasure, your data disappears from backups as they expire. We keep technical traces, without your name, your address or your message: for example the number and dates of the request, and a fingerprint that stops an erased email from coming back into the tool.
 privacy-authority = If our answer does not satisfy you, you can complain to the data protection authority of your country (in France, the CNIL).
 privacy-cookies = Cookies
-privacy-cookies-none = The form, the bot, the tracking page, the help pages and this page use no cookies, no audience measurement and no advertising.
+privacy-cookies-none = The form, the bot, the tracking page, the help pages and this page use no cookies and no advertising, and do not follow you from one visit to the next.
 gaps-title = Delivery gaps
 gaps-caption = Comparison of the mailboxes with the tool. Days shown:
 gaps-held = Replies held, not sent
@@ -1763,6 +1778,24 @@ bot-preview-hidden = The bot cannot show this answer: it is archived, kept for t
 bot-preview-failed = The preview could not open. Reload the page in a moment.
 bot-preview-busy = Too many previews are opening at once. Reload the page in a moment.
 bot-preview-gone = This path no longer exists. Reload the page.
+site-open = See it on a site
+site-title = The bot on a site
+site-about = The site is made up. The bot is yours, with the changes in preparation. Nothing is sent.
+site-about-example = The site and the bot are examples. Nothing is sent.
+site-back = Back to the bot
+site-size = Screen size
+site-computer = Computer
+site-phone = Phone
+site-help = Help
+site-close = Close
+site-welcome = Welcome to the mosque
+site-welcome-text = Find out about life at the mosque, its classes and its announcements.
+site-news-1 = Children’s classes
+site-news-1-text = Registration for the new term is open at the front desk.
+site-news-2 = Food collection
+site-news-2-text = Leave your donations in the hall. Volunteers hand them out every week.
+site-news-3 = Lend a hand
+site-news-3-text = The team is looking for volunteers to welcome people and look after the building.
 
 # Stop and restart the bot (P5-T5c).
 bot-state = Bot status
@@ -1795,12 +1828,12 @@ bot-resume-same = Nothing has changed since the stop: this is the version that w
 bot-resume-since = What changes since version { $v }, running when the bot was stopped
 bot-resume-whole = No version running before the stop can be used for comparison: here is all the content.
 bot-resume-admin = The bot was stopped because an account may be stolen: only an administrator can restart it.
-bot-resume-admins = At least two active administrators are needed to restart the bot. Ask an administrator to add one.
+bot-resume-admins = At least two active administrators are needed to restart the bot. Ask an administrator to add one, or an owner to allow publishing alone (Delays and retention).
 bot-resume-link = This version contains a link that is no longer in the list of allowed sites: it cannot be restarted.
 bot-gesture-error = Nothing has changed. Try again.
 bot-gesture-stale = The bot has changed since this page was opened: reload it, then try again.
-bot-gesture-locked = Your account changed less than 24 hours ago (passkey, role or right): this action must wait until then. Ask someone else.
-bot-locked = Your account changed less than 24 hours ago (passkey, role or right). For safety, this action must wait. Until then, ask someone else.
+bot-gesture-locked = Your account changed recently (passkey, role or right): this action must wait until the delay ends. Ask someone else.
+bot-locked = Your account changed recently (passkey, role or right). For safety, this action must wait. Until then, ask someone else.
 bot-locked-until = You can do it from this time:
 
 # Éditeur du bot : dessin du parcours (P5-T11).
@@ -2272,7 +2305,7 @@ publish-note-more = (and { $v } more)
 publish-note-refused = Nothing was published. The note cannot be empty, exceed 300 characters, or contain an address or a phone number.
 publish-stale = Nothing was published: a text has changed since you opened this page. Reload it to review what changed.
 publish-quota = Nothing was published: you have already published 20 times in 24 hours. Ask another person, or wait.
-publish-discarded = Nothing was published: changes set aside by a return to an earlier version await a decision.
+publish-discarded = Nothing was published: changes set aside from the bot await a decision.
 publish-done = Done: version { $v } is in place.
 publish-second-always = every publication on this site needs it
 approve-by = Approved by
@@ -2284,6 +2317,19 @@ approve-do = Give my approval
 approve-next = Another person who is allowed to publish can now do so. Send them the address of this page.
 approve-done = Done: your approval is given.
 approve-changed = The content has changed since that approval. Review it, then give yours.
+fix-title = Publish only this change
+fix-open = Publish only this change…
+fix-help = Visitors will see this change and nothing else. Your other pending changes are kept for the next time you publish.
+fix-blocked = This change cannot be published on its own: it depends on another change, or on content that is archived or withdrawn. Fix it, or publish everything.
+fix-link = Not possible yet: the version online still has a link or an address that is no longer on the allowed list. First correct or withdraw the topic that has it, or publish everything.
+fix-discarded = Not possible yet: this change was set aside from the bot. First decide whether it comes back, on the “Review and publish” page.
+withdraw-title = Withdraw this topic
+withdraw-open = Withdraw this topic…
+withdraw-do = Withdraw the topic
+withdraw-help = Visitors who choose it will be sent to the team. Anything that only opens through it disappears too. The topic stays in your pending changes: the next time you publish, you will be asked whether it should come back.
+withdraw-note = Topic withdrawn: { $v }
+withdraw-blocked = This topic cannot be withdrawn on its own: another part of the bot needs it. Withdraw the block that leads to it instead, or stop the bot.
+withdraw-quota = Nothing was published: you have already withdrawn 20 topics in 24 hours. Ask another person, or stop the bot.
 back-title = Return to version { $v }
 back-open = Return to this version…
 back-previous = Return to version { $v }…
@@ -2296,9 +2342,9 @@ back-note-help = Why this return, in one sentence. Visitors do not see it.
 back-link = This version cannot be put back: it contains a link or an address that is no longer on the allowed list.
 back-quota = Nothing was published: you have already made 10 returns in 24 hours. Ask another person, or wait.
 back-stale = Nothing was published: the version in place has changed since you opened this page. Reload it to review what changes.
-publish-blocked-aside = Not possible yet: first decide on the changes set aside by the return, above.
-aside-title = Changes set aside by the return
-aside-help = Returning to an earlier version removed them from the bot. For each one: go back to the content in place, or keep the change so that it is published again.
+publish-blocked-aside = Not possible yet: first decide on the changes set aside, above.
+aside-title = Changes set aside
+aside-help = Returning to an earlier version, or withdrawing a topic, took them out of the bot. For each one: go back to the content in place, or keep the change so that it is published again. For a withdrawn topic, going back also removes from your changes whatever only opens through it.
 aside-undo = Go back to the content in place
 aside-keep = Keep this change…
 aside-unnamed = A part of the bot
@@ -2431,3 +2477,137 @@ flows-who-stopped = The bot is stopped or unavailable: they see the contact form
 flows-who-off = No bot is shown to visitors on this server.
 flows-who-read = Page taken into account: { $v }
 flows-who-no-page = Unknown page: paths limited to certain pages are ignored.
+
+figures-title = Bot figures
+figures-intro = Whole weeks, Monday to Sunday (UTC). Numbers below 5 are hidden.
+figures-none = No visit is counted for these weeks.
+figures-next = The current week will show here from { $v }.
+figures-watch = Worth a look
+figures-watch-none = Nothing to report for these weeks.
+figures-watch-left = { $v } visits left
+figures-watch-team = { $v } visits went to the team after this answer
+figures-watch-left-masked = Often left (number hidden)
+figures-watch-team-masked = Often leads to the form (number hidden)
+figures-doubtful = doubtful
+figures-doubtful-why = A “doubtful” figure went, on one day, beyond what real visitors can do: probably a robot. Do not rely on it.
+figures-screen = Screen
+figures-seen = Visits
+figures-next-screen = Go on
+figures-done = Finish
+figures-team = Go to the form
+figures-left = Leave
+figures-requests = Requests received
+figures-not-offered = not applicable
+figures-read = Reading these figures
+figures-how = “Finish”: the person said “That solved it”, or sent their answer. “Leave”: they left the bot, or went back. After an answer, leaving may mean it was enough. Someone who goes back and then takes another way out counts for both.
+figures-trust = These figures are anonymous and reported by the browser: someone can distort them. They start again from zero when the bot goes online after an import.
+figures-ended-done = Finished in the bot
+figures-ended-team = To the form
+figures-ended-left = Left
+figures-ends = How visits end
+figures-ends-chart = Curves by week: visits finished, to the form, left. The numbers are below, in “All the numbers”.
+figures-week-of = Week of { $v }
+figures-week = Week of
+figures-path = The visitors’ path
+figures-path-how = The wider a ribbon, the more visits the screen it leads to had. The bar of a screen shows how people leave it.
+figures-path-thin = A thin line in the path: visits come from several screens, are below 5, or their number is doubtful.
+figures-visits = { $v ->
+    [one] { $v } visit
+   *[other] { $v } visits
+}
+figures-visits-few = fewer than 5 visits
+figures-more = { $v ->
+    [one] { $v } other branch
+   *[other] { $v } other branches
+}
+figures-masked = Hidden
+figures-all = All the numbers
+
+# Protections de la mise en ligne du bot (P5-T17)
+setting-bot_lockout_hours = Delay after an account change (hours)
+setting-bot_second_person = Approval by a second person
+bot-rules-title = Publishing the bot
+bot-rules-help = These two protections stop a stolen account from changing the bot without anyone noticing.
+bot-rules-owner-only = Only an owner can change them; an administrator can cancel a change that is waiting.
+bot-rules-lockout-help = After a passkey is added, a recovery code used, a role changed or a right given, the account waits this long before it can publish, resume, import or export the bot.
+bot-rules-second-help = Risky changes: link, image, question to the visitor, official procedure, language, flow, return to an old version. Whoever publishes alone can also resume the bot without a second administrator.
+bot-rules-always = For every publication
+bot-rules-risky = For risky changes
+bot-rules-agents = For risky changes, unless an administrator or an owner publishes
+bot-rules-never = Never: everyone publishes alone
+bot-rules-waiting = A change is waiting. It will start at this time:
+bot-rules-colon = :
+bot-rules-cancel = Cancel this change
+bot-rules-cancelled = Change cancelled: the current protections stay in place.
+bot-rules-confirm-title = Confirm the bot protections
+bot-rules-confirm-intro = Nothing is saved yet. Administrators and owners will get an email if sending is turned on, and will see it on the bot pages.
+bot-rules-when = Starts
+bot-rules-same = no change
+bot-rules-now = right away
+bot-rules-later = in 24 hours
+bot-rules-from = What becomes looser will start at this time:
+bot-rules-why-wait = This wait gives an administrator time to cancel if the request comes from a stolen account.
+bot-rules-alone = When someone publishes alone, nobody else can spot a wrong link or a mistake before visitors do.
+bot-rules-replaces = A change was already waiting: this one replaces it.
+bot-rules-confirm = Save these protections
+bot-rules-error = The protections were not saved. Try again.
+bot-rules-two-needed = Two people who can publish will always be needed, even to go back. A person working alone would be stuck.
+bot-rules-loosening = A protection of the bot is about to be loosened.
+bot-rules-see = See or cancel
+
+# Page « Réglages » (P2-T36a)
+hub-intro = Every setting, with its current state. Open a line to change it.
+hub-search = Find a setting
+hub-found = { $v ->
+    [0] No setting matches.
+    [one] { $v } setting found.
+   *[other] { $v } settings found.
+}
+hub-organisation = Organisation
+hub-team = Team and rights
+hub-requests = Requests
+hub-emails = Emails
+hub-visitors = What the public sees
+hub-data = Data retention
+hub-rules = Sharing rules and teams
+hub-targets = Response targets
+hub-target = First reply within { $v }, normal priority
+hub-form = Contact form
+hub-on-server = (set on the server)
+hub-online = Online
+hub-offline = Not online
+hub-routing-on = On
+hub-routing-off = Off
+hub-last-mail = Latest: { $v } (UTC)
+hub-no-mail = None
+hub-no-delay = No delay, the reply leaves at once
+hub-bot-stopped = Stopped or unavailable
+hub-on = On
+hub-off = Off
+hub-public = Public
+hub-help-preview = Visible, hidden from search engines
+hub-bot-example = Example bot
+hub-active = { $v } in use
+hub-people = { $v ->
+    [one] { $v } person
+   *[other] { $v } people
+}
+hub-languages = { $v ->
+    [0] None
+    [one] { $v } language
+   *[other] { $v } languages
+}
+settings-seconds = { $v ->
+    [one] { $v } second
+   *[other] { $v } seconds
+}
+public-title = Public site
+public-intro = What visitors find without signing in. A change applies right away; a browser can keep a page already open for 5 minutes.
+public-owner = Only an owner can open it to the public.
+public-help-off = Off: its pages do not exist
+public-help-preview = Preview: visible with the address, hidden from search engines
+public-help-public = Public: visible to everyone, search engines included
+public-help-hint = Only published articles are shown. Recommended: preview while you proofread, then public.
+public-help-see = View the help centre
+public-help-save = Save the help centre
+public-mode = Choose a state for the help centre.

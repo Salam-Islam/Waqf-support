@@ -15,6 +15,7 @@ use domain::bot::graph::walk::Origin;
 use domain::bot::{Label, Texts};
 use domain::history::possible_duplicate;
 use domain::inbox::{InboxView, neutralize_bidi, utc_day};
+use domain::quote::{shown_text, without_image_marks};
 use domain::richtext::{Block, Inline, authored_blocks, blocks};
 use domain::tag::TagLabels;
 use domain::{ConversationNumber, MessageId, Timestamp, limits};
@@ -67,6 +68,10 @@ struct Message {
     links: bool,
     /// Sous le bouton « ••• » : le reste du texte d'origine (signature, message cité), jamais mis en forme.
     rest: Option<String>,
+    /// Une bulle à montrer : le texte, ou la phrase qui dit qu'il n'y en a pas.
+    bubble: bool,
+    /// Du texte est caché sous « ••• » : le bouton se voit davantage que s'il n'ouvre que la version HTML (P1-T23).
+    cut: bool,
     /// Libellé du bouton « ••• », s'il a quelque chose à ouvrir (reste du texte ou version HTML).
     more: Option<&'static str>,
     has_html: bool,
@@ -132,8 +137,24 @@ pub(crate) fn initials(name: &str) -> String {
     letters().take(if latin { 2 } else { 1 }).flat_map(char::to_uppercase).collect()
 }
 
+/// Auteur d'un message, pour le regrouper : agent, note ou non, nom affiché, adresse.
+type Author = (Option<String>, bool, String, String);
+
 impl Message {
-    fn of(row: MessageRow) -> Self {
+    /// Réponse annulée : elle n'est jamais partie.
+    fn unsent(&self) -> bool {
+        self.delivery == Some("reply-cancelled")
+    }
+
+    /// Suite du même auteur le même jour, sans rien entre les deux (`joined`) : pas de nouvel en-tête. Une note ne se
+    /// regroupe ni avec une réponse du même agent, ni l'inverse.
+    fn group(&mut self, agent: Option<String>, joined: bool, previous: &mut Option<Author>) {
+        let author = Some((agent, self.note, self.author.clone(), self.from_address.clone()));
+        self.grouped = joined && self.day.is_none() && *previous == author && self.warnings.is_empty();
+        *previous = author;
+    }
+
+    fn of(row: MessageRow, files: &[store::attachments::ShownFile], plugged: bool) -> Self {
         let suspicion = |reason: &str| row.suspicion.iter().any(|s| s == reason);
         let warnings = [
             (row.sender_mismatch, "warn-sender-mismatch"),
@@ -143,7 +164,16 @@ impl Message {
             (suspicion("display_name_impersonation"), "warn-impersonation"),
             (row.from_junk, "warn-from-junk"),
         ];
-        let shown = row.new_text.as_deref().unwrap_or(&row.body);
+        let files: Vec<_> = files.iter().filter(|f| f.message_id == row.id).cloned().collect();
+        let inbound = row.kind == "inbound";
+        let new_text = row.new_text.as_deref().map(|kept| shown_text(&row.body, kept));
+        let shown = new_text.as_deref().unwrap_or(&row.body);
+        // Une image montrée sous le message n'a plus besoin de sa marque « [image: … ] » dans le texte (P1-T23).
+        let named = files.iter().filter(|_| inbound).map(|f| f.name.as_str());
+        let read = &without_image_marks(shown, named);
+        // Pas de bulle vide pour un texte fait de ces seules marques ; un email sans texte le dit toujours.
+        let bubble = !read.trim().is_empty() || shown.trim().is_empty();
+        let shown = read;
         // Gras et lien avec libellé : seulement dans un texte écrit par un agent (réponse P1-T19c, note P1-T10), jamais
         // dans un texte reçu.
         let note = row.kind == "internal_note";
@@ -151,7 +181,7 @@ impl Message {
         let lines: usize =
             blocks.iter().map(|(Block::Paragraph(l) | Block::Bullets(l) | Block::Numbered(l))| l.len()).sum();
         // Le reste : ce qui suit le texte nouveau quand il ouvre le message, sinon tout le texte d'origine.
-        let rest = row.new_text.as_deref().map(|new| match row.body.trim().strip_prefix(new.trim()) {
+        let rest = new_text.as_deref().map(|new| match row.body.trim().strip_prefix(new.trim()) {
             Some(after) => (after.trim().to_owned(), "conversation-show-quoted"),
             None => (row.body.clone(), "conversation-show-all"),
         });
@@ -162,7 +192,13 @@ impl Message {
             grouped: false,
             long: lines > limits::MESSAGE_FOLD_LINES || shown.chars().count() > limits::MESSAGE_FOLD_CHARS,
             links: warnings.is_empty(),
-            more: rest.as_ref().map(|(_, key)| *key).or(row.has_html.then_some("conversation-show-html")),
+            more: match &rest {
+                Some(_) if row.has_html => Some("conversation-show-original"),
+                Some((_, key)) => Some(key),
+                None => row.has_html.then_some("conversation-show-html"),
+            },
+            bubble,
+            cut: rest.is_some(),
             rest: rest.map(|(text, _)| text),
             blocks,
             id: row.id,
@@ -177,7 +213,7 @@ impl Message {
             delivery_failed: matches!(row.delivery.as_str(), "failed" | "unknown"),
             refresh: false,
             changes: Run::default(),
-            inbound: row.kind == "inbound",
+            inbound,
             note,
             mentioned: row.mentioned.iter().map(|name| neutralize_bidi(name)).collect(),
             initials: initials(&author),
@@ -194,10 +230,14 @@ impl Message {
                 _ => None,
             },
             warnings,
-            files: Vec::new(),
+            files: files.into_iter().map(|f| FileChip::of(f, plugged)).collect(),
         }
     }
 }
+
+// À côté des autres pages : les tests de sécurité lisent `src/` à plat. Module enfant, pour lire `Message`.
+#[path = "conversation_previous.rs"]
+pub(crate) mod previous;
 
 #[derive(Template)]
 #[template(path = "conversation.html")]
@@ -236,6 +276,8 @@ struct ConversationPage<'a> {
     trailing: Run,
     /// Messages plus anciens que ceux de la page ; le premier affiché sert de repère à leur lien.
     older: i64,
+    /// La personne a des demandes d'avant celle-ci : le fil propose de les lire au-dessus (P1-T23b).
+    earlier_requests: bool,
     /// La page montre une tranche ancienne : un lien ramène aux derniers messages.
     earlier: bool,
     /// Trop de pièces jointes pour une page : celles des messages les plus anciens ne sont pas listées (P1-T7c1).
@@ -680,17 +722,9 @@ pub(crate) async fn page(
             // Seul l'auteur d'une réponse peut l'annuler (F-MAIL-OUT-4) : le bouton n'est offert qu'à lui.
             let own = me.is_some() && row.author_agent_id == me;
             let agent = row.author_agent_id.clone();
-            let mut message = Message::of(row);
-            let of_message = files.files.iter().filter(|f| f.message_id == message.id).cloned();
-            message.files = of_message.map(|f| FileChip::of(f, plugged)).collect();
+            let mut message = Message::of(row, &files.files, plugged);
             message.day = days.mark(row_at_us, &message.at);
-            // Une note ne se regroupe ni avec une réponse du même agent, ni l'inverse : elle garde son en-tête.
-            let author = Some((agent, message.note, message.author.clone(), message.from_address.clone()));
-            message.grouped = between.lines.is_empty()
-                && message.day.is_none()
-                && previous_author == author
-                && message.warnings.is_empty();
-            previous_author = author;
+            message.group(agent, between.lines.is_empty(), &mut previous_author);
             message.changes = between;
             // Marche parallèle (P2-T10a) : le renvoi serait refusé, il n'est pas offert.
             message.resend &= me.is_some() && !head.parallel;
@@ -728,6 +762,7 @@ pub(crate) async fn page(
         let query = uri.query().unwrap_or_default();
         crate::done::read(query, prefix, &number, &head.status, assignee, &t.me, &t.head)
     });
+    let earlier_requests = matches!(recent, Some(AddressRequests::Listed { earlier: true, .. }));
     let (recent, others_open_total, others_hidden) = match recent {
         Some(AddressRequests::Listed { created_us, in_progress, requests, .. }) => {
             let this = (Timestamp::from_unix_micros(created_us).ok(), head.subject.as_str());
@@ -796,6 +831,7 @@ pub(crate) async fn page(
             messages,
             trailing,
             older,
+            earlier_requests,
             earlier,
             files_truncated: files.truncated,
             reply_version,

@@ -161,7 +161,7 @@ pub(crate) async fn page(
         };
         let changes = sheet.changes.into_iter().filter(|change| Some(change.of) == aside.of);
         // Cette page garde le changement : elle ne propose pas de l'annuler.
-        let changes = changes.map(|change| Change { take: None, ..change }).collect();
+        let changes = changes.map(|change| Change { take: None, alone: None, ..change }).collect();
         render(&Page {
             purpose: "bot_confirm",
             aside,
@@ -347,7 +347,7 @@ mod tests {
         let button = Discarded { button: Some(1), lang: Some("ar".to_owned()), ..mark("text") };
         let changed = |id: u32| -> R<Change> {
             let (of, title) = (Target::Block(BlockId::new(id)?), format!("Bloc {id}"));
-            Ok(Change { of, title, state: "bot-log-changed", lines: Vec::new(), quiet: "", take: None })
+            Ok(Change { of, title, state: "bot-log-changed", lines: Vec::new(), quiet: "", take: None, alone: None })
         };
         let undo = false;
         let waiting = [

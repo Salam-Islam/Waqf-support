@@ -106,8 +106,8 @@ async fn ac_p2_t24_only_d18_reads_the_journal() -> R {
     ] {
         let (_, cookie) = signed_in(&pool, role, role).await?;
         assert_eq!(open(&app, "/admin/audit", &cookie, "fr").await?.0, expected, "{role}");
-        let nav = open(&app, "/inbox", &cookie, "fr").await?.1;
-        assert_eq!(nav.contains("href=\"/admin/audit\""), expected == StatusCode::OK, "lien pour {role}");
+        let (status, home) = open(&app, "/admin", &cookie, "fr").await?;
+        assert_eq!((status, home.contains("href=\"/admin/audit\"")), (expected, expected == StatusCode::OK), "{role}");
     }
     let out = open(&app, "/admin/audit", "", "fr").await?.0;
     assert_eq!(out, StatusCode::SEE_OTHER);
@@ -223,7 +223,7 @@ const NOT_ACTIONS: [&str; 8] = [
     "youtu.be",               // site de vidéos
 ];
 /// Fins de noms de fichiers et de domaines.
-const NOT_CODES: [&str; 8] = ["html", "toml", "json", "jsonl", "css", "list", "org", "com"];
+const NOT_CODES: [&str; 9] = ["html", "toml", "json", "jsonl", "css", "rs", "list", "org", "com"];
 
 fn is_code(text: &str) -> bool {
     let segment = |s: &str| {

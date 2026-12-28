@@ -99,7 +99,7 @@ pub(crate) async fn options(
         tracing::error!("aléa secret indisponible : enrôlement impossible");
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
-    let Ok((challenge, registration)) =
+    let Ok((mut challenge, registration)) =
         state.webauthn.start_passkey_registration(user, inv.email().as_str(), name.as_str(), None)
     else {
         tracing::error!("webauthn : options d'enrôlement impossibles");
@@ -110,6 +110,7 @@ pub(crate) async fn options(
         tracing::warn!("trop d'enrôlements en cours : demande refusée");
         return crate::login::translated(&state, &headers, StatusCode::SERVICE_UNAVAILABLE, "invitation-busy");
     }
+    challenge.public_key.rp.name = state.i18n.negotiate(&headers).app_name();
     no_store(Json(challenge).into_response())
 }
 

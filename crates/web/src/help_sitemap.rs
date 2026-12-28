@@ -24,7 +24,7 @@ const END: &str = "</urlset>\n";
 
 /// `GET /robots.txt`.
 pub(crate) async fn robots(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let rules = match state.help.mode {
+    let rules = match state.help_center() {
         HelpCenter::Public => {
             format!("User-agent: *\nAllow: /\n\nSitemap: {}/sitemap.xml\n", state.settings.public_origin.as_str())
         }
@@ -35,7 +35,7 @@ pub(crate) async fn robots(State(state): State<AppState>, headers: HeaderMap) ->
 
 /// `GET /sitemap.xml`.
 pub(crate) async fn sitemap(State(state): State<AppState>, headers: HeaderMap, peer: Peer) -> Response {
-    if state.help.mode != HelpCenter::Public {
+    if state.help_center() != HelpCenter::Public {
         return StatusCode::NOT_FOUND.into_response();
     }
     guarded(&state, &headers, peer, "", read(&state), |map| tagged(&headers, map, "application/xml")).await

@@ -25,6 +25,11 @@
   --prudence-trait: #B0740C;
   --ia: #0A5F6B;
   --ia-fond: #E3F3F3;
+  --vue-fini: #0E9C82;
+  --vue-equipe: #2743B8;
+  --vue-parti: #D9601F;
+  --vue-suite: #C9CDDA;
+  --vue-ruban: #E4E8F6;
   --fait: #2B6536;
   --fait-fond: #E0F0E1;
   --equipe: #7A2B5E;
@@ -92,6 +97,11 @@
     --prudence-trait: #C4861A;
     --ia: #86D3DB;
     --ia-fond: #173A40;
+    --vue-fini: #12A58B;
+    --vue-equipe: #7088FF;
+    --vue-parti: #DD6A2C;
+    --vue-suite: #4A5270;
+    --vue-ruban: #2C3553;
     --fait: #9BD3A3;
     --fait-fond: #213A28;
     --equipe: #EBAFD3;
@@ -245,21 +255,16 @@ bdi { overflow-wrap: anywhere; }
 .rail :is(.rail-vues, .rail-pages) { display: flex; flex-direction: column; gap: 2px; }
 .rail-pages { margin-block-start: var(--u2); border-block-start: 1px solid var(--nuit-2); padding-block-start: var(--u2); }
 .rail-lien { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; box-sizing: border-box; min-block-size: 52px; padding: var(--u1) 2px; border-radius: var(--angle-ligne); line-height: 1.25; text-align: center; list-style: none; cursor: pointer; }
-.rail-lien::-webkit-details-marker { display: none; }
 .rail-lien .icon { inline-size: 20px; block-size: 20px; stroke-width: 1.3; }
-.rail-lien:hover, .rail-lien[aria-current], details[open] > .rail-lien { background: var(--nuit-2); color: var(--sur-nuit); }
+.rail-lien:hover, .rail-lien[aria-current] { background: var(--nuit-2); color: var(--sur-nuit); }
 .rail-lien[aria-current] { font-weight: var(--gras-titre); }
 .rail-lien .count { position: absolute; inset-block-start: 4px; inset-inline-start: calc(50% + 8px); min-inline-size: 17px; box-sizing: border-box; margin: 0; padding: 0 var(--u1); border-radius: var(--angle-signe); background: var(--sur-nuit-2); color: var(--nuit); font-size: var(--t-11); font-weight: var(--gras-titre); line-height: 16px; }
 .rail-pied { display: flex; flex-direction: column; gap: var(--u1); margin-block-start: auto; }
 .rail-clavier { display: flex; justify-content: center; gap: var(--u1); }
 .rail-clavier > .icon-button { inline-size: 32px; block-size: 28px; color: inherit; }
 .rail-clavier > .icon-button:hover, .rail .profile-menu > summary:hover, .rail .profile-menu:is([open], :has(> [aria-current])) > summary { background: var(--nuit-2); color: var(--sur-nuit); }
-.reglages { position: relative; }
-.rail-menu { position: absolute; z-index: var(--z-flotte); inset-block-end: 0; inset-inline-start: calc(100% + var(--u2)); min-inline-size: 12rem; padding: var(--u1); border: 1px solid var(--trait-doux); border-radius: var(--angle-ligne); background: var(--papier); box-shadow: var(--ombre); color: var(--encre); font-size: var(--t-13); }
-.rail-menu a { display: flex; align-items: center; gap: var(--u2); min-block-size: 32px; padding: 0 var(--u2); border-radius: var(--angle); }
-.rail-menu a:hover { background: var(--lettre); }
-.rail-menu a[aria-current], .profile-lien a[aria-current] { font-weight: var(--gras-titre); }
-.rail .rail-menu a:focus-visible, .rail .profile-choices :is(a, button):focus-visible { outline-color: var(--action); }
+.profile-lien a[aria-current] { font-weight: var(--gras-titre); }
+.rail .profile-choices :is(a, button):focus-visible { outline-color: var(--action); }
 .profile-choices .profile-lien { margin-block: var(--u1) 0; padding: var(--u1) 0 0; border-block-start: 1px solid var(--trait-doux); font-size: inherit; }
 .profile-lien a { display: flex; align-items: center; min-block-size: 2rem; padding-inline: var(--u2); border-radius: var(--angle); color: var(--encre); }
 .profile-lien a:hover { background: var(--lettre); }
@@ -337,9 +342,8 @@ bdi { overflow-wrap: anywhere; }
   .rail > .lattice, .screen:not(.demande, .ouverte) #volet-fold, .sans-volet { display: none; }
   .rail-clavier { display: flex; }
   /* Les menus s'ouvrent sous toute la navigation : elle peut tenir sur trois lignes, leur bouton être n'importe où. Des lignes de 44 px, pour le doigt. */
-  :is(.rail > *, .rail .reglages, .rail .profile-menu) { position: static; }
-  .rail-menu, .rail .profile-choices { inset-block: calc(100% + var(--u1)) auto; inset-inline: var(--u2); }
-  .rail-menu a { min-block-size: 44px; }
+  :is(.rail > *, .rail .profile-menu) { position: static; }
+  .rail .profile-choices { inset-block: calc(100% + var(--u1)) auto; inset-inline: var(--u2); }
   .plie .rail :is(.rail-pages, .rail-pied) { display: none; }
   .liste { flex: 1; inline-size: auto; border: 0; }
   .screen:not(.demande, .ouverte, .seule) .volet { min-block-size: 100dvh; }
@@ -408,12 +412,22 @@ bdi { overflow-wrap: anywhere; }
 .menu-choix button { inline-size: 100%; padding: 0 10px; border: 0; border-radius: var(--angle); background: none; color: var(--encre); font-size: var(--t-13); font-weight: var(--gras-texte); text-align: start; }
 .menu-choix .menu-fin { margin-block-start: var(--u1); }
 .menu-choix button:hover { background: var(--lettre); }
-.warnings.history { margin-block-start: var(--u3); }
 .thread { display: flex; flex-direction: column; gap: var(--u4); }
 .thread-note, .day, .change, .changes { margin: 0; color: var(--encre-3); font-size: var(--t-12); }
-.change, .changes { padding-inline-start: calc(var(--u9) + var(--u3)); overflow-wrap: anywhere; }
+/* Jours et événements au milieu : ils ne parlent pour personne (P1-T23). */
+.day, .change, .changes { text-align: center; overflow-wrap: anywhere; }
+.day { margin-block-start: var(--u3); font-weight: var(--gras-nom); }
 .changes > summary { cursor: pointer; }
-.changes .change, .changes .day { padding-inline-start: 0; margin-block-start: var(--u3); }
+.changes .change, .changes .day { margin-block-start: var(--u3); }
+/* Échanges précédents de la personne (P1-T23b), au-dessus de la demande : un titre entre deux traits ouvre chacun. */
+.avant, .avant-demande { display: flex; flex-direction: column; gap: var(--u4); }
+.avant-plus { margin: 0; text-align: center; }
+.avant h2, .avant-ici { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--u1) var(--u2); margin: var(--u3) 0 0; color: var(--encre-3); font-size: var(--t-12); font-weight: var(--gras-texte); overflow-wrap: anywhere; }
+/* Le titre reste en vue pendant qu'on lit son échange : on sait toujours laquelle, et si son adresse est confirmée. */
+.avant h2 { position: sticky; inset-block-start: calc(-1 * var(--u5)); z-index: 1; margin: 0; padding-block: var(--u2); background: var(--papier); }
+.avant h2 > a { font-size: var(--t-13); font-weight: var(--gras-nom); }
+.avant :is(h2, .avant-ici)::before, .avant :is(h2, .avant-ici)::after { content: ""; flex: 1 1 0; border-block-start: 1px solid var(--trait-doux); }
+.avant:not(:has(.avant-demande)) .avant-ici { display: none; }
 /* Réponses données au bot avant d'écrire (P5-T15d), en tête du fil, alignées sur le texte des messages. */
 .au-bot { display: flex; flex-direction: column; gap: var(--u2); padding-inline-start: calc(var(--u9) + var(--u3)); color: var(--encre-3); font-size: var(--t-12); overflow-wrap: anywhere; }
 .au-bot :is(h2, p, dl, dd) { margin: 0; }
@@ -421,16 +435,37 @@ bdi { overflow-wrap: anywhere; }
 .au-bot dl { display: flex; flex-direction: column; gap: var(--u2); }
 .au-bot dt { font-size: var(--t-13); }
 .au-bot dd { color: var(--encre); font-size: var(--t-15); line-height: 1.6; white-space: pre-line; }
-/* Message : tous du même côté, initiales puis nom et heure, texte sur un fond : ivoire pour le contact, lapis clair pour
-   l'équipe, safran pour une note interne. */
+/* Message : nom et heure, puis le texte sur un fond : ivoire pour le contact, lapis clair pour l'équipe, safran pour une
+   note interne. */
 .message { display: grid; grid-template-columns: var(--u9) minmax(0, 1fr); column-gap: var(--u3); }
-.message-main { grid-column: 2; display: flex; flex-direction: column; gap: var(--u1); min-inline-size: 0; }
+.message-main { grid-column: 2; display: flex; flex-direction: column; align-items: flex-start; gap: var(--u1); min-inline-size: 0; }
+/* Un fil de discussion (P1-T23) : le contact au début de la ligne, nous à la fin, chaque bulle à la largeur de son texte. */
+.message:not(.message-inbound) { grid-template-columns: minmax(0, 1fr); }
+.message:not(.message-inbound) > .avatar { display: none; }
+.message:not(.message-inbound) > .message-main { grid-column: 1; align-items: flex-end; }
+.enveloppe { position: relative; box-sizing: border-box; max-inline-size: min(35rem, 100% - var(--u9)); }
+.enveloppe:has(> .more[open]) { inline-size: 100%; }
+.enveloppe > .bubble { inline-size: fit-content; max-inline-size: 100%; box-sizing: border-box; }
+.message-main > .warnings { max-inline-size: 35rem; }
+/* Suite du même auteur : collée à la précédente, l'heure à côté de la bulle. */
+.message-grouped { margin-block-start: calc(-1 * var(--u2)); }
+.message-grouped > .message-main { display: grid; grid-template-columns: minmax(0, auto) auto; justify-content: start; align-items: end; }
+.message-grouped > .message-main:has(.more[open]) { grid-template-columns: minmax(0, 1fr) auto; }
+.message-grouped > .message-main > * { grid-column: 1 / -1; }
+.message-grouped > .message-main > .enveloppe { grid-area: 1 / 1; max-inline-size: 35rem; }
+.message-grouped > .message-main > .message-meta { grid-area: 1 / 2; margin-inline-start: var(--u9); }
+.message-grouped:not(.message-inbound) > .message-main { grid-template-columns: auto minmax(0, auto); justify-content: end; }
+.message-grouped:not(.message-inbound) > .message-main > .enveloppe { grid-area: 1 / 2; }
+.message-grouped:not(.message-inbound) > .message-main > .message-meta { grid-area: 1 / 1; margin-inline: 0 var(--u1); }
 .message .avatar { inline-size: var(--u9); block-size: var(--u9); background: var(--action-fond); color: var(--action-fort); font-size: var(--t-12); }
 .message-inbound .avatar { background: var(--trait-doux); color: var(--encre); }
 .note .avatar { background: var(--prudence-fond); color: var(--prudence); }
 .message-grouped .message-meta > bdi { display: none; }
-.bubble { padding: var(--u3) 15px; border-radius: var(--angle-ligne); background: var(--action-fond); font-size: var(--t-15); line-height: 1.6; overflow-wrap: anywhere; }
+.bubble { padding: 9px 14px; border-radius: var(--angle-bloc); background: var(--action-fond); font-size: var(--t-15); line-height: 1.6; overflow-wrap: anywhere; }
 .message-inbound .bubble { background: var(--lettre); }
+/* Le coin vers son auteur est net, sauf dans une suite. */
+.message-inbound:not(.message-grouped) .bubble { border-start-start-radius: var(--angle-signe); }
+.message:not(.message-inbound, .message-grouped) .bubble { border-start-end-radius: var(--angle-signe); }
 .note .bubble { background: var(--prudence-fond); }
 .note-mot { display: inline-flex; align-items: center; gap: var(--u1); color: var(--prudence); font-weight: var(--gras-nom); }
 .note-mot .icon { inline-size: 13px; block-size: 13px; }
@@ -439,7 +474,10 @@ bdi { overflow-wrap: anywhere; }
 .pj { display: flex; flex-wrap: wrap; gap: var(--u2) var(--u4); margin: var(--u2) 0 0; padding: 0; list-style: none; color: var(--encre-2); font-family: var(--outil); font-size: var(--t-13); }
 .pj li { display: flex; flex-wrap: wrap; align-items: last baseline; gap: var(--u1) var(--u2); min-inline-size: 0; }
 .pj a { display: inline-flex; flex-direction: column; gap: var(--u1); color: var(--action); }
-.pj img { display: block; max-inline-size: 160px; max-block-size: 120px; border: 1px solid var(--trait-doux); border-radius: var(--angle); background: var(--lettre); }
+.message:not(.message-inbound) .pj { justify-content: flex-end; }
+.message:not(.message-inbound) .pj li:has(img) { align-items: flex-end; }
+.pj img { display: block; max-inline-size: min(260px, 100%); max-block-size: 200px; border: 1px solid var(--trait-doux); border-radius: var(--angle); background: var(--lettre); }
+.pj li:has(img) { flex-direction: column; align-items: flex-start; }
 .pj bdi { overflow-wrap: anywhere; }
 :is(.pj-taille, .pj-etat) { color: var(--encre-3); font-size: var(--t-12); }
 .note-form textarea { max-block-size: 25vh; margin: 0; }
@@ -451,7 +489,7 @@ bdi { overflow-wrap: anywhere; }
 .note-mentions [aria-selected="true"] { background: var(--prudence-fond); color: var(--encre); font-weight: var(--gras-nom); }
 #note-status { margin: 0; padding: 0 var(--u4) var(--u3); color: var(--alerte); font-size: var(--t-13); }
 #note-status:empty { display: none; }
-.bubble pre { margin: 0; color: var(--encre-2); font-family: var(--outil); font-size: var(--t-13); }
+.more pre { margin: 0; color: var(--encre-2); font-family: var(--outil); font-size: var(--t-13); }
 .rich { display: flex; flex-direction: column; gap: 0.625rem; }
 .rich :is(p, ul, ol) { margin: 0; }
 .rich strong { font-weight: 600; }
@@ -462,20 +500,30 @@ bdi { overflow-wrap: anywhere; }
 .rich-toggle { display: inline-flex; align-items: center; min-block-size: 1.75rem; margin: 0.25rem 0 0; color: var(--accent); font-family: var(--outil); font-size: var(--t-13); font-weight: 500; text-decoration: underline; cursor: pointer; }
 .rich-toggle:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
 .rich-toggle:has(:checked) .when-closed, .rich-toggle:not(:has(:checked)) .when-open { display: none; }
+/* « ••• » à côté de la bulle, sans prendre de ligne ; ouvert, l'email d'origine se déplie dessous (P1-T23). */
 .more { font-family: var(--outil); font-size: var(--t-13); }
-.more:not(:first-child) { margin-block-start: 0.625rem; }
-.more > summary { display: inline-flex; align-items: center; gap: 0.375rem; min-block-size: 1.75rem; padding: 0 0.625rem; border: 1px solid var(--line); border-radius: var(--angle); color: var(--muted); cursor: pointer; }
-.more[open] > summary { margin-block-end: 0.5rem; }
+.more > summary { position: absolute; inset-block-start: 7px; inset-inline-start: calc(100% + var(--u1)); display: flex; align-items: center; justify-content: center; inline-size: 28px; min-block-size: 24px; padding: 0; border-radius: var(--angle); color: var(--encre-3); list-style: none; cursor: pointer; }
+.more > summary::-webkit-details-marker { display: none; }
+.more-cut > summary { background: var(--trait-doux); color: var(--encre-2); }
+.more > summary:hover, .more[open] > summary { background: var(--action-fond); color: var(--action-fort); }
+.enveloppe:not(:has(> .bubble)) > .more > summary { position: static; }
+.more > :not(summary) { margin-block-start: var(--u2); }
+.more iframe { display: block; border-color: var(--trait-doux); border-radius: var(--angle-ligne); resize: vertical; overflow: auto; }
 .warnings { box-sizing: border-box; padding: 0.375rem 0.75rem; border: 1px solid var(--warn-line); border-radius: 0.375rem; background: var(--warn-bg); color: var(--warn-text); font-size: 0.875rem; overflow-wrap: anywhere; }
 .warnings p { margin: 0; }
 .history ul { margin: 0.25rem 0 0; padding-inline-start: 1.25rem; }
 /* Bandeau des autres demandes : replié sur une ligne, déplié au clic (retest du 16 déc. : neuf lignes cachaient le fil). */
 .history > summary { cursor: pointer; }
-.history > summary::before { content: "\26A0\FE0E"; content: "\26A0\FE0E" / ""; margin-inline-end: 0.375em; }
 .history > summary .badge { margin-inline-start: 0.375em; }
 .history .history-note::before { content: none; }
 .warnings p::before { content: "\26A0\FE0E"; content: "\26A0\FE0E" / ""; margin-inline-end: 0.375em; }
+.message-main > .warnings { padding: 3px 10px; border: 0; font-size: var(--t-13); }
+/* Autres demandes de la personne : une information, pas une alerte (P1-T23). */
+details.history { padding: var(--u1) var(--u3); border: 0; background: var(--lettre); color: var(--encre-2); font-size: var(--t-13); }
 .badge-delivery { color: var(--ok); font-weight: 500; }
+/* Annulée : jamais partie, elle ne ressemble pas à une réponse envoyée. */
+.message-unsent .badge-delivery { color: var(--encre-2); }
+.message-unsent .bubble { background: none; border: 1px dashed var(--trait); color: var(--encre-2); }
 .message-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--u2); margin: 0; color: var(--encre-3); font-size: var(--t-12); overflow-wrap: anywhere; }
 .message-meta > bdi { color: var(--encre-2); font-weight: var(--gras-nom); }
 .message-channel { display: inline-flex; align-items: center; gap: 0.25rem; }
@@ -614,6 +662,7 @@ bdi { overflow-wrap: anywhere; }
   .conv-header, .fil, .saisie { padding-inline: var(--u4); }
   .demande > main { display: flex; flex-direction: column; }
   .fil, .saisie { flex: none; overflow: visible; }
+  .avant h2 { inset-block-start: 0; }
   .reply-bar { position: static; }
   .fiche[open] { position: fixed; inset: 0; z-index: var(--z-flotte); inline-size: auto; }
   .fiche[open] > summary { position: fixed; }
@@ -861,6 +910,7 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .page-tete .back { margin: 0 0 var(--u1); }
 /* `relative` : un texte caché dans une cellule défile avec le tableau, il n'élargit pas la page. */
 .reglages-form input[type="number"] { inline-size: min(8rem, 100%); }
+.reglages-form select { max-inline-size: 100%; }
 .tableau { position: relative; overflow-x: auto; }
 .tableau bdi { overflow-wrap: break-word; }
 /* Semaines en colonnes (`/reports`) : l'intitulé reste en vue pendant que les semaines défilent. */
@@ -1157,6 +1207,7 @@ div[data-boutons] > [data-change=add] { margin-block-start: var(--u3); }
 /* Sans bloc choisi, un titre ; avec, le choix entre les deux. */
 /* La fenêtre du visiteur, posée sur la table. */
 .visiteur iframe { flex: 1; box-sizing: border-box; inline-size: calc(100% - 2 * var(--u4)); min-block-size: 0; margin: var(--u4); border: var(--trait-l) solid var(--trait); border-radius: var(--angle-bloc); background: var(--papier); }
+.visiteur > .button { justify-content: center; margin: 0 var(--u4) var(--u4); }
 .etabli:has(> .reglage:not([hidden])) > .visiteur { display: none; }
 /* Écran moyen : une seule rangée en tête, et la carte ne cache pas les sorties du bloc ouvert. */
 @media (min-width: 60rem) and (max-width: 77rem) {
@@ -1263,3 +1314,63 @@ div[data-boutons] > [data-change=add] { margin-block-start: var(--u3); }
 .qui-reponse dd { margin: 0 0 var(--u3); font-size: var(--t-14); overflow-wrap: anywhere; }
 .qui-reponse :is(dd > span, p) { color: var(--encre-2); font-size: var(--t-13); }
 .qui-reponse p { margin: 0; overflow-wrap: anywhere; }
+
+/* Chiffres du bot (P5-T8b2) : la couleur d'une issue est la même dans la courbe, la barre et la légende, toujours nommée à côté. */
+.part-visites { --part: var(--encre-2); }
+.part-suite { --part: var(--vue-suite); }
+.part-fini { --part: var(--vue-fini); }
+.part-equipe { --part: var(--vue-equipe); }
+.part-parti { --part: var(--vue-parti); }
+.part-masque { --part: var(--trait-doux); }
+.corps:has(> .bilan) > * { max-inline-size: 72rem; }
+.bilan { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--u2) var(--u8); align-items: center; margin-block: var(--u5) var(--u6); }
+.bilan h2 { margin: 0; font-size: 28px; font-weight: var(--gras-titre); line-height: 1.25; }
+.mesures { display: flex; flex-wrap: wrap; gap: var(--u2) var(--u8); margin: var(--u3) 0 var(--u5); padding: 0; color: var(--encre-2); font-size: var(--t-14); list-style: none; }
+.mesures b { color: var(--encre); font-size: var(--t-20); font-weight: var(--gras-titre); }
+.mesures span { color: var(--encre-3); }
+.courbe { display: block; inline-size: 100%; block-size: 44px; }
+:is(.courbe, .trace) path { fill: none; stroke: var(--part); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.courbe .points { stroke-width: 4; }
+.trace .points { stroke-width: 7; }
+.trace .lignes { stroke: var(--trait-doux); stroke-width: 1; }
+[dir="rtl"] :is(.courbe, .trace > svg, .barre) { transform: scaleX(-1); }
+.legende { display: flex; flex-wrap: wrap; gap: var(--u1) var(--u5); margin: var(--u2) 0 var(--u4); padding: 0; color: var(--encre-2); font-size: var(--t-13); list-style: none; }
+.legende li::before, .mesures li::before { content: ""; display: inline-block; inline-size: 10px; block-size: 10px; margin-inline-end: 6px; border-radius: 3px; background: var(--part); }
+.graphique { display: flex; gap: var(--u2); padding-block: var(--u2) 44px; }
+.echelle { display: flex; flex-direction: column; justify-content: space-between; margin-block: -0.6em; color: var(--encre-3); font-size: var(--t-12); line-height: 1.2; text-align: end; font-variant-numeric: tabular-nums; }
+.trace { position: relative; flex: 1; min-inline-size: 0; block-size: 220px; }
+.trace > svg { display: block; inline-size: 100%; block-size: 100%; overflow: visible; }
+.trace > ol { position: absolute; inset: 0; display: flex; margin: 0; padding: 0; list-style: none; }
+.trace > ol > li { position: relative; flex: 1; min-inline-size: 0; }
+.trace > ol > li > span { position: absolute; inset-block-start: calc(100% + var(--u2)); inset-inline: 0; color: var(--encre-3); font-size: var(--t-12); line-height: 1.3; text-align: center; }
+.trace > ol > li:hover::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: 50%; border-inline-start: 1px solid var(--trait); }
+.releve { position: absolute; z-index: var(--z-flotte); inset-block-start: 0; inset-inline-start: calc(50% + var(--u2)); display: none; padding: var(--u2) var(--u3); border: 1px solid var(--trait-doux); border-radius: var(--angle-ligne); background: var(--papier); box-shadow: var(--ombre); font-size: var(--t-13); white-space: nowrap; pointer-events: none; }
+.trace > ol > li:hover > .releve { display: block; }
+.trace > ol > li:nth-child(n+3):nth-last-child(-n+7) > .releve { inset-inline: auto calc(50% + var(--u2)); }
+.releve p { margin: 0; color: var(--encre-2); }
+.releve b { color: var(--encre); font-weight: var(--gras-titre); }
+.releve [class]::before { content: ""; display: inline-block; inline-size: 12px; margin-inline-end: 6px; border-block-start: 3px solid var(--part); vertical-align: middle; }
+.chemin { display: block; margin-block: var(--u2) var(--u6); }
+.chemin > path { fill: none; stroke: var(--vue-ruban); }
+.chemin > path[stroke-width="1"] { stroke: var(--trait); }
+.etape { box-sizing: border-box; display: flex; flex-direction: column; block-size: 100%; padding: 10px var(--u3); border: 1px solid var(--trait-doux); border-radius: var(--angle-ligne); background: var(--papier); font-size: var(--t-12); }
+.etape a { flex: none; overflow: hidden; color: var(--encre); font-size: var(--t-13); font-weight: var(--gras-nom); text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
+.etape a:is(:hover, :focus-visible) { color: var(--action); text-decoration: underline; }
+.etape a:focus-visible { outline-offset: -2px; }
+.etape:hover { border-color: var(--action); }
+.etape > span { color: var(--encre-2); }
+.barre { display: block; flex: none; inline-size: 100%; block-size: 10px; margin-block-start: auto; border-radius: 3px; }
+.barre rect { fill: var(--part); stroke: var(--papier); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.a-regarder { margin: 0; padding: 0; list-style: none; }
+.a-regarder > li { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: var(--u1) var(--u5); align-items: center; padding-block: var(--u3); border-block-start: 1px solid var(--trait-doux); }
+.a-regarder .hint { display: block; }
+.a-regarder .barre { block-size: 18px; margin: 0; }
+section > .barre { block-size: 28px; margin-block-start: var(--u3); border-radius: var(--angle-ligne); }
+.lecture { color: var(--encre-2); font-size: var(--t-13); }
+.lecture p { max-inline-size: 42rem; }
+@media (max-width: 47.9375rem) {
+  .trace > ol:has(> :nth-child(5)) > li > span { inset-inline: -24px; white-space: nowrap; }
+  .trace > ol:has(> :nth-child(5)) > li:not(:nth-child(4n+2)) > span { display: none; }
+  .a-regarder > li, .bilan { grid-template-columns: minmax(0, 1fr); }
+}
+@media (forced-colors: active) { :is(.barre rect, .courbe path, .trace path, .chemin > path, .legende li::before, .mesures li::before) { forced-color-adjust: none; } }

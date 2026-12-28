@@ -24,11 +24,12 @@ use store::service_settings::{
 };
 use store::sessions::ReauthPurpose;
 
+use crate::admin_home::spoken;
 use crate::inbox::Nav;
 use crate::login::refused;
 use crate::reauth::presented;
 use crate::session::Signed;
-use crate::{AppState, assets, i18n, no_store, render, with_nav};
+use crate::{AppState, admin_bot_rules, assets, i18n, no_store, render, with_nav};
 
 const EVERYDAY: &[Field; 10] = &Everyday::FIELDS;
 const LASTING: &[Field; 3] = &Lasting::FIELDS;
@@ -55,14 +56,16 @@ struct Sign {
 }
 
 /// Clé de traduction du libellé d'un réglage.
-fn label(name: &str) -> String {
+pub(crate) fn label(name: &str) -> String {
     format!("setting-{name}")
 }
 
 /// Message au-dessus d'un formulaire : sa clé, et le réglage dont il parle.
 #[derive(Clone, Copy)]
-enum Notice {
+pub(crate) enum Notice {
     Saved,
+    /// Assouplissement des protections du bot annulé (P5-T17).
+    BotKept,
     Unchanged,
     Stale,
     Wrong(SettingError),
@@ -74,6 +77,7 @@ impl Notice {
     fn text(self, tr: &i18n::Tr<'_>) -> String {
         match self {
             Notice::Saved => tr.msg("settings-saved"),
+            Notice::BotKept => tr.msg("bot-rules-cancelled"),
             Notice::Unchanged => tr.msg("settings-unchanged"),
             Notice::Stale => tr.msg("settings-stale"),
             Notice::Wrong(SettingError::OutOfRange(name)) => tr.with("settings-out-of-range", tr.msg(&label(name))),
@@ -123,7 +127,8 @@ struct SettingsPage<'a> {
     signature_version: i64,
     signatures: Vec<Sign>,
     signature_max: usize,
-    /// La personne peut changer ce qui ferme ou supprime (D20).
+    bot: admin_bot_rules::Section,
+    /// La personne peut changer les réglages sensibles (D20) : fermeture, suppression, protections du bot.
     owner: bool,
 }
 
@@ -189,16 +194,24 @@ fn shown<const N: usize>(fields: &'static [Field; N], values: [u32; N]) -> [Stri
 
 /// Ce que la page montre à la place des valeurs en vigueur : la saisie refusée d'un formulaire.
 #[derive(Default)]
-struct Draft {
+pub(crate) struct Draft {
     /// Version de la page qui a envoyé la saisie : corriger un champ ne doit pas effacer le changement d'un collègue.
     seen: Option<i64>,
     everyday: Option<[String; 10]>,
     lasting: Option<[String; 3]>,
     /// Version vue et saisie des signatures.
     signatures: Option<(i64, [String; 3])>,
+    /// Durée et accord (protections du bot).
+    bot: Option<(String, String)>,
 }
 
-async fn show(
+impl Draft {
+    pub(crate) fn bot(hours: String, second: String) -> Self {
+        Self { bot: Some((hours, second)), ..Self::default() }
+    }
+}
+
+pub(crate) async fn show(
     state: &AppState,
     headers: &HeaderMap,
     principal: &Principal,
@@ -221,6 +234,10 @@ async fn show(
             let typed = draft.signatures.unwrap_or_else(|| (current, signed.texts().map(|t| t.unwrap_or("").into())));
             ((typed.1, typed.0), routing)
         }
+        Err(error) => return internal(&error),
+    };
+    let bot = match admin_bot_rules::section(state, draft.bot).await {
+        Ok(bot) => bot,
         Err(error) => return internal(&error),
     };
     let wrong = notice.and_then(Notice::wrong);
@@ -268,6 +285,7 @@ async fn show(
             signature_version,
             signatures,
             signature_max: limits::TEAM_SIGNATURE_MAX_CHARS,
+            bot,
             owner,
         })
     })
@@ -370,15 +388,6 @@ pub(crate) async fn save_signature(
         Err(error) => return internal(&error),
     };
     show(&state, &headers, &principal, code, Some(notice), Draft::default()).await
-}
-
-/// Une durée en toutes lettres ; 0 : jamais.
-fn spoken(tr: &i18n::Tr<'_>, field: &Field, value: u32) -> String {
-    match (value, field.name) {
-        (0, _) => tr.msg("settings-never"),
-        (value, "auto_close_hours") => tr.with("settings-hours", value),
-        (value, _) => tr.with("settings-days", value),
-    }
 }
 
 /// Ce que chaque durée emporterait tout de suite, dans l'ordre de `Lasting::FIELDS`.

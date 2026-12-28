@@ -6,9 +6,11 @@ use std::sync::{Arc, PoisonError, RwLock};
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditValue};
 use domain::authz::{CanChangeSensitiveSettings, CanChangeSettings};
 use domain::organisation::{Organisation, Typed};
+use domain::public_site::HelpCenter;
 use domain::routing::Routing;
 use domain::service_settings::{Everyday, Field, Lasting, ServiceSettings};
 use domain::signature::Signatures;
+use domain::tool_name::ToolName;
 use domain::{AgentId, Timestamp};
 use sqlx::{Connection, PgConnection, PgExecutor, PgPool, Postgres, Transaction};
 
@@ -23,6 +25,9 @@ pub enum SaveError {
     Stale,
     #[error("ré-authentification manquante, expirée ou déjà utilisée")]
     Reauth,
+    /// Ouvrir au public est un geste du propriétaire (D20).
+    #[error("réservé au propriétaire")]
+    OwnerOnly,
     #[error(transparent)]
     Repo(#[from] RepoError),
     #[error(transparent)]
@@ -60,6 +65,15 @@ pub struct Loaded {
     pub versions: (i64, i64),
 }
 
+/// Ce que le public trouve (P2-T37a). `None` : jamais enregistré, la configuration du serveur vaut encore.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PublicSite {
+    pub help: Option<HelpCenter>,
+    pub help_version: i64,
+    /// Base muette depuis le démarrage (`Live::hold_public`) : ce qui est enregistré n'est pas encore connu.
+    pub unread: bool,
+}
+
 /// Réglages en mémoire, partagés par les tâches et les écrans. `reload` les relit en base ; la tâche `echeances` le fait à
 /// chaque passage (une minute), un enregistrement les publie tout de suite.
 #[derive(Debug, Clone)]
@@ -67,12 +81,20 @@ pub struct Live {
     /// Valeurs de la configuration du serveur, pour un groupe jamais enregistré.
     server: ServiceSettings,
     current: Arc<RwLock<Loaded>>,
+    /// Le nom de l'outil et sa version.
+    tool: Arc<RwLock<(ToolName, i64)>>,
+    site: Arc<RwLock<PublicSite>>,
 }
 
 impl Live {
     #[must_use]
     pub fn new(server: ServiceSettings) -> Self {
-        Self { server, current: Arc::new(RwLock::new(Loaded { settings: server, versions: (0, 0) })) }
+        Self {
+            server,
+            current: Arc::new(RwLock::new(Loaded { settings: server, versions: (0, 0) })),
+            tool: Arc::default(),
+            site: Arc::default(),
+        }
     }
 
     /// Pour l'affichage. Une tâche qui ferme ou supprime relit la base (`reload`) : au démarrage, la mémoire ne porte
@@ -90,12 +112,82 @@ impl Live {
         }
     }
 
+    /// Le nom de l'outil, pour l'affichage.
+    #[must_use]
+    pub fn tool(&self) -> ToolName {
+        self.tool.read().unwrap_or_else(PoisonError::into_inner).0.clone()
+    }
+
+    /// Comme `publish`, pour le nom de l'outil.
+    fn publish_tool(&self, name: ToolName, version: i64) {
+        let mut current = self.tool.write().unwrap_or_else(PoisonError::into_inner);
+        if version >= current.1 {
+            *current = (name, version);
+        }
+    }
+
+    /// Ce que le public trouve, tel qu'enregistré.
+    #[must_use]
+    pub fn site(&self) -> PublicSite {
+        self.site.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Au démarrage, base muette : rien ne s'ouvre au public avant la première lecture réussie.
+    pub fn hold_public(&self) {
+        self.site.write().unwrap_or_else(PoisonError::into_inner).unread = true;
+    }
+
+    /// Comme `publish`.
+    fn publish_site(&self, new: PublicSite) {
+        let mut current = self.site.write().unwrap_or_else(PoisonError::into_inner);
+        current.unread = false;
+        if new.help_version >= current.help_version {
+            (current.help, current.help_version) = (new.help, new.help_version);
+        }
+    }
+
     /// Relit la base et met en service ce qu'elle porte.
     pub async fn reload(&self, pool: &PgPool) -> Result<Loaded, RepoError> {
+        self.publish_site(public_site(&mut *pool.acquire().await?).await?);
+        let (name, version) = tool_name(pool).await?;
+        self.publish_tool(name, version);
         let loaded = load(pool, &self.server).await?;
         self.publish(loaded);
         Ok(loaded)
     }
+}
+
+/// L'état des réglages rangés ailleurs que dans `Loaded`, pour la page qui les réunit (P2-T36a) : des nombres, aucun texte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Overview {
+    pub routing: Routing,
+    /// La politique de confidentialité est en ligne.
+    pub policy: bool,
+    /// Langues qui ont une signature.
+    pub signatures: i64,
+    /// Comptes actifs.
+    pub people: i64,
+    /// Règles de répartition allumées, étiquettes et entrées du catalogue en service.
+    pub rules: i64,
+    pub tags: i64,
+    pub catalogue: i64,
+}
+
+pub async fn overview(db: impl PgExecutor<'_>) -> Result<Overview, RepoError> {
+    let (routing_on, policy, signatures, people, rules, tags, catalogue): (bool, bool, i64, i64, i64, i64, i64) =
+        sqlx::query_as(
+            "SELECT routing_on, org_name IS NOT NULL,
+                    num_nonnulls(signature_fr, signature_ar, signature_en)::bigint,
+                    (SELECT count(*) FROM agents WHERE disabled_at IS NULL),
+                    (SELECT count(*) FROM routing_rules WHERE enabled),
+                    (SELECT count(*) FROM tags WHERE archived_at IS NULL),
+                    (SELECT count(*) FROM catalogue_items WHERE NOT retired)
+             FROM service_settings",
+        )
+        .fetch_one(db)
+        .await?;
+    let routing = if routing_on { Routing::On } else { Routing::Off };
+    Ok(Overview { routing, policy, signatures, people, rules, tags, catalogue })
 }
 
 /// Les deux groupes, en tableaux dans l'ordre de `FIELDS`, et leurs versions.
@@ -304,6 +396,84 @@ pub async fn save_signatures(
     Ok(Saved::Changed)
 }
 
+/// Le nom de l'outil (P2-T35a) et la version de ce groupe.
+pub async fn tool_name(db: impl PgExecutor<'_>) -> Result<(ToolName, i64), RepoError> {
+    let (name, version): (Option<String>, i64) =
+        sqlx::query_as("SELECT tool_name::text, tool_version FROM service_settings").fetch_one(db).await?;
+    Ok((ToolName::parse(&name.unwrap_or_default()).map_err(|_| RepoError::Corrupt)?, version))
+}
+
+/// Enregistre le nom de l'outil (quotidien, D17), si la page montrait encore la version en vigueur (`seen`), et le met en
+/// service. Une ligne `settings.changed`, sans le nom. Les réponses déjà en file gardent le leur.
+pub async fn save_tool_name(
+    conn: &mut PgConnection,
+    cap: &CanChangeSettings,
+    live: &Live,
+    new: ToolName,
+    seen: i64,
+) -> Result<Saved, SaveError> {
+    let mut tx = conn.begin().await?;
+    sqlx::query("SELECT 1 FROM service_settings FOR UPDATE").execute(&mut *tx).await?;
+    let (old, version) = tool_name(&mut *tx).await?;
+    if version != seen {
+        return Err(SaveError::Stale);
+    }
+    if old == new {
+        return Ok(Saved::Unchanged);
+    }
+    let version: i64 = sqlx::query_scalar(
+        "UPDATE service_settings SET tool_version = tool_version + 1, tool_name = $1 RETURNING tool_version",
+    )
+    .bind(new.chosen())
+    .fetch_one(&mut *tx)
+    .await?;
+    let mut details = AuditDetails::new();
+    details.insert(AuditCode::from_static("setting")?, AuditValue::Code(AuditCode::from_static("tool_name")?))?;
+    append_change(&mut tx, cap.agent(), details).await?;
+    tx.commit().await?;
+    live.publish_tool(new, version);
+    Ok(Saved::Changed)
+}
+
+pub async fn public_site(conn: &mut PgConnection) -> Result<PublicSite, RepoError> {
+    let (help, help_version): (Option<String>, i64) =
+        sqlx::query_as("SELECT help_center, help_version FROM service_settings").fetch_one(conn).await?;
+    let help = help.map(|mode| HelpCenter::parse(&mode).ok_or(RepoError::Corrupt)).transpose()?;
+    Ok(PublicSite { help, help_version, unread: false })
+}
+
+/// Enregistre l'état du centre d'aide, si la page montrait encore la version en vigueur (`seen`), et le met en service.
+/// `server` : la valeur du serveur, tant que rien n'est enregistré. L'ouvrir à tous demande le propriétaire (`owner`).
+pub async fn save_help_center(
+    conn: &mut PgConnection,
+    (cap, owner): (&CanChangeSettings, Option<&CanChangeSensitiveSettings>),
+    live: &Live,
+    (server, to): (HelpCenter, HelpCenter),
+    seen: i64,
+) -> Result<Saved, SaveError> {
+    let mut tx = conn.begin().await?;
+    sqlx::query("SELECT 1 FROM service_settings FOR UPDATE").execute(&mut *tx).await?;
+    let mut site = public_site(&mut tx).await?;
+    if site.help_version != seen {
+        return Err(SaveError::Stale);
+    }
+    let old = site.help.unwrap_or(server);
+    // Un premier enregistrement compte même à valeur égale : ensuite, le fichier du serveur ne change plus rien.
+    if old == to && seen > 0 {
+        return Ok(Saved::Unchanged);
+    }
+    if to == HelpCenter::Public && old != to && owner.is_none() {
+        return Err(SaveError::OwnerOnly);
+    }
+    let update = "UPDATE service_settings SET help_version = help_version + 1, help_center = $1 RETURNING help_version";
+    site.help_version = sqlx::query_scalar(update).bind(to.as_str()).fetch_one(&mut *tx).await?;
+    site.help = Some(to);
+    append_switch(&mut tx, cap.agent(), "help_center", [old.as_str(), to.as_str()]).await?;
+    tx.commit().await?;
+    live.publish_site(site);
+    Ok(Saved::Changed)
+}
+
 /// L'association (P2-T34), la version de ce groupe, et le jour (UTC) du dernier changement de la politique.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredOrganisation {
@@ -442,4 +612,19 @@ async fn audit_changes(
         append_change(tx, agent, details).await?;
     }
     Ok(())
+}
+
+/// Une ligne pour un interrupteur : son nom, son état avant et après.
+async fn append_switch(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: AgentId,
+    setting: &'static str,
+    [from, to]: [&'static str; 2],
+) -> Result<(), SaveError> {
+    let mut details = AuditDetails::new();
+    let states = [("setting", setting), ("from", from), ("to", to)];
+    for (key, value) in states {
+        details.insert(AuditCode::from_static(key)?, AuditValue::Code(AuditCode::from_static(value)?))?;
+    }
+    append_change(tx, agent, details).await
 }

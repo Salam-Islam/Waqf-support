@@ -65,9 +65,9 @@ pub(crate) fn when(updated_us: i64, now: i64) -> (Option<u32>, Option<&'static s
     }
 }
 
-/// Aperçu affiché : sans contrôle bidirectionnel, blancs réduits à une espace ; `None` s'il ne reste rien.
+/// Aperçu affiché : nom des images au lieu de leur marque, sans contrôle bidirectionnel, blancs réduits à une espace ; `None` s'il ne reste rien.
 pub(crate) fn preview_text(text: &str) -> Option<String> {
-    let line = neutralize_bidi(text).split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = neutralize_bidi(&domain::quote::name_images(text)).split_whitespace().collect::<Vec<_>>().join(" ");
     (!line.is_empty()).then_some(line)
 }
 
@@ -318,10 +318,10 @@ pub(crate) struct Nav {
     pub(crate) actions: Vec<PaletteAction>,
     /// Adresse de l'entrée ouverte parmi `tools` ; vide sur les demandes.
     pub(crate) here: &'static str,
-    /// Autres pages de la navigation (adresse, clé de traduction, icône) selon les droits, puis celles du menu
-    /// « Réglages ». La page liée refait le contrôle.
+    /// Autres pages de la navigation (adresse, clé de traduction, icône) selon les droits. La page liée refait le contrôle.
     pub(crate) tools: Vec<ToolLink>,
-    pub(crate) settings: Vec<ToolLink>,
+    /// « Réglages » (`admin_home`) a au moins une ligne pour cette personne.
+    pub(crate) settings: bool,
     /// Identifiant de l'agent : `waqf-compose.js` efface de l'onglet les textes d'un autre compte.
     pub(crate) agent_id: String,
     pub(crate) agent: String,
@@ -358,7 +358,6 @@ impl Nav {
             }
         });
         let rail = rail.collect();
-        let (tools, settings) = tool_links(principal);
         let (agent, availability) = agent.unzip();
         let availability = availability.filter(|_| domain::authz::can_assign(principal).is_ok());
         let agent = neutralize_bidi(agent.as_deref().unwrap_or_default());
@@ -369,8 +368,8 @@ impl Nav {
             views,
             actions: Vec::new(),
             here: "",
-            tools,
-            settings,
+            tools: tool_links(principal),
+            settings: crate::admin_home::has_settings(principal),
             agent_id,
             agent,
             agent_initial,
@@ -383,9 +382,13 @@ impl Nav {
         self.availability == Some(Availability::Away)
     }
 
-    /// La page ouverte est dans le menu « Réglages ».
-    pub(crate) fn in_settings(&self) -> bool {
-        self.settings.iter().any(|(href, ..)| *href == self.here)
+    /// Marque de l'entrée « Réglages » : sa page, ou une page qu'elle contient. L'équipe a sa propre entrée.
+    pub(crate) fn in_settings(&self) -> Option<&'static str> {
+        match self.here {
+            "/admin" => Some("page"),
+            "/admin/team" => None,
+            here => here.starts_with("/admin/").then_some("true"),
+        }
     }
 
     /// Navigation d'une page `here` hors des demandes. L'erreur est déjà journalisée.
@@ -619,9 +622,8 @@ pub(crate) async fn load_screen(
     })
 }
 
-/// Autres pages, selon les droits : dans la navigation (réponses types, centre d'aide, équipe, chiffres), puis sous « Réglages ».
-fn tool_links(principal: &Principal) -> (Vec<ToolLink>, Vec<ToolLink>) {
-    let allowed = |links: &[(bool, ToolLink)]| links.iter().filter(|(ok, _)| *ok).map(|(_, link)| *link).collect();
+/// Autres pages de la navigation, selon les droits : réponses types, bot, centre d'aide, équipe, chiffres.
+fn tool_links(principal: &Principal) -> Vec<ToolLink> {
     let tools = [
         (domain::authz::can_reply(principal).is_ok(), ("/responses", "rail-responses", "book")),
         (domain::authz::can_see_bot(principal).is_ok(), ("/bot", "rail-bot", "bot")),
@@ -629,15 +631,7 @@ fn tool_links(principal: &Principal) -> (Vec<ToolLink>, Vec<ToolLink>) {
         (domain::authz::can_manage_team(principal).is_ok(), ("/admin/team", "rail-team", "team")),
         (domain::authz::can_see_reports(principal).is_ok(), ("/reports", "rail-reports", "chart")),
     ];
-    let settings = [
-        (domain::authz::can_manage_tags(principal).is_ok(), ("/admin/tags", "admin-tags-title", "tag")),
-        (domain::authz::can_reception(principal).is_ok(), ("/admin/emails", "admin-emails-title", "mail")),
-        (domain::authz::can_reception(principal).is_ok(), ("/admin/gaps", "gaps-title", "list")),
-        (domain::authz::can_read_audit(principal).is_ok(), ("/admin/audit", "audit-title", "list")),
-        (domain::authz::can_change_settings(principal).is_ok(), ("/admin/settings", "settings-title", "settings")),
-        (domain::authz::can_change_settings(principal).is_ok(), ("/admin/organisation", "org-title", "book")),
-    ];
-    (allowed(&tools), allowed(&settings))
+    tools.into_iter().filter(|(ok, _)| *ok).map(|(_, link)| link).collect()
 }
 
 impl Screen {

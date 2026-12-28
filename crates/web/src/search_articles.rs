@@ -25,7 +25,7 @@ pub(crate) async fn find(state: &AppState, who: &Principal, query: Option<&Query
     let Some(query) = query.filter(|query| query.tag().is_none() && query.from().is_none()) else { return Vec::new() };
     let typed = query.words().and_then(|words| SearchText::parse(words).ok().flatten());
     let Some(words) = typed.as_ref().and_then(Words::parse) else { return Vec::new() };
-    let public = state.help.mode != HelpCenter::Off;
+    let public = state.help_center() != HelpCenter::Off;
     if !public && can_edit_help_center(who).is_err() {
         return Vec::new();
     }

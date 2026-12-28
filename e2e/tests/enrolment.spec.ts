@@ -645,7 +645,7 @@ test("ac_p1_t21_volet_folds_and_remembers", async ({ browser }, info) => {
 });
 
 test("ac_p1_t22_navigation_tabs_and_menus", async ({ browser }, info) => {
-  // P1-T22c : navigation, onglets, « Trier et filtrer », « Réglages » et profil, au clavier, en français et en arabe, clair et
+  // P1-T22c : navigation, onglets, « Trier et filtrer » et profil, au clavier, en français et en arabe, clair et
   // sombre : chaque menu tient dans la fenêtre, se ferme avec Échap et rend le focus ; la palette ouvre un onglet rangé.
   seedInbox();
   for (const language of ["fr", "ar"]) {
@@ -663,7 +663,7 @@ test("ac_p1_t22_navigation_tabs_and_menus", async ({ browser }, info) => {
       await tab.waitForURL(/view=pending/);
       await expect(tab.locator("#tab-pending")).toHaveAttribute("aria-current", "page");
       await expect(tab.locator("#view-open")).toHaveAttribute("aria-current", "true");
-      for (const menu of [".tri", ".reglages", ".profile-menu"]) {
+      for (const menu of [".tri", ".profile-menu"]) {
         const summary = tab.locator(`${menu} > summary`);
         await summary.focus();
         await tab.keyboard.press("Enter");
@@ -1025,6 +1025,81 @@ test("ac_p1_t19_local_time_and_long_message_e2e", async ({ browser }, info) => {
   await context.close();
 });
 
+test("ac_p1_t23_messages_read_like_a_chat_e2e", async ({ browser }, info) => {
+  // P1-T23 : contact au début de la ligne, équipe et notes à la fin (miroir en arabe), chaque bulle à la largeur de son
+  // texte ; « ••• » est à côté de la bulle sans prendre de ligne, et un seul clic montre l'email d'origine.
+  const number = urgentConversation("Lecture en fil");
+  sql(`INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, body_new_text, body_html_clean, created_at)
+       SELECT v.id, 'inbound', v.contact_id, E'Merci.\n\n> cité', 'Merci.', '<p>Merci, en gras</p>', now() - interval '3 minutes'
+       FROM conversations v WHERE v.number = ${number}`);
+  for (const [kind, text] of [["public_reply", "Avec plaisir."], ["internal_note", "Rien à faire."]])
+    sql(`INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, created_at${kind === "public_reply" ? ", delivery" : ""})
+         SELECT v.id, '${kind}', (SELECT id FROM agents ORDER BY created_at LIMIT 1), '${text}', now() - interval '2 minutes'${kind === "public_reply" ? ", 'sent'" : ""}
+         FROM conversations v WHERE v.number = ${number}`);
+  for (const [language, width] of [["fr", 1440], ["ar", 1440], ["fr", 390], ["ar", 390]] as const) {
+    const label = `${language} ${width}`;
+    const { context, tab } = await signedInTab(browser, info, { language, width });
+    await tab.goto(`/c/WS-${number}?view=open`);
+    const thread = (await tab.locator(".thread").boundingBox())!;
+    const bubble = async (text: string) => (await tab.locator(".bubble", { hasText: text }).boundingBox())!;
+    const [them, us, note] = [await bubble("Merci."), await bubble("Avec plaisir."), await bubble("Rien à faire.")];
+    const middle = thread.x + thread.width / 2;
+    const atStart = (box: typeof them) => (language === "ar" ? box.x > middle : box.x + box.width < middle);
+    const atEnd = (box: typeof them) => (language === "ar" ? box.x + box.width < middle : box.x > middle);
+    expect(atStart(them), label).toBe(true);
+    expect(atEnd(us) && atEnd(note), label).toBe(true);
+    const message = tab.locator("article.message", { hasText: "Merci." });
+    const summary = message.locator("details.more > summary");
+    const dots = (await summary.boundingBox())!;
+    expect(dots.y >= them.y && dots.y + dots.height <= them.y + them.height, label).toBe(true);
+    expect(language === "ar" ? dots.x + dots.width <= them.x : dots.x >= them.x + them.width, label).toBe(true);
+    expect(dots.width >= 24 && dots.height >= 24, label).toBe(true);
+    await summary.focus();
+    await tab.keyboard.press("Enter");
+    await expect(tab.frameLocator("article iframe").locator("p").first()).toHaveText("Merci, en gras");
+    await expect(message.locator("details.more pre")).toBeHidden();
+    expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), label).toBe(true);
+    await context.close();
+  }
+});
+
+test("ac_p1_t23_previous_exchanges_in_the_same_thread_e2e", async ({ browser }, info) => {
+  // P1-T23b : l'échange précédent arrive au-dessus sans quitter la demande ; le focus va à son titre, ses heures sont
+  // celles du navigateur, et une relecture de la page le garde.
+  const number = urgentConversation("Échange ouvert");
+  sql(`INSERT INTO conversations (contact_id, channel, subject, status, status_since, status_by_kind, created_at)
+       SELECT contact_id, 'email', 'Échange d''avant', 'resolved', now(), 'system', now() - interval '9 days'
+       FROM conversations WHERE number = ${number}`);
+  sql(`INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, created_at)
+       SELECT p.id, 'inbound', p.contact_id, 'Déjà vu la semaine dernière', p.created_at FROM conversations p
+       JOIN conversations v ON v.contact_id = p.contact_id AND v.number = ${number} WHERE p.subject = 'Échange d''avant'`);
+  for (const [language, width] of [["fr", 1440], ["ar", 390]] as const) {
+    const label = `${language} ${width}`;
+    const { context, tab } = await signedInTab(browser, info, { language, width });
+    await tab.goto(`/c/WS-${number}?view=open`);
+    await expect(tab.getByText("Déjà vu la semaine dernière")).toHaveCount(0);
+    await tab.locator(".avant-plus button").focus();
+    await tab.keyboard.press("Enter");
+    const before = tab.locator(".avant-demande");
+    await expect(before.locator(".bubble")).toHaveText("Déjà vu la semaine dernière");
+    await expect(before.locator("h2")).toBeFocused();
+    await expect(before.locator("h2")).toBeInViewport();
+    await expect(before.locator(".message-meta time")).not.toContainText("UTC");
+    await expect(before.locator(".day")).toHaveCount(1);
+    await expect(tab.locator(".avant-ici")).toBeVisible();
+    await expect(tab.locator(".avant-plus")).toHaveCount(0);
+    expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), label).toBe(true);
+    // Un nouveau message relit la page : l'échange chargé reste.
+    const news = `Nouveau message ${language}`;
+    sql(`INSERT INTO messages (conversation_id, kind, author_contact_id, body_text) SELECT id, 'inbound', contact_id, '${news}'
+         FROM conversations WHERE number = ${number}`);
+    sql(`SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${number}`);
+    await expect(tab.locator(".bubble", { hasText: news })).toBeVisible({ timeout: 15_000 });
+    await expect(before.locator(".bubble")).toHaveCount(1);
+    await context.close();
+  }
+});
+
 /** Libellés des options visibles de la palette, dans l'ordre. */
 const visibleOptions = () =>
   page.locator('#palette [role="option"]:not([hidden]) .palette-label').allTextContents();
@@ -1310,7 +1385,7 @@ test("ac_p1_t6_script_never_executes", async ({ browser }, info) => {
     if (!r.url().startsWith(baseURL)) outside.push(r.url());
   });
   await tab.goto(`/c/WS-${number}`);
-  await tab.getByText("Afficher la mise en forme (HTML)").click();
+  await tab.locator("details.more > summary", { hasText: "Email d'origine" }).click();
   const frame = tab.frameLocator("iframe");
   await expect(frame.locator("p").first()).toHaveText("Salam");
   await frame.getByText("lien").click();
@@ -6560,8 +6635,8 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
       await tab.screenshot({ path: info.outputPath(`${name}-${screen}.png`), fullPage: true });
     };
     await tab.goto("/inbox?view=mine");
-    await tab.locator("details.reglages > summary").click();
-    await tab.locator('.rail-menu a[href="/admin/settings"]').click();
+    await tab.locator("#reglages").click();
+    await tab.locator('#reglages-liste a[href="/admin/settings#reply_cancel_secs"]').click();
     await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
     await sound("page");
     const cancel = tab.locator('input[name="reply_cancel_secs"]');
@@ -6602,6 +6677,62 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
   expect(problems.filter((text) => !/409 \(Conflict\)/.test(text))).toEqual([]);
 });
 
+test("ac_p2_t36_one_settings_page_e2e", async ({ browser }, info) => {
+  // P2-T36a (F-ADMIN-4) : la page unique « Réglages », trouvée et parcourue au clavier. La recherche filtre pendant la frappe, sans
+  // perdre le focus ni la saisie. Français et arabe, clair et sombre, large et téléphone, axe sans violation.
+  const words = {
+    fr: { title: "Réglages", typed: "signature", nothing: "Aucun réglage ne correspond." },
+    ar: { title: "الإعدادات", typed: "توقيع", nothing: "لا يوجد إعداد مطابق." },
+  } as const;
+  for (const [language, colorScheme, width] of [
+    ["fr", "light", 1280], ["ar", "dark", 1280], ["fr", "dark", 390], ["ar", "light", 390],
+  ] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    const w = words[language];
+    const name = `p2-t36-${language}-${colorScheme}-${width}`;
+    const errors: string[] = [];
+    tab.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) errors.push(msg.text()); });
+    tab.on("pageerror", (err) => errors.push(err.message));
+    const sound = async (screen: string) => {
+      await expect(tab.locator("html")).toHaveAttribute("dir", language === "ar" ? "rtl" : "ltr");
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} ${screen} : rien ne déborde`).toBe(true);
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${name} ${screen} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await tab.screenshot({ path: info.outputPath(`${name}-${screen}.png`), fullPage: true });
+    };
+    await tab.goto("/inbox?view=mine");
+    await tab.locator("#reglages").press("Enter");
+    await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
+    await expect(tab.locator("#reglages")).toHaveAttribute("aria-current", "page");
+    const rows = tab.locator("#reglages-liste li");
+    const all = await rows.count();
+    expect(all).toBeGreaterThan(15);
+    await sound("page");
+    const search = tab.locator('main input[name="q"]');
+    const announced = await tab.locator("#reglages-nombre").elementHandle();
+    await search.focus();
+    await tab.keyboard.type(w.typed);
+    await expect(rows).toHaveCount(1);
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue(w.typed);
+    await sound("recherche");
+    expect(await announced?.evaluate((zone) => zone.isConnected && zone.textContent !== ""), "zone d'état gardée").toBe(true);
+    await tab.keyboard.type("zzz");
+    await expect(tab.getByRole("status").filter({ hasText: w.nothing })).toBeVisible();
+    // Entrée ne recharge pas la page ; tout effacer rend la liste entière.
+    await tab.keyboard.press("ControlOrMeta+a");
+    await tab.keyboard.press("Delete");
+    await tab.keyboard.press("Enter");
+    await expect(rows).toHaveCount(all);
+    await expect(search).toBeFocused();
+    await tab.locator('#reglages-liste a[href="/admin/settings#signature"]').press("Enter");
+    await expect(tab.locator("#signature")).toBeInViewport();
+    await expect(tab.locator("#reglages")).toHaveAttribute("aria-current", "true");
+    expect(errors, name).toEqual([]);
+    await context.close();
+  }
+});
+
 test("ac_p2_t34_organisation_page_e2e", async ({ browser }, info) => {
   // P2-T34 (F-GDPR-2) : l'association remplie au clavier depuis la navigation, puis la politique lue par un visiteur sans
   // session. Français et arabe, clair et sombre, large et téléphone, axe sans violation. Association inventée.
@@ -6629,8 +6760,8 @@ test("ac_p2_t34_organisation_page_e2e", async ({ browser }, info) => {
       await on.screenshot({ path: info.outputPath(`${name}-${screen}.png`), fullPage: true });
     };
     await tab.goto("/inbox?view=mine");
-    await tab.locator("details.reglages > summary").click();
-    await tab.locator('.rail-menu a[href="/admin/organisation"]').click();
+    await tab.locator("#reglages").click();
+    await tab.locator('#reglages-liste a[href="/admin/organisation#confidentialite"]').click();
     await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
     await expect(tab.locator("#politique a")).toHaveCount(0);
     // Un champ oublié est nommé, et la saisie reste.
@@ -6664,6 +6795,49 @@ test("ac_p2_t34_organisation_page_e2e", async ({ browser }, info) => {
     expect(await visitor.cookies()).toEqual([]);
     await sound(policy, "politique");
     await visitor.close();
+  }
+});
+
+test("ac_p2_t35_tool_name_page_e2e", async ({ browser }, info) => {
+  // P2-T35a (F-ADMIN-3) : le nom de l'outil changé au clavier, lu aussitôt dans le titre de l'onglet, puis par un visiteur ;
+  // vidé, celui d'origine revient. Nom inventé.
+  const words = { fr: { long: "Texte trop long", origin: "Waqf Support" }, ar: { long: "النص طويل جدا", origin: "دعم الوقف" } } as const;
+  for (const [language, colorScheme, width] of [["fr", "light", 1280], ["ar", "dark", 390]] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    const problems: string[] = [];
+    tab.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) problems.push(msg.text()); });
+    const w = words[language];
+    await tab.goto("/admin/organisation");
+    await expect(tab).toHaveTitle(new RegExp(w.origin));
+    const name = tab.locator('input[name="tool_name"]');
+    await name.evaluate((input) => input.removeAttribute("maxlength"));
+    await name.fill("x".repeat(41));
+    await name.press("Enter");
+    await expect(tab.getByRole("alert")).toContainText(w.long);
+    await expect(name).toHaveAttribute("aria-invalid", "true");
+    await expect(name).toHaveValue("x".repeat(41));
+    // Une saisie en cours dans l'autre formulaire reste.
+    await tab.locator('input[name="host"]').fill("Hébergeur en cours");
+    await name.fill("Aide <Exemple>");
+    await name.press("Enter");
+    await expect(tab.locator("#nom-outil p.fait")).toBeVisible();
+    await expect(tab.locator('input[name="host"]')).toHaveValue("Hébergeur en cours");
+    await expect(tab).toHaveTitle(/Aide <Exemple>/);
+    await expect(tab.locator("html")).toHaveAttribute("dir", language === "ar" ? "rtl" : "ltr");
+    expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "rien ne déborde").toBe(true);
+    const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations.map((v) => `${language} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+    await tab.screenshot({ path: info.outputPath(`p2-t35-${language}-${width}.png`), fullPage: true });
+    const visitor = await browser.newContext({ baseURL: info.project.use.baseURL });
+    const login = await visitor.newPage();
+    await login.goto("/login");
+    await expect(login).toHaveTitle(/Aide <Exemple>/);
+    await visitor.close();
+    await name.fill("");
+    await name.press("Enter");
+    await expect(tab).toHaveTitle(new RegExp(w.origin));
+    expect(problems.filter((text) => !/422 \(Unprocessable/.test(text))).toEqual([]);
+    await context.close();
   }
 });
 
@@ -6822,4 +6996,36 @@ test("ac_p2_t8b_erase_screen_e2e", async ({ browser }, info) => {
   await page.goto(`/c/${number}`);
   await expect(page.locator("#main")).not.toContainText("Safia");
   expect(problems).toEqual([]);
+});
+
+test("ac_p2_t37_public_page_e2e", async ({ browser }, info) => {
+  // P2-T37a (F-ADMIN-1) : la page « Site public », au clavier.
+  const words = {
+    fr: { title: "Site public" },
+    ar: { title: "الموقع العام" },
+  } as const;
+  for (const [language, colorScheme, width] of [
+    ["fr", "light", 1280], ["ar", "dark", 1280], ["fr", "dark", 390], ["ar", "light", 390],
+  ] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    const w = words[language];
+    const name = `p2-t37-${language}-${colorScheme}-${width}`;
+    const errors: string[] = [];
+    tab.on("pageerror", (err) => errors.push(err.message));
+    const sound = async (screen: string) => {
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} ${screen} : rien ne déborde`).toBe(true);
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${name} ${screen} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await tab.screenshot({ path: info.outputPath(`${name}-${screen}.png`), fullPage: true });
+    };
+    await tab.goto("/admin");
+    await tab.locator('main a[href="/admin/public#centre-aide"]').press("Enter");
+    await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
+    await sound("page");
+    await tab.locator("#centre-aide form button").press("Enter");
+    await expect(tab.locator("#centre-aide").getByRole("status")).toBeVisible();
+    await sound("enregistre");
+    expect(errors, name).toEqual([]);
+    await context.close();
+  }
 });

@@ -57,7 +57,7 @@ pub(crate) async fn read(
     let late = bot_review::late(conn, &ids, &found.languages).await?;
     let stale = bot_review::unverified(conn, &ids, now.checked_sub(limits::BOT_ANSWER_REVIEW_AFTER)?).await?;
     let articles: BTreeSet<ArticleId> = kinds().filter_map(article).collect();
-    let mut shown = (state.help.mode != HelpCenter::Off).then(BTreeSet::new);
+    let mut shown = (state.help_center() != HelpCenter::Off).then(BTreeSet::new);
     if let Some(shown) = shown.as_mut().filter(|_| !articles.is_empty()) {
         for locale in &found.languages {
             // Une page abîmée n'a pas de carte non plus.

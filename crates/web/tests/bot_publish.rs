@@ -682,6 +682,38 @@ async fn ac_p5_t6_second_person_setting_reaches_the_page() -> R {
     Ok(())
 }
 
+/// P5-T17 : le choix enregistré à l'écran l'emporte sur celui du serveur, sur la relecture et sur le retour.
+/// `risky_agents` : l'administrateur publie seul, l'agent qui a le droit de publier demande un accord.
+#[tokio::test]
+async fn ac_p5_t17_saved_choice_reaches_the_pages() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(NEW, SAID)).await?;
+    let lead = who(&pool, "responsable", "agent", Some("bot_edit")).await?;
+    let publish = "INSERT INTO agent_grants (agent_id, grant_name, granted_by, granted_at)
+                   VALUES ($1::uuid, 'bot_publish', $2::uuid, to_timestamp(0))";
+    sqlx::query(publish).bind(&lead.id).bind(&team.admin.id).execute(&pool).await?;
+    sqlx::query("UPDATE responses SET official = true").execute(&pool).await?;
+    let save = async |second: &str| {
+        let set = "UPDATE service_settings SET bot_version = 1, bot_lockout_hours = 24, bot_second_person = $1";
+        sqlx::query(set).bind(second).execute(&pool).await
+    };
+    save("risky_agents").await?;
+    let app = app_with(&pool, SecondPersonPolicy::Always)?;
+    let (_, html) = get(&app, "/bot/review", &lead).await?;
+    assert!(html.contains("Accord d’une deuxième personne") && Seen::of(&html).is_err(), "{html}");
+    let (_, html) = get(&app, "/bot/review", &team.admin).await?;
+    assert!(!html.contains("Accord d’une deuxième personne"), "{html}");
+    let seen = Seen::of(&html)?;
+    sign(&pool, &lead, seen.purpose()?).await?;
+    assert_eq!(post(&app, PATH, &lead, &seen.body(1, "Procédure."), true).await?, refused("approval"));
+    sign(&pool, &team.admin, seen.purpose()?).await?;
+    assert_eq!(post(&app, PATH, &team.admin, &seen.body(2, "Procédure."), true).await?, DONE);
+    save("always").await?;
+    let (_, html) = get(&app_with(&pool, SecondPersonPolicy::Never)?, "/bot/history/2/back", &team.admin).await?;
+    assert!(html.contains("toute mise en ligne le demande sur ce site"), "{html}");
+    Ok(())
+}
+
 const BACK: &str = "/bot/rollback";
 
 /// Version 2 (`OLD`), puis version 3 (`NEW`) en ligne.
@@ -881,12 +913,8 @@ async fn ac_p5_t6_discarded_changes_are_settled_on_the_page() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     let (team, app) = returned(&pool).await?;
     let (_, html) = get(&app, "/bot/review", &team.admin).await?;
-    for said in [
-        "Changements écartés par le retour",
-        "texte (Français)",
-        "texte de la réponse (Français)",
-        "Pas encore possible",
-    ] {
+    for said in ["Changements écartés", "texte (Français)", "texte de la réponse (Français)", "Pas encore possible"]
+    {
         assert!(html.contains(said), "{said} : {html}");
     }
     assert!(Seen::of(&html).is_err(), "rien à signer avant d'avoir tranché");
@@ -934,7 +962,7 @@ async fn ac_p5_t6_discarded_changes_are_settled_on_the_page() -> R {
 
     // Tout est tranché : la mise en ligne se signe, et part.
     let (_, html) = get(&app, "/bot/review", &team.admin).await?;
-    assert!(!html.contains("Changements écartés par le retour"), "{html}");
+    assert!(!html.contains("Changements écartés"), "{html}");
     let seen = Seen::of(&html)?;
     sign(&pool, &team.admin, seen.purpose()?).await?;
     assert_eq!(post(&app, PATH, &team.admin, &seen.body(5, "De nouveau."), true).await?, DONE);
@@ -1170,7 +1198,7 @@ async fn ac_p5_t6_missing_text_is_said_before_discarded_changes() -> R {
     let (team, app) = returned(&pool).await?;
     draft(&pool, &team.editor.id, &plan(NEW, r#""fr":"Un instant.""#)).await?;
     let (_, html) = get(&app, "/bot/review", &team.admin).await?;
-    assert!(html.contains("Changements écartés par le retour"), "{html}");
+    assert!(html.contains("Changements écartés"), "{html}");
     assert!(html.contains("corrigez d’abord") && !html.contains("tranchez d’abord"), "{html}");
     Ok(())
 }
@@ -1189,7 +1217,7 @@ async fn changed_an_hour_ago(pool: &PgPool) -> R<String> {
 
 /// Le délai et son heure de fin, sans passkey demandée ni geste offert.
 fn says_locked(html: &str, until: &str) {
-    assert!(html.contains("Votre compte a changé il y a moins de 24 heures"), "{html}");
+    assert!(html.contains("Votre compte a changé il y a peu"), "{html}");
     assert!(html.contains(&format!(r#"datetime="{until}""#)), "{until} : {html}");
     for gone in [r#"id="reauth""#, r#"id="bot-gesture""#, r#"id="bot-import""#, r#"id="bot-file""#] {
         assert!(!html.contains(gone), "{gone} : {html}");
@@ -1211,10 +1239,7 @@ async fn ac_p5_t6_locked_account_is_told_before_the_key() -> R {
     ];
     for (app, page) in pages {
         let (_, html) = get(app, page, &team.admin).await?;
-        assert!(
-            html.contains(r#"id="reauth""#) && !html.contains("moins de 24 heures (passkey, rôle ou droit). "),
-            "{html}"
-        );
+        assert!(html.contains(r#"id="reauth""#) && !html.contains("il y a peu (passkey, rôle ou droit). "), "{html}");
     }
     let until = changed_an_hour_ago(&pool).await?;
     for (app, page) in pages {
@@ -1225,7 +1250,7 @@ async fn ac_p5_t6_locked_account_is_told_before_the_key() -> R {
     }
     // Qui ne peut que relire n'a rien à attendre.
     let (_, html) = get(&alone, "/bot/review", &team.agent).await?;
-    assert!(!html.contains("moins de 24 heures"), "{html}");
+    assert!(!html.contains("Votre compte a changé il y a peu"), "{html}");
     Ok(())
 }
 
@@ -1237,5 +1262,213 @@ async fn ac_p5_t6_locked_account_is_told_before_keeping_a_change() -> R {
     assert!(get(&app, &page, &team.admin).await?.1.contains(r#"id="reauth""#));
     let until = changed_an_hour_ago(&pool).await?;
     says_locked(&get(&app, &page, &team.admin).await?.1, &until);
+    Ok(())
+}
+
+const FIX: &str = "/bot/fix";
+const BOTH: &str = r#""fr":"Un instant, merci.","ar":"لحظة.""#;
+
+/// La demande que la page fait signer, comme le navigateur la renvoie.
+fn alone(html: &str, op: u8, note: &str) -> R<(String, ContentDigest)> {
+    let (what, live, content) = (field(html, "what")?, field(html, "live")?, field(html, "content")?);
+    let op = format!("0193b5f0-0000-7000-8000-0000000000{op:02x}");
+    let body = format!(r#"{{"op":"{op}","what":"{what}","live":"{live}","content":"{content}","note":"{note}"}}"#);
+    Ok((body, ContentDigest::parse_hex(&content)?))
+}
+
+/// Parmi plusieurs changements, la relecture en offre un seul à la fois ; sa page ne montre que lui, et lui seul part.
+#[tokio::test]
+async fn ac_p5_t6_one_change_goes_live_from_its_page() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(NEW, BOTH)).await?;
+    text(&pool, &team.admin.id, "fr", 2, "Réinitialisez tout.").await?;
+    let app = app(&pool)?;
+    let link = |what: &str| format!(r#"href="/bot/fix/{what}""#);
+    let (_, html) = get(&app, "/bot/review", &team.admin).await?;
+    for what in ["block-2", "block-4", &format!("response-{ANSWER}")] {
+        assert!(html.contains(&link(what)), "{what} : {html}");
+    }
+    assert!(!get(&app, "/bot/review", &team.editor).await?.1.contains("/bot/fix/"), "sans le droit, pas d'offre");
+
+    let (status, html) = get(&app, "/bot/fix/block-4", &team.admin).await?;
+    assert_eq!(status, StatusCode::OK);
+    for said in ["Mettre en ligne ce seul changement", "Un instant, merci.", "Comparé à la version 2.", "Modifié : "]
+    {
+        assert!(html.contains(said), "{said} : {html}");
+    }
+    assert!(!html.contains("besoin") && !html.contains("Réinitialisez tout."), "les autres attendent : {html}");
+    assert!(html.contains(r#"data-purpose="bot_fix""#) && !html.contains("Accord d’une deuxième personne"));
+
+    let (body, content) = alone(&html, 1, "Plus poli.")?;
+    assert_eq!(post(&app, FIX, &team.editor, &body, true).await?.0, StatusCode::FORBIDDEN);
+    assert_eq!(post(&app, FIX, &team.admin, &body, false).await?.0, StatusCode::UNAUTHORIZED);
+    sign(&pool, &team.admin, ReauthPurpose::BotPublish(content)).await?;
+    assert_eq!(post(&app, FIX, &team.admin, &body, true).await?.0, StatusCode::UNAUTHORIZED);
+    sign(&pool, &team.admin, ReauthPurpose::BotFix(content)).await?;
+    let (bad, _) = alone(&html, 1, "Voir test@example.org")?;
+    let note = (StatusCode::UNPROCESSABLE_ENTITY, Some("note".to_owned()));
+    assert_eq!(post(&app, FIX, &team.admin, &bad, true).await?, note);
+    let bad = body.replace("block-4", "flow-4");
+    assert_eq!(post(&app, FIX, &team.admin, &bad, true).await?, (StatusCode::UNPROCESSABLE_ENTITY, None));
+    assert_eq!(post(&app, FIX, &team.admin, &body, true).await?, DONE);
+    let (origin, texts): (String, String) =
+        sqlx::query_as("SELECT origin, texts FROM bot_versions WHERE number = 3").fetch_one(&pool).await?;
+    assert_eq!(origin, "fix");
+    assert!(
+        texts.contains("Un instant, merci.")
+            && texts.contains("Quel souci ?")
+            && !texts.contains("Réinitialisez tout.")
+    );
+    // La même page, rejouée par une autre opération : elle n'est plus à jour.
+    let (body, _) = alone(&html, 2, "Plus poli.")?;
+    sign(&pool, &team.admin, ReauthPurpose::BotFix(content)).await?;
+    assert_eq!(post(&app, FIX, &team.admin, &body, true).await?, (StatusCode::CONFLICT, None));
+    // Le reste attend toujours ; ce changement-là n'est plus à corriger.
+    let (_, html) = get(&app, "/bot/review", &team.admin).await?;
+    assert!(html.contains(&link("block-2")) && !html.contains(&link("block-4")), "{html}");
+    assert_eq!(get(&app, "/bot/fix/block-4", &team.admin).await?.0, StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+/// Un seul changement, que rien ne retient : la mise en ligne normale suffit, pas de second chemin.
+#[tokio::test]
+async fn ac_p5_t6_lone_change_offered_only_when_it_helps() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(NEW, SAID)).await?;
+    let app = app(&pool)?;
+    assert!(!get(&app, "/bot/review", &team.admin).await?.1.contains("/bot/fix/"));
+    // Retenu par un autre endroit : il est offert.
+    draft(&pool, &team.editor.id, &plan(NEW, r#""fr":"Un instant.""#)).await?;
+    let (_, html) = get(&app, "/bot/review", &team.admin).await?;
+    assert!(html.contains("Pas encore possible") && html.contains("/bot/fix/block-2"), "{html}");
+    // Une réponse retirée des changements en attente n'a pas de texte à mettre en ligne.
+    let told = r#""type":"message","text":{"fr":"Voilà.","ar":"تفضلوا."},"next":5"#;
+    let without = plan(NEW, BOTH).replace(&format!(r#""type":"answer","response":"{ANSWER}""#), told);
+    draft(&pool, &team.editor.id, &without).await?;
+    let (_, html) = get(&app, "/bot/review", &team.admin).await?;
+    assert!(html.contains("/bot/fix/block-4") && !html.contains("/bot/fix/response-"), "{html}");
+    draft(&pool, &team.editor.id, &plan(NEW, r#""fr":"Un instant.""#)).await?;
+    // Ce qui manque à celui-ci le retient aussi, seul : la page le dit et ne fait rien signer.
+    let (_, html) = get(&app, "/bot/fix/block-4", &team.admin).await?;
+    assert!(html.contains("Ce changement ne peut pas partir seul") && !html.contains(r#"id="reauth""#), "{html}");
+    Ok(())
+}
+
+/// Depuis la version en ligne, retirer un sujet : il mène à l'équipe, et la relecture demande ensuite s'il revient.
+#[tokio::test]
+async fn ac_p5_t6_subject_withdrawn_from_the_live_version() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(OLD, SAID)).await?;
+    let app = app(&pool)?;
+    let link = r#"href="/bot/fix/withdraw-3""#;
+    let (_, html) = get(&app, "/bot?version=live", &team.admin).await?;
+    assert!(html.contains(link) && !html.contains("withdraw-1") && !html.contains("withdraw-5"), "{html}");
+    for (uri, who) in [("/bot?version=live", &team.editor), ("/bot", &team.admin)] {
+        assert!(!get(&app, uri, who).await?.1.contains(link), "{uri}");
+    }
+    let (_, html) = get(&app, "/bot/fix/withdraw-3", &team.admin).await?;
+    for said in ["Retirer ce sujet", "Laisser la version 2", "Sujet retiré : Réponse : Accès perdu"] {
+        assert!(html.contains(said), "{said} : {html}");
+    }
+    assert!(html.contains(r#"data-purpose="bot_withdraw""#));
+    let (body, content) = alone(&html, 1, "Réponse fausse.")?;
+    sign(&pool, &team.admin, ReauthPurpose::BotFix(content)).await?;
+    assert_eq!(post(&app, FIX, &team.admin, &body, true).await?.0, StatusCode::UNAUTHORIZED);
+    sign(&pool, &team.admin, ReauthPurpose::BotWithdraw(content)).await?;
+    assert_eq!(post(&app, FIX, &team.admin, &body, true).await?, DONE);
+    let texts: String = sqlx::query_scalar("SELECT texts FROM bot_versions WHERE number = 3").fetch_one(&pool).await?;
+    assert!(!texts.contains(ANSWER), "{texts}");
+    let (_, html) = get(&app, "/bot/review", &team.admin).await?;
+    assert!(html.contains("Changements écartés") && html.contains("tranchez d’abord"), "{html}");
+    Ok(())
+}
+
+/// Qui suit le bot lit la page sans signer ; les autres ne la voient pas. Un accord demandé mène à la clé d'une autre personne.
+#[tokio::test]
+async fn ac_p5_t6_lone_change_page_follows_the_rights() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(NEW, BOTH)).await?;
+    let app = app(&pool)?;
+    let (_, html) = get(&app, "/bot/fix/block-4", &team.editor).await?;
+    assert!(html.contains("demandez à une personne qui en a le droit") && !html.contains(r#"id="reauth""#), "{html}");
+    let viewer = who(&pool, "lecteur", "viewer", None).await?;
+    assert_eq!(get(&app, "/bot/fix/block-4", &viewer).await?.0, StatusCode::NOT_FOUND);
+    for code in ["block-3", "block-99", "withdraw-1", "withdraw-5", "flow-1", "x"] {
+        assert_eq!(get(&app, &format!("/bot/fix/{code}"), &team.admin).await?.0, StatusCode::NOT_FOUND, "{code}");
+    }
+    let always = app_with(&pool, SecondPersonPolicy::Always)?;
+    let (_, html) = get(&always, "/bot/fix/block-4", &team.admin).await?;
+    assert!(
+        html.contains("toute mise en ligne le demande") && html.contains(r#"data-purpose="bot_approve""#),
+        "{html}"
+    );
+    assert!(html.contains("/bot/fix/block-4?approved="), "{html}");
+    let content = ContentDigest::parse_hex(&field(&html, "content")?)?;
+    sign(&pool, &team.admin, ReauthPurpose::BotApprove(content)).await?;
+    let body = format!(r#"{{"live":"2","content":"{}"}}"#, content.to_hex());
+    assert_eq!(post(&always, "/bot/approve", &team.admin, &body, true).await?, DONE);
+    let done = format!("/bot/fix/block-4?approved={}", content.to_hex());
+    let (_, html) = get(&always, &done, &team.admin).await?;
+    assert!(html.contains("C’est fait : votre accord est donné.") && !html.contains(r#"id="reauth""#), "{html}");
+    Ok(())
+}
+
+/// Un texte écarté par un retour ne repart pas seul : la page renvoie à la décision, sans demander la clé.
+#[tokio::test]
+async fn ac_p5_t6_discarded_change_is_not_offered_alone() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (team, app) = returned(&pool).await?;
+    assert!(get(&app, "/bot/review", &team.admin).await?.1.contains("/bot/fix/block-2"));
+    let keep = format!("/bot/discarded/{}", mark(&pool, "text").await?);
+    let (_, html) = get(&app, &keep, &team.admin).await?;
+    assert!(html.contains("besoin") && !html.contains("/bot/fix/"), "cette page garde le changement : {html}");
+    let (_, html) = get(&app, "/bot/fix/block-2", &team.admin).await?;
+    assert!(html.contains("ce changement a été écarté du bot") && !html.contains(r#"id="reauth""#), "{html}");
+    Ok(())
+}
+
+/// Une langue que le bot ne sert pas part avec le reste : la page le dit, comme la relecture.
+#[tokio::test]
+async fn ac_p5_t6_lone_change_names_what_visitors_will_not_see() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(NEW, r#""en":"One moment.","fr":"Un instant.","ar":"لحظة.""#)).await?;
+    let (_, html) = get(&app(&pool)?, "/bot/fix/block-4", &team.admin).await?;
+    assert!(html.contains("One moment.") && html.contains("non montré aux visiteurs"), "{html}");
+    Ok(())
+}
+
+/// Un lien interdit resterait en ligne : la page le dit. Retirer le sujet qui le porte se signe.
+#[tokio::test]
+async fn ac_p5_t6_lone_change_page_names_a_stale_link() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(NEW, BOTH)).await?;
+    let linked = kept(&plan(OLD, SAID)).replace("Réinitialisez.", "Voir [ici](https://ancien.example.org/page).");
+    version(&pool, 3, &team.agent.id, &linked).await?;
+    let app = app(&pool)?;
+    let (_, html) = get(&app, "/bot/fix/block-4", &team.admin).await?;
+    assert!(html.contains("la version en ligne garde un lien") && !html.contains(r#"id="reauth""#), "{html}");
+    let (_, html) = get(&app, "/bot/fix/withdraw-3", &team.admin).await?;
+    assert!(html.contains(r#"data-purpose="bot_withdraw""#) && html.contains(r#"id="reauth""#), "{html}");
+    let until = changed_an_hour_ago(&pool).await?;
+    says_locked(&get(&app, "/bot/fix/withdraw-3", &team.admin).await?.1, &until);
+    Ok(())
+}
+
+/// Un sujet dont une autre partie a besoin (sa réponse est reprise plus loin) ne se retire pas seul : la page le dit.
+#[tokio::test]
+async fn ac_p5_t6_needed_subject_is_not_withdrawn() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(OLD, SAID)).await?;
+    let needed = r#"{"format":3,"flows":[
+      {"id":1,"name":"Accueil","kind":"default","blocks":[
+        {"id":1,"type":"start","next":2},{"id":2,"type":"go_to","flow":2,"exits":[3]},
+        {"id":3,"type":"message","text":{"fr":"Merci {{12}}.","ar":"شكرًا {{12}}."},"next":4},{"id":4,"type":"team"}]},
+      {"id":2,"name":"Nom","kind":"sub","exits":["Fini"],"blocks":[
+        {"id":11,"type":"start","next":12},
+        {"id":12,"type":"question","name":"Prénom","answer":"short_text","text":{"fr":"Votre prénom ?","ar":"ما اسمكم؟"},"fallback":{"fr":"à vous","ar":"لكم"},"received":13,"skipped":13},
+        {"id":13,"type":"sub_end","exit":0}]}],"responses":[]}"#;
+    version(&pool, 3, &team.agent.id, needed).await?;
+    let (_, html) = get(&app(&pool)?, "/bot/fix/withdraw-12", &team.admin).await?;
+    assert!(html.contains("Ce sujet ne peut pas être retiré seul") && !html.contains(r#"id="reauth""#), "{html}");
     Ok(())
 }

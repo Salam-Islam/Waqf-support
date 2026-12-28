@@ -27,21 +27,35 @@ pub(crate) struct Judged {
     pub told: Told,
 }
 
-/// La version que la page désigne : son numéro et, si elle est en service, ses textes. En service : le bot est en marche, et elle est
-/// la sienne ou remplacée depuis moins de `BOT_TRAIL_KEPT`. `None` : inconnue.
-async fn version(pool: &PgPool, mark: VersionMark, now: Timestamp) -> Result<Option<(i64, Option<String>)>, RepoError> {
+/// La version que la page désigne : son numéro, et si elle est en service : ni caviardée, le bot en marche, et elle est la sienne ou
+/// remplacée depuis moins de `BOT_TRAIL_KEPT`. `None` : inconnue.
+pub(crate) async fn in_service(
+    conn: &mut PgConnection,
+    mark: VersionMark,
+    now: Timestamp,
+) -> Result<Option<(i64, bool)>, RepoError> {
     let since = now.checked_sub(limits::BOT_TRAIL_KEPT).map_err(|_| RepoError::Corrupt)?;
     // Une version est remplacée quand la suivante est créée : retour arrière compris, les numéros se suivent.
     Ok(sqlx::query_as(
-        "SELECT v.number, CASE WHEN v.redacted_at IS NULL AND EXISTS (SELECT 1 FROM bot_live WHERE id = 1 AND state = 'running')
-             AND (n.number IS NULL OR n.created_at > 'epoch'::timestamptz + $2::bigint * interval '1 microsecond') THEN v.texts END
+        "SELECT v.number, v.redacted_at IS NULL AND EXISTS (SELECT 1 FROM bot_live WHERE id = 1 AND state = 'running')
+             AND (n.number IS NULL OR n.created_at > 'epoch'::timestamptz + $2::bigint * interval '1 microsecond')
          FROM bot_versions v LEFT JOIN bot_versions n ON n.number = v.number + 1
          WHERE substr(v.record_digest, 1, 8) = $1 ORDER BY v.number DESC LIMIT 1",
     )
     .bind(mark.as_bytes())
     .bind(since.as_unix_micros())
-    .fetch_optional(pool)
+    .fetch_optional(conn)
     .await?)
+}
+
+/// La même, avec ses textes si elle est en service.
+async fn version(pool: &PgPool, mark: VersionMark, now: Timestamp) -> Result<Option<(i64, Option<String>)>, RepoError> {
+    let mut conn = pool.acquire().await?;
+    Ok(match in_service(&mut conn, mark, now).await? {
+        Some((number, true)) => Some((number, texts(&mut conn, number).await?)),
+        Some((number, false)) => Some((number, None)),
+        None => None,
+    })
 }
 
 /// L'envoi vers une liste, jugé sur sa version ([`Joined::listed`]), et le numéro de celle-ci. `None` : version hors service ou
@@ -168,7 +182,7 @@ pub(crate) async fn titles(
 }
 
 /// Les textes d'une version, sauf caviardée.
-async fn texts(conn: &mut PgConnection, version: i64) -> Result<Option<String>, RepoError> {
+pub(crate) async fn texts(conn: &mut PgConnection, version: i64) -> Result<Option<String>, RepoError> {
     Ok(sqlx::query_scalar("SELECT texts FROM bot_versions WHERE number = $1 AND redacted_at IS NULL")
         .bind(version)
         .fetch_optional(conn)
@@ -177,7 +191,10 @@ async fn texts(conn: &mut PgConnection, version: i64) -> Result<Option<String>, 
 
 /// `read` sur le graphe d'une version (jusqu'à 4 Mio à lire), hors du fil des requêtes ; les liens des réponses ne servent pas.
 /// `None` : illisible.
-async fn in_graph<T: Send + 'static>(texts: String, read: impl FnOnce(&Graph) -> T + Send + 'static) -> Option<T> {
+pub(crate) async fn in_graph<T: Send + 'static>(
+    texts: String,
+    read: impl FnOnce(&Graph) -> T + Send + 'static,
+) -> Option<T> {
     let read = move || {
         let (graph, ..) = bot_format::read_graph_for_compare(texts.as_bytes()).ok()?;
         Some(read(&graph))

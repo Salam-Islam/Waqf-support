@@ -41,9 +41,11 @@ rester utilisable et ne jamais déborder sur un téléphone.
 - Menus (`details[data-menu]`) : « Passer à », « Mettre en pause » et « … » s'ouvrent sous leur bouton ; un choix par ligne, qui
   agit tout de suite. Échap ou un clic à côté ferme ; Échap et un choix refusé rendent le focus au bouton. Un seul menu
   ouvert à la fois. « Passer à » finit par « Remettre dans Libres » quand la demande est à quelqu'un. Sous 48 rem, un menu prend la largeur de l'écran.
-- Conversation (P1-T22b) : tous les messages du même côté, initiales du contact ou du collègue en tête d'une suite (décor, le
-  nom est écrit à côté) ; contact sur ivoire, équipe sur lapis clair, note interne sur safran avec un cadenas et le mot « Note
-  interne ». C'est la seule partie qui défile ; elle s'ouvre sur le dernier message.
+- Conversation (P1-T22b, P1-T23) : un seul fil de discussion. Le contact au début de la ligne, avec ses initiales en tête d'une suite
+  (décor, le nom est écrit à côté) ; l'équipe et les notes à la fin. Chaque bulle a la largeur de son texte (35 rem au plus) ; jours et
+  événements au milieu. Contact sur ivoire, équipe sur lapis clair, note interne sur safran avec un cadenas et le mot « Note
+  interne » ; une réponse annulée est en pointillé, sans fond. C'est la seule partie qui défile ; elle s'ouvre sur le dernier message.
+- Échanges précédents (P1-T23b) : au-dessus de la demande ouverte, chacun sous son titre centré entre deux traits, qui reste en vue pendant la lecture ; « Demande actuelle » marque la reprise. Le fil remonte d'une demi-hauteur pour montrer la fin de l'échange arrivé.
 - Un seul champ (P1-T22b), onglets « Répondre » et « Note interne » (flèches pour passer de l'un à l'autre, `r` et `n`
   directement) : chacun garde son texte. Un message pour la réponse pendant qu'on écrit une note marque l'onglet « Répondre » d'un
   point rouge et il est annoncé. Le destinataire reste écrit au-dessus de la réponse, en entier (une adresse longue a sa ligne).
@@ -83,12 +85,12 @@ rester utilisable et ne jamais déborder sur un téléphone.
   cachées par `:has()` tant que rien n'est coché ; aucune fenêtre. Le compte rendu (« Demandes étiquetées : 1 · restées
   telles quelles : 2 ») est une ligne `role="status"` sous les segments ; un refus s'écrit sous les gestes.
 - Navigation (P1-T22c) : une icône et un mot par entrée, jamais une icône seule. Un nombre seulement pour ce qui attend
-  quelqu'un : À moi (à traiter), Libres, Mentions non lues ; « Toutes » n'en a pas. En bas, « Réglages » (menu, selon les
-  droits), les commandes (Ctrl K), l'aide du clavier et le profil.
+  quelqu'un : À moi (à traiter), Libres, Mentions non lues ; « Toutes » n'en a pas. En bas, « Réglages » (une page, selon
+  les droits), les commandes (Ctrl K), l'aide du clavier et le profil.
 - Autres pages (P1-T22e, `page.html`) : la même navigation, au même endroit, puis une colonne qui défile. En tête, le titre
   (20 px), une phrase, et l'action principale de l'autre côté ; un seul bouton plein. Une page de second rang (une personne, une
   invitation, une passkey) porte au-dessus de son titre un lien vers la page qui la contient. L'entrée marquée est celle de la page
-  ou de celle qui la contient ; dans « Réglages », la page ouverte aussi. Une date s'écrit en toutes lettres (« 23 décembre 2026 »). Au
+  ou de celle qui la contient ; « Réglages » (P2-T36a) mène à une page qui range chaque réglage par sujet : son nom à gauche, son état à droite. Une date s'écrit en toutes lettres (« 23 décembre 2026 »). Au
   téléphone, la navigation est en haut et un tableau trop large défile seul.
 - Une vue a une seule place (P1-T22c) : trois onglets « À traiter », « En attente », « En pause » pour « À moi » et pour
   « Toutes » ; « En retard » en tête de liste, sur fond rouge clair, seulement s'il y en a ; le reste (bientôt en retard,
@@ -292,7 +294,7 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   double filet ni d'étoile aux séparateurs de jour (le motif n'a que quatre places, CIBLE §5).
 - Conversation : un séparateur par jour (« Aujourd'hui » pour le jour courant) ; au-dessus de chaque message, le
   nom de l'auteur, l'heure seule, le canal (message reçu) ou l'état d'envoi (réponse), sans point médian.
-  Deux messages qui se suivent du même auteur, le même jour, sont groupés : le second ne garde que son heure
+  Deux messages qui se suivent du même auteur, le même jour, sont groupés : le second ne garde que son heure, à côté de sa bulle
   (nom masqué par le style ; le script le remontre si le jour local change entre les deux).
 - Heures : le serveur écrit l'heure UTC (affichée telle quelle sans script) ; `waqf-time.js` la remplace par l'heure
   du navigateur, sur 24 heures, et recalcule les séparateurs de jour dans ce fuseau.
@@ -383,8 +385,9 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   sens d'écriture par bloc (`dir="auto"`). Un lien a pour texte son adresse, s'ouvre dans un autre onglet sans
   référent, et n'existe pas dans un message qui porte un avertissement. Au-delà de `MESSAGE_FOLD_LINES` lignes ou de
   `MESSAGE_FOLD_CHARS` caractères, le message est coupé à 15 rem avec « Afficher la suite » (une case à cocher, sans
-  script). Un seul bouton « ••• » ouvre la signature et le message cité (texte brut, jamais mis en forme) et la
-  version HTML isolée.
+  script). Un seul bouton « ••• », à côté de la bulle (P1-T23), ouvre l'email d'origine : la version HTML isolée,
+  puis, plié dessous, le texte brut retiré (signature et message cité, jamais mis en forme) ; ce texte seul s'il n'y a pas de HTML. Il a
+  un fond quand du texte est caché. Une image montrée sous le message n'a plus sa marque « [image: nom] » dans le texte.
 - Icônes : au trait, dans un seul fichier `waqf-icons.svg` servi par l'application et appelé par `<use href>`. Ce
   fichier ne contient ni script, ni style, ni adresse externe. Une icône accompagne un texte ; un bouton réduit à une
   icône (28 px) porte toujours un nom accessible (`aria-label`) et une infobulle. Jamais d'emoji comme repère.

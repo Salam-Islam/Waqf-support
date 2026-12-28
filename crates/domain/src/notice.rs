@@ -39,6 +39,8 @@ pub enum Notice {
     BotResumed,
     BotRestored,
     BotLoadRefused,
+    /// Les protections de la mise en ligne ont été changées, ou un assouplissement annulé (P5-T17).
+    BotRulesChanged,
     /// Une note interne nomme l'agent (P1-T10c), à lui seul.
     Mentioned,
     /// Une demande lui est assignée par quelqu'un d'autre (P1-T10c), à lui seul.
@@ -52,7 +54,7 @@ pub enum Notice {
 }
 
 impl Notice {
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 29] = [
         Self::RoleChanged,
         Self::AdminNamed,
         Self::RightsChanged,
@@ -76,6 +78,7 @@ impl Notice {
         Self::BotResumed,
         Self::BotRestored,
         Self::BotLoadRefused,
+        Self::BotRulesChanged,
         Self::Mentioned,
         Self::Assigned,
         Self::ReplyFailed,
@@ -114,6 +117,7 @@ impl Notice {
             Self::BotResumed => "bot_resumed",
             Self::BotRestored => "bot_restored",
             Self::BotLoadRefused => "bot_load_refused",
+            Self::BotRulesChanged => "bot_rules_changed",
             Self::Mentioned => "conversation_mentioned",
             Self::Assigned => "conversation_assigned",
             Self::ReplyFailed => "conversation_reply_failed",
@@ -144,6 +148,8 @@ pub enum Link {
     Conversation,
     /// Les articles du centre d'aide (`/kb`).
     HelpCenter,
+    /// Les protections du bot, dans les réglages (`/admin/settings#bot`).
+    BotRules,
 }
 
 impl Notice {
@@ -155,6 +161,7 @@ impl Notice {
         match (self, reader) {
             (Self::Mentioned | Self::Assigned | Self::ReplyFailed | Self::SlaWarning, _) => Link::Conversation,
             (Self::ArticlesToReview, _) => Link::HelpCenter,
+            (Self::BotRulesChanged, _) => Link::BotRules,
             (Self::AccountDisabled, Reader::Concerned) => Link::None,
             (
                 Self::Login
@@ -302,6 +309,7 @@ mod tests {
         assert_eq!(Notice::SessionsRevoked.link(Reader::Concerned), Link::Keys);
         assert_eq!(Notice::Login.link(Reader::Team), Link::Keys);
         assert_eq!(Notice::BotStopped.link(Reader::Team), Link::Tool);
+        assert_eq!(Notice::BotRulesChanged.link(Reader::Team), Link::BotRules);
         assert_eq!(Notice::BotLoadRefused.link(Reader::Concerned), Link::Tool);
     }
 

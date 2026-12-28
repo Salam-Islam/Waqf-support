@@ -633,6 +633,7 @@ async fn ac_p1_t9c_cancel_within_window() -> R<()> {
     assert_eq!(audit.len(), 1);
     let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
     assert!(html.contains("badge-delivery\">annulée</span>") && !html.contains("/cancel"), "{html}");
+    assert!(html.contains("message-outbound message-unsent\""), "jamais partie, elle se distingue (P1-T23) : {html}");
     assert_eq!(cancel(&app, n, &agent, &message, true).await?, StatusCode::CONFLICT);
     Ok(())
 }
