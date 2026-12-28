@@ -230,6 +230,9 @@ async fn ac_p2_t37_file_value_kept_until_first_save() -> R {
         assert!(html.contains(shown), "{shown} : {html}");
     }
     assert_eq!(post_form(&first, HELP, &owner, &[("help_version", "0"), ("help", "off")]).await?.0, StatusCode::OK);
+    // Une version illisible n'est jamais celle de la base.
+    let unread = [("help_version", "illisible"), ("help", "preview")];
+    assert_eq!(post_form(&first, HELP, &owner, &unread).await?.0, StatusCode::CONFLICT);
     let (_, html) = post_form(&first, HELP, &owner, &[("help_version", "1"), ("help", "off")]).await?;
     assert!(html.contains("Aucun changement"), "{html}");
     assert_eq!(post_form(&first, FORM, &owner, &[("form_version", "0")]).await?.0, StatusCode::OK);
