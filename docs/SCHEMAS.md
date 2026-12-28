@@ -182,7 +182,7 @@ flowchart TD
 | `web` | Pages htmx, formulaires, CSRF, sessions, passkeys : demandes, réponses types, centre d'aide, recherche, équipe et droits, barre de parole, présence ; pages publiques du centre d'aide, leur recherche et leur plan du site, éteints par défaut (P4-T2a, P4-T2b) | HTTP |
 | `jobs` | Relève, traitement, envoi, copie des images, purge, réveil, canari, empreinte d'audit, surveillance (§4) | via `mail` et `store` |
 | `render` | Décoder puis réencoder une image en PNG, avec sa vignette JPEG ; second binaire de l'image | fichiers du dossier d'échange |
-| `app` | Binaire : configuration, démarrage, tâches, arrêt propre ; commandes `migrate`, `bootstrap-admin`, `owner-add`, `owner-remove`, `agent-reset`, `mailbox-send-mode`, `contact-export`, `bot-first-version`, `audit-check`, `images-retry` | tout |
+| `app` | Binaire : configuration, démarrage, tâches, arrêt propre ; commandes `migrate`, `import-all`, `bootstrap-admin`, `owner-add`, `owner-remove`, `agent-reset`, `mailbox-send-mode`, `contact-export`, `bot-first-version`, `audit-check`, `images-retry` | tout |
 | `ai` | Port du modèle d'IA (format compatible OpenAI, ADR 0018), masquage, budget, sommaire des fiches et choix par le modèle (ADR 0029, P6-T2b1), assemblage du contexte (sources entre marqueurs, P6-T2a), contrat de sortie et vérifications (P6-T5a), faux modèle, adaptateur HTTP ; pas encore branché | réseau (vers le modèle, quand l'IA sera activée) |
 | `testkit` | Horloge et aléa de test, règles du dépôt vérifiées par des tests | aucun |
 | `kb` | Fichier d'échange du bot (`bot_format`, JSON canonique) ; rendu d'un article en HTML sûr (`article_html`) ; reste de la base de connaissances prévu (P4) | aucun |
@@ -1222,6 +1222,23 @@ erDiagram
   }
 ```
 
+**Copies complètes** (0159) : l'état de chaque copie demandée ; la copie est un dossier du serveur.
+
+```mermaid
+erDiagram
+  agents ||--o{ full_exports : "demande"
+  full_exports {
+    uuid id PK
+    text status
+    uuid requested_by FK
+    timestamptz requested_at
+    timestamptz finished_at
+    text failure
+    bigint erasures
+    text removal
+  }
+```
+
 `audit_log` et `chain_lock` vivent dans le schéma `audit`. `audit_anchors` est le relevé des empreintes d'audit parties par email : il
 recopie un numéro et une empreinte de `audit_log`, sans clé étrangère. `inbound_purges` est écrite par l'effacement d'un contact
 (P2-T8b) ; la raison `retention` attend la durée de conservation du brut (§12). `erasure_blobs` (empreintes de contenus effacés à supprimer
@@ -1292,7 +1309,8 @@ Présent en partie seulement :
 - **Durées de conservation** (P2-T8b4) : le brut des emails et les fichiers envoyés ont leur réglage, éteint par défaut : `service_settings` (P2-T8a, `store::service_settings`), sinon `[retention]` ; l'anonymisation des vieilles conversations (P2-T8b5) n'existe pas.
 - **Lecture du journal d'audit** (P2-T24) : `/admin/audit` (capacité `CanReadAudit`, D18), `store::audit_read` au rôle `app_ro`. Lecture seule, sans export.
 - **Export d'un contact (RGPD)** : `store::contact_export` (capacité `CanExportPerson`), `export.json` et fichiers numérotés, audit `contact.exported` (format : DATA_MODEL). Deux voies : la commande du serveur `app contact-export`, dans un dossier neuf ; la page `/c/{numéro}/export` (D3 et ré-authentification « clé » pour cette personne, consommée avec l'audit), dans une archive `.zip` faite en mémoire (`store::zip`), bornée plus bas, une à la fois.
-- **Export complet de portabilité** (P2-T13a, T13b) : `store::full_export` (capacité `CanExportEverything`, D21) écrit les tables, les contenus gardés et le manifeste dans un dossier privé, avec l'audit `data.exported` ; rien ne l'appelle encore, ni import, ni écran.
+- **Export complet de portabilité** (P2-T13a, T13b, T13d1) : `store::full_export` (capacité `CanExportEverything`, D21) écrit les tables, les contenus gardés et le manifeste dans un dossier privé, avec l'audit `data.exported` ; `store::full_copies` note les copies demandées (table `full_exports`) et fait leur ménage. Aucun écran ne l'appelle encore (T13d2).
+- **Import complet** (P2-T13c) : `store::full_import` (capacité `CanImportEverything`), par la commande `app import-all` en `migrator`, dans une base neuve de la même version ; aucun envoi en attente ne repart, boîtes en marche parallèle, audit `data.imported`.
 - **Bot** : son graphe et ses règles (`domain::bot_flow`), son fichier d'échange (`kb`), sa mise en ligne, son retour arrière et son arrêt (`store`) existent ; `/bot` montre ses changements en attente et sa version en ligne (`web::bot_editor`) et modifie leurs textes, leurs réglages et leur forme : ajouter, relier, retirer un bloc (`web::bot_gesture`, `web::bot_new`), `/bot/review` les fait relire, reçoit l'accord d'une deuxième personne puis les met en ligne (`web::bot_publish`), `/bot/history` ses versions et ce que chacune a changé (`web::bot_history`), d'où l'on revient à l'une d'elles (`web::bot_back`), `/bot/import` remplace ses changements en attente par un fichier (`web::bot_import`), `/bot/figures` dit combien de visites chaque écran a reçues et comment elles l'ont quitté (`web::bot_figures`), et sa page publique (`web::bot_page`, `/w/v1/bot`), éteinte par défaut, montre le bot d'exemple ou la version en marche, avec ses questions et le formulaire en dernier écran ; elle compte les écrans vus de la version en marche (`web::bot_events`, `store::bot_stats`).
 - **Formulaire de contact** : ses règles (`domain::contact_form`), sa preuve de travail (`domain::proof_of_work`, clé `web::contact_challenge`) et l'usage unique d'un défi (`store::contact_form`, table `contact_form_challenges`, sans lien avec les autres) existent (P3-T1a), ainsi que la création de la demande en une transaction (`store::contact_form::create`, relances dans `contact_form_replies`, P3-T1b ; ses fichiers joints dans `attachments`, `domain::contact_files`, P3-T3d) ; l'accusé de réception et son lien de suivi (`tracking_tokens`, P3-T1c) partent par la tâche `accuses` si `form_ack_from` est réglé ; deux adresses publiques les appellent (`web::contact_form`, P3-T1d1), éteintes sauf `widget_enabled = true`, comme la page du formulaire qui les appelle (`web::contact_page`, P3-T2a ; elle lit les produits de `catalogue_items`, et le produit choisi va dans `conversations.product`, P3-T3c2), que le bouton posé sur un site ouvre dans un cadre (`waqf-bouton.js`, P3-T2b) et la page de suivi (`web::tracking_page`, `store::tracking`, P3-T3) : confirmer, « ce n'est pas moi » (indésirable au nom du système), répondre.
 - **Mise à jour en direct** : la file (volet) est relue dès qu'une demande change, par le flux SSE `/events` (P1-T8c) ; la demande ouverte ne l'est pas encore. La présence d'un collègue (« consulte » ou « écrit ») et la pastille d'une réponse en file sont relues par le navigateur à intervalle fixe (10 s pour la présence, `PRESENCE_BEAT_SECS`).

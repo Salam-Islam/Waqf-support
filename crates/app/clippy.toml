@@ -1,6 +1,6 @@
 # Clippy ne fusionne pas ses fichiers de configuration : il prend le plus proche. Ce fichier reprend donc le
-# `clippy.toml` racine, sans `CanExportPerson::for_server_command` : la commande `app contact-export` crée cette capacité
-# (P2-T8b3), limitée à `crates/app/src/main.rs` par la garde `ac_p2_t8b_export_capability_only_in_server_command`.
+# `clippy.toml` racine, sans `CanExportPerson::for_server_command` ni `CanImportEverything::for_server_command` : les
+# commandes `app contact-export` (P2-T8b3) et `app import-all` (P2-T13c) créent ces capacités, limitées à `crates/app/src/main.rs` par la garde `ac_p2_t8b_export_capability_only_in_server_command`.
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true

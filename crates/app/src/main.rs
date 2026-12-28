@@ -6,6 +6,7 @@
 //! `app agent-reset --email <adresse> [chemin/config.toml]` ferme tous les accès d'un compte et affiche un lien d'une heure ;
 //! `app mailbox-send-mode --address <adresse> parallel [--force]|live [chemin/config.toml]` coupe ou rallume l'envoi des réponses
 //! d'une boîte (marche parallèle, P2-T10a) ;
+//! `app import-all --from <dossier> [chemin/config.toml]` remet un export complet dans une base neuve (P2-T13c) ;
 //! `app images-retry [chemin/config.toml]` remet en attente les images que le service `render`, en panne, n'a pas copiées ;
 //! `app migrate [--bootstrap <superutilisateur>] [chemin/config.toml]` joue les migrations (P0-T9b, ARCHITECTE §8).
 //! Ce fichier ne contient jamais de secret (ARCHITECTURE §10) :
@@ -440,6 +441,29 @@ async fn images_retry(config: &Config) -> Result<u64> {
     let count = store::attachments::retry_unanswered(&mut conn, now).await.context("reprise des images refusée")?;
     tracing::info!(count, "images remises en attente de copie");
     Ok(count)
+}
+
+/// Import d'un export complet (P2-T13c) dans la base neuve de ce serveur : les données en `migrator`, propriétaire des
+/// tables, la ligne d'audit sous le rôle de l'application. La ligne rendue ne porte que des nombres.
+async fn import_all(config: &Config, dir: &Path) -> Result<String> {
+    let blob_dir =
+        config.blob_dir.as_deref().context("blob_dir absent de la configuration : où ranger les fichiers ?")?;
+    let blobs = store::blobs::FsBlobStore::open(blob_dir).context("stockage des fichiers illisible")?;
+    let now = Timestamp::from_unix_micros(i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros())?)?;
+    let options = database_options(config, "migrator_password")?.username("migrator");
+    let mut conn = PgConnection::connect_with(&options).await.context("connexion de migrator à la base impossible")?;
+    let mut app = PgConnection::connect_with(&database_options(config, "db_password")?)
+        .await
+        .context("connexion de l'application à la base impossible")?;
+    let cap = domain::authz::CanImportEverything::for_server_command();
+    let done =
+        store::full_import::import(&mut conn, &mut app, &blobs, &cap, dir, now).await.context("import refusé")?;
+    tracing::info!(rows = done.rows, files = done.files, missing = done.missing, held = done.held, "données importées");
+    Ok(format!(
+        "import terminé : {} ligne(s), {} fichier(s), {} déjà absent(s) à l'export ; {} envoi(s) en attente arrêté(s), ils \
+         ne partiront pas ; boîtes en marche parallèle : aucune réponse ne part avant « mailbox-send-mode … live »",
+        done.rows, done.files, done.missing, done.held
+    ))
 }
 
 /// Au démarrage : rôle superutilisateur ou propriétaire refusé. Base injoignable : on démarre quand même, `/readyz`
@@ -1134,6 +1158,7 @@ const USAGE: &str = "usage : app [config.toml] | app bootstrap-admin --email <ad
                      | app mailbox-send-mode --address <adresse> parallel [--force]|live [config.toml] \
                      | app migrate [--bootstrap <superutilisateur>] [config.toml] \
                      | app contact-export --contact <identifiant>|--email <adresse ou -> --out <dossier> [config.toml] \
+                     | app import-all --from <dossier> [config.toml] \
                      | app images-retry [config.toml] \
                      | app audit-check <ligne> <empreinte> [config.toml] \
                      | app bot-first-version --languages <fr,ar,…> --digest <empreinte relue> [config.toml]";
@@ -1148,6 +1173,7 @@ enum Command {
     MailboxSendMode(String, SendMode, Waiting),
     /// Sans contact : l'adresse se lit sur l'entrée standard.
     ContactExport(Option<Who>, PathBuf),
+    ImportAll(PathBuf),
     Migrate,
     MigrateBootstrap(String),
     AuditCheck(store::audit_anchor::Head),
@@ -1196,6 +1222,12 @@ fn parse_args(args: &[String]) -> Result<(Command, PathBuf)> {
                     _ => anyhow::bail!(USAGE),
                 };
                 (Command::ContactExport(who, PathBuf::from(dir)), rest)
+            }
+            _ => anyhow::bail!(USAGE),
+        },
+        [command, rest @ ..] if command == "import-all" => match rest {
+            [flag, dir, rest @ ..] if flag == "--from" && !dir.starts_with('-') => {
+                (Command::ImportAll(PathBuf::from(dir)), rest)
             }
             _ => anyhow::bail!(USAGE),
         },
@@ -1391,6 +1423,12 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
             logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
             let who = who.map_or_else(|| email_from(std::io::stdin().lock()), Ok)?;
             let line = contact_export(&config, &who, &conversation_prefix, dir).await?;
+            writeln!(std::io::stdout(), "{line}").context("résultat non affiché")?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        Command::ImportAll(ref dir) => {
+            logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
+            let line = import_all(&config, dir).await?;
             writeln!(std::io::stdout(), "{line}").context("résultat non affiché")?;
             return Ok(ExitCode::SUCCESS);
         }
@@ -2646,6 +2684,22 @@ mod tests {
             &["contact-export", "--nom", id, "--out", "d"],
             &["contact-export", "--contact", id, "--vers", "d"],
             &["contact-export", "--contact", id, "--out", "--force"],
+        ] {
+            assert!(parse_args(&args(bad)).is_err(), "{bad:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p2_t13_import_command_line() -> anyhow::Result<()> {
+        let parsed = parse_args(&args(&["import-all", "--from", "/imports/e", "c.toml"]))?;
+        assert_eq!(parsed, (Command::ImportAll("/imports/e".into()), "c.toml".into()));
+        for bad in [
+            &["import-all"][..],
+            &["import-all", "--from"],
+            &["import-all", "/imports/e"],
+            &["import-all", "--out", "/imports/e"],
+            &["import-all", "--from", "--force"],
         ] {
             assert!(parse_args(&args(bad)).is_err(), "{bad:?}");
         }

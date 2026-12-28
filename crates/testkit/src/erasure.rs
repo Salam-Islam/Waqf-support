@@ -98,6 +98,12 @@ pub fn export_capability() -> domain::authz::CanExportPerson {
     domain::authz::CanExportPerson::for_server_command()
 }
 
+/// La capacité de la commande du serveur `app import-all` (P2-T13c), pour les tests de l'import.
+#[must_use]
+pub fn import_capability() -> domain::authz::CanImportEverything {
+    domain::authz::CanImportEverything::for_server_command()
+}
+
 /// La capacité de la tâche `effacement`, pour les tests de `store`.
 #[must_use]
 pub fn replay_capability() -> domain::authz::CanErasePerson {

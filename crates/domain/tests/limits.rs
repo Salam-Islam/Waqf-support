@@ -500,3 +500,23 @@ fn ac_p5_t12_flow_form_limit() {
 fn ac_p5_t6_withdrawals_have_their_own_limit() {
     assert_eq!((limits::BOT_PUBLISH_PER_DAY_MAX, limits::BOT_WITHDRAW_PER_DAY_MAX), (20, 20));
 }
+
+/// P2-T13c : une image d'article (16 Mio) écrite en hexadécimal tient dans une ligne de l'import.
+#[test]
+fn ac_p2_t13_import_line_holds_the_largest_row() {
+    assert_eq!(domain::limits::FULL_IMPORT_LINE_MAX_BYTES, 268_435_456);
+    assert_eq!(domain::limits::FULL_IMPORT_MANIFEST_MAX_BYTES, 1_048_576);
+}
+
+/// P2-T13d : bornes d'une copie complète, et la place qui reste à PostgreSQL.
+#[test]
+fn ac_p2_t13_full_copy_limits() {
+    const GIB: u64 = 1_073_741_824;
+    assert_eq!(limits::FULL_EXPORT_MAX_BYTES, 200 * GIB);
+    assert_eq!(limits::FULL_EXPORT_FREE_MIN_BYTES, 2 * GIB);
+    assert_eq!(limits::FULL_EXPORT_FREE_CHECK_BYTES, GIB / 16);
+    assert_eq!(limits::FULL_EXPORT_UNREADABLE_MAX, 100);
+    assert_eq!(limits::FULL_EXPORT_KEEP.as_secs(), 604_800);
+    assert_eq!(limits::FULL_EXPORT_SWEEP_INTERVAL.as_secs(), 60);
+    assert_eq!(limits::FULL_EXPORT_ORPHAN_AFTER.as_secs(), 120);
+}

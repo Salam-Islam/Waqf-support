@@ -1197,20 +1197,39 @@ Jamais dans l'export : notes internes (celles des demandes et `contacts.notes`),
 
 ## Export complet de portabilité (SPEC F-GDPR-3)
 
-**Existe en partie (P2-T13a, T13b)** : `store::full_export::export` (capacité `CanExportEverything`, D21) ; rien ne l'appelle encore. Le dossier (0700,
+**Existe en partie (P2-T13a, T13b, T13d1)** : `store::full_export::export` (capacité `CanExportEverything`, D21) ; rien ne l'appelle encore, l'écran et sa tâche de fond viennent avec T13d2. Le dossier (0700,
 fichiers 0600) paraît entier sous son nom, après la ligne d'audit `data.exported` (auteur et nombres), ou pas du tout ; si une personne est effacée pendant la copie, l'export est refusé.
 Si le renommage final échoue, la ligne d'audit reste sans dossier. Format `full-export-v1` :
 - `<table>.jsonl` : une ligne JSON par ligne de la table (`to_jsonb` de PostgreSQL : `bytea` en `\x…`, dates ISO 8601), colonnes calculées comprises ;
 - `files/<sha256>` : chaque contenu de `blob_dir` encore gardé (emails bruts, pièces jointes et leur copie, fichiers des réponses), sous son empreinte,
   celle que citent les tables. Un contenu purgé ou effacé avant l'export n'y est jamais ;
-- `files.jsonl` : `sha256`, `state` (`present`, `absent` du stockage, `damaged`) et `bytes` de chacun. Un contenu absent (perdu, ou purgé pendant la copie) ou abîmé n'arrête pas l'export ;
+- `files.jsonl` : `sha256`, `state` (`present`, `absent` du stockage, `damaged`, `unreadable` : le disque refuse de le lire) et `bytes` de chacun. Aucun n'arrête l'export, sauf plus de 100 illisibles, ou des illisibles et rien de lu : le stockage est alors en panne ;
 - `manifest.json` : `format`, `exported_at_unix_micros`, `schema_version` (dernière migration), `tables` (`table`, `rows`, `sha256` du fichier),
-  `left_out` (`table`, `reason`) et `files` (`present`, `missing`).
+  `left_out` (`table`, `reason`), `files` (`present`, `missing`) et `audit` (nombre de lignes, `null` sans journal joint) ;
+- `audit-000001.jsonl`, `audit-000002.jsonl`… : le journal d'audit entier, dans son format signé (« audit_log »), lu en `app_ro` ; chaque fichier part de la dernière
+  empreinte du précédent. Clé de signature : dérivée de `ip_hash_key` (contexte `waqf:audit-export:v1`), donc vérifiable seulement par qui tient ce secret. Sans le secret
+  `db_ro_password`, la copie se fait sans ces fichiers, et l'écran le dit. L'import ne les lit pas : le nouveau serveur commence son propre journal.
 
 Toute table du schéma `public` (sauf `_sqlx_migrations`, tenue par sqlx) est dans `TABLES` ou dans `LEFT_OUT` avec sa raison : secrets (sessions, codes de secours, invitations, liens de suivi), clés
-d'accès liées au domaine, et tables éphémères. Le journal d'audit (schéma `audit`) a son propre export signé. Contrairement à l'export d'un contact, celui-ci
+d'accès liées au domaine, relevé d'empreintes du journal d'audit (`audit_anchors`, faux ailleurs) et tables éphémères. Contrairement à l'export d'un contact, celui-ci
 contient tout : notes internes, brouillons, noms des agents. Comme une sauvegarde, il garde
-les données de qui serait effacé après lui. **Prévu** : import (T13c), écran et journal d'audit signé (T13d).
+les données de qui serait effacé après lui : la copie du serveur est donc supprimée dès qu'une personne est effacée ou qu'une version du bot est caviardée.
+
+**Copies demandées (existe sans écran, P2-T13d1)** : table `full_exports` (migration 0159, `store::full_copies`), une ligne par demande : `status` (`running`, `ready`, `failed`, `removed`), auteur, dates,
+`failure` ou `removal` (listes fermées), et pour une copie faite `files`, `missing`, `bytes`, `audit_rows`, `erasures` (personnes effacées et versions du bot caviardées quand elle a été lue). Une seule `running` ou `ready` à la fois
+(index `full_exports_one`). La ligne dit l'état, elle ne lance rien : la demande va à la tâche par la mémoire, avec la capacité du propriétaire. La copie est le dossier `<blob_dir>/exports/<id>`.
+Audit : `data.export.requested`, `data.exported` (nombres), `data.export.removed` (raison). La table n'est pas dans l'export.
+
+**Import (existe, P2-T13c)** : `store::full_import::import`, par la seule commande `app import-all` (capacité `CanImportEverything`, OPERATIONS §3), dans une base neuve
+de la **même version** (`schema_version`) et vide (hors `audit_anchors` et les réglages posés par les migrations). Une seule transaction, en `migrator` :
+- d'abord l'empreinte et le nombre de lignes de chaque fichier, avant toute écriture : PostgreSQL citerait une ligne abîmée dans son journal ;
+- déclencheurs et clés étrangères suspendus, chaque ligne posée par la requête `insert` de sa table et relue à l'identique (colonnes calculées à part), compteurs recalés, puis clés étrangères revérifiées par PostgreSQL sur toutes les lignes et déclencheurs remis ;
+- `outbox` : tout ce qui attendait est annulé (`cancelled_at` ; réponses et accusés aussi `held_at`, message `held`). Un envoi en cours (bail) finit en « résultat inconnu »,
+  jamais renvoyé, comme après une panne ;
+- `mailboxes.send_mode` passe à `parallel` ; `contact_erasures.listed_at` et `erased_raws.listed_at` sont vidés : la tâche `effacement` réécrit la liste hors base du nouveau serveur ;
+- les contenus sont rangés après contrôle de leur empreinte ; l'audit `data.imported` (nombres seulement) est validé juste avant la transaction.
+Un refus ne laisse rien en base (des contenus peuvent rester rangés, réécrits à l'identique au nouvel essai). Le manifeste montre un dossier **abîmé**, pas un dossier **falsifié** : il
+n'est pas signé. **Nouvelle table** : écrire aussi sa requête `insert` ; nouveau compteur : l'ajouter à `COUNTERS` (des tests le rappellent).
 
 ## Liste d'effacement RGPD (SPEC F-CONTACT-4)
 
