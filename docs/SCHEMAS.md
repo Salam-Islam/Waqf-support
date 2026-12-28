@@ -901,6 +901,7 @@ erDiagram
     int auto_close_hours
     int raw_days
     int sent_file_days
+    int bot_review_days
     bigint signature_version
     signature_text signature_fr
     signature_text signature_ar
@@ -995,6 +996,7 @@ erDiagram
   article_images ||--o{ bot_version_images : "montrée par"
   agents ||--o| bot_approvals : "accord en attente"
   agents ||--o{ bot_reports : "auteur, suite"
+  agents ||--o{ bot_reviews : "revue faite"
   bot_versions |o--o{ bot_reports : "version lue"
   bot_versions ||--o{ bot_stats_daily : "écrans vus"
   bot_lists ||--o{ bot_list_entries : "range"
@@ -1073,6 +1075,11 @@ erDiagram
     text outcome
     uuid settled_by FK
     timestamptz settled_at
+  }
+  bot_reviews {
+    uuid id PK
+    uuid reviewer_id FK
+    timestamptz reviewed_at
   }
   bot_stats_daily {
     date day PK

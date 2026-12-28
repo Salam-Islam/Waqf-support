@@ -25,6 +25,7 @@ pub mod graph_ready;
 pub mod list;
 mod ready;
 pub mod report;
+pub mod review;
 pub use diff::{Change, TextAt, diff};
 pub use edit::{Draft, Edit, MessageAt};
 pub use ready::{Code, Finding, Level, Place, Ready, ResponseUse, check, ready};

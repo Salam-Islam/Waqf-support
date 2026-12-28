@@ -39,6 +39,7 @@ use crate::bot_page::{EXAMPLE, LANGUAGES, Source};
 use crate::bot_panel::{Control, Edits, Go, Sheet};
 use crate::bot_plan::{Line, Note, Row};
 use crate::bot_preview::language;
+use crate::bot_todo::reminder;
 use crate::inbox::Nav;
 use crate::session::Signed;
 use crate::{AppState, assets, i18n, render, with_nav};
@@ -215,6 +216,8 @@ struct Page<'a> {
     /// Bot vide : l'exemple est offert.
     vacant: bool,
     follows: bool,
+    /// La revue du bot est en retard.
+    review: Option<&'static str>,
     /// Couches offertes ; aucune pour l'exemple.
     layers: &'static [Layer],
     layer: Layer,
@@ -457,6 +460,7 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
     let chosen = listed.iter().find(|f| Some(f.id.get()) == wanted).or_else(|| listed.first());
     let flow = chosen.map(|f| f.id);
     let edits = found.is_some() && can_edit_bot(principal).is_ok();
+    let review = reminder(state, principal).await;
     with_nav(state, headers, principal, "/bot", |tr, csrf_token, nav| {
         let names = cited.names(&tr);
         let findings = found.as_ref().and_then(|found| found.findings.as_deref());
@@ -490,6 +494,7 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
             example,
             vacant: shown == Shown::Empty,
             follows,
+            review,
             lists,
             layers,
             layer,

@@ -31,7 +31,7 @@ impl Field {
         Self { name, min, max, never: true, proposed }
     }
 
-    fn check(&self, value: u32) -> Result<(), SettingError> {
+    pub(crate) fn check(&self, value: u32) -> Result<(), SettingError> {
         if (self.never && value == 0) || (self.min..=self.max).contains(&value) {
             Ok(())
         } else {
@@ -50,6 +50,9 @@ pub enum SettingError {
     #[error("réglage refusé par le domaine")]
     Refused,
 }
+
+/// Jours entre deux revues du bot (P5-T8b3b, `bot::review`), enregistrés à part.
+pub const BOT_REVIEW: Field = Field::or_never("bot_review_days", 7, 366, 30);
 
 const TARGET_MAX: u32 = limits::SLA_TARGET_MAX_HOURS;
 

@@ -1067,6 +1067,8 @@ async fn ac_p5_t8_figures_layer_says_what_is_missing() -> R {
     let html = staff(&app, &cookie, "/bot?layer=figures").await?;
     assert!(html.contains("Un import a eu lieu depuis la mise en ligne") && layer(&html, 2).is_none(), "{html}");
     assert!(!staff(&app, &cookie, "/bot/flows").await?.contains("Sur 4 semaines"));
+    let html = staff(&app, &cookie, "/bot/todo").await?;
+    assert!(html.contains("<h2>Écrans à regarder</h2>\n<p>Un import a eu lieu"), "pas « rien à regarder » : {html}");
     let html = staff(&app, &cookie, "/bot?version=live&layer=figures").await?;
     assert_eq!(layer(&html, 2).map(|(_, text)| text), Some("100 visites · 100 sans suite".to_owned()));
     // Une panne des chiffres seuls : le dessin et la liste restent.
@@ -1311,5 +1313,121 @@ async fn ac_p5_t8_figures_export_is_safe_in_a_spreadsheet() -> R {
     assert!(arabic.starts_with("\u{feff}\"المسار\",\"رقم") && !arabic.contains("figures-"), "{arabic}");
     let (_, _, csv) = export(&app, &cookie, "?table=weeks&weeks=4", "fr").await?;
     assert_eq!(csv.lines().filter(|line| line.ends_with(";\"douteux\"")).count(), 1, "{csv}");
+    Ok(())
+}
+
+/// P5-T8b3 : « À faire » nomme les écrans que beaucoup quittent sans suite et les réponses qui mènent souvent à l'équipe, avec les mêmes
+/// masques que la page des chiffres ; il se tait quand rien n'est à regarder, et dit une panne.
+#[tokio::test]
+async fn ac_p5_t8_todo_names_the_screens_to_look_at() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    let title = "<h2>Écrans à regarder</h2>";
+    let watched = |html: &str| -> R<String> {
+        let part = html.split_once(title).ok_or("à regarder")?.1;
+        Ok(part.split_once("</ul>").ok_or("liste")?.0.to_owned())
+    };
+    // Aucune visite encore : rien à dire, et surtout pas qu'un import a eu lieu.
+    assert!(!staff(&app, &cookie, "/bot/todo").await?.contains(title));
+    // Chacun est quitté moins d'une fois sur cinq.
+    counters(&pool, 1, &[("shown", 100), ("next", 90)]).await?;
+    assert!(!staff(&app, &cookie, "/bot/todo").await?.contains(title));
+    counters(&pool, 8, &[("shown", 100), ("next", 40)]).await?;
+    let html = watched(&staff(&app, &cookie, "/bot/todo").await?)?;
+    assert!(html.contains("70 visites parties sans suite") && html.contains("Sur quatre semaines"), "{html}");
+    assert!(html.contains(r#"<a href="/bot?flow=1#ouvrir-2"><bdi>Boutons : Quel souci ?</bdi></a>"#), "{html}");
+    assert!(html.contains(r#"href="/bot/figures?weeks=4""#) && html.matches("<li>").count() == 1, "{html}");
+    // 3 passages au formulaire cachent aussi le nombre des départs.
+    counters(&pool, 8, &[("team", 3)]).await?;
+    let html = watched(&staff(&app, &cookie, "/bot/todo").await?)?;
+    assert!(html.contains("Souvent quitté sans suite (nombre masqué)") && !html.contains("67"), "{html}");
+    sqlx::query("ALTER TABLE bot_stats_daily RENAME TO away").execute(&pool).await?;
+    let html = staff(&app, &cookie, "/bot/todo").await?;
+    assert!(html.contains("<h2>Signalements</h2>") && html.contains("Les chiffres ne répondent pas"), "{html}");
+    Ok(())
+}
+
+/// Une demande d'écriture de l'équipe : son code et où elle mène.
+async fn send(app: &Router, cookie: &str, uri: &str, form: &str) -> R<(StatusCode, String, String)> {
+    let request = Request::get("/login").header(header::COOKIE, cookie).header("x-waqf-client-ip", "192.0.2.7");
+    let res = app.clone().oneshot(request.body(Body::empty())?).await?;
+    let seed = res.headers().get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?;
+    let seed = seed.split(';').next().ok_or("cookie vide")?.to_owned();
+    let html = String::from_utf8(to_bytes(res.into_body(), 1 << 20).await?.to_vec())?;
+    let token = html.split_once(r#"<meta name="csrf-token" content=""#).ok_or("pas de jeton")?.1;
+    let request = Request::post(uri)
+        .header(header::COOKIE, format!("{seed}; {cookie}"))
+        .header("HX-CSRF", token.split('"').next().ok_or("jeton mal formé")?)
+        .header(header::ORIGIN, "https://support.example.org")
+        .header(header::ACCEPT_LANGUAGE, "fr")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header("x-waqf-client-ip", "192.0.2.7");
+    let res = app.clone().oneshot(request.body(Body::from(form.to_owned()))?).await?;
+    let to = res.headers().get("hx-redirect").and_then(|to| to.to_str().ok()).unwrap_or_default().to_owned();
+    Ok((res.status(), to, String::from_utf8(to_bytes(res.into_body(), 1 << 20).await?.to_vec())?))
+}
+
+/// P5-T8b3b : la revue se dit faite par qui modifie le bot, se rappelle en retard jusque dans l'éditeur, et suit l'intervalle de
+/// l'organisation, jusqu'à « jamais ».
+#[tokio::test]
+async fn ac_p5_t8_monthly_review_of_the_bot() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    let part = |html: &str| html.split_once("<h2 id=\"revue\">").map(|(_, part)| part.to_owned());
+    sqlx::query("UPDATE agents SET role = 'agent'").execute(&pool).await?;
+    let html = part(&staff(&app, &cookie, "/bot/todo").await?).ok_or("revue")?;
+    assert!(html.contains("n’a encore été faite") && !html.contains("Revue faite"), "un agent lit : {html}");
+    assert_eq!(send(&app, &cookie, "/bot/todo/review", "").await?.0, StatusCode::NOT_FOUND);
+    sqlx::query("UPDATE agents SET role = 'admin'").execute(&pool).await?;
+    // Jamais faite : comptée depuis la première mise en ligne, trois semaines plus tôt au moins.
+    sqlx::query("UPDATE service_settings SET bot_review_days = 7").execute(&pool).await?;
+    let html = staff(&app, &cookie, "/bot/todo").await?;
+    assert!(html.contains(">Revue faite</button>") && html.contains("Plus de 14 jours de retard"), "{html}");
+    assert!(staff(&app, &cookie, "/bot").await?.contains("Revue du bot : Plus de 14 jours"));
+    sqlx::query("UPDATE service_settings SET bot_review_days = NULL").execute(&pool).await?;
+    let (status, to, _) = send(&app, &cookie, "/bot/todo/review", "").await?;
+    assert_eq!((status, to.as_str()), (StatusCode::OK, "/bot/todo?reviewed=1"));
+    assert!(
+        staff(&app, &cookie, &to)
+            .await?
+            .contains("role=\"status\" tabindex=\"-1\" autofocus>Revue du bot enregistrée.")
+    );
+    let html = part(&staff(&app, &cookie, "/bot/todo").await?).ok_or("revue")?;
+    assert!(
+        html.contains("La prochaine revue est à faire à partir du") && html.contains("Dernière revue le"),
+        "{html}"
+    );
+    for (days, said) in [(31, ""), (38, "Plus de 7 jours de retard"), (45, "Plus de 14 jours de retard")] {
+        sqlx::query("UPDATE bot_reviews SET reviewed_at = now() - $1 * interval '1 day'")
+            .bind(days)
+            .execute(&pool)
+            .await?;
+        let html = part(&staff(&app, &cookie, "/bot/todo").await?).ok_or("revue")?;
+        assert!(html.contains("La revue est à faire depuis le") && html.contains(said), "{days} : {html}");
+        let editor = staff(&app, &cookie, "/bot").await?;
+        assert_eq!(html.contains("class=\"mark\""), !said.is_empty(), "{days} : {html}");
+        assert_eq!(editor.contains("Revue du bot : Plus de"), !said.is_empty(), "{days}");
+        assert!(editor.contains(said));
+    }
+    // L'intervalle est un réglage ; vide : jamais.
+    let set = "/admin/settings/bot-review";
+    for wrong in ["6", "367", "x"] {
+        let (status, _, html) = send(&app, &cookie, set, &format!("bot_review_days={wrong}")).await?;
+        assert!(
+            status == StatusCode::UNPROCESSABLE_ENTITY && html.contains("Revoir le bot tous les"),
+            "{wrong} : {html}"
+        );
+        assert!(html.contains(&format!("value=\"{wrong}\"")), "la saisie reste à corriger : {html}");
+    }
+    assert_eq!(send(&app, &cookie, set, "bot_review_days=90").await?.0, StatusCode::OK);
+    let html = part(&staff(&app, &cookie, "/bot/todo").await?).ok_or("revue")?;
+    assert!(html.contains("La prochaine revue"), "{html}");
+    assert!(staff(&app, &cookie, "/admin").await?.contains("90 jours"));
+    assert_eq!(send(&app, &cookie, set, "bot_review_days=").await?.0, StatusCode::OK);
+    assert_eq!(part(&staff(&app, &cookie, "/bot/todo").await?), None);
+    sqlx::query("UPDATE agents SET role = 'agent'").execute(&pool).await?;
+    assert_eq!(send(&app, &cookie, set, "bot_review_days=30").await?.0, StatusCode::NOT_FOUND);
     Ok(())
 }

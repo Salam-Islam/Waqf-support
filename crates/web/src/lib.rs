@@ -702,6 +702,7 @@ fn build(
         .route("/bot/rollback", post(bot_back::rollback).layer(DefaultBodyLimit::max(limits::BOT_PUBLISH_MAX_BYTES)))
         .route("/bot/approve", post(bot_publish::approve).layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)))
         .route("/bot/todo", get(bot_todo::todo))
+        .route("/bot/todo/review", post(bot_todo::reviewed).layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)))
         .route(
             "/bot/reports/{id}",
             post(bot_todo::settle).layer(DefaultBodyLimit::max(limits::BOT_REPORT_FORM_MAX_BYTES)),
@@ -849,6 +850,7 @@ fn build(
         .route("/admin/sending", get(admin_sending::page).post(admin_sending::save))
         .route("/admin/settings/signature", post(admin_settings::save_signature))
         .route("/admin/settings/routing", post(admin_settings::save_routing))
+        .route("/admin/settings/bot-review", post(admin_settings::save_bot_review))
         .route("/admin/routing", get(admin_routing::page))
         .route("/admin/routing/rules/new", get(admin_rules::new_page))
         .route(
