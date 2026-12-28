@@ -306,7 +306,8 @@ test("ac_p5_t17_protections_e2e", async ({ page, context }, info) => {
   await expect(page).toHaveURL(/\/admin\/settings#bot$/);
   await page.locator("#main").evaluate((main) => (main.scrollTop = 0));
   await page.locator("#bot").scrollIntoViewIfNeeded();
-  await page.screenshot({ path: info.outputPath("publier-protections-partie-fr.png") });
+  // `caret: "initial"` : sinon Playwright laisse un `style=""` sur chaque champ, que htmx recopie au geste suivant et que la CSP refuse.
+  await page.screenshot({ path: info.outputPath("publier-protections-partie-fr.png"), caret: "initial" });
   expect(sql("SELECT count(*) > 0 FROM outbox WHERE payload->>'template' = 'bot_rules_changed';")).toBe("t");
 
   // Annuler ne demande pas de clé.

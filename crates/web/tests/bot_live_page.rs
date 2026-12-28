@@ -620,6 +620,26 @@ async fn ac_p5_t12_who_sees_what_agrees_with_the_public_page() -> R {
     Ok(())
 }
 
+/// P2-T36a : la page « Réglages » dit « Allumé » seulement quand le public a vraiment le bot.
+#[tokio::test]
+async fn ac_p2_t36_bot_state_is_what_the_public_gets() -> R {
+    let (pool, _db) = running().await?;
+    sqlx::query("UPDATE agents SET role = 'owner'").execute(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    let app = in_service(&pool).await?;
+    let shown = async || -> R<String> {
+        let page = Request::get("/admin?q=bot").header(header::ACCEPT_LANGUAGE, "fr").header(header::COOKIE, &cookie);
+        let res = app.clone().oneshot(page.body(Body::empty())?).await?;
+        Ok(String::from_utf8(to_bytes(res.into_body(), 1 << 20).await?.to_vec())?)
+    };
+    let page = shown().await?;
+    assert!(page.contains("<bdi>Allumé (se règle sur le serveur)</bdi>"), "{page}");
+    state(&pool, "stopped").await?;
+    let page = shown().await?;
+    assert!(page.contains("<bdi>Arrêté ou indisponible (se règle sur le serveur)</bdi>"), "{page}");
+    Ok(())
+}
+
 /// Ce que la page envoie quand le visiteur la quitte (P5-T8a), depuis `from`.
 async fn tell(app: &Router, body: String, from: &str, ip: &str) -> R<(StatusCode, HeaderMap, usize)> {
     let req = Request::post(EVENTS).header(header::ORIGIN, from).header("x-waqf-client-ip", ip);

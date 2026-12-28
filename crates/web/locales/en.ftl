@@ -1198,8 +1198,14 @@ settings-min = Minimum { $v }.
 settings-max = Maximum { $v }.
 settings-proposed = Recommended: { $v }.
 settings-never = never
-settings-hours = { $v } hours
-settings-days = { $v } days
+settings-hours = { $v ->
+    [one] { $v } hour
+   *[other] { $v } hours
+}
+settings-days = { $v ->
+    [one] { $v } day
+   *[other] { $v } days
+}
 settings-confirm-title = Confirm closing and deletion
 settings-confirm-intro = Nothing is saved yet. What gets closed or deleted will not come back.
 settings-column = Setting
@@ -2544,3 +2550,50 @@ bot-rules-error = The protections were not saved. Try again.
 bot-rules-two-needed = Two people who can publish will always be needed, even to go back. A person working alone would be stuck.
 bot-rules-loosening = A protection of the bot is about to be loosened.
 bot-rules-see = See or cancel
+
+# Page « Réglages » (P2-T36a)
+hub-intro = Every setting, with its current state. Open a line to change it.
+hub-search = Find a setting
+hub-found = { $v ->
+    [0] No setting matches.
+    [one] { $v } setting found.
+   *[other] { $v } settings found.
+}
+hub-organisation = Organisation
+hub-team = Team and rights
+hub-requests = Requests
+hub-emails = Emails
+hub-visitors = What the public sees
+hub-data = Data retention
+hub-rules = Sharing rules and teams
+hub-targets = Response targets
+hub-target = First reply within { $v }, normal priority
+hub-form = Contact form
+hub-on-server = (set on the server)
+hub-online = Online
+hub-offline = Not online
+hub-routing-on = On
+hub-routing-off = Off
+hub-last-mail = Latest: { $v } (UTC)
+hub-no-mail = None
+hub-no-delay = No delay, the reply leaves at once
+hub-bot-stopped = Stopped or unavailable
+hub-on = On
+hub-off = Off
+hub-public = Public
+hub-help-preview = Visible, hidden from search engines
+hub-bot-example = Example bot
+hub-active = { $v } in use
+hub-people = { $v ->
+    [one] { $v } person
+   *[other] { $v } people
+}
+hub-languages = { $v ->
+    [0] None
+    [one] { $v } language
+   *[other] { $v } languages
+}
+settings-seconds = { $v ->
+    [one] { $v } second
+   *[other] { $v } seconds
+}

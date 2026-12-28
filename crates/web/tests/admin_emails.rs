@@ -145,10 +145,10 @@ async fn ac_p1_t2_admin_emails_admin_only() -> R<()> {
         res.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()),
         Some("/login?next=%2Fadmin%2Femails")
     );
-    // L'admin voit le lien depuis la boîte de réception.
+    // L'admin voit le lien dans les réglages.
     let admin = signed_in(&app, &pool, "a@example.org", "admin").await?;
-    let (_, inbox) = get(&app, "/inbox", &admin).await?;
-    assert!(inbox.contains(r#"href="/admin/emails""#), "{inbox}");
+    let (_, home) = get(&app, "/admin", &admin).await?;
+    assert!(home.contains(r#"href="/admin/emails""#), "{home}");
     Ok(())
 }
 

@@ -24,6 +24,7 @@ use store::service_settings::{
 };
 use store::sessions::ReauthPurpose;
 
+use crate::admin_home::spoken;
 use crate::inbox::Nav;
 use crate::login::refused;
 use crate::reauth::presented;
@@ -55,7 +56,7 @@ struct Sign {
 }
 
 /// Clé de traduction du libellé d'un réglage.
-fn label(name: &str) -> String {
+pub(crate) fn label(name: &str) -> String {
     format!("setting-{name}")
 }
 
@@ -387,15 +388,6 @@ pub(crate) async fn save_signature(
         Err(error) => return internal(&error),
     };
     show(&state, &headers, &principal, code, Some(notice), Draft::default()).await
-}
-
-/// Une durée en toutes lettres ; 0 : jamais.
-fn spoken(tr: &i18n::Tr<'_>, field: &Field, value: u32) -> String {
-    match (value, field.name) {
-        (0, _) => tr.msg("settings-never"),
-        (value, "auto_close_hours") => tr.with("settings-hours", value),
-        (value, _) => tr.with("settings-days", value),
-    }
 }
 
 /// Ce que chaque durée emporterait tout de suite, dans l'ordre de `Lasting::FIELDS`.
