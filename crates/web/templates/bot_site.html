@@ -1,0 +1,51 @@
+{#- Le bot comme un visiteur le trouve (P5-T5e) : une barre de l'équipe, puis un site inventé dans sa propre langue. Le bouton et la fenêtre reprennent `waqf-bouton.js`, que l'aperçu ne peut pas charger (il ouvre les adresses publiques) ; `waqf-site.js` les anime. #}
+{% extends "base.html" %}
+{% block title %}{{ tr.msg("site-title") }} · {% endblock %}
+{% block head %}
+<link rel="stylesheet" href="/static/{{ assets::SITE_STYLESHEET.name }}" integrity="{{ assets::SITE_STYLESHEET.integrity }}">
+<script src="/static/{{ assets::SITE_SCRIPT.name }}" integrity="{{ assets::SITE_SCRIPT.integrity }}" defer></script>
+{%- endblock %}
+{% block content %}
+<main id="main" class="essai">
+<header class="essai-barre">
+<a class="button button-neutral" href="/bot{% if example %}?version=example{% endif %}">{{ tr.msg("site-back") }}</a>
+<div>
+<h1>{{ tr.msg("site-title") }}</h1>
+<p>{% if example %}{{ tr.msg("site-about-example") }}{% else %}{{ tr.msg("site-about") }}{% endif %}</p>
+</div>
+<div class="bascule" id="tailles" role="group" aria-label="{{ tr.msg("site-size") }}" hidden>
+<button type="button" data-taille="ordinateur" aria-pressed="true">{{ tr.msg("site-computer") }}</button>
+<button type="button" data-taille="telephone" aria-pressed="false">{{ tr.msg("site-phone") }}</button>
+</div>
+</header>
+<div class="essai-table">
+<div id="site" class="site" lang="{{ site.lang() }}" dir="{{ site.dir() }}" data-taille="ordinateur">
+<div id="site-page" class="site-page" tabindex="0" role="region" aria-label="{{ site.msg("demo-site") }}">
+<div class="site-tete">
+<p>{{ site.msg("demo-site") }}</p>
+<ul role="list">
+{%- for (code, dir, name) in LANGUAGES %}
+<li><a href="/bot/site?lang={{ code }}{% if example %}&amp;version=example{% endif %}" lang="{{ code }}" hreflang="{{ code }}" dir="{{ dir }}"{% if *code == *site.lang() %} aria-current="true"{% endif %}>{{ name }}</a></li>
+{%- endfor %}
+</ul>
+</div>
+<div class="site-accueil">
+<h2>{{ site.msg("site-welcome") }}</h2>
+<p>{{ site.msg("site-welcome-text") }}</p>
+</div>
+<div class="site-nouvelles">
+{%- for (title, text) in [("site-news-1", "site-news-1-text"), ("site-news-2", "site-news-2-text"), ("site-news-3", "site-news-3-text")] %}
+<div><h3>{{ site.msg(title) }}</h3><p>{{ site.msg(text) }}</p></div>
+{%- endfor %}
+</div>
+</div>
+<button type="button" id="aide-ouvre" class="site-aide" aria-haspopup="dialog" hidden>{{ site.msg("site-help") }}</button>
+<div id="aide-voile" class="site-voile" hidden></div>
+<dialog id="aide" class="site-fenetre" aria-label="{{ site.msg("site-help") }}">
+<div class="site-fenetre-tete"><button type="button" id="aide-ferme" class="button-neutral">{{ site.msg("site-close") }}</button></div>
+<iframe id="aide-bot" data-src="/bot/preview?flow=visitor&amp;lang={{ site.lang() }}{% if example %}&amp;version=example{% endif %}&amp;ask=1" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" title="{{ site.msg("site-help") }}"></iframe>
+</dialog>
+</div>
+</div>
+</main>
+{% endblock %}
