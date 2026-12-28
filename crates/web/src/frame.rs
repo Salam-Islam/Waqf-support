@@ -52,7 +52,8 @@ pub(crate) async fn html(
         }
     };
     let body = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\"></head>\
+        "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\">\
+         <style>body{{overflow-wrap:anywhere}}table{{max-width:100%}}</style></head>\
          <body dir=\"auto\" style=\"font-family: system-ui, sans-serif\">{}</body></html>",
         html.as_str()
     );

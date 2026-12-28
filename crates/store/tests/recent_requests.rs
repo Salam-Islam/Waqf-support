@@ -225,3 +225,51 @@ async fn ac_p1_t23_earlier_request_is_known() -> TestResult {
     }
     Ok(())
 }
+
+/// P1-T23c : le HTML des emails mis en page est lu, les plus récents d'abord, jusqu'au plafond de la page ; jamais celui d'un
+/// email ordinaire, qui cite, ou dont le texte nouveau est séparé.
+#[tokio::test]
+async fn ac_p1_t23_letters_newest_first_within_budget() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let nadia = contact(&pool, "Nadia").await?;
+    let id = conversation(&pool, &nadia, "lettres").await?;
+    let budget = domain::limits::CONVERSATION_LETTERS_MAX_KIB * 1024;
+    let letter = |size: usize| format!("<table></table>{}", " ".repeat(size - 15));
+    let (ordinary, quoting) = ("<p>a</p><tablex>", "<h1>a</h1><blockquote>b</blockquote>");
+    let left = budget - 100 - ordinary.len() - quoting.len();
+    // Du plus récent au plus ancien : « plein » remplit exactement le plafond.
+    let emails = [
+        ("récent", None, letter(100)),
+        ("ordinaire", None, ordinary.to_owned()),
+        ("cite", None, quoting.to_owned()),
+        ("séparé", Some("sé"), letter(100)),
+        ("plein", None, letter(left)),
+        ("ancien", None, "<h2>a</h2>".to_owned()),
+    ];
+    for (minutes, (text, new, html)) in emails.iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, body_new_text, body_html_clean, created_at)
+             VALUES ($1::uuid, 'inbound', $2::uuid, $3, $4, $5, now() - make_interval(mins => $6))",
+        )
+        .bind(&id)
+        .bind(&nadia)
+        .bind(text)
+        .bind(new)
+        .bind(html)
+        .bind(i32::try_from(minutes)?)
+        .execute(&pool)
+        .await?;
+    }
+    let number: i64 =
+        sqlx::query_scalar("SELECT number FROM conversations WHERE id = $1::uuid").bind(&id).fetch_one(&pool).await?;
+    let number = domain::ConversationNumber::new(u64::try_from(number)?)?;
+    let mut conn = pool.acquire().await?;
+    let page = store::inbox::conversation(&mut conn, number, None).await?.ok_or("demande")?;
+    let read: Vec<(&str, Option<usize>)> =
+        page.messages.iter().map(|m| (m.body.as_str(), m.letter.as_ref().map(String::len))).collect();
+    let none = |text| (text, None);
+    let expected =
+        [none("ancien"), ("plein", Some(left)), none("séparé"), none("cite"), none("ordinaire"), ("récent", Some(100))];
+    assert_eq!(read, expected);
+    Ok(())
+}

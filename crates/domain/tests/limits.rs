@@ -531,3 +531,9 @@ fn ac_p6_t5_run_limits() {
     assert_eq!(limits::AI_RUN_OPEN_MAX_AGE.as_secs(), 86_400);
     assert_eq!(limits::AI_RUN_KEEP.as_secs(), 31_536_000);
 }
+
+/// P1-T23c : le HTML des emails mis en page, 2 Mio par page.
+#[test]
+fn ac_p1_t23_letters_budget_is_two_mebibytes() {
+    assert_eq!(limits::CONVERSATION_LETTERS_MAX_KIB, 2_048);
+}

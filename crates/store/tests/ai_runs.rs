@@ -178,6 +178,7 @@ async fn ac_p6_t5_run_from_the_ask_to_the_draft() -> R {
     assert_eq!(told.payload(), id.to_string());
     assert_eq!(b.seen(id).await?, Some(Latest { id: job.id, state: State::Written(draft.clone()), outdated: false }));
     assert!(!format!("{draft:?}").contains("lien"));
+    assert_eq!(format!("{:?}", written("Bonjour")), "Written(Answer, 7 octets, 0 fiches)");
     assert!(!b.done(job.id, Err(Reason::Refused), used, 71).await?, "fini une seule fois");
     assert_eq!(b.state(id).await?, Some(State::Written(draft)));
     Ok(())

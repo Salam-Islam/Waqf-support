@@ -369,6 +369,9 @@ pub struct MessageRow {
     pub new_text: Option<String>,
     /// Un HTML nettoyé existe (affiché par `message_html`, dans une iframe isolée).
     pub has_html: bool,
+    /// HTML nettoyé d'un email mis en page (P1-T23c), à lire par `mail::letter` : tableaux ou titres, rien de cité.
+    #[sqlx(default)]
+    pub letter: Option<String>,
     /// `message_delivery`, avec `unknown` pour un message en échec dont une tentative a un résultat inconnu (P1-T9c) : il est
     /// peut-être arrivé, même si un renvoi a été refusé depuis.
     pub delivery: String,
@@ -470,6 +473,7 @@ pub async fn conversation(
     if before.is_some() && messages.is_empty() {
         return Ok(None);
     }
+    letters(&mut *conn, &mut messages).await?;
     messages.reverse();
     let older: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM messages m JOIN messages f ON f.conversation_id = m.conversation_id
@@ -707,6 +711,38 @@ struct HistoryLine {
     unconfirmed: Option<bool>,
     assignee_name: Option<String>,
     received: Option<String>,
+}
+
+/// Joint leur HTML aux emails reçus mis en page (P1-T23c), `CONVERSATION_LETTERS_MAX_KIB` au plus, les plus récents d'abord.
+/// Jamais à un email qui cite un message : seul son texte sépare ce que la personne a écrit de ce qu'elle cite.
+async fn letters(conn: &mut PgConnection, messages: &mut [MessageRow]) -> Result<(), RepoError> {
+    let ids: Vec<&str> = messages
+        .iter()
+        .filter(|m| m.has_html && m.kind == "inbound" && m.new_text.is_none())
+        .map(|m| m.id.as_str())
+        .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let found: Vec<(String, String)> = sqlx::query_as(
+        // La somme se fait sur les tailles seules : aucun HTML n'est lu au-delà du plafond.
+        "SELECT id::text, body_html_clean
+         FROM (SELECT id, body_html_clean,
+                      sum(octet_length(body_html_clean)) OVER (ORDER BY created_at DESC, id DESC) AS total
+               FROM messages WHERE id = ANY($1::uuid[])) l
+         WHERE CASE WHEN total <= $2 THEN body_html_clean ~ '<(table|h1|h2)[ >]' AND body_html_clean NOT LIKE '%<blockquote%'
+                    ELSE false END",
+    )
+    .bind(&ids)
+    .bind(i64::try_from(limits::CONVERSATION_LETTERS_MAX_KIB * 1024).map_err(|_| RepoError::Corrupt)?)
+    .fetch_all(conn)
+    .await?;
+    for (id, html) in found {
+        if let Some(message) = messages.iter_mut().find(|m| m.id == id) {
+            message.letter = Some(html);
+        }
+    }
+    Ok(())
 }
 
 /// HTML nettoyé d'un message (P1-T6c), à nettoyer de nouveau avant l'affichage.

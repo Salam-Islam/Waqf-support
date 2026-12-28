@@ -579,6 +579,9 @@ pub const EMAIL_HTML_MAX_COPIED_KIB: usize = 64 * 1024;
 /// temps au carré de l'un et de l'autre.
 pub const EMAIL_HTML_MAX_ATTRIBUTES: usize = 256;
 pub const EMAIL_HTML_MAX_DEPTH: usize = 3_000;
+/// HTML d'emails reçus lu au plus par page d'une demande, pour montrer ceux qui sont mis en page (P1-T23c), les plus récents
+/// d'abord ; au-delà, un email plus ancien garde sa version texte.
+pub const CONVERSATION_LETTERS_MAX_KIB: usize = 2 * 1024;
 /// Nettoyages en même temps au plus : chacun prend du calcul et jusqu'à `EMAIL_HTML_MAX_COPIED_KIB` de mémoire.
 pub const EMAIL_HTML_MAX_CLEANINGS: usize = 3;
 

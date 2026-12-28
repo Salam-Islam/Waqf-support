@@ -131,6 +131,12 @@ fn admissible(html: &str) -> bool {
         && cost.depth <= limits::EMAIL_HTML_MAX_DEPTH
 }
 
+/// Contrôles bidirectionnels retirés partout (texte, liens) : ils retourneraient l'affichage d'une adresse ou d'un nom de
+/// fichier. L'arabe n'en a pas besoin (ordre implicite).
+pub(crate) fn without_bidi_controls(text: &str) -> String {
+    text.chars().filter(|c| !matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')).collect()
+}
+
 /// Coûte du calcul (jusqu'à une seconde environ pour un email hostile) : dans du code asynchrone, [`sanitize_apart`].
 ///
 /// Le HTML rendu est stable : nettoyé de nouveau à l'affichage, il est accepté et ne change pas. Une balise retirée peut
@@ -142,13 +148,12 @@ pub fn sanitize(html: &str) -> Sanitized {
     if html.len() > limits::EMAIL_HTML_MAX_KIB * 1024 {
         return Sanitized::TooLarge;
     }
-    // Contrôles bidirectionnels retirés partout (texte, liens) : ils retourneraient l'affichage d'une adresse ou d'un
-    // nom de fichier. L'arabe n'en a pas besoin (ordre implicite).
-    let html: String =
-        html.chars().filter(|c| !matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')).collect();
+    let html = without_bidi_controls(html);
     // Les images retirées se comptent au premier passage : il n'en reste aucune au suivant.
     let Some((mut clean, remote_images, inline_images)) = pass(&html) else { return Sanitized::TooLarge };
     for _ in 1..MAX_PASSES {
+        // Écrits en entités (`&#x202E;`), ils n'existent qu'après l'analyse.
+        clean = without_bidi_controls(&clean);
         let Some((again, ..)) = pass(&clean) else { return Sanitized::TooLarge };
         if again == clean {
             return Sanitized::Clean { html: CleanHtml(clean), remote_images, inline_images };
