@@ -217,6 +217,10 @@ fn ac_p5_t8_no_line_gives_a_masked_number() -> R {
     let told = visits(&[week([88, 10, 12])?, week([90, 6, 7])?, week([67, 8, 0])?, week([120, 0, 1])?], true);
     let team: Vec<_> = rows(&told).iter().map(|[_, _, team, _]| *team).collect();
     assert_eq!(team, [Some(12), None, None, None, Some(20)]);
+    // Un 7 masqué à côté d'un zéro reste trop peu caché : il dirait le 3 de sa semaine.
+    let told = visits(&[week([60, 7, 3])?, week([100, 0, 20])?, week([100, 30, 40])?], true);
+    let done: Vec<_> = rows(&told).iter().map(|[_, done, ..]| *done).collect();
+    assert_eq!(done, [None, None, None, Some(37)]);
     // Un zéro seul n'apprend rien d'un petit nombre : ses voisines restent.
     let none = visits(&[week([100, 70, 30])?, week([50, 20, 30])?], true);
     assert_eq!(none.total, ends([150, 90, 60, 0]));

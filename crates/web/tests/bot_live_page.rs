@@ -8,7 +8,7 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use domain::authz::can_edit_bot;
-use domain::bot::graph::{BlockId, BlockKind, Button, GraphDraft, GraphOp};
+use domain::bot::graph::{AnswerKind, AnswerName, BlockId, BlockKind, Button, GraphDraft, GraphOp, Skip};
 use domain::contact_form::DisposableDomains;
 use domain::ports::Clock;
 use domain::proof_of_work::Difficulty;
@@ -147,6 +147,10 @@ async fn running_in(plan: &GraphDraft, served: &[Locale], links: &AllowedLinks) 
         .execute(&pool)
         .await?;
     testkit::bot::stored_image(&pool, IMAGE, KB, PNG, NOW).await?;
+    sqlx::query("INSERT INTO bot_lists (id, name, created_at) VALUES ($1::uuid, 'Idées', to_timestamp(0))")
+        .bind(testkit::bot::LIST)
+        .execute(&pool)
+        .await?;
     let body = "## Réglage\n\nPremière <phrase>.";
     publish(&pool, KB, Page { id: ARTICLE, original: ARTICLE, lang: "fr", slug: "veille", title: "L'écran", body })
         .await?;
@@ -865,6 +869,37 @@ async fn ac_p5_t8_figures_are_drawn() -> R {
         "sans écraser les autres : {html}"
     );
     assert_eq!(html.matches("<span class=\"mark\">douteux</span>").count(), 2, "sa semaine et son écran");
+    Ok(())
+}
+
+/// Un bot qui finit par ranger une idée dans une liste, sans réponse à lire, offre de terminer.
+#[tokio::test]
+async fn ac_p5_t8_a_list_is_a_way_to_end() -> R {
+    let fr = [Locale::parse("fr")?];
+    let to = |n| BlockId::new(n).map(Some);
+    let (pool, _db) = running_with(&testkit::bot::single_flow(vec![
+        BlockKind::Start { next: to(2)? },
+        BlockKind::Question {
+            text: testkit::bot::message(&fr, "Votre idée ?")?,
+            name: AnswerName::parse("Idée")?,
+            answer: AnswerKind::LongText,
+            fallback: domain::bot::Texts::new(Vec::new())?,
+            received: to(3)?,
+            skipped: Skip::Never,
+        },
+        BlockKind::List {
+            thanks: testkit::bot::message(&fr, "Merci")?,
+            list: domain::BotListId::parse(testkit::bot::LIST)?,
+        },
+    ])?)
+    .await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    counters(&pool, 1, &[("shown", 100), ("team", 60)]).await?;
+    let html = figures(&app, &cookie, "", "fr").await?;
+    // La courbe des visites a son échelle (200), les autres la leur (80).
+    assert!(html.contains(r#"d="M1250 50""#) && html.contains(r#"d="M1250 25""#), "{html}");
+    assert_eq!(html.matches("<th scope=\"col\">Terminées dans le bot</th>").count(), 1, "{html}");
     Ok(())
 }
 
