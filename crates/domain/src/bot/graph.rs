@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+mod alone;
 mod asked;
 mod compare;
 mod convert;
@@ -28,6 +29,7 @@ mod take_back;
 pub mod trail;
 mod undo;
 pub mod walk;
+pub use alone::{correct, is_subject, withdraw};
 pub use compare::{GraphChange, TextOf, compare};
 pub use convert::{ConvertError, from_outline};
 pub use filing::{Filed, Filing};
@@ -181,6 +183,19 @@ impl VisitPage {
 pub enum Channel {
     Site,
     App,
+}
+
+impl Channel {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Site => "site",
+            Self::App => "app",
+        }
+    }
+
+    pub fn parse(code: &str) -> Option<Self> {
+        [Self::Site, Self::App].into_iter().find(|channel| channel.code() == code)
+    }
 }
 
 /// Conjonction de critères en liste fermée (W3) ; une liste vide ne filtre pas. Ni cookie, ni identifiant, ni historique.

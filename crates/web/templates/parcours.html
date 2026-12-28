@@ -35,7 +35,7 @@
 </nav>
 {%- endif %}
 </header>
-<main id="main"{% if preview.is_some() %} aria-label="{{ tr.msg("bot-title") }}"{% endif %} class="suivi" data-chiffres="{{ self.zeros() }}" data-refus="{{ tr.msg("bot-refused") }}" data-oubli="{{ tr.msg("bot-unsaved") }}" data-retour="{{ tr.msg("bot-back") }}">
+<main id="main"{% if preview.is_some() %} aria-label="{{ tr.msg("bot-title") }}"{% endif %} class="suivi" data-chiffres="{{ self.zeros() }}" data-refus="{{ tr.msg("bot-refused") }}" data-oubli="{{ tr.msg("bot-unsaved") }}" data-retour="{{ tr.msg("bot-back") }}"{% if let Some(version) = self.counts() %} data-version="{{ version.encode() }}" data-canal="{{ asked.channel.code() }}"{% endif %}>
 {% if preview.is_none() %}<p class="retour"><a href="/w/v1/home{{ asked.address(tr.lang()) }}">{{ tr.msg("form-home") }}</a></p>
 {% endif -%}
 <h1>{{ tr.msg("bot-title") }}</h1>
@@ -104,7 +104,7 @@
 {%- macro list(lines) %}{% for line in lines %}<li>{% call rich(line) %}{% endcall %}</li>{% endfor %}{% endmacro %}
 {%- macro screen(rank, view) -%}
 {%- let shown = self.said(view) -%}
-<section class="ecran" id="e{{ rank }}"{% if preview.is_some() %} data-blocs="{% for id in view.blocks %}{{ id.get() }} {% endfor %}"{% endif %} tabindex="-1" aria-labelledby="t{{ rank }}"{% if !shown.is_empty() %} aria-describedby="s{{ rank }}"{% endif %}>
+<section class="ecran" id="e{{ rank }}"{% if preview.is_some() %} data-blocs="{% for id in view.blocks %}{{ id.get() }} {% endfor %}"{% endif %} data-{% if matches!(view.body, Body::Solved) %}regle{% else %}bloc{% endif %}="{{ view.block.get() }}" tabindex="-1" aria-labelledby="t{{ rank }}"{% if !shown.is_empty() %} aria-describedby="s{{ rank }}"{% endif %}>
 {%- if !shown.is_empty() %}<div id="s{{ rank }}">{% for said in shown %}<p>{% match said %}{% when Said::Text(text) %}{% call words(text) %}{% endcall %}{% when Said::Link(text, to) %}<a href="{{ to.url() }}" target="_blank" rel="noopener noreferrer">{{ text }}</a> <small dir="ltr">{{ to.host() }}</small>{% when Said::Video(title, video) %}<a href="{{ video.url() }}" target="_blank" rel="noopener noreferrer">{{ title }}</a> <small dir="ltr">YouTube{% if let Some(clock) = video.clock() %} ({{ clock }}){% endif %}</small>{% when Said::Image(id, text) %}{% if let Some(picture) = self.picture(id) %}<img src="{{ picture }}" alt="{{ text }}"{% if let Some((width, height)) = self.size(id) %} width="{{ width }}" height="{{ height }}"{% endif %} loading="lazy" decoding="async">{% else %}{{ text }} <small>{{ tr.msg("bot-preview-image") }}</small>{% endif %}{% when Said::Article(id) %}{% if let Some(card) = self.card(id) %}<a href="{{ card.path }}" target="_blank" rel="noopener noreferrer">{{ card.title }}</a>{% if !card.summary.is_empty() %}<br><small>{{ card.summary }}</small>{% endif %}{% endif %}{% endmatch %}</p>{% endfor %}</div>{% endif -%}
 <h2 id="t{{ rank }}">
 {%- match view.body %}

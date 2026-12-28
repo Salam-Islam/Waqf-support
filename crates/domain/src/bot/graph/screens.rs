@@ -18,7 +18,7 @@ use crate::{ArticleId, ArticleImageId, Locale, ResponseId, limits};
 // à part), un bouton du parcours, un bouton fixe, un bouton vers le formulaire et ce qu'il dit du parcours, la place d'une
 // réponse du visiteur, le champ d'une question et ses aides, l'envoi vers une liste et ses phrases,
 // un bloc Lien ou Vidéo, une image (adresse comprise), une carte d'article (langue comprise).
-const VIEW: usize = 272;
+const VIEW: usize = 296;
 const LINE: usize = 16;
 const BOLD: usize = 17;
 const LINK: usize = 64;
@@ -123,6 +123,8 @@ pub enum Said {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct View {
+    /// Le bloc que cet écran montre, celui que comptent les chiffres (`bot::count`). Après « C'est réglé », la réponse quittée.
+    pub block: BlockId,
     /// Les blocs montrés ici, dans l'ordre ; ni « C'est réglé » ni le formulaire n'en ont un à eux.
     pub blocks: Vec<BlockId>,
     /// Messages, liens, vidéos, images et articles traversés pour arriver ici, dans l'ordre.
@@ -243,8 +245,12 @@ pub fn screens<'a>(
                 choices.push((Choice::Restart, Go::Screen(0)));
             }
         }
+        let block = match screen {
+            Screen::Block(at) | Screen::Solved(at) => at.block,
+            Screen::Team(origin) => origin.at().block,
+        };
         let own = if let Screen::Block(at) = screen { Some(at.block) } else { None };
-        let view = View { blocks: passed.into_iter().chain(own).collect(), said, body, choices };
+        let view = View { block, blocks: passed.into_iter().chain(own).collect(), said, body, choices };
         weight += weigh(&view);
         let images = view.said.iter().filter(|said| matches!(said, Said::Image(..))).count();
         if weight > limits::BOT_TABLE_MAX_BYTES || images > limits::BOT_SCREEN_IMAGES_MAX {
@@ -420,9 +426,10 @@ mod tests {
     /// Le poids à l'octet près : une borne trop basse laisserait passer une page trop lourde.
     #[test]
     fn ac_p5_t4_weight_is_exact() {
-        let one = |body: Body| weigh(&View { blocks: Vec::new(), said: Vec::new(), body, choices: Vec::new() });
-        assert_eq!(one(Body::Team), 272);
-        assert_eq!(one(Body::Buttons(says("a\n&"))), 272 + 1 + 16 + 5);
+        let block = BlockId::new(2).unwrap();
+        let one = |body: Body| weigh(&View { block, blocks: Vec::new(), said: Vec::new(), body, choices: Vec::new() });
+        assert_eq!(one(Body::Team), 296);
+        assert_eq!(one(Body::Buttons(says("a\n&"))), 296 + 1 + 16 + 5);
         let cited = |answer, fallback: &str| Word::Answer {
             ask: BlockId::new(3).unwrap(),
             answer,
@@ -430,9 +437,9 @@ mod tests {
         };
         let long = &"m".repeat(60);
         let text = vec![cited(AnswerKind::Number, long), cited(AnswerKind::ShortText, long)];
-        assert_eq!(one(Body::Buttons(text)), 272 + (40 + 60) + (40 + 480));
+        assert_eq!(one(Body::Buttons(text)), 296 + (40 + 60) + (40 + 480));
         let id = BlockId::new(2).unwrap();
-        assert_eq!(one(Body::Question { id, answer: AnswerKind::Date, text: says("Quand ?") }), 272 + 900 + 7);
+        assert_eq!(one(Body::Question { id, answer: AnswerKind::Date, text: says("Quand ?") }), 296 + 900 + 7);
         let line = vec![
             Inline::Text("abc".to_owned()),
             Inline::Bold("de".to_owned()),
@@ -440,12 +447,13 @@ mod tests {
             Inline::Named { label: "aide".to_owned(), url: "https://a.b/c".to_owned() },
         ];
         let written = 16 + 3 + (17 + 2) + (64 + 2 * 11) + (64 + 4 + 13);
-        assert_eq!(one(Body::Answer(None, vec![richtext::Block::Paragraph(vec![line.clone()])])), 272 + 16 + written);
+        assert_eq!(one(Body::Answer(None, vec![richtext::Block::Paragraph(vec![line.clone()])])), 296 + 16 + written);
         let bullets = vec![richtext::Block::Bullets(vec![line.clone(), line])];
-        assert_eq!(one(Body::Answer(Some("À <b".to_owned()), bullets)), 272 + (2 + 1 + 5 + 1) + 16 + 2 * written);
+        assert_eq!(one(Body::Answer(Some("À <b".to_owned()), bullets)), 296 + (2 + 1 + 5 + 1) + 16 + 2 * written);
 
         let at = At { flow: FlowId::new(1).unwrap(), block: BlockId::new(2).unwrap(), call: None };
         let view = View {
+            block: at.block,
             blocks: Vec::new(),
             said: vec![
                 Said::Text(says("Bien")),
@@ -468,7 +476,7 @@ mod tests {
         let choices = (48 + 3) + (48 + 2 + 96) + 96 + (96 + 96);
         assert_eq!(
             weigh(&view),
-            272 + (16 + 4) + (128 + 10 + 15 + 5) + (128 + 4 + 49 + 4) + (160 + 11 + 2 * 5) + 1_838 + 4 + choices
+            296 + (16 + 4) + (128 + 10 + 15 + 5) + (128 + 4 + 49 + 4) + (160 + 11 + 2 * 5) + 1_838 + 4 + choices
         );
     }
 }

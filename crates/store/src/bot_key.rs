@@ -1,13 +1,18 @@
 //! Clé d'accès des gestes du bot (P5-T3c, SECURITY §4bis, AC-BOT-4 et 7) : le jeton de ré-authentification est comparé
 //! ici, dans la transaction du geste, au geste et à l'empreinte du contenu relus en base (jamais à ceux de la requête),
-//! puis consommé. Refusé pendant `BOT_KEY_LOCKOUT` après un changement de sécurité du compte (G6).
+//! puis consommé. Refusé après un changement de sécurité du compte (G6), pendant la durée que le propriétaire a choisie ([`bot_rules`]) ;
+//! 24 heures par défaut.
+
+use std::time::Duration;
 
 use domain::rights::{Access, Right, active_extras};
-use domain::{AgentId, Role, Timestamp, limits};
+use domain::{AgentId, Role, Timestamp};
 use sqlx::{PgConnection, Postgres, Transaction};
 
 use crate::agents;
 use crate::bot::BotStoreError;
+use crate::bot_approval::SecondPersonPolicy;
+use crate::bot_rules;
 use crate::sessions::{self, ReauthPurpose, ReauthTokenHash, SessionError, SessionHash};
 
 /// Ce que la requête présente : sa session et le jeton brut reçu à la signature. Pas de `Debug` : le jeton est un secret.
@@ -17,7 +22,7 @@ pub struct BotKey<'a> {
     pub token: &'a [u8; 32],
 }
 
-/// Consomme la signature de `agent` pour `purpose`, sinon `KeyRequired` ; `KeyLocked` pendant le blocage de 24 heures ;
+/// Consomme la signature de `agent` pour `purpose`, sinon `KeyRequired` ; `KeyLocked` pendant le blocage ;
 /// `Denied` si le compte n'a plus le droit `right`, relu ici. L'appelant annule sa transaction sur une erreur : le jeton
 /// reste alors utilisable. Le compte est pris en partage avant la session : un changement de rôle, de droit ou de clé en
 /// cours est attendu, puis vu. En lecture répétable (mise en ligne, retour), ce changement a aussi allongé le journal
@@ -29,7 +34,7 @@ pub(crate) async fn require(
     (right, purpose): (Right, ReauthPurpose),
     now: Timestamp,
 ) -> Result<(), BotStoreError> {
-    let since = now.checked_sub(limits::BOT_KEY_LOCKOUT).map_err(|_| BotStoreError::Corrupt)?;
+    let since = now.checked_sub(lockout(tx, now).await?).map_err(|_| BotStoreError::Corrupt)?;
     let account: Option<bool> = sqlx::query_scalar(
         "SELECT security_changed_at > to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond'
          FROM agents WHERE id = $1::uuid AND disabled_at IS NULL FOR SHARE",
@@ -56,15 +61,21 @@ pub(crate) async fn require(
     }
 }
 
-/// Fin du blocage de 24 heures de ce compte, pour l'écran : la première minute entière (UTC) où `require` ne refuse plus
-/// `KeyLocked`. `None` : pas de blocage à cet instant.
+/// La durée du blocage en vigueur. Le réglage du serveur ne porte que sur l'accord : n'importe lequel convient ici.
+async fn lockout(conn: &mut PgConnection, now: Timestamp) -> Result<Duration, BotStoreError> {
+    Ok(bot_rules::in_force(conn, SecondPersonPolicy::default(), now).await?.lockout.duration())
+}
+
+/// Fin du blocage de ce compte, pour l'écran : la première minute entière (UTC) où `require` ne refuse plus `KeyLocked`,
+/// avec la durée en vigueur (une durée plus courte qui attend peut l'avancer). `None` : pas de blocage à cet instant.
 pub async fn locked_until(
     conn: &mut PgConnection,
     agent: AgentId,
     now: Timestamp,
 ) -> Result<Option<String>, BotStoreError> {
-    let since = now.checked_sub(limits::BOT_KEY_LOCKOUT).map_err(|_| BotStoreError::Corrupt)?;
-    let lockout = i64::try_from(limits::BOT_KEY_LOCKOUT.as_secs()).map_err(|_| BotStoreError::Corrupt)?;
+    let lockout = lockout(conn, now).await?;
+    let since = now.checked_sub(lockout).map_err(|_| BotStoreError::Corrupt)?;
+    let lockout = i64::try_from(lockout.as_secs()).map_err(|_| BotStoreError::Corrupt)?;
     Ok(sqlx::query_scalar(
         "SELECT to_char(date_trunc('minute', security_changed_at + $3 * interval '1 second' + interval '59.999999 seconds') AT TIME ZONE 'UTC',
                         'YYYY-MM-DD HH24:MI')
@@ -86,11 +97,16 @@ pub(crate) async fn still_allowed(
     right: Right,
     now: Timestamp,
 ) -> Result<bool, BotStoreError> {
+    let role = role(tx, agent).await?;
+    let grants = agents::grants(tx, agent).await.map_err(|_| BotStoreError::Corrupt)?;
+    Ok(Access::new(role, active_extras(&grants, now)).is_ok_and(|access| access.allows(right)))
+}
+
+/// Le rôle de ce compte aujourd'hui.
+pub(crate) async fn role(tx: &mut Transaction<'_, Postgres>, agent: AgentId) -> Result<Role, BotStoreError> {
     let role: String = sqlx::query_scalar("SELECT role::text FROM agents WHERE id = $1::uuid")
         .bind(agent.to_string())
         .fetch_one(&mut **tx)
         .await?;
-    let role = Role::parse(&role).ok_or(BotStoreError::Corrupt)?;
-    let grants = agents::grants(tx, agent).await.map_err(|_| BotStoreError::Corrupt)?;
-    Ok(Access::new(role, active_extras(&grants, now)).is_ok_and(|access| access.allows(right)))
+    Role::parse(&role).ok_or(BotStoreError::Corrupt)
 }

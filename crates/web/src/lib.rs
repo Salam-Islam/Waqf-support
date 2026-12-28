@@ -5,6 +5,7 @@ mod access_log;
 mod add_passkey;
 mod address;
 mod admin_audit;
+mod admin_bot_rules;
 mod admin_catalogue;
 mod admin_emails;
 mod admin_gaps;
@@ -23,14 +24,18 @@ mod bot_back;
 mod bot_canvas;
 mod bot_cards;
 mod bot_changes;
+mod bot_chart;
 mod bot_choices;
 mod bot_discarded;
 mod bot_due;
 mod bot_editor;
 mod bot_entries;
 mod bot_entry;
+mod bot_events;
 mod bot_faults;
 mod bot_fields;
+mod bot_figures;
+mod bot_fix;
 mod bot_flows;
 mod bot_gesture;
 mod bot_history;
@@ -602,6 +607,7 @@ fn build(
         .route("/bot/preview", get(bot_preview::page))
         .route("/bot/site", get(bot_site::page))
         .route("/bot/choices", get(bot_choices::page))
+        .route("/bot/figures", get(bot_figures::page))
         .route("/bot/history", get(bot_history::list))
         .route("/bot/history/{number}", get(bot_history::version))
         .route("/bot/history/{number}/back", get(bot_back::page))
@@ -622,6 +628,8 @@ fn build(
             "/bot/changes/{part}",
             post(bot_take_back::take).layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)),
         )
+        .route("/bot/fix/{element}", get(bot_fix::page))
+        .route("/bot/fix", post(bot_fix::put).layer(DefaultBodyLimit::max(limits::BOT_PUBLISH_MAX_BYTES)))
         .route("/bot/confirm", post(bot_discarded::confirm).layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)))
         .route(
             "/bot/discarded/{id}",
@@ -801,6 +809,13 @@ fn build(
                 .post(admin_settings::save_lasting)
                 .layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
         )
+        .route(
+            "/admin/settings/bot",
+            get(admin_bot_rules::confirm)
+                .post(admin_bot_rules::save)
+                .layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
+        )
+        .route("/admin/settings/bot/cancel", post(admin_bot_rules::cancel))
         .route("/passkeys", get(passkeys::page))
         .route("/passkeys/remove", post(passkeys::remove))
         .route("/recovery-codes", get(renew_codes::page).post(renew_codes::renew))
@@ -857,6 +872,7 @@ fn build(
         .route("/demo", get(contact_page::demo))
         .route("/w/v1/form", get(contact_page::page))
         .route("/w/v1/bot", get(bot_page::page))
+        .route("/w/v1/bot/events", post(bot_events::count))
         .route("/w/v1/button.js", get(contact_page::button))
         .route("/w/v1/challenge", get(contact_form::challenge))
         .route("/w/v1/conversations", post(contact_form::submit))

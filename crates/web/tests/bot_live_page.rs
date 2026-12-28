@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
-use axum::http::{Request, StatusCode, header};
+use axum::http::{HeaderMap, Request, StatusCode, header};
 use domain::authz::can_edit_bot;
-use domain::bot::graph::{BlockId, BlockKind, Button, GraphDraft, GraphOp};
+use domain::bot::graph::{AnswerKind, AnswerName, BlockId, BlockKind, Button, GraphDraft, GraphOp, Skip};
 use domain::contact_form::DisposableDomains;
 use domain::ports::Clock;
 use domain::proof_of_work::Difficulty;
@@ -147,6 +147,10 @@ async fn running_in(plan: &GraphDraft, served: &[Locale], links: &AllowedLinks) 
         .execute(&pool)
         .await?;
     testkit::bot::stored_image(&pool, IMAGE, KB, PNG, NOW).await?;
+    sqlx::query("INSERT INTO bot_lists (id, name, created_at) VALUES ($1::uuid, 'Idées', to_timestamp(0))")
+        .bind(testkit::bot::LIST)
+        .execute(&pool)
+        .await?;
     let body = "## Réglage\n\nPremière <phrase>.";
     publish(&pool, KB, Page { id: ARTICLE, original: ARTICLE, lang: "fr", slug: "veille", title: "L'écran", body })
         .await?;
@@ -613,5 +617,345 @@ async fn ac_p5_t12_who_sees_what_agrees_with_the_public_page() -> R {
     state(&pool, "stopped").await?;
     assert_form(&app, "arrêté").await?;
     assert!(who("language=fr&channel=site&page=").await?.contains("Le bot est arrêté ou indisponible"));
+    Ok(())
+}
+
+/// Ce que la page envoie quand le visiteur la quitte (P5-T8a), depuis `from`.
+async fn tell(app: &Router, body: String, from: &str, ip: &str) -> R<(StatusCode, HeaderMap, usize)> {
+    let req = Request::post(EVENTS).header(header::ORIGIN, from).header("x-waqf-client-ip", ip);
+    let (parts, body) = app.clone().oneshot(req.body(Body::from(body))?).await?.into_parts();
+    Ok((parts.status, parts.headers, to_bytes(body, 1 << 10).await?.len()))
+}
+
+async fn counted(pool: &PgPool) -> R<Vec<String>> {
+    let rows = "SELECT concat_ws(' ', version, lang, channel, block, event, count) FROM bot_stats_daily ORDER BY block, event, channel";
+    Ok(sqlx::query_scalar(rows).fetch_all(pool).await?)
+}
+
+const EVENTS: &str = "/w/v1/bot/events";
+const OURS: &str = "https://support.example.org";
+
+/// La page dit la version que les chiffres désignent ; ce qu'elle envoie se compte, au rôle de l'application.
+#[tokio::test]
+async fn ac_p5_t8_page_events_are_counted() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let (_, page) = get(&app, &format!("{BOT}?lang=fr&channel=app")).await?;
+    let version = page.split_once(r#" data-version=""#).and_then(|(_, rest)| rest.split_once('"')).ok_or("version")?.0;
+    assert!(page.contains(r#" data-canal="app">"#) && page.contains(r#"id="e0" data-bloc="2""#), "{page}");
+    let body =
+        serde_json::json!({ "version": version, "lang": "fr", "channel": "app", "events": ["2.shown", "2.team"] });
+    for _ in 0..2 {
+        let (status, headers, size) = tell(&app, body.to_string(), OURS, "192.0.2.7").await?;
+        assert_eq!((status, size), (StatusCode::NO_CONTENT, 0));
+        assert_eq!(headers.get(header::CACHE_CONTROL).map(|v| v.as_bytes()), Some(&b"no-store"[..]));
+        assert!(!headers.contains_key(header::SET_COOKIE));
+    }
+    assert_eq!(counted(&pool).await?, ["1 fr app 2 shown 2", "1 fr app 2 team 2"]);
+    Ok(())
+}
+
+/// AC-BOT-8 : ce qui ne compte pas reçoit la réponse de ce qui compte, au mot près.
+#[tokio::test]
+async fn ac_p5_t8_bad_event_ignored_same_reply() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let mark: String =
+        sqlx::query_scalar("SELECT left(encode(record_digest, 'hex'), 16) FROM bot_versions").fetch_one(&pool).await?;
+    let body = |version: &str, events: &[&str]| {
+        serde_json::json!({ "version": version, "lang": "fr", "channel": "site", "events": events }).to_string()
+    };
+    let good = tell(&app, body(&mark, &["2.shown"]), OURS, "192.0.2.7").await?;
+    let heavy = format!("{}{}", body(&mark, &["2.shown"]), " ".repeat(limits::BOT_EVENTS_MAX_BYTES));
+    let many = vec!["2.shown"; limits::BOT_EVENTS_MAX + 1];
+    let extra = body(&mark, &["2.shown"]).replacen('{', r#"{"email":"a@example.org","#, 1);
+    for (why, sent, from) in [
+        ("hors liste", body(&mark, &["2.clicked"]), OURS),
+        ("incohérent", body(&mark, &["2.solved", "1.shown"]), OURS),
+        ("version inconnue", body("00000000000000ff", &["2.shown"]), OURS),
+        ("version illisible", body("'; DROP", &["2.shown"]), OURS),
+        ("trop d'événements", body(&mark, &many), OURS),
+        ("trop lourd", heavy, OURS),
+        ("champ en plus", extra, OURS),
+        ("illisible", "{".to_owned(), OURS),
+        ("autre site", body(&mark, &["2.shown"]), "https://www.example.org"),
+    ] {
+        assert_eq!(tell(&app, sent, from, "192.0.2.7").await?, good, "{why}");
+    }
+    assert_eq!(counted(&pool).await?, ["1 fr site 2 shown 1"]);
+    // Une adresse seule ne compte pas sans fin ; une autre compte encore.
+    for _ in 0..limits::BOT_EVENTS_PER_IP {
+        assert_eq!(tell(&app, body(&mark, &["2.next"]), OURS, "198.51.100.7").await?, good);
+    }
+    assert_eq!(tell(&app, body(&mark, &["2.next"]), OURS, "198.51.100.7").await?, good);
+    assert_eq!(tell(&app, body(&mark, &["2.next"]), OURS, "203.0.113.7").await?, good);
+    let next = format!("1 fr site 2 next {}", limits::BOT_EVENTS_PER_IP + 1);
+    assert_eq!(counted(&pool).await?, [next.as_str(), "1 fr site 2 shown 1"]);
+    Ok(())
+}
+
+/// Le bot d'exemple et le formulaire éteint ne comptent rien, même pour une version en marche dans la base.
+#[tokio::test]
+async fn ac_p5_t8_example_bot_counts_nothing() -> R {
+    let (pool, _db) = running().await?;
+    let mark: String =
+        sqlx::query_scalar("SELECT left(encode(record_digest, 'hex'), 16) FROM bot_versions").fetch_one(&pool).await?;
+    let body =
+        serde_json::json!({ "version": mark, "lang": "fr", "channel": "site", "events": ["2.shown"] }).to_string();
+    let clock = Arc::new(web::SystemClock);
+    let example = app_with(&pool, clock.clone(), true, (BotSource::Example, None))?;
+    let (_, page) = get(&example, &format!("{BOT}?lang=fr")).await?;
+    assert!(page.contains(r#"id="e0""#) && !page.contains("data-version"), "{page}");
+    assert_eq!(tell(&example, body.clone(), OURS, "192.0.2.7").await?.0, StatusCode::NO_CONTENT);
+    let off = app_with(&pool, clock, false, (BotSource::Live, None))?;
+    assert_eq!(tell(&off, body, OURS, "192.0.2.7").await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(counted(&pool).await?, Vec::<String>::new());
+    Ok(())
+}
+
+/// `/bot/figures` lue par un observateur, dans cette langue.
+async fn figures(app: &Router, cookie: &str, query: &str, lang: &str) -> R<String> {
+    let request = Request::get(format!("/bot/figures{query}"))
+        .header(header::COOKIE, cookie)
+        .header(header::ACCEPT_LANGUAGE, lang)
+        .header("x-waqf-client-ip", "192.0.2.7");
+    let res = app.clone().oneshot(request.body(Body::empty())?).await?;
+    assert_eq!(res.status(), StatusCode::OK);
+    Ok(String::from_utf8(to_bytes(res.into_body(), 1 << 20).await?.to_vec())?)
+}
+
+/// Les cases d'un écran, texte seul.
+fn row(html: &str, block: u32) -> R<Vec<String>> {
+    let table = html.split_once("<h3 id=\"parcours-").ok_or("tableau")?.1;
+    let line = table.split("</tr>").find(|line| line.contains(&format!("#ouvrir-{block}\""))).ok_or("ligne")?;
+    let text = |cell: &str| {
+        let parts = cell.split('<').map(|part| part.split_once('>').map_or(part, |(_, text)| text));
+        parts.collect::<String>().trim().to_owned()
+    };
+    Ok(line.split("<td>").map(text).collect())
+}
+
+/// Compteurs du bloc 2, `days` jours avant le lundi de cette semaine (UTC).
+async fn counters(pool: &PgPool, days: i32, counts: &[(&str, i32)]) -> R {
+    for (event, count) in counts {
+        sqlx::query(
+            "INSERT INTO bot_stats_daily VALUES (date_trunc('week', now() AT TIME ZONE 'UTC')::date - $1, 1, 'fr', 'site', 2, $2, $3)",
+        )
+        .bind(days)
+        .bind(event)
+        .bind(count)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
+/// AC-BOT-8 : l'observateur lit les chiffres de la version en ligne, petits nombres masqués, sur la période choisie.
+#[tokio::test]
+async fn ac_p5_t8_figures_screen() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    sqlx::query("UPDATE agents SET role = 'viewer'").execute(&pool).await?;
+    let html = figures(&app, &cookie, "?weeks=4", "fr").await?;
+    assert!(
+        html.contains("Aucune visite n’est comptée") && html.contains("La semaine en cours s’affichera ici"),
+        "{html}"
+    );
+    assert!(!html.contains("<table"));
+    counters(&pool, 0, &[("shown", 1_000)]).await?;
+    counters(&pool, 1, &[("shown", 60), ("next", 30)]).await?;
+    counters(&pool, 28, &[("shown", 40), ("next", 10), ("team", 3)]).await?;
+    counters(&pool, 29, &[("shown", 100), ("next", 100)]).await?;
+    let html = figures(&app, &cookie, "?weeks=4", "fr").await?;
+    let title = "Boutons : Quel souci ?";
+    // 3 passages au formulaire se masquent, et la plus petite des autres issues avec eux.
+    let masked = "moins de 5 ou masqué";
+    let not_offered = "—sans objet";
+    let few = "moins de 5";
+    assert_eq!(row(&html, 2)?, [title, "100", masked, not_offered, masked, "57 (57 %)", few]);
+    assert_eq!(row(&html, 3)?, ["Écrire à l’équipe", few, masked, not_offered, masked, masked, few]);
+    assert_eq!(html.matches("<th scope=\"row\"><a").count(), 2, "les écrans, une fois chacun : {html}");
+    let watched = html
+        .split_once("<ol class=\"a-regarder\">")
+        .and_then(|(_, rest)| rest.split_once("</ol>"))
+        .ok_or("à regarder")?
+        .0;
+    assert!(
+        watched.contains("<bdi>Quel souci ?</bdi>") && watched.contains("57 visites parties sans suite"),
+        "{watched}"
+    );
+    assert!(!html.contains("Un chiffre « douteux »") && !html.contains(">douteux<"));
+    assert!(html.contains(r#"href="/bot?version=live&#38;flow=1#ouvrir-2""#), "{html}");
+    let long = figures(&app, &cookie, "", "fr").await?;
+    assert_eq!(row(&long, 2)?[1..3], ["200", "140"]);
+    assert_eq!(long.matches(r#"?weeks=13" class="ici" aria-current="true""#).count(), 1);
+    // Une période inconnue rend la première.
+    assert_eq!(row(&figures(&app, &cookie, "?weeks=2", "fr").await?, 2)?[1], "200");
+    Ok(())
+}
+
+/// Le premier jour, le dernier, et celui où la semaine en cours se verra.
+#[tokio::test]
+async fn ac_p5_t8_figures_name_their_days() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    let html = figures(&app, &cookie, "", "fr").await?;
+    let days: Vec<(i32, i32, i32)> = sqlx::query_as(
+        "SELECT extract(day FROM d)::int, extract(month FROM d)::int, extract(year FROM d)::int
+         FROM (SELECT date_trunc('week', now() AT TIME ZONE 'UTC') + n * interval '1 day' AS d FROM unnest(ARRAY[-91, -1, 7]) AS n) AS days",
+    )
+    .fetch_all(&pool)
+    .await?;
+    let months = "janvier février mars avril mai juin juillet août septembre octobre novembre décembre";
+    let said = |(day, month, year): &(i32, i32, i32)| {
+        let month = months.split(' ').nth(usize::try_from(month - 1).unwrap_or_default()).unwrap_or_default();
+        format!("{} {month} {year}", if *day == 1 { "1er".to_owned() } else { day.to_string() })
+    };
+    let [first, last, next] = days.iter().map(said).collect::<Vec<_>>().try_into().map_err(|_| "jours")?;
+    assert!(html.contains(&format!("{first} – {last}.")), "{first} {last} {html}");
+    assert!(html.contains(&next), "{next} {html}");
+    Ok(())
+}
+
+/// Les courbes, le schéma et la barre d'un écran disent les mêmes nombres que les tableaux.
+#[tokio::test]
+async fn ac_p5_t8_figures_are_drawn() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    counters(&pool, 1, &[("shown", 100), ("next", 60), ("team", 10)]).await?;
+    counters(&pool, 8, &[("shown", 50), ("next", 20), ("team", 20)]).await?;
+    let html = figures(&app, &cookie, "?weeks=4", "fr").await?;
+    assert!(html.contains("<h2>150 visites</h2>"), "{html}");
+    let tile = html.split_once("<ul class=\"mesures\">").ok_or("mesures")?.1;
+    let numbers: Vec<_> = tile.split("<b>").skip(1).take(2).filter_map(|t| t.split_once('<')).map(|(n, _)| n).collect();
+    assert_eq!(numbers, ["30", "120"], "rien à terminer : {html}");
+    assert_eq!(html.matches("80 %").count(), 1, "part des départs");
+    // Deux semaines vides, puis 30 et 90 départs sur une échelle de 200.
+    assert!(html.contains(r#"d="M250 85L350 55""#), "{html}");
+    assert!(
+        html.contains("aria-label=\"Vers le formulaire : 30 ; Parties sans suite : 120\""),
+        "toutes les visites : {html}"
+    );
+    let scheme =
+        html.split_once("<svg class=\"chemin\"").and_then(|(_, rest)| rest.split_once("</section>")).ok_or("schéma")?.0;
+    assert_eq!(scheme.matches("class=\"etape\"").count(), 2, "{scheme}");
+    assert!(scheme.contains("150 visites") && scheme.contains("moins de 5 visites"), "{scheme}");
+    assert!(scheme.contains("Continuent : 80 ; Vont au formulaire : 30 ; Partent sans suite : 40\""), "{scheme}");
+    assert!(scheme.contains(r#"<rect class="part-equipe" x="533" width="200""#), "{scheme}");
+    assert!(scheme.contains("<bdi>Quel souci ?</bdi>"), "{scheme}");
+    assert_eq!(html.matches("<ul class=\"legende\">").count(), 1, "une seule légende");
+    assert!(html.contains("<th scope=\"col\">Vers le formulaire</th>") && !html.contains("Terminées dans le bot<"));
+    let arabic = figures(&app, &cookie, "?weeks=4", "ar").await?;
+    let first = |html: &str| {
+        html.split_once("<foreignObject x=\"").and_then(|(_, r)| r.split_once('"')).map(|(x, _)| x.to_owned())
+    };
+    assert_eq!(
+        (first(&html), first(&arabic)),
+        (Some("0".to_owned()), Some("312".to_owned())),
+        "en arabe, le chemin part de la droite"
+    );
+    // Le bloc 3 aussi : 90 des 150 visites y vont, dont 3 au formulaire.
+    let third = "INSERT INTO bot_stats_daily VALUES (date_trunc('week', now() AT TIME ZONE 'UTC')::date - 1, 1, 'fr', 'site', 3, $1, $2)";
+    for (event, count) in [("shown", 90), ("next", 40), ("team", 3)] {
+        sqlx::query(third).bind(event).bind(count).execute(&pool).await?;
+    }
+    let html = figures(&app, &cookie, "?weeks=4", "fr").await?;
+    assert!(html.contains(r#"stroke-width="33""#) && html.contains(" ; Masqué\""), "{html}");
+    assert!(!html.contains("(douteux)") && !html.contains(">douteux<"));
+    // Un nombre douteux se dit aussi dans le schéma.
+    counters(&pool, 2, &[("shown", limits::BOT_COUNT_DAY_MAX)]).await?;
+    let html = figures(&app, &cookie, "?weeks=4", "fr").await?;
+    assert!(
+        html.contains("5150 visites (douteux)") && html.contains(r#"stroke-width="56""#),
+        "sans écraser les autres : {html}"
+    );
+    assert_eq!(html.matches("<span class=\"mark\">douteux</span>").count(), 2, "sa semaine et son écran");
+    Ok(())
+}
+
+/// Un bot qui finit par ranger une idée dans une liste, sans réponse à lire, offre de terminer.
+#[tokio::test]
+async fn ac_p5_t8_a_list_is_a_way_to_end() -> R {
+    let fr = [Locale::parse("fr")?];
+    let to = |n| BlockId::new(n).map(Some);
+    let (pool, _db) = running_with(&testkit::bot::single_flow(vec![
+        BlockKind::Start { next: to(2)? },
+        BlockKind::Question {
+            text: testkit::bot::message(&fr, "Votre idée ?")?,
+            name: AnswerName::parse("Idée")?,
+            answer: AnswerKind::LongText,
+            fallback: domain::bot::Texts::new(Vec::new())?,
+            received: to(3)?,
+            skipped: Skip::Never,
+        },
+        BlockKind::List {
+            thanks: testkit::bot::message(&fr, "Merci")?,
+            list: domain::BotListId::parse(testkit::bot::LIST)?,
+        },
+    ])?)
+    .await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    counters(&pool, 1, &[("shown", 100), ("team", 60)]).await?;
+    let html = figures(&app, &cookie, "", "fr").await?;
+    // La courbe des visites a son échelle (200), les autres la leur (80).
+    assert!(html.contains(r#"d="M1250 50""#) && html.contains(r#"d="M1250 25""#), "{html}");
+    assert_eq!(html.matches("<th scope=\"col\">Terminées dans le bot</th>").count(), 1, "{html}");
+    Ok(())
+}
+
+/// Une perte masquée dans le tableau : la liste la dit sans nombre.
+#[tokio::test]
+async fn ac_p5_t8_watch_list_hides_masked_numbers() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    counters(&pool, 1, &[("shown", 100), ("next", 75), ("team", 3)]).await?;
+    let html = figures(&app, &cookie, "", "fr").await?;
+    let watched = html
+        .split_once("<ol class=\"a-regarder\">")
+        .and_then(|(_, rest)| rest.split_once("</ol>"))
+        .ok_or("à regarder")?
+        .0;
+    assert!(watched.contains("Souvent quitté sans suite (nombre masqué)") && !watched.contains("visites"), "{watched}");
+    Ok(())
+}
+
+/// Un compteur au plafond se dit douteux, et n'est pas « à regarder ».
+#[tokio::test]
+async fn ac_p5_t8_doubtful_figures_are_said() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    counters(&pool, 1, &[("shown", limits::BOT_COUNT_DAY_MAX)]).await?;
+    let html = figures(&app, &cookie, "", "fr").await?;
+    assert_eq!(row(&html, 2)?[..2], ["Boutons : Quel souci ? douteux", "5000"]);
+    assert!(html.contains("un robot, sans doute") && html.contains("Rien à signaler"), "{html}");
+    let ar = figures(&app, &cookie, "", "ar").await?;
+    assert!(ar.contains(r#"dir="rtl""#) && ar.contains("مشكوك فيه") && !ar.contains("figures-"), "{ar}");
+    Ok(())
+}
+
+/// Ce qui empêche de lire les chiffres se dit : pas de version, ou pas d'accès au journal des imports.
+#[tokio::test]
+async fn ac_p5_t8_missing_figures_are_explained() -> R {
+    let (pool, _db) = running().await?;
+    counters(&pool, 1, &[("shown", 50)]).await?;
+    let cookie = signed_in(&pool).await?;
+    let clock = Arc::new(web::SystemClock);
+    let blind = app_with(&pool, clock.clone(), true, (BotSource::Live, None))?;
+    let html = figures(&blind, &cookie, "", "fr").await?;
+    assert!(html.contains("ne sont pas disponibles") && !html.contains("<table"), "{html}");
+    // Un bot arrêté garde ses chiffres.
+    state(&pool, "stopped").await?;
+    let app = app_with(&pool, clock, true, (BotSource::Live, Some(pool.clone())))?;
+    let html = figures(&app, &cookie, "", "fr").await?;
+    assert!(html.contains("Le bot est arrêté") && row(&html, 2)?[1] == "50", "{html}");
+    sqlx::query("UPDATE bot_live SET version = NULL").execute(&pool).await?;
+    let html = figures(&app, &cookie, "", "fr").await?;
+    assert!(html.contains("Aucune version n’a encore été mise en ligne") && !html.contains("<table"), "{html}");
     Ok(())
 }

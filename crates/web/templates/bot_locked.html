@@ -1,3 +1,3 @@
-{#- Compte bloqué 24 heures (`lock`, G6) : dit à l'ouverture, à la place de la clé d'accès et du geste. #}
+{#- Compte bloqué après un changement (`lock`, G6) : dit à l'ouverture, à la place de la clé d'accès et du geste. #}
 <p>{{ tr.msg("bot-locked") }}</p>
 <p>{{ tr.msg("bot-locked-until") }} <b><time dir="ltr" data-local{% if let Some(iso) = lock.iso %} datetime="{{ iso }}"{% endif %}>{{ lock.at }} UTC</time></b></p>

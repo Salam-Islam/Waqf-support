@@ -121,6 +121,10 @@ fn french(notice: Notice) -> Lines {
             "Bot arrêté : version refusée",
             "La version en ligne du bot n'a pas passé le contrôle au démarrage : le bot a été arrêté.",
         ),
+        Notice::BotRulesChanged => same(
+            "Protections du bot modifiées",
+            "Les protections de la mise en ligne du bot ont été modifiées : accord d'une deuxième personne ou délai après un changement de compte. Un assouplissement attend 24 heures : d'ici là, un administrateur peut l'annuler dans les réglages.",
+        ),
         Notice::Mentioned => {
             same("Mention dans la demande {n}", "Un collègue vous a nommé dans une note interne de la demande {n}.")
         }
@@ -192,6 +196,10 @@ fn arabic(notice: Notice) -> Lines {
         Notice::BotLoadRefused => {
             same("إيقاف الروبوت: نسخة مرفوضة", "لم تجتز النسخة المنشورة من الروبوت الفحص عند التشغيل، فأُوقف الروبوت.")
         }
+        Notice::BotRulesChanged => same(
+            "تعديل إجراءات حماية الروبوت",
+            "عُدّلت إجراءات حماية نشر الروبوت: موافقة شخص ثانٍ أو المهلة بعد تغيير في حساب. لا يسري أي تخفيف إلا بعد 24 ساعة، ويمكن لأي مسؤول إلغاؤه قبل ذلك من الإعدادات.",
+        ),
         Notice::Mentioned => same("إشارة إليك في الطلب {n}", "أشار إليك أحد الزملاء في ملاحظة داخلية على الطلب {n}."),
         Notice::Assigned => same("طلب مُسند إليك: {n}", "أُسند إليك الطلب {n}."),
         Notice::ReplyFailed => same(
@@ -281,6 +289,10 @@ fn english(notice: Notice) -> Lines {
             "Bot stopped: version refused",
             "The live version of the bot failed its startup check, so the bot was stopped.",
         ),
+        Notice::BotRulesChanged => same(
+            "Bot protections changed",
+            "The protections for publishing the bot were changed: approval by a second person, or the delay after an account change. Loosening waits 24 hours: until then, an administrator can cancel it in the settings.",
+        ),
         Notice::Mentioned => {
             same("Mentioned in request {n}", "A teammate mentioned you in an internal note on request {n}.")
         }
@@ -300,23 +312,37 @@ fn english(notice: Notice) -> Lines {
     }
 }
 
-/// Libellés des liens (outil, équipe, passkeys, demande, articles), conseil, mention « automatique ».
-type Footer = ([&'static str; 5], &'static str, &'static str);
+/// Libellés des liens (outil, équipe, passkeys, demande, articles, protections du bot), conseil, mention « automatique ».
+type Footer = ([&'static str; 6], &'static str, &'static str);
 
 fn footer(lang: &str) -> Footer {
     match lang {
         "ar" => (
-            ["فتح الأداة", "عرض الفريق", "عرض مفاتيح المرور", "فتح الطلب", "عرض المقالات"],
+            ["فتح الأداة", "عرض الفريق", "عرض مفاتيح المرور", "فتح الطلب", "عرض المقالات", "عرض هذه الإعدادات"],
             "إذا لم تكن تتوقع هذه الرسالة، يُرجى إبلاغ أحد مالكي الأداة فورًا.",
             "رسالة آلية، يُرجى عدم الرد عليها.",
         ),
         "en" => (
-            ["Open the tool", "See the team", "See your passkeys", "Open the request", "See the articles"],
+            [
+                "Open the tool",
+                "See the team",
+                "See your passkeys",
+                "Open the request",
+                "See the articles",
+                "See these settings",
+            ],
             "If you did not expect this message, tell an owner of the tool right away.",
             "This is an automated message. Please do not reply.",
         ),
         _ => (
-            ["Ouvrir l'outil", "Voir l'équipe", "Voir vos passkeys", "Ouvrir la demande", "Voir les articles"],
+            [
+                "Ouvrir l'outil",
+                "Voir l'équipe",
+                "Voir vos passkeys",
+                "Ouvrir la demande",
+                "Voir les articles",
+                "Voir ces réglages",
+            ],
             "Si vous n'attendiez pas ce message, prévenez tout de suite un propriétaire de l'outil.",
             "Message automatique : ne pas répondre.",
         ),
@@ -339,7 +365,7 @@ pub fn text(
         "en" => english(notice),
         _ => french(notice),
     };
-    let ([open, see_team, see_keys, open_request, see_articles], advice, automatic) = footer(lang);
+    let ([open, see_team, see_keys, open_request, see_articles, see_rules], advice, automatic) = footer(lang);
     let line = match reader {
         Reader::Concerned => concerned,
         Reader::Team => team,
@@ -350,6 +376,7 @@ pub fn text(
         Link::Team => format!("{see_team}\r\n{origin}/admin/team\r\n\r\n"),
         Link::Keys => format!("{see_keys}\r\n{origin}/passkeys\r\n\r\n"),
         Link::None => String::new(),
+        Link::BotRules => format!("{see_rules}\r\n{origin}/admin/settings#bot\r\n\r\n"),
         Link::HelpCenter => format!("{see_articles}\r\n{origin}/kb\r\n\r\n"),
         Link::Conversation => format!("{open_request}\r\n{origin}/c/{}\r\n\r\n", conversation?),
     };
@@ -408,6 +435,7 @@ mod tests {
                     Link::Team => Some("\r\nhttps://x.example/admin/team\r\n"),
                     Link::Keys => Some("\r\nhttps://x.example/passkeys\r\n"),
                     Link::None => None,
+                    Link::BotRules => Some("\r\nhttps://x.example/admin/settings#bot\r\n"),
                     Link::HelpCenter => Some("\r\nhttps://x.example/kb\r\n"),
                     Link::Conversation => Some("\r\nhttps://x.example/c/WS-12\r\n"),
                 };
