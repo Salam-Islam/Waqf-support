@@ -5,11 +5,12 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditValue};
 use domain::authz::{CanChangeSensitiveSettings, CanChangeSettings};
+use domain::bot::review::ReviewEvery;
 use domain::organisation::{Organisation, Typed};
 use domain::outgoing::{Chosen, Ground, Outgoing, Sending};
 use domain::public_site::{FormSettings, FormState, HelpCenter};
 use domain::routing::Routing;
-use domain::service_settings::{Everyday, Field, Lasting, ServiceSettings};
+use domain::service_settings::{BOT_REVIEW, Everyday, Field, Lasting, ServiceSettings};
 use domain::signature::Signatures;
 use domain::tool_name::ToolName;
 use domain::{AgentId, EmailAddress, Timestamp, limits};
@@ -859,6 +860,25 @@ pub async fn save_routing(conn: &mut PgConnection, cap: &CanChangeSettings, to: 
 
 fn on_off(on: bool) -> &'static str {
     if on { "on" } else { "off" }
+}
+
+/// Jours entre deux revues du bot (P5-T8b3b, quotidien, D17), avec sa ligne au journal. Le même choix n'écrit rien.
+pub async fn save_bot_review(
+    conn: &mut PgConnection,
+    cap: &CanChangeSettings,
+    to: ReviewEvery,
+) -> Result<Saved, SaveError> {
+    let mut tx = conn.begin().await?;
+    sqlx::query("SELECT FROM service_settings FOR UPDATE").execute(&mut *tx).await?;
+    let from = crate::bot_reviews::every(&mut tx).await?;
+    if from == to {
+        return Ok(Saved::Unchanged);
+    }
+    let days = i32::try_from(to.days()).map_err(|_| RepoError::Corrupt)?;
+    sqlx::query("UPDATE service_settings SET bot_review_days = $1").bind(days).execute(&mut *tx).await?;
+    audit_changes(&mut tx, cap.agent(), &[BOT_REVIEW], false, &[from.days()], &[to.days()]).await?;
+    tx.commit().await?;
+    Ok(Saved::Changed)
 }
 
 /// Une ligne pour un interrupteur : son nom, son état avant et après, et le nom de ce qui change d'autre, sans valeur.

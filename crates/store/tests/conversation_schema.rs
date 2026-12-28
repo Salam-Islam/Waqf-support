@@ -161,7 +161,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 82] = [
+    let more_objects: [(&str, &str, &str); 83] = [
         // Centre d'aide (P4-T1b, 0096) : rien ne se supprime, une version publiée s'ajoute et ne se modifie jamais.
         ("app_rw", "kb_collections", "INSERT SELECT"),
         ("app_rw", "bulletins", "INSERT SELECT"),
@@ -196,6 +196,8 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "bot_answers", "DELETE INSERT SELECT"),
         // Signalements du bot (P5-T5d, 0148) : seule la suite donnée s'écrit ensuite ; supprimés un an après.
         ("app_rw", "bot_reports", "DELETE INSERT SELECT"),
+        // Revues du bot (P5-T8b3b, 0160) : ajout seul. Rien pour `app_ro`.
+        ("app_rw", "bot_reviews", "INSERT SELECT"),
         // Chiffres du bot (P5-T8a, 0151) : seul le nombre se modifie ; oubliés après 25 mois. Rien pour `app_ro`.
         ("app_rw", "bot_stats_daily", "DELETE INSERT SELECT"),
         // Listes sans demande (P5-T16a, 0145) : une liste s'archive, jamais supprimée ; une réponse ne se modifie pas.
@@ -356,7 +358,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
             "service_settings",
             "UPDATE",
             "auto_close_hours auto_resolve_hours bot_lockout_hours bot_next_at bot_next_lockout_hours bot_next_second_person \
-             bot_second_person bot_version everyday_version form_disposable form_mailbox form_on form_sites form_version \
+             bot_review_days bot_second_person bot_version everyday_version form_disposable form_mailbox form_on form_sites form_version \
              help_center help_version lasting_version mail_canary mail_origin mail_sending mail_version org_address org_backup_days org_contact org_host org_mail_host \
              org_name org_outside_eu org_version privacy_updated_at raw_days reply_cancel_secs routing_on sent_file_days \
              signature_ar signature_en signature_fr signature_version sla_high_first_hours sla_high_resolution_hours sla_low_first_hours sla_low_resolution_hours \
