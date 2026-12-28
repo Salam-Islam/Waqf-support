@@ -93,9 +93,8 @@ struct Measure {
     name: &'static str,
     total: Option<u64>,
     part: Option<String>,
-    /// À son échelle, puis à celle du graphique commun.
-    own: Curve,
-    shared: Curve,
+    /// Les visites à leur échelle, les façons de finir à la même.
+    curve: Curve,
 }
 
 struct WeekView {
@@ -108,6 +107,11 @@ struct WeekView {
 
 /// Une période où au moins une visite est comptée.
 struct Tables {
+    /// « 1 728 visites ».
+    begun: String,
+    /// Comment elles finissent toutes.
+    bar: Bar,
+    /// Les visites, puis leurs façons de finir.
     measures: Vec<Measure>,
     ticks: Vec<u64>,
     weeks: Vec<WeekView>,
@@ -152,16 +156,27 @@ fn share(tr: &i18n::Tr<'_>, share: Share) -> String {
     }
 }
 
-fn bar(tr: &i18n::Tr<'_>, figures: &Figures) -> Bar {
-    let Some(seen) = figures.seen else { return Bar { slices: Vec::new(), told: tr.msg("reports-few") } };
-    let shown = EXITS.map(|(exit, class, name)| (class, name, figures.exits.get(&exit).copied().flatten()));
-    let slices = bot_chart::bar(seen, &shown.map(|(class, _, n)| (class, n)));
-    let told = shown.iter().filter_map(|(_, name, n)| n.map(|n| format!("{} : {n}", tr.msg(name))));
+/// `parts` : trait, nom, nombre montré.
+fn bar(tr: &i18n::Tr<'_>, seen: Option<u64>, parts: &[(&'static str, &'static str, Option<u64>)]) -> Bar {
+    let Some(seen) = seen else { return Bar { slices: Vec::new(), told: tr.msg("reports-few") } };
+    let slices = bot_chart::bar(seen, &parts.iter().map(|(class, _, n)| (*class, *n)).collect::<Vec<_>>());
+    let told = parts.iter().filter_map(|(_, name, n)| n.map(|n| format!("{} : {n}", tr.msg(name))));
     let mut told: Vec<String> = told.collect();
     if slices.iter().any(|slice| slice.class == "part-masque") {
         told.push(tr.msg("figures-masked"));
     }
     Bar { slices, told: told.join(" ; ") }
+}
+
+/// Les issues d'un écran.
+fn exits(tr: &i18n::Tr<'_>, figures: &Figures) -> Bar {
+    let parts = EXITS.map(|(exit, class, name)| (class, name, figures.exits.get(&exit).copied().flatten()));
+    bar(tr, figures.seen, &parts)
+}
+
+/// « 1 728 visites », ou « moins de 5 visites ».
+fn told(tr: &i18n::Tr<'_>, seen: Option<u64>) -> String {
+    seen.map_or_else(|| tr.msg("figures-visits-few"), |n| tr.with("figures-visits", n))
 }
 
 fn scheme(reader: &Reader<'_>, shown: &BTreeMap<BlockId, Figures>, rtl: bool) -> Option<SchemeView> {
@@ -180,11 +195,9 @@ fn scheme(reader: &Reader<'_>, shown: &BTreeMap<BlockId, Figures>, rtl: bool) ->
             y: node.y,
             said: reader.said(block).unwrap_or_else(|| reader.title(block)),
             title: reader.title(block),
-            seen: figures
-                .seen
-                .map_or_else(|| reader.tr.msg("figures-visits-few"), |n| reader.tr.with("figures-visits", n)),
+            seen: told(reader.tr, figures.seen),
             more: node.more,
-            bar: bar(reader.tr, figures),
+            bar: exits(reader.tr, figures),
             doubtful: figures.doubtful,
         })
     });
@@ -217,8 +230,10 @@ fn over_time(tr: &i18n::Tr<'_>, visits: &Visits, period: &Period) -> (Vec<Measur
             name,
             total,
             part: part.and_then(|(n, seen)| report_mask::share(n, seen)).map(|part| share(tr, part)),
-            own: bot_chart::curve(&values, bot_chart::step(highest(&values))),
-            shared: bot_chart::curve(&values, common),
+            curve: bot_chart::curve(
+                &values,
+                if class == "part-visites" { bot_chart::step(highest(&values)) } else { common },
+            ),
         }
     });
     let weeks = period.each().zip(&visits.weeks).map(|(week, ends)| {
@@ -280,7 +295,8 @@ fn tables(tr: &i18n::Tr<'_>, graph: &Graph, names: &Names, read: &Read, period: 
             let (totals, possible) =
                 (Totals::of(block.id, counts.get(&block.id).map_or(&[], Vec::as_slice)), possible(&block.kind));
             let figures = totals.shown(possible, read.requests.get(&block.id).copied().unwrap_or_default());
-            bars.insert(block.id.get(), (id, title.clone(), bar(tr, &figures)));
+            let said = reader.said(block).unwrap_or_else(|| title.clone());
+            bars.insert(block.id.get(), (id, said, exits(tr, &figures)));
             let cells = cells(tr, &figures);
             lines.push(Line { block: block.id.get(), title, cells, doubtful: figures.doubtful });
             shown.insert(block.id, figures);
@@ -305,9 +321,11 @@ fn tables(tr: &i18n::Tr<'_>, graph: &Graph, names: &Names, read: &Read, period: 
         screens.iter().any(|(.., possible)| possible.contains(&Event::Solved) || possible.contains(&Event::Listed));
     let visits = visits(&read.weeks, ending);
     let (measures, ticks, weeks) = over_time(tr, &visits, period);
+    let parts: Vec<_> = measures.iter().skip(1).map(|measure| (measure.class, measure.name, measure.total)).collect();
+    let (begun, bar) = (told(tr, visits.total.seen), bar(tr, visits.total.seen, &parts));
     flows.retain(|flow| !flow.lines.is_empty());
     let path = flows.iter().any(|flow| flow.scheme.is_some());
-    Some(Tables { measures, ticks, weeks, watch, flows, path, doubtful: visits.total.doubtful })
+    Some(Tables { begun, bar, measures, ticks, weeks, watch, flows, path, doubtful: visits.total.doubtful })
 }
 
 pub(crate) async fn page(

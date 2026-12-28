@@ -1197,19 +1197,20 @@ div[data-boutons] > [data-change=add] { margin-block-start: var(--u3); }
 .part-equipe { --part: var(--vue-equipe); }
 .part-parti { --part: var(--vue-parti); }
 .part-masque { --part: var(--trait-doux); }
-.corps:has(> .mesures) > * { max-inline-size: 72rem; }
-.mesures { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); margin: 0 0 var(--u6); padding: 0; border-block: 1px solid var(--trait-doux); list-style: none; }
-.mesures > li { padding: var(--u4) var(--u4) var(--u3) 0; }
-.mesures > li > span { display: block; min-block-size: 1.5em; color: var(--encre-2); font-size: var(--t-13); }
-.mesures b { display: block; font-size: 28px; font-weight: var(--gras-titre); line-height: 1.25; }
-.courbe { display: block; inline-size: 100%; block-size: 44px; margin-block-start: var(--u2); }
+.corps:has(> .bilan) > * { max-inline-size: 72rem; }
+.bilan { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--u2) var(--u8); align-items: center; margin-block: var(--u5) var(--u6); }
+.bilan h2 { margin: 0; font-size: 28px; font-weight: var(--gras-titre); line-height: 1.25; }
+.mesures { display: flex; flex-wrap: wrap; gap: var(--u2) var(--u8); margin: var(--u3) 0 var(--u5); padding: 0; color: var(--encre-2); font-size: var(--t-14); list-style: none; }
+.mesures b { color: var(--encre); font-size: var(--t-20); font-weight: var(--gras-titre); }
+.mesures span { color: var(--encre-3); }
+.courbe { display: block; inline-size: 100%; block-size: 44px; }
 :is(.courbe, .trace) path { fill: none; stroke: var(--part); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .courbe .points { stroke-width: 4; }
 .trace .points { stroke-width: 7; }
 .trace .lignes { stroke: var(--trait-doux); stroke-width: 1; }
 [dir="rtl"] :is(.courbe, .trace > svg, .barre) { transform: scaleX(-1); }
 .legende { display: flex; flex-wrap: wrap; gap: var(--u1) var(--u5); margin: var(--u2) 0 var(--u4); padding: 0; color: var(--encre-2); font-size: var(--t-13); list-style: none; }
-.legende li::before { content: ""; display: inline-block; inline-size: 10px; block-size: 10px; margin-inline-end: 6px; border-radius: 3px; background: var(--part); }
+.legende li::before, .mesures li::before { content: ""; display: inline-block; inline-size: 10px; block-size: 10px; margin-inline-end: 6px; border-radius: 3px; background: var(--part); }
 .graphique { display: flex; gap: var(--u2); padding-block: var(--u2) 44px; }
 .echelle { display: flex; flex-direction: column; justify-content: space-between; margin-block: -0.6em; color: var(--encre-3); font-size: var(--t-12); line-height: 1.2; text-align: end; font-variant-numeric: tabular-nums; }
 .trace { position: relative; flex: 1; min-inline-size: 0; block-size: 220px; }
@@ -1228,7 +1229,7 @@ div[data-boutons] > [data-change=add] { margin-block-start: var(--u3); }
 .chemin > path { fill: none; stroke: var(--vue-ruban); }
 .chemin > path[stroke-width="1"] { stroke: var(--trait); }
 .etape { box-sizing: border-box; display: flex; flex-direction: column; block-size: 100%; padding: 10px var(--u3); border: 1px solid var(--trait-doux); border-radius: var(--angle-ligne); background: var(--papier); font-size: var(--t-12); }
-.etape a { overflow: hidden; color: var(--encre); font-size: var(--t-13); font-weight: var(--gras-nom); text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
+.etape a { flex: none; overflow: hidden; color: var(--encre); font-size: var(--t-13); font-weight: var(--gras-nom); text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
 .etape a:is(:hover, :focus-visible) { color: var(--action); text-decoration: underline; }
 .etape a:focus-visible { outline-offset: -2px; }
 .etape:hover { border-color: var(--action); }
@@ -1239,9 +1240,12 @@ div[data-boutons] > [data-change=add] { margin-block-start: var(--u3); }
 .a-regarder > li { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: var(--u1) var(--u5); align-items: center; padding-block: var(--u3); border-block-start: 1px solid var(--trait-doux); }
 .a-regarder .hint { display: block; }
 .a-regarder .barre { block-size: 18px; margin: 0; }
+section > .barre { block-size: 28px; margin-block-start: var(--u3); border-radius: var(--angle-ligne); }
+.lecture { color: var(--encre-2); font-size: var(--t-13); }
+.lecture p { max-inline-size: 42rem; }
 @media (max-width: 47.9375rem) {
-  .trace > ol:has(> :nth-child(5)) > li > span { inset-inline: -24px; }
+  .trace > ol:has(> :nth-child(5)) > li > span { inset-inline: -24px; white-space: nowrap; }
   .trace > ol:has(> :nth-child(5)) > li:not(:nth-child(4n+2)) > span { display: none; }
-  .a-regarder > li { grid-template-columns: minmax(0, 1fr); }
+  .a-regarder > li, .bilan { grid-template-columns: minmax(0, 1fr); }
 }
-@media (forced-colors: active) { :is(.barre rect, .courbe path, .trace path, .chemin > path, .legende li::before) { forced-color-adjust: none; } }
+@media (forced-colors: active) { :is(.barre rect, .courbe path, .trace path, .chemin > path, .legende li::before, .mesures li::before) { forced-color-adjust: none; } }

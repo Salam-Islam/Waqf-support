@@ -2449,7 +2449,7 @@ figures-not-offered = sans objet
 figures-read = Lire ces chiffres
 figures-how = « Terminent » : la personne a dit « C’est réglé », ou envoyé sa réponse. « Partent sans suite » : elle a quitté le bot, ou est revenue en arrière. Après une réponse, partir peut vouloir dire qu’elle a suffi. Qui revient en arrière puis prend une autre issue compte pour les deux.
 figures-trust = Ces chiffres sont anonymes et déclarés par le navigateur : quelqu’un peut les fausser. Ils repartent de zéro à la mise en ligne qui suit un import.
-figures-ended-done = Terminées
+figures-ended-done = Terminées dans le bot
 figures-ended-team = Vers le formulaire
 figures-ended-left = Parties sans suite
 figures-ends = Comment finissent les visites
@@ -2457,7 +2457,8 @@ figures-ends-chart = Courbes par semaine : visites terminées, vers le formulair
 figures-week-of = Semaine du { $v }
 figures-week = Semaine du
 figures-path = Le chemin des visiteurs
-figures-path-how = Plus un ruban est large, plus l’écran où il mène a de visites ; un trait fin : elles viennent de plusieurs écrans, sont moins de 5, ou leur nombre est douteux. La barre d’un écran montre comment on le quitte.
+figures-path-how = Plus un ruban est large, plus l’écran où il mène a de visites. La barre d’un écran montre comment on le quitte.
+figures-path-thin = Un trait fin dans le chemin : les visites viennent de plusieurs écrans, sont moins de 5, ou leur nombre est douteux.
 figures-visits = { $v ->
     [one] { $v } visite
    *[other] { $v } visites

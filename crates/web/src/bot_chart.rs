@@ -10,9 +10,9 @@ use domain::limits;
 /// Graduations d'un graphique, au-dessus de zéro.
 const TICKS: u64 = 4;
 /// Une carte du schéma, l'écart entre deux colonnes, la hauteur d'un rang, et le ruban le plus large.
-pub(crate) const CARD: (usize, usize) = (224, 76);
+pub(crate) const CARD: (usize, usize) = (224, 92);
 const GAP: usize = 88;
-const ROW: usize = 92;
+const ROW: usize = 108;
 const RIBBON: u64 = 56;
 
 /// Pas des graduations : 1, 2 ou 5 suivi de zéros, le plus petit qui contient `max`.
@@ -282,17 +282,17 @@ mod tests {
         // 5, masqué, est le moins visité, et 4 est tracé sous le premier écran : comptés, sans ruban.
         assert_eq!(
             nodes,
-            [(2, 0, 184, 0), (3, 312, 92, 2), (4, 312, 276, 0), (8, 624, 0, 0), (6, 624, 92, 0), (9, 624, 184, 0)]
+            [(2, 0, 216, 0), (3, 312, 108, 2), (4, 312, 324, 0), (8, 624, 0, 0), (6, 624, 108, 0), (9, 624, 216, 0)]
         );
-        assert_eq!((drawn.width, drawn.height), (848, 352));
+        assert_eq!((drawn.width, drawn.height), (848, 416));
         // 4 se joint de deux écrans : un trait, sans largeur.
         let widths: Vec<_> = drawn.ribbons.iter().map(|r| r.width).collect();
         assert_eq!(widths, [28, 1, 14, 5, 2]);
-        assert_eq!(drawn.ribbons.first().map(|r| r.path.as_str()), Some("M224 222C268 222 268 130 312 130"));
-        assert_eq!(drawn.ribbons.get(1).map(|r| r.path.as_str()), Some("M224 236C268 236 268 314 312 314"));
+        assert_eq!(drawn.ribbons.first().map(|r| r.path.as_str()), Some("M224 262C268 262 268 154 312 154"));
+        assert_eq!(drawn.ribbons.get(1).map(|r| r.path.as_str()), Some("M224 276C268 276 268 370 312 370"));
         let turned = scheme(flow, &seen, true).ok_or("schéma")?;
         assert_eq!(turned.nodes.first().map(|n| n.x), Some(624));
-        assert_eq!(turned.ribbons.first().map(|r| r.path.as_str()), Some("M624 222C580 222 580 130 536 130"));
+        assert_eq!(turned.ribbons.first().map(|r| r.path.as_str()), Some("M624 262C580 262 580 154 536 154"));
         Ok(())
     }
 }

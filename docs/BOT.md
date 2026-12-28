@@ -347,7 +347,8 @@ sécurité de ces gestes (clé d'accès liée au contenu, blocage de 24 heures, 
   dans un sous-parcours, ses passages depuis d'autres parcours comptent aussi. Chacune est terminée, passée au formulaire ou partie, une courbe
   par semaine ; revenir d'une issue pour en prendre une autre compte pour les deux. Un nombre masqué ne se calcule ni par sa ligne ni par sa
   colonne : on masque aussi la plus petite voisine (propriété testée). « Terminées » disparaît si le bot n'offre pas de terminer. Limite
-  connue : quand un seul écran offre une issue, les totaux du haut peuvent dire ce que son tableau masque. **Le chemin des visiteurs** : un
+  connue : quand un seul écran offre une issue, les totaux du haut peuvent dire ce que son tableau masque. En tête, le nombre
+  de visites, puis une barre et une courbe par façon de finir, et ce qu'il faut regarder. **Le chemin des visiteurs** : un
   schéma par parcours, une carte par écran avec ses issues ; le ruban est large comme les visites de l'écran où il mène, sauf si plusieurs
   écrans y mènent (on ne compte pas le bouton choisi), si le nombre est masqué ou douteux : un trait. Trois suites au plus par écran, les plus
   visitées (`BOT_FIGURES_NEXT_MAX`) ; toutes celles du premier. Celles qui n'ont pas de ruban, ou déjà tracées sous un autre écran, sont comptées. SVG écrit par le serveur, sans script.

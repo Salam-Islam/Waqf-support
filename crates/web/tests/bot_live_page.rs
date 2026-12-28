@@ -773,7 +773,10 @@ async fn ac_p5_t8_figures_screen() -> R {
         .and_then(|(_, rest)| rest.split_once("</ol>"))
         .ok_or("à regarder")?
         .0;
-    assert!(watched.contains(title) && watched.contains("57 visites parties sans suite"), "{watched}");
+    assert!(
+        watched.contains("<bdi>Quel souci ?</bdi>") && watched.contains("57 visites parties sans suite"),
+        "{watched}"
+    );
     assert!(!html.contains("Un chiffre « douteux »") && !html.contains(">douteux<"));
     assert!(html.contains(r#"href="/bot?version=live&#38;flow=1#ouvrir-2""#), "{html}");
     let long = figures(&app, &cookie, "", "fr").await?;
@@ -817,12 +820,17 @@ async fn ac_p5_t8_figures_are_drawn() -> R {
     counters(&pool, 1, &[("shown", 100), ("next", 60), ("team", 10)]).await?;
     counters(&pool, 8, &[("shown", 50), ("next", 20), ("team", 20)]).await?;
     let html = figures(&app, &cookie, "?weeks=4", "fr").await?;
+    assert!(html.contains("<h2>150 visites</h2>"), "{html}");
     let tile = html.split_once("<ul class=\"mesures\">").ok_or("mesures")?.1;
-    let numbers: Vec<_> = tile.split("<b>").skip(1).take(3).filter_map(|t| t.split_once('<')).map(|(n, _)| n).collect();
-    assert_eq!(numbers, ["150", "30", "120"], "rien à terminer : {html}");
+    let numbers: Vec<_> = tile.split("<b>").skip(1).take(2).filter_map(|t| t.split_once('<')).map(|(n, _)| n).collect();
+    assert_eq!(numbers, ["30", "120"], "rien à terminer : {html}");
     assert_eq!(html.matches("80 %").count(), 1, "part des départs");
     // Deux semaines vides, puis 30 et 90 départs sur une échelle de 200.
     assert!(html.contains(r#"d="M250 85L350 55""#), "{html}");
+    assert!(
+        html.contains("aria-label=\"Vers le formulaire : 30 ; Parties sans suite : 120\""),
+        "toutes les visites : {html}"
+    );
     let scheme =
         html.split_once("<svg class=\"chemin\"").and_then(|(_, rest)| rest.split_once("</section>")).ok_or("schéma")?.0;
     assert_eq!(scheme.matches("class=\"etape\"").count(), 2, "{scheme}");
@@ -830,7 +838,8 @@ async fn ac_p5_t8_figures_are_drawn() -> R {
     assert!(scheme.contains("Continuent : 80 ; Vont au formulaire : 30 ; Partent sans suite : 40\""), "{scheme}");
     assert!(scheme.contains(r#"<rect class="part-equipe" x="533" width="200""#), "{scheme}");
     assert!(scheme.contains("<bdi>Quel souci ?</bdi>"), "{scheme}");
-    assert!(html.contains("<th scope=\"col\">Vers le formulaire</th>") && !html.contains(">Terminées<"));
+    assert_eq!(html.matches("<ul class=\"legende\">").count(), 1, "une seule légende");
+    assert!(html.contains("<th scope=\"col\">Vers le formulaire</th>") && !html.contains("Terminées dans le bot<"));
     let arabic = figures(&app, &cookie, "?weeks=4", "ar").await?;
     let first = |html: &str| {
         html.split_once("<foreignObject x=\"").and_then(|(_, r)| r.split_once('"')).map(|(x, _)| x.to_owned())

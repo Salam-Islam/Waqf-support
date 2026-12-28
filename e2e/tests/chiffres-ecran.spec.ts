@@ -73,6 +73,9 @@ test("ac_p5_t8_figures_screen_e2e", async ({ page, context }, info) => {
         await page.locator('a[href="/bot/figures"]').click();
         await expect(page.locator("html")).toHaveAttribute("dir", lang === "ar" ? "rtl" : "ltr");
         await expect(page.locator(".chemin .etape")).toHaveCount(8);
+        // Un nombre douteux et des suites comptées tiennent dans la carte.
+        const full = await page.locator(".chemin .etape").evaluateAll((all) => all.filter((e) => e.scrollHeight > e.clientHeight).length);
+        expect(full).toBe(0);
         await expect(page.locator("details tbody tr")).toHaveCount(13 + 8);
         await look(`${lang}-${width}-${colorScheme}`);
       }
