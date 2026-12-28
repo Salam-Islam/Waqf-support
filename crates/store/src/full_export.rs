@@ -437,6 +437,8 @@ pub struct Exported {
 pub struct Journal<'a> {
     pub conn: &'a mut PgConnection,
     pub key: &'a AuditExportKey,
+    /// Taille d'un fichier du journal, au plus (`AUDIT_EXPORT_MAX_BYTES` en service).
+    pub part_bytes: usize,
 }
 
 /// Ce qui arrête un export en cours : l'arrêt du service, ou le manque de place.
@@ -639,7 +641,7 @@ async fn copy_journal(
 ) -> Result<u64, FullExportError> {
     let (mut after, mut rows, mut number) = (0_i64, 0_u64, 1_u32);
     loop {
-        let part = audit::export_after(journal.conn, after, limits::AUDIT_EXPORT_MAX_BYTES, journal.key).await?;
+        let part = audit::export_after(journal.conn, after, journal.part_bytes, journal.key).await?;
         meter.spend(part.jsonl.len())?;
         folder.file(&format!("audit-{number:06}.jsonl"), part.jsonl.as_bytes())?;
         rows = rows.saturating_add(u64::try_from(part.rows).unwrap_or(u64::MAX));

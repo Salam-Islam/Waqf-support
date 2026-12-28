@@ -333,7 +333,7 @@ async fn ac_p2_t13_signed_audit_log_is_part_of_the_export() -> TestResult {
     sqlx::query("SET ROLE app_ro").execute(&mut *ro).await?;
     let (go, now) = (AtomicBool::new(false), Timestamp::from_unix_micros(1_796_205_600_000_000)?);
     let guard = Guard { stop: &go, free: |_| Ok(u64::MAX) };
-    let journal = Some(Journal { conn: &mut ro, key: &key });
+    let journal = Some(Journal { conn: &mut ro, key: &key, part_bytes: domain::limits::AUDIT_EXPORT_MAX_BYTES });
     let cap = can_export_everything(&owner)?;
     let done = export(&mut rw, &Blobs::default(), &cap, &dir, (journal, guard), now).await?;
     assert_eq!(done.audit, Some(u64::try_from(rows)?));
@@ -355,5 +355,32 @@ async fn ac_p2_t13_signed_audit_log_is_part_of_the_export() -> TestResult {
     for refused in ["", "5a5a", "pas de l'hexadécimal"] {
         assert!(AuditExportKey::derive_from_hex(refused).is_err(), "{refused}");
     }
+
+    // Un long journal se coupe en fichiers qui se suivent, sans ligne perdue ni répétée.
+    sqlx::query(
+        "SELECT audit.audit_append('system', NULL, 'tag.created', NULL, NULL, '{}'::jsonb) FROM generate_series(1, 30)",
+    )
+    .execute(&pool)
+    .await?;
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM audit.audit_log").fetch_one(&pool).await?;
+    let (guard, dir) = (Guard { stop: &go, free: |_| Ok(u64::MAX) }, room.0.join("long"));
+    let journal = Some(Journal { conn: &mut ro, key: &key, part_bytes: 4_096 });
+    let done = export(&mut rw, &Blobs::default(), &cap, &dir, (journal, guard), now).await?;
+    assert_eq!(done.audit, Some(u64::try_from(rows)?));
+    let (mut anchor, mut read, mut complete, mut part) = ([0; 32], 0, false, 0);
+    while !complete {
+        part += 1;
+        let file = fs::read_to_string(dir.join(format!("audit-{part:06}.jsonl")))?;
+        let verified = verify_export(&file, &key, &anchor)?;
+        (anchor, read, complete) = (verified.last_hash, read + verified.rows, verified.complete);
+    }
+    assert!(part > 2 && i64::try_from(read)? == rows, "{part} fichiers, {read} lignes");
+    assert!(!dir.join(format!("audit-{:06}.jsonl", part + 1)).exists());
+
+    // Une ligne plus grosse qu'un fichier : erreur, jamais une boucle sans fin.
+    let (guard, dir) = (Guard { stop: &go, free: |_| Ok(u64::MAX) }, room.0.join("trop-petit"));
+    let journal = Some(Journal { conn: &mut ro, key: &key, part_bytes: 1 });
+    let stuck = export(&mut rw, &Blobs::default(), &cap, &dir, (journal, guard), now).await;
+    assert!(matches!(stuck, Err(FullExportError::Store(_))), "{stuck:?}");
     Ok(())
 }
