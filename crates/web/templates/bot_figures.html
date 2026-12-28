@@ -7,6 +7,9 @@
 <p class="back"><a href="/bot">{{ tr.msg("canvas-title") }}</a></p>
 <h1>{{ tr.msg("figures-title") }}</h1>
 <p>{{ days[0] }} – {{ days[1] }}. {{ tr.msg("figures-intro") }}</p>
+{%- if tables.is_some() %}
+<p>{{ says }}</p>
+{%- endif %}
 </div>
 <nav class="segments" aria-label="{{ tr.msg("reports-period") }}">
 {%- for n in domain::limits::REPORT_PERIODS %}
@@ -22,24 +25,81 @@
 <p>{{ tr.msg("figures-none") }}</p>
 <p>{{ next }}</p>
 {%- when Some(t) %}
+{%- if t.doubtful %}
+<div class="warnings"><p>{{ tr.msg("figures-doubtful-why") }}</p></div>
+{%- endif %}
+<section class="bilan">
+<h2>{{ t.begun }}</h2>
+{%- for m in t.measures.iter().take(1) %}
+<svg class="courbe {{ m.class }}" viewBox="0 -4 {{ t.weeks.len() * 100 }} 108" preserveAspectRatio="none" aria-hidden="true"><path d="{{ m.curve.line }}"/><path class="points" d="{{ m.curve.dots }}"/></svg>
+{%- endfor %}
+</section>
+<section>
+<h2>{{ tr.msg("figures-ends") }}</h2>
+{% if !t.bar.slices.is_empty() %}<svg class="barre" viewBox="0 0 1000 10" preserveAspectRatio="none" role="img" aria-label="{{ t.bar.told }}"><title>{{ t.bar.told }}</title>{% for p in t.bar.slices %}<rect class="{{ p.class }}" x="{{ p.x }}" width="{{ p.width }}" height="10"/>{% endfor %}</svg>{% endif %}
+<ul class="mesures">
+{%- for m in t.measures.iter().skip(1) %}
+<li class="{{ m.class }}"><b>{% if let Some(n) = m.total %}{{ n }}{% else %}—<span class="visually-hidden">{{ tr.msg("reports-few-or-masked") }}</span>{% endif %}</b> {{ tr.msg(m.name) }}{% if let Some(part) = m.part %} <span>{{ part }}</span>{% endif %}</li>
+{%- endfor %}
+</ul>
+<div class="graphique">
+<div class="echelle" aria-hidden="true">{% for n in t.ticks %}<span>{{ n }}</span>{% endfor %}</div>
+<div class="trace">
+<svg viewBox="0 0 {{ t.weeks.len() * 100 }} 100" preserveAspectRatio="none" role="img" aria-label="{{ tr.msg("figures-ends-chart") }}"><path class="lignes" d="{% for y in [0, 25, 50, 75, 100] %}M0 {{ y }}h{{ t.weeks.len() * 100 }}{% endfor %}"/>{% for m in t.measures.iter().skip(1) %}<g class="{{ m.class }}"><path d="{{ m.curve.line }}"/><path class="points" d="{{ m.curve.dots }}"/></g>{% endfor %}</svg>
+<ol aria-hidden="true">
+{%- for week in t.weeks %}
+<li><span>{{ week.short }}</span><div class="releve"><p>{{ tr.with("figures-week-of", week.day.as_str()) }}{% if week.doubtful %} ({{ tr.msg("figures-doubtful") }}){% endif %}</p>{% for (class, name, n) in week.values %}<p class="{{ class }}"><b>{% if let Some(n) = n %}{{ n }}{% else %}{{ tr.msg("reports-few-or-masked") }}{% endif %}</b> {{ tr.msg(name) }}</p>{% endfor %}</div></li>
+{%- endfor %}
+</ol>
+</div>
+</div>
+</section>
 <section>
 <h2>{{ tr.msg("figures-watch") }}</h2>
 {%- if t.watch.is_empty() %}
 <p>{{ tr.msg("figures-watch-none") }}</p>
 {%- else %}
-<ol>
+<ul class="legende">{% for (_, class, name) in EXITS %}<li class="{{ class }}">{{ tr.msg(name) }}</li>{% endfor %}<li class="part-masque">{{ tr.msg("figures-masked") }}</li></ul>
+<ol class="a-regarder">
 {%- for w in t.watch %}
-<li><a href="/bot?version=live&#38;flow={{ w.flow }}#ouvrir-{{ w.block }}"><bdi>{{ w.title }}</bdi></a> <span class="hint">{{ w.why }}</span></li>
+<li><div><a href="/bot?version=live&#38;flow={{ w.flow }}#ouvrir-{{ w.block }}"><bdi>{{ w.title }}</bdi></a> <span class="hint">{{ w.why }}</span></div>{% if !w.bar.slices.is_empty() %}<svg class="barre" viewBox="0 0 1000 10" preserveAspectRatio="none" role="img" aria-label="{{ w.bar.told }}"><title>{{ w.bar.told }}</title>{% for p in w.bar.slices %}<rect class="{{ p.class }}" x="{{ p.x }}" width="{{ p.width }}" height="10"/>{% endfor %}</svg>{% endif %}</li>
 {%- endfor %}
 </ol>
 {%- endif %}
 </section>
-{%- if t.doubtful %}
-<div class="warnings"><p>{{ tr.msg("figures-doubtful-why") }}</p></div>
-{%- endif %}
-{%- for flow in t.flows %}
+{%- if t.path %}
 <section>
-<h2 id="parcours-{{ flow.id }}"><bdi>{{ flow.name }}</bdi>{% if flow.sub %} ({{ tr.msg("canvas-sub") }}){% endif %}</h2>
+<h2 id="chemin">{{ tr.msg("figures-path") }}</h2>
+<p>{{ tr.msg("figures-path-how") }}</p>
+{% if t.watch.is_empty() %}<ul class="legende">{% for (_, class, name) in EXITS %}<li class="{{ class }}">{{ tr.msg(name) }}</li>{% endfor %}<li class="part-masque">{{ tr.msg("figures-masked") }}</li></ul>{% endif %}
+{%- for flow in t.flows %}{% if let Some(s) = flow.scheme %}
+<h3 id="chemin-{{ flow.id }}"><bdi>{{ flow.name }}</bdi>{% if flow.sub %} ({{ tr.msg("canvas-sub") }}){% endif %}</h3>
+<div class="tableau" role="region" aria-labelledby="chemin chemin-{{ flow.id }}" tabindex="0">
+<svg class="chemin" width="{{ s.width }}" height="{{ s.height }}" viewBox="0 0 {{ s.width }} {{ s.height }}">
+{%- for r in s.ribbons %}<path d="{{ r.path }}" stroke-width="{{ r.width }}"/>{% endfor %}
+{%- for n in s.nodes %}
+<foreignObject x="{{ n.x }}" y="{{ n.y }}" width="{{ CARD.0 }}" height="{{ CARD.1 }}"><div class="etape"><a href="/bot?version=live&#38;flow={{ flow.id }}#ouvrir-{{ n.block }}" title="{{ n.title }}"><bdi>{{ n.said }}</bdi></a><span>{{ n.seen }}{% if n.doubtful %} ({{ tr.msg("figures-doubtful") }}){% endif %}{% if n.more > 0 %}. {{ tr.with("figures-more", n.more) }}{% endif %}</span>{% if !n.bar.slices.is_empty() %}<svg class="barre" viewBox="0 0 1000 10" preserveAspectRatio="none" role="img" aria-label="{{ n.bar.told }}"><title>{{ n.bar.told }}</title>{% for p in n.bar.slices %}<rect class="{{ p.class }}" x="{{ p.x }}" width="{{ p.width }}" height="10"/>{% endfor %}</svg>{% endif %}</div></foreignObject>
+{%- endfor %}
+</svg>
+</div>
+{%- endif %}{% endfor %}
+</section>
+{%- endif %}
+<details class="repli">
+<summary>{{ tr.msg("figures-all") }}</summary>
+<h3 id="par-semaine">{{ tr.msg("reports-by-week") }}</h3>
+<div class="tableau" role="region" aria-labelledby="par-semaine" tabindex="0">
+<table class="tags">
+<thead><tr><th scope="col">{{ tr.msg("figures-week") }}</th>{% for m in t.measures %}<th scope="col">{{ tr.msg(m.name) }}</th>{% endfor %}</tr></thead>
+<tbody>
+{%- for week in t.weeks %}
+<tr><th scope="row">{{ week.day }}{% if week.doubtful %} <span class="mark">{{ tr.msg("figures-doubtful") }}</span>{% endif %}</th>{% for (_, _, n) in week.values %}<td>{% if let Some(n) = n %}{{ n }}{% else %}<span class="hint">{{ tr.msg("reports-few-or-masked") }}</span>{% endif %}</td>{% endfor %}</tr>
+{%- endfor %}
+</tbody>
+</table>
+</div>
+{%- for flow in t.flows %}
+<h3 id="parcours-{{ flow.id }}"><bdi>{{ flow.name }}</bdi>{% if flow.sub %} ({{ tr.msg("canvas-sub") }}){% endif %}</h3>
 <div class="tableau" role="region" aria-labelledby="parcours-{{ flow.id }}" tabindex="0">
 <table class="tags">
 <thead>
@@ -53,12 +113,14 @@
 </tbody>
 </table>
 </div>
-</section>
 {%- endfor %}
-<section>
+</details>
+<section class="lecture">
 <h2>{{ tr.msg("figures-read") }}</h2>
-<p>{{ says }}</p>
 <p>{{ tr.msg("figures-how") }}</p>
+{%- if t.path %}
+<p>{{ tr.msg("figures-path-thin") }}</p>
+{%- endif %}
 <p>{{ tr.msg("figures-trust") }}</p>
 </section>
 {%- endmatch %}

@@ -23,6 +23,7 @@ mod bot_back;
 mod bot_canvas;
 mod bot_cards;
 mod bot_changes;
+mod bot_chart;
 mod bot_choices;
 mod bot_discarded;
 mod bot_due;

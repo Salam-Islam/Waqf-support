@@ -1,6 +1,9 @@
-//! Chiffres du bot (P5-T8b, F-BOT-10, BOT §11) : `GET /bot/figures?weeks=4|13`, pour qui voit le bot (`CanSeeBot`, D7). Pour chaque écran
-//! de la version en ligne : combien de visites, et comment elles l'ont quitté. Semaines entières, petits nombres masqués
-//! (`domain::bot::figures`). Lecture seule.
+//! Chiffres du bot (P5-T8b, F-BOT-10, BOT §11) : `GET /bot/figures?weeks=13|4`, pour qui voit le bot (`CanSeeBot`, D7). Comment
+//! finissent les visites, semaine par semaine ; le chemin des visiteurs, écran par écran ; ce qu'il faut regarder d'abord ; et tous les
+//! nombres en tableaux. Semaines entières, petits nombres masqués (`domain::bot::figures`), tracés dans `bot_chart`. Lecture seule.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use askama::Template;
 use axum::extract::{RawQuery, State};
@@ -8,14 +11,15 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::can_see_bot;
 use domain::bot::count::{Event, possible};
-use domain::bot::figures::{Exit, Figures, Totals, Why, to_watch};
+use domain::bot::figures::{Count, Ends, Exit, Figures, Totals, Visits, Why, to_watch, visits};
 use domain::bot::graph::{BlockId, FlowKind, Graph};
 use domain::limits;
 use domain::report::Period;
-use domain::report_mask::Share;
+use domain::report_mask::{self, Share};
 use store::bot_stats::{self, Read};
 
 use crate::bot_canvas::{Names, Reader};
+use crate::bot_chart::{self, CARD, Curve, Ribbon, Slice};
 use crate::bot_editor::live;
 use crate::bot_history::not_found;
 use crate::bot_names::ReadError;
@@ -43,7 +47,36 @@ struct FlowView {
     id: u32,
     name: String,
     sub: bool,
+    scheme: Option<SchemeView>,
     lines: Vec<Line>,
+}
+
+/// Un écran du schéma.
+struct NodeView {
+    block: u32,
+    x: usize,
+    y: usize,
+    /// Sans la sorte, pour tenir dans la carte ; `title` a les deux.
+    said: String,
+    title: String,
+    seen: String,
+    more: usize,
+    bar: Bar,
+    doubtful: bool,
+}
+
+struct SchemeView {
+    width: usize,
+    height: usize,
+    ribbons: Vec<Ribbon>,
+    nodes: Vec<NodeView>,
+}
+
+/// Les issues d'un écran bout à bout, et leur lecture en mots.
+#[derive(Clone)]
+struct Bar {
+    slices: Vec<Slice>,
+    told: String,
 }
 
 struct WatchView {
@@ -51,14 +84,51 @@ struct WatchView {
     block: u32,
     title: String,
     why: String,
+    bar: Bar,
 }
 
-/// Les tableaux d'une période où au moins une visite est comptée.
-struct Tables {
-    watch: Vec<WatchView>,
-    flows: Vec<FlowView>,
+/// Une mesure des visites : son total, sa part, sa courbe.
+struct Measure {
+    class: &'static str,
+    name: &'static str,
+    total: Option<u64>,
+    part: Option<String>,
+    /// Les visites à leur échelle, les façons de finir à la même.
+    curve: Curve,
+}
+
+struct WeekView {
+    day: String,
+    /// Le même sans l'année.
+    short: String,
+    values: Vec<(&'static str, &'static str, Option<u64>)>,
     doubtful: bool,
 }
+
+/// Une période où au moins une visite est comptée.
+struct Tables {
+    /// « 1 728 visites ».
+    begun: String,
+    /// Comment elles finissent toutes.
+    bar: Bar,
+    /// Les visites, puis leurs façons de finir.
+    measures: Vec<Measure>,
+    ticks: Vec<u64>,
+    weeks: Vec<WeekView>,
+    watch: Vec<WatchView>,
+    flows: Vec<FlowView>,
+    /// Au moins un parcours a son schéma.
+    path: bool,
+    doubtful: bool,
+}
+
+/// Les issues d'un écran, dans l'ordre des barres et des tableaux.
+const EXITS: [(Exit, &str, &str); 4] = [
+    (Exit::Next, "part-suite", "figures-next-screen"),
+    (Exit::Done, "part-fini", "figures-done"),
+    (Exit::Team, "part-equipe", "figures-team"),
+    (Exit::Left, "part-parti", "figures-left"),
+];
 
 #[derive(Template)]
 #[template(path = "bot_figures.html")]
@@ -86,13 +156,106 @@ fn share(tr: &i18n::Tr<'_>, share: Share) -> String {
     }
 }
 
+/// `parts` : trait, nom, nombre montré.
+fn bar(tr: &i18n::Tr<'_>, seen: Option<u64>, parts: &[(&'static str, &'static str, Option<u64>)]) -> Bar {
+    let Some(seen) = seen else { return Bar { slices: Vec::new(), told: tr.msg("reports-few") } };
+    let slices = bot_chart::bar(seen, &parts.iter().map(|(class, _, n)| (*class, *n)).collect::<Vec<_>>());
+    let told = parts.iter().filter_map(|(_, name, n)| n.map(|n| format!("{} : {n}", tr.msg(name))));
+    let mut told: Vec<String> = told.collect();
+    if slices.iter().any(|slice| slice.class == "part-masque") {
+        told.push(tr.msg("figures-masked"));
+    }
+    Bar { slices, told: told.join(" ; ") }
+}
+
+/// Les issues d'un écran.
+fn exits(tr: &i18n::Tr<'_>, figures: &Figures) -> Bar {
+    let parts = EXITS.map(|(exit, class, name)| (class, name, figures.exits.get(&exit).copied().flatten()));
+    bar(tr, figures.seen, &parts)
+}
+
+/// « 1 728 visites », ou « moins de 5 visites ».
+fn told(tr: &i18n::Tr<'_>, seen: Option<u64>) -> String {
+    seen.map_or_else(|| tr.msg("figures-visits-few"), |n| tr.with("figures-visits", n))
+}
+
+fn scheme(reader: &Reader<'_>, shown: &BTreeMap<BlockId, Figures>, rtl: bool) -> Option<SchemeView> {
+    // Un nombre douteux écraserait tous les autres rubans.
+    let sure = |figures: &Figures| figures.seen.filter(|_| !figures.doubtful);
+    let seen = shown.iter().map(|(id, figures)| (*id, sure(figures))).collect();
+    let drawn = bot_chart::scheme(reader.flow, &seen, rtl)?;
+    // Rien que des petits nombres : le schéma ne dirait rien.
+    drawn.nodes.iter().find_map(|node| shown.get(&node.id)?.seen)?;
+    let nodes = drawn.nodes.into_iter().filter_map(|node| {
+        let block = reader.flow.blocks.iter().find(|block| block.id == node.id)?;
+        let figures = shown.get(&node.id)?;
+        Some(NodeView {
+            block: node.id.get(),
+            x: node.x,
+            y: node.y,
+            said: reader.said(block).unwrap_or_else(|| reader.title(block)),
+            title: reader.title(block),
+            seen: told(reader.tr, figures.seen),
+            more: node.more,
+            bar: exits(reader.tr, figures),
+            doubtful: figures.doubtful,
+        })
+    });
+    Some(SchemeView { width: drawn.width, height: drawn.height, ribbons: drawn.ribbons, nodes: nodes.collect() })
+}
+
+/// Une mesure d'une semaine.
+type Pick = fn(&Ends) -> Option<u64>;
+
+/// Les quatre mesures et leurs semaines.
+fn over_time(tr: &i18n::Tr<'_>, visits: &Visits, period: &Period) -> (Vec<Measure>, Vec<u64>, Vec<WeekView>) {
+    let measures: Vec<(&'static str, &'static str, Pick)> = [
+        ("part-visites", "figures-seen", (|ends| ends.seen) as Pick),
+        ("part-fini", "figures-ended-done", |ends| ends.done),
+        ("part-equipe", "figures-ended-team", |ends| ends.team),
+        ("part-parti", "figures-ended-left", |ends| ends.left),
+    ]
+    .into_iter()
+    .filter(|(class, ..)| visits.ending || *class != "part-fini")
+    .collect();
+    let along = |read: Pick| visits.weeks.iter().map(read).collect::<Vec<_>>();
+    let highest = |values: &[Option<u64>]| values.iter().flatten().max().copied().unwrap_or_default();
+    let common = measures.iter().skip(1).map(|(.., read)| highest(&along(*read))).max().unwrap_or_default();
+    let common = bot_chart::step(common);
+    let views = measures.iter().map(|&(class, name, read)| {
+        let (values, total) = (along(read), read(&visits.total));
+        let part = total.zip(visits.total.seen).filter(|_| class != "part-visites");
+        Measure {
+            class,
+            name,
+            total,
+            part: part.and_then(|(n, seen)| report_mask::share(n, seen)).map(|part| share(tr, part)),
+            curve: bot_chart::curve(
+                &values,
+                if class == "part-visites" { bot_chart::step(highest(&values)) } else { common },
+            ),
+        }
+    });
+    let weeks = period.each().zip(&visits.weeks).map(|(week, ends)| {
+        let day = tr.day(&date(week.start_micros()));
+        let short = day.rsplit_once(' ').map_or_else(|| day.clone(), |(short, _)| short.to_owned());
+        WeekView {
+            day,
+            short,
+            values: measures.iter().map(|(class, name, read)| (*class, *name, read(ends))).collect(),
+            doubtful: ends.doubtful,
+        }
+    });
+    (views.collect(), bot_chart::ticks(common), weeks.collect())
+}
+
 fn cells(tr: &i18n::Tr<'_>, figures: &Figures) -> Vec<Cell> {
     let number = |n: Option<u64>, hidden: &str| Cell {
         text: Some(n.map_or_else(|| tr.msg(hidden), |n| n.to_string())),
         hidden: n.is_none(),
     };
     let mut cells = vec![number(figures.seen, "reports-few")];
-    for exit in [Exit::Next, Exit::Done, Exit::Team, Exit::Left] {
+    for (exit, ..) in EXITS {
         let mut cell = match figures.exits.get(&exit) {
             Some(n) => number(*n, "reports-few-or-masked"),
             None => Cell { text: None, hidden: true },
@@ -107,48 +270,62 @@ fn cells(tr: &i18n::Tr<'_>, figures: &Figures) -> Vec<Cell> {
 }
 
 /// `None` : rien de compté.
-fn tables(tr: &i18n::Tr<'_>, graph: &Graph, names: &Names, read: &Read) -> Option<Tables> {
-    if read.counts.is_empty() && read.requests.is_empty() {
+fn tables(tr: &i18n::Tr<'_>, graph: &Graph, names: &Names, read: &Read, period: &Period) -> Option<Tables> {
+    let mut counts: BTreeMap<BlockId, Vec<Count>> = BTreeMap::new();
+    for count in read.weeks.iter().flat_map(|week| &week.counts) {
+        counts.entry(count.block).or_default().push(*count);
+    }
+    if counts.is_empty() && read.requests.is_empty() {
         return None;
     }
     let mut screens: Vec<(BlockId, Totals, &[Event])> = Vec::new();
     let mut flows = Vec::new();
+    let mut bars: BTreeMap<u32, (u32, String, Bar)> = BTreeMap::new();
     for reader in graph.flows().iter().filter_map(|flow| Reader::new(graph, flow.id, names, tr)) {
-        let mut lines: Vec<Line> = Vec::new();
+        let (id, name) = (reader.flow.id.get(), reader.flow.name.as_str().to_owned());
+        let sub = matches!(reader.flow.kind, FlowKind::Sub { .. });
+        let (mut lines, mut shown): (Vec<Line>, BTreeMap<BlockId, Figures>) = (Vec::new(), BTreeMap::new());
         // Dans l'ordre du parcours, chacun une fois.
         for row in reader.plan() {
-            let Row::Block { id, title, .. } = row.row else { continue };
-            let Some(block) = reader.flow.blocks.iter().find(|block| block.id.get() == id) else { continue };
-            if !block.kind.is_screen() || lines.iter().any(|line| line.block == id) {
+            let Row::Block { id: block, title, .. } = row.row else { continue };
+            let Some(block) = reader.flow.blocks.iter().find(|b| b.id.get() == block) else { continue };
+            if !block.kind.is_screen() || shown.contains_key(&block.id) {
                 continue;
             }
-            let (totals, possible) = (Totals::of(block.id, &read.counts), possible(&block.kind));
+            let (totals, possible) =
+                (Totals::of(block.id, counts.get(&block.id).map_or(&[], Vec::as_slice)), possible(&block.kind));
             let figures = totals.shown(possible, read.requests.get(&block.id).copied().unwrap_or_default());
-            lines.push(Line { block: id, title, cells: cells(tr, &figures), doubtful: figures.doubtful });
+            let said = reader.said(block).unwrap_or_else(|| title.clone());
+            bars.insert(block.id.get(), (id, said, exits(tr, &figures)));
+            let cells = cells(tr, &figures);
+            lines.push(Line { block: block.id.get(), title, cells, doubtful: figures.doubtful });
+            shown.insert(block.id, figures);
             screens.push((block.id, totals, possible));
         }
-        let (id, name) = (reader.flow.id.get(), reader.flow.name.as_str().to_owned());
-        flows.push(FlowView { id, name, sub: matches!(reader.flow.kind, FlowKind::Sub { .. }), lines });
+        let scheme = scheme(&reader, &shown, tr.dir() == "rtl");
+        flows.push(FlowView { id, name, sub, scheme, lines });
     }
-    let place = |block: u32| {
-        let mut lines = flows.iter().flat_map(|flow| flow.lines.iter().map(|line| (flow.id, line)));
-        lines.find(|(_, line)| line.block == block).map(|(flow, line)| (flow, line.title.clone()))
-    };
     let watch = to_watch(&screens).into_iter().filter_map(|watched| {
         let block = watched.block.get();
-        let (flow, title) = place(block)?;
+        let (flow, title, bar) = bars.get(&block)?.clone();
         let why = match (watched.why, watched.count) {
             (Why::Left, Some(n)) => tr.with("figures-watch-left", n),
             (Why::Team, Some(n)) => tr.with("figures-watch-team", n),
             (Why::Left, None) => tr.msg("figures-watch-left-masked"),
             (Why::Team, None) => tr.msg("figures-watch-team-masked"),
         };
-        Some(WatchView { flow, block, title, why })
+        Some(WatchView { flow, block, title, why, bar })
     });
     let watch = watch.collect();
-    let doubtful = flows.iter().flat_map(|flow| &flow.lines).any(|line| line.doubtful);
+    let ending =
+        screens.iter().any(|(.., possible)| possible.contains(&Event::Solved) || possible.contains(&Event::Listed));
+    let visits = visits(&read.weeks, ending);
+    let (measures, ticks, weeks) = over_time(tr, &visits, period);
+    let parts: Vec<_> = measures.iter().skip(1).map(|measure| (measure.class, measure.name, measure.total)).collect();
+    let (begun, bar) = (told(tr, visits.total.seen), bar(tr, visits.total.seen, &parts));
     flows.retain(|flow| !flow.lines.is_empty());
-    Some(Tables { watch, flows, doubtful })
+    let path = flows.iter().any(|flow| flow.scheme.is_some());
+    Some(Tables { begun, bar, measures, ticks, weeks, watch, flows, path, doubtful: visits.total.doubtful })
 }
 
 pub(crate) async fn page(
@@ -158,7 +335,8 @@ pub(crate) async fn page(
     headers: HeaderMap,
 ) -> Response {
     let Ok(sees) = can_see_bot(&principal) else { return not_found() };
-    let [first, _] = limits::REPORT_PERIODS;
+    // Une courbe demande du recul : la plus longue d'abord.
+    let [_, first] = limits::REPORT_PERIODS;
     let asked = parameter(query.as_deref(), "weeks").and_then(|weeks| weeks.parse().ok());
     let weeks = asked.filter(|weeks| limits::REPORT_PERIODS.contains(weeks)).unwrap_or(first);
     let read = async {
@@ -168,7 +346,9 @@ pub(crate) async fn page(
             None => None,
             Some(reports) => {
                 let (mut journal, mut conn) = (reports.acquire().await?, state.pool.acquire().await?);
-                Some(bot_stats::figures(&mut conn, &mut journal, &sees, &period).await?)
+                // Sans formulaire en marche, rien n'est gardé en mémoire : les versions se relisent.
+                let known = state.contact_form.as_ref().map(|desk| Arc::clone(&desk.counted)).unwrap_or_default();
+                Some(bot_stats::figures(&mut conn, &mut journal, &known, &sees, &period).await?)
             }
         };
         Ok::<_, ReadError>((period, shown, read))
@@ -191,7 +371,8 @@ pub(crate) async fn page(
         } else {
             None
         };
-        let tables = version.zip(read).and_then(|((graph, cited), read)| tables(&tr, &graph, &cited.names(&tr), &read));
+        let tables =
+            version.zip(read).and_then(|((graph, cited), read)| tables(&tr, &graph, &cited.names(&tr), &read, &period));
         let says = tr.msg(says);
         render(&Page { tr, nav, csrf_token, says, weeks, days, next, missing, tables })
     })

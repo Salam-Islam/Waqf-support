@@ -216,9 +216,21 @@ impl Room {
         Ok(())
     }
 
-    /// Les chiffres des quatre semaines d'avant `NOW` (2 au 29 novembre 2026), aux rôles de l'application : « bloc événement
+    /// Les chiffres des quatre semaines d'avant `NOW` (2 au 29 novembre 2026), aux rôles de l'application : « semaine: bloc événement
     /// nombre plafonné », puis « bloc demandes ».
     async fn figures(&self) -> R<Vec<String>> {
+        let read = self.read().await?;
+        let counts = read.weeks.iter().enumerate().flat_map(|(week, read)| read.counts.iter().map(move |c| (week, c)));
+        let mut told: Vec<String> = counts
+            .map(|(week, c)| format!("{week}: {} {} {} {}", c.block.get(), Event::code(c.event), c.count, c.capped))
+            .collect();
+        told.sort();
+        told.extend(read.requests.iter().map(|(block, n)| format!("{} {n}", block.get())));
+        Ok(told)
+    }
+
+    /// Aux rôles de l'application.
+    async fn read(&self) -> R<bot_stats::Read> {
         let connect = PgPoolOptions::new().after_connect(|conn, _| {
             Box::pin(async move {
                 sqlx::query("SET ROLE app_ro").execute(conn).await?;
@@ -230,15 +242,7 @@ impl Room {
         let sees = can_see_bot(&testkit::active_principal(agent, Role::Viewer)?)?;
         let period = Period::ending_before(at(Duration::ZERO)?, 4)?;
         let (mut conn, mut journal) = (self.app.acquire().await?, journal.acquire().await?);
-        let read = bot_stats::figures(&mut conn, &mut journal, &sees, &period).await?;
-        let mut told: Vec<String> = read
-            .counts
-            .iter()
-            .map(|c| format!("{} {} {} {}", c.block.get(), Event::code(c.event), c.count, c.capped))
-            .collect();
-        told.sort();
-        told.extend(read.requests.iter().map(|(block, n)| format!("{} {n}", block.get())));
-        Ok(told)
+        Ok(bot_stats::figures(&mut conn, &mut journal, &self.known, &sees, &period).await?)
     }
 }
 
@@ -260,7 +264,10 @@ async fn ac_p5_t8_figures_of_whole_weeks() -> R {
     ] {
         room.counter(day, version, event, count).await?;
     }
-    assert_eq!(room.figures().await?, ["2 next 5001 true", "2 shown 35 false", "2 team 4999 false"]);
+    assert_eq!(
+        room.figures().await?,
+        ["0: 2 shown 10 false", "1: 2 next 5001 true", "1: 2 team 4999 false", "3: 2 shown 25 false"]
+    );
     Ok(())
 }
 
@@ -301,10 +308,10 @@ async fn ac_p5_t8_figures_restart_after_an_import() -> R {
     sqlx::query("SELECT audit.audit_append('system', NULL, 'bot.imported', NULL, NULL, '{}')")
         .execute(&room.app)
         .await?;
-    assert_eq!(room.figures().await?, ["2 shown 30 false"], "importé, pas encore en ligne");
+    assert_eq!(room.figures().await?, ["1: 2 shown 30 false"], "importé, pas encore en ligne");
     room.version(3, "publish", "now() + interval '1 hour'").await?;
     room.counter("2026-11-20", 3, "shown", 7).await?;
-    assert_eq!(room.figures().await?, ["2 shown 7 false"]);
+    assert_eq!(room.figures().await?, ["2: 2 shown 7 false"]);
     Ok(())
 }
 
@@ -316,6 +323,33 @@ async fn ac_p5_t8_figures_of_every_kind_of_version() -> R {
         room.version(number, origin, "now()").await?;
         room.counter("2026-11-10", number, "shown", 10).await?;
     }
-    assert_eq!(room.figures().await?, ["2 shown 40 false"]);
+    assert_eq!(room.figures().await?, ["1: 2 shown 40 false"]);
+    Ok(())
+}
+
+/// Une visite commence au premier écran de sa version : en ajouter un devant ne change pas les semaines passées. Une version caviardée
+/// ne se lit plus : celle d'après dit où elle commençait.
+#[tokio::test]
+async fn ac_p5_t8_visits_begin_where_their_version_did() -> R {
+    let room = room().await?;
+    room.version(2, "publish", "now()").await?;
+    // La version 2 commence au bloc 3.
+    sqlx::query(
+        "UPDATE bot_versions SET texts = replace(texts::text, '\"next\":2}', '\"next\":3}')::jsonb WHERE number = 2",
+    )
+    .execute(&room.admin)
+    .await?;
+    for (day, version, event, count) in [
+        ("2026-11-03", 1, "shown", 10),
+        ("2026-11-10", 2, "shown", 20),
+        ("2026-11-10", 1, "shown", 7),
+        ("2026-11-10", 1, "next", 5),
+    ] {
+        room.counter(day, version, event, count).await?;
+    }
+    let begun = async || {
+        Ok::<Vec<u64>, Box<dyn std::error::Error>>(room.read().await?.weeks.iter().map(|week| week.begun).collect())
+    };
+    assert_eq!(begun().await?, [10, 7, 0, 0]);
     Ok(())
 }

@@ -341,6 +341,17 @@ sécurité de ces gestes (clé d'accès liée au contenu, blocage de 24 heures, 
 - Affichage : quatre ou treize semaines entières (UTC), jamais au jour près ; quatre issues (vers un autre écran, terminé, vers le formulaire,
   parti sans suite) ; « moins de 5 » sous 5 et aucun pourcentage sous 20 affichages, export compris ; à côté des clics, le nombre de
   demandes réellement créées depuis ce bloc. Les chiffres suivent le bloc renommé ou déplacé ; l'aperçu et la démonstration n'y entrent pas.
+- **Existe** (P5-T8b2, demande du propriétaire du 28 déc. 2026 ; `bot::figures::visits`, `web::bot_chart`) : la page montre d'abord des courbes et un
+  schéma, les tableaux sont repliés dessous. Treize semaines par défaut. **Visites** : celles commencées au premier écran d'un parcours à
+  déclencheur ou par défaut (`bot::figures::entries`), celui de leur version : ajouter un écran devant ne change pas les semaines passées. S'il est
+  dans un sous-parcours, ses passages depuis d'autres parcours comptent aussi. Chacune est terminée, passée au formulaire ou partie, une courbe
+  par semaine ; revenir d'une issue pour en prendre une autre compte pour les deux. Un nombre masqué ne se calcule ni par sa ligne ni par sa
+  colonne : on masque aussi la plus petite voisine (propriété testée). « Terminées » disparaît si le bot n'offre pas de terminer. Limite
+  connue : quand un seul écran offre une issue, les totaux du haut peuvent dire ce que son tableau masque. En tête, le nombre
+  de visites, puis une barre et une courbe par façon de finir, et ce qu'il faut regarder. **Le chemin des visiteurs** : un
+  schéma par parcours, une carte par écran avec ses issues ; le ruban est large comme les visites de l'écran où il mène, sauf si plusieurs
+  écrans y mènent (on ne compte pas le bouton choisi), si le nombre est masqué ou douteux : un trait. Trois suites au plus par écran, les plus
+  visitées (`BOT_FIGURES_NEXT_MAX`) ; toutes celles du premier. Celles qui n'ont pas de ruban, ou déjà tracées sous un autre écran, sont comptées. SVG écrit par le serveur, sans script.
 - **Existe** (P5-T8b1, `/bot/figures`, `domain::bot::figures`, `web::bot_figures`) : la page « Chiffres du bot », ouverte à qui voit le bot (D7). Un
   tableau par parcours de la version en ligne, un écran par ligne, dans l'ordre du plan. « À regarder » en montre cinq au plus : les
   écrans qu'au moins 20 % des visites (20 visites ou plus) quittent sans suite, et les réponses après lesquelles autant vont au
@@ -842,7 +853,7 @@ autorisés se remplit avant l'import.
   attente. « Traductions » : dans quelles langues vérifiées un texte du bloc manque, ou ne suit plus l'original (réponses de la bibliothèque), et
   le compte en tête de page. « Changements » : ce qu'une mise en ligne changerait depuis la version désignée, réponses de la bibliothèque
   comprises ; le détail est dans le panneau du bloc, et ce qu'aucun bloc ne montre (langues, parcours, blocs retirés) en tête de page.
-  **Prévu** : « Chiffres » (P5-T8b2) ; en attendant, la page `/bot/figures` les donne en tableaux.
+  **Prévu** : « Chiffres » (P5-T8b5) ; la page `/bot/figures` les montre déjà en courbes, en schéma et en tableaux.
 - **Aperçu** : le rendu du bouton public, demandé au serveur après chaque geste, dans un cadre isolé ; langue au choix, bloc affiché teinté sur la
   page, « Recommencer ». Il ne crée ni demande ni chiffre. À la fin, il montre ce que l'équipe reçoit. **Existe** (P5-T5b) : le cadre à côté du
   dessin ou de la liste (le panneau du bloc choisi passe devant ; troisième vue sous 960 px), la langue, « Retour au début » ; un texte manquant nomme le bloc à compléter. Rechargé après chaque geste (P5-T7a), au même écran ; il va à l'écran du bloc choisi, et le dessin marque les blocs de l'écran montré (P5-T7j). **Prévu** :
