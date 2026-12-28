@@ -388,16 +388,22 @@ fn channel_key(channel: Channel) -> &'static str {
     }
 }
 
-/// Ligne d'audit d'un export : qui, quel tableau, combien de semaines, finies à quel instant. Aucun chiffre.
-fn exported(asked: &Asked, by: AgentId, period: &Period) -> Result<AuditEntry, AuditError> {
+/// Ligne d'audit d'un export (`action`) : qui, quel tableau, combien de semaines, finies à quel instant. Aucun chiffre.
+pub(crate) fn exported(
+    action: &'static str,
+    (table, weeks): (&'static str, u8),
+    agent: Option<AgentId>,
+    by: AgentId,
+    period: &Period,
+) -> Result<AuditEntry, AuditError> {
     let mut details = AuditDetails::new();
-    details.insert(AuditCode::from_static("table")?, AuditValue::Code(AuditCode::from_static(asked.name)?))?;
-    details.insert(AuditCode::from_static("weeks")?, AuditValue::Int(asked.weeks.into()))?;
+    details.insert(AuditCode::from_static("table")?, AuditValue::Code(AuditCode::from_static(table)?))?;
+    details.insert(AuditCode::from_static("weeks")?, AuditValue::Int(weeks.into()))?;
     details.insert(AuditCode::from_static("end")?, AuditValue::Int(period.end_micros() / 1_000_000))?;
-    if let Some(agent) = asked.agent {
+    if let Some(agent) = agent {
         details.insert(AuditCode::from_static("agent")?, AuditValue::Id(agent.as_uuid()))?;
     }
-    let action = AuditCode::from_static("reports.exported")?;
+    let action = AuditCode::from_static(action)?;
     Ok(AuditEntry { actor: AuditActor::Agent(by), action, target: None, ip_hash: None, details })
 }
 
@@ -461,21 +467,31 @@ pub(crate) async fn export(
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
-    // Pas d'export sans sa ligne d'audit.
-    let recorded = match exported(&asked, principal.agent(), &period) {
-        Ok(entry) => record(&state.pool, &entry).await,
+    let entry = exported("reports.exported", (asked.name, asked.weeks), asked.agent, principal.agent(), &period);
+    let file = format!("waqf-{}-{}-{}.csv", asked.name, asked.weeks, date(period.start_micros()));
+    audited_file(&state.pool, entry, &file, csv(&sheet, &tr)).await
+}
+
+/// Le fichier, une fois sa ligne d'audit écrite : pas d'export sans elle.
+pub(crate) async fn audited_file(
+    pool: &PgPool,
+    entry: Result<AuditEntry, AuditError>,
+    file: &str,
+    csv: String,
+) -> Response {
+    let recorded = match entry {
+        Ok(entry) => record(pool, &entry).await,
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
     if let Err(error) = recorded {
-        tracing::error!(%error, "chiffres de l'équipe : audit de l'export impossible");
+        tracing::error!(%error, "export de chiffres : audit impossible");
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
-    let file = format!("waqf-{}-{}-{}.csv", asked.name, asked.weeks, date(period.start_micros()));
     let headers = [
         (CONTENT_TYPE, "text/csv; charset=utf-8".to_owned()),
         (CONTENT_DISPOSITION, format!("attachment; filename=\"{file}\"")),
     ];
-    no_store((headers, csv(&sheet, &tr)).into_response())
+    no_store((headers, csv).into_response())
 }
 
 /// Une ligne à l'écran : l'agent et son nombre de semaines (sur sa première ligne), l'intitulé, puis les cases.

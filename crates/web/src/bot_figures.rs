@@ -2,6 +2,9 @@
 //! finissent les visites, semaine par semaine ; le chemin des visiteurs, écran par écran ; ce qu'il faut regarder d'abord ; et tous les
 //! nombres en tableaux. Semaines entières, petits nombres masqués (`domain::bot::figures`), tracés dans `bot_chart`. Lecture seule.
 //!
+//! `GET /bot/figures/csv?table=screens|weeks&weeks=13|4` les exporte, pour qui suit le bot (`CanFollowBot`, D8) : mêmes masques, une
+//! ligne d'audit.
+//!
 //! Les mêmes nombres, sur quatre semaines, dans la couche « Chiffres » du dessin ([`shades`]) et la liste des parcours ([`Recent`]).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,10 +14,11 @@ use askama::Template;
 use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::authz::{CanSeeBot, Principal, can_see_bot};
+use domain::authz::{CanSeeBot, Principal, can_follow_bot, can_see_bot};
 use domain::bot::count::{Event, possible};
 use domain::bot::figures::{Count, Ends, Exit, Figures, Totals, Visits, Watched, Why, begun, to_watch, visits};
 use domain::bot::graph::{Block, BlockId, Flow, FlowId, FlowKind, Graph};
+use domain::inbox::neutralize_bidi;
 use domain::limits;
 use domain::report::Period;
 use domain::report_mask::{self, Share};
@@ -25,13 +29,14 @@ use crate::bot_chart::{self, CARD, Curve, Ribbon, Slice};
 use crate::bot_editor::live;
 use crate::bot_history::not_found;
 use crate::bot_layers::{Mark, Shades};
-use crate::bot_names::ReadError;
+use crate::bot_names::{Cited, ReadError};
 use crate::bot_plan::Row;
 use crate::help_history::parameter;
 use crate::inbox::Nav;
-use crate::reports::date;
+use crate::rate_limit::Verdict;
+use crate::reports::{audited_file, csv_file, date, exported, quoted};
 use crate::session::Signed;
-use crate::{AppState, assets, i18n, render, with_nav};
+use crate::{AppState, assets, i18n, no_store, render, with_nav};
 
 /// Une case, déjà masquée. `None` : cet écran n'a pas cette sortie.
 struct Cell {
@@ -43,7 +48,7 @@ struct Line {
     block: u32,
     title: String,
     cells: Vec<Cell>,
-    doubtful: bool,
+    figures: Figures,
 }
 
 struct FlowView {
@@ -149,6 +154,8 @@ struct Page<'a> {
     /// Pourquoi il n'y a rien à montrer.
     missing: Option<&'static str>,
     tables: Option<Tables>,
+    /// Peut les exporter.
+    follows: bool,
 }
 
 fn share(tr: &i18n::Tr<'_>, share: Share) -> String {
@@ -433,7 +440,7 @@ fn tables(tr: &i18n::Tr<'_>, graph: &Graph, names: &Names, read: &Read, period: 
             let said = reader.said(block).unwrap_or_else(|| title.clone());
             bars.insert(block.id.get(), (id, said, exits_bar(tr, &figures)));
             let cells = cells(tr, &figures);
-            lines.push(Line { block: block.id.get(), title, cells, doubtful: figures.doubtful });
+            lines.push(Line { block: block.id.get(), title, cells, figures: figures.clone() });
             shown.insert(block.id, figures);
             screens.push((block.id, totals, possible));
         }
@@ -463,6 +470,26 @@ fn tables(tr: &i18n::Tr<'_>, graph: &Graph, names: &Names, read: &Read, period: 
     Some(Tables { begun, bar, measures, ticks, weeks, watch, flows, path, doubtful: visits.total.doubtful })
 }
 
+/// La période, la version en ligne et ses compteurs.
+type Found = (Period, (&'static str, Option<(Graph, Cited)>), Option<Read>);
+
+async fn find(state: &AppState, principal: &Principal, sees: &CanSeeBot, weeks: u8) -> Result<Found, ReadError> {
+    let period = Period::ending_before(state.clock.now(), weeks)?;
+    let shown = live(state, principal).await?;
+    let read = counted(state, sees, &period, Of::Online).await?;
+    Ok((period, shown, read))
+}
+
+fn asked_weeks(query: Option<&str>) -> Option<u8> {
+    let weeks = parameter(query, "weeks")?.parse().ok()?;
+    limits::REPORT_PERIODS.contains(&weeks).then_some(weeks)
+}
+
+fn failed(error: &ReadError) -> Response {
+    tracing::error!(%error, "chiffres du bot : erreur");
+    StatusCode::INTERNAL_SERVER_ERROR.into_response()
+}
+
 pub(crate) async fn page(
     State(state): State<AppState>,
     Signed { principal, .. }: Signed,
@@ -472,21 +499,12 @@ pub(crate) async fn page(
     let Ok(sees) = can_see_bot(&principal) else { return not_found() };
     // Une courbe demande du recul : la plus longue d'abord.
     let [_, first] = limits::REPORT_PERIODS;
-    let asked = parameter(query.as_deref(), "weeks").and_then(|weeks| weeks.parse().ok());
-    let weeks = asked.filter(|weeks| limits::REPORT_PERIODS.contains(weeks)).unwrap_or(first);
-    let read = async {
-        let period = Period::ending_before(state.clock.now(), weeks)?;
-        let shown = live(&state, &principal).await?;
-        let read = counted(&state, &sees, &period, Of::Online).await?;
-        Ok::<_, ReadError>((period, shown, read))
+    let weeks = asked_weeks(query.as_deref()).unwrap_or(first);
+    let (period, (says, version), read) = match find(&state, &principal, &sees, weeks).await {
+        Ok(found) => found,
+        Err(error) => return failed(&error),
     };
-    let (period, (says, version), read) = match read.await {
-        Ok(read) => read,
-        Err(error) => {
-            tracing::error!(%error, "chiffres du bot : erreur");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
-    };
+    let follows = can_follow_bot(&principal).is_ok();
     with_nav(&state, &headers, &principal, "/bot", |tr, csrf_token, nav| {
         let end = period.end_micros();
         let days = [period.start_micros(), end - 1].map(|day| tr.day(&date(day)));
@@ -501,7 +519,100 @@ pub(crate) async fn page(
         let tables =
             version.zip(read).and_then(|((graph, cited), read)| tables(&tr, &graph, &cited.names(&tr), &read, &period));
         let says = tr.msg(says);
-        render(&Page { tr, nav, csrf_token, says, weeks, days, next, missing, tables })
+        render(&Page { tr, nav, csrf_token, says, weeks, days, next, missing, tables, follows })
     })
     .await
+}
+
+/// Les tableaux qui s'exportent.
+#[derive(Clone, Copy)]
+enum Sheet {
+    Screens,
+    Weeks,
+}
+
+impl Sheet {
+    fn parse(name: &str) -> Option<(Self, &'static str)> {
+        match name {
+            "screens" => Some((Self::Screens, "screens")),
+            "weeks" => Some((Self::Weeks, "weeks")),
+            _ => None,
+        }
+    }
+
+    /// Les cases telles qu'à l'écran : un nombre, ou la phrase qui le masque.
+    fn csv(self, tr: &i18n::Tr<'_>, tables: &Tables, period: &Period) -> String {
+        let text = |key: &str| quoted(&tr.msg(key));
+        let number = |n: Option<u64>, hidden: &str| n.map_or_else(|| text(hidden), |n| n.to_string());
+        let trust = |doubtful: bool| if doubtful { text("figures-doubtful") } else { quoted("") };
+        let mut lines = Vec::new();
+        match self {
+            Self::Screens => {
+                let mut head = ["bot-log-flow", "figures-block", "figures-screen", "figures-seen"].map(text).to_vec();
+                head.extend(EXITS.map(|(.., name)| text(name)));
+                head.extend(["figures-left-share", "figures-requests", "reports-note"].map(text));
+                lines.push(head);
+                for (flow, line) in tables.flows.iter().flat_map(|flow| flow.lines.iter().map(move |line| (flow, line)))
+                {
+                    let figures = &line.figures;
+                    let named = |name: &str| quoted(&neutralize_bidi(name));
+                    // Deux écrans peuvent commencer par les mêmes mots : le numéro les distingue.
+                    let mut cells = vec![named(&flow.name), line.block.to_string(), named(&line.title)];
+                    cells.push(number(figures.seen, "reports-few"));
+                    cells.extend(EXITS.map(|(exit, ..)| match figures.exits.get(&exit) {
+                        Some(n) => number(*n, "reports-few-or-masked"),
+                        None => text("figures-not-offered"),
+                    }));
+                    cells.push(quoted(&figures.left.map(|part| share(tr, part)).unwrap_or_default()));
+                    cells.extend([number(figures.requests, "reports-few"), trust(figures.doubtful)]);
+                    lines.push(cells);
+                }
+            }
+            Self::Weeks => {
+                let mut head = vec![text("figures-week")];
+                head.extend(tables.measures.iter().map(|measure| text(measure.name)));
+                head.push(text("reports-note"));
+                lines.push(head);
+                for (week, shown) in period.each().zip(&tables.weeks) {
+                    let mut cells = vec![quoted(&date(week.start_micros()))];
+                    cells.extend(shown.values.iter().map(|(.., n)| number(*n, "reports-few-or-masked")));
+                    cells.push(trust(shown.doubtful));
+                    lines.push(cells);
+                }
+            }
+        }
+        csv_file(lines.into_iter(), tr)
+    }
+}
+
+pub(crate) async fn export(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+) -> Response {
+    let (Ok(sees), Ok(_)) = (can_see_bot(&principal), can_follow_bot(&principal)) else { return not_found() };
+    let table = parameter(query.as_deref(), "table").and_then(|name| Sheet::parse(&name));
+    let Some(((sheet, table), weeks)) = table.zip(asked_weeks(query.as_deref())) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let tr = state.i18n.negotiate(&headers);
+    let refused = |status: StatusCode, key: &str| no_store((status, tr.msg(key)).into_response());
+    if state.reports.is_none() {
+        return refused(StatusCode::SERVICE_UNAVAILABLE, "reports-unavailable");
+    }
+    // La même limite que les chiffres de l'équipe, avant toute lecture.
+    if state.exports.hit(principal.agent(), state.clock.now()) == Verdict::Limited {
+        return refused(StatusCode::TOO_MANY_REQUESTS, "reports-export-limited");
+    }
+    let (period, (says, version), read) = match find(&state, &principal, &sees, weeks).await {
+        Ok(found) => found,
+        Err(error) => return failed(&error),
+    };
+    let Some((graph, cited)) = version else { return refused(StatusCode::NOT_FOUND, says) };
+    let tables = read.and_then(|read| tables(&tr, &graph, &cited.names(&tr), &read, &period));
+    let Some(tables) = tables else { return refused(StatusCode::NOT_FOUND, "figures-none") };
+    let entry = exported("bot.figures.exported", (table, weeks), None, principal.agent(), &period);
+    let file = format!("waqf-bot-{table}-{weeks}-{}.csv", date(period.start_micros()));
+    audited_file(&state.pool, entry, &file, sheet.csv(&tr, &tables, &period)).await
 }
