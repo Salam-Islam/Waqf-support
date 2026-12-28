@@ -46,7 +46,7 @@ async fn counted(state: &AppState, peer: Peer, headers: &HeaderMap, body: Body) 
     let batch = Batch::read(&version, &lang, &channel, &events)?;
     // Une place à part d'abord : une vague d'envois n'en prend jamais plus d'une à l'aide et au bot.
     let turn = place(desk.counting_places()).await.ok()?;
-    let (known, now) = (desk.counted(), state.clock.now());
+    let (known, now) = (std::sync::Arc::clone(&desk.counters.counted), state.clock.now());
     let write = state.help.write(&state.pool, move |conn| {
         Box::pin(async move {
             // Rendue avec l'écriture, même si le visiteur est parti.
