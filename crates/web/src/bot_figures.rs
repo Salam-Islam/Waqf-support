@@ -3,7 +3,6 @@
 //! nombres en tableaux. Semaines entières, petits nombres masqués (`domain::bot::figures`), tracés dans `bot_chart`. Lecture seule.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use askama::Template;
 use axum::extract::{RawQuery, State};

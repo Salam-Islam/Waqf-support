@@ -2,8 +2,6 @@
 //! le visiteur la quitte. Ni cookie ni session ; l'IP ne sert qu'à la limite, en mémoire. La réponse est toujours la même : elle ne dit
 //! ni ce qui a compté, ni pourquoi. Rien de ce qui est reçu ne va au journal.
 
-use std::sync::Arc;
-
 use axum::body::{Body, to_bytes};
 use axum::extract::State;
 use axum::http::header::ORIGIN;
