@@ -249,3 +249,19 @@ async fn ac_p2_t17_old_probes_are_purged() -> R<()> {
     assert_eq!(left, 1);
     Ok(())
 }
+
+/// P2-T38a : la sonde prend le même chemin que les réponses, donc l'identifiant et le secret d'envoi de la boîte.
+#[tokio::test]
+async fn ac_p2_t38_canary_uses_the_send_login() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool, "support").await?;
+    let login = async || -> R<_> {
+        let smtp = canary::watched(&pool, at(0)?).await?.into_iter().next().ok_or("boîte attendue")?.smtp;
+        Ok((smtp.address, smtp.user, smtp.secret_ref))
+    };
+    let own = |user: &str, secret: &str| ("support@example.org".to_owned(), user.to_owned(), secret.to_owned());
+    assert_eq!(login().await?, own("support@example.org", "mailbox-support"));
+    sqlx::query("UPDATE mailboxes SET smtp_user = 'apikey', smtp_secret_ref = 'mailbox-send'").execute(&pool).await?;
+    assert_eq!(login().await?, own("apikey", "mailbox-send"));
+    Ok(())
+}

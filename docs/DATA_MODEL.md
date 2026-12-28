@@ -213,7 +213,7 @@ CREATE TABLE contact_emails (
 CREATE INDEX ON contact_emails (contact_id);        -- 0032 : adresse d'un contact, lue par chaque écran (P2-T20)
 
 -- ===== Boîtes mail connectées =====
--- État : Existe (migration 0002, modifiée par 0012, 0014, 0018, 0020).
+-- État : Existe (migration 0002, modifiée par 0012, 0014, 0018, 0020, 0064, 0156).
 CREATE TABLE mailboxes (
   id            uuid PRIMARY KEY DEFAULT uuidv7(),
   address       citext NOT NULL UNIQUE,           -- ex. support@…
@@ -221,6 +221,9 @@ CREATE TABLE mailboxes (
   imap_host     text NOT NULL, imap_port int NOT NULL CHECK (imap_port BETWEEN 1 AND 65535),
   smtp_host     text NOT NULL, smtp_port int NOT NULL CHECK (smtp_port BETWEEN 1 AND 65535),
   secret_ref    text NOT NULL CHECK (secret_ref ~ '^mailbox-[a-z0-9_-][a-z0-9_.-]{0,55}$'),  -- [DB] nom du secret, jamais le secret ; toujours « mailbox-… » (jamais csrf_key, db_password…), jamais « .. » (0012, = SecretName)
+  smtp_user     text CHECK (smtp_user ~ '^[!-~]{1,255}$'),  -- 0156 (P2-T38a) : identifiant d'un fournisseur d'envoi séparé ; NULL : l'adresse de la boîte
+  smtp_secret_ref text CHECK (smtp_secret_ref ~ '^mailbox-[a-z0-9_-][a-z0-9_.-]{0,55}$'),  -- 0156 : nom du secret d'envoi, même règle que secret_ref ; NULL : secret_ref
+  CHECK ((smtp_user IS NULL AND smtp_secret_ref IS NULL) OR (smtp_user IS NOT NULL AND smtp_secret_ref IS NOT NULL AND smtp_secret_ref <> secret_ref)),  -- [DB] les deux ou aucun, et jamais le secret de la réception : il partirait chez le fournisseur d'envoi
   enabled       boolean NOT NULL DEFAULT true,
   junk_folder   text CHECK (char_length(junk_folder) BETWEEN 1 AND 255 AND junk_folder !~ '[[:cntrl:]]'),  -- dossier des indésirables relevé aussi (découvert par \Junk ou configuré)
   sent_folder   text CHECK (char_length(sent_folder) BETWEEN 1 AND 255 AND sent_folder !~ '[[:cntrl:]]'),  -- dossier « Envoyés » (0018) ; NULL : contrôle du résultat inconnu impossible ; en 'append', dossier que le serveur marque \Sent (EMAIL §4.4)

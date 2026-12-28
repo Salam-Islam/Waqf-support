@@ -168,6 +168,7 @@ async fn ac_p1_t16_ack_claimed_with_all_it_needs() -> R<()> {
             reply_domain: "reply.example.org".into(),
             host: "smtp.example.org".into(),
             port: 587,
+            user: "support@example.org".into(),
             secret_ref: "mailbox-a".into(),
             plus_addressing: true,
         },
@@ -545,5 +546,18 @@ async fn ac_p1_t16_ack_handover_is_traced() -> R<()> {
             .fetch_all(&pool)
             .await?;
     assert_eq!(audit, [("system".into(), "ack.handed".into(), Some(format!("message:{message}")), "{}".into())]);
+    Ok(())
+}
+
+/// P2-T38a : un accusé part avec l'identifiant et le secret d'envoi de la boîte ; son `From` reste l'adresse de la boîte.
+#[tokio::test]
+async fn ac_p2_t38_acks_use_the_send_login() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = seed(&pool).await?;
+    sqlx::query("UPDATE mailboxes SET smtp_user = 'apikey', smtp_secret_ref = 'mailbox-send'").execute(&pool).await?;
+    queued(&pool, &app).await?;
+    let smtp = ack::claim(&app, &cap(), at(T0)?).await?.ok_or("aucun accusé réservé")?.mailbox;
+    let login = (smtp.address.as_str(), smtp.user.as_str(), smtp.secret_ref.as_str());
+    assert_eq!(login, ("support@example.org", "apikey", "mailbox-send"));
     Ok(())
 }

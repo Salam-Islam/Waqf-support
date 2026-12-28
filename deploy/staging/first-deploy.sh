@@ -23,6 +23,8 @@ readonly DOMAIN=${WAQF_DOMAIN:?domaine exigé (WAQF_DOMAIN)}
 [[ $DOMAIN =~ $DOMAIN_PATTERN ]] || die "domaine invalide : $DOMAIN"
 readonly ROOT=${WAQF_ROOT:-/srv/waqf}
 readonly DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# Même raison que waqf-compose : le dossier de qui lance peut être fermé à `deploy`.
+cd "$DIR"
 
 ref="$IMAGE@$DIGEST"
 cosign verify "$ref" --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" >/dev/null ||

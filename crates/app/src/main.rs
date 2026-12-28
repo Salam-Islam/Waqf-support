@@ -535,7 +535,9 @@ fn check_mailboxes(
     }
     let dir = credentials_dir.context("boîte mail activée : $CREDENTIALS_DIRECTORY (secrets systemd) exigé")?;
     for mailbox in mailboxes {
-        mail::SecretRef::check(mailbox.secret_ref.clone(), dir).context("boîte mail activée : secret refusé")?;
+        for secret in std::iter::once(&mailbox.secret_ref).chain(&mailbox.send_secret) {
+            mail::SecretRef::check(secret.clone(), dir).context("boîte mail activée : secret refusé")?;
+        }
     }
     reply_keys(mailboxes, Some(dir))?;
     store::blobs::FsBlobStore::open(blob_dir.context("boîte mail activée : blob_dir exigé")?).context("blob_dir")?;
@@ -2096,6 +2098,7 @@ mod tests {
         let boxes = [store::mailboxes::MailboxConfig {
             id: domain::MailboxId::parse("01890000-0000-7000-8000-000000000001")?,
             secret_ref: domain::mailbox::SecretName::parse("mailbox-ok")?,
+            send_secret: None,
             junk_folder: None,
             sent_folder: None,
             imap_host: "imap.example.org".into(),
@@ -2605,6 +2608,7 @@ mod tests {
             Ok(store::mailboxes::MailboxConfig {
                 id: domain::MailboxId::parse("01890000-0000-7000-8000-000000000001")?,
                 secret_ref: domain::mailbox::SecretName::parse(secret)?,
+                send_secret: None,
                 junk_folder: None,
                 sent_folder: None,
                 imap_host: "imap.example.org".into(),
@@ -2620,6 +2624,15 @@ mod tests {
         assert!(check_mailboxes(&ok, Some(&credentials), Some(&blobs)).is_ok());
         let refused = check_mailboxes(&missing, Some(&credentials), Some(&blobs)).err().map(|e| format!("{e:#}"));
         assert!(refused.as_deref().is_some_and(|e| e.contains("mailbox-absent") && !e.contains("aaaa")), "{refused:?}");
+        // Le secret propre à l'envoi est contrôlé comme celui de la réception (P2-T38a).
+        for (name, starts) in [("mailbox-ok", true), ("mailbox-send", false)] {
+            let mut separate = mailbox("mailbox-ok")?;
+            separate.send_secret = Some(domain::mailbox::SecretName::parse(name)?);
+            let refused =
+                check_mailboxes(&[separate], Some(&credentials), Some(&blobs)).err().map(|e| format!("{e:#}"));
+            assert_eq!(refused.is_none(), starts, "{refused:?}");
+            assert!(refused.is_none_or(|e| e.contains(name)), "le message nomme le secret");
+        }
         assert!(check_mailboxes(&ok, None, Some(&blobs)).is_err());
         assert!(check_mailboxes(&ok, Some(&credentials), None).is_err());
         std::fs::set_permissions(&blobs, std::fs::Permissions::from_mode(0o755))?;
@@ -2650,6 +2663,7 @@ mod tests {
             Ok(store::mailboxes::MailboxConfig {
                 id: domain::MailboxId::parse("01890000-0000-7000-8000-000000000001")?,
                 secret_ref: domain::mailbox::SecretName::parse("mailbox-ok")?,
+                send_secret: None,
                 junk_folder: None,
                 sent_folder: None,
                 imap_host: "imap.example.org".into(),

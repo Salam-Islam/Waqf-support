@@ -412,3 +412,22 @@ fn ac_p2_t22e_config_change_recreates_services() -> TestResult {
     assert!(sandbox.calls().contains(&wanted), "{wanted} attendu : {:?}", sandbox.calls());
     Ok(())
 }
+
+/// P2-T38a : comme `waqf-compose`, une livraison donne à l'application le secret d'envoi si, et seulement si, `staging.env`
+/// le demande, dans chaque commande.
+#[test]
+fn ac_p2_t38_deploy_adds_the_send_overlay_only_when_asked() -> TestResult {
+    let new = digest('d');
+    for (name, value, added) in
+        [("send-on", "oui", Some(true)), ("send-off", "non", Some(false)), ("send-typo", "1", None)]
+    {
+        let sandbox = Sandbox::new(name)?;
+        let out = sandbox.run(&new, &[("FAKE_HEALTHY", &new), ("WAQF_SEND_SECRET", value)])?;
+        assert_eq!(out.status.success(), added.is_some(), "{value} : {}", String::from_utf8_lossy(&out.stderr));
+        let calls = sandbox.calls();
+        let composed: Vec<_> = calls.iter().filter(|c| c.starts_with("docker ") && c.contains(" compose ")).collect();
+        assert_eq!(composed.is_empty(), added.is_none(), "{calls:?}");
+        assert!(composed.iter().all(|c| Some(c.contains("/compose.send.yaml ")) == added), "{composed:?}");
+    }
+    Ok(())
+}

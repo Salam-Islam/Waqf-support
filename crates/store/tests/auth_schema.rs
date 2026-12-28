@@ -114,6 +114,8 @@ async fn ac_p0_t5a_tokens_stored_hashed() -> sqlx::Result<()> {
     let exceptions = [
         // Nom du secret IMAP/SMTP dans la configuration (DATA_MODEL : « nom du secret, jamais le secret »).
         "mailboxes.secret_ref",
+        // Même chose pour le secret d'un fournisseur d'envoi séparé (P2-T38a).
+        "mailboxes.smtp_secret_ref",
     ];
     let suspicious: Vec<String> = sqlx::query_scalar(
         "SELECT table_name || '.' || column_name FROM information_schema.columns
