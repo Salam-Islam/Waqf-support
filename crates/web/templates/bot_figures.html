@@ -98,6 +98,9 @@
 </tbody>
 </table>
 </div>
+{%- if follows %}
+<p class="hint"><a href="/bot/figures/csv?table=weeks&#38;weeks={{ weeks }}">{{ tr.msg("reports-export") }}<span class="visually-hidden"> : {{ tr.msg("reports-by-week") }}</span></a></p>
+{%- endif %}
 {%- for flow in t.flows %}
 <h3 id="parcours-{{ flow.id }}"><bdi>{{ flow.name }}</bdi>{% if flow.sub %} ({{ tr.msg("canvas-sub") }}){% endif %}</h3>
 <div class="tableau" role="region" aria-labelledby="parcours-{{ flow.id }}" tabindex="0">
@@ -107,13 +110,16 @@
 </thead>
 <tbody>
 {%- for line in flow.lines %}
-<tr><th scope="row"><a href="/bot?version=live&#38;flow={{ flow.id }}#ouvrir-{{ line.block }}"><bdi>{{ line.title }}</bdi></a>{% if line.doubtful %} <span class="mark">{{ tr.msg("figures-doubtful") }}</span>{% endif %}</th>
+<tr><th scope="row"><a href="/bot?version=live&#38;flow={{ flow.id }}#ouvrir-{{ line.block }}"><bdi>{{ line.title }}</bdi></a>{% if line.figures.doubtful %} <span class="mark">{{ tr.msg("figures-doubtful") }}</span>{% endif %}</th>
 {%- for cell in line.cells %}<td>{% if let Some(text) = cell.text %}{% if cell.hidden %}<span class="hint">{{ text }}</span>{% else %}{{ text }}{% endif %}{% else %}<span class="hint" aria-hidden="true">—</span><span class="visually-hidden">{{ tr.msg("figures-not-offered") }}</span>{% endif %}</td>{% endfor %}</tr>
 {%- endfor %}
 </tbody>
 </table>
 </div>
 {%- endfor %}
+{%- if follows %}
+<p class="hint"><a href="/bot/figures/csv?table=screens&#38;weeks={{ weeks }}">{{ tr.msg("figures-export-screens") }}</a></p>
+{%- endif %}
 </details>
 <section class="lecture">
 <h2>{{ tr.msg("figures-read") }}</h2>

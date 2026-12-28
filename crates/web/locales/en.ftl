@@ -1464,6 +1464,7 @@ audit-a-bot-entry-requested = List entry turned into a request
 audit-a-bot-entry-status = List entry status changed
 audit-a-bot-entry-ungrouped = List entry separated from its duplicate
 audit-a-bot-exported = Bot exported
+audit-a-bot-figures-exported = Bot figures exported
 audit-a-bot-imported = Bot imported into the pending changes
 audit-a-bot-list-archived = Request-free list archived
 audit-a-bot-list-created = Request-free list created
@@ -2543,6 +2544,9 @@ figures-more = { $v ->
 }
 figures-masked = Hidden
 figures-all = All the numbers
+figures-export-screens = Export all the screens as CSV
+figures-left-share = Share who leave
+figures-reliable = Reliability
 
 # Protections de la mise en ligne du bot (P5-T17)
 setting-bot_lockout_hours = Delay after an account change (hours)

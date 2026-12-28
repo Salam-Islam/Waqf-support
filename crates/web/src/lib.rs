@@ -645,6 +645,7 @@ fn build(
         .route("/bot/site", get(bot_site::page))
         .route("/bot/choices", get(bot_choices::page))
         .route("/bot/figures", get(bot_figures::page))
+        .route("/bot/figures/csv", get(bot_figures::export))
         .route("/bot/history", get(bot_history::list))
         .route("/bot/history/{number}", get(bot_history::version))
         .route("/bot/history/{number}/back", get(bot_back::page))

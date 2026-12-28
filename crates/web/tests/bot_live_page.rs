@@ -1126,3 +1126,146 @@ async fn ac_p5_t8_flows_list_says_the_visits() -> R {
     assert_eq!(told().await?, [said("100 visites", false), said(few, true), said(few, false)]);
     Ok(())
 }
+
+/// L'export des chiffres, tel que reçu.
+async fn export(app: &Router, cookie: &str, query: &str, lang: &str) -> R<(StatusCode, HeaderMap, String)> {
+    let request = Request::get(format!("/bot/figures/csv{query}"))
+        .header(header::COOKIE, cookie)
+        .header(header::ACCEPT_LANGUAGE, lang)
+        .header("x-waqf-client-ip", "192.0.2.7");
+    let res = app.clone().oneshot(request.body(Body::empty())?).await?;
+    let (status, headers) = (res.status(), res.headers().clone());
+    Ok((status, headers, String::from_utf8(to_bytes(res.into_body(), 1 << 20).await?.to_vec())?))
+}
+
+/// Les lignes d'audit de ces exports : leur auteur et leurs détails.
+async fn exports_audited(pool: &PgPool) -> R<Vec<(String, serde_json::Value)>> {
+    let lines =
+        "SELECT actor_id::text, details FROM audit.audit_log WHERE action = 'bot.figures.exported' ORDER BY seq";
+    Ok(sqlx::query_as(lines).fetch_all(pool).await?)
+}
+
+/// P5-T8b4 : les mêmes nombres que la page, masqués de même, par écran ou par semaine, et une ligne d'audit sans aucun chiffre.
+#[tokio::test]
+async fn ac_p5_t8_figures_export_is_masked_and_audited() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    counters(&pool, 1, &[("shown", 60), ("next", 30)]).await?;
+    counters(&pool, 22, &[("shown", 40), ("next", 10), ("team", 3)]).await?;
+    counters(&pool, 29, &[("shown", 100), ("next", 100)]).await?;
+    let (status, headers, csv) = export(&app, &cookie, "?table=screens&weeks=4", "fr").await?;
+    assert_eq!(status, StatusCode::OK, "{csv}");
+    let lines: Vec<&str> = csv.strip_prefix('\u{feff}').ok_or("marque")?.lines().collect();
+    let few = "\"moins de 5\"";
+    let masked = "\"moins de 5 ou masqué\"";
+    assert_eq!(
+        lines,
+        [
+            "\"Parcours\";\"Écran\";\"Visites\";\"Continuent\";\"Terminent\";\"Vont au formulaire\";\"Partent sans suite\";\
+             \"Part partie sans suite\";\"Demandes reçues\";\"Fiabilité\""
+                .to_owned(),
+            format!(
+                "\"Accueil\";\"Boutons : Quel souci ?\";100;{masked};\"sans objet\";{masked};57;\"57 %\";{few};\"\""
+            ),
+            format!(
+                "\"Accueil\";\"Écrire à l’équipe\";{few};{masked};\"sans objet\";{masked};{masked};\"\";{few};\"\""
+            ),
+        ]
+    );
+    let monday: String = sqlx::query_scalar("SELECT (date_trunc('week', now() AT TIME ZONE 'UTC')::date - 28)::text")
+        .fetch_one(&pool)
+        .await?;
+    let named = |table: &str| format!("attachment; filename=\"waqf-bot-{table}-4-{monday}.csv\"");
+    assert_eq!(headers.get(header::CONTENT_DISPOSITION).ok_or("nom")?, &named("screens"));
+    assert_eq!(headers.get(header::CONTENT_TYPE).ok_or("type")?, "text/csv; charset=utf-8");
+    assert_eq!(headers.get(header::CACHE_CONTROL).ok_or("cache")?, "no-store");
+
+    let (_, headers, csv) = export(&app, &cookie, "?table=weeks&weeks=4", "en").await?;
+    assert_eq!(headers.get(header::CONTENT_DISPOSITION).ok_or("nom")?, &named("weeks"));
+    let lines: Vec<&str> = csv.lines().collect();
+    assert_eq!(lines.len(), 5, "un titre et quatre semaines : {csv}");
+    let first = lines.get(1).ok_or("semaine")?;
+    assert!(first.starts_with(&format!("\"{monday}\",40,")), "la plus ancienne d'abord : {csv}");
+    assert!(first.contains("fewer than 5 or hidden"), "3 passages au formulaire : {csv}");
+    assert!(lines.get(4).ok_or("semaine")?.contains(",60,"), "{csv}");
+
+    let end: i64 = sqlx::query_scalar(
+        "SELECT extract(epoch FROM date_trunc('week', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')::bigint",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let line = |table: &str| (KB.to_owned(), serde_json::json!({ "table": table, "weeks": 4, "end": end }));
+    assert_eq!(exports_audited(&pool).await?, [line("screens"), line("weeks")]);
+    Ok(())
+}
+
+/// Exporter demande D8 : l'observateur lit la page, sans lien, et l'adresse n'existe pas pour lui.
+#[tokio::test]
+async fn ac_p5_t8_figures_export_is_for_who_follows_the_bot() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    let links = ["screens", "weeks"].map(|table| format!("href=\"/bot/figures/csv?table={table}&#38;weeks=13\""));
+    let html = figures(&app, &cookie, "", "fr").await?;
+    assert!(!html.contains("/bot/figures/csv"), "rien à exporter : {html}");
+    counters(&pool, 1, &[("shown", 60)]).await?;
+    for (role, allowed) in [("agent", true), ("viewer", false)] {
+        sqlx::query("UPDATE agents SET role = $1::agent_role").bind(role).execute(&pool).await?;
+        let html = figures(&app, &cookie, "", "fr").await?;
+        assert_eq!(links.each_ref().map(|link| html.contains(link)), [allowed; 2], "{role} : {html}");
+        let (status, ..) = export(&app, &cookie, "?table=weeks&weeks=13", "fr").await?;
+        assert_eq!(status, if allowed { StatusCode::OK } else { StatusCode::NOT_FOUND }, "{role}");
+    }
+    assert_eq!(exports_audited(&pool).await?.len(), 1, "un refus n'écrit rien");
+    Ok(())
+}
+
+/// Rien à exporter, demande mal formée, pas de lecture du journal ou trop d'exports : dit, sans fichier ni ligne d'audit.
+#[tokio::test]
+async fn ac_p5_t8_figures_export_refusals_leave_no_line() -> R {
+    let (pool, _db) = running().await?;
+    let clock = Arc::new(web::SystemClock);
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    let asked = "?table=weeks&weeks=4";
+    let (status, headers, text) = export(&app, &cookie, asked, "fr").await?;
+    assert_eq!((status, text.as_str()), (StatusCode::NOT_FOUND, "Aucune visite n’est comptée sur ces semaines."));
+    assert_eq!(headers.get(header::CONTENT_DISPOSITION), None);
+    counters(&pool, 1, &[("shown", 60)]).await?;
+    for bad in ["", "?table=weeks", "?weeks=4", "?table=other&weeks=4", "?table=weeks&weeks=5"] {
+        assert_eq!(export(&app, &cookie, bad, "fr").await?.0, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    let blind = app_with(&pool, clock.clone(), true, (BotSource::Live, None))?;
+    let (status, _, text) = export(&blind, &cookie, asked, "fr").await?;
+    assert!(status == StatusCode::SERVICE_UNAVAILABLE && text.contains("ne sont pas disponibles"), "{text}");
+    assert_eq!(exports_audited(&pool).await?, []);
+
+    let app = app_with(&pool, clock, true, (BotSource::Live, Some(pool.clone())))?;
+    for n in 1..=limits::REPORT_EXPORT_MAX_PER_WINDOW {
+        assert_eq!(export(&app, &cookie, asked, "fr").await?.0, StatusCode::OK, "export {n}");
+    }
+    let (status, _, text) = export(&app, &cookie, asked, "fr").await?;
+    assert!(status == StatusCode::TOO_MANY_REQUESTS && text.starts_with("Trop d'exports"), "{text}");
+    assert_eq!(exports_audited(&pool).await?.len(), usize::try_from(limits::REPORT_EXPORT_MAX_PER_WINDOW)?);
+    Ok(())
+}
+
+/// Un nom qu'un tableur lirait comme une formule reste du texte, et un compteur au plafond se dit douteux.
+#[tokio::test]
+async fn ac_p5_t8_figures_export_is_safe_in_a_spreadsheet() -> R {
+    let plan = plan()?;
+    let flows = plan.graph().flows().iter().cloned();
+    let named = |flow: Flow| R::Ok(Flow { name: domain::bot::Label::parse("=1+1")?, ..flow });
+    let plan = GraphDraft::new(Graph::new(flows.map(named).collect::<R<_>>()?)?, 0, 4, 2)?;
+    let (pool, _db) = running_with(&plan).await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    counters(&pool, 1, &[("shown", limits::BOT_COUNT_DAY_MAX)]).await?;
+    let (_, _, csv) = export(&app, &cookie, "?table=screens&weeks=4", "fr").await?;
+    let line = csv.lines().nth(1).ok_or("ligne")?;
+    assert!(line.starts_with("\"'=1+1\";") && line.ends_with(";\"douteux\""), "{csv}");
+    let (_, _, csv) = export(&app, &cookie, "?table=weeks&weeks=4", "fr").await?;
+    assert_eq!(csv.lines().filter(|line| line.ends_with(";\"douteux\"")).count(), 1, "{csv}");
+    Ok(())
+}
