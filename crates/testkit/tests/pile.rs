@@ -140,7 +140,7 @@ fn ac_p2_t22e_initdb_sets_database_settings() -> TestResult {
 #[test]
 fn ac_p2_t22e_setup_keeps_keys_strict() -> TestResult {
     let script = read("setup-server.sh")?;
-    let copy = "[[ -s /home/deploy/.ssh/authorized_keys ]] || install -m 600 -o deploy -g deploy /home/debian/.ssh/authorized_keys /home/deploy/.ssh/authorized_keys";
+    let copy = "[[ -s /home/deploy/.ssh/authorized_keys ]] || install -m 600 -o deploy -g deploy \"$admin_keys\" /home/deploy/.ssh/authorized_keys";
     assert!(has_line(&script, copy), "copie des clés seulement si deploy n'en a aucune");
     assert!(script.contains("awk -F: '$1==\"pub\"' <<<\"$keys\" | wc -l"), "nombre de clés primaires compté");
     assert!(script.contains("[[ $primaries -eq 1 && $actual == \"$DOCKER_KEY_FPR\" ]]"), "une seule clé, la bonne");
@@ -152,6 +152,22 @@ fn ac_p2_t22e_setup_keeps_keys_strict() -> TestResult {
 fn ac_p2_t22e_backup_waits_for_docker() -> TestResult {
     for unit in ["waqf-backup.service", "waqf-restore-check.service"] {
         assert!(has_line(&read(unit)?, "After=docker.service"), "{unit} : After=docker.service attendu");
+    }
+    Ok(())
+}
+
+/// P2-T38a : l'option du fournisseur d'envoi suit `WAQF_SEND_SECRET` de `staging.env` ; une faute de frappe arrête tout, au
+/// lieu de démarrer sans le secret.
+#[test]
+fn ac_p2_t38_waqf_compose_adds_the_send_overlay_only_when_asked() -> TestResult {
+    for (value, added) in [("oui", Some(true)), ("non", Some(false)), ("Oui", None)] {
+        let stack = Stack::new(&format!("send-{value}"), Some(DIGEST), "log_level = \"info\"\n")?;
+        let env = stack.0.join("staging/staging.env");
+        fs::write(&env, format!("{}WAQF_SEND_SECRET={value}\n", fs::read_to_string(&env)?))?;
+        let out = stack.run(&["ps"])?;
+        assert_eq!(out.status.success(), added.is_some(), "{value}");
+        assert_eq!(stack.calls().contains("/compose.send.yaml ps"), added == Some(true), "{value}");
+        assert!(added.is_some() || stack.calls().is_empty(), "refusé avant Docker");
     }
     Ok(())
 }

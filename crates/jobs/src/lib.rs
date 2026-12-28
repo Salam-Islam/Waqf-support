@@ -8,6 +8,7 @@ pub mod audit_anchor;
 pub mod canary;
 pub mod drafts;
 pub mod erasure;
+pub mod full_export;
 pub mod health;
 pub mod heartbeat;
 pub mod macro_actions;

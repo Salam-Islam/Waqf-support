@@ -494,6 +494,10 @@ pub struct MailboxSmtp {
     pub host: String,
     #[sqlx(try_from = "i32")]
     pub port: u16,
+    /// Identifiant d'envoi (P2-T38a) : celui du fournisseur d'envoi s'il est réglé, sinon l'adresse de la boîte. Le `From` et
+    /// l'enveloppe restent toujours `address`.
+    pub user: String,
+    /// Nom du secret d'envoi : celui du fournisseur d'envoi s'il est réglé, sinon celui de la réception.
     pub secret_ref: String,
     /// La boîte accepte les adresses « + » : seule condition d'un `Reply-To` signé (EMAIL §3).
     pub plus_addressing: bool,
@@ -550,6 +554,7 @@ type ContextRow = (
     String,
     String,
     i32,
+    String,
     String,
     bool,
     Option<String>,
@@ -635,7 +640,8 @@ async fn context_of(
 ) -> Result<Option<SendContext>, RepoError> {
     let row: Option<ContextRow> = sqlx::query_as(
         "SELECT c.id::text, c.number, c.subject, c.language, m.body_text, a.display_name,
-                b.address::text, b.reply_domain, b.smtp_host, b.smtp_port, b.secret_ref, b.plus_addressing,
+                b.address::text, b.reply_domain, b.smtp_host, b.smtp_port,
+                coalesce(b.smtp_user, b.address::text), coalesce(b.smtp_secret_ref, b.secret_ref), b.plus_addressing,
                 (SELECT o.recipient FROM outbox o WHERE o.id = $2::uuid),
                 (SELECT o.signatures FROM outbox o WHERE o.id = $2::uuid),
                 (SELECT o.tool_name FROM outbox o WHERE o.id = $2::uuid)
@@ -659,6 +665,7 @@ async fn context_of(
         reply_domain,
         host,
         port,
+        user,
         secret_ref,
         plus_addressing,
         frozen,
@@ -687,6 +694,7 @@ async fn context_of(
             reply_domain,
             host,
             port: u16::try_from(port).map_err(|_| RepoError::Corrupt)?,
+            user,
             secret_ref,
             plus_addressing,
         },

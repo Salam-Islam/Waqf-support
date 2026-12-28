@@ -3427,6 +3427,7 @@ dependencies = [
  "domain",
  "hmac",
  "kb",
+ "rustix",
  "serde_json",
  "sha2",
  "sqlx",

@@ -33,6 +33,8 @@ impl From<sqlx::Error> for MailboxError {
 pub struct MailboxConfig {
     pub id: MailboxId,
     pub secret_ref: SecretName,
+    /// Secret propre à l'envoi (P2-T38a), contrôlé au démarrage comme l'autre ; `None` : l'envoi prend `secret_ref`.
+    pub send_secret: Option<SecretName>,
     /// Dossier IMAP des indésirables ; `None` : seule la réception est relevée.
     pub junk_folder: Option<String>,
     /// Dossier IMAP « Envoyés » ; `None` : le contrôle du résultat inconnu est impossible, et la copie d'une réponse va dans
@@ -82,11 +84,24 @@ pub async fn gaps(db: impl PgExecutor<'_>) -> Result<Vec<Gaps>, MailboxError> {
     Ok(sqlx::query_as(gaps).bind(most).fetch_all(db).await?)
 }
 
-type Row = (String, String, Option<String>, Option<String>, String, i32, String, String, Option<String>, String, bool);
+type Row = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    String,
+    i32,
+    String,
+    String,
+    Option<String>,
+    String,
+    bool,
+);
 
 pub async fn enabled(pool: &PgPool) -> Result<Vec<MailboxConfig>, MailboxError> {
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT id::text, secret_ref, junk_folder, sent_folder, imap_host, imap_port, address::text, imap_auth, authserv_id, reply_domain,
+        "SELECT id::text, secret_ref, smtp_secret_ref, junk_folder, sent_folder, imap_host, imap_port, address::text, imap_auth, authserv_id, reply_domain,
                 plus_addressing
          FROM mailboxes WHERE enabled ORDER BY id LIMIT $1",
     )
@@ -101,6 +116,7 @@ pub async fn enabled(pool: &PgPool) -> Result<Vec<MailboxConfig>, MailboxError> 
             |(
                 id,
                 secret_ref,
+                send_secret,
                 junk_folder,
                 sent_folder,
                 imap_host,
@@ -117,11 +133,13 @@ pub async fn enabled(pool: &PgPool) -> Result<Vec<MailboxConfig>, MailboxError> 
                 let parsed =
                     MailboxId::parse(&id).ok().zip(SecretName::parse(&secret_ref).ok()).zip(u16::try_from(port).ok());
                 let authserv_id = authserv_id.map(|a| AuthservId::parse(&a)).transpose();
-                let (((id, secret_ref), imap_port), authserv_id) =
-                    parsed.zip(authserv_id.ok()).ok_or(MailboxError::Corrupt(id))?;
+                let send_secret = send_secret.map(|name| SecretName::parse(&name)).transpose();
+                let ((((id, secret_ref), imap_port), authserv_id), send_secret) =
+                    parsed.zip(authserv_id.ok()).zip(send_secret.ok()).ok_or(MailboxError::Corrupt(id))?;
                 Ok(MailboxConfig {
                     id,
                     secret_ref,
+                    send_secret,
                     junk_folder,
                     sent_folder,
                     imap_host,

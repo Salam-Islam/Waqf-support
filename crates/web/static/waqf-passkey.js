@@ -266,6 +266,22 @@ document.addEventListener("DOMContentLoaded", () => {
       go.disabled = false;
     }
   });
+  // Copie de toutes les données (P2-T13d) : le serveur la prépare, la page relue dit où elle en est.
+  const everything = document.getElementById("export-everything");
+  everything?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const go = everything.querySelector("button");
+    if (go.disabled) return;
+    go.disabled = true;
+    try {
+      await post("/admin/export", {});
+      location.reload();
+    } catch (error) {
+      if (error.message === "423") status.textContent = everything.dataset.busy;
+      else explain(error, everything.dataset);
+      go.disabled = false;
+    }
+  });
   // Export des données d'une personne (P2-T8b6) : le fichier est remis au navigateur, un par confirmation.
   take?.addEventListener("submit", async (event) => {
     event.preventDefault();

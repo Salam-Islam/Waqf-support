@@ -43,6 +43,12 @@ Téléchargements = total depuis la création de la crate. Propriétaires = comp
 `argon2` n'est **plus** nécessaire : les codes de récupération sont des secrets aléatoires de forte entropie, hachés en SHA-256 (SECURITY §3).
 `rand` n'est pas retenu : `getrandom` suffit en production, et `SeededRng` (tests) est écrit dans `testkit`.
 
+Ajoutée le 28 décembre 2026 (accord du propriétaire, P2-T13d) :
+
+| Crate | Version | Publiée le | Licence | Téléchargements | Propriétaires | Pourquoi la bibliothèque standard ne suffit pas |
+|---|---|---|---|---|---|---|
+| `rustix` | 1.1.6 | 2026-10-27 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | 1 670 M | sunfishcode | Place libre du disque (`statvfs`) avant et pendant une copie complète ; déjà tirée par les outils de test, fonctions `fs` et `std` seules |
+
 ## Dépendances de test uniquement (`[dev-dependencies]`)
 
 | Crate | Version | Publiée le | Licence | Téléchargements | Propriétaires | Usage |

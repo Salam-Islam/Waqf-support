@@ -213,7 +213,7 @@ CREATE TABLE contact_emails (
 CREATE INDEX ON contact_emails (contact_id);        -- 0032 : adresse d'un contact, lue par chaque écran (P2-T20)
 
 -- ===== Boîtes mail connectées =====
--- État : Existe (migration 0002, modifiée par 0012, 0014, 0018, 0020).
+-- État : Existe (migration 0002, modifiée par 0012, 0014, 0018, 0020, 0064, 0156).
 CREATE TABLE mailboxes (
   id            uuid PRIMARY KEY DEFAULT uuidv7(),
   address       citext NOT NULL UNIQUE,           -- ex. support@…
@@ -221,6 +221,9 @@ CREATE TABLE mailboxes (
   imap_host     text NOT NULL, imap_port int NOT NULL CHECK (imap_port BETWEEN 1 AND 65535),
   smtp_host     text NOT NULL, smtp_port int NOT NULL CHECK (smtp_port BETWEEN 1 AND 65535),
   secret_ref    text NOT NULL CHECK (secret_ref ~ '^mailbox-[a-z0-9_-][a-z0-9_.-]{0,55}$'),  -- [DB] nom du secret, jamais le secret ; toujours « mailbox-… » (jamais csrf_key, db_password…), jamais « .. » (0012, = SecretName)
+  smtp_user     text CHECK (smtp_user ~ '^[!-~]{1,255}$'),  -- 0156 (P2-T38a) : identifiant d'un fournisseur d'envoi séparé ; NULL : l'adresse de la boîte
+  smtp_secret_ref text CHECK (smtp_secret_ref ~ '^mailbox-[a-z0-9_-][a-z0-9_.-]{0,55}$'),  -- 0156 : nom du secret d'envoi, même règle que secret_ref ; NULL : secret_ref
+  CHECK ((smtp_user IS NULL AND smtp_secret_ref IS NULL) OR (smtp_user IS NOT NULL AND smtp_secret_ref IS NOT NULL AND smtp_secret_ref <> secret_ref)),  -- [DB] les deux ou aucun, et jamais le secret de la réception : il partirait chez le fournisseur d'envoi
   enabled       boolean NOT NULL DEFAULT true,
   junk_folder   text CHECK (char_length(junk_folder) BETWEEN 1 AND 255 AND junk_folder !~ '[[:cntrl:]]'),  -- dossier des indésirables relevé aussi (découvert par \Junk ou configuré)
   sent_folder   text CHECK (char_length(sent_folder) BETWEEN 1 AND 255 AND sent_folder !~ '[[:cntrl:]]'),  -- dossier « Envoyés » (0018) ; NULL : contrôle du résultat inconnu impossible ; en 'append', dossier que le serveur marque \Sent (EMAIL §4.4)
@@ -1208,7 +1211,7 @@ Jamais dans l'export : notes internes (celles des demandes et `contacts.notes`),
 
 ## Export complet de portabilité (SPEC F-GDPR-3)
 
-**Existe en partie (P2-T13a, T13b, T13d1)** : `store::full_export::export` (capacité `CanExportEverything`, D21) ; rien ne l'appelle encore, l'écran et sa tâche de fond viennent avec T13d2. Le dossier (0700,
+**Existe (P2-T13a, T13b, T13d)** : `store::full_export::export` (capacité `CanExportEverything`, D21), lancé depuis `/admin/export` et fait par la tâche `copie_complete`. Le dossier (0700,
 fichiers 0600) paraît entier sous son nom, après la ligne d'audit `data.exported` (auteur et nombres), ou pas du tout ; si une personne est effacée pendant la copie, l'export est refusé.
 Si le renommage final échoue, la ligne d'audit reste sans dossier. Format `full-export-v1` :
 - `<table>.jsonl` : une ligne JSON par ligne de la table (`to_jsonb` de PostgreSQL : `bytea` en `\x…`, dates ISO 8601), colonnes calculées comprises ;
@@ -1226,7 +1229,7 @@ d'accès liées au domaine, relevé d'empreintes du journal d'audit (`audit_anch
 contient tout : notes internes, brouillons, noms des agents. Comme une sauvegarde, il garde
 les données de qui serait effacé après lui : la copie du serveur est donc supprimée dès qu'une personne est effacée ou qu'une version du bot est caviardée.
 
-**Copies demandées (existe sans écran, P2-T13d1)** : table `full_exports` (migration 0159, `store::full_copies`), une ligne par demande : `status` (`running`, `ready`, `failed`, `removed`), auteur, dates,
+**Copies demandées (existe, P2-T13d)** : table `full_exports` (migration 0159, `store::full_copies`), une ligne par demande : `status` (`running`, `ready`, `failed`, `removed`), auteur, dates,
 `failure` ou `removal` (listes fermées), et pour une copie faite `files`, `missing`, `bytes`, `audit_rows`, `erasures` (personnes effacées et versions du bot caviardées quand elle a été lue). Une seule `running` ou `ready` à la fois
 (index `full_exports_one`). La ligne dit l'état, elle ne lance rien : la demande va à la tâche par la mémoire, avec la capacité du propriétaire. La copie est le dossier `<blob_dir>/exports/<id>`.
 Audit : `data.export.requested`, `data.exported` (nombres), `data.export.removed` (raison). La table n'est pas dans l'export.

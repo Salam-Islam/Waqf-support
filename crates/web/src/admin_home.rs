@@ -5,7 +5,10 @@ use askama::Template;
 use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::authz::{Principal, can_change_settings, can_manage_tags, can_manage_team, can_read_audit, can_reception};
+use domain::authz::{
+    Principal, can_change_settings, can_export_everything, can_manage_tags, can_manage_team, can_read_audit,
+    can_reception,
+};
 use domain::bot_rules::BotRules;
 use domain::inbox::neutralize_bidi;
 use domain::outgoing::Sending;
@@ -160,6 +163,8 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
         Sending::RepliesAndAcks => "sending-replies-acks",
     };
     let active = |count| tr.with("hub-active", count);
+    let kept = Lasting::FIELDS.iter().map(|field| duration(field.name));
+    let copy = link(can_export_everything(principal).is_ok(), "/admin/export", "whole-title", String::new());
     let groups = [
         (
             "hub-organisation",
@@ -216,7 +221,7 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
                 protection("setting-bot_second_person", tr.msg(second_key(read.rules.second))),
             ],
         ),
-        ("hub-data", Lasting::FIELDS.iter().map(|field| duration(field.name)).collect()),
+        ("hub-data", kept.chain([copy]).collect()),
     ];
     let topics =
         groups.map(|(title, items)| Topic { title: tr.msg(title), items: items.into_iter().flatten().collect() });

@@ -1,0 +1,58 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("whole-title") }} · {% endblock %}
+{% macro at(iso) %}<time dir="ltr" data-local datetime="{{ iso }}">{{ iso }}</time>{% endmacro %}
+{% block main %}
+<header class="page-tete">
+<div>
+<h1>{{ tr.msg("whole-title") }}</h1>
+<p>{{ tr.msg("whole-intro") }}</p>
+</div>
+</header>
+{%- if over %}
+<p role="status" id="copie-etat"><a href="/admin/export">{{ tr.msg("whole-over") }}</a></p>
+{%- else if let Some(copy) = last %}
+<h2>{{ tr.msg("whole-last") }}</h2>
+{%- match copy.state %}
+{%- when Step::Running %}
+<p role="status" id="copie-etat" hx-get="/admin/export" hx-trigger="every {{ limits::FULL_EXPORT_REFRESH_SECS }}s" hx-status:5xx="swap:none" hx-select="#copie-etat" hx-swap="outerHTML ignoreTitle:true" hx-headers='{"X-Waqf-Background":"1"}'>{{ tr.msg("whole-running") }}</p>
+{%- when Step::Ready { files, missing, bytes, audit_rows } %}
+<p role="status" class="fait">{{ tr.msg("whole-ready") }}</p>
+<dl class="facts">
+<dt>{{ tr.msg("whole-folder") }}</dt><dd><bdi dir="ltr" id="copie-dossier">{{ full_copies::FOLDER }}/{{ copy.id }}</bdi></dd>
+<dt>{{ tr.msg("whole-size") }}</dt><dd>{{ self.size(bytes) }}</dd>
+<dt>{{ tr.msg("whole-files") }}</dt><dd>{{ files }}</dd>
+<dt>{{ tr.msg("whole-until") }}</dt><dd>{% if let Some(until) = copy.kept_until %}{% call at(until) %}{% endcall %}{% endif %}</dd>
+</dl>
+{%- if *missing > 0 %}
+<p class="form-error">{{ self.count("whole-missing", missing) }}</p>
+{%- endif %}
+{%- if audit_rows.is_none() %}
+<p class="form-error">{{ tr.msg("whole-no-audit") }}</p>
+{%- endif %}
+<p>{{ tr.msg("whole-fetch") }}</p>
+<form hx-post="/admin/export/remove" hx-sync="this:drop">
+<input type="hidden" name="copy" value="{{ copy.id }}">
+<p><button class="button-neutral">{{ tr.msg("whole-remove") }}</button></p>
+</form>
+{%- when Step::Failed(why) %}
+<p role="status" class="form-error">{{ tr.msg("whole-failed") }} {{ self.why("whole-failed-", why.as_str()) }}</p>
+{%- when Step::Removed(why) %}
+<p role="status">{{ self.why("whole-removed-", why.as_str()) }}</p>
+{%- endmatch %}
+<p class="hint">{{ tr.msg("whole-by") }} <bdi>{{ copy.by }}</bdi> · {% call at(copy.requested_at) %}{% endcall %}</p>
+{%- endif %}
+{%- if !able %}
+<p class="form-error">{{ tr.msg("whole-unable") }}</p>
+{%- else if !self.busy() %}
+<h2>{{ tr.msg("whole-new") }}</h2>
+<p>{{ tr.msg("whole-holds") }}</p>
+<p>{{ tr.msg("whole-left") }}</p>
+<p>{{ tr.with("whole-kept", keep_days) }}</p>
+<p>{{ tr.msg("whole-told") }}</p>
+{% include "reauth_form.html" %}
+<form id="export-everything" data-after-reauth hidden data-error='{{ tr.msg("whole-error") }}' data-busy='{{ tr.msg("whole-busy") }}'>
+<button>{{ tr.msg("whole-start") }}</button>
+</form>
+<p id="enrol-status" aria-live="polite"></p>
+{%- endif %}
+{% endblock %}

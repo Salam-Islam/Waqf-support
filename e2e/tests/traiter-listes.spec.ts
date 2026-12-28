@@ -110,7 +110,10 @@ test("ac_p5_t16_entries_handled_by_keyboard_e2e", async ({ page }) => {
   await page.getByRole("button", { name: "Faite", exact: true }).click();
   await (await again).dismiss();
   await expect(note).toHaveValue("Même idée que Samira.");
+  // Le refus précédent est encore affiché : attendre que la réponse le remplace avant de cliquer encore.
+  const before = await page.locator(".form-error").elementHandle();
   await page.getByRole("button", { name: "Enregistrer la note" }).click();
+  await before?.waitForElementState("hidden");
   await expect(page.locator(".form-error")).toBeVisible();
   await page.getByRole("button", { name: "Enregistrer la note" }).click();
   await expect(page.locator(".form-error")).toHaveCount(0);

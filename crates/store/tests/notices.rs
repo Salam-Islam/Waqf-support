@@ -384,3 +384,24 @@ async fn ac_p4_t5_review_reminder_once_per_period() -> R {
     assert_eq!(notices::queue_article_reviews(&pool, at(now + 2 * every)?).await?, 0);
     Ok(())
 }
+
+/// P2-T38a : les annonces partent avec l'identifiant et le secret d'envoi de la boîte, sinon avec ceux de la réception.
+#[tokio::test]
+async fn ac_p2_t38_notices_use_the_send_login() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    sqlx::query(
+        "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+         VALUES ('support@example.org', 'r.example.org', 'imap.example.org', 993, 'smtp.example.net', 587, 'mailbox-support')",
+    )
+    .execute(&pool)
+    .await?;
+    let login = async || -> R<_> {
+        let smtp = notices::sender(&pool).await?.ok_or("aucune boîte")?;
+        Ok((smtp.address, smtp.user, smtp.secret_ref))
+    };
+    let own = |user: &str, secret: &str| ("support@example.org".to_owned(), user.to_owned(), secret.to_owned());
+    assert_eq!(login().await?, own("support@example.org", "mailbox-support"));
+    sqlx::query("UPDATE mailboxes SET smtp_user = 'apikey', smtp_secret_ref = 'mailbox-send'").execute(&pool).await?;
+    assert_eq!(login().await?, own("apikey", "mailbox-send"));
+    Ok(())
+}
