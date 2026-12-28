@@ -140,6 +140,68 @@ async fn ac_p2_t24_entries_are_readable_and_carry_no_address() -> R {
     Ok(())
 }
 
+/// Les détails et la cible se lisent en mots : rôle, comptes nommés, dates, oui et non ; l'inconnu reste tel quel.
+#[tokio::test]
+async fn ac_p2_t24_details_and_target_read_in_words() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true).await?;
+    let (id, cookie) = signed_in(&pool, "Amina", "owner").await?;
+    let team = uuid::Uuid::from_u128(0x1234_5678_0000_4000_8000_0000_0000_0001);
+    let mut details = AuditDetails::new();
+    let code = |text| AuditCode::from_static(text);
+    for (key, value) in [
+        ("role", AuditValue::Code(code("viewer")?)),
+        ("approver", AuditValue::Id(uuid::Uuid::try_parse(&id)?)),
+        ("owner", AuditValue::Id(uuid::Uuid::from_u128(0xfeed_beef_0000_4000_8000_0000_0000_0002))),
+        ("kb_edit", AuditValue::Int(NOW)),
+        ("end", AuditValue::Int(NOW / 1_000_000)),
+        ("official", AuditValue::Bool(true)),
+        ("cancelled", AuditValue::Bool(false)),
+        ("language", AuditValue::Lang(domain::Locale::parse("ar")?)),
+        ("to_b", AuditValue::Code(code("face")?)),
+        ("renamed", AuditValue::Int(0)),
+        ("kept", AuditValue::Int(3)),
+        // 32 caractères hexadécimaux : un code, pas un identifiant (36) ni une empreinte (64).
+        ("reason", AuditValue::Code(code("a123456789abcdef0123456789abcdef")?)),
+        ("content", AuditValue::Digest([0xAB; 32])),
+        ("mystery", AuditValue::Int(5)),
+    ] {
+        details.insert(code(key)?, value)?;
+    }
+    let entry = AuditEntry {
+        actor: AuditActor::System,
+        action: code("team.group.updated")?,
+        target: Some(AuditTarget::new("team", team)?),
+        ip_hash: None,
+        details,
+    };
+    let mut tx = pool.begin().await?;
+    audit::append(&mut tx, &entry).await?;
+    tx.commit().await?;
+    let page = open(&app, "/admin/audit", &cookie, "fr").await?.1;
+    for shown in [
+        "<bdi>Équipe (réf. 00000001)</bdi>",
+        "<bdi>rôle</bdi> : <bdi>observateur</bdi>",
+        "<bdi>accord donné par</bdi> : <bdi>Amina</bdi>",
+        "<bdi>responsable</bdi> : <bdi>réf. 00000002</bdi>",
+        "<bdi>droit « modifier le centre d&#39;aide »</bdi> : <bdi>21 septembre 2026</bdi>",
+        "<bdi>dernier jour compté</bdi> : <bdi>21 septembre 2026</bdi>",
+        "<bdi>officielle</bdi> : <bdi>oui</bdi>",
+        "<bdi>annulé</bdi> : <bdi>non</bdi>",
+        "<bdi>langue</bdi> : <bdi>Arabe</bdi>",
+        "<bdi>destinataire</bdi> : <bdi dir=\"ltr\">face</bdi>",
+        "<bdi>renommée</bdi> : <bdi>non</bdi>",
+        "<bdi>fiches laissées intactes</bdi> : <bdi>3</bdi>",
+        "<bdi>raison</bdi> : <bdi dir=\"ltr\">a123456789abcdef0123456789abcdef</bdi>",
+        "<bdi dir=\"ltr\">abababab…</bdi>",
+        "<bdi dir=\"ltr\">mystery</bdi> : <bdi>5</bdi>",
+    ] {
+        assert!(page.contains(shown), "{shown} absent : {page}");
+    }
+    assert!(!page.contains("team:") && !page.contains(&team.to_string()), "{page}");
+    Ok(())
+}
+
 #[tokio::test]
 async fn ac_p2_t24_filters_by_actor_and_family() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
