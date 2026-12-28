@@ -448,6 +448,8 @@ async fn ac_p2_t35_name_refusals() -> R {
     assert_eq!(post_form(&app, NAME_PAGE, &admin, &name("0", "Premier")).await?.0, StatusCode::OK);
     let (_, html) = post_form(&app, NAME_PAGE, &admin, &name("1", "Premier")).await?;
     assert!(html.contains(r#"name="tool_version" value="1""#), "{html}");
+    // Une version illisible n'est jamais celle de la base.
+    assert_eq!(post_form(&app, NAME_PAGE, &admin, &name("illisible", "Second")).await?.0, StatusCode::CONFLICT);
     let (status, html) = post_form(&app, NAME_PAGE, &admin, &name("0", "Second")).await?;
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(html.contains(r#"value="Premier""#) && !html.contains("Second"), "{html}");
