@@ -4071,7 +4071,7 @@ test("ac_p1_t22_banner_after_each_gesture", async ({ browser }, info) => {
   // champ, avec le geste inverse et la suivante. « Continuer ici » rend le champ et son texte. Tout au clavier, sans erreur.
   const words = {
     fr: { resolved: "Demande résolue.", paused: "Demande en pause.", anyway: "Résoudre sans répondre" },
-    ar: { resolved: "تمت معالجة الطلب.", paused: "تم تأجيل الطلب.", anyway: "إنهاء دون رد" },
+    ar: { resolved: "تم إنهاء الطلب.", paused: "تم تأجيل الطلب.", anyway: "إنهاء دون رد" },
   };
   for (const language of ["fr", "ar"] as const) {
     const number = replyableConversation(`Bandeau ${language}`);
