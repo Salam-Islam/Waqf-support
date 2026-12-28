@@ -2334,6 +2334,63 @@ mod tests {
         Ok(())
     }
 
+    /// P2-T37b : le contrôle d'« Envoyés » n'ouvre la boîte que si l'outil sert l'équipe ; il attend tant que rien n'est réglé.
+    #[tokio::test]
+    async fn ac_p2_t37_sent_check_waits_for_the_choice() -> anyhow::Result<()> {
+        use domain::outgoing::{Ground, Outgoing, Sending};
+        use std::os::unix::fs::PermissionsExt;
+        let (pool, _db) = testkit::db::fresh().await.map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        sqlx::query(
+            "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, enabled,
+                                    sent_copy, sent_folder)
+             VALUES ('aide@example.org', 'r.example.org', '127.0.0.1', $1, '127.0.0.1', 1, 'mailbox-aide', true, 'server', 'Sent')",
+        )
+        .bind(i32::from(server.local_addr()?.port()))
+        .execute(&pool)
+        .await?;
+        sqlx::raw_sql(
+            "INSERT INTO agents (email, display_name, role) VALUES ('o@example.org', 'O', 'owner');
+             WITH k AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id),
+                  c AS (INSERT INTO conversations (subject, contact_id, mailbox_id, channel, status, status_since)
+                        SELECT 'Contrôle', k.id, b.id, 'email', 'open', now() FROM k, mailboxes b RETURNING id),
+                  m AS (INSERT INTO messages (conversation_id, kind, body_text, author_agent_id, delivery)
+                        SELECT c.id, 'public_reply', 'Bonjour', a.id, 'failed' FROM c, agents a RETURNING id)
+             INSERT INTO outbox (kind, idempotency_key, payload, message_id, attempts, send_error, dead_at)
+             SELECT 'send_email', 'send_email:' || id, '{}', id, 1, 'unknown_result', now() - interval '1 hour' FROM m",
+        )
+        .execute(&pool)
+        .await?;
+        let secrets = std::env::temp_dir().join(format!("waqf-sent-check-{}", std::process::id()));
+        std::fs::create_dir_all(&secrets)?;
+        std::fs::write(secrets.join("mailbox-aide"), "invente")?;
+        std::fs::set_permissions(secrets.join("mailbox-aide"), std::fs::Permissions::from_mode(0o600))?;
+        for (start, opens) in [(Sending::Off, false), (Sending::Replies, true)] {
+            let start = Outgoing { sending: start, canary: false };
+            let ground = Ground { start, lock: None, origin: "https://support.example.org".to_owned() };
+            let live = super::Live::new(super::ServiceSettings::default()).with_ground(ground);
+            assert_eq!(live.serves_team(), opens);
+            let (stop, stopped) = tokio::sync::watch::channel(false);
+            let pause = super::StopPause { stop: stopped, beats: super::Heartbeats::default(), beat: None };
+            let key = mail::reply::ReplyKey::from_hex("0f".repeat(32).as_bytes(), "reply_key")?;
+            let task = tokio::spawn(super::settle_unknown(
+                pool.clone(),
+                (secrets.clone(), None),
+                std::sync::Arc::new(mail::reply::ReplyKeys::new(key, None)),
+                domain::ConversationPrefix::parse("WS")?,
+                live,
+                pause,
+            ));
+            let wait = std::time::Duration::from_secs(if opens { 20 } else { 1 });
+            // La connexion est refermée aussitôt : seul compte que la tâche soit venue.
+            assert_eq!(tokio::time::timeout(wait, server.accept()).await.is_ok(), opens, "{start:?}");
+            stop.send(true)?;
+            assert_eq!(task.await?, super::Exit::Stopped);
+        }
+        std::fs::remove_dir_all(secrets)?;
+        Ok(())
+    }
+
     /// P2-T37b : l'arrêt d'urgence est une seule ligne ; accusés et formulaire laissés au fichier n'empêchent pas de démarrer.
     #[test]
     fn ac_p2_t37_emergency_stop_is_one_line() -> anyhow::Result<()> {
