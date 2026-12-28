@@ -19,8 +19,8 @@ Les capacités qui varient d'une boîte à l'autre sont des **réglages de la bo
 dossier des indésirables, copie dans « Envoyés » (`sent_copy`), adresses `+` (`plus_addressing`), méthode d'authentification.
 
 **Envoi par un autre fournisseur (P2-T38a)** : `smtp_host`, `smtp_port`, `smtp_user` et `smtp_secret_ref` désignent n'importe quel service SMTP chiffré (Brevo, Scaleway, un serveur à soi…).
-Sans `smtp_user` ni `smtp_secret_ref`, l'envoi se connecte avec l'adresse de la boîte et le secret de la réception. Les deux vont ensemble (tenu par la base) : jamais
-le mot de passe de la réception avec l'identifiant d'un autre. Réponses, accusés, annonces, canari et empreinte d'audit suivent le même réglage. Le `From` et l'enveloppe
+Sans `smtp_user` ni `smtp_secret_ref`, l'envoi se connecte avec l'adresse de la boîte et le secret de la réception. Les deux vont ensemble, et le secret d'envoi n'est jamais
+celui de la réception (tenu par la base). Changer `smtp_host` seul enverrait en revanche le mot de passe de la boîte au nouveau serveur : seulement chez le même fournisseur. Réponses, accusés, annonces, canari et empreinte d'audit suivent le même réglage. Le `From` et l'enveloppe
 restent l'adresse de la boîte. Ce que l'outil ne maîtrise pas chez un tel service, à vérifier par un essai (OPERATIONS §2) : réécriture du `Message-ID` (le rattachement par
 en-têtes, §3, ne marche alors plus ; restent l'adresse de réponse signée et le numéro du sujet), avis de non-remise gardés chez lui au lieu de revenir dans la boîte (§4.4 ne
 les voit pas), pixel et liens de suivi ajoutés (à éteindre chez lui).

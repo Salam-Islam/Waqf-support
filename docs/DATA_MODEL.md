@@ -223,7 +223,7 @@ CREATE TABLE mailboxes (
   secret_ref    text NOT NULL CHECK (secret_ref ~ '^mailbox-[a-z0-9_-][a-z0-9_.-]{0,55}$'),  -- [DB] nom du secret, jamais le secret ; toujours « mailbox-… » (jamais csrf_key, db_password…), jamais « .. » (0012, = SecretName)
   smtp_user     text CHECK (smtp_user ~ '^[!-~]{1,255}$'),  -- 0156 (P2-T38a) : identifiant d'un fournisseur d'envoi séparé ; NULL : l'adresse de la boîte
   smtp_secret_ref text CHECK (smtp_secret_ref ~ '^mailbox-[a-z0-9_-][a-z0-9_.-]{0,55}$'),  -- 0156 : nom du secret d'envoi, même règle que secret_ref ; NULL : secret_ref
-  CHECK ((smtp_user IS NULL) = (smtp_secret_ref IS NULL)),  -- [DB] les deux ou aucun : un identifiant seul enverrait au fournisseur d'envoi le mot de passe de la réception
+  CHECK ((smtp_user IS NULL AND smtp_secret_ref IS NULL) OR (smtp_user IS NOT NULL AND smtp_secret_ref IS NOT NULL AND smtp_secret_ref <> secret_ref)),  -- [DB] les deux ou aucun, et jamais le secret de la réception : il partirait chez le fournisseur d'envoi
   enabled       boolean NOT NULL DEFAULT true,
   junk_folder   text CHECK (char_length(junk_folder) BETWEEN 1 AND 255 AND junk_folder !~ '[[:cntrl:]]'),  -- dossier des indésirables relevé aussi (découvert par \Junk ou configuré)
   sent_folder   text CHECK (char_length(sent_folder) BETWEEN 1 AND 255 AND sent_folder !~ '[[:cntrl:]]'),  -- dossier « Envoyés » (0018) ; NULL : contrôle du résultat inconnu impossible ; en 'append', dossier que le serveur marque \Sent (EMAIL §4.4)

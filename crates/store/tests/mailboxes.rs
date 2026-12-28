@@ -228,6 +228,7 @@ async fn ac_p2_t38_send_login_is_whole_or_absent() -> sqlx::Result<()> {
         (None, None, true),
         (Some("apikey"), None, false),
         (None, Some("mailbox-send"), false),
+        (Some("apikey"), Some("mailbox-support"), false), // le secret de la réception
         (Some(too_long.as_str()), Some("mailbox-send"), false),
         (Some(""), Some("mailbox-send"), false),
         (Some("a b"), Some("mailbox-send"), false),
