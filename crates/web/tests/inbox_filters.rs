@@ -335,7 +335,7 @@ async fn ac_p1_t14_filter_bar_shows_current_choices() -> R<()> {
         ar.contains(">فرز وتصفية</span></summary>") && ar.contains(r#"<option value="me" dir="auto">إليّ</option>"#),
         "{ar}"
     );
-    assert!(ar.contains(">كل الأولويات</option>") && ar.contains(">كل الوكلاء</option>"), "{ar}");
+    assert!(ar.contains(">كل الأولويات</option>") && ar.contains(">كل موظفي الدعم</option>"), "{ar}");
     let (_, en) = get(&app, "/inbox?view=open&assignee=me", &agent, "en").await?;
     assert!(en.contains(r#"<option value="me" dir="auto" selected>Me</option>"#), "{en}");
     Ok(())

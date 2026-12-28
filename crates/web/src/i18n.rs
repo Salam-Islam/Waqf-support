@@ -152,6 +152,24 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn ac_p1_t22_arabic_one_and_two_have_their_own_form() -> Result<(), super::I18nError> {
+        let i18n = super::I18n::load()?;
+        let mut headers = axum::http::HeaderMap::new();
+        headers.extend("ar".parse().ok().map(|lang| (axum::http::header::ACCEPT_LANGUAGE, lang)));
+        let tr = i18n.negotiate(&headers);
+        for (id, one, two) in [
+            ("changes-count", "تغيير واحد", "تغييران"),
+            ("settings-hours", "ساعة", "ساعتان"),
+            ("settings-days", "يوم", "يومان"),
+            ("reports-weeks", "أسبوع", "أسبوعان"),
+        ] {
+            assert_eq!(tr.with(id, 1), one, "{id}");
+            assert_eq!(tr.with(id, 2), two, "{id}");
+        }
+        Ok(())
+    }
+
     fn ids(source: &str) -> Vec<&str> {
         source.lines().filter_map(|l| l.split_once(" = ")).map(|(id, _)| id).collect()
     }
