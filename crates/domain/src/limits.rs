@@ -842,7 +842,7 @@ pub const AI_DETECTOR_TIMEOUT: Duration = Duration::from_secs(30);
 pub const AI_OUTPUT_TOKENS_MAX: u32 = 3_000;
 /// IA : consignes (gabarit et sources) et données d'une requête au modèle, en caractères au plus.
 pub const AI_REQUEST_MAX_CHARS: usize = 54_000;
-/// IA : contexte du modèle (ADR 0029 : 24 k jetons, pour un sommaire d'environ 280 fiches) : consignes, données et sortie
+/// IA : contexte du modèle (ADR 0029 : 24 k jetons, pour un sommaire d'environ 250 fiches) : consignes, données et sortie
 /// ensemble, vérifié à chaque requête.
 pub const AI_CONTEXT_TOKENS: u32 = 24_000;
 /// IA : octets de texte comptés pour un jeton, estimation prudente (3 lettres latines, une lettre arabe et demie). Mesuré
@@ -883,7 +883,7 @@ pub const AI_SUMMARY_EXCERPT_CHARS: usize = 80;
 /// IA : ligne d'une fiche trop courte pour dire son sujet (« Bonjour, ») : la suivante sert d'extrait.
 pub const AI_SUMMARY_LINE_MIN_CHARS: usize = 25;
 /// IA : mots de suite communs à nos consignes et à un brouillon qui font une consigne recopiée.
-pub const AI_RULES_ECHO_WORDS: usize = 5;
+pub const AI_RULES_ECHO_WORDS: usize = 8;
 /// IA : réponses de la bibliothèque comparées à une question, au plus, les plus récemment vérifiées d'abord.
 pub const AI_SOURCES_SCANNED_MAX: usize = 500;
 /// IA : part de la question (en rareté des mots) qu'une réponse doit contenir pour être une source, en pour cent ; en
@@ -1043,8 +1043,9 @@ pub const AI_OUTPUT_TOKENS_CEILING: u32 = 16_000;
 const _: () = assert!(AI_OUTPUT_TOKENS_CEILING as usize * 8 <= AI_REPLY_MAX_BYTES);
 /// IA : texte masqué en une fois, en caractères, au plus pour le plus gros profil (mémoire et temps du masquage).
 pub const AI_REDACT_CHARS_CEILING: usize = 200_000;
-/// IA : jetons d'entrée qu'un profil doit laisser, au moins ; en dessous, sa sortie est trop grande pour son contexte.
-pub const AI_INPUT_TOKENS_MIN: u32 = 1_000;
+/// IA : jetons d'entrée qu'un profil doit laisser, au moins : consignes, un sommaire utile, une question et la plus longue
+/// fiche (ADR 0029).
+pub const AI_INPUT_TOKENS_MIN: u32 = 10_000;
 /// IA : part du contexte laissée en marge (gabarit de discussion du serveur, écart de l'estimation) : un huitième.
 pub const AI_CONTEXT_MARGIN_DIVISOR: u32 = 8;
 /// IA : nom d'un profil de modèle, en caractères au plus.

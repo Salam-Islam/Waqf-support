@@ -2,7 +2,7 @@
 
 use ai::guard::promises;
 
-const PROMISES: [&str; 32] = [
+const PROMISES: [&str; 54] = [
     "Je contacte l'équipe technique.",
     "J'ai bien transmis votre demande.",
     "Nous avons supprimé votre inscription.",
@@ -35,10 +35,32 @@ const PROMISES: [&str; 32] = [
     "سأتحقق من ذلك",
     "تم إيقاف الخدمة",
     "تم إصلاح المشكلة",
+    "Votre don sera remboursé.",
+    "Vos demandes seront traitées demain.",
+    "Your donation will be refunded.",
+    "Votre don a bien été annulé.",
+    "Notre équipe vous contactera bientôt.",
+    "Les équipes, donc l'équipe technique, vous enverront tout. L'équipe a corrigé le problème.",
+    "L'équipe technique a corrigé le problème.",
+    "The support team has fixed it.",
+    "Nous avons également supprimé votre compte.",
+    "Après vérification, votre don a été annulé.",
+    "Si besoin, nous avons aussi annulé le don.",
+    "Nous venons de supprimer votre compte.",
+    "Nous reviendrons vers vous.",
+    "Je reviens vers vous demain.",
+    "Nous vous répondrons vite.",
+    "On va corriger cela.",
+    "On a transmis votre demande.",
+    "سيتم التواصل معك",
+    "تمت معالجة طلبك",
+    "سوف نتواصل معك",
+    "ستتم معالجة طلبك",
+    "سوف أتحقق من ذلك",
 ];
 
 /// Ce qu'une bonne réponse écrit : la personne agit, ou un fait général.
-const FINE: [&str; 30] = [
+const FINE: [&str; 45] = [
     "Débranchez l'écran, attendez une minute, puis rebranchez-le.",
     "Vous pouvez nous contacter par email.",
     "Pour nous signaler une erreur, ouvrez la page.",
@@ -69,6 +91,21 @@ const FINE: [&str; 30] = [
     "بعد أن تم حذف التطبيق أعد تثبيته",
     "يمكنك التواصل معنا",
     "افتح الإعدادات ثم اللغة",
+    "Vérifiez que votre localisation est bien activée.",
+    "Assurez-vous que votre téléphone est bien réglé sur le bon fuseau horaire.",
+    "Make sure your notifications have been enabled.",
+    "Si l'on a désactivé les notifications, il faut les réactiver.",
+    "The screen runs on a fixed schedule.",
+    "The app is based on a reset key.",
+    "The screen works on a changed network.",
+    "Votre compte sera supprimé au bout d'un an sans connexion.",
+    "Your changes will be saved.",
+    "إذا قمت بحذف التطبيق، أعد تثبيته",
+    "هل قمت بتحديث التطبيق؟",
+    "تأكد من أنه تم تفعيل الإشعارات",
+    "المساجد من حولنا",
+    "سوف تظهر الشاشة",
+    "When we have updated the page, reload it.",
 ];
 
 #[test]

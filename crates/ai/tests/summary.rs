@@ -70,16 +70,16 @@ fn ac_p6_t2_summary_line_tells_the_subject() -> R {
 /// peut prendre la place qui reste.
 #[test]
 fn ac_p6_t2_summary_bounded_and_says_what_is_missing() -> R {
-    // 8 000 jetons, 3 000 de sortie : 12 000 caractères par requête, 9 000 pour le sommaire.
-    let small = Profile::new("petit", Hosting::Local, 8_000, 3_000, std::time::Duration::from_secs(60))?;
-    assert_eq!(small.summary_max_chars(), 9_000);
-    let text = "a".repeat(78);
-    let mut cards = (1..=200).rev().map(|n| card(n, "Titre", &text)).collect::<R<Vec<_>>>()?;
+    // 16 000 jetons, 4 000 de sortie : 30 000 caractères par requête, 22 500 pour le sommaire.
+    let small = Profile::new("petit", Hosting::Local, 16_000, 4_000, std::time::Duration::from_secs(60))?;
+    assert_eq!(small.summary_max_chars(), 22_500);
+    let text = "a".repeat(70);
+    let mut cards = (1..=400).rev().map(|n| card(n, "Titre", &text)).collect::<R<Vec<_>>>()?;
     let summary = Summary::build(&small, RULES, &cards);
-    assert_eq!(summary.len() + summary.left_out(), 200);
-    assert!((80..100).contains(&summary.len()), "{}", summary.len());
+    assert_eq!(summary.len() + summary.left_out(), 400);
+    assert!((220..270).contains(&summary.len()), "{}", summary.len());
     assert!(summary.text().chars().count() <= small.summary_max_chars());
-    // Les premières données sont gardées, puis rangées par création : la dernière ligne est la fiche 200.
+    // Les premières données sont gardées, puis rangées par création : la dernière ligne est la fiche 400.
     assert_eq!(summary.text().lines().count(), summary.len() + 3);
     cards.insert(150, card(999, "Bref", "b")?);
     let with_short = Summary::build(&small, RULES, &cards);

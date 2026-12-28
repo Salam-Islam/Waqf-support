@@ -136,7 +136,7 @@ pub async fn choose<C: LlmClient>(
         ChatRequest::new(profile, summary.text(), question.masked(), limits::AI_CHOICE_OUTPUT_TOKENS, reasoning)?
             .choosing(summary.len());
     let reply = complete(client, ledger, now, request.clone()).await?.text;
-    let ids = summary.chosen(&reply).ok_or(NoDraft::Choice)?;
+    let (ids, reply) = summary.chosen(&reply).ok_or(NoDraft::Choice)?;
     if ids.is_empty() {
         return Err(ContextError::NoSource.into());
     }
@@ -352,7 +352,7 @@ mod tests {
     #[tokio::test]
     async fn ac_p6_t2_unusable_reply_asked_again_once() -> R {
         let promise = "Bonjour, votre écran est noir. Nous avons transmis votre demande.";
-        let echo = "Bonjour, si la réponse dépend de l'appareil, dites-nous lequel vous avez.";
+        let echo = "Bonjour, si la réponse dépend de l'appareil et qu'il n'est pas précisé, dites-le.";
         let mut english: serde_json::Value = serde_json::from_str(&answer("Hello, unplug the screen and wait."))?;
         english["language"] = "en".into();
         for (bad, blocked) in [
@@ -454,17 +454,28 @@ mod tests {
         assert_eq!((&draft.instructions, &draft.data), (&choice.instructions, &choice.data));
         assert_eq!((draft.shape, draft.max_output_tokens), (Shape::Text, Profile::local().output_tokens()));
         let next = draft.follow_up.as_ref().ok_or("deuxième tour")?;
-        assert_eq!(next.reply, CHOSEN);
+        assert_eq!(next.reply, r#"{"fiches":[1]}"#);
         assert!(next.instructions.starts_with(WRITE) && next.instructions.contains(TEXT), "{}", next.instructions);
         assert!(requests.iter().all(|request| request.reasoning == Reasoning::Off));
         assert_eq!(other.instructions, choice.instructions);
         Ok(())
     }
 
-    /// Sommaire plein, question la plus longue et trois longues fiches arabes : tout tient, second essai compris.
+    /// Sommaire plein, question la plus longue et longues fiches arabes : il reste la place d'écrire, second essai compris, même
+    /// au plus petit profil accepté.
     #[tokio::test]
     async fn ac_p6_t2_full_summary_leaves_room_to_write() -> R {
-        let (profile, allowed) = (Profile::local(), AllowedLinks::parse(&["example.org/aide"])?);
+        let smallest =
+            Profile::new("petit", crate::profile::Hosting::Local, 16_000, 4_000, std::time::Duration::from_secs(60))?;
+        assert_eq!(smallest.input_tokens(), limits::AI_INPUT_TOKENS_MIN);
+        for (profile, sent) in [(Profile::local(), 2), (smallest, 1)] {
+            full_summary(&profile, sent).await?;
+        }
+        Ok(())
+    }
+
+    async fn full_summary(profile: &Profile, sent: usize) -> R {
+        let allowed = AllowedLinks::parse(&["example.org/aide"])?;
         let long = "شاشة ".repeat(limits::RESPONSE_TEXT_MAX_CHARS / 5);
         let cards = (0..600)
             .map(|n| {
@@ -476,27 +487,27 @@ mod tests {
                 })
             })
             .collect::<R<Vec<_>>>()?;
-        let summary = Summary::build(&profile, RULES, &cards);
-        assert!(summary.left_out() > 0 && summary.len() > 100, "{} fiches", summary.len());
+        let summary = Summary::build(profile, RULES, &cards);
+        assert!(summary.left_out() > 0 && summary.len() > 50, "{} fiches", summary.len());
         let picked = json!({ "fiches": [1, 2, 3, 4, 5] }).to_string();
         let llm = ScriptedLlm::new(vec![reply(&picked), reply(CHOSEN), reply(&handoff())]);
         let now = Timestamp::from_unix_micros(0)?;
-        let ledger = Ledger::new(DailyBudget::for_profile(&profile, 5, 30_000), now, Usage::default());
+        let ledger = Ledger::new(DailyBudget::for_profile(profile, 5, 30_000), now, Usage::default());
         let material = Material {
-            profile: &profile,
+            profile,
             summary: &summary,
             lang: Locale::parse("fr")?,
             allowed: &allowed,
             reasoning: Reasoning::On,
         };
-        let question = screen(&profile, &"سؤال ".repeat(400), &[])?;
+        let question = screen(profile, &"سؤال ".repeat(400), &[])?;
         let choice = choose(&llm, &ledger, now, &material, question).await?;
         let written = write(&llm, &ledger, now, &material, choice, &cards[..5], Nonce::fixed()).await?;
         assert!(written.question_cut && matches!(written.outcome, Outcome::Handoff(_)));
         let last = llm.requests().pop().and_then(|request| request.follow_up).ok_or("deuxième tour")?;
-        // La troisième, si longue, n'a plus de place : laissée de côté, jamais coupée.
-        assert_eq!(last.instructions.matches("<<<SOURCE ").count(), 2);
-        assert_eq!(last.instructions.matches(long.trim()).count(), 2);
+        // Les suivantes, si longues, n'ont plus de place : laissées de côté, jamais coupées.
+        assert_eq!(last.instructions.matches("<<<SOURCE ").count(), sent);
+        assert_eq!(last.instructions.matches(long.trim()).count(), sent);
         Ok(())
     }
 }

@@ -233,6 +233,12 @@ async fn ac_p6_t2_sources_plan_on_full_library() -> R {
     // Titre et texte, trois langues, pour les seules réponses de la borne.
     assert_eq!(calls, i64::try_from(limits::AI_SOURCES_SCANNED_MAX * 3 * 2)?);
     assert!(find(&mut conn, "fab", "fr").await?.is_empty(), "au-delà de la borne");
+    // Le sommaire (ADR 0029) dit aussi ce qu'il n'a pas lu. Les 101 premières ont été vérifiées à cet instant ou après.
+    let all = sources::cards(&mut conn, None).await?;
+    assert_eq!((all.cards.len(), all.stale, all.unread), (limits::AI_SOURCES_SCANNED_MAX, 0, 1));
+    let since = Timestamp::from_unix_micros((1_796_205_600 - 101) * 1_000_000)?;
+    let fresh = sources::cards(&mut conn, Some(since)).await?;
+    assert_eq!((fresh.cards.len(), fresh.stale, fresh.unread), (101, limits::AI_SOURCES_SCANNED_MAX - 100, 0));
     let heavy = ('a'..='x').map(|c| format!("conseil{c}")).collect::<Vec<_>>().join(" ");
     let mut times = Vec::new();
     for _ in 0..5 {

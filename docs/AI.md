@@ -55,9 +55,11 @@ Batch : −50 %. Bedrock régional (EU) : +10 %.
   qu'ils s'affichent, dans la langue d'origine de la fiche, chevrons neutralisés. Consignes et sommaire : trois quarts de la requête au
   plus (local : 40 500 caractères). Une ligne qui ne tient pas est laissée de côté et comptée (`Summary::left_out`) ; les fiches les plus
   récemment vérifiées passent d'abord.
-- **Le choix** : JSON strict, cinq numéros au plus, tous au sommaire ; sinon `NoDraft::Choice`. Liste vide : pas de brouillon.
+- **Le choix** : JSON strict, cinq numéros au plus, tous au sommaire ; sinon `NoDraft::Choice`. La suite reprend ce choix réécrit par nous,
+  jamais le texte du modèle. Liste vide : pas de brouillon.
 - **Relecture en base** : une fiche archivée, réservée aux agents ou dépassée depuis le sommaire manque, et la suivante prend sa place.
-- **Délai de fraîcheur** : donné par l'appelant (réglage à l'écran avec P6-T5b2) ; `Cards::stale` compte les fiches écartées.
+- **Délai de fraîcheur** : donné par l'appelant (réglage à l'écran avec P6-T5b2) ; `Cards::stale` compte les fiches écartées, et `Cards::unread` celles au-delà
+  de 500, pas lues.
 - **Prévu** : articles du centre d'aide par sections et bulletins actifs (P6-T2b2), fiches « après action » écartées (P6-T2b3).
 
 **Existe (P6-T2a, sans écran, rien ne l'appelle encore)**. La recherche par mots partira quand le sommaire sera branché et mesuré :
@@ -153,16 +155,16 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
 
 **Chemin d'un brouillon : existe (P6-T5b1), rien ne l'appelle encore** (`ai::draft`). `screen` nettoie et masque la question, puis écarte un sujet
 réservé **avant** la recherche des sources ; la garde lit aussi la partie que le modèle ne recevra pas (jusqu'à `AI_REDACT_MAX_CHARS`),
-et `write` la vérifie encore.
+et `choose` la vérifie encore.
 `choose` envoie consignes (`RULES`), sommaire et question, et lit les numéros. `write` ajoute les fiches relues en base à la même
-conversation, puis passe `verify` et refuse un texte qui recopie cinq mots de suite de nos consignes (compté comme V1). `RULES_VERSION` est à
+conversation, puis passe `verify` et refuse un texte qui recopie huit mots de suite de nos consignes (compté comme V1). `RULES_VERSION` est à
 garder avec le brouillon. **Un second essai au plus**, avec un rappel ajouté à la fin (sans lui, une température nulle redonnerait la même
 réponse), pour V1, V8 et V12 seulement. Tout le reste (aucune fiche, choix illisible, autre refus, panne, budget épuisé) donne `NoDraft`, qui
 nomme la cause sans contenu, et l'agent écrit lui-même. Trois appels au plus, chacun compté au budget. `Written::question_cut` dit à l'agent
 que la fin de la question n'a pas été lue par le modèle.
-- **V12** (`ai::guard::promises`) : listes de verbes en français, anglais et arabe, phrase par phrase. Dans le doute elle bloque ; « vous
-  pouvez nous contacter », « l'équipe vérifie avant de publier » et « si votre compte a été supprimé » passent. Une tournure hors de ces
-  listes passe aussi : l'agent relit.
+- **V12** (`ai::guard::promises`) : listes de verbes en français, anglais et arabe, un membre de phrase à la fois. Dans le doute elle bloque ; « vous
+  pouvez nous contacter », « l'équipe vérifie avant de publier » et « si votre compte a été supprimé » passent. « Votre compte sera supprimé au bout
+  d'un an » et « le problème a été corrigé » passent aussi : des faits, le plus souvent. Une tournure hors de ces listes passe : l'agent relit.
 
 ## 5. Protection des données envoyées au LLM
 - **Masquage avant envoi** (`ai::redact`) : emails → `[EMAIL_1]`, téléphones → `[TEL_1]`, URLs avec jetons → `[URL_1]`, IBAN et cartes → `[NUM_1]`, IP → `[IP_1]`, personnes → `[FEMME_1]`, `[HOMME_1]` ou `[PERSONNE_1]`, adresses postales → `[ADR_1]`, mots de passe et codes secrets → `[SECRET_1]`. La correspondance reste en mémoire, pour réinjecter dans le brouillon côté agent seulement.
@@ -183,7 +185,7 @@ que la fin de la question n'a pas été lue par le modèle.
   `Profile::local()` : 24 000 jetons (ADR 0029), 3 000 de sortie, 10 min. Le reste se déduit : marge = contexte / 8 ;
   entrée = contexte − marge − sortie ; requête = 3 caractères par jeton d'entrée ; sommaire et consignes = 3/4 de la requête ; question = requête / 27
   en octets ; texte masqué en une fois = quatre fois la question (local : 18 000, 54 000, 40 500, 2 000, 8 000). Plafonds (`domain::limits`) : contexte 200 000 jetons, sortie 16 000,
-  masquage 200 000 caractères (mesuré à 0,23 s au plus en release, 1,6 s en debug), délai 10 min, et au moins 1 000 jetons d'entrée ;
+  masquage 200 000 caractères (mesuré à 0,23 s au plus en release, 1,6 s en debug), délai 10 min, et au moins 10 000 jetons d'entrée (un sommaire utile et la plus longue fiche) ;
   au-delà, `ProfileError`. L'adaptateur refuse un profil externe sans https ou sans clé, et un profil local vers une adresse qui n'est ni
   `127.0.0.1` ni un nom sans point (résolu en adresses privées, contrôlé à chaque appel, en TLS aussi). Une requête ou un texte préparé
   pour un gros profil est refusé par un petit, jamais tronqué. Le nombre de fiches données reste 3 : c'est un choix de données (P6-T9c).

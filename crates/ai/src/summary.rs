@@ -7,7 +7,7 @@
 
 use domain::limits;
 use domain::source::{Source, SourceId};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::context::{neutral, weight};
 use crate::profile::Profile;
@@ -84,19 +84,22 @@ impl Summary {
     }
 
     /// Lit le choix du modèle, `{"fiches": [3, 12]}` : au plus `AI_CHOICE_MAX` numéros du sommaire, sans rien d'autre. Rend les
-    /// fiches dans leur ordre, sans doublon ; aucune si le modèle n'en trouve pas. `None` : choix illisible.
-    pub(crate) fn chosen(&self, reply: &str) -> Option<Vec<SourceId>> {
+    /// fiches dans leur ordre, sans doublon (aucune si le modèle n'en trouve pas), et ce choix réécrit par nous : la suite de la
+    /// conversation ne reprend aucun texte du modèle. `None` : choix illisible.
+    pub(crate) fn chosen(&self, reply: &str) -> Option<(Vec<SourceId>, String)> {
         let Ok(Value::Object(map)) = serde_json::from_str::<Value>(reply) else { return None };
         let numbers = map.get("fiches")?.as_array().filter(|n| map.len() == 1 && n.len() <= limits::AI_CHOICE_MAX)?;
-        let mut ids = Vec::new();
+        let (mut ids, mut picked) = (Vec::new(), Vec::new());
         for number in numbers {
-            let at = usize::try_from(number.as_u64()?).ok()?.checked_sub(1)?;
+            let number = number.as_u64()?;
+            let at = usize::try_from(number).ok()?.checked_sub(1)?;
             let id = *self.ids.get(at)?;
             if !ids.contains(&id) {
                 ids.push(id);
+                picked.push(number);
             }
         }
-        Some(ids)
+        Some((ids, json!({ "fiches": picked }).to_string()))
     }
 }
 
@@ -120,9 +123,15 @@ mod tests {
         let cards = (1..=6).map(card).collect::<Result<Vec<_>, _>>()?;
         let ids: Vec<SourceId> = cards.iter().map(|card| card.id).collect();
         let summary = Summary::build(&Profile::local(), "Consignes.", &cards);
-        assert_eq!(summary.chosen(r#"{"fiches": [6, 1, 6]}"#), Some(vec![ids[5], ids[0]]));
-        assert_eq!(summary.chosen(r#"{"fiches": [1, 2, 3, 4, 5]}"#).map(|ids| ids.len()), Some(5));
-        assert_eq!(summary.chosen(r#"{"fiches": []}"#), Some(vec![]));
+        assert_eq!(
+            summary.chosen(r#"{"fiches": [6, 1, 6]}"#),
+            Some((vec![ids[5], ids[0]], r#"{"fiches":[6,1]}"#.into()))
+        );
+        assert_eq!(summary.chosen(r#"{"fiches": [1, 2, 3, 4, 5]}"#).map(|(ids, _)| ids.len()), Some(5));
+        assert_eq!(summary.chosen(r#"{"fiches": []}"#), Some((vec![], r#"{"fiches":[]}"#.into())));
+        // Une clé en double cacherait un texte libre : il ne revient pas.
+        let hidden = summary.chosen(r#"{"fiches": ["texte"], "fiches": [2]}"#);
+        assert_eq!(hidden, Some((vec![ids[1]], r#"{"fiches":[2]}"#.into())));
         for refused in [
             "",
             "[1]",

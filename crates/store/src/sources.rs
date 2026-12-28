@@ -67,25 +67,36 @@ pub struct Cards {
     pub cards: Vec<Source>,
     /// Fiches écartées parce qu'elles n'ont pas été vérifiées depuis l'instant demandé : à dire à l'équipe.
     pub stale: usize,
+    /// Fiches à jour au-delà de `AI_SOURCES_SCANNED_MAX`, pas lues : à dire aussi.
+    pub unread: usize,
 }
 
-/// Les fiches à mettre au sommaire : au plus `AI_SOURCES_SCANNED_MAX` lues. Celle que personne n'a vérifiée depuis
+/// Les fiches à mettre au sommaire : au plus `AI_SOURCES_SCANNED_MAX`. Celle que personne n'a vérifiée depuis
 /// `verified_since` est écartée : le modèle ne reconnaît pas une consigne dépassée, même datée (ADR 0029).
 pub async fn cards(conn: &mut PgConnection, verified_since: Option<Timestamp>) -> Result<Cards, ResponsesError> {
+    let since = verified_since.map(|at| at.as_unix_micros());
     let mut tx = conn.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
-    let found: Vec<(String, bool)> = sqlx::query_as(
-        "SELECT id::text, coalesce(verified_at < 'epoch'::timestamptz + $1 * interval '1 microsecond', false)
-         FROM responses WHERE scope = 'public' AND archived_at IS NULL ORDER BY verified_at DESC, id LIMIT $2",
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT id::text FROM responses WHERE scope = 'public' AND archived_at IS NULL
+           AND ($1::bigint IS NULL OR verified_at >= 'epoch'::timestamptz + $1 * interval '1 microsecond')
+         ORDER BY verified_at DESC, id LIMIT $2",
     )
-    .bind(verified_since.map(|at| at.as_unix_micros()))
+    .bind(since)
     .bind(i64::try_from(limits::AI_SOURCES_SCANNED_MAX).unwrap_or(i64::MAX))
     .fetch_all(&mut *tx)
     .await?;
-    let ids: Vec<String> = found.iter().filter(|(_, stale)| !stale).map(|(id, _)| id.clone()).collect();
+    let (all, stale): (i64, i64) = sqlx::query_as(
+        "SELECT count(*), count(*) FILTER (WHERE verified_at < 'epoch'::timestamptz + $1 * interval '1 microsecond')
+         FROM responses WHERE scope = 'public' AND archived_at IS NULL",
+    )
+    .bind(since)
+    .fetch_one(&mut *tx)
+    .await?;
     let cards = responses::current_common(&mut tx, &ids, None).await?;
     tx.commit().await?;
-    Ok(Cards { stale: found.len() - cards.len(), cards })
+    let (all, stale) = (usize::try_from(all).unwrap_or(0), usize::try_from(stale).unwrap_or(0));
+    Ok(Cards { unread: all.saturating_sub(stale + cards.len()), stale, cards })
 }
 
 /// Le texte des fiches choisies, dans leur ordre et dans la langue de `responses::current_common`. Mêmes règles que

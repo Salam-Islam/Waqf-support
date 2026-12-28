@@ -35,7 +35,7 @@ brouillons sur dix se gardent tels quels : **la relecture par une personne reste
    ou aucune : il n'y a alors pas de brouillon. Puis il reçoit le texte des trois premières et écrit, dans le contrat vérifié d'AI §4.
 3. **Le début ne change jamais** entre deux demandes : consignes puis sommaire, dans l'ordre de création des fiches, sans date ni valeur
    au hasard. Le serveur du modèle le lit une fois (environ 5 minutes) puis le garde ; un choix prend ensuite environ 13 secondes. Une
-   fiche ajoutée va à la fin. Une fiche modifiée ou retirée fait relire la suite.
+   fiche ajoutée va à la fin. Une fiche modifiée ou retirée, ou un sommaire plein, fait relire la suite.
 4. **Rien n'est coupé en silence** : une fiche dont la ligne ne tient pas est laissée de côté et comptée ; l'écran le dira.
 5. **Réflexion coupée au départ, et réglable**, comme le modèle (ADR 0028, P6-T9c2) : trois fois plus rapide, sans perte mesurée.
 6. **Un second essai, un seul**, avec un rappel, quand la réponse est inutilisable pour une raison de forme : illisible (le modèle a parfois
@@ -44,13 +44,14 @@ brouillons sur dix se gardent tels quels : **la relecture par une personne reste
    c'est faux. Marquer ces fiches pour les écarter : P6-T2b3.
 8. **Fiches dépassées écartées avant** : le modèle ne reconnaît pas la consigne la plus récente (6 fois sur 12, et 3 sur 12 avec les dates).
    Une fiche que personne n'a vérifiée depuis le délai réglé n'entre pas au sommaire, et l'équipe en voit le nombre.
-9. **Profil local** : 24 000 jetons de contexte au lieu de 8 000 (environ 280 fiches), 3 000 de sortie.
+9. **Profil local** : 24 000 jetons de contexte au lieu de 8 000 (environ 250 fiches en français, moins en arabe), 3 000 de sortie.
 
 ## À faire avant d'allumer
 
 - **Rejouer le banc avec le vrai contrat.** L'essai demandait un texte libre qui cite `[F1]` ; le produit demande un JSON avec des
   extraits exacts. Un schéma imposé à la rédaction a parfois coupé l'arabe : la forme n'est donc imposée qu'au choix.
 - **Mesurer la mémoire à 24 000 jetons** : 4,9 Gio mesurés à 16 000, sur un serveur de 7,6 Gio.
+- Essayer le choix sans réflexion quand la réflexion est allumée pour la rédaction (réglage du serveur jamais essayé).
 - Vérifier que le serveur garde bien le début en mémoire entre deux demandes, et refuse une requête trop longue.
 
 ## Conséquences
