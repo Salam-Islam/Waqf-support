@@ -619,6 +619,25 @@ async fn ac_p5_t6_risky_lone_correction_needs_a_second_person() -> R {
     Ok(())
 }
 
+/// P5-T17 : le réglage enregistré par le propriétaire vaut aussi pour une correction seule, avant celui du serveur.
+#[tokio::test]
+async fn ac_p5_t17_lone_correction_follows_the_saved_rules() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    revise(&pool, R1, 3, "Sans lien ou [avec un autre nom](lien:1).").await?;
+    let what = response(R1)?;
+    let content = digest(&propose(&pool, what).await?.ok_or("rien")?)?;
+    let signed = ReauthPurpose::BotFix(content);
+    sqlx::query("UPDATE service_settings SET bot_lockout_hours = 24, bot_second_person = 'always'")
+        .execute(&pool)
+        .await?;
+    let never = SecondPersonPolicy::Never;
+    assert_eq!(put_with(&pool, 10, what, (1, content), signed, never).await?, Err(BotStoreError::NeedsApproval));
+    sqlx::query("UPDATE service_settings SET bot_second_person = 'never'").execute(&pool).await?;
+    assert_eq!(put_with(&pool, 10, what, (1, content), signed, SecondPersonPolicy::Always).await?, Ok(2));
+    Ok(())
+}
+
 /// Les corrections comptent avec les mises en ligne ; les retraits ont leur propre limite.
 #[tokio::test]
 async fn ac_p5_t6_lone_corrections_share_the_daily_quota() -> R {

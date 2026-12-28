@@ -13,11 +13,13 @@ use domain::bot::graph::{BlockId, Graph, compare, correct};
 use domain::{BotOpId, ResponseId, limits};
 use serde::Deserialize;
 use store::bot::BotStoreError;
+use store::bot_approval::SecondPersonPolicy;
 use store::bot_fix::{self, Fix, Proposal, What};
 use store::bot_history::{Content, Kept};
 use store::bot_key::BotKey;
 use store::bot_review::{ContentDigest, Rules};
 
+use crate::admin_bot_rules::in_force;
 use crate::bot_canvas::{Names, Reader};
 use crate::bot_changes::{Change, Target, changes};
 use crate::bot_history::{cited, failed, not_found};
@@ -89,6 +91,7 @@ impl Page<'_> {
 struct Read {
     s: Switch,
     proposal: Proposal,
+    policy: SecondPersonPolicy,
     cited: Cited,
 }
 
@@ -104,7 +107,7 @@ async fn read(
     let Some(proposal) = bot_fix::propose(&mut conn, cap, what, links, now).await? else { return Ok(None) };
     let (before, after) = (Kept::Content(proposal.before.clone()), proposal.after.clone().map(Kept::Content));
     let cited = cited(&mut conn, [Some(&before), after.as_ref()]).await?;
-    Ok(Some(Read { s, proposal, cited }))
+    Ok(Some(Read { s, proposal, policy: in_force(state).await?.second, cited }))
 }
 
 /// La note proposée pour un retrait : le nom du sujet, s'il suit les règles d'une note.
@@ -123,7 +126,7 @@ pub(crate) async fn page(
 ) -> Response {
     let Ok(cap) = can_follow_bot(&principal) else { return not_found() };
     let Some(what) = what(&code) else { return not_found() };
-    let Read { s, proposal: p, cited } = match read(&state, &cap, &principal, what).await {
+    let Read { s, proposal: p, policy, cited } = match read(&state, &cap, &principal, what).await {
         Ok(Some(read)) => read,
         Ok(None) => return not_found(),
         Err(error) => return failed(&error),
@@ -140,7 +143,7 @@ pub(crate) async fn page(
         if let Some(after) = &p.after {
             mark_unserved(&mut changes, &after.languages, &tr);
         }
-        let reasons = second(&p.ready, state.bot_second);
+        let reasons = second(&p.ready, (policy, principal.role()));
         let go = match go(&p.ready, (Some(p.live), false), reader, reasons.is_some()) {
             Go::Blocked(_) if p.link_refused => Go::Blocked("fix-link"),
             Go::Blocked("publish-blocked-fix") if withdraws => Go::Blocked("withdraw-blocked"),

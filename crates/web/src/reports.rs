@@ -151,7 +151,7 @@ impl Cells<'_> {
 }
 
 /// Jour UTC (AAAA-MM-JJ) d'un instant en microsecondes.
-fn date(micros: i64) -> String {
+pub(crate) fn date(micros: i64) -> String {
     Timestamp::from_unix_micros(micros).map(day).unwrap_or_default()
 }
 

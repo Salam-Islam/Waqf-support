@@ -368,6 +368,15 @@ async fn read(state: &AppState, wanted: Wanted) -> Result<Read, ReadError> {
     Ok(Read { shown, empty, graph, cited, found, offsets })
 }
 
+/// La dernière version mise en ligne : ce que la page en dit, puis son contenu quand elle se montre.
+pub(crate) async fn live(
+    state: &AppState,
+    principal: &Principal,
+) -> Result<(&'static str, Option<(Graph, Cited)>), ReadError> {
+    let Read { shown, graph, cited, .. } = read(state, Wanted::Live(can_see_bot(principal)?)).await?;
+    Ok((shown.says(), graph.map(|graph| (graph, cited))))
+}
+
 fn drawn(
     (graph, flow): (&Graph, FlowId),
     names: &Names,

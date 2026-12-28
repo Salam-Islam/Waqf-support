@@ -172,7 +172,7 @@ async fn once(
     if content != ask.seen {
         return Err(BotStoreError::Changed);
     }
-    let approver = approver(&mut tx, editor, rules.second, (&copy, &content), now).await?;
+    let approver = approver(&mut tx, editor, rules.second, &copy, &content, now).await?;
     let (origin, purpose, origins, max) = match ask.what {
         What::Response(_) | What::Block(_) => {
             ("fix", ReauthPurpose::BotFix(content), &["publish", "fix"][..], limits::BOT_PUBLISH_PER_DAY_MAX)

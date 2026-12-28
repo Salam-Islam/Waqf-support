@@ -161,7 +161,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 80] = [
+    let more_objects: [(&str, &str, &str); 81] = [
         // Centre d'aide (P4-T1b, 0096) : rien ne se supprime, une version publiée s'ajoute et ne se modifie jamais.
         ("app_rw", "kb_collections", "INSERT SELECT"),
         ("app_rw", "bulletins", "INSERT SELECT"),
@@ -196,6 +196,8 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "bot_answers", "DELETE INSERT SELECT"),
         // Signalements du bot (P5-T5d, 0148) : seule la suite donnée s'écrit ensuite ; supprimés un an après.
         ("app_rw", "bot_reports", "DELETE INSERT SELECT"),
+        // Chiffres du bot (P5-T8a, 0151) : seul le nombre se modifie ; oubliés après 25 mois. Rien pour `app_ro`.
+        ("app_rw", "bot_stats_daily", "DELETE INSERT SELECT"),
         // Listes sans demande (P5-T16a, 0145) : une liste s'archive, jamais supprimée ; une réponse ne se modifie pas.
         ("app_rw", "bot_lists", "INSERT SELECT"),
         ("app_rw", "bot_list_entries", "DELETE INSERT SELECT"),
@@ -300,7 +302,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         first_responded_at previous_conversation_id merged_into bulletin_id version updated_at";
     // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
-    let columns: [(&str, &str, &str, String); 56] = [
+    let columns: [(&str, &str, &str, String); 57] = [
         // Un jeton de suivi (P3-T1c, 0104) ne se modifie que pour être révoqué.
         ("app_rw", "tracking_tokens", "UPDATE", "revoked_at".to_string()),
         // Titres et ordre d'une collection (P4-T1c, 0099) : son adresse est fixe.
@@ -334,6 +336,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         // Le déclencheur de 0140 n'admet que le caviardage d'une version qui n'est plus désignée.
         ("app_rw", "bot_versions", "UPDATE", "texts plan note redacted_at".to_string()),
         ("app_rw", "bot_reports", "UPDATE", "outcome settled_by settled_at".to_string()),
+        ("app_rw", "bot_stats_daily", "UPDATE", "count".to_string()),
         ("app_rw", "bot_lists", "UPDATE", "name archived_at".to_string()),
         ("app_rw", "bot_list_entries", "UPDATE", "status status_since note revision merged_into conversation_id".to_string()),
         ("app_rw", "drafts", "UPDATE", "body base_version updated_at".to_string()),
@@ -351,7 +354,8 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
             "app_rw",
             "service_settings",
             "UPDATE",
-            "auto_close_hours auto_resolve_hours everyday_version lasting_version org_address org_backup_days org_contact org_host org_mail_host \
+            "auto_close_hours auto_resolve_hours bot_lockout_hours bot_next_at bot_next_lockout_hours bot_next_second_person \
+             bot_second_person bot_version everyday_version lasting_version org_address org_backup_days org_contact org_host org_mail_host \
              org_name org_outside_eu org_version privacy_updated_at raw_days reply_cancel_secs routing_on sent_file_days \
              signature_ar signature_en signature_fr signature_version sla_high_first_hours sla_high_resolution_hours sla_low_first_hours sla_low_resolution_hours \
              sla_normal_first_hours sla_normal_resolution_hours sla_urgent_first_hours sla_urgent_resolution_hours"

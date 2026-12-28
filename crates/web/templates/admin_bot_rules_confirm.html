@@ -1,0 +1,46 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("bot-rules-confirm-title") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/admin/settings#bot">{{ tr.msg("settings-back") }}</a></p>
+<h1>{{ tr.msg("bot-rules-confirm-title") }}</h1>
+<p>{{ tr.msg("bot-rules-confirm-intro") }}</p>
+</div>
+</header>
+<div class="tableau" role="region" aria-label='{{ tr.msg("bot-rules-confirm-title") }}' tabindex="0">
+<table class="tags">
+<thead><tr><th scope="col">{{ tr.msg("settings-column") }}</th><th scope="col">{{ tr.msg("settings-before") }}</th><th scope="col">{{ tr.msg("settings-after") }}</th><th scope="col">{{ tr.msg("bot-rules-when") }}</th></tr></thead>
+<tbody>
+{%- for e in effects %}
+<tr><th scope="row">{{ tr.msg(e.label) }}</th><td>{{ e.before }}</td><td>{{ e.after }}</td><td>{% if e.before == e.after %}{{ tr.msg("bot-rules-same") }}{% else if e.waits %}{{ tr.msg("bot-rules-later") }}{% else %}{{ tr.msg("bot-rules-now") }}{% endif %}</td></tr>
+{%- endfor %}
+</tbody>
+</table>
+</div>
+{%- if let Some(from) = from %}
+<p>{{ tr.msg("bot-rules-from") }} <b><time dir="ltr" data-local{% if let Some(iso) = from.iso %} datetime="{{ iso }}"{% endif %}>{{ from.at }} UTC</time></b></p>
+<p>{{ tr.msg("bot-rules-why-wait") }}</p>
+{%- endif %}
+{%- if alone %}
+<p>{{ tr.msg("bot-rules-alone") }}</p>
+{%- endif %}
+{%- if always %}
+<p>{{ tr.msg("bot-rules-two-needed") }}</p>
+{%- endif %}
+{%- if replaces %}
+<p>{{ tr.msg("bot-rules-replaces") }}</p>
+{%- endif %}
+{%- if let Some(lock) = lock %}
+{% include "bot_locked.html" %}
+{%- else %}
+{% include "reauth_form.html" %}
+<form id="settings-bot" data-after-reauth hidden data-error='{{ tr.msg("bot-rules-error") }}' data-conflict='{{ tr.msg("settings-conflict") }}' data-locked='{{ tr.msg("bot-gesture-locked") }}'>
+<input type="hidden" name="version" value="{{ version }}">
+<input type="hidden" name="bot_lockout_hours" value="{{ hours }}">
+<input type="hidden" name="bot_second_person" value="{{ second }}">
+<button>{{ tr.msg("bot-rules-confirm") }}</button>
+</form>
+<p id="enrol-status" aria-live="polite"></p>
+{%- endif %}
+{% endblock %}

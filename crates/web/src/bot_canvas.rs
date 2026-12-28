@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use domain::bot::graph::layout::layout;
+use domain::bot::graph::layout::{Cell, layout};
 use domain::bot::graph::{Block, BlockId, BlockKind, Filing, Flow, FlowId, FlowKind, Graph};
 use domain::bot::{Message, Piece, Texts};
 use domain::conversation::Priority;
@@ -39,6 +39,8 @@ const HEAD_MIDDLE: usize = HEAD / 2;
 const EXIT_BASE: usize = EXIT / 2 - FOOT;
 /// Entre deux liens qui passent au même endroit ; moins s'ils sont nombreux.
 const LANE: usize = 6;
+/// Poids d'un bloc tiré par un lien, face à un bloc que rien ne tire.
+const PULL: i32 = 16;
 /// Au plus, en caractères, ce qu'un renvoi vers un bloc dit de son texte.
 const EXCERPT: usize = 60;
 
@@ -101,6 +103,8 @@ pub(crate) struct Card {
     pub(crate) kept: Offset,
     pub(crate) height: usize,
     pub(crate) icon: &'static str,
+    /// Sa famille, dite aussi par son nom et son icône.
+    pub(crate) tone: &'static str,
     pub(crate) kind: String,
     /// Nom de la réponse que demande une question, ou de la liste où le bloc range.
     pub(crate) name: Option<String>,
@@ -159,6 +163,22 @@ pub(crate) fn face(kind: &BlockKind) -> (&'static str, &'static str) {
         BlockKind::List { .. } => ("list", "canvas-block-list"),
         BlockKind::GoTo { .. } => ("pass", "canvas-block-goto"),
         BlockKind::SubEnd { .. } => ("block-end", "canvas-block-end"),
+    }
+}
+
+/// La famille d'un bloc, sa couleur à l'écran : il dit, il demande, il répond, il passe à l'équipe, ou il range sans rien montrer.
+fn tone(kind: &BlockKind) -> &'static str {
+    match kind {
+        BlockKind::Start { .. } => "debut",
+        BlockKind::Message { .. }
+        | BlockKind::Link { .. }
+        | BlockKind::Video { .. }
+        | BlockKind::Image { .. }
+        | BlockKind::Article { .. } => "dit",
+        BlockKind::Question { .. } | BlockKind::Buttons { .. } => "demande",
+        BlockKind::Answer(_) => "repond",
+        BlockKind::Team | BlockKind::List { .. } => "equipe",
+        BlockKind::Mark { .. } | BlockKind::GoTo { .. } | BlockKind::SubEnd { .. } => "range",
     }
 }
 
@@ -289,18 +309,23 @@ impl<'a> Reader<'a> {
         format!("{} {}", self.tr.msg("canvas-exit"), exit + 1)
     }
 
+    /// Son nom, sinon ce qu'il dit ; `None` : il n'a que sa sorte.
+    pub(crate) fn said(&self, block: &Block) -> Option<String> {
+        self.name(block).or_else(|| {
+            let parts = self.body(&block.kind)?;
+            let written = !parts.is_empty();
+            Some(if written {
+                parts.into_iter().map(|part| part.text).collect()
+            } else {
+                self.tr.msg("canvas-to-write")
+            })
+        })
+    }
+
     /// Un bloc en une ligne : sa sorte, puis le début de ce qu'il dit.
     pub(crate) fn title(&self, block: &Block) -> String {
         let kind = self.face(&block.kind).1;
-        let said = if let Some(name) = self.name(block) {
-            name
-        } else {
-            match self.body(&block.kind) {
-                None => return kind,
-                Some(parts) if parts.is_empty() => self.tr.msg("canvas-to-write"),
-                Some(parts) => parts.into_iter().map(|part| part.text).collect(),
-            }
-        };
+        let Some(said) = self.said(block) else { return kind };
         match said.char_indices().nth(EXCERPT) {
             Some((end, _)) => format!("{kind} : {}…", said.get(..end).unwrap_or_default().trim_end()),
             None => format!("{kind} : {said}"),
@@ -358,6 +383,7 @@ impl<'a> Reader<'a> {
             kept: Offset::default(),
             height,
             icon,
+            tone: tone(kind),
             kind: kind_name,
             name,
             body: body.unwrap_or_default(),
@@ -476,7 +502,110 @@ fn lanes(links: &[&Link], gaps: &[(usize, usize)]) -> BTreeMap<BlockId, usize> {
     out
 }
 
-/// Le parcours dessiné : une colonne par étape, chaque colonne centrée ; puis les blocs déplacés à la main, reliés tout droit.
+/// D'où part la sortie de rang `rank`, depuis le haut du bloc.
+fn port(card: &Card, rank: usize) -> usize {
+    if card.exits.is_empty() { HEAD_MIDDLE } else { card.height + EXIT_BASE - (card.exits.len() - rank) * EXIT }
+}
+
+/// Un bloc et celui d'où l'on y vient d'abord ; à la même hauteur, `drop` pixels séparent leurs bords du haut et le lien est tout droit.
+struct Tie {
+    source: BlockId,
+    target: BlockId,
+    drop: i32,
+    /// D'une colonne à la suivante.
+    near: bool,
+}
+
+/// Le lien principal de chaque bloc : celui de son parent le plus haut, comme `layout` les range.
+fn ties(placed: &[(Cell, Card, &Block)]) -> Vec<Tie> {
+    let mut first: BTreeMap<BlockId, ((usize, usize), Tie)> = BTreeMap::new();
+    let columns: BTreeMap<BlockId, usize> = placed.iter().map(|(cell, _, block)| (block.id, cell.column)).collect();
+    for (cell, card, block) in placed {
+        for (rank, target) in block.kind.exits().into_iter().enumerate() {
+            let Some((target, to)) = target.and_then(|id| Some((id, columns.get(&id)?))) else { continue };
+            let drop = signed(port(card, rank)) - signed(HEAD_MIDDLE);
+            let tie = Tie { source: block.id, target, drop, near: cell.column + 1 == *to };
+            let order = (cell.row, rank);
+            if first.get(&target).is_none_or(|(known, _)| order < *known) {
+                first.insert(target, (order, tie));
+            }
+        }
+    }
+    first.into_values().map(|(_, tie)| tie).collect()
+}
+
+/// Le haut de chaque bloc : une colonne garde son ordre et ses écarts, et chaque bloc va au plus près de ceux auxquels il est relié. Trois
+/// passages : vers les suites, vers le parent, puis encore vers les suites.
+fn align(columns: &[Vec<(BlockId, i32)>], ties: &[Tie]) -> BTreeMap<BlockId, i32> {
+    let mut tops = BTreeMap::new();
+    for column in columns {
+        let mut y = 0;
+        for (id, height) in column {
+            tops.insert(*id, y);
+            y += height + signed(STACK);
+        }
+    }
+    for back in [true, false, true] {
+        let mut order: Vec<_> = columns.iter().collect();
+        if back {
+            order.reverse();
+        }
+        for column in order {
+            let wanted: Vec<Wish> = column
+                .iter()
+                .map(|(id, height)| {
+                    let top = |id: &BlockId| tops.get(id).copied().unwrap_or(0);
+                    let pulls: Vec<i32> = if back {
+                        ties.iter().filter(|t| t.near && t.source == *id).map(|t| top(&t.target) - t.drop).collect()
+                    } else {
+                        ties.iter().filter(|t| t.target == *id).map(|t| top(&t.source) + t.drop).collect()
+                    };
+                    let all = signed(pulls.len());
+                    // Sans lien de ce côté, il reste où il est, mais cède la place aux autres.
+                    let (top, weight) = if all == 0 { (top(id), 1) } else { (pulls.iter().sum::<i32>() / all, PULL) };
+                    Wish { top, weight, height: *height }
+                })
+                .collect();
+            tops.extend(column.iter().map(|(id, _)| *id).zip(stacked(&wanted)));
+        }
+    }
+    tops
+}
+
+/// Le haut que veut un bloc, combien il y tient, et sa taille.
+struct Wish {
+    top: i32,
+    weight: i32,
+    height: i32,
+}
+
+/// Des blocs l'un sous l'autre, dans cet ordre, au plus près de la hauteur que chacun veut : ceux qui se gênent se partagent l'écart.
+fn stacked(wanted: &[Wish]) -> Vec<i32> {
+    // Un groupe de blocs qui se touchent : la somme pesée des hauts voulus, comptés depuis le haut de la colonne, leur poids, leur nombre.
+    let mut groups: Vec<(i32, i32, usize)> = Vec::new();
+    let mut above = 0;
+    for wish in wanted {
+        let mut group = ((wish.top - above) * wish.weight, wish.weight, 1);
+        // À égalité, réunir les deux groupes ou non donne les mêmes hauteurs.
+        while let Some((sum, weight, count)) =
+            groups.pop_if(|(sum, weight, _)| (*sum / *weight).cmp(&(group.0 / group.1)).is_gt())
+        {
+            group = (group.0 + sum, group.1 + weight, group.2 + count);
+        }
+        groups.push(group);
+        above += wish.height + signed(STACK);
+    }
+    let starts = groups.iter().flat_map(|(sum, weight, count)| std::iter::repeat_n(sum / weight, *count));
+    let mut above = 0;
+    let mut out = Vec::new();
+    for (start, wish) in starts.zip(wanted) {
+        out.push(start + above);
+        above += wish.height + signed(STACK);
+    }
+    out
+}
+
+/// Le parcours dessiné : une colonne par étape, chaque bloc près de ceux auxquels il est relié ; puis les blocs déplacés à la main, reliés tout droit.
 pub(crate) fn draw(reader: &Reader<'_>, faults: &Faults, shades: &Shades, offsets: &Offsets) -> Option<Canvas> {
     let Reader { graph, flow, tr, .. } = reader;
     let mut placed: Vec<_> = layout(graph, flow.id)?
@@ -487,20 +616,21 @@ pub(crate) fn draw(reader: &Reader<'_>, faults: &Faults, shades: &Shades, offset
         })
         .collect();
     placed.sort_by_key(|(cell, ..)| *cell);
-    // Bas de chaque colonne, avant de la centrer.
-    let mut bottoms: BTreeMap<usize, usize> = BTreeMap::new();
-    for (cell, card, _) in &mut placed {
-        let bottom = bottoms.entry(cell.column).or_insert(0);
+    let mut columns: Vec<Vec<(BlockId, i32)>> = Vec::new();
+    for (cell, card, block) in &mut placed {
         card.x = EDGE + cell.column * STEP;
-        card.y = if *bottom == 0 { 0 } else { *bottom + STACK };
-        *bottom = card.y + card.height;
+        columns.resize_with(columns.len().max(cell.column + 1), Vec::new);
+        if let Some(column) = columns.get_mut(cell.column) {
+            column.push((block.id, signed(card.height)));
+        }
     }
-    let tallest = bottoms.values().copied().max().unwrap_or(0);
-    for (cell, card, _) in &mut placed {
-        let bottom = bottoms.get(&cell.column).copied().unwrap_or(tallest);
-        card.y += EDGE + (tallest - bottom) / 2;
+    let tops = align(&columns, &ties(&placed));
+    let least = tops.values().copied().min().unwrap_or(0);
+    for (_, card, block) in &mut placed {
+        card.y = EDGE + unsigned(tops.get(&block.id).copied().unwrap_or(least) - least);
     }
-    let grid = (MARGINS + bottoms.len() * STEP - GAP, tallest + MARGINS);
+    let tallest = placed.iter().map(|(_, card, _)| card.y + card.height).max().unwrap_or(EDGE);
+    let grid = (MARGINS + columns.len() * STEP - GAP, tallest + EDGE);
     let sizes: Vec<_> = placed
         .iter()
         .map(|(_, card, block)| (block.id, (signed(card.x), signed(card.y)), signed(card.height)))
@@ -535,17 +665,13 @@ pub(crate) fn draw(reader: &Reader<'_>, faults: &Faults, shades: &Shades, offset
     for (cell, card, block) in &placed {
         for (rank, target) in block.kind.exits().into_iter().enumerate() {
             let Some((target, &(to, end))) = target.and_then(|id| Some((id, entry.get(&id)?))) else { continue };
-            let y = if card.exits.is_empty() {
-                card.y + HEAD_MIDDLE
-            } else {
-                card.y + card.height + EXIT_BASE - (card.exits.len() - rank) * EXIT
-            };
+            let y = card.y + port(card, rank);
             let path = format!("M{} {}", mirror(card.x + WIDTH), y + sy);
             links.push(Link { source: block.id, out: y - card.y, from: cell.column, to, target, y, end, path });
         }
     }
     // Un lien va toujours vers une colonne suivante (`layout`) ; celles qu'il traverse se passent entre deux blocs.
-    for column in 1..bottoms.len() {
+    for column in 1..columns.len() {
         let blocks = placed.iter().filter(|(cell, ..)| cell.column == column).map(|(_, card, _)| card);
         let mut gaps = Vec::new();
         let mut top = 0;
@@ -600,7 +726,10 @@ mod tests {
 
     use store::bot_layout::{Offset, Offsets};
 
-    use super::{Canvas, EXIT, HEAD, Link, Names, Reader, STACK, WIDTH, draw, lanes, settle, signed, spread};
+    use super::{
+        Canvas, EXIT, HEAD, Link, Names, Reader, STACK, Tie, WIDTH, Wish, align, draw, lanes, settle, signed, spread,
+        stacked, ties,
+    };
     use crate::bot_faults::Faults;
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -699,6 +828,92 @@ mod tests {
         Ok(())
     }
 
+    /// Des blocs qui se gênent se partagent l'écart selon leur poids ; les autres vont où ils veulent ; l'ordre et l'écart restent.
+    #[test]
+    fn ac_p5_t7_stacked_blocks_share_the_gap() {
+        for (wanted, told) in [
+            (vec![(10, 16), (200, 16)], vec![10, 200]),
+            // 50 de haut et 24 d'écart : ils se touchent juste, puis veulent la même place, puis l'ordre inverse.
+            (vec![(10, 16), (84, 16)], vec![10, 84]),
+            (vec![(100, 16), (100, 16)], vec![63, 137]),
+            (vec![(174, 16), (0, 16)], vec![50, 124]),
+            // Celui que rien ne tire cède : 100 et 26, pesés 16 contre 1.
+            (vec![(100, 16), (100, 1)], vec![95, 169]),
+            (vec![(100, 1), (100, 16)], vec![30, 104]),
+            // Trois en chaîne : le troisième pousse le deuxième, puis le premier.
+            (vec![(0, 16), (80, 16), (74, 16)], vec![-22, 52, 126]),
+            (vec![(-300, 16), (80, 16), (80, 16)], vec![-300, 43, 117]),
+        ] {
+            let wanted: Vec<_> = wanted.into_iter().map(|(top, weight)| Wish { top, weight, height: 50 }).collect();
+            assert_eq!(stacked(&wanted), told);
+        }
+    }
+
+    /// Un bloc suit son parent le plus haut, à égalité celui de gauche ; sans lien, une colonne garde ses écarts.
+    #[test]
+    fn ac_p5_t7_block_follows_its_first_parent() -> R {
+        let fr = [domain::Locale::parse("fr")?];
+        let to = |ids: &[u32]| -> R<BlockKind> {
+            let button = |id: &u32| -> R<_> {
+                Ok(domain::bot::graph::Button {
+                    label: testkit::bot::label(&fr, "Oui")?,
+                    next: Some(BlockId::new(*id)?),
+                })
+            };
+            let buttons = ids.iter().map(button).collect::<R<Vec<_>>>()?;
+            Ok(BlockKind::Buttons { text: testkit::bot::message(&fr, "Quoi ?")?, buttons })
+        };
+        let said = || -> R<_> {
+            Ok(BlockKind::Message { text: testkit::bot::message(&fr, "Voici.")?, next: Some(BlockId::new(5)?) })
+        };
+        // Le 5 est visé par le 2 (deux colonnes avant), le 3 et le 4 : le 2 et le 3 sont en haut, le 4 dessous.
+        let start = BlockKind::Start { next: Some(BlockId::new(2)?) };
+        let draft = testkit::bot::single_flow(vec![start, to(&[5, 3, 4])?, said()?, said()?, BlockKind::Team])?;
+        let (i18n, names) = (crate::i18n::I18n::load()?, Names::default());
+        let tr = i18n.of_address("fr");
+        let reader = Reader::new(draft.graph(), FlowId::new(1)?, &names, &tr).ok_or("parcours inconnu")?;
+        let cells = domain::bot::graph::layout::layout(draft.graph(), FlowId::new(1)?).ok_or("sans cases")?;
+        let mut placed: Vec<_> = cells
+            .into_iter()
+            .zip(&reader.flow.blocks)
+            .map(|((_, cell), b)| (cell, reader.card(b, None, None), b))
+            .collect();
+        placed.sort_by_key(|(cell, ..)| *cell);
+        let found: Vec<_> = ties(&placed).iter().map(|t| (t.source.get(), t.target.get(), t.near)).collect();
+        assert_eq!(found, [(1, 2, true), (2, 3, true), (2, 4, true), (2, 5, false)]);
+        let alone = [vec![(BlockId::new(1)?, 50), (BlockId::new(2)?, 30), (BlockId::new(3)?, 50)]];
+        assert_eq!(align(&alone, &[]).into_values().collect::<Vec<_>>(), [0, 74, 128]);
+        // Le 2 mène au 3 par une sortie dix pixels plus bas : le 3 est dix pixels sous le 2, qui repousse le 1.
+        let columns = [vec![(BlockId::new(1)?, 50), (BlockId::new(2)?, 50)], vec![(BlockId::new(3)?, 50)]];
+        let tie = Tie { source: BlockId::new(2)?, target: BlockId::new(3)?, drop: 10, near: true };
+        assert_eq!(align(&columns, &[tie]).into_values().collect::<Vec<_>>(), [-79, -5, 5]);
+        Ok(())
+    }
+
+    /// Chaque famille a sa couleur ; un bloc qui ne montre rien n'a pas celle d'un bloc qui parle.
+    #[test]
+    fn ac_p5_t7_block_family_follows_its_kind() -> R {
+        let name = domain::bot::Label::parse("Exemple")?;
+        let exchange = kb::bot_format::read_graph(crate::bot_page::EXAMPLE, &AllowedLinks::default(), &name)?;
+        let canvas = drawn(exchange.draft(), "fr")?;
+        let families: std::collections::BTreeSet<_> = canvas.cards.iter().map(|card| (card.icon, card.tone)).collect();
+        let wanted = [
+            ("block-start", "debut"),
+            ("block-message", "dit"),
+            ("block-buttons", "demande"),
+            ("block-question", "demande"),
+            ("check", "repond"),
+            ("mail", "equipe"),
+        ];
+        assert_eq!(families, wanted.into());
+        // Ceux que l'exemple n'a pas.
+        let flow = FlowId::new(1)?;
+        for kind in [BlockKind::GoTo { flow, exits: Vec::new() }, BlockKind::SubEnd { exit: 0 }] {
+            assert_eq!(super::tone(&kind), "range");
+        }
+        Ok(())
+    }
+
     /// Deux liens au même endroit s'écartent, sans sortir du vide.
     #[test]
     fn ac_p5_t11_links_side_by_side() {
@@ -739,15 +954,15 @@ mod tests {
         ])?;
         let canvas = drawn(&draft, "fr")?;
         let third = canvas.cards.iter().find(|card| card.id == 3).ok_or("bloc 3")?;
-        let below = format!(" {}H{}", third.y + third.height + STACK / 2, third.x + WIDTH);
-        assert!(canvas.links.iter().any(|link| link.path.contains(&below)), "{below} : {:?}", canvas.links);
+        let above = format!(" {}H{}", third.y - STACK / 2, third.x + WIDTH);
+        assert!(canvas.links.iter().any(|link| link.path.contains(&above)), "{above} : {:?}", canvas.links);
         // Celui qui arrive dans la colonne par le même vide ne le pousse pas non plus.
         let message = |next| -> R<_> { Ok(BlockKind::Message { text: text()?, next: to(next)? }) };
         let draft = testkit::bot::single_flow(vec![
             BlockKind::Start { next: to(2)? },
             BlockKind::Buttons { text: text()?, buttons: vec![button(4)?, button(6)?, button(3)?] },
             message(5)?,
-            message(5)?,
+            BlockKind::Message { text: text()?, next: None },
             message(6)?,
             BlockKind::Team,
         ])?;
@@ -774,14 +989,15 @@ mod tests {
         let draft = testkit::bot::small("0190a8f0-0000-7000-8000-00000000000a")?;
         let canvas = drawn(&draft, "fr")?;
         sound(&canvas);
-        // Trois colonnes ; la plus haute (réponse, équipe) fait 90 + 24 + 38 = 152 pixels.
-        assert_eq!((canvas.width, canvas.height), (2 * 40 + 3 * 232 + 2 * 88, 152 + 80));
+        // Trois colonnes. Le Début fait face aux boutons ; la réponse et l'équipe se partagent l'écart avec leur bouton : l'une 43 pixels
+        // au-dessus, l'autre 43 pixels au-dessous.
+        assert_eq!((canvas.width, canvas.height), (2 * 40 + 3 * 232 + 2 * 88, 194 + 38 + 40));
         let at: Vec<_> = canvas.cards.iter().map(|c| (c.id, c.x, c.y, c.height)).collect();
-        assert_eq!(at, [(1, 40, 97, 38), (2, 360, 43, 146), (3, 680, 40, 90), (4, 680, 154, 38)]);
+        assert_eq!(at, [(1, 40, 40, 38), (2, 360, 40, 146), (3, 680, 80, 90), (4, 680, 194, 38)]);
         // Du Début à l'en-tête des boutons, puis de chaque bouton, à mi-hauteur de sa ligne, à son bloc.
         assert_eq!(
             canvas.links.iter().map(|link| link.path.as_str()).collect::<Vec<_>>(),
-            ["M272 113C316 113 316 59 360 59", "M592 142C636 142 636 56 680 56", "M592 170C636 170 636 170 680 170",]
+            ["M272 56C316 56 316 56 360 56", "M592 139C636 139 636 96 680 96", "M592 167C636 167 636 210 680 210",]
         );
         Ok(())
     }
@@ -795,7 +1011,7 @@ mod tests {
         for (a, b) in fr.cards.iter().zip(&ar.cards) {
             assert_eq!((a.id, a.y, a.x + WIDTH), (b.id, b.y, fr.width - b.x));
         }
-        assert_eq!(ar.links.first().map(|link| link.path.as_str()), Some("M680 113C636 113 636 59 592 59"));
+        assert_eq!(ar.links.first().map(|link| link.path.as_str()), Some("M680 56C636 56 636 56 592 56"));
         Ok(())
     }
 
@@ -916,33 +1132,33 @@ mod tests {
         let moved = place("fr", &at(1, -80, -200)?)?;
         let (start, next) = (find(&moved, 1)?, find(&moved, 2)?);
         assert_eq!((start.x, start.y, (start.offset.x(), start.offset.y())), (40, 40, (-80, -200)));
-        assert_eq!((next.x, next.y, next.offset), (360 + 80, 43 + 143, Offset::default()));
-        assert_eq!((moved.width, moved.height), (still.width + 80, still.height + 143));
-        assert_eq!(moved.links.first().map(|l| l.path.as_str()), Some("M272 56C356 56 356 202 440 202"));
+        assert_eq!((next.x, next.y, next.offset), (360 + 80, 40 + 200, Offset::default()));
+        assert_eq!((moved.width, moved.height), (still.width + 80, still.height + 200));
+        assert_eq!(moved.links.first().map(|l| l.path.as_str()), Some("M272 56C356 56 356 256 440 256"));
         assert!(moved.moved() && !still.moved());
         // Les liens que rien n'a touchés gardent leur tracé.
-        assert_eq!(moved.links.get(1).map(|l| l.path.as_str()), Some("M672 285C716 285 716 199 760 199"));
+        assert_eq!(moved.links.get(1).map(|l| l.path.as_str()), Some("M672 339C716 339 716 296 760 296"));
         let turned = place("ar", &at(1, -80, -200)?)?;
         let paths: Vec<_> = turned.links.iter().take(2).map(|l| l.path.as_str()).collect();
-        assert_eq!(paths, ["M760 56C676 56 676 202 592 202", "M360 285C316 285 316 199 272 199"]);
+        assert_eq!(paths, ["M760 56C676 56 676 256 592 256", "M360 339C316 339 316 296 272 296"]);
         // La hauteur ajoutée en bas est celle du bloc descendu, pas d'un autre.
-        assert_eq!(place("fr", &at(2, 0, 400)?)?.height, 443 + 146 + 40);
+        assert_eq!(place("fr", &at(2, 0, 400)?)?.height, 440 + 146 + 40);
         // Deux blocs tout proches : le lien garde sa courbe.
         let near = place("fr", &at(1, 40, 0)?)?;
-        assert_eq!(near.links.first().map(|l| l.path.as_str()), Some("M312 113C356 113 316 59 360 59"));
+        assert_eq!(near.links.first().map(|l| l.path.as_str()), Some("M312 56C356 56 316 56 360 56"));
         // Loin à droite et en bas ; en arabe, le même dessin retourné.
         let (fr, ar) = (place("fr", &at(4, 400, 304)?)?, place("ar", &at(4, 400, 304)?)?);
-        assert_eq!((fr.width, fr.height), (1080 + 232 + 40, 458 + 38 + 40));
+        assert_eq!((fr.width, fr.height), (1080 + 232 + 40, 498 + 38 + 40));
         for (a, b) in fr.cards.iter().zip(&ar.cards) {
             assert_eq!((a.id, a.y, a.x + WIDTH, a.offset), (b.id, b.y, fr.width - b.x, b.offset));
         }
-        assert_eq!(ar.links.get(2).map(|l| l.path.as_str()), Some("M760 170C600 170 432 474 272 474"));
+        assert_eq!(ar.links.get(2).map(|l| l.path.as_str()), Some("M760 167C600 167 432 514 272 514"));
         // Posé sur un autre bloc, il va juste au-dessus ou juste au-dessous, au plus près ; la page repart de là, et la place
         // demandée reste gardée.
-        let over = find(&place("fr", &at(4, -300, 10)?)?, 4)?;
-        assert_eq!((over.x, over.y, over.offset.y(), over.kept.y()), (380, 43 + 146 + 24, 59, 10));
-        let over = find(&place("fr", &at(4, -300, -60)?)?, 4)?;
-        assert_eq!((over.y, over.offset.y(), over.kept.y()), (40, 43 - 24 - 38 - 154, -60));
+        let over = find(&place("fr", &at(4, -300, -20)?)?, 4)?;
+        assert_eq!((over.x, over.y, over.offset.y(), over.kept.y()), (380, 40 + 146 + 24, 16, -20));
+        let over = find(&place("fr", &at(4, -300, -130)?)?, 4)?;
+        assert_eq!((over.y, over.offset.y(), over.kept.y()), (40, 40 - 24 - 38 - 194, -130));
         // Plusieurs blocs jetés au même endroit : aucun n'en cache un autre.
         for y in (-200..=200).step_by(40) {
             let heap: Offsets = [at(1, 640, y)?, at(2, 300, y / 2)?, at(4, 0, -y)?].into_iter().flatten().collect();
@@ -955,7 +1171,7 @@ mod tests {
             }
         }
         // Un bloc qui a seulement été poussé peut encore se ranger.
-        assert!(place("fr", &at(4, 0, -20)?)?.moved());
+        assert!(place("fr", &at(4, 0, -40)?)?.moved());
         Ok(())
     }
 

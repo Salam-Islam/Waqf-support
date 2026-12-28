@@ -53,7 +53,7 @@ personne. « Clé » : la clé d'accès est redemandée au moment du geste (§1,
 | D17 | Réglages courants | Délais et objectifs de réponse, signatures, association et politique de confidentialité, horaires, équipes, widget, bac à sable de l'IA, couper ou relancer l'IA (avec la clé) | non | non | oui | oui | |
 | D18 | Journal d'audit | Consulter le journal | non | non | oui | oui | |
 | D19 | Gérer les administrateurs | Nommer ou retirer un administrateur, désactiver son compte | non | non | non | clé | |
-| D20 | Réglages sensibles | Boîtes mail connectées, durées de conservation, clôture automatique, modèles et budgets de l'IA | non | non | non | clé | |
+| D20 | Réglages sensibles | Boîtes mail connectées, durées de conservation, clôture automatique, protections de la mise en ligne du bot (blocage, deuxième personne), modèles et budgets de l'IA | non | non | non | clé | |
 | D21 | Sortie des données | Export complet de la base (F-GDPR-3), export du journal d'audit | non | non | non | clé | |
 
 Hors de cette liste, exprès : **son propre compte** (clés d'accès, codes de secours, sessions, langue, pour tout rôle) ; **le serveur**
@@ -62,7 +62,7 @@ Hors de cette liste, exprès : **son propre compte** (clés d'accès, codes de s
 **Droits en plus.** Huit droits se cochent sur un **agent** seulement : D10, D11, D12, D13, D14, D5, D6, D24. L'observateur reste en lecture
 seule ; l'administrateur les a déjà. Deux raccourcis de l'écran cochent d'un coup : **Responsable du bot** (D10 et D11) et **Rédacteur du
 centre d'aide** (D13 et D14) ; seuls les droits cochés sont enregistrés. Pour D11 et D12, celui qui coche choisit une durée de 1 à 90 jours
-ou sans fin ; à la date de fin, le droit tombe seul. Un droit en plus ne se donne pas en cascade et n'exempte ni du blocage de 24 heures
+ou sans fin ; à la date de fin, le droit tombe seul. Un droit en plus ne se donne pas en cascade et n'exempte ni du blocage après un changement de compte (24 heures par défaut)
 ni de l'accord d'une deuxième personne (BOT §10, §12).
 
 - **F-RBAC-1** : chaque route et chaque commande de domaine DOIT vérifier le droit via une capacité typée (voir ARCHITECTURE §4). Refus par
@@ -90,7 +90,7 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
   - **AC-RBAC-4-3** : la commande du serveur refuse de retirer le dernier propriétaire actif ; chaque nomination ou retrait écrit une ligne
     d'audit et un email aux autres propriétaires dans la même transaction.
 - **F-RBAC-5** : **garde-fous** (SECURITY §4, G5 à G13). Chaque changement de rôle ou de droit est écrit au journal d'audit et annoncé par email à
-  la personne, à tous les administrateurs et à tous les propriétaires (G5). Aucun geste à clé d'accès pendant 24 heures après la création du
+  la personne, à tous les administrateurs et à tous les propriétaires (G5). Aucun geste à clé d'accès pendant 24 heures (réglable, AC-ADMIN-1-3) après la création du
   compte, un changement de rôle, un droit en plus coché, l'ajout d'une clé d'accès ou l'usage d'un code de secours (G6) ; ce délai vaut pour les gestes du bot, pas pour les
   gestes de l'équipe, protégés par la ré-authentification et les emails de G5 (décision du propriétaire du 19 déc. 2026, comme Intercom). Après un arrêt du bot
   pour « compte à risque », seul un administrateur relance (G11). Une page « Équipe » montre chaque personne, son rôle, ses droits en
@@ -98,11 +98,15 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
   avertissement s'affiche aux propriétaires et aux administrateurs (G13).
   - **AC-RBAC-5-1** : chaque changement de rôle ou de droit écrit, dans la même transaction, une ligne d'audit sans donnée personnelle et un
     email (outbox) à la personne, à chaque administrateur et à chaque propriétaire actifs.
-  - **AC-RBAC-5-2** : pendant les 24 heures qui suivent chacun des cinq événements de G6, tout geste du bot marqué « clé » est refusé (AC-BOT-7 ;
-    les gestes de l'équipe, D16, n'attendent pas), et accepté à 24 heures écoulées.
+  - **AC-RBAC-5-2** : pendant les 24 heures (ou la durée réglée) qui suivent chacun des cinq événements de G6, tout geste du bot marqué « clé » est refusé (AC-BOT-7 ;
+    les gestes de l'équipe, D16, n'attendent pas), et accepté une fois ce délai écoulé.
   - **AC-RBAC-5-3** : après un arrêt pour « compte à risque », un agent qui a D12 ne peut pas relancer ; un administrateur le peut.
   - **AC-RBAC-5-4** : la page « Équipe » liste chaque compte actif avec son rôle, ses droits en plus et leur date de fin ; avec un seul
     propriétaire actif, l'avertissement de G13 s'affiche aux administrateurs et aux propriétaires.
+- **F-RBAC-6** (prévu, attend l'accord du propriétaire : ADR 0020 l'avait reporté, ADR 0028) : le propriétaire règle ce que l'agent et l'administrateur peuvent faire, dans les limites du socle : le
+  propriétaire garde tous les droits, un droit à clé garde sa clé, F-RBAC-4 et F-RBAC-5 restent vrais. Sans réglage, le tableau ci-dessus.
+  - **AC-RBAC-6-1** (P2-T39) : pour chaque tableau enregistré, un droit est accordé exactement à qui il est coché ; aucun tableau n'ôte un droit
+    au propriétaire, ne donne à un autre un droit réservé au propriétaire (D19 à D21), ni ne dispense de la clé.
 - Bot : tout `agent` PEUT arrêter le bot en urgence (D9) ; la relance (D12), l'import, l'export et le caviardage (D22) suivent le tableau. La
   table complète des gestes est dans BOT §10.
 - Reportés exprès (R7, à revoir après l'essai avec les deux pilotes) : rôles sur mesure, conversations réservées à une équipe ou à l'assigné,
@@ -302,7 +306,7 @@ Le bot est un parcours à boutons écrit par l'équipe, sans IA jusqu'à P7. L'a
 - **F-BOT-3** : vérification à trois niveaux (BOT §4) : **bien formé** à l'enregistrement (9 sujets par thème, 60/300/1 200 caractères, 10 liens, 100 lignes, caractères, liens limités aux sites de la configuration, aucune coordonnée hors liste officielle), **prêt** à la mise en ligne (au moins 2 sujets par thème, texte présent dans chaque langue servie, réponse existante, publique, non archivée et sans variable d'email, sujet délicat vers l'équipe ou une procédure officielle), **conseil** sans blocage (au-delà de 7 sujets, de 40 ou 600 caractères, traduction en retard).
 - **F-BOT-4** : le chemin (dernier sujet et version suivie) est enregistré dans la conversation créée et montré à l'agent comme « déclaré par le visiteur ». Le produit et le thème deviennent des attributs.
 - **F-BOT-5** : à partir de la phase P7, après le choix du sujet, l'utilisateur PEUT écrire en langage naturel. L'IA répond (F-AI-ANSWER) ou passe la main.
-- **F-BOT-6** : **versions figées**. Rien n'atteint le public sans « Mettre en ligne », signé par la clé d'accès de la personne et lié à l'empreinte du contenu. Chaque mise en ligne crée une version qui copie le plan et tous ses textes, en ajout seul ; une seule version est désignée. « Enregistrer » ne change rien pour le public ni pour les macros d'une réponse citée en ligne. Retour à une version en un geste (copie exacte sous un nouveau numéro). Une deuxième personne donne son accord pour les changements à risque (BOT §12, V1).
+- **F-BOT-6** : **versions figées**. Rien n'atteint le public sans « Mettre en ligne », signé par la clé d'accès de la personne et lié à l'empreinte du contenu. Chaque mise en ligne crée une version qui copie le plan et tous ses textes, en ajout seul ; une seule version est désignée. « Enregistrer » ne change rien pour le public ni pour les macros d'une réponse citée en ligne. Retour à une version en un geste (copie exacte sous un nouveau numéro). Une deuxième personne donne son accord pour les changements à risque (BOT §12, V1 ; réglable, AC-ADMIN-1-3).
 - **F-BOT-7** : **urgence**. Tout agent arrête le bot (le public ne voit plus que le formulaire) ; seul un administrateur le relance, après avoir vu ce qui a changé. Un rédacteur retire un sujet tout de suite (il mène alors à l'équipe). Le bot démarre arrêté sans version, et après toute restauration de la base.
 - **F-BOT-8** : **éditeur pour l'équipe**, en trois paliers essayés chacun avec cinq personnes (voir, corriger, réorganiser ; BOT §2 et §13) : plan, panneau, aperçu par le même moteur que le bouton public, vue « À faire », historique, signalement d'une réponse depuis une demande, faisable au clavier seul et jusqu'à 320 px. Depuis le 17 déc. 2026, l'éditeur a deux vues d'un même modèle : **canevas** (glisser-déposer, zoom, mini-carte, liens) et **vue Plan**, chaque geste à la souris ayant un équivalent au clavier et dans un menu (BOT §16).
 - **F-BOT-9** : **langues**. Le français est la langue source ; chaque traduction retient la révision du français qu'elle traduit et passe à « à mettre à jour » quand il change. Les langues servies font partie de la version. Aucune traduction automatique n'est mise en ligne.
@@ -320,7 +324,7 @@ Le bot est un parcours à boutons écrit par l'équipe, sans IA jusqu'à P7. L'a
 - **AC-BOT-4** : la mise en ligne est refusée si le contenu a changé depuis la relecture (texte de la bibliothèque compris), sans clé d'accès, ou avec un jeton émis pour un autre geste ou une autre empreinte.
 - **AC-BOT-5** : une version ne peut être ni modifiée ni supprimée par le rôle SQL de l'application, hors caviardage ; une version dont l'empreinte ne correspond pas à l'audit arrête le bot avec une alerte.
 - **AC-BOT-6** : l'adresse publique ne sert que la version désignée et non arrêtée, ignore la session, et toute autre réponse fait afficher le formulaire de contact.
-- **AC-BOT-7** : un compte ne peut faire aucun geste à clé d'accès du bot ni donner son accord pendant 24 heures après l'ajout d'une clé d'accès, l'usage d'un code de récupération, sa création, un changement de rôle ou un droit en plus coché (étendu le 17 déc. 2026, G6, AC-RBAC-5-2).
+- **AC-BOT-7** : un compte ne peut faire aucun geste à clé d'accès du bot ni donner son accord pendant 24 heures (ou la durée réglée, AC-ADMIN-1-3) après l'ajout d'une clé d'accès, l'usage d'un code de récupération, sa création, un changement de rôle ou un droit en plus coché (étendu le 17 déc. 2026, G6, AC-RBAC-5-2).
 - **AC-BOT-8** : la table des compteurs n'a que les colonnes autorisées, ignore les événements hors liste et purge après 25 mois.
 - **AC-BOT-9** : un lien qui ferme une boucle, vise un autre parcours ou dépasse la profondeur permise (12 écrans, 40 blocs) est refusé par `domain`, y compris par requête forgée et par import.
 - **AC-BOT-10** : un changement de disposition ne modifie ni l'empreinte du contenu, ni la table d'écrans, ni le journal d'audit.
@@ -329,7 +333,7 @@ Le bot est un parcours à boutons écrit par l'équipe, sans IA jusqu'à P7. L'a
 - **AC-BOT-13** : chaque geste de la table d'équivalence (BOT §16) est réalisable au clavier seul et à un seul pointeur.
 - **AC-BOT-14** : un plan prêt de format 1 se convertit en un graphe prêt aux mêmes marches, mêmes textes et mêmes boutons, sauf « Retour », remplacé par « Retour au début ». Refusé plutôt que perdu : un plan à un seul thème, dont le libellé n'aurait pas de place (P5-T1e4c).
 - **AC-BOT-15** : un texte de bloc contenant du balisage s'affiche comme texte sur le canevas, dans le panneau et dans l'essai.
-- **AC-BOT-16** : un agent qui a reçu D11 ou D12 en droit en plus (ce qui remplace la délégation, 17 déc. 2026) ne peut ni le donner, ni mettre en ligne ou relancer pendant le blocage de 24 heures, ni passer outre l'accord d'une deuxième personne.
+- **AC-BOT-16** : un agent qui a reçu D11 ou D12 en droit en plus (ce qui remplace la délégation, 17 déc. 2026) ne peut ni le donner, ni mettre en ligne ou relancer pendant le blocage de son compte, ni passer outre l'accord d'une deuxième personne.
 - **AC-BOT-17** : un parcours arrêté donne au public la même réponse que l'absence de parcours.
 - **AC-BOT-18** : le contrôle d'accessibilité automatique ne trouve aucune erreur sur la liste des parcours, le canevas, la vue Plan et le panneau, en clair et sombre, en français, arabe et anglais.
 - **AC-BOT-19** : un visiteur qui répond aux questions puis quitte la page n'a rien envoyé au serveur et n'a rien laissé dans le stockage du navigateur.
@@ -433,6 +437,14 @@ entières, jamais le jour en cours.
 - **F-ADMIN-1** : gestion des agents, rôles, équipes, tags, signatures, horaires, boîtes mail connectées, modèles et budgets IA, durées de rétention (qui peut quoi : SPEC §0, droits D16 à D20).
   - **AC-ADMIN-1-1** (P2-T8a1) : la résolution automatique, le délai d'annulation d'une réponse et les objectifs par priorité (D17), la clôture automatique et les durées de conservation (D20, avec la clé) se changent dans l'application, dans les mêmes bornes que la configuration du serveur, tenues aussi par la base ; un groupe jamais enregistré garde les valeurs du serveur ; le changement vaut sans redémarrer, au passage suivant des tâches ; chaque réglage changé laisse une ligne au journal (ancienne et nouvelle valeur) ; une page périmée est refusée ; réglages illisibles : rien n'est fermé ni supprimé.
   - **AC-ADMIN-1-2** (P2-T8a2) : la page « Délais et conservation » montre chaque réglage avec ses limites et la valeur conseillée ; une saisie refusée nomme le réglage et reste affichée ; ce qui ferme ou supprime passe par une page qui montre avant, après et le nombre d'éléments touchés, puis par la clé du propriétaire ; un administrateur lit ces durées sans les changer ; les écrans suivent un réglage enregistré sans redémarrer.
+  - **AC-ADMIN-1-3** (P5-T17) : un propriétaire règle, avec sa clé, le délai de blocage du bot après un changement de compte (1 à 168 heures, 24 par défaut) et quand l'accord d'une deuxième personne est demandé (toujours, changements à risque par défaut, changements à risque sauf si un administrateur ou un propriétaire publie, jamais) ; resserrer vaut tout de suite, assouplir attend 24 heures, dit avant de signer ; un compte bloqué ne règle rien ; un administrateur annule sans clé ce qui attend ; chaque changement laisse une ligne au journal et prévient par email les administrateurs et les propriétaires ; qui peut publier seul un changement à risque relance aussi le bot sans deuxième administrateur ; tant que rien n'est enregistré, le réglage du serveur vaut.
+- **F-ADMIN-3** (ADR 0028) : le nom de l'outil, son logo et sa couleur sont ceux de l'organisation. Sans réglage, « Waqf Support ».
+  - **AC-ADMIN-3-1** (P2-T35) : le nom enregistré s'affiche dans les emails, les pages publiques, la connexion et l'outil, et « Waqf Support » n'y apparaît plus ; un email déjà en file garde son nom.
+- **F-ADMIN-4** (ADR 0028) : tous les réglages s'atteignent depuis une seule page, rangés par sujet, avec leur état. Des profils (seul, petite équipe, équipe avec contrôle) les remplissent d'un geste, après avoir montré ce qui change.
+  - **AC-ADMIN-4-1** (P2-T36) : avec le profil « seul », un propriétaire sans autre compte fait chaque geste de l'outil sans l'accord d'une autre personne ; appliquer un profil ne supprime ni ne ferme rien.
+- **F-ADMIN-5** (ADR 0028) : la réception et l'envoi d'une boîte peuvent passer par deux fournisseurs. L'écran dit l'état de chaque boîte et essaie la connexion ; un mot de passe n'est jamais montré.
+  - **AC-ADMIN-5-1** (P2-T38) : une boîte dont l'envoi a son identifiant et son secret envoie avec eux et reçoit avec les siens ; l'essai nomme ce qui échoue (connexion, mot de passe, dossier) sans rien envoyer à un contact.
+- **F-ADMIN-6** (ADR 0028) : une première mise en route guide le premier propriétaire. Les réglages, sans aucun secret, s'exportent et s'importent.
 - **F-ADMIN-2** : **journal d'audit** consultable et exportable, chaîné par hachage et exporté chaque jour vers un stockage immuable (Object Lock).
 - **F-GDPR-1** : durées de rétention appliquées par un job au moins quotidien (valeurs par défaut dans SECURITY.md §7).
 - **F-GDPR-2** : registre des traitements (tenu par l'association, hors de l'outil) et politique de confidentialité publiée. L'association saisit ses informations dans l'application (nom, adresse, contact, hébergeur, messagerie, sauvegardes) ; l'outil fournit le texte en FR, AR et EN, avec les durées en vigueur. Rien n'est en ligne tant que tout n'est pas rempli.
