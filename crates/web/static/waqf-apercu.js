@@ -1,5 +1,5 @@
 // Aperçu du bot (P5-T9, P5-T7), dans son cadre isolé : il ne peut pas demander une autre langue lui-même (ni session, ni appel). Il dit à
-// l'éditeur laquelle a été choisie, et les blocs de l'écran montré ; l'éditeur lui dit quel bloc montrer (`waqf-editeur.js`). Rien d'autre.
+// l'éditeur laquelle a été choisie, et les blocs de l'écran montré ; l'éditeur lui dit quel bloc montrer (`waqf-editeur.js`). Et Échap ; rien d'autre.
 "use strict";
 {
   document.addEventListener("click", (event) => {
@@ -26,6 +26,8 @@
     delete document.documentElement.dataset.suit;
     for (const screen of document.querySelectorAll(".ecran")) screen.tabIndex = -1;
   }, true);
+  // Sur le site inventé (`waqf-site.js`), Échap ferme la fenêtre, comme sur un vrai site ; l'éditeur l'ignore.
+  addEventListener("keydown", (event) => event.key === "Escape" && !event.isComposing && parent.postMessage("waqf-fermer", "*"));
   addEventListener("hashchange", tell);
   addEventListener("message", ({ source, data }) => {
     if (source === parent && typeof data === "string") show(data);
