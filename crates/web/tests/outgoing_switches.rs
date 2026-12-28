@@ -78,7 +78,13 @@ async fn get(app: &Router, path: &str, cookie: &str) -> R<(StatusCode, String, S
 }
 
 /// Enregistre `sending` ; `canary` : la case est cochée.
-async fn save(app: &Router, who: &str, version: i64, sending: &str, canary: bool) -> R<(StatusCode, String)> {
+async fn save(
+    app: &Router,
+    who: &str,
+    version: impl std::fmt::Display,
+    sending: &str,
+    canary: bool,
+) -> R<(StatusCode, String)> {
     let (_, set, html) = get(app, "/login", who).await?;
     let cookie = set.split(';').next().ok_or("pas de cookie")?;
     let after = html.split(r#"<meta name="csrf-token" content=""#).nth(1).ok_or("pas de jeton")?;
@@ -125,6 +131,8 @@ async fn ac_p2_t37_sending_switch_applies_without_restart() -> R {
         (1, "replies_acks", true, on(Sending::RepliesAndAcks, true)),
         (2, "off", false, NOTHING),
     ] {
+        // Une version illisible n'est jamais celle de la base.
+        assert_eq!(save(&app, &owner, "illisible", sending, canary).await?.0, StatusCode::CONFLICT);
         let (status, html) = save(&app, &owner, version, sending, canary).await?;
         assert!(status == StatusCode::OK && html.contains("Réglages enregistrés."), "{sending} : {html}");
         assert_eq!(live.outgoing(), now, "{sending}");
