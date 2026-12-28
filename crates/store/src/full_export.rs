@@ -228,6 +228,21 @@ pub const TABLES: &[Table] = &[
         insert: "INSERT INTO public.drafts AS t OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_record(NULL::public.drafts, $1::jsonb) RETURNING to_jsonb(t) = $1::jsonb",
     },
     Table {
+        name: "ai_runs",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.ai_runs t",
+        insert: "INSERT INTO public.ai_runs AS t OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_record(NULL::public.ai_runs, $1::jsonb) RETURNING to_jsonb(t) = $1::jsonb",
+    },
+    Table {
+        name: "ai_drafts",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.ai_drafts t",
+        insert: "INSERT INTO public.ai_drafts AS t OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_record(NULL::public.ai_drafts, $1::jsonb) RETURNING to_jsonb(t) = $1::jsonb",
+    },
+    Table {
+        name: "ai_run_sources",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.ai_run_sources t",
+        insert: "INSERT INTO public.ai_run_sources AS t OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_record(NULL::public.ai_run_sources, $1::jsonb) RETURNING to_jsonb(t) = $1::jsonb",
+    },
+    Table {
         name: "responses",
         open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.responses t",
         insert: "INSERT INTO public.responses AS t OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_record(NULL::public.responses, $1::jsonb) RETURNING to_jsonb(t) = $1::jsonb",

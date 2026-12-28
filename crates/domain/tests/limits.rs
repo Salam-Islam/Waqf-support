@@ -524,6 +524,14 @@ fn ac_p2_t13_full_copy_limits() {
     assert_eq!(limits::FULL_EXPORT_ORPHAN_AFTER.as_secs(), 120);
 }
 
+/// P6-T5b2 : passages de l'IA en attente et durées de garde ; le texte part avec les brouillons, bien avant la trace.
+#[test]
+fn ac_p6_t5_run_limits() {
+    assert_eq!(limits::AI_RUNS_OPEN_MAX, 20);
+    assert_eq!(limits::AI_RUN_OPEN_MAX_AGE.as_secs(), 86_400);
+    assert_eq!(limits::AI_RUN_KEEP.as_secs(), 31_536_000);
+}
+
 /// P1-T23c : le HTML des emails mis en page, 2 Mio par page.
 #[test]
 fn ac_p1_t23_letters_budget_is_two_mebibytes() {

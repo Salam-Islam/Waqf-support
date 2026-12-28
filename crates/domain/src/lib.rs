@@ -1,6 +1,7 @@
 //! Cœur pur du produit : règles, états et décisions. Aucune I/O, aucune horloge, aucun aléa.
 
 pub mod ack;
+pub mod ai_run;
 pub mod article;
 pub mod article_feedback;
 pub mod article_image;
@@ -78,9 +79,9 @@ pub use conversation_number::{
 pub use display_name::{DisplayName, DisplayNameError};
 pub use email::{EmailAddress, EmailError};
 pub use ids::{
-    AgentId, ArticleId, ArticleImageId, BotListId, BotOpId, BotReportId, BulletinId, CatalogueItemId, CollectionId,
-    ContactId, ConversationId, IdError, ListEntryId, MailboxId, MessageId, ResponseId, RuleId, TagId, TagProposalId,
-    TeamId,
+    AgentId, AiRunId, ArticleId, ArticleImageId, BotListId, BotOpId, BotReportId, BulletinId, CatalogueItemId,
+    CollectionId, ContactId, ConversationId, IdError, ListEntryId, MailboxId, MessageId, ResponseId, RuleId, TagId,
+    TagProposalId, TeamId,
 };
 pub use locale::{Locale, LocaleError};
 pub use role::Role;

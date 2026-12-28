@@ -20,7 +20,7 @@ pub const KARIM_CONV: &str = "0190a8f0-0000-7000-8000-0000000000d2";
 pub const SHAS: [&str; 7] = ["01", "02", "a1", "a2", "a3", "04", "f1"];
 
 /// Nadia : fiche complète, deux adresses (dont une non vérifiée), une demande avec un message reçu, une réponse, une
-/// note, un brouillon, un fichier joint, une pièce jointe (et sa copie), métadonnées email, outbox et registre d'envoi ;
+/// note, un brouillon, un brouillon de l'IA, un fichier joint, une pièce jointe (et sa copie), métadonnées email, outbox et registre d'envoi ;
 /// un brut refusé de son adresse ; une idée dans une liste sans demande, avec son adresse ; un message écrit par elle dans la demande de Karim. Karim : même chose, en plus court.
 pub const SEED: &str = "
 INSERT INTO agents (id, email, display_name, role) VALUES ('0190a8f0-0000-7000-8000-0000000000a1', 'admin@example.org', 'Admin', 'admin');
@@ -81,6 +81,13 @@ INSERT INTO attachments (message_id, blob_sha256, filename, sniffed_mime, size_b
 INSERT INTO drafts (conversation_id, agent_id, body, base_version, updated_at) VALUES
   ('0190a8f0-0000-7000-8000-0000000000d1', '0190a8f0-0000-7000-8000-0000000000a1', 'nadia-brouillon', 0, now()),
   ('0190a8f0-0000-7000-8000-0000000000d2', '0190a8f0-0000-7000-8000-0000000000a1', 'karim-brouillon', 0, now());
+INSERT INTO ai_runs (id, conversation_id, message_id, requested_by, requested_at, lang, started_at, finished_at, model, rules_version, proposal)
+  SELECT id, conversation_id, message_id, '0190a8f0-0000-7000-8000-0000000000a1', now(), 'fr', now(), now(), 'm', 1, 'answer' FROM (VALUES
+    ('0190a8f0-0000-7000-8000-000000000501'::uuid, '0190a8f0-0000-7000-8000-0000000000d1'::uuid, '0190a8f0-0000-7000-8000-0000000002e1'::uuid),
+    ('0190a8f0-0000-7000-8000-000000000502', '0190a8f0-0000-7000-8000-0000000000d2', '0190a8f0-0000-7000-8000-0000000002e8'),
+    ('0190a8f0-0000-7000-8000-000000000503', '0190a8f0-0000-7000-8000-0000000000d2', '0190a8f0-0000-7000-8000-0000000002e4')) AS run (id, conversation_id, message_id);
+INSERT INTO ai_drafts (run_id, body) VALUES ('0190a8f0-0000-7000-8000-000000000501', 'nadia-ia'),
+  ('0190a8f0-0000-7000-8000-000000000502', 'nadia-ia-chez-karim'), ('0190a8f0-0000-7000-8000-000000000503', 'karim-ia');
 INSERT INTO reply_files (conversation_id, agent_id, message_id, blob_sha256, filename, sniffed_mime, size_bytes, created_at) VALUES
   ('0190a8f0-0000-7000-8000-0000000000d1', '0190a8f0-0000-7000-8000-0000000000a1', '0190a8f0-0000-7000-8000-0000000002f1',
    decode(repeat('f1', 32), 'hex'), 'nadia-facture.pdf', 'application/pdf', 10, now());

@@ -1,0 +1,28 @@
+//! P6-T5b2 : mots fermés d'un passage de l'IA. La base refuse tout autre mot : les deux listes doivent rester égales.
+
+use std::collections::BTreeSet;
+
+use domain::ai_run::{Proposal, Reason};
+use domain::{AiRunId, IdError};
+
+/// Chaque raison se relit, et la base n'en connaît pas d'autre.
+#[test]
+fn ac_p6_t5_reasons_match_the_database() {
+    let sql = include_str!("../../store/migrations/0161_ai_runs.sql");
+    let list = sql.split("reason IN (").nth(1).and_then(|rest| rest.split(')').next()).unwrap_or_default();
+    let known: BTreeSet<&str> = list.split(',').map(|word| word.trim().trim_matches('\'')).collect();
+    assert_eq!(known, Reason::ALL.map(Reason::as_str).into());
+    for reason in Reason::ALL {
+        assert_eq!(Reason::parse(reason.as_str()), Some(reason));
+    }
+    assert_eq!(Reason::parse("autre"), None);
+    assert!(sql.contains("proposal IN ('answer', 'question')"));
+    assert_eq!([Proposal::Answer, Proposal::Question].map(Proposal::as_str), ["answer", "question"]);
+}
+
+#[test]
+fn ac_p6_t5_run_id_read_back() {
+    let id = "0190a8f0-0000-7000-8000-0000000000e1";
+    assert_eq!(AiRunId::parse(id).map(|id| id.as_uuid().to_string()), Ok(id.to_owned()));
+    assert_eq!(AiRunId::parse("x"), Err(IdError::Malformed));
+}
