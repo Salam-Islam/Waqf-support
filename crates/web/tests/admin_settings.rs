@@ -887,6 +887,9 @@ async fn ac_p5_t17_loosening_confirmed_then_cancelled() -> R<()> {
     assert!(!html.contains("Il faudra toujours deux personnes"), "{html}");
     assert!(html.contains("Une personne qui publie seule") && !html.contains("celui-ci le remplace"), "{html}");
     assert!(html.contains(r#"data-purpose="sensitive_settings""#) && html.contains(r#"id="settings-bot""#), "{html}");
+    let html = confirm("24", "risky").await?.1;
+    assert!(html.contains(r#"id="settings-bot""#), "jamais enregistrées, les mêmes valeurs se confirment : {html}");
+    assert!(!html.contains("Une personne qui publie seule") && !html.contains("Il faudra toujours deux"), "{html}");
     let html = confirm("24", "always").await?.1;
     assert!(html.contains("<td>24 heures</td><td>24 heures</td><td>pas de changement</td>"), "{html}");
     assert!(!html.contains("commencera") && !html.contains("Une personne qui publie seule"), "{html}");
