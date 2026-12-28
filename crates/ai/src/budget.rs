@@ -322,6 +322,6 @@ mod tests {
     #[test]
     fn ac_p6_t9_input_cap_never_binds_before_the_others() {
         let budget = DailyBudget::for_profile(&Profile::local(), 3, 100);
-        assert_eq!(budget, DailyBudget { calls: 3, input_tokens: 24_000, output_tokens: 100 });
+        assert_eq!(budget, DailyBudget { calls: 3, input_tokens: 72_000, output_tokens: 100 });
     }
 }
