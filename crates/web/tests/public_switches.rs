@@ -173,6 +173,9 @@ async fn ac_p2_t37_switch_applies_without_restart() -> R {
     assert_eq!(get(&app, form, "").await?.0, StatusCode::NOT_FOUND);
     let (saved, html) = post_form(&app, FORM, &owner, &OPEN).await?;
     assert_eq!(saved, StatusCode::OK, "{html}");
+    // Dit dans la partie enregistrée, pas dans l'autre.
+    let (help, own) = html.split_once(r#"<section id="formulaire">"#).ok_or("partie")?;
+    assert!(own.contains("Réglages enregistrés.") && !help.contains("Réglages enregistrés."), "{html}");
     assert!(html.contains(r#"&lt;script src="https://support.example.org/w/v1/button.js" defer&gt;"#), "{html}");
     let (status, headers, html) = get(&app, form, "").await?;
     assert_eq!(status, StatusCode::OK);
@@ -236,6 +239,8 @@ async fn ac_p2_t37_file_value_kept_until_first_save() -> R {
     let (_, html) = post_form(&first, HELP, &owner, &[("help_version", "1"), ("help", "off")]).await?;
     assert!(html.contains("Aucun changement"), "{html}");
     assert_eq!(post_form(&first, FORM, &owner, &[("form_version", "0")]).await?.0, StatusCode::OK);
+    let unread = OPEN.map(|(name, value)| (name, if name == "form_version" { "illisible" } else { value }));
+    assert_eq!(post_form(&first, FORM, &owner, &unread).await?.0, StatusCode::CONFLICT);
     let restarted = app(&pool, true)?;
     // La relecture, faite au démarrage et chaque minute par les tâches ; ici, par la page.
     get(&restarted, PAGE, &owner).await?;
