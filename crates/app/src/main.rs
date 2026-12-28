@@ -1056,6 +1056,37 @@ async fn audit_anchor(
     Exit::Stopped
 }
 
+type Copies = jobs::full_export::Copies<store::blobs::FsBlobStore>;
+
+/// Copies complètes demandées par le propriétaire (P2-T13d) : la file, une demande à la fois, et de quoi les écrire dans
+/// `<blob_dir>/exports`. `None` sans `blob_dir` lisible. Le journal d'audit est joint si le secret du rôle de lecture est là.
+fn full_copies(
+    config: &Config,
+    pool: &sqlx::PgPool,
+) -> Result<Option<(tokio::sync::mpsc::Sender<store::full_copies::Order>, Copies)>> {
+    let Some(dir) = &config.blob_dir else { return Ok(None) };
+    let Ok(blobs) = store::blobs::FsBlobStore::open(dir) else {
+        tracing::error!("copies complètes : blob_dir illisible, aucune n'est possible");
+        return Ok(None);
+    };
+    let journal = match optional_secret("db_ro_password")? {
+        Some(_) => {
+            let key = store::audit::AuditExportKey::derive_from_hex(&secret("ip_hash_key")?)?;
+            Some((read_only_pool(config)?, key))
+        }
+        None => None,
+    };
+    let (send, orders) = tokio::sync::mpsc::channel(1);
+    let orders = Arc::new(tokio::sync::Mutex::new(orders));
+    let (pool, root) = (pool.clone(), dir.join(store::full_copies::FOLDER));
+    Ok(Some((send, Copies { pool, journal, blobs, root, free: store::full_export::free_bytes, orders })))
+}
+
+/// Tâche `copie_complete`, jusqu'à l'arrêt.
+async fn copy_everything(copies: Copies, mut pause: StopPause) -> Exit {
+    jobs::full_export::run(copies, &web::SystemClock, &mut pause).await
+}
+
 /// Vérifie un email d'empreinte reçu (`audit-check`) contre le journal en service.
 async fn audit_check(config: &Config, head: &store::audit_anchor::Head) -> Result<store::audit_anchor::Verification> {
     let ro = read_only_pool(config)?;
@@ -1734,6 +1765,14 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         let start = move |pause| wake_snoozed(pool.clone(), live.clone(), pause);
         tasks.push(("reveil", spawn_supervised("reveil", start, pause.clone())));
     }
+    let copies = match full_copies(&config, &jobs_pool)? {
+        Some((send, copies)) => {
+            let start = move |pause| copy_everything(copies.clone(), pause);
+            tasks.push(("copie_complete", spawn_supervised("copie_complete", start, pause.clone())));
+            Some(send)
+        }
+        None => None,
+    };
     let changes = store::realtime::Changes::default();
     {
         let (pool, changes) = (jobs_pool.clone(), changes.clone());
@@ -1783,7 +1822,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     check_bot_reader(bot, reports.is_some())?;
     let clock = Arc::new(web::SystemClock);
     let shared = web::Shared { changes, service: Some(live) };
-    let options = web::Options { blobs, reports, help, contact_form, form_ground, bot, bot_second };
+    let options = web::Options { blobs, reports, help, contact_form, form_ground, bot, bot_second, copies };
     let app = web::router_with_tasks(settings, pool, clock, Arc::new(health), shared, options)?;
     let listen = config.listen;
     let listener = tokio::net::TcpListener::bind(listen).await.context("écoute impossible")?;
@@ -3157,6 +3196,29 @@ mod tests {
         let error = refused.err().map(|error| error.to_string()).unwrap_or_default();
         assert!(error.contains("blob_dir"), "{error}");
         assert!(!dir.exists());
+        Ok(())
+    }
+
+    /// P2-T13d2 : pas de copie complète sans un dossier de fichiers lisible ; avec lui, la tâche tourne jusqu'à l'arrêt.
+    #[tokio::test]
+    async fn ac_p2_t13_full_copies_need_the_blob_folder() -> anyhow::Result<()> {
+        let (pool, _db) = testkit::db::fresh().await.map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let (mut config, _, _, _) = parse_config(include_str!("../../../deploy/staging/config.toml"))?;
+        config.blob_dir = None;
+        assert!(super::full_copies(&config, &pool)?.is_none());
+        let dir = std::env::temp_dir().join(format!("copies-completes-{}", std::process::id()));
+        config.blob_dir = Some(dir.clone());
+        assert!(super::full_copies(&config, &pool)?.is_none(), "dossier absent : le service démarre quand même");
+        std::fs::create_dir_all(&dir)?;
+        std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+        let (send, copies) = super::full_copies(&config, &pool)?.ok_or_else(|| anyhow::anyhow!("dossier lisible"))?;
+        assert_eq!(copies.root, dir.join("exports"));
+        assert!(copies.journal.is_none(), "sans le secret du rôle de lecture, la copie se fait sans le journal");
+        drop(send);
+        let (_stop, stopped) = tokio::sync::watch::channel(false);
+        let pause = super::StopPause { stop: stopped, beats: super::Heartbeats::default(), beat: None };
+        assert_eq!(super::copy_everything(copies, pause).await, super::Exit::Stopped);
+        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 
