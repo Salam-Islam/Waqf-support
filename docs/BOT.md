@@ -295,6 +295,10 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
   dire à l'éditeur (`waqf-apercu.js`), qui recharge le cadre dans cette langue, au premier écran, comme après chaque geste : l'éditeur n'accepte de lui qu'un code de langue déjà proposé au-dessus. Les images encore privées sont écrites dans la page (8 Mio en
   tout, chaque apparition comptée, leur description au-delà) ; quatre aperçus se préparent à la fois. Les fichiers `/static/`, publics, répondent `Access-Control-Allow-Origin: *`, sans quoi leur empreinte ne se
   vérifie pas depuis cette origine.
+- **Existe** (P5-T5e, `GET /bot/site?lang=&version=`, `web::bot_site`, mêmes droits que l'aperçu) : la page d'accueil d'un site inventé, son bouton
+  « Aide » et la fenêtre du bot, en ordinateur ou en téléphone. La fenêtre est le cadre isolé de l'aperçu, avec `flow=visitor` : le parcours
+  que suivrait un visiteur de cette page (canal site, chemin `/`), par la même décision que la page publique (`bot_page::meets`) et parmi les langues servies, choisi à nouveau quand il change de langue. La page elle-même ne porte aucun texte du bot. Différences avec un vrai
+  site : la fenêtre ouvre le bot sans passer par l'accueil du cadre, une phrase remplace le formulaire, et la langue une fois choisie se change par celles du site, pas dans la fenêtre.
 - La page publique `/demo` du site d'essai montre un site fictif avec le bouton, dans trois langues ; elle ne charge que le bot d'exemple et ne
   crée aucune demande. **Existe** (P5-T4d, `web::contact_page::demo`) : 404 sans `bot_source = "example"` et `widget_enabled`. Le cadre ouvert
   depuis elle remplace le formulaire par une page sans champ ni script d'envoi.
