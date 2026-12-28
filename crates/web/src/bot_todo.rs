@@ -111,7 +111,7 @@ fn review(tr: &i18n::Tr<'_>, standing: Standing, last: Option<(Timestamp, String
     let day = |at: Timestamp| tr.day(&date(at.as_unix_micros()));
     let says = match standing {
         Standing::Off => return None,
-        Standing::First => tr.msg("bot-review-first"),
+        Standing::First => String::new(),
         Standing::Next(at) => tr.with("bot-review-next", day(at)),
         Standing::Due(since, _) => tr.with("bot-review-due", day(since)),
     };
@@ -142,7 +142,8 @@ struct TodoPage<'a> {
     open: Vec<Line>,
     answered: Vec<Line>,
     error: Option<&'static str>,
-    done: bool,
+    /// Ce qui vient d'être fait.
+    done: Option<&'static str>,
 }
 
 async fn list(
@@ -150,7 +151,7 @@ async fn list(
     headers: &HeaderMap,
     principal: &Principal,
     refused: Option<(StatusCode, &'static str)>,
-    done: bool,
+    done: Option<&'static str>,
 ) -> Response {
     let Ok(cap) = can_follow_bot(principal) else { return not_found() };
     let read = async {
@@ -207,7 +208,9 @@ pub(crate) async fn todo(
     headers: HeaderMap,
     RawQuery(query): RawQuery,
 ) -> Response {
-    list(&state, &headers, &principal, None, parameter(query.as_deref(), "done").is_some()).await
+    let said = [("done", "bot-todo-done"), ("reviewed", "bot-review-saved")];
+    let done = said.into_iter().find(|(name, _)| parameter(query.as_deref(), name).is_some());
+    list(&state, &headers, &principal, None, done.map(|(_, key)| key)).await
 }
 
 /// Où en est la revue, et la dernière.
@@ -217,7 +220,10 @@ async fn standing(
     cap: &CanFollowBot,
 ) -> Result<(Standing, Option<(Timestamp, String)>), ReadError> {
     let last = bot_reviews::last(conn, cap).await?;
-    let at = last.as_ref().map(|(at, _)| *at);
+    let at = match &last {
+        Some((at, _)) => Some(*at),
+        None => bot_reviews::first_online(conn, cap).await?,
+    };
     Ok((bot_reviews::every(conn).await?.standing(at, state.clock.now())?, last))
 }
 
@@ -242,7 +248,7 @@ pub(crate) async fn reviewed(State(state): State<AppState>, Signed { principal, 
     let Ok(cap) = can_edit_bot(&principal) else { return not_found() };
     let done = async { bot_reviews::done(&mut *state.pool.acquire().await?, &cap, state.clock.now()).await };
     match done.await {
-        Ok(()) => no_store([("HX-Redirect", "/bot/todo#revue")].into_response()),
+        Ok(()) => no_store([("HX-Redirect", "/bot/todo?reviewed=1")].into_response()),
         Err(error) => internal(&error),
     }
 }
@@ -258,14 +264,14 @@ pub(crate) async fn settle(
     let Ok(id) = BotReportId::parse(&id) else { return not_found() };
     let Some(outcome) = ReportOutcome::parse(&field(&form, "outcome")) else {
         let refused = Some((StatusCode::UNPROCESSABLE_ENTITY, "bot-todo-invalid"));
-        return list(&state, &headers, &principal, refused, false).await;
+        return list(&state, &headers, &principal, refused, None).await;
     };
     let done =
         async { bot_reports::settle(&mut *state.pool.acquire().await?, &cap, id, outcome, state.clock.now()).await };
     match done.await {
         Ok(()) => no_store([("HX-Redirect", "/bot/todo?done=1")].into_response()),
         Err(ReportError::Gone) => {
-            list(&state, &headers, &principal, Some((StatusCode::CONFLICT, "bot-todo-settled")), false).await
+            list(&state, &headers, &principal, Some((StatusCode::CONFLICT, "bot-todo-settled")), None).await
         }
         Err(error) => internal(&error),
     }

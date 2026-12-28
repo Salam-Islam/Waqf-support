@@ -27,7 +27,7 @@ impl ReviewEvery {
         self.0
     }
 
-    /// Où en est la revue. `last` : la dernière faite.
+    /// Où en est la revue. `last` : la dernière faite, sinon la première mise en ligne ; `None` : rien n'a encore été mis en ligne.
     pub fn standing(self, last: Option<Timestamp>, now: Timestamp) -> Result<Standing, TimestampError> {
         if self.0 == 0 {
             return Ok(Standing::Off);
@@ -51,7 +51,7 @@ impl ReviewEvery {
 pub enum Standing {
     /// L'organisation n'en veut pas.
     Off,
-    /// Aucune revue encore.
+    /// Rien à relire encore.
     First,
     /// La prochaine, à partir de cette date.
     Next(Timestamp),

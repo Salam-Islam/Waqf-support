@@ -469,7 +469,7 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
   Une réponse réservée aux agents ou archivée n'entre dans aucune de ces listes. Un texte de la bibliothèque qui ne se lit plus est dit, jamais compté « à jour ». **Existe** (P5-T8b3a) : les écrans à
   regarder, ceux de la page des chiffres sur quatre semaines (§11), sauf un chiffre douteux. **Existe** (P5-T8b3b, `bot::review`,
   `store::bot_reviews`) : la revue du bot, en bas de la page. Qui modifie le bot (D10) la dit faite ; qui le suit lit la dernière et la prochaine. L'organisation
-  règle l'intervalle (30 jours sans choix, de 7 à 366, ou jamais). À 7 puis 14 jours de retard, la page et le menu de l'éditeur le rappellent. Une
+  règle l'intervalle (30 jours sans choix, de 7 à 366, ou jamais). Sans revue encore, le délai court depuis la première mise en ligne. À 7 puis 14 jours de retard, la page et le menu de l'éditeur le rappellent. Une
   deuxième « Revue faite » dans l'heure ne compte pas. Une petite équipe n'est pas rappelée à l'ordre sur son nombre de personnes (ADR 0028).
 - **Vocabulaire** : thème, sujet, réponse, changement en attente, version en ligne, mettre en ligne, clé d'accès. Les mots « nœud », « arbre »,
   « orphelin », « brouillon », « fiche » et les noms techniques des rôles n'apparaissent pas à l'écran (un test le vérifie). Messages en phrases

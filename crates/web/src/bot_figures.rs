@@ -338,8 +338,10 @@ impl Recent {
 
     /// Les écrans à regarder d'abord et pourquoi, ou la phrase qui dit pourquoi on ne sait pas.
     pub(crate) fn to_look_at(&self, graph: &Graph, tr: &i18n::Tr<'_>) -> Result<Vec<(BlockId, String)>, &'static str> {
-        if let Err(why) = &self.0 {
-            return Err(why);
+        let (_, read) = self.0.as_ref().map_err(|why| *why)?;
+        // Un import a renuméroté les blocs : aucun chiffre ne se rattache, ce n'est pas « rien à regarder ».
+        if read.renumbered && read.weeks.iter().all(|week| week.counts.is_empty()) {
+            return Err("layer-figures-imported");
         }
         Ok(self.watched(graph).iter().map(|watched| (watched.block, why(tr, watched))).collect())
     }

@@ -31,6 +31,15 @@ pub async fn last(conn: &mut PgConnection, _cap: &CanFollowBot) -> Result<Option
     last.map(|(at, by)| Ok((Timestamp::from_unix_micros(at).map_err(|_| RepoError::Corrupt)?, by))).transpose()
 }
 
+/// La première mise en ligne : sans revue, le délai se compte de là.
+pub async fn first_online(conn: &mut PgConnection, _cap: &CanFollowBot) -> Result<Option<Timestamp>, RepoError> {
+    let first: Option<i64> =
+        sqlx::query_scalar("SELECT (extract(epoch FROM min(created_at)) * 1000000)::bigint FROM bot_versions")
+            .fetch_one(conn)
+            .await?;
+    first.map(Timestamp::from_unix_micros).transpose().map_err(|_| RepoError::Corrupt)
+}
+
 /// Enregistre une revue (`bot.review.done`). Une autre vient d'être faite (double clic, collègue) : elle suffit.
 pub async fn done(conn: &mut PgConnection, cap: &CanEditBot, now: Timestamp) -> Result<(), ReportError> {
     let mut tx = conn.begin().await?;

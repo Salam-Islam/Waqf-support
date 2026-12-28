@@ -1067,6 +1067,8 @@ async fn ac_p5_t8_figures_layer_says_what_is_missing() -> R {
     let html = staff(&app, &cookie, "/bot?layer=figures").await?;
     assert!(html.contains("Un import a eu lieu depuis la mise en ligne") && layer(&html, 2).is_none(), "{html}");
     assert!(!staff(&app, &cookie, "/bot/flows").await?.contains("Sur 4 semaines"));
+    let html = staff(&app, &cookie, "/bot/todo").await?;
+    assert!(html.contains("<h2>Écrans à regarder</h2>\n<p>Un import a eu lieu"), "pas « rien à regarder » : {html}");
     let html = staff(&app, &cookie, "/bot?version=live&layer=figures").await?;
     assert_eq!(layer(&html, 2).map(|(_, text)| text), Some("100 visites · 100 sans suite".to_owned()));
     // Une panne des chiffres seuls : le dessin et la liste restent.
@@ -1377,9 +1379,19 @@ async fn ac_p5_t8_monthly_review_of_the_bot() -> R {
     assert!(html.contains("n’a encore été faite") && !html.contains("Revue faite"), "un agent lit : {html}");
     assert_eq!(send(&app, &cookie, "/bot/todo/review", "").await?.0, StatusCode::NOT_FOUND);
     sqlx::query("UPDATE agents SET role = 'admin'").execute(&pool).await?;
-    assert!(staff(&app, &cookie, "/bot/todo").await?.contains(">Revue faite</button>"));
+    // Jamais faite : comptée depuis la première mise en ligne, trois semaines plus tôt au moins.
+    sqlx::query("UPDATE service_settings SET bot_review_days = 7").execute(&pool).await?;
+    let html = staff(&app, &cookie, "/bot/todo").await?;
+    assert!(html.contains(">Revue faite</button>") && html.contains("Plus de 14 jours de retard"), "{html}");
+    assert!(staff(&app, &cookie, "/bot").await?.contains("Revue du bot : Plus de 14 jours"));
+    sqlx::query("UPDATE service_settings SET bot_review_days = NULL").execute(&pool).await?;
     let (status, to, _) = send(&app, &cookie, "/bot/todo/review", "").await?;
-    assert_eq!((status, to.as_str()), (StatusCode::OK, "/bot/todo#revue"));
+    assert_eq!((status, to.as_str()), (StatusCode::OK, "/bot/todo?reviewed=1"));
+    assert!(
+        staff(&app, &cookie, &to)
+            .await?
+            .contains("role=\"status\" tabindex=\"-1\" autofocus>Revue du bot enregistrée.")
+    );
     let html = part(&staff(&app, &cookie, "/bot/todo").await?).ok_or("revue")?;
     assert!(
         html.contains("La prochaine revue est à faire à partir du") && html.contains("Dernière revue le"),
