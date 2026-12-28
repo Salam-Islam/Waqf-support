@@ -6,6 +6,7 @@
 //! `app agent-reset --email <adresse> [chemin/config.toml]` ferme tous les accès d'un compte et affiche un lien d'une heure ;
 //! `app mailbox-send-mode --address <adresse> parallel [--force]|live [chemin/config.toml]` coupe ou rallume l'envoi des réponses
 //! d'une boîte (marche parallèle, P2-T10a) ;
+//! `app import-all --from <dossier> [chemin/config.toml]` remet un export complet dans une base neuve (P2-T13c) ;
 //! `app images-retry [chemin/config.toml]` remet en attente les images que le service `render`, en panne, n'a pas copiées ;
 //! `app migrate [--bootstrap <superutilisateur>] [chemin/config.toml]` joue les migrations (P0-T9b, ARCHITECTE §8).
 //! Ce fichier ne contient jamais de secret (ARCHITECTURE §10) :
@@ -479,6 +480,29 @@ async fn images_retry(config: &Config) -> Result<u64> {
     Ok(count)
 }
 
+/// Import d'un export complet (P2-T13c) dans la base neuve de ce serveur : les données en `migrator`, propriétaire des
+/// tables, la ligne d'audit sous le rôle de l'application. La ligne rendue ne porte que des nombres.
+async fn import_all(config: &Config, dir: &Path) -> Result<String> {
+    let blob_dir =
+        config.blob_dir.as_deref().context("blob_dir absent de la configuration : où ranger les fichiers ?")?;
+    let blobs = store::blobs::FsBlobStore::open(blob_dir).context("stockage des fichiers illisible")?;
+    let now = Timestamp::from_unix_micros(i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros())?)?;
+    let options = database_options(config, "migrator_password")?.username("migrator");
+    let mut conn = PgConnection::connect_with(&options).await.context("connexion de migrator à la base impossible")?;
+    let mut app = PgConnection::connect_with(&database_options(config, "db_password")?)
+        .await
+        .context("connexion de l'application à la base impossible")?;
+    let cap = domain::authz::CanImportEverything::for_server_command();
+    let done =
+        store::full_import::import(&mut conn, &mut app, &blobs, &cap, dir, now).await.context("import refusé")?;
+    tracing::info!(rows = done.rows, files = done.files, missing = done.missing, held = done.held, "données importées");
+    Ok(format!(
+        "import terminé : {} ligne(s), {} fichier(s), {} déjà absent(s) à l'export ; {} envoi(s) en attente arrêté(s), ils \
+         ne partiront pas ; boîtes en marche parallèle : aucune réponse ne part avant « mailbox-send-mode … live »",
+        done.rows, done.files, done.missing, done.held
+    ))
+}
+
 /// Au démarrage : rôle superutilisateur ou propriétaire refusé. Base injoignable : on démarre quand même, `/readyz`
 /// répond 503 tant qu'elle ne l'est pas, et le pool de l'application revérifie le rôle à chaque nouvelle connexion.
 async fn check_role_at_startup(options: PgConnectOptions) -> Result<()> {
@@ -746,6 +770,11 @@ async fn settle_unknown(
     Exit::Stopped
 }
 
+/// Un envoi en cours s'arrête quand l'outil s'arrête, ou quand l'écran ne le permet plus (P2-T37b).
+fn halts(stopping: bool, allowed: bool) -> bool {
+    stopping || !allowed
+}
+
 /// Envoi des réponses (P1-T9b2b) : une ligne de l'outbox à la fois, jusqu'à `OUTBOX_BATCH_MAX` par cycle, puis une pause.
 /// Les annonces d'équipe (P5-T14e1b) partent dans la même boucle, avant les réponses : une alerte de
 /// sécurité n'attend pas une boîte lente (leur alerte est dans `jobs::notices`).
@@ -782,7 +811,7 @@ async fn send_replies(
             verdict.clear();
             return;
         }
-        let quiet = || stop.stopping() || !live.serves_team();
+        let quiet = || halts(stop.stopping(), live.serves_team());
         let notices = jobs::notices::run_batch(&pool, &origin, &prefix, &open, &web::SystemClock, quiet);
         let (timed, sent) = jobs::pass_log::watch(Task::Notices, notices).await;
         match sent {
@@ -793,7 +822,7 @@ async fn send_replies(
             }
         }
         // Relu avant chaque email : éteindre à l'écran arrête l'envoi tout de suite. Les baux échus, eux, sont toujours classés.
-        let stopping = || stop.stopping() || off();
+        let stopping = || halts(stop.stopping(), !off());
         let replies =
             jobs::outbox::run_batch(&pool, keys.signer(), &prefix, blobs.as_ref(), &open, &web::SystemClock, stopping);
         let (timed, sent) = jobs::pass_log::watch(Task::Sending, replies).await;
@@ -833,7 +862,7 @@ async fn send_acks(
         if !live.outgoing().acks() {
             return;
         }
-        let (signer, stopping) = (keys.signer(), || stop.stopping() || !live.outgoing().acks());
+        let (signer, stopping) = (keys.signer(), || halts(stop.stopping(), live.outgoing().acks()));
         if let Err(error) =
             jobs::ack::run_batch(&pool, signer, &prefix, &links, &open, &web::SystemClock, stopping).await
         {
@@ -907,7 +936,7 @@ async fn process(
     // Un email effacé, stocké dans une base restaurée, n'est pas traité avant le rejeu des effacements.
     let processing = async {
         // De même avant la première lecture des réglages : éteints par défaut, les accusés en attente seraient annulés.
-        if erasure.wait(&mut pause).await && known(&live, &pool, &mut pause).await {
+        if known(&erasure, &live, &pool, &mut pause).await {
             jobs::processing::run(&pool, &blobs, settings, &web::SystemClock, &mut pause).await;
         }
     };
@@ -922,9 +951,12 @@ async fn process(
     Exit::Stopped
 }
 
-/// Attend que les réglages aient été lus en base une fois ; `false` : l'arrêt est demandé.
-async fn known(live: &Live, pool: &sqlx::PgPool, pause: &mut StopPause) -> bool {
+/// Attend le rejeu des effacements, puis que les réglages aient été lus en base une fois ; `false` : l'arrêt est demandé.
+async fn known(erasure: &jobs::erasure::Verdict, live: &Live, pool: &sqlx::PgPool, pause: &mut StopPause) -> bool {
     use jobs::reception::Pause;
+    if !erasure.wait(pause).await {
+        return false;
+    }
     while live.is_held() {
         let Err(error) = live.reload(pool).await else { break };
         tracing::warn!(%error, "traitement des emails en attente : réglages non lus");
@@ -1223,6 +1255,7 @@ const USAGE: &str = "usage : app [config.toml] | app bootstrap-admin --email <ad
                      | app mailbox-send-mode --address <adresse> parallel [--force]|live [config.toml] \
                      | app migrate [--bootstrap <superutilisateur>] [config.toml] \
                      | app contact-export --contact <identifiant>|--email <adresse ou -> --out <dossier> [config.toml] \
+                     | app import-all --from <dossier> [config.toml] \
                      | app images-retry [config.toml] \
                      | app audit-check <ligne> <empreinte> [config.toml] \
                      | app bot-first-version --languages <fr,ar,…> --digest <empreinte relue> [config.toml]";
@@ -1237,6 +1270,7 @@ enum Command {
     MailboxSendMode(String, SendMode, Waiting),
     /// Sans contact : l'adresse se lit sur l'entrée standard.
     ContactExport(Option<Who>, PathBuf),
+    ImportAll(PathBuf),
     Migrate,
     MigrateBootstrap(String),
     AuditCheck(store::audit_anchor::Head),
@@ -1285,6 +1319,12 @@ fn parse_args(args: &[String]) -> Result<(Command, PathBuf)> {
                     _ => anyhow::bail!(USAGE),
                 };
                 (Command::ContactExport(who, PathBuf::from(dir)), rest)
+            }
+            _ => anyhow::bail!(USAGE),
+        },
+        [command, rest @ ..] if command == "import-all" => match rest {
+            [flag, dir, rest @ ..] if flag == "--from" && !dir.starts_with('-') => {
+                (Command::ImportAll(PathBuf::from(dir)), rest)
             }
             _ => anyhow::bail!(USAGE),
         },
@@ -1480,6 +1520,12 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
             logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
             let who = who.map_or_else(|| email_from(std::io::stdin().lock()), Ok)?;
             let line = contact_export(&config, &who, &conversation_prefix, dir).await?;
+            writeln!(std::io::stdout(), "{line}").context("résultat non affiché")?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        Command::ImportAll(ref dir) => {
+            logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
+            let line = import_all(&config, dir).await?;
             writeln!(std::io::stdout(), "{line}").context("résultat non affiché")?;
             return Ok(ExitCode::SUCCESS);
         }
@@ -2288,6 +2334,118 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn ac_p2_t37_sending_halts_when_asked_or_switched_off() {
+        assert!(!super::halts(false, true));
+        assert!(super::halts(true, true) && super::halts(false, false) && super::halts(true, false));
+    }
+
+    /// P2-T37b : la tâche des accusés n'en prend aucun quand l'écran ne laisse partir que les réponses, et les prend sinon.
+    #[tokio::test]
+    async fn ac_p2_t37_ack_task_follows_the_screen() -> anyhow::Result<()> {
+        use domain::outgoing::{Ground, Outgoing, Sending};
+        let (pool, _db) = testkit::db::fresh().await.map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        sqlx::raw_sql(
+            "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, enabled)
+             VALUES ('aide@example.org', 'r.example.org', '127.0.0.1', 1, '127.0.0.1', 1, 'mailbox-absente', true);
+             WITH k AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id),
+                  c AS (INSERT INTO conversations (subject, contact_id, mailbox_id, channel, status, status_since)
+                        SELECT 'Accusé', k.id, b.id, 'email', 'open', now() FROM k, mailboxes b RETURNING id, contact_id),
+                  m AS (INSERT INTO messages (conversation_id, kind, body_text, author_contact_id)
+                        SELECT id, 'inbound', 'Salam', contact_id FROM c RETURNING id)
+             INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, not_before, next_attempt_at)
+             SELECT 'ack_email', 'ack:' || id, '{}', id, 'nadia@example.net', now() - interval '1 minute', now() - interval '1 minute' FROM m",
+        )
+        .execute(&pool)
+        .await?;
+        let origin = "https://support.example.org".to_owned();
+        let taken = async || -> sqlx::Result<bool> {
+            let sql = "SELECT attempts > 0 OR send_error IS NOT NULL OR dead_at IS NOT NULL FROM outbox";
+            sqlx::query_scalar(sql).fetch_one(&pool).await
+        };
+        for (sending, leaves) in [(Sending::Replies, false), (Sending::RepliesAndAcks, true)] {
+            let ground = Ground { start: Outgoing { sending, canary: false }, lock: None, origin: origin.clone() };
+            let live = super::Live::new(super::ServiceSettings::default()).with_ground(ground);
+            let (stop, stopped) = tokio::sync::watch::channel(false);
+            let pause = super::StopPause { stop: stopped, beats: super::Heartbeats::default(), beat: None };
+            let key = mail::reply::ReplyKey::from_hex("0f".repeat(32).as_bytes(), "reply_key")?;
+            let task = tokio::spawn(super::send_acks(
+                pool.clone(),
+                std::env::temp_dir(),
+                std::sync::Arc::new(mail::reply::ReplyKeys::new(key, None)),
+                domain::ConversationPrefix::parse("WS")?,
+                (origin.clone(), live),
+                pause,
+            ));
+            let mut tries = 0;
+            while tries < if leaves { 100 } else { 5 } && !taken().await? {
+                tries += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            }
+            assert_eq!(taken().await?, leaves, "{sending:?}");
+            stop.send(true)?;
+            assert_eq!(task.await?, super::Exit::Stopped);
+        }
+        Ok(())
+    }
+
+    /// P2-T37b : le contrôle d'« Envoyés » n'ouvre la boîte que si l'outil sert l'équipe ; il attend tant que rien n'est réglé.
+    #[tokio::test]
+    async fn ac_p2_t37_sent_check_waits_for_the_choice() -> anyhow::Result<()> {
+        use domain::outgoing::{Ground, Outgoing, Sending};
+        use std::os::unix::fs::PermissionsExt;
+        let (pool, _db) = testkit::db::fresh().await.map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        sqlx::query(
+            "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, enabled,
+                                    sent_copy, sent_folder)
+             VALUES ('aide@example.org', 'r.example.org', '127.0.0.1', $1, '127.0.0.1', 1, 'mailbox-aide', true, 'server', 'Sent')",
+        )
+        .bind(i32::from(server.local_addr()?.port()))
+        .execute(&pool)
+        .await?;
+        sqlx::raw_sql(
+            "INSERT INTO agents (email, display_name, role) VALUES ('o@example.org', 'O', 'owner');
+             WITH k AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id),
+                  c AS (INSERT INTO conversations (subject, contact_id, mailbox_id, channel, status, status_since)
+                        SELECT 'Contrôle', k.id, b.id, 'email', 'open', now() FROM k, mailboxes b RETURNING id),
+                  m AS (INSERT INTO messages (conversation_id, kind, body_text, author_agent_id, delivery)
+                        SELECT c.id, 'public_reply', 'Bonjour', a.id, 'failed' FROM c, agents a RETURNING id)
+             INSERT INTO outbox (kind, idempotency_key, payload, message_id, attempts, send_error, dead_at)
+             SELECT 'send_email', 'send_email:' || id, '{}', id, 1, 'unknown_result', now() - interval '1 hour' FROM m",
+        )
+        .execute(&pool)
+        .await?;
+        let secrets = std::env::temp_dir().join(format!("waqf-sent-check-{}", std::process::id()));
+        std::fs::create_dir_all(&secrets)?;
+        std::fs::write(secrets.join("mailbox-aide"), "invente")?;
+        std::fs::set_permissions(secrets.join("mailbox-aide"), std::fs::Permissions::from_mode(0o600))?;
+        for (start, opens) in [(Sending::Off, false), (Sending::Replies, true)] {
+            let start = Outgoing { sending: start, canary: false };
+            let ground = Ground { start, lock: None, origin: "https://support.example.org".to_owned() };
+            let live = super::Live::new(super::ServiceSettings::default()).with_ground(ground);
+            assert_eq!(live.serves_team(), opens);
+            let (stop, stopped) = tokio::sync::watch::channel(false);
+            let pause = super::StopPause { stop: stopped, beats: super::Heartbeats::default(), beat: None };
+            let key = mail::reply::ReplyKey::from_hex("0f".repeat(32).as_bytes(), "reply_key")?;
+            let task = tokio::spawn(super::settle_unknown(
+                pool.clone(),
+                (secrets.clone(), None),
+                std::sync::Arc::new(mail::reply::ReplyKeys::new(key, None)),
+                domain::ConversationPrefix::parse("WS")?,
+                live,
+                pause,
+            ));
+            let wait = std::time::Duration::from_secs(if opens { 20 } else { 1 });
+            // La connexion est refermée aussitôt : seul compte que la tâche soit venue.
+            assert_eq!(tokio::time::timeout(wait, server.accept()).await.is_ok(), opens, "{start:?}");
+            stop.send(true)?;
+            assert_eq!(task.await?, super::Exit::Stopped);
+        }
+        std::fs::remove_dir_all(secrets)?;
+        Ok(())
+    }
+
     /// P2-T37b : l'arrêt d'urgence est une seule ligne ; accusés et formulaire laissés au fichier n'empêchent pas de démarrer.
     #[test]
     fn ac_p2_t37_emergency_stop_is_one_line() -> anyhow::Result<()> {
@@ -2319,11 +2477,16 @@ mod tests {
         let mut pause = super::StopPause { stop: stopped, beats: super::Heartbeats::default(), beat: None };
         live.hold();
         assert!(!live.outgoing().acks());
-        assert!(super::known(&live, &pool, &mut pause).await && live.outgoing().acks());
+        let erasure = jobs::erasure::Verdict::default();
+        erasure.set(&Ok(jobs::erasure::Pass::default()));
+        assert!(super::known(&erasure, &live, &pool, &mut pause).await && live.outgoing().acks());
         let mute = sqlx::postgres::PgPoolOptions::new().connect_lazy("postgres://127.0.0.1:1/absente")?;
         live.hold();
         stop.send(true)?;
-        assert!(!super::known(&live, &mute, &mut pause).await, "arrêt demandé, rien de lu : rien n'est traité");
+        let stopped = super::known(&erasure, &live, &mute, &mut pause).await;
+        assert!(!stopped, "arrêt demandé, rien de lu : rien n'est traité");
+        let before = jobs::erasure::Verdict::default();
+        assert!(!super::known(&before, &live, &pool, &mut pause).await, "effacements pas encore rejoués");
         Ok(())
     }
 
@@ -2940,6 +3103,22 @@ mod tests {
             &["contact-export", "--nom", id, "--out", "d"],
             &["contact-export", "--contact", id, "--vers", "d"],
             &["contact-export", "--contact", id, "--out", "--force"],
+        ] {
+            assert!(parse_args(&args(bad)).is_err(), "{bad:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p2_t13_import_command_line() -> anyhow::Result<()> {
+        let parsed = parse_args(&args(&["import-all", "--from", "/imports/e", "c.toml"]))?;
+        assert_eq!(parsed, (Command::ImportAll("/imports/e".into()), "c.toml".into()));
+        for bad in [
+            &["import-all"][..],
+            &["import-all", "--from"],
+            &["import-all", "/imports/e"],
+            &["import-all", "--out", "/imports/e"],
+            &["import-all", "--from", "--force"],
         ] {
             assert!(parse_args(&args(bad)).is_err(), "{bad:?}");
         }

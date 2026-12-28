@@ -1,6 +1,7 @@
 # ADR 0018 — IA : un port unique au format compatible OpenAI, modèle local d'abord
 
-- Statut : accepté (16 décembre 2026, choix du propriétaire après le banc d'essai du même jour).
+- Statut : accepté (16 décembre 2026, choix du propriétaire après le banc d'essai du même jour). Raisonnement (point 2) coupé au départ et
+  réglable, contexte de 24 k jetons au lieu de 8 : ADR 0029.
 - Remplace : les « modèles par défaut » de l'ADR 0005 (Claude Haiku, Sonnet et Opus) et le fournisseur par défaut d'AI §5 (Bedrock EU).
   Le reste de l'ADR 0005 est inchangé : aucun outil, sortie JSON vérifiée par du code (V1 à V10).
 

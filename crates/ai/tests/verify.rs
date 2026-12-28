@@ -7,9 +7,10 @@ mod tests {
     use ai::profile::Profile;
     use ai::redact::{Redacted, redact};
     use ai::verify::{Asked, Blocked, HandoffReason, Outcome, verify};
+    use domain::article::ArticleVersion;
     use domain::response::AllowedLinks;
     use domain::source::SourceId;
-    use domain::{Locale, ResponseId};
+    use domain::{ArticleId, Locale, ResponseId};
     use proptest::prelude::*;
     use serde_json::{Value, json};
 
@@ -69,6 +70,17 @@ mod tests {
         check(&reply(text)).err()
     }
 
+    /// V12 (ADR 0029) : ni une réponse ni une question au contact n'annonce une action de l'équipe, même en gras.
+    #[test]
+    fn ac_p6_t2_promise_blocked() {
+        let promise = format!("{GOOD} Nous avons **supprimé** votre don.");
+        assert_eq!(blocked(&promise), Some(Blocked::Promise));
+        let asks = with(with(reply(""), "answer_markdown", Value::Null), "decision", json!("ask_clarification"));
+        let asks = |text: &str| check(&with(asks.clone(), "clarifying_question", json!(text))).err();
+        assert_eq!(asks("Nous avons annulé votre don. Quel est votre téléphone ?"), Some(Blocked::Promise));
+        assert_eq!(asks("Bonjour, quel est le modèle de votre téléphone ?"), None);
+    }
+
     /// Le nom du contact, remis à la place de son repère, compte aussi pour les gardes.
     #[test]
     fn ac_p6_t5_guards_read_the_restored_name() {
@@ -102,6 +114,35 @@ mod tests {
             panic!("refusé")
         };
         assert_eq!(draft.sources(), [id(ID), id(OTHER)]);
+    }
+
+    /// Deux sections d'un article sont deux sources : un extrait se vérifie dans celle qu'il cite, jamais dans l'article sans numéro.
+    #[test]
+    fn ac_p6_t2_quote_checked_in_the_cited_section() {
+        let article = |section| SourceId::Article {
+            id: ArticleId::parse(ID).unwrap(),
+            version: ArticleVersion::new(1).unwrap(),
+            section: Some(section),
+        };
+        let sources = [
+            SentSource { id: article(2), text: SOURCE.to_owned() },
+            SentSource { id: article(12), text: "Montez le volume du boîtier.".to_owned() },
+        ];
+        let allowed = AllowedLinks::parse(&["example.org/aide"]).unwrap();
+        let (profile, lang, question) = (Profile::local(), Locale::parse("fr").unwrap(), question());
+        let asked = Asked { profile: &profile, lang, question: &question, sources: &sources, allowed: &allowed };
+        let cites = |source: String| {
+            verify(
+                &with(reply(GOOD), "citations", json!([{ "source_id": source, "quote": QUOTE }])).to_string(),
+                &asked,
+            )
+        };
+        let Ok(Outcome::Answer(draft)) = cites(format!("{ID}#2")) else { panic!("refusé") };
+        assert_eq!(draft.sources(), [article(2)]);
+        assert_eq!(cites(format!("{ID}#12")), Err(Blocked::FakeQuote));
+        for unknown in [ID.to_owned(), format!("{ID}#1"), format!("{ID}#3")] {
+            assert_eq!(cites(unknown), Err(Blocked::UnknownSource));
+        }
     }
 
     /// Un brouillon ne porte qu'un lien vers la liste blanche : ni image, ni adresse nue, ni autre site.

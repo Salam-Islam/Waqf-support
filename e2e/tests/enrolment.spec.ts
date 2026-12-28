@@ -1025,6 +1025,81 @@ test("ac_p1_t19_local_time_and_long_message_e2e", async ({ browser }, info) => {
   await context.close();
 });
 
+test("ac_p1_t23_messages_read_like_a_chat_e2e", async ({ browser }, info) => {
+  // P1-T23 : contact au début de la ligne, équipe et notes à la fin (miroir en arabe), chaque bulle à la largeur de son
+  // texte ; « ••• » est à côté de la bulle sans prendre de ligne, et un seul clic montre l'email d'origine.
+  const number = urgentConversation("Lecture en fil");
+  sql(`INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, body_new_text, body_html_clean, created_at)
+       SELECT v.id, 'inbound', v.contact_id, E'Merci.\n\n> cité', 'Merci.', '<p>Merci, en gras</p>', now() - interval '3 minutes'
+       FROM conversations v WHERE v.number = ${number}`);
+  for (const [kind, text] of [["public_reply", "Avec plaisir."], ["internal_note", "Rien à faire."]])
+    sql(`INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, created_at${kind === "public_reply" ? ", delivery" : ""})
+         SELECT v.id, '${kind}', (SELECT id FROM agents ORDER BY created_at LIMIT 1), '${text}', now() - interval '2 minutes'${kind === "public_reply" ? ", 'sent'" : ""}
+         FROM conversations v WHERE v.number = ${number}`);
+  for (const [language, width] of [["fr", 1440], ["ar", 1440], ["fr", 390], ["ar", 390]] as const) {
+    const label = `${language} ${width}`;
+    const { context, tab } = await signedInTab(browser, info, { language, width });
+    await tab.goto(`/c/WS-${number}?view=open`);
+    const thread = (await tab.locator(".thread").boundingBox())!;
+    const bubble = async (text: string) => (await tab.locator(".bubble", { hasText: text }).boundingBox())!;
+    const [them, us, note] = [await bubble("Merci."), await bubble("Avec plaisir."), await bubble("Rien à faire.")];
+    const middle = thread.x + thread.width / 2;
+    const atStart = (box: typeof them) => (language === "ar" ? box.x > middle : box.x + box.width < middle);
+    const atEnd = (box: typeof them) => (language === "ar" ? box.x + box.width < middle : box.x > middle);
+    expect(atStart(them), label).toBe(true);
+    expect(atEnd(us) && atEnd(note), label).toBe(true);
+    const message = tab.locator("article.message", { hasText: "Merci." });
+    const summary = message.locator("details.more > summary");
+    const dots = (await summary.boundingBox())!;
+    expect(dots.y >= them.y && dots.y + dots.height <= them.y + them.height, label).toBe(true);
+    expect(language === "ar" ? dots.x + dots.width <= them.x : dots.x >= them.x + them.width, label).toBe(true);
+    expect(dots.width >= 24 && dots.height >= 24, label).toBe(true);
+    await summary.focus();
+    await tab.keyboard.press("Enter");
+    await expect(tab.frameLocator("article iframe").locator("p").first()).toHaveText("Merci, en gras");
+    await expect(message.locator("details.more pre")).toBeHidden();
+    expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), label).toBe(true);
+    await context.close();
+  }
+});
+
+test("ac_p1_t23_previous_exchanges_in_the_same_thread_e2e", async ({ browser }, info) => {
+  // P1-T23b : l'échange précédent arrive au-dessus sans quitter la demande ; le focus va à son titre, ses heures sont
+  // celles du navigateur, et une relecture de la page le garde.
+  const number = urgentConversation("Échange ouvert");
+  sql(`INSERT INTO conversations (contact_id, channel, subject, status, status_since, status_by_kind, created_at)
+       SELECT contact_id, 'email', 'Échange d''avant', 'resolved', now(), 'system', now() - interval '9 days'
+       FROM conversations WHERE number = ${number}`);
+  sql(`INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, created_at)
+       SELECT p.id, 'inbound', p.contact_id, 'Déjà vu la semaine dernière', p.created_at FROM conversations p
+       JOIN conversations v ON v.contact_id = p.contact_id AND v.number = ${number} WHERE p.subject = 'Échange d''avant'`);
+  for (const [language, width] of [["fr", 1440], ["ar", 390]] as const) {
+    const label = `${language} ${width}`;
+    const { context, tab } = await signedInTab(browser, info, { language, width });
+    await tab.goto(`/c/WS-${number}?view=open`);
+    await expect(tab.getByText("Déjà vu la semaine dernière")).toHaveCount(0);
+    await tab.locator(".avant-plus button").focus();
+    await tab.keyboard.press("Enter");
+    const before = tab.locator(".avant-demande");
+    await expect(before.locator(".bubble")).toHaveText("Déjà vu la semaine dernière");
+    await expect(before.locator("h2")).toBeFocused();
+    await expect(before.locator("h2")).toBeInViewport();
+    await expect(before.locator(".message-meta time")).not.toContainText("UTC");
+    await expect(before.locator(".day")).toHaveCount(1);
+    await expect(tab.locator(".avant-ici")).toBeVisible();
+    await expect(tab.locator(".avant-plus")).toHaveCount(0);
+    expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), label).toBe(true);
+    // Un nouveau message relit la page : l'échange chargé reste.
+    const news = `Nouveau message ${language}`;
+    sql(`INSERT INTO messages (conversation_id, kind, author_contact_id, body_text) SELECT id, 'inbound', contact_id, '${news}'
+         FROM conversations WHERE number = ${number}`);
+    sql(`SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${number}`);
+    await expect(tab.locator(".bubble", { hasText: news })).toBeVisible({ timeout: 15_000 });
+    await expect(before.locator(".bubble")).toHaveCount(1);
+    await context.close();
+  }
+});
+
 /** Libellés des options visibles de la palette, dans l'ordre. */
 const visibleOptions = () =>
   page.locator('#palette [role="option"]:not([hidden]) .palette-label').allTextContents();
@@ -1310,7 +1385,7 @@ test("ac_p1_t6_script_never_executes", async ({ browser }, info) => {
     if (!r.url().startsWith(baseURL)) outside.push(r.url());
   });
   await tab.goto(`/c/WS-${number}`);
-  await tab.getByText("Afficher la mise en forme (HTML)").click();
+  await tab.locator("details.more > summary", { hasText: "Email d'origine" }).click();
   const frame = tab.frameLocator("iframe");
   await expect(frame.locator("p").first()).toHaveText("Salam");
   await frame.getByText("lien").click();
@@ -2928,7 +3003,7 @@ test("ac_p1_t12_insert_response_e2e", async ({ browser }, info) => {
   await expect(palette).toBeHidden();
   await expect(field).toHaveValue("Salam,\nافتح الإعدادات ثم تبويب المواقيت.");
   await expect(field).toBeFocused();
-  await expect(note).toHaveText("Réponse proposée : Modifier ou Écarter, juste dessous"); // P1-T21d1 : la proposition est annoncée
+  await expect(note).toHaveText("Réponse proposée : Modifier ou Écarter"); // P1-T21d1 : la proposition est annoncée
   // Ctrl Z retire l'insertion ; un texte choisi dans le champ est remplacé par la réponse.
   await field.press("Control+z");
   await expect(field).toHaveValue("Salam,\n");
@@ -2945,7 +3020,7 @@ test("ac_p1_t12_insert_response_e2e", async ({ browser }, info) => {
   await expect(palette.getByRole("option", { name: "Accueil du contact" })).toHaveAttribute("aria-selected", "true");
   await tab.keyboard.press("Enter");
   await expect(field).toHaveValue("Bonjour Hafsa, merci pour votre message.");
-  await expect(note).toHaveText("Réponse proposée : Modifier ou Écarter, juste dessous · Pas de traduction dans la langue de la demande. Langue du texte inséré : français");
+  await expect(note).toHaveText("Réponse proposée : Modifier ou Écarter · Pas de traduction dans la langue de la demande. Langue du texte inséré : français");
   // Sans nom du contact, la variable reste vide : l'agent est averti de compléter le texte.
   sql(`UPDATE contacts SET display_name = NULL WHERE id = (SELECT contact_id FROM conversations WHERE number = ${number})`);
   await field.fill("");
@@ -3606,8 +3681,8 @@ test("ac_p1_t21_search_keyboard_and_preview", async ({ browser }, info) => {
   await expect(rows.nth(1)).toHaveClass(/ici/);
   await tab.keyboard.press("ArrowUp");
   await expect(tab.locator("#apercu-open")).toHaveAttribute("href", `/c/WS-${second}`);
-  // Regrouper par personne garde les mots.
-  await tab.getByRole("link", { name: "personne" }).click();
+  // Regrouper par assignation garde les mots.
+  await tab.getByRole("link", { name: "assignation" }).click();
   await expect(tab).toHaveURL(new RegExp(`q=${word}.*by=person`));
   await expect(field).toHaveValue(word);
   // Entrée ouvre la ligne choisie ; Échap sur la page revient à ma file.
@@ -4017,6 +4092,110 @@ test("ac_p1_t22_reply_news_reach_the_note_tab", async ({ browser }, info) => {
   await expect(tab.locator("#onglet-reponse")).not.toHaveAttribute("data-attention", "");
   await expect(tab.locator("#reply-status")).toContainText("La demande a changé");
   await context.close();
+});
+
+test("ac_p1_t22_small_defects_before_the_demo_e2e", async ({ browser }, info) => {
+  // P1-T22j : ce que seul un navigateur montre. Une note enregistrée ne s'affiche pas en rouge, un refus si ; la palette des
+  // réponses types le dit dans son champ ; langue inconnue annoncée comme telle.
+  const number = replyableConversation("Petits défauts");
+  const long = "Abdelkader Benmohammed El Hadj Association des amis de la mosquée";
+  sql(`UPDATE contacts SET display_name = '${long}' WHERE id = (SELECT contact_id FROM conversations WHERE number = ${number})`);
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  const token = (name: string) =>
+    tab.evaluate((name) => {
+      const probe = document.body.appendChild(document.createElement("i"));
+      probe.style.setProperty("color", `var(${name})`);
+      const color = getComputedStyle(probe).color;
+      probe.remove();
+      return color;
+    }, name);
+  await tab.locator("#onglet-note").click();
+  await tab.locator("#note-body").fill("Mosquée rappelée.");
+  await tab.locator(".note-form .note-bas button").click();
+  const status = tab.locator("#note-status");
+  await expect(status).toHaveText("Note ajoutée.");
+  await expect(status.locator("span")).toHaveCSS("color", await token("--fait"));
+  await expect(status).toHaveCSS("color", await token("--alerte"));
+  await tab.locator("#onglet-reponse").click();
+  await tab.locator("#reply-responses").click();
+  const search = tab.locator("#palette-input");
+  await expect(search).toHaveAttribute("placeholder", "Chercher une réponse type…");
+  await expect(search).toHaveAccessibleName("Chercher une réponse type");
+  await tab.keyboard.type("heure pri");
+  await tab.keyboard.press("Enter");
+  // La page relue en fond (une note, un collègue) n'efface pas cet avertissement.
+  const inserted = tab.locator("#reply-insert-note");
+  const said = "Réponse proposée : Modifier ou Écarter · Langue de la demande inconnue. Langue du texte inséré : français";
+  await expect(inserted).toContainText(said);
+  await tab.evaluate(() => {
+    document.addEventListener("htmx:after:swap", (event) => {
+      const ctx = (event as CustomEvent).detail?.ctx;
+      if (ctx?.live && ctx.target?.id === "main") document.body.dataset.relue = "oui";
+    });
+  });
+  sql(`SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${number}`);
+  await expect(tab.locator("body")).toHaveAttribute("data-relue", "oui", { timeout: 15000 });
+  await expect(inserted).toContainText(said);
+  await tab.locator("#reply-body").press("Control+k");
+  await expect(search).toHaveAttribute("placeholder", "Rechercher une action…");
+  await tab.keyboard.press("Escape");
+  await context.close();
+
+  // En arabe, un nom latin trop long perd sa fin, jamais son début : son bloc tient dans la ligne.
+  const arabic = await signedInTab(browser, info, { language: "ar", width: 390 });
+  for (const [uri, name] of [["/inbox?view=open&sort=recent", ".conv-name bdi"], ["/search?q=Petits+d%C3%A9fauts", ".res b bdi"]] as const) {
+    await arabic.tab.goto(uri);
+    const shown = arabic.tab.locator(name).filter({ hasText: long }).first();
+    await expect(shown, uri).toBeVisible();
+    const kept = await shown.evaluate((bdi) => {
+      const line = (bdi.parentElement as HTMLElement).getBoundingClientRect();
+      const box = bdi.getBoundingClientRect();
+      return { cut: bdi.scrollWidth > bdi.clientWidth, inside: box.left >= line.left - 1 && box.right <= line.right + 1 };
+    });
+    expect(kept, uri).toEqual({ cut: true, inside: true });
+    // La page tient dans le téléphone : trop large, elle s'ouvrait en arabe sur un écran vide.
+    expect(await arabic.tab.evaluate(() => document.documentElement.scrollWidth - innerWidth), uri).toBeLessThanOrEqual(0);
+  }
+  await arabic.context.close();
+
+  // Sur un écran large, le nom de l'agent assigné a sa colonne étroite : même règle.
+  const colleague = sql(`INSERT INTO agents (email, display_name, role) VALUES ('nom-long@example.org', 'Abdelkader Benmohammed', 'agent') RETURNING id`);
+  sql(`UPDATE conversations SET assignee_id = '${colleague}' WHERE number = ${number}`);
+  const wide = await signedInTab(browser, info, { language: "ar" });
+  await wide.tab.goto("/search?q=Petits+d%C3%A9fauts");
+  const assigned = wide.tab.locator(".res .q bdi").first();
+  await expect(assigned).toHaveText("Abdelkader Benmohammed");
+  expect(
+    await assigned.evaluate((bdi) => {
+      const [line, box] = [(bdi.parentElement as HTMLElement).getBoundingClientRect(), bdi.getBoundingClientRect()];
+      return box.left >= line.left - 1 && box.right <= line.right + 1;
+    }),
+  ).toBe(true);
+  await wide.context.close();
+  sql(`UPDATE conversations SET assignee_id = NULL WHERE number = ${number}`);
+  sql(`DELETE FROM agents WHERE id = '${colleague}'`);
+
+  // Un lien qui a la forme d'un bouton n'est pas souligné ; les champs d'une langue, dans une annonce, sont l'un sous
+  // l'autre ; chaque `pattern` est compris du navigateur, sinon il ne contrôle rien.
+  const pages = await signedInTab(browser, info, { language: "fr" });
+  await pages.tab.goto("/kb");
+  await expect(pages.tab.locator("#main a.btn-2").first()).toHaveCSS("text-decoration-line", "none");
+  await pages.tab.goto("/kb/bulletins");
+  const fields = pages.tab.locator("form.response-form fieldset").first().locator("input, textarea");
+  const boxes = await fields.evaluateAll((all) => all.map((field) => field.getBoundingClientRect()).map(({ left, top, bottom }) => ({ left, top, bottom })));
+  expect(boxes.length).toBe(3);
+  for (const [at, box] of boxes.entries()) {
+    expect(Math.abs(box.left - boxes[0].left)).toBeLessThan(1);
+    if (at > 0) expect(box.top).toBeGreaterThan(boxes[at - 1].bottom);
+  }
+  for (const uri of ["/admin/tags", "/admin/catalogue"]) {
+    await pages.tab.goto(uri);
+    const patterns = await pages.tab.locator("input[pattern]").evaluateAll((all) => all.map((field) => (field as HTMLInputElement).pattern));
+    expect(patterns.length, uri).toBeGreaterThan(0);
+    for (const pattern of patterns) expect(() => new RegExp(pattern, "v"), `${uri} : ${pattern}`).not.toThrow();
+  }
+  await pages.context.close();
 });
 
 test("ac_p1_t22_overlaid_panel_tells_and_closes", async ({ browser }, info) => {

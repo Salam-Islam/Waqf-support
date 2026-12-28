@@ -118,6 +118,27 @@ pub const RETENTION_PERIOD: Duration = Duration::from_hours(1);
 /// Export complet (P2-T13b) : contenus (emails bruts, fichiers) au plus. Seules leurs empreintes, 32 octets chacune, sont
 /// tenues en mémoire ; au-delà, l'export est refusé en entier, jamais tronqué.
 pub const FULL_EXPORT_FILES_MAX: usize = 1_000_000;
+/// Taille d'un export complet (P2-T13d), au plus ; au-delà, il est refusé en entier.
+pub const FULL_EXPORT_MAX_BYTES: u64 = 200 * 1024 * 1024 * 1024;
+/// Place qui reste toujours libre sur le disque pendant un export : un disque plein arrêterait PostgreSQL.
+pub const FULL_EXPORT_FREE_MIN_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// La place libre est relue à chaque fois que l'export a écrit autant.
+pub const FULL_EXPORT_FREE_CHECK_BYTES: u64 = 64 * 1024 * 1024;
+/// Contenus que le disque ne sait plus lire, au plus : au-delà, c'est le stockage qui est en panne et l'export s'arrête.
+pub const FULL_EXPORT_UNREADABLE_MAX: usize = 100;
+/// Durée de garde d'une copie complète, toutes les données en clair : une protection, pas un réglage.
+pub const FULL_EXPORT_KEEP: Duration = Duration::from_hours(7 * 24);
+/// Ménage des copies complètes, et signe de vie pendant une longue copie.
+pub const FULL_EXPORT_SWEEP_INTERVAL: Duration = Duration::from_mins(1);
+/// Une copie notée en préparation depuis plus longtemps, alors qu'aucune ne s'écrit, n'a plus personne pour la finir.
+pub const FULL_EXPORT_ORPHAN_AFTER: Duration = Duration::from_mins(2);
+/// La page relit l'état d'une copie en préparation.
+pub const FULL_EXPORT_REFRESH_SECS: u64 = 5;
+/// Import complet (P2-T13c) : une ligne d'un fichier, tenue en mémoire. La plus grosse est une image d'article, écrite en
+/// hexadécimal ; au-delà, l'import est refusé en entier.
+pub const FULL_IMPORT_LINE_MAX_BYTES: usize = 256 * MIB;
+/// Le même, pour `manifest.json`.
+pub const FULL_IMPORT_MANIFEST_MAX_BYTES: usize = MIB;
 /// Export des données d'un contact (P2-T8b3) : au-delà d'une borne, l'export est refusé en entier, jamais tronqué. Messages
 /// (et demandes), texte des messages gardé en mémoire, fichiers copiés, et taille totale du dossier.
 pub const CONTACT_EXPORT_MESSAGES_MAX: usize = 20_000;
@@ -844,20 +865,21 @@ pub const AI_DETECTOR_TIMEOUT: Duration = Duration::from_secs(30);
 /// avec raisonnement tenait en 2 500).
 pub const AI_OUTPUT_TOKENS_MAX: u32 = 3_000;
 /// IA : consignes (gabarit et sources) et données d'une requête au modèle, en caractères au plus.
-pub const AI_REQUEST_MAX_CHARS: usize = 12_000;
-/// IA : contexte du modèle (ADR 0018 : 8 k jetons) : consignes, données et sortie ensemble, vérifié à chaque requête.
-pub const AI_CONTEXT_TOKENS: u32 = 8_000;
-/// IA : octets de texte comptés pour un jeton, estimation prudente (3 lettres latines, une lettre arabe et demie) ; à
-/// mesurer sur le modèle choisi (P6-T2).
+pub const AI_REQUEST_MAX_CHARS: usize = 54_000;
+/// IA : contexte du modèle (ADR 0029 : 24 k jetons, pour un sommaire d'environ 250 fiches) : consignes, données et sortie
+/// ensemble, vérifié à chaque requête.
+pub const AI_CONTEXT_TOKENS: u32 = 24_000;
+/// IA : octets de texte comptés pour un jeton, estimation prudente (3 lettres latines, une lettre arabe et demie). Mesuré
+/// avec le découpage de Gemma 4 : 3,7 à 5,1 pour nos textes, 1 pour une suite de chiffres.
 pub const AI_BYTES_PER_TOKEN: usize = 3;
 /// IA : poids d'un jeton dans l'estimation prudente de `ai::context` (une lettre latine pèse 1, une lettre arabe 2, un
 /// chiffre ou un signe 3, et jamais moins que ses octets). Une requête qui pèse `AI_REQUEST_MAX_CHARS` au plus tient donc
 /// aussi dans cette borne en caractères.
 pub const AI_TOKEN_WEIGHT: usize = 3;
-// Requête et réponse au plus, et 1 000 jetons de marge (gabarit de discussion du serveur, écart de l'estimation) ; et une
+// Requête et réponse au plus, et 3 000 jetons de marge (gabarit de discussion du serveur, écart de l'estimation) ; et une
 // requête assemblée, dont le poids majore les octets, passe toujours la vérification de `ai::llm::ChatRequest::new`.
 const _: () = assert!(
-    AI_REQUEST_MAX_CHARS / AI_TOKEN_WEIGHT + AI_OUTPUT_TOKENS_MAX as usize + 1_000 <= AI_CONTEXT_TOKENS as usize
+    AI_REQUEST_MAX_CHARS / AI_TOKEN_WEIGHT + AI_OUTPUT_TOKENS_MAX as usize + 3_000 <= AI_CONTEXT_TOKENS as usize
 );
 const _: () = assert!(AI_REQUEST_MAX_CHARS <= (AI_CONTEXT_TOKENS - AI_OUTPUT_TOKENS_MAX) as usize * AI_BYTES_PER_TOKEN);
 /// IA : question du contact, masquée, en octets UTF-8 au plus ; la suite est coupée et signalée. Un découpeur en jetons
@@ -874,8 +896,30 @@ pub const AI_REDACT_REACH: usize = 5;
 const _: () = assert!(34 * AI_REDACT_REACH <= AI_QUESTION_UNSURE_TAIL_CHARS);
 /// IA (AI §3) : sources données au modèle, au plus (Hit@5).
 pub const AI_SOURCES_MAX: usize = 5;
-/// IA : réponses de la bibliothèque comparées à une question, au plus, les plus récemment vérifiées d'abord.
+/// IA (ADR 0029) : fiches que le modèle choisit dans le sommaire, au plus.
+pub const AI_CHOICE_MAX: usize = 5;
+/// IA : fiches choisies données en entier à la rédaction, au plus ; les suivantes remplacent une fiche retirée entre-temps.
+pub const AI_DRAFT_SOURCES_MAX: usize = 3;
+/// IA : jetons de sortie du choix des fiches, au plus (cinq numéros en JSON).
+pub const AI_CHOICE_OUTPUT_TOKENS: u32 = 60;
+/// IA : début du texte d'une fiche écrit dans sa ligne du sommaire, en caractères au plus.
+pub const AI_SUMMARY_EXCERPT_CHARS: usize = 80;
+/// IA : ligne d'une fiche trop courte pour dire son sujet (« Bonjour, ») : la suivante sert d'extrait.
+pub const AI_SUMMARY_LINE_MIN_CHARS: usize = 25;
+/// IA : mots de suite communs à nos consignes et à un brouillon qui font une consigne recopiée.
+pub const AI_RULES_ECHO_WORDS: usize = 8;
+/// IA : réponses comparées à une question, et fiches lues pour le sommaire, au plus, les plus récemment vérifiées d'abord.
 pub const AI_SOURCES_SCANNED_MAX: usize = 500;
+/// IA (ADR 0025) : article donné en une seule fiche jusqu'à cette taille, en caractères ; au-delà, une fiche par section.
+/// Trois fiches de cette taille en français tiennent d'ordinaire dans le profil local ; pas toujours si le sommaire est plein.
+pub const AI_ARTICLE_WHOLE_MAX_CHARS: usize = 3_000;
+/// IA : une section avec ses introductions et les encadrés de l'article, en caractères au plus ; plus longue, elle n'est
+/// pas une source, et l'équipe le sait. Une section arabe de cette taille peut encore ne pas tenir à côté d'un sommaire plein.
+pub const AI_SECTION_MAX_CHARS: usize = 6_000;
+/// IA : titres qui mènent à une section, réunis, en caractères au plus : ils sont écrits en entier au sommaire.
+pub const AI_SECTION_HEADING_MAX_CHARS: usize = 200;
+/// IA : morceaux d'un article (son introduction, puis un par titre), au plus ; au-delà, l'article n'est pas une source.
+pub const AI_ARTICLE_SECTIONS_MAX: usize = 50;
 /// IA : part de la question (en rareté des mots) qu'une réponse doit contenir pour être une source, en pour cent ; en
 /// dessous, l'IA s'abstient.
 pub const AI_SOURCE_MIN_SHARE_PERCENT: u32 = 30;
@@ -1061,8 +1105,9 @@ pub const AI_OUTPUT_TOKENS_CEILING: u32 = 16_000;
 const _: () = assert!(AI_OUTPUT_TOKENS_CEILING as usize * 8 <= AI_REPLY_MAX_BYTES);
 /// IA : texte masqué en une fois, en caractères, au plus pour le plus gros profil (mémoire et temps du masquage).
 pub const AI_REDACT_CHARS_CEILING: usize = 200_000;
-/// IA : jetons d'entrée qu'un profil doit laisser, au moins ; en dessous, sa sortie est trop grande pour son contexte.
-pub const AI_INPUT_TOKENS_MIN: u32 = 1_000;
+/// IA : jetons d'entrée qu'un profil doit laisser, au moins : consignes, un sommaire utile, une question et la plus longue
+/// fiche (ADR 0029).
+pub const AI_INPUT_TOKENS_MIN: u32 = 10_000;
 /// IA : part du contexte laissée en marge (gabarit de discussion du serveur, écart de l'estimation) : un huitième.
 pub const AI_CONTEXT_MARGIN_DIVISOR: u32 = 8;
 /// IA : nom d'un profil de modèle, en caractères au plus.

@@ -33,7 +33,11 @@ const localize = () => {
   let previous = "";
   let group = null;
   let groupDay = "";
+  let exchange;
   for (const { message, time, at } of entries) {
+    // Chaque échange (P1-T23b) redonne son premier jour sous son titre.
+    if (message.closest(".avant-demande") !== exchange) previous = "";
+    exchange = message.closest(".avant-demande");
     time.textContent = hour.format(at);
     time.title = full.format(at);
     const day = dayOf(at);
@@ -67,5 +71,5 @@ const localize = () => {
 document.addEventListener("DOMContentLoaded", localize);
 document.addEventListener("htmx:after:swap", (event) => {
   const target = event.detail?.ctx?.target;
-  if (target?.id === "main" || target?.matches?.(".entree")) localize();
+  if (target?.id === "main" || target?.matches?.(".entree, .avant-plus")) localize();
 });

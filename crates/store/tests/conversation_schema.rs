@@ -161,7 +161,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 81] = [
+    let more_objects: [(&str, &str, &str); 82] = [
         // Centre d'aide (P4-T1b, 0096) : rien ne se supprime, une version publiée s'ajoute et ne se modifie jamais.
         ("app_rw", "kb_collections", "INSERT SELECT"),
         ("app_rw", "bulletins", "INSERT SELECT"),
@@ -274,6 +274,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "inbound_purges", "INSERT SELECT"),
         // Registre des contacts effacés et contenus à supprimer (P2-T8b, 0091) ; rien pour `app_ro`.
         ("app_rw", "contact_erasures", "INSERT SELECT"),
+        ("app_rw", "full_exports", "INSERT SELECT"),
         ("app_rw", "erasure_blobs", "DELETE INSERT SELECT"),
         // Empreintes des bruts effacés (P2-T8b1-suite, 0094) : boîte IMAP relue après une restauration.
         ("app_rw", "erased_raws", "INSERT SELECT"),
@@ -302,7 +303,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         first_responded_at previous_conversation_id merged_into bulletin_id version updated_at";
     // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
-    let columns: [(&str, &str, &str, String); 57] = [
+    let columns: [(&str, &str, &str, String); 58] = [
         // Un jeton de suivi (P3-T1c, 0104) ne se modifie que pour être révoqué.
         ("app_rw", "tracking_tokens", "UPDATE", "revoked_at".to_string()),
         // Titres et ordre d'une collection (P4-T1c, 0099) : son adresse est fixe.
@@ -433,6 +434,12 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "outbound_emails", "UPDATE", "recipient".to_string()),
         ("app_rw", "inbound_outcomes", "UPDATE", "sender_sha256".to_string()),
         ("app_rw", "contact_erasures", "UPDATE", "listed_at".to_string()),
+        (
+            "app_rw",
+            "full_exports",
+            "UPDATE",
+            "status finished_at failure files missing bytes audit_rows erasures removal removed_at".to_string(),
+        ),
         ("app_rw", "erased_raws", "UPDATE", "listed_at".to_string()),
         ("app_rw", "erasure_followups", "UPDATE", "queued_at".to_string()),
         ("app_rw", "sessions", "UPDATE", "last_seen_at reauth_at reauth_token_hash revoked_at".to_string()),

@@ -249,11 +249,16 @@ fn ac_p6_t5_output_limits_match_doc() {
     assert_eq!((limits::AI_CONFIDENCE_MIN_PERCENT, limits::AI_LANGUAGE_SURE_LETTERS), (60, 40));
 }
 
-/// P6-T2a (AI §3) : sources, mots cherchés, et place de la requête dans le contexte de 8 k jetons du modèle local.
+/// P6-T2a (AI §3) : sources, mots cherchés, et place de la requête dans le contexte du modèle local, sommaire des fiches.
 #[test]
 fn ac_p6_t2_context_limits_match_doc() {
-    assert_eq!((limits::AI_CONTEXT_TOKENS, limits::AI_TOKEN_WEIGHT), (8_000, 3));
+    assert_eq!((limits::AI_CONTEXT_TOKENS, limits::AI_TOKEN_WEIGHT), (24_000, 3));
+    assert_eq!((limits::AI_CHOICE_MAX, limits::AI_DRAFT_SOURCES_MAX, limits::AI_CHOICE_OUTPUT_TOKENS), (5, 3, 60));
+    assert_eq!((limits::AI_SUMMARY_EXCERPT_CHARS, limits::AI_SUMMARY_LINE_MIN_CHARS), (80, 25));
+    assert_eq!((limits::AI_RULES_ECHO_WORDS, limits::AI_INPUT_TOKENS_MIN), (8, 10_000));
     assert_eq!((limits::AI_SOURCES_MAX, limits::AI_SOURCES_SCANNED_MAX), (5, 500));
+    assert_eq!((limits::AI_ARTICLE_WHOLE_MAX_CHARS, limits::AI_SECTION_MAX_CHARS), (3_000, 6_000));
+    assert_eq!((limits::AI_ARTICLE_SECTIONS_MAX, limits::AI_SECTION_HEADING_MAX_CHARS), (50, 200));
     assert_eq!((limits::AI_QUESTION_WORDS_MAX, limits::AI_QUESTION_WORD_MIN_CHARS), (24, 3));
     assert_eq!((limits::AI_QUESTION_MAX_BYTES, limits::AI_QUESTION_UNSURE_TAIL_CHARS), (2_000, 200));
     assert_eq!(limits::AI_REDACT_REACH, 5);
@@ -496,4 +501,24 @@ fn ac_p5_t12_flow_form_limit() {
 #[test]
 fn ac_p5_t6_withdrawals_have_their_own_limit() {
     assert_eq!((limits::BOT_PUBLISH_PER_DAY_MAX, limits::BOT_WITHDRAW_PER_DAY_MAX), (20, 20));
+}
+
+/// P2-T13c : une image d'article (16 Mio) écrite en hexadécimal tient dans une ligne de l'import.
+#[test]
+fn ac_p2_t13_import_line_holds_the_largest_row() {
+    assert_eq!(domain::limits::FULL_IMPORT_LINE_MAX_BYTES, 268_435_456);
+    assert_eq!(domain::limits::FULL_IMPORT_MANIFEST_MAX_BYTES, 1_048_576);
+}
+
+/// P2-T13d : bornes d'une copie complète, et la place qui reste à PostgreSQL.
+#[test]
+fn ac_p2_t13_full_copy_limits() {
+    const GIB: u64 = 1_073_741_824;
+    assert_eq!(limits::FULL_EXPORT_MAX_BYTES, 200 * GIB);
+    assert_eq!(limits::FULL_EXPORT_FREE_MIN_BYTES, 2 * GIB);
+    assert_eq!(limits::FULL_EXPORT_FREE_CHECK_BYTES, GIB / 16);
+    assert_eq!(limits::FULL_EXPORT_UNREADABLE_MAX, 100);
+    assert_eq!(limits::FULL_EXPORT_KEEP.as_secs(), 604_800);
+    assert_eq!(limits::FULL_EXPORT_SWEEP_INTERVAL.as_secs(), 60);
+    assert_eq!(limits::FULL_EXPORT_ORPHAN_AFTER.as_secs(), 120);
 }

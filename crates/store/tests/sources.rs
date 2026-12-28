@@ -101,8 +101,9 @@ async fn find(conn: &mut PgConnection, question: &str, lang: &str) -> R<Vec<Sour
 fn ids(sources: &[Source]) -> Vec<ResponseId> {
     sources
         .iter()
-        .map(|source| match source.id {
-            SourceId::Response(id) => id,
+        .filter_map(|source| match source.id() {
+            SourceId::Response(id) => Some(id),
+            _ => None,
         })
         .collect()
 }
@@ -134,7 +135,7 @@ async fn ac_p6_t2_only_approved_responses_are_sources() -> R {
     assert!(library.ids("rebranchez").await?.is_empty());
     let found = library.find("bouton", "fr").await?;
     assert_eq!(ids(&found), [approved]);
-    assert_eq!(found[0].text.authored(), "Appuyez dix secondes sur le bouton.");
+    assert_eq!(found[0].text(), "Appuyez dix secondes sur le bouton.");
     Ok(())
 }
 
@@ -148,8 +149,8 @@ async fn ac_p6_t2_source_language_choice() -> R {
     let version = async |question: &str, lang: &str| -> R<(String, String, String)> {
         let found = library.find(question, lang).await?;
         let [source] = found.as_slice() else { return Err(format!("{} sources", found.len()).into()) };
-        assert_eq!(source.id, SourceId::Response(id));
-        Ok((source.lang.to_string(), source.title.as_str().to_owned(), source.text.authored()))
+        assert_eq!(source.id(), SourceId::Response(id));
+        Ok((source.lang().to_string(), source.title().to_owned(), source.text().to_owned()))
     };
     let fr = ("fr".to_owned(), "Écran noir".to_owned(), "Débranchez le boîtier.".to_owned());
     assert_eq!(version("boîtier", "ar").await?, fr, "original seul");
@@ -224,7 +225,7 @@ async fn ac_p6_t2_sources_plan_on_full_library() -> R {
     sqlx::query("SET track_functions = 'all'").execute(&mut *conn).await?;
     sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
     let found = find(&mut conn, "réponse faa", "ar").await?;
-    assert_eq!(found.first().map(|s| (s.title.as_str(), s.lang.as_str())), Some(("Réponse faa", "ar")));
+    assert_eq!(found.first().map(|s| (s.title(), s.lang().to_string())), Some(("Réponse faa", "ar".to_owned())));
     sqlx::query("SELECT pg_stat_force_next_flush()").execute(&mut *conn).await?;
     let calls: i64 =
         sqlx::query_scalar("SELECT pg_stat_get_function_calls('public.search_normalize(text)'::regprocedure)")
@@ -233,6 +234,12 @@ async fn ac_p6_t2_sources_plan_on_full_library() -> R {
     // Titre et texte, trois langues, pour les seules réponses de la borne.
     assert_eq!(calls, i64::try_from(limits::AI_SOURCES_SCANNED_MAX * 3 * 2)?);
     assert!(find(&mut conn, "fab", "fr").await?.is_empty(), "au-delà de la borne");
+    // Le sommaire (ADR 0029) dit aussi ce qu'il n'a pas lu. Les 101 premières ont été vérifiées à cet instant ou après.
+    let all = sources::cards(&mut conn, at(60)?, None).await?;
+    assert_eq!((all.cards.len(), all.stale, all.unread), (limits::AI_SOURCES_SCANNED_MAX, 0, 1));
+    let since = Timestamp::from_unix_micros((1_796_205_600 - 101) * 1_000_000)?;
+    let fresh = sources::cards(&mut conn, at(60)?, Some(since)).await?;
+    assert_eq!((fresh.cards.len(), fresh.stale, fresh.unread), (101, limits::AI_SOURCES_SCANNED_MAX - 100, 0));
     let heavy = ('a'..='x').map(|c| format!("conseil{c}")).collect::<Vec<_>>().join(" ");
     let mut times = Vec::new();
     for _ in 0..5 {
@@ -264,6 +271,55 @@ async fn ac_p6_t2_weak_match_is_no_source() -> R {
     let others = "alpha bravo delta golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra";
     assert_eq!(library.ids(&format!("rouge vert bleu {others}")).await?, [id], "trois mots sur dix-neuf");
     assert!(library.ids(&format!("rouge vert bleu {others} tango uniform")).await?.is_empty(), "trois sur vingt et un");
+    Ok(())
+}
+
+/// Fiches du sommaire (ADR 0029) : publiques, actives, vérifiées assez récemment, chacune dans sa langue d'origine, la plus
+/// récemment vérifiée d'abord ; les dépassées sont comptées. Avec les droits de l'application.
+#[tokio::test]
+async fn ac_p6_t2_summary_cards_are_public_and_fresh() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let library = Library { pool: &pool, kb: kb(&pool).await? };
+    let add = async |scope, lang, title, at| library.add(scope, lang, title, "Texte de la fiche.", at).await;
+    let old = add(ResponseScope::Public, "fr", "Ancienne", 10).await?;
+    let limit = add(ResponseScope::Public, "ar", "شاشة", 20).await?;
+    let recent = add(ResponseScope::Public, "fr", "Récente", 30).await?;
+    let archived = add(ResponseScope::Public, "fr", "Archivée", 40).await?;
+    add(ResponseScope::Agents, "fr", "Interne", 40).await?;
+    library.revise(recent, "en", (None, Some(1)), Some("Recent"), "Text.").await?;
+    let mut conn = pool.acquire().await?;
+    responses::set_state(&mut conn, Editor::Kb(&library.kb), archived, ResponseState::Archived, at(50)?).await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let all = sources::cards(&mut conn, at(60)?, None).await?;
+    assert_eq!((ids(&all.cards), all.stale), (vec![recent, limit, old], 0));
+    let fresh = sources::cards(&mut conn, at(60)?, Some(at(20)?)).await?;
+    assert_eq!((ids(&fresh.cards), fresh.stale), (vec![recent, limit], 1));
+    let titles: Vec<(String, &str)> = fresh.cards.iter().map(|c| (c.lang().to_string(), c.title())).collect();
+    assert_eq!(titles, [("fr".to_owned(), "Récente"), ("ar".to_owned(), "شاشة")]);
+    Ok(())
+}
+
+/// Fiches choisies : dans l'ordre du choix et la langue demandée ; celle qui a été archivée, réservée aux agents ou dépassée
+/// depuis le sommaire manque.
+#[tokio::test]
+async fn ac_p6_t2_chosen_cards_checked_again() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let library = Library { pool: &pool, kb: kb(&pool).await? };
+    let mut cards = Vec::new();
+    for n in 0..5 {
+        cards.push(library.add(ResponseScope::Public, "fr", "Fiche", "Texte de la fiche.", 10 * n).await?);
+    }
+    library.revise(cards[4], "en", (None, Some(1)), Some("Card"), "Text of the card.").await?;
+    let mut conn = pool.acquire().await?;
+    let asked = |order: &[usize]| order.iter().map(|n| SourceId::Response(cards[*n])).collect::<Vec<_>>();
+    let found = sources::chosen(&mut conn, &asked(&[2, 4, 0, 1, 3]), locale("en")?, at(60)?, None).await?;
+    assert_eq!(ids(&found), [cards[2], cards[4], cards[0], cards[1], cards[3]]);
+    assert_eq!((found[1].title(), found[0].lang()), ("Card", locale("fr")?));
+    responses::set_state(&mut conn, Editor::Kb(&library.kb), cards[2], ResponseState::Archived, at(60)?).await?;
+    responses::set_scope(&mut conn, &library.kb, cards[1], ResponseScope::Agents, false).await?;
+    let found = sources::chosen(&mut conn, &asked(&[2, 4, 0, 1, 3]), locale("fr")?, at(60)?, Some(at(30)?)).await?;
+    assert_eq!(ids(&found), [cards[4], cards[3]]);
+    assert!(sources::chosen(&mut conn, &[], locale("fr")?, at(60)?, None).await?.is_empty());
     Ok(())
 }
 

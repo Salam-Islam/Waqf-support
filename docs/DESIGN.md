@@ -41,9 +41,11 @@ rester utilisable et ne jamais déborder sur un téléphone.
 - Menus (`details[data-menu]`) : « Passer à », « Mettre en pause » et « … » s'ouvrent sous leur bouton ; un choix par ligne, qui
   agit tout de suite. Échap ou un clic à côté ferme ; Échap et un choix refusé rendent le focus au bouton. Un seul menu
   ouvert à la fois. « Passer à » finit par « Remettre dans Libres » quand la demande est à quelqu'un. Sous 48 rem, un menu prend la largeur de l'écran.
-- Conversation (P1-T22b) : tous les messages du même côté, initiales du contact ou du collègue en tête d'une suite (décor, le
-  nom est écrit à côté) ; contact sur ivoire, équipe sur lapis clair, note interne sur safran avec un cadenas et le mot « Note
-  interne ». C'est la seule partie qui défile ; elle s'ouvre sur le dernier message.
+- Conversation (P1-T22b, P1-T23) : un seul fil de discussion. Le contact au début de la ligne, avec ses initiales en tête d'une suite
+  (décor, le nom est écrit à côté) ; l'équipe et les notes à la fin. Chaque bulle a la largeur de son texte (35 rem au plus) ; jours et
+  événements au milieu. Contact sur ivoire, équipe sur lapis clair, note interne sur safran avec un cadenas et le mot « Note
+  interne » ; une réponse annulée est en pointillé, sans fond. C'est la seule partie qui défile ; elle s'ouvre sur le dernier message.
+- Échanges précédents (P1-T23b) : au-dessus de la demande ouverte, chacun sous son titre centré entre deux traits, qui reste en vue pendant la lecture ; « Demande actuelle » marque la reprise. Le fil remonte d'une demi-hauteur pour montrer la fin de l'échange arrivé.
 - Un seul champ (P1-T22b), onglets « Répondre » et « Note interne » (flèches pour passer de l'un à l'autre, `r` et `n`
   directement) : chacun garde son texte. Un message pour la réponse pendant qu'on écrit une note marque l'onglet « Répondre » d'un
   point rouge et il est annoncé. Le destinataire reste écrit au-dessus de la réponse, en entier (une adresse longue a sa ligne).
@@ -60,7 +62,7 @@ rester utilisable et ne jamais déborder sur un téléphone.
   remet le texte et les actions d'avant la première insertion, focus au champ ; taper dans le champ ou Modifier adopte
   le texte (trait plein en 200 ms, curseur à la fin). Ctrl Z jusqu'au texte d'avant vaut Écarter (actions en file
   comprises) ; une frappe pendant la lecture d'une seconde réponse adopte la première, et Écarter, écrit comme une
-  saisie, se rattrape par Ctrl Z. L'insertion est annoncée (« Réponse proposée : Modifier ou Écarter, juste dessous »).
+  saisie, se rattrape par Ctrl Z. L'insertion est annoncée (« Réponse proposée : Modifier ou Écarter »).
   Avec le focus dans le champ, un anneau lapis s'ajoute. « Envoyer » reste le seul bouton
   plein, et reste un geste de la personne.
 - Champ d'ordre (P1-T21d2, CIBLE §7 et §9) : au-dessus de la réponse, un champ à trait (lapis au focus), caché depuis P1-T22b tant que
@@ -292,7 +294,7 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   double filet ni d'étoile aux séparateurs de jour (le motif n'a que quatre places, CIBLE §5).
 - Conversation : un séparateur par jour (« Aujourd'hui » pour le jour courant) ; au-dessus de chaque message, le
   nom de l'auteur, l'heure seule, le canal (message reçu) ou l'état d'envoi (réponse), sans point médian.
-  Deux messages qui se suivent du même auteur, le même jour, sont groupés : le second ne garde que son heure
+  Deux messages qui se suivent du même auteur, le même jour, sont groupés : le second ne garde que son heure, à côté de sa bulle
   (nom masqué par le style ; le script le remontre si le jour local change entre les deux).
 - Heures : le serveur écrit l'heure UTC (affichée telle quelle sans script) ; `waqf-time.js` la remplace par l'heure
   du navigateur, sur 24 heures, et recalcule les séparateurs de jour dans ce fuseau.
@@ -383,8 +385,9 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   sens d'écriture par bloc (`dir="auto"`). Un lien a pour texte son adresse, s'ouvre dans un autre onglet sans
   référent, et n'existe pas dans un message qui porte un avertissement. Au-delà de `MESSAGE_FOLD_LINES` lignes ou de
   `MESSAGE_FOLD_CHARS` caractères, le message est coupé à 15 rem avec « Afficher la suite » (une case à cocher, sans
-  script). Un seul bouton « ••• » ouvre la signature et le message cité (texte brut, jamais mis en forme) et la
-  version HTML isolée.
+  script). Un seul bouton « ••• », à côté de la bulle (P1-T23), ouvre l'email d'origine : la version HTML isolée,
+  puis, plié dessous, le texte brut retiré (signature et message cité, jamais mis en forme) ; ce texte seul s'il n'y a pas de HTML. Il a
+  un fond quand du texte est caché. Une image montrée sous le message n'a plus sa marque « [image: nom] » dans le texte.
 - Icônes : au trait, dans un seul fichier `waqf-icons.svg` servi par l'application et appelé par `<use href>`. Ce
   fichier ne contient ni script, ni style, ni adresse externe. Une icône accompagne un texte ; un bouton réduit à une
   icône (28 px) porte toujours un nom accessible (`aria-label`) et une infobulle. Jamais d'emoji comme repère.

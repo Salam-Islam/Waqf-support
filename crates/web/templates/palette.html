@@ -1,5 +1,5 @@
 <dialog id="palette" class="palette" aria-label='{{ tr.msg("palette-title") }}'>
-<input id="palette-input" type="text" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-activedescendant="" aria-autocomplete="list" aria-label='{{ tr.msg("palette-label") }}' placeholder='{{ tr.msg("palette-label") }}…' autocomplete="off" autocapitalize="off" spellcheck="false">
+<input id="palette-input" type="text" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-activedescendant="" aria-autocomplete="list" aria-label='{{ tr.msg("palette-label") }}' placeholder='{{ tr.msg("palette-label") }}…' data-label='{{ tr.msg("palette-label") }}' data-label-responses='{{ tr.msg("palette-label-responses") }}' autocomplete="off" autocapitalize="off" spellcheck="false">
 <div id="palette-list" role="listbox" aria-label='{{ tr.msg("palette-title") }}'>
 {%- if !nav.actions.is_empty() %}
 <div role="group" id="palette-actions" aria-labelledby="palette-actions-title">

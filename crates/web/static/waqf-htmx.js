@@ -142,6 +142,26 @@
     document.fonts?.ready.then(bottom);
     window.addEventListener("load", bottom, { once: true });
   });
+  // Échange précédent chargé au-dessus (P1-T23b) : le fil garde sa place, remonté d'une demi-hauteur pour montrer la fin de
+  // ce qui arrive. Le focus va au titre de cet échange, car le bouton n'est plus là. Sur un petit écran, c'est la page qui
+  // défile.
+  const scroller = () => {
+    const thread = document.getElementById("fil");
+    return thread && getComputedStyle(thread).overflowY !== "visible" ? thread : document.scrollingElement;
+  };
+  document.addEventListener("htmx:before:swap", (event) => {
+    const ctx = event.detail?.ctx;
+    if (!ctx?.target?.matches?.(".avant-plus")) return;
+    const box = scroller();
+    ctx.fromEnd = box.scrollHeight - box.scrollTop;
+  });
+  document.addEventListener("htmx:after:swap", (event) => {
+    const fromEnd = event.detail?.ctx?.fromEnd;
+    if (fromEnd === undefined) return;
+    const box = scroller();
+    box.scrollTop = box.scrollHeight - fromEnd - box.clientHeight / 2;
+    document.querySelector(".avant-demande h2")?.focus({ preventScroll: true });
+  });
   // Listes « Assignée à » et « Priorité » : rien ne part au changement (WCAG 3.2.2, les flèches du clavier changent la
   // valeur). Le bouton « Enregistrer » n'apparaît que si la valeur diffère de celle d'origine, et se remasque si on y
   // revient. L'origine est l'option marquée par le serveur (`defaultSelected`), relue à chaque fois : un navigateur
@@ -230,7 +250,13 @@
     syncAll();
     const zone = form.getAttribute("hx-target");
     const status = zone ? document.querySelector(zone) : null;
-    if (status instanceof HTMLElement && status.dataset.saved) status.textContent = status.dataset.saved;
+    if (status instanceof HTMLElement && status.dataset.saved) {
+      // Dans son propre élément : une réussite n'a pas la couleur d'un refus (P1-T22j).
+      const saved = document.createElement("span");
+      saved.className = "enregistre";
+      saved.textContent = status.dataset.saved;
+      status.replaceChildren(saved);
+    }
     // Note ajoutée ou réponse envoyée (P1-T20) : le fil est ramené en bas, où elle paraît (avec « Annuler l'envoi »).
     if (form.isConnected && form.matches(".note-form, form.reply")) {
       const area = form.querySelector("textarea");
@@ -357,7 +383,7 @@
   // Versions autour des derniers gestes acceptés, dites par le serveur (`X-Waqf-Version`) : trouvée, puis laissée. Un geste
   // qui trouve la version laissée par le précédent prolonge la suite : tout ce qu'elle couvre vient de cet onglet.
   let around = [NaN, NaN];
-  const LIVE_KEPT_ZONES = ["reply-status", "triage-status", "note-status", "delivery-news", "cancel-expired"];
+  const LIVE_KEPT_ZONES = ["reply-status", "triage-status", "note-status", "reply-insert-note", "delivery-news", "cancel-expired"];
   const replyField = () => document.querySelector("form.reply textarea");
   const replyVersion = (root) => root?.querySelector('form.reply input[name="version"]');
   // Un choix du panneau différent de celui que la page a rendu : pas encore enregistré.

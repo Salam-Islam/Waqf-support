@@ -115,6 +115,35 @@ pub fn new_text(body: &str) -> NewText {
     }
 }
 
+/// Texte à montrer d'un email déjà reçu (P1-T23) : celui gardé à la réception, ou celui que les règles d'aujourd'hui
+/// trouvent s'il est plus court (un en-tête de citation que l'ancienne version laissait). Il reste un début du texte gardé.
+#[must_use]
+pub fn shown_text(body: &str, kept: &str) -> String {
+    match new_text(body) {
+        NewText::Trimmed(new) if kept.starts_with(new.as_str()) => new,
+        NewText::Trimmed(_) | NewText::Whole => kept.to_owned(),
+    }
+}
+
+/// Retire les `[image: nom]` que Gmail écrit dans la version texte à la place d'une image, quand le fichier de ce nom est
+/// montré sous le message : une marque par fichier. Une image sans fichier garde sa marque, seul signe qu'elle existe.
+#[must_use]
+pub fn without_image_marks<'a>(text: &str, files: impl Iterator<Item = &'a str>) -> String {
+    files.fold(text.to_owned(), |text, name| text.replacen(&format!("[image: {name}]"), "", 1))
+}
+
+/// Aperçu d'une ligne : une marque `[image: nom]` y devient le nom du fichier (P1-T23). Une marque coupée par la fin de
+/// l'aperçu perd seulement son début.
+#[must_use]
+pub fn name_images(text: &str) -> String {
+    let mut parts = text.split("[image: ");
+    let mut named = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        named.push_str(&part.replacen(']', "", 1));
+    }
+    named
+}
+
 /// Début du corps écrit par la personne elle-même, sans la citation ni la signature de fin ; vide s'il n'en reste
 /// rien (un email qui ne fait que citer). Sert à ce qui ne doit lire que ses mots, comme la détection de langue.
 #[must_use]

@@ -510,3 +510,47 @@ async fn ac_p1_t7_viewer_page_has_no_sent_files() -> R<()> {
     assert!(!page.contains("plan.pdf") && !page.contains(&sent) && !page.contains("class=\"pj\""));
     Ok(())
 }
+
+/// P1-T23 : l'image montrée sous le message remplace la marque que Gmail écrit dans le texte ; un message fait d'une seule
+/// image n'a pas de bulle vide. Un observateur, qui ne voit aucun fichier, garde la marque.
+#[tokio::test]
+async fn ac_p1_t23_shown_image_replaces_its_mark() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let agent = signed_in(&pool, "agent@example.org", "agent").await?;
+    let viewer = signed_in(&pool, "obs@example.org", "viewer").await?;
+    let (number, m) = request(&pool).await?;
+    let write = |text: &'static str| {
+        sqlx::query("UPDATE messages SET body_text = $2 WHERE id = $1::uuid").bind(m.clone()).bind(text).execute(&pool)
+    };
+    write("Voici [image: photo.png]\n[image: logo.png]").await?;
+    file(&pool, &m, "photo.png", "clean", Some(1), 30).await?;
+    let app = app(&pool, Some(Blobs::with(&[(1, PNG)])))?;
+    let uri = format!("/c/WS-{number}");
+    let page = get(&app, &uri, Some(&agent)).await?.text();
+    let message = article(&page, &m)?;
+    assert!(!message.contains("[image: photo.png]") && message.contains("[image: logo.png]"), "{message}");
+    // La liste à côté nomme l'image, sans la marque.
+    assert!(page.contains("Voici photo.png logo.png"), "{page}");
+    write("[image: photo.png]").await?;
+    let page = get(&app, &uri, Some(&agent)).await?.text();
+    let message = article(&page, &m)?;
+    assert!(!message.contains("class=\"bubble\"") && message.contains("<bdi>photo.png</bdi>"), "{message}");
+    let page = get(&app, &uri, Some(&viewer)).await?.text();
+    assert!(article(&page, &m)?.contains("[image: photo.png]"));
+    // Un email sans texte le dit, même avec un fichier : son contenu est dans la version HTML.
+    write(" ").await?;
+    let page = get(&app, &uri, Some(&agent)).await?.text();
+    assert!(article(&page, &m)?.contains("class=\"bubble\""));
+    // Ce qu'un agent a écrit reste tel quel.
+    write("Le code [image: photo.png]").await?;
+    sqlx::query(
+        "UPDATE messages SET kind = 'internal_note', author_contact_id = NULL, author_agent_id = (SELECT id FROM agents LIMIT 1)
+         WHERE id = $1::uuid",
+    )
+    .bind(&m)
+    .execute(&pool)
+    .await?;
+    let page = get(&app, &uri, Some(&agent)).await?.text();
+    assert!(article(&page, &m)?.contains("Le code [image: photo.png]"));
+    Ok(())
+}

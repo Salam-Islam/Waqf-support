@@ -200,6 +200,9 @@ async fn ac_p2_t37_copied_database_waits_for_the_owner() -> R {
         "{html}"
     );
     assert!(html.contains(r#"value="replies" checked"#), "{html}");
+    let (locked, _) = app(&pool, NOTHING, Some(Lock::Server), "https://copie.example.org")?;
+    let html = get(&locked, PAGE, &owner).await?.2;
+    assert!(html.contains(r#"value="off" checked"#), "sous un verrou, la page montre ce qui part : {html}");
     for sending in ["replies", "off"] {
         assert_eq!(save(&there, &admin, 1, sending, false).await?.0, StatusCode::FORBIDDEN, "{sending}");
     }
@@ -299,5 +302,27 @@ async fn ac_p2_t37_page_tells_what_leaves_and_what_is_missing() -> R {
     save(&app, &owner, 1, "replies_acks", false).await?;
     let ready = get(&app, "/admin/public", &owner).await?.2;
     assert!(!ready.contains("les accusés de réception sont éteints"), "{ready}");
+    Ok(())
+}
+
+/// Chaque choix que la page ferme : ce qui enverrait plus, sans le droit de le faire, ou malgré le serveur.
+#[tokio::test]
+async fn ac_p2_t37_page_closes_only_what_would_send_more() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (owner, admin) = (account(&pool, "owner", 1).await?, account(&pool, "admin", 2).await?);
+    let (off, replies) = (on(Sending::Off, false), on(Sending::Replies, true));
+    for (who, start, lock, closed) in [
+        (&owner, off, None, ""),
+        (&admin, off, None, "replies replies_acks 1"),
+        (&admin, replies, None, "replies_acks"),
+        (&owner, replies, Some(Lock::Server), "replies replies_acks"),
+        (&owner, replies, Some(Lock::Secrets), "replies replies_acks 1"),
+    ] {
+        let html = get(&app(&pool, start, lock, "https://a.example.org")?.0, PAGE, who).await?.2;
+        let inputs =
+            html.split("<input ").filter(|input| input.split('>').next().is_some_and(|tag| tag.contains(" disabled")));
+        let values: Vec<_> = inputs.filter_map(|input| input.split(r#"value=""#).nth(1)?.split('"').next()).collect();
+        assert_eq!(values.join(" "), closed, "{start:?} {lock:?} : {html}");
+    }
     Ok(())
 }

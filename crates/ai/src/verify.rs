@@ -1,4 +1,4 @@
-//! Contrat de sortie du modèle et ses vérifications V1 à V11 (AI §4, P6-T5). Pur : ni réseau, ni base, ni horloge. Rien ne
+//! Contrat de sortie du modèle et ses vérifications V1 à V12 (AI §4, P6-T5). Pur : ni réseau, ni base, ni horloge. Rien ne
 //! l'appelle encore en production.
 //!
 //! Le modèle rend un JSON strict ; ce module en fait une [`Outcome`] seulement si toutes les vérifications passent, sinon
@@ -45,6 +45,8 @@ pub enum Blocked {
     LowConfidence,
     #[error("V11 : repère de masquage inconnu")]
     UnknownTag,
+    #[error("V12 : action annoncée au nom de l'équipe")]
+    Promise,
 }
 
 /// Pourquoi le modèle passe la main.
@@ -191,9 +193,7 @@ fn comparable(text: &str) -> String {
 }
 
 fn find<'a>(sources: &'a [SentSource], id: &str) -> Option<&'a SentSource> {
-    sources.iter().find(|source| match source.id {
-        SourceId::Response(one) => one.as_uuid().to_string().eq_ignore_ascii_case(id),
-    })
+    sources.iter().find(|source| source.id.to_string().eq_ignore_ascii_case(id))
 }
 
 /// V2 et V3 : au moins une citation, chaque source fournie, chaque extrait présent mot pour mot. Rend les sources citées
@@ -221,7 +221,7 @@ fn cited(citations: &[Citation], sources: &[SentSource]) -> Result<(Vec<SourceId
     Ok((ids, times))
 }
 
-/// V4 à V9 et V11, sur le texte encore masqué ; rend le texte avec les valeurs du contact.
+/// V4 à V9, V11 et V12, sur le texte encore masqué ; rend le texte avec les valeurs du contact.
 fn checked(asked: &Asked<'_>, language: Locale, text: &str, times: &[String]) -> Result<String, Blocked> {
     // V4 : les règles d'une réponse écrite par l'équipe (liens nommés vers la liste blanche seulement, aucun signe
     // invisible, ni adresse ni long numéro). Un repère d'adresse web remettrait celle du contact : refusé aussi.
@@ -244,6 +244,9 @@ fn checked(asked: &Asked<'_>, language: Locale, text: &str, times: &[String]) ->
     }
     if guard::mosque_account(text) || guard::mosque_account(shown) {
         return Err(Blocked::MosqueAccount);
+    }
+    if guard::promises(shown) {
+        return Err(Blocked::Promise);
     }
     // Un texte court ne se détecte pas : son écriture, au moins, doit être celle de la langue (si on la connaît).
     let right_to_left = |c: char| ('\u{590}'..='\u{8FF}').contains(&c);
@@ -270,7 +273,7 @@ fn checked(asked: &Asked<'_>, language: Locale, text: &str, times: &[String]) ->
 }
 
 /// Texte tel qu'il s'affiche : gras et libellés sans leurs marques, adresses des liens retirées.
-fn visible(text: &str) -> String {
+pub(crate) fn visible(text: &str) -> String {
     let line = |line: &str| -> String {
         authored_line(line)
             .into_iter()

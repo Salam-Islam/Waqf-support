@@ -396,7 +396,7 @@
               return items.join(", ");
             }
           };
-          if (data.fallback) lines.push(`${responses.dataset.fallback} ${language(String(data.lang))}`);
+          if (data.fallback) lines.push(`${data.unknown ? responses.dataset.unknown : responses.dataset.fallback} ${language(String(data.lang))}`);
           if (data.late) lines.push(`${responses.dataset.late} ${language(String(data.lang))}`);
           if (empty.length > 0) lines.push(`${responses.dataset.missing} ${list(empty)}`);
           // Pour les chiffres de l'équipe : quelle réponse, dans quelle langue, jamais le texte. Un échec ne gêne rien.
@@ -434,6 +434,9 @@
       // Une langue prise aux flèches ne vaut que pour cette ouverture : chaque réponse revient à sa langue d'office.
       for (const option of options) if (option.dataset.pick) choose(option, option.dataset.pick);
       input.value = "";
+      const label = (onlyResponses ? input.dataset.labelResponses : input.dataset.label) ?? "";
+      input.placeholder = `${label}…`;
+      input.setAttribute("aria-label", label);
       filter();
       dialog.showModal();
       input.focus();

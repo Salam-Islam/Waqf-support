@@ -214,10 +214,10 @@ async fn ac_p1_t5_unverified_attach_warning_shown() -> R<()> {
     let n = conversation(&pool, "Horaires", "open", None).await?;
     inbound(&pool, n, "Premier", false, &[], false).await?;
     let (_, before) = get(&app, &format!("/c/WS-{n}"), &cookie).await?;
-    assert_eq!(before.matches("est pas authentifié").count(), 0);
+    assert_eq!(before.matches("Expéditeur non authentifié").count(), 0);
     sqlx::query("UPDATE email_meta SET attached_unverified = true").execute(&pool).await?;
     let (_, body) = get(&app, &format!("/c/WS-{n}"), &cookie).await?;
-    assert_eq!(body.matches("est pas authentifié").count(), 1, "{body}");
+    assert_eq!(body.matches("Expéditeur non authentifié").count(), 1, "{body}");
     Ok(())
 }
 
