@@ -265,7 +265,7 @@ flowchart TB
 | `temps_reel` | toujours | écoute `NOTIFY conv_changed` (demande écrite, email reçu, envoi en échec ou au résultat inconnu) et le diffuse aux flux `/events` des navigateurs (identifiant seul ; « tout relire » après une coupure) ; sans annonce pendant 25 s, vérifie que la base répond encore, sinon change de connexion (ligne `WARN`) |
 | `empreinte_audit` | si `audit_anchor_to` est renseigné (secret `db_ro_password` exigé) | envoie hors du serveur le numéro et l'empreinte de la dernière ligne d'audit |
 | `copie_complete` | si `blob_dir` est lisible | écrit la copie de toutes les données qu'un propriétaire vient de demander (§12) ; chaque minute hors écriture, et avant chaque copie, supprime de `<blob_dir>/exports/` tout ce qui n'est pas la copie prête, et celle-ci au bout de 7 jours ou dès qu'une personne ou un texte du bot est effacé (P2-T13d) |
-| `brouillons_ia` | si `[ai]` est configurée ; ne lit aucun message tant que l'IA est éteinte (`service_settings.ai_on`, éteinte au départ) | prend un par un les brouillons demandés, masque le message, appelle le modèle local et note la proposition ou la raison de son absence (AI §4, P6-T5b2b) ; n'écrit à personne |
+| `brouillons_ia` | si `[ai]` est configurée ; n'appelle pas le modèle tant que l'IA est éteinte (`service_settings.ai_on`, éteinte au départ) | prend un par un les brouillons demandés, masque le message, appelle le modèle local et note la proposition ou la raison de son absence (AI §4, P6-T5b2b) ; n'écrit à personne |
 
 À l'arrêt, chaque lot (`envoi`, `traitement`, `copie_images`) finit l'élément en cours sans commencer le suivant. Les délais courent ensemble : 250 s pour
 `envoi`, 10 s pour les autres tâches, 30 s pour les requêtes web (OPERATIONS, « Arrêt de `app` »).

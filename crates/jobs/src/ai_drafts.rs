@@ -2,10 +2,11 @@
 //! local et note la proposition, ou pourquoi il n'y en a pas. Elle n'écrit à personne : un agent lit, corrige et envoie.
 //!
 //! Le message ne quitte jamais cette tâche sans être masqué (`ai::draft::screen`). Les réglages et la dépense du jour sont
-//! relus en base avant chaque passage. À l'arrêt, l'appel en cours est abandonné : un modèle local peut mettre des minutes. Son
+//! relus en base avant chaque passage ; l'IA éteinte ou la personne effacée en cours de route abandonne aussi l'appel. À l'arrêt, l'appel en cours est abandonné : un modèle local peut mettre des minutes. Son
 //! passage est dit interrompu au tour suivant de la boucle, comme après une panne : cette tâche est la seule à en commencer.
 
 use std::pin::pin;
+use std::time::Duration;
 
 use ai::budget::{DailyBudget, Ledger};
 use ai::context::{ContextError, Nonce};
@@ -20,12 +21,13 @@ use domain::ai_run::{Proposal, Reason, Usage};
 use domain::ports::{Clock, SecretRngError};
 use domain::response::AllowedLinks;
 use domain::source::{Source, SourceId};
-use domain::{Locale, Timestamp, limits};
+use domain::{AiRunId, Locale, Timestamp, limits};
 use sqlx::PgPool;
 use store::ai_runs::{self, Cited, Job, Plan, Written};
 use store::conversation::RepoError;
 use store::service_settings;
 use store::sources::{self, SourcesError};
+use tokio::sync::Notify;
 
 use crate::pass_log::{self, Task};
 use crate::reception::Pause;
@@ -38,6 +40,8 @@ pub struct Drafter<C> {
     pub model: String,
     pub allowed: AllowedLinks,
     pub nonce: fn() -> Result<Nonce, SecretRngError>,
+    /// Pendant un passage, délai entre deux vérifications qu'il est toujours voulu.
+    pub recheck: Duration,
 }
 
 /// Pourquoi un passage n'a rien donné : le détail va au journal, l'agent lit la [`Reason`]. Sans contenu.
@@ -61,20 +65,37 @@ impl From<sqlx::Error> for Failed {
     }
 }
 
-/// Un passage toutes les `AI_DRAFT_POLL_INTERVAL`, jusqu'à l'arrêt.
+/// Un passage toutes les `AI_DRAFT_POLL_INTERVAL`, jusqu'à l'arrêt. Un passage qui n'avance plus est abandonné après
+/// `AI_DRAFT_PASS_MAX` : la boucle bat pendant qu'il tourne, rien d'autre ne le dirait.
 pub async fn run<C: LlmClient + Sync, K: Clock + Sync, P: Pause>(drafter: &Drafter<C>, clock: &K, pause: &mut P) {
     loop {
-        let mut work = pin!(pass_log::watch(Task::AiDrafts, drafter.pass(clock)));
+        let stuck = Notify::new();
+        let mut waited = Duration::ZERO;
+        let mut work = pin!(pass_log::watch(Task::AiDrafts, async {
+            tokio::select! {
+                biased;
+                done = drafter.pass(clock) => Some(done),
+                () = stuck.notified() => None,
+            }
+        }));
         let (timed, done) = loop {
             tokio::select! {
                 biased;
                 done = &mut work => break done,
                 go = pause.pause(limits::AI_DRAFT_POLL_INTERVAL) => if !go { return },
             }
+            waited = waited.saturating_add(limits::AI_DRAFT_POLL_INTERVAL);
+            if waited >= limits::AI_DRAFT_PASS_MAX {
+                stuck.notify_one();
+            }
         };
         match done {
-            Ok(count) => timed.done(count),
-            Err(error) => {
+            Some(Ok(count)) => timed.done(count),
+            None => {
+                tracing::error!("brouillon de l'IA abandonné : le passage n'avançait plus");
+                timed.failed(0);
+            }
+            Some(Err(error)) => {
                 tracing::warn!(%error, "brouillons de l'IA : base illisible, nouvel essai au prochain passage");
                 timed.failed(0);
             }
@@ -119,21 +140,36 @@ impl<C: LlmClient + Sync> Drafter<C> {
         let ledger = Ledger::new(left, now, Usage::default());
         let outcome = match barred {
             Some(reason) => Err(reason),
-            None => self.draft(&profile, &job, &ledger, (now, settings.verified_since(now))).await.map_err(|failed| {
-                let reason = reason(&failed);
-                if reason == Reason::Unavailable {
-                    tracing::error!(error = %failed, "brouillon de l'IA impossible");
-                } else {
-                    tracing::info!(error = %failed, "aucun brouillon de l'IA pour cette demande");
-                }
-                reason
-            }),
+            None => tokio::select! {
+                biased;
+                () = self.withdrawn(job.id) => Err(Reason::Unavailable),
+                done = self.draft(&profile, &job, &ledger, (now, settings.verified_since(now))) => done.map_err(told),
+            },
         };
         let mut conn = self.pool.acquire().await?;
         // Faux : la personne a été effacée entre-temps, il n'y a plus rien à noter.
         let _noted =
             ai_runs::finish(&mut conn, job.id, outcome.as_ref().map_err(|r| *r), ledger.used(), clock.now()).await?;
         Ok(1)
+    }
+
+    /// Finit dès que le passage n'est plus voulu : IA éteinte, ou personne effacée. Une base illisible l'arrête aussi.
+    async fn withdrawn(&self, run: AiRunId) {
+        loop {
+            tokio::time::sleep(self.recheck).await;
+            let wanted = async { ai_runs::wanted(&mut *self.pool.acquire().await?, run).await };
+            match wanted.await {
+                Ok(true) => {}
+                Ok(false) => {
+                    tracing::info!("brouillon de l'IA abandonné : IA éteinte, ou personne effacée");
+                    return;
+                }
+                Err(error) => {
+                    tracing::error!(%error, "brouillon de l'IA abandonné : base illisible");
+                    return;
+                }
+            }
+        }
     }
 
     /// Du message à la proposition vérifiée.
@@ -193,6 +229,8 @@ impl<C: LlmClient + Sync> Drafter<C> {
 
 async fn aside<T: Send + 'static>(work: impl Future<Output = Result<T, Failed>> + Send + 'static) -> Result<T, Failed> {
     let handle = tokio::runtime::Handle::current();
+    // Le compte des requêtes SQL du passage suit le travail sur l'autre fil.
+    let work = store::tally::carried(work);
     tokio::task::spawn_blocking(move || handle.block_on(work)).await?
 }
 
@@ -200,6 +238,17 @@ async fn aside<T: Send + 'static>(work: impl Future<Output = Result<T, Failed>> 
 fn cited(ids: &[SourceId], cards: &[Source]) -> Vec<Cited> {
     let title = |id: &SourceId| cards.iter().find(|card| card.id() == *id).map(|card| card.title().to_owned());
     ids.iter().filter_map(|id| Some(Cited { source: *id, title: title(id)? })).collect()
+}
+
+/// Dit la panne au journal ; rend ce que l'agent lira.
+fn told(failed: Failed) -> Reason {
+    let reason = reason(&failed);
+    if reason == Reason::Unavailable {
+        tracing::error!(error = %failed, "brouillon de l'IA impossible");
+    } else {
+        tracing::info!(error = %failed, "aucun brouillon de l'IA pour cette demande");
+    }
+    reason
 }
 
 /// Ce que l'agent lit à la place d'un brouillon.

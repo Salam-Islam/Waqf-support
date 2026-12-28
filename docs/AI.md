@@ -186,8 +186,10 @@ section `[ai]` de `config.toml` (adresse locale, nom du modèle, jamais de clé)
 - message masqué avec le nom et les adresses de la personne, **avant** toute lecture de fiche ; lecture et découpage des fiches sur un fil à part ;
 - le modèle est appelé sans connexion à la base retenue ; ce qu'il propose est gardé par `store::ai_runs`, la dépense réelle remplace le pire ;
 - à l'arrêt, l'appel est abandonné : au passage suivant, le brouillon est dit « interrompu » et se redemande ;
+- l'IA éteinte ou la personne effacée pendant un passage : l'appel en cours est abandonné en quelques secondes, le suivant ne part pas ; un passage qui
+  n'avance plus est abandonné après `AI_DRAFT_PASS_MAX` (35 min) ;
 - au journal : la cause d'un échec et les compteurs, jamais un contenu ; un avertissement si le modèle compte plus de jetons que notre estimation.
-- **Politique de confidentialité** : dès que `ai_on` est vrai, `/privacy/{lang}` dit qu'une IA de nos serveurs peut lire les messages, et ce qui est gardé.
+- **Politique de confidentialité** : dès que `ai_on` est vrai, `/privacy/{lang}` dit qu'une IA de nos serveurs peut lire les messages, et ce qui est gardé ; éteinte, la durée de garde reste dite tant qu'il reste un texte.
 
 - **V12** (`ai::guard::promises`) : listes de verbes en français, anglais et arabe, un membre de phrase à la fois. Dans le doute elle bloque ; « vous
   pouvez nous contacter », « l'équipe vérifie avant de publier » et « si votre compte a été supprimé » passent. « Votre compte sera supprimé au bout

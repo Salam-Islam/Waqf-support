@@ -784,14 +784,22 @@ pub async fn organisation(conn: &mut PgConnection) -> Result<StoredOrganisation,
     Ok(StoredOrganisation { organisation, version: row.org_version, updated: row.updated })
 }
 
-/// Ce que montre la politique de confidentialité, lu en base : l'association, et les réglages en vigueur.
-pub async fn privacy(
-    conn: &mut PgConnection,
-    live: &Live,
-) -> Result<(StoredOrganisation, ServiceSettings, AiDrafts), RepoError> {
-    let stored = organisation(conn).await?;
-    let (ai, _) = ai_drafts(conn).await?;
-    Ok((stored, load(conn, &live.server).await?.settings, ai))
+/// Ce que montre la politique de confidentialité, lu en base.
+pub struct Privacy {
+    pub organisation: StoredOrganisation,
+    /// Les réglages en vigueur.
+    pub settings: ServiceSettings,
+    pub ai_on: bool,
+    /// Des textes proposés par l'IA sont encore gardés, même si elle vient d'être éteinte.
+    pub ai_kept: bool,
+}
+
+pub async fn privacy(conn: &mut PgConnection, live: &Live) -> Result<Privacy, RepoError> {
+    let organisation = organisation(conn).await?;
+    let (ai_on, ai_kept) = sqlx::query_as("SELECT ai_on, EXISTS (SELECT 1 FROM ai_drafts) FROM service_settings")
+        .fetch_one(&mut *conn)
+        .await?;
+    Ok(Privacy { organisation, settings: load(conn, &live.server).await?.settings, ai_on, ai_kept })
 }
 
 /// Les brouillons de l'IA (P6-T5b2), et la version de ce groupe.

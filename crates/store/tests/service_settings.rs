@@ -17,7 +17,7 @@ use domain::tool_name::ToolName;
 use domain::{AgentId, EmailAddress, Role, Timestamp};
 use sqlx::PgPool;
 use store::routing;
-use store::service_settings::{self, Live, Overview, SaveError, Saved, ServerForm, SettingsReauth};
+use store::service_settings::{self, Live, Overview, Privacy, SaveError, Saved, ServerForm, SettingsReauth};
 use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -432,14 +432,14 @@ async fn ac_p2_t34_retention_change_dates_the_policy() -> R {
     service_settings::save_organisation(&mut conn, &everyday_cap()?, (Some(&association("A")?), &no_form()), 0, before)
         .await?;
     let live = Live::new(ServiceSettings::default());
-    let (stored, settings, _) = service_settings::privacy(&mut conn, &live).await?;
+    let Privacy { organisation: stored, settings, .. } = service_settings::privacy(&mut conn, &live).await?;
     assert_eq!((stored.updated.as_deref(), settings.lasting().values()), (Some("2027-01-05"), [0, 0, 0]));
     let (session, token) =
         (SessionHash::of_token(&SESSION), ReauthTokenHash::of(&TOKEN, ReauthPurpose::SensitiveSettings));
     let reauth = SettingsReauth { session: &session, token: &token };
     let lasting = Lasting::from_values([720, 90, 365])?;
     service_settings::save_lasting(&mut conn, &lasting_cap()?, reauth, &live, lasting, 0, now()?).await?;
-    let (stored, settings, _) = service_settings::privacy(&mut conn, &live).await?;
+    let Privacy { organisation: stored, settings, .. } = service_settings::privacy(&mut conn, &live).await?;
     assert_eq!((stored.updated.as_deref(), settings.lasting().values()), (Some("2027-01-15"), [720, 90, 365]));
     Ok(())
 }

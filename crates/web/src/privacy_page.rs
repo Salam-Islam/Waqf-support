@@ -8,7 +8,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::limits;
 use domain::organisation::Typed;
-use store::service_settings;
+use store::service_settings::{self, Privacy};
 
 use crate::contact_form::Peer;
 use crate::help_media::noindex;
@@ -58,7 +58,7 @@ async fn read<'a>(
     let live = state.service.clone();
     let read =
         state.help.read(&state.pool, move |conn| Box::pin(async move { service_settings::privacy(conn, &live).await }));
-    let (stored, settings, ai) = read.await?;
+    let Privacy { organisation: stored, settings, ai_on, ai_kept } = read.await?;
     let org = stored.organisation.ok_or(StatusCode::NOT_FOUND)?;
     let tr = state.i18n.of_address(lang);
     let [_, raw, sent] = settings.lasting().values();
@@ -79,9 +79,10 @@ async fn read<'a>(
         ("privacy-keep-feedback", tr.with("settings-days", days(limits::ARTICLE_FEEDBACK_KEEP))),
         ("privacy-keep-backups", tr.with("privacy-kept-most", org.backup_days())),
     ];
-    if ai.on() {
+    // Éteinte, l'IA ne lit plus rien, mais ses derniers textes restent jusqu'à leur terme.
+    if ai_on || ai_kept {
         kept.push(("privacy-keep-ai", tr.with("privacy-kept-most", days(limits::DRAFT_KEEP))));
     }
     let updated = tr.day(&stored.updated.unwrap_or_default());
-    Ok(Page { lang, dir: tr.dir(), noindex: true, org: org.typed(), updated, kept, ai: ai.on(), tr })
+    Ok(Page { lang, dir: tr.dir(), noindex: true, org: org.typed(), updated, kept, ai: ai_on, tr })
 }

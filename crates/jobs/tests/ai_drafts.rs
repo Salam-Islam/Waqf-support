@@ -2,6 +2,7 @@
 
 mod support;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use ai::context::Nonce;
@@ -18,6 +19,7 @@ use jobs::ai_drafts::{Drafter, run};
 use sqlx::PgPool;
 use store::ai_runs::{self, Asked, Cited, State};
 use store::responses::{self, Editor, NewResponse};
+use tokio::sync::Notify;
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -145,6 +147,7 @@ impl Bench {
             model: "modele-essai".to_owned(),
             allowed: AllowedLinks::default(),
             nonce: || Nonce::draw(&mut web::secret_rng()),
+            recheck: Duration::from_millis(5),
         }
     }
 
@@ -321,12 +324,27 @@ async fn ac_p6_t5_task_survives_a_model_down() -> R {
     Ok(())
 }
 
-/// Un modèle qui ne répond jamais.
-struct Silent;
+/// Un modèle qui ne répond jamais ; il dit quand il est appelé.
+#[derive(Default)]
+struct Silent(Arc<Notify>);
 
 impl LlmClient for Silent {
     async fn complete(&self, _request: &ChatRequest) -> Result<ChatReply, LlmError> {
+        self.0.notify_one();
         std::future::pending().await
+    }
+}
+
+/// L'arrêt demandé dès que le modèle est appelé.
+struct StopOnceCalled(Arc<Notify>);
+
+impl jobs::reception::Pause for StopOnceCalled {
+    fn pause(&mut self, _delay: Duration) -> impl Future<Output = bool> + Send {
+        let called = Arc::clone(&self.0);
+        async move {
+            called.notified().await;
+            false
+        }
     }
 }
 
@@ -338,9 +356,9 @@ async fn ac_p6_t5_task_stops_during_a_call() -> R {
     b.turned_on().await?;
     let card = b.card(0).await?;
     b.asked(QUESTION).await?;
-    let mut pause = StopAfter { after: 500, asked: Vec::new() };
-    tokio::time::timeout(Duration::from_secs(60), run(&b.drafter(Silent), &b.clock, &mut pause)).await?;
-    assert!(pause.asked.iter().all(|delay| *delay == limits::AI_DRAFT_POLL_INTERVAL));
+    let silent = Silent::default();
+    let mut pause = StopOnceCalled(Arc::clone(&silent.0));
+    tokio::time::timeout(Duration::from_secs(60), run(&b.drafter(silent), &b.clock, &mut pause)).await?;
     assert_eq!(b.state().await?, Some(State::Running));
     assert_eq!(b.pass(vec![]).await, []);
     assert_eq!(b.state().await?, Some(State::Nothing(Reason::Interrupted)));
@@ -352,13 +370,64 @@ async fn ac_p6_t5_task_stops_during_a_call() -> R {
     Ok(())
 }
 
-/// Rien à faire : aucun appel, aucune ligne au journal.
+/// L'IA éteinte, ou la personne effacée, pendant un appel : il est abandonné, et le suivant ne part pas.
+#[tokio::test]
+async fn ac_p6_t5_task_drops_a_call_no_longer_wanted() -> R {
+    for (change, seen) in [
+        ("UPDATE service_settings SET ai_on = false", Some(State::Nothing(Reason::Unavailable))),
+        ("DELETE FROM ai_runs", None),
+    ] {
+        let b = bench().await?;
+        b.turned_on().await?;
+        b.card(0).await?;
+        b.asked(QUESTION).await?;
+        let silent = Silent::default();
+        let called = Arc::clone(&silent.0);
+        let (drafter, mut pause) = (b.drafter(silent), OnePass(true));
+        let changed = async {
+            called.notified().await;
+            b.sql(change).await
+        };
+        let both = async { tokio::join!(run(&drafter, &b.clock, &mut pause), changed) };
+        tokio::time::timeout(Duration::from_secs(60), both).await?.1?;
+        assert_eq!(b.state().await?, seen, "{change}");
+    }
+    Ok(())
+}
+
+/// Un passage qui n'avance plus est abandonné après `AI_DRAFT_PASS_MAX`, et le journal le dit : la boucle, elle, bat toujours.
+#[tokio::test]
+async fn ac_p6_t5_task_gives_up_on_a_stuck_pass() -> R {
+    let b = bench().await?;
+    b.turned_on().await?;
+    b.card(0).await?;
+    b.asked(QUESTION).await?;
+    let ticks = u32::try_from(limits::AI_DRAFT_PASS_MAX.as_secs() / limits::AI_DRAFT_POLL_INTERVAL.as_secs())?;
+    for (after, given_up) in [(ticks, false), (ticks + 1, true)] {
+        let (capture, _guard) = support::Capture::install();
+        let mut pause = StopAfter { after, asked: Vec::new() };
+        run(&b.drafter(Silent::default()), &b.clock, &mut pause).await;
+        assert!(pause.asked.iter().all(|delay| *delay == limits::AI_DRAFT_POLL_INTERVAL));
+        let failed = [support::pass_line("WARN", "failed", 0, "brouillons_ia")];
+        assert_eq!(capture.passes(), if given_up { &failed[..] } else { &[] });
+        b.sql("DELETE FROM ai_runs").await?;
+        let now = Timestamp::from_unix_micros(NOW)?;
+        assert_eq!(ai_runs::ask(&b.pool, &b.cap, b.conversation, now).await?, Asked::Queued);
+    }
+    Ok(())
+}
+
+/// Rien à faire : aucun appel, aucune ligne au journal ; une demande traitée y laisse la ligne de son passage.
 #[tokio::test]
 async fn ac_p6_t5_task_idle_is_silent() -> R {
     let b = bench().await?;
     b.turned_on().await?;
+    let card = b.card(0).await?;
     let (capture, _guard) = support::Capture::install();
     assert_eq!(b.pass(vec![chosen()]).await, []);
     assert!(capture.passes().is_empty());
+    b.asked(QUESTION).await?;
+    b.pass(vec![chosen(), answer(card)]).await;
+    assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 1, "brouillons_ia")]);
     Ok(())
 }

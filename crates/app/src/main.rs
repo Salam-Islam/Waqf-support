@@ -1081,7 +1081,14 @@ fn drafter(config: &Config, pool: &sqlx::PgPool) -> Result<Option<Arc<Drafter>>>
         OpenAiCompatible::new(&profile, endpoint, model, None, Thinking::ChatTemplateKwargs).context("[ai]")?;
     let nonce = || ai::context::Nonce::draw(&mut web::secret_rng());
     let allowed = allowed_links(config)?;
-    Ok(Some(Arc::new(Drafter { pool: pool.clone(), client, model: model.clone(), allowed, nonce })))
+    Ok(Some(Arc::new(Drafter {
+        pool: pool.clone(),
+        client,
+        model: model.clone(),
+        allowed,
+        nonce,
+        recheck: limits::AI_DRAFT_POLL_INTERVAL,
+    })))
 }
 
 /// Tâche `brouillons_ia`, jusqu'à l'arrêt.

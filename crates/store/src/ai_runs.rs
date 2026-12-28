@@ -240,6 +240,17 @@ fn source(kind: &str, id: &str, version: Option<i32>, section: Option<i32>) -> O
     })
 }
 
+/// Le passage est-il toujours voulu ? Non si l'IA vient d'être éteinte, ou la personne effacée.
+pub async fn wanted(conn: &mut PgConnection, id: AiRunId) -> Result<bool, RepoError> {
+    let wanted = sqlx::query_scalar(
+        "SELECT ai_on AND EXISTS (SELECT 1 FROM ai_runs WHERE id = $1::uuid AND finished_at IS NULL) FROM service_settings",
+    )
+    .bind(id.as_uuid().to_string())
+    .fetch_one(conn)
+    .await?;
+    Ok(wanted)
+}
+
 /// Au démarrage de la tâche : un passage commencé et pas fini n'a plus personne pour le finir. Sa dépense au pire reste comptée.
 pub async fn interrupt(conn: &mut PgConnection, now: Timestamp) -> Result<u64, RepoError> {
     let count: i64 = sqlx::query_scalar(
