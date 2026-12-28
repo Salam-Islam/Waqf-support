@@ -303,7 +303,16 @@ Heuristiques combinées, testées sur le corpus :
   donne son texte brut, sans balise ni citation reconnue (`text_of_refused`), jamais un message vide. Un texte caché par le style du HTML (amorce
   d'infolettre) apparaît dans ce corps. **Non rattrapé** : un email en HTML seul reçu avant cette version reste sans texte (ni recherche, ni extrait, ni
   citation) ; sa version HTML reste lisible. Le relire depuis son brut demanderait une tâche à part.
-- Corpus : `fixtures/mail/quotes/` (`*.in.txt` et `*.out.txt`).
+- **Email mis en page** (lettre d'information, reçu, notification ; P1-T23c, `mail::letter`) : sa version texte est pleine
+  d'adresses de suivi. À l'affichage, un email reçu dont le HTML nettoyé a un tableau ou un titre (`h1`, `h2`), sans `<blockquote>` et sans
+  texte nouveau séparé, se lit donc dans ce HTML : titres, gras, paragraphes et listes, rendus par nous en texte échappé (aucune balise
+  reçue n'entre dans la page). **Un libellé de lien reçu n'est jamais cliquable** : il s'écrit en texte, suivi du site de son adresse,
+  seul cliquable (un site qui redirige ailleurs reste possible) ; une adresse trompeuse s'écrit en entier, sans s'ouvrir ; rien n'est cliquable dans un message signalé. La description d'une image se lit à sa place ; un lien sans libellé disparaît.
+  Un texte barré s'écrit `~5 h 40~`.
+  Le texte est gardé si le HTML n'a pas la moitié de ses mots ; s'il en a d'autres que le HTML n'a pas, « ••• » a un fond. La version texte et l'original restent sous « ••• ». Au plus
+  `CONVERSATION_LETTERS_MAX_KIB` (2 Mio) de HTML reçu par page, les emails les plus récents d'abord. Rien n'est rangé en base : les emails déjà reçus
+  en profitent ; la liste, la recherche, la langue et l'IA lisent toujours le texte. Une amorce cachée par l'expéditeur s'affiche.
+- Corpus : `fixtures/mail/letters/` (lettres inventées) ; `fixtures/mail/quotes/` (`*.in.txt` et `*.out.txt`).
 
 ## 5bis. Langue de la demande (P1-T13c)
 

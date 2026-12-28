@@ -523,3 +523,9 @@ fn ac_p2_t13_full_copy_limits() {
     assert_eq!(limits::FULL_EXPORT_SWEEP_INTERVAL.as_secs(), 60);
     assert_eq!(limits::FULL_EXPORT_ORPHAN_AFTER.as_secs(), 120);
 }
+
+/// P1-T23c : le HTML des emails mis en page, 2 Mio par page.
+#[test]
+fn ac_p1_t23_letters_budget_is_two_mebibytes() {
+    assert_eq!(limits::CONVERSATION_LETTERS_MAX_KIB, 2_048);
+}

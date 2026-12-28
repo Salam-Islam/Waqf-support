@@ -178,6 +178,14 @@ fn link_len(rest: &str) -> Option<NonZeroUsize> {
     NonZeroUsize::new(token.len()).filter(|_| readable(token))
 }
 
+/// Le site où mène `url` (`exemple.org`), si elle est une adresse web lisible sans piège : ce qu'un écran peut en montrer
+/// à la place de l'adresse entière, sans en cacher la destination.
+#[must_use]
+pub fn site(url: &str) -> Option<&str> {
+    let after = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))?;
+    after.split(['/', '?', '#']).next().filter(|_| is_web_address(url))
+}
+
 /// Une adresse sans blanc dont l'hôte se lit sans piège.
 fn readable(token: &str) -> bool {
     let after = token.strip_prefix("https://").or_else(|| token.strip_prefix("http://"));
@@ -406,6 +414,19 @@ mod tests {
             blocks("https://example.org/@equipe"),
             vec![Block::Paragraph(vec![vec![l("https://example.org/@equipe")]])]
         );
+    }
+
+    /// Le site montré à la place d'une adresse est celui où elle mène ; aucun pour une adresse trompeuse.
+    #[test]
+    fn ac_p1_t23_site_of_an_address() {
+        assert_eq!(site("https://suivi.example.org/c?x=1"), Some("suivi.example.org"));
+        assert_eq!(site("http://example.org?x"), Some("example.org"));
+        assert_eq!(site("https://example.org:8443#a"), Some("example.org:8443"));
+        for none in
+            ["https://connu.example@autre.example/", "ftp://example.org/", "mailto:a@example.org", "https://a b", ""]
+        {
+            assert_eq!(site(none), None, "{none:?}");
+        }
     }
 
     /// La ponctuation qui suit une adresse n'en fait pas partie, en arabe non plus ; une parenthèse fermante est
