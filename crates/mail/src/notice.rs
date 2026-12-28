@@ -137,6 +137,10 @@ fn french(notice: Notice) -> Lines {
             "Articles d'aide à relire",
             "Des articles en ligne du centre d'aide n'ont pas été relus depuis six mois. Ouvrez la liste : ils y sont marqués « À relire ».",
         ),
+        Notice::AllDataRequested => same(
+            "Copie de toutes les données demandée",
+            "Un propriétaire a demandé une copie complète des données de l'outil. Elle est gardée sur le serveur. Si personne de l'équipe ne l'a prévue, un compte est peut-être volé : parlez-en tout de suite au propriétaire.",
+        ),
     }
 }
 
@@ -204,6 +208,10 @@ fn arabic(notice: Notice) -> Lines {
         Notice::ArticlesToReview => same(
             "مقالات مساعدة تحتاج إلى مراجعة",
             "هناك مقالات منشورة في مركز المساعدة لم تُراجَع منذ ستة أشهر. افتح القائمة، فهي معلَّمة فيها بعبارة «للمراجعة».",
+        ),
+        Notice::AllDataRequested => same(
+            "طلب نسخة من جميع البيانات",
+            "طلب أحد المالكين نسخة كاملة من بيانات الأداة، وستُحفظ على الخادم. إن لم يكن أحد في الفريق ينتظر ذلك، فقد يكون أحد الحسابات مسروقًا: أخبروا المالك فورًا.",
         ),
     }
 }
@@ -296,6 +304,10 @@ fn english(notice: Notice) -> Lines {
         Notice::ArticlesToReview => same(
             "Help articles to review",
             "Some published help centre articles have not been reviewed for six months. Open the list: they are marked “To review”.",
+        ),
+        Notice::AllDataRequested => same(
+            "Copy of all data requested",
+            "An owner has requested a full copy of the data in the tool. It is kept on the server. If nobody on the team expected this, an account may have been stolen: tell the owner right away.",
         ),
     }
 }

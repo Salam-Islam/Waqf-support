@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, Executor, PgPool};
 use store::blobs::{FsBlobStore, sha256};
 use store::conversation::RepoError;
-use store::full_export::{TABLES, export};
+use store::full_export::{Guard, TABLES, export};
 use store::full_import::{FullImportError, Imported, import};
 use store::setup::SetupError;
 use testkit::articles::{Page, publish};
@@ -114,7 +114,15 @@ async fn export_to(pool: &PgPool, blobs: &FsBlobStore, dir: &Path) -> TestResult
     let owner = testkit::active_principal(AgentId::parse(ADMIN)?, Role::Owner)?;
     let mut conn = pool.acquire().await?;
     sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
-    export(&mut conn, blobs, &can_export_everything(&owner)?, dir, at(NOW)?).await?;
+    export(
+        &mut conn,
+        blobs,
+        &can_export_everything(&owner)?,
+        dir,
+        (None, Guard { stop: &std::sync::atomic::AtomicBool::new(false), free: |_| Ok(u64::MAX) }),
+        at(NOW)?,
+    )
+    .await?;
     sqlx::query("RESET ROLE").execute(&mut *conn).await?;
     Ok(())
 }

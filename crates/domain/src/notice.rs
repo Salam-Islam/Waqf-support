@@ -49,10 +49,12 @@ pub enum Notice {
     SlaWarning,
     /// Des articles du centre d'aide attendent leur relecture (P4-T5, F-KB-3), aux administrateurs et propriétaires.
     ArticlesToReview,
+    /// Un propriétaire a demandé une copie de toutes les données (P2-T13d), aux administrateurs et propriétaires actifs.
+    AllDataRequested,
 }
 
 impl Notice {
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 29] = [
         Self::RoleChanged,
         Self::AdminNamed,
         Self::RightsChanged,
@@ -81,6 +83,7 @@ impl Notice {
         Self::ReplyFailed,
         Self::SlaWarning,
         Self::ArticlesToReview,
+        Self::AllDataRequested,
     ];
 
     /// Annonces d'une demande (P1-T10c, P2-T31, P2-T12a) : seul l'agent qu'elles visent les lit, et seulement tant que son compte est
@@ -119,6 +122,7 @@ impl Notice {
             Self::ReplyFailed => "conversation_reply_failed",
             Self::SlaWarning => "conversation_sla_warning",
             Self::ArticlesToReview => "kb_review_due",
+            Self::AllDataRequested => "data_export_requested",
         }
     }
 
@@ -171,7 +175,8 @@ impl Notice {
                 | Self::BotStopped
                 | Self::BotResumed
                 | Self::BotRestored
-                | Self::BotLoadRefused,
+                | Self::BotLoadRefused
+                | Self::AllDataRequested,
                 _,
             )
             | (

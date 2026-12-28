@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 
 use domain::authz::can_export_everything;
 use domain::ports::{BlobError, BlobStore, RawSha256};
@@ -11,8 +12,9 @@ use domain::{AgentId, Role, Timestamp};
 use serde_json::Value;
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{Connection, PgConnection, PgPool};
+use store::audit::{AuditExportKey, verify_export};
 use store::contact_export::ExportError;
-use store::full_export::{Exported, FullExportError, LEFT_OUT, TABLES, export};
+use store::full_export::{Exported, FullExportError, Guard, Journal, LEFT_OUT, TABLES, export};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -66,6 +68,8 @@ struct Blobs {
     absent: Option<u8>,
     damaged: Option<u8>,
     down: bool,
+    /// Seul contenu que le disque ne sait pas lire.
+    unreadable: Option<u8>,
     /// Pendant la lecture d'un contenu, une personne est effacée par une autre connexion.
     erase: Option<PgConnectOptions>,
 }
@@ -95,7 +99,7 @@ impl BlobStore for Blobs {
         }
         let first = Some(key.as_bytes()[0]);
         match () {
-            () if self.down => Err(BlobError::Unavailable),
+            () if self.down || self.unreadable == first => Err(BlobError::Unavailable),
             () if self.damaged == first => Err(BlobError::Corrupted),
             () if self.absent == first => Ok(None),
             () => Ok(Some(key.to_hex().into_bytes())),
@@ -108,11 +112,20 @@ impl BlobStore for Blobs {
 
 /// L'export comme le ferait le propriétaire, sous le rôle de l'application.
 async fn run(pool: &PgPool, blobs: &Blobs, dir: &Path) -> TestResult<Result<Exported, FullExportError>> {
+    guarded(pool, blobs, dir, Guard { stop: &AtomicBool::new(false), free: |_| Ok(u64::MAX) }).await
+}
+
+async fn guarded(
+    pool: &PgPool,
+    blobs: &Blobs,
+    dir: &Path,
+    guard: Guard<'_>,
+) -> TestResult<Result<Exported, FullExportError>> {
     let owner = testkit::active_principal(AgentId::parse(testkit::erasure::ADMIN)?, Role::Owner)?;
     let mut conn = pool.acquire().await?;
     sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
     let now = Timestamp::from_unix_micros(1_796_205_600_000_000)?;
-    let done = export(&mut conn, blobs, &can_export_everything(&owner)?, dir, now).await;
+    let done = export(&mut conn, blobs, &can_export_everything(&owner)?, dir, (None, guard), now).await;
     sqlx::query("RESET ROLE").execute(&mut *conn).await?;
     Ok(done)
 }
@@ -135,6 +148,7 @@ async fn ac_p2_t13_tables_written_with_counts_and_digests() -> TestResult {
     assert_eq!(manifest["format"], "full-export-v1");
     let latest: i64 = sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations").fetch_one(&pool).await?;
     assert_eq!(manifest["schema_version"], latest);
+    assert_eq!(manifest["audit"], Value::Null);
     assert_eq!(done.tables.len(), TABLES.len());
     for (table, noted) in done.tables.iter().zip(manifest["tables"].as_array().ok_or("tables")?) {
         let path = dir.join(format!("{}.jsonl", table.table));
@@ -260,5 +274,82 @@ fn ac_p2_t13_full_export_is_owner_only() -> TestResult {
         assert!(can_export_everything(&testkit::active_principal(id, role)?).is_err(), "{role:?}");
     }
     assert!(can_export_everything(&testkit::active_principal(id, Role::Owner)?).is_ok());
+    Ok(())
+}
+
+/// Un contenu que le disque ne lit plus n'arrête pas l'export ; un stockage dont rien ne se lit, si.
+#[tokio::test]
+async fn ac_p2_t13_one_unreadable_file_does_not_stop_the_export() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    testkit::erasure::seed(&pool).await?;
+    let room = Room::new("illisible")?;
+    let dir = room.0.join("export");
+    let done = run(&pool, &Blobs { unreadable: Some(0x02), ..Blobs::default() }, &dir).await??;
+    assert_eq!((done.files, done.missing), (6, 1));
+    let line = serde_json::json!({ "sha256": "02".repeat(32), "state": "unreadable", "bytes": null });
+    assert_eq!(lines(&dir.join("files.jsonl"))?[1], line);
+    Ok(())
+}
+
+/// Trop peu de place, place illisible ou service qui s'arrête : rien ne paraît, rien ne reste, rien au journal.
+#[tokio::test]
+async fn ac_p2_t13_export_stops_before_filling_the_disk() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    testkit::erasure::seed(&pool).await?;
+    let room = Room::new("place")?;
+    let (go, stop) = (AtomicBool::new(false), AtomicBool::new(true));
+    let run = async |guard: Guard<'_>| guarded(&pool, &Blobs::default(), &room.0.join("export"), guard).await;
+    let full = run(Guard { stop: &go, free: |_| Ok(domain::limits::FULL_EXPORT_FREE_MIN_BYTES) }).await?;
+    assert!(matches!(full, Err(FullExportError::NoRoom)), "{full:?}");
+    let blind = run(Guard { stop: &go, free: |_| Err(std::io::Error::other("illisible")) }).await?;
+    assert!(matches!(blind, Err(FullExportError::Files(_))), "{blind:?}");
+    let stopped = run(Guard { stop: &stop, free: |_| Ok(u64::MAX) }).await?;
+    assert!(matches!(stopped, Err(FullExportError::Stopped)), "{stopped:?}");
+    assert_eq!(names(&room.0)?, BTreeSet::new());
+    assert_eq!(audited(&pool).await?, Vec::<String>::new());
+    // La vraie mesure : un nombre plausible, et une erreur pour un dossier absent.
+    Ok(())
+}
+
+/// Le journal d'audit joint se vérifie hors de la base avec la clé tirée du secret du serveur, et avec elle seule.
+#[tokio::test]
+async fn ac_p2_t13_signed_audit_log_is_part_of_the_export() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    testkit::erasure::seed(&pool).await?;
+    let room = Room::new("journal")?;
+    // Une première copie laisse une ligne au journal.
+    run(&pool, &Blobs::default(), &room.0.join("avant")).await??;
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM audit.audit_log").fetch_one(&pool).await?;
+    assert!(rows > 0);
+    let (secret, dir) = ("5a".repeat(32), room.0.join("export"));
+    let key = AuditExportKey::derive_from_hex(&format!("{secret}\n"))?;
+    let owner = testkit::active_principal(AgentId::parse(testkit::erasure::ADMIN)?, Role::Owner)?;
+    let (mut rw, mut ro) = (pool.acquire().await?, pool.acquire().await?);
+    sqlx::query("SET ROLE app_rw").execute(&mut *rw).await?;
+    sqlx::query("SET ROLE app_ro").execute(&mut *ro).await?;
+    let (go, now) = (AtomicBool::new(false), Timestamp::from_unix_micros(1_796_205_600_000_000)?);
+    let guard = Guard { stop: &go, free: |_| Ok(u64::MAX) };
+    let journal = Some(Journal { conn: &mut ro, key: &key });
+    let cap = can_export_everything(&owner)?;
+    let done = export(&mut rw, &Blobs::default(), &cap, &dir, (journal, guard), now).await?;
+    assert_eq!(done.audit, Some(u64::try_from(rows)?));
+    let file = fs::read_to_string(dir.join("audit-000001.jsonl"))?;
+    let verified = verify_export(&file, &key, &[0; 32])?;
+    assert!(verified.complete && i64::try_from(verified.rows)? == rows);
+    let raw = AuditExportKey::from_bytes(&[0x5a; 32])?;
+    assert!(verify_export(&file, &raw, &[0; 32]).is_err(), "la clé est une sous-clé, pas le secret");
+    let manifest: Value = serde_json::from_slice(&fs::read(dir.join("manifest.json"))?)?;
+    assert_eq!(manifest["audit"], serde_json::json!({ "rows": rows, "kid": key.kid() }));
+    let on_disk: u64 = {
+        let sizes = |dir: &Path| -> std::io::Result<u64> {
+            fs::read_dir(dir)?.map(|e| e?.metadata().map(|m| if m.is_file() { m.len() } else { 0 })).sum()
+        };
+        sizes(&dir)? + sizes(&dir.join("files"))? - fs::metadata(dir.join("manifest.json"))?.len()
+    };
+    assert_eq!(done.bytes, on_disk);
+    assert!(audited(&pool).await?[1].contains(&format!("\"audit_rows\": {rows}")));
+    for refused in ["", "5a5a", "pas de l'hexadécimal"] {
+        assert!(AuditExportKey::derive_from_hex(refused).is_err(), "{refused}");
+    }
     Ok(())
 }

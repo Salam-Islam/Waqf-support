@@ -635,7 +635,7 @@ fn with(mut object: Value, key: &str, value: Value) -> Result<Value, RepoError> 
 }
 
 /// Un dossier que son propriétaire est seul à pouvoir ouvrir.
-fn closed(mode: u32) -> bool {
+pub(crate) fn closed(mode: u32) -> bool {
     mode & 0o077 == 0
 }
 

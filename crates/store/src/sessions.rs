@@ -332,6 +332,8 @@ pub enum ReauthPurpose {
     BotRedact(u64),
     /// Durées de conservation et clôture automatique (P2-T8a, D20).
     SensitiveSettings,
+    /// Préparer une copie de toutes les données (P2-T13d, D21).
+    ExportEverything,
 }
 
 /// Empreinte SHA-256 du jeton de ré-authentification et de l'action visée : on ne peut la construire qu'en hachant un
@@ -397,6 +399,7 @@ impl ReauthTokenHash {
                 b"waqf:reauth:bot_redact:"
             }
             ReauthPurpose::SensitiveSettings => b"waqf:reauth:sensitive_settings:",
+            ReauthPurpose::ExportEverything => b"waqf:reauth:export_everything:",
         };
         Self(Sha256::digest([purpose, &aim, token.as_slice()].concat()).into())
     }
