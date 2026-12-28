@@ -2285,6 +2285,55 @@ mod tests {
         Ok(())
     }
 
+    /// P2-T37b : la tâche des accusés n'en prend aucun quand l'écran ne laisse partir que les réponses, et les prend sinon.
+    #[tokio::test]
+    async fn ac_p2_t37_ack_task_follows_the_screen() -> anyhow::Result<()> {
+        use domain::outgoing::{Ground, Outgoing, Sending};
+        let (pool, _db) = testkit::db::fresh().await.map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        sqlx::raw_sql(
+            "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, enabled)
+             VALUES ('aide@example.org', 'r.example.org', '127.0.0.1', 1, '127.0.0.1', 1, 'mailbox-absente', true);
+             WITH k AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id),
+                  c AS (INSERT INTO conversations (subject, contact_id, mailbox_id, channel, status, status_since)
+                        SELECT 'Accusé', k.id, b.id, 'email', 'open', now() FROM k, mailboxes b RETURNING id, contact_id),
+                  m AS (INSERT INTO messages (conversation_id, kind, body_text, author_contact_id)
+                        SELECT id, 'inbound', 'Salam', contact_id FROM c RETURNING id)
+             INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, not_before, next_attempt_at)
+             SELECT 'ack_email', 'ack:' || id, '{}', id, 'nadia@example.net', now() - interval '1 minute', now() - interval '1 minute' FROM m",
+        )
+        .execute(&pool)
+        .await?;
+        let origin = "https://support.example.org".to_owned();
+        let taken = async || -> sqlx::Result<bool> {
+            let sql = "SELECT attempts > 0 OR send_error IS NOT NULL OR dead_at IS NOT NULL FROM outbox";
+            sqlx::query_scalar(sql).fetch_one(&pool).await
+        };
+        for (sending, leaves) in [(Sending::Replies, false), (Sending::RepliesAndAcks, true)] {
+            let ground = Ground { start: Outgoing { sending, canary: false }, lock: None, origin: origin.clone() };
+            let live = super::Live::new(super::ServiceSettings::default()).with_ground(ground);
+            let (stop, stopped) = tokio::sync::watch::channel(false);
+            let pause = super::StopPause { stop: stopped, beats: super::Heartbeats::default(), beat: None };
+            let key = mail::reply::ReplyKey::from_hex("0f".repeat(32).as_bytes(), "reply_key")?;
+            let task = tokio::spawn(super::send_acks(
+                pool.clone(),
+                std::env::temp_dir(),
+                std::sync::Arc::new(mail::reply::ReplyKeys::new(key, None)),
+                domain::ConversationPrefix::parse("WS")?,
+                (origin.clone(), live),
+                pause,
+            ));
+            let mut tries = 0;
+            while tries < if leaves { 100 } else { 5 } && !taken().await? {
+                tries += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            }
+            assert_eq!(taken().await?, leaves, "{sending:?}");
+            stop.send(true)?;
+            assert_eq!(task.await?, super::Exit::Stopped);
+        }
+        Ok(())
+    }
+
     /// P2-T37b : l'arrêt d'urgence est une seule ligne ; accusés et formulaire laissés au fichier n'empêchent pas de démarrer.
     #[test]
     fn ac_p2_t37_emergency_stop_is_one_line() -> anyhow::Result<()> {
