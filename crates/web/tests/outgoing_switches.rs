@@ -209,6 +209,9 @@ async fn ac_p2_t37_copied_database_waits_for_the_owner() -> R {
     assert_eq!(live.outgoing(), NOTHING);
     assert_eq!(save(&there, &owner, 1, "replies", true).await?.0, StatusCode::OK);
     assert_eq!(live.outgoing(), on(Sending::Replies, true));
+    assert_eq!(save(&there, &owner, 2, "off", true).await?.0, StatusCode::OK);
+    let hub = get(&there, "/admin", &owner).await?.2;
+    assert!(!hub.contains("À confirmer : une autre adresse"), "éteint ici, plus rien à confirmer : {hub}");
     Ok(())
 }
 
