@@ -1764,6 +1764,24 @@ bot-preview-hidden = Le bot ne peut pas montrer cette réponse : elle est archiv
 bot-preview-failed = L’aperçu n’a pas pu s’ouvrir. Rechargez la page dans un moment.
 bot-preview-busy = Trop d’aperçus s’ouvrent en même temps. Rechargez la page dans un moment.
 bot-preview-gone = Ce parcours n’existe plus. Rechargez la page.
+site-open = Voir sur un site
+site-title = Le bot sur un site
+site-about = Le site est inventé. Le bot est le vôtre, avec les changements en préparation. Rien n’est envoyé.
+site-about-example = Le site et le bot sont des exemples. Rien n’est envoyé.
+site-back = Retour au bot
+site-size = Taille de l’écran
+site-computer = Ordinateur
+site-phone = Téléphone
+site-help = Aide
+site-close = Fermer
+site-welcome = Bienvenue à la mosquée
+site-welcome-text = Retrouvez ici la vie de la mosquée, ses cours et ses annonces.
+site-news-1 = Cours pour enfants
+site-news-1-text = Les inscriptions de la rentrée sont ouvertes à l’accueil.
+site-news-2 = Collecte alimentaire
+site-news-2-text = Déposez vos dons dans le hall. Les bénévoles les distribuent chaque semaine.
+site-news-3 = Donner un coup de main
+site-news-3-text = L’équipe cherche des bénévoles pour l’accueil et l’entretien.
 
 # Arrêter et relancer le bot (P5-T5c).
 bot-state = État du bot
