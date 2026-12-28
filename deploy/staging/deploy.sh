@@ -45,6 +45,12 @@ files=(--file "$DIR/compose.yaml")
 if grep -Eq '^[[:space:]]*audit_anchor_to[[:space:]]*=' "$CONFIG"; then
 	files+=(--file "$DIR/compose.audit.yaml")
 fi
+# Option du fournisseur d'envoi séparé (P2-T38a) : un secret de plus pour app. Toute autre valeur est une faute de frappe.
+case ${WAQF_SEND_SECRET:-non} in
+oui) files+=(--file "$DIR/compose.send.yaml") ;;
+non) ;;
+*) die "WAQF_SEND_SECRET : « oui » ou « non » attendu (staging.env)" ;;
+esac
 readonly files
 # Empreintes des fichiers montés (P2-T22e) : étiquettes des services qui les lisent, qu'un fichier changé recrée.
 config_sha=$(sha256sum <"$CONFIG") || die "empreinte de $CONFIG impossible"

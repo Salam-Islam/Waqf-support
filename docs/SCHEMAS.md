@@ -17,7 +17,7 @@ avec la liste de la section 12.
 | Base de données | PostgreSQL 18, sans réseau, jointe par un socket Unix | §2, §9, §10 |
 | Copie des images | `render`, même image, conteneur sans réseau ni secret | §2, §5 |
 | Fichiers | brut des emails et pièces jointes, sur le disque du serveur | §2 |
-| Extérieur | la boîte mail du support (IMAP et SMTP), rien d'autre | §1 |
+| Extérieur | la boîte mail du support (IMAP et SMTP), et un service d'envoi SMTP séparé s'il est réglé (P2-T38a), rien d'autre | §1 |
 | Personnes | quatre rôles emboîtés, huit droits en plus cochables sur un agent, des capacités typées | §13 |
 
 Il n'y a **ni Redis, ni file de messages, ni moteur de recherche, ni microservice** : la file d'envoi est une table (`outbox`), le
@@ -276,7 +276,7 @@ Surveillance, en trois étages :
 
 Limite à connaître : **rien ne lit encore `/tasksz` automatiquement**. L'alerte externe est prévue (P2-T7) ; aujourd'hui la sonde se
 lit à la main sur le serveur. L'empreinte d'audit est une option de la pile de staging (`compose.audit.yaml`, ajoutée par `deploy.sh` quand la configuration règle `audit_anchor_to`) : elle
-monte le secret `db_ro_password` dans `app` et déclare la commande ponctuelle `audit-check`. Sans ce secret, les chiffres de l'équipe ne sont pas servis (503, P2-T6b1) et la page du journal d'audit ne lit rien (P2-T24).
+monte le secret `db_ro_password` dans `app` et déclare la commande ponctuelle `audit-check`. De même, `compose.send.yaml` (ajoutée si `staging.env` contient `WAQF_SEND_SECRET=oui`, P2-T38a) monte dans `app` le secret `mailbox-send` d'un fournisseur d'envoi séparé. Sans ce secret, les chiffres de l'équipe ne sont pas servis (503, P2-T6b1) et la page du journal d'audit ne lit rien (P2-T24).
 
 ## 5. Réception d'un email
 

@@ -136,7 +136,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-ADMIN-1-2 | P2-T8a | `ac_p2_t8a_settings_page_by_role`, `ac_p2_t8a_everyday_saved_or_explained`, `ac_p2_t8a_lasting_confirmed_with_the_key`, `ac_p2_t8a_count_matches_what_is_due`, `ac_p2_t8a_settings_page_e2e`, `ac_p2_t8a_settings_form_limit` (navigateur, FR et AR, clavier, axe) |
 | AC-ADMIN-3-1 | P2-T35 | `ac_p2_t35_name_shown_everywhere` (à écrire) |
 | AC-ADMIN-4-1 | P2-T36 | `ac_p2_t36_solo_never_needs_a_second_person` (à écrire), `ac_p2_t36_profile_shows_before_applying` (à écrire) |
-| AC-ADMIN-5-1 | P2-T38 | `ac_p2_t38_send_login_separate` (à écrire), `ac_p2_t38_test_names_what_fails` (à écrire) |
+| AC-ADMIN-5-1 | P2-T38 | `ac_p2_t38_send_login_separate`, `ac_p2_t38_send_login_is_whole_or_absent`, `ac_p2_t38_reception_keeps_its_own_login`, `ac_p2_t38_notices_use_the_send_login`, `ac_p2_t38_canary_uses_the_send_login`, `ac_p2_t38_acks_use_the_send_login`, `ac_p2_t38_refused_send_login_does_not_hold_copies`, `ac_p2_t38_send_overlay_adds_only_the_send_secret`, `ac_p2_t38_waqf_compose_adds_the_send_overlay_only_when_asked`, `ac_p2_t38_deploy_adds_the_send_overlay_only_when_asked`, `ac_p2_t38_test_names_what_fails` (à écrire) |
 
 ## 2. Exigences sans critère chiffré (tâche de réalisation)
 

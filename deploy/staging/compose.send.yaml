@@ -1,0 +1,11 @@
+# Option de la pile : fournisseur d'envoi séparé de la boîte de réception (P2-T38a, OPERATIONS §2). Ajoutée à compose.yaml
+# par deploy.sh et waqf-compose quand `staging.env` contient `WAQF_SEND_SECRET=oui` ; sans elle, la pile n'exige pas ce
+# secret. Le nom `mailbox-send` est celui à écrire dans `mailboxes.smtp_secret_ref`.
+services:
+  app:
+    secrets:
+      - mailbox-send
+
+secrets:
+  mailbox-send:
+    file: ${WAQF_SECRETS:?dossier des secrets exigé}/mailbox-send

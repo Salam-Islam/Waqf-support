@@ -209,3 +209,62 @@ async fn ac_p1_t3_mailbox_authserv_id_checked() -> Result<(), Box<dyn std::error
     assert_eq!(ids, [Some("mx-1.example.org")]);
     Ok(())
 }
+
+/// P2-T38a : identifiant et secret d'envoi, les deux ou aucun (un identifiant seul enverrait au fournisseur d'envoi le mot
+/// de passe de la réception) ; formes tenues par la base ; jamais écrits par l'application.
+#[tokio::test]
+async fn ac_p2_t38_send_login_is_whole_or_absent() -> sqlx::Result<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    sqlx::query(INSERT).bind("support@example.org").bind("mailbox-support").execute(&pool).await?;
+    let absent: bool = sqlx::query_scalar("SELECT smtp_user IS NULL AND smtp_secret_ref IS NULL FROM mailboxes")
+        .fetch_one(&pool)
+        .await?;
+    assert!(absent, "rien ne change pour une boîte existante");
+    let (longest, too_long) = ("x".repeat(255), "x".repeat(256));
+    let cases = [
+        (Some("compte@smtp.example.net"), Some("mailbox-send"), true),
+        (Some("apikey"), Some("mailbox-send"), true),
+        (Some(longest.as_str()), Some("mailbox-send"), true),
+        (None, None, true),
+        (Some("apikey"), None, false),
+        (None, Some("mailbox-send"), false),
+        (Some(too_long.as_str()), Some("mailbox-send"), false),
+        (Some(""), Some("mailbox-send"), false),
+        (Some("a b"), Some("mailbox-send"), false),
+        (Some("a\r\nQUIT"), Some("mailbox-send"), false),
+        (Some("a\n"), Some("mailbox-send"), false),
+        (Some("é"), Some("mailbox-send"), false),
+        (Some("apikey"), Some("db_password"), false),
+        (Some("apikey"), Some("mailbox-../x"), false),
+        (Some("apikey"), Some("mailbox-"), false),
+    ];
+    for (user, secret, accepted) in cases {
+        let set = sqlx::query("UPDATE mailboxes SET smtp_user = $1, smtp_secret_ref = $2").bind(user).bind(secret);
+        let expected = if accepted { None } else { Some(CHECK_VIOLATION.to_string()) };
+        assert_eq!(sqlstate(set.execute(&pool).await)?, expected, "{user:?} {secret:?}");
+    }
+    let mut conn = pool.acquire().await?;
+    for sql in ["UPDATE mailboxes SET smtp_user = 'voleur'", "UPDATE mailboxes SET smtp_secret_ref = 'mailbox-support'"]
+    {
+        let denied = Some(INSUFFICIENT_PRIVILEGE.to_string());
+        assert_eq!(as_role(&mut conn, "app_rw", sql).await?, denied, "{sql}");
+    }
+    Ok(())
+}
+
+/// P2-T38a : la relève garde son identifiant et son secret ; celui de l'envoi est rendu à part, pour le contrôle du
+/// démarrage.
+#[tokio::test]
+async fn ac_p2_t38_reception_keeps_its_own_login() -> Result<(), Box<dyn std::error::Error>> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    sqlx::query(INSERT).bind("support@example.org").bind("mailbox-support").execute(&pool).await?;
+    let read = async || -> Result<_, Box<dyn std::error::Error>> {
+        let [found] = store::mailboxes::enabled(&pool).await?.try_into().map_err(|_| "une boîte attendue")?;
+        Ok((found.login, found.secret_ref, found.send_secret))
+    };
+    let (login, reception) = ("support@example.org".to_owned(), SecretName::parse("mailbox-support")?);
+    assert_eq!(read().await?, (login.clone(), reception.clone(), None));
+    sqlx::query("UPDATE mailboxes SET smtp_user = 'apikey', smtp_secret_ref = 'mailbox-send'").execute(&pool).await?;
+    assert_eq!(read().await?, (login, reception, Some(SecretName::parse("mailbox-send")?)));
+    Ok(())
+}
