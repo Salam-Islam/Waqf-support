@@ -180,7 +180,7 @@ test("ac_p4_t2b_public_search", async ({ browser, baseURL }, info) => {
 test("ac_p4_t2c_public_feedback", async ({ browser, baseURL }, info) => {
   for (const [lang, address, yes, thanks] of [
     ["fr", "/fr/ecran/veille", "Oui", "Merci pour votre avis"],
-    ["ar", "/ar/ecran/sukun", "نعم", "شكرًا على رأيك"],
+    ["ar", "/ar/ecran/sukun", "نعم", "شكرًا على رأيكم"],
   ]) {
     for (const width of [1440, 390]) {
       for (const colorScheme of ["light", "dark"] as const) {

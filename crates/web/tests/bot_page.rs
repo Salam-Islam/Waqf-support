@@ -214,7 +214,7 @@ async fn ac_p5_t9_language_chosen_before_the_journey() -> R {
         // Écrit après le premier écran du parcours : la feuille de style montre le dernier.
         let (before, choice) = html.split_once(r#"<section class="ecran" id="langue""#).ok_or("choix absent")?;
         assert!(before.contains(r#"id="e0""#) && !choice.contains("<section"), "{lang}");
-        for (code, said) in [("fr", "Choisissez votre langue"), ("ar", "اختر لغتك"), ("en", "Choose your language")]
+        for (code, said) in [("fr", "Choisissez votre langue"), ("ar", "اختاروا لغتكم"), ("en", "Choose your language")]
         {
             assert_eq!(choice.matches(&format!(r#"<bdi lang="{code}">{said}</bdi>"#)).count(), 1, "{lang}, {code}");
         }

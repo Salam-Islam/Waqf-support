@@ -102,6 +102,9 @@ fn ac_p1_t21_parole_prepares_response_by_title_words() {
     assert_eq!(interpret("insérer remboursement"), Ok(Order::Prepare("remboursement".into())));
     assert_eq!(interpret("response refund"), Ok(Order::Prepare("refund".into())));
     assert_eq!(interpret("رد جاهز الطرد"), Ok(Order::Prepare("الطرد".into())));
+    // Les mots que l'écran affiche en arabe se disent aussi.
+    assert_eq!(interpret("رد نموذجي الطرد"), Ok(Order::Prepare("الطرد".into())));
+    assert_eq!(interpret("إنهاء الطلب"), Ok(act(Gesture::Resolve)));
     // Le titre peut contenir un mot qui déclencherait : il reste un titre.
     assert_eq!(interpret("réponse type envoyer le formulaire"), Ok(Order::Prepare("envoyer formulaire".into())));
     // Sans titre, pas de réponse type ; et le mot n'ouvre une réponse qu'en tête de phrase.

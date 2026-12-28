@@ -178,7 +178,7 @@ async fn ac_p3_t3_page_asks_then_confirms_then_replies() -> R {
     assert!(page.html.contains("Votre message est bien arrivé.") && page.html.contains("Voici la suite"));
     assert!(!site.get(LINK, "fr").await?.html.contains("bien arrivé"), "l'issue ne se montre qu'une fois");
     let arabic = site.get(LINK, "ar").await?;
-    assert!(arabic.html.contains(r#"<html lang="ar" dir="rtl">"#) && arabic.html.contains("أضف رسالة"));
+    assert!(arabic.html.contains(r#"<html lang="ar" dir="rtl">"#) && arabic.html.contains("أضيفوا رسالة"));
     Ok(())
 }
 

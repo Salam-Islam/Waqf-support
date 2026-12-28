@@ -60,7 +60,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-SEARCH-3-2 | P1-T21 (lot T21e2) | `ac_p1_t21_bulk_tag_one_commit_each`, `ac_p1_t21_bulk_assign_one_commit_each`, `ac_p1_t21_bulk_hidden_from_viewer` |
 | AC-SEARCH-3-3 | P1-T21 (lot T21e2) | `ac_p1_t21_bulk_keyboard_and_mouse` (navigateur, FR clair et AR sombre, axe) |
 | AC-NAV-1 | P1-T22 (lot T22e) | `ac_p1_t22_other_pages_share_the_navigation`, `ac_p1_t22_other_pages_share_the_navigation_e2e` (navigateur, FR et AR, clair et sombre, 1440, 1280×529 et 390 px, axe) |
-| AC-NAV-2 | P1-T22 (lot T22e) | `ac_p1_t22_team_page_in_plain_words`, `ac_p1_t22_days_are_written_out` |
+| AC-NAV-2 | P1-T22 (lot T22e) | `ac_p1_t22_team_page_in_plain_words`, `ac_p1_t22_days_are_written_out`, `ac_p1_t22_arabic_one_and_two_have_their_own_form` |
 | AC-NAV-3 | P1-T22 (lot T22e), P0-T8b | `ac_p1_t22_home_goes_to_requests_and_account_page_gathers`, `ac_p0_t8b_logout_other_sessions` |
 | AC-NAV-4 | P1-T22 (lot T22j) | `ac_p1_t22_unknown_address_says_so_and_leads_home`, `ac_p1_t22_unknown_address_reveals_nothing` |
 | AC-INBOX-13 | P1-T23 (lot T23a) | `ac_p1_t23_messages_read_like_a_chat_e2e` (navigateur, FR et AR, 1440 et 390 px), `ac_p1_t23_old_email_loses_its_quote_header`, `ac_p1_t23_image_mark_goes_when_its_file_is_shown` (domaine), `ac_p1_t23_old_email_shows_only_its_own_words`, `ac_p1_t23_shown_image_replaces_its_mark` (web) |
