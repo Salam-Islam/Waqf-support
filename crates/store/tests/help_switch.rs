@@ -45,7 +45,10 @@ async fn ac_p2_t37_help_center_saved_stale_and_opened_by_the_owner() -> R {
     assert_eq!(journal, ["help_center public public", "help_center public preview", "help_center preview public"]);
 
     assert_eq!(other.site().help, None);
+    other.hold();
+    assert!(other.site().unread, "base muette au démarrage : le public attend la première lecture");
     other.reload(&pool).await?;
+    assert!(!other.site().unread);
     assert_eq!((other.site().help, other.site().help_version), (Some(public), 3));
     sqlx::query("UPDATE service_settings SET help_center = 'off', help_version = 2").execute(&pool).await?;
     other.reload(&pool).await?;
