@@ -71,12 +71,17 @@ INSERT INTO messages (id, conversation_id, kind, author_agent_id, body_text, del
 INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, lease_until) VALUES
   ('send_email', 'send_email:01', '{}', '0190a8f0-0000-7000-8000-000000000501', 'karim-perso@example.net', NULL),
   ('send_email', 'send_email:02', '{}', '0190a8f0-0000-7000-8000-000000000502', 'karim-perso@example.net', to_timestamp(1796205600)),
+  ('ack_email', 'ack:02', '{}', '0190a8f0-0000-7000-8000-000000000504', 'autre@example.net', to_timestamp(1796205600)),
+  ('notify_agent', 'notify:02', '{\"template\": \"owner_named\", \"agent_id\": \"0190a8f0-0000-7000-8000-0000000000a1\", \"about\": \"0190a8f0-0000-7000-8000-0000000000a1\"}', NULL, NULL, to_timestamp(1796205600)),
   ('ack_email', 'ack:01', '{}', '0190a8f0-0000-7000-8000-000000000504', 'karim-perso@example.net', NULL),
   ('sent_copy', 'sent_copy:01', '{}', '0190a8f0-0000-7000-8000-000000000503', NULL, NULL),
   ('sent_copy', 'sent_copy:02', '{}', '0190a8f0-0000-7000-8000-0000000002f4', NULL, to_timestamp(1796205600)),
   ('notify_agent', 'notify:01', '{\"template\": \"owner_named\", \"agent_id\": \"0190a8f0-0000-7000-8000-0000000000a1\", \"about\": \"0190a8f0-0000-7000-8000-0000000000a1\"}', NULL, NULL, NULL),
   ('webhook', 'webhook:01', '{}', NULL, NULL, NULL);
 UPDATE outbox SET created_at = to_timestamp(1796205000), not_before = to_timestamp(1796205000), next_attempt_at = to_timestamp(1796205000) WHERE sent_at IS NULL;
+ALTER TABLE outbox DROP CONSTRAINT outbox_send_email_message_link;
+INSERT INTO outbox (kind, idempotency_key, payload, sent_at) VALUES ('send_email', 'send_email:00', '{}', now());
+ALTER TABLE outbox ADD CONSTRAINT outbox_send_email_message_link CHECK (kind <> 'send_email' OR message_id IS NOT NULL) NOT VALID;
 INSERT INTO article_feedback (id, article_id, version_number, locale, useful, created_at) OVERRIDING SYSTEM VALUE
   VALUES (30, '0190a8f0-0000-7000-8000-000000000601', 1, 'fr', true, now());
 INSERT INTO bot_draft_ops (id, op_id, revision, gesture, author_id, created_at) OVERRIDING SYSTEM VALUE
@@ -223,7 +228,7 @@ async fn ac_p2_t13_nothing_waiting_is_sent_after_the_import() -> TestResult {
     let state: String = sqlx::query_scalar(state).fetch_one(&to).await?;
     assert_eq!(
         state,
-        "ack:01 t t f, notify:01 f t f, send_email:01 t t f, send_email:02 f f t, sent_copy:01 f t f, sent_copy:02 f t f, webhook:01 f t f"
+        "ack:01 t t f, ack:02 f f t, notify:01 f t f, notify:02 f f t, send_email:01 t t f, send_email:02 f f t, sent_copy:01 f t f, sent_copy:02 f t f, webhook:01 f t f"
     );
     let modes: Vec<String> = sqlx::query_scalar("SELECT DISTINCT send_mode FROM mailboxes").fetch_all(&to).await?;
     assert_eq!(modes, ["parallel"], "rien ne part sans un geste sur le serveur");
@@ -400,7 +405,7 @@ async fn ac_p2_t13_a_damaged_export_leaves_the_base_empty() -> TestResult {
         ("version", Box::new(|d| edit_manifest(d, |m| m["schema_version"] = json!(1))), |e| {
             matches!(e, FullImportError::Version)
         }),
-        ("ouvert", Box::new(|d| Ok(fs::set_permissions(d, fs::Permissions::from_mode(0o705))?)), |e| {
+        ("ouvert", Box::new(|d| Ok(fs::set_permissions(d, fs::Permissions::from_mode(0o750))?)), |e| {
             matches!(e, FullImportError::Folder)
         }),
     ];

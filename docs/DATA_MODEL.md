@@ -1190,8 +1190,8 @@ les données de qui serait effacé après lui. **Prévu** : écran et journal d'
 
 **Import (existe, P2-T13c)** : `store::full_import::import`, par la seule commande `app import-all` (capacité `CanImportEverything`, OPERATIONS §3), dans une base neuve
 de la **même version** (`schema_version`) et vide (hors `audit_anchors` et les réglages posés par les migrations). Une seule transaction, en `migrator` :
-- déclencheurs et clés étrangères suspendus, chaque ligne posée par la requête `insert` de sa table et relue à l'identique (colonnes calculées à part), empreinte et nombre
-  de lignes comparés au manifeste, compteurs recalés, puis clés étrangères revérifiées par PostgreSQL sur toutes les lignes et déclencheurs remis ;
+- d'abord l'empreinte et le nombre de lignes de chaque fichier, avant toute écriture : PostgreSQL citerait une ligne abîmée dans son journal ;
+- déclencheurs et clés étrangères suspendus, chaque ligne posée par la requête `insert` de sa table et relue à l'identique (colonnes calculées à part), compteurs recalés, puis clés étrangères revérifiées par PostgreSQL sur toutes les lignes et déclencheurs remis ;
 - `outbox` : tout ce qui attendait est annulé (`cancelled_at` ; réponses et accusés aussi `held_at`, message `held`). Un envoi en cours (bail) finit en « résultat inconnu »,
   jamais renvoyé, comme après une panne ;
 - `mailboxes.send_mode` passe à `parallel` ; `contact_erasures.listed_at` et `erased_raws.listed_at` sont vidés : la tâche `effacement` réécrit la liste hors base du nouveau serveur ;

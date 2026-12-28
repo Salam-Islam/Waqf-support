@@ -33,7 +33,7 @@ use crate::setup::{self, MIGRATOR, SetupError};
 pub enum FullImportError {
     #[error("lecture du dossier impossible ({0})")]
     Files(ErrorKind),
-    #[error("le dossier de l'export est ouvert à tous (0700 attendu), ou n'est pas un dossier")]
+    #[error("le dossier de l'export est ouvert à d'autres (0700 attendu), ou n'est pas un dossier")]
     Folder,
     #[error("manifeste absent, illisible ou d'un autre format")]
     Manifest,
@@ -79,6 +79,7 @@ pub struct Imported {
 /// Suspend les déclencheurs et les clés étrangères. Les noms viennent du catalogue, écrits par `format('%I')`. Les verrous
 /// pris (`ACCESS EXCLUSIVE`) durent jusqu'à la fin : personne ne lit ni n'écrit pendant l'import. Une clé déclarée
 /// `NOT VALID` (jamais vérifiée sur ses anciennes lignes) reste en service : la remettre la vérifierait, et la changerait.
+/// La migration 0025 tolère de même d'anciennes lignes d'envoi sans message : sa règle est remise telle quelle ensuite.
 const SUSPEND: &str = "DO $$ DECLARE r record; BEGIN
   FOR r IN SELECT c.relname FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r'
               AND c.relname <> '_sqlx_migrations' ORDER BY 1 LOOP
@@ -88,7 +89,7 @@ const SUSPEND: &str = "DO $$ DECLARE r record; BEGIN
             WHERE c.relnamespace = 'public'::regnamespace AND k.contype = 'f' AND k.convalidated ORDER BY 1, 2 LOOP
     EXECUTE format('ALTER TABLE public.%I ALTER CONSTRAINT %I NOT ENFORCED', r.relname, r.conname);
   END LOOP;
-END $$";
+END $$; ALTER TABLE outbox DROP CONSTRAINT outbox_send_email_message_link";
 
 /// Remet tout, et vérifie chaque clé étrangère sur toutes les lignes.
 const RESUME: &str = "DO $$ DECLARE r record; BEGIN
@@ -100,7 +101,9 @@ const RESUME: &str = "DO $$ DECLARE r record; BEGIN
               AND c.relname <> '_sqlx_migrations' ORDER BY 1 LOOP
     EXECUTE format('ALTER TABLE public.%I ENABLE TRIGGER USER', r.relname);
   END LOOP;
-END $$; SET CONSTRAINTS ALL IMMEDIATE";
+END $$;
+ALTER TABLE outbox ADD CONSTRAINT outbox_send_email_message_link CHECK (kind <> 'send_email' OR message_id IS NOT NULL) NOT VALID;
+SET CONSTRAINTS ALL IMMEDIATE";
 
 /// Retient la première table qui a une ligne, hors les réglages que les migrations posent (une ligne chacun) et le relevé
 /// d'empreintes de l'audit, que ce serveur a pu commencer avec son propre journal.
@@ -155,10 +158,15 @@ pub async fn import<B: BlobStore + ?Sized>(
     now: Timestamp,
 ) -> Result<Imported, FullImportError> {
     let meta = fs::symlink_metadata(dir)?;
-    if !meta.is_dir() || meta.permissions().mode() & 0o007 != 0 {
+    if !meta.is_dir() || meta.permissions().mode() & 0o077 != 0 {
         return Err(FullImportError::Folder);
     }
     let manifest = Manifest::read(dir)?;
+    let mut rows = 0_u64;
+    for (table, noted) in TABLES.iter().zip(&manifest.tables) {
+        check_file(dir, table, noted)?;
+        rows = rows.saturating_add(noted.rows);
+    }
     let mut tx = conn.begin().await?;
     check_base(&mut tx).await?;
     sqlx::raw_sql(SUSPEND).execute(&mut *tx).await?;
@@ -169,10 +177,8 @@ pub async fn import<B: BlobStore + ?Sized>(
         return Err(FullImportError::NotEmpty(full));
     }
     sqlx::raw_sql(DROP_SEEDS).execute(&mut *tx).await?;
-    let mut rows = 0_u64;
-    for (table, noted) in TABLES.iter().zip(&manifest.tables) {
-        load(&mut tx, dir, table, noted).await?;
-        rows = rows.saturating_add(noted.rows);
+    for table in TABLES {
+        load(&mut tx, dir, table).await?;
     }
     sqlx::raw_sql(COUNTERS).execute(&mut *tx).await?;
     let held: i64 = sqlx::query_scalar(HOLD).bind(now.as_unix_micros()).fetch_one(&mut *tx).await?;
@@ -254,23 +260,32 @@ impl Manifest {
     }
 }
 
-/// Pose les lignes d'une table, chacune relue à l'identique, puis compare le fichier lu au manifeste.
-async fn load(tx: &mut PgConnection, dir: &Path, table: &Table, noted: &Noted) -> Result<(), FullImportError> {
+/// Compare un fichier au manifeste, avant d'en poser la moindre ligne : une ligne abîmée ferait écrire son contenu par
+/// PostgreSQL dans son propre journal.
+fn check_file(dir: &Path, table: &Table, noted: &Noted) -> Result<(), FullImportError> {
     let name = format!("{}.jsonl", table.name);
     let mut lines = Lines::open(&dir.join(&name))?;
-    let mut hash = Sha256::new();
-    let mut rows = 0_u64;
+    let (mut hash, mut rows) = (Sha256::new(), 0_u64);
     while let Some(line) = lines.next(limits::FULL_IMPORT_LINE_MAX_BYTES)? {
         hash.update(&line);
+        rows = rows.saturating_add(1);
+    }
+    let read = RawSha256::from_bytes(hash.finalize().into()).to_hex();
+    if rows == noted.rows && read == noted.sha256 { Ok(()) } else { Err(damaged(&name)) }
+}
+
+/// Pose les lignes d'une table, chacune relue à l'identique.
+async fn load(tx: &mut PgConnection, dir: &Path, table: &Table) -> Result<(), FullImportError> {
+    let name = format!("{}.jsonl", table.name);
+    let mut lines = Lines::open(&dir.join(&name))?;
+    while let Some(line) = lines.next(limits::FULL_IMPORT_LINE_MAX_BYTES)? {
         let line = String::from_utf8(line).map_err(|_| damaged(&name))?;
         let same: Option<bool> = sqlx::query_scalar(table.insert).bind(line).fetch_one(&mut *tx).await?;
         if same != Some(true) {
             return Err(damaged(&name));
         }
-        rows = rows.saturating_add(1);
     }
-    let read = RawSha256::from_bytes(hash.finalize().into()).to_hex();
-    if rows == noted.rows && read == noted.sha256 { Ok(()) } else { Err(damaged(&name)) }
+    Ok(())
 }
 
 /// Range chaque contenu présent sous son empreinte, et compte les présents et les manquants de `files.jsonl`.
