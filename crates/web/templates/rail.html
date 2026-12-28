@@ -17,14 +17,8 @@
 {%- endif %}
 </nav>
 <div class="rail-pied">
-{%- if !nav.settings.is_empty() %}
-<details class="reglages" data-menu><summary class="rail-lien"{% if nav.in_settings() %} aria-current="true"{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#settings"/></svg>{{ tr.msg("rail-settings") }}</summary>
-<ul class="rail-menu" role="list">
-{%- for (href, label, icon) in nav.settings %}
-<li><a href="{{ href }}"{% if *href == nav.here %} aria-current="page"{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ icon }}"/></svg>{{ tr.msg(label) }}</a></li>
-{%- endfor %}
-</ul>
-</details>
+{%- if nav.settings %}
+<a id="reglages" class="rail-lien" href="/admin"{% if let Some(here) = nav.in_settings() %} aria-current="{{ here }}"{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#settings"/></svg>{{ tr.msg("rail-settings") }}</a>
 {%- endif %}
 <div class="rail-clavier">
 <button type="button" id="palette-open" class="icon-button" aria-label='{{ tr.msg("palette-open") }} (Ctrl K)' title='{{ tr.msg("palette-open") }} (Ctrl K)'><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#command"/></svg></button>

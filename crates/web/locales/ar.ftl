@@ -2459,3 +2459,51 @@ flows-who-stopped = الروبوت متوقف أو غير متاح: يرى نم�
 flows-who-off = لا يظهر أي روبوت للزوار على هذا الخادم.
 flows-who-read = الصفحة التي أُخذت في الحسبان: { $v }
 flows-who-no-page = صفحة غير معروفة: تُتجاهل المسارات المقصورة على صفحات معيّنة.
+
+# Page « Réglages » (P2-T36a)
+hub-intro = كل الإعدادات مع حالتها الحالية. افتح أي سطر لتغييره.
+hub-search = البحث عن إعداد
+hub-none = لا يوجد إعداد مطابق.
+hub-organisation = الجهة
+hub-team = الفريق والصلاحيات
+hub-requests = الطلبات
+hub-emails = البريد
+hub-visitors = ما يراه الزوار
+hub-data = حفظ البيانات
+hub-rules = قواعد التوزيع وفرقه
+hub-targets = أهداف الرد
+hub-target = أول رد خلال { $v }، أولوية عادية
+hub-form = نموذج التواصل
+hub-on-server = (يُضبط على الخادم)
+hub-online = منشورة
+hub-offline = غير منشورة
+hub-routing-on = مفعّل
+hub-routing-off = متوقف
+hub-to-look = تحتاج إلى مراجعة
+hub-nothing = لا شيء للمراجعة
+hub-on = مفعّل
+hub-off = متوقف
+hub-public = متاح للجميع
+hub-help-preview = ظاهر، ومخفي عن محركات البحث
+hub-bot-example = روبوت تجريبي
+hub-active = قيد الاستعمال: { $v }
+hub-people = { $v ->
+    [one] شخص واحد
+    [two] شخصان
+    [few] { $v } أشخاص
+    [many] { $v } شخصًا
+   *[other] { $v } شخص
+}
+hub-languages = { $v ->
+    [zero] لا يوجد
+    [one] لغة واحدة
+    [two] لغتان
+   *[other] { $v } لغات
+}
+settings-seconds = { $v ->
+    [one] ثانية واحدة
+    [two] ثانيتان
+    [few] { $v } ثوانٍ
+    [many] { $v } ثانية
+   *[other] { $v } ثانية
+}

@@ -145,12 +145,12 @@ async fn ac_p2_t8a_settings_page_by_role() -> R<()> {
         }
         assert_eq!(post(&app, PAGE, &who, &everyday(0, "48", "5", 1, 2), false).await?.0, StatusCode::NOT_FOUND);
         assert_eq!(post(&app, LASTING, &who, body, true).await?.0, StatusCode::NOT_FOUND);
-        assert!(!get(&app, "/inbox?view=open", &who).await?.1.contains(r#"href="/admin/settings""#));
+        assert!(!get(&app, "/admin", &who).await?.1.contains(PAGE));
     }
     let (_, admin) = account(&pool, "a@example.org", "admin", Some(3)).await?;
     let (status, html) = get(&app, PAGE, &admin).await?;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains(r#"href="/admin/settings""#), "lien dans la navigation");
+    assert!(get(&app, "/admin", &admin).await?.1.contains(r#"href="/admin/settings#"#), "lien dans les réglages");
     let field = r#"name="auto_resolve_hours" value="168" min="24" max="8760""#;
     assert!(html.contains(field) && html.contains("Conseillé : 720."), "{html}");
     assert!(html.contains("Seul un propriétaire") && !html.contains(r#"class="button-neutral">Voir"#), "{html}");

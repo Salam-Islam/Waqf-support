@@ -142,13 +142,13 @@ async fn ac_p2_t34_page_needs_the_everyday_right() -> R {
     for (seed, role) in [(1, "agent"), (2, "viewer")] {
         let who = account(&pool, role, seed).await?;
         assert_eq!(get(&app, PAGE, &who).await?.0, StatusCode::NOT_FOUND, "{role}");
-        assert!(!get(&app, "/inbox?view=open", &who).await?.2.contains(PAGE), "{role}");
+        assert!(!get(&app, "/admin", &who).await?.2.contains(PAGE), "{role}");
         assert_eq!(post(&app, &who, &filled("0", &[])).await?.0, StatusCode::NOT_FOUND, "{role}");
     }
     let forged = Request::post(PAGE).header(header::ORIGIN, ORIGIN).body(Body::from("version=0"))?;
     assert_eq!(send(&app, forged).await?.0, StatusCode::FORBIDDEN);
     let admin = account(&pool, "admin", 3).await?;
-    assert!(get(&app, "/inbox?view=open", &admin).await?.2.contains(r#"href="/admin/organisation""#));
+    assert!(get(&app, "/admin", &admin).await?.2.contains(r#"href="/admin/organisation#confidentialite""#));
     let (status, _, html) = get(&app, PAGE, &admin).await?;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("n&#39;est pas en ligne") && !html.contains("/privacy/"), "{html}");

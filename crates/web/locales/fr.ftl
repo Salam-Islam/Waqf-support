@@ -1198,8 +1198,14 @@ settings-min = Minimum { $v }.
 settings-max = Maximum { $v }.
 settings-proposed = Conseillé : { $v }.
 settings-never = jamais
-settings-hours = { $v } heures
-settings-days = { $v } jours
+settings-hours = { $v ->
+    [one] { $v } heure
+   *[other] { $v } heures
+}
+settings-days = { $v ->
+    [one] { $v } jour
+   *[other] { $v } jours
+}
 settings-confirm-title = Confirmer la fermeture et la suppression
 settings-confirm-intro = Rien n'est encore enregistré. Ce qui sera fermé ou supprimé ne reviendra pas.
 settings-column = Réglage
@@ -2429,3 +2435,44 @@ flows-who-stopped = Le bot est arrêté ou indisponible : il voit le formulaire 
 flows-who-off = Aucun bot n’est montré aux visiteurs sur ce serveur.
 flows-who-read = Page prise en compte : { $v }
 flows-who-no-page = Page inconnue : les parcours limités à certaines pages sont ignorés.
+
+# Page « Réglages » (P2-T36a)
+hub-intro = Tous les réglages, avec leur état. Ouvrez une ligne pour la changer.
+hub-search = Chercher un réglage
+hub-none = Aucun réglage ne correspond.
+hub-organisation = Organisation
+hub-team = Équipe et droits
+hub-requests = Demandes
+hub-emails = Emails
+hub-visitors = Ce que voit le public
+hub-data = Conservation des données
+hub-rules = Règles et équipes de la répartition
+hub-targets = Objectifs de réponse
+hub-target = Première réponse en { $v }, priorité normale
+hub-form = Formulaire de contact
+hub-on-server = (se règle sur le serveur)
+hub-online = En ligne
+hub-offline = Pas en ligne
+hub-routing-on = Allumée
+hub-routing-off = Coupée
+hub-to-look = À regarder
+hub-nothing = Rien à regarder
+hub-on = Allumé
+hub-off = Éteint
+hub-public = Public
+hub-help-preview = Visible, caché des moteurs de recherche
+hub-bot-example = Bot d'exemple
+hub-active = { $v } en service
+hub-people = { $v ->
+    [one] { $v } personne
+   *[other] { $v } personnes
+}
+hub-languages = { $v ->
+    [0] Aucune
+    [one] { $v } langue
+   *[other] { $v } langues
+}
+settings-seconds = { $v ->
+    [one] { $v } seconde
+   *[other] { $v } secondes
+}

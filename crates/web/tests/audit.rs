@@ -106,7 +106,7 @@ async fn ac_p2_t24_only_d18_reads_the_journal() -> R {
     ] {
         let (_, cookie) = signed_in(&pool, role, role).await?;
         assert_eq!(open(&app, "/admin/audit", &cookie, "fr").await?.0, expected, "{role}");
-        let nav = open(&app, "/inbox", &cookie, "fr").await?.1;
+        let nav = open(&app, "/admin", &cookie, "fr").await?.1;
         assert_eq!(nav.contains("href=\"/admin/audit\""), expected == StatusCode::OK, "lien pour {role}");
     }
     let out = open(&app, "/admin/audit", "", "fr").await?.0;

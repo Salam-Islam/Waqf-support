@@ -1,0 +1,31 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("rail-settings") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<h1>{{ tr.msg("rail-settings") }}</h1>
+<p>{{ tr.msg("hub-intro") }}</p>
+</div>
+</header>
+<form class="entrees-cherche" role="search" method="get" action="/admin" hx-get="/admin" hx-trigger="input delay:250ms, submit" hx-target="#reglages-liste" hx-select="#reglages-liste" hx-swap="outerHTML" hx-sync="this:replace">
+<label>{{ tr.msg("hub-search") }}
+<input type="search" name="q" value="{{ typed }}" autocomplete="off" spellcheck="false" dir="auto"></label>
+<button class="btn-2">{{ tr.msg("search-submit") }}</button>
+</form>
+<div id="reglages-liste">
+{%- if too_long %}
+<p role="alert" class="form-error">{{ tr.msg("search-too-long") }}</p>
+{%- else if topics.is_empty() %}
+<p role="status">{{ tr.msg("hub-none") }}</p>
+{%- endif %}
+{%- for topic in topics %}
+<h2>{{ topic.title }}</h2>
+<ul class="cles" role="list">
+{%- for item in topic.items %}
+<li>{% if let Some(href) = item.href %}<a href="{{ href }}">{{ item.label }}</a>{% else %}<span>{{ item.label }}</span>{% endif %}
+<bdi>{{ item.state }}</bdi></li>
+{%- endfor %}
+</ul>
+{%- endfor %}
+</div>
+{% endblock %}

@@ -121,6 +121,39 @@ impl Live {
     }
 }
 
+/// L'état des réglages rangés ailleurs que dans `Loaded`, pour la page qui les réunit (P2-T36a) : des nombres, aucun texte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Overview {
+    pub routing: Routing,
+    /// La politique de confidentialité est en ligne.
+    pub policy: bool,
+    /// Langues qui ont une signature.
+    pub signatures: i64,
+    /// Comptes actifs.
+    pub people: i64,
+    /// Règles de répartition allumées, étiquettes et entrées du catalogue en service.
+    pub rules: i64,
+    pub tags: i64,
+    pub catalogue: i64,
+}
+
+pub async fn overview(db: impl PgExecutor<'_>) -> Result<Overview, RepoError> {
+    let (routing_on, policy, signatures, people, rules, tags, catalogue): (bool, bool, i64, i64, i64, i64, i64) =
+        sqlx::query_as(
+            "SELECT routing_on, org_name IS NOT NULL,
+                    num_nonnulls(signature_fr, signature_ar, signature_en)::bigint,
+                    (SELECT count(*) FROM agents WHERE disabled_at IS NULL),
+                    (SELECT count(*) FROM routing_rules WHERE enabled),
+                    (SELECT count(*) FROM tags WHERE archived_at IS NULL),
+                    (SELECT count(*) FROM catalogue_items WHERE NOT retired)
+             FROM service_settings",
+        )
+        .fetch_one(db)
+        .await?;
+    let routing = if routing_on { Routing::On } else { Routing::Off };
+    Ok(Overview { routing, policy, signatures, people, rules, tags, catalogue })
+}
+
 /// Les deux groupes, en tableaux dans l'ordre de `FIELDS`, et leurs versions.
 type Row = (i64, Vec<Option<i32>>, i64, Vec<Option<i32>>);
 

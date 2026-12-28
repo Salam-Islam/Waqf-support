@@ -1198,8 +1198,14 @@ settings-min = Minimum { $v }.
 settings-max = Maximum { $v }.
 settings-proposed = Recommended: { $v }.
 settings-never = never
-settings-hours = { $v } hours
-settings-days = { $v } days
+settings-hours = { $v ->
+    [one] { $v } hour
+   *[other] { $v } hours
+}
+settings-days = { $v ->
+    [one] { $v } day
+   *[other] { $v } days
+}
 settings-confirm-title = Confirm closing and deletion
 settings-confirm-intro = Nothing is saved yet. What gets closed or deleted will not come back.
 settings-column = Setting
@@ -2426,3 +2432,44 @@ flows-who-stopped = The bot is stopped or unavailable: they see the contact form
 flows-who-off = No bot is shown to visitors on this server.
 flows-who-read = Page taken into account: { $v }
 flows-who-no-page = Unknown page: paths limited to certain pages are ignored.
+
+# Page « Réglages » (P2-T36a)
+hub-intro = Every setting, with its current state. Open a line to change it.
+hub-search = Find a setting
+hub-none = No setting matches.
+hub-organisation = Organisation
+hub-team = Team and rights
+hub-requests = Requests
+hub-emails = Emails
+hub-visitors = What the public sees
+hub-data = Data retention
+hub-rules = Sharing rules and teams
+hub-targets = Response targets
+hub-target = First reply within { $v }, normal priority
+hub-form = Contact form
+hub-on-server = (set on the server)
+hub-online = Online
+hub-offline = Not online
+hub-routing-on = On
+hub-routing-off = Off
+hub-to-look = To look at
+hub-nothing = Nothing to look at
+hub-on = On
+hub-off = Off
+hub-public = Public
+hub-help-preview = Visible, hidden from search engines
+hub-bot-example = Example bot
+hub-active = { $v } in use
+hub-people = { $v ->
+    [one] { $v } person
+   *[other] { $v } people
+}
+hub-languages = { $v ->
+    [0] None
+    [one] { $v } language
+   *[other] { $v } languages
+}
+settings-seconds = { $v ->
+    [one] { $v } second
+   *[other] { $v } seconds
+}

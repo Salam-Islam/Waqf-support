@@ -136,6 +136,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-ADMIN-1-2 | P2-T8a | `ac_p2_t8a_settings_page_by_role`, `ac_p2_t8a_everyday_saved_or_explained`, `ac_p2_t8a_lasting_confirmed_with_the_key`, `ac_p2_t8a_count_matches_what_is_due`, `ac_p2_t8a_settings_page_e2e`, `ac_p2_t8a_settings_form_limit` (navigateur, FR et AR, clavier, axe) |
 | AC-ADMIN-3-1 | P2-T35 | `ac_p2_t35_name_shown_everywhere`, `ac_p2_t35_reply_carries_the_chosen_name`, `ac_p2_t35_ack_carries_the_chosen_name`, `ac_p2_t35_notice_carries_the_chosen_name`, `ac_p2_t35_name_frozen_at_queue` |
 | AC-ADMIN-4-1 | P2-T36 | `ac_p2_t36_solo_never_needs_a_second_person` (à écrire), `ac_p2_t36_profile_shows_before_applying` (à écrire) |
+| AC-ADMIN-4-2 | P2-T36 | `ac_p2_t36_every_setting_reachable`, `ac_p2_t36_home_follows_the_rights`, `ac_p2_t36_state_read_without_opening`, `ac_p2_t36_search_finds_a_setting`, `ac_p2_t36_overview_counts_what_is_in_use`, `ac_p2_t36_one_settings_page_e2e` |
 | AC-ADMIN-5-1 | P2-T38 | `ac_p2_t38_send_login_separate` (à écrire), `ac_p2_t38_test_names_what_fails` (à écrire) |
 
 ## 2. Exigences sans critère chiffré (tâche de réalisation)

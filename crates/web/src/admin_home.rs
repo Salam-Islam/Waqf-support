@@ -1,0 +1,221 @@
+//! Page `/admin` (P2-T36a, SPEC F-ADMIN-4) : tous les réglages au même endroit, rangés par sujet, chacun avec son état. Chaque
+//! ligne n'apparaît que pour qui a le droit de la page où elle mène ; cette page refait son contrôle.
+
+use askama::Template;
+use axum::extract::{RawQuery, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use domain::authz::{Principal, can_change_settings, can_manage_tags, can_manage_team, can_read_audit, can_reception};
+use domain::inbox::neutralize_bidi;
+use domain::routing::Routing;
+use domain::search::{SearchText, Words, normalize};
+use domain::service_settings::{Everyday, Field, Lasting, ServiceSettings};
+use store::conversation::RepoError;
+use store::inbound::{self, InboundError};
+use store::service_settings::{Overview, overview};
+
+use crate::admin_settings::{internal, label};
+use crate::bot_page::Source;
+use crate::inbox::Nav;
+use crate::session::Signed;
+use crate::{AppState, HelpCenter, assets, i18n, render, with_nav};
+
+/// Un réglage : son nom, son état, et où il se change. `None` : sur le serveur.
+struct Item {
+    href: Option<String>,
+    label: String,
+    state: String,
+}
+
+struct Topic {
+    title: String,
+    items: Vec<Item>,
+}
+
+#[derive(Template)]
+#[template(path = "admin_home.html")]
+struct HomePage<'a> {
+    tr: i18n::Tr<'a>,
+    nav: Nav,
+    csrf_token: String,
+    typed: String,
+    too_long: bool,
+    topics: Vec<Topic>,
+}
+
+/// Une de ces pages au moins s'ouvre pour cette personne.
+pub(crate) fn has_settings(principal: &Principal) -> bool {
+    can_change_settings(principal).is_ok()
+        || can_manage_tags(principal).is_ok()
+        || can_manage_team(principal).is_ok()
+        || can_read_audit(principal).is_ok()
+        || can_reception(principal).is_ok()
+}
+
+/// Ce que la page lit en base.
+struct Read {
+    settings: ServiceSettings,
+    overview: Overview,
+    /// Un email attend un regard, pour qui a le droit de les voir (D23).
+    unprocessed: bool,
+}
+
+#[derive(Debug, thiserror::Error)]
+enum ReadError {
+    #[error(transparent)]
+    Repo(#[from] RepoError),
+    #[error(transparent)]
+    Inbound(#[from] InboundError),
+}
+
+async fn read(state: &AppState, principal: &Principal) -> Result<Read, ReadError> {
+    let settings = state.service.reload(&state.pool).await?.settings;
+    let unprocessed = match can_reception(principal) {
+        Ok(cap) => !inbound::unprocessed(&state.pool, &cap, 1).await?.is_empty(),
+        Err(_) => false,
+    };
+    Ok(Read { settings, overview: overview(&state.pool).await?, unprocessed })
+}
+
+/// Une durée en toutes lettres ; 0 : jamais.
+pub(crate) fn spoken(tr: &i18n::Tr<'_>, field: &Field, value: u32) -> String {
+    let unit = match field.name {
+        _ if value == 0 => return tr.msg("settings-never"),
+        name if name.ends_with("_secs") => "settings-seconds",
+        name if name.ends_with("_hours") => "settings-hours",
+        _ => "settings-days",
+    };
+    tr.with(unit, value)
+}
+
+/// Les réglages que `principal` atteint, par sujet.
+fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Read) -> Vec<Topic> {
+    let (known, live) = (&read.overview, &read.settings);
+    let everyday = can_change_settings(principal).is_ok();
+    let link = |allowed: bool, href: &str, key: &str, state: String| {
+        allowed.then(|| Item { href: Some(href.to_owned()), label: tr.msg(key), state })
+    };
+    let duration = |name: &str| {
+        let days = Everyday::FIELDS.iter().zip(live.everyday().values());
+        let (field, value) =
+            days.chain(Lasting::FIELDS.iter().zip(live.lasting().values())).find(|(f, _)| f.name == name)?;
+        // L'unité est dans l'état : « (heures) » ne sert que devant un champ vide.
+        let label = tr.msg(&label(name)).split(" (").next().unwrap_or_default().to_owned();
+        everyday.then(|| Item { href: Some(format!("/admin/settings#{name}")), label, state: spoken(tr, field, value) })
+    };
+    let server = |key: &str, state: &str| {
+        let state = format!("{} {}", tr.msg(state), tr.msg("hub-on-server"));
+        everyday.then(|| Item { href: None, label: tr.msg(key), state })
+    };
+    let first = Everyday::FIELDS.iter().zip(live.everyday().values()).find(|(f, _)| f.name == "sla_normal_first_hours");
+    let target = first.map(|(field, value)| tr.with("hub-target", spoken(tr, field, value))).unwrap_or_default();
+    let policy = if known.policy { "hub-online" } else { "hub-offline" };
+    let routing = if known.routing == Routing::On { "hub-routing-on" } else { "hub-routing-off" };
+    let mail = if read.unprocessed { "hub-to-look" } else { "hub-nothing" };
+    let help = match state.help.mode {
+        HelpCenter::Off => "hub-off",
+        HelpCenter::Preview => "hub-help-preview",
+        HelpCenter::Public => "hub-public",
+    };
+    let form = if state.contact_form.is_some() { "hub-on" } else { "hub-off" };
+    let bot = match &state.bot {
+        None => "hub-off",
+        Some(Source::Example(_)) => "hub-bot-example",
+        Some(Source::Live(_)) => "hub-on",
+    };
+    let active = |count| tr.with("hub-active", count);
+    let groups = [
+        (
+            "hub-organisation",
+            vec![
+                link(everyday, "/admin/organisation#nom-outil", "tool-name", neutralize_bidi(&tr.app_name())),
+                link(everyday, "/admin/organisation#confidentialite", "org-policy", tr.msg(policy)),
+            ],
+        ),
+        (
+            "hub-team",
+            vec![
+                link(
+                    can_manage_team(principal).is_ok(),
+                    "/admin/team",
+                    "rail-team",
+                    tr.with("hub-people", known.people),
+                ),
+                link(everyday, "/admin/settings#repartition", "settings-routing", tr.msg(routing)),
+                link(everyday, "/admin/routing", "hub-rules", active(known.rules)),
+                link(can_read_audit(principal).is_ok(), "/admin/audit", "audit-title", String::new()),
+            ],
+        ),
+        (
+            "hub-requests",
+            vec![
+                link(everyday, "/admin/settings#objectifs", "hub-targets", target),
+                duration("auto_resolve_hours"),
+                link(can_manage_tags(principal).is_ok(), "/admin/tags", "admin-tags-title", active(known.tags)),
+                link(everyday, "/admin/catalogue", "catalogue-title", active(known.catalogue)),
+            ],
+        ),
+        (
+            "hub-emails",
+            vec![
+                link(
+                    everyday,
+                    "/admin/settings#signature",
+                    "settings-signature",
+                    tr.with("hub-languages", known.signatures),
+                ),
+                duration("reply_cancel_secs"),
+                link(can_reception(principal).is_ok(), "/admin/emails", "admin-emails-title", tr.msg(mail)),
+                link(can_reception(principal).is_ok(), "/admin/gaps", "gaps-title", String::new()),
+            ],
+        ),
+        ("hub-visitors", vec![server("hub-form", form), server("rail-kb", help), server("rail-bot", bot)]),
+        ("hub-data", Lasting::FIELDS.iter().map(|field| duration(field.name)).collect()),
+    ];
+    let topics =
+        groups.map(|(title, items)| Topic { title: tr.msg(title), items: items.into_iter().flatten().collect() });
+    topics.into_iter().filter(|topic| !topic.items.is_empty()).collect()
+}
+
+/// Ne garde que les réglages dont le sujet, le nom et l'état portent ensemble tous les mots.
+fn matching(mut topics: Vec<Topic>, words: &Words) -> Vec<Topic> {
+    for topic in &mut topics {
+        let title = topic.title.clone();
+        topic.items.retain(|item| {
+            let text = normalize(&format!("{title} {} {}", item.label, item.state));
+            words.as_slice().iter().all(|word| text.contains(word))
+        });
+    }
+    topics.retain(|topic| !topic.items.is_empty());
+    topics
+}
+
+pub(crate) async fn page(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Response {
+    if !has_settings(&principal) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let query = query.unwrap_or_default();
+    let typed = url::form_urlencoded::parse(query.as_bytes()).find(|(key, _)| key == "q");
+    let typed = typed.map(|(_, value)| value.into_owned()).unwrap_or_default();
+    let (words, too_long) = match SearchText::parse(&typed) {
+        Ok(text) => (text.as_ref().and_then(Words::parse), false),
+        Err(_) => (None, true),
+    };
+    let read = match read(&state, &principal).await {
+        Ok(read) => read,
+        Err(error) => return internal(&error),
+    };
+    with_nav(&state, &headers, &principal, "/admin", |tr, csrf_token, nav| {
+        let mut topics = topics(&state, &principal, &tr, &read);
+        if let Some(words) = &words {
+            topics = matching(topics, words);
+        }
+        render(&HomePage { tr, nav, csrf_token, typed, too_long, topics })
+    })
+    .await
+}
