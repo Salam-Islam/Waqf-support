@@ -81,7 +81,7 @@ pub(crate) const JOURNEY_SCRIPT: Asset = Asset {
 /// Aperçu du bot (P5-T9) : dit à l'éditeur la langue choisie dans le cadre, rien d'autre. La page publique ne le charge pas.
 pub(crate) const PREVIEW_SCRIPT: Asset = Asset {
     name: "waqf-apercu.js",
-    integrity: "sha384-o6LW3r7LmGO+ae1D7E1+Pwa8sn6DSPtTXNcMFzkXciQf67IfMblnwfg9D7bnTbyS",
+    integrity: "sha384-kGnhcVEamx2D/rPGUmGA2xiG9r1eALug13XYw9OpTPIoD0xYTWArCU9xgLuMIhMg",
     body: include_bytes!("../static/waqf-apercu.js"),
 };
 
@@ -124,7 +124,7 @@ pub(crate) const HOME_SCRIPT: Asset = Asset {
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-4CAfDe+tpGO8wT9dv2mmeR27QakNC3qNgNgWCyGMO/3tDQyvN3Kp8B3ptXWrHgSj",
+    integrity: "sha384-QwIF8pQh2NPw8eXpT5SLGcfWbVOBAMUxwk2yvpHkKzU0E/cgqFg10szQ2R8gTUpD",
     body: include_bytes!("../static/waqf.css"),
 };
 
@@ -147,7 +147,7 @@ pub(crate) const HELP_STYLESHEET: Asset = Asset {
 /// Écrans du bot, page publique et aperçu de l'équipe : en plus de la feuille des pages publiques, qui a les jetons.
 pub(crate) const JOURNEY_STYLESHEET: Asset = Asset {
     name: "waqf-bot.css",
-    integrity: "sha384-vu0l/e06cpiIgqMZsZMp4JVkNXdoXrGx89aOonS3giAjEKxomH+dr3Q5Wjds0Xjg",
+    integrity: "sha384-8bfuDi0tbeDO2x8WwDE3JdXhINT+fi1OmaIogYEi5v/Kf/oJpGghdB0QY1ArFL1k",
     body: include_bytes!("../static/waqf-bot.css"),
 };
 

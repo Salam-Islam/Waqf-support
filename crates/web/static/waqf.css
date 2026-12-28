@@ -955,6 +955,7 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 :is(.bot-tete, .bot-barre, .bot-couche) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u2) var(--u4); padding: 10px var(--u5); }
 .bot-barre { padding-block: 6px; border-block-start: var(--trait-l) solid var(--trait-doux); background: var(--cote); }
 .bot-couche { padding-block: 6px; border-block-start: var(--trait-l) solid var(--trait-doux); font-size: var(--t-13); }
+.bot-titre { flex: 0 1 auto; min-inline-size: 0; }
 .bot-titre h1 { font-size: 18px; line-height: 1.3; }
 .bot-titre p { margin: 0; font-size: var(--t-12); }
 .bot-couche p { margin: 0; }
@@ -1156,6 +1157,12 @@ div[data-boutons] > [data-change=add] { margin-block-start: var(--u3); }
 /* La fenêtre du visiteur, posée sur la table. */
 .visiteur iframe { flex: 1; box-sizing: border-box; inline-size: calc(100% - 2 * var(--u4)); min-block-size: 0; margin: var(--u4); border: var(--trait-l) solid var(--trait); border-radius: var(--angle-bloc); background: var(--papier); }
 .etabli:has(> .reglage:not([hidden])) > .visiteur { display: none; }
+/* Écran moyen : une seule rangée en tête, et la carte ne cache pas les sorties du bloc ouvert. */
+@media (min-width: 60rem) and (max-width: 77rem) {
+  .bot-tete, .bot-tete > .bot-suites { flex-wrap: nowrap; }
+  .bot-tete > .bot-suites { flex: none; }
+  .etabli:has(> .reglage:not([hidden])) .mini-carte { display: none; }
+}
 @media (min-width: 60rem) {
   .bascule > [data-vue="visiteur"], .etabli[data-seul] > .visiteur { display: none; }
 }
@@ -1200,6 +1207,7 @@ div[data-boutons] > [data-change=add] { margin-block-start: var(--u3); }
   :is(.bot-tete, .bot-barre, .bot-couche) { padding-inline: var(--u4); }
   .bot-suites, .atelier-gestes { flex: 1 1 100%; }
   .bot-suites .button { min-block-size: 40px; }
+  .bot-suites > .button { flex: 1 1 auto; justify-content: center; text-align: center; }
   /* Un menu ouvert prend toute la largeur, sous sa rangée : il sortirait de l'écran. */
   :is(.bot-suites, .bot-couche) { position: relative; }
   :is(.bot-suites, .bot-couche) > .menu { position: static; }

@@ -3,6 +3,8 @@
 .ecran:not(:last-child, :target), .ecran:target ~ .ecran { display: none; }
 body:has(#langue):not(:has(:target)) nav { display: none; }
 h1:has(~ .ecran) { margin: 0; color: var(--encre-2); font-size: 1rem; }
+/* L'aperçu qui suit l'éditeur montre la page depuis le haut. */
+[data-suit] .ecran { scroll-margin-block-start: 99rem; }
 .ecran h2 { font-size: 1.25rem; }
 /* Ce que dit le bot, puis ce qu'il demande. */
 .ecran > [id^="s"] { inline-size: fit-content; max-inline-size: 100%; box-sizing: border-box; margin-block-start: var(--u3); padding: var(--u3) var(--u4); border-radius: var(--angle-ligne); border-start-start-radius: var(--angle-signe); background: var(--lettre); }
