@@ -1,4 +1,6 @@
-//! Ce que le public trouve, réglé à l'écran (P2-T37a, F-ADMIN-1) : le centre d'aide.
+//! Ce que le public trouve, réglé à l'écran (P2-T37a, F-ADMIN-1) : le centre d'aide et le formulaire de contact.
+
+use crate::EmailAddress;
 
 /// Le centre d'aide public (P4-T2a).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -25,4 +27,35 @@ impl HelpCenter {
             Self::Public => "public",
         }
     }
+}
+
+/// Le formulaire de contact est-il ouvert ? Ouvert, il a toujours la boîte qui accuse réception et envoie les réponses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FormState {
+    /// La boîte choisie avant de fermer, gardée pour la prochaine fois.
+    Closed(Option<EmailAddress>),
+    Open(EmailAddress),
+}
+
+impl FormState {
+    pub fn is_open(&self) -> bool {
+        matches!(self, Self::Open(_))
+    }
+
+    pub fn mailbox(&self) -> Option<&EmailAddress> {
+        match self {
+            Self::Closed(mailbox) => mailbox.as_ref(),
+            Self::Open(mailbox) => Some(mailbox),
+        }
+    }
+}
+
+/// Le formulaire de contact, tel qu'enregistré à l'écran.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormSettings {
+    pub state: FormState,
+    /// Sites qui peuvent le montrer dans un cadre (origines).
+    pub sites: Vec<String>,
+    /// Domaines d'adresses jetables refusés.
+    pub disposable: Vec<String>,
 }

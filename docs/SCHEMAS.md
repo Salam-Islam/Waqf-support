@@ -917,6 +917,11 @@ erDiagram
     organisation_line tool_name
     bigint help_version
     text help_center
+    bigint form_version
+    boolean form_on
+    text_array form_sites
+    text_array form_disposable
+    uuid form_mailbox FK
   }
   routing_rules {
     uuid id PK

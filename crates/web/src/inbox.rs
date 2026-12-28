@@ -586,7 +586,7 @@ pub(crate) async fn load_screen(
     } else {
         (Vec::new(), Vec::new(), Vec::new(), Vec::new())
     };
-    let channel_options = if current.is_none() && (state.contact_form.is_some() || filters.channel.is_some()) {
+    let channel_options = if current.is_none() && (state.desk().is_some() || filters.channel.is_some()) {
         ChannelFilter::ALL.iter().map(|c| (c.as_str(), channel_label(*c), filters.channel == Some(*c))).collect()
     } else {
         Vec::new()

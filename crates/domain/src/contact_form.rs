@@ -98,6 +98,13 @@ impl DisposableDomains {
         Ok(Self(domains))
     }
 
+    /// Les domaines, tels que retenus, dans l'ordre alphabétique.
+    pub fn to_sorted(&self) -> Vec<String> {
+        let mut domains: Vec<String> = self.0.iter().cloned().collect();
+        domains.sort_unstable();
+        domains
+    }
+
     fn contains(&self, address: &EmailAddress) -> bool {
         let mut rest = Some(domain_of(address));
         while let Some(domain) = rest {

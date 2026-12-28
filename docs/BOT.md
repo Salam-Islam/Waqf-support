@@ -291,7 +291,7 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
   tout, chaque apparition comptée, leur description au-delà) ; quatre aperçus se préparent à la fois. Les fichiers `/static/`, publics, répondent `Access-Control-Allow-Origin: *`, sans quoi leur empreinte ne se
   vérifie pas depuis cette origine.
 - La page publique `/demo` du site d'essai montre un site fictif avec le bouton, dans trois langues ; elle ne charge que le bot d'exemple et ne
-  crée aucune demande. **Existe** (P5-T4d, `web::contact_page::demo`) : 404 sans `bot_source = "example"` et `widget_enabled`. Le cadre ouvert
+  crée aucune demande. **Existe** (P5-T4d, `web::contact_page::demo`) : 404 sans `bot_source = "example"` et formulaire ouvert. Le cadre ouvert
   depuis elle remplace le formulaire par une page sans champ ni script d'envoi.
 
 ## 10. Droits

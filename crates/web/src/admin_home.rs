@@ -83,7 +83,7 @@ async fn read(state: &AppState, principal: &Principal) -> Result<Read, ReadError
 
 /// Même règle que « Qui voit quoi ? » (`bot_who`) : sans formulaire de contact, la page publique du bot n'existe pas.
 async fn bot(state: &AppState) -> &'static str {
-    match (&state.bot, &state.contact_form) {
+    match (&state.bot, &state.desk()) {
         (None, _) | (_, None) => "hub-off",
         (Some(Source::Example(_)), _) => "hub-bot-example",
         (Some(source), _) if today(state, source).await.is_some() => "hub-on",
@@ -133,7 +133,7 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
         HelpCenter::Preview => "hub-help-preview",
         HelpCenter::Public => "hub-public",
     };
-    let form = if state.contact_form.is_some() { "hub-on" } else { "hub-off" };
+    let form = if state.desk().is_some() { "hub-on" } else { "hub-off" };
     let active = |count| tr.with("hub-active", count);
     let groups = [
         (
@@ -183,7 +183,7 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
         (
             "hub-visitors",
             vec![
-                server("hub-form", form),
+                link(everyday, "/admin/public#formulaire", "hub-form", tr.msg(form)),
                 link(everyday, "/admin/public#centre-aide", "rail-kb", tr.msg(help)),
                 server("rail-bot", read.bot),
             ],

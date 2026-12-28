@@ -352,7 +352,7 @@ impl Asked {
 }
 
 pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: HeaderMap, peer: Peer) -> Response {
-    let Some(desk) = &state.contact_form else { return StatusCode::NOT_FOUND.into_response() };
+    let Some(desk) = state.desk() else { return StatusCode::NOT_FOUND.into_response() };
     let tr = asked_language(&state, &uri, &headers);
     let asked = Asked::read(&state, &uri);
     let form = no_store(Redirect::to(&asked.form(tr.lang())).into_response());
@@ -371,7 +371,7 @@ pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: Heade
     }
     let form = async {
         if screens.is_some() && !asked.demo {
-            Some(Form::after_bot(&state, desk, tr.lang(), asked.address(tr.lang())).await)
+            Some(Form::after_bot(&state, &desk, tr.lang(), asked.address(tr.lang())).await)
         } else {
             None
         }

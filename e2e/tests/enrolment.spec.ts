@@ -6924,10 +6924,11 @@ test("ac_p2_t8b_erase_screen_e2e", async ({ browser }, info) => {
 });
 
 test("ac_p2_t37_public_page_e2e", async ({ browser }, info) => {
-  // P2-T37a (F-ADMIN-1) : la page « Site public », au clavier.
+  // P2-T37a (F-ADMIN-1) : la page « Site public », au clavier. Un enregistrement ne remplace que sa partie : la saisie de l'autre
+  // reste. Ce serveur n'envoie pas d'accusés : la page dit pourquoi le formulaire ne s'ouvre pas.
   const words = {
-    fr: { title: "Site public" },
-    ar: { title: "الموقع العام" },
+    fr: { title: "Site public", saved: "Réglages enregistrés.", refused: "Domaine refusé : pas un domaine", acks: "éteints sur le serveur" },
+    ar: { title: "الموقع العام", saved: "حُفظت الإعدادات.", refused: "نطاق مرفوض", acks: "متوقفة على الخادم" },
   } as const;
   for (const [language, colorScheme, width] of [
     ["fr", "light", 1280], ["ar", "dark", 1280], ["fr", "dark", 390], ["ar", "light", 390],
@@ -6944,12 +6945,29 @@ test("ac_p2_t37_public_page_e2e", async ({ browser }, info) => {
       await tab.screenshot({ path: info.outputPath(`${name}-${screen}.png`), fullPage: true });
     };
     await tab.goto("/admin");
-    await tab.locator('main a[href="/admin/public#centre-aide"]').press("Enter");
+    await tab.locator('main a[href="/admin/public#formulaire"]').press("Enter");
     await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
+    await expect(tab.locator("#manque")).toContainText(w.acks);
     await sound("page");
+    const sites = tab.locator('textarea[name="sites"]');
+    const domains = tab.locator('textarea[name="disposable"]');
+    const save = tab.locator("#formulaire form button");
+    await sites.fill(`www.${language}-${width}.example.org`);
+    await domains.fill("pas un domaine");
+    await save.press("Enter");
+    const alert = tab.getByRole("alert").filter({ hasText: w.refused });
+    await expect(alert).toBeFocused();
+    await expect(domains).toHaveAttribute("aria-invalid", "true");
+    await sound("refus");
+    await domains.fill("jetable.example.com");
+    // L'autre partie s'enregistre sans perdre cette saisie.
     await tab.locator("#centre-aide form button").press("Enter");
     await expect(tab.locator("#centre-aide").getByRole("status")).toBeVisible();
-    await sound("enregistre");
+    await expect(domains).toHaveValue("jetable.example.com");
+    await save.press("Enter");
+    await expect(tab.locator("#formulaire").getByRole("status")).toHaveText(w.saved);
+    await tab.reload();
+    await expect(sites).toHaveValue(`https://www.${language}-${width}.example.org`);
     expect(errors, name).toEqual([]);
     await context.close();
   }

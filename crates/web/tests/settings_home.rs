@@ -205,7 +205,7 @@ async fn ac_p2_t36_state_read_without_opening() -> R {
         ("/admin/team", "1 personne"),
         ("/admin/tags", "0 en service"),
         ("/admin/emails", "Aucun"),
-        ("Formulaire de contact", "Éteint (se règle sur le serveur)"),
+        ("#formulaire", "Éteint"),
         ("#centre-aide", "Éteint"),
         (">Bot<", "Éteint (se règle sur le serveur)"),
     ] {
@@ -238,7 +238,7 @@ async fn ac_p2_t36_state_read_without_opening() -> R {
         ("#raw_days", "90 jours"),
         ("/admin/team", "2 personnes"),
         ("/admin/tags", "2 en service"),
-        ("Formulaire de contact", "Allumé (se règle sur le serveur)"),
+        ("#formulaire", "Allumé"),
         (">Bot<", "Bot d&#39;exemple (se règle sur le serveur)"),
     ] {
         let line = line(&html, mark)?;
