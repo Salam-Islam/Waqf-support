@@ -50,11 +50,14 @@ struct HomePage<'a> {
 
 /// Une de ces pages au moins s'ouvre pour cette personne.
 pub(crate) fn has_settings(principal: &Principal) -> bool {
-    can_change_settings(principal).is_ok()
-        || can_manage_tags(principal).is_ok()
-        || can_manage_team(principal).is_ok()
-        || can_read_audit(principal).is_ok()
-        || can_reception(principal).is_ok()
+    [
+        can_change_settings(principal).is_ok(),
+        can_manage_tags(principal).is_ok(),
+        can_manage_team(principal).is_ok(),
+        can_read_audit(principal).is_ok(),
+        can_reception(principal).is_ok(),
+    ]
+    .contains(&true)
 }
 
 /// Ce que la page lit en base.
