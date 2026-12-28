@@ -360,3 +360,105 @@ async fn ac_p5_t5_preview_tells_untranslated_from_hidden() -> R {
     assert!(html.contains("Le bot ne peut pas montrer cette réponse"), "{html}");
     Ok(())
 }
+
+/// P5-T5e : le site inventé ne porte aucun texte du bot, seulement le cadre isolé de l'aperçu ; il parle la langue demandée,
+/// ses commandes celle de l'équipe.
+#[tokio::test]
+async fn ac_p5_t5_site_shows_the_bot_in_an_isolated_frame() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (agent, cookie) = signed_in(&pool, "agent").await?;
+    seed(&pool, agent, 1).await?;
+    let sandbox = "allow-scripts allow-popups allow-popups-to-escape-sandbox";
+    for (uri, lang, dir, src) in [
+        ("/bot/site", "fr", "ltr", "/bot/preview?flow=visitor&amp;lang=fr&amp;ask=1"),
+        ("/bot/site?lang=ar", "ar", "rtl", "/bot/preview?flow=visitor&amp;lang=ar&amp;ask=1"),
+        ("/bot/site?lang=de", "fr", "ltr", "/bot/preview?flow=visitor&amp;lang=fr&amp;ask=1"),
+        (
+            "/bot/site?version=example&lang=en",
+            "en",
+            "ltr",
+            "/bot/preview?flow=visitor&amp;lang=en&amp;version=example&amp;ask=1",
+        ),
+    ] {
+        let (status, headers, html) = get(&app, uri, &cookie, "fr").await?;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+        let policy = headers[header::CONTENT_SECURITY_POLICY].to_str()?;
+        assert!(policy.contains("frame-ancestors 'none'") && policy.contains("frame-src 'self'"), "{policy}");
+        assert!(html.contains(r#"<html lang="fr" dir="ltr">"#), "{uri} : {html}");
+        assert!(html.contains(&format!(r#"id="site" class="site" lang="{lang}" dir="{dir}""#)), "{uri} : {html}");
+        assert!(html.contains(&format!(r#"data-src="{src}" sandbox="{sandbox}""#)), "{uri} : {html}");
+        assert!(!html.contains("souci") && !html.contains("Compte") && !html.contains("/w/v1/"), "{uri} : {html}");
+    }
+    // L'éditeur y mène, en gardant l'exemple ; un bot vide ou la version en ligne n'y mène pas.
+    let link =
+        |html: &str| html.split_once(r#"href="/bot/site"#).map(|(_, after)| after.starts_with("?version=example\""));
+    assert_eq!(link(&get(&app, "/bot", &cookie, "fr").await?.2), Some(false));
+    assert_eq!(link(&get(&app, "/bot?version=example", &cookie, "fr").await?.2), Some(true));
+    assert_eq!(link(&get(&app, "/bot?version=live", &cookie, "fr").await?.2), None);
+    sqlx::query("DELETE FROM bot_draft").execute(&pool).await?;
+    assert_eq!(link(&get(&app, "/bot", &cookie, "fr").await?.2), None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p5_t5_site_only_for_who_follows_the_bot() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, viewer) = signed_in(&pool, "viewer").await?;
+    for uri in ["/bot/site", "/bot/site?version=example"] {
+        assert_eq!(get(&app, uri, &viewer, "fr").await?.0, StatusCode::NOT_FOUND, "{uri}");
+        assert!(get(&app, uri, "", "fr").await?.0.is_redirection(), "{uri}");
+    }
+    Ok(())
+}
+
+/// Le parcours est celui que `bot_page::meets` donnerait à un visiteur de l'accueil d'un site, dans sa langue ; pas le premier de la liste.
+#[tokio::test]
+async fn ac_p5_t5_site_opens_the_flow_a_visitor_gets() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (agent, cookie) = signed_in(&pool, "agent").await?;
+    let visitor = "/bot/preview?flow=visitor&ask=1";
+    // Bot vide : la raison, pas « ce parcours n'existe plus ».
+    let (status, _, html) = get(&app, &format!("{visitor}&lang=fr"), &cookie, "fr").await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(html.contains("Votre bot est vide"), "{html}");
+    seed(&pool, agent, 1).await?;
+    let (status, _, html) = get(&app, &format!("{visitor}&lang=fr"), &cookie, "fr").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("souci") && !html.contains(r#"id="langue""#), "« /vide » n'est pas l'accueil : {html}");
+    // Aucun parcours pour lui : le formulaire, comme le dit « Qui voit quoi ? ».
+    let kind = r#""kind":"default""#;
+    let elsewhere = PLAN.replace(kind, r#""kind":"main","trigger":{"channels":["app"],"paths":[],"locales":[]}"#);
+    sqlx::query("UPDATE bot_draft SET plan = $1").bind(elsewhere).execute(&pool).await?;
+    let (status, _, html) = get(&app, &format!("{visitor}&lang=fr"), &cookie, "fr").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("il voit le formulaire de contact") && !html.contains("souci"), "{html}");
+    // L'arabe a son propre parcours : le visiteur choisit sa langue, puis suit le sien.
+    let arabic = r#"{"id":5,"name":"Arabe","kind":"main","trigger":{"channels":["site"],"paths":[],"locales":["ar"]},"blocks":[
+        {"id":31,"type":"start","next":32},{"id":32,"type":"buttons","text":{"ar":"مرحبا"},"buttons":[{"label":{"ar":"نعم"},"next":33},{"label":{"ar":"لا"},"next":33}]},{"id":33,"type":"team"}]},"#;
+    let plan = PLAN.replacen(r#"{"id":3,"#, &format!(r#"{arabic}{{"id":3,"#), 1);
+    sqlx::query("UPDATE bot_draft SET plan = $1, next_id = 34, next_flow = 6").bind(plan).execute(&pool).await?;
+    for (lang, said) in [("fr", "souci"), ("ar", "مرحبا")] {
+        let (_, _, html) = get(&app, &format!("{visitor}&lang={lang}"), &cookie, "fr").await?;
+        assert!(html.contains(said), "{lang} : {html}");
+        let asked = html.split_once(r#"id="langue""#).and_then(|(_, after)| after.split_once("</section>"));
+        assert!(asked.is_some_and(|(asked, _)| asked.matches("<li>").count() == 2), "{lang} : {html}");
+    }
+    // Le bot en ligne ne sert que le français : l'arabe, même prêt, n'est ni offert ni montré, comme au public.
+    sqlx::query(
+        "INSERT INTO bot_versions (number, origin, languages, texts, content_digest, record_digest, created_at)
+         VALUES (1, 'first', '{fr}', '{}', sha256('a'), sha256('b'), now())",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query("UPDATE bot_live SET version = 1").execute(&pool).await?;
+    for lang in ["fr", "ar"] {
+        let (_, _, html) = get(&app, &format!("{visitor}&lang={lang}"), &cookie, "fr").await?;
+        assert!(html.contains(r#"<html lang="fr""#) && html.contains("souci"), "{lang} : {html}");
+        assert!(!html.contains("مرحبا") && !html.contains(r#"id="langue""#), "{lang} : {html}");
+    }
+    Ok(())
+}
