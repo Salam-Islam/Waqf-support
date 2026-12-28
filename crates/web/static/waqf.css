@@ -412,12 +412,13 @@ bdi { overflow-wrap: anywhere; }
 .menu-choix button { inline-size: 100%; padding: 0 10px; border: 0; border-radius: var(--angle); background: none; color: var(--encre); font-size: var(--t-13); font-weight: var(--gras-texte); text-align: start; }
 .menu-choix .menu-fin { margin-block-start: var(--u1); }
 .menu-choix button:hover { background: var(--lettre); }
-.warnings.history { margin-block-start: var(--u3); }
 .thread { display: flex; flex-direction: column; gap: var(--u4); }
 .thread-note, .day, .change, .changes { margin: 0; color: var(--encre-3); font-size: var(--t-12); }
-.change, .changes { padding-inline-start: calc(var(--u9) + var(--u3)); overflow-wrap: anywhere; }
+/* Jours et événements au milieu : ils ne parlent pour personne (P1-T23). */
+.day, .change, .changes { text-align: center; overflow-wrap: anywhere; }
+.day { margin-block-start: var(--u3); font-weight: var(--gras-nom); }
 .changes > summary { cursor: pointer; }
-.changes .change, .changes .day { padding-inline-start: 0; margin-block-start: var(--u3); }
+.changes .change, .changes .day { margin-block-start: var(--u3); }
 /* Réponses données au bot avant d'écrire (P5-T15d), en tête du fil, alignées sur le texte des messages. */
 .au-bot { display: flex; flex-direction: column; gap: var(--u2); padding-inline-start: calc(var(--u9) + var(--u3)); color: var(--encre-3); font-size: var(--t-12); overflow-wrap: anywhere; }
 .au-bot :is(h2, p, dl, dd) { margin: 0; }
@@ -425,16 +426,37 @@ bdi { overflow-wrap: anywhere; }
 .au-bot dl { display: flex; flex-direction: column; gap: var(--u2); }
 .au-bot dt { font-size: var(--t-13); }
 .au-bot dd { color: var(--encre); font-size: var(--t-15); line-height: 1.6; white-space: pre-line; }
-/* Message : tous du même côté, initiales puis nom et heure, texte sur un fond : ivoire pour le contact, lapis clair pour
-   l'équipe, safran pour une note interne. */
+/* Message : nom et heure, puis le texte sur un fond : ivoire pour le contact, lapis clair pour l'équipe, safran pour une
+   note interne. */
 .message { display: grid; grid-template-columns: var(--u9) minmax(0, 1fr); column-gap: var(--u3); }
-.message-main { grid-column: 2; display: flex; flex-direction: column; gap: var(--u1); min-inline-size: 0; }
+.message-main { grid-column: 2; display: flex; flex-direction: column; align-items: flex-start; gap: var(--u1); min-inline-size: 0; }
+/* Un fil de discussion (P1-T23) : le contact au début de la ligne, nous à la fin, chaque bulle à la largeur de son texte. */
+.message:not(.message-inbound) { grid-template-columns: minmax(0, 1fr); }
+.message:not(.message-inbound) > .avatar { display: none; }
+.message:not(.message-inbound) > .message-main { grid-column: 1; align-items: flex-end; }
+.enveloppe { position: relative; box-sizing: border-box; max-inline-size: min(35rem, 100% - var(--u9)); }
+.enveloppe:has(> .more[open]) { inline-size: 100%; }
+.enveloppe > .bubble { inline-size: fit-content; max-inline-size: 100%; box-sizing: border-box; }
+.message-main > .warnings { max-inline-size: 35rem; }
+/* Suite du même auteur : collée à la précédente, l'heure à côté de la bulle. */
+.message-grouped { margin-block-start: calc(-1 * var(--u2)); }
+.message-grouped > .message-main { display: grid; grid-template-columns: minmax(0, auto) auto; justify-content: start; align-items: end; }
+.message-grouped > .message-main:has(.more[open]) { grid-template-columns: minmax(0, 1fr) auto; }
+.message-grouped > .message-main > * { grid-column: 1 / -1; }
+.message-grouped > .message-main > .enveloppe { grid-area: 1 / 1; max-inline-size: 35rem; }
+.message-grouped > .message-main > .message-meta { grid-area: 1 / 2; margin-inline-start: var(--u9); }
+.message-grouped:not(.message-inbound) > .message-main { grid-template-columns: auto minmax(0, auto); justify-content: end; }
+.message-grouped:not(.message-inbound) > .message-main > .enveloppe { grid-area: 1 / 2; }
+.message-grouped:not(.message-inbound) > .message-main > .message-meta { grid-area: 1 / 1; margin-inline: 0 var(--u1); }
 .message .avatar { inline-size: var(--u9); block-size: var(--u9); background: var(--action-fond); color: var(--action-fort); font-size: var(--t-12); }
 .message-inbound .avatar { background: var(--trait-doux); color: var(--encre); }
 .note .avatar { background: var(--prudence-fond); color: var(--prudence); }
 .message-grouped .message-meta > bdi { display: none; }
-.bubble { padding: var(--u3) 15px; border-radius: var(--angle-ligne); background: var(--action-fond); font-size: var(--t-15); line-height: 1.6; overflow-wrap: anywhere; }
+.bubble { padding: 9px 14px; border-radius: var(--angle-bloc); background: var(--action-fond); font-size: var(--t-15); line-height: 1.6; overflow-wrap: anywhere; }
 .message-inbound .bubble { background: var(--lettre); }
+/* Le coin vers son auteur est net, sauf dans une suite. */
+.message-inbound:not(.message-grouped) .bubble { border-start-start-radius: var(--angle-signe); }
+.message:not(.message-inbound, .message-grouped) .bubble { border-start-end-radius: var(--angle-signe); }
 .note .bubble { background: var(--prudence-fond); }
 .note-mot { display: inline-flex; align-items: center; gap: var(--u1); color: var(--prudence); font-weight: var(--gras-nom); }
 .note-mot .icon { inline-size: 13px; block-size: 13px; }
@@ -443,7 +465,10 @@ bdi { overflow-wrap: anywhere; }
 .pj { display: flex; flex-wrap: wrap; gap: var(--u2) var(--u4); margin: var(--u2) 0 0; padding: 0; list-style: none; color: var(--encre-2); font-family: var(--outil); font-size: var(--t-13); }
 .pj li { display: flex; flex-wrap: wrap; align-items: last baseline; gap: var(--u1) var(--u2); min-inline-size: 0; }
 .pj a { display: inline-flex; flex-direction: column; gap: var(--u1); color: var(--action); }
-.pj img { display: block; max-inline-size: 160px; max-block-size: 120px; border: 1px solid var(--trait-doux); border-radius: var(--angle); background: var(--lettre); }
+.message:not(.message-inbound) .pj { justify-content: flex-end; }
+.message:not(.message-inbound) .pj li:has(img) { align-items: flex-end; }
+.pj img { display: block; max-inline-size: min(260px, 100%); max-block-size: 200px; border: 1px solid var(--trait-doux); border-radius: var(--angle); background: var(--lettre); }
+.pj li:has(img) { flex-direction: column; align-items: flex-start; }
 .pj bdi { overflow-wrap: anywhere; }
 :is(.pj-taille, .pj-etat) { color: var(--encre-3); font-size: var(--t-12); }
 .note-form textarea { max-block-size: 25vh; margin: 0; }
@@ -455,7 +480,7 @@ bdi { overflow-wrap: anywhere; }
 .note-mentions [aria-selected="true"] { background: var(--prudence-fond); color: var(--encre); font-weight: var(--gras-nom); }
 #note-status { margin: 0; padding: 0 var(--u4) var(--u3); color: var(--alerte); font-size: var(--t-13); }
 #note-status:empty { display: none; }
-.bubble pre { margin: 0; color: var(--encre-2); font-family: var(--outil); font-size: var(--t-13); }
+.more pre { margin: 0; color: var(--encre-2); font-family: var(--outil); font-size: var(--t-13); }
 .rich { display: flex; flex-direction: column; gap: 0.625rem; }
 .rich :is(p, ul, ol) { margin: 0; }
 .rich strong { font-weight: 600; }
@@ -466,20 +491,30 @@ bdi { overflow-wrap: anywhere; }
 .rich-toggle { display: inline-flex; align-items: center; min-block-size: 1.75rem; margin: 0.25rem 0 0; color: var(--accent); font-family: var(--outil); font-size: var(--t-13); font-weight: 500; text-decoration: underline; cursor: pointer; }
 .rich-toggle:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
 .rich-toggle:has(:checked) .when-closed, .rich-toggle:not(:has(:checked)) .when-open { display: none; }
+/* « ••• » à côté de la bulle, sans prendre de ligne ; ouvert, l'email d'origine se déplie dessous (P1-T23). */
 .more { font-family: var(--outil); font-size: var(--t-13); }
-.more:not(:first-child) { margin-block-start: 0.625rem; }
-.more > summary { display: inline-flex; align-items: center; gap: 0.375rem; min-block-size: 1.75rem; padding: 0 0.625rem; border: 1px solid var(--line); border-radius: var(--angle); color: var(--muted); cursor: pointer; }
-.more[open] > summary { margin-block-end: 0.5rem; }
+.more > summary { position: absolute; inset-block-start: 7px; inset-inline-start: calc(100% + var(--u1)); display: flex; align-items: center; justify-content: center; inline-size: 28px; min-block-size: 24px; padding: 0; border-radius: var(--angle); color: var(--encre-3); list-style: none; cursor: pointer; }
+.more > summary::-webkit-details-marker { display: none; }
+.more-cut > summary { background: var(--trait-doux); color: var(--encre-2); }
+.more > summary:hover, .more[open] > summary { background: var(--action-fond); color: var(--action-fort); }
+.enveloppe:not(:has(> .bubble)) > .more > summary { position: static; }
+.more > :not(summary) { margin-block-start: var(--u2); }
+.more iframe { display: block; border-color: var(--trait-doux); border-radius: var(--angle-ligne); resize: vertical; overflow: auto; }
 .warnings { box-sizing: border-box; padding: 0.375rem 0.75rem; border: 1px solid var(--warn-line); border-radius: 0.375rem; background: var(--warn-bg); color: var(--warn-text); font-size: 0.875rem; overflow-wrap: anywhere; }
 .warnings p { margin: 0; }
 .history ul { margin: 0.25rem 0 0; padding-inline-start: 1.25rem; }
 /* Bandeau des autres demandes : replié sur une ligne, déplié au clic (retest du 16 déc. : neuf lignes cachaient le fil). */
 .history > summary { cursor: pointer; }
-.history > summary::before { content: "\26A0\FE0E"; content: "\26A0\FE0E" / ""; margin-inline-end: 0.375em; }
 .history > summary .badge { margin-inline-start: 0.375em; }
 .history .history-note::before { content: none; }
 .warnings p::before { content: "\26A0\FE0E"; content: "\26A0\FE0E" / ""; margin-inline-end: 0.375em; }
+.message-main > .warnings { padding: 3px 10px; border: 0; font-size: var(--t-13); }
+/* Autres demandes de la personne : une information, pas une alerte (P1-T23). */
+details.history { padding: var(--u1) var(--u3); border: 0; background: var(--lettre); color: var(--encre-2); font-size: var(--t-13); }
 .badge-delivery { color: var(--ok); font-weight: 500; }
+/* Annulée : jamais partie, elle ne ressemble pas à une réponse envoyée. */
+.message-unsent .badge-delivery { color: var(--encre-2); }
+.message-unsent .bubble { background: none; border: 1px dashed var(--trait); color: var(--encre-2); }
 .message-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--u2); margin: 0; color: var(--encre-3); font-size: var(--t-12); overflow-wrap: anywhere; }
 .message-meta > bdi { color: var(--encre-2); font-weight: var(--gras-nom); }
 .message-channel { display: inline-flex; align-items: center; gap: 0.25rem; }

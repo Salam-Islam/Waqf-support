@@ -1025,6 +1025,44 @@ test("ac_p1_t19_local_time_and_long_message_e2e", async ({ browser }, info) => {
   await context.close();
 });
 
+test("ac_p1_t23_messages_read_like_a_chat_e2e", async ({ browser }, info) => {
+  // P1-T23 : contact au début de la ligne, équipe et notes à la fin (miroir en arabe), chaque bulle à la largeur de son
+  // texte ; « ••• » est à côté de la bulle sans prendre de ligne, et un seul clic montre l'email d'origine.
+  const number = urgentConversation("Lecture en fil");
+  sql(`INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, body_new_text, body_html_clean, created_at)
+       SELECT v.id, 'inbound', v.contact_id, E'Merci.\n\n> cité', 'Merci.', '<p>Merci, en gras</p>', now() - interval '3 minutes'
+       FROM conversations v WHERE v.number = ${number}`);
+  for (const [kind, text] of [["public_reply", "Avec plaisir."], ["internal_note", "Rien à faire."]])
+    sql(`INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, created_at${kind === "public_reply" ? ", delivery" : ""})
+         SELECT v.id, '${kind}', (SELECT id FROM agents ORDER BY created_at LIMIT 1), '${text}', now() - interval '2 minutes'${kind === "public_reply" ? ", 'sent'" : ""}
+         FROM conversations v WHERE v.number = ${number}`);
+  for (const [language, width] of [["fr", 1440], ["ar", 1440], ["fr", 390], ["ar", 390]] as const) {
+    const label = `${language} ${width}`;
+    const { context, tab } = await signedInTab(browser, info, { language, width });
+    await tab.goto(`/c/WS-${number}?view=open`);
+    const thread = (await tab.locator(".thread").boundingBox())!;
+    const bubble = async (text: string) => (await tab.locator(".bubble", { hasText: text }).boundingBox())!;
+    const [them, us, note] = [await bubble("Merci."), await bubble("Avec plaisir."), await bubble("Rien à faire.")];
+    const middle = thread.x + thread.width / 2;
+    const atStart = (box: typeof them) => (language === "ar" ? box.x > middle : box.x + box.width < middle);
+    const atEnd = (box: typeof them) => (language === "ar" ? box.x + box.width < middle : box.x > middle);
+    expect(atStart(them), label).toBe(true);
+    expect(atEnd(us) && atEnd(note), label).toBe(true);
+    const message = tab.locator("article.message", { hasText: "Merci." });
+    const summary = message.locator("details.more > summary");
+    const dots = (await summary.boundingBox())!;
+    expect(dots.y >= them.y && dots.y + dots.height <= them.y + them.height, label).toBe(true);
+    expect(language === "ar" ? dots.x + dots.width <= them.x : dots.x >= them.x + them.width, label).toBe(true);
+    expect(dots.width >= 24 && dots.height >= 24, label).toBe(true);
+    await summary.focus();
+    await tab.keyboard.press("Enter");
+    await expect(tab.frameLocator("article iframe").locator("p").first()).toHaveText("Merci, en gras");
+    await expect(message.locator("details.more pre")).toBeHidden();
+    expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), label).toBe(true);
+    await context.close();
+  }
+});
+
 /** Libellés des options visibles de la palette, dans l'ordre. */
 const visibleOptions = () =>
   page.locator('#palette [role="option"]:not([hidden]) .palette-label').allTextContents();
@@ -1310,7 +1348,7 @@ test("ac_p1_t6_script_never_executes", async ({ browser }, info) => {
     if (!r.url().startsWith(baseURL)) outside.push(r.url());
   });
   await tab.goto(`/c/WS-${number}`);
-  await tab.getByText("Afficher la mise en forme (HTML)").click();
+  await tab.locator("details.more > summary", { hasText: "Email d'origine" }).click();
   const frame = tab.frameLocator("iframe");
   await expect(frame.locator("p").first()).toHaveText("Salam");
   await frame.getByText("lien").click();
