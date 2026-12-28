@@ -69,6 +69,17 @@ mod tests {
         check(&reply(text)).err()
     }
 
+    /// V12 (ADR 0029) : ni une réponse ni une question au contact n'annonce une action de l'équipe, même en gras.
+    #[test]
+    fn ac_p6_t2_promise_blocked() {
+        let promise = format!("{GOOD} Nous avons **supprimé** votre don.");
+        assert_eq!(blocked(&promise), Some(Blocked::Promise));
+        let asks = with(with(reply(""), "answer_markdown", Value::Null), "decision", json!("ask_clarification"));
+        let asks = |text: &str| check(&with(asks.clone(), "clarifying_question", json!(text))).err();
+        assert_eq!(asks("Nous avons annulé votre don. Quel est votre téléphone ?"), Some(Blocked::Promise));
+        assert_eq!(asks("Bonjour, quel est le modèle de votre téléphone ?"), None);
+    }
+
     /// Le nom du contact, remis à la place de son repère, compte aussi pour les gardes.
     #[test]
     fn ac_p6_t5_guards_read_the_restored_name() {

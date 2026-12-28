@@ -1,5 +1,5 @@
-//! Gardes de l'IA (AI §4, V5 à V7) : heures, avis religieux, compte de mosquée. Pures, à base de listes, en français,
-//! anglais et arabe. Dans le doute elles bloquent : un humain répond, rien n'est perdu.
+//! Gardes de l'IA (AI §4, V5 à V7 et V12) : heures, avis religieux, compte de mosquée, action promise. Pures, à base de
+//! listes, en français, anglais et arabe. Dans le doute elles bloquent : un humain répond, rien n'est perdu.
 //!
 //! Elles servent deux fois : sur la question masquée, avant tout appel au modèle ([`question`]), puis sur le texte rendu
 //! ([`crate::verify`]).
@@ -106,7 +106,7 @@ fn listed(list: &str, word: &str) -> bool {
 }
 
 /// Texte normalisé en mots séparés par une espace, une aux deux bouts.
-fn words(text: &str) -> String {
+pub(crate) fn words(text: &str) -> String {
     let normal = normalize(&text.chars().filter(|c| *c != '*').map(fold).collect::<String>());
     let words: Vec<&str> = normal.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
     format!(" {} ", words.join(" "))
@@ -157,6 +157,69 @@ pub fn mosque_account(text: &str) -> bool {
         .windows(list.len().clamp(1, 4))
         .any(|near| near.iter().any(account) && near.iter().any(|word| any_listed(word, MOSQUES)));
     any_listed(&words, MOSQUES) && (close || any_listed(&words, OWNERS))
+}
+
+/// Qui parle pour l'équipe ; les seconds seulement avec un auxiliaire (« l'équipe vérifie avant de publier » est un fait).
+const TEAM: &str = "je j nous i we";
+const OTHERS: &str = "on equipe team";
+const AUXILIARIES: &str = "ai avons a have has ve am are re is";
+const FUTURE: &str = "vais allons va will ll shall going";
+/// Petits mots entre l'équipe et son verbe, puis ceux qui n'y sont permis qu'avec un auxiliaire (« envoyez-nous les réglages »).
+const BETWEEN: &str = "bien deja vous y en aussitot immediatement maintenant just already now also to be been";
+const PRONOUNS: &str = "l la le les";
+const DEEDS: [&str; 42] = [
+    "contact", "transmi", "transmet", "transfer", "supprim", "arret", "annul", "rembours", "corrig", "activ",
+    "desactiv", "envoy", "enverr", "modifi", "ajout", "verifi", "signal", "trait", "resol", "regl", "relanc",
+    "prevenu", "previen", "forward", "delet", "remov", "cancel", "refund", "fix", "disabl", "enabl", "sent", "send",
+    "updat", "escalat", "report", "pass", "stopp", "chang", "notif", "added", "reset",
+];
+/// « Votre don a été arrêté », « your account has been deleted ».
+const DONE: [&str; 7] = ["a ete", "ont ete", "est bien", "est desormais", "est maintenant", "has been", "have been"];
+const YOURS: &str = "votre vos your";
+const UNLESS: &str = "si quand lorsque apres if when once after unless اذا عندما بعد";
+/// Verbes arabes à la première personne, passés ou futurs.
+const ARABIC_DEEDS: &str = "سنتواصل ساتواصل تواصلنا سنرسل سارسل ارسلنا ارسلت سنقوم ساقوم قمنا قمت سنحول ساحول حولنا سنبلغ سابلغ ابلغنا \
+     سنحذف ساحذف حذفنا سنلغي سالغي الغينا سنصلح ساصلح اصلحنا سنتحقق ساتحقق تحققنا سنوقف ساوقف اوقفنا سنعالج عالجنا";
+/// Après « تم » (« il a été fait »).
+const ARABIC_DONE: &str = "حذف الغاء ارسال ايقاف تحويل ابلاغ اصلاح تعديل تفعيل تعطيل اضافه حل معالجه استرداد التواصل";
+
+/// V12 : le texte annonce une action de l'équipe, faite ou à venir (ADR 0029). Rien n'a été fait quand un brouillon s'écrit,
+/// et une fiche écrite pour après l'action se recopie facilement. Phrase par phrase.
+#[must_use]
+pub fn promises(text: &str) -> bool {
+    text.split(['.', '!', '?', '\n', ';', ':', '؟', '؛']).any(|sentence| {
+        let words = words(sentence);
+        let list: Vec<&str> = words.split_whitespace().collect();
+        (0..list.len()).any(|at| promise_at(&list, at))
+    })
+}
+
+fn promise_at(list: &[&str], at: usize) -> bool {
+    let rest = || list.iter().skip(at + 1);
+    let deed = |word: &&str| DEEDS.iter().any(|deed| word.starts_with(deed));
+    let word = list.get(at).copied().unwrap_or_default();
+    let supposed = || list.iter().take(at).any(|word| listed(UNLESS, word));
+    if listed(TEAM, word) || listed(OTHERS, word) {
+        let small = |word: &&&str| [AUXILIARIES, FUTURE, BETWEEN, PRONOUNS].iter().any(|list| listed(list, word));
+        let between = rest().take_while(small).count();
+        let holds = |lists: &[&str]| rest().take(between).any(|word| lists.iter().any(|list| listed(list, word)));
+        let helped = holds(&[AUXILIARIES, FUTURE]);
+        // « Pour nous contacter », « vous nous envoyez » : c'est la personne qui agit.
+        let theirs = |word: &str| !holds(&[FUTURE]) && (word.ends_with("er") || word.ends_with("ez"));
+        let sure = helped || listed(TEAM, word) && !holds(&[PRONOUNS]);
+        return sure && rest().nth(between).is_some_and(|word| deed(word) && !theirs(word));
+    }
+    if listed(YOURS, word) && !supposed() {
+        let after = format!(" {} ", rest().copied().collect::<Vec<_>>().join(" "));
+        return DONE.iter().any(|done| {
+            let next = after.split_once(&format!(" {done} ")).map(|(_, next)| next);
+            next.is_some_and(|next| next.split_whitespace().take(2).any(|word| deed(&word)))
+        });
+    }
+    let bare = word.strip_prefix(['و', 'ف']).unwrap_or(word);
+    listed(ARABIC_DEEDS, word)
+        || listed(ARABIC_DEEDS, bare)
+        || bare == "تم" && !supposed() && rest().next().is_some_and(|word| listed(ARABIC_DONE, word))
 }
 
 /// Regarde la question **avant** l'appel : la recherche peut trouver des sources pour elle (AI §3). Texte

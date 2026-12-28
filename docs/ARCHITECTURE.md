@@ -106,7 +106,7 @@ domain ──► (rien d'externe sauf std, thiserror, unicode-normalization, uui
 - **Existe** — `store` appelle `domain::decide` lui-même quand la décision se prend sous le verrou de la demande (`store/src/ingest.rs`, `send.rs`, `note.rs`, `bounce.rs`) ; `web` et `jobs` décident puis enregistrent par `store::conversation::PgRepo` (ou `store::reply` pour une réponse).
   Le schéma des dépendances ci-dessus reste la cible ; en particulier `web` ne dépend pas encore de `kb`, `ai` ni `jobs`.
 - Ports (traits) définis dans `domain::ports` et implémentés ailleurs. **Seuls `Clock`, `Rng`, `SecretRng`, `InboundMailSource`, `BlobStore`, et quatre ports absents de la cible
-  ci-dessous (`OutboundMail`, `SentLookup`, `MailboxListing`, `TaskHealth`), y existent comme traits.** `LlmClient` existe, mais dans `ai::llm`. `MailSender`, `VirusScanner`, `Retriever` et `Repo`
+  ci-dessous (`OutboundMail`, `SentLookup`, `MailboxListing`, `TaskHealth`), y existent comme traits.** `LlmClient` existe, mais dans `ai::llm`. `MailSender`, `VirusScanner` et `Repo`
   n'existent pas : le code utilise directement `store::conversation::PgRepo` et `mail::smtp::SmtpSender` via `OutboundMail`. Exception : le trait `sim::repo::Repo`, connu de la seule crate `sim` (P2-T1a), implémenté par `PgRepo` et `MemoryRepo`.
 
 | Port | Rôle | Adaptateurs prod | Adaptateurs test | État |
@@ -120,7 +120,7 @@ domain ──► (rien d'externe sauf std, thiserror, unicode-normalization, uui
 | `BlobStore` | Brut des emails, rangé par son SHA-256 (`put` calcule la clé, `get` la revérifie, 25 Mio au plus) ; bloquant | `FsBlobStore` (`store::blobs`, disque local) ; S3 en P2, même port | `FsBlobStore` sur un dossier jetable | **Existe** (disque local) ; S3 **Prévu** (P2) |
 | `VirusScanner` | Analyse | `ClamdScanner` | `FakeScanner` | **Prévu** (P1-T7) : ni trait ni adaptateur |
 | `LlmClient` | Appels LLM | `OpenAiCompatible` (un seul adaptateur, ADR 0018) | `ScriptedLlm` (réponses enregistrées) | **Existe** dans la crate `ai` (`ai::llm::LlmClient`, `ai::openai`, `ai::scripted`), pas encore branché au service (P6-T1) |
-| `Retriever` | Sélection des sources | `ScopedFtsRetriever` (v1), `HybridRetriever` (v2) | idem sur données de test | **Prévu** (P6-T2) |
+| Sommaire des fiches (ADR 0029) | Fiches que l'IA peut lire, puis texte de celles qu'elle choisit | `store::sources` (`cards`, `chosen`), `ai::summary` : fonctions, sans trait | fiches inventées | **Existe**, pas encore branché (P6-T2b1) |
 | `Repo` | Persistance | `PgRepo` | `PgRepo` sur base de test (on teste le vrai SQL) ; **exception** : `MemoryRepo` pour la seule simulation (voir ci-dessous) | Pas de trait hors de `sim`. **Existe** : `store::conversation::PgRepo` (struct concrète, testée sur un vrai PostgreSQL) ; `sim::memory::MemoryRepo` et le trait `sim::repo::Repo` (P2-T1a) |
 
 **Existe (P2-T1a)** — **Exception pour la simulation** : la crate `sim` utilise un `MemoryRepo`, qui passe **exactement la même batterie de tests de contrat**

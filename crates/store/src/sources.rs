@@ -1,16 +1,17 @@
-//! Recherche des sources de l'IA (AI §3, P6-T2a), en lecture seule. Seules sources aujourd'hui : les réponses publiques et
+//! Sources de l'IA (AI §3), en lecture seule : fiches du sommaire et textes des fiches choisies (ADR 0029, P6-T2b), et
+//! recherche par mots (P6-T2a), que le sommaire remplace. Seules sources aujourd'hui : les réponses publiques et
 //! actives de la bibliothèque, écrites par qui gère les réponses partagées. Jamais une réponse réservée aux agents (tout
 //! agent en écrit), une réponse archivée, une ancienne révision, ni rien d'une demande ou d'un contact.
 //!
-//! Chaque mot de la question est cherché n'importe où dans le titre et le texte de la dernière révision de chaque langue,
-//! dans la forme de `search_normalize`. Un mot compte trois fois plus dans le titre, et d'autant plus que peu de réponses
+//! Recherche par mots : chaque mot de la question est cherché n'importe où dans le titre et le texte de la dernière
+//! révision de chaque langue, dans la forme de `search_normalize`. Un mot compte trois fois plus dans le titre, et d'autant plus que peu de réponses
 //! le portent. Une réponse n'est une source que si elle porte `AI_SOURCE_MIN_SHARE_PERCENT` % de la question
 //! en rareté (un mot inconnu compte comme le plus rare), ou `AI_SOURCE_WORDS_MIN_SHARE_PERCENT` % avec au moins
 //! `AI_SOURCE_WORDS_ENOUGH` mots en commun : sinon, l'IA s'abstient.
 //! Sans index ni colonne en plus : la bibliothèque est petite et `AI_SOURCES_SCANNED_MAX` borne la lecture.
 
-use domain::source::{QuestionWords, Source};
-use domain::{Locale, limits};
+use domain::source::{QuestionWords, Source, SourceId};
+use domain::{Locale, Timestamp, limits};
 use sqlx::{Connection, PgConnection};
 
 use crate::responses::{self, ResponsesError};
@@ -55,7 +56,65 @@ pub async fn find(conn: &mut PgConnection, words: &QuestionWords, lang: Locale) 
     .bind(f64::from(limits::AI_SOURCE_WORDS_MIN_SHARE_PERCENT) / 100.0)
     .fetch_all(&mut *tx)
     .await?;
-    let sources = responses::current_common(&mut tx, &ids, lang).await?;
+    let sources = responses::current_common(&mut tx, &ids, Some(lang)).await?;
+    tx.commit().await?;
+    Ok(sources)
+}
+
+/// Fiches du sommaire de l'IA, chacune dans sa langue d'origine, la plus récemment vérifiée d'abord.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cards {
+    pub cards: Vec<Source>,
+    /// Fiches écartées parce qu'elles n'ont pas été vérifiées depuis l'instant demandé : à dire à l'équipe.
+    pub stale: usize,
+}
+
+/// Les fiches à mettre au sommaire : au plus `AI_SOURCES_SCANNED_MAX` lues. Celle que personne n'a vérifiée depuis
+/// `verified_since` est écartée : le modèle ne reconnaît pas une consigne dépassée, même datée (ADR 0029).
+pub async fn cards(conn: &mut PgConnection, verified_since: Option<Timestamp>) -> Result<Cards, ResponsesError> {
+    let mut tx = conn.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
+    let found: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT id::text, coalesce(verified_at < 'epoch'::timestamptz + $1 * interval '1 microsecond', false)
+         FROM responses WHERE scope = 'public' AND archived_at IS NULL ORDER BY verified_at DESC, id LIMIT $2",
+    )
+    .bind(verified_since.map(|at| at.as_unix_micros()))
+    .bind(i64::try_from(limits::AI_SOURCES_SCANNED_MAX).unwrap_or(i64::MAX))
+    .fetch_all(&mut *tx)
+    .await?;
+    let ids: Vec<String> = found.iter().filter(|(_, stale)| !stale).map(|(id, _)| id.clone()).collect();
+    let cards = responses::current_common(&mut tx, &ids, None).await?;
+    tx.commit().await?;
+    Ok(Cards { stale: found.len() - cards.len(), cards })
+}
+
+/// Le texte des fiches choisies, dans leur ordre et dans la langue de `responses::current_common`. Mêmes règles que
+/// [`cards`], relues ici : une fiche archivée, réservée aux agents ou dépassée depuis le sommaire manque.
+pub async fn chosen(
+    conn: &mut PgConnection,
+    ids: &[SourceId],
+    lang: Locale,
+    verified_since: Option<Timestamp>,
+) -> Result<Vec<Source>, ResponsesError> {
+    let ids: Vec<String> = ids
+        .iter()
+        .map(|id| match id {
+            SourceId::Response(id) => id.as_uuid().to_string(),
+        })
+        .collect();
+    let mut tx = conn.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT id::text FROM responses JOIN unnest($1::uuid[]) WITH ORDINALITY AS asked(one, place) ON one = id
+         WHERE scope = 'public' AND archived_at IS NULL
+           AND ($2::bigint IS NULL OR verified_at >= 'epoch'::timestamptz + $2 * interval '1 microsecond')
+         ORDER BY place",
+    )
+    .bind(ids)
+    .bind(verified_since.map(|at| at.as_unix_micros()))
+    .fetch_all(&mut *tx)
+    .await?;
+    let sources = responses::current_common(&mut tx, &ids, Some(lang)).await?;
     tx.commit().await?;
     Ok(sources)
 }

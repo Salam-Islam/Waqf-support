@@ -51,6 +51,23 @@ enum Origin {
     Form,
 }
 
+/// Ce que le modèle doit rendre.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Shape {
+    Text,
+    /// Numéros de fiches, de 1 à `last` : la forme est imposée au serveur, et le modèle ne réfléchit pas.
+    Numbers {
+        last: usize,
+    },
+}
+
+/// Deuxième tour d'une conversation : ce que le modèle a répondu, puis nos consignes et des sources validées.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct FollowUp {
+    pub(crate) reply: String,
+    pub(crate) instructions: String,
+}
+
 /// Requête au modèle : nos consignes (gabarit versionné et sources validées), puis le texte du contact, qui n'entre que
 /// masqué (AI §5). Champs lus par les adaptateurs de la crate ; `Debug` ne montre que des longueurs.
 #[derive(Clone, PartialEq, Eq)]
@@ -59,6 +76,8 @@ pub struct ChatRequest {
     pub(crate) data: String,
     pub(crate) max_output_tokens: u32,
     pub(crate) reasoning: Reasoning,
+    pub(crate) shape: Shape,
+    pub(crate) follow_up: Option<FollowUp>,
     origin: Origin,
 }
 
@@ -96,15 +115,44 @@ impl ChatRequest {
         reasoning: Reasoning,
     ) -> Result<Self, LlmError> {
         let max_output_tokens = max_output_tokens.clamp(1, profile.output_tokens());
-        let room = profile.context_tokens().saturating_sub(max_output_tokens);
-        let request = Self { instructions: instructions.to_owned(), data, max_output_tokens, reasoning, origin };
-        request.allowed(profile.hosting())?;
-        if request.instructions.chars().count() + request.data.chars().count() > profile.request_max_chars()
-            || request.input_tokens() > room
-        {
+        let (instructions, shape) = (instructions.to_owned(), Shape::Text);
+        Self { instructions, data, max_output_tokens, reasoning, shape, follow_up: None, origin }.fitting(profile)
+    }
+
+    fn fitting(self, profile: &Profile) -> Result<Self, LlmError> {
+        self.allowed(profile.hosting())?;
+        let room = profile.context_tokens().saturating_sub(self.max_output_tokens);
+        let chars: usize = self.parts().map(|part| part.chars().count()).sum();
+        if chars > profile.request_max_chars() || self.input_tokens() > room {
             return Err(LlmError::RequestTooLarge);
         }
-        Ok(request)
+        Ok(self)
+    }
+
+    fn parts(&self) -> impl Iterator<Item = &str> {
+        let next = self.follow_up.iter().flat_map(|next| [next.reply.as_str(), next.instructions.as_str()]);
+        [self.instructions.as_str(), self.data.as_str()].into_iter().chain(next)
+    }
+
+    /// La même requête, qui n'attend que des numéros de fiches, de 1 à `last` (ADR 0029, étape 1).
+    #[must_use]
+    pub(crate) fn choosing(mut self, last: usize) -> Self {
+        self.shape = Shape::Numbers { last };
+        self
+    }
+
+    /// La suite de cette conversation : `reply`, déjà relue, puis `instructions`, nos consignes et des sources validées. Le
+    /// début ne change pas : un serveur qui le garde en mémoire ne le relit pas.
+    pub(crate) fn followed_by(
+        mut self,
+        profile: &Profile,
+        reply: &str,
+        instructions: String,
+    ) -> Result<Self, LlmError> {
+        self.shape = Shape::Text;
+        self.max_output_tokens = profile.output_tokens();
+        self.follow_up = Some(FollowUp { reply: reply.to_owned(), instructions });
+        self.fitting(profile)
     }
 
     /// Refus si le modèle est externe et que la requête porte un message : vérifié ici et par l'adaptateur, car une requête
@@ -118,7 +166,7 @@ impl ChatRequest {
 
     /// Jetons d'entrée, estimés avec prudence (`AI_BYTES_PER_TOKEN`) : ce que le budget réserve avant l'appel.
     pub(crate) fn input_tokens(&self) -> u32 {
-        let bytes = self.instructions.len() + self.data.len();
+        let bytes: usize = self.parts().map(str::len).sum();
         u32::try_from(bytes.div_ceil(limits::AI_BYTES_PER_TOKEN)).unwrap_or(u32::MAX)
     }
 
@@ -137,6 +185,7 @@ impl fmt::Debug for ChatRequest {
             .field("data_chars", &self.data.chars().count())
             .field("max_output_tokens", &self.max_output_tokens)
             .field("reasoning", &self.reasoning)
+            .field("follow_up", &self.follow_up.is_some())
             .finish()
     }
 }

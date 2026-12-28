@@ -20,7 +20,7 @@ use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 
 use crate::context::neutral;
-use crate::llm::{ChatReply, ChatRequest, LlmClient, LlmError, Reasoning};
+use crate::llm::{ChatReply, ChatRequest, FollowUp, LlmClient, LlmError, Reasoning, Shape};
 use crate::profile::{Hosting, Profile};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -87,7 +87,9 @@ fn local_host(host: &str) -> bool {
 }
 
 /// Comment dire au serveur d'activer ou non le raisonnement : `chat_template_kwargs.enable_thinking` (llama.cpp, vLLM ;
-/// sans lui, Gemma raisonne toujours), ou rien pour une API qui refuse les champs inconnus.
+/// sans lui, Gemma raisonne toujours), ou rien pour une API qui refuse les champs inconnus. Avec le premier partent aussi
+/// `thinking_budget_tokens: 0` quand le modèle ne doit pas réfléchir (llama.cpp : l'un sans l'autre donne une réponse vide
+/// ou une réflexion écrite dans la réponse, essai du 28 déc. 2026) et une température nulle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Thinking {
     ChatTemplateKwargs,
@@ -155,8 +157,23 @@ impl OpenAiCompatible {
             "max_tokens": request.max_output_tokens,
             "stream": false,
         });
-        if let (Thinking::ChatTemplateKwargs, Some(map)) = (self.thinking, body.as_object_mut()) {
+        if let (Some(FollowUp { reply, instructions }), Some(messages)) =
+            (&request.follow_up, body.get_mut("messages").and_then(Value::as_array_mut))
+        {
+            messages.push(json!({ "role": "assistant", "content": reply }));
+            messages.push(json!({ "role": "user", "content": instructions }));
+        }
+        let Some(map) = body.as_object_mut() else { return Vec::new() };
+        if let Shape::Numbers { last } = request.shape {
+            map.insert("response_format".into(), numbers_format(last));
+        }
+        if self.thinking == Thinking::ChatTemplateKwargs {
+            // Le même réglage aux deux étapes : il change le début du texte, que le serveur garde en mémoire.
             map.insert("chat_template_kwargs".into(), json!({ "enable_thinking": request.reasoning == Reasoning::On }));
+            map.insert("temperature".into(), json!(0));
+            if request.reasoning == Reasoning::Off || request.shape != Shape::Text {
+                map.insert("thinking_budget_tokens".into(), json!(0));
+            }
         }
         body.to_string().into_bytes()
     }
@@ -188,6 +205,18 @@ impl OpenAiCompatible {
             None => send(TokioIo::new(tcp), request).await,
         }
     }
+}
+
+/// Forme imposée du choix des fiches (`crate::summary`).
+fn numbers_format(last: usize) -> Value {
+    let numbers = json!({
+        "type": "array", "maxItems": limits::AI_CHOICE_MAX,
+        "items": { "type": "integer", "minimum": 1, "maximum": last },
+    });
+    let schema = json!({
+        "type": "object", "properties": { "fiches": numbers }, "required": ["fiches"], "additionalProperties": false,
+    });
+    json!({ "type": "json_schema", "json_schema": { "name": "choix", "strict": true, "schema": schema } })
 }
 
 /// Profil local : le nom doit se résoudre uniquement en adresses de la machine ou d'un réseau privé (le réseau interne de
@@ -291,8 +320,9 @@ impl LlmClient for OpenAiCompatible {
 
 #[cfg(test)]
 mod tests {
-    use super::{Hosting, LlmError, connect_in_order, private, targets};
-    use std::net::{Ipv6Addr, SocketAddr};
+    use super::*;
+    use crate::redact::redact;
+    use std::net::Ipv6Addr;
 
     #[tokio::test]
     async fn ac_p6_t1_cleartext_tries_every_checked_address() -> Result<(), std::io::Error> {
@@ -320,5 +350,66 @@ mod tests {
         for refused in ["203.0.113.5", "172.32.0.1", "100.64.0.1", "2001:db8::1", "0.0.0.0"] {
             assert!(refused.parse().is_ok_and(|ip| !private(ip)), "{refused}");
         }
+    }
+
+    /// ADR 0029 : le choix impose des numéros et coupe la réflexion ; la rédaction continue la même conversation, avec le même
+    /// début et le même réglage de réflexion, sans forme imposée.
+    #[test]
+    fn ac_p6_t2_two_steps_share_their_start() -> Result<(), Box<dyn std::error::Error>> {
+        let profile = Profile::local();
+        let data = redact(&profile, "Écran noir", &[])?;
+        for reasoning in [Reasoning::On, Reasoning::Off] {
+            let choice = ChatRequest::new(&profile, "Consignes", &data, 60, reasoning)?.choosing(12);
+            let draft = choice.clone().followed_by(&profile, "{\"fiches\": [3]}", "Étape 2.".to_owned())?;
+            let body = |thinking, request| -> Result<Value, Box<dyn std::error::Error>> {
+                let client = OpenAiCompatible::new(&profile, Endpoint::parse("http://llm/v1")?, "m", None, thinking)?;
+                Ok(serde_json::from_slice(&client.body(request))?)
+            };
+            let (first, second) =
+                (body(Thinking::ChatTemplateKwargs, &choice)?, body(Thinking::ChatTemplateKwargs, &draft)?);
+            assert_eq!(first["messages"].as_array().map(Vec::len), Some(2));
+            assert_eq!(second["messages"][0], first["messages"][0]);
+            assert_eq!(second["messages"][1], first["messages"][1]);
+            assert_eq!(second["messages"][2], json!({ "role": "assistant", "content": "{\"fiches\": [3]}" }));
+            assert_eq!(second["messages"][3], json!({ "role": "user", "content": "Étape 2." }));
+            let thinks = json!(reasoning == Reasoning::On);
+            for sent in [&first, &second] {
+                assert_eq!(
+                    (&sent["chat_template_kwargs"]["enable_thinking"], &sent["temperature"]),
+                    (&thinks, &json!(0))
+                );
+            }
+            assert_eq!(first["thinking_budget_tokens"], 0);
+            assert_eq!(second.get("thinking_budget_tokens").is_none(), reasoning == Reasoning::On);
+            assert_eq!((&first["max_tokens"], &second["max_tokens"]), (&json!(60), &json!(3_000)));
+            let format = &first["response_format"];
+            assert_eq!((&format["type"], &format["json_schema"]["strict"]), (&json!("json_schema"), &json!(true)));
+            let numbers = &format["json_schema"]["schema"]["properties"]["fiches"];
+            assert_eq!((&numbers["maxItems"], &numbers["items"]["maximum"]), (&json!(5), &json!(12)));
+            assert!(second.get("response_format").is_none());
+            // Une API qui ne connaît pas ces champs ne reçoit que la forme, qui est du format commun.
+            let plain = body(Thinking::NotSent, &choice)?;
+            assert!(plain.get("temperature").is_none() && plain.get("thinking_budget_tokens").is_none());
+            assert_eq!(&plain["response_format"], format);
+        }
+        Ok(())
+    }
+
+    /// Le deuxième tour compte dans la taille de la requête, et ne part pas plus vers un modèle externe que le premier.
+    #[test]
+    fn ac_p6_t2_follow_up_bounded_and_local() -> Result<(), Box<dyn std::error::Error>> {
+        let profile = Profile::local();
+        let first = ChatRequest::new(&profile, "abc", &redact(&profile, "de", &[])?, 60, Reasoning::Off)?;
+        let next = |reply: &str, chars| first.clone().followed_by(&profile, reply, "a".repeat(chars));
+        let room = profile.request_max_chars() - 5;
+        assert!(next("", room).is_ok() && next("f", room - 1).is_ok());
+        assert_eq!(next("f", room).err(), Some(LlmError::RequestTooLarge));
+        assert_eq!(next("f", 8)?.input_tokens(), 5, "14 octets");
+        let external = Profile::new("api", Hosting::External, 24_000, 3_000, Duration::from_secs(5))?;
+        let refused = first.clone().followed_by(&external, "", String::new()).err();
+        assert_eq!(refused, Some(LlmError::MessageNotAllowed));
+        assert!(format!("{:?}", next("secret", 1)?).contains("follow_up: true"));
+        assert!(!format!("{:?}", next("secret", 1)?).contains("secret"));
+        Ok(())
     }
 }
