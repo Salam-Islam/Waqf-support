@@ -178,6 +178,8 @@ async fn ac_p2_t13_sweep_leaves_only_the_ready_copy() -> TestResult {
     assert!(outside.join("reste").exists());
 
     // Le dossier des copies lui-même : ni un lien, ni un dossier ouvert à d'autres.
+    let orphan = room.0.join("sans-parent/exports");
+    assert_eq!(full_copies::clean(&orphan, None).map_err(|e| e.kind()), Err(ErrorKind::NotFound));
     let link = room.0.join("exports-lien");
     symlink(&outside, &link)?;
     assert_eq!(full_copies::clean(&link, None).map_err(|e| e.kind()), Err(ErrorKind::PermissionDenied));

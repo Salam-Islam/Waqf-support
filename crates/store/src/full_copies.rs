@@ -349,10 +349,8 @@ pub async fn review(conn: &mut PgConnection, root: &Path, now: Timestamp) -> Res
 /// Bloque le temps des suppressions : à lancer sur un fil à part, et seulement si aucune copie ne s'écrit. Ce qui résiste
 /// n'arrête pas le reste, et rend une erreur à la fin.
 pub fn clean(root: &Path, kept: Option<&str>) -> std::io::Result<u64> {
-    match DirBuilder::new().mode(0o700).create(root) {
-        Err(error) if error.kind() != ErrorKind::AlreadyExists => return Err(error),
-        _ => {}
-    }
+    // Déjà là le plus souvent ; s'il n'a pas pu être créé, la lecture qui suit le dit.
+    let _ = DirBuilder::new().mode(0o700).create(root);
     // Un lien mis à la place du dossier ferait vider ce qu'il désigne.
     let meta = fs::symlink_metadata(root)?;
     if !meta.is_dir() || !closed(meta.permissions().mode()) {
