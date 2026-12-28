@@ -22,7 +22,7 @@ const ORIGIN: &str = "https://support.example.org";
 const NOW: i64 = 1_796_000_000_000_000;
 
 /// Routes servies sans session, et rien d'autre. En ajouter une se décide (SECURITY §3), une par une.
-const PUBLIC: [&str; 35] = [
+const PUBLIC: [&str; 36] = [
     "GET /",
     // Démonstration du site d'essai (P5-T4d) : 404 sans le bot d'exemple, comme ici.
     "GET /demo",
@@ -47,6 +47,8 @@ const PUBLIC: [&str; 35] = [
     "GET /w/v1/home",
     "GET /w/v1/button.js",
     "GET /w/v1/track/{token}",
+    // Chiffres anonymes du bot (P5-T8a).
+    "POST /w/v1/bot/events",
     "POST /w/v1/conversations",
     "POST /w/v1/entries",
     "POST /w/v1/track/{token}",

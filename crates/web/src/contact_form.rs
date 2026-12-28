@@ -31,8 +31,10 @@ use domain::{EmailAddress, Timestamp, limits};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use serde_json::{Value, json};
+use store::bot_stats::Known;
 use store::contact_form::Creation;
 use store::conversation::RepoError;
+use tokio::sync::Semaphore;
 use url::Url;
 
 use crate::client_ip::{client_ip, ip_hash, ip_prefix_hash};
@@ -140,6 +142,10 @@ pub(crate) struct Desk {
     requests: Quota,
     /// Envois vers une liste sans demande (P5-T16b), comptés à part : une vague d'idées ne ferme jamais le formulaire.
     pub(crate) entries: Quota,
+    /// Chiffres du bot (P5-T8a) : leurs envois, et ce que chaque version peut compter.
+    counts: Gate,
+    pub(crate) counted: Arc<Known>,
+    pub(crate) counters: Arc<Semaphore>,
     /// Page de suivi (P3-T3b).
     tracking: Gate,
     uploads: Uploads,
@@ -194,6 +200,9 @@ impl Desk {
             challenges: Gate::new(limits::WIDGET_RATE_CHALLENGES_PER_IP, limits::WIDGET_RATE_CHALLENGES_PER_NETWORK),
             requests: Quota::new("formulaire de contact"),
             entries: Quota::new("listes sans demande"),
+            counts: Gate::new(limits::BOT_EVENTS_PER_IP, limits::BOT_EVENTS_PER_NETWORK),
+            counted: Arc::default(),
+            counters: Arc::new(Semaphore::new(limits::BOT_COUNTS_AT_ONCE)),
             tracking: Gate::new(limits::TRACKING_RATE_PER_IP, limits::TRACKING_RATE_PER_NETWORK),
             uploads: Uploads::new(),
         })
@@ -229,6 +238,11 @@ impl Desk {
     /// Compte une requête de la page de suivi.
     pub(crate) fn tracking(&self, state: &AppState, headers: &HeaderMap, peer: Peer) -> Result<(), No> {
         self.tracking.pass(state, headers, peer).map(|_| ())
+    }
+
+    /// Compte un envoi des chiffres du bot.
+    pub(crate) fn counting(&self, state: &AppState, headers: &HeaderMap, peer: Peer) -> Result<(), No> {
+        self.counts.pass(state, headers, peer).map(|_| ())
     }
 
     pub(crate) fn key(&self) -> &ChallengeKey {

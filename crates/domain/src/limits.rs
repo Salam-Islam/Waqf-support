@@ -1003,6 +1003,20 @@ pub const BOT_REPORT_SETTLED_KEEP: Duration = Duration::from_hours(366 * 24);
 /// « À faire » (BOT §13) : une traduction en retard depuis plus longtemps est dite telle, et une réponse du bot se relit tous les six mois.
 pub const BOT_TRANSLATION_LATE_AFTER: Duration = Duration::from_hours(14 * 24);
 pub const BOT_ANSWER_REVIEW_AFTER: Duration = Duration::from_hours(183 * 24);
+/// Chiffres du bot (P5-T8a, BOT §11) : événements d'un envoi, son corps, envois par IP et par réseau par `WIDGET_RATE_WINDOW` (une
+/// visite en fait un à trois ; une mosquée ou un opérateur mobile partage une adresse).
+pub const BOT_EVENTS_MAX: usize = 20;
+pub const BOT_EVENTS_MAX_BYTES: usize = 4 * KIB;
+pub const BOT_EVENTS_PER_IP: u32 = 60;
+pub const BOT_EVENTS_PER_NETWORK: u32 = 600;
+/// Un même compteur s'arrête là chaque jour : atteint, il est douteux (un robot, sans doute).
+pub const BOT_COUNT_DAY_MAX: i32 = 5_000;
+/// Compteurs gardés 25 mois au plus (CNIL, mesure d'audience) : les 25 mois les plus courts, moins le jour en cours.
+pub const BOT_COUNT_KEEP: Duration = Duration::from_hours(757 * 24);
+/// Versions dont la mémoire garde ce que chaque bloc peut compter (quelques dizaines de Kio chacune) : plus que n'en remplacent 24 h.
+pub const BOT_COUNTED_VERSIONS_MAX: usize = 64;
+/// Envois comptés à la fois : ils touchent les mêmes lignes, et ne prennent qu'une des places publiques de la base.
+pub const BOT_COUNTS_AT_ONCE: usize = 1;
 pub const BOT_BUTTONS_MIN: usize = 2;
 pub const BOT_BUTTONS_MAX: usize = 9;
 pub const BOT_SUB_EXITS_MAX: usize = 9;

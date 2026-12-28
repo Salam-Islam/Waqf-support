@@ -1002,6 +1002,10 @@ CREATE UNIQUE INDEX messages_one_bulletin_reply ON messages (bulletin_id, conver
 --                 (fixed, up_to_date, duplicate, intended), settled_by, settled_at, écrits ensemble une seule fois [DOM]. Unique par bloc,
 --                 auteur, motif et langue tant qu'il est ouvert. [DOM] 200 ouverts au plus, dont 50 par auteur. Conservation (`bot_reports::purge`, tâche
 --                 `purge_acces`) : supprimé 366 jours après la suite donnée. app_ro : aucun droit.
+-- 0151 (P5-T8a, `store::bot_stats`) : bot_stats_daily, chiffres anonymes du bot : (day en UTC, version → bot_versions, lang, channel (site,
+--                 app), block, event (shown, next, solved, team, listed)) PK, count. Aucune autre colonne sans revoir la politique de
+--                 confidentialité. [DOM] 5 000 au plus par ligne. Conservation (`bot_stats::purge`, tâche `purge_acces`) : 757 jours.
+--                 app_rw : SELECT, INSERT, DELETE, UPDATE (count). app_ro : aucun droit.
 -- 0149 (P5-T7, `store::bot_layout`) : bot_layout, blocs déplacés à la main dans le dessin des changements en attente : block (numéro)
 --                 PK, x, y (écart avec la place calculée, pixels, sens de lecture ; ±20 000, pas tous deux nuls). Sans ligne : place
 --                 calculée. Hors empreinte, révision et journal. Lignes de blocs retirés gardées pour « Annuler », ôtées au-delà de
@@ -1232,6 +1236,7 @@ l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse
 | `ai_runs`, `ai_feedback` | `output_redacted` et `comment` à NULL pour les conversations du contact |
 | `kb_feedback` | non concerné (anonyme) |
 | `bot_layout` | non concerné : place des blocs du bot dans le dessin, sans lien avec une personne |
+| `bot_stats_daily` | non concerné : des nombres par jour, sans lien avec une personne |
 | `bot_reports` | non concerné : textes de l'équipe sur le bot, sans lien avec un contact (règle d'écriture dite sous le champ, aucun contrôle automatique) ; supprimés un an après la suite donnée |
 | `articles`, `article_versions` | non concernés : textes de l'équipe, sans donnée d'un contact (règle d'écriture, aucun contrôle automatique) |
 | `inbound_emails` | **Fait (0027 pour l'exploitation, 0091 pour l'application ; `inbound_outcomes.sender_sha256` de ses adresses remis à NULL)** : ligne gardée (aucune donnée personnelle, elle empêche de ressusciter l'email à une relecture de la boîte) et marquée dans `inbound_purges`. Bruts retrouvés : ceux des conversations du contact, ceux des messages qu'il a écrits ailleurs, et ceux (refusés, doublons, en échec) dont l'expéditeur a l'une de ses adresses (`sender_sha256`). Lancée application arrêtée, refus tant qu'un brut attend son traitement ; par l'application, refus tant qu'un email attend dans une boîte activée, quelle qu'elle soit (sauf rejeu de la liste : seulement les boîtes de ses demandes), et un email purgé pendant son traitement ne crée rien. Limites : un brut dont le `From` ou le fichier était illisible au traitement, un brut mis en échec sans être relu (P1-T18c), ou venu d'une adresse retirée de la fiche, ne se retrouve pas par l'adresse |

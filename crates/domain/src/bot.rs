@@ -16,6 +16,7 @@ use crate::{Locale, ResponseId, script};
 use graph::BlockId;
 use unicode_normalization::UnicodeNormalization;
 
+pub mod count;
 mod diff;
 mod edit;
 pub mod graph;

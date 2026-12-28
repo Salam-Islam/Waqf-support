@@ -67,14 +67,14 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
 /// Script du formulaire du site (P3-T2a), seul sur sa page et dernier écran du bot ; l'interface de l'équipe ne le charge pas.
 pub(crate) const FORM_SCRIPT: Asset = Asset {
     name: "waqf-formulaire.js",
-    integrity: "sha384-ym9BgiZtQjRqnU4c0G0ZRqkOh/nCtYKw6WpYkG53ltSITPyg5PESHomwA8ig4R5C",
+    integrity: "sha384-oOGHoKhyobVuEP/xagQnF0Haf8Zi55oGVSwfH0iCTMYdb+5rKrc4NWhpOvN3ozOV",
     body: include_bytes!("../static/waqf-formulaire.js"),
 };
 
 /// Script du parcours du bot (P5-T15c) : questions au visiteur.
 pub(crate) const JOURNEY_SCRIPT: Asset = Asset {
     name: "waqf-parcours.js",
-    integrity: "sha384-L9oGyugjKm9QV2p1gjqekKFqDf68ikNC5PIfOe9Q7lYWAcIugr6F9XNYhjwTCMc1",
+    integrity: "sha384-bam5TlQOJxRtjbIm9T7+8Mamq9L1ZAkAEbS0eIXONJtstslORjOQ1hvBNPBRG0qB",
     body: include_bytes!("../static/waqf-parcours.js"),
 };
 
