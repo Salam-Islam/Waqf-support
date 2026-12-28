@@ -1157,6 +1157,7 @@ div[data-boutons] > [data-change=add] { margin-block-start: var(--u3); }
 /* Sans bloc choisi, un titre ; avec, le choix entre les deux. */
 /* La fenêtre du visiteur, posée sur la table. */
 .visiteur iframe { flex: 1; box-sizing: border-box; inline-size: calc(100% - 2 * var(--u4)); min-block-size: 0; margin: var(--u4); border: var(--trait-l) solid var(--trait); border-radius: var(--angle-bloc); background: var(--papier); }
+.visiteur > .button { justify-content: center; margin: 0 var(--u4) var(--u4); }
 .etabli:has(> .reglage:not([hidden])) > .visiteur { display: none; }
 /* Écran moyen : une seule rangée en tête, et la carte ne cache pas les sorties du bloc ouvert. */
 @media (min-width: 60rem) and (max-width: 77rem) {

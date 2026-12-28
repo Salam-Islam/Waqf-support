@@ -124,7 +124,7 @@ pub(crate) const HOME_SCRIPT: Asset = Asset {
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-RXEAtQ/S9fnVtOkSxColpVYzeCEbVw7yn9ruFWThgf77DFJmiSWMxj7elZ95VTYB",
+    integrity: "sha384-AI3GEV/5k/R71R8i+shjh+6w2phSCWvH20UoGu2kyUIuodbzNuCoNYMRTDvlRzrc",
     body: include_bytes!("../static/waqf.css"),
 };
 
@@ -149,6 +149,18 @@ pub(crate) const JOURNEY_STYLESHEET: Asset = Asset {
     name: "waqf-bot.css",
     integrity: "sha384-8bfuDi0tbeDO2x8WwDE3JdXhINT+fi1OmaIogYEi5v/Kf/oJpGghdB0QY1ArFL1k",
     body: include_bytes!("../static/waqf-bot.css"),
+};
+
+/// Site inventé qui montre le bot à l'équipe (P5-T5e), seuls sur `/bot/site`.
+pub(crate) const SITE_STYLESHEET: Asset = Asset {
+    name: "waqf-site.css",
+    integrity: "sha384-KosZBzpct0YIDp9kN2JktM9G0G+C/o1CS+ZunU4bAUeM1+60R/AFc4arH7hjVHKR",
+    body: include_bytes!("../static/waqf-site.css"),
+};
+pub(crate) const SITE_SCRIPT: Asset = Asset {
+    name: "waqf-site.js",
+    integrity: "sha384-6p/pSE9S/et5wltH1Z1ljufTRHRep/0i84NemwifteSmmJh8wvy/CyO8bFmykDWK",
+    body: include_bytes!("../static/waqf-site.js"),
 };
 
 /// Fichiers de police (paquets npm de Fontsource `@fontsource-variable/readex-pro` 5.3.1 et
@@ -177,7 +189,7 @@ pub(crate) async fn serve(Path(file): Path<String>) -> Response {
 }
 
 fn file_of(file: &str) -> Response {
-    if let Some(sheet) = [&STYLESHEET, &FONT_STYLESHEET, &HELP_STYLESHEET, &JOURNEY_STYLESHEET]
+    if let Some(sheet) = [&STYLESHEET, &FONT_STYLESHEET, &HELP_STYLESHEET, &JOURNEY_STYLESHEET, &SITE_STYLESHEET]
         .into_iter()
         .find(|sheet| sheet.name == file)
     {
@@ -203,6 +215,7 @@ fn file_of(file: &str) -> Response {
             &GESTURES_SCRIPT,
             &SHAPES_SCRIPT,
             &HOME_SCRIPT,
+            &SITE_SCRIPT,
         ])
         .find(|asset| asset.name == file)
     {

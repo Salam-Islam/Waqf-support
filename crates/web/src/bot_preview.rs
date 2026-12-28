@@ -1,4 +1,5 @@
 //! Aperçu du bot pour l'équipe (P5-T5b, BOT §9 et §17) : `GET /bot/preview?flow=&lang=` (et `version=example`), dans un cadre isolé à côté du canevas.
+//! `flow=visitor` (P5-T5e, `bot_site`) : le parcours que suivrait un visiteur de l'accueil d'un site, dans la langue demandée.
 //! Mêmes écrans, même gabarit et même script que la page publique (`bot_page`), calculés sur les changements en attente. Le
 //! cadre est une origine à part (`sandbox` sans `allow-same-origin`, ici et dans la page) : ni la page de l'éditeur, ni la
 //! session, ni un appel à l'outil ne lui sont ouverts ; il ne crée rien et ne compte rien. Les images encore privées lui sont
@@ -12,7 +13,8 @@ use axum::response::{IntoResponse, Response};
 use data_encoding::BASE64;
 use domain::authz::{CanFollowBot, can_follow_bot};
 use domain::bot::Label;
-use domain::bot::graph::{BlockId, Channel, FlowId, Graph, Said, Screens, ScreensError};
+use domain::bot::graph::walk::{Visit, choose};
+use domain::bot::graph::{BlockId, Channel, FlowId, Graph, Said, Screens, ScreensError, VisitPage};
 use domain::response::AllowedLinks;
 use domain::{ArticleImageId, Locale, ResponseId, limits};
 use kb::bot_format::{GraphExchange, read_graph};
@@ -41,6 +43,30 @@ pub(crate) fn language(asked: Option<&str>, screen: &str) -> &'static str {
 struct Refused<'a> {
     tr: i18n::Tr<'a>,
     why: String,
+}
+
+/// Le parcours à montrer.
+#[derive(Clone, Copy)]
+enum Wanted {
+    Flow(FlowId),
+    /// Celui d'un visiteur : il dépend de sa langue.
+    Visitor,
+}
+
+impl Wanted {
+    fn read(asked: &str) -> Option<Self> {
+        if asked == "visitor" {
+            return Some(Self::Visitor);
+        }
+        FlowId::new(asked.parse().ok()?).ok().map(Self::Flow)
+    }
+
+    fn flow(self, graph: &Graph, locale: Locale) -> Option<FlowId> {
+        match self {
+            Self::Flow(id) => graph.flows().iter().any(|flow| flow.id == id).then_some(id),
+            Self::Visitor => choose(graph, &[], &Visit { channel: Channel::Site, page: VisitPage::read("/"), locale }),
+        }
+    }
 }
 
 struct Read {
@@ -144,17 +170,21 @@ pub(crate) async fn page(
         return refused(StatusCode::TOO_MANY_REQUESTS, team, why);
     };
     let example = find("version").as_deref() == Some("example");
+    let wanted = find("flow").and_then(|flow| Wanted::read(&flow));
     let Read { exchange, cited } = match read(&state, &cap, example).await {
         Ok(Some(read)) => read,
         Ok(None) => {
-            let why = team.msg("bot-preview-gone");
+            let why =
+                team.msg(if matches!(wanted, Some(Wanted::Visitor)) { "canvas-empty" } else { "bot-preview-gone" });
             return refused(StatusCode::NOT_FOUND, team, why);
         }
         Err(error) => return failed(&error, team),
     };
-    let known = |id: &FlowId| exchange.draft().graph().flows().iter().any(|flow| flow.id == *id);
-    let flow = find("flow").and_then(|flow| FlowId::new(flow.parse().ok()?).ok()).filter(known);
-    let (Some(flow), Ok(locale)) = (flow, Locale::parse(lang)) else {
+    let shown = wanted.zip(Locale::parse(lang).ok()).and_then(|(wanted, locale)| {
+        let flow = wanted.flow(exchange.draft().graph(), locale)?;
+        Some((wanted, flow, locale))
+    });
+    let Some((wanted, flow, locale)) = shown else {
         let why = team.msg("bot-preview-gone");
         return refused(StatusCode::NOT_FOUND, team, why);
     };
@@ -166,7 +196,11 @@ pub(crate) async fn page(
         // Les langues où ce parcours se montre en entier. Le visiteur n'aura que celles, servies, que son déclencheur admet.
         let complete = |(code, ..): &(&'static str, _, _)| {
             let other = Locale::parse(code).ok()?;
-            let shown = if other == locale { screens.is_ok() } else { exchange.screens(flow, &other).is_ok() };
+            let shown = if other == locale {
+                screens.is_ok()
+            } else {
+                exchange.screens(wanted.flow(exchange.draft().graph(), other)?, &other).is_ok()
+            };
             shown.then_some(*code)
         };
         let spoken: Vec<&str> = LANGUAGES.iter().filter(|_| asks).filter_map(complete).collect();
