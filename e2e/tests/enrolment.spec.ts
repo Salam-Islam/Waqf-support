@@ -4087,7 +4087,19 @@ test("ac_p1_t22_small_defects_before_the_demo_e2e", async ({ browser }, info) =>
   await expect(search).toHaveAccessibleName("Chercher une réponse type");
   await tab.keyboard.type("heure pri");
   await tab.keyboard.press("Enter");
-  await expect(tab.locator("#reply-insert-note")).toHaveText("Réponse proposée : Modifier ou Écarter · Langue de la demande inconnue. Langue du texte inséré : français");
+  // La page relue en fond (une note, un collègue) n'efface pas cet avertissement.
+  const inserted = tab.locator("#reply-insert-note");
+  const said = "Réponse proposée : Modifier ou Écarter · Langue de la demande inconnue. Langue du texte inséré : français";
+  await expect(inserted).toContainText(said);
+  await tab.evaluate(() => {
+    document.addEventListener("htmx:after:swap", (event) => {
+      const ctx = (event as CustomEvent).detail?.ctx;
+      if (ctx?.live && ctx.target?.id === "main") document.body.dataset.relue = "oui";
+    });
+  });
+  sql(`SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${number}`);
+  await expect(tab.locator("body")).toHaveAttribute("data-relue", "oui", { timeout: 15000 });
+  await expect(inserted).toContainText(said);
   await tab.locator("#reply-body").press("Control+k");
   await expect(search).toHaveAttribute("placeholder", "Rechercher une action…");
   await tab.keyboard.press("Escape");
@@ -4109,6 +4121,23 @@ test("ac_p1_t22_small_defects_before_the_demo_e2e", async ({ browser }, info) =>
     expect(await arabic.tab.evaluate(() => document.documentElement.scrollWidth - innerWidth), uri).toBeLessThanOrEqual(0);
   }
   await arabic.context.close();
+
+  // Sur un écran large, le nom de l'agent assigné a sa colonne étroite : même règle.
+  const colleague = sql(`INSERT INTO agents (email, display_name, role) VALUES ('nom-long@example.org', 'Abdelkader Benmohammed', 'agent') RETURNING id`);
+  sql(`UPDATE conversations SET assignee_id = '${colleague}' WHERE number = ${number}`);
+  const wide = await signedInTab(browser, info, { language: "ar" });
+  await wide.tab.goto("/search?q=Petits+d%C3%A9fauts");
+  const assigned = wide.tab.locator(".res .q bdi").first();
+  await expect(assigned).toHaveText("Abdelkader Benmohammed");
+  expect(
+    await assigned.evaluate((bdi) => {
+      const [line, box] = [(bdi.parentElement as HTMLElement).getBoundingClientRect(), bdi.getBoundingClientRect()];
+      return box.left >= line.left - 1 && box.right <= line.right + 1;
+    }),
+  ).toBe(true);
+  await wide.context.close();
+  sql(`UPDATE conversations SET assignee_id = NULL WHERE number = ${number}`);
+  sql(`DELETE FROM agents WHERE id = '${colleague}'`);
 
   // Un lien qui a la forme d'un bouton n'est pas souligné ; les champs d'une langue, dans une annonce, sont l'un sous
   // l'autre ; chaque `pattern` est compris du navigateur, sinon il ne contrôle rien.

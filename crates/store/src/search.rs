@@ -3,7 +3,7 @@
 //! calculées par `search_normalize` à l'écriture, migration 0062, P2-T5a) de l'objet, le nom et les adresses du contact,
 //! et le texte des messages échangés : reçus, et réponses publiques en file ou envoyées. Jamais une note interne, ni une
 //! réponse annulée ou en échec ; jamais une demande indésirable. Filtres `tag:` (slug), `lang:` (langue de la demande) et
-//! `from:` (une adresse du contact), F-SEARCH-1. Une demande dont le numéro est cherché est trouvée hors de la période aussi
+//! `from:` (une adresse du contact), F-SEARCH-1. Une demande dont le numéro est cherché est trouvée hors de la période aussi, et en tête
 //! (P1-T22j).
 //! P2-T5b (ADR 0023) : `LIKE '%…%'` avec `\`, `%` et `_` échappés (même sens que `strpos`, test d'équivalence), que les
 //! index GIN de `pg_trgm` (migration 0065) servent dès que les mots contiennent un trigramme de lettres ou de chiffres ; le planificateur choisit entre l'index et
@@ -69,7 +69,7 @@ pub async fn find(conn: &mut PgConnection, query: &Query, since: Option<Timestam
                                               AND ce.email = $8::citext)
                   OR (c.channel = 'widget' AND EXISTS (SELECT 1 FROM contacts ct WHERE ct.id = c.contact_id
                                                        AND ct.unverified_email = $8::citext)))
-           ORDER BY c.updated_at DESC, c.id DESC
+           ORDER BY (c.number = $9) DESC NULLS LAST, c.updated_at DESC, c.id DESC
            LIMIT $3)
          SELECT c.number, c.subject, ct.display_name AS contact_name,
                 coalesce((SELECT ce.email::text FROM contact_emails ce WHERE ce.contact_id = c.contact_id AND ce.status <> 'bouncing'
@@ -90,7 +90,7 @@ pub async fn find(conn: &mut PgConnection, query: &Query, since: Option<Timestam
          JOIN conversations c ON c.id = h.id
          JOIN contacts ct ON ct.id = c.contact_id
          LEFT JOIN agents a ON a.id = c.assignee_id
-         ORDER BY c.updated_at DESC, c.id DESC",
+         ORDER BY (c.number = $9) DESC NULLS LAST, c.updated_at DESC, c.id DESC",
     )
     .bind(query.words().map(contains_pattern))
     .bind(since.map(|t| t.as_unix_micros()))

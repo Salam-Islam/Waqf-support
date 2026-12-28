@@ -1,6 +1,7 @@
 //! Adresse inconnue (P1-T22j, SPEC AC-NAV-4) : un 404 sans corps, demandé comme une page par un navigateur, reçoit une page
 //! qui le dit et ramène à l'accueil. La même pour tous : ni session ni droit n'y sont lus, un écran refusé reste
-//! impossible à distinguer d'une adresse qui n'existe pas. Scripts, images et échanges htmx gardent leur réponse vide.
+//! impossible à distinguer d'une adresse qui n'existe pas. Seul cookie lu, sur les adresses publiques aussi : le choix de
+//! langue de l'agent, une langue livrée ou rien ; la page n'est jamais gardée en cache. Scripts, images et échanges htmx gardent leur réponse vide.
 
 use askama::Template;
 use axum::body::HttpBody;

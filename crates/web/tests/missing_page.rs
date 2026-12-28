@@ -103,6 +103,16 @@ async fn ac_p1_t22_unknown_address_reveals_nothing() -> R<()> {
     let unknown = get(&app, "/c/WS-999", &headers).await?;
     assert_eq!(unknown.0, StatusCode::NOT_FOUND);
     assert!(unknown.3.contains("Page introuvable") && !unknown.3.contains("Aicha"), "{}", unknown.3);
+    // Le même contenu pour un visiteur sans session, tous en-têtes compris.
+    let mut seen = Vec::new();
+    for who in [&headers[..], &headers[..2]] {
+        let mut request = Request::get("/nulle/part/ici/du/tout");
+        for (name, value) in who {
+            request = request.header(*name, *value);
+        }
+        seen.push(app.clone().oneshot(request.body(Body::empty())?).await?.headers().clone());
+    }
+    assert_eq!(seen.first(), seen.last());
     for hidden in ["/admin/settings", "/admin/catalogue", "/nulle/part/ici/du/tout"] {
         assert_eq!(get(&app, hidden, &headers).await?, unknown, "{hidden}");
     }

@@ -228,7 +228,7 @@ bdi { overflow-wrap: anywhere; }
 /* Trois lignes au plus : qui et quand, le sujet (couleur du texte), puis un aperçu atténué. Une ligne chacun.
    La coupe se fait sur le <bdi> (qui porte la direction du texte) : un sujet en français dans une page en arabe
    garde son début et perd sa fin, jamais l'inverse. */
-:is(.conv-name, .conv-subject, .preview, .res b, .res .o) bdi { display: inline-block; max-inline-size: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; vertical-align: bottom; }
+:is(.conv-name, .conv-subject, .preview, .res b, .res .o, .res .q) bdi { display: inline-block; max-inline-size: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; vertical-align: bottom; }
 .list-empty, .list-more { padding-inline: 1rem; }
 .mark-warn { color: var(--warn-text); }
 .back { margin-block: 0 0.5rem; font-size: 0.875rem; }
