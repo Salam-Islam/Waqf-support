@@ -13,6 +13,9 @@
 <h2>{{ tr.msg("publish-changes") }}</h2>
 <p class="hint">{{ tr.msg("keep-what") }} {{ aside.what }}</p>
 {% include "bot_changes.html" %}
+{%- if let Some(lock) = lock %}
+{% include "bot_locked.html" %}
+{%- else %}
 <form id="bot-gesture" method="post" action="/bot/confirm" data-next="{{ next }}" data-error='{{ tr.msg("bot-gesture-error") }}' data-conflict='{{ tr.msg("aside-stale") }}' data-locked='{{ tr.msg("bot-gesture-locked") }}'>
 <input type="hidden" name="mark" value="{{ aside.id }}">
 <input type="hidden" name="revision" value="{{ revision }}">
@@ -20,4 +23,5 @@
 </form>
 {% include "reauth_form.html" %}
 <p id="enrol-status" aria-live="polite"></p>
+{%- endif %}
 {% endblock %}

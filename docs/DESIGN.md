@@ -147,11 +147,20 @@ rester utilisable et ne jamais déborder sur un téléphone.
 - La liste reste visible à côté de la conversation ouverte : on passe d'une demande à l'autre sans revenir en arrière.
 - Chaque chose a une seule place. Une action ne figure pas à deux endroits de l'écran.
 
-- Éditeur du bot (P5-T11, `.atelier`) : l'en-tête de page, puis le dessin sur toute la place qui reste, sur `--cote`. Un bloc est blanc, à trait, en 13 px :
-  icône et sorte, deux lignes de texte, une ligne par sortie ; ses hauteurs sont fixes et partagées avec `web::bot_canvas`. Une réponse citée est en
-  lapis. Zoom dans une barre sous le dessin ; mini-carte du côté où finit la lecture (cachée au téléphone, quand tout est visible et au clavier).
-  Bloc choisi (P5-T5a) : contour lapis ; son panneau de 22 rem du côté où finit la lecture, une langue par paragraphe ; sous 60 rem, une zone à la fois.
-  Un bloc hors de la recherche pâlit sans disparaître. Vue « Liste » : 12 px par niveau, une sortie en gras, ce qui manque entre parenthèses.
+- Éditeur du bot (P5-T11, refait en P5-T7j, `.atelier`) : deux rangées, puis le dessin sur toute la place qui reste.
+  - **Première rangée** : le nom de la page et ce qu'elle montre, « En préparation » ou « En ligne », ce qui est à corriger, « Gérer le bot » (menu : parcours,
+    à faire, historique, listes, importer) et le seul bouton plein, « Mettre en ligne… ». **Seconde rangée** : les parcours, la couche montrée, puis les
+    outils du dessin (annuler, rétablir, chercher, « Dessin » ou « Liste », « Aperçu »). Un choix parmi quelques-uns est une `.bascule` : tous visibles, celui d'aujourd'hui en lapis pâle.
+  - **Bloc** : blanc, à trait, en 13 px : icône et sorte, deux lignes de texte, une ligne par sortie ; ses hauteurs sont fixes et partagées avec `web::bot_canvas`. Son
+    en-tête prend la couleur de sa famille (`web::bot_canvas::tone`) : il parle (neutre), il demande (lapis), il répond (vert), il passe à l'équipe (`--equipe`, prune),
+    le Début (nuit). L'icône et le nom disent la même chose : jamais la couleur seule. Il se place en face du bouton qui y mène ; ses liens ressortent en lapis quand
+    il est choisi ou survolé. Ouverture à 90 %, le Début sous les yeux ; la barre du zoom et la mini-carte flottent sur le dessin, sans recouvrir le bloc atteint au clavier.
+  - **Colonne de côté** (23 rem, du côté où finit la lecture) : « Bloc » ou « Aperçu ». Le bloc choisi montre une langue à la fois, avec un point sur celle où un texte
+    manque, ou « Toutes » ; chaque bouton du bloc est un groupe à trait. L'aperçu est la page du visiteur dans une fenêtre posée sur `--lettre` ; il suit le bloc
+    choisi, garde son écran après un enregistrement et se masque. Langue et colonne masquée sont gardées par le navigateur. Sous 60 rem, une zone à la fois ; un menu ouvert prend toute la largeur.
+  - Un bloc hors de la recherche, ou où un lien tiré ne peut pas arriver, pâlit sans disparaître. Vue « Liste » : 12 px par niveau, une sortie en gras, ce qui manque entre parenthèses.
+- Écrans du bot chez le visiteur (`waqf-bot.css`) : ce que dit le bot est sur un fond pâle, ce qu'il demande est le titre ; un choix est une ligne de 48 px au moins, à
+  chevron dans le sens de la lecture ; les choix fixes (« Je ne sais pas », « Écrire à l'équipe ») restent des liens, sur une même ligne.
 
 ## 3. Densité et typographie
 
@@ -271,7 +280,7 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   d'aide, P4-T2a ; suivi d'une demande, P3-T3b) ont la leur, `waqf-aide.css` : mêmes jetons et polices, une colonne de 740 px au plus, texte de 16 px au moins (interligne
   1,9 et aucun italique en arabe), sombre selon le système, imprimée en clair ; aucune carte, aucun ornement ; des
   boutons pour « Chercher » (P4-T2b), l'avis sur un article (P4-T2c) la page de suivi et la page du formulaire du site (P3-T2a ; un seul plein, refus sur fond de prudence au-dessus du champ en cause).
-  Le bouton posé sur un autre site (P3-T2b) porte ses couleurs dans son script, recopiées des jetons, et la police du système : rien ne se charge avant le clic.
+  Les écrans du bot ajoutent `waqf-bot.css` (P5-T7j), sans jeton à elle. Le bouton posé sur un autre site (P3-T2b) porte ses couleurs dans son script, recopiées des jetons, et la police du système : rien ne se charge avant le clic.
   **Aucun framework, aucune ressource externe, aucun style ni script dans la page** (CSP `style-src 'self'`,
   `script-src 'self'`, Trusted Types). Pas d'attribut `style` ni `on…`. Jamais `innerHTML`.
 - Propriétés logiques seulement (`inline-start`, `block-end`…) : la page en arabe se retourne sans règle à part.

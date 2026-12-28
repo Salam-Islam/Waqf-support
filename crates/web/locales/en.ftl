@@ -1801,6 +1801,8 @@ bot-resume-link = This version contains a link that is no longer in the list of 
 bot-gesture-error = Nothing has changed. Try again.
 bot-gesture-stale = The bot has changed since this page was opened: reload it, then try again.
 bot-gesture-locked = Your account changed less than 24 hours ago (passkey, role or right): this action must wait until then. Ask someone else.
+bot-locked = Your account changed less than 24 hours ago (passkey, role or right). For safety, this action must wait. Until then, ask someone else.
+bot-locked-until = You can do it from this time:
 
 # Éditeur du bot : dessin du parcours (P5-T11).
 rail-bot = Bot
@@ -1863,6 +1865,13 @@ plan-again = already shown above
 canvas-orphan = no block leads here
 panel-title-chosen = Chosen block
 panel-close = Close
+bot-manage = Manage the bot
+side-title = Side column
+side-block = Block
+side-preview = Preview
+side-language = Language of the texts
+side-all = All
+side-hide = Hide the preview
 panel-open-response = Open the response
 panel-open-flow = See this sub-path
 panel-ways = Where it leads
@@ -2087,8 +2096,8 @@ bot-import-full = Nothing was imported: too many pending changes since the last 
 # What is to fix in the bot (P5-T11d).
 fault-title = To fix
 fault-advice = Advice
-fault-count = To fix in this path before going live: { $v }
-fault-none = Nothing to fix in this path.
+fault-count = To fix: { $v }
+fault-none = Nothing to fix
 fault-unchecked = Errors could not be looked for: an answer in the library can no longer be read.
 fault-languages = Languages checked: { $v }.
 fault-flow = { $v } to fix

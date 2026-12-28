@@ -1,6 +1,6 @@
 {#- Un champ du panneau (P5-T7a) : `sheet`, `label` et `input` (`web::bot_panel::Input`) viennent de la page. Sans langue, le titre du réglage est son étiquette. Le retour à la ligne après `<textarea>` est celui que HTML retire. -#}
 {%- let id = format!("champ-{}-{}", sheet.id, input.code) %}
-<div class="champ">
+<div class="champ"{% if let Some(lang) = input.lang %} data-langue="{{ lang.code }}" data-nom-langue="{{ lang.name }}"{% endif %}>
 {%- if let Some(lang) = input.lang %}
 <label for="{{ id }}"><span class="visually-hidden">{{ label }}, </span>{{ lang.name }}</label>
 {%- else %}

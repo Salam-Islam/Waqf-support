@@ -375,7 +375,7 @@ async fn ac_p5_t5_panel_says_everything_of_a_block() -> R {
             vec![
                 "Nom de la réponse",
                 r#"lang="ar" dir="rtl" data-dit>ما اسمكم؟</p>"#,
-                "<p class=\"reglage-langue\">Arabe</p>",
+                "<p class=\"reglage-langue\" data-langue=\"ar\" data-nom-langue=\"Arabe\">Arabe</p>",
                 "Texte court",
                 r#"dir="auto">Oui</p>"#,
                 "Mot de remplacement si la réponse manque</h3>\n<p class=\"reglage-texte\" dir=\"auto\">Aucun<",
@@ -622,7 +622,7 @@ async fn ac_p5_t11_errors_told_on_the_block() -> R {
     assert!(!block(&html, 10)?.contains("bloc-faute") && !sheet(&html, 10)?.contains("fautes"), "{html}");
     assert!(sheet(&html, 6)?.contains("Aucun chemin n’arrive ici"), "{html}");
     // 2, 3, 4, 5, 6, 9, 15, 16 et 17 ; l'autre parcours : 12.
-    assert!(html.contains("À corriger dans ce parcours avant la mise en ligne : 9"), "{html}");
+    assert!(html.contains("</svg> À corriger : 9</summary>"), "{html}");
     assert!(html.contains("(1 à corriger)") && html.contains("(9 à corriger)"), "{html}");
     let list =
         html.split(r#"id="a-corriger""#).nth(1).and_then(|rest| rest.split("</details>").next()).ok_or("liste")?;
@@ -630,7 +630,10 @@ async fn ac_p5_t11_errors_told_on_the_block() -> R {
     let plan = html.split(r#"<div id="plan""#).nth(1).and_then(|rest| rest.split("<aside").next()).ok_or("plan")?;
     assert_eq!(plan.matches("plan-faute").count(), 9, "un renvoi ne se répète pas : {plan}");
     let (_, sub) = get(&app, "/bot?flow=2", &cookie, "fr").await?;
-    assert!(sub.contains("mise en ligne : 1<") && sub.contains("Ce sous-parcours ne sert qu’une fois"), "{sub}");
+    assert!(
+        sub.contains("</svg> À corriger : 1</summary>") && sub.contains("Ce sous-parcours ne sert qu’une fois"),
+        "{sub}"
+    );
     // Un texte de la bibliothèque qui ne se lit plus : le bot se montre, et la page dit qu'elle ne sait pas.
     sqlx::query("UPDATE response_revisions SET body = E'\\x01'").execute(&pool).await?;
     let (status, html) = get(&app, "/bot", &cookie, "fr").await?;
@@ -649,7 +652,7 @@ async fn ac_p5_t11_errors_follow_the_served_languages() -> R {
     sqlx::query("DELETE FROM bot_draft").execute(&pool).await?;
     online(&pool, agent).await?;
     let (_, html) = get(&app, "/bot", &cookie, "fr").await?;
-    assert!(html.contains("Rien à corriger dans ce parcours.") && html.contains("vérifiées : Français."), "{html}");
+    assert!(html.contains("</svg> Rien à corriger</summary>") && html.contains("vérifiées : Français."), "{html}");
     assert!(!html.contains("bloc-faute") && !html.contains("plan-faute"), "{html}");
     sqlx::query("UPDATE responses SET archived_at = now()").execute(&pool).await?;
     let (_, html) = get(&app, "/bot", &cookie, "fr").await?;
