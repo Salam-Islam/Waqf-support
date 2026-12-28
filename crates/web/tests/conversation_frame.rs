@@ -60,7 +60,7 @@ async fn with_message(pool: &PgPool, text: &str, new_text: Option<&str>, html: &
               v AS (INSERT INTO conversations (contact_id, channel, subject, status, status_since)
                     SELECT id, 'email', 'Écran', 'open', now() FROM c RETURNING id, number, contact_id)
          INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, body_new_text, body_html_clean)
-         SELECT v.id, 'inbound', v.contact_id, $1, $2, $3 FROM v RETURNING (SELECT number FROM v), id::text",
+         SELECT v.id, 'inbound', v.contact_id, $1, $2, NULLIF($3, '') FROM v RETURNING (SELECT number FROM v), id::text",
     )
     .bind(text)
     .bind(new_text)
@@ -151,7 +151,7 @@ async fn ac_p1_t6_page_shows_new_text_and_sandboxed_frame() -> R<()> {
     let (status, _, body) = get_full(&app, &format!("/c/WS-{n}"), &cookie).await?;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("<p dir=\"auto\">Merci.</p>"), "{body}");
-    assert!(body.contains("Signature et message cité</summary>"), "{body}");
+    assert!(body.contains("Email d&#39;origine et message cité</span></summary>"), "{body}");
     let frame = format!(
         "<iframe src=\"/c/WS-{n}/m/{id}/html\" sandbox=\"allow-popups allow-popups-to-escape-sandbox\" referrerpolicy=\"no-referrer\""
     );
@@ -174,23 +174,44 @@ async fn ac_p1_t19_signature_and_quote_under_one_button() -> R<()> {
     // Le message seul : le panneau des détails, plus bas, a ses propres liens.
     let (article, _) = article.split_once("</article>").ok_or("fin du message")?;
     assert!(article.contains("<p dir=\"auto\">Merci.</p>"), "{article}");
-    assert_eq!(article.matches("<details class=\"more\">").count(), 1, "{article}");
-    let (_, more) = article.split_once("<details class=\"more\">").ok_or("bouton")?;
-    assert!(more.contains("#more\"/></svg>Signature et message cité</summary>"), "{more}");
+    let (bubble, more) = article.split_once("<details class=\"more more-cut\">").ok_or("bouton")?;
+    assert!(!bubble.contains("<details") && bubble.contains("<div class=\"bubble\">"), "à côté de la bulle : {bubble}");
+    assert!(more.starts_with("<summary title=\"Email d&#39;origine et message cité\">"), "{more}");
+    assert!(more.contains("Email d&#39;origine et message cité</span></summary>"), "nom accessible : {more}");
     assert!(more.contains("<pre dir=\"auto\">Le 4 déc. 2026, Support a écrit :\n&"), "reste du texte, brut : {more}");
     assert!(!more.contains("<a "), "aucun lien dans le texte cité : {more}");
-    assert!(more.contains(&format!("<iframe src=\"/c/WS-{n}/m/{id}/html\"")), "{more}");
+    // Un seul clic montre l'email d'origine ; le texte brut est plié dessous (P1-T23).
+    let (frame, text) = more.split_once("<details><summary>").ok_or("texte brut plié")?;
+    assert!(frame.contains(&format!("<iframe src=\"/c/WS-{n}/m/{id}/html\"")), "{more}");
+    assert!(text.contains("<pre dir=\"auto\">") && !text.contains("<iframe"), "{more}");
     // Sans texte cité : le même bouton n'ouvre que la version HTML.
     let (n, _) = with_message(&pool, "Salam", None, "<p>Salam</p>").await?;
     let (_, _, body) = get_full(&app, &format!("/c/WS-{n}"), &cookie).await?;
     let (_, article) = body.split_once("<article ").ok_or("message")?;
     let article = article.split("</article>").next().unwrap_or_default();
     assert_eq!(article.matches("<details").count(), 1, "{article}");
-    assert!(article.contains("#more\"/></svg>Afficher la mise en forme (HTML)</summary>"), "{article}");
+    assert!(article.contains("<details class=\"more\"><summary title=\"Email d&#39;origine\">"), "{article}");
     // Texte nouveau qui n'ouvre pas le message (réponse intercalée) : tout le texte d'origine, sous « Afficher tout ».
     let (n, _) = with_message(&pool, "> Question ?\nOui.", Some("Oui."), "").await?;
     let (_, _, body) = get_full(&app, &format!("/c/WS-{n}"), &cookie).await?;
-    assert!(body.contains("#more\"/></svg>Afficher tout</summary>"), "{body}");
+    assert!(body.contains("Afficher tout</span></summary>"), "{body}");
     assert!(body.contains("Question ?\nOui.</pre>"), "{body}");
+    Ok(())
+}
+
+/// P1-T23 : un email rangé par une ancienne version, avec l'en-tête de la citation dans son texte, s'affiche sans lui ; ce
+/// qui est retiré reste sous « ••• ».
+#[tokio::test]
+async fn ac_p1_t23_old_email_shows_only_its_own_words() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    let kept = "Bien reçu\n\nLe mer. 16 déc. 2026, 13:25, Aide <\nsupport@example.org> a écrit :";
+    let (n, _) = with_message(&pool, &format!("{kept}\n\n> Salam"), Some(kept), "").await?;
+    let (_, _, body) = get_full(&app, &format!("/c/WS-{n}"), &cookie).await?;
+    let (_, article) = body.split_once("<article ").ok_or("message")?;
+    let (bubble, more) = article.split_once("<details class=\"more more-cut\">").ok_or("bouton")?;
+    assert!(bubble.contains("Bien reçu") && !bubble.contains("a écrit"), "{bubble}");
+    assert!(more.contains("support@example.org&#62; a écrit :\n\n&#62; Salam</pre>"), "{more}");
     Ok(())
 }

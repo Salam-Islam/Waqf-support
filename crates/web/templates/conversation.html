@@ -158,7 +158,7 @@
 {%- for m in messages %}
 {%- call changes(&m.changes) %}{% endcall %}
 {%- call day_mark(&m.day) %}{% endcall %}
-<article class="message {% if m.note %}note{% else if m.inbound %}message-inbound{% else %}message-outbound{% endif %}{% if m.grouped %} message-grouped{% endif %}" id="msg-{{ m.id }}">
+<article class="message {% if m.note %}note{% else if m.inbound %}message-inbound{% else %}message-outbound{% endif %}{% if m.grouped %} message-grouped{% endif %}{% if m.unsent() %} message-unsent{% endif %}" id="msg-{{ m.id }}">
 {% if !m.grouped %}<span class="avatar" aria-hidden="true">{{ m.initials }}</span>
 {% endif %}<div class="message-main">
 <p class="message-meta">{% if m.note %}<span class="note-mot"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#lock"/></svg>{{ tr.msg("note-label") }}</span> {% endif %}<bdi>{{ m.author }}</bdi> <time dir="ltr"{% if let Some(d) = m.datetime %} datetime="{{ d }}"{% endif %} title="{{ m.at }} UTC">{{ m.shown }} UTC</time>
@@ -171,6 +171,8 @@
 {%- endfor %}
 </div>
 {%- endif %}
+<div class="enveloppe">
+{%- if m.bubble %}
 <div class="bubble">
 {%- if m.blocks.is_empty() %}
 <p>{{ tr.msg("conversation-no-text") }}</p>
@@ -191,17 +193,20 @@
 <label class="rich-toggle"><input type="checkbox" class="visually-hidden"><span class="when-closed">{{ tr.msg("conversation-show-rest") }}</span><span class="when-open">{{ tr.msg("conversation-show-less") }}</span></label>
 {%- endif %}
 {%- endif %}
+</div>
+{%- endif %}
 {%- if let Some(key) = m.more %}
-<details class="more"><summary><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#more"/></svg>{{ tr.msg(key) }}</summary>
-{%- if let Some(rest) = m.rest %}
-<pre dir="auto">{{ rest }}</pre>
-{%- endif %}
+{#- « ••• » à côté de la bulle (P1-T23) : un clic ouvre l'email tel qu'il a été écrit, puis son texte brut. #}
+<details class="more{% if m.cut %} more-cut{% endif %}"><summary title="{{ tr.msg(key) }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#more"/></svg><span class="visually-hidden">{{ tr.msg(key) }}</span></summary>
 {%- if m.has_html %}
-{%- if m.rest.is_some() %}
-<details><summary>{{ tr.msg("conversation-show-html") }}</summary>
+<iframe src="/c/{{ number }}/m/{{ m.id }}/html" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" loading="lazy" title="{{ tr.msg("conversation-html-title") }}" width="100%" height="240"></iframe>
 {%- endif %}
-<iframe src="/c/{{ number }}/m/{{ m.id }}/html" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" loading="lazy" title="{{ tr.msg("conversation-html-title") }}" width="100%" height="480"></iframe>
-{%- if m.rest.is_some() %}
+{%- if let Some(rest) = m.rest %}
+{%- if m.has_html %}
+<details><summary>{{ tr.msg("conversation-show-text") }}</summary>
+{%- endif %}
+<pre dir="auto">{{ rest }}</pre>
+{%- if m.has_html %}
 </details>
 {%- endif %}
 {%- endif %}

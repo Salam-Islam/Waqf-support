@@ -3,7 +3,7 @@
 use std::error::Error;
 use std::path::Path;
 
-use domain::quote::{NewText, new_text};
+use domain::quote::{NewText, new_text, shown_text, without_image_marks};
 use proptest::prelude::*;
 
 type R<T> = Result<T, Box<dyn Error>>;
@@ -279,4 +279,26 @@ fn ac_p1_t6_mobile_signature_names_only_a_device() {
     ] {
         assert_eq!(new_text(&format!("Bonjour,\n{sentence}")), NewText::Whole, "{sentence}");
     }
+}
+
+/// P1-T23 : un email reçu avant une correction des règles profite d'elles à l'affichage ; le texte gardé ne s'allonge jamais.
+#[test]
+fn ac_p1_t23_old_email_loses_its_quote_header() {
+    let header = "Le mer. 16 déc. 2026, 13:25, Aïcha — Aide <\nsupport@example.org> a écrit :";
+    let body = format!("Bien reçu\n\n{header}\n\n> Salam");
+    assert_eq!(shown_text(&body, &format!("Bien reçu\n\n{header}")), "Bien reçu");
+    assert_eq!(shown_text(&body, "Bien reçu"), "Bien reçu");
+    // Un texte gardé plus court, ou qui n'ouvre pas le corps, reste tel quel.
+    assert_eq!(shown_text(&body, "Bien"), "Bien");
+    assert_eq!(shown_text("> Question ?\nOui.", "Oui."), "Oui.");
+}
+
+/// P1-T23 : une marque « [image: nom] » par fichier montré ; une image sans fichier garde la sienne.
+#[test]
+fn ac_p1_t23_image_mark_goes_when_its_file_is_shown() {
+    let text = "Voici [image: a.png]\n[image: a.png]\n[image: b.png]";
+    let marks = |files: &[&'static str]| without_image_marks(text, files.iter().copied());
+    assert_eq!(marks(&[]), text);
+    assert_eq!(marks(&["a.png"]), "Voici \n[image: a.png]\n[image: b.png]");
+    assert_eq!(marks(&["b.png", "a.png", "a.png", "c.png"]), "Voici \n\n");
 }
