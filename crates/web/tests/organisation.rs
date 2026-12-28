@@ -340,20 +340,32 @@ async fn ac_p2_t34_policy_is_rate_limited() -> R {
     Ok(())
 }
 
-/// La politique dit qu'aucune intelligence artificielle ne lit les messages. Brancher la crate `ai` exige de changer
-/// d'abord ce texte (`privacy-auto`), puis ce test.
-#[test]
-fn ac_p2_t34_no_ai_while_the_policy_says_so() {
-    for manifest in [
-        include_str!("../Cargo.toml"),
-        include_str!("../../app/Cargo.toml"),
-        include_str!("../../jobs/Cargo.toml"),
-        include_str!("../../mail/Cargo.toml"),
-        include_str!("../../store/Cargo.toml"),
-    ] {
-        assert!(!manifest.lines().any(|line| line.trim_start().starts_with("ai ") || line.starts_with("ai.")));
+/// La politique dit qu'aucune intelligence artificielle ne lit les messages, sauf quand le propriétaire en allume une : elle le
+/// dit alors aussitôt, dans les trois langues, avec ce qui est gardé.
+#[tokio::test]
+async fn ac_p2_t34_no_ai_while_the_policy_says_so() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let admin = account(&pool, "admin", 1).await?;
+    post(&app, &admin, &filled("0", &[])).await?;
+    let texts = [
+        (
+            "fr",
+            "aucune intelligence artificielle ne lit vos messages",
+            ["installée sur nos serveurs", "proposées par l&#39;intelligence"],
+        ),
+        ("en", "no artificial intelligence reads your messages", ["on our own servers", "suggested by the artificial"]),
+        ("ar", "ولا يقرأ أي ذكاء اصطناعي", ["مثبَّت على خوادمنا", "الردود التي يقترحها الذكاء"]),
+    ];
+    for on in [false, true] {
+        sqlx::query("UPDATE service_settings SET ai_on = $1").bind(on).execute(&pool).await?;
+        for (lang, none, some) in texts {
+            let html = get(&app, &format!("/privacy/{lang}"), "").await?.2;
+            assert_eq!(html.contains(none), !on, "{lang} : {html}");
+            assert!(some.iter().all(|said| html.contains(said) == on), "{lang} : {html}");
+        }
     }
-    assert!(include_str!("../locales/fr.ftl").contains("aucune intelligence artificielle ne lit vos messages"));
+    Ok(())
 }
 
 const NAME_PAGE: &str = "/admin/organisation/tool-name";

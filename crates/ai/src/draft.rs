@@ -1,6 +1,6 @@
 //! Un brouillon, de la question à la réponse vérifiée (P6-T5b, ADR 0029) : garde sur la question, choix des fiches dans le
 //! sommaire, rédaction dans la même conversation, puis [`crate::verify`]. Aucune base ni horloge : l'appelant donne les
-//! fiches, l'heure et l'aléa. Rien ne l'appelle encore.
+//! fiches, l'heure et l'aléa.
 //!
 //! Trois temps, car les fiches choisies se lisent en base entre les deux derniers : [`screen`] écarte d'abord les sujets
 //! réservés, [`choose`] fait choisir les fiches, puis [`write`] fait rédiger. Une réponse illisible, dans une autre langue ou
@@ -11,7 +11,7 @@ use domain::source::{Source, SourceId};
 use domain::timestamp::Timestamp;
 use domain::{Locale, limits};
 
-use crate::budget::{Ledger, complete};
+use crate::budget::{Ledger, Usage, complete};
 use crate::context::{ContextError, Nonce, Question, assemble, bytes_weight, weight};
 use crate::guard::{Reserved, words};
 use crate::llm::{ChatRequest, LlmClient, LlmError, Reasoning};
@@ -38,6 +38,20 @@ Une heure ne s'écrit que si elle est dans l'extrait cité, recopiée pareil. Un
 À l'étape 2, rends seulement ce JSON, avec exactement ces sept champs, sans texte autour :
 {\"decision\": \"answer\" ou \"ask_clarification\" ou \"handoff\", \"language\": code de la langue de la réponse, \"answer_markdown\": texte de 1200 caractères au plus ou null, \"citations\": liste de 10 au plus, jamais null, de {\"source_id\": id de la source, \"quote\": extrait recopié mot pour mot, de 12 à 200 caractères}, \"clarifying_question\": texte de 500 caractères au plus ou null, \"handoff_reason\": \"not_covered\" ou \"sensitive\" ou \"religious\" ou \"frustration\" ou \"unclear\" ou null, \"confidence\": nombre de 0 à 1}
 answer : answer_markdown et au moins une citation. ask_clarification : clarifying_question. handoff : handoff_reason. Les autres champs de texte sont à null, et citations à [] s'il n'y en a pas.";
+
+/// Appels d'un brouillon : le choix, puis la rédaction ; un de plus si elle est redemandée.
+pub const CALLS_MIN: u32 = 2;
+const CALLS_MAX: u32 = 3;
+
+/// Dépense d'un brouillon, au pire : [`choose`], puis deux rédactions.
+#[must_use]
+pub fn worst(profile: &Profile) -> Usage {
+    Usage {
+        calls: CALLS_MAX,
+        input_tokens: CALLS_MAX.saturating_mul(profile.context_tokens()),
+        output_tokens: limits::AI_CHOICE_OUTPUT_TOKENS + (CALLS_MAX - 1).saturating_mul(profile.output_tokens()),
+    }
+}
 
 /// Début du deuxième tour, avant la langue et les fiches ([`assemble`]).
 const WRITE: &str = "Étape 2. Rédige la réponse, dans le JSON aux sept champs.";
@@ -194,7 +208,7 @@ fn own_words(outcome: Outcome) -> Result<Outcome, Blocked> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::budget::{DailyBudget, Usage};
+    use crate::budget::DailyBudget;
     use crate::llm::{ChatReply, Shape};
     use crate::scripted::ScriptedLlm;
     use crate::verify::HandoffReason;

@@ -145,3 +145,22 @@ fn ac_p2_t8a_who_changes_settings() -> R {
     }
     Ok(())
 }
+
+/// P6-T5b2b : éteints au départ ; une fiche sert `ai_fresh_days` jours après sa vérification, ou sans limite à 0.
+#[test]
+fn ac_p6_t5_ai_settings_bounded_and_off_by_default() -> Result<(), Box<dyn std::error::Error>> {
+    use domain::Timestamp;
+    use domain::service_settings::AiDrafts;
+    let start = AiDrafts::default();
+    assert_eq!((start.on(), start.values(), start.calls()), (false, [100, 365], 100));
+    assert_eq!(AiDrafts::new(false, start.values())?, start, "valeurs conseillées admises");
+    assert!(AiDrafts::new(true, [2, 30])?.on());
+    let now = Timestamp::from_unix_micros(100 * 86_400_000_000)?;
+    let since = |days| Ok::<_, SettingError>(AiDrafts::new(true, [2, days])?.verified_since(now));
+    assert_eq!(since(30)?, Some(Timestamp::from_unix_micros(70 * 86_400_000_000)?));
+    assert_eq!(since(0)?, None);
+    for (values, name) in [([1, 30], "ai_calls_a_day"), ([2_001, 30], "ai_calls_a_day"), ([2, 29], "ai_fresh_days")] {
+        assert_eq!(AiDrafts::new(true, values), Err(SettingError::OutOfRange(name)));
+    }
+    Ok(())
+}

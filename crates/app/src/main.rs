@@ -150,6 +150,19 @@ struct Config {
     /// Durées de conservation (P2-T8b4). Absente : rien n'est jamais supprimé (OPERATIONS : essai, allumage, arrêt).
     #[serde(default)]
     retention: Option<RetentionConfig>,
+    /// Modèle local des brouillons de l'IA (P6-T5b2b). Absente : aucun modèle, aucun brouillon. Présente, le propriétaire
+    /// l'allume encore dans l'application (éteint au départ).
+    #[serde(default)]
+    ai: Option<AiConfig>,
+}
+
+/// La table `[ai]` : sur cette machine ou dans la pile seulement, sans clé (un modèle externe : P6-T9c2).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AiConfig {
+    /// `http://hôte:port/v1`, format compatible OpenAI.
+    url: String,
+    model: String,
 }
 
 /// La table `[retention]` : `mode` obligatoire (`count` : compter sans supprimer, `delete`), et au moins une durée.
@@ -1056,6 +1069,27 @@ async fn audit_anchor(
     Exit::Stopped
 }
 
+type Drafter = jobs::ai_drafts::Drafter<ai::openai::OpenAiCompatible>;
+
+/// Le modèle de `[ai]`, refusé au démarrage s'il n'est pas local.
+fn drafter(config: &Config, pool: &sqlx::PgPool) -> Result<Option<Arc<Drafter>>> {
+    use ai::openai::{Endpoint, OpenAiCompatible, Thinking};
+    let Some(AiConfig { url, model }) = &config.ai else { return Ok(None) };
+    let endpoint = Endpoint::parse(url).context("[ai] url")?;
+    let profile = ai::profile::Profile::local();
+    let client =
+        OpenAiCompatible::new(&profile, endpoint, model, None, Thinking::ChatTemplateKwargs).context("[ai]")?;
+    let nonce = || ai::context::Nonce::draw(&mut web::secret_rng());
+    let allowed = allowed_links(config)?;
+    Ok(Some(Arc::new(Drafter { pool: pool.clone(), client, model: model.clone(), allowed, nonce })))
+}
+
+/// Tâche `brouillons_ia`, jusqu'à l'arrêt.
+async fn draft_with_ai(drafter: Arc<Drafter>, mut pause: StopPause) -> Exit {
+    jobs::ai_drafts::run(&drafter, &web::SystemClock, &mut pause).await;
+    Exit::Stopped
+}
+
 type Copies = jobs::full_export::Copies<store::blobs::FsBlobStore>;
 
 /// Copies complètes demandées par le propriétaire (P2-T13d) : la file, une demande à la fois, et de quoi les écrire dans
@@ -1659,6 +1693,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     // Deux groupes de connexions (audit du 9 déc. 2026, M9) : le web, et les tâches de fond.
     let jobs_pool = store::setup::jobs_pool_options().connect_lazy_with(options.clone());
     let pool = store::setup::app_pool_options().connect_lazy_with(options);
+    let drafter = drafter(&config, &jobs_pool)?;
     check_mailboxes_at_startup(&pool, &config).await?;
     check_privacy_at_startup(&pool, &config).await?;
     // Avant la première page : un centre d'aide éteint à l'écran ne se montre pas, même un instant.
@@ -1773,6 +1808,10 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         }
         None => None,
     };
+    if let Some(drafter) = drafter {
+        let start = move |pause| draft_with_ai(drafter.clone(), pause);
+        tasks.push(("brouillons_ia", spawn_supervised("brouillons_ia", start, pause.clone())));
+    }
     let changes = store::realtime::Changes::default();
     {
         let (pool, changes) = (jobs_pool.clone(), changes.clone());
@@ -3409,5 +3448,34 @@ mod tests {
         ] {
             assert!(parse_config(bad).is_err(), "{bad}");
         }
+    }
+
+    /// P6-T5b2b : sans `[ai]`, aucun modèle ; avec, seulement un modèle de la machine ou de la pile.
+    #[tokio::test]
+    async fn ac_p6_t5_only_a_local_model() -> anyhow::Result<()> {
+        use crate::drafter;
+        let dev = include_str!("../../../deploy/dev/config.toml");
+        let pool = sqlx::PgPool::connect_lazy("postgres://127.0.0.1/rien")?;
+        for shipped in [dev, include_str!("../../../deploy/staging/config.toml")] {
+            assert!(drafter(&parse_config(shipped)?.0, &pool)?.is_none(), "rien d'allumé");
+        }
+        let with = |url: &str, model: &str| {
+            let (config, _, _, _) = parse_config(&format!("{dev}\n[ai]\nurl = \"{url}\"\nmodel = \"{model}\"\n"))?;
+            drafter(&config, &pool)
+        };
+        let known = with("http://llm:8080/v1", "modele-essai")?.ok_or_else(|| anyhow::anyhow!("modèle local"))?;
+        assert_eq!(known.model, "modele-essai");
+        for (url, model) in [
+            ("https://api.example.org/v1", "modele"),
+            ("http://api.example.org/v1", "modele"),
+            ("http://192.0.2.7:8080/v1", "modele"),
+            ("http://llm:8080/v1", ""),
+        ] {
+            assert!(with(url, model).is_err(), "{url} {model}");
+        }
+        assert!(
+            parse_config(&format!("{dev}\n[ai]\nurl = \"http://llm/v1\"\nmodel = \"m\"\napi_key = \"x\"\n")).is_err()
+        );
+        Ok(())
     }
 }

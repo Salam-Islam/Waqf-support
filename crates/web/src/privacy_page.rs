@@ -29,6 +29,8 @@ struct Page<'a> {
     noindex: bool,
     org: Typed,
     updated: String,
+    /// Une IA peut lire les messages : la page le dit.
+    ai: bool,
     /// Ce qui est gardé, et combien de temps.
     kept: Vec<(&'static str, String)>,
 }
@@ -56,7 +58,7 @@ async fn read<'a>(
     let live = state.service.clone();
     let read =
         state.help.read(&state.pool, move |conn| Box::pin(async move { service_settings::privacy(conn, &live).await }));
-    let (stored, settings) = read.await?;
+    let (stored, settings, ai) = read.await?;
     let org = stored.organisation.ok_or(StatusCode::NOT_FOUND)?;
     let tr = state.i18n.of_address(lang);
     let [_, raw, sent] = settings.lasting().values();
@@ -65,7 +67,7 @@ async fn read<'a>(
     let days = |time: std::time::Duration| time.as_secs() / 86_400;
     // Des mois pleins, arrondis vers le bas : 731 et 1 096 jours, bissextiles comprises.
     let months = |time| days(time) / 30;
-    let kept = vec![
+    let mut kept = vec![
         ("privacy-keep-request", tr.msg("privacy-kept-asked")),
         ("privacy-keep-received", tr.with("privacy-kept-files", days(limits::ATTACHMENT_RETENTION))),
         ("privacy-keep-raw", raw),
@@ -77,6 +79,9 @@ async fn read<'a>(
         ("privacy-keep-feedback", tr.with("settings-days", days(limits::ARTICLE_FEEDBACK_KEEP))),
         ("privacy-keep-backups", tr.with("privacy-kept-most", org.backup_days())),
     ];
+    if ai.on() {
+        kept.push(("privacy-keep-ai", tr.with("privacy-kept-most", days(limits::DRAFT_KEEP))));
+    }
     let updated = tr.day(&stored.updated.unwrap_or_default());
-    Ok(Page { lang, dir: tr.dir(), noindex: true, org: org.typed(), updated, kept, tr })
+    Ok(Page { lang, dir: tr.dir(), noindex: true, org: org.typed(), updated, kept, ai: ai.on(), tr })
 }

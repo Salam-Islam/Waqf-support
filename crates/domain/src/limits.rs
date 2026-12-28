@@ -915,6 +915,8 @@ pub const AI_RULES_ECHO_WORDS: usize = 8;
 pub const AI_RUNS_OPEN_MAX: i64 = 20;
 /// IA : un passage pas fini depuis ce délai est oublié (IA éteinte entre-temps).
 pub const AI_RUN_OPEN_MAX_AGE: Duration = Duration::from_hours(24);
+/// IA : pause entre deux regards sur les brouillons demandés.
+pub const AI_DRAFT_POLL_INTERVAL: Duration = Duration::from_secs(5);
 /// IA : trace d'un passage (coût, issue, fiches citées), gardée 12 mois ; son texte, comme un brouillon (`DRAFT_KEEP`).
 pub const AI_RUN_KEEP: Duration = Duration::from_hours(365 * 24);
 /// IA : réponses comparées à une question, et fiches lues pour le sommaire, au plus, les plus récemment vérifiées d'abord.

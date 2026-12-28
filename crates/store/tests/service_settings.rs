@@ -432,14 +432,14 @@ async fn ac_p2_t34_retention_change_dates_the_policy() -> R {
     service_settings::save_organisation(&mut conn, &everyday_cap()?, (Some(&association("A")?), &no_form()), 0, before)
         .await?;
     let live = Live::new(ServiceSettings::default());
-    let (stored, settings) = service_settings::privacy(&mut conn, &live).await?;
+    let (stored, settings, _) = service_settings::privacy(&mut conn, &live).await?;
     assert_eq!((stored.updated.as_deref(), settings.lasting().values()), (Some("2027-01-05"), [0, 0, 0]));
     let (session, token) =
         (SessionHash::of_token(&SESSION), ReauthTokenHash::of(&TOKEN, ReauthPurpose::SensitiveSettings));
     let reauth = SettingsReauth { session: &session, token: &token };
     let lasting = Lasting::from_values([720, 90, 365])?;
     service_settings::save_lasting(&mut conn, &lasting_cap()?, reauth, &live, lasting, 0, now()?).await?;
-    let (stored, settings) = service_settings::privacy(&mut conn, &live).await?;
+    let (stored, settings, _) = service_settings::privacy(&mut conn, &live).await?;
     assert_eq!((stored.updated.as_deref(), settings.lasting().values()), (Some("2027-01-15"), [720, 90, 365]));
     Ok(())
 }
@@ -707,5 +707,35 @@ async fn ac_p2_t37_nothing_leaves_before_the_first_read() -> R {
     live.reload(&pool).await?;
     assert_eq!(live.outgoing(), start);
     assert_eq!(Live::new(ServiceSettings::default()).outgoing(), Outgoing::default());
+    Ok(())
+}
+
+/// P6-T5b2b : une base neuve garde l'IA éteinte, avec les valeurs conseillées ; les bornes de la base sont celles du domaine.
+#[tokio::test]
+async fn ac_p6_t5_drafts_off_until_someone_turns_them_on() -> R {
+    use domain::service_settings::AiDrafts;
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut conn = pool.acquire().await?;
+    assert_eq!(service_settings::ai_drafts(&mut conn).await?, (AiDrafts::default(), 0));
+    for (calls, days, admitted) in [
+        (2, 0, true),
+        (2_000, 3_650, true),
+        (2, 30, true),
+        (1, 30, false),
+        (2_001, 30, false),
+        (2, 29, false),
+        (2, 3_651, false),
+    ] {
+        let written = sqlx::query("UPDATE service_settings SET ai_on = true, ai_calls_a_day = $1, ai_fresh_days = $2")
+            .bind(calls)
+            .bind(days)
+            .execute(&mut *conn)
+            .await;
+        let values = [u32::try_from(calls)?, u32::try_from(days)?];
+        assert_eq!((written.is_ok(), AiDrafts::new(true, values).is_ok()), (admitted, admitted), "{values:?}");
+        if admitted {
+            assert_eq!(service_settings::ai_drafts(&mut conn).await?.0, AiDrafts::new(true, values)?);
+        }
+    }
     Ok(())
 }

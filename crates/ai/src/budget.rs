@@ -1,8 +1,9 @@
 //! Budget journalier de l'IA (AI §8, F-AI-SAFETY) : appels, jetons d'entrée et de sortie par jour UTC, vérifiés AVANT l'appel.
 //! Un modèle local ne coûte pas d'argent, mais du temps de calcul sur le serveur partagé : il est borné de même.
 
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 
+pub use domain::ai_run::Usage;
 use domain::inbox::utc_day;
 use domain::timestamp::Timestamp;
 
@@ -22,14 +23,16 @@ impl DailyBudget {
     pub fn for_profile(profile: &Profile, calls: u32, output_tokens: u32) -> Self {
         Self { calls, input_tokens: calls.saturating_mul(profile.context_tokens()), output_tokens }
     }
-}
 
-/// Ce qui a été dépensé dans un jour UTC.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Usage {
-    pub calls: u32,
-    pub input_tokens: u32,
-    pub output_tokens: u32,
+    /// Ce qui reste après `used`.
+    #[must_use]
+    pub fn after(self, used: Usage) -> Self {
+        Self {
+            calls: self.calls.saturating_sub(used.calls),
+            input_tokens: self.input_tokens.saturating_sub(used.input_tokens),
+            output_tokens: self.output_tokens.saturating_sub(used.output_tokens),
+        }
+    }
 }
 
 /// Dépense du jour en cours, partagée par les appels simultanés : le verrou n'est jamais tenu pendant un appel. Au
@@ -58,6 +61,12 @@ struct Reservation {
 impl Ledger {
     pub fn new(budget: DailyBudget, now: Timestamp, used: Usage) -> Self {
         Self { budget, spent: Mutex::new(Spent { day: utc_day(now.as_unix_micros()), used }) }
+    }
+
+    /// Dépense du jour en cours, réserves d'appels abandonnés comprises.
+    #[must_use]
+    pub fn used(&self) -> Usage {
+        self.spent.lock().unwrap_or_else(PoisonError::into_inner).used
     }
 
     /// Réserve un appel, son entrée estimée (entière : une requête ne se raccourcit pas) et son plafond de sortie, ramené
