@@ -17,7 +17,7 @@
 </head>
 <body>
 <header>
-<p class="marque">{% if form %}{{ tr.app_name() }}{% else %}{{ tr.msg("demo-site") }}{% endif %}</p>
+<p class="marque">{% if form %}<bdi>{{ tr.app_name() }}</bdi>{% else %}{{ tr.msg("demo-site") }}{% endif %}</p>
 <nav aria-label="{{ tr.msg("help-languages") }}">
 <ul class="langues" role="list">
 {%- for (code, dir, name) in [("fr", "ltr", "Français"), ("ar", "rtl", "العربية"), ("en", "ltr", "English")] %}

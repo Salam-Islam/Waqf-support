@@ -1,5 +1,5 @@
--- P2-T35a (SPEC F-ADMIN-3, ADR 0028) — Le nom que l'organisation donne à l'outil. NULL : « Waqf Support », comme avant. Règles de
--- `domain::tool_name` : celles d'`organisation_line` (0122), 40 caractères au plus.
+-- P2-T35a (SPEC F-ADMIN-3, ADR 0028) — Le nom que l'organisation donne à l'outil. NULL : « Waqf Support », comme avant. Règles
+-- d'`organisation_line` (0122), 40 caractères au plus ; `domain::tool_name` refuse en plus les caractères invisibles.
 ALTER TABLE public.service_settings
   ADD COLUMN tool_version bigint NOT NULL DEFAULT 0,
   ADD COLUMN tool_name public.organisation_line CHECK (char_length(tool_name) <= 40);

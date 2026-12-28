@@ -1,33 +1,34 @@
 //! Nom que l'organisation donne à l'outil (P2-T35a, SPEC F-ADMIN-3) : une ligne de texte brut, montrée dans les emails, sur
-//! les pages publiques, à la connexion et dans l'outil. La base tient les mêmes règles (migration 0154).
+//! les pages publiques, à la connexion et dans l'outil.
 
+use crate::display_name::{DisplayName, DisplayNameError};
 use crate::limits;
-use crate::signature::{Signature, SignatureError};
 
 /// Ce que porte un email quand l'organisation n'a pas choisi de nom.
 const DEFAULT: &str = "Waqf Support";
 
-/// Aux règles d'une signature, sur une ligne et `TOOL_NAME_MAX_CHARS` au plus. Vide : le nom d'origine.
+/// Aux règles du nom d'un agent (rien d'invisible, rien qui inverse la lecture), `TOOL_NAME_MAX_CHARS` au plus. `None` : le
+/// nom d'origine.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ToolName(Signature);
+pub struct ToolName(Option<DisplayName>);
 
 impl ToolName {
-    pub fn parse(text: &str) -> Result<Self, SignatureError> {
-        let name = Signature::parse(text)?;
-        let shown = name.text().unwrap_or_default();
-        if shown.contains('\n') {
-            return Err(SignatureError::TooManyLines);
+    /// Un texte vide rend le nom d'origine.
+    pub fn parse(text: &str) -> Result<Self, DisplayNameError> {
+        let name = match DisplayName::parse(text) {
+            Err(DisplayNameError::Empty) => return Ok(Self(None)),
+            name => name?,
+        };
+        if name.as_str().chars().count() > limits::TOOL_NAME_MAX_CHARS {
+            return Err(DisplayNameError::TooLong);
         }
-        if shown.chars().count() > limits::TOOL_NAME_MAX_CHARS {
-            return Err(SignatureError::TooLong);
-        }
-        Ok(Self(name))
+        Ok(Self(Some(name)))
     }
 
     /// Le nom choisi, ou `None`.
     #[must_use]
     pub fn chosen(&self) -> Option<&str> {
-        self.0.text()
+        self.0.as_ref().map(DisplayName::as_str)
     }
 
     /// Le nom choisi, sinon celui d'origine.

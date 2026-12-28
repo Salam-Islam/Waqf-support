@@ -3,12 +3,7 @@
 {% macro marks(name) %}{% if self.wrong(name) %} aria-invalid="true" aria-describedby="reglage-erreur"{% endif %}{% endmacro %}
 {% macro line(name, label, value) %}<label>{{ tr.msg(label) }}
 <input type="text" name="{{ name }}" value="{{ value }}" maxlength="{{ limits::ORGANISATION_LINE_MAX_CHARS }}" dir="auto" autocomplete="off"{% call marks(name) %}{% endcall %}></label>{% endmacro %}
-{% block main %}
-<header class="page-tete">
-<div>
-<h1>{{ tr.msg("org-title") }}</h1>
-</div>
-</header>
+{% macro said(notice) %}
 {%- if let Some(n) = notice %}
 {%- if n.is_error() %}
 <p role="alert" id="reglage-erreur" class="form-error" tabindex="-1" autofocus>{{ n.text(tr) }}</p>
@@ -16,22 +11,34 @@
 <p role="status" class="fait">{{ n.text(tr) }}</p>
 {%- endif %}
 {%- endif %}
-<h2 id="nom">{{ tr.msg("tool-name") }}</h2>
+{% endmacro %}
+{% block main %}
+<header class="page-tete">
+<div>
+<h1>{{ tr.msg("org-title") }}</h1>
+</div>
+</header>
+<section id="nom-outil">
+<h2>{{ tr.msg("tool-name") }}</h2>
+{% call said(self.said(Part::Name)) %}{% endcall %}
 <p class="hint" id="aide-nom">{{ tr.msg("tool-name-help") }}</p>
-<form class="reglages-form" hx-post="/admin/organisation/tool-name" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<form class="reglages-form" hx-post="/admin/organisation/tool-name" hx-sync="this:drop" hx-target="#nom-outil" hx-select="#nom-outil" hx-swap="outerHTML">
 <input type="hidden" name="tool_version" value="{{ tool_version }}">
 <label>{{ tr.msg("tool-name") }}
 <input type="text" name="tool_name" value="{{ tool_name }}" maxlength="{{ limits::TOOL_NAME_MAX_CHARS }}" placeholder="{{ tr.msg("app-name") }}" dir="auto" autocomplete="off"{% if self.wrong("tool_name") %} aria-invalid="true"{% endif %} aria-describedby="aide-nom{% if self.wrong("tool_name") %} reglage-erreur{% endif %}"></label>
 <p><button class="button-neutral">{{ tr.msg("tool-name-save") }}</button></p>
 </form>
+</section>
+<section id="confidentialite">
 <h2>{{ tr.msg("org-policy") }}</h2>
+{% call said(self.said(Part::Policy)) %}{% endcall %}
 <p>{{ tr.msg("org-intro") }}</p>
 {%- if let Some(address) = online %}
 <p id="politique">{{ tr.msg("org-online") }} <a href="{{ address }}" target="_blank" rel="noopener">{{ tr.msg("org-read") }}</a></p>
 {%- else %}
 <p id="politique">{{ tr.msg("org-offline") }}</p>
 {%- endif %}
-<form class="reglages-form" hx-post="/admin/organisation" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<form class="reglages-form" hx-post="/admin/organisation" hx-sync="this:drop" hx-target="#confidentialite" hx-select="#confidentialite" hx-swap="outerHTML">
 <input type="hidden" name="version" value="{{ version }}">
 {% call line("name", "org-name", typed.name) %}{% endcall %}
 <label>{{ tr.msg("org-address") }}
@@ -46,4 +53,5 @@
 <p class="hint">{{ tr.msg("org-help") }}</p>
 <p><button>{{ tr.msg("org-save") }}</button></p>
 </form>
+</section>
 {% endblock %}

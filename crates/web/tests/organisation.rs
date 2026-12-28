@@ -380,14 +380,7 @@ async fn ac_p2_t35_name_shown_everywhere() -> R {
     store::invitations::create(&mut *pool.acquire().await?, &hash, &guest, role, inviter, now).await?;
     let invitation = format!("/invitation/{}", token.as_str());
     let options = format!("{invitation}/options");
-    let pages = [
-        ("/", ""),
-        ("/login", ""),
-        ("/w/v1/form?lang=fr", ""),
-        ("/w/v1/home?lang=ar", ""),
-        (PAGE, admin.as_str()),
-        (&invitation, ""),
-    ];
+    let pages = [("/", ""), ("/login", ""), ("/w/v1/form?lang=fr", ""), (PAGE, admin.as_str()), (&invitation, "")];
 
     for (path, who) in pages {
         let (status, _, html) = get(&app, path, who).await?;
@@ -411,7 +404,12 @@ async fn ac_p2_t35_name_shown_everywhere() -> R {
     let html = get(&app, arabic, "").await?.2;
     assert!(html.contains("Aide &#60;Exemple&#62;") && !html.contains("دعم الوقف"), "{html}");
     assert_eq!(device_name(&app, &options, &invitation, "", guest).await?, "Aide <Exemple>");
-    assert_eq!(device_name(&app, "/passkeys/new/options", "/login", &admin, "{}").await?, "Aide <Exemple>");
+    let adding = account(&pool, "agent", 2).await?;
+    sqlx::query("UPDATE sessions SET kind = 'recovery' WHERE id_hash = sha256($1)")
+        .bind([2u8; 32].as_slice())
+        .execute(&pool)
+        .await?;
+    assert_eq!(device_name(&app, "/passkeys/new/options", "/login", &adding, "{}").await?, "Aide <Exemple>");
 
     let (status, _) = post_form(&app, NAME_PAGE, &admin, &[("tool_version", "1"), ("tool_name", "")]).await?;
     assert_eq!(status, StatusCode::OK);
@@ -434,7 +432,7 @@ async fn ac_p2_t35_name_refusals() -> R {
     for (typed, message) in [
         (long.as_str(), "Texte trop long : Nom de l&#39;outil"),
         ("a\tb", "caractère non permis : Nom de l&#39;outil"),
-        ("a\nb", "caractère non permis : Nom de l&#39;outil"),
+        ("\u{200B}", "caractère non permis : Nom de l&#39;outil"),
     ] {
         let (status, html) = post_form(&app, NAME_PAGE, &admin, &name("0", typed)).await?;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -447,5 +445,21 @@ async fn ac_p2_t35_name_refusals() -> R {
     let (status, html) = post_form(&app, NAME_PAGE, &admin, &name("0", "Second")).await?;
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(html.contains(r#"value="Premier""#) && !html.contains("Second"), "{html}");
+    Ok(())
+}
+
+/// Aucune page n'affiche le nom d'origine sans passer par le réglage ; seul le champ du réglage le montre, en exemple.
+#[test]
+fn ac_p2_t35_every_page_asks_for_the_chosen_name() -> R {
+    let mut seen = 0;
+    for file in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/templates"))? {
+        let path = file?.path();
+        let text = std::fs::read_to_string(&path)?;
+        seen += text.matches("tr.app_name()").count();
+        if !path.ends_with("admin_organisation.html") {
+            assert!(!text.contains("app-name") && !text.contains("Waqf Support"), "{}", path.display());
+        }
+    }
+    assert!(seen > 10, "{seen}");
     Ok(())
 }

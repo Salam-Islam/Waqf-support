@@ -8,9 +8,9 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{Principal, can_change_settings};
+use domain::display_name::DisplayNameError;
 use domain::limits;
 use domain::organisation::{Organisation, OrganisationError, Typed};
-use domain::signature::SignatureError;
 use domain::tool_name::ToolName;
 use store::conversation::RepoError;
 use store::service_settings::{SaveError, Saved, organisation, save_organisation, save_tool_name, tool_name};
@@ -21,6 +21,13 @@ use crate::inbox::Nav;
 use crate::session::Signed;
 use crate::{AppState, assets, i18n, privacy_page, render, with_nav};
 
+/// Les deux formulaires de la page. Un enregistrement ne remplace que le sien : la saisie de l'autre reste.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Name,
+    Policy,
+}
+
 #[derive(Clone, Copy)]
 enum Notice {
     Saved,
@@ -30,7 +37,7 @@ enum Notice {
     Needed,
     /// Le champ refusé, et pourquoi.
     Wrong(&'static str, OrganisationError),
-    WrongName(SignatureError),
+    WrongName(DisplayNameError),
 }
 
 impl Notice {
@@ -40,7 +47,7 @@ impl Notice {
             Self::Unchanged => tr.msg("settings-unchanged"),
             Self::Stale => tr.msg("settings-stale"),
             Self::Needed => tr.msg("org-needed"),
-            Self::WrongName(SignatureError::TooLong) => tr.with("org-long", tr.msg("tool-name")),
+            Self::WrongName(DisplayNameError::TooLong) => tr.with("org-long", tr.msg("tool-name")),
             Self::WrongName(_) => tr.with("settings-signature-forbidden", tr.msg("tool-name")),
             Self::Wrong(name, error) => {
                 let why = match error {
@@ -75,7 +82,7 @@ struct Page<'a> {
     tr: i18n::Tr<'a>,
     nav: Nav,
     csrf_token: String,
-    notice: Option<Notice>,
+    notice: Option<(Part, Notice)>,
     version: i64,
     typed: Typed,
     tool_version: i64,
@@ -86,7 +93,12 @@ struct Page<'a> {
 
 impl Page<'_> {
     fn wrong(&self, field: &str) -> bool {
-        self.notice.is_some_and(|notice| notice.is_on(field))
+        self.notice.is_some_and(|(_, notice)| notice.is_on(field))
+    }
+
+    /// Le message du formulaire `part`.
+    fn said(&self, part: Part) -> Option<Notice> {
+        self.notice.filter(|(about, _)| *about == part).map(|(_, notice)| notice)
     }
 }
 
@@ -102,7 +114,7 @@ async fn show(
     headers: &HeaderMap,
     principal: &Principal,
     status: StatusCode,
-    notice: Option<Notice>,
+    notice: Option<(Part, Notice)>,
     draft: Option<Draft>,
 ) -> Response {
     let read = async {
@@ -173,14 +185,14 @@ pub(crate) async fn save(
         Ok(new) => new,
         Err(notice) => {
             let (code, draft) = (StatusCode::UNPROCESSABLE_ENTITY, Some(Draft::Organisation(seen, typed)));
-            return show(&state, &headers, &principal, code, Some(notice), draft).await;
+            return show(&state, &headers, &principal, code, Some((Part::Policy, notice)), draft).await;
         }
     };
     let saved = async {
         let mut conn = state.pool.acquire().await?;
         save_organisation(&mut conn, &cap, new.as_ref(), seen, state.clock.now()).await
     };
-    outcome(&state, &headers, &principal, saved.await).await
+    outcome(&state, &headers, &principal, Part::Policy, saved.await).await
 }
 
 /// La page après un enregistrement.
@@ -188,6 +200,7 @@ async fn outcome(
     state: &AppState,
     headers: &HeaderMap,
     principal: &Principal,
+    part: Part,
     saved: Result<Saved, SaveError>,
 ) -> Response {
     let (code, notice) = match saved {
@@ -196,7 +209,7 @@ async fn outcome(
         Err(SaveError::Stale) => (StatusCode::CONFLICT, Notice::Stale),
         Err(error) => return internal(&error),
     };
-    show(state, headers, principal, code, Some(notice), None).await
+    show(state, headers, principal, code, Some((part, notice)), None).await
 }
 
 /// `POST /admin/organisation/tool-name` : le nom de l'outil ; vide, celui d'origine revient.
@@ -212,12 +225,20 @@ pub(crate) async fn save_name(
         Ok(new) => new,
         Err(error) => {
             let (code, notice) = (StatusCode::UNPROCESSABLE_ENTITY, Notice::WrongName(error));
-            return show(&state, &headers, &principal, code, Some(notice), Some(Draft::Name(seen, typed))).await;
+            return show(
+                &state,
+                &headers,
+                &principal,
+                code,
+                Some((Part::Name, notice)),
+                Some(Draft::Name(seen, typed)),
+            )
+            .await;
         }
     };
     let saved = async {
         let mut conn = state.pool.acquire().await?;
         save_tool_name(&mut conn, &cap, &state.service, new, seen).await
     };
-    outcome(&state, &headers, &principal, saved.await).await
+    outcome(&state, &headers, &principal, Part::Name, saved.await).await
 }

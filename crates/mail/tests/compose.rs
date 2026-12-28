@@ -758,9 +758,9 @@ fn ac_p2_t35_reply_carries_the_chosen_name() -> R<()> {
     assert_eq!(from.as_deref(), Some("Aïcha — <Aide>"));
     let (plain, html) = parts(&after)?;
     assert_eq!(plain, plain_before.replace("Waqf Support", "<Aide>"));
-    assert_eq!(html, html_before.replace("Waqf Support", "&lt;Aide&gt;"));
+    assert_eq!(html, html_before.replace("Waqf Support", "<span dir=\"auto\">&lt;Aide&gt;</span>"));
     // Un agent sans nom : l'initiale est celle de l'outil.
     let html = parts(&build(&f, |r| r.agent_name = "")?)?.1;
-    assert!(html.contains(">A</td>") && html.contains(">&lt;Aide&gt;</strong></td>"), "{html}");
+    assert!(html.contains(">A</td>") && html.contains(">&lt;Aide&gt;</span></strong></td>"), "{html}");
     Ok(())
 }

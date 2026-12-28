@@ -384,7 +384,7 @@ async fn ac_p2_t32_preview_shows_the_signature_that_is_queued() -> R<()> {
     assert_eq!(ask(&app, n, &agent, "وعليكم السلام").await?.status, StatusCode::OK);
     let html = frame(&app, n, &agent).await?.body;
     assert!(html.contains("<span dir=\"auto\">&lt;دعم&gt;</span></td>"), "{html}");
-    assert!(html.contains(">Aide &lt;1&gt;</p>"), "{html}");
+    assert!(html.contains(">Aide &lt;1&gt;</span></p>"), "{html}");
     assert!(!html.contains("En français") && !html.contains("Waqf Support"), "{html}");
     let req = Request::post(format!("/c/WS-{n}/reply"))
         .header(header::COOKIE, &agent.cookies)

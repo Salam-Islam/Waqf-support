@@ -6685,9 +6685,12 @@ test("ac_p2_t35_tool_name_page_e2e", async ({ browser }, info) => {
     await expect(tab.getByRole("alert")).toContainText(w.long);
     await expect(name).toHaveAttribute("aria-invalid", "true");
     await expect(name).toHaveValue("x".repeat(41));
+    // Une saisie en cours dans l'autre formulaire reste.
+    await tab.locator('input[name="host"]').fill("Hébergeur en cours");
     await name.fill("Aide <Exemple>");
     await name.press("Enter");
-    await expect(tab.getByRole("status").filter({ hasText: /./ }).first()).toBeVisible();
+    await expect(tab.locator("#nom-outil p.fait")).toBeVisible();
+    await expect(tab.locator('input[name="host"]')).toHaveValue("Hébergeur en cours");
     await expect(tab).toHaveTitle(/Aide <Exemple>/);
     await expect(tab.locator("html")).toHaveAttribute("dir", language === "ar" ? "rtl" : "ltr");
     expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "rien ne déborde").toBe(true);

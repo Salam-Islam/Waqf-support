@@ -755,7 +755,7 @@ CREATE TABLE service_settings (
   signature_en       signature_text,
   -- Nom de l'outil (migration 0154, P2-T35a), avec sa propre version. NULL : « Waqf Support ». Journal : jamais le texte.
   tool_version       bigint NOT NULL DEFAULT 0,
-  tool_name          organisation_line,              -- 40 caractères au plus
+  tool_name          organisation_line,              -- 40 caractères au plus ; le domaine refuse aussi les invisibles
   routing_on         boolean NOT NULL DEFAULT true,  -- répartition des nouvelles demandes (migration 0121, P1-T13d)
   -- Association (migration 0122, P2-T34), imprimée dans la politique publique ; entière ou NULL, avec sa propre version.
   -- Domaine `organisation_line` : 1 à 120 caractères, une ligne, mêmes refus que `signature_text`. Journal : jamais le texte.

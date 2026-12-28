@@ -280,8 +280,9 @@ fn html_of(t: &Texts, agent: &str, quote: Option<&str>, preview: &EmailPreview<'
     let initial: String = initial.map_or_else(String::new, |c| c.to_uppercase().collect());
     // Texte brut, échappé ; `dir="auto"` : un numéro ou une adresse se lit à l'endroit dans un message en arabe.
     let line = |line: &str| format!("<span dir=\"auto\">{}</span>", escape(line));
+    let shown = preview.tool.chosen().map_or_else(|| escape(tool), line);
     let under =
-        preview.signature.map_or_else(|| escape(tool), |text| text.lines().map(line).collect::<Vec<_>>().join("<br>"));
+        preview.signature.map_or_else(|| shown.clone(), |text| text.lines().map(line).collect::<Vec<_>>().join("<br>"));
     let name =
         if agent.is_empty() { format!("{under}</strong>") } else { format!("{}</strong><br>{under}", escape(agent)) };
     let quote = quote.map_or_else(String::new, |q| {
@@ -305,7 +306,7 @@ fn html_of(t: &Texts, agent: &str, quote: Option<&str>, preview: &EmailPreview<'
 </td></tr></table>\n\
 </td></tr></table>\n</body></html>\n",
         lang = t.lang,
-        tool = escape(tool),
+        tool = shown,
         body = body_html(preview.body.as_str(), t.rtl),
         closing = escape(t.closing),
         initial = escape(&initial),
