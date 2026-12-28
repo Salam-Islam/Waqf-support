@@ -392,6 +392,8 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   script). Un seul bouton « ••• », à côté de la bulle (P1-T23), ouvre l'email d'origine : la version HTML isolée,
   puis, plié dessous, le texte brut retiré (signature et message cité, jamais mis en forme) ; ce texte seul s'il n'y a pas de HTML. Il a
   un fond quand du texte est caché. Une image montrée sous le message n'a plus sa marque « [image: nom] » dans le texte.
+- Email mis en page (P1-T23c) : lu dans la bulle comme un message ordinaire, titres en gras ; après le libellé d'un lien, le site où il mène,
+  plus petit et seul cliquable. L'original, sous « ••• », s'ouvre dans un cadre plus haut (35 rem ou 62 % de l'écran).
 - Icônes : au trait, dans un seul fichier `waqf-icons.svg` servi par l'application et appelé par `<use href>`. Ce
   fichier ne contient ni script, ni style, ni adresse externe. Une icône accompagne un texte ; un bouton réduit à une
   icône (28 px) porte toujours un nom accessible (`aria-label`) et une infobulle. Jamais d'emoji comme repère.

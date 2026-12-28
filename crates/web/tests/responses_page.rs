@@ -473,9 +473,12 @@ async fn ac_p1_t22_response_read_with_its_formatting() -> R<()> {
         out
     };
     let original = read(get(&app, &format!("/responses/{id}?lang=fr"), &agent).await?.1);
-    for shown in
-        ["<strong>réglages</strong>", "<strong>long</strong>", "href=\"https://example.org/aide\"", ">la page</a>"]
-    {
+    for shown in [
+        "<strong>réglages</strong>",
+        "<strong>long</strong>",
+        "href=\"https://example.org/aide\"",
+        ">la page</bdi></a>",
+    ] {
         assert!(original.contains(shown), "{shown} absent : {original}");
     }
     assert!(original.contains("<ol") && original.contains("<li>Ouvrir</li>") && original.contains("<li>un</li>"));
