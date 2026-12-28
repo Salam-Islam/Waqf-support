@@ -65,8 +65,8 @@ pub enum BotStoreError {
     /// Pas de signature récente de la clé d'accès pour ce geste et ce contenu précis (AC-BOT-4).
     #[error("clé d'accès demandée pour ce geste")]
     KeyRequired,
-    /// Moins de `BOT_KEY_LOCKOUT` depuis un changement de sécurité du compte (G6, AC-BOT-7).
-    #[error("gestes du bot bloqués 24 heures après un changement du compte")]
+    /// Blocage en cours après un changement de sécurité du compte (G6, AC-BOT-7).
+    #[error("gestes du bot bloqués un temps après un changement du compte")]
     KeyLocked,
     /// Changement à risque, ou retour à une autre version que la précédente : l'accord d'une deuxième personne manque (V1).
     #[error("accord d'une deuxième personne demandé")]
@@ -84,6 +84,9 @@ pub enum BotStoreError {
     /// ou pas avant un autre.
     #[error("écart à corriger à la main, à confirmer, ou à annuler après un autre")]
     NoUndo,
+    /// Correction ou retrait qui n'existe pas seul (P5-T6) : rien à corriger, plus qu'un texte, ou pas un sujet.
+    #[error("ce changement ne se met pas en ligne seul")]
+    Alone,
     /// La chaîne d'audit, le pointeur ou le brouillon ont été changés par d'autres à chaque essai
     /// (`BOT_VERSION_WRITE_TRIES_MAX`) : à refaire.
     #[error("journal d'audit occupé")]

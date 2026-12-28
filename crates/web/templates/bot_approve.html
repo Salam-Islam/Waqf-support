@@ -1,6 +1,9 @@
-{#- Donner son accord au contenu montré (`digest`), puis revenir à cette page (`next`) ; `live` : la version en ligne montrée. #}
+{#- Donner son accord au contenu montré (`digest`), puis revenir à cette page (`next`) ; `live` : la version en ligne montrée ; `lock` : le compte bloqué, s'il l'est. #}
 <h2>{{ tr.msg("approve-title") }}</h2>
 <p>{{ tr.msg("approve-help") }}</p>
+{%- if let Some(lock) = lock %}
+{% include "bot_locked.html" %}
+{%- else %}
 <form id="bot-gesture" method="post" action="/bot/approve" data-next="{{ next }}" data-error='{{ tr.msg("bot-gesture-error") }}' data-conflict='{{ tr.msg("publish-stale") }}' data-locked='{{ tr.msg("bot-gesture-locked") }}'>
 <input type="hidden" name="live" value="{{ live }}">
 <input type="hidden" name="content" value="{{ digest.to_hex() }}">
@@ -8,3 +11,4 @@
 </form>
 {% include "reauth_form.html" %}
 <p id="enrol-status" aria-live="polite"></p>
+{%- endif %}

@@ -245,7 +245,7 @@
       const id = byId(way.id)?.value;
       if (!id || !calm) return;
       open(id);
-      byId(`fiche-${id}`)?.querySelector("[data-champ]")?.focus();
+      byId(`fiche-${id}`)?.querySelector(".champ:not([data-tue]) > [data-champ]")?.focus();
     };
     if (!from) {
       shut();
@@ -268,7 +268,7 @@
       if (!calm || !sheet) return;
       const labels = [...sheet.querySelectorAll('[data-change="up"]')];
       const to = {
-        add: () => labels.at(-1)?.closest("li").querySelector("[data-champ]"),
+        add: () => labels.at(-1)?.closest("li").querySelector(".champ:not([data-tue]) > [data-champ]"),
         up: () => labels[rang - 1],
         down: () => sheet.querySelectorAll('[data-change="down"]')[Number(rang) + 1],
         remove: () => sheet,

@@ -333,6 +333,25 @@ async fn ac_p5_t15_question_fields_outside_any_form() -> R {
     Ok(())
 }
 
+/// Les écrans du bot ont leur feuille, courte, sans couleur à elle ni côté gauche ou droit ; les autres pages publiques ne la demandent pas.
+#[tokio::test]
+async fn ac_p5_t7_journey_stylesheet_small_and_on_tokens() -> R {
+    let sheet = include_str!("../static/waqf-bot.css");
+    assert!(sheet.len() < 3 * 1024, "{} octets", sheet.len());
+    for forbidden in
+        ["left", "right", "!important", "url(", "@import", "http", "letter-spacing", "box-shadow", "#1", "#F"]
+    {
+        assert!(!sheet.contains(forbidden), "{forbidden}");
+    }
+    let known = include_str!("../static/waqf-aide.css");
+    for used in sheet.split("var(").skip(1).filter_map(|rest| rest.split(')').next()) {
+        assert!(known.contains(&format!("  {used}: ")), "{used}");
+    }
+    let html = example(BOT).await?;
+    assert!(html.contains(r#"href="/static/waqf-bot.css" integrity="sha384-"#), "{html}");
+    Ok(())
+}
+
 /// Ce que la page accepte (`waqf-parcours.js`, essayé sur les mêmes saisies dans `e2e/`), le serveur le lit ; ce qu'il refuse, la
 /// page le refuse. Et la page tient les mêmes bornes.
 #[test]

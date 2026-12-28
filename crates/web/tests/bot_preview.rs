@@ -194,7 +194,11 @@ async fn ac_p5_t5_preview_same_screens_as_public() -> R {
         html.split(r#"<section class="ecran" id="e"#)
             .skip(1)
             .filter(|screen| !screen.starts_with("crire"))
-            .map(|screen| screen.split("</section>").next().unwrap_or_default().to_owned())
+            .map(|screen| screen.split("</section>").next().unwrap_or_default())
+            .map(|screen| match screen.split_once(r#" data-blocs=""#) {
+                Some((before, rest)) => before.to_owned() + rest.split_once('"').map_or("", |(_, after)| after),
+                None => screen.to_owned(),
+            })
             .collect()
     };
     for lang in ["fr", "ar", "en"] {
@@ -220,7 +224,7 @@ async fn ac_p5_t9_preview_asks_the_language_like_the_public_page() -> R {
         let uri = format!("/bot/preview?flow=1&lang={lang}&version=example");
         // La langue une fois choisie, ou après un geste, le cadre ouvre le parcours.
         let (_, _, chosen) = get(&app, &uri, &cookie, "fr").await?;
-        assert!(choice(&chosen).is_none() && !chosen.contains("waqf-apercu.js"), "{lang}");
+        assert!(choice(&chosen).is_none() && !public.contains("waqf-apercu.js"), "{lang}");
         let (_, _, preview) = get(&app, &format!("{uri}&ask=1"), &cookie, "fr").await?;
         let shown = |html: &str| choice(html).and_then(|c| Some(c.split_once("</section>")?.0.to_owned()));
         assert!(shown(&public).is_some_and(|screen| screen.matches("<li>").count() == 3), "{public}");
@@ -229,7 +233,7 @@ async fn ac_p5_t9_preview_asks_the_language_like_the_public_page() -> R {
     }
     seed(&pool, agent, 1).await?;
     let (_, _, html) = get(&app, "/bot/preview?flow=1&lang=fr&ask=1", &cookie, "fr").await?;
-    assert!(html.contains(r#"id="e0""#) && choice(&html).is_none() && !html.contains("waqf-apercu.js"), "{html}");
+    assert!(html.contains(r#"id="e0""#) && choice(&html).is_none() && html.contains("waqf-apercu.js"), "{html}");
     Ok(())
 }
 

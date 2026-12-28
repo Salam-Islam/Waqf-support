@@ -254,8 +254,13 @@ async fn ac_p5_t3_approver_checked_when_publishing() -> R {
         (only("role = 'viewer'"), only("role = 'agent'")),
         (ends(NOW), ends(NOW + DAY)),
         (
-            only(&format!("security_changed_at = {}", since(NOW))),
-            only(&format!("security_changed_at = {}", since(NOW - 1))),
+            only(&format!("security_changed_at = {}", since(NOW - DAY + 1))),
+            only(&format!("security_changed_at = {}", since(NOW - DAY))),
+        ),
+        // Donné sous un blocage d'une heure, il ne compte plus si le blocage passe à 25 heures.
+        (
+            "UPDATE service_settings SET bot_lockout_hours = 25, bot_second_person = 'risky'".to_owned(),
+            "UPDATE service_settings SET bot_lockout_hours = NULL, bot_second_person = NULL".to_owned(),
         ),
         (given(NOW - 7 * DAY), given(NOW - 7 * DAY + 1)),
         (sponsored, "DELETE FROM agent_sponsors".to_owned()),
@@ -419,5 +424,33 @@ async fn ac_p5_t6_approval_needs_the_version_shown() -> R {
         assert_eq!(done, Err(BotStoreError::Changed), "{other}");
     }
     assert_eq!(bot_approval::approve(&mut conn, &by, key, (seen, before), at(NOW)?).await, Ok(()));
+    Ok(())
+}
+
+/// P5-T17 : le réglage enregistré l'emporte sur celui du serveur. « Sauf un administrateur » suit le rôle en base de qui
+/// met en ligne ou revient en arrière, jamais celui de sa session.
+#[tokio::test]
+async fn ac_p5_t17_saved_rule_decides_who_publishes_alone() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    risky(&pool).await?;
+    let set = async |policy: &str| {
+        run(&pool, &format!("UPDATE service_settings SET bot_lockout_hours = 24, bot_second_person = '{policy}'")).await
+    };
+    set("risky").await?;
+    assert_eq!(publish(&pool, 10, SecondPersonPolicy::Never).await?, NEEDED);
+    set("risky_agents").await?;
+    assert_eq!(publish(&pool, 10, SecondPersonPolicy::Never).await?, NEEDED, "un agent");
+    run(&pool, &format!("DELETE FROM agent_grants WHERE agent_id = '{KB}'")).await?;
+    run(&pool, &format!("UPDATE agents SET role = 'admin' WHERE id = '{KB}'")).await?;
+    assert_eq!(publish(&pool, 10, SecondPersonPolicy::Always).await?, Ok(2), "un administrateur");
+    rename(&pool, 11, "Code perdu").await?;
+    assert_eq!(publish(&pool, 12, SecondPersonPolicy::Always).await?, Ok(3));
+    set("risky").await?;
+    assert_eq!(rollback(&pool, 13, 1, SecondPersonPolicy::Never).await?, NEEDED);
+    set("risky_agents").await?;
+    assert_eq!(rollback(&pool, 13, 1, SecondPersonPolicy::Always).await?, Ok(4));
+    set("always").await?;
+    assert_eq!(rollback(&pool, 14, 3, SecondPersonPolicy::Never).await?, NEEDED, "même la version précédente");
     Ok(())
 }

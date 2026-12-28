@@ -56,6 +56,7 @@ async function read(page: Page, context: BrowserContext, info: TestInfo, lang: "
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ colorScheme });
     await page.goto("/bot");
+    await page.locator("#bot-gerer summary").click();
     await page.locator('a[href="/bot/history"]').click();
     await expect(page.locator('.cles a[href="/bot/history/41"]')).toBeVisible();
     await look(page, info, `${lang}-${width}-${colorScheme}`);

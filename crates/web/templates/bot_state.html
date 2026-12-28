@@ -10,3 +10,6 @@
 {%- if s.version.is_some() && !s.public %}
 <p class="hint">{{ tr.msg("bot-not-public") }}</p>
 {%- endif %}
+{%- if s.loosening %}
+<p><b>{{ tr.msg("bot-rules-loosening") }}</b> <a href="/admin/settings#bot">{{ tr.msg("bot-rules-see") }}</a></p>
+{%- endif %}

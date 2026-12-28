@@ -32,6 +32,10 @@ const blocks = [
 ];
 
 test.beforeEach(async ({ context }) => {
+  // Toutes les langues à la fois dans le panneau ; une seule : `ac_p5_t7_one_language_at_a_time_e2e`. Le cadre de l'aperçu n'a pas de stockage.
+  await context.addInitScript(() => {
+    if (origin !== "null" && !localStorage.getItem("waqf.bot-langue")) localStorage.setItem("waqf.bot-langue", "*");
+  });
   await context.addCookies([{ name: "__Host-sid", value: token.toString("base64url"), url: "https://localhost:8081", secure: true, httpOnly: true, sameSite: "Strict" }]);
   const plan = JSON.stringify({ format: 3, flows: [{ id: 1, name: "Essai", kind: "default", blocks }], responses: [] });
   sql(`DELETE FROM bot_layout; DELETE FROM bot_draft_ops; DELETE FROM bot_draft; INSERT INTO bot_draft (id, format, revision, next_id, next_flow, plan, updated_by, updated_at) VALUES (1, 3, 0, 200, 2, $plan$${plan}$plan$, '${agent}', now());`);
@@ -361,7 +365,7 @@ test("ac_p5_t7_caret_and_state_stay_true_e2e", async ({ page }) => {
   await page.locator("a[target=apercu][lang=ar]").evaluate((link: HTMLElement) => link.click());
   await page.locator("#bloc-1").click();
   await expect(state(page)).toHaveText("Enregistré");
-  await expect(page.locator("iframe[name=apercu]")).toHaveAttribute("src", /lang=ar$/);
+  await expect(page.locator("iframe[name=apercu]")).toHaveAttribute("src", /lang=ar(&block=\d+)?$/);
   // Le droit de modifier est retiré : on le dit, et la saisie reste.
   sql(`UPDATE agents SET role = 'agent' WHERE id = '${agent}';`);
   try {
@@ -974,6 +978,9 @@ async function drag(page: Page, id: number, by: [number, number], drop = true) {
 test("ac_p5_t7_block_dragged_elsewhere_e2e", async ({ page, context }, info) => {
   const problems = listen(page);
   await page.goto("/bot");
+  // Toute la largeur au dessin ; gardé d'une page à l'autre.
+  await page.locator("#apercu-ferme").click();
+  await expect(page.locator(".visiteur")).toBeHidden();
   await page.locator("#zoom-in").click();
   const zoom = (Number.parseInt((await page.locator("#zoom").textContent())!, 10)) / 100;
   const [start, still] = [await box(page, 4), await box(page, 2)];
@@ -1517,4 +1524,99 @@ test("ac_p5_t11_large_bot_stays_readable_e2e", async ({ page, context }, info) =
   await page.getByRole("button", { name: "Tout voir", exact: true }).click();
   for (const id of [1, 2]) await expect(page.locator(`#bloc-${id}`)).toBeInViewport({ ratio: 1 });
   expect(problems).toEqual([]);
+});
+
+test("ac_p5_t7_one_language_at_a_time_e2e", async ({ page }) => {
+  await page.goto("/bot");
+  await page.evaluate(() => localStorage.setItem("waqf.bot-langue", "fr"));
+  await page.reload();
+  await page.locator("#bloc-3").click();
+  const tongue = (name: string) => page.locator("#langue-textes button", { hasText: name });
+  await expect(field(page, 3, "text-fr")).toBeVisible();
+  await expect(field(page, 3, "text-ar")).toBeHidden();
+  // Ce qui manque se voit sur sa langue ; le français est complet.
+  await expect(tongue("Arabe")).toHaveAttribute("data-manque", "");
+  await expect(tongue("Français")).not.toHaveAttribute("data-manque", "");
+  await tongue("Arabe").click();
+  await expect(tongue("Arabe")).toBeFocused();
+  await expect(tongue("Arabe")).toHaveAttribute("aria-pressed", "true");
+  await expect(field(page, 3, "text-fr")).toBeHidden();
+  await field(page, 3, "text-ar").fill("ما المشكلة؟");
+  await field(page, 3, "text-ar").press("Control+Enter");
+  await expect(state(page)).toHaveText("Enregistré");
+  // Gardée après l'enregistrement, d'un bloc à l'autre, puis d'une page à l'autre.
+  await expect(field(page, 3, "text-ar")).toBeVisible();
+  await expect(field(page, 3, "text-fr")).toBeHidden();
+  await page.locator("#bloc-2").click();
+  await expect(field(page, 2, "text-ar")).toBeVisible();
+  await expect(field(page, 2, "text-fr")).toBeHidden();
+  await page.reload();
+  await page.locator("#bloc-2").click();
+  await expect(field(page, 2, "text-ar")).toBeVisible();
+  await tongue("Toutes").click();
+  for (const code of ["fr", "ar", "en"]) await expect(field(page, 2, `text-${code}`)).toBeVisible();
+  // Un bloc sans texte n'a pas de langue à choisir.
+  await page.locator("#bloc-1").click();
+  await expect(page.locator("#langue-textes")).toBeHidden();
+});
+
+test("ac_p5_t7_refusal_in_a_hidden_language_e2e", async ({ page }) => {
+  await page.goto("/bot");
+  await page.evaluate(() => localStorage.setItem("waqf.bot-langue", "fr"));
+  await page.reload();
+  await page.locator("#bloc-4").click();
+  const tongue = (name: string) => page.locator("#langue-textes button", { hasText: name });
+  await field(page, 4, "text-fr").fill("Voir www.exemple.org");
+  await tongue("Arabe").click();
+  // Refusé pendant qu'une autre langue est montrée : la sienne le dit, et « Voir » y ramène.
+  await expect(tongue("Français")).toHaveAttribute("aria-label", "Français (À corriger)");
+  await expect(tongue("Arabe")).toBeFocused();
+  await expect(field(page, 4, "text-fr")).toBeHidden();
+  await page.getByRole("button", { name: "Voir le texte à corriger" }).click();
+  await expect(field(page, 4, "text-fr")).toBeFocused();
+  await expect(tongue("Français")).toHaveAttribute("aria-pressed", "true");
+  await field(page, 4, "text-fr").fill("Voir le site.");
+  await field(page, 4, "text-fr").press("Control+Enter");
+  await expect(state(page)).toHaveText("Enregistré");
+  await expect(tongue("Français")).toHaveAttribute("aria-label", "Français");
+});
+
+test("ac_p5_t7_preview_keeps_its_screen_e2e", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/bot");
+  const shown = page.frameLocator('iframe[name="apercu"]').locator(".ecran:visible");
+  await page.locator("#bloc-4").click();
+  await page.locator("#cote-apercu").click();
+  await expect(shown).toHaveAttribute("data-blocs", /(^| )4 /);
+  await page.locator("#cote-bloc").click();
+  await field(page, 4, "text-fr").fill("Ouvrez vos réglages.");
+  await field(page, 4, "text-fr").press("Control+Enter");
+  await expect(state(page)).toHaveText("Enregistré");
+  await page.locator("#cote-apercu").click();
+  await expect(shown).toContainText("Ouvrez vos réglages.");
+  // Annulé puis rétabli : le bloc touché s'ouvre, et l'aperçu montre toujours son écran.
+  await page.locator("#annuler").click();
+  await page.locator("#retablir").click();
+  await expect(state(page)).toHaveText("Rétabli");
+  await page.locator("#cote-apercu").click();
+  await expect(shown).toContainText("Ouvrez vos réglages.");
+  // Une langue qui manque de texte : elle est marquée quand même, et le dessin ne suit plus rien.
+  await page.locator('.visiteur a[lang="ar"]').click();
+  await expect(page.locator('.visiteur a[lang="ar"]')).toHaveAttribute("aria-current", "true");
+  await expect(page.locator('.visiteur a[lang="fr"]')).toHaveAttribute("aria-current", "false");
+  await expect(page.locator(".bloc[data-vu]")).toHaveCount(0);
+});
+
+test("ac_p5_t7_phone_panel_keeps_the_keyboard_e2e", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/bot");
+  const row = page.locator('#plan [role="treeitem"][data-bloc="4"]').first();
+  await row.click();
+  await expect(page.locator("#fiche-4")).toBeFocused();
+  await page.locator("#reglage-ferme").click();
+  await expect(row).toBeFocused();
+  // La vue du visiteur : son titre, et la vue se choisit dans la barre d'outils seulement.
+  await page.locator("button[data-vue=visiteur]").click();
+  await expect(page.locator(".visiteur h2")).toBeVisible();
+  await expect(page.locator("#cote-bloc")).toBeHidden();
 });
