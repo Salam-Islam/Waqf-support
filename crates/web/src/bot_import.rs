@@ -21,6 +21,7 @@ use store::bot_key::BotKey;
 use store::responses::{self, ResponsesError};
 
 use crate::bot_history::not_found;
+use crate::bot_switch::{self, Lock};
 use crate::inbox::Nav;
 use crate::login::refused;
 use crate::reauth::token;
@@ -38,6 +39,7 @@ struct Page<'a> {
     /// Révision des changements en attente que l'import remplacerait ; `None` : il n'y en a pas.
     expected: Option<u64>,
     max: usize,
+    lock: Option<Lock>,
 }
 
 pub(crate) async fn page(
@@ -56,8 +58,15 @@ pub(crate) async fn page(
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
+    let lock = match bot_switch::lock(&state, principal.agent()).await {
+        Ok(lock) => lock,
+        Err(error) => {
+            tracing::error!(%error, "import du bot : erreur");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
     with_nav(&state, &headers, &principal, "/bot", |tr, csrf_token, nav| {
-        render(&Page { tr, nav, csrf_token, purpose: "bot_import", expected, max: limits::BOT_FILE_MAX_BYTES })
+        render(&Page { tr, nav, csrf_token, purpose: "bot_import", expected, max: limits::BOT_FILE_MAX_BYTES, lock })
     })
     .await
 }

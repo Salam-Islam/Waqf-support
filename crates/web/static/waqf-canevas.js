@@ -12,7 +12,9 @@
   // « Tout voir » s'arrête là : plus petit, même l'essentiel ne se lit plus. La mini-carte montre le reste.
   const READABLE = 0.4;
   // Zoom d'ouverture au moins : un grand parcours s'ouvre sur son Début, lisible, plutôt qu'en entier.
-  const OPENING = 0.75;
+  const OPENING = 0.9;
+  // Place des outils et de la mini-carte, sous le dessin.
+  const UNDER = 72;
 
   const byId = (id) => document.getElementById(id);
   // Gardés quand un geste remplace la page (`waqf-gestes.js`) : le zoom, et où se trouvait à l'écran le bloc que l'on regardait.
@@ -106,6 +108,9 @@
     };
     follow();
     size(drawing, width, height);
+    // Aux proportions du dessin.
+    const small = Math.min(152 / width, 132 / height);
+    size(map, Math.max(40, width * small), Math.max(24, height * small));
     drawing.dataset.pose = "";
     document.querySelector(".outils").hidden = false;
 
@@ -128,7 +133,7 @@
       const now = seen();
       stage.scrollBy((x - now.x - now.w / 2) * zoom, (y - now.y - now.h / 2) * zoom);
     };
-    const fitting = () => Math.min(1, stage.clientWidth / width, stage.clientHeight / height);
+    const fitting = () => Math.min(1, stage.clientWidth / width, (stage.clientHeight - UNDER) / height);
     // Le point du dessin sous (`atX`, `atY`) dans la fenêtre ne bouge pas ; par défaut, le milieu.
     const setZoom = (wanted, atX, atY) => {
       const outer = stage.getBoundingClientRect();

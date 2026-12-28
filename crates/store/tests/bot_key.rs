@@ -10,7 +10,7 @@ use domain::{AgentId, BotOpId, EmailAddress, Locale, Role, Timestamp, limits};
 use sqlx::{Connection, PgPool};
 use store::bot::{self, BotStoreError, Live};
 use store::bot_approval::SecondPersonPolicy;
-use store::bot_key::BotKey;
+use store::bot_key::{self, BotKey};
 use store::bot_review::{self, ContentDigest, Publish, Rules};
 use store::bot_rollback::{self, Rollback};
 use store::passkeys::PasskeyCap;
@@ -466,5 +466,32 @@ async fn ac_p5_t3_session_touched_meanwhile_replayed() -> R {
     let (published, touched) = tokio::join!(publish(&pool, 10), touch);
     touched?;
     assert_eq!(published?, Ok(2));
+    Ok(())
+}
+
+/// L'heure annoncée est la première minute entière où un geste passe : jamais plus tôt, et rien une fois le délai fini.
+#[tokio::test]
+async fn ac_p5_t6_lock_end_is_the_first_minute_that_works() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let agent = AgentId::parse(KB)?;
+    lift(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    assert_eq!(bot_key::locked_until(&mut conn, agent, at(NOW)?).await?, None);
+    let block = "UPDATE agents SET security_changed_at = $1::text::timestamptz";
+    let start = Timestamp::from_unix_micros(1_796_000_400_000_000)?;
+    // Pile sur la minute, puis une microseconde après, puis juste avant la suivante.
+    for (changed, end) in [
+        ("2026-11-29 21:00:00Z", "2026-11-30 21:00"),
+        ("2026-11-29 21:00:00.000001Z", "2026-11-30 21:01"),
+        ("2026-11-29 21:00:59.999999Z", "2026-11-30 21:01"),
+    ] {
+        sqlx::query(block).bind(changed).execute(&pool).await?;
+        assert_eq!(bot_key::locked_until(&mut conn, agent, start).await?.as_deref(), Some(end), "{changed}");
+    }
+    let add = "UPDATE agents SET security_changed_at = to_timestamp(0) + $1 * interval '1 microsecond'";
+    sqlx::query(add).bind(NOW).execute(&pool).await?;
+    assert!(bot_key::locked_until(&mut conn, agent, at(NOW + DAY - 1)?).await?.is_some());
+    assert_eq!(bot_key::locked_until(&mut conn, agent, at(NOW + DAY)?).await?, None);
     Ok(())
 }

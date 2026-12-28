@@ -244,9 +244,13 @@ async fn ac_p5_t5_preview_same_as_the_running_version() -> R {
         let screens =
             html.split(r#"<section class="ecran" id=""#).skip(1).filter(|screen| !screen.starts_with("ecrire"));
         let screens = screens.map(|screen| screen.split("</section>").next().unwrap_or_default());
-        screens.map(|screen| without(&without(screen, r#"<img src=""#), r#" data-from=""#)).collect()
+        screens
+            .map(|screen| without(&without(&without(screen, r#"<img src=""#), r#" data-from=""#), r#" data-blocs=""#))
+            .collect()
     };
     assert!(public.contains(" data-from=") && !preview.contains(" data-from="));
+    // Les blocs de chaque écran sont pour l'équipe seule.
+    assert!(preview.contains(r#"id="e0" data-blocs="2 3 4 ""#) && !public.contains("data-blocs"), "{preview}");
     assert!(screens(&preview).iter().any(|screen| screen.contains("Quel &#60;b&#62;souci")), "{preview}");
     assert_eq!(screens(&public), screens(&preview));
     Ok(())

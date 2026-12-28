@@ -1801,6 +1801,8 @@ bot-resume-link = Cette version contient un lien qui n’est plus dans la liste 
 bot-gesture-error = Rien n’a changé. Réessayez.
 bot-gesture-stale = L’état du bot a changé depuis l’ouverture de cette page : rechargez-la, puis recommencez.
 bot-gesture-locked = Votre compte a changé il y a moins de 24 heures (passkey, rôle ou droit) : ce geste attend la fin de ce délai. Demandez à une autre personne.
+bot-locked = Votre compte a changé il y a moins de 24 heures (passkey, rôle ou droit). Par sécurité, ce geste attend la fin de ce délai. D’ici là, demandez à une autre personne.
+bot-locked-until = Vous pourrez le faire à partir de cette heure :
 
 # Éditeur du bot : dessin du parcours (P5-T11).
 rail-bot = Bot
@@ -1863,6 +1865,13 @@ plan-again = déjà montré plus haut
 canvas-orphan = aucun bloc n’y mène
 panel-title-chosen = Bloc choisi
 panel-close = Fermer
+bot-manage = Gérer le bot
+side-title = Colonne de côté
+side-block = Bloc
+side-preview = Aperçu
+side-language = Langue des textes
+side-all = Toutes
+side-hide = Masquer l’aperçu
 panel-open-response = Ouvrir la réponse
 panel-open-flow = Voir ce sous-parcours
 panel-ways = Où ça mène
@@ -2087,8 +2096,8 @@ bot-import-full = Rien n’a été importé : trop de changements en attente dep
 # Ce qui est à corriger dans le bot (P5-T11d).
 fault-title = À corriger
 fault-advice = Conseils
-fault-count = À corriger dans ce parcours avant la mise en ligne : { $v }
-fault-none = Rien à corriger dans ce parcours.
+fault-count = À corriger : { $v }
+fault-none = Rien à corriger
 fault-unchecked = Les erreurs n’ont pas pu être cherchées : une réponse de la bibliothèque ne se lit plus.
 fault-languages = Langues vérifiées : { $v }.
 fault-flow = { $v } à corriger

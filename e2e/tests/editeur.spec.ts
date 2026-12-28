@@ -297,7 +297,8 @@ test("ac_p5_t5_plan_at_the_keyboard_and_on_a_phone_e2e", async ({ page, context 
       await expect(page.locator(".canevas")).toBeHidden();
       await look(page, info, `plan-${lang}`);
       // Un seul arrêt de tabulation ; vers l'avant, le premier dedans ; vers l'arrière, ce qui contient.
-      await press("Tab");
+      // Après elle, « Aperçu ».
+      await press("Tab", "Tab");
       await expect(row(1)).toBeFocused();
       await press(ahead, "ArrowDown", ahead, ahead);
       await expect(row(3)).toBeFocused();
@@ -328,7 +329,7 @@ test("ac_p5_t5_plan_at_the_keyboard_and_on_a_phone_e2e", async ({ page, context 
       await expect(row(4)).toBeFocused();
       // Le dessin, jamais montré jusqu'ici, s'ouvre quand même lisible.
       await page.locator("[data-vue=dessin]").click();
-      await expect.poll(() => zoom(page)).toBe(0.75);
+      await expect.poll(() => zoom(page)).toBe(0.9);
       await expect.poll(() => inside(page, "#bloc-4"), "le bloc choisi en liste").toBe(true);
       await page.evaluate(() => localStorage.clear());
     }
@@ -416,7 +417,7 @@ test("ac_p5_t11_errors_and_long_links_e2e", async ({ page, context }, info) => {
     { id: 7, type: "message", text: said("Patience."), next: 5 },
   ];
   await withFlow(blocks, async () => {
-    for (const [lang, title] of [["fr", "À corriger dans ce parcours avant la mise en ligne : 1"], ["ar", "للتصحيح في هذا المسار قبل النشر: 1"]] as const) {
+    for (const [lang, title] of [["fr", "À corriger : 1"], ["ar", "للتصحيح: 1"]] as const) {
       await speak(context, lang);
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.goto("/bot");
@@ -426,7 +427,7 @@ test("ac_p5_t11_errors_and_long_links_e2e", async ({ page, context }, info) => {
       await expect(page.locator("#bloc-3 .bloc-faute")).toBeVisible();
       await look(page, info, `erreurs-${lang}`);
       // De l'annonce en tête de page au bloc, au clavier.
-      await page.getByText(title).focus();
+      await page.locator("#a-corriger summary", { hasText: title }).focus();
       await page.keyboard.press("Enter");
       await look(page, info, `erreurs-liste-${lang}`);
       await page.keyboard.press("Tab");
@@ -631,6 +632,7 @@ test("ac_p5_t3_import_screen_e2e", async ({ page, context }, info) => {
   };
   try {
     await page.goto("/bot");
+    await page.getByText("Gérer le bot", { exact: true }).click();
     await page.getByRole("link", { name: "Importer un fichier" }).click();
     await expect(confirm).toBeHidden();
     await check("fr");

@@ -1,0 +1,21 @@
+/* Parcours du bot, chez le visiteur et dans l'aperçu : en plus de `waqf-aide.css`, qui a les jetons. */
+/* Le dernier écran cède à la cible ; le choix de la langue remplace le menu. */
+.ecran:not(:last-child, :target), .ecran:target ~ .ecran { display: none; }
+body:has(#langue):not(:has(:target)) nav { display: none; }
+h1:has(~ .ecran) { margin: 0; color: var(--encre-2); font-size: 1rem; }
+/* L'aperçu qui suit l'éditeur montre la page depuis le haut. */
+[data-suit] .ecran { scroll-margin-block-start: 99rem; }
+.ecran h2 { font-size: 1.25rem; }
+/* Ce que dit le bot, puis ce qu'il demande. */
+.ecran > [id^="s"] { inline-size: fit-content; max-inline-size: 100%; box-sizing: border-box; margin-block-start: var(--u3); padding: var(--u3) var(--u4); border-radius: var(--angle-ligne); border-start-start-radius: var(--angle-signe); background: var(--lettre); }
+.ecran > [id^="s"] > p { margin-block: 0; }
+.ecran > [id^="s"] > p + p { margin-block-start: var(--u3); }
+.choix { display: flex; flex-wrap: wrap; gap: var(--u2) var(--u4); padding: 0; list-style: none; }
+.choix li { flex: 1 0 100%; }
+.choix li:has(.fixe) { flex: 0 1 auto; }
+.choix a { display: flex; align-items: center; justify-content: space-between; gap: var(--u3); min-block-size: 48px; box-sizing: border-box; padding: var(--u2) var(--u4); border: 1px solid var(--trait); border-radius: var(--angle-ligne); color: var(--encre); text-decoration: none; }
+/* Le sens de la suite, retourné en arabe. */
+.choix a:not(.fixe)::after { content: ""; flex: none; inline-size: 7px; block-size: 7px; border-block-start: 2px solid var(--action); border-inline-end: 2px solid var(--action); rotate: 45deg; }
+.choix a:not(.fixe):dir(rtl)::after { rotate: -45deg; }
+.choix a:not(.fixe):hover { border-color: var(--action); background: var(--lettre); }
+.choix .fixe { padding-inline: 0; border-color: transparent; color: var(--action); text-decoration: underline; }

@@ -1,211 +1,208 @@
-# Exceptions de la veille quotidienne pour les images tierces (Caddy, PostgreSQL) : accord du propriétaire, 8 déc. 2026,
-# renouvelé et étendu à trois failles le 16 déc. 2026 (veille du 15 déc., proposition P1). Les cinq failles de Debian 12
-# de l'image PostgreSQL sont parties avec le passage à Debian 13 (18.7-trixie) : leurs exceptions sont retirées.
-# Lu seulement par le job tiers de veille.yml, jamais par le scan de notre image. Chaque exception est datée : passé
-# le 30 déc. 2026, Trivy ne la lit plus et la veille redevient rouge. Prolonger ou retirer demande un nouvel accord.
-# Raison commune : au 16 déc. 2026 les digests épinglés sont les derniers publiés, aucun correctif n'existe en amont
-# (Caddy 2.11.9 est la dernière version ; le binaire gosu de l'image PostgreSQL n'a pas été recompilé).
+# Exceptions de la veille quotidienne pour les images tierces (Caddy, PostgreSQL). Revues une par une le 28 déc. 2026
+# (42 gardées, 1 retirée : shadow, corrigée dans l'image PostgreSQL en service) ; historique dans docs/DECISIONS.md.
+# Lu seulement par le job tiers de veille.yml, jamais par le scan de notre image. Chaque exception est datée : à partir
+# du 11 janv. 2027, Trivy ne la lit plus et la veille redevient rouge. Prolonger ou retirer demande un nouvel accord.
+# Raison commune : au 28 déc. 2026 aucune image corrigée n'est publiée (Caddy 2.11.9 est la dernière version et son image
+# alpine n'a pas été reconstruite ; gosu, dans l'image PostgreSQL, reste compilé avec Go 1.24.6).
+# gosu ne s'exécute jamais chez nous : l'image ne l'appelle que si elle démarre en root, et compose.yaml la démarre en 999.
 vulnerabilities:
   - id: CVE-2026-140044
-    expired_at: 2026-12-30
+    expired_at: 2027-01-11
     statement: Caddy, BusyBox d'Alpine. Seul son wget sert, au déploiement, vers l'application sur le réseau interne.
   - id: CVE-2026-107494
-    expired_at: 2026-12-30
+    expired_at: 2027-01-11
     statement: Caddy, OpenSSL d'Alpine (QUIC). Caddy est écrit en Go et n'emploie pas cette bibliothèque pour TLS.
   - id: CVE-2026-124709
-    expired_at: 2026-12-30
+    expired_at: 2027-01-11
     statement: Caddy, OpenSSL d'Alpine (QUIC). Caddy est écrit en Go et n'emploie pas cette bibliothèque pour TLS.
   - id: CVE-2026-78661
     paths:
       - usr/bin/caddy
-    expired_at: 2026-12-30
+    expired_at: 2027-01-11
     statement: Caddy, golang.org/x/net/html (déni de service). Notre Caddyfile ne fait analyser aucun HTML par Caddy.
   - id: CVE-2025-68121
     paths:
       - usr/local/bin/gosu
-    expired_at: 2026-12-30
-    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+    expired_at: 2027-01-11
+    statement: PostgreSQL, binaire gosu. Jamais exécuté, le conteneur démarre déjà sous l'utilisateur 999.
   - id: CVE-2025-61726
     paths:
       - usr/local/bin/gosu
-    expired_at: 2026-12-30
-    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+    expired_at: 2027-01-11
+    statement: PostgreSQL, binaire gosu. Jamais exécuté, le conteneur démarre déjà sous l'utilisateur 999.
   - id: CVE-2025-61729
     paths:
       - usr/local/bin/gosu
-    expired_at: 2026-12-30
-    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+    expired_at: 2027-01-11
+    statement: PostgreSQL, binaire gosu. Jamais exécuté, le conteneur démarre déjà sous l'utilisateur 999.
   - id: CVE-2026-111943
     paths:
       - usr/local/bin/gosu
-    expired_at: 2026-12-30
-    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+    expired_at: 2027-01-11
+    statement: PostgreSQL, binaire gosu. Jamais exécuté, le conteneur démarre déjà sous l'utilisateur 999.
   - id: CVE-2026-25679
     paths:
       - usr/local/bin/gosu
-    expired_at: 2026-12-30
-    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+    expired_at: 2027-01-11
+    statement: PostgreSQL, binaire gosu. Jamais exécuté, le conteneur démarre déjà sous l'utilisateur 999.
   - id: CVE-2026-27145
     paths:
       - usr/local/bin/gosu
-    expired_at: 2026-12-30
-    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+    expired_at: 2027-01-11
+    statement: PostgreSQL, binaire gosu. Jamais exécuté, le conteneur démarre déjà sous l'utilisateur 999.
   - id: CVE-2026-32280
     paths:
       - usr/local/bin/gosu
-    expired_at: 2026-12-30
-    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+    expired_at: 2027-01-11
+    statement: PostgreSQL, binaire gosu. Jamais exécuté, le conteneur démarre déjà sous l'utilisateur 999.
   - id: CVE-2026-32281
     paths:
       - usr/local/bin/gosu
-    expired_at: 2026-12-30
-    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+    expired_at: 2027-01-11
+    statement: PostgreSQL, binaire gosu. Jamais exécuté, le conteneur démarre déjà sous l'utilisateur 999.
   - id: CVE-2026-32283
     paths:
       - usr/local/bin/gosu
-    expired_at: 2026-12-30
-    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+    expired_at: 2027-01-11
+    statement: PostgreSQL, binaire gosu. Jamais exécuté, le conteneur démarre déjà sous l'utilisateur 999.
   - id: CVE-2026-33811
     paths:
       - usr/local/bin/gosu
-    expired_at: 2026-12-30
-    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+    expired_at: 2027-01-11
+    statement: PostgreSQL, binaire gosu. Jamais exécuté, le conteneur démarre déjà sous l'utilisateur 999.
   - id: CVE-2026-33814
     paths:
       - usr/local/bin/gosu
-    expired_at: 2026-12-30
-    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+    expired_at: 2027-01-11
+    statement: PostgreSQL, binaire gosu. Jamais exécuté, le conteneur démarre déjà sous l'utilisateur 999.
   - id: CVE-2026-33818
     paths:
       - usr/local/bin/gosu
-    expired_at: 2026-12-30
-    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+    expired_at: 2027-01-11
+    statement: PostgreSQL, binaire gosu. Jamais exécuté, le conteneur démarre déjà sous l'utilisateur 999.
   - id: CVE-2026-39820
     paths:
       - usr/local/bin/gosu
-    expired_at: 2026-12-30
-    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+    expired_at: 2027-01-11
+    statement: PostgreSQL, binaire gosu. Jamais exécuté, le conteneur démarre déjà sous l'utilisateur 999.
   - id: CVE-2026-39821
     paths:
       - usr/local/bin/gosu
-    expired_at: 2026-12-30
-    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+    expired_at: 2027-01-11
+    statement: PostgreSQL, binaire gosu. Jamais exécuté, le conteneur démarre déjà sous l'utilisateur 999.
   - id: CVE-2026-39822
     paths:
       - usr/local/bin/gosu
-    expired_at: 2026-12-30
-    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+    expired_at: 2027-01-11
+    statement: PostgreSQL, binaire gosu. Jamais exécuté, le conteneur démarre déjà sous l'utilisateur 999.
   - id: CVE-2026-39836
     paths:
       - usr/local/bin/gosu
-    expired_at: 2026-12-30
-    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+    expired_at: 2027-01-11
+    statement: PostgreSQL, binaire gosu. Jamais exécuté, le conteneur démarre déjà sous l'utilisateur 999.
   - id: CVE-2026-42499
     paths:
       - usr/local/bin/gosu
-    expired_at: 2026-12-30
-    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+    expired_at: 2027-01-11
+    statement: PostgreSQL, binaire gosu. Jamais exécuté, le conteneur démarre déjà sous l'utilisateur 999.
   - id: CVE-2026-42504
     paths:
       - usr/local/bin/gosu
-    expired_at: 2026-12-30
-    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+    expired_at: 2027-01-11
+    statement: PostgreSQL, binaire gosu. Jamais exécuté, le conteneur démarre déjà sous l'utilisateur 999.
   - id: CVE-2026-56853
     paths:
       - usr/local/bin/gosu
-    expired_at: 2026-12-30
-    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+    expired_at: 2027-01-11
+    statement: PostgreSQL, binaire gosu. Jamais exécuté, le conteneur démarre déjà sous l'utilisateur 999.
   - id: CVE-2026-56858
     paths:
       - usr/local/bin/gosu
-    expired_at: 2026-12-30
-    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+    expired_at: 2027-01-11
+    statement: PostgreSQL, binaire gosu. Jamais exécuté, le conteneur démarre déjà sous l'utilisateur 999.
   - id: CVE-2026-56859
     paths:
       - usr/local/bin/gosu
-    expired_at: 2026-12-30
-    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+    expired_at: 2027-01-11
+    statement: PostgreSQL, binaire gosu. Jamais exécuté, le conteneur démarre déjà sous l'utilisateur 999.
   - id: CVE-2026-56860
     paths:
       - usr/local/bin/gosu
-    expired_at: 2026-12-30
-    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+    expired_at: 2027-01-11
+    statement: PostgreSQL, binaire gosu. Jamais exécuté, le conteneur démarre déjà sous l'utilisateur 999.
   - id: CVE-2026-56862
     paths:
       - usr/local/bin/gosu
-    expired_at: 2026-12-30
-    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+    expired_at: 2027-01-11
+    statement: PostgreSQL, binaire gosu. Jamais exécuté, le conteneur démarre déjà sous l'utilisateur 999.
   - id: CVE-2026-78667
     paths:
       - usr/local/bin/gosu
-    expired_at: 2026-12-30
-    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+    expired_at: 2027-01-11
+    statement: PostgreSQL, binaire gosu. Jamais exécuté, le conteneur démarre déjà sous l'utilisateur 999.
   - id: CVE-2026-78669
     paths:
       - usr/local/bin/gosu
-    expired_at: 2026-12-30
-    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+    expired_at: 2027-01-11
+    statement: PostgreSQL, binaire gosu. Jamais exécuté, le conteneur démarre déjà sous l'utilisateur 999.
   - id: CVE-2026-97031
     paths:
       - usr/local/bin/gosu
-    expired_at: 2026-12-30
-    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+    expired_at: 2027-01-11
+    statement: PostgreSQL, binaire gosu. Jamais exécuté, le conteneur démarre déjà sous l'utilisateur 999.
   - id: CVE-2026-116591
     paths:
       - usr/bin/caddy
-    expired_at: 2026-12-30
+    expired_at: 2027-01-11
     statement: Caddy, klauspost/compress (décodeur zstd). Caddy ne fait que compresser, jamais décompresser (mainteneur de Caddy, caddy-docker 482).
   - id: CVE-2026-124747
-    expired_at: 2026-12-30
+    expired_at: 2027-01-11
     statement: Caddy, BusyBox d'Alpine (wget en FTP). Seul son wget sert, en HTTP, vers l'application sur le réseau interne.
   - id: CVE-2026-97044
     paths:
       - usr/bin/caddy
-    expired_at: 2026-12-30
-    statement: Caddy, net/http de Go (déni de service). RISQUE RÉEL sur le port public, accepté faute d'image corrigée (Caddy 2.11.9 au 22 déc. 2026) ; à prendre dès sa sortie.
-  - id: CVE-2026-150246
-    expired_at: 2026-12-30
-    statement: PostgreSQL, shadow (login, passwd). Élévation par AccountsService, absent du conteneur ; nouveau digest en quarantaine (PR 293).
+    expired_at: 2027-01-11
+    statement: Caddy, noms de domaine Unicode démesurés (déni de service). Seules les demandes au nom exact de notre site vont jusqu'au relais ; les autres noms ne sont jamais convertis.
   - id: CVE-2026-97044
     paths:
       - usr/local/bin/gosu
-    expired_at: 2026-12-30
-    statement: PostgreSQL, binaire gosu. Il change seulement d'utilisateur au démarrage, sans réseau ni serveur HTTP.
+    expired_at: 2027-01-11
+    statement: PostgreSQL, binaire gosu. Jamais exécuté, le conteneur démarre déjà sous l'utilisateur 999.
   - id: CVE-2026-38754
-    expired_at: 2026-12-30
+    expired_at: 2027-01-11
     statement: Caddy, ash de BusyBox (déni de service). Aucun script shell ne tourne dans le conteneur ; seul wget sert, appelé directement.
   - id: CVE-2026-97048
     paths:
       - usr/bin/caddy
-    expired_at: 2026-12-30
-    statement: Caddy, analyse des en-têtes Content-Type de Go. Exposition possible sur le port public, acceptée faute d'image corrigée (Caddy 2.11.9 au 22 déc. 2026).
+    expired_at: 2027-01-11
+    statement: Caddy, analyse des en-têtes Content-Type de Go. Caddy 2.11.9 n'analyse que ceux des réponses de notre application, pas ceux des visiteurs (code relu).
   - id: CVE-2026-97049
     paths:
       - usr/bin/caddy
-    expired_at: 2026-12-30
-    statement: Caddy, analyse de Content-Disposition de Go. Exposition possible sur le port public, acceptée faute d'image corrigée (Caddy 2.11.9 au 22 déc. 2026).
+    expired_at: 2027-01-11
+    statement: Caddy, formulaires multipart de Go. Notre Caddyfile relaie les formulaires à l'application sans les analyser.
   - id: CVE-2026-97050
     paths:
       - usr/bin/caddy
-    expired_at: 2026-12-30
-    statement: Caddy, option ReportErrorsWithLegacySemantics de Go ; son emploi par Caddy n'est pas vérifié, acceptée faute d'image corrigée.
+    expired_at: 2027-01-11
+    statement: Caddy, lecture de JSON par Go. L'interface d'administration, qui lirait du JSON reçu, est coupée (admin off).
   - id: CVE-2026-97053
     paths:
       - usr/bin/caddy
-    expired_at: 2026-12-30
+    expired_at: 2027-01-11
     statement: Caddy, contenu visible d'un mandataire HTTPS. Caddy ne passe par aucun mandataire sortant.
   - id: CVE-2026-97048
     paths:
       - usr/local/bin/gosu
-    expired_at: 2026-12-30
-    statement: PostgreSQL, binaire gosu. Il change seulement d'utilisateur au démarrage, sans réseau ni serveur HTTP.
+    expired_at: 2027-01-11
+    statement: PostgreSQL, binaire gosu. Jamais exécuté, le conteneur démarre déjà sous l'utilisateur 999.
   - id: CVE-2026-97049
     paths:
       - usr/local/bin/gosu
-    expired_at: 2026-12-30
-    statement: PostgreSQL, binaire gosu. Il change seulement d'utilisateur au démarrage, sans réseau ni serveur HTTP.
+    expired_at: 2027-01-11
+    statement: PostgreSQL, binaire gosu. Jamais exécuté, le conteneur démarre déjà sous l'utilisateur 999.
   - id: CVE-2026-97053
     paths:
       - usr/local/bin/gosu
-    expired_at: 2026-12-30
-    statement: PostgreSQL, binaire gosu. Il change seulement d'utilisateur au démarrage, sans réseau ni serveur HTTP.
+    expired_at: 2027-01-11
+    statement: PostgreSQL, binaire gosu. Jamais exécuté, le conteneur démarre déjà sous l'utilisateur 999.
