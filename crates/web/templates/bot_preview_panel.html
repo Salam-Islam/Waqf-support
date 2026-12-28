@@ -11,4 +11,5 @@
 <button type="button" id="apercu-ferme" class="icon-button" aria-label="{{ tr.msg("side-hide") }}" title="{{ tr.msg("side-hide") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#close"/></svg></button>
 </div>
 <iframe name="apercu" src="/bot/preview?flow={{ flow }}&amp;lang={{ spoken }}{% if example %}&amp;version=example{% endif %}&amp;ask=1" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" title="{{ tr.msg("bot-preview-title") }}"></iframe>
+<a class="button button-neutral" href="/bot/site{% if example %}?version=example{% endif %}">{{ tr.msg("site-open") }}</a>
 </aside>

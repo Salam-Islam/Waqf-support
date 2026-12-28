@@ -50,6 +50,7 @@ mod bot_plan;
 mod bot_preview;
 mod bot_publish;
 mod bot_reports;
+mod bot_site;
 mod bot_subs;
 mod bot_switch;
 mod bot_take_back;
@@ -605,6 +606,7 @@ fn build(
             post(bot_entries::gesture).layer(DefaultBodyLimit::max(limits::NOTE_FORM_MAX_BYTES)),
         )
         .route("/bot/preview", get(bot_preview::page))
+        .route("/bot/site", get(bot_site::page))
         .route("/bot/choices", get(bot_choices::page))
         .route("/bot/figures", get(bot_figures::page))
         .route("/bot/history", get(bot_history::list))
