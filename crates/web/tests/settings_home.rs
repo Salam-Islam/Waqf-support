@@ -272,12 +272,14 @@ async fn ac_p2_t36_state_read_without_opening() -> R {
     // Zéro n'est pas « jamais » : la réponse part tout de suite.
     sqlx::query(
         "UPDATE service_settings SET everyday_version = 1, reply_cancel_secs = 0, auto_resolve_hours = 168, sla_low_first_hours = 1,
-                sla_low_resolution_hours = 1, sla_normal_first_hours = 1, sla_normal_resolution_hours = 1, sla_high_first_hours = 1,
+                sla_low_resolution_hours = 1, sla_normal_first_hours = 5, sla_normal_resolution_hours = 6, sla_high_first_hours = 1,
                 sla_high_resolution_hours = 1, sla_urgent_first_hours = 1, sla_urgent_resolution_hours = 1",
     ).execute(&pool).await?;
     let (_, html) = get(&app_off, HOME, &owner, "fr").await?;
-    let line = line(&html, "#reply_cancel_secs")?;
-    assert!(line.ends_with("envoyée Aucun délai, la réponse part tout de suite"), "{line}");
+    let cancel = line(&html, "#reply_cancel_secs")?;
+    assert!(cancel.ends_with("envoyée Aucun délai, la réponse part tout de suite"), "{cancel}");
+    let targets = line(&html, "#objectifs")?;
+    assert!(targets.ends_with("Première réponse en 5 heures, priorité normale"), "{targets}");
     Ok(())
 }
 
