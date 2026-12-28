@@ -223,7 +223,7 @@ const NOT_ACTIONS: [&str; 8] = [
     "youtu.be",               // site de vidéos
 ];
 /// Fins de noms de fichiers et de domaines.
-const NOT_CODES: [&str; 8] = ["html", "toml", "json", "jsonl", "css", "list", "org", "com"];
+const NOT_CODES: [&str; 9] = ["html", "toml", "json", "jsonl", "css", "rs", "list", "org", "com"];
 
 fn is_code(text: &str) -> bool {
     let segment = |s: &str| {

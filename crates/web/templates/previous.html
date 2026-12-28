@@ -1,0 +1,18 @@
+{%- if more %}
+<p class="avant-plus"><button type="button" class="btn-2" hx-get="/c/{{ from }}/previous?before={{ number }}" hx-target="closest .avant-plus" hx-swap="outerHTML" hx-sync="this:drop">{{ tr.msg("previous-load") }}</button></p>
+{%- endif %}
+<section class="avant-demande" aria-labelledby="avant-{{ number }}">
+<h2 id="avant-{{ number }}" tabindex="-1"><a href="/c/{{ number }}"><bdi>{{ subject }}</bdi></a> <span>{{ tr.msg(status) }}</span> <bdi dir="ltr">{{ number }}</bdi>{% if unconfirmed %} <span class="badge-alerte">{{ tr.msg("history-unconfirmed") }}</span>{% endif %}</h2>
+{%- if older > 0 %}
+<p class="thread-note"><a href="/c/{{ number }}">{{ tr.msg("conversation-older") }} {{ older }}</a></p>
+{%- endif %}
+{%- if files_truncated %}
+<p class="thread-note">{{ tr.msg("attachments-truncated") }}</p>
+{%- endif %}
+{%- for m in messages %}
+{%- if let Some(day) = m.day %}
+<p class="day">{% if day.is_empty() %}{{ tr.msg("day-today") }}{% else %}<time dir="ltr" datetime="{{ day }}">{{ day }}</time>{% endif %}</p>
+{%- endif %}
+{% include "message.html" %}
+{%- endfor %}
+</section>

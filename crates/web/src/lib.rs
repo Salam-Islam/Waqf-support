@@ -530,6 +530,7 @@ fn build(
         .route("/c/{number}/tag", post(triage::tag).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route("/c/{number}/untag", post(triage::untag).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route("/c/{number}/presence", post(presence::beat).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
+        .route("/c/{number}/previous", get(conversation_page::previous::exchange))
         .route("/c/{number}/m/{message}/html", get(frame::html))
         .route("/c/{number}/a/{id}", get(attachment::copy))
         .route("/c/{number}/a/{id}/thumb", get(attachment::preview))

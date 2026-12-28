@@ -1094,3 +1094,111 @@ async fn ac_p1_t22_pass_to_names_colleagues() -> R<()> {
     assert!(offers(&alone, "none"), "toujours possible de la remettre à l'équipe : {alone}");
     Ok(())
 }
+
+/// P1-T23b (AC-INBOX-14) : les échanges précédents se lisent dans le même fil, un par un, du plus proche au plus ancien.
+#[tokio::test]
+async fn ac_p1_t23_previous_exchanges_one_by_one() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    let nadia = new_contact(&pool, "Nadia", "nadia@example.net", false).await?;
+    let omar = new_contact(&pool, "Omar", "omar@example.net", false).await?;
+    let first = conv(&pool, &nadia, "Première <b>", "resolved", 10).await?;
+    let second = conv(&pool, &nadia, "Deuxième", "resolved", 10).await?;
+    let stranger = conv(&pool, &omar, "omar-secret", "open", 10).await?;
+    let current = conv(&pool, &nadia, "Courante", "open", 10).await?;
+    let later = conv(&pool, &nadia, "Suivante", "open", 10).await?;
+    for (n, kind, text, delivery) in [
+        (first, "inbound", "Bonjour une fois", None),
+        (second, "inbound", "Bonjour deux fois", None),
+        (second, "public_reply", "Réponse perdue", Some("failed")),
+        (later, "inbound", "Plus tard", None),
+        (stranger, "inbound", "Rien à voir", None),
+    ] {
+        sqlx::query(
+            "INSERT INTO messages (conversation_id, kind, author_contact_id, author_agent_id, body_text, delivery)
+             SELECT c.id, $2::message_kind, CASE WHEN $2 = 'inbound' THEN c.contact_id END,
+                    CASE WHEN $2 <> 'inbound' THEN (SELECT id FROM agents LIMIT 1) END, $3,
+                    coalesce($4, 'none')::message_delivery FROM conversations c WHERE c.number = $1",
+        )
+        .bind(n)
+        .bind(kind)
+        .bind(text)
+        .bind(delivery)
+        .execute(&pool)
+        .await?;
+    }
+    // Un résultat d'envoi inconnu : le renvoi est offert sur la page de cette demande, jamais dans l'échange relu.
+    sqlx::query(
+        "INSERT INTO outbox (kind, idempotency_key, payload, message_id, send_error, dead_at)
+         SELECT 'send_email', 'send_email:' || id, '{}', id, 'unknown_result', now() FROM messages WHERE delivery = 'failed'",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query("UPDATE messages SET body_html_clean = '<p>x</p>' WHERE body_text = 'Bonjour deux fois'")
+        .execute(&pool)
+        .await?;
+    let (_, own) = get(&app, &format!("/c/WS-{second}"), &agent).await?;
+    assert!(own.contains("/resend\""), "{own}");
+    let url = format!("/c/WS-{current}/previous");
+    let (_, page) = get(&app, &format!("/c/WS-{current}"), &agent).await?;
+    assert!(page.contains(&format!("hx-get=\"{url}\"")) && page.contains("Demande actuelle"), "{page}");
+    assert!(!page.contains("Bonjour deux fois"), "chargé à la demande seulement");
+    // La demande juste avant, en lecture seule, avec un bouton pour celle d'avant.
+    let (code, part) = get(&app, &url, &agent).await?;
+    assert_eq!(code, StatusCode::OK);
+    assert!(part.contains("Bonjour deux fois") && part.contains("Réponse perdue"), "{part}");
+    assert!(part.contains(&format!("<a href=\"/c/WS-{second}\"><bdi>Deuxième</bdi></a>")), "{part}");
+    assert!(part.contains("Résolue") && !part.contains("<form") && !part.contains("resend"), "{part}");
+    assert!(part.contains(&format!("<iframe src=\"/c/WS-{second}/m/")) && part.contains(" sandbox="), "{part}");
+    for other in ["Bonjour une fois", "Plus tard", "Rien à voir", "omar-secret", "<html"] {
+        assert!(!part.contains(other), "{other} : {part}");
+    }
+    let next = format!("{url}?before=WS-{second}");
+    assert!(part.contains(&format!("hx-get=\"{next}\"")), "{part}");
+    let (code, part) = get(&app, &next, &agent).await?;
+    assert_eq!(code, StatusCode::OK);
+    assert!(part.contains("Bonjour une fois") && part.contains("Première &#60;b&#62;"), "{part}");
+    assert!(!part.contains("hx-get"), "le plus ancien : plus de bouton : {part}");
+    // Rien avant la première : ni bouton sur sa page, ni échange.
+    let (_, page) = get(&app, &format!("/c/WS-{first}"), &agent).await?;
+    assert!(!page.contains("/previous"), "{page}");
+    for (uri, cookie, expected) in [
+        (format!("/c/WS-{first}/previous"), agent.as_str(), StatusCode::NOT_FOUND),
+        (format!("{url}?before=zz"), &agent, StatusCode::NOT_FOUND),
+        (format!("{url}?before=WS-999999"), &agent, StatusCode::NOT_FOUND),
+        ("/c/zz/previous".to_owned(), &agent, StatusCode::NOT_FOUND),
+        ("/c/WS-999999/previous".to_owned(), &agent, StatusCode::NOT_FOUND),
+        (url, "__Host-sid=x", StatusCode::SEE_OTHER),
+    ] {
+        assert_eq!(get(&app, &uri, cookie).await?.0, expected, "{uri}");
+    }
+    Ok(())
+}
+
+/// P1-T23b (F-WIDGET-4b) : depuis une adresse non confirmée, aucun échange précédent ; vu d'une fiche confirmée, celui
+/// d'une adresse non confirmée le dit.
+#[tokio::test]
+async fn ac_p1_t23_previous_exchange_hidden_from_unverified_address() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    let nadia = new_contact(&pool, "Nadia", "nadia@example.net", false).await?;
+    conv(&pool, &nadia, "secret-de-la-fiche", "resolved", 100).await?;
+    let widget: String = sqlx::query_scalar(
+        "INSERT INTO contacts (display_name, unverified_email) VALUES ('Inconnu', 'Nadia@example.net') RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let typed = conv(&pool, &widget, "tapée", "open", 10).await?;
+    let (_, page) = get(&app, &format!("/c/WS-{typed}"), &agent).await?;
+    assert!(!page.contains("/previous"), "{page}");
+    let (code, body) = get(&app, &format!("/c/WS-{typed}/previous"), &agent).await?;
+    assert_eq!(code, StatusCode::NOT_FOUND);
+    assert!(!body.contains("secret-de-la-fiche"), "{body}");
+    let current = conv(&pool, &nadia, "courante", "open", 10).await?;
+    let (code, body) = get(&app, &format!("/c/WS-{current}/previous"), &agent).await?;
+    assert_eq!(code, StatusCode::OK);
+    assert!(body.contains("tapée") && body.contains("adresse non confirmée"), "{body}");
+    Ok(())
+}
