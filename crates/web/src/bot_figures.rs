@@ -346,7 +346,7 @@ pub(crate) async fn page(
             Some(reports) => {
                 let (mut journal, mut conn) = (reports.acquire().await?, state.pool.acquire().await?);
                 // Sans formulaire en marche, rien n'est gardé en mémoire : les versions se relisent.
-                let known = state.desk().map(|desk| desk.counted()).unwrap_or_default();
+                let known = state.desk().map(|desk| std::sync::Arc::clone(&desk.counters.counted)).unwrap_or_default();
                 Some(bot_stats::figures(&mut conn, &mut journal, &known, &sees, &period).await?)
             }
         };

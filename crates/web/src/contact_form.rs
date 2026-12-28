@@ -222,7 +222,7 @@ pub(crate) struct Desk {
     frame_policy: HeaderValue,
     /// CSP de l'accueil du cadre (P3-T5).
     home_policy: HeaderValue,
-    counters: Arc<Counters>,
+    pub(crate) counters: Arc<Counters>,
 }
 
 /// Les compteurs du formulaire : un réglage changé ne les remet pas à zéro. Aucune IP ni adresse en clair : des empreintes à
@@ -235,7 +235,7 @@ pub(crate) struct Counters {
     entries: Quota,
     /// Chiffres du bot (P5-T8a) : leurs envois, et ce que chaque version peut compter.
     counts: Gate,
-    counted: Arc<Known>,
+    pub(crate) counted: Arc<Known>,
     counters: Arc<Semaphore>,
     /// Page de suivi (P3-T3b).
     tracking: Gate,
@@ -309,11 +309,6 @@ impl Desk {
 
     pub(crate) fn entries(&self) -> &Quota {
         &self.counters.entries
-    }
-
-    /// Ce que chaque version du bot peut compter (P5-T8a).
-    pub(crate) fn counted(&self) -> Arc<Known> {
-        Arc::clone(&self.counters.counted)
     }
 
     /// Les places des envois de chiffres.
