@@ -377,6 +377,13 @@ async fn ac_p2_t37_only_the_owner_opens_to_the_public() -> R {
     Ok(())
 }
 
+/// Les champs que la page marque comme refusés.
+fn wrong_fields(html: &str) -> Vec<&str> {
+    let mut parts: Vec<&str> = html.split(r#" aria-invalid="true""#).collect();
+    parts.pop();
+    parts.iter().filter_map(|part| part.rsplit(r#"name=""#).next()?.split('"').next()).collect()
+}
+
 /// Ce qui manque pour ouvrir est nommé, la saisie reste, et une page périmée n'écrase rien.
 #[tokio::test]
 async fn ac_p2_t37_refusals_name_what_is_missing() -> R {
@@ -388,6 +395,7 @@ async fn ac_p2_t37_refusals_name_what_is_missing() -> R {
     let (status, html) = post_form(&app_on, FORM, &owner, &OPEN).await?;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.contains("politique de confidentialité") && html.contains("www.example.org"), "{html}");
+    assert_eq!(wrong_fields(&html), ["open"], "{html}");
     policy(&pool).await?;
     let many = "a.example.org\n".repeat(21);
     for (name, value, message) in [
@@ -403,10 +411,11 @@ async fn ac_p2_t37_refusals_name_what_is_missing() -> R {
         let (status, html) = post_form(&app_on, FORM, &owner, &typed).await?;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{name} {value}");
         assert!(html.contains(message), "{message} : {html}");
-        assert!(html.contains(r#"aria-invalid="true""#), "{name} : {html}");
+        assert_eq!(wrong_fields(&html), [name], "{html}");
     }
-    let (status, _) = post_form(&app_on, HELP, &owner, &[("help_version", "0"), ("help", "ouvert")]).await?;
+    let (status, html) = post_form(&app_on, HELP, &owner, &[("help_version", "0"), ("help", "ouvert")]).await?;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(wrong_fields(&html).is_empty(), "l'erreur du centre d'aide ne désigne aucun champ du formulaire : {html}");
     assert_eq!(get(&app_on, "/w/v1/form", "").await?.0, StatusCode::NOT_FOUND);
     assert_eq!(post_form(&app_on, FORM, &owner, &OPEN).await?.0, StatusCode::OK);
     for (path, version) in [(FORM, "form_version"), (HELP, "help_version")] {
