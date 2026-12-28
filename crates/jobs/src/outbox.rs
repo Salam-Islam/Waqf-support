@@ -417,6 +417,7 @@ pub(crate) fn prepare(
         now,
         files,
         signature: context.signatures.for_locale(&locale),
+        tool: &context.tool,
     };
     let composed = compose(&reply, signer).map_err(|_| COMPOSE)?;
     Ok(OutgoingMail { from: mailbox, to, raw: composed.raw })
@@ -434,6 +435,11 @@ impl Verdict {
     pub async fn refresh(&self, pool: &PgPool) -> Result<(), RepoError> {
         self.0.store(send::blocked_by_mailbox(pool).await?, Ordering::Relaxed);
         Ok(())
+    }
+
+    /// Envoi éteint à l'écran (P2-T37b) : une réponse qui attend n'est pas en panne.
+    pub fn clear(&self) {
+        self.0.store(false, Ordering::Relaxed);
     }
 
     pub fn blocked(&self) -> bool {

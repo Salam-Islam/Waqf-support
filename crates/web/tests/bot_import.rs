@@ -326,7 +326,7 @@ async fn changed_an_hour_ago(pool: &PgPool) -> R<String> {
 
 /// Le délai et son heure de fin, sans passkey demandée ni geste offert.
 fn says_locked(html: &str, until: &str) {
-    assert!(html.contains("Votre compte a changé il y a moins de 24 heures"), "{html}");
+    assert!(html.contains("Votre compte a changé il y a peu"), "{html}");
     assert!(html.contains(&format!(r#"datetime="{until}""#)), "{until} : {html}");
     for gone in [r#"id="reauth""#, r#"id="bot-gesture""#, r#"id="bot-import""#, r#"id="bot-file""#] {
         assert!(!html.contains(gone), "{gone} : {html}");

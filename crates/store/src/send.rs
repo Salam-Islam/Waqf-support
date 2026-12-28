@@ -11,6 +11,7 @@ use domain::limits;
 use domain::ports::RawSha256;
 use domain::signature::Signatures;
 use domain::timestamp::Timestamp;
+use domain::tool_name::ToolName;
 use domain::{ConversationId, MessageId};
 use sqlx::{PgConnection, PgExecutor, PgPool};
 
@@ -527,6 +528,8 @@ pub struct SendContext {
     pub files: Vec<SentFile>,
     /// Signatures figées à la mise en file (`outbox.signatures`) ; aucune pour une ligne d'avant.
     pub signatures: Signatures,
+    /// Nom de l'outil, figé avec elles.
+    pub tool: ToolName,
 }
 
 /// Un fichier joint à une réponse en file, tel que rangé : empreinte du contenu, nom nettoyé, type lu à l'ajout.
@@ -556,6 +559,7 @@ type ContextRow = (
     bool,
     Option<String>,
     Option<Vec<Option<String>>>,
+    Option<String>,
 );
 
 /// Le dernier message du client dans la conversation, s'il y en a un. `reply` : la réponse en file ; ce qui est entré après
@@ -639,7 +643,8 @@ async fn context_of(
                 b.address::text, b.reply_domain, b.smtp_host, b.smtp_port,
                 coalesce(b.smtp_user, b.address::text), coalesce(b.smtp_secret_ref, b.secret_ref), b.plus_addressing,
                 (SELECT o.recipient FROM outbox o WHERE o.id = $2::uuid),
-                (SELECT o.signatures FROM outbox o WHERE o.id = $2::uuid)
+                (SELECT o.signatures FROM outbox o WHERE o.id = $2::uuid),
+                (SELECT o.tool_name FROM outbox o WHERE o.id = $2::uuid)
          FROM messages m JOIN conversations c ON c.id = m.conversation_id
          JOIN agents a ON a.id = m.author_agent_id JOIN mailboxes b ON b.id = c.mailbox_id
          WHERE m.id = $1::uuid AND m.kind = 'public_reply' AND m.delivery::text = ANY($3)",
@@ -665,6 +670,7 @@ async fn context_of(
         plus_addressing,
         frozen,
         signatures,
+        tool,
     )) = row
     else {
         return Ok(None);
@@ -699,6 +705,7 @@ async fn context_of(
         quoted: quoted(citable && rfc_id.is_some(), new_text, body_text),
         files: files(conn, &claimed.message_id).await?,
         signatures: crate::service_settings::parsed(signatures.unwrap_or_default())?,
+        tool: ToolName::parse(&tool.unwrap_or_default()).map_err(|_| RepoError::Corrupt)?,
     }))
 }
 

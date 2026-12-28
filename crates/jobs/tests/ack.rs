@@ -307,10 +307,10 @@ async fn ac_p1_t16_turned_off_writes_nothing_and_stops_the_queue() -> R<()> {
     let waiting = "SELECT count(*) FROM outbox WHERE kind = 'ack_email' AND cancelled_at IS NULL";
     let clock = testkit::FakeClock::new(Timestamp::from_unix_micros(T0)?);
     let (capture, _guard) = support::Capture::install();
-    jobs::processing::run(&f.pool, &f.blobs, f.settings(AutoAcks::On), &clock, &mut StopAtOnce).await;
+    jobs::processing::run(&f.pool, &f.blobs, || f.settings(AutoAcks::On), &clock, &mut StopAtOnce).await;
     assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 1, "traitement")]);
     assert_eq!(f.count(waiting).await?, 1, "allumé : l'accusé attend son départ");
-    jobs::processing::run(&f.pool, &f.blobs, f.settings(AutoAcks::Off), &clock, &mut StopAtOnce).await;
+    jobs::processing::run(&f.pool, &f.blobs, || f.settings(AutoAcks::Off), &clock, &mut StopAtOnce).await;
     assert_eq!(f.count(waiting).await?, 0);
     f.send(&fake, T0 + MINUTE).await?;
     assert_eq!(fake.calls().len(), 0);
@@ -321,15 +321,12 @@ async fn ac_p1_t16_turned_off_writes_nothing_and_stops_the_queue() -> R<()> {
 /// adresse ni sujet.
 #[tokio::test]
 async fn ac_p1_t16_failed_ack_leaves_the_request_alone() -> R<()> {
-    let (pool, _db) = testkit::db::fresh().await?;
     for (test, failure, code) in [
         ("refus", SendFailure::Permanent { code: Some(550) }, "smtp_permanent:550"),
         ("inconnu", SendFailure::Unknown, "unknown_result"),
     ] {
-        sqlx::raw_sql("TRUNCATE mailboxes, conversations, contacts, outbox, inbound_emails, email_meta CASCADE")
-            .execute(&pool)
-            .await?;
-        let mut f = Fixture::new(pool.clone(), test).await?;
+        let (pool, _db) = testkit::db::fresh().await?;
+        let mut f = Fixture::new(pool, test).await?;
         f.receive(MailFolder::Inbox, simple("nadia@example.net"), AutoAcks::On).await?;
         let before = f.request().await?;
         let fake = Fake::failing(failure);
@@ -770,5 +767,22 @@ async fn ac_p3_t1d_capped_ack_deferred_and_counted() -> R<()> {
     );
     report((T0.div_euclid(hour) + 1) * hour).await?;
     assert_eq!(capture.messages(TEXT).len(), 0, "plus rien n'attend");
+    Ok(())
+}
+
+/// P2-T35a : un accusé et son expéditeur portent le nom choisi.
+#[tokio::test]
+async fn ac_p2_t35_ack_carries_the_chosen_name() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    sqlx::query("UPDATE service_settings SET tool_name = 'Aide Exemple'").execute(&pool).await?;
+    let mut f = Fixture::new(pool, "nom").await?;
+    f.receive(MailFolder::Inbox, simple("nadia@example.net"), AutoAcks::On).await?;
+    let fake = Fake::default();
+    f.send(&fake, T0).await?;
+    let [mail] = <[_; 1]>::try_from(fake.calls()).map_err(|_| "un seul accusé attendu")?;
+    let raw = String::from_utf8_lossy(&mail.raw).into_owned();
+    assert!(raw.contains("From: \"Aide Exemple\" <support@example.org>\r\n"), "{raw}");
+    assert!(parsed(&mail)?.text.is_some_and(|text| text.trim_end().ends_with("\nAide Exemple")), "{raw}");
+    assert!(!raw.contains("Waqf Support"), "{raw}");
     Ok(())
 }

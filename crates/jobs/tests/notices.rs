@@ -423,3 +423,22 @@ async fn ac_p2_t10_team_notice_still_sent_from_a_parallel_mailbox() -> TestResul
     assert_eq!((handled, fake.calls().len()), (3, 3));
     Ok(())
 }
+
+/// P2-T35a : une annonce et son expéditeur portent le nom choisi.
+#[tokio::test]
+async fn ac_p2_t35_notice_carries_the_chosen_name() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool, true).await?;
+    change(&pool).await?;
+    sqlx::query("UPDATE service_settings SET tool_name = 'Aide Exemple'").execute(&pool).await?;
+    let fake = Fake::new(Vec::new());
+    run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0 + 1_000_000), || false).await.1?;
+    assert_eq!(fake.calls().len(), 3);
+    for mail in fake.calls() {
+        let raw = String::from_utf8_lossy(&mail.raw).into_owned();
+        assert!(raw.contains("From: \"Aide Exemple\" <support@example.org>\r\n"), "{raw}");
+        assert!(parsed(&mail)?.text.is_some_and(|text| text.trim_end().ends_with("\nAide Exemple")), "{raw}");
+        assert!(!raw.contains("Waqf Support"), "{raw}");
+    }
+    Ok(())
+}

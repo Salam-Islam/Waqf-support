@@ -76,10 +76,12 @@
     const known = { 401: "session", 403: "denied", 404: "missing", 413: "tooLarge" }[status];
     return known ?? (reading(ctx) ? "read" : status >= 500 ? "failed" : "refused");
   };
-  // Le texte reçu a-t-il sa place dans la page ? Pour `#main`, il faut la page ; ailleurs, un message ou un morceau.
+  // Le texte reçu a-t-il sa place dans la page ? Pour `#main` ou une partie nommée, il faut la page qui la porte ; ailleurs, un
+  // message ou un morceau.
   const fits = (ctx) => {
     const text = String(ctx.text ?? "");
-    if (ctx.select === "#main" || ctx.target?.id === "main") return text.includes('id="main"');
+    const part = /^#[\w-]+$/.test(ctx.select ?? "") ? ctx.select.slice(1) : ctx.target?.id === "main" && "main";
+    if (part) return text.includes(`id="${part}"`);
     return text.trim() !== "" && !/<html/i.test(text);
   };
   const unfit = new WeakSet();

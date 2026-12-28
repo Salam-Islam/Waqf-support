@@ -5,12 +5,16 @@ mod access_log;
 mod add_passkey;
 mod address;
 mod admin_audit;
+mod admin_bot_rules;
 mod admin_catalogue;
 mod admin_emails;
 mod admin_gaps;
+mod admin_home;
 mod admin_organisation;
+mod admin_public;
 mod admin_routing;
 mod admin_rules;
+mod admin_sending;
 mod admin_settings;
 mod admin_tags;
 mod admin_tags_edit;
@@ -23,14 +27,18 @@ mod bot_back;
 mod bot_canvas;
 mod bot_cards;
 mod bot_changes;
+mod bot_chart;
 mod bot_choices;
 mod bot_discarded;
 mod bot_due;
 mod bot_editor;
 mod bot_entries;
 mod bot_entry;
+mod bot_events;
 mod bot_faults;
 mod bot_fields;
+mod bot_figures;
+mod bot_fix;
 mod bot_flows;
 mod bot_gesture;
 mod bot_history;
@@ -144,9 +152,10 @@ use webauthn_rs::prelude::{Url, Webauthn, WebauthnBuilder};
 use crate::inbox::Nav;
 
 pub use clock::SystemClock;
-pub use contact_form::{ContactForm, ContactFormError, PrivacyUrls};
+pub use contact_form::{ContactForm, ContactFormError, FormGround, PrivacyUrls};
+pub use domain::public_site::HelpCenter;
 pub use i18n::I18nError;
-pub use settings::{BotSource, CsrfKey, HelpCenter, IpHashKey, PublicOrigin, Settings, SettingsError};
+pub use settings::{BotSource, CsrfKey, IpHashKey, PublicOrigin, Settings, SettingsError};
 
 /// En-têtes posés sur **toutes** les réponses, valeurs exactes de SECURITY §5.
 const SECURITY_HEADERS: [(&str, &str); 7] = [
@@ -212,12 +221,30 @@ struct AppState {
     exports: Arc<rate_limit::RateLimiter<domain::AgentId>>,
     /// Centre d'aide public (P4-T2a) : réglage, limites par IP, rendus gardés.
     help: Arc<help_media::Help>,
-    /// Formulaire de contact public (P3-T1d) ; éteint, ses adresses répondent 404.
-    contact_form: Option<Arc<contact_form::Desk>>,
+    /// Formulaire de contact public (P3-T1d) ; éteint, ses adresses répondent 404 (`AppState::desk`).
+    door: Arc<contact_form::Door>,
     /// Bot public (P5-T4) ; sans lui, son adresse mène au formulaire.
     bot: Option<bot_page::Source>,
     /// Quand la mise en ligne du bot demande l'accord d'une deuxième personne (P5-T6e).
     bot_second: SecondPersonPolicy,
+}
+
+impl AppState {
+    /// L'état du centre d'aide : celui de l'écran, sinon celui du serveur.
+    fn help_center(&self) -> HelpCenter {
+        let site = self.service.site();
+        if site.unread { HelpCenter::Off } else { site.help.unwrap_or(self.help.server) }
+    }
+
+    /// Le formulaire de contact, s'il est ouvert. Sans accusés de réception, personne ne saurait que sa demande est arrivée :
+    /// il est fermé.
+    fn desk(&self) -> Option<Arc<contact_form::Desk>> {
+        if self.can_open_form() { self.door.desk(&self.service.site()) } else { None }
+    }
+
+    fn can_open_form(&self) -> bool {
+        self.door.can_open() && (self.service.ground().is_none() || self.service.outgoing().acks())
+    }
 }
 
 /// Ce que l'application sert en plus ; par défaut, rien de tout cela.
@@ -231,6 +258,8 @@ pub struct Options {
     pub help: HelpCenter,
     /// Formulaire de contact public (P3-T1d), éteint sauf réglage.
     pub contact_form: Option<ContactForm>,
+    /// Ce qu'il faut pour l'ouvrir à l'écran (P2-T37a) ; absent, celui de `contact_form`.
+    pub form_ground: Option<FormGround>,
     /// Bot public (P5-T4), éteint sauf réglage ; il n'est servi qu'avec le formulaire.
     pub bot: BotSource,
     /// Accord d'une deuxième personne avant de mettre le bot en ligne (P5-T6e) ; changements à risque sauf réglage.
@@ -251,7 +280,8 @@ pub enum RouterError {
     ExampleBot,
 }
 
-/// Partie WebAuthn (ADR 0008) : l'identifiant de la partie de confiance est le nom d'hôte de l'origine publique.
+/// Partie WebAuthn (ADR 0008) : l'identifiant de la partie de confiance est le nom d'hôte de l'origine publique. Le nom
+/// affiché est remplacé par celui de l'organisation à chaque enrôlement.
 fn webauthn(origin: &PublicOrigin) -> Result<(Webauthn, String), RouterError> {
     let url = Url::parse(origin.as_str()).map_err(|_| RouterError::Webauthn)?;
     let rp_id = url.host_str().ok_or(RouterError::Webauthn)?.to_owned();
@@ -274,6 +304,16 @@ pub fn router_with_reports(
     reports: PgPool,
 ) -> Result<Router, RouterError> {
     let options = Options { reports: Some(reports), ..Options::default() };
+    build(settings, pool, clock, None, Shared::default(), options)
+}
+
+/// L'application web seule, avec ces options (tests).
+pub fn router_with_options(
+    settings: Settings,
+    pool: PgPool,
+    clock: Arc<dyn Clock + Send + Sync>,
+    options: Options,
+) -> Result<Router, RouterError> {
     build(settings, pool, clock, None, Shared::default(), options)
 }
 
@@ -371,8 +411,8 @@ fn build(
     let service = shared.service.unwrap_or_else(|| {
         Live::new(ServiceSettings { sla: settings.sla, cancel: settings.reply_cancel, ..ServiceSettings::default() })
     });
-    let desk = |form| contact_form::Desk::new(form, &settings).map(Arc::new).ok_or(RouterError::ContactForm);
-    let contact_form = options.contact_form.map(desk).transpose()?;
+    let door = contact_form::Door::new(options.contact_form, options.form_ground, &settings);
+    let door = Arc::new(door.ok_or(RouterError::ContactForm)?);
     let bot = match options.bot {
         BotSource::Off => None,
         BotSource::Example => Some(bot_page::Source::example().ok_or(RouterError::ExampleBot)?),
@@ -380,7 +420,7 @@ fn build(
     };
     let state = AppState {
         settings: Arc::new(settings),
-        i18n: Arc::new(i18n::I18n::load()?),
+        i18n: Arc::new(i18n::I18n::load()?.named_by(service.clone())),
         pool,
         clock,
         tasks,
@@ -399,7 +439,7 @@ fn build(
         list_exports: Arc::new(tokio::sync::Semaphore::new(limits::BOT_LIST_EXPORTS_AT_ONCE)),
         reports: options.reports,
         help: Arc::new(help_media::Help::new(options.help)),
-        contact_form,
+        door,
         bot,
         bot_second: options.bot_second,
         kb_previews: Arc::new(tokio::sync::Semaphore::new(limits::ARTICLE_PREVIEWS_MAX)),
@@ -600,6 +640,7 @@ fn build(
         )
         .route("/bot/preview", get(bot_preview::page))
         .route("/bot/choices", get(bot_choices::page))
+        .route("/bot/figures", get(bot_figures::page))
         .route("/bot/history", get(bot_history::list))
         .route("/bot/history/{number}", get(bot_history::version))
         .route("/bot/history/{number}/back", get(bot_back::page))
@@ -620,6 +661,8 @@ fn build(
             "/bot/changes/{part}",
             post(bot_take_back::take).layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)),
         )
+        .route("/bot/fix/{element}", get(bot_fix::page))
+        .route("/bot/fix", post(bot_fix::put).layer(DefaultBodyLimit::max(limits::BOT_PUBLISH_MAX_BYTES)))
         .route("/bot/confirm", post(bot_discarded::confirm).layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)))
         .route(
             "/bot/discarded/{id}",
@@ -739,6 +782,7 @@ fn build(
             "/admin/tags/{id}/restore",
             post(admin_tags::restore).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
         )
+        .route("/admin", get(admin_home::page))
         .route(
             "/admin/settings",
             get(admin_settings::page)
@@ -763,6 +807,17 @@ fn build(
                 .post(admin_organisation::save)
                 .layer(DefaultBodyLimit::max(limits::ORGANISATION_FORM_MAX_BYTES)),
         )
+        .route(
+            "/admin/organisation/tool-name",
+            post(admin_organisation::save_name).layer(DefaultBodyLimit::max(limits::TOOL_NAME_FORM_MAX_BYTES)),
+        )
+        .route("/admin/public", get(admin_public::page))
+        .route("/admin/public/help", post(admin_public::save_help))
+        .route(
+            "/admin/public/form",
+            post(admin_public::save_form).layer(DefaultBodyLimit::max(limits::PUBLIC_FORM_MAX_BYTES)),
+        )
+        .route("/admin/sending", get(admin_sending::page).post(admin_sending::save))
         .route("/admin/settings/signature", post(admin_settings::save_signature))
         .route("/admin/settings/routing", post(admin_settings::save_routing))
         .route("/admin/routing", get(admin_routing::page))
@@ -799,6 +854,13 @@ fn build(
                 .post(admin_settings::save_lasting)
                 .layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
         )
+        .route(
+            "/admin/settings/bot",
+            get(admin_bot_rules::confirm)
+                .post(admin_bot_rules::save)
+                .layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
+        )
+        .route("/admin/settings/bot/cancel", post(admin_bot_rules::cancel))
         .route("/passkeys", get(passkeys::page))
         .route("/passkeys/remove", post(passkeys::remove))
         .route("/recovery-codes", get(renew_codes::page).post(renew_codes::renew))
@@ -855,6 +917,7 @@ fn build(
         .route("/demo", get(contact_page::demo))
         .route("/w/v1/form", get(contact_page::page))
         .route("/w/v1/bot", get(bot_page::page))
+        .route("/w/v1/bot/events", post(bot_events::count))
         .route("/w/v1/button.js", get(contact_page::button))
         .route("/w/v1/challenge", get(contact_form::challenge))
         .route("/w/v1/conversations", post(contact_form::submit))

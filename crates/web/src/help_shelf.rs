@@ -151,7 +151,7 @@ pub(crate) async fn for_widget(
     locale: Locale,
     now: Timestamp,
 ) -> Result<(bool, Vec<Shown>), StatusCode> {
-    let help = state.help.mode != HelpCenter::Off;
+    let help = state.help_center() != HelpCenter::Off;
     let found = state.help.read(&state.pool, move |conn| {
         Box::pin(async move {
             let search =
@@ -184,7 +184,7 @@ fn list_page(
         tr: state.i18n.of_address(locale.as_str()),
         lang: locale.to_string(),
         dir: dir(locale),
-        noindex: state.help.mode != HelpCenter::Public,
+        noindex: state.help_center() != HelpCenter::Public,
         origin: state.settings.public_origin.as_str(),
         path: path(locale),
         languages: found.languages.into_iter().map(|locale| Other::new(locale, path(locale))).collect(),

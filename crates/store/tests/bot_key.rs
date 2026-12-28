@@ -26,7 +26,7 @@ const ADMIN: &str = "0190a8f0-0000-7000-8000-00000000000c";
 const OWNER: &str = "0190a8f0-0000-7000-8000-00000000000d";
 const R1: &str = "0193b5f0-0000-7000-8000-0000000000a1";
 const NOW: i64 = 1_796_205_600_000_000;
-/// `BOT_KEY_LOCKOUT` en microsecondes.
+/// Le blocage par défaut, en microsecondes.
 const DAY: i64 = 86_400_000_000;
 const TOKEN: [u8; 32] = [7; 32];
 const SESSION: [u8; 32] = [9; 32];
@@ -163,7 +163,9 @@ async fn resume(pool: &PgPool) -> R<Result<Live, BotStoreError>> {
     let session = SessionHash::of_token(&SESSION);
     let key = BotKey { session: &session, token: &TOKEN };
     let mut conn = pool.acquire().await?;
-    Ok(bot_live::resume(&mut conn, None, &by, (key, seen(pool).await?), &allowed()?, at(NOW)?).await)
+    let (allowed, second) = (allowed()?, SecondPersonPolicy::Risky);
+    let rules = Rules { allowed: &allowed, second };
+    Ok(bot_live::resume(&mut conn, None, &by, (key, seen(pool).await?), rules, at(NOW)?).await)
 }
 
 async fn confirm(pool: &PgPool, agent: &str, mark: i64, seen: u64, when: i64) -> R<Result<(), BotStoreError>> {
@@ -493,5 +495,37 @@ async fn ac_p5_t6_lock_end_is_the_first_minute_that_works() -> R {
     sqlx::query(add).bind(NOW).execute(&pool).await?;
     assert!(bot_key::locked_until(&mut conn, agent, at(NOW + DAY - 1)?).await?.is_some());
     assert_eq!(bot_key::locked_until(&mut conn, agent, at(NOW + DAY)?).await?, None);
+    Ok(())
+}
+
+/// P5-T17 : la durée réglée remplace les 24 heures pour chaque geste et pour l'heure affichée, à la microseconde près ; une
+/// durée plus courte qui attend ne vaut qu'à sa date.
+#[tokio::test]
+async fn ac_p5_t17_lockout_follows_the_setting() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let agent = AgentId::parse(KB)?;
+    let hour = DAY / 24;
+    let changed = "UPDATE agents SET security_changed_at = to_timestamp(0) + $1 * interval '1 microsecond'";
+    let mut conn = pool.acquire().await?;
+    for hours in [2, 72] {
+        sqlx::query("UPDATE service_settings SET bot_lockout_hours = $1, bot_second_person = 'risky'")
+            .bind(i32::try_from(hours)?)
+            .execute(&pool)
+            .await?;
+        sqlx::query(changed).bind(NOW - hours * hour + 1).execute(&pool).await?;
+        assert_eq!(probe(&pool, KB, NOW).await?, BotStoreError::KeyLocked, "{hours} h");
+        assert!(bot_key::locked_until(&mut conn, agent, at(NOW)?).await?.is_some());
+        sqlx::query(changed).bind(NOW - hours * hour).execute(&pool).await?;
+        assert_eq!(probe(&pool, KB, NOW).await?, BotStoreError::Conflict, "{hours} h");
+        assert_eq!(bot_key::locked_until(&mut conn, agent, at(NOW)?).await?, None);
+    }
+    sqlx::query(changed).bind(NOW - hour).execute(&pool).await?;
+    let next = "UPDATE service_settings SET bot_next_lockout_hours = 1, bot_next_second_person = 'risky',
+                       bot_next_at = to_timestamp(0) + $1 * interval '1 microsecond'";
+    sqlx::query(next).bind(NOW + 1).execute(&pool).await?;
+    assert_eq!(probe(&pool, KB, NOW).await?, BotStoreError::KeyLocked);
+    sqlx::query(next).bind(NOW).execute(&pool).await?;
+    assert_eq!(probe(&pool, KB, NOW).await?, BotStoreError::Conflict);
     Ok(())
 }

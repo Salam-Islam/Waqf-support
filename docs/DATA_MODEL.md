@@ -72,7 +72,7 @@ CREATE TABLE agents (
     CHECK (cardinality(muted_notices) <= 4 AND muted_notices <@ ARRAY['conversation_mentioned',
       'conversation_assigned', 'conversation_reply_failed', 'conversation_sla_warning']),
   -- P5-T3c (0133, G6) : création, clé d'accès ajoutée, code de secours utilisé, rôle changé ou droit en plus coché ;
-  -- bloque 24 heures les gestes du bot à clé d'accès (store::bot_key). N'avance que vers l'avant.
+  -- bloque les gestes du bot à clé d'accès (store::bot_key). N'avance que vers l'avant.
   security_changed_at timestamptz NOT NULL DEFAULT now(),
   bot_stopped_at timestamptz   -- P5-T3c (0134, V4) : dernier arrêt du bot par ce compte ; le suivant en 24 h exige sa clé
 );
@@ -738,7 +738,7 @@ CREATE TABLE team_settings (
 -- État : Existe (migration 0110, P2-T8a, `store::service_settings`). Réglages changés depuis l'application : une ligne unique,
 -- deux groupes. Un groupe est entier ou NULL (jamais enregistré : les valeurs de la configuration du serveur valent).
 -- Bornes en CHECK, les mêmes que `domain::service_settings`. Chaque valeur changée laisse une ligne d'audit `settings.changed`
--- (nom du réglage, ancienne et nouvelle valeur). app_rw : SELECT, UPDATE de tout sauf `singleton`. app_ro : aucun droit.
+-- (nom du réglage, ancienne et nouvelle valeur ; protections du bot : `waits`, ou `cancelled` pour une annulation). app_rw : SELECT, UPDATE de tout sauf `singleton`. app_ro : aucun droit.
 CREATE TABLE service_settings (
   singleton          boolean PRIMARY KEY DEFAULT true CHECK (singleton),
   everyday_version   bigint NOT NULL DEFAULT 0,      -- refuse l'enregistrement d'une page périmée
@@ -751,11 +751,29 @@ CREATE TABLE service_settings (
   sent_file_days     integer,                        -- 0 : jamais ; sinon 90 à 3 650
   -- Signature des réponses (migration 0120, P2-T32b), dans le quotidien mais avec sa propre version. Domaine
   -- `signature_text` : 1 à 300 caractères, 4 lignes au plus, ni ligne vide ni espace aux bords, ni contrôle (hors saut de
-  -- ligne) ni marque bidirectionnelle. NULL : « Waqf Support ». Au journal : le nom du réglage, jamais le texte.
+  -- ligne) ni marque bidirectionnelle. NULL : le nom de l'outil. Au journal : le nom du réglage, jamais le texte.
   signature_version  bigint NOT NULL DEFAULT 0,
   signature_fr       signature_text,
   signature_ar       signature_text,
   signature_en       signature_text,
+  -- Nom de l'outil (migration 0154, P2-T35a), avec sa propre version. NULL : « Waqf Support ». Journal : jamais le texte.
+  tool_version       bigint NOT NULL DEFAULT 0,
+  tool_name          organisation_line,              -- 40 caractères au plus ; le domaine refuse aussi les invisibles
+  -- Ce que le public trouve (migrations 0155 et 0157, P2-T37a). Version 0 : jamais enregistré, la configuration du serveur vaut.
+  -- Journal : `help_center` ou `contact_form`, état avant et après, et le nom de ce qui change (`mailbox`, `sites`, `disposable`), jamais un site ni un domaine.
+  help_version       bigint NOT NULL DEFAULT 0,
+  help_center        text,                           -- off, preview ou public ; NULL avec la version 0
+  form_version       bigint NOT NULL DEFAULT 0,
+  form_on            boolean NOT NULL DEFAULT false, -- exige `form_mailbox`
+  form_sites         text[] NOT NULL DEFAULT '{}',   -- origines, 20 au plus, sans joker (elles vont dans une CSP)
+  form_disposable    text[] NOT NULL DEFAULT '{}',   -- domaines, 10 000 au plus
+  form_mailbox       uuid REFERENCES mailboxes (id), -- envoie l'accusé et les réponses
+  -- Ce que l'outil envoie (migration 0158, P2-T37b). Version 0 : jamais enregistré, la configuration du serveur vaut.
+  -- Journal : `mail_sending` et `mail_canary`, état avant et après.
+  mail_version       bigint NOT NULL DEFAULT 0,
+  mail_sending       text,                           -- off, replies ou replies_acks ; NULL avec la version 0
+  mail_canary        boolean NOT NULL DEFAULT false,
+  mail_origin        text,                           -- adresse publique où c'est décidé ; ailleurs, rien ne part
   routing_on         boolean NOT NULL DEFAULT true,  -- répartition des nouvelles demandes (migration 0121, P1-T13d)
   -- Association (migration 0122, P2-T34), imprimée dans la politique publique ; entière ou NULL, avec sa propre version.
   -- Domaine `organisation_line` : 1 à 120 caractères, une ligne, mêmes refus que `signature_text`. Journal : jamais le texte.
@@ -767,7 +785,16 @@ CREATE TABLE service_settings (
   org_mail_host      organisation_line,
   org_backup_days    integer,                        -- 1 à 3 650
   org_outside_eu     boolean,
-  privacy_updated_at timestamptz                     -- dernier changement de l'association ou d'une durée de conservation
+  privacy_updated_at timestamptz,                    -- dernier changement de l'association ou d'une durée de conservation
+  -- Protections de la mise en ligne du bot (migration 0153, P5-T17, `store::bot_rules`), avec leur propre version.
+  bot_version            bigint NOT NULL DEFAULT 0,
+  bot_lockout_hours      integer,                    -- 1 à 168 ; NULL avec le suivant : 24 et le réglage du serveur
+  bot_second_person      text,                       -- always | risky | risky_agents | never
+  -- Assouplissement qui attend : les trois ensemble ou aucun, seulement si les deux précédents sont remplis. Passé
+  -- `bot_next_at`, ces valeurs sont les règles, sans qu'aucune tâche ne réécrive la ligne.
+  bot_next_lockout_hours integer,
+  bot_next_second_person text,
+  bot_next_at            timestamptz
 );
 
 -- État : Existe (migration 0123, P1-T13e, `store::routing`). Règles de répartition des nouvelles demandes, lues dans l'ordre de
@@ -833,6 +860,7 @@ CREATE TABLE outbox (
   settle_checks    smallint NOT NULL DEFAULT 0 CHECK (settle_checks BETWEEN 0 AND 3),  -- 0018 : contrôles d'« Envoyés » déjà faits après un unknown_result (limits::SETTLE_CHECK_DELAYS_SECS)
   recipient        text CHECK (recipient IS NULL OR (length(recipient) <= 254 AND recipient ~ '^[^@[:space:][:cntrl:]<>]+@[^@[:space:][:cntrl:]<>]+$')),
   signatures       text[],                        -- (0120) signatures fr, ar, en figées à la mise en file d'un send_email ; ne changent plus
+  tool_name        text,                          -- (0154) nom de l'outil figé avec elles ; NULL : celui d'origine
                    -- 0026 (G4) : destinataire figé à la mise en file (adresse du contact à cet instant), recopié par un renvoi ; NULL seulement pour les lignes d'avant 0026 et les autres genres (l'envoi retombe alors sur recipient::primary ; repli à retirer une version plus tard). Déclencheur outbox_frozen_columns : genre, message_id et recipient ne changent plus une fois écrits, et recipient ne revient jamais à NULL. Donnée personnelle
   lease_until      timestamptz,                   -- 0024 : bail d'envoi, posé à la réservation, retiré quand une issue est inscrite ; échu sans issue = fin en unknown_result, jamais de renvoi automatique
   created_at       timestamptz NOT NULL DEFAULT now()
@@ -971,6 +999,8 @@ CREATE UNIQUE INDEX messages_one_bulletin_reply ON messages (bulletin_id, conver
 --                 (block|button) et button (rang) pour « text » ; topic n'est plus écrit, à retirer une version plus tard.
 -- 0132 (P5-T3b4b2) : bot_discarded.change admet « language » (langue servie d'un seul côté, dans lang, sans autre cible).
 --                 La mise en ligne garde la marque d'une réponse qu'elle ne montre pas.
+--                 Retirer un sujet (P5-T6b, store::bot_fix, sans migration) ajoute une marque « kind » ; une correction seule garde
+--                 les marques et les gestes en attente. bot_versions.origin : « fix » et « withdraw » servent depuis ce lot.
 -- 0135 (P5-T3c3, V1) : bot_approvals, dernier accord de chaque compte : approver_id PK, content_digest (32 octets),
 --                 approved_at ; vidée à chaque nouvelle version, valable 7 jours (BOT_APPROVAL_VALIDITY). L'accord retenu va
 --                 dans bot_versions.approver_id et à l'audit. agent_sponsors (agent_id, sponsor_id) : qui a invité ce compte,
@@ -1005,6 +1035,11 @@ CREATE UNIQUE INDEX messages_one_bulletin_reply ON messages (bulletin_id, conver
 --                 (fixed, up_to_date, duplicate, intended), settled_by, settled_at, écrits ensemble une seule fois [DOM]. Unique par bloc,
 --                 auteur, motif et langue tant qu'il est ouvert. [DOM] 200 ouverts au plus, dont 50 par auteur. Conservation (`bot_reports::purge`, tâche
 --                 `purge_acces`) : supprimé 366 jours après la suite donnée. app_ro : aucun droit.
+-- 0151 (P5-T8a, `store::bot_stats`) : bot_stats_daily, chiffres anonymes du bot : (day en UTC, version → bot_versions, lang, channel (site,
+--                 app), block, event (shown, next, solved, team, listed)) PK, count. Aucune autre colonne sans revoir la politique de
+--                 confidentialité. [DOM] 5 000 au plus par ligne. Conservation (`bot_stats::purge`, tâche `purge_acces`) : 757 jours.
+--                 app_rw : SELECT, INSERT, DELETE, UPDATE (count). app_ro : aucun droit. Lue par `bot_stats::figures` (P5-T8b1), avec
+--                 les imports du journal d'audit : ceux-ci séparent les numérotations des blocs.
 -- 0149 (P5-T7, `store::bot_layout`) : bot_layout, blocs déplacés à la main dans le dessin des changements en attente : block (numéro)
 --                 PK, x, y (écart avec la place calculée, pixels, sens de lecture ; ±20 000, pas tous deux nuls). Sans ligne : place
 --                 calculée. Hors empreinte, révision et journal. Lignes de blocs retirés gardées pour « Annuler », ôtées au-delà de
@@ -1235,6 +1270,7 @@ l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse
 | `ai_runs`, `ai_feedback` | `output_redacted` et `comment` à NULL pour les conversations du contact |
 | `kb_feedback` | non concerné (anonyme) |
 | `bot_layout` | non concerné : place des blocs du bot dans le dessin, sans lien avec une personne |
+| `bot_stats_daily` | non concerné : des nombres par jour, sans lien avec une personne |
 | `bot_reports` | non concerné : textes de l'équipe sur le bot, sans lien avec un contact (règle d'écriture dite sous le champ, aucun contrôle automatique) ; supprimés un an après la suite donnée |
 | `articles`, `article_versions` | non concernés : textes de l'équipe, sans donnée d'un contact (règle d'écriture, aucun contrôle automatique) |
 | `inbound_emails` | **Fait (0027 pour l'exploitation, 0091 pour l'application ; `inbound_outcomes.sender_sha256` de ses adresses remis à NULL)** : ligne gardée (aucune donnée personnelle, elle empêche de ressusciter l'email à une relecture de la boîte) et marquée dans `inbound_purges`. Bruts retrouvés : ceux des conversations du contact, ceux des messages qu'il a écrits ailleurs, et ceux (refusés, doublons, en échec) dont l'expéditeur a l'une de ses adresses (`sender_sha256`). Lancée application arrêtée, refus tant qu'un brut attend son traitement ; par l'application, refus tant qu'un email attend dans une boîte activée, quelle qu'elle soit (sauf rejeu de la liste : seulement les boîtes de ses demandes), et un email purgé pendant son traitement ne crée rien. Limites : un brut dont le `From` ou le fichier était illisible au traitement, un brut mis en échec sans être relu (P1-T18c), ou venu d'une adresse retirée de la fiche, ne se retrouve pas par l'adresse |

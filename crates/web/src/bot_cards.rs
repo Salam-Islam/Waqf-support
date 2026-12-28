@@ -37,7 +37,7 @@ pub(crate) async fn cards(state: &AppState, screens: Option<&Screens>, locale: &
     let ids: BTreeSet<ArticleId> =
         said.filter_map(|said| if let Said::Article(id) = said { Some(*id) } else { None }).collect();
     let Ok(locale) = Locale::parse(locale) else { return Arc::default() };
-    if ids.is_empty() || state.help.mode == HelpCenter::Off {
+    if ids.is_empty() || state.help_center() == HelpCenter::Off {
         return Arc::default();
     }
     let read = tokio::time::timeout(limits::WIDGET_HOME_WAIT, fresh(state, ids, locale)).await;
