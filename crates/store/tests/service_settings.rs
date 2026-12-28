@@ -7,7 +7,8 @@ use domain::authz::{
     CanChangeSensitiveSettings, CanChangeSettings, can_change_sensitive_settings, can_change_settings,
 };
 use domain::organisation::{Organisation, Typed};
-use domain::public_site::{FormSettings, FormState};
+use domain::outgoing::{Ground, Outgoing, Sending};
+use domain::public_site::{FormSettings, FormState, HelpCenter};
 use domain::retention::{RetentionMode, RetentionPolicy};
 use domain::routing::Routing;
 use domain::service_settings::{Everyday, Lasting, ServiceSettings};
@@ -657,5 +658,54 @@ async fn ac_p2_t37_open_form_and_policy_go_together() -> R {
     service_settings::save_contact_form(&mut conn, caps, &live, (&elsewhere, form(false)?), 1).await?;
     let open = service_settings::save_contact_form(&mut conn, caps, &live, (&elsewhere, form(true)?), 2).await?;
     assert_eq!(open, Saved::Changed);
+    Ok(())
+}
+
+/// P2-T37b : la base refuse un état d'envoi inconnu, ou décidé sans dire pour quelle installation.
+#[tokio::test]
+async fn ac_p2_t37_database_refuses_bad_sending() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let update = async |set: &str| {
+        sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE service_settings SET {set}"))).execute(&pool).await
+    };
+    for bad in [
+        "mail_canary = true",
+        "mail_version = 1",
+        "mail_version = 1, mail_sending = 'replies'",
+        "mail_version = 1, mail_origin = 'https://a.example.org'",
+        "mail_version = 1, mail_sending = 'on', mail_origin = 'https://a.example.org'",
+        "mail_version = 1, mail_sending = 'off', mail_origin = ''",
+    ] {
+        assert_eq!(sqlstate(update(bad).await)?.as_deref(), Some(CHECK_VIOLATION), "{bad}");
+    }
+    update(
+        "mail_version = 1, mail_sending = 'replies_acks', mail_canary = true, mail_origin = 'https://a.example.org'",
+    )
+    .await?;
+    Ok(())
+}
+
+/// P2-T37b : base muette au démarrage, rien ne part avant la première lecture, même si le fichier envoie ; et un processus qui
+/// ne sait rien du serveur n'envoie rien.
+#[tokio::test]
+async fn ac_p2_t37_nothing_leaves_before_the_first_read() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let start = Outgoing { sending: Sending::RepliesAndAcks, canary: true };
+    let ground = Ground { start, lock: None, origin: "https://a.example.org".to_owned() };
+    let live = Live::new(ServiceSettings::default()).with_ground(ground);
+    assert_eq!(live.outgoing(), start);
+    live.hold();
+    assert_eq!(live.outgoing(), Outgoing::default());
+    // Enregistrer « Site public » ne lit pas l'envoi : il attend toujours.
+    let mut conn = pool.acquire().await?;
+    owner(&pool).await?;
+    let cap = everyday_cap()?;
+    let modes = (HelpCenter::Off, HelpCenter::Preview);
+    service_settings::save_help_center(&mut conn, (&cap, None), &live, modes, 0).await?;
+    assert_eq!(live.outgoing(), Outgoing::default());
+    assert!(live.is_held() && !live.serves_team());
+    live.reload(&pool).await?;
+    assert_eq!(live.outgoing(), start);
+    assert_eq!(Live::new(ServiceSettings::default()).outgoing(), Outgoing::default());
     Ok(())
 }

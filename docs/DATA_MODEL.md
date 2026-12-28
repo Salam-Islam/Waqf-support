@@ -765,6 +765,12 @@ CREATE TABLE service_settings (
   form_sites         text[] NOT NULL DEFAULT '{}',   -- origines, 20 au plus, sans joker (elles vont dans une CSP)
   form_disposable    text[] NOT NULL DEFAULT '{}',   -- domaines, 10 000 au plus
   form_mailbox       uuid REFERENCES mailboxes (id), -- envoie l'accusé et les réponses
+  -- Ce que l'outil envoie (migration 0158, P2-T37b). Version 0 : jamais enregistré, la configuration du serveur vaut.
+  -- Journal : `mail_sending` et `mail_canary`, état avant et après.
+  mail_version       bigint NOT NULL DEFAULT 0,
+  mail_sending       text,                           -- off, replies ou replies_acks ; NULL avec la version 0
+  mail_canary        boolean NOT NULL DEFAULT false,
+  mail_origin        text,                           -- adresse publique où c'est décidé ; ailleurs, rien ne part
   routing_on         boolean NOT NULL DEFAULT true,  -- répartition des nouvelles demandes (migration 0121, P1-T13d)
   -- Association (migration 0122, P2-T34), imprimée dans la politique publique ; entière ou NULL, avec sa propre version.
   -- Domaine `organisation_line` : 1 à 120 caractères, une ligne, mêmes refus que `signature_text`. Journal : jamais le texte.

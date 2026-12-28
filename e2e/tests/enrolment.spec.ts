@@ -6927,8 +6927,8 @@ test("ac_p2_t37_public_page_e2e", async ({ browser }, info) => {
   // P2-T37a (F-ADMIN-1) : la page « Site public », au clavier. Un enregistrement ne remplace que sa partie : la saisie de l'autre
   // reste. Ce serveur n'envoie pas d'accusés : la page dit pourquoi le formulaire ne s'ouvre pas.
   const words = {
-    fr: { title: "Site public", saved: "Réglages enregistrés.", refused: "Domaine refusé : pas un domaine", acks: "éteints sur le serveur" },
-    ar: { title: "الموقع العام", saved: "حُفظت الإعدادات.", refused: "نطاق مرفوض", acks: "متوقفة على الخادم" },
+    fr: { title: "Site public", saved: "Réglages enregistrés.", refused: "Domaine refusé : pas un domaine", acks: "accusés de réception sont éteints" },
+    ar: { title: "الموقع العام", saved: "حُفظت الإعدادات.", refused: "نطاق مرفوض", acks: "متوقفة" },
   } as const;
   for (const [language, colorScheme, width] of [
     ["fr", "light", 1280], ["ar", "dark", 1280], ["fr", "dark", 390], ["ar", "light", 390],

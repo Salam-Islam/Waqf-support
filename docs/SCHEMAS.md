@@ -251,12 +251,12 @@ flowchart TB
 | `controle_file` | avec `traitement` | au démarrage puis une fois par jour, compare la file `inbound_queue` au registre et remet en file un email stocké depuis plus d'une heure qu'elle aurait perdu (ligne `ERROR`) |
 | `purge_brouillons` | toujours, avec `reveil` | oublie les brouillons de réponse non enregistrés depuis 30 jours |
 | `purge_acces` | toujours, avec `reveil` | oublie les sessions finies (sauf la dernière de chaque compte) et les invitations expirées depuis 30 jours ; l'email d'une entrée de liste 24 mois après l'envoi, une entrée faite ou écartée 36 mois après (P5-T16a) ; un signalement du bot un an après la suite donnée (P5-T5d) |
-| `envoi` | si `send_replies = true` | envoie les annonces d'équipe aux membres (EMAIL §4.5), puis les réponses en file (§6) ou retient celles des boîtes en marche parallèle ; une boîte injoignable est écartée jusqu'à la fin du passage |
-| `controle_envoyes` | si `send_replies = true` | tranche les envois au résultat inconnu en lisant « Envoyés », puis y dépose la copie des réponses envoyées (`sent_copy = append`) (§6) |
-| `accuses` | si `auto_ack = true` (exige `send_replies`) | envoie les accusés de réception en file (EMAIL §4.2), avec un lien de suivi pour une demande du formulaire (P3-T1c) ; ne touche pas à la demande |
+| `envoi` | sauf verrou (`send_replies = false`, secret absent) ; attend l'écran (P2-T37b) | envoie les annonces d'équipe aux membres (EMAIL §4.5), puis les réponses en file (§6) ou retient celles des boîtes en marche parallèle ; une boîte injoignable est écartée jusqu'à la fin du passage |
+| `controle_envoyes` | comme `envoi`, aussi quand l'écran dit « Rien » | tranche les envois au résultat inconnu en lisant « Envoyés », puis y dépose la copie des réponses envoyées (`sent_copy = append`) (§6) |
+| `accuses` | comme `envoi` ; sans effet tant que les accusés sont éteints | envoie les accusés de réception en file (EMAIL §4.2), avec un lien de suivi pour une demande du formulaire (P3-T1c) ; ne touche pas à la demande |
 | `reveil` | toujours | rouvre les demandes reportées dont l'échéance est passée (§7) ; rend à « Non assignées » celles d'un compte désactivé ou passé observateur |
 | `echeances` | toujours, avec `reveil` | résout les demandes en attente du client depuis 168 h (`auto_resolve_hours`) ; si la clôture est allumée (`service_settings`, sinon `auto_close = true`), ferme les résolues depuis 720 h (`auto_close_hours`) (§7) ; jamais si le contact a écrit depuis ; puis met en file les avis « délai de première réponse proche » (P2-T12a, EMAIL §4.5) ; n'envoie rien elle-même |
-| `canari` | si `canary = true` | chaque boîte s'envoie une sonde ; alerte si elle ne revient pas en 15 min |
+| `canari` | si les secrets des boîtes sont lisibles ; sans effet tant qu'il est éteint | chaque boîte s'envoie une sonde ; alerte si elle ne revient pas en 15 min |
 | `rapprochement` | si les secrets des boîtes sont lisibles (`$CREDENTIALS_DIRECTORY`) | une fois par jour et par boîte, compare la boîte IMAP (lecture seule) au registre des emails reçus ; alerte sur un écart ou un rapport impossible (EMAIL §4.7) |
 | `temps_reel` | toujours | écoute `NOTIFY conv_changed` (demande écrite, email reçu, envoi en échec ou au résultat inconnu) et le diffuse aux flux `/events` des navigateurs (identifiant seul ; « tout relire » après une coupure) ; sans annonce pendant 25 s, vérifie que la base répond encore, sinon change de connexion (ligne `WARN`) |
 | `empreinte_audit` | si `audit_anchor_to` est renseigné (secret `db_ro_password` exigé) | envoie hors du serveur le numéro et l'empreinte de la dernière ligne d'audit |
@@ -922,6 +922,10 @@ erDiagram
     text_array form_sites
     text_array form_disposable
     uuid form_mailbox FK
+    bigint mail_version
+    text mail_sending
+    boolean mail_canary
+    text mail_origin
   }
   routing_rules {
     uuid id PK

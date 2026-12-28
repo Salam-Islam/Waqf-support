@@ -187,7 +187,7 @@ enum ReadError {
 
 /// Ce qui manque au serveur ou à l'association pour ouvrir le formulaire.
 async fn missing(state: &AppState) -> Result<Option<Notice>, RepoError> {
-    if !state.door.can_open() {
+    if !state.can_open_form() {
         return Ok(Some(Notice::Acks));
     }
     let policy = organisation(&mut *state.pool.acquire().await?).await?.organisation.is_some();
@@ -317,7 +317,7 @@ pub(crate) async fn save_form(
         Ok(new) => new,
         Err(notice) => return refuse(notice, typed).await,
     };
-    if new.state.is_open() && !state.door.can_open() {
+    if new.state.is_open() && !state.can_open_form() {
         return refuse(Notice::Acks, typed).await;
     }
     let saved = async {

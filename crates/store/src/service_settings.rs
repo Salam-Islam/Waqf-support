@@ -6,12 +6,13 @@ use std::sync::{Arc, PoisonError, RwLock};
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditValue};
 use domain::authz::{CanChangeSensitiveSettings, CanChangeSettings};
 use domain::organisation::{Organisation, Typed};
+use domain::outgoing::{Chosen, Ground, Outgoing, Sending};
 use domain::public_site::{FormSettings, FormState, HelpCenter};
 use domain::routing::Routing;
 use domain::service_settings::{Everyday, Field, Lasting, ServiceSettings};
 use domain::signature::Signatures;
 use domain::tool_name::ToolName;
-use domain::{AgentId, EmailAddress, Timestamp};
+use domain::{AgentId, EmailAddress, Timestamp, limits};
 use sqlx::{Connection, PgConnection, PgExecutor, PgPool, Postgres, Transaction};
 
 use crate::audit::{self, AuditStoreError};
@@ -25,7 +26,7 @@ pub enum SaveError {
     Stale,
     #[error("ré-authentification manquante, expirée ou déjà utilisée")]
     Reauth,
-    /// Ouvrir au public est un geste du propriétaire (D20).
+    /// Ouvrir au public, ou envoyer plus d'emails, est un geste du propriétaire (D20).
     #[error("réservé au propriétaire")]
     OwnerOnly,
     /// Boîte inconnue, coupée ou en marche parallèle.
@@ -34,6 +35,9 @@ pub enum SaveError {
     /// Le formulaire ouvert mène à la politique que l'outil publie : l'un ne va pas sans l'autre.
     #[error("politique de confidentialité absente ou nécessaire")]
     Policy,
+    /// Le serveur garde l'envoi éteint, ou il lui manque un secret.
+    #[error("envoi verrouillé par le serveur")]
+    Locked,
     #[error(transparent)]
     Repo(#[from] RepoError),
     #[error(transparent)]
@@ -80,7 +84,7 @@ pub struct PublicSite {
     /// Partagé : sa liste de domaines peut être longue.
     pub form: Option<Arc<FormSettings>>,
     pub form_version: i64,
-    /// Base muette depuis le démarrage (`Live::hold_public`) : ce qui est enregistré n'est pas encore connu.
+    /// Base muette depuis le démarrage (`Live::hold`) : ce qui est enregistré n'est pas encore connu.
     pub unread: bool,
 }
 
@@ -93,6 +97,15 @@ pub struct ServerForm {
     pub our_policy: bool,
 }
 
+/// L'envoi en mémoire (P2-T37b).
+#[derive(Debug, Default)]
+struct Mail {
+    decided: Option<Chosen>,
+    version: i64,
+    /// Base muette au démarrage : rien ne part avant sa première lecture.
+    unread: bool,
+}
+
 /// Réglages en mémoire, partagés par les tâches et les écrans. `reload` les relit en base ; la tâche `echeances` le fait à
 /// chaque passage (une minute), un enregistrement les publie tout de suite.
 #[derive(Debug, Clone)]
@@ -103,6 +116,9 @@ pub struct Live {
     /// Le nom de l'outil et sa version.
     tool: Arc<RwLock<(ToolName, i64)>>,
     site: Arc<RwLock<PublicSite>>,
+    /// Ce que le serveur dit de l'envoi (P2-T37b) ; `None` : ce processus n'envoie rien.
+    ground: Option<Arc<Ground>>,
+    mail: Arc<RwLock<Mail>>,
 }
 
 impl Live {
@@ -113,6 +129,48 @@ impl Live {
             current: Arc::new(RwLock::new(Loaded { settings: server, versions: (0, 0) })),
             tool: Arc::default(),
             site: Arc::default(),
+            ground: None,
+            mail: Arc::default(),
+        }
+    }
+
+    #[must_use]
+    pub fn with_ground(self, ground: Ground) -> Self {
+        Self { ground: Some(Arc::new(ground)), ..self }
+    }
+
+    #[must_use]
+    pub fn ground(&self) -> Option<&Ground> {
+        self.ground.as_deref()
+    }
+
+    /// L'envoi tel qu'enregistré, et sa version.
+    #[must_use]
+    pub fn decided(&self) -> (Option<Chosen>, i64) {
+        let mail = self.mail.read().unwrap_or_else(PoisonError::into_inner);
+        (mail.decided.clone(), mail.version)
+    }
+
+    /// Ce que l'outil envoie en ce moment ; rien tant que la base n'a pas été lue (`hold`).
+    #[must_use]
+    pub fn outgoing(&self) -> Outgoing {
+        match self.ground() {
+            Some(ground) if !self.is_held() => ground.in_force(self.decided().0.as_ref()),
+            _ => Outgoing::default(),
+        }
+    }
+
+    /// Les annonces à l'équipe et le contrôle des envois tournent-ils ? (`Ground::serves_team`)
+    #[must_use]
+    pub fn serves_team(&self) -> bool {
+        !self.is_held() && self.ground().is_some_and(|ground| ground.serves_team(self.decided().0.as_ref()))
+    }
+
+    /// Comme `publish`, pour l'envoi.
+    fn publish_mail(&self, decided: Option<Chosen>, version: i64) {
+        let mut current = self.mail.write().unwrap_or_else(PoisonError::into_inner);
+        if version >= current.version {
+            *current = Mail { decided, version, unread: false };
         }
     }
 
@@ -151,9 +209,16 @@ impl Live {
         self.site.read().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
-    /// Au démarrage, base muette : rien ne s'ouvre au public avant la première lecture réussie.
-    pub fn hold_public(&self) {
+    /// Au démarrage, base muette : rien ne s'ouvre au public et rien ne part avant la première lecture réussie.
+    pub fn hold(&self) {
         self.site.write().unwrap_or_else(PoisonError::into_inner).unread = true;
+        self.mail.write().unwrap_or_else(PoisonError::into_inner).unread = true;
+    }
+
+    /// L'envoi attend encore sa première lecture.
+    #[must_use]
+    pub fn is_held(&self) -> bool {
+        self.mail.read().unwrap_or_else(PoisonError::into_inner).unread
     }
 
     /// Comme `publish`, groupe par groupe.
@@ -170,6 +235,8 @@ impl Live {
 
     /// Relit la base et met en service ce qu'elle porte.
     pub async fn reload(&self, pool: &PgPool) -> Result<Loaded, RepoError> {
+        let (decided, version) = decided(pool).await?;
+        self.publish_mail(decided, version);
         self.publish_site(public_site(&mut *pool.acquire().await?).await?);
         let (name, version) = tool_name(pool).await?;
         self.publish_tool(name, version);
@@ -562,14 +629,13 @@ pub async fn save_contact_form(
     .bind(mailbox)
     .fetch_one(&mut *tx)
     .await?;
-    let word = |open| if open { "on" } else { "off" };
     let changed = [
         ("mailbox", old.state.mailbox() != new.state.mailbox()),
         ("sites", old.sites != new.sites),
         ("disposable", old.disposable != new.disposable),
     ];
     let changed: Vec<_> = changed.into_iter().filter(|(_, changed)| *changed).map(|(name, _)| name).collect();
-    let states = [word(old.state.is_open()), word(new.state.is_open())];
+    let states = [on_off(old.state.is_open()), on_off(new.state.is_open())];
     append_switch(&mut tx, cap.agent(), "contact_form", states, &changed).await?;
     tx.commit().await?;
     site.form = Some(Arc::new(new));
@@ -591,6 +657,95 @@ async fn form_mailbox(
     .fetch_optional(conn)
     .await?;
     Ok(id)
+}
+
+/// Ce qui est enregistré de l'envoi des emails (P2-T37b), et la version de ce groupe.
+async fn decided(db: impl PgExecutor<'_>) -> Result<(Option<Chosen>, i64), RepoError> {
+    let (sending, canary, origin, version): (Option<String>, bool, Option<String>, i64) =
+        sqlx::query_as("SELECT mail_sending, mail_canary, mail_origin, mail_version FROM service_settings")
+            .fetch_one(db)
+            .await?;
+    let sending = sending.map(|mode| Sending::parse(&mode).ok_or(RepoError::Corrupt)).transpose()?;
+    let outgoing = sending.map(|sending| Outgoing { sending, canary });
+    Ok((outgoing.zip(origin).map(|(outgoing, origin)| Chosen { outgoing, origin }), version))
+}
+
+/// Enregistre ce que l'outil envoie, si la page montrait encore la version en vigueur (`seen`), et le met en service. Envoyer
+/// plus demande le propriétaire (`owner`), y compris pour confirmer à une nouvelle adresse, même « rien » : les annonces à
+/// l'équipe partiraient. Sous un verrou, ce qui était choisi pour les personnes est gardé.
+pub async fn save_outgoing(
+    conn: &mut PgConnection,
+    (cap, owner): (&CanChangeSettings, Option<&CanChangeSensitiveSettings>),
+    live: &Live,
+    new: Outgoing,
+    seen: i64,
+) -> Result<Saved, SaveError> {
+    let ground = live.ground().ok_or(SaveError::Locked)?;
+    let mut tx = conn.begin().await?;
+    sqlx::query("SELECT 1 FROM service_settings FOR UPDATE").execute(&mut *tx).await?;
+    let (stored, version) = decided(&mut *tx).await?;
+    if version != seen {
+        return Err(SaveError::Stale);
+    }
+    let mut decided = Chosen { outgoing: new, origin: ground.origin.clone() };
+    if ground.in_force(Some(&decided)) != new {
+        return Err(SaveError::Locked);
+    }
+    if let Some(kept) = stored.as_ref().filter(|kept| ground.lock.is_some() && !ground.is_elsewhere(Some(kept))) {
+        decided.outgoing.sending = kept.outgoing.sending;
+    }
+    if stored.as_ref() == Some(&decided) {
+        return Ok(Saved::Unchanged);
+    }
+    let old = ground.in_force(stored.as_ref());
+    let team = ground.serves_team(Some(&decided)) && !ground.serves_team(stored.as_ref());
+    if (team || new.sends_more_than(old)) && owner.is_none() {
+        return Err(SaveError::OwnerOnly);
+    }
+    let version: i64 = sqlx::query_scalar(
+        "UPDATE service_settings SET mail_version = mail_version + 1, mail_sending = $1, mail_canary = $2, mail_origin = $3
+         RETURNING mail_version",
+    )
+    .bind(decided.outgoing.sending.as_str())
+    .bind(new.canary)
+    .bind(&decided.origin)
+    .fetch_one(&mut *tx)
+    .await?;
+    if new.sending != old.sending || new.canary == old.canary {
+        append_switch(&mut tx, cap.agent(), "mail_sending", [old.sending.as_str(), new.sending.as_str()], &[]).await?;
+    }
+    if new.canary != old.canary {
+        append_switch(&mut tx, cap.agent(), "mail_canary", [on_off(old.canary), on_off(new.canary)], &[]).await?;
+    }
+    tx.commit().await?;
+    live.publish_mail(Some(decided), version);
+    Ok(Saved::Changed)
+}
+
+/// Emails qui partiraient dès l'envoi allumé : les réponses que `send::claim_except` prendrait (une boîte coupée mais
+/// en service pour l'envoi compte aussi), et au plus combien d'annonces à l'équipe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::FromRow)]
+pub struct Waiting {
+    pub replies: i64,
+    pub notices: i64,
+}
+
+pub async fn waiting(db: impl PgExecutor<'_>, now: Timestamp) -> Result<Waiting, RepoError> {
+    let max_age = i64::try_from(limits::NOTICE_MAX_AGE.as_micros()).map_err(|_| RepoError::Corrupt)?;
+    let waiting = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE o.kind = 'send_email' AND b.send_mode = 'live' AND m.delivery = 'queued') AS replies,
+                count(*) FILTER (WHERE o.kind = 'notify_agent'
+                                 AND o.created_at > 'epoch'::timestamptz + $1 * interval '1 microsecond') AS notices
+         FROM outbox o
+         LEFT JOIN messages m ON m.id = o.message_id
+         LEFT JOIN conversations c ON c.id = m.conversation_id
+         LEFT JOIN mailboxes b ON b.id = c.mailbox_id
+         WHERE o.sent_at IS NULL AND o.dead_at IS NULL AND o.cancelled_at IS NULL AND o.lease_until IS NULL",
+    )
+    .bind(now.as_unix_micros().saturating_sub(max_age))
+    .fetch_one(db)
+    .await?;
+    Ok(waiting)
 }
 
 /// L'association (P2-T34), la version de ce groupe, et le jour (UTC) du dernier changement de la politique.
@@ -700,6 +855,10 @@ pub async fn save_routing(conn: &mut PgConnection, cap: &CanChangeSettings, to: 
     append_change(&mut tx, cap.agent(), details).await?;
     tx.commit().await?;
     Ok(Saved::Changed)
+}
+
+fn on_off(on: bool) -> &'static str {
+    if on { "on" } else { "off" }
 }
 
 /// Une ligne pour un interrupteur : son nom, son état avant et après, et le nom de ce qui change d'autre, sans valeur.

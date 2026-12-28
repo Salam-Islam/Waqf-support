@@ -40,7 +40,7 @@
 {% call said(self.said(Part::Form), "erreur-formulaire") %}{% endcall %}
 <p>{{ tr.msg("public-form-intro") }}</p>
 {%- if let Some(why) = missing %}
-<p id="manque">{{ why.text(tr) }}{% if let Notice::Policy = why %} <a href="/admin/organisation#confidentialite">{{ tr.msg("org-policy") }}</a>{% endif %}</p>
+<p id="manque">{{ why.text(tr) }}{% if let Notice::Policy = why %} <a href="/admin/organisation#confidentialite">{{ tr.msg("org-policy") }}</a>{% else if let Notice::Acks = why %} <a href="/admin/sending">{{ tr.msg("sending-title") }}</a>{% endif %}</p>
 {%- endif %}
 <form class="reglages-form" hx-post="/admin/public/form" hx-sync="this:drop" hx-target="#formulaire" hx-select="#formulaire" hx-swap="outerHTML">
 <input type="hidden" name="form_version" value="{{ form.version }}">

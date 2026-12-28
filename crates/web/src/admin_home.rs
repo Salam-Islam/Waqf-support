@@ -7,6 +7,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{Principal, can_change_settings, can_manage_tags, can_manage_team, can_read_audit, can_reception};
 use domain::inbox::neutralize_bidi;
+use domain::outgoing::Sending;
 use domain::routing::Routing;
 use domain::search::{SearchText, Words, normalize};
 use domain::service_settings::{Everyday, Field, Lasting, ServiceSettings};
@@ -134,6 +135,14 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
         HelpCenter::Public => "hub-public",
     };
     let form = if state.desk().is_some() { "hub-on" } else { "hub-off" };
+    let decided = state.service.decided().0;
+    let elsewhere = state.service.ground().is_some_and(|ground| ground.is_elsewhere(decided.as_ref()));
+    let sending = match state.service.outgoing().sending {
+        Sending::Off if elsewhere => "hub-to-confirm",
+        Sending::Off => "hub-off",
+        Sending::Replies => "sending-replies",
+        Sending::RepliesAndAcks => "sending-replies-acks",
+    };
     let active = |count| tr.with("hub-active", count);
     let groups = [
         (
@@ -169,6 +178,7 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
         (
             "hub-emails",
             vec![
+                link(everyday, "/admin/sending", "sending-title", tr.msg(sending)),
                 link(
                     everyday,
                     "/admin/settings#signature",

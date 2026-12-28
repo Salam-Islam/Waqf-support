@@ -13,6 +13,7 @@ mod admin_organisation;
 mod admin_public;
 mod admin_routing;
 mod admin_rules;
+mod admin_sending;
 mod admin_settings;
 mod admin_tags;
 mod admin_tags_edit;
@@ -230,9 +231,14 @@ impl AppState {
         if site.unread { HelpCenter::Off } else { site.help.unwrap_or(self.help.server) }
     }
 
-    /// Le formulaire de contact, s'il est ouvert.
+    /// Le formulaire de contact, s'il est ouvert. Sans accusés de réception, personne ne saurait que sa demande est arrivée :
+    /// il est fermé.
     fn desk(&self) -> Option<Arc<contact_form::Desk>> {
-        self.door.desk(&self.service.site())
+        if self.can_open_form() { self.door.desk(&self.service.site()) } else { None }
+    }
+
+    fn can_open_form(&self) -> bool {
+        self.door.can_open() && (self.service.ground().is_none() || self.service.outgoing().acks())
     }
 }
 
@@ -803,6 +809,7 @@ fn build(
             "/admin/public/form",
             post(admin_public::save_form).layer(DefaultBodyLimit::max(limits::PUBLIC_FORM_MAX_BYTES)),
         )
+        .route("/admin/sending", get(admin_sending::page).post(admin_sending::save))
         .route("/admin/settings/signature", post(admin_settings::save_signature))
         .route("/admin/settings/routing", post(admin_settings::save_routing))
         .route("/admin/routing", get(admin_routing::page))

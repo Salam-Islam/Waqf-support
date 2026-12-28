@@ -2465,6 +2465,7 @@ hub-no-delay = Aucun délai, la réponse part tout de suite
 hub-bot-stopped = Arrêté ou indisponible
 hub-on = Allumé
 hub-off = Éteint
+hub-to-confirm = À confirmer : une autre adresse
 hub-public = Public
 hub-help-preview = Visible, caché des moteurs de recherche
 hub-bot-example = Bot d'exemple
@@ -2500,7 +2501,7 @@ public-mailbox-none = Choisir une boîte
 public-mailbox-out = (hors service)
 public-mailbox-hint = Seules les boîtes en service se proposent.
 public-mailbox-missing = Choisissez une boîte en service : sans elle, personne ne recevrait de réponse.
-public-no-acks = Le formulaire ne peut pas s'ouvrir : les accusés de réception sont éteints sur le serveur.
+public-no-acks = Le formulaire ne peut pas s'ouvrir : les accusés de réception sont éteints.
 public-no-policy = Le formulaire ne peut pas s'ouvrir sans politique de confidentialité à montrer.
 public-sites = Sites qui peuvent montrer le formulaire
 public-sites-hint = Un par ligne, sans chemin : www.example.org. Au plus : { $v }. Vide : seulement son adresse directe.
@@ -2514,3 +2515,34 @@ public-form-save = Enregistrer le formulaire
 public-button = Poser le bouton d'aide sur un site
 public-button-help = Copiez cette ligne dans les pages d'un site de la liste.
 public-form-see = Voir le formulaire
+# Envoi des emails (/admin/sending, P2-T37b)
+sending-title = Envoi des emails
+sending-intro = Ce que l'outil envoie de lui-même et ce que vos réponses envoient. Un changement vaut tout de suite.
+sending-people = Aux personnes qui vous écrivent
+sending-off = Rien : les réponses de l'équipe attendent
+sending-replies = Les réponses de l'équipe
+sending-replies-acks = Les réponses de l'équipe et un accusé de réception
+sending-hint = L'accusé part une fois par nouvelle demande, au plus un par personne et par jour. Sans lui, le formulaire de contact se ferme, les liens de suivi déjà envoyés ne s'ouvrent plus, et les accusés en attente ne partiront plus. « Rien » n'arrête pas les annonces à l'équipe, comme les alertes de sécurité.
+sending-canary = Email canari
+sending-canary-hint = Chaque boîte s'écrit à elle-même une fois par heure ; la surveillance prévient si l'email ne revient pas. Personne d'autre ne le reçoit.
+sending-save = Enregistrer l'envoi
+sending-owner = Seul un propriétaire peut envoyer plus d'emails.
+sending-mode = Choisissez ce qui part aux personnes qui vous écrivent.
+sending-locked = Le serveur ne permet pas cet envoi : rien n'a changé.
+sending-lock-server = L'envoi est éteint sur le serveur, et cet écran ne peut pas l'allumer.
+sending-lock-secrets = Rien ne peut partir : le serveur n'a pas les mots de passe des boîtes.
+sending-lock-reply-key = Les réponses ne peuvent pas partir : il manque au serveur la clé « reply_key ».
+sending-elsewhere = Rien ne part, annonces à l'équipe comprises : l'envoi avait été réglé à une autre adresse de l'outil. Si cette installation est la bonne, un propriétaire l'enregistre à nouveau.
+sending-waiting-none = Aucun email en attente.
+sending-waiting-replies = { $v ->
+    [one] { $v } réponse en attente : elle part dès que l'envoi est allumé.
+   *[other] { $v } réponses en attente : elles partent dès que l'envoi est allumé.
+ }
+sending-waiting-notices = { $v ->
+    [one] Au plus { $v } annonce à l'équipe en attente : elle part dès l'enregistrement par un propriétaire.
+   *[other] Au plus { $v } annonces à l'équipe en attente : elles partent dès l'enregistrement par un propriétaire.
+ }
+sending-gaps = Ce qui manque
+sending-gap-acks = aucun accusé de réception, car l'expéditeur ne peut pas être vérifié (« authserv_id »).
+sending-gap-check = un envoi au résultat inconnu n'est pas cherché dans les messages envoyés (« sent_folder »).
+sending-gaps-hint = Cela se règle sur le serveur, boîte par boîte.
