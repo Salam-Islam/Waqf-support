@@ -123,6 +123,8 @@ pub enum Said {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct View {
+    /// Les blocs montrés ici, dans l'ordre ; ni « C'est réglé » ni le formulaire n'en ont un à eux.
+    pub blocks: Vec<BlockId>,
     /// Messages, liens, vidéos, images et articles traversés pour arriver ici, dans l'ordre.
     pub said: Vec<Said>,
     pub body: Body,
@@ -241,7 +243,8 @@ pub fn screens<'a>(
                 choices.push((Choice::Restart, Go::Screen(0)));
             }
         }
-        let view = View { said, body, choices };
+        let own = if let Screen::Block(at) = screen { Some(at.block) } else { None };
+        let view = View { blocks: passed.into_iter().chain(own).collect(), said, body, choices };
         weight += weigh(&view);
         let images = view.said.iter().filter(|said| matches!(said, Said::Image(..))).count();
         if weight > limits::BOT_TABLE_MAX_BYTES || images > limits::BOT_SCREEN_IMAGES_MAX {

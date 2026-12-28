@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use domain::bot::graph::layout::layout;
+use domain::bot::graph::layout::{Cell, layout};
 use domain::bot::graph::{Block, BlockId, BlockKind, Filing, Flow, FlowId, FlowKind, Graph};
 use domain::bot::{Message, Piece, Texts};
 use domain::conversation::Priority;
@@ -39,6 +39,8 @@ const HEAD_MIDDLE: usize = HEAD / 2;
 const EXIT_BASE: usize = EXIT / 2 - FOOT;
 /// Entre deux liens qui passent au même endroit ; moins s'ils sont nombreux.
 const LANE: usize = 6;
+/// Poids d'un bloc tiré par un lien, face à un bloc que rien ne tire.
+const PULL: i32 = 16;
 /// Au plus, en caractères, ce qu'un renvoi vers un bloc dit de son texte.
 const EXCERPT: usize = 60;
 
@@ -101,6 +103,8 @@ pub(crate) struct Card {
     pub(crate) kept: Offset,
     pub(crate) height: usize,
     pub(crate) icon: &'static str,
+    /// Sa famille, dite aussi par son nom et son icône.
+    pub(crate) tone: &'static str,
     pub(crate) kind: String,
     /// Nom de la réponse que demande une question, ou de la liste où le bloc range.
     pub(crate) name: Option<String>,
@@ -159,6 +163,22 @@ pub(crate) fn face(kind: &BlockKind) -> (&'static str, &'static str) {
         BlockKind::List { .. } => ("list", "canvas-block-list"),
         BlockKind::GoTo { .. } => ("pass", "canvas-block-goto"),
         BlockKind::SubEnd { .. } => ("block-end", "canvas-block-end"),
+    }
+}
+
+/// La famille d'un bloc, sa couleur à l'écran : il dit, il demande, il répond, il passe à l'équipe, ou il range sans rien montrer.
+fn tone(kind: &BlockKind) -> &'static str {
+    match kind {
+        BlockKind::Start { .. } => "debut",
+        BlockKind::Message { .. }
+        | BlockKind::Link { .. }
+        | BlockKind::Video { .. }
+        | BlockKind::Image { .. }
+        | BlockKind::Article { .. } => "dit",
+        BlockKind::Question { .. } | BlockKind::Buttons { .. } => "demande",
+        BlockKind::Answer(_) => "repond",
+        BlockKind::Team | BlockKind::List { .. } => "equipe",
+        BlockKind::Mark { .. } | BlockKind::GoTo { .. } | BlockKind::SubEnd { .. } => "range",
     }
 }
 
@@ -358,6 +378,7 @@ impl<'a> Reader<'a> {
             kept: Offset::default(),
             height,
             icon,
+            tone: tone(kind),
             kind: kind_name,
             name,
             body: body.unwrap_or_default(),
@@ -476,7 +497,107 @@ fn lanes(links: &[&Link], gaps: &[(usize, usize)]) -> BTreeMap<BlockId, usize> {
     out
 }
 
-/// Le parcours dessiné : une colonne par étape, chaque colonne centrée ; puis les blocs déplacés à la main, reliés tout droit.
+/// D'où part la sortie de rang `rank`, depuis le haut du bloc.
+fn port(card: &Card, rank: usize) -> usize {
+    if card.exits.is_empty() { HEAD_MIDDLE } else { card.height + EXIT_BASE - (card.exits.len() - rank) * EXIT }
+}
+
+/// Un bloc et celui d'où l'on y vient d'abord ; à la même hauteur, `drop` pixels séparent leurs bords du haut et le lien est tout droit.
+struct Tie {
+    source: BlockId,
+    target: BlockId,
+    drop: i32,
+    /// D'une colonne à la suivante.
+    near: bool,
+}
+
+/// Le lien principal de chaque bloc : celui de son parent le plus haut, comme `layout` les range.
+fn ties(placed: &[(Cell, Card, &Block)]) -> Vec<Tie> {
+    let mut first: BTreeMap<BlockId, ((usize, usize), Tie)> = BTreeMap::new();
+    let columns: BTreeMap<BlockId, usize> = placed.iter().map(|(cell, _, block)| (block.id, cell.column)).collect();
+    for (cell, card, block) in placed {
+        for (rank, target) in block.kind.exits().into_iter().enumerate() {
+            let Some((target, to)) = target.and_then(|id| Some((id, columns.get(&id)?))) else { continue };
+            let drop = signed(port(card, rank)) - signed(HEAD_MIDDLE);
+            let tie = Tie { source: block.id, target, drop, near: cell.column + 1 == *to };
+            let order = (cell.row, rank);
+            if first.get(&target).is_none_or(|(known, _)| order < *known) {
+                first.insert(target, (order, tie));
+            }
+        }
+    }
+    first.into_values().map(|(_, tie)| tie).collect()
+}
+
+/// Le haut de chaque bloc : une colonne garde son ordre et ses écarts, et chaque bloc va au plus près de ceux auxquels il est relié. Trois
+/// passages : vers les suites, vers le parent, puis encore vers les suites.
+fn align(columns: &[Vec<(BlockId, i32)>], ties: &[Tie]) -> BTreeMap<BlockId, i32> {
+    let mut tops = BTreeMap::new();
+    for column in columns {
+        let mut y = 0;
+        for (id, height) in column {
+            tops.insert(*id, y);
+            y += height + signed(STACK);
+        }
+    }
+    for back in [true, false, true] {
+        let mut order: Vec<_> = columns.iter().collect();
+        if back {
+            order.reverse();
+        }
+        for column in order {
+            let wanted: Vec<Wish> = column
+                .iter()
+                .map(|(id, height)| {
+                    let top = |id: &BlockId| tops.get(id).copied().unwrap_or(0);
+                    let pulls: Vec<i32> = if back {
+                        ties.iter().filter(|t| t.near && t.source == *id).map(|t| top(&t.target) - t.drop).collect()
+                    } else {
+                        ties.iter().filter(|t| t.target == *id).map(|t| top(&t.source) + t.drop).collect()
+                    };
+                    let all = signed(pulls.len());
+                    // Sans lien de ce côté, il reste où il est, mais cède la place aux autres.
+                    let (top, weight) = if all == 0 { (top(id), 1) } else { (pulls.iter().sum::<i32>() / all, PULL) };
+                    Wish { top, weight, height: *height }
+                })
+                .collect();
+            tops.extend(column.iter().map(|(id, _)| *id).zip(stacked(&wanted)));
+        }
+    }
+    tops
+}
+
+/// Le haut que veut un bloc, combien il y tient, et sa taille.
+struct Wish {
+    top: i32,
+    weight: i32,
+    height: i32,
+}
+
+/// Des blocs l'un sous l'autre, dans cet ordre, au plus près de la hauteur que chacun veut : ceux qui se gênent se partagent l'écart.
+fn stacked(wanted: &[Wish]) -> Vec<i32> {
+    // Un groupe de blocs qui se touchent : la somme pesée des hauts voulus, comptés depuis le haut de la colonne, leur poids, leur nombre.
+    let mut groups: Vec<(i32, i32, usize)> = Vec::new();
+    let mut above = 0;
+    for wish in wanted {
+        let mut group = ((wish.top - above) * wish.weight, wish.weight, 1);
+        while let Some((sum, weight, count)) = groups.pop_if(|(sum, weight, _)| *sum / *weight > group.0 / group.1) {
+            group = (group.0 + sum, group.1 + weight, group.2 + count);
+        }
+        groups.push(group);
+        above += wish.height + signed(STACK);
+    }
+    let starts = groups.iter().flat_map(|(sum, weight, count)| std::iter::repeat_n(sum / weight, *count));
+    let mut above = 0;
+    let mut out = Vec::new();
+    for (start, wish) in starts.zip(wanted) {
+        out.push(start + above);
+        above += wish.height + signed(STACK);
+    }
+    out
+}
+
+/// Le parcours dessiné : une colonne par étape, chaque bloc près de ceux auxquels il est relié ; puis les blocs déplacés à la main, reliés tout droit.
 pub(crate) fn draw(reader: &Reader<'_>, faults: &Faults, shades: &Shades, offsets: &Offsets) -> Option<Canvas> {
     let Reader { graph, flow, tr, .. } = reader;
     let mut placed: Vec<_> = layout(graph, flow.id)?
@@ -487,20 +608,21 @@ pub(crate) fn draw(reader: &Reader<'_>, faults: &Faults, shades: &Shades, offset
         })
         .collect();
     placed.sort_by_key(|(cell, ..)| *cell);
-    // Bas de chaque colonne, avant de la centrer.
-    let mut bottoms: BTreeMap<usize, usize> = BTreeMap::new();
-    for (cell, card, _) in &mut placed {
-        let bottom = bottoms.entry(cell.column).or_insert(0);
+    let mut columns: Vec<Vec<(BlockId, i32)>> = Vec::new();
+    for (cell, card, block) in &mut placed {
         card.x = EDGE + cell.column * STEP;
-        card.y = if *bottom == 0 { 0 } else { *bottom + STACK };
-        *bottom = card.y + card.height;
+        columns.resize_with(columns.len().max(cell.column + 1), Vec::new);
+        if let Some(column) = columns.get_mut(cell.column) {
+            column.push((block.id, signed(card.height)));
+        }
     }
-    let tallest = bottoms.values().copied().max().unwrap_or(0);
-    for (cell, card, _) in &mut placed {
-        let bottom = bottoms.get(&cell.column).copied().unwrap_or(tallest);
-        card.y += EDGE + (tallest - bottom) / 2;
+    let tops = align(&columns, &ties(&placed));
+    let least = tops.values().copied().min().unwrap_or(0);
+    for (_, card, block) in &mut placed {
+        card.y = EDGE + unsigned(tops.get(&block.id).copied().unwrap_or(least) - least);
     }
-    let grid = (MARGINS + bottoms.len() * STEP - GAP, tallest + MARGINS);
+    let tallest = placed.iter().map(|(_, card, _)| card.y + card.height).max().unwrap_or(EDGE);
+    let grid = (MARGINS + columns.len() * STEP - GAP, tallest + EDGE);
     let sizes: Vec<_> = placed
         .iter()
         .map(|(_, card, block)| (block.id, (signed(card.x), signed(card.y)), signed(card.height)))
@@ -535,17 +657,13 @@ pub(crate) fn draw(reader: &Reader<'_>, faults: &Faults, shades: &Shades, offset
     for (cell, card, block) in &placed {
         for (rank, target) in block.kind.exits().into_iter().enumerate() {
             let Some((target, &(to, end))) = target.and_then(|id| Some((id, entry.get(&id)?))) else { continue };
-            let y = if card.exits.is_empty() {
-                card.y + HEAD_MIDDLE
-            } else {
-                card.y + card.height + EXIT_BASE - (card.exits.len() - rank) * EXIT
-            };
+            let y = card.y + port(card, rank);
             let path = format!("M{} {}", mirror(card.x + WIDTH), y + sy);
             links.push(Link { source: block.id, out: y - card.y, from: cell.column, to, target, y, end, path });
         }
     }
     // Un lien va toujours vers une colonne suivante (`layout`) ; celles qu'il traverse se passent entre deux blocs.
-    for column in 1..bottoms.len() {
+    for column in 1..columns.len() {
         let blocks = placed.iter().filter(|(cell, ..)| cell.column == column).map(|(_, card, _)| card);
         let mut gaps = Vec::new();
         let mut top = 0;

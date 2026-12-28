@@ -14,7 +14,8 @@
 {% block main_attrs %} class="atelier"{% endblock %}
 {% block main %}
 <header class="page-tete">
-<div>
+<div class="bot-tete">
+<div class="bot-titre">
 <h1>{% if example %}{{ tr.msg("canvas-example-name") }}{% else %}{{ tr.msg("canvas-title") }}{% endif %}</h1>
 <p>{{ says }}</p>
 {%- if vacant %}
@@ -27,49 +28,25 @@
 <p id="commencer-etat" role="status"></p>
 </form>
 {%- endif %}
+</div>
 {%- if follows %}
-<nav class="segments" aria-label="{{ tr.msg("canvas-version") }}">
-{% if live || example %}<span><a href="/bot">{{ tr.msg("canvas-pending") }}</a></span>{% else %}<span class="ici" aria-current="page">{{ tr.msg("canvas-pending") }}</span>{% endif %}
-{% if live %}<span class="ici" aria-current="page">{{ tr.msg("canvas-live") }}</span>{% else %}<span><a href="/bot?version=live">{{ tr.msg("canvas-live") }}</a></span>{% endif %}
+<nav class="bascule" aria-label="{{ tr.msg("canvas-version") }}">
+{% if live || example %}<a href="/bot">{{ tr.msg("canvas-pending") }}</a>{% else %}<span class="ici" aria-current="page">{{ tr.msg("canvas-pending") }}</span>{% endif %}
+{% if live %}<span class="ici" aria-current="page">{{ tr.msg("canvas-live") }}</span>{% else %}<a href="/bot?version=live">{{ tr.msg("canvas-live") }}</a>{% endif %}
 {%- if example %}
 <span class="ici" aria-current="page">{{ tr.msg("canvas-example-name") }}</span>
 {%- endif %}
 </nav>
 {%- endif %}
-{%- if flows.len() > 1 %}
-<nav class="segments" aria-label="{{ tr.msg("canvas-flows") }}">
-{%- for flow in flows %}
-{% if flow.here %}<span class="ici" aria-current="page"><bdi>{{ flow.name }}</bdi>{% else %}<span><a href="/bot?flow={{ flow.id }}{{ keep }}"><bdi>{{ flow.name }}</bdi></a>{% endif %}{% if flow.sub %} ({{ tr.msg("canvas-sub") }}){% endif %}{% if flow.wrong > 0 %} <small class="fautes-nombre">({{ tr.with("fault-flow", flow.wrong) }})</small>{% endif %}</span>
-{%- endfor %}
-</nav>
-{%- endif %}
-{%- if !layers.is_empty() %}
-<nav class="segments" aria-label="{{ tr.msg("layer-title") }}">
-{%- for other in *layers %}
-{% if *other == layer %}<span class="ici" aria-current="page">{{ tr.msg(other.key()) }}</span>{% else %}<span><a href="/bot?{% for flow in flows %}{% if flow.here %}flow={{ flow.id }}&#38;{% endif %}{% endfor %}layer={{ other.code() }}">{{ tr.msg(other.key()) }}</a></span>{% endif %}
-{%- endfor %}
-</nav>
-{%- endif %}
-{%- if let Some(drawn) = drawn %}
-{%- if !drawn.shades.says.is_empty() %}
-<p>{{ drawn.shades.says.join(" ") }}</p>
-{%- endif %}
-{%- if !drawn.shades.elsewhere.is_empty() %}
-{%- let changes = &drawn.shades.elsewhere %}
-<details id="changes-ailleurs" class="a-corriger">
-<summary>{{ tr.with("layer-elsewhere", changes.len()) }}</summary>
-<div tabindex="0" role="group" aria-label="{{ tr.with("layer-elsewhere", changes.len()) }}">{% include "bot_changes.html" %}</div>
-</details>
-{%- endif %}
-{%- endif %}
+<div class="bot-suites">
 {%- match check %}
 {%- when Check::No %}
 {%- when Check::Failed %}
 <p>{{ tr.msg("fault-unchecked") }}</p>
 {%- when Check::Done { count, told, languages } %}
-<details id="a-corriger" class="a-corriger">
-<summary>{% if *count > 0 %}<svg class="icon mark-warn" aria-hidden="true"><use href="/static/waqf-icons.svg#mark-warn"/></svg> {{ tr.with("fault-count", *count) }}{% else %}{{ tr.msg("fault-none") }}{% endif %}</summary>
-<div>
+<details id="a-corriger" class="menu a-corriger" data-menu>
+<summary>{% if *count > 0 %}<svg class="icon mark-warn" aria-hidden="true"><use href="/static/waqf-icons.svg#mark-warn"/></svg> {{ tr.with("fault-count", *count) }}{% else %}<svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#check"/></svg> {{ tr.msg("fault-none") }}{% endif %}</summary>
+<div class="menu-choix">
 {%- for told in told %}
 {% include "bot_faults.html" %}
 {%- endfor %}
@@ -84,10 +61,23 @@
 </div>
 </details>
 {%- endmatch %}
-</div>
 {%- if follows && !example %}
-<p class="suites"><a class="button button-neutral" href="/bot/review">{{ tr.msg("publish-open") }}</a> <a href="/bot/flows">{{ tr.msg("flows-link") }}</a> <a href="/bot/todo">{{ tr.msg("bot-todo-title") }}</a> <a href="/bot/history">{{ tr.msg("bot-log-title") }}</a>{% if lists %} <a href="/bot/lists">{{ tr.msg("lists-title") }}</a>{% endif %}{% if can_import %} <a href="/bot/import">{{ tr.msg("bot-import-link") }}</a>{% endif %}</p>
+<details class="menu" id="bot-gerer" data-menu><summary class="button button-neutral">{{ tr.msg("bot-manage") }} <svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#chevron"/></svg></summary>
+<div class="menu-choix" role="group" aria-label="{{ tr.msg("bot-manage") }}">
+<a href="/bot/flows">{{ tr.msg("flows-link") }}</a>
+<a href="/bot/todo">{{ tr.msg("bot-todo-title") }}</a>
+<a href="/bot/history">{{ tr.msg("bot-log-title") }}</a>
+{%- if lists %}
+<a href="/bot/lists">{{ tr.msg("lists-title") }}</a>
 {%- endif %}
+{%- if can_import %}
+<a href="/bot/import">{{ tr.msg("bot-import-link") }}</a>
+{%- endif %}
+</div></details>
+<a class="button" href="/bot/review">{{ tr.msg("publish-open") }}</a>
+{%- endif %}
+</div>
+</div>
 {%- if edits %}
 <div id="perdus" class="perdus" role="alert" hidden data-replace="{{ tr.msg("save-replace") }}" data-other="{{ tr.msg("save-keep-other") }}" data-empty="{{ tr.msg("save-empty") }}" data-old="{{ tr.msg("gesture-old-page") }}" data-moved="{{ tr.msg("gesture-moved") }}" data-large="{{ tr.msg("gesture-too-long") }}">
 <p>{{ tr.msg("save-lost") }}</p>
@@ -96,6 +86,21 @@
 </div>
 {%- endif %}
 {%- if drawn.is_some() %}
+<div class="bot-barre">
+{%- if flows.len() > 1 %}
+<nav class="segments bot-parcours" aria-label="{{ tr.msg("canvas-flows") }}">
+{%- for flow in flows %}
+{% if flow.here %}<span class="ici" aria-current="page"><bdi>{{ flow.name }}</bdi>{% else %}<span><a href="/bot?flow={{ flow.id }}{{ keep }}"><bdi>{{ flow.name }}</bdi></a>{% endif %}{% if flow.sub %} ({{ tr.msg("canvas-sub") }}){% endif %}{% if flow.wrong > 0 %} <small class="fautes-nombre">({{ tr.with("fault-flow", flow.wrong) }})</small>{% endif %}</span>
+{%- endfor %}
+</nav>
+{%- endif %}
+{%- if !layers.is_empty() %}
+<nav class="bascule" aria-label="{{ tr.msg("layer-title") }}">
+{%- for other in *layers %}
+{% if *other == layer %}<span class="ici" aria-current="page">{{ tr.msg(other.key()) }}</span>{% else %}<a href="/bot?{% for flow in flows %}{% if flow.here %}flow={{ flow.id }}&#38;{% endif %}{% endfor %}layer={{ other.code() }}">{{ tr.msg(other.key()) }}</a>{% endif %}
+{%- endfor %}
+</nav>
+{%- endif %}
 <div class="atelier-gestes" hidden>
 {%- if edits %}
 {%- let [undo, redo] = steps %}
@@ -111,13 +116,31 @@
 <label class="visually-hidden" for="bot-cherche">{{ tr.msg("plan-search") }}</label>
 <input id="bot-cherche" type="search" maxlength="100" dir="auto" autocomplete="off" spellcheck="false" placeholder="{{ tr.msg("plan-search") }}" aria-describedby="bot-trouve">
 <output id="bot-trouve" data-none="{{ tr.msg("plan-found-none") }}" data-some="{{ tr.msg("plan-found") }}"></output>
-<div role="group" aria-label="{{ tr.msg("plan-view") }}" class="vues">
-<button type="button" class="button-neutral" data-vue="dessin" aria-pressed="true">{{ tr.msg("plan-drawing") }}</button>
-<button type="button" class="button-neutral" data-vue="plan" aria-pressed="false">{{ tr.msg("plan-list") }}</button>
+<div role="group" aria-label="{{ tr.msg("plan-view") }}" class="bascule">
+<button type="button" data-vue="dessin" aria-pressed="true">{{ tr.msg("plan-drawing") }}</button>
+<button type="button" data-vue="plan" aria-pressed="false">{{ tr.msg("plan-list") }}</button>
 {%- if preview.is_some() %}
-<button type="button" class="button-neutral" data-vue="visiteur" aria-pressed="false">{{ tr.msg("bot-preview-title") }}</button>
+<button type="button" data-vue="visiteur" aria-pressed="false">{{ tr.msg("bot-preview-title") }}</button>
 {%- endif %}
 </div>
+{%- if preview.is_some() %}
+<button type="button" id="apercu-montre" class="button-neutral" aria-pressed="true">{{ tr.msg("side-preview") }}</button>
+{%- endif %}
+</div>
+</div>
+{%- endif %}
+{%- if let Some(drawn) = drawn && (!drawn.shades.says.is_empty() || !drawn.shades.elsewhere.is_empty()) %}
+<div class="bot-couche">
+{%- if !drawn.shades.says.is_empty() %}
+<p>{{ drawn.shades.says.join(" ") }}</p>
+{%- endif %}
+{%- if !drawn.shades.elsewhere.is_empty() %}
+{%- let changes = &drawn.shades.elsewhere %}
+<details id="changes-ailleurs" class="menu a-corriger" data-menu>
+<summary>{{ tr.with("layer-elsewhere", changes.len()) }}</summary>
+<div class="menu-choix" tabindex="0" role="group" aria-label="{{ tr.with("layer-elsewhere", changes.len()) }}">{% include "bot_changes.html" %}</div>
+</details>
+{%- endif %}
 </div>
 {%- endif %}
 </header>
@@ -130,11 +153,13 @@
 <div id="monde">
 <div id="dessin" dir="{{ tr.dir() }}" data-width="{{ canvas.width }}" data-height="{{ canvas.height }}"{% if edits %} data-deplace{% endif %}>
 <svg class="liens" aria-hidden="true" data-arrivee="{{ canvas.into }}">
+<defs>{% for id in ["fleche", "fleche-liee"] %}<marker id="{{ id }}" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto"><path d="M1 1L6 4L1 7"/></marker>{% endfor %}</defs>
+<g marker-end="url(#fleche)">
 {%- for link in canvas.links %}<path d="{{ link.path }}" data-de="{{ link.from }}" data-vers="{{ link.to }}" data-depart="{{ link.out }}"/>{% endfor -%}
-</svg>
+</g></svg>
 <ol role="list">
 {%- for card in canvas.cards %}
-<li class="bloc" id="bloc-{{ card.id }}" data-x="{{ card.x }}" data-y="{{ card.y }}" data-height="{{ card.height }}" data-dx="{{ card.offset.x() }}" data-dy="{{ card.offset.y() }}" data-gx="{{ card.kept.x() }}" data-gy="{{ card.kept.y() }}" data-next="{{ card.next }}">
+<li class="bloc" id="bloc-{{ card.id }}" data-genre="{{ card.tone }}" data-x="{{ card.x }}" data-y="{{ card.y }}" data-height="{{ card.height }}" data-dx="{{ card.offset.x() }}" data-dy="{{ card.offset.y() }}" data-gx="{{ card.kept.x() }}" data-gy="{{ card.kept.y() }}" data-next="{{ card.next }}">
 <p class="bloc-tete"><svg class="icon{% if card.icon == "block-start" || card.icon == "pass" %} sens{% endif %}" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ card.icon }}"/></svg><span>{{ card.kind }}{% if let Some(name) = card.name %} : <bdi>{{ name }}</bdi>{% endif %}</span></p>
 {%- if card.has_body %}
 <div class="bloc-texte">
@@ -195,7 +220,13 @@
 </ul>
 </div>
 <aside id="reglage" class="reglage" aria-label="{{ tr.msg("panel-title-chosen") }}" hidden>
-<button type="button" id="reglage-ferme" class="button-link">{{ tr.msg("panel-close") }}</button>
+<div class="cote-tete">
+{%- if preview.is_some() %}
+<div class="bascule" role="group" aria-label="{{ tr.msg("side-title") }}"><span class="ici" aria-current="true">{{ tr.msg("side-block") }}</span><button type="button" id="cote-apercu">{{ tr.msg("side-preview") }}</button></div>
+{%- endif %}
+<div id="langue-textes" class="bascule" role="group" aria-label="{{ tr.msg("side-language") }}" data-toutes="{{ tr.msg("side-all") }}" data-manque="{{ tr.msg("canvas-to-write") }}" hidden></div>
+<button type="button" id="reglage-ferme" class="icon-button" aria-label="{{ tr.msg("panel-close") }}" title="{{ tr.msg("panel-close") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#close"/></svg></button>
+</div>
 {%- for sheet in drawn.sheets %}
 <section id="fiche-{{ sheet.id }}"{% if sheet.starts %} data-debut{% endif %} tabindex="-1" aria-labelledby="fiche-{{ sheet.id }}-nom" hidden>
 <h2 id="fiche-{{ sheet.id }}-nom"><svg class="icon{% if sheet.icon == "block-start" || sheet.icon == "pass" %} sens{% endif %}" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ sheet.icon }}"/></svg><bdi data-dit>{{ sheet.title }}</bdi></h2>

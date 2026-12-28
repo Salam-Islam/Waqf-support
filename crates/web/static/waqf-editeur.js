@@ -3,10 +3,30 @@
 "use strict";
 {
   const byId = (id) => document.getElementById(id);
-  const KEY = "waqf.bot-vue";
+  // Choix gardés dans le navigateur ; stockage refusé, ils valent pour cette page.
+  const [KEY, SIDE, LANG] = ["waqf.bot-vue", "waqf.bot-apercu", "waqf.bot-langue"];
+  const recall = (key) => {
+    try {
+      return window.localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  };
+  const store = (key, value) => {
+    try {
+      window.localStorage.setItem(key, value);
+    } catch {
+      // stockage refusé
+    }
+  };
+  // Langue des textes montrée dans le panneau, ou « * » : toutes. L'aperçu est-il ouvert à côté du dessin ?
+  let tongue = recall(LANG) ?? document.documentElement.lang;
+  let beside = recall(SIDE) !== "ferme";
+  // Le bloc choisi est montré aussi dans l'aperçu, s'il a un écran : le cadre isolé ne reçoit que son numéro.
+  const follow = (id) => document.querySelector("iframe[name=apercu]")?.contentWindow.postMessage(id, "*");
   // Gardés quand un geste remplace la page (`waqf-gestes.js`) : bloc choisi, vue ouverte, mots cherchés, défilements.
   let kept = null;
-  let [remember, open] = [() => {}, () => {}];
+  let [remember, open, voice] = [() => {}, () => {}, () => {}];
 
   const mount = () => {
     const [canvas, plan, panel, field, found] = [document.querySelector(".canevas"), byId("plan"), byId("reglage"), byId("bot-cherche"), byId("bot-trouve")];
@@ -28,19 +48,77 @@
       place.scrollIntoView({ block: where, inline: plan.hidden ? where : "nearest" });
       return place.getClientRects().length > 0;
     };
+    const drawing = byId("dessin");
+    const wires = [...drawing.querySelectorAll(".liens [data-de]")];
+    // Les liens d'un bloc ressortent : choisi, ou sous la souris.
+    const trace = (id, over) => {
+      for (const wire of wires) {
+        const mine = [chosen, over].some((one) => one && (wire.dataset.de === one || wire.dataset.vers === one));
+        wire.toggleAttribute("data-lie", mine);
+        if (mine) wire.setAttribute("marker-end", "url(#fleche-liee)");
+        else wire.removeAttribute("marker-end");
+      }
+    };
+    drawing.addEventListener("pointerover", ({ target }) => trace(chosen, target.closest(".bloc")?.id.slice("bloc-".length)));
+    drawing.addEventListener("pointerleave", () => trace(chosen));
+
+    // Une langue à la fois dans le panneau : trois textes par bouton le rendaient interminable. Un texte vide se voit sur sa langue.
+    const tongues = byId("langue-textes");
+    const speak = () => {
+      const sheet = byId(`fiche-${chosen}`);
+      const texts = [...sheet?.querySelectorAll("[data-langue]") ?? []];
+      const names = new Map(texts.map(({ dataset }) => [dataset.langue, dataset.nomLangue]));
+      const shown = tongue === "*" || names.has(tongue) ? tongue : [...names.keys()][0];
+      panel.toggleAttribute("data-une", shown !== "*" && names.size > 1);
+      for (const text of texts) text.toggleAttribute("data-tue", shown !== "*" && text.dataset.langue !== shown);
+      tongues.hidden = names.size < 2;
+      tongues.replaceChildren(...[...names, ["*", tongues.dataset.toutes]].map(([code, name]) => {
+        const button = document.createElement("button");
+        [button.type, button.textContent] = ["button", name];
+        button.dataset.parle = code;
+        button.setAttribute("aria-pressed", code === shown);
+        const empty = texts.some((text) => text.dataset.langue === code && text.querySelector("[data-champ]:not([data-champ^=fallback])")?.value === "");
+        if (empty) {
+          button.dataset.manque = "";
+          button.title = tongues.dataset.manque;
+          button.setAttribute("aria-label", `${name} (${tongues.dataset.manque})`);
+        }
+        return button;
+      }));
+    };
+    tongues.addEventListener("click", ({ target }) => {
+      const code = target.closest("[data-parle]")?.dataset.parle;
+      if (!code) return;
+      tongue = code;
+      store(LANG, code);
+      speak();
+      tongues.querySelector(`[data-parle="${code}"]`).focus();
+    });
+    // Un champ d'une autre langue à montrer (un refus) : sa langue d'abord.
+    voice = (lang) => {
+      if (tongue === "*" || !lang) return;
+      tongue = lang;
+      speak();
+    };
+
     const mark = (id) => {
       chosen = id;
+      trace(id);
+      panel.dataset.genre = byId(`bloc-${id}`).dataset.genre;
+      if (byId("cote-bloc")) byId("cote-bloc").hidden = false;
       for (const block of blocks) block.setAttribute("aria-selected", idOf(block) === id);
       for (const row of rows) row.setAttribute("aria-selected", row === rowOf(id));
       for (const sheet of sheets) sheet.hidden = sheet.id !== `fiche-${id}`;
+      speak();
       panel.hidden = false;
     };
     const choose = (id, read) => {
       mark(id);
+      follow(id);
       panel.scrollTop = 0;
       // Sur un petit écran, le panneau vient de remplacer le dessin et la liste : le clavier y va aussi.
       const shown = reveal(id, "nearest");
-      if (read || !shown) byId(`fiche-${id}`).focus();
+      if (read || !shown) byId(`fiche-${id}`).focus({ preventScroll: true });
     };
     open = (id) => choose(id, true);
     const stopAt = (row) => {
@@ -67,11 +145,41 @@
     bench.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && !event.isComposing && !panel.hidden) close();
     });
+    // L'aperçu à côté du dessin : à la place du panneau, puis caché, pour laisser toute la largeur au dessin.
+    const flank = (shown) => {
+      beside = shown;
+      store(SIDE, shown ? "ouvert" : "ferme");
+      bench.toggleAttribute("data-seul", !shown);
+      byId("apercu-montre")?.setAttribute("aria-pressed", shown);
+    };
+    if (byId("apercu-montre")) {
+      flank(beside);
+      byId("apercu-montre").addEventListener("click", () => {
+        // Derrière le panneau, il est ouvert mais on ne le voit pas : le montrer.
+        flank(!beside || !panel.hidden);
+        panel.hidden = true;
+      });
+      byId("apercu-ferme").addEventListener("click", () => {
+        flank(false);
+        byId("apercu-montre").focus();
+      });
+      byId("cote-apercu").addEventListener("click", () => {
+        flank(true);
+        panel.hidden = true;
+        byId("cote-bloc").focus();
+      });
+      byId("cote-bloc").addEventListener("click", () => {
+        panel.hidden = false;
+        byId("cote-apercu").focus();
+      });
+    }
     // D'un bloc à l'autre, depuis le panneau ou depuis ce qui est à corriger, en tête de page.
     for (const list of [panel, byId("a-corriger")]) {
       list?.addEventListener("click", ({ target }) => {
         const to = target.closest("[data-vers]");
-        if (to) choose(to.dataset.vers, true);
+        if (!to) return;
+        if (list !== panel) list.open = false;
+        choose(to.dataset.vers, true);
       });
     }
 
@@ -126,22 +234,12 @@
       panel.hidden = true;
       show(plan.hidden ? "dessin" : "plan");
     };
-    let stored = null;
-    try {
-      stored = window.localStorage.getItem(KEY);
-    } catch {
-      // stockage refusé : la vue par défaut
-    }
+    const stored = recall(KEY);
     for (const button of views) {
       button.addEventListener("click", () => {
         uncover();
         show(button.dataset.vue);
-        if (button.dataset.vue === "visiteur") return;
-        try {
-          window.localStorage.setItem(KEY, button.dataset.vue);
-        } catch {
-          // stockage refusé : le choix vaut pour cette page
-        }
+        if (button.dataset.vue !== "visiteur") store(KEY, button.dataset.vue);
       });
     }
     const usual = () => (["plan", "dessin"].includes(stored) ? stored : window.matchMedia("(max-width: 59.9375rem)").matches ? "plan" : "dessin");
@@ -201,13 +299,28 @@
     }
     [panel.scrollTop, plan.scrollTop] = [kept.panel, kept.plan];
   };
+  // Un bloc ouvert avant que le cadre soit prêt : le lui redire.
+  document.addEventListener("load", ({ target }) => {
+    const sheet = document.querySelector("#reglage:not([hidden]) > section:not([hidden])");
+    if (target.name === "apercu" && sheet) follow(sheet.id.slice("fiche-".length));
+  }, true);
   document.addEventListener("waqf:ouvre", ({ detail }) => open(detail));
+  document.addEventListener("waqf:parle", ({ detail }) => voice(detail));
   document.addEventListener("waqf:avant", () => remember());
   document.addEventListener("waqf:dessin", mount);
   mount();
-  // La langue choisie dans l'aperçu (`waqf-apercu.js`) : comme un clic sur son lien au-dessus du cadre. Le cadre n'est cru que là-dessus.
+  // Ce que dit l'aperçu (`waqf-apercu.js`) : la langue choisie, comme un clic sur son lien au-dessus du cadre ; ou les blocs de l'écran
+  // montré, marqués dans le dessin, et repris après un enregistrement (`waqf-gestes.js`). Le cadre n'est cru que là-dessus.
   window.addEventListener("message", ({ source, data }) => {
-    if (source !== document.querySelector("iframe[name=apercu]")?.contentWindow) return;
+    const frame = document.querySelector("iframe[name=apercu]");
+    if (source !== frame?.contentWindow) return;
+    if (/^(\d+ )*$/.test(data?.blocs)) {
+      const seen = data.blocs.split(" ").filter(Boolean);
+      frame.dataset.bloc = seen.at(-1) ?? "";
+      for (const block of document.querySelectorAll(".bloc")) block.toggleAttribute("data-vu", seen.includes(block.id.slice("bloc-".length)));
+      for (const link of document.querySelectorAll("a[target=apercu]")) link.toggleAttribute("aria-current", link.lang === data.langue);
+      return;
+    }
     [...document.querySelectorAll("a[target=apercu]")].find((link) => link.lang === data)?.click();
   });
 }

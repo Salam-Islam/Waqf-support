@@ -235,7 +235,12 @@
     for (const id of ["etat", "etat-voir", "etat-encore", "perdus"]) page.getElementById(id).replaceWith(byId(id));
     const frame = next.querySelector("iframe");
     // Sans `ask` : la personne qui modifie ne choisit pas la langue à chaque enregistrement.
-    if (frame) frame.src = (spoken ? frame.src.replace(/\blang=[^&]*/, `lang=${spoken}`) : frame.src).replace("&ask=1", "");
+    if (frame) {
+      frame.src = (spoken ? frame.src.replace(/\blang=[^&]*/, `lang=${spoken}`) : frame.src).replace("&ask=1", "");
+      // L'écran que l'on regardait, retrouvé par son bloc.
+      const seen = main.querySelector("iframe")?.dataset.bloc;
+      if (seen) frame.src += `&block=${seen}`;
+    }
     const back = spot();
     document.dispatchEvent(new CustomEvent("waqf:avant"));
     // Retirer un champ actif le fait « quitter » : ce n'est pas la personne qui l'a quitté.
@@ -538,7 +543,9 @@
     }
     if (target.closest("#etat-voir")) {
       document.dispatchEvent(new CustomEvent("waqf:ouvre", { detail: wrong().closest("section").id.slice("fiche-".length) }));
-      wrong().focus();
+      const at = wrong();
+      document.dispatchEvent(new CustomEvent("waqf:parle", { detail: at.closest("[data-langue]")?.dataset.langue }));
+      at.focus();
       return;
     }
     if (target.closest("#etat-encore")) {
@@ -551,7 +558,7 @@
     // Citer la réponse du visiteur là où l'on écrivait, sinon à la fin du premier texte.
     const cite = target.closest("[data-cite]");
     if (!cite) return;
-    const texts = [...cite.parentElement.parentElement.querySelectorAll("textarea[data-champ]")];
+    const texts = [...cite.parentElement.parentElement.querySelectorAll(".champ:not([data-tue]) > textarea[data-champ]")];
     const text = texts.find((field) => field.id === lastText) ?? texts[0];
     const [from, to] = text.id === lastText ? [text.selectionStart, text.selectionEnd] : [text.value.length, text.value.length];
     text.setRangeText(cite.dataset.cite, from, to, "end");
