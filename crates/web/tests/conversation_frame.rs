@@ -251,6 +251,8 @@ async fn ac_p1_t23_letter_is_read_in_the_bubble() -> R<()> {
         (None, "<p>LES COURS REPRENNENT le samedi en texte</p>"),
         (None, "<table><tr><td>Deux mots</td></tr></table>"),
         (None, "<table><tr><td></td></tr></table>"),
+        // Deux de ses six mots seulement.
+        (None, "<table><tr><td>Les cours</td></tr></table>"),
     ] {
         let read = article(text, new, html).await?;
         let bubble = read.split("<details").next().unwrap_or_default();
