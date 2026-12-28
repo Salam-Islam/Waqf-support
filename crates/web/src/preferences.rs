@@ -5,6 +5,8 @@
 //! Emails d'avis (P2-T12f1, F-NOTIF-2) : `POST /preferences/notices`, un champ `notice` par case cochée. Gardé en base,
 //! pour le seul compte de la session.
 //!
+//! Heures calmes (P2-T12f2, F-NOTIF-2) : `POST /preferences/quiet-hours`, `quiet=on` avec `from`, `until` et `zone`.
+//!
 //! Présence (P1-T13a, F-COLLAB-6) : `POST /preferences/availability`, valeur `here` ou `away`.
 
 use axum::body::Bytes;
@@ -15,6 +17,7 @@ use axum::response::{IntoResponse, Response};
 use domain::Role;
 use domain::authz::can_assign;
 use domain::notice::{MutedNotices, Notice};
+use domain::quiet_hours::{QuietHours, QuietHoursError};
 use domain::routing::Availability;
 
 use crate::AppState;
@@ -129,6 +132,91 @@ pub(crate) async fn notices(
         Ok(()) => (StatusCode::OK, state.i18n.negotiate(&headers).msg("notices-saved")).into_response(),
         Err(error) => {
             tracing::error!(%error, "emails d'avis : erreur interne");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+/// La section « Heures calmes » de « Mon compte et sécurité ». Sans heures calmes, celles proposées : la nuit.
+pub(crate) struct QuietForm {
+    pub(crate) on: bool,
+    pub(crate) from: String,
+    pub(crate) until: String,
+    /// Vide : la page propose le fuseau du navigateur (`waqf-time.js`).
+    pub(crate) zone: String,
+    pub(crate) zones: Vec<String>,
+}
+
+impl QuietForm {
+    pub(crate) fn new(hours: Option<&QuietHours>, zones: Vec<String>) -> Self {
+        let (from, until) =
+            hours.map_or_else(|| ("22:00".into(), "07:00".into()), |h| (h.from().to_string(), h.until().to_string()));
+        Self { on: hours.is_some(), from, until, zone: hours.map(|h| h.zone().to_owned()).unwrap_or_default(), zones }
+    }
+}
+
+/// Champs du formulaire des heures calmes, chacun une fois au plus.
+#[derive(Default)]
+struct QuietFields {
+    quiet: Option<String>,
+    from: Option<String>,
+    until: Option<String>,
+    zone: Option<String>,
+}
+
+impl QuietFields {
+    /// `None` : un champ inconnu ou répété, ou une case qui ne vaut pas `on`.
+    fn parse(form: &[u8]) -> Option<Self> {
+        let mut fields = Self::default();
+        for (key, value) in url::form_urlencoded::parse(form) {
+            let slot = match key.as_ref() {
+                "quiet" => &mut fields.quiet,
+                "from" => &mut fields.from,
+                "until" => &mut fields.until,
+                "zone" => &mut fields.zone,
+                _ => return None,
+            };
+            if slot.replace(value.into_owned()).is_some() {
+                return None;
+            }
+        }
+        fields.quiet.as_deref().is_none_or(|v| v == "on").then_some(fields)
+    }
+
+    /// Case décochée : aucune heure calme, le reste ne compte pas.
+    fn hours(&self) -> Result<Option<QuietHours>, QuietHoursError> {
+        let text = |field: &Option<String>| field.clone().unwrap_or_default();
+        match self.quiet {
+            None => Ok(None),
+            Some(_) => QuietHours::parse(&text(&self.from), &text(&self.until), &text(&self.zone)).map(Some),
+        }
+    }
+}
+
+pub(crate) async fn quiet_hours(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    form: Bytes,
+) -> Response {
+    // Un lecteur ne reçoit aucun avis de demande : rien à retenir.
+    if principal.role() == Role::Viewer {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Some(fields) = QuietFields::parse(&form) else { return StatusCode::BAD_REQUEST.into_response() };
+    let tr = state.i18n.negotiate(&headers);
+    let refused = |key: &str| (StatusCode::UNPROCESSABLE_ENTITY, tr.msg(key)).into_response();
+    let hours = match fields.hours() {
+        Ok(hours) => hours,
+        Err(QuietHoursError::Time) => return refused("quiet-bad-time"),
+        Err(QuietHoursError::TooLong) => return refused("quiet-too-long"),
+        Err(QuietHoursError::Zone) => return refused("quiet-bad-zone"),
+    };
+    match store::notices::set_quiet_hours(&state.pool, principal.agent(), hours.as_ref()).await {
+        Ok(true) => tr.msg(if hours.is_some() { "quiet-saved" } else { "quiet-off" }).into_response(),
+        Ok(false) => refused("quiet-bad-zone"),
+        Err(error) => {
+            tracing::error!(%error, "heures calmes : erreur interne");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     }

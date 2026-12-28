@@ -4,6 +4,13 @@
 // `#main` remet le texte du serveur (heures UTC et séparateurs).
 "use strict";
 const localize = () => {
+  // Heures calmes (P2-T12f2) : tant qu'aucun fuseau n'est enregistré, celui du navigateur est proposé, s'il est dans la liste.
+  const zone = document.querySelector("select[data-local-zone]");
+  // Chrome donne encore l'ancien nom de quelques villes, que PostgreSQL n'a plus.
+  const renamed = { "Asia/Calcutta": "Asia/Kolkata", "Asia/Saigon": "Asia/Ho_Chi_Minh", "Asia/Katmandu": "Asia/Kathmandu", "Asia/Rangoon": "Asia/Yangon", "Europe/Kiev": "Europe/Kyiv", "America/Buenos_Aires": "America/Argentina/Buenos_Aires", "Africa/Asmera": "Africa/Asmara", "Atlantic/Faeroe": "Atlantic/Faroe" };
+  const named = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const here = renamed[named] || named;
+  if (zone && !zone.value && Array.from(zone.options).some((option) => option.value === here)) zone.value = here;
   // Journal d'audit (P2-T24) : date et heure du navigateur, partout où une page le demande.
   for (const time of document.querySelectorAll("time[data-local][datetime]")) {
     const at = new Date(time.dateTime);

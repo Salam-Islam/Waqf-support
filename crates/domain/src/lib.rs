@@ -42,6 +42,7 @@ pub mod ports;
 pub mod presence;
 pub mod proof_of_work;
 pub mod public_site;
+pub mod quiet_hours;
 pub mod quote;
 pub mod reconcile;
 pub mod reply;

@@ -7335,3 +7335,53 @@ test("ac_p2_t37_public_page_e2e", async ({ browser }, info) => {
     await context.close();
   }
 });
+
+test("ac_p2_t12_quiet_hours_in_the_browser", async ({ browser }, info) => {
+  // P2-T12f2 (F-NOTIF-2) : heures calmes sur « Mon compte et sécurité ». Le fuseau du navigateur est proposé, jamais imposé.
+  const words = {
+    fr: { on: "Ne pas m'envoyer d'avis", save: "Enregistrer mes heures calmes", saved: "Heures calmes enregistrées.", long: "16 heures au plus", off: "Plus d'heures calmes" },
+    ar: { on: "لا ترسل لي تنبيهات", save: "حفظ ساعات الهدوء", saved: "تم حفظ ساعات الهدوء.", long: "16 ساعة على الأكثر", off: "لم تعد هناك ساعات هدوء" },
+  } as const;
+  for (const [language, colorScheme, width, timezoneId] of [
+    ["fr", "light", 1280, "Europe/Paris"], ["ar", "dark", 1280, "Africa/Casablanca"], ["fr", "dark", 360, "Asia/Kolkata"], ["ar", "light", 360, "Europe/Paris"],
+  ] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width, timezoneId });
+    const w = words[language];
+    const name = `p2-t12f2-${language}-${colorScheme}-${width}`;
+    const errors: string[] = [];
+    tab.on("pageerror", (err) => errors.push(err.message));
+    await tab.goto("/passkeys");
+    const box = tab.getByRole("checkbox", { name: w.on });
+    const zone = tab.locator("#quiet-zone");
+    const until = tab.locator('input[name="until"]');
+    const status = tab.locator("#quiet-status");
+    const save = tab.getByRole("button", { name: w.save });
+    await expect(box).not.toBeChecked();
+    await expect(zone).toHaveValue(timezoneId);
+    await box.press("Space");
+    await until.fill("21:00");
+    await save.press("Enter");
+    await expect(status).toContainText(w.long);
+    await until.fill("06:30");
+    await save.press("Enter");
+    await expect(status).toHaveText(w.saved);
+    expect(sql("SELECT quiet_from || ' ' || quiet_until || ' ' || quiet_zone FROM agents WHERE email = 'admin@example.org'")).toBe(`22:00:00 06:30:00 ${timezoneId}`);
+    await tab.locator("#account-quiet").scrollIntoViewIfNeeded();
+    expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} : rien ne déborde`).toBe(true);
+    const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations.map((v) => `${name} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+    await tab.screenshot({ path: info.outputPath(`${name}.png`), fullPage: true });
+    // Un fuseau enregistré reste celui de l'agent, même en voyage.
+    sql("UPDATE agents SET quiet_zone = 'America/New_York' WHERE email = 'admin@example.org'");
+    await tab.reload();
+    await expect(box).toBeChecked();
+    await expect(zone).toHaveValue("America/New_York");
+    await expect(until).toHaveValue("06:30");
+    await box.press("Space");
+    await save.press("Enter");
+    await expect(status).toContainText(w.off);
+    expect(sql("SELECT count(*) FROM agents WHERE quiet_zone IS NOT NULL")).toBe("0");
+    expect(errors, name).toEqual([]);
+    await context.close();
+  }
+});

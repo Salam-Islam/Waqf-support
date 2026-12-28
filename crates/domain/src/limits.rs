@@ -1168,6 +1168,11 @@ pub const OPEN_INVITATIONS_MAX: u16 = 100;
 /// Annonces d'équipe par email (P5-T14e1) : une annonce pas encore partie après ce délai est abandonnée (elle
 /// tromperait, arrivée trop tard). Compté depuis l'instant du changement (`at_us`), sinon depuis la mise en file.
 pub const NOTICE_MAX_AGE: Duration = Duration::from_hours(24);
+/// Heures calmes d'un agent (P2-T12f2), au plus : bien moins que `NOTICE_MAX_AGE`, sinon un avis retenu serait abandonné
+/// avant de partir. La même borne est écrite dans la migration 0162.
+pub const QUIET_HOURS_MAX: Duration = Duration::from_hours(16);
+/// Nom de fuseau horaire (`America/Argentina/ComodRivadavia` en fait 32) ; même borne en base.
+pub const TIME_ZONE_MAX_BYTES: usize = 64;
 /// Rappel de relecture des articles (P4-T5, F-KB-3) : un article en ligne est à relire 182 jours après sa dernière
 /// relecture …
 pub const KB_REVIEW_AFTER: Duration = Duration::from_hours(182 * 24);

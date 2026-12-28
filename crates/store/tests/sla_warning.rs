@@ -223,7 +223,7 @@ async fn ac_p2_t12_outdated_warning_is_not_sent() -> R {
         let cap = testkit::send_worker_capability();
         assert_eq!(notices::claim(&app, &cap, at(FROM)?).await?, None, "{change}");
         let swept = notices::sweep(&app, &cap, at(FROM + 1_000_000)?).await?;
-        assert_eq!(swept.ineligible, 1, "{change}");
+        assert_eq!((swept.outdated, swept.alert()), (1, false), "{change}");
     }
     Ok(())
 }
