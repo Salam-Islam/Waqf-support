@@ -343,13 +343,16 @@ async fn process_one<B: BlobStore + Clone + Send + 'static>(
 
 /// Traite les emails stockés jusqu'à l'arrêt : un lot, puis une pause de `PROCESS_POLL_INTERVAL`, sauf après un lot
 /// plein. Une panne (base, disque) est journalisée et le lot suivant attend la pause ; rien n'est perdu (registre).
-pub async fn run<B, C, P>(pool: &sqlx::PgPool, blobs: &B, settings: Settings<'_>, clock: &C, pause: &mut P)
+/// `settings`, relu à chaque lot : les accusés s'allument et s'éteignent à l'écran (P2-T37b).
+pub async fn run<'s, B, C, P, S>(pool: &sqlx::PgPool, blobs: &B, settings: S, clock: &C, pause: &mut P)
 where
+    S: Fn() -> Settings<'s>,
     B: BlobStore + Clone + Send + 'static,
     C: Clock,
     P: Pause,
 {
     loop {
+        let settings = settings();
         // Accusés éteints : ce qui attendait encore ne part pas, ni maintenant ni au rallumage.
         if settings.acks == AutoAcks::Off
             && let Err(error) =

@@ -68,7 +68,7 @@ pub(crate) async fn send(
     form: Result<Bytes, BytesRejection>,
 ) -> Response {
     // Avant de juger le corps : éteint, la réponse ne dit rien de la borne.
-    if state.help.mode == HelpCenter::Off {
+    if state.help_center() == HelpCenter::Off {
         return no_store(StatusCode::NOT_FOUND.into_response());
     }
     if let Some(reason) = csrf::foreign(&state, &headers) {

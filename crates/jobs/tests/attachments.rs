@@ -56,6 +56,7 @@ impl Fixture {
         let config = MailboxConfig {
             id,
             secret_ref: domain::mailbox::SecretName::parse("mailbox-support")?,
+            send_secret: None,
             junk_folder: None,
             sent_folder: None,
             imap_host: "imap".into(),

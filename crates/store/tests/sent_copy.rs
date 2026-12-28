@@ -144,6 +144,28 @@ async fn ac_p1_t9b_copy_queue_waits_with_its_mailbox() -> R<()> {
     Ok(())
 }
 
+/// P2-T38a : le mot de passe refusé par un fournisseur d'envoi séparé ne dit rien de celui de la boîte : la copie d'une
+/// réponse déjà partie se dépose sans attendre.
+#[tokio::test]
+async fn ac_p2_t38_refused_send_login_does_not_hold_copies() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = sent(&pool).await?;
+    sqlx::query(
+        "INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, not_before, next_attempt_at, attempts, send_error)
+         SELECT 'send_email', 'send_email:' || id || ':2', '{}', id, 'nadia@example.net', 'epoch',
+                'epoch'::timestamptz + $2::bigint * interval '1 microsecond', 1, 'smtp_transient:535'
+         FROM messages WHERE id = $1::uuid",
+    )
+    .bind(FIRST)
+    .bind(DUE + HOUR)
+    .execute(&pool)
+    .await?;
+    assert_eq!(claim(&app, DUE).await?, None, "même mot de passe : la copie attend");
+    sqlx::query("UPDATE mailboxes SET smtp_user = 'apikey', smtp_secret_ref = 'mailbox-send'").execute(&pool).await?;
+    assert!(claim(&app, DUE).await?.is_some(), "mot de passe de la réception, pas en cause");
+    Ok(())
+}
+
 /// Abandon 72 h après l'envoi, pas avant ; jamais une copie en cours de dépôt.
 #[tokio::test]
 async fn ac_p1_t9b_copy_queue_gives_up_after_72_hours() -> R<()> {

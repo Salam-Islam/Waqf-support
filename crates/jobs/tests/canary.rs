@@ -239,6 +239,28 @@ async fn ac_p2_t17_one_failing_mailbox_does_not_stop_the_others() -> TestResult 
     Ok(())
 }
 
+/// P2-T37b : éteint à l'écran, aucune sonde ne part et rien ne reste en alerte ; rallumé, la tâche reprend sans redémarrer.
+#[tokio::test]
+async fn ac_p2_t37_canary_follows_the_screen() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake::new(Vec::new());
+    let open = |_: &MailboxSmtp| Ok(Shared(&fake));
+    let (clock, verdict) = (fixed(std::time::Duration::ZERO)?, Verdict::default());
+    verdict.set(2, true);
+    let mut pause = Scripted { delays: Vec::new(), answers: Vec::new() };
+    jobs::canary::run(&app, || false, open, counting(), &clock, &verdict, &mut pause).await;
+    assert_eq!((fake.calls().len(), verdict.lost(), verdict.broken()), (0, 0, false));
+    // Lu à chaque passage : éteint au premier, allumé ensuite.
+    let reads = std::cell::Cell::new(0);
+    let on = || reads.replace(reads.get() + 1) > 0;
+    let mut pause = Scripted { delays: Vec::new(), answers: vec![true] };
+    jobs::canary::run(&app, on, open, counting(), &clock, &verdict, &mut pause).await;
+    assert_eq!(fake.calls().len(), 1);
+    Ok(())
+}
+
 /// Passage impossible (base fermée) : la tâche le publie comme une panne du canari, sans perdre le dernier nombre de
 /// boîtes en perte, et continue jusqu'à l'arrêt. Un passage réussi efface la panne.
 #[tokio::test]
@@ -252,12 +274,12 @@ async fn ac_p2_t17_failed_pass_is_published_as_broken() -> TestResult {
     let verdict = Verdict::default();
     verdict.set(0, true);
     let mut pause = Scripted { delays: Vec::new(), answers: Vec::new() };
-    jobs::canary::run(&app, open, counting(), &clock, &verdict, &mut pause).await;
+    jobs::canary::run(&app, || true, open, counting(), &clock, &verdict, &mut pause).await;
     assert_eq!((verdict.lost(), verdict.broken()), (0, false), "passage réussi : la panne est effacée");
     verdict.set(3, false);
     app.close().await;
     let mut pause = Scripted { delays: Vec::new(), answers: vec![true] };
-    jobs::canary::run(&app, open, counting(), &clock, &verdict, &mut pause).await;
+    jobs::canary::run(&app, || true, open, counting(), &clock, &verdict, &mut pause).await;
     assert_eq!((verdict.lost(), verdict.broken()), (3, true));
     assert_eq!(pause.delays.len(), 2, "la tâche continue malgré la panne");
     Ok(())
@@ -326,7 +348,7 @@ async fn ac_p2_t17_task_runs_until_stop_and_publishes_the_verdict() -> TestResul
     let verdict = Verdict::default();
     assert_eq!(verdict.lost(), 0);
     let mut pause = Scripted { delays: Vec::new(), answers: vec![true] };
-    jobs::canary::run(&app, open, counting(), &clock, &verdict, &mut pause).await;
+    jobs::canary::run(&app, || true, open, counting(), &clock, &verdict, &mut pause).await;
     let poll = domain::limits::CANARY_POLL_INTERVAL;
     assert_eq!(pause.delays, [poll, poll], "deux passages, puis l'arrêt");
     assert_eq!(fake.calls().len(), 1, "une sonde due au premier passage, aucune au second");
@@ -347,11 +369,11 @@ async fn ac_p2_t19_canary_pass_writes_its_line() -> TestResult {
     let verdict = Verdict::default();
     let (capture, _guard) = support::Capture::install();
     let mut pause = Scripted { delays: Vec::new(), answers: vec![true] };
-    jobs::canary::run(&app, open, counting(), &clock, &verdict, &mut pause).await;
+    jobs::canary::run(&app, || true, open, counting(), &clock, &verdict, &mut pause).await;
     assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 1, "canari")], "deux passages, une seule sonde");
     app.close().await;
     let mut pause = Scripted { delays: Vec::new(), answers: Vec::new() };
-    jobs::canary::run(&app, open, counting(), &clock, &verdict, &mut pause).await;
+    jobs::canary::run(&app, || true, open, counting(), &clock, &verdict, &mut pause).await;
     assert_eq!(capture.passes(), [support::pass_line("WARN", "failed", 0, "canari")]);
     Ok(())
 }

@@ -118,6 +118,7 @@ pub(crate) async fn page(State(state): State<AppState>, opening: Opening, header
 pub(crate) async fn options(
     State(state): State<AppState>,
     Adding { can, .. }: Adding,
+    headers: HeaderMap,
     Json(_): Json<Value>,
 ) -> Response {
     let registrant = async { passkeys::registrant(&mut *state.pool.acquire().await?, can.agent()).await };
@@ -134,7 +135,7 @@ pub(crate) async fn options(
         crate::login::readable(&who.passkeys).iter().map(|p| p.cred_id().clone()).collect();
     let uuid = can.agent().as_uuid();
     let started = state.webauthn.start_passkey_registration(uuid, &who.email, &who.display_name, Some(existing));
-    let Ok((challenge, registration)) = started else {
+    let Ok((mut challenge, registration)) = started else {
         tracing::error!("webauthn : options d'ajout de passkey impossibles");
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
@@ -142,6 +143,7 @@ pub(crate) async fn options(
         tracing::warn!("trop d'ajouts de passkey en cours : demande refusée");
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
+    challenge.public_key.rp.name = state.i18n.negotiate(&headers).app_name();
     no_store(Json(challenge).into_response())
 }
 

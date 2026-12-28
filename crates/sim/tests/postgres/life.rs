@@ -307,6 +307,7 @@ impl Life {
         let mailbox = MailboxConfig {
             id: MailboxId::parse(MAILBOX)?,
             secret_ref: SecretName::parse("mailbox-support")?,
+            send_secret: None,
             junk_folder: None,
             sent_folder: None,
             imap_host: "imap.example.org".into(),

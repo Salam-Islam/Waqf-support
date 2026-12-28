@@ -1,0 +1,52 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("sending-title") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<h1>{{ tr.msg("sending-title") }}</h1>
+<p>{{ tr.msg("sending-intro") }}</p>
+</div>
+</header>
+<section id="envoi">
+{%- if let Some(n) = notice %}
+{%- if n.is_error() %}
+<p role="alert" id="erreur-envoi" class="form-error" tabindex="-1" autofocus dir="auto">{{ tr.msg(n.key()) }}</p>
+{%- else %}
+<p role="status" class="fait">{{ tr.msg(n.key()) }}</p>
+{%- endif %}
+{%- endif %}
+{%- if let Some(why) = self.held() %}
+<p id="verrou">{{ tr.msg(why) }}</p>
+{%- endif %}
+{%- if now.sending == Sending::Off %}
+<p id="attente">{% if waiting.replies + waiting.notices == 0 %}{{ tr.msg("sending-waiting-none") }}{% endif %}{% if waiting.replies > 0 %}{{ tr.with("sending-waiting-replies", waiting.replies) }}{% endif %}{% if waiting.notices > 0 %} {{ tr.with("sending-waiting-notices", waiting.notices) }}{% endif %}</p>
+{%- endif %}
+<form class="reglages-form" hx-post="/admin/sending" hx-sync="this:drop" hx-target="#envoi" hx-select="#envoi" hx-swap="outerHTML">
+<input type="hidden" name="version" value="{{ version }}">
+<fieldset aria-describedby="aide-sending{% if self.held().is_some() %} verrou{% endif %}">
+<legend>{{ tr.msg("sending-people") }}</legend>
+{%- for mode in Sending::ALL %}
+<label><input type="radio" name="sending" value="{{ mode.as_str() }}"{% if mode == wanted.sending %} checked{% endif %}{% if self.is_closed(mode) %} disabled{% endif %}> {{ tr.msg(&format!("sending-{}", mode.as_str().replace('_', "-"))) }}</label>
+{%- endfor %}
+</fieldset>
+<p class="hint" id="aide-sending">{{ tr.msg("sending-hint") }}{% if !owner %} {{ tr.msg("sending-owner") }}{% endif %}</p>
+<label><input type="checkbox" name="canary" value="1"{% if wanted.canary %} checked{% endif %}{% if self.is_canary_closed() %} disabled{% endif %} aria-describedby="aide-canary{% if self.held().is_some() %} verrou{% endif %}"> {{ tr.msg("sending-canary") }}</label>
+<p class="hint" id="aide-canary">{{ tr.msg("sending-canary-hint") }}</p>
+<p><button>{{ tr.msg("sending-save") }}</button></p>
+</form>
+{%- if !gaps.is_empty() %}
+<h2>{{ tr.msg("sending-gaps") }}</h2>
+<ul>
+{%- for gap in gaps %}
+{%- if gap.no_acks %}
+<li><bdi dir="ltr">{{ gap.address }}</bdi> : {{ tr.msg("sending-gap-acks") }}</li>
+{%- endif %}
+{%- if gap.no_check %}
+<li><bdi dir="ltr">{{ gap.address }}</bdi> : {{ tr.msg("sending-gap-check") }}</li>
+{%- endif %}
+{%- endfor %}
+</ul>
+<p class="hint">{{ tr.msg("sending-gaps-hint") }}</p>
+{%- endif %}
+</section>
+{% endblock %}

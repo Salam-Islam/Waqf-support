@@ -1198,8 +1198,14 @@ settings-min = Minimum { $v }.
 settings-max = Maximum { $v }.
 settings-proposed = Conseillé : { $v }.
 settings-never = jamais
-settings-hours = { $v } heures
-settings-days = { $v } jours
+settings-hours = { $v ->
+    [one] { $v } heure
+   *[other] { $v } heures
+}
+settings-days = { $v ->
+    [one] { $v } jour
+   *[other] { $v } jours
+}
 settings-confirm-title = Confirmer la fermeture et la suppression
 settings-confirm-intro = Rien n'est encore enregistré. Ce qui sera fermé ou supprimé ne reviendra pas.
 settings-column = Réglage
@@ -1286,7 +1292,7 @@ routing-trial-rule = Règle qui décide
 routing-trial-part = Règle qui décide pour sa part, le reste allant au hasard
 routing-trial-absent = Au hasard, car personne n'est présent pour la règle
 settings-signature = Signature des réponses
-settings-signature-help = Affichée sous le nom de l'agent, à la place de « Waqf Support ». Texte simple, 4 lignes et 300 caractères au plus. Champ vide : « Waqf Support ». Les autres langues prennent l'anglais. Les réponses déjà envoyées ou en attente gardent leur signature.
+settings-signature-help = Affichée sous le nom de l'agent, à la place du nom de l'outil. Texte simple, 4 lignes et 300 caractères au plus. Champ vide : le nom de l'outil. Les autres langues prennent l'anglais. Les réponses déjà envoyées ou en attente gardent leur signature.
 settings-signature-save = Enregistrer la signature
 settings-signature-long = Rien n'est enregistré. 300 caractères au plus : { $v }.
 settings-signature-lines = Rien n'est enregistré. 4 lignes au plus : { $v }.
@@ -1607,6 +1613,10 @@ org-intro = Ces informations remplissent la politique de confidentialité, la pa
 org-online = La politique de confidentialité est en ligne, en français, arabe et anglais.
 org-read = La lire (nouvel onglet)
 org-offline = La politique de confidentialité n'est pas en ligne. Elle le sera dès que tous les champs seront enregistrés.
+tool-name = Nom de l'outil
+tool-name-help = Montré au public et à l'équipe : pages, connexion, emails. 40 caractères au plus. Champ vide : le nom d'origine. Les réponses déjà envoyées ou en attente gardent l'ancien nom.
+tool-name-save = Enregistrer le nom
+org-policy = Politique de confidentialité
 org-name = Nom de l'association
 org-address = Adresse postale et pays
 org-contact = Email pour les questions sur les données
@@ -1629,6 +1639,7 @@ privacy-what = Les informations que nous recevons
 privacy-what-form = Par le formulaire : votre adresse email, votre message et les fichiers que vous choisissez de joindre.
 privacy-what-bot = Par le bot du site : vos réponses à ses questions. Elles ne nous parviennent que si vous envoyez une demande, et y sont jointes.
 privacy-what-list = Une idée ou une correction envoyée par le bot sans attendre de réponse : son texte, et votre prénom ou votre adresse email si vous les donnez.
+privacy-what-count = L'utilisation du bot, en nombres seulement : combien de fois chacun de ses écrans est vu et comment il est quitté, par jour, par langue, par version du bot, sur un site ou dans une application. Ces nombres sont gardés 25 mois au plus. Ils ne contiennent ni adresse IP, ni réponse, ni rien qui désigne une personne.
 privacy-what-email = Par email : votre adresse, le nom affiché, le sujet, le message, les fichiers joints et les informations techniques que tout email contient.
 privacy-what-follow = Pendant le suivi : nos réponses et les notes nécessaires au traitement de votre demande.
 privacy-what-ip = Votre adresse IP : le formulaire, le bot, la page de suivi, les pages d'aide et cette page en gardent une empreinte en mémoire, le temps de limiter les abus. Elle n'est pas enregistrée avec une demande du formulaire, ni avec une idée envoyée par le bot. Les informations techniques d'un email peuvent contenir l'adresse IP de son expéditeur.
@@ -1636,7 +1647,7 @@ privacy-what-feedback = Votre avis sur une page d'aide, si vous en donnez un. Il
 privacy-needed = Pour vous répondre, nous avons besoin de votre adresse email et de votre message. Les fichiers sont facultatifs.
 privacy-sensitive = N'envoyez ni mot de passe, ni information de santé, ni pièce d'identité, sauf si nous vous demandons un document précis. Votre message peut laisser deviner vos convictions religieuses : nous ne vous les demandons pas et ne nous en servons que pour vous répondre.
 privacy-why = Pourquoi nous les utilisons
-privacy-basis = Pour répondre à votre demande, en garder le suivi et protéger le service contre les abus. La base légale est notre intérêt légitime à traiter les demandes que nous recevons.
+privacy-basis = Pour répondre à votre demande, en garder le suivi, protéger le service contre les abus et améliorer le bot, avec des nombres seulement. La base légale est notre intérêt légitime à traiter les demandes que nous recevons et à rendre le bot utile.
 privacy-auto = Aucune décision vous concernant n'est prise de façon entièrement automatique, et aucune intelligence artificielle ne lit vos messages dans notre outil de support.
 privacy-seen = Qui peut les voir
 privacy-seen-team = Les membres de notre équipe de support qui ont un accès personnel.
@@ -1673,7 +1684,7 @@ privacy-rights-how = Répondez à l'un de nos emails ou écrivez à l'adresse em
 privacy-erased = Après un effacement, vos données disparaissent des sauvegardes à mesure que celles-ci expirent. Nous gardons des traces techniques, sans votre nom, votre adresse ni votre message : par exemple le numéro et les dates de la demande, et une empreinte qui empêche un email effacé de revenir dans l'outil.
 privacy-authority = Si notre réponse ne vous convient pas, vous pouvez saisir l'autorité de protection des données de votre pays (en France, la CNIL).
 privacy-cookies = Cookies
-privacy-cookies-none = Le formulaire, le bot, la page de suivi, les pages d'aide et cette page n'utilisent ni cookie, ni mesure d'audience, ni publicité.
+privacy-cookies-none = Le formulaire, le bot, la page de suivi, les pages d'aide et cette page n'utilisent ni cookie, ni publicité, et ne vous suivent pas d'une visite à l'autre.
 gaps-title = Écarts de réception
 gaps-caption = Comparaison des boîtes avec l'outil. Nombre de jours montrés :
 gaps-held = Réponses retenues, non envoyées
@@ -1795,12 +1806,12 @@ bot-resume-same = Rien n’a changé depuis l’arrêt : c’est la version qui 
 bot-resume-since = Ce qui change depuis la version { $v }, en marche au moment de l’arrêt
 bot-resume-whole = Aucune version en marche avant l’arrêt ne peut servir de comparaison : voici tout le contenu.
 bot-resume-admin = Le bot a été arrêté parce qu’un compte est peut-être volé : seul un administrateur peut le relancer.
-bot-resume-admins = Il faut au moins deux administrateurs actifs pour relancer le bot. Demandez à un administrateur d’en ajouter un.
+bot-resume-admins = Il faut au moins deux administrateurs actifs pour relancer le bot. Demandez à un administrateur d’en ajouter un, ou à un propriétaire de permettre de publier seul (Délais et conservation).
 bot-resume-link = Cette version contient un lien qui n’est plus dans la liste des sites autorisés : elle ne peut pas être relancée.
 bot-gesture-error = Rien n’a changé. Réessayez.
 bot-gesture-stale = L’état du bot a changé depuis l’ouverture de cette page : rechargez-la, puis recommencez.
-bot-gesture-locked = Votre compte a changé il y a moins de 24 heures (passkey, rôle ou droit) : ce geste attend la fin de ce délai. Demandez à une autre personne.
-bot-locked = Votre compte a changé il y a moins de 24 heures (passkey, rôle ou droit). Par sécurité, ce geste attend la fin de ce délai. D’ici là, demandez à une autre personne.
+bot-gesture-locked = Votre compte a changé il y a peu (passkey, rôle ou droit) : ce geste attend la fin de ce délai. Demandez à une autre personne.
+bot-locked = Votre compte a changé il y a peu (passkey, rôle ou droit). Par sécurité, ce geste attend la fin de ce délai. D’ici là, demandez à une autre personne.
 bot-locked-until = Vous pourrez le faire à partir de cette heure :
 
 # Éditeur du bot : dessin du parcours (P5-T11).
@@ -2275,7 +2286,7 @@ publish-note-more = (et { $v } de plus)
 publish-note-refused = Rien n’est parti. La note ne peut pas être vide, dépasser 300 caractères, ni contenir une adresse ou un numéro de téléphone.
 publish-stale = Rien n’est parti : un texte a changé depuis l’ouverture de cette page. Rechargez-la pour relire ce qui a changé.
 publish-quota = Rien n’est parti : vous avez déjà fait 20 mises en ligne en 24 heures. Demandez à une autre personne, ou attendez.
-publish-discarded = Rien n’est parti : des changements écartés par un retour à une version précédente attendent une décision.
+publish-discarded = Rien n’est parti : des changements écartés du bot attendent une décision.
 publish-done = C’est fait : la version { $v } est en place.
 publish-second-always = toute mise en ligne le demande sur ce site
 approve-by = Accord donné par
@@ -2287,6 +2298,19 @@ approve-do = Donner mon accord
 approve-next = Une autre personne qui a le droit de mettre en ligne peut maintenant le faire. Envoyez-lui l’adresse de cette page.
 approve-done = C’est fait : votre accord est donné.
 approve-changed = Le contenu a changé depuis cet accord. Relisez, puis donnez le vôtre.
+fix-title = Mettre en ligne ce seul changement
+fix-open = Mettre en ligne seulement ce changement…
+fix-help = Les visiteurs verront ce changement, et lui seul. Vos autres changements en préparation sont gardés pour la prochaine mise en ligne.
+fix-blocked = Ce changement ne peut pas partir seul : il dépend d’un autre changement, ou d’un contenu archivé ou retiré. Corrigez-le, ou mettez en ligne l’ensemble.
+fix-link = Pas encore possible : la version en ligne garde un lien ou une adresse qui n’est plus dans la liste autorisée. Corrigez ou retirez d’abord le sujet qui le porte, ou mettez en ligne l’ensemble.
+fix-discarded = Pas encore possible : ce changement a été écarté du bot. Décidez d’abord s’il revient, sur la page « Relire et mettre en ligne ».
+withdraw-title = Retirer ce sujet
+withdraw-open = Retirer ce sujet…
+withdraw-do = Retirer le sujet
+withdraw-help = Les visiteurs qui le choisissent iront vers l’équipe. Ce qui ne s’ouvre que par lui disparaît aussi. Le sujet reste dans vos changements en préparation : la prochaine mise en ligne vous demandera s’il doit revenir.
+withdraw-note = Sujet retiré : { $v }
+withdraw-blocked = Ce sujet ne peut pas être retiré seul : une autre partie du bot en a besoin. Retirez plutôt le bloc qui y mène, ou arrêtez le bot.
+withdraw-quota = Rien n’est parti : vous avez déjà retiré 20 sujets en 24 heures. Demandez à une autre personne, ou arrêtez le bot.
 back-title = Revenir à la version { $v }
 back-open = Revenir à cette version…
 back-previous = Revenir à la version { $v }…
@@ -2299,9 +2323,9 @@ back-note-help = Pourquoi ce retour, en une phrase. Les visiteurs ne la voient p
 back-link = Cette version ne peut pas être remise : elle contient un lien ou une adresse qui n’est plus dans la liste autorisée.
 back-quota = Rien n’est parti : vous avez déjà fait 10 retours en 24 heures. Demandez à une autre personne, ou attendez.
 back-stale = Rien n’est parti : la version en place a changé depuis l’ouverture de cette page. Rechargez-la pour relire ce qui change.
-publish-blocked-aside = Pas encore possible : tranchez d’abord les changements écartés par le retour, plus haut.
-aside-title = Changements écartés par le retour
-aside-help = Le retour à une version précédente les a retirés du bot. Pour chacun : reprenez le contenu en place, ou gardez le changement pour qu’il reparte en ligne.
+publish-blocked-aside = Pas encore possible : tranchez d’abord les changements écartés, plus haut.
+aside-title = Changements écartés
+aside-help = Un retour à une version précédente, ou le retrait d’un sujet, les a sortis du bot. Pour chacun : reprenez le contenu en place, ou gardez le changement pour qu’il reparte en ligne. Pour un sujet retiré, reprendre enlève aussi de vos changements ce qui ne s’ouvre que par lui.
 aside-undo = Reprendre le contenu en place
 aside-keep = Garder ce changement…
 aside-unnamed = Un élément du bot
@@ -2434,3 +2458,191 @@ flows-who-stopped = Le bot est arrêté ou indisponible : il voit le formulaire 
 flows-who-off = Aucun bot n’est montré aux visiteurs sur ce serveur.
 flows-who-read = Page prise en compte : { $v }
 flows-who-no-page = Page inconnue : les parcours limités à certaines pages sont ignorés.
+
+figures-title = Chiffres du bot
+figures-intro = Semaines entières, du lundi au dimanche (UTC). Les nombres inférieurs à 5 sont masqués.
+figures-none = Aucune visite n’est comptée sur ces semaines.
+figures-next = La semaine en cours s’affichera ici à partir du { $v }.
+figures-watch = À regarder
+figures-watch-none = Rien à signaler sur ces semaines.
+figures-watch-left = { $v } visites parties sans suite
+figures-watch-team = { $v } visites passées à l’équipe après cette réponse
+figures-watch-left-masked = Souvent quitté sans suite (nombre masqué)
+figures-watch-team-masked = Mène souvent au formulaire (nombre masqué)
+figures-doubtful = douteux
+figures-doubtful-why = Un chiffre « douteux » a dépassé un jour ce qu’un vrai public peut faire : un robot, sans doute. Ne vous y fiez pas.
+figures-screen = Écran
+figures-seen = Visites
+figures-next-screen = Continuent
+figures-done = Terminent
+figures-team = Vont au formulaire
+figures-left = Partent sans suite
+figures-requests = Demandes reçues
+figures-not-offered = sans objet
+figures-read = Lire ces chiffres
+figures-how = « Terminent » : la personne a dit « C’est réglé », ou envoyé sa réponse. « Partent sans suite » : elle a quitté le bot, ou est revenue en arrière. Après une réponse, partir peut vouloir dire qu’elle a suffi. Qui revient en arrière puis prend une autre issue compte pour les deux.
+figures-trust = Ces chiffres sont anonymes et déclarés par le navigateur : quelqu’un peut les fausser. Ils repartent de zéro à la mise en ligne qui suit un import.
+figures-ended-done = Terminées dans le bot
+figures-ended-team = Vers le formulaire
+figures-ended-left = Parties sans suite
+figures-ends = Comment finissent les visites
+figures-ends-chart = Courbes par semaine : visites terminées, vers le formulaire, parties sans suite. Les nombres sont plus bas, dans « Tous les nombres ».
+figures-week-of = Semaine du { $v }
+figures-week = Semaine du
+figures-path = Le chemin des visiteurs
+figures-path-how = Plus un ruban est large, plus l’écran où il mène a de visites. La barre d’un écran montre comment on le quitte.
+figures-path-thin = Un trait fin dans le chemin : les visites viennent de plusieurs écrans, sont moins de 5, ou leur nombre est douteux.
+figures-visits = { $v ->
+    [one] { $v } visite
+   *[other] { $v } visites
+}
+figures-visits-few = moins de 5 visites
+figures-more = { $v ->
+    [one] { $v } autre suite
+   *[other] { $v } autres suites
+}
+figures-masked = Masqué
+figures-all = Tous les nombres
+
+# Protections de la mise en ligne du bot (P5-T17)
+setting-bot_lockout_hours = Délai après un changement de compte (heures)
+setting-bot_second_person = Accord d’une deuxième personne
+bot-rules-title = Mise en ligne du bot
+bot-rules-help = Ces deux protections évitent qu’un compte volé change le bot sans que personne le voie.
+bot-rules-owner-only = Seul un propriétaire les change ; un administrateur peut annuler un changement en attente.
+bot-rules-lockout-help = Après une passkey ajoutée, un code de récupération utilisé, un rôle changé ou un droit donné, le compte attend ce délai avant de mettre le bot en ligne, de le relancer, de l’importer ou de l’exporter.
+bot-rules-second-help = Changements à risque : lien, image, question au visiteur, procédure officielle, langue, parcours, retour à une ancienne version. Qui publie seul peut aussi relancer le bot sans un deuxième administrateur.
+bot-rules-always = Pour chaque mise en ligne
+bot-rules-risky = Pour les changements à risque
+bot-rules-agents = Pour les changements à risque, sauf si un administrateur ou un propriétaire publie
+bot-rules-never = Jamais : chacun publie seul
+bot-rules-waiting = Un changement attend. Il commencera à cette heure :
+bot-rules-colon = {" "}:
+bot-rules-cancel = Annuler ce changement
+bot-rules-cancelled = Changement annulé : les protections en vigueur restent.
+bot-rules-confirm-title = Confirmer les protections du bot
+bot-rules-confirm-intro = Rien n’est encore enregistré. Les administrateurs et les propriétaires recevront un email si l’envoi des emails est allumé, et le verront sur les pages du bot.
+bot-rules-when = Commence
+bot-rules-same = pas de changement
+bot-rules-now = tout de suite
+bot-rules-later = dans 24 heures
+bot-rules-from = Ce qui devient plus souple commencera à cette heure :
+bot-rules-why-wait = Cette attente laisse le temps à un administrateur d’annuler si la demande vient d’un compte volé.
+bot-rules-alone = Une personne qui publie seule n’a plus personne pour repérer un mauvais lien ou une erreur avant les visiteurs.
+bot-rules-replaces = Un changement attendait déjà : celui-ci le remplace.
+bot-rules-confirm = Enregistrer ces protections
+bot-rules-error = Les protections n’ont pas été enregistrées. Réessayez.
+bot-rules-two-needed = Il faudra toujours deux personnes qui peuvent publier, même pour revenir en arrière. Une personne seule serait bloquée.
+bot-rules-loosening = Une protection du bot va devenir plus souple.
+bot-rules-see = Voir ou annuler
+
+# Page « Réglages » (P2-T36a)
+hub-intro = Tous les réglages, avec leur état. Ouvrez une ligne pour la changer.
+hub-search = Chercher un réglage
+hub-found = { $v ->
+    [0] Aucun réglage ne correspond.
+    [one] { $v } réglage trouvé.
+   *[other] { $v } réglages trouvés.
+}
+hub-organisation = Organisation
+hub-team = Équipe et droits
+hub-requests = Demandes
+hub-emails = Emails
+hub-visitors = Ce que voit le public
+hub-data = Conservation des données
+hub-rules = Règles et équipes de la répartition
+hub-targets = Objectifs de réponse
+hub-target = Première réponse en { $v }, priorité normale
+hub-form = Formulaire de contact
+hub-on-server = (se règle sur le serveur)
+hub-online = En ligne
+hub-offline = Pas en ligne
+hub-routing-on = Allumée
+hub-routing-off = Coupée
+hub-last-mail = Dernier : { $v } (UTC)
+hub-no-mail = Aucun
+hub-no-delay = Aucun délai, la réponse part tout de suite
+hub-bot-stopped = Arrêté ou indisponible
+hub-on = Allumé
+hub-off = Éteint
+hub-to-confirm = À confirmer : une autre adresse
+hub-public = Public
+hub-help-preview = Visible, caché des moteurs de recherche
+hub-bot-example = Bot d'exemple
+hub-active = { $v } en service
+hub-people = { $v ->
+    [one] { $v } personne
+   *[other] { $v } personnes
+}
+hub-languages = { $v ->
+    [0] Aucune
+    [one] { $v } langue
+   *[other] { $v } langues
+}
+settings-seconds = { $v ->
+    [one] { $v } seconde
+   *[other] { $v } secondes
+}
+public-title = Site public
+public-intro = Ce que les visiteurs trouvent sans se connecter. Un changement vaut tout de suite ; un navigateur peut garder 5 minutes une page déjà ouverte.
+public-owner = Seul un propriétaire peut ouvrir au public.
+public-help-off = Éteint : ses pages n'existent pas
+public-help-preview = Aperçu : visible avec l'adresse, caché des moteurs de recherche
+public-help-public = Public : visible par tous, moteurs de recherche compris
+public-help-hint = Seuls les articles publiés se montrent. Conseillé : l'aperçu le temps de relire, puis public.
+public-help-see = Voir le centre d'aide
+public-help-save = Enregistrer le centre d'aide
+public-mode = Choisissez un état pour le centre d'aide.
+public-form-intro = Les visiteurs écrivent depuis votre site ou votre application. Chaque message devient une demande, et la personne reçoit un accusé de réception par email.
+public-form-open = Ouvrir le formulaire de contact
+public-form-open-hint = Le bot du site s'ouvre et se ferme avec lui. Fermé, le suivi des demandes ne répond plus non plus ; les demandes déjà reçues restent.
+public-mailbox = Boîte qui envoie l'accusé et les réponses
+public-mailbox-none = Choisir une boîte
+public-mailbox-out = (hors service)
+public-mailbox-hint = Seules les boîtes en service se proposent.
+public-mailbox-missing = Choisissez une boîte en service : sans elle, personne ne recevrait de réponse.
+public-no-acks = Le formulaire ne peut pas s'ouvrir : les accusés de réception sont éteints.
+public-no-policy = Le formulaire ne peut pas s'ouvrir sans politique de confidentialité à montrer.
+public-sites = Sites qui peuvent montrer le formulaire
+public-sites-hint = Un par ligne, sans chemin : www.example.org. Au plus : { $v }. Vide : seulement son adresse directe.
+public-many-sites = Trop de sites : { $v } sites au plus.
+public-bad-site = Adresse de site refusée : { $v }
+public-disposable = Adresses email jetables à refuser
+public-disposable-hint = Un nom de domaine par ligne, sans @. Vide : toutes les adresses sont acceptées.
+public-many-domains = Trop de domaines : { $v } au plus.
+public-bad-domain = Domaine refusé : { $v }
+public-form-save = Enregistrer le formulaire
+public-button = Poser le bouton d'aide sur un site
+public-button-help = Copiez cette ligne dans les pages d'un site de la liste.
+public-form-see = Voir le formulaire
+# Envoi des emails (/admin/sending, P2-T37b)
+sending-title = Envoi des emails
+sending-intro = Ce que l'outil envoie de lui-même et ce que vos réponses envoient. Un changement vaut tout de suite.
+sending-people = Aux personnes qui vous écrivent
+sending-off = Rien : les réponses de l'équipe attendent
+sending-replies = Les réponses de l'équipe
+sending-replies-acks = Les réponses de l'équipe et un accusé de réception
+sending-hint = L'accusé part une fois par nouvelle demande, au plus un par personne et par jour. Sans lui, le formulaire de contact se ferme, les liens de suivi déjà envoyés ne s'ouvrent plus, et les accusés en attente ne partiront plus. « Rien » n'arrête pas les annonces à l'équipe, comme les alertes de sécurité.
+sending-canary = Email canari
+sending-canary-hint = Chaque boîte s'écrit à elle-même une fois par heure ; la surveillance prévient si l'email ne revient pas. Personne d'autre ne le reçoit.
+sending-save = Enregistrer l'envoi
+sending-owner = Seul un propriétaire peut envoyer plus d'emails.
+sending-mode = Choisissez ce qui part aux personnes qui vous écrivent.
+sending-locked = Le serveur ne permet pas cet envoi : rien n'a changé.
+sending-lock-server = L'envoi est éteint sur le serveur, et cet écran ne peut pas l'allumer.
+sending-lock-secrets = Rien ne peut partir : le serveur n'a pas les mots de passe des boîtes.
+sending-lock-reply-key = Les réponses ne peuvent pas partir : il manque au serveur la clé « reply_key ».
+sending-elsewhere = Rien ne part, annonces à l'équipe comprises : l'envoi avait été réglé à une autre adresse de l'outil. Si cette installation est la bonne, un propriétaire l'enregistre à nouveau.
+sending-waiting-none = Aucun email en attente.
+sending-waiting-replies = { $v ->
+    [one] { $v } réponse en attente : elle part dès que l'envoi est allumé.
+   *[other] { $v } réponses en attente : elles partent dès que l'envoi est allumé.
+ }
+sending-waiting-notices = { $v ->
+    [one] Au plus { $v } annonce à l'équipe en attente : elle part dès l'enregistrement par un propriétaire.
+   *[other] Au plus { $v } annonces à l'équipe en attente : elles partent dès l'enregistrement par un propriétaire.
+ }
+sending-gaps = Ce qui manque
+sending-gap-acks = aucun accusé de réception, car l'expéditeur ne peut pas être vérifié (« authserv_id »).
+sending-gap-check = un envoi au résultat inconnu n'est pas cherché dans les messages envoyés (« sent_folder »).
+sending-gaps-hint = Cela se règle sur le serveur, boîte par boîte.

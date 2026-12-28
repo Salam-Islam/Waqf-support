@@ -155,3 +155,19 @@ fn ac_p2_t22e_backup_waits_for_docker() -> TestResult {
     }
     Ok(())
 }
+
+/// P2-T38a : l'option du fournisseur d'envoi suit `WAQF_SEND_SECRET` de `staging.env` ; une faute de frappe arrête tout, au
+/// lieu de démarrer sans le secret.
+#[test]
+fn ac_p2_t38_waqf_compose_adds_the_send_overlay_only_when_asked() -> TestResult {
+    for (value, added) in [("oui", Some(true)), ("non", Some(false)), ("Oui", None)] {
+        let stack = Stack::new(&format!("send-{value}"), Some(DIGEST), "log_level = \"info\"\n")?;
+        let env = stack.0.join("staging/staging.env");
+        fs::write(&env, format!("{}WAQF_SEND_SECRET={value}\n", fs::read_to_string(&env)?))?;
+        let out = stack.run(&["ps"])?;
+        assert_eq!(out.status.success(), added.is_some(), "{value}");
+        assert_eq!(stack.calls().contains("/compose.send.yaml ps"), added == Some(true), "{value}");
+        assert!(added.is_some() || stack.calls().is_empty(), "refusé avant Docker");
+    }
+    Ok(())
+}

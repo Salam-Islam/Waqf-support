@@ -34,6 +34,8 @@ Source unique : `jetons.json`. Chaque teinte a un rôle, et n'est jamais le seul
 |---|---|---|---|
 | `--action` | #2743B8 | #A9B8FF | le bouton plein (un seul par écran), les liens, le focus |
 | `--ia` | #0A5F6B | #86D3DB | l'IA et la voix, rien d'autre |
+| `--vue-fini`, `--vue-equipe`, `--vue-parti` | #0E9C82, #2743B8, #D9601F | #12A58B, #7088FF, #DD6A2C | les issues d'une visite dans les chiffres du bot (traits et barres, jamais du texte), toujours nommées |
+| `--vue-suite`, `--vue-ruban` | #C9CDDA, #E4E8F6 | #4A5270, #2C3553 | dans ces mêmes dessins : la visite continue ; le chemin entre deux écrans |
 | `--alerte` | #A3231B | #FFA896 | urgent, refus, danger |
 | `--prudence` | #744700 | #F0C877 | note interne, à revoir |
 | `--fait` | #2B6536 | #9BD3A3 | fait, envoyé, validé |

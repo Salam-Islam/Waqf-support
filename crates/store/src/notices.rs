@@ -375,20 +375,21 @@ pub async fn release(
     Ok(done == 1)
 }
 
-type SenderRow = (String, String, String, i32, String, bool);
+type SenderRow = (String, String, String, i32, String, String, bool);
 
 /// La boîte qui envoie les annonces : la première boîte activée, comme l'empreinte d'audit. `None` : aucune boîte,
 /// les annonces attendent (et sont abandonnées au bout de `NOTICE_MAX_AGE`).
 pub async fn sender(pool: &PgPool) -> Result<Option<MailboxSmtp>, RepoError> {
     let row: Option<SenderRow> = sqlx::query_as(
-        "SELECT address::text, reply_domain, smtp_host, smtp_port, secret_ref, plus_addressing
+        "SELECT address::text, reply_domain, smtp_host, smtp_port, coalesce(smtp_user, address::text),
+                coalesce(smtp_secret_ref, secret_ref), plus_addressing
          FROM mailboxes WHERE enabled ORDER BY id LIMIT 1",
     )
     .fetch_optional(pool)
     .await?;
-    row.map(|(address, reply_domain, host, port, secret_ref, plus_addressing)| {
+    row.map(|(address, reply_domain, host, port, user, secret_ref, plus_addressing)| {
         let port = u16::try_from(port).map_err(|_| RepoError::Corrupt)?;
-        Ok(MailboxSmtp { address, reply_domain, host, port, secret_ref, plus_addressing })
+        Ok(MailboxSmtp { address, reply_domain, host, port, user, secret_ref, plus_addressing })
     })
     .transpose()
 }

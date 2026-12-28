@@ -10,7 +10,7 @@
 //! n'est propre à une adresse : un tiers pourrait la remplir pour faire taire son titulaire (seul l'accusé en a une). Ni l'adresse, ni son empreinte, ni un motif lié à elle ne va au journal.
 
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::Json;
 use axum::body::{Body, BodyDataStream};
@@ -27,12 +27,16 @@ use domain::contact_form::{
 };
 use domain::ports::{BlobError, SecretRng};
 use domain::proof_of_work::{Difficulty, issue};
+use domain::public_site::{FormSettings, FormState};
 use domain::{EmailAddress, Timestamp, limits};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use serde_json::{Value, json};
+use store::bot_stats::Known;
 use store::contact_form::Creation;
 use store::conversation::RepoError;
+use store::service_settings::{PublicSite, ServerForm};
+use tokio::sync::Semaphore;
 use url::Url;
 
 use crate::client_ip::{client_ip, ip_hash, ip_prefix_hash};
@@ -128,18 +132,102 @@ impl ContactForm {
     }
 }
 
-/// Le formulaire allumé et ses compteurs. Aucune IP ni adresse en clair : des empreintes à clé, en mémoire.
+/// Ce que le serveur fixe pour un formulaire ouvert à l'écran (P2-T37a).
+#[derive(Debug, Clone)]
+pub struct FormGround {
+    pub difficulty: Difficulty,
+    /// `None` : la politique que l'outil publie lui-même.
+    pub privacy: Option<PrivacyUrls>,
+}
+
+/// Le formulaire, ouvert ou fermé : ce qui est enregistré à l'écran, sinon la configuration du serveur.
+pub(crate) struct Door {
+    server: Option<Arc<Desk>>,
+    ground: Option<FormGround>,
+    counters: Arc<Counters>,
+    /// Le formulaire de la dernière version lue.
+    kept: Mutex<(i64, Option<Arc<Desk>>)>,
+}
+
+impl Door {
+    pub(crate) fn new(server: Option<ContactForm>, ground: Option<FormGround>, settings: &Settings) -> Option<Self> {
+        let counters = Arc::new(Counters::new(settings)?);
+        let of_server = |form: &ContactForm| FormGround { difficulty: form.difficulty, privacy: form.privacy.clone() };
+        let ground = ground.or_else(|| server.as_ref().map(of_server));
+        let server = match server {
+            Some(form) => Some(Arc::new(Desk::new(form, Arc::clone(&counters))?)),
+            None => None,
+        };
+        Some(Self { server, ground, counters, kept: Mutex::default() })
+    }
+
+    /// Le formulaire ouvert.
+    pub(crate) fn desk(&self, site: &PublicSite) -> Option<Arc<Desk>> {
+        if site.unread {
+            return None;
+        }
+        let Some(form) = &site.form else { return self.server.clone() };
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        if kept.0 != site.form_version {
+            *kept = (site.form_version, self.build(form));
+        }
+        kept.1.clone()
+    }
+
+    fn build(&self, form: &FormSettings) -> Option<Arc<Desk>> {
+        let FormState::Open(ack_from) = &form.state else { return None };
+        let ground = self.ground.clone()?;
+        let origins = ContactForm::origins(&form.sites).ok();
+        let read = origins.zip(DisposableDomains::parse(&form.disposable).ok()).and_then(|(origins, disposable)| {
+            let form = ContactForm::new(origins, disposable, ground.difficulty, ack_from.clone(), ground.privacy);
+            Desk::new(form, Arc::clone(&self.counters))
+        });
+        if read.is_none() {
+            tracing::error!("formulaire de contact illisible en base : fermé");
+        }
+        read.map(Arc::new)
+    }
+
+    pub(crate) fn can_open(&self) -> bool {
+        self.ground.is_some()
+    }
+
+    /// Le formulaire du serveur, comme point de départ de l'écran.
+    pub(crate) fn server(&self) -> ServerForm {
+        let form = match &self.server {
+            Some(desk) => FormSettings {
+                state: FormState::Open(desk.form.ack_from.clone()),
+                sites: desk.form.origins.iter().map(|origin| origin.as_str().to_owned()).collect(),
+                disposable: desk.form.disposable.to_sorted(),
+            },
+            None => FormSettings { state: FormState::Closed(None), sites: Vec::new(), disposable: Vec::new() },
+        };
+        ServerForm { form, our_policy: self.ground.as_ref().is_none_or(|ground| ground.privacy.is_none()) }
+    }
+}
+
+/// Le formulaire allumé.
 pub(crate) struct Desk {
     form: ContactForm,
     /// CSP de la page du formulaire (P3-T2a).
     frame_policy: HeaderValue,
     /// CSP de l'accueil du cadre (P3-T5).
     home_policy: HeaderValue,
+    counters: Arc<Counters>,
+}
+
+/// Les compteurs du formulaire : un réglage changé ne les remet pas à zéro. Aucune IP ni adresse en clair : des empreintes à
+/// clé, en mémoire.
+pub(crate) struct Counters {
     key: ChallengeKey,
     challenges: Gate,
     requests: Quota,
     /// Envois vers une liste sans demande (P5-T16b), comptés à part : une vague d'idées ne ferme jamais le formulaire.
-    pub(crate) entries: Quota,
+    entries: Quota,
+    /// Chiffres du bot (P5-T8a) : leurs envois, et ce que chaque version peut compter.
+    counts: Gate,
+    counted: Arc<Known>,
+    counters: Arc<Semaphore>,
     /// Page de suivi (P3-T3b).
     tracking: Gate,
     uploads: Uploads,
@@ -184,19 +272,44 @@ impl Quota {
     }
 }
 
-impl Desk {
-    pub(crate) fn new(form: ContactForm, settings: &Settings) -> Option<Self> {
+impl Counters {
+    fn new(settings: &Settings) -> Option<Self> {
         Some(Self {
-            frame_policy: policy(form.origins.iter().map(PublicOrigin::as_str))?,
-            home_policy: home_policy(form.origins.iter().map(PublicOrigin::as_str))?,
-            form,
             key: ChallengeKey::derive(&settings.ip_hash_key)?,
             challenges: Gate::new(limits::WIDGET_RATE_CHALLENGES_PER_IP, limits::WIDGET_RATE_CHALLENGES_PER_NETWORK),
             requests: Quota::new("formulaire de contact"),
             entries: Quota::new("listes sans demande"),
+            counts: Gate::new(limits::BOT_EVENTS_PER_IP, limits::BOT_EVENTS_PER_NETWORK),
+            counted: Arc::default(),
+            counters: Arc::new(Semaphore::new(limits::BOT_COUNTS_AT_ONCE)),
             tracking: Gate::new(limits::TRACKING_RATE_PER_IP, limits::TRACKING_RATE_PER_NETWORK),
             uploads: Uploads::new(),
         })
+    }
+}
+
+impl Desk {
+    fn new(form: ContactForm, counters: Arc<Counters>) -> Option<Self> {
+        Some(Self {
+            frame_policy: policy(form.origins.iter().map(PublicOrigin::as_str))?,
+            home_policy: home_policy(form.origins.iter().map(PublicOrigin::as_str))?,
+            form,
+            counters,
+        })
+    }
+
+    pub(crate) fn entries(&self) -> &Quota {
+        &self.counters.entries
+    }
+
+    /// Ce que chaque version du bot peut compter (P5-T8a).
+    pub(crate) fn counted(&self) -> Arc<Known> {
+        Arc::clone(&self.counters.counted)
+    }
+
+    /// Les places des envois de chiffres.
+    pub(crate) fn counting_places(&self) -> &Arc<Semaphore> {
+        &self.counters.counters
     }
 
     /// L'adresse de la boîte du formulaire, où écrire en cas de souci.
@@ -213,11 +326,6 @@ impl Desk {
         self.form.privacy.as_ref().map_or_else(|| privacy_page::address(lang), |urls| urls.of(lang).to_owned())
     }
 
-    /// Le formulaire mène-t-il à la politique que l'outil publie ? Elle ne peut alors pas être retirée.
-    pub(crate) fn needs_our_notice(&self) -> bool {
-        self.form.privacy.is_none()
-    }
-
     pub(crate) fn frame_policy(&self) -> HeaderValue {
         self.frame_policy.clone()
     }
@@ -228,11 +336,16 @@ impl Desk {
 
     /// Compte une requête de la page de suivi.
     pub(crate) fn tracking(&self, state: &AppState, headers: &HeaderMap, peer: Peer) -> Result<(), No> {
-        self.tracking.pass(state, headers, peer).map(|_| ())
+        self.counters.tracking.pass(state, headers, peer).map(|_| ())
+    }
+
+    /// Compte un envoi des chiffres du bot.
+    pub(crate) fn counting(&self, state: &AppState, headers: &HeaderMap, peer: Peer) -> Result<(), No> {
+        self.counters.counts.pass(state, headers, peer).map(|_| ())
     }
 
     pub(crate) fn key(&self) -> &ChallengeKey {
-        &self.key
+        &self.counters.key
     }
 }
 
@@ -361,19 +474,19 @@ pub(crate) fn forbidden() -> Response {
 /// Nouveau défi, pour notre page seulement : elle l'appelle sans en-tête `Origin`. Un autre site peut aussi le taire
 /// (image, lien) : son navigateur le dit alors par `Sec-Fetch-Site`, et la visite ne compte pas contre la personne.
 pub(crate) async fn challenge(State(state): State<AppState>, peer: Peer, headers: HeaderMap) -> Response {
-    let Some(desk) = &state.contact_form else { return StatusCode::NOT_FOUND.into_response() };
+    let Some(desk) = state.desk() else { return StatusCode::NOT_FOUND.into_response() };
     let foreign = headers.get(ORIGIN).is_some_and(|from| from != state.settings.public_origin.as_str());
     if foreign || headers.get("sec-fetch-site").is_some_and(|from| from != "same-origin") {
         return forbidden();
     }
-    let done = desk.challenges.pass(&state, &headers, peer).and_then(|_| {
+    let done = desk.counters.challenges.pass(&state, &headers, peer).and_then(|_| {
         let mut nonce = [0; 16];
         OsSecretRng.fill_secret(&mut nonce).map_err(|_| No::Unavailable)?;
         let difficulty = desk.form.difficulty;
-        let challenge = issue(nonce, difficulty, state.clock.now(), &desk.key).map_err(|_| No::Unavailable)?;
+        let challenge = issue(nonce, difficulty, state.clock.now(), desk.key()).map_err(|_| No::Unavailable)?;
         Ok(Json(json!({ "challenge": challenge, "bits": difficulty.bits() })).into_response())
     });
-    finish(&state, desk, &headers, done)
+    finish(&state, &desk, &headers, done)
 }
 
 /// Corps d'une demande. Pas de `Debug` : contient l'adresse et le message.
@@ -479,21 +592,21 @@ pub(crate) async fn spent(parts: &mut BodyDataStream, done: &Result<(), No>) {
 
 /// Envoi d'une demande. 202 et le même texte dans tous les cas acceptés : ni jeton, ni identifiant, ni numéro (AC-WIDGET-5).
 pub(crate) async fn submit(State(state): State<AppState>, peer: Peer, headers: HeaderMap, body: Body) -> Response {
-    let Some(desk) = &state.contact_form else { return StatusCode::NOT_FOUND.into_response() };
+    let Some(desk) = state.desk() else { return StatusCode::NOT_FOUND.into_response() };
     if headers.get(ORIGIN).is_none_or(|from| from != state.settings.public_origin.as_str()) {
         return forbidden();
     }
     let mut parts = body.into_data_stream();
-    let done = match desk.requests.pass(&state, &headers, peer) {
-        Ok(network) => receive(&state, desk, &headers, network, &mut parts).await,
+    let done = match desk.counters.requests.pass(&state, &headers, peer) {
+        Ok(network) => receive(&state, &desk, &headers, network, &mut parts).await,
         Err(no) => Err(no),
     };
     spent(&mut parts, &done).await;
     let done = done.map(|()| {
-        let message = text(&state, desk, &headers, "contact-form-received");
+        let message = text(&state, &desk, &headers, "contact-form-received");
         (StatusCode::ACCEPTED, Json(json!({ "status": "received", "message": message }))).into_response()
     });
-    finish(&state, desk, &headers, done)
+    finish(&state, &desk, &headers, done)
 }
 
 async fn receive(
@@ -509,14 +622,14 @@ async fn receive(
     let mut files = Vec::new();
     let total = ready.files.total();
     if !ready.files.is_empty() {
-        _slot = Some(desk.uploads.enter(&network, state.clock.now()).ok_or(No::FilesBusy)?);
+        _slot = Some(desk.counters.uploads.enter(&network, state.clock.now()).ok_or(No::FilesBusy)?);
         let sent = contents(parts, ready.start, total).await?;
         files = ready.files.read(&sent)?;
     }
     let created = || {
         let now = state.clock.now();
-        desk.requests.count(network, now);
-        desk.uploads.count(&network, total, now);
+        desk.counters.requests.count(network, now);
+        desk.counters.uploads.count(&network, total, now);
     };
     in_time(save(state, desk, &ready.request, files.into(), &ready.key, ready.at, created)).await
 }
@@ -537,7 +650,7 @@ async fn admit(
     let Sent { email, message, locale, product, from, website: trap, challenge, solution, files, .. } = sent;
     let joined = joined(&json);
     let submission = Submission { email, message, locale, product, from, joined, trap, challenge, solution };
-    let request = submission.admit(&desk.form.disposable, &desk.key)?;
+    let request = submission.admit(&desk.form.disposable, desk.key())?;
     let files = AnnouncedFiles::parse(files.into_iter().map(|Announced { name, size }| (name, size)).collect())?;
     if files.is_empty() && !start.is_empty() {
         return Err(No::Refused);
@@ -546,7 +659,7 @@ async fn admit(
         return Err(failed("fichiers joints sans stockage"));
     }
     let at = state.clock.now();
-    if !desk.requests.has_room(network, at) {
+    if !desk.counters.requests.has_room(network, at) {
         return Err(No::TooMany);
     }
     // Boîte coupée ou en marche parallèle : ni accusé, ni lien de suivi ne partirait. Même refus pour toute adresse.

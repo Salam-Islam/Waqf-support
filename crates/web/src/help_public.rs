@@ -220,7 +220,7 @@ pub(crate) async fn answer(
     lang: &str,
     html: impl Future<Output = Result<Tagged, StatusCode>>,
 ) -> Response {
-    let shown = |html| robots(state.help.mode, tagged(headers, html, "text/html; charset=utf-8"));
+    let shown = |html| robots(state.help_center(), tagged(headers, html, "text/html; charset=utf-8"));
     guarded(state, headers, peer, lang, html, shown).await
 }
 
@@ -252,7 +252,7 @@ pub(crate) async fn guarded<T>(
     page: impl Future<Output = Result<T, StatusCode>>,
     shown: impl FnOnce(T) -> Response,
 ) -> Response {
-    if state.help.mode == HelpCenter::Off {
+    if state.help_center() == HelpCenter::Off {
         return StatusCode::NOT_FOUND.into_response();
     }
     let served = match state.help.pages.hit(state, headers, peer) {
@@ -261,7 +261,7 @@ pub(crate) async fn guarded<T>(
     };
     match served {
         Ok(page) => shown(page),
-        Err(status) => robots(state.help.mode, refused(state.i18n.of_address(lang), status)),
+        Err(status) => robots(state.help_center(), refused(state.i18n.of_address(lang), status)),
     }
 }
 
@@ -310,7 +310,7 @@ fn article_page<'a>(
         tr,
         lang: locale.to_string(),
         dir: dir(locale),
-        noindex: state.help.mode != HelpCenter::Public,
+        noindex: state.help_center() != HelpCenter::Public,
         origin,
         path: here,
         title,

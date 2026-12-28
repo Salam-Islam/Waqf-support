@@ -112,7 +112,7 @@ struct Demo<'a> {
 
 /// `GET /demo` (P5-T4d) : 404 sans le formulaire et le bot d'exemple.
 pub(crate) async fn demo(State(state): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
-    if state.contact_form.is_none() || !matches!(state.bot, Some(Source::Example(_))) {
+    if state.desk().is_none() || !matches!(state.bot, Some(Source::Example(_))) {
         return StatusCode::NOT_FOUND.into_response();
     }
     let tr = asked_language(&state, &uri, &headers);
@@ -124,7 +124,7 @@ pub(crate) async fn demo(State(state): State<AppState>, uri: Uri, headers: Heade
 
 /// `?lang=` (le site qui montre la page, ou le choix de la personne), sinon la langue du navigateur.
 pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
-    let Some(desk) = &state.contact_form else { return StatusCode::NOT_FOUND.into_response() };
+    let Some(desk) = state.desk() else { return StatusCode::NOT_FOUND.into_response() };
     let tr = asked_language(&state, &uri, &headers);
     let asked = Asked::read(&state, &uri);
     if asked.demo {
@@ -133,7 +133,7 @@ pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: Heade
         response.extensions_mut().insert(OwnPolicy);
         return response;
     }
-    let form = Form::new(&state, desk, tr.lang()).await;
+    let form = Form::new(&state, &desk, tr.lang()).await;
     let mut response = no_store(render(&Page { tr, form }));
     let own = response.headers_mut();
     own.insert(CONTENT_SECURITY_POLICY, desk.frame_policy());
@@ -193,7 +193,7 @@ struct Home<'a> {
 /// `GET /w/v1/home` : ses entrées, les mêmes pour tous, sont gardées `HELP_LISTS_KEPT`. Base muette ou serveur occupé : la page sans
 /// recherche, ni bulletin, ni bot, jamais une erreur, car elle mène au formulaire.
 pub(crate) async fn home(State(state): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
-    let Some(desk) = &state.contact_form else { return StatusCode::NOT_FOUND.into_response() };
+    let Some(desk) = state.desk() else { return StatusCode::NOT_FOUND.into_response() };
     let tr = asked_language(&state, &uri, &headers);
     // La lecture abandonnée finit dans sa propre tâche, et rend sa place alors.
     let kept = tokio::time::timeout(limits::WIDGET_HOME_WAIT, home_entries(&state, tr.lang())).await;
@@ -260,7 +260,7 @@ pub(crate) struct ForOtherSites;
 /// 404 quand le formulaire est éteint : le site hôte ne montre alors aucun bouton. Gardé 5 min, sans empreinte chez l'hôte,
 /// pour qu'une correction arrive sans toucher aux sites.
 pub(crate) async fn button(State(state): State<AppState>) -> Response {
-    if state.contact_form.is_none() {
+    if state.desk().is_none() {
         return StatusCode::NOT_FOUND.into_response();
     }
     let headers = [(CONTENT_TYPE, "text/javascript; charset=utf-8"), (CACHE_CONTROL, "public, max-age=300")];

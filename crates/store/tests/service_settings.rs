@@ -7,14 +7,17 @@ use domain::authz::{
     CanChangeSensitiveSettings, CanChangeSettings, can_change_sensitive_settings, can_change_settings,
 };
 use domain::organisation::{Organisation, Typed};
+use domain::outgoing::{Ground, Outgoing, Sending};
+use domain::public_site::{FormSettings, FormState, HelpCenter};
 use domain::retention::{RetentionMode, RetentionPolicy};
 use domain::routing::Routing;
 use domain::service_settings::{Everyday, Lasting, ServiceSettings};
 use domain::signature::Signatures;
-use domain::{AgentId, Role, Timestamp};
+use domain::tool_name::ToolName;
+use domain::{AgentId, EmailAddress, Role, Timestamp};
 use sqlx::PgPool;
 use store::routing;
-use store::service_settings::{self, Live, SaveError, Saved, SettingsReauth};
+use store::service_settings::{self, Live, Overview, SaveError, Saved, ServerForm, SettingsReauth};
 use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -397,16 +400,19 @@ async fn ac_p2_t34_organisation_saved_stale_removed_and_audited() -> R {
     let (cap, new) = (everyday_cap()?, association("Association Exemple")?);
     let empty = service_settings::organisation(&mut conn).await?;
     assert_eq!((empty.organisation, empty.version, empty.updated), (None, 0, None));
-    let saved = service_settings::save_organisation(&mut conn, &cap, Some(&new), 0, now()?).await?;
+    let saved = service_settings::save_organisation(&mut conn, &cap, (Some(&new), &no_form()), 0, now()?).await?;
     assert_eq!(saved, Saved::Changed);
     let stored = service_settings::organisation(&mut conn).await?;
     assert_eq!((stored.organisation, stored.version), (Some(new.clone()), 1));
     assert_eq!(stored.updated.as_deref(), Some("2027-01-15"));
-    let same = service_settings::save_organisation(&mut conn, &cap, Some(&new), 1, now()?).await?;
+    let same = service_settings::save_organisation(&mut conn, &cap, (Some(&new), &no_form()), 1, now()?).await?;
     assert_eq!(same, Saved::Unchanged);
-    let stale = service_settings::save_organisation(&mut conn, &cap, None, 0, now()?).await;
+    let stale = service_settings::save_organisation(&mut conn, &cap, (None, &no_form()), 0, now()?).await;
     assert!(matches!(stale, Err(SaveError::Stale)), "{stale:?}");
-    assert_eq!(service_settings::save_organisation(&mut conn, &cap, None, 1, now()?).await?, Saved::Changed);
+    assert_eq!(
+        service_settings::save_organisation(&mut conn, &cap, (None, &no_form()), 1, now()?).await?,
+        Saved::Changed
+    );
     assert_eq!(service_settings::organisation(&mut conn).await?.organisation, None);
     let entries: Vec<(String, String)> =
         sqlx::query_as("SELECT action, details::text FROM audit.audit_log ORDER BY seq").fetch_all(&pool).await?;
@@ -423,7 +429,8 @@ async fn ac_p2_t34_retention_change_dates_the_policy() -> R {
     reauthenticated(&pool).await?;
     let mut conn = pool.acquire().await?;
     let before = now()?.checked_sub(std::time::Duration::from_secs(10 * 86_400))?;
-    service_settings::save_organisation(&mut conn, &everyday_cap()?, Some(&association("A")?), 0, before).await?;
+    service_settings::save_organisation(&mut conn, &everyday_cap()?, (Some(&association("A")?), &no_form()), 0, before)
+        .await?;
     let live = Live::new(ServiceSettings::default());
     let (stored, settings) = service_settings::privacy(&mut conn, &live).await?;
     assert_eq!((stored.updated.as_deref(), settings.lasting().values()), (Some("2027-01-05"), [0, 0, 0]));
@@ -443,7 +450,8 @@ async fn ac_p2_t34_database_refuses_a_partial_organisation() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     owner(&pool).await?;
     let mut conn = pool.acquire().await?;
-    service_settings::save_organisation(&mut conn, &everyday_cap()?, Some(&association("A")?), 0, now()?).await?;
+    service_settings::save_organisation(&mut conn, &everyday_cap()?, (Some(&association("A")?), &no_form()), 0, now()?)
+        .await?;
     for bad in [
         "org_name = NULL",
         "org_outside_eu = NULL",
@@ -486,5 +494,218 @@ async fn ac_p1_t13d_routing_off_gives_nothing_and_is_journaled() -> R {
     .fetch_all(&pool)
     .await?;
     assert_eq!(journal, ["routing off", "routing on"]);
+    Ok(())
+}
+
+/// Un serveur dont le fichier laisse le formulaire fermé.
+fn no_form() -> ServerForm {
+    let form = FormSettings { state: FormState::Closed(None), sites: Vec::new(), disposable: Vec::new() };
+    ServerForm { form, our_policy: true }
+}
+
+/// P2-T35a : le nom de l'outil a sa propre version, une ligne de journal sans le nom, et vaut tout de suite ici, puis à la
+/// relecture dans un autre processus.
+#[tokio::test]
+async fn ac_p2_t35_name_saved_stale_and_audited_without_text() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let (live, other) = (Live::new(ServiceSettings::default()), Live::new(ServiceSettings::default()));
+    let name = ToolName::parse("Aide Exemple")?;
+    let cap = everyday_cap()?;
+    assert_eq!(service_settings::save_tool_name(&mut conn, &cap, &live, name.clone(), 0).await?, Saved::Changed);
+    assert_eq!(service_settings::tool_name(&mut *conn).await?, (name.clone(), 1));
+    assert_eq!((live.tool(), other.tool()), (name.clone(), ToolName::default()));
+    other.reload(&pool).await?;
+    assert_eq!(other.tool(), name);
+    assert_eq!(service_settings::save_tool_name(&mut conn, &cap, &live, name.clone(), 1).await?, Saved::Unchanged);
+    let stale = service_settings::save_tool_name(&mut conn, &cap, &live, ToolName::default(), 0).await;
+    assert!(matches!(stale, Err(SaveError::Stale)), "{stale:?}");
+    assert_eq!(live.tool(), name);
+    let entries: Vec<(String, String)> =
+        sqlx::query_as("SELECT action, details::text FROM audit.audit_log ORDER BY seq").fetch_all(&pool).await?;
+    assert_eq!(entries, [("settings.changed".to_owned(), r#"{"setting": "tool_name"}"#.to_owned())]);
+    // Vidé : la colonne redevient NULL, le nom d'origine revient.
+    service_settings::save_tool_name(&mut conn, &cap, &live, ToolName::default(), 1).await?;
+    let stored: (i64, Option<String>) =
+        sqlx::query_as("SELECT tool_version, tool_name::text FROM service_settings").fetch_one(&pool).await?;
+    assert_eq!((stored, live.tool()), ((2, None), ToolName::default()));
+    Ok(())
+}
+
+/// La base tient les mêmes règles que le domaine.
+#[tokio::test]
+async fn ac_p2_t35_database_refuses_bad_names() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let update = async |value: String| {
+        sqlx::query("UPDATE service_settings SET tool_name = $1").bind(value).execute(&pool).await
+    };
+    update("é".repeat(40)).await?;
+    for bad in ["".to_owned(), " a".to_owned(), "a\nb".to_owned(), "a\tb".to_owned(), "é".repeat(41)] {
+        assert_eq!(sqlstate(update(bad.clone()).await)?.as_deref(), Some(CHECK_VIOLATION), "{bad:?}");
+    }
+    Ok(())
+}
+
+/// P2-T36a : l'état lu d'un coup pour la page « Réglages » ; ce qui est désactivé, archivé, coupé ou retiré ne compte pas.
+#[tokio::test]
+async fn ac_p2_t36_overview_counts_what_is_in_use() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let empty = service_settings::overview(&pool).await?;
+    let mut expected =
+        Overview { routing: Routing::On, policy: false, signatures: 0, people: 0, rules: 0, tags: 0, catalogue: 0 };
+    // Les entrées livrées par une migration, s'il y en a, comptent dès le départ.
+    (expected.tags, expected.catalogue) = (empty.tags, empty.catalogue);
+    assert_eq!(empty, expected);
+    for write in [
+        "INSERT INTO agents (email, display_name, role, disabled_at) VALUES
+         ('a@example.org', 'A', 'owner', NULL), ('b@example.org', 'B', 'agent', NULL), ('c@example.org', 'C', 'agent', now())",
+        "INSERT INTO tags (slug, label, color, archived_at) VALUES
+         ('t-un', '{\"fr\":\"U\",\"ar\":\"U\",\"en\":\"U\"}', '#2e7d32', NULL),
+         ('t-deux', '{\"fr\":\"U\",\"ar\":\"U\",\"en\":\"U\"}', '#2e7d32', now())",
+        "INSERT INTO catalogue_items (kind, slug, label_fr, label_ar, label_en, position, retired) VALUES
+         ('product', 'p-un', 'U', 'U', 'U', 1, false), ('product', 'p-deux', 'U', 'U', 'U', 2, true)",
+        "INSERT INTO routing_rules (name, position, enabled) VALUES ('R1', 1, true), ('R2', 2, true), ('R3', 3, false)",
+        "UPDATE service_settings SET routing_on = false, signature_fr = 'S', signature_en = 'S'",
+    ] {
+        sqlx::query(write).execute(&pool).await.map_err(|error| format!("{write} : {error}"))?;
+    }
+    let expected = Overview {
+        routing: Routing::Off,
+        signatures: 2,
+        people: 2,
+        rules: 2,
+        tags: expected.tags + 1,
+        catalogue: expected.catalogue + 1,
+        ..expected
+    };
+    assert_eq!(service_settings::overview(&pool).await?, expected);
+    Ok(())
+}
+
+/// P2-T37a : la base refuse un formulaire ouvert sans boîte ou jamais enregistré, un état inconnu, et ce qui ne peut pas être
+/// un site ou un domaine (la liste des sites va dans un en-tête de sécurité).
+#[tokio::test]
+async fn ac_p2_t37_database_refuses_bad_switches() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let update = async |set: &str| {
+        let query = format!("UPDATE service_settings SET {set}");
+        sqlx::query(sqlx::AssertSqlSafe(query)).execute(&pool).await
+    };
+    for good in [
+        "help_version = 1, help_center = 'preview'",
+        "form_version = 1, form_sites = ARRAY['https://a.example.org', 'http://localhost:8095']",
+        "form_disposable = ARRAY['a.example.org', 'b.example.org']",
+        "form_sites = '{}', form_disposable = '{}'",
+    ] {
+        update(good).await.map_err(|error| format!("{good} : {error}"))?;
+    }
+    for bad in [
+        "help_center = 'ouvert'",
+        "help_center = NULL",
+        "form_on = true",
+        "form_sites = ARRAY['https://a.example.org; script-src *']",
+        "form_sites = ARRAY['https://*.example.org']",
+        "form_sites = ARRAY['a.example.org']",
+        "form_sites = ARRAY['https://a.example.org https://b.example.org']",
+        "form_sites = ARRAY[NULL]",
+        "form_sites = array_fill('https://a.example.org'::text, ARRAY[21])",
+        "form_disposable = ARRAY['a b']",
+        "form_disposable = ARRAY['']",
+        "form_disposable = array_fill('a.example'::text, ARRAY[10001])",
+    ] {
+        assert_eq!(sqlstate(update(bad).await)?.as_deref(), Some(CHECK_VIOLATION), "{bad}");
+    }
+    Ok(())
+}
+
+/// P2-T37a : le formulaire ouvert et la politique à laquelle il mène ne vont pas l'un sans l'autre, que l'état vienne du
+/// fichier ou de la base ; une politique publiée ailleurs lève les deux refus.
+#[tokio::test]
+async fn ac_p2_t37_open_form_and_policy_go_together() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    sqlx::query(
+        "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, plus_addressing,
+                                enabled, send_mode)
+         VALUES ('aide@example.org', 'r.example.org', 'i.example.org', 993, 's.example.org', 587, 'mailbox-a', true, true, 'live')",
+    )
+    .execute(&pool)
+    .await?;
+    let mut conn = pool.acquire().await?;
+    let (cap, owner, live) = (everyday_cap()?, lasting_cap()?, Live::new(ServiceSettings::default()));
+    let form = |open: bool| -> R<FormSettings> {
+        let mailbox = EmailAddress::parse("aide@example.org")?;
+        let state = if open { FormState::Open(mailbox) } else { FormState::Closed(Some(mailbox)) };
+        Ok(FormSettings { state, ..no_form().form })
+    };
+    let elsewhere = ServerForm { our_policy: false, ..no_form() };
+    let file_open = ServerForm { form: form(true)?, our_policy: true };
+    let (caps, policy) = ((&cap, Some(&owner)), association("A")?);
+
+    let refused = service_settings::save_contact_form(&mut conn, caps, &live, (&no_form(), form(true)?), 0).await;
+    assert!(matches!(refused, Err(SaveError::Policy)), "{refused:?}");
+    service_settings::save_organisation(&mut conn, &cap, (Some(&policy), &file_open), 0, now()?).await?;
+    let refused = service_settings::save_organisation(&mut conn, &cap, (None, &file_open), 1, now()?).await;
+    assert!(matches!(refused, Err(SaveError::Policy)), "ouvert par le fichier : {refused:?}");
+    service_settings::save_contact_form(&mut conn, caps, &live, (&no_form(), form(true)?), 0).await?;
+    let refused = service_settings::save_organisation(&mut conn, &cap, (None, &no_form()), 1, now()?).await;
+    assert!(matches!(refused, Err(SaveError::Policy)), "ouvert à l'écran : {refused:?}");
+
+    let gone = service_settings::save_organisation(&mut conn, &cap, (None, &elsewhere), 1, now()?).await?;
+    assert_eq!(gone, Saved::Changed);
+    service_settings::save_contact_form(&mut conn, caps, &live, (&elsewhere, form(false)?), 1).await?;
+    let open = service_settings::save_contact_form(&mut conn, caps, &live, (&elsewhere, form(true)?), 2).await?;
+    assert_eq!(open, Saved::Changed);
+    Ok(())
+}
+
+/// P2-T37b : la base refuse un état d'envoi inconnu, ou décidé sans dire pour quelle installation.
+#[tokio::test]
+async fn ac_p2_t37_database_refuses_bad_sending() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let update = async |set: &str| {
+        sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE service_settings SET {set}"))).execute(&pool).await
+    };
+    for bad in [
+        "mail_canary = true",
+        "mail_version = 1",
+        "mail_version = 1, mail_sending = 'replies'",
+        "mail_version = 1, mail_origin = 'https://a.example.org'",
+        "mail_version = 1, mail_sending = 'on', mail_origin = 'https://a.example.org'",
+        "mail_version = 1, mail_sending = 'off', mail_origin = ''",
+    ] {
+        assert_eq!(sqlstate(update(bad).await)?.as_deref(), Some(CHECK_VIOLATION), "{bad}");
+    }
+    update(
+        "mail_version = 1, mail_sending = 'replies_acks', mail_canary = true, mail_origin = 'https://a.example.org'",
+    )
+    .await?;
+    Ok(())
+}
+
+/// P2-T37b : base muette au démarrage, rien ne part avant la première lecture, même si le fichier envoie ; et un processus qui
+/// ne sait rien du serveur n'envoie rien.
+#[tokio::test]
+async fn ac_p2_t37_nothing_leaves_before_the_first_read() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let start = Outgoing { sending: Sending::RepliesAndAcks, canary: true };
+    let ground = Ground { start, lock: None, origin: "https://a.example.org".to_owned() };
+    let live = Live::new(ServiceSettings::default()).with_ground(ground);
+    assert_eq!(live.outgoing(), start);
+    live.hold();
+    assert_eq!(live.outgoing(), Outgoing::default());
+    // Enregistrer « Site public » ne lit pas l'envoi : il attend toujours.
+    let mut conn = pool.acquire().await?;
+    owner(&pool).await?;
+    let cap = everyday_cap()?;
+    let modes = (HelpCenter::Off, HelpCenter::Preview);
+    service_settings::save_help_center(&mut conn, (&cap, None), &live, modes, 0).await?;
+    assert_eq!(live.outgoing(), Outgoing::default());
+    assert!(live.is_held() && !live.serves_team());
+    live.reload(&pool).await?;
+    assert_eq!(live.outgoing(), start);
+    assert_eq!(Live::new(ServiceSettings::default()).outgoing(), Outgoing::default());
     Ok(())
 }

@@ -302,3 +302,16 @@ fn ac_p2_t18_audit_overlay_adds_only_the_read_secret() -> TestResult {
     assert!(overlay.contains("  db_ro_password:\n    file: ${WAQF_SECRETS:?dossier des secrets exigé}/db_ro_password"));
     Ok(())
 }
+
+/// P2-T38a : le secret d'un fournisseur d'envoi séparé est une option de la pile. La pile ordinaire ne l'exige pas ; l'option
+/// ne donne à l'application que lui.
+#[test]
+fn ac_p2_t38_send_overlay_adds_only_the_send_secret() -> TestResult {
+    assert!(!read("compose.yaml")?.contains("mailbox-send"), "la pile ordinaire n'exige pas ce secret");
+    let overlay = read("compose.send.yaml")?;
+    let app = service(&overlay, "app")?;
+    assert_eq!(app.trim_end(), "  app:\n    secrets:\n      - mailbox-send", "rien d'autre ne change pour app");
+    let rest = overlay.split_once("\nsecrets:\n").map(|(_, rest)| rest).ok_or("aucun secret déclaré")?;
+    assert_eq!(rest, "  mailbox-send:\n    file: ${WAQF_SECRETS:?dossier des secrets exigé}/mailbox-send\n");
+    Ok(())
+}

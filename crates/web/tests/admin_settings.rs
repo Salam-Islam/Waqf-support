@@ -145,12 +145,12 @@ async fn ac_p2_t8a_settings_page_by_role() -> R<()> {
         }
         assert_eq!(post(&app, PAGE, &who, &everyday(0, "48", "5", 1, 2), false).await?.0, StatusCode::NOT_FOUND);
         assert_eq!(post(&app, LASTING, &who, body, true).await?.0, StatusCode::NOT_FOUND);
-        assert!(!get(&app, "/inbox?view=open", &who).await?.1.contains(r#"href="/admin/settings""#));
+        assert_eq!(get(&app, "/admin", &who).await?.0, StatusCode::NOT_FOUND);
     }
     let (_, admin) = account(&pool, "a@example.org", "admin", Some(3)).await?;
     let (status, html) = get(&app, PAGE, &admin).await?;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains(r#"href="/admin/settings""#), "lien dans la navigation");
+    assert!(get(&app, "/admin", &admin).await?.1.contains(r#"href="/admin/settings#"#), "lien dans les réglages");
     let field = r#"name="auto_resolve_hours" value="168" min="24" max="8760""#;
     assert!(html.contains(field) && html.contains("Conseillé : 720."), "{html}");
     assert!(html.contains("Seul un propriétaire") && !html.contains(r#"class="button-neutral">Voir"#), "{html}");
@@ -800,5 +800,174 @@ async fn ac_p1_t13f_rules_are_bounded() -> R<()> {
     let (status, html) = post(&app, RULES, &boss, &body("trop"), false).await?;
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(html.contains("Il y a déjà 50 règles") && html.contains(r#"value="trop""#), "{html}");
+    Ok(())
+}
+
+const BOT: &str = "/admin/settings/bot";
+const HOUR: i64 = 3_600_000_000;
+
+/// La sécurité des comptes a changé pour la dernière fois à `micros`.
+async fn changed(pool: &PgPool, micros: i64) -> R<()> {
+    let set = "UPDATE agents SET security_changed_at = to_timestamp(0) + $1 * interval '1 microsecond'";
+    sqlx::query(set).bind(micros).execute(pool).await?;
+    Ok(())
+}
+
+fn protections(version: &str, hours: &str, second: &str) -> String {
+    format!(r#"{{"version":"{version}","bot_lockout_hours":"{hours}","bot_second_person":"{second}"}}"#)
+}
+
+/// La partie « bot » de la page.
+async fn protected(app: &Router, who: &str) -> R<String> {
+    let html = get(app, PAGE, who).await?.1;
+    let after = html.split(r#"<h2 id="bot">"#).nth(1).ok_or("partie absente")?;
+    Ok(after.split("<h2").next().ok_or("fin")?.to_owned())
+}
+
+/// P5-T17 : le propriétaire règle les deux protections du bot, l'administrateur les lit et annule ce qui attend, les
+/// autres rôles ne voient rien. Les valeurs de départ sont 24 heures et « changements à risque ».
+#[tokio::test]
+async fn ac_p5_t17_protections_by_role() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let ask = format!("{BOT}?bot_lockout_hours=1&bot_second_person=never");
+    let body = protections("0", "1", "never");
+    for (seed, role) in [(1, "agent"), (2, "viewer"), (3, "admin")] {
+        let (_, who) = account(&pool, &format!("{role}@example.org"), role, Some(seed)).await?;
+        assert_eq!(get(&app, &ask, &who).await?.0, StatusCode::NOT_FOUND, "{role}");
+        assert_eq!(post(&app, BOT, &who, &body, true).await?.0, StatusCode::NOT_FOUND, "{role}");
+        let cancelled = post(&app, &format!("{BOT}/cancel"), &who, "bot_version=0", false).await?;
+        let expected = if role == "admin" { StatusCode::OK } else { StatusCode::NOT_FOUND };
+        assert_eq!(cancelled.0, expected, "{role}");
+        if role == "admin" {
+            assert!(cancelled.1.contains("Aucun changement"), "{}", cancelled.1);
+            let html = protected(&app, &who).await?;
+            assert!(html.contains("Seul un propriétaire les change"), "{html}");
+            assert_eq!((html.matches(" disabled").count(), html.matches("<button").count()), (2, 0), "{html}");
+        }
+    }
+    let (_, owner) = account(&pool, "o@example.org", "owner", Some(4)).await?;
+    let html = protected(&app, &owner).await?;
+    assert!(html.contains(r#"name="bot_lockout_hours" value="24" min="1" max="168""#), "{html}");
+    assert!(html.contains(r#"<option value="risky" selected>"#) && html.matches("<option").count() == 4, "{html}");
+    assert_eq!((html.matches(" disabled").count(), html.matches("<button").count()), (0, 1), "{html}");
+    assert!(!html.contains("aria-invalid") && !html.contains("Un changement attend"), "{html}");
+    for language in ["fr", "en", "ar"] {
+        let who = format!("{owner}; __Host-waqf-lang={language}");
+        for html in [protected(&app, &who).await?, get(&app, &ask, &who).await?.1] {
+            assert!(
+                !html.contains(">setting-") && !html.contains(">bot-rules-"),
+                "clé non traduite, {language} : {html}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Assouplir : la confirmation dit quand cela commence sans rien enregistrer, il faut la clé prévue pour ce geste, et la
+/// page montre ensuite ce qui attend, qu'un administrateur annule. Resserrer vaut tout de suite.
+#[tokio::test]
+async fn ac_p5_t17_loosening_confirmed_then_cancelled() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, owner) = account(&pool, "o@example.org", "owner", Some(1)).await?;
+    let (_, admin) = account(&pool, "a@example.org", "admin", Some(2)).await?;
+    changed(&pool, NOW - 24 * HOUR).await?;
+    let confirm = async |hours: &str, second: &str| {
+        get(&app, &format!("{BOT}?bot_lockout_hours={hours}&bot_second_person={second}"), &owner).await
+    };
+    let (status, html) = confirm("48", "risky_agents").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("<td>24 heures</td><td>48 heures</td><td>tout de suite</td>"), "{html}");
+    let agents = "Pour les changements à risque, sauf si un administrateur ou un propriétaire publie";
+    let row = format!("<td>Pour les changements à risque</td><td>{agents}</td><td>dans 24 heures</td>");
+    assert!(html.contains(&row), "{html}");
+    // NOW vaut 2026-11-30 00:53:20 : 24 heures plus tard, à la minute suivante.
+    assert!(html.contains(r#"datetime="2026-12-01T00:54Z">2026-12-01 00:54 UTC"#), "{html}");
+    assert!(!html.contains("Il faudra toujours deux personnes"), "{html}");
+    assert!(html.contains("Une personne qui publie seule") && !html.contains("celui-ci le remplace"), "{html}");
+    assert!(html.contains(r#"data-purpose="sensitive_settings""#) && html.contains(r#"id="settings-bot""#), "{html}");
+    let html = confirm("24", "risky").await?.1;
+    assert!(html.contains(r#"id="settings-bot""#), "jamais enregistrées, les mêmes valeurs se confirment : {html}");
+    assert!(!html.contains("Une personne qui publie seule") && !html.contains("Il faudra toujours deux"), "{html}");
+    let html = confirm("24", "always").await?.1;
+    assert!(html.contains("<td>24 heures</td><td>24 heures</td><td>pas de changement</td>"), "{html}");
+    assert!(!html.contains("commencera") && !html.contains("Une personne qui publie seule"), "{html}");
+    assert!(html.contains("Il faudra toujours deux personnes"), "{html}");
+    let stored = async || {
+        Ok::<(i64, Option<i32>), Box<dyn Error>>(
+            sqlx::query_as("SELECT bot_version, bot_lockout_hours FROM service_settings").fetch_one(&pool).await?,
+        )
+    };
+    assert_eq!(stored().await?, (0, None), "rien d'enregistré par la confirmation");
+
+    let body = protections("0", "48", "risky_agents");
+    assert_eq!(post(&app, BOT, &owner, &body, false).await?.0, StatusCode::UNAUTHORIZED);
+    reauthenticated(&pool, "o@example.org", ReauthPurpose::ManageTeam).await?;
+    assert_eq!(post(&app, BOT, &owner, &body, true).await?.0, StatusCode::UNAUTHORIZED, "clé d'un autre geste");
+    reauthenticated(&pool, "o@example.org", ReauthPurpose::SensitiveSettings).await?;
+    for wrong in [protections("0", "0", "risky"), protections("0", "24", "off"), protections("x", "24", "risky")] {
+        assert_eq!(post(&app, BOT, &owner, &wrong, true).await?.0, StatusCode::UNPROCESSABLE_ENTITY, "{wrong}");
+    }
+    assert_eq!(post(&app, BOT, &owner, &body, true).await?.0, StatusCode::NO_CONTENT);
+    assert_eq!(stored().await?, (1, Some(48)));
+    reauthenticated(&pool, "o@example.org", ReauthPurpose::SensitiveSettings).await?;
+    let stale = answer(&app, BOT, &owner, &body, true).await?;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    assert!(!stale.headers().contains_key("X-Waqf-Refused"), "page périmée, pas compte bloqué");
+
+    let html = protected(&app, &owner).await?;
+    assert!(html.contains(r#"value="48" min="1""#) && html.contains(r#"value="risky" selected"#), "{html}");
+    assert!(confirm("48", "risky_agents").await?.1.contains("Aucun changement"));
+    let html = confirm("48", "never").await?.1;
+    assert!(html.contains("celui-ci le remplace"), "{html}");
+    let html = protected(&app, &admin).await?;
+    assert!(html.contains("Un changement attend") && html.contains("2026-12-01 00:54 UTC"), "{html}");
+    assert!(html.contains(agents) && html.contains("Annuler ce changement"), "{html}");
+    let cancel = format!("{BOT}/cancel");
+    let (status, html) = post(&app, &cancel, &admin, "bot_version=0", false).await?;
+    assert_eq!((status, html.contains("Un collègue a changé")), (StatusCode::CONFLICT, true), "{html}");
+    assert_eq!(post(&app, &cancel, &admin, "", false).await?.0, StatusCode::CONFLICT);
+    let (status, html) = post(&app, &cancel, &admin, "bot_version=1", false).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Changement annulé") && !html.contains("Un changement attend"), "{html}");
+    assert_eq!(stored().await?, (2, Some(48)));
+    Ok(())
+}
+
+/// Un compte qui vient de changer lit la fin de son délai à la place de la clé ; une demande directe est refusée. Une
+/// saisie hors bornes reste à l'écran, et une panne n'est jamais une page vide.
+#[tokio::test]
+async fn ac_p5_t17_locked_account_and_wrong_values() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, owner) = account(&pool, "o@example.org", "owner", Some(1)).await?;
+    changed(&pool, NOW - HOUR).await?;
+    let ask = format!("{BOT}?bot_lockout_hours=1&bot_second_person=never");
+    let html = get(&app, &ask, &owner).await?.1;
+    assert!(html.contains("Votre compte a changé il y a peu") && !html.contains(r#"id="reauth""#), "{html}");
+    assert!(!html.contains(r#"id="settings-bot""#), "{html}");
+    reauthenticated(&pool, "o@example.org", ReauthPurpose::SensitiveSettings).await?;
+    let refused = answer(&app, BOT, &owner, &protections("0", "1", "never"), true).await?;
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+    assert_eq!(refused.headers().get("X-Waqf-Refused").ok_or("raison")?, "locked");
+
+    for (hours, second) in [("0", "never"), ("169", "never"), ("%3Cb", "never"), ("12", "off"), ("", "")] {
+        let path = format!("{BOT}?bot_lockout_hours={hours}&bot_second_person={second}");
+        let (status, html) = get(&app, &path, &owner).await?;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path}");
+        assert!(html.contains("Valeur hors des limites : Délai après un changement de compte"), "{html}");
+        assert_eq!(html.matches(r#"aria-invalid="true""#).count(), 1, "le champ à corriger");
+        let kept = if hours == "%3Cb" { "&#60;b" } else { hours };
+        assert!(html.contains(&format!(r#"name="bot_lockout_hours" value="{kept}""#)), "{path} : {html}");
+    }
+    sqlx::raw_sql("ALTER TABLE service_settings RENAME COLUMN bot_version TO absente").execute(&pool).await?;
+    for path in [PAGE, ask.as_str()] {
+        assert_eq!(get(&app, path, &owner).await?.0, StatusCode::INTERNAL_SERVER_ERROR, "{path}");
+    }
+    let body = protections("0", "1", "never");
+    assert_eq!(post(&app, BOT, &owner, &body, true).await?.0, StatusCode::INTERNAL_SERVER_ERROR);
+    let cancelled = post(&app, &format!("{BOT}/cancel"), &owner, "bot_version=0", false).await?;
+    assert_eq!(cancelled.0, StatusCode::INTERNAL_SERVER_ERROR);
     Ok(())
 }

@@ -92,9 +92,9 @@ async fn ac_p1_t22_other_pages_share_the_navigation() -> R<()> {
         ("/admin/team", "/admin/team"),
         (member.as_str(), "/admin/team"),
         ("/admin/team/invite", "/admin/team"),
-        ("/admin/tags", "/admin/tags"),
-        ("/admin/emails", "/admin/emails"),
-        ("/admin/gaps", "/admin/gaps"),
+        ("/admin/tags", "/admin"),
+        ("/admin/emails", "/admin"),
+        ("/admin/gaps", "/admin"),
         ("/passkeys", "/passkeys"),
         ("/passkeys/new", "/passkeys"),
         ("/recovery-codes", "/passkeys"),
@@ -119,10 +119,10 @@ async fn ac_p1_t22_other_pages_share_the_navigation() -> R<()> {
         assert!(!main.contains(r#"href="/inbox""#), "{uri} : {main}");
     }
     let (_, html) = get(&app, "/admin/tags", Some(&admin)).await?;
-    let settings = between(&html, r#"<details class="reglages""#, "</summary>").ok_or("pas de réglages")?;
+    let settings = between(&html, r#"<a id="reglages""#, "</a>").ok_or("pas de réglages")?;
     assert!(settings.contains(r#"aria-current="true""#), "« Réglages » dit qu'on y est : {settings}");
     let (_, html) = get(&app, "/admin/team", Some(&admin)).await?;
-    let settings = between(&html, r#"<details class="reglages""#, "</summary>").ok_or("pas de réglages")?;
+    let settings = between(&html, r#"<a id="reglages""#, "</a>").ok_or("pas de réglages")?;
     assert!(!settings.contains("aria-current"), "« Équipe » n'est pas dans les réglages : {settings}");
     // Sur les demandes, une vue à onglets marque sa place (« true ») ; une vue sans onglets est la page même (« page »).
     for (view, current) in [("mine", "true"), ("mentions", "page")] {

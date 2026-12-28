@@ -8,14 +8,14 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use domain::AgentId;
-use domain::authz::{CanFollowBot, Principal, can_follow_bot, can_resume_bot, can_stop_bot};
+use domain::authz::{CanFollowBot, Principal, can_change_settings, can_follow_bot, can_resume_bot, can_stop_bot};
 use domain::bot::StopReason;
 use serde::Deserialize;
 use store::bot::{BotStoreError, Live};
 use store::bot_history::{self, Kept};
 use store::bot_key::{self, BotKey};
 use store::bot_live::{self, Status};
-use store::bot_review::ContentDigest;
+use store::bot_review::{ContentDigest, Rules};
 
 use crate::bot_changes::{Change, changes};
 use crate::bot_history::{cited, content, failed, not_found};
@@ -26,7 +26,7 @@ use crate::reauth::token;
 use crate::session::Signed;
 use crate::{AppState, assets, i18n, no_store, render, with_nav};
 
-/// Fin du blocage de 24 heures du compte (G6), dite avant de demander la clé d'accès : tout geste signé serait refusé.
+/// Fin du blocage du compte (G6), dite avant de demander la clé d'accès : tout geste signé serait refusé.
 pub(crate) struct Lock {
     /// Heure pour `datetime`, puis telle qu'écrite (UTC).
     pub(crate) iso: Option<String>,
@@ -60,6 +60,8 @@ pub(crate) struct Switch {
     pub(crate) changed: i64,
     /// Ce compte est bloqué : la page le dit à la place de la clé d'accès.
     pub(crate) lock: Option<Lock>,
+    /// Un assouplissement des protections attend, et cette personne peut l'annuler.
+    pub(crate) loosening: bool,
 }
 
 /// Le geste d'arrêt offert.
@@ -121,6 +123,7 @@ fn switch(status: Status, principal: &Principal, (needs_key, lock): (bool, Optio
         last_served: status.last_served,
         changed: status.changed,
         lock,
+        loosening: false,
     }
 }
 
@@ -134,8 +137,9 @@ pub(crate) async fn read(state: &AppState, cap: &CanFollowBot, principal: &Princ
         Err(_) => false,
     };
     // Sans formulaire de contact, la page publique du bot n'existe pas non plus.
-    let public = state.contact_form.is_some() && state.bot.as_ref().is_some_and(crate::bot_page::Source::is_live);
-    Ok(switch(status, principal, (needs_key, lock), public))
+    let public = state.desk().is_some() && state.bot.as_ref().is_some_and(crate::bot_page::Source::is_live);
+    let loosening = can_change_settings(principal).is_ok() && crate::admin_bot_rules::waits(state).await?;
+    Ok(Switch { loosening, ..switch(status, principal, (needs_key, lock), public) })
 }
 
 /// Ce que la relance remettrait en ligne.
@@ -311,9 +315,10 @@ pub(crate) async fn resume(
             Some(pool) => Some(pool.acquire().await?),
             None => None,
         };
-        let (key, links) = (BotKey { session: &session, token: &token }, &state.settings.allowed_links);
+        let key = BotKey { session: &session, token: &token };
+        let rules = Rules { allowed: &state.settings.allowed_links, second: state.bot_second };
         let mut conn = state.pool.acquire().await?;
-        bot_live::resume(&mut conn, reader.as_deref_mut(), &cap, (key, seen), links, state.clock.now()).await
+        bot_live::resume(&mut conn, reader.as_deref_mut(), &cap, (key, seen), rules, state.clock.now()).await
     };
     let done = done.await;
     answer(&state, &headers, true, done)
