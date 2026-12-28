@@ -740,7 +740,8 @@ async fn resume_with(pool: &PgPool, allowed: &AllowedLinks, audit: bool) -> Resu
             .fetch_one(pool)
             .await?;
     let key = BotKey { session: &session, token: &TOKEN };
-    bot_live::resume(&mut conn, reader, &admin, (key, seen), allowed, now).await
+    bot_live::resume(&mut conn, reader, &admin, (key, seen), Rules { allowed, second: SecondPersonPolicy::Risky }, now)
+        .await
 }
 
 /// Une version écrite au format 2 garde l'empreinte de son format et se relit ; l'étiquette de l'autre format est refusée.
@@ -973,14 +974,14 @@ async fn ac_p5_t4_page_over_limit_never_published() -> R {
         .bind(KB)
         .execute(&pool)
         .await?;
-    // 39 réponses pleines (caractères de 4 octets), quatre demies, puis une réponse qui complète.
+    // 38 réponses pleines (caractères de 4 octets), cinq demies, puis une réponse qui complète.
     let (full, rid) =
         ("🕌".repeat(limits::BOT_ANSWER_MAX_CHARS), |n: u32| format!("0193b5f0-0000-7000-8000-{n:012}"));
     let graph = answers(&[fr()?], &(0..44).map(rid).collect::<Vec<_>>())?;
     let half = "🕌".repeat(limits::BOT_ANSWER_MAX_CHARS / 2);
     let body = |n: u32| match n {
-        0..39 => full.as_str(),
-        39..43 => half.as_str(),
+        0..38 => full.as_str(),
+        38..43 => half.as_str(),
         _ => "a",
     };
     let cited = |n: u32| {

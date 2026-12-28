@@ -22,6 +22,17 @@ impl VersionMark {
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
     }
+
+    /// Seize chiffres hexadécimaux.
+    pub fn encode(self) -> String {
+        format!("{:016x}", u64::from_be_bytes(self.0))
+    }
+
+    /// Seule l'écriture exacte de [`VersionMark::encode`].
+    pub fn parse(input: &str) -> Option<Self> {
+        let mark = Self(u64::from_str_radix(input, 16).ok()?.to_be_bytes());
+        (mark.encode() == input).then_some(mark)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,15 +44,13 @@ pub struct Trail {
 impl Trail {
     /// « empreinte.parcours.bloc.appel.sorte », pour une adresse web : chiffres, lettres et points.
     pub fn encode(&self) -> String {
-        format!("{:016x}.{}", u64::from_be_bytes(self.version.0), self.origin.code())
+        format!("{}.{}", self.version.encode(), self.origin.code())
     }
 
     /// Seule l'écriture exacte de [`Trail::encode`] ; tout le reste est inconnu.
     pub fn parse(input: &str) -> Option<Self> {
         let (mark, origin) = input.split_once('.')?;
-        let version = VersionMark(u64::from_str_radix(mark, 16).ok()?.to_be_bytes());
-        let trail = Self { version, origin: Origin::parse(origin)? };
-        (trail.encode() == input).then_some(trail)
+        Some(Self { version: VersionMark::parse(mark)?, origin: Origin::parse(origin)? })
     }
 }
 

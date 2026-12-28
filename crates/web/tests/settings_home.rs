@@ -107,7 +107,8 @@ fn pages() -> R<BTreeSet<String>> {
 }
 
 /// Étapes d'un geste, ouvertes depuis la page qui les contient.
-const INSIDE: [&str; 3] = ["/admin/settings/lasting", "/admin/routing/rules/new", "/admin/team/invite"];
+const INSIDE: [&str; 4] =
+    ["/admin/settings/bot", "/admin/settings/lasting", "/admin/routing/rules/new", "/admin/team/invite"];
 
 /// Chaque page de réglage, et chaque réglage enregistré en base, s'atteint depuis la page unique ; chaque lien ouvre une
 /// page qui porte l'endroit annoncé.
@@ -127,6 +128,7 @@ async fn ac_p2_t36_every_setting_reachable() -> R {
         let place = if field.name.starts_with("sla_") { "objectifs" } else { field.name };
         assert!(links.contains(&format!("/admin/settings#{place}")), "{} : {links:?}", field.name);
     }
+    assert!(links.contains("/admin/settings#bot"), "protections du bot : {links:?}");
     for link in &links {
         let (page, place) = link.split_once('#').map_or((link.as_str(), None), |(page, place)| (page, Some(place)));
         let (status, html) = get(&app, page, &owner, "fr").await?;
@@ -208,6 +210,8 @@ async fn ac_p2_t36_state_read_without_opening() -> R {
         ("Formulaire de contact", "Éteint (se règle sur le serveur)"),
         ("#centre-aide", "Éteint"),
         (">Bot<", "Éteint (se règle sur le serveur)"),
+        ("Délai après un changement de compte", "changement de compte 24 heures"),
+        ("Accord d’une deuxième personne", "Pour les changements à risque"),
     ] {
         let line = line(&html, mark)?;
         assert!(line.ends_with(state), "{mark} : {line}");

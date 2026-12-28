@@ -373,6 +373,14 @@ fn ac_p4_t2c_feedback_limits_match_brief() {
     assert_eq!((limits::BOT_REPORT_COMMENT_MAX_CHARS, limits::BOT_REPORTS_OPEN_MAX), (500, 200)); // P5-T5d
     assert_eq!((limits::BOT_REPORTS_OPEN_PER_AUTHOR, limits::BOT_REPORT_FORM_MAX_BYTES), (50, 8 * 1_024));
     assert_eq!((limits::BOT_REPORT_ANSWER_SHOWN, limits::BOT_REPORT_SETTLED_KEEP), (hour * 24 * 30, hour * 24 * 366));
+    assert_eq!((limits::BOT_EVENTS_MAX, limits::BOT_EVENTS_MAX_BYTES), (20, 4_096)); // P5-T8a, BOT §11
+    assert_eq!((limits::BOT_EVENTS_PER_IP, limits::BOT_EVENTS_PER_NETWORK), (60, 600));
+    assert_eq!((limits::BOT_COUNT_DAY_MAX, limits::BOT_COUNTED_VERSIONS_MAX), (5_000, 64));
+    assert_eq!(limits::BOT_COUNTS_AT_ONCE, 1);
+    assert_eq!((limits::BOT_WATCH_MAX, limits::BOT_WATCH_PERCENT_MIN), (5, 20)); // P5-T8b
+    assert_eq!(limits::BOT_FIGURES_NEXT_MAX, 3); // P5-T8b2
+    assert_eq!(limits::BOT_FIGURES_VERSIONS_MAX, 1_000);
+    assert_eq!(limits::BOT_COUNT_KEEP, hour * 24 * 757, "25 mois au plus");
     assert_eq!((limits::BOT_LIST_ENTRIES_MAX, limits::BOT_LIST_NEARLY_FULL), (50_000, 45_000));
     assert_eq!(
         (limits::BOT_TRANSLATION_LATE_AFTER, limits::BOT_ANSWER_REVIEW_AFTER),
@@ -439,7 +447,9 @@ fn ac_p5_t3_file_ids_leave_room() {
 
 #[test]
 fn ac_p5_t3_key_lockout_is_24_hours() {
-    assert_eq!(limits::BOT_KEY_LOCKOUT, Duration::from_hours(24));
+    let lockout = (limits::BOT_KEY_LOCKOUT_MIN_HOURS, limits::BOT_KEY_LOCKOUT_HOURS, limits::BOT_KEY_LOCKOUT_MAX_HOURS);
+    assert_eq!(lockout, (1, 24, 168));
+    assert_eq!(limits::BOT_RULES_NOTICE, Duration::from_hours(24));
     assert_eq!(limits::BOT_APPROVAL_VALIDITY, Duration::from_hours(7 * 24));
     assert_eq!(limits::BOT_STOP_WITHOUT_KEY_EVERY, Duration::from_hours(24));
 }
@@ -479,4 +489,10 @@ fn ac_p5_t7_layout_limit_matches_migration() {
 #[test]
 fn ac_p5_t12_flow_form_limit() {
     assert_eq!(limits::BOT_FLOW_FORM_MAX_BYTES, 16_384); // 16 Kio, P5-T12a
+}
+
+/// Sujets retirés : autant que les mises en ligne, comptés à part (BOT §6).
+#[test]
+fn ac_p5_t6_withdrawals_have_their_own_limit() {
+    assert_eq!((limits::BOT_PUBLISH_PER_DAY_MAX, limits::BOT_WITHDRAW_PER_DAY_MAX), (20, 20));
 }

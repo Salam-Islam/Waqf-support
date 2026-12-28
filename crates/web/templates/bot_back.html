@@ -38,12 +38,16 @@
 <h2>{{ tr.msg("back-do") }}</h2>
 <p>{{ tr.msg("approve-next") }}</p>
 {%- when Go::Approve(digest) %}
+{%- let lock = &s.lock %}
 {%- let next = format!("{}?approved={}", self.here(), digest.to_hex()) %}
 {% include "bot_approve.html" %}
 {%- when Go::Sign(digest) %}
 <h2>{{ tr.msg("back-do") }}</h2>
 <div class="laisser">
 <p><a class="button" href="/bot/history">{{ tr.with("back-leave", live) }}</a></p>
+{%- if let Some(lock) = &s.lock %}
+{% include "bot_locked.html" %}
+{%- else %}
 <form id="bot-gesture" class="response-form" method="post" action="/bot/rollback" data-next="/bot/history?done=1" data-error='{{ tr.msg("bot-gesture-error") }}' data-conflict='{{ tr.msg("back-stale") }}' data-locked='{{ tr.msg("bot-gesture-locked") }}' data-note='{{ tr.msg("publish-note-refused") }}' data-quota='{{ tr.msg("back-quota") }}' data-approval='{{ tr.msg("publish-blocked-second") }}' data-link='{{ tr.msg("back-link") }}' data-unreadable='{{ tr.msg("bot-log-unreadable") }}'>
 <input type="hidden" name="target" value="{{ number }}">
 <input type="hidden" name="live" value="{{ live }}">
@@ -54,7 +58,8 @@
 <p data-after-reauth hidden><button class="button-neutral">{{ tr.with("back-title", number) }}</button></p>
 </form>
 {% include "reauth_form.html" %}
-</div>
 <p id="enrol-status" aria-live="polite"></p>
+{%- endif %}
+</div>
 {%- endmatch %}
 {% endblock %}

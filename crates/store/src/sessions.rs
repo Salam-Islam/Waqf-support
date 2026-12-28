@@ -315,6 +315,10 @@ pub enum ReauthPurpose {
     BotApprove(ContentDigest),
     /// Remettre en ligne le contenu de cette empreinte.
     BotRollback(ContentDigest),
+    /// Mettre en ligne une seule correction : la version en ligne avec elle donne cette empreinte (P5-T6).
+    BotFix(ContentDigest),
+    /// Retirer un sujet, de même.
+    BotWithdraw(ContentDigest),
     /// Relancer le bot sur la version de cette empreinte.
     BotResume(ContentDigest),
     /// Arrêter une deuxième fois en 24 heures le bot, sur la version de cette empreinte (V4).
@@ -360,6 +364,14 @@ impl ReauthTokenHash {
             ReauthPurpose::BotRollback(content) => {
                 aim.extend_from_slice(content.as_bytes());
                 b"waqf:reauth:bot_rollback:"
+            }
+            ReauthPurpose::BotFix(content) => {
+                aim.extend_from_slice(content.as_bytes());
+                b"waqf:reauth:bot_fix:"
+            }
+            ReauthPurpose::BotWithdraw(content) => {
+                aim.extend_from_slice(content.as_bytes());
+                b"waqf:reauth:bot_withdraw:"
             }
             ReauthPurpose::BotResume(content) => {
                 aim.extend_from_slice(content.as_bytes());

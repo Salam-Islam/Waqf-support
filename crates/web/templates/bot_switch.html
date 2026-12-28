@@ -12,6 +12,9 @@
 <details class="repli"><summary>{% if s.running %}{{ tr.msg("bot-stop-open") }}{% else %}{{ tr.msg("bot-stop-worse") }}{% endif %}</summary>
 <div>
 <p>{% if s.running %}{% if s.public %}{{ tr.msg("bot-stop-help") }} {% endif %}{{ tr.msg("bot-stop-told") }}{% else %}{{ tr.msg("bot-stop-worse-help") }}{% endif %}</p>
+{%- if let (Stop::WithKey(_), Some(lock)) = (&s.stop, &s.lock) %}
+{% include "bot_locked.html" %}
+{%- else %}
 {%- if let Stop::WithKey(_) = s.stop %}
 <p>{{ tr.msg("bot-stop-again") }}</p>
 {% include "reauth_form.html" %}
@@ -32,6 +35,7 @@
 <p><button class="btn">{% if s.running %}{{ tr.msg("bot-stop") }}{% else %}{{ tr.msg("bot-stop-worse-confirm") }}{% endif %}</button></p>
 </form>
 <p id="enrol-status" aria-live="polite"></p>
+{%- endif %}
 </div>
 </details>
 {%- endif %}
