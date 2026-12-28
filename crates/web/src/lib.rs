@@ -24,14 +24,17 @@ mod bot_back;
 mod bot_canvas;
 mod bot_cards;
 mod bot_changes;
+mod bot_chart;
 mod bot_choices;
 mod bot_discarded;
 mod bot_due;
 mod bot_editor;
 mod bot_entries;
 mod bot_entry;
+mod bot_events;
 mod bot_faults;
 mod bot_fields;
+mod bot_figures;
 mod bot_flows;
 mod bot_gesture;
 mod bot_history;
@@ -601,6 +604,7 @@ fn build(
         )
         .route("/bot/preview", get(bot_preview::page))
         .route("/bot/choices", get(bot_choices::page))
+        .route("/bot/figures", get(bot_figures::page))
         .route("/bot/history", get(bot_history::list))
         .route("/bot/history/{number}", get(bot_history::version))
         .route("/bot/history/{number}/back", get(bot_back::page))
@@ -863,6 +867,7 @@ fn build(
         .route("/demo", get(contact_page::demo))
         .route("/w/v1/form", get(contact_page::page))
         .route("/w/v1/bot", get(bot_page::page))
+        .route("/w/v1/bot/events", post(bot_events::count))
         .route("/w/v1/button.js", get(contact_page::button))
         .route("/w/v1/challenge", get(contact_form::challenge))
         .route("/w/v1/conversations", post(contact_form::submit))

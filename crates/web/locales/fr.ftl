@@ -1629,6 +1629,7 @@ privacy-what = Les informations que nous recevons
 privacy-what-form = Par le formulaire : votre adresse email, votre message et les fichiers que vous choisissez de joindre.
 privacy-what-bot = Par le bot du site : vos réponses à ses questions. Elles ne nous parviennent que si vous envoyez une demande, et y sont jointes.
 privacy-what-list = Une idée ou une correction envoyée par le bot sans attendre de réponse : son texte, et votre prénom ou votre adresse email si vous les donnez.
+privacy-what-count = L'utilisation du bot, en nombres seulement : combien de fois chacun de ses écrans est vu et comment il est quitté, par jour, par langue, par version du bot, sur un site ou dans une application. Ces nombres sont gardés 25 mois au plus. Ils ne contiennent ni adresse IP, ni réponse, ni rien qui désigne une personne.
 privacy-what-email = Par email : votre adresse, le nom affiché, le sujet, le message, les fichiers joints et les informations techniques que tout email contient.
 privacy-what-follow = Pendant le suivi : nos réponses et les notes nécessaires au traitement de votre demande.
 privacy-what-ip = Votre adresse IP : le formulaire, le bot, la page de suivi, les pages d'aide et cette page en gardent une empreinte en mémoire, le temps de limiter les abus. Elle n'est pas enregistrée avec une demande du formulaire, ni avec une idée envoyée par le bot. Les informations techniques d'un email peuvent contenir l'adresse IP de son expéditeur.
@@ -1636,7 +1637,7 @@ privacy-what-feedback = Votre avis sur une page d'aide, si vous en donnez un. Il
 privacy-needed = Pour vous répondre, nous avons besoin de votre adresse email et de votre message. Les fichiers sont facultatifs.
 privacy-sensitive = N'envoyez ni mot de passe, ni information de santé, ni pièce d'identité, sauf si nous vous demandons un document précis. Votre message peut laisser deviner vos convictions religieuses : nous ne vous les demandons pas et ne nous en servons que pour vous répondre.
 privacy-why = Pourquoi nous les utilisons
-privacy-basis = Pour répondre à votre demande, en garder le suivi et protéger le service contre les abus. La base légale est notre intérêt légitime à traiter les demandes que nous recevons.
+privacy-basis = Pour répondre à votre demande, en garder le suivi, protéger le service contre les abus et améliorer le bot, avec des nombres seulement. La base légale est notre intérêt légitime à traiter les demandes que nous recevons et à rendre le bot utile.
 privacy-auto = Aucune décision vous concernant n'est prise de façon entièrement automatique, et aucune intelligence artificielle ne lit vos messages dans notre outil de support.
 privacy-seen = Qui peut les voir
 privacy-seen-team = Les membres de notre équipe de support qui ont un accès personnel.
@@ -1673,7 +1674,7 @@ privacy-rights-how = Répondez à l'un de nos emails ou écrivez à l'adresse em
 privacy-erased = Après un effacement, vos données disparaissent des sauvegardes à mesure que celles-ci expirent. Nous gardons des traces techniques, sans votre nom, votre adresse ni votre message : par exemple le numéro et les dates de la demande, et une empreinte qui empêche un email effacé de revenir dans l'outil.
 privacy-authority = Si notre réponse ne vous convient pas, vous pouvez saisir l'autorité de protection des données de votre pays (en France, la CNIL).
 privacy-cookies = Cookies
-privacy-cookies-none = Le formulaire, le bot, la page de suivi, les pages d'aide et cette page n'utilisent ni cookie, ni mesure d'audience, ni publicité.
+privacy-cookies-none = Le formulaire, le bot, la page de suivi, les pages d'aide et cette page n'utilisent ni cookie, ni publicité, et ne vous suivent pas d'une visite à l'autre.
 gaps-title = Écarts de réception
 gaps-caption = Comparaison des boîtes avec l'outil. Nombre de jours montrés :
 gaps-held = Réponses retenues, non envoyées
@@ -1864,6 +1865,13 @@ plan-again = déjà montré plus haut
 canvas-orphan = aucun bloc n’y mène
 panel-title-chosen = Bloc choisi
 panel-close = Fermer
+bot-manage = Gérer le bot
+side-title = Colonne de côté
+side-block = Bloc
+side-preview = Aperçu
+side-language = Langue des textes
+side-all = Toutes
+side-hide = Masquer l’aperçu
 panel-open-response = Ouvrir la réponse
 panel-open-flow = Voir ce sous-parcours
 panel-ways = Où ça mène
@@ -2088,8 +2096,8 @@ bot-import-full = Rien n’a été importé : trop de changements en attente dep
 # Ce qui est à corriger dans le bot (P5-T11d).
 fault-title = À corriger
 fault-advice = Conseils
-fault-count = À corriger dans ce parcours avant la mise en ligne : { $v }
-fault-none = Rien à corriger dans ce parcours.
+fault-count = À corriger : { $v }
+fault-none = Rien à corriger
 fault-unchecked = Les erreurs n’ont pas pu être cherchées : une réponse de la bibliothèque ne se lit plus.
 fault-languages = Langues vérifiées : { $v }.
 fault-flow = { $v } à corriger
@@ -2427,6 +2435,51 @@ flows-who-stopped = Le bot est arrêté ou indisponible : il voit le formulaire 
 flows-who-off = Aucun bot n’est montré aux visiteurs sur ce serveur.
 flows-who-read = Page prise en compte : { $v }
 flows-who-no-page = Page inconnue : les parcours limités à certaines pages sont ignorés.
+
+figures-title = Chiffres du bot
+figures-intro = Semaines entières, du lundi au dimanche (UTC). Les nombres inférieurs à 5 sont masqués.
+figures-none = Aucune visite n’est comptée sur ces semaines.
+figures-next = La semaine en cours s’affichera ici à partir du { $v }.
+figures-watch = À regarder
+figures-watch-none = Rien à signaler sur ces semaines.
+figures-watch-left = { $v } visites parties sans suite
+figures-watch-team = { $v } visites passées à l’équipe après cette réponse
+figures-watch-left-masked = Souvent quitté sans suite (nombre masqué)
+figures-watch-team-masked = Mène souvent au formulaire (nombre masqué)
+figures-doubtful = douteux
+figures-doubtful-why = Un chiffre « douteux » a dépassé un jour ce qu’un vrai public peut faire : un robot, sans doute. Ne vous y fiez pas.
+figures-screen = Écran
+figures-seen = Visites
+figures-next-screen = Continuent
+figures-done = Terminent
+figures-team = Vont au formulaire
+figures-left = Partent sans suite
+figures-requests = Demandes reçues
+figures-not-offered = sans objet
+figures-read = Lire ces chiffres
+figures-how = « Terminent » : la personne a dit « C’est réglé », ou envoyé sa réponse. « Partent sans suite » : elle a quitté le bot, ou est revenue en arrière. Après une réponse, partir peut vouloir dire qu’elle a suffi. Qui revient en arrière puis prend une autre issue compte pour les deux.
+figures-trust = Ces chiffres sont anonymes et déclarés par le navigateur : quelqu’un peut les fausser. Ils repartent de zéro à la mise en ligne qui suit un import.
+figures-ended-done = Terminées dans le bot
+figures-ended-team = Vers le formulaire
+figures-ended-left = Parties sans suite
+figures-ends = Comment finissent les visites
+figures-ends-chart = Courbes par semaine : visites terminées, vers le formulaire, parties sans suite. Les nombres sont plus bas, dans « Tous les nombres ».
+figures-week-of = Semaine du { $v }
+figures-week = Semaine du
+figures-path = Le chemin des visiteurs
+figures-path-how = Plus un ruban est large, plus l’écran où il mène a de visites. La barre d’un écran montre comment on le quitte.
+figures-path-thin = Un trait fin dans le chemin : les visites viennent de plusieurs écrans, sont moins de 5, ou leur nombre est douteux.
+figures-visits = { $v ->
+    [one] { $v } visite
+   *[other] { $v } visites
+}
+figures-visits-few = moins de 5 visites
+figures-more = { $v ->
+    [one] { $v } autre suite
+   *[other] { $v } autres suites
+}
+figures-masked = Masqué
+figures-all = Tous les nombres
 
 # Protections de la mise en ligne du bot (P5-T17)
 setting-bot_lockout_hours = Délai après un changement de compte (heures)

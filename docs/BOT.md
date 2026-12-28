@@ -155,7 +155,7 @@ ordinaire : son dernier texte enregistré sert tout de suite. Le contrat que la 
 | `bot_lists`, `bot_list_entries`, `bot_list_answers` | Listes sans demande, leurs entrées et les réponses des visiteurs (migration 0145, §17) | Une liste s'archive ; une entrée se supprime ; une réponse ne se modifie pas |
 | `bot_version_images` | Images que montre chaque version (migration 0143, §17) | Écrites avec la version, retirées à son caviardage seulement |
 | `bot_answers` | Réponses données au bot avant d'écrire : question, valeur, version, vérifiée ou non (migration 0142, §17) | Écrites à la création de la demande, jamais modifiées ; supprimées avec l'effacement du contact |
-| `bot_stats_daily` | Jour, version, langue, canal, sujet, événement, nombre | Ni heure, ni adresse, ni identifiant ; purge à 25 mois |
+| `bot_stats_daily` | Jour (UTC), version, langue, canal, bloc, événement, nombre (migration 0151, `store::bot_stats`) | Ni heure, ni adresse, ni identifiant ; 5 000 au plus par compteur et par jour ; purge à 25 mois |
 
 Ces tables remplacent la table `bot_trees` prévue jusqu'ici. « En ligne » n'est pas un état écrit dans la version : c'est le pointeur ; une
 version qui cesse d'être en ligne n'est donc pas modifiée.
@@ -329,14 +329,43 @@ sécurité de ces gestes (clé d'accès liée au contenu, blocage du compte, deu
 - Événements en liste fermée, lots de 20 événements et 4 Kio au plus, débit borné, aucun lot journalisé. Un événement hors liste, incohérent
   avec le sujet, ou d'une version remplacée depuis plus de 24 heures est ignoré, avec la même réponse qu'un succès. Au-delà d'un plafond
   journalier par sujet, les chiffres sont marqués « douteux » et sortent de « À faire ».
-- Affichage : treize semaines entières pour un sujet, quatre ou treize pour un thème, jamais au jour près ; trois issues (réglé, transmis à
-  l'équipe, parti sans répondre) ; « moins de 5 » sous 5 et aucun pourcentage sous 20 affichages, export compris ; à côté des clics, le nombre de
-  demandes réellement créées depuis ce sujet. Les chiffres suivent le sujet renommé ou déplacé ; l'aperçu et la démonstration n'y entrent pas.
+- **Existe** (P5-T8a, `domain::bot::count`, `web::bot_events` ; `waqf-parcours.js` compte, `waqf-formulaire.js` envoie) : la page dit les écrans vus (`shown`) et comment chacun a été
+  quitté (`next`, `solved`, `team`, `listed`), quand elle se cache ou se ferme. Dans une visite, un bloc est vu une fois, et sa dernière sortie
+  seule compte ; vu sans sortie, le visiteur est parti, ou revenu en arrière, sans répondre. Une visite est un chargement de la page : la
+  recharger, ou changer de langue en route, en commence une autre. Si la page s'est cachée entre-temps (autre onglet), la sortie déjà dite
+  ne se corrige plus. `team` dit que le visiteur est allé au formulaire, pas qu'il a écrit. Seuls les blocs qui ont un écran comptent. Un
+  compteur s'arrête à 5 000 par jour (`BOT_COUNT_DAY_MAX`) : c'est lui qui rend un chiffre « douteux ». La version, le bloc et la langue sont
+  comparés à la version en service ; ce que le visiteur déclare avoir fait ne se prouve pas : une seule adresse peut atteindre un plafond en
+  une demi-journée environ, ou fausser un chiffre sans l'atteindre (l'écran le dit). Le choix de la langue ne se compte pas. Le
+  formulaire de contact ouvert sans passer par le bot non plus.
+- Affichage : quatre ou treize semaines entières (UTC), jamais au jour près ; quatre issues (vers un autre écran, terminé, vers le formulaire,
+  parti sans suite) ; « moins de 5 » sous 5 et aucun pourcentage sous 20 affichages, export compris ; à côté des clics, le nombre de
+  demandes réellement créées depuis ce bloc. Les chiffres suivent le bloc renommé ou déplacé ; l'aperçu et la démonstration n'y entrent pas.
+- **Existe** (P5-T8b2, demande du propriétaire du 28 déc. 2026 ; `bot::figures::visits`, `web::bot_chart`) : la page montre d'abord des courbes et un
+  schéma, les tableaux sont repliés dessous. Treize semaines par défaut. **Visites** : celles commencées au premier écran d'un parcours à
+  déclencheur ou par défaut (`bot::figures::entries`), celui de leur version : ajouter un écran devant ne change pas les semaines passées. S'il est
+  dans un sous-parcours, ses passages depuis d'autres parcours comptent aussi. Chacune est terminée, passée au formulaire ou partie, une courbe
+  par semaine ; revenir d'une issue pour en prendre une autre compte pour les deux. Un nombre masqué ne se calcule ni par sa ligne ni par sa
+  colonne : on masque aussi la plus petite voisine (propriété testée). « Terminées » disparaît si le bot n'offre pas de terminer. Limite
+  connue : quand un seul écran offre une issue, les totaux du haut peuvent dire ce que son tableau masque. En tête, le nombre
+  de visites, puis une barre et une courbe par façon de finir, et ce qu'il faut regarder. **Le chemin des visiteurs** : un
+  schéma par parcours, une carte par écran avec ses issues ; le ruban est large comme les visites de l'écran où il mène, sauf si plusieurs
+  écrans y mènent (on ne compte pas le bouton choisi), si le nombre est masqué ou douteux : un trait. Trois suites au plus par écran, les plus
+  visitées (`BOT_FIGURES_NEXT_MAX`) ; toutes celles du premier. Celles qui n'ont pas de ruban, ou déjà tracées sous un autre écran, sont comptées. SVG écrit par le serveur, sans script.
+- **Existe** (P5-T8b1, `/bot/figures`, `domain::bot::figures`, `web::bot_figures`) : la page « Chiffres du bot », ouverte à qui voit le bot (D7). Un
+  tableau par parcours de la version en ligne, un écran par ligne, dans l'ordre du plan. « À regarder » en montre cinq au plus : les
+  écrans qu'au moins 20 % des visites (20 visites ou plus) quittent sans suite, et les réponses après lesquelles autant vont au
+  formulaire. Quitter une réponse n'est pas compté comme une perte : elle a pu suffire. Un chiffre douteux est marqué et n'entre pas dans cette liste ; un nombre masqué dans le tableau l'est aussi dans la liste. Un import
+  numérote les blocs à sa façon : dès sa mise en ligne, seules les versions qui gardent cette numérotation s'additionnent. Sans accès au
+  journal d'audit (`app_ro`), qui date les imports, la page dit que les chiffres ne sont pas disponibles. Limites acceptées : un import annulé
+  avant la mise en ligne fait aussi repartir les chiffres (son annulation n'est pas au journal ; les compteurs restent en base) ; comparer
+  4 et 13 semaines, deux lundis ou deux écrans voisins peut laisser deviner un petit nombre. Il ne dit rien d'une personne : ces
+  compteurs n'ont ni identifiant, ni jour affiché.
 - L'identifiant numérique demandé au visiteur ne vit que dans la demande créée.
 - Aucun texte du bot, aucune note, aucune saisie n'entre dans les journaux, l'audit, les messages d'erreur publics ni les emails : seulement des
   numéros et des codes.
-- Deux lignes sont à ajouter à la politique de confidentialité de l'association (compteurs anonymes, empreinte d'IP en mémoire) avant l'import
-  du vrai contenu.
+- La politique de confidentialité que l'outil publie dit ces compteurs et l'empreinte d'IP en mémoire. Une association qui publie la sienne
+  (`widget_privacy`) y ajoute ces deux lignes avant de mettre son bot en ligne.
 
 ## 12. Décisions du propriétaire (15 déc. 2026)
 
@@ -416,7 +445,7 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
   lue s'ouvre d'ici. Puis ce que le bot en préparation demande, vide si rien n'attend : ce qu'une mise en ligne changerait, les articles
   dont la carte ne s'affiche pas en ce moment (pas en ligne, hors période, centre d'aide éteint ; avec les langues), les traductions qui ne suivent plus l'original (la plus ancienne en tête, marquée
   au-delà de 14 jours) et les réponses non vérifiées depuis six mois (183 jours).
-  Une réponse réservée aux agents ou archivée n'entre dans aucune de ces listes. Un texte de la bibliothèque qui ne se lit plus est dit, jamais compté « à jour ». **Prévu** (P5-T8) : thèmes souvent transmis à
+  Une réponse réservée aux agents ou archivée n'entre dans aucune de ces listes. Un texte de la bibliothèque qui ne se lit plus est dit, jamais compté « à jour ». **Prévu** (P5-T8b3) : thèmes souvent transmis à
   l'équipe. Close par « Revue faite » ; sinon rappel à 7 puis 14 jours. Signale une seule personne
   ayant mis en ligne en 90 jours, ou moins de deux administrateurs actifs.
 - **Vocabulaire** : thème, sujet, réponse, changement en attente, version en ligne, mettre en ligne, clé d'accès. Les mots « nœud », « arbre »,
@@ -796,7 +825,7 @@ autorisés se remplit avant l'import.
 ### Écran
 
 - **Existe** (P5-T11b, `/bot`, lecture seule, `CanFollowBot`) : un parcours dessiné, un lien par parcours au-dessus ; blocs en HTML et liens en SVG,
-  placés par `web::bot_canvas` à partir de `layout` ; défilement de la page elle-même (molette, doigts), glisser à la souris, zoom de 25 à
+  placés par `web::bot_canvas` à partir de `layout`, chaque bloc en face de la sortie qui y mène (P5-T7j) ; défilement de la page elle-même (molette, doigts), glisser à la souris, zoom de 25 à
   200 % (boutons, Ctrl et molette), « Tout voir » (jamais sous 40 %, où rien ne se lirait : le bouton dit alors « Vue large »), mini-carte, texte seul en grand sous 50 %. Une sorte de bloc ajoutée à `BlockKind` se dessine
   avec son texte et ses sorties ; seuls son nom et son icône sont à donner (`face`). Sans script, une liste. **Clavier** (P5-T11c) : un seul arrêt de tabulation ; vers l'avant, le bloc
   suivant (le dernier pris) ; vers l'arrière, celui d'où l'on vient ; haut et bas, les autres sorties du même bloc ; Début (Home), le premier bloc ;
@@ -824,11 +853,11 @@ autorisés se remplit avant l'import.
   attente. « Traductions » : dans quelles langues vérifiées un texte du bloc manque, ou ne suit plus l'original (réponses de la bibliothèque), et
   le compte en tête de page. « Changements » : ce qu'une mise en ligne changerait depuis la version désignée, réponses de la bibliothèque
   comprises ; le détail est dans le panneau du bloc, et ce qu'aucun bloc ne montre (langues, parcours, blocs retirés) en tête de page.
-  **Prévu** : « Chiffres » (P5-T8).
+  **Prévu** : « Chiffres » (P5-T8b5) ; la page `/bot/figures` les montre déjà en courbes, en schéma et en tableaux.
 - **Aperçu** : le rendu du bouton public, demandé au serveur après chaque geste, dans un cadre isolé ; langue au choix, bloc affiché teinté sur la
   page, « Recommencer ». Il ne crée ni demande ni chiffre. À la fin, il montre ce que l'équipe reçoit. **Existe** (P5-T5b) : le cadre à côté du
-  dessin ou de la liste (le panneau du bloc choisi passe devant ; troisième vue sous 960 px), la langue, « Retour au début » ; un texte manquant nomme le bloc à compléter. Rechargé après chaque geste (P5-T7a). **Prévu** :
-  montré jusqu'au premier trou d'un parcours inachevé, bloc teinté, ce que l'équipe reçoit (P5-T7) ; version en ligne, pour
+  dessin ou de la liste (le panneau du bloc choisi passe devant ; troisième vue sous 960 px), la langue, « Retour au début » ; un texte manquant nomme le bloc à compléter. Rechargé après chaque geste (P5-T7a), au même écran ; il va à l'écran du bloc choisi, et le dessin marque les blocs de l'écran montré (P5-T7j). **Prévu** :
+  montré jusqu'au premier trou d'un parcours inachevé, ce que l'équipe reçoit (P5-T7) ; version en ligne, pour
   l'observateur aussi (P5-T6).
 - **Maquette** utilisable : <https://claude.ai/artifact/SadA1nsvQeG6kNuReyye9L>. Elle fixe les gestes ; l'habillage suit `design/DIRECTION.md`.
 

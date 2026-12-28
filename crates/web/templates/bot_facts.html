@@ -7,9 +7,9 @@
 {%- endif %}
 {%- for text in fact.said %}
 {%- if let Some(lang) = text.lang %}
-<p class="reglage-langue">{{ lang.name }}</p>
+<p class="reglage-langue" data-langue="{{ lang.code }}" data-nom-langue="{{ lang.name }}">{{ lang.name }}</p>
 {%- endif %}
-<p class="reglage-texte"{% if let Some(lang) = text.lang %} lang="{{ lang.code }}" dir="{{ lang.dir }}"{% else %} dir="auto"{% endif %}{% if text.own %} data-dit{% endif %}>{% for part in text.parts %}{% match part.look %}{% when Look::Link { url, site } %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ part.text }}</a> <small dir="ltr">{{ site }}</small>{% when Look::Bold %}<strong>{{ part.text }}</strong>{% when Look::Cited %}<b>{{ part.text }}</b>{% when Look::Plain %}{{ part.text }}{% endmatch %}{% endfor %}</p>
+<p class="reglage-texte"{% if let Some(lang) = text.lang %} data-langue="{{ lang.code }}" data-nom-langue="{{ lang.name }}" lang="{{ lang.code }}" dir="{{ lang.dir }}"{% else %} dir="auto"{% endif %}{% if text.own %} data-dit{% endif %}>{% for part in text.parts %}{% match part.look %}{% when Look::Link { url, site } %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ part.text }}</a> <small dir="ltr">{{ site }}</small>{% when Look::Bold %}<strong>{{ part.text }}</strong>{% when Look::Cited %}<b>{{ part.text }}</b>{% when Look::Plain %}{{ part.text }}{% endmatch %}{% endfor %}</p>
 {%- endfor %}
 </div>
 {%- endfor %}
