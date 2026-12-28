@@ -38,6 +38,7 @@ Crates : `domain` (pur, sans I/O) · `mail` · `store` · `authn` (connexion, se
 - **États illégaux non représentables** : enums plutôt que booléens et `Option` combinés. Le statut ne change **que** par la machine à états.
 - **Capacités typées** : une action sensible exige un jeton (`CanReply`, `CanSendEmail`…) que seule la couche d'autorisation peut créer.
 - État + événement + outbox **dans la même transaction**. Tout effet externe passe par l'outbox avec une clé d'idempotence.
+- **Réglable par l'organisation** (ADR 0028) : si deux organisations peuvent vouloir deux valeurs, c'est un réglage à l'écran (défaut sûr, bornes, droit, journal, sans redémarrer), ni constante ni clé de `config.toml` ; tout parcours marche pour une personne seule. Les protections, elles, restent en dur.
 - Limites explicites partout : une constante par limite dans `domain::limits`, tailles en Kio/Mio ; délais en durées écoulées UTC. Ni boucle ni file sans borne.
 - Erreurs : `thiserror` dans les bibliothèques, `anyhow` seulement dans `app`. **Ni `unwrap`/`expect`/`panic!` ni indexation `v[i]` hors tests** (imposé par `[workspace.lints]` de `Cargo.toml` ; exceptions décidées là, une fois, jamais par `#[allow]` local). `debug_assert!` est **autorisé** pour un invariant en debug ; en production, un invariant violé ne panique **jamais** : erreur typée et alerte journalisée (sans donnée personnelle).
 - « Rust ennuyeux » : pas de lifetimes explicites dans `domain`, ni génériques ou traits sophistiqués, ni macros maison. `clone()` accepté.
