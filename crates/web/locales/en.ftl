@@ -1796,12 +1796,12 @@ bot-resume-same = Nothing has changed since the stop: this is the version that w
 bot-resume-since = What changes since version { $v }, running when the bot was stopped
 bot-resume-whole = No version running before the stop can be used for comparison: here is all the content.
 bot-resume-admin = The bot was stopped because an account may be stolen: only an administrator can restart it.
-bot-resume-admins = At least two active administrators are needed to restart the bot. Ask an administrator to add one.
+bot-resume-admins = At least two active administrators are needed to restart the bot. Ask an administrator to add one, or an owner to allow publishing alone (Delays and retention).
 bot-resume-link = This version contains a link that is no longer in the list of allowed sites: it cannot be restarted.
 bot-gesture-error = Nothing has changed. Try again.
 bot-gesture-stale = The bot has changed since this page was opened: reload it, then try again.
-bot-gesture-locked = Your account changed less than 24 hours ago (passkey, role or right): this action must wait until then. Ask someone else.
-bot-locked = Your account changed less than 24 hours ago (passkey, role or right). For safety, this action must wait. Until then, ask someone else.
+bot-gesture-locked = Your account changed recently (passkey, role or right): this action must wait until the delay ends. Ask someone else.
+bot-locked = Your account changed recently (passkey, role or right). For safety, this action must wait. Until then, ask someone else.
 bot-locked-until = You can do it from this time:
 
 # Éditeur du bot : dessin du parcours (P5-T11).
@@ -2432,6 +2432,7 @@ flows-who-stopped = The bot is stopped or unavailable: they see the contact form
 flows-who-off = No bot is shown to visitors on this server.
 flows-who-read = Page taken into account: { $v }
 flows-who-no-page = Unknown page: paths limited to certain pages are ignored.
+
 figures-title = Bot figures
 figures-intro = Whole weeks, Monday to Sunday (UTC). Numbers below 5 are hidden.
 figures-none = No visit is counted for these weeks.
@@ -2476,3 +2477,35 @@ figures-more = { $v ->
 }
 figures-masked = Hidden
 figures-all = All the numbers
+
+# Protections de la mise en ligne du bot (P5-T17)
+setting-bot_lockout_hours = Delay after an account change (hours)
+setting-bot_second_person = Approval by a second person
+bot-rules-title = Publishing the bot
+bot-rules-help = These two protections stop a stolen account from changing the bot without anyone noticing.
+bot-rules-owner-only = Only an owner can change them; an administrator can cancel a change that is waiting.
+bot-rules-lockout-help = After a passkey is added, a recovery code used, a role changed or a right given, the account waits this long before it can publish, resume, import or export the bot.
+bot-rules-second-help = Risky changes: link, image, question to the visitor, official procedure, language, flow, return to an old version. Whoever publishes alone can also resume the bot without a second administrator.
+bot-rules-always = For every publication
+bot-rules-risky = For risky changes
+bot-rules-agents = For risky changes, unless an administrator or an owner publishes
+bot-rules-never = Never: everyone publishes alone
+bot-rules-waiting = A change is waiting. It will start at this time:
+bot-rules-colon = :
+bot-rules-cancel = Cancel this change
+bot-rules-cancelled = Change cancelled: the current protections stay in place.
+bot-rules-confirm-title = Confirm the bot protections
+bot-rules-confirm-intro = Nothing is saved yet. Administrators and owners will get an email if sending is turned on, and will see it on the bot pages.
+bot-rules-when = Starts
+bot-rules-same = no change
+bot-rules-now = right away
+bot-rules-later = in 24 hours
+bot-rules-from = What becomes looser will start at this time:
+bot-rules-why-wait = This wait gives an administrator time to cancel if the request comes from a stolen account.
+bot-rules-alone = When someone publishes alone, nobody else can spot a wrong link or a mistake before visitors do.
+bot-rules-replaces = A change was already waiting: this one replaces it.
+bot-rules-confirm = Save these protections
+bot-rules-error = The protections were not saved. Try again.
+bot-rules-two-needed = Two people who can publish will always be needed, even to go back. A person working alone would be stuck.
+bot-rules-loosening = A protection of the bot is about to be loosened.
+bot-rules-see = See or cancel

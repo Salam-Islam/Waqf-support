@@ -285,6 +285,28 @@ async fn ac_p5_t5_state_says_what_visitors_see() -> R {
     Ok(())
 }
 
+/// P5-T17 : un assouplissement des protections qui attend se lit sur les pages du bot, pour qui peut l'annuler.
+#[tokio::test]
+async fn ac_p5_t17_waiting_loosening_is_said_on_the_bot_pages() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let admin = who(&pool, "admin", "admin", None).await?;
+    let agent = who(&pool, "agent", "agent", None).await?;
+    version(&pool, 2, &admin.id, &plan("Bonjour.")).await?;
+    let app = app(&pool)?;
+    let said = async |who: &Who| {
+        Ok::<_, Box<dyn Error>>(get(&app, "/bot/history", who).await?.1.contains("va devenir plus souple"))
+    };
+    assert!(!said(&admin).await?);
+    let waits =
+        "UPDATE service_settings SET bot_lockout_hours = 24, bot_second_person = 'risky', bot_next_lockout_hours = 1,
+                   bot_next_second_person = 'risky', bot_next_at = to_timestamp($1::bigint / 1000000)";
+    sqlx::query(waits).bind(NOW + 1_000_000).execute(&pool).await?;
+    assert_eq!((said(&admin).await?, said(&agent).await?), (true, false));
+    sqlx::query(waits).bind(NOW).execute(&pool).await?;
+    assert!(!said(&admin).await?, "déjà en vigueur");
+    Ok(())
+}
+
 /// X43 : le deuxième arrêt du même compte en 24 heures demande sa clé, signée pour la version montrée.
 #[tokio::test]
 async fn ac_p5_t5_second_stop_needs_reauth() -> R {
@@ -519,7 +541,7 @@ async fn changed_an_hour_ago(pool: &PgPool) -> R<String> {
 
 /// Le délai et son heure de fin, sans passkey demandée ni geste offert.
 fn says_locked(html: &str, until: &str) {
-    assert!(html.contains("Votre compte a changé il y a moins de 24 heures"), "{html}");
+    assert!(html.contains("Votre compte a changé il y a peu"), "{html}");
     assert!(html.contains(&format!(r#"datetime="{until}""#)), "{until} : {html}");
     for gone in [r#"id="reauth""#, r#"id="bot-gesture""#, r#"id="bot-import""#, r#"id="bot-file""#] {
         assert!(!html.contains(gone), "{gone} : {html}");
@@ -534,10 +556,7 @@ async fn ac_p5_t6_locked_account_is_told_before_stop_and_resume() -> R {
     let (admin, agent, _) = setup(&pool).await?;
     let until = changed_an_hour_ago(&pool).await?;
     let (_, html) = get(&app, "/bot/history", &agent).await?;
-    assert!(
-        html.contains(r#"id="bot-gesture""#) && !html.contains("moins de 24 heures (passkey, rôle ou droit). "),
-        "{html}"
-    );
+    assert!(html.contains(r#"id="bot-gesture""#) && !html.contains("il y a peu (passkey, rôle ou droit). "), "{html}");
     assert_eq!(post(&app, "/bot/stop", &agent, r#"{"reason":"other"}"#, false).await?, OK);
     says_locked(&get(&app, "/bot/resume", &admin).await?.1, &until);
     sqlx::query("UPDATE bot_live SET state = 'running', stop_reason = NULL").execute(&pool).await?;

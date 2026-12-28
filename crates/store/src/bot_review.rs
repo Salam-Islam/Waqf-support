@@ -27,6 +27,7 @@ use crate::bot::{self, BotStoreError};
 use crate::bot_approval::{self, SecondPersonPolicy};
 use crate::bot_key::{self, BotKey};
 use crate::bot_rollback;
+use crate::bot_rules;
 use crate::responses::{self, LateTranslation, ResponsesError};
 use crate::sessions::ReauthPurpose;
 
@@ -381,6 +382,7 @@ pub(crate) async fn library(
 #[derive(Debug, Clone, Copy)]
 pub struct Rules<'a> {
     pub allowed: &'a AllowedLinks,
+    /// Accord d'une deuxième personne, tant que le propriétaire n'a rien enregistré ([`bot_rules`]).
     pub second: SecondPersonPolicy,
 }
 
@@ -479,11 +481,7 @@ async fn publish_once(
     if content != seen {
         return Err(BotStoreError::Changed);
     }
-    let approver = match rules.second {
-        SecondPersonPolicy::Never => None,
-        SecondPersonPolicy::Risky if !needs_second_person(&mut tx, &copy).await? => None,
-        _ => Some(bot_approval::second_person(&mut tx, editor.agent(), &content, now).await?),
-    };
+    let approver = approver(&mut tx, editor, rules.second, &copy, &content, now).await?;
     // Signature liée à l'empreinte recalculée ici, pas à celle de la requête.
     bot_key::require(&mut tx, editor.agent(), key, (Right::PublishBot, ReauthPurpose::BotPublish(content)), now)
         .await?;
@@ -718,6 +716,23 @@ async fn live_shown(tx: &mut Transaction<'_, Postgres>) -> Result<Option<Result<
     .fetch_optional(&mut **tx)
     .await?;
     Ok(live.map(|(languages, texts)| read_shown(&Stored { languages, texts })))
+}
+
+/// Qui a donné son accord à ce contenu, si les règles en vigueur ([`bot_rules`]) le demandent à `editor` ; `policy` : le
+/// réglage du serveur. Accord demandé et absent : `NeedsApproval`.
+pub(crate) async fn approver(
+    tx: &mut Transaction<'_, Postgres>,
+    editor: &CanPublishBot,
+    policy: SecondPersonPolicy,
+    copy: &Stored,
+    content: &ContentDigest,
+    now: Timestamp,
+) -> Result<Option<AgentId>, BotStoreError> {
+    let risky = needs_second_person(tx, copy).await?;
+    if !bot_rules::asks(tx, editor.agent(), (policy, risky), now).await? {
+        return Ok(None);
+    }
+    Ok(Some(bot_approval::second_person(tx, editor.agent(), content, now).await?))
 }
 
 /// Ce contenu demande-t-il l'accord d'une deuxième personne (V1) ? Oui aussi quand la version en ligne est illisible.

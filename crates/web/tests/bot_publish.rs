@@ -682,6 +682,38 @@ async fn ac_p5_t6_second_person_setting_reaches_the_page() -> R {
     Ok(())
 }
 
+/// P5-T17 : le choix enregistré à l'écran l'emporte sur celui du serveur, sur la relecture et sur le retour.
+/// `risky_agents` : l'administrateur publie seul, l'agent qui a le droit de publier demande un accord.
+#[tokio::test]
+async fn ac_p5_t17_saved_choice_reaches_the_pages() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(NEW, SAID)).await?;
+    let lead = who(&pool, "responsable", "agent", Some("bot_edit")).await?;
+    let publish = "INSERT INTO agent_grants (agent_id, grant_name, granted_by, granted_at)
+                   VALUES ($1::uuid, 'bot_publish', $2::uuid, to_timestamp(0))";
+    sqlx::query(publish).bind(&lead.id).bind(&team.admin.id).execute(&pool).await?;
+    sqlx::query("UPDATE responses SET official = true").execute(&pool).await?;
+    let save = async |second: &str| {
+        let set = "UPDATE service_settings SET bot_version = 1, bot_lockout_hours = 24, bot_second_person = $1";
+        sqlx::query(set).bind(second).execute(&pool).await
+    };
+    save("risky_agents").await?;
+    let app = app_with(&pool, SecondPersonPolicy::Always)?;
+    let (_, html) = get(&app, "/bot/review", &lead).await?;
+    assert!(html.contains("Accord d’une deuxième personne") && Seen::of(&html).is_err(), "{html}");
+    let (_, html) = get(&app, "/bot/review", &team.admin).await?;
+    assert!(!html.contains("Accord d’une deuxième personne"), "{html}");
+    let seen = Seen::of(&html)?;
+    sign(&pool, &lead, seen.purpose()?).await?;
+    assert_eq!(post(&app, PATH, &lead, &seen.body(1, "Procédure."), true).await?, refused("approval"));
+    sign(&pool, &team.admin, seen.purpose()?).await?;
+    assert_eq!(post(&app, PATH, &team.admin, &seen.body(2, "Procédure."), true).await?, DONE);
+    save("always").await?;
+    let (_, html) = get(&app_with(&pool, SecondPersonPolicy::Never)?, "/bot/history/2/back", &team.admin).await?;
+    assert!(html.contains("toute mise en ligne le demande sur ce site"), "{html}");
+    Ok(())
+}
+
 const BACK: &str = "/bot/rollback";
 
 /// Version 2 (`OLD`), puis version 3 (`NEW`) en ligne.
@@ -1189,7 +1221,7 @@ async fn changed_an_hour_ago(pool: &PgPool) -> R<String> {
 
 /// Le délai et son heure de fin, sans passkey demandée ni geste offert.
 fn says_locked(html: &str, until: &str) {
-    assert!(html.contains("Votre compte a changé il y a moins de 24 heures"), "{html}");
+    assert!(html.contains("Votre compte a changé il y a peu"), "{html}");
     assert!(html.contains(&format!(r#"datetime="{until}""#)), "{until} : {html}");
     for gone in [r#"id="reauth""#, r#"id="bot-gesture""#, r#"id="bot-import""#, r#"id="bot-file""#] {
         assert!(!html.contains(gone), "{gone} : {html}");
@@ -1211,10 +1243,7 @@ async fn ac_p5_t6_locked_account_is_told_before_the_key() -> R {
     ];
     for (app, page) in pages {
         let (_, html) = get(app, page, &team.admin).await?;
-        assert!(
-            html.contains(r#"id="reauth""#) && !html.contains("moins de 24 heures (passkey, rôle ou droit). "),
-            "{html}"
-        );
+        assert!(html.contains(r#"id="reauth""#) && !html.contains("il y a peu (passkey, rôle ou droit). "), "{html}");
     }
     let until = changed_an_hour_ago(&pool).await?;
     for (app, page) in pages {
@@ -1225,7 +1254,7 @@ async fn ac_p5_t6_locked_account_is_told_before_the_key() -> R {
     }
     // Qui ne peut que relire n'a rien à attendre.
     let (_, html) = get(&alone, "/bot/review", &team.agent).await?;
-    assert!(!html.contains("moins de 24 heures"), "{html}");
+    assert!(!html.contains("Votre compte a changé il y a peu"), "{html}");
     Ok(())
 }
 

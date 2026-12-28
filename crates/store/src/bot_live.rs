@@ -1,7 +1,7 @@
 //! Arrêter et relancer le bot (BOT §6.6, §7, V4). La version désignée ne change pas. Tout agent arrête, avec un motif
 //! en liste fermée ; relance qui a le droit D12 (administrateur, propriétaire, ou agent à qui on l'a donné), mais après un
 //! arrêt pour « compte peut-être volé » seul un administrateur ou un propriétaire relance (G11). Il faut au moins deux
-//! administrateurs actifs, comptés sous verrou, et que la version passe de nouveau le contrôle du chargement
+//! administrateurs actifs, comptés sous verrou, sauf pour qui publie seul d'après [`bot_rules`], et que la version passe de nouveau le contrôle du chargement
 //! (empreintes, audit, liens du jour).
 //! Pointeur, alerte aux administrateurs et audit sont écrits dans la même transaction. Arrêter un bot arrêté ou relancer
 //! un bot en marche ne fait rien (double clic), sauf un arrêt pour « compte à risque » sur un bot arrêté pour un autre
@@ -25,7 +25,8 @@ use sqlx::{Connection, PgConnection, Postgres, Transaction};
 use crate::audit;
 use crate::bot::{BotStoreError, Live, live, live_of};
 use crate::bot_key::{self, BotKey};
-use crate::bot_review::{ContentDigest, content_of, number_u64, record_digest};
+use crate::bot_review::{ContentDigest, Rules, content_of, number_u64, record_digest};
+use crate::bot_rules;
 use crate::sessions::ReauthPurpose;
 
 /// Administrateurs actifs exigés pour relancer (V4).
@@ -163,7 +164,7 @@ pub async fn resume(
     audit_reader: Option<&mut PgConnection>,
     resumer: &CanResumeBot,
     (key, seen): (BotKey<'_>, i64),
-    allowed: &AllowedLinks,
+    rules: Rules<'_>,
     now: Timestamp,
 ) -> Result<Live, BotStoreError> {
     let mut tx = conn.begin().await?;
@@ -198,7 +199,10 @@ pub async fn resume(
     .bind(resumer.agent().to_string())
     .fetch_all(&mut *tx)
     .await?;
-    if admins.iter().filter(|admin| **admin).count() < ADMINS_TO_RESUME {
+    // Qui publie seul même un changement à risque relance seul aussi : une équipe d'une personne n'a pas de deuxième.
+    if admins.iter().filter(|admin| **admin).count() < ADMINS_TO_RESUME
+        && bot_rules::asks(&mut tx, resumer.agent(), (rules.second, true), now).await?
+    {
         return Err(BotStoreError::TooFewAdmins);
     }
     // Même contrôle qu'au chargement : une version refusée (réécrite en base, lien sorti de la liste, illisible) ne se
@@ -212,7 +216,7 @@ pub async fn resume(
         None => None,
     };
     // Refus écrit à l'audit et validé : la signature a servi.
-    if let Err(cause) = verdict(&row, number, allowed, audit) {
+    if let Err(cause) = verdict(&row, number, rules.allowed, audit) {
         let details = vec![("version", AuditValue::Int(number)), ("cause", AuditValue::Code(code(cause.code())?))];
         record(&mut tx, actor, "bot.resume.refused", details).await?;
         tx.commit().await?;
@@ -240,7 +244,8 @@ pub enum Instance {
 
 /// Compare l'empreinte de l'instance PostgreSQL qui sert la base (système, ligne de temps, base) à celle relevée au
 /// démarrage précédent. Un écart veut dire une restauration : le bot en marche s'arrête (motif « broken », alerte), un
-/// bot arrêté garde son motif ; l'audit le note dans les deux cas. L'empreinte est ensuite mise à jour.
+/// bot arrêté garde son motif ; l'audit le note dans les deux cas. Un assouplissement des protections qui attendait est
+/// retiré. L'empreinte est ensuite mise à jour.
 pub async fn check_instance(conn: &mut PgConnection, now: Timestamp) -> Result<Instance, BotStoreError> {
     let mut tx = conn.begin().await?;
     let state = locked(&mut tx).await?;
@@ -262,6 +267,7 @@ pub async fn check_instance(conn: &mut PgConnection, now: Timestamp) -> Result<I
     }
     sqlx::query("UPDATE bot_live SET instance = $1 WHERE id = 1").bind(&current).execute(&mut *tx).await?;
     if found == Instance::Restored {
+        bot_rules::forget_waiting(&mut tx).await?;
         let version = match state {
             Live::Running { version } | Live::Stopped { version: Some(version) } => Some(as_i64(version)?),
             Live::Stopped { version: None } => None,
@@ -317,7 +323,7 @@ async fn change(
 
 /// Alerte à chaque administrateur actif, sans texte : seulement le modèle. La clé reprend le numéro de la ligne d'audit
 /// du geste, unique.
-async fn alert(tx: &mut Transaction<'_, Postgres>, template: &str, event: i64) -> Result<(), BotStoreError> {
+pub(crate) async fn alert(tx: &mut Transaction<'_, Postgres>, template: &str, event: i64) -> Result<(), BotStoreError> {
     sqlx::query(
         "INSERT INTO outbox (kind, idempotency_key, payload)
          SELECT 'notify_agent', $1 || ':' || $2 || ':' || id, jsonb_build_object('template', $1, 'agent_id', id::text)

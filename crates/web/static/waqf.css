@@ -871,6 +871,7 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .page-tete .back { margin: 0 0 var(--u1); }
 /* `relative` : un texte caché dans une cellule défile avec le tableau, il n'élargit pas la page. */
 .reglages-form input[type="number"] { inline-size: min(8rem, 100%); }
+.reglages-form select { max-inline-size: 100%; }
 .tableau { position: relative; overflow-x: auto; }
 .tableau bdi { overflow-wrap: break-word; }
 /* Semaines en colonnes (`/reports`) : l'intitulé reste en vue pendant que les semaines défilent. */

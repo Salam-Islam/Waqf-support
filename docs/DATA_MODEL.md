@@ -72,7 +72,7 @@ CREATE TABLE agents (
     CHECK (cardinality(muted_notices) <= 4 AND muted_notices <@ ARRAY['conversation_mentioned',
       'conversation_assigned', 'conversation_reply_failed', 'conversation_sla_warning']),
   -- P5-T3c (0133, G6) : création, clé d'accès ajoutée, code de secours utilisé, rôle changé ou droit en plus coché ;
-  -- bloque 24 heures les gestes du bot à clé d'accès (store::bot_key). N'avance que vers l'avant.
+  -- bloque les gestes du bot à clé d'accès (store::bot_key). N'avance que vers l'avant.
   security_changed_at timestamptz NOT NULL DEFAULT now(),
   bot_stopped_at timestamptz   -- P5-T3c (0134, V4) : dernier arrêt du bot par ce compte ; le suivant en 24 h exige sa clé
 );
@@ -735,7 +735,7 @@ CREATE TABLE team_settings (
 -- État : Existe (migration 0110, P2-T8a, `store::service_settings`). Réglages changés depuis l'application : une ligne unique,
 -- deux groupes. Un groupe est entier ou NULL (jamais enregistré : les valeurs de la configuration du serveur valent).
 -- Bornes en CHECK, les mêmes que `domain::service_settings`. Chaque valeur changée laisse une ligne d'audit `settings.changed`
--- (nom du réglage, ancienne et nouvelle valeur). app_rw : SELECT, UPDATE de tout sauf `singleton`. app_ro : aucun droit.
+-- (nom du réglage, ancienne et nouvelle valeur ; protections du bot : `waits`, ou `cancelled` pour une annulation). app_rw : SELECT, UPDATE de tout sauf `singleton`. app_ro : aucun droit.
 CREATE TABLE service_settings (
   singleton          boolean PRIMARY KEY DEFAULT true CHECK (singleton),
   everyday_version   bigint NOT NULL DEFAULT 0,      -- refuse l'enregistrement d'une page périmée
@@ -764,7 +764,16 @@ CREATE TABLE service_settings (
   org_mail_host      organisation_line,
   org_backup_days    integer,                        -- 1 à 3 650
   org_outside_eu     boolean,
-  privacy_updated_at timestamptz                     -- dernier changement de l'association ou d'une durée de conservation
+  privacy_updated_at timestamptz,                    -- dernier changement de l'association ou d'une durée de conservation
+  -- Protections de la mise en ligne du bot (migration 0153, P5-T17, `store::bot_rules`), avec leur propre version.
+  bot_version            bigint NOT NULL DEFAULT 0,
+  bot_lockout_hours      integer,                    -- 1 à 168 ; NULL avec le suivant : 24 et le réglage du serveur
+  bot_second_person      text,                       -- always | risky | risky_agents | never
+  -- Assouplissement qui attend : les trois ensemble ou aucun, seulement si les deux précédents sont remplis. Passé
+  -- `bot_next_at`, ces valeurs sont les règles, sans qu'aucune tâche ne réécrive la ligne.
+  bot_next_lockout_hours integer,
+  bot_next_second_person text,
+  bot_next_at            timestamptz
 );
 
 -- État : Existe (migration 0123, P1-T13e, `store::routing`). Règles de répartition des nouvelles demandes, lues dans l'ordre de

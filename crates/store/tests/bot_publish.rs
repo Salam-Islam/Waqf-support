@@ -740,7 +740,8 @@ async fn resume_with(pool: &PgPool, allowed: &AllowedLinks, audit: bool) -> Resu
             .fetch_one(pool)
             .await?;
     let key = BotKey { session: &session, token: &TOKEN };
-    bot_live::resume(&mut conn, reader, &admin, (key, seen), allowed, now).await
+    bot_live::resume(&mut conn, reader, &admin, (key, seen), Rules { allowed, second: SecondPersonPolicy::Risky }, now)
+        .await
 }
 
 /// Une version écrite au format 2 garde l'empreinte de son format et se relit ; l'étiquette de l'autre format est refusée.
