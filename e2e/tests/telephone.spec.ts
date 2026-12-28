@@ -15,11 +15,11 @@ const keptPaths = async () => {
   return paths;
 };
 
-for (const [lang, dir, title, retry] of [
-  ["fr", "ltr", "Pas de connexion", "Réessayer"],
-  ["ar", "rtl", "لا يوجد اتصال", "إعادة المحاولة"],
-]) {
-  test(`ac_p2_t12_offline_page_e2e (${lang})`, async ({ browser }) => {
+test("ac_p2_t12_offline_page_e2e", async ({ browser }) => {
+  for (const [lang, dir, title, retry] of [
+    ["fr", "ltr", "Pas de connexion", "Réessayer"],
+    ["ar", "rtl", "لا يوجد اتصال", "إعادة المحاولة"],
+  ]) {
     const context = await browser.newContext({ locale: lang });
     const page = await context.newPage();
     const problems: string[] = [];
@@ -53,8 +53,8 @@ for (const [lang, dir, title, retry] of [
     await expect(page.locator("#login")).toBeVisible();
     expect(new URL(page.url()).search).toBe("?next=/inbox");
     await context.close();
-  });
-}
+  }
+});
 
 // Session finie, outil déjà installé : une page de l'outil mène à la connexion, qui y ramène (jamais une page vide).
 test("ac_p2_t12_ended_session_leads_to_login_e2e", async ({ page }) => {

@@ -4,7 +4,8 @@
 // livraison, rien d'ancien n'est montré.
 const kept = (path) => caches.match(path, { cacheName: SETUP.cache });
 addEventListener("install", (event) => {
-  skipWaiting();
+  // Ni `skipWaiting` ni changement en cours de route : une nouvelle version attend que l'outil soit fermé. L'ancienne ne gêne pas,
+  // le réseau répondant le premier ; seule sa page hors ligne peut être dans la langue d'avant.
   // Tout ou rien : pendant une livraison, un fichier d'une autre version fait échouer l'installation, retentée plus tard.
   const all = [SETUP.offline, ...Object.entries(SETUP.files).map(([path, integrity]) => new Request(path, { integrity }))];
   event.waitUntil(caches.open(SETUP.cache).then((cache) => cache.addAll(all)));
