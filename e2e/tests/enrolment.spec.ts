@@ -6667,6 +6667,49 @@ test("ac_p2_t34_organisation_page_e2e", async ({ browser }, info) => {
   }
 });
 
+test("ac_p2_t35_tool_name_page_e2e", async ({ browser }, info) => {
+  // P2-T35a (F-ADMIN-3) : le nom de l'outil changé au clavier, lu aussitôt dans le titre de l'onglet, puis par un visiteur ;
+  // vidé, celui d'origine revient. Nom inventé.
+  const words = { fr: { long: "Texte trop long", origin: "Waqf Support" }, ar: { long: "النص طويل جدا", origin: "دعم الوقف" } } as const;
+  for (const [language, colorScheme, width] of [["fr", "light", 1280], ["ar", "dark", 390]] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    const problems: string[] = [];
+    tab.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) problems.push(msg.text()); });
+    const w = words[language];
+    await tab.goto("/admin/organisation");
+    await expect(tab).toHaveTitle(new RegExp(w.origin));
+    const name = tab.locator('input[name="tool_name"]');
+    await name.evaluate((input) => input.removeAttribute("maxlength"));
+    await name.fill("x".repeat(41));
+    await name.press("Enter");
+    await expect(tab.getByRole("alert")).toContainText(w.long);
+    await expect(name).toHaveAttribute("aria-invalid", "true");
+    await expect(name).toHaveValue("x".repeat(41));
+    // Une saisie en cours dans l'autre formulaire reste.
+    await tab.locator('input[name="host"]').fill("Hébergeur en cours");
+    await name.fill("Aide <Exemple>");
+    await name.press("Enter");
+    await expect(tab.locator("#nom-outil p.fait")).toBeVisible();
+    await expect(tab.locator('input[name="host"]')).toHaveValue("Hébergeur en cours");
+    await expect(tab).toHaveTitle(/Aide <Exemple>/);
+    await expect(tab.locator("html")).toHaveAttribute("dir", language === "ar" ? "rtl" : "ltr");
+    expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "rien ne déborde").toBe(true);
+    const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations.map((v) => `${language} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+    await tab.screenshot({ path: info.outputPath(`p2-t35-${language}-${width}.png`), fullPage: true });
+    const visitor = await browser.newContext({ baseURL: info.project.use.baseURL });
+    const login = await visitor.newPage();
+    await login.goto("/login");
+    await expect(login).toHaveTitle(/Aide <Exemple>/);
+    await visitor.close();
+    await name.fill("");
+    await name.press("Enter");
+    await expect(tab).toHaveTitle(new RegExp(w.origin));
+    expect(problems.filter((text) => !/422 \(Unprocessable/.test(text))).toEqual([]);
+    await context.close();
+  }
+});
+
 test("ac_p1_t13f_rules_screen_with_keyboard_and_arabic", async ({ browser }, info) => {
   // P1-T13f : ajouter deux règles, les ordonner, en couper une et essayer une demande, au clavier seul ; français puis arabe.
   const words = {

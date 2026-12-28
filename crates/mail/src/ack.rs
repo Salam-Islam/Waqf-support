@@ -5,14 +5,14 @@
 use std::time::{Duration, UNIX_EPOCH};
 
 use domain::reply_token::ReplySigner;
+use domain::tool_name::ToolName;
 use domain::{ConversationId, EmailAddress, Locale, Timestamp, limits};
 use lettre::Message;
 use lettre::message::header::{HeaderName, HeaderValue};
 use lettre::message::{Mailbox, SinglePart};
 
 use crate::compose::{
-    BRAND, ComposeError, ComposedEmail, ReplyAddress, loop_tag, message_id_of, one_line, references_of, reply_to_of,
-    row_id,
+    ComposeError, ComposedEmail, ReplyAddress, loop_tag, message_id_of, one_line, references_of, reply_to_of, row_id,
 };
 
 pub struct OutgoingAck<'a> {
@@ -33,6 +33,8 @@ pub struct OutgoingAck<'a> {
     pub tracking_link: Option<&'a str>,
     pub locale: &'a Locale,
     pub now: Timestamp,
+    /// Nom de l'outil au moment de l'envoi.
+    pub tool: &'a ToolName,
 }
 
 /// La mention sur les données (P2-T32a, SECURITY §7), dans tout accusé : à quoi elles servent, comment en demander une
@@ -114,7 +116,7 @@ pub fn compose(ack: &OutgoingAck<'_>, signer: &dyn ReplySigner) -> Result<Compos
     let date = UNIX_EPOCH.checked_add(Duration::from_micros(micros)).ok_or(ComposeError::Time)?;
     let mut builder = Message::builder()
         .date(date)
-        .from(Mailbox::new(Some(BRAND.to_owned()), address(ack.mailbox)?))
+        .from(Mailbox::new(Some(ack.tool.as_str().to_owned()), address(ack.mailbox)?))
         .to(Mailbox::new(None, address(ack.to)?))
         .subject(subject.replace("{n}", &number))
         .message_id(Some(format!("<{id}@{}>", ack.reply_domain)))
@@ -136,7 +138,7 @@ pub fn compose(ack: &OutgoingAck<'_>, signer: &dyn ReplySigner) -> Result<Compos
         .replace("{d}", data_notice(ack.locale))
         .replace("{n}", &number)
         .replace("{l}", ack.tracking_link.unwrap_or_default());
-    let body = format!("{body}\r\n{BRAND}\r\n");
+    let body = format!("{body}\r\n{}\r\n", ack.tool.as_str());
     let message = builder.singlepart(SinglePart::plain(body)).map_err(|_| ComposeError::Build)?;
     Ok(ComposedEmail { raw: message.formatted() })
 }

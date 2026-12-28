@@ -9,6 +9,7 @@ use domain::organisation::{Organisation, Typed};
 use domain::routing::Routing;
 use domain::service_settings::{Everyday, Field, Lasting, ServiceSettings};
 use domain::signature::Signatures;
+use domain::tool_name::ToolName;
 use domain::{AgentId, Timestamp};
 use sqlx::{Connection, PgConnection, PgExecutor, PgPool, Postgres, Transaction};
 
@@ -67,12 +68,18 @@ pub struct Live {
     /// Valeurs de la configuration du serveur, pour un groupe jamais enregistré.
     server: ServiceSettings,
     current: Arc<RwLock<Loaded>>,
+    /// Le nom de l'outil et sa version.
+    tool: Arc<RwLock<(ToolName, i64)>>,
 }
 
 impl Live {
     #[must_use]
     pub fn new(server: ServiceSettings) -> Self {
-        Self { server, current: Arc::new(RwLock::new(Loaded { settings: server, versions: (0, 0) })) }
+        Self {
+            server,
+            current: Arc::new(RwLock::new(Loaded { settings: server, versions: (0, 0) })),
+            tool: Arc::default(),
+        }
     }
 
     /// Pour l'affichage. Une tâche qui ferme ou supprime relit la base (`reload`) : au démarrage, la mémoire ne porte
@@ -90,8 +97,24 @@ impl Live {
         }
     }
 
+    /// Le nom de l'outil, pour l'affichage.
+    #[must_use]
+    pub fn tool(&self) -> ToolName {
+        self.tool.read().unwrap_or_else(PoisonError::into_inner).0.clone()
+    }
+
+    /// Comme `publish`, pour le nom de l'outil.
+    fn publish_tool(&self, name: ToolName, version: i64) {
+        let mut current = self.tool.write().unwrap_or_else(PoisonError::into_inner);
+        if version >= current.1 {
+            *current = (name, version);
+        }
+    }
+
     /// Relit la base et met en service ce qu'elle porte.
     pub async fn reload(&self, pool: &PgPool) -> Result<Loaded, RepoError> {
+        let (name, version) = tool_name(pool).await?;
+        self.publish_tool(name, version);
         let loaded = load(pool, &self.server).await?;
         self.publish(loaded);
         Ok(loaded)
@@ -301,6 +324,45 @@ pub async fn save_signatures(
         }
     }
     tx.commit().await?;
+    Ok(Saved::Changed)
+}
+
+/// Le nom de l'outil (P2-T35a) et la version de ce groupe.
+pub async fn tool_name(db: impl PgExecutor<'_>) -> Result<(ToolName, i64), RepoError> {
+    let (name, version): (Option<String>, i64) =
+        sqlx::query_as("SELECT tool_name::text, tool_version FROM service_settings").fetch_one(db).await?;
+    Ok((ToolName::parse(&name.unwrap_or_default()).map_err(|_| RepoError::Corrupt)?, version))
+}
+
+/// Enregistre le nom de l'outil (quotidien, D17), si la page montrait encore la version en vigueur (`seen`), et le met en
+/// service. Une ligne `settings.changed`, sans le nom. Les réponses déjà en file gardent le leur.
+pub async fn save_tool_name(
+    conn: &mut PgConnection,
+    cap: &CanChangeSettings,
+    live: &Live,
+    new: ToolName,
+    seen: i64,
+) -> Result<Saved, SaveError> {
+    let mut tx = conn.begin().await?;
+    sqlx::query("SELECT 1 FROM service_settings FOR UPDATE").execute(&mut *tx).await?;
+    let (old, version) = tool_name(&mut *tx).await?;
+    if version != seen {
+        return Err(SaveError::Stale);
+    }
+    if old == new {
+        return Ok(Saved::Unchanged);
+    }
+    let version: i64 = sqlx::query_scalar(
+        "UPDATE service_settings SET tool_version = tool_version + 1, tool_name = $1 RETURNING tool_version",
+    )
+    .bind(new.chosen())
+    .fetch_one(&mut *tx)
+    .await?;
+    let mut details = AuditDetails::new();
+    details.insert(AuditCode::from_static("setting")?, AuditValue::Code(AuditCode::from_static("tool_name")?))?;
+    append_change(&mut tx, cap.agent(), details).await?;
+    tx.commit().await?;
+    live.publish_tool(new, version);
     Ok(Saved::Changed)
 }
 

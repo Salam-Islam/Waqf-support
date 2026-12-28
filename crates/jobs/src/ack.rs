@@ -9,6 +9,7 @@ use domain::limits;
 use domain::ports::{Clock, OutboundMail, OutgoingMail, SecretRngError, SendFailure};
 use domain::reply_token::ReplySigner;
 use domain::timestamp::Timestamp;
+use domain::tool_name::ToolName;
 use domain::tracking::TrackingToken;
 use domain::{ConversationId, ConversationNumber, ConversationPrefix, EmailAddress, Locale};
 use mail::ack::{OutgoingAck, compose};
@@ -104,13 +105,17 @@ where
     F: Fn(&MailboxSmtp) -> Result<S, SendFailure>,
 {
     let (cap, now) = (send_capability(), clock.now());
+    let (tool, _) = store::service_settings::tool_name(pool).await?;
     let Some(mut claimed) = ack::claim(pool, &cap, now).await? else { return Ok(Outcome::Idle) };
     // Le jeton ne vit que le temps de cet essai, dans cet email ; sans aléa, l'accusé est abandonné comme s'il ne se
     // composait pas.
     let token = if claimed.form { (links.tokens)().ok() } else { None };
     let link = token.map(|token| token.link(links.origin));
-    let composed =
-        if claimed.form && link.is_none() { None } else { prepare(&claimed, link.as_deref(), signer, prefix, now) };
+    let composed = if claimed.form && link.is_none() {
+        None
+    } else {
+        prepare(&claimed, link.as_deref(), signer, prefix, &tool, now)
+    };
     let Some(mail) = composed else {
         tracing::warn!("accusé de réception abandonné : composition impossible");
         ack::finish(pool, &cap, &claimed, Some(("compose_failed", None)), now).await?;
@@ -161,6 +166,7 @@ fn prepare(
     tracking_link: Option<&str>,
     signer: &dyn ReplySigner,
     prefix: &ConversationPrefix,
+    tool: &ToolName,
     now: Timestamp,
 ) -> Option<OutgoingMail> {
     let from = EmailAddress::parse(&ack.mailbox.address).ok()?;
@@ -178,6 +184,7 @@ fn prepare(
         tracking_link,
         locale: &Locale::parse(ack.language.as_deref().unwrap_or(DEFAULT_LOCALE)).ok()?,
         now,
+        tool,
     };
     let raw = compose(&outgoing, signer).ok()?.raw;
     Some(OutgoingMail { from, to, raw })

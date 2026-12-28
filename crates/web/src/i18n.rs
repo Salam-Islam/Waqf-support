@@ -4,8 +4,10 @@
 use axum::http::HeaderMap;
 use axum::http::header::{ACCEPT_LANGUAGE, COOKIE};
 use domain::Locale;
+use domain::service_settings::ServiceSettings;
 use fluent_bundle::concurrent::FluentBundle;
 use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
+use store::service_settings::Live;
 use unic_langid::LanguageIdentifier;
 
 /// Langues livrées. La première sert par défaut.
@@ -24,7 +26,11 @@ struct Catalog {
     bundle: FluentBundle<FluentResource>,
 }
 
-pub(crate) struct I18n(Vec<Catalog>);
+pub(crate) struct I18n {
+    catalogs: Vec<Catalog>,
+    /// Porte le nom de l'outil en vigueur.
+    live: Live,
+}
 
 impl I18n {
     pub(crate) fn load() -> Result<Self, I18nError> {
@@ -39,16 +45,25 @@ impl I18n {
                 .map_err(|_| I18nError(code))?;
             catalogs.push(Catalog { locale: Locale::parse(code).map_err(|_| I18nError(code))?, bundle });
         }
-        Ok(Self(catalogs))
+        Ok(Self { catalogs, live: Live::new(ServiceSettings::default()) })
+    }
+
+    /// Le nom de l'outil vient des réglages `live`.
+    pub(crate) fn named_by(self, live: Live) -> Self {
+        Self { live, ..self }
+    }
+
+    fn tr<'a>(&'a self, catalog: Option<&'a Catalog>) -> Tr<'a> {
+        Tr(catalog, &self.live)
     }
 
     /// Langue choisie par l'agent si elle est livrée, sinon la première langue livrée citée par le navigateur (ordre de
     /// l'en-tête), sinon le français.
     pub(crate) fn negotiate(&self, headers: &HeaderMap) -> Tr<'_> {
         if let Some(chosen) =
-            chosen_language(headers).and_then(|code| self.0.iter().find(|c| c.locale.as_str() == code))
+            chosen_language(headers).and_then(|code| self.catalogs.iter().find(|c| c.locale.as_str() == code))
         {
-            return Tr(Some(chosen));
+            return self.tr(Some(chosen));
         }
         self.negotiate_browser(headers)
     }
@@ -57,14 +72,14 @@ impl I18n {
     pub(crate) fn negotiate_browser(&self, headers: &HeaderMap) -> Tr<'_> {
         let wanted = headers.get(ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok()).unwrap_or_default();
         let tags = wanted.split(',').filter_map(|item| Locale::parse(item.split(';').next()?.trim()).ok());
-        let chosen = tags.filter_map(|locale| self.0.iter().find(|c| c.locale == locale)).next();
-        Tr(chosen.or_else(|| self.0.first()))
+        let chosen = tags.filter_map(|locale| self.catalogs.iter().find(|c| c.locale == locale)).next();
+        self.tr(chosen.or_else(|| self.catalogs.first()))
     }
 
     /// La langue d'une adresse publique (P4-T2a), sans rien lire du navigateur ; l'anglais si elle n'est pas livrée.
     pub(crate) fn of_address(&self, code: &str) -> Tr<'_> {
-        let find = |code: &str| self.0.iter().find(|c| c.locale.as_str() == code);
-        Tr(find(code).or_else(|| find("en")))
+        let find = |code: &str| self.catalogs.iter().find(|c| c.locale.as_str() == code);
+        self.tr(find(code).or_else(|| find("en")))
     }
 }
 
@@ -83,7 +98,7 @@ fn chosen_language(headers: &HeaderMap) -> Option<&'static str> {
 }
 
 /// Traducteur d'une page. `None` seulement si aucun catalogue n'est chargé (impossible après `load`).
-pub(crate) struct Tr<'a>(Option<&'a Catalog>);
+pub(crate) struct Tr<'a>(Option<&'a Catalog>, &'a Live);
 
 impl Tr<'_> {
     pub(crate) fn lang(&self) -> &str {
@@ -92,6 +107,11 @@ impl Tr<'_> {
 
     pub(crate) fn dir(&self) -> &'static str {
         if self.0.is_some_and(|c| c.locale.is_rtl()) { "rtl" } else { "ltr" }
+    }
+
+    /// Le nom donné à l'outil par l'organisation (P2-T35a), sinon celui d'origine dans la langue de la page.
+    pub(crate) fn app_name(&self) -> String {
+        self.1.tool().chosen().map_or_else(|| self.msg("app-name"), str::to_owned)
     }
 
     /// Texte du message `id` ; l'identifiant lui-même s'il manque (visible en test, jamais une panique).

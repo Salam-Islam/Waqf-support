@@ -79,6 +79,7 @@ fn ac_p0_t2_limits_match_docs() {
     assert_eq!(limits::ENROLMENT_VALIDITY.as_secs(), 5 * 60);
     assert_eq!(limits::ENROLMENT_PENDING_MAX, 64);
     assert_eq!(limits::AGENT_DISPLAY_NAME_MAX_CHARS, 80);
+    assert_eq!(limits::TOOL_NAME_MAX_CHARS, 40);
     assert_eq!(limits::DB_MAX_CONNECTIONS, 10);
     assert_eq!(limits::DB_JOBS_MAX_CONNECTIONS, 10);
     assert_eq!(limits::DB_STATEMENT_TIMEOUT.as_secs(), 30);
@@ -428,6 +429,7 @@ fn ac_p5_t15_path_limits() {
 #[test]
 fn ac_p2_t34_organisation_limits() {
     assert_eq!(limits::ORGANISATION_FORM_MAX_BYTES, 16_384);
+    assert_eq!(limits::TOOL_NAME_FORM_MAX_BYTES, 1_024);
     assert_eq!((limits::ORGANISATION_LINE_MAX_CHARS, limits::BACKUP_DAYS_MAX), (120, 3_650));
 }
 

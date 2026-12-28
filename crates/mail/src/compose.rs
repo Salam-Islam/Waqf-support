@@ -11,13 +11,11 @@ use domain::reply::ReplyBody;
 use domain::reply_token::{ReplySigner, format_reply_tag};
 use domain::richtext::{Block, Inline, Line, authored_blocks, authored_plain};
 use domain::threading::without_numbers;
+use domain::tool_name::ToolName;
 use domain::{ConversationId, ConversationPrefix, EmailAddress, Locale, MessageId, Timestamp, limits};
 use lettre::Message;
 use lettre::message::header::{ContentTransferEncoding, ContentType, Header, HeaderName, HeaderValue};
 use lettre::message::{Attachment, Body, Mailbox, MultiPart, SinglePart};
-
-/// Marque affichée après le nom de l'agent et dans la signature.
-pub(crate) const BRAND: &str = "Waqf Support";
 
 /// Langue de l'email quand la conversation n'en a pas (la détection vient plus tard) : la même à l'envoi et dans
 /// l'aperçu.
@@ -78,8 +76,10 @@ pub struct OutgoingReply<'a> {
     pub now: Timestamp,
     /// Fichiers joints, dans l'ordre d'ajout ; aucun : l'email est exactement celui d'une réponse sans fichier.
     pub files: &'a [ReplyAttachment<'a>],
-    /// Signature de l'équipe (`domain::signature`), sous le nom de l'agent ; aucune : `BRAND`.
+    /// Signature de l'équipe (`domain::signature`), sous le nom de l'agent ; aucune : `tool`.
     pub signature: Option<&'a str>,
+    /// Nom de l'outil, figé à la mise en file.
+    pub tool: &'a ToolName,
 }
 
 /// Le message prêt à être remis au serveur SMTP (`DATA`).
@@ -271,15 +271,18 @@ fn body_html(text: &str, rtl: bool) -> String {
 
 /// Le message HTML (EMAIL §4.1) : une carte de 600 px au plus, en tableaux et styles en ligne (seule mise en page lue
 /// partout), sans image, sans script et sans ressource distante. La citation reste du texte échappé.
-fn html_of(t: &Texts, agent: &str, number: &str, body: &str, quote: Option<&str>, signature: Option<&str>) -> String {
+fn html_of(t: &Texts, agent: &str, quote: Option<&str>, preview: &EmailPreview<'_>) -> String {
+    let tool = preview.tool.as_str();
+    let number = one_line(preview.number, limits::REPLY_NUMBER_MAX_CHARS);
     let dir = if t.rtl { "rtl" } else { "ltr" };
     let align = if t.rtl { "right" } else { "left" };
-    let initial =
-        agent.chars().find(|c| c.is_alphanumeric()).map_or_else(|| "W".to_owned(), |c| c.to_uppercase().collect());
+    let initial = agent.chars().chain(tool.chars()).find(|c| c.is_alphanumeric());
+    let initial: String = initial.map_or_else(String::new, |c| c.to_uppercase().collect());
     // Texte brut, échappé ; `dir="auto"` : un numéro ou une adresse se lit à l'endroit dans un message en arabe.
     let line = |line: &str| format!("<span dir=\"auto\">{}</span>", escape(line));
+    let shown = preview.tool.chosen().map_or_else(|| escape(tool), line);
     let under =
-        signature.map_or_else(|| BRAND.to_owned(), |text| text.lines().map(line).collect::<Vec<_>>().join("<br>"));
+        preview.signature.map_or_else(|| shown.clone(), |text| text.lines().map(line).collect::<Vec<_>>().join("<br>"));
     let name =
         if agent.is_empty() { format!("{under}</strong>") } else { format!("{}</strong><br>{under}", escape(agent)) };
     let quote = quote.map_or_else(String::new, |q| {
@@ -293,7 +296,7 @@ fn html_of(t: &Texts, agent: &str, number: &str, body: &str, quote: Option<&str>
         "<!DOCTYPE html>\n<html lang=\"{lang}\" dir=\"{dir}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"></head><body dir=\"{dir}\" style=\"margin:0;padding:0;background:#efede8\">\n\
 <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"background:#efede8\"><tr><td align=\"center\" style=\"padding:24px 12px\">\n\
 <table role=\"presentation\" dir=\"{dir}\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:600px;background:#ffffff;border-top:3px solid #2a3c9c;border-radius:10px\"><tr><td style=\"padding:24px 28px;{FONT};font-size:16px;line-height:1.6;color:#1b1a17;text-align:{align}\">\n\
-<p style=\"margin:0 0 14px;font-size:13px;font-weight:bold;color:#2a3c9c\">{BRAND}</p>\n\
+<p style=\"margin:0 0 14px;font-size:13px;font-weight:bold;color:#2a3c9c\">{tool}</p>\n\
 {body}<p style=\"margin:0 0 14px\">{closing}</p>\n\
 <table role=\"presentation\" dir=\"{dir}\" cellpadding=\"0\" cellspacing=\"0\"><tr>\n\
 <td width=\"40\" height=\"40\" align=\"center\" valign=\"middle\" style=\"background:#2a3c9c;border-radius:10px;{FONT};font-size:16px;font-weight:bold;color:#ffffff\">{initial}</td>\n\
@@ -303,10 +306,11 @@ fn html_of(t: &Texts, agent: &str, number: &str, body: &str, quote: Option<&str>
 </td></tr></table>\n\
 </td></tr></table>\n</body></html>\n",
         lang = t.lang,
-        body = body_html(body, t.rtl),
+        tool = shown,
+        body = body_html(preview.body.as_str(), t.rtl),
         closing = escape(t.closing),
         initial = escape(&initial),
-        number = escape(number),
+        number = escape(&number),
         before = escape(t.footer.0),
         after = escape(t.footer.1),
     )
@@ -323,16 +327,16 @@ pub struct EmailPreview<'a> {
     pub quoted: Option<&'a str>,
     /// Comme `OutgoingReply::signature`.
     pub signature: Option<&'a str>,
+    pub tool: &'a ToolName,
 }
 
 /// La partie HTML de l'email, telle que `compose` l'envoie : `compose` passe par ici, les deux ne peuvent pas diverger.
 #[must_use]
 pub fn preview_html(preview: &EmailPreview<'_>) -> String {
     let agent = one_line(preview.agent_name, limits::AGENT_DISPLAY_NAME_MAX_CHARS);
-    let number = one_line(preview.number, limits::REPLY_NUMBER_MAX_CHARS);
     let quote = preview.quoted.map(quote_of).filter(|q| !q.is_empty());
     let t = texts(preview.locale);
-    html_of(&t, &agent, &number, preview.body.as_str(), quote.as_deref(), preview.signature)
+    html_of(&t, &agent, quote.as_deref(), preview)
 }
 
 /// Identifiant d'une ligne d'outbox, qui fait un `Message-ID` : il vient de la base, mais seul un UUID entre dans l'en-tête.
@@ -375,7 +379,7 @@ pub fn compose(reply: &OutgoingReply<'_>, signer: &dyn ReplySigner) -> Result<Co
     let agent = one_line(reply.agent_name, limits::AGENT_DISPLAY_NAME_MAX_CHARS);
     let number = one_line(reply.number, limits::REPLY_NUMBER_MAX_CHARS);
     let address = |text: &str| text.parse().map_err(|_| ComposeError::Address);
-    let from = Mailbox::new(Some(format!("{agent} — {BRAND}")), address(reply.mailbox.as_str())?);
+    let from = Mailbox::new(Some(format!("{agent} — {}", reply.tool.as_str())), address(reply.mailbox.as_str())?);
     let reply_to = reply_to_of(reply.mailbox, reply.reply_domain, reply.reply_address, reply.conversation, signer)?;
     let to = Mailbox::new(None, address(reply.to.as_str())?);
     let message_id = reply.message_id.to_string();
@@ -383,7 +387,7 @@ pub fn compose(reply: &OutgoingReply<'_>, signer: &dyn ReplySigner) -> Result<Co
     let micros = u64::try_from(reply.now.as_unix_micros()).map_err(|_| ComposeError::Time)?;
     let date = UNIX_EPOCH.checked_add(Duration::from_micros(micros)).ok_or(ComposeError::Time)?;
 
-    let signature = format!("{}\n{agent}\n{}", t.closing, reply.signature.unwrap_or(BRAND));
+    let signature = format!("{}\n{agent}\n{}", t.closing, reply.signature.unwrap_or(reply.tool.as_str()));
     let quote = reply.quoted.map(quote_of).filter(|q| !q.is_empty());
     let mut plain = format!("{}\n\n{signature}", authored_plain(reply.body.as_str()));
     if let Some(quote) = &quote {
@@ -397,6 +401,7 @@ pub fn compose(reply: &OutgoingReply<'_>, signer: &dyn ReplySigner) -> Result<Co
         body: reply.body,
         quoted: reply.quoted,
         signature: reply.signature,
+        tool: reply.tool,
     });
 
     let mut builder = Message::builder().date(date).from(from);
