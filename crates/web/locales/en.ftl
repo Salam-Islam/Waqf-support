@@ -306,7 +306,7 @@ email-preview-short = Preview
 email-preview-note = This is the email the contact will receive. Nothing is sent until you choose “Send”.
 email-preview-failed = The preview could not be prepared. Reload the page and try again: your text stays in the field while the page is open, so copy it before reloading.
 email-preview-gone = This preview is no longer available. Close it, then ask for it again.
-shortcut-snooze = Pause the request for a day, or resume it
+shortcut-snooze = Pause the request (usual length), or resume it
 shortcut-priority = Choose the priority
 shortcut-palette = Search for an action
 cancel-hint = possible for a few seconds after sending
@@ -449,12 +449,19 @@ done-next = Next request
 resolve-unanswered = Nobody has replied to this request yet.
 resolve-anyway = Resolve without replying
 snooze-for = Pause for
-palette-snooze = Pause for a day
-snooze-1h = 1 hour
-snooze-4h = 4 hours
-snooze-1d = 1 day
-snooze-3d = 3 days
-snooze-7d = 1 week
+palette-snooze = Pause (usual length)
+pause-hours = { $v ->
+    [one] { $v } hour
+   *[other] { $v } hours
+}
+pause-days = { $v ->
+    [one] { $v } day
+   *[other] { $v } days
+}
+pause-weeks = { $v ->
+    [one] { $v } week
+   *[other] { $v } weeks
+}
 responses-title = Responses
 responses-languages = Languages
 responses-archived = Archived
@@ -1358,6 +1365,13 @@ setting-sla_soon_hours = Mark a request “Due soon” before its deadline (hour
 setting-article_review_days = Review a published article after (days)
 setting-answer_review_days = Review a saved reply used by the bot after (days)
 setting-translation_late_days = Flag a bot translation that has been late for more than (days)
+settings-pauses = Pause lengths
+settings-pauses-help = “Pause” offers these lengths, shortest first. In hours: 24 for a day, 168 for a week. Empty field: that length is not offered. A saved reply keeps the length it already has.
+setting-pause_usual_hours = Usual pause, the one the Z key uses (hours)
+setting-pause_2_hours = Second length (hours)
+setting-pause_3_hours = Third length (hours)
+setting-pause_4_hours = Fourth length (hours)
+setting-pause_5_hours = Fifth length (hours)
 settings-signature = Reply signature
 settings-signature-help = Shown under the agent's name, instead of the tool's name. Plain text, up to 4 lines and 300 characters. Empty field: the tool's name. Other languages use English. Replies already sent or waiting keep their signature.
 settings-signature-save = Save signature
@@ -1596,6 +1610,15 @@ audit-v-auto_close_hours = automatic closing (hours)
 audit-v-reply_cancel_secs = time to cancel a send (seconds)
 audit-v-raw_days = original emails kept (days)
 audit-v-sent_file_days = sent files kept (days)
+audit-v-sla_soon_hours = “Due soon” before the deadline (hours)
+audit-v-article_review_days = article review (days)
+audit-v-answer_review_days = review of saved replies used by the bot (days)
+audit-v-translation_late_days = late bot translation (days)
+audit-v-pause_usual_hours = usual pause (hours)
+audit-v-pause_2_hours = second pause length (hours)
+audit-v-pause_3_hours = third pause length (hours)
+audit-v-pause_4_hours = fourth pause length (hours)
+audit-v-pause_5_hours = fifth pause length (hours)
 audit-v-help_center = help centre
 audit-v-contact_form = contact form
 audit-v-mail_sending = email sending

@@ -30,6 +30,7 @@ use store::tags::{CatalogueTag, TagState};
 use crate::inbox::{Filters, PaletteAction, Screen, load_screen};
 use crate::session::{Reread, Signed};
 use crate::timeline::{Days, Line, Run};
+use crate::triage::{pause_value, spoken_pause};
 use crate::{AppState, assets, i18n, render, with_csrf};
 
 struct Message {
@@ -507,8 +508,9 @@ struct Triage {
     /// « Passer à » (P1-T22b) : qui peut recevoir la demande, sans la personne qui l'a déjà ; pour une demande libre, sans
     /// soi (« Me l'assigner » est à côté).
     colleagues: Vec<(String, String)>,
-    /// Délais de « Reporter » (P1-T20b) : (valeur du formulaire, libellé).
-    snooze: Vec<(&'static str, &'static str)>,
+    /// Durées de « Mettre en pause » (P1-T20b) : (valeur du formulaire, libellé), puis le libellé de l'habituelle.
+    pauses: Vec<(String, String)>,
+    usual_pause: String,
 }
 
 /// Actions de statut offertes depuis un statut (la table d'états en refuse d'autres : le serveur décide). « Pas un spam »
@@ -704,6 +706,7 @@ pub(crate) async fn page(
         let admin = can_reception(&principal).is_ok();
         let (more, top) = status_actions(&head.status, admin).into_iter().partition(|(value, _)| *value == "spam");
         let own_id = principal.agent().to_string();
+        let (pauses, tr) = (state.service.get().pauses, state.i18n.negotiate(&headers));
         Some(Triage {
             version: head.version,
             more,
@@ -720,7 +723,8 @@ pub(crate) async fn page(
                 .filter(|a| a.id != *head.assignee_id.as_ref().unwrap_or(&own_id))
                 .map(|a| (a.id, neutralize_bidi(&a.display_name)))
                 .collect(),
-            snooze: crate::triage::SNOOZE_CHOICES.map(|(value, _, label)| (value, label)).to_vec(),
+            pauses: pauses.choices().into_iter().map(|p| (pause_value(p), spoken_pause(&tr, p))).collect(),
+            usual_pause: spoken_pause(&tr, pauses.usual()),
         })
     });
     let can_triage = triage.is_some();

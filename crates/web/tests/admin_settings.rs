@@ -1097,3 +1097,111 @@ async fn ac_p2_t40_reminders_saved_or_explained() -> R<()> {
     assert_eq!(versions(&pool).await?, (0, 0), "les autres groupes ne bougent pas");
     Ok(())
 }
+
+const PAUSES: &str = "/admin/settings/pauses";
+
+fn pauses(version: i64, [usual, second, third, fourth, fifth]: [&str; 5]) -> String {
+    format!(
+        "pauses_version={version}&pause_usual_hours={usual}&pause_2_hours={second}&pause_3_hours={third}\
+         &pause_4_hours={fourth}&pause_5_hours={fifth}"
+    )
+}
+
+/// P2-T40a : les durées de « Mettre en pause » se règlent avec le droit du quotidien (D17) ; la demande
+/// les propose sans redémarrer.
+#[tokio::test]
+async fn ac_p2_t40_pauses_saved_or_explained() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, agent) = account(&pool, "g@example.org", "agent", Some(2)).await?;
+    let form = pauses(0, ["48", "2", "", "72", "336"]);
+    assert_eq!(post(&app, PAUSES, &agent, &form, false).await?.0, StatusCode::NOT_FOUND);
+    let (_, admin) = account(&pool, "a@example.org", "admin", Some(1)).await?;
+    let number: i64 = sqlx::query_scalar(
+        "WITH c AS (INSERT INTO contacts DEFAULT VALUES RETURNING id)
+         INSERT INTO conversations (contact_id, channel, status, status_since)
+         SELECT id, 'email', 'open', now() FROM c RETURNING number",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let request = format!("/c/WS-{number}");
+    // Le menu « Mettre en pause », et le bouton de la touche z.
+    let menu = async || {
+        let html = get(&app, &request, &admin).await?.1;
+        let menu = html.split_once("snooze-menu").and_then(|(_, rest)| rest.split_once("</details>")).ok_or("menu")?.0;
+        let values = menu.split("value=\"snooze-").skip(1).filter_map(|v| Some(v.split_once('"')?.0.to_owned()));
+        let labels =
+            menu.split("<button").skip(1).filter_map(|b| Some(b.split_once('>')?.1.split_once('<')?.0.to_owned()));
+        let usual = menu.split_once("id=\"status-snooze\"").and_then(|(_, b)| b.split_once('>')?.1.split_once('<'));
+        let usual = usual.ok_or("touche z")?.0.to_owned();
+        assert!(menu.contains(&format!("title=\"Z : Mettre en pause pendant {usual}\"")), "{menu}");
+        Ok::<_, Box<dyn Error>>((values.collect::<Vec<_>>(), labels.collect::<Vec<_>>(), usual))
+    };
+    let (values, labels, usual) = menu().await?;
+    assert_eq!(values, ["1h", "4h", "24h", "72h", "168h"]);
+    assert_eq!(labels, ["1 heure", "4 heures", "1 jour", "3 jours", "1 semaine"]);
+    assert_eq!(usual, "1 jour");
+    let html = get(&app, PAGE, &admin).await?.1;
+    for (i, value) in ["24", "1", "4", "72", "168"].into_iter().enumerate() {
+        let name = if i == 0 { "usual".to_owned() } else { (i + 1).to_string() };
+        let field = format!(r#"name="pause_{name}_hours" value="{value}" min="1" max="2160""#);
+        assert!(html.contains(&field), "{field} : {html}");
+    }
+
+    let (status, html) = post(&app, PAUSES, &admin, &form, false).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains(r#"role="status" class="fait">Réglages enregistrés."#), "{html}");
+    assert!(html.contains(r#"name="pauses_version" value="1""#), "{html}");
+    assert!(html.contains(r#"name="pause_3_hours" value="" min="1""#), "vide : pas proposée. {html}");
+    let (values, labels, usual) = menu().await?;
+    assert_eq!(values, ["2h", "48h", "72h", "336h"]);
+    assert_eq!(labels, ["2 heures", "2 jours", "3 jours", "2 semaines"]);
+    assert_eq!(usual, "2 jours");
+    let html = get(&app, "/admin", &admin).await?.1;
+    let (_, item) = html.split_once("/admin/settings#pauses\"").ok_or("ligne des réglages")?;
+    let item = item.split("href=").next().unwrap_or_default();
+    assert!(item.contains("2 heures · 2 jours · 3 jours · 2 semaines"), "{item}");
+
+    let (status, html) = post(&app, PAUSES, &admin, &pauses(1, ["48", "2", "", "72", "336"]), false).await?;
+    assert_eq!((status, html.contains("Aucun changement")), (StatusCode::OK, true));
+    let unseen = pauses(1, ["5", "2", "", "72", "336"]).replace("pauses_version=1&", "");
+    assert_eq!(post(&app, PAUSES, &admin, &unseen, false).await?.0, StatusCode::CONFLICT);
+    for (values, message, kept) in [
+        (["", "2", "", "72", "336"], "Valeur hors des limites : Pause habituelle", r#"value="336""#),
+        (["48", "2161", "", "72", "336"], "Valeur hors des limites : Deuxième durée", r#"value="2161""#),
+    ] {
+        let (status, html) = post(&app, PAUSES, &admin, &pauses(1, values), false).await?;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(html.contains(message) && html.contains(kept), "{html}");
+        assert_eq!(html.matches(r#"aria-invalid="true""#).count(), 1, "le champ à corriger");
+        assert!(html.contains(r#"name="pauses_version" value="1""#), "{html}");
+    }
+    let (status, html) = post(&app, PAUSES, &admin, &pauses(0, ["5", "", "", "", ""]), false).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(html.contains("Un collègue a changé") && html.contains(r#"value="48" min="1""#), "{html}");
+    let html = post(&app, PAUSES, &admin, &pauses(0, ["0", "", "", "", ""]), false).await?.1;
+    assert!(html.contains(r#"name="pauses_version" value="0""#), "corrigée, elle reste périmée : {html}");
+    let changed: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit.audit_log WHERE details->>'setting' LIKE 'pause\\_%\\_hours'")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!((changed, versions(&pool).await?), (4, (0, 0)), "quatre durées changées, les autres groupes intacts");
+
+    // Les nombres s'accordent dans chaque langue.
+    let cases = [
+        ("en", 1, [1, 2, 3, 11, 100], "1 hour · 2 hours · 3 hours · 11 hours · 100 hours"),
+        ("en", 24, [1, 2, 3, 11, 90], "1 day · 2 days · 3 days · 11 days · 90 days"),
+        ("en", 168, [1, 2, 3, 11, 12], "1 week · 2 weeks · 3 weeks · 11 weeks · 12 weeks"),
+        ("ar", 1, [1, 2, 3, 11, 100], "ساعة واحدة · ساعتين · 3 ساعات · 11 ساعة · 100 ساعة"),
+        ("ar", 24, [1, 2, 3, 11, 90], "يوم واحد · يومين · 3 أيام · 11 يومًا · 90 يومًا"),
+        ("ar", 168, [1, 2, 3, 11, 12], "أسبوع واحد · أسبوعين · 3 أسابيع · 11 أسبوعًا · 12 أسبوعًا"),
+    ];
+    for (version, (language, unit, counts, expected)) in (1..).zip(cases) {
+        let hours = counts.map(|count: u32| (count * unit).to_string());
+        let form = pauses(version, hours.each_ref().map(String::as_str));
+        assert_eq!(post(&app, PAUSES, &admin, &form, false).await?.0, StatusCode::OK, "{language} {unit}");
+        let html = get(&app, "/admin", &format!("{admin}; __Host-waqf-lang={language}")).await?.1;
+        assert!(html.contains(expected), "{expected} : {html}");
+    }
+    Ok(())
+}

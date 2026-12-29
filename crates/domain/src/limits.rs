@@ -742,11 +742,9 @@ pub const ROUTING_FORM_MAX_FIELDS: usize = 2 + ASSIGNABLE_AGENTS_MAX;
 /// Un email daté de plus longtemps n'est donné à personne (P1-T13d) : c'est une ancienne boîte relevée pour la première
 /// fois, pas une demande qui arrive.
 pub const ROUTING_MAX_AGE: Duration = Duration::from_hours(7 * 24);
-/// Tri d'une conversation : durée du report par défaut (« Reporter », touche z), en secondes (24 h).
-pub const SNOOZE_PRESET_SECS: u64 = 86_400;
-/// Tri d'une conversation (P1-T20b) : délais de report proposés, en secondes (1 h, 4 h, 24 h, 3 jours, 7 jours) ;
-/// le plus long est le report le plus long possible depuis l'interface.
-pub const SNOOZE_CHOICES_SECS: [u64; 5] = [3_600, 14_400, SNOOZE_PRESET_SECS, 259_200, 604_800];
+/// « Mettre en pause » (P1-T20b) : la plus longue pause, en heures (90 jours). La forme stockée d'une réponse type tient
+/// 7 chiffres de secondes (migrations 0039 et 0042).
+pub const PAUSE_MAX_HOURS: u32 = 2_160;
 /// Tri d'une conversation : formulaire de deux champs courts (`version`, `value`).
 pub const TRIAGE_FORM_MAX_BYTES: usize = KIB;
 /// Page `/admin/tags` : formulaire de création (slug ou description, trois libellés de 60 caractères au plus, couleur) ou corps vide.
@@ -827,7 +825,7 @@ pub const RESPONSE_PASSAGES_MAX: usize = 20;
 /// Bibliothèque de réponses : langues d'une réponse, au plus.
 pub const RESPONSE_LANGUAGES_MAX: usize = 30;
 /// Actions d'une macro (P1-T12e) : étiquettes posées à l'envoi, au plus. Recopiée dans le CHECK de la migration 0039 ;
-/// ne la baisser (comme `SNOOZE_CHOICES_SECS`) qu'avec une migration qui réécrit les actions stockées (DECISIONS).
+/// ne la baisser (comme `PAUSE_MAX_HOURS`) qu'avec une migration qui réécrit les actions stockées (DECISIONS).
 pub const RESPONSE_ACTION_TAGS_MAX: usize = 5;
 /// Insertions de réponses notées par demande (P2-T6c) : au-delà, plus rien n'est noté, le journal reste borné (deux
 /// envois simultanés peuvent la dépasser de peu).

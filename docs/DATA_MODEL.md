@@ -763,6 +763,13 @@ CREATE TABLE service_settings (
   article_review_days   integer NOT NULL DEFAULT 182,  -- 0 : jamais ; sinon 30 à 1 096
   answer_review_days    integer NOT NULL DEFAULT 182,  -- réponses types citées par le bot ; mêmes bornes
   translation_late_days integer NOT NULL DEFAULT 14,   -- traduction du bot dite très en retard, 1 à 366
+  -- Durées de « Mettre en pause », en heures (migration 0168, P2-T40a), avec leur propre version. Toujours une valeur.
+  pauses_version     bigint NOT NULL DEFAULT 0,
+  pause_usual_hours  integer NOT NULL DEFAULT 24,    -- touche z, 1 à 2 160
+  pause_2_hours      integer NOT NULL DEFAULT 1,     -- 0 : pas proposée ; sinon 1 à 2 160, comme les trois suivantes
+  pause_3_hours      integer NOT NULL DEFAULT 4,
+  pause_4_hours      integer NOT NULL DEFAULT 72,
+  pause_5_hours      integer NOT NULL DEFAULT 168,
   -- Brouillons de l'IA (migration 0163, P6-T5b2b), avec leur propre version. Éteints au départ.
   ai_version         bigint NOT NULL DEFAULT 0,
   ai_on              boolean NOT NULL DEFAULT false,

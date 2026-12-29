@@ -58,6 +58,17 @@
 {%- endfor %}
 <p><button class="button-neutral">{{ tr.msg("settings-save") }}</button></p>
 </form>
+<h2 id="pauses">{{ tr.msg("settings-pauses") }}</h2>
+<p class="hint" id="aide-pauses">{{ tr.msg("settings-pauses-help") }}</p>
+<form class="reglages-form" hx-post="/admin/settings/pauses" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="pauses_version" value="{{ pauses_version }}">
+{%- for f in pauses %}
+<label>{{ tr.msg(f.label) }}
+{% call fields::number(f, "aide-pauses aide-" ~ f.field.name) %}{% endcall %}></label>
+{% call fields::hint(f) %}{% endcall %}
+{%- endfor %}
+<p><button class="button-neutral">{{ tr.msg("settings-save") }}</button></p>
+</form>
 <h2 id="signature">{{ tr.msg("settings-signature") }}</h2>
 <p class="hint" id="aide-signature">{{ tr.msg("settings-signature-help") }}</p>
 <form class="reglages-form" hx-post="/admin/settings/signature" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">

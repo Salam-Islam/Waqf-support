@@ -64,15 +64,15 @@
 {%- for (value, key) in t.head %}
 {%- if *value == "snooze" %}
 <details class="menu snooze-menu" data-menu>
-<summary class="btn-3" aria-keyshortcuts="z" title="Z : {{ tr.msg("snooze-1d") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#snooze"/></svg>{{ tr.msg(key) }}</summary>
+<summary class="btn-3" aria-keyshortcuts="z" title="Z : {{ tr.msg("snooze-for") }} {{ t.usual_pause }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#snooze"/></svg>{{ tr.msg(key) }}</summary>
 <div class="menu-choix" role="group" aria-labelledby="snooze-for">
 <p id="snooze-for">{{ tr.msg("snooze-for") }}</p>
-{%- for (choice, label) in t.snooze %}
+{%- for (value, label) in t.pauses %}
 <form hx-post="/c/{{ number }}/status" hx-sync="this:drop" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
-<input type="hidden" name="value" value="{{ choice }}">
+<input type="hidden" name="value" value="{{ value }}">
 {%- if let Some(n) = next %}<input type="hidden" name="next" value="{{ n }}">{% endif %}
-<button{% if *choice == "snooze" %} id="status-snooze" data-shortcut="z"{% endif %}>{{ tr.msg(label) }}</button>
+<button{% if *label == t.usual_pause %} id="status-snooze" data-shortcut="z"{% endif %}>{{ label }}</button>
 </form>
 {%- endfor %}
 </div>

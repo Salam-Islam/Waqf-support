@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use crate::conversation::Priority;
 use crate::limits;
+use crate::pause::Pauses;
 use crate::reply::CancelWindow;
 use crate::retention::{RetentionMode, RetentionPolicy};
 use crate::sla::{AutoClose, AutoDelays, SlaPolicy, SlaTargets};
@@ -24,11 +25,11 @@ pub struct Field {
 }
 
 impl Field {
-    const fn new(name: &'static str, min: u32, max: u32, proposed: u32) -> Self {
+    pub(crate) const fn new(name: &'static str, min: u32, max: u32, proposed: u32) -> Self {
         Self { name, min, max, never: false, proposed }
     }
 
-    const fn or_never(name: &'static str, min: u32, max: u32, proposed: u32) -> Self {
+    pub(crate) const fn or_never(name: &'static str, min: u32, max: u32, proposed: u32) -> Self {
         Self { name, min, max, never: true, proposed }
     }
 
@@ -259,6 +260,7 @@ pub struct ServiceSettings {
     pub cancel: CancelWindow,
     pub retention: Option<RetentionPolicy>,
     pub reminders: Reminders,
+    pub pauses: Pauses,
 }
 
 impl ServiceSettings {

@@ -6906,6 +6906,14 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
     await expect(soon).toHaveValue(String(secs));
     await expect(review).toHaveValue(secs % 2 ? "90" : "");
     await expect(cancel).toHaveValue(String(secs));
+    // P2-T40a : les durées de pause aussi ; vidée, une durée n'est plus proposée.
+    const [last, pauses] = [tab.locator('input[name="pause_5_hours"]'), tab.locator('input[name="pauses_version"]')];
+    const before = Number(await pauses.inputValue());
+    await last.fill(secs % 2 ? "336" : "");
+    await tab.keyboard.press("Enter");
+    await expect(pauses).toHaveValue(String(before + 1));
+    await expect(last).toHaveValue(secs % 2 ? "336" : "");
+    await expect(soon).toHaveValue(String(secs));
     await tab.locator('input[name="auto_close_hours"]').fill("720");
     await tab.locator('form[action="/admin/settings/lasting"] button').click();
     await expect(tab.getByRole("heading", { level: 1, name: w.confirm })).toBeVisible();

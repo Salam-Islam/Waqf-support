@@ -3,8 +3,6 @@
 //! page périmée est refusée (409) sans rien écrire. Toute décision passe par `domain::decide`. « Pas un spam » est
 //! réservé à l'admin (403 sinon) et inscrit au journal d'audit, comme la correction de la langue (un code de la liste).
 
-use std::time::Duration;
-
 use askama::Template;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
@@ -14,12 +12,14 @@ use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget
 use domain::authz::{CanAssign, CanReception, can_assign, can_reception};
 use domain::conversation::{DomainError, Priority};
 use domain::decide::{Command, State as Conversation, decide};
+use domain::pause::Pause;
 use domain::{AgentId, ConversationNumber, Locale, TagId, Timestamp, Version, limits};
 use store::conversation::{Change, PgRepo, RepoError};
 use store::reply::find;
 
 use crate::conversation_page::known_language;
 use crate::done::Gesture;
+use crate::i18n::Tr;
 use crate::inbox::{around, conversation_done, conversation_refresh};
 use crate::session::Signed;
 use crate::{AppState, i18n, no_store, render};
@@ -67,15 +67,27 @@ fn fields(form: &[u8]) -> Option<Fields> {
     Some(Fields { version, value: one("value")?, next, confirmed: confirm.is_some() })
 }
 
-/// Délais de « Reporter » (P1-T20b) : (valeur du formulaire, secondes, libellé), dans l'ordre de
-/// `limits::SNOOZE_CHOICES_SECS`. « snooze » seul est le délai par défaut (touche z).
-pub(crate) const SNOOZE_CHOICES: [(&str, u64, &str); 5] = [
-    ("snooze-1h", limits::SNOOZE_CHOICES_SECS[0], "snooze-1h"),
-    ("snooze-4h", limits::SNOOZE_CHOICES_SECS[1], "snooze-4h"),
-    ("snooze", limits::SNOOZE_CHOICES_SECS[2], "snooze-1d"),
-    ("snooze-3d", limits::SNOOZE_CHOICES_SECS[3], "snooze-3d"),
-    ("snooze-7d", limits::SNOOZE_CHOICES_SECS[4], "snooze-7d"),
-];
+/// Valeur de « Mettre en pause » dans le formulaire (P1-T20b) : la durée affichée, telle quelle. Une page ouverte avant un
+/// changement des réglages fait donc ce qu'elle dit.
+pub(crate) fn pause_value(pause: Pause) -> String {
+    format!("snooze-{}h", pause.hours())
+}
+
+/// La seule écriture admise est celle de `pause_value`.
+fn parse_pause(value: &str) -> Option<Pause> {
+    let hours = value.strip_prefix("snooze-")?.strip_suffix('h')?.parse().ok()?;
+    Pause::from_hours(hours).filter(|pause| pause_value(*pause) == value)
+}
+
+/// Une pause en toutes lettres, dans la plus grande unité qui tombe juste ; suit « Mettre en pause pendant ».
+pub(crate) fn spoken_pause(tr: &Tr<'_>, pause: Pause) -> String {
+    let hours = pause.hours();
+    match (hours % 168, hours % 24) {
+        (0, _) => tr.with("pause-weeks", hours / 168),
+        (_, 0) => tr.with("pause-days", hours / 24),
+        _ => tr.with("pause-hours", hours),
+    }
+}
 
 /// Action de statut : un mot fermé, jamais une valeur libre. « Pas un spam » n'existe que pour l'admin (le 403 est
 /// rendu avant).
@@ -86,11 +98,7 @@ fn status_command(cap: CanAssign, admin: Option<CanReception>, action: &str, now
         ("unsnooze", _) => Command::Unsnooze { cap },
         ("spam", _) => Command::MarkSpam { cap },
         ("not-spam", Some(cap)) => Command::NotSpam { cap },
-        // Tout autre mot n'est accepté que s'il est un délai de la liste.
-        (other, _) => {
-            let (_, secs, _) = SNOOZE_CHOICES.into_iter().find(|(value, ..)| *value == other)?;
-            Command::Snooze { cap, until: now.checked_add(Duration::from_secs(secs)).ok()? }
-        }
+        (other, _) => Command::Snooze { cap, until: now.checked_add(parse_pause(other)?.duration()).ok()? },
     })
 }
 
