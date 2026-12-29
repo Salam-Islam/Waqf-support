@@ -1,0 +1,196 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 880" width="1200" height="880" role="img" aria-labelledby="t d">
+  <title id="t">Déploiement sur une machine virtuelle</title>
+  <desc id="d">Une machine Debian 13 derrière le pare-feu de l'hébergeur. Trois ports entrent : 22, 80 et 443. Quatre conteneurs tournent : Caddy, l'application, PostgreSQL et render. L'application ne sort que vers la boîte mail, par un filtre. Les données sont sur le disque de la machine.</desc>
+  <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; fill: #1b2733; font-size: 13px }
+    .fond { fill: #ffffff; stroke: #d5dde5 }
+    .titre { font-size: 20px; font-weight: 650 }
+    .sous { fill: #546472; font-size: 13px }
+    .nom { font-size: 14px; font-weight: 650 }
+    .note { fill: #546472; font-size: 12px }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; fill: #37475a }
+    .zone { fill: #f6f8fa; stroke: #9fb0c0 }
+    .zone2 { fill: #ffffff; stroke: #9fb0c0 }
+    .limite { fill: none; stroke: #b4533c; stroke-width: 1.5; stroke-dasharray: 7 4 }
+    .limite-t { fill: #a2452f; font-size: 12px; font-weight: 600 }
+    .acteur { fill: #ffffff; stroke: #5b6b7a }
+    .public { fill: #e8f1fb; stroke: #2f6db0 }
+    .app { fill: #e6f4ee; stroke: #1f7a55 }
+    .donnees { fill: #fdf3e0; stroke: #b07a1e }
+    .isole { fill: #f3ecfa; stroke: #7a52a8 }
+    .option { fill: #ffffff; stroke: #7d8b98; stroke-dasharray: 5 4 }
+    .controle { fill: #fbeae6; stroke: #b4533c }
+    .lien { stroke: #43525f; stroke-width: 1.6; fill: none }
+    .lien.pointille { stroke-dasharray: 5 4 }
+    .pointe { fill: #43525f }
+    .etiq { fill: #ffffff }
+    .puce { fill: #1b2733 }
+    .puce-t { fill: #ffffff; font-size: 12px; font-weight: 700 }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #e4eaf0 }
+      .fond { fill: #12181f; stroke: #33404c }
+      .sous, .note { fill: #a3b1be }
+      .code { fill: #c3cfda }
+      .zone { fill: #19212a; stroke: #52626f }
+      .zone2 { fill: #12181f; stroke: #52626f }
+      .limite { stroke: #e08a73 }
+      .limite-t { fill: #f0a08b }
+      .acteur { fill: #12181f; stroke: #93a3b1 }
+      .public { fill: #16293d; stroke: #6ea6e0 }
+      .app { fill: #14302a; stroke: #58b890 }
+      .donnees { fill: #33280f; stroke: #d9a548 }
+      .isole { fill: #2a2038; stroke: #b08bdc }
+      .option { fill: #12181f; stroke: #8796a3 }
+      .controle { fill: #391d17; stroke: #e08a73 }
+      .lien { stroke: #a9b7c3 }
+      .pointe { fill: #a9b7c3 }
+      .etiq { fill: #12181f }
+      .puce { fill: #e4eaf0 }
+      .puce-t { fill: #12181f }
+    }
+  </style>
+  <defs>
+    <marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="pointe"/></marker>
+  </defs>
+  <rect x="0.5" y="0.5" width="1199" height="879" rx="10" class="fond"/>
+  <text x="28" y="38" class="titre">Déploiement sur une machine virtuelle</text>
+  <text x="28" y="60" class="sous">Le même montage chez tout hébergeur : AWS (EC2), OVHcloud, Hetzner, Scaleway… ou un serveur chez vous.</text>
+
+  <!-- Hébergeur, pare-feu et machine -->
+  <rect x="232" y="84" width="738" height="744" rx="12" class="limite"/>
+  <text x="248" y="106" class="limite-t">Pare-feu de l'hébergeur (AWS : groupe de sécurité). Entrée : 22 depuis votre adresse, 80 et 443 pour tous.</text>
+  <rect x="250" y="120" width="702" height="690" rx="12" class="zone"/>
+  <text x="266" y="144" class="nom">Machine virtuelle : Debian 13, x86-64, 4 Go de mémoire au moins, adresse IP fixe</text>
+  <rect x="266" y="158" width="670" height="30" rx="6" class="controle"/>
+  <text x="601" y="178" class="note" text-anchor="middle">Pare-feu de la machine (ufw) : 22, 80, 443. SSH par clé seulement, jamais root.</text>
+
+  <!-- Pile Docker Compose -->
+  <path d="M276 204 H708 a10 10 0 0 1 10 10 V430 H926 a10 10 0 0 1 10 10 V608 a10 10 0 0 1 -10 10 H276 a10 10 0 0 1 -10 -10 V214 a10 10 0 0 1 10 -10 z" class="zone2"/>
+  <text x="280" y="226" class="nom">Docker Compose (conteneurs)</text>
+  <text x="750" y="226" class="nom">Sur la machine</text>
+  <rect x="282" y="246" width="160" height="132" rx="8" class="public" data-service="caddy" data-networks="edge internal"/>
+  <text x="362.0" y="292" class="nom" text-anchor="middle">caddy</text>
+  <text x="362.0" y="308" class="note" text-anchor="middle">certificat HTTPS</text>
+  <text x="362.0" y="326" class="note" text-anchor="middle">automatique</text>
+  <text x="362.0" y="342" class="code" text-anchor="middle">edge, internal</text>
+  <rect x="512" y="246" width="176" height="132" rx="8" class="app" data-service="app" data-networks="internal mail"/>
+  <text x="600.0" y="292" class="nom" text-anchor="middle">app</text>
+  <text x="600.0" y="308" class="note" text-anchor="middle">pages web</text>
+  <text x="600.0" y="326" class="note" text-anchor="middle">et tâches de fond</text>
+  <text x="600.0" y="342" class="code" text-anchor="middle">internal, mail</text>
+  <path d="M512 455 a88.0 9 0 0 1 176 0 v128 a88.0 9 0 0 1 -176 0 z M512 455 a88.0 9 0 0 0 176 0" class="donnees" data-service="postgres" data-networks=""/>
+  <text x="600.0" y="515" class="nom" text-anchor="middle">postgres</text>
+  <text x="600.0" y="532" class="note" text-anchor="middle">PostgreSQL 18</text>
+  <text x="600.0" y="549" class="code" text-anchor="middle">aucun réseau</text>
+  <rect x="282" y="460" width="160" height="118" rx="8" class="isole" data-service="render" data-networks=""/>
+  <text x="362.0" y="498" class="nom" text-anchor="middle">render</text>
+  <text x="362.0" y="516" class="note" text-anchor="middle">refait les images</text>
+  <text x="362.0" y="532" class="note" text-anchor="middle">reçues</text>
+  <text x="362.0" y="550" class="code" text-anchor="middle">aucun réseau</text>
+  <rect x="750" y="440" width="152" height="74" rx="8" class="option" data-service="migrate" data-networks="internal"/>
+  <text x="826.0" y="465" class="nom" text-anchor="middle">migrate</text>
+  <text x="826.0" y="482" class="note" text-anchor="middle">schéma de la base</text>
+  <text x="826.0" y="499" class="code" text-anchor="middle">internal</text>
+  <rect x="750" y="524" width="152" height="74" rx="8" class="option" data-service="bootstrap" data-networks="internal"/>
+  <text x="826.0" y="549" class="nom" text-anchor="middle">bootstrap</text>
+  <text x="826.0" y="566" class="note" text-anchor="middle">première fois seulement</text>
+  <text x="826.0" y="583" class="code" text-anchor="middle">internal</text>
+  <rect x="750" y="246" width="152" height="64" rx="8" class="controle"/>
+  <text x="826.0" y="274" class="nom" text-anchor="middle">Filtre de sortie</text>
+  <text x="826.0" y="292" class="note" text-anchor="middle">courrier et DNS</text>
+  <rect x="750" y="342" width="152" height="72" rx="8" class="acteur"/>
+  <text x="826.0" y="366" class="nom" text-anchor="middle">deploy.sh</text>
+  <text x="826.0" y="383" class="note" text-anchor="middle">signature vérifiée,</text>
+  <text x="826.0" y="400" class="note" text-anchor="middle">puis mise en service</text>
+  <path d="M442 312 L512 312" class="lien" marker-end="url(#p)"/>
+  <rect x="458.4" y="295.5" width="33.2" height="33" class="etiq"/>
+  <text x="475" y="308.5" class="note" text-anchor="middle">HTTP</text>
+  <text x="475" y="323.5" class="note" text-anchor="middle">8080</text>
+  <path d="M600 378 L600 446" class="lien" marker-end="url(#p)"/>
+  <rect x="561.35" y="401" width="77.3" height="18" class="etiq"/>
+  <text x="600" y="414" class="note" text-anchor="middle">socket Unix</text>
+  <path d="M512 360 L477 360 L477 520 L442 520" class="lien" marker-start="url(#p)" marker-end="url(#p)"/>
+  <rect x="443" y="407.5" width="68" height="33" class="etiq"/>
+  <text x="477" y="420.5" class="note" text-anchor="middle">dossier</text>
+  <text x="477" y="435.5" class="note" text-anchor="middle">en mémoire</text>
+  <path d="M688 278 L750 278" class="lien" marker-end="url(#p)"/>
+  <path d="M750 478 L688 478" class="lien pointille" marker-end="url(#p)"/>
+  <path d="M750 560 L688 560" class="lien pointille" marker-end="url(#p)"/>
+  <path d="M826 414 L826 440" class="lien" marker-end="url(#p)"/>
+
+  <!-- Disque de la machine -->
+  <rect x="266" y="634" width="670" height="160" rx="10" class="zone2"/>
+  <text x="280" y="656" class="nom">Disque de la machine</text>
+  <path d="M282 681 a76.0 9 0 0 1 152 0 v82 a76.0 9 0 0 1 -152 0 z M282 681 a76.0 9 0 0 0 152 0" class="donnees"/>
+  <text x="358.0" y="718" class="nom" text-anchor="middle">Secrets</text>
+  <text x="358.0" y="735" class="note" text-anchor="middle">lus par conteneur</text>
+  <text x="358.0" y="752" class="code" text-anchor="middle">/srv/waqf/secrets</text>
+  <path d="M438 681 a76.0 9 0 0 1 152 0 v82 a76.0 9 0 0 1 -152 0 z M438 681 a76.0 9 0 0 0 152 0" class="donnees"/>
+  <text x="514.0" y="718" class="nom" text-anchor="middle">Base de données</text>
+  <text x="514.0" y="735" class="note" text-anchor="middle">volume Docker</text>
+  <text x="514.0" y="752" class="code" text-anchor="middle">pgdata</text>
+  <path d="M594 681 a76.0 9 0 0 1 152 0 v82 a76.0 9 0 0 1 -152 0 z M594 681 a76.0 9 0 0 0 152 0" class="donnees"/>
+  <text x="670.0" y="718" class="nom" text-anchor="middle">Emails d'origine</text>
+  <text x="670.0" y="735" class="note" text-anchor="middle">et pièces jointes</text>
+  <text x="670.0" y="752" class="code" text-anchor="middle">/srv/waqf/blobs</text>
+  <path d="M750 681 a76.0 9 0 0 1 152 0 v82 a76.0 9 0 0 1 -152 0 z M750 681 a76.0 9 0 0 0 152 0" class="donnees"/>
+  <text x="826.0" y="718" class="nom" text-anchor="middle">Sauvegardes</text>
+  <text x="826.0" y="735" class="note" text-anchor="middle">chaque nuit, 14 gardées</text>
+  <text x="826.0" y="752" class="code" text-anchor="middle">/srv/waqf/backups</text>
+  <path d="M552 590 L552 673" class="lien" marker-end="url(#p)"/>
+  <path d="M688 345 L719 345 L719 675" class="lien" marker-end="url(#p)"/>
+
+  <!-- Dehors, à gauche -->
+  <rect x="28" y="128" width="164" height="66" rx="8" class="acteur"/>
+  <text x="110.0" y="158" class="nom" text-anchor="middle">Vous</text>
+  <text x="110.0" y="174" class="note" text-anchor="middle">ordinateur, clé SSH</text>
+  <rect x="28" y="268" width="164" height="82" rx="8" class="acteur"/>
+  <text x="110.0" y="306" class="nom" text-anchor="middle">Navigateurs</text>
+  <text x="110.0" y="322" class="note" text-anchor="middle">équipe et public</text>
+  <rect x="28" y="460" width="164" height="100" rx="8" class="acteur"/>
+  <text x="110.0" y="498" class="nom" text-anchor="middle">Nom de domaine</text>
+  <text x="110.0" y="515" class="note" text-anchor="middle">enregistrement A</text>
+  <text x="110.0" y="532" class="note" text-anchor="middle">vers l'adresse IP fixe</text>
+  <path d="M192 172 L266 172" class="lien" marker-end="url(#p)"/>
+  <rect x="202" y="163" width="20" height="18" class="etiq"/>
+  <text x="212" y="176" class="note" text-anchor="middle">22</text>
+  <path d="M192 310 L282 310" class="lien" marker-end="url(#p)"/>
+  <rect x="199" y="293.5" width="26" height="33" class="etiq"/>
+  <text x="212" y="306.5" class="note" text-anchor="middle">80</text>
+  <text x="212" y="321.5" class="note" text-anchor="middle">443</text>
+  <path d="M110 350 L110 460" class="lien pointille" marker-end="url(#p)"/>
+  <rect x="55.6" y="396" width="108.8" height="18" class="etiq"/>
+  <text x="110" y="409" class="note" text-anchor="middle">trouve l'adresse</text>
+
+  <!-- Dehors, à droite -->
+  <path d="M1010 241 a82.0 9 0 0 1 164 0 v74 a82.0 9 0 0 1 -164 0 z M1010 241 a82.0 9 0 0 0 164 0" class="acteur"/>
+  <text x="1092.0" y="274" class="nom" text-anchor="middle">Boîte mail</text>
+  <text x="1092.0" y="291" class="note" text-anchor="middle">chez votre fournisseur</text>
+  <text x="1092.0" y="308" class="code" text-anchor="middle">993, 465, 587</text>
+  <rect x="1010" y="340" width="164" height="82" rx="8" class="acteur"/>
+  <text x="1092.0" y="369" class="nom" text-anchor="middle">Registre d'images</text>
+  <text x="1092.0" y="386" class="note" text-anchor="middle">GitHub (ghcr.io)</text>
+  <text x="1092.0" y="403" class="note" text-anchor="middle">et preuve Sigstore</text>
+  <rect x="1010" y="680" width="164" height="86" rx="8" class="option"/>
+  <text x="1092.0" y="711" class="nom" text-anchor="middle">Copie ailleurs</text>
+  <text x="1092.0" y="728" class="note" text-anchor="middle">à faire vous-même</text>
+  <text x="1092.0" y="745" class="note" text-anchor="middle">tant qu'elle n'existe pas</text>
+  <path d="M902 278 L1010 278" class="lien" marker-end="url(#p)"/>
+  <path d="M902 378 L1010 378" class="lien" marker-end="url(#p)"/>
+  <rect x="915" y="361.5" width="42" height="33" class="etiq"/>
+  <text x="936" y="374.5" class="note" text-anchor="middle">image</text>
+  <text x="936" y="389.5" class="note" text-anchor="middle">signée</text>
+  <path d="M902 722 L1010 722" class="lien pointille" marker-end="url(#p)"/>
+  <rect x="28" y="846" width="18" height="12" rx="3" class="public"/>
+  <text x="53" y="857" class="note">entrée publique</text>
+  <rect x="172.0" y="846" width="18" height="12" rx="3" class="app"/>
+  <text x="197.0" y="857" class="note">notre programme</text>
+  <rect x="316.0" y="846" width="18" height="12" rx="3" class="donnees"/>
+  <text x="341.0" y="857" class="note">données</text>
+  <rect x="410.4" y="846" width="18" height="12" rx="3" class="isole"/>
+  <text x="435.4" y="857" class="note">service isolé</text>
+  <rect x="542.0" y="846" width="18" height="12" rx="3" class="controle"/>
+  <text x="567.0" y="857" class="note">barrière</text>
+  <rect x="642.6" y="846" width="18" height="12" rx="3" class="option"/>
+  <text x="667.6" y="857" class="note">ponctuel ou à faire</text>
+</svg>

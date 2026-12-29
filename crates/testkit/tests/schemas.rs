@@ -1,9 +1,11 @@
 //! Schémas d'architecture (docs/SCHEMAS.md) : les schémas marqués `<!-- schema: … -->` doivent dire la même chose
 //! que le dépôt. Crates : arêtes = dépendances internes des `Cargo.toml`. Services : ceux de la pile de staging.
 //! Tâches : celles que lance `crates/app/src/main.rs`. Tables : celles que créent les migrations. Un écart, dans un
-//! sens ou dans l'autre, fait échouer le test. Les schémas du README doivent être des copies exactes.
+//! sens ou dans l'autre, fait échouer le test. Les planches (`docs/schemas/*.svg`) portent les noms des services, de
+//! leurs réseaux et des tâches de la CI en attributs `data-…`, comparés de même
+//! et relus dans le texte affiché.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -65,6 +67,11 @@ fn is_name(text: &str) -> bool {
     !text.is_empty() && text.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
+/// Nom d'un service ou d'une tâche de CI : le tiret y est admis.
+fn is_key(text: &str) -> bool {
+    !text.is_empty() && text.split('-').all(is_name)
+}
+
 fn crate_names() -> Result<BTreeSet<String>, Box<dyn Error>> {
     let mut names = BTreeSet::new();
     for entry in fs::read_dir(root().join("crates"))? {
@@ -120,32 +127,90 @@ fn ac_docs_schemas_crates_match_cargo() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn ac_docs_schemas_services_match_staging_compose() -> TestResult {
-    let compose = read("deploy/staging/compose.yaml")?;
-    let mut real = BTreeSet::new();
-    let mut inside = false;
+/// Valeurs de l'attribut `name` dans une planche SVG, dans l'ordre du fichier.
+fn attributes(svg: &str, name: &str) -> Vec<String> {
+    let opening = format!("{name}=\"");
+    svg.split(&opening).skip(1).map(|part| part.split('"').next().unwrap_or_default().to_owned()).collect()
+}
+
+/// Textes affichés dans la case qui porte `attribute` : ceux qui la suivent, jusqu'à la forme suivante.
+fn box_texts(svg: &str, attribute: &str) -> Vec<String> {
+    let Some((_, after)) = svg.split_once(attribute) else { return Vec::new() };
+    after
+        .lines()
+        .skip(1)
+        .map_while(|line| line.trim().strip_prefix("<text "))
+        .filter_map(|line| line.split_once('>').and_then(|(_, text)| text.strip_suffix("</text>")))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Services de `compose.yaml` et leurs réseaux (aucun pour `network_mode: none`). Une liste de réseaux écrite autrement
+/// que `[a, b]` est refusée : elle serait lue comme vide.
+fn compose_services(compose: &str) -> Result<BTreeMap<String, BTreeSet<String>>, Box<dyn Error>> {
+    let mut services: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let (mut inside, mut current) = (false, String::new());
     for line in compose.lines() {
         if !line.starts_with(' ') && !line.starts_with('#') && !line.is_empty() {
             inside = line == "services:";
-        } else if let Some(name) = line.strip_prefix("  ").and_then(|l| l.strip_suffix(':'))
-            && inside
-            && is_name(name)
+        }
+        if !inside {
+            continue;
+        }
+        if let Some(name) = line.strip_prefix("  ").and_then(|l| l.strip_suffix(':'))
+            && is_key(name)
         {
-            real.insert(name.to_owned());
+            name.clone_into(&mut current);
+            services.insert(current.clone(), BTreeSet::new());
+        } else if let Some(value) = line.strip_prefix("    networks:") {
+            let list = value.strip_prefix(" [").and_then(|l| l.strip_suffix(']'));
+            let list = list.ok_or(format!("compose.yaml : réseaux de `{current}` illisibles pour ce test"))?;
+            services.entry(current.clone()).or_default().extend(list.split(", ").map(str::to_owned));
         }
     }
-    assert!(!real.is_empty(), "aucun service lu dans deploy/staging/compose.yaml");
-    let lines = diagram("services")?;
-    let mut drawn = BTreeSet::new();
-    for line in subgraph(&lines, "stack")? {
-        let id: String = line.chars().take_while(|c| c.is_ascii_lowercase() || *c == '_').collect();
-        // Les volumes (`id[/"…"/]`) ne sont pas des services.
-        if !id.is_empty() && !line.get(id.len()..).is_some_and(|rest| rest.starts_with("[/")) {
-            drawn.insert(id);
-        }
+    Ok(services)
+}
+
+#[test]
+fn ac_docs_schemas_services_match_staging_compose() -> TestResult {
+    let real = compose_services(&read("deploy/staging/compose.yaml")?)?;
+    assert!(real.values().any(|networks| !networks.is_empty()), "aucun réseau lu dans deploy/staging/compose.yaml");
+    let svg = read("docs/schemas/deploiement-vm.svg")?;
+    let (names, networks) = (attributes(&svg, "data-service"), attributes(&svg, "data-networks"));
+    assert_eq!(names.len(), networks.len(), "deploiement-vm.svg : chaque service porte data-networks, même vide");
+    let drawn: BTreeMap<String, BTreeSet<String>> = names
+        .into_iter()
+        .zip(networks.iter().map(|list| list.split_whitespace().map(str::to_owned).collect()))
+        .collect();
+    assert_eq!(drawn, real, "deploiement-vm.svg : services et réseaux dessinés (à gauche), compose.yaml (à droite)");
+    for (name, networks) in &drawn {
+        let texts = box_texts(&svg, &format!("data-service=\"{name}\""));
+        let list: Vec<&str> = networks.iter().map(String::as_str).collect();
+        let expected = if list.is_empty() { "aucun réseau".to_owned() } else { list.join(", ") };
+        assert!(texts.contains(name), "deploiement-vm.svg : nom de `{name}` non affiché dans sa case : {texts:?}");
+        assert!(texts.contains(&expected), "deploiement-vm.svg : `{name}` doit afficher « {expected} » : {texts:?}");
     }
-    assert_eq!(drawn, real, "docs/SCHEMAS.md §2 : services dessinés (à gauche) et services de compose.yaml (à droite)");
+    Ok(())
+}
+
+#[test]
+fn ac_docs_schemas_jobs_match_ci() -> TestResult {
+    let ci = read(".github/workflows/ci.yml")?;
+    let (_, jobs) = ci.split_once("\njobs:\n").ok_or("section jobs absente de ci.yml")?;
+    let real: BTreeSet<String> = jobs
+        .lines()
+        .filter_map(|line| line.strip_prefix("  ").and_then(|l| l.strip_suffix(':')))
+        .filter(|name| is_key(name))
+        .map(str::to_owned)
+        .collect();
+    assert!(!real.is_empty(), "aucune tâche lue dans ci.yml");
+    let svg = read("docs/schemas/livraison.svg")?;
+    let drawn: BTreeSet<String> = attributes(&svg, "data-job").into_iter().collect();
+    assert_eq!(drawn, real, "livraison.svg : tâches dessinées (à gauche) et tâches de ci.yml (à droite)");
+    for name in &drawn {
+        let texts = box_texts(&svg, &format!("data-job=\"{name}\""));
+        assert!(texts.iter().any(|text| text.contains(name)), "livraison.svg : `{name}` non affiché : {texts:?}");
+    }
     Ok(())
 }
 
@@ -206,26 +271,31 @@ fn ac_docs_schemas_tasks_match_app_main() -> TestResult {
     Ok(())
 }
 
-/// Blocs Mermaid d'un document, chacun rendu en une seule chaîne.
-fn mermaid_blocks(doc: &str) -> Vec<String> {
-    let mut blocks = Vec::new();
-    for part in doc.split("```mermaid\n").skip(1) {
-        blocks.push(part.split("\n```").next().unwrap_or_default().to_owned());
-    }
-    blocks
-}
-
+/// Une planche oubliée dans `docs/schemas/` vieillirait sans que personne la relise ; une adresse fausse laisserait une
+/// image cassée. Aucune planche n'appelle l'extérieur ni ne contient de script.
 #[test]
-fn ac_docs_schemas_readme_copies_schemas() -> TestResult {
-    let schemas = mermaid_blocks(&read("docs/SCHEMAS.md")?);
-    let readme = mermaid_blocks(&read("README.md")?);
-    assert!(!readme.is_empty(), "README.md ne montre aucun schéma");
-    for block in readme {
-        let title = block.lines().nth(1).unwrap_or_default();
-        assert!(
-            schemas.contains(&block),
-            "README.md : ce schéma n'est plus celui de docs/SCHEMAS.md (vers « {title} »)"
-        );
+fn ac_docs_schemas_boards_shown_and_self_contained() -> TestResult {
+    let mut files = BTreeSet::new();
+    for entry in fs::read_dir(root().join("docs/schemas"))? {
+        files.insert(entry?.file_name().to_string_lossy().into_owned());
+    }
+    let mut shown = BTreeSet::new();
+    for (page, prefix) in
+        [("README.md", "](docs/schemas/"), ("docs/SCHEMAS.md", "](schemas/"), ("docs/INSTALLER.md", "](schemas/")]
+    {
+        let before = shown.len();
+        let doc = read(page)?;
+        shown.extend(doc.split(prefix).skip(1).map(|part| part.split(')').next().unwrap_or_default().to_owned()));
+        assert!(page != "README.md" || shown.len() > before, "README.md ne montre aucun schéma");
+    }
+    assert_eq!(shown, files, "planches montrées (à gauche) et fichiers de docs/schemas/ (à droite)");
+    for file in &files {
+        let svg = read(&format!("docs/schemas/{file}"))?;
+        assert!(svg.contains("<title") && svg.contains("<desc"), "{file} : titre et description exigés");
+        assert_eq!(svg.matches("http").count(), 1, "{file} : une seule adresse, celle du format SVG");
+        for refused in ["<script", "<image", "<foreignObject", "@import", "href=", " on"] {
+            assert!(!svg.contains(refused), "{file} : {refused} refusé");
+        }
     }
     Ok(())
 }
