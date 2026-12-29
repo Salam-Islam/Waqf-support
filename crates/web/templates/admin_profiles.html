@@ -19,7 +19,7 @@
 <p>{{ tr.msg("bot-rules-loosening") }} <a href="/admin/settings#bot">{{ tr.msg("bot-rules-see") }}</a></p>
 {%- endif %}
 <form class="reglages-form" action="/admin/profiles/confirm" method="get">
-<fieldset aria-describedby="aide-profils">
+<fieldset aria-describedby="aide-profils{% if let Some((_, true)) = notice %} erreur-profil{% endif %}">
 <legend>{{ tr.msg("profiles-choice") }}</legend>
 {%- for (value, key, chosen) in choices %}
 <label><input type="radio" name="profile" value="{{ value }}" required{% if *chosen %} checked{% endif %}{% if !owner %} disabled{% endif %} aria-describedby="aide-{{ value }}"> {{ tr.msg(key) }}</label>

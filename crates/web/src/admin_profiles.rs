@@ -7,7 +7,7 @@ use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{Principal, can_change_sensitive_settings, can_change_settings};
-use domain::bot_rules::{Schedule, SecondPersonPolicy};
+use domain::bot_rules::{BotRules, Schedule, SecondPersonPolicy};
 use domain::profile::Profile;
 use domain::routing::Routing;
 use serde::Deserialize;
@@ -115,8 +115,8 @@ pub(crate) async fn page(
 /// Une ligne : libellé, avant, après, et la clé du moment où elle commence.
 struct Effect {
     label: &'static str,
-    before: &'static str,
-    after: &'static str,
+    before: String,
+    after: String,
     when: &'static str,
 }
 
@@ -131,11 +131,13 @@ struct ConfirmPage<'a> {
     profile: (&'static str, &'static str),
     /// Il faudra toujours deux personnes.
     two_needed: bool,
-    effects: [Effect; 2],
+    effects: Vec<Effect>,
     /// Heure où commence ce qui attend.
     from: Option<Moment>,
     /// Un assouplissement attendait déjà : celui-ci le remplace.
     replaces: bool,
+    /// Les protections du bot changent : l'administration reçoit un email.
+    told: bool,
     version: i64,
     routing: Routing,
     lock: Option<Lock>,
@@ -173,28 +175,40 @@ pub(crate) async fn confirm(
         Ok(lock) => lock,
         Err(error) => return internal(&error),
     };
+    // Redemander ce qui attend déjà garde sa date.
+    let later = if new.next == old.next { "profile-asked" } else { "bot-rules-later" };
     let when = |same: bool, waits: bool| match (same, waits) {
         (true, _) => "bot-rules-same",
-        (false, true) => "bot-rules-later",
+        (false, true) => later,
         (false, false) => "bot-rules-now",
     };
-    let effects = [
-        Effect {
-            label: "settings-routing",
-            before: routing_key(routing),
-            after: routing_key(profile.routing()),
-            when: when(routing == profile.routing(), false),
-        },
-        Effect {
-            label: "setting-bot_second_person",
-            before: second_key(old.current.second),
-            after: second_key(wanted.second),
-            when: when(old.current.second == wanted.second, new.current.second != wanted.second),
-        },
-    ];
+    let (now, next) = (old.current, new.current);
     with_nav(&state, &headers, &principal, "/admin/profiles", |tr, csrf_token, nav| {
+        let mut effects = vec![
+            Effect {
+                label: "settings-routing",
+                before: tr.msg(routing_key(routing)),
+                after: tr.msg(routing_key(profile.routing())),
+                when: when(routing == profile.routing(), false),
+            },
+            Effect {
+                label: "setting-bot_second_person",
+                before: tr.msg(second_key(now.second)),
+                after: tr.msg(second_key(wanted.second)),
+                when: when(now.second == wanted.second, next.second != wanted.second),
+            },
+        ];
+        // Un délai plus court attendait déjà : le profil le garde, mais sa date peut reculer avec le reste.
+        if wanted.lockout != now.lockout {
+            let hours = |rules: BotRules| tr.with("settings-hours", rules.lockout.hours());
+            effects.push(Effect {
+                label: "setting-bot_lockout_hours",
+                before: hours(now),
+                after: hours(wanted),
+                when: when(false, next.lockout != wanted.lockout),
+            });
+        }
         render(&ConfirmPage {
-            tr,
             nav,
             csrf_token,
             purpose: "sensitive_settings",
@@ -203,9 +217,11 @@ pub(crate) async fn confirm(
             effects,
             from: new.next.map(|(_, at)| moment(at)),
             replaces: old.next.is_some() && new != old,
+            told: new != old,
             version,
             routing,
             lock,
+            tr,
         })
     })
     .await

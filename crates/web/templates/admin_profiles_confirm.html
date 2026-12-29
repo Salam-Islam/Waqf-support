@@ -13,12 +13,15 @@
 <thead><tr><th scope="col">{{ tr.msg("settings-column") }}</th><th scope="col">{{ tr.msg("settings-before") }}</th><th scope="col">{{ tr.msg("settings-after") }}</th><th scope="col">{{ tr.msg("bot-rules-when") }}</th></tr></thead>
 <tbody>
 {%- for e in effects %}
-<tr><th scope="row">{{ tr.msg(e.label) }}</th><td>{{ tr.msg(e.before) }}</td><td>{{ tr.msg(e.after) }}</td><td>{{ tr.msg(e.when) }}</td></tr>
+<tr><th scope="row">{{ tr.msg(e.label) }}</th><td>{{ e.before }}</td><td>{{ e.after }}</td><td>{{ tr.msg(e.when) }}</td></tr>
 {%- endfor %}
 </tbody>
 </table>
 </div>
 <p>{{ tr.msg("profiles-keeps") }}</p>
+{%- if told %}
+<p>{{ tr.msg("profile-told") }}</p>
+{%- endif %}
 {%- if let Some(from) = from %}
 <p>{{ tr.msg("bot-rules-from") }} <b><time dir="ltr" data-local{% if let Some(iso) = from.iso %} datetime="{{ iso }}"{% endif %}>{{ from.at }} UTC</time></b></p>
 <p>{{ tr.msg("bot-rules-why-wait") }}</p>

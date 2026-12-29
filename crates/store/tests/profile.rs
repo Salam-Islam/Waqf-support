@@ -1,6 +1,6 @@
 //! P2-T36b : un profil de réglages appliqué par un propriétaire. Données inventées, domaines `example.*`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use domain::authz::can_change_sensitive_settings;
 use domain::bot_rules::SecondPersonPolicy::{self, Always, Never, Risky, RiskyAgents};
@@ -130,17 +130,20 @@ async fn ac_p2_t36_profile_refused_changes_nothing() -> R {
     Ok(())
 }
 
-/// Toutes les lignes de chaque table, par table.
-async fn rows(pool: &PgPool) -> R<BTreeMap<String, i64>> {
+/// Le contenu de chaque table que l'application d'un profil n'a pas à toucher : ligne entière, par table. Les réglages se
+/// comparent à part ; la session est celle que ce test remplace à chaque clé ; le journal a sa propre protection.
+async fn rows(pool: &PgPool) -> R<BTreeMap<String, BTreeSet<String>>> {
     let tables: Vec<String> = sqlx::query_scalar(
-        "SELECT format('%I.%I', schemaname, tablename) FROM pg_tables WHERE schemaname IN ('public', 'audit')",
+        "SELECT quote_ident(tablename) FROM pg_tables WHERE schemaname = 'public'
+           AND tablename NOT IN ('service_settings', 'sessions')",
     )
     .fetch_all(pool)
     .await?;
     let mut rows = BTreeMap::new();
     for table in tables {
-        let sql = sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table}"));
-        rows.insert(table, sqlx::query_scalar(sql).fetch_one(pool).await?);
+        let sql = sqlx::AssertSqlSafe(format!("SELECT to_jsonb(t)::text FROM public.{table} t"));
+        let lines: Vec<String> = sqlx::query_scalar(sql).fetch_all(pool).await?;
+        rows.insert(table, lines.into_iter().collect());
     }
     Ok(rows)
 }
@@ -150,9 +153,17 @@ async fn rows(pool: &PgPool) -> R<BTreeMap<String, i64>> {
 async fn ac_p2_t36_profile_deletes_nothing() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     owner(&pool).await?;
-    sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES (uuidv7(), 'b@example.org', 'B', 'agent')")
-        .execute(&pool)
-        .await?;
+    // Une demande libre, une donnée, une résolue : aucune ne doit changer.
+    sqlx::query(
+        "WITH c AS (INSERT INTO contacts DEFAULT VALUES RETURNING id)
+         INSERT INTO conversations (contact_id, channel, status, status_since, assignee_id, status_by_kind)
+         SELECT c.id, 'widget', s.status::conv_status, now(), s.agent::uuid,
+                CASE WHEN s.status = 'resolved' THEN 'system' END
+         FROM c, (VALUES ('open', NULL), ('open', $1), ('resolved', $1)) AS s (status, agent)",
+    )
+    .bind(OWNER)
+    .execute(&pool)
+    .await?;
     let others = "SELECT to_jsonb(s) - ARRAY['routing_on', 'bot_version', 'bot_lockout_hours', 'bot_second_person',
                   'bot_next_lockout_hours', 'bot_next_second_person', 'bot_next_at'] FROM service_settings s";
     let kept = async || sqlx::query_scalar::<_, serde_json::Value>(others).fetch_one(&pool).await;
@@ -163,9 +174,9 @@ async fn ac_p2_t36_profile_deletes_nothing() -> R {
         let before = rows(&pool).await?;
         applied(&pool, profile, (version, routing), NOW).await?;
         let after = rows(&pool).await?;
-        for (table, count) in &before {
-            // La session est celle que ce test remplace à chaque clé.
-            assert!(table == "public.sessions" || after.get(table) >= Some(count), "{profile:?} {table}");
+        assert_eq!(before.get("conversations").map(BTreeSet::len), Some(3));
+        for (table, lines) in &before {
+            assert!(after.get(table).is_some_and(|after| after.is_superset(lines)), "{profile:?} {table}");
         }
         assert_eq!(kept().await?, settings, "{profile:?}");
         (version, routing) = (version + 1, profile.routing());

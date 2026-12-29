@@ -131,6 +131,7 @@ async fn ac_p2_t36_profiles_read_by_admins_applied_by_owners() -> R {
         let (status, html) = get(&app, &path, &owner).await?;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path}");
         assert!(html.contains(r#"role="alert""#) && html.contains("Choisissez un profil."), "{html}");
+        assert!(html.contains(r#"aria-describedby="aide-profils erreur-profil""#), "{html}");
     }
     assert_eq!(stored(&pool).await?, (0, true, None, None));
     Ok(())
@@ -183,6 +184,20 @@ async fn ac_p2_t36_profile_shows_before_applying() -> R {
     let html = ask("solo").await?.1;
     assert!(html.contains("celui-ci le remplace") && html.contains(r#"name="routing" value="off""#), "{html}");
     assert_eq!(stored(&pool).await?, waiting);
+
+    // Le même accord attend déjà : son heure ne bouge pas, et la page ne promet pas 24 heures de plus.
+    sqlx::query("UPDATE service_settings SET routing_on = true, bot_next_at = bot_next_at - interval '23 hours'")
+        .execute(&pool)
+        .await?;
+    let html = ask("small-team").await?.1;
+    assert!(html.contains("<td>déjà demandé, à l’heure écrite plus bas</td>"), "{html}");
+    assert!(html.contains("2026-11-30 01:54 UTC") && !html.contains("dans 24 heures"), "{html}");
+    assert!(!html.contains("celui-ci le remplace") && !html.contains("recevront un email"), "{html}");
+    // Un délai plus court attend : le profil le garde, et dit que son attente repart.
+    sqlx::query("UPDATE service_settings SET bot_next_lockout_hours = 2").execute(&pool).await?;
+    let html = ask("controlled").await?.1;
+    assert!(html.contains("<td>24 heures</td><td>2 heures</td><td>dans 24 heures</td>"), "{html}");
+    assert!(html.contains("celui-ci le remplace") && html.contains("recevront un email"), "{html}");
     Ok(())
 }
 
