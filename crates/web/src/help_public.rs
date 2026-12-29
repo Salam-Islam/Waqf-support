@@ -407,19 +407,28 @@ mod tests {
         Ok(())
     }
 
-    /// Un lecteur parti pendant le calcul ne fait pas perdre le rendu.
-    #[tokio::test]
-    async fn ac_p4_t2_render_kept_when_reader_leaves() -> R {
-        let help = Help::new(HelpCenter::Public);
-        tokio::select! {
-            biased;
-            _ = rendered(&help, key(1)?, ArticleBody::parse("un")?, Locale::parse("fr")?) => return Err("trop tôt".into()),
-            () = std::future::ready(()) => {}
-        }
-        let places = u32::try_from(limits::HELP_RENDERS_MAX)?;
-        let _finished = Arc::clone(&help.renders).acquire_many_owned(places).await?;
-        assert!(help.cache.get(&key(1)?).is_some());
-        Ok(())
+    /// Un lecteur parti pendant le calcul ne fait pas perdre le rendu. Le seul fil de calcul est occupé jusqu'à son départ :
+    /// sans cela, un petit rendu peut finir avant qu'il parte.
+    #[test]
+    fn ac_p4_t2_render_kept_when_reader_leaves() -> R {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_time().max_blocking_threads(1).build()?;
+        runtime.block_on(async {
+            let (free, busy) = std::sync::mpsc::channel::<()>();
+            let blocker = tokio::task::spawn_blocking(move || busy.recv());
+            let help = Help::new(HelpCenter::Public);
+            tokio::select! {
+                biased;
+                _ = rendered(&help, key(1)?, ArticleBody::parse("un")?, Locale::parse("fr")?) => return Err("trop tôt".into()),
+                () = std::future::ready(()) => {}
+            }
+            assert!(help.cache.get(&key(1)?).is_none());
+            free.send(())?;
+            blocker.await??;
+            let places = u32::try_from(limits::HELP_RENDERS_MAX)?;
+            let _finished = Arc::clone(&help.renders).acquire_many_owned(places).await?;
+            assert!(help.cache.get(&key(1)?).is_some());
+            Ok(())
+        })
     }
 
     #[test]

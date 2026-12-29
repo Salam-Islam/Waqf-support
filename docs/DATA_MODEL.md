@@ -756,6 +756,11 @@ CREATE TABLE service_settings (
   raw_days           integer,                        -- 0 : jamais ; sinon 45 à 3 650
   sent_file_days     integer,                        -- 0 : jamais ; sinon 90 à 3 650
   bot_review_days    integer,                        -- 0 : jamais ; sinon 7 à 366 (migration 0160) ; NULL : 30
+  -- Brouillons de l'IA (migration 0163, P6-T5b2b), avec leur propre version. Éteints au départ.
+  ai_version         bigint NOT NULL DEFAULT 0,
+  ai_on              boolean NOT NULL DEFAULT false,
+  ai_calls_a_day     integer NOT NULL DEFAULT 100,   -- appels au modèle par jour UTC, 2 à 2 000 (un brouillon : 2 ou 3)
+  ai_fresh_days      integer NOT NULL DEFAULT 365,   -- âge d'une fiche encore utilisée ; 0 : sans limite ; sinon 30 à 3 650
   -- Signature des réponses (migration 0120, P2-T32b), dans le quotidien mais avec sa propre version. Domaine
   -- `signature_text` : 1 à 300 caractères, 4 lignes au plus, ni ligne vide ni espace aux bords, ni contrôle (hors saut de
   -- ligne) ni marque bidirectionnelle. NULL : le nom de l'outil. Au journal : le nom du réglage, jamais le texte.
@@ -1106,7 +1111,7 @@ CREATE TABLE tracking_tokens (
 );
 
 -- ===== IA =====
--- État : Existe (migration 0161, P6-T5b2, `store::ai_runs`), rien ne l'appelle encore :
+-- État : Existe (migration 0161, P6-T5b2, `store::ai_runs`), pris par la tâche `brouillons_ia` ; aucun écran ne demande encore :
 -- ai_runs : un passage de l'IA, demandé par un agent ; aussi sa file d'attente. id, conversation_id, message_id (message reçu lu),
 --           requested_by → agents, requested_at, lang (langue de la réponse), started_at, finished_at, calls, input_used,
 --           output_used (le pire au départ, puis la dépense réelle : leur somme du jour UTC est le budget dépensé), model, rules_version,

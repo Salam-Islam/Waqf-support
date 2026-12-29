@@ -8,7 +8,7 @@ use domain::richtext::{self, Block, Inline, Line, site};
 
 use crate::html::without_bidi_controls;
 
-/// Une cellule qui suit une ligne plus longue commence sa propre ligne (colonnes de texte) ; sinon elle la continue
+/// Une cellule qui suit une ligne plus longue, ou une cellule de plusieurs lignes, commence sa propre ligne ; sinon elle la continue
 /// (« Total 12 € », petits liens côte à côte). En caractères.
 const CELL_JOIN_MAX_CHARS: usize = 40;
 
@@ -102,6 +102,8 @@ struct Letter {
     gap: bool,
     /// Une cellule vient de s'ouvrir.
     cell: bool,
+    /// Lignes finies du paragraphe au début de la dernière cellule écrite.
+    cell_lines: usize,
     strong: usize,
     link: Option<Link>,
     /// Le tableau en cours a des titres de colonnes : une cellule vide s'y voit, sinon les suivantes changeraient de colonne.
@@ -179,11 +181,13 @@ impl Letter {
     /// L'espace ou le retour à la ligne dû ; l'espace n'est en gras qu'entre deux mots en gras.
     fn place(&mut self, strong: bool) {
         if std::mem::take(&mut self.cell) {
-            if self.line_chars > CELL_JOIN_MAX_CHARS {
+            // La cellule d'avant a plusieurs lignes : « titre, valeur » dans chaque colonne (reçu).
+            if self.line_chars > CELL_JOIN_MAX_CHARS || self.lines.len() > self.cell_lines {
                 self.end_line();
             } else {
                 self.gap = true;
             }
+            self.cell_lines = self.lines.len();
         }
         if std::mem::take(&mut self.gap) && !self.line.is_empty() {
             self.line_chars += 1;
@@ -211,6 +215,7 @@ impl Letter {
     fn end_paragraph(&mut self) {
         self.end_line();
         if self.item.is_none() && self.link.is_none() && !self.lines.is_empty() {
+            self.cell_lines = 0;
             self.out.push(Block::Paragraph(std::mem::take(&mut self.lines)));
         }
     }

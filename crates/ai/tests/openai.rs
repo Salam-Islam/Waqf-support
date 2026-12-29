@@ -89,7 +89,9 @@ fn request() -> Result<ChatRequest, LlmError> {
 #[tokio::test]
 async fn ac_p6_t1_openai_request_shape_and_reply() -> TestResult {
     let (port, server) = serve(Some(http("200 OK", &ok_body("Bonjour, voici la marche à suivre.", "stop")))).await?;
-    let reply = client(port, Duration::from_secs(5))?.complete(&request()?).await?;
+    let asked = request()?;
+    assert!(asked.data().starts_with("Bonjour, écrivez-moi à [") && !asked.data().contains("ali@"), "{}", asked.data());
+    let reply = client(port, Duration::from_secs(5))?.complete(&asked).await?;
     assert_eq!(reply.text, "Bonjour, voici la marche à suivre.");
     assert_eq!((reply.input_tokens, reply.output_tokens), (120, 45));
     let seen = server.await?;

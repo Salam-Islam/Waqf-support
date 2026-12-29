@@ -1167,12 +1167,12 @@ test("ac_p1_t23_messages_read_like_a_chat_e2e", async ({ browser }, info) => {
 
 test("ac_p1_t23_letter_reads_in_the_bubble_e2e", async ({ browser }, info) => {
   // P1-T23c : une lettre d'information se lit sans clic, sans adresse de suivi ; seul le site d'un lien est cliquable. L'original
-  // isolé reste à un clic et tient dans la largeur du téléphone.
+  // isolé reste à un clic et tient dans la largeur du téléphone, même en tableaux emboîtés de largeur fixe (P1-T23d).
   const number = urgentConversation("Lettre d''information");
   const link = "https://suivi.lettre.example/c?u=8f2c0b7d6e5a49318f2c0b7d6e5a4931";
   sql(`INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, body_html_clean)
        SELECT id, 'inbound', contact_id, 'LES COURS REPRENNENT ( ${link} )',
-              '<table width="600"><tbody><tr><td><h1>Les cours reprennent</h1><ul><li>Samedi</li></ul><p><a href="${link}">Inscription</a></p></td></tr></tbody></table>'
+              '<table width="100%"><tbody><tr><td align="center"><table width="600" style="width:600px;max-width:100%"><tbody><tr><td width="600"><h1>Les cours reprennent</h1><ul><li>Samedi</li></ul><p><a href="${link}">Inscription</a></p></td></tr></tbody></table></td></tr></tbody></table><table width="100%"><tbody><tr><td width="120"><i>Montant</i></td><td width="480">Une ligne assez longue pour prendre toute la place qui reste</td></tr><tr><td colspan="2" align="right" dir="rtl">مرحبا</td></tr></tbody></table>'
        FROM conversations WHERE number = ${number}`);
   for (const [language, width] of [["fr", 1440], ["ar", 1440], ["fr", 390], ["ar", 390]] as const) {
     const label = `${language} ${width}`;
@@ -1188,8 +1188,12 @@ test("ac_p1_t23_letter_reads_in_the_bubble_e2e", async ({ browser }, info) => {
     await message.locator("details.more > summary").click();
     const frame = message.frameLocator("iframe");
     await expect(frame.locator("h1")).toHaveText("Les cours reprennent");
-    const [shown, inside] = [(await message.locator("iframe").boundingBox())!, (await frame.locator("table").boundingBox())!];
+    const [shown, inside] = [(await message.locator("iframe").boundingBox())!, (await frame.locator("table table").boundingBox())!];
     expect(inside.x >= shown.x && inside.x + inside.width <= shown.x + shown.width, label).toBe(true);
+    // Une colonne étroite ne se lit pas lettre par lettre ; un texte arabe aligné à droite se voit, au bord droit du cadre.
+    expect((await frame.getByText("Montant").boundingBox())!.height, label).toBeLessThan(30);
+    const arabic = (await frame.getByText("مرحبا").boundingBox())!;
+    expect(arabic.x + arabic.width > shown.x + shown.width * 0.9 && arabic.x + arabic.width <= shown.x + shown.width, label).toBe(true);
     expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), label).toBe(true);
     await context.close();
   }
