@@ -561,6 +561,7 @@ Hors de cette tâche : la voix elle-même (transcription sur le serveur, ADR 002
 **[x] P1-T23c** : une lettre d'information se lit dans la bulle, tirée de son HTML nettoyé (titres, listes, site de chaque lien) au lieu de sa version texte pleine d'adresses de suivi. Tests : AC-INBOX-16.
 
 **[x] P1-T23d** : l'original d'un email mis en page tient dans la largeur du téléphone (en arabe, il paraissait vide) ; dans la bulle, chaque colonne d'un reçu garde son titre et sa valeur ensemble. Tests : AC-INBOX-16.
+**[x] P1-T23e** : « ••• » ouvre l'original à la place de la bulle, entier dans la zone de lecture (il s'ouvrait dessous, hors de l'écran) ; une longue adresse dans une cellule ou une ligne de code n'élargit plus l'email, coupé à droite. Tests : AC-INBOX-13, AC-INBOX-16.
 
 ---
 

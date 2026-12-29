@@ -528,7 +528,8 @@ bdi { overflow-wrap: anywhere; }
 .rich-toggle { display: inline-flex; align-items: center; min-block-size: 1.75rem; margin: 0.25rem 0 0; color: var(--accent); font-family: var(--outil); font-size: var(--t-13); font-weight: 500; text-decoration: underline; cursor: pointer; }
 .rich-toggle:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
 .rich-toggle:has(:checked) .when-closed, .rich-toggle:not(:has(:checked)) .when-open { display: none; }
-/* « ••• » à côté de la bulle, sans prendre de ligne ; ouvert, l'email d'origine se déplie dessous (P1-T23). */
+/* « ••• » à côté de la bulle, sans prendre de ligne ; ouvert, l'email d'origine prend la place de la bulle, et le texte brut
+   seul se déplie dessous (P1-T23). */
 .more { font-family: var(--outil); font-size: var(--t-13); }
 .more > summary { position: absolute; inset-block-start: 7px; inset-inline-start: calc(100% + var(--u1)); display: flex; align-items: center; justify-content: center; inline-size: 28px; min-block-size: 24px; padding: 0; border-radius: var(--angle); color: var(--encre-3); list-style: none; cursor: pointer; }
 .more > summary::-webkit-details-marker { display: none; }
@@ -538,7 +539,13 @@ bdi { overflow-wrap: anywhere; }
 .more > :not(summary) { margin-block-start: var(--u2); }
 /* Email mis en page (P1-T23c) : le site d'un lien, écrit par nous, reste en retrait du texte ; l'original a de la place. */
 .rich-letter a { font-family: var(--outil); font-size: var(--t-12); }
-.more-letter iframe { block-size: min(35rem, 62vh); }
+/* 20rem : l'en-tête de la demande et le champ de réponse, pour que l'original tienne entre les deux. */
+.more-letter iframe { block-size: clamp(15rem, 100dvh - 20rem, 35rem); }
+.enveloppe:has(> .more[open] > iframe) > .bubble { display: none; }
+.more > iframe { margin-block-start: 0; }
+.more, .more :is(iframe, details) { scroll-margin-block: var(--u2); }
+/* Sous le titre d'un échange précédent, qui reste en vue pendant la lecture. */
+.avant-demande :is(.more, .more iframe, .more details) { scroll-margin-block-start: 3rem; }
 .more iframe { display: block; border-color: var(--trait-doux); border-radius: var(--angle-ligne); resize: vertical; overflow: auto; }
 .warnings { box-sizing: border-box; padding: 0.375rem 0.75rem; border: 1px solid var(--warn-line); border-radius: 0.375rem; background: var(--warn-bg); color: var(--warn-text); font-size: 0.875rem; overflow-wrap: anywhere; }
 .warnings p { margin: 0; }
