@@ -441,7 +441,7 @@ Précisions que le dessin ne porte pas, pour rester lisible :
 - `Closed` est définitif : un nouveau message ouvre une conversation liée. Dans `Spam`, un message reçu ne change rien.
 
 Toute autre transition est refusée (`InvalidTransition`). État réel : `Timer` est déclenché par la tâche `reveil` (§4), `AutoResolve`
-et `AutoClose` (si la clôture est allumée : `service_settings`, sinon `auto_close = true`) par la tâche `echeances` (§4), chaque minute, au nom du système, jamais avant l'échéance (168 h ou 720 h par défaut, réglables, écoulées depuis le début du statut) ni si un message du contact est entré depuis. Il n'y a plus de traitement
+et `AutoClose` (si la clôture est allumée : `service_settings`, sinon `auto_close = true`) par la tâche `echeances` (§4), chaque minute, au nom du système, jamais avant l'échéance (réglable ; sans réglage à l'écran, 168 h, et 720 h pour la clôture allumée au fichier, écoulées depuis le début du statut) ni si un message du contact est entré depuis. Il n'y a plus de traitement
 particulier des demandes « sensibles » : une étiquette ordinaire suffit (migration `0028`).
 
 ## 8. Écriture d'une décision
