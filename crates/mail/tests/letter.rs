@@ -180,6 +180,19 @@ fn ac_p1_t23_letter_lines_and_lists() {
             "<table><tr><td>Une colonne de quarante caractères toutes</td><td>b</td></tr></table>",
             "Une colonne de quarante caractères toutes\nb",
         ),
+        // Seule la cellule qui suit celle de plusieurs lignes en commence une : les horaires d'une prière restent ensemble.
+        ("<table><tr><td>Fajr<br>الفجر</td><td>5 h 40</td><td>6 h</td></tr></table>", "Fajr\nالفجر\n5 h 40 6 h"),
+        ("<table><tr><td>a<br>b<p>c</p>d<br>e</td><td>f</td></tr></table>", "a\nb\n\nc\n\nd\ne\nf"),
+        ("<table><tr><td>a<br>b</td><td>c</td></tr><tr><td>d<br>e</td><td>f</td></tr></table>", "a\nb\nc\n\nd\ne\nf"),
+        // Un reçu écrit chaque titre au-dessus de sa valeur : la colonne suivante ne se colle pas à la valeur d'avant.
+        (
+            "<table><tr><td>Montant<br><b>48 €</b></td><td>Date<br><b>28 déc.</b></td></tr></table>",
+            "Montant\n**48 €**\nDate\n**28 déc.**",
+        ),
+        (
+            "<table><tr><td>Livre<br>Tome 2</td><td></td></tr><tr><td>Port</td><td>8 €</td></tr></table>",
+            "Livre\nTome 2\n\nPort 8 €",
+        ),
         ("<p>\u{200B}\u{200C} \u{FEFF}</p>", ""),
     ] {
         assert_eq!(read(html), expected, "{html}");

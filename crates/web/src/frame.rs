@@ -51,9 +51,14 @@ pub(crate) async fn html(
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
+    // Un email mis en page a une largeur fixe, sur plusieurs tableaux emboîtés : dans un cadre étroit, il faudrait le faire glisser,
+    // et un email en arabe, aligné à droite, paraîtrait vide. Une largeur en pourcentage est gardée ; dans une cellule, un mot
+    // reste entier, sinon les colonnes étroites se liraient lettre par lettre.
     let body = format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\">\
-         <style>body{{overflow-wrap:anywhere}}table{{max-width:100%}}</style></head>\
+         <style>body{{overflow-wrap:anywhere}}table{{max-width:100%}}\
+         @media(max-width:40rem){{:is(table,td,th,div,p):not([width$='%'],[style^='width:100%'],[style*=';width:100%']){{width:auto!important}}\
+         td,th{{overflow-wrap:break-word}}}}</style></head>\
          <body dir=\"auto\" style=\"font-family: system-ui, sans-serif\">{}</body></html>",
         html.as_str()
     );
