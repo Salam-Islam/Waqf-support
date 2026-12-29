@@ -235,8 +235,12 @@ impl Tables {
     }
 
     fn too_old(item: &Outboxed, now: Timestamp) -> bool {
-        item.kind == OutboxKind::NotifyAgent
-            && now.duration_since(item.queued_at).is_some_and(|age| age >= limits::NOTICE_MAX_AGE)
+        // Une assignation peut attendre le résumé quotidien de l'agent (P2-T12d) : elle vieillit moins vite.
+        let max = match item.subject {
+            Subject::Assigned { .. } => limits::NOTICE_GROUPED_MAX_AGE,
+            _ => limits::NOTICE_MAX_AGE,
+        };
+        item.kind == OutboxKind::NotifyAgent && now.duration_since(item.queued_at).is_some_and(|age| age >= max)
     }
 
     /// Quelque chose attend l'équipe depuis la mise en file de `reply` : un message du client, ou l'échec d'une autre
@@ -361,7 +365,7 @@ impl MemoryRepo {
     }
 
     /// Balayage des annonces : une réservation dont le bail a expiré finit « résultat inconnu », jamais renvoyée ; une
-    /// annonce de plus de `NOTICE_MAX_AGE`, ou sans lecteur, est abandonnée.
+    /// annonce trop ancienne (`too_old`), ou sans lecteur, est abandonnée.
     pub fn sweep(&self, now: Timestamp) -> Result<Swept, RepoError> {
         self.transaction(|tables| {
             let mut swept = Swept::default();

@@ -2,15 +2,17 @@
 //! (`store::notices::claim`), compose l'email dans la langue de la personne qui lit (`mail::notice`), l'envoie par la
 //! première boîte activée, puis note l'issue. Chaque passage commence par un balayage (`store::notices::sweep`) dont
 //! le compte est journalisé en alerte. Sans boîte activée, rien n'est réservé : les annonces attendent, et sont
-//! abandonnées au bout de `NOTICE_MAX_AGE`. Ni l'adresse ni le contenu ne sont journalisés.
+//! abandonnées au bout de `NOTICE_MAX_AGE`. Entre les deux, les résumés quotidiens dont l'heure est venue sont écrits
+//! (`store::notices::gather`, P2-T12d). Ni l'adresse ni le contenu ne sont journalisés.
 
 use domain::limits;
+use domain::notice::Notice;
 use domain::ports::{Clock, OutboundMail, OutgoingMail, SendFailure};
 use domain::timestamp::Timestamp;
 use domain::tool_name::ToolName;
 use domain::{ConversationNumber, ConversationPrefix, EmailAddress, Locale};
 use mail::compose::DEFAULT_LOCALE;
-use mail::notice::{OutgoingNotice, compose};
+use mail::notice::{About, Digest, OutgoingNotice, compose};
 use sqlx::PgPool;
 use store::conversation::RepoError;
 use store::notices::{self, ClaimedNotice};
@@ -51,6 +53,13 @@ where
     }
     if swept.outdated > 0 {
         tracing::info!(outdated = swept.outdated, "avis de demande devenus inutiles avant de partir");
+    }
+    for _ in 0..limits::DIGEST_BATCH_MAX {
+        match notices::gather(pool, &crate::outbox::send_capability(), clock.now()).await {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(error) => return (0, Err(error)),
+        }
     }
     let mut handled = 0;
     for _ in 0..limits::OUTBOX_BATCH_MAX {
@@ -149,10 +158,17 @@ fn prepare(
     // `agents.locale` est fermé par la base (fr, ar, en) ; le français reste le repli d'une valeur inattendue.
     let locale = Locale::parse(&claimed.locale).or_else(|_| Locale::parse(DEFAULT_LOCALE)).map_err(|_| COMPOSE)?;
     // Numéro illisible : pas de lien, l'annonce n'est pas composée (`compose_failed`).
-    let conversation = claimed
-        .conversation
-        .and_then(|n| ConversationNumber::new(u64::try_from(n).ok()?).ok())
-        .map(|n| n.to_text(prefix));
+    let number = |n: i64| Some(ConversationNumber::new(u64::try_from(n).ok()?).ok()?.to_text(prefix));
+    let numbers = |all: &[i64]| all.iter().copied().filter_map(number).collect::<Vec<_>>();
+    let conversation = claimed.conversation.and_then(number);
+    let (mentioned, assigned) = (numbers(&claimed.digest.mentioned), numbers(&claimed.digest.assigned));
+    let about = match (claimed.notice, conversation.as_deref()) {
+        (Notice::Digest, _) => {
+            About::Digest(Digest { mentioned: &mentioned, assigned: &assigned, more: claimed.digest.more })
+        }
+        (_, Some(number)) => About::Request(number),
+        (_, None) => About::Nothing,
+    };
     let notice = OutgoingNotice {
         mailbox: &from,
         reply_domain: &mailbox.reply_domain,
@@ -161,7 +177,7 @@ fn prepare(
         notice: claimed.notice,
         reader: claimed.reader,
         locale: &locale,
-        conversation: conversation.as_deref(),
+        about,
         origin,
         now,
         tool,

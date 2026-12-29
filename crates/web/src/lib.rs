@@ -499,8 +499,8 @@ fn build(
             post(preferences::notices).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
         )
         .route(
-            "/preferences/quiet-hours",
-            post(preferences::quiet_hours).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
+            "/preferences/schedule",
+            post(preferences::schedule).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
         )
         .route("/passkeys/new", get(add_passkey::page))
         .route(

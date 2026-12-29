@@ -2,7 +2,7 @@
 //! les alertes de sécurité partent toujours. Données inventées, domaines `example.*`.
 
 use domain::notice::Notice;
-use domain::quiet_hours::QuietHours;
+use domain::quiet_hours::{QuietHours, Schedule};
 use domain::{AgentId, Timestamp};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
@@ -65,8 +65,9 @@ async fn queue(pool: &PgPool, notice: Notice, agent: &str, since: Timestamp) -> 
 async fn choose(app: &PgPool, hours: Option<(&str, &str, &str)>) -> R {
     let hours = hours.map(|(from, until, zone)| QuietHours::parse(from, until, zone)).transpose()?;
     let agent = AgentId::parse(AGENT)?;
-    assert!(notices::set_quiet_hours(app, agent, hours.as_ref()).await?);
-    assert_eq!(notices::quiet_hours(app, agent).await?, hours);
+    let schedule = Schedule { quiet: hours, digest: None };
+    assert!(notices::set_schedule(app, agent, &schedule).await?);
+    assert_eq!(notices::schedule(app, agent).await?, schedule);
     Ok(())
 }
 
@@ -114,7 +115,7 @@ async fn ac_p2_t12_quiet_hours_spare_security_notices_and_colleagues() -> R {
     let cap = testkit::send_worker_capability();
     choose(&app, Some(("22:00", "07:00", "Europe/Paris"))).await?;
     let night = at(&pool, "2026-12-28 23:00:00").await?;
-    let personal = |n: &Notice| !Notice::ABOUT_CONVERSATION.contains(n);
+    let personal = |n: &Notice| !Notice::FOR_AGENT.contains(n);
     let always: Vec<Notice> = Notice::ALL.into_iter().filter(personal).collect();
     for notice in &always {
         queue(&pool, *notice, AGENT, night).await?;
@@ -130,7 +131,11 @@ async fn ac_p2_t12_quiet_hours_spare_security_notices_and_colleagues() -> R {
     expected.push(("b@example.org".to_owned(), Notice::Mentioned.as_str()));
     expected.sort_unstable();
     assert_eq!(sent, expected);
-    assert_eq!(notices::quiet_hours(&app, AgentId::parse(OTHER)?).await?, None, "personne n'en a par défaut");
+    assert_eq!(
+        notices::schedule(&app, AgentId::parse(OTHER)?).await?,
+        Schedule::default(),
+        "personne n'en a par défaut"
+    );
     Ok(())
 }
 
@@ -240,9 +245,10 @@ async fn ac_p2_t12_database_bounds_quiet_hours() -> R {
     let agent = AgentId::parse(AGENT)?;
     // Une forme correcte, mais un fuseau que la base ne connaît pas : rien n'est écrit.
     choose(&app, Some(("22:00", "07:00", "Europe/Paris"))).await?;
-    let unknown = QuietHours::parse("20:00", "06:00", "Europe/Atlantis")?;
-    assert!(!notices::set_quiet_hours(&app, agent, Some(&unknown)).await?);
-    assert_eq!(notices::quiet_hours(&app, agent).await?, Some(QuietHours::parse("22:00", "07:00", "Europe/Paris")?));
+    let quiet =
+        |from, until, zone| QuietHours::parse(from, until, zone).map(|q| Schedule { quiet: Some(q), digest: None });
+    assert!(!notices::set_schedule(&app, agent, &quiet("20:00", "06:00", "Europe/Atlantis")?).await?);
+    assert_eq!(notices::schedule(&app, agent).await?, quiet("22:00", "07:00", "Europe/Paris")?);
     for (accepted, values) in [
         (true, "'08:00', '00:00', 'UTC'"),
         (true, "'00:00', '16:00', 'UTC'"),

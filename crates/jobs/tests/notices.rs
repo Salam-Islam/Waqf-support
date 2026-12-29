@@ -471,3 +471,45 @@ async fn ac_p2_t12_outdated_notice_is_noted_not_alarmed() -> TestResult {
     assert!(fake.calls().is_empty());
     Ok(())
 }
+
+/// P2-T12d : à l'heure choisie, un seul email dans la langue de l'agent, avec les liens et rien d'autre ; une boîte
+/// injoignable ne le perd pas et ne l'envoie pas deux fois.
+#[tokio::test]
+async fn ac_p2_t12_digest_sent_once_with_links_only() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool, true).await?;
+    sqlx::raw_sql(
+        "UPDATE agents SET digest_at = ('epoch'::timestamptz + interval '1796205600 seconds' + interval '1 minute') AT TIME ZONE 'UTC',
+                digest_zone = 'UTC' WHERE email = 'zaynab@example.org';
+         INSERT INTO contacts (id) VALUES ('0190a8f0-0000-7000-8000-0000000000d1');
+         INSERT INTO conversations (number, contact_id, channel, subject, status, status_since, assignee_id)
+           SELECT n, '0190a8f0-0000-7000-8000-0000000000d1', 'email', 'Sujet privé', 'open', now(),
+                  '0190a8f0-0000-7000-8000-00000000000a' FROM generate_series(11, 12) n;
+         INSERT INTO outbox (kind, idempotency_key, payload)
+           SELECT 'notify_agent', 'conversation_assigned:' || number, jsonb_build_object('template', 'conversation_assigned',
+             'agent_id', assignee_id::text, 'about', assignee_id::text, 'conversation', number, 'at_us', 1796205600000000)
+           FROM conversations",
+    )
+    .execute(&pool)
+    .await?;
+    let fake = Fake::new(vec![Err(SendFailure::Network)]);
+    let send = async |at: i64| {
+        run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(at), || false).await.1.map_err(Error::from)
+    };
+    send(T0 + 59_000_000).await?;
+    assert_eq!(fake.calls().len(), 0, "avant l'heure");
+    // Boîte injoignable, puis rétablie.
+    for (minutes, presented) in [(1, 1), (3, 2), (4, 2)] {
+        send(T0 + minutes * 60_000_000).await?;
+        assert_eq!(fake.calls().len(), presented, "{minutes}");
+    }
+    let calls = fake.calls();
+    let [first, second] = calls.as_slice() else { return Err("deux présentations".into()) };
+    let (mail, again) = (parsed(second)?, parsed(first)?);
+    assert_eq!((second.to.as_str(), mail.subject.as_str()), ("zaynab@example.org", "ملخّص تنبيهاتك"));
+    assert_eq!(mail.message_id, again.message_id, "le même email, repris");
+    let text = mail.text.unwrap_or_default().replace('\r', "");
+    assert!(text.contains("\nhttps://support.example.org/c/WS-11\nhttps://support.example.org/c/WS-12\n"), "{text}");
+    assert!(!text.contains("Sujet privé"), "{text}");
+    Ok(())
+}

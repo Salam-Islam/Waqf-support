@@ -1,6 +1,8 @@
 //! Heures calmes d'un agent (P2-T12f2, SPEC F-NOTIF-2) : chaque jour, à l'heure de son fuseau, ses avis de demande
 //! attendent la fin de cette plage. Les alertes de sécurité n'attendent jamais. L'heure locale se calcule en base
 //! (`store::notices::claim`), qui connaît les fuseaux et l'heure d'été.
+//!
+//! Résumé quotidien (P2-T12d, F-NOTIF-1) : à l'heure choisie, un seul email pour les mentions et les assignations.
 
 use std::fmt;
 use std::time::Duration;
@@ -66,11 +68,7 @@ impl QuietHours {
         if Duration::from_mins(u64::from(minutes)) > limits::QUIET_HOURS_MAX {
             return Err(QuietHoursError::TooLong);
         }
-        let named = |b: u8| b.is_ascii_alphanumeric() || b"/_+-".contains(&b);
-        if zone.is_empty() || zone.len() > limits::TIME_ZONE_MAX_BYTES || !zone.bytes().all(named) {
-            return Err(QuietHoursError::Zone);
-        }
-        Ok(Self { from, until, zone: zone.to_owned() })
+        Ok(Self { from, until, zone: zone_name(zone)? })
     }
 
     #[must_use]
@@ -87,6 +85,45 @@ impl QuietHours {
     pub fn zone(&self) -> &str {
         &self.zone
     }
+}
+
+/// La forme d'un nom IANA (`Europe/Paris`) ; son existence est vérifiée en base.
+fn zone_name(zone: &str) -> Result<String, QuietHoursError> {
+    let named = |b: u8| b.is_ascii_alphanumeric() || b"/_+-".contains(&b);
+    if zone.is_empty() || zone.len() > limits::TIME_ZONE_MAX_BYTES || !zone.bytes().all(named) {
+        return Err(QuietHoursError::Zone);
+    }
+    Ok(zone.to_owned())
+}
+
+/// Résumé quotidien d'un agent : l'heure de son envoi, dans son fuseau.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DailyDigest {
+    at: ClockTime,
+    zone: String,
+}
+
+impl DailyDigest {
+    pub fn parse(at: &str, zone: &str) -> Result<Self, QuietHoursError> {
+        Ok(Self { at: ClockTime::parse(at)?, zone: zone_name(zone)? })
+    }
+
+    #[must_use]
+    pub fn at(&self) -> ClockTime {
+        self.at
+    }
+
+    #[must_use]
+    pub fn zone(&self) -> &str {
+        &self.zone
+    }
+}
+
+/// Quand un agent reçoit ses avis de demande. Rien de choisi : tout de suite, à toute heure.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Schedule {
+    pub quiet: Option<QuietHours>,
+    pub digest: Option<DailyDigest>,
 }
 
 #[cfg(test)]
@@ -121,5 +158,18 @@ mod tests {
         for name in ["", "Europe Paris", "Europe/Paris'", "<-03>3", "é", &format!("{longest}A")] {
             assert_eq!(zone(name), Err(QuietHoursError::Zone), "{name}");
         }
+    }
+
+    #[test]
+    fn ac_p2_t12_digest_has_a_time_and_a_zone() {
+        let digest = DailyDigest::parse("08:05", "Africa/Casablanca");
+        assert_eq!(
+            digest.map(|d| (d.at().to_string(), d.zone().to_owned())),
+            Ok(("08:05".into(), "Africa/Casablanca".into()))
+        );
+        assert_eq!(DailyDigest::parse("24:00", "UTC"), Err(QuietHoursError::Time));
+        assert_eq!(DailyDigest::parse("", "UTC"), Err(QuietHoursError::Time));
+        assert_eq!(DailyDigest::parse("08:00", ""), Err(QuietHoursError::Zone));
+        assert_eq!(DailyDigest::parse("08:00", "Europe Paris"), Err(QuietHoursError::Zone));
     }
 }

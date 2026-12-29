@@ -366,7 +366,7 @@ async fn ac_p1_t13a_bad_value_and_viewer_refused() -> R<()> {
 
 fn save_quiet(who: &Agent, body: &str) -> R<Request<Body>> {
     let mut req = save(who, body)?;
-    *req.uri_mut() = "/preferences/quiet-hours".parse()?;
+    *req.uri_mut() = "/preferences/schedule".parse()?;
     req.headers_mut().insert(header::ACCEPT_LANGUAGE, "fr".parse()?);
     Ok(req)
 }
@@ -395,7 +395,7 @@ async fn ac_p2_t12_agent_chooses_quiet_hours() -> R<()> {
     assert!(section.contains("<option value=\"America/New_York\">America/New York</option>"));
     let body = "quiet=on&from=21%3A30&until=06%3A15&zone=Africa%2FCasablanca";
     let (status, _, said) = send(&app, save_quiet(&agent, body)?).await?;
-    assert_eq!((status, said.as_str()), (StatusCode::OK, "Heures calmes enregistrées."));
+    assert_eq!((status, said.as_str()), (StatusCode::OK, "Horaires enregistrés."));
     let stored = ("21:30:00".to_owned(), "06:15:00".to_owned(), "Africa/Casablanca".to_owned());
     assert_eq!(quiet(&pool, "a@example.org").await?, Some(stored));
     assert_eq!(quiet(&pool, "b@example.org").await?, None, "celles d'un collègue ne bougent pas");
@@ -406,7 +406,7 @@ async fn ac_p2_t12_agent_chooses_quiet_hours() -> R<()> {
     assert_eq!(section.matches(" selected").count(), 1);
     // Case décochée : le reste ne compte pas.
     let (status, _, said) = send(&app, save_quiet(&agent, "from=&until=x&zone=")?).await?;
-    assert_eq!((status, said.starts_with("Plus d'heures calmes")), (StatusCode::OK, true), "{said}");
+    assert_eq!((status, said == "Horaires enregistrés."), (StatusCode::OK, true), "{said}");
     assert_eq!(quiet(&pool, "a@example.org").await?, None);
     Ok(())
 }
@@ -423,11 +423,17 @@ async fn ac_p2_t12_bad_quiet_hours_refused_with_a_reason() -> R<()> {
         ("quiet=on&from=06%3A00&until=22%3A01&zone=UTC", "16 heures au plus"),
         ("quiet=on&from=22%3A00&until=07%3A00&zone=", "fuseau horaire"),
         ("quiet=on&from=22%3A00&until=07%3A00&zone=Europe%2FAtlantis", "fuseau horaire"),
+        ("digest=on&digest_at=&zone=UTC", "l'heure du résumé"),
+        ("digest=on&zone=UTC", "l'heure du résumé"),
+        ("digest=on&digest_at=08%3A00&zone=", "fuseau horaire"),
+        ("digest=on&digest_at=08%3A00&zone=Europe%2FAtlantis", "fuseau horaire"),
     ] {
         let (status, _, said) = send(&app, save_quiet(&agent, body)?).await?;
         assert_eq!((status, said.contains(reason)), (StatusCode::UNPROCESSABLE_ENTITY, true), "{body} : {said}");
     }
-    for body in ["quiet=1", "agent_id=1", "from=22%3A00&from=22%3A00", "quiet=on&quiet=on"] {
+    for body in
+        ["quiet=1", "digest=1", "agent_id=1", "from=22%3A00&from=22%3A00", "quiet=on&quiet=on", "digest=on&digest=on"]
+    {
         assert_eq!(send(&app, save_quiet(&agent, body)?).await?.0, StatusCode::BAD_REQUEST, "{body}");
     }
     let mut forged = save_quiet(&agent, "")?;
@@ -438,5 +444,38 @@ async fn ac_p2_t12_bad_quiet_hours_refused_with_a_reason() -> R<()> {
     let night = "quiet=on&from=22%3A00&until=07%3A00&zone=UTC";
     assert_eq!(send(&app, save_quiet(&viewer, night)?).await?.0, StatusCode::FORBIDDEN);
     assert_eq!(quiet(&pool, "v@example.org").await?, None);
+    Ok(())
+}
+
+/// Résumé en base : heure, fuseau.
+async fn digest(pool: &PgPool, email: &str) -> R<Option<(String, String)>> {
+    let sql = "SELECT digest_at::text, digest_zone FROM agents WHERE email = $1 AND digest_zone IS NOT NULL";
+    Ok(sqlx::query_as(sql).bind(email).fetch_optional(pool).await?)
+}
+
+/// P2-T12d : chacun choisit son résumé quotidien, éteint par défaut, avec ou sans heures calmes, dans un seul fuseau.
+#[tokio::test]
+async fn ac_p2_t12_agent_chooses_a_daily_digest() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    signed_in(&app, &pool, "b@example.org", "agent").await?;
+    let section = account(&app, &agent).await?;
+    assert!(section.contains("name=\"digest\" value=\"on\">"), "éteint par défaut : {section}");
+    assert!(section.contains("name=\"digest_at\" value=\"08:00\""));
+    let body = "from=22%3A00&until=07%3A00&digest=on&digest_at=17%3A45&zone=Asia%2FKolkata";
+    let (status, _, said) = send(&app, save_quiet(&agent, body)?).await?;
+    assert_eq!((status, said.as_str()), (StatusCode::OK, "Horaires enregistrés."));
+    assert_eq!(digest(&pool, "a@example.org").await?, Some(("17:45:00".to_owned(), "Asia/Kolkata".to_owned())));
+    assert_eq!(quiet(&pool, "a@example.org").await?, None, "case décochée : pas d'heures calmes");
+    assert_eq!(digest(&pool, "b@example.org").await?, None, "celui d'un collègue ne bouge pas");
+    let section = account(&app, &agent).await?;
+    assert!(
+        section.contains("name=\"digest\" value=\"on\" checked>") && section.contains("name=\"quiet\" value=\"on\">")
+    );
+    assert!(section.contains("name=\"digest_at\" value=\"17:45\""));
+    assert!(section.contains("<option value=\"Asia/Kolkata\" selected>"));
+    assert_eq!(send(&app, save_quiet(&agent, "from=&until=&digest_at=&zone=")?).await?.0, StatusCode::OK);
+    assert_eq!(digest(&pool, "a@example.org").await?, None);
     Ok(())
 }

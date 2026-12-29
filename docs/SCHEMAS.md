@@ -646,6 +646,8 @@ erDiagram
     time quiet_from
     time quiet_until
     text quiet_zone
+    time digest_at
+    text digest_zone
     timestamptz security_changed_at
     timestamptz bot_stopped_at
   }

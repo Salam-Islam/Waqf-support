@@ -5,7 +5,8 @@
 //! Emails d'avis (P2-T12f1, F-NOTIF-2) : `POST /preferences/notices`, un champ `notice` par case cochée. Gardé en base,
 //! pour le seul compte de la session.
 //!
-//! Heures calmes (P2-T12f2, F-NOTIF-2) : `POST /preferences/quiet-hours`, `quiet=on` avec `from`, `until` et `zone`.
+//! Quand les recevoir (F-NOTIF-2) : `POST /preferences/schedule`, `quiet=on` avec `from` et `until` (heures calmes, P2-T12f2),
+//! `digest=on` avec `digest_at` (résumé quotidien, P2-T12d), et `zone` pour les deux.
 //!
 //! Présence (P1-T13a, F-COLLAB-6) : `POST /preferences/availability`, valeur `here` ou `away`.
 
@@ -17,7 +18,7 @@ use axum::response::{IntoResponse, Response};
 use domain::Role;
 use domain::authz::can_assign;
 use domain::notice::{MutedNotices, Notice};
-use domain::quiet_hours::{QuietHours, QuietHoursError};
+use domain::quiet_hours::{DailyDigest, QuietHours, QuietHoursError, Schedule};
 use domain::routing::Availability;
 
 use crate::AppState;
@@ -137,34 +138,48 @@ pub(crate) async fn notices(
     }
 }
 
-/// La section « Heures calmes » de « Mon compte et sécurité ». Sans heures calmes, celles proposées : la nuit.
-pub(crate) struct QuietForm {
-    pub(crate) on: bool,
+/// La section « Quand recevoir ces avis » de « Mon compte et sécurité » : heures calmes et résumé quotidien. Sans choix,
+/// les heures proposées : la nuit, et huit heures.
+pub(crate) struct ScheduleForm {
+    pub(crate) quiet: bool,
     pub(crate) from: String,
     pub(crate) until: String,
-    /// Vide : la page propose le fuseau du navigateur (`waqf-time.js`).
+    pub(crate) digest: bool,
+    pub(crate) digest_at: String,
+    /// Un seul fuseau à l'écran, pour les deux. Vide : la page propose celui du navigateur (`waqf-time.js`).
     pub(crate) zone: String,
     pub(crate) zones: Vec<String>,
 }
 
-impl QuietForm {
-    pub(crate) fn new(hours: Option<&QuietHours>, zones: Vec<String>) -> Self {
+impl ScheduleForm {
+    pub(crate) fn new(schedule: &Schedule, zones: Vec<String>) -> Self {
+        let (quiet, digest) = (schedule.quiet.as_ref(), schedule.digest.as_ref());
         let (from, until) =
-            hours.map_or_else(|| ("22:00".into(), "07:00".into()), |h| (h.from().to_string(), h.until().to_string()));
-        Self { on: hours.is_some(), from, until, zone: hours.map(|h| h.zone().to_owned()).unwrap_or_default(), zones }
+            quiet.map_or_else(|| ("22:00".into(), "07:00".into()), |h| (h.from().to_string(), h.until().to_string()));
+        Self {
+            quiet: quiet.is_some(),
+            from,
+            until,
+            digest: digest.is_some(),
+            digest_at: digest.map_or_else(|| "08:00".into(), |d| d.at().to_string()),
+            zone: quiet.map(QuietHours::zone).or(digest.map(DailyDigest::zone)).unwrap_or_default().to_owned(),
+            zones,
+        }
     }
 }
 
-/// Champs du formulaire des heures calmes, chacun une fois au plus.
+/// Champs du formulaire, chacun une fois au plus.
 #[derive(Default)]
-struct QuietFields {
+struct ScheduleFields {
     quiet: Option<String>,
     from: Option<String>,
     until: Option<String>,
+    digest: Option<String>,
+    digest_at: Option<String>,
     zone: Option<String>,
 }
 
-impl QuietFields {
+impl ScheduleFields {
     /// `None` : un champ inconnu ou répété, ou une case qui ne vaut pas `on`.
     fn parse(form: &[u8]) -> Option<Self> {
         let mut fields = Self::default();
@@ -173,6 +188,8 @@ impl QuietFields {
                 "quiet" => &mut fields.quiet,
                 "from" => &mut fields.from,
                 "until" => &mut fields.until,
+                "digest" => &mut fields.digest,
+                "digest_at" => &mut fields.digest_at,
                 "zone" => &mut fields.zone,
                 _ => return None,
             };
@@ -180,43 +197,49 @@ impl QuietFields {
                 return None;
             }
         }
-        fields.quiet.as_deref().is_none_or(|v| v == "on").then_some(fields)
+        [&fields.quiet, &fields.digest].iter().all(|b| b.as_deref().is_none_or(|v| v == "on")).then_some(fields)
     }
 
-    /// Case décochée : aucune heure calme, le reste ne compte pas.
-    fn hours(&self) -> Result<Option<QuietHours>, QuietHoursError> {
+    /// Une case décochée : ses heures ne comptent pas. Sinon, la clé de la phrase qui dit pourquoi rien n'est enregistré.
+    fn schedule(&self) -> Result<Schedule, &'static str> {
         let text = |field: &Option<String>| field.clone().unwrap_or_default();
-        match self.quiet {
-            None => Ok(None),
-            Some(_) => QuietHours::parse(&text(&self.from), &text(&self.until), &text(&self.zone)).map(Some),
-        }
+        let zone = text(&self.zone);
+        let refused = |error, bad_time| match error {
+            QuietHoursError::Time => bad_time,
+            QuietHoursError::TooLong => "quiet-too-long",
+            QuietHoursError::Zone => "quiet-bad-zone",
+        };
+        let quiet = self.quiet.as_ref().map(|_| QuietHours::parse(&text(&self.from), &text(&self.until), &zone));
+        let digest = self.digest.as_ref().map(|_| DailyDigest::parse(&text(&self.digest_at), &zone));
+        Ok(Schedule {
+            quiet: quiet.transpose().map_err(|error| refused(error, "quiet-bad-time"))?,
+            digest: digest.transpose().map_err(|error| refused(error, "digest-bad-time"))?,
+        })
     }
 }
 
-pub(crate) async fn quiet_hours(
+pub(crate) async fn schedule(
     State(state): State<AppState>,
     Signed { principal, .. }: Signed,
     headers: HeaderMap,
     form: Bytes,
 ) -> Response {
-    // Un lecteur ne reçoit aucun avis de demande : rien à retenir.
+    // Un lecteur ne reçoit aucun avis de demande : rien à retenir ni à réunir.
     if principal.role() == Role::Viewer {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let Some(fields) = QuietFields::parse(&form) else { return StatusCode::BAD_REQUEST.into_response() };
+    let Some(fields) = ScheduleFields::parse(&form) else { return StatusCode::BAD_REQUEST.into_response() };
     let tr = state.i18n.negotiate(&headers);
     let refused = |key: &str| (StatusCode::UNPROCESSABLE_ENTITY, tr.msg(key)).into_response();
-    let hours = match fields.hours() {
-        Ok(hours) => hours,
-        Err(QuietHoursError::Time) => return refused("quiet-bad-time"),
-        Err(QuietHoursError::TooLong) => return refused("quiet-too-long"),
-        Err(QuietHoursError::Zone) => return refused("quiet-bad-zone"),
+    let schedule = match fields.schedule() {
+        Ok(schedule) => schedule,
+        Err(key) => return refused(key),
     };
-    match store::notices::set_quiet_hours(&state.pool, principal.agent(), hours.as_ref()).await {
-        Ok(true) => tr.msg(if hours.is_some() { "quiet-saved" } else { "quiet-off" }).into_response(),
+    match store::notices::set_schedule(&state.pool, principal.agent(), &schedule).await {
+        Ok(true) => tr.msg("schedule-saved").into_response(),
         Ok(false) => refused("quiet-bad-zone"),
         Err(error) => {
-            tracing::error!(%error, "heures calmes : erreur interne");
+            tracing::error!(%error, "horaires des avis : erreur interne");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     }
