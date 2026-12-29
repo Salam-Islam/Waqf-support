@@ -307,7 +307,12 @@ async fn ac_p2_t36_search_finds_a_setting() -> R {
         (
             "organisation",
             "fr",
-            vec!["/admin/organisation#confidentialite", "/admin/organisation#fuseau", "/admin/organisation#nom-outil"],
+            vec![
+                "/admin/organisation#confidentialite",
+                "/admin/organisation#fuseau",
+                "/admin/organisation#langues",
+                "/admin/organisation#nom-outil",
+            ],
         ),
         ("%D8%AA%D9%88%D9%82%D9%8A%D8%B9", "ar", vec!["/admin/settings#signature"]),
         ("%D8%AA%D9%8E%D9%88%D9%92%D9%82%D9%8A%D8%B9", "ar", vec!["/admin/settings#signature"]),

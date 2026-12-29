@@ -1,32 +1,35 @@
 //! Page `/admin/organisation` (P2-T34, SPEC F-GDPR-2, D17) : l'association dit qui elle est, et la politique de
 //! confidentialité (`privacy_page`) est en ligne dès que tout est rempli. Tout vider la retire, sauf si le formulaire du
-//! site y mène. Le nom de l'outil (P2-T35a, F-ADMIN-3) s'y règle à part.
+//! site y mène. Le nom de l'outil (P2-T35a, F-ADMIN-3), les langues proposées (P2-T41) et le fuseau s'y règlent à part.
 
 use askama::Template;
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{Principal, can_change_settings};
 use domain::display_name::DisplayNameError;
+use domain::languages::{Languages, LanguagesError, SHIPPED};
 use domain::limits;
 use domain::organisation::{Organisation, OrganisationError, Typed};
 use domain::time_zone::TimeZone;
 use domain::tool_name::ToolName;
 use store::conversation::RepoError;
 use store::service_settings::{
-    SaveError, Saved, organisation, save_organisation, save_time_zone, save_tool_name, time_zone, tool_name,
+    SaveError, Saved, languages, organisation, save_languages, save_organisation, save_time_zone, save_tool_name,
+    time_zone, tool_name,
 };
 
 use crate::admin_settings::{field, internal};
 use crate::inbox::Nav;
 use crate::session::Signed;
-use crate::{AppState, assets, i18n, privacy_page, render, with_nav};
+use crate::{AppState, assets, i18n, no_store, privacy_page, render, with_nav};
 
-/// Les trois formulaires de la page. Un enregistrement ne remplace que le sien : la saisie de l'autre reste.
+/// Les quatre formulaires de la page. Un enregistrement ne remplace que le sien : la saisie de l'autre reste.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Part {
     Name,
+    Languages,
     Zone,
     Policy,
 }
@@ -41,6 +44,7 @@ enum Notice {
     /// Le champ refusé, et pourquoi.
     Wrong(&'static str, OrganisationError),
     WrongName(DisplayNameError),
+    WrongLanguages(LanguagesError),
     /// Fuseau illisible ou inconnu de la base.
     WrongZone,
 }
@@ -53,6 +57,8 @@ impl Notice {
             Self::Stale => tr.msg("settings-stale"),
             Self::Needed => tr.msg("org-needed"),
             Self::WrongZone => tr.msg("org-zone-unknown"),
+            Self::WrongLanguages(LanguagesError::Empty) => tr.msg("org-languages-empty"),
+            Self::WrongLanguages(_) => tr.msg("org-languages-default"),
             Self::WrongName(DisplayNameError::TooLong) => tr.with("org-long", tr.msg("tool-name")),
             Self::WrongName(_) => tr.with("settings-signature-forbidden", tr.msg("tool-name")),
             Self::Wrong(name, error) => {
@@ -78,6 +84,8 @@ impl Notice {
             Self::Wrong(name, _) => name == field,
             Self::WrongName(_) => field == "tool_name",
             Self::WrongZone => field == "time_zone",
+            Self::WrongLanguages(LanguagesError::Empty) => field == "language",
+            Self::WrongLanguages(_) => field == "default_language",
             _ => false,
         }
     }
@@ -94,6 +102,9 @@ struct Page<'a> {
     typed: Typed,
     tool_version: i64,
     tool_name: String,
+    languages_version: i64,
+    /// Codes cochés, et celui de la langue par défaut.
+    languages: (Vec<String>, String),
     zone_version: i64,
     zone: TimeZone,
     zones: Vec<String>,
@@ -102,6 +113,10 @@ struct Page<'a> {
 }
 
 impl Page<'_> {
+    fn speaks(&self, code: &str) -> bool {
+        self.languages.0.iter().any(|spoken| spoken == code)
+    }
+
     fn wrong(&self, field: &str) -> bool {
         self.notice.is_some_and(|(_, notice)| notice.is_on(field))
     }
@@ -116,6 +131,7 @@ impl Page<'_> {
 enum Draft {
     Organisation(i64, Typed),
     Name(i64, String),
+    Languages(i64, (Vec<String>, String)),
     /// Le fuseau refusé n'est pas dans la liste : celui en vigueur revient.
     Zone(i64),
 }
@@ -133,13 +149,15 @@ async fn show(
         let mut conn = state.pool.acquire().await?;
         let stored = organisation(&mut conn).await?;
         let (name, zone) = (tool_name(&mut *conn).await?, time_zone(&mut *conn).await?);
+        let spoken = languages(&mut *conn).await?;
         drop(conn);
-        Ok::<_, RepoError>((stored, name, zone, store::notices::time_zones(&state.pool).await?))
+        Ok::<_, RepoError>((stored, name, spoken, zone, store::notices::time_zones(&state.pool).await?))
     };
-    let (stored, (name, tool_version), (zone, mut zone_version), mut zones) = match read.await {
-        Ok(stored) => stored,
-        Err(error) => return internal(&error),
-    };
+    let (stored, (name, tool_version), (spoken, mut languages_version), (zone, mut zone_version), mut zones) =
+        match read.await {
+            Ok(stored) => stored,
+            Err(error) => return internal(&error),
+        };
     // Celui en vigueur reste montré, même si la base ne le propose plus.
     if !zones.iter().any(|name| name == zone.as_str()) {
         zones.insert(0, zone.as_str().to_owned());
@@ -148,9 +166,11 @@ async fn show(
     let current = stored.organisation.as_ref().map(Organisation::typed).unwrap_or_default();
     let (mut version, mut typed) = (stored.version, current);
     let (mut tool_version, mut tool_name) = (tool_version, name.chosen().unwrap_or_default().to_owned());
+    let mut languages = (spoken.codes().into_iter().map(str::to_owned).collect(), spoken.default_code().to_owned());
     match draft {
         Some(Draft::Organisation(seen, draft)) => (version, typed) = (seen, draft),
         Some(Draft::Name(seen, draft)) => (tool_version, tool_name) = (seen, draft),
+        Some(Draft::Languages(seen, draft)) => (languages_version, languages) = (seen, draft),
         Some(Draft::Zone(seen)) => zone_version = seen,
         None => {}
     }
@@ -165,6 +185,8 @@ async fn show(
             typed,
             tool_version,
             tool_name,
+            languages_version,
+            languages,
             zone_version,
             zone,
             zones,
@@ -182,11 +204,14 @@ pub(crate) async fn page(
     State(state): State<AppState>,
     Signed { principal, .. }: Signed,
     headers: HeaderMap,
+    RawQuery(query): RawQuery,
 ) -> Response {
     if can_change_settings(&principal).is_err() {
         return StatusCode::NOT_FOUND.into_response();
     }
-    show(&state, &headers, &principal, StatusCode::OK, None, None).await
+    // Retour de l'enregistrement des langues (`save_spoken`).
+    let notice = (query.as_deref() == Some("saved=1")).then_some((Part::Languages, Notice::Saved));
+    show(&state, &headers, &principal, StatusCode::OK, notice, None).await
 }
 
 pub(crate) async fn save(
@@ -271,6 +296,37 @@ pub(crate) async fn save_name(
         save_tool_name(&mut conn, &cap, &state.service, new, seen).await
     };
     outcome(&state, &headers, &principal, Part::Name, saved.await).await
+}
+
+/// `POST /admin/organisation/languages` : les langues proposées au public et à l'équipe, et celle par défaut (P2-T41).
+pub(crate) async fn save_spoken(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    form: Bytes,
+) -> Response {
+    let Ok(cap) = can_change_settings(&principal) else { return StatusCode::NOT_FOUND.into_response() };
+    let seen = field(&form, "languages_version").parse().unwrap_or(-1);
+    // Une de plus que les langues de l'outil suffit à refuser une liste gonflée.
+    let checked = url::form_urlencoded::parse(&form).filter(|(name, _)| name == "language").take(SHIPPED.len() + 1);
+    let typed = (checked.map(|(_, code)| code.into_owned()).collect::<Vec<_>>(), field(&form, "default_language"));
+    let new = match Languages::new(&typed.0, &typed.1) {
+        Ok(new) => new,
+        Err(error) => {
+            let (code, notice) =
+                (StatusCode::UNPROCESSABLE_ENTITY, Some((Part::Languages, Notice::WrongLanguages(error))));
+            return show(&state, &headers, &principal, code, notice, Some(Draft::Languages(seen, typed))).await;
+        }
+    };
+    let saved = async {
+        let mut conn = state.pool.acquire().await?;
+        save_languages(&mut conn, &cap, &state.service, new, seen).await
+    };
+    match saved.await {
+        // Le menu du profil et la langue de l'écran suivent aussi : toute la page revient.
+        Ok(Saved::Changed) => no_store([("HX-Redirect", "/admin/organisation?saved=1")].into_response()),
+        saved => outcome(&state, &headers, &principal, Part::Languages, saved).await,
+    }
 }
 
 /// `POST /admin/organisation/time-zone` : le fuseau des chiffres de l'équipe (P2-T40a).

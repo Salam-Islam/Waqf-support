@@ -34,7 +34,8 @@ pub struct ClaimedNotice {
     pub reader: Reader,
     /// Adresse du compte qui lit, relue au moment d'envoyer.
     pub to: String,
-    /// Langue de l'interface de ce compte (`agents.locale`).
+    /// La langue par défaut de l'organisation (P2-T41), ou celle du compte (`agents.locale`) si elle est proposée ; `fr`, sa valeur
+    /// de départ, n'est pas un choix.
     pub locale: String,
     /// Numéro de cette tentative (1 à `OUTBOX_MAX_ATTEMPTS`).
     pub attempts: u32,
@@ -519,7 +520,9 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
          UPDATE outbox o SET attempts = o.attempts + 1, lease_until = 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' + $4::bigint * interval '1 second'
          FROM next, agents a WHERE o.id = next.id AND a.id::text = o.payload->>'agent_id'
          RETURNING o.id::text AS outbox_id, o.payload->>'template' AS template, a.id::text AS reader, o.payload->>'about' AS about,
-                   a.email::text AS to, a.locale, o.attempts,
+                   a.email::text AS to, o.attempts,
+                   (SELECT CASE WHEN a.locale <> 'fr' AND a.locale = ANY(s.languages) THEN a.locale ELSE s.default_language END
+                    FROM service_settings s) AS locale,
                    CASE WHEN o.payload->>'conversation' ~ '^[0-9]{1,18}$' THEN (o.payload->>'conversation')::bigint END AS conversation,
                    digest_requests(o.payload, a.id, 'mentioned') AS mentioned,
                    ARRAY(SELECT unnest(digest_requests(o.payload, a.id, 'assigned')) UNION SELECT unnest(digest_requests(o.payload, a.id, 'sla_warning')) ORDER BY 1) AS assigned,
