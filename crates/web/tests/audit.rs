@@ -178,6 +178,8 @@ async fn ac_p2_t24_details_and_target_read_in_words() -> R {
     let mut tx = pool.begin().await?;
     audit::append(&mut tx, &entry).await?;
     tx.commit().await?;
+    // Le même nom `kept` compte des langues quand l'original d'une réponse change.
+    write(&pool, AuditActor::System, "response.origin_changed", detail("kept", AuditValue::Int(2))?).await?;
     let page = open(&app, "/admin/audit", &cookie, "fr").await?.1;
     for shown in [
         "<bdi>Équipe (réf. 00000001)</bdi>",
@@ -192,6 +194,7 @@ async fn ac_p2_t24_details_and_target_read_in_words() -> R {
         "<bdi>destinataire</bdi> : <bdi dir=\"ltr\">face</bdi>",
         "<bdi>renommée</bdi> : <bdi>non</bdi>",
         "<bdi>fiches laissées intactes</bdi> : <bdi>3</bdi>",
+        "<bdi>langues restées à jour</bdi> : <bdi>2</bdi>",
         "<bdi>raison</bdi> : <bdi dir=\"ltr\">a123456789abcdef0123456789abcdef</bdi>",
         "<bdi dir=\"ltr\">abababab…</bdi>",
         "<bdi dir=\"ltr\">mystery</bdi> : <bdi>5</bdi>",
