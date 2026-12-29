@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::report::{Period, Week};
+use crate::report::Period;
 use crate::report_mask;
 use crate::{Timestamp, limits};
 
@@ -79,12 +79,12 @@ pub struct ImproveWeek {
 }
 
 /// Les semaines de `period`, dans l'ordre. `resolved` : chaque demande et l'instant de sa résolution ; `opened` :
-/// l'arrivée de chaque demande. Cases de charge en UTC. Ce qui tombe hors de la période est ignoré.
-pub fn weekly(period: &Period, resolved: &[(Timestamp, Exchange)], opened: &[Timestamp]) -> Vec<ImproveWeek> {
+/// l'arrivée de chaque demande, et le décalage du fuseau à cet instant. Ce qui tombe hors de la période est ignoré.
+pub fn weekly(period: &Period, resolved: &[(Timestamp, Exchange)], opened: &[(Timestamp, i32)]) -> Vec<ImproveWeek> {
     period
         .each()
         .map(|week| {
-            let during = |at: Timestamp| Week::containing(at) == week;
+            let during = |at: Timestamp| period.week_of(at) == Some(week);
             let exchanges: Vec<Exchange> =
                 resolved.iter().filter(|(at, _)| during(*at)).map(|(_, e)| e.clone()).collect();
             let medians = median_replies(&exchanges)
@@ -92,8 +92,8 @@ pub fn weekly(period: &Period, resolved: &[(Timestamp, Exchange)], opened: &[Tim
                 .map(|(topic, (n, median))| (topic, report_mask::count(n).map(|_| median)))
                 .collect();
             let mut load: BTreeMap<Slot, u64> = BTreeMap::new();
-            for at in opened.iter().filter(|at| during(**at)) {
-                *load.entry(slot(*at, 0)).or_default() += 1;
+            for (at, offset) in opened.iter().filter(|(at, _)| during(*at)) {
+                *load.entry(slot(*at, *offset)).or_default() += 1;
             }
             ImproveWeek { medians, load: report_mask::parts(&load) }
         })

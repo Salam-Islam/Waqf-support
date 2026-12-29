@@ -764,6 +764,9 @@ CREATE TABLE service_settings (
   answer_review_days    integer NOT NULL DEFAULT 182,  -- réponses types citées par le bot ; mêmes bornes
   translation_late_days integer NOT NULL DEFAULT 14,   -- traduction du bot dite très en retard, 1 à 366
   notice_keep_hours     integer NOT NULL DEFAULT 0,    -- abandon d'un avis de demande pas parti (0170) ; 0 : jamais ; sinon 24 à 8 760
+  -- Fuseau de l'organisation (migration 0169, P2-T40a), avec sa propre version : nom IANA, vérifié à l'enregistrement.
+  zone_version       bigint NOT NULL DEFAULT 0,
+  time_zone          text NOT NULL DEFAULT 'UTC',
   -- Durées de « Mettre en pause », en heures (migration 0168, P2-T40a), avec leur propre version. Toujours une valeur.
   pauses_version     bigint NOT NULL DEFAULT 0,
   pause_usual_hours  integer NOT NULL DEFAULT 24,    -- touche z, 1 à 2 160

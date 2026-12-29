@@ -15,6 +15,7 @@ use domain::outgoing::Sending;
 use domain::routing::Routing;
 use domain::search::{SearchText, Words, normalize};
 use domain::service_settings::{BOT_REVIEW, Everyday, Field, Lasting, Reminders, ServiceSettings};
+use domain::time_zone::TimeZone;
 use store::bot::BotStoreError;
 use store::conversation::RepoError;
 use store::inbound::{self, InboundError};
@@ -77,6 +78,8 @@ struct Read {
     rules: BotRules,
     /// Jours entre deux revues du bot.
     review: u32,
+    /// Fuseau de l'organisation.
+    zone: TimeZone,
     /// État des brouillons de l'IA, en clé de traduction.
     ai: &'static str,
 }
@@ -105,8 +108,18 @@ async fn read(state: &AppState, principal: &Principal) -> Result<Read, ReadError
         (true, false) => "hub-ai-no-model",
         (false, _) => "hub-off",
     };
+    let (zone, _) = store::service_settings::time_zone(&mut *conn).await?;
     drop(conn);
-    Ok(Read { settings, overview: overview(&state.pool).await?, unprocessed, bot: bot(state).await, rules, review, ai })
+    Ok(Read {
+        settings,
+        overview: overview(&state.pool).await?,
+        unprocessed,
+        bot: bot(state).await,
+        rules,
+        review,
+        zone,
+        ai,
+    })
 }
 
 /// Même règle que « Qui voit quoi ? » (`bot_who`) : sans formulaire de contact, la page publique du bot n'existe pas.
@@ -186,6 +199,7 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
             "hub-organisation",
             vec![
                 link(everyday, "/admin/organisation#nom-outil", "tool-name", neutralize_bidi(&tr.app_name())),
+                link(everyday, "/admin/organisation#fuseau", "org-zone", read.zone.spoken()),
                 link(everyday, "/admin/organisation#confidentialite", "org-policy", tr.msg(policy)),
             ],
         ),

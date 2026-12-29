@@ -69,6 +69,7 @@ pub mod source;
 pub mod tag;
 pub mod text_diff;
 pub mod threading;
+pub mod time_zone;
 pub mod timestamp;
 pub mod tool_name;
 pub mod tracking;

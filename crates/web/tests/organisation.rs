@@ -474,7 +474,7 @@ async fn ac_p2_t35_name_refusals() -> R {
         let (status, html) = post_form(&app, NAME_PAGE, &admin, &name("0", typed)).await?;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(html.contains(message) && html.contains(typed), "{html}");
-        assert!(html.contains(r#"aria-invalid="true" aria-describedby="aide-nom reglage-erreur""#), "{html}");
+        assert!(html.contains(r#"aria-invalid="true" aria-describedby="aide-nom reglage-erreur-nom""#), "{html}");
     }
     assert_eq!(post_form(&app, NAME_PAGE, &admin, &name("0", "Premier")).await?.0, StatusCode::OK);
     let (_, html) = post_form(&app, NAME_PAGE, &admin, &name("1", "Premier")).await?;
@@ -500,5 +500,61 @@ fn ac_p2_t35_every_page_asks_for_the_chosen_name() -> R {
         }
     }
     assert!(seen > 10, "{seen}");
+    Ok(())
+}
+
+/// AC-ADMIN-1-7 : le fuseau se choisit dans la liste de la base (D17) ; refusé, celui en vigueur revient.
+#[tokio::test]
+async fn ac_p2_t40_zone_saved_or_explained() -> R {
+    const ZONE: &str = "/admin/organisation/time-zone";
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let zone = |version, name| [("zone_version", version), ("time_zone", name)];
+    let agent = account(&pool, "agent", 1).await?;
+    assert_eq!(post_form(&app, ZONE, &agent, &zone("0", "Europe/Paris")).await?.0, StatusCode::NOT_FOUND);
+    let admin = account(&pool, "admin", 2).await?;
+    let part = |html: &str| -> R<String> {
+        let part = html.split_once(r#"<section id="fuseau">"#).and_then(|(_, rest)| rest.split_once("</section>"));
+        Ok(part.ok_or("partie")?.0.to_owned())
+    };
+    let first = part(&get(&app, PAGE, &admin).await?.2)?;
+    assert!(first.contains(r#"<option value="UTC" selected>UTC</option>"#), "{first}");
+    assert!(first.contains(r#"<option value="America/Los_Angeles">America/Los Angeles</option>"#), "{first}");
+
+    let (status, html) = post_form(&app, ZONE, &admin, &zone("0", "Europe/Paris")).await?;
+    let saved = part(&html)?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(saved.contains("Réglages enregistrés.") && saved.contains(r#"value="Europe/Paris" selected"#), "{saved}");
+    assert!(saved.contains(r#"name="zone_version" value="1""#), "{saved}");
+    assert_eq!(saved.matches(" selected").count(), 1);
+    assert!(get(&app, "/admin", &admin).await?.2.contains("Europe/Paris"));
+    assert!(part(&post_form(&app, ZONE, &admin, &zone("1", "Europe/Paris")).await?.1)?.contains("Aucun changement"));
+
+    for (seen, bad) in [("1", "Mars/Olympus"), ("1", "a b"), ("0", "")] {
+        let (status, html) = post_form(&app, ZONE, &admin, &zone(seen, bad)).await?;
+        let refused = part(&html)?;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+        assert!(refused.contains("choisissez un fuseau") && refused.contains(r#"aria-invalid="true""#), "{refused}");
+        assert_eq!(refused.matches("reglage-erreur-fuseau").count(), 2, "le champ dit son erreur : {refused}");
+        assert!(refused.contains(r#"value="Europe/Paris" selected"#), "{refused}");
+        assert!(
+            refused.contains(&format!(r#"name="zone_version" value="{seen}""#)),
+            "périmée, elle le reste : {refused}"
+        );
+    }
+    // Sans version, la page est tenue pour périmée.
+    let unseen = post_form(&app, ZONE, &admin, &[("time_zone", "UTC")]).await?;
+    assert_eq!(unseen.0, StatusCode::CONFLICT);
+    let (status, html) = post_form(&app, ZONE, &admin, &zone("0", "UTC")).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(part(&html)?.contains(r#"value="Europe/Paris" selected"#), "{html}");
+    for language in ["en", "ar"] {
+        let html = get(&app, PAGE, &format!("{admin}; __Host-waqf-lang={language}")).await?.2;
+        assert!(!html.contains("org-zone"), "{language}");
+    }
+    // Un fuseau que la base ne propose pas (ou plus) reste montré.
+    sqlx::query("UPDATE service_settings SET time_zone = 'Europe/Ancienne'").execute(&pool).await?;
+    let old = part(&get(&app, PAGE, &admin).await?.2)?;
+    assert!(old.contains("<option value=\"Europe/Ancienne\" selected>Europe/Ancienne</option>"), "{old}");
     Ok(())
 }

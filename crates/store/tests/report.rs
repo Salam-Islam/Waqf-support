@@ -735,3 +735,91 @@ async fn ac_p2_t6c_exchanges_candidates_and_load() -> R {
     assert_eq!(last.load.get(&Slot { day: 0, band: 1 }), Some(&20));
     Ok(())
 }
+
+/// AC-ADMIN-1-7 : les semaines commencent le lundi à 0 h du fuseau réglé, changement d'heure compris, et chaque lecture range
+/// ses faits dans ces semaines.
+#[tokio::test]
+async fn ac_p2_t40_weeks_follow_the_organisation_zone() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    // À Paris, la semaine du 19 octobre 2026 finit une heure plus tard que 7 jours (heure d'hiver le 25).
+    let (start, end) = (M - 49 * DAY - 2 * HOUR, M - 42 * DAY - HOUR);
+    let now = Timestamp::from_unix_micros(end + HOUR / 2)?;
+    let utc = report::period(&pool, now, 2).await?;
+    assert_eq!(utc, Period::ending_before(now, 2)?, "sans réglage, en UTC");
+    assert_eq!(utc.end_micros(), M - 49 * DAY, "encore dimanche en UTC");
+    sqlx::query("UPDATE service_settings SET time_zone = 'Europe/Paris'").execute(&pool).await?;
+    let paris = report::period(&pool, now, 2).await?;
+    assert_eq!(paris.zone().as_str(), "Europe/Paris");
+    assert_eq!(paris.starts(2), [start - 7 * DAY, start, end]);
+    assert_eq!(report::period(&pool, Timestamp::from_unix_micros(end - 1)?, 2).await?.end_micros(), start);
+    let east = "UPDATE service_settings SET time_zone = 'Pacific/Kiritimati'";
+    sqlx::query(east).execute(&pool).await?;
+    assert_eq!(report::period(&pool, now, 1).await?.end_micros(), M - 42 * DAY - 14 * HOUR);
+    // Demi-heure d'écart, sans heure d'été.
+    sqlx::query("UPDATE service_settings SET time_zone = 'Asia/Kolkata'").execute(&pool).await?;
+    assert_eq!(report::period(&pool, now, 1).await?.end_micros(), M - 42 * DAY - 5 * HOUR - HOUR / 2);
+    // Heure d'été le dimanche 29 mars 2026 : 167 heures.
+    sqlx::query("UPDATE service_settings SET time_zone = 'Europe/Paris'").execute(&pool).await?;
+    let spring = report::period(&pool, Timestamp::from_unix_micros(M - 252 * DAY)?, 1).await?;
+    assert_eq!(spring.starts(1), [M - 259 * DAY - HOUR, M - 252 * DAY - 2 * HOUR]);
+    sqlx::query("UPDATE service_settings SET time_zone = 'Europe/Ancienne'").execute(&pool).await?;
+    assert_eq!(report::period(&pool, now, 2).await?, utc, "inconnu de la base : en UTC, et dit tel");
+
+    // Cinq à la dernière microseconde de la semaine, six à la première, sept juste avant.
+    let zoe = account(&pool, "Zoé", "agent", false).await?;
+    let ro = ro(&pool).await?;
+    for (at, count) in [(end - 1, 5), (start, 6), (start - 1, 7)] {
+        for n in 0..count {
+            let id = conv(&pool, at, "email", false, None).await?;
+            let message = format!("0190a8f0-0000-7000-8000-0000000000{n:02}");
+            let queued = serde_json::json!({ "author_id": zoe, "message_id": message });
+            fact(&pool, &id, at, "PublicReplyQueued", queued).await?;
+            fact(&pool, &id, at, "PublicReplySent", serde_json::json!({ "message_id": message })).await?;
+        }
+    }
+    // La tendance va jusqu'à 13 semaines avant chaque semaine : à la première microseconde, et juste avant.
+    conv(&pool, start - 14 * DAY, "email", false, None).await?;
+    let first_trend = start - (1 + 13) * 7 * DAY;
+    conv(&pool, first_trend, "email", false, None).await?;
+    conv(&pool, first_trend - 1, "email", false, None).await?;
+    let weeks = report::weekly(&ro, &paris, &SlaPolicy::default()).await?;
+    assert_eq!(weeks.iter().map(|w| w.received.total).collect::<Vec<_>>(), [7, 11]);
+    let before: Vec<_> = weeks.iter().map(|w| w.received.previous_weeks_total).collect();
+    assert_eq!(before, [2, 8], "la première microseconde sort de la tendance une semaine plus tard");
+    let open: Vec<_> = weeks.iter().map(|w| (w.stock.open_under_3_days, w.stock.open_over_7_days)).collect();
+    assert_eq!(open, [(7, 3), (5, 16)], "encore ouvertes à la fin de chaque semaine");
+    let replies: Vec<_> = report::agents(&ro, &cap(Role::Admin, None)?, &paris).await?;
+    let replies: Vec<_> = replies.iter().flat_map(|a| a.weeks.iter().map(|w| w.replies)).collect();
+    assert_eq!(replies, [Some(7), Some(11)]);
+    let viewer = can_see_reports(&testkit::active_principal(AgentId::parse(&zoe)?, Role::Viewer)?)?;
+    let (weeks, _) = report::improve(&ro, &viewer, &paris).await?;
+    let load: Vec<_> = weeks.iter().map(|w| w.load.clone()).collect();
+    let slot = |day, band| Slot { day, band };
+    assert_eq!(load.first().and_then(|l| l.get(&slot(6, 5))), Some(&7), "dimanche 23 h 59, heure d'été");
+    assert_eq!(load.last().and_then(|l| l.get(&slot(0, 0))), Some(&6), "lundi 0 h, heure d'été");
+    assert_eq!(load.last().and_then(|l| l.get(&slot(6, 5))), Some(&5), "dimanche 23 h 59, heure d'hiver");
+    for (title, at) in [("Premiere", start - 1), ("Seconde", start)] {
+        sqlx::query(
+            "WITH r AS (INSERT INTO responses (title, scope, owner_id, verified_at, created_at, source_lang)
+                        VALUES ($1, 'public', $2::uuid, now(), now(), 'fr') RETURNING id)
+             INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, at)
+             SELECT (SELECT id FROM conversations LIMIT 1), 'ResponseInserted',
+                    jsonb_build_object('response_id', r.id::text, 'language', 'fr'), 'agent',
+                    'epoch'::timestamptz + $3 * interval '1 microsecond'
+             FROM r, generate_series(1, 5)",
+        )
+        .bind(title)
+        .bind(&zoe)
+        .bind(at)
+        .execute(&pool)
+        .await?;
+    }
+    let used = report::responses(&ro, &viewer, &paris).await?;
+    let used: Vec<_> = used.iter().map(|r| r.weeks.clone()).collect();
+    assert_eq!(used, [[Some(5), None], [None, Some(5)]]);
+    // Toute autre erreur de la base reste une erreur : jamais des chiffres en UTC à la place.
+    sqlx::query("ALTER TABLE service_settings RENAME COLUMN time_zone TO ailleurs").execute(&pool).await?;
+    let broken = report::period(&pool, now, 2).await;
+    assert!(matches!(broken, Err(ReportError::Db(_))), "{broken:?}");
+    Ok(())
+}

@@ -584,15 +584,45 @@ async fn ac_p2_t6c_priority_two_tables_shown_and_exported() -> R {
     let (_, viewer) = signed_in(&pool, "Lina", "viewer").await?;
     requests(&pool, 6, M + HOUR, "email", None, Some(&id)).await?;
     let load = rows(&app, "?table=load&weeks=4", &viewer).await?;
-    assert_eq!((load.len(), load[1][0].as_str(), load[1][4].as_str()), (43, "lundi 00-04 h UTC", "6"));
-    assert_eq!(load[2][0], "lundi 04-08 h UTC");
+    assert_eq!((load.len(), load[1][0].as_str(), load[1][4].as_str()), (43, "lundi 00-04 h", "6"));
+    assert_eq!(load[2][0], "lundi 04-08 h");
     let exchanges = rows(&app, "?table=exchanges&weeks=4", &viewer).await?;
     assert_eq!((exchanges[1][4].as_str(), exchanges[1][3].as_str()), ("0", "moins de 5"));
     assert_eq!(exchanges[1][0], "Non renseigné");
-    assert_eq!((load[0][0].as_str(), exchanges[0][0].as_str()), ("Jour et heure", "Thème"));
+    assert_eq!((load[0][0].as_str(), exchanges[0][0].as_str()), ("Jour et heure (UTC)", "Thème"));
     assert_eq!(rows(&app, "?table=automation&weeks=4", &viewer).await?.len(), 1);
     let page = open(&app, "/reports", &viewer, "fr").await?.2;
-    assert_eq!(screen(&page, "load")?[1][..2], ["lundi 00-04 h UTC".to_owned(), "6".to_owned()]);
+    assert_eq!(screen(&page, "load")?[1][..2], ["lundi 00-04 h".to_owned(), "6".to_owned()]);
     assert!(page.contains("id=\"exchanges\"") && page.contains("id=\"automation\""));
+    Ok(())
+}
+
+/// AC-ADMIN-1-7 : les semaines et la charge suivent le fuseau de l'organisation, nommé à l'écran et dans l'export.
+#[tokio::test]
+async fn ac_p2_t40_reports_follow_the_time_zone() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true).await?;
+    let (_, viewer) = signed_in(&pool, "Lina", "viewer").await?;
+    // Dimanche 23 h 30 UTC ; à Paris, lundi 0 h 30 ; à Los Angeles, dimanche 15 h 30.
+    requests(&pool, 6, M - HOUR / 2, "email", None, None).await?;
+    for (zone, shown, slot) in [
+        ("UTC", "UTC", "dimanche 20-24 h"),
+        ("Europe/Paris", "Europe/Paris", "lundi 00-04 h"),
+        ("America/Los_Angeles", "America/Los Angeles", "dimanche 12-16 h"),
+    ] {
+        sqlx::query("UPDATE service_settings SET time_zone = $1").bind(zone).execute(&pool).await?;
+        let load = rows(&app, "?table=load&weeks=4", &viewer).await?;
+        assert_eq!(load[0][0], format!("Jour et heure ({shown})"));
+        let line = load.iter().find(|row| row[1..].iter().any(|cell| cell == "6")).ok_or("charge")?;
+        let week = if zone == "Europe/Paris" { 4 } else { 3 };
+        assert_eq!((line[0].as_str(), line[week].as_str()), (slot, "6"), "{zone}");
+        assert_eq!(load[0][4], "2026-12-07", "{zone} : le lundi, tel qu'il s'écrit là-bas");
+        let page = open(&app, "/reports", &viewer, "fr").await?.2;
+        assert!(page.contains(&format!("({shown})")), "{zone} : {page}");
+    }
+    // Réglage illisible : une erreur, jamais une page vide.
+    sqlx::query("ALTER TABLE service_settings RENAME COLUMN time_zone TO ailleurs").execute(&pool).await?;
+    assert_eq!(status(&app, "?table=load", &viewer).await?, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(open(&app, "/reports", &viewer, "fr").await?.0, StatusCode::INTERNAL_SERVER_ERROR);
     Ok(())
 }

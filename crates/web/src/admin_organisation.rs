@@ -11,19 +11,23 @@ use domain::authz::{Principal, can_change_settings};
 use domain::display_name::DisplayNameError;
 use domain::limits;
 use domain::organisation::{Organisation, OrganisationError, Typed};
+use domain::time_zone::TimeZone;
 use domain::tool_name::ToolName;
 use store::conversation::RepoError;
-use store::service_settings::{SaveError, Saved, organisation, save_organisation, save_tool_name, tool_name};
+use store::service_settings::{
+    SaveError, Saved, organisation, save_organisation, save_time_zone, save_tool_name, time_zone, tool_name,
+};
 
 use crate::admin_settings::{field, internal};
 use crate::inbox::Nav;
 use crate::session::Signed;
 use crate::{AppState, assets, i18n, privacy_page, render, with_nav};
 
-/// Les deux formulaires de la page. Un enregistrement ne remplace que le sien : la saisie de l'autre reste.
+/// Les trois formulaires de la page. Un enregistrement ne remplace que le sien : la saisie de l'autre reste.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Part {
     Name,
+    Zone,
     Policy,
 }
 
@@ -37,6 +41,8 @@ enum Notice {
     /// Le champ refusé, et pourquoi.
     Wrong(&'static str, OrganisationError),
     WrongName(DisplayNameError),
+    /// Fuseau illisible ou inconnu de la base.
+    WrongZone,
 }
 
 impl Notice {
@@ -46,6 +52,7 @@ impl Notice {
             Self::Unchanged => tr.msg("settings-unchanged"),
             Self::Stale => tr.msg("settings-stale"),
             Self::Needed => tr.msg("org-needed"),
+            Self::WrongZone => tr.msg("org-zone-unknown"),
             Self::WrongName(DisplayNameError::TooLong) => tr.with("org-long", tr.msg("tool-name")),
             Self::WrongName(_) => tr.with("settings-signature-forbidden", tr.msg("tool-name")),
             Self::Wrong(name, error) => {
@@ -70,6 +77,7 @@ impl Notice {
         match self {
             Self::Wrong(name, _) => name == field,
             Self::WrongName(_) => field == "tool_name",
+            Self::WrongZone => field == "time_zone",
             _ => false,
         }
     }
@@ -86,6 +94,9 @@ struct Page<'a> {
     typed: Typed,
     tool_version: i64,
     tool_name: String,
+    zone_version: i64,
+    zone: TimeZone,
+    zones: Vec<String>,
     /// Adresse de la politique, quand elle est en ligne.
     online: Option<String>,
 }
@@ -105,6 +116,8 @@ impl Page<'_> {
 enum Draft {
     Organisation(i64, Typed),
     Name(i64, String),
+    /// Le fuseau refusé n'est pas dans la liste : celui en vigueur revient.
+    Zone(i64),
 }
 
 /// `draft` : montré à la place de ce qui est en base.
@@ -119,12 +132,18 @@ async fn show(
     let read = async {
         let mut conn = state.pool.acquire().await?;
         let stored = organisation(&mut conn).await?;
-        Ok::<_, RepoError>((stored, tool_name(&mut *conn).await?))
+        let (name, zone) = (tool_name(&mut *conn).await?, time_zone(&mut *conn).await?);
+        drop(conn);
+        Ok::<_, RepoError>((stored, name, zone, store::notices::time_zones(&state.pool).await?))
     };
-    let (stored, (name, tool_version)) = match read.await {
+    let (stored, (name, tool_version), (zone, mut zone_version), mut zones) = match read.await {
         Ok(stored) => stored,
         Err(error) => return internal(&error),
     };
+    // Celui en vigueur reste montré, même si la base ne le propose plus.
+    if !zones.iter().any(|name| name == zone.as_str()) {
+        zones.insert(0, zone.as_str().to_owned());
+    }
     let online = stored.organisation.is_some();
     let current = stored.organisation.as_ref().map(Organisation::typed).unwrap_or_default();
     let (mut version, mut typed) = (stored.version, current);
@@ -132,11 +151,25 @@ async fn show(
     match draft {
         Some(Draft::Organisation(seen, draft)) => (version, typed) = (seen, draft),
         Some(Draft::Name(seen, draft)) => (tool_version, tool_name) = (seen, draft),
+        Some(Draft::Zone(seen)) => zone_version = seen,
         None => {}
     }
     let mut res = with_nav(state, headers, principal, "/admin/organisation", |tr, csrf_token, nav| {
         let online = online.then(|| privacy_page::address(tr.lang()));
-        render(&Page { tr, nav, csrf_token, notice, version, typed, tool_version, tool_name, online })
+        render(&Page {
+            tr,
+            nav,
+            csrf_token,
+            notice,
+            version,
+            typed,
+            tool_version,
+            tool_name,
+            zone_version,
+            zone,
+            zones,
+            online,
+        })
     })
     .await;
     if res.status().is_success() {
@@ -238,4 +271,27 @@ pub(crate) async fn save_name(
         save_tool_name(&mut conn, &cap, &state.service, new, seen).await
     };
     outcome(&state, &headers, &principal, Part::Name, saved.await).await
+}
+
+/// `POST /admin/organisation/time-zone` : le fuseau des chiffres de l'équipe (P2-T40a).
+pub(crate) async fn save_zone(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    form: Bytes,
+) -> Response {
+    let Ok(cap) = can_change_settings(&principal) else { return StatusCode::NOT_FOUND.into_response() };
+    let seen = field(&form, "zone_version").parse().unwrap_or(-1);
+    let saved = async {
+        let new = TimeZone::parse(&field(&form, "time_zone")).map_err(|_| SaveError::Zone)?;
+        let mut conn = state.pool.acquire().await?;
+        save_time_zone(&mut conn, &cap, &new, seen).await
+    };
+    match saved.await {
+        Err(SaveError::Zone) => {
+            let (code, notice) = (StatusCode::UNPROCESSABLE_ENTITY, Some((Part::Zone, Notice::WrongZone)));
+            show(&state, &headers, &principal, code, notice, Some(Draft::Zone(seen))).await
+        }
+        saved => outcome(&state, &headers, &principal, Part::Zone, saved).await,
+    }
 }
