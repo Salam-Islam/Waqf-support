@@ -148,8 +148,16 @@ where
         }
         Err(failure) => failure,
     };
-    let retry = failure.retry_after(claimed.attempts);
     tracing::warn!(code = %failure.error_code(), attempts = claimed.attempts, "envoi d'une annonce échoué");
+    // Refus temporaire (4xx) d'un avis de demande : il attend comme pendant une panne, le barème continue à son dernier
+    // délai (P2-T40a, AC-NOTIF-7) ; seul son âge le borne. Les autres annonces gardent leurs cinq tentatives.
+    if matches!(failure, SendFailure::Transient { .. }) && Notice::FOR_AGENT.contains(&claimed.notice) {
+        // `release` borne le compte rendu : la tentative suivante a toujours un délai.
+        let delay = failure.retry_after(claimed.attempts).unwrap_or_default();
+        notices::release(pool, &cap, &claimed, &failure.error_code(), delay, Some(claimed.attempts), now).await?;
+        return Ok(Outcome::Retry);
+    }
+    let retry = failure.retry_after(claimed.attempts);
     notices::finish_failed(pool, &cap, &claimed, &failure.error_code(), retry, now).await?;
     Ok(if retry.is_some() { Outcome::Retry } else { Outcome::Failed })
 }
@@ -172,10 +180,11 @@ fn prepare(
     let number = |n: i64| Some(ConversationNumber::new(u64::try_from(n).ok()?).ok()?.to_text(prefix));
     let numbers = |all: &[i64]| all.iter().copied().filter_map(number).collect::<Vec<_>>();
     let conversation = claimed.conversation.and_then(number);
-    let (mentioned, assigned) = (numbers(&claimed.digest.mentioned), numbers(&claimed.digest.assigned));
+    let digest = &claimed.digest;
+    let [mentioned, assigned, failed] = [&digest.mentioned, &digest.assigned, &digest.failed].map(|all| numbers(all));
     let about = match (claimed.notice, conversation.as_deref()) {
         (Notice::Digest, _) => {
-            About::Digest(Digest { mentioned: &mentioned, assigned: &assigned, more: claimed.digest.more })
+            About::Digest(Digest { mentioned: &mentioned, assigned: &assigned, failed: &failed, more: digest.more })
         }
         (_, Some(number)) => About::Request(number),
         (_, None) => About::Nothing,

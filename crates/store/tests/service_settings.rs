@@ -758,15 +758,19 @@ async fn ac_p2_t40_reminders_saved_stale_and_audited() -> R {
     let cap = everyday_cap()?;
     let same = Reminders::default();
     assert_eq!(service_settings::save_reminders(&mut conn, &cap, &live, same, 0).await?, Saved::Unchanged);
-    let new = Reminders::from_values([10, 0, 90, 14])?;
+    let new = Reminders::from_values([10, 0, 90, 14, 72])?;
     let stale = service_settings::save_reminders(&mut conn, &cap, &live, new, 1).await;
     assert!(matches!(stale, Err(SaveError::Stale)), "{stale:?}");
     assert_eq!(service_settings::save_reminders(&mut conn, &cap, &live, new, 0).await?, Saved::Changed);
     live.publish(read);
     assert_eq!(live.get().reminders, new, "servi tout de suite, et une lecture finie après ne l'annule pas");
     let line = |name: &str, from, to| (name.to_owned(), from, to, OWNER.to_owned());
-    let lines =
-        [line("sla_soon_hours", 4, 10), line("article_review_days", 182, 0), line("answer_review_days", 182, 90)];
+    let lines = [
+        line("sla_soon_hours", 4, 10),
+        line("article_review_days", 182, 0),
+        line("answer_review_days", 182, 90),
+        line("notice_keep_hours", 0, 72),
+    ];
     assert_eq!(logged(&pool).await?, lines);
     // Le quotidien s'enregistre sans toucher aux rappels.
     let day = Everyday::from_values(DAY)?;
@@ -775,7 +779,8 @@ async fn ac_p2_t40_reminders_saved_stale_and_audited() -> R {
     let read = Live::new(ServiceSettings::default()).reload(&pool).await?;
     assert_eq!((read.settings.reminders, read.versions, read.reminders_version), (new, (1, 0), 1));
 
-    let columns = ["sla_soon_hours", "article_review_days", "answer_review_days", "translation_late_days"];
+    let columns =
+        ["sla_soon_hours", "article_review_days", "answer_review_days", "translation_late_days", "notice_keep_hours"];
     for ((i, field), column) in Reminders::FIELDS.iter().enumerate().zip(columns) {
         assert_eq!(field.name, column);
         for value in [0, 1, field.min - 1, field.min, field.max, field.max + 1] {

@@ -240,6 +240,7 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
                     tr.with("hub-languages", known.signatures),
                 ),
                 duration("reply_cancel_secs"),
+                duration("notice_keep_hours"),
                 link(can_reception(principal).is_ok(), "/admin/emails", "admin-emails-title", mail),
                 link(can_reception(principal).is_ok(), "/admin/gaps", "gaps-title", String::new()),
             ],

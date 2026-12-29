@@ -6954,6 +6954,8 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
     await expect(tab.getByRole("status").filter({ hasText: w.saved })).toBeVisible();
     await expect(soon).toHaveValue(String(secs));
     await expect(review).toHaveValue(secs % 2 ? "90" : "");
+    // L'abandon d'un avis en retard est vide au départ : jamais.
+    await expect(tab.locator('input[name="notice_keep_hours"]')).toHaveValue("");
     await expect(cancel).toHaveValue(String(secs));
     // P2-T40a : les durées de pause aussi ; vidée, une durée n'est plus proposée.
     const [last, pauses] = [tab.locator('input[name="pause_5_hours"]'), tab.locator('input[name="pauses_version"]')];

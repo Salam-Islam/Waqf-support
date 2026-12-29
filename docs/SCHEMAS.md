@@ -441,7 +441,7 @@ Précisions que le dessin ne porte pas, pour rester lisible :
 - `Closed` est définitif : un nouveau message ouvre une conversation liée. Dans `Spam`, un message reçu ne change rien.
 
 Toute autre transition est refusée (`InvalidTransition`). État réel : `Timer` est déclenché par la tâche `reveil` (§4), `AutoResolve`
-et `AutoClose` (si la clôture est allumée : `service_settings`, sinon `auto_close = true`) par la tâche `echeances` (§4), chaque minute, au nom du système, jamais avant l'échéance (168 h ou 720 h par défaut, réglables, écoulées depuis le début du statut) ni si un message du contact est entré depuis. Il n'y a plus de traitement
+et `AutoClose` (si la clôture est allumée : `service_settings`, sinon `auto_close = true`) par la tâche `echeances` (§4), chaque minute, au nom du système, jamais avant l'échéance (réglable ; sans réglage à l'écran, 168 h, et 720 h pour la clôture allumée au fichier, écoulées depuis le début du statut) ni si un message du contact est entré depuis. Il n'y a plus de traitement
 particulier des demandes « sensibles » : une étiquette ordinaire suffit (migration `0028`).
 
 ## 8. Écriture d'une décision
@@ -873,6 +873,7 @@ erDiagram
     int article_review_days
     int answer_review_days
     int translation_late_days
+    int notice_keep_hours
     bigint zone_version
     text time_zone
     bigint pauses_version
@@ -1293,7 +1294,7 @@ du registre `contact_erasures` (déclencheur vérifié à la validation), et rie
 la rétention (P2-T8b4, 0095), elle peut marquer purgés un brut traité et reçu depuis 44 jours, et un fichier envoyé d'une demande fermée depuis 89 jours : d'autres déclencheurs refusent le reste. D'une boîte mail, elle n'écrit que
 les curseurs de relève et le mode d'envoi (`send_mode`, P2-T10a, changé par la seule commande du serveur `mailbox-send-mode`). Avec son rôle d'écriture
 elle ne peut pas non plus le lire : la tâche `empreinte_audit` ouvre pour cela une seconde connexion, en `app_ro`.
-Fonctions qu'elle peut exécuter (`EXECUTE`, retiré à `PUBLIC`) : `audit.audit_append` (0003), `agent_invitation_acceptable` (0006), `session_usable` (0007), `search_normalize` (0062) et `conversation_sla` (0090, échéances SLA de l'inbox, P2-T4c1).
+Fonctions qu'elle peut exécuter (`EXECUTE`, retiré à `PUBLIC`) : `audit.audit_append` (0003), `agent_invitation_acceptable` (0006), `session_usable` (0007), `search_normalize` (0062), `request_notice_useful`, `digest_requests` et `notice_still_useful` (0170, un avis de demande sert-il encore) et `conversation_sla` (0090, échéances SLA de l'inbox, P2-T4c1).
 
 ## 11. De la PR au serveur
 

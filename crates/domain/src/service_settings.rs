@@ -114,9 +114,10 @@ fn days_before(now: Timestamp, days: u32) -> Option<Timestamp> {
 }
 
 /// Quand l'outil signale qu'il est temps d'agir (P2-T40a, quotidien) : seuil « bientôt en retard », relecture des articles et
-/// des réponses types que le bot cite, traduction en retard depuis longtemps.
+/// des réponses types que le bot cite, traduction en retard depuis longtemps ; et combien de temps un avis de demande qui n'a pas
+/// pu partir est gardé (P2-T40a).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Reminders([u32; 4]);
+pub struct Reminders([u32; 5]);
 
 impl Default for Reminders {
     fn default() -> Self {
@@ -125,20 +126,21 @@ impl Default for Reminders {
 }
 
 impl Reminders {
-    pub const FIELDS: [Field; 4] = [
+    pub const FIELDS: [Field; 5] = [
         Field::new("sla_soon_hours", 1, 168, 4),
         Field::or_never("article_review_days", 30, 1_096, 182),
         Field::or_never("answer_review_days", 30, 1_096, 182),
         Field::new("translation_late_days", 1, 366, 14),
+        Field::or_never("notice_keep_hours", 24, limits::AUTO_DELAY_MAX_HOURS, 0),
     ];
 
-    pub fn from_values(values: [u32; 4]) -> Result<Self, SettingError> {
+    pub fn from_values(values: [u32; 5]) -> Result<Self, SettingError> {
         Self::FIELDS.iter().zip(values).try_for_each(|(field, value)| field.check(value))?;
         Ok(Self(values))
     }
 
     #[must_use]
-    pub fn values(self) -> [u32; 4] {
+    pub fn values(self) -> [u32; 5] {
         self.0
     }
 
@@ -165,7 +167,7 @@ impl Reminders {
     /// Le même délai, pour une réponse type que le bot cite.
     #[must_use]
     pub fn answer_days(self) -> u32 {
-        let [_, _, days, _] = self.0;
+        let [_, _, days, ..] = self.0;
         days
     }
 
@@ -178,7 +180,7 @@ impl Reminders {
     /// Jours de retard au-delà desquels une traduction est dite en retard depuis longtemps.
     #[must_use]
     pub fn translation_days(self) -> u32 {
-        let [.., days] = self.0;
+        let [.., days, _] = self.0;
         days
     }
 
@@ -229,13 +231,14 @@ impl Everyday {
 }
 
 /// Ce qui ne revient pas : clôture automatique (heures après la résolution), copie brute des emails (jours après la
-/// réception), fichiers envoyés (jours après la clôture). 0 : jamais. Durées conseillées : SECURITY §7.
+/// réception), fichiers envoyés (jours après la clôture). 0 : jamais, la valeur conseillée pour la clôture (choix du
+/// propriétaire). Durées de conservation conseillées : SECURITY §7.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Lasting([u32; 3]);
 
 impl Lasting {
     pub const FIELDS: [Field; 3] = [
-        Field::or_never("auto_close_hours", limits::AUTO_CLOSE_MIN_HOURS, limits::AUTO_DELAY_MAX_HOURS, 720),
+        Field::or_never("auto_close_hours", limits::AUTO_CLOSE_MIN_HOURS, limits::AUTO_DELAY_MAX_HOURS, 0),
         Field::or_never("raw_days", limits::RAW_RETENTION_MIN_DAYS, limits::RETENTION_MAX_DAYS, 90),
         Field::or_never("sent_file_days", limits::SENT_FILE_RETENTION_MIN_DAYS, limits::RETENTION_MAX_DAYS, 365),
     ];

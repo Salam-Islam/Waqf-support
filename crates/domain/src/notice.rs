@@ -102,7 +102,7 @@ impl Notice {
         [Self::Mentioned, Self::Assigned, Self::ReplyFailed, Self::SlaWarning, Self::Digest];
 
     /// Celles que le résumé quotidien réunit (P2-T12d). Une réponse en échec ou un délai proche demande d'agir : jamais réunis.
-    /// Elles restent vraies plus longtemps (revérifiées à l'envoi) : `NOTICE_GROUPED_MAX_AGE`.
+    /// Gardées au moins `NOTICE_LATE_AFTER` (revérifiées à l'envoi). Après une longue panne, tout avis de demande est réuni.
     pub const GROUPED: [Self; 2] = [Self::Mentioned, Self::Assigned];
 
     /// Nom dans la charge utile de l'outbox.

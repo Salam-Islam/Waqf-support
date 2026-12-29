@@ -236,6 +236,56 @@ async fn ac_p5_t14_team_notice_failures() -> TestResult {
     Ok(())
 }
 
+/// Un serveur qui refuse « pour l'instant » pendant des jours (boîte pleine, 421) ne fait pas perdre un avis de demande ; une
+/// alerte de l'équipe, elle, garde ses cinq tentatives.
+#[tokio::test]
+async fn ac_p2_t40_temporary_refusals_never_lose_a_request_notice() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool, true).await?;
+    digest_due(&pool).await?;
+    sqlx::query("UPDATE agents SET digest_at = NULL, digest_zone = NULL").execute(&pool).await?;
+    let mut now = T0 + 2_000_000;
+    let mut waits = Vec::new();
+    for attempt in 1..=8 {
+        let fake =
+            Fake::new(vec![Err(SendFailure::Transient { code: Some(if attempt % 2 == 0 { 421 } else { 452 }) })]);
+        let at = Timestamp::from_unix_micros(now)?;
+        let end = jobs::notices::run_once(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), at).await?;
+        assert_eq!((end, fake.calls().len()), (Outcome::Retry, 1), "essai {attempt}");
+        let next: i64 = sqlx::query_scalar(
+            "SELECT (extract(epoch FROM next_attempt_at) * 1000000)::bigint FROM outbox WHERE dead_at IS NULL AND cancelled_at IS NULL",
+        )
+        .fetch_one(&pool)
+        .await?;
+        waits.push((next - now) / 60_000_000);
+        now = next;
+    }
+    assert_eq!(waits, [1, 5, 15, 60, 60, 60, 60, 60]);
+    let fake = Fake::new(Vec::new());
+    let at = Timestamp::from_unix_micros(now)?;
+    assert_eq!(jobs::notices::run_once(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), at).await?, Outcome::Sent);
+    // Un refus définitif, lui, clôt l'avis : le redemander chaque heure n'y changerait rien.
+    sqlx::query("UPDATE outbox SET sent_at = NULL, attempts = 0, send_error = NULL").execute(&pool).await?;
+    let fake = Fake::new(vec![Err(SendFailure::Permanent { code: Some(550) })]);
+    let end = jobs::notices::run_once(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), at).await?;
+    let dead: bool = sqlx::query_scalar("SELECT dead_at IS NOT NULL FROM outbox").fetch_one(&pool).await?;
+    assert_eq!((end, dead), (Outcome::Failed, true));
+    // Une alerte de l'équipe garde ses cinq tentatives.
+    sqlx::query("DELETE FROM outbox").execute(&pool).await?;
+    change(&pool).await?;
+    sqlx::query("DELETE FROM outbox WHERE payload->>'agent_id' <> $1").bind(ADMIN).execute(&pool).await?;
+    let mut now = T0 + 1_000_000;
+    let mut ends = Vec::new();
+    for _ in 1..=5 {
+        let fake = Fake::new(vec![Err(SendFailure::Transient { code: Some(452) })]);
+        let at = Timestamp::from_unix_micros(now)?;
+        ends.push(jobs::notices::run_once(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), at).await?);
+        now += 3_600_000_000;
+    }
+    assert_eq!(ends, [Outcome::Retry, Outcome::Retry, Outcome::Retry, Outcome::Retry, Outcome::Failed]);
+    Ok(())
+}
+
 /// Audit du 22 déc. 2026 (T2) : le vrai expéditeur, face à un serveur éteint 23 heures. Aucune annonce n'est close, et
 /// toutes partent au retour du serveur.
 #[tokio::test]
@@ -360,6 +410,17 @@ async fn ac_p1_t10_mention_and_assignment_emailed() -> TestResult {
     .fetch_one(&pool)
     .await?;
     sqlx::query(
+        "WITH c AS (INSERT INTO conversations (number, contact_id, channel, status, status_since)
+                    SELECT 42, id, 'email', 'open', now() FROM contacts RETURNING id),
+              note AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+                       SELECT id, 'internal_note', $1::uuid, 'x', 'none' FROM c RETURNING id, conversation_id)
+         INSERT INTO note_mentions (message_id, agent_id, conversation_id) SELECT id, $2::uuid, conversation_id FROM note",
+    )
+    .bind(ADMIN)
+    .bind(AGENT)
+    .execute(&pool)
+    .await?;
+    sqlx::query(
         "INSERT INTO outbox (kind, idempotency_key, payload) VALUES
            ('notify_agent', 'm:1', jsonb_build_object('template', 'conversation_mentioned', 'agent_id', $1::text,
                                                       'about', $1::text, 'at_us', $3::bigint, 'conversation', 42)),
@@ -395,7 +456,7 @@ async fn ac_p1_t10_mention_and_assignment_emailed() -> TestResult {
     // Une annonce sans numéro de demande ne part pas : elle n'aurait pas de lien.
     sqlx::query(
         "INSERT INTO outbox (kind, idempotency_key, payload) VALUES
-           ('notify_agent', 'm:2', jsonb_build_object('template', 'conversation_mentioned', 'agent_id', $1::text,
+           ('notify_agent', 'm:2', jsonb_build_object('template', 'conversation_reply_failed', 'agent_id', $1::text,
                                                       'about', $1::text, 'at_us', $2::bigint))",
     )
     .bind(AGENT)
@@ -564,7 +625,7 @@ async fn ac_p2_t12_broken_digest_never_holds_a_security_alert() -> TestResult {
     seed(&pool, true).await?;
     digest_due(&pool).await?;
     sqlx::raw_sql(
-        "ALTER TABLE note_mentions RENAME TO note_mentions_away;
+        "ALTER TABLE outbox ADD CONSTRAINT no_digest CHECK (payload->>'template' IS DISTINCT FROM 'conversation_digest');
          INSERT INTO outbox (kind, idempotency_key, payload) SELECT 'notify_agent', 'agent_login:1',
            jsonb_build_object('template', 'agent_login', 'agent_id', id::text, 'about', id::text, 'at_us', 1796205600000000)
          FROM agents WHERE email = 'zaynab@example.org'",

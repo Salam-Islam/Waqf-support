@@ -146,7 +146,11 @@ async fn ac_p2_t37_page_counts_what_waits_and_what_lacks() -> R {
     )
     .execute(&pool)
     .await?;
-    assert_eq!(service_settings::waiting(&pool, now).await?, Waiting { replies: 1, notices: 3 });
+    // Sans réglage, un avis de demande attend toujours ; réglé, une mention ou une assignation tient 48 heures au moins.
+    for (hours, notices) in [(0, 4), (24, 3), (49, 3), (50, 4)] {
+        sqlx::query("UPDATE service_settings SET notice_keep_hours = $1").bind(hours).execute(&pool).await?;
+        assert_eq!(service_settings::waiting(&pool, now).await?, Waiting { replies: 1, notices }, "{hours}");
+    }
     let gap = |address: &str, no_acks, no_check| Gaps { address: address.to_owned(), no_acks, no_check };
     assert_eq!(mailboxes::gaps(&pool).await?, [gap("a@example.org", false, true), gap("b@example.org", true, false)]);
     Ok(())
