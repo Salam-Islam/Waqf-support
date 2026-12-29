@@ -1,4 +1,4 @@
-//! Livraison du staging en une commande (P2-T22k) : `deploy/staging/release.sh` sur un faux serveur (dossier jetable,
+//! Livraison du staging en une commande (P2-T22k) : `deploy/stack/release.sh` sur un faux serveur (dossier jetable,
 //! `WAQF_PREFIX`) et `deploy/release-info.sh` avec un faux `gh` et un vrai dépôt git jetable. Sans réseau ni Docker.
 
 use std::error::Error;
@@ -35,7 +35,7 @@ impl Sandbox {
         let dir = std::env::temp_dir().join(format!("waqf-release-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let this = Self(dir);
-        for d in ["bin", "server/srv/waqf/staging", "server/srv/waqf/state", "server/srv/extra-sites"] {
+        for d in ["bin", "server/srv/waqf/stack", "server/srv/waqf/state", "server/srv/extra-sites"] {
             fs::create_dir_all(this.0.join(d))?;
         }
         for d in ["server/usr/local/sbin", "server/etc/systemd/system"] {
@@ -43,7 +43,7 @@ impl Sandbox {
         }
         let archive = this.archive();
         fs::create_dir_all(archive.join("initdb"))?;
-        let staging = repo().join("deploy/staging");
+        let staging = repo().join("deploy/stack");
         for f in ["release.sh", "waqf-egress.sh", "waqf-egress.service", "waqf-backup.timer"] {
             fs::copy(staging.join(f), archive.join(f))?;
         }
@@ -71,7 +71,7 @@ impl Sandbox {
         fs::write(target.join("config.local.toml"), "local\n")?;
         let state = this.0.join("server/srv/waqf/state");
         fs::write(
-            target.join("staging.env"),
+            target.join("waqf.env"),
             format!("WAQF_DOMAIN=staging.example.org\nWAQF_STATE={}\n", state.display()),
         )?;
         fs::write(state.join("current-digest"), format!("{OLD}\n"))?;
@@ -98,11 +98,11 @@ impl Sandbox {
     }
 
     fn archive(&self) -> PathBuf {
-        self.0.join(format!("Waqf-support-{COMMIT}/deploy/staging"))
+        self.0.join(format!("Waqf-support-{COMMIT}/deploy/stack"))
     }
 
     fn target(&self) -> PathBuf {
-        self.0.join("server/srv/waqf/staging")
+        self.0.join("server/srv/waqf/stack")
     }
 
     fn command(&self, program: &str) -> Command {
@@ -174,7 +174,7 @@ fn ac_p2_t22k_release_copies_deploys_and_proves() -> TestResult {
     assert!(signed < deployed && deployed < watched, "{calls}");
     assert!(calls.lines().any(|l| l.starts_with("sleep ") && l.ends_with(" 60")), "{calls}");
     // La sortie reste lisible sur le serveur si la connexion est coupée.
-    assert!(fs::read_to_string(sandbox.0.join("server/srv/waqf/staging.log"))?.contains("LIVRÉ : "));
+    assert!(fs::read_to_string(sandbox.0.join("server/srv/waqf/stack.log"))?.contains("LIVRÉ : "));
     // Le journal est compté, jamais recopié ; ce que cette commande n'installe pas est signalé.
     assert!(said.contains("1 ERROR, 1 WARN") && !said.contains("secret-du-journal"), "{said}");
     assert!(said.contains("setup-server.sh : waqf-egress.sh waqf-egress.service waqf-backup.timer"), "{said}");
@@ -202,12 +202,12 @@ fn ac_p2_t22k_release_stops_before_writing() -> TestResult {
     assert!(!sandbox.command("bash").arg(&release).arg("latest").output()?.status.success());
     let main = sandbox.0.join("Waqf-support-main");
     fs::rename(sandbox.0.join(format!("Waqf-support-{COMMIT}")), &main)?;
-    let out = sandbox.command("bash").arg(main.join("deploy/staging/release.sh")).arg(DIGEST).output()?;
+    let out = sandbox.command("bash").arg(main.join("deploy/stack/release.sh")).arg(DIGEST).output()?;
     assert!(!out.status.success() && text(&out).contains("commit complet"), "{}", text(&out));
     assert!(sandbox.calls().is_empty(), "{}", sandbox.calls());
     // Une autre livraison en cours.
     let sandbox = Sandbox::new("verrou")?;
-    let lock = sandbox.0.join("server/srv/waqf/staging.lock");
+    let lock = sandbox.0.join("server/srv/waqf/stack.lock");
     let out = sandbox
         .command("flock")
         .arg(lock)
@@ -257,7 +257,7 @@ fn ac_p2_t22k_release_never_announces_a_failure_as_done() -> TestResult {
 
 #[test]
 fn ac_p2_t22k_release_checks_the_same_signer_as_deploy() -> TestResult {
-    let read = |name: &str| fs::read_to_string(repo().join("deploy/staging").join(name));
+    let read = |name: &str| fs::read_to_string(repo().join("deploy/stack").join(name));
     let (release, deploy) = (read("release.sh")?, read("deploy.sh")?);
     for constant in ["readonly IMAGE=", "readonly IDENTITY=", "readonly ISSUER="] {
         let line = |s: &str| s.lines().find(|l| l.starts_with(constant)).map(str::to_owned);
@@ -279,10 +279,10 @@ fn release_info(name: &str, env: &[(&str, &str)]) -> Result<Output, Box<dyn Erro
     )?;
     let setup = "set -e
         git init -q -b main origin; cd origin; git config user.email t@example.org; git config user.name t
-        mkdir -p crates/store/migrations crates/store/src deploy/staging
+        mkdir -p crates/store/migrations crates/store/src deploy/stack
         echo 'pub const SUPERUSER_MIGRATIONS: [i64; 2] = [1, '${FAKE_SUPER:-41}'];' > crates/store/src/setup.rs
         touch crates/store/migrations/0041_a.sql; git add .; git commit -qm a
-        touch crates/store/migrations/0050_b.sql deploy/staging/compose.yaml; git add .; git commit -qm b
+        touch crates/store/migrations/0050_b.sql deploy/stack/compose.yaml; git add .; git commit -qm b
         cd ..; git clone -q origin clone; cd clone; bash \"$SCRIPT\" \"$(git rev-parse origin/main~1)\"";
     let out = Command::new("bash")
         .args(["-c", setup])
@@ -301,8 +301,8 @@ fn ac_p2_t22k_release_info_gives_the_exact_command() -> TestResult {
     let said = text(&out);
     assert!(out.status.success(), "{said}");
     assert!(said.contains("Migrations nouvelles : 1\n  0050_b.sql"), "{said}");
-    assert!(said.contains("deploy/staging/compose.yaml"), "{said}");
-    assert!(said.contains(&format!("sudo bash ./*/deploy/staging/release.sh {DIGEST}")), "{said}");
+    assert!(said.contains("deploy/stack/compose.yaml"), "{said}");
+    assert!(said.contains(&format!("sudo bash ./*/deploy/stack/release.sh {DIGEST}")), "{said}");
     // Une PR qui apporte une migration plus grande ne gêne pas.
     let later = [("FAKE_FILE", "crates/store/migrations/0051_c.sql")];
     assert!(release_info("apres", &later)?.status.success());
@@ -318,5 +318,19 @@ fn ac_p2_t22k_release_info_gives_the_exact_command() -> TestResult {
         assert!(!out.status.success() && said.contains(message), "{key} : {said}");
         assert!(!said.contains("sudo bash"), "{key} : commande donnée malgré le refus");
     }
+    Ok(())
+}
+
+/// P2-T50d : sur un serveur aux noms d'avant, `release.sh` n'écrit rien et donne la commande du passage.
+#[test]
+fn ac_p2_t50_release_asks_for_the_rename_first() -> TestResult {
+    let sandbox = Sandbox::new("noms-d-avant")?;
+    fs::create_dir_all(sandbox.0.join("server/srv/waqf/staging"))?;
+    let out = sandbox.run(&[])?;
+    let rename = sandbox.archive().join("rename-stack.sh");
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out).contains(&format!("sudo bash {}", rename.display())), "{}", text(&out));
+    assert!(sandbox.copies()?.is_empty() && sandbox.calls().is_empty(), "{}", sandbox.calls());
+    assert_eq!(sandbox.compose()?, "ancien\n");
     Ok(())
 }

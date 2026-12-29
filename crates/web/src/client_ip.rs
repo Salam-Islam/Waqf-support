@@ -11,7 +11,7 @@ use sha2::Sha256;
 
 use crate::settings::{IpHashKey, PublicOrigin, SettingsError};
 
-/// En-tête posé par Caddy (deploy/staging/Caddyfile).
+/// En-tête posé par Caddy (deploy/stack/Caddyfile).
 pub const CLIENT_IP_HEADER: &str = "x-waqf-client-ip";
 
 /// D'où vient l'IP du client. Pas de valeur par défaut : `client_ip` est exigé dans la configuration.

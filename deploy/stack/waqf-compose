@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Commande `docker compose` à la main sur la pile de staging (P2-T22e, OPERATIONS §2), avec ce que deploy.sh lui donne :
-# variables de staging.env, digest en service (jamais une étiquette), empreintes de config.toml et du Caddyfile, option
-# compose.audit.yaml si la configuration règle `audit_anchor_to`, option compose.send.yaml si staging.env la demande. Sans cela, une commande tapée à la main échoue
+# Commande `docker compose` à la main sur la pile (P2-T22e, OPERATIONS §2), avec ce que deploy.sh lui donne :
+# variables de waqf.env, digest en service (jamais une étiquette), empreintes de config.toml et du Caddyfile, option
+# compose.audit.yaml si la configuration règle `audit_anchor_to`, option compose.send.yaml si waqf.env la demande. Sans cela, une commande tapée à la main échoue
 # (digest manquant) ou recrée un service sans son secret, ou avec une autre empreinte.
 # Usage, depuis n'importe quel dossier : waqf-compose <arguments de docker compose>, par exemple `waqf-compose ps`.
 set -euo pipefail
@@ -16,12 +16,12 @@ die() {
 readonly DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # Le dossier de qui lance peut être fermé à `deploy` (0700) : Docker Compose y échouerait.
 cd "$DIR"
-[[ -r $DIR/staging.env ]] || die "staging.env illisible dans $DIR (écrit par first-deploy.sh)"
+[[ -r $DIR/waqf.env ]] || die "waqf.env illisible dans $DIR (écrit par first-deploy.sh)"
 set -a
 # shellcheck source=/dev/null
-. "$DIR/staging.env"
+. "$DIR/waqf.env"
 set +a
-readonly STATE=${WAQF_STATE:?dossier WAQF_STATE exigé (staging.env)}
+readonly STATE=${WAQF_STATE:?dossier WAQF_STATE exigé (waqf.env)}
 [[ -r $STATE/current-digest ]] || die "aucune version en service : $STATE/current-digest absent"
 digest=$(<"$STATE/current-digest")
 [[ $digest =~ $DIGEST_PATTERN ]] || die "digest en service illisible : $STATE/current-digest"
@@ -37,7 +37,7 @@ fi
 case ${WAQF_SEND_SECRET:-non} in
 oui) files+=(--file "$DIR/compose.send.yaml") ;;
 non) ;;
-*) die "WAQF_SEND_SECRET : « oui » ou « non » attendu (staging.env)" ;;
+*) die "WAQF_SEND_SECRET : « oui » ou « non » attendu (waqf.env)" ;;
 esac
 config_sha=$(sha256sum <"$CONFIG") || die "empreinte de $CONFIG impossible"
 caddyfile_sha=$(sha256sum <"$DIR/Caddyfile") || die "empreinte du Caddyfile impossible"

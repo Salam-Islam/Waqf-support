@@ -118,13 +118,13 @@ Un écran est prévu (P2-T38). En attendant, trois commandes sur le serveur.
 2. Les serveurs de la boîte (remplacez les adresses par les vôtres) :
 
    ```sh
-   sudo -u deploy -H /srv/waqf/staging/waqf-compose exec -T postgres sh -c 'PGPASSWORD=$(cat /run/secrets/migrator_password) psql -v ON_ERROR_STOP=1 -h /run/waqf-pg -U migrator -d waqf' <<'SQL'
+   sudo -u deploy -H /srv/waqf/stack/waqf-compose exec -T postgres sh -c 'PGPASSWORD=$(cat /run/secrets/migrator_password) psql -v ON_ERROR_STOP=1 -h /run/waqf-pg -U migrator -d waqf' <<'SQL'
    INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, enabled)
    VALUES ('support@mon-association.org', 'mon-association.org', 'imap.hebergeur.example', 993, 'smtp.hebergeur.example', 587, 'mailbox-support', true);
    SQL
    ```
 
-3. Redémarrer l'application : `sudo -u deploy -H /srv/waqf/staging/waqf-compose restart app`
+3. Redémarrer l'application : `sudo -u deploy -H /srv/waqf/stack/waqf-compose restart app`
 
 Écrivez à la boîte depuis une autre adresse : le message doit apparaître dans « Libres » en quelques minutes. **Les réponses ne partent pas
 encore** : l'envoi s'allume ensuite, avec un essai, en suivant « Activer l'envoi des réponses » dans [`OPERATIONS.md`](OPERATIONS.md) §2.
@@ -149,6 +149,5 @@ Relancer `install.sh` est sans danger : il reprend une installation interrompue 
 - **Réglages** : nom de l'organisation, politique de confidentialité, délais et signature se règlent dans l'application, menu « Réglages ».
 - **Chiffres de l'équipe et bot public** : ils demandent en plus un réglage sur le serveur (secret `db_ro_password`, et `bot_source` pour le
   bot), voir [`OPERATIONS.md`](OPERATIONS.md) §2.
-- **Mises à jour** : pas encore de versions numérotées (P2-T51) ni de mise à jour simple (P2-T52). En attendant, « Livraison du staging en
+- **Mises à jour** : pas encore de versions numérotées (P2-T51) ni de mise à jour simple (P2-T52). En attendant, « Livraison en
   une commande » dans [`OPERATIONS.md`](OPERATIONS.md) §2 sauvegarde, met à jour et revient seule en arrière en cas d'échec.
-- Les dossiers et scripts portent encore le nom « staging » : c'est un reste de l'essai, sans effet sur votre installation.

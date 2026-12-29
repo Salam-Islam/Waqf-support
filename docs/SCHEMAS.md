@@ -38,7 +38,7 @@ contrôle ; bord en tirets, facultatif, ponctuel ou à faire. Entre deux program
 
 ## 1. Contexte : qui parle à quoi
 
-Sources : `deploy/staging/compose.yaml`, `crates/web/src/lib.rs` (routes), `crates/mail/src/imap/mod.rs`, `crates/mail/src/smtp.rs`.
+Sources : `deploy/stack/compose.yaml`, `crates/web/src/lib.rs` (routes), `crates/mail/src/imap/mod.rs`, `crates/mail/src/smtp.rs`.
 
 La vue d'ensemble ci-dessus montre l'essentiel. En détail :
 
@@ -62,12 +62,11 @@ chaque membre concerné, par la même file d'envoi.
 
 ## 2. Déploiement : une machine, une pile
 
-Sources : `deploy/staging/compose.yaml`, `Caddyfile`, `waqf-egress.sh`, `backup.sh`, `restore-check.sh`, les unités `waqf-*.timer`, `Dockerfile`.
+Sources : `deploy/stack/compose.yaml`, `Caddyfile`, `waqf-egress.sh`, `backup.sh`, `restore-check.sh`, les unités `waqf-*.timer`, `Dockerfile`.
 
 ![Déploiement sur une machine virtuelle : pare-feu de l'hébergeur, pare-feu de la machine, quatre conteneurs, disque de la machine, boîte mail et registre d'images à l'extérieur](schemas/deploiement-vm.svg)
 
-Le dessin ne montre que les briques et leurs liens. Le dossier porte encore le nom « staging », reste de l'essai (P2-T50d) ; c'est
-la même pile chez toute organisation. Pour l'installer, AWS compris : `INSTALLER.md`. Le détail, service par service :
+Le dessin ne montre que les briques et leurs liens. C'est la même pile chez toute organisation. Pour l'installer, AWS compris : `INSTALLER.md`. Le détail, service par service :
 
 | Service | Réseaux | Secrets lus | Stockage | Limites |
 |---|---|---|---|---|
@@ -234,8 +233,8 @@ Surveillance, en trois étages :
 - **Effacement** : `/tasksz` rend `effacement_en_panne` (dernier passage en échec) ou `efface_revenu` (message d'un contact en service venu d'un email effacé).
 
 Limite à connaître : **rien ne lit encore `/tasksz` automatiquement**. L'alerte externe est prévue (P2-T7) ; aujourd'hui la sonde se
-lit à la main sur le serveur. L'empreinte d'audit est une option de la pile de staging (`compose.audit.yaml`, ajoutée par `deploy.sh` quand la configuration règle `audit_anchor_to`) : elle
-monte le secret `db_ro_password` dans `app` et déclare la commande ponctuelle `audit-check`. Sans ce secret, les chiffres de l'équipe ne sont pas servis (503, P2-T6b1) et la page du journal d'audit ne lit rien (P2-T24). De même, `compose.send.yaml` (ajoutée si `staging.env` contient `WAQF_SEND_SECRET=oui`, P2-T38a) monte dans `app` le secret `mailbox-send` d'un fournisseur d'envoi séparé.
+lit à la main sur le serveur. L'empreinte d'audit est une option de la pile (`compose.audit.yaml`, ajoutée par `deploy.sh` quand la configuration règle `audit_anchor_to`) : elle
+monte le secret `db_ro_password` dans `app` et déclare la commande ponctuelle `audit-check`. Sans ce secret, les chiffres de l'équipe ne sont pas servis (503, P2-T6b1) et la page du journal d'audit ne lit rien (P2-T24). De même, `compose.send.yaml` (ajoutée si `waqf.env` contient `WAQF_SEND_SECRET=oui`, P2-T38a) monte dans `app` le secret `mailbox-send` d'un fournisseur d'envoi séparé.
 
 ## 5. Réception d'un email
 
@@ -1273,7 +1272,7 @@ liées à une personne effacée, notées dans sa transaction et effacées à la 
 
 ## 10. Rôles SQL : qui peut écrire quoi
 
-Sources : `deploy/staging/initdb/`, `crates/store/src/setup.rs`, droits `GRANT` des migrations, `0003_audit_log.sql`.
+Sources : `deploy/stack/initdb/`, `crates/store/src/setup.rs`, droits `GRANT` des migrations, `0003_audit_log.sql`.
 
 ```mermaid
 flowchart LR
@@ -1298,7 +1297,7 @@ Fonctions qu'elle peut exécuter (`EXECUTE`, retiré à `PUBLIC`) : `audit.audit
 
 ## 11. De la PR au serveur
 
-Sources : `.github/workflows/ci.yml`, `deploy/staging/deploy.sh` (appelé par `deploy/staging/release.sh`, P2-T22k).
+Sources : `.github/workflows/ci.yml`, `deploy/stack/deploy.sh` (appelé par `deploy/stack/release.sh`, P2-T22k).
 
 ![Du code au serveur : contrôles de la CI sur la pull request, publication de l'image signée, puis mise en service avec sauvegarde, test et retour arrière](schemas/livraison.svg)
 
@@ -1330,7 +1329,7 @@ Présent, avec ses limites :
 - **Pièces jointes** : la page d'une demande liste celles de chaque message (nom, taille, état) et montre la copie reconstruite d'une image saine (`GET /c/{number}/a/{id}`, `web::attachment`, P1-T7c1), jamais à un observateur ; l'original, l'antivirus et la copie d'un PDF restent à faire (T7c2, T7b3). Un agent peut joindre des fichiers à sa réponse (liste sous le champ, retrait ; P1-T7d1) et ils partent avec l'email (P1-T7d2) ; « Annuler l'envoi » les rend au brouillon ; la réponse envoyée les montre (P1-T7d3).
 - **Marche parallèle** (P2-T10) : l'envoi coupé par boîte (P2-T10a : `mailboxes.send_mode`, réponses retenues, commande `app mailbox-send-mode`) et le rapprochement quotidien de chaque boîte avec le registre (P2-T10b : tâche `rapprochement`, tables `reconcile_reports`, `reconcile_gaps`, `reconcile_pending` et `inbound_copies`, alertes dans `/tasksz`) existent ; le tableau d'écarts pour l'administration (P2-T10c, page `/admin/gaps`) existe aussi.
 - **Chiffres de l'équipe** (F-REPORT) : le calcul de priorité 1 existe (`domain::report`, lecture `store::report` au rôle `app_ro`, P2-T6a), avec les chiffres par agent, le masquage des petits nombres (`domain::report_mask`) et l'export CSV (`GET /reports/csv`, `web::reports`, P2-T6b1), servi seulement si `app` a le secret `db_ro_password` ; l'écran `/reports` montre les mêmes tableaux, ouvert depuis la navigation (P2-T6b2), avec les chiffres de priorité 2 (P2-T6c) ; les jours et les heures y sont en UTC (fuseau réglable : P2-T40a3).
-- **Empreinte d'audit** : la tâche, la commande `audit-check` et l'option de la pile de staging existent (§4) ; elle n'est pas encore activée sur le staging (adresse de destination à choisir par le propriétaire).
+- **Empreinte d'audit** : la tâche, la commande `audit-check` et l'option de la pile existent (§4) ; elle n'est pas encore activée sur le staging (adresse de destination à choisir par le propriétaire).
 
 Quand mettre ce fichier à jour, dans la même PR que le changement :
 
@@ -1338,7 +1337,7 @@ Quand mettre ce fichier à jour, dans la même PR que le changement :
 |---|---|---|
 | un `Cargo.toml` de crate (dépendance interne, nouvelle crate) | §3 | test |
 | une tâche de fond lancée par `crates/app/src/main.rs` (ajout, retrait, nom) | §4 | test (noms), relecture |
-| `deploy/staging/compose.yaml` (service, réseau, volume, secret), `Caddyfile`, `waqf-egress.sh` | §1, §2, `vue-ensemble.svg`, `deploiement-vm.svg` | test (services, réseaux), relecture |
+| `deploy/stack/compose.yaml` (service, réseau, volume, secret), `Caddyfile`, `waqf-egress.sh` | §1, §2, `vue-ensemble.svg`, `deploiement-vm.svg` | test (services, réseaux), relecture |
 | `deploy/install.sh`, `setup-server.sh`, `first-deploy.sh` | `installation.svg`, `INSTALLER.md` | relecture |
 | une migration (table, clé étrangère, rôle, droit) | §9, §10 | test (tables), relecture |
 | `jobs::reception`, `jobs::processing`, `store::ingest`, `jobs::render`, crate `render` | §5, `vie-email.svg` | relecture |

@@ -36,29 +36,29 @@ impl Sandbox {
         for d in ["bin", "server/etc", "server/proc", "server/home/admin/.ssh", "server/srv"] {
             fs::create_dir_all(this.0.join(d))?;
         }
-        fs::create_dir_all(archive.join("staging/initdb"))?;
+        fs::create_dir_all(archive.join("stack/initdb"))?;
         let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/install.sh");
         fs::copy(real, archive.join("install.sh"))?;
-        fs::write(archive.join("staging/initdb/10-waqf.sql"), "neuf\n")?;
+        fs::write(archive.join("stack/initdb/10-waqf.sql"), "neuf\n")?;
         fs::write(this.0.join("server/etc/os-release"), "ID=debian\nVERSION_ID=\"13\"\n")?;
         fs::write(this.0.join("server/proc/meminfo"), "MemTotal:        4000000 kB\n")?;
         fs::write(this.0.join("server/home/admin/.ssh/authorized_keys"), "cle fictive\n")?;
         let log = this.0.join("calls.log");
         let log = log.display();
         script(
-            &archive.join("staging/setup-server.sh"),
+            &archive.join("stack/setup-server.sh"),
             &format!(
-                "echo \"setup admin=$WAQF_ADMIN_USER\" >> '{log}'; mkdir -p \"$WAQF_PREFIX/srv/waqf/staging\" \"$WAQF_PREFIX/srv/waqf/state\""
+                "echo \"setup admin=$WAQF_ADMIN_USER\" >> '{log}'; mkdir -p \"$WAQF_PREFIX/srv/waqf/stack\" \"$WAQF_PREFIX/srv/waqf/state\""
             ),
         )?;
         script(
-            &archive.join("staging/first-deploy.sh"),
+            &archive.join("stack/first-deploy.sh"),
             &format!(
                 "echo \"first-deploy $* domain=$WAQF_DOMAIN\" >> '{log}'; [ -z \"${{FAKE_DEPLOY_FAIL:-}}\" ] || exit 1; echo \"$1\" > \"$WAQF_PREFIX/srv/waqf/state/current-digest\""
             ),
         )?;
         script(
-            &archive.join("staging/waqf-compose"),
+            &archive.join("stack/waqf-compose"),
             &format!("echo \"compose $*\" >> '{log}'; echo https://support.example.org/invitation/lien-fictif"),
         )?;
         let tools = [
@@ -91,7 +91,7 @@ impl Sandbox {
     }
 
     fn target(&self) -> PathBuf {
-        self.0.join("server/srv/waqf/staging")
+        self.0.join("server/srv/waqf/stack")
     }
 
     fn run(&self, args: &[&str], stdin: &str, env: &[(&str, &str)]) -> Result<Output, Box<dyn Error>> {
@@ -285,7 +285,7 @@ fn ac_p2_t50_install_from_a_clone_needs_clean_files() -> TestResult {
     let head = git(&["rev-parse", "HEAD"])?;
     let out = sandbox.run_at(&clone.join("deploy"), &["--check"], ANSWERS, &[])?;
     assert!(out.status.success() && text(&out).contains(&format!("version {head}")), "{}", text(&out));
-    fs::write(clone.join("deploy/staging/compose.yaml"), "ajouté à la main\n")?;
+    fs::write(clone.join("deploy/stack/compose.yaml"), "ajouté à la main\n")?;
     let out = sandbox.run_at(&clone.join("deploy"), &[], ANSWERS, &[])?;
     assert!(!out.status.success() && text(&out).contains("modifiés") && sandbox.untouched(), "{}", text(&out));
     Ok(())
@@ -308,5 +308,16 @@ fn ac_p2_t50_install_resumes_and_never_updates() -> TestResult {
     assert!(out.status.success() && text(&out).contains("déjà installée"), "{}", text(&out));
     assert_eq!((count("setup "), count("first-deploy ")), before);
     assert_eq!(count("compose run --rm app bootstrap-admin"), 2, "{}", sandbox.calls());
+    Ok(())
+}
+
+/// P2-T50d : une installation aux noms d'avant n'est ni reprise ni doublée.
+#[test]
+fn ac_p2_t50_install_refuses_the_old_names() -> TestResult {
+    let sandbox = Sandbox::new("noms-d-avant")?;
+    fs::create_dir_all(sandbox.0.join("server/srv/waqf/staging"))?;
+    let out = sandbox.run(&[], ANSWERS, &[])?;
+    assert!(!out.status.success() && text(&out).contains("rename-stack.sh"), "{}", text(&out));
+    assert!(!sandbox.calls().contains("setup "), "{}", sandbox.calls());
     Ok(())
 }

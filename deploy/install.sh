@@ -6,7 +6,7 @@
 # setup-server.sh (serveur), first-deploy.sh (application) et bootstrap-admin (lien du premier compte).
 # Avant le « oui », rien n'est écrit. L'image est celle du commit de ces fichiers, et sa signature doit le prouver.
 # Relançable : une installation interrompue reprend ; une application déjà en service n'est jamais modifiée, seul le lien
-# du premier compte est redemandé (refusé dès qu'un compte existe). Mettre à jour : staging/release.sh, pas ce script.
+# du premier compte est redemandé (refusé dès qu'un compte existe). Mettre à jour : stack/release.sh, pas ce script.
 # --check : contrôles seulement. WAQF_DOMAIN et WAQF_OWNER_EMAIL : réponses données d'avance.
 # WAQF_PREFIX (tests seulement) : dossier mis devant les chemins du serveur.
 set -euo pipefail
@@ -19,7 +19,7 @@ readonly DOMAIN_PATTERN='^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-
 readonly EMAIL_PATTERN='^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$'
 readonly PREFIX=${WAQF_PREFIX:-}
 readonly ROOT=$PREFIX/srv/waqf
-readonly TARGET=$ROOT/staging # nom historique du dossier, le même pour tous
+readonly TARGET=$ROOT/stack
 readonly MIN_MEMORY_KIB=$((3500 * 1024)) # « 4 Go » annoncés par un hébergeur, moins ce que garde le noyau
 readonly MIN_FREE_KIB=$((15 * 1024 * 1024))
 readonly MIN_FREE_RESUME_KIB=$((2 * 1024 * 1024)) # reprise : Docker et les images sont déjà là (même seuil que release.sh)
@@ -61,6 +61,7 @@ OWNER=${WAQF_OWNER_EMAIL:-$(ask "Adresse email du premier propriétaire :")}
 [[ $OWNER =~ $EMAIL_PATTERN ]] || die "adresse email invalide : $OWNER"
 readonly DOMAIN OWNER
 
+[[ ! -d $ROOT/staging ]] || die "installation aux noms d'avant ($ROOT/staging) : sudo bash $HERE/stack/rename-stack.sh (docs/OPERATIONS.md §2)"
 if [[ -e $ROOT/state/current-digest ]]; then
 	echo "L'application est déjà installée : rien n'est modifié."
 	((check_only == 1)) || owner_link
@@ -104,7 +105,7 @@ fi
 [[ $(sshd -T 2>/dev/null | awk '$1 == "port" { print $2 }') == 22 ]] || problem "SSH doit écouter sur le port 22 seul (le pare-feu ferme les autres)"
 own_caddy=""
 if command -v docker >/dev/null; then
-	own_caddy=$(docker ps --quiet --filter label=com.docker.compose.project=waqf-staging --filter label=com.docker.compose.service=caddy 2>/dev/null || true)
+	own_caddy=$(docker ps --quiet --filter label=com.docker.compose.project=waqf --filter label=com.docker.compose.service=caddy 2>/dev/null || true)
 	# setup-server.sh garde un Docker déjà installé : il lui faut ces deux compléments.
 	docker compose version >/dev/null 2>&1 && docker buildx version >/dev/null 2>&1 ||
 		problem "Docker est déjà installé sans « compose » ou « buildx » : le retirer, le script installera le bon"
@@ -138,7 +139,7 @@ TXT
 [[ $(ask "Continuer ? (écrire oui)") == oui ]] || die "arrêt, rien n'a été changé"
 
 echo "== Préparation du serveur"
-WAQF_ADMIN_USER=$admin bash "$HERE/staging/setup-server.sh"
+WAQF_ADMIN_USER=$admin bash "$HERE/stack/setup-server.sh"
 
 echo "== Version à installer"
 # Tant que l'image est privée (décision du propriétaire), il faut un accès, donné par lui et gardé par le seul compte deploy.
@@ -157,8 +158,8 @@ echo "== Application"
 while IFS= read -r -d '' file; do
 	mode=644
 	[[ ! -x $file ]] || mode=755
-	install -D -m "$mode" "$file" "$TARGET/${file#"$HERE/staging/"}"
-done < <(find "$HERE/staging" -type f -print0)
+	install -D -m "$mode" "$file" "$TARGET/${file#"$HERE/stack/"}"
+done < <(find "$HERE/stack" -type f -print0)
 chown -R --reference="$TARGET" "$TARGET"
 as_deploy env WAQF_DOMAIN="$DOMAIN" "$TARGET/first-deploy.sh" "$DIGEST" ||
 	die "application pas démarrée (voir le message plus haut) ; corriger, puis relancer ce script"

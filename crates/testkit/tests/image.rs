@@ -18,7 +18,7 @@ type TestResult = Result<(), Box<dyn Error>>;
 const IMAGE_MAX_BYTES: usize = 100 * MIB;
 /// Attente maximale du démarrage : 50 essais espacés de 200 ms.
 const HEALTH_ATTEMPTS: u32 = 50;
-/// Services de `deploy/staging/compose.yaml` qui exécutent l'image de l'application.
+/// Services de `deploy/stack/compose.yaml` qui exécutent l'image de l'application.
 const APP_SERVICES_OVERRIDE: [&str; 4] = ["app", "migrate", "bootstrap", "render"];
 
 fn image() -> String {
@@ -157,7 +157,7 @@ fn free_port() -> Result<u16, Box<dyn Error>> {
 
 /// Image de PostgreSQL de la pile : elle a un shell, contrairement à celle de l'application.
 fn postgres_image() -> Result<&'static str, Box<dyn Error>> {
-    let compose = include_str!("../../../deploy/staging/compose.yaml");
+    let compose = include_str!("../../../deploy/stack/compose.yaml");
     let mut images = compose.lines().filter_map(|line| line.trim().strip_prefix("image: "));
     Ok(images.find(|image| image.starts_with("postgres:")).ok_or("image de PostgreSQL")?)
 }
@@ -172,11 +172,11 @@ fn lock_secrets(secrets: &std::path::Path) -> TestResult {
     Ok(())
 }
 
-/// La pile de `deploy/staging/compose.yaml` avec l'image testée, des secrets jetables et des ports libres ; rend aussi
+/// La pile de `deploy/stack/compose.yaml` avec l'image testée, des secrets jetables et des ports libres ; rend aussi
 /// son dossier de travail et son port HTTPS. Le dossier vient en premier, donc est supprimé en dernier : l'arrêt de la pile lit
 /// encore ses fichiers.
 fn staging_stack() -> Result<(DirGuard, Stack, u16), Box<dyn Error>> {
-    let dir = std::env::temp_dir().join(format!("waqf-staging-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("waqf-{}", std::process::id()));
     let secrets = dir.join("secrets");
     std::fs::create_dir_all(&secrets)?;
     for (name, value) in [
@@ -204,16 +204,18 @@ fn staging_stack() -> Result<(DirGuard, Stack, u16), Box<dyn Error>> {
         std::process::id()
     );
     std::fs::write(dir.join("override.yaml"), format!("services:\n{services}{blobs}{bridge}"))?;
-    let compose = concat!(env!("CARGO_MANIFEST_DIR"), "/../../deploy/staging/compose.yaml");
+    let compose = concat!(env!("CARGO_MANIFEST_DIR"), "/../../deploy/stack/compose.yaml");
     let https = free_port()?;
     let stack = Stack {
-        project: format!("waqf-staging-{}", std::process::id()),
+        project: format!("waqf-{}", std::process::id()),
         files: vec![compose.to_owned(), dir.join("override.yaml").display().to_string()],
         env: vec![
             ("WAQF_APP_DIGEST".into(), format!("sha256:{}", "0".repeat(64))),
             ("WAQF_SECRETS".into(), secrets.display().to_string()),
             ("WAQF_DOMAIN".into(), "localhost".into()),
             ("WAQF_BLOBS".into(), "blobs_test".into()),
+            // Volumes durables propres à ce test : leur nom ne suit pas celui du projet (P2-T50d).
+            ("WAQF_VOLUMES".into(), format!("waqf-{}", std::process::id())),
             ("WAQF_HTTP_PORT".into(), free_port()?.to_string()),
             ("WAQF_HTTPS_PORT".into(), https.to_string()),
         ],
@@ -223,7 +225,7 @@ fn staging_stack() -> Result<(DirGuard, Stack, u16), Box<dyn Error>> {
 
 /// Les vrais `backup.sh` et `restore-check.sh`, sur le vrai PostgreSQL de staging (audit du 22 déc. 2026, T10) : leurs
 /// tests rapides (`backup.rs`, `restore_check.rs`) remplacent `docker` par un faux, donc n'exécutent aucune requête.
-/// Seule différence avec le serveur : le `docker` du PATH vise la pile du test au lieu de `waqf-staging`.
+/// Seule différence avec le serveur : le `docker` du PATH vise la pile du test au lieu de `waqf`.
 /// Exercice de restauration (P2-T7a) : la sauvegarde rejouée sur une base vide rend les comptes, la chaîne d'audit et de
 /// quoi retrouver chaque pièce jointe ; chaque perte provoquée ensuite est vue, une purge normale ne l'est pas.
 #[test]
@@ -234,7 +236,7 @@ fn ac_p2_t7_restore_drill_passes() -> TestResult {
     let docker_path = Command::new("sh").args(["-c", "command -v docker"]).output()?.stdout;
     let label = "label=com.docker.compose.project=";
     let wrapper = format!(
-        "#!/bin/bash\nexec {} \"${{@/#{label}waqf-staging/{label}{}}}\"\n",
+        "#!/bin/bash\nexec {} \"${{@/#{label}waqf/{label}{}}}\"\n",
         String::from_utf8(docker_path)?.trim(),
         stack.project
     );
@@ -242,7 +244,7 @@ fn ac_p2_t7_restore_drill_passes() -> TestResult {
     std::fs::set_permissions(bin.join("docker"), std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
     let path = format!("{}:{}", bin.display(), std::env::var("PATH")?);
     let script = |name: &str| -> Result<(bool, String), Box<dyn Error>> {
-        let file = format!("{}/../../deploy/staging/{name}", env!("CARGO_MANIFEST_DIR"));
+        let file = format!("{}/../../deploy/stack/{name}", env!("CARGO_MANIFEST_DIR"));
         let out = Command::new("bash")
             .arg(file)
             .env("PATH", &path)
@@ -355,7 +357,7 @@ fn ac_p2_t7_restore_drill_passes() -> TestResult {
     Ok(())
 }
 
-/// `deploy/staging/compose.yaml` en entier (Caddy, application, PostgreSQL), comme au premier déploiement :
+/// `deploy/stack/compose.yaml` en entier (Caddy, application, PostgreSQL), comme au premier déploiement :
 /// amorçage, migrations, démarrage, puis `/readyz` répond sur le réseau interne et `/healthz` à travers Caddy (TLS 1.3
 /// interne pour `localhost`), qui ne sert jamais `/readyz`.
 /// Sur la pile en marche, les conditions du propriétaire (SECURITY §10) : PostgreSQL n'écoute sur aucun port TCP,

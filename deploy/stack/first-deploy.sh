@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Premier déploiement du staging (P0-T9c2, OPERATIONS §2). Lancé par l'utilisateur `deploy`, depuis /srv/waqf/staging.
+# Premier déploiement (P0-T9c2, OPERATIONS §2). Lancé par l'utilisateur `deploy`, depuis /srv/waqf/stack.
 # Usage : WAQF_DOMAIN=<sous-domaine> ./first-deploy.sh sha256:<64 hexa>   (digest de l'image signée, jamais une étiquette)
-# Vérifie la signature et l'attestation SBOM AVANT toute commande Docker, écrit `staging.env` (variables non secrètes) et
+# Vérifie la signature et l'attestation SBOM AVANT toute commande Docker, écrit `waqf.env` (variables non secrètes) et
 # `config.local.toml` (config.toml avec `public_origin` du domaine), démarre PostgreSQL, joue le « bootstrap » (rôles), puis passe
-# la main à deploy.sh. Les livraisons suivantes : `set -a; . ./staging.env; set +a; ./deploy.sh sha256:<digest>`.
+# la main à deploy.sh. Les livraisons suivantes : `set -a; . ./waqf.env; set +a; ./deploy.sh sha256:<digest>`.
 set -euo pipefail
 
 readonly IMAGE=ghcr.io/salam-islam/waqf-support
@@ -36,15 +36,18 @@ echo "signature et SBOM vérifiés"
 # `public_origin` prend le domaine ; le reste de la configuration ne change pas.
 sed "s#^public_origin = .*#public_origin = \"https://$DOMAIN\"#" "$DIR/config.toml" >"$DIR/config.local.toml"
 grep -q "^public_origin = \"https://$DOMAIN\"\$" "$DIR/config.local.toml" || die "public_origin introuvable dans config.toml"
-cat >"$DIR/staging.env" <<ENV
+# Relancé sur un serveur renommé (P2-T50d) : le nom de ses volumes est gardé, sinon la pile démarrerait sur une base vide.
+volumes=$(sed -n '/^WAQF_VOLUMES=/p' "$DIR/waqf.env" 2>/dev/null || true)
+cat >"$DIR/waqf.env" <<ENV
 WAQF_DOMAIN=$DOMAIN
 WAQF_SECRETS=$ROOT/secrets
 WAQF_STATE=$ROOT/state
 WAQF_BLOBS=$ROOT/blobs
 WAQF_CONFIG=$DIR/config.local.toml
+$volumes
 ENV
 set -a
-. "$DIR/staging.env"
+. "$DIR/waqf.env"
 set +a
 
 export WAQF_APP_DIGEST=$DIGEST

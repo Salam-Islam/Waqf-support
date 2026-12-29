@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prépare une livraison du staging (P2-T22k, OPERATIONS §2), sans toucher au serveur : lecture de GitHub et du dépôt.
+# Prépare une livraison (P2-T22k, OPERATIONS §2), sans toucher au serveur : lecture de GitHub et du dépôt.
 # Usage, depuis le dépôt : deploy/release-info.sh <commit en service>   (outils : git, gh connecté)
 # Refuse si la CI de main n'est pas entièrement verte, si l'image n'est pas publiée, si une migration nouvelle demande le
 # superutilisateur, ou si une PR ouverte apporte une migration plus petite que la dernière de main (une fois fusionnée,
@@ -58,9 +58,9 @@ echo "Digest : $digests"
 echo "Migrations nouvelles : $([[ -z $new ]] && echo aucune || wc -l <<<"$new" | tr -d ' ')"
 [[ -z $new ]] || sed 's/^/  /' <<<"$new"
 echo "Fichiers de la pile changés :"
-git diff --name-status "$OLD" "$commit" -- deploy/staging | sed 's/^/  /'
+git diff --name-status "$OLD" "$commit" -- deploy/stack | sed 's/^/  /'
 cat <<TXT
 
 Sur le serveur (compte debian), après l'accord du propriétaire :
-cd "\$(mktemp -d)" && curl -fsSL https://codeload.github.com/$REPO/tar.gz/$commit | tar xz && sudo bash ./*/deploy/staging/release.sh $digests
+cd "\$(mktemp -d)" && curl -fsSL https://codeload.github.com/$REPO/tar.gz/$commit | tar xz && sudo bash ./*/deploy/stack/release.sh $digests
 TXT

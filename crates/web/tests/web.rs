@@ -373,7 +373,7 @@ fn ac_p0_t9b_public_origin_https_outside_localhost() {
 /// pages d'erreur : mêmes valeurs que l'application, qui reste maîtresse de ses réponses (CSP propre d'une route).
 #[tokio::test]
 async fn ac_p0_t9b_caddy_fallback_headers_match_app() -> R<()> {
-    let caddyfile = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../deploy/staging/Caddyfile"))?;
+    let caddyfile = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../deploy/stack/Caddyfile"))?;
     let (_, headers, _) = get("/healthz", None).await?;
     for name in SECURITY_HEADERS {
         let value = headers.get(name).ok_or(format!("{name} absent"))?.to_str()?;

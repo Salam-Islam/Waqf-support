@@ -2077,7 +2077,7 @@ mod tests {
     /// démarrage.
     #[test]
     fn ac_p1_t12_allowed_links_from_config() -> anyhow::Result<()> {
-        let staging = include_str!("../../../deploy/staging/config.toml");
+        let staging = include_str!("../../../deploy/stack/config.toml");
         let (config, _, _, _) = parse_config(staging)?;
         assert_eq!(allowed_links(&config)?, domain::response::AllowedLinks::default());
         let (config, _, _, _) = parse_config(&format!("{staging}\nallowed_links = [\"example.org/aide\"]\n"))?;
@@ -2092,7 +2092,7 @@ mod tests {
     /// P1-T9c5 : délai d'annulation lu dans la configuration ; absent, 10 s ; au-delà du maximum, refus de démarrer.
     #[test]
     fn ac_p1_t9c_cancel_window_from_config() -> anyhow::Result<()> {
-        let staging = include_str!("../../../deploy/staging/config.toml");
+        let staging = include_str!("../../../deploy/stack/config.toml");
         let (config, _, _, _) = parse_config(staging)?;
         assert_eq!(reply_cancel(&config)?.secs(), 5, "staging : 5 s");
         let unset = staging.replace("reply_cancel_secs = 5", "");
@@ -2109,7 +2109,7 @@ mod tests {
     /// et l'empreinte d'un email reçu, et refuse une saisie mal formée.
     #[test]
     fn ac_p2_t18_anchor_address_and_check_command() -> anyhow::Result<()> {
-        let staging = include_str!("../../../deploy/staging/config.toml");
+        let staging = include_str!("../../../deploy/stack/config.toml");
         let (config, _, _, _) = parse_config(staging)?;
         assert_eq!(config.audit_anchor_to, None, "la configuration de staging n'envoie rien");
         let (config, _, _, _) = parse_config(&format!("{staging}\naudit_anchor_to = \"garde@example.net\"\n"))?;
@@ -2152,7 +2152,7 @@ mod tests {
     /// P2-T17 : le canari est éteint tant que la configuration ne le demande pas ; une faute de frappe est refusée.
     #[test]
     fn ac_p2_t17_canary_disabled_by_default() -> anyhow::Result<()> {
-        let staging = include_str!("../../../deploy/staging/config.toml");
+        let staging = include_str!("../../../deploy/stack/config.toml");
         let (config, _, _, _) = parse_config(staging)?;
         assert!(!config.canary, "la configuration de staging n'active pas le canari");
         let (config, _, _, _) = parse_config(&format!("{staging}\ncanary = true\n"))?;
@@ -2164,7 +2164,7 @@ mod tests {
     /// P1-T16a : les accusés, qui écrivent à de vraies personnes, sont éteints tant que la configuration ne les allume pas.
     #[test]
     fn ac_p1_t16_acks_are_off_by_default() -> anyhow::Result<()> {
-        let staging = include_str!("../../../deploy/staging/config.toml");
+        let staging = include_str!("../../../deploy/stack/config.toml");
         let (config, _, _, _) = parse_config(staging)?;
         assert_eq!(auto_acks(&config)?, AutoAcks::Off, "le staging n'allume pas les accusés");
         let (mut config, _, _, _) = parse_config(&format!("{staging}\nauto_ack = true\n"))?;
@@ -2184,7 +2184,7 @@ mod tests {
     /// boîte activée.
     #[test]
     fn ac_p3_t1c_form_acks_off_by_default_and_need_an_enabled_mailbox() -> anyhow::Result<()> {
-        let staging = include_str!("../../../deploy/staging/config.toml");
+        let staging = include_str!("../../../deploy/stack/config.toml");
         let (config, _, _, _) = parse_config(staging)?;
         assert_eq!(form_ack_from(&config)?, None, "le staging n'allume pas l'accusé du formulaire");
         assert!(check_form_ack_from(None, &[]).is_ok());
@@ -2218,7 +2218,7 @@ mod tests {
     /// boîte qui accuse réception ; une faute de réglage arrête le démarrage.
     #[test]
     fn ac_p3_t1d_contact_form_off_unless_written() -> anyhow::Result<()> {
-        let staging = include_str!("../../../deploy/staging/config.toml");
+        let staging = include_str!("../../../deploy/stack/config.toml");
         for shipped in [staging, include_str!("../../../deploy/dev/config.toml")] {
             assert!(contact_form(&parse_config(shipped)?.0)?.is_none());
         }
@@ -2257,7 +2257,7 @@ mod tests {
     /// n'empêche pas le démarrage.
     #[tokio::test]
     async fn ac_p2_t34_form_needs_a_policy_to_start() -> anyhow::Result<()> {
-        let staging = include_str!("../../../deploy/staging/config.toml");
+        let staging = include_str!("../../../deploy/stack/config.toml");
         let config = |lines: &str| anyhow::Ok(parse_config(&format!("{lines}\n{staging}"))?.0);
         let ours = config("widget_enabled = true")?;
         let theirs = config("widget_enabled = true\nwidget_privacy = { fr = \"https://www.example.org/vie-privee\" }")?;
@@ -2283,7 +2283,7 @@ mod tests {
     /// politique à laquelle il mènerait n'empêchent de démarrer. Sans accusés de réception, l'écran ne peut pas l'ouvrir.
     #[tokio::test]
     async fn ac_p2_t37_startup_follows_the_screen() -> anyhow::Result<()> {
-        let staging = include_str!("../../../deploy/staging/config.toml");
+        let staging = include_str!("../../../deploy/stack/config.toml");
         let lit =
             "send_replies = true\nauto_ack = true\nform_ack_from = \"support@example.org\"\nwidget_enabled = true";
         let (off, on) = (parse_config(staging)?.0, parse_config(&format!("{lit}\n{staging}"))?.0);
@@ -2311,7 +2311,7 @@ mod tests {
     fn ac_p2_t37_server_says_what_the_screen_may_send() -> anyhow::Result<()> {
         use domain::outgoing::{Lock, Outgoing, Sending};
         use std::os::unix::fs::PermissionsExt;
-        let staging = include_str!("../../../deploy/staging/config.toml");
+        let staging = include_str!("../../../deploy/stack/config.toml");
         let read = |lines: &str| Ok::<_, anyhow::Error>(parse_config(&format!("{lines}\n{staging}"))?.0);
         let root = std::env::temp_dir().join(format!("waqf-mail-ground-{}", std::process::id()));
         let (full, bare) = (root.join("full"), root.join("bare"));
@@ -2545,7 +2545,7 @@ mod tests {
     /// P2-T37b : l'arrêt d'urgence est une seule ligne ; accusés et formulaire laissés au fichier n'empêchent pas de démarrer.
     #[test]
     fn ac_p2_t37_emergency_stop_is_one_line() -> anyhow::Result<()> {
-        let staging = include_str!("../../../deploy/staging/config.toml");
+        let staging = include_str!("../../../deploy/stack/config.toml");
         let lit = "auto_ack = true\nform_ack_from = \"support@example.org\"\nwidget_enabled = true";
         for (line, starts) in [("send_replies = true", true), ("send_replies = false", true), ("", false)] {
             let config = parse_config(&format!("{line}\n{lit}\n{staging}"))?.0;
@@ -2589,7 +2589,7 @@ mod tests {
     /// P3-T1c : le démarrage lui-même refuse le mauvais réglage, avant toute lecture en base.
     #[tokio::test]
     async fn ac_p3_t1c_bad_form_ack_setting_refuses_to_start() -> anyhow::Result<()> {
-        let staging = include_str!("../../../deploy/staging/config.toml");
+        let staging = include_str!("../../../deploy/stack/config.toml");
         let (mut config, _, _, _) = parse_config(staging)?;
         config.form_ack_from = Some("support@example.org".into());
         let pool = sqlx::postgres::PgPoolOptions::new().connect_lazy("postgres://127.0.0.1:1/absente")?;
@@ -2602,7 +2602,7 @@ mod tests {
     /// pas ; une faute de frappe est refusée.
     #[test]
     fn ac_p2_t4_auto_close_disabled_by_default() -> anyhow::Result<()> {
-        let staging = include_str!("../../../deploy/staging/config.toml");
+        let staging = include_str!("../../../deploy/stack/config.toml");
         let (config, _, _, _) = parse_config(staging)?;
         assert_eq!(auto_close(&config), AutoClose::Off, "le staging n'allume pas l'auto-clôture");
         let (config, _, _, _) = parse_config(&format!("{staging}\nauto_close = true\n"))?;
@@ -2617,7 +2617,7 @@ mod tests {
     fn ac_p2_t4_config_delays_and_sla() -> anyhow::Result<()> {
         use domain::conversation::Priority;
         use domain::sla::{AutoDelays, SlaPolicy, SlaTargets};
-        let staging = include_str!("../../../deploy/staging/config.toml");
+        let staging = include_str!("../../../deploy/stack/config.toml");
         let (config, _, _, _) = parse_config(staging)?;
         assert_eq!(auto_delays(&config)?, AutoDelays::default());
         assert_eq!(sla_policy(&config)?, SlaPolicy::default());
@@ -2648,7 +2648,7 @@ mod tests {
     /// toujours écrit ; une durée trop courte, une table vide ou une faute de frappe arrête `app`.
     #[test]
     fn ac_p2_t8b_retention_off_by_default() -> anyhow::Result<()> {
-        let staging = include_str!("../../../deploy/staging/config.toml");
+        let staging = include_str!("../../../deploy/stack/config.toml");
         let read = |table: &str| parse_config(&format!("{staging}\n{table}")).and_then(|(c, ..)| retention(&c));
         assert_eq!(read("")?, None, "le staging ne supprime rien");
         assert_eq!(
@@ -2679,7 +2679,7 @@ mod tests {
     /// P1-T9b3 : l'envoi des réponses est éteint tant que la configuration ne le demande pas ; une faute de frappe est refusée.
     #[test]
     fn ac_p1_t9b_worker_disabled_by_default() -> anyhow::Result<()> {
-        let staging = include_str!("../../../deploy/staging/config.toml");
+        let staging = include_str!("../../../deploy/stack/config.toml");
         let (config, _, _, _) = parse_config(staging)?;
         assert!(config.send_replies.is_none(), "la configuration de staging n'active pas l'envoi");
         let (config, _, _, _) = parse_config(&format!("{staging}\nsend_replies = true\n"))?;
@@ -2942,7 +2942,7 @@ mod tests {
     #[tokio::test]
     async fn ac_p1_t7_images_retry_reports_an_unreachable_database() -> anyhow::Result<()> {
         let closed = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
-        let (mut config, _, _, _) = parse_config(include_str!("../../../deploy/staging/config.toml"))?;
+        let (mut config, _, _, _) = parse_config(include_str!("../../../deploy/stack/config.toml"))?;
         config.database_url = format!("postgres://app_rw@{closed}/waqf?sslmode=disable");
         assert!(images_retry(&config).await.is_err());
         Ok(())
@@ -3098,7 +3098,7 @@ mod tests {
     /// Refusée à la frontière, avant toute connexion à la base.
     #[tokio::test]
     async fn ac_p5_t14_agent_reset_refuses_bad_address() -> anyhow::Result<()> {
-        let (config, _, _, _) = parse_config(include_str!("../../../deploy/staging/config.toml"))?;
+        let (config, _, _, _) = parse_config(include_str!("../../../deploy/stack/config.toml"))?;
         let refused = super::agent_reset(&config, "pas-une-adresse").await.err().map(|e| e.to_string());
         assert_eq!(refused.as_deref(), Some("adresse email invalide"));
         Ok(())
@@ -3133,7 +3133,7 @@ mod tests {
     /// Une adresse de boîte invalide est refusée avant toute connexion à la base.
     #[tokio::test]
     async fn ac_p2_t10_send_mode_command_refuses_bad_address() -> anyhow::Result<()> {
-        let (config, _, _, _) = parse_config(include_str!("../../../deploy/staging/config.toml"))?;
+        let (config, _, _, _) = parse_config(include_str!("../../../deploy/stack/config.toml"))?;
         let mode = domain::mailbox::SendMode::Parallel;
         let refused = super::send_mode_change(&config, "pas-une-adresse", mode, store::send_mode::Waiting::Hold)
             .await
@@ -3146,7 +3146,7 @@ mod tests {
     /// Une adresse invalide est refusée à la frontière, avant toute connexion à la base.
     #[tokio::test]
     async fn ac_p5_t14_owner_command_refuses_bad_address() -> anyhow::Result<()> {
-        let (config, _, _, _) = parse_config(include_str!("../../../deploy/staging/config.toml"))?;
+        let (config, _, _, _) = parse_config(include_str!("../../../deploy/stack/config.toml"))?;
         for add in [true, false] {
             let refused = super::owner_change(&config, "pas-une-adresse", add).await.err().map(|e| e.to_string());
             assert_eq!(refused.as_deref(), Some("adresse email invalide"));
@@ -3245,7 +3245,7 @@ mod tests {
     /// Sans `blob_dir`, l'export serait incomplet sans le dire : refus avant toute connexion, rien n'est écrit.
     #[tokio::test]
     async fn ac_p2_t8b_export_command_requires_blob_dir() -> anyhow::Result<()> {
-        let (mut config, _, prefix, _) = parse_config(include_str!("../../../deploy/staging/config.toml"))?;
+        let (mut config, _, prefix, _) = parse_config(include_str!("../../../deploy/stack/config.toml"))?;
         config.blob_dir = None;
         let who = store::contact_export::Who::Email(domain::EmailAddress::parse("nadia@example.net")?);
         let dir = std::env::temp_dir().join(format!("export-sans-blobs-{}", std::process::id()));
@@ -3260,7 +3260,7 @@ mod tests {
     #[tokio::test]
     async fn ac_p2_t13_full_copies_need_the_blob_folder() -> anyhow::Result<()> {
         let (pool, _db) = testkit::db::fresh().await.map_err(|e| anyhow::anyhow!(e.to_string()))?;
-        let (mut config, _, _, _) = parse_config(include_str!("../../../deploy/staging/config.toml"))?;
+        let (mut config, _, _, _) = parse_config(include_str!("../../../deploy/stack/config.toml"))?;
         config.blob_dir = None;
         assert!(super::full_copies(&config, &pool)?.is_none());
         let dir = std::env::temp_dir().join(format!("copies-completes-{}", std::process::id()));
@@ -3331,7 +3331,7 @@ mod tests {
     /// Configuration de staging (P0-T9b2) : valide, socket Unix, https.
     #[test]
     fn ac_p0_t9b_staging_config_valid() -> anyhow::Result<()> {
-        let (config, _, _, _) = parse_config(include_str!("../../../deploy/staging/config.toml"))?;
+        let (config, _, _, _) = parse_config(include_str!("../../../deploy/stack/config.toml"))?;
         assert!(config.database_url.starts_with("postgres:///waqf?host=/"), "socket Unix");
         assert!(config.public_origin.starts_with("https://"));
         assert_eq!(config.listen.to_string(), "0.0.0.0:8080", "derrière Caddy, sur le réseau interne seulement");
@@ -3381,7 +3381,7 @@ mod tests {
     fn ac_p4_t2_help_center_off_unless_written() -> anyhow::Result<()> {
         use web::HelpCenter::{Off, Preview, Public};
         let dev = include_str!("../../../deploy/dev/config.toml");
-        for shipped in [dev, include_str!("../../../deploy/staging/config.toml")] {
+        for shipped in [dev, include_str!("../../../deploy/stack/config.toml")] {
             assert_eq!(help_center(&parse_config(shipped)?.0)?, Off);
         }
         for (value, expected) in [("off", Off), ("preview", Preview), ("public", Public)] {
@@ -3401,7 +3401,7 @@ mod tests {
             bot_second_person,
         };
         let dev = include_str!("../../../deploy/dev/config.toml");
-        for shipped in [dev, include_str!("../../../deploy/staging/config.toml")] {
+        for shipped in [dev, include_str!("../../../deploy/stack/config.toml")] {
             assert_eq!(bot_second_person(&parse_config(shipped)?.0)?, Risky);
         }
         for (value, expected) in [("risky", Risky), ("always", Always), ("risky_agents", RiskyAgents), ("never", Never)]
@@ -3427,7 +3427,7 @@ mod tests {
     fn ac_p5_t4_bot_off_unless_written() -> anyhow::Result<()> {
         use web::BotSource::{Example, Live, Off};
         let dev = include_str!("../../../deploy/dev/config.toml");
-        for shipped in [dev, include_str!("../../../deploy/staging/config.toml")] {
+        for shipped in [dev, include_str!("../../../deploy/stack/config.toml")] {
             assert_eq!(bot_source(&parse_config(shipped)?.0)?, Off);
         }
         for (value, expected) in [("off", Off), ("example", Example), ("live", Live)] {
@@ -3474,7 +3474,7 @@ mod tests {
         use crate::drafter;
         let dev = include_str!("../../../deploy/dev/config.toml");
         let pool = sqlx::PgPool::connect_lazy("postgres://127.0.0.1/rien")?;
-        for shipped in [dev, include_str!("../../../deploy/staging/config.toml")] {
+        for shipped in [dev, include_str!("../../../deploy/stack/config.toml")] {
             assert!(drafter(&parse_config(shipped)?.0, &pool)?.is_none(), "rien d'allumé");
         }
         let with = |url: &str, model: &str| {
