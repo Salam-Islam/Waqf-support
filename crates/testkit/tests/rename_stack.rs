@@ -384,10 +384,7 @@ fn ac_p2_t50_neutral_names() -> TestResult {
             assert!(!fs::read_to_string(&path)?.to_lowercase().contains("staging"), "{name} parle encore de staging");
         }
     }
-    // `veille.yml` lit encore `deploy/staging/compose.yaml` : le lien reste tant que ce fichier de la CI n'a pas changé.
-    let watch = fs::read_to_string(stack().join("../../.github/workflows/veille.yml"))?;
-    let link = fs::read_link(stack().join("../staging")).ok();
-    let expected = watch.contains("deploy/staging/").then(|| PathBuf::from("stack"));
-    assert_eq!(link, expected, "lien deploy/staging : seulement tant que veille.yml s'en sert");
+    // L'ancien dossier n'existe plus, même en lien : `veille.yml` lit le nouveau.
+    assert!(fs::symlink_metadata(stack().join("../staging")).is_err(), "deploy/staging existe encore");
     Ok(())
 }

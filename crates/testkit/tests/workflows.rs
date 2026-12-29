@@ -311,7 +311,7 @@ fn ac_p0_t9a_daily_watch_read_only() -> TestResult {
     assert!(scan.contains("--input /out/image.tar"), "Trivy lit une archive : {scan}");
     // Images tierces (lues dans le fichier compose, pas recopiées) et paquets npm : même Trivy, mêmes gravités bloquantes.
     let others = job(&watch, "tiers").ok_or("job tiers absent de veille.yml")?;
-    assert!(others.contains("deploy/staging/compose.yaml | sort -u"), "images lues dans le fichier compose");
+    assert!(others.contains("deploy/stack/compose.yaml | sort -u"), "images lues dans le fichier compose");
     assert!(
         others.contains("fs --no-progress --scanners vuln --include-dev-deps --exit-code 1 "),
         "paquets npm contrôlés"
