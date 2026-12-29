@@ -303,3 +303,38 @@ async fn ac_p1_t23_warned_letter_has_no_link() -> R<()> {
     assert!(!article.contains("<a "), "{article}");
     Ok(())
 }
+
+/// P1-T23e : dans l'original, une longue adresse peut passer à la ligne, sinon elle élargit sa cellule et tout l'email est coupé à
+/// droite. Seul le texte change : ni l'adresse du lien, ni un mot ordinaire, ni une entité, ni des lettres arabes liées.
+#[tokio::test]
+async fn ac_p1_t23_long_address_wraps_in_the_original() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    let link = "https://a.example/0123456789/0123?a>b";
+    let arabic = "م".repeat(40);
+    let edge = "x".repeat(30);
+    let html = format!(
+        "<p title=\"{link}\"><a href=\"{link}\">{link}</a> anticonstitutionnellement {edge} {edge}y</p>\
+         <p>28&nbsp;décembre&nbsp;2026&nbsp;à&nbsp;quatorze&nbsp;heures</p><p>{arabic}</p><p>abcdefghi&amp;{edge}</p><p>{edge}é{edge}</p>fin{edge}"
+    );
+    let (n, id) = with_message(&pool, "x", None, &html).await?;
+    let (_, _, body) = get_full(&app, &format!("/c/WS-{n}/m/{id}/html"), &cookie).await?;
+    let ten = "x".repeat(10);
+    for kept in [
+        // L'attribut, « > » compris, reste entier ; l'adresse affichée se coupe tous les dix caractères.
+        "\">https://a.<wbr>example/01<wbr>23456789/0<wbr>123?a&gt;b</a>".to_owned(),
+        format!(" anticonstitutionnellement {edge} {ten}<wbr>{ten}<wbr>{ten}<wbr>y</p>"),
+        "<p>28&nbsp;décembre&nbsp;2026&nbsp;à&nbsp;quatorze&nbsp;heures</p>".to_owned(),
+        format!("<p>{arabic}</p>"),
+        format!("<p>abcdefghi&amp;<wbr>{ten}<wbr>{ten}<wbr>{ten}</p>"),
+        format!("<p>{ten}<wbr>{ten}<wbr>{ten}éx<wbr>{ten}<wbr>"),
+        format!("fin{}<wbr>", "x".repeat(7)),
+    ] {
+        assert!(body.contains(&kept), "{kept} : {body}");
+    }
+    let (_, tag) = body.split_once("<a ").ok_or("lien")?;
+    let (tag, _) = tag.split_once("rel=").ok_or("fin du lien")?;
+    assert!(!tag.contains("<wbr>"), "{tag}");
+    Ok(())
+}

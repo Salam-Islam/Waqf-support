@@ -142,6 +142,13 @@
     document.fonts?.ready.then(bottom);
     window.addEventListener("load", bottom, { once: true });
   });
+  // Email d'origine ou texte brut ouvert sous « ••• » (P1-T23e) : amené dans l'écran, sans bouger s'il y est déjà. Plus haut que
+  // l'écran, il montre son début.
+  document.addEventListener("toggle", (event) => {
+    const fold = event.target;
+    if (!(fold instanceof HTMLDetailsElement) || !fold.open || !fold.matches(".more, .more details")) return;
+    (fold.querySelector(":scope > iframe") ?? fold).scrollIntoView({ block: "nearest" });
+  }, true);
   // Échange précédent chargé au-dessus (P1-T23b) : le fil garde sa place, remonté d'une demi-hauteur pour montrer la fin de
   // ce qui arrive. Le focus va au titre de cet échange, car le bouton n'est plus là. Sur un petit écran, c'est la page qui
   // défile.
