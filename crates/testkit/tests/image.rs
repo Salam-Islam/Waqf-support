@@ -238,7 +238,12 @@ fn ac_p2_t7_restore_drill_passes() -> TestResult {
     let path = format!("{}:{}", bin.display(), std::env::var("PATH")?);
     let script = |name: &str| -> Result<(bool, String), Box<dyn Error>> {
         let file = format!("{}/../../deploy/staging/{name}", env!("CARGO_MANIFEST_DIR"));
-        let out = Command::new("bash").arg(file).env("PATH", &path).env("WAQF_BACKUPS", &backups).output()?;
+        let out = Command::new("bash")
+            .arg(file)
+            .env("PATH", &path)
+            .env("WAQF_BACKUPS", &backups)
+            .env("WAQF_RECHECK_SECONDS", "1")
+            .output()?;
         Ok((out.status.success(), String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned()))
     };
     let sql = |statement: &str| {
@@ -320,7 +325,7 @@ fn ac_p2_t7_restore_drill_passes() -> TestResult {
     sql(&format!("UPDATE attachments SET purged_at = now() WHERE blob_sha256 = '\\x{purged}'"))?;
     blobs(&format!("rm {}", path_of(&purged)))?;
     let (ok, output) = script("restore-check.sh")?;
-    assert!(ok && last()?.contains("fichiers=2 lus=2 partis=1"), "fichier purgé : {output}");
+    assert!(ok && last()?.contains("fichiers=2 lus=1 partis=1"), "fichier purgé : {output}");
     // Un contenu abîmé, puis absent, en est une.
     for damage in ["echo x >>", "rm"] {
         blobs(&format!("{damage} {}", path_of(&kept)))?;

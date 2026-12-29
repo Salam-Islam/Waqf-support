@@ -13,8 +13,8 @@
 #   5. vérifie que chaque compte et chaque clé d'accès en service, créés avant la sauvegarde, sont dans la base restaurée,
 #      lisibles par le rôle de l'application ;
 #   6. vérifie que chaque fichier attendu par la base restaurée (brut des emails, pièces jointes et leur copie, fichiers
-#      des réponses) est sur le disque, et relit le contenu de FILES_READ d'entre eux, tirés au hasard. Un fichier que la
-#      base en service ne garde plus a été purgé ou effacé depuis : ce n'est pas une perte ;
+#      des réponses) est sur le disque, et relit le contenu de FILES_READ d'entre eux, tirés au hasard (ceux déjà trouvés
+#      abîmés d'abord, `files-damaged.log`). Un fichier que la base en service ne garde plus a été purgé ou effacé depuis : ce n'est pas une perte ;
 #   7. supprime la base jetable, puis relève la dernière ligne d'audit en service pour les contrôles suivants.
 # Le résultat est consigné dans `restore-check.last` (`OK …` ou `ECHEC …`) ; un échec se voit dans `systemctl --failed`.
 # Limites, à connaître :
@@ -32,8 +32,12 @@ readonly SCRATCH=waqf_restore_check
 readonly RESULT="$BACKUPS/restore-check.last"
 readonly HEADS="$BACKUPS/audit-heads.log"
 readonly KEEP_HEADS=60
-# Fichiers relus en entier à chaque passage, au plus (25 Mio chacun) : le contrôle est borné à 30 min.
+readonly DAMAGED="$BACKUPS/files-damaged.log"
+# Fichiers relus en entier à chaque passage : au plus ce nombre, et pendant ce temps (le contrôle est borné à 30 min).
 readonly FILES_READ=2000
+readonly FILES_READ_SECONDS=900
+# Attente avant de redemander à la base si un fichier absent est encore gardé (raccourcie par les tests).
+readonly RECHECK_SECONDS=${WAQF_RECHECK_SECONDS:-60}
 readonly BLOB_DIR=/var/lib/waqf/blobs # `blob_dir` de config.toml, dans le conteneur app
 # Fichiers encore gardés : même règle que l'export complet (`KEPT` de store::full_export, comparés par un test).
 readonly KEPT="SELECT blob_sha256 FROM public.attachments WHERE purged_at IS NULL
@@ -74,6 +78,17 @@ sql() {
 
 # count_lines <texte> : nombre de lignes, 0 pour un texte vide.
 count_lines() { if [[ -z $1 ]]; then echo 0; else wc -l <<<"$1"; fi; }
+
+# still_used <lignes « état empreinte »> : les empreintes que la base en service garde encore.
+still_used() {
+	{
+		echo "CREATE TEMP TABLE suspects (state text NOT NULL, sha text NOT NULL);"
+		echo "COPY suspects FROM STDIN (DELIMITER ' ');"
+		printf '%s\n' "$1"
+		echo '\.'
+		echo "SELECT sha FROM suspects WHERE decode(sha, 'hex') IN ($KEPT) ORDER BY sha;"
+	} | sql waqf
+}
 
 umask 077
 [[ -d $BACKUPS ]] || die "dossier des sauvegardes absent : $BACKUPS"
@@ -161,46 +176,57 @@ fi
 # seule, à l'utilisateur des fichiers, les lit. Il ne rend que des empreintes.
 files=$(sql "$SCRATCH" <<<"SELECT encode(blob_sha256, 'hex') FROM ($KEPT) k ORDER BY random()") || die "liste des fichiers attendus illisible"
 total=$(count_lines "$files")
-read_count=$((total < FILES_READ ? total : FILES_READ))
+read_count=0
 gone=0
 used=
 if ((total > 0)); then
+	# Un fichier déjà trouvé abîmé est relu d'abord : sinon le tirage suivant le raterait, et le contrôle redirait OK.
+	[[ ! -s $DAMAGED ]] || files=$({
+		grep -xF -f "$DAMAGED" <<<"$files" || true
+		grep -vxF -f "$DAMAGED" <<<"$files" || true
+	})
 	app=$(docker ps --all --quiet --filter label=com.docker.compose.project=waqf-staging --filter label=com.docker.compose.service=app --filter label=com.docker.compose.oneoff=False) ||
 		die "Docker ne répond pas"
 	[[ -n $app && $app != *$'\n'* ]] || die "conteneur app de la pile waqf-staging introuvable (ou plusieurs)"
-	blobs=$(docker inspect --format "{{range .Mounts}}{{if eq .Destination \"$BLOB_DIR\"}}{{if eq .Type \"volume\"}}{{.Name}}{{else}}{{.Source}}{{end}}{{end}}{{end}}" "$app") ||
+	blobs=$(docker inspect --format "{{range .Mounts}}{{if eq .Destination \"$BLOB_DIR\"}}{{if eq .Type \"volume\"}}type=volume,source={{.Name}}{{else}}type=bind,source={{.Source}}{{end}}{{end}}{{end}}" "$app") ||
 		die "dossier des fichiers illisible"
 	[[ -n $blobs ]] || die "dossier des fichiers introuvable dans le conteneur app"
 	image=$(docker inspect --format '{{.Image}}' "$cid") || die "image de PostgreSQL illisible"
+	# `--mount` plutôt que `--volume` : un dossier disparu est une erreur, Docker ne le recrée pas vide. `--init` : un arrêt
+	# du contrôle arrête aussi la lecture.
 	# shellcheck disable=SC2016 # développé dans le conteneur
-	checked=$(docker run --rm --interactive --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-		--user 65532:65532 --memory 256m --pids-limit 32 --volume "$blobs:/blobs:ro" --entrypoint bash "$image" -c '
-			n=0
+	checked=$(docker run --rm --init --interactive --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+		--user 65532:65532 --memory 256m --pids-limit 32 --mount "$blobs,target=/blobs,readonly" --entrypoint bash "$image" -c '
+			n=0 read=0
 			while read -r sha; do
 				file=/blobs/sha256/${sha:0:2}/${sha:2:2}/$sha
 				if [[ ! -f $file || -L $file ]]; then
 					echo "absent $sha"
-				elif ((n < $1)); then
+				elif ((read < $1 && SECONDS < $2)); then
+					read=$((read + 1))
 					sum=$(sha256sum <"$file") || sum=
 					[[ ${sum%% *} == "$sha" ]] || echo "altere $sha"
 				fi
 				n=$((n + 1))
 			done
-			echo "fin $n"' bash "$FILES_READ" <<<"$files") || die "lecture des fichiers en échec"
-	[[ ${checked##*$'\n'} == "fin $total" ]] || die "lecture des fichiers interrompue"
+			echo "fin $n $read"' bash "$FILES_READ" "$FILES_READ_SECONDS" <<<"$files") || die "lecture des fichiers en échec"
+	[[ ${checked##*$'\n'} =~ ^fin\ ([0-9]+)\ ([0-9]+)$ && ${BASH_REMATCH[1]} == "$total" ]] || die "lecture des fichiers interrompue"
+	read_count=${BASH_REMATCH[2]}
 	bad=$(sed '$d' <<<"$checked")
 	if [[ -n $bad ]]; then
 		! grep -qvE '^(absent|altere) [0-9a-f]{64}$' <<<"$bad" || die "lecture des fichiers : réponse illisible"
-		# Demandé APRÈS la lecture : une purge ou un effacement passé entre-temps n'est pas une perte.
-		used=$({
-			echo "CREATE TEMP TABLE suspects (state text NOT NULL, sha text NOT NULL);"
-			echo "COPY suspects FROM STDIN (DELIMITER ' ');"
-			printf '%s\n' "$bad"
-			echo '\.'
-			echo "SELECT sha FROM suspects WHERE decode(sha, 'hex') IN ($KEPT) ORDER BY sha;"
-		} | sql waqf) || die "recherche des fichiers manquants en échec"
+		# Demandé APRÈS la lecture : une purge ou un effacement passé entre-temps n'est pas une perte. Les deux suppriment le
+		# fichier juste avant de valider en base : s'il reste des suspects, la question est posée de nouveau plus tard.
+		used=$(still_used "$bad") || die "recherche des fichiers manquants en échec"
+		if [[ -n $used ]]; then
+			sleep "$RECHECK_SECONDS"
+			used=$(still_used "$bad") || die "recherche des fichiers manquants en échec"
+		fi
 		gone=$(($(count_lines "$bad") - $(count_lines "$used")))
 	fi
+	damaged=
+	[[ -z $used ]] || damaged=$(sed -n 's/^altere //p' <<<"$bad" | grep -xF -f <(printf '%s\n' "$used")) || true
+	printf '%s' "${damaged:+$damaged$'\n'}" >"$DAMAGED"
 fi
 
 sql postgres <<<"DROP DATABASE IF EXISTS $SCRATCH WITH (FORCE)" || die "base jetable impossible à supprimer"

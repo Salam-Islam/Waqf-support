@@ -33,9 +33,9 @@ impl Sandbox {
         let body = format!(
             "#!/bin/sh\n\
              case \"$*\" in\n\
-             'run '*) echo \"docker $*\" | tr '\\n' ' ' >> '{log}'; echo >> '{log}'; n=$(grep -c .)\n\
-               [ -z \"${{FAKE_BAD:-}}\" ] || echo \"$FAKE_BAD\"; echo \"fin ${{FAKE_READ:-$n}}\" ;;\n\
-             'inspect '*Mounts*) echo \"${{FAKE_BLOBS-/srv/waqf/blobs}}\" ;;\n\
+             'run '*) echo \"docker $*\" | tr '\\n' ' ' >> '{log}'; echo >> '{log}'; cat > '{log}.files'; n=$(grep -c . '{log}.files')\n\
+               [ -z \"${{FAKE_BAD:-}}\" ] || echo \"$FAKE_BAD\"; echo \"fin ${{FAKE_READ:-$n $n}}\" ;;\n\
+             'inspect '*Mounts*) echo \"${{FAKE_BLOBS-type=bind,source=/srv/waqf/blobs}}\" ;;\n\
              'inspect '*) echo sha256:pg ;;\n\
              'ps '*service=app*) echo \"docker $*\" >> '{log}'; echo \"${{FAKE_APP-app123}}\" ;;\n\
              'ps '*) echo \"docker $*\" >> '{log}'; [ -z \"${{FAKE_PS_FAIL:-}}\" ] || exit 1; echo \"${{FAKE_CID-cid123}}\" ;;\n\
@@ -86,6 +86,7 @@ impl Sandbox {
             .env_clear()
             .env("PATH", path)
             .env("WAQF_BACKUPS", self.backups())
+            .env("WAQF_RECHECK_SECONDS", "0")
             .envs(env.iter().copied())
             .output()?;
         Ok(out)
@@ -174,7 +175,7 @@ fn ac_p0_t9c_restore_check_fails_on_any_broken_proof() -> TestResult {
         ("FAKE_PSQL_FAIL", "reply_files", "liste des fichiers"),
         ("FAKE_APP", "", "conteneur app"),
         ("FAKE_BLOBS", "", "dossier des fichiers introuvable"),
-        ("FAKE_READ", "0", "lecture des fichiers interrompue"),
+        ("FAKE_READ", "0 0", "lecture des fichiers interrompue"),
         ("FAKE_BAD", "absent x'; DROP", "réponse illisible"),
         ("FAKE_PS_FAIL", "1", "Docker ne répond pas"),
         ("FAKE_CID", "cid1\ncid2", "ou plusieurs"),
@@ -295,10 +296,21 @@ fn ac_p2_t7_restore_drill_checks_accounts_and_files() -> TestResult {
     let compared = calls.lines().find(|l| l.contains("COPY expected")).ok_or("comptes non comparés")?;
     assert!(compared.contains("sh waqf_restore_check <<<") && compared.contains("SET ROLE app_rw"), "{compared}");
     let run = calls.lines().find(|l| l.starts_with("docker run")).ok_or("fichiers non lus")?;
-    for part in ["--rm", "--network none", "--read-only", "--cap-drop ALL", "--user 65532:65532", "--pull never"] {
+    for part in [
+        "--rm",
+        "--network none",
+        "--read-only",
+        "--cap-drop ALL",
+        "--user 65532:65532",
+        "--pull never",
+        "--init",
+        "no-new-privileges",
+        "sha256:pg -c",
+        "bash 2000 900",
+    ] {
         assert!(run.contains(part), "{part} : {run}");
     }
-    assert!(run.contains("/srv/waqf/blobs:/blobs:ro"), "lecture seule : {run}");
+    assert!(run.contains("--mount type=bind,source=/srv/waqf/blobs,target=/blobs,readonly"), "lecture seule : {run}");
     let last = last_result(&sandbox)?;
     assert!(last.contains("comptes=1 clés=1 fichiers=1 lus=1 partis=0"), "{last}");
     Ok(())
@@ -324,6 +336,26 @@ fn ac_p2_t7_restore_drill_tells_lost_files_from_purged_ones() -> TestResult {
         assert!(sandbox.backups().join("audit-heads.log").exists(), "la chaîne d'audit reste suivie");
         assert!(dropped_after_restore(&sandbox.calls()));
     }
+    Ok(())
+}
+
+/// Un fichier abîmé est relu en premier au passage suivant : le tirage au sort ne peut pas le faire oublier. Réparé, il
+/// sort de la liste.
+#[test]
+fn ac_p2_t7_restore_drill_rereads_damaged_files_first() -> TestResult {
+    let sandbox = Sandbox::new("damaged")?;
+    sandbox.backup("20260102T031700Z")?;
+    let other = "f".repeat(64);
+    let files = format!("{other}\n{FILE}");
+    let asked = || fs::read_to_string(sandbox.0.join("calls.log.files"));
+    let bad = format!("altere {FILE}");
+    let broken = [("FAKE_FILES", files.as_str()), ("FAKE_BAD", &bad), ("FAKE_STILL_USED", FILE)];
+    assert!(!sandbox.run(&broken)?.status.success());
+    assert_eq!(asked()?, format!("{other}\n{FILE}\n"), "ordre du tirage");
+    assert!(sandbox.run(&[("FAKE_FILES", &files)])?.status.success());
+    assert_eq!(asked()?, format!("{FILE}\n{other}\n"), "l'abîmé d'abord");
+    assert!(sandbox.run(&[("FAKE_FILES", &files)])?.status.success());
+    assert_eq!(asked()?, format!("{other}\n{FILE}\n"), "réparé : oublié");
     Ok(())
 }
 
