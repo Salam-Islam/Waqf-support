@@ -16,3 +16,7 @@ bot_source = "example"
 widget_privacy = { fr = "https://www.example.org/vie-privee" }
 # Un port par fichier de test : ils tournent en même temps.
 widget_origins = ["http://localhost:8099", "http://localhost:8097", "http://localhost:8095"]
+# Brouillons de l'IA (P6-T5b2c) : un modèle inventé que rien n'écoute ; éteinte, sauf pendant brouillon-ia.spec.ts.
+[ai]
+url = "http://127.0.0.1:1"
+model = "essai"
