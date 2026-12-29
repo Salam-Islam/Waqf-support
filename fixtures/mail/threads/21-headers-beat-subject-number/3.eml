@@ -1,0 +1,11 @@
+From: Nour <contact-t21@example.net>
+To: support@example.org
+Subject: Re: [{{number:B}}] Compte
+Message-ID: <t21-3@example.net>
+Date: Tue, 08 Dec 2026 11:02:00 +0100
+In-Reply-To: <{{sent:A}}>
+References: <t21-1@example.net> <{{sent:A}}>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Voici la nouvelle photo.

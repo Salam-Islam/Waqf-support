@@ -1,3 +1,0 @@
-# Transfert sans en-têtes de fil ni numéro : nouvelle conversation.
-1.eml A
-2.eml B

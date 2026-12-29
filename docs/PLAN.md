@@ -306,8 +306,8 @@ Clé d'idempotence avec la classe d'authentification (D7). Tests : `ac_p1_t5_ref
 **[x] P1-T5c2a** : signeur HMAC (`mail::reply`), secrets `reply_key` et `reply_key_previous` (lus comme ceux des boîtes, 64 caractères
 hexadécimaux, la précédente ne fait que vérifier), jeton lu par le worker pour une boîte à `plus_addressing` (`Delivered-To`, puis `To`, puis `Cc`,
 50 adresses au plus ; deux jetons valides différents ignorés avec alerte ; MAC faux seulement compté) ; démarrage refusé pour une boîte
-à `plus_addressing` sans `reply_key`. **[x] P1-T5c2b** : corpus des fils `fixtures/mail/threads/` (13 scénarios synthétiques rejoués par le vrai worker, juste à 100 %,
-`ac_p1_t5_corpus_threads`).
+à `plus_addressing` sans `reply_key`. **[x] P1-T5c2b** : corpus des fils `fixtures/mail/threads/` (13 scénarios synthétiques rejoués par le vrai worker, juste à 100 % ;
+depuis P1-T17 dans `ac_p1_t17_corpus_threads_match`).
 Règle D1 : une clé d'idempotence déjà vue avec un brut différent n'est jamais écartée en silence : statut `duplicate` au registre, brut gardé ;
 si la première copie n'avait pas DMARC pass et la seconde l'a, la seconde est ingérée (sinon un faux `From` ferait écarter le vrai email).
 `ReplyToken` (HMAC, base32), `resolve_thread()` pur (EMAIL §3), création ou rattachement, `sender_mismatch`, conversation `Closed` ⇒ nouvelle liée.
@@ -491,10 +491,11 @@ Fiche, historique, fusion ; accusé automatique (EMAIL §4.2). La fusion devra s
 Tests d'abord : `prop_ack_never_echoes_input`, `ac_p1_t16_no_ack_to_autoreply_or_noreply`, `ac_p1_t16_one_ack_per_24h`.
 Ajout du 22 déc. 2026 (P2-T10a, EMAIL §4.6) : boîte en marche parallèle, l'accusé est retenu, jamais envoyé. Test : `ac_p1_t16_no_ack_from_a_parallel_mailbox`.
 
-**[~] P1-T17 — Corpus email complet** (ancien second « P1-T14 », renuméroté le 13 déc. 2026)
-Au moins 100 `.eml` **inventés**, écrits à la main (environ 70 aujourd'hui), avec leur attendu ; test de corpus en CI. Aucun vrai email, même anonymisé : le dépôt est public (l'outil `tools/anonymize-eml` est abandonné, 24 déc. 2026). Un cas trouvé en marche parallèle est **réécrit** avec un contenu inventé.
+**[x] P1-T17 — Corpus email complet** (ancien second « P1-T14 », renuméroté le 13 déc. 2026)
+Au moins 100 `.eml` **inventés**, écrits à la main (150 depuis le 29 déc. 2026), avec leur attendu ; test de corpus en CI. Aucun vrai email, même anonymisé : le dépôt est public (l'outil `tools/anonymize-eml` est abandonné, 24 déc. 2026). Un cas trouvé en marche parallèle est **réécrit** avec un contenu inventé.
 Tests d'abord : le test de corpus lui-même (100 %).
-Fait le 24 déc. 2026 : 35 emails ajoutés (103 `.eml`), `ac_p1_t17_corpus_has_at_least_100_emails`, attendus d'analyse et de catégorie à 100 %. Reste : `expected.json` et le test des fils sur tout le corpus (`ac_p1_t17_corpus_threads_match`).
+Fait le 24 déc. 2026 : 35 emails ajoutés (103 `.eml`), `ac_p1_t17_corpus_has_at_least_100_emails`, attendus d'analyse et de catégorie à 100 %.
+Fait le 29 déc. 2026 : `expected.json` donne le fil attendu de chaque email reçu, `ac_p1_t17_corpus_threads_match` le rejoue par le vrai traitement (il remplace `ac_p1_t5_corpus_threads` et les `expected.txt` de `threads/`), et 20 fils de plus (47 emails) : réponses à **nos** réponses, Outlook, Apple Mail, arabe, turc, absence, non-remise, indésirables, doublon, usurpation, robot d'un autre support.
 
 **[x] P1-T18 — Surveillance des tâches de fond** (ajoutée le 13 déc. 2026 ; accord du conseil d'architecture du 9 déc., priorité 1 : « une relève morte = des demandes perdues sans témoin »)
 **[x] T18a** : `jobs::supervise` relance après `TASK_RESTART_DELAY` (30 s) toute tâche de fond morte (panique, erreur), avec une ligne d'erreur au journal ; issue `Exit` (`Stopped`, `Disabled`, `Failed`) rendue par chaque tâche ;
