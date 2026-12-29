@@ -918,6 +918,8 @@ erDiagram
     int article_review_days
     int answer_review_days
     int translation_late_days
+    bigint zone_version
+    text time_zone
     bigint pauses_version
     int pause_usual_hours
     int pause_2_hours

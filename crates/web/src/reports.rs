@@ -88,7 +88,7 @@ enum Cell {
     /// Ce qui s'écrit à la place d'une valeur qui ne se montre pas.
     Hidden(String),
     Number(i64),
-    /// Jour UTC, AAAA-MM-JJ.
+    /// Lundi de la semaine, AAAA-MM-JJ.
     Day(String),
     /// En minutes entières : aucun séparateur décimal, qui change d'un pays à l'autre.
     Minutes(u64),
@@ -109,6 +109,11 @@ struct Sheet {
 
 /// Les cases d'un tableau, dans la langue de l'agent.
 struct Cells<'a>(&'a i18n::Tr<'a>);
+
+/// Le fuseau d'une période, à écrire dans un titre.
+fn zone(period: &Period) -> String {
+    period.zone().spoken()
+}
 
 impl Cells<'_> {
     fn hidden(&self, key: &str) -> Cell {
@@ -143,11 +148,19 @@ impl Cells<'_> {
         Cell::Text(self.0.with(key, n))
     }
 
-    fn head(&self, keys: &[&str]) -> Vec<Head> {
+    /// Les en-têtes ; le premier jour d'une semaine dit son fuseau.
+    fn head(&self, keys: &[&str], period: &Period) -> Vec<Head> {
         let delay = |key: &str| key.ends_with("-median") || key.ends_with("-p90");
-        let head = |key: &&str| if delay(key) { Head::Delay(self.0.msg(key)) } else { Head::Text(self.0.msg(key)) };
+        let head = |key: &&str| {
+            if delay(key) { Head::Delay(self.0.msg(key)) } else { Head::Text(self.0.with(key, zone(period))) }
+        };
         keys.iter().map(head).collect()
     }
+}
+
+fn broken(error: &ReportError) -> Response {
+    tracing::error!(%error, "chiffres de l'équipe : erreur");
+    StatusCode::INTERNAL_SERVER_ERROR.into_response()
 }
 
 /// Jour UTC (AAAA-MM-JJ) d'un instant en microsecondes.
@@ -158,32 +171,35 @@ pub(crate) fn date(micros: i64) -> String {
 /// Jusqu'à quand les réouvertures de la dernière semaine bougent encore (relecture de la PR 305).
 fn moving(tr: &i18n::Tr<'_>, period: &Period) -> String {
     let window = i64::try_from(limits::REPORT_RETURN_WINDOW.as_micros()).unwrap_or_default();
-    // Dernier jour compris : la fenêtre se ferme le lendemain à 0 h UTC.
-    tr.with("reports-moving", tr.day(&date(period.end_micros() + window - 1)))
+    // Dernier jour compris, dans le fuseau de la période : la fenêtre dure 168 heures, à une heure près au changement d'heure.
+    tr.with("reports-moving", tr.day(&date(period.last().end_micros() + window - 1)))
 }
 
-fn weekly(tr: &i18n::Tr<'_>, weeks: &[ShownWeek]) -> Sheet {
+fn weekly(tr: &i18n::Tr<'_>, weeks: &[ShownWeek], period: &Period) -> Sheet {
     let c = Cells(tr);
-    let head = c.head(&[
-        "reports-week",
-        "reports-received",
-        "reports-trend",
-        "reports-open-new",
-        "reports-open-days",
-        "reports-open-old",
-        "reports-pending",
-        "reports-snoozed",
-        "reports-replied",
-        "reports-first-median",
-        "reports-first-p90",
-        "reports-first-target",
-        "reports-resolved",
-        "reports-resolution-median",
-        "reports-resolution-p90",
-        "reports-resolution-target",
-        "reports-resolved-system",
-        "reports-reopened",
-    ]);
+    let head = c.head(
+        &[
+            "reports-week",
+            "reports-received",
+            "reports-trend",
+            "reports-open-new",
+            "reports-open-days",
+            "reports-open-old",
+            "reports-pending",
+            "reports-snoozed",
+            "reports-replied",
+            "reports-first-median",
+            "reports-first-p90",
+            "reports-first-target",
+            "reports-resolved",
+            "reports-resolution-median",
+            "reports-resolution-p90",
+            "reports-resolution-target",
+            "reports-resolved-system",
+            "reports-reopened",
+        ],
+        period,
+    );
     let row = |w: &ShownWeek| {
         vec![
             Cell::Day(date(w.week.start_micros())),
@@ -237,14 +253,17 @@ fn breakdown<K: Ord>(
 /// distinguent par la fin de leur identifiant, la même d'un export à l'autre.
 fn by_agent(tr: &i18n::Tr<'_>, agents: &[AgentFigures], period: &Period) -> Sheet {
     let c = Cells(tr);
-    let head = c.head(&[
-        "reports-agent",
-        "reports-week",
-        "reports-agent-resolved",
-        "reports-agent-replies",
-        "reports-first-median",
-        "reports-resolution-median",
-    ]);
+    let head = c.head(
+        &[
+            "reports-agent",
+            "reports-week",
+            "reports-agent-resolved",
+            "reports-agent-replies",
+            "reports-first-median",
+            "reports-resolution-median",
+        ],
+        period,
+    );
     let same = |agent: &AgentFigures| agents.iter().filter(|other| other.name == agent.name).count() > 1;
     let rows = agents.iter().flat_map(|agent| {
         let (c, mut name) = (&c, neutralize_bidi(&agent.name));
@@ -309,7 +328,7 @@ fn improved(
         columns.reverse();
     }
     let title = if table == Table::Load { "reports-slot" } else { "reports-topic" };
-    let mut head = vec![Head::Text(tr.msg(title))];
+    let mut head = vec![Head::Text(tr.with(title, zone(period)))];
     head.extend(columns.iter().map(|(week, _)| Head::Day(date(week.start_micros()))));
     let row = |label: String, cell: &dyn Fn(&ImproveWeek) -> Cell| {
         std::iter::once(Cell::Text(label)).chain(columns.iter().map(|(_, week)| cell(week))).collect()
@@ -318,7 +337,7 @@ fn improved(
         let slots = (0..7_u8).flat_map(|day| (0..6_u8).map(move |band| Slot { day, band }));
         let label = |slot: Slot| {
             let from = slot.band * 4;
-            format!("{} {from:02}-{:02} h UTC", tr.msg(&format!("reports-day-{}", slot.day)), from + 4)
+            format!("{} {from:02}-{:02} h", tr.msg(&format!("reports-day-{}", slot.day)), from + 4)
         };
         slots.map(|slot| row(label(slot), &|week| c.part(week.load.get(&slot).copied()))).collect()
     } else {
@@ -330,7 +349,7 @@ fn improved(
 }
 
 /// Le tableau demandé, sauf ceux des agents et des réponses types : ils se lisent autrement.
-fn by_week(tr: &i18n::Tr<'_>, table: Table, weeks: &[ShownWeek]) -> Sheet {
+fn by_week(tr: &i18n::Tr<'_>, table: Table, weeks: &[ShownWeek], period: &Period) -> Sheet {
     let code = |value: &Option<String>| value.as_deref().map_or_else(|| tr.msg("reports-none"), neutralize_bidi);
     let channel = |channel: &Channel| tr.msg(channel_key(*channel));
     let language = |value: &Option<String>| value.as_deref().map_or_else(|| code(value), |v| language_name(tr, v));
@@ -339,7 +358,7 @@ fn by_week(tr: &i18n::Tr<'_>, table: Table, weeks: &[ShownWeek]) -> Sheet {
         Table::Languages => breakdown(tr, "reports-language", weeks, |w| &w.by_language, language),
         Table::Products => breakdown(tr, "reports-product", weeks, |w| &w.by_product, code),
         Table::Topics => breakdown(tr, "reports-topic", weeks, |w| &w.by_topic, code),
-        _ => weekly(tr, weeks),
+        _ => weekly(tr, weeks, period),
     }
 }
 
@@ -422,10 +441,7 @@ pub(crate) async fn export(
     let Some(asked) = Asked::read(&uri) else { return StatusCode::BAD_REQUEST.into_response() };
     let tr = state.i18n.negotiate(&headers);
     let refused = |key: &str| no_store((StatusCode::SERVICE_UNAVAILABLE, tr.msg(key)).into_response());
-    let (Ok(cap), Ok(period)) = (can_see_reports(&principal), Period::ending_before(state.clock.now(), asked.weeks))
-    else {
-        return StatusCode::FORBIDDEN.into_response();
-    };
+    let Ok(cap) = can_see_reports(&principal) else { return StatusCode::FORBIDDEN.into_response() };
     let own = (asked.table == Table::Agents).then(|| can_see_agent_figures(&principal, asked.agent)).transpose();
     let Ok(agents) = own else { return StatusCode::FORBIDDEN.into_response() };
     // Les titres de la bibliothèque : pour qui peut la lire (répondre), jamais un observateur.
@@ -437,6 +453,10 @@ pub(crate) async fn export(
     if state.exports.hit(principal.agent(), state.clock.now()) == Verdict::Limited {
         return no_store((StatusCode::TOO_MANY_REQUESTS, tr.msg("reports-export-limited")).into_response());
     }
+    let period = match report::period(&state.pool, state.clock.now(), asked.weeks).await {
+        Ok(period) => period,
+        Err(error) => return broken(&error),
+    };
     let sheet = async {
         if let Some(cap) = agents {
             return Ok(by_agent(&tr, &report::agents(ro, &cap, &period).await?, &period));
@@ -449,7 +469,7 @@ pub(crate) async fn export(
             return Ok(improved(&tr, asked.table, &found, &period, false));
         }
         let weeks = report::shown(ro, &cap, &period, &state.service.get().sla).await?;
-        let mut sheet = by_week(&tr, asked.table, &weeks);
+        let mut sheet = by_week(&tr, asked.table, &weeks, &period);
         if asked.table == Table::Weeks {
             sheet.head.push(Head::Text(tr.msg("reports-note")));
             let last = sheet.rows.len().saturating_sub(1);
@@ -462,13 +482,10 @@ pub(crate) async fn export(
     let sheet = match sheet.await {
         Ok(sheet) => sheet,
         Err(ReportError::TooMany) => return refused("reports-too-many"),
-        Err(error) => {
-            tracing::error!(%error, "chiffres de l'équipe : erreur");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
+        Err(error) => return broken(&error),
     };
     let entry = exported("reports.exported", (asked.name, asked.weeks), asked.agent, principal.agent(), &period);
-    let file = format!("waqf-{}-{}-{}.csv", asked.name, asked.weeks, date(period.start_micros()));
+    let file = format!("waqf-{}-{}-{}.csv", asked.name, asked.weeks, date(period.first().start_micros()));
     audited_file(&state.pool, entry, &file, csv(&sheet, &tr)).await
 }
 
@@ -573,6 +590,8 @@ struct ReportsPage<'a> {
     csrf_token: String,
     weeks: u8,
     moving: String,
+    /// Fuseau des semaines et de la charge.
+    zone: String,
     views: Vec<View>,
     /// Pourquoi il n'y a pas de tableaux (clé de traduction).
     refused: Option<&'static str>,
@@ -586,9 +605,10 @@ pub(crate) async fn page(
     uri: Uri,
 ) -> Response {
     let Some(asked) = Asked::read(&uri) else { return StatusCode::BAD_REQUEST.into_response() };
-    let (Ok(cap), Ok(period)) = (can_see_reports(&principal), Period::ending_before(state.clock.now(), asked.weeks))
-    else {
-        return StatusCode::FORBIDDEN.into_response();
+    let Ok(cap) = can_see_reports(&principal) else { return StatusCode::FORBIDDEN.into_response() };
+    let period = match report::period(&state.pool, state.clock.now(), asked.weeks).await {
+        Ok(period) => period,
+        Err(error) => return broken(&error),
     };
     let own = can_see_agent_figures(&principal, None).ok();
     let read = async {
@@ -608,10 +628,7 @@ pub(crate) async fn page(
         Ok(Some(found)) => (found, None),
         Ok(None) => ((Vec::new(), None, None, None), Some("reports-unavailable")),
         Err(ReportError::TooMany) => ((Vec::new(), None, None, None), Some("reports-too-many")),
-        Err(error) => {
-            tracing::error!(%error, "chiffres de l'équipe : erreur");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
+        Err(error) => return broken(&error),
     };
     let (mut weeks, agents, used, better) = found;
     // La dernière semaine d'abord : c'est elle qu'on vient lire, et sur un téléphone les autres défilent.
@@ -619,7 +636,7 @@ pub(crate) async fn page(
     let agents_title = if can_manage_team(&principal).is_ok() { "reports-by-agent" } else { "reports-mine" };
     let view = |tr: &i18n::Tr<'_>, table: Table, name| {
         let (title, (head, lines)) = match table {
-            Table::Weeks => (tr.msg("reports-by-week"), turned(tr, &by_week(tr, table, &weeks))),
+            Table::Weeks => (tr.msg("reports-by-week"), turned(tr, &by_week(tr, table, &weeks, &period))),
             Table::Agents => {
                 let mut sheet = by_agent(tr, agents.as_ref()?, &period);
                 let weeks = usize::from(asked.weeks);
@@ -635,7 +652,7 @@ pub(crate) async fn page(
                 (tr.msg(&format!("reports-by-{name}")), straight(tr, &sheet, None))
             }
             _ => {
-                let (head, lines) = straight(tr, &by_week(tr, table, &weeks), None);
+                let (head, lines) = straight(tr, &by_week(tr, table, &weeks, &period), None);
                 (head.first().cloned().unwrap_or_default(), (head, lines))
             }
         };
@@ -644,7 +661,16 @@ pub(crate) async fn page(
     let mut page = with_nav(&state, &headers, &principal, "/reports", |tr, csrf_token, nav| {
         let tables = if refused.is_none() { Table::ALL.as_slice() } else { &[] };
         let views = tables.iter().filter_map(|(table, name)| view(&tr, *table, *name)).collect();
-        render(&ReportsPage { moving: moving(&tr, &period), nav, csrf_token, weeks: asked.weeks, views, refused, tr })
+        render(&ReportsPage {
+            moving: moving(&tr, &period),
+            zone: zone(&period),
+            nav,
+            csrf_token,
+            weeks: asked.weeks,
+            views,
+            refused,
+            tr,
+        })
     })
     .await;
     if refused.is_some() && page.status() == StatusCode::OK {

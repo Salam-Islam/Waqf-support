@@ -8,6 +8,7 @@ use std::fmt;
 use std::time::Duration;
 
 use crate::limits;
+use crate::time_zone::{TimeZone, TimeZoneError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum QuietHoursError {
@@ -18,6 +19,12 @@ pub enum QuietHoursError {
     TooLong,
     #[error("fuseau horaire illisible")]
     Zone,
+}
+
+impl From<TimeZoneError> for QuietHoursError {
+    fn from(_: TimeZoneError) -> Self {
+        Self::Zone
+    }
 }
 
 /// Une heure du jour, à la minute, `HH:MM` de 00:00 à 23:59.
@@ -55,11 +62,11 @@ impl fmt::Display for ClockTime {
 pub struct QuietHours {
     from: ClockTime,
     until: ClockTime,
-    zone: String,
+    zone: TimeZone,
 }
 
 impl QuietHours {
-    /// `zone` : nom IANA (`Europe/Paris`). Sa forme seule est vérifiée ici, son existence l'est en base.
+    /// L'existence du fuseau est vérifiée en base.
     pub fn parse(from: &str, until: &str, zone: &str) -> Result<Self, QuietHoursError> {
         const DAY: u16 = 24 * 60;
         let (from, until) = (ClockTime::parse(from)?, ClockTime::parse(until)?);
@@ -68,7 +75,7 @@ impl QuietHours {
         if Duration::from_mins(u64::from(minutes)) > limits::QUIET_HOURS_MAX {
             return Err(QuietHoursError::TooLong);
         }
-        Ok(Self { from, until, zone: zone_name(zone)? })
+        Ok(Self { from, until, zone: TimeZone::parse(zone)? })
     }
 
     #[must_use]
@@ -83,29 +90,20 @@ impl QuietHours {
 
     #[must_use]
     pub fn zone(&self) -> &str {
-        &self.zone
+        self.zone.as_str()
     }
-}
-
-/// La forme d'un nom IANA (`Europe/Paris`) ; son existence est vérifiée en base.
-fn zone_name(zone: &str) -> Result<String, QuietHoursError> {
-    let named = |b: u8| b.is_ascii_alphanumeric() || b"/_+-".contains(&b);
-    if zone.is_empty() || zone.len() > limits::TIME_ZONE_MAX_BYTES || !zone.bytes().all(named) {
-        return Err(QuietHoursError::Zone);
-    }
-    Ok(zone.to_owned())
 }
 
 /// Résumé quotidien d'un agent : l'heure de son envoi, dans son fuseau.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DailyDigest {
     at: ClockTime,
-    zone: String,
+    zone: TimeZone,
 }
 
 impl DailyDigest {
     pub fn parse(at: &str, zone: &str) -> Result<Self, QuietHoursError> {
-        Ok(Self { at: ClockTime::parse(at)?, zone: zone_name(zone)? })
+        Ok(Self { at: ClockTime::parse(at)?, zone: TimeZone::parse(zone)? })
     }
 
     #[must_use]
@@ -115,7 +113,7 @@ impl DailyDigest {
 
     #[must_use]
     pub fn zone(&self) -> &str {
-        &self.zone
+        self.zone.as_str()
     }
 }
 

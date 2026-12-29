@@ -8,7 +8,8 @@
 //!
 //! Les chiffres par agent (F-REPORT-4) lisent le journal des mêmes demandes en une passe, les réponses parties comptées par
 //! la base et le nom des agents.
-//! Une semaine y fait 168 heures écoulées, jamais « 7 jours » (qui suivraient l'heure d'été du fuseau de la session).
+//! Les semaines suivent le fuseau de l'organisation (P2-T40a) : leurs débuts sont calculés une fois (`period`), jamais d'après le
+//! fuseau de la session.
 //! Le statut d'une demande à un instant est celui de son dernier `StatusChanged` d'avant, « ouverte » avant le
 //! premier (une demande naît ouverte, `store::ingest`).
 
@@ -21,6 +22,7 @@ use domain::report::{
 use domain::report_improve::{self, Exchange, ImproveWeek};
 use domain::report_mask::{self, ShownWeek};
 use domain::sla::SlaPolicy;
+use domain::time_zone::TimeZone;
 use domain::{AgentId, Timestamp, limits};
 use std::future::poll_fn;
 use std::pin::pin;
@@ -36,6 +38,36 @@ pub enum ReportError {
     Corrupt,
     #[error("trop de demandes ou d'agents pour un calcul")]
     TooMany,
+}
+
+/// `invalid_parameter_value` : ce que dit PostgreSQL d'un fuseau inconnu.
+const INVALID_PARAMETER: &str = "22023";
+
+/// Les `weeks` dernières semaines entières, dans le fuseau de l'organisation (`pool` au rôle `app_rw`, qui lit les réglages).
+pub async fn period(pool: &PgPool, now: Timestamp, weeks: u8) -> Result<Period, ReportError> {
+    let read: Result<(String, i64, Vec<i64>), sqlx::Error> = sqlx::query_as(
+        "WITH z AS (SELECT time_zone AS zone, date_trunc('week', ('epoch'::timestamptz + $1 * interval '1 microsecond')
+                                                                  AT TIME ZONE time_zone) AS monday
+                    FROM service_settings)
+         SELECT zone, (extract(epoch FROM monday) * 1000000)::bigint,
+                ARRAY(SELECT (extract(epoch FROM (monday - n * interval '7 days') AT TIME ZONE zone) * 1000000)::bigint
+                      FROM generate_series($2::int, 0, -1) AS n ORDER BY n DESC)
+         FROM z",
+    )
+    .bind(now.as_unix_micros())
+    .bind(i32::from(limits::REPORT_TREND_WEEKS) + i32::from(weeks))
+    .fetch_one(pool)
+    .await;
+    let (zone, monday, starts) = match read {
+        // Un fuseau que la base ne connaît plus (autre image, restauration) : en UTC, que la page nomme.
+        Err(sqlx::Error::Database(e)) if e.code().as_deref() == Some(INVALID_PARAMETER) => {
+            return Period::ending_before(now, weeks).map_err(|_| ReportError::Corrupt);
+        }
+        read => read?,
+    };
+    let zone = TimeZone::parse(&zone).map_err(|_| ReportError::Corrupt)?;
+    let current = Week::containing(micros(Some(monday))?.ok_or(ReportError::Corrupt)?);
+    Period::in_zone(zone, current, weeks, starts).map_err(|_| ReportError::Corrupt)
 }
 
 /// Faits lus pour une période.
@@ -162,8 +194,7 @@ async fn replies(ro: &PgPool, period: &Period) -> Result<Vec<AgentReplies>, Repo
     let max = usize::from(limits::TEAM_PAGE_MAX) * usize::from(period.weeks());
     let rows = sqlx::query(
         "SELECT q.author,
-                (extract(epoch FROM date_bin('168 hours', s.at, 'epoch'::timestamptz + $1 * interval '1 microsecond'))
-                 * 1000000)::bigint AS start_us, count(*) AS n
+                ($4::bigint[])[width_bucket((extract(epoch FROM s.at) * 1000000)::bigint, $4::bigint[])] AS start_us, count(*) AS n
          FROM conversation_events s
          CROSS JOIN LATERAL (
            SELECT q.payload->>'author_id' AS author FROM conversation_events q
@@ -179,6 +210,7 @@ async fn replies(ro: &PgPool, period: &Period) -> Result<Vec<AgentReplies>, Repo
     .bind(period.start_micros())
     .bind(period.end_micros())
     .bind(one_more(max)?)
+    .bind(period.starts(period.weeks()))
     .fetch_all(&mut *plain(ro).await?)
     .await?;
     let rows = bounded(rows, max)?;
@@ -187,7 +219,7 @@ async fn replies(ro: &PgPool, period: &Period) -> Result<Vec<AgentReplies>, Repo
         let start = micros(Some(row.try_get("start_us")?))?.ok_or(ReportError::Corrupt)?;
         found.push(AgentReplies {
             agent: agent(row.try_get("author")?)?.ok_or(ReportError::Corrupt)?,
-            week: Week::containing(start),
+            week: period.week_of(start).ok_or(ReportError::Corrupt)?,
             count: u64::try_from(row.try_get::<i64, _>("n")?).map_err(|_| ReportError::Corrupt)?,
         });
     }
@@ -323,22 +355,22 @@ async fn join<A: Future, B: Future>(a: A, b: B) -> (A::Output, B::Output) {
 /// Demandes ouvertes chaque semaine des `limits::REPORT_TREND_WEEKS` semaines d'avant la période (au plus 13 lignes).
 async fn opened_before(ro: &PgPool, period: &Period) -> Result<Vec<WeekCount>, ReportError> {
     let rows = sqlx::query(
-        "SELECT (extract(epoch FROM date_bin('168 hours', created_at, 'epoch'::timestamptz + $1 * interval '1 microsecond'))
-                 * 1000000)::bigint AS start_us, count(*) AS n
+        "SELECT ($3::bigint[])[width_bucket((extract(epoch FROM created_at) * 1000000)::bigint, $3::bigint[])] AS start_us, count(*) AS n
          FROM conversations
          WHERE created_at >= 'epoch'::timestamptz + $1 * interval '1 microsecond'
            AND created_at < 'epoch'::timestamptz + $2 * interval '1 microsecond'
          GROUP BY 1",
     )
-    .bind(period.trend_start_micros())
+    .bind(period.trend_starts().first())
     .bind(period.start_micros())
+    .bind(period.trend_starts())
     .fetch_all(ro)
     .await?;
     let mut counts = Vec::with_capacity(rows.len());
     for row in rows {
         let start = micros(Some(row.try_get("start_us")?))?.ok_or(ReportError::Corrupt)?;
         let count = u64::try_from(row.try_get::<i64, _>("n")?).map_err(|_| ReportError::Corrupt)?;
-        counts.push(WeekCount { week: Week::containing(start), count });
+        counts.push(WeekCount { week: period.week_of(start).ok_or(ReportError::Corrupt)?, count });
     }
     Ok(counts)
 }
@@ -361,10 +393,9 @@ async fn stock(ro: &PgPool, period: &Period) -> Result<Vec<StockCount>, ReportEr
            SELECT created_at, at AS from_at, status, lead(at) OVER (PARTITION BY id ORDER BY at, ord, eid) AS to_at
            FROM pts),
          w AS (
-           SELECT (extract(epoch FROM s) * 1000000)::bigint AS start_us, s + interval '168 hours' AS t
-           FROM generate_series('epoch'::timestamptz + $1 * interval '1 microsecond',
-                                'epoch'::timestamptz + $2 * interval '1 microsecond' - interval '168 hours',
-                                interval '168 hours') AS s)
+           SELECT start_us, 'epoch'::timestamptz + next_us * interval '1 microsecond' AS t
+           FROM (SELECT u, lead(u) OVER (ORDER BY u) FROM unnest($5::bigint[]) AS u) AS s (start_us, next_us)
+           WHERE next_us IS NOT NULL)
          SELECT w.start_us, iv.status,
                 CASE WHEN w.t - iv.created_at < $3 * interval '1 microsecond' THEN 0
                      WHEN w.t - iv.created_at <= $4 * interval '1 microsecond' THEN 1
@@ -378,6 +409,7 @@ async fn stock(ro: &PgPool, period: &Period) -> Result<Vec<StockCount>, ReportEr
     .bind(period.end_micros())
     .bind(duration_micros(limits::REPORT_STOCK_YOUNG)?)
     .bind(duration_micros(limits::REPORT_STOCK_OLD)?)
+    .bind(period.starts(period.weeks()))
     .fetch_all(ro)
     .await?;
     let mut stock = Vec::with_capacity(rows.len());
@@ -395,7 +427,7 @@ async fn stock(ro: &PgPool, period: &Period) -> Result<Vec<StockCount>, ReportEr
             _ => AgeBand::OverSevenDays,
         };
         let count = u64::try_from(row.try_get::<i64, _>("n")?).map_err(|_| ReportError::Corrupt)?;
-        stock.push(StockCount { week: Week::containing(start), status, age, count });
+        stock.push(StockCount { week: period.week_of(start).ok_or(ReportError::Corrupt)?, status, age, count });
     }
     Ok(stock)
 }
@@ -413,22 +445,21 @@ pub struct ResponseUse {
 /// Les réponses actives par titre (au plus `limits::RESPONSE_LIST_MAX`), avec leurs insertions par semaine.
 pub async fn responses(ro: &PgPool, _cap: &CanSeeReports, period: &Period) -> Result<Vec<ResponseUse>, ReportError> {
     let weeks = i64::from(limits::REPORT_WEEKS_MAX);
-    let week = period.last().end_micros() - period.last().start_micros();
-    let start = period.end_micros() - weeks * week;
+    let starts = period.starts(limits::REPORT_WEEKS_MAX);
     let rows: Vec<(String, String, Option<i64>, i64)> = sqlx::query_as(
         "WITH r AS (SELECT id::text AS id, title FROM responses WHERE archived_at IS NULL
                     ORDER BY lower(title), title, id LIMIT $4),
               u AS (SELECT payload->>'response_id' AS id,
-                           div((extract(epoch FROM at) * 1000000)::numeric - $1, $3)::bigint AS slot
+                           width_bucket((extract(epoch FROM at) * 1000000)::bigint, $3::bigint[])::bigint - 1 AS slot
                     FROM conversation_events WHERE type = 'ResponseInserted'
                       AND at >= 'epoch'::timestamptz + $1 * interval '1 microsecond'
                       AND at < 'epoch'::timestamptz + $2 * interval '1 microsecond')
          SELECT r.id, r.title, u.slot, count(u.id) FROM r LEFT JOIN u ON u.id = r.id
          GROUP BY r.id, r.title, u.slot ORDER BY lower(r.title), r.title, r.id",
     )
-    .bind(start)
+    .bind(starts.first())
     .bind(period.end_micros())
-    .bind(week)
+    .bind(starts)
     .bind(i64::try_from(limits::RESPONSE_LIST_MAX).map_err(|_| ReportError::Corrupt)?)
     .fetch_all(ro)
     .await?;
@@ -494,8 +525,10 @@ pub async fn improve(
         let replies = u64::try_from(replies).map_err(|_| ReportError::Corrupt)?;
         resolved.push((at, Exchange { topic, replies, from_library }));
     }
-    let rows: Vec<i64> = sqlx::query_scalar(
-        "SELECT (extract(epoch FROM created_at) * 1000000)::bigint FROM conversations
+    let rows: Vec<(i64, i32)> = sqlx::query_as(
+        "SELECT (extract(epoch FROM created_at) * 1000000)::bigint,
+                extract(epoch FROM (created_at AT TIME ZONE $4) - (created_at AT TIME ZONE 'UTC'))::int
+         FROM conversations
          WHERE created_at >= 'epoch'::timestamptz + $1 * interval '1 microsecond'
            AND created_at < 'epoch'::timestamptz + $2 * interval '1 microsecond'
          LIMIT $3",
@@ -503,11 +536,12 @@ pub async fn improve(
     .bind(period.start_micros())
     .bind(period.end_micros())
     .bind(one_more(max)?)
+    .bind(period.zone().as_str())
     .fetch_all(&mut *tx)
     .await?;
     let mut opened = Vec::with_capacity(rows.len());
-    for at in bounded(rows, max)? {
-        opened.push(micros(Some(at))?.ok_or(ReportError::Corrupt)?);
+    for (at, offset) in bounded(rows, max)? {
+        opened.push((micros(Some(at))?.ok_or(ReportError::Corrupt)?, offset));
     }
     let exchanges: Vec<Exchange> = resolved.iter().map(|(_, e)| e.clone()).collect();
     let candidates = report_improve::automation_candidates(&exchanges);

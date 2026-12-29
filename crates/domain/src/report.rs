@@ -2,7 +2,7 @@
 //! faits déjà lus par `store::report` (rôle `app_ro`). Aucun texte, aucune donnée de contact, aucun identifiant de demande.
 //! Chiffres bruts : l'écran et l'export ne montrent que ce que rend `report_mask`.
 //!
-//! Une semaine va du lundi 0 h UTC au lundi suivant 0 h (exclu). Chaque chiffre tombe dans la semaine de son fait :
+//! Une semaine va du lundi 0 h au lundi suivant 0 h (exclu), dans le fuseau de l'organisation (P2-T40a). Chaque chiffre tombe dans la semaine de son fait :
 //! l'ouverture pour le volume, la première réponse publique envoyée pour le délai de première réponse, la première
 //! résolution par un agent pour le délai de résolution et les réouvertures, la première résolution par le système pour
 //! le compte à part. Les réouvertures d'une semaine bougent encore pendant les 7 jours qui la suivent. Délais en durées écoulées depuis l'ouverture ; médiane et
@@ -14,6 +14,7 @@ use std::time::Duration;
 use crate::conversation::Priority;
 use crate::report_mask;
 use crate::sla::SlaPolicy;
+use crate::time_zone::TimeZone;
 use crate::{AgentId, Timestamp, limits};
 
 const DAY_MICROS: i64 = 24 * 3600 * 1_000_000;
@@ -27,23 +28,27 @@ pub enum ReportError {
     Weeks,
     #[error("canal inconnu")]
     Channel,
+    #[error("débuts de semaine incohérents")]
+    Starts,
 }
 
-/// Semaine UTC entière, comptée depuis le lundi 5 janvier 1970.
+/// Semaine du calendrier, comptée depuis le lundi 5 janvier 1970, sans dire dans quel fuseau : `Period` le sait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Week(i64);
 
 impl Week {
+    /// La semaine de cet instant, en UTC.
     pub fn containing(at: Timestamp) -> Week {
         Week((at.as_unix_micros() - FIRST_MONDAY_MICROS).div_euclid(WEEK_MICROS))
     }
 
-    /// Lundi 0 h UTC, en microsecondes depuis l'epoch (négatif pour la semaine du 1ᵉʳ janvier 1970).
+    /// Son lundi, à 0 h si le fuseau est UTC, en microsecondes depuis l'epoch (négatif pour la semaine du 1ᵉʳ janvier 1970) :
+    /// un jour à écrire. L'instant où elle commence est dans `Period::starts`.
     pub fn start_micros(&self) -> i64 {
         self.0 * WEEK_MICROS + FIRST_MONDAY_MICROS
     }
 
-    /// Lundi suivant 0 h UTC (exclu).
+    /// Le lundi suivant, de même.
     pub fn end_micros(&self) -> i64 {
         self.start_micros() + WEEK_MICROS
     }
@@ -58,20 +63,47 @@ impl Week {
     }
 }
 
-/// Semaines entières qui finissent avant la semaine en cours : jamais le jour en cours.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Semaines entières qui finissent avant la semaine en cours : jamais le jour en cours. Elles vont du lundi 0 h au lundi 0 h
+/// du fuseau `zone` : au changement d'heure, une semaine dure 167 ou 169 heures.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Period {
+    zone: TimeZone,
     first: Week,
     weeks: u8,
+    /// Début de chaque semaine, en microsecondes : celles de la tendance (`limits::REPORT_TREND_WEEKS`), celles de la période,
+    /// puis la fin de la dernière.
+    starts: Vec<i64>,
 }
 
 impl Period {
-    /// Les `weeks` dernières semaines entières avant celle de `now` (de 1 à `limits::REPORT_WEEKS_MAX`).
+    /// Les `weeks` dernières semaines entières avant celle de `now` (de 1 à `limits::REPORT_WEEKS_MAX`), en UTC.
     pub fn ending_before(now: Timestamp, weeks: u8) -> Result<Period, ReportError> {
+        let current = Week::containing(now);
+        let starts = Self::before(current, weeks).map(|week| week.start_micros()).collect();
+        Self::in_zone(TimeZone::default(), current, weeks, starts)
+    }
+
+    /// De même dans `zone`, où la semaine en cours est `current` ; la base, qui connaît l'heure d'été, donne `starts`.
+    pub fn in_zone(zone: TimeZone, current: Week, weeks: u8, starts: Vec<i64>) -> Result<Period, ReportError> {
         if !(1..=limits::REPORT_WEEKS_MAX).contains(&weeks) {
             return Err(ReportError::Weeks);
         }
-        Ok(Period { first: Week::containing(now).plus(-i64::from(weeks)), weeks })
+        // Aucun fuseau n'est à plus d'un jour d'UTC.
+        let near = |(week, start): (Week, &i64)| (week.start_micros() - start).abs() < DAY_MICROS;
+        let expected = Self::before(current, weeks);
+        if starts.len() != expected.clone().count() || !expected.zip(&starts).all(near) {
+            return Err(ReportError::Starts);
+        }
+        Ok(Period { zone, first: current.plus(-i64::from(weeks)), weeks, starts })
+    }
+
+    /// Les semaines de la tendance, les `weeks` de la période, puis `current`.
+    fn before(current: Week, weeks: u8) -> impl Iterator<Item = Week> + Clone {
+        (0..=i64::from(limits::REPORT_TREND_WEEKS) + i64::from(weeks)).rev().map(move |back| current.plus(-back))
+    }
+
+    pub fn zone(&self) -> &TimeZone {
+        &self.zone
     }
 
     pub fn first(&self) -> Week {
@@ -92,17 +124,35 @@ impl Period {
         (0..self.weeks).map(move |i| first.plus(i64::from(i)))
     }
 
+    /// La semaine de cet instant, de la première de la tendance à la dernière de la période ; `None` en dehors.
+    pub fn week_of(&self, at: Timestamp) -> Option<Week> {
+        let rank = self.starts.partition_point(|start| *start <= at.as_unix_micros());
+        let week = self.trend_first().plus(i64::try_from(rank).ok()?.checked_sub(1)?);
+        (rank > 0 && rank < self.starts.len()).then_some(week)
+    }
+
+    /// Début des `count` dernières semaines de la période (ou de la tendance avant elle), puis sa fin.
+    pub fn starts(&self, count: u8) -> &[i64] {
+        let from = self.starts.len().saturating_sub(usize::from(count) + 1);
+        self.starts.get(from..).unwrap_or_default()
+    }
+
+    /// Début des semaines de la tendance, puis celui de la période.
+    pub fn trend_starts(&self) -> &[i64] {
+        self.starts.get(..=usize::from(limits::REPORT_TREND_WEEKS)).unwrap_or_default()
+    }
+
     pub fn start_micros(&self) -> i64 {
-        self.first.start_micros()
+        self.starts(self.weeks).first().copied().unwrap_or_default()
     }
 
     pub fn end_micros(&self) -> i64 {
-        self.last().end_micros()
+        self.starts.last().copied().unwrap_or_default()
     }
 
-    /// Début des semaines lues pour la tendance : `limits::REPORT_TREND_WEEKS` avant la première.
-    pub fn trend_start_micros(&self) -> i64 {
-        self.first.plus(-i64::from(limits::REPORT_TREND_WEEKS)).start_micros()
+    /// `limits::REPORT_TREND_WEEKS` avant la première.
+    fn trend_first(&self) -> Week {
+        self.first.plus(-i64::from(limits::REPORT_TREND_WEEKS))
     }
 }
 
@@ -182,7 +232,7 @@ pub enum AgeBand {
     OverSevenDays,
 }
 
-/// Demandes dans ce statut et cette tranche d'âge à la fin de `week` (dimanche 24:00 UTC).
+/// Demandes dans ce statut et cette tranche d'âge à la fin de `week` (dimanche 24:00).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StockCount {
     pub week: Week,
@@ -313,7 +363,7 @@ pub fn weekly(
 ) -> Vec<WeekFigures> {
     let len = usize::from(period.weeks);
     let trend = usize::from(limits::REPORT_TREND_WEEKS);
-    let trend_first = period.first.plus(-i64::from(limits::REPORT_TREND_WEEKS));
+    let trend_first = period.trend_first();
     let mut totals = vec![0_u64; trend + len];
     let mut weeks: Vec<WeekFigures> = period
         .each()
@@ -329,7 +379,7 @@ pub fn weekly(
         .collect();
     let mut replies = vec![Vec::new(); len];
     let mut solved = vec![Vec::new(); len];
-    let week_of = |at: Timestamp| Week::containing(at).slot(period.first);
+    let week_of = |at: Timestamp| period.week_of(at)?.slot(period.first);
     for f in facts {
         let targets = policy.targets(f.priority);
         if let Some(r) = week_of(f.opened).and_then(|i| weeks.get_mut(i)).map(|w| &mut w.received) {
@@ -405,18 +455,19 @@ pub struct AgentWeek {
 pub fn agents(period: &Period, facts: &[AgentFacts], replies: &[AgentReplies]) -> BTreeMap<AgentId, Vec<AgentWeek>> {
     let len = usize::from(period.weeks);
     let slot = |week: Week| week.slot(period.first).filter(|i| *i < len);
+    let slot_at = |at: Timestamp| slot(period.week_of(at)?);
     let mut resolved: Vec<BTreeMap<Option<AgentId>, u64>> = vec![BTreeMap::new(); len];
     let mut firsts: BTreeMap<(AgentId, usize), Vec<Duration>> = BTreeMap::new();
     let mut solved = firsts.clone();
     let mut sent: BTreeMap<(AgentId, usize), u64> = BTreeMap::new();
     for f in facts {
         if let Some(AssignedAt { at, agent: Some(agent) }) = f.first_reply
-            && let Some(i) = slot(Week::containing(at))
+            && let Some(i) = slot_at(at)
         {
             firsts.entry((agent, i)).or_default().push(since(f.opened, at));
         }
         if let Some((AssignedAt { at, agent }, by)) = f.resolution
-            && let Some(i) = slot(Week::containing(at))
+            && let Some(i) = slot_at(at)
         {
             if let Some(week) = resolved.get_mut(i) {
                 *week.entry(by).or_default() += 1;
