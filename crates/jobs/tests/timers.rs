@@ -797,5 +797,13 @@ async fn ac_p4_t5_deadlines_pass_queues_the_review_reminder() -> TestResult {
     let (capture, _guard) = support::Capture::install();
     jobs::timers::run_auto_status(&repo, &pool, &live, &clock, &mut StopAtFirst(Vec::new())).await;
     assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 2, "echeances")]);
+    // P2-T40a : la tâche relit le réglage. « Jamais » : plus aucun rappel, même à la période suivante.
+    let queued = async || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM outbox").fetch_one(&pool).await;
+    let later = testkit::FakeClock::new(at(0)?.checked_add(domain::limits::KB_REVIEW_REMINDER_EVERY)?);
+    for (days, total) in [(0, 2), (182, 4)] {
+        sqlx::query("UPDATE service_settings SET article_review_days = $1").bind(days).execute(&pool).await?;
+        jobs::timers::run_auto_status(&repo, &pool, &live, &later, &mut StopAtFirst(Vec::new())).await;
+        assert_eq!(queued().await?, total, "{days} jours");
+    }
     Ok(())
 }

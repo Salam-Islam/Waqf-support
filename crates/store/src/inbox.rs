@@ -49,7 +49,7 @@ pub struct InboxRow {
 pub enum SlaMark {
     /// Aucune échéance proche, ou demande qui n'est pas ouverte.
     OnTime,
-    /// Prochaine échéance dans `SLA_SOON_WITHIN`.
+    /// Prochaine échéance dans `SlaClock::soon`.
     Soon,
     /// Échéance passée.
     Late,
@@ -74,6 +74,8 @@ impl TryFrom<Option<String>> for SlaMark {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SlaClock {
     pub policy: SlaPolicy,
+    /// Seuil « bientôt en retard » (`Reminders::soon`).
+    pub soon: std::time::Duration,
     pub now: Timestamp,
 }
 
@@ -82,7 +84,7 @@ impl SlaClock {
     fn binds(self) -> SlaBinds {
         let micros = |d: std::time::Duration| i64::try_from(d.as_micros()).unwrap_or(i64::MAX);
         let targets = Priority::ALL.map(|p| (p.as_str(), self.policy.targets(p)));
-        let soon = self.now.checked_add(limits::SLA_SOON_WITHIN).unwrap_or(Timestamp::MAX);
+        let soon = self.now.checked_add(self.soon).unwrap_or(Timestamp::MAX);
         SlaBinds {
             priorities: targets.iter().map(|(p, _)| *p).collect(),
             first: targets.iter().map(|(_, t)| micros(t.first_response())).collect(),

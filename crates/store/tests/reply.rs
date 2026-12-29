@@ -303,7 +303,11 @@ async fn ac_p1_t9b_recipient_rule_shared_by_display_and_send() -> TestResult {
     let page = inbox::conversation(&mut conn, number, None).await?.ok_or("absente")?;
     assert_eq!(page.head.contact_email.as_deref(), Some("b-bonne@example.net"));
     assert!(page.head.contact_email_confirmed);
-    let sla = inbox::SlaClock { policy: domain::sla::SlaPolicy::default(), now: domain::Timestamp::EPOCH };
+    let sla = inbox::SlaClock {
+        policy: domain::sla::SlaPolicy::default(),
+        soon: domain::service_settings::Reminders::default().soon(),
+        now: domain::Timestamp::EPOCH,
+    };
     let list = inbox::list(&mut conn, InboxView::Open, AgentId::parse(AGENT)?, None, inbox::ListFilter::default(), sla)
         .await?;
     assert_eq!(list.rows.first().and_then(|r| r.contact_email.as_deref()), Some("b-bonne@example.net"));
@@ -341,7 +345,11 @@ async fn ac_p3_t1d_form_request_shows_unverified_address() -> TestResult {
         (head.contact_email.as_deref(), head.contact_email_confirmed, head.from_form),
         (Some(TYPED), false, true)
     );
-    let sla = inbox::SlaClock { policy: domain::sla::SlaPolicy::default(), now: domain::Timestamp::EPOCH };
+    let sla = inbox::SlaClock {
+        policy: domain::sla::SlaPolicy::default(),
+        soon: domain::service_settings::Reminders::default().soon(),
+        now: domain::Timestamp::EPOCH,
+    };
     let list = inbox::list(&mut conn, InboxView::Open, AgentId::parse(AGENT)?, None, inbox::ListFilter::default(), sla)
         .await?;
     assert_eq!(list.rows.first().and_then(|r| r.contact_email.as_deref()), Some(TYPED));

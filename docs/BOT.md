@@ -465,7 +465,8 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
   le modifie (D10) : corrigé, déjà à jour, déjà signalé, voulu ainsi ; la suite est définitive, et son auteur la lit 30 jours. La version
   lue s'ouvre d'ici. Puis ce que le bot en préparation demande, vide si rien n'attend : ce qu'une mise en ligne changerait, les articles
   dont la carte ne s'affiche pas en ce moment (pas en ligne, hors période, centre d'aide éteint ; avec les langues), les traductions qui ne suivent plus l'original (la plus ancienne en tête, marquée
-  au-delà de 14 jours) et les réponses non vérifiées depuis six mois (183 jours).
+  au-delà de 14 jours) et les réponses non vérifiées depuis six mois (182 jours). Les deux délais se règlent dans « Délais et
+  conservation » (P2-T40a, D17).
   Une réponse réservée aux agents ou archivée n'entre dans aucune de ces listes. Un texte de la bibliothèque qui ne se lit plus est dit, jamais compté « à jour ». **Existe** (P5-T8b3a) : les écrans à
   regarder, ceux de la page des chiffres sur quatre semaines (§11), sauf un chiffre douteux. **Existe** (P5-T8b3b, `bot::review`,
   `store::bot_reviews`) : la revue du bot, en bas de la page. Qui modifie le bot (D10) la dit faite ; qui le suit lit la dernière et la prochaine. L'organisation

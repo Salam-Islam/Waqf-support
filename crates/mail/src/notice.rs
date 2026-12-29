@@ -142,7 +142,7 @@ fn french(notice: Notice) -> Lines {
         ),
         Notice::ArticlesToReview => same(
             "Articles d'aide à relire",
-            "Des articles en ligne du centre d'aide n'ont pas été relus depuis six mois. Ouvrez la liste : ils y sont marqués « À relire ».",
+            "Des articles en ligne du centre d'aide attendent une relecture. Ouvrez la liste : ils y sont marqués « À relire ».",
         ),
         Notice::AllDataRequested => same(
             "Copie de toutes les données demandée",
@@ -219,7 +219,7 @@ fn arabic(notice: Notice) -> Lines {
         ),
         Notice::ArticlesToReview => same(
             "مقالات مساعدة تحتاج إلى مراجعة",
-            "هناك مقالات منشورة في مركز المساعدة لم تُراجَع منذ ستة أشهر. افتح القائمة، فهي معلَّمة فيها بعبارة «للمراجعة».",
+            "هناك مقالات منشورة في مركز المساعدة حان وقت مراجعتها. افتح القائمة، فهي معلَّمة فيها بعبارة «للمراجعة».",
         ),
         Notice::AllDataRequested => same(
             "طلب نسخة من جميع البيانات",
@@ -319,7 +319,7 @@ fn english(notice: Notice) -> Lines {
         ),
         Notice::ArticlesToReview => same(
             "Help articles to review",
-            "Some published help centre articles have not been reviewed for six months. Open the list: they are marked “To review”.",
+            "Some published help centre articles are due for a review. Open the list: they are marked “To review”.",
         ),
         Notice::AllDataRequested => same(
             "Copy of all data requested",

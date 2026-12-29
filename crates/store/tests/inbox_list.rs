@@ -27,7 +27,11 @@ async fn conv(pool: &PgPool, assignee: Option<&str>, age: i64) -> TestResult<i64
 
 /// Échéances lues à `NOW`, objectifs par défaut.
 fn sla() -> TestResult<inbox::SlaClock> {
-    Ok(inbox::SlaClock { policy: domain::sla::SlaPolicy::default(), now: Timestamp::from_unix_micros(NOW)? })
+    Ok(inbox::SlaClock {
+        policy: domain::sla::SlaPolicy::default(),
+        soon: domain::service_settings::Reminders::default().soon(),
+        now: Timestamp::from_unix_micros(NOW)?,
+    })
 }
 
 async fn numbers(pool: &PgPool, filter: ListFilter) -> TestResult<Vec<i64>> {
