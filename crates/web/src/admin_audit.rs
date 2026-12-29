@@ -1,7 +1,7 @@
 //! Page `/admin/audit` (P2-T24, SPEC F-ADMIN-2) : le journal d'audit en lecture seule, réservé au droit D18
 //! (`store::audit_read` exige `CanReadAudit`) ; les autres reçoivent 404. Lu au rôle `app_ro`. Aucune empreinte d'IP ni de
-//! chaîne : une empreinte de contenu (version du bot) est raccourcie. Une action connue se lit en une phrase, une autre
-//! montre son code.
+//! chaîne : une empreinte de contenu (version du bot) est raccourcie. Action, cible et détails se lisent en mots
+//! (`audit_words`) ; ce qui n'a pas de phrase est montré tel quel.
 
 use askama::Template;
 use axum::extract::State;
@@ -12,6 +12,7 @@ use domain::authz::can_read_audit;
 use domain::inbox::neutralize_bidi;
 use store::audit_read::{self, AuditFilter, AuditRow};
 
+use crate::audit_words::{self, Words};
 use crate::inbox::{Nav, iso_minute};
 use crate::session::Signed;
 use crate::{AppState, assets, i18n, render, with_nav};
@@ -29,8 +30,6 @@ const FAMILIES: [(&str, &[&str]); 10] = [
     ("help", &["article", "article_image", "kb_collection", "bulletin"]),
     ("bot", &["bot"]),
 ];
-/// Caractères gardés d'une empreinte de contenu (64 en hexadécimal).
-const DIGEST_SHOWN: usize = 8;
 
 /// Une ligne du tableau, prête pour l'affichage.
 struct Line {
@@ -40,9 +39,9 @@ struct Line {
     action: String,
     /// Phrase traduite, ou `None` : le code est montré tel quel.
     sentence: Option<String>,
-    target: String,
+    target: Words,
     target_name: String,
-    details: Vec<(String, String)>,
+    details: Vec<(Words, Words)>,
 }
 
 #[derive(Template)]
@@ -102,17 +101,7 @@ impl Asked {
     }
 }
 
-/// Une empreinte (64 chiffres hexadécimaux) est raccourcie ; le reste (identifiants, codes, nombres) est montré.
-fn value(value: &serde_json::Value) -> String {
-    let text = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
-    if text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit()) {
-        format!("{}…", text.get(..DIGEST_SHOWN).unwrap_or_default())
-    } else {
-        neutralize_bidi(&text)
-    }
-}
-
-fn line(tr: &i18n::Tr<'_>, row: AuditRow) -> Line {
+fn line(tr: &i18n::Tr<'_>, row: AuditRow, names: &[(String, String)]) -> Line {
     let key = format!("audit-a-{}", row.action.replace('.', "-"));
     let sentence = Some(tr.msg(&key)).filter(|text| *text != key);
     let actor = match (row.actor_kind.as_str(), row.actor_name) {
@@ -127,11 +116,11 @@ fn line(tr: &i18n::Tr<'_>, row: AuditRow) -> Line {
         datetime: iso_minute(&row.at),
         at: row.at,
         actor,
-        action: row.action,
+        action: row.action.clone(),
         sentence,
-        target: row.target.unwrap_or_default(),
+        target: audit_words::target(tr, &row.target.unwrap_or_default()),
         target_name: row.target_name.map(|name| neutralize_bidi(&name)).unwrap_or_default(),
-        details: details.iter().map(|(k, v)| (k.clone(), value(v))).collect(),
+        details: details.iter().map(|(k, v)| audit_words::detail(tr, &row.action, k, v, names)).collect(),
     }
 }
 
@@ -159,6 +148,7 @@ pub(crate) async fn page(
         }
     };
     let chosen = asked.actor.map(|id| id.to_string());
+    let names = actors.clone();
     let actors = actors
         .into_iter()
         .map(|(id, name)| {
@@ -176,7 +166,7 @@ pub(crate) async fn page(
                 (*name, tr.msg(&format!("audit-family-{name}")), selected)
             })
             .collect();
-        let lines = rows.into_iter().map(|row| line(&tr, row)).collect();
+        let lines = rows.into_iter().map(|row| line(&tr, row, &names)).collect();
         render(&AuditPage { nav, csrf_token, served, actors, families, lines, newest, older, tr })
     })
     .await
