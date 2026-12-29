@@ -1316,6 +1316,10 @@ pub const ARTICLE_LANGUAGES_MAX: usize = RESPONSE_LANGUAGES_MAX;
 pub const KB_COLLECTIONS_MAX: usize = 50;
 /// Articles, une page par langue, archivés compris : environ 60 sujets repris d'Intercom, avec une large marge.
 pub const ARTICLES_MAX: usize = 2_000;
+/// Identifiant d'un objet repris d'un ancien outil (P4-T3a) ; recopiée dans le CHECK de la migration 0171.
+pub const IMPORT_KEY_MAX_BYTES: usize = 100;
+/// Fichier des articles à reprendre, sans les images : `ARTICLES_MAX` pages de 30 Kio en moyenne.
+pub const HELP_IMPORT_MAX_BYTES: usize = 64 * MIB;
 /// Versions publiées d'un article : une par semaine pendant près de 20 ans.
 pub const ARTICLE_VERSIONS_MAX: i32 = 1_000;
 /// Produits, ou plateformes, d'un article (P4-T1c) ; recopiée dans le CHECK de la migration 0099.

@@ -27,6 +27,7 @@ pub mod display_name;
 pub mod email;
 pub mod history;
 pub mod ids;
+pub mod import_key;
 pub mod inbox;
 pub mod language;
 pub mod limits;

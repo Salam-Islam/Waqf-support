@@ -127,3 +127,17 @@ fn ac_p4_t1f_validity_from_whole_days() -> Result<(), InfoError> {
     assert_eq!(Validity::from_days("", "9999-12-31"), Err(InfoError::Validity), "le lendemain n'est pas représentable");
     Ok(())
 }
+
+/// Identifiant d'un objet repris (P4-T3a) : il nomme aussi un fichier, et ne sort jamais de son dossier.
+#[test]
+fn ac_p4_t3_import_key_is_a_plain_name() {
+    use domain::import_key::{ImportKey, ImportKeyError};
+    let longest = "a".repeat(domain::limits::IMPORT_KEY_MAX_BYTES);
+    for ok in ["1", "note-3", "a_b.PNG", "-", longest.as_str()] {
+        assert_eq!(ImportKey::parse(ok).as_ref().map(ImportKey::as_str), Ok(ok));
+    }
+    let long = format!("{longest}a");
+    for bad in ["", ".", "..", ".a", "a/b", "a b", "é", "a\\b", "a\n", long.as_str()] {
+        assert_eq!(ImportKey::parse(bad), Err(ImportKeyError), "{bad}");
+    }
+}
