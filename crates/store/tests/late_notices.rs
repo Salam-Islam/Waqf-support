@@ -270,8 +270,7 @@ async fn ac_p2_t40_security_alert_is_never_dropped() -> R {
         async |now| Ok::<_, Box<dyn std::error::Error>>(store::service_settings::waiting(&pool, now).await?.notices);
     keep(&pool, 24).await?;
     // Mise en file à l'heure du fait, comme dans la vie : l'écran compte d'après elle.
-    let aged =
-        "UPDATE outbox SET created_at = 'epoch'::timestamptz + (payload->>'at_us')::bigint * interval '1 microsecond'";
+    let aged = "UPDATE outbox SET created_at = 'epoch'::timestamptz + (payload->>'at_us')::bigint * interval '1 microsecond' WHERE payload ? 'at_us'";
     queue(&pool, Notice::Login, AGENT, number, "2026-07-01 12:00:00").await?;
     run(&pool, aged).await?;
     let old = at(&pool, "2026-07-02 12:00:00").await?;
@@ -301,6 +300,16 @@ async fn ac_p2_t40_security_alert_is_never_dropped() -> R {
     let want =
         [(Notice::PasskeyAdded, "2026-07-04 14:00 (Europe/Paris)"), (Notice::Login, "2026-12-01 13:00 (Europe/Paris)")];
     assert_eq!(dates, want);
+
+    // Une alerte d'avant l'allumage reste abandonnée, même si la première est partie avant la fin des balayages.
+    queue(&pool, Notice::Login, AGENT, number, "2026-07-02 11:59:59").await?;
+    // Un rappel de relecture d'hier est faux aujourd'hui : il garde ses 24 heures.
+    queue(&pool, Notice::ArticlesToReview, AGENT, number, "2026-12-10 12:00:00").await?;
+    run(&pool, aged).await?;
+    let now = at(&pool, "2026-12-11 12:00:00").await?;
+    assert_eq!(count(now).await?, 0);
+    assert_eq!(notices::claim(&app, &cap, now).await?, None);
+    assert_eq!(notices::sweep(&app, &cap, now).await?, Swept { stale: 2, ..Swept::default() });
 
     // Un fuseau que la base ne connaît plus ne retient pas l'alerte.
     run(&pool, "UPDATE service_settings SET time_zone = 'Europe/Atlantis'").await?;

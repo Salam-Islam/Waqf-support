@@ -1,8 +1,7 @@
 //! Travailleur des annonces par email (P5-T14e, SECURITY §4 G5, SPEC F-AUTH-6, EMAIL §4.5) : réserve une annonce
 //! (`store::notices::claim`), compose l'email dans la langue de la personne qui lit (`mail::notice`), l'envoie par la
 //! première boîte activée, puis note l'issue. Chaque passage commence par un balayage (`store::notices::sweep`) dont
-//! le compte est journalisé en alerte. Sans boîte activée, rien n'est réservé : les annonces attendent, et sont
-//! abandonnées une fois trop anciennes. Entre les deux, les résumés quotidiens dont l'heure est venue sont écrits
+//! le compte est journalisé en alerte. Sans boîte activée, rien n'est réservé : les annonces attendent. Entre les deux, les résumés quotidiens dont l'heure est venue sont écrits
 //! (`store::notices::gather`, P2-T12d). Ni l'adresse ni le contenu ne sont journalisés.
 
 use domain::limits;
@@ -121,7 +120,7 @@ where
     };
     let failure = match result {
         // Le vrai expéditeur ne se connecte que dans `send` : une boîte injoignable sort de là, pas de `open`.
-        Err(failure @ (SendFailure::Network | SendFailure::Tls | SendFailure::Auth { .. })) => {
+        Err(failure) if failure.mailbox_down() => {
             // Rien n'est parti vers personne : l'annonce est rendue sans compter de tentative, et le passage s'arrête
             // (les suivantes trouveraient la même boîte injoignable). Son âge seul borne l'attente (`sweep`).
             tracing::warn!(code = %failure.error_code(), "boîte d'envoi des annonces inutilisable");

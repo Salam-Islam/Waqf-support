@@ -208,6 +208,7 @@ async fn ac_p5_t14_team_notice_failures() -> TestResult {
         ("network", SendFailure::Network, true),
         ("tls", SendFailure::Tls, true),
         ("tls", SendFailure::Tls, false),
+        ("smtp_transient:421", SendFailure::Transient { code: Some(421) }, true),
         ("smtp_transient:535", SendFailure::Auth { code: Some(535) }, true),
     ];
     for (minutes, (code, failure, opens)) in (2_i64..).step_by(2).zip(outages) {
@@ -233,7 +234,7 @@ async fn ac_p5_t14_team_notice_failures() -> TestResult {
     Ok(())
 }
 
-/// Un serveur qui refuse « pour l'instant » pendant des jours (boîte pleine, 421) ne fait perdre ni un avis de demande ni une
+/// Un serveur qui refuse « pour l'instant » pendant des jours (boîte pleine) ne fait perdre ni un avis de demande ni une
 /// alerte de l'équipe.
 #[tokio::test]
 async fn ac_p2_t40_temporary_refusals_never_lose_a_notice() -> TestResult {
@@ -244,8 +245,7 @@ async fn ac_p2_t40_temporary_refusals_never_lose_a_notice() -> TestResult {
     let mut now = T0 + 2_000_000;
     let mut waits = Vec::new();
     for attempt in 1..=8 {
-        let fake =
-            Fake::new(vec![Err(SendFailure::Transient { code: Some(if attempt % 2 == 0 { 421 } else { 452 }) })]);
+        let fake = Fake::new(vec![Err(SendFailure::Transient { code: Some(452) })]);
         let at = Timestamp::from_unix_micros(now)?;
         let end = jobs::notices::run_once(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), at).await?;
         assert_eq!((end, fake.calls().len()), (Outcome::Retry, 1), "essai {attempt}");
