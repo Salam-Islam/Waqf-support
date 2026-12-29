@@ -7208,6 +7208,19 @@ test("ac_p2_t35_tool_name_page_e2e", async ({ browser }, info) => {
       await tab.goto("/reports");
       await expect(tab.getByText(`(${spoken})`).first()).toBeVisible();
     }
+    // P2-T41 : sans la langue de cet écran, toute la page passe à celle par défaut ; rétablie, elle se choisit de nouveau.
+    await tab.goto("/admin/organisation");
+    const spoken = tab.locator(`#langues input[value="${language}"]`);
+    await spoken.press("Space");
+    await tab.locator('select[name="default_language"]').selectOption("en");
+    await tab.locator("#langues button").press("Enter");
+    await expect(tab.locator("html")).toHaveAttribute("lang", "en");
+    await expect(tab.locator("#langues p.fait")).toBeVisible();
+    await expect(tab.locator('#langues input[name="language"]:checked')).toHaveCount(2);
+    await spoken.press("Space");
+    await tab.locator('select[name="default_language"]').selectOption("fr");
+    await tab.locator("#langues button").press("Enter");
+    await expect(tab.locator("html")).toHaveAttribute("lang", language);
     expect(problems.filter((text) => !/422 \(Unprocessable/.test(text))).toEqual([]);
     await context.close();
   }

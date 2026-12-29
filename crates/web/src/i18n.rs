@@ -1,16 +1,17 @@
 //! Langue de l'interface (Fluent, NFR-5) : FR, AR, EN. Le choix de l'agent (menu du profil, cookie `__Host-waqf-lang`,
-//! P1-T20d) passe avant `Accept-Language`.
+//! P1-T20d) passe avant `Accept-Language`. Seules les langues proposées par l'organisation (P2-T41) se choisissent.
 
 use axum::http::HeaderMap;
 use axum::http::header::{ACCEPT_LANGUAGE, COOKIE};
 use domain::Locale;
+use domain::languages::Language;
 use domain::service_settings::ServiceSettings;
 use fluent_bundle::concurrent::FluentBundle;
 use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
 use store::service_settings::Live;
 use unic_langid::LanguageIdentifier;
 
-/// Langues livrées. La première sert par défaut.
+/// Langues livrées, celles de `domain::languages::SHIPPED`.
 const CATALOGS: [(&str, &str); 3] = [
     ("fr", include_str!("../locales/fr.ftl")),
     ("ar", include_str!("../locales/ar.ftl")),
@@ -57,29 +58,39 @@ impl I18n {
         Tr(catalog, &self.live)
     }
 
-    /// Langue choisie par l'agent si elle est livrée, sinon la première langue livrée citée par le navigateur (ordre de
-    /// l'en-tête), sinon le français.
+    fn find(&self, code: &str) -> Option<&Catalog> {
+        self.catalogs.iter().find(|catalog| catalog.locale.as_str() == code)
+    }
+
+    /// Langue choisie par l'agent si elle est proposée, sinon la première langue proposée citée par le navigateur (ordre de
+    /// l'en-tête), sinon celle par défaut de l'organisation.
     pub(crate) fn negotiate(&self, headers: &HeaderMap) -> Tr<'_> {
-        if let Some(chosen) =
-            chosen_language(headers).and_then(|code| self.catalogs.iter().find(|c| c.locale.as_str() == code))
-        {
-            return self.tr(Some(chosen));
-        }
-        self.negotiate_browser(headers)
+        chosen_language(headers).and_then(|code| self.offered(code)).unwrap_or_else(|| self.negotiate_browser(headers))
+    }
+
+    /// Cette langue, si l'organisation la propose.
+    pub(crate) fn offered(&self, code: &str) -> Option<Tr<'_>> {
+        let code = self.live.languages().find(code)?;
+        self.find(code).map(|catalog| self.tr(Some(catalog)))
     }
 
     /// Comme `negotiate`, sans lire aucun cookie : pour les adresses publiques.
     pub(crate) fn negotiate_browser(&self, headers: &HeaderMap) -> Tr<'_> {
         let wanted = headers.get(ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok()).unwrap_or_default();
         let tags = wanted.split(',').filter_map(|item| Locale::parse(item.split(';').next()?.trim()).ok());
-        let chosen = tags.filter_map(|locale| self.catalogs.iter().find(|c| c.locale == locale)).next();
-        self.tr(chosen.or_else(|| self.catalogs.first()))
+        let languages = self.live.languages();
+        let chosen = tags.filter_map(|locale| languages.find(locale.as_str())).next();
+        self.tr(self.find(chosen.unwrap_or(languages.default_code())))
     }
 
-    /// La langue d'une adresse publique (P4-T2a), sans rien lire du navigateur ; l'anglais si elle n'est pas livrée.
+    /// La langue d'un contenu à son adresse (article P4-T2a, bot, politique), sans rien lire du navigateur : le contenu a ses
+    /// propres langues, proposées ou non par l'organisation. Non livrée : l'anglais s'il est proposé, sinon la langue par défaut.
     pub(crate) fn of_address(&self, code: &str) -> Tr<'_> {
-        let find = |code: &str| self.catalogs.iter().find(|c| c.locale.as_str() == code);
-        self.tr(find(code).or_else(|| find("en")))
+        let other = || {
+            let languages = self.live.languages();
+            self.find(languages.find("en").unwrap_or(languages.default_code()))
+        };
+        self.tr(self.find(code).or_else(other))
     }
 }
 
@@ -107,6 +118,17 @@ impl Tr<'_> {
 
     pub(crate) fn dir(&self) -> &'static str {
         if self.0.is_some_and(|c| c.locale.is_rtl()) { "rtl" } else { "ltr" }
+    }
+
+    /// Les langues proposées, dans l'ordre de l'outil.
+    pub(crate) fn languages(&self) -> Vec<&'static Language> {
+        self.1.languages().offered().to_vec()
+    }
+
+    /// Les langues à montrer pour en changer ; aucune si la seule proposée est celle de la page.
+    pub(crate) fn choices(&self) -> Vec<&'static Language> {
+        let all = self.languages();
+        if all.iter().any(|language| language.code != self.lang()) { all } else { Vec::new() }
     }
 
     /// Le nom donné à l'outil par l'organisation (P2-T35a), sinon celui d'origine dans la langue de la page.
@@ -224,6 +246,11 @@ mod tests {
                 assert_eq!(months.split(' ').count(), 12, "{code} : {key}");
             }
         }
+    }
+
+    #[test]
+    fn ac_p2_t41_every_shipped_language_has_its_file() {
+        assert_eq!(CATALOGS.map(|(code, _)| code), domain::languages::SHIPPED.map(|language| language.code));
     }
 
     fn ids(source: &str) -> Vec<&str> {

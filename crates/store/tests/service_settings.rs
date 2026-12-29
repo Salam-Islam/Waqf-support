@@ -1018,3 +1018,49 @@ async fn ac_p2_t40_session_rule_applies_at_once_and_never_reopens() -> R {
     }
     Ok(())
 }
+
+/// P2-T41 : les langues ont leur version, leur ligne de journal, et sont en service dès l'enregistrement ; la base refuse une
+/// liste vide, une langue inconnue et une langue par défaut absente de la liste.
+#[tokio::test]
+async fn ac_p2_t41_languages_kept_by_the_database() -> R {
+    use domain::languages::Languages;
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let cap = everyday_cap()?;
+    let live = Live::new(ServiceSettings::default());
+    assert_eq!(service_settings::languages(&mut *conn).await?, (Languages::default(), 0));
+    let (two, one) = (Languages::new(&["ar", "en"], "ar")?, Languages::new(&["en"], "en")?);
+    let saved = service_settings::save_languages(&mut conn, &cap, &live, two.clone(), 0).await?;
+    assert_eq!((saved, &*live.languages()), (Saved::Changed, &two));
+    let again = service_settings::save_languages(&mut conn, &cap, &live, two.clone(), 1).await?;
+    assert_eq!(again, Saved::Unchanged);
+    let stale = service_settings::save_languages(&mut conn, &cap, &live, one.clone(), 0).await;
+    assert!(matches!(stale, Err(SaveError::Stale)), "{stale:?}");
+    assert_eq!(service_settings::languages(&mut *conn).await?, (two.clone(), 1));
+    let entries: Vec<(String, String)> =
+        sqlx::query_as("SELECT action, details::text FROM audit.audit_log ORDER BY seq").fetch_all(&pool).await?;
+    assert_eq!(entries, [("settings.changed".to_owned(), r#"{"setting": "languages"}"#.to_owned())]);
+
+    // Un autre processus : relu à son passage suivant.
+    let other = Live::new(ServiceSettings::default());
+    other.reload(&pool).await?;
+    assert_eq!(&*other.languages(), &two);
+    let saved = service_settings::save_languages(&mut conn, &cap, &live, one.clone(), 1).await?;
+    assert_eq!((saved, &*live.languages()), (Saved::Changed, &one));
+    for bad in ["languages = '{}'", "languages = '{en,de}'", "default_language = 'fr'", "default_language = 'de'"] {
+        let refused =
+            sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE service_settings SET {bad}"))).execute(&pool).await;
+        assert!(refused.is_err(), "{bad}");
+    }
+    // Une version d'avant, qui ne connaît pas une langue ajoutée depuis, ne s'arrête pas : elle propose toutes les siennes.
+    sqlx::raw_sql(
+        "ALTER TABLE service_settings DROP CONSTRAINT service_settings_languages_check;
+         UPDATE service_settings SET languages = '{en,de}'",
+    )
+    .execute(&pool)
+    .await?;
+    assert_eq!(service_settings::languages(&pool).await?, (Languages::default(), 2));
+    Ok(())
+}

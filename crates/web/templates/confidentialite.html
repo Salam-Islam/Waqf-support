@@ -2,13 +2,16 @@
 {% extends "aide_base.html" %}
 {% block title %}{{ tr.msg("privacy-title") }}{% endblock %}
 {% block languages %}
+{%- let languages = tr.choices() %}
+{%- if !languages.is_empty() %}
 <nav aria-label="{{ tr.msg("help-languages") }}">
 <ul class="langues" role="list">
-{%- for (code, dir, name) in [("fr", "ltr", "Français"), ("ar", "rtl", "العربية"), ("en", "ltr", "English")] %}
-<li><a href="/privacy/{{ code }}" lang="{{ code }}" hreflang="{{ code }}" dir="{{ dir }}"{% if *code == tr.lang() %} aria-current="page"{% endif %}>{{ name }}</a></li>
+{%- for l in languages %}
+<li><a href="/privacy/{{ l.code }}" lang="{{ l.code }}" hreflang="{{ l.code }}" dir="{{ l.dir }}"{% if l.code == tr.lang() %} aria-current="page"{% endif %}>{{ l.name }}</a></li>
 {%- endfor %}
 </ul>
 </nav>
+{%- endif %}
 {% endblock %}
 {% block main %}
 <h1>{{ tr.msg("privacy-title") }}</h1>

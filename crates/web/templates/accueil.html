@@ -14,13 +14,16 @@
 <body>
 <header>
 <p class="marque"><bdi>{{ tr.app_name() }}</bdi></p>
+{%- let languages = tr.choices() %}
+{%- if !languages.is_empty() %}
 <nav aria-label="{{ tr.msg("help-languages") }}">
 <ul class="langues" role="list">
-{%- for (code, dir, name) in [("fr", "ltr", "Français"), ("ar", "rtl", "العربية"), ("en", "ltr", "English")] %}
-<li><a href="{{ asked.address(code) }}" lang="{{ code }}" hreflang="{{ code }}" dir="{{ dir }}"{% if *code == tr.lang() %} aria-current="page"{% endif %}>{{ name }}</a></li>
+{%- for l in languages %}
+<li><a href="{{ asked.address(l.code) }}" lang="{{ l.code }}" hreflang="{{ l.code }}" dir="{{ l.dir }}"{% if l.code == tr.lang() %} aria-current="page"{% endif %}>{{ l.name }}</a></li>
 {%- endfor %}
 </ul>
 </nav>
+{%- endif %}
 </header>
 <main id="main" class="suivi">
 <h1>{{ tr.msg("home-title") }}</h1>
