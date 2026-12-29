@@ -1,0 +1,162 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 640" width="1200" height="640" role="img" aria-labelledby="t d">
+  <title id="t">Du code au serveur</title>
+  <desc id="d">La pull request passe les contrôles de la CI. Après fusion, publish construit l'image, l'analyse et la signe. Sur le serveur, deploy.sh vérifie la signature, sauvegarde, migre, démarre et teste ; en cas d'échec il revient à la version précédente.</desc>
+  <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; fill: #1b2733; font-size: 13px }
+    .fond { fill: #ffffff; stroke: #d5dde5 }
+    .titre { font-size: 20px; font-weight: 650 }
+    .sous { fill: #546472; font-size: 13px }
+    .nom { font-size: 14px; font-weight: 650 }
+    .note { fill: #546472; font-size: 12px }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; fill: #37475a }
+    .zone { fill: #f6f8fa; stroke: #9fb0c0 }
+    .zone2 { fill: #ffffff; stroke: #9fb0c0 }
+    .limite { fill: none; stroke: #b4533c; stroke-width: 1.5; stroke-dasharray: 7 4 }
+    .limite-t { fill: #a2452f; font-size: 12px; font-weight: 600 }
+    .acteur { fill: #ffffff; stroke: #5b6b7a }
+    .public { fill: #e8f1fb; stroke: #2f6db0 }
+    .app { fill: #e6f4ee; stroke: #1f7a55 }
+    .donnees { fill: #fdf3e0; stroke: #b07a1e }
+    .isole { fill: #f3ecfa; stroke: #7a52a8 }
+    .option { fill: #ffffff; stroke: #7d8b98; stroke-dasharray: 5 4 }
+    .controle { fill: #fbeae6; stroke: #b4533c }
+    .lien { stroke: #43525f; stroke-width: 1.6; fill: none }
+    .lien.pointille { stroke-dasharray: 5 4 }
+    .pointe { fill: #43525f }
+    .etiq { fill: #ffffff }
+    .puce { fill: #1b2733 }
+    .puce-t { fill: #ffffff; font-size: 12px; font-weight: 700 }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #e4eaf0 }
+      .fond { fill: #12181f; stroke: #33404c }
+      .sous, .note { fill: #a3b1be }
+      .code { fill: #c3cfda }
+      .zone { fill: #19212a; stroke: #52626f }
+      .zone2 { fill: #12181f; stroke: #52626f }
+      .limite { stroke: #e08a73 }
+      .limite-t { fill: #f0a08b }
+      .acteur { fill: #12181f; stroke: #93a3b1 }
+      .public { fill: #16293d; stroke: #6ea6e0 }
+      .app { fill: #14302a; stroke: #58b890 }
+      .donnees { fill: #33280f; stroke: #d9a548 }
+      .isole { fill: #2a2038; stroke: #b08bdc }
+      .option { fill: #12181f; stroke: #8796a3 }
+      .controle { fill: #391d17; stroke: #e08a73 }
+      .lien { stroke: #a9b7c3 }
+      .pointe { fill: #a9b7c3 }
+      .etiq { fill: #12181f }
+      .puce { fill: #e4eaf0 }
+      .puce-t { fill: #12181f }
+    }
+  </style>
+  <defs>
+    <marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="pointe"/></marker>
+  </defs>
+  <rect x="0.5" y="0.5" width="1199" height="639" rx="10" class="fond"/>
+  <text x="28" y="38" class="titre">Du code au serveur</text>
+  <text x="28" y="60" class="sous">Une version n'arrive en service que si chaque contrôle passe. Un échec au démarrage ramène la version d'avant.</text>
+
+  <!-- 1. Contrôles de la CI -->
+  <rect x="28" y="84" width="1144" height="150" rx="12" class="zone"/>
+  <text x="46" y="110" class="nom">1. Pull request : contrôles de la CI (GitHub Actions)</text>
+  <rect x="46" y="130" width="148" height="84" rx="8" class="zone2" data-job="scope"/>
+  <text x="120.0" y="160" class="nom" text-anchor="middle">scope</text>
+  <text x="120.0" y="177" class="note" text-anchor="middle">choisit ce qui</text>
+  <text x="120.0" y="194" class="note" text-anchor="middle">doit tourner</text>
+  <rect x="206" y="130" width="148" height="84" rx="8" class="controle" data-job="check"/>
+  <text x="280.0" y="160" class="nom" text-anchor="middle">check</text>
+  <text x="280.0" y="177" class="note" text-anchor="middle">tests sur un vrai</text>
+  <text x="280.0" y="194" class="note" text-anchor="middle">PostgreSQL, lints</text>
+  <rect x="366" y="130" width="148" height="84" rx="8" class="controle" data-job="gitleaks"/>
+  <text x="440.0" y="160" class="nom" text-anchor="middle">gitleaks</text>
+  <text x="440.0" y="177" class="note" text-anchor="middle">aucun secret</text>
+  <text x="440.0" y="194" class="note" text-anchor="middle">dans le code</text>
+  <rect x="526" y="130" width="148" height="84" rx="8" class="controle" data-job="kani"/>
+  <text x="600.0" y="160" class="nom" text-anchor="middle">kani</text>
+  <text x="600.0" y="177" class="note" text-anchor="middle">preuves</text>
+  <text x="600.0" y="194" class="note" text-anchor="middle">formelles</text>
+  <rect x="686" y="130" width="148" height="84" rx="8" class="controle" data-job="mutants"/>
+  <text x="760.0" y="160" class="nom" text-anchor="middle">mutants</text>
+  <text x="760.0" y="177" class="note" text-anchor="middle">tests qui voient</text>
+  <text x="760.0" y="194" class="note" text-anchor="middle">les erreurs</text>
+  <rect x="846" y="130" width="148" height="84" rx="8" class="controle" data-job="e2e"/>
+  <text x="920.0" y="160" class="nom" text-anchor="middle">e2e</text>
+  <text x="920.0" y="177" class="note" text-anchor="middle">parcours dans</text>
+  <text x="920.0" y="194" class="note" text-anchor="middle">un navigateur</text>
+  <rect x="1006" y="130" width="148" height="84" rx="8" class="controle" data-job="image"/>
+  <text x="1080.0" y="160" class="nom" text-anchor="middle">image</text>
+  <text x="1080.0" y="177" class="note" text-anchor="middle">pile complète</text>
+  <text x="1080.0" y="194" class="note" text-anchor="middle">essayée</text>
+  <path d="M600 234 L600 268" class="lien" marker-end="url(#p)"/>
+  <rect x="614.8" y="241" width="310.4" height="18" class="etiq"/>
+  <text x="770" y="254" class="note" text-anchor="middle">fusion dans main, contrôles rejoués sauf mutants</text>
+
+  <!-- 2. Publication -->
+  <rect x="28" y="268" width="1144" height="140" rx="12" class="zone" data-job="publish"/>
+  <text x="46" y="294" class="nom">2. Publication de l'image (tâche publish)</text>
+  <rect x="46" y="312" width="200" height="76" rx="8" class="app"/>
+  <text x="146.0" y="338" class="nom" text-anchor="middle">Construite</text>
+  <text x="146.0" y="355" class="note" text-anchor="middle">en archive locale,</text>
+  <text x="146.0" y="372" class="note" text-anchor="middle">sans identifiant</text>
+  <path d="M246 350.0 L272 350.0" class="lien" marker-end="url(#p)"/>
+  <rect x="272" y="312" width="200" height="76" rx="8" class="controle"/>
+  <text x="372.0" y="338" class="nom" text-anchor="middle">Analysée</text>
+  <text x="372.0" y="355" class="note" text-anchor="middle">Trivy : une faille grave</text>
+  <text x="372.0" y="372" class="note" text-anchor="middle">corrigeable bloque</text>
+  <path d="M472 350.0 L498 350.0" class="lien" marker-end="url(#p)"/>
+  <rect x="498" y="312" width="200" height="76" rx="8" class="app"/>
+  <text x="598.0" y="338" class="nom" text-anchor="middle">Poussée</text>
+  <text x="598.0" y="355" class="note" text-anchor="middle">registre GitHub,</text>
+  <text x="598.0" y="372" class="note" text-anchor="middle">désignée par empreinte</text>
+  <path d="M698 350.0 L724 350.0" class="lien" marker-end="url(#p)"/>
+  <rect x="724" y="312" width="200" height="76" rx="8" class="controle"/>
+  <text x="824.0" y="338" class="nom" text-anchor="middle">Comparée</text>
+  <text x="824.0" y="355" class="note" text-anchor="middle">couches identiques à</text>
+  <text x="824.0" y="372" class="note" text-anchor="middle">l'archive analysée</text>
+  <path d="M924 350.0 L950 350.0" class="lien" marker-end="url(#p)"/>
+  <rect x="950" y="312" width="200" height="76" rx="8" class="app"/>
+  <text x="1050.0" y="338" class="nom" text-anchor="middle">Signée</text>
+  <text x="1050.0" y="355" class="note" text-anchor="middle">cosign, inventaire SBOM</text>
+  <text x="1050.0" y="372" class="note" text-anchor="middle">et provenance joints</text>
+  <path d="M600 408 L600 442" class="lien" marker-end="url(#p)"/>
+  <rect x="609.4" y="415" width="285.2" height="18" class="etiq"/>
+  <text x="752" y="428" class="note" text-anchor="middle">empreinte sha256, sur accord du propriétaire</text>
+
+  <!-- 3. Serveur -->
+  <rect x="28" y="442" width="1144" height="150" rx="12" class="zone"/>
+  <text x="46" y="468" class="nom">3. Mise en service sur le serveur (deploy.sh)</text>
+  <rect x="46" y="486" width="163" height="72" rx="8" class="controle"/>
+  <text x="127.5" y="510" class="nom" text-anchor="middle">Vérifie</text>
+  <text x="127.5" y="527" class="note" text-anchor="middle">signature, SBOM,</text>
+  <text x="127.5" y="544" class="note" text-anchor="middle">filtre de sortie</text>
+  <path d="M209 522.0 L235 522.0" class="lien" marker-end="url(#p)"/>
+  <rect x="235" y="486" width="163" height="72" rx="8" class="donnees"/>
+  <text x="316.5" y="510" class="nom" text-anchor="middle">Sauvegarde</text>
+  <text x="316.5" y="527" class="note" text-anchor="middle">la base en service ;</text>
+  <text x="316.5" y="544" class="note" text-anchor="middle">sinon, arrêt</text>
+  <path d="M398 522.0 L424 522.0" class="lien" marker-end="url(#p)"/>
+  <rect x="424" y="486" width="163" height="72" rx="8" class="donnees"/>
+  <text x="505.5" y="510" class="nom" text-anchor="middle">Migre</text>
+  <text x="505.5" y="527" class="note" text-anchor="middle">le schéma reste lisible</text>
+  <text x="505.5" y="544" class="note" text-anchor="middle">par la version d'avant</text>
+  <path d="M587 522.0 L613 522.0" class="lien" marker-end="url(#p)"/>
+  <rect x="613" y="486" width="163" height="72" rx="8" class="app"/>
+  <text x="694.5" y="518" class="nom" text-anchor="middle">Démarre</text>
+  <text x="694.5" y="536" class="note" text-anchor="middle">app, caddy, render</text>
+  <path d="M776 522.0 L802 522.0" class="lien" marker-end="url(#p)"/>
+  <rect x="802" y="486" width="163" height="72" rx="8" class="controle"/>
+  <text x="883.5" y="518" class="nom" text-anchor="middle">Teste</text>
+  <text x="883.5" y="536" class="note" text-anchor="middle">base, HTTPS</text>
+  <path d="M965 522.0 L991 522.0" class="lien" marker-end="url(#p)"/>
+  <rect x="991" y="486" width="163" height="72" rx="8" class="public"/>
+  <text x="1072.5" y="518" class="nom" text-anchor="middle">En service</text>
+  <text x="1072.5" y="536" class="note" text-anchor="middle">empreinte notée</text>
+  <path d="M883 558 L883 570 L694 570 L694 558" class="lien pointille" marker-end="url(#p)"/>
+  <text x="789" y="586" class="note" text-anchor="middle">échec : version d'avant remise</text>
+  <rect x="28" y="608" width="18" height="12" rx="3" class="controle"/>
+  <text x="53" y="619" class="note">contrôle qui peut tout arrêter</text>
+  <rect x="265.0" y="608" width="18" height="12" rx="3" class="app"/>
+  <text x="290.0" y="619" class="note">fabrication</text>
+  <rect x="384.2" y="608" width="18" height="12" rx="3" class="donnees"/>
+  <text x="409.2" y="619" class="note">données</text>
+</svg>

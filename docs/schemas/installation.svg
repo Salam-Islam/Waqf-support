@@ -1,0 +1,142 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 452" width="1200" height="452" role="img" aria-labelledby="t d">
+  <title id="t">Installer : de la machine vide à la première demande</title>
+  <desc id="d">Étape 1 : louer une machine. Étape 2 : relier le nom de domaine. Étape 3 : lancer install.sh, qui contrôle, prépare le serveur, vérifie la signature, crée la base et démarre. Étape 4 : créer le premier compte. Étape 5 : brancher la boîte mail.</desc>
+  <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; fill: #1b2733; font-size: 13px }
+    .fond { fill: #ffffff; stroke: #d5dde5 }
+    .titre { font-size: 20px; font-weight: 650 }
+    .sous { fill: #546472; font-size: 13px }
+    .nom { font-size: 14px; font-weight: 650 }
+    .note { fill: #546472; font-size: 12px }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; fill: #37475a }
+    .zone { fill: #f6f8fa; stroke: #9fb0c0 }
+    .zone2 { fill: #ffffff; stroke: #9fb0c0 }
+    .limite { fill: none; stroke: #b4533c; stroke-width: 1.5; stroke-dasharray: 7 4 }
+    .limite-t { fill: #a2452f; font-size: 12px; font-weight: 600 }
+    .acteur { fill: #ffffff; stroke: #5b6b7a }
+    .public { fill: #e8f1fb; stroke: #2f6db0 }
+    .app { fill: #e6f4ee; stroke: #1f7a55 }
+    .donnees { fill: #fdf3e0; stroke: #b07a1e }
+    .isole { fill: #f3ecfa; stroke: #7a52a8 }
+    .option { fill: #ffffff; stroke: #7d8b98; stroke-dasharray: 5 4 }
+    .controle { fill: #fbeae6; stroke: #b4533c }
+    .lien { stroke: #43525f; stroke-width: 1.6; fill: none }
+    .lien.pointille { stroke-dasharray: 5 4 }
+    .pointe { fill: #43525f }
+    .etiq { fill: #ffffff }
+    .puce { fill: #1b2733 }
+    .puce-t { fill: #ffffff; font-size: 12px; font-weight: 700 }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #e4eaf0 }
+      .fond { fill: #12181f; stroke: #33404c }
+      .sous, .note { fill: #a3b1be }
+      .code { fill: #c3cfda }
+      .zone { fill: #19212a; stroke: #52626f }
+      .zone2 { fill: #12181f; stroke: #52626f }
+      .limite { stroke: #e08a73 }
+      .limite-t { fill: #f0a08b }
+      .acteur { fill: #12181f; stroke: #93a3b1 }
+      .public { fill: #16293d; stroke: #6ea6e0 }
+      .app { fill: #14302a; stroke: #58b890 }
+      .donnees { fill: #33280f; stroke: #d9a548 }
+      .isole { fill: #2a2038; stroke: #b08bdc }
+      .option { fill: #12181f; stroke: #8796a3 }
+      .controle { fill: #391d17; stroke: #e08a73 }
+      .lien { stroke: #a9b7c3 }
+      .pointe { fill: #a9b7c3 }
+      .etiq { fill: #12181f }
+      .puce { fill: #e4eaf0 }
+      .puce-t { fill: #12181f }
+    }
+  </style>
+  <defs>
+    <marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="pointe"/></marker>
+  </defs>
+  <rect x="0.5" y="0.5" width="1199" height="451" rx="10" class="fond"/>
+  <text x="28" y="38" class="titre">Installer : de la machine vide à la première demande</text>
+  <text x="28" y="60" class="sous">Quatre étapes sont à vous, une commande fait le reste.</text>
+  <rect x="28" y="112" width="196" height="106" rx="8" class="acteur"/>
+  <text x="126.0" y="144" class="nom" text-anchor="middle">La machine</text>
+  <text x="126.0" y="162" class="note" text-anchor="middle">Debian 13, x86-64</text>
+  <text x="126.0" y="178" class="note" text-anchor="middle">4 Go, disque de 30 Go</text>
+  <text x="126.0" y="196" class="note" text-anchor="middle">22, 80, 443 ouverts</text>
+  <circle cx="32" cy="112" r="11" class="puce"/>
+  <text x="32" y="116" class="puce-t" text-anchor="middle">1</text>
+  <text x="126" y="100" class="note" text-anchor="middle">chez l'hébergeur</text>
+  <path d="M224 165 L261 165" class="lien" marker-end="url(#p)"/>
+  <rect x="261" y="112" width="196" height="106" rx="8" class="acteur"/>
+  <text x="359.0" y="144" class="nom" text-anchor="middle">Le nom de domaine</text>
+  <text x="359.0" y="162" class="note" text-anchor="middle">enregistrement A</text>
+  <text x="359.0" y="178" class="note" text-anchor="middle">vers l'adresse IP fixe</text>
+  <text x="359.0" y="196" class="note" text-anchor="middle">de la machine</text>
+  <circle cx="265" cy="112" r="11" class="puce"/>
+  <text x="265" y="116" class="puce-t" text-anchor="middle">2</text>
+  <text x="359" y="100" class="note" text-anchor="middle">chez votre registraire</text>
+  <path d="M457 165 L494 165" class="lien" marker-end="url(#p)"/>
+  <rect x="494" y="112" width="196" height="106" rx="8" class="app"/>
+  <text x="592.0" y="144" class="nom" text-anchor="middle">install.sh</text>
+  <text x="592.0" y="162" class="note" text-anchor="middle">deux questions,</text>
+  <text x="592.0" y="178" class="note" text-anchor="middle">un « oui »,</text>
+  <text x="592.0" y="196" class="note" text-anchor="middle">puis tout s'enchaîne</text>
+  <circle cx="498" cy="112" r="11" class="puce"/>
+  <text x="498" y="116" class="puce-t" text-anchor="middle">3</text>
+  <text x="592" y="100" class="note" text-anchor="middle">sur la machine, par SSH</text>
+  <path d="M690 165 L727 165" class="lien" marker-end="url(#p)"/>
+  <rect x="727" y="112" width="196" height="106" rx="8" class="acteur"/>
+  <text x="825.0" y="144" class="nom" text-anchor="middle">Le premier compte</text>
+  <text x="825.0" y="162" class="note" text-anchor="middle">lien valable 48 h</text>
+  <text x="825.0" y="178" class="note" text-anchor="middle">clé d'accès créée</text>
+  <text x="825.0" y="196" class="note" text-anchor="middle">codes de secours gardés</text>
+  <circle cx="731" cy="112" r="11" class="puce"/>
+  <text x="731" y="116" class="puce-t" text-anchor="middle">4</text>
+  <text x="825" y="100" class="note" text-anchor="middle">dans le navigateur</text>
+  <path d="M923 165 L960 165" class="lien" marker-end="url(#p)"/>
+  <rect x="960" y="112" width="196" height="106" rx="8" class="acteur"/>
+  <text x="1058.0" y="144" class="nom" text-anchor="middle">La boîte mail</text>
+  <text x="1058.0" y="162" class="note" text-anchor="middle">mot de passe, serveurs,</text>
+  <text x="1058.0" y="178" class="note" text-anchor="middle">relève vérifiée, puis</text>
+  <text x="1058.0" y="196" class="note" text-anchor="middle">envoi allumé</text>
+  <circle cx="964" cy="112" r="11" class="puce"/>
+  <text x="964" y="116" class="puce-t" text-anchor="middle">5</text>
+  <text x="1058" y="100" class="note" text-anchor="middle">sur la machine</text>
+
+  <!-- Détail de l'étape 3 -->
+  <rect x="28" y="262" width="1144" height="162" rx="12" class="zone"/>
+  <text x="46" y="288" class="nom">Ce que fait install.sh (relançable : il reprend où il s'est arrêté)</text>
+  <path d="M592 218 L592 262" class="lien" marker-end="url(#p)"/>
+  <rect x="46" y="306" width="136" height="84" rx="8" class="controle"/>
+  <text x="114.0" y="336" class="nom" text-anchor="middle">Contrôle</text>
+  <text x="114.0" y="353" class="note" text-anchor="middle">système, mémoire,</text>
+  <text x="114.0" y="370" class="note" text-anchor="middle">disque, DNS, SSH</text>
+  <path d="M182 348 L207 348" class="lien" marker-end="url(#p)"/>
+  <rect x="207" y="306" width="136" height="84" rx="8" class="zone2"/>
+  <text x="275.0" y="336" class="nom" text-anchor="middle">Prépare</text>
+  <text x="275.0" y="353" class="note" text-anchor="middle">pare-feu, Docker,</text>
+  <text x="275.0" y="370" class="note" text-anchor="middle">secrets, sauvegardes</text>
+  <path d="M343 348 L368 348" class="lien" marker-end="url(#p)"/>
+  <rect x="368" y="306" width="136" height="84" rx="8" class="controle"/>
+  <text x="436.0" y="336" class="nom" text-anchor="middle">Vérifie</text>
+  <text x="436.0" y="353" class="note" text-anchor="middle">image signée par</text>
+  <text x="436.0" y="370" class="note" text-anchor="middle">le dépôt officiel</text>
+  <path d="M504 348 L529 348" class="lien" marker-end="url(#p)"/>
+  <rect x="529" y="306" width="136" height="84" rx="8" class="zone2"/>
+  <text x="597.0" y="336" class="nom" text-anchor="middle">Crée la base</text>
+  <text x="597.0" y="353" class="note" text-anchor="middle">rôles séparés,</text>
+  <text x="597.0" y="370" class="note" text-anchor="middle">schéma</text>
+  <path d="M665 348 L690 348" class="lien" marker-end="url(#p)"/>
+  <rect x="690" y="306" width="136" height="84" rx="8" class="zone2"/>
+  <text x="758.0" y="336" class="nom" text-anchor="middle">Démarre</text>
+  <text x="758.0" y="353" class="note" text-anchor="middle">caddy, app, render,</text>
+  <text x="758.0" y="370" class="note" text-anchor="middle">postgres</text>
+  <path d="M826 348 L851 348" class="lien" marker-end="url(#p)"/>
+  <rect x="851" y="306" width="136" height="84" rx="8" class="controle"/>
+  <text x="919.0" y="336" class="nom" text-anchor="middle">Teste</text>
+  <text x="919.0" y="353" class="note" text-anchor="middle">base, HTTPS,</text>
+  <text x="919.0" y="370" class="note" text-anchor="middle">certificat</text>
+  <path d="M987 348 L1012 348" class="lien" marker-end="url(#p)"/>
+  <rect x="1012" y="306" width="136" height="84" rx="8" class="zone2"/>
+  <text x="1080.0" y="336" class="nom" text-anchor="middle">Donne le lien</text>
+  <text x="1080.0" y="353" class="note" text-anchor="middle">du premier</text>
+  <text x="1080.0" y="370" class="note" text-anchor="middle">propriétaire</text>
+  <text x="46" y="411" class="note">Arrêt au premier problème. Avant votre « oui », rien n'est écrit sur la machine.</text>
+</svg>
