@@ -500,11 +500,22 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   service ; refusé s'il reste moins de trois fois la taille de la base en place libre), y vérifie que le schéma est là et que la chaîne d'audit est
   intacte, vérifie la chaîne d'audit de la base en service, puis exige que la dernière ligne d'audit de la sauvegarde et celles relevées par les
   contrôles précédents (`audit-heads.log`, les 60 dernières) existent encore à l'identique en service. La base jetable est supprimée (un contrôle qui
-  n'y arrive pas échoue). Le résultat est écrit dans `/srv/waqf/backups/restore-check.last` (`OK …` ou `ECHEC …`) et un échec se voit dans
+  n'y arrive pas échoue).
+  Il vérifie aussi (P2-T7a) que chaque compte et chaque clé d'accès en service, créés avant la sauvegarde, sont dans la base restaurée et lisibles par
+  le rôle de l'application ; puis que chaque fichier attendu par elle (brut des emails, pièces jointes et leur copie, fichiers des réponses) est sur le
+  disque. 2 000 d'entre eux, tirés au hasard, sont relus en entier et comparés à leur empreinte. Les fichiers sont lus en lecture seule par un conteneur
+  jetable sans réseau (image de PostgreSQL déjà présente). Un fichier que la base en service ne garde plus (purge, effacement) n'est pas une perte.
+  Le résultat est écrit dans `/srv/waqf/backups/restore-check.last` (`OK …` ou `ECHEC …`) et un échec se voit dans
   `systemctl --failed`. Essai à la main : `sudo -u deploy WAQF_BACKUPS=/srv/waqf/backups /srv/waqf/staging/restore-check.sh`.
   **Mise en service sur un serveur déjà installé** : recopier `deploy/staging/` puis relancer `setup-server.sh` (il installe et active la minuterie) ;
   vérifier par `systemctl list-timers 'waqf-*'`. Tant que ce n'est pas fait, le contrôle ne tourne pas.
-  Ce que ce contrôle ne prouve pas : la reprise après la perte du serveur (tout est sur le même disque) ; des lignes d'audit ajoutées puis supprimées
+  Ligne du résultat : `comptes`, `clés`, `fichiers` (attendus), `lus` (relus en entier), `partis` (purgés ou effacés depuis la sauvegarde).
+  **« compte(s) ou clé(s) d'accès en service absent(s) »** : la sauvegarde est incomplète ; lancer `backup.sh`, puis de nouveau le contrôle. S'il échoue encore, ne pas
+  se fier aux sauvegardes et chercher la cause.
+  **« fichier(s) encore attendu(s) par la base »** : un fichier du serveur est perdu ou abîmé (les 12 premiers caractères de l'empreinte sont donnés). La base
+  n'est pas en cause, et aucune sauvegarde ne contient ce fichier (P2-T7b) : vérifier le disque, puis retrouver l'original dans la boîte mail. Le contrôle reste
+  en échec tant que le fichier manque ; le suivi de la chaîne d'audit continue.
+  Ce que ce contrôle ne prouve pas : la reprise après la perte du serveur (tout est sur le même disque, et les fichiers n'ont pas de copie) ; des lignes d'audit ajoutées puis supprimées
   entre deux relevés ; une falsification par quelqu'un qui peut aussi écrire dans le dossier des sauvegardes (`deploy` ou root).
 - **Rôles SQL** : l'export d'une base ne contient pas les rôles (`migrator`, `app_rw`, `app_ro`, `audit_owner`…). `backup.sh` les écrit à côté de chaque
   export, dans `<nom>.roles.sql`, sans leurs mots de passe. Sur un serveur neuf (procédure écrite, pas encore jouée) : jouer ce fichier sans

@@ -1,7 +1,8 @@
 //! `deploy/staging/restore-check.sh` (audit du 9 déc. 2026, M8 et M11), sans Docker : `docker` est remplacé par un script
 //! qui note ses arguments et répond à la place de PostgreSQL. La dernière sauvegarde est restaurée dans une base
 //! jetable, sa chaîne d'audit et celle de la base en service sont vérifiées, la tête de la chaîne sauvegardée doit
-//! exister à l'identique en service, et la base jetable est toujours supprimée.
+//! exister à l'identique en service, et la base jetable est toujours supprimée. Comptes et fichiers (P2-T7a) : ceux que
+//! la base restaurée attend doivent être là.
 
 use std::error::Error;
 use std::fs;
@@ -14,6 +15,8 @@ type TestResult = Result<(), Box<dyn Error>>;
 const HEAD: &str = "42 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
 const LIVE_HEAD: &str = "45 ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100";
 const OLD_HEAD: &str = "7 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+const FILE: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 struct Sandbox(PathBuf);
 
@@ -30,6 +33,11 @@ impl Sandbox {
         let body = format!(
             "#!/bin/sh\n\
              case \"$*\" in\n\
+             'run '*) echo \"docker $*\" | tr '\\n' ' ' >> '{log}'; echo >> '{log}'; n=$(grep -c .)\n\
+               [ -z \"${{FAKE_BAD:-}}\" ] || echo \"$FAKE_BAD\"; echo \"fin ${{FAKE_READ:-$n}}\" ;;\n\
+             'inspect '*Mounts*) echo \"${{FAKE_BLOBS-/srv/waqf/blobs}}\" ;;\n\
+             'inspect '*) echo sha256:pg ;;\n\
+             'ps '*service=app*) echo \"docker $*\" >> '{log}'; echo \"${{FAKE_APP-app123}}\" ;;\n\
              'ps '*) echo \"docker $*\" >> '{log}'; [ -z \"${{FAKE_PS_FAIL:-}}\" ] || exit 1; echo \"${{FAKE_CID-cid123}}\" ;;\n\
              *'df -Pk'*) echo \"docker $*\" >> '{log}'; echo \"${{FAKE_FREE_KB-900000}}\" ;;\n\
              *pg_restore*) echo \"docker $*\" >> '{log}'; grep -q PGDMP && [ -z \"${{FAKE_RESTORE_FAIL:-}}\" ] ;;\n\
@@ -38,6 +46,10 @@ impl Sandbox {
                case \"$* $q\" in\n\
                *'DROP DATABASE'*) n=$(grep -c 'DROP DATABASE' '{log}'); [ -z \"${{FAKE_DROP_FAIL:-}}\" ] || [ \"$n\" -ne 2 ] ;;\n\
                *pg_database_size*) echo \"${{FAKE_SIZE_KB-1000}}\" ;;\n\
+               *'COPY expected'*) echo \"${{FAKE_LOST-0}}\" ;;\n\
+               *'COPY suspects'*) echo \"${{FAKE_STILL_USED-}}\" ;;\n\
+               *agent_passkeys*) echo \"${{FAKE_ACCOUNTS-a 1\np 2}}\" ;;\n\
+               *reply_files*) echo \"${{FAKE_FILES-{FILE}}}\" ;;\n\
                *'COPY kept'*) echo \"${{FAKE_MISSING-0}}\" ;;\n\
                *waqf_restore_check*verify_chain*) echo \"${{FAKE_RESTORED_CHAIN-intact}}\" ;;\n\
                *verify_chain*) echo \"${{FAKE_LIVE_CHAIN-intact}}\" ;;\n\
@@ -142,7 +154,7 @@ fn ac_p0_t9c_restore_check_restores_latest_and_verifies() -> TestResult {
 #[test]
 fn ac_p0_t9c_restore_check_fails_on_any_broken_proof() -> TestResult {
     // (variable du faux docker, valeur, morceau attendu du message d'échec)
-    let cases: [(&str, &str, &str); 15] = [
+    let cases: [(&str, &str, &str); 23] = [
         ("FAKE_RESTORE_FAIL", "1", "restauration de"),
         ("FAKE_RESTORED_CHAIN", "17", "rompue dans la sauvegarde"),
         ("FAKE_LIVE_CHAIN", "17", "rompue en service"),
@@ -156,6 +168,14 @@ fn ac_p0_t9c_restore_check_fails_on_any_broken_proof() -> TestResult {
         ("FAKE_PSQL_FAIL", "_sqlx_migrations", "schéma restauré illisible"),
         ("FAKE_PSQL_FAIL", "verify_chain", "invérifiable"),
         ("FAKE_PSQL_FAIL", "COPY kept", "recherche des têtes"),
+        ("FAKE_LOST", "2", "2 compte(s) ou clé(s) d'accès en service absent(s)"),
+        ("FAKE_LOST", "", "comparaison des comptes illisible"),
+        ("FAKE_PSQL_FAIL", "agent_passkeys", "comptes en service illisibles"),
+        ("FAKE_PSQL_FAIL", "reply_files", "liste des fichiers"),
+        ("FAKE_APP", "", "conteneur app"),
+        ("FAKE_BLOBS", "", "dossier des fichiers introuvable"),
+        ("FAKE_READ", "0", "lecture des fichiers interrompue"),
+        ("FAKE_BAD", "absent x'; DROP", "réponse illisible"),
         ("FAKE_PS_FAIL", "1", "Docker ne répond pas"),
         ("FAKE_CID", "cid1\ncid2", "ou plusieurs"),
     ];
@@ -258,5 +278,77 @@ fn ac_p0_t9c_restore_check_weekly_unit_sandboxed_and_installed() -> TestResult {
         setup.contains("systemctl enable --now waqf-backup.timer waqf-backup-check.timer waqf-restore-check.timer"),
         "minuterie activée"
     );
+    Ok(())
+}
+
+/// P2-T7a : la base restaurée est comparée à celle en service pour les comptes, et chaque fichier qu'elle attend est
+/// cherché sur le disque, en lecture seule, dans un conteneur sans réseau ni droit.
+#[test]
+fn ac_p2_t7_restore_drill_checks_accounts_and_files() -> TestResult {
+    let sandbox = Sandbox::new("files")?;
+    sandbox.backup("20260102T031700Z")?;
+    let out = sandbox.run(&[])?;
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let calls = sandbox.calls();
+    let accounts = calls.lines().find(|l| l.contains("FROM public.agent_passkeys")).ok_or("comptes non lus")?;
+    assert!(accounts.contains("sh waqf <<<") && accounts.contains("2026-01-02 03:17:00+00"), "{accounts}");
+    let compared = calls.lines().find(|l| l.contains("COPY expected")).ok_or("comptes non comparés")?;
+    assert!(compared.contains("sh waqf_restore_check <<<") && compared.contains("SET ROLE app_rw"), "{compared}");
+    let run = calls.lines().find(|l| l.starts_with("docker run")).ok_or("fichiers non lus")?;
+    for part in ["--rm", "--network none", "--read-only", "--cap-drop ALL", "--user 65532:65532", "--pull never"] {
+        assert!(run.contains(part), "{part} : {run}");
+    }
+    assert!(run.contains("/srv/waqf/blobs:/blobs:ro"), "lecture seule : {run}");
+    let last = last_result(&sandbox)?;
+    assert!(last.contains("comptes=1 clés=1 fichiers=1 lus=1 partis=0"), "{last}");
+    Ok(())
+}
+
+/// Un fichier attendu et manquant n'est une perte que si la base en service le garde encore : sinon il a été purgé ou
+/// effacé depuis la sauvegarde. La perte est dite en dernier, sans empêcher le relevé de la chaîne d'audit.
+#[test]
+fn ac_p2_t7_restore_drill_tells_lost_files_from_purged_ones() -> TestResult {
+    let sandbox = Sandbox::new("lost")?;
+    sandbox.backup("20260102T031700Z")?;
+    for bad in ["absent", "altere"] {
+        let bad = format!("{bad} {FILE}");
+        let out = sandbox.run(&[("FAKE_BAD", &bad)])?;
+        assert!(out.status.success(), "purgé depuis : {}", String::from_utf8_lossy(&out.stderr));
+        assert!(last_result(&sandbox)?.contains("partis=1"));
+        fs::remove_file(sandbox.backups().join("audit-heads.log"))?;
+        let out = sandbox.run(&[("FAKE_BAD", &bad), ("FAKE_STILL_USED", FILE)])?;
+        assert!(!out.status.success(), "fichier perdu : échec");
+        let last = last_result(&sandbox)?;
+        assert!(last.starts_with("ECHEC ") && last.contains("1 fichier(s)") && last.contains("0123456789ab"), "{last}");
+        assert!(!last.contains(FILE), "empreinte abrégée");
+        assert!(sandbox.backups().join("audit-heads.log").exists(), "la chaîne d'audit reste suivie");
+        assert!(dropped_after_restore(&sandbox.calls()));
+    }
+    Ok(())
+}
+
+/// Installation neuve : ni compte ni fichier, aucun conteneur lancé pour lire un dossier vide.
+#[test]
+fn ac_p2_t7_restore_drill_accepts_a_new_installation() -> TestResult {
+    let sandbox = Sandbox::new("new")?;
+    sandbox.backup("20260102T031700Z")?;
+    let out = sandbox.run(&[("FAKE_ACCOUNTS", ""), ("FAKE_FILES", "")])?;
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!sandbox.calls().contains("docker run") && !sandbox.calls().contains("COPY expected"));
+    assert!(last_result(&sandbox)?.contains("comptes=0 clés=0 fichiers=0 lus=0 partis=0"));
+    Ok(())
+}
+
+/// Le script et l'export complet désignent les mêmes fichiers « encore gardés » : une règle changée d'un seul côté
+/// donnerait de fausses pertes ou en cacherait.
+#[test]
+fn ac_p2_t7_restore_drill_uses_the_export_rule_for_kept_files() -> TestResult {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let words = |text: &str| text.replace("public.", "").split_whitespace().collect::<Vec<_>>().join(" ");
+    let export = fs::read_to_string(root.join("crates/store/src/full_export.rs"))?;
+    let rule = export.split("const KEPT: &str = \"").nth(1).and_then(|s| s.split(" ORDER BY 1").next());
+    let script = fs::read_to_string(root.join("deploy/staging/restore-check.sh"))?;
+    let used = script.split("readonly KEPT=\"").nth(1).and_then(|s| s.split('"').next());
+    assert_eq!(words(used.ok_or("KEPT du script")?), words(rule.ok_or("KEPT de l'export")?));
     Ok(())
 }
