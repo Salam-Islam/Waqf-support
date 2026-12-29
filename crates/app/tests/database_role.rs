@@ -167,3 +167,39 @@ async fn ac_p2_t13_import_command_fills_a_new_server() -> TestResult {
     fs::remove_dir_all(&root)?;
     Ok(())
 }
+
+/// Les articles d'un ancien outil entrent par la commande, au nom d'un compte ; le rapport sort seul sur la sortie
+/// standard, et la commande échoue s'il reste un refus (P4-T3a). Jeu inventé.
+#[tokio::test]
+async fn ac_p4_t3_articles_import_command() -> TestResult {
+    let root = std::env::temp_dir().join(format!("waqf-app-articles-{}", std::process::id()));
+    let (pool, db) = testkit::db::fresh().await?;
+    let config = prepare(&root, &server()?.database(db.name().as_str()).username("app_rw"))?;
+    sqlx::query("INSERT INTO agents (email, display_name, role) VALUES ('a@example.org', 'A', 'admin')")
+        .execute(&pool)
+        .await?;
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../kb/tests/fixtures/articles-import");
+    let from = |dir: &Path| dir.to_str().map(str::to_owned).ok_or("chemin");
+    let run = |email: &str, dir: &str| finish(&root, &["articles-import", "--email", email, "--from", dir], &config);
+
+    let (done, journal) = run("b@example.org", &from(&sample)?)?;
+    assert!(!done && journal.contains("aucun compte actif avec cette adresse"), "{journal}");
+    let (done, journal) = run("a@example.org", &from(&root)?)?;
+    assert!(!done && journal.contains("articles.json absent ou illisible"), "{journal}");
+    let (done, journal) = run("a@example.org", &from(&sample)?)?;
+    assert!(done && journal.contains("\n8 repris, 0 déjà là, 0 refusé(s)\n"), "{journal}");
+    let images: i64 = sqlx::query_scalar("SELECT count(*) FROM article_images").fetch_one(&pool).await?;
+    assert_eq!(images, 2);
+
+    // Un lien à la place d'une image n'est jamais suivi.
+    let dir = root.join("lien");
+    fs::create_dir_all(dir.join("images"))?;
+    std::os::unix::fs::symlink(sample.join("images/reglages.png"), dir.join("images/a.png"))?;
+    let text = r#"{"lang": "fr", "slug": "lien", "title": "T", "body": "![a](images/a.png)"}"#;
+    let article = format!(r#"{{"id": "9", "collection": "ecrans", "origin": "fr", "texts": [{text}]}}"#);
+    fs::write(dir.join("articles.json"), format!(r#"{{"format": 1, "collections": [], "articles": [{article}]}}"#))?;
+    let (done, journal) = run("a@example.org", &from(&dir)?)?;
+    assert!(!done && journal.contains("image « a.png » absente ou illisible"), "{journal}");
+    fs::remove_dir_all(&root)?;
+    Ok(())
+}

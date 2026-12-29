@@ -112,6 +112,7 @@ dependencies = [
  "axum",
  "domain",
  "jobs",
+ "kb",
  "mail",
  "serde",
  "sqlx",

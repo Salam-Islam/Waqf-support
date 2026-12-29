@@ -118,6 +118,7 @@ pub(crate) fn refusal(error: &ArticlesError) -> Option<Refusal> {
         ArticlesError::Conflict | ArticlesError::Refused(_) => (StatusCode::CONFLICT, "kb-step-conflict"),
         // La version vue de l'original n'est plus la dernière.
         ArticlesError::Source => (StatusCode::CONFLICT, "kb-step-original"),
+        ArticlesError::Pending => (StatusCode::CONFLICT, "kb-step-pending"),
         ArticlesError::Image => (StatusCode::CONFLICT, "kb-step-image"),
         ArticlesError::Busy => (StatusCode::CONFLICT, "kb-step-busy"),
         ArticlesError::TooMany => (StatusCode::CONFLICT, "kb-step-full"),
@@ -321,6 +322,7 @@ mod tests {
             (ArticlesError::Conflict, Some((409, "kb-step-conflict"))),
             (ArticlesError::Refused(ArticleError::State), Some((409, "kb-step-conflict"))),
             (ArticlesError::Source, Some((409, "kb-step-original"))),
+            (ArticlesError::Pending, Some((409, "kb-step-pending"))),
             (ArticlesError::Image, Some((409, "kb-step-image"))),
             (ArticlesError::Busy, Some((409, "kb-step-busy"))),
             (ArticlesError::TooMany, Some((409, "kb-step-full"))),

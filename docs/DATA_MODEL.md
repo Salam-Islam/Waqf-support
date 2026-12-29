@@ -947,6 +947,10 @@ CREATE INDEX ON outbound_emails (message_id);
 --                    author_id (dernier auteur du texte), status, live_version (version que voit le public), revision (+1 par geste),
 --                    updated_at. UNIQUE (locale, slug) et (translation_group, locale). [DB] publié ⇒ live_version ; archivé ⇒ aucune.
 --                    app_rw : SELECT, INSERT, UPDATE sauf langue et groupe ; pas de DELETE.
+--                    import_key (0174, P4-T3a, `store::help_import`) : identifiant de l'article dans l'ancien outil, le même pour
+--                    toutes ses langues, fixe ; UNIQUE (import_key, locale) : relancer l'import ne crée aucun doublon. Une traduction reprise
+--                    n'a pas de source_version (« à comparer à l'original », `Link::Pending`) tant que personne n'a dit laquelle elle
+--                    traduit ; [DB] sans source, ni publiée ni créée autrement que par l'import.
 -- article_versions : (article_id, number) PK, title, body_md, source_version, author_id, reviewed_by (≠ auteur ; absent : l'auteur a
 --                    publié seul), created_at. app_rw : SELECT, INSERT seulement (ajout seul) [DB].
 -- Une traduction est « à mettre à jour » quand la version qu'elle cite n'a plus le texte de la dernière version publiée de
@@ -979,8 +983,6 @@ CREATE INDEX ON outbound_emails (message_id);
 -- [DOM] Au plus 20 images par article, 1 000 images et 2 Gio en tout, bot compris (P5-T15f) ; 3 essais de copie sans réponse, puis `unreadable` ; une image
 -- que rien ne cite (ni article, ni version, changement en attente ou geste annulable du bot) est effacée 30 jours après son envoi
 -- (`purge_unused`). Aucune donnée d'un contact : l'effacement ne les touche pas.
--- État : Prévu (P4-T3). Aucune migration ne la crée.
-ALTER TABLE articles ADD intercom_id text UNIQUE;  -- pour les redirections 301
 
 -- État : Prévu (P4-T3). Aucune migration ne la crée.
 CREATE TABLE redirects (from_path text PRIMARY KEY, to_path text NOT NULL);

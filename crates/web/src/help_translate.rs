@@ -31,8 +31,8 @@ pub(crate) struct Languages {
     pub(crate) missing: Vec<Language>,
     /// L'original, d'où part toute traduction.
     pub(crate) original: String,
-    /// L'original n'a jamais été publié : le dire, au lieu de proposer de le traduire.
-    pub(crate) publish_first: bool,
+    /// L'original n'a jamais été publié : le dire (clé de traduction), au lieu de proposer de le traduire.
+    pub(crate) publish_first: Option<&'static str>,
 }
 
 /// La dernière version publiée de l'original, montrée à côté de la saisie.
@@ -46,6 +46,8 @@ pub(crate) struct Original {
     pub(crate) body: String,
     /// La version que suit la traduction, si le texte a changé depuis.
     pub(crate) follows: Option<i32>,
+    /// « Traduction à jour » est offert, avec cette aide (clé de traduction).
+    pub(crate) help: Option<&'static str>,
 }
 
 /// Ce que la page d'un article montre de ses autres langues.
@@ -78,7 +80,7 @@ fn readable<T>(read: Result<T, ArticlesError>) -> Result<Option<T>, ArticlesErro
 pub(crate) async fn family(state: &AppState, article: &Article) -> Result<Family, ArticlesError> {
     let mut conn = state.pool.acquire().await?;
     let group = readable(articles::group(&mut conn, article.id).await)?;
-    let Link::Translation { of, .. } = article.link else {
+    let (Link::Translation { of, .. } | Link::Pending { of }) = article.link else {
         let latest = articles::latest(&mut conn, article.id).await?;
         return Ok(Family { group, original: Some(article.clone()), latest, published: None });
     };
@@ -120,6 +122,7 @@ fn reading(
         title: published.text.title.as_str().to_owned(),
         body: published.text.body.as_str().to_owned(),
         follows: follows.map(ArticleVersion::get),
+        help: None,
     }
 }
 
@@ -133,7 +136,10 @@ pub(crate) fn beside(tr: &i18n::Tr<'_>, article: &Article, family: &Family) -> B
             others: others.map(|a| page_row(tr, a.id, a.locale.as_str(), a.state, a.link)).collect(),
             missing: if open && latest.is_some() { missing(tr, &present) } else { Vec::new() },
             original: id_text(original.id),
-            publish_first: open && latest.is_none(),
+            publish_first: (open && latest.is_none()).then_some(match article.link {
+                Link::Pending { .. } => "kb-pending-first",
+                _ => "kb-translate-first",
+            }),
         }
     });
     let follows = match article.link {
@@ -141,8 +147,12 @@ pub(crate) fn beside(tr: &i18n::Tr<'_>, article: &Article, family: &Family) -> B
         _ => None,
     };
     let shown = original.as_ref().zip(latest.zip(published.as_ref()));
-    let unreadable = languages.is_none() || (shown.is_none() && article.link != Link::Original);
-    Beside { languages, original: shown.map(|(original, shown)| reading(tr, original, shown, follows)), unreadable }
+    let pending = matches!(article.link, Link::Pending { .. });
+    // Reprise d'un ancien outil : son original peut n'avoir encore aucune version publiée.
+    let lost = shown.is_none() && article.link != Link::Original && !(pending && latest.is_none());
+    let help = if pending { Some("kb-pending-help") } else { follows.map(|_| "kb-up-to-date-help") };
+    let original = shown.map(|(original, shown)| Original { help, ..reading(tr, original, shown, follows) });
+    Beside { unreadable: languages.is_none() || lost, languages, original }
 }
 
 /// Saisie d'une nouvelle traduction, à côté de l'original.
