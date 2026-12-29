@@ -576,3 +576,29 @@ async fn ac_p2_t12_broken_digest_never_holds_a_security_alert() -> TestResult {
     assert_eq!((handled, fake.calls().len(), outcome.is_err()), (1, 1, true));
     Ok(())
 }
+
+/// Deux agents attendent leur résumé à la même heure : un seul passage sert les deux.
+#[tokio::test]
+async fn ac_p2_t12_one_pass_serves_every_digest_due() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool, true).await?;
+    digest_due(&pool).await?;
+    sqlx::raw_sql(
+        "UPDATE agents a SET digest_at = z.digest_at, digest_zone = z.digest_zone FROM agents z
+         WHERE a.email = 'idriss@example.org' AND z.email = 'zaynab@example.org';
+         INSERT INTO conversations (number, contact_id, channel, status, status_since, assignee_id)
+           SELECT 12, '0190a8f0-0000-7000-8000-0000000000d1', 'email', 'open', now(), id FROM agents WHERE email = 'idriss@example.org';
+         INSERT INTO outbox (kind, idempotency_key, payload)
+           SELECT 'notify_agent', 'conversation_assigned:12', jsonb_build_object('template', 'conversation_assigned',
+             'agent_id', assignee_id::text, 'about', assignee_id::text, 'conversation', number, 'at_us', 1796205600000000)
+           FROM conversations WHERE number = 12",
+    )
+    .execute(&pool)
+    .await?;
+    let fake = Fake::new(Vec::new());
+    run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0), || false).await.1?;
+    let mut to: Vec<String> = fake.calls().iter().map(|mail| mail.to.as_str().to_owned()).collect();
+    to.sort();
+    assert_eq!(to, ["idriss@example.org", "zaynab@example.org"]);
+    Ok(())
+}
