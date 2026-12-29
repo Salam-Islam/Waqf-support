@@ -223,7 +223,11 @@ async fn ac_p3_t3_confirm_links_provisional_contact() -> TestResult {
     let shown = inbox::conversation(&mut conn, ConversationNumber::new(u64::try_from(number)?)?, None).await?;
     let author = shown.and_then(|c| c.messages.into_iter().next()).and_then(|m| m.author_name);
     assert_eq!(author.as_deref(), Some("Nadia"), "le nom de la fiche rejointe");
-    let sla = inbox::SlaClock { policy: SlaPolicy::default(), now: now()? };
+    let sla = inbox::SlaClock {
+        policy: SlaPolicy::default(),
+        soon: domain::service_settings::Reminders::default().soon(),
+        now: now()?,
+    };
     let me = AgentId::parse("0190a8f0-0000-7000-8000-000000000001")?;
     let list = inbox::list(&mut conn, InboxView::Open, me, None, inbox::ListFilter::default(), sla).await?;
     let row = list.rows.iter().find(|r| r.number == number).ok_or("hors liste")?;

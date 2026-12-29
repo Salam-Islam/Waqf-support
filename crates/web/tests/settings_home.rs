@@ -11,7 +11,7 @@ use axum::http::{Request, StatusCode, header};
 use data_encoding::BASE64URL_NOPAD;
 use domain::contact_form::DisposableDomains;
 use domain::proof_of_work::Difficulty;
-use domain::service_settings::{Everyday, Lasting};
+use domain::service_settings::{Everyday, Lasting, Reminders};
 use domain::{EmailAddress, Timestamp};
 use sqlx::PgPool;
 use testkit::FakeClock;
@@ -124,7 +124,7 @@ async fn ac_p2_t36_every_setting_reachable() -> R {
     for page in pages()?.into_iter().filter(|page| !INSIDE.contains(&page.as_str())) {
         assert!(reached.contains(&page), "{page} hors de la page « Réglages » : {links:?}");
     }
-    for field in Everyday::FIELDS.iter().chain(&Lasting::FIELDS) {
+    for field in Everyday::FIELDS.iter().chain(&Lasting::FIELDS).chain(&Reminders::FIELDS) {
         let place = if field.name.starts_with("sla_") { "objectifs" } else { field.name };
         assert!(links.contains(&format!("/admin/settings#{place}")), "{} : {links:?}", field.name);
     }

@@ -753,6 +753,12 @@ CREATE TABLE service_settings (
   raw_days           integer,                        -- 0 : jamais ; sinon 45 à 3 650
   sent_file_days     integer,                        -- 0 : jamais ; sinon 90 à 3 650
   bot_review_days    integer,                        -- 0 : jamais ; sinon 7 à 366 (migration 0160) ; NULL : 30
+  -- Rappels et seuils (migration 0165, P2-T40a), avec leur propre version. Toujours une valeur.
+  reminders_version     bigint NOT NULL DEFAULT 0,
+  sla_soon_hours        integer NOT NULL DEFAULT 4,    -- « bientôt en retard », 1 à 168
+  article_review_days   integer NOT NULL DEFAULT 182,  -- 0 : jamais ; sinon 30 à 1 096
+  answer_review_days    integer NOT NULL DEFAULT 182,  -- réponses types citées par le bot ; mêmes bornes
+  translation_late_days integer NOT NULL DEFAULT 14,   -- traduction du bot dite très en retard, 1 à 366
   -- Brouillons de l'IA (migration 0163, P6-T5b2b), avec leur propre version. Éteints au départ.
   ai_version         bigint NOT NULL DEFAULT 0,
   ai_on              boolean NOT NULL DEFAULT false,

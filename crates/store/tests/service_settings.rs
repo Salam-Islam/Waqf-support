@@ -739,3 +739,49 @@ async fn ac_p6_t5_drafts_off_until_someone_turns_them_on() -> R {
     }
     Ok(())
 }
+
+/// P2-T40a : la base tient les bornes du domaine ; un changement est servi tout de suite, versionné et journalisé ; une page
+/// périmée est refusée ; les autres groupes n'y touchent pas.
+#[tokio::test]
+async fn ac_p2_t40_reminders_saved_stale_and_audited() -> R {
+    use domain::service_settings::Reminders;
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    let live = Live::new(ServiceSettings::default());
+    let mut conn = pool.acquire().await?;
+    let read = live.reload(&pool).await?;
+    assert_eq!((read.settings.reminders, read.reminders_version), (Reminders::default(), 0));
+    let cap = everyday_cap()?;
+    let same = Reminders::default();
+    assert_eq!(service_settings::save_reminders(&mut conn, &cap, &live, same, 0).await?, Saved::Unchanged);
+    let new = Reminders::from_values([10, 0, 90, 14])?;
+    let stale = service_settings::save_reminders(&mut conn, &cap, &live, new, 1).await;
+    assert!(matches!(stale, Err(SaveError::Stale)), "{stale:?}");
+    assert_eq!(service_settings::save_reminders(&mut conn, &cap, &live, new, 0).await?, Saved::Changed);
+    assert_eq!(live.get().reminders, new, "servi tout de suite");
+    let line = |name: &str, from, to| (name.to_owned(), from, to, OWNER.to_owned());
+    let lines =
+        [line("sla_soon_hours", 4, 10), line("article_review_days", 182, 0), line("answer_review_days", 182, 90)];
+    assert_eq!(logged(&pool).await?, lines);
+    // Le quotidien s'enregistre sans toucher aux rappels, et une lecture commencée avant ne les ramène pas.
+    let day = Everyday::from_values(DAY)?;
+    assert_eq!(service_settings::save_everyday(&mut conn, &cap, &live, day, 0).await?, Saved::Changed);
+    live.publish(read);
+    assert_eq!((live.get().everyday(), live.get().reminders), (day, new));
+    let read = Live::new(ServiceSettings::default()).reload(&pool).await?;
+    assert_eq!((read.settings.reminders, read.versions, read.reminders_version), (new, (1, 0), 1));
+
+    let columns = ["sla_soon_hours", "article_review_days", "answer_review_days", "translation_late_days"];
+    for ((i, field), column) in Reminders::FIELDS.iter().enumerate().zip(columns) {
+        assert_eq!(field.name, column);
+        for value in [0, 1, field.min - 1, field.min, field.max, field.max + 1] {
+            let mut values = same.values();
+            values[i] = value;
+            let mut sql = sqlx::QueryBuilder::new("UPDATE service_settings SET ");
+            sql.push(column).push(" = ").push_bind(i32::try_from(value)?);
+            let kept = sql.build().execute(&pool).await.is_ok();
+            assert_eq!(kept, Reminders::from_values(values).is_ok(), "{column} {value}");
+        }
+    }
+    Ok(())
+}

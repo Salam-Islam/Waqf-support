@@ -18,7 +18,7 @@
 <p>{{ tr.msg("kb-empty") }}</p>
 {%- endif %}
 {%- if to_review > 0 %}
-<p>{{ tr.with("kb-review-count", to_review) }}</p>
+<p>{{ tr.with("kb-review-count", to_review) }} {{ tr.with("kb-review-why", review_after.as_str()) }}</p>
 {%- endif %}
 {%- if late > 0 %}
 <p>{{ tr.with("kb-late-count", late) }}</p>

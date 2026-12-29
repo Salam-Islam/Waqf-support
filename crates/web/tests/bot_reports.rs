@@ -635,12 +635,35 @@ async fn ac_p5_t5_todo_says_what_the_bot_needs() -> R {
     assert!(late.contains(&link) && late.contains("À revoir : Arabe") && late.contains("Plus de 14 jours"), "{html}");
     assert!(!html.contains("Réponses à relire"), "{html}");
 
+    // P2-T40a : l'organisation règle les deux délais, et la page suit.
+    let (_, admin) = signed_in(&pool, "admin", "Samira").await?;
+    let set = [
+        ("reminders_version", "0"),
+        ("sla_soon_hours", "4"),
+        ("article_review_days", "182"),
+        ("answer_review_days", "181"),
+        ("translation_late_days", "15"),
+    ];
+    assert_eq!(post(&app, "/admin/settings/reminders", &admin, &set).await?.0, StatusCode::OK);
+    let (_, html) = get(&app, "/bot/todo", &cookie).await?;
+    assert!(html.contains("À revoir : Arabe") && !html.contains("Plus de 14 jours"), "{html}");
+    assert!(!html.contains("Plus de 15 jours"), "quinze jours tout juste : {html}");
+    assert!(html.contains("Réponses à relire") && html.contains("depuis plus de 181 jours"), "{html}");
+    let never =
+        [("reminders_version", "1"), ("answer_review_days", ""), ("translation_late_days", "10"), set[1], set[2]];
+    assert_eq!(post(&app, "/admin/settings/reminders", &admin, &never).await?.0, StatusCode::OK);
+    let (_, html) = get(&app, "/bot/todo", &cookie).await?;
+    assert!(html.contains("Plus de 10 jours") && !html.contains("Réponses à relire"), "{html}");
+    let again =
+        [("reminders_version", "2"), ("answer_review_days", "182"), ("translation_late_days", "14"), set[1], set[2]];
+    assert_eq!(post(&app, "/admin/settings/reminders", &admin, &again).await?.0, StatusCode::OK);
+
     // Un article en ligne a sa carte, dans sa langue et pendant sa période.
     sqlx::raw_sql(
         "INSERT INTO kb_collections (slug, titles) VALUES ('compte', '{\"fr\":\"Compte\"}');
          INSERT INTO articles (id, collection_id, translation_group, locale, slug, title, body_md, author_id, updated_at)
            SELECT '0193b5f0-0000-7000-8000-0000000000a1', c.id, '0193b5f0-0000-7000-8000-0000000000a1', 'fr', 'acces', 'Mon accès', 'x', a.id, now()
-           FROM kb_collections c, agents a;
+           FROM kb_collections c, agents a WHERE a.role = 'agent';
          INSERT INTO article_versions (article_id, number, title, body_md, author_id, created_at)
            SELECT id, 1, title, body_md, author_id, now() FROM articles;
          UPDATE articles SET status = 'published', live_version = 1;",

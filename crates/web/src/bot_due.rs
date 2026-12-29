@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use domain::authz::CanFollowBot;
 use domain::bot::graph::{BlockId, BlockKind, Graph};
-use domain::{ArticleId, Locale, ResponseId, Timestamp, limits};
+use domain::service_settings::Reminders;
+use domain::{ArticleId, Locale, ResponseId, Timestamp};
 use sqlx::PgConnection;
 use store::responses::LateTranslation;
 use store::{bot_review, help_public};
@@ -29,8 +30,8 @@ pub(crate) struct Read {
     late: Option<Vec<LateTranslation>>,
     /// Réponses à relire, la plus ancienne d'abord.
     stale: Vec<(ResponseId, Timestamp)>,
-    /// Une traduction en retard depuis plus longtemps est dite telle.
-    long_ago: Timestamp,
+    now: Timestamp,
+    reminders: Reminders,
     /// Celles que le bot montre : ni archivées, ni réservées aux agents.
     titles: Titles,
     /// Les cartes que le bot montrerait maintenant ; `None` : centre d'aide éteint.
@@ -55,7 +56,11 @@ pub(crate) async fn read(
     let titles: Titles = bot_review::showable(conn, &cited).await?.into_iter().collect();
     let ids: Vec<ResponseId> = titles.keys().copied().collect();
     let late = bot_review::late(conn, &ids, &found.languages).await?;
-    let stale = bot_review::unverified(conn, &ids, now.checked_sub(limits::BOT_ANSWER_REVIEW_AFTER)?).await?;
+    let reminders = state.service.get().reminders;
+    let stale = match reminders.answers_due(now) {
+        Some(due) => bot_review::unverified(conn, &ids, due).await?,
+        None => Vec::new(),
+    };
     let articles: BTreeSet<ArticleId> = kinds().filter_map(article).collect();
     let mut shown = (state.help_center() != HelpCenter::Off).then(BTreeSet::new);
     if let Some(shown) = shown.as_mut().filter(|_| !articles.is_empty()) {
@@ -67,8 +72,7 @@ pub(crate) async fn read(
     }
     let graphs: Vec<&Graph> = std::iter::once(&graph).chain(found.old()).collect();
     let cited = Cited::around(conn, responses, &graphs).await?;
-    let long_ago = now.checked_sub(limits::BOT_TRANSLATION_LATE_AFTER)?;
-    Ok(Some(Read { graph, cited, found, late, stale, long_ago, titles, shown }))
+    Ok(Some(Read { graph, cited, found, late, stale, now, reminders, titles, shown }))
 }
 
 /// Une réponse de la bibliothèque. `day` : `AAAA-MM-JJ`.
@@ -78,7 +82,8 @@ pub(crate) struct Answer {
     pub(crate) title: String,
     pub(crate) languages: String,
     pub(crate) day: Option<String>,
-    pub(crate) long: bool,
+    /// Une traduction très en retard : plus de ce nombre de jours, en toutes lettres.
+    pub(crate) over: Option<String>,
 }
 
 pub(crate) struct Card {
@@ -96,6 +101,8 @@ pub(crate) struct Due {
     pub(crate) unchecked: bool,
     pub(crate) late: Vec<Answer>,
     pub(crate) stale: Vec<Answer>,
+    /// Le délai de relecture réglé, en toutes lettres.
+    pub(crate) stale_after: String,
     /// Des articles, et le centre d'aide éteint : aucune carte.
     pub(crate) closed: bool,
     pub(crate) cards: Vec<Card>,
@@ -110,7 +117,7 @@ fn day(at: Timestamp) -> String {
 pub(crate) fn late(
     late: &[LateTranslation],
     served: &[Locale],
-    long_ago: Timestamp,
+    (reminders, now): (Reminders, Timestamp),
     titles: &Titles,
     tr: &Tr<'_>,
 ) -> Vec<Answer> {
@@ -122,10 +129,12 @@ pub(crate) fn late(
     }
     let mut found: Vec<_> = found.into_iter().collect();
     found.sort_by_key(|(_, (_, since))| (since.is_none(), *since));
+    let long_ago = reminders.translations_late(now);
     let answer = |(id, (locales, since)): (ResponseId, (Vec<Locale>, Option<Timestamp>))| {
         let ordered: Vec<Locale> = served.iter().filter(|locale| locales.contains(locale)).copied().collect();
-        let long = since.is_some_and(|since| since < long_ago);
-        Answer { languages: languages(&ordered, tr), day: since.map(day), long, ..named(id, titles) }
+        let long = since.zip(long_ago).is_some_and(|(since, limit)| since < limit);
+        let over = long.then(|| tr.with("bot-todo-late-long", reminders.translation_days()));
+        Answer { languages: languages(&ordered, tr), day: since.map(day), over, ..named(id, titles) }
     };
     found.into_iter().map(answer).collect()
 }
@@ -134,7 +143,7 @@ pub(crate) type Titles = BTreeMap<ResponseId, String>;
 
 fn named(id: ResponseId, titles: &Titles) -> Answer {
     let title = titles.get(&id).cloned().unwrap_or_default();
-    Answer { id: id.as_uuid().to_string(), title, languages: String::new(), day: None, long: false }
+    Answer { id: id.as_uuid().to_string(), title, languages: String::new(), day: None, over: None }
 }
 
 /// `reader` : n'importe quel parcours de `read.graph`, les phrases disent le bot entier.
@@ -155,8 +164,9 @@ pub(crate) fn due(read: &Read, reader: &Reader<'_>, places: &Places) -> Due {
     Due {
         changes: changes.collect(),
         unchecked: read.late.is_none(),
-        late: late(read.late.as_deref().unwrap_or_default(), served, read.long_ago, &read.titles, tr),
+        late: late(read.late.as_deref().unwrap_or_default(), served, (read.reminders, read.now), &read.titles, tr),
         stale: stale.collect(),
+        stale_after: tr.with("settings-days", read.reminders.answer_days()),
         closed: read.shown.is_none() && !articles.is_empty(),
         cards: articles.iter().filter_map(card).collect(),
     }
@@ -166,6 +176,7 @@ pub(crate) fn due(read: &Read, reader: &Reader<'_>, places: &Places) -> Due {
 mod tests {
     use std::collections::BTreeMap;
 
+    use domain::service_settings::Reminders;
     use domain::{Locale, ResponseId, Timestamp};
     use store::responses::LateTranslation;
 
@@ -191,14 +202,16 @@ mod tests {
         let titles = BTreeMap::from([(id(3)?, "Accès".to_owned())]);
         let i18n = crate::i18n::I18n::load()?;
         let tr = i18n.of_address("fr");
-        let lines = late(&found, &[fr, en, ar], at(100)?, &titles, &tr);
-        let told: Vec<_> =
-            lines.iter().map(|a| (a.id.chars().last(), a.languages.as_str(), a.day.as_deref(), a.long)).collect();
+        let lines = late(&found, &[fr, en, ar], (Reminders::default(), at(114)?), &titles, &tr);
+        let told: Vec<_> = lines
+            .iter()
+            .map(|a| (a.id.chars().last(), a.languages.as_str(), a.day.as_deref(), a.over.as_deref()))
+            .collect();
         let wanted = [
-            (Some('3'), "Anglais, Arabe", Some("1970-04-10"), true),
-            (Some('4'), "Anglais", Some("1970-04-11"), false),
-            (Some('2'), "Arabe", Some("1970-04-12"), false),
-            (Some('1'), "Anglais", None, false),
+            (Some('3'), "Anglais, Arabe", Some("1970-04-10"), Some("Plus de 14 jours")),
+            (Some('4'), "Anglais", Some("1970-04-11"), None),
+            (Some('2'), "Arabe", Some("1970-04-12"), None),
+            (Some('1'), "Anglais", None, None),
         ];
         assert_eq!(told, wanted);
         assert_eq!(lines.first().map(|a| a.title.as_str()), Some("Accès"));

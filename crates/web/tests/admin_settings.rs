@@ -971,3 +971,118 @@ async fn ac_p5_t17_locked_account_and_wrong_values() -> R<()> {
     assert_eq!(cancelled.0, StatusCode::INTERNAL_SERVER_ERROR);
     Ok(())
 }
+
+const REMINDERS: &str = "/admin/settings/reminders";
+
+fn reminders(version: i64, soon: &str, article: &str, answer: &str, late: &str) -> String {
+    format!(
+        "reminders_version={version}&sla_soon_hours={soon}&article_review_days={article}&answer_review_days={answer}\
+         &translation_late_days={late}"
+    )
+}
+
+/// P2-T40a : seuil « bientôt en retard » et rappels de relecture. Droit du quotidien (D17), bornes dites, page périmée
+/// refusée, journal, et les écrans suivent sans redémarrer.
+#[tokio::test]
+async fn ac_p2_t40_reminders_saved_or_explained() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, agent) = account(&pool, "g@example.org", "agent", Some(2)).await?;
+    assert_eq!(
+        post(&app, REMINDERS, &agent, &reminders(0, "4", "30", "30", "1"), false).await?.0,
+        StatusCode::NOT_FOUND
+    );
+    let (_, admin) = account(&pool, "a@example.org", "admin", Some(1)).await?;
+    // Une demande de 14 h, première réponse attendue à 24 h ; un article relu il y a 100 jours.
+    sqlx::query(
+        "WITH c AS (INSERT INTO contacts DEFAULT VALUES RETURNING id)
+         INSERT INTO conversations (contact_id, channel, status, created_at, status_since)
+         SELECT id, 'email', 'open', t, t FROM c, (SELECT to_timestamp($1 / 1000000) - interval '14 hours' AS t) AS at",
+    )
+    .bind(NOW)
+    .execute(&pool)
+    .await?;
+    sqlx::raw_sql(
+        "INSERT INTO kb_collections (slug, titles) VALUES ('compte', '{\"fr\":\"Compte\"}');
+         INSERT INTO articles (id, collection_id, translation_group, locale, slug, title, body_md, author_id, updated_at)
+           SELECT '0193b5f0-0000-7000-8000-0000000000a1', c.id, '0193b5f0-0000-7000-8000-0000000000a1', 'fr', 'acces',
+                  'Mon accès', 'x', a.id, now() FROM kb_collections c, agents a WHERE a.role = 'admin';
+         INSERT INTO article_versions (article_id, number, title, body_md, author_id, created_at)
+           SELECT id, 1, title, body_md, author_id, now() FROM articles;",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "UPDATE articles SET status = 'published', live_version = 1,
+           last_reviewed_at = to_timestamp($1 / 1000000) - interval '100 days'",
+    )
+    .bind(NOW)
+    .execute(&pool)
+    .await?;
+    let soon = async || {
+        Ok::<_, Box<dyn Error>>(get(&app, "/inbox?view=unassigned", &admin).await?.1.contains("mark mark-soon"))
+    };
+    let due = async || Ok::<_, Box<dyn Error>>(get(&app, "/kb", &admin).await?.1);
+    assert!(!soon().await? && !due().await?.contains("À relire"), "4 heures et 182 jours sans réglage");
+    let html = get(&app, PAGE, &admin).await?.1;
+    for field in [
+        r#"name="sla_soon_hours" value="4" min="1" max="168""#,
+        r#"name="article_review_days" value="182" min="30" max="1096""#,
+        r#"name="answer_review_days" value="182" min="30" max="1096""#,
+        r#"name="translation_late_days" value="14" min="1" max="366""#,
+    ] {
+        assert!(html.contains(field), "{field} : {html}");
+    }
+
+    let (status, html) = post(&app, REMINDERS, &admin, &reminders(0, "10", "100", "", "20"), false).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains(r#"role="status" class="fait">Réglages enregistrés."#), "{html}");
+    assert!(html.contains(r#"name="reminders_version" value="1""#) && html.contains(r#"value="10" min="1""#), "{html}");
+    assert!(html.contains(r#"name="answer_review_days" value="" min="30""#), "vide : jamais. {html}");
+    assert!(soon().await?, "il reste 10 heures : bientôt en retard");
+    let html = due().await?;
+    assert!(html.contains(">À relire<") && html.contains("1 article à relire") && html.contains("100 jours"), "{html}");
+    let html = get(&app, "/admin", &admin).await?.1;
+    for state in ["10 heures", "100 jours", "20 jours", "jamais"] {
+        assert!(html.contains(state), "{state} : {html}");
+    }
+    let (status, html) = post(&app, REMINDERS, &admin, &reminders(1, "10", "100", "", "20"), false).await?;
+    assert_eq!((status, html.contains("Aucun changement")), (StatusCode::OK, true));
+    assert_eq!(post(&app, REMINDERS, &admin, &reminders(1, "10", "", "", "20"), false).await?.0, StatusCode::OK);
+    assert!(!due().await?.contains("À relire"), "jamais");
+
+    for (form, message, kept) in [
+        (reminders(2, "169", "100", "30", "20"), "Valeur hors des limites : Marquer", r#"value="169""#),
+        (reminders(2, "", "100", "30", "20"), "Valeur hors des limites : Marquer", r#"value="100""#),
+        (reminders(2, "10", "29", "30", "20"), "Valeur hors des limites : Relire un article", r#"value="29""#),
+        (reminders(2, "10", "30", "1097", "20"), "Valeur hors des limites : Relire une réponse", r#"value="1097""#),
+        (reminders(2, "10", "30", "30", "0"), "Valeur hors des limites : Signaler une traduction", r#"value="0""#),
+    ] {
+        let (status, html) = post(&app, REMINDERS, &admin, &form, false).await?;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{form}");
+        assert!(html.contains(message) && html.contains(kept), "{form} : {html}");
+        assert_eq!(html.matches(r#"aria-invalid="true""#).count(), 1, "le champ à corriger");
+        assert!(html.contains(r#"name="reminders_version" value="2""#), "{html}");
+    }
+    let (status, html) = post(&app, REMINDERS, &admin, &reminders(1, "5", "30", "30", "1"), false).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(html.contains("Un collègue a changé") && html.contains(r#"value="10" min="1""#), "{html}");
+    // Une saisie refusée sur une page périmée le reste une fois corrigée.
+    let html = post(&app, REMINDERS, &admin, &reminders(1, "0", "30", "30", "1"), false).await?.1;
+    assert!(html.contains(r#"name="reminders_version" value="1""#), "{html}");
+    let changed: Vec<String> = sqlx::query_scalar(
+        "SELECT (details->>'setting') || ' ' || (details->>'from') || ' ' || (details->>'to') FROM audit.audit_log
+         WHERE action = 'settings.changed' ORDER BY seq",
+    )
+    .fetch_all(&pool)
+    .await?;
+    let first = [
+        "sla_soon_hours 4 10",
+        "article_review_days 182 100",
+        "answer_review_days 182 0",
+        "translation_late_days 14 20",
+    ];
+    assert_eq!(changed, first.into_iter().chain(["article_review_days 100 0"]).collect::<Vec<_>>());
+    assert_eq!(versions(&pool).await?, (0, 0), "les autres groupes ne bougent pas");
+    Ok(())
+}

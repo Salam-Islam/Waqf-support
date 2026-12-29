@@ -14,7 +14,7 @@ use domain::inbox::neutralize_bidi;
 use domain::outgoing::Sending;
 use domain::routing::Routing;
 use domain::search::{SearchText, Words, normalize};
-use domain::service_settings::{BOT_REVIEW, Everyday, Field, Lasting, ServiceSettings};
+use domain::service_settings::{BOT_REVIEW, Everyday, Field, Lasting, Reminders, ServiceSettings};
 use store::bot::BotStoreError;
 use store::conversation::RepoError;
 use store::inbound::{self, InboundError};
@@ -129,8 +129,9 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
     };
     let duration = |name: &str| {
         let days = Everyday::FIELDS.iter().zip(live.everyday().values());
-        let (field, value) =
-            days.chain(Lasting::FIELDS.iter().zip(live.lasting().values())).find(|(f, _)| f.name == name)?;
+        let lasting = Lasting::FIELDS.iter().zip(live.lasting().values());
+        let reminders = Reminders::FIELDS.iter().zip(live.reminders.values());
+        let (field, value) = days.chain(lasting).chain(reminders).find(|(f, _)| f.name == name)?;
         // L'unité est dans l'état : « (heures) » ne sert que devant un champ vide.
         let label = tr.msg(&label(name)).split(" (").next().unwrap_or_default().to_owned();
         everyday.then(|| Item { href: Some(format!("/admin/settings#{name}")), label, state: spoken(tr, field, value) })
@@ -194,6 +195,7 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
             "hub-requests",
             vec![
                 link(everyday, "/admin/settings#objectifs", "hub-targets", target),
+                duration("sla_soon_hours"),
                 duration("auto_resolve_hours"),
                 link(can_manage_tags(principal).is_ok(), "/admin/tags", "admin-tags-title", active(known.tags)),
                 link(everyday, "/admin/catalogue", "catalogue-title", active(known.catalogue)),
@@ -219,6 +221,7 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
             vec![
                 link(everyday, "/admin/public#formulaire", "hub-form", tr.msg(form)),
                 link(everyday, "/admin/public#centre-aide", "rail-kb", tr.msg(help)),
+                duration("article_review_days"),
                 server("rail-bot", read.bot),
                 protection("setting-bot_lockout_hours", tr.with("settings-hours", read.rules.lockout.hours())),
                 protection("setting-bot_second_person", tr.msg(second_key(read.rules.second))),
@@ -228,6 +231,8 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
                     "bot-review-title",
                     spoken(tr, &BOT_REVIEW, read.review),
                 ),
+                duration("answer_review_days"),
+                duration("translation_late_days"),
             ],
         ),
         ("hub-data", kept.chain([copy]).collect()),
