@@ -50,12 +50,12 @@
 {%- if let Some(q) = schedule %}
 <h3 id="account-quiet">{{ tr.msg("schedule-title") }}</h3>
 <form class="avis-form" aria-labelledby="account-quiet" hx-post="/preferences/schedule" hx-sync="this:drop" hx-target="#quiet-status">
-<p><label><input type="checkbox" name="quiet" value="on"{% if q.quiet %} checked{% endif %}> {{ tr.msg("quiet-on") }}</label></p>
+<p><label><input type="checkbox" name="quiet" value="on" aria-describedby="quiet-help"{% if q.quiet %} checked{% endif %}> {{ tr.msg("quiet-on") }}</label></p>
 <p class="calmes"><label>{{ tr.msg("quiet-from") }} <input type="time" name="from" value="{{ q.from }}"></label> <label>{{ tr.msg("quiet-until") }} <input type="time" name="until" value="{{ q.until }}"></label></p>
-<p class="hint">{{ tr.msg("quiet-help") }}</p>
-<p><label><input type="checkbox" name="digest" value="on"{% if q.digest %} checked{% endif %}> {{ tr.msg("digest-on") }}</label></p>
+<p id="quiet-help" class="hint">{{ tr.msg("quiet-help") }}</p>
+<p><label><input type="checkbox" name="digest" value="on" aria-describedby="digest-help"{% if q.digest %} checked{% endif %}> {{ tr.msg("digest-on") }}</label></p>
 <p class="calmes"><label>{{ tr.msg("digest-at") }} <input type="time" name="digest_at" value="{{ q.digest_at }}"></label></p>
-<p class="hint">{{ tr.msg("digest-help") }}</p>
+<p id="digest-help" class="hint">{{ tr.msg("digest-help") }}</p>
 <p><label for="quiet-zone">{{ tr.msg("quiet-zone") }}</label> <select id="quiet-zone" name="zone" dir="ltr" data-local-zone>
 <option value="">{{ tr.msg("quiet-zone-none") }}</option>
 {%- for zone in q.zones %}

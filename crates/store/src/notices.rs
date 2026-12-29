@@ -343,14 +343,16 @@ pub async fn sweep(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
 /// heures calmes, pas deux fois pour la même heure (clé d'idempotence), pas pour un compte désactivé ou lecteur, ni pour un
 /// avis décoché. N'y figurent que les demandes encore utiles : une mention non lue, une demande qu'il a toujours, ni
 /// résolue ni indésirable ; sans aucune, rien n'est écrit. Un fuseau que PostgreSQL ne connaît plus : pas de résumé, `claim` envoie les
-/// avis un par un. Une nuit de changement d'heure, une heure qui n'existe pas est la suivante, une heure double la seconde.
+/// avis un par un (la liste des fuseaux se lit sur le disque : une fois par appel, `zones`). Une nuit de changement d'heure, une heure qui n'existe pas est la suivante, une heure double la seconde.
 pub async fn gather(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Result<bool, RepoError> {
     let grouped: Vec<&str> = Notice::GROUPED.iter().map(|notice| notice.as_str()).collect();
     let max = i32::try_from(limits::OUTBOX_MAX_ATTEMPTS).map_err(|_| RepoError::Corrupt)?;
     let closed: i64 = sqlx::query_scalar(
         "WITH clock AS (SELECT 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' AS now),
+         zones AS MATERIALIZED (SELECT name FROM pg_timezone_names),
          waiting AS (
-             SELECT o.id, o.payload->>'template' AS template, o.payload->>'agent_id' AS agent, o.payload->>'conversation' AS number,
+             SELECT o.id, o.payload->>'template' AS template, o.payload->>'agent_id' AS agent,
+                    CASE WHEN o.payload->>'conversation' ~ '^[0-9]{1,18}$' THEN (o.payload->>'conversation')::bigint END AS number,
                     coalesce(CASE WHEN o.payload->>'at_us' ~ '^[0-9]{1,18}$'
                              THEN 'epoch'::timestamptz + (o.payload->>'at_us')::bigint * interval '1 microsecond' END, o.created_at) AS at
              FROM outbox o WHERE o.kind = 'notify_agent' AND o.payload->>'template' = ANY($2) AND o.sent_at IS NULL
@@ -358,11 +360,11 @@ pub async fn gather(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resu
          ready AS (
              SELECT a.id, a.muted_notices, d.at, 'conversation_digest:' || a.id || ':' || (extract(epoch FROM d.at) * 1000000)::bigint AS key
              FROM clock, agents a
-             CROSS JOIN LATERAL (SELECT CASE WHEN a.digest_zone IN (SELECT name FROM pg_timezone_names) THEN a.digest_zone END AS zone) z
+             CROSS JOIN LATERAL (SELECT CASE WHEN a.digest_zone IN (SELECT name FROM zones) THEN a.digest_zone END AS zone) z
              CROSS JOIN LATERAL (SELECT clock.now AT TIME ZONE z.zone AS local) l
              CROSS JOIN LATERAL (SELECT (l.local::date - CASE WHEN l.local::time < a.digest_at THEN 1 ELSE 0 END + a.digest_at) AT TIME ZONE z.zone AS at) d
              WHERE a.digest_at IS NOT NULL AND a.disabled_at IS NULL AND a.role <> 'viewer' AND d.at <= clock.now
-               AND NOT CASE WHEN a.quiet_zone IN (SELECT name FROM pg_timezone_names)
+               AND NOT CASE WHEN a.quiet_zone IN (SELECT name FROM zones)
                     THEN ((clock.now AT TIME ZONE a.quiet_zone)::time - a.quiet_from)::time < (a.quiet_until - a.quiet_from)::time ELSE false END
                AND EXISTS (SELECT 1 FROM waiting w WHERE w.agent = a.id::text AND w.at <= d.at AND NOT w.template = ANY(a.muted_notices))
                AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.idempotency_key = 'conversation_digest:' || a.id || ':' || (extract(epoch FROM d.at) * 1000000)::bigint)
@@ -373,7 +375,7 @@ pub async fn gather(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resu
                             WHERE n.conversation_id = c.id AND n.agent_id = r.id AND n.seen_at IS NULL)
                         ELSE c.assignee_id = r.id AND c.status NOT IN ('resolved', 'spam') END, false) AS useful
              FROM ready r JOIN waiting w ON w.agent = r.id::text AND w.at <= r.at AND NOT w.template = ANY(r.muted_notices)
-             JOIN outbox o ON o.id = w.id LEFT JOIN conversations c ON c.number::text = w.number
+             JOIN outbox o ON o.id = w.id LEFT JOIN conversations c ON c.number = w.number
              WHERE o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL AND o.lease_until IS NULL
              ORDER BY w.at, o.id LIMIT $4 FOR UPDATE OF o SKIP LOCKED),
          listed AS (
@@ -385,7 +387,7 @@ pub async fn gather(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resu
                  'about', r.id::text, 'at_us', $1::bigint,
                  'mentioned', coalesce((SELECT jsonb_agg(number ORDER BY number) FROM listed WHERE template = 'conversation_mentioned' AND place <= $5), '[]'),
                  'assigned', coalesce((SELECT jsonb_agg(number ORDER BY number) FROM listed WHERE template = 'conversation_assigned' AND place <= $5), '[]'),
-                 'more', EXISTS (SELECT 1 FROM listed WHERE place > $5))
+                 'more', EXISTS (SELECT 1 FROM listed WHERE place > $5) OR (SELECT count(*) FROM due) >= $4)
              FROM ready r WHERE EXISTS (SELECT 1 FROM listed)
              ON CONFLICT (idempotency_key) DO NOTHING RETURNING id),
          closed AS (
@@ -520,7 +522,7 @@ pub async fn finish_failed(
 }
 
 /// Rend une annonce réservée sans la compter : rien n'a été tenté vers son destinataire (serveur de la boîte
-/// injoignable, secret illisible). Une panne de la boîte n'épuise donc pas les tentatives ; seul `NOTICE_MAX_AGE`
+/// injoignable, secret illisible). Une panne de la boîte n'épuise donc pas les tentatives ; seul son âge (`sweep`)
 /// borne l'attente. `refusals` : mot de passe refusé, nombre d'essais refusés de la boîte ; il est gardé sur la ligne pour
 /// espacer les suivants, sans approcher de la fin : une fois le mot de passe corrigé, il reste à l'annonce deux tentatives. `false` : la ligne était déjà close.
 pub async fn release(
@@ -553,7 +555,7 @@ pub async fn release(
 type SenderRow = (String, String, String, i32, String, String, bool);
 
 /// La boîte qui envoie les annonces : la première boîte activée, comme l'empreinte d'audit. `None` : aucune boîte,
-/// les annonces attendent (et sont abandonnées au bout de `NOTICE_MAX_AGE`).
+/// les annonces attendent (et sont abandonnées une fois trop anciennes, `sweep`).
 pub async fn sender(pool: &PgPool) -> Result<Option<MailboxSmtp>, RepoError> {
     let row: Option<SenderRow> = sqlx::query_as(
         "SELECT address::text, reply_domain, smtp_host, smtp_port, coalesce(smtp_user, address::text),

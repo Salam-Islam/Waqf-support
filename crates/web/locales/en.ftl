@@ -87,7 +87,7 @@ quiet-bad-time = Nothing was saved: enter a start time and an end time.
 quiet-too-long = Nothing was saved: quiet hours last 16 hours at most, and the start and end must differ.
 quiet-bad-zone = Nothing was saved: choose your time zone from the list.
 digest-on = Group mentions and assignments into one email a day
-digest-at = Sent at
+digest-at = Digest time
 digest-help = Nothing new, no email. A failed reply or a near deadline does not wait for the digest. If the time you choose falls within your quiet hours, the digest leaves when they end.
 digest-bad-time = Nothing was saved: enter the time of the digest.
 # Mois séparés par une espace, de janvier à décembre.

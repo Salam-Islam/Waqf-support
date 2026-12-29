@@ -87,7 +87,7 @@ quiet-bad-time = Rien n'est enregistré : indiquez une heure de début et une he
 quiet-too-long = Rien n'est enregistré : les heures calmes durent 16 heures au plus, et le début et la fin doivent différer.
 quiet-bad-zone = Rien n'est enregistré : choisissez votre fuseau horaire dans la liste.
 digest-on = Réunir les mentions et les assignations en un seul email par jour
-digest-at = Envoyé à
+digest-at = Heure du résumé
 digest-help = Rien de nouveau, pas d'email. Un envoi en échec ou un délai proche n'attend pas le résumé. Si l'heure choisie tombe dans vos heures calmes, le résumé part à leur fin.
 digest-bad-time = Rien n'est enregistré : indiquez l'heure du résumé.
 # Mois séparés par une espace, de janvier à décembre.

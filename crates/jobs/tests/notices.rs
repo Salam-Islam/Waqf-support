@@ -513,3 +513,66 @@ async fn ac_p2_t12_digest_sent_once_with_links_only() -> TestResult {
     assert!(!text.contains("Sujet privé"), "{text}");
     Ok(())
 }
+
+/// L'agent attend un résumé dont l'heure vient de passer, avec une assignation en file.
+async fn digest_due(pool: &PgPool) -> TestResult {
+    sqlx::raw_sql(
+        "UPDATE agents SET digest_at = ('epoch'::timestamptz + interval '1796205600 seconds') AT TIME ZONE 'UTC',
+                digest_zone = 'UTC' WHERE email = 'zaynab@example.org';
+         INSERT INTO contacts (id) VALUES ('0190a8f0-0000-7000-8000-0000000000d1');
+         INSERT INTO conversations (number, contact_id, channel, status, status_since, assignee_id)
+           VALUES (11, '0190a8f0-0000-7000-8000-0000000000d1', 'email', 'open', now(), '0190a8f0-0000-7000-8000-00000000000a');
+         INSERT INTO outbox (kind, idempotency_key, payload)
+           SELECT 'notify_agent', 'conversation_assigned:11', jsonb_build_object('template', 'conversation_assigned',
+             'agent_id', assignee_id::text, 'about', assignee_id::text, 'conversation', number, 'at_us', 1796205600000000)
+           FROM conversations",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn digests(pool: &PgPool) -> Result<i64, Error> {
+    let sql = "SELECT count(*) FROM outbox WHERE payload->>'template' = 'conversation_digest'";
+    Ok(sqlx::query_scalar(sql).fetch_one(pool).await?)
+}
+
+/// Le contenu d'un résumé est fixé à l'écriture : tant qu'aucune boîte ne peut l'envoyer, il n'est pas écrit.
+#[tokio::test]
+async fn ac_p2_t12_digest_written_only_when_it_can_leave() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool, false).await?;
+    digest_due(&pool).await?;
+    let fake = Fake::new(Vec::new());
+    let pass = async |stop: bool| {
+        run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0), || stop).await.1.map_err(Error::from)
+    };
+    pass(false).await?;
+    assert_eq!(digests(&pool).await?, 0, "aucune boîte");
+    add_mailbox(&pool).await?;
+    pass(true).await?;
+    assert_eq!(digests(&pool).await?, 0, "arrêt demandé");
+    pass(false).await?;
+    assert_eq!((digests(&pool).await?, fake.calls().len()), (1, 1));
+    Ok(())
+}
+
+/// Un résumé qui ne s'écrit pas ne retient pas une alerte de sécurité, et l'erreur se voit.
+#[tokio::test]
+async fn ac_p2_t12_broken_digest_never_holds_a_security_alert() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool, true).await?;
+    digest_due(&pool).await?;
+    sqlx::raw_sql(
+        "ALTER TABLE note_mentions RENAME TO note_mentions_away;
+         INSERT INTO outbox (kind, idempotency_key, payload) SELECT 'notify_agent', 'agent_login:1',
+           jsonb_build_object('template', 'agent_login', 'agent_id', id::text, 'about', id::text, 'at_us', 1796205600000000)
+         FROM agents WHERE email = 'zaynab@example.org'",
+    )
+    .execute(&pool)
+    .await?;
+    let fake = Fake::new(Vec::new());
+    let (handled, outcome) = run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0), || false).await;
+    assert_eq!((handled, fake.calls().len(), outcome.is_err()), (1, 1, true));
+    Ok(())
+}

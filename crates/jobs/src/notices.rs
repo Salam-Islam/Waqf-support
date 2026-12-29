@@ -2,7 +2,7 @@
 //! (`store::notices::claim`), compose l'email dans la langue de la personne qui lit (`mail::notice`), l'envoie par la
 //! première boîte activée, puis note l'issue. Chaque passage commence par un balayage (`store::notices::sweep`) dont
 //! le compte est journalisé en alerte. Sans boîte activée, rien n'est réservé : les annonces attendent, et sont
-//! abandonnées au bout de `NOTICE_MAX_AGE`. Entre les deux, les résumés quotidiens dont l'heure est venue sont écrits
+//! abandonnées une fois trop anciennes. Entre les deux, les résumés quotidiens dont l'heure est venue sont écrits
 //! (`store::notices::gather`, P2-T12d). Ni l'adresse ni le contenu ne sont journalisés.
 
 use domain::limits;
@@ -16,7 +16,7 @@ use mail::notice::{About, Digest, OutgoingNotice, compose};
 use sqlx::PgPool;
 use store::conversation::RepoError;
 use store::notices::{self, ClaimedNotice};
-use store::send::MailboxSmtp;
+use store::send::{MailboxSmtp, Refusal};
 
 use crate::outbox::Outcome;
 
@@ -54,13 +54,8 @@ where
     if swept.outdated > 0 {
         tracing::info!(outdated = swept.outdated, "avis de demande devenus inutiles avant de partir");
     }
-    for _ in 0..limits::DIGEST_BATCH_MAX {
-        match notices::gather(pool, &crate::outbox::send_capability(), clock.now()).await {
-            Ok(true) => {}
-            Ok(false) => break,
-            Err(error) => return (0, Err(error)),
-        }
-    }
+    // Un résumé qui ne s'écrit pas ne retient pas les alertes de sécurité : l'erreur est rendue à la fin du passage.
+    let digests = write_digests(pool, clock, &stop).await;
     let mut handled = 0;
     for _ in 0..limits::OUTBOX_BATCH_MAX {
         if stop() {
@@ -72,7 +67,28 @@ where
             Err(error) => return (handled, Err(error)),
         }
     }
-    (handled, Ok(()))
+    (handled, digests)
+}
+
+/// La boîte qui peut envoyer maintenant, et le refus passé de son mot de passe. `None` : aucune boîte activée, ou un mot de
+/// passe déjà refusé, à une réponse ou à une annonce ; personne n'essaie avant l'heure prévue.
+async fn usable(pool: &PgPool, now: Timestamp) -> Result<Option<(MailboxSmtp, Option<Refusal>)>, RepoError> {
+    let Some(mailbox) = notices::sender(pool).await? else { return Ok(None) };
+    let refusal = store::send::refusal(pool, &mailbox.address, None, now).await?;
+    Ok((!refusal.as_ref().is_some_and(|refusal| refusal.waiting)).then_some((mailbox, refusal)))
+}
+
+/// Écrit les résumés quotidiens dont l'heure est venue (P2-T12d), si une boîte peut les envoyer : leur contenu est fixé ici.
+async fn write_digests<C: Clock>(pool: &PgPool, clock: &C, stop: impl Fn() -> bool) -> Result<(), RepoError> {
+    if usable(pool, clock.now()).await?.is_none() {
+        return Ok(());
+    }
+    for _ in 0..limits::DIGEST_BATCH_MAX {
+        if stop() || !notices::gather(pool, &crate::outbox::send_capability(), clock.now()).await? {
+            break;
+        }
+    }
+    Ok(())
 }
 
 /// Une tentative. `open` ouvre l'expéditeur de la boîte (il lit son secret à chaque fois).
@@ -88,12 +104,7 @@ where
     F: Fn(&MailboxSmtp) -> Result<S, SendFailure>,
 {
     let cap = crate::outbox::send_capability();
-    let Some(mailbox) = notices::sender(pool).await? else { return Ok(Outcome::Idle) };
-    // Mot de passe déjà refusé, à une réponse ou à une annonce : personne n'essaie avant l'heure prévue.
-    let refusal = store::send::refusal(pool, &mailbox.address, None, now).await?;
-    if refusal.as_ref().is_some_and(|refusal| refusal.waiting) {
-        return Ok(Outcome::Idle);
-    }
+    let Some((mailbox, refusal)) = usable(pool, now).await? else { return Ok(Outcome::Idle) };
     let (tool, _) = store::service_settings::tool_name(pool).await?;
     let Some(claimed) = notices::claim(pool, &cap, now).await? else { return Ok(Outcome::Idle) };
     let mail = match prepare(&mailbox, &claimed, origin, prefix, &tool, now) {
@@ -112,7 +123,7 @@ where
         // Le vrai expéditeur ne se connecte que dans `send` : une boîte injoignable sort de là, pas de `open`.
         Err(failure @ (SendFailure::Network | SendFailure::Tls | SendFailure::Auth { .. })) => {
             // Rien n'est parti vers personne : l'annonce est rendue sans compter de tentative, et le passage s'arrête
-            // (les suivantes trouveraient la même boîte injoignable). Elle attend au plus `NOTICE_MAX_AGE`.
+            // (les suivantes trouveraient la même boîte injoignable). Son âge seul borne l'attente (`sweep`).
             tracing::warn!(code = %failure.error_code(), "boîte d'envoi des annonces inutilisable");
             let refused = matches!(failure, SendFailure::Auth { .. });
             // Mot de passe refusé : le barème des réponses, compté pour toute la boîte. Sinon, une minute.

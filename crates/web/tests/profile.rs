@@ -389,7 +389,10 @@ async fn ac_p2_t12_agent_chooses_quiet_hours() -> R<()> {
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     signed_in(&app, &pool, "b@example.org", "agent").await?;
     let section = account(&app, &agent).await?;
-    assert!(section.contains("name=\"quiet\" value=\"on\">"), "éteintes par défaut : {section}");
+    assert!(
+        section.contains("name=\"quiet\" value=\"on\" aria-describedby=\"quiet-help\">"),
+        "éteintes par défaut : {section}"
+    );
     assert!(section.contains("name=\"from\" value=\"22:00\"") && section.contains("name=\"until\" value=\"07:00\""));
     assert!(!section.contains(" selected"), "aucun fuseau choisi à sa place");
     assert!(section.contains("<option value=\"America/New_York\">America/New York</option>"));
@@ -400,7 +403,7 @@ async fn ac_p2_t12_agent_chooses_quiet_hours() -> R<()> {
     assert_eq!(quiet(&pool, "a@example.org").await?, Some(stored));
     assert_eq!(quiet(&pool, "b@example.org").await?, None, "celles d'un collègue ne bougent pas");
     let section = account(&app, &agent).await?;
-    assert!(section.contains("name=\"quiet\" value=\"on\" checked>"));
+    assert!(section.contains("name=\"quiet\" value=\"on\" aria-describedby=\"quiet-help\" checked>"));
     assert!(section.contains("name=\"from\" value=\"21:30\"") && section.contains("name=\"until\" value=\"06:15\""));
     assert!(section.contains("<option value=\"Africa/Casablanca\" selected>"));
     assert_eq!(section.matches(" selected").count(), 1);
@@ -461,7 +464,10 @@ async fn ac_p2_t12_agent_chooses_a_daily_digest() -> R<()> {
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     signed_in(&app, &pool, "b@example.org", "agent").await?;
     let section = account(&app, &agent).await?;
-    assert!(section.contains("name=\"digest\" value=\"on\">"), "éteint par défaut : {section}");
+    assert!(
+        section.contains("name=\"digest\" value=\"on\" aria-describedby=\"digest-help\">"),
+        "éteint par défaut : {section}"
+    );
     assert!(section.contains("name=\"digest_at\" value=\"08:00\""));
     let body = "from=22%3A00&until=07%3A00&digest=on&digest_at=17%3A45&zone=Asia%2FKolkata";
     let (status, _, said) = send(&app, save_quiet(&agent, body)?).await?;
@@ -471,7 +477,8 @@ async fn ac_p2_t12_agent_chooses_a_daily_digest() -> R<()> {
     assert_eq!(digest(&pool, "b@example.org").await?, None, "celui d'un collègue ne bouge pas");
     let section = account(&app, &agent).await?;
     assert!(
-        section.contains("name=\"digest\" value=\"on\" checked>") && section.contains("name=\"quiet\" value=\"on\">")
+        section.contains("name=\"digest\" value=\"on\" aria-describedby=\"digest-help\" checked>")
+            && section.contains("name=\"quiet\" value=\"on\" aria-describedby=\"quiet-help\">")
     );
     assert!(section.contains("name=\"digest_at\" value=\"17:45\""));
     assert!(section.contains("<option value=\"Asia/Kolkata\" selected>"));

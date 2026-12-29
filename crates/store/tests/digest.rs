@@ -320,16 +320,51 @@ async fn ac_p2_t12_digest_is_bounded_and_written_once() -> R {
     let sent = pass(&app, "2026-12-30 08:00:00").await?;
     assert_eq!(sizes(&sent), [(listed, true)]);
     assert_eq!(waiting(&pool).await?, 0);
-    // Deux travailleurs à la même seconde : un seul résumé.
-    choose(&app, OTHER, Some(("08:00", "UTC")), None).await?;
-    for number in all.iter().take(3) {
-        queue(&pool, Notice::Mentioned, OTHER, *number, "2026-12-30 12:00:00").await?;
-    }
-    let (cap, now) = (testkit::send_worker_capability(), at(&pool, "2026-12-31 08:00:00").await?);
-    let (first, second) = tokio::join!(notices::gather(&app, &cap, now), notices::gather(&app, &cap, now));
-    assert!(first? || second?);
-    let sent = pass(&app, "2026-12-31 08:00:00").await?;
-    assert_eq!(sent.iter().map(|c| c.digest.mentioned.len()).collect::<Vec<_>>(), [3]);
+    Ok(())
+}
+
+/// Un autre travailleur tient les avis de l'agent : celui-ci ne l'attend pas et n'écrit pas un second résumé.
+#[tokio::test]
+async fn ac_p2_t12_digest_in_progress_elsewhere_is_left_alone() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = fixture(&pool, 1).await?;
+    let number = *numbers(&pool).await?.first().ok_or("demande")?;
+    choose(&app, AGENT, Some(("08:00", "UTC")), None).await?;
+    queue(&pool, Notice::Mentioned, AGENT, number, "2026-12-28 12:00:00").await?;
+    let (cap, now) = (testkit::send_worker_capability(), at(&pool, "2026-12-29 08:00:00").await?);
+    let mut other = pool.begin().await?;
+    sqlx::query("SELECT id FROM outbox FOR UPDATE").execute(&mut *other).await?;
+    assert!(!notices::gather(&app, &cap, now).await?);
+    assert_eq!(waiting(&pool).await?, 1, "rien d'écrit, rien d'annulé");
+    other.rollback().await?;
+    assert_eq!(kinds(&pass(&app, "2026-12-29 08:00:00").await?), [Notice::Digest]);
+    Ok(())
+}
+
+/// Au-delà de `DIGEST_NOTICES_MAX`, le résumé dit qu'il y en a d'autres, et le reste attend le suivant.
+#[tokio::test]
+async fn ac_p2_t12_digest_says_when_notices_are_left() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = fixture(&pool, 1).await?;
+    let number = *numbers(&pool).await?.first().ok_or("demande")?;
+    choose(&app, AGENT, Some(("08:00", "UTC")), None).await?;
+    let written = at(&pool, "2026-12-28 12:00:00").await?;
+    sqlx::query(
+        "INSERT INTO outbox (kind, idempotency_key, payload)
+         SELECT 'notify_agent', 'conversation_assigned:' || n, jsonb_build_object('template', 'conversation_assigned',
+                'agent_id', $1::text, 'about', $1::text, 'at_us', $2::bigint, 'conversation', $3::bigint)
+         FROM generate_series(1, $4) n",
+    )
+    .bind(AGENT)
+    .bind(written.as_unix_micros())
+    .bind(number)
+    .bind(i32::from(domain::limits::DIGEST_NOTICES_MAX) + 1)
+    .execute(&pool)
+    .await?;
+    let sent = pass(&app, "2026-12-29 08:00:00").await?;
+    let listed: Vec<_> = sent.iter().map(|c| c.digest.clone()).collect();
+    assert_eq!(listed, [Digest { mentioned: vec![], assigned: vec![number], more: true }]);
+    assert_eq!(waiting(&pool).await?, 1);
     Ok(())
 }
 
