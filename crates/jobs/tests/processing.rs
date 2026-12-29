@@ -800,7 +800,7 @@ fn label_id(labels: &[Labelled], label: &str) -> Option<String> {
 }
 
 /// `{{reply:A}}`, `{{reply-old:A}}`, `{{reply-forged:A}}` (adresse signée par la clé courante, précédente ou une
-/// autre), `{{number:A}}` (`WS-n`), `{{sent:A}}` et `{{sent-upper:A}}` (`Message-ID` de notre dernière réponse) de la
+/// autre), `{{number:A}}` (`WS-n`), `{{digits:A}}` (`n`), `{{sent:A}}` et `{{sent-upper:A}}` (`Message-ID` de notre dernière réponse) de la
 /// conversation `A` du scénario.
 async fn fill(f: &Fixture, raw: Vec<u8>, labels: &[Labelled]) -> Result<Vec<u8>, Error> {
     if !raw.windows(2).any(|w| w == b"{{") {
@@ -818,6 +818,7 @@ async fn fill(f: &Fixture, raw: Vec<u8>, labels: &[Labelled]) -> Result<Vec<u8>,
             .fetch_one(&f.pool)
             .await?;
         out = out.replace(&format!("{{{{number:{label}}}}}"), &format!("WS-{number}"));
+        out = out.replace(&format!("{{{{digits:{label}}}}}"), &number.to_string());
         if let Some(sent) = sent {
             out = out.replace(&format!("{{{{sent:{label}}}}}"), sent);
             out = out.replace(&format!("{{{{sent-upper:{label}}}}}"), &sent.to_uppercase());
@@ -897,7 +898,7 @@ async fn replay(
         let [file, label, flags @ ..] = words.as_slice() else {
             return Err(format!("{name} : « {step} »").into());
         };
-        let unknown = |flag: &&str| !matches!(*flag, "mismatch" | "junk") && !flag.starts_with("prev=");
+        let unknown = |flag: &&str| !matches!(*flag, "mismatch" | "junk" | "spam") && !flag.starts_with("prev=");
         if flags.iter().any(unknown) {
             return Err(format!("{name} : « {step} »").into());
         }
@@ -917,8 +918,9 @@ async fn replay(
         if *label == "duplicate" {
             continue;
         }
-        let (conv, mismatch, previous): (String, bool, Option<String>) = sqlx::query_as(
-            "SELECT m.conversation_id::text, e.sender_mismatch, c.previous_conversation_id::text
+        let (conv, mismatch, spam, first, previous): (String, bool, bool, bool, Option<String>) = sqlx::query_as(
+            "SELECT m.conversation_id::text, e.sender_mismatch, c.status = 'spam',
+                    (SELECT count(*) FROM messages o WHERE o.conversation_id = c.id) = 1, c.previous_conversation_id::text
              FROM messages m JOIN email_meta e ON e.message_id_pk = m.id JOIN conversations c ON c.id = m.conversation_id
              ORDER BY m.created_at DESC, m.id DESC LIMIT 1",
         )
@@ -926,8 +928,8 @@ async fn replay(
         .await?;
         let in_label = labels.iter().find(|l| l.id == conv).map(|l| l.label.clone());
         let fresh = in_label.is_none();
-        let got =
-            in_label.unwrap_or_else(|| if label_id(&labels, label).is_none() { (*label).into() } else { "?".into() });
+        let got = in_label
+            .unwrap_or_else(|| if first && label_id(&labels, label).is_none() { (*label).into() } else { "?".into() });
         if fresh {
             labels.push(Labelled { label: got.clone(), id: conv, sent: None });
         }
@@ -937,9 +939,11 @@ async fn replay(
             format!("prev={known}")
         });
         let expected_previous = flags.iter().find(|f| f.starts_with("prev=")).map(|f| (*f).to_owned());
-        if (got.as_str(), mismatch, &previous) != (*label, flags.contains(&"mismatch"), &expected_previous) {
+        if (got.as_str(), mismatch, spam, &previous)
+            != (*label, flags.contains(&"mismatch"), flags.contains(&"spam"), &expected_previous)
+        {
             wrong.push(format!(
-                "{name} : attendu « {step} », obtenu {got} (non concordant : {mismatch}, précédente : {previous:?})"
+                "{name} : attendu « {step} », obtenu {got} (non concordant : {mismatch}, spam : {spam}, précédente : {previous:?})"
             ));
         }
     }
@@ -960,7 +964,7 @@ fn emails_under(dir: &Path, root: &Path, found: &mut Vec<PathBuf>) -> TestResult
 
 /// AC-MAIL-IN-1 (P1-T17, EMAIL §3 et §7) : tout le corpus reçu, rejoué par le vrai traitement sur une base jetable, avec
 /// `plus_addressing`, une rotation de clés en cours et un serveur de confiance, donne exactement les fils
-/// d'`expected.json`. Une étape est `<fichier> <étiquette> [mismatch] [junk] [prev=<étiquette>]` (étiquette nouvelle :
+/// d'`expected.json`. Une étape est `<fichier> <étiquette> [mismatch] [junk] [spam] [prev=<étiquette>]` (étiquette nouvelle :
 /// conversation nouvelle), `<fichier> duplicate`, ou `!close`, `!spam`, `!reply` (réponse de l'agent) et une étiquette.
 /// Chaque `.eml` reçu (tous, sauf nos envois de `out/`) y figure une fois et une seule. Juste à 100 %.
 #[tokio::test]

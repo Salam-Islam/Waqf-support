@@ -195,7 +195,7 @@
   },
   {
     "dir": "threads/15-outlook-rewritten-ids",
-    "why": "Outlook : identifiants repliés sur plusieurs lignes et réécrits en majuscules.",
+    "why": "Outlook : seul notre identifiant est cité, replié à la ligne et réécrit en majuscules.",
     "steps": [
       "1.eml A",
       "!reply A",
@@ -319,7 +319,7 @@
     "steps": [
       "1.eml A",
       "!spam A",
-      "2.eml A"
+      "2.eml A spam"
     ]
   },
   {
@@ -332,7 +332,7 @@
   },
   {
     "dir": "threads/30-number-of-another-tool",
-    "why": "Numéro d'un autre outil de support dans le sujet : nouvelle demande.",
+    "why": "Même numéro que la demande du contact, mais avec le préfixe d'un autre outil : nouvelle demande.",
     "steps": [
       "1.eml A",
       "2.eml B"
