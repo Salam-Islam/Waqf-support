@@ -1,10 +1,10 @@
 -- P2-T40c (ADR 0028, F-AUTH-4) — Durée des connexions, réglée par un propriétaire vers le bas seulement : les maximums restent
 -- 12 h d'inactivité et 7 jours (0007). Bornes et valeurs de départ de `domain::service_settings::SessionRule`.
 ALTER TABLE public.service_settings
-  ADD COLUMN session_version    bigint  NOT NULL DEFAULT 0,
-  ADD COLUMN session_idle_hours integer NOT NULL DEFAULT 12 CHECK (session_idle_hours BETWEEN 1 AND 12),
-  ADD COLUMN session_max_days   integer NOT NULL DEFAULT 7  CHECK (session_max_days BETWEEN 1 AND 7);
-GRANT UPDATE (session_version, session_idle_hours, session_max_days) ON public.service_settings TO app_rw;
+  ADD COLUMN signed_in_version    bigint  NOT NULL DEFAULT 0,
+  ADD COLUMN signed_in_idle_hours integer NOT NULL DEFAULT 12 CHECK (signed_in_idle_hours BETWEEN 1 AND 12),
+  ADD COLUMN signed_in_max_days   integer NOT NULL DEFAULT 7  CHECK (signed_in_max_days BETWEEN 1 AND 7);
+GRANT UPDATE (signed_in_version, signed_in_idle_hours, signed_in_max_days) ON public.service_settings TO app_rw;
 
 -- La règle, pour des durées données. La durée totale se compte depuis l'échéance, posée 7 jours après la connexion : une
 -- ré-authentification ouvre une session neuve qui garde cette échéance. En heures : un jour ne suit pas l'heure d'été.
@@ -26,5 +26,5 @@ RETURNS boolean
 LANGUAGE sql STABLE
 SET search_path = pg_catalog, pg_temp
 AS $$
-  SELECT public.session_usable_under(s, at_time, c.session_idle_hours, c.session_max_days) FROM public.service_settings c
+  SELECT public.session_usable_under(s, at_time, c.signed_in_idle_hours, c.signed_in_max_days) FROM public.service_settings c
 $$;

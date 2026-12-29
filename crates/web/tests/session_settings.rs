@@ -23,7 +23,7 @@ const NOW: i64 = 1_796_000_000_000_000;
 const TOKEN: [u8; 32] = [7; 32];
 const PAGE: &str = "/admin/sessions";
 const CONFIRM: &str = "/admin/sessions/confirm";
-const SHORT: &str = "/admin/sessions/confirm?session_idle_hours=2&session_max_days=3";
+const SHORT: &str = "/admin/sessions/confirm?signed_in_idle_hours=2&signed_in_max_days=3";
 
 fn settings() -> R<Settings> {
     Ok(Settings {
@@ -92,12 +92,12 @@ async fn save(app: &Router, who: &str, values: [i64; 3], token: bool) -> R<Statu
     if token {
         req = req.header("X-Waqf-Reauth", BASE64URL_NOPAD.encode(&TOKEN));
     }
-    let body = format!(r#"{{"version":{version},"session_idle_hours":{idle},"session_max_days":{days}}}"#);
+    let body = format!(r#"{{"version":{version},"signed_in_idle_hours":{idle},"signed_in_max_days":{days}}}"#);
     Ok(app.clone().oneshot(req.body(Body::from(body))?).await?.status())
 }
 
 async fn stored(pool: &PgPool) -> R<(i64, i32, i32)> {
-    let sql = "SELECT session_version, session_idle_hours, session_max_days FROM service_settings";
+    let sql = "SELECT signed_in_version, signed_in_idle_hours, signed_in_max_days FROM service_settings";
     Ok(sqlx::query_as(sql).fetch_one(pool).await?)
 }
 
@@ -158,12 +158,12 @@ async fn ac_p2_t40_sessions_shortened_with_the_key() -> R {
         "<td>7 jours</td><td>3 jours</td>",
         "1 connexion ouverte (peut-être la vôtre) s’arrête",
         r#"data-purpose="sensitive_settings""#,
-        r#"name="session_idle_hours" value="2""#,
-        r#"name="session_max_days" value="3""#,
+        r#"name="signed_in_idle_hours" value="2""#,
+        r#"name="signed_in_max_days" value="3""#,
     ] {
         assert!(html.contains(said), "{said} : {html}");
     }
-    let (_, html) = get(&app, &format!("{CONFIRM}?session_idle_hours=4&session_max_days=7"), &owner).await?;
+    let (_, html) = get(&app, &format!("{CONFIRM}?signed_in_idle_hours=4&signed_in_max_days=7"), &owner).await?;
     assert!(html.contains("Aucune connexion ouverte ne s’arrête"), "{html}");
     assert_eq!(save(&app, &owner, [0, 2, 3], false).await?, StatusCode::UNAUTHORIZED);
     key(&pool).await?;
@@ -176,13 +176,14 @@ async fn ac_p2_t40_sessions_shortened_with_the_key() -> R {
     let (_, html) = get(&app, "/admin/sessions?saved=1", &owner).await?;
     assert!(html.contains(r#"<p role="status" class="fait">Réglages enregistrés."#), "{html}");
     assert!(get(&app, SHORT, &owner).await?.1.contains("Aucun changement"));
-    let (status, html) = get(&app, &format!("{CONFIRM}?session_idle_hours=2&session_max_days=8"), &owner).await?;
+    let (status, html) = get(&app, &format!("{CONFIRM}?signed_in_idle_hours=2&signed_in_max_days=8"), &owner).await?;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(
         html.contains("Valeur hors des limites : Arrêter toute connexion") && html.contains(r#"value="8""#),
         "{html}"
     );
     assert_eq!(html.matches(r#"aria-invalid="true""#).count(), 1, "le champ à corriger");
+    assert!(html.contains(r#"<p role="alert" id="reglage-erreur""#), "{html}");
     let (_, html) = get(&app, "/admin/audit", &owner).await?;
     for said in ["connexion inactive arrêtée après", "connexion arrêtée en tout après"] {
         assert!(html.contains(said), "{said} : {html}");

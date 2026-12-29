@@ -158,8 +158,8 @@ pub(crate) async fn confirm(
 #[derive(Deserialize)]
 pub(crate) struct SessionsRequest {
     version: i64,
-    session_idle_hours: u32,
-    session_max_days: u32,
+    signed_in_idle_hours: u32,
+    signed_in_max_days: u32,
 }
 
 pub(crate) async fn save(
@@ -170,7 +170,7 @@ pub(crate) async fn save(
 ) -> Response {
     let Ok(cap) = can_change_sensitive_settings(&principal) else { return StatusCode::NOT_FOUND.into_response() };
     let Some(token) = presented(&headers, ReauthPurpose::SensitiveSettings) else { return refused(&state, &headers) };
-    let Ok(new) = SessionRule::from_values([req.session_idle_hours, req.session_max_days]) else {
+    let Ok(new) = SessionRule::from_values([req.signed_in_idle_hours, req.signed_in_max_days]) else {
         return StatusCode::UNPROCESSABLE_ENTITY.into_response();
     };
     let reauth = SettingsReauth { session: &session, token: &token };

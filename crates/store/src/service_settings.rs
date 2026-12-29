@@ -1012,7 +1012,7 @@ pub async fn save_ai_drafts(
 /// Durée des connexions (P2-T40c), et la version de ce groupe.
 pub async fn session_rule(conn: &mut PgConnection) -> Result<(SessionRule, i64), RepoError> {
     let (idle, days, version): (i32, i32, i64) =
-        sqlx::query_as("SELECT session_idle_hours, session_max_days, session_version FROM service_settings")
+        sqlx::query_as("SELECT signed_in_idle_hours, signed_in_max_days, signed_in_version FROM service_settings")
             .fetch_one(conn)
             .await?;
     let whole = |value: i32| u32::try_from(value).map_err(|_| RepoError::Corrupt);
@@ -1069,8 +1069,8 @@ pub async fn save_session_rule(
     .await?;
     let to = new.values();
     sqlx::query(
-        "UPDATE service_settings SET session_version = session_version + 1, session_idle_hours = ($1::int[])[1],
-           session_max_days = ($1::int[])[2]",
+        "UPDATE service_settings SET signed_in_version = signed_in_version + 1, signed_in_idle_hours = ($1::int[])[1],
+           signed_in_max_days = ($1::int[])[2]",
     )
     .bind(ints(&to)?)
     .execute(&mut *tx)

@@ -789,9 +789,9 @@ CREATE TABLE service_settings (
   ai_calls_a_day     integer NOT NULL DEFAULT 100,   -- appels au modèle par jour UTC, 2 à 2 000 (un brouillon : 2 ou 3)
   ai_fresh_days      integer NOT NULL DEFAULT 365,   -- âge d'une fiche encore utilisée ; 0 : sans limite ; sinon 30 à 3 650
   -- Durée des connexions (migration 0172, P2-T40c), avec sa propre version. Le maximum est la règle du service.
-  session_version    bigint NOT NULL DEFAULT 0,
-  session_idle_hours integer NOT NULL DEFAULT 12,    -- 1 à 12
-  session_max_days   integer NOT NULL DEFAULT 7,     -- 1 à 7
+  signed_in_version    bigint NOT NULL DEFAULT 0,
+  signed_in_idle_hours integer NOT NULL DEFAULT 12,    -- 1 à 12
+  signed_in_max_days   integer NOT NULL DEFAULT 7,     -- 1 à 7
   -- Signature des réponses (migration 0120, P2-T32b), dans le quotidien mais avec sa propre version. Domaine
   -- `signature_text` : 1 à 300 caractères, 4 lignes au plus, ni ligne vide ni espace aux bords, ni contrôle (hors saut de
   -- ligne) ni marque bidirectionnelle. NULL : le nom de l'outil. Au journal : le nom du réglage, jamais le texte.

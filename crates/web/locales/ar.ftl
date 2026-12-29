@@ -1656,8 +1656,8 @@ audit-v-bot_lockout_hours = مهلة النشر (بالساعات)
 audit-v-bot_second_person = موافقة شخص ثانٍ
 audit-v-bot_review_days = مراجعة الروبوت (بالأيام)
 audit-v-ai_drafts = مسودات الذكاء الاصطناعي
-audit-v-session_idle_hours = إنهاء الجلسة غير النشطة بعد (بالساعات)
-audit-v-session_max_days = إنهاء كل جلسة بعد (بالأيام)
+audit-v-signed_in_idle_hours = إنهاء الجلسة غير النشطة بعد (بالساعات)
+audit-v-signed_in_max_days = إنهاء كل جلسة بعد (بالأيام)
 audit-v-ai_calls_a_day = عدد مرات استدعاء نموذج الذكاء الاصطناعي في اليوم
 audit-v-ai_fresh_days = أقصى عمر لبطاقات الذكاء الاصطناعي (بالأيام)
 audit-v-auto_resolve_hours = الإنهاء التلقائي (بالساعات)
@@ -3114,10 +3114,10 @@ ai-error = لم تُحفظ إعدادات الذكاء الاصطناعي. حا�
 # مدة تسجيل الدخول (P2-T40c)
 sessions-title = مدة الجلسات
 sessions-intro = بعد هذه المدة يسجّل كل شخص دخوله من جديد بمفتاحه. كلما قصرت المدة قلّ خطر حاسوب تُرك مفتوحًا.
-setting-session_idle_hours = إنهاء الجلسة غير النشطة (بالساعات)
-setting-session_idle_hours-help = تُحسب من آخر إجراء قام به الشخص.
-setting-session_max_days = إنهاء كل جلسة حتى النشطة (بالأيام)
-setting-session_max_days-help = تُحسب من تسجيل الدخول بالمفتاح.
+setting-signed_in_idle_hours = إنهاء الجلسة غير النشطة (بالساعات)
+setting-signed_in_idle_hours-help = تُحسب من آخر إجراء قام به الشخص.
+setting-signed_in_max_days = إنهاء كل جلسة حتى النشطة (بالأيام)
+setting-signed_in_max_days-help = تُحسب من تسجيل الدخول بالمفتاح.
 sessions-confirm-title = تأكيد مدة الجلسات
 sessions-ended = { $v ->
     [0] لا تنتهي أي جلسة مفتوحة فورًا.

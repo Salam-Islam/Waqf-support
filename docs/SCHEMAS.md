@@ -891,9 +891,9 @@ erDiagram
     boolean ai_on
     int ai_calls_a_day
     int ai_fresh_days
-    bigint session_version
-    int session_idle_hours
-    int session_max_days
+    bigint signed_in_version
+    int signed_in_idle_hours
+    int signed_in_max_days
     bigint signature_version
     signature_text signature_fr
     signature_text signature_ar

@@ -255,10 +255,10 @@ fn ac_p2_t40_session_rule_only_shortens() -> R {
         assert_eq!(SessionRule::from_values(admitted)?.values(), admitted);
     }
     for (refused, name) in [
-        ([0, 7], "session_idle_hours"),
-        ([13, 7], "session_idle_hours"),
-        ([12, 0], "session_max_days"),
-        ([12, 8], "session_max_days"),
+        ([0, 7], "signed_in_idle_hours"),
+        ([13, 7], "signed_in_idle_hours"),
+        ([12, 0], "signed_in_max_days"),
+        ([12, 8], "signed_in_max_days"),
     ] {
         assert_eq!(SessionRule::from_values(refused), Err(SettingError::OutOfRange(name)));
     }

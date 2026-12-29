@@ -1612,8 +1612,8 @@ audit-v-bot_lockout_hours = délai avant mise en ligne (heures)
 audit-v-bot_second_person = accord d'une seconde personne
 audit-v-bot_review_days = revue du bot (jours)
 audit-v-ai_drafts = brouillons de l'IA
-audit-v-session_idle_hours = connexion inactive arrêtée après (heures)
-audit-v-session_max_days = connexion arrêtée en tout après (jours)
+audit-v-signed_in_idle_hours = connexion inactive arrêtée après (heures)
+audit-v-signed_in_max_days = connexion arrêtée en tout après (jours)
 audit-v-ai_calls_a_day = appels au modèle d'IA par jour
 audit-v-ai_fresh_days = âge maximal des fiches de l'IA (jours)
 audit-v-auto_resolve_hours = résolution automatique (heures)
@@ -3033,10 +3033,10 @@ ai-error = Les réglages de l’IA n’ont pas été enregistrés. Réessayez.
 # Durée des connexions (P2-T40c)
 sessions-title = Durée des connexions
 sessions-intro = Au bout de ce temps, chacun se reconnecte avec sa clé. Plus c’est court, moins un ordinateur oublié ouvert est dangereux.
-setting-session_idle_hours = Arrêter une connexion inactive (heures)
-setting-session_idle_hours-help = Compté depuis la dernière action de la personne.
-setting-session_max_days = Arrêter toute connexion, même active (jours)
-setting-session_max_days-help = Compté depuis la connexion avec la clé.
+setting-signed_in_idle_hours = Arrêter une connexion inactive (heures)
+setting-signed_in_idle_hours-help = Compté depuis la dernière action de la personne.
+setting-signed_in_max_days = Arrêter toute connexion, même active (jours)
+setting-signed_in_max_days-help = Compté depuis la connexion avec la clé.
 sessions-confirm-title = Confirmer la durée des connexions
 sessions-ended = { $v ->
     [0] Aucune connexion ouverte ne s’arrête tout de suite.

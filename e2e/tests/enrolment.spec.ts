@@ -6973,9 +6973,9 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
     await sound("confirmer");
     // P2-T40c : la durée des connexions a sa page.
     await tab.goto("/admin/sessions");
-    await expect(tab.locator('input[name="session_max_days"]')).toHaveValue("7");
+    await expect(tab.locator('input[name="signed_in_max_days"]')).toHaveValue("7");
     await sound("connexions");
-    await tab.locator('input[name="session_idle_hours"]').fill("8");
+    await tab.locator('input[name="signed_in_idle_hours"]').fill("8");
     await tab.keyboard.press("Enter");
     await expect(tab.locator(".tags tbody tr")).toHaveCount(2);
     await expect(tab.locator("#settings-sessions button")).toBeHidden();
@@ -7005,14 +7005,14 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
   await expect(page.locator('input[name="sent_file_days"]')).toHaveValue("");
   expect(sql("SELECT auto_close_hours, raw_days, sent_file_days, lasting_version FROM service_settings")).toBe("8760|3650|0|2");
   expect(sql("SELECT received_file_days, bot_list_email_months, article_feedback_days FROM service_settings")).toBe("0|12|90");
-  await page.goto("/admin/sessions/confirm?session_idle_hours=8&session_max_days=7");
+  await page.goto("/admin/sessions/confirm?signed_in_idle_hours=8&signed_in_max_days=7");
   const shorten = page.locator("#settings-sessions button");
   await page.locator("#reauth button").click();
   await expect(shorten).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("status").filter({ hasText: "Réglages enregistrés." })).toBeVisible();
-  await expect(page.locator('input[name="session_idle_hours"]')).toHaveValue("8");
-  expect(sql("SELECT session_idle_hours, session_max_days, session_version FROM service_settings")).toBe("8|7|1");
+  await expect(page.locator('input[name="signed_in_idle_hours"]')).toHaveValue("8");
+  expect(sql("SELECT signed_in_idle_hours, signed_in_max_days, signed_in_version FROM service_settings")).toBe("8|7|1");
   expect(problems.filter((text) => !/409 \(Conflict\)/.test(text))).toEqual([]);
 });
 

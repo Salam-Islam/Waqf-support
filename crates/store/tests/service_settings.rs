@@ -1005,7 +1005,7 @@ async fn ac_p2_t40_session_rule_applies_at_once_and_never_reopens() -> R {
     .await?;
     assert_eq!(
         journal,
-        ["session_idle_hours|12|2", "session_max_days|7|3", "session_idle_hours|2|12", "session_max_days|3|7"]
+        ["signed_in_idle_hours|12|2", "signed_in_max_days|7|3", "signed_in_idle_hours|2|12", "signed_in_max_days|3|7"]
     );
     sqlx::query("UPDATE agents SET role = 'admin'").execute(&pool).await?;
     let removed = save(rule(1, 1)?, 2).await;
@@ -1013,7 +1013,7 @@ async fn ac_p2_t40_session_rule_applies_at_once_and_never_reopens() -> R {
     for (values, admitted) in
         [("1, 1", true), ("12, 7", true), ("0, 7", false), ("13, 7", false), ("12, 0", false), ("12, 8", false)]
     {
-        let sql = format!("UPDATE service_settings SET (session_idle_hours, session_max_days) = ({values})");
+        let sql = format!("UPDATE service_settings SET (signed_in_idle_hours, signed_in_max_days) = ({values})");
         assert_eq!(sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&pool).await.is_ok(), admitted, "{values}");
     }
     Ok(())

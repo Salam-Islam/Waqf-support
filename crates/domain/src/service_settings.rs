@@ -120,7 +120,7 @@ impl Default for SessionRule {
 
 impl SessionRule {
     pub const FIELDS: [Field; 2] =
-        [Field::new("session_idle_hours", 1, 12, 12), Field::new("session_max_days", 1, 7, 7)];
+        [Field::new("signed_in_idle_hours", 1, 12, 12), Field::new("signed_in_max_days", 1, 7, 7)];
 
     pub fn from_values(values: [u32; 2]) -> Result<Self, SettingError> {
         Self::FIELDS.iter().zip(values).try_for_each(|(field, value)| field.check(value))?;
