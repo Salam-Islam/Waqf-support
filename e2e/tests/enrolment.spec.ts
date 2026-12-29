@@ -6893,11 +6893,15 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
     await expect(cancel).toHaveValue(String(secs));
     // P2-T40a : les rappels ont leur formulaire ; vide, une relecture ne se rappelle jamais.
     const [soon, review] = [tab.locator('input[name="sla_soon_hours"]'), tab.locator('input[name="article_review_days"]')];
+    // La page dit déjà « enregistrés » : c'est la version qui montre que ce second envoi est revenu.
+    const version = tab.locator('input[name="reminders_version"]');
+    const seen = Number(await version.inputValue());
     await review.fill(secs % 2 ? "90" : "");
     await soon.focus();
     await tab.keyboard.press("ControlOrMeta+a");
     await tab.keyboard.type(String(secs));
     await tab.keyboard.press("Enter");
+    await expect(version).toHaveValue(String(seen + 1));
     await expect(tab.getByRole("status").filter({ hasText: w.saved })).toBeVisible();
     await expect(soon).toHaveValue(String(secs));
     await expect(review).toHaveValue(secs % 2 ? "90" : "");
