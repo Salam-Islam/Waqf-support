@@ -743,6 +743,58 @@ fn ac_p2_t22i_kani_proofs_all_costed() -> TestResult {
     Ok(())
 }
 
+/// P2-T2b : chaque semaine, sur main seulement et en lecture seule, un huitième de `domain` et tout `ai::verify` sont mutés et
+/// comparés aux seuils de TESTING §2. En huit semaines, les 48 parts passent toutes, une fois chacune.
+#[test]
+fn ac_p2_t2b_weekly_mutation_covers_everything() -> TestResult {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let weekly = fs::read_to_string(root.join(".github/workflows/mutation.yml"))?;
+    let mutants = job(&weekly, "mutants").ok_or("job mutants absent de mutation.yml")?;
+    assert!(weekly.contains("    - cron: \"17 3 * * 0\"\n"), "une fois par semaine");
+    assert!(!weekly.contains("pull_request") && !weekly.contains("push:"), "jamais sur une PR ni une poussée");
+    assert!(weekly.contains("\npermissions:\n  contents: read\n") && !mutants.contains("permissions:"));
+    assert!(!weekly.contains("secrets."), "aucun secret");
+    assert!(!mutants.contains("actions/cache@") && !mutants.contains("cache/save"), "aucun cache écrit");
+    assert!(mutants.contains("if: github.ref == 'refs/heads/main'") && mutants.contains("persist-credentials: false"));
+    assert!(mutants.contains("mutants-score 85 -p ai -f crates/ai/src/verify.rs --shard \"${PART#*-}/2\""));
+    assert!(mutants.contains("mutants-score 90 -p domain --shard \"$((turn * 6 + PART))/48\" --sharding round-robin"));
+    assert!(mutants.contains("part: [0, 1, 2, 3, 4, 5, verify-0, verify-1]") && mutants.contains("/ 604800 % 8 ))"));
+    Ok(())
+}
+
+/// P2-T2b : le seuil de mutation refuse ce qu'il doit refuser. La vraie recette, avec un faux `cargo mutants` qui écrit son bilan.
+#[test]
+fn ac_p2_t2b_mutation_score_enforces_its_threshold() -> TestResult {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    // (détectés, délais dépassés, survivants, code de cargo-mutants) et l'issue attendue avec un seuil de 90 %.
+    for (caught, timeout, missed, code, passes) in [
+        (9, 0, 1, 2, true),
+        (8, 1, 1, 3, true),
+        (89, 0, 11, 2, false),
+        (10, 0, 0, 0, true),
+        (0, 0, 0, 0, false),
+        (10, 0, 0, 4, false),
+    ] {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("mutation-{caught}-{timeout}-{missed}-{code}"));
+        fs::create_dir_all(&dir)?;
+        fs::copy(root.join("justfile"), dir.join("justfile"))?;
+        let bin = dir.join("cargo");
+        fs::write(
+            &bin,
+            format!(
+                "#!/bin/bash\nset -e\no=target/mutants.out; mkdir -p $o\nlines() {{ for ((i = 0; i < $1; i++)); do echo mutant; done; }}\n\
+                 lines {caught} > $o/caught.txt; lines {timeout} > $o/timeout.txt; lines {missed} > $o/missed.txt\nexit {code}\n"
+            ),
+        )?;
+        fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        let path = format!("{}:{}", dir.display(), std::env::var("PATH")?);
+        let done = Command::new("just").args(["mutants-score", "90"]).current_dir(&dir).env("PATH", path).output()?;
+        let said = String::from_utf8_lossy(&done.stderr).into_owned();
+        assert_eq!(done.status.success(), passes, "{caught} {timeout} {missed} {code} : {said}");
+    }
+    Ok(())
+}
+
 /// P2-T3 : fuzzing de nuit, hors de la file des PR, en lecture seule. Dépôt public : l'entrée qui fait échouer une cible
 /// n'est ni publiée en artefact, ni mise en cache, ni écrite au journal.
 #[test]
