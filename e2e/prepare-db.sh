@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Avant le serveur des tests bout en bout : recrée la base jetable `waqf_e2e` sur le PostgreSQL de dev, comme en
-# production (deploy/staging/initdb) : base propriété de `migrator`, en collation intégrée, puis
+# production (deploy/stack/initdb) : base propriété de `migrator`, en collation intégrée, puis
 # `app migrate --bootstrap postgres` et `app migrate`. L'application s'y connecte ensuite en `app_rw` (e2e/config.toml).
 # La base de dev `waqf` n'est jamais touchée. À lancer depuis la racine du dépôt.
 # Arguments facultatifs : une autre base jetable et sa configuration (prepare-form.sh).

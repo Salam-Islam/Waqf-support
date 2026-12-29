@@ -1,5 +1,5 @@
 [Unit]
-Description=Sauvegarde quotidienne de la base de staging Waqf
+Description=Sauvegarde quotidienne de la base de Waqf
 
 [Timer]
 OnCalendar=*-*-* 03:17:00 UTC

@@ -1,5 +1,5 @@
 [Unit]
-Description=Contrôle hebdomadaire de restauration du staging Waqf
+Description=Contrôle hebdomadaire de restauration de Waqf
 
 [Timer]
 OnCalendar=Sun *-*-* 04:17:00 UTC

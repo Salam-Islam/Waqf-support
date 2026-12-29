@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Livraison complète du staging en une commande (P2-T22k, OPERATIONS §2) : contrôles, copie des fichiers de la pile,
+# Livraison complète en une commande (P2-T22k, OPERATIONS §2) : contrôles, copie des fichiers de la pile,
 # deploy.sh, preuves, durée de chaque étape. À lancer avec sudo depuis l'archive GitHub du commit à livrer :
 #   cd "$(mktemp -d)" && curl -fsSL https://codeload.github.com/salam-islam/waqf-support/tar.gz/<commit> | tar xz &&
-#     sudo bash ./*/deploy/staging/release.sh sha256:<digest>
+#     sudo bash ./*/deploy/stack/release.sh sha256:<digest>
 # Le nom du dossier de l'archive donne le commit ; la signature de l'image doit porter ce même commit, vérifié avant toute
 # écriture : les fichiers et l'image viennent donc de la même version.
 # Une seule sauvegarde : celle que deploy.sh fait juste avant la migration, sans laquelle rien n'est migré.
-# Jamais touchés : staging.env, config.local.toml, secrets, pare-feu, unités systemd (une différence est signalée).
+# Jamais touchés : waqf.env, config.local.toml, secrets, pare-feu, unités systemd (une différence est signalée).
 # Arrêt au premier écart. Codes : 0 livré et contrôlé ; 1 pas livré ; 2 livré, mais un contrôle a échoué.
 # WAQF_PREFIX (tests seulement) : dossier mis devant les chemins du serveur.
 set -euo pipefail
@@ -17,7 +17,7 @@ readonly IMAGE=ghcr.io/salam-islam/waqf-support
 readonly IDENTITY=https://github.com/Salam-Islam/Waqf-support/.github/workflows/ci.yml@refs/heads/main
 readonly ISSUER=https://token.actions.githubusercontent.com
 readonly PREFIX=${WAQF_PREFIX:-}
-readonly TARGET=$PREFIX/srv/waqf/staging
+readonly TARGET=$PREFIX/srv/waqf/stack
 # Raccord propre à ce serveur (sites voisins servis par le même Caddy), absent du dépôt : rejoué après chaque copie.
 readonly HOOK=$PREFIX/srv/extra-sites/reapply.sh
 # Adresses des sites voisins à contrôler après la livraison, une par ligne (facultatif).
@@ -45,20 +45,21 @@ step() {
 
 [[ $# -eq 1 && $1 =~ ^sha256:[0-9a-f]{64}$ ]] || die "usage : release.sh sha256:<64 caractères hexadécimaux> (jamais une étiquette)"
 readonly DIGEST=$1
-readonly HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+readonly HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 archive=$(basename "$(cd "$HERE/../.." && pwd)")
 readonly COMMIT=${archive##*-}
 [[ $COMMIT =~ ^[0-9a-f]{40}$ ]] || die "à lancer depuis l'archive GitHub d'un commit complet (dossier $archive)"
 
 step "1/5 Contrôles (rien n'est écrit)"
+[[ ! -d $PREFIX/srv/waqf/staging ]] || die "serveur aux noms d'avant : lancer d'abord « sudo bash $HERE/rename-stack.sh » (OPERATIONS §2), puis cette commande"
 [[ -w $TARGET && -w $(dirname "$TARGET") ]] || die "$TARGET absent ou non modifiable : lancer avec sudo"
-[[ -r $TARGET/staging.env ]] || die "staging.env absent : première installation, voir first-deploy.sh"
+[[ -r $TARGET/waqf.env ]] || die "waqf.env absent : première installation, voir first-deploy.sh"
 set -a
 # shellcheck source=/dev/null
-. "$TARGET/staging.env"
+. "$TARGET/waqf.env"
 set +a
-readonly STATE=${WAQF_STATE:?dossier WAQF_STATE exigé (staging.env)}
-readonly DOMAIN=${WAQF_DOMAIN:?domaine exigé (staging.env)}
+readonly STATE=${WAQF_STATE:?dossier WAQF_STATE exigé (waqf.env)}
+readonly DOMAIN=${WAQF_DOMAIN:?domaine exigé (waqf.env)}
 exec 8>"$TARGET.lock"
 flock --nonblock 8 || die "une autre livraison est en cours"
 [[ -r $STATE/current-digest ]] || die "aucune version en service : $STATE/current-digest illisible"
@@ -116,7 +117,7 @@ check() { # check <nom> <commande…>
 }
 digest_noted() { [[ $(<"$STATE/current-digest") == "$DIGEST" ]]; }
 container() {
-	docker ps --all --quiet --filter label=com.docker.compose.project=waqf-staging --filter "label=com.docker.compose.service=$1"
+	docker ps --all --quiet --filter label=com.docker.compose.project=waqf --filter "label=com.docker.compose.service=$1"
 }
 # État et nombre de redémarrages, par exemple « running 0 ».
 service_state() { docker inspect --format '{{.State.Status}} {{.RestartCount}}' "$(container "$1")" 2>/dev/null || true; }

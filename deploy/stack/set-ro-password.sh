@@ -18,9 +18,9 @@ secret=$(cat "$SECRETS/db_ro_password" 2>/dev/null) || die "secret db_ro_passwor
 # Soixante-quatre chiffres hexadécimaux, comme setup-server.sh les tire : rien d'autre n'entre dans la commande SQL.
 [[ $secret =~ ^[0-9a-f]{64}$ ]] || die "secret db_ro_password mal formé (64 chiffres hexadécimaux attendus) : le supprimer, puis relancer setup-server.sh"
 
-cid=$(docker ps --quiet --filter label=com.docker.compose.project=waqf-staging --filter label=com.docker.compose.service=postgres) ||
+cid=$(docker ps --quiet --filter label=com.docker.compose.project=waqf --filter label=com.docker.compose.service=postgres) ||
 	die "état de la base illisible (docker ps)"
-[[ -n $cid && $cid != *$'\n'* ]] || die "conteneur postgres de la pile waqf-staging introuvable (ou plusieurs)"
+[[ -n $cid && $cid != *$'\n'* ]] || die "conteneur postgres de la pile waqf introuvable (ou plusieurs)"
 
 psql_in_container() {
 	docker exec -i "$cid" sh -c 'PGPASSWORD=$(cat /run/secrets/superuser_password) exec psql --quiet --no-psqlrc -v ON_ERROR_STOP=1 -h /run/waqf-pg -U postgres -d postgres "$@"' sh "$@"

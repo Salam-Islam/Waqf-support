@@ -1,5 +1,5 @@
 [Unit]
-Description=Contrôle quotidien de la sauvegarde de staging Waqf
+Description=Contrôle quotidien de la sauvegarde de Waqf
 
 [Timer]
 OnCalendar=*-*-* 08:00:00 UTC

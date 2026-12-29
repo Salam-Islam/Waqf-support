@@ -1,4 +1,4 @@
-//! `deploy/staging/backup.sh` (P0-T9c1), sans Docker : `docker` est remplacé par un script qui note ses arguments et
+//! `deploy/stack/backup.sh` (P0-T9c1), sans Docker : `docker` est remplacé par un script qui note ses arguments et
 //! écrit un faux export. La sauvegarde est vérifiée avant d'être gardée, ses droits sont 0600 dans un dossier 0700,
 //! un échec ne laisse aucun fichier partiel et n'efface aucune sauvegarde, et seules les 14 dernières sont conservées.
 
@@ -46,7 +46,7 @@ impl Sandbox {
     }
 
     fn run_with(&self, args: &[&str], env: &[(&str, &str)]) -> Result<Output, Box<dyn Error>> {
-        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/staging/backup.sh");
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/stack/backup.sh");
         let path = format!("{}:/usr/bin:/bin", self.0.join("bin").display());
         let out = Command::new("bash")
             .arg(script)
@@ -245,13 +245,13 @@ fn ac_p2_t34_backup_without_a_readable_age_removes_nothing_by_age() -> TestResul
 
 #[test]
 fn ac_p0_t9c_backup_timer_daily_as_deploy() -> TestResult {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/staging");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/stack");
     let service = fs::read_to_string(dir.join("waqf-backup.service"))?;
     let timer = fs::read_to_string(dir.join("waqf-backup.timer"))?;
     for line in ["User=deploy", "Type=oneshot", "Environment=WAQF_BACKUPS=/srv/waqf/backups"] {
         assert!(service.lines().any(|l| l.trim() == line), "service : {line} attendu");
     }
-    assert!(service.contains("ExecStart=/srv/waqf/staging/backup.sh"), "le service lance backup.sh");
+    assert!(service.contains("ExecStart=/srv/waqf/stack/backup.sh"), "le service lance backup.sh");
     for line in ["OnCalendar=*-*-* 03:17:00 UTC", "Persistent=true"] {
         assert!(timer.lines().any(|l| l.trim() == line), "timer : {line} attendu");
     }
@@ -282,7 +282,7 @@ fn ac_p0_t9c_backup_check_alerts_after_36h() -> TestResult {
 
 #[test]
 fn ac_p0_t9c_backup_units_sandboxed() -> TestResult {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/staging");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/stack");
     for name in ["waqf-backup.service", "waqf-backup-check.service"] {
         let unit = fs::read_to_string(dir.join(name))?;
         for line in [
@@ -296,7 +296,7 @@ fn ac_p0_t9c_backup_units_sandboxed() -> TestResult {
         }
     }
     let check = fs::read_to_string(dir.join("waqf-backup-check.service"))?;
-    assert!(check.contains("ExecStart=/srv/waqf/staging/backup.sh --check"), "le contrôle lance backup.sh --check");
+    assert!(check.contains("ExecStart=/srv/waqf/stack/backup.sh --check"), "le contrôle lance backup.sh --check");
     let timer = fs::read_to_string(dir.join("waqf-backup-check.timer"))?;
     assert!(timer.lines().any(|l| l.trim() == "OnCalendar=*-*-* 08:00:00 UTC"), "contrôle quotidien");
     Ok(())

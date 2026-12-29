@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Exercice de restauration du staging : comptes, fichiers et chaîne d'audit (audit du 9 déc. 2026, M8 et M11 ; P2-T7a ;
+# Exercice de restauration : comptes, fichiers et chaîne d'audit (audit du 9 déc. 2026, M8 et M11 ; P2-T7a ;
 # OPERATIONS §3).
 # Lancé chaque dimanche par waqf-restore-check.timer, sous l'utilisateur deploy ; peut aussi l'être à la main.
 # Environnement : WAQF_BACKUPS (dossier des sauvegardes).
@@ -102,9 +102,9 @@ readonly TAKEN="${BASH_REMATCH[1]}-${BASH_REMATCH[2]}-${BASH_REMATCH[3]} ${BASH_
 [[ -s $BACKUPS/${latest%.dump}.roles.sql ]] || die "fichier des rôles absent ou vide pour $latest"
 grep -q '^CREATE ROLE app_rw' "$BACKUPS/${latest%.dump}.roles.sql" || die "fichier des rôles sans le rôle app_rw pour $latest"
 
-found=$(docker ps --quiet --filter label=com.docker.compose.project=waqf-staging --filter label=com.docker.compose.service=postgres) ||
+found=$(docker ps --quiet --filter label=com.docker.compose.project=waqf --filter label=com.docker.compose.service=postgres) ||
 	die "Docker ne répond pas"
-[[ -n $found && $found != *$'\n'* ]] || die "conteneur postgres de la pile waqf-staging introuvable (ou plusieurs)"
+[[ -n $found && $found != *$'\n'* ]] || die "conteneur postgres de la pile waqf introuvable (ou plusieurs)"
 cid=$found
 
 # La restauration écrit une seconde copie de la base sur le disque du serveur en service : refus sans marge large.
@@ -185,9 +185,9 @@ if ((total > 0)); then
 		grep -xF -f "$DAMAGED" <<<"$files" || true
 		grep -vxF -f "$DAMAGED" <<<"$files" || true
 	})
-	app=$(docker ps --all --quiet --filter label=com.docker.compose.project=waqf-staging --filter label=com.docker.compose.service=app --filter label=com.docker.compose.oneoff=False) ||
+	app=$(docker ps --all --quiet --filter label=com.docker.compose.project=waqf --filter label=com.docker.compose.service=app --filter label=com.docker.compose.oneoff=False) ||
 		die "Docker ne répond pas"
-	[[ -n $app && $app != *$'\n'* ]] || die "conteneur app de la pile waqf-staging introuvable (ou plusieurs)"
+	[[ -n $app && $app != *$'\n'* ]] || die "conteneur app de la pile waqf introuvable (ou plusieurs)"
 	blobs=$(docker inspect --format "{{range .Mounts}}{{if eq .Destination \"$BLOB_DIR\"}}{{if eq .Type \"volume\"}}type=volume,source={{.Name}}{{else}}type=bind,source={{.Source}}{{end}}{{end}}{{end}}" "$app") ||
 		die "dossier des fichiers illisible"
 	[[ -n $blobs ]] || die "dossier des fichiers introuvable dans le conteneur app"

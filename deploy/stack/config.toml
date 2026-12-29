@@ -1,5 +1,5 @@
-# Configuration de l'application en staging (P0-T9b2), non secrète (ARCHITECTURE §10). Sur le serveur, `public_origin`
-# prend le domaine de staging (même valeur que WAQF_DOMAIN, voir compose.yaml) ; le reste ne change pas.
+# Configuration de l'application sur le serveur (P0-T9b2), non secrète (ARCHITECTURE §10). Sur le serveur, `public_origin`
+# prend le domaine public (même valeur que WAQF_DOMAIN, voir compose.yaml) ; le reste ne change pas.
 # Secrets (fichiers de $CREDENTIALS_DIRECTORY, montés par compose.yaml) : csrf_key, db_password, ip_hash_key.
 # Écoute sur toutes les interfaces du conteneur, qui n'est joignable que par Caddy (réseau interne).
 listen = "0.0.0.0:8080"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Filtre de sortie du réseau « courrier » du staging (P0-T9c4, OPERATIONS §2). Lancé en root par waqf-egress.service,
+# Filtre de sortie du réseau « courrier » (P0-T9c4, OPERATIONS §2). Lancé en root par waqf-egress.service,
 # avant Docker. Le conteneur de l'application ne sort vers Internet que par le pont `waqf-mail` (réseau `mail` de
 # compose.yaml), et seulement vers les ports du courrier : 465 et 587 (SMTP chiffré), 993 (IMAP chiffré). Le DNS (53)
 # est permis pour résoudre le nom du serveur de courrier. Tout le reste est jeté : ni web, ni SSH, ni port 25.

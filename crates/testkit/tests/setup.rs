@@ -14,7 +14,7 @@ const OLD_NAME: &str = concat!("maw", "aqit");
 const DIGEST: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 fn staging() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/staging")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/stack")
 }
 
 fn read(name: &str) -> Result<String, Box<dyn Error>> {
@@ -34,6 +34,7 @@ fn ac_p0_t9c_scripts_parse_and_use_waqf_names() -> TestResult {
         "first-deploy.sh",
         "deploy.sh",
         "release.sh",
+        "rename-stack.sh",
         "set-ro-password.sh",
         "waqf-firewall.sh",
     ] {
@@ -102,6 +103,9 @@ fn ac_p2_t50_ssh_keeps_the_right_admin() -> TestResult {
     };
     let choose = slice("known_admin=", "readonly COSIGN_VERSION=")?;
     let write = slice("cat >/etc/ssh/", "sshd -t")?;
+    // P2-T50d : un serveur aux noms d'avant est refusé avant toute écriture (ses sauvegardes ne trouveraient plus la base).
+    let refused = script.find("[[ ! -d /srv/waqf/staging ]] ||").ok_or("noms d'avant pas refusés")?;
+    assert!(refused < script.find("known_admin=").ok_or("known_admin absent")?, "refus en premier");
     let dir = std::env::temp_dir().join(format!("waqf-ssh-{}", std::process::id()));
     let conf = dir.join("etc/ssh/sshd_config.d/00-waqf.conf");
     let run = |known: Option<&str>, asked: Option<&str>| -> Result<Option<String>, Box<dyn Error>> {
@@ -147,28 +151,28 @@ impl Sandbox {
         let dir = std::env::temp_dir().join(format!("waqf-first-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("bin"))?;
-        fs::create_dir_all(dir.join("staging"))?;
+        fs::create_dir_all(dir.join("stack"))?;
         let log = dir.join("calls.log");
         // `cosign` échoue sur la sous-commande nommée par FAKE_COSIGN_FAIL ; `docker` et `deploy.sh` notent leurs appels.
         let tools = [
             ("bin/cosign", "echo \"cosign $*\" >> LOG\n[ \"$1\" != \"${FAKE_COSIGN_FAIL:-}\" ]"),
             ("bin/docker", "echo \"docker digest=${WAQF_APP_DIGEST:-} $*\" >> LOG"),
-            ("staging/deploy.sh", "echo \"deploy.sh $* domain=${WAQF_DOMAIN:-} config=${WAQF_CONFIG:-}\" >> LOG"),
+            ("stack/deploy.sh", "echo \"deploy.sh $* domain=${WAQF_DOMAIN:-} config=${WAQF_CONFIG:-}\" >> LOG"),
         ];
         for (path, body) in tools {
             let script = format!("#!/bin/sh\n{}\n", body.replace("LOG", &format!("'{}'", log.display())));
             fs::write(dir.join(path), script)?;
             fs::set_permissions(dir.join(path), fs::Permissions::from_mode(0o755))?;
         }
-        fs::copy(staging().join("first-deploy.sh"), dir.join("staging/first-deploy.sh"))?;
-        fs::copy(staging().join("config.toml"), dir.join("staging/config.toml"))?;
+        fs::copy(staging().join("first-deploy.sh"), dir.join("stack/first-deploy.sh"))?;
+        fs::copy(staging().join("config.toml"), dir.join("stack/config.toml"))?;
         Ok(Self(dir))
     }
 
     fn run(&self, arg: &str, env: &[(&str, &str)]) -> Result<Output, Box<dyn Error>> {
         let path = format!("{}:/usr/bin:/bin", self.0.join("bin").display());
         Ok(Command::new("bash")
-            .arg(self.0.join("staging/first-deploy.sh"))
+            .arg(self.0.join("stack/first-deploy.sh"))
             .arg(arg)
             .env_clear()
             .env("PATH", path)
@@ -269,13 +273,19 @@ fn ac_p0_t9c_first_deploy_verifies_before_docker() -> TestResult {
         calls.contains(&format!("docker digest={DIGEST}")),
         "le digest est exporté aux commandes compose : {calls}"
     );
-    let local = fs::read_to_string(sandbox.0.join("staging/config.local.toml"))?;
+    let local = fs::read_to_string(sandbox.0.join("stack/config.local.toml"))?;
     assert!(has_line(&local, "public_origin = \"https://staging.example.org\""), "public_origin du domaine : {local}");
-    let env = fs::read_to_string(sandbox.0.join("staging/staging.env"))?;
-    assert!(has_line(&env, "WAQF_DOMAIN=staging.example.org"), "staging.env : {env}");
+    let env = fs::read_to_string(sandbox.0.join("stack/waqf.env"))?;
+    assert!(has_line(&env, "WAQF_DOMAIN=staging.example.org"), "waqf.env : {env}");
+    assert!(!env.contains("WAQF_VOLUMES"), "serveur neuf : volumes au nom de la pile : {env}");
+    // P2-T50d : relancé sur un serveur renommé, il garde le nom des volumes (sinon, base vide).
+    fs::write(sandbox.0.join("stack/waqf.env"), "WAQF_SEND_SECRET=oui\nWAQF_VOLUMES=waqf-staging\n")?;
+    assert!(sandbox.run(DIGEST, &[("WAQF_DOMAIN", "staging.example.org")])?.status.success());
+    let kept = fs::read_to_string(sandbox.0.join("stack/waqf.env"))?;
+    assert!(has_line(&kept, "WAQF_VOLUMES=waqf-staging"), "volumes gardés : {kept}");
     assert!(
         !env.contains("sha256") && !env.to_lowercase().contains("password"),
-        "aucun secret ni digest dans staging.env"
+        "aucun secret ni digest dans waqf.env"
     );
     Ok(())
 }

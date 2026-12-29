@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sauvegarde locale de la base de staging (P0-T9c1, OPERATIONS §3). Lancée chaque nuit par waqf-backup.timer, sous
+# Sauvegarde locale de la base (P0-T9c1, OPERATIONS §3). Lancée chaque nuit par waqf-backup.timer, sous
 # l'utilisateur deploy ; peut aussi l'être à la main. Environnement : WAQF_BACKUPS (dossier des sauvegardes).
 # L'export (`pg_dump`, format personnalisé) est fait dans le conteneur PostgreSQL, qui lit lui-même le mot de passe du
 # superutilisateur : rien de secret ne passe par l'hôte. Il est vérifié (`pg_restore --list`) avant d'être gardé ;
@@ -50,9 +50,9 @@ fi
 umask 077
 install -d -m 700 "$BACKUPS"
 
-# Conteneur du service postgres de la pile de staging, retrouvé par ses étiquettes compose (pas besoin des variables de la pile).
-cid=$(docker ps --quiet --filter label=com.docker.compose.project=waqf-staging --filter label=com.docker.compose.service=postgres)
-[[ -n $cid && $cid != *$'\n'* ]] || die "conteneur postgres de la pile waqf-staging introuvable (ou plusieurs)"
+# Conteneur du service postgres de la pile, retrouvé par ses étiquettes compose (pas besoin des variables de la pile).
+cid=$(docker ps --quiet --filter label=com.docker.compose.project=waqf --filter label=com.docker.compose.service=postgres)
+[[ -n $cid && $cid != *$'\n'* ]] || die "conteneur postgres de la pile waqf introuvable (ou plusieurs)"
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 tmp="$BACKUPS/.$prefix-$stamp.dump.tmp"

@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 type TestResult = Result<(), Box<dyn Error>>;
 
 fn staging() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/staging")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/stack")
 }
 
 fn read(name: &str) -> Result<String, Box<dyn Error>> {
