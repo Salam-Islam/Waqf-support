@@ -1,11 +1,13 @@
 // Bouton d'aide, à poser sur un site par une seule ligne : <script src="https://<outil>/w/v1/button.js" defer></script>
 // (P3-T2b, ADR 0024). Il ouvre l'accueil (P3-T5), qui mène au formulaire, dans un cadre. Rien d'autre n'est demandé à l'outil avant le clic, et rien
-// n'est gardé dans le navigateur. Avec un bot, l'adresse dit le chemin de la page (jamais ce qui suit « ? » ou « # »). Langue : attribut `data-lang` de la balise, sinon celle de la page, sinon celle du navigateur.
+// n'est gardé dans le navigateur. Avec un bot, l'adresse dit le chemin de la page (jamais ce qui suit « ? » ou « # »). Langue : attribut `data-lang` de la balise, sinon celle de la page, sinon celle du navigateur ; seulement parmi celles que l'outil propose.
 (() => {
   const tag = document.currentScript;
   const name = "waqf-aide";
   // Mis à vrai par l'outil quand un bot choisit son parcours selon la page.
   const saysPage = false;
+  // Les langues proposées, celle par défaut en premier : l'outil y met celles des réglages.
+  const offered = ["fr", "ar", "en"];
   if (!tag?.src) return;
   const { origin } = new URL(tag.src);
   // Titre de l'accueil, « Fermer », « Ouvrir dans un nouvel onglet ».
@@ -49,7 +51,7 @@
   const start = () => {
     if (document.querySelector(name)) return;
     const wanted = [tag.dataset.lang, document.documentElement.lang, ...(navigator.languages ?? [])];
-    const lang = wanted.map((code) => code?.toLowerCase().split("-")[0]).find((code) => Object.keys(texts).includes(code)) ?? "fr";
+    const lang = wanted.map((code) => code?.toLowerCase().split("-")[0]).find((code) => offered.includes(code)) ?? offered[0];
     const [title, close, apart] = texts[lang];
     // Relue à chaque ouverture : un site peut changer de page sans se recharger.
     const address = () => `${origin}/w/v1/home?lang=${lang}${saysPage ? `&page=${encodeURIComponent(location.pathname)}` : ""}`;

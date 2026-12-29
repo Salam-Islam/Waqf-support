@@ -61,7 +61,7 @@ CREATE TABLE agents (
   email         citext NOT NULL UNIQUE,
   display_name  text   NOT NULL CHECK (length(display_name) BETWEEN 1 AND 80),
   role          agent_role NOT NULL,
-  locale        text   NOT NULL DEFAULT 'fr' CHECK (locale IN ('fr','ar','en')),
+  locale        text   NOT NULL DEFAULT 'fr' CHECK (locale IN ('fr','ar','en')), -- aucun écran ne l'écrit ; `fr` : pas un choix, les emails suivent la langue par défaut (P2-T41)
   available     boolean NOT NULL DEFAULT true,   -- P1-T13a : faux = en absence (choix de l'agent, pour lui seul)
   disabled_at   timestamptz,
   created_at    timestamptz NOT NULL DEFAULT now(),
@@ -776,6 +776,10 @@ CREATE TABLE service_settings (
   -- Fuseau de l'organisation (migration 0169, P2-T40a), avec sa propre version : nom IANA, vérifié à l'enregistrement.
   zone_version       bigint NOT NULL DEFAULT 0,
   time_zone          text NOT NULL DEFAULT 'UTC',
+  -- Langues proposées au public et à l'équipe (migration 0173, P2-T41), avec leur propre version.
+  languages_version  bigint NOT NULL DEFAULT 0,
+  languages          text[] NOT NULL DEFAULT '{fr,ar,en}',  -- parmi celles-là
+  default_language   text NOT NULL DEFAULT 'fr',     -- une de `languages`, donc une au moins
   -- Durées de « Mettre en pause », en heures (migration 0168, P2-T40a), avec leur propre version. Toujours une valeur.
   pauses_version     bigint NOT NULL DEFAULT 0,
   pause_usual_hours  integer NOT NULL DEFAULT 24,    -- touche z, 1 à 2 160

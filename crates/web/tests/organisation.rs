@@ -574,3 +574,148 @@ async fn ac_p2_t40_zone_saved_or_explained() -> R {
     assert!(old.contains("<option value=\"Europe/Ancienne\" selected>Europe/Ancienne</option>"), "{old}");
     Ok(())
 }
+
+const LANGUAGES: &str = "/admin/organisation/languages";
+
+/// Une page lue avec ce cookie et cet `Accept-Language`.
+async fn read_in(app: &Router, path: &str, cookie: &str, browser: &str) -> R<(StatusCode, String)> {
+    let request = Request::get(path).header("x-waqf-client-ip", "192.0.2.7").header(header::COOKIE, cookie);
+    let (status, _, html) = send(app, request.header(header::ACCEPT_LANGUAGE, browser).body(Body::empty())?).await?;
+    Ok((status, html))
+}
+
+/// Un enregistrement recharge toute la page (menu du profil compris), qui le dit au retour.
+async fn save_languages(app: &Router, who: &str, version: &str, codes: &[&str], default: &str) -> R<String> {
+    let mut form = vec![("languages_version", version), ("default_language", default)];
+    form.extend(codes.iter().map(|code| ("language", *code)));
+    let form = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(form).finish();
+    let (status, headers, html) =
+        post_to(app, LANGUAGES, "/login", who, "application/x-www-form-urlencoded", form).await?;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let back = headers.get("hx-redirect").ok_or("pas de retour")?.to_str()?;
+    assert_eq!(back, "/admin/organisation?saved=1");
+    Ok(get(app, back, who).await?.2)
+}
+
+/// Une langue que l'organisation ne propose pas n'est ni montrée ni choisie, au public comme à l'équipe.
+#[tokio::test]
+async fn ac_p2_t41_unused_language_never_offered() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let from = EmailAddress::parse("support@example.org")?;
+    let form = ContactForm::new(Vec::new(), DisposableDomains::default(), Difficulty::default(), from, None);
+    let app = web::router_with_bot(settings()?, pool.clone(), clock()?, Some(form), (web::BotSource::Example, None))?;
+    let admin = account(&pool, "admin", 1).await?;
+    assert_eq!(post(&app, &admin, &filled("0", &[])).await?.0, StatusCode::OK);
+    let agent = account(&pool, "agent", 2).await?;
+    let script = async || -> R<String> { Ok(read_in(&app, "/w/v1/button.js", "", "").await?.1) };
+    let choices = |html: &str| ["fr", "ar", "en"].map(|l| html.contains(&format!(r#"name="value" value="{l}""#)));
+    assert!(script().await?.contains(r#"const offered = ["fr", "ar", "en"];"#));
+    assert_eq!(choices(&read_in(&app, "/inbox", &agent, "ar").await?.1), [true; 3]);
+
+    let english = format!("{admin}; __Host-waqf-lang=en");
+    let html = save_languages(&app, &english, "0", &["ar", "en"], "ar").await?;
+    let part = html.split_once(r#"<section id="langues">"#).ok_or("partie")?.1;
+    assert!(part.split("</section>").next().is_some_and(|part| part.contains(r#"<p role="status""#)), "{part}");
+
+    // Chaque page suit le navigateur parmi les langues proposées, sinon celle par défaut ; ni cookie ni adresse n'y échappent.
+    let french = format!("{agent}; __Host-waqf-lang=fr");
+    for path in ["/login", "/w/v1/home", "/w/v1/form", "/w/v1/form?lang=fr", "/demo", "/inbox"] {
+        for (browser, lang) in [("fr", "ar"), ("fr, en", "en"), ("de", "ar"), ("", "ar")] {
+            let who = if path == "/inbox" { french.as_str() } else { "__Host-waqf-lang=fr" };
+            let (_, html) = read_in(&app, path, who, browser).await?;
+            assert!(html.contains(&format!(r#"<html lang="{lang}""#)), "{path} {browser}");
+            // Le filtre de la file garde la langue des demandes.
+            let shown = path != "/inbox" && html.contains("Français");
+            assert!(!shown && !html.contains(r#"hreflang="fr""#), "{path} {browser}");
+        }
+    }
+    assert_eq!(choices(&read_in(&app, "/inbox", &agent, "en").await?.1), [false, true, true]);
+    assert!(script().await?.contains(r#"const offered = ["ar", "en"];"#));
+    let policy = read_in(&app, "/privacy/en", "", "").await?.1;
+    assert!(policy.contains(r#"href="/privacy/ar""#) && !policy.contains(r#"href="/privacy/fr""#), "{policy}");
+    // Le bot garde ses langues : la sienne se choisit toujours.
+    let bot = read_in(&app, "/w/v1/bot?lang=fr", "", "en").await?.1;
+    assert!(bot.contains(r#"<html lang="fr""#) && bot.contains(r#"hreflang="ar""#), "{bot}");
+    assert!(read_in(&app, "/w/v1/bot?lang=xx", "", "en").await?.1.contains(r#"<html lang="en""#));
+    // Un lien déjà donné mène toujours à la politique.
+    assert_eq!(read_in(&app, "/privacy/fr", "", "").await?.0, StatusCode::OK);
+    let choose = async |code| {
+        Ok::<_, Box<dyn std::error::Error>>(
+            post_form(&app, "/preferences/language", &agent, &[("value", code)]).await?.0,
+        )
+    };
+    assert_eq!((choose("fr").await?, choose("en").await?), (StatusCode::BAD_REQUEST, StatusCode::OK));
+
+    // Une seule langue : plus de choix à faire.
+    save_languages(&app, &english, "1", &["en"], "en").await?;
+    let inbox = read_in(&app, "/inbox", &french, "fr").await?.1;
+    assert!(!inbox.contains("/preferences/language") && !inbox.contains("profile-language"), "{inbox}");
+    assert!(script().await?.contains(r#"const offered = ["en"];"#));
+    for path in ["/w/v1/home", "/w/v1/form", "/demo", "/privacy/en"] {
+        assert!(!read_in(&app, path, "", "fr").await?.1.contains("hreflang="), "{path}");
+    }
+    // À une adresse d'avant, la seule langue proposée reste au choix.
+    assert!(read_in(&app, "/privacy/fr", "", "").await?.1.contains(r#"href="/privacy/en""#));
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t41_languages_saved_or_explained() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let form = |version: &'static str, codes: &[&'static str], default: &'static str| {
+        let mut form = vec![("languages_version", version), ("default_language", default)];
+        form.extend(codes.iter().map(|code| ("language", *code)));
+        form
+    };
+    let part = |html: &str| -> R<String> {
+        let part = html.split_once(r#"<section id="langues">"#).and_then(|(_, rest)| rest.split_once("</section>"));
+        Ok(part.ok_or("partie")?.0.to_owned())
+    };
+    let checked = |part: &str| part.matches(" checked").count();
+    let agent = account(&pool, "agent", 1).await?;
+    assert_eq!(post_form(&app, LANGUAGES, &agent, &form("0", &["fr"], "fr")).await?.0, StatusCode::NOT_FOUND);
+    let account = account(&pool, "admin", 2).await?;
+    let admin = format!("{account}; __Host-waqf-lang=fr");
+    let first = part(&get(&app, PAGE, &admin).await?.2)?;
+    assert_eq!(checked(&first), 3);
+    assert!(first.contains(r#"<option value="fr" lang="fr" selected>Français</option>"#), "{first}");
+
+    for (codes, default, said, marked) in [
+        (&[][..], "fr", "gardez au moins une langue", 3),
+        (&["ar", "en"], "fr", "la langue par défaut doit être cochée", 1),
+        (&["fr", "de"], "fr", "la langue par défaut doit être cochée", 1),
+        (&["fr"], "", "la langue par défaut doit être cochée", 1),
+        (&["fr", "ar", "en", "de"], "fr", "la langue par défaut doit être cochée", 1),
+    ] {
+        let (status, html) = post_form(&app, LANGUAGES, &admin, &form("0", codes, default)).await?;
+        let refused = part(&html)?;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{codes:?}");
+        assert!(refused.contains(said), "{codes:?} {refused}");
+        assert_eq!(refused.matches(r#"aria-invalid="true""#).count(), marked, "{refused}");
+        assert_eq!(refused.matches("reglage-erreur-langues").count(), 2, "le champ dit son erreur : {refused}");
+        assert_eq!(checked(&refused), codes.iter().filter(|code| **code != "de").count(), "la saisie reste");
+    }
+    // Sans version lisible, ou déjà changée par un collègue : rien ne s'enregistre.
+    let unseen = [("language", "fr"), ("default_language", "fr")];
+    assert_eq!(post_form(&app, LANGUAGES, &admin, &unseen).await?.0, StatusCode::CONFLICT);
+    let saved = part(&save_languages(&app, &admin, "0", &["en", "fr"], "en").await?)?;
+    assert_eq!(checked(&saved), 2);
+    assert!(saved.contains(r#"value="en" lang="en" selected"#) && saved.contains("Réglages enregistrés."), "{saved}");
+    let again = post_form(&app, LANGUAGES, &admin, &form("1", &["fr", "en"], "en")).await?;
+    assert!(part(&again.1)?.contains("Aucun changement"));
+    assert_eq!(post_form(&app, LANGUAGES, &admin, &form("0", &["fr"], "fr")).await?.0, StatusCode::CONFLICT);
+    let hub = get(&app, "/admin", &admin).await?.2;
+    assert!(hub.contains("Français · English"), "{hub}");
+    let line: String = sqlx::query_scalar(
+        "SELECT details::text FROM audit.audit_log WHERE action = 'settings.changed' ORDER BY seq DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(line, r#"{"setting": "languages"}"#);
+    for language in ["en", "ar"] {
+        let html = get(&app, PAGE, &format!("{account}; __Host-waqf-lang={language}")).await?.2;
+        assert!(!html.contains("org-language"), "{language}");
+    }
+    Ok(())
+}

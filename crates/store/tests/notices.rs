@@ -413,3 +413,24 @@ async fn ac_p2_t38_notices_use_the_send_login() -> R {
     assert_eq!(login().await?, own("apikey", "mailbox-send"));
     Ok(())
 }
+
+/// P2-T41 : l'email parle la langue du compte si elle est proposée, sinon celle par défaut de l'organisation.
+#[tokio::test]
+async fn ac_p2_t41_unused_language_never_in_a_notice() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sqlx::query("UPDATE service_settings SET languages = '{ar,en}', default_language = 'en'").execute(&pool).await?;
+    let manager = can_manage_team(&testkit::active_principal(id(ADMIN)?, Role::Admin)?)?;
+    team::set_role(&mut *app(&pool).await?, &manager, id(AGENT)?, Role::Viewer, at(NOW)?).await?;
+    let languages = |claimed: Vec<ClaimedNotice>| {
+        let mut all: Vec<_> = claimed.into_iter().map(|c| (c.to, c.locale)).collect();
+        all.sort();
+        all.into_iter().map(|(_, locale)| locale).collect::<Vec<_>>()
+    };
+    assert_eq!(languages(drain(&pool, NOW + 1).await?), ["en", "ar", "en"], "admin, agent, propriétaire");
+
+    sqlx::query("UPDATE service_settings SET languages = '{fr}', default_language = 'fr'").execute(&pool).await?;
+    team::set_role(&mut *app(&pool).await?, &manager, id(AGENT)?, Role::Agent, at(NOW + 10)?).await?;
+    assert_eq!(languages(drain(&pool, NOW + 11).await?), ["fr", "fr", "fr"]);
+    Ok(())
+}

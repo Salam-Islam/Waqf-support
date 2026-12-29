@@ -31,7 +31,7 @@ use tokio::sync::Mutex;
 use tracing::Instrument;
 
 use crate::bot_cards::{self, Card, Cards};
-use crate::contact_page::{Form, asked_language};
+use crate::contact_page::{Form, asked_language, language_codes};
 use crate::frame::OwnPolicy;
 use crate::help_media::Peer;
 use crate::{AppState, assets, i18n, no_store, render};
@@ -367,6 +367,9 @@ pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: Heade
         return form;
     }
     let Some(bot) = today(&state, source).await else { return form };
+    // Le parcours a ses langues : celle qu'il sert se choisit, même si l'organisation ne la propose pas ailleurs (P2-T41).
+    let served = language_codes(&uri).find(|code| bot.speaks(code));
+    let tr = served.map_or(tr, |code| state.i18n.of_address(&code));
     let languages = offered(&state.i18n, &asked, |code| bot.speaks(code));
     let Ok(locale) = Locale::parse(tr.lang()) else { return form };
     let visit = Visit { channel: asked.channel, page: asked.page.clone(), locale };

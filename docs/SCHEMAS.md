@@ -880,6 +880,9 @@ erDiagram
     int notice_keep_hours
     bigint zone_version
     text time_zone
+    bigint languages_version
+    text[] languages
+    text default_language
     bigint pauses_version
     int pause_usual_hours
     int pause_2_hours

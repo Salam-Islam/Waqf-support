@@ -3,7 +3,8 @@
 //! catalogue (P3-T3c2). Le script
 //! `waqf-formulaire.js` calcule la preuve et envoie ; `contact_form` décide de tout. Sans script, la page dit où écrire.
 
-use std::sync::{Arc, LazyLock};
+use std::borrow::Cow;
+use std::sync::Arc;
 
 use askama::Template;
 use axum::extract::State;
@@ -12,6 +13,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use domain::catalogue::CatalogueKind;
 use domain::inbox::neutralize_bidi;
+use domain::languages::Languages;
 use domain::limits;
 use store::catalogue;
 
@@ -122,7 +124,7 @@ pub(crate) async fn demo(State(state): State<AppState>, uri: Uri, headers: Heade
     response
 }
 
-/// `?lang=` (le site qui montre la page, ou le choix de la personne), sinon la langue du navigateur.
+/// `?lang=` proposée par l'organisation (le site qui montre la page, ou le choix de la personne), sinon la langue du navigateur.
 pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
     let Some(desk) = state.desk() else { return StatusCode::NOT_FOUND.into_response() };
     let tr = asked_language(&state, &uri, &headers);
@@ -241,17 +243,32 @@ async fn home_entries(state: &AppState, lang: &str) -> Result<Arc<HomeEntries>, 
 }
 
 pub(crate) fn asked_language<'a>(state: &'a AppState, uri: &Uri, headers: &HeaderMap) -> i18n::Tr<'a> {
+    let asked = language_codes(uri).find_map(|code| state.i18n.offered(&code));
+    asked.unwrap_or_else(|| state.i18n.negotiate_browser(headers))
+}
+
+/// Les langues demandées par `?lang=`, dans l'ordre.
+pub(crate) fn language_codes(uri: &Uri) -> impl Iterator<Item = Cow<'_, str>> {
     let query = url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes());
-    let asked = query.filter(|(name, _)| name == "lang").find_map(|(_, code)| i18n::shipped(&code));
-    asked.map_or_else(|| state.i18n.negotiate_browser(headers), |code| state.i18n.of_address(code))
+    query.filter(|(name, _)| name == "lang").map(|(_, code)| code)
 }
 
 /// Script du bouton à poser sur un site (P3-T2b).
 const BUTTON: &str = include_str!("../static/waqf-bouton.js");
 
-/// Le bouton ne dit la page visitée que si un bot peut s'en servir pour choisir son parcours (P5-T4c).
-static BUTTON_WITH_PAGE: LazyLock<String> =
-    LazyLock::new(|| BUTTON.replacen("const saysPage = false;", "const saysPage = true;", 1));
+/// Le bouton ne dit la page visitée que si un bot peut s'en servir pour choisir son parcours (P5-T4c), et ne parle que les
+/// langues proposées (P2-T41), celle par défaut en premier.
+fn button_script(says_page: bool, languages: &Languages) -> String {
+    let default = languages.default_code();
+    let others = languages.codes().into_iter().filter(|code| *code != default);
+    let offered: Vec<_> = std::iter::once(default).chain(others).map(|code| format!("\"{code}\"")).collect();
+    let script = BUTTON.replacen(
+        r#"const offered = ["fr", "ar", "en"];"#,
+        &format!("const offered = [{}];", offered.join(", ")),
+        1,
+    );
+    if says_page { script.replacen("const saysPage = false;", "const saysPage = true;", 1) } else { script }
+}
 
 /// Marque la seule réponse qu'un autre site peut charger : `security_headers` y ouvre `Cross-Origin-Resource-Policy`.
 #[derive(Debug, Clone, Copy)]
@@ -264,7 +281,7 @@ pub(crate) async fn button(State(state): State<AppState>) -> Response {
         return StatusCode::NOT_FOUND.into_response();
     }
     let headers = [(CONTENT_TYPE, "text/javascript; charset=utf-8"), (CACHE_CONTROL, "public, max-age=300")];
-    let mut response = (headers, if state.bot.is_some() { BUTTON_WITH_PAGE.as_str() } else { BUTTON }).into_response();
+    let mut response = (headers, button_script(state.bot.is_some(), &state.service.languages())).into_response();
     response.extensions_mut().insert(ForOtherSites);
     response
 }

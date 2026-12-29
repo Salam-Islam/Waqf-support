@@ -1,4 +1,5 @@
-//! Choix de la langue de l'interface par l'agent (P1-T20d) : `POST /preferences/language`, valeur `fr`, `ar` ou `en`.
+//! Choix de la langue de l'interface par l'agent (P1-T20d) : `POST /preferences/language`, valeur : une langue proposée par
+//! l'organisation (P2-T41).
 //! Le choix vit dans un cookie du navigateur (`__Host-waqf-lang`, un an), lu avant `Accept-Language` ; aucune donnée
 //! personnelle, rien en base. Le retour se fait sur la page de l'application d'où vient la demande.
 //!
@@ -22,7 +23,7 @@ use domain::quiet_hours::{DailyDigest, QuietHours, QuietHoursError, Schedule};
 use domain::routing::Availability;
 
 use crate::AppState;
-use crate::i18n::{LANGUAGE_COOKIE, shipped};
+use crate::i18n::LANGUAGE_COOKIE;
 use crate::session::Signed;
 
 /// Un an, en secondes.
@@ -73,8 +74,8 @@ pub(crate) async fn availability(
     }
 }
 
-pub(crate) async fn language(headers: HeaderMap, form: Bytes) -> Response {
-    let Some(code) = only_value(&form).as_deref().and_then(shipped) else {
+pub(crate) async fn language(State(state): State<AppState>, headers: HeaderMap, form: Bytes) -> Response {
+    let Some(code) = only_value(&form).as_deref().and_then(|code| state.service.languages().find(code)) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
     let cookie =
