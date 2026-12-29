@@ -871,6 +871,7 @@ fn build(
         .route("/admin/sending", get(admin_sending::page).post(admin_sending::save))
         .route("/admin/settings/signature", post(admin_settings::save_signature))
         .route("/admin/settings/routing", post(admin_settings::save_routing))
+        .route("/admin/settings/reminders", post(admin_settings::save_reminders))
         .route("/admin/settings/bot-review", post(admin_settings::save_bot_review))
         .route("/admin/routing", get(admin_routing::page))
         .route("/admin/routing/rules/new", get(admin_rules::new_page))

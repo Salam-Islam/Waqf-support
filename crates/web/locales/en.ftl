@@ -808,9 +808,10 @@ kb-state-archived = Archived
 kb-late = Needs updating
 kb-review-due = To review
 kb-review-count = { $v ->
-    [one] 1 article to review: published and not reviewed for six months.
-   *[other] { $v } articles to review: published and not reviewed for six months.
+    [one] 1 article to review.
+   *[other] { $v } articles to review.
 }
+kb-review-why = Published, with no review for { $v } or more.
 kb-late-count = { $v ->
     [one] 1 translation needs updating.
    *[other] { $v } translations need updating.
@@ -1351,6 +1352,12 @@ routing-trial-chance = No rule fits: the request would go at random to someone w
 routing-trial-rule = Rule that decides
 routing-trial-part = Rule that decides for its share, the rest going by chance
 routing-trial-absent = By chance, as nobody is available for the rule
+settings-reminders = Reminders and thresholds
+settings-reminders-help = These reminders remove nothing from the site or the bot: they tell the team what is due for a look. Empty review field: no reminder, ever. Keep the threshold shorter than your response targets, or every open request would be “Due soon”.
+setting-sla_soon_hours = Mark a request “Due soon” before its deadline (hours)
+setting-article_review_days = Review a published article after (days)
+setting-answer_review_days = Review a saved reply used by the bot after (days)
+setting-translation_late_days = Flag a bot translation that has been late for more than (days)
 settings-signature = Reply signature
 settings-signature-help = Shown under the agent's name, instead of the tool's name. Plain text, up to 4 lines and 300 characters. Empty field: the tool's name. Other languages use English. Replies already sent or waiting keep their signature.
 settings-signature-save = Save signature
@@ -2299,10 +2306,13 @@ bot-review-menu = Bot review: { $v }
 bot-review-setting-help = Going through “To do” regularly keeps the bot up to date. The page reminds you when a review is due. Leave empty to never be reminded.
 setting-bot_review_days = Review the bot every (days)
 bot-todo-late = Translations to update
-bot-todo-late-long = Over 14 days
+bot-todo-late-long = { $v ->
+    [one] Over { $v } day
+   *[other] Over { $v } days
+}
 bot-todo-late-since = original text changed on
 bot-todo-stale = Answers to review
-bot-todo-stale-help = Not checked for six months. If the text is still right, “Mark as checked” is enough.
+bot-todo-stale-help = Not checked for more than { $v }. If the text is still right, “Mark as checked” is enough.
 bot-report-outcome-fixed = Fixed
 bot-report-outcome-up-to-date = Dismissed: already up to date
 bot-report-outcome-duplicate = Dismissed: already reported

@@ -196,7 +196,6 @@ fn ac_p2_t4_sla_limits_match_spec() {
     assert_eq!(limits::SLA_FIRST_RESPONSE_DEFAULT, std::time::Duration::from_hours(24));
     assert_eq!(limits::SLA_RESOLUTION_DEFAULT, std::time::Duration::from_hours(72));
     assert_eq!(limits::SLA_TARGET_MAX_HOURS, 8_760);
-    assert_eq!(limits::SLA_SOON_WITHIN, std::time::Duration::from_hours(4));
     assert_eq!(limits::AUTO_RESOLVE_MIN_HOURS, 24);
     assert_eq!(limits::AUTO_CLOSE_MIN_HOURS, 168);
     assert_eq!(limits::AUTO_DELAY_MAX_HOURS, 8_760);
@@ -388,10 +387,6 @@ fn ac_p4_t2c_feedback_limits_match_brief() {
     assert_eq!(limits::BOT_FIGURES_VERSIONS_MAX, 1_000);
     assert_eq!(limits::BOT_COUNT_KEEP, hour * 24 * 757, "25 mois au plus");
     assert_eq!((limits::BOT_LIST_ENTRIES_MAX, limits::BOT_LIST_NEARLY_FULL), (50_000, 45_000));
-    assert_eq!(
-        (limits::BOT_TRANSLATION_LATE_AFTER, limits::BOT_ANSWER_REVIEW_AFTER),
-        (hour * 24 * 14, hour * 24 * 183)
-    );
     assert_eq!((limits::BOT_LIST_EMAIL_KEEP, limits::BOT_LIST_SETTLED_KEEP), (hour * 24 * 731, hour * 24 * 1_096));
     assert_eq!(limits::ARTICLE_FEEDBACK_KEEP, hour * 24 * 180);
 }

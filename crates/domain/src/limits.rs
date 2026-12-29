@@ -221,8 +221,6 @@ pub const SLA_FIRST_RESPONSE_DEFAULT: Duration = Duration::from_hours(24);
 pub const SLA_RESOLUTION_DEFAULT: Duration = Duration::from_hours(72);
 /// Un objectif réglé va de 1 h à `SLA_TARGET_MAX_HOURS` (un an).
 pub const SLA_TARGET_MAX_HOURS: u32 = 8_760;
-/// Une demande est « bientôt en retard » quand sa prochaine échéance tombe dans cet intervalle.
-pub const SLA_SOON_WITHIN: Duration = Duration::from_hours(4);
 /// Avis « délai proche » à l'agent assigné (P2-T12a) : quand il reste un quart du délai de la politique…
 pub const SLA_WARNING_DIVISOR: u32 = 4;
 /// … et jamais moins de ce temps.
@@ -1074,9 +1072,6 @@ pub const BOT_REPORT_SETTLED_KEEP: Duration = Duration::from_hours(366 * 24);
 /// Retards auxquels la revue du bot est rappelée (P5-T8b3b), et délai où une deuxième « revue faite » ne compte pas.
 pub const BOT_REVIEW_REMINDERS: [Duration; 2] = [Duration::from_hours(7 * 24), Duration::from_hours(14 * 24)];
 pub const BOT_REVIEW_ONCE: Duration = Duration::from_hours(1);
-/// « À faire » (BOT §13) : une traduction en retard depuis plus longtemps est dite telle, et une réponse du bot se relit tous les six mois.
-pub const BOT_TRANSLATION_LATE_AFTER: Duration = Duration::from_hours(14 * 24);
-pub const BOT_ANSWER_REVIEW_AFTER: Duration = Duration::from_hours(183 * 24);
 /// Chiffres du bot (P5-T8a, BOT §11) : événements d'un envoi, son corps, envois par IP et par réseau par `WIDGET_RATE_WINDOW` (une
 /// visite en fait un à trois ; une mosquée ou un opérateur mobile partage une adresse).
 pub const BOT_EVENTS_MAX: usize = 20;
@@ -1196,10 +1191,8 @@ pub const DIGEST_BATCH_MAX: u16 = 50;
 pub const QUIET_HOURS_MAX: Duration = Duration::from_hours(16);
 /// Nom de fuseau horaire (`America/Argentina/ComodRivadavia` en fait 32) ; même borne en base.
 pub const TIME_ZONE_MAX_BYTES: usize = 64;
-/// Rappel de relecture des articles (P4-T5, F-KB-3) : un article en ligne est à relire 182 jours après sa dernière
-/// relecture …
-pub const KB_REVIEW_AFTER: Duration = Duration::from_hours(182 * 24);
-/// … et tant qu'il en reste, chaque administrateur est prévenu au plus une fois par période de 30 jours.
+/// Rappel de relecture des articles (P4-T5, F-KB-3) : tant qu'il en reste à relire (délai réglé,
+/// `service_settings::Reminders`), chaque administrateur est prévenu au plus une fois par période de 30 jours.
 pub const KB_REVIEW_REMINDER_EVERY: Duration = Duration::from_hours(30 * 24);
 /// Annonces d'équipe (P5-T14e1a) : lignes closes ou abandonnées au plus, de chaque sorte, par balayage.
 pub const NOTICE_SWEEP_MAX: u32 = 100;

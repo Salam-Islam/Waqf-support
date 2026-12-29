@@ -1674,6 +1674,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         sla: sla_policy(&config)?,
         cancel: reply_cancel(&config)?,
         retention,
+        ..ServiceSettings::default()
     })
     .with_ground(mail_ground(&config, credentials_dir().as_deref())?);
     let help = help_center(&config)?;

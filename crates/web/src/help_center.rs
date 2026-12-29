@@ -74,6 +74,8 @@ struct ListPage<'a> {
     may_collect: bool,
     /// Pages à relire et traductions à mettre à jour parmi celles montrées.
     to_review: usize,
+    /// Le délai de relecture réglé, en toutes lettres.
+    review_after: String,
     late: usize,
     /// Lignes que la base ne rend pas lisibles, à dire.
     unreadable: usize,
@@ -141,21 +143,21 @@ pub(crate) fn page_row(tr: &i18n::Tr<'_>, id: ArticleId, lang: &str, state: Arti
     }
 }
 
-fn line(tr: &i18n::Tr<'_>, pages: &[&Listed], now: Timestamp) -> Option<Line> {
+fn line(tr: &i18n::Tr<'_>, pages: &[&Listed], due: Option<Timestamp>) -> Option<Line> {
     let row = |page: &&Listed| PageRow {
-        review: review_due(page.state, page.last_reviewed_at, now),
+        review: review_due(page.state, page.last_reviewed_at, due),
         ..page_row(tr, page.id, page.locale.as_str(), page.state, page.link)
     };
     let name = title_in(tr, pages.iter().map(|page| (&page.locale, &page.title)))?;
     Some(Line { name, pages: pages.iter().map(row).collect() })
 }
 
-/// Les collections qui ont un article lisible, dans leur ordre ; `articles` arrive groupé par article.
-fn shelves(tr: &i18n::Tr<'_>, collections: &[Collection], articles: &[Listed], now: Timestamp) -> Vec<Shelf> {
+/// Les collections qui ont un article lisible, dans leur ordre ; `due` : voir `review_due` ; `articles` arrive groupé par article.
+fn shelves(tr: &i18n::Tr<'_>, collections: &[Collection], articles: &[Listed], due: Option<Timestamp>) -> Vec<Shelf> {
     let shelf = |collection: &Collection| {
         let own: Vec<&Listed> = articles.iter().filter(|a| a.collection == collection.id).collect();
         let lines: Vec<Line> =
-            own.chunk_by(|a, b| original(a) == original(b)).filter_map(|pages| line(tr, pages, now)).collect();
+            own.chunk_by(|a, b| original(a) == original(b)).filter_map(|pages| line(tr, pages, due)).collect();
         Some(Shelf { name: collection_title(tr, collection)?, lines }).filter(|shelf| !shelf.lines.is_empty())
     };
     collections.iter().filter_map(shelf).collect()
@@ -173,15 +175,17 @@ pub(crate) async fn page(State(state): State<AppState>, editor: Editor, headers:
         Err(error) => return internal(&error),
     };
     with_nav(&state, &headers, &editor.principal, "/kb", |tr, csrf_token, nav| {
-        let shelves = shelves(&tr, &collections, &articles, state.clock.now());
+        let reminders = state.service.get().reminders;
+        let shelves = shelves(&tr, &collections, &articles, reminders.articles_due(state.clock.now()));
         let pages = || shelves.iter().flat_map(|shelf| &shelf.lines).flat_map(|line| &line.pages);
         let to_review = pages().filter(|page| page.review).count();
+        let review_after = tr.with("settings-days", reminders.article_days());
         let late = pages().filter(|page| page.note == Some("kb-late")).count();
         // Un article dont la collection manque ou ne se lit pas n'a pas de place : il est compté, jamais tu.
         let placed: usize = shelves.iter().flat_map(|shelf| &shelf.lines).map(|line| line.pages.len()).sum();
         let unreadable = unreadable + articles.len().saturating_sub(placed);
         let may_collect = editor.publish.is_some();
-        render(&ListPage { tr, nav, csrf_token, shelves, may_collect, to_review, late, unreadable })
+        render(&ListPage { tr, nav, csrf_token, shelves, may_collect, to_review, review_after, late, unreadable })
     })
     .await
 }

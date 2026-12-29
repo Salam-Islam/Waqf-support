@@ -808,9 +808,10 @@ kb-state-archived = Archivé
 kb-late = À mettre à jour
 kb-review-due = À relire
 kb-review-count = { $v ->
-    [one] 1 article à relire : en ligne et pas relu depuis six mois.
-   *[other] { $v } articles à relire : en ligne et pas relus depuis six mois.
+    [one] 1 article à relire.
+   *[other] { $v } articles à relire.
 }
+kb-review-why = En ligne, sans relecture depuis { $v } ou plus.
 kb-late-count = { $v ->
     [one] 1 traduction à mettre à jour.
    *[other] { $v } traductions à mettre à jour.
@@ -1351,6 +1352,12 @@ routing-trial-chance = Aucune règle ne convient : la demande irait au hasard à
 routing-trial-rule = Règle qui décide
 routing-trial-part = Règle qui décide pour sa part, le reste allant au hasard
 routing-trial-absent = Au hasard, car personne n'est présent pour la règle
+settings-reminders = Rappels et seuils
+settings-reminders-help = Ces rappels ne retirent rien du site ni du bot : ils disent à l'équipe ce qu'il est temps de regarder. Champ de relecture vide : jamais de rappel. Gardez le seuil plus court que vos objectifs de réponse, sinon toutes les demandes ouvertes seraient « Bientôt en retard ».
+setting-sla_soon_hours = Marquer une demande « Bientôt en retard » avant l'échéance (heures)
+setting-article_review_days = Relire un article en ligne au bout de (jours)
+setting-answer_review_days = Relire une réponse type citée par le bot au bout de (jours)
+setting-translation_late_days = Signaler une traduction du bot en retard depuis plus de (jours)
 settings-signature = Signature des réponses
 settings-signature-help = Affichée sous le nom de l'agent, à la place du nom de l'outil. Texte simple, 4 lignes et 300 caractères au plus. Champ vide : le nom de l'outil. Les autres langues prennent l'anglais. Les réponses déjà envoyées ou en attente gardent leur signature.
 settings-signature-save = Enregistrer la signature
@@ -2299,10 +2306,13 @@ bot-review-menu = Revue du bot : { $v }
 bot-review-setting-help = Relire régulièrement « À faire » évite que le bot vieillisse. La page rappelle la revue quand son tour vient. Laissez vide pour ne jamais la rappeler.
 setting-bot_review_days = Revoir le bot tous les (jours)
 bot-todo-late = Traductions à mettre à jour
-bot-todo-late-long = Plus de 14 jours
+bot-todo-late-long = { $v ->
+    [one] Plus de { $v } jour
+   *[other] Plus de { $v } jours
+}
 bot-todo-late-since = texte d’origine modifié le
 bot-todo-stale = Réponses à relire
-bot-todo-stale-help = Pas vérifiées depuis six mois. Si le texte est toujours juste, « Marquer vérifiée » suffit.
+bot-todo-stale-help = Pas vérifiées depuis plus de { $v }. Si le texte est toujours juste, « Marquer vérifiée » suffit.
 bot-report-outcome-fixed = Corrigé
 bot-report-outcome-up-to-date = Écarté : déjà à jour
 bot-report-outcome-duplicate = Écarté : déjà signalé

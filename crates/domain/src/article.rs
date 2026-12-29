@@ -227,11 +227,11 @@ impl fmt::Debug for ArticleText {
     }
 }
 
-/// L'article est à relire (F-KB-3) : le public le lit et sa dernière relecture a `limits::KB_REVIEW_AFTER` ou plus.
+/// L'article est à relire (F-KB-3) : le public le lit et sa dernière relecture date de `due` ou d'avant
+/// (`service_settings::Reminders::articles_due` ; `None` : aucun rappel).
 #[must_use]
-pub fn review_due(state: ArticleState, last_reviewed_at: Option<Timestamp>, now: Timestamp) -> bool {
-    let old = |seen| now.duration_since(seen).is_some_and(|age| age >= limits::KB_REVIEW_AFTER);
-    state.live().is_some() && last_reviewed_at.is_some_and(old)
+pub fn review_due(state: ArticleState, last_reviewed_at: Option<Timestamp>, due: Option<Timestamp>) -> bool {
+    state.live().is_some() && last_reviewed_at.zip(due).is_some_and(|(seen, due)| seen <= due)
 }
 
 /// Morceau d'adresse d'un article ou d'une collection (`/{lang}/{collection}/{slug}`, F-HC-1) : minuscules ASCII,
