@@ -22,13 +22,17 @@ const ORIGIN: &str = "https://support.example.org";
 const NOW: i64 = 1_796_000_000_000_000;
 
 /// Routes servies sans session, et rien d'autre. En ajouter une se décide (SECURITY §3), une par une.
-const PUBLIC: [&str; 36] = [
+const PUBLIC: [&str; 39] = [
     "GET /",
     // Démonstration du site d'essai (P5-T4d) : 404 sans le bot d'exemple, comme ici.
     "GET /demo",
     "GET /healthz",
     "GET /invitation/{token}",
     "GET /login",
+    // L'outil installé sur un téléphone (P2-T12c) : ne dépendent que de la langue.
+    "GET /manifest.webmanifest",
+    "GET /offline",
+    "GET /sw.js",
     // Centre d'aide public (P4-T2a) : 404 tant que `help_center = "off"`, comme ici.
     "GET /media/{id}",
     // Politique de confidentialité (P2-T34) : 404 tant que l'association n'est pas remplie.
@@ -240,12 +244,19 @@ async fn ac_p2_t21_login_brings_back_to_the_page() -> R<()> {
     let back = "/login?next=%2Fc%2FWS-7%3Fview%3Dopen%26tag%3Da".to_owned();
     assert_eq!(location("/c/WS-7?view=open&tag=a", &[]).await?, (303, back.clone()));
     assert_eq!(location("/c/WS-7?view=open&tag=a", &[("Sec-Fetch-Dest", "document")]).await?, (303, back.clone()));
+    // Outil installé (P2-T12c) : le service worker refait la demande de la page, et sa copie perd sa destination, pas son mode.
+    let relayed = [("Sec-Fetch-Dest", "empty"), ("Sec-Fetch-Mode", "navigate")];
+    assert_eq!(location("/c/WS-7?view=open&tag=a", &relayed).await?, (303, back.clone()));
     let long = format!("/search?q={}", "a".repeat(domain::limits::LOGIN_NEXT_MAX_BYTES));
     assert_eq!(location(&long, &[]).await?, (303, "/login".to_owned()), "adresse trop longue : l'accueil");
 
     // Un script, un cadre ou une image ne suit pas la connexion.
     for dest in ["empty", "iframe", "image", "eventsource"] {
         assert_eq!(location("/c/WS-7", &[("Sec-Fetch-Dest", dest)]).await?, (401, String::new()), "{dest}");
+    }
+    for (dest, mode) in [("iframe", "navigate"), ("empty", "cors")] {
+        let headers = [("Sec-Fetch-Dest", dest), ("Sec-Fetch-Mode", mode)];
+        assert_eq!(location("/c/WS-7", &headers).await?, (401, String::new()), "{dest} {mode}");
     }
 
     // Geste htmx : on revient à la page où était l'agent, jamais ailleurs.

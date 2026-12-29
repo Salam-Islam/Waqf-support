@@ -8,8 +8,13 @@
   function refuse() {
     throw new Error("waqf-htmx : évaluation de code désactivée");
   }
-  const rules = { createHTML: (html) => html, createScript: () => "" };
+  // Seule adresse de script admise : celle du service worker (P2-T12c), quoi qu'on demande.
+  const rules = { createHTML: (html) => html, createScript: () => "", createScriptURL: () => "/sw.js" };
   const policy = window.trustedTypes ? window.trustedTypes.createPolicy("htmx", rules) : rules;
+  // Page « pas de connexion » et fichiers gardés (P2-T12c). Un refus (navigation privée, réglage) ne change rien à l'outil.
+  if ("serviceWorker" in navigator) {
+    addEventListener("load", () => navigator.serviceWorker.register(policy.createScriptURL("/sw.js")).catch(() => {}));
+  }
   htmx.registerExtension("waqf-htmx", {
     init: (api) => api.initSecurity(policy, refuse, refuse),
     htmx_config_request: (_elt, detail) => {

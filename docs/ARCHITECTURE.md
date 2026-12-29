@@ -338,7 +338,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 23 d�
   La langue est celle que l'agent a choisie dans le menu du profil (cookie `__Host-waqf-lang`, P1-T20d), sinon celle d'`Accept-Language` (première langue citée), sinon celle par défaut ; toujours parmi les langues que l'organisation propose (P2-T41) ; `dir="rtl"` suit `Locale::is_rtl`.
 - La feuille de style `waqf.css` est servie de la même façon (`/static/waqf.css`, empreinte SRI figée dans `web::assets`, aucun style en ligne).
 - htmx 4.0.2 est servi par l'application (`/static/`, jamais un CDN) avec une empreinte SRI figée dans `web::assets`. L'extension maison `waqf-htmx.js`
-  l'adapte à la CSP stricte : politique Trusted Types `htmx`, aucune évaluation de code (htmx 4 n'a plus `allowEval`), scripts des réponses jamais exécutés,
+  l'adapte à la CSP stricte : politique Trusted Types `htmx`, aucune évaluation de code (htmx 4 n'a plus `allowEval`), scripts des réponses jamais exécutés, seule adresse de script admise `/sw.js`,
   en-tête `HX-CSRF` ajouté à chaque requête (P0-T7c). Les styles d'indicateur de htmx sont désactivés (`includeIndicatorCSS: false`).
 
 ### Routes principales (cible)
@@ -413,6 +413,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 23 d�
 | GET | `/{lang}/search?q=` | public, 404 si le centre d'aide est éteint ou sans article en ligne dans la langue | Recherche : tous les mots (100 caractères au plus), 20 réponses au plus, titres d'abord ; même limite que les pages, 2 recherches à la fois ; `no-store`, jamais référencée, mots jamais au journal | **Existe** (P4-T2b) |
 | GET/POST | `/{lang}/{collection}/{slug}/avis` | public, 404 si le centre d'aide est éteint ; envoi : même origine exigée (403), article en ligne (404) ; hors CSRF (ni cookie ni session) | Avis « Cette page vous a-t-elle aidé ? » : corps de 8 Kio au plus, 10 par heure et par IP (100 par réseau, 429), puis 303 vers un remerciement `no-store` et `noindex` | **Existe** (P4-T2c) |
 | GET | `/sitemap.xml` | public, 404 sauf si le centre d'aide est public | Accueils, collections et articles en ligne, avec leurs langues ; 8 Mio au plus, gardé 10 s en mémoire | **Existe** (P4-T2b) |
+| GET | `/manifest.webmanifest` · `/offline` · `/sw.js` | public | L'outil installé sur un téléphone (P2-T12c, `web::installable`) : manifeste, page « pas de connexion », service worker qui ne garde que cette page et ses deux feuilles de style ; sans base, sans cookie posé, `no-cache` | **Existe** |
 | GET | `/robots.txt` | public | Tout interdit sauf si le centre d'aide est public ; ne nomme aucune adresse de l'outil | **Existe** (P4-T2b) |
 | GET | `/privacy/{lang}` | public, 404 tant que `/admin/organisation` n'est pas remplie | Politique de confidentialité (FR, AR, EN), même centre d'aide éteint ; ni cookie ni script, mêmes limites que ses pages, `no-store`, `noindex` | **Existe** (P2-T34) |
 | GET | `/media/{id}` | public si une page en ligne la montre et si le centre d'aide est allumé, ou si la version en marche du bot la montre ; sinon D13 ou D10 ; sinon 404 | Copie PNG d'une image d'article ou du bot ; 600 par minute et par IP (6 000 par réseau), 8 envois à la fois pour le public dont 4 par réseau, 4 de plus pour l'aperçu de l'équipe, coupés après 30 s (503 au-delà) | **Existe** (P4-T2a1) |

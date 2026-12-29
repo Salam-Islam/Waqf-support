@@ -6,6 +6,10 @@
 <meta name="htmx-config" content='{"includeIndicatorCSS":false,"extensions":"waqf-htmx"}'>
 <meta name="csrf-token" content="{{ csrf_token }}">
 <link rel="icon" href="data:,">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/static/waqf-app-192.png">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#141D3C">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0A0F22">
 <title>{% block title %}{% endblock %}{{ tr.app_name() }}</title>
 <link rel="stylesheet" href="/static/{{ assets::FONT_STYLESHEET.name }}" integrity="{{ assets::FONT_STYLESHEET.integrity }}">
 <link rel="stylesheet" href="/static/{{ assets::STYLESHEET.name }}" integrity="{{ assets::STYLESHEET.integrity }}">
