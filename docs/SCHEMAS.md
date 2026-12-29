@@ -890,6 +890,9 @@ erDiagram
     boolean ai_on
     int ai_calls_a_day
     int ai_fresh_days
+    bigint signed_in_version
+    int signed_in_idle_hours
+    int signed_in_max_days
     bigint signature_version
     signature_text signature_fr
     signature_text signature_ar
@@ -1298,7 +1301,7 @@ du registre `contact_erasures` (déclencheur vérifié à la validation), et rie
 la rétention (P2-T8b4, 0095), elle peut marquer purgés un brut traité et reçu depuis 44 jours, et un fichier envoyé d'une demande fermée depuis 89 jours : d'autres déclencheurs refusent le reste. La fin de garde d'une pièce reçue suit la durée réglée (déclencheur `realign_attachments`, 0171) : un autre déclencheur refuse toute autre valeur, et toute valeur sur une pièce déjà purgée. D'une boîte mail, elle n'écrit que
 les curseurs de relève et le mode d'envoi (`send_mode`, P2-T10a, changé par la seule commande du serveur `mailbox-send-mode`). Avec son rôle d'écriture
 elle ne peut pas non plus le lire : la tâche `empreinte_audit` ouvre pour cela une seconde connexion, en `app_ro`.
-Fonctions qu'elle peut exécuter (`EXECUTE`, retiré à `PUBLIC`) : `audit.audit_append` (0003), `agent_invitation_acceptable` (0006), `session_usable` (0007), `search_normalize` (0062), `request_notice_useful`, `digest_requests` et `notice_still_useful` (0170, un avis de demande sert-il encore) et `conversation_sla` (0090, échéances SLA de l'inbox, P2-T4c1).
+Fonctions qu'elle peut exécuter (`EXECUTE`, retiré à `PUBLIC`) : `audit.audit_append` (0003), `agent_invitation_acceptable` (0006), `session_usable` (0007) et `session_usable_under` (0172, durées réglées), `search_normalize` (0062), `request_notice_useful`, `digest_requests` et `notice_still_useful` (0170, un avis de demande sert-il encore) et `conversation_sla` (0090, échéances SLA de l'inbox, P2-T4c1).
 
 ## 11. De la PR au serveur
 

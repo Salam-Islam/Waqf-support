@@ -1612,6 +1612,8 @@ audit-v-bot_lockout_hours = délai avant mise en ligne (heures)
 audit-v-bot_second_person = accord d'une seconde personne
 audit-v-bot_review_days = revue du bot (jours)
 audit-v-ai_drafts = brouillons de l'IA
+audit-v-signed_in_idle_hours = connexion inactive arrêtée après (heures)
+audit-v-signed_in_max_days = connexion arrêtée en tout après (jours)
 audit-v-ai_calls_a_day = appels au modèle d'IA par jour
 audit-v-ai_fresh_days = âge maximal des fiches de l'IA (jours)
 audit-v-auto_resolve_hours = résolution automatique (heures)
@@ -3027,3 +3029,17 @@ ai-note-no-policy = Aucune politique de confidentialité n’est publiée. Avant
 ai-note-other-policy-on = Votre formulaire de contact mène à une autre politique de confidentialité, publiée sur votre site : ajoutez-y l’IA avant de confirmer.
 ai-note-other-policy-off = Votre formulaire de contact mène à une autre politique de confidentialité, publiée sur votre site : pensez à la mettre à jour.
 ai-error = Les réglages de l’IA n’ont pas été enregistrés. Réessayez.
+
+# Durée des connexions (P2-T40c)
+sessions-title = Durée des connexions
+sessions-intro = Au bout de ce temps, chacun se reconnecte avec sa clé. Plus c’est court, moins un ordinateur oublié ouvert est dangereux.
+setting-signed_in_idle_hours = Arrêter une connexion inactive (heures)
+setting-signed_in_idle_hours-help = Compté depuis la dernière action de la personne.
+setting-signed_in_max_days = Arrêter toute connexion, même active (jours)
+setting-signed_in_max_days-help = Compté depuis la connexion avec la clé.
+sessions-confirm-title = Confirmer la durée des connexions
+sessions-ended = { $v ->
+    [0] Aucune connexion ouverte ne s’arrête tout de suite.
+    [one] { $v } connexion ouverte (peut-être la vôtre) s’arrête dès l’enregistrement. La personne se reconnecte avec sa clé ; un texte non envoyé peut être perdu.
+   *[other] { $v } connexions ouvertes (peut-être la vôtre aussi) s’arrêtent dès l’enregistrement. Les personnes se reconnectent avec leur clé ; un texte non envoyé peut être perdu.
+}

@@ -1615,6 +1615,8 @@ audit-v-bot_lockout_hours = delay before publishing (hours)
 audit-v-bot_second_person = second person approval
 audit-v-bot_review_days = bot review (days)
 audit-v-ai_drafts = AI drafts
+audit-v-signed_in_idle_hours = inactive sign-in ended after (hours)
+audit-v-signed_in_max_days = any sign-in ended after (days)
 audit-v-ai_calls_a_day = AI model calls per day
 audit-v-ai_fresh_days = maximum age of AI cards (days)
 audit-v-auto_resolve_hours = automatic resolution (hours)
@@ -3033,3 +3035,17 @@ ai-note-no-policy = No privacy policy is published. Before confirming, fill in t
 ai-note-other-policy-on = Your contact form links to another privacy policy, published on your site: add the AI to it before confirming.
 ai-note-other-policy-off = Your contact form links to another privacy policy, published on your site: remember to update it.
 ai-error = The AI settings were not saved. Try again.
+
+# How long sign-ins last (P2-T40c)
+sessions-title = How long sign-ins last
+sessions-intro = After this time, everyone signs in again with their passkey. The shorter it is, the safer a computer left open.
+setting-signed_in_idle_hours = End an inactive sign-in (hours)
+setting-signed_in_idle_hours-help = Counted from the person’s last action.
+setting-signed_in_max_days = End any sign-in, even an active one (days)
+setting-signed_in_max_days-help = Counted from the sign-in with the passkey.
+sessions-confirm-title = Confirm how long sign-ins last
+sessions-ended = { $v ->
+    [0] No open sign-in ends right away.
+    [one] { $v } open sign-in (maybe yours) ends as soon as you save. The person signs in again with their passkey; unsent text may be lost.
+   *[other] { $v } open sign-ins (maybe yours too) end as soon as you save. People sign in again with their passkey; unsent text may be lost.
+}

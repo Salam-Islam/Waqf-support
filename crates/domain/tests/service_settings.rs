@@ -8,7 +8,7 @@ use domain::pause::Pauses;
 use domain::reply::CancelWindow;
 use domain::retention::{RetentionMode, RetentionPolicy};
 use domain::rights::Extras;
-use domain::service_settings::{Everyday, Field, Kept, Lasting, Reminders, ServiceSettings, SettingError};
+use domain::service_settings::{Everyday, Field, Kept, Lasting, Reminders, ServiceSettings, SessionRule, SettingError};
 use domain::sla::{AutoClose, AutoDelays, SlaPolicy, SlaTargets};
 use domain::{AgentId, Role, Timestamp};
 
@@ -241,5 +241,26 @@ fn ac_p2_t40_kept_bounds_and_default() -> R {
     let settings = ServiceSettings::default().with_lasting(set)?;
     assert_eq!((settings.kept, settings.lasting()), (set.kept(), set));
     assert!(std::time::Duration::from_hours(u64::from(limits::KEPT_MIN_DAYS) * 24) >= limits::BOT_REPORT_ANSWER_SHOWN);
+    Ok(())
+}
+
+/// P2-T40c : la durée d'une connexion part des maximums du service et ne fait que raccourcir.
+#[test]
+fn ac_p2_t40_session_rule_only_shortens() -> R {
+    let start = SessionRule::default();
+    let [idle, days] = start.values().map(u64::from);
+    assert_eq!(std::time::Duration::from_hours(idle), limits::SESSION_IDLE_TIMEOUT);
+    assert_eq!(std::time::Duration::from_hours(days * 24), limits::SESSION_MAX_LIFETIME);
+    for admitted in [[1, 1], [12, 7], [3, 5]] {
+        assert_eq!(SessionRule::from_values(admitted)?.values(), admitted);
+    }
+    for (refused, name) in [
+        ([0, 7], "signed_in_idle_hours"),
+        ([13, 7], "signed_in_idle_hours"),
+        ([12, 0], "signed_in_max_days"),
+        ([12, 8], "signed_in_max_days"),
+    ] {
+        assert_eq!(SessionRule::from_values(refused), Err(SettingError::OutOfRange(name)));
+    }
     Ok(())
 }

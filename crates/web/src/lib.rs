@@ -17,6 +17,7 @@ mod admin_public;
 mod admin_routing;
 mod admin_rules;
 mod admin_sending;
+mod admin_sessions;
 mod admin_settings;
 mod admin_tags;
 mod admin_tags_edit;
@@ -871,6 +872,13 @@ fn build(
         .route(
             "/admin/ai/confirm",
             get(admin_ai::confirm).post(admin_ai::save).layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
+        )
+        .route("/admin/sessions", get(admin_sessions::page))
+        .route(
+            "/admin/sessions/confirm",
+            get(admin_sessions::confirm)
+                .post(admin_sessions::save)
+                .layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
         )
         .route("/admin/sending", get(admin_sending::page).post(admin_sending::save))
         .route("/admin/settings/signature", post(admin_settings::save_signature))

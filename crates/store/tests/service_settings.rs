@@ -931,3 +931,90 @@ async fn ac_p2_t40_zone_saved_stale_and_audited() -> R {
     assert!(bad.is_err(), "la base tient la même forme que le domaine");
     Ok(())
 }
+
+/// P2-T40c : une durée raccourcie arrête tout de suite les connexions déjà ouvertes, comptée depuis la vraie connexion même après
+/// une ré-authentification ; rallongée ensuite, elle n'en rouvre aucune ; une session de secours garde ses 15 minutes.
+#[tokio::test]
+async fn ac_p2_t40_session_rule_applies_at_once_and_never_reopens() -> R {
+    use domain::service_settings::SessionRule;
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    reauthenticated(&pool).await?;
+    sqlx::query("UPDATE sessions SET expires_at = created_at + interval '7 days'").execute(&pool).await?;
+    // Nom, heures depuis l'ouverture de la ligne, minutes depuis la dernière activité, heures avant l'échéance.
+    for (name, opened, seen, left, kind) in [
+        ("vive", 2, 5, 166, "full"),
+        ("inactive", 5, 180, 163, "full"),
+        ("ancienne", 72, 5, 96, "full"),
+        ("ancienne, signée depuis", 1, 5, 96, "full"),
+        ("bornes", 48, 119, 120, "full"),
+        ("secours", 0, 0, 0, "recovery"),
+    ] {
+        sqlx::query(
+            "INSERT INTO sessions (id_hash, agent_id, created_at, last_seen_at, expires_at, kind)
+             SELECT sha256($1::text::bytea), $2::uuid, n - $3 * interval '1 hour', n - $4 * interval '1 minute',
+                    n + CASE WHEN $6 = 'full' THEN $5 * interval '1 hour' ELSE interval '10 minutes' END, $6
+             FROM (SELECT 'epoch'::timestamptz + $7 * interval '1 microsecond' AS n)",
+        )
+        .bind(name)
+        .bind(OWNER)
+        .bind(opened)
+        .bind(seen)
+        .bind(left)
+        .bind(kind)
+        .bind(now()?.as_unix_micros())
+        .execute(&pool)
+        .await?;
+    }
+    let (session, token) =
+        (SessionHash::of_token(&SESSION), ReauthTokenHash::of(&TOKEN, ReauthPurpose::SensitiveSettings));
+    let (cap, at) = (lasting_cap()?, now()?);
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let usable = async || -> R<Vec<String>> {
+        let names = ["vive", "inactive", "ancienne", "ancienne, signée depuis", "bornes", "secours"];
+        let sql = "SELECT n FROM unnest($1::text[]) WITH ORDINALITY AS u(n, i) JOIN sessions s ON s.id_hash = sha256(n::bytea)
+                   WHERE session_usable(s, 'epoch'::timestamptz + $2 * interval '1 microsecond') ORDER BY i";
+        Ok(sqlx::query_scalar(sql).bind(names.map(str::to_owned)).bind(at.as_unix_micros()).fetch_all(&pool).await?)
+    };
+    let rule = |idle, days| SessionRule::from_values([idle, days]);
+    assert_eq!(service_settings::session_rule(&mut conn).await?, (SessionRule::default(), 0));
+    assert_eq!(usable().await?.len(), 6);
+    assert_eq!(service_settings::sessions_ended(&mut conn, rule(12, 7)?, at).await?, 0);
+    assert_eq!(service_settings::sessions_ended(&mut conn, rule(2, 7)?, at).await?, 1, "inactive");
+    assert_eq!(service_settings::sessions_ended(&mut conn, rule(2, 2)?, at).await?, 4, "à la limite : refusée");
+    let mut save = async |new, seen| {
+        reauthenticated(&pool).await.map_err(|_| SaveError::Locked)?;
+        let reauth = SettingsReauth { session: &session, token: &token };
+        let saved = service_settings::save_session_rule(&mut conn, &cap, reauth, new, seen, at).await;
+        // Un refus rend ses verrous au prochain usage de la connexion.
+        sqlx::query("SELECT 1").execute(&mut *conn).await?;
+        saved
+    };
+    assert_eq!(save(rule(12, 7)?, 0).await?, Saved::Unchanged);
+    assert!(matches!(save(rule(2, 3)?, 4).await, Err(SaveError::Stale)));
+    assert_eq!(save(rule(2, 3)?, 0).await?, Saved::Changed);
+    assert_eq!(usable().await?, ["vive", "bornes", "secours"], "trois jours depuis la connexion");
+    assert_eq!(save(rule(12, 7)?, 1).await?, Saved::Changed);
+    assert_eq!(usable().await?, ["vive", "bornes", "secours"], "aucune ne revient");
+    let journal: Vec<String> = sqlx::query_scalar(
+        "SELECT concat_ws('|', details->>'setting', details->>'from', details->>'to') FROM audit.audit_log
+         WHERE action = 'settings.changed' ORDER BY seq",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(
+        journal,
+        ["signed_in_idle_hours|12|2", "signed_in_max_days|7|3", "signed_in_idle_hours|2|12", "signed_in_max_days|3|7"]
+    );
+    sqlx::query("UPDATE agents SET role = 'admin'").execute(&pool).await?;
+    let removed = save(rule(1, 1)?, 2).await;
+    assert!(matches!(removed, Err(SaveError::Reauth)), "propriétaire retiré entre-temps : {removed:?}");
+    for (values, admitted) in
+        [("1, 1", true), ("12, 7", true), ("0, 7", false), ("13, 7", false), ("12, 0", false), ("12, 8", false)]
+    {
+        let sql = format!("UPDATE service_settings SET (signed_in_idle_hours, signed_in_max_days) = ({values})");
+        assert_eq!(sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&pool).await.is_ok(), admitted, "{values}");
+    }
+    Ok(())
+}
