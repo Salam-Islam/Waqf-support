@@ -643,6 +643,9 @@ erDiagram
     agent_role role
     boolean available
     text[] muted_notices
+    time quiet_from
+    time quiet_until
+    text quiet_zone
     timestamptz security_changed_at
     timestamptz bot_stopped_at
   }

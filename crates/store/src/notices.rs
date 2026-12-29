@@ -12,6 +12,7 @@ use domain::authz::CanRecordSend;
 use domain::conversation::Priority;
 use domain::limits;
 use domain::notice::{MutedNotices, Notice, Reader};
+use domain::quiet_hours::QuietHours;
 use domain::sla::{SlaPolicy, warning_lead};
 use domain::timestamp::Timestamp;
 use sqlx::PgPool;
@@ -50,6 +51,9 @@ pub struct Swept {
     pub ineligible: u64,
     /// Le compte a décoché ce type d'avis (F-NOTIF-2) : annulée, sans alerte.
     pub muted: u64,
+    /// Avis de demande devenu faux avant de partir (demande répondue, passée à un autre, compte désactivé) : annulée, sans
+    /// alerte. C'est courant après des heures calmes, et aucune annonce de sécurité n'est perdue.
+    pub outdated: u64,
 }
 
 impl Swept {
@@ -152,6 +156,43 @@ pub async fn set_muted(pool: &PgPool, agent: AgentId, muted: &MutedNotices) -> R
     Ok(())
 }
 
+/// Les heures calmes de cet agent (P2-T12f2) ; `None` : aucune.
+pub async fn quiet_hours(pool: &PgPool, agent: AgentId) -> Result<Option<QuietHours>, RepoError> {
+    let row: Option<(String, String, String)> = sqlx::query_as(
+        "SELECT to_char(quiet_from, 'HH24:MI'), to_char(quiet_until, 'HH24:MI'), quiet_zone FROM agents
+         WHERE id = $1::uuid AND quiet_zone IS NOT NULL",
+    )
+    .bind(agent.to_string())
+    .fetch_optional(pool)
+    .await?;
+    row.map(|(from, until, zone)| QuietHours::parse(&from, &until, &zone).map_err(|_| RepoError::Corrupt)).transpose()
+}
+
+/// Remplace les heures calmes de cet agent, ou les retire (`None`). `false` : ce fuseau n'existe pas en base, rien n'est
+/// écrit. Elles valent aussi pour les avis déjà en file : `claim` les relit.
+pub async fn set_quiet_hours(pool: &PgPool, agent: AgentId, hours: Option<&QuietHours>) -> Result<bool, RepoError> {
+    let done = sqlx::query(
+        "UPDATE agents SET quiet_from = $2::time, quiet_until = $3::time, quiet_zone = $4
+         WHERE id = $1::uuid AND ($4 IS NULL OR EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = $4))",
+    )
+    .bind(agent.to_string())
+    .bind(hours.map(|h| h.from().to_string()))
+    .bind(hours.map(|h| h.until().to_string()))
+    .bind(hours.map(QuietHours::zone))
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// Les fuseaux à proposer, dans l'ordre : ceux que la base connaît, nommés d'après une ville, et `UTC`.
+pub async fn time_zones(pool: &PgPool) -> Result<Vec<String>, RepoError> {
+    Ok(sqlx::query_scalar(
+        "SELECT name FROM pg_timezone_names WHERE name = 'UTC' OR name ~ '^[A-Z][A-Za-z]+/' AND name !~ '^Etc/' ORDER BY name",
+    )
+    .fetch_all(pool)
+    .await?)
+}
+
 /// Clôt les annonces perdues ou épuisées et abandonne les trop anciennes ou sans lecteur, au plus
 /// `NOTICE_SWEEP_MAX` de chaque sorte par appel. `claim` ne prend jamais ces lignes, balayées ou non.
 ///
@@ -160,9 +201,9 @@ pub async fn set_muted(pool: &PgPool, agent: AgentId, muted: &MutedNotices) -> R
 /// l'équipe et du bot, sans `about` pour le bot) ; un administrateur désactivé ou rétrogradé après la mise en file ne
 /// la reçoit plus ; une mention ou une assignation (`Notice::ABOUT_CONVERSATION`) ne part qu'à l'agent lui-même, encore
 /// actif et pas lecteur, et une assignation seulement s'il a toujours la demande (sinon elle tromperait) ; un avis de
-/// délai proche, seulement s'il l'a toujours et qu'elle est encore ouverte. Un avis que le compte a décoché
-/// (`agents.muted_notices`, F-NOTIF-2) est annulé et compté à part, sans alerte.
-/// Mêmes règles dans `claim`.
+/// délai proche, seulement s'il l'a toujours et qu'elle est encore ouverte et sans réponse. Un avis de demande écarté par
+/// ces règles (`outdated`), ou que le compte a décoché (`muted`, F-NOTIF-2), est annulé et compté à part, sans alerte.
+/// Mêmes règles dans `claim`, à ceci près : une réponse seulement en file peut encore échouer ou être annulée, l'avis attend.
 pub async fn sweep(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Result<Swept, RepoError> {
     let known: Vec<&str> = Notice::ALL.iter().map(|notice| notice.as_str()).collect();
     let personal: Vec<&str> = Notice::ABOUT_CONVERSATION.iter().map(|notice| notice.as_str()).collect();
@@ -223,7 +264,7 @@ pub async fn sweep(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
     .execute(&mut *tx)
     .await?
     .rows_affected();
-    let ineligible = sqlx::query(
+    let unread: Vec<bool> = sqlx::query_scalar(
         "UPDATE outbox SET cancelled_at = 'epoch'::timestamptz + $1::bigint * interval '1 microsecond'
          WHERE id IN (SELECT o.id FROM outbox o LEFT JOIN agents a ON a.id::text = o.payload->>'agent_id'
              WHERE o.kind = 'notify_agent' AND o.payload->>'template' = ANY($2) AND o.sent_at IS NULL
@@ -231,24 +272,29 @@ pub async fn sweep(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
              AND (a.id IS NULL OR NOT ((a.id::text IS NOT DISTINCT FROM o.payload->>'about' AND (NOT o.payload->>'template' = ANY($4)
                   OR (a.disabled_at IS NULL AND a.role <> 'viewer' AND (o.payload->>'template' NOT IN ('conversation_assigned', 'conversation_sla_warning')
                       OR EXISTS (SELECT 1 FROM conversations c WHERE c.assignee_id = a.id AND c.number::text = o.payload->>'conversation'
-                          AND (o.payload->>'template' = 'conversation_assigned' OR c.status = 'open'))))))
+                          AND (o.payload->>'template' = 'conversation_assigned' OR (c.status = 'open' AND NOT EXISTS (SELECT 1 FROM messages m
+                              WHERE m.conversation_id = c.id AND m.kind = 'public_reply' AND m.delivery IN ('sent', 'held')))))))))
                  OR (a.disabled_at IS NULL AND a.role IN ('admin', 'owner') AND NOT o.payload->>'template' = ANY($4))))
-             LIMIT $3 FOR UPDATE OF o SKIP LOCKED)",
+             LIMIT $3 FOR UPDATE OF o SKIP LOCKED)
+         RETURNING payload->>'template' = ANY($4)",
     )
     .bind(now.as_unix_micros())
     .bind(&known)
     .bind(bound)
     .bind(&personal)
-    .execute(&mut *tx)
-    .await?
-    .rows_affected();
+    .fetch_all(&mut *tx)
+    .await?;
     tx.commit().await?;
-    Ok(Swept { lost, exhausted, stale, ineligible, muted })
+    let count = |request: bool| unread.iter().filter(|about| **about == request).count() as u64;
+    Ok(Swept { lost, exhausted, stale, ineligible: count(false), muted, outdated: count(true) })
 }
 
 /// Réserve la prochaine annonce à envoyer : de la liste fermée, ni trop ancienne, pour un compte qui doit encore la
 /// lire (règles de `sweep`), sans bail en cours, tentatives non épuisées. Une première tentative part tout de suite ;
-/// une reprise, ou une ligne rendue par `release`, attend `next_attempt_at`.
+/// une reprise, ou une ligne rendue par `release`, attend `next_attempt_at`. Un avis de demande attend la fin des heures
+/// calmes de son lecteur (P2-T12f2), relues ici ; une alerte de sécurité ne les regarde pas, et un fuseau que PostgreSQL ne
+/// connaît plus ne retient rien (l'évaluer arrêterait toute la file). Plage : le temps écoulé depuis son début, sur un jour,
+/// est plus court qu'elle. Une réponse encore en file fait attendre l'avis « délai proche » ; partie, elle l'annule (`sweep`).
 pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Result<Option<ClaimedNotice>, RepoError> {
     let known: Vec<&str> = Notice::ALL.iter().map(|notice| notice.as_str()).collect();
     let personal: Vec<&str> = Notice::ABOUT_CONVERSATION.iter().map(|notice| notice.as_str()).collect();
@@ -263,10 +309,14 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
              AND coalesce(CASE WHEN o.payload->>'at_us' ~ '^[0-9]{1,18}$'
                           THEN 'epoch'::timestamptz + (o.payload->>'at_us')::bigint * interval '1 microsecond' END, o.created_at) > 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' - $5::bigint * interval '1 second'
              AND NOT o.payload->>'template' = ANY(a.muted_notices)
+             AND NOT CASE WHEN o.payload->>'template' = ANY($6) AND a.quiet_zone IN (SELECT name FROM pg_timezone_names)
+                  THEN ((('epoch'::timestamptz + $1::bigint * interval '1 microsecond') AT TIME ZONE a.quiet_zone)::time - a.quiet_from)::time
+                       < (a.quiet_until - a.quiet_from)::time ELSE false END
              AND ((a.id::text IS NOT DISTINCT FROM o.payload->>'about' AND (NOT o.payload->>'template' = ANY($6)
                   OR (a.disabled_at IS NULL AND a.role <> 'viewer' AND (o.payload->>'template' NOT IN ('conversation_assigned', 'conversation_sla_warning')
                       OR EXISTS (SELECT 1 FROM conversations c WHERE c.assignee_id = a.id AND c.number::text = o.payload->>'conversation'
-                          AND (o.payload->>'template' = 'conversation_assigned' OR c.status = 'open'))))))
+                          AND (o.payload->>'template' = 'conversation_assigned' OR (c.status = 'open' AND NOT EXISTS (SELECT 1 FROM messages m
+                              WHERE m.conversation_id = c.id AND m.kind = 'public_reply' AND m.delivery IN ('queued', 'sent', 'held')))))))))
                   OR (a.disabled_at IS NULL AND a.role IN ('admin', 'owner') AND NOT o.payload->>'template' = ANY($6)))
              ORDER BY o.next_attempt_at, o.id LIMIT 1 FOR UPDATE OF o SKIP LOCKED)
          UPDATE outbox o SET attempts = o.attempts + 1, lease_until = 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' + $4::bigint * interval '1 second'
