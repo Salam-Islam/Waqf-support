@@ -223,6 +223,53 @@ async fn ac_p1_t12_insert_in_contact_language() -> R<()> {
     Ok(())
 }
 
+/// AC-MACRO-11 : l'organisation choisit la langue proposée quand celle de la demande est inconnue.
+#[tokio::test]
+async fn ac_p1_t22_unknown_language_setting() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let editor = signed_in(&app, &pool, "karim@example.org", "kb_editor").await?;
+    let agent = signed_in(&app, &pool, "aicha@example.org", "agent").await?;
+    create(&app, &editor, "Horaires", "public").await?;
+    let id = id_of(&pool, "Horaires").await?;
+    let target = format!("/responses/{id}/revise");
+    assert_eq!(post(&app, &target, &editor, &revise("en", "", "1", "See help.", ""), true).await?.0, StatusCode::OK);
+    let unknown = conversation(&pool, None, None).await?;
+    let insert = format!("/c/{unknown}/responses/{id}");
+    let list = format!("/c/{unknown}/responses");
+    // Sans choix : l'anglais, comme avant.
+    assert_eq!(json(&get(&app, &insert, &agent).await?.1)?["lang"], "en");
+    let setting = form(&[("unknown", "fr")]);
+    assert_eq!(post(&app, "/responses/settings", &agent, &setting, true).await?.0, StatusCode::FORBIDDEN);
+    for wrong in ["xx", "FR", "fr-FR"] {
+        let sent = form(&[("unknown", wrong)]);
+        assert_eq!(
+            post(&app, "/responses/settings", &editor, &sent, true).await?.0,
+            StatusCode::BAD_REQUEST,
+            "{wrong}"
+        );
+    }
+    assert_eq!(post(&app, "/responses/settings", &editor, &setting, true).await?.0, StatusCode::OK);
+    let got = json(&get(&app, &insert, &agent).await?.1)?;
+    assert_eq!((got["lang"].clone(), got["fallback"].clone()), (serde_json::json!("fr"), serde_json::json!(true)));
+    assert_eq!(json(&get(&app, &list, &agent).await?.1)?["rows"][0]["pick"], "fr");
+    // La langue d'origine des nouvelles réponses n'a pas bougé, et la page montre le choix.
+    let page = get(&app, "/responses/new", &editor).await?.1;
+    let chosen = page.split("name=\"unknown\"").nth(1).ok_or("réglage absent")?;
+    let chosen = chosen.split("</select>").next().unwrap_or_default();
+    assert!(chosen.contains("value=\"fr\" selected"), "{chosen}");
+    let origin: String = sqlx::query_scalar("SELECT responses_source_lang FROM team_settings").fetch_one(&pool).await?;
+    assert_eq!(origin, "fr");
+    // Une fois, et seulement quand la valeur change, au journal.
+    assert_eq!(post(&app, "/responses/settings", &editor, &setting, true).await?.0, StatusCode::OK);
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit.audit_log WHERE action = 'responses.unknown_lang_changed'")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(count, 1);
+    Ok(())
+}
+
 #[tokio::test]
 async fn ac_p1_t12_insert_list_and_refusals() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;

@@ -898,6 +898,7 @@ erDiagram
   team_settings {
     boolean singleton PK
     text responses_source_lang
+    text responses_unknown_lang
   }
   service_settings {
     boolean singleton PK
