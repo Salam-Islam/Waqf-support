@@ -133,7 +133,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-REPORT-6 | P2-T6c | `ac_p2_t6c_response_use_recorded_without_text`, `ac_p2_t6c_response_inserts_bounded_per_conversation`, `ac_p2_t6c_response_use_shown_and_exported` |
 | AC-REPORT-7 | P2-T6a | `ac_p2_t6a_thirteen_weeks_under_2s` |
 | F-REPORT-3 (calcul pur : médiane des échanges, sujets à automatiser, case de charge) | P2-T6c | `ac_p2_t6c_automation_candidates_listed`, `ac_p2_t6c_median_replies_by_topic`, `ac_p2_t6c_load_slot_by_day_and_four_hours`, `ac_p2_t6c_weekly_masks_small_topics`, `ac_p2_t6c_exchanges_candidates_and_load`, `ac_p2_t6c_priority_two_tables_shown_and_exported` |
-| AC-HC-1 | P4-T3 | `ac_p4_t3_import_keeps_every_article` (à écrire) |
+| AC-HC-1 | P4-T3 | `ac_p4_t3_import_keeps_every_article` (à écrire) ; lecture du fichier (a1) : `ac_p4_t3_import_key_is_a_plain_name`, `ac_p4_t3_sample_file_read`, `ac_p4_t3_whole_file_refused`, `ac_p4_t3_each_article_checked_alone`, `ac_p4_t3_each_language_checked_alone`, `ac_p4_t3_each_collection_checked_alone`, `ac_p4_t3_local_links_found_and_rewritten`, `ac_p4_t3_unreadable_local_link_refused`, `ac_p4_t3_any_input_answered` |
 | AC-HC-2 | P4-T2d | `ac_p4_t2d_lists_describe_themselves` ; `ac_p4_t2d_lighthouse_fr_ar` (à écrire) |
 | AC-BULLETIN-1 | P4-T4, P3-T5 | `ac_p4_t4_expired_bulletin_hidden`, `ac_p4_t4_expired_bulletin_not_served`, `ac_p4_t4_state_machine`, `ac_p4_t4_fields_are_bounded`, `ac_p4_t4_screen_create_publish_close`, `ac_p4_t4_visible_in_widget_within_60s` (centre d'aide), `ac_p3_t5_home_shows_active_bulletins` (cadre) |
 | AC-AI-1 | P6-T7 | `ac_p6_t7_sandbox_writes_nothing` (à écrire) |
