@@ -362,5 +362,59 @@
       "1.eml A",
       "2.eml A"
     ]
+  },
+  {
+    "dir": "threads/34-closed-then-two-replies",
+    "why": "Deux réponses au même ancien email d'une demande fermée : une seule nouvelle demande.",
+    "steps": [
+      "1.eml A",
+      "!reply A",
+      "!close A",
+      "2.eml B prev=A",
+      "3.eml B"
+    ]
+  },
+  {
+    "dir": "threads/35-closed-then-signed-again",
+    "why": "L'ancienne adresse signée d'une demande fermée resservie : le contact retrouve sa nouvelle demande ; un collègue n'entre pas dans celle du contact.",
+    "steps": [
+      "1.eml A",
+      "!reply A",
+      "!close A",
+      "2.eml B prev=A",
+      "3.eml B",
+      "4.eml C mismatch prev=A"
+    ]
+  },
+  {
+    "dir": "threads/36-robot-cites-us-twice",
+    "why": "Le robot d'un autre support cite deux fois notre réponse : une seule demande à part, jamais celle du contact.",
+    "steps": [
+      "1.eml A",
+      "!reply A",
+      "2.eml B mismatch prev=A",
+      "3.eml B"
+    ]
+  },
+  {
+    "dir": "threads/37-follow-up-closed-too",
+    "why": "La suite est fermée à son tour : une troisième demande, liée à la première citée.",
+    "steps": [
+      "1.eml A",
+      "!reply A",
+      "!close A",
+      "2.eml B prev=A",
+      "!close B",
+      "3.eml C prev=A"
+    ]
+  },
+  {
+    "dir": "threads/38-usurped-contact-twice",
+    "why": "Adresse du contact usurpée deux fois (DMARC en échec) : l'expéditeur n'est le contact de personne, donc aucune suite à retrouver.",
+    "steps": [
+      "1.eml A",
+      "2.eml B mismatch prev=A",
+      "3.eml C mismatch prev=A"
+    ]
   }
 ]

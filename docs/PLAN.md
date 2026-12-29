@@ -496,6 +496,8 @@ Au moins 100 `.eml` **inventés**, écrits à la main (150 depuis le 29 déc. 20
 Tests d'abord : le test de corpus lui-même (100 %).
 Fait le 24 déc. 2026 : 35 emails ajoutés (103 `.eml`), `ac_p1_t17_corpus_has_at_least_100_emails`, attendus d'analyse et de catégorie à 100 %.
 Fait le 29 déc. 2026 : `expected.json` donne le fil attendu de chaque email reçu, `ac_p1_t17_corpus_threads_match` le rejoue par le vrai traitement (il remplace `ac_p1_t5_corpus_threads` et les `expected.txt` de `threads/`), et 20 fils de plus (47 emails) : réponses à **nos** réponses, Outlook, Apple Mail, arabe, turc, absence, non-remise, indésirables, doublon, usurpation, robot d'un autre support.
+**[x] P1-T17b — Une seule suite par expéditeur** (29 déc. 2026, défaut trouvé par le corpus) : deux réponses à une demande fermée ouvraient deux demandes, et un tiers qui citait deux fois la même en ouvrait deux aussi (EMAIL §3).
+Tests : `ac_p1_t17_follow_up_replaces_a_second_linked_conversation`, `ac_p1_t17_open_follow_up_of_the_same_sender_only`, fils 34 à 38 du corpus.
 
 **[x] P1-T18 — Surveillance des tâches de fond** (ajoutée le 13 déc. 2026 ; accord du conseil d'architecture du 9 déc., priorité 1 : « une relève morte = des demandes perdues sans témoin »)
 **[x] T18a** : `jobs::supervise` relance après `TASK_RESTART_DELAY` (30 s) toute tâche de fond morte (panique, erreur), avec une ligne d'erreur au journal ; issue `Exit` (`Stopped`, `Disabled`, `Failed`) rendue par chaque tâche ;

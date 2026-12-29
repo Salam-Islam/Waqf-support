@@ -122,6 +122,12 @@ Règles de sécurité :
   Limites : DMARC prouve le domaine, pas la boîte (sur un domaine partagé mal tenu, un autre utilisateur peut écrire à la place du contact) ; un email
   reçu avant le réglage d'`authserv_id` reste sans preuve, donc sa demande garde l'alerte ; de même pour un domaine sans DMARC.
 - Si la conversation trouvée est `Closed` : nouvelle conversation avec `previous_conversation_id`.
+- **Une seule suite par expéditeur** (P1-T17b, `follow_up`) : avant d'ouvrir une conversation liée, on cherche celle que **ce même expéditeur** a déjà ouverte
+  après la même demande, ni fermée ni en spam ; le message y entre (la plus récente). Vaut pour un contact qui répond deux fois à une demande fermée comme pour un
+  tiers qui cite deux fois la même. Il ne rejoint donc jamais la demande d'un autre. Rattachement traité comme par les en-têtes : sans DMARC prouvé, « Expéditeur non authentifié »,
+  même avec un jeton signé, qui ne vaut que pour l'ancienne demande.
+  Limites : un message automatique (robot, absence) entre dans une suite résolue sans la rouvrir, comme partout (AC-MAIL-IN-3) ; un seul niveau est suivi (la suite d'une suite
+  fermée n'est pas cherchée) ; un avis de non-remise relié à notre réponse (§4.4) ne passe pas par cette règle.
 - Si la conversation trouvée est `Spam` : message ajouté silencieusement, sans notification.
 
 `resolve_thread()` est une **fonction pure** de `domain` (entrées : jeton vérifié, conversations des Message-ID et du numéro trouvées par la base, avec leur état
@@ -383,7 +389,7 @@ demandes ouvertes avant cette version gardent une langue vide. Limites connues :
 
 ## 7. Corpus de tests (`fixtures/mail/`)
 
-**État (29 déc. 2026).** Le corpus compte 150 fichiers `.eml` écrits à la main (aucun email réel) : 72 à la racine, 75 dans les 33 fils de `threads/`, 3 envois attendus dans `out/`, plus les cas de `quotes/` et `html/`. L'attendu est dans `expected-parse.txt`, `expected-category.txt` et, pour les fils, `expected.json`. Restent hors du corpus : les emails trop gros, trop profonds, aux parties trop nombreuses ou aux en-têtes géants (fabriqués par d'autres tests) et les pièces jointes hostiles, à ajouter avec l'antivirus (P1-T7c2).
+**État (29 déc. 2026).** Le corpus compte 166 fichiers `.eml` écrits à la main (aucun email réel) : 72 à la racine, 91 dans les 38 fils de `threads/`, 3 envois attendus dans `out/`, plus les cas de `quotes/` et `html/`. L'attendu est dans `expected-parse.txt`, `expected-category.txt` et, pour les fils, `expected.json`. Restent hors du corpus : les emails trop gros, trop profonds, aux parties trop nombreuses ou aux en-têtes géants (fabriqués par d'autres tests) et les pièces jointes hostiles, à ajouter avec l'antivirus (P1-T7c2).
 
 Au moins 100 fichiers `.eml` **inventés**, avec leur attendu :
 Gmail web et mobile, Outlook (desktop, web, mobile), Apple Mail, Thunderbird, Yahoo, clients arabes ; FR, AR, EN, TR, UR, ID, DE ;
