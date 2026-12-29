@@ -149,17 +149,16 @@ where
         Err(failure) => failure,
     };
     tracing::warn!(code = %failure.error_code(), attempts = claimed.attempts, "envoi d'une annonce échoué");
-    // Refus temporaire (4xx) d'un avis de demande : il attend comme pendant une panne, le barème continue à son dernier
-    // délai (P2-T40a, AC-NOTIF-7) ; seul son âge le borne. Les autres annonces gardent leurs cinq tentatives.
-    if matches!(failure, SendFailure::Transient { .. }) && Notice::FOR_AGENT.contains(&claimed.notice) {
+    // Refus temporaire (4xx) : l'annonce attend comme pendant une panne, le barème continue à son dernier délai (P2-T40a,
+    // AC-NOTIF-7 et 8) ; seul son âge le borne.
+    if matches!(failure, SendFailure::Transient { .. }) {
         // `release` borne le compte rendu : la tentative suivante a toujours un délai.
         let delay = failure.retry_after(claimed.attempts).unwrap_or_default();
         notices::release(pool, &cap, &claimed, &failure.error_code(), delay, Some(claimed.attempts), now).await?;
         return Ok(Outcome::Retry);
     }
-    let retry = failure.retry_after(claimed.attempts);
-    notices::finish_failed(pool, &cap, &claimed, &failure.error_code(), retry, now).await?;
-    Ok(if retry.is_some() { Outcome::Retry } else { Outcome::Failed })
+    notices::finish_failed(pool, &cap, &claimed, &failure.error_code(), None, now).await?;
+    Ok(Outcome::Failed)
 }
 
 /// Le courriel à envoyer, ou le code d'échec définitif (`outbox.send_error`).
@@ -198,6 +197,7 @@ fn prepare(
         reader: claimed.reader,
         locale: &locale,
         about,
+        happened: &claimed.happened,
         origin,
         now,
         tool,

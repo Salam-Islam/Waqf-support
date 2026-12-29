@@ -42,6 +42,8 @@ pub struct ClaimedNotice {
     pub conversation: Option<i64>,
     /// Les demandes du résumé quotidien (P2-T12d) ; vide pour toute autre annonce.
     pub digest: Digest,
+    /// Quand le fait a eu lieu, au fuseau de l'organisation : `2026-12-28 21:00 (Europe/Paris)`.
+    pub happened: String,
 }
 
 /// Numéros des demandes d'un résumé : une note y nomme l'agent, ou elles lui sont assignées. `more` : il y en a d'autres.
@@ -68,6 +70,7 @@ struct ClaimRow {
     assigned: Vec<i64>,
     failed: Vec<i64>,
     more: bool,
+    happened: String,
 }
 
 /// Ce qu'un balayage a clos ou abandonné (`sweep`). Ni adresse ni contenu : des nombres, que le travailleur journalise.
@@ -77,8 +80,7 @@ pub struct Swept {
     pub lost: u64,
     /// Tentatives épuisées sans issue définitive : close, avec la dernière erreur.
     pub exhausted: u64,
-    /// Pas partie `NOTICE_MAX_AGE` après le changement, ou après le délai réglé pour un avis de demande (`Ages`) : annulée,
-    /// elle tromperait en arrivant.
+    /// Pas partie dans le délai de `Ages` : avis de demande au-delà du délai réglé, ou alerte d'avant le premier email parti.
     pub stale: u64,
     /// Le compte qui la lit n'a plus à la recevoir (ni concerné, ni administrateur ou propriétaire actif) : annulée.
     pub ineligible: u64,
@@ -244,8 +246,9 @@ pub async fn time_zones(pool: &PgPool) -> Result<Vec<String>, RepoError> {
 
 /// Âge, en secondes, où une annonce pas encore partie est abandonnée. `None` : jamais.
 struct Ages {
-    /// Annonces de l'équipe, du compte et du bot : jamais réglable.
-    other: i64,
+    /// Annonces de l'équipe, du compte et du bot : jamais réglable. `None` dès qu'une annonce est déjà partie ; avant, l'envoi
+    /// n'a jamais marché, et les alertes de l'installation ne partiraient que toutes ensemble, le jour où il s'allume.
+    other: Option<i64>,
     /// Avis de demande (`Notice::FOR_AGENT`), réglé par l'organisation (P2-T40a).
     request: Option<i64>,
     /// Mention ou assignation (`Notice::GROUPED`) : au moins `NOTICE_LATE_AFTER`, le temps du résumé quotidien.
@@ -254,10 +257,15 @@ struct Ages {
 
 async fn ages(pool: &PgPool) -> Result<Ages, RepoError> {
     let secs = |age: std::time::Duration| i64::try_from(age.as_secs()).map_err(|_| RepoError::Corrupt);
-    let hours: i32 = sqlx::query_scalar("SELECT notice_keep_hours FROM service_settings").fetch_one(pool).await?;
+    let (hours, sending): (i32, bool) = sqlx::query_as(
+        "SELECT notice_keep_hours, EXISTS (SELECT 1 FROM outbox WHERE kind = 'notify_agent' AND sent_at IS NOT NULL) FROM service_settings",
+    )
+    .fetch_one(pool)
+    .await?;
     let request = (hours > 0).then(|| i64::from(hours) * 3_600);
     let floor = secs(limits::NOTICE_LATE_AFTER)?;
-    Ok(Ages { other: secs(limits::NOTICE_MAX_AGE)?, request, grouped: request.map(|age| age.max(floor)) })
+    let other = if sending { None } else { Some(secs(limits::NOTICE_MAX_AGE)?) };
+    Ok(Ages { other, request, grouped: request.map(|age| age.max(floor)) })
 }
 
 /// Clôt les annonces perdues ou épuisées et abandonne les trop anciennes ou sans lecteur, au plus
@@ -509,7 +517,11 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
                    digest_requests(o.payload, a.id, 'mentioned') AS mentioned,
                    ARRAY(SELECT unnest(digest_requests(o.payload, a.id, 'assigned')) UNION SELECT unnest(digest_requests(o.payload, a.id, 'sla_warning')) ORDER BY 1) AS assigned,
                    digest_requests(o.payload, a.id, 'reply_failed') AS failed,
-                   coalesce(o.payload->>'more' = 'true', false) AS more",
+                   coalesce(o.payload->>'more' = 'true', false) AS more,
+                   (SELECT to_char(coalesce(CASE WHEN o.payload->>'at_us' ~ '^[0-9]{1,18}$'
+                               THEN 'epoch'::timestamptz + (o.payload->>'at_us')::bigint * interval '1 microsecond' END, o.created_at) AT TIME ZONE z.name, 'YYYY-MM-DD HH24:MI')
+                           || ' (' || z.name || ')'
+                    FROM (SELECT coalesce((SELECT t.name FROM pg_timezone_names t JOIN service_settings s ON s.time_zone = t.name LIMIT 1), 'UTC') AS name) z) AS happened",
     )
     .bind(now.as_unix_micros())
     .bind(&known)
@@ -534,6 +546,7 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
             attempts: u32::try_from(row.attempts).map_err(|_| RepoError::Corrupt)?,
             conversation: row.conversation,
             digest: Digest { mentioned: row.mentioned, assigned: row.assigned, failed: row.failed, more: row.more },
+            happened: row.happened,
         })
     })
     .transpose()

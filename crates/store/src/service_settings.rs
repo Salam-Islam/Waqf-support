@@ -877,7 +877,7 @@ pub async fn waiting(db: impl PgExecutor<'_>, now: Timestamp) -> Result<Waiting,
                                  AND (o.created_at <= 'epoch'::timestamptz + interval '1 microsecond' * $1 - interval '1 second' *
                                      CASE WHEN o.payload->>'template' = ANY($3) THEN CASE WHEN s.notice_keep_hours > 0
                                               THEN greatest(s.notice_keep_hours * 3600, CASE WHEN o.payload->>'template' = ANY($4) THEN $5 END) END
-                                          ELSE $2 END) IS NOT TRUE) AS notices
+                                          WHEN NOT EXISTS (SELECT 1 FROM outbox n WHERE n.kind = 'notify_agent' AND n.sent_at IS NOT NULL) THEN $2 END) IS NOT TRUE) AS notices
          FROM outbox o CROSS JOIN service_settings s
          LEFT JOIN messages m ON m.id = o.message_id
          LEFT JOIN conversations c ON c.id = m.conversation_id

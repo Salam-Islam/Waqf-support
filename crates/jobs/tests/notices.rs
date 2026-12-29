@@ -141,7 +141,7 @@ async fn ac_p5_t14_team_notice_emailed() -> TestResult {
         <[_; 3]>::try_from(seen).map_err(|_| "trois emails attendus")?;
     assert_eq!((admin.as_str(), admin_subject.as_str()), ("idriss@example.org", "Team role change"));
     assert!(admin_text.contains(
-        "The role of a team member has changed.\r\n\r\nSee the team\r\nhttps://support.example.org/admin/team\r\n"
+        "The role of a team member has changed.\r\n\r\nWhen it happened:\r\n2026-12-02 10:00 (UTC)\r\n\r\nSee the team\r\nhttps://support.example.org/admin/team\r\n"
     ));
     assert_eq!((owner.as_str(), owner_subject.as_str()), ("maryam@example.org", "Changement de rôle dans l'équipe"));
     assert!(owner_text.contains("Le rôle d'un membre de l'équipe a changé."));
@@ -224,22 +224,19 @@ async fn ac_p5_t14_team_notice_failures() -> TestResult {
         let counted = if matches!(failure, SendFailure::Auth { .. }) { 2 } else { 1 };
         assert_eq!((attempts, error.as_deref()), (counted, Some(code)));
     }
-    // Un jour plus tard, la reprise n'est jamais partie : le passage l'abandonne au lieu de l'envoyer en retard.
+    // Un mois plus tard, la reprise n'est jamais partie : elle part, avec la date des faits (P2-T40a, AC-NOTIF-8).
     let fake = Fake::new(Vec::new());
     let (handled, result) =
-        run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0 + 25 * 3_600_000_000), || false).await;
+        run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0 + 30 * 24 * 3_600_000_000), || false).await;
     result?;
-    assert_eq!((handled, fake.calls().len()), (0, 0));
-    let cancelled: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM outbox WHERE cancelled_at IS NOT NULL").fetch_one(&pool).await?;
-    assert_eq!(cancelled, 1);
+    assert_eq!((handled, fake.calls().len()), (1, 1));
     Ok(())
 }
 
-/// Un serveur qui refuse « pour l'instant » pendant des jours (boîte pleine, 421) ne fait pas perdre un avis de demande ; une
-/// alerte de l'équipe, elle, garde ses cinq tentatives.
+/// Un serveur qui refuse « pour l'instant » pendant des jours (boîte pleine, 421) ne fait perdre ni un avis de demande ni une
+/// alerte de l'équipe.
 #[tokio::test]
-async fn ac_p2_t40_temporary_refusals_never_lose_a_request_notice() -> TestResult {
+async fn ac_p2_t40_temporary_refusals_never_lose_a_notice() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool, true).await?;
     digest_due(&pool).await?;
@@ -270,19 +267,18 @@ async fn ac_p2_t40_temporary_refusals_never_lose_a_request_notice() -> TestResul
     let end = jobs::notices::run_once(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), at).await?;
     let dead: bool = sqlx::query_scalar("SELECT dead_at IS NOT NULL FROM outbox").fetch_one(&pool).await?;
     assert_eq!((end, dead), (Outcome::Failed, true));
-    // Une alerte de l'équipe garde ses cinq tentatives.
+    // Une alerte de l'équipe n'est pas perdue non plus (AC-NOTIF-8).
     sqlx::query("DELETE FROM outbox").execute(&pool).await?;
     change(&pool).await?;
     sqlx::query("DELETE FROM outbox WHERE payload->>'agent_id' <> $1").bind(ADMIN).execute(&pool).await?;
     let mut now = T0 + 1_000_000;
-    let mut ends = Vec::new();
-    for _ in 1..=5 {
+    for attempt in 1..=6 {
         let fake = Fake::new(vec![Err(SendFailure::Transient { code: Some(452) })]);
         let at = Timestamp::from_unix_micros(now)?;
-        ends.push(jobs::notices::run_once(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), at).await?);
+        let end = jobs::notices::run_once(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), at).await?;
+        assert_eq!(end, Outcome::Retry, "essai {attempt}");
         now += 3_600_000_000;
     }
-    assert_eq!(ends, [Outcome::Retry, Outcome::Retry, Outcome::Retry, Outcome::Retry, Outcome::Failed]);
     Ok(())
 }
 
@@ -386,7 +382,8 @@ async fn ac_p5_t14_security_and_bot_notices_emailed() -> TestResult {
         <[_; 2]>::try_from(seen).map_err(|_| "deux emails attendus")?;
     assert_eq!((admin.as_str(), admin_subject.as_str()), ("idriss@example.org", "Bot stopped"));
     assert!(
-        admin_text.contains("it no longer answers visitors.\r\n\r\nOpen the tool\r\nhttps://support.example.org/\r\n")
+        admin_text.contains("it no longer answers visitors.\r\n\r\nWhen it happened:\r\n")
+            && admin_text.contains(" (UTC)\r\n\r\nOpen the tool\r\nhttps://support.example.org/\r\n")
     );
     assert!(!admin_text.contains("/admin/team"), "{admin_text}");
     assert_eq!((agent.as_str(), agent_subject.as_str()), ("zaynab@example.org", "تسجيل دخول جديد إلى حسابك"));
