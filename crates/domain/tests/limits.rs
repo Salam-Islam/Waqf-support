@@ -524,6 +524,13 @@ fn ac_p2_t13_full_copy_limits() {
     assert_eq!(limits::FULL_EXPORT_ORPHAN_AFTER.as_secs(), 120);
 }
 
+/// P2-T12f2 : un avis retenu par des heures calmes, même la nuit où l'heure change, part avant d'être abandonné.
+#[test]
+fn ac_p2_t12_quiet_hours_end_before_a_notice_expires() {
+    assert_eq!((limits::QUIET_HOURS_MAX.as_secs(), limits::TIME_ZONE_MAX_BYTES), (57_600, 64));
+    assert!(limits::QUIET_HOURS_MAX + std::time::Duration::from_hours(4) <= limits::NOTICE_MAX_AGE);
+}
+
 /// P6-T5b2 : passages de l'IA en attente et durées de garde ; le texte part avec les brouillons, bien avant la trace.
 #[test]
 fn ac_p6_t5_run_limits() {
