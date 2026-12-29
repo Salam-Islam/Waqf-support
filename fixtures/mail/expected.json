@@ -407,5 +407,14 @@
       "!close B",
       "3.eml C prev=A"
     ]
+  },
+  {
+    "dir": "threads/38-usurped-contact-twice",
+    "why": "Adresse du contact usurpée deux fois (DMARC en échec) : l'expéditeur n'est le contact de personne, donc aucune suite à retrouver.",
+    "steps": [
+      "1.eml A",
+      "2.eml B mismatch prev=A",
+      "3.eml C mismatch prev=A"
+    ]
   }
 ]
