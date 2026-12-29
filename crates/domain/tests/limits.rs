@@ -526,6 +526,15 @@ fn ac_p2_t12_quiet_hours_end_before_a_notice_expires() {
     assert!(limits::QUIET_HOURS_MAX + std::time::Duration::from_hours(4) <= limits::NOTICE_MAX_AGE);
 }
 
+/// P2-T12d : un avis réuni attend au plus un jour de 25 h puis des heures calmes, et part avant d'être abandonné.
+#[test]
+fn ac_p2_t12_digest_leaves_before_its_notices_expire() {
+    let longest = std::time::Duration::from_hours(25) + limits::QUIET_HOURS_MAX;
+    assert!(longest + std::time::Duration::from_hours(4) <= limits::NOTICE_GROUPED_MAX_AGE);
+    assert_eq!(limits::NOTICE_GROUPED_MAX_AGE.as_secs(), 172_800);
+    assert_eq!((limits::DIGEST_LISTED_MAX, limits::DIGEST_NOTICES_MAX, limits::DIGEST_BATCH_MAX), (50, 1_000, 50));
+}
+
 /// P6-T5b2 : passages de l'IA en attente et durées de garde ; le texte part avec les brouillons, bien avant la trace.
 #[test]
 fn ac_p6_t5_run_limits() {

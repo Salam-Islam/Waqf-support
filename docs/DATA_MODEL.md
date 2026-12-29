@@ -74,6 +74,9 @@ CREATE TABLE agents (
   quiet_from    time,
   quiet_until   time,
   quiet_zone    text CHECK (length(quiet_zone) BETWEEN 1 AND 64),
+  -- P2-T12d (0166) : résumé quotidien des mentions et assignations, à cette heure dans ce fuseau ; les deux ou aucune.
+  digest_at     time,
+  digest_zone   text CHECK (length(digest_zone) BETWEEN 1 AND 64),
   -- P5-T3c (0133, G6) : création, clé d'accès ajoutée, code de secours utilisé, rôle changé ou droit en plus coché ;
   -- bloque les gestes du bot à clé d'accès (store::bot_key). N'avance que vers l'avant.
   security_changed_at timestamptz NOT NULL DEFAULT now(),
@@ -870,7 +873,7 @@ CREATE TABLE outbox (
   send_error       text CHECK (send_error ~ '^(smtp_permanent|smtp_transient|network|tls|unknown_result|no_recipient|compose_failed|attachment_missing|attachment_unavailable|imap_auth|folder_missing|copy_failed)(:[245][0-9]{2})?$'),
                    -- P1-T9a (0016, remplace last_error) : code catégorisé et code SMTP seulement ; une réponse SMTP brute peut citer l'adresse du destinataire
   sent_at          timestamptz,
-  cancelled_at     timestamptz,                   -- notify_agent (P5-T14e1a) : annonce abandonnée, pas partie 24 h après le changement (NOTICE_MAX_AGE)
+  cancelled_at     timestamptz,                   -- notify_agent (P5-T14e1a) : annonce abandonnée, pas partie 24 h après le changement (NOTICE_MAX_AGE ; 48 h pour une mention ou une assignation), ou réunie dans un résumé (P2-T12d)
   dead_at          timestamptz,
   held_at          timestamptz,                   -- 0064 (P2-T10a) : réponse retenue par la marche parallèle ; [DB] outbox_held_check : held_at = cancelled_at, jamais sent_at ni dead_at (arrêtée sans envoi, jamais reprise) ; [DB] déclencheur outbox_frozen_columns : une fois posé, ni held_at ni cancelled_at ne changent, même pour app_rw
   settle_checks    smallint NOT NULL DEFAULT 0 CHECK (settle_checks BETWEEN 0 AND 3),  -- 0018 : contrôles d'« Envoyés » déjà faits après un unknown_result (limits::SETTLE_CHECK_DELAYS_SECS)
@@ -883,7 +886,7 @@ CREATE TABLE outbox (
 );
 CREATE INDEX ON outbox (next_attempt_at) WHERE sent_at IS NULL AND cancelled_at IS NULL AND dead_at IS NULL;
 -- notify_agent (annonces, EMAIL §4.5) : payload = {template, agent_id (qui lit), about (compte concerné, absent pour le bot), at_us (instant du
--- changement, absent hors équipe), conversation (numéro de la demande, mention et assignation, P1-T10c), risks et languages (codes, nouvelle version du bot, P5-T3b4c)}, jamais d'adresse, de nom ni de texte ; l'adresse et la langue sont relues dans agents à l'envoi (store::notices).
+-- changement, absent hors équipe), conversation (numéro de la demande, mention et assignation, P1-T10c), risks et languages (codes, nouvelle version du bot, P5-T3b4c), mentioned, assigned et more (numéros du résumé, P2-T12d)}, jamais d'adresse, de nom ni de texte ; l'adresse et la langue sont relues dans agents à l'envoi (store::notices).
 CREATE INDEX ON outbox (message_id);                -- 0025
 CREATE INDEX outbox_acks ON outbox (created_at) WHERE kind = 'ack_email';   -- 0101
 

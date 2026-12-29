@@ -139,12 +139,14 @@ async fn ac_p2_t37_page_counts_what_waits_and_what_lacks() -> R {
          INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient)
          SELECT 'send_email', 'send_email:' || id, '{}', id, 'nadia@example.net' FROM m;
          INSERT INTO outbox (kind, idempotency_key, payload, created_at)
-         SELECT 'notify_agent', 'agent_login:' || n, '{}', to_timestamp(1800000000) - age
-         FROM (VALUES (1, interval '1 minute'), (2, interval '2 minutes'), (3, interval '1 year')) AS notice (n, age)",
+         SELECT 'notify_agent', 'agent_login:' || n, jsonb_build_object('template', template), to_timestamp(1800000000) - age
+         FROM (VALUES (1, interval '1 minute', 'agent_login'), (2, interval '2 minutes', NULL), (3, interval '25 hours', 'agent_login'),
+                      (4, interval '47 hours', 'conversation_mentioned'), (5, interval '49 hours', 'conversation_assigned'))
+              AS notice (n, age, template)",
     )
     .execute(&pool)
     .await?;
-    assert_eq!(service_settings::waiting(&pool, now).await?, Waiting { replies: 1, notices: 2 });
+    assert_eq!(service_settings::waiting(&pool, now).await?, Waiting { replies: 1, notices: 3 });
     let gap = |address: &str, no_acks, no_check| Gaps { address: address.to_owned(), no_acks, no_check };
     assert_eq!(mailboxes::gaps(&pool).await?, [gap("a@example.org", false, true), gap("b@example.org", true, false)]);
     Ok(())

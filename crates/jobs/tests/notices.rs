@@ -471,3 +471,134 @@ async fn ac_p2_t12_outdated_notice_is_noted_not_alarmed() -> TestResult {
     assert!(fake.calls().is_empty());
     Ok(())
 }
+
+/// P2-T12d : à l'heure choisie, un seul email dans la langue de l'agent, avec les liens et rien d'autre ; une boîte
+/// injoignable ne le perd pas et ne l'envoie pas deux fois.
+#[tokio::test]
+async fn ac_p2_t12_digest_sent_once_with_links_only() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool, true).await?;
+    sqlx::raw_sql(
+        "UPDATE agents SET digest_at = ('epoch'::timestamptz + interval '1796205600 seconds' + interval '1 minute') AT TIME ZONE 'UTC',
+                digest_zone = 'UTC' WHERE email = 'zaynab@example.org';
+         INSERT INTO contacts (id) VALUES ('0190a8f0-0000-7000-8000-0000000000d1');
+         INSERT INTO conversations (number, contact_id, channel, subject, status, status_since, assignee_id)
+           SELECT n, '0190a8f0-0000-7000-8000-0000000000d1', 'email', 'Sujet privé', 'open', now(),
+                  '0190a8f0-0000-7000-8000-00000000000a' FROM generate_series(11, 12) n;
+         INSERT INTO outbox (kind, idempotency_key, payload)
+           SELECT 'notify_agent', 'conversation_assigned:' || number, jsonb_build_object('template', 'conversation_assigned',
+             'agent_id', assignee_id::text, 'about', assignee_id::text, 'conversation', number, 'at_us', 1796205600000000)
+           FROM conversations",
+    )
+    .execute(&pool)
+    .await?;
+    let fake = Fake::new(vec![Err(SendFailure::Network)]);
+    let send = async |at: i64| {
+        run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(at), || false).await.1.map_err(Error::from)
+    };
+    send(T0 + 59_000_000).await?;
+    assert_eq!(fake.calls().len(), 0, "avant l'heure");
+    // Boîte injoignable, puis rétablie.
+    for (minutes, presented) in [(1, 1), (3, 2), (4, 2)] {
+        send(T0 + minutes * 60_000_000).await?;
+        assert_eq!(fake.calls().len(), presented, "{minutes}");
+    }
+    let calls = fake.calls();
+    let [first, second] = calls.as_slice() else { return Err("deux présentations".into()) };
+    let (mail, again) = (parsed(second)?, parsed(first)?);
+    assert_eq!((second.to.as_str(), mail.subject.as_str()), ("zaynab@example.org", "ملخّص تنبيهاتك"));
+    assert_eq!(mail.message_id, again.message_id, "le même email, repris");
+    let text = mail.text.unwrap_or_default().replace('\r', "");
+    assert!(text.contains("\nhttps://support.example.org/c/WS-11\nhttps://support.example.org/c/WS-12\n"), "{text}");
+    assert!(!text.contains("Sujet privé"), "{text}");
+    Ok(())
+}
+
+/// L'agent attend un résumé dont l'heure vient de passer, avec une assignation en file.
+async fn digest_due(pool: &PgPool) -> TestResult {
+    sqlx::raw_sql(
+        "UPDATE agents SET digest_at = ('epoch'::timestamptz + interval '1796205600 seconds') AT TIME ZONE 'UTC',
+                digest_zone = 'UTC' WHERE email = 'zaynab@example.org';
+         INSERT INTO contacts (id) VALUES ('0190a8f0-0000-7000-8000-0000000000d1');
+         INSERT INTO conversations (number, contact_id, channel, status, status_since, assignee_id)
+           VALUES (11, '0190a8f0-0000-7000-8000-0000000000d1', 'email', 'open', now(), '0190a8f0-0000-7000-8000-00000000000a');
+         INSERT INTO outbox (kind, idempotency_key, payload)
+           SELECT 'notify_agent', 'conversation_assigned:11', jsonb_build_object('template', 'conversation_assigned',
+             'agent_id', assignee_id::text, 'about', assignee_id::text, 'conversation', number, 'at_us', 1796205600000000)
+           FROM conversations",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn digests(pool: &PgPool) -> Result<i64, Error> {
+    let sql = "SELECT count(*) FROM outbox WHERE payload->>'template' = 'conversation_digest'";
+    Ok(sqlx::query_scalar(sql).fetch_one(pool).await?)
+}
+
+/// Le contenu d'un résumé est fixé à l'écriture : tant qu'aucune boîte ne peut l'envoyer, il n'est pas écrit.
+#[tokio::test]
+async fn ac_p2_t12_digest_written_only_when_it_can_leave() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool, false).await?;
+    digest_due(&pool).await?;
+    let fake = Fake::new(Vec::new());
+    let pass = async |stop: bool| {
+        run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0), || stop).await.1.map_err(Error::from)
+    };
+    pass(false).await?;
+    assert_eq!(digests(&pool).await?, 0, "aucune boîte");
+    add_mailbox(&pool).await?;
+    pass(true).await?;
+    assert_eq!(digests(&pool).await?, 0, "arrêt demandé");
+    pass(false).await?;
+    assert_eq!((digests(&pool).await?, fake.calls().len()), (1, 1));
+    Ok(())
+}
+
+/// Un résumé qui ne s'écrit pas ne retient pas une alerte de sécurité, et l'erreur se voit.
+#[tokio::test]
+async fn ac_p2_t12_broken_digest_never_holds_a_security_alert() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool, true).await?;
+    digest_due(&pool).await?;
+    sqlx::raw_sql(
+        "ALTER TABLE note_mentions RENAME TO note_mentions_away;
+         INSERT INTO outbox (kind, idempotency_key, payload) SELECT 'notify_agent', 'agent_login:1',
+           jsonb_build_object('template', 'agent_login', 'agent_id', id::text, 'about', id::text, 'at_us', 1796205600000000)
+         FROM agents WHERE email = 'zaynab@example.org'",
+    )
+    .execute(&pool)
+    .await?;
+    let fake = Fake::new(Vec::new());
+    let (handled, outcome) = run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0), || false).await;
+    assert_eq!((handled, fake.calls().len(), outcome.is_err()), (1, 1, true));
+    Ok(())
+}
+
+/// Deux agents attendent leur résumé à la même heure : un seul passage sert les deux.
+#[tokio::test]
+async fn ac_p2_t12_one_pass_serves_every_digest_due() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool, true).await?;
+    digest_due(&pool).await?;
+    sqlx::raw_sql(
+        "UPDATE agents a SET digest_at = z.digest_at, digest_zone = z.digest_zone FROM agents z
+         WHERE a.email = 'idriss@example.org' AND z.email = 'zaynab@example.org';
+         INSERT INTO conversations (number, contact_id, channel, status, status_since, assignee_id)
+           SELECT 12, '0190a8f0-0000-7000-8000-0000000000d1', 'email', 'open', now(), id FROM agents WHERE email = 'idriss@example.org';
+         INSERT INTO outbox (kind, idempotency_key, payload)
+           SELECT 'notify_agent', 'conversation_assigned:12', jsonb_build_object('template', 'conversation_assigned',
+             'agent_id', assignee_id::text, 'about', assignee_id::text, 'conversation', number, 'at_us', 1796205600000000)
+           FROM conversations WHERE number = 12",
+    )
+    .execute(&pool)
+    .await?;
+    let fake = Fake::new(Vec::new());
+    run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0), || false).await.1?;
+    let mut to: Vec<String> = fake.calls().iter().map(|mail| mail.to.as_str().to_owned()).collect();
+    to.sort();
+    assert_eq!(to, ["idriss@example.org", "zaynab@example.org"]);
+    Ok(())
+}

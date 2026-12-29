@@ -1177,6 +1177,15 @@ pub const OPEN_INVITATIONS_MAX: u16 = 100;
 /// Annonces d'équipe par email (P5-T14e1) : une annonce pas encore partie après ce délai est abandonnée (elle
 /// tromperait, arrivée trop tard). Compté depuis l'instant du changement (`at_us`), sinon depuis la mise en file.
 pub const NOTICE_MAX_AGE: Duration = Duration::from_hours(24);
+/// Mention ou assignation (`Notice::GROUPED`), abandonnée plus tard : elle peut attendre le résumé quotidien (P2-T12d), 25 h
+/// la nuit du passage à l'heure d'hiver, puis la fin des heures calmes.
+pub const NOTICE_GROUPED_MAX_AGE: Duration = Duration::from_hours(48);
+/// Résumé quotidien (P2-T12d) : demandes citées au plus par liste ; au-delà, l'email dit qu'il y en a d'autres.
+pub const DIGEST_LISTED_MAX: u16 = 50;
+/// … et avis réunis au plus dans un résumé ; le reste attend le suivant.
+pub const DIGEST_NOTICES_MAX: u16 = 1_000;
+/// … et résumés écrits au plus par passage du travailleur des annonces.
+pub const DIGEST_BATCH_MAX: u16 = 50;
 /// Heures calmes d'un agent (P2-T12f2), au plus : bien moins que `NOTICE_MAX_AGE`, sinon un avis retenu serait abandonné
 /// avant de partir. La même borne est écrite dans la migration 0162.
 pub const QUIET_HOURS_MAX: Duration = Duration::from_hours(16);
