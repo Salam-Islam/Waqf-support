@@ -1318,6 +1318,8 @@ pub const ARTICLES_MAX: usize = 2_000;
 pub const IMPORT_KEY_MAX_BYTES: usize = 100;
 /// Fichier des articles à reprendre, sans les images : `ARTICLES_MAX` pages de 30 Kio en moyenne.
 pub const HELP_IMPORT_MAX_BYTES: usize = 64 * MIB;
+/// Fichier des réponses types à reprendre (P4-T3c) : `RESPONSE_LIST_MAX` réponses de 30 Kio en moyenne.
+pub const RESPONSE_IMPORT_MAX_BYTES: usize = 16 * MIB;
 /// Versions publiées d'un article : une par semaine pendant près de 20 ans.
 pub const ARTICLE_VERSIONS_MAX: i32 = 1_000;
 /// Produits, ou plateformes, d'un article (P4-T1c) ; recopiée dans le CHECK de la migration 0099.

@@ -294,6 +294,9 @@ async fn ac_p1_t12_insert_list_and_refusals() -> R<()> {
         .collect();
     assert_eq!(titles, ["Adhan", "Zakat"]);
     assert_eq!(get(&app, &format!("/c/{number}/responses/{old}"), &agent).await?.0, StatusCode::CONFLICT);
+    // Reprise d'un ancien outil et pas encore relue (P4-T3c) : pareil.
+    sqlx::query("UPDATE responses SET to_review = true WHERE id = $1::uuid").bind(&old).execute(&pool).await?;
+    assert_eq!(get(&app, &format!("/c/{number}/responses/{old}"), &agent).await?.0, StatusCode::CONFLICT);
     let missing = "00000000-0000-4000-8000-000000000000";
     assert_eq!(get(&app, &format!("/c/{number}/responses/{missing}"), &agent).await?.0, StatusCode::NOT_FOUND);
     let zakat = id_of(&pool, "Zakat").await?;

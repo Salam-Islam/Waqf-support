@@ -615,6 +615,8 @@ CREATE TABLE responses (
   owner_id     uuid NOT NULL REFERENCES agents(id), -- responsable (transférable)
   verified_at  timestamptz NOT NULL,                -- dernière vérification
   archived_at  timestamptz,                         -- archivée, jamais supprimée
+  import_key   text UNIQUE,                         -- identifiant dans l'ancien outil (0176, P4-T3c), fixe : relancer l'import ne crée aucun doublon
+  to_review    boolean NOT NULL DEFAULT false,      -- reprise, pas encore relue (0176) : lue avec archived_at, qui la tient hors service partout
   created_at   timestamptz NOT NULL,
   source_lang  text NOT NULL DEFAULT 'fr',          -- langue de l'original (migration 0053, ADR 0022), 2 ou 3 lettres
   -- Actions de la macro (migration 0039, P1-T12e), exécutées à l'envoi de la réponse insérée, hors révisions :
@@ -653,7 +655,7 @@ CREATE TABLE response_revisions (
   FOREIGN KEY (response_id, origin_lang, origin_revision) REFERENCES response_revisions (response_id, lang, revision)
 );
 -- [DB] app_rw : SELECT, INSERT sur les deux tables ; UPDATE de title, scope, official, owner_id, verified_at, archived_at,
--- action_tags, action_assign, action_status, source_lang (0056) sur responses. app_ro : SELECT de id, title, archived_at seulement (0136, chiffres F-REPORT-3.2).
+-- action_tags, action_assign, action_status, source_lang (0056), to_review (0176) sur responses. app_ro : SELECT de id, title, archived_at seulement (0136, chiffres F-REPORT-3.2).
 
 -- État : Existe (migration 0038, P1-T12f). Un brouillon par agent et par demande ; quand la réponse part en file (même
 -- transaction), le texte est effacé et la ligne garde la version écrite (`body` NULL) : un enregistrement plus ancien

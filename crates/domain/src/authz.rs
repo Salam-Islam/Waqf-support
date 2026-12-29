@@ -280,6 +280,11 @@ impl CanImportContent {
     pub fn edit_help_center(&self) -> CanEditHelpCenter {
         CanEditHelpCenter { agent: self.agent, _p: Private }
     }
+    /// `store::response_import` relit D5 sous verrou.
+    #[must_use]
+    pub fn edit_shared_responses(&self) -> CanEditSharedResponses {
+        CanEditSharedResponses { agent: self.agent, administers: false, _p: Private }
+    }
     #[must_use]
     pub fn publish_help_center(&self) -> CanPublishHelpCenter {
         CanPublishHelpCenter { agent: self.agent, _p: Private }

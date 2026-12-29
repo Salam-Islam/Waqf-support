@@ -88,14 +88,16 @@ pub(crate) fn language_name(tr: &i18n::Tr<'_>, code: &str) -> String {
     known_language(code).map_or_else(|| code.to_uppercase(), |(code, _)| tr.msg(&format!("lang-{code}")))
 }
 
-/// Une réponse archivée n'attend plus de traduction.
+/// Reprise d'un ancien outil et pas encore en service, ou traduction en retard ; une réponse archivée n'attend plus rien.
 fn to_review(row: &Summary) -> bool {
-    row.state == ResponseState::Active && !row.late.is_empty()
+    row.state == ResponseState::ToReview || (row.state == ResponseState::Active && !row.late.is_empty())
 }
 
 fn marks(tr: &i18n::Tr<'_>, row: &Summary) -> Vec<(&'static str, String)> {
-    if row.state == ResponseState::Archived {
-        return vec![("status", tr.msg("responses-archived"))];
+    match row.state {
+        ResponseState::Archived => return vec![("status", tr.msg("responses-archived"))],
+        ResponseState::ToReview => return vec![("warn", tr.msg("responses-to-review"))],
+        ResponseState::Active => {}
     }
     let state = match (row.late.as_slice(), row.languages.len()) {
         ([one], _) => ("warn", tr.with("responses-late-one", language_name(tr, one.as_str()))),

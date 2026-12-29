@@ -7,12 +7,14 @@
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditTarget, AuditValue};
 use domain::authz::{CanAdministerBot, CanEditSharedResponses, CanReply};
+use domain::import_key::ImportKey;
 use domain::response::{LinkParts, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation};
 use domain::response_actions::{MacroActions, MacroAssign};
 use domain::response_passage::{self, PassageRow, Rewritten};
 use domain::source::Source;
 use domain::{AgentId, ConversationNumber, IdError, Locale, ResponseId, Timestamp, limits};
 use kb::bot_format::CitedResponse;
+use kb::response_import::{SavedReply, SavedText};
 use sqlx::{Connection, PgConnection};
 
 use crate::audit::{self, AuditStoreError};
@@ -113,7 +115,21 @@ impl From<IdError> for ResponsesError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResponseState {
     Active,
+    /// Reprise d'un ancien outil et pas encore relue (P4-T3c) : se modifie, mais ne sert ni aux agents ni au bot.
+    ToReview,
     Archived,
+}
+
+impl ResponseState {
+    /// Code rendu par les requêtes de ce module.
+    fn parse(code: &str) -> Result<Self, ResponsesError> {
+        match code {
+            "active" => Ok(Self::Active),
+            "to_review" => Ok(Self::ToReview),
+            "archived" => Ok(Self::Archived),
+            _ => Err(ResponsesError::Corrupt),
+        }
+    }
 }
 
 /// Résultat d'un archivage ou d'une restauration.
@@ -311,36 +327,27 @@ pub async fn create(
         return Err(ResponsesError::Denied);
     }
     let mut tx = conn.begin().await?;
-    let id = insert(&mut tx, editor.agent(), None, (title, scope, official, *origin), now).await?;
-    sqlx::query(
-        "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, email_body, email_links, author_id,
-                                         created_at)
-         SELECT id, source_lang, 1, $2, $3::jsonb, $4, $5::jsonb, owner_id, created_at FROM responses WHERE id = $1::uuid",
-    )
-    .bind(id.as_uuid().to_string())
-    .bind(original.common().template())
-    .bind(links_json(original.common().links()))
-    .bind(original.email().map(ResponseText::template))
-    .bind(original.email().map(|email| links_json(email.links())))
-    .execute(&mut *tx)
-    .await?;
+    let id = insert(&mut tx, editor.agent(), (None, None), (title, scope, official, *origin), now).await?;
+    first_revisions(&mut tx, id, &[(*origin, None, original.common(), original.email())]).await?;
     audit::append(&mut tx, &entry(editor, "response.created", id)?).await?;
     tx.commit().await?;
     Ok(id)
 }
 
 /// Écrit la ligne d'une réponse neuve (titre, portée, officielle, langue de l'original), sans texte. `id` : celui d'un
-/// fichier importé ; sinon la base en donne un.
+/// fichier importé ; sinon la base en donne un. `import_key` : celui d'une réponse reprise d'un ancien outil, à relire.
 async fn insert(
     tx: &mut PgConnection,
     owner: AgentId,
-    id: Option<ResponseId>,
+    (id, import_key): (Option<ResponseId>, Option<&ImportKey>),
     (title, scope, official, origin): (&ResponseTitle, ResponseScope, bool, Locale),
     now: Timestamp,
 ) -> Result<ResponseId, ResponsesError> {
     let id: String = sqlx::query_scalar(
-        "INSERT INTO responses (id, title, scope, official, owner_id, source_lang, verified_at, created_at)
-         VALUES (coalesce($7::uuid, uuidv7()), $2, $3, $4, $5::uuid, $6,
+        "INSERT INTO responses (id, title, scope, official, owner_id, source_lang, import_key, to_review, archived_at,
+                                verified_at, created_at)
+         VALUES (coalesce($7::uuid, uuidv7()), $2, $3, $4, $5::uuid, $6, $8, $8 IS NOT NULL,
+                 CASE WHEN $8 IS NOT NULL THEN 'epoch'::timestamptz + $1 * interval '1 microsecond' END,
                  to_timestamp(0) + ($1 / 1000000) * interval '1 second' + ($1 % 1000000) * interval '1 microsecond',
                  to_timestamp(0) + ($1 / 1000000) * interval '1 second' + ($1 % 1000000) * interval '1 microsecond')
          RETURNING id::text",
@@ -352,6 +359,7 @@ async fn insert(
     .bind(owner.as_uuid().to_string())
     .bind(origin.as_str())
     .bind(id.map(|id| id.as_uuid().to_string()))
+    .bind(import_key.map(ImportKey::as_str))
     .fetch_one(&mut *tx)
     .await?;
     Ok(ResponseId::parse(&id)?)
@@ -367,28 +375,73 @@ pub(crate) async fn create_cited(
     now: Timestamp,
 ) -> Result<(), ResponsesError> {
     let meta = (&cited.title, ResponseScope::Public, cited.official, origin);
-    insert(tx, editor.agent(), Some(cited.id), meta, now).await?;
-    let langs: Vec<&str> = cited.texts.iter().map(|(l, _)| l.as_str()).collect();
-    let bodies: Vec<&str> = cited.texts.iter().map(|(_, t)| t.template()).collect();
-    let links: Vec<String> = cited.texts.iter().map(|(_, t)| links_json(t.links())).collect();
+    insert(tx, editor.agent(), (Some(cited.id), None), meta, now).await?;
+    let texts: Vec<_> = cited.texts.iter().map(|(lang, text)| (*lang, None, text, None)).collect();
+    first_revisions(tx, cited.id, &texts).await?;
+    audit::append(tx, &entry(editor, "response.created", cited.id)?).await?;
+    Ok(())
+}
+
+/// Écrit une réponse reprise d'un ancien outil (P4-T3c), à relire, avec toutes ses langues (`response.imported`).
+pub(crate) async fn create_to_review(
+    tx: &mut PgConnection,
+    editor: Editor<'_>,
+    reply: &SavedReply,
+    now: Timestamp,
+) -> Result<ResponseId, ResponsesError> {
+    let original = reply.texts.first().ok_or(ResponsesError::Corrupt)?;
+    if !editor.may_edit(reply.scope, false, editor.agent()) {
+        return Err(ResponsesError::Denied);
+    }
+    let meta = (&original.title, reply.scope, false, original.locale);
+    let id = insert(tx, editor.agent(), (None, Some(&reply.key)), meta, now).await?;
+    // Le titre de l'original est celui de la réponse : une traduction du même nom n'en a pas à elle.
+    let own = |t: &'_ SavedText| t.title != original.title;
+    let texts: Vec<_> = (reply.texts.iter())
+        .map(|t| (t.locale, own(t).then_some(&t.title), t.translation.common(), t.translation.email()))
+        .collect();
+    first_revisions(tx, id, &texts).await?;
+    audit::append(tx, &entry(editor, "response.imported", id)?).await?;
+    Ok(id)
+}
+
+/// Première révision de chaque langue d'une réponse neuve (titre propre, texte commun, texte d'email) : l'original, dans la
+/// langue d'origine de la réponse, et ses traductions, qui le citent.
+async fn first_revisions(
+    tx: &mut PgConnection,
+    id: ResponseId,
+    texts: &[(Locale, Option<&ResponseTitle>, &ResponseText, Option<&ResponseText>)],
+) -> Result<(), ResponsesError> {
+    let rows: Vec<serde_json::Value> = texts
+        .iter()
+        .map(|(lang, title, common, email)| {
+            serde_json::json!({
+                "lang": lang.as_str(),
+                "title": title.map(ResponseTitle::as_str),
+                "body": common.template(),
+                "links": links_json(common.links()),
+                "email": email.map(ResponseText::template),
+                "email_links": email.map(|email| links_json(email.links())),
+            })
+        })
+        .collect();
     // Source d'une traduction : même colonne que [`revise`] selon la langue de l'original.
     sqlx::query(
-        "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, source_fr_revision, origin_lang,
-                                         origin_revision, author_id, created_at)
-         SELECT r.id, t.lang, 1, t.body, t.links::jsonb,
+        "INSERT INTO response_revisions (response_id, lang, revision, title, body, body_links, email_body, email_links,
+                                         source_fr_revision, origin_lang, origin_revision, author_id, created_at)
+         SELECT r.id, t.lang, 1, t.title, t.body, t.links::jsonb, t.email, t.email_links::jsonb,
                 CASE WHEN t.lang <> r.source_lang AND r.source_lang = 'fr' THEN 1 END,
                 CASE WHEN t.lang <> r.source_lang AND r.source_lang <> 'fr' THEN r.source_lang END,
                 CASE WHEN t.lang <> r.source_lang AND r.source_lang <> 'fr' THEN 1 END,
                 r.owner_id, r.created_at
-         FROM responses r, unnest($2::text[], $3::text[], $4::text[]) AS t(lang, body, links) WHERE r.id = $1::uuid",
+         FROM responses r, jsonb_to_recordset($2::jsonb)
+              AS t(lang text, title text, body text, links text, email text, email_links text)
+         WHERE r.id = $1::uuid",
     )
-    .bind(cited.id.as_uuid().to_string())
-    .bind(&langs)
-    .bind(&bodies)
-    .bind(&links)
+    .bind(id.as_uuid().to_string())
+    .bind(serde_json::Value::Array(rows).to_string())
     .execute(&mut *tx)
     .await?;
-    audit::append(tx, &entry(editor, "response.created", cited.id)?).await?;
     Ok(())
 }
 
@@ -619,16 +672,17 @@ pub async fn get(conn: &mut PgConnection, id: ResponseId) -> Result<Response, Re
     found.ok_or(ResponsesError::UnknownResponse)
 }
 
-/// Identifiant, titre, portée, officielle, responsable, langue d'origine, vérifiée le, archivée, actions (étiquettes,
+/// Identifiant, titre, portée, officielle, responsable, langue d'origine, vérifiée le, état, actions (étiquettes,
 /// agent, statut).
-type MetaRow = (String, String, String, bool, String, String, i64, bool, Vec<String>, Option<String>, Option<String>);
+type MetaRow = (String, String, String, bool, String, String, i64, String, Vec<String>, Option<String>, Option<String>);
 
 /// Les réponses de `ids` qui existent, comme [`get`], triées par identifiant, dans la transaction de l'appelant.
 pub async fn read(tx: &mut PgConnection, ids: &[ResponseId]) -> Result<Vec<Response>, ResponsesError> {
     let ids: Vec<String> = ids.iter().map(|id| id.as_uuid().to_string()).collect();
     let metas: Vec<MetaRow> = sqlx::query_as(
         "SELECT id::text, title, scope, official, owner_id::text, source_lang,
-                (extract(epoch FROM verified_at) * 1000000)::bigint, archived_at IS NOT NULL,
+                (extract(epoch FROM verified_at) * 1000000)::bigint,
+                CASE WHEN archived_at IS NULL THEN 'active' WHEN to_review THEN 'to_review' ELSE 'archived' END,
                 action_tags::text[], action_assign, action_status
          FROM responses WHERE id = ANY($1::uuid[]) ORDER BY id",
     )
@@ -637,7 +691,7 @@ pub async fn read(tx: &mut PgConnection, ids: &[ResponseId]) -> Result<Vec<Respo
     .await?;
     let mut revisions = latest(tx, &ids).await?;
     let mut out = Vec::new();
-    for (id, title, scope, official, owner, source_lang, verified_at, archived, tags, assign, status) in metas {
+    for (id, title, scope, official, owner, source_lang, verified_at, state, tags, assign, status) in metas {
         let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
         let actions =
             MacroActions::parse(&tags, assign.as_deref(), status.as_deref()).map_err(|_| ResponsesError::Corrupt)?;
@@ -650,7 +704,7 @@ pub async fn read(tx: &mut PgConnection, ids: &[ResponseId]) -> Result<Vec<Respo
             owner: AgentId::parse(&owner)?,
             source_lang: Locale::parse(&source_lang).map_err(|_| ResponsesError::Corrupt)?,
             verified_at: Timestamp::from_unix_micros(verified_at).map_err(|_| ResponsesError::Corrupt)?,
-            state: if archived { ResponseState::Archived } else { ResponseState::Active },
+            state: ResponseState::parse(&state)?,
             revisions: own,
             actions,
         });
@@ -736,18 +790,18 @@ pub struct Revise {
 /// Ligne d'une réponse verrouillée pour une écriture, après contrôle du droit ; renvoie son état.
 async fn lock(tx: &mut PgConnection, editor: Editor<'_>, id: ResponseId) -> Result<ResponseState, ResponsesError> {
     sqlx::query("SET LOCAL lock_timeout = '2s'").execute(&mut *tx).await?;
-    let row: Option<(String, bool, String, bool)> = sqlx::query_as(
-        "SELECT scope, official, owner_id::text, archived_at IS NOT NULL FROM responses WHERE id = $1::uuid FOR UPDATE",
+    let row: Option<(String, bool, String, String)> = sqlx::query_as(
+        "SELECT scope, official, owner_id::text, CASE WHEN archived_at IS NULL THEN 'active' WHEN to_review THEN 'to_review' ELSE 'archived' END FROM responses WHERE id = $1::uuid FOR UPDATE",
     )
     .bind(id.as_uuid().to_string())
     .fetch_optional(&mut *tx)
     .await?;
-    let (scope, official, owner, archived) = row.ok_or(ResponsesError::UnknownResponse)?;
+    let (scope, official, owner, state) = row.ok_or(ResponsesError::UnknownResponse)?;
     let scope = ResponseScope::parse(&scope).map_err(|_| ResponsesError::Corrupt)?;
     if !editor.may_edit(scope, official, AgentId::parse(&owner)?) {
         return Err(ResponsesError::Denied);
     }
-    Ok(if archived { ResponseState::Archived } else { ResponseState::Active })
+    ResponseState::parse(&state)
 }
 
 /// Ajoute une révision dans une langue (`response.revised`) et renvoie son numéro. Refusée sans le droit de modifier
@@ -1047,7 +1101,9 @@ pub async fn set_origin(
     Ok(())
 }
 
-/// Archive (`response.archived`) ou restaure (`response.restored`) une réponse, sans rien supprimer.
+/// Archive (`response.archived`) ou restaure (`response.restored`) une réponse, sans rien supprimer. Mettre en service une
+/// réponse à relire (`response.reviewed`) la marque aussi vérifiée à cet instant. Seul l'import crée une réponse à relire ;
+/// restaurée, une réponse importée le redevient : elle a pu être archivée sans jamais avoir été relue.
 pub async fn set_state(
     conn: &mut PgConnection,
     editor: Editor<'_>,
@@ -1056,21 +1112,28 @@ pub async fn set_state(
     now: Timestamp,
 ) -> Result<Change, ResponsesError> {
     let mut tx = conn.begin().await?;
-    if lock(&mut tx, editor, id).await? == wanted {
-        return Ok(Change::Unchanged);
-    }
-    let archived = wanted == ResponseState::Archived;
+    let current = lock(&mut tx, editor, id).await?;
+    let action = match (current, wanted) {
+        (_, ResponseState::ToReview) => return Err(ResponsesError::Denied),
+        (current, wanted) if current == wanted => return Ok(Change::Unchanged),
+        (_, ResponseState::Archived) => "response.archived",
+        (ResponseState::ToReview, ResponseState::Active) => "response.reviewed",
+        (_, ResponseState::Active) => "response.restored",
+    };
     sqlx::query(
-        "UPDATE responses SET archived_at = CASE WHEN $3 THEN
-             to_timestamp(0) + ($1 / 1000000) * interval '1 second' + ($1 % 1000000) * interval '1 microsecond' END
+        "UPDATE responses SET to_review = $5 AND import_key IS NOT NULL,
+                archived_at = CASE WHEN $3 THEN 'epoch'::timestamptz + $1 * interval '1 microsecond'
+                                   WHEN $5 AND import_key IS NOT NULL THEN archived_at END,
+                verified_at = CASE WHEN $4 THEN 'epoch'::timestamptz + $1 * interval '1 microsecond' ELSE verified_at END
          WHERE id = $2::uuid",
     )
     .bind(now.as_unix_micros())
     .bind(id.as_uuid().to_string())
-    .bind(archived)
+    .bind(wanted == ResponseState::Archived)
+    .bind(action == "response.reviewed")
+    .bind(action == "response.restored")
     .execute(&mut *tx)
     .await?;
-    let action = if archived { "response.archived" } else { "response.restored" };
     audit::append(&mut tx, &entry(editor, action, id)?).await?;
     tx.commit().await?;
     Ok(Change::Changed)
@@ -1272,19 +1335,20 @@ pub struct Listed {
     pub truncated: bool,
 }
 
-/// id, titre, portée, marque, responsable, archivée, langue d'origine, langues.
-type SummaryRow = (String, String, String, bool, String, bool, String, Vec<String>);
+/// id, titre, portée, marque, responsable, état, langue d'origine, langues.
+type SummaryRow = (String, String, String, bool, String, String, String, Vec<String>);
 
-/// Toutes les réponses, actives d'abord, par titre (casse ignorée), au plus `RESPONSE_LIST_MAX`, lues dans un même
+/// Toutes les réponses, actives d'abord, puis à relire, par titre (casse ignorée), au plus `RESPONSE_LIST_MAX`, lues dans un même
 /// état de la base ; les traductions à revoir suivent la règle de `Response::late`.
 pub async fn list(conn: &mut PgConnection) -> Result<Listed, ResponsesError> {
     let max = i64::try_from(limits::RESPONSE_LIST_MAX).unwrap_or(i64::MAX);
     let mut tx = conn.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
     let rows: Vec<SummaryRow> = sqlx::query_as(
-        "SELECT r.id::text, r.title, r.scope, r.official, r.owner_id::text, r.archived_at IS NOT NULL, r.source_lang,
+        "SELECT r.id::text, r.title, r.scope, r.official, r.owner_id::text,
+                CASE WHEN r.archived_at IS NULL THEN 'active' WHEN r.to_review THEN 'to_review' ELSE 'archived' END, r.source_lang,
                 ARRAY(SELECT DISTINCT v.lang FROM response_revisions v WHERE v.response_id = r.id ORDER BY v.lang)
-         FROM responses r ORDER BY r.archived_at IS NOT NULL, lower(r.title), r.title, r.id LIMIT $1",
+         FROM responses r ORDER BY r.archived_at IS NOT NULL, NOT r.to_review, lower(r.title), r.title, r.id LIMIT $1",
     )
     .bind(max + 1)
     .fetch_all(&mut *tx)
@@ -1311,7 +1375,7 @@ pub async fn public_titles(conn: &mut PgConnection) -> Result<Vec<(ResponseId, S
 }
 
 fn summary(row: SummaryRow, revisions: &[(String, Revision)]) -> Result<Summary, ResponsesError> {
-    let (id, title, scope, official, owner, archived, source_lang, languages) = row;
+    let (id, title, scope, official, owner, state, source_lang, languages) = row;
     let origin = Locale::parse(&source_lang).map_err(|_| ResponsesError::Corrupt)?;
     let own: Vec<&Revision> = revisions.iter().filter(|(of, _)| *of == id).map(|(_, r)| r).collect();
     let original = own.iter().find(|r| r.lang == origin).copied();
@@ -1326,7 +1390,7 @@ fn summary(row: SummaryRow, revisions: &[(String, Revision)]) -> Result<Summary,
         scope: ResponseScope::parse(&scope).map_err(|_| ResponsesError::Corrupt)?,
         official,
         owner: AgentId::parse(&owner)?,
-        state: if archived { ResponseState::Archived } else { ResponseState::Active },
+        state: ResponseState::parse(&state)?,
         source_lang: origin,
         languages: locales(languages)?,
         late,

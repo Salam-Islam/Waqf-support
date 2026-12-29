@@ -134,6 +134,8 @@ struct EditPage<'a> {
     public: bool,
     official: bool,
     archived: bool,
+    /// Reprise d'un ancien outil, pas encore en service (P4-T3c).
+    to_review: bool,
     can_edit: bool,
     /// Dernière révision de l'original, citée par une traduction.
     origin_revision: Option<u32>,
@@ -293,7 +295,7 @@ async fn show(
     };
     let tr = state.i18n.negotiate(headers);
     let can_manage = rights.editor().may_edit(response.scope, response.official, response.owner);
-    let can_edit = response.state == ResponseState::Active && can_manage;
+    let can_edit = response.state != ResponseState::Archived && can_manage;
     let origin = response.source_lang;
     let own = response.revisions.iter().find(|r| r.lang.as_str() == tr.lang());
     let own = own.and_then(|r| r.title.as_ref().map(|title| (r.lang, title)));
@@ -366,6 +368,7 @@ async fn show(
             public: response.scope == ResponseScope::Public,
             official: response.official,
             archived: response.state == ResponseState::Archived,
+            to_review: response.state == ResponseState::ToReview,
             can_edit,
             origin_revision,
             tabs,
@@ -379,7 +382,7 @@ async fn show(
             addable,
             verified: format!("{year:04}-{month:02}-{day:02}"),
             can_manage,
-            kb_manage: rights.kb.is_some() && response.state == ResponseState::Active,
+            kb_manage: rights.kb.is_some() && response.state != ResponseState::Archived,
             agents,
             alert,
             macro_form,
