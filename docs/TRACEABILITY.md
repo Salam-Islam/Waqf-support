@@ -33,6 +33,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-AUTH-4 | P0-T8b | `ac_p0_t8b_recovery_code_single_use` (deux usages simultanés, P0-T8b3a) |
 | AC-AUTH-5 | P0-T8b | `ac_p0_t8b_second_passkey_reminder` |
 | AC-AUTH-6 | P5-T14 | `ac_p5_t14_access_reset_closes_old_accesses_and_opens_one`, `ac_p5_t14_access_reset_expires_and_is_replaced`, `ac_p5_t14_access_reset_refused_writes_nothing`, `ac_p5_t14_access_reset_link_dies_with_the_account`, `ac_p5_t14_access_reset_waits_for_a_login_in_progress`, `ac_p5_t14_access_reset_code_read_back`, `ac_p5_t14_agent_reset_command_line`, `ac_p5_t14_agent_reset_refuses_bad_address`, `ac_p5_t14_access_reset_link_e2e` (Chromium, de la commande à la nouvelle passkey) |
+| AC-AUTH-7 | P2-T40 | `ac_p2_t40_session_rule_only_shortens`, `ac_p2_t40_session_rule_applies_at_once_and_never_reopens`, `ac_p2_t40_sessions_read_by_admins_changed_by_owners`, `ac_p2_t40_sessions_shortened_with_the_key` |
 | AC-MAIL-IN-1 | P1-T17, P1-T5 | `ac_p1_t17_corpus_has_at_least_100_emails` (volume) ; fils : `ac_p1_t5_corpus_threads` (dossier `threads/` seulement) ; `ac_p1_t17_corpus_threads_match` (à écrire) |
 | AC-MAIL-IN-2 | P1-T2b, P1-T5b | `ac_p1_t2_parallel_ingest_single_message`, `prop_ingest_idempotent`, `ac_p1_t5_same_key_twice_one_message` (même clé, deux relèves concurrentes : un message) |
 | AC-MAIL-IN-3 | P1-T4, P1-T5b | `ac_p1_t4_autoreply_keeps_pending`, `ac_p1_t5_effects_applied_by_decide` (en base) |

@@ -12,7 +12,9 @@ use domain::outgoing::{Chosen, Ground, Outgoing, Sending};
 use domain::pause::Pauses;
 use domain::public_site::{FormSettings, FormState, HelpCenter};
 use domain::routing::Routing;
-use domain::service_settings::{AI_DRAFTS, AiDrafts, BOT_REVIEW, Everyday, Field, Lasting, Reminders, ServiceSettings};
+use domain::service_settings::{
+    AI_DRAFTS, AiDrafts, BOT_REVIEW, Everyday, Field, Lasting, Reminders, ServiceSettings, SessionRule,
+};
 use domain::signature::Signatures;
 use domain::time_zone::TimeZone;
 use domain::tool_name::ToolName;
@@ -1003,6 +1005,77 @@ pub async fn save_ai_drafts(
         append_switch(&mut tx, cap.agent(), "ai_drafts", [on_off(old.on()), on_off(new.on())], &[]).await?;
     }
     audit_changes(&mut tx, cap.agent(), &AI_DRAFTS, false, &old.values(), &to).await?;
+    tx.commit().await?;
+    Ok(Saved::Changed)
+}
+
+/// Durée des connexions (P2-T40c), et la version de ce groupe.
+pub async fn session_rule(conn: &mut PgConnection) -> Result<(SessionRule, i64), RepoError> {
+    let (idle, days, version): (i32, i32, i64) =
+        sqlx::query_as("SELECT session_idle_hours, session_max_days, session_version FROM service_settings")
+            .fetch_one(conn)
+            .await?;
+    let whole = |value: i32| u32::try_from(value).map_err(|_| RepoError::Corrupt);
+    let rule = SessionRule::from_values([whole(idle)?, whole(days)?]).map_err(|_| RepoError::Corrupt)?;
+    Ok((rule, version))
+}
+
+/// Connexions ouvertes que `rule` arrêterait tout de suite.
+pub async fn sessions_ended(conn: &mut PgConnection, rule: SessionRule, now: Timestamp) -> Result<i64, RepoError> {
+    let ended = sqlx::query_scalar(
+        "SELECT count(*) FROM sessions s, (SELECT 'epoch'::timestamptz + $1 * interval '1 microsecond' AS at) n
+         WHERE s.revoked_at IS NULL AND session_usable(s, n.at)
+           AND NOT session_usable_under(s, n.at, ($2::int[])[1], ($2::int[])[2])",
+    )
+    .bind(now.as_unix_micros())
+    .bind(ints(&rule.values())?)
+    .fetch_one(conn)
+    .await?;
+    Ok(ended)
+}
+
+/// Enregistre la durée des connexions (P2-T40c, D20), si la page montrait encore la version en vigueur (`seen`). Elle vaut tout
+/// de suite pour les sessions ouvertes. Celles que l'ancienne durée avait déjà arrêtées sont révoquées d'abord : une durée
+/// rallongée n'en rouvre aucune.
+pub async fn save_session_rule(
+    conn: &mut PgConnection,
+    cap: &CanChangeSensitiveSettings,
+    reauth: SettingsReauth<'_>,
+    new: SessionRule,
+    seen: i64,
+    now: Timestamp,
+) -> Result<Saved, SaveError> {
+    let mut tx = conn.begin().await?;
+    owner_confirmed(&mut tx, cap, reauth, now).await?;
+    sqlx::query("SELECT 1 FROM service_settings FOR UPDATE").execute(&mut *tx).await?;
+    let (old, version) = session_rule(&mut tx).await?;
+    if version != seen {
+        return Err(SaveError::Stale);
+    }
+    if old == new {
+        // Le geste a été confirmé : sa ré-authentification est consommée quand même.
+        tx.commit().await?;
+        return Ok(Saved::Unchanged);
+    }
+    // Une session tenue par une autre action (presque toujours sa révocation) est sautée : l'attendre pourrait bloquer les deux.
+    sqlx::query(
+        "WITH n AS (SELECT 'epoch'::timestamptz + $1 * interval '1 microsecond' AS at),
+              ended AS (SELECT s.id_hash FROM sessions s, n WHERE s.revoked_at IS NULL AND NOT session_usable(s, n.at)
+                        FOR UPDATE OF s SKIP LOCKED)
+         UPDATE sessions SET revoked_at = n.at FROM n WHERE id_hash IN (SELECT id_hash FROM ended)",
+    )
+    .bind(now.as_unix_micros())
+    .execute(&mut *tx)
+    .await?;
+    let to = new.values();
+    sqlx::query(
+        "UPDATE service_settings SET session_version = session_version + 1, session_idle_hours = ($1::int[])[1],
+           session_max_days = ($1::int[])[2]",
+    )
+    .bind(ints(&to)?)
+    .execute(&mut *tx)
+    .await?;
+    audit_changes(&mut tx, cap.agent(), &SessionRule::FIELDS, false, &old.values(), &to).await?;
     tx.commit().await?;
     Ok(Saved::Changed)
 }

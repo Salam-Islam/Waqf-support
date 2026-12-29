@@ -169,7 +169,9 @@ CREATE TABLE sessions (
   CHECK (kind = 'full' OR expires_at <= created_at + interval '15 minutes')  -- [DB] migration 0009
 );
 -- Règle d'usage écrite une seule fois : fonction session_usable(session, instant), STABLE, search_path figé, EXECUTE pour
--- app_rw seul (migration 0007) : ni révoquée, ni expirée, moins de 12 h d'inactivité. app_rw ne met à jour que
+-- app_rw seul (migrations 0007 et 0172) : ni révoquée, ni expirée, moins de 12 h d'inactivité et de 7 jours, ou les durées plus
+-- courtes de `service_settings` ; la durée totale se compte depuis `expires_at` (connexion + 7 jours), que garde une session
+-- neuve après ré-authentification. `session_usable_under` : la même règle pour des durées données (confirmation). app_rw ne met à jour que
 -- last_seen_at, revoked_at, reauth_at (0010) et reauth_token_hash (0011). Index des sessions ouvertes par agent. Déclencheur : désactiver un agent révoque ses sessions.
 -- Conservation (`ACCESS_TRACE_KEEP`, tâche `purge_acces`) : une session expirée ou révoquée est supprimée 30 jours après sa fin, sauf la
 -- dernière vue de chaque compte (dernière activité, page « Équipe ») ; une invitation, utilisée ou non, 30 jours après son expiration.
@@ -786,6 +788,10 @@ CREATE TABLE service_settings (
   ai_on              boolean NOT NULL DEFAULT false,
   ai_calls_a_day     integer NOT NULL DEFAULT 100,   -- appels au modèle par jour UTC, 2 à 2 000 (un brouillon : 2 ou 3)
   ai_fresh_days      integer NOT NULL DEFAULT 365,   -- âge d'une fiche encore utilisée ; 0 : sans limite ; sinon 30 à 3 650
+  -- Durée des connexions (migration 0172, P2-T40c), avec sa propre version. Le maximum est la règle du service.
+  session_version    bigint NOT NULL DEFAULT 0,
+  session_idle_hours integer NOT NULL DEFAULT 12,    -- 1 à 12
+  session_max_days   integer NOT NULL DEFAULT 7,     -- 1 à 7
   -- Signature des réponses (migration 0120, P2-T32b), dans le quotidien mais avec sa propre version. Domaine
   -- `signature_text` : 1 à 300 caractères, 4 lignes au plus, ni ligne vide ni espace aux bords, ni contrôle (hors saut de
   -- ligne) ni marque bidirectionnelle. NULL : le nom de l'outil. Au journal : le nom du réglage, jamais le texte.

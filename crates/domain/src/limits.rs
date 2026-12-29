@@ -409,7 +409,8 @@ pub const ENROLMENT_VALIDITY: Duration = Duration::from_mins(5);
 pub const ENROLMENT_PENDING_MAX: usize = 64;
 
 /// Session d'agent (SPEC F-AUTH-4) : refusée après 12 h sans activité, et au plus tard 7 jours après la connexion
-/// (règle SQL `session_usable` et contrainte de la migration 0007). L'activité n'est enregistrée qu'une fois par
+/// (règle SQL `session_usable` et contrainte de la migration 0007), ou plus tôt si un propriétaire l'a réglé
+/// (`service_settings::SessionRule`). L'activité n'est enregistrée qu'une fois par
 /// `SESSION_TOUCH_INTERVAL` (pas d'écriture à chaque requête). Au-delà de `SESSIONS_PER_AGENT_MAX` sessions ouvertes,
 /// la plus ancienne est révoquée.
 pub const SESSION_IDLE_TIMEOUT: Duration = Duration::from_hours(12);

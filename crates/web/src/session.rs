@@ -49,7 +49,8 @@ pub fn new_session_token() -> Result<(SessionToken, SessionHash), SecretRngError
     Ok((SessionToken(BASE64URL_NOPAD.encode(&raw)), SessionHash::of_token(&raw)))
 }
 
-/// En-tête `Set-Cookie` de la session : valable `limits::SESSION_MAX_LIFETIME`, comme la session elle-même.
+/// En-tête `Set-Cookie` de la session : valable `limits::SESSION_MAX_LIFETIME`, le plus long qu'une session puisse durer.
+/// La base refuse la session plus tôt si un propriétaire l'a réglé (P2-T40c).
 #[must_use]
 pub fn session_cookie(token: &SessionToken) -> String {
     let max_age = limits::SESSION_MAX_LIFETIME.as_secs();

@@ -107,6 +107,32 @@ impl AiDrafts {
     }
 }
 
+/// Durée des connexions (P2-T40c, F-AUTH-4) : heures sans activité, puis jours en tout. Le maximum de chacune est la règle du
+/// service (`limits::SESSION_IDLE_TIMEOUT`, `limits::SESSION_MAX_LIFETIME`) : une organisation ne peut que raccourcir.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionRule([u32; 2]);
+
+impl Default for SessionRule {
+    fn default() -> Self {
+        Self(Self::FIELDS.map(|field| field.proposed))
+    }
+}
+
+impl SessionRule {
+    pub const FIELDS: [Field; 2] =
+        [Field::new("session_idle_hours", 1, 12, 12), Field::new("session_max_days", 1, 7, 7)];
+
+    pub fn from_values(values: [u32; 2]) -> Result<Self, SettingError> {
+        Self::FIELDS.iter().zip(values).try_for_each(|(field, value)| field.check(value))?;
+        Ok(Self(values))
+    }
+
+    #[must_use]
+    pub fn values(self) -> [u32; 2] {
+        self.0
+    }
+}
+
 /// L'instant `days` jours avant `now` ; `None` : 0 (« jamais »), ou avant 1970.
 fn days_before(now: Timestamp, days: u32) -> Option<Timestamp> {
     let age = i64::from(days) * 86_400_000_000;

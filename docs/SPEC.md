@@ -119,7 +119,7 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
 - **F-AUTH-1** : la connexion se fait par **passkey (WebAuthn)** uniquement. Il n'y a pas de mot de passe.
 - **F-AUTH-2** : l'enrôlement se fait par un lien d'invitation à usage unique, valable 48 h, créé par un admin.
 - **F-AUTH-3** : chaque agent DOIT enregistrer au moins 1 passkey et DEVRAIT en enregistrer une 2ᵉ : tant qu'elle manque, un rappel s'affiche à chaque connexion. Il reçoit 10 codes de récupération à usage unique (128 bits d'aléa chacun), montrés une seule fois et stockés hachés en SHA-256 (comme les autres jetons, INV-9 ; un hachage lent est inutile pour un secret aléatoire et coûteux en ressources).
-- **F-AUTH-4** : la session expire après 12 h d'inactivité et au maximum après 7 jours. Elle est révocable par un admin et par l'agent (« déconnecter mes autres sessions »).
+- **F-AUTH-4** : la session expire après 12 h d'inactivité et au maximum après 7 jours, ou plus tôt si un propriétaire l'a réglé (AC-AUTH-7). Elle est révocable par un admin et par l'agent (« déconnecter mes autres sessions »).
 - **F-AUTH-5** : un compte désactivé perd immédiatement toutes ses sessions.
 - **F-AUTH-6** : chaque connexion, ajout ou suppression de passkey, utilisation de code de récupération et changement de rôle est journalisé (audit) et notifié par email à l'agent.
 - **F-AUTH-7** : une personne qui a perdu ses passkeys et ses codes, ou dont le compte a été volé, retrouve un accès par une **commande lancée sur le serveur** (`app agent-reset`), jamais par un écran. Elle ferme passkeys, codes, sessions et invitations en cours du compte, puis donne un lien à usage unique valable 1 h, qui ne sert qu'à ajouter une passkey ; elle est journalisée et annoncée par email à la personne, aux administrateurs et aux propriétaires. Elle ne réactive pas un compte désactivé.
@@ -129,6 +129,7 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
 - **AC-AUTH-4** : un code de récupération ne fonctionne qu'une fois.
 - **AC-AUTH-5** : un agent avec une seule passkey voit le rappel « ajoutez une 2ᵉ passkey » à chaque connexion ; avec deux, il ne le voit plus.
 - **AC-AUTH-6** : après une remise à zéro, aucun ancien accès du compte n'ouvre plus ; le lien ouvre une seule fois, pendant 1 h, et pour ce compte seulement ; un refus n'écrit rien.
+- **AC-AUTH-7** (P2-T40c, ADR 0028) : un propriétaire, avec sa clé (D20), règle la durée d'une connexion : 1 à 12 heures sans activité, 1 à 7 jours en tout, 12 et 7 sans réglage ; jamais plus. La page de confirmation dit combien de connexions ouvertes s'arrêtent ; elles s'arrêtent dès l'enregistrement. Une durée rallongée ensuite ne rouvre aucune connexion déjà finie. La durée totale se compte depuis la connexion avec la clé : signer de nouveau pour une action sensible ne la prolonge pas. Chaque changement est au journal.
 
 ---
 
