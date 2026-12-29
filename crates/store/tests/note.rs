@@ -316,7 +316,7 @@ async fn ac_p1_t10_mention_and_assignment_notices_queued() -> TestResult {
     assert!(moved.is_none(), "demande repassée à un autre : {moved:?}");
     let swept =
         store::notices::sweep(&app, &testkit::send_worker_capability(), Timestamp::from_unix_micros(NOW + 3)?).await?;
-    assert_eq!(swept.ineligible, 1, "l'annonce de l'assignation périmée est annulée");
+    assert_eq!(swept.outdated, 1, "l'annonce de l'assignation périmée est annulée");
     sqlx::query("UPDATE conversations SET assignee_id = $1::uuid").bind(b.to_string()).execute(&pool).await?;
     sqlx::query("UPDATE outbox SET cancelled_at = NULL").execute(&pool).await?;
     sqlx::query("UPDATE agents SET disabled_at = now() WHERE id = $1::uuid").bind(b.to_string()).execute(&pool).await?;
@@ -325,7 +325,7 @@ async fn ac_p1_t10_mention_and_assignment_notices_queued() -> TestResult {
     assert!(left.is_none(), "compte désactivé : {left:?}");
     let swept =
         store::notices::sweep(&app, &testkit::send_worker_capability(), Timestamp::from_unix_micros(NOW + 5)?).await?;
-    assert_eq!(swept.ineligible, 1, "l'annonce de l'assignation est annulée");
+    assert_eq!(swept.outdated, 1, "l'annonce de l'assignation est annulée");
     Ok(())
 }
 

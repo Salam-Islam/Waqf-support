@@ -1,6 +1,9 @@
 //! P5-T14e1 : travailleur des annonces d'équipe par email (SECURITY §4 G5, EMAIL §4.5). Faux expéditeur en mémoire,
 //! base jetable. Données inventées, domaines `example.*`.
 
+#[path = "support/capture.rs"]
+mod capture;
+
 use std::sync::Mutex;
 
 use domain::authz::can_manage_team;
@@ -440,5 +443,31 @@ async fn ac_p2_t35_notice_carries_the_chosen_name() -> TestResult {
         assert!(parsed(&mail)?.text.is_some_and(|text| text.trim_end().ends_with("\nAide Exemple")), "{raw}");
         assert!(!raw.contains("Waqf Support"), "{raw}");
     }
+    Ok(())
+}
+
+/// P2-T12f2 : un avis de demande devenu inutile se lit au journal (un nombre), sans alerte ; rien à dire, rien d'écrit.
+#[tokio::test]
+async fn ac_p2_t12_outdated_notice_is_noted_not_alarmed() -> TestResult {
+    const NOTED: &str = "avis de demande devenus inutiles avant de partir";
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool, true).await?;
+    let (capture, _guard) = capture::Capture::install();
+    let fake = Fake::new(Vec::new());
+    run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0), || false).await.1?;
+    assert!(capture.messages(NOTED).is_empty());
+    // Une assignation dont la demande n'est plus à cet agent.
+    sqlx::query(
+        "INSERT INTO outbox (kind, idempotency_key, payload) VALUES ('notify_agent', 'conversation_assigned:1',
+           jsonb_build_object('template', 'conversation_assigned', 'agent_id', $1::text, 'about', $1::text, 'conversation', 1))",
+    )
+    .bind(AGENT)
+    .execute(&pool)
+    .await?;
+    run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0), || false).await.1?;
+    let counts: Vec<_> = capture.messages(NOTED).iter().map(|line| line.get("outdated").cloned()).collect();
+    assert_eq!(counts, [Some("1".to_owned())]);
+    assert!(capture.messages("annonces qui ne partiront pas").is_empty());
+    assert!(fake.calls().is_empty());
     Ok(())
 }

@@ -49,6 +49,9 @@ where
             "annonces qui ne partiront pas"
         );
     }
+    if swept.outdated > 0 {
+        tracing::info!(outdated = swept.outdated, "avis de demande devenus inutiles avant de partir");
+    }
     let mut handled = 0;
     for _ in 0..limits::OUTBOX_BATCH_MAX {
         if stop() {

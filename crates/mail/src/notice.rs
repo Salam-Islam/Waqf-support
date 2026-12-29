@@ -137,8 +137,8 @@ fn french(notice: Notice) -> Lines {
             "Une réponse sur la demande {n} n'a pas pu être envoyée ou remise : elle n'est peut-être pas arrivée. Ouvrez la demande avant de la renvoyer.",
         ),
         Notice::SlaWarning => same(
-            "Délai de réponse proche : demande {n}",
-            "La demande {n}, qui vous est assignée, attend encore une première réponse et son délai arrive bientôt à échéance.",
+            "Première réponse attendue : demande {n}",
+            "La demande {n}, qui vous est assignée, attend encore une première réponse. Regardez son délai : il est peut-être proche ou passé.",
         ),
         Notice::ArticlesToReview => same(
             "Articles d'aide à relire",
@@ -213,9 +213,10 @@ fn arabic(notice: Notice) -> Lines {
             "ردّ يحتاج إلى التحقق: الطلب {n}",
             "تعذّر إرسال أحد الردود على الطلب {n} أو تسليمه، وقد لا يكون قد وصل. يُرجى فتح الطلب قبل إعادة الإرسال.",
         ),
-        Notice::SlaWarning => {
-            same("اقتراب مهلة الرد: الطلب {n}", "الطلب {n} المُسند إليك لم يتلقَّ ردًّا أول بعد، ومهلته توشك على الانتهاء.")
-        }
+        Notice::SlaWarning => same(
+            "مطلوب ردّ أول: الطلب {n}",
+            "الطلب {n} المُسند إليك لم يتلقَّ ردًّا أول بعد. راجع مهلته: ربما تكون قريبة من الانتهاء أو انتهت.",
+        ),
         Notice::ArticlesToReview => same(
             "مقالات مساعدة تحتاج إلى مراجعة",
             "هناك مقالات منشورة في مركز المساعدة لم تُراجَع منذ ستة أشهر. افتح القائمة، فهي معلَّمة فيها بعبارة «للمراجعة».",
@@ -313,8 +314,8 @@ fn english(notice: Notice) -> Lines {
             "A reply on request {n} could not be sent or delivered: it may not have arrived. Open the request before sending it again.",
         ),
         Notice::SlaWarning => same(
-            "Reply deadline approaching: request {n}",
-            "Request {n}, assigned to you, is still waiting for a first reply and its deadline is approaching.",
+            "First reply needed: request {n}",
+            "Request {n}, assigned to you, is still waiting for a first reply. Check its deadline: it may be close or already past.",
         ),
         Notice::ArticlesToReview => same(
             "Help articles to review",
@@ -512,9 +513,9 @@ mod tests {
     #[test]
     fn ac_p2_t12_sla_warning_text_without_contact_or_content() -> R {
         for (code, subject, open) in [
-            ("fr", "Délai de réponse proche : demande WS-12", "Ouvrir la demande"),
-            ("ar", "اقتراب مهلة الرد: الطلب WS-12", "فتح الطلب"),
-            ("en", "Reply deadline approaching: request WS-12", "Open the request"),
+            ("fr", "Première réponse attendue : demande WS-12", "Ouvrir la demande"),
+            ("ar", "مطلوب ردّ أول: الطلب WS-12", "فتح الطلب"),
+            ("en", "First reply needed: request WS-12", "Open the request"),
         ] {
             let locale = Locale::parse(code)?;
             let (got, body) = text(Notice::SlaWarning, Reader::Concerned, &locale, "https://x.example", Some("WS-12"))

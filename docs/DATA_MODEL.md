@@ -69,6 +69,11 @@ CREATE TABLE agents (
   muted_notices text[] NOT NULL DEFAULT '{}'
     CHECK (cardinality(muted_notices) <= 4 AND muted_notices <@ ARRAY['conversation_mentioned',
       'conversation_assigned', 'conversation_reply_failed', 'conversation_sla_warning']),
+  -- P2-T12f2 (0162) : heures calmes, à l'heure du fuseau ; les trois ensemble ou aucune ; 16 h au plus. Le fuseau est vérifié à
+  -- l'enregistrement ; un nom que PostgreSQL ne connaît plus ne retient rien.
+  quiet_from    time,
+  quiet_until   time,
+  quiet_zone    text CHECK (length(quiet_zone) BETWEEN 1 AND 64),
   -- P5-T3c (0133, G6) : création, clé d'accès ajoutée, code de secours utilisé, rôle changé ou droit en plus coché ;
   -- bloque les gestes du bot à clé d'accès (store::bot_key). N'avance que vers l'avant.
   security_changed_at timestamptz NOT NULL DEFAULT now(),
