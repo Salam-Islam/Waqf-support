@@ -28,3 +28,9 @@ pub fn tracking_token() -> Result<TrackingToken, SecretRngError> {
     OsSecretRng.fill_secret(&mut bytes)?;
     Ok(TrackingToken::from_bytes(bytes))
 }
+
+/// L'aléa du système, pour les marqueurs des requêtes au modèle (P6-T5b2b) : la tâche de l'IA n'a pas d'autre accès à
+/// `OsSecretRng`.
+pub fn secret_rng() -> impl SecretRng {
+    OsSecretRng
+}

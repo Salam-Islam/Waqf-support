@@ -1,6 +1,7 @@
 //! P1-T12e : actions d'une macro (SPEC F-MACRO-1) : étiquettes, assignation, statut. Liste fermée, bornée, relue à
 //! chaque lecture ; appliquées à l'envoi de la réponse, comme dans Intercom (décision du propriétaire, 16 déc. 2026).
 
+use domain::pause::Pause;
 use domain::response_actions::{MacroActions, MacroAssign, MacroStatus, ResponseActionsError};
 use domain::{AgentId, TagId, limits};
 
@@ -28,7 +29,7 @@ fn ac_p1_t12_macro_actions_round_trip() -> R {
     );
     let me = MacroActions::parse(&[], Some("me"), Some("snooze:3600"))?;
     assert_eq!(me.assign(), Some(MacroAssign::Me));
-    assert_eq!(me.status(), Some(MacroStatus::Snooze { secs: 3_600 }));
+    assert_eq!(me.status(), Some(MacroStatus::Snooze(Pause::from_hours(1).ok_or("une heure")?)));
     assert_eq!(me.to_parts(), (Vec::new(), Some("me".to_owned()), Some("snooze:3600".to_owned())));
     let none = MacroActions::parse(&[], None, None)?;
     assert!(none.is_empty());
@@ -45,17 +46,18 @@ fn ac_p1_t12_macro_actions_round_trip() -> R {
     Ok(())
 }
 
-/// Tout ce qui sort de la liste fermée est refusé : identifiant illisible, statut inconnu, délai hors des choix de
-/// l'interface, trop d'étiquettes.
+/// Tout ce qui sort de la liste fermée est refusé : identifiant illisible, statut inconnu, durée qui n'est
+/// pas un nombre d'heures permis, trop d'étiquettes.
 #[test]
 fn ac_p1_t12_macro_actions_closed_list() {
     assert_eq!(MacroActions::parse(&["pas-un-id"], None, None), Err(ResponseActionsError::Tag));
     assert_eq!(MacroActions::parse(&[], Some("tout le monde"), None), Err(ResponseActionsError::Assign));
-    for status in ["spam", "reopen", "snooze:60", "snooze:", "snooze:x", "Resolve", ""] {
+    for status in ["spam", "reopen", "snooze:60", "snooze:3601", "snooze:0", "snooze:", "snooze:x", "Resolve", ""] {
         assert_eq!(MacroActions::parse(&[], None, Some(status)), Err(ResponseActionsError::Status), "{status}");
     }
-    for secs in limits::SNOOZE_CHOICES_SECS {
-        assert!(MacroActions::parse(&[], None, Some(&format!("snooze:{secs}"))).is_ok(), "{secs}");
+    let longest = u64::from(limits::PAUSE_MAX_HOURS) * 3_600;
+    for (secs, kept) in [(3_600, true), (7_200, true), (longest, true), (longest + 3_600, false)] {
+        assert_eq!(MacroActions::parse(&[], None, Some(&format!("snooze:{secs}"))).is_ok(), kept, "{secs}");
     }
     let many: Vec<String> =
         (0..=limits::RESPONSE_ACTION_TAGS_MAX).map(|i| format!("0190a8f0-0000-7000-8000-{:012x}", i + 1)).collect();

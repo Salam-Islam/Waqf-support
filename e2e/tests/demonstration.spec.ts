@@ -23,7 +23,7 @@ test("ac_p3_t4_demo_page_opens_the_form", async ({ page }) => {
 // P5-T4d : le site fictif de l'outil, son bouton, le bot d'exemple, puis une page sans envoi à la place du formulaire.
 const words = {
   fr: { dir: "ltr", site: "Mosquée d’exemple", open: "Aide", bot: "Poser une question", write: "Écrire à l’équipe", end: "Rien n’est envoyé" },
-  ar: { dir: "rtl", site: "مسجد تجريبي", open: "المساعدة", bot: "طرح سؤال", write: "راسل الفريق", end: "لا يُرسَل أي شيء" },
+  ar: { dir: "rtl", site: "مسجد تجريبي", open: "المساعدة", bot: "طرح سؤال", write: "راسلوا الفريق", end: "لا يُرسَل أي شيء" },
 } as const;
 
 async function visit(page: Page, info: TestInfo, lang: keyof typeof words) {

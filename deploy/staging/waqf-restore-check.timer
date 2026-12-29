@@ -1,9 +1,0 @@
-[Unit]
-Description=Contrôle hebdomadaire de restauration du staging Waqf
-
-[Timer]
-OnCalendar=Sun *-*-* 04:17:00 UTC
-Persistent=true
-
-[Install]
-WantedBy=timers.target

@@ -31,6 +31,7 @@ use store::responses::{LateTranslation, ResponsesError};
 use crate::bot_canvas::{Canvas, Look, Names, Reader, draw};
 use crate::bot_changes::Change;
 use crate::bot_faults::{Faults, Told, languages};
+use crate::bot_figures::{self, Recent};
 use crate::bot_layers::{Before, Layer, Mark, Shades};
 use crate::bot_names::{Cited, ReadError, cited_responses};
 use crate::bot_new::New;
@@ -38,6 +39,7 @@ use crate::bot_page::{EXAMPLE, LANGUAGES, Source};
 use crate::bot_panel::{Control, Edits, Go, Sheet};
 use crate::bot_plan::{Line, Note, Row};
 use crate::bot_preview::language;
+use crate::bot_todo::reminder;
 use crate::inbox::Nav;
 use crate::session::Signed;
 use crate::{AppState, assets, i18n, render, with_nav};
@@ -99,6 +101,10 @@ impl Drawn {
 
     fn changes(&self, id: &u32) -> Option<&Vec<Change>> {
         self.shades.blocks.get(id)
+    }
+
+    fn figures(&self, id: &u32) -> Option<&bot_figures::Told> {
+        self.shades.figures.get(id)
     }
 
     /// Un renvoi ne répète pas ce que dit la ligne du bloc.
@@ -189,7 +195,8 @@ pub(crate) fn shades(reader: &Reader<'_>, found: &Found) -> Shades {
 /// `version` : la page « En ligne » ou « Exemple » ; aucune pour les changements en attente.
 fn keep(version: Option<&str>, layer: Layer) -> String {
     match (version, layer) {
-        (Some(version), _) => format!("&version={version}"),
+        (Some(version), Layer::Texts) => format!("&version={version}"),
+        (Some(version), layer) => format!("&version={version}&layer={}", layer.code()),
         (None, Layer::Texts) => String::new(),
         (None, layer) => format!("&layer={}", layer.code()),
     }
@@ -209,7 +216,9 @@ struct Page<'a> {
     /// Bot vide : l'exemple est offert.
     vacant: bool,
     follows: bool,
-    /// Couches offertes ; aucune pour l'exemple et la version en ligne.
+    /// La revue du bot est en retard.
+    review: Option<&'static str>,
+    /// Couches offertes ; aucune pour l'exemple.
     layers: &'static [Layer],
     layer: Layer,
     /// Fin des liens vers un autre parcours : même version, même couche.
@@ -288,7 +297,8 @@ pub(crate) async fn pending(
         }
     }
     let layer = match layer {
-        Layer::Texts => Seen::Texts,
+        // Les chiffres ne disent rien des textes : lus à part (`bot_figures`).
+        Layer::Texts | Layer::Figures => Seen::Texts,
         Layer::Translations => Seen::Translations(late(conn, &ids, &checked.languages).await?),
         Layer::Changes => {
             let served = |r: &CitedResponse| {
@@ -381,12 +391,15 @@ fn drawn(
     (graph, flow): (&Graph, FlowId),
     names: &Names,
     faults: &Faults,
-    (found, edits, offsets): (Option<&Found>, bool, &Offsets),
+    (found, edits, offsets, recent): (Option<&Found>, bool, &Offsets, Option<&Recent>),
     tr: &i18n::Tr<'_>,
 ) -> Option<Drawn> {
     let edits = found.filter(|_| edits).map(|found| Edits::new(graph, &found.languages));
     let reader = Reader::new(graph, flow, names, tr)?;
-    let shades = found.map(|found| shades(&reader, found)).unwrap_or_default();
+    let shades = match recent {
+        Some(recent) => bot_figures::shades(&reader, recent),
+        None => found.map(|found| shades(&reader, found)).unwrap_or_default(),
+    };
     let wrong = faults.wrong(reader.flow).into_iter().map(|block| reader.go(block)).collect();
     Some(Drawn {
         canvas: draw(&reader, faults, &shades, offsets)?,
@@ -417,7 +430,12 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
     let live = !follows || version("live");
     let example = !live && version("example");
     let asked = |layer: &Layer| query().any(|(name, value)| name == "layer" && value == layer.code());
-    let layer = Layer::ALL.into_iter().find(asked).unwrap_or(Layer::Texts);
+    let layers: &[Layer] = match (live, example) {
+        (true, _) => &Layer::ONLINE,
+        (_, true) => &[],
+        (false, false) => &Layer::ALL,
+    };
+    let layer = layers.iter().find(|layer| asked(layer)).copied().unwrap_or(Layer::Texts);
     let wanted = match cap.filter(|_| !live) {
         Some(_) if example => Wanted::Example,
         Some(cap) => Wanted::Pending(cap, layer),
@@ -431,6 +449,10 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
         }
     };
     let Read { shown, empty, graph, cited, found, offsets } = read;
+    let recent = match layer {
+        Layer::Figures => Some(Recent::read(state, principal, !live).await),
+        _ => None,
+    };
     // Un parcours supprimé depuis : le premier.
     let wanted = query().filter(|(name, _)| name == "flow").find_map(|(_, flow)| flow.parse().ok());
     let open = query().find(|(name, _)| name == "open").and_then(|(_, block)| block.parse().ok());
@@ -438,15 +460,14 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
     let chosen = listed.iter().find(|f| Some(f.id.get()) == wanted).or_else(|| listed.first());
     let flow = chosen.map(|f| f.id);
     let edits = found.is_some() && can_edit_bot(principal).is_ok();
+    let review = reminder(state, principal).await;
     with_nav(state, headers, principal, "/bot", |tr, csrf_token, nav| {
         let names = cited.names(&tr);
         let findings = found.as_ref().and_then(|found| found.findings.as_deref());
         let checked = found.as_ref().map(|found| found.languages.as_slice()).unwrap_or_default();
         let faults = Faults::new(findings.unwrap_or_default(), checked, &tr);
-        let drawn = graph
-            .as_ref()
-            .zip(flow)
-            .and_then(|(graph, flow)| drawn((graph, flow), &names, &faults, (found.as_ref(), edits, &offsets), &tr));
+        let seen = (found.as_ref(), edits, &offsets, recent.as_ref());
+        let drawn = graph.as_ref().zip(flow).and_then(|at| drawn(at, &names, &faults, seen, &tr));
         let check = check(found.as_ref(), &faults, chosen, &tr);
         let preview = drawn.as_ref().zip(flow).filter(|_| !live).map(|(_, id)| (id.get(), language(None, tr.lang())));
         let flows = listed.iter().map(|f| FlowLink {
@@ -461,7 +482,6 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
         let news = New::ALL.into_iter().filter(fits).collect();
         let steps = found.as_ref().map(|found| found.steps).unwrap_or_default();
         let (flows, says) = (flows.collect(), tr.msg(shown.says()));
-        let layers = if found.is_some() { &Layer::ALL[..] } else { &[] };
         let keep = keep(live.then_some("live").or(example.then_some("example")), layer);
         let opens = follows && !example;
         let can_import = can_administer_bot(principal).is_ok();
@@ -474,6 +494,7 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
             example,
             vacant: shown == Shown::Empty,
             follows,
+            review,
             lists,
             layers,
             layer,
@@ -503,6 +524,7 @@ mod tests {
     #[test]
     fn ac_p5_t11_other_flow_keeps_the_view() {
         assert_eq!(keep(Some("live"), Layer::Texts), "&version=live");
+        assert_eq!(keep(Some("live"), Layer::Figures), "&version=live&layer=figures");
         assert_eq!(keep(Some("example"), Layer::Texts), "&version=example");
         assert_eq!(keep(None, Layer::Texts), "");
         assert_eq!(keep(None, Layer::Changes), "&layer=changes");

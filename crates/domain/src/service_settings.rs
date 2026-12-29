@@ -7,9 +7,11 @@ use std::time::Duration;
 
 use crate::conversation::Priority;
 use crate::limits;
+use crate::pause::Pauses;
 use crate::reply::CancelWindow;
 use crate::retention::{RetentionMode, RetentionPolicy};
 use crate::sla::{AutoClose, AutoDelays, SlaPolicy, SlaTargets};
+use crate::timestamp::Timestamp;
 
 /// Un réglage : son nom (colonne, champ du formulaire, journal) et ses bornes. `never` : 0 veut dire « jamais ».
 #[derive(Debug, PartialEq, Eq)]
@@ -23,15 +25,15 @@ pub struct Field {
 }
 
 impl Field {
-    const fn new(name: &'static str, min: u32, max: u32, proposed: u32) -> Self {
+    pub(crate) const fn new(name: &'static str, min: u32, max: u32, proposed: u32) -> Self {
         Self { name, min, max, never: false, proposed }
     }
 
-    const fn or_never(name: &'static str, min: u32, max: u32, proposed: u32) -> Self {
+    pub(crate) const fn or_never(name: &'static str, min: u32, max: u32, proposed: u32) -> Self {
         Self { name, min, max, never: true, proposed }
     }
 
-    fn check(&self, value: u32) -> Result<(), SettingError> {
+    pub(crate) fn check(&self, value: u32) -> Result<(), SettingError> {
         if (self.never && value == 0) || (self.min..=self.max).contains(&value) {
             Ok(())
         } else {
@@ -49,6 +51,169 @@ pub enum SettingError {
     /// Une borne de ce module a quitté celle du type qu'elle règle.
     #[error("réglage refusé par le domaine")]
     Refused,
+}
+
+/// Jours entre deux revues du bot (P5-T8b3b, `bot::review`), enregistrés à part.
+pub const BOT_REVIEW: Field = Field::or_never("bot_review_days", 7, 366, 30);
+
+/// Brouillons de l'IA (P6-T5b2) : appels au modèle par jour UTC (un brouillon en demande deux ou trois), puis jours pendant
+/// lesquels une fiche vérifiée sert encore de source.
+pub const AI_DRAFTS: [Field; 2] =
+    [Field::new("ai_calls_a_day", 2, 2_000, 100), Field::or_never("ai_fresh_days", 30, 3_650, 365)];
+
+/// Les brouillons de l'IA, tels que le propriétaire les règle. Par défaut, éteints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AiDrafts {
+    on: bool,
+    values: [u32; 2],
+}
+
+impl Default for AiDrafts {
+    fn default() -> Self {
+        Self { on: false, values: AI_DRAFTS.map(|field| field.proposed) }
+    }
+}
+
+impl AiDrafts {
+    /// `values` : dans l'ordre de [`AI_DRAFTS`].
+    pub fn new(on: bool, values: [u32; 2]) -> Result<Self, SettingError> {
+        for (field, value) in AI_DRAFTS.iter().zip(values) {
+            field.check(value)?;
+        }
+        Ok(Self { on, values })
+    }
+
+    #[must_use]
+    pub fn on(self) -> bool {
+        self.on
+    }
+
+    #[must_use]
+    pub fn values(self) -> [u32; 2] {
+        self.values
+    }
+
+    #[must_use]
+    pub fn calls(self) -> u32 {
+        let [calls, _] = self.values;
+        calls
+    }
+
+    /// Une fiche vérifiée avant cet instant n'est plus une source ; `None` : sans limite d'âge.
+    #[must_use]
+    pub fn verified_since(self, now: Timestamp) -> Option<Timestamp> {
+        let [_, days] = self.values;
+        days_before(now, days)
+    }
+}
+
+/// Durée des connexions (P2-T40c, F-AUTH-4) : heures sans activité, puis jours en tout. Le maximum de chacune est la règle du
+/// service (`limits::SESSION_IDLE_TIMEOUT`, `limits::SESSION_MAX_LIFETIME`) : une organisation ne peut que raccourcir.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionRule([u32; 2]);
+
+impl Default for SessionRule {
+    fn default() -> Self {
+        Self(Self::FIELDS.map(|field| field.proposed))
+    }
+}
+
+impl SessionRule {
+    pub const FIELDS: [Field; 2] =
+        [Field::new("signed_in_idle_hours", 1, 12, 12), Field::new("signed_in_max_days", 1, 7, 7)];
+
+    pub fn from_values(values: [u32; 2]) -> Result<Self, SettingError> {
+        Self::FIELDS.iter().zip(values).try_for_each(|(field, value)| field.check(value))?;
+        Ok(Self(values))
+    }
+
+    #[must_use]
+    pub fn values(self) -> [u32; 2] {
+        self.0
+    }
+}
+
+/// L'instant `days` jours avant `now` ; `None` : 0 (« jamais »), ou avant 1970.
+fn days_before(now: Timestamp, days: u32) -> Option<Timestamp> {
+    let age = i64::from(days) * 86_400_000_000;
+    (days > 0).then(|| Timestamp::from_unix_micros(now.as_unix_micros().saturating_sub(age)).ok()).flatten()
+}
+
+/// Quand l'outil signale qu'il est temps d'agir (P2-T40a, quotidien) : seuil « bientôt en retard », relecture des articles et
+/// des réponses types que le bot cite, traduction en retard depuis longtemps ; et combien de temps un avis de demande qui n'a pas
+/// pu partir est gardé (P2-T40a).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reminders([u32; 5]);
+
+impl Default for Reminders {
+    fn default() -> Self {
+        Self(Self::FIELDS.map(|field| field.proposed))
+    }
+}
+
+impl Reminders {
+    pub const FIELDS: [Field; 5] = [
+        Field::new("sla_soon_hours", 1, 168, 4),
+        Field::or_never("article_review_days", 30, 1_096, 182),
+        Field::or_never("answer_review_days", 30, 1_096, 182),
+        Field::new("translation_late_days", 1, 366, 14),
+        Field::or_never("notice_keep_hours", 24, limits::AUTO_DELAY_MAX_HOURS, 0),
+    ];
+
+    pub fn from_values(values: [u32; 5]) -> Result<Self, SettingError> {
+        Self::FIELDS.iter().zip(values).try_for_each(|(field, value)| field.check(value))?;
+        Ok(Self(values))
+    }
+
+    #[must_use]
+    pub fn values(self) -> [u32; 5] {
+        self.0
+    }
+
+    /// Une demande est « bientôt en retard » quand sa prochaine échéance tombe dans cet intervalle.
+    #[must_use]
+    pub fn soon(self) -> Duration {
+        let [hours, ..] = self.0;
+        Duration::from_hours(u64::from(hours))
+    }
+
+    /// Jours sans relecture au bout desquels un article en ligne est à relire ; 0 : jamais.
+    #[must_use]
+    pub fn article_days(self) -> u32 {
+        let [_, days, ..] = self.0;
+        days
+    }
+
+    /// Un article relu à cet instant ou avant est à relire ; `None` : aucun rappel.
+    #[must_use]
+    pub fn articles_due(self, now: Timestamp) -> Option<Timestamp> {
+        days_before(now, self.article_days())
+    }
+
+    /// Le même délai, pour une réponse type que le bot cite.
+    #[must_use]
+    pub fn answer_days(self) -> u32 {
+        let [_, _, days, ..] = self.0;
+        days
+    }
+
+    /// Une réponse vérifiée avant cet instant est à relire ; `None` : aucun rappel.
+    #[must_use]
+    pub fn answers_due(self, now: Timestamp) -> Option<Timestamp> {
+        days_before(now, self.answer_days())
+    }
+
+    /// Jours de retard au-delà desquels une traduction est dite en retard depuis longtemps.
+    #[must_use]
+    pub fn translation_days(self) -> u32 {
+        let [.., days, _] = self.0;
+        days
+    }
+
+    #[must_use]
+    pub fn translations_late(self, now: Timestamp) -> Option<Timestamp> {
+        days_before(now, self.translation_days())
+    }
 }
 
 const TARGET_MAX: u32 = limits::SLA_TARGET_MAX_HOURS;
@@ -92,26 +257,92 @@ impl Everyday {
 }
 
 /// Ce qui ne revient pas : clôture automatique (heures après la résolution), copie brute des emails (jours après la
-/// réception), fichiers envoyés (jours après la clôture). 0 : jamais. Durées conseillées : SECURITY §7.
+/// réception), fichiers envoyés (jours après la clôture). 0 : jamais, la valeur conseillée pour la clôture (choix du
+/// propriétaire). Puis les durées qui valent sans rien enregistrer (`Kept`, P2-T40b). Valeurs conseillées : SECURITY §7.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Lasting([u32; 3]);
+pub struct Lasting([u32; 8]);
 
 impl Lasting {
-    pub const FIELDS: [Field; 3] = [
-        Field::or_never("auto_close_hours", limits::AUTO_CLOSE_MIN_HOURS, limits::AUTO_DELAY_MAX_HOURS, 720),
+    pub const FIELDS: [Field; 8] = [
+        Field::or_never("auto_close_hours", limits::AUTO_CLOSE_MIN_HOURS, limits::AUTO_DELAY_MAX_HOURS, 0),
         Field::or_never("raw_days", limits::RAW_RETENTION_MIN_DAYS, limits::RETENTION_MAX_DAYS, 90),
         Field::or_never("sent_file_days", limits::SENT_FILE_RETENTION_MIN_DAYS, limits::RETENTION_MAX_DAYS, 365),
+        Field::or_never("received_file_days", limits::KEPT_MIN_DAYS, limits::RETENTION_MAX_DAYS, 90),
+        Field::new("bot_list_email_months", 1, limits::KEPT_MAX_MONTHS, 24),
+        Field::new("bot_list_settled_months", 1, limits::KEPT_MAX_MONTHS, 36),
+        Field::new("bot_report_days", limits::KEPT_MIN_DAYS, limits::RETENTION_MAX_DAYS, 366),
+        Field::new("article_feedback_days", limits::KEPT_MIN_DAYS, limits::RETENTION_MAX_DAYS, 180),
     ];
 
-    pub fn from_values(values: [u32; 3]) -> Result<Self, SettingError> {
+    pub fn from_values(values: [u32; 8]) -> Result<Self, SettingError> {
         Self::FIELDS.iter().zip(values).try_for_each(|(field, value)| field.check(value))?;
         Ok(Self(values))
     }
 
     #[must_use]
-    pub fn values(self) -> [u32; 3] {
+    pub fn values(self) -> [u32; 8] {
         self.0
     }
+
+    #[must_use]
+    pub fn kept(self) -> Kept {
+        let [_, _, _, kept @ ..] = self.0;
+        Kept(kept)
+    }
+}
+
+/// Durées de conservation toujours en vigueur, réglées ou non (P2-T40b) : contenu d'une pièce reçue, email laissé avec une
+/// idée du bot et idée traitée, signalement traité du bot, avis sur un article.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Kept([u32; 5]);
+
+impl Default for Kept {
+    fn default() -> Self {
+        let [_, _, _, kept @ ..] = Lasting::FIELDS.map(|field| field.proposed);
+        Self(kept)
+    }
+}
+
+impl Kept {
+    /// Jours après la réception ; 0 : jamais supprimé.
+    #[must_use]
+    pub fn received_file_days(self) -> u32 {
+        let [days, ..] = self.0;
+        days
+    }
+
+    #[must_use]
+    pub fn list_email(self) -> Duration {
+        let [_, months, ..] = self.0;
+        full_months(months)
+    }
+
+    #[must_use]
+    pub fn list_settled(self) -> Duration {
+        let [_, _, months, ..] = self.0;
+        full_months(months)
+    }
+
+    #[must_use]
+    pub fn report(self) -> Duration {
+        let [.., days, _] = self.0;
+        full_days(days)
+    }
+
+    #[must_use]
+    pub fn feedback(self) -> Duration {
+        let [.., days] = self.0;
+        full_days(days)
+    }
+}
+
+fn full_days(days: u32) -> Duration {
+    Duration::from_hours(u64::from(days) * 24)
+}
+
+/// Des mois en jours pleins, arrondis vers le haut, années bissextiles comprises : 24 mois font 731 jours.
+fn full_months(months: u32) -> Duration {
+    Duration::from_hours((u64::from(months) * 1_461).div_ceil(48) * 24)
 }
 
 /// Les réglages en vigueur, tels que les tâches et les écrans les lisent. Par défaut, rien n'est fermé ni supprimé.
@@ -122,6 +353,9 @@ pub struct ServiceSettings {
     pub sla: SlaPolicy,
     pub cancel: CancelWindow,
     pub retention: Option<RetentionPolicy>,
+    pub kept: Kept,
+    pub reminders: Reminders,
+    pub pauses: Pauses,
 }
 
 impl ServiceSettings {
@@ -148,6 +382,7 @@ impl ServiceSettings {
     pub fn lasting(&self) -> Lasting {
         let deletes = self.retention.filter(|policy| policy.mode() == RetentionMode::Delete);
         let days = |keep: Option<Duration>| keep.map_or(0, |keep| hours(keep) / 24);
+        let [received, list_email, list_settled, report, feedback] = self.kept.0;
         Lasting([
             match self.close {
                 AutoClose::On => hours(self.delays.close_after()),
@@ -155,6 +390,11 @@ impl ServiceSettings {
             },
             days(deletes.and_then(RetentionPolicy::raw)),
             days(deletes.and_then(RetentionPolicy::sent_files)),
+            received,
+            list_email,
+            list_settled,
+            report,
+            feedback,
         ])
     }
 
@@ -176,7 +416,8 @@ impl ServiceSettings {
     /// Enregistrées depuis l'application, les durées de conservation suppriment pour de vrai : l'essai est le nombre
     /// montré avant de confirmer.
     pub fn with_lasting(self, new: Lasting) -> Result<Self, SettingError> {
-        let [close, raw, sent] = new.0.map(|value| (value > 0).then_some(value));
+        let [close, raw, sent, ..] = new.0;
+        let [close, raw, sent] = [close, raw, sent].map(|value| (value > 0).then_some(value));
         let resolve = hours(self.delays.resolve_after());
         Ok(Self {
             delays: delays(resolve, close.unwrap_or(hours(self.delays.close_after())))?,
@@ -185,6 +426,7 @@ impl ServiceSettings {
                 .then(|| RetentionPolicy::from_days(RetentionMode::Delete, raw, sent))
                 .transpose()
                 .map_err(|_| SettingError::Refused)?,
+            kept: new.kept(),
             ..self
         })
     }

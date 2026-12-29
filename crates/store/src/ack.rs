@@ -223,9 +223,11 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
     let aside: Vec<String> = refused.into_iter().filter(|r| r.waiting).map(|r| r.address).collect();
     let claimed = sqlx::query_as(
         "WITH t AS (SELECT 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' AS now),
-              next AS (SELECT o.id AS outbox_id, c.id, c.number, c.language, '<' || e.rfc_message_id || '>' AS reply_to,
+              next AS (SELECT o.id AS outbox_id, c.id, c.number,
+                              coalesce(c.language, (SELECT responses_unknown_lang FROM team_settings)) AS language, '<' || e.rfc_message_id || '>' AS reply_to,
                               ARRAY(SELECT '<' || r.id || '>' FROM unnest(e.references_ids) WITH ORDINALITY r(id, n)
-                                    ORDER BY r.n) AS refs, c.channel = 'widget' AS form, b.address, b.reply_domain, b.smtp_host, b.smtp_port, b.secret_ref, b.plus_addressing
+                                    ORDER BY r.n) AS refs, c.channel = 'widget' AS form, b.address, b.reply_domain, b.smtp_host, b.smtp_port,
+                              coalesce(b.smtp_user, b.address::text) AS smtp_user, coalesce(b.smtp_secret_ref, b.secret_ref) AS secret_ref, b.plus_addressing
                        FROM t, outbox o JOIN messages m ON m.id = o.message_id LEFT JOIN email_meta e ON e.message_id_pk = m.id
                        JOIN conversations c ON c.id = m.conversation_id JOIN mailboxes b ON b.id = c.mailbox_id
                        WHERE o.kind = 'ack_email' AND b.enabled AND b.send_mode = 'live' AND c.status = 'open'
@@ -246,7 +248,8 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
          RETURNING o.id::text AS outbox_id, o.message_id::text AS message_id, o.attempts,
                    (extract(epoch FROM o.not_before) * 1000000)::bigint AS due_us, o.recipient AS \"to\",
                    n.id::text AS conversation_id, n.number, n.language, n.reply_to AS in_reply_to, n.refs AS \"references\", n.form,
-                   n.address::text AS address, n.reply_domain, n.smtp_host AS host, n.smtp_port AS port, n.secret_ref,
+                   n.address::text AS address, n.reply_domain, n.smtp_host AS host, n.smtp_port AS port,
+                   n.smtp_user AS \"user\", n.secret_ref,
                    n.plus_addressing",
     )
     .bind(now.as_unix_micros())

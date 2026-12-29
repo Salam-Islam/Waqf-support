@@ -43,14 +43,14 @@ Batch : −50 %. Bedrock régional (EU) : +10 %.
 ## 3. Construction du contexte : le sommaire des fiches (ADR 0029)
 
 ```
-1. Fiches au sommaire = publiques ∧ actives ∧ vérifiées depuis le délai réglé   (store::sources::cards)
+1. Fiches au sommaire = réponses et articles en ligne ∧ vérifiés depuis le délai réglé, bulletins en cours   (store::sources::cards)
 2. Début stable = consignes + une ligne par fiche, dans l'ordre de création     (ai::summary::Summary)
 3. Demande masquée → le modèle rend {"fiches": [numéros]}, ou une liste vide     (ai::draft::choose)
 4. Texte des 3 premières fiches, relues en base, dans la même conversation      (store::sources::chosen)
 5. Brouillon en JSON, vérifié (§4)                                               (ai::draft::write)
 ```
 
-**Existe (P6-T2b1), rien ne l'appelle encore** :
+**Existe (P6-T2b1, P6-T2b2)**, appelé par la tâche `brouillons_ia` :
 - **Une ligne** : numéro, titre, puis les 80 premiers caractères de la première ligne d'au moins 25 caractères (sinon la première), tels
   qu'ils s'affichent, dans la langue d'origine de la fiche, chevrons neutralisés. Consignes et sommaire : trois quarts de la requête au
   plus (local : 40 500 caractères). Une ligne qui ne tient pas est laissée de côté et comptée (`Summary::left_out`) ; les fiches les plus
@@ -60,12 +60,28 @@ Batch : −50 %. Bedrock régional (EU) : +10 %.
 - **Relecture en base** : une fiche archivée, réservée aux agents ou dépassée depuis le sommaire manque, et la suivante prend sa place.
 - **Délai de fraîcheur** : donné par l'appelant (réglage à l'écran avec P6-T5b2) ; `Cards::stale` compte les fiches écartées, et `Cards::unread` celles au-delà
   de 500, pas lues.
-- **Prévu** : articles du centre d'aide par sections et bulletins actifs (P6-T2b2), fiches « après action » écartées (P6-T2b3).
+- **Articles du centre d'aide** (P6-T2b2) : la version en ligne de l'original, dans sa période, même si les pages publiques sont éteintes. Vérifié le
+  jour de sa publication ou du dernier « toujours juste ». Un original retiré emporte ses traductions.
+- **Découpage** (`kb::article_sections`) : un article de 3 000 caractères au plus, ou sans titre, fait une seule fiche. Sinon une fiche par section, du
+  titre au titre suivant (niveaux 1 à 3) : titre « Article › Chapitre › Section », introductions au-dessus d'elle et tous les encadrés (citations) de
+  l'article, même écrits dans une liste, annoncée « (extrait) ». Son début au sommaire est le sien, pas l'introduction. Au-delà de 6 000 caractères de
+  texte ou de 200 de titres, une fiche n'existe pas ; au-delà de 50 morceaux, l'article non plus : comptés (`Cards::too_long`), jamais coupés.
+- **Seulement ce que la page montre** : le texte est réécrit depuis la lecture du Markdown. Un commentaire (`[//]: # (…)`), le titre d'un lien ou la langue
+  d'un bloc de code n'atteignent pas l'IA. Une image devient son texte de remplacement, un lien qui n'est pas en https son libellé.
+- **Langue d'un article** : celle demandée, sinon l'anglais, sinon l'original ; une traduction seulement si elle traduit le texte en ligne et, pour une
+  section, si elle a les mêmes titres aux mêmes niveaux. Un article republié entre le sommaire et la rédaction manque : ses numéros peuvent désigner un
+  autre texte.
+- **Limites** : une traduction qui échange deux sections de même niveau garde le même plan, et la mauvaise section est lue. Un lien https d'un article vers un
+  site hors de la liste blanche, recopié par le modèle, bloque le brouillon (V4) : à régler au branchement (P6-T5b2).
+- **Bulletins en cours** (`store::bulletins::served`) : placés d'abord, écrits à la fin du sommaire (leur départ ne fait relire que la fin, sauf si le sommaire était plein : leur place revient à d'autres fiches), titrés
+  « Incident en cours ». Le délai de fraîcheur ne les touche pas : ils ont leur propre fin.
+- **Citation** : `source_id` est l'identifiant de la réponse, de la page ou du bulletin, suivi de `#` et du numéro pour une section.
+- **Prévu** : fiches « après action » écartées (P6-T2b3) ; produit et version de l'application d'un article (à donner avec P6-T5b2).
 
 **Existe (P6-T2a, sans écran, rien ne l'appelle encore)**. La recherche par mots partira quand le sommaire sera branché et mesuré :
 - **Sources** (`store::sources::find`) : seulement les réponses de la bibliothèque **publiques et actives**, que seul qui gère les réponses
   partagées peut écrire. Une réponse réservée aux agents (tout agent en crée), archivée ou une ancienne révision n'est jamais une source ; ni
-  un ticket : `domain::source::Source` n'accepte qu'un texte de la bibliothèque (`ResponseText`). Articles et bulletins : P6-T2b2.
+  un ticket : `domain::source::Source` ne se construit que d'une réponse, d'une page ou d'un bulletin. Cette recherche ne lit ni article ni bulletin.
 - **Recherche** : les mots utiles de la question **masquée**, repères retirés (`ai::context::Question::words` ; 24 au plus, sans chiffre, trois lettres au moins, sans mots vides, sans particules arabes collées ni
   pluriel simple) sont cherchés n'importe où dans le titre et le texte normalisés de la dernière révision de chaque langue ; un mot pèse
   trois fois plus dans le titre, et d'autant plus qu'il est rare. Les 500 réponses les plus récemment vérifiées au plus, 5 sources au plus.
@@ -97,7 +113,7 @@ Batch : −50 %. Bedrock régional (EU) : +10 %.
   garde contre une régression ; il ne mesure pas la qualité réelle (P6-T6).
 - **Estimation mesurée** (28 déc. 2026, découpage de Gemma 4) : 3,7 à 5,1 octets par jeton pour nos textes français, anglais et arabes ; 280
   lignes de sommaire, 8 200 jetons. L'estimation de 3 octets est donc prudente. Un identifiant coûte 36 jetons, un chiffre un jeton.
-- Un article qui ne tient pas n'est pas coupé : il est écarté. Tailles et données selon le profil : ADR 0025, §5 plus bas.
+- Une fiche qui ne tient pas n'est pas coupée : elle est écartée. Tailles et données selon le profil : ADR 0025, §5 plus bas.
 
 ## 4. Contrat de sortie (A4 et A5)
 
@@ -108,7 +124,7 @@ Le modèle DOIT répondre en JSON conforme à ce schéma (sorties structurées d
   "decision": "answer" | "ask_clarification" | "handoff",
   "language": "fr" | "ar" | "en" | "...",
   "answer_markdown": "string (≤ 1200 caractères) | null",
-  "citations": [ { "source_id": "uuid", "quote": "extrait exact, 12 à 200 caractères" } ],
+  "citations": [ { "source_id": "id de la source (uuid, ou uuid#section)", "quote": "extrait exact, 12 à 200 caractères" } ],
   "clarifying_question": "string (≤ 500 caractères) | null",
   "handoff_reason": "not_covered" | "sensitive" | "religious" | "frustration" | "unclear" | null,
   "confidence": 0.0
@@ -133,7 +149,7 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
 | V11 | Aucun repère de masquage inconnu, inventé ou mal recopié (§5). `Redacted::restore` rend une erreur sans contenu |
 | V12 | **Aucune promesse** : le texte n'annonce pas une action de l'équipe, faite ou à venir (« nous avons supprimé », « je contacte l'équipe », « votre don a été annulé ») |
 
-**Existe (P6-T5a), rien ne l'appelle encore** : `ai::verify::verify` rend une réponse, une question au contact ou un passage de main, sinon
+**Existe (P6-T5a)** : `ai::verify::verify` rend une réponse, une question au contact ou un passage de main, sinon
 `Blocked`, qui nomme la vérification échouée sans contenu. Précisions :
 - **V1** : exactement ces sept champs, cohérents avec la décision ; du texte autour du JSON (réflexion du modèle, bloc de code) est refusé.
   La borne de 1 200 caractères est celle d'une réponse de la bibliothèque.
@@ -153,7 +169,7 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
 - **V9** : une date longue (`16/12/2026`) est lue comme un numéro et bloque aussi.
 - Doute = blocage : ces règles arrêtent des réponses justes ; à mesurer avec le jeu doré (P6-T6).
 
-**Chemin d'un brouillon : existe (P6-T5b1), rien ne l'appelle encore** (`ai::draft`). `screen` nettoie et masque la question, puis écarte un sujet
+**Chemin d'un brouillon : existe (P6-T5b1)** (`ai::draft`). `screen` nettoie et masque la question, puis écarte un sujet
 réservé **avant** la recherche des sources ; la garde lit aussi la partie que le modèle ne recevra pas (jusqu'à `AI_REDACT_MAX_CHARS`),
 et `choose` la vérifie encore.
 `choose` envoie consignes (`RULES`), sommaire et question, et lit les numéros. `write` ajoute les fiches relues en base à la même
@@ -162,13 +178,34 @@ garder avec le brouillon. **Un second essai au plus**, avec un rappel ajouté à
 réponse), pour V1, V8 et V12 seulement. Tout le reste (aucune fiche, choix illisible, autre refus, panne, budget épuisé) donne `NoDraft`, qui
 nomme la cause sans contenu, et l'agent écrit lui-même. Trois appels au plus, chacun compté au budget. `Written::question_cut` dit à l'agent
 que la fin de la question n'a pas été lue par le modèle.
+
+**Écran de l'agent : existe (P6-T5b2c), absent tant que l'IA est éteinte** (`web::ai_draft`). Dans la page d'une demande, qui peut répondre demande un
+brouillon (`POST /c/{number}/ai-draft`) ; la page se met à jour seule. Il lit la proposition, les fiches citées (avec leur page s'il peut l'ouvrir), ce que
+l'IA n'a pas lu (fin d'un long message, message arrivé depuis), ou pourquoi il n'y a rien. « Insérer » met le texte dans son champ, à relire ;
+l'envoi reste son geste. Un nouveau brouillon demandé laisse le précédent affiché. À l'envoi, la réponse garde `messages.ai_draft_run_id` si elle
+reprend huit mots de suite (`AI_BORROWED_WORDS`) d'un des derniers brouillons de la demande, ou tout un brouillon plus court
+(`domain::ai_run::borrows`) : la page ne note rien. Limites : un brouillon réécrit de bout en bout ne laisse pas de trace ; une réponse type que
+l'IA avait recopiée, insérée à la main ensuite, en laisse une.
+
+**Tâche `brouillons_ia` : existe (P6-T5b2b), éteinte au départ** (`jobs::ai_drafts`). Elle n'existe qu'avec la
+section `[ai]` de `config.toml` (adresse locale, nom du modèle, jamais de clé). Un brouillon à la fois, le plus ancien demandé d'abord :
+- réglages (`service_settings.ai_*`) et dépense du jour relus en base avant chaque passage ; éteinte ou moins de deux appels restants : pas d'appel,
+  la raison est notée ;
+- message masqué avec le nom et les adresses de la personne, **avant** toute lecture de fiche ; lecture et découpage des fiches sur un fil à part ;
+- le modèle est appelé sans connexion à la base retenue ; ce qu'il propose est gardé par `store::ai_runs`, la dépense réelle remplace le pire ;
+- à l'arrêt, l'appel est abandonné : au passage suivant, le brouillon est dit « interrompu » et se redemande ;
+- l'IA éteinte ou la personne effacée pendant un passage : l'appel en cours est abandonné en quelques secondes, le suivant ne part pas ; un passage qui
+  n'avance plus est abandonné après `AI_DRAFT_PASS_MAX` (35 min) ;
+- au journal : la cause d'un échec et les compteurs, jamais un contenu ; un avertissement si le modèle compte plus de jetons que notre estimation.
+- **Politique de confidentialité** : dès que `ai_on` est vrai, `/privacy/{lang}` dit qu'une IA de nos serveurs peut lire les messages, et ce qui est gardé ; éteinte, la durée de garde reste dite tant qu'il reste un texte.
+
 - **V12** (`ai::guard::promises`) : listes de verbes en français, anglais et arabe, un membre de phrase à la fois. Dans le doute elle bloque ; « vous
   pouvez nous contacter », « l'équipe vérifie avant de publier » et « si votre compte a été supprimé » passent. « Votre compte sera supprimé au bout
   d'un an » et « le problème a été corrigé » passent aussi : des faits, le plus souvent. Une tournure hors de ces listes passe : l'agent relit.
 
 ## 5. Protection des données envoyées au LLM
 - **Masquage avant envoi** (`ai::redact`) : emails → `[EMAIL_1]`, téléphones → `[TEL_1]`, URLs avec jetons → `[URL_1]`, IBAN et cartes → `[NUM_1]`, IP → `[IP_1]`, personnes → `[FEMME_1]`, `[HOMME_1]` ou `[PERSONNE_1]`, adresses postales → `[ADR_1]`, mots de passe et codes secrets → `[SECRET_1]`. La correspondance reste en mémoire, pour réinjecter dans le brouillon côté agent seulement.
-- **Personnes (ADR 0025 §3, P6-T9b). Existe, pas encore branché.** Le genre vient seulement d'une civilité ou d'un mot de parenté écrit
+- **Personnes (ADR 0025 §3, P6-T9b). Existe.** Le genre vient seulement d'une civilité ou d'un mot de parenté écrit
   **juste devant** le nom (FR, AR, EN : « Mme », « M. », « ma sœur », « Mr », « السيدة », « أختي »…), jamais du prénom ; sans indice, ou avec des
   indices contraires (« M. et Mme Benali »), `[PERSONNE_n]`. Les personnes partagent un seul compteur : si le modèle change le genre d'un
   repère, il devient inconnu et ne donne jamais le nom de quelqu'un d'autre.
@@ -180,7 +217,7 @@ que la fin de la question n'a pas été lue par le modèle.
   - **Retour** : `[SECRET_n]` reste un repère. Un repère inconnu ou abîmé (casse, espaces, crochet perdu, tiret, `\_`, autre numéro, mot
     traduit entre crochets avec `_` et un nombre) donne `UnknownTag`, sans contenu : le brouillon est bloqué (V11). La même règle masque en
     `[TXT_n]` ce qu'un contact tape et qui y ressemble : son texte ne fait jamais sortir une autre valeur.
-- **Profils de modèle (ADR 0025 §1, P6-T9a). Existe, pas encore branché** (`ai::profile::Profile`). Un profil porte un nom court, `Local` ou
+- **Profils de modèle (ADR 0025 §1, P6-T9a). Existe ; seul le profil local est branché** (`ai::profile::Profile`). Un profil porte un nom court, `Local` ou
   `External`, le contexte en jetons, la sortie et le délai au plus ; l'adresse, le modèle et la clé restent dans l'adaptateur.
   `Profile::local()` : 24 000 jetons (ADR 0029), 3 000 de sortie, 10 min. Le reste se déduit : marge = contexte / 8 ;
   entrée = contexte − marge − sortie ; requête = 3 caractères par jeton d'entrée ; sommaire et consignes = 3/4 de la requête ; question = requête / 27
@@ -302,7 +339,8 @@ que la fin de la question n'a pas été lue par le modèle.
   0,381 pour ce modèle seul (arXiv 2606.18372, anglais) ; les noms restent faibles pour tous les outils sur 25 langues (arXiv 2606.19881).
   Aucun de ces travaux ne porte sur des emails de support en français ou en arabe : seule notre mesure décidera. Aucun outil ne garantit
   de tout trouver : le texte masqué reste une donnée personnelle.
-- `ai_runs` ne stocke que la sortie masquée et des identifiants, jamais le prompt complet.
+- `ai_runs` ne garde aucun texte : des identifiants, le coût et l'issue, 12 mois. Le brouillon proposé, valeurs du contact remises, est dans `ai_drafts`,
+  gardé et effacé comme un brouillon d'agent (30 jours). Ni le prompt, ni le message masqué, ni la correspondance des repères ne sont gardés.
 
 ## 6. Défense contre l'injection de prompt
 - Signes invisibles, de direction et caractères d'étiquette retirés de la question avant le masquage (`ai::context`, P6-T2a) : une

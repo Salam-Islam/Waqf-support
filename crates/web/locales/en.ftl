@@ -77,6 +77,22 @@ notices-save = Save my notifications
 notices-saved = Choice saved.
 notices-viewer = You have read-only access: no notification emails about requests are sent to you.
 notices-security = Account security alerts (sign-in, keys, roles, team) cannot be turned off: they are always sent.
+schedule-title = When to receive them
+quiet-on = Quiet hours: do not send me notifications during these hours
+quiet-from = From
+quiet-until = to
+quiet-zone = Time zone
+quiet-zone-none = Choose a time zone
+quiet-help = Notifications from those hours reach you when they end. 16 hours a day at most.
+schedule-save = Save these times
+schedule-saved = Times saved.
+quiet-bad-time = Nothing was saved: enter a start time and an end time.
+quiet-too-long = Nothing was saved: quiet hours last 16 hours at most, and the start and end must differ.
+quiet-bad-zone = Nothing was saved: choose your time zone from the list.
+digest-on = Group mentions and assignments into one email a day
+digest-at = Digest time
+digest-help = Nothing new, no email. A failed reply or a near deadline does not wait for the digest. If the time you choose falls within your quiet hours, the digest leaves when they end.
+digest-bad-time = Nothing was saved: enter the time of the digest.
 # Mois séparés par une espace, de janvier à décembre.
 months = January February March April May June July August September October November December
 months-brief = Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec
@@ -293,7 +309,7 @@ email-preview-short = Preview
 email-preview-note = This is the email the contact will receive. Nothing is sent until you choose “Send”.
 email-preview-failed = The preview could not be prepared. Reload the page and try again: your text stays in the field while the page is open, so copy it before reloading.
 email-preview-gone = This preview is no longer available. Close it, then ask for it again.
-shortcut-snooze = Pause the request for a day, or resume it
+shortcut-snooze = Pause the request (usual length), or resume it
 shortcut-priority = Choose the priority
 shortcut-palette = Search for an action
 cancel-hint = possible for a few seconds after sending
@@ -436,12 +452,19 @@ done-next = Next request
 resolve-unanswered = Nobody has replied to this request yet.
 resolve-anyway = Resolve without replying
 snooze-for = Pause for
-palette-snooze = Pause for a day
-snooze-1h = 1 hour
-snooze-4h = 4 hours
-snooze-1d = 1 day
-snooze-3d = 3 days
-snooze-7d = 1 week
+palette-snooze = Pause (usual length)
+pause-hours = { $v ->
+    [one] { $v } hour
+   *[other] { $v } hours
+}
+pause-days = { $v ->
+    [one] { $v } day
+   *[other] { $v } days
+}
+pause-weeks = { $v ->
+    [one] { $v } week
+   *[other] { $v } weeks
+}
 responses-title = Responses
 responses-languages = Languages
 responses-archived = Archived
@@ -471,10 +494,13 @@ responses-error-variable = unknown variable, or variable outside the email text.
 responses-error-denied = only editors create a public response or an official procedure.
 responses-field-origin = Original language
 responses-error-origin = choose a language from the list.
-responses-team-origin = Team's original language
+responses-team-origin = Team languages
 responses-team-origin-field = Language suggested for new responses
 responses-team-origin-help = Language suggested for the original of each new response. Existing responses keep theirs.
 responses-team-origin-save = Save the language
+responses-unknown-field = Language suggested when the request's language is unknown
+responses-unknown-help = It is also used for the closing words and footer of the email sent, and for the acknowledgement: in French, in Arabic, or in English for any other language. If the saved reply does not have it, English is suggested, then its original language.
+responses-unknown-save = Save this language
 responses-origin = original
 responses-make-origin = Make this language the original
 responses-origin-title = Title of the response in this language
@@ -584,6 +610,8 @@ rail-responses = Canned replies
 rail-team = Team
 rail-reports = Figures
 rail-settings = Settings
+rail-menu = Menu
+rail-pages = Pages
 other-views = Other lists
 filter-more = Sort and filter this list
 shortcut-volet = Fold or open the list
@@ -645,6 +673,33 @@ palette-foot-lang = language
 key-enter = Enter
 key-escape = Esc
 proposal-note = Suggested reply: Edit or Discard
+
+# Brouillon de l’IA dans la page d’une demande (P6-T5b2c).
+ai-draft-ask = Ask the AI
+ai-draft-help = The AI on our own servers suggests a reply, to be reviewed before sending
+ai-draft-palette = Ask the AI for a reply
+ai-draft-waiting = Request noted. The AI prepares one reply at a time; it will appear here.
+ai-draft-running = The AI is preparing a reply, in one to three minutes. It will appear here; you can carry on.
+ai-draft-ready = Reply suggested by the AI, to review
+ai-draft-question = Question suggested by the AI, to review
+ai-draft-outdated = The person has written since: the AI has not read their last message.
+ai-draft-cut = Message too long: the AI has not read the end of it.
+ai-draft-sources = Based on:
+ai-draft-insert = Insert into the reply
+ai-draft-note = AI text: review and correct before sending
+ai-draft-full = Too many replies already requested from the AI. Try again in a few minutes.
+ai-draft-no-message = No message received: the AI has nothing to read.
+ai-draft-off = The AI has just been turned off.
+ai-draft-prayer-time = No suggestion: the request is about a prayer time, which the AI never gives.
+ai-draft-religious = No suggestion: the request is about a religious opinion, a person answers.
+ai-draft-mosque-account = No suggestion: the request is about a mosque’s account, a person checks.
+ai-draft-not-covered = No suggestion: no saved reply or article covers this subject.
+ai-draft-unclear = No suggestion: the request is not clear enough for the AI.
+ai-draft-unreadable = No suggestion: the message is empty or too long for the AI.
+ai-draft-refused = No suggestion: the AI’s text did not pass our checks.
+ai-draft-budget = No suggestion: today’s limit is reached. The AI resumes tomorrow.
+ai-draft-unavailable = No suggestion: the AI is not responding.
+ai-draft-interrupted = The AI was interrupted. You can ask again.
 team-member-title = Account access
 team-member-disabled = Account disabled
 team-member-new-role = New role
@@ -763,9 +818,10 @@ kb-state-archived = Archived
 kb-late = Needs updating
 kb-review-due = To review
 kb-review-count = { $v ->
-    [one] 1 article to review: published and not reviewed for six months.
-   *[other] { $v } articles to review: published and not reviewed for six months.
+    [one] 1 article to review.
+   *[other] { $v } articles to review.
 }
+kb-review-why = Published, with no review for { $v } or more.
 kb-late-count = { $v ->
     [one] 1 translation needs updating.
    *[other] { $v } translations need updating.
@@ -979,7 +1035,7 @@ kb-unreadable = { $v ->
    *[other] { $v } unreadable articles are missing from this list. Tell the person who administers the tool.
 }
 reports-title = Team figures
-reports-intro = Whole weeks, named by their Monday (UTC). A number below 5 is never shown: it could point to a person.
+reports-intro = Whole weeks, named by their Monday ({ $v }). A number below 5 is never shown: it could point to a person.
 reports-period = Period
 reports-weeks = { $v } weeks
 reports-by-week = By week
@@ -992,7 +1048,7 @@ reports-days = { $v } d
 reports-hours = { $v } h
 reports-min = { $v } min
 reports-and = {" "}
-reports-week = Week starting Monday (UTC)
+reports-week = Week starting Monday ({ $v })
 reports-received = Requests received
 reports-trend = Difference from the average of the 13 previous weeks
 reports-open-new = Open for less than 3 days
@@ -1020,7 +1076,7 @@ reports-no = no
 reports-by-exchanges = Replies before resolution, by topic (median)
 reports-by-automation = Topics to suggest for the bot
 reports-by-load = Requests received by day and 4-hour band
-reports-slot = Day and time
+reports-slot = Day and time ({ $v })
 reports-day-0 = Monday
 reports-day-1 = Tuesday
 reports-day-2 = Wednesday
@@ -1065,6 +1121,8 @@ help-missing-title = Page not found
 help-missing = This page does not exist or is no longer online. Check the address.
 missing-page = This page does not exist, no longer exists, or is not open to you. Check the address.
 missing-page-home = Go to the home page
+refused-page-title = Access denied
+refused-page = Your account is not allowed to open this page. Whoever manages the accounts can give you that right.
 help-busy-title = Page unavailable for now
 help-busy = Reload the page in one minute.
 help-home = All answers
@@ -1204,8 +1262,8 @@ settings-first = First reply
 settings-resolution = Resolution
 settings-save = Save
 settings-lasting = Closing and deletion
-settings-lasting-help = What is closed or deleted does not come back. Empty field: never.
-settings-owner-only = Only an owner can change these three settings.
+settings-lasting-help = What is closed or deleted does not come back. Empty field: never, where allowed. Until a request is closed, its sent files are not deleted.
+settings-owner-only = Only an owner can change these settings.
 settings-check = See the effect before confirming
 settings-min = Minimum { $v }.
 settings-max = Maximum { $v }.
@@ -1219,6 +1277,10 @@ settings-days = { $v ->
     [one] { $v } day
    *[other] { $v } days
 }
+settings-months = { $v ->
+    [one] { $v } month
+   *[other] { $v } months
+}
 settings-confirm-title = Confirm closing and deletion
 settings-confirm-intro = Nothing is saved yet. What gets closed or deleted will not come back.
 settings-column = Setting
@@ -1226,7 +1288,7 @@ settings-before = Today
 settings-after = After
 settings-now = Already affected
 settings-warn-close = A closed request never reopens. A new message from the person creates a new request.
-settings-warn-raw = The raw copy of an email is the last copy of its attachments: received attachments are deleted after 90 days, and refused or oversized ones never had another copy. The text stays in the request.
+settings-warn-raw = The raw copy of an email is the last copy of its attachments: received attachments have their own period, on this page, and refused or oversized ones never had another copy. The text stays in the request.
 settings-confirm = Save these durations
 settings-back = Go back without changing anything
 settings-error = The durations were not saved. Try again.
@@ -1304,6 +1366,20 @@ routing-trial-chance = No rule fits: the request would go at random to someone w
 routing-trial-rule = Rule that decides
 routing-trial-part = Rule that decides for its share, the rest going by chance
 routing-trial-absent = By chance, as nobody is available for the rule
+settings-reminders = Reminders and thresholds
+settings-reminders-help = These reminders remove nothing from the site or the bot: they tell the team what is due for a look. Empty review field: no reminder, ever. Keep the threshold shorter than your response targets, or every open request would be “Due soon”. Empty give-up field: the notification waits without limit, and after a long outage one email gathers those that still matter. A mention or an assignment is kept for at least 48 hours. Security alerts do not follow this setting.
+setting-sla_soon_hours = Mark a request “Due soon” before its deadline (hours)
+setting-article_review_days = Review a published article after (days)
+setting-answer_review_days = Review a saved reply used by the bot after (days)
+setting-translation_late_days = Flag a bot translation that has been late for more than (days)
+setting-notice_keep_hours = Give up on a request notification that could not be sent after (hours)
+settings-pauses = Pause lengths
+settings-pauses-help = “Pause” offers these lengths, shortest first. In hours: 24 for a day, 168 for a week. Empty field: that length is not offered. A saved reply keeps the length it already has.
+setting-pause_usual_hours = Usual pause, the one the Z key uses (hours)
+setting-pause_2_hours = Second length (hours)
+setting-pause_3_hours = Third length (hours)
+setting-pause_4_hours = Fourth length (hours)
+setting-pause_5_hours = Fifth length (hours)
 settings-signature = Reply signature
 settings-signature-help = Shown under the agent's name, instead of the tool's name. Plain text, up to 4 lines and 300 characters. Empty field: the tool's name. Other languages use English. Replies already sent or waiting keep their signature.
 settings-signature-save = Save signature
@@ -1318,6 +1394,11 @@ setting-reply_cancel_secs = Time to undo a sent reply (seconds)
 setting-auto_close_hours = Close a resolved request after (hours)
 setting-raw_days = Delete the raw copy of a received email after (days)
 setting-sent_file_days = Delete sent files this many days after the request is closed
+setting-received_file_days = Delete the content of received attachments this many days after they arrive
+setting-bot_list_email_months = Erase the email left with an idea sent through the bot after (months)
+setting-bot_list_settled_months = Delete an idea that was dealt with or set aside after (months)
+setting-bot_report_days = Delete a settled bot report after (days)
+setting-article_feedback_days = Delete feedback on a help page after (days)
 setting-sla_low_first_hours = first reply, low priority
 setting-sla_low_resolution_hours = resolution, low priority
 setting-sla_normal_first_hours = first reply, normal priority
@@ -1327,6 +1408,7 @@ setting-sla_high_resolution_hours = resolution, high priority
 setting-sla_urgent_first_hours = first reply, urgent priority
 setting-sla_urgent_resolution_hours = resolution, urgent priority
 settings-warn-sent = A sent file loses its content; its name and size stay in the request.
+settings-warn-received = A received attachment loses its content; its name and size stay in the request. A longer period does not bring back what is already deleted.
 settings-warn-never-closed = Automatic closing is set to “never”: requests do not close, so their sent files will not be deleted.
 settings-pace = Closing starts within a minute, deletion within the hour, then in small batches. Setting “never” again stops the rest.
 help-search = Search
@@ -1418,6 +1500,155 @@ audit-older = Older
 audit-actor-system = System
 audit-actor-bot = Bot
 audit-actor-contact = Contact
+audit-t-agent = Account
+audit-t-article = Article
+audit-t-article_image = Article image
+audit-t-bot_list = Bot list
+audit-t-bot_list_entry = Bot list entry
+audit-t-bot_report = Bot report
+audit-t-bulletin = Bulletin
+audit-t-catalogue_item = Catalogue item
+audit-t-contact = Contact
+audit-t-conversation = Request
+audit-t-kb_collection = Help collection
+audit-t-mailbox = Mailbox
+audit-t-message = Message
+audit-t-response = Saved reply
+audit-t-rule = Routing rule
+audit-t-tag = Tag
+audit-t-tag_proposal = Proposed tag
+audit-t-team = Team
+audit-k-added = members added
+audit-k-agent = account
+audit-k-alone = published on its own
+audit-k-approver = approved by
+audit-k-audit_rows = journal rows
+audit-k-block = block
+audit-k-bot_edit = right “edit the bot”
+audit-k-bot_publish = right “publish the bot”
+audit-k-bot_resume = right “restart the bot”
+audit-k-kb_edit = right “edit the help centre”
+audit-k-kb_publish = right “publish help”
+audit-k-shared_macros = right “shared replies”
+audit-k-tag_catalog = right “tag catalogue”
+audit-k-bulk_reply = right “bulk reply”
+audit-k-button = button
+audit-k-bytes = size in bytes
+audit-k-cancelled = cancelled
+audit-k-cause = cause
+audit-k-change = change
+audit-k-channel = channel
+audit-k-content = content fingerprint
+audit-k-conversation = request
+audit-k-count = count
+audit-k-end = last day counted
+audit-k-entries = entries
+audit-k-files = files
+audit-k-flow = flow
+audit-k-from = before
+audit-k-held = emails held
+audit-k-into = merged into
+audit-k-kept = records left untouched
+audit-k-lang = language
+audit-k-language = language
+audit-k-languages = number of languages
+audit-k-mailbox = mailbox
+audit-k-mark = mark
+audit-k-messages = messages
+audit-k-missing = missing files
+audit-k-official = official
+audit-k-outcome = outcome
+audit-k-owner = owner
+audit-k-passage = by passage
+audit-k-percent = share in %
+audit-k-place = place
+audit-k-proposal = proposal
+audit-k-proposer = proposed by
+audit-k-reason = reason
+audit-k-record = version fingerprint
+audit-k-removed = members removed
+audit-k-renamed = renamed
+audit-k-response = saved reply
+audit-k-revision = revision
+audit-k-role = role
+audit-k-rows = rows
+audit-k-scope = scope
+audit-k-setting = setting
+audit-k-sites = allowed sites
+audit-k-disposable = disposable addresses
+audit-k-status = state
+audit-k-table = table
+audit-k-tag = tag
+audit-k-to = after
+audit-k-translation = translation
+audit-k-version = version
+audit-k-waits = waits for the delay
+audit-k-weeks = weeks
+audit-k-gaps = gaps to fix
+audit-k-revised = revised
+audit-k-created = created
+audit-k-created_by = invitation created by
+audit-k-share = recipient
+audit-k-linked = linked records erased next
+audit-k-kept_languages = languages still up to date
+audit-v-owner = owner
+audit-v-admin = administrator
+audit-v-agent = agent
+audit-v-viewer = observer
+audit-v-kb_editor = editor
+audit-v-on = on
+audit-v-off = off
+audit-v-preview = preview
+audit-v-public = public
+audit-v-replies = team replies
+audit-v-replies_acks = replies and acknowledgements
+audit-v-changed = changed
+audit-v-revoked = removed
+audit-v-none = no end date
+audit-v-up = moved up
+audit-v-down = moved down
+audit-v-here = available
+audit-v-away = away
+audit-v-organisation = organisation
+audit-v-routing = routing
+audit-v-tool_name = tool name
+audit-v-time_zone = time zone
+audit-v-bot_rules = bot rules
+audit-v-bot_lockout_hours = delay before publishing (hours)
+audit-v-bot_second_person = second person approval
+audit-v-bot_review_days = bot review (days)
+audit-v-ai_drafts = AI drafts
+audit-v-signed_in_idle_hours = inactive sign-in ended after (hours)
+audit-v-signed_in_max_days = any sign-in ended after (days)
+audit-v-ai_calls_a_day = AI model calls per day
+audit-v-ai_fresh_days = maximum age of AI cards (days)
+audit-v-auto_resolve_hours = automatic resolution (hours)
+audit-v-auto_close_hours = automatic closing (hours)
+audit-v-reply_cancel_secs = time to cancel a send (seconds)
+audit-v-raw_days = original emails kept (days)
+audit-v-sent_file_days = sent files kept (days)
+audit-v-received_file_days = received attachments kept (days)
+audit-v-bot_list_email_months = email of an idea kept (months)
+audit-v-bot_list_settled_months = settled idea kept (months)
+audit-v-bot_report_days = bot report kept (days)
+audit-v-article_feedback_days = help page feedback kept (days)
+audit-v-sla_soon_hours = “Due soon” before the deadline (hours)
+audit-v-article_review_days = article review (days)
+audit-v-answer_review_days = review of saved replies used by the bot (days)
+audit-v-translation_late_days = late bot translation (days)
+audit-v-notice_keep_hours = giving up on a late notification (hours)
+audit-v-pause_usual_hours = usual pause (hours)
+audit-v-pause_2_hours = second pause length (hours)
+audit-v-pause_3_hours = third pause length (hours)
+audit-v-pause_4_hours = fourth pause length (hours)
+audit-v-pause_5_hours = fifth pause length (hours)
+audit-v-help_center = help centre
+audit-v-contact_form = contact form
+audit-v-mail_sending = email sending
+audit-v-mail_canary = test sending
+audit-yes = yes
+audit-no = no
+audit-ref = ref. { $v }
 audit-family-account = Accounts and sign-ins
 audit-family-team = Team
 audit-family-requests = Requests and replies
@@ -1467,6 +1698,7 @@ audit-a-bot-entry-requested = List entry turned into a request
 audit-a-bot-entry-status = List entry status changed
 audit-a-bot-entry-ungrouped = List entry separated from its duplicate
 audit-a-bot-exported = Bot exported
+audit-a-bot-figures-exported = Bot figures exported
 audit-a-bot-imported = Bot imported into the pending changes
 audit-a-bot-list-archived = Request-free list archived
 audit-a-bot-list-created = Request-free list created
@@ -1479,6 +1711,7 @@ audit-a-bot-report-settled = Bot report handled
 audit-a-bot-restore-detected = Database restore detected, bot stopped
 audit-a-bot-resume-refused = Bot restart refused
 audit-a-bot-resumed = Bot restarted
+audit-a-bot-review-done = Bot review done
 audit-a-bot-stopped = Bot stopped
 audit-a-bot-version-first = First bot version published
 audit-a-bot-version-published = New bot version published
@@ -1519,6 +1752,7 @@ audit-a-response-revised = Saved reply revised
 audit-a-response-scope_changed = Saved reply scope changed
 audit-a-response-verified = Saved reply verified
 audit-a-responses-source_lang_changed = Saved replies source language changed
+audit-a-responses-unknown_lang_changed = Language for requests of unknown language changed
 audit-a-settings-changed = Setting changed
 audit-a-settings-rule-created = Routing rule created
 audit-a-settings-rule-disabled = Routing rule turned off
@@ -1632,6 +1866,10 @@ org-offline = The privacy policy is not online. It will be as soon as every fiel
 tool-name = Name of the tool
 tool-name-help = Shown to the public and to the team: pages, sign-in, emails. Up to 40 characters. Empty field: the original name. Replies already sent or waiting keep the old name.
 tool-name-save = Save name
+org-zone = Time zone
+org-zone-help = The weeks and the workload in “Team figures” follow this time zone. Times in a request follow the one of your browser.
+org-zone-save = Save the time zone
+org-zone-unknown = Nothing was saved: choose a time zone from the list.
 org-policy = Privacy policy
 org-name = Name of the organisation
 org-address = Postal address and country
@@ -1665,6 +1903,7 @@ privacy-sensitive = Please do not send passwords, health information or identity
 privacy-why = Why we use it
 privacy-basis = To answer your request, keep track of it, protect the service from abuse and improve the bot, using numbers only. The legal basis is our legitimate interest in handling the requests we receive and keeping the bot useful.
 privacy-auto = No decision about you is made entirely automatically, and no artificial intelligence reads your messages in our support tool.
+privacy-auto-ai = No decision about you is made entirely automatically. To help our team write a reply, an artificial intelligence installed on our own servers may read your message, after hiding the names, addresses and numbers it recognises. A team member always reviews the reply before sending it.
 privacy-seen = Who can see it
 privacy-seen-team = Members of our support team who have personal access.
 privacy-seen-host = Our hosting provider:
@@ -1682,14 +1921,21 @@ privacy-keep-list-email = The email address left with an idea sent through the b
 privacy-keep-list = That idea, without the address
 privacy-keep-feedback = Feedback on a help page
 privacy-keep-backups = Backups
+privacy-keep-ai = Replies suggested by the artificial intelligence
 privacy-kept-asked = As long as it is useful for follow-up, or until you ask us to erase it. Nothing is deleted automatically.
 privacy-kept-received = { $v } days after we receive it, once the email has been processed.
 privacy-kept-files = { $v } days after we receive them. Their name and size stay. A file received by email also stays in the original copy and in our mailbox, for the periods below.
 privacy-kept-closed = { $v } days after the request is closed. Until it is closed, they stay.
 privacy-kept-mailbox = Until our team deletes them there, or when you ask us to erase them.
 privacy-kept-link = { $v } days after the last exchange.
-privacy-kept-list-email = { $v } months after it was sent.
-privacy-kept-list = { $v } months after we dealt with it or set it aside. Until then it stays, unless you ask us to erase it.
+privacy-kept-list-email = { $v ->
+    [one] { $v } month after it was sent.
+   *[other] { $v } months after it was sent.
+}
+privacy-kept-list = { $v ->
+    [one] { $v } month after we dealt with it or set it aside. Until then it stays, unless you ask us to erase it.
+   *[other] { $v } months after we dealt with it or set it aside. Until then it stays, unless you ask us to erase it.
+}
 privacy-kept-most = { $v ->
     [one] { $v } day at most.
    *[other] { $v } days at most.
@@ -2100,11 +2346,29 @@ bot-todo-cards = Articles that are not shown
 bot-todo-cards-missing = Nothing to show today: { $v }
 bot-todo-cards-closed = The help center is off: the bot shows no article.
 bot-todo-unchecked = Translations could not be checked: a response in the library can no longer be read. Tell an administrator.
+bot-todo-look = Screens to look at
+bot-todo-look-help = Over four weeks, at least one visit in five is lost there or ends up with the team.
+bot-review-title = Bot review
+bot-review-first = The bot has not been reviewed yet.
+bot-review-next = The next review is due from { $v }.
+bot-review-due = The review has been due since { $v }.
+bot-review-late-7 = More than 7 days late
+bot-review-late-14 = More than 14 days late
+bot-review-last = Last review on { $v }
+bot-review-help = Once you have gone through this page and fixed what is needed, say so: the next review will be counted from today.
+bot-review-done = Review done
+bot-review-saved = Bot review saved.
+bot-review-menu = Bot review: { $v }
+bot-review-setting-help = Going through “To do” regularly keeps the bot up to date. The page reminds you when a review is due. Leave empty to never be reminded.
+setting-bot_review_days = Review the bot every (days)
 bot-todo-late = Translations to update
-bot-todo-late-long = Over 14 days
+bot-todo-late-long = { $v ->
+    [one] Over { $v } day
+   *[other] Over { $v } days
+}
 bot-todo-late-since = original text changed on
 bot-todo-stale = Answers to review
-bot-todo-stale-help = Not checked for six months. If the text is still right, “Mark as checked” is enough.
+bot-todo-stale-help = Not checked for more than { $v }. If the text is still right, “Mark as checked” is enough.
 bot-report-outcome-fixed = Fixed
 bot-report-outcome-up-to-date = Dismissed: already up to date
 bot-report-outcome-duplicate = Dismissed: already reported
@@ -2200,6 +2464,16 @@ layer-elsewhere = Not on these blocks: { $v }
 layer-added = Added
 layer-changed = Changed
 layer-changed-what = Changed: { $v }
+layer-figures = Figures
+layer-figures-days = Visits of each screen, { $v }.
+layer-figures-imported = An import took place since the bot went online: earlier visits can no longer be linked to these blocks. They stay on the online version.
+layer-figures-failed = The figures are not responding right now. Reload the page in a moment.
+layer-figures-left = { $v } left
+layer-figures-team = { $v } to the form
+layer-figures-left-masked = often left
+layer-figures-team-masked = often to the form
+layer-figures-all = All the figures
+layer-figures-panel = Visits over 4 weeks
 
 # Request-free lists (P5-T16c)
 lists-title = Lists
@@ -2220,7 +2494,7 @@ lists-empty = Nobody has sent anything here yet.
 lists-nothing = No entry matches.
 lists-pages = List pages
 lists-asked-by = sent { $v } times
-lists-emptied = The address, the only answer in this entry, was erased after two years.
+lists-emptied = The address, the only answer in this entry, was erased at the end of its retention period.
 lists-note = Team note
 lists-note-help = Read by the team only. Empty the field to erase it.
 lists-note-save = Save the note
@@ -2400,6 +2674,8 @@ flows-open-editor = Open the bot editor
 flows-subs = Sub-paths
 flows-draw = Open the drawing
 flows-blocks = Blocks: { $v }
+flows-visits = Over 4 weeks: { $v }
+flows-watch = Screens worth a look: { $v }
 flows-up = Place before: { $v }
 flows-down = Place after: { $v }
 flows-edit = Edit
@@ -2534,6 +2810,9 @@ figures-more = { $v ->
 }
 figures-masked = Hidden
 figures-all = All the numbers
+figures-export-screens = Export all the screens as CSV
+figures-block = Block number
+figures-left-share = Share who leave
 
 # Protections de la mise en ligne du bot (P5-T17)
 setting-bot_lockout_hours = Delay after an account change (hours)
@@ -2596,6 +2875,8 @@ hub-no-delay = No delay, the reply leaves at once
 hub-bot-stopped = Stopped or unavailable
 hub-on = On
 hub-off = Off
+hub-ai-no-model = On, but no model
+hub-to-confirm = To confirm: another address
 hub-public = Public
 hub-help-preview = Visible, hidden from search engines
 hub-bot-example = Example bot
@@ -2631,7 +2912,7 @@ public-mailbox-none = Choose a mailbox
 public-mailbox-out = (out of service)
 public-mailbox-hint = Only mailboxes in service are listed.
 public-mailbox-missing = Choose a mailbox in service: without it, nobody would receive a reply.
-public-no-acks = The form cannot open: acknowledgements are turned off on the server.
+public-no-acks = The form cannot open: acknowledgements are turned off.
 public-no-policy = The form cannot open without a privacy policy to show.
 public-sites = Sites that can show the form
 public-sites-hint = One per line, without a path: www.example.org. At most: { $v }. Empty: only its direct address.
@@ -2645,3 +2926,129 @@ public-form-save = Save the form
 public-button = Put the help button on a site
 public-button-help = Copy this line into the pages of a site on the list.
 public-form-see = View the form
+# Outgoing email (/admin/sending, P2-T37b)
+sending-title = Outgoing email
+sending-intro = What the tool sends on its own and what your replies send. A change applies right away.
+sending-people = To the people who write to you
+sending-off = Nothing: the team's replies wait
+sending-replies = The team's replies
+sending-replies-acks = The team's replies and an acknowledgement
+sending-hint = The acknowledgement goes out once per new request, at most one per person per day. Without it, the contact form closes, tracking links already sent no longer open, and waiting acknowledgements will not go out. “Nothing” does not stop announcements to the team, such as security alerts.
+sending-canary = Canary email
+sending-canary-hint = Each mailbox writes to itself once an hour; monitoring warns if the email does not come back. No one else receives it.
+sending-save = Save outgoing email
+sending-owner = Only an owner can send more email.
+sending-mode = Choose what goes out to the people who write to you.
+sending-locked = The server does not allow this: nothing changed.
+sending-lock-server = Sending is turned off on the server, and this screen cannot turn it on.
+sending-lock-secrets = Nothing can go out: the server does not have the mailbox passwords.
+sending-lock-reply-key = Replies cannot go out: the server is missing the “reply_key” key.
+sending-elsewhere = Nothing goes out, announcements to the team included: sending was set up at another address of the tool. If this installation is the right one, an owner saves it again.
+sending-waiting-none = No email waiting.
+sending-waiting-replies = { $v ->
+    [one] { $v } reply waiting: it goes out as soon as sending is on.
+   *[other] { $v } replies waiting: they go out as soon as sending is on.
+ }
+sending-waiting-notices = { $v ->
+    [one] At most { $v } announcement to the team waiting: it goes out once an owner saves.
+   *[other] At most { $v } announcements to the team waiting: they go out once an owner saves.
+ }
+sending-gaps = What is missing
+sending-gap-acks = no acknowledgement, because the sender cannot be verified (“authserv_id”).
+sending-gap-check = an email with an unknown outcome is not looked up in sent messages (“sent_folder”).
+sending-gaps-hint = This is set on the server, mailbox by mailbox.
+
+# Copie de toutes les données (P2-T13d)
+whole-title = Copy of all data
+whole-intro = To move to another server, or to keep a copy of everything in the tool.
+whole-last = Latest copy
+whole-new = Prepare a copy
+whole-running = Being prepared. This can take from a few minutes to several hours. You can close this page.
+whole-over = Preparation is over. See the result
+whole-ready = The copy is ready, on the server.
+whole-folder = Folder
+whole-size = Size
+whole-files = Files
+whole-until = Deleted on
+whole-mib = { $v } MiB
+whole-gib = { $v } GiB
+whole-missing = Files missing or unreadable on the server, so not in the copy: { $v }.
+whole-no-audit = The audit log is not in the copy: the server does not have the “db_ro_password” password.
+whole-fetch = The copy cannot be downloaded here, so that a stolen account cannot take it away. The person who runs the server collects it, in the email folder (“blob_dir”). It holds all correspondence, unencrypted.
+whole-remove = Delete the copy
+whole-failed = The copy was not made.
+whole-failed-no_room = There is not enough free space on the server's disk. Free some space, then try again.
+whole-failed-too_large = There is too much data for a single copy. Talk to the person who runs the server.
+whole-failed-storage = The server cannot read or write the files. Talk to the person who runs it.
+whole-failed-erased = A person or a bot text was erased while it was being prepared. Try again.
+whole-failed-interrupted = The service stopped while it was being prepared. Try again.
+whole-failed-other = Something went wrong. Try again; if it keeps happening, talk to the person who runs the server.
+whole-removed-asked = The copy is deleted. Its folder leaves the server within a minute.
+whole-removed-expired = The copy was deleted from the server at the end of its keeping period.
+whole-removed-erased = The copy was deleted from the server: a person or a bot text has been erased since, and it was still in the copy. Prepare another one.
+whole-removed-gone = The copy is no longer in its folder: it was moved or deleted on the server.
+whole-by = Requested by
+whole-unable = This server has no folder for emails and files (“blob_dir”): no copy is possible.
+whole-holds = It holds everything: requests, replies, internal notes, drafts, files, contact records, bot, help centre, settings and audit log.
+whole-left = Passkeys, recovery codes and sessions are not in it: after a move, each member sets up their passkey again.
+whole-kept = It is deleted automatically after { $v } days, or as soon as a person or a bot text is erased.
+whole-told = Administrators and owners are told about your request by email.
+whole-error = Nothing has started. Try again.
+whole-busy = Nothing has started: a copy is already being prepared, or ready. Reload the page.
+whole-start = Prepare the copy
+
+# AI draft settings (/admin/ai, P6-T5b2d)
+ai-title = AI drafts
+ai-intro = When an agent asks, the AI installed on your servers suggests a reply based on your responses and articles. It sends nothing: a person reads, corrects and sends.
+ai-owner-only = Only an owner can change these settings.
+ai-no-model = No AI model is installed with this tool: there is nothing to turn on.
+ai-no-model-help = The person who runs the server can add one in its configuration.
+setting-ai_on = The AI suggests replies to agents
+ai-on-help = When off, it reads no messages and its button disappears from requests.
+setting-ai_calls_a_day = Calls to the model per day
+setting-ai_calls_a_day-help = One suggestion takes two or three. Once the limit is reached, the AI resumes the next day, at midnight UTC.
+setting-ai_fresh_days = Maximum age of a card (days)
+setting-ai_fresh_days-help = The AI stops using a response or an article that nobody has checked within this time. Empty: no limit.
+ai-cards = What the AI knows
+ai-cards-known = { $v ->
+    [0] No cards: the AI will have nothing to suggest.
+    [one] { $v } card: public responses, online articles and bulletins.
+   *[other] { $v } cards: public responses, online articles and bulletins.
+}
+ai-cards-write = Write public responses or publish articles.
+ai-cards-missing = What it does not know:
+ai-cards-stale = { $v ->
+    [one] { $v } response or article checked too long ago: review it so it can be used again.
+   *[other] { $v } responses or articles checked too long ago: review them so they can be used again.
+}
+ai-cards-too-long = { $v ->
+    [one] { $v } article or section that is too long: add headings to split it.
+   *[other] { $v } articles or sections that are too long: add headings to split them.
+}
+ai-cards-left-out = { $v ->
+    [one] { $v } card too many: the AI cannot read them all. Archive those no longer used.
+   *[other] { $v } cards too many: the AI cannot read them all. Archive those no longer used.
+}
+ai-confirm-title = Confirm the AI settings
+ai-confirm-intro = Nothing is saved yet.
+ai-note-on = The AI will read the latest message of a request when an agent asks, after hiding the names, addresses and numbers it recognises.
+ai-note-off = A reply being prepared is dropped within seconds. Suggestions already written are no longer shown and are deleted after 30 days.
+ai-note-policy = The privacy policy this tool publishes will say so at once, with today’s date.
+ai-note-no-policy = No privacy policy is published. Before confirming, fill in the “Organisation and privacy” settings page: the policy will say that the AI reads messages.
+ai-note-other-policy-on = Your contact form links to another privacy policy, published on your site: add the AI to it before confirming.
+ai-note-other-policy-off = Your contact form links to another privacy policy, published on your site: remember to update it.
+ai-error = The AI settings were not saved. Try again.
+
+# How long sign-ins last (P2-T40c)
+sessions-title = How long sign-ins last
+sessions-intro = After this time, everyone signs in again with their passkey. The shorter it is, the safer a computer left open.
+setting-signed_in_idle_hours = End an inactive sign-in (hours)
+setting-signed_in_idle_hours-help = Counted from the person’s last action.
+setting-signed_in_max_days = End any sign-in, even an active one (days)
+setting-signed_in_max_days-help = Counted from the sign-in with the passkey.
+sessions-confirm-title = Confirm how long sign-ins last
+sessions-ended = { $v ->
+    [0] No open sign-in ends right away.
+    [one] { $v } open sign-in (maybe yours) ends as soon as you save. The person signs in again with their passkey; unsent text may be lost.
+   *[other] { $v } open sign-ins (maybe yours too) end as soon as you save. People sign in again with their passkey; unsent text may be lost.
+}

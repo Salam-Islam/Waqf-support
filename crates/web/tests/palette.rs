@@ -154,7 +154,7 @@ async fn ac_p1_t8d_palette_lists_views_and_actions() -> R<()> {
             "Écrire une note interne",
             "Assigner",
             "Me l'assigner",
-            "Mettre en pause un jour",
+            "Mettre en pause (durée habituelle)",
             "Résoudre",
             "Priorité",
             "Langue",
@@ -201,7 +201,7 @@ async fn ac_p1_t8d_palette_lists_views_and_actions() -> R<()> {
         [
             key("Répondre"),
             key("Assigner"),
-            key("Mettre en pause un jour"),
+            key("Mettre en pause (durée habituelle)"),
             key("Résoudre"),
             key("Priorité"),
             key("Raccourcis clavier")
@@ -222,7 +222,7 @@ async fn ac_p1_t8d_palette_lists_views_and_actions() -> R<()> {
     let labels: Vec<_> =
         options(palette(&html).ok_or("pas de palette")?).into_iter().map(|(label, ..)| label).collect();
     assert!(labels.contains(&"Rouvrir".to_owned()), "{labels:?}");
-    for gone in ["Résoudre", "Mettre en pause un jour", "Me l'assigner", "Classer en spam"] {
+    for gone in ["Résoudre", "Mettre en pause (durée habituelle)", "Me l'assigner", "Classer en spam"] {
         assert!(!labels.contains(&gone.to_owned()), "{gone} : {labels:?}");
     }
     Ok(())

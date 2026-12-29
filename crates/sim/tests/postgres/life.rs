@@ -193,6 +193,8 @@ impl Process {
         let gate = Gate::open(&server).await?;
         let options = gate.through(&server).application_name(name);
         // Une seule connexion : l'ordre des requêtes ne dépend que du code.
+        // Le modèle ne connaît pas le résumé de rattrapage : ici, un avis de demande est abandonné après 24 heures.
+        sqlx::query("UPDATE service_settings SET notice_keep_hours = 24").execute(admin).await?;
         let pool = PgPoolOptions::new()
             .max_connections(1)
             .after_connect(|conn, _| {
@@ -307,6 +309,7 @@ impl Life {
         let mailbox = MailboxConfig {
             id: MailboxId::parse(MAILBOX)?,
             secret_ref: SecretName::parse("mailbox-support")?,
+            send_secret: None,
             junk_folder: None,
             sent_folder: None,
             imap_host: "imap.example.org".into(),

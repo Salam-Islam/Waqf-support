@@ -1,4 +1,4 @@
-//! `deploy/staging/deploy.sh` (P0-T9b3), sans réseau ni vraie signature : `cosign`, `docker`, `curl` et `sleep` sont
+//! `deploy/stack/deploy.sh` (P0-T9b3), sans réseau ni vraie signature : `cosign`, `docker`, `curl` et `sleep` sont
 //! remplacés par des scripts qui notent leurs arguments. Le script n'accepte qu'un digest, vérifie la signature et
 //! l'attestation SBOM avant toute commande Docker, et revient au digest précédent si les tests de fumée échouent.
 
@@ -35,7 +35,7 @@ impl Sandbox {
             // `/readyz` n'est plus public (relecture P0, B9) : lu dans le conteneur Caddy, sur le réseau interne.
             (
                 "docker",
-                "echo \"docker-env config=${WAQF_CONFIG_SHA:-} caddyfile=${WAQF_CADDYFILE_SHA:-}\" >> \"$(dirname \"$0\")/../calls.log\"; case \"$*\" in 'ps '*) [ -z \"${FAKE_POSTGRES:-}\" ] || echo cid123;; *' exec '*) [ \"$WAQF_APP_DIGEST\" = \"${FAKE_HEALTHY:-}\" ] && printf ready;; esac; true",
+                "echo \"docker-env config=${WAQF_CONFIG_SHA:-} caddyfile=${WAQF_CADDYFILE_SHA:-}\" >> \"$(dirname \"$0\")/../calls.log\"; case \"$*\" in 'volume inspect '*) [ \"$3\" = \"${FAKE_VOLUME:-$3}\" ] || exit 1;; 'ps '*) [ -z \"${FAKE_POSTGRES:-}\" ] || echo cid123;; *' exec '*) [ \"$WAQF_APP_DIGEST\" = \"${FAKE_HEALTHY:-}\" ] && printf ready;; esac; true",
             ),
             ("curl", "if [ \"$WAQF_APP_DIGEST\" = \"${FAKE_HEALTHY:-}\" ]; then printf ok; fi"),
             ("sleep", "true"),
@@ -44,7 +44,7 @@ impl Sandbox {
         ];
         // Le script est copié à côté d'un faux `backup.sh` (G10) : il note son appel et son dossier, et échoue si FAKE_BACKUP_FAIL est posé.
         fs::create_dir_all(dir.join("scripts"))?;
-        let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/staging/deploy.sh");
+        let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/stack/deploy.sh");
         fs::copy(real, dir.join("scripts/deploy.sh"))?;
         // La configuration lue par défaut (celle du dossier du script) : sans adresse d'empreinte d'audit.
         fs::write(dir.join("scripts/config.toml"), "log_level = \"info\"\n")?;
@@ -391,7 +391,7 @@ fn ac_p2_t22a_deploy_backs_up_running_base_without_recreating() -> TestResult {
 /// fichier est donc une étiquette du service qui le lit : un fichier changé recrée le service.
 #[test]
 fn ac_p2_t22e_config_change_recreates_services() -> TestResult {
-    let compose = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/staging/compose.yaml"))?;
+    let compose = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/stack/compose.yaml"))?;
     assert!(
         compose.contains("      waqf.config-sha256: ${WAQF_CONFIG_SHA:-}\n"),
         "étiquette de l'empreinte de config.toml"
@@ -410,5 +410,45 @@ fn ac_p2_t22e_config_change_recreates_services() -> TestResult {
     };
     let wanted = format!("docker-env config={} caddyfile={}", sha("config.toml")?, sha("Caddyfile")?);
     assert!(sandbox.calls().contains(&wanted), "{wanted} attendu : {:?}", sandbox.calls());
+    Ok(())
+}
+
+/// P2-T38a : comme `waqf-compose`, une livraison donne à l'application le secret d'envoi si, et seulement si, `waqf.env`
+/// le demande, dans chaque commande.
+#[test]
+fn ac_p2_t38_deploy_adds_the_send_overlay_only_when_asked() -> TestResult {
+    let new = digest('d');
+    for (name, value, added) in
+        [("send-on", "oui", Some(true)), ("send-off", "non", Some(false)), ("send-typo", "1", None)]
+    {
+        let sandbox = Sandbox::new(name)?;
+        let out = sandbox.run(&new, &[("FAKE_HEALTHY", &new), ("WAQF_SEND_SECRET", value)])?;
+        assert_eq!(out.status.success(), added.is_some(), "{value} : {}", String::from_utf8_lossy(&out.stderr));
+        let calls = sandbox.calls();
+        let composed: Vec<_> = calls.iter().filter(|c| c.starts_with("docker ") && c.contains(" compose ")).collect();
+        assert_eq!(composed.is_empty(), added.is_none(), "{calls:?}");
+        assert!(composed.iter().all(|c| Some(c.contains("/compose.send.yaml ")) == added), "{composed:?}");
+    }
+    Ok(())
+}
+
+/// P2-T50d : une version a déjà été en service, mais sa base n'est pas sous le nom attendu (serveur aux noms d'avant,
+/// `WAQF_VOLUMES` oublié) : rien n'est créé, sinon Compose démarrerait sur une base vide.
+#[test]
+fn ac_p2_t50_deploy_never_starts_on_an_empty_base() -> TestResult {
+    let (old, new) = (digest('a'), digest('b'));
+    let kept = ("FAKE_VOLUME", "waqf-staging_pgdata");
+    let sandbox = Sandbox::new("volumes")?;
+    fs::write(sandbox.0.join("state/current-digest"), format!("{old}\n"))?;
+    let out = sandbox.run(&new, &[("FAKE_HEALTHY", &new), kept])?;
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(!out.status.success() && said.contains("waqf_pgdata"), "{said}");
+    assert!(!sandbox.calls().iter().any(|c| c.contains(" compose ")), "{:?}", sandbox.calls());
+    assert_eq!(sandbox.current(), Some(old));
+    let out = sandbox.run(&new, &[("FAKE_HEALTHY", &new), kept, ("WAQF_VOLUMES", "waqf-staging")])?;
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    // Première livraison : aucune base à retrouver.
+    let first = Sandbox::new("volumes-premiere")?;
+    assert!(first.run(&new, &[("FAKE_HEALTHY", &new), kept])?.status.success());
     Ok(())
 }

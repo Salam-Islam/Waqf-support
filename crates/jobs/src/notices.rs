@@ -1,20 +1,21 @@
 //! Travailleur des annonces par email (P5-T14e, SECURITY §4 G5, SPEC F-AUTH-6, EMAIL §4.5) : réserve une annonce
 //! (`store::notices::claim`), compose l'email dans la langue de la personne qui lit (`mail::notice`), l'envoie par la
 //! première boîte activée, puis note l'issue. Chaque passage commence par un balayage (`store::notices::sweep`) dont
-//! le compte est journalisé en alerte. Sans boîte activée, rien n'est réservé : les annonces attendent, et sont
-//! abandonnées au bout de `NOTICE_MAX_AGE`. Ni l'adresse ni le contenu ne sont journalisés.
+//! le compte est journalisé en alerte. Sans boîte activée, rien n'est réservé : les annonces attendent. Entre les deux, les résumés quotidiens dont l'heure est venue sont écrits
+//! (`store::notices::gather`, P2-T12d). Ni l'adresse ni le contenu ne sont journalisés.
 
 use domain::limits;
+use domain::notice::Notice;
 use domain::ports::{Clock, OutboundMail, OutgoingMail, SendFailure};
 use domain::timestamp::Timestamp;
 use domain::tool_name::ToolName;
 use domain::{ConversationNumber, ConversationPrefix, EmailAddress, Locale};
 use mail::compose::DEFAULT_LOCALE;
-use mail::notice::{OutgoingNotice, compose};
+use mail::notice::{About, Digest, OutgoingNotice, compose};
 use sqlx::PgPool;
 use store::conversation::RepoError;
 use store::notices::{self, ClaimedNotice};
-use store::send::MailboxSmtp;
+use store::send::{MailboxSmtp, Refusal};
 
 use crate::outbox::Outcome;
 
@@ -49,6 +50,11 @@ where
             "annonces qui ne partiront pas"
         );
     }
+    if swept.outdated > 0 {
+        tracing::info!(outdated = swept.outdated, "avis de demande devenus inutiles avant de partir");
+    }
+    // Un résumé qui ne s'écrit pas ne retient pas les alertes de sécurité : l'erreur est rendue à la fin du passage.
+    let digests = write_digests(pool, clock, &stop).await;
     let mut handled = 0;
     for _ in 0..limits::OUTBOX_BATCH_MAX {
         if stop() {
@@ -60,7 +66,28 @@ where
             Err(error) => return (handled, Err(error)),
         }
     }
-    (handled, Ok(()))
+    (handled, digests)
+}
+
+/// La boîte qui peut envoyer maintenant, et le refus passé de son mot de passe. `None` : aucune boîte activée, ou un mot de
+/// passe déjà refusé, à une réponse ou à une annonce ; personne n'essaie avant l'heure prévue.
+async fn usable(pool: &PgPool, now: Timestamp) -> Result<Option<(MailboxSmtp, Option<Refusal>)>, RepoError> {
+    let Some(mailbox) = notices::sender(pool).await? else { return Ok(None) };
+    let refusal = store::send::refusal(pool, &mailbox.address, None, now).await?;
+    Ok((!refusal.as_ref().is_some_and(|refusal| refusal.waiting)).then_some((mailbox, refusal)))
+}
+
+/// Écrit les résumés quotidiens dont l'heure est venue (P2-T12d), si une boîte peut les envoyer : leur contenu est fixé ici.
+async fn write_digests<C: Clock>(pool: &PgPool, clock: &C, stop: impl Fn() -> bool) -> Result<(), RepoError> {
+    if usable(pool, clock.now()).await?.is_none() {
+        return Ok(());
+    }
+    for _ in 0..limits::DIGEST_BATCH_MAX {
+        if stop() || !notices::gather(pool, &crate::outbox::send_capability(), clock.now()).await? {
+            break;
+        }
+    }
+    Ok(())
 }
 
 /// Une tentative. `open` ouvre l'expéditeur de la boîte (il lit son secret à chaque fois).
@@ -76,12 +103,7 @@ where
     F: Fn(&MailboxSmtp) -> Result<S, SendFailure>,
 {
     let cap = crate::outbox::send_capability();
-    let Some(mailbox) = notices::sender(pool).await? else { return Ok(Outcome::Idle) };
-    // Mot de passe déjà refusé, à une réponse ou à une annonce : personne n'essaie avant l'heure prévue.
-    let refusal = store::send::refusal(pool, &mailbox.address, None, now).await?;
-    if refusal.as_ref().is_some_and(|refusal| refusal.waiting) {
-        return Ok(Outcome::Idle);
-    }
+    let Some((mailbox, refusal)) = usable(pool, now).await? else { return Ok(Outcome::Idle) };
     let (tool, _) = store::service_settings::tool_name(pool).await?;
     let Some(claimed) = notices::claim(pool, &cap, now).await? else { return Ok(Outcome::Idle) };
     let mail = match prepare(&mailbox, &claimed, origin, prefix, &tool, now) {
@@ -98,9 +120,9 @@ where
     };
     let failure = match result {
         // Le vrai expéditeur ne se connecte que dans `send` : une boîte injoignable sort de là, pas de `open`.
-        Err(failure @ (SendFailure::Network | SendFailure::Tls | SendFailure::Auth { .. })) => {
+        Err(failure) if failure.mailbox_down() => {
             // Rien n'est parti vers personne : l'annonce est rendue sans compter de tentative, et le passage s'arrête
-            // (les suivantes trouveraient la même boîte injoignable). Elle attend au plus `NOTICE_MAX_AGE`.
+            // (les suivantes trouveraient la même boîte injoignable). Son âge seul borne l'attente (`sweep`).
             tracing::warn!(code = %failure.error_code(), "boîte d'envoi des annonces inutilisable");
             let refused = matches!(failure, SendFailure::Auth { .. });
             // Mot de passe refusé : le barème des réponses, compté pour toute la boîte. Sinon, une minute.
@@ -125,10 +147,17 @@ where
         }
         Err(failure) => failure,
     };
-    let retry = failure.retry_after(claimed.attempts);
     tracing::warn!(code = %failure.error_code(), attempts = claimed.attempts, "envoi d'une annonce échoué");
-    notices::finish_failed(pool, &cap, &claimed, &failure.error_code(), retry, now).await?;
-    Ok(if retry.is_some() { Outcome::Retry } else { Outcome::Failed })
+    // Refus temporaire (4xx) : l'annonce attend comme pendant une panne, le barème continue à son dernier délai (P2-T40a,
+    // AC-NOTIF-7 et 8) ; seul son âge le borne.
+    if matches!(failure, SendFailure::Transient { .. }) {
+        // `release` borne le compte rendu : la tentative suivante a toujours un délai.
+        let delay = failure.retry_after(claimed.attempts).unwrap_or_default();
+        notices::release(pool, &cap, &claimed, &failure.error_code(), delay, Some(claimed.attempts), now).await?;
+        return Ok(Outcome::Retry);
+    }
+    notices::finish_failed(pool, &cap, &claimed, &failure.error_code(), None, now).await?;
+    Ok(Outcome::Failed)
 }
 
 /// Le courriel à envoyer, ou le code d'échec définitif (`outbox.send_error`).
@@ -146,10 +175,18 @@ fn prepare(
     // `agents.locale` est fermé par la base (fr, ar, en) ; le français reste le repli d'une valeur inattendue.
     let locale = Locale::parse(&claimed.locale).or_else(|_| Locale::parse(DEFAULT_LOCALE)).map_err(|_| COMPOSE)?;
     // Numéro illisible : pas de lien, l'annonce n'est pas composée (`compose_failed`).
-    let conversation = claimed
-        .conversation
-        .and_then(|n| ConversationNumber::new(u64::try_from(n).ok()?).ok())
-        .map(|n| n.to_text(prefix));
+    let number = |n: i64| Some(ConversationNumber::new(u64::try_from(n).ok()?).ok()?.to_text(prefix));
+    let numbers = |all: &[i64]| all.iter().copied().filter_map(number).collect::<Vec<_>>();
+    let conversation = claimed.conversation.and_then(number);
+    let digest = &claimed.digest;
+    let [mentioned, assigned, failed] = [&digest.mentioned, &digest.assigned, &digest.failed].map(|all| numbers(all));
+    let about = match (claimed.notice, conversation.as_deref()) {
+        (Notice::Digest, _) => {
+            About::Digest(Digest { mentioned: &mentioned, assigned: &assigned, failed: &failed, more: digest.more })
+        }
+        (_, Some(number)) => About::Request(number),
+        (_, None) => About::Nothing,
+    };
     let notice = OutgoingNotice {
         mailbox: &from,
         reply_domain: &mailbox.reply_domain,
@@ -158,7 +195,8 @@ fn prepare(
         notice: claimed.notice,
         reader: claimed.reader,
         locale: &locale,
-        conversation: conversation.as_deref(),
+        about,
+        happened: &claimed.happened,
         origin,
         now,
         tool,

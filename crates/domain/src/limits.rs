@@ -102,11 +102,14 @@ pub const ERASURE_BATCH_MAX: u16 = 100;
 pub const ERASURE_LIST_MAX_BYTES: usize = 4 * MIB;
 /// Durées de conservation réglables (P2-T8b4, `[retention]`), en jours. Planchers : le brut survit aux 35 jours de
 /// sauvegardes, avec une marge (toute sauvegarde contient alors la ligne du registre d'un brut purgé, donc une boîte relue après
-/// une restauration ne le ressuscite pas) ; un fichier envoyé est gardé après la clôture au moins aussi longtemps qu'une
-/// pièce reçue. La base refuse aussi, à un jour près (migration 0095).
+/// une restauration ne le ressuscite pas) ; un fichier envoyé reste au moins trois mois
+/// après la clôture. La base refuse aussi, à un jour près (migration 0095).
 pub const RAW_RETENTION_MIN_DAYS: u32 = 45;
 pub const SENT_FILE_RETENTION_MIN_DAYS: u32 = 90;
 pub const RETENTION_MAX_DAYS: u32 = 3_650;
+/// Les autres durées réglables (P2-T40b) : planchers en jours, plafond en mois pour ce que gardent les listes du bot.
+pub const KEPT_MIN_DAYS: u32 = 30;
+pub const KEPT_MAX_MONTHS: u32 = 120;
 /// Rétention : bruts, et autant de fichiers envoyés, marqués par passage. Deux fois ce nombre reste sous `ERASURE_BATCH_MAX`,
 /// au même rythme : la file des contenus à supprimer se vide à chaque passage, et le fichier d'un contact effacé, qui
 /// prend son tour, attend au plus un passage de plus (sauf fichiers qui résistent, repris à chaque passage).
@@ -221,8 +224,6 @@ pub const SLA_FIRST_RESPONSE_DEFAULT: Duration = Duration::from_hours(24);
 pub const SLA_RESOLUTION_DEFAULT: Duration = Duration::from_hours(72);
 /// Un objectif réglé va de 1 h à `SLA_TARGET_MAX_HOURS` (un an).
 pub const SLA_TARGET_MAX_HOURS: u32 = 8_760;
-/// Une demande est « bientôt en retard » quand sa prochaine échéance tombe dans cet intervalle.
-pub const SLA_SOON_WITHIN: Duration = Duration::from_hours(4);
 /// Avis « délai proche » à l'agent assigné (P2-T12a) : quand il reste un quart du délai de la politique…
 pub const SLA_WARNING_DIVISOR: u32 = 4;
 /// … et jamais moins de ce temps.
@@ -258,8 +259,6 @@ pub const ATTACHMENT_NAME_MAX_BYTES: usize = 200;
 pub const ATTACHMENT_SNIFF_BYTES: usize = 64;
 /// Pièces jointes lues pour la page d'une demande (P1-T7c1) : au-delà, les dernières ne sont pas listées.
 pub const ATTACHMENTS_SHOWN_MAX: usize = 400;
-/// Durée de garde du contenu d'une pièce jointe après la réception du message (décision de Bello du 8 déc. 2026).
-pub const ATTACHMENT_RETENTION: Duration = Duration::from_hours(90 * 24);
 /// Pièces jointes purgées par passage, et pause entre deux passages.
 pub const ATTACHMENT_PURGE_BATCH_MAX: u16 = 100;
 pub const ATTACHMENT_PURGE_INTERVAL: Duration = Duration::from_hours(1);
@@ -345,7 +344,8 @@ pub const WIDGET_UPLOADS_MAX: usize = 6;
 pub const WIDGET_UPLOADS_PER_NETWORK: usize = 2;
 pub const WIDGET_UPLOAD_STALL_MAX: Duration = Duration::from_secs(15);
 pub const WIDGET_UPLOAD_MAX: Duration = Duration::from_mins(3);
-/// Volume de fichiers gardés par jour, en Mio commencés, en tout et par réseau : gardés 90 jours, au plus environ 27 Gio.
+/// Volume de fichiers gardés par jour, en Mio commencés, en tout et par réseau : gardés 90 jours (sans réglage), au plus environ 27 Gio ;
+/// gardés plus longtemps (P2-T40b), jusqu'à 107 Gio par an.
 /// Au-delà, les fichiers sont refusés, jamais une demande sans fichier.
 pub const WIDGET_FILES_WINDOW: Duration = Duration::from_hours(24);
 pub const WIDGET_FILES_MIB: u32 = 300;
@@ -409,7 +409,8 @@ pub const ENROLMENT_VALIDITY: Duration = Duration::from_mins(5);
 pub const ENROLMENT_PENDING_MAX: usize = 64;
 
 /// Session d'agent (SPEC F-AUTH-4) : refusée après 12 h sans activité, et au plus tard 7 jours après la connexion
-/// (règle SQL `session_usable` et contrainte de la migration 0007). L'activité n'est enregistrée qu'une fois par
+/// (règle SQL `session_usable` et contrainte de la migration 0007), ou plus tôt si un propriétaire l'a réglé
+/// (`service_settings::SessionRule`). L'activité n'est enregistrée qu'une fois par
 /// `SESSION_TOUCH_INTERVAL` (pas d'écriture à chaque requête). Au-delà de `SESSIONS_PER_AGENT_MAX` sessions ouvertes,
 /// la plus ancienne est révoquée.
 pub const SESSION_IDLE_TIMEOUT: Duration = Duration::from_hours(12);
@@ -579,6 +580,9 @@ pub const EMAIL_HTML_MAX_COPIED_KIB: usize = 64 * 1024;
 /// temps au carré de l'un et de l'autre.
 pub const EMAIL_HTML_MAX_ATTRIBUTES: usize = 256;
 pub const EMAIL_HTML_MAX_DEPTH: usize = 3_000;
+/// HTML d'emails reçus lu au plus par page d'une demande, pour montrer ceux qui sont mis en page (P1-T23c), les plus récents
+/// d'abord ; au-delà, un email plus ancien garde sa version texte.
+pub const CONVERSATION_LETTERS_MAX_KIB: usize = 2 * 1024;
 /// Nettoyages en même temps au plus : chacun prend du calcul et jusqu'à `EMAIL_HTML_MAX_COPIED_KIB` de mémoire.
 pub const EMAIL_HTML_MAX_CLEANINGS: usize = 3;
 
@@ -741,11 +745,9 @@ pub const ROUTING_FORM_MAX_FIELDS: usize = 2 + ASSIGNABLE_AGENTS_MAX;
 /// Un email daté de plus longtemps n'est donné à personne (P1-T13d) : c'est une ancienne boîte relevée pour la première
 /// fois, pas une demande qui arrive.
 pub const ROUTING_MAX_AGE: Duration = Duration::from_hours(7 * 24);
-/// Tri d'une conversation : durée du report par défaut (« Reporter », touche z), en secondes (24 h).
-pub const SNOOZE_PRESET_SECS: u64 = 86_400;
-/// Tri d'une conversation (P1-T20b) : délais de report proposés, en secondes (1 h, 4 h, 24 h, 3 jours, 7 jours) ;
-/// le plus long est le report le plus long possible depuis l'interface.
-pub const SNOOZE_CHOICES_SECS: [u64; 5] = [3_600, 14_400, SNOOZE_PRESET_SECS, 259_200, 604_800];
+/// « Mettre en pause » (P1-T20b) : la plus longue pause, en heures (90 jours). La forme stockée d'une réponse type tient
+/// 7 chiffres de secondes (migrations 0039 et 0042).
+pub const PAUSE_MAX_HOURS: u32 = 2_160;
 /// Tri d'une conversation : formulaire de deux champs courts (`version`, `value`).
 pub const TRIAGE_FORM_MAX_BYTES: usize = KIB;
 /// Page `/admin/tags` : formulaire de création (slug ou description, trois libellés de 60 caractères au plus, couleur) ou corps vide.
@@ -826,7 +828,7 @@ pub const RESPONSE_PASSAGES_MAX: usize = 20;
 /// Bibliothèque de réponses : langues d'une réponse, au plus.
 pub const RESPONSE_LANGUAGES_MAX: usize = 30;
 /// Actions d'une macro (P1-T12e) : étiquettes posées à l'envoi, au plus. Recopiée dans le CHECK de la migration 0039 ;
-/// ne la baisser (comme `SNOOZE_CHOICES_SECS`) qu'avec une migration qui réécrit les actions stockées (DECISIONS).
+/// ne la baisser (comme `PAUSE_MAX_HOURS`) qu'avec une migration qui réécrit les actions stockées (DECISIONS).
 pub const RESPONSE_ACTION_TAGS_MAX: usize = 5;
 /// Insertions de réponses notées par demande (P2-T6c) : au-delà, plus rien n'est noté, le journal reste borné (deux
 /// envois simultanés peuvent la dépasser de peu).
@@ -908,8 +910,32 @@ pub const AI_SUMMARY_EXCERPT_CHARS: usize = 80;
 pub const AI_SUMMARY_LINE_MIN_CHARS: usize = 25;
 /// IA : mots de suite communs à nos consignes et à un brouillon qui font une consigne recopiée.
 pub const AI_RULES_ECHO_WORDS: usize = 8;
-/// IA : réponses de la bibliothèque comparées à une question, au plus, les plus récemment vérifiées d'abord.
+/// IA (P6-T5b2) : passages demandés et pas finis, toutes demandes confondues, au plus. Un seul est fait à la fois.
+pub const AI_RUNS_OPEN_MAX: i64 = 20;
+/// IA (P6-T5b2c) : mots de suite d'une réponse envoyée repris d'un brouillon qui font dire qu'elle en vient.
+pub const AI_BORROWED_WORDS: usize = 8;
+/// IA : derniers brouillons d'une demande comparés à une réponse envoyée, au plus.
+pub const AI_BORROWED_DRAFTS_MAX: i64 = 10;
+/// IA : un passage pas fini depuis ce délai est oublié (IA éteinte entre-temps).
+pub const AI_RUN_OPEN_MAX_AGE: Duration = Duration::from_hours(24);
+/// IA : pause entre deux regards sur les brouillons demandés.
+pub const AI_DRAFT_POLL_INTERVAL: Duration = Duration::from_secs(5);
+/// Durée au plus d'un passage : trois appels au plus long (`AI_CALL_TIMEOUT_MAX`) et une marge. Au-delà, il est bloqué.
+pub const AI_DRAFT_PASS_MAX: Duration = Duration::from_mins(35);
+/// IA : trace d'un passage (coût, issue, fiches citées), gardée 12 mois ; son texte, comme un brouillon (`DRAFT_KEEP`).
+pub const AI_RUN_KEEP: Duration = Duration::from_hours(365 * 24);
+/// IA : réponses comparées à une question, et fiches lues pour le sommaire, au plus, les plus récemment vérifiées d'abord.
 pub const AI_SOURCES_SCANNED_MAX: usize = 500;
+/// IA (ADR 0025) : article donné en une seule fiche jusqu'à cette taille, en caractères ; au-delà, une fiche par section.
+/// Trois fiches de cette taille en français tiennent d'ordinaire dans le profil local ; pas toujours si le sommaire est plein.
+pub const AI_ARTICLE_WHOLE_MAX_CHARS: usize = 3_000;
+/// IA : une section avec ses introductions et les encadrés de l'article, en caractères au plus ; plus longue, elle n'est
+/// pas une source, et l'équipe le sait. Une section arabe de cette taille peut encore ne pas tenir à côté d'un sommaire plein.
+pub const AI_SECTION_MAX_CHARS: usize = 6_000;
+/// IA : titres qui mènent à une section, réunis, en caractères au plus : ils sont écrits en entier au sommaire.
+pub const AI_SECTION_HEADING_MAX_CHARS: usize = 200;
+/// IA : morceaux d'un article (son introduction, puis un par titre), au plus ; au-delà, l'article n'est pas une source.
+pub const AI_ARTICLE_SECTIONS_MAX: usize = 50;
 /// IA : part de la question (en rareté des mots) qu'une réponse doit contenir pour être une source, en pour cent ; en
 /// dessous, l'IA s'abstient.
 pub const AI_SOURCE_MIN_SHARE_PERCENT: u32 = 30;
@@ -1031,22 +1057,17 @@ pub const BOT_LIST_EXPORTS_AT_ONCE: usize = 1;
 pub const BOT_LIST_ENTRIES_MAX: usize = 50_000;
 /// À partir d'ici, l'écran « Listes » prévient l'équipe : 90 %, le temps de supprimer ou de changer de liste.
 pub const BOT_LIST_NEARLY_FULL: usize = 45_000;
-/// Email d'une entrée, gardé 24 mois après l'envoi ; entrée faite ou écartée, 36 mois après ce geste (BOT §17). En jours pleins,
-/// années bissextiles comprises : jamais effacé avant l'heure.
-pub const BOT_LIST_EMAIL_KEEP: Duration = Duration::from_hours(731 * 24);
-pub const BOT_LIST_SETTLED_KEEP: Duration = Duration::from_hours(1_096 * 24);
 /// Signalements d'un texte du bot (P5-T5d) : commentaire en caractères, ouverts au plus dans toute l'équipe et par personne (une seule
 /// ne peut pas fermer la porte aux autres), et corps du formulaire.
 pub const BOT_REPORT_COMMENT_MAX_CHARS: usize = 500;
 pub const BOT_REPORTS_OPEN_MAX: usize = 200;
 pub const BOT_REPORTS_OPEN_PER_AUTHOR: usize = 50;
 pub const BOT_REPORT_FORM_MAX_BYTES: usize = 8 * KIB;
-/// La suite donnée est montrée à l'auteur pendant ce temps ; un signalement traité est supprimé après l'autre.
+/// La suite donnée est montrée à l'auteur pendant ce temps ; un signalement traité est gardé au moins autant (`KEPT_MIN_DAYS`).
 pub const BOT_REPORT_ANSWER_SHOWN: Duration = Duration::from_hours(30 * 24);
-pub const BOT_REPORT_SETTLED_KEEP: Duration = Duration::from_hours(366 * 24);
-/// « À faire » (BOT §13) : une traduction en retard depuis plus longtemps est dite telle, et une réponse du bot se relit tous les six mois.
-pub const BOT_TRANSLATION_LATE_AFTER: Duration = Duration::from_hours(14 * 24);
-pub const BOT_ANSWER_REVIEW_AFTER: Duration = Duration::from_hours(183 * 24);
+/// Retards auxquels la revue du bot est rappelée (P5-T8b3b), et délai où une deuxième « revue faite » ne compte pas.
+pub const BOT_REVIEW_REMINDERS: [Duration; 2] = [Duration::from_hours(7 * 24), Duration::from_hours(14 * 24)];
+pub const BOT_REVIEW_ONCE: Duration = Duration::from_hours(1);
 /// Chiffres du bot (P5-T8a, BOT §11) : événements d'un envoi, son corps, envois par IP et par réseau par `WIDGET_RATE_WINDOW` (une
 /// visite en fait un à trois ; une mosquée ou un opérateur mobile partage une adresse).
 pub const BOT_EVENTS_MAX: usize = 20;
@@ -1063,6 +1084,8 @@ pub const BOT_COUNTED_VERSIONS_MAX: usize = 64;
 pub const BOT_COUNTS_AT_ONCE: usize = 1;
 /// « À regarder » (P5-T8b) : blocs montrés au plus, et part des visites perdues qui les y met, en pour cent.
 pub const BOT_WATCH_MAX: usize = 5;
+/// Les chiffres sur le dessin et dans la liste des parcours (P5-T8b5) : au-delà, la page se montre sans eux.
+pub const BOT_FIGURES_WAIT: Duration = Duration::from_secs(2);
 pub const BOT_WATCH_PERCENT_MIN: u64 = 20;
 /// Suites d'un écran tracées dans le schéma des chiffres du bot, les plus visitées d'abord ; celles du premier écran le sont toutes.
 pub const BOT_FIGURES_NEXT_MAX: usize = 3;
@@ -1147,13 +1170,27 @@ pub const TOOL_NAME_FORM_MAX_BYTES: usize = KIB;
 pub const PUBLIC_FORM_MAX_BYTES: usize = 512 * KIB;
 /// Page d'invitation (P5-T14d2b4) : liens vivants montrés au plus.
 pub const OPEN_INVITATIONS_MAX: u16 = 100;
-/// Annonces d'équipe par email (P5-T14e1) : une annonce pas encore partie après ce délai est abandonnée (elle
-/// tromperait, arrivée trop tard). Compté depuis l'instant du changement (`at_us`), sinon depuis la mise en file.
+/// Annonces d'équipe, du compte et du bot par email (P5-T14e1), tant qu'aucune annonce n'est jamais partie : après ce délai,
+/// elles sont abandonnées, pour que l'allumage de l'envoi n'envoie pas d'un coup celles de toute l'installation. Ensuite, elles
+/// ne le sont plus jamais (P2-T40a) : l'email dit quand le fait a eu lieu. Un avis de demande suit le réglage `notice_keep_hours` (P2-T40a), sans limite au départ. Compté depuis l'instant du changement (`at_us`), sinon depuis la mise en file.
 pub const NOTICE_MAX_AGE: Duration = Duration::from_hours(24);
-/// Rappel de relecture des articles (P4-T5, F-KB-3) : un article en ligne est à relire 182 jours après sa dernière
-/// relecture …
-pub const KB_REVIEW_AFTER: Duration = Duration::from_hours(182 * 24);
-/// … et tant qu'il en reste, chaque administrateur est prévenu au plus une fois par période de 30 jours.
+/// Mention ou assignation (`Notice::GROUPED`) : gardée au moins ce délai, même si le réglage est plus court. Elle peut attendre le
+/// résumé quotidien (P2-T12d), 25 h la nuit du passage à l'heure d'hiver, puis la fin des heures calmes. Au-delà, un avis de
+/// demande ne part plus seul : une panne l'a retenu, `store::notices::gather` réunit tous ceux de l'agent en un email.
+pub const NOTICE_LATE_AFTER: Duration = Duration::from_hours(48);
+/// Résumé quotidien (P2-T12d) : demandes citées au plus par liste ; au-delà, l'email dit qu'il y en a d'autres.
+pub const DIGEST_LISTED_MAX: u16 = 50;
+/// … et avis réunis au plus dans un résumé ; le reste attend le suivant.
+pub const DIGEST_NOTICES_MAX: u16 = 1_000;
+/// … et résumés écrits au plus par passage du travailleur des annonces.
+pub const DIGEST_BATCH_MAX: u16 = 50;
+/// Heures calmes d'un agent (P2-T12f2), au plus : bien moins que le plus court `notice_keep_hours` (24 h), sinon un avis retenu
+/// serait abandonné avant de partir. La même borne est écrite dans la migration 0162.
+pub const QUIET_HOURS_MAX: Duration = Duration::from_hours(16);
+/// Nom de fuseau horaire (`America/Argentina/ComodRivadavia` en fait 32) ; même borne en base.
+pub const TIME_ZONE_MAX_BYTES: usize = 64;
+/// Rappel de relecture des articles (P4-T5, F-KB-3) : tant qu'il en reste à relire (délai réglé,
+/// `service_settings::Reminders`), chaque administrateur est prévenu au plus une fois par période de 30 jours.
 pub const KB_REVIEW_REMINDER_EVERY: Duration = Duration::from_hours(30 * 24);
 /// Annonces d'équipe (P5-T14e1a) : lignes closes ou abandonnées au plus, de chaque sorte, par balayage.
 pub const NOTICE_SWEEP_MAX: u32 = 100;
@@ -1277,6 +1314,10 @@ pub const ARTICLE_LANGUAGES_MAX: usize = RESPONSE_LANGUAGES_MAX;
 pub const KB_COLLECTIONS_MAX: usize = 50;
 /// Articles, une page par langue, archivés compris : environ 60 sujets repris d'Intercom, avec une large marge.
 pub const ARTICLES_MAX: usize = 2_000;
+/// Identifiant d'un objet repris d'un ancien outil (P4-T3a) ; recopiée dans le CHECK de la migration 0171.
+pub const IMPORT_KEY_MAX_BYTES: usize = 100;
+/// Fichier des articles à reprendre, sans les images : `ARTICLES_MAX` pages de 30 Kio en moyenne.
+pub const HELP_IMPORT_MAX_BYTES: usize = 64 * MIB;
 /// Versions publiées d'un article : une par semaine pendant près de 20 ans.
 pub const ARTICLE_VERSIONS_MAX: i32 = 1_000;
 /// Produits, ou plateformes, d'un article (P4-T1c) ; recopiée dans le CHECK de la migration 0099.
@@ -1383,9 +1424,8 @@ pub const ARTICLE_FEEDBACK_FORM_MAX_BYTES: usize = 8 * KIB;
 pub const ARTICLE_FEEDBACK_WINDOW: Duration = Duration::from_hours(1);
 pub const ARTICLE_FEEDBACK_MAX_PER_IP: u32 = 10;
 pub const ARTICLE_FEEDBACK_MAX_PER_PREFIX: u32 = 100;
-/// Avis gardés en tout (le plus ancien s'efface au-delà), et leur durée : un commentaire peut nommer quelqu'un.
+/// Avis gardés en tout : le plus ancien s'efface au-delà.
 pub const ARTICLE_FEEDBACK_MAX: i64 = 100_000;
-pub const ARTICLE_FEEDBACK_KEEP: Duration = Duration::from_hours(180 * 24);
 /// Derniers commentaires montrés à l'équipe sur la page d'un article.
 pub const ARTICLE_FEEDBACK_SHOWN: i64 = 20;
 

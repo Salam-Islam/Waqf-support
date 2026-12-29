@@ -12,15 +12,18 @@ use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{Principal, can_change_sensitive_settings, can_change_settings};
+use domain::bot::review::ReviewEvery;
 use domain::limits;
+use domain::pause::Pauses;
 use domain::routing::Routing;
-use domain::service_settings::{Everyday, Field, Lasting, SettingError};
+use domain::service_settings::{BOT_REVIEW, Everyday, Field, Lasting, Reminders, SettingError};
 use domain::signature::{SignatureError, Signatures};
 use serde::Deserialize;
 use store::conversation::{Aging, PgRepo, RepoError};
 use store::retention;
 use store::service_settings::{
-    SaveError, Saved, SettingsReauth, save_everyday, save_lasting as store_lasting, save_signatures, signatures,
+    SaveError, Saved, SettingsReauth, save_bot_review as store_review, save_everyday, save_lasting as store_lasting,
+    save_pauses as store_pauses, save_reminders as store_reminders, save_signatures, signatures,
 };
 use store::sessions::ReauthPurpose;
 
@@ -32,14 +35,17 @@ use crate::session::Signed;
 use crate::{AppState, admin_bot_rules, assets, i18n, no_store, render, with_nav};
 
 const EVERYDAY: &[Field; 10] = &Everyday::FIELDS;
-const LASTING: &[Field; 3] = &Lasting::FIELDS;
+const LASTING: &[Field; 8] = &Lasting::FIELDS;
+const REMINDERS: &[Field; 5] = &Reminders::FIELDS;
+const PAUSES: &[Field; 5] = &Pauses::FIELDS;
+const REVIEW: &[Field; 1] = &[BOT_REVIEW];
 
 /// Un champ prêt pour l'affichage : `value` vide veut dire « jamais » (`Field::never`).
-struct Input {
-    field: &'static Field,
-    label: String,
-    value: String,
-    wrong: bool,
+pub(crate) struct Input {
+    pub(crate) field: &'static Field,
+    pub(crate) label: String,
+    pub(crate) value: String,
+    pub(crate) wrong: bool,
 }
 
 /// Champs des signatures, dans l'ordre de `Signatures` : nom, langue, sens d'écriture.
@@ -124,10 +130,18 @@ struct SettingsPage<'a> {
     /// Objectifs par priorité, la plus pressée d'abord : libellé, première réponse, résolution.
     targets: Vec<(&'static str, Input, Input)>,
     lasting: Vec<Input>,
+    /// Seuil « bientôt en retard » et relectures (P2-T40a).
+    reminders_version: i64,
+    reminders: Vec<Input>,
+    /// Durées de « Mettre en pause » (P2-T40a).
+    pauses_version: i64,
+    pauses: Vec<Input>,
     signature_version: i64,
     signatures: Vec<Sign>,
     signature_max: usize,
     bot: admin_bot_rules::Section,
+    /// Jours entre deux revues du bot (P5-T8b3b).
+    review: Vec<Input>,
     /// La personne peut changer les réglages sensibles (D20) : fermeture, suppression, protections du bot.
     owner: bool,
 }
@@ -167,12 +181,15 @@ pub(crate) fn field(form: &[u8], name: &str) -> String {
 }
 
 /// Les saisies d'un formulaire, telles que tapées (réaffichées après un refus).
-fn typed<const N: usize>(fields: &'static [Field; N], form: &[u8]) -> [String; N] {
+pub(crate) fn typed<const N: usize>(fields: &'static [Field; N], form: &[u8]) -> [String; N] {
     std::array::from_fn(|i| fields.get(i).map(|f| field(form, f.name).trim().to_owned()).unwrap_or_default())
 }
 
 /// Les nombres d'un formulaire ; vide vaut 0 (« jamais ») où c'est permis.
-fn numbers<const N: usize>(fields: &'static [Field; N], typed: &[String; N]) -> Result<[u32; N], SettingError> {
+pub(crate) fn numbers<const N: usize>(
+    fields: &'static [Field; N],
+    typed: &[String; N],
+) -> Result<[u32; N], SettingError> {
     let mut values = [0; N];
     for ((value, field), text) in values.iter_mut().zip(fields).zip(typed) {
         if !(field.never && text.is_empty()) {
@@ -182,7 +199,7 @@ fn numbers<const N: usize>(fields: &'static [Field; N], typed: &[String; N]) -> 
     Ok(values)
 }
 
-fn shown<const N: usize>(fields: &'static [Field; N], values: [u32; N]) -> [String; N] {
+pub(crate) fn shown<const N: usize>(fields: &'static [Field; N], values: [u32; N]) -> [String; N] {
     let mut texts = values.map(|value| value.to_string());
     for (text, field) in texts.iter_mut().zip(fields) {
         if field.never && text == "0" {
@@ -198,11 +215,16 @@ pub(crate) struct Draft {
     /// Version de la page qui a envoyé la saisie : corriger un champ ne doit pas effacer le changement d'un collègue.
     seen: Option<i64>,
     everyday: Option<[String; 10]>,
-    lasting: Option<[String; 3]>,
+    lasting: Option<[String; 8]>,
+    /// Version vue et saisie des rappels.
+    reminders: Option<(i64, [String; 5])>,
+    /// Version vue et saisie des durées de pause.
+    pauses: Option<(i64, [String; 5])>,
     /// Version vue et saisie des signatures.
     signatures: Option<(i64, [String; 3])>,
     /// Durée et accord (protections du bot).
     bot: Option<(String, String)>,
+    review: Option<[String; 1]>,
 }
 
 impl Draft {
@@ -219,20 +241,22 @@ pub(crate) async fn show(
     notice: Option<Notice>,
     draft: Draft,
 ) -> Response {
-    let (set, version) = match state.service.reload(&state.pool).await {
-        Ok(read) => (read.settings, read.versions.0),
+    let loaded = match state.service.reload(&state.pool).await {
+        Ok(loaded) => loaded,
         Err(error) => return internal(&error),
     };
-    let version = draft.seen.unwrap_or(version);
+    let set = loaded.settings;
+    let version = draft.seen.unwrap_or(loaded.versions.0);
     let read = async {
         let mut conn = state.pool.acquire().await?;
         let routing = store::routing::state(&mut conn).await?;
-        Ok::<_, RepoError>((signatures(&mut conn).await?, routing))
+        let every = store::bot_reviews::every(&mut conn).await?;
+        Ok::<_, RepoError>((signatures(&mut conn).await?, routing, every))
     };
-    let ((signed, signature_version), routing) = match read.await {
-        Ok(((signed, current), routing)) => {
+    let ((signed, signature_version), routing, every) = match read.await {
+        Ok(((signed, current), routing, every)) => {
             let typed = draft.signatures.unwrap_or_else(|| (current, signed.texts().map(|t| t.unwrap_or("").into())));
-            ((typed.1, typed.0), routing)
+            ((typed.1, typed.0), routing, every)
         }
         Err(error) => return internal(&error),
     };
@@ -258,6 +282,14 @@ pub(crate) async fn show(
     }
     let lasting = draft.lasting.unwrap_or_else(|| shown(LASTING, set.lasting().values()));
     let lasting = LASTING.iter().zip(lasting).map(input).collect();
+    let (reminders_version, reminders) =
+        draft.reminders.unwrap_or_else(|| (loaded.reminders_version, shown(REMINDERS, set.reminders.values())));
+    let reminders = REMINDERS.iter().zip(reminders).map(input).collect();
+    let (pauses_version, pauses) =
+        draft.pauses.unwrap_or_else(|| (loaded.pauses_version, shown(PAUSES, set.pauses.values())));
+    let pauses = PAUSES.iter().zip(pauses).map(input).collect();
+    let review = draft.review.unwrap_or_else(|| shown(REVIEW, [every.days()]));
+    let review = REVIEW.iter().zip(review).map(input).collect();
     let signatures: Vec<Sign> = SIGNATURES
         .into_iter()
         .zip(signed)
@@ -282,10 +314,15 @@ pub(crate) async fn show(
             everyday,
             targets,
             lasting,
+            reminders_version,
+            reminders,
+            pauses_version,
+            pauses,
             signature_version,
             signatures,
             signature_max: limits::TEAM_SIGNATURE_MAX_CHARS,
             bot,
+            review,
             owner,
         })
     })
@@ -358,6 +395,94 @@ pub(crate) async fn save_routing(
     show(&state, &headers, &principal, StatusCode::OK, Some(notice), Draft::default()).await
 }
 
+/// Seuil « bientôt en retard » et relectures (P2-T40a) : enregistrés d'un geste, avec leur propre version.
+pub(crate) async fn save_reminders(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    form: Bytes,
+) -> Response {
+    let Ok(cap) = can_change_settings(&principal) else { return StatusCode::NOT_FOUND.into_response() };
+    let seen = field(&form, "reminders_version").parse().unwrap_or(-1);
+    let typed = typed(REMINDERS, &form);
+    let new = match numbers(REMINDERS, &typed).and_then(Reminders::from_values) {
+        Ok(new) => new,
+        Err(error) => {
+            let draft = Draft { reminders: Some((seen, typed)), ..Draft::default() };
+            let (code, notice) = (StatusCode::UNPROCESSABLE_ENTITY, Some(Notice::Wrong(error)));
+            return show(&state, &headers, &principal, code, notice, draft).await;
+        }
+    };
+    let saved = async {
+        let mut conn = state.pool.acquire().await?;
+        store_reminders(&mut conn, &cap, &state.service, new, seen).await
+    };
+    let (code, notice) = match saved.await {
+        Ok(Saved::Changed) => (StatusCode::OK, Notice::Saved),
+        Ok(Saved::Unchanged) => (StatusCode::OK, Notice::Unchanged),
+        Err(SaveError::Stale) => (StatusCode::CONFLICT, Notice::Stale),
+        Err(error) => return internal(&error),
+    };
+    show(&state, &headers, &principal, code, Some(notice), Draft::default()).await
+}
+
+/// Durées de « Mettre en pause » (P2-T40a) : comme les rappels.
+pub(crate) async fn save_pauses(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    form: Bytes,
+) -> Response {
+    let Ok(cap) = can_change_settings(&principal) else { return StatusCode::NOT_FOUND.into_response() };
+    let seen = field(&form, "pauses_version").parse().unwrap_or(-1);
+    let typed = typed(PAUSES, &form);
+    let new = match numbers(PAUSES, &typed).and_then(Pauses::from_values) {
+        Ok(new) => new,
+        Err(error) => {
+            let draft = Draft { pauses: Some((seen, typed)), ..Draft::default() };
+            let (code, notice) = (StatusCode::UNPROCESSABLE_ENTITY, Some(Notice::Wrong(error)));
+            return show(&state, &headers, &principal, code, notice, draft).await;
+        }
+    };
+    let saved = async {
+        let mut conn = state.pool.acquire().await?;
+        store_pauses(&mut conn, &cap, &state.service, new, seen).await
+    };
+    let (code, notice) = match saved.await {
+        Ok(Saved::Changed) => (StatusCode::OK, Notice::Saved),
+        Ok(Saved::Unchanged) => (StatusCode::OK, Notice::Unchanged),
+        Err(SaveError::Stale) => (StatusCode::CONFLICT, Notice::Stale),
+        Err(error) => return internal(&error),
+    };
+    show(&state, &headers, &principal, code, Some(notice), Draft::default()).await
+}
+
+/// Jours entre deux revues du bot (P5-T8b3b) ; vide : jamais.
+pub(crate) async fn save_bot_review(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    form: Bytes,
+) -> Response {
+    let Ok(cap) = can_change_settings(&principal) else { return StatusCode::NOT_FOUND.into_response() };
+    let typed = typed(REVIEW, &form);
+    let every = match numbers(REVIEW, &typed).and_then(|[days]| ReviewEvery::from_days(days)) {
+        Ok(every) => every,
+        Err(error) => {
+            let draft = Draft { review: Some(typed), ..Draft::default() };
+            let (code, notice) = (StatusCode::UNPROCESSABLE_ENTITY, Some(Notice::Wrong(error)));
+            return show(&state, &headers, &principal, code, notice, draft).await;
+        }
+    };
+    let saved = async { store_review(&mut *state.pool.acquire().await?, &cap, every).await };
+    let notice = match saved.await {
+        Ok(Saved::Changed) => Notice::Saved,
+        Ok(Saved::Unchanged) => Notice::Unchanged,
+        Err(error) => return internal(&error),
+    };
+    show(&state, &headers, &principal, StatusCode::OK, Some(notice), Draft::default()).await
+}
+
 /// La signature des réponses (P2-T32b) : enregistrée d'un geste, comme le reste du quotidien.
 pub(crate) async fn save_signature(
     State(state): State<AppState>,
@@ -391,12 +516,12 @@ pub(crate) async fn save_signature(
 }
 
 /// Ce que chaque durée emporterait tout de suite, dans l'ordre de `Lasting::FIELDS`.
-async fn touched(state: &AppState, new: Lasting) -> Result<[i64; 3], RepoError> {
+async fn touched(state: &AppState, new: Lasting) -> Result<[i64; 8], RepoError> {
     let now = state.clock.now();
-    let [close, raw, sent] = new.values();
+    let [close, raw, sent, ..] = new.values();
     let cutoff = |hours: u64| (hours > 0).then(|| now.checked_sub(Duration::from_hours(hours)).ok()).flatten();
-    let mut counts = [0; 3];
-    let [closed, raws, files] = &mut counts;
+    let mut counts = [0; 8];
+    let [closed, raws, files, kept @ ..] = &mut counts;
     if let Some(cutoff) = cutoff(u64::from(close)) {
         *closed = PgRepo::new(state.pool.clone()).count_aged(Aging::Resolved, cutoff).await?;
     }
@@ -406,6 +531,7 @@ async fn touched(state: &AppState, new: Lasting) -> Result<[i64; 3], RepoError> 
     if let Some(cutoff) = cutoff(u64::from(sent) * 24) {
         *files = retention::due_sent_files(&state.pool, cutoff).await?.items;
     }
+    *kept = retention::due_kept(&state.pool, new.kept(), now).await?;
     Ok(counts)
 }
 
@@ -438,7 +564,7 @@ pub(crate) async fn confirm(
         return show(&state, &headers, &principal, StatusCode::OK, Some(Notice::Unchanged), Draft::default()).await;
     }
     let version = old.versions.1;
-    let [close, _, sent] = new.values();
+    let [close, _, sent, ..] = new.values();
     let never_closed = close == 0 && sent > 0;
     let (before, after) = (old.settings.lasting().values(), new.values());
     with_nav(&state, &headers, &principal, "/admin/settings", |tr, csrf_token, nav| {
@@ -474,6 +600,11 @@ pub(crate) struct LastingRequest {
     auto_close_hours: u32,
     raw_days: u32,
     sent_file_days: u32,
+    received_file_days: u32,
+    bot_list_email_months: u32,
+    bot_list_settled_months: u32,
+    bot_report_days: u32,
+    article_feedback_days: u32,
 }
 
 pub(crate) async fn save_lasting(
@@ -484,7 +615,17 @@ pub(crate) async fn save_lasting(
 ) -> Response {
     let Ok(cap) = can_change_sensitive_settings(&principal) else { return StatusCode::NOT_FOUND.into_response() };
     let Some(token) = presented(&headers, ReauthPurpose::SensitiveSettings) else { return refused(&state, &headers) };
-    let Ok(new) = Lasting::from_values([req.auto_close_hours, req.raw_days, req.sent_file_days]) else {
+    let new = Lasting::from_values([
+        req.auto_close_hours,
+        req.raw_days,
+        req.sent_file_days,
+        req.received_file_days,
+        req.bot_list_email_months,
+        req.bot_list_settled_months,
+        req.bot_report_days,
+        req.article_feedback_days,
+    ]);
+    let Ok(new) = new else {
         return StatusCode::UNPROCESSABLE_ENTITY.into_response();
     };
     let reauth = SettingsReauth { session: &session, token: &token };

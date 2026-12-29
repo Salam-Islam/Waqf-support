@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use domain::contact_form::ContactMessage;
 use domain::inbox::InboxView;
+use domain::service_settings::Kept;
 use domain::sla::SlaPolicy;
 use domain::tracking::TrackingToken;
 use domain::{AgentId, ConversationNumber, Timestamp, limits};
@@ -165,8 +166,8 @@ async fn ac_p3_t3_link_lives_ninety_days_after_last_exchange() -> TestResult {
     assert!(read(&pool, &token(1), after(end - US)?).await?.is_some());
     assert!(read(&pool, &token(1), after(end)?).await?.is_none());
     let keep = limits::ACCESS_TRACE_KEEP;
-    assert_eq!(store::access_purge::purge(&pool, after(end + keep)?).await?, 0);
-    assert_eq!(store::access_purge::purge(&pool, after(end + keep + US)?).await?, 1);
+    assert_eq!(store::access_purge::purge(&pool, Kept::default(), after(end + keep)?).await?, 0);
+    assert_eq!(store::access_purge::purge(&pool, Kept::default(), after(end + keep + US)?).await?, 1);
     for (n, change) in [
         (2, "UPDATE conversations SET status = 'spam', status_by_kind = 'system'"),
         (3, "UPDATE tracking_tokens SET revoked_at = created_at"),
@@ -223,7 +224,11 @@ async fn ac_p3_t3_confirm_links_provisional_contact() -> TestResult {
     let shown = inbox::conversation(&mut conn, ConversationNumber::new(u64::try_from(number)?)?, None).await?;
     let author = shown.and_then(|c| c.messages.into_iter().next()).and_then(|m| m.author_name);
     assert_eq!(author.as_deref(), Some("Nadia"), "le nom de la fiche rejointe");
-    let sla = inbox::SlaClock { policy: SlaPolicy::default(), now: now()? };
+    let sla = inbox::SlaClock {
+        policy: SlaPolicy::default(),
+        soon: domain::service_settings::Reminders::default().soon(),
+        now: now()?,
+    };
     let me = AgentId::parse("0190a8f0-0000-7000-8000-000000000001")?;
     let list = inbox::list(&mut conn, InboxView::Open, me, None, inbox::ListFilter::default(), sla).await?;
     let row = list.rows.iter().find(|r| r.number == number).ok_or("hors liste")?;

@@ -4,24 +4,30 @@
 mod access_log;
 mod add_passkey;
 mod address;
+mod admin_ai;
 mod admin_audit;
 mod admin_bot_rules;
 mod admin_catalogue;
 mod admin_emails;
+mod admin_export;
 mod admin_gaps;
 mod admin_home;
 mod admin_organisation;
 mod admin_public;
 mod admin_routing;
 mod admin_rules;
+mod admin_sending;
+mod admin_sessions;
 mod admin_settings;
 mod admin_tags;
 mod admin_tags_edit;
 mod admin_team;
 mod admin_team_invite;
 mod admin_team_member;
+mod ai_draft;
 mod assets;
 mod attachment;
+mod audit_words;
 mod bot_back;
 mod bot_canvas;
 mod bot_cards;
@@ -111,7 +117,7 @@ mod responses_page;
 mod search;
 mod search_articles;
 mod search_bulk;
-pub use os_rng::{probe_token, tracking_token};
+pub use os_rng::{probe_token, secret_rng, tracking_token};
 mod passkeys;
 pub mod pending;
 mod preferences;
@@ -229,6 +235,10 @@ struct AppState {
     bot: Option<bot_page::Source>,
     /// Quand la mise en ligne du bot demande l'accord d'une deuxième personne (P5-T6e).
     bot_second: SecondPersonPolicy,
+    /// Copies complètes à écrire (P2-T13d), une à la fois ; sans elle, le service n'a pas de dossier où les mettre.
+    copies: Option<tokio::sync::mpsc::Sender<store::full_copies::Order>>,
+    /// Le modèle d'IA configuré (P6-T5b2) ; l'allumer reste un réglage.
+    ai: Option<LeftOut>,
 }
 
 impl AppState {
@@ -238,11 +248,19 @@ impl AppState {
         if site.unread { HelpCenter::Off } else { site.help.unwrap_or(self.help.server) }
     }
 
-    /// Le formulaire de contact, s'il est ouvert.
+    /// Le formulaire de contact, s'il est ouvert. Sans accusés de réception, personne ne saurait que sa demande est arrivée :
+    /// il est fermé.
     fn desk(&self) -> Option<Arc<contact_form::Desk>> {
-        self.door.desk(&self.service.site())
+        if self.can_open_form() { self.door.desk(&self.service.site()) } else { None }
+    }
+
+    fn can_open_form(&self) -> bool {
+        self.door.can_open() && (self.service.ground().is_none() || self.service.outgoing().acks())
     }
 }
+
+/// Compte les fiches qui ne tiennent pas dans le sommaire du modèle d'IA configuré.
+pub type LeftOut = fn(&[domain::source::Source]) -> usize;
 
 /// Ce que l'application sert en plus ; par défaut, rien de tout cela.
 #[derive(Default)]
@@ -261,6 +279,10 @@ pub struct Options {
     pub bot: BotSource,
     /// Accord d'une deuxième personne avant de mettre le bot en ligne (P5-T6e) ; changements à risque sauf réglage.
     pub bot_second: SecondPersonPolicy,
+    /// File de la tâche qui écrit les copies complètes (P2-T13d).
+    pub copies: Option<tokio::sync::mpsc::Sender<store::full_copies::Order>>,
+    /// Le modèle d'IA configuré (P6-T5b2) ; l'allumer reste un réglage.
+    pub ai: Option<LeftOut>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -332,6 +354,16 @@ pub fn router_with_help(
     help: HelpCenter,
 ) -> Result<Router, RouterError> {
     build(settings, pool, clock, None, Shared::default(), Options { help, ..Options::default() })
+}
+
+/// L'application web seule, avec la file des copies complètes (tests de P2-T13d).
+pub fn router_with_copies(
+    settings: Settings,
+    pool: PgPool,
+    clock: Arc<dyn Clock + Send + Sync>,
+    copies: tokio::sync::mpsc::Sender<store::full_copies::Order>,
+) -> Result<Router, RouterError> {
+    build(settings, pool, clock, None, Shared::default(), Options { copies: Some(copies), ..Options::default() })
 }
 
 /// L'application web seule, avec le formulaire de contact allumé (tests de P3-T1d).
@@ -439,6 +471,8 @@ fn build(
         door,
         bot,
         bot_second: options.bot_second,
+        ai: options.ai,
+        copies: options.copies,
         kb_previews: Arc::new(tokio::sync::Semaphore::new(limits::ARTICLE_PREVIEWS_MAX)),
         bot_previews: Arc::new(tokio::sync::Semaphore::new(limits::BOT_PREVIEWS_MAX)),
         exports: Arc::new(rate_limit::RateLimiter::report_export()),
@@ -477,6 +511,10 @@ fn build(
             "/preferences/notices",
             post(preferences::notices).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
         )
+        .route(
+            "/preferences/schedule",
+            post(preferences::schedule).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
+        )
         .route("/passkeys/new", get(add_passkey::page))
         .route(
             "/passkeys/new/options",
@@ -506,6 +544,7 @@ fn build(
         )
         .route("/c/{number}/reply", post(reply::post).layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)))
         .route("/c/{number}/draft", post(draft::save).layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)))
+        .route("/c/{number}/ai-draft", post(ai_draft::ask).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route("/c/{number}/files", get(reply_files::list))
         // Le bouton « Retirer » est dans le formulaire de réponse : htmx envoie aussi son texte, jamais lu (corps borné
         // à `HTTP_BODY_MAX_BYTES` par la couche commune).
@@ -554,6 +593,14 @@ fn build(
         .route("/admin/audit", get(admin_audit::page))
         .route("/admin/emails", get(admin_emails::page))
         .route("/admin/gaps", get(admin_gaps::page))
+        .route(
+            "/admin/export",
+            post(admin_export::start).layer(DefaultBodyLimit::max(limits::AUTH_BODY_MAX_BYTES)).get(admin_export::page),
+        )
+        .route(
+            "/admin/export/remove",
+            post(admin_export::remove).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
+        )
         .route("/admin/team", get(admin_team::page))
         .route(
             "/admin/team/invite/revoke",
@@ -640,6 +687,7 @@ fn build(
         .route("/bot/site", get(bot_site::page))
         .route("/bot/choices", get(bot_choices::page))
         .route("/bot/figures", get(bot_figures::page))
+        .route("/bot/figures/csv", get(bot_figures::export))
         .route("/bot/history", get(bot_history::list))
         .route("/bot/history/{number}", get(bot_history::version))
         .route("/bot/history/{number}/back", get(bot_back::page))
@@ -672,6 +720,7 @@ fn build(
         .route("/bot/rollback", post(bot_back::rollback).layer(DefaultBodyLimit::max(limits::BOT_PUBLISH_MAX_BYTES)))
         .route("/bot/approve", post(bot_publish::approve).layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)))
         .route("/bot/todo", get(bot_todo::todo))
+        .route("/bot/todo/review", post(bot_todo::reviewed).layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)))
         .route(
             "/bot/reports/{id}",
             post(bot_todo::settle).layer(DefaultBodyLimit::max(limits::BOT_REPORT_FORM_MAX_BYTES)),
@@ -810,14 +859,34 @@ fn build(
             "/admin/organisation/tool-name",
             post(admin_organisation::save_name).layer(DefaultBodyLimit::max(limits::TOOL_NAME_FORM_MAX_BYTES)),
         )
+        .route(
+            "/admin/organisation/time-zone",
+            post(admin_organisation::save_zone).layer(DefaultBodyLimit::max(limits::TOOL_NAME_FORM_MAX_BYTES)),
+        )
         .route("/admin/public", get(admin_public::page))
         .route("/admin/public/help", post(admin_public::save_help))
         .route(
             "/admin/public/form",
             post(admin_public::save_form).layer(DefaultBodyLimit::max(limits::PUBLIC_FORM_MAX_BYTES)),
         )
+        .route("/admin/ai", get(admin_ai::page))
+        .route(
+            "/admin/ai/confirm",
+            get(admin_ai::confirm).post(admin_ai::save).layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
+        )
+        .route("/admin/sessions", get(admin_sessions::page))
+        .route(
+            "/admin/sessions/confirm",
+            get(admin_sessions::confirm)
+                .post(admin_sessions::save)
+                .layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
+        )
+        .route("/admin/sending", get(admin_sending::page).post(admin_sending::save))
         .route("/admin/settings/signature", post(admin_settings::save_signature))
         .route("/admin/settings/routing", post(admin_settings::save_routing))
+        .route("/admin/settings/reminders", post(admin_settings::save_reminders))
+        .route("/admin/settings/pauses", post(admin_settings::save_pauses))
+        .route("/admin/settings/bot-review", post(admin_settings::save_bot_review))
         .route("/admin/routing", get(admin_routing::page))
         .route("/admin/routing/rules/new", get(admin_rules::new_page))
         .route(
@@ -925,7 +994,7 @@ fn build(
         .route("/w/v1/conversations", post(contact_form::submit))
         .route("/w/v1/entries", post(bot_entry::submit))
         .route("/w/v1/track/{token}", get(tracking_page::page).post(tracking_page::act))
-        // Adresse inconnue (P1-T22j) : une page au lieu d'un écran blanc.
+        // Adresse inconnue ou droit refusé (P1-T22j, k) : une page au lieu d'un écran blanc.
         .layer(from_fn_with_state(state.clone(), missing_page::layer))
         // Une ligne de journal par requête, de champs fixes (P2-T19) : gabarit de route, jamais l'URL réelle.
         .layer(from_fn(access_log::layer))

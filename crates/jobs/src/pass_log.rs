@@ -32,6 +32,8 @@ pub enum Task {
     Reconcile,
     Erasure,
     Retention,
+    FullExport,
+    AiDrafts,
 }
 
 impl Task {
@@ -56,6 +58,8 @@ impl Task {
             Self::Reconcile => "rapprochement",
             Self::Erasure => "effacement",
             Self::Retention => "retention",
+            Self::FullExport => "copie_complete",
+            Self::AiDrafts => "brouillons_ia",
         }
     }
 }

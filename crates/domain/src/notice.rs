@@ -49,6 +49,8 @@ pub enum Notice {
     ReplyFailed,
     /// Le délai de première réponse d'une demande approche (P2-T12a) : à l'agent assigné, à lui seul.
     SlaWarning,
+    /// Le résumé quotidien d'un agent (P2-T12d) : ses mentions et assignations du jour, à lui seul.
+    Digest,
     /// Des articles du centre d'aide attendent leur relecture (P4-T5, F-KB-3), aux administrateurs et propriétaires.
     ArticlesToReview,
     /// Un propriétaire a demandé une copie de toutes les données (P2-T13d), aux administrateurs et propriétaires actifs.
@@ -56,7 +58,7 @@ pub enum Notice {
 }
 
 impl Notice {
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::RoleChanged,
         Self::AdminNamed,
         Self::RightsChanged,
@@ -85,6 +87,7 @@ impl Notice {
         Self::Assigned,
         Self::ReplyFailed,
         Self::SlaWarning,
+        Self::Digest,
         Self::ArticlesToReview,
         Self::AllDataRequested,
     ];
@@ -92,6 +95,15 @@ impl Notice {
     /// Annonces d'une demande (P1-T10c, P2-T31, P2-T12a) : seul l'agent qu'elles visent les lit, et seulement tant que son compte est
     /// actif. La charge utile porte le numéro de la demande.
     pub const ABOUT_CONVERSATION: [Self; 4] = [Self::Mentioned, Self::Assigned, Self::ReplyFailed, Self::SlaWarning];
+
+    /// Annonces lues par leur seul agent, encore actif et pas lecteur, et retenues par ses heures calmes : celles d'une demande,
+    /// et le résumé qui en réunit.
+    pub const FOR_AGENT: [Self; 5] =
+        [Self::Mentioned, Self::Assigned, Self::ReplyFailed, Self::SlaWarning, Self::Digest];
+
+    /// Celles que le résumé quotidien réunit (P2-T12d). Une réponse en échec ou un délai proche demande d'agir : jamais réunis.
+    /// Gardées au moins `NOTICE_LATE_AFTER` (revérifiées à l'envoi). Après une longue panne, tout avis de demande est réuni.
+    pub const GROUPED: [Self; 2] = [Self::Mentioned, Self::Assigned];
 
     /// Nom dans la charge utile de l'outbox.
     #[must_use]
@@ -125,6 +137,7 @@ impl Notice {
             Self::Assigned => "conversation_assigned",
             Self::ReplyFailed => "conversation_reply_failed",
             Self::SlaWarning => "conversation_sla_warning",
+            Self::Digest => "conversation_digest",
             Self::ArticlesToReview => "kb_review_due",
             Self::AllDataRequested => "data_export_requested",
         }
@@ -150,6 +163,8 @@ pub enum Link {
     None,
     /// La page de la demande (`/c/<numéro>`), numéro tiré de la charge utile.
     Conversation,
+    /// La page de chaque demande du résumé.
+    Conversations,
     /// Les articles du centre d'aide (`/kb`).
     HelpCenter,
     /// Les protections du bot, dans les réglages (`/admin/settings#bot`).
@@ -164,6 +179,7 @@ impl Notice {
     pub fn link(self, reader: Reader) -> Link {
         match (self, reader) {
             (Self::Mentioned | Self::Assigned | Self::ReplyFailed | Self::SlaWarning, _) => Link::Conversation,
+            (Self::Digest, _) => Link::Conversations,
             (Self::ArticlesToReview, _) => Link::HelpCenter,
             (Self::BotRulesChanged, _) => Link::BotRules,
             (Self::AccountDisabled, Reader::Concerned) => Link::None,
@@ -294,7 +310,7 @@ mod tests {
         assert!(muted.contains(Notice::Assigned) && !muted.contains(Notice::Mentioned));
         let kept = MutedNotices::all_but(["conversation_mentioned", "conversation_reply_failed"]);
         assert_eq!(kept, Some(muted));
-        for refused in ["agent_login", "team_role_changed", "bot_stopped", "inconnu", ""] {
+        for refused in ["conversation_digest", "agent_login", "team_role_changed", "bot_stopped", "inconnu", ""] {
             assert_eq!(MutedNotices::parse([refused]), None, "{refused}");
             assert_eq!(MutedNotices::all_but(["conversation_assigned", refused]), None, "{refused}");
         }
@@ -310,6 +326,7 @@ mod tests {
             assert_eq!(notice.link(Reader::Concerned), Link::Conversation);
             assert_eq!(notice.link(Reader::Team), Link::Conversation);
         }
+        assert_eq!(Notice::Digest.link(Reader::Concerned), Link::Conversations);
         assert_eq!(Notice::Login.link(Reader::Concerned), Link::Keys);
         assert_eq!(Notice::SessionsRevoked.link(Reader::Concerned), Link::Keys);
         assert_eq!(Notice::Login.link(Reader::Team), Link::Keys);

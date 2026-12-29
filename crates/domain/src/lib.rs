@@ -1,6 +1,7 @@
 //! Cœur pur du produit : règles, états et décisions. Aucune I/O, aucune horloge, aucun aléa.
 
 pub mod ack;
+pub mod ai_run;
 pub mod article;
 pub mod article_feedback;
 pub mod article_image;
@@ -26,6 +27,7 @@ pub mod display_name;
 pub mod email;
 pub mod history;
 pub mod ids;
+pub mod import_key;
 pub mod inbox;
 pub mod language;
 pub mod limits;
@@ -35,12 +37,15 @@ pub mod mention;
 pub mod note;
 pub mod notice;
 pub mod organisation;
+pub mod outgoing;
 pub mod parole;
 pub mod parsed;
+pub mod pause;
 pub mod ports;
 pub mod presence;
 pub mod proof_of_work;
 pub mod public_site;
+pub mod quiet_hours;
 pub mod quote;
 pub mod reconcile;
 pub mod reply;
@@ -65,6 +70,7 @@ pub mod source;
 pub mod tag;
 pub mod text_diff;
 pub mod threading;
+pub mod time_zone;
 pub mod timestamp;
 pub mod tool_name;
 pub mod tracking;
@@ -77,9 +83,9 @@ pub use conversation_number::{
 pub use display_name::{DisplayName, DisplayNameError};
 pub use email::{EmailAddress, EmailError};
 pub use ids::{
-    AgentId, ArticleId, ArticleImageId, BotListId, BotOpId, BotReportId, BulletinId, CatalogueItemId, CollectionId,
-    ContactId, ConversationId, IdError, ListEntryId, MailboxId, MessageId, ResponseId, RuleId, TagId, TagProposalId,
-    TeamId,
+    AgentId, AiRunId, ArticleId, ArticleImageId, BotListId, BotOpId, BotReportId, BulletinId, CatalogueItemId,
+    CollectionId, ContactId, ConversationId, IdError, ListEntryId, MailboxId, MessageId, ResponseId, RuleId, TagId,
+    TagProposalId, TeamId,
 };
 pub use locale::{Locale, LocaleError};
 pub use role::Role;

@@ -2,9 +2,11 @@
 
 use ai::profile::{Hosting, Profile};
 use ai::summary::Summary;
+use domain::article::{ArticleTitle, ArticleVersion};
+use domain::bulletin::BulletinText;
 use domain::response::{AllowedLinks, ResponseText, ResponseTitle, TextKind};
-use domain::source::{Source, SourceId};
-use domain::{Locale, ResponseId};
+use domain::source::{ArticlePart, Source};
+use domain::{ArticleId, BulletinId, Locale, ResponseId};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -12,12 +14,12 @@ const RULES: &str = "Consignes.";
 
 fn card(n: u32, title: &str, text: &str) -> R<Source> {
     let allowed = AllowedLinks::parse(&["example.org/aide"])?;
-    Ok(Source {
-        id: SourceId::Response(ResponseId::parse(&format!("0190a8f0-0000-7000-8000-{n:012x}"))?),
-        lang: Locale::parse("fr")?,
-        title: ResponseTitle::parse(title)?,
-        text: ResponseText::parse(text, TextKind::Common, &allowed)?,
-    })
+    Ok(Source::response(
+        ResponseId::parse(&format!("0190a8f0-0000-7000-8000-{n:012x}"))?,
+        Locale::parse("fr")?,
+        &ResponseTitle::parse(title)?,
+        &ResponseText::parse(text, TextKind::Common, &allowed)?,
+    ))
 }
 
 /// Une ligne par fiche, dans l'ordre de création : une fiche ajoutée ne change pas le début, que le serveur garde en mémoire.
@@ -39,6 +41,39 @@ fn ac_p6_t2_summary_only_grows_at_its_end() -> R {
         Summary::build(&Profile::local(), RULES, &[card(3, "Son", "Montez le volume du boîtier.")?, clock, screen]);
     assert_eq!(after.text().strip_prefix(before.text()), Some("3. Son : Montez le volume du boîtier.\n"));
     assert!(Summary::build(&Profile::local(), RULES, &[]).is_empty());
+    Ok(())
+}
+
+/// Une section montre son propre début, pas l'introduction commune ; les sections d'un article se suivent dans l'ordre, et les
+/// bulletins viennent en dernier, même plus anciens : leur départ ne change rien avant eux.
+#[test]
+fn ac_p6_t2_sections_follow_and_bulletins_come_last() -> R {
+    let section = |number: u16, heading: &str| -> R<Source> {
+        let part = ArticlePart {
+            heading: heading.to_owned(),
+            text: "Introduction commune à toutes les sections.\n\nTexte.".to_owned(),
+            own: format!("Texte de {heading}."),
+        };
+        let id = ArticleId::parse("0190a8f0-0000-7000-8000-000000000002")?;
+        let place = (id, ArticleVersion::new(1)?, Some(number));
+        Ok(Source::article(place, Locale::parse("fr")?, &ArticleTitle::parse("Boîtier")?, part))
+    };
+    let bulletin = Source::bulletin(
+        BulletinId::parse("0190a8f0-0000-7000-8000-000000000001")?,
+        Locale::parse("fr")?,
+        &BulletinText::parse("Panne", "Nous cherchons.", "")?,
+    );
+    let cards = [bulletin, section(10, "Éteindre")?, card(3, "Son", "Montez.")?, section(2, "Allumer")?];
+    let summary = Summary::build(&Profile::local(), RULES, &cards);
+    let before_bulletin = "Consignes.\n\nSommaire des fiches :\n1. Boîtier › Allumer : Texte de Allumer.\n2. Boîtier › \
+                           Éteindre : Texte de Éteindre.\n3. Son : Montez.\n";
+    assert_eq!(
+        summary.text().strip_prefix(before_bulletin),
+        Some("4. Incident en cours : Panne : Nous cherchons.\n"),
+        "{}",
+        summary.text()
+    );
+    assert_eq!(Summary::build(&Profile::local(), RULES, &cards[1..]).text(), before_bulletin);
     Ok(())
 }
 

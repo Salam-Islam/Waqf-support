@@ -10,7 +10,7 @@ use domain::authz::{CanAdministerBot, CanEditSharedResponses, CanReply};
 use domain::response::{LinkParts, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation};
 use domain::response_actions::{MacroActions, MacroAssign};
 use domain::response_passage::{self, PassageRow, Rewritten};
-use domain::source::{Source, SourceId};
+use domain::source::Source;
 use domain::{AgentId, ConversationNumber, IdError, Locale, ResponseId, Timestamp, limits};
 use kb::bot_format::CitedResponse;
 use sqlx::{Connection, PgConnection};
@@ -597,12 +597,8 @@ pub(crate) async fn current_common(
         let up_to_date = |r: &&Revision| r.lang == origin || !common_late(Some(&wanted), r);
         let wished = lang.map_or_default(|lang| vec![lang, english]);
         let chosen = wished.into_iter().find_map(|l| own(l).filter(up_to_date)).unwrap_or(original);
-        sources.push(Source {
-            id: SourceId::Response(ResponseId::parse(id)?),
-            lang: chosen.lang,
-            title: chosen.title.clone().map_or_else(|| stored_title(title), Ok)?,
-            text: chosen.translation.common().clone(),
-        });
+        let title = chosen.title.clone().map_or_else(|| stored_title(title), Ok)?;
+        sources.push(Source::response(ResponseId::parse(id)?, chosen.lang, &title, chosen.translation.common()));
     }
     Ok(sources)
 }
@@ -1204,6 +1200,42 @@ pub async fn set_team_source_lang(
     let entry = AuditEntry {
         actor: AuditActor::Agent(kb.agent()),
         action: AuditCode::from_static("responses.source_lang_changed")?,
+        target: None,
+        ip_hash: None,
+        details: AuditDetails::new(),
+    };
+    audit::append(&mut tx, &entry).await?;
+    tx.commit().await?;
+    Ok(Change::Changed)
+}
+
+/// Langue proposée à l'insertion quand celle de la demande est inconnue (F-MACRO-3), réglée pour l'équipe.
+pub async fn team_unknown_lang(conn: &mut PgConnection) -> Result<Locale, ResponsesError> {
+    let code: String =
+        sqlx::query_scalar("SELECT responses_unknown_lang FROM team_settings").fetch_one(&mut *conn).await?;
+    Locale::parse(&code).map_err(|_| ResponsesError::Corrupt)
+}
+
+/// Change cette langue (`responses.unknown_lang_changed`) : qui gère les réponses partagées. La même valeur n'écrit rien.
+pub async fn set_team_unknown_lang(
+    conn: &mut PgConnection,
+    kb: &CanEditSharedResponses,
+    lang: &Locale,
+) -> Result<Change, ResponsesError> {
+    let mut tx = conn.begin().await?;
+    let changed = sqlx::query(
+        "UPDATE team_settings SET responses_unknown_lang = $1 WHERE responses_unknown_lang IS DISTINCT FROM $1",
+    )
+    .bind(lang.as_str())
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if changed == 0 {
+        return Ok(Change::Unchanged);
+    }
+    let entry = AuditEntry {
+        actor: AuditActor::Agent(kb.agent()),
+        action: AuditCode::from_static("responses.unknown_lang_changed")?,
         target: None,
         ip_hash: None,
         details: AuditDetails::new(),

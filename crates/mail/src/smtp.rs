@@ -25,7 +25,7 @@ pub struct SmtpSettings {
     pub port: u16,
     /// TLS dès la connexion (port 465) ; sinon STARTTLS obligatoire.
     pub implicit_tls: bool,
-    /// Identifiant de connexion (en général l'adresse de la boîte).
+    /// Identifiant de connexion : l'adresse de la boîte, ou l'identifiant donné par un fournisseur d'envoi (P2-T38a).
     pub user: String,
     /// Nom annoncé à `EHLO` : un nom de domaine que nous contrôlons (le domaine des adresses de réponse).
     pub hello_name: String,

@@ -282,14 +282,18 @@ pub fn smtp_opener(credentials_dir: &Path) -> impl Fn(&MailboxSmtp) -> Result<Sm
     move |mailbox| {
         let name = SecretName::parse(&mailbox.secret_ref).map_err(|_| SendFailure::Tls)?;
         let secret = SecretRef::check(name, credentials_dir).and_then(|r| r.read()).map_err(|_| SendFailure::Tls)?;
-        let settings = SmtpSettings {
-            host: mailbox.host.clone(),
-            port: mailbox.port,
-            implicit_tls: mailbox.port == IMPLICIT_TLS_PORT,
-            user: mailbox.address.clone(),
-            hello_name: mailbox.reply_domain.clone(),
-        };
-        SmtpSender::connect_tls(&settings, secret.expose(), &[])
+        SmtpSender::connect_tls(&smtp_settings(mailbox), secret.expose(), &[])
+    }
+}
+
+/// Connexion SMTP d'une boîte : l'identifiant est celui de l'envoi (`user`), jamais déduit du `From`.
+pub fn smtp_settings(mailbox: &MailboxSmtp) -> SmtpSettings {
+    SmtpSettings {
+        host: mailbox.host.clone(),
+        port: mailbox.port,
+        implicit_tls: mailbox.port == IMPLICIT_TLS_PORT,
+        user: mailbox.user.clone(),
+        hello_name: mailbox.reply_domain.clone(),
     }
 }
 
@@ -431,6 +435,11 @@ impl Verdict {
     pub async fn refresh(&self, pool: &PgPool) -> Result<(), RepoError> {
         self.0.store(send::blocked_by_mailbox(pool).await?, Ordering::Relaxed);
         Ok(())
+    }
+
+    /// Envoi éteint à l'écran (P2-T37b) : une réponse qui attend n'est pas en panne.
+    pub fn clear(&self) {
+        self.0.store(false, Ordering::Relaxed);
     }
 
     pub fn blocked(&self) -> bool {

@@ -9,7 +9,7 @@ import { type Page, type TestInfo, expect, test } from "@playwright/test";
 
 const words = {
   fr: { dir: "ltr", title: "Poser une question", hello: "Bonjour et bienvenue.", theme: "Mon compte", asks: "Que voulez-vous faire avec votre compte ?", topic: "Ouvrir un compte", solved: "C’est réglé", done: "Tant mieux ! Nous restons là si besoin.", restart: "Retour au début", write: "Écrire à l’équipe", form: "Écrire au support" },
-  ar: { dir: "rtl", title: "طرح سؤال", hello: "أهلًا وسهلًا.", theme: "حسابي", asks: "ماذا تريدون أن تفعلوا بحسابكم؟", topic: "فتح حساب", solved: "حُلَّت المشكلة", done: "الحمد لله! نحن هنا إن احتجت إلينا.", restart: "العودة إلى البداية", write: "راسل الفريق", form: "راسل فريق الدعم" },
+  ar: { dir: "rtl", title: "طرح سؤال", hello: "أهلًا وسهلًا.", theme: "حسابي", asks: "ماذا تريدون أن تفعلوا بحسابكم؟", topic: "فتح حساب", solved: "حُلَّت المشكلة", done: "الحمد لله! نحن هنا إن احتجتم إلينا.", restart: "العودة إلى البداية", write: "راسلوا الفريق", form: "راسلوا فريق الدعم" },
 } as const;
 type Lang = keyof typeof words;
 
@@ -88,7 +88,7 @@ async function choosing(page: Page, info: TestInfo, lang: "fr" | "ar") {
     await page.emulateMedia({ colorScheme });
     await page.goto(`/w/v1/bot?lang=${lang}`);
     await expect(shown).toHaveCount(1);
-    await expect(shown.getByRole("heading")).toHaveText(["Choisissez votre langueاختر لغتكChoose your language"]);
+    await expect(shown.getByRole("heading")).toHaveText(["Choisissez votre langueاختاروا لغتكمChoose your language"]);
     expect(await shown.getByRole("link").allInnerTexts()).toEqual(["Français", "العربية", "English"]);
     // Les mêmes liens, en petit, au-dessus : seulement une fois la langue choisie.
     await expect(menu).toBeHidden();
@@ -160,13 +160,13 @@ test("ac_p5_t4_rtl_mixed_text_journey", async ({ page }, info) => {
   expect(at.dot.right).toBeLessThanOrEqual(at.first.left + 1);
   expect(at.dot.top).toBeCloseTo(at.first.top, 0);
   await page.screenshot({ path: info.outputPath("parcours-ar-mixte.png"), fullPage: true });
-  await shown.getByRole("link", { name: "راسل الفريق", exact: true }).click();
-  await expect(shown.getByRole("heading", { name: "راسل فريق الدعم" })).toBeVisible();
+  await shown.getByRole("link", { name: "راسلوا الفريق", exact: true }).click();
+  await expect(shown.getByRole("heading", { name: "راسلوا فريق الدعم" })).toBeVisible();
 });
 
 const asked = {
   fr: { other: "Autre chose", idea: "Proposer une idée", first: "Quel est votre prénom ?", hello: (name: string) => `Bienvenue, ${name}. Quelle est votre idée ?`, nobody: "cher visiteur", next: "Continuer", skip: "Passer", write: "Écrire à l’équipe", form: "Écrire au support", joined: "Vos réponses, jointes à la demande", remove: "Retirer", restart: "Retour au début", device: "Appareil connecté", unread: "L'affichage est illisible", number: "Quel numéro est écrit sous l'appareil ?", since: "Depuis quel jour l'affichage est-il illisible ?", look: (n: string) => `Merci. L'équipe regardera l'appareil ${n}.`, none: "sans numéro", email: "Votre adresse email", message: "Votre message", send: "Envoyer", sent: "Demande envoyée" },
-  ar: { other: "شيء آخر", idea: "اقتراح فكرة", first: "ما اسمكم الأول؟", hello: (name: string) => `مرحبًا، ${name}. ما فكرتكم؟`, nobody: "ضيفنا الكريم", next: "متابعة", skip: "تخطٍّ", write: "راسل الفريق", form: "راسل فريق الدعم", joined: "أجوبتك المرفقة بالطلب", remove: "إزالة", restart: "العودة إلى البداية", device: "جهاز متصل", unread: "العرض غير مقروء", number: "ما الرقم المكتوب أسفل الجهاز؟", since: "منذ أي يوم أصبح العرض غير مقروء؟", look: (n: string) => `شكرًا. سينظر الفريق في الجهاز ${n}.`, none: "بدون رقم", email: "عنوان بريدك الإلكتروني", message: "رسالتك", send: "إرسال", sent: "أُرسل طلبك" },
+  ar: { other: "شيء آخر", idea: "اقتراح فكرة", first: "ما اسمكم الأول؟", hello: (name: string) => `مرحبًا، ${name}. ما فكرتكم؟`, nobody: "ضيفنا الكريم", next: "متابعة", skip: "تخطٍّ", write: "راسلوا الفريق", form: "راسلوا فريق الدعم", joined: "أجوبتكم المرفقة بالطلب", remove: "إزالة", restart: "العودة إلى البداية", device: "جهاز متصل", unread: "العرض غير مقروء", number: "ما الرقم المكتوب أسفل الجهاز؟", since: "منذ أي يوم أصبح العرض غير مقروء؟", look: (n: string) => `شكرًا. سينظر الفريق في الجهاز ${n}.`, none: "بدون رقم", email: "عنوان بريدكم الإلكتروني", message: "رسالتكم", send: "إرسال", sent: "أُرسل طلبك" },
 } as const;
 
 // La page, ses requêtes, et le corps de la demande : c'est un `Blob`, que Playwright ne lit pas, donc la page le dit elle-même.

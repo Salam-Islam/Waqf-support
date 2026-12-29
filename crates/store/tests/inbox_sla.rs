@@ -27,7 +27,7 @@ fn at(offset_s: i64) -> TestResult<Timestamp> {
 }
 
 fn clock(policy: SlaPolicy) -> TestResult<SlaClock> {
-    Ok(SlaClock { policy, now: at(0)? })
+    Ok(SlaClock { policy, soon: domain::service_settings::Reminders::default().soon(), now: at(0)? })
 }
 
 fn me() -> TestResult<AgentId> {
@@ -186,6 +186,10 @@ async fn ac_p2_t4_resolution_deadline_restarts_at_reopening() -> TestResult {
     let sla = clock(SlaPolicy::default())?;
     assert_eq!(numbers(&listed(&pool, InboxView::Late, sla).await?), [late]);
     assert_eq!(numbers(&listed(&pool, InboxView::Soon, sla).await?), [soon, reopened], "rouverte il y a 69 h");
+    // P2-T40a : le seuil est celui de l'équipe, borne comprise.
+    let hours = |hours| SlaClock { soon: std::time::Duration::from_hours(hours), ..sla };
+    assert_eq!(numbers(&listed(&pool, InboxView::Soon, hours(2)).await?), [0_i64; 0]);
+    assert_eq!(numbers(&listed(&pool, InboxView::Soon, hours(3)).await?), [reopened]);
     let later = SlaClock { now: at(3 * HOUR_S)?, ..sla };
     assert!(numbers(&listed(&pool, InboxView::Late, later).await?).contains(&reopened), "72 h après la réouverture");
     Ok(())

@@ -12,9 +12,11 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use domain::inbox::utc_date;
+use domain::pause::Pauses;
 use domain::response::{ResponseScope, ResponseTitle, Translation};
-use domain::response_actions::{MacroActions, MacroAssign};
+use domain::response_actions::{MacroActions, MacroAssign, MacroStatus};
 use domain::response_passage::{self, PassageEdit, PassageRow, PassageState};
+use domain::richtext::{Block, Inline, authored_blocks};
 use domain::{Locale, ResponseId};
 use store::agents::Assignable;
 use store::responses::{self, NewOrigin, Response as Stored, ResponseState, ResponsesError, Revise, Revision};
@@ -22,8 +24,10 @@ use store::tags::{CatalogueTag, TagState};
 
 use crate::admin_tags::field;
 use crate::conversation_page::{LANGUAGES, known_language, tag_label};
+use crate::i18n::Tr;
 use crate::response_list::{self, Asked, Library, language_name, reopened};
 use crate::responses_page::{Rights, internal, translation};
+use crate::triage::spoken_pause;
 use crate::{AppState, assets, i18n, render, with_csrf};
 
 /// Un onglet : une langue et son état en mots (clé de traduction).
@@ -34,7 +38,7 @@ struct Tab {
 }
 
 /// La langue montrée : son texte en vigueur, et la saisie refusée s'il y en a une.
-struct Block {
+struct Pane {
     code: String,
     name: String,
     revision: Option<u32>,
@@ -61,8 +65,10 @@ struct Passage {
     state: &'static str,
     /// Gestes permis sur la ligne : `validate`, `write`, `remove`.
     gestures: Vec<String>,
-    original: String,
+    original: Vec<Block>,
+    /// Le texte en vigueur, sous la forme où on l'écrit (son champ), et le même mis en forme pour la lecture.
     translation: String,
+    shown: Vec<Block>,
     /// À revoir : le texte de l'original que ce passage traduisait, s'il est connu.
     was: Option<String>,
     /// Nouveau texte refusé, remis dans son champ.
@@ -83,6 +89,8 @@ fn passages(part: &'static str, rows: Vec<PassageRow>) -> impl Iterator<Item = P
             .source
             .filter(|s| row.state == PassageState::ToReview && !s.is_empty() && Some(s) != row.original.as_ref());
         let (original, translation) = (row.original.unwrap_or_default(), row.translation.unwrap_or_default());
+        // Le champ garde le texte tel qu'on l'écrit ; la lecture le montre mis en forme.
+        let (original, shown) = (authored_blocks(&original), authored_blocks(&translation));
         Passage {
             part: part.to_owned(),
             at,
@@ -91,6 +99,7 @@ fn passages(part: &'static str, rows: Vec<PassageRow>) -> impl Iterator<Item = P
             gestures,
             original,
             translation,
+            shown,
             was,
             typed: None,
         }
@@ -130,13 +139,13 @@ struct EditPage<'a> {
     origin_revision: Option<u32>,
     /// L'original d'abord, puis les langues dans l'ordre de l'outil.
     tabs: Vec<Tab>,
-    b: Block,
+    b: Pane,
     owner_id: String,
     owner_name: String,
     /// Langue de l'original, pour lire ses passages : code, nom ; son texte commun et son texte d'email.
     origin_code: String,
     origin_name: String,
-    original: (String, String),
+    original: (Vec<Block>, Vec<Block>),
     /// Langues de la liste de l'outil qui n'ont pas encore d'onglet : (code, nom).
     addable: Vec<(String, String)>,
     /// Dernière vérification, `AAAA-MM-JJ` (UTC).
@@ -163,16 +172,22 @@ struct EditPage<'a> {
 struct MacroForm {
     tags: Vec<(String, String, bool, bool)>,
     assign: Vec<(String, String, bool, bool)>,
-    status: Vec<(String, &'static str, bool)>,
+    status: Vec<(String, String, bool)>,
 }
 
-fn macro_form(actions: &MacroActions, catalogue: &[CatalogueTag], agents: &[Assignable], lang: &str) -> MacroForm {
+fn macro_form(
+    actions: &MacroActions,
+    catalogue: &[CatalogueTag],
+    agents: &[Assignable],
+    pauses: Pauses,
+    tr: &Tr<'_>,
+) -> MacroForm {
     let tags = catalogue
         .iter()
         .filter(|t| t.state == TagState::Active || actions.tags().contains(&t.id))
         .map(|t| {
             let chosen = actions.tags().contains(&t.id);
-            (t.id.as_uuid().to_string(), tag_label(t, lang), chosen, t.state == TagState::Active)
+            (t.id.as_uuid().to_string(), tag_label(t, tr.lang()), chosen, t.state == TagState::Active)
         })
         .collect();
     let (_, assign, status) = actions.to_parts();
@@ -190,8 +205,20 @@ fn macro_form(actions: &MacroActions, catalogue: &[CatalogueTag], agents: &[Assi
             assign.push((stored, String::new(), true, false));
         }
     }
-    let choices = crate::triage::SNOOZE_CHOICES.iter().map(|(_, secs, label)| (format!("snooze:{secs}"), *label));
-    let status = std::iter::once(("resolve".to_owned(), "action-resolve"))
+    let mut choices = pauses.choices();
+    // La durée enregistrée reste choisie quand le menu ne la propose plus.
+    if let Some(MacroStatus::Snooze(kept)) =
+        actions.status().filter(|s| !choices.iter().any(|c| *s == MacroStatus::Snooze(*c)))
+    {
+        choices.push(kept);
+    }
+    let choices = choices.into_iter().map(|pause| {
+        (
+            format!("snooze:{}", pause.duration().as_secs()),
+            format!("{} {}", tr.msg("snooze-for"), spoken_pause(tr, pause)),
+        )
+    });
+    let status = std::iter::once(("resolve".to_owned(), tr.msg("action-resolve")))
         .chain(choices)
         .map(|(value, label)| {
             let chosen = status.as_deref() == Some(value.as_str());
@@ -300,7 +327,8 @@ async fn show(
     let addable = LANGUAGES.iter().filter(|(code, _)| can_edit && !tabs.iter().any(|t| t.code == *code));
     let addable = addable.map(|(code, _)| ((*code).to_owned(), language_name(&tr, code))).collect();
     let origin_revision = response.original().map(|r| r.revision);
-    let original = response.original().map(|r| written(&r.translation)).unwrap_or_default();
+    let (common, long) = response.original().map(|r| written(&r.translation)).unwrap_or_default();
+    let original = (authored_blocks(&common), authored_blocks(&long));
     let current = revisions.iter().find(|r| r.lang == lang).copied();
     let mut passages = rows_of(&response, current);
     let still = current.map(|r| r.revision).zip(origin_revision);
@@ -312,7 +340,7 @@ async fn show(
         row.typed = Some(back.text);
     }
     let (body, email) = current.map(|r| written(&r.translation)).unwrap_or_default();
-    let b = Block {
+    let b = Pane {
         revision: current.map(|r| r.revision),
         origin: lang == origin,
         body,
@@ -326,7 +354,8 @@ async fn show(
     };
     let (year, month, day) = utc_date(response.verified_at.as_unix_micros());
     let mut res = with_csrf(state, headers, |tr, csrf_token| {
-        let macro_form = can_edit.then(|| macro_form(&response.actions, &catalogue, &agents, tr.lang()));
+        let macro_form =
+            can_edit.then(|| macro_form(&response.actions, &catalogue, &agents, state.service.get().pauses, &tr));
         render(&EditPage {
             csrf_token,
             lib,

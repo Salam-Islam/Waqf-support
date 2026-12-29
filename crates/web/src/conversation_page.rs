@@ -1,6 +1,8 @@
 //! Page d'une conversation (P1-T8b), en lecture seule. Texte nouveau d'abord (P1-T6a), corps complet sous « Afficher
 //! tout » ; le HTML d'un email s'ouvre à la demande dans une iframe isolée servie par `frame` (P1-T6c). Un numéro inconnu donne 404.
 
+use std::collections::HashSet;
+
 use askama::Template;
 use axum::extract::{Path, State};
 use axum::http::Uri;
@@ -28,6 +30,7 @@ use store::tags::{CatalogueTag, TagState};
 use crate::inbox::{Filters, PaletteAction, Screen, load_screen};
 use crate::session::{Reread, Signed};
 use crate::timeline::{Days, Line, Run};
+use crate::triage::{pause_value, spoken_pause};
 use crate::{AppState, assets, i18n, render, with_csrf};
 
 struct Message {
@@ -70,6 +73,8 @@ struct Message {
     rest: Option<String>,
     /// Une bulle à montrer : le texte, ou la phrase qui dit qu'il n'y en a pas.
     bubble: bool,
+    /// Email mis en page, lu dans son HTML (P1-T23c) : l'original s'ouvre dans un cadre plus haut.
+    letter: bool,
     /// Du texte est caché sous « ••• » : le bouton se voit davantage que s'il n'ouvre que la version HTML (P1-T23).
     cut: bool,
     /// Libellé du bouton « ••• », s'il a quelque chose à ouvrir (reste du texte ou version HTML).
@@ -137,6 +142,48 @@ pub(crate) fn initials(name: &str) -> String {
     letters().take(if latin { 2 } else { 1 }).flat_map(char::to_uppercase).collect()
 }
 
+/// Le texte de blocs mis en forme, sans leurs adresses web.
+fn plain(blocks: &[Block]) -> String {
+    let lines = blocks.iter().flat_map(|(Block::Paragraph(l) | Block::Bullets(l) | Block::Numbered(l))| l);
+    let part = |part: &Inline| match part {
+        Inline::Text(text) | Inline::Bold(text) | Inline::Named { label: text, .. } => text.clone(),
+        Inline::Link(_) => " ".to_owned(),
+    };
+    lines.map(|line| line.iter().map(part).collect::<String>() + "\n").collect()
+}
+
+/// Les mots d'un texte, sans les adresses web, la casse ni la ponctuation.
+fn words(text: &str) -> impl Iterator<Item = String> {
+    text.split_whitespace()
+        .filter(|word| !word.contains("://"))
+        .flat_map(|word| word.split(|c: char| !c.is_alphanumeric()))
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+}
+
+/// Un email mis en page, lu dans son HTML (P1-T23c).
+struct Letter {
+    blocks: Vec<Block>,
+    chars: usize,
+    /// Sa version texte a des mots que ce HTML n'a pas.
+    differs: bool,
+}
+
+/// `None` si le HTML n'a pas la moitié des mots de la version texte (images sans description, deux contenus différents) :
+/// le texte reste alors la lecture, celle de la liste et de la recherche.
+fn letter(html: &str, text: &str, links: bool) -> Option<Letter> {
+    let blocks = mail::letter::blocks(html, links);
+    let read = plain(&blocks);
+    let known: HashSet<String> = words(&read).collect();
+    let (all, missing) = words(text)
+        .fold((0_usize, 0_usize), |(all, missing), word| (all + 1, missing + usize::from(!known.contains(&word))));
+    (!blocks.is_empty() && missing * 2 <= all).then(|| Letter {
+        blocks,
+        chars: read.chars().count(),
+        differs: missing > 0,
+    })
+}
+
 /// Auteur d'un message, pour le regrouper : agent, note ou non, nom affiché, adresse.
 type Author = (Option<String>, bool, String, String);
 
@@ -177,7 +224,16 @@ impl Message {
         // Gras et lien avec libellé : seulement dans un texte écrit par un agent (réponse P1-T19c, note P1-T10), jamais
         // dans un texte reçu.
         let note = row.kind == "internal_note";
-        let blocks = if row.kind == "public_reply" || note { authored_blocks(shown) } else { blocks(shown) };
+        let warned = warnings.iter().any(|(on, _)| *on);
+        let letter = row.letter.as_deref().and_then(|html| letter(html, shown, !warned));
+        let is_letter = letter.is_some();
+        let differs = letter.as_ref().is_some_and(|letter| letter.differs);
+        let chars = letter.as_ref().map_or_else(|| shown.chars().count(), |letter| letter.chars);
+        let blocks = match letter {
+            Some(letter) => letter.blocks,
+            None if row.kind == "public_reply" || note => authored_blocks(shown),
+            None => blocks(shown),
+        };
         let lines: usize =
             blocks.iter().map(|(Block::Paragraph(l) | Block::Bullets(l) | Block::Numbered(l))| l.len()).sum();
         // Le reste : ce qui suit le texte nouveau quand il ouvre le message, sinon tout le texte d'origine.
@@ -185,20 +241,24 @@ impl Message {
             Some(after) => (after.trim().to_owned(), "conversation-show-quoted"),
             None => (row.body.clone(), "conversation-show-all"),
         });
+        // Lue dans son HTML : sa version texte, qui peut dire autre chose, reste sous « ••• ».
+        let rest = rest.or_else(|| is_letter.then(|| (row.body.clone(), "conversation-show-all")));
         let rest = rest.filter(|(text, _)| !text.is_empty());
         let author = neutralize_bidi(row.author_name.as_deref().unwrap_or_default());
         let warnings: Vec<_> = warnings.into_iter().filter(|(on, _)| *on).map(|(_, key)| key).collect();
         Self {
             grouped: false,
-            long: lines > limits::MESSAGE_FOLD_LINES || shown.chars().count() > limits::MESSAGE_FOLD_CHARS,
+            long: lines > limits::MESSAGE_FOLD_LINES || chars > limits::MESSAGE_FOLD_CHARS,
             links: warnings.is_empty(),
             more: match &rest {
-                Some(_) if row.has_html => Some("conversation-show-original"),
+                Some(_) if row.has_html && !is_letter => Some("conversation-show-original"),
+                Some(_) if row.has_html => Some("conversation-show-html"),
                 Some((_, key)) => Some(key),
                 None => row.has_html.then_some("conversation-show-html"),
             },
             bubble,
-            cut: rest.is_some(),
+            cut: if is_letter { differs } else { rest.is_some() },
+            letter: is_letter,
             rest: rest.map(|(text, _)| text),
             blocks,
             id: row.id,
@@ -296,6 +356,8 @@ struct ConversationPage<'a> {
     refresh_secs: u64,
     /// Agent qui répond : le brouillon gardé dans l'onglet lui est propre (P1-T20).
     reply_owner: String,
+    /// Brouillon de l'IA (P6-T5b2c) ; `None` tant qu'elle est éteinte : rien n'en paraît.
+    ai: Option<crate::ai_draft::Panel>,
     /// Brouillon enregistré de cet agent (P1-T12f2), avec son instant et la version de la demande qu'il connaissait.
     draft: Option<store::drafts::Draft>,
     /// Fichiers joints à sa réponse (P1-T7d1), dans l'ordre d'ajout.
@@ -446,8 +508,9 @@ struct Triage {
     /// « Passer à » (P1-T22b) : qui peut recevoir la demande, sans la personne qui l'a déjà ; pour une demande libre, sans
     /// soi (« Me l'assigner » est à côté).
     colleagues: Vec<(String, String)>,
-    /// Délais de « Reporter » (P1-T20b) : (valeur du formulaire, libellé).
-    snooze: Vec<(&'static str, &'static str)>,
+    /// Durées de « Mettre en pause » (P1-T20b) : (valeur du formulaire, libellé), puis le libellé de l'habituelle.
+    pauses: Vec<(String, String)>,
+    usual_pause: String,
 }
 
 /// Actions de statut offertes depuis un statut (la table d'états en refuse d'autres : le serveur décide). « Pas un spam »
@@ -568,6 +631,13 @@ pub(crate) async fn page(
             },
             _ => None,
         };
+        let ai = match (page.as_ref(), can_reply(&principal)) {
+            (Some(page), Ok(cap)) => match domain::ConversationId::parse(&page.head.id) {
+                Ok(id) => crate::ai_draft::panel(&state, &mut conn, &principal, &cap, id).await,
+                Err(_) => None,
+            },
+            _ => None,
+        };
         // Fichiers joints à sa réponse (P1-T7d1) : privés à l'agent qui écrit.
         let attached = match (page.as_ref(), can_reply(&principal)) {
             (Some(page), Ok(cap)) => match domain::ConversationId::parse(&page.head.id) {
@@ -594,9 +664,11 @@ pub(crate) async fn page(
             Some(page) => store::bot_trail::answers(&mut conn, &page.head.id).await?,
             None => Vec::new(),
         };
-        Ok::<_, RepoError>(page.map(|page| (page, agents, recent, catalogue, posed, draft, files, attached, bot, told)))
+        Ok::<_, RepoError>(
+            page.map(|page| (page, agents, recent, catalogue, posed, (draft, ai), files, attached, bot, told)),
+        )
     };
-    let (page, agents, recent, catalogue, posed, draft, files, attached, bot, told) = match found.await {
+    let (page, agents, recent, catalogue, posed, (draft, ai), files, attached, bot, told) = match found.await {
         Ok(Some(found)) => found,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => {
@@ -634,6 +706,7 @@ pub(crate) async fn page(
         let admin = can_reception(&principal).is_ok();
         let (more, top) = status_actions(&head.status, admin).into_iter().partition(|(value, _)| *value == "spam");
         let own_id = principal.agent().to_string();
+        let (pauses, tr) = (state.service.get().pauses, state.i18n.negotiate(&headers));
         Some(Triage {
             version: head.version,
             more,
@@ -650,7 +723,8 @@ pub(crate) async fn page(
                 .filter(|a| a.id != *head.assignee_id.as_ref().unwrap_or(&own_id))
                 .map(|a| (a.id, neutralize_bidi(&a.display_name)))
                 .collect(),
-            snooze: crate::triage::SNOOZE_CHOICES.map(|(value, _, label)| (value, label)).to_vec(),
+            pauses: pauses.choices().into_iter().map(|p| (pause_value(p), spoken_pause(&tr, p))).collect(),
+            usual_pause: spoken_pause(&tr, pauses.usual()),
         })
     });
     let can_triage = triage.is_some();
@@ -687,6 +761,7 @@ pub(crate) async fn page(
     let assignable = triage.as_ref().is_some_and(|t| t.assignee.is_none());
     let actions = [
         (can, "reply", "palette-reply", "focus", "#reply-body", Some("r")),
+        (can && ai.is_some(), "ai", "ai-draft-palette", "click", "#ia-demander", None),
         (notes, "note", "palette-note", "focus", "#note-body", Some("n")),
         (triage.is_some(), "assign", "palette-assign", "focus", "#triage-assignee", Some("a")),
         (assignable, "assign-me", "triage-assign-me", "click", "#assign-me", None),
@@ -841,6 +916,7 @@ pub(crate) async fn page(
             note_members,
             refresh_secs: limits::DELIVERY_REFRESH_INTERVAL_SECS,
             reply_owner: me.clone().unwrap_or_default(),
+            ai: ai.filter(|_| !reply_closed),
             draft,
             reply_files,
             reply_files_more,

@@ -8,7 +8,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::limits;
 use domain::organisation::Typed;
-use store::service_settings;
+use store::service_settings::{self, Privacy};
 
 use crate::contact_form::Peer;
 use crate::help_media::noindex;
@@ -29,6 +29,8 @@ struct Page<'a> {
     noindex: bool,
     org: Typed,
     updated: String,
+    /// Une IA peut lire les messages : la page le dit.
+    ai: bool,
     /// Ce qui est gardé, et combien de temps.
     kept: Vec<(&'static str, String)>,
 }
@@ -56,27 +58,30 @@ async fn read<'a>(
     let live = state.service.clone();
     let read =
         state.help.read(&state.pool, move |conn| Box::pin(async move { service_settings::privacy(conn, &live).await }));
-    let (stored, settings) = read.await?;
+    let Privacy { organisation: stored, settings, ai_on, ai_kept } = read.await?;
     let org = stored.organisation.ok_or(StatusCode::NOT_FOUND)?;
     let tr = state.i18n.of_address(lang);
-    let [_, raw, sent] = settings.lasting().values();
+    let [_, raw, sent, received, list_email, list_settled, _, feedback] = settings.lasting().values();
     let raw = if raw == 0 { tr.msg("privacy-kept-asked") } else { tr.with("privacy-kept-received", raw) };
     let sent = if sent == 0 { tr.msg("privacy-kept-asked") } else { tr.with("privacy-kept-closed", sent) };
+    let received = if received == 0 { tr.msg("privacy-kept-asked") } else { tr.with("privacy-kept-files", received) };
     let days = |time: std::time::Duration| time.as_secs() / 86_400;
-    // Des mois pleins, arrondis vers le bas : 731 et 1 096 jours, bissextiles comprises.
-    let months = |time| days(time) / 30;
-    let kept = vec![
+    let mut kept = vec![
         ("privacy-keep-request", tr.msg("privacy-kept-asked")),
-        ("privacy-keep-received", tr.with("privacy-kept-files", days(limits::ATTACHMENT_RETENTION))),
+        ("privacy-keep-received", received),
         ("privacy-keep-raw", raw),
         ("privacy-keep-mailbox", tr.msg("privacy-kept-mailbox")),
         ("privacy-keep-sent", sent),
         ("privacy-keep-link", tr.with("privacy-kept-link", days(limits::TRACKING_TOKEN_VALIDITY))),
-        ("privacy-keep-list-email", tr.with("privacy-kept-list-email", months(limits::BOT_LIST_EMAIL_KEEP))),
-        ("privacy-keep-list", tr.with("privacy-kept-list", months(limits::BOT_LIST_SETTLED_KEEP))),
-        ("privacy-keep-feedback", tr.with("settings-days", days(limits::ARTICLE_FEEDBACK_KEEP))),
+        ("privacy-keep-list-email", tr.with("privacy-kept-list-email", list_email)),
+        ("privacy-keep-list", tr.with("privacy-kept-list", list_settled)),
+        ("privacy-keep-feedback", tr.with("settings-days", feedback)),
         ("privacy-keep-backups", tr.with("privacy-kept-most", org.backup_days())),
     ];
+    // Éteinte, l'IA ne lit plus rien, mais ses derniers textes restent jusqu'à leur terme.
+    if ai_on || ai_kept {
+        kept.push(("privacy-keep-ai", tr.with("privacy-kept-most", days(limits::DRAFT_KEEP))));
+    }
     let updated = tr.day(&stored.updated.unwrap_or_default());
-    Ok(Page { lang, dir: tr.dir(), noindex: true, org: org.typed(), updated, kept, tr })
+    Ok(Page { lang, dir: tr.dir(), noindex: true, org: org.typed(), updated, kept, ai: ai_on, tr })
 }

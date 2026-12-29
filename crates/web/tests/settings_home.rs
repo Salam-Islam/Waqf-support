@@ -11,7 +11,7 @@ use axum::http::{Request, StatusCode, header};
 use data_encoding::BASE64URL_NOPAD;
 use domain::contact_form::DisposableDomains;
 use domain::proof_of_work::Difficulty;
-use domain::service_settings::{Everyday, Lasting};
+use domain::service_settings::{Everyday, Lasting, Reminders};
 use domain::{EmailAddress, Timestamp};
 use sqlx::PgPool;
 use testkit::FakeClock;
@@ -107,8 +107,14 @@ fn pages() -> R<BTreeSet<String>> {
 }
 
 /// Étapes d'un geste, ouvertes depuis la page qui les contient.
-const INSIDE: [&str; 4] =
-    ["/admin/settings/bot", "/admin/settings/lasting", "/admin/routing/rules/new", "/admin/team/invite"];
+const INSIDE: [&str; 6] = [
+    "/admin/ai/confirm",
+    "/admin/sessions/confirm",
+    "/admin/settings/bot",
+    "/admin/settings/lasting",
+    "/admin/routing/rules/new",
+    "/admin/team/invite",
+];
 
 /// Chaque page de réglage, et chaque réglage enregistré en base, s'atteint depuis la page unique ; chaque lien ouvre une
 /// page qui porte l'endroit annoncé.
@@ -124,10 +130,12 @@ async fn ac_p2_t36_every_setting_reachable() -> R {
     for page in pages()?.into_iter().filter(|page| !INSIDE.contains(&page.as_str())) {
         assert!(reached.contains(&page), "{page} hors de la page « Réglages » : {links:?}");
     }
-    for field in Everyday::FIELDS.iter().chain(&Lasting::FIELDS) {
-        let place = if field.name.starts_with("sla_") { "objectifs" } else { field.name };
+    for field in Everyday::FIELDS.iter().chain(&Lasting::FIELDS).chain(&Reminders::FIELDS) {
+        let place =
+            if field.name.starts_with("sla_") && field.name != "sla_soon_hours" { "objectifs" } else { field.name };
         assert!(links.contains(&format!("/admin/settings#{place}")), "{} : {links:?}", field.name);
     }
+    assert!(links.contains("/admin/settings#pauses"), "durées de pause : {links:?}");
     assert!(links.contains("/admin/settings#bot"), "protections du bot : {links:?}");
     for link in &links {
         let (page, place) = link.split_once('#').map_or((link.as_str(), None), |(page, place)| (page, Some(place)));
@@ -296,7 +304,11 @@ async fn ac_p2_t36_search_finds_a_setting() -> R {
         ("DELAI%20annuler", "fr", vec!["/admin/settings#reply_cancel_secs"]),
         ("annuler+d%C3%A9lai", "fr", vec!["/admin/settings#reply_cancel_secs"]),
         // Le titre du sujet compte aussi.
-        ("organisation", "fr", vec!["/admin/organisation#confidentialite", "/admin/organisation#nom-outil"]),
+        (
+            "organisation",
+            "fr",
+            vec!["/admin/organisation#confidentialite", "/admin/organisation#fuseau", "/admin/organisation#nom-outil"],
+        ),
         ("%D8%AA%D9%88%D9%82%D9%8A%D8%B9", "ar", vec!["/admin/settings#signature"]),
         ("%D8%AA%D9%8E%D9%88%D9%92%D9%82%D9%8A%D8%B9", "ar", vec!["/admin/settings#signature"]),
         ("horoscope", "fr", vec![]),

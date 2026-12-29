@@ -542,8 +542,8 @@ test("ac_p5_t5_todo_needs_e2e", async ({ page, context }, info) => {
         await page.emulateMedia({ colorScheme });
         await look(page, info, `a-faire-${lang}-${width}-${colorScheme}`);
       }
-      // Changements, signalements, articles (centre d'aide éteint ici), traductions, réponses.
-      await expect(page.locator("#main h2")).toHaveCount(5);
+      // Changements, signalements, écrans à regarder, articles (centre d'aide éteint ici), traductions, réponses, revue.
+      await expect(page.locator("#main h2")).toHaveCount(7);
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.locator('a[href="/bot?layer=changes"]').click();
       await expect(page.locator('a[href$="layer=translations"]')).toBeVisible();

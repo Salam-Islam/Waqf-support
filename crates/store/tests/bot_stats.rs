@@ -5,10 +5,11 @@ use std::time::Duration;
 use domain::authz::can_see_bot;
 use domain::bot::count::{Batch, Event};
 use domain::report::Period;
+use domain::service_settings::Kept;
 use domain::{AgentId, Role, Timestamp, limits};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
-use store::bot_stats::{self, Known};
+use store::bot_stats::{self, Known, Of};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -184,7 +185,7 @@ async fn ac_p5_t8_stats_purged_after_retention() -> R {
     assert_eq!(bot_stats::purge(&room.app, at(limits::BOT_COUNT_KEEP)?).await?, 0, "le jour même reste");
     // La tâche `purge_acces` s'en charge.
     let late = at(limits::BOT_COUNT_KEEP + Duration::from_secs(1))?;
-    assert_eq!(store::access_purge::purge(&room.app, late).await?, 2);
+    assert_eq!(store::access_purge::purge(&room.app, Kept::default(), late).await?, 2);
     assert_eq!(room.rows().await?, ["2026-12-04 1 fr site 2 shown 1"]);
     assert_eq!(bot_stats::purge(&room.app, Timestamp::from_unix_micros(0)?).await?, 0);
     Ok(())
@@ -231,6 +232,10 @@ impl Room {
 
     /// Aux rôles de l'application.
     async fn read(&self) -> R<bot_stats::Read> {
+        self.read_of(Of::Online).await
+    }
+
+    async fn read_of(&self, of: Of) -> R<bot_stats::Read> {
         let connect = PgPoolOptions::new().after_connect(|conn, _| {
             Box::pin(async move {
                 sqlx::query("SET ROLE app_ro").execute(conn).await?;
@@ -242,7 +247,7 @@ impl Room {
         let sees = can_see_bot(&testkit::active_principal(agent, Role::Viewer)?)?;
         let period = Period::ending_before(at(Duration::ZERO)?, 4)?;
         let (mut conn, mut journal) = (self.app.acquire().await?, journal.acquire().await?);
-        Ok(bot_stats::figures(&mut conn, &mut journal, &self.known, &sees, &period).await?)
+        Ok(bot_stats::figures(&mut conn, &mut journal, &self.known, &sees, &period, of).await?)
     }
 }
 
@@ -351,5 +356,52 @@ async fn ac_p5_t8_visits_begin_where_their_version_did() -> R {
         Ok::<Vec<u64>, Box<dyn std::error::Error>>(room.read().await?.weeks.iter().map(|week| week.begun).collect())
     };
     assert_eq!(begun().await?, [10, 7, 0, 0]);
+    let flows: Vec<_> = room.read().await?.flows.into_iter().map(|(flow, f)| (flow.get(), f.count, f.capped)).collect();
+    assert_eq!(flows, [(1, 17, false)], "le même parcours, toutes versions confondues");
+    room.counter("2026-11-11", 1, "shown", limits::BOT_COUNT_DAY_MAX).await?;
+    assert!(room.read().await?.flows.into_values().all(|f| f.capped), "un jour au plafond");
+    Ok(())
+}
+
+/// Les blocs en préparation gardent leurs compteurs, jusqu'à un import : il n'y en a alors aucun, et cela se dit.
+#[tokio::test]
+async fn ac_p5_t8_draft_reads_the_figures_of_its_blocks() -> R {
+    let room = room().await?;
+    let later = Timestamp::from_unix_micros(i64::from(u32::MAX) * 1_000_000)?;
+    room.counter("2026-11-10", 1, "shown", 10).await?;
+    let read = room.read_of(Of::Draft(later)).await?;
+    assert_eq!((read.weeks.iter().map(|week| week.begun).sum::<u64>(), read.renumbered), (10, false));
+    sqlx::query("SELECT audit.audit_append('system', NULL, 'bot.imported', NULL, NULL, '{}')")
+        .execute(&room.app)
+        .await?;
+    let read = room.read_of(Of::Draft(later)).await?;
+    assert!(read.renumbered && read.flows.is_empty() && read.weeks.iter().all(|week| week.counts.is_empty()));
+    let read = room.read().await?;
+    assert_eq!((read.flows.len(), read.renumbered), (1, false), "la version en ligne garde les siens");
+    Ok(())
+}
+
+/// Chaque visite va au parcours où elle commence ; deux parcours qui commencent dans le même sous-parcours la comptent chacun, le bot
+/// une seule fois.
+#[tokio::test]
+async fn ac_p5_t8_visits_counted_by_flow() -> R {
+    let room = room().await?;
+    let texts = r#"{"format":3,"responses":[],"flows":[
+        {"id":1,"name":"App","kind":"main","trigger":{"channels":["app"],"paths":[],"locales":[]},"blocks":[{"id":1,"type":"start","next":5},{"id":5,"type":"go_to","flow":3,"exits":[6]},{"id":6,"type":"team"}]},
+        {"id":2,"name":"Site","kind":"main","trigger":{"channels":["site"],"paths":[],"locales":[]},"blocks":[{"id":7,"type":"start","next":8},{"id":8,"type":"go_to","flow":3,"exits":[9]},{"id":9,"type":"team"}]},
+        {"id":3,"name":"Commun","kind":"sub","exits":["Fin"],"blocks":[{"id":3,"type":"start","next":2},{"id":2,"type":"question","text":{"fr":"Quoi ?"},"name":"Quoi","answer":"short_text","fallback":{},"received":10},{"id":10,"type":"sub_end","exit":0}]},
+        {"id":4,"name":"Tous","kind":"default","blocks":[{"id":11,"type":"start","next":12},{"id":12,"type":"team"}]}]}"#;
+    sqlx::query("UPDATE bot_versions SET texts = $1").bind(texts).execute(&room.admin).await?;
+    for (block, count) in [(2, 10), (12, 6), (9, 50)] {
+        sqlx::query("INSERT INTO bot_stats_daily VALUES ('2026-11-10', 1, 'fr', 'site', $1, 'shown', $2)")
+            .bind(block)
+            .bind(count)
+            .execute(&room.admin)
+            .await?;
+    }
+    let read = room.read().await?;
+    let flows: Vec<_> = read.flows.into_iter().map(|(flow, begun)| (flow.get(), begun.count)).collect();
+    assert_eq!(flows, [(1, 10), (2, 10), (4, 6)]);
+    assert_eq!(read.weeks.iter().map(|week| week.begun).sum::<u64>(), 16);
     Ok(())
 }

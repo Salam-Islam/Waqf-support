@@ -8,7 +8,10 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use domain::authz::can_edit_bot;
-use domain::bot::graph::{AnswerKind, AnswerName, BlockId, BlockKind, Button, GraphDraft, GraphOp, Skip};
+use domain::bot::graph::{
+    AnswerKind, AnswerName, Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, GraphDraft,
+    GraphOp, Skip, Trigger,
+};
 use domain::contact_form::DisposableDomains;
 use domain::ports::Clock;
 use domain::proof_of_work::Difficulty;
@@ -977,5 +980,454 @@ async fn ac_p5_t8_missing_figures_are_explained() -> R {
     sqlx::query("UPDATE bot_live SET version = NULL").execute(&pool).await?;
     let html = figures(&app, &cookie, "", "fr").await?;
     assert!(html.contains("Aucune version n’a encore été mise en ligne") && !html.contains("<table"), "{html}");
+    Ok(())
+}
+
+/// Une page de l'équipe, en français.
+async fn staff(app: &Router, cookie: &str, uri: &str) -> R<String> {
+    let request = Request::get(uri).header(header::COOKIE, cookie).header(header::ACCEPT_LANGUAGE, "fr");
+    let res = app.clone().oneshot(request.header("x-waqf-client-ip", "192.0.2.7").body(Body::empty())?).await?;
+    assert_eq!(res.status(), StatusCode::OK, "{uri}");
+    Ok(String::from_utf8(to_bytes(res.into_body(), 1 << 21).await?.to_vec())?)
+}
+
+/// Ce que la couche écrit sur un bloc : à regarder ou non, et sa phrase.
+fn layer(html: &str, block: u32) -> Option<(bool, String)> {
+    let card = html.split_once(&format!("id=\"bloc-{block}\""))?.1.split_once("</li>")?.0;
+    let mark = card.split_once("<p class=\"bloc-couche\"")?.1;
+    let text = mark.split_once("<span>")?.1.split_once("</span>")?.0;
+    Some((mark.starts_with(" data-reste"), text.to_owned()))
+}
+
+/// P5-T8b5 : les visites se lisent sur le dessin, en ligne et en préparation, et dans le panneau du bloc ; petits nombres masqués.
+#[tokio::test]
+async fn ac_p5_t8_figures_layer_on_the_drawing() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    let (draft, live) = ("/bot?layer=figures", "/bot?version=live&layer=figures");
+    for uri in [draft, live] {
+        let html = staff(&app, &cookie, uri).await?;
+        assert!(html.contains("Aucune visite n’est comptée") && layer(&html, 2).is_none(), "{html}");
+        assert!(!html.contains("reglage-chiffres"), "{html}");
+    }
+    counters(&pool, 1, &[("shown", 100), ("next", 40), ("team", 3)]).await?;
+    // Cinq semaines plus tôt : hors des quatre dernières.
+    counters(&pool, 29, &[("shown", 500)]).await?;
+    // Les mêmes jours que la page des chiffres.
+    let page = figures(&app, &cookie, "?weeks=4", "fr").await?;
+    let days = page
+        .split_once("<h1>")
+        .and_then(|(_, r)| r.split_once("<p>"))
+        .and_then(|(_, r)| r.split_once(". "))
+        .ok_or("jours")?
+        .0;
+    for uri in [draft, live] {
+        let html = staff(&app, &cookie, uri).await?;
+        assert!(html.contains(&format!("Visites de chaque écran, {days}.")), "{days} : {html}");
+        assert_eq!(layer(&html, 1), None, "le début n'est pas un écran");
+        assert_eq!(layer(&html, 2), Some((true, "100 visites · 57 sans suite".to_owned())), "{uri}");
+        assert_eq!(layer(&html, 3), Some((false, "moins de 5 visites".to_owned())), "{uri}");
+        let sheet = html.split_once("id=\"fiche-2\"").and_then(|(_, rest)| rest.split_once("</dl>")).ok_or("fiche")?.0;
+        let told: Vec<&str> =
+            sheet.split("<dd>").skip(1).filter_map(|cell| cell.split_once('<')).map(|(n, _)| n).collect();
+        assert_eq!(told, ["moins de 5 ou masqué", "moins de 5 ou masqué", "57 (57 %)", "moins de 5"], "{sheet}");
+        assert!(sheet.contains("<p>100 visites</p>") && sheet.contains("class=\"barre\""), "{sheet}");
+        assert!(html.contains(r#"<a href="/bot/figures?weeks=4">"#), "{html}");
+    }
+    // Les textes seuls se retrouvent, dans la même version.
+    let html = staff(&app, &cookie, live).await?;
+    assert!(html.contains(r#"href="/bot?flow=1&#38;version=live&#38;layer=texts""#), "{html}");
+    let plain = staff(&app, &cookie, "/bot").await?;
+    assert!(layer(&plain, 2).is_none() && !plain.contains("reglage-chiffres"), "{plain}");
+    // L'observateur les lit aussi, sur la version en ligne.
+    sqlx::query("UPDATE agents SET role = 'viewer'").execute(&pool).await?;
+    let html = staff(&app, &cookie, draft).await?;
+    assert_eq!(layer(&html, 2), Some((true, "100 visites · 57 sans suite".to_owned())));
+    // Un nombre douteux se dit, et n'est pas à regarder.
+    counters(&pool, 2, &[("shown", limits::BOT_COUNT_DAY_MAX)]).await?;
+    let html = staff(&app, &cookie, draft).await?;
+    assert_eq!(layer(&html, 2), Some((false, "5100 visites (douteux)".to_owned())));
+    assert!(html.contains("un robot, sans doute"), "{html}");
+    Ok(())
+}
+
+/// Ce qui empêche de lire les chiffres se dit, sans cacher le dessin ; un import renumérote les blocs en préparation.
+#[tokio::test]
+async fn ac_p5_t8_figures_layer_says_what_is_missing() -> R {
+    let (pool, _db) = running().await?;
+    let cookie = signed_in(&pool).await?;
+    counters(&pool, 1, &[("shown", 100)]).await?;
+    let blind = app(&pool, None)?;
+    let html = staff(&blind, &cookie, "/bot?layer=figures").await?;
+    assert!(html.contains("ne sont pas disponibles") && html.contains("id=\"bloc-2\"") && layer(&html, 2).is_none());
+    assert!(!staff(&blind, &cookie, "/bot/flows").await?.contains("Sur 4 semaines"));
+    let app = in_service(&pool).await?;
+    sqlx::query("SELECT audit.audit_append('system', NULL, 'bot.imported', NULL, NULL, '{}')").execute(&pool).await?;
+    let html = staff(&app, &cookie, "/bot?layer=figures").await?;
+    assert!(html.contains("Un import a eu lieu depuis la mise en ligne") && layer(&html, 2).is_none(), "{html}");
+    assert!(!staff(&app, &cookie, "/bot/flows").await?.contains("Sur 4 semaines"));
+    let html = staff(&app, &cookie, "/bot/todo").await?;
+    assert!(html.contains("<h2>Écrans à regarder</h2>\n<p>Un import a eu lieu"), "pas « rien à regarder » : {html}");
+    let html = staff(&app, &cookie, "/bot?version=live&layer=figures").await?;
+    assert_eq!(layer(&html, 2).map(|(_, text)| text), Some("100 visites · 100 sans suite".to_owned()));
+    // Une panne des chiffres seuls : le dessin et la liste restent.
+    sqlx::query("ALTER TABLE bot_stats_daily RENAME TO ailleurs").execute(&pool).await?;
+    let html = staff(&app, &cookie, "/bot?version=live&layer=figures").await?;
+    assert!(html.contains("ne répondent pas pour le moment") && html.contains("id=\"bloc-2\""), "{html}");
+    let html = staff(&app, &cookie, "/bot/flows").await?;
+    assert!(html.contains("<bdi>Accueil</bdi>") && !html.contains("Sur 4 semaines"), "{html}");
+    Ok(())
+}
+
+/// La liste des parcours dit les visites de chacun, et mène à ses écrans à regarder ; un parcours presque vide masque aussi le plus petit
+/// des autres.
+#[tokio::test]
+async fn ac_p5_t8_flows_list_says_the_visits() -> R {
+    // Trois parcours : boutons (2, 5, 8), puis équipe.
+    let fr = [Locale::parse("fr")?];
+    let flow = |n: u32, kind| -> R<_> {
+        let id = |rank| BlockId::new(3 * (n - 1) + rank);
+        let tap = |text| R::Ok(Button { label: testkit::bot::label(&fr, text)?, next: Some(id(3)?) });
+        let ask = BlockKind::Buttons {
+            text: testkit::bot::message(&fr, "Quel souci ?")?,
+            buttons: vec![tap("A")?, tap("B")?],
+        };
+        let kinds = [BlockKind::Start { next: Some(id(2)?) }, ask, BlockKind::Team];
+        let blocks = (1..).zip(kinds).map(|(rank, kind)| Ok(Block { id: id(rank)?, kind })).collect::<R<_>>()?;
+        Ok(Flow { id: FlowId::new(n)?, name: domain::bot::Label::parse(&format!("P{n}"))?, kind, blocks })
+    };
+    let from = |channel| FlowKind::Main(Trigger { channels: [channel].into(), locales: Vec::new(), paths: Vec::new() });
+    let flows = vec![flow(1, from(Channel::App))?, flow(2, from(Channel::Site))?, flow(3, FlowKind::Default)?];
+    let (pool, _db) = running_with(&GraphDraft::new(Graph::new(flows)?, 0, 10, 4)?).await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    // Une version sans aucune visite comptée ne dit rien.
+    assert!(!staff(&app, &cookie, "/bot/flows").await?.contains("Sur 4 semaines"));
+    let count = async |block: i64, event: &str, count: i32| {
+        let row = "INSERT INTO bot_stats_daily VALUES (date_trunc('week', now() AT TIME ZONE 'UTC')::date - 1, 1, 'fr', 'site', $1, $2, $3)";
+        sqlx::query(row).bind(block).bind(event).bind(count).execute(&pool).await
+    };
+    for (block, event, n) in [(2, "shown", 100), (2, "next", 95), (5, "shown", 40), (8, "shown", 30), (8, "next", 30)] {
+        count(block, event, n).await?;
+    }
+    let told = async || -> R<Vec<(String, bool)>> {
+        let html = staff(&app, &cookie, "/bot/flows").await?;
+        let line = |(flow, line): (usize, &str)| {
+            let visits = line.split_once("<span>Sur 4 semaines : ").and_then(|(_, rest)| rest.split_once("</span>"));
+            let watch = format!("<a href=\"/bot?flow={}&#38;layer=figures\">Écrans à regarder : 1 ", flow + 1);
+            assert_eq!(line.contains(&watch), line.contains("Écrans à regarder"), "{line}");
+            Ok((visits.ok_or("visites")?.0.to_owned(), line.contains(&watch)))
+        };
+        html.split("<li id=\"parcours-").skip(1).enumerate().map(line).collect()
+    };
+    let said = |visits: &str, watch| (visits.to_owned(), watch);
+    assert_eq!(told().await?, [said("100 visites", false), said("40 visites", true), said("30 visites", false)]);
+    sqlx::query("UPDATE bot_stats_daily SET count = 3 WHERE block = 8").execute(&pool).await?;
+    let few = "moins de 5 ou masqué";
+    assert_eq!(told().await?, [said("100 visites", false), said(few, true), said(few, false)]);
+    Ok(())
+}
+
+/// L'export des chiffres, tel que reçu.
+async fn export(app: &Router, cookie: &str, query: &str, lang: &str) -> R<(StatusCode, HeaderMap, String)> {
+    let request = Request::get(format!("/bot/figures/csv{query}"))
+        .header(header::COOKIE, cookie)
+        .header(header::ACCEPT_LANGUAGE, lang)
+        .header("x-waqf-client-ip", "192.0.2.7");
+    let res = app.clone().oneshot(request.body(Body::empty())?).await?;
+    let (status, headers) = (res.status(), res.headers().clone());
+    Ok((status, headers, String::from_utf8(to_bytes(res.into_body(), 1 << 20).await?.to_vec())?))
+}
+
+/// Les lignes d'audit de ces exports : leur auteur et leurs détails.
+async fn exports_audited(pool: &PgPool) -> R<Vec<(String, serde_json::Value)>> {
+    let lines =
+        "SELECT actor_id::text, details FROM audit.audit_log WHERE action = 'bot.figures.exported' ORDER BY seq";
+    Ok(sqlx::query_as(lines).fetch_all(pool).await?)
+}
+
+/// P5-T8b4 : les mêmes nombres que la page, masqués de même, par écran ou par semaine, et une ligne d'audit sans aucun chiffre.
+#[tokio::test]
+async fn ac_p5_t8_figures_export_is_masked_and_audited() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    counters(&pool, 1, &[("shown", 60), ("next", 30)]).await?;
+    counters(&pool, 22, &[("shown", 40), ("next", 10), ("team", 3)]).await?;
+    counters(&pool, 29, &[("shown", 100), ("next", 100)]).await?;
+    let (status, headers, csv) = export(&app, &cookie, "?table=screens&weeks=4", "fr").await?;
+    assert_eq!(status, StatusCode::OK, "{csv}");
+    let lines: Vec<&str> = csv.strip_prefix('\u{feff}').ok_or("marque")?.lines().collect();
+    let few = "\"moins de 5\"";
+    let masked = "\"moins de 5 ou masqué\"";
+    assert_eq!(
+        lines,
+        [
+            "\"Parcours\";\"Numéro du bloc\";\"Écran\";\"Visites\";\"Continuent\";\"Terminent\";\"Vont au formulaire\";\"Partent sans suite\";\
+             \"Part des visites sans suite\";\"Demandes reçues\";\"Remarque\""
+                .to_owned(),
+            format!(
+                "\"Accueil\";2;\"Boutons : Quel souci ?\";100;{masked};\"sans objet\";{masked};57;\"57 %\";{few};\"\""
+            ),
+            format!(
+                "\"Accueil\";3;\"Écrire à l’équipe\";{few};{masked};\"sans objet\";{masked};{masked};\"\";{few};\"\""
+            ),
+        ]
+    );
+    let monday: String = sqlx::query_scalar("SELECT (date_trunc('week', now() AT TIME ZONE 'UTC')::date - 28)::text")
+        .fetch_one(&pool)
+        .await?;
+    let named = |table: &str| format!("attachment; filename=\"waqf-bot-{table}-4-{monday}.csv\"");
+    assert_eq!(headers.get(header::CONTENT_DISPOSITION).ok_or("nom")?, &named("screens"));
+    assert_eq!(headers.get(header::CONTENT_TYPE).ok_or("type")?, "text/csv; charset=utf-8");
+    assert_eq!(headers.get(header::CACHE_CONTROL).ok_or("cache")?, "no-store");
+
+    let (_, headers, csv) = export(&app, &cookie, "?table=weeks&weeks=4", "en").await?;
+    assert_eq!(headers.get(header::CONTENT_DISPOSITION).ok_or("nom")?, &named("weeks"));
+    let lines: Vec<&str> = csv.lines().collect();
+    assert_eq!(lines.len(), 5, "un titre et quatre semaines : {csv}");
+    let first = lines.get(1).ok_or("semaine")?;
+    assert!(first.starts_with(&format!("\"{monday}\",40,")), "la plus ancienne d'abord : {csv}");
+    assert!(first.contains("fewer than 5 or hidden"), "3 passages au formulaire : {csv}");
+    assert!(lines.get(4).ok_or("semaine")?.contains(",60,"), "{csv}");
+
+    let end: i64 = sqlx::query_scalar(
+        "SELECT extract(epoch FROM date_trunc('week', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')::bigint",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let line = |table: &str| (KB.to_owned(), serde_json::json!({ "table": table, "weeks": 4, "end": end }));
+    assert_eq!(exports_audited(&pool).await?, [line("screens"), line("weeks")]);
+    Ok(())
+}
+
+/// Exporter demande D8 : l'observateur lit la page, sans lien, et l'adresse n'existe pas pour lui.
+#[tokio::test]
+async fn ac_p5_t8_figures_export_is_for_who_follows_the_bot() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    let links = ["screens", "weeks"].map(|table| format!("href=\"/bot/figures/csv?table={table}&#38;weeks=13\""));
+    let html = figures(&app, &cookie, "", "fr").await?;
+    assert!(!html.contains("/bot/figures/csv"), "rien à exporter : {html}");
+    counters(&pool, 1, &[("shown", 60)]).await?;
+    for (role, allowed) in [("agent", true), ("viewer", false)] {
+        sqlx::query("UPDATE agents SET role = $1::agent_role").bind(role).execute(&pool).await?;
+        let html = figures(&app, &cookie, "", "fr").await?;
+        assert_eq!(links.each_ref().map(|link| html.contains(link)), [allowed; 2], "{role} : {html}");
+        let (status, ..) = export(&app, &cookie, "?table=weeks&weeks=13", "fr").await?;
+        assert_eq!(status, if allowed { StatusCode::OK } else { StatusCode::NOT_FOUND }, "{role}");
+    }
+    assert_eq!(exports_audited(&pool).await?.len(), 1, "un refus n'écrit rien");
+    Ok(())
+}
+
+/// Rien à exporter, demande mal formée, pas de lecture du journal ou trop d'exports : dit, sans fichier ni ligne d'audit.
+#[tokio::test]
+async fn ac_p5_t8_figures_export_refusals_leave_no_line() -> R {
+    let (pool, _db) = running().await?;
+    let clock = Arc::new(web::SystemClock);
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    let asked = "?table=weeks&weeks=4";
+    let (status, headers, text) = export(&app, &cookie, asked, "fr").await?;
+    assert_eq!((status, text.as_str()), (StatusCode::NOT_FOUND, "Aucune visite n’est comptée sur ces semaines."));
+    assert_eq!(headers.get(header::CONTENT_DISPOSITION), None);
+    counters(&pool, 1, &[("shown", 60)]).await?;
+    for bad in ["", "?table=weeks", "?weeks=4", "?table=other&weeks=4", "?table=weeks&weeks=5"] {
+        assert_eq!(export(&app, &cookie, bad, "fr").await?.0, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    let blind = app_with(&pool, clock.clone(), true, (BotSource::Live, None))?;
+    let (status, _, text) = export(&blind, &cookie, asked, "fr").await?;
+    assert!(status == StatusCode::SERVICE_UNAVAILABLE && text.contains("ne sont pas disponibles"), "{text}");
+    assert_eq!(exports_audited(&pool).await?, []);
+
+    let app = app_with(&pool, clock.clone(), true, (BotSource::Live, Some(pool.clone())))?;
+    // Un seul compte d'exports avec les chiffres de l'équipe.
+    staff(&app, &cookie, "/reports/csv?table=weeks").await?;
+    for n in 2..=limits::REPORT_EXPORT_MAX_PER_WINDOW {
+        assert_eq!(export(&app, &cookie, asked, "fr").await?.0, StatusCode::OK, "export {n}");
+    }
+    let (status, _, text) = export(&app, &cookie, asked, "fr").await?;
+    assert!(status == StatusCode::TOO_MANY_REQUESTS && text.starts_with("Trop d'exports"), "{text}");
+    assert_eq!(exports_audited(&pool).await?.len(), usize::try_from(limits::REPORT_EXPORT_MAX_PER_WINDOW)? - 1);
+
+    // La vraie raison, comme la page : sans version en ligne, on ne dit pas « aucune visite ».
+    let app = app_with(&pool, clock, true, (BotSource::Live, Some(pool.clone())))?;
+    state(&pool, "stopped").await?;
+    sqlx::query("UPDATE bot_live SET version = NULL").execute(&pool).await?;
+    let (status, _, text) = export(&app, &cookie, asked, "fr").await?;
+    assert_eq!((status, text.as_str()), (StatusCode::NOT_FOUND, "Aucune version n’a encore été mise en ligne."));
+    Ok(())
+}
+
+/// Une ligne d'audit impossible à écrire : pas de fichier.
+#[tokio::test]
+async fn ac_p5_t8_no_figures_export_without_its_line() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    counters(&pool, 1, &[("shown", 60)]).await?;
+    sqlx::query(
+        "ALTER TABLE audit.audit_log ADD CONSTRAINT no_export CHECK (action <> 'bot.figures.exported') NOT VALID",
+    )
+    .execute(&pool)
+    .await?;
+    let (status, headers, text) = export(&app, &cookie, "?table=weeks&weeks=4", "fr").await?;
+    assert_eq!((status, text.as_str()), (StatusCode::INTERNAL_SERVER_ERROR, ""));
+    assert_eq!(headers.get(header::CONTENT_DISPOSITION), None);
+    Ok(())
+}
+
+/// Des comptes illisibles se disent en panne, à l'écran comme au fichier : jamais une réponse vide qui passe pour bonne.
+#[tokio::test]
+async fn ac_p5_t8_figures_say_when_they_cannot_be_read() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    sqlx::query("ALTER TABLE bot_stats_daily RENAME TO ailleurs").execute(&pool).await?;
+    let (status, _, text) = export(&app, &cookie, "?table=weeks&weeks=4", "fr").await?;
+    assert_eq!((status, text.as_str()), (StatusCode::INTERNAL_SERVER_ERROR, ""));
+    assert_eq!(exports_audited(&pool).await?, []);
+    let page = Request::get("/bot/figures?weeks=4").header(header::COOKIE, &cookie).body(Body::empty())?;
+    assert_eq!(app.oneshot(page).await?.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    Ok(())
+}
+
+/// Un nom qu'un tableur lirait comme une formule reste du texte, et un compteur au plafond se dit douteux.
+#[tokio::test]
+async fn ac_p5_t8_figures_export_is_safe_in_a_spreadsheet() -> R {
+    let plan = plan()?;
+    let flows = plan.graph().flows().iter().cloned();
+    let named = |flow: Flow| R::Ok(Flow { name: domain::bot::Label::parse("=1+1")?, ..flow });
+    let plan = GraphDraft::new(Graph::new(flows.map(named).collect::<R<_>>()?)?, 0, 4, 2)?;
+    let (pool, _db) = running_with(&plan).await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    counters(&pool, 1, &[("shown", limits::BOT_COUNT_DAY_MAX)]).await?;
+    let (_, _, csv) = export(&app, &cookie, "?table=screens&weeks=4", "fr").await?;
+    let line = csv.lines().nth(1).ok_or("ligne")?;
+    assert!(line.starts_with("\"'=1+1\";") && line.ends_with(";\"douteux\""), "{csv}");
+    let (_, _, arabic) = export(&app, &cookie, "?table=screens&weeks=4", "ar").await?;
+    assert!(arabic.starts_with("\u{feff}\"المسار\",\"رقم") && !arabic.contains("figures-"), "{arabic}");
+    let (_, _, csv) = export(&app, &cookie, "?table=weeks&weeks=4", "fr").await?;
+    assert_eq!(csv.lines().filter(|line| line.ends_with(";\"douteux\"")).count(), 1, "{csv}");
+    Ok(())
+}
+
+/// P5-T8b3 : « À faire » nomme les écrans que beaucoup quittent sans suite et les réponses qui mènent souvent à l'équipe, avec les mêmes
+/// masques que la page des chiffres ; il se tait quand rien n'est à regarder, et dit une panne.
+#[tokio::test]
+async fn ac_p5_t8_todo_names_the_screens_to_look_at() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    let title = "<h2>Écrans à regarder</h2>";
+    let watched = |html: &str| -> R<String> {
+        let part = html.split_once(title).ok_or("à regarder")?.1;
+        Ok(part.split_once("</ul>").ok_or("liste")?.0.to_owned())
+    };
+    // Aucune visite encore : rien à dire, et surtout pas qu'un import a eu lieu.
+    assert!(!staff(&app, &cookie, "/bot/todo").await?.contains(title));
+    // Chacun est quitté moins d'une fois sur cinq.
+    counters(&pool, 1, &[("shown", 100), ("next", 90)]).await?;
+    assert!(!staff(&app, &cookie, "/bot/todo").await?.contains(title));
+    counters(&pool, 8, &[("shown", 100), ("next", 40)]).await?;
+    let html = watched(&staff(&app, &cookie, "/bot/todo").await?)?;
+    assert!(html.contains("70 visites parties sans suite") && html.contains("Sur quatre semaines"), "{html}");
+    assert!(html.contains(r#"<a href="/bot?flow=1#ouvrir-2"><bdi>Boutons : Quel souci ?</bdi></a>"#), "{html}");
+    assert!(html.contains(r#"href="/bot/figures?weeks=4""#) && html.matches("<li>").count() == 1, "{html}");
+    // 3 passages au formulaire cachent aussi le nombre des départs.
+    counters(&pool, 8, &[("team", 3)]).await?;
+    let html = watched(&staff(&app, &cookie, "/bot/todo").await?)?;
+    assert!(html.contains("Souvent quitté sans suite (nombre masqué)") && !html.contains("67"), "{html}");
+    sqlx::query("ALTER TABLE bot_stats_daily RENAME TO away").execute(&pool).await?;
+    let html = staff(&app, &cookie, "/bot/todo").await?;
+    assert!(html.contains("<h2>Signalements</h2>") && html.contains("Les chiffres ne répondent pas"), "{html}");
+    Ok(())
+}
+
+/// Une demande d'écriture de l'équipe : son code et où elle mène.
+async fn send(app: &Router, cookie: &str, uri: &str, form: &str) -> R<(StatusCode, String, String)> {
+    let request = Request::get("/login").header(header::COOKIE, cookie).header("x-waqf-client-ip", "192.0.2.7");
+    let res = app.clone().oneshot(request.body(Body::empty())?).await?;
+    let seed = res.headers().get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?;
+    let seed = seed.split(';').next().ok_or("cookie vide")?.to_owned();
+    let html = String::from_utf8(to_bytes(res.into_body(), 1 << 20).await?.to_vec())?;
+    let token = html.split_once(r#"<meta name="csrf-token" content=""#).ok_or("pas de jeton")?.1;
+    let request = Request::post(uri)
+        .header(header::COOKIE, format!("{seed}; {cookie}"))
+        .header("HX-CSRF", token.split('"').next().ok_or("jeton mal formé")?)
+        .header(header::ORIGIN, "https://support.example.org")
+        .header(header::ACCEPT_LANGUAGE, "fr")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header("x-waqf-client-ip", "192.0.2.7");
+    let res = app.clone().oneshot(request.body(Body::from(form.to_owned()))?).await?;
+    let to = res.headers().get("hx-redirect").and_then(|to| to.to_str().ok()).unwrap_or_default().to_owned();
+    Ok((res.status(), to, String::from_utf8(to_bytes(res.into_body(), 1 << 20).await?.to_vec())?))
+}
+
+/// P5-T8b3b : la revue se dit faite par qui modifie le bot, se rappelle en retard jusque dans l'éditeur, et suit l'intervalle de
+/// l'organisation, jusqu'à « jamais ».
+#[tokio::test]
+async fn ac_p5_t8_monthly_review_of_the_bot() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    let part = |html: &str| html.split_once("<h2 id=\"revue\">").map(|(_, part)| part.to_owned());
+    sqlx::query("UPDATE agents SET role = 'agent'").execute(&pool).await?;
+    let html = part(&staff(&app, &cookie, "/bot/todo").await?).ok_or("revue")?;
+    assert!(html.contains("n’a encore été faite") && !html.contains("Revue faite"), "un agent lit : {html}");
+    assert_eq!(send(&app, &cookie, "/bot/todo/review", "").await?.0, StatusCode::NOT_FOUND);
+    sqlx::query("UPDATE agents SET role = 'admin'").execute(&pool).await?;
+    // Jamais faite : comptée depuis la première mise en ligne, trois semaines plus tôt au moins.
+    sqlx::query("UPDATE service_settings SET bot_review_days = 7").execute(&pool).await?;
+    let html = staff(&app, &cookie, "/bot/todo").await?;
+    assert!(html.contains(">Revue faite</button>") && html.contains("Plus de 14 jours de retard"), "{html}");
+    assert!(staff(&app, &cookie, "/bot").await?.contains("Revue du bot : Plus de 14 jours"));
+    sqlx::query("UPDATE service_settings SET bot_review_days = NULL").execute(&pool).await?;
+    let (status, to, _) = send(&app, &cookie, "/bot/todo/review", "").await?;
+    assert_eq!((status, to.as_str()), (StatusCode::OK, "/bot/todo?reviewed=1"));
+    assert!(
+        staff(&app, &cookie, &to)
+            .await?
+            .contains("role=\"status\" tabindex=\"-1\" autofocus>Revue du bot enregistrée.")
+    );
+    let html = part(&staff(&app, &cookie, "/bot/todo").await?).ok_or("revue")?;
+    assert!(
+        html.contains("La prochaine revue est à faire à partir du") && html.contains("Dernière revue le"),
+        "{html}"
+    );
+    for (days, said) in [(31, ""), (38, "Plus de 7 jours de retard"), (45, "Plus de 14 jours de retard")] {
+        sqlx::query("UPDATE bot_reviews SET reviewed_at = now() - $1 * interval '1 day'")
+            .bind(days)
+            .execute(&pool)
+            .await?;
+        let html = part(&staff(&app, &cookie, "/bot/todo").await?).ok_or("revue")?;
+        assert!(html.contains("La revue est à faire depuis le") && html.contains(said), "{days} : {html}");
+        let editor = staff(&app, &cookie, "/bot").await?;
+        assert_eq!(html.contains("class=\"mark\""), !said.is_empty(), "{days} : {html}");
+        assert_eq!(editor.contains("Revue du bot : Plus de"), !said.is_empty(), "{days}");
+        assert!(editor.contains(said));
+    }
+    // L'intervalle est un réglage ; vide : jamais.
+    let set = "/admin/settings/bot-review";
+    for wrong in ["6", "367", "x"] {
+        let (status, _, html) = send(&app, &cookie, set, &format!("bot_review_days={wrong}")).await?;
+        assert!(
+            status == StatusCode::UNPROCESSABLE_ENTITY && html.contains("Revoir le bot tous les"),
+            "{wrong} : {html}"
+        );
+        assert!(html.contains(&format!("value=\"{wrong}\"")), "la saisie reste à corriger : {html}");
+    }
+    assert_eq!(send(&app, &cookie, set, "bot_review_days=90").await?.0, StatusCode::OK);
+    let html = part(&staff(&app, &cookie, "/bot/todo").await?).ok_or("revue")?;
+    assert!(html.contains("La prochaine revue"), "{html}");
+    assert!(staff(&app, &cookie, "/admin").await?.contains("90 jours"));
+    assert_eq!(send(&app, &cookie, set, "bot_review_days=").await?.0, StatusCode::OK);
+    assert_eq!(part(&staff(&app, &cookie, "/bot/todo").await?), None);
+    sqlx::query("UPDATE agents SET role = 'agent'").execute(&pool).await?;
+    assert_eq!(send(&app, &cookie, set, "bot_review_days=30").await?.0, StatusCode::NOT_FOUND);
     Ok(())
 }

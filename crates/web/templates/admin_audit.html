@@ -47,8 +47,8 @@
 <td><time dir="ltr" data-local{% if let Some(d) = l.datetime %} datetime="{{ d }}"{% endif %}>{{ l.at }} UTC</time></td>
 <td><bdi>{{ l.actor }}</bdi></td>
 <td>{% if let Some(s) = l.sentence %}{{ s }}{% else %}<bdi dir="ltr">{{ l.action }}</bdi>{% endif %}</td>
-<td>{% if !l.target_name.is_empty() %}<bdi>{{ l.target_name }}</bdi>{% else %}<bdi dir="ltr">{{ l.target }}</bdi>{% endif %}</td>
-<td>{% for (key, value) in l.details %}<bdi dir="ltr">{{ key }} = {{ value }}</bdi> {% endfor %}</td>
+<td>{% if !l.target_name.is_empty() %}<bdi>{{ l.target_name }}</bdi>{% elif l.target.raw %}<bdi dir="ltr">{{ l.target.text }}</bdi>{% else %}<bdi>{{ l.target.text }}</bdi>{% endif %}</td>
+<td>{% if !l.details.is_empty() %}<ul class="audit-details">{% for (key, value) in l.details %}<li>{% if key.raw %}<bdi dir="ltr">{{ key.text }}</bdi>{% else %}<bdi>{{ key.text }}</bdi>{% endif %} : {% if value.raw %}<bdi dir="ltr">{{ value.text }}</bdi>{% else %}<bdi>{{ value.text }}</bdi>{% endif %}</li>{% endfor %}</ul>{% endif %}</td>
 </tr>
 {%- endfor %}
 </tbody>

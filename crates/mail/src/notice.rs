@@ -25,13 +25,33 @@ pub struct OutgoingNotice<'a> {
     pub notice: Notice,
     pub reader: Reader,
     pub locale: &'a Locale,
-    /// Numéro de la demande, déjà mis en forme (`WS-12`) : exigé par une annonce dont le lien est `Link::Conversation`.
-    pub conversation: Option<&'a str>,
+    /// La demande, ou celles du résumé : exigé par une annonce dont le lien est `Link::Conversation` ou `Link::Conversations`.
+    pub about: About<'a>,
+    /// Quand le fait a eu lieu, déjà mis en forme (`2026-12-28 21:00 (Europe/Paris)`) : dit par une alerte, qui peut partir tard.
+    pub happened: &'a str,
     /// Origine publique de l'outil (`https://…`, sans `/` final), réglée et vérifiée au démarrage.
     pub origin: &'a str,
     pub now: Timestamp,
     /// Nom de l'outil au moment de l'envoi.
     pub tool: &'a ToolName,
+}
+
+/// De quelles demandes parle l'annonce : leurs numéros, déjà mis en forme (`WS-12`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum About<'a> {
+    Nothing,
+    Request(&'a str),
+    Digest(Digest<'a>),
+}
+
+/// Le contenu du résumé quotidien (P2-T12d). Une liste vide n'est pas écrite ; `more` : il y en a d'autres.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Digest<'a> {
+    pub mentioned: &'a [String],
+    pub assigned: &'a [String],
+    /// Une réponse n'y est pas partie : seulement après une longue panne (P2-T40a).
+    pub failed: &'a [String],
+    pub more: bool,
 }
 
 /// Sujet, phrase pour la personne concernée, phrase pour l'équipe. `{n}` : le numéro de la demande.
@@ -137,12 +157,13 @@ fn french(notice: Notice) -> Lines {
             "Une réponse sur la demande {n} n'a pas pu être envoyée ou remise : elle n'est peut-être pas arrivée. Ouvrez la demande avant de la renvoyer.",
         ),
         Notice::SlaWarning => same(
-            "Délai de réponse proche : demande {n}",
-            "La demande {n}, qui vous est assignée, attend encore une première réponse et son délai arrive bientôt à échéance.",
+            "Première réponse attendue : demande {n}",
+            "La demande {n}, qui vous est assignée, attend encore une première réponse. Regardez son délai : il est peut-être proche ou passé.",
         ),
+        Notice::Digest => same("Résumé de vos avis", "Voici vos avis réunis."),
         Notice::ArticlesToReview => same(
             "Articles d'aide à relire",
-            "Des articles en ligne du centre d'aide n'ont pas été relus depuis six mois. Ouvrez la liste : ils y sont marqués « À relire ».",
+            "Des articles en ligne du centre d'aide attendent une relecture. Ouvrez la liste : ils y sont marqués « À relire ».",
         ),
         Notice::AllDataRequested => same(
             "Copie de toutes les données demandée",
@@ -213,12 +234,14 @@ fn arabic(notice: Notice) -> Lines {
             "ردّ يحتاج إلى التحقق: الطلب {n}",
             "تعذّر إرسال أحد الردود على الطلب {n} أو تسليمه، وقد لا يكون قد وصل. يُرجى فتح الطلب قبل إعادة الإرسال.",
         ),
-        Notice::SlaWarning => {
-            same("اقتراب مهلة الرد: الطلب {n}", "الطلب {n} المُسند إليك لم يتلقَّ ردًّا أول بعد، ومهلته توشك على الانتهاء.")
-        }
+        Notice::SlaWarning => same(
+            "مطلوب ردّ أول: الطلب {n}",
+            "الطلب {n} المُسند إليك لم يتلقَّ ردًّا أول بعد. راجع مهلته: ربما تكون قريبة من الانتهاء أو انتهت.",
+        ),
+        Notice::Digest => same("ملخّص تنبيهاتك", "هذه تنبيهاتك مجمّعة."),
         Notice::ArticlesToReview => same(
             "مقالات مساعدة تحتاج إلى مراجعة",
-            "هناك مقالات منشورة في مركز المساعدة لم تُراجَع منذ ستة أشهر. افتح القائمة، فهي معلَّمة فيها بعبارة «للمراجعة».",
+            "هناك مقالات منشورة في مركز المساعدة حان وقت مراجعتها. افتح القائمة، فهي معلَّمة فيها بعبارة «للمراجعة».",
         ),
         Notice::AllDataRequested => same(
             "طلب نسخة من جميع البيانات",
@@ -313,12 +336,13 @@ fn english(notice: Notice) -> Lines {
             "A reply on request {n} could not be sent or delivered: it may not have arrived. Open the request before sending it again.",
         ),
         Notice::SlaWarning => same(
-            "Reply deadline approaching: request {n}",
-            "Request {n}, assigned to you, is still waiting for a first reply and its deadline is approaching.",
+            "First reply needed: request {n}",
+            "Request {n}, assigned to you, is still waiting for a first reply. Check its deadline: it may be close or already past.",
         ),
+        Notice::Digest => same("Your notification digest", "Here are your notifications, gathered in one email."),
         Notice::ArticlesToReview => same(
             "Help articles to review",
-            "Some published help centre articles have not been reviewed for six months. Open the list: they are marked “To review”.",
+            "Some published help centre articles are due for a review. Open the list: they are marked “To review”.",
         ),
         Notice::AllDataRequested => same(
             "Copy of all data requested",
@@ -364,15 +388,67 @@ fn footer(lang: &str) -> Footer {
     }
 }
 
+/// Annonce la date des faits, seule sur la ligne suivante (elle s'afficherait à l'envers collée à un texte arabe).
+fn happened_title(lang: &str) -> &'static str {
+    match lang {
+        "ar" => "وقت الحدث:",
+        "en" => "When it happened:",
+        _ => "Date des faits :",
+    }
+}
+
+/// Titres des listes du résumé : mentions, assignations, réponses en échec, et la phrase quand il y en a d'autres.
+fn digest_titles(lang: &str) -> [&'static str; 4] {
+    match lang {
+        "ar" => [
+            "أشار إليك أحد الزملاء في ملاحظة على:",
+            "طلبات أُسندت إليك ولم تُحلّ بعد:",
+            "رد لم يُرسل أو لم يصل، يُرجى التحقق في:",
+            "وهناك طلبات أخرى. افتح الأداة لرؤيتها:",
+        ],
+        "en" => [
+            "A teammate mentioned you in a note on:",
+            "Assigned to you, not resolved yet:",
+            "A reply was not sent or delivered, please check:",
+            "There are more. Open the tool to see them:",
+        ],
+        _ => [
+            "Un collègue vous a nommé dans une note de :",
+            "Demandes qui vous ont été assignées, pas encore résolues :",
+            "Une réponse n'a pas pu être envoyée ou remise, à vérifier :",
+            "Il y en a d'autres. Ouvrez l'outil pour les voir :",
+        ],
+    }
+}
+
+/// Le corps du résumé : chaque demande est une adresse seule sur sa ligne. `None` : rien à dire.
+fn digest_links(digest: Digest<'_>, lang: &str, origin: &str) -> Option<String> {
+    if digest.mentioned.is_empty() && digest.assigned.is_empty() && digest.failed.is_empty() && !digest.more {
+        return None;
+    }
+    let [mentioned, assigned, failed, more] = digest_titles(lang);
+    let list = |title: &str, numbers: &[String]| {
+        if numbers.is_empty() {
+            return String::new();
+        }
+        let links: String = numbers.iter().map(|number| format!("{origin}/c/{number}\r\n")).collect();
+        format!("{title}\r\n{links}\r\n")
+    };
+    let rest = if digest.more { format!("{more}\r\n{origin}/\r\n\r\n") } else { String::new() };
+    let lists = [(mentioned, digest.mentioned), (assigned, digest.assigned), (failed, digest.failed)];
+    Some(lists.into_iter().map(|(title, numbers)| list(title, numbers)).collect::<String>() + &rest)
+}
+
 /// Sujet et corps sans le nom de l'outil (texte brut, fins de ligne CRLF). Langue inconnue : le français. `None` : l'annonce mène à une
-/// demande (`Link::Conversation`) et `conversation` manque.
+/// demande, ou à celles d'un résumé, et `about` ne les donne pas.
 #[must_use]
 pub fn text(
     notice: Notice,
     reader: Reader,
     locale: &Locale,
     origin: &str,
-    conversation: Option<&str>,
+    about: About<'_>,
+    happened: &str,
 ) -> Option<(String, String)> {
     let lang = locale.as_str();
     let (subject, concerned, team) = match lang {
@@ -385,6 +461,7 @@ pub fn text(
         Reader::Concerned => concerned,
         Reader::Team => team,
     };
+    let number = if let About::Request(number) = about { number } else { "" };
     // L'adresse est seule sur sa ligne : collée à un texte arabe, son « / » final s'afficherait du mauvais côté.
     let link = match notice.link(reader) {
         Link::Tool => format!("{open}\r\n{origin}/\r\n\r\n"),
@@ -393,17 +470,21 @@ pub fn text(
         Link::None => String::new(),
         Link::BotRules => format!("{see_rules}\r\n{origin}/admin/settings#bot\r\n\r\n"),
         Link::HelpCenter => format!("{see_articles}\r\n{origin}/kb\r\n\r\n"),
-        Link::Conversation => format!("{open_request}\r\n{origin}/c/{}\r\n\r\n", conversation?),
+        Link::Conversation if number.is_empty() => return None,
+        Link::Conversation => format!("{open_request}\r\n{origin}/c/{number}\r\n\r\n"),
+        Link::Conversations => match about {
+            About::Digest(digest) => digest_links(digest, lang, origin)?,
+            About::Nothing | About::Request(_) => return None,
+        },
     };
-    let number = conversation.unwrap_or_default();
     let (subject, line) = (subject.replace("{n}", number), line.replace("{n}", number));
-    // Le conseil de sécurité vaut pour un changement de compte ou d'équipe, pas pour le travail à faire.
-    let advice = if matches!(notice.link(reader), Link::Conversation | Link::HelpCenter) {
-        String::new()
+    // La date et le conseil de sécurité valent pour un changement de compte ou d'équipe, pas pour le travail à faire.
+    let (when, advice) = if matches!(notice.link(reader), Link::Conversation | Link::Conversations | Link::HelpCenter) {
+        (String::new(), String::new())
     } else {
-        format!("{advice}\r\n\r\n")
+        (format!("{}\r\n{happened}\r\n\r\n", happened_title(lang)), format!("{advice}\r\n\r\n"))
     };
-    Some((subject, format!("{line}\r\n\r\n{link}{advice}{automatic}\r\n")))
+    Some((subject, format!("{line}\r\n\r\n{when}{link}{advice}{automatic}\r\n")))
 }
 
 /// L'email prêt à remettre. Le `Message-ID` (`<notice-<ligne>@<domaine>>`) est le même à chaque tentative.
@@ -413,8 +494,9 @@ pub fn compose(notice: &OutgoingNotice<'_>) -> Result<ComposedEmail, ComposeErro
         |a: &EmailAddress| a.as_str().parse().map(|a| Mailbox::new(None, a)).map_err(|_| ComposeError::Address);
     let micros = u64::try_from(notice.now.as_unix_micros()).map_err(|_| ComposeError::Time)?;
     let date = UNIX_EPOCH.checked_add(Duration::from_micros(micros)).ok_or(ComposeError::Time)?;
-    let (subject, body) = text(notice.notice, notice.reader, notice.locale, notice.origin, notice.conversation)
-        .ok_or(ComposeError::Build)?;
+    let (subject, body) =
+        text(notice.notice, notice.reader, notice.locale, notice.origin, notice.about, notice.happened)
+            .ok_or(ComposeError::Build)?;
     let from = notice.mailbox.as_str().parse().map(|a| Mailbox::new(Some(notice.tool.as_str().to_owned()), a));
     let message = Message::builder()
         .date(date)
@@ -434,15 +516,24 @@ mod tests {
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
+    const WHEN: &str = "2026-12-28 21:00 (Europe/Paris)";
+
     #[test]
     fn every_notice_has_three_languages_and_two_readers() -> R {
         for notice in Notice::ALL {
             for code in ["fr", "ar", "en"] {
                 let locale = Locale::parse(code)?;
+                let one = ["WS-12".to_owned()];
+                let about = match notice {
+                    Notice::Digest => {
+                        About::Digest(Digest { mentioned: &one, assigned: &[], failed: &[], more: false })
+                    }
+                    _ => About::Request("WS-12"),
+                };
                 let (subject, concerned) =
-                    text(notice, Reader::Concerned, &locale, "https://x.example", Some("WS-12")).ok_or("sans texte")?;
+                    text(notice, Reader::Concerned, &locale, "https://x.example", about, WHEN).ok_or("sans texte")?;
                 let (same, team) =
-                    text(notice, Reader::Team, &locale, "https://x.example", Some("WS-12")).ok_or("sans texte")?;
+                    text(notice, Reader::Team, &locale, "https://x.example", about, WHEN).ok_or("sans texte")?;
                 assert_eq!(subject, same);
                 assert!(!subject.is_empty() && concerned.ends_with("\r\n"));
                 let path = |link| match link {
@@ -452,7 +543,7 @@ mod tests {
                     Link::None => None,
                     Link::BotRules => Some("\r\nhttps://x.example/admin/settings#bot\r\n"),
                     Link::HelpCenter => Some("\r\nhttps://x.example/kb\r\n"),
-                    Link::Conversation => Some("\r\nhttps://x.example/c/WS-12\r\n"),
+                    Link::Conversation | Link::Conversations => Some("\r\nhttps://x.example/c/WS-12\r\n"),
                 };
                 for (reader, body) in [(Reader::Concerned, &concerned), (Reader::Team, &team)] {
                     match path(notice.link(reader)) {
@@ -473,36 +564,59 @@ mod tests {
             ("en", "Team role change", "See the team", "This is an automated message. Please do not reply."),
         ];
         for (code, subject, see, automatic) in words {
-            let (got, body) = text(Notice::RoleChanged, Reader::Team, &Locale::parse(code)?, "https://x.example", None)
-                .ok_or("vide")?;
+            let (got, body) = text(
+                Notice::RoleChanged,
+                Reader::Team,
+                &Locale::parse(code)?,
+                "https://x.example",
+                About::Nothing,
+                WHEN,
+            )
+            .ok_or("vide")?;
             assert_eq!(got, subject);
             assert!(body.contains(see) && body.contains(automatic), "{body}");
         }
         let keys = [("fr", "Voir vos passkeys"), ("ar", "عرض مفاتيح المرور"), ("en", "See your passkeys")];
         for (code, see) in keys {
-            let (_, body) = text(Notice::Login, Reader::Concerned, &Locale::parse(code)?, "https://x.example", None)
-                .ok_or("vide")?;
+            let (_, body) = text(
+                Notice::Login,
+                Reader::Concerned,
+                &Locale::parse(code)?,
+                "https://x.example",
+                About::Nothing,
+                WHEN,
+            )
+            .ok_or("vide")?;
             assert!(body.contains(see), "{body}");
         }
         // Mention : le numéro dans le sujet et la phrase, le lien de la demande ; sans numéro, pas de texte.
         let fr = Locale::parse("fr")?;
         let (subject, body) =
-            text(Notice::Mentioned, Reader::Concerned, &fr, "https://x.example", Some("WS-12")).ok_or("vide")?;
+            text(Notice::Mentioned, Reader::Concerned, &fr, "https://x.example", About::Request("WS-12"), WHEN)
+                .ok_or("vide")?;
         assert_eq!(subject, "Mention dans la demande WS-12");
         assert!(body.starts_with("Un collègue vous a nommé dans une note interne de la demande WS-12.\r\n"), "{body}");
         assert!(body.contains("Ouvrir la demande\r\nhttps://x.example/c/WS-12\r\n"), "{body}");
         assert!(!body.contains("propriétaire"), "pas de conseil de sécurité : {body}");
-        let (_, body) = text(Notice::Login, Reader::Concerned, &fr, "https://x.example", None).ok_or("vide")?;
+        let (_, body) =
+            text(Notice::Login, Reader::Concerned, &fr, "https://x.example", About::Nothing, WHEN).ok_or("vide")?;
         assert!(body.contains("propriétaire"), "{body}");
-        assert_eq!(text(Notice::Assigned, Reader::Concerned, &fr, "https://x.example", None), None);
+        assert_eq!(text(Notice::Assigned, Reader::Concerned, &fr, "https://x.example", About::Nothing, WHEN), None);
         for (code, subject) in [
             ("fr", "Réponse à vérifier : demande WS-12"),
             ("ar", "ردّ يحتاج إلى التحقق: الطلب WS-12"),
             ("en", "Reply to check: request WS-12"),
         ] {
             let locale = Locale::parse(code)?;
-            let (got, body) = text(Notice::ReplyFailed, Reader::Concerned, &locale, "https://x.example", Some("WS-12"))
-                .ok_or("vide")?;
+            let (got, body) = text(
+                Notice::ReplyFailed,
+                Reader::Concerned,
+                &locale,
+                "https://x.example",
+                About::Request("WS-12"),
+                WHEN,
+            )
+            .ok_or("vide")?;
             assert_eq!(got, subject);
             assert!(body.contains("https://x.example/c/WS-12\r\n"), "ac_p2_t31 : {body}");
         }
@@ -510,19 +624,100 @@ mod tests {
     }
 
     #[test]
+    fn ac_p2_t40_alert_says_when_it_happened() -> R {
+        for (code, title) in [("fr", "Date des faits :"), ("ar", "وقت الحدث:"), ("en", "When it happened:")] {
+            let locale = Locale::parse(code)?;
+            for notice in Notice::ALL {
+                let one = ["WS-12".to_owned()];
+                let about = match notice {
+                    Notice::Digest => {
+                        About::Digest(Digest { mentioned: &one, assigned: &[], failed: &[], more: false })
+                    }
+                    _ => About::Request("WS-12"),
+                };
+                let (_, body) =
+                    text(notice, Reader::Team, &locale, "https://x.example", about, WHEN).ok_or("sans texte")?;
+                let work = Notice::FOR_AGENT.contains(&notice) || notice == Notice::ArticlesToReview;
+                let dated = body.contains(&format!("\r\n\r\n{title}\r\n{WHEN}\r\n\r\n"));
+                assert_eq!(dated, !work, "{notice:?} : {body}");
+                assert_eq!(body.contains(WHEN), !work, "{notice:?}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn ac_p2_t12_sla_warning_text_without_contact_or_content() -> R {
         for (code, subject, open) in [
-            ("fr", "Délai de réponse proche : demande WS-12", "Ouvrir la demande"),
-            ("ar", "اقتراب مهلة الرد: الطلب WS-12", "فتح الطلب"),
-            ("en", "Reply deadline approaching: request WS-12", "Open the request"),
+            ("fr", "Première réponse attendue : demande WS-12", "Ouvrir la demande"),
+            ("ar", "مطلوب ردّ أول: الطلب WS-12", "فتح الطلب"),
+            ("en", "First reply needed: request WS-12", "Open the request"),
         ] {
             let locale = Locale::parse(code)?;
-            let (got, body) = text(Notice::SlaWarning, Reader::Concerned, &locale, "https://x.example", Some("WS-12"))
-                .ok_or("vide")?;
+            let (got, body) = text(
+                Notice::SlaWarning,
+                Reader::Concerned,
+                &locale,
+                "https://x.example",
+                About::Request("WS-12"),
+                WHEN,
+            )
+            .ok_or("vide")?;
             assert_eq!(got, subject);
             assert!(body.contains(&format!("{open}\r\nhttps://x.example/c/WS-12\r\n")), "{body}");
             assert!(body.lines().next().is_some_and(|line| line.contains("WS-12")), "{body}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p2_t12_digest_lists_links_without_content() -> R {
+        let numbers = |all: &[&str]| all.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        let (mentioned, assigned) = (numbers(&["WS-3", "WS-12"]), numbers(&["WS-7"]));
+        let body = |code: &str, mentioned: &[String], assigned: &[String], more| {
+            let about = About::Digest(Digest { mentioned, assigned, failed: &[], more });
+            let locale = Locale::parse(code).map_err(|e| e.to_string())?;
+            Ok::<_, String>(text(Notice::Digest, Reader::Concerned, &locale, "https://x.example", about, WHEN))
+        };
+        let full = "Voici vos avis réunis.\r\n\r\n\
+            Un collègue vous a nommé dans une note de :\r\nhttps://x.example/c/WS-3\r\nhttps://x.example/c/WS-12\r\n\r\n\
+            Demandes qui vous ont été assignées, pas encore résolues :\r\nhttps://x.example/c/WS-7\r\n\r\n\
+            Il y en a d'autres. Ouvrez l'outil pour les voir :\r\nhttps://x.example/\r\n\r\n\
+            Message automatique : ne pas répondre.\r\n";
+        let subject = "Résumé de vos avis".to_owned();
+        assert_eq!(body("fr", &mentioned, &assigned, true)?, Some((subject.clone(), full.to_owned())));
+        // Une liste vide n'a pas de titre, et rien de plus n'est annoncé.
+        let short = "Voici vos avis réunis.\r\n\r\n\
+            Demandes qui vous ont été assignées, pas encore résolues :\r\nhttps://x.example/c/WS-7\r\n\r\n\
+            Message automatique : ne pas répondre.\r\n";
+        assert_eq!(body("fr", &[], &assigned, false)?, Some((subject, short.to_owned())));
+        for (code, title) in
+            [("ar", "أشار إليك أحد الزملاء في ملاحظة على:"), ("en", "A teammate mentioned you in a note on:")]
+        {
+            let (_, body) = body(code, &mentioned, &[], false)?.ok_or("vide")?;
+            assert!(body.contains(&format!("{title}\r\nhttps://x.example/c/WS-3\r\n")), "{body}");
+        }
+        // Rien à dire, ou une annonce qui n'a pas les demandes attendues : pas d'email.
+        assert_eq!(body("fr", &[], &[], false)?, None);
+        let (_, more) = body("fr", &[], &[], true)?.ok_or("il en reste")?;
+        assert!(more.contains("Il y en a d'autres"), "{more}");
+        let failed = numbers(&["WS-9"]);
+        for (code, title) in [
+            ("fr", "Une réponse n'a pas pu être envoyée ou remise, à vérifier :"),
+            ("ar", "رد لم يُرسل أو لم يصل، يُرجى التحقق في:"),
+            ("en", "A reply was not sent or delivered, please check:"),
+        ] {
+            let about = About::Digest(Digest { mentioned: &[], assigned: &[], failed: &failed, more: false });
+            let sent = text(Notice::Digest, Reader::Concerned, &Locale::parse(code)?, "https://x.example", about, WHEN);
+            let (_, body) = sent.ok_or("vide")?;
+            assert!(body.contains(&format!("{title}\r\nhttps://x.example/c/WS-9\r\n")), "{body}");
+        }
+        let fr = Locale::parse("fr")?;
+        let of = |notice, about| text(notice, Reader::Concerned, &fr, "https://x.example", about, WHEN);
+        assert_eq!(of(Notice::Digest, About::Request("WS-12")), None);
+        assert_eq!(of(Notice::Digest, About::Nothing), None);
+        let digest = About::Digest(Digest { mentioned: &mentioned, assigned: &assigned, failed: &[], more: false });
+        assert_eq!(of(Notice::Mentioned, digest), None);
         Ok(())
     }
 
@@ -538,7 +733,8 @@ mod tests {
             notice: Notice::RoleChanged,
             reader: Reader::Team,
             locale: &fr,
-            conversation: None,
+            happened: WHEN,
+            about: About::Nothing,
             origin: "https://x.example",
             now: Timestamp::EPOCH,
             tool: &ToolName::default(),

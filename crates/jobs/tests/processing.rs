@@ -52,6 +52,7 @@ async fn mailbox(pool: &PgPool) -> Result<(MailboxId, MailboxConfig), Error> {
     let config = MailboxConfig {
         id,
         secret_ref: domain::mailbox::SecretName::parse("mailbox-support")?,
+        send_secret: None,
         junk_folder: Some("Junk".into()),
         sent_folder: None,
         imap_host: "imap".into(),
@@ -525,7 +526,7 @@ async fn ac_p1_t18_stop_ends_the_processing_batch_between_two_emails() -> TestRe
     let blobs = WatchedBlobs::new(&f, false);
     let (clock, prefix) = (testkit::FakeClock::new(now()?), ConversationPrefix::parse("WS")?);
     let mut pause = StopOnceRead(blobs.clone());
-    jobs::processing::run(&f.pool, &blobs, settings(&prefix), &clock, &mut pause).await;
+    jobs::processing::run(&f.pool, &blobs, || settings(&prefix), &clock, &mut pause).await;
     assert_eq!(blobs.seen()?.len(), 1, "le second email n'a pas été commencé");
     assert_eq!(f.threads().await?.len(), 1);
     assert_eq!(process_with(&f, &blobs).await?, Processed { ingested: 1, ..Processed::default() });
@@ -563,7 +564,8 @@ async fn ac_p1_t5_worker_runs_until_stop() -> TestResult {
     ingest_once(&mut f.source, &f.blobs, &f.pool, f.id, MailFolder::Inbox).await?;
     let mut pause = StopAtFirst(Vec::new());
     let clock = testkit::FakeClock::new(now()?);
-    jobs::processing::run(&f.pool, &f.blobs, settings(&ConversationPrefix::parse("WS")?), &clock, &mut pause).await;
+    let prefix = ConversationPrefix::parse("WS")?;
+    jobs::processing::run(&f.pool, &f.blobs, || settings(&prefix), &clock, &mut pause).await;
     assert_eq!(pause.0, [domain::limits::PROCESS_POLL_INTERVAL]);
     assert_eq!(f.threads().await?, [(1000, "open".to_owned())]);
     Ok(())
@@ -579,7 +581,8 @@ async fn ac_p2_t19_processing_pass_writes_its_line() -> TestResult {
     let clock = testkit::FakeClock::new(now()?);
     let (capture, _guard) = support::Capture::install();
     let mut pause = StopAtFirst(Vec::new());
-    jobs::processing::run(&f.pool, &f.blobs, settings(&ConversationPrefix::parse("WS")?), &clock, &mut pause).await;
+    let prefix = ConversationPrefix::parse("WS")?;
+    jobs::processing::run(&f.pool, &f.blobs, || settings(&prefix), &clock, &mut pause).await;
     assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 1, "traitement")]);
     Ok(())
 }

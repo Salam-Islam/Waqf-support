@@ -134,10 +134,15 @@ async fn queue(
     let outbox = std::slice::from_ref(&item);
     let change = Change { decided: reply.decided, now: reply.now, outbox, audit: audit.as_ref() };
     let committed = write_change(&mut tx, change, AuditActor::Agent(*author), expected).await?;
+    // Le brouillon de l'IA dont vient ce texte (P6-T5b2c) ; jamais pour une réponse groupée.
+    let draft = match group {
+        Some(_) => None,
+        None => crate::ai_runs::borrowed(&mut tx, &id, reply.body.as_str()).await?,
+    };
     sqlx::query(
-        "INSERT INTO messages (id, conversation_id, kind, author_agent_id, body_text, delivery, created_at, bulletin_id)
+        "INSERT INTO messages (id, conversation_id, kind, author_agent_id, body_text, delivery, created_at, bulletin_id, ai_draft_run_id)
          VALUES ($1::uuid, $2::uuid, 'public_reply', $3::uuid, $4, 'queued',
-                 'epoch'::timestamptz + $5 * interval '1 microsecond', $6::uuid)",
+                 'epoch'::timestamptz + $5 * interval '1 microsecond', $6::uuid, $7::uuid)",
     )
     .bind(message.to_string())
     .bind(&id)
@@ -145,6 +150,7 @@ async fn queue(
     .bind(reply.body.as_str())
     .bind(reply.now.as_unix_micros())
     .bind(group.map(|(_, bulletin)| bulletin.as_uuid().to_string()))
+    .bind(draft)
     .execute(&mut *tx)
     .await?;
     // Délai d'annulation (F-MAIL-OUT-4) : la ligne ne part pas avant sa fin.
@@ -258,16 +264,19 @@ pub async fn resend_unknown(
     let recipient = recipient.filter(|r| EmailAddress::parse(r).is_ok()).ok_or(RepoError::NoRecipient)?;
     sqlx::query(
         "INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, not_before, next_attempt_at, signatures,
-                             tool_name)
+                             tool_name, language)
          SELECT 'send_email', $1, $2, $4::uuid, $5, 'epoch'::timestamptz + $3 * interval '1 microsecond',
                 'epoch'::timestamptz + $3 * interval '1 microsecond',
-                ARRAY[signature_fr, signature_ar, signature_en]::text[], tool_name FROM service_settings",
+                ARRAY[signature_fr, signature_ar, signature_en]::text[], tool_name,
+                (SELECT coalesce(c.language, t.responses_unknown_lang) FROM conversations c, team_settings t WHERE c.id = $6::uuid)
+         FROM service_settings",
     )
     .bind(format!("send_email:{message}:{rows}"))
     .bind(&payload)
     .bind(now.as_unix_micros())
     .bind(&message)
     .bind(&recipient)
+    .bind(&conversation)
     .execute(&mut *tx)
     .await?;
     sqlx::query("UPDATE messages SET delivery = 'queued' WHERE id = $1::uuid").bind(&message).execute(&mut *tx).await?;

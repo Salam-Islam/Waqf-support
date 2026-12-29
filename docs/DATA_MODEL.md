@@ -4,11 +4,9 @@
 > - **Existe** : créée par une migration de `crates/store/migrations/` au 9 déc. 2026 (numéro indiqué). Les migrations font foi sur les colonnes : en cas d'écart, c'est la migration qui a raison.
 > - **Prévu** : aucune migration ne la crée ; la tâche de `docs/PLAN.md` qui la livre est indiquée, par ex. « Prévu (P4-T1) ».
 >
-> Tables **Prévues** (5) : `drafts`, `redirects`,
-> `kb_feedback`, `ai_runs`, `ai_feedback`. Table **existante mais jamais lue ni écrite par le code** : `settings`
+> Tables **Prévues** (2) : `redirects`, `ai_feedback`. L'avis des visiteurs sur un article, un temps prévu sous le nom `kb_feedback`, **Existe** : `article_feedback`. Table **existante mais jamais lue ni écrite par le code** : `settings`
 > (créée par 0001 en avance).
-> L'extension `pg_trgm` **Existe** (migration 0065, P2-T5b, créée par `migrator`, extension de confiance) ; `unaccent` n'est plus prévue (la fonction `search_normalize`, migration 0062, **Existe** et retire les accents ; ADR 0023). Extensions créées : `citext` et `pg_trgm`. Le type `kb_status` **Existe** (0096). Le type `kb_authority` **Existe** (0099). Le type `bulletin_status` **Existe** (0127). Les types `ai_task` et `ai_verdict`
-> sont **Prévus** avec leurs tables. Dans la liste d'effacement RGPD, les lignes sur des tables **Prévues** sont donc aussi **Prévues**.
+> L'extension `pg_trgm` **Existe** (migration 0065, P2-T5b, créée par `migrator`, extension de confiance) ; `unaccent` n'est plus prévue (la fonction `search_normalize`, migration 0062, **Existe** et retire les accents ; ADR 0023). Extensions créées : `citext` et `pg_trgm`. Le type `kb_status` **Existe** (0096). Le type `kb_authority` **Existe** (0099). Le type `bulletin_status` **Existe** (0127). Dans la liste d'effacement RGPD, les lignes sur des tables **Prévues** sont donc aussi **Prévues**.
 
 Règles :
 - Les migrations sont gérées par `sqlx migrate`, numérotées, **jamais modifiées après fusion**. Une évolution suit le schéma *expand → migrate → contract* : 3 migrations, aucune interruption de service.
@@ -71,6 +69,14 @@ CREATE TABLE agents (
   muted_notices text[] NOT NULL DEFAULT '{}'
     CHECK (cardinality(muted_notices) <= 4 AND muted_notices <@ ARRAY['conversation_mentioned',
       'conversation_assigned', 'conversation_reply_failed', 'conversation_sla_warning']),
+  -- P2-T12f2 (0162) : heures calmes, à l'heure du fuseau ; les trois ensemble ou aucune ; 16 h au plus. Le fuseau est vérifié à
+  -- l'enregistrement ; un nom que PostgreSQL ne connaît plus ne retient rien.
+  quiet_from    time,
+  quiet_until   time,
+  quiet_zone    text CHECK (length(quiet_zone) BETWEEN 1 AND 64),
+  -- P2-T12d (0166) : résumé quotidien des mentions et assignations, à cette heure dans ce fuseau ; les deux ou aucune.
+  digest_at     time,
+  digest_zone   text CHECK (length(digest_zone) BETWEEN 1 AND 64),
   -- P5-T3c (0133, G6) : création, clé d'accès ajoutée, code de secours utilisé, rôle changé ou droit en plus coché ;
   -- bloque les gestes du bot à clé d'accès (store::bot_key). N'avance que vers l'avant.
   security_changed_at timestamptz NOT NULL DEFAULT now(),
@@ -163,7 +169,9 @@ CREATE TABLE sessions (
   CHECK (kind = 'full' OR expires_at <= created_at + interval '15 minutes')  -- [DB] migration 0009
 );
 -- Règle d'usage écrite une seule fois : fonction session_usable(session, instant), STABLE, search_path figé, EXECUTE pour
--- app_rw seul (migration 0007) : ni révoquée, ni expirée, moins de 12 h d'inactivité. app_rw ne met à jour que
+-- app_rw seul (migrations 0007 et 0172) : ni révoquée, ni expirée, moins de 12 h d'inactivité et de 7 jours, ou les durées plus
+-- courtes de `service_settings` ; la durée totale se compte depuis `expires_at` (connexion + 7 jours), que garde une session
+-- neuve après ré-authentification. `session_usable_under` : la même règle pour des durées données (confirmation). app_rw ne met à jour que
 -- last_seen_at, revoked_at, reauth_at (0010) et reauth_token_hash (0011). Index des sessions ouvertes par agent. Déclencheur : désactiver un agent révoque ses sessions.
 -- Conservation (`ACCESS_TRACE_KEEP`, tâche `purge_acces`) : une session expirée ou révoquée est supprimée 30 jours après sa fin, sauf la
 -- dernière vue de chaque compte (dernière activité, page « Équipe ») ; une invitation, utilisée ou non, 30 jours après son expiration.
@@ -213,7 +221,7 @@ CREATE TABLE contact_emails (
 CREATE INDEX ON contact_emails (contact_id);        -- 0032 : adresse d'un contact, lue par chaque écran (P2-T20)
 
 -- ===== Boîtes mail connectées =====
--- État : Existe (migration 0002, modifiée par 0012, 0014, 0018, 0020).
+-- État : Existe (migration 0002, modifiée par 0012, 0014, 0018, 0020, 0064, 0156).
 CREATE TABLE mailboxes (
   id            uuid PRIMARY KEY DEFAULT uuidv7(),
   address       citext NOT NULL UNIQUE,           -- ex. support@…
@@ -221,6 +229,9 @@ CREATE TABLE mailboxes (
   imap_host     text NOT NULL, imap_port int NOT NULL CHECK (imap_port BETWEEN 1 AND 65535),
   smtp_host     text NOT NULL, smtp_port int NOT NULL CHECK (smtp_port BETWEEN 1 AND 65535),
   secret_ref    text NOT NULL CHECK (secret_ref ~ '^mailbox-[a-z0-9_-][a-z0-9_.-]{0,55}$'),  -- [DB] nom du secret, jamais le secret ; toujours « mailbox-… » (jamais csrf_key, db_password…), jamais « .. » (0012, = SecretName)
+  smtp_user     text CHECK (smtp_user ~ '^[!-~]{1,255}$'),  -- 0156 (P2-T38a) : identifiant d'un fournisseur d'envoi séparé ; NULL : l'adresse de la boîte
+  smtp_secret_ref text CHECK (smtp_secret_ref ~ '^mailbox-[a-z0-9_-][a-z0-9_.-]{0,55}$'),  -- 0156 : nom du secret d'envoi, même règle que secret_ref ; NULL : secret_ref
+  CHECK ((smtp_user IS NULL AND smtp_secret_ref IS NULL) OR (smtp_user IS NOT NULL AND smtp_secret_ref IS NOT NULL AND smtp_secret_ref <> secret_ref)),  -- [DB] les deux ou aucun, et jamais le secret de la réception : il partirait chez le fournisseur d'envoi
   enabled       boolean NOT NULL DEFAULT true,
   junk_folder   text CHECK (char_length(junk_folder) BETWEEN 1 AND 255 AND junk_folder !~ '[[:cntrl:]]'),  -- dossier des indésirables relevé aussi (découvert par \Junk ou configuré)
   sent_folder   text CHECK (char_length(sent_folder) BETWEEN 1 AND 255 AND sent_folder !~ '[[:cntrl:]]'),  -- dossier « Envoyés » (0018) ; NULL : contrôle du résultat inconnu impossible ; en 'append', dossier que le serveur marque \Sent (EMAIL §4.4)
@@ -370,7 +381,7 @@ CREATE TABLE inbound_copies (
 -- Sert à savoir quand le prochain envoi est dû et à vérifier que le journal porte encore chaque ligne dont l'empreinte
 -- est partie (les 400 plus récentes). Ce n'est qu'un indice : le relevé est sur le même serveur que le journal. La
 -- preuve est dans les emails reçus. Aucune donnée personnelle.
--- État : Existe (migration 0031) ; la tâche qui envoie : Prévu (P2-T18b).
+-- État : Existe (migration 0031) ; la tâche `empreinte_audit` envoie, si `audit_anchor_to` est réglé.
 CREATE TABLE audit_anchors (
   id       uuid PRIMARY KEY DEFAULT uuidv7(),
   seq      bigint NOT NULL CHECK (seq > 0),                       -- numéro de la ligne d'audit
@@ -495,7 +506,7 @@ CREATE TABLE messages (
   language           text,
   raw_blob_sha256    bytea,                       -- email brut dans le stockage objet
   delivery           message_delivery NOT NULL DEFAULT 'none',
-  ai_draft_run_id    uuid,                        -- si une proposition IA a servi de base
+  ai_draft_run_id    uuid,                        -- brouillon de l'IA dont vient le texte (P6-T5b2c, `ai_runs.id`, sans clé étrangère)
   created_at         timestamptz NOT NULL DEFAULT now(),
   -- [DB] une note interne n'est jamais « envoyable »
   CHECK (kind <> 'internal_note' OR delivery = 'none'),
@@ -542,7 +553,7 @@ CREATE TABLE attachments (
   size_bytes      bigint NOT NULL CHECK (size_bytes BETWEEN 0 AND 26214400),  -- limits::MAX_RAW_EMAIL_BYTES = 25 Mio
   -- blob_sha256 n'est pas unique : un même fichier peut être partagé par deux messages. Le blob n'est supprimé que si plus aucune ligne ne le référence.
   scan            scan_status NOT NULL DEFAULT 'pending',  -- `rejected` : format hors de la liste fermée (P1-T7a)
-  expires_at      timestamptz NOT NULL,                    -- réception + 90 jours (limits::ATTACHMENT_RETENTION)
+  expires_at      timestamptz NOT NULL,                    -- `attachment_expiry` : réception + durée réglée (90 jours sans réglage) ; `infinity` : jamais (0171)
   purged_at       timestamptz,                             -- contenu supprimé ; nom et taille restent (« pièce jointe expirée »)
   rendered_sha256 bytea CHECK (length(rendered_sha256) = 32),  -- copie PNG reconstruite d'une image (P1-T7b2b) ; NULL après la purge
   render_attempts smallint NOT NULL DEFAULT 0,                 -- requêtes prises sans réponse, ou contenu absent ou abîmé ; `error` à limits::RENDER_MAX_ATTEMPTS
@@ -726,10 +737,11 @@ CREATE TABLE note_mentions (
 
 CREATE TYPE presence_kind AS ENUM ('viewing','composing');
 -- État : Existe (migration 0054, P1-T21f2, ADR 0022). Réglages de l'équipe : une ligne unique. app_rw : SELECT, et UPDATE
--- de `responses_source_lang` seulement (qui gère les réponses partagées, `store::responses::set_team_source_lang`).
+-- de `responses_source_lang` et `responses_unknown_lang` seulement (qui gère les réponses partagées, `store::responses`).
 CREATE TABLE team_settings (
   singleton             boolean PRIMARY KEY DEFAULT true CHECK (singleton),
-  responses_source_lang text NOT NULL DEFAULT 'fr'   -- langue proposée pour l'original des nouvelles réponses
+  responses_source_lang text NOT NULL DEFAULT 'fr',  -- langue proposée pour l'original des nouvelles réponses
+  responses_unknown_lang text NOT NULL DEFAULT 'en'  -- migration 0164 : proposée si la langue de la demande est inconnue, et langue de l'email dans ce cas (0167)
 );
 
 -- État : Existe (migration 0110, P2-T8a, `store::service_settings`). Réglages changés depuis l'application : une ligne unique,
@@ -746,6 +758,40 @@ CREATE TABLE service_settings (
   auto_close_hours   integer,                        -- 0 : jamais ; sinon 168 à 8 760
   raw_days           integer,                        -- 0 : jamais ; sinon 45 à 3 650
   sent_file_days     integer,                        -- 0 : jamais ; sinon 90 à 3 650
+  -- Même groupe et même version, mais toujours une valeur (migration 0171, P2-T40b). Changer `received_file_days` recalcule
+  -- `attachments.expires_at` des pièces encore là (déclencheur ; un second refuse à app_rw toute autre valeur dans cette colonne).
+  received_file_days      integer NOT NULL DEFAULT 90,   -- jours après la réception ; 0 : jamais ; sinon 30 à 3 650
+  bot_list_email_months   integer NOT NULL DEFAULT 24,   -- email laissé avec une idée, 1 à 120
+  bot_list_settled_months integer NOT NULL DEFAULT 36,   -- idée faite ou écartée, 1 à 120
+  bot_report_days         integer NOT NULL DEFAULT 366,  -- signalement traité du bot, 30 à 3 650
+  article_feedback_days   integer NOT NULL DEFAULT 180,  -- avis sur un article, 30 à 3 650
+  bot_review_days    integer,                        -- 0 : jamais ; sinon 7 à 366 (migration 0160) ; NULL : 30
+  -- Rappels et seuils (migration 0165, P2-T40a), avec leur propre version. Toujours une valeur.
+  reminders_version     bigint NOT NULL DEFAULT 0,
+  sla_soon_hours        integer NOT NULL DEFAULT 4,    -- « bientôt en retard », 1 à 168
+  article_review_days   integer NOT NULL DEFAULT 182,  -- 0 : jamais ; sinon 30 à 1 096
+  answer_review_days    integer NOT NULL DEFAULT 182,  -- réponses types citées par le bot ; mêmes bornes
+  translation_late_days integer NOT NULL DEFAULT 14,   -- traduction du bot dite très en retard, 1 à 366
+  notice_keep_hours     integer NOT NULL DEFAULT 0,    -- abandon d'un avis de demande pas parti (0170) ; 0 : jamais ; sinon 24 à 8 760
+  -- Fuseau de l'organisation (migration 0169, P2-T40a), avec sa propre version : nom IANA, vérifié à l'enregistrement.
+  zone_version       bigint NOT NULL DEFAULT 0,
+  time_zone          text NOT NULL DEFAULT 'UTC',
+  -- Durées de « Mettre en pause », en heures (migration 0168, P2-T40a), avec leur propre version. Toujours une valeur.
+  pauses_version     bigint NOT NULL DEFAULT 0,
+  pause_usual_hours  integer NOT NULL DEFAULT 24,    -- touche z, 1 à 2 160
+  pause_2_hours      integer NOT NULL DEFAULT 1,     -- 0 : pas proposée ; sinon 1 à 2 160, comme les trois suivantes
+  pause_3_hours      integer NOT NULL DEFAULT 4,
+  pause_4_hours      integer NOT NULL DEFAULT 72,
+  pause_5_hours      integer NOT NULL DEFAULT 168,
+  -- Brouillons de l'IA (migration 0163, P6-T5b2b), avec leur propre version. Éteints au départ.
+  ai_version         bigint NOT NULL DEFAULT 0,
+  ai_on              boolean NOT NULL DEFAULT false,
+  ai_calls_a_day     integer NOT NULL DEFAULT 100,   -- appels au modèle par jour UTC, 2 à 2 000 (un brouillon : 2 ou 3)
+  ai_fresh_days      integer NOT NULL DEFAULT 365,   -- âge d'une fiche encore utilisée ; 0 : sans limite ; sinon 30 à 3 650
+  -- Durée des connexions (migration 0172, P2-T40c), avec sa propre version. Le maximum est la règle du service.
+  signed_in_version    bigint NOT NULL DEFAULT 0,
+  signed_in_idle_hours integer NOT NULL DEFAULT 12,    -- 1 à 12
+  signed_in_max_days   integer NOT NULL DEFAULT 7,     -- 1 à 7
   -- Signature des réponses (migration 0120, P2-T32b), dans le quotidien mais avec sa propre version. Domaine
   -- `signature_text` : 1 à 300 caractères, 4 lignes au plus, ni ligne vide ni espace aux bords, ni contrôle (hors saut de
   -- ligne) ni marque bidirectionnelle. NULL : le nom de l'outil. Au journal : le nom du réglage, jamais le texte.
@@ -765,6 +811,12 @@ CREATE TABLE service_settings (
   form_sites         text[] NOT NULL DEFAULT '{}',   -- origines, 20 au plus, sans joker (elles vont dans une CSP)
   form_disposable    text[] NOT NULL DEFAULT '{}',   -- domaines, 10 000 au plus
   form_mailbox       uuid REFERENCES mailboxes (id), -- envoie l'accusé et les réponses
+  -- Ce que l'outil envoie (migration 0158, P2-T37b). Version 0 : jamais enregistré, la configuration du serveur vaut.
+  -- Journal : `mail_sending` et `mail_canary`, état avant et après.
+  mail_version       bigint NOT NULL DEFAULT 0,
+  mail_sending       text,                           -- off, replies ou replies_acks ; NULL avec la version 0
+  mail_canary        boolean NOT NULL DEFAULT false,
+  mail_origin        text,                           -- adresse publique où c'est décidé ; ailleurs, rien ne part
   routing_on         boolean NOT NULL DEFAULT true,  -- répartition des nouvelles demandes (migration 0121, P1-T13d)
   -- Association (migration 0122, P2-T34), imprimée dans la politique publique ; entière ou NULL, avec sa propre version.
   -- Domaine `organisation_line` : 1 à 120 caractères, une ligne, mêmes refus que `signature_text`. Journal : jamais le texte.
@@ -776,7 +828,7 @@ CREATE TABLE service_settings (
   org_mail_host      organisation_line,
   org_backup_days    integer,                        -- 1 à 3 650
   org_outside_eu     boolean,
-  privacy_updated_at timestamptz,                    -- dernier changement de l'association ou d'une durée de conservation
+  privacy_updated_at timestamptz,                    -- dernier changement de l'association, d'une durée de conservation, ou de l'IA (allumée, éteinte)
   -- Protections de la mise en ligne du bot (migration 0153, P5-T17, `store::bot_rules`), avec leur propre version.
   bot_version            bigint NOT NULL DEFAULT 0,
   bot_lockout_hours      integer,                    -- 1 à 168 ; NULL avec le suivant : 24 et le réglage du serveur
@@ -845,20 +897,21 @@ CREATE TABLE outbox (
   send_error       text CHECK (send_error ~ '^(smtp_permanent|smtp_transient|network|tls|unknown_result|no_recipient|compose_failed|attachment_missing|attachment_unavailable|imap_auth|folder_missing|copy_failed)(:[245][0-9]{2})?$'),
                    -- P1-T9a (0016, remplace last_error) : code catégorisé et code SMTP seulement ; une réponse SMTP brute peut citer l'adresse du destinataire
   sent_at          timestamptz,
-  cancelled_at     timestamptz,                   -- notify_agent (P5-T14e1a) : annonce abandonnée, pas partie 24 h après le changement (NOTICE_MAX_AGE)
+  cancelled_at     timestamptz,                   -- notify_agent (P5-T14e1a) : annonce abandonnée, pas partie dans le délai réglé (avis de demande : notice_keep_hours, jamais sans réglage) ou vieille de 24 h avant la toute première annonce partie (NOTICE_MAX_AGE ; rappel de relecture : toujours), devenue inutile, ou réunie dans un résumé (P2-T12d)
   dead_at          timestamptz,
   held_at          timestamptz,                   -- 0064 (P2-T10a) : réponse retenue par la marche parallèle ; [DB] outbox_held_check : held_at = cancelled_at, jamais sent_at ni dead_at (arrêtée sans envoi, jamais reprise) ; [DB] déclencheur outbox_frozen_columns : une fois posé, ni held_at ni cancelled_at ne changent, même pour app_rw
   settle_checks    smallint NOT NULL DEFAULT 0 CHECK (settle_checks BETWEEN 0 AND 3),  -- 0018 : contrôles d'« Envoyés » déjà faits après un unknown_result (limits::SETTLE_CHECK_DELAYS_SECS)
   recipient        text CHECK (recipient IS NULL OR (length(recipient) <= 254 AND recipient ~ '^[^@[:space:][:cntrl:]<>]+@[^@[:space:][:cntrl:]<>]+$')),
   signatures       text[],                        -- (0120) signatures fr, ar, en figées à la mise en file d'un send_email ; ne changent plus
   tool_name        text,                          -- (0154) nom de l'outil figé avec elles ; NULL : celui d'origine
+  language         text CHECK (language ~ '^[a-z]{2,3}$'),  -- (0167) langue de l'email, figée avec elles : celle de la demande, sinon `team_settings.responses_unknown_lang` ; NULL : ligne d'avant ou autre genre
                    -- 0026 (G4) : destinataire figé à la mise en file (adresse du contact à cet instant), recopié par un renvoi ; NULL seulement pour les lignes d'avant 0026 et les autres genres (l'envoi retombe alors sur recipient::primary ; repli à retirer une version plus tard). Déclencheur outbox_frozen_columns : genre, message_id et recipient ne changent plus une fois écrits, et recipient ne revient jamais à NULL. Donnée personnelle
   lease_until      timestamptz,                   -- 0024 : bail d'envoi, posé à la réservation, retiré quand une issue est inscrite ; échu sans issue = fin en unknown_result, jamais de renvoi automatique
   created_at       timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX ON outbox (next_attempt_at) WHERE sent_at IS NULL AND cancelled_at IS NULL AND dead_at IS NULL;
 -- notify_agent (annonces, EMAIL §4.5) : payload = {template, agent_id (qui lit), about (compte concerné, absent pour le bot), at_us (instant du
--- changement, absent hors équipe), conversation (numéro de la demande, mention et assignation, P1-T10c), risks et languages (codes, nouvelle version du bot, P5-T3b4c)}, jamais d'adresse, de nom ni de texte ; l'adresse et la langue sont relues dans agents à l'envoi (store::notices).
+-- changement, absent hors équipe), conversation (numéro de la demande, mention et assignation, P1-T10c), risks et languages (codes, nouvelle version du bot, P5-T3b4c), mentioned, assigned et more (numéros du résumé, P2-T12d)}, jamais d'adresse, de nom ni de texte ; l'adresse et la langue sont relues dans agents à l'envoi (store::notices).
 CREATE INDEX ON outbox (message_id);                -- 0025
 CREATE INDEX outbox_acks ON outbox (created_at) WHERE kind = 'ack_email';   -- 0101
 
@@ -1025,12 +1078,14 @@ CREATE UNIQUE INDEX messages_one_bulletin_reply ON messages (bulletin_id, conver
 --                 no_answer, translation), lang (avec « translation » seulement), comment (≤ 500), author_id, created_at ; outcome
 --                 (fixed, up_to_date, duplicate, intended), settled_by, settled_at, écrits ensemble une seule fois [DOM]. Unique par bloc,
 --                 auteur, motif et langue tant qu'il est ouvert. [DOM] 200 ouverts au plus, dont 50 par auteur. Conservation (`bot_reports::purge`, tâche
---                 `purge_acces`) : supprimé 366 jours après la suite donnée. app_ro : aucun droit.
+--                 `purge_acces`) : supprimé après la durée réglée (366 jours après la suite donnée, sans réglage). app_ro : aucun droit.
 -- 0151 (P5-T8a, `store::bot_stats`) : bot_stats_daily, chiffres anonymes du bot : (day en UTC, version → bot_versions, lang, channel (site,
 --                 app), block, event (shown, next, solved, team, listed)) PK, count. Aucune autre colonne sans revoir la politique de
 --                 confidentialité. [DOM] 5 000 au plus par ligne. Conservation (`bot_stats::purge`, tâche `purge_acces`) : 757 jours.
 --                 app_rw : SELECT, INSERT, DELETE, UPDATE (count). app_ro : aucun droit. Lue par `bot_stats::figures` (P5-T8b1), avec
 --                 les imports du journal d'audit : ceux-ci séparent les numérotations des blocs.
+-- 0160 (P5-T8b3b, `store::bot_reviews`) : bot_reviews, revues du bot : id, reviewer_id → agents, reviewed_at. [DOM] Une par heure au plus.
+--                 app_rw : SELECT, INSERT. app_ro : aucun droit. L'intervalle : `service_settings.bot_review_days`.
 -- 0149 (P5-T7, `store::bot_layout`) : bot_layout, blocs déplacés à la main dans le dessin des changements en attente : block (numéro)
 --                 PK, x, y (écart avec la place calculée, pixels, sens de lecture ; ±20 000, pas tous deux nuls). Sans ligne : place
 --                 calculée. Hors empreinte, révision et journal. Lignes de blocs retirés gardées pour « Annuler », ôtées au-delà de
@@ -1046,11 +1101,11 @@ CREATE UNIQUE INDEX messages_one_bulletin_reply ON messages (bulletin_id, conver
 -- article_feedback : id bigint croissant, (article_id, version_number) → article_versions (la version en ligne à l'envoi),
 --                    locale, useful, comment (≤ 500, facultatif), created_at. Ni IP, ni empreinte, ni navigateur, ni référent.
 --                    app_rw : SELECT, INSERT, DELETE, jamais UPDATE. app_ro : aucun droit.
--- [DOM] 100 000 avis au plus (le plus ancien part à l'envoi suivant) ; effacés après 180 jours par la purge des traces
+-- [DOM] 100 000 avis au plus (le plus ancien part à l'envoi suivant) ; effacés après la durée réglée (180 jours sans réglage) par la purge des traces
 -- d'accès, 1 000 par passage d'une heure.
 -- Le commentaire est en clair, comme les notes et les messages (pas de chiffrement par colonne). Il peut contenir un nom ou
 -- une adresse : il n'entre dans aucun journal, mais l'effacement d'une personne (P2-T8b) ne le retrouve pas, rien ne le
--- reliant à un contact. D'où la durée de 180 jours. L'export d'un contact ne le contient pas non plus.
+-- reliant à un contact. D'où une durée courte sans réglage. L'export d'un contact ne le contient pas non plus.
 
 -- ===== Widget =====
 -- État : Existe (migration 0097, P3-T1a). Défis de preuve de travail déjà utilisés : la clé primaire garantit l'usage
@@ -1088,26 +1143,18 @@ CREATE TABLE tracking_tokens (
 );
 
 -- ===== IA =====
-CREATE TYPE ai_task AS ENUM ('answer','draft','summary','translate','tags','judge');
-CREATE TYPE ai_verdict AS ENUM ('answered','abstained','blocked','error');
--- État : Prévu (P6-T1). Aucune migration ne la crée.
-CREATE TABLE ai_runs (
-  id               uuid PRIMARY KEY DEFAULT uuidv7(),
-  task             ai_task NOT NULL,
-  conversation_id  uuid REFERENCES conversations(id) ON DELETE SET NULL,
-  provider         text NOT NULL, model text NOT NULL,
-  prompt_version   text NOT NULL,                 -- hash du gabarit
-  source_ids       uuid[] NOT NULL DEFAULT '{}',  -- articles/bulletins fournis
-  cited_ids        uuid[] NOT NULL DEFAULT '{}',
-  input_tokens     int NOT NULL, cached_tokens int NOT NULL DEFAULT 0, output_tokens int NOT NULL,
-  cost_microusd    bigint NOT NULL,
-  verdict          ai_verdict NOT NULL,
-  block_reasons    text[] NOT NULL DEFAULT '{}',
-  shadow           boolean NOT NULL DEFAULT false,
-  output_redacted  jsonb,                         -- sortie, sans données personnelles
-  latency_ms       int NOT NULL,
-  at               timestamptz NOT NULL DEFAULT now()
-);
+-- État : Existe (migration 0161, P6-T5b2, `store::ai_runs`), demandé depuis la page d'une demande, pris par la tâche `brouillons_ia` :
+-- ai_runs : un passage de l'IA, demandé par un agent ; aussi sa file d'attente. id, conversation_id, message_id (message reçu lu),
+--           requested_by → agents, requested_at, lang (langue de la réponse), started_at, finished_at, calls, input_used,
+--           output_used (le pire au départ, puis la dépense réelle : leur somme du jour UTC est le budget dépensé), model, rules_version,
+--           question_cut ; à la fin, soit proposal (answer, question), soit reason (liste fermée `domain::ai_run::Reason`). Aucun texte.
+--           [DB] un seul passage pas fini par demande. [DOM] 20 pas finis au plus en tout, un seul fait à la fois.
+-- ai_drafts : run_id PK, body : le texte proposé, valeurs du contact remises, comme un brouillon d'agent.
+-- ai_run_sources : (run_id, place) PK, kind (response, article, bulletin), source_id, version et section d'un article, title : fiches
+--           citées. Sans clé étrangère : la trace reste si la fiche disparaît.
+--           Conservation (`ai_runs::purge`, tâche `purge_brouillons`) : texte 30 jours (`DRAFT_KEEP`), passage jamais fini un jour, trace
+--           12 mois. app_ro : aucun droit.
+-- Une autre fonction de l'IA (résumé, traduction) ajoutera sa colonne `task` avec son code.
 -- État : Prévu (P6-T5). Aucune migration ne la crée.
 CREATE TABLE ai_feedback (ai_run_id uuid REFERENCES ai_runs(id) ON DELETE CASCADE,
                           by_agent uuid REFERENCES agents(id), by_contact boolean NOT NULL DEFAULT false,
@@ -1202,7 +1249,7 @@ Jamais dans l'export : notes internes (celles des demandes et `contacts.notes`),
 
 ## Export complet de portabilité (SPEC F-GDPR-3)
 
-**Existe en partie (P2-T13a, T13b, T13d1)** : `store::full_export::export` (capacité `CanExportEverything`, D21) ; rien ne l'appelle encore, l'écran et sa tâche de fond viennent avec T13d2. Le dossier (0700,
+**Existe (P2-T13a, T13b, T13d)** : `store::full_export::export` (capacité `CanExportEverything`, D21), lancé depuis `/admin/export` et fait par la tâche `copie_complete`. Le dossier (0700,
 fichiers 0600) paraît entier sous son nom, après la ligne d'audit `data.exported` (auteur et nombres), ou pas du tout ; si une personne est effacée pendant la copie, l'export est refusé.
 Si le renommage final échoue, la ligne d'audit reste sans dossier. Format `full-export-v1` :
 - `<table>.jsonl` : une ligne JSON par ligne de la table (`to_jsonb` de PostgreSQL : `bytea` en `\x…`, dates ISO 8601), colonnes calculées comprises ;
@@ -1220,7 +1267,7 @@ d'accès liées au domaine, relevé d'empreintes du journal d'audit (`audit_anch
 contient tout : notes internes, brouillons, noms des agents. Comme une sauvegarde, il garde
 les données de qui serait effacé après lui : la copie du serveur est donc supprimée dès qu'une personne est effacée ou qu'une version du bot est caviardée.
 
-**Copies demandées (existe sans écran, P2-T13d1)** : table `full_exports` (migration 0159, `store::full_copies`), une ligne par demande : `status` (`running`, `ready`, `failed`, `removed`), auteur, dates,
+**Copies demandées (existe, P2-T13d)** : table `full_exports` (migration 0159, `store::full_copies`), une ligne par demande : `status` (`running`, `ready`, `failed`, `removed`), auteur, dates,
 `failure` ou `removal` (listes fermées), et pour une copie faite `files`, `missing`, `bytes`, `audit_rows`, `erasures` (personnes effacées et versions du bot caviardées quand elle a été lue). Une seule `running` ou `ready` à la fois
 (index `full_exports_one`). La ligne dit l'état, elle ne lance rien : la demande va à la tâche par la mémoire, avec la capacité du propriétaire. La copie est le dossier `<blob_dir>/exports/<id>`.
 Audit : `data.export.requested`, `data.exported` (nombres), `data.export.removed` (raison). La table n'est pas dans l'export.
@@ -1277,11 +1324,13 @@ l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse
 | `tracking_tokens` | **Fait (0104)** : révoqués, dans la transaction qui marque le contact effacé (empreinte seule en base, aucune donnée personnelle) |
 | `bot_answers` | **Fait (0142)** : lignes de ses conversations supprimées, dans la transaction qui marque le contact effacé ; aucune ligne neuve ensuite |
 | `bot_list_entries`, `bot_list_answers` | **Fait (0145)** : toute entrée dont une réponse « email » est une adresse du contact, y compris celle qu'annonçaient ses emails sans être sur sa fiche, supprimée en entier dans la transaction qui marque le contact effacé (même règle qu'ailleurs pour une adresse annoncée qui est celle d'une autre fiche : elle reste) ; et l'entrée dont une demande du contact est née (0147), même si son email a déjà été purgé. Une adresse ou un nom écrits dans un texte libre ne se retrouvent pas seuls : recherche par un administrateur (P5-T16c). Sans contact, ni l'effacement ni l'export d'une fiche ne la trouvent : une entrée se cherche par son email et se supprime à la main (P5-T16c) ; restaurer une sauvegarde d'avant la ferait revenir |
-| `ai_runs`, `ai_feedback` | `output_redacted` et `comment` à NULL pour les conversations du contact |
+| `ai_runs`, `ai_drafts`, `ai_run_sources` | **Fait (0161)** : passages de ses demandes, et ceux qui répondent à un de ses messages dans la demande d'un autre, supprimés avec leur texte dans la transaction qui marque le contact effacé ; aucun neuf ensuite |
+| `ai_feedback` | `comment` à NULL pour les conversations du contact |
 | `kb_feedback` | non concerné (anonyme) |
 | `bot_layout` | non concerné : place des blocs du bot dans le dessin, sans lien avec une personne |
 | `bot_stats_daily` | non concerné : des nombres par jour, sans lien avec une personne |
-| `bot_reports` | non concerné : textes de l'équipe sur le bot, sans lien avec un contact (règle d'écriture dite sous le champ, aucun contrôle automatique) ; supprimés un an après la suite donnée |
+| `bot_reports` | non concerné : textes de l'équipe sur le bot, sans lien avec un contact (règle d'écriture dite sous le champ, aucun contrôle automatique) ; supprimés après la durée réglée (366 jours après la suite donnée, sans réglage) |
+| `bot_reviews` | non concerné : un membre de l'équipe et une date, sans lien avec un contact |
 | `articles`, `article_versions` | non concernés : textes de l'équipe, sans donnée d'un contact (règle d'écriture, aucun contrôle automatique) |
 | `inbound_emails` | **Fait (0027 pour l'exploitation, 0091 pour l'application ; `inbound_outcomes.sender_sha256` de ses adresses remis à NULL)** : ligne gardée (aucune donnée personnelle, elle empêche de ressusciter l'email à une relecture de la boîte) et marquée dans `inbound_purges`. Bruts retrouvés : ceux des conversations du contact, ceux des messages qu'il a écrits ailleurs, et ceux (refusés, doublons, en échec) dont l'expéditeur a l'une de ses adresses (`sender_sha256`). Lancée application arrêtée, refus tant qu'un brut attend son traitement ; par l'application, refus tant qu'un email attend dans une boîte activée, quelle qu'elle soit (sauf rejeu de la liste : seulement les boîtes de ses demandes), et un email purgé pendant son traitement ne crée rien. Limites : un brut dont le `From` ou le fichier était illisible au traitement, un brut mis en échec sans être relu (P1-T18c), ou venu d'une adresse retirée de la fiche, ne se retrouve pas par l'adresse |
 | Boîte IMAP (P2-T8b1-suite) | **Fait en partie (0094)** : l'empreinte de chaque brut purgé est gardée (`erased_raws`) et copiée dans la liste hors base ; un email de même empreinte relu dans la boîte est purgé dès son enregistrement, sorti de la file `inbound_queue` et jamais traité (`ac_p2_t8b_erasure_imap_mailbox`, `ac_p2_t8b_erased_raw_leaves_the_queue`), ou au passage suivant si l'empreinte arrive après lui (`ac_p2_t8b_fingerprint_after_email_swept`). La relève et le traitement attendent le premier passage de la tâche `effacement`. Email déjà traité : son message n'est pas effacé d'office, `/tasksz` rend `efface_revenu`. Les emails restent **dans la boîte** : les supprimer à la main (OPERATIONS §3) |

@@ -9,8 +9,8 @@
 <h1>{{ tr.msg("bot-todo-title") }}</h1>
 </div>
 </header>
-{%- if done %}
-<p role="status" tabindex="-1" autofocus>{{ tr.msg("bot-todo-done") }}</p>
+{%- if let Some(key) = done %}
+<p role="status" tabindex="-1" autofocus>{{ tr.msg(key) }}</p>
 {%- endif %}
 {%- if let Some(key) = error %}
 <p role="alert" class="form-error" tabindex="-1" autofocus>{{ tr.msg(key) }}</p>
@@ -49,6 +49,23 @@
 {%- endfor %}
 </ul>
 {%- endif %}
+{%- if !look.is_empty() || unread.is_some() %}
+<h2>{{ tr.msg("bot-todo-look") }}</h2>
+{%- endif %}
+{%- if let Some(key) = unread %}
+<p>{{ tr.msg(key) }}</p>
+{%- endif %}
+{%- if !look.is_empty() %}
+<p class="hint">{{ tr.msg("bot-todo-look-help") }} <a href="/bot/figures?weeks=4">{{ tr.msg("figures-title") }}</a></p>
+<ul class="cles signalements" role="list">
+{%- for r in look %}
+<li><div>
+{% include "bot_report_block.html" %}
+<p class="hint">{{ r.why }}</p>
+</div></li>
+{%- endfor %}
+</ul>
+{%- endif %}
 {%- if due.unchecked %}
 <p>{{ tr.msg("bot-todo-unchecked") }}</p>
 {%- endif %}
@@ -75,7 +92,7 @@
 {%- endif %}
 {%- if !due.stale.is_empty() %}
 <h2>{{ tr.msg("bot-todo-stale") }}</h2>
-<p class="hint">{{ tr.msg("bot-todo-stale-help") }}</p>
+<p class="hint">{{ tr.with("bot-todo-stale-help", due.stale_after.as_str()) }}</p>
 <ul class="cles signalements" role="list">
 {%- for a in due.stale %}
 <li><div>
@@ -100,5 +117,20 @@
 </div></li>
 {%- endfor %}
 </ul>
+{%- endif %}
+{%- if let Some(r) = review %}
+<h2 id="revue">{{ tr.msg("bot-review-title") }}</h2>
+{% if !r.says.is_empty() %}<p>{{ r.says }}{% if let Some(key) = r.late %} <span class="mark">{{ tr.msg(key) }}</span>{% endif %}</p>{% endif %}
+{%- if let Some((day, by)) = r.last %}
+<p class="hint">{{ tr.with("bot-review-last", day.as_str()) }} {{ tr.msg("bot-todo-outcome-by") }} <bdi>{{ by }}</bdi></p>
+{%- else %}
+<p class="hint">{{ tr.msg("bot-review-first") }}</p>
+{%- endif %}
+{%- if edits %}
+<p class="hint">{{ tr.msg("bot-review-help") }}</p>
+<form action="/bot/todo/review" method="post" hx-post="/bot/todo/review" hx-sync="this:drop">
+<button class="button-neutral">{{ tr.msg("bot-review-done") }}</button>
+</form>
+{%- endif %}
 {%- endif %}
 {% endblock %}

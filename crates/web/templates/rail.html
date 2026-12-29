@@ -8,14 +8,19 @@
 <li><a id="view-{{ v.name }}" class="rail-lien" href="/inbox?view={{ v.name }}"{% if let Some(here) = v.here %} aria-current="{{ here }}"{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#view-{{ v.name }}"/></svg>{{ tr.msg(v.label) }}{% if let Some(count) = v.count %} <span class="count">{{ count }}</span>{% endif %}</a></li>
 {%- endfor %}
 </ul>
+</nav>
+{#- Au téléphone (P2-T12b), tout ce qui suit s'ouvre par ce bouton, sans script ; ailleurs, il est caché et `#rail-plus` n'a pas de cadre. #}
+<button type="button" id="rail-menu" class="rail-lien" popovertarget="rail-plus">{% if nav.away() %}<span class="rail-menu-absent">{{ tr.msg("away-mark") }}</span>{% else %}<svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#list"/></svg>{% endif %}{{ tr.msg("rail-menu") }}</button>
+<div id="rail-plus" popover>
 {%- if !nav.tools.is_empty() %}
+<nav aria-label='{{ tr.msg("rail-pages") }}'>
 <ul class="rail-pages" role="list">
 {%- for (href, label, icon) in nav.tools %}
 <li><a class="rail-lien" href="{{ href }}"{% if *href == nav.here %} aria-current="true"{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ icon }}"/></svg>{{ tr.msg(label) }}</a></li>
 {%- endfor %}
 </ul>
-{%- endif %}
 </nav>
+{%- endif %}
 <div class="rail-pied">
 {%- if nav.settings %}
 <nav aria-label='{{ tr.msg("rail-settings") }}'><a id="reglages" class="rail-lien" href="/admin"{% if let Some(here) = nav.in_settings() %} aria-current="{{ here }}"{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#settings"/></svg>{{ tr.msg("rail-settings") }}</a></nav>
@@ -42,5 +47,6 @@
 <form hx-post="/logout" hx-sync="this:drop"><button class="button-link">{{ tr.msg("profile-logout") }}</button></form>
 </div>
 </details>
+</div>
 </div>
 </div>

@@ -65,6 +65,12 @@ rester utilisable et ne jamais déborder sur un téléphone.
   saisie, se rattrape par Ctrl Z. L'insertion est annoncée (« Réponse proposée : Modifier ou Écarter »).
   Avec le focus dans le champ, un anneau lapis s'ajoute. « Envoyer » reste le seul bouton
   plein, et reste un geste de la personne.
+- Brouillon de l'IA (P6-T5b2c) : « Demander à l'IA » (bouton sans trait) suit « Réponse type » dans la barre du champ, et n'existe que si l'IA est
+  allumée. L'attente, la panne ou la raison de ne rien proposer tiennent sur une ligne au-dessus du champ (`role="status"`), mise à jour sans recharger.
+  La proposition est un bloc replié ou ouvert, au trait pointillé lapis : texte mis en forme (30 % de la hauteur, puis il défile), fiches citées, et en
+  couleur de prudence ce que l'IA n'a pas lu. « Insérer dans la réponse » (bouton à trait) l'ajoute au champ comme une réponse type.
+- Réglages de l'IA (`/admin/ai`, P6-T5b2d) : une case, deux nombres avec leurs bornes, puis « Ce que l'IA connaît » en phrases comptées, chacune avec
+  le geste qui la corrige. Aucun bouton plein : rien n'est enregistré avant la page de confirmation (avant, après, ce qui change pour les personnes).
 - Champ d'ordre (P1-T21d2, CIBLE §7 et §9) : au-dessus de la réponse, un champ à trait (lapis au focus), caché depuis P1-T22b tant que
   la voix n'existe pas ; la commande « Dire un ordre » de la palette le montre, Échap le cache. Entrée envoie la
   phrase au serveur, qui dit ce qu'il a compris ; la ligne d'état dessous (`role="status"`) l'annonce. Un geste qui change
@@ -101,6 +107,10 @@ rester utilisable et ne jamais déborder sur un téléphone.
   nombres. Bouton en tête de la navigation ou touche `[` (qui suit le réglage des touches seules). Le dernier choix est gardé
   sur l'appareil (`localStorage`, clé `waqf.volet`). Sous 48 rem, la navigation passe en haut et la liste occupe l'écran ;
   sur une demande, elle s'ouvre par le bouton et le choix n'est pas gardé.
+- Navigation au téléphone (P2-T12b, sous 48 rem) : une seule ligne de 56 px, dès 320 px de large : le bouton de la liste (sur une
+  demande), les quatre vues et « Menu ». « Menu » ouvre dessous, sur fond de papier, les pages, les réglages, les commandes,
+  l'aide et le profil, chacun avec son mot, en lignes de 44 px. Il porte la marque de l'endroit quand la page ouverte y est rangée,
+  et « En absence » à la place de son icône. Échap ou un clic à côté le ferme (`popover` du navigateur : il s'ouvre sans script).
 - Une ligne : initiales (décor), nom, âge, objet, début du dernier message, puis en mots ce qui sort de l'ordinaire :
   « Priorité urgente » ou « haute », en retard, expéditeur non vérifié, « Mon brouillon ». Le statut n'y est pas répété : la
   vue le dit déjà (sauf dans Mentions, qui mélange les statuts).
@@ -325,7 +335,7 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   reconnexion du même agent. Si la demande a changé depuis le brouillon repris, un avertissement le dit tant que
   le texte n'est pas retouché. Un champ vidé moins de 5 s avant un rechargement peut laisser revenir l'ancien brouillon. Après un refus de session ou de jeton, l'enregistrement s'arrête jusqu'au rechargement.
 - Mettre en pause (P1-T20) : le bouton ouvre un menu « Mettre en pause pendant » 1 heure,
-  4 heures, 1 jour, 3 jours, 1 semaine ; `z` met en pause un jour. L'heure de reprise s'écrit dans l'état, en tête.
+  4 heures, 1 jour, 3 jours, 1 semaine, ou les durées réglées par l'organisation (P2-T40a) ; `z` prend l'habituelle (un jour). L'heure de reprise s'écrit dans l'état, en tête.
   Les demandes en pause ont leur vue « En pause » (lune).
 - Chaque fait une fois (P1-T20, revu par P1-T22b) : le statut est dans l'en-tête, le numéro et les étiquettes dans le panneau ; le destinataire
   est une ligne fine « À adresse » au-dessus du champ ; « adresse non confirmée » est un badge à côté du nom du contact,
@@ -388,6 +398,10 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   script). Un seul bouton « ••• », à côté de la bulle (P1-T23), ouvre l'email d'origine : la version HTML isolée,
   puis, plié dessous, le texte brut retiré (signature et message cité, jamais mis en forme) ; ce texte seul s'il n'y a pas de HTML. Il a
   un fond quand du texte est caché. Une image montrée sous le message n'a plus sa marque « [image: nom] » dans le texte.
+- Email mis en page (P1-T23c) : lu dans la bulle comme un message ordinaire, titres en gras ; après le libellé d'un lien, le site où il mène,
+  plus petit et seul cliquable. L'original, sous « ••• », s'ouvre dans un cadre plus haut (35 rem au plus, moins sur un écran bas).
+- Original ouvert (P1-T23e) : il prend la place de la bulle, « ••• » reste à côté pour revenir. Le fil défile juste assez pour le montrer (son début, s'il est
+  plus haut que la zone de lecture) ; le texte brut et le message cité, dépliés sous l'original, ou sous la bulle quand il n'y a pas de HTML, aussi.
 - Icônes : au trait, dans un seul fichier `waqf-icons.svg` servi par l'application et appelé par `<use href>`. Ce
   fichier ne contient ni script, ni style, ni adresse externe. Une icône accompagne un texte ; un bouton réduit à une
   icône (28 px) porte toujours un nom accessible (`aria-label`) et une infobulle. Jamais d'emoji comme repère.

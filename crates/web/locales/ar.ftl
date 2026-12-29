@@ -16,7 +16,7 @@ offline-title = لا يوجد اتصال
 offline-why = لا توجد شبكة على هذا الجهاز، أو أن الخادم لا يستجيب. تحقق من اتصالك ثم أعد المحاولة.
 offline-retry = إعادة المحاولة
 invitation-title = دعوة
-invitation-for = إنشاء حساب الوكيل الخاص بك للعنوان
+invitation-for = إنشاء حسابك كموظف دعم للعنوان
 invitation-name = اسمك الظاهر
 invitation-button = إنشاء مفتاح المرور
 invitation-done = تم حفظ مفتاح المرور الخاص بك.
@@ -77,6 +77,22 @@ notices-save = حفظ خياراتي
 notices-saved = تم حفظ اختيارك.
 notices-viewer = صلاحيتك للقراءة فقط: لا تصلك أي رسائل تنبيه عن الطلبات.
 notices-security = تنبيهات أمان الحساب (تسجيل الدخول، المفاتيح، الأدوار، الفريق) لا يمكن إيقافها: تُرسل دائمًا.
+schedule-title = متى تصلك هذه التنبيهات
+quiet-on = ساعات الهدوء: لا ترسل لي تنبيهات خلال هذه الساعات
+quiet-from = من
+quiet-until = إلى
+quiet-zone = المنطقة الزمنية
+quiet-zone-none = اختر منطقة زمنية
+quiet-help = تصلك تنبيهات هذه الساعات عند انتهائها. 16 ساعة في اليوم على الأكثر.
+schedule-save = حفظ هذه المواعيد
+schedule-saved = تم حفظ المواعيد.
+quiet-bad-time = لم يُحفظ شيء: أدخل ساعة البداية وساعة النهاية.
+quiet-too-long = لم يُحفظ شيء: مدة ساعات الهدوء 16 ساعة على الأكثر، ويجب أن تختلف البداية عن النهاية.
+quiet-bad-zone = لم يُحفظ شيء: اختر منطقتك الزمنية من القائمة.
+digest-on = جمع الإشارات والطلبات المسندة إليّ في رسالة واحدة يوميًا
+digest-at = ساعة الملخّص
+digest-help = إن لم يكن هناك جديد فلا تُرسل رسالة. فشل إرسال رد أو اقتراب موعد لا ينتظر الملخّص. وإذا وقعت الساعة المختارة ضمن ساعات الهدوء، يُرسل الملخّص عند انتهائها.
+digest-bad-time = لم يُحفظ شيء: أدخل ساعة الملخّص.
 # Mois séparés par une espace, de janvier à décembre.
 months = يناير فبراير مارس أبريل مايو يونيو يوليو أغسطس سبتمبر أكتوبر نوفمبر ديسمبر
 months-brief = يناير فبراير مارس أبريل مايو يونيو يوليو أغسطس سبتمبر أكتوبر نوفمبر ديسمبر
@@ -193,12 +209,12 @@ presence-composing = بصدد كتابة ردّ…
 conversation-disowned = الشخص الذي وصله إشعارنا على هذا العنوان يقول إن هذا الطلب ليس طلبه: كتب شخص آخر عنوانه. لا ترد عليه.
 reply-closed = هذه المحادثة مغلقة أو مصنفة كرسائل مزعجة: أعد فتحها قبل الرد.
 reply-no-mailbox = لا يوجد صندوق بريد لإرسال الرد من هذه المحادثة.
-reply-no-recipient = لا يملك جهة الاتصال أي عنوان بريد إلكتروني صالح.
+reply-no-recipient = لا تملك جهة الاتصال أي عنوان بريد إلكتروني صالح.
 reply-files-changed = تغيّرت الملفات المرفقة منذ عرض الصفحة: راجع القائمة تحت الحقل ثم أرسل من جديد.
 reply-files-too-large = الملفات المرفقة تتجاوز الحد (5 ملفات، 15 ميغابايت إجمالاً): احذف بعضها قبل الإرسال.
 reply-files-more = أكثر من 5 ملفات مرفقة: احذف بعضها قبل الإرسال (ستظهر الملفات الأخرى هنا).
 
-action-resolve = تمت المعالجة
+action-resolve = إنهاء الطلب
 action-reopen = إعادة الفتح
 action-snooze = تأجيل
 action-unsnooze = استئناف
@@ -247,9 +263,9 @@ priority-normal = عادية
 priority-high = عالية
 priority-urgent = عاجلة
 triage-stale = تغيّرت المحادثة منذ فتح الصفحة. أعد تحميلها قبل المتابعة.
-triage-no-change = لا شيء لتغييره: هذا هو الوضع الحالي.
+triage-no-change = لا يوجد ما يُغيَّر: هذا هو الوضع الحالي.
 triage-invalid = هذا الإجراء غير ممكن من الحالة الحالية.
-triage-unknown-agent = هذا الوكيل غير موجود أو لا يمكنه استلام محادثات.
+triage-unknown-agent = موظف الدعم هذا غير موجود أو لا يمكنه استلام محادثات.
 shortcuts-open = اختصارات لوحة المفاتيح
 shortcuts-enable = تفعيل اختصارات لوحة المفاتيح
 shortcuts-close = إغلاق
@@ -257,8 +273,8 @@ shortcut-next = التالي في القائمة
 shortcut-previous = السابق في القائمة
 shortcut-help = عرض هذه المساعدة
 shortcut-reply = الرد
-shortcut-assign = اختيار الوكيل المسؤول
-shortcut-resolve = حل المحادثة
+shortcut-assign = اختيار موظف الدعم المسؤول
+shortcut-resolve = إنهاء المحادثة
 palette-open = الأوامر
 palette-title = لوحة الأوامر
 palette-label = البحث عن إجراء
@@ -270,7 +286,7 @@ palette-reply = الرد
 note-label = ملاحظة داخلية
 note-for = إلى:
 note-title = ملاحظة داخلية للفريق
-note-placeholder = اكتب ملاحظة، لا تُرسل إلى المراسِل أبداً…
+note-placeholder = اكتب ملاحظة، لا تُرسل إلى جهة الاتصال أبداً…
 note-help = يقرؤها الفريق فقط. اكتب @ ثم اسم الزميل لتنبيهه؛ **غامق** والقوائم والروابط كما في الرد.
 note-mention-list = زملاء للإشارة إليهم
 note-add = أضف الملاحظة
@@ -293,7 +309,7 @@ email-preview-short = معاينة
 email-preview-note = هذه هي الرسالة التي ستصل إلى جهة الاتصال. لن يُرسَل شيء قبل أن تختار «إرسال».
 email-preview-failed = تعذّر تحضير المعاينة. أعد تحميل الصفحة ثم حاول مجددًا: انسخ نصّك قبل إعادة التحميل.
 email-preview-gone = هذه المعاينة لم تعد متاحة. أغلقها ثم اطلبها من جديد.
-shortcut-snooze = تأجيل الطلب يومًا واحدًا أو استئنافه
+shortcut-snooze = تأجيل الطلب (المدة المعتادة) أو استئنافه
 shortcut-priority = اختيار الأولوية
 shortcut-palette = البحث عن إجراء
 cancel-hint = ممكن خلال ثوانٍ قليلة بعد الإرسال
@@ -335,7 +351,7 @@ admin-tags-merge-into = دمج في
 admin-tags-merge-next = عرض ما سيتغير
 admin-tags-merge-same = اختر وسمًا آخر.
 admin-tags-merge-requests = الطلبات المعنية:
-admin-tags-merge-responses = الردود الجاهزة المعنية:
+admin-tags-merge-responses = الردود النموذجية المعنية:
 admin-tags-merge-warning = الدمج نهائي: يُؤرشف الوسم الأول وتحمل طلباته الوسم الثاني.
 admin-tags-merge-confirm = دمج نهائي
 admin-tags-merge-cancel = إلغاء
@@ -373,7 +389,7 @@ filter-tag-all = كل الوسوم
 filter-apply = تصفية
 filter-clear = إزالة التصفية
 filter-priority-all = كل الأولويات
-filter-assignee-all = كل الوكلاء
+filter-assignee-all = كل موظفي الدعم
 filter-assignee = الإسناد
 filter-assignee-me = إليّ
 filter-older = تاريخ الاستلام
@@ -402,7 +418,7 @@ palette-filter-sort = ترتيب القائمة
 filter-sort-reset = العودة إلى الترتيب الافتراضي
 palette-tag = الوسم
 shortcut-tag = اختيار الوسم
-unit-kib = كيبي بايت
+unit-kib = كيلوبايت
 admin-emails-title = رسائل بريد لم تُعالَج
 admin-emails-caption = رسائل بريد واردة تعذّرت معالجتها، من الأحدث إلى الأقدم. لا تُعرض أي بيانات شخصية.
 admin-emails-intro = الحد الأقصى المعروض:
@@ -426,7 +442,7 @@ view-snoozed = المؤجلة
 view-mentions = الإشارات
 view-late = متأخرة
 view-soon = تتأخر قريبًا
-done-resolved = تمت معالجة الطلب.
+done-resolved = تم إنهاء الطلب.
 done-paused = تم تأجيل الطلب.
 done-spam = صُنّف الطلب كرسالة مزعجة.
 done-passed = أُحيل الطلب إلى
@@ -436,17 +452,32 @@ done-next = الطلب التالي
 resolve-unanswered = لم يردّ أحد على هذا الطلب بعد.
 resolve-anyway = إنهاء دون رد
 snooze-for = تأجيل لمدة
-palette-snooze = تأجيل يومًا واحدًا
-snooze-1h = ساعة واحدة
-snooze-4h = 4 ساعات
-snooze-1d = يوم واحد
-snooze-3d = 3 أيام
-snooze-7d = أسبوع واحد
+palette-snooze = تأجيل (المدة المعتادة)
+pause-hours = { $v ->
+    [one] ساعة واحدة
+    [two] ساعتين
+    [few] { $v } ساعات
+   *[other] { $v } ساعة
+}
+pause-days = { $v ->
+    [one] يوم واحد
+    [two] يومين
+    [few] { $v } أيام
+    [many] { $v } يومًا
+   *[other] { $v } يوم
+}
+pause-weeks = { $v ->
+    [one] أسبوع واحد
+    [two] أسبوعين
+    [few] { $v } أسابيع
+    [many] { $v } أسبوعًا
+   *[other] { $v } أسبوع
+}
 responses-title = الردود
 responses-languages = اللغات
 responses-archived = مؤرشف
 responses-official = إجراء رسمي
-responses-scope-agents = للوكلاء فقط
+responses-scope-agents = لموظفي الدعم فقط
 responses-scope-public = عام
 responses-empty = لا توجد ردود نموذجية بعد.
 responses-truncated = تُعرض أول 500 رد فقط.
@@ -471,10 +502,13 @@ responses-error-variable = متغير غير معروف، أو متغير خار
 responses-error-denied = لا ينشئ ردًا عامًا أو إجراءً رسميًا إلا المحررون.
 responses-field-origin = اللغة الأصلية
 responses-error-origin = اختر لغة من القائمة.
-responses-team-origin = لغة الأصل للفريق
+responses-team-origin = لغات الفريق
 responses-team-origin-field = اللغة المقترحة للردود الجديدة
 responses-team-origin-help = اللغة المقترحة لأصل كل ردّ جديد. تحتفظ الردود الموجودة بلغتها.
 responses-team-origin-save = حفظ اللغة
+responses-unknown-field = اللغة المقترحة عندما تكون لغة الطلب مجهولة
+responses-unknown-help = تُستخدم أيضًا لعبارة الختام وتذييل الرسالة المرسلة ولإشعار الاستلام: بالفرنسية أو بالعربية، وبالإنجليزية لأي لغة أخرى. إذا لم تتوفر هذه اللغة في الرد تُقترح الإنجليزية ثم لغته الأصلية.
+responses-unknown-save = حفظ هذه اللغة
 responses-origin = الأصل
 responses-make-origin = جعل هذه اللغة هي الأصل
 responses-origin-title = عنوان الرد بهذه اللغة
@@ -494,7 +528,7 @@ responses-passage-fix = تصحيح
 responses-passage-write = حفظ هذا المقطع
 responses-passage-remove = حذف هذا المقطع
 responses-error-passage-one = المقطع فقرة واحدة، بلا سطر فارغ، ولا يمكن أن يكون فارغًا.
-responses-error-edit-denied = لا يعدّل الرد العام أو الرسمي إلا المحررون؛ أما الرد المخصص للوكلاء فلا يعدّله إلا مسؤوله أو أحد المشرفين.
+responses-error-edit-denied = لا يعدّل الرد العام أو الرسمي إلا المحررون؛ أما الرد المخصص لموظفي الدعم فلا يعدّله إلا مسؤوله أو أحد المشرفين.
 responses-error-conflict = حفظ شخص آخر نسخة أخرى في الأثناء. النص الحالي معروض؛ احفظ مرة أخرى للإبقاء على نصك.
 responses-error-source = تغيّر النص الأصلي في الأثناء: اقرأه ثم احفظ الترجمة مرة أخرى.
 responses-error-archived = هذا الرد مؤرشف؛ استعده لتعديله.
@@ -506,7 +540,7 @@ responses-archive = أرشفة
 responses-restore = استعادة
 responses-scope-save = حفظ النطاق
 responses-transfer = نقل
-responses-error-manage-denied = المحرّرون وحدهم ينقلون الرد أو يغيّرون نطاقه؛ أما رد زميلك المخصص للوكلاء فيلزم له مشرف.
+responses-error-manage-denied = المحرّرون وحدهم ينقلون الرد أو يغيّرون نطاقه؛ أما رد زميلك المخصص لموظفي الدعم فيلزم له مشرف.
 responses-error-owner = لا يمكن لهذا الحساب أن يكون مسؤولًا عن رد (معطّل أو للقراءة فقط).
 responses-error-busy = شخص آخر يعدّل هذا الرد الآن؛ أعد المحاولة بعد لحظة.
 responses-tabs = الردود النموذجية المعروضة
@@ -592,6 +626,8 @@ rail-responses = ردود نموذجية
 rail-team = الفريق
 rail-reports = الأرقام
 rail-settings = الإعدادات
+rail-menu = المزيد
+rail-pages = الصفحات
 other-views = قوائم أخرى
 filter-more = فرز هذه القائمة وتصفيتها
 shortcut-volet = طي القائمة أو فتحها
@@ -628,7 +664,7 @@ pass-to-team = إعادة إلى «متاحة»
 thread-label = المحادثة
 composer-label = الكتابة
 composer-reply = رد
-reply-responses = رد جاهز
+reply-responses = رد نموذجي
 reply-send = إرسال
 details-sort = التصنيف
 reply-cancel-note = يمكن الإلغاء خلال
@@ -653,6 +689,33 @@ palette-foot-lang = اللغة
 key-enter = Enter
 key-escape = Esc
 proposal-note = ردّ مقترح: تعديل أو تجاهل
+
+# Brouillon de l’IA dans la page d’une demande (P6-T5b2c).
+ai-draft-ask = اسأل الذكاء الاصطناعي
+ai-draft-help = يقترح الذكاء الاصطناعي المثبَّت على خوادمنا ردًّا، يُراجَع قبل إرساله
+ai-draft-palette = طلب ردّ من الذكاء الاصطناعي
+ai-draft-waiting = سُجّل الطلب. يحضّر الذكاء الاصطناعي ردًّا واحدًا في كل مرة، وسيظهر هنا.
+ai-draft-running = يحضّر الذكاء الاصطناعي ردًّا خلال دقيقة إلى ثلاث دقائق. سيظهر هنا، ويمكنك متابعة عملك.
+ai-draft-ready = ردّ يقترحه الذكاء الاصطناعي، للمراجعة
+ai-draft-question = سؤال يقترحه الذكاء الاصطناعي، للمراجعة
+ai-draft-outdated = كتب الشخص بعد ذلك: لم يقرأ الذكاء الاصطناعي رسالته الأخيرة.
+ai-draft-cut = الرسالة طويلة جدًّا: لم يقرأ الذكاء الاصطناعي آخرها.
+ai-draft-sources = استنادًا إلى:
+ai-draft-insert = إدراج في الرد
+ai-draft-note = نص من الذكاء الاصطناعي: راجعه وصحّحه قبل الإرسال
+ai-draft-full = طُلبت من الذكاء الاصطناعي ردود كثيرة. أعد المحاولة بعد بضع دقائق.
+ai-draft-no-message = لا رسالة واردة: ليس لدى الذكاء الاصطناعي ما يقرؤه.
+ai-draft-off = أُوقف الذكاء الاصطناعي للتوّ.
+ai-draft-prayer-time = لا اقتراح: يتعلق الطلب بوقت صلاة، والذكاء الاصطناعي لا يعطيه أبدًا.
+ai-draft-religious = لا اقتراح: يتعلق الطلب برأي ديني، ويجيب عنه شخص.
+ai-draft-mosque-account = لا اقتراح: يتعلق الطلب بحساب مسجد، ويتحقق منه شخص.
+ai-draft-not-covered = لا اقتراح: لا يوجد ردّ جاهز ولا مقال يتناول هذا الموضوع.
+ai-draft-unclear = لا اقتراح: الطلب غير واضح بما يكفي للذكاء الاصطناعي.
+ai-draft-unreadable = لا اقتراح: الرسالة فارغة أو أطول مما يقرؤه الذكاء الاصطناعي.
+ai-draft-refused = لا اقتراح: لم يجتز نص الذكاء الاصطناعي فحوصنا.
+ai-draft-budget = لا اقتراح: بُلغ حدّ اليوم. يستأنف الذكاء الاصطناعي غدًا.
+ai-draft-unavailable = لا اقتراح: الذكاء الاصطناعي لا يستجيب.
+ai-draft-interrupted = توقّف الذكاء الاصطناعي قبل أن ينتهي. يمكنك الطلب من جديد.
 team-member-title = صلاحيات حساب
 team-member-disabled = الحساب معطَّل
 team-member-new-role = الدور الجديد
@@ -665,7 +728,7 @@ team-member-sessions-help = يُسجَّل خروج الشخص من كل مكا�
 team-member-enable-help = يستطيع الشخص تسجيل الدخول مجددًا بمفتاح المرور. لا تعود صلاحياته الإضافية.
 team-member-error = لم يتم التغيير: إما أنه غير مسموح، وإما أن الحساب تغيَّر في الأثناء. أعد تحميل الصفحة.
 team-member-role = الدور:
-team-member-extras-help = للوكيل فقط. سحب «تعديل الروبوت» يسحب أيضًا «نشر الروبوت»، وكذلك لمركز المساعدة.
+team-member-extras-help = لموظف الدعم فقط. سحب «تعديل الروبوت» يسحب أيضًا «نشر الروبوت»، وكذلك لمركز المساعدة.
 team-member-days = لمدة (أيام، فارغ: بلا نهاية)
 team-member-save-extras = حفظ الصلاحيات الإضافية
 team-shortcut-bot = مسؤول الروبوت
@@ -770,7 +833,8 @@ kb-state-live-draft = منشور مع تعديلات غير منشورة
 kb-state-archived = مؤرشف
 kb-late = بحاجة إلى تحديث
 kb-review-due = للمراجعة
-kb-review-count = مقالات منشورة لم تُراجَع منذ ستة أشهر: { $v }.
+kb-review-count = مقالات للمراجعة: { $v }.
+kb-review-why = منشورة، ولم تُراجَع منذ { $v } أو أكثر.
 kb-late-count = ترجمات تحتاج إلى تحديث: { $v }.
 kb-withdrawn = سُحب الأصل
 kb-choose = اختر
@@ -784,14 +848,14 @@ kb-collection-slug-help = حروف لاتينية صغيرة وأرقام وشر
 kb-body-help = التنسيق: # قبل العنوان، **غامق**، - قبل كل سطر من القائمة، [النص](https://adresse) للرابط.
 kb-image-add = إضافة صورة
 kb-image-file = الملف
-kb-image-file-help = JPEG أو PNG أو GIF أو WebP، بحجم 10 ميبي بايت على الأكثر. لا يُحفظ اسم الملف.
+kb-image-file-help = JPEG أو PNG أو GIF أو WebP، بحجم 10 ميغابايت على الأكثر. لا يُحفظ اسم الملف.
 kb-image-text = النص البديل
 kb-image-text-help = ما تُظهره الصورة، لمن لا يراها. إلزامي.
 kb-image-send = إرسال ووضع عند المؤشر
 kb-image-no-file = اختر ملفًا.
 kb-image-no-text = اكتب ما تُظهره الصورة، بحرف أو رقم واحد على الأقل.
 kb-image-sending = جارٍ الإرسال…
-kb-image-too-big = لم تُضف: أكثر من 10 ميبي بايت. صغّرها ثم أعد المحاولة.
+kb-image-too-big = لم تُضف: أكثر من 10 ميغابايت. صغّرها ثم أعد المحاولة.
 kb-image-format = لم تُضف: هذا الملف ليس صورة JPEG أو PNG أو GIF أو WebP.
 kb-image-full = لم تُضف: بلغ مركز المساعدة أقصى عدد أو حجم للصور. أبلغ الشخص الذي يدير الأداة.
 kb-image-busy = لم تُضف: توجد عمليات إرسال أخرى جارية. أعد المحاولة بعد لحظة.
@@ -978,9 +1042,11 @@ kb-error-denied-write = لم يُحفظ: لم يعد لديك حق تعديل م
 kb-error-denied-publish = لم يُحفظ: لم يعد لديك حق نشر مركز المساعدة.
 kb-unreadable = مقالات تعذرت قراءتها وغير ظاهرة في هذه القائمة: { $v }. أبلغ الشخص الذي يدير الأداة.
 reports-title = أرقام الفريق
-reports-intro = أسابيع كاملة، يُسمّى كل أسبوع بتاريخ يوم الاثنين الذي يبدأ به (UTC). لا يظهر أي عدد أقل من 5، لأنه قد يدل على شخص بعينه.
+reports-intro = أسابيع كاملة، يُسمّى كل أسبوع بتاريخ يوم الاثنين الذي يبدأ به ({ $v }). لا يظهر أي عدد أقل من 5، لأنه قد يدل على شخص بعينه.
 reports-period = الفترة
 reports-weeks = { $v ->
+    [one] أسبوع
+    [two] أسبوعان
     [few] { $v } أسابيع
    *[other] { $v } أسبوعًا
 }
@@ -1010,7 +1076,7 @@ reports-min = { $v ->
    *[other] { $v } دقيقة
 }
 reports-and = {" "}و
-reports-week = الأسبوع ابتداءً من الاثنين (UTC)
+reports-week = الأسبوع ابتداءً من الاثنين ({ $v })
 reports-received = الطلبات الواردة
 reports-trend = الفرق عن متوسط الأسابيع الـ13 السابقة
 reports-open-new = مفتوحة منذ أقل من 3 أيام
@@ -1030,15 +1096,15 @@ reports-resolved-system = حُلّت دون رد من جهة الاتصال
 reports-reopened = عادت خلال 7 أيام
 reports-note = ملاحظة
 reports-moving = قد يزداد عدد الطلبات العائدة حتى { $v }.
-reports-by-response = استخدام الردود الجاهزة
-reports-response = الرد الجاهز
+reports-by-response = استخدام الردود النموذجية
+reports-response = الرد النموذجي
 reports-response-recent = أُدرج خلال 13 أسبوعًا كاملًا
 reports-yes = نعم
 reports-no = لا
 reports-by-exchanges = عدد الردود قبل الحل حسب الموضوع (الوسيط)
 reports-by-automation = مواضيع مقترحة للروبوت
 reports-by-load = الطلبات الواردة حسب اليوم وكل 4 ساعات
-reports-slot = اليوم والساعة
+reports-slot = اليوم والساعة ({ $v })
 reports-day-0 = الاثنين
 reports-day-1 = الثلاثاء
 reports-day-2 = الأربعاء
@@ -1071,7 +1137,7 @@ reports-too-many = عدد الطلبات كبير جدًا لحساب هذه ا�
 reports-export-limited = عمليات تصدير كثيرة: حاول مرة أخرى خلال ساعة على الأكثر.
 help-name = مركز المساعدة
 help-languages = لغات هذه الصفحة
-help-breadcrumb = أنت هنا
+help-breadcrumb = أنتم هنا
 help-updated = آخر تحديث: { $v }
 help-official = معلومات رسمية
 help-team = كتبه فريق الدعم
@@ -1080,25 +1146,27 @@ help-since = ابتداءً من الإصدار { $v }
 help-before = قبل الإصدار { $v }
 help-late = قد تكون هذه الترجمة أقدم من الصفحة الأصلية.
 help-missing-title = الصفحة غير موجودة
-help-missing = هذه الصفحة غير موجودة أو لم تعد منشورة. تحقق من العنوان.
+help-missing = هذه الصفحة غير موجودة أو لم تعد منشورة. تحققوا من العنوان.
 missing-page = هذه الصفحة غير موجودة، أو لم تعد موجودة، أو ليست متاحة لكم. تحققوا من العنوان.
 missing-page-home = الانتقال إلى الصفحة الرئيسية
+refused-page-title = الدخول غير مسموح
+refused-page = حسابك لا يملك صلاحية فتح هذه الصفحة. يمكن لمن يدير الحسابات أن يمنحك إياها.
 help-busy-title = الصفحة غير متاحة الآن
-help-busy = أعد تحميل الصفحة بعد دقيقة.
+help-busy = أعيدوا تحميل الصفحة بعد دقيقة.
 help-home = كل الإجابات
 help-about = إجابات الفريق عن الأسئلة الأكثر شيوعًا.
 help-about-collection = إجابات الفريق عن هذا الموضوع: { $v }.
-help-feedback-question = هل أفادتك هذه الصفحة؟
+help-feedback-question = هل أفادتكم هذه الصفحة؟
 help-feedback-comment = تعليق (اختياري، 500 حرف على الأكثر)
 help-feedback-no-reply = لا نرد على التعليقات هنا.
 help-feedback-yes = نعم
 help-feedback-no = لا
-help-feedback-thanks-title = شكرًا على رأيك
+help-feedback-thanks-title = شكرًا على رأيكم
 help-feedback-thanks = يساعدنا على تحسين الصفحات.
-help-feedback-invalid-title = لم يُحفظ رأيك
-help-feedback-invalid = عد إلى الصفحة وأعد المحاولة، بتعليق لا يتجاوز 500 حرف.
+help-feedback-invalid-title = لم يُحفظ رأيكم
+help-feedback-invalid = عودوا إلى الصفحة وأعيدوا المحاولة، بتعليق لا يتجاوز 500 حرف.
 help-feedback-limit-title = أُرسلت آراء كثيرة
-help-feedback-limit = أعد المحاولة بعد ساعة.
+help-feedback-limit = أعيدوا المحاولة بعد ساعة.
 help-feedback-back = العودة إلى الصفحة
 kb-feedback = آراء الزوار
 kb-feedback-yes = نعم: { $v }
@@ -1106,54 +1174,54 @@ kb-feedback-no = لا: { $v }
 kb-feedback-version = الأعداد تخص النسخة المنشورة حاليًا.
 kb-feedback-none = لا توجد تعليقات.
 kb-feedback-comments = آخر التعليقات
-contact-form-received = وصلنا طلبك. ستصلك رسالة تأكيد من { $v } (رسالة واحدة في اليوم، حتى لو أرسلت عدة طلبات). إن لم تصلك، فتحقق من العنوان الذي كتبته، لأننا سنرد عليك عليه، ومن مجلد الرسائل غير المرغوب فيها، أو راسلنا على { $v }.
-contact-form-refused = تعذّر إرسال طلبك. أعد تحميل الصفحة وحاول مرة أخرى، أو راسلنا على { $v }.
-contact-form-challenge = لم يعد التحقق الآلي صالحاً. حاول مرة أخرى.
+contact-form-received = وصلنا طلبكم. ستصلكم رسالة تأكيد من { $v } (رسالة واحدة في اليوم، حتى لو أرسلتم عدة طلبات). إن لم تصلكم، فتحققوا من العنوان الذي كتبتموه، لأننا سنرد عليكم عليه، ومن مجلد الرسائل غير المرغوب فيها، أو راسلونا على { $v }.
+contact-form-refused = تعذّر إرسال طلبكم. أعيدوا تحميل الصفحة وحاولوا مرة أخرى، أو راسلونا على { $v }.
+contact-form-challenge = لم يعد التحقق الآلي صالحاً. حاولوا مرة أخرى.
 contact-form-email = عنوان البريد الإلكتروني هذا غير صحيح.
-contact-form-email-disposable = لا نقبل عناوين البريد المؤقتة: لن يصلك ردّنا.
-contact-form-message-empty = اكتب رسالتك قبل الإرسال.
-contact-form-message-too-long = رسالتك طويلة جداً: 5000 حرف على الأكثر.
+contact-form-email-disposable = لا نقبل عناوين البريد المؤقتة: لن يصلكم ردّنا.
+contact-form-message-empty = اكتبوا رسالتكم قبل الإرسال.
+contact-form-message-too-long = رسالتكم طويلة جداً: 5000 حرف على الأكثر.
 contact-form-files-limit = ثلاثة ملفات على الأكثر، و10 ميغابايت في المجموع.
 contact-form-file = لا يمكن إرفاق هذا الملف: الصور (JPEG وPNG وGIF وWebP) وملفات PDF فقط، على ألا تكون فارغة.
-contact-form-files-busy = لا يمكن استلام الملفات في الوقت الحالي. أرسل رسالتك بدون ملفات، أو راسلنا على { $v }.
-contact-form-key-reused = تغيّر هذا الطلب منذ إرساله أول مرة، وربما وصلتنا نسخته الأولى. لإرسال هذه النسخة أيضًا، أعد الإرسال.
-contact-form-too-many = الطلبات كثيرة جداً الآن. حاول لاحقاً، أو راسلنا على { $v }.
-contact-form-unavailable = النموذج لا يستجيب. حاول مرة أخرى، أو راسلنا على { $v }.
-form-title = راسل فريق الدعم
-form-email = عنوان بريدك الإلكتروني
-form-email-help = سنرد عليك على هذا العنوان.
-form-message = رسالتك
+contact-form-files-busy = لا يمكن استلام الملفات في الوقت الحالي. أرسلوا رسالتكم بدون ملفات، أو راسلونا على { $v }.
+contact-form-key-reused = تغيّر هذا الطلب منذ إرساله أول مرة، وربما وصلتنا نسخته الأولى. لإرسال هذه النسخة أيضًا، أعيدوا الإرسال.
+contact-form-too-many = الطلبات كثيرة جداً الآن. حاولوا لاحقاً، أو راسلونا على { $v }.
+contact-form-unavailable = النموذج لا يستجيب. حاولوا مرة أخرى، أو راسلونا على { $v }.
+form-title = راسلوا فريق الدعم
+form-email = عنوان بريدكم الإلكتروني
+form-email-help = سنرد عليكم على هذا العنوان.
+form-message = رسالتكم
 form-product = المنتج المعني (اختياري)
 form-product-none = لا أعرف، أو غير ذلك
 form-files = ملفات (اختياري)
 form-files-help = صور (JPEG وPNG وGIF وWebP) أو PDF: ثلاثة ملفات على الأكثر، و10 ميغابايت في المجموع.
 form-files-remove = إزالة الملفات
-form-notice = نستخدم عنوانك ورسالتك لمعالجة طلبك فقط (الأساس القانوني: المصلحة المشروعة).
-form-privacy = سياسة الخصوصية (نافذة جديدة)
+form-notice = نستخدم عنوانكم ورسالتكم لمعالجة طلبكم فقط (الأساس القانوني: المصلحة المشروعة).
+form-privacy = سياسة الخصوصية (علامة تبويب جديدة)
 form-sending = جارٍ الإرسال…
-form-network = لم يكتمل الإرسال. تحقق من اتصالك وحاول مرة أخرى: رسالتك ما زالت هنا.
-form-network-files = لم يكتمل الإرسال. تحقق من اتصالك وحاول مرة أخرى: رسالتك ما زالت هنا. إن تكرر ذلك، فأزل الملفات واخترها من جديد.
-form-leaving = مغادرة هذه الصفحة ستمحو رسالتك. اضغط مرة أخرى للمتابعة.
+form-network = لم يكتمل الإرسال. تحققوا من اتصالكم وحاولوا مرة أخرى: رسالتكم ما زالت هنا.
+form-network-files = لم يكتمل الإرسال. تحققوا من اتصالكم وحاولوا مرة أخرى: رسالتكم ما زالت هنا. إن تكرر ذلك، فأزيلوا الملفات واختاروها من جديد.
+form-leaving = مغادرة هذه الصفحة ستمحو رسالتكم. اضغطوا مرة أخرى للمتابعة.
 form-home = العودة إلى المساعدة
-form-or-write = يمكنك أيضًا مراسلتنا على { $v }.
-form-no-script = يحتاج هذا النموذج إلى JavaScript. راسلنا على { $v } بدلًا من ذلك.
-form-done = أُرسل طلبك
+form-or-write = يمكنكم أيضًا مراسلتنا على { $v }.
+form-no-script = يحتاج هذا النموذج إلى JavaScript. راسلونا على { $v } بدلًا من ذلك.
+form-done = أُرسل طلبكم
 form-again = كتابة طلب آخر
 home-title = المساعدة
-home-search = ابحث في مركز المساعدة
-home-write = راسل الفريق
+home-search = ابحثوا في مركز المساعدة
+home-write = راسلوا الفريق
 home-track = متابعة طلبي
-home-track-help = رابط المتابعة موجود في البريد الإلكتروني الذي وصلك.
+home-track-help = رابط المتابعة موجود في البريد الإلكتروني الذي وصلكم.
 bot-title = طرح سؤال
 bot-unknown = لا أعرف
 bot-solved = حُلَّت المشكلة
 bot-restart = العودة إلى البداية
 bot-back = الشاشة السابقة
 bot-answer = الجواب
-bot-done = الحمد لله! نحن هنا إن احتجت إلينا.
-bot-team = لهذا السؤال، راسل الفريق
-bot-choose = اختر لغتك
-bot-language = هذه الأجوبة غير متوفرة بلغتك بعد. اختر لغة أخرى أو راسل الفريق.
+bot-done = الحمد لله! نحن هنا إن احتجتم إلينا.
+bot-team = لهذا السؤال، راسلوا الفريق
+bot-choose = اختاروا لغتكم
+bot-language = هذه الأجوبة غير متوفرة بلغتكم بعد. اختاروا لغة أخرى أو راسلوا الفريق.
 bot-continue = متابعة
 bot-skip = تخطٍّ
 bot-field-short = نص من 120 حرفًا كحد أقصى، في سطر واحد.
@@ -1162,49 +1230,49 @@ bot-field-digits = أرقام فقط، 10 كحد أقصى.
 bot-field-date = تاريخ كامل.
 bot-field-email = عنوان بريد إلكتروني كامل، مثل name@example.org.
 bot-refused = هذا الجواب فارغ، أو لا يطابق الشكل المطلوب أسفل الحقل.
-bot-unsaved = لم يُحفظ جوابك بعد. اضغط على «متابعة» لحفظه، أو اضغط مجددًا على اختيارك للمتابعة بدونه.
-bot-private = يبقى جوابك في هذه الصفحة ما لم ترسله.
-bot-no-script = بدون JavaScript لا يمكنك الإجابة هنا: انتقل إلى ما يلي، ثم راسلنا.
-bot-joined = أجوبتك المرفقة بالطلب
+bot-unsaved = لم يُحفظ جوابكم بعد. اضغطوا على «متابعة» لحفظه، أو اضغطوا مجددًا على اختياركم للمتابعة بدونه.
+bot-private = يبقى جوابكم في هذه الصفحة ما لم ترسلوه.
+bot-no-script = بدون JavaScript لا يمكنكم الإجابة هنا: انتقلوا إلى ما يلي، ثم راسلونا.
+bot-joined = أجوبتكم المرفقة بالطلب
 bot-remove = إزالة
-bot-notice = وتُرفق به أجوبتك.
-bot-leaving = مغادرة هذه الصفحة ستمحو ما كتبته. اضغط مرة أخرى للمتابعة.
+bot-notice = وتُرفق به أجوبتكم.
+bot-leaving = مغادرة هذه الصفحة ستمحو ما كتبتموه. اضغطوا مرة أخرى للمتابعة.
 bot-list-title = المراجعة والإرسال
 bot-list-done = تم الإرسال
-bot-list-empty = لم تكتب شيئًا: لا يوجد ما يُرسَل.
-bot-list-notice = نستخدم أجوبتك لدراسة ما تقترحه هنا ولتحسين خدماتنا فقط (الأساس القانوني: المصلحة المشروعة). يقرؤها الفريق دون أن يَعِد بالرد.
-bot-list-reminder = هل تنتظر ردًّا؟ اختر «راسل الفريق».
-bot-list-changed = تغيّرت هذه الصفحة منذ أن فتحتها: لم يُرسَل شيء. اختر «راسل الفريق»، أو راسلنا على { $v }.
-bot-list-full = هذه القائمة ممتلئة: لم يُرسَل شيء. اختر «راسل الفريق»، أو راسلنا على { $v }.
+bot-list-empty = لم تكتبوا شيئًا: لا يوجد ما يُرسَل.
+bot-list-notice = نستخدم أجوبتكم لدراسة ما تقترحونه هنا ولتحسين خدماتنا فقط (الأساس القانوني: المصلحة المشروعة). يقرؤها الفريق دون أن يَعِد بالرد.
+bot-list-reminder = هل تنتظرون ردًّا؟ اختاروا «راسلوا الفريق».
+bot-list-changed = تغيّرت هذه الصفحة منذ أن فتحتموها: لم يُرسَل شيء. اختاروا «راسلوا الفريق»، أو راسلونا على { $v }.
+bot-list-full = هذه القائمة ممتلئة: لم يُرسَل شيء. اختاروا «راسلوا الفريق»، أو راسلونا على { $v }.
 bot-list-demo = عرض تجريبي: من هنا تنتقل أجوبة الزائر إلى قائمة. لا يُرسَل أي شيء.
 demo-title = عرض تجريبي لزر المساعدة
 demo-site = مسجد تجريبي
 demo-about = هذا الموقع غير حقيقي. وهو يعرض زر المساعدة كما يظهر في موقع مسجد، مع إجابات للتجربة.
-demo-try = افتح « المساعدة » في أسفل الشاشة، ثم « طرح سؤال ». لا يُرسَل أي شيء من هذه الصفحة.
+demo-try = افتحوا « المساعدة » في أسفل الشاشة، ثم « طرح سؤال ». لا يُرسَل أي شيء من هذه الصفحة.
 demo-form = عرض تجريبي: في الموقع الحقيقي يُفتح نموذج المراسلة هنا. لا يُرسَل أي شيء.
-track-title = طلبك
+track-title = طلبكم
 track-team = فريق الدعم
-track-you = أنت
+track-you = أنتم
 track-form = رسالة النموذج
-track-ask-title = هل هذا طلبك؟
-track-ask = كتب أحدهم عنوان بريدك في نموذجنا مع هذه الرسالة. إن كنت أنت، فأكّد ذلك: ستتمكن من متابعة الطلب والرد عليه هنا.
+track-ask-title = هل هذا طلبكم؟
+track-ask = كتب أحدهم عنوان بريدكم في نموذجنا مع هذه الرسالة. إن كنتم أنتم، فأكّدوا ذلك: ستتمكنون من متابعة الطلب والرد عليه هنا.
 track-confirm = نعم، هذا طلبي
 track-disown = لست أنا
-track-disown-help = إن لم تكن أنت، فسنضع الطلب جانبًا ويتوقف هذا الرابط عن العمل.
-track-confirmed = تم التأكيد. سنرد عليك على بريدك الإلكتروني وهنا.
-track-reply = أضف رسالة
+track-disown-help = إن لم تكونوا أنتم، فسنضع الطلب جانبًا ويتوقف هذا الرابط عن العمل.
+track-confirmed = تم التأكيد. سنرد عليكم على بريدكم الإلكتروني وهنا.
+track-reply = أضيفوا رسالة
 track-send = إرسال
-track-sent = وصلتنا رسالتك.
-track-closed = أُغلق هذا الطلب. لسؤال جديد، راسلنا على { $v }.
+track-sent = وصلتنا رسالتكم.
+track-closed = أُغلق هذا الطلب. لسؤال جديد، راسلونا على { $v }.
 track-disowned-title = شكرًا لإخبارنا
-track-disowned = وُضع الطلب جانبًا ولم يعد الرابط يعمل. لا يلزمك فعل شيء آخر.
+track-disowned = وُضع الطلب جانبًا ولم يعد الرابط يعمل. لا يلزمكم فعل شيء آخر.
 track-gone-title = لم يعد هذا الرابط يعمل
-track-gone = يعمل رابط المتابعة 90 يومًا بعد آخر رسالة. لمتابعة الحديث، رد على آخر رسالة منا أو راسلنا على { $v }.
+track-gone = يعمل رابط المتابعة 90 يومًا بعد آخر رسالة. لمتابعة الحديث، ردّوا على آخر رسالة منا أو راسلونا على { $v }.
 track-later-title = الصفحة لا تستجيب الآن
-track-later = حاول مرة أخرى بعد بضع دقائق، أو راسلنا على { $v }. إن كنت ترسل رسالة فربما لم تصل: ارجع إلى الصفحة السابقة لتجدها.
-track-not-sent = لم تُرسَل رسالتك.
-track-unsent = رسالتك، انسخها إن احتجت إليها
-track-too-many = رسائل كثيرة في وقت قصير. حاول لاحقًا، أو راسلنا على { $v }.
+track-later = حاولوا مرة أخرى بعد بضع دقائق، أو راسلونا على { $v }. إن كنتم ترسلون رسالة فربما لم تصل: ارجعوا إلى الصفحة السابقة لتجدوها.
+track-not-sent = لم تُرسَل رسالتكم.
+track-unsent = رسالتكم، انسخوها إن احتجتم إليها
+track-too-many = رسائل كثيرة في وقت قصير. حاولوا لاحقًا، أو راسلونا على { $v }.
 
 # Page des réglages (P2-T8a)
 settings-title = المُهل ومدد الحفظ
@@ -1222,8 +1290,8 @@ settings-first = الرد الأول
 settings-resolution = الحل
 settings-save = حفظ
 settings-lasting = الإغلاق والحذف
-settings-lasting-help = ما يُغلق أو يُحذف لا يعود. الحقل الفارغ يعني: أبدًا.
-settings-owner-only = لا يغيّر هذه الإعدادات الثلاثة إلا المالك.
+settings-lasting-help = ما يُغلق أو يُحذف لا يعود. الحقل الفارغ يعني: أبدًا، حيث يُسمح بذلك. وما دام الطلب غير مغلق، لا تُحذف ملفاته المُرسلة.
+settings-owner-only = لا يغيّر هذه الإعدادات إلا المالك.
 settings-check = عرض الأثر قبل التأكيد
 settings-min = الحد الأدنى { $v }.
 settings-max = الحد الأقصى { $v }.
@@ -1242,6 +1310,13 @@ settings-days = { $v ->
     [many] { $v } يومًا
    *[other] { $v } يوم
 }
+settings-months = { $v ->
+    [one] شهر واحد
+    [two] شهران
+    [few] { $v } أشهر
+    [many] { $v } شهرًا
+   *[other] { $v } شهر
+}
 settings-confirm-title = تأكيد الإغلاق والحذف
 settings-confirm-intro = لم يُحفظ شيء بعد. ما سيُغلق أو يُحذف لن يعود.
 settings-column = الإعداد
@@ -1249,7 +1324,7 @@ settings-before = اليوم
 settings-after = بعد ذلك
 settings-now = المعنيّ حاليًا
 settings-warn-close = الطلب المغلق لا يُعاد فتحه أبدًا. وأي رسالة جديدة من الشخص تنشئ طلبًا جديدًا.
-settings-warn-raw = النسخة الخام من البريد هي آخر نسخة من مرفقاته: تُحذف المرفقات الواردة بعد 90 يومًا، أما المرفوضة أو الكبيرة جدًا فلم تكن لها نسخة أخرى قط. ويبقى النص في الطلب.
+settings-warn-raw = النسخة الخام من البريد هي آخر نسخة من مرفقاته: للمرفقات الواردة مدتها الخاصة في هذه الصفحة، أما المرفوضة أو الكبيرة جدًا فلم تكن لها نسخة أخرى قط. ويبقى النص في الطلب.
 settings-confirm = حفظ هذه المدد
 settings-back = العودة دون أي تغيير
 settings-error = لم تُحفظ المدد. حاول مرة أخرى.
@@ -1327,8 +1402,22 @@ routing-trial-chance = لا قاعدة مناسبة: يذهب الطلب عشو�
 routing-trial-rule = القاعدة التي تقرر
 routing-trial-part = القاعدة التي تقرر في حصتها، والباقي عشوائيًا
 routing-trial-absent = عشوائيًا، إذ لا أحد حاضر للقاعدة
+settings-reminders = التذكيرات والحدود
+settings-reminders-help = لا تحذف هذه التذكيرات شيئًا من الموقع ولا من الروبوت: إنها تُنبّه الفريق إلى ما حان وقت مراجعته. إذا تُرك حقل المراجعة فارغًا فلا تذكير أبدًا. اجعلوا حدّ التنبيه أقصر من أهداف الرد، وإلا ظهرت كل الطلبات المفتوحة في «تتأخر قريبًا». إذا تُرك حقل التخلي عن التنبيه فارغًا فإنه ينتظر بلا حد؛ وبعد انقطاع طويل، تجمع رسالة واحدة ما لا يزال مفيدًا منها. وتُحفظ الإشارة أو الإسناد 48 ساعة على الأقل. ولا تخضع تنبيهات الأمان لهذا الإعداد.
+setting-sla_soon_hours = وضع علامة «تتأخر قريبًا» على الطلب قبل الموعد النهائي (ساعات)
+setting-article_review_days = مراجعة المقال المنشور بعد (أيام)
+setting-answer_review_days = مراجعة الرد الجاهز الذي يستعمله الروبوت بعد (أيام)
+setting-translation_late_days = التنبيه إلى ترجمة للروبوت متأخرة منذ أكثر من (أيام)
+setting-notice_keep_hours = التخلي عن تنبيه بشأن طلب تعذّر إرساله بعد (ساعات)
+settings-pauses = مدد التأجيل
+settings-pauses-help = يعرض زر «تأجيل» هذه المدد من الأقصر إلى الأطول. بالساعات: 24 ليوم واحد، و168 لأسبوع واحد. حقل فارغ: لا تُعرض هذه المدة. يحتفظ الرد الجاهز بالمدة المحددة فيه من قبل.
+setting-pause_usual_hours = التأجيل المعتاد، وهو ما يفعله المفتاح Z (ساعات)
+setting-pause_2_hours = المدة الثانية (ساعات)
+setting-pause_3_hours = المدة الثالثة (ساعات)
+setting-pause_4_hours = المدة الرابعة (ساعات)
+setting-pause_5_hours = المدة الخامسة (ساعات)
 settings-signature = توقيع الردود
-settings-signature-help = يظهر تحت اسم الموظف بدلا من اسم الأداة. نص بسيط، 4 أسطر و300 حرف على الأكثر. إذا تُرك الحقل فارغا ظهر اسم الأداة. اللغات الأخرى تأخذ الإنجليزية. تحتفظ الردود المرسلة أو المنتظرة بتوقيعها.
+settings-signature-help = يظهر تحت اسم الموظف بدلًا من اسم الأداة. نص بسيط، 4 أسطر و300 حرف على الأكثر. إذا تُرك الحقل فارغًا ظهر اسم الأداة. اللغات الأخرى تأخذ الإنجليزية. تحتفظ الردود المرسلة أو المنتظرة بتوقيعها.
 settings-signature-save = حفظ التوقيع
 settings-signature-long = لم يُحفظ شيء. 300 حرف على الأكثر: { $v }.
 settings-signature-lines = لم يُحفظ شيء. 4 أسطر على الأكثر: { $v }.
@@ -1336,11 +1425,16 @@ settings-signature-forbidden = لم يُحفظ شيء. حرف غير مسموح 
 setting-signature_fr = التوقيع بالفرنسية
 setting-signature_ar = التوقيع بالعربية
 setting-signature_en = التوقيع بالإنجليزية
-setting-auto_resolve_hours = حلّ الطلب تلقائيًا إذا لم يردّ صاحبه خلال (ساعات)
+setting-auto_resolve_hours = إنهاء الطلب تلقائيًا إذا لم يردّ صاحبه خلال (ساعات)
 setting-reply_cancel_secs = مهلة إلغاء الرد المُرسل (ثوانٍ)
 setting-auto_close_hours = إغلاق الطلب المحلول بعد (ساعات)
 setting-raw_days = حذف النسخة الخام من البريد الوارد بعد (أيام)
 setting-sent_file_days = حذف الملفات المُرسلة بعد إغلاق الطلب بهذا العدد من الأيام
+setting-received_file_days = حذف محتوى المرفقات الواردة بعد استلامها بهذا العدد من الأيام
+setting-bot_list_email_months = محو البريد الإلكتروني المتروك مع فكرة أُرسلت عبر الروبوت بعد (أشهر)
+setting-bot_list_settled_months = حذف الفكرة المعالَجة أو المستبعدة بعد (أشهر)
+setting-bot_report_days = حذف البلاغ المعالَج عن الروبوت بعد (أيام)
+setting-article_feedback_days = حذف الرأي في صفحة مساعدة بعد (أيام)
 setting-sla_low_first_hours = الرد الأول، أولوية منخفضة
 setting-sla_low_resolution_hours = الحل، أولوية منخفضة
 setting-sla_normal_first_hours = الرد الأول، أولوية عادية
@@ -1350,13 +1444,14 @@ setting-sla_high_resolution_hours = الحل، أولوية عالية
 setting-sla_urgent_first_hours = الرد الأول، أولوية عاجلة
 setting-sla_urgent_resolution_hours = الحل، أولوية عاجلة
 settings-warn-sent = يفقد الملف المُرسل محتواه، ويبقى اسمه وحجمه في الطلب.
+settings-warn-received = يفقد المرفق الوارد محتواه، ويبقى اسمه وحجمه في الطلب. والمدة الأطول لا تعيد ما حُذف من قبل.
 settings-warn-never-closed = الإغلاق التلقائي مضبوط على «أبدًا»: لا تُغلق الطلبات، ولذلك لن تُحذف ملفاتها المُرسلة.
 settings-pace = يبدأ الإغلاق خلال دقيقة والحذف خلال ساعة، ثم على دفعات صغيرة. وإعادة الضبط على «أبدًا» توقف الباقي.
 help-search = بحث
-help-search-label = ابحث في مركز المساعدة
-help-search-none = لا توجد إجابة تحتوي على كل هذه الكلمات. جرّب كلمة واحدة.
-help-search-long = اكتب { $v } حرف على الأكثر.
-help-search-more = هذه أول { $v } إجابة. أضف كلمة لتضييق البحث.
+help-search-label = ابحثوا في مركز المساعدة
+help-search-none = لا توجد إجابة تحتوي على كل هذه الكلمات. جرّبوا كلمة واحدة.
+help-search-long = اكتبوا { $v } حرف على الأكثر.
+help-search-more = هذه أول { $v } إجابة. أضيفوا كلمة لتضييق البحث.
 
 # Effacement d'une personne (P2-T8b2)
 person-export-link = تصدير بياناته
@@ -1368,7 +1463,7 @@ person-export-left = لا يحتوي الملف على:
 person-export-notes = ملاحظاتنا الداخلية: { $v }؛
 person-export-replies = ردودنا التي لم تُرسل إليه وحده: { $v }؛
 person-export-returned = ردودنا التي أعادها بريده أو رفضها: { $v }؛
-person-export-others = المسودات وأسماء الوكلاء ورسائل أشخاص آخرين وردودنا ضمن طلب شخص آخر والرسائل التي لم تُعالج بعد.
+person-export-others = المسودات وأسماء موظفي الدعم ورسائل أشخاص آخرين وردودنا ضمن طلب شخص آخر والرسائل التي لم تُعالج بعد.
 person-export-after = بعد إرسال الملف، احذفه من جهازك، ومن مجلد التنزيلات وسلة المحذوفات أيضًا.
 person-export-confirm = تنزيل الملف
 person-export-done = تم تنزيل الملف. احذفه من جهازك بعد إرساله.
@@ -1403,6 +1498,8 @@ erase-conflict = لم يُمحَ شيء: تغيّر هذا السجل في هذ�
 erase-busy = لم يُمحَ شيء: هناك رد قيد الإرسال أو رسالة واردة تنتظر المعالجة. ألغِ الرد، أو حاول لاحقًا.
 # Événements dans le fil d’une demande (P2-T30).
 changes-count = { $v ->
+    [one] تغيير واحد
+    [two] تغييران
     [few] { $v } تغييرات
    *[other] { $v } تغييرًا
 }
@@ -1444,14 +1541,163 @@ audit-older = الأقدم
 audit-actor-system = النظام
 audit-actor-bot = الروبوت
 audit-actor-contact = جهة اتصال
+audit-t-agent = حساب
+audit-t-article = مقال
+audit-t-article_image = صورة مقال
+audit-t-bot_list = قائمة الروبوت
+audit-t-bot_list_entry = عنصر من قائمة الروبوت
+audit-t-bot_report = بلاغ عن الروبوت
+audit-t-bulletin = نشرة
+audit-t-catalogue_item = عنصر من الدليل
+audit-t-contact = جهة اتصال
+audit-t-conversation = طلب
+audit-t-kb_collection = مجموعة مساعدة
+audit-t-mailbox = صندوق بريد
+audit-t-message = رسالة
+audit-t-response = رد نموذجي
+audit-t-rule = قاعدة توزيع
+audit-t-tag = وسم
+audit-t-tag_proposal = وسم مقترح
+audit-t-team = فريق
+audit-k-added = الأعضاء المضافون
+audit-k-agent = الحساب
+audit-k-alone = نُشر وحده
+audit-k-approver = وافق عليه
+audit-k-audit_rows = أسطر السجل
+audit-k-block = المقطع
+audit-k-bot_edit = صلاحية «تعديل الروبوت»
+audit-k-bot_publish = صلاحية «نشر الروبوت»
+audit-k-bot_resume = صلاحية «إعادة تشغيل الروبوت»
+audit-k-kb_edit = صلاحية «تعديل مركز المساعدة»
+audit-k-kb_publish = صلاحية «نشر المساعدة»
+audit-k-shared_macros = صلاحية «الردود المشتركة»
+audit-k-tag_catalog = صلاحية «دليل الوسوم»
+audit-k-bulk_reply = صلاحية «الرد الجماعي»
+audit-k-button = الزر
+audit-k-bytes = الحجم بالبايت
+audit-k-cancelled = أُلغي
+audit-k-cause = السبب
+audit-k-change = التغيير
+audit-k-channel = القناة
+audit-k-content = بصمة المحتوى
+audit-k-conversation = الطلب
+audit-k-count = العدد
+audit-k-end = آخر يوم محسوب
+audit-k-entries = العناصر
+audit-k-files = الملفات
+audit-k-flow = المسار
+audit-k-from = قبل
+audit-k-held = الرسائل المحجوزة
+audit-k-into = دُمج في
+audit-k-kept = السجلات المتروكة كما هي
+audit-k-lang = اللغة
+audit-k-language = اللغة
+audit-k-languages = عدد اللغات
+audit-k-mailbox = صندوق البريد
+audit-k-mark = العلامة
+audit-k-messages = الرسائل
+audit-k-missing = الملفات الناقصة
+audit-k-official = رسمي
+audit-k-outcome = النتيجة
+audit-k-owner = المسؤول
+audit-k-passage = فقرة بفقرة
+audit-k-percent = الحصة %
+audit-k-place = الموضع
+audit-k-proposal = الاقتراح
+audit-k-proposer = اقترحه
+audit-k-reason = السبب
+audit-k-record = بصمة الإصدار
+audit-k-removed = الأعضاء المزالون
+audit-k-renamed = أُعيدت تسميته
+audit-k-response = الرد النموذجي
+audit-k-revision = المراجعة
+audit-k-role = الدور
+audit-k-rows = الأسطر
+audit-k-scope = النطاق
+audit-k-setting = الإعداد
+audit-k-sites = المواقع المسموحة
+audit-k-disposable = العناوين المؤقتة
+audit-k-status = الحالة
+audit-k-table = الجدول
+audit-k-tag = الوسم
+audit-k-to = بعد
+audit-k-translation = ترجمة
+audit-k-version = الإصدار
+audit-k-waits = ينتظر المهلة
+audit-k-weeks = الأسابيع
+audit-k-gaps = النواقص المطلوب إصلاحها
+audit-k-revised = نُقّحت
+audit-k-created = أُنشئت
+audit-k-created_by = أنشأ الدعوة
+audit-k-share = المستلم
+audit-k-linked = السجلات المرتبطة التي تُمحى لاحقًا
+audit-k-kept_languages = اللغات التي بقيت محدّثة
+audit-v-owner = المالك
+audit-v-admin = مسؤول
+audit-v-agent = موظف الدعم
+audit-v-viewer = مراقب
+audit-v-kb_editor = محرر
+audit-v-on = مفعّل
+audit-v-off = متوقف
+audit-v-preview = معاينة
+audit-v-public = عام
+audit-v-replies = ردود الفريق
+audit-v-replies_acks = الردود وإشعارات الاستلام
+audit-v-changed = تغيّر
+audit-v-revoked = سُحبت
+audit-v-none = بلا نهاية
+audit-v-up = إلى الأعلى
+audit-v-down = إلى الأسفل
+audit-v-here = متاح
+audit-v-away = غائب
+audit-v-organisation = المؤسسة
+audit-v-routing = التوزيع
+audit-v-tool_name = اسم الأداة
+audit-v-time_zone = المنطقة الزمنية
+audit-v-bot_rules = قواعد الروبوت
+audit-v-bot_lockout_hours = مهلة النشر (بالساعات)
+audit-v-bot_second_person = موافقة شخص ثانٍ
+audit-v-bot_review_days = مراجعة الروبوت (بالأيام)
+audit-v-ai_drafts = مسودات الذكاء الاصطناعي
+audit-v-signed_in_idle_hours = إنهاء الجلسة غير النشطة بعد (بالساعات)
+audit-v-signed_in_max_days = إنهاء كل جلسة بعد (بالأيام)
+audit-v-ai_calls_a_day = عدد مرات استدعاء نموذج الذكاء الاصطناعي في اليوم
+audit-v-ai_fresh_days = أقصى عمر لبطاقات الذكاء الاصطناعي (بالأيام)
+audit-v-auto_resolve_hours = الإنهاء التلقائي (بالساعات)
+audit-v-auto_close_hours = الإغلاق التلقائي (بالساعات)
+audit-v-reply_cancel_secs = مهلة إلغاء الإرسال (بالثواني)
+audit-v-raw_days = مدة حفظ الرسائل الأصلية (بالأيام)
+audit-v-sent_file_days = مدة حفظ الملفات المرسلة (بالأيام)
+audit-v-received_file_days = مدة حفظ المرفقات الواردة (بالأيام)
+audit-v-bot_list_email_months = مدة حفظ البريد الإلكتروني لفكرة (بالأشهر)
+audit-v-bot_list_settled_months = مدة حفظ الفكرة المعالَجة (بالأشهر)
+audit-v-bot_report_days = مدة حفظ البلاغ عن الروبوت (بالأيام)
+audit-v-article_feedback_days = مدة حفظ الآراء في صفحات المساعدة (بالأيام)
+audit-v-sla_soon_hours = «تتأخر قريبًا» قبل الموعد النهائي (بالساعات)
+audit-v-article_review_days = مراجعة المقالات (بالأيام)
+audit-v-answer_review_days = مراجعة الردود الجاهزة التي يستعملها الروبوت (بالأيام)
+audit-v-translation_late_days = تأخر ترجمة الروبوت (بالأيام)
+audit-v-notice_keep_hours = التخلي عن تنبيه متأخر (بالساعات)
+audit-v-pause_usual_hours = التأجيل المعتاد (بالساعات)
+audit-v-pause_2_hours = مدة التأجيل الثانية (بالساعات)
+audit-v-pause_3_hours = مدة التأجيل الثالثة (بالساعات)
+audit-v-pause_4_hours = مدة التأجيل الرابعة (بالساعات)
+audit-v-pause_5_hours = مدة التأجيل الخامسة (بالساعات)
+audit-v-help_center = مركز المساعدة
+audit-v-contact_form = نموذج الاتصال
+audit-v-mail_sending = إرسال البريد
+audit-v-mail_canary = الإرسال التجريبي
+audit-yes = نعم
+audit-no = لا
+audit-ref = مرجع { $v }
 audit-family-account = الحسابات وتسجيل الدخول
 audit-family-team = الفريق
 audit-family-requests = الطلبات والردود
 audit-family-contacts = جهات الاتصال
 audit-family-settings = الإعدادات وصناديق البريد
-audit-family-reports = الإحصائيات
+audit-family-reports = الأرقام
 audit-family-tags = الوسوم
-audit-family-responses = الردود الجاهزة
+audit-family-responses = الردود النموذجية
 audit-family-help = مركز المساعدة
 audit-family-bot = الروبوت
 audit-a-ack-handed = إرسال إشعار الاستلام إلى قائمة الإرسال
@@ -1463,14 +1709,14 @@ audit-a-agent-invitation-accepted = قبول دعوة
 audit-a-agent-invitation-bootstrap = إنشاء الدعوة الأولى من الخادم
 audit-a-agent-login = تسجيل الدخول
 audit-a-agent-login-counter_regression = دخول مشبوه: تراجع عداد مفتاح المرور
-audit-a-agent-login-recovery_code = تسجيل الدخول برمز احتياطي
+audit-a-agent-login-recovery_code = تسجيل الدخول برمز استرداد
 audit-a-agent-logout = تسجيل الخروج
 audit-a-agent-owner-named = تعيين مالك
 audit-a-agent-owner-removed = إزالة مالك
 audit-a-agent-passkey-added = إضافة مفتاح مرور
 audit-a-agent-passkey-removed = إزالة مفتاح مرور
 audit-a-agent-reauth = تأكيد الهوية بمفتاح المرور
-audit-a-agent-recovery_codes-issued = إنشاء رموز احتياطية
+audit-a-agent-recovery_codes-issued = إنشاء رموز الاسترداد
 audit-a-agent-sessions-revoked_others = إغلاق الجلسات الأخرى
 audit-a-article-archived = أرشفة مقال
 audit-a-article-confirmed = تأكيد أن المقال محدّث
@@ -1493,6 +1739,7 @@ audit-a-bot-entry-requested = تحويل عنصر من قائمة إلى طلب
 audit-a-bot-entry-status = تغيير حالة عنصر في قائمة
 audit-a-bot-entry-ungrouped = فصل عنصر في قائمة عن مكرّره
 audit-a-bot-exported = تصدير الروبوت
+audit-a-bot-figures-exported = تصدير أرقام الروبوت
 audit-a-bot-imported = استيراد الروبوت إلى التغييرات المعلّقة
 audit-a-bot-list-archived = أرشفة قائمة دون طلبات
 audit-a-bot-list-created = إنشاء قائمة دون طلبات
@@ -1505,6 +1752,7 @@ audit-a-bot-report-settled = عولج بلاغ عن الروبوت
 audit-a-bot-restore-detected = اكتشاف استعادة قاعدة البيانات وإيقاف الروبوت
 audit-a-bot-resume-refused = رفض إعادة تشغيل الروبوت
 audit-a-bot-resumed = إعادة تشغيل الروبوت
+audit-a-bot-review-done = تمت مراجعة الروبوت
 audit-a-bot-stopped = إيقاف الروبوت
 audit-a-bot-version-first = نشر النسخة الأولى من الروبوت
 audit-a-bot-version-published = نشر نسخة جديدة من الروبوت
@@ -1526,25 +1774,26 @@ audit-a-data-exported = تصدير جميع البيانات
 audit-a-data-imported = استيراد جميع البيانات من خادم آخر
 audit-a-conversation-language_set = تحديد لغة طلب
 audit-a-conversation-not_spam = إخراج طلب من البريد غير المرغوب
-audit-a-kb_collection-created = إنشاء قسم في مركز المساعدة
-audit-a-kb_collection-ordered = إعادة ترتيب أقسام مركز المساعدة
-audit-a-kb_collection-renamed = تغيير اسم قسم في مركز المساعدة
+audit-a-kb_collection-created = إنشاء مجموعة في مركز المساعدة
+audit-a-kb_collection-ordered = إعادة ترتيب مجموعات مركز المساعدة
+audit-a-kb_collection-renamed = تغيير اسم مجموعة في مركز المساعدة
 audit-a-mailbox-send_mode-changed = تغيير وضع الإرسال لصندوق البريد
 audit-a-reply-cancelled = إلغاء رد قبل إرساله
-audit-a-reply-held = تعليق رد
+audit-a-reply-held = احتجاز رد
 audit-a-reply-resent = إعادة إرسال رد
 audit-a-reply-settled_sent = تأكيد أن الرد أُرسل
-audit-a-reports-exported = تصدير إحصائيات الفريق
-audit-a-response-actions_changed = تعديل إجراءات رد جاهز
-audit-a-response-archived = أرشفة رد جاهز
-audit-a-response-created = إنشاء رد جاهز
-audit-a-response-origin_changed = تغيير اللغة الأصلية لرد جاهز
-audit-a-response-owner_changed = تغيير المسؤول عن رد جاهز
-audit-a-response-restored = استعادة رد جاهز
-audit-a-response-revised = تعديل رد جاهز
-audit-a-response-scope_changed = تغيير نطاق رد جاهز
-audit-a-response-verified = التحقق من رد جاهز
-audit-a-responses-source_lang_changed = تغيير لغة المصدر للردود الجاهزة
+audit-a-reports-exported = تصدير أرقام الفريق
+audit-a-response-actions_changed = تعديل إجراءات رد نموذجي
+audit-a-response-archived = أرشفة رد نموذجي
+audit-a-response-created = إنشاء رد نموذجي
+audit-a-response-origin_changed = تغيير اللغة الأصلية لرد نموذجي
+audit-a-response-owner_changed = تغيير المسؤول عن رد نموذجي
+audit-a-response-restored = استعادة رد نموذجي
+audit-a-response-revised = تعديل رد نموذجي
+audit-a-response-scope_changed = تغيير نطاق رد نموذجي
+audit-a-response-verified = التحقق من رد نموذجي
+audit-a-responses-source_lang_changed = تغيير لغة المصدر للردود النموذجية
+audit-a-responses-unknown_lang_changed = تغيّرت لغة الطلبات المجهولة اللغة
 audit-a-settings-changed = تعديل إعداد
 audit-a-settings-rule-created = إنشاء قاعدة توزيع
 audit-a-settings-rule-disabled = إيقاف قاعدة توزيع
@@ -1653,11 +1902,15 @@ kb-bulletin-reply-busy = رد قيد الإرسال
 org-title = الجمعية والخصوصية
 org-intro = تملأ هذه المعلومات سياسة الخصوصية، وهي الصفحة التي تشرح للجمهور مصير الرسائل المرسلة إلى الدعم.
 org-online = سياسة الخصوصية منشورة بالفرنسية والعربية والإنجليزية.
-org-read = قراءتها (نافذة جديدة)
+org-read = قراءتها (علامة تبويب جديدة)
 org-offline = سياسة الخصوصية غير منشورة. ستُنشر فور حفظ جميع الحقول.
 tool-name = اسم الأداة
-tool-name-help = يظهر للجمهور وللفريق: في الصفحات وعند تسجيل الدخول وفي الرسائل. 40 حرفا على الأكثر. إذا تُرك الحقل فارغا عاد الاسم الأصلي. تحتفظ الردود المرسلة أو المنتظرة بالاسم القديم.
+tool-name-help = يظهر للجمهور وللفريق: في الصفحات وعند تسجيل الدخول وفي الرسائل. 40 حرفًا على الأكثر. إذا تُرك الحقل فارغًا عاد الاسم الأصلي. تحتفظ الردود المرسلة أو المنتظرة بالاسم القديم.
 tool-name-save = حفظ الاسم
+org-zone = المنطقة الزمنية
+org-zone-help = تتبع هذه المنطقةَ الزمنية أسابيعُ «أرقام الفريق» وجدول ضغط العمل. أما أوقات الطلب فتتبع منطقة متصفحك.
+org-zone-save = حفظ المنطقة الزمنية
+org-zone-unknown = لم يُحفظ شيء: اختر منطقة زمنية من القائمة.
 org-policy = سياسة الخصوصية
 org-name = اسم الجمعية
 org-address = العنوان البريدي والبلد
@@ -1668,9 +1921,9 @@ org-outside_eu = أحد هؤلاء المزوّدين خارج الاتحاد ا
 org-backup_days = أقصى عمر للنسخ الاحتياطية (بالأيام)
 org-help = تأتي مدد الحفظ من صفحة «المُهل ومدد الحفظ». ولأقصى عمر للنسخ الاحتياطية، احسبوا أقدم نسخة تحتفظون بها، بما فيها النسخ المأخوذة قبل التحديثات. أعيدوا قراءة السياسة بعد الحفظ، فهي تُلزم الجمعية. ولسحبها، أفرغوا جميع الحقول وألغوا تحديد الخانة.
 org-save = حفظ ونشر
-org-needed = لم يُحفظ شيء. نموذج الموقع يحيل إلى هذه السياسة، فلا يمكن سحبها ما دام مفعّلا.
+org-needed = لم يُحفظ شيء. نموذج الموقع يحيل إلى هذه السياسة، فلا يمكن سحبها ما دام مفعّلًا.
 org-missing = لم يُحفظ شيء. حقل يجب ملؤه: { $v }.
-org-long = لم يُحفظ شيء. النص طويل جدا: { $v }.
+org-long = لم يُحفظ شيء. النص طويل جدًا: { $v }.
 org-email = لم يُحفظ شيء. عنوان بريد إلكتروني غير صالح: { $v }.
 privacy-title = سياسة الخصوصية
 privacy-updated = آخر تحديث: { $v }
@@ -1691,6 +1944,7 @@ privacy-sensitive = لا ترسلوا كلمة مرور ولا معلومات ص
 privacy-why = لماذا نستخدمها
 privacy-basis = للرد على طلبكم ومتابعته وحماية الخدمة من إساءة الاستخدام وتحسين الروبوت بالاعتماد على الأرقام فقط. الأساس القانوني هو مصلحتنا المشروعة في معالجة الطلبات التي نتلقاها وفي أن يكون الروبوت مفيدًا.
 privacy-auto = لا يُتخذ أي قرار يخصكم بشكل آلي بالكامل، ولا يقرأ أي ذكاء اصطناعي رسائلكم في أداة الدعم لدينا.
+privacy-auto-ai = لا يُتخذ أي قرار يخصكم بشكل آلي بالكامل. ولمساعدة فريقنا على كتابة الرد، قد يقرأ رسالتكم ذكاء اصطناعي مثبَّت على خوادمنا، بعد إخفاء ما يُتعرَّف عليه من أسماء وعناوين وأرقام. ويراجع أحد أعضاء الفريق الرد دائما قبل إرساله.
 privacy-seen = من يمكنه الاطلاع عليها
 privacy-seen-team = أعضاء فريق الدعم الذين لديهم حساب شخصي.
 privacy-seen-host = شركة الاستضافة:
@@ -1708,13 +1962,18 @@ privacy-keep-list-email = عنوان البريد الإلكتروني المت�
 privacy-keep-list = تلك الفكرة، دون العنوان
 privacy-keep-feedback = الرأي في صفحة مساعدة
 privacy-keep-backups = النسخ الاحتياطية
+privacy-keep-ai = الردود التي يقترحها الذكاء الاصطناعي
 privacy-kept-asked = ما دامت مفيدة للمتابعة، أو إلى أن تطلبوا حذفها. لا يُحذف شيء تلقائيا.
 privacy-kept-received = { $v ->
     [few] { $v } أيام بعد الاستلام، متى عولجت الرسالة.
     [many] { $v } يوما بعد الاستلام، متى عولجت الرسالة.
    *[other] { $v } يوم بعد الاستلام، متى عولجت الرسالة.
 }
-privacy-kept-files = { $v } يوما بعد الاستلام. ويبقى اسمها وحجمها. والملف المستلم عبر البريد الإلكتروني يبقى أيضا في النسخة الأصلية وفي صندوق بريدنا، للمدد المذكورة أدناه.
+privacy-kept-files = { $v ->
+    [few] { $v } أيام بعد الاستلام. ويبقى اسمها وحجمها. والملف المستلم عبر البريد الإلكتروني يبقى أيضا في النسخة الأصلية وفي صندوق بريدنا، للمدد المذكورة أدناه.
+    [many] { $v } يوما بعد الاستلام. ويبقى اسمها وحجمها. والملف المستلم عبر البريد الإلكتروني يبقى أيضا في النسخة الأصلية وفي صندوق بريدنا، للمدد المذكورة أدناه.
+   *[other] { $v } يوم بعد الاستلام. ويبقى اسمها وحجمها. والملف المستلم عبر البريد الإلكتروني يبقى أيضا في النسخة الأصلية وفي صندوق بريدنا، للمدد المذكورة أدناه.
+}
 privacy-kept-closed = { $v ->
     [few] { $v } أيام بعد إغلاق الطلب. وتبقى ما دام الطلب غير مغلق.
     [many] { $v } يوما بعد إغلاق الطلب. وتبقى ما دام الطلب غير مغلق.
@@ -1722,8 +1981,20 @@ privacy-kept-closed = { $v ->
 }
 privacy-kept-mailbox = إلى أن يحذفها فريقنا، أو عند طلبكم الحذف.
 privacy-kept-link = { $v } يوما بعد آخر تواصل.
-privacy-kept-list-email = { $v } شهرا بعد الإرسال.
-privacy-kept-list = { $v } شهرا بعد معالجتها أو استبعادها. وقبل ذلك تبقى محفوظة، ما لم تطلبوا محوها.
+privacy-kept-list-email = { $v ->
+    [one] شهر واحد بعد الإرسال.
+    [two] شهران بعد الإرسال.
+    [few] { $v } أشهر بعد الإرسال.
+    [many] { $v } شهرا بعد الإرسال.
+   *[other] { $v } شهر بعد الإرسال.
+}
+privacy-kept-list = { $v ->
+    [one] شهر واحد بعد معالجتها أو استبعادها. وقبل ذلك تبقى محفوظة، ما لم تطلبوا محوها.
+    [two] شهران بعد معالجتها أو استبعادها. وقبل ذلك تبقى محفوظة، ما لم تطلبوا محوها.
+    [few] { $v } أشهر بعد معالجتها أو استبعادها. وقبل ذلك تبقى محفوظة، ما لم تطلبوا محوها.
+    [many] { $v } شهرا بعد معالجتها أو استبعادها. وقبل ذلك تبقى محفوظة، ما لم تطلبوا محوها.
+   *[other] { $v } شهر بعد معالجتها أو استبعادها. وقبل ذلك تبقى محفوظة، ما لم تطلبوا محوها.
+}
 privacy-kept-most = المدة القصوى بالأيام: { $v }.
 privacy-rights = حقوقكم
 privacy-rights-list = يمكنكم طلب نسخة من بياناتكم أو تصحيحها أو حذفها أو تقييد استخدامها. ويمكنكم أيضا الاعتراض على استخدامها لسبب يتعلق بوضعكم.
@@ -2044,7 +2315,7 @@ image-open = الصورة، لعرضها بحجمها الكامل
 image-file = ملف الصورة
 image-send = إرسال الصورة
 image-none = اختاروا ملفًا.
-image-too-big = حجم الصورة يتجاوز 10 ميبي بايت. اختاروا صورة أصغر.
+image-too-big = حجم الصورة يتجاوز 10 ميغابايت. اختاروا صورة أصغر.
 image-format = هذا الملف ليس صورة JPEG أو PNG أو GIF أو WebP.
 image-full = تحتفظ الأداة بعدد كبير من الصور. أبلغوا الشخص الذي يدير الأداة.
 image-busy = هناك ملفات أخرى قيد الإرسال. أعيدوا المحاولة بعد لحظات.
@@ -2131,11 +2402,32 @@ bot-todo-cards = مقالات لا تظهر
 bot-todo-cards-missing = لا شيء يُعرض اليوم: { $v }
 bot-todo-cards-closed = مركز المساعدة متوقف: لا يعرض الروبوت أي مقال.
 bot-todo-unchecked = تعذّر التحقق من الترجمات: لم يعد من الممكن قراءة أحد ردود المكتبة. أبلغوا أحد المسؤولين.
+bot-todo-look = شاشات تستحق النظر
+bot-todo-look-help = خلال أربعة أسابيع، زيارة من كل خمس على الأقل تنتهي عندها دون متابعة أو تصل إلى الفريق.
+bot-review-title = مراجعة الروبوت
+bot-review-first = لم تُجرَ أي مراجعة للروبوت بعد.
+bot-review-next = المراجعة القادمة مستحقة ابتداءً من { $v }.
+bot-review-due = المراجعة مستحقة منذ { $v }.
+bot-review-late-7 = تأخير يزيد على 7 أيام
+bot-review-late-14 = تأخير يزيد على 14 يومًا
+bot-review-last = آخر مراجعة في { $v }
+bot-review-help = بعد تصفّح هذه الصفحة وتصحيح ما يلزم، أكّدوا ذلك: تُحسب المراجعة القادمة ابتداءً من اليوم.
+bot-review-done = تمت المراجعة
+bot-review-saved = سُجّلت مراجعة الروبوت.
+bot-review-menu = مراجعة الروبوت: { $v }
+bot-review-setting-help = المراجعة المنتظمة لصفحة المهام تُبقي الروبوت محدّثًا. تذكّركم الصفحة عندما يحين موعد المراجعة. اتركوا الحقل فارغًا لإيقاف التذكير.
+setting-bot_review_days = مراجعة الروبوت كل (أيام)
 bot-todo-late = ترجمات تحتاج إلى تحديث
-bot-todo-late-long = أكثر من 14 يومًا
+bot-todo-late-long = { $v ->
+    [one] أكثر من يوم واحد
+    [two] أكثر من يومين
+    [few] أكثر من { $v } أيام
+    [many] أكثر من { $v } يومًا
+   *[other] أكثر من { $v } يوم
+}
 bot-todo-late-since = عُدّل النص الأصلي في
 bot-todo-stale = ردود تحتاج إلى مراجعة
-bot-todo-stale-help = لم تُراجع منذ ستة أشهر. إن كان النص ما زال صحيحًا، يكفي الضغط على «تأكيد المراجعة».
+bot-todo-stale-help = لم تُراجع منذ أكثر من { $v }. إن كان النص ما زال صحيحًا، يكفي الضغط على «تأكيد المراجعة».
 bot-report-outcome-fixed = صُحّح
 bot-report-outcome-up-to-date = أُغلق: النص محدّث
 bot-report-outcome-duplicate = أُغلق: سبق الإبلاغ عنه
@@ -2231,6 +2523,16 @@ layer-elsewhere = خارج هذه الكتل: { $v }
 layer-added = أُضيف
 layer-changed = عُدّل
 layer-changed-what = عُدّل: { $v }
+layer-figures = الأرقام
+layer-figures-days = زيارات كل شاشة، { $v }.
+layer-figures-imported = جرى استيراد بعد آخر نشر: لم تعد الزيارات السابقة مرتبطة بهذه الكتل. وهي باقية في النسخة المنشورة.
+layer-figures-failed = الأرقام لا تستجيب حاليًا. أعيدوا تحميل الصفحة بعد لحظات.
+layer-figures-left = غادرت: { $v }
+layer-figures-team = إلى النموذج: { $v }
+layer-figures-left-masked = كثيرًا ما يغادرون
+layer-figures-team-masked = كثيرًا إلى النموذج
+layer-figures-all = كل الأرقام
+layer-figures-panel = الزيارات خلال 4 أسابيع
 
 # قوائم بلا طلب (P5-T16c)
 lists-title = القوائم
@@ -2251,7 +2553,7 @@ lists-empty = لم يرسل أحد شيئًا هنا بعد.
 lists-nothing = لا توجد مشاركة مطابقة.
 lists-pages = صفحات القوائم
 lists-asked-by = عدد مرات الإرسال: { $v }
-lists-emptied = مُحي عنوان البريد بعد سنتين، وكان الإجابة الوحيدة في هذه المشاركة.
+lists-emptied = مُحي عنوان البريد عند انتهاء مدة حفظه، وكان الإجابة الوحيدة في هذه المشاركة.
 lists-note = ملاحظة الفريق
 lists-note-help = لا يقرؤها إلا الفريق. أفرغ الحقل لمحوها.
 lists-note-save = حفظ الملاحظة
@@ -2431,6 +2733,8 @@ flows-open-editor = فتح محرر الروبوت
 flows-subs = المسارات الفرعية
 flows-draw = فتح الرسم
 flows-blocks = عدد الكتل: { $v }
+flows-visits = خلال 4 أسابيع: { $v }
+flows-watch = شاشات تستحق النظر: { $v }
 flows-up = وضعه قبل: { $v }
 flows-down = وضعه بعد: { $v }
 flows-edit = تعديل
@@ -2559,6 +2863,9 @@ figures-visits-few = أقل من 5 زيارات
 figures-more = مسارات أخرى: { $v }
 figures-masked = محجوب
 figures-all = كل الأعداد
+figures-export-screens = تصدير كل الشاشات بصيغة CSV
+figures-block = رقم الكتلة
+figures-left-share = نسبة المغادرين
 
 # Protections de la mise en ligne du bot (P5-T17)
 setting-bot_lockout_hours = المهلة بعد تغيير في الحساب (بالساعات)
@@ -2624,6 +2931,8 @@ hub-no-delay = دون مهلة، يُرسل الرد فورًا
 hub-bot-stopped = متوقف أو غير متاح
 hub-on = مفعّل
 hub-off = متوقف
+hub-ai-no-model = مفعّل، لكن دون نموذج
+hub-to-confirm = بحاجة إلى تأكيد: عنوان آخر
 hub-public = متاح للجميع
 hub-help-preview = ظاهر، ومخفي عن محركات البحث
 hub-bot-example = روبوت تجريبي
@@ -2666,7 +2975,7 @@ public-mailbox-none = اختر صندوقًا
 public-mailbox-out = (خارج الخدمة)
 public-mailbox-hint = لا تظهر إلا الصناديق العاملة.
 public-mailbox-missing = اختر صندوقًا عاملًا: من دونه لن يصل الرد إلى أحد.
-public-no-acks = لا يمكن فتح النموذج: إشعارات الاستلام متوقفة على الخادم.
+public-no-acks = لا يمكن فتح النموذج: إشعارات الاستلام متوقفة.
 public-no-policy = لا يمكن فتح النموذج دون سياسة خصوصية معروضة.
 public-sites = المواقع التي يمكنها عرض النموذج
 public-sites-hint = موقع في كل سطر دون مسار: www.example.org. الحد الأقصى: { $v }. إن تُرك فارغًا: عنوانه المباشر فقط.
@@ -2680,3 +2989,143 @@ public-form-save = حفظ النموذج
 public-button = وضع زر المساعدة في موقع
 public-button-help = انسخ هذا السطر في صفحات موقع من القائمة.
 public-form-see = عرض النموذج
+# إرسال البريد (/admin/sending, P2-T37b)
+sending-title = إرسال البريد
+sending-intro = ما ترسله الأداة من تلقاء نفسها وما ترسله ردودكم. يسري التغيير فورًا.
+sending-people = إلى من يراسلونكم
+sending-off = لا شيء: تبقى ردود الفريق في الانتظار
+sending-replies = ردود الفريق
+sending-replies-acks = ردود الفريق وإشعار بالاستلام
+sending-hint = يُرسل إشعار الاستلام مرة لكل طلب جديد، وبحد أقصى واحد لكل شخص في اليوم. من دونه يُغلق نموذج الاتصال، ولا تُفتح روابط المتابعة المرسلة من قبل، ولا تُرسل إشعارات الاستلام المنتظرة. اختيار «لا شيء» لا يوقف إعلانات الفريق، مثل تنبيهات الأمان.
+sending-canary = بريد الاختبار الدوري
+sending-canary-hint = يراسل كل صندوق نفسه مرة كل ساعة، وتنبّه المراقبة إن لم تعد الرسالة. لا يتلقاها أحد غيره.
+sending-save = حفظ الإرسال
+sending-owner = المالك وحده يستطيع زيادة ما يُرسل من بريد.
+sending-mode = اختر ما يُرسل إلى من يراسلونكم.
+sending-locked = الخادم لا يسمح بهذا الإرسال: لم يتغير شيء.
+sending-lock-server = الإرسال موقوف على الخادم، ولا يمكن تشغيله من هذه الشاشة.
+sending-lock-secrets = لا يمكن إرسال شيء: لا توجد كلمات مرور الصناديق على الخادم.
+sending-lock-reply-key = لا يمكن إرسال الردود: ينقص الخادم المفتاح «reply_key».
+sending-elsewhere = لا يُرسل شيء، ولا حتى إعلانات الفريق: ضُبط الإرسال على عنوان آخر للأداة. إن كان هذا التثبيت هو الصحيح فليحفظه المالك من جديد.
+sending-waiting-none = لا يوجد بريد في الانتظار.
+sending-waiting-replies = { $v ->
+    [one] رد واحد في الانتظار: يُرسل فور تشغيل الإرسال.
+    [two] ردان في الانتظار: يُرسلان فور تشغيل الإرسال.
+    [few] { $v } ردود في الانتظار: تُرسل فور تشغيل الإرسال.
+   *[other] { $v } ردًا في الانتظار: تُرسل فور تشغيل الإرسال.
+ }
+sending-waiting-notices = { $v ->
+    [one] إعلان واحد للفريق على الأكثر في الانتظار: يُرسل فور حفظ المالك.
+    [two] إعلانان للفريق على الأكثر في الانتظار: يُرسلان فور حفظ المالك.
+    [few] { $v } إعلانات للفريق على الأكثر في الانتظار: تُرسل فور حفظ المالك.
+   *[other] { $v } إعلانًا للفريق على الأكثر في الانتظار: تُرسل فور حفظ المالك.
+ }
+sending-gaps = ما ينقص
+sending-gap-acks = لا إشعار بالاستلام، لأن المرسل لا يمكن التحقق منه («authserv_id»).
+sending-gap-check = لا يُبحث في الرسائل المرسلة عن بريد مجهول النتيجة («sent_folder»).
+sending-gaps-hint = يُضبط ذلك على الخادم، صندوقًا بصندوق.
+
+# Copie de toutes les données (P2-T13d)
+whole-title = نسخة من جميع البيانات
+whole-intro = للانتقال إلى خادم آخر، أو للاحتفاظ بنسخة من كل ما في الأداة.
+whole-last = آخر نسخة
+whole-new = تحضير نسخة
+whole-running = النسخة قيد التحضير. قد يستغرق ذلك من بضع دقائق إلى عدة ساعات. يمكنك إغلاق هذه الصفحة.
+whole-over = انتهى التحضير. عرض النتيجة
+whole-ready = النسخة جاهزة على الخادم.
+whole-folder = المجلد
+whole-size = الحجم
+whole-files = الملفات
+whole-until = تُحذف في
+whole-mib = { $v } ميغابايت
+whole-gib = { $v } غيغابايت
+whole-missing = ملفات مفقودة أو غير مقروءة على الخادم، ولذلك ليست في النسخة: { $v }.
+whole-no-audit = سجل التدقيق ليس في النسخة: لا يملك الخادم كلمة المرور «db_ro_password».
+whole-fetch = لا يمكن تنزيل النسخة من هنا، حتى لا يستطيع حساب مسروق أخذها. يستلمها من يدير الخادم من مجلد الرسائل («blob_dir»). وهي تحتوي على جميع المراسلات دون تشفير.
+whole-remove = حذف النسخة
+whole-failed = لم تُنجَز النسخة.
+whole-failed-no_room = لم تعد هناك مساحة كافية على قرص الخادم. حرّر بعض المساحة ثم أعد المحاولة.
+whole-failed-too_large = البيانات أكبر من أن تسعها نسخة واحدة. تواصل مع من يدير الخادم.
+whole-failed-storage = لا يستطيع الخادم قراءة الملفات أو كتابتها. تواصل مع من يديره.
+whole-failed-erased = مُحيت بيانات شخص أو نص من الروبوت أثناء التحضير. أعد المحاولة.
+whole-failed-interrupted = توقفت الخدمة أثناء التحضير. أعد المحاولة.
+whole-failed-other = حدث خطأ. أعد المحاولة، وإن تكرر ذلك فتواصل مع من يدير الخادم.
+whole-removed-asked = حُذفت النسخة. يختفي مجلدها من الخادم خلال دقيقة.
+whole-removed-expired = حُذفت النسخة من الخادم عند انتهاء مدة حفظها.
+whole-removed-erased = حُذفت النسخة من الخادم: مُحيت بعد إعدادها بيانات شخص أو نص من الروبوت، وكان ذلك لا يزال فيها. حضّر نسخة أخرى.
+whole-removed-gone = لم تعد النسخة في مجلدها: نُقلت أو حُذفت على الخادم.
+whole-by = طلبها
+whole-unable = ليس لهذا الخادم مجلد للرسائل والملفات («blob_dir»): لا يمكن إعداد أي نسخة.
+whole-holds = تحتوي على كل شيء: الطلبات والردود والملاحظات الداخلية والمسودات والملفات وبطاقات الأشخاص والروبوت ومركز المساعدة والإعدادات وسجل التدقيق.
+whole-left = لا تحتوي على مفاتيح الدخول ولا رموز الاسترداد ولا الجلسات: بعد الانتقال، يعيد كل عضو إعداد مفتاحه.
+whole-kept = تُحذف تلقائيًا بعد { $v } أيام، أو فور محو بيانات أي شخص أو نص من الروبوت.
+whole-told = يُبلَّغ المسؤولون والمالكون بطلبك عبر البريد الإلكتروني.
+whole-error = لم يبدأ أي شيء. أعد المحاولة.
+whole-busy = لم يبدأ أي شيء: هناك نسخة قيد التحضير أو جاهزة. أعد تحميل الصفحة.
+whole-start = تحضير النسخة
+
+# إعدادات مسودات الذكاء الاصطناعي (/admin/ai, P6-T5b2d)
+ai-title = مسودات الذكاء الاصطناعي
+ai-intro = عندما يطلب أحد الموظفين ذلك، يقترح الذكاء الاصطناعي المثبّت على خوادمكم ردًا استنادًا إلى ردودكم النموذجية ومقالاتكم. لا يرسل شيئًا: يراجع شخصٌ الردَّ ويصححه ويرسله.
+ai-owner-only = لا يغيّر هذه الإعدادات إلا المالك.
+ai-no-model = لا يوجد نموذج ذكاء اصطناعي مثبّت مع هذه الأداة: لا شيء لتشغيله.
+ai-no-model-help = يمكن للشخص الذي يدير الخادم إضافة نموذج في إعداداته.
+setting-ai_on = يقترح الذكاء الاصطناعي ردودًا على الموظفين
+ai-on-help = عند إيقافه لا يقرأ أي رسالة، ويختفي زرّه من الطلبات.
+setting-ai_calls_a_day = عدد مرات استدعاء النموذج في اليوم
+setting-ai_calls_a_day-help = يحتاج الاقتراح الواحد إلى استدعاءين أو ثلاثة. عند بلوغ الحد، يستأنف الذكاء الاصطناعي في اليوم التالي عند منتصف الليل بالتوقيت العالمي.
+setting-ai_fresh_days = أقصى عمر للبطاقة (بالأيام)
+setting-ai_fresh_days-help = لا يستعمل الذكاء الاصطناعي ردًا نموذجيًا أو مقالًا لم يتحقق منه أحد خلال هذه المدة. فارغ: بلا حد.
+ai-cards = ما يعرفه الذكاء الاصطناعي
+ai-cards-known = { $v ->
+    [0] لا توجد بطاقات: لن يستطيع الذكاء الاصطناعي اقتراح شيء.
+    [one] بطاقة واحدة: من الردود النموذجية العامة والمقالات والنشرات المنشورة.
+    [two] بطاقتان: من الردود النموذجية العامة والمقالات والنشرات المنشورة.
+    [few] { $v } بطاقات: من الردود النموذجية العامة والمقالات والنشرات المنشورة.
+   *[other] { $v } بطاقة: من الردود النموذجية العامة والمقالات والنشرات المنشورة.
+}
+ai-cards-write = اكتبوا ردودًا نموذجية عامة أو انشروا مقالات.
+ai-cards-missing = ما لا يعرفه:
+ai-cards-stale = { $v ->
+    [one] رد نموذجي أو مقال واحد مضى وقت طويل على التحقق منه: راجعوه ليُستعمل من جديد.
+    [two] ردّان نموذجيان أو مقالان مضى وقت طويل على التحقق منهما: راجعوهما ليُستعملا من جديد.
+    [few] { $v } ردود نموذجية أو مقالات مضى وقت طويل على التحقق منها: راجعوها لتُستعمل من جديد.
+   *[other] { $v } من الردود النموذجية أو المقالات مضى وقت طويل على التحقق منها: راجعوها لتُستعمل من جديد.
+}
+ai-cards-too-long = { $v ->
+    [one] مقال أو مقطع واحد طويل جدًا: أضيفوا إليه عناوين لتقسيمه.
+    [two] مقالان أو مقطعان طويلان جدًا: أضيفوا إليهما عناوين لتقسيمهما.
+    [few] { $v } مقالات أو مقاطع طويلة جدًا: أضيفوا إليها عناوين لتقسيمها.
+   *[other] { $v } من المقالات أو المقاطع الطويلة جدًا: أضيفوا إليها عناوين لتقسيمها.
+}
+ai-cards-left-out = { $v ->
+    [one] بطاقة واحدة زائدة: لا يستطيع الذكاء الاصطناعي قراءة كل البطاقات. أرشفوا ما لم يعد يُستعمل.
+    [two] بطاقتان زائدتان: لا يستطيع الذكاء الاصطناعي قراءة كل البطاقات. أرشفوا ما لم يعد يُستعمل.
+    [few] { $v } بطاقات زائدة: لا يستطيع الذكاء الاصطناعي قراءة كل البطاقات. أرشفوا ما لم يعد يُستعمل.
+   *[other] { $v } بطاقة زائدة: لا يستطيع الذكاء الاصطناعي قراءة كل البطاقات. أرشفوا ما لم يعد يُستعمل.
+}
+ai-confirm-title = تأكيد إعدادات الذكاء الاصطناعي
+ai-confirm-intro = لم يُحفظ شيء بعد.
+ai-note-on = سيقرأ الذكاء الاصطناعي آخر رسالة في الطلب عندما يطلب أحد الموظفين ذلك، بعد إخفاء ما يتعرف عليه من أسماء وعناوين وأرقام.
+ai-note-off = يُلغى خلال ثوانٍ أي رد قيد التحضير. ولا تظهر الاقتراحات المكتوبة من قبل، وتُحذف بعد 30 يومًا.
+ai-note-policy = ستذكر سياسة الخصوصية التي تنشرها هذه الأداة ذلك فورًا، بتاريخ اليوم.
+ai-note-no-policy = لا توجد سياسة خصوصية منشورة. قبل التأكيد، املؤوا صفحة «الجمعية والخصوصية» في الإعدادات: ستذكر السياسة أن الذكاء الاصطناعي يقرأ رسائل.
+ai-note-other-policy-on = يحيل نموذج الاتصال لديكم إلى سياسة خصوصية أخرى منشورة على موقعكم: أضيفوا إليها الذكاء الاصطناعي قبل التأكيد.
+ai-note-other-policy-off = يحيل نموذج الاتصال لديكم إلى سياسة خصوصية أخرى منشورة على موقعكم: تذكّروا تحديثها.
+ai-error = لم تُحفظ إعدادات الذكاء الاصطناعي. حاولوا مرة أخرى.
+
+# مدة تسجيل الدخول (P2-T40c)
+sessions-title = مدة الجلسات
+sessions-intro = بعد هذه المدة يسجّل كل شخص دخوله من جديد بمفتاحه. كلما قصرت المدة قلّ خطر حاسوب تُرك مفتوحًا.
+setting-signed_in_idle_hours = إنهاء الجلسة غير النشطة (بالساعات)
+setting-signed_in_idle_hours-help = تُحسب من آخر إجراء قام به الشخص.
+setting-signed_in_max_days = إنهاء كل جلسة حتى النشطة (بالأيام)
+setting-signed_in_max_days-help = تُحسب من تسجيل الدخول بالمفتاح.
+sessions-confirm-title = تأكيد مدة الجلسات
+sessions-ended = { $v ->
+    [0] لا تنتهي أي جلسة مفتوحة فورًا.
+    [one] تنتهي جلسة مفتوحة واحدة (ربما جلستك) فور الحفظ. يسجّل صاحبها دخوله من جديد بمفتاحه، وقد يضيع نص لم يُرسل.
+    [two] تنتهي جلستان مفتوحتان (ربما إحداهما جلستك) فور الحفظ. يسجّل أصحابهما الدخول من جديد بمفاتيحهم، وقد يضيع نص لم يُرسل.
+    [few] تنتهي { $v } جلسات مفتوحة (ربما منها جلستك) فور الحفظ. يسجّل أصحابها الدخول من جديد بمفاتيحهم، وقد يضيع نص لم يُرسل.
+   *[other] تنتهي { $v } جلسة مفتوحة (ربما منها جلستك) فور الحفظ. يسجّل أصحابها الدخول من جديد بمفاتيحهم، وقد يضيع نص لم يُرسل.
+}

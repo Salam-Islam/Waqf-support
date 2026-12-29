@@ -14,7 +14,7 @@ const OLD_NAME: &str = concat!("maw", "aqit");
 const DIGEST: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 fn staging() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/staging")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/stack")
 }
 
 fn read(name: &str) -> Result<String, Box<dyn Error>> {
@@ -34,6 +34,7 @@ fn ac_p0_t9c_scripts_parse_and_use_waqf_names() -> TestResult {
         "first-deploy.sh",
         "deploy.sh",
         "release.sh",
+        "rename-stack.sh",
         "set-ro-password.sh",
         "waqf-firewall.sh",
     ] {
@@ -54,7 +55,8 @@ fn ac_p0_t9c_setup_server_hardening() -> TestResult {
         "PasswordAuthentication no",
         "KbdInteractiveAuthentication no",
         "PermitRootLogin no",
-        "AllowUsers debian deploy",
+        "AllowUsers $ADMIN deploy",
+        "readonly ADMIN=${WAQF_ADMIN_USER:-${known_admin:-debian}}",
         "bash \"$here/waqf-firewall.sh\"",
         "groupadd --gid 10999 waqf-secrets",
         "install -d -m 750 -o root -g waqf-secrets /srv/waqf/secrets",
@@ -89,6 +91,59 @@ fn ac_p0_t9c_setup_server_hardening() -> TestResult {
     Ok(())
 }
 
+/// P2-T50 : les lignes de `setup-server.sh` qui choisissent le compte d'administration et écrivent la configuration SSH,
+/// réellement jouées dans un dossier jetable. Un mauvais compte couperait l'accès au serveur.
+#[test]
+fn ac_p2_t50_ssh_keeps_the_right_admin() -> TestResult {
+    let script = read("setup-server.sh")?;
+    let slice = |from: &str, to: &str| -> Result<String, Box<dyn Error>> {
+        let start = script.find(from).ok_or(format!("{from} absent"))?;
+        let len = script[start..].find(to).ok_or(format!("{to} absent"))?;
+        Ok(script[start..start + len].to_owned())
+    };
+    let choose = slice("known_admin=", "readonly COSIGN_VERSION=")?;
+    let write = slice("cat >/etc/ssh/", "sshd -t")?;
+    // P2-T50d : un serveur aux noms d'avant est refusé avant toute écriture (ses sauvegardes ne trouveraient plus la base).
+    let refused = script.find("[[ ! -d /srv/waqf/staging ]] ||").ok_or("noms d'avant pas refusés")?;
+    assert!(refused < script.find("known_admin=").ok_or("known_admin absent")?, "refus en premier");
+    let dir = std::env::temp_dir().join(format!("waqf-ssh-{}", std::process::id()));
+    let conf = dir.join("etc/ssh/sshd_config.d/00-waqf.conf");
+    let run = |known: Option<&str>, asked: Option<&str>| -> Result<Option<String>, Box<dyn Error>> {
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("etc/ssh/sshd_config.d"))?;
+        for user in ["debian", "amina"] {
+            fs::create_dir_all(dir.join(user).join(".ssh"))?;
+            fs::write(dir.join(user).join(".ssh/authorized_keys"), "cle\n")?;
+        }
+        if let Some(line) = known {
+            fs::write(&conf, format!("PermitRootLogin no\n{line}\n"))?;
+        }
+        let root = dir.display();
+        let fake = format!("getent() {{ [ \"$2\" != inconnu ] && echo \"$2:x:1:1::{root}/$2:/bin/bash\"; }}");
+        let body =
+            format!("set -euo pipefail\n{fake}\n{choose}\n{write}").replace("/etc/ssh/", &format!("{root}/etc/ssh/"));
+        let mut command = Command::new("bash");
+        command.args(["-c", &body]).env_clear().env("PATH", "/usr/bin:/bin");
+        if let Some(name) = asked {
+            command.env("WAQF_ADMIN_USER", name);
+        }
+        let ok = command.output()?.status.success();
+        let text = fs::read_to_string(&conf).unwrap_or_default();
+        Ok(ok.then(|| text.lines().filter(|l| l.starts_with("AllowUsers")).collect()))
+    };
+    let allowed = |name: &str| Some(format!("AllowUsers {name} deploy"));
+    assert_eq!(run(None, None)?, allowed("debian"), "serveur neuf sans variable");
+    assert_eq!(run(Some("AllowUsers debian deploy"), None)?, allowed("debian"), "staging relancé");
+    assert_eq!(run(None, Some("amina"))?, allowed("amina"), "compte de la personne qui installe");
+    assert_eq!(run(Some("AllowUsers amina deploy"), None)?, allowed("amina"), "relance sans variable : accès gardé");
+    for refused in ["root", "deploy", "inconnu", "sanscle", "a b", "*"] {
+        assert_eq!(run(None, Some(refused))?, None, "{refused} refusé");
+        assert!(!conf.exists(), "{refused} : rien d'écrit");
+    }
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
 struct Sandbox(PathBuf);
 
 impl Sandbox {
@@ -96,28 +151,28 @@ impl Sandbox {
         let dir = std::env::temp_dir().join(format!("waqf-first-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("bin"))?;
-        fs::create_dir_all(dir.join("staging"))?;
+        fs::create_dir_all(dir.join("stack"))?;
         let log = dir.join("calls.log");
         // `cosign` échoue sur la sous-commande nommée par FAKE_COSIGN_FAIL ; `docker` et `deploy.sh` notent leurs appels.
         let tools = [
             ("bin/cosign", "echo \"cosign $*\" >> LOG\n[ \"$1\" != \"${FAKE_COSIGN_FAIL:-}\" ]"),
             ("bin/docker", "echo \"docker digest=${WAQF_APP_DIGEST:-} $*\" >> LOG"),
-            ("staging/deploy.sh", "echo \"deploy.sh $* domain=${WAQF_DOMAIN:-} config=${WAQF_CONFIG:-}\" >> LOG"),
+            ("stack/deploy.sh", "echo \"deploy.sh $* domain=${WAQF_DOMAIN:-} config=${WAQF_CONFIG:-}\" >> LOG"),
         ];
         for (path, body) in tools {
             let script = format!("#!/bin/sh\n{}\n", body.replace("LOG", &format!("'{}'", log.display())));
             fs::write(dir.join(path), script)?;
             fs::set_permissions(dir.join(path), fs::Permissions::from_mode(0o755))?;
         }
-        fs::copy(staging().join("first-deploy.sh"), dir.join("staging/first-deploy.sh"))?;
-        fs::copy(staging().join("config.toml"), dir.join("staging/config.toml"))?;
+        fs::copy(staging().join("first-deploy.sh"), dir.join("stack/first-deploy.sh"))?;
+        fs::copy(staging().join("config.toml"), dir.join("stack/config.toml"))?;
         Ok(Self(dir))
     }
 
     fn run(&self, arg: &str, env: &[(&str, &str)]) -> Result<Output, Box<dyn Error>> {
         let path = format!("{}:/usr/bin:/bin", self.0.join("bin").display());
         Ok(Command::new("bash")
-            .arg(self.0.join("staging/first-deploy.sh"))
+            .arg(self.0.join("stack/first-deploy.sh"))
             .arg(arg)
             .env_clear()
             .env("PATH", path)
@@ -218,13 +273,19 @@ fn ac_p0_t9c_first_deploy_verifies_before_docker() -> TestResult {
         calls.contains(&format!("docker digest={DIGEST}")),
         "le digest est exporté aux commandes compose : {calls}"
     );
-    let local = fs::read_to_string(sandbox.0.join("staging/config.local.toml"))?;
+    let local = fs::read_to_string(sandbox.0.join("stack/config.local.toml"))?;
     assert!(has_line(&local, "public_origin = \"https://staging.example.org\""), "public_origin du domaine : {local}");
-    let env = fs::read_to_string(sandbox.0.join("staging/staging.env"))?;
-    assert!(has_line(&env, "WAQF_DOMAIN=staging.example.org"), "staging.env : {env}");
+    let env = fs::read_to_string(sandbox.0.join("stack/waqf.env"))?;
+    assert!(has_line(&env, "WAQF_DOMAIN=staging.example.org"), "waqf.env : {env}");
+    assert!(!env.contains("WAQF_VOLUMES"), "serveur neuf : volumes au nom de la pile : {env}");
+    // P2-T50d : relancé sur un serveur renommé, il garde le nom des volumes (sinon, base vide).
+    fs::write(sandbox.0.join("stack/waqf.env"), "WAQF_SEND_SECRET=oui\nWAQF_VOLUMES=waqf-staging\n")?;
+    assert!(sandbox.run(DIGEST, &[("WAQF_DOMAIN", "staging.example.org")])?.status.success());
+    let kept = fs::read_to_string(sandbox.0.join("stack/waqf.env"))?;
+    assert!(has_line(&kept, "WAQF_VOLUMES=waqf-staging"), "volumes gardés : {kept}");
     assert!(
         !env.contains("sha256") && !env.to_lowercase().contains("password"),
-        "aucun secret ni digest dans staging.env"
+        "aucun secret ni digest dans waqf.env"
     );
     Ok(())
 }

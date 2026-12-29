@@ -1,0 +1,14 @@
+[Unit]
+# Rattrapage au démarrage (Persistent=true) : attendre Docker (P2-T22e, audit M3).
+After=docker.service
+Description=Sauvegarde locale de la base de Waqf
+
+[Service]
+Type=oneshot
+User=deploy
+Environment=WAQF_BACKUPS=/srv/waqf/backups
+ExecStart=/srv/waqf/stack/backup.sh
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/srv/waqf/backups
+PrivateTmp=true

@@ -620,18 +620,26 @@ pub fn render(text: &ResponseText, values: &Values) -> Result<Rendered, Response
 pub enum LanguageChoice {
     /// La langue du contact.
     Exact(Locale),
-    /// Repli (anglais, sinon la langue d'origine de la réponse) : l'écran avertit l'agent.
+    /// Repli (la langue réglée pour une demande sans langue connue, l'anglais, sinon la langue d'origine de la réponse) :
+    /// l'écran avertit l'agent.
     Fallback(Locale),
     /// Ni la langue du contact, ni l'anglais, ni la langue d'origine.
     Missing,
 }
 
-/// Langue du contact si la réponse l'a, sinon l'anglais, sinon la langue d'origine de la réponse (`origin`).
-pub fn choose_language(available: &[Locale], origin: &Locale, wanted: Option<&Locale>) -> LanguageChoice {
+/// Langue du contact si la réponse l'a. Sinon l'anglais, puis la langue d'origine de la réponse (`origin`) ; quand la
+/// langue de la demande est inconnue, `unknown`, réglée par l'organisation, passe d'abord.
+pub fn choose_language(
+    available: &[Locale],
+    origin: &Locale,
+    wanted: Option<&Locale>,
+    unknown: &Locale,
+) -> LanguageChoice {
     if let Some(wanted) = wanted.filter(|w| available.contains(w)) {
         return LanguageChoice::Exact(*wanted);
     }
-    ["en", origin.as_str()]
+    let first = if wanted.is_none() { unknown.as_str() } else { "en" };
+    [first, "en", origin.as_str()]
         .iter()
         .find_map(|code| available.iter().find(|l| l.as_str() == *code))
         .map_or(LanguageChoice::Missing, |l| LanguageChoice::Fallback(*l))

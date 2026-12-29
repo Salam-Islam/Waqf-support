@@ -24,6 +24,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use domain::mailbox::SendMode;
+use domain::outgoing::{Ground, Lock, Outgoing, Sending};
 use domain::proof_of_work::Difficulty;
 use domain::retention::{RetentionMode, RetentionPolicy};
 use domain::service_settings::ServiceSettings;
@@ -78,10 +79,11 @@ struct Config {
     /// sans copie (aucun aperçu), rien n'est jamais affiché en original.
     #[serde(default)]
     render_dir: Option<PathBuf>,
-    /// Envoi des réponses des agents (P1-T9b) : éteint par défaut. Exige `$CREDENTIALS_DIRECTORY` et le secret `reply_key`.
+    /// Envoi des réponses des agents (P1-T9b) : absent, l'écran décide (P2-T37b), éteint au départ. `true` : allumé au départ ;
+    /// exige `$CREDENTIALS_DIRECTORY` et le secret `reply_key`. `false` : verrou, l'écran ne peut pas l'allumer.
     #[serde(default)]
-    send_replies: bool,
-    /// Email canari (P2-T17) : éteint par défaut. Chaque boîte activée s'envoie une sonde par heure ; exige
+    send_replies: Option<bool>,
+    /// Email canari (P2-T17) : éteint au départ, puis réglé à l'écran (P2-T37b). Chaque boîte activée s'envoie une sonde par heure ; exige
     /// `$CREDENTIALS_DIRECTORY` (mot de passe d'envoi de la boîte).
     #[serde(default)]
     canary: bool,
@@ -91,7 +93,7 @@ struct Config {
     #[serde(default)]
     auto_close: bool,
     /// Accusé de réception automatique d'une nouvelle demande (P1-T16a, EMAIL §4.2) : éteint par défaut, car l'allumer
-    /// écrit à de vraies personnes. Exige `send_replies`.
+    /// écrit à de vraies personnes. Exige `send_replies = true`. Puis réglé à l'écran (P2-T37b).
     #[serde(default)]
     auto_ack: bool,
     /// Adresse de la boîte qui accuse réception des demandes du formulaire de contact (P3-T1c), avec leur lien de suivi.
@@ -148,6 +150,19 @@ struct Config {
     /// Durées de conservation (P2-T8b4). Absente : rien n'est jamais supprimé (OPERATIONS : essai, allumage, arrêt).
     #[serde(default)]
     retention: Option<RetentionConfig>,
+    /// Modèle local des brouillons de l'IA (P6-T5b2b). Absente : aucun modèle, aucun brouillon. Présente, le propriétaire
+    /// l'allume encore dans l'application (éteint au départ).
+    #[serde(default)]
+    ai: Option<AiConfig>,
+}
+
+/// La table `[ai]` : sur cette machine ou dans la pile seulement, sans clé (un modèle externe : P6-T9c2).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AiConfig {
+    /// `http://hôte:port/v1`, format compatible OpenAI.
+    url: String,
+    model: String,
 }
 
 /// La table `[retention]` : `mode` obligatoire (`count` : compter sans supprimer, `delete`), et au moins une durée.
@@ -179,16 +194,47 @@ struct SlaHours {
     resolution_hours: u32,
 }
 
-/// Le réglage `auto_ack` de la configuration. Sans `send_replies`, aucun accusé ne partirait : refusé.
+/// Le réglage `auto_ack` de la configuration. Sans `send_replies`, aucun accusé ne partirait : refusé. Sous le verrou
+/// `send_replies = false` (arrêt d'urgence), il est seulement éteint : une seule ligne change, et l'outil démarre.
 fn auto_acks(config: &Config) -> Result<AutoAcks> {
-    anyhow::ensure!(config.send_replies || !config.auto_ack, "auto_ack exige send_replies = true");
+    if config.send_replies == Some(false) {
+        return Ok(AutoAcks::Off);
+    }
+    anyhow::ensure!(config.send_replies == Some(true) || !config.auto_ack, "auto_ack exige send_replies = true");
     Ok(if config.auto_ack { AutoAcks::On } else { AutoAcks::Off })
+}
+
+/// Ce que le serveur dit de l'envoi (P2-T37b) : sa valeur de départ, et ce qui l'empêche.
+fn mail_ground(config: &Config, credentials_dir: Option<&Path>) -> Result<Ground> {
+    let sending = match (config.send_replies, auto_acks(config)?) {
+        (Some(true), AutoAcks::On) => Sending::RepliesAndAcks,
+        (Some(true), AutoAcks::Off) => Sending::Replies,
+        _ => Sending::Off,
+    };
+    let lock = match credentials_dir {
+        None => Some(Lock::Secrets),
+        Some(_) if config.send_replies == Some(false) => Some(Lock::Server),
+        Some(dir) => reply_keys(&[], Some(dir))?.is_none().then_some(Lock::ReplyKey),
+    };
+    if config.send_replies == Some(true) {
+        match lock {
+            Some(Lock::Secrets) => anyhow::bail!("send_replies : $CREDENTIALS_DIRECTORY (secrets systemd) exigé"),
+            Some(_) => anyhow::bail!("send_replies : secret « reply_key » exigé"),
+            None => {}
+        }
+    }
+    anyhow::ensure!(
+        !config.canary || lock != Some(Lock::Secrets),
+        "canary : $CREDENTIALS_DIRECTORY (secrets systemd) exigé"
+    );
+    let origin = web::PublicOrigin::parse(&config.public_origin)?.as_str().to_owned();
+    Ok(Ground { start: Outgoing { sending, canary: config.canary }, lock, origin })
 }
 
 /// Le réglage `form_ack_from` : la boîte des accusés du formulaire. Sans `auto_ack`, personne ne les enverrait : refusé.
 fn form_ack_from(config: &Config) -> Result<Option<EmailAddress>> {
     let Some(address) = &config.form_ack_from else { return Ok(None) };
-    anyhow::ensure!(config.auto_ack, "form_ack_from exige auto_ack = true");
+    anyhow::ensure!(config.auto_ack || config.send_replies == Some(false), "form_ack_from exige auto_ack = true");
     Ok(Some(EmailAddress::parse(address).map_err(|_| anyhow::anyhow!("form_ack_from : adresse refusée"))?))
 }
 
@@ -198,7 +244,7 @@ fn form_ground(config: &Config) -> Result<web::FormGround> {
     let difficulty = difficulty.context("widget_pow_bits : de 8 à 24")?;
     let privacy = config.widget_privacy.as_ref();
     let privacy = privacy.map(|p| web::PrivacyUrls::parse(&p.fr, p.ar.as_deref(), p.en.as_deref())).transpose()?;
-    Ok(web::FormGround { difficulty, privacy, acks: auto_acks(config)? == AutoAcks::On })
+    Ok(web::FormGround { difficulty, privacy })
 }
 
 /// Les réglages `widget_*`. Une liste ou une difficulté mal écrite se voit au démarrage, formulaire éteint compris.
@@ -223,11 +269,6 @@ fn check_form_ack_from(from: Option<&EmailAddress>, mailboxes: &[MailboxConfig])
     let known = |from: &EmailAddress| mailboxes.iter().any(|m| m.login.eq_ignore_ascii_case(from.as_str()));
     anyhow::ensure!(from.is_none_or(known), "form_ack_from : aucune boîte activée à cette adresse");
     Ok(())
-}
-
-/// La tâche `accuses` est-elle lancée ? Seulement si les accusés sont allumés.
-fn sends_acks(acks: AutoAcks) -> bool {
-    acks == AutoAcks::On
 }
 
 /// Dit au démarrage si le public voit le centre d'aide ; `public` se remarque même avec un journal réduit.
@@ -507,7 +548,9 @@ fn check_mailboxes(
     }
     let dir = credentials_dir.context("boîte mail activée : $CREDENTIALS_DIRECTORY (secrets systemd) exigé")?;
     for mailbox in mailboxes {
-        mail::SecretRef::check(mailbox.secret_ref.clone(), dir).context("boîte mail activée : secret refusé")?;
+        for secret in std::iter::once(&mailbox.secret_ref).chain(&mailbox.send_secret) {
+            mail::SecretRef::check(secret.clone(), dir).context("boîte mail activée : secret refusé")?;
+        }
     }
     reply_keys(mailboxes, Some(dir))?;
     store::blobs::FsBlobStore::open(blob_dir.context("boîte mail activée : blob_dir exigé")?).context("blob_dir")?;
@@ -679,6 +722,7 @@ async fn settle_unknown(
     (credentials_dir, blob_dir): (PathBuf, Option<PathBuf>),
     keys: Arc<mail::reply::ReplyKeys>,
     prefix: ConversationPrefix,
+    live: Live,
     mut pause: StopPause,
 ) -> Exit {
     use domain::ports::Clock;
@@ -693,6 +737,10 @@ async fn settle_unknown(
         imap_source(mailbox, secret)
     };
     jobs::supervise::every(&mut pause, limits::SETTLE_POLL_INTERVAL, || async {
+        // Il lit la boîte et n'écrit à personne : l'envoi éteint à l'écran ne l'arrête pas.
+        if !live.serves_team() {
+            return;
+        }
         let work = jobs::outbox::settle_unknown(&pool, connect, web::SystemClock.now());
         let (timed, settled) = jobs::pass_log::watch(Task::SentCheck, work).await;
         match settled {
@@ -735,6 +783,11 @@ async fn settle_unknown(
     Exit::Stopped
 }
 
+/// Un envoi en cours s'arrête quand l'outil s'arrête, ou quand l'écran ne le permet plus (P2-T37b).
+fn halts(stopping: bool, allowed: bool) -> bool {
+    stopping || !allowed
+}
+
 /// Envoi des réponses (P1-T9b2b) : une ligne de l'outbox à la fois, jusqu'à `OUTBOX_BATCH_MAX` par cycle, puis une pause.
 /// Les annonces d'équipe (P5-T14e1b) partent dans la même boucle, avant les réponses : une alerte de
 /// sécurité n'attend pas une boîte lente (leur alerte est dans `jobs::notices`).
@@ -744,11 +797,12 @@ async fn send_replies(
     (credentials_dir, blob_dir): (PathBuf, Option<PathBuf>),
     keys: Arc<mail::reply::ReplyKeys>,
     prefix: ConversationPrefix,
-    origin: String,
+    (origin, live): (String, Live),
     verdict: Arc<jobs::outbox::Verdict>,
     mut pause: StopPause,
 ) -> Exit {
     use jobs::reception::Pause;
+    let off = || live.outgoing().sending == Sending::Off;
     let blobs = match blob_dir.map(|dir| store::blobs::FsBlobStore::open(&dir)).transpose() {
         Ok(blobs) => blobs,
         Err(_) => {
@@ -760,8 +814,18 @@ async fn send_replies(
     let open = jobs::outbox::smtp_opener(&credentials_dir);
     let stop = pause.clone();
     jobs::supervise::every(&mut pause, limits::OUTBOX_POLL_INTERVAL, || async {
-        let stopping = || stop.stopping();
-        let notices = jobs::notices::run_batch(&pool, &origin, &prefix, &open, &web::SystemClock, stopping);
+        if live.is_held()
+            && let Err(error) = live.reload(&pool).await
+        {
+            tracing::error!(%error, "envoi des réponses : base illisible, rien ne part avant la lecture des réglages");
+            return;
+        }
+        if !live.serves_team() {
+            verdict.clear();
+            return;
+        }
+        let quiet = || halts(stop.stopping(), live.serves_team());
+        let notices = jobs::notices::run_batch(&pool, &origin, &prefix, &open, &web::SystemClock, quiet);
         let (timed, sent) = jobs::pass_log::watch(Task::Notices, notices).await;
         match sent {
             (handled, Ok(())) => timed.done(handled),
@@ -770,6 +834,8 @@ async fn send_replies(
                 timed.failed(handled);
             }
         }
+        // Relu avant chaque email : éteindre à l'écran arrête l'envoi tout de suite. Les baux échus, eux, sont toujours classés.
+        let stopping = || halts(stop.stopping(), !off());
         let replies =
             jobs::outbox::run_batch(&pool, keys.signer(), &prefix, blobs.as_ref(), &open, &web::SystemClock, stopping);
         let (timed, sent) = jobs::pass_log::watch(Task::Sending, replies).await;
@@ -780,7 +846,9 @@ async fn send_replies(
                 timed.failed(handled);
             }
         }
-        if let Err(error) = verdict.refresh(&pool).await {
+        if off() {
+            verdict.clear();
+        } else if let Err(error) = verdict.refresh(&pool).await {
             tracing::warn!(%error, "réponses bloquées non comptées : la surveillance garde le dernier état connu");
         }
     })
@@ -789,13 +857,13 @@ async fn send_replies(
 }
 
 /// Envoi des accusés de réception (P1-T16a), dans sa propre tâche : un accusé qui traîne ne retarde pas une réponse.
-/// Lancée seulement si `auto_ack` est allumé.
+/// Sans effet tant qu'ils sont éteints à l'écran (P2-T37b).
 async fn send_acks(
     pool: sqlx::PgPool,
     credentials_dir: PathBuf,
     keys: Arc<mail::reply::ReplyKeys>,
     prefix: ConversationPrefix,
-    origin: String,
+    (origin, live): (String, Live),
     mut pause: StopPause,
 ) -> Exit {
     use jobs::reception::Pause;
@@ -804,7 +872,10 @@ async fn send_acks(
     let links = jobs::ack::TrackingLinks { origin: &origin, tokens: &web::tracking_token };
     let deferred = jobs::ack::FloodAlert::default();
     jobs::supervise::every(&mut pause, limits::OUTBOX_POLL_INTERVAL, || async {
-        let (signer, stopping) = (keys.signer(), || stop.stopping());
+        if !live.outgoing().acks() {
+            return;
+        }
+        let (signer, stopping) = (keys.signer(), || halts(stop.stopping(), live.outgoing().acks()));
         if let Err(error) =
             jobs::ack::run_batch(&pool, signer, &prefix, &links, &open, &web::SystemClock, stopping).await
         {
@@ -835,7 +906,6 @@ async fn process(
     prefix: ConversationPrefix,
     live: Live,
     erasure: Arc<jobs::erasure::Verdict>,
-    acks: AutoAcks,
     mut pause: StopPause,
 ) -> Exit {
     let Folders { blobs: blob_dir, render: render_dir } = folders;
@@ -872,10 +942,14 @@ async fn process(
     // Durées de conservation (P2-T8b4) : ici, car la tâche `effacement` supprime les fichiers qu'elle met en file.
     let mut retention_pause = pause.named("retention");
     let flood = jobs::ack::FloodAlert::default();
-    let settings = jobs::processing::Settings { prefix: &prefix, keys: keys.as_ref(), acks, flood: &flood };
+    let settings = || {
+        let acks = if live.outgoing().acks() { AutoAcks::On } else { AutoAcks::Off };
+        jobs::processing::Settings { prefix: &prefix, keys: keys.as_ref(), acks, flood: &flood }
+    };
     // Un email effacé, stocké dans une base restaurée, n'est pas traité avant le rejeu des effacements.
     let processing = async {
-        if erasure.wait(&mut pause).await {
+        // De même avant la première lecture des réglages : éteints par défaut, les accusés en attente seraient annulés.
+        if known(&erasure, &live, &pool, &mut pause).await {
             jobs::processing::run(&pool, &blobs, settings, &web::SystemClock, &mut pause).await;
         }
     };
@@ -890,6 +964,22 @@ async fn process(
     Exit::Stopped
 }
 
+/// Attend le rejeu des effacements, puis que les réglages aient été lus en base une fois ; `false` : l'arrêt est demandé.
+async fn known(erasure: &jobs::erasure::Verdict, live: &Live, pool: &sqlx::PgPool, pause: &mut StopPause) -> bool {
+    use jobs::reception::Pause;
+    if !erasure.wait(pause).await {
+        return false;
+    }
+    while live.is_held() {
+        let Err(error) = live.reload(pool).await else { break };
+        tracing::warn!(%error, "traitement des emails en attente : réglages non lus");
+        if !pause.pause(limits::PROCESS_POLL_INTERVAL).await {
+            return false;
+        }
+    }
+    true
+}
+
 /// Réveil des demandes reportées dont l'échéance est passée (P2-T4a), jusqu'à l'arrêt.
 async fn wake_snoozed(pool: sqlx::PgPool, live: Live, mut pause: StopPause) -> Exit {
     // Purge des brouillons oubliés (P1-T12f), des traces d'accès (audit du 22 déc. 2026) et auto-résolution, auto-clôture (P2-T4), même tâche (elle tourne
@@ -901,7 +991,7 @@ async fn wake_snoozed(pool: sqlx::PgPool, live: Live, mut pause: StopPause) -> E
     tokio::join!(
         jobs::timers::run(&repo, &web::SystemClock, &mut pause),
         jobs::drafts::run(&pool, &web::SystemClock, &mut drafts_pause),
-        jobs::access_purge::run(&pool, &web::SystemClock, &mut access_pause),
+        jobs::access_purge::run(&pool, &live, &web::SystemClock, &mut access_pause),
         jobs::timers::run_auto_status(&repo, &pool, &live, &web::SystemClock, &mut aging_pause),
     );
     Exit::Stopped
@@ -931,11 +1021,13 @@ async fn relay_changes(pool: sqlx::PgPool, changes: store::realtime::Changes, pa
 async fn canary(
     pool: sqlx::PgPool,
     credentials_dir: PathBuf,
+    live: Live,
     verdict: Arc<jobs::canary::Verdict>,
     mut pause: StopPause,
 ) -> Exit {
     let open = jobs::outbox::smtp_opener(&credentials_dir);
-    jobs::canary::run(&pool, open, web::probe_token, &web::SystemClock, &verdict, &mut pause).await;
+    let on = || live.outgoing().canary;
+    jobs::canary::run(&pool, on, open, web::probe_token, &web::SystemClock, &verdict, &mut pause).await;
     Exit::Stopped
 }
 
@@ -975,6 +1067,65 @@ async fn audit_anchor(
     let (rw, ro) = pools;
     jobs::audit_anchor::run(&rw, &ro, open, &to, &web::SystemClock, &verdict, &mut pause).await;
     Exit::Stopped
+}
+
+type Drafter = jobs::ai_drafts::Drafter<ai::openai::OpenAiCompatible>;
+
+/// Le modèle de `[ai]`, refusé au démarrage s'il n'est pas local.
+fn drafter(config: &Config, pool: &sqlx::PgPool) -> Result<Option<Arc<Drafter>>> {
+    use ai::openai::{Endpoint, OpenAiCompatible, Thinking};
+    let Some(AiConfig { url, model }) = &config.ai else { return Ok(None) };
+    let endpoint = Endpoint::parse(url).context("[ai] url")?;
+    let profile = ai::profile::Profile::local();
+    let client =
+        OpenAiCompatible::new(&profile, endpoint, model, None, Thinking::ChatTemplateKwargs).context("[ai]")?;
+    let nonce = || ai::context::Nonce::draw(&mut web::secret_rng());
+    let allowed = allowed_links(config)?;
+    Ok(Some(Arc::new(Drafter {
+        pool: pool.clone(),
+        client,
+        model: model.clone(),
+        allowed,
+        nonce,
+        recheck: limits::AI_DRAFT_POLL_INTERVAL,
+    })))
+}
+
+/// Tâche `brouillons_ia`, jusqu'à l'arrêt.
+async fn draft_with_ai(drafter: Arc<Drafter>, mut pause: StopPause) -> Exit {
+    jobs::ai_drafts::run(&drafter, &web::SystemClock, &mut pause).await;
+    Exit::Stopped
+}
+
+type Copies = jobs::full_export::Copies<store::blobs::FsBlobStore>;
+
+/// Copies complètes demandées par le propriétaire (P2-T13d) : la file, une demande à la fois, et de quoi les écrire dans
+/// `<blob_dir>/exports`. `None` sans `blob_dir` lisible. Le journal d'audit est joint si le secret du rôle de lecture est là.
+fn full_copies(
+    config: &Config,
+    pool: &sqlx::PgPool,
+) -> Result<Option<(tokio::sync::mpsc::Sender<store::full_copies::Order>, Copies)>> {
+    let Some(dir) = &config.blob_dir else { return Ok(None) };
+    let Ok(blobs) = store::blobs::FsBlobStore::open(dir) else {
+        tracing::error!("copies complètes : blob_dir illisible, aucune n'est possible");
+        return Ok(None);
+    };
+    let journal = match optional_secret("db_ro_password")? {
+        Some(_) => {
+            let key = store::audit::AuditExportKey::derive_from_hex(&secret("ip_hash_key")?)?;
+            Some((read_only_pool(config)?, key))
+        }
+        None => None,
+    };
+    let (send, orders) = tokio::sync::mpsc::channel(1);
+    let orders = Arc::new(tokio::sync::Mutex::new(orders));
+    let (pool, root) = (pool.clone(), dir.join(store::full_copies::FOLDER));
+    Ok(Some((send, Copies { pool, journal, blobs, root, free: store::full_export::free_bytes, orders })))
+}
+
+/// Tâche `copie_complete`, jusqu'à l'arrêt.
+async fn copy_everything(copies: Copies, mut pause: StopPause) -> Exit {
+    jobs::full_export::run(copies, &web::SystemClock, &mut pause).await
 }
 
 /// Vérifie un email d'empreinte reçu (`audit-check`) contre le journal en service.
@@ -1523,8 +1674,9 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         sla: sla_policy(&config)?,
         cancel: reply_cancel(&config)?,
         retention,
-    });
-    let acks = auto_acks(&config)?;
+        ..ServiceSettings::default()
+    })
+    .with_ground(mail_ground(&config, credentials_dir().as_deref())?);
     let help = help_center(&config)?;
     let (contact_form, form_ground) = (contact_form(&config)?, Some(form_ground(&config)?));
     let bot = bot_source(&config)?;
@@ -1549,14 +1701,21 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     // Deux groupes de connexions (audit du 9 déc. 2026, M9) : le web, et les tâches de fond.
     let jobs_pool = store::setup::jobs_pool_options().connect_lazy_with(options.clone());
     let pool = store::setup::app_pool_options().connect_lazy_with(options);
+    let drafter = drafter(&config, &jobs_pool)?;
     check_mailboxes_at_startup(&pool, &config).await?;
     check_privacy_at_startup(&pool, &config).await?;
     // Avant la première page : un centre d'aide éteint à l'écran ne se montre pas, même un instant.
     if let Err(error) = live.reload(&pool).await {
-        live.hold_public();
-        tracing::warn!(%error, "réglages non lus au démarrage : centre d'aide et formulaire fermés en attendant");
+        live.hold();
+        tracing::warn!(%error, "réglages non lus au démarrage : centre d'aide, formulaire et envoi fermés en attendant");
     }
     log_help_center(live.site().help.unwrap_or(help));
+    tracing::info!(outgoing = ?live.outgoing(), "envoi des emails");
+    if live.ground().is_some_and(|ground| ground.is_elsewhere(live.decided().0.as_ref())) {
+        tracing::warn!(
+            "envoi réglé à une autre adresse publique : rien ne part avant qu'un propriétaire l'enregistre à nouveau"
+        );
+    }
     // Version du bot contrôlée au démarrage (BOT §8, X38) : réécrite en base ou lien sorti de la liste, le bot est arrêté
     // avec une alerte. Le journal d'audit se lit avec `app_ro` quand son secret est là ; sinon, empreintes seules. Comme
     // le contrôle du rôle, une base injoignable n'empêche pas le service de démarrer : avertissement seulement.
@@ -1600,45 +1759,41 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         tasks.push(("releve", spawn_supervised("releve", start, pause.clone())));
     }
     let sending = Arc::new(jobs::outbox::Verdict::default());
-    match (config.send_replies, credentials_dir()) {
-        (false, _) => {}
-        (true, Some(dir)) => {
-            // Sans lire les boîtes : la clé est exigée de toute façon, et une base absente ne doit pas empêcher de démarrer.
-            let keys = Arc::new(reply_keys(&[], Some(&dir))?.context("send_replies : secret « reply_key » exigé")?);
-            let prefix = settings.conversation_prefix.clone();
+    // Les tâches d'envoi attendent l'écran (P2-T37b), sauf si le serveur les a verrouillées. Sans lire les boîtes : la clé est
+    // exigée de toute façon, et une base absente ne doit pas empêcher de démarrer.
+    let unlocked = live.ground().is_some_and(|ground| ground.lock.is_none());
+    if let Some(dir) = credentials_dir().filter(|_| unlocked) {
+        let keys = Arc::new(reply_keys(&[], Some(&dir))?.context("secret « reply_key » exigé")?);
+        let prefix = settings.conversation_prefix.clone();
+        let origin = settings.public_origin.as_str().to_owned();
+        {
             let (pool, dirs) = (jobs_pool.clone(), (dir.clone(), config.blob_dir.clone()));
-            let (copy_keys, copy_prefix) = (keys.clone(), prefix.clone());
-            let start =
-                move |pause| settle_unknown(pool.clone(), dirs.clone(), copy_keys.clone(), copy_prefix.clone(), pause);
-            tasks.push(("controle_envoyes", spawn_supervised("controle_envoyes", start, pause.clone())));
-            if sends_acks(acks) {
-                let (pool, dir, keys, prefix) = (jobs_pool.clone(), dir.clone(), keys.clone(), prefix.clone());
-                let origin = web::PublicOrigin::parse(&config.public_origin)?.as_str().to_owned();
-                let start = move |pause| {
-                    send_acks(pool.clone(), dir.clone(), keys.clone(), prefix.clone(), origin.clone(), pause)
-                };
-                tasks.push(("accuses", spawn_supervised("accuses", start, pause.clone())));
-            }
-            let (pool, blob_dir) = (jobs_pool.clone(), config.blob_dir.clone());
-            let origin = web::PublicOrigin::parse(&config.public_origin)?.as_str().to_owned();
-            let sending = sending.clone();
+            let (keys, prefix, live) = (keys.clone(), prefix.clone(), live.clone());
             let start = move |pause| {
-                let (dirs, sending) = ((dir.clone(), blob_dir.clone()), sending.clone());
-                send_replies(pool.clone(), dirs, keys.clone(), prefix.clone(), origin.clone(), sending, pause)
+                settle_unknown(pool.clone(), dirs.clone(), keys.clone(), prefix.clone(), live.clone(), pause)
             };
-            tasks.push((SEND_TASK, spawn_supervised("envoi", start, pause.clone())));
+            tasks.push(("controle_envoyes", spawn_supervised("controle_envoyes", start, pause.clone())));
         }
-        (true, None) => anyhow::bail!("send_replies : $CREDENTIALS_DIRECTORY (secrets systemd) exigé"),
+        {
+            let (pool, dir, keys, prefix) = (jobs_pool.clone(), dir.clone(), keys.clone(), prefix.clone());
+            let from = (origin.clone(), live.clone());
+            let start =
+                move |pause| send_acks(pool.clone(), dir.clone(), keys.clone(), prefix.clone(), from.clone(), pause);
+            tasks.push(("accuses", spawn_supervised("accuses", start, pause.clone())));
+        }
+        let (pool, dirs) = (jobs_pool.clone(), (dir, config.blob_dir.clone()));
+        let (from, sending) = ((origin, live.clone()), sending.clone());
+        let start = move |pause| {
+            let (from, sending) = (from.clone(), sending.clone());
+            send_replies(pool.clone(), dirs.clone(), keys.clone(), prefix.clone(), from, sending, pause)
+        };
+        tasks.push((SEND_TASK, spawn_supervised("envoi", start, pause.clone())));
     }
     let verdict = Arc::new(jobs::canary::Verdict::default());
-    match (config.canary, credentials_dir()) {
-        (false, _) => {}
-        (true, Some(dir)) => {
-            let (pool, verdict) = (jobs_pool.clone(), verdict.clone());
-            let start = move |pause| canary(pool.clone(), dir.clone(), verdict.clone(), pause);
-            tasks.push(("canari", spawn_supervised("canari", start, pause.clone())));
-        }
-        (true, None) => anyhow::bail!("canary : $CREDENTIALS_DIRECTORY (secrets systemd) exigé"),
+    if let Some(dir) = credentials_dir() {
+        let (pool, verdict, live) = (jobs_pool.clone(), verdict.clone(), live.clone());
+        let start = move |pause| canary(pool.clone(), dir.clone(), live.clone(), verdict.clone(), pause);
+        tasks.push(("canari", spawn_supervised("canari", start, pause.clone())));
     }
     // Rapprochement : toujours en service quand les secrets des boîtes sont lisibles (sans eux, aucune boîte n'est
     // relevée non plus) ; il ne fait que lire la boîte.
@@ -1653,6 +1808,18 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         let start = move |pause| wake_snoozed(pool.clone(), live.clone(), pause);
         tasks.push(("reveil", spawn_supervised("reveil", start, pause.clone())));
     }
+    let copies = match full_copies(&config, &jobs_pool)? {
+        Some((send, copies)) => {
+            let start = move |pause| copy_everything(copies.clone(), pause);
+            tasks.push(("copie_complete", spawn_supervised("copie_complete", start, pause.clone())));
+            Some(send)
+        }
+        None => None,
+    };
+    if let Some(drafter) = drafter {
+        let start = move |pause| draft_with_ai(drafter.clone(), pause);
+        tasks.push(("brouillons_ia", spawn_supervised("brouillons_ia", start, pause.clone())));
+    }
     let changes = store::realtime::Changes::default();
     {
         let (pool, changes) = (jobs_pool.clone(), changes.clone());
@@ -1664,7 +1831,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         let prefix = settings.conversation_prefix.clone();
         let (erasure, live) = (erasure.clone(), live.clone());
         let start = move |pause| {
-            process(jobs_pool.clone(), folders.clone(), prefix.clone(), live.clone(), erasure.clone(), acks, pause)
+            process(jobs_pool.clone(), folders.clone(), prefix.clone(), live.clone(), erasure.clone(), pause)
         };
         tasks.push(("traitement", spawn_supervised("traitement", start, pause)));
     }
@@ -1702,7 +1869,17 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     check_bot_reader(bot, reports.is_some())?;
     let clock = Arc::new(web::SystemClock);
     let shared = web::Shared { changes, service: Some(live) };
-    let options = web::Options { blobs, reports, help, contact_form, form_ground, bot, bot_second };
+    let options = web::Options {
+        blobs,
+        reports,
+        help,
+        contact_form,
+        form_ground,
+        bot,
+        bot_second,
+        copies,
+        ai: config.ai.is_some().then_some(jobs::ai_drafts::left_out),
+    };
     let app = web::router_with_tasks(settings, pool, clock, Arc::new(health), shared, options)?;
     let listen = config.listen;
     let listener = tokio::net::TcpListener::bind(listen).await.context("écoute impossible")?;
@@ -1734,8 +1911,8 @@ mod tests {
         audit_check_report, auto_acks, auto_close, auto_delays, bot_source, check_form_ack_from, check_found,
         check_mailboxes, check_mailboxes_at_startup, check_privacy_at_startup, contact_form, finish_tasks,
         form_ack_from, help_center, images_retry, log_filter, log_panics_without_payload, parse_args, parse_config,
-        privacy_ready, reply_cancel, retention, run, run_then_quit, secret_from, sends_acks, serve_logs,
-        serve_until_stopped, shutdown_grace, sla_policy, spawn_supervised,
+        privacy_ready, reply_cancel, retention, run, run_then_quit, secret_from, serve_logs, serve_until_stopped,
+        shutdown_grace, sla_policy, spawn_supervised,
     };
     use domain::retention::{RetentionMode, RetentionPolicy};
     use domain::sla::AutoClose;
@@ -1900,7 +2077,7 @@ mod tests {
     /// démarrage.
     #[test]
     fn ac_p1_t12_allowed_links_from_config() -> anyhow::Result<()> {
-        let staging = include_str!("../../../deploy/staging/config.toml");
+        let staging = include_str!("../../../deploy/stack/config.toml");
         let (config, _, _, _) = parse_config(staging)?;
         assert_eq!(allowed_links(&config)?, domain::response::AllowedLinks::default());
         let (config, _, _, _) = parse_config(&format!("{staging}\nallowed_links = [\"example.org/aide\"]\n"))?;
@@ -1915,7 +2092,7 @@ mod tests {
     /// P1-T9c5 : délai d'annulation lu dans la configuration ; absent, 10 s ; au-delà du maximum, refus de démarrer.
     #[test]
     fn ac_p1_t9c_cancel_window_from_config() -> anyhow::Result<()> {
-        let staging = include_str!("../../../deploy/staging/config.toml");
+        let staging = include_str!("../../../deploy/stack/config.toml");
         let (config, _, _, _) = parse_config(staging)?;
         assert_eq!(reply_cancel(&config)?.secs(), 5, "staging : 5 s");
         let unset = staging.replace("reply_cancel_secs = 5", "");
@@ -1932,7 +2109,7 @@ mod tests {
     /// et l'empreinte d'un email reçu, et refuse une saisie mal formée.
     #[test]
     fn ac_p2_t18_anchor_address_and_check_command() -> anyhow::Result<()> {
-        let staging = include_str!("../../../deploy/staging/config.toml");
+        let staging = include_str!("../../../deploy/stack/config.toml");
         let (config, _, _, _) = parse_config(staging)?;
         assert_eq!(config.audit_anchor_to, None, "la configuration de staging n'envoie rien");
         let (config, _, _, _) = parse_config(&format!("{staging}\naudit_anchor_to = \"garde@example.net\"\n"))?;
@@ -1975,7 +2152,7 @@ mod tests {
     /// P2-T17 : le canari est éteint tant que la configuration ne le demande pas ; une faute de frappe est refusée.
     #[test]
     fn ac_p2_t17_canary_disabled_by_default() -> anyhow::Result<()> {
-        let staging = include_str!("../../../deploy/staging/config.toml");
+        let staging = include_str!("../../../deploy/stack/config.toml");
         let (config, _, _, _) = parse_config(staging)?;
         assert!(!config.canary, "la configuration de staging n'active pas le canari");
         let (config, _, _, _) = parse_config(&format!("{staging}\ncanary = true\n"))?;
@@ -1987,16 +2164,17 @@ mod tests {
     /// P1-T16a : les accusés, qui écrivent à de vraies personnes, sont éteints tant que la configuration ne les allume pas.
     #[test]
     fn ac_p1_t16_acks_are_off_by_default() -> anyhow::Result<()> {
-        let staging = include_str!("../../../deploy/staging/config.toml");
+        let staging = include_str!("../../../deploy/stack/config.toml");
         let (config, _, _, _) = parse_config(staging)?;
         assert_eq!(auto_acks(&config)?, AutoAcks::Off, "le staging n'allume pas les accusés");
-        assert!(!sends_acks(auto_acks(&config)?), "la tâche n'est pas lancée");
         let (mut config, _, _, _) = parse_config(&format!("{staging}\nauto_ack = true\n"))?;
-        config.send_replies = true;
+        config.send_replies = Some(true);
         assert_eq!(auto_acks(&config)?, AutoAcks::On);
-        assert!(sends_acks(AutoAcks::On));
-        config.send_replies = false;
+        config.send_replies = None;
         assert!(auto_acks(&config).is_err(), "sans envoi, les accusés s'entasseraient");
+        config.send_replies = Some(false);
+        assert_eq!(auto_acks(&config)?, AutoAcks::Off, "arrêt d'urgence : une seule ligne à changer");
+        config.send_replies = Some(true);
         config.auto_ack = false;
         assert_eq!(auto_acks(&config)?, AutoAcks::Off);
         Ok(())
@@ -2006,7 +2184,7 @@ mod tests {
     /// boîte activée.
     #[test]
     fn ac_p3_t1c_form_acks_off_by_default_and_need_an_enabled_mailbox() -> anyhow::Result<()> {
-        let staging = include_str!("../../../deploy/staging/config.toml");
+        let staging = include_str!("../../../deploy/stack/config.toml");
         let (config, _, _, _) = parse_config(staging)?;
         assert_eq!(form_ack_from(&config)?, None, "le staging n'allume pas l'accusé du formulaire");
         assert!(check_form_ack_from(None, &[]).is_ok());
@@ -2016,6 +2194,7 @@ mod tests {
         let boxes = [store::mailboxes::MailboxConfig {
             id: domain::MailboxId::parse("01890000-0000-7000-8000-000000000001")?,
             secret_ref: domain::mailbox::SecretName::parse("mailbox-ok")?,
+            send_secret: None,
             junk_folder: None,
             sent_folder: None,
             imap_host: "imap.example.org".into(),
@@ -2039,7 +2218,7 @@ mod tests {
     /// boîte qui accuse réception ; une faute de réglage arrête le démarrage.
     #[test]
     fn ac_p3_t1d_contact_form_off_unless_written() -> anyhow::Result<()> {
-        let staging = include_str!("../../../deploy/staging/config.toml");
+        let staging = include_str!("../../../deploy/stack/config.toml");
         for shipped in [staging, include_str!("../../../deploy/dev/config.toml")] {
             assert!(contact_form(&parse_config(shipped)?.0)?.is_none());
         }
@@ -2078,7 +2257,7 @@ mod tests {
     /// n'empêche pas le démarrage.
     #[tokio::test]
     async fn ac_p2_t34_form_needs_a_policy_to_start() -> anyhow::Result<()> {
-        let staging = include_str!("../../../deploy/staging/config.toml");
+        let staging = include_str!("../../../deploy/stack/config.toml");
         let config = |lines: &str| anyhow::Ok(parse_config(&format!("{lines}\n{staging}"))?.0);
         let ours = config("widget_enabled = true")?;
         let theirs = config("widget_enabled = true\nwidget_privacy = { fr = \"https://www.example.org/vie-privee\" }")?;
@@ -2104,11 +2283,10 @@ mod tests {
     /// politique à laquelle il mènerait n'empêchent de démarrer. Sans accusés de réception, l'écran ne peut pas l'ouvrir.
     #[tokio::test]
     async fn ac_p2_t37_startup_follows_the_screen() -> anyhow::Result<()> {
-        let staging = include_str!("../../../deploy/staging/config.toml");
+        let staging = include_str!("../../../deploy/stack/config.toml");
         let lit =
             "send_replies = true\nauto_ack = true\nform_ack_from = \"support@example.org\"\nwidget_enabled = true";
         let (off, on) = (parse_config(staging)?.0, parse_config(&format!("{lit}\n{staging}"))?.0);
-        assert!(!super::form_ground(&off)?.acks && super::form_ground(&on)?.acks);
         let (pool, _db) = testkit::db::fresh().await.map_err(|e| anyhow::anyhow!(e.to_string()))?;
         assert!(check_mailboxes_at_startup(&pool, &on).await.is_err());
         assert!(check_privacy_at_startup(&pool, &on).await.is_err());
@@ -2128,10 +2306,290 @@ mod tests {
         Ok(())
     }
 
+    /// P2-T37b : absent, l'écran décide ; `false`, il ne peut pas allumer ; `true` sans les secrets refuse le démarrage.
+    #[test]
+    fn ac_p2_t37_server_says_what_the_screen_may_send() -> anyhow::Result<()> {
+        use domain::outgoing::{Lock, Outgoing, Sending};
+        use std::os::unix::fs::PermissionsExt;
+        let staging = include_str!("../../../deploy/stack/config.toml");
+        let read = |lines: &str| Ok::<_, anyhow::Error>(parse_config(&format!("{lines}\n{staging}"))?.0);
+        let root = std::env::temp_dir().join(format!("waqf-mail-ground-{}", std::process::id()));
+        let (full, bare) = (root.join("full"), root.join("bare"));
+        for dir in [&full, &bare] {
+            std::fs::create_dir_all(dir)?;
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        }
+        std::fs::write(full.join("reply_key"), "0f".repeat(32))?;
+        std::fs::set_permissions(full.join("reply_key"), std::fs::Permissions::from_mode(0o440))?;
+        let start = |sending, canary| Outgoing { sending, canary };
+        for (lines, dir, lock, begins) in [
+            ("", Some(full.as_path()), None, start(Sending::Off, false)),
+            ("send_replies = true\ncanary = true", Some(full.as_path()), None, start(Sending::Replies, true)),
+            ("send_replies = true\nauto_ack = true", Some(full.as_path()), None, start(Sending::RepliesAndAcks, false)),
+            ("send_replies = false", Some(full.as_path()), Some(Lock::Server), start(Sending::Off, false)),
+            (
+                "send_replies = false\nauto_ack = true\ncanary = true",
+                Some(full.as_path()),
+                Some(Lock::Server),
+                start(Sending::Off, true),
+            ),
+            ("canary = true", Some(bare.as_path()), Some(Lock::ReplyKey), start(Sending::Off, true)),
+            ("", None, Some(Lock::Secrets), start(Sending::Off, false)),
+        ] {
+            let ground = super::mail_ground(&read(lines)?, dir)?;
+            assert_eq!((ground.lock, ground.start), (lock, begins), "{lines}");
+        }
+        for (lines, dir) in
+            [("send_replies = true", None), ("send_replies = true", Some(bare.as_path())), ("canary = true", None)]
+        {
+            assert!(super::mail_ground(&read(lines)?, dir).is_err(), "{lines}");
+        }
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    /// P2-T37b : la tâche d'envoi tourne sans rien prendre tant que l'écran est éteint, et s'y met dès qu'il est allumé.
+    #[tokio::test]
+    async fn ac_p2_t37_sending_task_follows_the_screen() -> anyhow::Result<()> {
+        use domain::authz::{can_change_sensitive_settings, can_change_settings};
+        use domain::outgoing::{Ground, Outgoing, Sending};
+        let (pool, _db) = testkit::db::fresh().await.map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        sqlx::raw_sql(
+            "INSERT INTO agents (id, email, display_name, role)
+             VALUES ('00000000-0000-0000-0000-0000000000a1', 'o@example.org', 'O', 'owner');
+             INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, enabled)
+             VALUES ('aide@example.org', 'r.example.org', '127.0.0.1', 1, '127.0.0.1', 1, 'mailbox-absente', true);
+             WITH k AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id),
+                  c AS (INSERT INTO conversations (subject, contact_id, mailbox_id, channel, status, status_since)
+                        SELECT 'Écran', k.id, b.id, 'email', 'open', now() FROM k, mailboxes b RETURNING id),
+                  m AS (INSERT INTO messages (conversation_id, kind, body_text, author_agent_id, delivery)
+                        SELECT c.id, 'public_reply', 'Bonjour', a.id, 'queued' FROM c, agents a RETURNING id)
+             INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, not_before, next_attempt_at)
+             SELECT 'send_email', 'send_email:' || id, '{}', id, 'nadia@example.net', now() - interval '1 minute', now() - interval '1 minute' FROM m;
+             INSERT INTO outbox (kind, idempotency_key, payload)
+             VALUES ('notify_agent', 'agent_login:1', jsonb_build_object('template', 'agent_login',
+                     'agent_id', '00000000-0000-0000-0000-0000000000a1', 'about', '00000000-0000-0000-0000-0000000000a1'))",
+        )
+        .execute(&pool)
+        .await?;
+        let origin = "https://support.example.org".to_owned();
+        let ground = Ground { start: Outgoing::default(), lock: None, origin: origin.clone() };
+        let live = super::Live::new(super::ServiceSettings::default()).with_ground(ground);
+        let (stop, stopped) = tokio::sync::watch::channel(false);
+        let pause = super::StopPause { stop: stopped, beats: super::Heartbeats::default(), beat: None };
+        let keys = std::sync::Arc::new(mail::reply::ReplyKeys::new(
+            mail::reply::ReplyKey::from_hex("0f".repeat(32).as_bytes(), "reply_key")?,
+            None,
+        ));
+        let task = tokio::spawn(super::send_replies(
+            pool.clone(),
+            (std::env::temp_dir(), None),
+            keys,
+            domain::ConversationPrefix::parse("WS")?,
+            (origin, live.clone()),
+            std::sync::Arc::default(),
+            pause,
+        ));
+        let taken = async || -> sqlx::Result<bool> {
+            let sql = "SELECT attempts > 0 OR send_error IS NOT NULL OR dead_at IS NOT NULL FROM outbox WHERE kind = 'send_email'";
+            sqlx::query_scalar(sql).fetch_one(&pool).await
+        };
+        let alerted = async || -> sqlx::Result<bool> {
+            let sql = "SELECT attempts > 0 OR send_error IS NOT NULL OR dead_at IS NOT NULL FROM outbox WHERE kind = 'notify_agent'";
+            sqlx::query_scalar(sql).fetch_one(&pool).await
+        };
+        let owner = testkit::active_principal(
+            domain::AgentId::parse("00000000-0000-0000-0000-0000000000a1")?,
+            domain::Role::Owner,
+        )
+        .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let (cap, sensitive) = (can_change_settings(&owner)?, can_change_sensitive_settings(&owner)?);
+        let on = Outgoing { sending: Sending::Replies, canary: false };
+        let mut conn = pool.acquire().await?;
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        assert!(!alerted().await? && !taken().await?, "jamais réglé : rien ne part");
+        let off = Outgoing::default();
+        store::service_settings::save_outgoing(&mut conn, (&cap, Some(&sensitive)), &live, off, 0).await?;
+        let mut tries = 0;
+        while !alerted().await? {
+            tries += 1;
+            anyhow::ensure!(tries < 100, "« rien » aux personnes : l'équipe est tout de même prévenue");
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        assert!(!taken().await?, "éteint : la réponse attend");
+        store::service_settings::save_outgoing(&mut conn, (&cap, Some(&sensitive)), &live, on, 1).await?;
+        let mut tries = 0;
+        while !taken().await? {
+            tries += 1;
+            anyhow::ensure!(tries < 100, "allumé : la réponse n'est pas prise en main");
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+        stop.send(true)?;
+        assert_eq!(task.await?, super::Exit::Stopped);
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p2_t37_sending_halts_when_asked_or_switched_off() {
+        assert!(!super::halts(false, true));
+        assert!(super::halts(true, true) && super::halts(false, false) && super::halts(true, false));
+    }
+
+    /// P2-T37b : la tâche des accusés n'en prend aucun quand l'écran ne laisse partir que les réponses, et les prend sinon.
+    #[tokio::test]
+    async fn ac_p2_t37_ack_task_follows_the_screen() -> anyhow::Result<()> {
+        use domain::outgoing::{Ground, Outgoing, Sending};
+        let (pool, _db) = testkit::db::fresh().await.map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        sqlx::raw_sql(
+            "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, enabled)
+             VALUES ('aide@example.org', 'r.example.org', '127.0.0.1', 1, '127.0.0.1', 1, 'mailbox-absente', true);
+             WITH k AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id),
+                  c AS (INSERT INTO conversations (subject, contact_id, mailbox_id, channel, status, status_since)
+                        SELECT 'Accusé', k.id, b.id, 'email', 'open', now() FROM k, mailboxes b RETURNING id, contact_id),
+                  m AS (INSERT INTO messages (conversation_id, kind, body_text, author_contact_id)
+                        SELECT id, 'inbound', 'Salam', contact_id FROM c RETURNING id)
+             INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, not_before, next_attempt_at)
+             SELECT 'ack_email', 'ack:' || id, '{}', id, 'nadia@example.net', now() - interval '1 minute', now() - interval '1 minute' FROM m",
+        )
+        .execute(&pool)
+        .await?;
+        let origin = "https://support.example.org".to_owned();
+        let taken = async || -> sqlx::Result<bool> {
+            let sql = "SELECT attempts > 0 OR send_error IS NOT NULL OR dead_at IS NOT NULL FROM outbox";
+            sqlx::query_scalar(sql).fetch_one(&pool).await
+        };
+        for (sending, leaves) in [(Sending::Replies, false), (Sending::RepliesAndAcks, true)] {
+            let ground = Ground { start: Outgoing { sending, canary: false }, lock: None, origin: origin.clone() };
+            let live = super::Live::new(super::ServiceSettings::default()).with_ground(ground);
+            let (stop, stopped) = tokio::sync::watch::channel(false);
+            let pause = super::StopPause { stop: stopped, beats: super::Heartbeats::default(), beat: None };
+            let key = mail::reply::ReplyKey::from_hex("0f".repeat(32).as_bytes(), "reply_key")?;
+            let task = tokio::spawn(super::send_acks(
+                pool.clone(),
+                std::env::temp_dir(),
+                std::sync::Arc::new(mail::reply::ReplyKeys::new(key, None)),
+                domain::ConversationPrefix::parse("WS")?,
+                (origin.clone(), live),
+                pause,
+            ));
+            let mut tries = 0;
+            while tries < if leaves { 100 } else { 5 } && !taken().await? {
+                tries += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            }
+            assert_eq!(taken().await?, leaves, "{sending:?}");
+            stop.send(true)?;
+            assert_eq!(task.await?, super::Exit::Stopped);
+        }
+        Ok(())
+    }
+
+    /// P2-T37b : le contrôle d'« Envoyés » n'ouvre la boîte que si l'outil sert l'équipe ; il attend tant que rien n'est réglé.
+    #[tokio::test]
+    async fn ac_p2_t37_sent_check_waits_for_the_choice() -> anyhow::Result<()> {
+        use domain::outgoing::{Ground, Outgoing, Sending};
+        use std::os::unix::fs::PermissionsExt;
+        let (pool, _db) = testkit::db::fresh().await.map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        sqlx::query(
+            "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, enabled,
+                                    sent_copy, sent_folder)
+             VALUES ('aide@example.org', 'r.example.org', '127.0.0.1', $1, '127.0.0.1', 1, 'mailbox-aide', true, 'server', 'Sent')",
+        )
+        .bind(i32::from(server.local_addr()?.port()))
+        .execute(&pool)
+        .await?;
+        sqlx::raw_sql(
+            "INSERT INTO agents (email, display_name, role) VALUES ('o@example.org', 'O', 'owner');
+             WITH k AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id),
+                  c AS (INSERT INTO conversations (subject, contact_id, mailbox_id, channel, status, status_since)
+                        SELECT 'Contrôle', k.id, b.id, 'email', 'open', now() FROM k, mailboxes b RETURNING id),
+                  m AS (INSERT INTO messages (conversation_id, kind, body_text, author_agent_id, delivery)
+                        SELECT c.id, 'public_reply', 'Bonjour', a.id, 'failed' FROM c, agents a RETURNING id)
+             INSERT INTO outbox (kind, idempotency_key, payload, message_id, attempts, send_error, dead_at)
+             SELECT 'send_email', 'send_email:' || id, '{}', id, 1, 'unknown_result', now() - interval '1 hour' FROM m",
+        )
+        .execute(&pool)
+        .await?;
+        let secrets = std::env::temp_dir().join(format!("waqf-sent-check-{}", std::process::id()));
+        std::fs::create_dir_all(&secrets)?;
+        std::fs::write(secrets.join("mailbox-aide"), "invente")?;
+        std::fs::set_permissions(secrets.join("mailbox-aide"), std::fs::Permissions::from_mode(0o600))?;
+        for (start, opens) in [(Sending::Off, false), (Sending::Replies, true)] {
+            let start = Outgoing { sending: start, canary: false };
+            let ground = Ground { start, lock: None, origin: "https://support.example.org".to_owned() };
+            let live = super::Live::new(super::ServiceSettings::default()).with_ground(ground);
+            assert_eq!(live.serves_team(), opens);
+            let (stop, stopped) = tokio::sync::watch::channel(false);
+            let pause = super::StopPause { stop: stopped, beats: super::Heartbeats::default(), beat: None };
+            let key = mail::reply::ReplyKey::from_hex("0f".repeat(32).as_bytes(), "reply_key")?;
+            let task = tokio::spawn(super::settle_unknown(
+                pool.clone(),
+                (secrets.clone(), None),
+                std::sync::Arc::new(mail::reply::ReplyKeys::new(key, None)),
+                domain::ConversationPrefix::parse("WS")?,
+                live,
+                pause,
+            ));
+            let wait = std::time::Duration::from_secs(if opens { 20 } else { 1 });
+            // La connexion est refermée aussitôt : seul compte que la tâche soit venue.
+            assert_eq!(tokio::time::timeout(wait, server.accept()).await.is_ok(), opens, "{start:?}");
+            stop.send(true)?;
+            assert_eq!(task.await?, super::Exit::Stopped);
+        }
+        std::fs::remove_dir_all(secrets)?;
+        Ok(())
+    }
+
+    /// P2-T37b : l'arrêt d'urgence est une seule ligne ; accusés et formulaire laissés au fichier n'empêchent pas de démarrer.
+    #[test]
+    fn ac_p2_t37_emergency_stop_is_one_line() -> anyhow::Result<()> {
+        let staging = include_str!("../../../deploy/stack/config.toml");
+        let lit = "auto_ack = true\nform_ack_from = \"support@example.org\"\nwidget_enabled = true";
+        for (line, starts) in [("send_replies = true", true), ("send_replies = false", true), ("", false)] {
+            let config = parse_config(&format!("{line}\n{lit}\n{staging}"))?.0;
+            assert_eq!(auto_acks(&config).is_ok() && super::contact_form(&config)?.is_some(), starts, "{line}");
+        }
+        let config = parse_config(&format!("send_replies = false\nform_ack_from = \"a@example.org\"\n{staging}"))?.0;
+        assert!(form_ack_from(&config)?.is_some());
+        Ok(())
+    }
+
+    /// P2-T37b : le traitement attend la première lecture des réglages ; avant elle, les accusés semblent éteints et ceux qui
+    /// attendent seraient annulés.
+    #[tokio::test]
+    async fn ac_p2_t37_processing_waits_for_the_settings() -> anyhow::Result<()> {
+        use domain::outgoing::{Ground, Outgoing};
+        let (pool, _db) = testkit::db::fresh().await.map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let origin = "https://support.example.org".to_owned();
+        sqlx::query("UPDATE service_settings SET mail_version = 1, mail_sending = 'replies_acks', mail_origin = $1")
+            .bind(&origin)
+            .execute(&pool)
+            .await?;
+        let ground = Ground { start: Outgoing::default(), lock: None, origin };
+        let live = super::Live::new(super::ServiceSettings::default()).with_ground(ground);
+        let (stop, stopped) = tokio::sync::watch::channel(false);
+        let mut pause = super::StopPause { stop: stopped, beats: super::Heartbeats::default(), beat: None };
+        live.hold();
+        assert!(!live.outgoing().acks());
+        let erasure = jobs::erasure::Verdict::default();
+        erasure.set(&Ok(jobs::erasure::Pass::default()));
+        assert!(super::known(&erasure, &live, &pool, &mut pause).await && live.outgoing().acks());
+        let mute = sqlx::postgres::PgPoolOptions::new().connect_lazy("postgres://127.0.0.1:1/absente")?;
+        live.hold();
+        stop.send(true)?;
+        let stopped = super::known(&erasure, &live, &mute, &mut pause).await;
+        assert!(!stopped, "arrêt demandé, rien de lu : rien n'est traité");
+        let before = jobs::erasure::Verdict::default();
+        assert!(!super::known(&before, &live, &pool, &mut pause).await, "effacements pas encore rejoués");
+        Ok(())
+    }
+
     /// P3-T1c : le démarrage lui-même refuse le mauvais réglage, avant toute lecture en base.
     #[tokio::test]
     async fn ac_p3_t1c_bad_form_ack_setting_refuses_to_start() -> anyhow::Result<()> {
-        let staging = include_str!("../../../deploy/staging/config.toml");
+        let staging = include_str!("../../../deploy/stack/config.toml");
         let (mut config, _, _, _) = parse_config(staging)?;
         config.form_ack_from = Some("support@example.org".into());
         let pool = sqlx::postgres::PgPoolOptions::new().connect_lazy("postgres://127.0.0.1:1/absente")?;
@@ -2144,7 +2602,7 @@ mod tests {
     /// pas ; une faute de frappe est refusée.
     #[test]
     fn ac_p2_t4_auto_close_disabled_by_default() -> anyhow::Result<()> {
-        let staging = include_str!("../../../deploy/staging/config.toml");
+        let staging = include_str!("../../../deploy/stack/config.toml");
         let (config, _, _, _) = parse_config(staging)?;
         assert_eq!(auto_close(&config), AutoClose::Off, "le staging n'allume pas l'auto-clôture");
         let (config, _, _, _) = parse_config(&format!("{staging}\nauto_close = true\n"))?;
@@ -2159,7 +2617,7 @@ mod tests {
     fn ac_p2_t4_config_delays_and_sla() -> anyhow::Result<()> {
         use domain::conversation::Priority;
         use domain::sla::{AutoDelays, SlaPolicy, SlaTargets};
-        let staging = include_str!("../../../deploy/staging/config.toml");
+        let staging = include_str!("../../../deploy/stack/config.toml");
         let (config, _, _, _) = parse_config(staging)?;
         assert_eq!(auto_delays(&config)?, AutoDelays::default());
         assert_eq!(sla_policy(&config)?, SlaPolicy::default());
@@ -2190,7 +2648,7 @@ mod tests {
     /// toujours écrit ; une durée trop courte, une table vide ou une faute de frappe arrête `app`.
     #[test]
     fn ac_p2_t8b_retention_off_by_default() -> anyhow::Result<()> {
-        let staging = include_str!("../../../deploy/staging/config.toml");
+        let staging = include_str!("../../../deploy/stack/config.toml");
         let read = |table: &str| parse_config(&format!("{staging}\n{table}")).and_then(|(c, ..)| retention(&c));
         assert_eq!(read("")?, None, "le staging ne supprime rien");
         assert_eq!(
@@ -2221,11 +2679,11 @@ mod tests {
     /// P1-T9b3 : l'envoi des réponses est éteint tant que la configuration ne le demande pas ; une faute de frappe est refusée.
     #[test]
     fn ac_p1_t9b_worker_disabled_by_default() -> anyhow::Result<()> {
-        let staging = include_str!("../../../deploy/staging/config.toml");
+        let staging = include_str!("../../../deploy/stack/config.toml");
         let (config, _, _, _) = parse_config(staging)?;
-        assert!(!config.send_replies, "la configuration de staging n'active pas l'envoi");
+        assert!(config.send_replies.is_none(), "la configuration de staging n'active pas l'envoi");
         let (config, _, _, _) = parse_config(&format!("{staging}\nsend_replies = true\n"))?;
-        assert!(config.send_replies);
+        assert_eq!(config.send_replies, Some(true));
         assert!(parse_config(&format!("{staging}\nsend_reply = true\n")).is_err());
         Ok(())
     }
@@ -2246,6 +2704,7 @@ mod tests {
             Ok(store::mailboxes::MailboxConfig {
                 id: domain::MailboxId::parse("01890000-0000-7000-8000-000000000001")?,
                 secret_ref: domain::mailbox::SecretName::parse(secret)?,
+                send_secret: None,
                 junk_folder: None,
                 sent_folder: None,
                 imap_host: "imap.example.org".into(),
@@ -2261,6 +2720,15 @@ mod tests {
         assert!(check_mailboxes(&ok, Some(&credentials), Some(&blobs)).is_ok());
         let refused = check_mailboxes(&missing, Some(&credentials), Some(&blobs)).err().map(|e| format!("{e:#}"));
         assert!(refused.as_deref().is_some_and(|e| e.contains("mailbox-absent") && !e.contains("aaaa")), "{refused:?}");
+        // Le secret propre à l'envoi est contrôlé comme celui de la réception (P2-T38a).
+        for (name, starts) in [("mailbox-ok", true), ("mailbox-send", false)] {
+            let mut separate = mailbox("mailbox-ok")?;
+            separate.send_secret = Some(domain::mailbox::SecretName::parse(name)?);
+            let refused =
+                check_mailboxes(&[separate], Some(&credentials), Some(&blobs)).err().map(|e| format!("{e:#}"));
+            assert_eq!(refused.is_none(), starts, "{refused:?}");
+            assert!(refused.is_none_or(|e| e.contains(name)), "le message nomme le secret");
+        }
         assert!(check_mailboxes(&ok, None, Some(&blobs)).is_err());
         assert!(check_mailboxes(&ok, Some(&credentials), None).is_err());
         std::fs::set_permissions(&blobs, std::fs::Permissions::from_mode(0o755))?;
@@ -2291,6 +2759,7 @@ mod tests {
             Ok(store::mailboxes::MailboxConfig {
                 id: domain::MailboxId::parse("01890000-0000-7000-8000-000000000001")?,
                 secret_ref: domain::mailbox::SecretName::parse("mailbox-ok")?,
+                send_secret: None,
                 junk_folder: None,
                 sent_folder: None,
                 imap_host: "imap.example.org".into(),
@@ -2473,7 +2942,7 @@ mod tests {
     #[tokio::test]
     async fn ac_p1_t7_images_retry_reports_an_unreachable_database() -> anyhow::Result<()> {
         let closed = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
-        let (mut config, _, _, _) = parse_config(include_str!("../../../deploy/staging/config.toml"))?;
+        let (mut config, _, _, _) = parse_config(include_str!("../../../deploy/stack/config.toml"))?;
         config.database_url = format!("postgres://app_rw@{closed}/waqf?sslmode=disable");
         assert!(images_retry(&config).await.is_err());
         Ok(())
@@ -2629,7 +3098,7 @@ mod tests {
     /// Refusée à la frontière, avant toute connexion à la base.
     #[tokio::test]
     async fn ac_p5_t14_agent_reset_refuses_bad_address() -> anyhow::Result<()> {
-        let (config, _, _, _) = parse_config(include_str!("../../../deploy/staging/config.toml"))?;
+        let (config, _, _, _) = parse_config(include_str!("../../../deploy/stack/config.toml"))?;
         let refused = super::agent_reset(&config, "pas-une-adresse").await.err().map(|e| e.to_string());
         assert_eq!(refused.as_deref(), Some("adresse email invalide"));
         Ok(())
@@ -2664,7 +3133,7 @@ mod tests {
     /// Une adresse de boîte invalide est refusée avant toute connexion à la base.
     #[tokio::test]
     async fn ac_p2_t10_send_mode_command_refuses_bad_address() -> anyhow::Result<()> {
-        let (config, _, _, _) = parse_config(include_str!("../../../deploy/staging/config.toml"))?;
+        let (config, _, _, _) = parse_config(include_str!("../../../deploy/stack/config.toml"))?;
         let mode = domain::mailbox::SendMode::Parallel;
         let refused = super::send_mode_change(&config, "pas-une-adresse", mode, store::send_mode::Waiting::Hold)
             .await
@@ -2677,7 +3146,7 @@ mod tests {
     /// Une adresse invalide est refusée à la frontière, avant toute connexion à la base.
     #[tokio::test]
     async fn ac_p5_t14_owner_command_refuses_bad_address() -> anyhow::Result<()> {
-        let (config, _, _, _) = parse_config(include_str!("../../../deploy/staging/config.toml"))?;
+        let (config, _, _, _) = parse_config(include_str!("../../../deploy/stack/config.toml"))?;
         for add in [true, false] {
             let refused = super::owner_change(&config, "pas-une-adresse", add).await.err().map(|e| e.to_string());
             assert_eq!(refused.as_deref(), Some("adresse email invalide"));
@@ -2776,7 +3245,7 @@ mod tests {
     /// Sans `blob_dir`, l'export serait incomplet sans le dire : refus avant toute connexion, rien n'est écrit.
     #[tokio::test]
     async fn ac_p2_t8b_export_command_requires_blob_dir() -> anyhow::Result<()> {
-        let (mut config, _, prefix, _) = parse_config(include_str!("../../../deploy/staging/config.toml"))?;
+        let (mut config, _, prefix, _) = parse_config(include_str!("../../../deploy/stack/config.toml"))?;
         config.blob_dir = None;
         let who = store::contact_export::Who::Email(domain::EmailAddress::parse("nadia@example.net")?);
         let dir = std::env::temp_dir().join(format!("export-sans-blobs-{}", std::process::id()));
@@ -2784,6 +3253,29 @@ mod tests {
         let error = refused.err().map(|error| error.to_string()).unwrap_or_default();
         assert!(error.contains("blob_dir"), "{error}");
         assert!(!dir.exists());
+        Ok(())
+    }
+
+    /// P2-T13d2 : pas de copie complète sans un dossier de fichiers lisible ; avec lui, la tâche tourne jusqu'à l'arrêt.
+    #[tokio::test]
+    async fn ac_p2_t13_full_copies_need_the_blob_folder() -> anyhow::Result<()> {
+        let (pool, _db) = testkit::db::fresh().await.map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let (mut config, _, _, _) = parse_config(include_str!("../../../deploy/stack/config.toml"))?;
+        config.blob_dir = None;
+        assert!(super::full_copies(&config, &pool)?.is_none());
+        let dir = std::env::temp_dir().join(format!("copies-completes-{}", std::process::id()));
+        config.blob_dir = Some(dir.clone());
+        assert!(super::full_copies(&config, &pool)?.is_none(), "dossier absent : le service démarre quand même");
+        std::fs::create_dir_all(&dir)?;
+        std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+        let (send, copies) = super::full_copies(&config, &pool)?.ok_or_else(|| anyhow::anyhow!("dossier lisible"))?;
+        assert_eq!(copies.root, dir.join("exports"));
+        assert!(copies.journal.is_none(), "sans le secret du rôle de lecture, la copie se fait sans le journal");
+        drop(send);
+        let (_stop, stopped) = tokio::sync::watch::channel(false);
+        let pause = super::StopPause { stop: stopped, beats: super::Heartbeats::default(), beat: None };
+        assert_eq!(super::copy_everything(copies, pause).await, super::Exit::Stopped);
+        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 
@@ -2839,7 +3331,7 @@ mod tests {
     /// Configuration de staging (P0-T9b2) : valide, socket Unix, https.
     #[test]
     fn ac_p0_t9b_staging_config_valid() -> anyhow::Result<()> {
-        let (config, _, _, _) = parse_config(include_str!("../../../deploy/staging/config.toml"))?;
+        let (config, _, _, _) = parse_config(include_str!("../../../deploy/stack/config.toml"))?;
         assert!(config.database_url.starts_with("postgres:///waqf?host=/"), "socket Unix");
         assert!(config.public_origin.starts_with("https://"));
         assert_eq!(config.listen.to_string(), "0.0.0.0:8080", "derrière Caddy, sur le réseau interne seulement");
@@ -2889,7 +3381,7 @@ mod tests {
     fn ac_p4_t2_help_center_off_unless_written() -> anyhow::Result<()> {
         use web::HelpCenter::{Off, Preview, Public};
         let dev = include_str!("../../../deploy/dev/config.toml");
-        for shipped in [dev, include_str!("../../../deploy/staging/config.toml")] {
+        for shipped in [dev, include_str!("../../../deploy/stack/config.toml")] {
             assert_eq!(help_center(&parse_config(shipped)?.0)?, Off);
         }
         for (value, expected) in [("off", Off), ("preview", Preview), ("public", Public)] {
@@ -2909,7 +3401,7 @@ mod tests {
             bot_second_person,
         };
         let dev = include_str!("../../../deploy/dev/config.toml");
-        for shipped in [dev, include_str!("../../../deploy/staging/config.toml")] {
+        for shipped in [dev, include_str!("../../../deploy/stack/config.toml")] {
             assert_eq!(bot_second_person(&parse_config(shipped)?.0)?, Risky);
         }
         for (value, expected) in [("risky", Risky), ("always", Always), ("risky_agents", RiskyAgents), ("never", Never)]
@@ -2935,7 +3427,7 @@ mod tests {
     fn ac_p5_t4_bot_off_unless_written() -> anyhow::Result<()> {
         use web::BotSource::{Example, Live, Off};
         let dev = include_str!("../../../deploy/dev/config.toml");
-        for shipped in [dev, include_str!("../../../deploy/staging/config.toml")] {
+        for shipped in [dev, include_str!("../../../deploy/stack/config.toml")] {
             assert_eq!(bot_source(&parse_config(shipped)?.0)?, Off);
         }
         for (value, expected) in [("off", Off), ("example", Example), ("live", Live)] {
@@ -2974,5 +3466,34 @@ mod tests {
         ] {
             assert!(parse_config(bad).is_err(), "{bad}");
         }
+    }
+
+    /// P6-T5b2b : sans `[ai]`, aucun modèle ; avec, seulement un modèle de la machine ou de la pile.
+    #[tokio::test]
+    async fn ac_p6_t5_only_a_local_model() -> anyhow::Result<()> {
+        use crate::drafter;
+        let dev = include_str!("../../../deploy/dev/config.toml");
+        let pool = sqlx::PgPool::connect_lazy("postgres://127.0.0.1/rien")?;
+        for shipped in [dev, include_str!("../../../deploy/stack/config.toml")] {
+            assert!(drafter(&parse_config(shipped)?.0, &pool)?.is_none(), "rien d'allumé");
+        }
+        let with = |url: &str, model: &str| {
+            let (config, _, _, _) = parse_config(&format!("{dev}\n[ai]\nurl = \"{url}\"\nmodel = \"{model}\"\n"))?;
+            drafter(&config, &pool)
+        };
+        let known = with("http://llm:8080/v1", "modele-essai")?.ok_or_else(|| anyhow::anyhow!("modèle local"))?;
+        assert_eq!(known.model, "modele-essai");
+        for (url, model) in [
+            ("https://api.example.org/v1", "modele"),
+            ("http://api.example.org/v1", "modele"),
+            ("http://192.0.2.7:8080/v1", "modele"),
+            ("http://llm:8080/v1", ""),
+        ] {
+            assert!(with(url, model).is_err(), "{url} {model}");
+        }
+        assert!(
+            parse_config(&format!("{dev}\n[ai]\nurl = \"http://llm/v1\"\nmodel = \"m\"\napi_key = \"x\"\n")).is_err()
+        );
+        Ok(())
     }
 }

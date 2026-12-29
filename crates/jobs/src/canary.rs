@@ -164,10 +164,18 @@ impl Verdict {
     }
 }
 
-/// La tâche du canari : un passage, le verdict publié, une pause de `CANARY_POLL_INTERVAL`, jusqu'à l'arrêt. Un passage
+/// La tâche du canari, tant que `on` : un passage, le verdict publié, une pause de `CANARY_POLL_INTERVAL`, jusqu'à l'arrêt. Un passage
 /// impossible (base en panne) est journalisé et publié comme une panne du canari.
-pub async fn run<S, F, T, C, P>(pool: &PgPool, open: F, mut tokens: T, clock: &C, verdict: &Verdict, pause: &mut P)
-where
+pub async fn run<O, S, F, T, C, P>(
+    pool: &PgPool,
+    on: O,
+    open: F,
+    mut tokens: T,
+    clock: &C,
+    verdict: &Verdict,
+    pause: &mut P,
+) where
+    O: Fn() -> bool,
     S: OutboundMail,
     F: Fn(&MailboxSmtp) -> Result<S, SendFailure>,
     T: FnMut() -> Result<ProbeToken, SecretRngError>,
@@ -175,6 +183,14 @@ where
     P: Pause,
 {
     loop {
+        if !on() {
+            // Éteint à l'écran (P2-T37b) : plus rien à surveiller.
+            verdict.set(0, false);
+            if !pause.pause(CANARY_POLL_INTERVAL).await {
+                return;
+            }
+            continue;
+        }
         let (timed, done) = pass_log::watch(Task::Canary, pass(pool, &open, &mut tokens, clock)).await;
         match done {
             Ok(done) => {

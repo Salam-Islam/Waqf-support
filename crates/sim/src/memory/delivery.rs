@@ -2,7 +2,7 @@
 //! (`store::reply`, `store::send`, `jobs::outbox`). Règles réécrites ici à partir d'EMAIL §4.4 et §4.5, sans appeler le
 //! vrai code : `tests/postgres.rs` compare les deux ligne à ligne sur un vrai PostgreSQL.
 
-use domain::conversation::{Actor, Trigger};
+use domain::conversation::{Actor, ConversationStatus, Trigger};
 use domain::decide::{Decided, Event};
 use domain::ports::SendFailure;
 use domain::reply::CancelWindow;
@@ -124,12 +124,12 @@ fn after(now: Timestamp, secs: u64) -> Result<Timestamp, RepoError> {
 
 /// La boîte d'envoi elle-même est inutilisable : rien n'est parti vers personne.
 fn unreachable(failure: SendFailure) -> bool {
-    matches!(failure, SendFailure::Network | SendFailure::Tls | SendFailure::Auth { .. })
+    failure.mailbox_down()
 }
 
-/// Où en est la ligne après cet échec (le mot de passe refusé a sa règle, `after_refusal`). Annonce : une boîte inutilisable la rend sans compter l'essai. Réponse : l'essai
+/// Où en est la ligne après cet échec (le mot de passe refusé a sa règle, `after_refusal`). Annonce : une boîte inutilisable (421 compris) la rend sans compter l'essai, un autre refus temporaire la fait attendre au dernier délai du barème, sans fin (P2-T40a). Réponse : l'essai
 /// compte, mais une boîte inutilisable (injoignable, 421, chiffrement refusé) la fait attendre jusqu'à
-/// `OUTBOX_HOLD_MAX` ; une annonce, elle, s'arrête au bout du barème.
+/// `OUTBOX_HOLD_MAX`.
 fn after_failure(item: &Outboxed, attempts: u32, failure: SendFailure, now: Timestamp) -> Result<Delivery, RepoError> {
     let first = limits::OUTBOX_BACKOFF_SECS.first().copied().unwrap_or_default();
     let last = limits::OUTBOX_BACKOFF_SECS.last().copied().unwrap_or_default();
@@ -141,12 +141,15 @@ fn after_failure(item: &Outboxed, attempts: u32, failure: SendFailure, now: Time
         SendFailure::Unknown => return Ok(Delivery::Dead(DeadReason::Unknown)),
         _ => Delivery::Dead(DeadReason::Exhausted),
     };
+    if item.kind == OutboxKind::NotifyAgent {
+        let kept = attempts.min(limits::OUTBOX_MAX_ATTEMPTS.saturating_sub(2));
+        return Ok(Delivery::Queued { attempts: kept, not_before: after(now, backoff(attempts).unwrap_or(last))? });
+    }
     if let Some(delay) = backoff(attempts) {
         return Ok(Delivery::Queued { attempts, not_before: after(now, delay)? });
     }
     let waited = now.duration_since(item.queued_at).unwrap_or_default();
-    let down = unreachable(failure) || failure == SendFailure::Transient { code: Some(421) };
-    let held = item.kind == OutboxKind::SendEmail && down && waited < limits::OUTBOX_HOLD_MAX;
+    let held = unreachable(failure) && waited < limits::OUTBOX_HOLD_MAX;
     // La ligne attend encore : un essai lui est rendu pour rester réservable.
     let attempts = limits::OUTBOX_MAX_ATTEMPTS.saturating_sub(1);
     Ok(if held { Delivery::Queued { attempts, not_before: after(now, last)? } } else { dead })
@@ -186,7 +189,17 @@ impl Tables {
             Subject::Assigned { agent, conversation } => {
                 let active = self.can_warn(agent);
                 let row = self.conversations.get(&conversation);
-                active && row.is_some_and(|row| row.conversation.assignee() == Some(agent))
+                active
+                    && row.is_some_and(|row| {
+                        let status = row.conversation.status();
+                        row.conversation.assignee() == Some(agent)
+                            && !matches!(
+                                status,
+                                ConversationStatus::Resolved { .. }
+                                    | ConversationStatus::Closed { .. }
+                                    | ConversationStatus::Spam { .. }
+                            )
+                    })
             }
             Subject::ReplyFailed { agent } => self.can_warn(agent),
             Subject::Reply(_) | Subject::Other => true,
@@ -234,9 +247,15 @@ impl Tables {
         counted.reduce(|(tries, waits), (more, also)| (tries.max(more), waits || also))
     }
 
+    /// Avec `notice_keep_hours` = 24, que le vrai dépôt reçoit aussi dans la simulation : sans limite, le réel réunirait les
+    /// avis en retard dans un résumé, que ce modèle ne connaît pas (`store/tests/late_notices.rs` le vérifie).
     fn too_old(item: &Outboxed, now: Timestamp) -> bool {
-        item.kind == OutboxKind::NotifyAgent
-            && now.duration_since(item.queued_at).is_some_and(|age| age >= limits::NOTICE_MAX_AGE)
+        // Une assignation peut attendre le résumé quotidien de l'agent (P2-T12d) : elle vieillit moins vite.
+        let max = match item.subject {
+            Subject::Assigned { .. } => limits::NOTICE_LATE_AFTER,
+            _ => limits::NOTICE_MAX_AGE,
+        };
+        item.kind == OutboxKind::NotifyAgent && now.duration_since(item.queued_at).is_some_and(|age| age >= max)
     }
 
     /// Quelque chose attend l'équipe depuis la mise en file de `reply` : un message du client, ou l'échec d'une autre
@@ -311,7 +330,7 @@ impl MemoryRepo {
     }
 
     /// Note l'issue d'une réservation encore tenue ; `false` si elle a été balayée entre-temps (rien ne change).
-    /// Échec passager : rendue après le délai de `OUTBOX_BACKOFF_SECS`, close après `OUTBOX_MAX_ATTEMPTS` essais. Une
+    /// Échec passager : rendue après le délai de `OUTBOX_BACKOFF_SECS` ; une réponse est close après `OUTBOX_MAX_ATTEMPTS` essais. Une
     /// réponse partie met la demande « en attente », en échec elle la rouvre, dans la même écriture.
     pub fn finish(&self, claim: &Claim, result: Result<(), SendFailure>, now: Timestamp) -> Result<bool, RepoError> {
         self.transaction(|tables| {
@@ -361,7 +380,7 @@ impl MemoryRepo {
     }
 
     /// Balayage des annonces : une réservation dont le bail a expiré finit « résultat inconnu », jamais renvoyée ; une
-    /// annonce de plus de `NOTICE_MAX_AGE`, ou sans lecteur, est abandonnée.
+    /// annonce trop ancienne (`too_old`), ou sans lecteur, est abandonnée.
     pub fn sweep(&self, now: Timestamp) -> Result<Swept, RepoError> {
         self.transaction(|tables| {
             let mut swept = Swept::default();

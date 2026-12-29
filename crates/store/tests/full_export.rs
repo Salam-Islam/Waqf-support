@@ -14,7 +14,7 @@ use sqlx::postgres::PgConnectOptions;
 use sqlx::{Connection, PgConnection, PgPool};
 use store::audit::{AuditExportKey, verify_export};
 use store::contact_export::ExportError;
-use store::full_export::{Exported, FullExportError, Guard, Journal, LEFT_OUT, TABLES, export};
+use store::full_export::{Exported, FullExportError, Guard, Journal, LEFT_OUT, TABLES, export, free_bytes};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -312,6 +312,9 @@ async fn ac_p2_t13_export_stops_before_filling_the_disk() -> TestResult {
     assert!(matches!(stopped, Err(FullExportError::Stopped)), "{stopped:?}");
     assert_eq!(names(&room.0)?, BTreeSet::new());
     assert_eq!(audited(&pool).await?, Vec::<String>::new());
+    // La vraie mesure : un nombre plausible, et une erreur pour un dossier absent.
+    assert!(free_bytes(&room.0)? > 0);
+    assert!(free_bytes(&room.0.join("absent")).is_err());
     Ok(())
 }
 

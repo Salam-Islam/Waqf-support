@@ -215,3 +215,126 @@ async fn ac_p1_t23_old_email_shows_only_its_own_words() -> R<()> {
     assert!(more.contains("support@example.org&#62; a écrit :\n\n&#62; Salam</pre>"), "{more}");
     Ok(())
 }
+
+/// P1-T23c : un email mis en page se lit dans la bulle (titres, listes, site de chaque lien) au lieu de sa version texte,
+/// qui reste sous « ••• » avec l'original.
+#[tokio::test]
+async fn ac_p1_t23_letter_is_read_in_the_bubble() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    let html = "<table><tr><td><h1>Les cours <i>reprennent</i></h1><ul><li>Samedi</li></ul>\
+                <a href=\"https://suivi.example/c?u=1&amp;m=2\">Je m'inscris &lt;b&gt;</a></td></tr></table>";
+    let text = "LES COURS REPRENNENT\n( https://suivi.example/c?u=1&m=2 )\nseulement en texte";
+    let article = async |text: &str, new: Option<&str>, html: &str| -> R<String> {
+        let (n, _) = with_message(&pool, text, new, html).await?;
+        let (_, _, body) = get_full(&app, &format!("/c/WS-{n}"), &cookie).await?;
+        let (_, article) = body.split_once("<article ").ok_or("message")?;
+        Ok(article.split("</article>").next().unwrap_or_default().to_owned())
+    };
+    let read = article(text, None, html).await?;
+    let (bubble, more) = read.split_once("<details class=\"more more-cut more-letter\">").ok_or("bouton")?;
+    assert!(bubble.contains("<p dir=\"auto\"><strong>Les cours reprennent</strong></p>"), "{bubble}");
+    assert!(bubble.contains("<li>Samedi</li>"), "{bubble}");
+    let link = "Je m&#39;inscris &#60;b&#62; <a href=\"https://suivi.example/c?u=1&#38;m=2\" target=\"_blank\" \
+                rel=\"noopener noreferrer\"><bdi>suivi.example</bdi></a>";
+    assert!(bubble.contains(link), "libellé en texte, site cliquable : {bubble}");
+    assert!(!bubble.contains("seulement en texte"), "{bubble}");
+    assert!(more.contains("<iframe src=") && more.contains("seulement en texte</pre>"), "rien n'est perdu : {more}");
+    assert!(more.starts_with("<summary title=\"Email d&#39;origine\">"), "{more}");
+    // Sa version texte reste la lecture : email qui cite, texte déjà séparé d'une citation, HTML ordinaire, HTML qui dit
+    // moins de la moitié des mots.
+    let quoting = format!("{html}<blockquote>avant</blockquote>");
+    for (new, html) in [
+        (None, quoting.as_str()),
+        (Some("seulement en texte"), html),
+        (None, "<p>LES COURS REPRENNENT le samedi en texte</p>"),
+        (None, "<table><tr><td>Deux mots</td></tr></table>"),
+        (None, "<table><tr><td></td></tr></table>"),
+        // Deux de ses six mots seulement.
+        (None, "<table><tr><td>Les cours</td></tr></table>"),
+    ] {
+        let read = article(text, new, html).await?;
+        let bubble = read.split("<details").next().unwrap_or_default();
+        assert!(bubble.contains("seulement en texte") && !read.contains("more-letter"), "{html} : {read}");
+    }
+    // La moitié des mots du texte (six, l'adresse ne compte pas) suffit ; il faut que ce soient les siens.
+    let read = article(text, None, "<table><tr><td>Les cours, en bref</td></tr></table>").await?;
+    assert!(read.contains("more-letter") && read.contains("Les cours, en bref"), "{read}");
+    let read =
+        article(text, None, "<table><tr><td>Cet avis est confidentiel et long de dix mots</td></tr></table>").await?;
+    assert!(!read.contains("more-letter") && read.contains("seulement en texte</p>"), "{read}");
+    // Mêmes mots des deux côtés : rien n'est caché, « ••• » reste discret.
+    let read =
+        article("LES COURS ( https://a.example/x )", None, "<table><tr><td>Les <b>cours</b></td></tr></table>").await?;
+    assert!(read.contains("<details class=\"more more-letter\">"), "{read}");
+    // Long : raccourci ; ses adresses ne comptent pas dans sa longueur.
+    let long = format!("<table><tr><td>{}</td></tr></table>", "mot ".repeat(301));
+    assert!(article("mot", None, &long).await?.contains("rich-long"));
+    let address =
+        format!("<table><tr><td><a href=\"https://s.example/{}\">lire</a></td></tr></table>", "a".repeat(1_500));
+    assert!(!article(&"lire ".repeat(2), None, &address).await?.contains("rich-long"));
+    Ok(())
+}
+
+/// Un message signalé n'a aucun lien cliquable, son site reste écrit (P1-T23c).
+#[tokio::test]
+async fn ac_p1_t23_warned_letter_has_no_link() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    let html = "<table><tr><td><a href=\"https://suivi.example/c\">Je m'inscris</a></td></tr></table>";
+    let (n, id) = with_message(&pool, "Je m'inscris", None, html).await?;
+    sqlx::query(
+        "INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, suspicion, category)
+         VALUES ($1::uuid, sha256('h'), sha256('r'), 'a@example.net', '{}', '{dmarc_not_pass}', 'human')",
+    )
+    .bind(&id)
+    .execute(&pool)
+    .await?;
+    let (_, _, body) = get_full(&app, &format!("/c/WS-{n}"), &cookie).await?;
+    let (_, article) = body.split_once("<article ").ok_or("message")?;
+    let article = article.split("</article>").next().unwrap_or_default();
+    assert!(
+        article.contains("class=\"warnings\"")
+            && article.contains("Je m&#39;inscris \u{2066}suivi.example\u{2069}</p>"),
+        "{article}"
+    );
+    assert!(!article.contains("<a "), "{article}");
+    Ok(())
+}
+
+/// P1-T23e : dans l'original, une longue adresse peut passer à la ligne, sinon elle élargit sa cellule et tout l'email est coupé à
+/// droite. Seul le texte change : ni l'adresse du lien, ni un mot ordinaire, ni une entité, ni des lettres arabes liées.
+#[tokio::test]
+async fn ac_p1_t23_long_address_wraps_in_the_original() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    let link = "https://a.example/0123456789/0123?a>b";
+    let arabic = "م".repeat(40);
+    let edge = "x".repeat(30);
+    let html = format!(
+        "<p title=\"{link}\"><a href=\"{link}\">{link}</a> anticonstitutionnellement {edge} {edge}y</p>\
+         <p>28&nbsp;décembre&nbsp;2026&nbsp;à&nbsp;quatorze&nbsp;heures</p><p>{arabic}</p><p>abcdefghi&amp;{edge}</p><p>{edge}é{edge}</p>fin{edge}"
+    );
+    let (n, id) = with_message(&pool, "x", None, &html).await?;
+    let (_, _, body) = get_full(&app, &format!("/c/WS-{n}/m/{id}/html"), &cookie).await?;
+    let ten = "x".repeat(10);
+    for kept in [
+        // L'attribut, « > » compris, reste entier ; l'adresse affichée se coupe tous les dix caractères.
+        "\">https://a.<wbr>example/01<wbr>23456789/0<wbr>123?a&gt;b</a>".to_owned(),
+        format!(" anticonstitutionnellement {edge} {ten}<wbr>{ten}<wbr>{ten}<wbr>y</p>"),
+        "<p>28&nbsp;décembre&nbsp;2026&nbsp;à&nbsp;quatorze&nbsp;heures</p>".to_owned(),
+        format!("<p>{arabic}</p>"),
+        format!("<p>abcdefghi&amp;<wbr>{ten}<wbr>{ten}<wbr>{ten}</p>"),
+        format!("<p>{ten}<wbr>{ten}<wbr>{ten}éx<wbr>{ten}<wbr>"),
+        format!("fin{}<wbr>", "x".repeat(7)),
+    ] {
+        assert!(body.contains(&kept), "{kept} : {body}");
+    }
+    let (_, tag) = body.split_once("<a ").ok_or("lien")?;
+    let (tag, _) = tag.split_once("rel=").ok_or("fin du lien")?;
+    assert!(!tag.contains("<wbr>"), "{tag}");
+    Ok(())
+}

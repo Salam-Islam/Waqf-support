@@ -94,6 +94,7 @@ impl Fixture {
         let config = MailboxConfig {
             id: MailboxId::parse(&id)?,
             secret_ref: SecretName::parse("mailbox-support")?,
+            send_secret: None,
             junk_folder: Some("Junk".into()),
             sent_folder: None,
             imap_host: "imap".into(),
@@ -306,10 +307,10 @@ async fn ac_p1_t16_turned_off_writes_nothing_and_stops_the_queue() -> R<()> {
     let waiting = "SELECT count(*) FROM outbox WHERE kind = 'ack_email' AND cancelled_at IS NULL";
     let clock = testkit::FakeClock::new(Timestamp::from_unix_micros(T0)?);
     let (capture, _guard) = support::Capture::install();
-    jobs::processing::run(&f.pool, &f.blobs, f.settings(AutoAcks::On), &clock, &mut StopAtOnce).await;
+    jobs::processing::run(&f.pool, &f.blobs, || f.settings(AutoAcks::On), &clock, &mut StopAtOnce).await;
     assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 1, "traitement")]);
     assert_eq!(f.count(waiting).await?, 1, "allumé : l'accusé attend son départ");
-    jobs::processing::run(&f.pool, &f.blobs, f.settings(AutoAcks::Off), &clock, &mut StopAtOnce).await;
+    jobs::processing::run(&f.pool, &f.blobs, || f.settings(AutoAcks::Off), &clock, &mut StopAtOnce).await;
     assert_eq!(f.count(waiting).await?, 0);
     f.send(&fake, T0 + MINUTE).await?;
     assert_eq!(fake.calls().len(), 0);
@@ -783,5 +784,23 @@ async fn ac_p2_t35_ack_carries_the_chosen_name() -> R<()> {
     assert!(raw.contains("From: \"Aide Exemple\" <support@example.org>\r\n"), "{raw}");
     assert!(parsed(&mail)?.text.is_some_and(|text| text.trim_end().ends_with("\nAide Exemple")), "{raw}");
     assert!(!raw.contains("Waqf Support"), "{raw}");
+    Ok(())
+}
+
+/// P1-T22n : demande sans langue connue, l'accusé part dans la langue réglée.
+#[tokio::test]
+async fn ac_p1_t22_ack_written_in_the_set_language() -> R<()> {
+    for (lang, said) in [("fr", "Nous avons bien reçu"), ("ar", "وصلتنا"), ("en", "We have received")] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        sqlx::query("UPDATE team_settings SET responses_unknown_lang = $1").bind(lang).execute(&pool).await?;
+        let mut f = Fixture::new(pool.clone(), &format!("langue-{lang}")).await?;
+        f.receive(MailFolder::Inbox, simple("nadia@example.net"), AutoAcks::On).await?;
+        sqlx::query("UPDATE conversations SET language = NULL").execute(&pool).await?;
+        let fake = Fake::default();
+        f.send(&fake, T0).await?;
+        let [mail] = <[_; 1]>::try_from(fake.calls()).map_err(|_| "un seul accusé attendu")?;
+        let text = parsed(&mail)?.text.ok_or("pas de texte")?;
+        assert!(text.contains(said), "{lang} : {text}");
+    }
     Ok(())
 }

@@ -304,19 +304,23 @@ async fn ac_p2_t1_memory_reply_retry_schedule() -> TestResult {
     Ok(())
 }
 
-/// Un 421 compte comme un essai pour une annonce : au bout du barème elle est abandonnée, sans l'attente d'un jour des
-/// réponses (EMAIL §4.5).
+/// Aucun refus temporaire ne clôt une annonce (EMAIL §4.5, P2-T40a) : un 421 vise la boîte et ne compte pas d'essai, un autre 4xx
+/// suit le barème, puis chaque heure.
 #[tokio::test]
-async fn ac_p2_t1_memory_notice_421_exhausts() -> TestResult {
-    let repo = repo()?;
-    assign(&repo, 0).await?;
-    let mut secs = 0;
-    for delay in [60, 300, 900, 3_600, 0] {
-        let held = claim(&repo, OutboxKind::NotifyAgent, secs)?;
-        repo.finish(&held, Err(SendFailure::Transient { code: Some(421) }), at(secs)?)?;
-        secs += delay;
+async fn ac_p2_t1_memory_notice_outlives_temporary_refusals() -> TestResult {
+    let down = SendFailure::Transient { code: Some(421) };
+    for (failure, steps) in
+        [(down, [(60, 0); 6]), (TEMPORARY, [(60, 1), (300, 2), (900, 3), (3_600, 3), (3_600, 3), (3_600, 3)])]
+    {
+        let repo = repo()?;
+        assign(&repo, 0).await?;
+        let mut secs = 0;
+        for (delay, attempts) in steps {
+            repo.finish(&claim(&repo, OutboxKind::NotifyAgent, secs)?, Err(failure), at(secs)?)?;
+            secs += delay;
+            assert_eq!(last(&repo)?, Delivery::Queued { attempts, not_before: at(secs)? });
+        }
     }
-    assert_eq!(last(&repo)?, Delivery::Dead(DeadReason::Exhausted));
     Ok(())
 }
 
@@ -427,11 +431,11 @@ async fn ac_p2_t1_memory_swept_notice_refusal() -> TestResult {
     let refused = Err(SendFailure::Auth { code: Some(535) });
     let stale = repo()?;
     assign(&stale, 0).await?;
-    stale.finish(&claim(&stale, OutboxKind::NotifyAgent, DAY - 1)?, refused, at(DAY - 1)?)?;
-    assert_eq!(stale.sweep(at(DAY)?)?.stale, 1);
-    reply(&stale, 1, DAY).await?;
-    assert_eq!(stale.claim(OutboxKind::SendEmail, at(DAY + 58)?)?, None);
-    claim(&stale, OutboxKind::SendEmail, DAY + 59)?;
+    stale.finish(&claim(&stale, OutboxKind::NotifyAgent, 2 * DAY - 1)?, refused, at(2 * DAY - 1)?)?;
+    assert_eq!(stale.sweep(at(2 * DAY)?)?.stale, 1);
+    reply(&stale, 1, 2 * DAY).await?;
+    assert_eq!(stale.claim(OutboxKind::SendEmail, at(2 * DAY + 58)?)?, None);
+    claim(&stale, OutboxKind::SendEmail, 2 * DAY + 59)?;
 
     let lost = repo()?;
     assign(&lost, 0).await?;
@@ -494,7 +498,7 @@ async fn ac_p2_t1_memory_notice_unreachable_mailbox_costs_no_attempt() -> TestRe
     Ok(())
 }
 
-/// Balayage : bail expiré, annonce d'un jour, lecteur qui n'a plus la demande ou ne peut plus la traiter. Chacune comptée, aucune
+/// Balayage : bail expiré, assignation de deux jours (elle peut attendre un résumé, P2-T12d), lecteur qui n'a plus la demande ou ne peut plus la traiter. Chacune comptée, aucune
 /// ne part ensuite.
 #[tokio::test]
 async fn ac_p2_t1_memory_notice_sweep_counts_each_reason() -> TestResult {
@@ -507,9 +511,9 @@ async fn ac_p2_t1_memory_notice_sweep_counts_each_reason() -> TestResult {
 
     let stale = repo()?;
     assign(&stale, 0).await?;
-    assert_eq!(stale.sweep(at(DAY - 1)?)?, Swept::default());
-    assert_eq!(stale.claim(OutboxKind::NotifyAgent, at(DAY)?)?, None, "trop ancienne, même avant le balayage");
-    assert_eq!(stale.sweep(at(DAY)?)?, Swept { stale: 1, ..Swept::default() });
+    assert_eq!(stale.sweep(at(2 * DAY - 1)?)?, Swept::default());
+    assert_eq!(stale.claim(OutboxKind::NotifyAgent, at(2 * DAY)?)?, None, "trop ancienne, même avant le balayage");
+    assert_eq!(stale.sweep(at(2 * DAY)?)?, Swept { stale: 1, ..Swept::default() });
     assert_eq!(last(&stale)?, Delivery::Cancelled);
 
     for (role, account) in [(Role::Viewer, AgentState::Active), (Role::Agent, AgentState::Disabled)] {

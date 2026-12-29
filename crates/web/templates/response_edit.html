@@ -1,4 +1,5 @@
 {% extends "response_shell.html" %}
+{% import "rich.html" as rich %}
 {% block title %}{{ title }} · {{ tr.msg("rail-responses") }} · {% endblock %}
 {% block screen_class %} ouverte{% endblock %}
 {% block main %}
@@ -64,7 +65,7 @@
 {%- if p.part == "email" && p.at == 0 %}
 <p class="passage-partie">{{ tr.msg("responses-passage-email") }}</p>
 {%- endif %}
-<div class="passage-original" id="passage-{{ b.code }}-{{ p.part }}-{{ p.at }}" lang="{{ origin_code }}" dir="auto">{{ p.original }}</div>
+<div class="passage-original rich" id="passage-{{ b.code }}-{{ p.part }}-{{ p.at }}" lang="{{ origin_code }}" dir="auto">{% call rich::blocks(&p.original, false) %}{% endcall %}</div>
 <div class="passage-cote">
 {%- if p.kind != "ok" %}
 <p class="passage-state">{{ tr.msg(p.state) }}</p>
@@ -73,7 +74,7 @@
 <p class="hint">{{ tr.msg("responses-passage-was") }} <span lang="{{ origin_code }}" dir="auto">{{ was }}</span></p>
 {%- endif %}
 {%- if !p.translation.is_empty() %}
-<div class="passage-translation" lang="{{ b.code }}" dir="auto">{{ p.translation }}</div>
+<div class="passage-translation rich" lang="{{ b.code }}" dir="auto">{% call rich::blocks(&p.shown, false) %}{% endcall %}</div>
 {%- endif %}
 {%- if can_edit %}
 <div class="passage-gestes">
@@ -108,10 +109,10 @@
 {%- else %}
 <div class="{% if b.origin %}texte{% else %}face{% endif %}">
 <div>
-<div class="response-text" lang="{{ origin_code }}" dir="auto">{{ original.0 }}</div>
+<div class="response-text rich" lang="{{ origin_code }}" dir="auto">{% call rich::blocks(&original.0, true) %}{% endcall %}</div>
 {%- if !original.1.is_empty() %}
 <p class="passage-partie">{{ tr.msg("responses-passage-email") }}</p>
-<div class="response-text" lang="{{ origin_code }}" dir="auto">{{ original.1 }}</div>
+<div class="response-text rich" lang="{{ origin_code }}" dir="auto">{% call rich::blocks(&original.1, true) %}{% endcall %}</div>
 {%- endif %}
 </div>
 {%- endif %}
@@ -200,7 +201,7 @@
 <select name="status">
 <option value="">{{ tr.msg("macro-actions-none") }}</option>
 {%- for (value, label, chosen) in m.status %}
-<option value="{{ value }}"{% if chosen %} selected{% endif %}>{% if value == "resolve" %}{{ tr.msg(label) }}{% else %}{{ tr.msg("snooze-for") }} {{ tr.msg(label) }}{% endif %}</option>
+<option value="{{ value }}"{% if chosen %} selected{% endif %}>{{ label }}</option>
 {%- endfor %}
 </select></label>
 <p><button class="btn-2">{{ tr.msg("macro-actions-save") }}</button></p>

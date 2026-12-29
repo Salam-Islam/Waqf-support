@@ -32,7 +32,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 | Accessibilité | `@axe-core/playwright` | les écrans de l'agent et leurs états (24 contrôles) | CI (job `e2e`) | en place |
 | Budget de vitesse des écrans | `sqlx` (`crates/web/tests/speed_budget.rs`, jeu de volume `fixtures/volume.sql` : une année d'activité inventée) | liste des demandes, page d'une demande | `just check` | en place |
 | Performance | `k6` ou `oha` sur le staging | widget, inbox | avant bascule, puis mensuel | non planifié |
-| Évaluation IA | harnais `eval` | `ai` (port, budget et masquage seulement, pas branchée) | voir AI.md §7 | prévu (P6-T6) |
+| Évaluation IA | harnais `eval` | `ai` (tâche `brouillons_ia`, éteinte par défaut) | voir AI.md §7 | prévu (P6-T6) |
 | Sécurité | `cargo-deny` (dont alertes RustSec), `gitleaks`, `trivy` | tout | CI + veille quotidienne (`veille.yml`) | en place |
 | Sécurité dynamique | ZAP baseline | application déployée | nuit | non planifié |
 
@@ -47,7 +47,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 | Corpus email | 100 % des fils et classifications attendus | en place (analyse et catégorie sur les 72 de la racine, fils sur `threads/`) |
 | Simulation | 0 violation d'invariant sur les graines de CI | en place (200 graines en mémoire, P2-T1b ; 6 sur PostgreSQL, P2-T1c1) |
 | Kani | toutes les preuves `#[kani::proof]` vérifiées | en place |
-| Scripts du formulaire du site | ≤ 30 Kio sans compression | prévu (P3-T2) |
+| Scripts du formulaire du site, et du parcours du bot | ≤ 30 Kio sans compression | en place (`contact_page.rs`, `bot_page.rs`) |
 | Lighthouse (centre d'aide) | SEO ≥ 95, accessibilité ≥ 95 | prévu (phase P4) |
 | Vitesse d'un écran (liste, demande) sur une année d'activité inventée, temps du serveur, meilleur de 5 essais | ≤ 200 ms ; requêtes SQL : 6 pour la liste (7 avec un filtre par étiquette), 16 pour une demande (plafonds écrits dans `speed_budget.rs`), le même nombre quelle que soit la taille de la base. Mesuré le 15 déc. 2026 : 4 à 17 ms. Base plus grosse, à la main : `WAQF_SPEED_VOLUME=180000 cargo nextest run -p web ac_p2_t20_screens --no-capture` (cinq ans : 8 à 55 ms) | en place |
 | Durée de `just check` en CI | ≤ 10 min (sinon découper les jobs) | en place |

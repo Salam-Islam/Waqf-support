@@ -196,7 +196,6 @@ fn ac_p2_t4_sla_limits_match_spec() {
     assert_eq!(limits::SLA_FIRST_RESPONSE_DEFAULT, std::time::Duration::from_hours(24));
     assert_eq!(limits::SLA_RESOLUTION_DEFAULT, std::time::Duration::from_hours(72));
     assert_eq!(limits::SLA_TARGET_MAX_HOURS, 8_760);
-    assert_eq!(limits::SLA_SOON_WITHIN, std::time::Duration::from_hours(4));
     assert_eq!(limits::AUTO_RESOLVE_MIN_HOURS, 24);
     assert_eq!(limits::AUTO_CLOSE_MIN_HOURS, 168);
     assert_eq!(limits::AUTO_DELAY_MAX_HOURS, 8_760);
@@ -257,6 +256,8 @@ fn ac_p6_t2_context_limits_match_doc() {
     assert_eq!((limits::AI_SUMMARY_EXCERPT_CHARS, limits::AI_SUMMARY_LINE_MIN_CHARS), (80, 25));
     assert_eq!((limits::AI_RULES_ECHO_WORDS, limits::AI_INPUT_TOKENS_MIN), (8, 10_000));
     assert_eq!((limits::AI_SOURCES_MAX, limits::AI_SOURCES_SCANNED_MAX), (5, 500));
+    assert_eq!((limits::AI_ARTICLE_WHOLE_MAX_CHARS, limits::AI_SECTION_MAX_CHARS), (3_000, 6_000));
+    assert_eq!((limits::AI_ARTICLE_SECTIONS_MAX, limits::AI_SECTION_HEADING_MAX_CHARS), (50, 200));
     assert_eq!((limits::AI_QUESTION_WORDS_MAX, limits::AI_QUESTION_WORD_MIN_CHARS), (24, 3));
     assert_eq!((limits::AI_QUESTION_MAX_BYTES, limits::AI_QUESTION_UNSURE_TAIL_CHARS), (2_000, 200));
     assert_eq!(limits::AI_REDACT_REACH, 5);
@@ -375,22 +376,17 @@ fn ac_p4_t2c_feedback_limits_match_brief() {
     assert_eq!(limits::BOT_LIST_EXPORTS_AT_ONCE, 1);
     assert_eq!((limits::BOT_REPORT_COMMENT_MAX_CHARS, limits::BOT_REPORTS_OPEN_MAX), (500, 200)); // P5-T5d
     assert_eq!((limits::BOT_REPORTS_OPEN_PER_AUTHOR, limits::BOT_REPORT_FORM_MAX_BYTES), (50, 8 * 1_024));
-    assert_eq!((limits::BOT_REPORT_ANSWER_SHOWN, limits::BOT_REPORT_SETTLED_KEEP), (hour * 24 * 30, hour * 24 * 366));
+    assert_eq!(limits::BOT_REPORT_ANSWER_SHOWN, hour * 24 * 30);
     assert_eq!((limits::BOT_EVENTS_MAX, limits::BOT_EVENTS_MAX_BYTES), (20, 4_096)); // P5-T8a, BOT §11
     assert_eq!((limits::BOT_EVENTS_PER_IP, limits::BOT_EVENTS_PER_NETWORK), (60, 600));
     assert_eq!((limits::BOT_COUNT_DAY_MAX, limits::BOT_COUNTED_VERSIONS_MAX), (5_000, 64));
     assert_eq!(limits::BOT_COUNTS_AT_ONCE, 1);
     assert_eq!((limits::BOT_WATCH_MAX, limits::BOT_WATCH_PERCENT_MIN), (5, 20)); // P5-T8b
     assert_eq!(limits::BOT_FIGURES_NEXT_MAX, 3); // P5-T8b2
+    assert_eq!(limits::BOT_FIGURES_WAIT, std::time::Duration::from_secs(2)); // P5-T8b5
     assert_eq!(limits::BOT_FIGURES_VERSIONS_MAX, 1_000);
     assert_eq!(limits::BOT_COUNT_KEEP, hour * 24 * 757, "25 mois au plus");
     assert_eq!((limits::BOT_LIST_ENTRIES_MAX, limits::BOT_LIST_NEARLY_FULL), (50_000, 45_000));
-    assert_eq!(
-        (limits::BOT_TRANSLATION_LATE_AFTER, limits::BOT_ANSWER_REVIEW_AFTER),
-        (hour * 24 * 14, hour * 24 * 183)
-    );
-    assert_eq!((limits::BOT_LIST_EMAIL_KEEP, limits::BOT_LIST_SETTLED_KEEP), (hour * 24 * 731, hour * 24 * 1_096));
-    assert_eq!(limits::ARTICLE_FEEDBACK_KEEP, hour * 24 * 180);
 }
 
 /// P2-T26a : formulaire de modification d'une étiquette.
@@ -519,4 +515,43 @@ fn ac_p2_t13_full_copy_limits() {
     assert_eq!(limits::FULL_EXPORT_KEEP.as_secs(), 604_800);
     assert_eq!(limits::FULL_EXPORT_SWEEP_INTERVAL.as_secs(), 60);
     assert_eq!(limits::FULL_EXPORT_ORPHAN_AFTER.as_secs(), 120);
+}
+
+/// P2-T12f2 : un avis retenu par des heures calmes, même la nuit où l'heure change, part avant d'être abandonné.
+#[test]
+fn ac_p2_t12_quiet_hours_end_before_a_notice_expires() {
+    assert_eq!((limits::QUIET_HOURS_MAX.as_secs(), limits::TIME_ZONE_MAX_BYTES), (57_600, 64));
+    assert!(limits::QUIET_HOURS_MAX + std::time::Duration::from_hours(4) <= limits::NOTICE_MAX_AGE);
+}
+
+/// P2-T12d : un avis réuni attend au plus un jour de 25 h puis des heures calmes, et part avant d'être abandonné.
+#[test]
+fn ac_p2_t12_digest_leaves_before_its_notices_expire() {
+    let longest = std::time::Duration::from_hours(25) + limits::QUIET_HOURS_MAX;
+    assert!(longest + std::time::Duration::from_hours(4) <= limits::NOTICE_LATE_AFTER);
+    assert_eq!(limits::NOTICE_LATE_AFTER.as_secs(), 172_800);
+    assert_eq!((limits::DIGEST_LISTED_MAX, limits::DIGEST_NOTICES_MAX, limits::DIGEST_BATCH_MAX), (50, 1_000, 50));
+}
+
+/// P6-T5b2 : passages de l'IA en attente et durées de garde ; le texte part avec les brouillons, bien avant la trace.
+#[test]
+fn ac_p6_t5_run_limits() {
+    assert_eq!(limits::AI_RUNS_OPEN_MAX, 20);
+    assert_eq!((limits::AI_BORROWED_WORDS, limits::AI_BORROWED_DRAFTS_MAX), (8, 10));
+    assert_eq!(limits::AI_RUN_OPEN_MAX_AGE.as_secs(), 86_400);
+    assert_eq!(limits::AI_DRAFT_POLL_INTERVAL.as_secs(), 5);
+    assert_eq!(limits::AI_DRAFT_PASS_MAX.as_secs(), 2_100);
+    assert_eq!(limits::AI_RUN_KEEP.as_secs(), 31_536_000);
+}
+
+/// P1-T23c : le HTML des emails mis en page, 2 Mio par page.
+#[test]
+fn ac_p1_t23_letters_budget_is_two_mebibytes() {
+    assert_eq!(limits::CONVERSATION_LETTERS_MAX_KIB, 2_048);
+}
+
+/// P4-T3a : reprise des articles d'un ancien outil.
+#[test]
+fn ac_p4_t3_import_limits() {
+    assert_eq!((limits::IMPORT_KEY_MAX_BYTES, limits::HELP_IMPORT_MAX_BYTES), (100, 67_108_864));
 }

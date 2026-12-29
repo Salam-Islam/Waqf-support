@@ -152,8 +152,8 @@ fn ac_p5_t2_export_carries_cited_responses() {
 fn ac_p5_t2_old_format_still_reads() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let mut golden: Vec<PathBuf> = std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()).collect();
-    // L'ancien exemple, au format 1, sert à `ac_p5_t2_example_is_ready`.
-    golden.retain(|p| p.file_name().unwrap() != "bot-outline-1.json");
+    // L'ancien exemple, au format 1, sert à `ac_p5_t2_example_is_ready` ; le dossier `articles-import`, à la P4-T3a.
+    golden.retain(|p| !["bot-outline-1.json", "articles-import"].iter().any(|other| p.ends_with(other)));
     golden.sort();
     let names: Vec<String> = golden.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
     // Un fichier doré par format, de 1 au dernier format lu (les formats du graphe sont relus par `bot_format_graph.rs`).

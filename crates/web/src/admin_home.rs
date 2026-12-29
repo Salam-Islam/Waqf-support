@@ -5,12 +5,17 @@ use askama::Template;
 use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::authz::{Principal, can_change_settings, can_manage_tags, can_manage_team, can_read_audit, can_reception};
+use domain::authz::{
+    Principal, can_change_settings, can_export_everything, can_manage_tags, can_manage_team, can_read_audit,
+    can_reception,
+};
 use domain::bot_rules::BotRules;
 use domain::inbox::neutralize_bidi;
+use domain::outgoing::Sending;
 use domain::routing::Routing;
 use domain::search::{SearchText, Words, normalize};
-use domain::service_settings::{Everyday, Field, Lasting, ServiceSettings};
+use domain::service_settings::{BOT_REVIEW, Everyday, Field, Lasting, Reminders, ServiceSettings, SessionRule};
+use domain::time_zone::TimeZone;
 use store::bot::BotStoreError;
 use store::conversation::RepoError;
 use store::inbound::{self, InboundError};
@@ -21,6 +26,7 @@ use crate::admin_settings::{internal, label};
 use crate::bot_page::{Source, today};
 use crate::inbox::Nav;
 use crate::session::Signed;
+use crate::triage::spoken_pause;
 use crate::{AppState, HelpCenter, assets, i18n, render, with_nav};
 
 /// Un réglage : son nom, son état, et où il se change. `None` : sur le serveur.
@@ -70,6 +76,14 @@ struct Read {
     bot: &'static str,
     /// Protections de la mise en ligne du bot qui valent maintenant (P5-T17).
     rules: BotRules,
+    /// Jours entre deux revues du bot.
+    review: u32,
+    /// Fuseau de l'organisation.
+    zone: TimeZone,
+    /// Durée des connexions.
+    sessions: SessionRule,
+    /// État des brouillons de l'IA, en clé de traduction.
+    ai: &'static str,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -89,7 +103,27 @@ async fn read(state: &AppState, principal: &Principal) -> Result<Read, ReadError
         Err(_) => None,
     };
     let rules = in_force(state).await?;
-    Ok(Read { settings, overview: overview(&state.pool).await?, unprocessed, bot: bot(state).await, rules })
+    let mut conn = state.pool.acquire().await.map_err(RepoError::from)?;
+    let review = store::bot_reviews::every(&mut conn).await?.days();
+    let ai = match (store::service_settings::ai_drafts(&mut conn).await?.0.on(), state.ai.is_some()) {
+        (true, true) => "hub-on",
+        (true, false) => "hub-ai-no-model",
+        (false, _) => "hub-off",
+    };
+    let (sessions, _) = store::service_settings::session_rule(&mut conn).await?;
+    let (zone, _) = store::service_settings::time_zone(&mut *conn).await?;
+    drop(conn);
+    Ok(Read {
+        settings,
+        overview: overview(&state.pool).await?,
+        unprocessed,
+        bot: bot(state).await,
+        rules,
+        review,
+        zone,
+        sessions,
+        ai,
+    })
 }
 
 /// Même règle que « Qui voit quoi ? » (`bot_who`) : sans formulaire de contact, la page publique du bot n'existe pas.
@@ -108,6 +142,7 @@ pub(crate) fn spoken(tr: &i18n::Tr<'_>, field: &Field, value: u32) -> String {
         _ if value == 0 => return tr.msg(if field.never { "settings-never" } else { "hub-no-delay" }),
         name if name.ends_with("_secs") => "settings-seconds",
         name if name.ends_with("_hours") => "settings-hours",
+        name if name.ends_with("_months") => "settings-months",
         _ => "settings-days",
     };
     tr.with(unit, value)
@@ -122,8 +157,9 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
     };
     let duration = |name: &str| {
         let days = Everyday::FIELDS.iter().zip(live.everyday().values());
-        let (field, value) =
-            days.chain(Lasting::FIELDS.iter().zip(live.lasting().values())).find(|(f, _)| f.name == name)?;
+        let lasting = Lasting::FIELDS.iter().zip(live.lasting().values());
+        let reminders = Reminders::FIELDS.iter().zip(live.reminders.values());
+        let (field, value) = days.chain(lasting).chain(reminders).find(|(f, _)| f.name == name)?;
         // L'unité est dans l'état : « (heures) » ne sert que devant un champ vide.
         let label = tr.msg(&label(name)).split(" (").next().unwrap_or_default().to_owned();
         everyday.then(|| Item { href: Some(format!("/admin/settings#{name}")), label, state: spoken(tr, field, value) })
@@ -139,6 +175,8 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
     };
     let first = Everyday::FIELDS.iter().zip(live.everyday().values()).find(|(f, _)| f.name == "sla_normal_first_hours");
     let target = first.map(|(field, value)| tr.with("hub-target", spoken(tr, field, value))).unwrap_or_default();
+    let pauses: Vec<_> = live.pauses.choices().into_iter().map(|pause| spoken_pause(tr, pause)).collect();
+    let pauses = pauses.join(" · ");
     let policy = if known.policy { "hub-online" } else { "hub-offline" };
     let routing = if known.routing == Routing::On { "hub-routing-on" } else { "hub-routing-off" };
     // Un fait daté, pas une tâche : cette page n'a pas de geste « vu ».
@@ -150,12 +188,25 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
         HelpCenter::Public => "hub-public",
     };
     let form = if state.desk().is_some() { "hub-on" } else { "hub-off" };
+    let decided = state.service.decided().0;
+    let elsewhere = state.service.ground().is_some_and(|ground| ground.is_elsewhere(decided.as_ref()));
+    let sending = match state.service.outgoing().sending {
+        Sending::Off if elsewhere => "hub-to-confirm",
+        Sending::Off => "hub-off",
+        Sending::Replies => "sending-replies",
+        Sending::RepliesAndAcks => "sending-replies-acks",
+    };
+    let sessions: Vec<_> =
+        SessionRule::FIELDS.iter().zip(read.sessions.values()).map(|(field, value)| spoken(tr, field, value)).collect();
     let active = |count| tr.with("hub-active", count);
+    let kept = Lasting::FIELDS.iter().map(|field| duration(field.name));
+    let copy = link(can_export_everything(principal).is_ok(), "/admin/export", "whole-title", String::new());
     let groups = [
         (
             "hub-organisation",
             vec![
                 link(everyday, "/admin/organisation#nom-outil", "tool-name", neutralize_bidi(&tr.app_name())),
+                link(everyday, "/admin/organisation#fuseau", "org-zone", read.zone.spoken()),
                 link(everyday, "/admin/organisation#confidentialite", "org-policy", tr.msg(policy)),
             ],
         ),
@@ -168,6 +219,7 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
                     "rail-team",
                     tr.with("hub-people", known.people),
                 ),
+                link(everyday, "/admin/sessions", "sessions-title", sessions.join(" · ")),
                 link(everyday, "/admin/settings#repartition", "settings-routing", tr.msg(routing)),
                 link(everyday, "/admin/routing", "hub-rules", active(known.rules)),
                 link(can_read_audit(principal).is_ok(), "/admin/audit", "audit-title", String::new()),
@@ -177,14 +229,18 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
             "hub-requests",
             vec![
                 link(everyday, "/admin/settings#objectifs", "hub-targets", target),
+                duration("sla_soon_hours"),
                 duration("auto_resolve_hours"),
+                link(everyday, "/admin/settings#pauses", "settings-pauses", pauses),
                 link(can_manage_tags(principal).is_ok(), "/admin/tags", "admin-tags-title", active(known.tags)),
                 link(everyday, "/admin/catalogue", "catalogue-title", active(known.catalogue)),
+                link(everyday, "/admin/ai", "ai-title", tr.msg(read.ai)),
             ],
         ),
         (
             "hub-emails",
             vec![
+                link(everyday, "/admin/sending", "sending-title", tr.msg(sending)),
                 link(
                     everyday,
                     "/admin/settings#signature",
@@ -192,6 +248,7 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
                     tr.with("hub-languages", known.signatures),
                 ),
                 duration("reply_cancel_secs"),
+                duration("notice_keep_hours"),
                 link(can_reception(principal).is_ok(), "/admin/emails", "admin-emails-title", mail),
                 link(can_reception(principal).is_ok(), "/admin/gaps", "gaps-title", String::new()),
             ],
@@ -201,12 +258,21 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
             vec![
                 link(everyday, "/admin/public#formulaire", "hub-form", tr.msg(form)),
                 link(everyday, "/admin/public#centre-aide", "rail-kb", tr.msg(help)),
+                duration("article_review_days"),
                 server("rail-bot", read.bot),
                 protection("setting-bot_lockout_hours", tr.with("settings-hours", read.rules.lockout.hours())),
                 protection("setting-bot_second_person", tr.msg(second_key(read.rules.second))),
+                link(
+                    everyday,
+                    "/admin/settings#bot_review_days",
+                    "bot-review-title",
+                    spoken(tr, &BOT_REVIEW, read.review),
+                ),
+                duration("answer_review_days"),
+                duration("translation_late_days"),
             ],
         ),
-        ("hub-data", Lasting::FIELDS.iter().map(|field| duration(field.name)).collect()),
+        ("hub-data", kept.chain([copy]).collect()),
     ];
     let topics =
         groups.map(|(title, items)| Topic { title: tr.msg(title), items: items.into_iter().flatten().collect() });

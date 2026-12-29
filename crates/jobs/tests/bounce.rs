@@ -94,6 +94,7 @@ impl Fixture {
         let config = MailboxConfig {
             id: MailboxId::parse("0190a8f0-0000-7000-8000-0000000000b1")?,
             secret_ref: SecretName::parse("mailbox-support")?,
+            send_secret: None,
             junk_folder: Some("Junk".into()),
             sent_folder: None,
             imap_host: "imap".into(),

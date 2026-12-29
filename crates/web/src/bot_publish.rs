@@ -373,7 +373,7 @@ pub(crate) fn sheet(state: &AppState, read: Read, principal: &Principal, tr: &Tr
         check.extend(behind(&changes, graph, served, tr));
     }
     mark_unserved(&mut changes, served, tr);
-    let long_ago = state.clock.now().checked_sub(limits::BOT_TRANSLATION_LATE_AFTER)?;
+    let late_after = (state.service.get().reminders, state.clock.now());
     let second = second(&p.ready, (policy, principal.role())).filter(|_| p.version.is_some());
     let reader = can_publish_bot(principal).ok().map(|cap| cap.agent());
     let same = old.is_some() && changes.is_empty() && p.ready != Ready::Unreadable;
@@ -393,7 +393,7 @@ pub(crate) fn sheet(state: &AppState, read: Read, principal: &Principal, tr: &Tr
         choices: choices.collect(),
         fix: spots(graph, &faults, &names, tr, |told| &told.errors),
         check,
-        late: late(p.late.as_deref().unwrap_or_default(), served, long_ago, &titles(&p.cited), tr),
+        late: late(p.late.as_deref().unwrap_or_default(), served, late_after, &titles(&p.cited), tr),
         same,
         since: p.version.filter(|_| old.is_some()),
         version: p.version,

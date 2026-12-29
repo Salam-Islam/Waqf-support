@@ -674,6 +674,10 @@ async fn ac_p1_t9c_wait_for_a_broken_mailbox_is_bounded() -> TestResult {
     assert_eq!(run(&app, &fake, T0 + day - 3_600_000_000).await?, Outcome::Retry);
     verdict.refresh(&app).await?;
     assert!(verdict.blocked());
+    verdict.clear();
+    assert!(!verdict.blocked(), "envoi éteint à l'écran : plus rien en panne");
+    verdict.refresh(&app).await?;
+    assert!(verdict.blocked());
     assert_eq!(run(&app, &fake, T0 + day).await?, Outcome::Failed);
     assert_eq!(state(&pool).await?, (Some("smtp_transient".to_owned()), "failed".to_owned()));
     assert_eq!(conversation(&pool).await?.0, "open");
@@ -769,6 +773,7 @@ fn ac_p1_t9b_opener_refuses_non_mailbox_secret() -> TestResult {
         reply_domain: "reply.example.org".to_owned(),
         host: "smtp.example.org".to_owned(),
         port: 587,
+        user: "support@example.org".to_owned(),
         secret_ref: secret.to_owned(),
         plus_addressing: false,
     };
@@ -1748,5 +1753,50 @@ async fn ac_p2_t10_worker_sends_nothing_for_a_parallel_mailbox() -> TestResult {
     assert!(fake.calls().is_empty(), "rien n'est présenté au serveur");
     assert_eq!(state(&pool).await?, (None, "held".to_owned()));
     assert_eq!(status_and_assignee(&pool).await?, ("open".to_owned(), None));
+    Ok(())
+}
+
+/// AC-ADMIN-5-1, partie envoi (P2-T38a) : une boîte sans réglage d'envoi se connecte comme avant, avec son adresse et son
+/// secret ; réglée, elle se connecte avec l'identifiant et le secret du fournisseur d'envoi, et l'email part toujours de
+/// l'adresse de la boîte.
+#[tokio::test]
+async fn ac_p2_t38_send_login_separate() -> TestResult {
+    let own =
+        "UPDATE mailboxes SET smtp_host = 'smtp.example.net', smtp_user = 'apikey', smtp_secret_ref = 'mailbox-send'";
+    for (change, host, user, secret) in [
+        ("SELECT 1", "smtp.example.org", "support@example.org", "mailbox-support"),
+        (own, "smtp.example.net", "apikey", "mailbox-send"),
+    ] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+        sqlx::query(change).execute(&pool).await?;
+        let app = app_pool(&pool).await?;
+        let (fake, opened) = (Fake::new(vec![]), std::sync::Mutex::new(vec![]));
+        let open = |mailbox: &store::send::MailboxSmtp| {
+            opened.lock().map_err(|_| SendFailure::Tls)?.push(mailbox.clone());
+            Ok::<_, SendFailure>(Shared(&fake))
+        };
+        let (keys, prefix) = (keys()?, ConversationPrefix::parse("WS")?);
+        let now = Timestamp::from_unix_micros(T0)?;
+        assert_eq!(run_once(&app, keys.signer(), &prefix, None::<&FsBlobStore>, open, now).await?, Outcome::Sent);
+        let [mailbox] = opened.into_inner()?.try_into().map_err(|_| "une connexion attendue")?;
+        let settings = jobs::outbox::smtp_settings(&mailbox);
+        assert_eq!((settings.host.as_str(), settings.port, settings.implicit_tls), (host, 587, false));
+        assert_eq!((settings.user.as_str(), mailbox.secret_ref.as_str()), (user, secret));
+        assert_eq!(settings.hello_name, "reply.example.org");
+        let [mail] = fake.calls().try_into().map_err(|_| "un seul envoi attendu")?;
+        assert_eq!(mail.from.as_str(), "support@example.org", "l'identifiant d'envoi n'est jamais l'expéditeur");
+        assert!(!String::from_utf8(mail.raw)?.contains("apikey"), "ni dans l'email");
+    }
+    let implicit = store::send::MailboxSmtp {
+        address: "support@example.org".to_owned(),
+        reply_domain: "reply.example.org".to_owned(),
+        host: "smtp.example.net".to_owned(),
+        port: 465,
+        user: "apikey".to_owned(),
+        secret_ref: "mailbox-send".to_owned(),
+        plus_addressing: false,
+    };
+    assert!(jobs::outbox::smtp_settings(&implicit).implicit_tls, "465 : chiffré dès la connexion");
     Ok(())
 }

@@ -65,7 +65,7 @@
 <details class="menu" id="bot-gerer" data-menu><summary class="button button-neutral">{{ tr.msg("bot-manage") }} <svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#chevron"/></svg></summary>
 <div class="menu-choix" role="group" aria-label="{{ tr.msg("bot-manage") }}">
 <a href="/bot/flows">{{ tr.msg("flows-link") }}</a>
-<a href="/bot/todo">{{ tr.msg("bot-todo-title") }}</a>
+<a href="/bot/todo">{{ tr.msg("bot-todo-title") }}{% if let Some(late) = review %} <span class="mark">{{ tr.with("bot-review-menu", tr.msg(late)) }}</span>{% endif %}</a>
 <a href="/bot/figures">{{ tr.msg("figures-title") }}</a>
 <a href="/bot/history">{{ tr.msg("bot-log-title") }}</a>
 {%- if lists %}
@@ -100,7 +100,7 @@
 {%- if !layers.is_empty() %}
 <nav class="bascule" aria-label="{{ tr.msg("layer-title") }}">
 {%- for other in *layers %}
-{% if *other == layer %}<span class="ici" aria-current="page">{{ tr.msg(other.key()) }}</span>{% else %}<a href="/bot?{% for flow in flows %}{% if flow.here %}flow={{ flow.id }}&#38;{% endif %}{% endfor %}layer={{ other.code() }}">{{ tr.msg(other.key()) }}</a>{% endif %}
+{% if *other == layer %}<span class="ici" aria-current="page">{{ tr.msg(other.key()) }}</span>{% else %}<a href="/bot?{% for flow in flows %}{% if flow.here %}flow={{ flow.id }}&#38;{% endif %}{% endfor %}{% if live %}version=live&#38;{% endif %}layer={{ other.code() }}">{{ tr.msg(other.key()) }}</a>{% endif %}
 {%- endfor %}
 </nav>
 {%- endif %}
@@ -135,7 +135,7 @@
 {%- if let Some(drawn) = drawn && (!drawn.shades.says.is_empty() || !drawn.shades.elsewhere.is_empty()) %}
 <div class="bot-couche">
 {%- if !drawn.shades.says.is_empty() %}
-<p>{{ drawn.shades.says.join(" ") }}</p>
+<p>{{ drawn.shades.says.join(" ") }}{% if !drawn.shades.figures.is_empty() %} <a href="/bot/figures?weeks={{ domain::limits::REPORT_PERIODS[0] }}">{{ tr.msg("layer-figures-all") }}</a>{% endif %}</p>
 {%- endif %}
 {%- if !drawn.shades.elsewhere.is_empty() %}
 {%- let changes = &drawn.shades.elsewhere %}
@@ -237,6 +237,19 @@
 {% include "bot_faults.html" %}
 {%- if let Some(changes) = drawn.changes(&sheet.id) %}
 {% include "bot_changes.html" %}
+{%- endif %}
+{%- if let Some(figures) = drawn.figures(&sheet.id) %}
+<div class="reglage-chiffres">
+<h3>{{ tr.msg("layer-figures-panel") }}</h3>
+<p>{{ figures.seen }}</p>
+{% if !figures.bar.slices.is_empty() %}<svg class="barre" viewBox="0 0 1000 10" preserveAspectRatio="none" aria-hidden="true">{% for p in figures.bar.slices %}<rect class="{{ p.class }}" x="{{ p.x }}" width="{{ p.width }}" height="10"/>{% endfor %}</svg>{% endif %}
+<dl>
+{%- for (class, name, text) in figures.exits %}
+<div><dt class="{{ class }}">{{ tr.msg(name) }}</dt><dd>{{ text }}</dd></div>
+{%- endfor %}
+<div><dt>{{ tr.msg("figures-requests") }}</dt><dd>{{ figures.requests }}</dd></div>
+</dl>
+</div>
 {%- endif %}
 {%- if let Some(address) = &sheet.picture %}
 <p class="reglage-image"><a href="{{ address }}" target="_blank" rel="noopener noreferrer"><img src="{{ address }}" alt="{{ tr.msg("image-open") }}" loading="lazy"></a></p>

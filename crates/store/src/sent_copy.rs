@@ -100,7 +100,7 @@ type Row = (String, String, i32, String, Option<String>, Option<String>, Option<
 /// Réserve la prochaine copie due d'une boîte activée, avec un bail. Boîte dont une copie attend son prochain essai après
 /// une panne de la boîte : les autres attendent avec elle, puis elle passe devant (un seul essai pour toutes, sinon trente
 /// copies feraient trente identifications refusées). De même tant que l'envoi attend après un mot de passe refusé
-/// (`send::refusals`) : le dépôt se connecte avec le même. Réglages de la boîte relus ici (`cancel_unwanted` clôt la ligne).
+/// (`send::refusals`) : le dépôt se connecte avec le même, sauf si l'envoi a son propre identifiant (P2-T38a). Réglages de la boîte relus ici (`cancel_unwanted` clôt la ligne).
 pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Result<Option<ClaimedCopy>, RepoError> {
     let mut tx = pool.begin().await?;
     let refused = send::refusals(&mut tx, now, None).await?;
@@ -111,7 +111,7 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
                        FROM t, outbox o JOIN messages m ON m.id = o.message_id
                        JOIN conversations c ON c.id = m.conversation_id JOIN mailboxes b ON b.id = c.mailbox_id
                        WHERE o.kind = 'sent_copy' AND b.enabled AND b.send_mode = 'live' AND b.sent_copy = 'append'
-                         AND b.address::text <> ALL($5::text[])
+                         AND (b.smtp_user IS NOT NULL OR b.address::text <> ALL($5::text[]))
                          AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL
                          AND (o.lease_until IS NULL OR o.lease_until <= t.now) AND o.next_attempt_at <= t.now
                          AND NOT EXISTS (SELECT 1 FROM outbox r JOIN messages rm ON rm.id = r.message_id

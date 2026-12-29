@@ -278,6 +278,22 @@ async fn ac_p2_t34_policy_states_the_periods_in_force() -> R {
     ] {
         assert!(html.contains(shown), "{shown} : {html}");
     }
+    // P2-T40b : la page suit les durées réglées, pas une constante.
+    sqlx::query(
+        "UPDATE service_settings SET received_file_days = 120, bot_list_email_months = 6, bot_list_settled_months = 7,
+           article_feedback_days = 45, auto_close_hours = 0, raw_days = 0, sent_file_days = 0",
+    )
+    .execute(&pool)
+    .await?;
+    let html = get(&app, "/privacy/fr", "").await?.2;
+    for shown in
+        ["120 jours après la réception. Leur nom", "6 mois après l&#39;envoi", "7 mois après que nous", "45 jours"]
+    {
+        assert!(html.contains(shown), "{shown} : {html}");
+    }
+    sqlx::query("UPDATE service_settings SET received_file_days = 0").execute(&pool).await?;
+    assert_eq!(get(&app, "/privacy/fr", "").await?.2.matches(nothing).count(), 4, "pièces gardées");
+    sqlx::query("UPDATE service_settings SET received_file_days = 90").execute(&pool).await?;
     let set = async |close: i32, raw: i32, sent: i32| {
         sqlx::query("UPDATE service_settings SET auto_close_hours = $1, raw_days = $2, sent_file_days = $3")
             .bind(close)
@@ -340,21 +356,52 @@ async fn ac_p2_t34_policy_is_rate_limited() -> R {
     Ok(())
 }
 
-/// La politique dit qu'aucune intelligence artificielle ne lit les messages. Brancher la crate `ai` exige de changer
-/// d'abord ce texte (`privacy-auto`), puis ce test.
-#[test]
-fn ac_p2_t34_no_ai_while_the_policy_says_so() {
-    for manifest in [
-        include_str!("../Cargo.toml"),
-        include_str!("../../app/Cargo.toml"),
-        include_str!("../../jobs/Cargo.toml"),
-        include_str!("../../mail/Cargo.toml"),
-        include_str!("../../store/Cargo.toml"),
-    ] {
-        assert!(!manifest.lines().any(|line| line.trim_start().starts_with("ai ") || line.starts_with("ai.")));
+/// La politique dit qu'aucune intelligence artificielle ne lit les messages, sauf quand le propriétaire en allume une : elle le
+/// dit alors aussitôt, dans les trois langues, avec ce qui est gardé.
+#[tokio::test]
+async fn ac_p2_t34_no_ai_while_the_policy_says_so() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let admin = account(&pool, "admin", 1).await?;
+    post(&app, &admin, &filled("0", &[])).await?;
+    let texts = [
+        (
+            "fr",
+            "aucune intelligence artificielle ne lit vos messages",
+            ["installée sur nos serveurs", "proposées par l&#39;intelligence"],
+        ),
+        ("en", "no artificial intelligence reads your messages", ["on our own servers", "suggested by the artificial"]),
+        ("ar", "ولا يقرأ أي ذكاء اصطناعي", ["مثبَّت على خوادمنا", "الردود التي يقترحها الذكاء"]),
+    ];
+    // Éteinte après avoir servi, l'IA ne lit plus rien, mais ses textes gardés restent annoncés (`kept`).
+    for (on, kept) in [(false, false), (true, false), (false, true)] {
+        sqlx::query("UPDATE service_settings SET ai_on = $1").bind(on).execute(&pool).await?;
+        if kept {
+            sqlx::raw_sql(AI_DRAFT_KEPT).execute(&pool).await?;
+        }
+        for (lang, none, some) in texts {
+            let html = get(&app, &format!("/privacy/{lang}"), "").await?.2;
+            assert_eq!(html.contains(none), !on, "{lang} : {html}");
+            let [reads, keeps] = some;
+            assert_eq!((html.contains(reads), html.contains(keeps)), (on, on || kept), "{lang} : {html}");
+        }
     }
-    assert!(include_str!("../locales/fr.ftl").contains("aucune intelligence artificielle ne lit vos messages"));
+    Ok(())
 }
+
+/// Un brouillon de l'IA fini, et son texte.
+const AI_DRAFT_KEPT: &str = "
+    INSERT INTO contacts (id, display_name) VALUES ('00000000-0000-4000-8000-0000000000c1', 'Zubayr');
+    INSERT INTO conversations (id, contact_id, channel, status, status_since)
+      VALUES ('00000000-0000-4000-8000-0000000000c2', '00000000-0000-4000-8000-0000000000c1', 'email', 'open', now());
+    INSERT INTO messages (id, conversation_id, kind, author_contact_id, body_text)
+      VALUES ('00000000-0000-4000-8000-0000000000c3', '00000000-0000-4000-8000-0000000000c2', 'inbound',
+              '00000000-0000-4000-8000-0000000000c1', 'Bonjour');
+    INSERT INTO ai_runs (id, conversation_id, message_id, requested_by, requested_at, lang, started_at, finished_at, model,
+                         rules_version, proposal)
+      SELECT '00000000-0000-4000-8000-0000000000c4', '00000000-0000-4000-8000-0000000000c2',
+             '00000000-0000-4000-8000-0000000000c3', id, now(), 'fr', now(), now(), 'essai', 1, 'answer' FROM agents LIMIT 1;
+    INSERT INTO ai_drafts (run_id, body) VALUES ('00000000-0000-4000-8000-0000000000c4', 'Bonjour');";
 
 const NAME_PAGE: &str = "/admin/organisation/tool-name";
 
@@ -443,7 +490,7 @@ async fn ac_p2_t35_name_refusals() -> R {
         let (status, html) = post_form(&app, NAME_PAGE, &admin, &name("0", typed)).await?;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(html.contains(message) && html.contains(typed), "{html}");
-        assert!(html.contains(r#"aria-invalid="true" aria-describedby="aide-nom reglage-erreur""#), "{html}");
+        assert!(html.contains(r#"aria-invalid="true" aria-describedby="aide-nom reglage-erreur-nom""#), "{html}");
     }
     assert_eq!(post_form(&app, NAME_PAGE, &admin, &name("0", "Premier")).await?.0, StatusCode::OK);
     let (_, html) = post_form(&app, NAME_PAGE, &admin, &name("1", "Premier")).await?;
@@ -469,5 +516,61 @@ fn ac_p2_t35_every_page_asks_for_the_chosen_name() -> R {
         }
     }
     assert!(seen > 10, "{seen}");
+    Ok(())
+}
+
+/// AC-ADMIN-1-7 : le fuseau se choisit dans la liste de la base (D17) ; refusé, celui en vigueur revient.
+#[tokio::test]
+async fn ac_p2_t40_zone_saved_or_explained() -> R {
+    const ZONE: &str = "/admin/organisation/time-zone";
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let zone = |version, name| [("zone_version", version), ("time_zone", name)];
+    let agent = account(&pool, "agent", 1).await?;
+    assert_eq!(post_form(&app, ZONE, &agent, &zone("0", "Europe/Paris")).await?.0, StatusCode::NOT_FOUND);
+    let admin = account(&pool, "admin", 2).await?;
+    let part = |html: &str| -> R<String> {
+        let part = html.split_once(r#"<section id="fuseau">"#).and_then(|(_, rest)| rest.split_once("</section>"));
+        Ok(part.ok_or("partie")?.0.to_owned())
+    };
+    let first = part(&get(&app, PAGE, &admin).await?.2)?;
+    assert!(first.contains(r#"<option value="UTC" selected>UTC</option>"#), "{first}");
+    assert!(first.contains(r#"<option value="America/Los_Angeles">America/Los Angeles</option>"#), "{first}");
+
+    let (status, html) = post_form(&app, ZONE, &admin, &zone("0", "Europe/Paris")).await?;
+    let saved = part(&html)?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(saved.contains("Réglages enregistrés.") && saved.contains(r#"value="Europe/Paris" selected"#), "{saved}");
+    assert!(saved.contains(r#"name="zone_version" value="1""#), "{saved}");
+    assert_eq!(saved.matches(" selected").count(), 1);
+    assert!(get(&app, "/admin", &admin).await?.2.contains("Europe/Paris"));
+    assert!(part(&post_form(&app, ZONE, &admin, &zone("1", "Europe/Paris")).await?.1)?.contains("Aucun changement"));
+
+    for (seen, bad) in [("1", "Mars/Olympus"), ("1", "a b"), ("0", "")] {
+        let (status, html) = post_form(&app, ZONE, &admin, &zone(seen, bad)).await?;
+        let refused = part(&html)?;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+        assert!(refused.contains("choisissez un fuseau") && refused.contains(r#"aria-invalid="true""#), "{refused}");
+        assert_eq!(refused.matches("reglage-erreur-fuseau").count(), 2, "le champ dit son erreur : {refused}");
+        assert!(refused.contains(r#"value="Europe/Paris" selected"#), "{refused}");
+        assert!(
+            refused.contains(&format!(r#"name="zone_version" value="{seen}""#)),
+            "périmée, elle le reste : {refused}"
+        );
+    }
+    // Sans version, la page est tenue pour périmée.
+    let unseen = post_form(&app, ZONE, &admin, &[("time_zone", "UTC")]).await?;
+    assert_eq!(unseen.0, StatusCode::CONFLICT);
+    let (status, html) = post_form(&app, ZONE, &admin, &zone("0", "UTC")).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(part(&html)?.contains(r#"value="Europe/Paris" selected"#), "{html}");
+    for language in ["en", "ar"] {
+        let html = get(&app, PAGE, &format!("{admin}; __Host-waqf-lang={language}")).await?.2;
+        assert!(!html.contains("org-zone"), "{language}");
+    }
+    // Un fuseau que la base ne propose pas (ou plus) reste montré.
+    sqlx::query("UPDATE service_settings SET time_zone = 'Europe/Ancienne'").execute(&pool).await?;
+    let old = part(&get(&app, PAGE, &admin).await?.2)?;
+    assert!(old.contains("<option value=\"Europe/Ancienne\" selected>Europe/Ancienne</option>"), "{old}");
     Ok(())
 }

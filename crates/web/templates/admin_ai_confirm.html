@@ -1,0 +1,34 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("ai-confirm-title") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/admin/ai">{{ tr.msg("settings-back") }}</a></p>
+<h1>{{ tr.msg("ai-confirm-title") }}</h1>
+<p>{{ tr.msg("ai-confirm-intro") }}</p>
+</div>
+</header>
+<div class="tableau" role="region" aria-label='{{ tr.msg("ai-confirm-title") }}' tabindex="0">
+<table class="tags">
+<thead><tr><th scope="col">{{ tr.msg("settings-column") }}</th><th scope="col">{{ tr.msg("settings-before") }}</th><th scope="col">{{ tr.msg("settings-after") }}</th></tr></thead>
+<tbody>
+{%- for (label, before, after) in effects %}
+<tr><th scope="row">{{ tr.msg(label) }}</th><td>{{ before }}</td><td>{{ after }}</td></tr>
+{%- endfor %}
+</tbody>
+</table>
+</div>
+{%- for note in notes %}
+<p>{{ tr.msg(note) }}</p>
+{%- endfor %}
+{% include "reauth_form.html" %}
+<form id="settings-ai" data-after-reauth hidden data-error='{{ tr.msg("ai-error") }}' data-conflict='{{ tr.msg("settings-conflict") }}'>
+<input type="hidden" name="version" value="{{ version }}">
+<input type="hidden" name="ai_on" value="{% if on %}1{% else %}0{% endif %}">
+{%- for (name, value) in values %}
+<input type="hidden" name="{{ name }}" value="{{ value }}">
+{%- endfor %}
+<button>{{ tr.msg("settings-save") }}</button>
+</form>
+<p id="enrol-status" aria-live="polite"></p>
+{% endblock %}

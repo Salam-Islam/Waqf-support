@@ -7,16 +7,18 @@ use domain::authz::{
     CanChangeSensitiveSettings, CanChangeSettings, can_change_sensitive_settings, can_change_settings,
 };
 use domain::organisation::{Organisation, Typed};
-use domain::public_site::{FormSettings, FormState};
+use domain::outgoing::{Ground, Outgoing, Sending};
+use domain::public_site::{FormSettings, FormState, HelpCenter};
 use domain::retention::{RetentionMode, RetentionPolicy};
 use domain::routing::Routing;
 use domain::service_settings::{Everyday, Lasting, ServiceSettings};
 use domain::signature::Signatures;
+use domain::time_zone::TimeZone;
 use domain::tool_name::ToolName;
 use domain::{AgentId, EmailAddress, Role, Timestamp};
 use sqlx::PgPool;
 use store::routing;
-use store::service_settings::{self, Live, Overview, SaveError, Saved, ServerForm, SettingsReauth};
+use store::service_settings::{self, Live, Overview, Privacy, SaveError, Saved, ServerForm, SettingsReauth};
 use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -107,6 +109,13 @@ async fn ac_p2_t8a_saved_settings_win_and_are_audited() -> R {
     Ok(())
 }
 
+/// Clôture, brut et fichiers envoyés ; les autres durées, celles sans réglage.
+fn kept(first: [u32; 3]) -> [u32; 8] {
+    let mut values = Lasting::FIELDS.map(|field| field.proposed);
+    values[..3].copy_from_slice(&first);
+    values
+}
+
 /// Page restée ouverte pendant qu'un collègue enregistrait : refus, rien d'écrit.
 #[tokio::test]
 async fn ac_p2_t8a_stale_settings_page_refused() -> R {
@@ -122,7 +131,7 @@ async fn ac_p2_t8a_stale_settings_page_refused() -> R {
     let (session, token) =
         (SessionHash::of_token(&SESSION), ReauthTokenHash::of(&TOKEN, ReauthPurpose::SensitiveSettings));
     let reauth = SettingsReauth { session: &session, token: &token };
-    let lasting = Lasting::from_values([336, 90, 365])?;
+    let lasting = Lasting::from_values(kept([336, 90, 365]))?;
     let stale = service_settings::save_lasting(&mut conn, &lasting_cap()?, reauth, &live, lasting, 1, now()?).await;
     assert!(matches!(stale, Err(SaveError::Stale)), "{stale:?}");
     // L'autre groupe a sa propre version ; un refus ne consomme pas la ré-authentification.
@@ -148,7 +157,7 @@ async fn ac_p2_t8a_sensitive_settings_require_reauth() -> R {
     // Avec les seuls droits de l'application.
     sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
     let session = SessionHash::of_token(&SESSION);
-    let lasting = Lasting::from_values([336, 90, 365])?;
+    let lasting = Lasting::from_values(kept([336, 90, 365]))?;
     let other = ReauthTokenHash::of(&TOKEN, ReauthPurpose::ManageTeam);
     let reauth = SettingsReauth { session: &session, token: &other };
     let refused = service_settings::save_lasting(&mut conn, &lasting_cap()?, reauth, &live, lasting, 0, now()?).await;
@@ -156,16 +165,31 @@ async fn ac_p2_t8a_sensitive_settings_require_reauth() -> R {
     assert_eq!(live.reload(&pool).await?.settings, ServiceSettings::default());
     let token = ReauthTokenHash::of(&TOKEN, ReauthPurpose::SensitiveSettings);
     let reauth = SettingsReauth { session: &session, token: &token };
+    let old = service_settings::load(&pool, &ServiceSettings::default()).await?;
     service_settings::save_lasting(&mut conn, &lasting_cap()?, reauth, &live, lasting, 0, now()?).await?;
+    live.publish(old);
+    assert_eq!(live.get().lasting(), lasting, "une lecture finie après ne remet pas les anciennes durées");
     let logged = logged(&pool).await?;
     let names: Vec<(&str, i64, i64)> = logged.iter().map(|(n, from, to, _)| (n.as_str(), *from, *to)).collect();
-    assert_eq!(names, [("auto_close_hours", 0, 336), ("raw_days", 0, 90), ("sent_file_days", 0, 365)]);
+    assert_eq!(
+        names,
+        [
+            ("auto_close_hours", 0, 336),
+            ("raw_days", 0, 90),
+            ("sent_file_days", 0, 365),
+            ("received_file_days", 90, 90),
+            ("bot_list_email_months", 24, 24),
+            ("bot_list_settled_months", 36, 36),
+            ("bot_report_days", 366, 366),
+            ("article_feedback_days", 180, 180),
+        ]
+    );
     let again = service_settings::save_lasting(
         &mut conn,
         &lasting_cap()?,
         reauth,
         &live,
-        Lasting::from_values([0; 3])?,
+        Lasting::from_values(kept([0; 3]))?,
         1,
         now()?,
     )
@@ -186,7 +210,7 @@ async fn ac_p2_t8a_never_is_kept_even_when_already_shown() -> R {
         Ok(ServiceSettings { retention, ..ServiceSettings::default() })
     };
     let live = Live::new(server(RetentionMode::Count)?);
-    let never = Lasting::from_values([0; 3])?;
+    let never = Lasting::from_values(kept([0; 3]))?;
     assert_eq!(live.get().lasting(), never);
     let (session, token) =
         (SessionHash::of_token(&SESSION), ReauthTokenHash::of(&TOKEN, ReauthPurpose::SensitiveSettings));
@@ -205,13 +229,13 @@ async fn ac_p2_t8a_never_is_kept_even_when_already_shown() -> R {
         let again = save(never, 1).await;
         assert!(matches!(again, Err(SaveError::Reauth)), "{again:?}");
     }
-    assert_eq!(logged(&pool).await?.len(), 3);
+    assert_eq!(logged(&pool).await?.len(), 8);
     let later = Live::new(server(RetentionMode::Delete)?).reload(&pool).await?.settings;
     assert_eq!((later.retention, later.lasting()), (None, never));
 
     reauthenticated(&pool).await?;
     sqlx::query("UPDATE agents SET role = 'admin'").execute(&pool).await?;
-    let delete = Lasting::from_values([168, 45, 90])?;
+    let delete = Lasting::from_values(kept([168, 45, 90]))?;
     let removed = save(delete, 1).await;
     assert!(matches!(removed, Err(SaveError::Reauth)), "{removed:?}");
     Ok(())
@@ -249,7 +273,10 @@ async fn ac_p2_t8a_database_keeps_the_limits() -> R {
                    sla_high_resolution_hours, sla_urgent_first_hours, sla_urgent_resolution_hours)
                    = (($1::int[])[1], ($1::int[])[2], ($1::int[])[3], ($1::int[])[4], ($1::int[])[5], ($1::int[])[6],
                       ($1::int[])[7], ($1::int[])[8], ($1::int[])[9], ($1::int[])[10]),
-                   (auto_close_hours, raw_days, sent_file_days) = (($2::int[])[1], ($2::int[])[2], ($2::int[])[3])",
+                   (auto_close_hours, raw_days, sent_file_days) = (($2::int[])[1], ($2::int[])[2], ($2::int[])[3]),
+                   received_file_days = coalesce(($2::int[])[4], 90), bot_list_email_months = coalesce(($2::int[])[5], 24),
+                   bot_list_settled_months = coalesce(($2::int[])[6], 36), bot_report_days = coalesce(($2::int[])[7], 366),
+                   article_feedback_days = coalesce(($2::int[])[8], 180)",
             )
             .bind(day)
             .bind(lasting)
@@ -282,15 +309,10 @@ async fn ac_p2_t8a_database_keeps_the_limits() -> R {
         assert!(!write(Some(ints(&values)?), None).await?, "première réponse après la résolution");
     }
     for (i, field) in Lasting::FIELDS.iter().enumerate() {
-        for (value, ok) in [
-            (0, true),
-            (field.min, true),
-            (field.max, true),
-            (1, false),
-            (field.min - 1, false),
-            (field.max + 1, false),
-        ] {
-            let mut values = [0; 3];
+        for (value, ok) in
+            [(0, field.never), (field.min, true), (field.max, true), (field.min - 1, false), (field.max + 1, false)]
+        {
+            let mut values = kept([0; 3]);
             values[i] = value;
             assert_eq!(write(None, Some(ints(&values)?)).await?, ok, "{} {value}", field.name);
         }
@@ -431,15 +453,15 @@ async fn ac_p2_t34_retention_change_dates_the_policy() -> R {
     service_settings::save_organisation(&mut conn, &everyday_cap()?, (Some(&association("A")?), &no_form()), 0, before)
         .await?;
     let live = Live::new(ServiceSettings::default());
-    let (stored, settings) = service_settings::privacy(&mut conn, &live).await?;
-    assert_eq!((stored.updated.as_deref(), settings.lasting().values()), (Some("2027-01-05"), [0, 0, 0]));
+    let Privacy { organisation: stored, settings, .. } = service_settings::privacy(&mut conn, &live).await?;
+    assert_eq!((stored.updated.as_deref(), settings.lasting().values()), (Some("2027-01-05"), kept([0; 3])));
     let (session, token) =
         (SessionHash::of_token(&SESSION), ReauthTokenHash::of(&TOKEN, ReauthPurpose::SensitiveSettings));
     let reauth = SettingsReauth { session: &session, token: &token };
-    let lasting = Lasting::from_values([720, 90, 365])?;
+    let lasting = Lasting::from_values(kept([720, 90, 365]))?;
     service_settings::save_lasting(&mut conn, &lasting_cap()?, reauth, &live, lasting, 0, now()?).await?;
-    let (stored, settings) = service_settings::privacy(&mut conn, &live).await?;
-    assert_eq!((stored.updated.as_deref(), settings.lasting().values()), (Some("2027-01-15"), [720, 90, 365]));
+    let Privacy { organisation: stored, settings, .. } = service_settings::privacy(&mut conn, &live).await?;
+    assert_eq!((stored.updated.as_deref(), settings.lasting().values()), (Some("2027-01-15"), kept([720, 90, 365])));
     Ok(())
 }
 
@@ -657,5 +679,342 @@ async fn ac_p2_t37_open_form_and_policy_go_together() -> R {
     service_settings::save_contact_form(&mut conn, caps, &live, (&elsewhere, form(false)?), 1).await?;
     let open = service_settings::save_contact_form(&mut conn, caps, &live, (&elsewhere, form(true)?), 2).await?;
     assert_eq!(open, Saved::Changed);
+    Ok(())
+}
+
+/// P2-T37b : la base refuse un état d'envoi inconnu, ou décidé sans dire pour quelle installation.
+#[tokio::test]
+async fn ac_p2_t37_database_refuses_bad_sending() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let update = async |set: &str| {
+        sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE service_settings SET {set}"))).execute(&pool).await
+    };
+    for bad in [
+        "mail_canary = true",
+        "mail_version = 1",
+        "mail_version = 1, mail_sending = 'replies'",
+        "mail_version = 1, mail_origin = 'https://a.example.org'",
+        "mail_version = 1, mail_sending = 'on', mail_origin = 'https://a.example.org'",
+        "mail_version = 1, mail_sending = 'off', mail_origin = ''",
+    ] {
+        assert_eq!(sqlstate(update(bad).await)?.as_deref(), Some(CHECK_VIOLATION), "{bad}");
+    }
+    update(
+        "mail_version = 1, mail_sending = 'replies_acks', mail_canary = true, mail_origin = 'https://a.example.org'",
+    )
+    .await?;
+    Ok(())
+}
+
+/// P2-T37b : base muette au démarrage, rien ne part avant la première lecture, même si le fichier envoie ; et un processus qui
+/// ne sait rien du serveur n'envoie rien.
+#[tokio::test]
+async fn ac_p2_t37_nothing_leaves_before_the_first_read() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let start = Outgoing { sending: Sending::RepliesAndAcks, canary: true };
+    let ground = Ground { start, lock: None, origin: "https://a.example.org".to_owned() };
+    let live = Live::new(ServiceSettings::default()).with_ground(ground);
+    assert_eq!(live.outgoing(), start);
+    live.hold();
+    assert_eq!(live.outgoing(), Outgoing::default());
+    // Enregistrer « Site public » ne lit pas l'envoi : il attend toujours.
+    let mut conn = pool.acquire().await?;
+    owner(&pool).await?;
+    let cap = everyday_cap()?;
+    let modes = (HelpCenter::Off, HelpCenter::Preview);
+    service_settings::save_help_center(&mut conn, (&cap, None), &live, modes, 0).await?;
+    assert_eq!(live.outgoing(), Outgoing::default());
+    assert!(live.is_held() && !live.serves_team());
+    live.reload(&pool).await?;
+    assert_eq!(live.outgoing(), start);
+    assert_eq!(Live::new(ServiceSettings::default()).outgoing(), Outgoing::default());
+    Ok(())
+}
+
+/// P6-T5b2b : une base neuve garde l'IA éteinte, avec les valeurs conseillées ; les bornes de la base sont celles du domaine.
+#[tokio::test]
+async fn ac_p6_t5_drafts_off_until_someone_turns_them_on() -> R {
+    use domain::service_settings::AiDrafts;
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut conn = pool.acquire().await?;
+    assert_eq!(service_settings::ai_drafts(&mut conn).await?, (AiDrafts::default(), 0));
+    for (calls, days, admitted) in [
+        (2, 0, true),
+        (2_000, 3_650, true),
+        (2, 30, true),
+        (1, 30, false),
+        (2_001, 30, false),
+        (2, 29, false),
+        (2, 3_651, false),
+    ] {
+        let written = sqlx::query("UPDATE service_settings SET ai_on = true, ai_calls_a_day = $1, ai_fresh_days = $2")
+            .bind(calls)
+            .bind(days)
+            .execute(&mut *conn)
+            .await;
+        let values = [u32::try_from(calls)?, u32::try_from(days)?];
+        assert_eq!((written.is_ok(), AiDrafts::new(true, values).is_ok()), (admitted, admitted), "{values:?}");
+        if admitted {
+            assert_eq!(service_settings::ai_drafts(&mut conn).await?.0, AiDrafts::new(true, values)?);
+        }
+    }
+    Ok(())
+}
+
+/// P2-T40a : la base tient les bornes du domaine ; un changement est servi tout de suite, versionné et journalisé ; une page
+/// périmée est refusée ; les autres groupes n'y touchent pas.
+#[tokio::test]
+async fn ac_p2_t40_reminders_saved_stale_and_audited() -> R {
+    use domain::service_settings::Reminders;
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    let live = Live::new(ServiceSettings::default());
+    let mut conn = pool.acquire().await?;
+    let read = live.reload(&pool).await?;
+    assert_eq!((read.settings.reminders, read.reminders_version), (Reminders::default(), 0));
+    let cap = everyday_cap()?;
+    let same = Reminders::default();
+    assert_eq!(service_settings::save_reminders(&mut conn, &cap, &live, same, 0).await?, Saved::Unchanged);
+    let new = Reminders::from_values([10, 0, 90, 14, 72])?;
+    let stale = service_settings::save_reminders(&mut conn, &cap, &live, new, 1).await;
+    assert!(matches!(stale, Err(SaveError::Stale)), "{stale:?}");
+    assert_eq!(service_settings::save_reminders(&mut conn, &cap, &live, new, 0).await?, Saved::Changed);
+    live.publish(read);
+    assert_eq!(live.get().reminders, new, "servi tout de suite, et une lecture finie après ne l'annule pas");
+    let line = |name: &str, from, to| (name.to_owned(), from, to, OWNER.to_owned());
+    let lines = [
+        line("sla_soon_hours", 4, 10),
+        line("article_review_days", 182, 0),
+        line("answer_review_days", 182, 90),
+        line("notice_keep_hours", 0, 72),
+    ];
+    assert_eq!(logged(&pool).await?, lines);
+    // Le quotidien s'enregistre sans toucher aux rappels.
+    let day = Everyday::from_values(DAY)?;
+    assert_eq!(service_settings::save_everyday(&mut conn, &cap, &live, day, 0).await?, Saved::Changed);
+    assert_eq!((live.get().everyday(), live.get().reminders), (day, new));
+    let read = Live::new(ServiceSettings::default()).reload(&pool).await?;
+    assert_eq!((read.settings.reminders, read.versions, read.reminders_version), (new, (1, 0), 1));
+
+    let columns =
+        ["sla_soon_hours", "article_review_days", "answer_review_days", "translation_late_days", "notice_keep_hours"];
+    for ((i, field), column) in Reminders::FIELDS.iter().enumerate().zip(columns) {
+        assert_eq!(field.name, column);
+        for value in [0, 1, field.min - 1, field.min, field.max, field.max + 1] {
+            let mut values = same.values();
+            values[i] = value;
+            let mut sql = sqlx::QueryBuilder::new("UPDATE service_settings SET ");
+            sql.push(column).push(" = ").push_bind(i32::try_from(value)?);
+            let kept = sql.build().execute(&pool).await.is_ok();
+            assert_eq!(kept, Reminders::from_values(values).is_ok(), "{column} {value}");
+        }
+    }
+    Ok(())
+}
+
+/// P2-T40a : comme les rappels, pour les durées de pause.
+#[tokio::test]
+async fn ac_p2_t40_pauses_saved_stale_and_audited() -> R {
+    use domain::pause::Pauses;
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    let live = Live::new(ServiceSettings::default());
+    let mut conn = pool.acquire().await?;
+    let read = live.reload(&pool).await?;
+    let same = Pauses::default();
+    assert_eq!((read.settings.pauses, read.pauses_version), (same, 0));
+    let cap = everyday_cap()?;
+    assert_eq!(service_settings::save_pauses(&mut conn, &cap, &live, same, 0).await?, Saved::Unchanged);
+    let new = Pauses::from_values([48, 2, 0, 72, 336])?;
+    let stale = service_settings::save_pauses(&mut conn, &cap, &live, new, 1).await;
+    assert!(matches!(stale, Err(SaveError::Stale)), "{stale:?}");
+    assert_eq!(service_settings::save_pauses(&mut conn, &cap, &live, new, 0).await?, Saved::Changed);
+    live.publish(read);
+    assert_eq!(live.get().pauses, new, "servi tout de suite, et une lecture finie après ne l'annule pas");
+    let line = |name: &str, from, to| (name.to_owned(), from, to, OWNER.to_owned());
+    let lines = [
+        line("pause_usual_hours", 24, 48),
+        line("pause_2_hours", 1, 2),
+        line("pause_3_hours", 4, 0),
+        line("pause_5_hours", 168, 336),
+    ];
+    assert_eq!(logged(&pool).await?, lines);
+    let read = Live::new(ServiceSettings::default()).reload(&pool).await?;
+    assert_eq!((read.settings.pauses, read.versions, read.reminders_version, read.pauses_version), (new, (0, 0), 0, 1));
+
+    let columns = ["pause_usual_hours", "pause_2_hours", "pause_3_hours", "pause_4_hours", "pause_5_hours"];
+    for ((i, field), column) in Pauses::FIELDS.iter().enumerate().zip(columns) {
+        assert_eq!(field.name, column);
+        for value in [0, 1, field.max, field.max + 1] {
+            let mut values = same.values();
+            values[i] = value;
+            let mut sql = sqlx::QueryBuilder::new("UPDATE service_settings SET ");
+            sql.push(column).push(" = ").push_bind(i32::try_from(value)?);
+            let kept = sql.build().execute(&pool).await.is_ok();
+            assert_eq!(kept, Pauses::from_values(values).is_ok(), "{column} {value}");
+        }
+    }
+    Ok(())
+}
+
+/// P6-T5b2d : les réglages de l'IA s'enregistrent avec la clé d'un propriétaire, une ligne au journal par réglage changé ;
+/// l'allumer ou l'éteindre date la politique de confidentialité, changer une limite non.
+#[tokio::test]
+async fn ac_p6_t5_ai_settings_audited_and_policy_dated() -> R {
+    use domain::service_settings::AiDrafts;
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    let (session, token) =
+        (SessionHash::of_token(&SESSION), ReauthTokenHash::of(&TOKEN, ReauthPurpose::SensitiveSettings));
+    let reauth = SettingsReauth { session: &session, token: &token };
+    let (cap, at) = (lasting_cap()?, now()?);
+    let save = async |on, values, seen| {
+        reauthenticated(&pool).await.map_err(|_| SaveError::Locked)?;
+        let new = AiDrafts::new(on, values).map_err(|_| SaveError::Locked)?;
+        service_settings::save_ai_drafts(&mut *pool.acquire().await?, &cap, reauth, new, seen, at).await
+    };
+    let dated = async || -> R<bool> {
+        let sql = "WITH old AS (SELECT privacy_updated_at FROM service_settings), new AS (UPDATE service_settings SET privacy_updated_at = NULL)
+                   SELECT privacy_updated_at = to_timestamp($1::bigint / 1000000) FROM old";
+        Ok(sqlx::query_scalar::<_, Option<bool>>(sql)
+            .bind(at.as_unix_micros())
+            .fetch_one(&pool)
+            .await?
+            .unwrap_or(false))
+    };
+    assert_eq!(save(false, [100, 365], 0).await?, Saved::Unchanged);
+    assert_eq!(save(true, [40, 365], 0).await?, Saved::Changed);
+    assert!(dated().await?, "allumée");
+    assert_eq!(save(true, [40, 0], 1).await?, Saved::Changed);
+    assert!(!dated().await?, "la politique ne parle pas des limites");
+    assert!(matches!(save(true, [50, 0], 1).await, Err(SaveError::Stale)));
+    assert_eq!(save(false, [40, 0], 2).await?, Saved::Changed);
+    assert!(dated().await?, "éteinte");
+    let read = service_settings::ai_drafts(&mut *pool.acquire().await?).await?;
+    assert_eq!(read, (AiDrafts::new(false, [40, 0])?, 3));
+    let journal: Vec<String> = sqlx::query_scalar(
+        "SELECT concat_ws('|', details->>'setting', details->>'from', details->>'to') FROM audit.audit_log
+         WHERE action = 'settings.changed' ORDER BY seq",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(journal, ["ai_drafts|off|on", "ai_calls_a_day|100|40", "ai_fresh_days|365|0", "ai_drafts|on|off"]);
+    let new = AiDrafts::new(true, [40, 0])?;
+    reauthenticated(&pool).await?;
+    sqlx::query("UPDATE agents SET role = 'admin'").execute(&pool).await?;
+    let removed = service_settings::save_ai_drafts(&mut *pool.acquire().await?, &cap, reauth, new, 3, at).await;
+    assert!(matches!(removed, Err(SaveError::Reauth)), "propriétaire retiré entre-temps : {removed:?}");
+    Ok(())
+}
+
+/// AC-ADMIN-1-7 : le fuseau a sa propre version et une ligne de journal ; un nom que la base ne connaît pas est refusé.
+#[tokio::test]
+async fn ac_p2_t40_zone_saved_stale_and_audited() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let cap = everyday_cap()?;
+    let (paris, nowhere) = (TimeZone::parse("Europe/Paris")?, TimeZone::parse("Mars/Olympus")?);
+    assert_eq!(service_settings::time_zone(&mut *conn).await?, (TimeZone::default(), 0));
+    let unknown = service_settings::save_time_zone(&mut conn, &cap, &nowhere, 0).await;
+    assert!(matches!(unknown, Err(SaveError::Zone)), "{unknown:?}");
+    assert_eq!(service_settings::save_time_zone(&mut conn, &cap, &paris, 0).await?, Saved::Changed);
+    assert_eq!(service_settings::save_time_zone(&mut conn, &cap, &paris, 1).await?, Saved::Unchanged);
+    let stale = service_settings::save_time_zone(&mut conn, &cap, &TimeZone::default(), 0).await;
+    assert!(matches!(stale, Err(SaveError::Stale)), "{stale:?}");
+    assert_eq!(service_settings::time_zone(&mut *conn).await?, (paris, 1));
+    let entries: Vec<(String, String)> =
+        sqlx::query_as("SELECT action, details::text FROM audit.audit_log ORDER BY seq").fetch_all(&pool).await?;
+    assert_eq!(entries, [("settings.changed".to_owned(), r#"{"setting": "time_zone"}"#.to_owned())]);
+    let bad = sqlx::query("UPDATE service_settings SET time_zone = 'a b'").execute(&pool).await;
+    assert!(bad.is_err(), "la base tient la même forme que le domaine");
+    Ok(())
+}
+
+/// P2-T40c : une durée raccourcie arrête tout de suite les connexions déjà ouvertes, comptée depuis la vraie connexion même après
+/// une ré-authentification ; rallongée ensuite, elle n'en rouvre aucune ; une session de secours garde ses 15 minutes.
+#[tokio::test]
+async fn ac_p2_t40_session_rule_applies_at_once_and_never_reopens() -> R {
+    use domain::service_settings::SessionRule;
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    reauthenticated(&pool).await?;
+    sqlx::query("UPDATE sessions SET expires_at = created_at + interval '7 days'").execute(&pool).await?;
+    // Nom, heures depuis l'ouverture de la ligne, minutes depuis la dernière activité, heures avant l'échéance.
+    for (name, opened, seen, left, kind) in [
+        ("vive", 2, 5, 166, "full"),
+        ("inactive", 5, 180, 163, "full"),
+        ("ancienne", 72, 5, 96, "full"),
+        ("ancienne, signée depuis", 1, 5, 96, "full"),
+        ("bornes", 48, 119, 120, "full"),
+        ("secours", 0, 0, 0, "recovery"),
+    ] {
+        sqlx::query(
+            "INSERT INTO sessions (id_hash, agent_id, created_at, last_seen_at, expires_at, kind)
+             SELECT sha256($1::text::bytea), $2::uuid, n - $3 * interval '1 hour', n - $4 * interval '1 minute',
+                    n + CASE WHEN $6 = 'full' THEN $5 * interval '1 hour' ELSE interval '10 minutes' END, $6
+             FROM (SELECT 'epoch'::timestamptz + $7 * interval '1 microsecond' AS n)",
+        )
+        .bind(name)
+        .bind(OWNER)
+        .bind(opened)
+        .bind(seen)
+        .bind(left)
+        .bind(kind)
+        .bind(now()?.as_unix_micros())
+        .execute(&pool)
+        .await?;
+    }
+    let (session, token) =
+        (SessionHash::of_token(&SESSION), ReauthTokenHash::of(&TOKEN, ReauthPurpose::SensitiveSettings));
+    let (cap, at) = (lasting_cap()?, now()?);
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let usable = async || -> R<Vec<String>> {
+        let names = ["vive", "inactive", "ancienne", "ancienne, signée depuis", "bornes", "secours"];
+        let sql = "SELECT n FROM unnest($1::text[]) WITH ORDINALITY AS u(n, i) JOIN sessions s ON s.id_hash = sha256(n::bytea)
+                   WHERE session_usable(s, 'epoch'::timestamptz + $2 * interval '1 microsecond') ORDER BY i";
+        Ok(sqlx::query_scalar(sql).bind(names.map(str::to_owned)).bind(at.as_unix_micros()).fetch_all(&pool).await?)
+    };
+    let rule = |idle, days| SessionRule::from_values([idle, days]);
+    assert_eq!(service_settings::session_rule(&mut conn).await?, (SessionRule::default(), 0));
+    assert_eq!(usable().await?.len(), 6);
+    assert_eq!(service_settings::sessions_ended(&mut conn, rule(12, 7)?, at).await?, 0);
+    assert_eq!(service_settings::sessions_ended(&mut conn, rule(2, 7)?, at).await?, 1, "inactive");
+    assert_eq!(service_settings::sessions_ended(&mut conn, rule(2, 2)?, at).await?, 4, "à la limite : refusée");
+    let mut save = async |new, seen| {
+        reauthenticated(&pool).await.map_err(|_| SaveError::Locked)?;
+        let reauth = SettingsReauth { session: &session, token: &token };
+        let saved = service_settings::save_session_rule(&mut conn, &cap, reauth, new, seen, at).await;
+        // Un refus rend ses verrous au prochain usage de la connexion.
+        sqlx::query("SELECT 1").execute(&mut *conn).await?;
+        saved
+    };
+    assert_eq!(save(rule(12, 7)?, 0).await?, Saved::Unchanged);
+    assert!(matches!(save(rule(2, 3)?, 4).await, Err(SaveError::Stale)));
+    assert_eq!(save(rule(2, 3)?, 0).await?, Saved::Changed);
+    assert_eq!(usable().await?, ["vive", "bornes", "secours"], "trois jours depuis la connexion");
+    assert_eq!(save(rule(12, 7)?, 1).await?, Saved::Changed);
+    assert_eq!(usable().await?, ["vive", "bornes", "secours"], "aucune ne revient");
+    let journal: Vec<String> = sqlx::query_scalar(
+        "SELECT concat_ws('|', details->>'setting', details->>'from', details->>'to') FROM audit.audit_log
+         WHERE action = 'settings.changed' ORDER BY seq",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(
+        journal,
+        ["signed_in_idle_hours|12|2", "signed_in_max_days|7|3", "signed_in_idle_hours|2|12", "signed_in_max_days|3|7"]
+    );
+    sqlx::query("UPDATE agents SET role = 'admin'").execute(&pool).await?;
+    let removed = save(rule(1, 1)?, 2).await;
+    assert!(matches!(removed, Err(SaveError::Reauth)), "propriétaire retiré entre-temps : {removed:?}");
+    for (values, admitted) in
+        [("1, 1", true), ("12, 7", true), ("0, 7", false), ("13, 7", false), ("12, 0", false), ("12, 8", false)]
+    {
+        let sql = format!("UPDATE service_settings SET (signed_in_idle_hours, signed_in_max_days) = ({values})");
+        assert_eq!(sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&pool).await.is_ok(), admitted, "{values}");
+    }
     Ok(())
 }

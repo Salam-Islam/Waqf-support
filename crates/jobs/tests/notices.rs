@@ -1,6 +1,9 @@
 //! P5-T14e1 : travailleur des annonces d'équipe par email (SECURITY §4 G5, EMAIL §4.5). Faux expéditeur en mémoire,
 //! base jetable. Données inventées, domaines `example.*`.
 
+#[path = "support/capture.rs"]
+mod capture;
+
 use std::sync::Mutex;
 
 use domain::authz::can_manage_team;
@@ -138,7 +141,7 @@ async fn ac_p5_t14_team_notice_emailed() -> TestResult {
         <[_; 3]>::try_from(seen).map_err(|_| "trois emails attendus")?;
     assert_eq!((admin.as_str(), admin_subject.as_str()), ("idriss@example.org", "Team role change"));
     assert!(admin_text.contains(
-        "The role of a team member has changed.\r\n\r\nSee the team\r\nhttps://support.example.org/admin/team\r\n"
+        "The role of a team member has changed.\r\n\r\nWhen it happened:\r\n2026-12-02 10:00 (UTC)\r\n\r\nSee the team\r\nhttps://support.example.org/admin/team\r\n"
     ));
     assert_eq!((owner.as_str(), owner_subject.as_str()), ("maryam@example.org", "Changement de rôle dans l'équipe"));
     assert!(owner_text.contains("Le rôle d'un membre de l'équipe a changé."));
@@ -205,6 +208,7 @@ async fn ac_p5_t14_team_notice_failures() -> TestResult {
         ("network", SendFailure::Network, true),
         ("tls", SendFailure::Tls, true),
         ("tls", SendFailure::Tls, false),
+        ("smtp_transient:421", SendFailure::Transient { code: Some(421) }, true),
         ("smtp_transient:535", SendFailure::Auth { code: Some(535) }, true),
     ];
     for (minutes, (code, failure, opens)) in (2_i64..).step_by(2).zip(outages) {
@@ -221,15 +225,60 @@ async fn ac_p5_t14_team_notice_failures() -> TestResult {
         let counted = if matches!(failure, SendFailure::Auth { .. }) { 2 } else { 1 };
         assert_eq!((attempts, error.as_deref()), (counted, Some(code)));
     }
-    // Un jour plus tard, la reprise n'est jamais partie : le passage l'abandonne au lieu de l'envoyer en retard.
+    // Un mois plus tard, la reprise n'est jamais partie : elle part, avec la date des faits (P2-T40a, AC-NOTIF-8).
     let fake = Fake::new(Vec::new());
     let (handled, result) =
-        run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0 + 25 * 3_600_000_000), || false).await;
+        run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0 + 30 * 24 * 3_600_000_000), || false).await;
     result?;
-    assert_eq!((handled, fake.calls().len()), (0, 0));
-    let cancelled: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM outbox WHERE cancelled_at IS NOT NULL").fetch_one(&pool).await?;
-    assert_eq!(cancelled, 1);
+    assert_eq!((handled, fake.calls().len()), (1, 1));
+    Ok(())
+}
+
+/// Un serveur qui refuse « pour l'instant » pendant des jours (boîte pleine) ne fait perdre ni un avis de demande ni une
+/// alerte de l'équipe.
+#[tokio::test]
+async fn ac_p2_t40_temporary_refusals_never_lose_a_notice() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool, true).await?;
+    digest_due(&pool).await?;
+    sqlx::query("UPDATE agents SET digest_at = NULL, digest_zone = NULL").execute(&pool).await?;
+    let mut now = T0 + 2_000_000;
+    let mut waits = Vec::new();
+    for attempt in 1..=8 {
+        let fake = Fake::new(vec![Err(SendFailure::Transient { code: Some(452) })]);
+        let at = Timestamp::from_unix_micros(now)?;
+        let end = jobs::notices::run_once(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), at).await?;
+        assert_eq!((end, fake.calls().len()), (Outcome::Retry, 1), "essai {attempt}");
+        let next: i64 = sqlx::query_scalar(
+            "SELECT (extract(epoch FROM next_attempt_at) * 1000000)::bigint FROM outbox WHERE dead_at IS NULL AND cancelled_at IS NULL",
+        )
+        .fetch_one(&pool)
+        .await?;
+        waits.push((next - now) / 60_000_000);
+        now = next;
+    }
+    assert_eq!(waits, [1, 5, 15, 60, 60, 60, 60, 60]);
+    let fake = Fake::new(Vec::new());
+    let at = Timestamp::from_unix_micros(now)?;
+    assert_eq!(jobs::notices::run_once(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), at).await?, Outcome::Sent);
+    // Un refus définitif, lui, clôt l'avis : le redemander chaque heure n'y changerait rien.
+    sqlx::query("UPDATE outbox SET sent_at = NULL, attempts = 0, send_error = NULL").execute(&pool).await?;
+    let fake = Fake::new(vec![Err(SendFailure::Permanent { code: Some(550) })]);
+    let end = jobs::notices::run_once(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), at).await?;
+    let dead: bool = sqlx::query_scalar("SELECT dead_at IS NOT NULL FROM outbox").fetch_one(&pool).await?;
+    assert_eq!((end, dead), (Outcome::Failed, true));
+    // Une alerte de l'équipe n'est pas perdue non plus (AC-NOTIF-8).
+    sqlx::query("DELETE FROM outbox").execute(&pool).await?;
+    change(&pool).await?;
+    sqlx::query("DELETE FROM outbox WHERE payload->>'agent_id' <> $1").bind(ADMIN).execute(&pool).await?;
+    let mut now = T0 + 1_000_000;
+    for attempt in 1..=6 {
+        let fake = Fake::new(vec![Err(SendFailure::Transient { code: Some(452) })]);
+        let at = Timestamp::from_unix_micros(now)?;
+        let end = jobs::notices::run_once(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), at).await?;
+        assert_eq!(end, Outcome::Retry, "essai {attempt}");
+        now += 3_600_000_000;
+    }
     Ok(())
 }
 
@@ -333,7 +382,8 @@ async fn ac_p5_t14_security_and_bot_notices_emailed() -> TestResult {
         <[_; 2]>::try_from(seen).map_err(|_| "deux emails attendus")?;
     assert_eq!((admin.as_str(), admin_subject.as_str()), ("idriss@example.org", "Bot stopped"));
     assert!(
-        admin_text.contains("it no longer answers visitors.\r\n\r\nOpen the tool\r\nhttps://support.example.org/\r\n")
+        admin_text.contains("it no longer answers visitors.\r\n\r\nWhen it happened:\r\n")
+            && admin_text.contains(" (UTC)\r\n\r\nOpen the tool\r\nhttps://support.example.org/\r\n")
     );
     assert!(!admin_text.contains("/admin/team"), "{admin_text}");
     assert_eq!((agent.as_str(), agent_subject.as_str()), ("zaynab@example.org", "تسجيل دخول جديد إلى حسابك"));
@@ -355,6 +405,17 @@ async fn ac_p1_t10_mention_and_assignment_emailed() -> TestResult {
     )
     .bind(ADMIN)
     .fetch_one(&pool)
+    .await?;
+    sqlx::query(
+        "WITH c AS (INSERT INTO conversations (number, contact_id, channel, status, status_since)
+                    SELECT 42, id, 'email', 'open', now() FROM contacts RETURNING id),
+              note AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+                       SELECT id, 'internal_note', $1::uuid, 'x', 'none' FROM c RETURNING id, conversation_id)
+         INSERT INTO note_mentions (message_id, agent_id, conversation_id) SELECT id, $2::uuid, conversation_id FROM note",
+    )
+    .bind(ADMIN)
+    .bind(AGENT)
+    .execute(&pool)
     .await?;
     sqlx::query(
         "INSERT INTO outbox (kind, idempotency_key, payload) VALUES
@@ -392,7 +453,7 @@ async fn ac_p1_t10_mention_and_assignment_emailed() -> TestResult {
     // Une annonce sans numéro de demande ne part pas : elle n'aurait pas de lien.
     sqlx::query(
         "INSERT INTO outbox (kind, idempotency_key, payload) VALUES
-           ('notify_agent', 'm:2', jsonb_build_object('template', 'conversation_mentioned', 'agent_id', $1::text,
+           ('notify_agent', 'm:2', jsonb_build_object('template', 'conversation_reply_failed', 'agent_id', $1::text,
                                                       'about', $1::text, 'at_us', $2::bigint))",
     )
     .bind(AGENT)
@@ -440,5 +501,162 @@ async fn ac_p2_t35_notice_carries_the_chosen_name() -> TestResult {
         assert!(parsed(&mail)?.text.is_some_and(|text| text.trim_end().ends_with("\nAide Exemple")), "{raw}");
         assert!(!raw.contains("Waqf Support"), "{raw}");
     }
+    Ok(())
+}
+
+/// P2-T12f2 : un avis de demande devenu inutile se lit au journal (un nombre), sans alerte ; rien à dire, rien d'écrit.
+#[tokio::test]
+async fn ac_p2_t12_outdated_notice_is_noted_not_alarmed() -> TestResult {
+    const NOTED: &str = "avis de demande devenus inutiles avant de partir";
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool, true).await?;
+    let (capture, _guard) = capture::Capture::install();
+    let fake = Fake::new(Vec::new());
+    run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0), || false).await.1?;
+    assert!(capture.messages(NOTED).is_empty());
+    // Une assignation dont la demande n'est plus à cet agent.
+    sqlx::query(
+        "INSERT INTO outbox (kind, idempotency_key, payload) VALUES ('notify_agent', 'conversation_assigned:1',
+           jsonb_build_object('template', 'conversation_assigned', 'agent_id', $1::text, 'about', $1::text, 'conversation', 1))",
+    )
+    .bind(AGENT)
+    .execute(&pool)
+    .await?;
+    run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0), || false).await.1?;
+    let counts: Vec<_> = capture.messages(NOTED).iter().map(|line| line.get("outdated").cloned()).collect();
+    assert_eq!(counts, [Some("1".to_owned())]);
+    assert!(capture.messages("annonces qui ne partiront pas").is_empty());
+    assert!(fake.calls().is_empty());
+    Ok(())
+}
+
+/// P2-T12d : à l'heure choisie, un seul email dans la langue de l'agent, avec les liens et rien d'autre ; une boîte
+/// injoignable ne le perd pas et ne l'envoie pas deux fois.
+#[tokio::test]
+async fn ac_p2_t12_digest_sent_once_with_links_only() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool, true).await?;
+    sqlx::raw_sql(
+        "UPDATE agents SET digest_at = ('epoch'::timestamptz + interval '1796205600 seconds' + interval '1 minute') AT TIME ZONE 'UTC',
+                digest_zone = 'UTC' WHERE email = 'zaynab@example.org';
+         INSERT INTO contacts (id) VALUES ('0190a8f0-0000-7000-8000-0000000000d1');
+         INSERT INTO conversations (number, contact_id, channel, subject, status, status_since, assignee_id)
+           SELECT n, '0190a8f0-0000-7000-8000-0000000000d1', 'email', 'Sujet privé', 'open', now(),
+                  '0190a8f0-0000-7000-8000-00000000000a' FROM generate_series(11, 12) n;
+         INSERT INTO outbox (kind, idempotency_key, payload)
+           SELECT 'notify_agent', 'conversation_assigned:' || number, jsonb_build_object('template', 'conversation_assigned',
+             'agent_id', assignee_id::text, 'about', assignee_id::text, 'conversation', number, 'at_us', 1796205600000000)
+           FROM conversations",
+    )
+    .execute(&pool)
+    .await?;
+    let fake = Fake::new(vec![Err(SendFailure::Network)]);
+    let send = async |at: i64| {
+        run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(at), || false).await.1.map_err(Error::from)
+    };
+    send(T0 + 59_000_000).await?;
+    assert_eq!(fake.calls().len(), 0, "avant l'heure");
+    // Boîte injoignable, puis rétablie.
+    for (minutes, presented) in [(1, 1), (3, 2), (4, 2)] {
+        send(T0 + minutes * 60_000_000).await?;
+        assert_eq!(fake.calls().len(), presented, "{minutes}");
+    }
+    let calls = fake.calls();
+    let [first, second] = calls.as_slice() else { return Err("deux présentations".into()) };
+    let (mail, again) = (parsed(second)?, parsed(first)?);
+    assert_eq!((second.to.as_str(), mail.subject.as_str()), ("zaynab@example.org", "ملخّص تنبيهاتك"));
+    assert_eq!(mail.message_id, again.message_id, "le même email, repris");
+    let text = mail.text.unwrap_or_default().replace('\r', "");
+    assert!(text.contains("\nhttps://support.example.org/c/WS-11\nhttps://support.example.org/c/WS-12\n"), "{text}");
+    assert!(!text.contains("Sujet privé"), "{text}");
+    Ok(())
+}
+
+/// L'agent attend un résumé dont l'heure vient de passer, avec une assignation en file.
+async fn digest_due(pool: &PgPool) -> TestResult {
+    sqlx::raw_sql(
+        "UPDATE agents SET digest_at = ('epoch'::timestamptz + interval '1796205600 seconds') AT TIME ZONE 'UTC',
+                digest_zone = 'UTC' WHERE email = 'zaynab@example.org';
+         INSERT INTO contacts (id) VALUES ('0190a8f0-0000-7000-8000-0000000000d1');
+         INSERT INTO conversations (number, contact_id, channel, status, status_since, assignee_id)
+           VALUES (11, '0190a8f0-0000-7000-8000-0000000000d1', 'email', 'open', now(), '0190a8f0-0000-7000-8000-00000000000a');
+         INSERT INTO outbox (kind, idempotency_key, payload)
+           SELECT 'notify_agent', 'conversation_assigned:11', jsonb_build_object('template', 'conversation_assigned',
+             'agent_id', assignee_id::text, 'about', assignee_id::text, 'conversation', number, 'at_us', 1796205600000000)
+           FROM conversations",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn digests(pool: &PgPool) -> Result<i64, Error> {
+    let sql = "SELECT count(*) FROM outbox WHERE payload->>'template' = 'conversation_digest'";
+    Ok(sqlx::query_scalar(sql).fetch_one(pool).await?)
+}
+
+/// Le contenu d'un résumé est fixé à l'écriture : tant qu'aucune boîte ne peut l'envoyer, il n'est pas écrit.
+#[tokio::test]
+async fn ac_p2_t12_digest_written_only_when_it_can_leave() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool, false).await?;
+    digest_due(&pool).await?;
+    let fake = Fake::new(Vec::new());
+    let pass = async |stop: bool| {
+        run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0), || stop).await.1.map_err(Error::from)
+    };
+    pass(false).await?;
+    assert_eq!(digests(&pool).await?, 0, "aucune boîte");
+    add_mailbox(&pool).await?;
+    pass(true).await?;
+    assert_eq!(digests(&pool).await?, 0, "arrêt demandé");
+    pass(false).await?;
+    assert_eq!((digests(&pool).await?, fake.calls().len()), (1, 1));
+    Ok(())
+}
+
+/// Un résumé qui ne s'écrit pas ne retient pas une alerte de sécurité, et l'erreur se voit.
+#[tokio::test]
+async fn ac_p2_t12_broken_digest_never_holds_a_security_alert() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool, true).await?;
+    digest_due(&pool).await?;
+    sqlx::raw_sql(
+        "ALTER TABLE outbox ADD CONSTRAINT no_digest CHECK (payload->>'template' IS DISTINCT FROM 'conversation_digest');
+         INSERT INTO outbox (kind, idempotency_key, payload) SELECT 'notify_agent', 'agent_login:1',
+           jsonb_build_object('template', 'agent_login', 'agent_id', id::text, 'about', id::text, 'at_us', 1796205600000000)
+         FROM agents WHERE email = 'zaynab@example.org'",
+    )
+    .execute(&pool)
+    .await?;
+    let fake = Fake::new(Vec::new());
+    let (handled, outcome) = run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0), || false).await;
+    assert_eq!((handled, fake.calls().len(), outcome.is_err()), (1, 1, true));
+    Ok(())
+}
+
+/// Deux agents attendent leur résumé à la même heure : un seul passage sert les deux.
+#[tokio::test]
+async fn ac_p2_t12_one_pass_serves_every_digest_due() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool, true).await?;
+    digest_due(&pool).await?;
+    sqlx::raw_sql(
+        "UPDATE agents a SET digest_at = z.digest_at, digest_zone = z.digest_zone FROM agents z
+         WHERE a.email = 'idriss@example.org' AND z.email = 'zaynab@example.org';
+         INSERT INTO conversations (number, contact_id, channel, status, status_since, assignee_id)
+           SELECT 12, '0190a8f0-0000-7000-8000-0000000000d1', 'email', 'open', now(), id FROM agents WHERE email = 'idriss@example.org';
+         INSERT INTO outbox (kind, idempotency_key, payload)
+           SELECT 'notify_agent', 'conversation_assigned:12', jsonb_build_object('template', 'conversation_assigned',
+             'agent_id', assignee_id::text, 'about', assignee_id::text, 'conversation', number, 'at_us', 1796205600000000)
+           FROM conversations WHERE number = 12",
+    )
+    .execute(&pool)
+    .await?;
+    let fake = Fake::new(Vec::new());
+    run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0), || false).await.1?;
+    let mut to: Vec<String> = fake.calls().iter().map(|mail| mail.to.as_str().to_owned()).collect();
+    to.sort();
+    assert_eq!(to, ["idriss@example.org", "zaynab@example.org"]);
     Ok(())
 }

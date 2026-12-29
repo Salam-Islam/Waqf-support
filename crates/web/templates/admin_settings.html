@@ -1,7 +1,6 @@
 {% extends "page.html" %}
+{% import "settings_fields.html" as fields %}
 {% block title %}{{ tr.msg("settings-title") }} · {% endblock %}
-{% macro number(f, described) %}<input type="number" id="{{ f.field.name }}" name="{{ f.field.name }}" value="{{ f.value }}" min="{{ f.field.min }}" max="{{ f.field.max }}" inputmode="numeric"{% if !f.field.never %} required{% endif %}{% if f.wrong %} aria-invalid="true"{% endif %} aria-describedby="{{ described }}{% if f.wrong %} reglage-erreur{% endif %}"{% endmacro %}
-{% macro hint(f) %}<p class="hint" id="aide-{{ f.field.name }}">{{ tr.with("settings-min", f.field.min) }} {{ tr.with("settings-max", f.field.max) }} {{ tr.with("settings-proposed", f.field.proposed) }}</p>{% endmacro %}
 {% block main %}
 <header class="page-tete">
 <div>
@@ -31,8 +30,8 @@
 <input type="hidden" name="version" value="{{ version }}">
 {%- for f in everyday %}
 <label>{{ tr.msg(f.label) }}
-{% call number(f, "aide-" ~ f.field.name) %}{% endcall %}></label>
-{% call hint(f) %}{% endcall %}
+{% call fields::number(f, "aide-" ~ f.field.name) %}{% endcall %}></label>
+{% call fields::hint(f) %}{% endcall %}
 {%- endfor %}
 <h2 id="objectifs">{{ tr.msg("settings-targets") }}</h2>
 <p class="hint" id="aide-objectifs">{{ tr.msg("settings-targets-help") }}</p>
@@ -41,12 +40,34 @@
 <tbody>
 {%- for (priority, first, resolution) in targets %}
 <tr><th scope="row">{{ tr.msg(priority) }}</th>
-<td>{% call number(first, "aide-objectifs") %}{% endcall %} aria-label="{{ tr.msg(first.label) }}"></td>
-<td>{% call number(resolution, "aide-objectifs") %}{% endcall %} aria-label="{{ tr.msg(resolution.label) }}"></td></tr>
+<td>{% call fields::number(first, "aide-objectifs") %}{% endcall %} aria-label="{{ tr.msg(first.label) }}"></td>
+<td>{% call fields::number(resolution, "aide-objectifs") %}{% endcall %} aria-label="{{ tr.msg(resolution.label) }}"></td></tr>
 {%- endfor %}
 </tbody>
 </table>
 <p><button>{{ tr.msg("settings-save") }}</button></p>
+</form>
+<h2 id="rappels">{{ tr.msg("settings-reminders") }}</h2>
+<p class="hint" id="aide-rappels">{{ tr.msg("settings-reminders-help") }}</p>
+<form class="reglages-form" hx-post="/admin/settings/reminders" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="reminders_version" value="{{ reminders_version }}">
+{%- for f in reminders %}
+<label>{{ tr.msg(f.label) }}
+{% call fields::number(f, "aide-rappels aide-" ~ f.field.name) %}{% endcall %}></label>
+{% call fields::hint(f) %}{% endcall %}
+{%- endfor %}
+<p><button class="button-neutral">{{ tr.msg("settings-save") }}</button></p>
+</form>
+<h2 id="pauses">{{ tr.msg("settings-pauses") }}</h2>
+<p class="hint" id="aide-pauses">{{ tr.msg("settings-pauses-help") }}</p>
+<form class="reglages-form" hx-post="/admin/settings/pauses" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="pauses_version" value="{{ pauses_version }}">
+{%- for f in pauses %}
+<label>{{ tr.msg(f.label) }}
+{% call fields::number(f, "aide-pauses aide-" ~ f.field.name) %}{% endcall %}></label>
+{% call fields::hint(f) %}{% endcall %}
+{%- endfor %}
+<p><button class="button-neutral">{{ tr.msg("settings-save") }}</button></p>
 </form>
 <h2 id="signature">{{ tr.msg("settings-signature") }}</h2>
 <p class="hint" id="aide-signature">{{ tr.msg("settings-signature-help") }}</p>
@@ -59,13 +80,23 @@
 <p><button class="button-neutral">{{ tr.msg("settings-signature-save") }}</button></p>
 </form>
 {% include "admin_bot_rules.html" %}
+<h2 id="revue">{{ tr.msg("bot-review-title") }}</h2>
+<p class="hint">{{ tr.msg("bot-review-setting-help") }}</p>
+<form class="reglages-form" hx-post="/admin/settings/bot-review" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+{%- for f in review %}
+<label>{{ tr.msg(f.label) }}
+{% call fields::number(f, "aide-" ~ f.field.name) %}{% endcall %}></label>
+{% call fields::hint(f) %}{% endcall %}
+{%- endfor %}
+<p><button class="button-neutral">{{ tr.msg("settings-save") }}</button></p>
+</form>
 <h2 id="durable">{{ tr.msg("settings-lasting") }}</h2>
 <p>{{ tr.msg("settings-lasting-help") }}{% if !owner %} {{ tr.msg("settings-owner-only") }}{% endif %}</p>
 <form class="reglages-form" action="/admin/settings/lasting" method="get">
 {%- for f in lasting %}
 <label>{{ tr.msg(f.label) }}
-{% call number(f, "aide-" ~ f.field.name) %}{% endcall %}{% if !owner %} disabled placeholder="{{ tr.msg("settings-never") }}"{% endif %}></label>
-{% call hint(f) %}{% endcall %}
+{% call fields::number(f, "aide-" ~ f.field.name) %}{% endcall %}{% if !owner %} disabled placeholder="{{ tr.msg("settings-never") }}"{% endif %}></label>
+{% call fields::hint(f) %}{% endcall %}
 {%- endfor %}
 {%- if owner %}
 <p><button class="button-neutral">{{ tr.msg("settings-check") }}</button></p>

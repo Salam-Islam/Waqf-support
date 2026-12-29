@@ -1,6 +1,6 @@
 //! Couches du dessin du bot (P5-T11d, BOT §16) : une ligne de plus sur chaque bloc, et ce que la page en dit. « Traductions » : les
 //! langues servies où un texte du bloc manque, ou ne suit plus l'original. « Changements » : ce qu'une mise en ligne changerait,
-//! avec le détail dans le panneau. Pur.
+//! avec le détail dans le panneau. « Chiffres » (P5-T8b, `bot_figures`) : les visites de chaque écran. Pur.
 
 use std::collections::BTreeMap;
 
@@ -13,16 +13,20 @@ use store::responses::LateTranslation;
 use crate::bot_canvas::Reader;
 use crate::bot_changes::{Change, Target, changes};
 use crate::bot_faults::languages;
+use crate::bot_figures::Told;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Layer {
     Texts,
     Translations,
     Changes,
+    Figures,
 }
 
 impl Layer {
-    pub(crate) const ALL: [Self; 3] = [Self::Texts, Self::Translations, Self::Changes];
+    pub(crate) const ALL: [Self; 4] = [Self::Texts, Self::Translations, Self::Changes, Self::Figures];
+    /// Pour la version en ligne : elle ne se compare à rien.
+    pub(crate) const ONLINE: [Self; 2] = [Self::Texts, Self::Figures];
 
     /// Son nom dans l'adresse ; un nom inconnu montre les textes seuls.
     pub(crate) fn code(self) -> &'static str {
@@ -30,6 +34,7 @@ impl Layer {
             Self::Texts => "texts",
             Self::Translations => "translations",
             Self::Changes => "changes",
+            Self::Figures => "figures",
         }
     }
 
@@ -38,6 +43,7 @@ impl Layer {
             Self::Texts => "layer-texts",
             Self::Translations => "layer-translations",
             Self::Changes => "layer-changes",
+            Self::Figures => "layer-figures",
         }
     }
 }
@@ -60,6 +66,8 @@ pub(crate) struct Shades {
     pub(crate) blocks: BTreeMap<u32, Vec<Change>>,
     /// Les changements qu'aucun bloc de ce parcours ne montre : langues, parcours, blocs retirés.
     pub(crate) elsewhere: Vec<Change>,
+    /// Les chiffres de chaque écran.
+    pub(crate) figures: BTreeMap<u32, Told>,
 }
 
 fn spoken<T: AsRef<str>>(texts: &Texts<T>) -> Vec<Locale> {

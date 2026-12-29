@@ -303,7 +303,11 @@ async fn ac_p1_t9b_recipient_rule_shared_by_display_and_send() -> TestResult {
     let page = inbox::conversation(&mut conn, number, None).await?.ok_or("absente")?;
     assert_eq!(page.head.contact_email.as_deref(), Some("b-bonne@example.net"));
     assert!(page.head.contact_email_confirmed);
-    let sla = inbox::SlaClock { policy: domain::sla::SlaPolicy::default(), now: domain::Timestamp::EPOCH };
+    let sla = inbox::SlaClock {
+        policy: domain::sla::SlaPolicy::default(),
+        soon: domain::service_settings::Reminders::default().soon(),
+        now: domain::Timestamp::EPOCH,
+    };
     let list = inbox::list(&mut conn, InboxView::Open, AgentId::parse(AGENT)?, None, inbox::ListFilter::default(), sla)
         .await?;
     assert_eq!(list.rows.first().and_then(|r| r.contact_email.as_deref()), Some("b-bonne@example.net"));
@@ -341,7 +345,11 @@ async fn ac_p3_t1d_form_request_shows_unverified_address() -> TestResult {
         (head.contact_email.as_deref(), head.contact_email_confirmed, head.from_form),
         (Some(TYPED), false, true)
     );
-    let sla = inbox::SlaClock { policy: domain::sla::SlaPolicy::default(), now: domain::Timestamp::EPOCH };
+    let sla = inbox::SlaClock {
+        policy: domain::sla::SlaPolicy::default(),
+        soon: domain::service_settings::Reminders::default().soon(),
+        now: domain::Timestamp::EPOCH,
+    };
     let list = inbox::list(&mut conn, InboxView::Open, AgentId::parse(AGENT)?, None, inbox::ListFilter::default(), sla)
         .await?;
     assert_eq!(list.rows.first().and_then(|r| r.contact_email.as_deref()), Some(TYPED));
@@ -1068,7 +1076,8 @@ async fn ac_p1_t19c_preview_context_quotes_what_the_send_would_quote() -> TestRe
         assert_eq!(preview.language, sent.language);
         Ok::<_, Box<dyn std::error::Error>>((preview.language, preview.quoted))
     };
-    assert_eq!(quoted().await?, (None, None), "aucun message reçu");
+    // Langue inconnue : celle réglée, l'anglais au départ (P1-T22n).
+    assert_eq!(quoted().await?, (Some("en".to_owned()), None), "aucun message reçu");
 
     sqlx::query(
         // Écrit avant la réponse (identifiant plus petit) : l'envoi ne cite rien de ce qui est entré après elle.
@@ -1089,8 +1098,7 @@ async fn ac_p1_t19c_preview_context_quotes_what_the_send_would_quote() -> TestRe
     sqlx::query("UPDATE email_meta SET rfc_message_id = 'c1@example.net', category = 'bulk'").execute(&pool).await?;
     assert_eq!(quoted().await?.1, None, "envoi en masse");
     sqlx::query("UPDATE email_meta SET category = 'human'").execute(&pool).await?;
-    sqlx::query("UPDATE conversations SET language = 'ar'").execute(&pool).await?;
-    assert_eq!(quoted().await?, (Some("ar".to_owned()), Some("Texte nouveau".to_owned())));
+    assert_eq!(quoted().await?, (Some("en".to_owned()), Some("Texte nouveau".to_owned())));
 
     let unknown = ConversationId::parse("0190a8f0-0000-7000-8000-0000000000ff")?;
     assert_eq!(send::preview_context(&mut *app.acquire().await?, &unknown).await?, None);
@@ -1990,5 +1998,135 @@ async fn ac_p2_t35_name_frozen_at_queue() -> TestResult {
     let again = claim_at(&app, T0 + 401 * SECOND).await?.ok_or("le renvoi doit partir")?;
     let context = send::context(&mut *app.acquire().await?, &again).await?.ok_or("contexte absent")?;
     assert_eq!((context.tool.chosen(), context.signatures.texts()[0]), (Some("Second"), Some("Deux")));
+    Ok(())
+}
+
+/// Une réponse garde le brouillon de l'IA dont vient son texte (P6-T5b2c), le plus récent d'abord ; pas celui d'une autre demande,
+/// ni pour une réponse écrite à la main.
+#[tokio::test]
+async fn ac_p6_t5_reply_keeps_the_draft_it_comes_from() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
+    let app = app_pool(&pool).await?;
+    let run = async |body: &str, minutes: i32, here: bool| -> TestResult<String> {
+        Ok(sqlx::query_scalar(
+            "WITH c AS (SELECT id, contact_id FROM conversations WHERE id = $1::uuid),
+                  o AS (INSERT INTO conversations (contact_id, channel, status, status_since)
+                        SELECT contact_id, 'email', 'open', now() FROM c WHERE NOT $5 RETURNING id, contact_id),
+                  m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+                        SELECT id, 'inbound', contact_id, 'Bonjour' FROM (SELECT * FROM c WHERE $5 UNION ALL SELECT * FROM o) t
+                        RETURNING id, conversation_id),
+                  r AS (INSERT INTO ai_runs (conversation_id, message_id, requested_by, requested_at, lang, started_at, finished_at,
+                                             model, rules_version, proposal)
+                        SELECT conversation_id, id, $2::uuid, now() - $4 * interval '1 minute', 'fr', now(), now(), 'essai', 1, 'answer'
+                        FROM m RETURNING id)
+             INSERT INTO ai_drafts (run_id, body) SELECT id, $3 FROM r RETURNING run_id::text",
+        )
+        .bind(id.to_string())
+        .bind(AGENT)
+        .bind(body)
+        .bind(minutes)
+        .bind(here)
+        .fetch_one(&pool)
+        .await?)
+    };
+    let old = run("Débranchez l'écran, attendez une minute, puis rebranchez-le doucement.", 2, true).await?;
+    let new = run("Débranchez l'écran, attendez une minute, puis rebranchez-le vite.", 1, true).await?;
+    run("Envoyez-nous une photo du voyant qui se trouve sous l'écran.", 0, false).await?;
+    let trace = async |body: &str| -> TestResult<Option<String>> {
+        let (decided, message) = reply(&app, id).await?;
+        queue(&app, &decided, body).await?;
+        let kept = sqlx::query_scalar("SELECT ai_draft_run_id::text FROM messages WHERE id = $1::uuid");
+        Ok(kept.bind(message.to_string()).fetch_one(&pool).await?)
+    };
+    let sent = "Salam. Débranchez l'écran, attendez une minute, puis rebranchez-le";
+    for (body, from) in [
+        (format!("{sent} doucement."), Some(&new)),
+        ("Bonjour, attendez une minute, puis rebranchez-le doucement, merci d'avance.".to_owned(), None),
+        ("Attendez une minute, puis rebranchez-le doucement, écran attendez.".to_owned(), None),
+        ("Écran : attendez une minute, puis rebranchez-le doucement !".to_owned(), Some(&old)),
+        ("Envoyez-nous une photo du voyant qui se trouve sous l'écran.".to_owned(), None),
+    ] {
+        assert_eq!(trace(&body).await?.as_ref(), from, "{body}");
+    }
+    Ok(())
+}
+
+/// Langue de l'email de la réponse en file, relue comme à l'envoi.
+async fn email_language(app: &PgPool, claimed: &send::Claimed) -> TestResult<Option<String>> {
+    Ok(send::context(&mut *app.acquire().await?, claimed).await?.ok_or("contexte absent")?.language)
+}
+
+/// P1-T22n : sans langue connue, la réponse prend la langue réglée, figée à la mise en file ; un renvoi décidé par un
+/// humain prend celle du moment.
+#[tokio::test]
+async fn ac_p1_t22_reply_language_frozen_at_queue() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    sqlx::query("UPDATE team_settings SET responses_unknown_lang = 'ar'").execute(&pool).await?;
+    let (id, message) = queued_reply(&pool).await?;
+    sqlx::query("UPDATE team_settings SET responses_unknown_lang = 'fr'").execute(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    assert_eq!(email_language(&app, &claimed).await?.as_deref(), Some("ar"));
+    // La langue apprise ensuite ne change pas non plus un email peut-être déjà parti.
+    sqlx::query("UPDATE conversations SET language = 'en'").execute(&pool).await?;
+    assert_eq!(email_language(&app, &claimed).await?.as_deref(), Some("ar"));
+    for change in ["UPDATE outbox SET language = NULL", "UPDATE outbox SET language = 'en'"] {
+        assert!(sqlx::query(change).execute(&app).await.is_err(), "figée par la base : {change}");
+    }
+    sqlx::query("UPDATE conversations SET language = NULL").execute(&pool).await?;
+
+    assert!(claim_at(&app, T0 + 301 * SECOND).await?.is_none(), "résultat inconnu");
+    let cap = can_reply(&testkit::active_principal(AgentId::parse(AGENT)?, Role::Agent)?)?;
+    store::reply::resend_unknown(&app, &cap, &id, &message, at_us(T0 + 400 * SECOND)?).await?;
+    let again = claim_at(&app, T0 + 401 * SECOND).await?.ok_or("le renvoi doit partir")?;
+    assert_eq!(email_language(&app, &again).await?.as_deref(), Some("fr"));
+    Ok(())
+}
+
+/// P1-T22n : une langue connue passe avant le réglage, à la mise en file comme au renvoi ; une ligne d'avant la migration
+/// garde la langue de la demande.
+#[tokio::test]
+async fn ac_p1_t22_known_language_wins_over_the_setting() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    sqlx::query("UPDATE team_settings SET responses_unknown_lang = 'ar'").execute(&pool).await?;
+    let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
+    sqlx::query("UPDATE conversations SET language = 'de'").execute(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let (decided, message) = reply(&app, id).await?;
+    queue(&app, &decided, "Salam").await?;
+    sqlx::query("UPDATE outbox SET not_before = 'epoch', next_attempt_at = 'epoch'").execute(&pool).await?;
+    let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    assert_eq!(email_language(&app, &claimed).await?.as_deref(), Some("de"));
+
+    assert!(claim_at(&app, T0 + 301 * SECOND).await?.is_none(), "résultat inconnu");
+    let cap = can_reply(&testkit::active_principal(AgentId::parse(AGENT)?, Role::Agent)?)?;
+    store::reply::resend_unknown(&app, &cap, &id, &message, at_us(T0 + 400 * SECOND)?).await?;
+    let again = claim_at(&app, T0 + 401 * SECOND).await?.ok_or("le renvoi doit partir")?;
+    assert_eq!(email_language(&app, &again).await?.as_deref(), Some("de"));
+
+    sqlx::raw_sql(
+        "ALTER TABLE outbox DISABLE TRIGGER outbox_frozen_columns; UPDATE outbox SET language = NULL;
+         ALTER TABLE outbox ENABLE TRIGGER outbox_frozen_columns; UPDATE conversations SET language = 'tr'",
+    )
+    .execute(&pool)
+    .await?;
+    assert_eq!(email_language(&app, &again).await?.as_deref(), Some("tr"));
+    Ok(())
+}
+
+/// P1-T22n : l'aperçu lit la langue que la mise en file figera.
+#[tokio::test]
+async fn ac_p1_t22_preview_context_follows_the_setting() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
+    sqlx::query("UPDATE team_settings SET responses_unknown_lang = 'ar'").execute(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let mut conn = app.acquire().await?;
+    let read = send::preview_context(&mut conn, &id).await?.ok_or("demande absente")?;
+    assert_eq!(read.language.as_deref(), Some("ar"));
+    sqlx::query("UPDATE conversations SET language = 'fr'").execute(&pool).await?;
+    let read = send::preview_context(&mut conn, &id).await?.ok_or("demande absente")?;
+    assert_eq!(read.language.as_deref(), Some("fr"));
     Ok(())
 }

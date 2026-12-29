@@ -26,6 +26,8 @@ const TOKEN: [u8; 32] = [7; 32];
 const FORM: &str = "application/x-www-form-urlencoded";
 const PAGE: &str = "/admin/settings";
 const LASTING: &str = "/admin/settings/lasting";
+/// Durées qui valent sans réglage (P2-T40b).
+const KEPT: &str = "&received_file_days=90&bot_list_email_months=24&bot_list_settled_months=36&bot_report_days=366&article_feedback_days=180";
 
 fn app(pool: &PgPool) -> R<Router> {
     let settings = Settings {
@@ -136,8 +138,8 @@ async fn versions(pool: &PgPool) -> R<(i64, i64)> {
 async fn ac_p2_t8a_settings_page_by_role() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
-    let lasting = format!("{LASTING}?auto_close_hours=720&raw_days=90&sent_file_days=365");
-    let body = r#"{"version":0,"auto_close_hours":720,"raw_days":90,"sent_file_days":365}"#;
+    let lasting = format!("{LASTING}?auto_close_hours=720&raw_days=90&sent_file_days=365{KEPT}");
+    let body = r#"{"version":0,"auto_close_hours":720,"raw_days":90,"sent_file_days":365,"received_file_days":90,"bot_list_email_months":24,"bot_list_settled_months":36,"bot_report_days":366,"article_feedback_days":180}"#;
     for (seed, role) in [(1, "agent"), (2, "viewer")] {
         let (_, who) = account(&pool, &format!("{role}@example.org"), role, Some(seed)).await?;
         for path in [PAGE, lasting.as_str()] {
@@ -152,9 +154,12 @@ async fn ac_p2_t8a_settings_page_by_role() -> R<()> {
     assert_eq!(status, StatusCode::OK);
     assert!(get(&app, "/admin", &admin).await?.1.contains(r#"href="/admin/settings#"#), "lien dans les réglages");
     let field = r#"name="auto_resolve_hours" value="168" min="24" max="8760""#;
-    assert!(html.contains(field) && html.contains("Conseillé : 720."), "{html}");
+    assert!(
+        html.contains(field) && html.contains("Maximum 8760. Conseillé : jamais.") && html.contains("Conseillé : 365."),
+        "{html}"
+    );
     assert!(html.contains("Seul un propriétaire") && !html.contains(r#"class="button-neutral">Voir"#), "{html}");
-    assert_eq!(html.matches(" disabled placeholder=").count(), 3);
+    assert_eq!(html.matches(" disabled placeholder=").count(), 8);
     assert_eq!(get(&app, &lasting, &admin).await?.0, StatusCode::NOT_FOUND);
     assert_eq!(post(&app, LASTING, &admin, body, true).await?.0, StatusCode::NOT_FOUND);
     let (_, owner) = account(&pool, "o@example.org", "owner", Some(4)).await?;
@@ -250,23 +255,43 @@ async fn ac_p2_t8a_lasting_confirmed_with_the_key() -> R<()> {
     .execute(&pool)
     .await?;
     let (status, html) =
-        get(&app, &format!("{LASTING}?auto_close_hours=720&raw_days=&sent_file_days=365"), &owner).await?;
+        get(&app, &format!("{LASTING}?auto_close_hours=720&raw_days=&sent_file_days=365{KEPT}"), &owner).await?;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("<td>jamais</td><td>720 heures</td><td>3</td>"), "{html}");
     assert!(html.contains("<td>jamais</td><td>jamais</td><td>0</td>"), "{html}");
     assert!(html.contains("<td>jamais</td><td>365 jours</td><td>1</td>"), "{html}");
     assert!(html.contains(r#"data-purpose="sensitive_settings""#) && !html.contains("ne se ferment pas"), "{html}");
-    let html = get(&app, &format!("{LASTING}?auto_close_hours=&raw_days=90&sent_file_days=365"), &owner).await?.1;
+    let html = get(&app, &format!("{LASTING}?auto_close_hours=&raw_days=90&sent_file_days=365{KEPT}"), &owner).await?.1;
     assert!(html.contains("<td>jamais</td><td>90 jours</td><td>2</td>"), "{html}");
     assert!(html.contains("les demandes ne se ferment pas"), "{html}");
     // Un jour de plus que l'âge du plus vieux : rien n'est touché.
-    let html = get(&app, &format!("{LASTING}?auto_close_hours=&raw_days=92&sent_file_days=367"), &owner).await?.1;
+    let html = get(&app, &format!("{LASTING}?auto_close_hours=&raw_days=92&sent_file_days=367{KEPT}"), &owner).await?.1;
     assert!(html.contains("<td>92 jours</td><td>0</td>") && html.contains("<td>367 jours</td><td>0</td>"), "{html}");
+    // P2-T40b : les autres durées aussi, avant et après, et ce qui partirait.
+    sqlx::query("UPDATE messages SET created_at = to_timestamp($1 / 1000000) - interval '40 days'")
+        .bind(NOW)
+        .execute(&pool)
+        .await?;
+    let files: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM attachments WHERE purged_at IS NULL").fetch_one(&pool).await?;
+    assert!(files > 0);
+    let shorter = KEPT.replace("file_days=90", "file_days=39").replace("months=24", "months=1");
+    let html = get(&app, &format!("{LASTING}?auto_close_hours=&raw_days=&sent_file_days={shorter}"), &owner).await?.1;
+    assert!(html.contains(&format!("<td>90 jours</td><td>39 jours</td><td>{files}</td>")), "{html}");
+    assert!(html.contains("<td>24 mois</td><td>1 mois</td><td>0</td>"), "{html}");
+    let (status, html) = get(
+        &app,
+        &format!("{LASTING}?auto_close_hours=&raw_days=&sent_file_days={}", KEPT.replace("=180", "=")),
+        &owner,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("Valeur hors des limites : Supprimer un avis"), "{html}");
     // « Jamais » partout, jamais enregistré : à confirmer aussi, et rien à signaler sur la clôture.
-    let html = get(&app, &format!("{LASTING}?auto_close_hours=&raw_days=&sent_file_days="), &owner).await?.1;
+    let html = get(&app, &format!("{LASTING}?auto_close_hours=&raw_days=&sent_file_days={KEPT}"), &owner).await?.1;
     assert!(html.contains(r#"data-purpose="sensitive_settings""#) && !html.contains("ne se ferment pas"), "{html}");
     let (status, html) =
-        get(&app, &format!("{LASTING}?auto_close_hours=720&raw_days=5&sent_file_days="), &owner).await?;
+        get(&app, &format!("{LASTING}?auto_close_hours=720&raw_days=5&sent_file_days={KEPT}"), &owner).await?;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(
         html.contains("Valeur hors des limites : Supprimer la copie brute") && html.contains(r#"value="5""#),
@@ -275,7 +300,9 @@ async fn ac_p2_t8a_lasting_confirmed_with_the_key() -> R<()> {
     assert_eq!(versions(&pool).await?, (0, 0), "rien n'est enregistré avant la confirmation");
 
     let body = |version: i64, raw: u32| {
-        format!(r#"{{"version":{version},"auto_close_hours":720,"raw_days":{raw},"sent_file_days":365}}"#)
+        format!(
+            r#"{{"version":{version},"auto_close_hours":720,"raw_days":{raw},"sent_file_days":365,"received_file_days":60,"bot_list_email_months":12,"bot_list_settled_months":13,"bot_report_days":30,"article_feedback_days":31}}"#
+        )
     };
     let save = async |body: String, token| Ok::<_, Box<dyn Error>>(post(&app, LASTING, &owner, &body, token).await?.0);
     let confirmed = || reauthenticated(&pool, "o@example.org", ReauthPurpose::SensitiveSettings);
@@ -288,9 +315,19 @@ async fn ac_p2_t8a_lasting_confirmed_with_the_key() -> R<()> {
     assert_eq!(save(body(0, 0), true).await?, StatusCode::NO_CONTENT);
     assert_eq!(save(body(1, 0), true).await?, StatusCode::UNAUTHORIZED, "usage unique");
     assert_eq!(versions(&pool).await?, (0, 1));
+    // P2-T40b : chaque durée à sa place.
+    let kept: (i32, i32, i32, i32, i32) = sqlx::query_as(
+        "SELECT received_file_days, bot_list_email_months, bot_list_settled_months, bot_report_days, article_feedback_days
+         FROM service_settings",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(kept, (60, 12, 13, 30, 31));
     let html = get(&app, "/admin/settings?saved=1", &owner).await?.1;
     assert!(html.contains("Réglages enregistrés.") && html.contains(r#"value="720""#), "{html}");
-    let html = get(&app, &format!("{LASTING}?auto_close_hours=720&raw_days=&sent_file_days=365"), &owner).await?.1;
+    let same = "&received_file_days=60&bot_list_email_months=12&bot_list_settled_months=13&bot_report_days=30&article_feedback_days=31";
+    let html =
+        get(&app, &format!("{LASTING}?auto_close_hours=720&raw_days=&sent_file_days=365{same}"), &owner).await?.1;
     assert!(html.contains("Aucun changement"), "{html}");
     Ok(())
 }
@@ -969,5 +1006,253 @@ async fn ac_p5_t17_locked_account_and_wrong_values() -> R<()> {
     assert_eq!(post(&app, BOT, &owner, &body, true).await?.0, StatusCode::INTERNAL_SERVER_ERROR);
     let cancelled = post(&app, &format!("{BOT}/cancel"), &owner, "bot_version=0", false).await?;
     assert_eq!(cancelled.0, StatusCode::INTERNAL_SERVER_ERROR);
+    Ok(())
+}
+
+const REMINDERS: &str = "/admin/settings/reminders";
+
+fn reminders(version: i64, soon: &str, article: &str, answer: &str, late: &str) -> String {
+    format!(
+        "reminders_version={version}&sla_soon_hours={soon}&article_review_days={article}&answer_review_days={answer}\
+         &translation_late_days={late}&notice_keep_hours="
+    )
+}
+
+/// P2-T40a : seuil « bientôt en retard » et rappels de relecture. Droit du quotidien (D17), bornes dites, page périmée
+/// refusée, journal, et les écrans suivent sans redémarrer.
+#[tokio::test]
+async fn ac_p2_t40_reminders_saved_or_explained() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, agent) = account(&pool, "g@example.org", "agent", Some(2)).await?;
+    assert_eq!(
+        post(&app, REMINDERS, &agent, &reminders(0, "4", "30", "30", "1"), false).await?.0,
+        StatusCode::NOT_FOUND
+    );
+    let (_, admin) = account(&pool, "a@example.org", "admin", Some(1)).await?;
+    // Une demande de 14 h, première réponse attendue à 24 h ; un article relu il y a 100 jours.
+    sqlx::query(
+        "WITH c AS (INSERT INTO contacts DEFAULT VALUES RETURNING id)
+         INSERT INTO conversations (contact_id, channel, status, created_at, status_since)
+         SELECT id, 'email', 'open', t, t FROM c, (SELECT to_timestamp($1 / 1000000) - interval '14 hours' AS t) AS at",
+    )
+    .bind(NOW)
+    .execute(&pool)
+    .await?;
+    sqlx::raw_sql(
+        "INSERT INTO kb_collections (slug, titles) VALUES ('compte', '{\"fr\":\"Compte\"}');
+         INSERT INTO articles (id, collection_id, translation_group, locale, slug, title, body_md, author_id, updated_at)
+           SELECT '0193b5f0-0000-7000-8000-0000000000a1', c.id, '0193b5f0-0000-7000-8000-0000000000a1', 'fr', 'acces',
+                  'Mon accès', 'x', a.id, now() FROM kb_collections c, agents a WHERE a.role = 'admin';
+         INSERT INTO article_versions (article_id, number, title, body_md, author_id, created_at)
+           SELECT id, 1, title, body_md, author_id, now() FROM articles;",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "UPDATE articles SET status = 'published', live_version = 1,
+           last_reviewed_at = to_timestamp($1 / 1000000) - interval '100 days'",
+    )
+    .bind(NOW)
+    .execute(&pool)
+    .await?;
+    let soon = async || {
+        Ok::<_, Box<dyn Error>>(get(&app, "/inbox?view=unassigned", &admin).await?.1.contains("mark mark-soon"))
+    };
+    let due = async || Ok::<_, Box<dyn Error>>(get(&app, "/kb", &admin).await?.1);
+    assert!(!soon().await? && !due().await?.contains("À relire"), "4 heures et 182 jours sans réglage");
+    let html = get(&app, PAGE, &admin).await?.1;
+    for field in [
+        r#"name="sla_soon_hours" value="4" min="1" max="168""#,
+        r#"name="article_review_days" value="182" min="30" max="1096""#,
+        r#"name="answer_review_days" value="182" min="30" max="1096""#,
+        r#"name="translation_late_days" value="14" min="1" max="366""#,
+        r#"name="notice_keep_hours" value="" min="24" max="8760""#,
+    ] {
+        assert!(html.contains(field), "{field} : {html}");
+    }
+
+    let (status, html) = post(&app, REMINDERS, &admin, &reminders(0, "10", "100", "", "20"), false).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains(r#"role="status" class="fait">Réglages enregistrés."#), "{html}");
+    assert!(html.contains(r#"name="reminders_version" value="1""#) && html.contains(r#"value="10" min="1""#), "{html}");
+    assert!(html.contains(r#"name="answer_review_days" value="" min="30""#), "vide : jamais. {html}");
+    assert!(soon().await?, "il reste 10 heures : bientôt en retard");
+    let html = due().await?;
+    assert!(html.contains(">À relire<") && html.contains("1 article à relire") && html.contains("100 jours"), "{html}");
+    let html = get(&app, "/admin", &admin).await?.1;
+    for (name, state) in [
+        ("sla_soon_hours", "10 heures"),
+        ("article_review_days", "100 jours"),
+        ("answer_review_days", "jamais"),
+        ("translation_late_days", "20 jours"),
+    ] {
+        let (_, item) = html.split_once(&format!("/admin/settings#{name}\"")).ok_or(name)?;
+        let item = item.split("href=").next().unwrap_or_default();
+        assert!(item.contains(state), "{name} : {item}");
+    }
+    let (status, html) = post(&app, REMINDERS, &admin, &reminders(1, "10", "100", "", "20"), false).await?;
+    assert_eq!((status, html.contains("Aucun changement")), (StatusCode::OK, true));
+    let unseen = reminders(1, "9", "100", "", "20").replace("reminders_version=1&", "");
+    assert!(!unseen.contains("version"), "{unseen}");
+    let status = post(&app, REMINDERS, &admin, &unseen, false).await?.0;
+    assert_eq!(status, StatusCode::CONFLICT, "sans la version vue, rien n'est écrasé");
+    assert_eq!(post(&app, REMINDERS, &admin, &reminders(1, "10", "", "", "20"), false).await?.0, StatusCode::OK);
+    assert!(!due().await?.contains("À relire"), "jamais");
+
+    for (form, message, kept) in [
+        (reminders(2, "169", "100", "30", "20"), "Valeur hors des limites : Marquer", r#"value="169""#),
+        (reminders(2, "", "100", "30", "20"), "Valeur hors des limites : Marquer", r#"value="100""#),
+        (reminders(2, "10", "29", "30", "20"), "Valeur hors des limites : Relire un article", r#"value="29""#),
+        (reminders(2, "10", "30", "1097", "20"), "Valeur hors des limites : Relire une réponse", r#"value="1097""#),
+        (reminders(2, "10", "30", "30", "0"), "Valeur hors des limites : Signaler une traduction", r#"value="0""#),
+    ] {
+        let (status, html) = post(&app, REMINDERS, &admin, &form, false).await?;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{form}");
+        assert!(html.contains(message) && html.contains(kept), "{form} : {html}");
+        assert_eq!(html.matches(r#"aria-invalid="true""#).count(), 1, "le champ à corriger");
+        assert!(html.contains(r#"name="reminders_version" value="2""#), "{html}");
+    }
+    let (status, html) = post(&app, REMINDERS, &admin, &reminders(1, "5", "30", "30", "1"), false).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(html.contains("Un collègue a changé") && html.contains(r#"value="10" min="1""#), "{html}");
+    // Une saisie refusée sur une page périmée le reste une fois corrigée.
+    let html = post(&app, REMINDERS, &admin, &reminders(1, "0", "30", "30", "1"), false).await?.1;
+    assert!(html.contains(r#"name="reminders_version" value="1""#), "{html}");
+    // P2-T40a : l'abandon d'un avis en retard, jamais au départ, se lit et se règle au même endroit.
+    let keep = |hours: &str| format!("{}{hours}", reminders(2, "10", "", "", "20"));
+    let (status, html) = post(&app, REMINDERS, &admin, &keep("23"), false).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("Valeur hors des limites : Abandonner un avis"), "{html}");
+    assert!(html.contains("Maximum 8760. Conseillé : jamais."), "{html}");
+    assert_eq!(post(&app, REMINDERS, &admin, &keep("24"), false).await?.0, StatusCode::OK);
+    let html = get(&app, "/admin", &admin).await?.1;
+    let (_, item) = html.split_once("/admin/settings#notice_keep_hours\"").ok_or("sommaire")?;
+    assert!(item.split("href=").next().unwrap_or_default().contains("24 heures"), "{item}");
+    let changed: Vec<String> = sqlx::query_scalar(
+        "SELECT (details->>'setting') || ' ' || (details->>'from') || ' ' || (details->>'to') FROM audit.audit_log
+         WHERE action = 'settings.changed' ORDER BY seq",
+    )
+    .fetch_all(&pool)
+    .await?;
+    let first = [
+        "sla_soon_hours 4 10",
+        "article_review_days 182 100",
+        "answer_review_days 182 0",
+        "translation_late_days 14 20",
+    ];
+    assert_eq!(
+        changed,
+        first.into_iter().chain(["article_review_days 100 0", "notice_keep_hours 0 24"]).collect::<Vec<_>>()
+    );
+    assert_eq!(versions(&pool).await?, (0, 0), "les autres groupes ne bougent pas");
+    Ok(())
+}
+
+const PAUSES: &str = "/admin/settings/pauses";
+
+fn pauses(version: i64, [usual, second, third, fourth, fifth]: [&str; 5]) -> String {
+    format!(
+        "pauses_version={version}&pause_usual_hours={usual}&pause_2_hours={second}&pause_3_hours={third}\
+         &pause_4_hours={fourth}&pause_5_hours={fifth}"
+    )
+}
+
+/// P2-T40a : les durées de « Mettre en pause » se règlent avec le droit du quotidien (D17) ; la demande
+/// les propose sans redémarrer.
+#[tokio::test]
+async fn ac_p2_t40_pauses_saved_or_explained() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, agent) = account(&pool, "g@example.org", "agent", Some(2)).await?;
+    let form = pauses(0, ["48", "2", "", "72", "336"]);
+    assert_eq!(post(&app, PAUSES, &agent, &form, false).await?.0, StatusCode::NOT_FOUND);
+    let (_, admin) = account(&pool, "a@example.org", "admin", Some(1)).await?;
+    let number: i64 = sqlx::query_scalar(
+        "WITH c AS (INSERT INTO contacts DEFAULT VALUES RETURNING id)
+         INSERT INTO conversations (contact_id, channel, status, status_since)
+         SELECT id, 'email', 'open', now() FROM c RETURNING number",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let request = format!("/c/WS-{number}");
+    // Le menu « Mettre en pause », et le bouton de la touche z.
+    let menu = async || {
+        let html = get(&app, &request, &admin).await?.1;
+        let menu = html.split_once("snooze-menu").and_then(|(_, rest)| rest.split_once("</details>")).ok_or("menu")?.0;
+        let values = menu.split("value=\"snooze-").skip(1).filter_map(|v| Some(v.split_once('"')?.0.to_owned()));
+        let labels =
+            menu.split("<button").skip(1).filter_map(|b| Some(b.split_once('>')?.1.split_once('<')?.0.to_owned()));
+        let usual = menu.split_once("id=\"status-snooze\"").and_then(|(_, b)| b.split_once('>')?.1.split_once('<'));
+        let usual = usual.ok_or("touche z")?.0.to_owned();
+        assert!(menu.contains(&format!("title=\"Z : Mettre en pause pendant {usual}\"")), "{menu}");
+        Ok::<_, Box<dyn Error>>((values.collect::<Vec<_>>(), labels.collect::<Vec<_>>(), usual))
+    };
+    let (values, labels, usual) = menu().await?;
+    assert_eq!(values, ["1h", "4h", "24h", "72h", "168h"]);
+    assert_eq!(labels, ["1 heure", "4 heures", "1 jour", "3 jours", "1 semaine"]);
+    assert_eq!(usual, "1 jour");
+    let html = get(&app, PAGE, &admin).await?.1;
+    for (i, value) in ["24", "1", "4", "72", "168"].into_iter().enumerate() {
+        let name = if i == 0 { "usual".to_owned() } else { (i + 1).to_string() };
+        let field = format!(r#"name="pause_{name}_hours" value="{value}" min="1" max="2160""#);
+        assert!(html.contains(&field), "{field} : {html}");
+    }
+
+    let (status, html) = post(&app, PAUSES, &admin, &form, false).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains(r#"role="status" class="fait">Réglages enregistrés."#), "{html}");
+    assert!(html.contains(r#"name="pauses_version" value="1""#), "{html}");
+    assert!(html.contains(r#"name="pause_3_hours" value="" min="1""#), "vide : pas proposée. {html}");
+    let (values, labels, usual) = menu().await?;
+    assert_eq!(values, ["2h", "48h", "72h", "336h"]);
+    assert_eq!(labels, ["2 heures", "2 jours", "3 jours", "2 semaines"]);
+    assert_eq!(usual, "2 jours");
+    let html = get(&app, "/admin", &admin).await?.1;
+    let (_, item) = html.split_once("/admin/settings#pauses\"").ok_or("ligne des réglages")?;
+    let item = item.split("href=").next().unwrap_or_default();
+    assert!(item.contains("2 heures · 2 jours · 3 jours · 2 semaines"), "{item}");
+
+    let (status, html) = post(&app, PAUSES, &admin, &pauses(1, ["48", "2", "", "72", "336"]), false).await?;
+    assert_eq!((status, html.contains("Aucun changement")), (StatusCode::OK, true));
+    let unseen = pauses(1, ["5", "2", "", "72", "336"]).replace("pauses_version=1&", "");
+    assert_eq!(post(&app, PAUSES, &admin, &unseen, false).await?.0, StatusCode::CONFLICT);
+    for (values, message, kept) in [
+        (["", "2", "", "72", "336"], "Valeur hors des limites : Pause habituelle", r#"value="336""#),
+        (["48", "2161", "", "72", "336"], "Valeur hors des limites : Deuxième durée", r#"value="2161""#),
+    ] {
+        let (status, html) = post(&app, PAUSES, &admin, &pauses(1, values), false).await?;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(html.contains(message) && html.contains(kept), "{html}");
+        assert_eq!(html.matches(r#"aria-invalid="true""#).count(), 1, "le champ à corriger");
+        assert!(html.contains(r#"name="pauses_version" value="1""#), "{html}");
+    }
+    let (status, html) = post(&app, PAUSES, &admin, &pauses(0, ["5", "", "", "", ""]), false).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(html.contains("Un collègue a changé") && html.contains(r#"value="48" min="1""#), "{html}");
+    let html = post(&app, PAUSES, &admin, &pauses(0, ["0", "", "", "", ""]), false).await?.1;
+    assert!(html.contains(r#"name="pauses_version" value="0""#), "corrigée, elle reste périmée : {html}");
+    let changed: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit.audit_log WHERE details->>'setting' LIKE 'pause\\_%\\_hours'")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!((changed, versions(&pool).await?), (4, (0, 0)), "quatre durées changées, les autres groupes intacts");
+
+    // Les nombres s'accordent dans chaque langue.
+    let cases = [
+        ("en", 1, [1, 2, 3, 11, 100], "1 hour · 2 hours · 3 hours · 11 hours · 100 hours"),
+        ("en", 24, [1, 2, 3, 11, 90], "1 day · 2 days · 3 days · 11 days · 90 days"),
+        ("en", 168, [1, 2, 3, 11, 12], "1 week · 2 weeks · 3 weeks · 11 weeks · 12 weeks"),
+        ("ar", 1, [1, 2, 3, 11, 100], "ساعة واحدة · ساعتين · 3 ساعات · 11 ساعة · 100 ساعة"),
+        ("ar", 24, [1, 2, 3, 11, 90], "يوم واحد · يومين · 3 أيام · 11 يومًا · 90 يومًا"),
+        ("ar", 168, [1, 2, 3, 11, 12], "أسبوع واحد · أسبوعين · 3 أسابيع · 11 أسبوعًا · 12 أسبوعًا"),
+    ];
+    for (version, (language, unit, counts, expected)) in (1..).zip(cases) {
+        let hours = counts.map(|count: u32| (count * unit).to_string());
+        let form = pauses(version, hours.each_ref().map(String::as_str));
+        assert_eq!(post(&app, PAUSES, &admin, &form, false).await?.0, StatusCode::OK, "{language} {unit}");
+        let html = get(&app, "/admin", &format!("{admin}; __Host-waqf-lang={language}")).await?.1;
+        assert!(html.contains(expected), "{expected} : {html}");
+    }
     Ok(())
 }

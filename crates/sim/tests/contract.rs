@@ -992,7 +992,7 @@ mod memory {
     }
 
     /// Livraison de l'outbox comme `jobs::notices` : réservée quand elle est prête, rendue après un échec passager,
-    /// close après `OUTBOX_MAX_ATTEMPTS` essais ; une réservation balayée n'est plus notée.
+    /// jamais close pour cela (P2-T40a) ; une réservation balayée n'est plus notée.
     #[tokio::test]
     async fn ac_p2_t1_memory_outbox_delivery() -> TestResult {
         use domain::ports::SendFailure;
@@ -1014,13 +1014,13 @@ mod memory {
         repo.commit(Change { outbox: &[item("test:1"), item("test:2")], ..change(&resolve, now(0)?) }).await?;
         let delivery = |key: &str| repo.outbox().into_iter().find(|o| o.key == key).map(|o| o.delivery);
         let mut at = 0;
-        for attempt in 1..=domain::limits::OUTBOX_MAX_ATTEMPTS {
+        for attempt in 1..=domain::limits::OUTBOX_MAX_ATTEMPTS + 1 {
             let claim = repo.claim(OutboxKind::NotifyAgent, now(at)?)?.ok_or("rien de prêt")?;
-            assert_eq!((claim.key.as_str(), claim.attempts), ("test:1", attempt));
+            assert_eq!((claim.key.as_str(), claim.attempts), ("test:1", attempt.min(4)));
             assert!(repo.finish(&claim, Err(SendFailure::Transient { code: None }), now(at)?)?);
-            if attempt < domain::limits::OUTBOX_MAX_ATTEMPTS {
-                assert!(matches!(delivery("test:1"), Some(Delivery::Queued { attempts, .. }) if attempts == attempt));
-            }
+            assert!(
+                matches!(delivery("test:1"), Some(Delivery::Queued { attempts, .. }) if attempts == attempt.min(3))
+            );
             let next = repo.claim(OutboxKind::NotifyAgent, now(at)?)?;
             if attempt == 1 {
                 let late = next.ok_or("test:2 prête")?;
@@ -1032,7 +1032,6 @@ mod memory {
             }
             at += 3_600;
         }
-        assert_eq!(delivery("test:1"), Some(Delivery::Dead(DeadReason::Exhausted)));
         assert_eq!(delivery("test:2"), Some(Delivery::Dead(DeadReason::Unknown)));
         Ok(())
     }

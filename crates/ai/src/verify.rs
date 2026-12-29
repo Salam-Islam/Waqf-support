@@ -1,5 +1,4 @@
-//! Contrat de sortie du modèle et ses vérifications V1 à V12 (AI §4, P6-T5). Pur : ni réseau, ni base, ni horloge. Rien ne
-//! l'appelle encore en production.
+//! Contrat de sortie du modèle et ses vérifications V1 à V12 (AI §4, P6-T5). Pur : ni réseau, ni base, ni horloge.
 //!
 //! Le modèle rend un JSON strict ; ce module en fait une [`Outcome`] seulement si toutes les vérifications passent, sinon
 //! un [`Blocked`] qui dit laquelle a échoué, sans contenu. Un brouillon accepté reste une proposition à l'agent.
@@ -193,9 +192,7 @@ fn comparable(text: &str) -> String {
 }
 
 fn find<'a>(sources: &'a [SentSource], id: &str) -> Option<&'a SentSource> {
-    sources.iter().find(|source| match source.id {
-        SourceId::Response(one) => one.as_uuid().to_string().eq_ignore_ascii_case(id),
-    })
+    sources.iter().find(|source| source.id.to_string().eq_ignore_ascii_case(id))
 }
 
 /// V2 et V3 : au moins une citation, chaque source fournie, chaque extrait présent mot pour mot. Rend les sources citées

@@ -316,6 +316,27 @@ async fn ac_p1_t12_macro_actions_edited_on_page() -> R<()> {
         section.contains("value=\"me\" selected") && section.contains("value=\"snooze:86400\" selected"),
         "{section}"
     );
+    // P2-T40a : le choix suit les durées réglées ; celle que la réponse porte déjà reste choisie, à la fin s'il le faut.
+    let mut conn = pool.acquire().await?;
+    sqlx::raw_sql(
+        "UPDATE service_settings SET pauses_version = 9, pause_usual_hours = 48, pause_2_hours = 2, pause_3_hours = 0",
+    )
+    .execute(&mut *conn)
+    .await?;
+    let admin = signed_in(&app, &pool, "admin@example.org", "admin").await?;
+    assert_eq!(get(&app, "/admin", &admin).await?.0, StatusCode::OK, "la page des réglages relit la base");
+    let (_, html) = get(&app, &page, &owner).await?;
+    let section = html.split("id=\"macro-actions\"").nth(1).ok_or("section des actions")?;
+    let durations: Vec<&str> = section
+        .split("<option value=\"snooze:")
+        .skip(1)
+        .filter_map(|o| o.split_once("</option>").map(|(o, _)| o))
+        .collect();
+    let wanted = ["7200\">Mettre en pause pendant 2 heures", "172800\">Mettre en pause pendant 2 jours"];
+    assert_eq!(durations.get(..2), Some(&wanted[..]), "{durations:?}");
+    assert_eq!(durations.last(), Some(&"86400\" selected>Mettre en pause pendant 1 jour"), "{durations:?}");
+    assert_eq!(durations.len(), 5, "{durations:?}");
+    assert_eq!(post(&app, &target, &owner, &save, true).await?.0, StatusCode::OK, "elle s'enregistre encore");
     // Étiquette archivée et compte désactivé après l'enregistrement : toujours montrés, choisis et marqués
     // indisponibles ; les enregistrer de nouveau est refusé (422) au lieu de les effacer sans le dire.
     let gone = signed_in(&app, &pool, "nour@example.org", "agent").await?;
@@ -368,7 +389,7 @@ async fn ac_p1_t12_macro_actions_edited_on_page() -> R<()> {
     let (_, html) = get(&app, &page, &other).await?;
     assert!(!html.contains("id=\"macro-actions\""), "{html}");
     assert_eq!(post(&app, &target, &other, &save, true).await?.0, StatusCode::FORBIDDEN);
-    assert_eq!(actions(&pool, &id).await?, ["response.actions_changed", "response.actions_changed"]);
+    assert_eq!(actions(&pool, &id).await?, ["response.actions_changed"; 3]);
     Ok(())
 }
 

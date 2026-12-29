@@ -363,3 +363,126 @@ async fn ac_p1_t13a_bad_value_and_viewer_refused() -> R<()> {
     assert!(availability_journal(&pool).await?.is_empty());
     Ok(())
 }
+
+fn save_quiet(who: &Agent, body: &str) -> R<Request<Body>> {
+    let mut req = save(who, body)?;
+    *req.uri_mut() = "/preferences/schedule".parse()?;
+    req.headers_mut().insert(header::ACCEPT_LANGUAGE, "fr".parse()?);
+    Ok(req)
+}
+
+/// Heures calmes en base : début, fin, fuseau.
+async fn quiet(pool: &PgPool, email: &str) -> R<Option<(String, String, String)>> {
+    Ok(sqlx::query_as(
+        "SELECT quiet_from::text, quiet_until::text, quiet_zone FROM agents WHERE email = $1 AND quiet_zone IS NOT NULL",
+    )
+    .bind(email)
+    .fetch_optional(pool)
+    .await?)
+}
+
+/// P2-T12f2 : chacun choisit ses heures calmes, éteintes par défaut, et les retire d'une case.
+#[tokio::test]
+async fn ac_p2_t12_agent_chooses_quiet_hours() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    signed_in(&app, &pool, "b@example.org", "agent").await?;
+    let section = account(&app, &agent).await?;
+    assert!(
+        section.contains("name=\"quiet\" value=\"on\" aria-describedby=\"quiet-help\">"),
+        "éteintes par défaut : {section}"
+    );
+    assert!(section.contains("name=\"from\" value=\"22:00\"") && section.contains("name=\"until\" value=\"07:00\""));
+    assert!(!section.contains(" selected"), "aucun fuseau choisi à sa place");
+    assert!(section.contains("<option value=\"America/New_York\">America/New York</option>"));
+    let body = "quiet=on&from=21%3A30&until=06%3A15&zone=Africa%2FCasablanca";
+    let (status, _, said) = send(&app, save_quiet(&agent, body)?).await?;
+    assert_eq!((status, said.as_str()), (StatusCode::OK, "Horaires enregistrés."));
+    let stored = ("21:30:00".to_owned(), "06:15:00".to_owned(), "Africa/Casablanca".to_owned());
+    assert_eq!(quiet(&pool, "a@example.org").await?, Some(stored));
+    assert_eq!(quiet(&pool, "b@example.org").await?, None, "celles d'un collègue ne bougent pas");
+    let section = account(&app, &agent).await?;
+    assert!(section.contains("name=\"quiet\" value=\"on\" aria-describedby=\"quiet-help\" checked>"));
+    assert!(section.contains("name=\"from\" value=\"21:30\"") && section.contains("name=\"until\" value=\"06:15\""));
+    assert!(section.contains("<option value=\"Africa/Casablanca\" selected>"));
+    assert_eq!(section.matches(" selected").count(), 1);
+    // Case décochée : le reste ne compte pas.
+    let (status, _, said) = send(&app, save_quiet(&agent, "from=&until=x&zone=")?).await?;
+    assert_eq!((status, said == "Horaires enregistrés."), (StatusCode::OK, true), "{said}");
+    assert_eq!(quiet(&pool, "a@example.org").await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t12_bad_quiet_hours_refused_with_a_reason() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    for (body, reason) in [
+        ("quiet=on&from=&until=07%3A00&zone=UTC", "une heure de début"),
+        ("quiet=on&from=22%3A00&zone=UTC", "une heure de début"),
+        ("quiet=on&from=07%3A00&until=07%3A00&zone=UTC", "16 heures au plus"),
+        ("quiet=on&from=06%3A00&until=22%3A01&zone=UTC", "16 heures au plus"),
+        ("quiet=on&from=22%3A00&until=07%3A00&zone=", "fuseau horaire"),
+        ("quiet=on&from=22%3A00&until=07%3A00&zone=Europe%2FAtlantis", "fuseau horaire"),
+        ("digest=on&digest_at=&zone=UTC", "l'heure du résumé"),
+        ("digest=on&zone=UTC", "l'heure du résumé"),
+        ("digest=on&digest_at=08%3A00&zone=", "fuseau horaire"),
+        ("digest=on&digest_at=08%3A00&zone=Europe%2FAtlantis", "fuseau horaire"),
+    ] {
+        let (status, _, said) = send(&app, save_quiet(&agent, body)?).await?;
+        assert_eq!((status, said.contains(reason)), (StatusCode::UNPROCESSABLE_ENTITY, true), "{body} : {said}");
+    }
+    for body in
+        ["quiet=1", "digest=1", "agent_id=1", "from=22%3A00&from=22%3A00", "quiet=on&quiet=on", "digest=on&digest=on"]
+    {
+        assert_eq!(send(&app, save_quiet(&agent, body)?).await?.0, StatusCode::BAD_REQUEST, "{body}");
+    }
+    let mut forged = save_quiet(&agent, "")?;
+    forged.headers_mut().remove("HX-CSRF");
+    assert_eq!(send(&app, forged).await?.0, StatusCode::FORBIDDEN);
+    assert_eq!(quiet(&pool, "a@example.org").await?, None, "rien n'a été écrit");
+    let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
+    let night = "quiet=on&from=22%3A00&until=07%3A00&zone=UTC";
+    assert_eq!(send(&app, save_quiet(&viewer, night)?).await?.0, StatusCode::FORBIDDEN);
+    assert_eq!(quiet(&pool, "v@example.org").await?, None);
+    Ok(())
+}
+
+/// Résumé en base : heure, fuseau.
+async fn digest(pool: &PgPool, email: &str) -> R<Option<(String, String)>> {
+    let sql = "SELECT digest_at::text, digest_zone FROM agents WHERE email = $1 AND digest_zone IS NOT NULL";
+    Ok(sqlx::query_as(sql).bind(email).fetch_optional(pool).await?)
+}
+
+/// P2-T12d : chacun choisit son résumé quotidien, éteint par défaut, avec ou sans heures calmes, dans un seul fuseau.
+#[tokio::test]
+async fn ac_p2_t12_agent_chooses_a_daily_digest() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    signed_in(&app, &pool, "b@example.org", "agent").await?;
+    let section = account(&app, &agent).await?;
+    assert!(
+        section.contains("name=\"digest\" value=\"on\" aria-describedby=\"digest-help\">"),
+        "éteint par défaut : {section}"
+    );
+    assert!(section.contains("name=\"digest_at\" value=\"08:00\""));
+    let body = "from=22%3A00&until=07%3A00&digest=on&digest_at=17%3A45&zone=Asia%2FKolkata";
+    let (status, _, said) = send(&app, save_quiet(&agent, body)?).await?;
+    assert_eq!((status, said.as_str()), (StatusCode::OK, "Horaires enregistrés."));
+    assert_eq!(digest(&pool, "a@example.org").await?, Some(("17:45:00".to_owned(), "Asia/Kolkata".to_owned())));
+    assert_eq!(quiet(&pool, "a@example.org").await?, None, "case décochée : pas d'heures calmes");
+    assert_eq!(digest(&pool, "b@example.org").await?, None, "celui d'un collègue ne bouge pas");
+    let section = account(&app, &agent).await?;
+    assert!(
+        section.contains("name=\"digest\" value=\"on\" aria-describedby=\"digest-help\" checked>")
+            && section.contains("name=\"quiet\" value=\"on\" aria-describedby=\"quiet-help\">")
+    );
+    assert!(section.contains("name=\"digest_at\" value=\"17:45\""));
+    assert!(section.contains("<option value=\"Asia/Kolkata\" selected>"));
+    assert_eq!(send(&app, save_quiet(&agent, "from=&until=&digest_at=&zone=")?).await?.0, StatusCode::OK);
+    assert_eq!(digest(&pool, "a@example.org").await?, None);
+    Ok(())
+}

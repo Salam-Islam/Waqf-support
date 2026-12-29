@@ -306,3 +306,12 @@ fn ac_p1_t6_background_colour_value_checked() {
     }
     assert!(!cell(&"a".repeat(21)));
 }
+
+/// Un contrôle bidirectionnel écrit en entité n'existe qu'après l'analyse : retiré aussi (relecture de P1-T23c).
+#[test]
+fn ac_p1_t23_bidi_controls_written_as_entities_are_removed() {
+    let Sanitized::Clean { html, .. } = sanitize("<p title=\"&#x202E;t\">&#x202E;a&#8294;b&amp;#x202E;c</p>") else {
+        panic!("refusé")
+    };
+    assert_eq!(html.as_str(), "<p title=\"t\">ab&amp;#x202E;c</p>");
+}

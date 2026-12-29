@@ -11,6 +11,7 @@ use domain::bot::graph::{Answer, AnswerKind, BlockId};
 use domain::bot::list::{AdmittedEntry, EntryStatus, ListName};
 use domain::contact_form::{IdempotencyKey, ListRequest};
 use domain::note::NoteBody;
+use domain::service_settings::Kept;
 use domain::{AgentId, BotListId, ConversationNumber, EmailAddress, ListEntryId, Locale, Timestamp, limits};
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection, PgPool};
@@ -611,11 +612,11 @@ pub async fn exported(
     Ok(())
 }
 
-/// Efface l'email des entrées envoyées depuis plus de `BOT_LIST_EMAIL_KEEP`, puis les entrées faites ou écartées depuis plus de
-/// `BOT_LIST_SETTLED_KEEP`, au plus `ACCESS_PURGE_BATCH_MAX` de chaque ; rend leur nombre. Une entrée ouverte reste.
-pub async fn purge(pool: &PgPool, now: Timestamp) -> Result<u64, RepoError> {
+/// Efface l'email des entrées envoyées depuis plus longtemps que `kept` ne le permet, puis les entrées faites ou écartées depuis plus de
+/// la durée réglée, au plus `ACCESS_PURGE_BATCH_MAX` de chaque ; rend leur nombre. Une entrée ouverte reste.
+pub async fn purge(pool: &PgPool, kept: Kept, now: Timestamp) -> Result<u64, RepoError> {
     let mut gone = 0;
-    if let Ok(cutoff) = now.checked_sub(limits::BOT_LIST_EMAIL_KEEP) {
+    if let Ok(cutoff) = now.checked_sub(kept.list_email()) {
         let emails = sqlx::query(
             "DELETE FROM bot_list_answers WHERE (entry_id, rank) IN (
                SELECT a.entry_id, a.rank FROM bot_list_answers a JOIN bot_list_entries e ON e.id = a.entry_id
@@ -623,7 +624,7 @@ pub async fn purge(pool: &PgPool, now: Timestamp) -> Result<u64, RepoError> {
         );
         gone += limited(emails, pool, cutoff).await?;
     }
-    if let Ok(cutoff) = now.checked_sub(limits::BOT_LIST_SETTLED_KEEP) {
+    if let Ok(cutoff) = now.checked_sub(kept.list_settled()) {
         let entries = sqlx::query(
             "DELETE FROM bot_list_entries WHERE id IN (
                SELECT id FROM bot_list_entries WHERE status IN ('done', 'discarded')

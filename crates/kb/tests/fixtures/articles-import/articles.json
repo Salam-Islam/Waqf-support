@@ -1,0 +1,90 @@
+{
+ "format": 1,
+ "collections": [
+  {
+   "slug": "premiers-pas",
+   "titles": [
+    {
+     "lang": "fr",
+     "title": "Premiers pas"
+    },
+    {
+     "lang": "ar",
+     "title": "الخطوات الأولى"
+    },
+    {
+     "lang": "en",
+     "title": "First steps"
+    }
+   ]
+  },
+  {
+   "slug": "ecrans",
+   "titles": [
+    {
+     "lang": "fr",
+     "title": "Écrans"
+    }
+   ]
+  }
+ ],
+ "articles": [
+  {
+   "id": "1001",
+   "collection": "premiers-pas",
+   "origin": "fr",
+   "texts": [
+    {
+     "lang": "ar",
+     "slug": "creer-compte",
+     "title": "إنشاء حساب",
+     "body": "افتح الصفحة ثم [اضبط الشاشة](article:1002).\n\n![صفحة الإعدادات](images/reglages.png)"
+    },
+    {
+     "lang": "fr",
+     "slug": "creer-compte",
+     "title": "Créer un compte",
+     "body": "Ouvrez la page, puis [réglez l'écran](article:1002).\n\n![La page des réglages](images/reglages.png)\n\nVoir aussi [le site d'exemple](https://www.example.org/aide)."
+    },
+    {
+     "lang": "en",
+     "slug": "create-account",
+     "title": "Create an account",
+     "body": "Open the page, then [set up the screen](article:1002).\n\n![The settings page](images/reglages.png)"
+    }
+   ]
+  },
+  {
+   "id": "1002",
+   "collection": "ecrans",
+   "origin": "fr",
+   "texts": [
+    {
+     "lang": "fr",
+     "slug": "ecran-vide",
+     "title": "L'écran reste vide",
+     "body": "## Vérifier le câble\n\n![Un écran vide](images/ecran-vide.png)\n\nPuis [revenez au compte](article:1001).\n\n```\nimages/ecran-vide.png\n```"
+    },
+    {
+     "lang": "en",
+     "slug": "blank-screen",
+     "title": "The screen stays blank",
+     "body": "## Check the cable\n\n[![A blank screen](images/ecran-vide.png)](article:1001)"
+    }
+   ]
+  },
+  {
+   "id": "note-3",
+   "collection": "ecrans",
+   "origin": "en",
+   "texts": [
+    {
+     "lang": "en",
+     "slug": "dim-screen",
+     "title": "Dim the screen",
+     "body": "Choose **Brightness**. [Old page](http://www.example.org/old)"
+    }
+   ]
+  }
+ ]
+}

@@ -4,6 +4,7 @@ mod common;
 
 use common::{CHECK_VIOLATION, INSUFFICIENT_PRIVILEGE, as_role, sqlstate};
 use domain::authz::{CanEditSharedResponses, CanReply, can_edit_shared_responses, can_reply};
+use domain::pause::Pause;
 use domain::response::{AllowedLinks, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation};
 use domain::response_actions::MacroActions;
 use domain::rights::{Extra, Extras};
@@ -643,7 +644,7 @@ async fn ac_p1_t12_macro_actions_saved_and_checked() -> R {
     let read = responses::get(&mut conn, id).await?.actions;
     assert_eq!(read, wanted);
     assert_eq!(read.assign(), Some(MacroAssign::Agent(AgentId::parse(AGENT)?)));
-    assert_eq!(read.status(), Some(MacroStatus::Snooze { secs: 3_600 }));
+    assert_eq!(read.status(), Some(MacroStatus::Snooze(Pause::from_hours(1).ok_or("une heure")?)));
     // Refus : étiquette archivée, étiquette inconnue, agent inconnu ; un autre agent n'a pas le droit.
     let bad_tag = MacroActions::parse(&[archived], None, None)?;
     assert_eq!(
@@ -821,6 +822,27 @@ async fn ac_p1_t21_team_source_lang() -> R {
         assert_eq!(as_role(&mut conn, "app_rw", sql).await?, Some(INSUFFICIENT_PRIVILEGE.to_string()), "{sql}");
     }
     let bad = sqlx::query("UPDATE team_settings SET responses_source_lang = 'EN'").execute(&pool).await;
+    assert_eq!(sqlstate(bad)?.as_deref(), Some(CHECK_VIOLATION));
+    Ok(())
+}
+
+/// F-MACRO-3 : langue des demandes sans langue connue, anglais au départ, journalisée quand elle change.
+#[tokio::test]
+async fn ac_p1_t22_team_unknown_lang() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let kb = kb(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    assert_eq!(responses::team_unknown_lang(&mut conn).await?, locale("en")?);
+    assert_eq!(responses::set_team_unknown_lang(&mut conn, &kb, &locale("ar")?).await?, Change::Changed);
+    assert_eq!(responses::team_unknown_lang(&mut conn).await?, locale("ar")?);
+    assert_eq!(responses::set_team_unknown_lang(&mut conn, &kb, &locale("ar")?).await?, Change::Unchanged);
+    let logged: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT actor_id::text FROM audit.audit_log WHERE action = 'responses.unknown_lang_changed' ORDER BY seq",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(logged, [Some(KB.to_owned())]);
+    let bad = sqlx::query("UPDATE team_settings SET responses_unknown_lang = 'EN'").execute(&pool).await;
     assert_eq!(sqlstate(bad)?.as_deref(), Some(CHECK_VIOLATION));
     Ok(())
 }

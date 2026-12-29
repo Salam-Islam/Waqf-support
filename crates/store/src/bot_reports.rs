@@ -1,6 +1,8 @@
 //! Signalements d'un texte du bot (P5-T5d, F-BOT-8, BOT §13, migration 0148) : envoyés par qui suit le bot (`CanFollowBot`, D8),
 //! traités par qui le modifie (`CanEditBot`, D10). L'audit garde le bloc, le motif et la suite, jamais le commentaire.
 
+use std::time::Duration;
+
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditTarget, AuditValue};
 use domain::authz::{CanEditBot, CanFollowBot};
 use domain::bot::graph::BlockId;
@@ -218,10 +220,10 @@ async fn read(
     rows.into_iter().map(|row| row.read().ok_or(RepoError::Corrupt)).collect()
 }
 
-/// Supprime les signalements traités depuis plus de `BOT_REPORT_SETTLED_KEEP`, au plus `ACCESS_PURGE_BATCH_MAX` ; rend leur
+/// Supprime les signalements traités depuis plus de `keep`, au plus `ACCESS_PURGE_BATCH_MAX` ; rend leur
 /// nombre. Un signalement ouvert reste.
-pub async fn purge(pool: &PgPool, now: Timestamp) -> Result<u64, RepoError> {
-    let Ok(cutoff) = now.checked_sub(limits::BOT_REPORT_SETTLED_KEEP) else { return Ok(0) };
+pub async fn purge(pool: &PgPool, keep: Duration, now: Timestamp) -> Result<u64, RepoError> {
+    let Ok(cutoff) = now.checked_sub(keep) else { return Ok(0) };
     let done = sqlx::query(
         "DELETE FROM bot_reports WHERE id IN (
            SELECT id FROM bot_reports WHERE outcome IS NOT NULL

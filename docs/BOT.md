@@ -149,8 +149,8 @@ ordinaire : son dernier texte enregistré sert tout de suite. Le contrat que la 
 | `bot_versions` | Une ligne par mise en ligne : numéro, origine, langues servies, graphe avec **copie des textes**, empreinte du contenu, note, date, auteur, accord éventuel | Ajout seul pour le rôle SQL de l'application, sauf le caviardage d'une version qui n'est plus désignée (droits SQL et déclencheur, migration 0140) |
 | `bot_live` | Une seule ligne : version désignée, indicateur d'arrêt, auteur, date et motif du dernier arrêt (motif ajouté en P5-T3b) | Au plus une version en ligne. État initial : aucune version, bot arrêté |
 | `bot_approvals` | Dernier accord de chaque approbateur : empreinte approuvée, date (migration 0135) | Un accord vaut pour une empreinte, 7 jours au plus ; vidée à chaque nouvelle version |
-| `bot_reports` | Signalements : bloc, version lue, motif (liste fermée), commentaire facultatif, auteur, suite donnée (migration 0148, `store::bot_reports`) | Le commentaire n'entre ni dans l'audit ni dans les journaux ; 200 ouverts au plus, dont 50 par personne ; supprimé un an après la suite donnée |
-| `bot_reviews` | Revues mensuelles closes | |
+| `bot_reports` | Signalements : bloc, version lue, motif (liste fermée), commentaire facultatif, auteur, suite donnée (migration 0148, `store::bot_reports`) | Le commentaire n'entre ni dans l'audit ni dans les journaux ; 200 ouverts au plus, dont 50 par personne ; supprimé après la durée réglée (366 jours après la suite donnée, sans réglage) |
+| `bot_reviews` | Revues faites : qui et quand (migration 0160, `store::bot_reviews`) | Ajout seul ; une par heure au plus |
 | `conversations` | Dernier bloc et version suivie (`bot_from`, `bot_version`, migration 0141 ; remplacent `bot_path`) ; `bot_answers_lost` : une réponse n'a pas pu être lue (0142) | Écrits à la création, jamais modifiés |
 | `bot_lists`, `bot_list_entries`, `bot_list_answers` | Listes sans demande, leurs entrées et les réponses des visiteurs (migration 0145, §17) | Une liste s'archive ; une entrée se supprime ; une réponse ne se modifie pas |
 | `bot_version_images` | Images que montre chaque version (migration 0143, §17) | Écrites avec la version, retirées à son caviardage seulement |
@@ -370,6 +370,14 @@ sécurité de ces gestes (clé d'accès liée au contenu, blocage du compte, deu
   avant la mise en ligne fait aussi repartir les chiffres (son annulation n'est pas au journal ; les compteurs restent en base) ; comparer
   4 et 13 semaines, deux lundis ou deux écrans voisins peut laisser deviner un petit nombre. Il ne dit rien d'une personne : ces
   compteurs n'ont ni identifiant, ni jour affiché.
+- **Existe** (P5-T8b5) : les mêmes nombres là où l'on travaille, sur quatre semaines et masqués pareil. Couche « Chiffres » du dessin (§17) et
+  liste des parcours : visites commencées dans chacun, et combien de ses écrans sont à regarder. Un bloc en préparation garde son numéro, donc
+  ses visites, sauf après un import (`bot::figures::numbered_as_draft`) : l'écran le dit. Le petit nombre d'un parcours masque aussi le plus
+  petit des autres. Un parcours jamais mis en ligne ne dit rien. Une panne des chiffres, ou plus de 2 secondes d'attente,
+  ne cache ni le dessin (qui le dit) ni la liste.
+- **Existe** (P5-T8b4) : ces tableaux s'exportent en CSV (`/bot/figures/csv`), par semaine ou par écran (avec le numéro du bloc), pour qui suit le bot (D8). Les cases sont
+  celles de la page, déjà masquées ; la colonne « Remarque » marque les chiffres douteux. Chaque export écrit une ligne d'audit (qui, quel
+  tableau, quelle période, aucun chiffre) et compte dans la limite horaire des exports de chiffres de l'équipe. Rien à exporter : pas de fichier.
 - L'identifiant numérique demandé au visiteur ne vit que dans la demande créée.
 - Aucun texte du bot, aucune note, aucune saisie n'entre dans les journaux, l'audit, les messages d'erreur publics ni les emails : seulement des
   numéros et des codes.
@@ -457,10 +465,13 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
   le modifie (D10) : corrigé, déjà à jour, déjà signalé, voulu ainsi ; la suite est définitive, et son auteur la lit 30 jours. La version
   lue s'ouvre d'ici. Puis ce que le bot en préparation demande, vide si rien n'attend : ce qu'une mise en ligne changerait, les articles
   dont la carte ne s'affiche pas en ce moment (pas en ligne, hors période, centre d'aide éteint ; avec les langues), les traductions qui ne suivent plus l'original (la plus ancienne en tête, marquée
-  au-delà de 14 jours) et les réponses non vérifiées depuis six mois (183 jours).
-  Une réponse réservée aux agents ou archivée n'entre dans aucune de ces listes. Un texte de la bibliothèque qui ne se lit plus est dit, jamais compté « à jour ». **Prévu** (P5-T8b3) : thèmes souvent transmis à
-  l'équipe. Close par « Revue faite » ; sinon rappel à 7 puis 14 jours. Signale une seule personne
-  ayant mis en ligne en 90 jours, ou moins de deux administrateurs actifs.
+  au-delà de 14 jours) et les réponses non vérifiées depuis six mois (182 jours). Les deux délais se règlent dans « Délais et
+  conservation » (P2-T40a, D17).
+  Une réponse réservée aux agents ou archivée n'entre dans aucune de ces listes. Un texte de la bibliothèque qui ne se lit plus est dit, jamais compté « à jour ». **Existe** (P5-T8b3a) : les écrans à
+  regarder, ceux de la page des chiffres sur quatre semaines (§11), sauf un chiffre douteux. **Existe** (P5-T8b3b, `bot::review`,
+  `store::bot_reviews`) : la revue du bot, en bas de la page. Qui modifie le bot (D10) la dit faite ; qui le suit lit la dernière et la prochaine. L'organisation
+  règle l'intervalle (30 jours sans choix, de 7 à 366, ou jamais). Sans revue encore, le délai court depuis la première mise en ligne. À 7 puis 14 jours de retard, la page et le menu de l'éditeur le rappellent. Une
+  deuxième « Revue faite » dans l'heure ne compte pas. Une petite équipe n'est pas rappelée à l'ordre sur son nombre de personnes (ADR 0028).
 - **Vocabulaire** : thème, sujet, réponse, changement en attente, version en ligne, mettre en ligne, clé d'accès. Les mots « nœud », « arbre »,
   « orphelin », « brouillon », « fiche » et les noms techniques des rôles n'apparaissent pas à l'écran (un test le vérifie). Messages en phrases
   complètes qui nomment le sujet, disent la règle et proposent une action ; jamais « OK », « Oui », « Non » ni « erreur » seule ; pluriels
@@ -692,7 +703,7 @@ Pour ce qui n'attend pas de réponse : une idée, une traduction à corriger, un
   le formulaire. Un renvoi ne crée qu'une entrée.
 - La liste grandit sans fin, par pages. Effacer ou exporter une fiche cherche aussi ses entrées par email et prend toutes leurs réponses.
   Une personne sans fiche, qui n'a que rempli une liste, se cherche dans l'écran **Listes** (lot c), avant toute mise en ligne du bloc.
-  Sinon l'email s'efface 24 mois après l'envoi, une entrée faite ou écartée 36 mois après ce geste ; une idée ouverte reste. Un administrateur peut
+  Sinon l'email s'efface 24 mois après l'envoi, une entrée faite ou écartée 36 mois après ce geste (durées réglables, 1 à 120 mois, « Délais et conservation », D20, P2-T40b) ; une idée ouverte reste. Un administrateur peut
   chercher un nom dans les textes pour répondre à une demande d'effacement.
   La politique de confidentialité le dit (P5-T16c4), comme les réponses au bot jointes à une demande.
 - Droits : D2 pour lire et traiter, le droit de modifier le bot pour créer ou archiver une liste.
@@ -700,7 +711,7 @@ Pour ce qui n'attend pas de réponse : une idée, une traduction à corriger, un
   suppression, effacement, conservation, exports. Un doublon suit l'état de l'entrée gardée ; sorti de dessous, ou l'entrée gardée supprimée, il
   redevient une entrée. Une page périmée est refusée, pour l'état, la note, un rangement ou une suppression. Tout geste s'inscrit à l'audit, avec le
   nombre d'entrées changées, sans nom de liste ni texte. 200 listes en tout, archivées
-  comprises ; une liste archivée garde ses entrées, et son nom redevient libre. 24 et 36 mois se comptent 731 et 1 096 jours.
+  comprises ; une liste archivée garde ses entrées, et son nom redevient libre. Un mois se compte en jours pleins, arrondi vers le haut : 24 et 36 mois font 731 et 1 096 jours.
 - **Existe** (P5-T16b, `BlockKind::List`, `domain::bot::graph::joined`, `store::bot_lists::send`, `web::bot_entry`) : le bloc et l'envoi. Le bloc
   finit le chemin : la page montre ce qui partira, chaque réponse avec « Retirer », dit à quoi cela sert, puis remercie ; le remerciement peut
   citer une réponse. « Écrire à l'équipe » et « Retour au début » restent là, avant et après l'envoi. Sans script, ou en démonstration, rien ne
@@ -862,11 +873,12 @@ autorisés se remplit avant l'import.
   conseils ; en tête de page, le compte et la liste des blocs à corriger, chacun menant à son bloc. Langues vérifiées : celles de la version
   désignée, ou français, arabe et anglais avant la première. Si un texte cité de la bibliothèque ne se lit plus, la page dit qu'elle ne sait pas.
   Le poids de la page publique, lui, n'est vérifié qu'à la relecture (`/bot/review`).
-- **Couches** : « Montrer : Textes, Traductions, Changements » ajoute une ligne à chaque bloc. **Existe** (P5-T11d2), pour les changements en
+- **Couches** : « Montrer : Textes, Traductions, Changements, Chiffres » ajoute une ligne à chaque bloc. **Existe** (P5-T11d2), pour les changements en
   attente. « Traductions » : dans quelles langues vérifiées un texte du bloc manque, ou ne suit plus l'original (réponses de la bibliothèque), et
   le compte en tête de page. « Changements » : ce qu'une mise en ligne changerait depuis la version désignée, réponses de la bibliothèque
   comprises ; le détail est dans le panneau du bloc, et ce qu'aucun bloc ne montre (langues, parcours, blocs retirés) en tête de page.
-  **Prévu** : « Chiffres » (P5-T8b5) ; la page `/bot/figures` les montre déjà en courbes, en schéma et en tableaux.
+  « Chiffres ». **Existe** (P5-T8b5, `web::bot_figures`), pour la version en ligne et pour les changements en attente : les visites de chaque
+  écran sur les quatre dernières semaines entières, et ce qu'en perdent les écrans « à regarder » (§11) ; le détail est dans le panneau du bloc.
 - **Aperçu** : le rendu du bouton public, demandé au serveur après chaque geste, dans un cadre isolé ; langue au choix, bloc affiché teinté sur la
   page, « Recommencer ». Il ne crée ni demande ni chiffre. À la fin, il montre ce que l'équipe reçoit. **Existe** (P5-T5b) : le cadre à côté du
   dessin ou de la liste (le panneau du bloc choisi passe devant ; troisième vue sous 960 px), la langue, « Retour au début » ; un texte manquant nomme le bloc à compléter. Rechargé après chaque geste (P5-T7a), au même écran ; il va à l'écran du bloc choisi, et le dessin marque les blocs de l'écran montré (P5-T7j). **Prévu** :

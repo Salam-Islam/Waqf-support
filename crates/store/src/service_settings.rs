@@ -5,13 +5,20 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditValue};
 use domain::authz::{CanChangeSensitiveSettings, CanChangeSettings};
+use domain::bot::review::ReviewEvery;
+use domain::notice::Notice;
 use domain::organisation::{Organisation, Typed};
+use domain::outgoing::{Chosen, Ground, Outgoing, Sending};
+use domain::pause::Pauses;
 use domain::public_site::{FormSettings, FormState, HelpCenter};
 use domain::routing::Routing;
-use domain::service_settings::{Everyday, Field, Lasting, ServiceSettings};
+use domain::service_settings::{
+    AI_DRAFTS, AiDrafts, BOT_REVIEW, Everyday, Field, Lasting, Reminders, ServiceSettings, SessionRule,
+};
 use domain::signature::Signatures;
+use domain::time_zone::TimeZone;
 use domain::tool_name::ToolName;
-use domain::{AgentId, EmailAddress, Timestamp};
+use domain::{AgentId, EmailAddress, Timestamp, limits};
 use sqlx::{Connection, PgConnection, PgExecutor, PgPool, Postgres, Transaction};
 
 use crate::audit::{self, AuditStoreError};
@@ -25,7 +32,7 @@ pub enum SaveError {
     Stale,
     #[error("ré-authentification manquante, expirée ou déjà utilisée")]
     Reauth,
-    /// Ouvrir au public est un geste du propriétaire (D20).
+    /// Ouvrir au public, ou envoyer plus d'emails, est un geste du propriétaire (D20).
     #[error("réservé au propriétaire")]
     OwnerOnly,
     /// Boîte inconnue, coupée ou en marche parallèle.
@@ -34,6 +41,11 @@ pub enum SaveError {
     /// Le formulaire ouvert mène à la politique que l'outil publie : l'un ne va pas sans l'autre.
     #[error("politique de confidentialité absente ou nécessaire")]
     Policy,
+    /// Le serveur garde l'envoi éteint, ou il lui manque un secret.
+    #[error("envoi verrouillé par le serveur")]
+    Locked,
+    #[error("fuseau horaire inconnu de la base")]
+    Zone,
     #[error(transparent)]
     Repo(#[from] RepoError),
     #[error(transparent)]
@@ -69,6 +81,10 @@ pub struct Loaded {
     pub settings: ServiceSettings,
     /// Renvoyées par la page, pour refuser un enregistrement périmé.
     pub versions: (i64, i64),
+    /// Celle des rappels (P2-T40a).
+    pub reminders_version: i64,
+    /// Celle des durées de pause (P2-T40a).
+    pub pauses_version: i64,
 }
 
 /// Ce que le public trouve (P2-T37a), et la version de chaque groupe. `None` : jamais enregistré, la configuration du
@@ -80,7 +96,7 @@ pub struct PublicSite {
     /// Partagé : sa liste de domaines peut être longue.
     pub form: Option<Arc<FormSettings>>,
     pub form_version: i64,
-    /// Base muette depuis le démarrage (`Live::hold_public`) : ce qui est enregistré n'est pas encore connu.
+    /// Base muette depuis le démarrage (`Live::hold`) : ce qui est enregistré n'est pas encore connu.
     pub unread: bool,
 }
 
@@ -93,6 +109,15 @@ pub struct ServerForm {
     pub our_policy: bool,
 }
 
+/// L'envoi en mémoire (P2-T37b).
+#[derive(Debug, Default)]
+struct Mail {
+    decided: Option<Chosen>,
+    version: i64,
+    /// Base muette au démarrage : rien ne part avant sa première lecture.
+    unread: bool,
+}
+
 /// Réglages en mémoire, partagés par les tâches et les écrans. `reload` les relit en base ; la tâche `echeances` le fait à
 /// chaque passage (une minute), un enregistrement les publie tout de suite.
 #[derive(Debug, Clone)]
@@ -103,6 +128,9 @@ pub struct Live {
     /// Le nom de l'outil et sa version.
     tool: Arc<RwLock<(ToolName, i64)>>,
     site: Arc<RwLock<PublicSite>>,
+    /// Ce que le serveur dit de l'envoi (P2-T37b) ; `None` : ce processus n'envoie rien.
+    ground: Option<Arc<Ground>>,
+    mail: Arc<RwLock<Mail>>,
 }
 
 impl Live {
@@ -110,9 +138,56 @@ impl Live {
     pub fn new(server: ServiceSettings) -> Self {
         Self {
             server,
-            current: Arc::new(RwLock::new(Loaded { settings: server, versions: (0, 0) })),
+            current: Arc::new(RwLock::new(Loaded {
+                settings: server,
+                versions: (0, 0),
+                reminders_version: 0,
+                pauses_version: 0,
+            })),
             tool: Arc::default(),
             site: Arc::default(),
+            ground: None,
+            mail: Arc::default(),
+        }
+    }
+
+    #[must_use]
+    pub fn with_ground(self, ground: Ground) -> Self {
+        Self { ground: Some(Arc::new(ground)), ..self }
+    }
+
+    #[must_use]
+    pub fn ground(&self) -> Option<&Ground> {
+        self.ground.as_deref()
+    }
+
+    /// L'envoi tel qu'enregistré, et sa version.
+    #[must_use]
+    pub fn decided(&self) -> (Option<Chosen>, i64) {
+        let mail = self.mail.read().unwrap_or_else(PoisonError::into_inner);
+        (mail.decided.clone(), mail.version)
+    }
+
+    /// Ce que l'outil envoie en ce moment ; rien tant que la base n'a pas été lue (`hold`).
+    #[must_use]
+    pub fn outgoing(&self) -> Outgoing {
+        match self.ground() {
+            Some(ground) if !self.is_held() => ground.in_force(self.decided().0.as_ref()),
+            _ => Outgoing::default(),
+        }
+    }
+
+    /// Les annonces à l'équipe et le contrôle des envois tournent-ils ? (`Ground::serves_team`)
+    #[must_use]
+    pub fn serves_team(&self) -> bool {
+        !self.is_held() && self.ground().is_some_and(|ground| ground.serves_team(self.decided().0.as_ref()))
+    }
+
+    /// Comme `publish`, pour l'envoi.
+    fn publish_mail(&self, decided: Option<Chosen>, version: i64) {
+        let mut current = self.mail.write().unwrap_or_else(PoisonError::into_inner);
+        if version >= current.version {
+            *current = Mail { decided, version, unread: false };
         }
     }
 
@@ -126,7 +201,8 @@ impl Live {
     /// Met `new` en service, sauf si la mémoire porte déjà une version plus récente (lecture finie après un enregistrement).
     pub fn publish(&self, new: Loaded) {
         let mut current = self.current.write().unwrap_or_else(PoisonError::into_inner);
-        if new.versions.0 >= current.versions.0 && new.versions.1 >= current.versions.1 {
+        let ordered = |read: &Loaded| [read.versions.0, read.versions.1, read.reminders_version, read.pauses_version];
+        if ordered(&new).iter().zip(ordered(&current)).all(|(new, current)| *new >= current) {
             *current = new;
         }
     }
@@ -151,9 +227,16 @@ impl Live {
         self.site.read().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
-    /// Au démarrage, base muette : rien ne s'ouvre au public avant la première lecture réussie.
-    pub fn hold_public(&self) {
+    /// Au démarrage, base muette : rien ne s'ouvre au public et rien ne part avant la première lecture réussie.
+    pub fn hold(&self) {
         self.site.write().unwrap_or_else(PoisonError::into_inner).unread = true;
+        self.mail.write().unwrap_or_else(PoisonError::into_inner).unread = true;
+    }
+
+    /// L'envoi attend encore sa première lecture.
+    #[must_use]
+    pub fn is_held(&self) -> bool {
+        self.mail.read().unwrap_or_else(PoisonError::into_inner).unread
     }
 
     /// Comme `publish`, groupe par groupe.
@@ -170,6 +253,8 @@ impl Live {
 
     /// Relit la base et met en service ce qu'elle porte.
     pub async fn reload(&self, pool: &PgPool) -> Result<Loaded, RepoError> {
+        let (decided, version) = decided(pool).await?;
+        self.publish_mail(decided, version);
         self.publish_site(public_site(&mut *pool.acquire().await?).await?);
         let (name, version) = tool_name(pool).await?;
         self.publish_tool(name, version);
@@ -212,8 +297,8 @@ pub async fn overview(db: impl PgExecutor<'_>) -> Result<Overview, RepoError> {
     Ok(Overview { routing, policy, signatures, people, rules, tags, catalogue })
 }
 
-/// Les deux groupes, en tableaux dans l'ordre de `FIELDS`, et leurs versions.
-type Row = (i64, Vec<Option<i32>>, i64, Vec<Option<i32>>);
+/// Les quatre groupes, en tableaux dans l'ordre de `FIELDS`, et leurs versions. Les deux derniers ont toujours une valeur.
+type Row = (i64, Vec<Option<i32>>, i64, Vec<Option<i32>>, i64, Vec<Option<i32>>, i64, Vec<Option<i32>>);
 
 /// Les réglages en vigueur : ceux de la base, sinon ceux du serveur.
 pub async fn load(db: impl PgExecutor<'_>, server: &ServiceSettings) -> Result<Loaded, RepoError> {
@@ -221,7 +306,10 @@ pub async fn load(db: impl PgExecutor<'_>, server: &ServiceSettings) -> Result<L
         "SELECT everyday_version, ARRAY[auto_resolve_hours, reply_cancel_secs, sla_low_first_hours,
                 sla_low_resolution_hours, sla_normal_first_hours, sla_normal_resolution_hours, sla_high_first_hours,
                 sla_high_resolution_hours, sla_urgent_first_hours, sla_urgent_resolution_hours],
-                lasting_version, ARRAY[auto_close_hours, raw_days, sent_file_days] FROM service_settings",
+                lasting_version, ARRAY[auto_close_hours, raw_days, sent_file_days, received_file_days, bot_list_email_months,
+                bot_list_settled_months, bot_report_days, article_feedback_days], reminders_version,
+                ARRAY[sla_soon_hours, article_review_days, answer_review_days, translation_late_days, notice_keep_hours], pauses_version,
+                ARRAY[pause_usual_hours, pause_2_hours, pause_3_hours, pause_4_hours, pause_5_hours] FROM service_settings",
     )
     .fetch_one(db)
     .await?;
@@ -234,7 +322,11 @@ async fn load_locked(tx: &mut Transaction<'_, Postgres>, server: &ServiceSetting
         "SELECT everyday_version, ARRAY[auto_resolve_hours, reply_cancel_secs, sla_low_first_hours,
                 sla_low_resolution_hours, sla_normal_first_hours, sla_normal_resolution_hours, sla_high_first_hours,
                 sla_high_resolution_hours, sla_urgent_first_hours, sla_urgent_resolution_hours],
-                lasting_version, ARRAY[auto_close_hours, raw_days, sent_file_days] FROM service_settings FOR UPDATE",
+                lasting_version, ARRAY[auto_close_hours, raw_days, sent_file_days, received_file_days, bot_list_email_months,
+                bot_list_settled_months, bot_report_days, article_feedback_days], reminders_version,
+                ARRAY[sla_soon_hours, article_review_days, answer_review_days, translation_late_days, notice_keep_hours], pauses_version,
+                ARRAY[pause_usual_hours, pause_2_hours, pause_3_hours, pause_4_hours, pause_5_hours] FROM service_settings
+         FOR UPDATE",
     )
     .fetch_one(&mut **tx)
     .await?;
@@ -242,7 +334,7 @@ async fn load_locked(tx: &mut Transaction<'_, Postgres>, server: &ServiceSetting
 }
 
 fn read(
-    (everyday_version, everyday, lasting_version, lasting): Row,
+    (everyday_version, everyday, lasting_version, lasting, reminders_version, reminders, pauses_version, pauses): Row,
     server: &ServiceSettings,
 ) -> Result<Loaded, RepoError> {
     let mut settings = *server;
@@ -254,7 +346,11 @@ fn read(
         let lasting = Lasting::from_values(values).map_err(|_| RepoError::Corrupt)?;
         settings = settings.with_lasting(lasting).map_err(|_| RepoError::Corrupt)?;
     }
-    Ok(Loaded { settings, versions: (everyday_version, lasting_version) })
+    let reminders = group(reminders)?.ok_or(RepoError::Corrupt)?;
+    settings.reminders = Reminders::from_values(reminders).map_err(|_| RepoError::Corrupt)?;
+    let pauses = group(pauses)?.ok_or(RepoError::Corrupt)?;
+    settings.pauses = Pauses::from_values(pauses).map_err(|_| RepoError::Corrupt)?;
+    Ok(Loaded { settings, versions: (everyday_version, lasting_version), reminders_version, pauses_version })
 }
 
 /// Un groupe entier, ou `None` s'il n'a jamais été enregistré.
@@ -302,12 +398,30 @@ pub async fn save_everyday(
     .await?;
     audit_changes(&mut tx, cap.agent(), &Everyday::FIELDS, seen == 0, &from, &to).await?;
     tx.commit().await?;
-    live.publish(Loaded { settings, versions: (version, old.versions.1) });
+    live.publish(Loaded { settings, versions: (version, old.versions.1), ..old });
     Ok(Saved::Changed)
 }
 
+/// Consomme la ré-authentification d'un propriétaire. Le compte est verrouillé : un propriétaire retiré entre-temps
+/// n'enregistre plus rien.
+async fn owner_confirmed(
+    tx: &mut Transaction<'_, Postgres>,
+    cap: &CanChangeSensitiveSettings,
+    reauth: SettingsReauth<'_>,
+    now: Timestamp,
+) -> Result<(), SaveError> {
+    if !sessions::consume_reauth(tx, reauth.session, cap.agent(), reauth.token, now).await? {
+        return Err(SaveError::Reauth);
+    }
+    let owner: bool = sqlx::query_scalar("SELECT role = 'owner' FROM agents WHERE id = $1::uuid")
+        .bind(cap.agent().to_string())
+        .fetch_one(&mut **tx)
+        .await?;
+    if owner { Ok(()) } else { Err(SaveError::Reauth) }
+}
+
 /// Enregistre ce qui ferme ou supprime pour toujours (D20) : comme `save_everyday`, avec la ré-authentification de
-/// l'agent, consommée dans la même transaction.
+/// l'agent, consommée dans la même transaction. La base recalcule l'échéance des pièces reçues (migration 0171).
 pub async fn save_lasting(
     conn: &mut PgConnection,
     cap: &CanChangeSensitiveSettings,
@@ -318,17 +432,7 @@ pub async fn save_lasting(
     now: Timestamp,
 ) -> Result<Saved, SaveError> {
     let mut tx = conn.begin().await?;
-    if !sessions::consume_reauth(&mut tx, reauth.session, cap.agent(), reauth.token, now).await? {
-        return Err(SaveError::Reauth);
-    }
-    // Le compte est verrouillé : un propriétaire retiré entre-temps n'enregistre plus rien.
-    let owner: bool = sqlx::query_scalar("SELECT role = 'owner' FROM agents WHERE id = $1::uuid")
-        .bind(cap.agent().to_string())
-        .fetch_one(&mut *tx)
-        .await?;
-    if !owner {
-        return Err(SaveError::Reauth);
-    }
+    owner_confirmed(&mut tx, cap, reauth, now).await?;
     let old = load_locked(&mut tx, &live.server).await?;
     if old.versions.1 != seen {
         return Err(SaveError::Stale);
@@ -342,7 +446,9 @@ pub async fn save_lasting(
     }
     let version: i64 = sqlx::query_scalar(
         "UPDATE service_settings SET lasting_version = lasting_version + 1, auto_close_hours = ($1::int[])[1],
-           raw_days = ($1::int[])[2], sent_file_days = ($1::int[])[3],
+           raw_days = ($1::int[])[2], sent_file_days = ($1::int[])[3], received_file_days = ($1::int[])[4],
+           bot_list_email_months = ($1::int[])[5], bot_list_settled_months = ($1::int[])[6],
+           bot_report_days = ($1::int[])[7], article_feedback_days = ($1::int[])[8],
            privacy_updated_at = to_timestamp($2::bigint / 1000000.0) RETURNING lasting_version",
     )
     .bind(ints(&to)?)
@@ -351,7 +457,71 @@ pub async fn save_lasting(
     .await?;
     audit_changes(&mut tx, cap.agent(), &Lasting::FIELDS, seen == 0, &from, &to).await?;
     tx.commit().await?;
-    live.publish(Loaded { settings, versions: (old.versions.0, version) });
+    live.publish(Loaded { settings, versions: (old.versions.0, version), ..old });
+    Ok(Saved::Changed)
+}
+
+/// Enregistre les rappels (P2-T40a, D17), si la page montrait encore la version en vigueur (`seen`).
+pub async fn save_reminders(
+    conn: &mut PgConnection,
+    cap: &CanChangeSettings,
+    live: &Live,
+    new: Reminders,
+    seen: i64,
+) -> Result<Saved, SaveError> {
+    let mut tx = conn.begin().await?;
+    let old = load_locked(&mut tx, &live.server).await?;
+    if old.reminders_version != seen {
+        return Err(SaveError::Stale);
+    }
+    let (from, to) = (old.settings.reminders.values(), new.values());
+    if from == to {
+        return Ok(Saved::Unchanged);
+    }
+    let reminders_version: i64 = sqlx::query_scalar(
+        "UPDATE service_settings SET reminders_version = reminders_version + 1, sla_soon_hours = ($1::int[])[1],
+           article_review_days = ($1::int[])[2], answer_review_days = ($1::int[])[3], translation_late_days = ($1::int[])[4],
+           notice_keep_hours = ($1::int[])[5]
+         RETURNING reminders_version",
+    )
+    .bind(ints(&to)?)
+    .fetch_one(&mut *tx)
+    .await?;
+    audit_changes(&mut tx, cap.agent(), &Reminders::FIELDS, false, &from, &to).await?;
+    tx.commit().await?;
+    live.publish(Loaded { settings: ServiceSettings { reminders: new, ..old.settings }, reminders_version, ..old });
+    Ok(Saved::Changed)
+}
+
+/// Enregistre les durées de pause (P2-T40a, D17), comme `save_reminders`.
+pub async fn save_pauses(
+    conn: &mut PgConnection,
+    cap: &CanChangeSettings,
+    live: &Live,
+    new: Pauses,
+    seen: i64,
+) -> Result<Saved, SaveError> {
+    let mut tx = conn.begin().await?;
+    let old = load_locked(&mut tx, &live.server).await?;
+    if old.pauses_version != seen {
+        return Err(SaveError::Stale);
+    }
+    let (from, to) = (old.settings.pauses.values(), new.values());
+    if from == to {
+        return Ok(Saved::Unchanged);
+    }
+    let pauses_version: i64 = sqlx::query_scalar(
+        "UPDATE service_settings SET pauses_version = pauses_version + 1, pause_usual_hours = ($1::int[])[1],
+           pause_2_hours = ($1::int[])[2], pause_3_hours = ($1::int[])[3], pause_4_hours = ($1::int[])[4],
+           pause_5_hours = ($1::int[])[5]
+         RETURNING pauses_version",
+    )
+    .bind(ints(&to)?)
+    .fetch_one(&mut *tx)
+    .await?;
+    audit_changes(&mut tx, cap.agent(), &Pauses::FIELDS, false, &from, &to).await?;
+    tx.commit().await?;
+    live.publish(Loaded { settings: ServiceSettings { pauses: new, ..old.settings }, pauses_version, ..old });
     Ok(Saved::Changed)
 }
 
@@ -454,6 +624,46 @@ pub async fn save_tool_name(
     append_change(&mut tx, cap.agent(), details).await?;
     tx.commit().await?;
     live.publish_tool(new, version);
+    Ok(Saved::Changed)
+}
+
+/// Le fuseau de l'organisation (P2-T40a) et la version de ce groupe.
+pub async fn time_zone(db: impl PgExecutor<'_>) -> Result<(TimeZone, i64), RepoError> {
+    let (zone, version): (String, i64) =
+        sqlx::query_as("SELECT time_zone, zone_version FROM service_settings").fetch_one(db).await?;
+    Ok((TimeZone::parse(&zone).map_err(|_| RepoError::Corrupt)?, version))
+}
+
+/// Enregistre le fuseau (quotidien, D17), comme `save_tool_name` : au journal, le nom du réglage seul. La base doit le connaître.
+pub async fn save_time_zone(
+    conn: &mut PgConnection,
+    cap: &CanChangeSettings,
+    new: &TimeZone,
+    seen: i64,
+) -> Result<Saved, SaveError> {
+    let mut tx = conn.begin().await?;
+    sqlx::query("SELECT 1 FROM service_settings FOR UPDATE").execute(&mut *tx).await?;
+    let (old, version) = time_zone(&mut *tx).await?;
+    if version != seen {
+        return Err(SaveError::Stale);
+    }
+    if old == *new {
+        return Ok(Saved::Unchanged);
+    }
+    let known = sqlx::query(
+        "UPDATE service_settings SET zone_version = zone_version + 1, time_zone = $1
+         WHERE EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = $1)",
+    )
+    .bind(new.as_str())
+    .execute(&mut *tx)
+    .await?;
+    if known.rows_affected() == 0 {
+        return Err(SaveError::Zone);
+    }
+    let mut details = AuditDetails::new();
+    details.insert(AuditCode::from_static("setting")?, AuditValue::Code(AuditCode::from_static("time_zone")?))?;
+    append_change(&mut tx, cap.agent(), details).await?;
+    tx.commit().await?;
     Ok(Saved::Changed)
 }
 
@@ -562,14 +772,13 @@ pub async fn save_contact_form(
     .bind(mailbox)
     .fetch_one(&mut *tx)
     .await?;
-    let word = |open| if open { "on" } else { "off" };
     let changed = [
         ("mailbox", old.state.mailbox() != new.state.mailbox()),
         ("sites", old.sites != new.sites),
         ("disposable", old.disposable != new.disposable),
     ];
     let changed: Vec<_> = changed.into_iter().filter(|(_, changed)| *changed).map(|(name, _)| name).collect();
-    let states = [word(old.state.is_open()), word(new.state.is_open())];
+    let states = [on_off(old.state.is_open()), on_off(new.state.is_open())];
     append_switch(&mut tx, cap.agent(), "contact_form", states, &changed).await?;
     tx.commit().await?;
     site.form = Some(Arc::new(new));
@@ -591,6 +800,107 @@ async fn form_mailbox(
     .fetch_optional(conn)
     .await?;
     Ok(id)
+}
+
+/// Ce qui est enregistré de l'envoi des emails (P2-T37b), et la version de ce groupe.
+async fn decided(db: impl PgExecutor<'_>) -> Result<(Option<Chosen>, i64), RepoError> {
+    let (sending, canary, origin, version): (Option<String>, bool, Option<String>, i64) =
+        sqlx::query_as("SELECT mail_sending, mail_canary, mail_origin, mail_version FROM service_settings")
+            .fetch_one(db)
+            .await?;
+    let sending = sending.map(|mode| Sending::parse(&mode).ok_or(RepoError::Corrupt)).transpose()?;
+    let outgoing = sending.map(|sending| Outgoing { sending, canary });
+    Ok((outgoing.zip(origin).map(|(outgoing, origin)| Chosen { outgoing, origin }), version))
+}
+
+/// Enregistre ce que l'outil envoie, si la page montrait encore la version en vigueur (`seen`), et le met en service. Envoyer
+/// plus demande le propriétaire (`owner`), y compris pour confirmer à une nouvelle adresse, même « rien » : les annonces à
+/// l'équipe partiraient. Sous un verrou, ce qui était choisi pour les personnes est gardé.
+pub async fn save_outgoing(
+    conn: &mut PgConnection,
+    (cap, owner): (&CanChangeSettings, Option<&CanChangeSensitiveSettings>),
+    live: &Live,
+    new: Outgoing,
+    seen: i64,
+) -> Result<Saved, SaveError> {
+    let ground = live.ground().ok_or(SaveError::Locked)?;
+    let mut tx = conn.begin().await?;
+    sqlx::query("SELECT 1 FROM service_settings FOR UPDATE").execute(&mut *tx).await?;
+    let (stored, version) = decided(&mut *tx).await?;
+    if version != seen {
+        return Err(SaveError::Stale);
+    }
+    let mut decided = Chosen { outgoing: new, origin: ground.origin.clone() };
+    if ground.in_force(Some(&decided)) != new {
+        return Err(SaveError::Locked);
+    }
+    if let Some(kept) = stored.as_ref().filter(|kept| ground.lock.is_some() && !ground.is_elsewhere(Some(kept))) {
+        decided.outgoing.sending = kept.outgoing.sending;
+    }
+    if stored.as_ref() == Some(&decided) {
+        return Ok(Saved::Unchanged);
+    }
+    let old = ground.in_force(stored.as_ref());
+    let team = ground.serves_team(Some(&decided)) && !ground.serves_team(stored.as_ref());
+    if (team || new.sends_more_than(old)) && owner.is_none() {
+        return Err(SaveError::OwnerOnly);
+    }
+    let version: i64 = sqlx::query_scalar(
+        "UPDATE service_settings SET mail_version = mail_version + 1, mail_sending = $1, mail_canary = $2, mail_origin = $3
+         RETURNING mail_version",
+    )
+    .bind(decided.outgoing.sending.as_str())
+    .bind(new.canary)
+    .bind(&decided.origin)
+    .fetch_one(&mut *tx)
+    .await?;
+    if new.sending != old.sending || new.canary == old.canary {
+        append_switch(&mut tx, cap.agent(), "mail_sending", [old.sending.as_str(), new.sending.as_str()], &[]).await?;
+    }
+    if new.canary != old.canary {
+        append_switch(&mut tx, cap.agent(), "mail_canary", [on_off(old.canary), on_off(new.canary)], &[]).await?;
+    }
+    tx.commit().await?;
+    live.publish_mail(Some(decided), version);
+    Ok(Saved::Changed)
+}
+
+/// Emails qui partiraient dès l'envoi allumé : les réponses que `send::claim_except` prendrait (une boîte coupée mais
+/// en service pour l'envoi compte aussi), et au plus combien d'annonces à l'équipe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::FromRow)]
+pub struct Waiting {
+    pub replies: i64,
+    pub notices: i64,
+}
+
+pub async fn waiting(db: impl PgExecutor<'_>, now: Timestamp) -> Result<Waiting, RepoError> {
+    let grouped = Notice::GROUPED.map(Notice::as_str).to_vec();
+    let request = Notice::FOR_AGENT.map(Notice::as_str).to_vec();
+    let secs = |age: std::time::Duration| i64::try_from(age.as_secs()).map_err(|_| RepoError::Corrupt);
+    let waiting = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE o.kind = 'send_email' AND b.send_mode = 'live' AND m.delivery = 'queued') AS replies,
+                count(*) FILTER (WHERE o.kind = 'notify_agent'
+                                 AND (o.created_at <= 'epoch'::timestamptz + interval '1 microsecond' * $1 - interval '1 second' *
+                                     CASE WHEN o.payload->>'template' = ANY($3) THEN CASE WHEN s.notice_keep_hours > 0
+                                              THEN greatest(s.notice_keep_hours * 3600, CASE WHEN o.payload->>'template' = ANY($4) THEN $5 END) END
+                                          WHEN o.payload->>'template' = $6 THEN $2
+                                          ELSE $2 + greatest(0, coalesce((SELECT extract(epoch FROM 'epoch'::timestamptz + interval '1 microsecond' * $1 - min(n.sent_at))
+                                                   FROM outbox n WHERE n.kind = 'notify_agent'), 0)) END) IS NOT TRUE) AS notices
+         FROM outbox o CROSS JOIN service_settings s
+         LEFT JOIN messages m ON m.id = o.message_id
+         LEFT JOIN conversations c ON c.id = m.conversation_id
+         LEFT JOIN mailboxes b ON b.id = c.mailbox_id
+         WHERE o.sent_at IS NULL AND o.dead_at IS NULL AND o.cancelled_at IS NULL AND o.lease_until IS NULL",
+    )
+    .bind(now.as_unix_micros())
+    .bind(secs(limits::NOTICE_MAX_AGE)?)
+    .bind(request)
+    .bind(grouped)
+    .bind(secs(limits::NOTICE_LATE_AFTER)?)
+    .bind(Notice::ArticlesToReview.as_str())
+    .fetch_one(db)
+    .await?;
+    Ok(waiting)
 }
 
 /// L'association (P2-T34), la version de ce groupe, et le jour (UTC) du dernier changement de la politique.
@@ -628,10 +938,146 @@ pub async fn organisation(conn: &mut PgConnection) -> Result<StoredOrganisation,
     Ok(StoredOrganisation { organisation, version: row.org_version, updated: row.updated })
 }
 
-/// Ce que montre la politique de confidentialité, lu en base : l'association, et les réglages en vigueur.
-pub async fn privacy(conn: &mut PgConnection, live: &Live) -> Result<(StoredOrganisation, ServiceSettings), RepoError> {
-    let stored = organisation(conn).await?;
-    Ok((stored, load(conn, &live.server).await?.settings))
+/// Ce que montre la politique de confidentialité, lu en base.
+pub struct Privacy {
+    pub organisation: StoredOrganisation,
+    /// Les réglages en vigueur.
+    pub settings: ServiceSettings,
+    pub ai_on: bool,
+    /// Des textes proposés par l'IA sont encore gardés, même si elle vient d'être éteinte.
+    pub ai_kept: bool,
+}
+
+pub async fn privacy(conn: &mut PgConnection, live: &Live) -> Result<Privacy, RepoError> {
+    let organisation = organisation(conn).await?;
+    let (ai_on, ai_kept) = sqlx::query_as("SELECT ai_on, EXISTS (SELECT 1 FROM ai_drafts) FROM service_settings")
+        .fetch_one(&mut *conn)
+        .await?;
+    Ok(Privacy { organisation, settings: load(conn, &live.server).await?.settings, ai_on, ai_kept })
+}
+
+/// Les brouillons de l'IA (P6-T5b2), et la version de ce groupe.
+pub async fn ai_drafts(conn: &mut PgConnection) -> Result<(AiDrafts, i64), RepoError> {
+    let (on, calls, days, version): (bool, i32, i32, i64) =
+        sqlx::query_as("SELECT ai_on, ai_calls_a_day, ai_fresh_days, ai_version FROM service_settings")
+            .fetch_one(conn)
+            .await?;
+    let whole = |value: i32| u32::try_from(value).map_err(|_| RepoError::Corrupt);
+    let drafts = AiDrafts::new(on, [whole(calls)?, whole(days)?]).map_err(|_| RepoError::Corrupt)?;
+    Ok((drafts, version))
+}
+
+/// Enregistre les réglages de l'IA (P6-T5b2d, D20), si la page montrait encore la version en vigueur (`seen`). L'allumer ou
+/// l'éteindre change la politique de confidentialité : sa date avance.
+pub async fn save_ai_drafts(
+    conn: &mut PgConnection,
+    cap: &CanChangeSensitiveSettings,
+    reauth: SettingsReauth<'_>,
+    new: AiDrafts,
+    seen: i64,
+    now: Timestamp,
+) -> Result<Saved, SaveError> {
+    let mut tx = conn.begin().await?;
+    owner_confirmed(&mut tx, cap, reauth, now).await?;
+    sqlx::query("SELECT 1 FROM service_settings FOR UPDATE").execute(&mut *tx).await?;
+    let (old, version) = ai_drafts(&mut tx).await?;
+    if version != seen {
+        return Err(SaveError::Stale);
+    }
+    if old == new {
+        // Le geste a été confirmé : sa ré-authentification est consommée quand même.
+        tx.commit().await?;
+        return Ok(Saved::Unchanged);
+    }
+    let to = new.values();
+    sqlx::query(
+        "UPDATE service_settings SET ai_version = ai_version + 1, ai_on = $1, ai_calls_a_day = ($2::int[])[1],
+           ai_fresh_days = ($2::int[])[2],
+           privacy_updated_at = CASE WHEN ai_on = $1 THEN privacy_updated_at
+                                     ELSE to_timestamp($3::bigint / 1000000.0) END",
+    )
+    .bind(new.on())
+    .bind(ints(&to)?)
+    .bind(now.as_unix_micros())
+    .execute(&mut *tx)
+    .await?;
+    if old.on() != new.on() {
+        append_switch(&mut tx, cap.agent(), "ai_drafts", [on_off(old.on()), on_off(new.on())], &[]).await?;
+    }
+    audit_changes(&mut tx, cap.agent(), &AI_DRAFTS, false, &old.values(), &to).await?;
+    tx.commit().await?;
+    Ok(Saved::Changed)
+}
+
+/// Durée des connexions (P2-T40c), et la version de ce groupe.
+pub async fn session_rule(conn: &mut PgConnection) -> Result<(SessionRule, i64), RepoError> {
+    let (idle, days, version): (i32, i32, i64) =
+        sqlx::query_as("SELECT signed_in_idle_hours, signed_in_max_days, signed_in_version FROM service_settings")
+            .fetch_one(conn)
+            .await?;
+    let whole = |value: i32| u32::try_from(value).map_err(|_| RepoError::Corrupt);
+    let rule = SessionRule::from_values([whole(idle)?, whole(days)?]).map_err(|_| RepoError::Corrupt)?;
+    Ok((rule, version))
+}
+
+/// Connexions ouvertes que `rule` arrêterait tout de suite.
+pub async fn sessions_ended(conn: &mut PgConnection, rule: SessionRule, now: Timestamp) -> Result<i64, RepoError> {
+    let ended = sqlx::query_scalar(
+        "SELECT count(*) FROM sessions s, (SELECT 'epoch'::timestamptz + $1 * interval '1 microsecond' AS at) n
+         WHERE s.revoked_at IS NULL AND session_usable(s, n.at)
+           AND NOT session_usable_under(s, n.at, ($2::int[])[1], ($2::int[])[2])",
+    )
+    .bind(now.as_unix_micros())
+    .bind(ints(&rule.values())?)
+    .fetch_one(conn)
+    .await?;
+    Ok(ended)
+}
+
+/// Enregistre la durée des connexions (P2-T40c, D20), si la page montrait encore la version en vigueur (`seen`). Elle vaut tout
+/// de suite pour les sessions ouvertes. Celles que l'ancienne durée avait déjà arrêtées sont révoquées d'abord : une durée
+/// rallongée n'en rouvre aucune.
+pub async fn save_session_rule(
+    conn: &mut PgConnection,
+    cap: &CanChangeSensitiveSettings,
+    reauth: SettingsReauth<'_>,
+    new: SessionRule,
+    seen: i64,
+    now: Timestamp,
+) -> Result<Saved, SaveError> {
+    let mut tx = conn.begin().await?;
+    owner_confirmed(&mut tx, cap, reauth, now).await?;
+    sqlx::query("SELECT 1 FROM service_settings FOR UPDATE").execute(&mut *tx).await?;
+    let (old, version) = session_rule(&mut tx).await?;
+    if version != seen {
+        return Err(SaveError::Stale);
+    }
+    if old == new {
+        // Le geste a été confirmé : sa ré-authentification est consommée quand même.
+        tx.commit().await?;
+        return Ok(Saved::Unchanged);
+    }
+    // Une session tenue par une autre action (presque toujours sa révocation) est sautée : l'attendre pourrait bloquer les deux.
+    sqlx::query(
+        "WITH n AS (SELECT 'epoch'::timestamptz + $1 * interval '1 microsecond' AS at),
+              ended AS (SELECT s.id_hash FROM sessions s, n WHERE s.revoked_at IS NULL AND NOT session_usable(s, n.at)
+                        FOR UPDATE OF s SKIP LOCKED)
+         UPDATE sessions SET revoked_at = n.at FROM n WHERE id_hash IN (SELECT id_hash FROM ended)",
+    )
+    .bind(now.as_unix_micros())
+    .execute(&mut *tx)
+    .await?;
+    let to = new.values();
+    sqlx::query(
+        "UPDATE service_settings SET signed_in_version = signed_in_version + 1, signed_in_idle_hours = ($1::int[])[1],
+           signed_in_max_days = ($1::int[])[2]",
+    )
+    .bind(ints(&to)?)
+    .execute(&mut *tx)
+    .await?;
+    audit_changes(&mut tx, cap.agent(), &SessionRule::FIELDS, false, &old.values(), &to).await?;
+    tx.commit().await?;
+    Ok(Saved::Changed)
 }
 
 /// Enregistre l'association (quotidien, D17) ou la retire (`None`), si la page montrait encore la version en vigueur
@@ -698,6 +1144,29 @@ pub async fn save_routing(conn: &mut PgConnection, cap: &CanChangeSettings, to: 
     details.insert(AuditCode::from_static("setting")?, AuditValue::Code(AuditCode::from_static("routing")?))?;
     details.insert(AuditCode::from_static("to")?, AuditValue::Code(AuditCode::from_static(to.as_str())?))?;
     append_change(&mut tx, cap.agent(), details).await?;
+    tx.commit().await?;
+    Ok(Saved::Changed)
+}
+
+fn on_off(on: bool) -> &'static str {
+    if on { "on" } else { "off" }
+}
+
+/// Jours entre deux revues du bot (P5-T8b3b, quotidien, D17), avec sa ligne au journal. Le même choix n'écrit rien.
+pub async fn save_bot_review(
+    conn: &mut PgConnection,
+    cap: &CanChangeSettings,
+    to: ReviewEvery,
+) -> Result<Saved, SaveError> {
+    let mut tx = conn.begin().await?;
+    sqlx::query("SELECT FROM service_settings FOR UPDATE").execute(&mut *tx).await?;
+    let from = crate::bot_reviews::every(&mut tx).await?;
+    if from == to {
+        return Ok(Saved::Unchanged);
+    }
+    let days = i32::try_from(to.days()).map_err(|_| RepoError::Corrupt)?;
+    sqlx::query("UPDATE service_settings SET bot_review_days = $1").bind(days).execute(&mut *tx).await?;
+    audit_changes(&mut tx, cap.agent(), &[BOT_REVIEW], false, &[from.days()], &[to.days()]).await?;
     tx.commit().await?;
     Ok(Saved::Changed)
 }

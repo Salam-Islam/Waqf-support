@@ -10,7 +10,7 @@ use std::process::{Command, Output};
 type TestResult = Result<(), Box<dyn Error>>;
 
 fn staging() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/staging")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/stack")
 }
 
 fn read(name: &str) -> Result<String, Box<dyn Error>> {
@@ -21,7 +21,7 @@ fn has_line(text: &str, line: &str) -> bool {
     text.lines().any(|l| l.trim() == line)
 }
 
-/// Dossier jetable : copie de `waqf-compose`, `staging.env`, `state/`, un faux `docker` qui note ses arguments et son environnement.
+/// Dossier jetable : copie de `waqf-compose`, `waqf.env`, `state/`, un faux `docker` qui note ses arguments et son environnement.
 struct Stack(PathBuf);
 
 impl Stack {
@@ -30,16 +30,16 @@ impl Stack {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("bin"))?;
         fs::create_dir_all(dir.join("state"))?;
-        fs::create_dir_all(dir.join("staging"))?;
-        fs::copy(staging().join("waqf-compose"), dir.join("staging/waqf-compose"))?;
-        fs::write(dir.join("staging/Caddyfile"), "{$WAQF_DOMAIN} {\n}\n")?;
-        fs::write(dir.join("staging/config.local.toml"), config)?;
+        fs::create_dir_all(dir.join("stack"))?;
+        fs::copy(staging().join("waqf-compose"), dir.join("stack/waqf-compose"))?;
+        fs::write(dir.join("stack/Caddyfile"), "{$WAQF_DOMAIN} {\n}\n")?;
+        fs::write(dir.join("stack/config.local.toml"), config)?;
         let env = format!(
             "WAQF_DOMAIN=staging.example.org\nWAQF_STATE={}\nWAQF_CONFIG={}\n",
             dir.join("state").display(),
-            dir.join("staging/config.local.toml").display()
+            dir.join("stack/config.local.toml").display()
         );
-        fs::write(dir.join("staging/staging.env"), env)?;
+        fs::write(dir.join("stack/waqf.env"), env)?;
         if let Some(d) = digest {
             fs::write(dir.join("state/current-digest"), format!("{d}\n"))?;
         }
@@ -54,7 +54,7 @@ impl Stack {
 
     fn run(&self, args: &[&str]) -> Result<Output, Box<dyn Error>> {
         Ok(Command::new("bash")
-            .arg(self.0.join("staging/waqf-compose"))
+            .arg(self.0.join("stack/waqf-compose"))
             .args(args)
             .env_clear()
             .env("PATH", format!("{}:/usr/bin:/bin", self.0.join("bin").display()))
@@ -75,14 +75,14 @@ impl Drop for Stack {
 const DIGEST: &str = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
 
 /// Les commandes d'exploitation de la doc (`docker compose run --rm app …`) échouaient faute de `WAQF_APP_DIGEST` (audit
-/// L6). `waqf-compose` donne à compose ce que `deploy.sh` lui donne : `staging.env`, le digest en service, les
+/// L6). `waqf-compose` donne à compose ce que `deploy.sh` lui donne : `waqf.env`, le digest en service, les
 /// empreintes des fichiers, l'option de l'empreinte d'audit si la configuration la règle.
 #[test]
 fn ac_p2_t22e_waqf_compose_uses_the_running_digest() -> TestResult {
     let stack = Stack::new("digest", Some(DIGEST), "log_level = \"info\"\n")?;
     let out = stack.run(&["ps"])?;
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let dir = stack.0.join("staging");
+    let dir = stack.0.join("stack");
     let calls = stack.calls();
     let prefix = format!("docker digest={DIGEST} domain=staging.example.org config=");
     assert!(calls.starts_with(&prefix), "{calls}");
@@ -93,7 +93,7 @@ fn ac_p2_t22e_waqf_compose_uses_the_running_digest() -> TestResult {
     // Empreinte d'audit réglée : l'option est ajoutée, comme dans deploy.sh.
     let stack = Stack::new("audit", Some(DIGEST), "audit_anchor_to = \"x@example.org\"\n")?;
     assert!(stack.run(&["ps"])?.status.success());
-    assert!(stack.calls().contains(&format!("--file {}/compose.audit.yaml ps", stack.0.join("staging").display())));
+    assert!(stack.calls().contains(&format!("--file {}/compose.audit.yaml ps", stack.0.join("stack").display())));
     Ok(())
 }
 
@@ -140,7 +140,7 @@ fn ac_p2_t22e_initdb_sets_database_settings() -> TestResult {
 #[test]
 fn ac_p2_t22e_setup_keeps_keys_strict() -> TestResult {
     let script = read("setup-server.sh")?;
-    let copy = "[[ -s /home/deploy/.ssh/authorized_keys ]] || install -m 600 -o deploy -g deploy /home/debian/.ssh/authorized_keys /home/deploy/.ssh/authorized_keys";
+    let copy = "[[ -s /home/deploy/.ssh/authorized_keys ]] || install -m 600 -o deploy -g deploy \"$admin_keys\" /home/deploy/.ssh/authorized_keys";
     assert!(has_line(&script, copy), "copie des clés seulement si deploy n'en a aucune");
     assert!(script.contains("awk -F: '$1==\"pub\"' <<<\"$keys\" | wc -l"), "nombre de clés primaires compté");
     assert!(script.contains("[[ $primaries -eq 1 && $actual == \"$DOCKER_KEY_FPR\" ]]"), "une seule clé, la bonne");
@@ -152,6 +152,22 @@ fn ac_p2_t22e_setup_keeps_keys_strict() -> TestResult {
 fn ac_p2_t22e_backup_waits_for_docker() -> TestResult {
     for unit in ["waqf-backup.service", "waqf-restore-check.service"] {
         assert!(has_line(&read(unit)?, "After=docker.service"), "{unit} : After=docker.service attendu");
+    }
+    Ok(())
+}
+
+/// P2-T38a : l'option du fournisseur d'envoi suit `WAQF_SEND_SECRET` de `waqf.env` ; une faute de frappe arrête tout, au
+/// lieu de démarrer sans le secret.
+#[test]
+fn ac_p2_t38_waqf_compose_adds_the_send_overlay_only_when_asked() -> TestResult {
+    for (value, added) in [("oui", Some(true)), ("non", Some(false)), ("Oui", None)] {
+        let stack = Stack::new(&format!("send-{value}"), Some(DIGEST), "log_level = \"info\"\n")?;
+        let env = stack.0.join("stack/waqf.env");
+        fs::write(&env, format!("{}WAQF_SEND_SECRET={value}\n", fs::read_to_string(&env)?))?;
+        let out = stack.run(&["ps"])?;
+        assert_eq!(out.status.success(), added.is_some(), "{value}");
+        assert_eq!(stack.calls().contains("/compose.send.yaml ps"), added == Some(true), "{value}");
+        assert!(added.is_some() || stack.calls().is_empty(), "refusé avant Docker");
     }
     Ok(())
 }

@@ -1,0 +1,191 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 690" width="1200" height="690" role="img" aria-labelledby="t d">
+  <title id="t">Vie d'un email : reçu, traité, répondu</title>
+  <desc id="d">Réception : la relève lit la boîte, range l'original, l'inscrit au registre, puis le marque lu. Le traitement l'analyse et le rattache à une demande. Réponse : la décision et l'email à envoyer sont écrits ensemble, puis l'envoi a lieu après le délai d'annulation.</desc>
+  <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; fill: #1b2733; font-size: 13px }
+    .fond { fill: #ffffff; stroke: #d5dde5 }
+    .titre { font-size: 20px; font-weight: 650 }
+    .sous { fill: #546472; font-size: 13px }
+    .nom { font-size: 14px; font-weight: 650 }
+    .note { fill: #546472; font-size: 12px }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; fill: #37475a }
+    .zone { fill: #f6f8fa; stroke: #9fb0c0 }
+    .zone2 { fill: #ffffff; stroke: #9fb0c0 }
+    .limite { fill: none; stroke: #b4533c; stroke-width: 1.5; stroke-dasharray: 7 4 }
+    .limite-t { fill: #a2452f; font-size: 12px; font-weight: 600 }
+    .acteur { fill: #ffffff; stroke: #5b6b7a }
+    .public { fill: #e8f1fb; stroke: #2f6db0 }
+    .app { fill: #e6f4ee; stroke: #1f7a55 }
+    .donnees { fill: #fdf3e0; stroke: #b07a1e }
+    .isole { fill: #f3ecfa; stroke: #7a52a8 }
+    .option { fill: #ffffff; stroke: #7d8b98; stroke-dasharray: 5 4 }
+    .controle { fill: #fbeae6; stroke: #b4533c }
+    .lien { stroke: #43525f; stroke-width: 1.6; fill: none }
+    .lien.pointille { stroke-dasharray: 5 4 }
+    .pointe { fill: #43525f }
+    .etiq { fill: #ffffff }
+    .puce { fill: #1b2733 }
+    .puce-t { fill: #ffffff; font-size: 12px; font-weight: 700 }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #e4eaf0 }
+      .fond { fill: #12181f; stroke: #33404c }
+      .sous, .note { fill: #a3b1be }
+      .code { fill: #c3cfda }
+      .zone { fill: #19212a; stroke: #52626f }
+      .zone2 { fill: #12181f; stroke: #52626f }
+      .limite { stroke: #e08a73 }
+      .limite-t { fill: #f0a08b }
+      .acteur { fill: #12181f; stroke: #93a3b1 }
+      .public { fill: #16293d; stroke: #6ea6e0 }
+      .app { fill: #14302a; stroke: #58b890 }
+      .donnees { fill: #33280f; stroke: #d9a548 }
+      .isole { fill: #2a2038; stroke: #b08bdc }
+      .option { fill: #12181f; stroke: #8796a3 }
+      .controle { fill: #391d17; stroke: #e08a73 }
+      .lien { stroke: #a9b7c3 }
+      .pointe { fill: #a9b7c3 }
+      .etiq { fill: #12181f }
+      .puce { fill: #e4eaf0 }
+      .puce-t { fill: #12181f }
+    }
+  </style>
+  <defs>
+    <marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="pointe"/></marker>
+  </defs>
+  <rect x="0.5" y="0.5" width="1199" height="689" rx="10" class="fond"/>
+  <text x="28" y="38" class="titre">Vie d'un email : reçu, traité, répondu</text>
+  <text x="28" y="60" class="sous">Chaque cadre orange s'écrit d'un bloc : tout, ou rien. La dernière ligne de chaque partie dit ce qui se passe en cas de panne.</text>
+  <rect x="28" y="84" width="1144" height="268" rx="12" class="zone"/>
+  <text x="46" y="110" class="nom">Réception</text>
+  <rect x="46" y="132" width="196" height="106" rx="8" class="app"/>
+  <text x="144.0" y="164" class="nom" text-anchor="middle">Relève</text>
+  <text x="144.0" y="182" class="note" text-anchor="middle">la boîte est lue par lots,</text>
+  <text x="144.0" y="198" class="note" text-anchor="middle">sans rien marquer</text>
+  <text x="144.0" y="216" class="note" text-anchor="middle">IMAP</text>
+  <circle cx="50" cy="132" r="11" class="puce"/>
+  <text x="50" y="136" class="puce-t" text-anchor="middle">1</text>
+  <path d="M242 185 L274 185" class="lien" marker-end="url(#p)"/>
+  <path d="M144 238 v22" class="lien pointille"/>
+  <rect x="46" y="260" width="196" height="74" rx="8" class="option"/>
+  <text x="144.0" y="280" class="note" text-anchor="middle">boîte en panne :</text>
+  <text x="144.0" y="297" class="note" text-anchor="middle">nouvel essai au</text>
+  <text x="144.0" y="314" class="note" text-anchor="middle">passage suivant</text>
+  <rect x="274" y="132" width="196" height="106" rx="8" class="donnees"/>
+  <text x="372.0" y="173" class="nom" text-anchor="middle">Original rangé</text>
+  <text x="372.0" y="190" class="note" text-anchor="middle">fichier nommé par son</text>
+  <text x="372.0" y="207" class="note" text-anchor="middle">empreinte SHA-256</text>
+  <circle cx="278" cy="132" r="11" class="puce"/>
+  <text x="278" y="136" class="puce-t" text-anchor="middle">2</text>
+  <path d="M470 185 L502 185" class="lien" marker-end="url(#p)"/>
+  <path d="M372 238 v22" class="lien pointille"/>
+  <rect x="274" y="260" width="196" height="74" rx="8" class="option"/>
+  <text x="372.0" y="280" class="note" text-anchor="middle">relu deux fois :</text>
+  <text x="372.0" y="297" class="note" text-anchor="middle">même empreinte,</text>
+  <text x="372.0" y="314" class="note" text-anchor="middle">aucun doublon</text>
+  <rect x="502" y="132" width="196" height="106" rx="8" class="donnees"/>
+  <text x="600.0" y="164" class="nom" text-anchor="middle">Registre</text>
+  <text x="600.0" y="182" class="note" text-anchor="middle">email inscrit, curseur</text>
+  <text x="600.0" y="198" class="note" text-anchor="middle">avancé, puis seulement</text>
+  <text x="600.0" y="216" class="note" text-anchor="middle">marqué lu</text>
+  <circle cx="506" cy="132" r="11" class="puce"/>
+  <text x="506" y="136" class="puce-t" text-anchor="middle">3</text>
+  <path d="M698 185 L730 185" class="lien" marker-end="url(#p)"/>
+  <path d="M600 238 v22" class="lien pointille"/>
+  <rect x="502" y="260" width="196" height="74" rx="8" class="option"/>
+  <text x="600.0" y="280" class="note" text-anchor="middle">coupure avant :</text>
+  <text x="600.0" y="297" class="note" text-anchor="middle">l'email reste non lu,</text>
+  <text x="600.0" y="314" class="note" text-anchor="middle">il sera repris</text>
+  <rect x="730" y="132" width="196" height="106" rx="8" class="app"/>
+  <text x="828.0" y="164" class="nom" text-anchor="middle">Traitement</text>
+  <text x="828.0" y="182" class="note" text-anchor="middle">analyse, nettoyage,</text>
+  <text x="828.0" y="198" class="note" text-anchor="middle">classement, demande</text>
+  <text x="828.0" y="216" class="note" text-anchor="middle">retrouvée ou ouverte</text>
+  <circle cx="734" cy="132" r="11" class="puce"/>
+  <text x="734" y="136" class="puce-t" text-anchor="middle">4</text>
+  <path d="M926 185 L958 185" class="lien" marker-end="url(#p)"/>
+  <path d="M828 238 v22" class="lien pointille"/>
+  <rect x="730" y="260" width="196" height="74" rx="8" class="option"/>
+  <text x="828.0" y="280" class="note" text-anchor="middle">trois arrêts brutaux :</text>
+  <text x="828.0" y="297" class="note" text-anchor="middle">mis de côté et</text>
+  <text x="828.0" y="314" class="note" text-anchor="middle">signalé</text>
+  <rect x="958" y="132" width="196" height="106" rx="8" class="donnees"/>
+  <text x="1056.0" y="164" class="nom" text-anchor="middle">Demande à jour</text>
+  <text x="1056.0" y="182" class="note" text-anchor="middle">message, événement</text>
+  <text x="1056.0" y="198" class="note" text-anchor="middle">et accusé éventuel</text>
+  <text x="1056.0" y="216" class="note" text-anchor="middle">écrits ensemble</text>
+  <circle cx="962" cy="132" r="11" class="puce"/>
+  <text x="962" y="136" class="puce-t" text-anchor="middle">5</text>
+  <path d="M1056 238 v22" class="lien pointille"/>
+  <rect x="958" y="260" width="196" height="74" rx="8" class="option"/>
+  <text x="1056.0" y="280" class="note" text-anchor="middle">écran rafraîchi</text>
+  <text x="1056.0" y="297" class="note" text-anchor="middle">en direct pour</text>
+  <text x="1056.0" y="314" class="note" text-anchor="middle">toute l'équipe</text>
+  <rect x="28" y="376" width="1144" height="268" rx="12" class="zone"/>
+  <text x="46" y="402" class="nom">Réponse</text>
+  <rect x="46" y="424" width="196" height="106" rx="8" class="app"/>
+  <text x="144.0" y="465" class="nom" text-anchor="middle">L'agent répond</text>
+  <text x="144.0" y="482" class="note" text-anchor="middle">droit vérifié, version de</text>
+  <text x="144.0" y="499" class="note" text-anchor="middle">la demande comparée</text>
+  <circle cx="50" cy="424" r="11" class="puce"/>
+  <text x="50" y="428" class="puce-t" text-anchor="middle">1</text>
+  <path d="M242 477 L274 477" class="lien" marker-end="url(#p)"/>
+  <path d="M144 530 v22" class="lien pointille"/>
+  <rect x="46" y="552" width="196" height="74" rx="8" class="option"/>
+  <text x="144.0" y="572" class="note" text-anchor="middle">un collègue a agi :</text>
+  <text x="144.0" y="589" class="note" text-anchor="middle">rien n'est écrit,</text>
+  <text x="144.0" y="606" class="note" text-anchor="middle">le texte est gardé</text>
+  <rect x="274" y="424" width="196" height="106" rx="8" class="donnees"/>
+  <text x="372.0" y="456" class="nom" text-anchor="middle">Décision écrite</text>
+  <text x="372.0" y="474" class="note" text-anchor="middle">réponse, événement et</text>
+  <text x="372.0" y="490" class="note" text-anchor="middle">ligne de la file d'envoi</text>
+  <text x="372.0" y="508" class="note" text-anchor="middle">écrits ensemble</text>
+  <circle cx="278" cy="424" r="11" class="puce"/>
+  <text x="278" y="428" class="puce-t" text-anchor="middle">2</text>
+  <path d="M470 477 L502 477" class="lien" marker-end="url(#p)"/>
+  <path d="M372 530 v22" class="lien pointille"/>
+  <rect x="274" y="552" width="196" height="74" rx="8" class="option"/>
+  <text x="372.0" y="572" class="note" text-anchor="middle">coupure avant :</text>
+  <text x="372.0" y="589" class="note" text-anchor="middle">rien n'existe ; après :</text>
+  <text x="372.0" y="606" class="note" text-anchor="middle">l'envoi aura lieu</text>
+  <rect x="502" y="424" width="196" height="106" rx="8" class="app"/>
+  <text x="600.0" y="465" class="nom" text-anchor="middle">Délai d'annulation</text>
+  <text x="600.0" y="482" class="note" text-anchor="middle">quelques secondes,</text>
+  <text x="600.0" y="499" class="note" text-anchor="middle">durée réglable</text>
+  <circle cx="506" cy="424" r="11" class="puce"/>
+  <text x="506" y="428" class="puce-t" text-anchor="middle">3</text>
+  <path d="M698 477 L730 477" class="lien" marker-end="url(#p)"/>
+  <path d="M600 530 v22" class="lien pointille"/>
+  <rect x="502" y="552" width="196" height="74" rx="8" class="option"/>
+  <text x="600.0" y="572" class="note" text-anchor="middle">annulée : le texte</text>
+  <text x="600.0" y="589" class="note" text-anchor="middle">revient dans</text>
+  <text x="600.0" y="606" class="note" text-anchor="middle">le champ</text>
+  <rect x="730" y="424" width="196" height="106" rx="8" class="app"/>
+  <text x="828.0" y="465" class="nom" text-anchor="middle">Envoi</text>
+  <text x="828.0" y="482" class="note" text-anchor="middle">SMTP chiffré, numéro</text>
+  <text x="828.0" y="499" class="note" text-anchor="middle">de message fixé avant</text>
+  <circle cx="734" cy="424" r="11" class="puce"/>
+  <text x="734" y="428" class="puce-t" text-anchor="middle">4</text>
+  <path d="M926 477 L958 477" class="lien" marker-end="url(#p)"/>
+  <path d="M828 530 v22" class="lien pointille"/>
+  <rect x="730" y="552" width="196" height="74" rx="8" class="option"/>
+  <text x="828.0" y="572" class="note" text-anchor="middle">refus temporaire :</text>
+  <text x="828.0" y="589" class="note" text-anchor="middle">1, 5, 15 puis 60 min,</text>
+  <text x="828.0" y="606" class="note" text-anchor="middle">5 essais au plus</text>
+  <rect x="958" y="424" width="196" height="106" rx="8" class="donnees"/>
+  <text x="1056.0" y="465" class="nom" text-anchor="middle">Résultat noté</text>
+  <text x="1056.0" y="482" class="note" text-anchor="middle">« envoyée », et la demande</text>
+  <text x="1056.0" y="499" class="note" text-anchor="middle">passe « en attente »</text>
+  <circle cx="962" cy="424" r="11" class="puce"/>
+  <text x="962" y="428" class="puce-t" text-anchor="middle">5</text>
+  <path d="M1056 530 v22" class="lien pointille"/>
+  <rect x="958" y="552" width="196" height="74" rx="8" class="option"/>
+  <text x="1056.0" y="572" class="note" text-anchor="middle">résultat inconnu :</text>
+  <text x="1056.0" y="589" class="note" text-anchor="middle">cherché dans</text>
+  <text x="1056.0" y="606" class="note" text-anchor="middle">« Envoyés »</text>
+  <rect x="28" y="658" width="18" height="12" rx="3" class="app"/>
+  <text x="53" y="669" class="note">traitement</text>
+  <rect x="141.0" y="658" width="18" height="12" rx="3" class="donnees"/>
+  <text x="166.0" y="669" class="note">écriture durable</text>
+  <rect x="291.2" y="658" width="18" height="12" rx="3" class="option"/>
+  <text x="316.2" y="669" class="note">en cas de panne ou d'imprévu</text>
+</svg>

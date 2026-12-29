@@ -13,7 +13,7 @@ pub(crate) struct Asset {
 }
 
 /// htmx 4.0.2 (paquet npm `htmx.org`, `dist/htmx.min.js`) puis l'extension maison qui l'adapte à la CSP. L'ordre compte.
-/// `waqf-time.js` n'agit que sur la page d'une conversation (heures locales du fil) et sur les `time[data-local]` (journal d'audit), `waqf-compose.js` que sur son champ de réponse (boutons de mise en forme, brouillon gardé dans l'onglet et enregistré toutes les 5 s, texte rendu après « Annuler l'envoi », présence « écrit »).
+/// `waqf-time.js` n'agit que sur la page d'une conversation (heures locales du fil) et sur les `time[data-local]` (journal d'audit) et le fuseau des heures calmes, `waqf-compose.js` que sur son champ de réponse (boutons de mise en forme, brouillon gardé dans l'onglet et enregistré toutes les 5 s, texte rendu après « Annuler l'envoi », présence « écrit »).
 /// `waqf-keys.js` n'agit que sur les pages qui portent l'aide des raccourcis, `waqf-palette.js` que sur celles qui portent la palette `#palette` (les mêmes : tout l'outil sauf avant la connexion). `waqf-passkey.js` n'agit que sur les pages d'invitation et d'ajout de passkey (formulaire `#enrol`) et `/passkeys`, `waqf-login.js` que sur celle de connexion, `waqf-search.js` que sur la page « Demandes » (`main.recherche`).
 pub(crate) const SCRIPTS: [Asset; 9] = [
     Asset {
@@ -23,18 +23,18 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-htmx.js",
-        integrity: "sha384-0X952IQmIO1k+A/f29NRFju9IGAnJNML0nMIKoUkMr8P6af/SsMI5Aq8fbW61/GW",
+        integrity: "sha384-Vvl4abaI2vOBQFV2PeNwqcGzlKG4EnMq+J4CdXNfY2RaHxFikRvZ4PZS689MRY4V",
         body: include_bytes!("../static/waqf-htmx.js"),
     },
     Asset {
         name: "waqf-keys.js",
-        integrity: "sha384-zA8CUWjH5D/Z7OL+uEc+iccg97059T0lgBUykjZuO6tUvLcS6mA/wgnf/CEkmwZ2",
+        integrity: "sha384-iWeC1GFaB52d4/7krrX19ZHLR1W6XNN+X5m+kisNC9sObjL1ahP7iZ8uu+JRdmIj",
         body: include_bytes!("../static/waqf-keys.js"),
     },
     // Avant `waqf-compose.js`, qui lui rend les actions de macro au chargement (événement `restore`).
     Asset {
         name: "waqf-palette.js",
-        integrity: "sha384-5JtdPvY/eY5qTMiqrjTHglWGVGju1zqxRkV9h2Kmdc49FmQa01U7BI6dTdxgQdhO",
+        integrity: "sha384-tGRGqbXQYkzavCqjXeIO72YRlhcG3hcGvUJvVSpgrZsRo8uYbbtbm5v8dFHXGDo4",
         body: include_bytes!("../static/waqf-palette.js"),
     },
     Asset {
@@ -44,12 +44,12 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-time.js",
-        integrity: "sha384-16QzLdWixhewD0zs7pxIqnK9xBaNevvaWBQXVqO0F5wQJtkpUL9DzHhnycbU18e/",
+        integrity: "sha384-e5axewVoVdOROjqJ/Qpn101eHJFZwHb6+rPa5wGtK8FmigFfumXh0wxofd/zz918",
         body: include_bytes!("../static/waqf-time.js"),
     },
     Asset {
         name: "waqf-passkey.js",
-        integrity: "sha384-L7uCix2vHPNvtJxux8t54VP+1UW2OB8UbHm+IHNI4MQOS2NpkpxbV93r3Axou2cX",
+        integrity: "sha384-ZIc4EHomghzjKceIzbq9D0NqM+Tl3IzJzZKoiaRBHSDHHHicG+nSYg0GZanbcaSS",
         body: include_bytes!("../static/waqf-passkey.js"),
     },
     Asset {
@@ -124,7 +124,7 @@ pub(crate) const HOME_SCRIPT: Asset = Asset {
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-LDnUihN4B3YS3juAYa0w4ie0nnA+OwpCx/8H2bwRWOKyH0B2K4+UftIum8xg/dAp",
+    integrity: "sha384-lwNye5iee0HGYmj4jXWLQRDaF5+KYIehXv+hURtfaduyulNPMThqtRkXYybnJfca",
     body: include_bytes!("../static/waqf.css"),
 };
 

@@ -334,14 +334,19 @@ async fn ac_p5_t14_security_and_bot_notices_claimed() -> R {
     Ok(())
 }
 
-/// P4-T5 (F-KB-3) : quand un article en ligne n'a pas été relu depuis `KB_REVIEW_AFTER`, les administrateurs et
+/// P4-T5 (F-KB-3) : quand un article en ligne n'a pas été relu depuis le délai réglé (182 jours sans réglage), les administrateurs et
 /// propriétaires actifs reçoivent un rappel, au plus un par `KB_REVIEW_REMINDER_EVERY`.
 #[tokio::test]
 async fn ac_p4_t5_review_reminder_once_per_period() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     let every = i64::try_from(limits::KB_REVIEW_REMINDER_EVERY.as_micros())?;
-    let after = i64::try_from(limits::KB_REVIEW_AFTER.as_micros())?;
+    let after = 182 * 86_400_000_000;
+    let queue = async |micros: i64| {
+        let now = at(micros)?;
+        let due = domain::service_settings::Reminders::default().articles_due(now);
+        Ok::<_, Box<dyn std::error::Error>>(notices::queue_article_reviews(&pool, now, due).await?)
+    };
     // Début d'une fenêtre de rappel : les instants qui suivent restent dedans.
     let now = (NOW / every + 1) * every;
     sqlx::raw_sql(
@@ -363,11 +368,11 @@ async fn ac_p4_t5_review_reminder_once_per_period() -> R {
     .execute(&pool)
     .await?;
     // Une microseconde avant l'échéance : rien.
-    assert_eq!(notices::queue_article_reviews(&pool, at(now)?).await?, 0);
-    assert_eq!(notices::queue_article_reviews(&pool, at(now + 1)?).await?, 2);
+    assert_eq!(queue(now).await?, 0);
+    assert_eq!(queue(now + 1).await?, 2);
     assert_eq!(templates_to(&pool, "kb_review_due").await?, [ADMIN, OWNER]);
     // Même fenêtre : pas de second rappel ; fenêtre suivante : un de plus.
-    assert_eq!(notices::queue_article_reviews(&pool, at(now + HOUR)?).await?, 0);
+    assert_eq!(queue(now + HOUR).await?, 0);
     let mut claimed: Vec<(String, Notice, Reader)> =
         drain(&pool, now + HOUR).await?.into_iter().map(|c| (c.to, c.notice, c.reader)).collect();
     claimed.sort_by(|a, b| a.0.cmp(&b.0));
@@ -378,9 +383,33 @@ async fn ac_p4_t5_review_reminder_once_per_period() -> R {
             ("owner@example.org".to_owned(), Notice::ArticlesToReview, Reader::Team)
         ]
     );
-    assert_eq!(notices::queue_article_reviews(&pool, at(now + every)?).await?, 2);
+    assert_eq!(queue(now + every).await?, 2);
+    // « Jamais » (P2-T40a) : plus de rappel, même s'il en reste à relire.
+    let (later, never) = (at(now + 3 * every)?, None);
+    assert_eq!(notices::queue_article_reviews(&pool, later, never).await?, 0);
     // Archivé : plus rien à rappeler.
     sqlx::query("UPDATE articles SET status = 'archived', live_version = NULL").execute(&pool).await?;
-    assert_eq!(notices::queue_article_reviews(&pool, at(now + 2 * every)?).await?, 0);
+    assert_eq!(queue(now + 2 * every).await?, 0);
+    Ok(())
+}
+
+/// P2-T38a : les annonces partent avec l'identifiant et le secret d'envoi de la boîte, sinon avec ceux de la réception.
+#[tokio::test]
+async fn ac_p2_t38_notices_use_the_send_login() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    sqlx::query(
+        "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+         VALUES ('support@example.org', 'r.example.org', 'imap.example.org', 993, 'smtp.example.net', 587, 'mailbox-support')",
+    )
+    .execute(&pool)
+    .await?;
+    let login = async || -> R<_> {
+        let smtp = notices::sender(&pool).await?.ok_or("aucune boîte")?;
+        Ok((smtp.address, smtp.user, smtp.secret_ref))
+    };
+    let own = |user: &str, secret: &str| ("support@example.org".to_owned(), user.to_owned(), secret.to_owned());
+    assert_eq!(login().await?, own("support@example.org", "mailbox-support"));
+    sqlx::query("UPDATE mailboxes SET smtp_user = 'apikey', smtp_secret_ref = 'mailbox-send'").execute(&pool).await?;
+    assert_eq!(login().await?, own("apikey", "mailbox-send"));
     Ok(())
 }

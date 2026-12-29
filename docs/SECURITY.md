@@ -45,16 +45,17 @@ Ce document est **protégé** : Claude Code ne le modifie que sur demande explic
   - connexion et invitation : `POST /login/options`, `POST /login/finish`, `POST /login/recovery`, `POST /invitation/{token}/options`,
     `POST /invitation/{token}/passkey` ;
   - gestes sans donnée : `POST /logout`, `POST /preferences/language`, `POST /ping` (essai du squelette) ;
-  - centre d'aide (P4-T2a), éteint par défaut (404) tant que `help_center` ne vaut pas `preview` ou `public` : `GET /{lang}` (accueil),
+  - centre d'aide (P4-T2a), éteint par défaut (404), allumé à l'écran « Site public » (P2-T37a : l'ouvrir au public est réservé au propriétaire ; `help_center` dans la
+    configuration ne vaut que jusqu'au premier enregistrement) : `GET /{lang}` (accueil),
     `GET /{lang}/{collection}`, `GET /{lang}/{collection}/{slug}` (article) et `GET /media/{id}` : image servie si une version en ligne la cite, ou
     si la version en marche du bot la montre (P5-T15f, même centre d'aide éteint) ; sinon droit D13 ou D10 (aperçu d'un brouillon, même centre d'aide éteint). Seul le contenu en ligne et dans sa période sort ; le reste donne 404 ;
     `GET /{lang}/search` (P4-T2b ; articles en ligne seulement, `no-store`, `noindex`, mots cherchés jamais au journal) ; `GET /sitemap.xml`
-    (404 sauf si `help_center = "public"`) ; `GET /robots.txt` (toujours servi ; interdit tout sauf en `public` ; ne nomme aucune adresse de
+    (404 sauf centre d'aide ouvert au public) ; `GET /robots.txt` (toujours servi ; interdit tout sauf dans ce cas ; ne nomme aucune adresse de
     l'outil). `GET/POST /{lang}/{collection}/{slug}/avis` (P4-T2c) : avis anonyme sur un article en ligne.
   - politique de confidentialité (P2-T34) : `GET /privacy/{lang}`, 404 tant qu'un administrateur n'a pas rempli `/admin/organisation` ; ne montre
     que ces champs, destinés au public, et les durées de conservation en vigueur ; mêmes limites que les pages du centre d'aide, `no-store`.
-  - formulaire de contact (P3-T1d, P3-T3), éteint par défaut (404) sans `widget_enabled` : `GET /w/v1/home` (accueil du cadre, P3-T5 : page gardée 10 s en mémoire, qui lit en base, dans les places du public, les bulletins servis, l'existence d'un article et celle d'un bot en marche ; aucun cookie), `GET /w/v1/bot` (parcours du bot, P5-T4, éteint sans `bot_source` : bot d'exemple du binaire, sans base, ou version en marche, comparée au journal d'audit avec `app_ro` à chaque changement du pointeur ; cartes des articles en ligne qu'elle montre (P5-T15g), lues dans les places du public et gardées 10 s, aucune si le centre d'aide est éteint ; mêmes limites par IP que le centre d'aide, comptées à part ; rien après une restauration de la base ; aucun cookie ; toute erreur mène au formulaire), `GET /demo` (démonstration du site d'essai, P5-T4d : 404 sans le bot d'exemple ; ni base, ni cookie, ni demande), `GET /w/v1/form` (la page, P3-T2a), `GET /w/v1/button.js` (le bouton, P3-T2b), `GET /w/v1/challenge` (défi
-    de preuve de travail), `POST /w/v1/conversations` (demande et 3 fichiers au plus), `POST /w/v1/entries` (P5-T16b : réponses rangées dans une liste, sans demande, ni adresse email demandée, ni fichier ; éteinte avec le formulaire, refusée si la version du bot en marche, ou remplacée depuis moins de 24 h, n'explique pas le chemin suivi), `POST /w/v1/bot/events` (P5-T8a : nombres d'utilisation du bot, sans rien d'une personne ; 404 sans `widget_enabled`, sinon toujours 204, que l'envoi compte ou non ; une écriture à la fois), et `GET/POST /w/v1/track/{token}` (page de suivi : le lien
+  - formulaire de contact (P3-T1d, P3-T3), éteint par défaut (404), ouvert à l'écran « Site public » (P2-T37a : par un propriétaire seulement ; `widget_enabled` dans la configuration ne vaut que jusqu'au premier enregistrement) : `GET /w/v1/home` (accueil du cadre, P3-T5 : page gardée 10 s en mémoire, qui lit en base, dans les places du public, les bulletins servis, l'existence d'un article et celle d'un bot en marche ; aucun cookie), `GET /w/v1/bot` (parcours du bot, P5-T4, éteint sans `bot_source` : bot d'exemple du binaire, sans base, ou version en marche, comparée au journal d'audit avec `app_ro` à chaque changement du pointeur ; cartes des articles en ligne qu'elle montre (P5-T15g), lues dans les places du public et gardées 10 s, aucune si le centre d'aide est éteint ; mêmes limites par IP que le centre d'aide, comptées à part ; rien après une restauration de la base ; aucun cookie ; toute erreur mène au formulaire), `GET /demo` (démonstration du site d'essai, P5-T4d : 404 sans le bot d'exemple ; ni base, ni cookie, ni demande), `GET /w/v1/form` (la page, P3-T2a), `GET /w/v1/button.js` (le bouton, P3-T2b), `GET /w/v1/challenge` (défi
+    de preuve de travail), `POST /w/v1/conversations` (demande et 3 fichiers au plus), `POST /w/v1/entries` (P5-T16b : réponses rangées dans une liste, sans demande, ni adresse email demandée, ni fichier ; éteinte avec le formulaire, refusée si la version du bot en marche, ou remplacée depuis moins de 24 h, n'explique pas le chemin suivi), `POST /w/v1/bot/events` (P5-T8a : nombres d'utilisation du bot, sans rien d'une personne ; 404 si le formulaire est fermé, sinon toujours 204, que l'envoi compte ou non ; une écriture à la fois), et `GET/POST /w/v1/track/{token}` (page de suivi : le lien
     secret reçu par email tient lieu d'accès, §4). La réponse à un envoi ne donne ni jeton, ni identifiant, ni numéro de demande.
   - sondes : `GET /healthz`, `GET /readyz`, `GET /tasksz`. Caddy répond 404 au public pour les deux dernières (réseau interne seulement).
   Une session ouverte par un code de récupération n'ouvre en plus que l'ajout d'une passkey (`/passkeys/new` et ses deux `POST`).
@@ -92,15 +93,20 @@ Ce document est **protégé** : Claude Code ne le modifie que sur demande explic
 | G2 | Le serveur vérifie chaque geste ; cacher un bouton ne suffit jamais | Existe |
 | G3 | Clé d'accès redemandée pour les gestes marqués « clé » (§3) | Existe en partie |
 | G4 | Compte désactivé : tous les droits et toutes les sessions tombent tout de suite | Existe : la requête suivante est refusée. Seul reste : un flux temps réel déjà ouvert (`/events`) relit sa session avant une annonce, toutes les 30 s au plus (`EVENTS_SESSION_RECHECK`). Il peut donc encore dire pendant 30 s environ quelle demande a changé (un identifiant, jamais un contenu), puis se ferme à l'annonce suivante, ou au bout de 5 min s'il est muet |
-| G5 | Chaque changement de rôle ou de droit est écrit au journal d'audit et annoncé par email à la personne, à tous les administrateurs et à tous les propriétaires | Existe (`store::team`, `store::notices`, `jobs::notices`, P5-T14d1 et e1 : audit et annonce dans la même transaction, email dans la langue de chaque lecteur quand `send_replies` est actif ; une annonce qui ne partira pas (24 heures passées, tentatives épuisées, résultat inconnu, lecteur qui n'a plus à la recevoir) est close et signalée au journal) |
+| G5 | Chaque changement de rôle ou de droit est écrit au journal d'audit et annoncé par email à la personne, à tous les administrateurs et à tous les propriétaires | Existe (`store::team`, `store::notices`, `jobs::notices`, P5-T14d1 et e1 : audit et annonce dans la même transaction, email dans la langue de chaque lecteur quand l'envoi des emails est réglé (note ci-dessous) ; une panne ou un refus temporaire du serveur d'envoi ne la fait jamais abandonner, elle part ensuite avec la date des faits (P2-T40a) ; une annonce qui ne partira pas (refus définitif, résultat inconnu, lecteur qui n'a plus à la recevoir, ou plus de 24 heures avant la toute première annonce partie) est close et signalée au journal) |
 | G6 | Aucun geste à clé d'accès du bot pendant un délai réglé par un propriétaire (24 heures par défaut, de 1 à 168 heures, P5-T17) après la création du compte, un changement de rôle, un droit en plus coché, l'ajout d'une clé d'accès ou l'usage d'un code de secours | Existe pour tous ces gestes, côté serveur (`store::bot_key`, `agents.security_changed_at`, P5-T3c) et à l'écran, qui dit la fin du délai avant de demander la clé (P5-T5c, P5-T6). Ne s'applique pas aux gestes de l'équipe (D16), décision du propriétaire du 19 déc. 2026 : ré-authentification par passkey et emails G5 à la place |
 | G7 | Les tâches automatiques (réception, envoi des emails) ont leurs propres droits et ne passent par aucun rôle | Existe |
 | G8 | Personne ne change son propre rôle ni ses propres droits | Existe (`rights::may_change` appelé par `store::team`, P5-T14d1 ; base : `agent_grants_not_self`) ; appelé par les gestes de l'écran Équipe (P5-T14d2b) |
-| G9 | Un propriétaire n'est nommé ou retiré que par une commande lancée sur le serveur, écrite au journal et annoncée par email aux autres propriétaires ; la commande refuse de retirer le dernier | Existe en partie (`app owner-add`, `owner-remove`, P5-T14b2 : audit et annonce écrite dans l'outbox, envoyée par `jobs::notices` quand `send_replies` est actif ; tient au code : `app_rw` peut modifier `agents`) |
+| G9 | Un propriétaire n'est nommé ou retiré que par une commande lancée sur le serveur, écrite au journal et annoncée par email aux autres propriétaires ; la commande refuse de retirer le dernier | Existe en partie (`app owner-add`, `owner-remove`, P5-T14b2 : audit et annonce écrite dans l'outbox, envoyée par `jobs::notices` quand l'envoi des emails est réglé (note ci-dessous) ; tient au code : `app_rw` peut modifier `agents`) |
 | G10 | Un administrateur ne peut ni nommer, ni modifier, ni désactiver un administrateur ou un propriétaire | Existe (`store::team` pour modifier et désactiver, rôles de l'auteur et de la cible relus sous verrou, P5-T14d1 ; invitation par `store::team::invite` avec la même règle, écran Équipe, P5-T14d2b3) |
 | G11 | Après un arrêt du bot pour « compte à risque », seul un administrateur ou un propriétaire relance ; D12 donné à un agent ne suffit pas | Existe (`store::bot_live::resume`, P5-T14c2b) |
 | G12 | Une page « Qui peut quoi » montre chaque personne, son rôle, ses droits en plus avec leur date de fin et sa dernière connexion, pour la revue trimestrielle des accès (§15) | Existe (`/admin/team`, P5-T14d2a) |
 | G13 | S'il ne reste qu'un propriétaire actif, un avertissement s'affiche aux propriétaires et aux administrateurs jusqu'à ce qu'un deuxième soit nommé | Existe en partie : sur `/admin/team` seulement (P5-T14d2a), avec un avertissement à part quand il n'en reste aucun ; pas encore sur l'écran principal |
+
+« Envoi des emails réglé » (P2-T37b) : l'envoi s'allume à l'écran « Envoi des emails », par un propriétaire. Une fois réglé là, « Rien » arrête
+ce qui part aux personnes, pas les annonces à l'équipe. `send_replies` dans la configuration ne vaut que jusqu'au premier enregistrement, sauf
+`send_replies = false`, un verrou que l'écran ne lève pas et qui arrête tout, annonces comprises. Une adresse publique changée arrête tout aussi,
+jusqu'à une nouvelle confirmation.
 
 - Un droit en plus retiré, ou arrivé à sa date de fin (D11 et D12 seulement, 1 à 90 jours ou sans fin), tombe dès l'action suivante ; il ne
   se donne pas en cascade et ne dispense ni du blocage après un changement de compte ni de la deuxième personne.
@@ -147,7 +153,7 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
     (`limits::BOT_RULES_NOTICE`), que le réglage du blocage ne raccourcit pas. Redemander la même chose n'avance pas la date. Le blocage ne
     descend jamais sous 1 heure.
   - **Trace** : une ligne au journal par réglage (ancienne valeur, nouvelle, attente ou non), une par attente annulée ou remplacée ; un email à
-    chaque administrateur et propriétaire actif, quand `send_replies` est actif ; et, sans dépendre de l'email, une phrase avec un lien sur les
+    chaque administrateur et propriétaire actif, quand l'envoi des emails est réglé (note sous le tableau G) ; et, sans dépendre de l'email, une phrase avec un lien sur les
     pages du bot tant que l'assouplissement attend, pour qui peut l'annuler.
   - Un accord donné moins longtemps après un changement de compte que le blocage d'aujourd'hui ne compte pas, même si le blocage était plus court ce jour-là.
   - Base restaurée (X39) : un assouplissement qui attendait dans la sauvegarde est retiré, avec journal et alerte ; il a pu être annulé depuis.
@@ -202,7 +208,7 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
   de plus réservées à l'aperçu de l'équipe, chacune en 30 s au plus ; 2 recherches à la fois, 100 caractères et 20 réponses au plus ; accueil,
   collections et plan du site gardés 10 s en mémoire ; 2 rendus à la
   fois. Au-delà : 429 ou 503, avec `Retry-After`.
-- Avis (P4-T2c) : corps de 8 Kio, 10 par heure et par IP hachée, 100 par réseau ; 100 000 avis et 180 jours au plus ; commentaire jamais au journal.
+- Avis (P4-T2c) : corps de 8 Kio, 10 par heure et par IP hachée, 100 par réseau ; 100 000 avis au plus, 180 jours sans réglage (§7) ; commentaire jamais au journal.
 - Fichier du bot importé (P5-T3f, `POST /bot/import`) : droit D22 vérifié avant de lire le corps, clé d'accès pour l'empreinte des octets reçus ; 4 Mio au plus, mêmes places et mêmes délais que les fichiers d'une réponse ; refus en bloc, sans valeur du fichier dans la réponse ni le journal.
 - Image envoyée par l'éditeur d'article (P4-T1f3b, `POST /kb/images`) : droit D13 ou, pour le bot, D10 (P5-T15f), session vérifiée avant de lire le corps ; type jugé par les octets,
   ni nom ni type du fichier reçus ; 10 Mio au plus, 3 envois à la fois avec les fichiers des réponses ; seule la copie PNG reconstruite par `render`
@@ -232,7 +238,7 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
   boîte, même quand une autre ligne prend le relais : un mot de passe faux ne martèle pas le serveur. Limite : le contrôle se fait juste avant
   l'envoi, sans verrou, donc au plus deux connexions si une réponse et une annonce arrivent à échéance au même instant (l'empreinte et la sonde, ci-dessous, peuvent
   de même tomber sur cet instant). Une réponse attend 24 heures environ (`OUTBOX_HOLD_MAX`), puis passe en échec et la
-  demande revient à l'équipe ; une annonce attend 24 heures (`NOTICE_MAX_AGE`), puis est annulée avec une alerte ; un accusé de réception est abandonné après 24 heures (`ACK_MAX_AGE`). Limite
+  demande revient à l'équipe ; une annonce de sécurité attend sans limite (exception au §4, G5), un avis de demande aussi sauf délai réglé par l'organisation (EMAIL §4.5) ; un accusé de réception est abandonné après 24 heures (`ACK_MAX_AGE`). Limite
   acceptée : si l'équipe répond avant qu'un accusé refusé soit relancé, `envoi_bloque` peut rester allumé jusqu'à cet abandon, même le mot de
   passe corrigé.
   L'empreinte d'audit et la sonde du canari n'essaient pas non plus pendant cette attente. Sans réponse ni annonce en file, elles essaient chacune
@@ -247,7 +253,10 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
 |---|---|---|
 | Email brut (.eml) | 90 jours | Suppression du blob (le texte reste dans la conversation) |
 | Conversations et messages | 24 mois après la clôture | Anonymisation (contact effacé, textes remplacés par un résumé sans donnée personnelle ou supprimés) |
-| Pièces jointes | 12 mois après la clôture | Suppression |
+| Pièces jointes reçues | 90 jours après la réception (réglable, P2-T40b) | Suppression du contenu ; le nom et la taille restent |
+| Fichiers envoyés | 12 mois après la clôture (réglable, P2-T8a) | Suppression du contenu ; le nom et la taille restent |
+| Idée envoyée par le bot vers une liste | email : 24 mois après l'envoi ; l'idée : 36 mois après qu'elle est faite ou écartée (réglables, P2-T40b) | Suppression |
+| Signalement du bot traité, avis sur un article | 366 jours, 180 jours (réglables, P2-T40b) | Suppression |
 | `ai_runs` (sorties masquées) | 12 mois | Suppression |
 | Journaux techniques | 30 jours | Rotation |
 | Traces d'accès en base : sessions finies, invitations expirées (utilisées ou non) | 30 jours après leur fin (`ACCESS_TRACE_KEEP`) | Suppression, un passage par heure (`jobs::access_purge`) ; la session vue le plus récemment de chaque compte reste, pour la revue des accès (G12) |
