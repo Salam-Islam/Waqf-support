@@ -51,9 +51,7 @@ pub(crate) async fn panel(
     cap: &CanReply,
     conversation: ConversationId,
 ) -> Option<Panel> {
-    if !state.ai {
-        return None;
-    }
+    state.ai?;
     let read = async {
         let (settings, _) = service_settings::ai_drafts(conn).await?;
         if !settings.on() {
@@ -144,7 +142,7 @@ pub(crate) async fn ask(
     let refused = |code, id: &str| no_store((code, state.i18n.negotiate(&headers).msg(id)).into_response());
     let asked = async {
         let (settings, _) = service_settings::ai_drafts(&mut *state.pool.acquire().await?).await?;
-        if !state.ai || !settings.on() {
+        if state.ai.is_none() || !settings.on() {
             return Ok(None);
         }
         let id = find(&state.pool, number).await?.ok_or(RepoError::NotFound)?;

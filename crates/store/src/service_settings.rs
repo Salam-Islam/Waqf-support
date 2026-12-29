@@ -10,7 +10,7 @@ use domain::organisation::{Organisation, Typed};
 use domain::outgoing::{Chosen, Ground, Outgoing, Sending};
 use domain::public_site::{FormSettings, FormState, HelpCenter};
 use domain::routing::Routing;
-use domain::service_settings::{AiDrafts, BOT_REVIEW, Everyday, Field, Lasting, Reminders, ServiceSettings};
+use domain::service_settings::{AI_DRAFTS, AiDrafts, BOT_REVIEW, Everyday, Field, Lasting, Reminders, ServiceSettings};
 use domain::signature::Signatures;
 use domain::tool_name::ToolName;
 use domain::{AgentId, EmailAddress, Timestamp, limits};
@@ -382,6 +382,24 @@ pub async fn save_everyday(
     Ok(Saved::Changed)
 }
 
+/// Consomme la ré-authentification d'un propriétaire. Le compte est verrouillé : un propriétaire retiré entre-temps
+/// n'enregistre plus rien.
+async fn owner_confirmed(
+    tx: &mut Transaction<'_, Postgres>,
+    cap: &CanChangeSensitiveSettings,
+    reauth: SettingsReauth<'_>,
+    now: Timestamp,
+) -> Result<(), SaveError> {
+    if !sessions::consume_reauth(tx, reauth.session, cap.agent(), reauth.token, now).await? {
+        return Err(SaveError::Reauth);
+    }
+    let owner: bool = sqlx::query_scalar("SELECT role = 'owner' FROM agents WHERE id = $1::uuid")
+        .bind(cap.agent().to_string())
+        .fetch_one(&mut **tx)
+        .await?;
+    if owner { Ok(()) } else { Err(SaveError::Reauth) }
+}
+
 /// Enregistre ce qui ferme ou supprime pour toujours (D20) : comme `save_everyday`, avec la ré-authentification de
 /// l'agent, consommée dans la même transaction.
 pub async fn save_lasting(
@@ -394,17 +412,7 @@ pub async fn save_lasting(
     now: Timestamp,
 ) -> Result<Saved, SaveError> {
     let mut tx = conn.begin().await?;
-    if !sessions::consume_reauth(&mut tx, reauth.session, cap.agent(), reauth.token, now).await? {
-        return Err(SaveError::Reauth);
-    }
-    // Le compte est verrouillé : un propriétaire retiré entre-temps n'enregistre plus rien.
-    let owner: bool = sqlx::query_scalar("SELECT role = 'owner' FROM agents WHERE id = $1::uuid")
-        .bind(cap.agent().to_string())
-        .fetch_one(&mut *tx)
-        .await?;
-    if !owner {
-        return Err(SaveError::Reauth);
-    }
+    owner_confirmed(&mut tx, cap, reauth, now).await?;
     let old = load_locked(&mut tx, &live.server).await?;
     if old.versions.1 != seen {
         return Err(SaveError::Stale);
@@ -850,6 +858,48 @@ pub async fn ai_drafts(conn: &mut PgConnection) -> Result<(AiDrafts, i64), RepoE
     let whole = |value: i32| u32::try_from(value).map_err(|_| RepoError::Corrupt);
     let drafts = AiDrafts::new(on, [whole(calls)?, whole(days)?]).map_err(|_| RepoError::Corrupt)?;
     Ok((drafts, version))
+}
+
+/// Enregistre les réglages de l'IA (P6-T5b2d, D20), si la page montrait encore la version en vigueur (`seen`). L'allumer ou
+/// l'éteindre change la politique de confidentialité : sa date avance.
+pub async fn save_ai_drafts(
+    conn: &mut PgConnection,
+    cap: &CanChangeSensitiveSettings,
+    reauth: SettingsReauth<'_>,
+    new: AiDrafts,
+    seen: i64,
+    now: Timestamp,
+) -> Result<Saved, SaveError> {
+    let mut tx = conn.begin().await?;
+    owner_confirmed(&mut tx, cap, reauth, now).await?;
+    sqlx::query("SELECT 1 FROM service_settings FOR UPDATE").execute(&mut *tx).await?;
+    let (old, version) = ai_drafts(&mut tx).await?;
+    if version != seen {
+        return Err(SaveError::Stale);
+    }
+    if old == new {
+        // Le geste a été confirmé : sa ré-authentification est consommée quand même.
+        tx.commit().await?;
+        return Ok(Saved::Unchanged);
+    }
+    let to = new.values();
+    sqlx::query(
+        "UPDATE service_settings SET ai_version = ai_version + 1, ai_on = $1, ai_calls_a_day = ($2::int[])[1],
+           ai_fresh_days = ($2::int[])[2],
+           privacy_updated_at = CASE WHEN ai_on = $1 THEN privacy_updated_at
+                                     ELSE to_timestamp($3::bigint / 1000000.0) END",
+    )
+    .bind(new.on())
+    .bind(ints(&to)?)
+    .bind(now.as_unix_micros())
+    .execute(&mut *tx)
+    .await?;
+    if old.on() != new.on() {
+        append_switch(&mut tx, cap.agent(), "ai_drafts", [on_off(old.on()), on_off(new.on())], &[]).await?;
+    }
+    audit_changes(&mut tx, cap.agent(), &AI_DRAFTS, false, &old.values(), &to).await?;
+    tx.commit().await?;
+    Ok(Saved::Changed)
 }
 
 /// Enregistre l'association (quotidien, D17) ou la retire (`None`), si la page montrait encore la version en vigueur
