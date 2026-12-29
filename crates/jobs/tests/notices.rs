@@ -264,6 +264,25 @@ async fn ac_p2_t40_temporary_refusals_never_lose_a_request_notice() -> TestResul
     let fake = Fake::new(Vec::new());
     let at = Timestamp::from_unix_micros(now)?;
     assert_eq!(jobs::notices::run_once(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), at).await?, Outcome::Sent);
+    // Un refus définitif, lui, clôt l'avis : le redemander chaque heure n'y changerait rien.
+    sqlx::query("UPDATE outbox SET sent_at = NULL, attempts = 0, send_error = NULL").execute(&pool).await?;
+    let fake = Fake::new(vec![Err(SendFailure::Permanent { code: Some(550) })]);
+    let end = jobs::notices::run_once(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), at).await?;
+    let dead: bool = sqlx::query_scalar("SELECT dead_at IS NOT NULL FROM outbox").fetch_one(&pool).await?;
+    assert_eq!((end, dead), (Outcome::Failed, true));
+    // Une alerte de l'équipe garde ses cinq tentatives.
+    sqlx::query("DELETE FROM outbox").execute(&pool).await?;
+    change(&pool).await?;
+    sqlx::query("DELETE FROM outbox WHERE payload->>'agent_id' <> $1").bind(ADMIN).execute(&pool).await?;
+    let mut now = T0 + 1_000_000;
+    let mut ends = Vec::new();
+    for _ in 1..=5 {
+        let fake = Fake::new(vec![Err(SendFailure::Transient { code: Some(452) })]);
+        let at = Timestamp::from_unix_micros(now)?;
+        ends.push(jobs::notices::run_once(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), at).await?);
+        now += 3_600_000_000;
+    }
+    assert_eq!(ends, [Outcome::Retry, Outcome::Retry, Outcome::Retry, Outcome::Retry, Outcome::Failed]);
     Ok(())
 }
 
