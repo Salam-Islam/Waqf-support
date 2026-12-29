@@ -825,6 +825,27 @@ async fn ac_p1_t21_team_source_lang() -> R {
     Ok(())
 }
 
+/// F-MACRO-3 : langue des demandes sans langue connue, anglais au départ, journalisée quand elle change.
+#[tokio::test]
+async fn ac_p1_t22_team_unknown_lang() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let kb = kb(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    assert_eq!(responses::team_unknown_lang(&mut conn).await?, locale("en")?);
+    assert_eq!(responses::set_team_unknown_lang(&mut conn, &kb, &locale("ar")?).await?, Change::Changed);
+    assert_eq!(responses::team_unknown_lang(&mut conn).await?, locale("ar")?);
+    assert_eq!(responses::set_team_unknown_lang(&mut conn, &kb, &locale("ar")?).await?, Change::Unchanged);
+    let logged: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT actor_id::text FROM audit.audit_log WHERE action = 'responses.unknown_lang_changed' ORDER BY seq",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(logged, [Some(KB.to_owned())]);
+    let bad = sqlx::query("UPDATE team_settings SET responses_unknown_lang = 'EN'").execute(&pool).await;
+    assert_eq!(sqlstate(bad)?.as_deref(), Some(CHECK_VIOLATION));
+    Ok(())
+}
+
 /// ADR 0022 (P1-T21f3) : une traduction est à revoir quand elle ne traduit pas le texte en vigueur de l'original ; un
 /// retour à l'ancien texte la remet à jour, partout (liste, réponse lue) ; ses passages disent lesquels revoir.
 #[tokio::test]

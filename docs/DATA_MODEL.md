@@ -732,10 +732,11 @@ CREATE TABLE note_mentions (
 
 CREATE TYPE presence_kind AS ENUM ('viewing','composing');
 -- État : Existe (migration 0054, P1-T21f2, ADR 0022). Réglages de l'équipe : une ligne unique. app_rw : SELECT, et UPDATE
--- de `responses_source_lang` seulement (qui gère les réponses partagées, `store::responses::set_team_source_lang`).
+-- de `responses_source_lang` et `responses_unknown_lang` seulement (qui gère les réponses partagées, `store::responses`).
 CREATE TABLE team_settings (
   singleton             boolean PRIMARY KEY DEFAULT true CHECK (singleton),
-  responses_source_lang text NOT NULL DEFAULT 'fr'   -- langue proposée pour l'original des nouvelles réponses
+  responses_source_lang text NOT NULL DEFAULT 'fr',  -- langue proposée pour l'original des nouvelles réponses
+  responses_unknown_lang text NOT NULL DEFAULT 'en'  -- migration 0164 : proposée si la langue de la demande est inconnue
 );
 
 -- État : Existe (migration 0110, P2-T8a, `store::service_settings`). Réglages changés depuis l'application : une ligne unique,
