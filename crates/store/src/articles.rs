@@ -16,6 +16,7 @@ use domain::article_info::{AppRange, ArticleInfo, Authority, Codes, Validity};
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditTarget, AuditValue};
 use domain::authz::{CanEditHelpCenter, CanPublishHelpCenter};
 use domain::import_key::ImportKey;
+use domain::old_path::OldPath;
 use domain::rights::{Access, Right, active_extras};
 use domain::{AgentId, ArticleId, CollectionId, IdError, Locale, Role, Timestamp, Version, limits};
 use sqlx::postgres::PgRow;
@@ -58,6 +59,8 @@ pub enum ArticlesError {
     /// Une image citée n'existe pas, n'a pas encore sa copie, ou a été refusée.
     #[error("image absente ou pas prête")]
     Image,
+    #[error("ancienne adresse déjà prise par un autre texte")]
+    OldPathTaken,
     #[error("geste refusé : {0}")]
     Refused(ArticleError),
     /// L'article est verrouillé par une autre écriture au-delà du délai d'attente.
@@ -84,6 +87,7 @@ impl From<sqlx::Error> for ArticlesError {
             Some("articles_translation_group_locale_key" | "articles_import_key_locale_key") => {
                 return Self::LanguageTaken;
             }
+            Some("redirects_pkey") => return Self::OldPathTaken,
             Some("articles_collection_id_fkey") => return Self::UnknownCollection,
             // Image effacée pendant la publication.
             Some("article_version_images_image_id_fkey") => return Self::Image,
@@ -394,6 +398,20 @@ pub(crate) async fn insert(
     record(tx, editor.agent(), "article.created", Some(AuditTarget::new("article", id.as_uuid())), Some(detail))
         .await?;
     Ok(id)
+}
+
+/// Les anciennes adresses qui manquent à un article repris (P4-T3b), et combien. Prise par un autre article : refus.
+pub(crate) async fn add_old_paths(tx: &mut PgConnection, id: ArticleId, old: &[OldPath]) -> Result<u64, ArticlesError> {
+    let old: Vec<&str> = old.iter().map(OldPath::as_str).collect();
+    let added = sqlx::query(
+        "INSERT INTO redirects (from_path, article_id) SELECT path, $1::uuid FROM unnest($2::text[]) AS path
+         WHERE NOT EXISTS (SELECT 1 FROM redirects r WHERE r.from_path = path AND r.article_id = $1::uuid)",
+    )
+    .bind(id.as_uuid().to_string())
+    .bind(&old)
+    .execute(tx)
+    .await?;
+    Ok(added.rows_affected())
 }
 
 /// Ce qu'un geste relit sous le verrou de l'article.

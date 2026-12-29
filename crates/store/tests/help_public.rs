@@ -4,6 +4,7 @@ use domain::article::{ArticleBody, ArticleSlug, ArticleText, ArticleTitle, EditS
 use domain::article_image::{ArticleImageFile, address};
 use domain::article_info::{ArticleInfo, Authority, Codes, Validity};
 use domain::authz::{CanEditHelpCenter, CanPublishHelpCenter, can_edit_help_center, can_publish_help_center};
+use domain::old_path::OldPath;
 use domain::rights::{Extra, Extras};
 use domain::search::{SearchText, Words};
 use domain::{AgentId, ArticleId, ArticleImageId, CollectionId, Locale, Role, Timestamp, Version, limits};
@@ -136,6 +137,27 @@ async fn ac_p4_t2_public_reads_only_the_live_version() -> R {
     assert_eq!(desk.read("fr", "veille").await?.map(|a| a.version.get()), Some(2));
     desk.step(id, PublishStep::Archive).await?;
     assert_eq!(desk.read("fr", "veille").await?, None, "archivé");
+    Ok(())
+}
+
+/// P4-T3b : une ancienne adresse mène à la page de son article, seulement tant qu'il est en ligne et dans sa période.
+#[tokio::test]
+async fn ac_p4_t3_old_address_leads_to_the_live_page() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut desk = desk(&pool).await?;
+    let id = desk.write(Place::Original(desk.shelf), "fr", "veille").await?;
+    sqlx::query("INSERT INTO redirects (from_path, article_id) VALUES ('/articles/12', $1::uuid)")
+        .bind(id.as_uuid().to_string())
+        .execute(&pool)
+        .await?;
+    let old = OldPath::parse("/articles/12")?;
+    assert_eq!(help_public::moved(&mut desk.conn, &old, at(0)?).await?, None, "brouillon");
+    let validity = Validity::new(None, Some(at(1)?))?;
+    desk.describe(id, &ArticleInfo { validity, ..ArticleInfo::default() }).await?;
+    desk.publish(id, &text("Veille", "un")?, None).await?;
+    assert_eq!(help_public::moved(&mut desk.conn, &old, at(0)?).await?.as_deref(), Some("/fr/ecran/veille"));
+    assert_eq!(help_public::moved(&mut desk.conn, &old, at(1)?).await?, None, "période finie");
+    assert_eq!(help_public::moved(&mut desk.conn, &OldPath::parse("/articles/1")?, at(0)?).await?, None);
     Ok(())
 }
 

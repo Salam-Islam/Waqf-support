@@ -1522,3 +1522,79 @@ async fn ac_p4_t4_bulletin_in_the_language_of_the_page() -> R {
     }
     Ok(())
 }
+
+/// F-HC-4 : l'adresse d'un article dans l'ancien outil mène à sa page, quelle que soit sa forme ; tant que l'article n'est
+/// pas en ligne, ou centre d'aide éteint, elle est introuvable comme une autre.
+#[tokio::test]
+async fn ac_p4_t3_old_address_redirects() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sqlx::query(
+        "INSERT INTO redirects (from_path, article_id) SELECT path, $1::uuid
+         FROM unnest(ARRAY['/fr/articles/12-écran', '/articles/12', '/12', '/fr/a/b/c/12', '/fr/ecran/veille']) AS path",
+    )
+    .bind(FRENCH)
+    .execute(&pool)
+    .await?;
+    let public = app(&pool, HelpCenter::Public)?;
+    let old = ["/fr/articles/12-%C3%A9cran", "/fr/articles/12-%C3%A9cran/", "/articles/12", "/12?x=1", "/fr/a/b/c/12"];
+    for from in old {
+        let reply = get(&public, from, &[]).await?;
+        assert_eq!((reply.status, reply.header("location")), (StatusCode::MOVED_PERMANENTLY, Some(PAGE)), "{from}");
+        assert_eq!((reply.header("cache-control"), reply.header("x-robots-tag")), (Some("no-store"), None), "{from}");
+    }
+    // Une page qui existe passe toujours avant.
+    assert_eq!(get(&public, PAGE, &[]).await?.status, StatusCode::OK);
+    for unknown in ["/fr/articles/13", "/articles/13", "/fr/a/b/c/13", "/fr/articles/12-%C3%A9cran-2"] {
+        assert_eq!(get(&public, unknown, &[]).await?.status, StatusCode::NOT_FOUND, "{unknown}");
+    }
+    // Seule une lecture est redirigée, `HEAD` compris.
+    for from in ["/fr/a/b/c/12", "/articles/12"] {
+        for (method, moved) in [("HEAD", true), ("POST", false)] {
+            let sent = Request::builder().method(method).uri(from).header("x-waqf-client-ip", "192.0.2.1");
+            let status = public.clone().oneshot(sent.body(Body::empty())?).await?.status();
+            assert_eq!(status == StatusCode::MOVED_PERMANENTLY, moved, "{method} {from} : {status}");
+        }
+    }
+    let preview = get(&app(&pool, HelpCenter::Preview)?, "/articles/12", &[]).await?;
+    assert_eq!(
+        (preview.status, preview.header("x-robots-tag")),
+        (StatusCode::MOVED_PERMANENTLY, Some("noindex, nofollow"))
+    );
+    for hidden in [
+        "UPDATE article_versions SET valid_until = '2026-01-01T00:00:00Z', valid_from = NULL",
+        "UPDATE article_versions SET valid_until = NULL, valid_from = '2030-01-01T00:00:00Z'",
+        "UPDATE articles SET status = 'draft', live_version = NULL",
+    ] {
+        sql(&pool, hidden).await?;
+        for from in old {
+            assert_eq!(get(&public, from, &[]).await?.status, StatusCode::NOT_FOUND, "{from} : {hidden}");
+        }
+    }
+    let off = app(&pool, HelpCenter::Off)?;
+    for from in old {
+        assert_eq!(get(&off, from, &[]).await?.status, StatusCode::NOT_FOUND, "{from}");
+    }
+    Ok(())
+}
+
+/// Une adresse que rien ne connaît compte dans la limite par IP, et une base en panne se dit.
+#[tokio::test]
+async fn ac_p4_t3_old_addresses_limited_and_honest() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let public = app(&pool, HelpCenter::Public)?;
+    let mut last = StatusCode::NOT_FOUND;
+    for n in 0..=1_000 {
+        last = get(&public, "/a/b/c/d", &[]).await?.status;
+        if last != StatusCode::NOT_FOUND {
+            assert!(n > 10, "trop tôt : {n}");
+            break;
+        }
+    }
+    assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+    let broken = app(&pool, HelpCenter::Public)?;
+    pool.close().await;
+    assert!(get(&broken, "/a/b/c/d", &[]).await?.status.is_server_error());
+    Ok(())
+}
