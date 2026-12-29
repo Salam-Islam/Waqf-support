@@ -776,7 +776,7 @@ CREATE TABLE service_settings (
   -- Fuseau de l'organisation (migration 0169, P2-T40a), avec sa propre version : nom IANA, vérifié à l'enregistrement.
   zone_version       bigint NOT NULL DEFAULT 0,
   time_zone          text NOT NULL DEFAULT 'UTC',
-  -- Langues proposées au public et à l'équipe (migration 0173, P2-T41), avec leur propre version.
+  -- Langues proposées au public et à l'équipe (migration 0175, P2-T41), avec leur propre version.
   languages_version  bigint NOT NULL DEFAULT 0,
   languages          text[] NOT NULL DEFAULT '{fr,ar,en}',  -- parmi celles-là
   default_language   text NOT NULL DEFAULT 'fr',     -- une de `languages`, donc une au moins
