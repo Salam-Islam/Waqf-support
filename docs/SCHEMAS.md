@@ -3,12 +3,18 @@
 Ces schémas décrivent **ce qui existe dans le code de `main`**, pas la cible. La cible reste dans `ARCHITECTURE.md` §1 et `PLAN.md` ;
 la section 12 liste l'écart. Chaque schéma cite ses **sources de vérité** : en cas de divergence, le code a raison et le schéma se corrige.
 
-Quatre schémas sont **contrôlés par un test** (`crates/testkit/tests/schemas.rs`, lancé par `just check`) : les services de staging (§2),
-les crates (§3), les tâches de fond (§4) et les tables (§9). Un changement de `compose.yaml`, de `Cargo.toml`, des tâches lancées par
-`crates/app/src/main.rs` ou d'une migration qui n'est pas reporté ici fait échouer le test. Les autres schémas se relisent à la main,
+Deux sortes de dessins :
+
+- **cinq planches** (`docs/schemas/*.svg`), pour comprendre d'un coup d'œil : vue d'ensemble, déploiement sur une machine, installation,
+  vie d'un email, livraison. Elles s'affichent aussi dans le `README.md` et dans `INSTALLER.md` : un seul fichier par dessin, jamais une copie ;
+- **les schémas de détail**, en Mermaid, dans ce document.
+
+Un test (`crates/testkit/tests/schemas.rs`, lancé par `just check`) compare au dépôt les services et leurs réseaux (§2), les crates (§3),
+les tâches de fond (§4), les tables (§9) et les tâches de la CI (§11). Un changement de `compose.yaml`, de `Cargo.toml`, de `ci.yml`, des tâches
+lancées par `crates/app/src/main.rs` ou d'une migration qui n'est pas reporté ici fait échouer le test. Le reste se relit à la main,
 avec la liste de la section 12.
 
-**En bref** (état de `main` au 21 déc. 2026) :
+**En bref** (état de `main` au 29 déc. 2026) :
 
 | Brique | Ce que c'est | Où le voir |
 |---|---|---|
@@ -18,58 +24,34 @@ avec la liste de la section 12.
 | Copie des images | `render`, même image, conteneur sans réseau ni secret | §2, §5 |
 | Fichiers | brut des emails et pièces jointes, sur le disque du serveur | §2 |
 | Extérieur | la boîte mail du support (IMAP et SMTP), et un service d'envoi SMTP séparé s'il est réglé (P2-T38a), rien d'autre | §1 |
+| Pages publiques | formulaire de contact, bot, centre d'aide, page de suivi : dans l'application, éteints au départ, allumés à l'écran | §1, §12 |
+| IA | brouillons proposés à l'agent par un modèle local ; facultative, éteinte au départ | §1, §4 |
 | Personnes | quatre rôles emboîtés, huit droits en plus cochables sur un agent, des capacités typées | §13 |
 
 Il n'y a **ni Redis, ni file de messages, ni moteur de recherche, ni microservice** : la file d'envoi est une table (`outbox`), le
 registre des emails reçus en est une autre, et les fichiers sont sur disque.
 
-Vue d'ensemble (reprise telle quelle dans le `README.md`) :
+![Vue d'ensemble : l'équipe et les visiteurs passent par Caddy vers les pages web ; la boîte mail est relevée par les tâches de fond à travers un filtre de sortie ; base PostgreSQL, fichiers et service d'images isolé à droite](schemas/vue-ensemble.svg)
 
-```mermaid
-flowchart LR
-  contact["Fidèles et mosquées"]
-  agent["Bénévoles du support<br/>navigateur, passkey"]
-  mailbox[("Boîte mail du support<br/>IMAP et SMTP")]
-
-  subgraph server["Serveur de l'association (Docker Compose)"]
-    caddy["Caddy<br/>HTTPS"]
-    app["Waqf Support<br/>pages web et tâches de fond"]
-    db[("PostgreSQL<br/>données et file d'envoi")]
-    render["render<br/>images reçues, isolées"]
-  end
-
-  contact <-->|email| mailbox
-  agent -->|HTTPS| caddy
-  caddy --> app
-  app --> db
-  app <--> render
-  app <-->|"relève et envoi"| mailbox
-```
-
-Légende commune : trait plein = en service ; trait pointillé = prévu, pas encore construit.
+Légende commune des planches : bleu, entrée publique ; vert, notre programme ; orange, données ; violet, service isolé ; rouge, barrière ou
+contrôle ; bord en tirets, facultatif, ponctuel ou à faire. Une flèche part de qui ouvre la connexion.
 
 ## 1. Contexte : qui parle à quoi
 
 Sources : `deploy/staging/compose.yaml`, `crates/web/src/lib.rs` (routes), `crates/mail/src/imap/mod.rs`, `crates/mail/src/smtp.rs`.
 
-La livraison (registre d'images, signature, propriétaire du serveur) est dessinée à part, en §11.
+La vue d'ensemble ci-dessus montre tout ce qui entre et sort. En détail :
 
-```mermaid
-flowchart LR
-  contact["Fidèle ou mosquée"]
-  mailbox[("Boîte mail du support<br/>chez un fournisseur")]
-  agent["Agent bénévole<br/>navigateur, passkey"]
-  ws["Waqf Support<br/>un serveur, un binaire, une base"]
-  widget["Widget et centre d'aide"]
-  llm["Modèle de langue"]
+| Qui ouvre la connexion | Vers | Protocole | Pour quoi |
+|---|---|---|---|
+| l'équipe (navigateur) | Caddy, puis `app` | HTTPS, TLS 1.3 | travailler ; connexion par clé d'accès, session obligatoire |
+| un visiteur | Caddy, puis `app` | HTTPS, TLS 1.3 | formulaire, bot et page de suivi (`/w/v1/…`), centre d'aide (`/{langue}/…`), politique de confidentialité ; sans compte, éteints au départ |
+| `app` | la boîte mail | IMAP chiffré, 993 | relever les emails, marquer lu, contrôler et compléter « Envoyés » |
+| `app` | la boîte mail, ou un service d'envoi séparé | SMTP chiffré, 465 ou 587 | envoyer réponses, accusés et avis à l'équipe |
+| `app` | un modèle d'IA local | HTTP, sur la machine ou dans la pile | préparer un brouillon (données personnelles masquées), si `[ai]` est configurée et l'IA allumée |
+| le propriétaire du serveur | la machine | SSH, par clé | installer, livrer, dépanner |
 
-  contact <-->|email| mailbox
-  ws -->|"relève (IMAP)"| mailbox
-  ws -->|"envoi (SMTP)"| mailbox
-  agent -->|HTTPS| ws
-  widget -.->|prévu| ws
-  ws -.->|prévu| llm
-```
+La livraison (registre d'images, signature) est dessinée à part, en §11.
 
 Le serveur n'accepte aucune connexion entrante autre que HTTPS (et SSH pour le propriétaire). Il ne sort vers Internet que pour le
 courrier et le DNS (§2). Deux emails de contrôle partent aussi par la boîte du support quand ils sont activés (§4) : l'email
@@ -77,43 +59,15 @@ canari, que l'outil s'envoie à lui-même, et l'empreinte quotidienne du journal
 les annonces d'équipe (rôle changé, compte désactivé, alerte de sécurité d'un compte, alerte du bot) partent vers l'adresse de
 chaque membre concerné, par la même file d'envoi.
 
-## 2. Déploiement : la pile de staging
+## 2. Déploiement : une machine, une pile
 
 Sources : `deploy/staging/compose.yaml`, `Caddyfile`, `waqf-egress.sh`, `backup.sh`, `restore-check.sh`, les unités `waqf-*.timer`, `Dockerfile`.
 
 <!-- schema: services -->
-```mermaid
-flowchart TB
-  agent["Agent (navigateur)"]
-  subgraph host["Un serveur Linux, Docker Compose"]
-    subgraph stack["Conteneurs"]
-      caddy["caddy<br/>proxy HTTPS, seul port public"]
-      app["app<br/>pages web et tâches de fond"]
-      postgres[("postgres<br/>aucun réseau")]
-      render["render<br/>copie des images, aucun réseau"]
-      subgraph oneshot["Lancés à la livraison, puis arrêtés"]
-        migrate["migrate<br/>schéma de la base"]
-        bootstrap["bootstrap<br/>première installation"]
-      end
-    end
-    disk[/"Disque du serveur<br/>emails bruts, pièces jointes, sauvegardes"/]
-    egress["Pare-feu de sortie<br/>courrier et DNS seulement"]
-  end
-  mailbox[("Boîte mail du support<br/>IMAP et SMTP")]
+![Déploiement sur une machine virtuelle : pare-feu de l'hébergeur, pare-feu de la machine, quatre conteneurs, disque de la machine, boîte mail et registre d'images à l'extérieur](schemas/deploiement-vm.svg)
 
-  agent -->|HTTPS| caddy
-  caddy -->|HTTP interne| app
-  app -->|socket Unix| postgres
-  app <-->|dossier en mémoire| render
-  migrate -.-> postgres
-  bootstrap -.-> postgres
-  app --> disk
-  postgres -->|sauvegarde chaque nuit| disk
-  app --> egress
-  egress --> mailbox
-```
-
-Le dessin ne montre que les briques et leurs liens. Le détail, service par service :
+Le dessin ne montre que les briques et leurs liens. Le dossier porte encore le nom « staging », reste de l'essai (P2-T50d) ; c'est
+la même pile chez toute organisation. Pour l'installer, AWS compris : `INSTALLER.md`. Le détail, service par service :
 
 | Service | Réseaux | Secrets lus | Stockage | Limites |
 |---|---|---|---|---|
@@ -156,7 +110,6 @@ flowchart TD
   web --> mail
   web --> store
   web --> domain
-  web --> kb
   authn --> store
   authn --> domain
   jobs --> ai
@@ -288,7 +241,9 @@ monte le secret `db_ro_password` dans `app` et déclare la commande ponctuelle `
 
 Sources : `crates/jobs/src/reception.rs`, `crates/jobs/src/processing.rs`, `crates/store/src/ingest.rs`, `docs/EMAIL.md` §2.
 
-La relève et le traitement sont **deux tâches séparées** : le registre `inbound_emails` sert de file durable entre les deux.
+![Vie d'un email en deux bandes, réception puis réponse, cinq étapes chacune, avec sous chaque étape ce qui se passe en cas de panne](schemas/vie-email.svg)
+
+La réponse (bande du bas) est détaillée en §6. La relève et le traitement sont **deux tâches séparées** : le registre `inbound_emails` sert de file durable entre les deux.
 
 ```mermaid
 sequenceDiagram
@@ -515,7 +470,7 @@ transaction** : tout est écrit, ou rien.
 ## 9. Modèle de données
 
 Source : `crates/store/migrations/` (contrôlé par le test : toute table doit figurer ici, et réciproquement). Seules les clés et les
-colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 60 tables sont dessinées en huit groupes ; une
+colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les tables sont dessinées par groupes ; une
 table d'un autre groupe y apparaît sans ses colonnes.
 
 <!-- schema: tables -->
@@ -1334,35 +1289,22 @@ Fonctions qu'elle peut exécuter (`EXECUTE`, retiré à `PUBLIC`) : `audit.audit
 
 ## 11. De la PR au serveur
 
+<!-- schema: jobs -->
 Sources : `.github/workflows/ci.yml`, `deploy/staging/deploy.sh` (appelé par `deploy/staging/release.sh`, P2-T22k).
 
-```mermaid
-flowchart TB
-  pr["Pull request"] --> ci["CI : check, gitleaks, kani, mutants,<br/>e2e, image"]
-  ci -->|"fusion dans main"| publish["publish : image construite,<br/>Trivy bloquant sur une archive"]
-  publish --> push["GHCR, par digest"]
-  push --> same["couches poussées = archive scannée"]
-  same --> sign["cosign sans clé<br/>SBOM CycloneDX et provenance attestés"]
-  sign --> deploy["deploy.sh sha256:…"]
-  deploy --> verify["une livraison à la fois (verrou)<br/>signature et SBOM vérifiés<br/>filtre de sortie actif"]
-  verify --> backup["sauvegarde de la base en service<br/>(jamais recréée avant ; refus de livrer si elle échoue)"]
-  backup --> mig["migrate"]
-  mig --> up["app, caddy, render"]
-  up --> smoke{"/readyz et /healthz"}
-  smoke -->|ok| done["digest en service enregistré"]
-  smoke -->|échec| rollback["retour au digest précédent"]
-```
+![Du code au serveur : contrôles de la CI sur la pull request, publication de l'image signée, puis mise en service avec sauvegarde, test et retour arrière](schemas/livraison.svg)
 
 `scope` décide d'abord si `kani` (code de `domain` ou outillage changé, toujours sur main) et `mutants` (code Rust changé) réservent des runners ; `mutants` (test de mutation sur le code modifié) ne tourne que sur les PR ; `publish` attend `check`, `gitleaks`, `kani`, `e2e` et
 `image`. Le retour arrière remet l'ancienne image, jamais l'ancien schéma : d'où la sauvegarde juste avant la migration.
 
 ## 12. Écart avec la cible, et tenue à jour
 
-Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget, base de connaissances (les articles ont leurs règles, `domain::article`, leurs tables, `store::articles`, leurs images, `store::article_images`, leur rendu, `kb::article_html`, et un éditeur qui liste, écrit, montre l'aperçu, publie, tient les métadonnées, traduit et envoie des images, P4-T1f3b ; leurs pages publiques, `web::help_public`, et leur recherche, `web::help_search`, avec l'avis des visiteurs, `web::help_feedback`, sont éteintes par défaut), adaptateur et brouillons de l'IA (`ai` n'a que son port, le masquage, le budget et l'assemblage du contexte ; `store::sources` cherche les sources, sans appelant),
-antivirus (`clamd`), stockage objet,
-rebond de notre réponse relié à sa demande (P2-T4c2), alerte externe qui lit `/tasksz` (P2-T7), sauvegarde chiffrée hors serveur.
+Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : antivirus (`clamd`, P1-T7c2) et téléchargement de l'original d'une pièce
+jointe, fiche et fusion de contacts (P1-T16b), stockage objet, alerte externe qui lit `/tasksz` (P2-T7c), sauvegarde chiffrée hors du serveur
+(P2-T7b), versions numérotées et mise à jour en une commande (P2-T51, P2-T52), ajout d'une boîte mail à l'écran (P2-T38c), traduction et
+résumé par l'IA (P6-T3), réponse de l'IA au public (P7).
 
-Présent en partie seulement :
+Présent, avec ses limites :
 
 - **Notes internes** : écrites depuis la page d'une demande (`web::note`, `store::note`, P1-T10a), jamais envoyées (aucune ligne d'outbox ; la base refuse `delivery` autre que `none`) ; les mentions `@` (P1-T10b) et la vue « Mentions » avec ses mentions non lues (P1-T10c1, `store::note::mark_seen` à l'ouverture de la demande) existent ; l'annonce par email d'une mention ou d'une assignation (`notify_agent`, P1-T10c2) aussi.
 - **Recherche** : la page « Demandes » (`store::search`, P1-T21e1) cherche des mots normalisés (arabe sans tashkil ni tatweel, formes d'alif, de ya et de ta marbuta réunies, latin sans accents : `domain::search::normalize` et la fonction SQL `search_normalize`, P2-T5a) comme une suite dans la forme stockée à l'écriture (colonnes générées `*_search`), avec les filtres `tag:`, `lang:` et `from:`, bornée par la période et 200 résultats ; la liste se filtre par vue, étiquette, priorité, agent, ancienneté, réponse attendue et langue. Depuis P2-T5b, la suite est cherchée par `LIKE '%…%'` (motif échappé, même sens) que servent les index GIN de `pg_trgm` (migration 0065, ADR 0023) ; il n'y a ni lemmatisation par langue ni tolérance aux fautes de frappe. Ses gestes en lot (`/search/bulk`, P1-T21e2) passent par le même chemin que le tri d'une demande (`decide`, `PgRepo::commit`), une demande à la fois.
@@ -1372,12 +1314,14 @@ Présent en partie seulement :
 - **Export d'un contact (RGPD)** : `store::contact_export` (capacité `CanExportPerson`), `export.json` et fichiers numérotés, audit `contact.exported` (format : DATA_MODEL). Deux voies : la commande du serveur `app contact-export`, dans un dossier neuf ; la page `/c/{numéro}/export` (D3 et ré-authentification « clé » pour cette personne, consommée avec l'audit), dans une archive `.zip` faite en mémoire (`store::zip`), bornée plus bas, une à la fois.
 - **Export complet de portabilité** (P2-T13a, b, d) : `/admin/export` (`web::admin_export`, D21 et ré-authentification « clé » pour ce geste) note la demande (`store::full_copies`, table `full_exports`), prévient les administrateurs et propriétaires, et la passe par la mémoire à la tâche `copie_complete` (`jobs::full_export`). `store::full_export` écrit les tables, les contenus gardés, le journal d'audit signé et le manifeste dans `<blob_dir>/exports/<id>`, avec l'audit `data.exported` ; place libre et taille bornées. Rien ne passe par le navigateur.
 - **Import complet** (P2-T13c) : `store::full_import` (capacité `CanImportEverything`), par la commande `app import-all` en `migrator`, dans une base neuve de la même version ; aucun envoi en attente ne repart, boîtes en marche parallèle, audit `data.imported`.
+- **Centre d'aide** : règles (`domain::article`), tables (`store::articles`), images (`store::article_images`), rendu (`kb::article_html`), éditeur `/kb` et bulletins existent ; les pages publiques (`web::help_public`), leur recherche (`web::help_search`) et l'avis des visiteurs (`web::help_feedback`) sont éteints par défaut. La reprise du contenu d'un ancien outil reste à faire (P4-T3).
+- **IA** : `ai` et la tâche `brouillons_ia` proposent un brouillon que l'agent demande, relit et insère (`web::ai_draft`) ; un propriétaire l'allume à `/admin/ai`. Modèle local seulement ; pas encore d'évaluation (P6-T6).
 - **Bot** : son graphe et ses règles (`domain::bot_flow`), son fichier d'échange (`kb`), sa mise en ligne, son retour arrière et son arrêt (`store`) existent ; `/bot` montre ses changements en attente et sa version en ligne (`web::bot_editor`) et modifie leurs textes, leurs réglages et leur forme : ajouter, relier, retirer un bloc (`web::bot_gesture`, `web::bot_new`), `/bot/review` les fait relire, reçoit l'accord d'une deuxième personne puis les met en ligne (`web::bot_publish`), `/bot/history` ses versions et ce que chacune a changé (`web::bot_history`), d'où l'on revient à l'une d'elles (`web::bot_back`), `/bot/import` remplace ses changements en attente par un fichier (`web::bot_import`), `/bot/figures` dit combien de visites chaque écran a reçues et comment elles l'ont quitté (`web::bot_figures`), et sa page publique (`web::bot_page`, `/w/v1/bot`), éteinte par défaut, montre le bot d'exemple ou la version en marche, avec ses questions et le formulaire en dernier écran ; elle compte les écrans vus de la version en marche (`web::bot_events`, `store::bot_stats`).
 - **Formulaire de contact** : ses règles (`domain::contact_form`), sa preuve de travail (`domain::proof_of_work`, clé `web::contact_challenge`) et l'usage unique d'un défi (`store::contact_form`, table `contact_form_challenges`, sans lien avec les autres) existent (P3-T1a), ainsi que la création de la demande en une transaction (`store::contact_form::create`, relances dans `contact_form_replies`, P3-T1b ; ses fichiers joints dans `attachments`, `domain::contact_files`, P3-T3d) ; l'accusé de réception et son lien de suivi (`tracking_tokens`, P3-T1c) partent par la tâche `accuses` si `form_ack_from` est réglé ; deux adresses publiques les appellent (`web::contact_form`, P3-T1d1), éteintes sauf `widget_enabled = true`, comme la page du formulaire qui les appelle (`web::contact_page`, P3-T2a ; elle lit les produits de `catalogue_items`, et le produit choisi va dans `conversations.product`, P3-T3c2), que le bouton posé sur un site ouvre dans un cadre (`waqf-bouton.js`, P3-T2b) et la page de suivi (`web::tracking_page`, `store::tracking`, P3-T3) : confirmer, « ce n'est pas moi » (indésirable au nom du système), répondre.
-- **Mise à jour en direct** : la file (volet) est relue dès qu'une demande change, par le flux SSE `/events` (P1-T8c) ; la demande ouverte ne l'est pas encore. La présence d'un collègue (« consulte » ou « écrit ») et la pastille d'une réponse en file sont relues par le navigateur à intervalle fixe (10 s pour la présence, `PRESENCE_BEAT_SECS`).
-- **Pièces jointes** : la page d'une demande liste celles de chaque message (nom, taille, état) et montre la copie reconstruite d'une image saine (`GET /c/{number}/a/{id}`, `web::attachment`, P1-T7c1), jamais à un observateur ; l'original, l'antivirus et la copie d'un PDF restent à faire (T7c2, T7b3). Un agent peut joindre des fichiers à sa réponse (liste sous le champ, retrait ; P1-T7d1) et ils partent avec l'email (P1-T7d2) ; « Annuler l'envoi » les rend au brouillon ; la réponse envoyée ne les montre pas encore (P1-T7d3).
+- **Mise à jour en direct** : la file (volet) est relue dès qu'une demande change, par le flux SSE `/events` (P1-T8c), et la demande ouverte quand le flux la nomme (P1-T8c2). La présence d'un collègue (« consulte » ou « écrit ») et la pastille d'une réponse en file sont relues par le navigateur à intervalle fixe (10 s pour la présence, `PRESENCE_BEAT_SECS`).
+- **Pièces jointes** : la page d'une demande liste celles de chaque message (nom, taille, état) et montre la copie reconstruite d'une image saine (`GET /c/{number}/a/{id}`, `web::attachment`, P1-T7c1), jamais à un observateur ; l'original, l'antivirus et la copie d'un PDF restent à faire (T7c2, T7b3). Un agent peut joindre des fichiers à sa réponse (liste sous le champ, retrait ; P1-T7d1) et ils partent avec l'email (P1-T7d2) ; « Annuler l'envoi » les rend au brouillon ; la réponse envoyée les montre (P1-T7d3).
 - **Marche parallèle** (P2-T10) : l'envoi coupé par boîte (P2-T10a : `mailboxes.send_mode`, réponses retenues, commande `app mailbox-send-mode`) et le rapprochement quotidien de chaque boîte avec le registre (P2-T10b : tâche `rapprochement`, tables `reconcile_reports`, `reconcile_gaps`, `reconcile_pending` et `inbound_copies`, alertes dans `/tasksz`) existent ; le tableau d'écarts pour l'administration (P2-T10c, page `/admin/gaps`) existe aussi.
-- **Chiffres de l'équipe** (F-REPORT) : le calcul de priorité 1 existe (`domain::report`, lecture `store::report` au rôle `app_ro`, P2-T6a), avec les chiffres par agent, le masquage des petits nombres (`domain::report_mask`) et l'export CSV (`GET /reports/csv`, `web::reports`, P2-T6b1), servi seulement si `app` a le secret `db_ro_password` ; l'écran `/reports` montre les mêmes tableaux, ouvert depuis la navigation (P2-T6b2) ; pas encore la priorité 2 (P2-T6c).
+- **Chiffres de l'équipe** (F-REPORT) : le calcul de priorité 1 existe (`domain::report`, lecture `store::report` au rôle `app_ro`, P2-T6a), avec les chiffres par agent, le masquage des petits nombres (`domain::report_mask`) et l'export CSV (`GET /reports/csv`, `web::reports`, P2-T6b1), servi seulement si `app` a le secret `db_ro_password` ; l'écran `/reports` montre les mêmes tableaux, ouvert depuis la navigation (P2-T6b2), avec les chiffres de priorité 2 (P2-T6c) ; les jours et les heures y sont en UTC (fuseau réglable : P2-T40a3).
 - **Empreinte d'audit** : la tâche, la commande `audit-check` et l'option de la pile de staging existent (§4) ; elle n'est pas encore activée sur le staging (adresse de destination à choisir par le propriétaire).
 
 Quand mettre ce fichier à jour, dans la même PR que le changement :
@@ -1386,18 +1330,23 @@ Quand mettre ce fichier à jour, dans la même PR que le changement :
 |---|---|---|
 | un `Cargo.toml` de crate (dépendance interne, nouvelle crate) | §3 | test |
 | une tâche de fond lancée par `crates/app/src/main.rs` (ajout, retrait, nom) | §4 | test (noms), relecture |
-| `deploy/staging/compose.yaml` (service, réseau, volume, secret), `Caddyfile`, `waqf-egress.sh` | §1, §2 | test (services), relecture |
+| `deploy/staging/compose.yaml` (service, réseau, volume, secret), `Caddyfile`, `waqf-egress.sh` | §1, §2, `vue-ensemble.svg`, `deploiement-vm.svg` | test (services, réseaux), relecture |
+| `deploy/install.sh`, `setup-server.sh`, `first-deploy.sh` | `installation.svg`, `INSTALLER.md` | relecture |
 | une migration (table, clé étrangère, rôle, droit) | §9, §10 | test (tables), relecture |
-| `jobs::reception`, `jobs::processing`, `store::ingest`, `jobs::render`, crate `render` | §5 | relecture |
-| `web::reply`, `store::reply`, `store::send`, `jobs::outbox`, limites d'envoi | §6 | relecture |
+| `jobs::reception`, `jobs::processing`, `store::ingest`, `jobs::render`, crate `render` | §5, `vie-email.svg` | relecture |
+| `web::reply`, `store::reply`, `store::send`, `jobs::outbox`, limites d'envoi | §6, `vie-email.svg` | relecture |
 | `domain::conversation::transition`, `jobs::timers` | §7 et la table d'`ARCHITECTURE.md` §5 | relecture |
 | `PgRepo::commit` | §8 | relecture |
-| `.github/workflows/ci.yml`, `deploy.sh`, `backup.sh` | §11 | relecture |
+| `.github/workflows/ci.yml`, `deploy.sh`, `backup.sh` | §11, `livraison.svg` | test (tâches de la CI), relecture |
 | `domain::role`, `domain::rights`, `domain::authz`, `authn` (rôle, droit, droit en plus, capacité) | §13 | relecture |
 | une brique de la liste « pas encore dans le code » est livrée | « En bref », §1, §12 | relecture |
 
-Règles de dessin : Mermaid seulement (rendu par GitHub, relu comme du texte dans une PR) ; un schéma par question ; les noms sont ceux
-du code ; aucune couleur imposée (lisible en clair et en sombre) ; aucun nom de serveur, d'adresse ni de secret réel.
+Règles de dessin : un schéma par question ; les noms sont ceux du code ; aucun nom de serveur, d'adresse ni de secret réel ; lisible en clair et
+en sombre.
+- **Mermaid** pour le détail (séquences, états, tables, crates), aucune couleur imposée.
+- **SVG** pour les cinq planches, là où la place de chaque élément porte le sens (dedans, dehors, derrière quelle barrière). Fichier texte,
+  sans script ni police ni image externe, avec titre et description pour les lecteurs d'écran ; se modifie dans un éditeur de texte et se
+  regarde dans un navigateur, en clair et en sombre, avant la PR. `data-service`, `data-networks` et `data-job` sont lus par le test.
 
 ## 13. Droits des personnes : rôles, droits en plus, capacités
 
@@ -1432,6 +1381,6 @@ Huit **droits en plus** se cochent sur un agent seulement, pour 1 à 90 jours ou
 bot, modifier et publier le centre d'aide, réponses types partagées, étiquettes, réponse en lot. Mettre en ligne exige de pouvoir
 modifier (D11 sans D10 refusé), de même pour publier (D14 sans D13). L'ancien rôle `kb_editor` est converti (migration `0050`).
 
-Huit droits sont marqués « clé » (D3, D11, D12, D16, D19 à D22) : la passkey doit être redemandée au moment du geste. Aujourd'hui,
-seuls les gestes de l'écran Équipe (D16) existent dans l'interface, et ils la redemandent (`ReauthPurpose::ManageTeam`), comme
-l'ajout ou le retrait d'une passkey et le renouvellement des codes de secours. Un compte désactivé n'a aucun droit ; le réactiver ne ranime aucune session. Fermer les sessions d'un compte (P2-T21b) garde ses droits. Changer un rôle ou un droit en plus est audité et annoncé par email au membre concerné (§1, §4).
+Huit droits sont marqués « clé » (D3, D11, D12, D16, D19 à D22) : la passkey doit être redemandée au moment du geste. C'est le cas
+aujourd'hui pour l'équipe, l'effacement et l'export d'une personne, les gestes à risque du bot, les réglages sensibles et la copie de toutes les données (`ReauthPurpose`), comme
+pour l'ajout ou le retrait d'une passkey et le renouvellement des codes de secours. Un compte désactivé n'a aucun droit ; le réactiver ne ranime aucune session. Fermer les sessions d'un compte (P2-T21b) garde ses droits. Changer un rôle ou un droit en plus est audité et annoncé par email au membre concerné (§1, §4).

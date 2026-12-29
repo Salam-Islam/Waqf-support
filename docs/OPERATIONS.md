@@ -10,7 +10,7 @@
 
 ## 2. Déploiement (Docker Compose)
 
-**État (13 déc. 2026).** Seul le staging existe : `deploy/staging/compose.yaml` (services `caddy`, `app`, `render`, `postgres`, plus `migrate` et `bootstrap` lancés à la demande). Le fichier de production décrit ci-dessous est **prévu** : `deploy/compose.yaml` n'existe pas encore, et ni `clamd`, ni `pgbackrest`, ni `restic` ne tournent nulle part (la sauvegarde actuelle du staging est décrite en §3).
+**État (29 déc. 2026).** La pile, une par organisation, est dessinée dans `SCHEMAS.md` §2 ; première installation : `INSTALLER.md`. Seule la pile de staging existe : `deploy/staging/compose.yaml` (services `caddy`, `app`, `render`, `postgres`, plus `migrate` et `bootstrap` lancés à la demande). Le fichier de production décrit ci-dessous est **prévu** : `deploy/compose.yaml` n'existe pas encore, et ni `clamd`, ni `pgbackrest`, ni `restic` ne tournent nulle part (la sauvegarde actuelle du staging est décrite en §3).
 
 `deploy/compose.yaml` (production, prévu) contiendra :
 - `caddy` : TLS automatique, en-têtes de sécurité (SECURITY §5), limites de débit, compression, logs sans IP en clair.
@@ -668,9 +668,9 @@ Réactivé, le compte n'a plus aucun moyen d'entrer : lui en rendre un avec `age
 
 **R2 — Le domaine sert à envoyer du spam** : couper l'envoi (à l'écran « Envoi des emails » ; si un compte peut être volé, `send_replies = false` dans `config.toml` puis livraison, que l'écran ne peut pas lever, ou tout de suite `./waqf-compose run --rm app mailbox-send-mode --address <boîte> parallel --force /etc/waqf/config.toml`, qui retient aussi les réponses en attente), révoquer les identifiants SMTP, analyser l'origine, remettre en service progressivement.
 
-**R3 — Article ou bulletin falsifié** (prévu : la base de connaissances n'existe pas encore) : dépublier (version précédente), identifier l'auteur dans l'audit, appliquer R1 si besoin.
+**R3 — Article ou bulletin falsifié** : dépublier l'article dans `/kb` (ses versions restent dans l'historique) ou clore le bulletin dans `/kb/bulletins`, identifier l'auteur dans l'audit, appliquer R1 si besoin.
 
-**R4 — L'IA dérape** (prévu, P6 : aucune IA n'est branchée aujourd'hui) : le coupe-circuit, le journal des appels et le jeu doré seront décrits ici avec leur code.
+**R4 — L'IA dérape** (éteinte au départ ; elle propose un brouillon, une personne l'envoie) : un propriétaire l'éteint à `/admin/ai`, avec sa clé ; sans clé, la commande d'urgence de la §2. L'appel en cours est abandonné en quelques secondes. Chaque passage laisse une trace sans texte 12 mois (`ai_runs`) et son texte 30 jours (`ai_drafts`). Le jeu doré est prévu (P6-T6).
 
 **R5 — Perte du serveur** : **aujourd'hui, aucune copie n'existe hors du serveur** (sauvegardes et brut des emails sont sur son disque, §3) : la base est perdue. Ce qui se refait : nouveau VPS, `setup-server.sh`, `first-deploy.sh`, mise à jour du DNS (TTL de 300 s) ; les comptes et les réglages sont à recréer. Prévu (pgBackRest et copie chiffrée hors serveur, §3, décision du propriétaire) : restauration au dernier point et des blobs. La boîte mail conserve les emails non lus : l'IMAP rattrape automatiquement (idempotence).
 

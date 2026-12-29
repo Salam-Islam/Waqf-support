@@ -2,8 +2,9 @@
 
 [![Licence : AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-blue)](LICENSE)
 
-**L'outil de support par email d'une association.** Une boîte partagée où une équipe de bénévoles répond aux mosquées et
-aux fidèles, en français, en arabe et en anglais. L'association l'héberge elle-même : ses données ne quittent pas son serveur.
+**L'outil de support d'une association.** Une boîte partagée où une équipe de bénévoles répond aux personnes qui lui écrivent,
+en français, en arabe et en anglais, avec un bot, un formulaire et un centre d'aide pour son site. L'association l'héberge
+elle-même : ses données restent sur son serveur.
 
 ![Une demande ouverte dans Waqf Support : la file des demandes à gauche, le message du contact au centre, la réponse en cours à droite](docs/images/apercu-demande-fr.png)
 
@@ -24,20 +25,38 @@ Il est écrit pour être repris par d'autres associations.
 
 ## Ce que l'outil fait déjà
 
-- **Recevoir** : relève d'une boîte mail ordinaire (IMAP) ; chaque email est d'abord rangé tel quel, puis rattaché à la bonne demande.
-- **Lire sans risque** : contenu HTML nettoyé et isolé, images reconstruites par un service sans réseau, expéditeurs douteux signalés.
-- **Organiser** : boîtes « à moi », « non assignées », « en attente » ; assignation, priorité, étiquettes, report à plus tard ;
-  recherche par mots avec filtres (étiquette, agent, langue, ancienneté…) et gestes en lot sur les résultats.
-- **Répondre** : réponses types rédigées en plusieurs langues et insérées au clavier, avec leurs actions (étiquette, assignation,
-  statut) ; mise en forme simple, aperçu de l'email, brouillon gardé, annulation possible pendant un délai réglable, envoi vérifié
-  et relancé si besoin. On voit quand un collègue lit ou écrit sur la même demande.
-- **Travailler au clavier** : palette de commandes, raccourcis, et une barre où l'on tape un ordre (« je prends », « réponse type Colis perdu ») ;
-  l'outil prépare le geste, une personne le valide. Cette barre ne passe par aucune IA.
-- **Gérer l'équipe** : quatre rôles (lecteur, agent, administrateur, propriétaire) et des droits en plus, cochés pour une durée
-  choisie ; invitations, désactivation d'un compte, page « Qui peut quoi ». Chaque changement est annoncé par email à la personne.
-- **Se connecter** : par passkey (empreinte, visage ou clé de sécurité), sans mot de passe ; codes de secours ; la passkey est
-  redemandée pour les gestes sensibles.
-- **Garder une trace** : journal d'audit chaîné, que l'application elle-même ne peut ni modifier ni effacer.
+**Pour l'équipe**
+
+- **Recevoir** : relève d'une boîte mail ordinaire (IMAP) ; chaque email est d'abord rangé tel quel, puis rattaché à la bonne
+  demande. Un rapprochement quotidien compare la boîte et l'outil, et signale tout écart.
+- **Lire comme une discussion, sans risque** : contenu HTML nettoyé et isolé, images reconstruites par un service sans réseau,
+  expéditeurs douteux signalés, échanges précédents de la même personne à portée de clic.
+- **S'organiser** : assignation, priorité, étiquettes, mise en pause ; notes internes avec mentions ; répartition automatique
+  réglable ; vues « en retard » et « bientôt en retard » ; recherche avec filtres, arabe normalisé, gestes en lot.
+- **Répondre** : réponses types multilingues avec leurs actions, fichiers joints, mise en forme, brouillon gardé, annulation
+  pendant un délai réglable, envoi vérifié et relancé si besoin. On voit quand un collègue lit ou écrit sur la même demande.
+- **Travailler au clavier** : palette de commandes, raccourcis, et une barre où l'on tape un ordre (« je prends »,
+  « réponse type Colis perdu »). L'outil prépare le geste, une personne le valide ; cette barre ne passe par aucune IA.
+- **Suivre** : l'écran change en direct ; avis par email, avec heures calmes et résumé quotidien au choix ; chiffres de l'équipe et export.
+
+**Pour le public** (éteint au départ, allumé dans les réglages)
+
+- **Un bouton « Aide »** à poser sur un site : bulletins d'incident, recherche, bot, puis formulaire avec fichiers et page de suivi.
+- **Un bot à boutons**, sans IA : l'équipe le dessine dans un éditeur visuel, l'essaie sur un faux site, le fait relire, le met en
+  ligne et revient en arrière en un geste.
+- **Un centre d'aide** : articles versionnés et traduits, relecture avant publication, bulletins, avis des visiteurs.
+
+**Pour l'administration**
+
+- **Quatre rôles** (lecteur, agent, administrateur, propriétaire) et des droits en plus, pour une durée choisie. Connexion par clé
+  d'accès (empreinte, visage ou clé de sécurité), sans mot de passe, redemandée pour les gestes sensibles.
+- **Réglable à l'écran**, pour une personne seule comme pour une équipe : nom de l'outil, délais, conservation, signature,
+  répartition, envoi des emails, pages publiques.
+- **Données personnelles** : export et effacement d'une personne, durées de conservation, politique de confidentialité à jour des réglages.
+- **Garder la main** : copie complète des données, import sur un autre serveur, journal d'audit chaîné que l'application elle-même
+  ne peut ni modifier ni effacer.
+- **IA facultative, éteinte au départ** : un modèle local propose un brouillon à partir des réponses et des articles de l'équipe ;
+  l'agent le relit et l'envoie lui-même. Il n'envoie, ne modifie et ne supprime jamais rien.
 
 L'interface existe en français, en anglais et en arabe (de droite à gauche), en clair et en sombre :
 
@@ -48,48 +67,27 @@ L'interface existe en français, en anglais et en arabe (de droite à gauche), e
 **Avant la mise en production**
 
 - [ ] Copie chiffrée des sauvegardes hors du serveur (aujourd'hui, elles sont sur le même serveur que la base)
-- [ ] Alerte automatique quand une tâche de fond s'arrête ou qu'un email se perd (la sonde existe, personne n'est encore prévenu)
-- [ ] Notes internes entre bénévoles, recherche plein texte (avec l'arabe normalisé)
-- [ ] Pièces jointes consultables à l'écran, avec analyse antivirus
-- [ ] Mise à jour de l'écran en temps réel quand un collègue agit (aujourd'hui, seule la présence est relue toutes les 10 secondes)
-- [ ] Clôture automatique des demandes restées sans réponse
-- [ ] Effacement d'un contact sur demande (RGPD)
-- [ ] Deux semaines d'essai en parallèle de l'outil actuel, avec deux bénévoles, dont un arabophone
+- [ ] Alerte automatique depuis une autre machine quand une tâche s'arrête ou qu'un email se perd (la sonde existe, personne n'est encore prévenu)
+- [ ] Test d'intrusion, et exercice de restauration sur une base vide
+- [ ] Essai en parallèle de l'outil actuel, avec de vrais bénévoles, dont un arabophone
 
-**Ensuite** : formulaire de contact sur le site et dans l'application mobile, centre d'aide, bot qui oriente vers la bonne
-réponse (ses règles, sa mise en ligne et son retour arrière existent déjà côté serveur ; il lui manque son éditeur et le
-formulaire qui le montre), suggestions de réponse par IA toujours relues par un humain, commandes dictées à la voix.
+**Ensuite** : téléchargement des pièces jointes après analyse antivirus, versions numérotées et mise à jour en une commande, boîtes mail
+ajoutées à l'écran, logo et couleur de l'organisation, traduction et résumé par l'IA, commandes dictées à la voix.
 
 Le détail, tâche par tâche : [`docs/PLAN.md`](docs/PLAN.md).
 
 ## Architecture
 
-```mermaid
-flowchart LR
-  contact["Fidèles et mosquées"]
-  agent["Bénévoles du support<br/>navigateur, passkey"]
-  mailbox[("Boîte mail du support<br/>IMAP et SMTP")]
-
-  subgraph server["Serveur de l'association (Docker Compose)"]
-    caddy["Caddy<br/>HTTPS"]
-    app["Waqf Support<br/>pages web et tâches de fond"]
-    db[("PostgreSQL<br/>données et file d'envoi")]
-    render["render<br/>images reçues, isolées"]
-  end
-
-  contact <-->|email| mailbox
-  agent -->|HTTPS| caddy
-  caddy --> app
-  app --> db
-  app <--> render
-  app <-->|"relève et envoi"| mailbox
-```
+![Vue d'ensemble : l'équipe et les visiteurs passent par Caddy vers les pages web ; la boîte mail est relevée par les tâches de fond à travers un filtre de sortie ; base PostgreSQL, fichiers et service d'images isolé à droite](docs/schemas/vue-ensemble.svg)
 
 Un seul programme, une seule base de données, sur un seul serveur. Il n'y a ni Redis, ni file de messages, ni
 microservice, et c'est voulu : pour quelques milliers de demandes par mois, chaque service de plus est une chose de plus à
-sécuriser, à sauvegarder et à réparer, par des bénévoles. C'est la voie que suivent aujourd'hui des équipes réputées :
-Rails 8 a remplacé Redis par la base de données pour ses files de tâches, et des outils comme Oban (Elixir) ou River (Go)
-font de PostgreSQL une file fiable.
+sécuriser, à sauvegarder et à réparer, par des bénévoles. Rails 8 a fait le même choix pour ses files de tâches, comme Oban
+(Elixir) et River (Go), qui font de PostgreSQL une file fiable.
+
+**Ne perdre aucun message** : chaque étape s'écrit avant la suivante, et chaque panne a sa réponse prévue.
+
+![Vie d'un email en deux bandes, réception puis réponse, cinq étapes chacune, avec sous chaque étape ce qui se passe en cas de panne](docs/schemas/vie-email.svg)
 
 Les choix qui comptent :
 
@@ -103,16 +101,15 @@ Les choix qui comptent :
 | Base, images et secrets cloisonnés | la base n'a aucun accès réseau ; le service qui ouvre les images reçues n'a ni réseau ni secret |
 
 Chaque choix est argumenté dans un [registre de décisions](docs/adr/) (ADR) et un [journal](docs/DECISIONS.md).
-Les schémas détaillés (réception d'un email, réponse, états d'une demande, modèle de données, droits SQL, livraison, rôles et
-droits des personnes) sont
-dans [`docs/SCHEMAS.md`](docs/SCHEMAS.md) ; des tests vérifient qu'ils restent fidèles au code.
+Les autres schémas (chaîne de livraison, réception d'un email, réponse, états d'une demande, tables, droits SQL, droits des personnes)
+sont dans [`docs/SCHEMAS.md`](docs/SCHEMAS.md). Des tests comparent au code les services, les réseaux, les modules, les tâches et les tables dessinés.
 
 ## Sécurité
 
 - Connexion par passkey uniquement ; sessions bornées, protection contre la falsification de requêtes, limites de débit.
 - Droits recalculés à chaque requête depuis le rôle ; seul le propriétaire, nommé par une commande sur le serveur, peut gérer les administrateurs.
 - L'application ne peut ni modifier le schéma de la base, ni réécrire son journal d'audit.
-- Le serveur n'accepte que HTTPS et ne sort vers Internet que pour le courrier.
+- L'application n'est jointe qu'en HTTPS et ne sort vers Internet que pour le courrier.
 - Chaque version est une image signée et analysée ; la livraison refuse une image non signée et revient seule en arrière si elle échoue.
 - Les dépendances sont contrôlées (licence, alertes de sécurité, trois jours d'ancienneté au moins).
 
@@ -126,7 +123,14 @@ secrets et l'analyse de l'image. Méthode : [`docs/TESTING.md`](docs/TESTING.md)
 
 ## Installer et développer
 
-- **Installer dans votre organisation** : [`docs/INSTALLER.md`](docs/INSTALLER.md), guide court (une machine Debian, un nom de domaine, une boîte mail). Détail : [`docs/OPERATIONS.md`](docs/OPERATIONS.md).
+Il faut une machine virtuelle Debian 13 (chez AWS, OVHcloud, Hetzner ou un autre hébergeur), un nom de domaine et une boîte mail.
+Une commande contrôle la machine, la prépare, vérifie la signature de l'image et démarre l'application. L'image est encore privée :
+un accès se demande au responsable du projet.
+
+![Déploiement sur une machine virtuelle : pare-feu de l'hébergeur, pare-feu de la machine, quatre conteneurs, disque de la machine, boîte mail et registre d'images à l'extérieur](docs/schemas/deploiement-vm.svg)
+
+- **Installer** : [`docs/INSTALLER.md`](docs/INSTALLER.md), guide pas à pas, cas d'AWS compris. Exploiter ensuite : [`docs/OPERATIONS.md`](docs/OPERATIONS.md).
+- **Poser le formulaire sur un site** : [`docs/INTEGRATION.md`](docs/INTEGRATION.md).
 - **Développer** : il faut Rust stable, Docker et [`just`](https://github.com/casey/just).
 
 ```sh
