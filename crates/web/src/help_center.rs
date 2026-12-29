@@ -121,6 +121,7 @@ pub(crate) fn note_key(state: ArticleState, link: Link) -> Option<&'static str> 
         Link::Translation { freshness: Freshness::OriginalWithdrawn | Freshness::LateAndWithdrawn, .. } => {
             Some("kb-withdrawn")
         }
+        Link::Pending { .. } => Some("kb-pending"),
         Link::Translation { freshness: Freshness::UpToDate, .. } | Link::Original => None,
     }
 }
@@ -129,7 +130,7 @@ pub(crate) fn note_key(state: ArticleState, link: Link) -> Option<&'static str> 
 fn original(article: &Listed) -> ArticleId {
     match article.link {
         Link::Original => article.id,
-        Link::Translation { of, .. } => of,
+        Link::Translation { of, .. } | Link::Pending { of } => of,
     }
 }
 

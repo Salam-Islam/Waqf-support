@@ -258,6 +258,38 @@ impl CanImportEverything {
     }
 }
 
+/// Reprendre le contenu d'un ancien outil (P4-T3), au nom d'un compte de l'équipe : seule la commande du serveur le fait.
+/// `store::help_import` relit sous verrou que ce compte est actif et a D13 et D14.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanImportContent {
+    agent: AgentId,
+    _p: Private,
+}
+
+impl CanImportContent {
+    /// Réservé à la commande du serveur (`crates/app/src/main.rs`), comme `CanExportPerson::for_server_command`.
+    #[must_use]
+    pub fn for_server_command(agent: AgentId) -> Self {
+        Self { agent, _p: Private }
+    }
+    #[must_use]
+    pub fn agent(&self) -> AgentId {
+        self.agent
+    }
+    #[must_use]
+    pub fn edit_help_center(&self) -> CanEditHelpCenter {
+        CanEditHelpCenter { agent: self.agent, _p: Private }
+    }
+    #[must_use]
+    pub fn publish_help_center(&self) -> CanPublishHelpCenter {
+        CanPublishHelpCenter { agent: self.agent, _p: Private }
+    }
+    #[must_use]
+    pub fn add_images(&self) -> CanAddImages {
+        CanAddImages { agent: self.agent, _p: Private }
+    }
+}
+
 impl CanAdministerBot {
     #[must_use]
     pub fn agent(&self) -> AgentId {

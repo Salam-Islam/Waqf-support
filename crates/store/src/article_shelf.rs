@@ -151,13 +151,14 @@ pub async fn list(conn: &mut PgConnection) -> Result<Listing, ArticlesError> {
 
 fn listed(row: ListRow) -> Result<Listed, ArticlesError> {
     let (id, collection, group, locale, slug, title, source, late, original_live, status, live, revision, seen) = row;
+    let id = ArticleId::parse(&id)?;
     Ok(Listed {
-        id: ArticleId::parse(&id)?,
+        id,
         collection: CollectionId::parse(&collection)?,
         locale: Locale::parse(&locale).map_err(|_| ArticlesError::Corrupt)?,
         slug: ArticleSlug::parse(&slug).map_err(|_| ArticlesError::Corrupt)?,
         title: ArticleTitle::parse(&title).ok().filter(|t| t.as_str() == title).ok_or(ArticlesError::Corrupt)?,
-        link: link(ArticleId::parse(&group)?, source, late, original_live)?,
+        link: link((id, ArticleId::parse(&group)?), source, late, original_live)?,
         state: state(&status, live)?,
         revision: stored_revision(revision)?,
         last_reviewed_at: instant(seen)?,

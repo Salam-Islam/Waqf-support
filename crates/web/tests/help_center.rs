@@ -1134,6 +1134,52 @@ async fn ac_p4_t1f_unpublished_translation_declared_up_to_date() -> R {
     Ok(())
 }
 
+/// Reprise d'un ancien outil (P4-T3a), une traduction dit ce qui lui manque : l'original à publier d'abord, puis la
+/// comparaison à dire faite ; elle ne se publie qu'ensuite. Corriger son texte ne la dit pas comparée.
+#[tokio::test]
+async fn ac_p4_t3_imported_translation_says_what_it_waits_for() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let who = Agent::new(&pool, "p@example.org", "agent", &["kb_edit", "kb_publish"]).await?;
+    let desk = Desk { pool: &pool, who: who.id };
+    let shelf = collection(&pool, "debuter", r#"{"fr": "Débuter"}"#).await?;
+    let original = desk.create(Place::Original(shelf), "fr", "heure", "Heure").await?;
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO articles (collection_id, translation_group, locale, slug, title, body_md, author_id, updated_at, import_key)
+         SELECT collection_id, id, 'ar', slug, 'الساعة', 'نص', author_id, updated_at, '12' FROM articles RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let id = ArticleId::parse(&id)?;
+    let button = format!("{}/step/up-to-date", page_of(id));
+    let html = who.get(&page_of(id)).await?.1;
+    for said in ["À comparer à l&#39;original", "Publiez d&#39;abord l&#39;original"] {
+        assert!(html.contains(said), "{said} : {html}");
+    }
+    assert!(!html.contains(&button) && !html.contains("role=\"alert\" class=\"form-error\""), "{html}");
+    assert!(line(&who.get("/kb").await?.1, &page_of(id))?.contains("À comparer à l&#39;original"));
+
+    let saved = who.post(&page_of(id), &[("title", "الساعة"), ("body", "نص ثان"), ("expected", "0")]).await?;
+    assert_eq!((saved.0, stored(&pool, id).await?.3), (StatusCode::OK, None), "{}", saved.2);
+    desk.submit(id).await?;
+    let (code, _, html) = who.step(id, "publish", (2, "الساعة", "نص ثان"), false).await?;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert!(html.contains("comparez d&#39;abord cette traduction"), "{html}");
+
+    desk.publish(original).await?;
+    let html = who.get(&page_of(id)).await?.1;
+    assert!(html.contains(&button) && html.contains("Cette traduction vient d&#39;un ancien outil"), "{html}");
+    assert!(!html.contains("Publiez d&#39;abord"), "{html}");
+    let info = panel(&html);
+    let mut sent = vec![("title", "الساعة"), ("body", "نص ثان"), ("expected", "2"), ("original_version", "1")];
+    sent.extend(info.iter().map(|(name, value)| (name.as_str(), value.as_str())));
+    let (code, _, html) = who.post(&button, &sent).await?;
+    assert_eq!((code, stored(&pool, id).await?.3), (StatusCode::OK, Some(1)), "{html}");
+    let html = who.get(&page_of(id)).await?.1;
+    assert!(!html.contains(&button) && !html.contains("À comparer"), "{html}");
+    desk.publish(id).await?;
+    Ok(())
+}
+
 /// L'aperçu rend la saisie sans rien enregistrer, nettoyée, dans la langue de l'article ; un refus se dit en clair.
 #[tokio::test]
 async fn ac_p4_t1f_preview_of_typed_text() -> R {

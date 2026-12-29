@@ -27,7 +27,7 @@ const FAMILIES: [(&str, &[&str]); 10] = [
     ("reports", &["reports"]),
     ("tags", &["tag"]),
     ("responses", &["response", "responses"]),
-    ("help", &["article", "article_image", "kb_collection", "bulletin"]),
+    ("help", &["article", "article_image", "help_center", "kb_collection", "bulletin"]),
     ("bot", &["bot"]),
 ];
 

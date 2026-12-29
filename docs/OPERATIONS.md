@@ -546,6 +546,17 @@ Un propriétaire fait préparer la copie dans les réglages, « Copie de toutes 
 7. Tout est vérifié, l'ancien serveur reste arrêté : `./waqf-compose run --rm app mailbox-send-mode --address <boîte> live /etc/waqf/config.toml` pour chaque boîte. Le bot, arrêté par le changement
    de serveur, se relance depuis son écran. Relire les réglages qui citent l'ancien serveur (hébergeur de la page de confidentialité).
 
+### Reprendre les articles d'un ancien outil (P4-T3a)
+
+L'export et la conversion se font ailleurs, sur le poste qui détient le contenu ; rien n'en va dans ce dépôt. Le dossier à importer contient `articles.json` (64 Mio au plus) et `images/` (JPEG, PNG, GIF ou WebP, 10 Mio au plus chacune, des fichiers et jamais des liens). Exemple complet, inventé : `crates/kb/tests/fixtures/articles-import/`.
+- **Collections** : `slug` (l'adresse), `titles` (`lang`, `title`). Celle qui existe déjà à cette adresse est gardée telle quelle.
+- **Articles** : `id` (l'identifiant de l'ancien outil : lettres sans accent, chiffres, `-`, `_`, `.`), `collection` (son `slug`), `origin` (la langue d'origine), `texts` (`lang`, `slug`, `title`, `body` en Markdown).
+- **Dans un texte** : `![description](images/<fichier>)` pour une image du dossier, `[texte](article:<id>)` pour un autre article du fichier. Une adresse `http://` ou une image d'un autre site ne s'affiche pas : le rapport le dit.
+1. Déposer le dossier dans `/srv/waqf/imports/<nom>`, lisible par l'utilisateur 65532.
+2. `./waqf-compose run --rm -v /srv/waqf/imports:/imports:ro app articles-import --email <adresse du compte> --from /imports/<nom> /etc/waqf/config.toml`. Les articles sont écrits au nom de ce compte, qui doit pouvoir modifier et publier le centre d'aide.
+3. Lire le rapport : `refusé` (rien n'est gardé de cette langue de l'article ; corriger le fichier), `à revoir` (repris, mais un lien ou une image ne s'affichera pas, ou un lien vise un article refusé ou déplacé : à refaire dans l'éditeur, car ce texte ne sera plus réécrit), puis les totaux. La commande finit en échec s'il reste un refus. Relancer ne reprend que ce qui manque : un article déjà repris n'est jamais réécrit. Garder ce rapport : le suivant ne redira rien de ces articles, même si l'import s'est arrêté en route. Au-delà d'environ 250 images d'un coup, la place réservée aux copies manque : le rapport le dit, relancer quelques minutes plus tard.
+4. Dans l'outil, tout est en brouillon. Relire et publier l'original d'abord ; sur chaque traduction, comparer, puis « Traduction à jour », puis publier. Les images se copient en quelques minutes. Une image que plus aucun texte ne cite s'efface après 30 jours.
+
 ## 4. Surveillance
 - **Prévu** (P2-T7c) — une sonde sur une **autre machine** (Uptime Kuma, ou un service gratuit) : `/healthz` (`/readyz` n'est pas public), centre d'aide, widget ; alerte par
   email et Telegram/Signal. L'état de la base est suivi par le healthcheck de compose et par les tests de fumée de `deploy.sh`.

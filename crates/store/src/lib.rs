@@ -51,6 +51,7 @@ pub mod full_copies;
 pub mod full_export;
 pub mod full_import;
 pub mod gap_board;
+pub mod help_import;
 pub mod help_public;
 pub mod inbound;
 pub mod inbox;
