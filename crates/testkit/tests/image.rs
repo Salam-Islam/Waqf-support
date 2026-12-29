@@ -155,12 +155,17 @@ fn free_port() -> Result<u16, Box<dyn Error>> {
     Ok(std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
 }
 
+/// Image de PostgreSQL de la pile : elle a un shell, contrairement à celle de l'application.
+fn postgres_image() -> Result<&'static str, Box<dyn Error>> {
+    let compose = include_str!("../../../deploy/staging/compose.yaml");
+    let mut images = compose.lines().filter_map(|line| line.trim().strip_prefix("image: "));
+    Ok(images.find(|image| image.starts_with("postgres:")).ok_or("image de PostgreSQL")?)
+}
+
 /// Mêmes droits que sur le serveur (`setup-server.sh` : `root:10999`, 0440) : l'application refuse un secret que d'autres
 /// peuvent lire. Par un conteneur, car le test n'est pas root ; l'image est celle de PostgreSQL, déjà utile à la pile.
 fn lock_secrets(secrets: &std::path::Path) -> TestResult {
-    let compose = include_str!("../../../deploy/staging/compose.yaml");
-    let image = compose.lines().filter_map(|line| line.trim().strip_prefix("image: "));
-    let postgres = image.into_iter().find(|image| image.starts_with("postgres:")).ok_or("image de PostgreSQL")?;
+    let postgres = postgres_image()?;
     let mount = format!("{}:/secrets", secrets.display());
     let lock = "chown 0:10999 /secrets/* && chmod 0440 /secrets/*";
     docker(&["run", "--rm", "--volume", &mount, "--entrypoint", "sh", postgres, "-c", lock])?;
@@ -193,7 +198,12 @@ fn staging_stack() -> Result<(DirGuard, Stack, u16), Box<dyn Error>> {
     // Le brut des emails : en production un dossier de l'hôte à l'utilisateur 65532 ; ici un volume en mémoire aux
     // mêmes droits (le test ne peut pas changer le propriétaire d'un dossier de l'hôte).
     let blobs = "volumes:\n  blobs_test:\n    driver_opts:\n      type: tmpfs\n      device: tmpfs\n      o: uid=65532,gid=65532,mode=0700\n";
-    std::fs::write(dir.join("override.yaml"), format!("services:\n{services}{blobs}"))?;
+    // Le pont `waqf-mail` a un nom fixe, unique sur une machine : deux tests lancent chacun leur pile en même temps.
+    let bridge = format!(
+        "networks:\n  mail:\n    driver_opts:\n      com.docker.network.bridge.name: waqf-{}\n",
+        std::process::id()
+    );
+    std::fs::write(dir.join("override.yaml"), format!("services:\n{services}{blobs}{bridge}"))?;
     let compose = concat!(env!("CARGO_MANIFEST_DIR"), "/../../deploy/staging/compose.yaml");
     let https = free_port()?;
     let stack = Stack {
@@ -214,8 +224,10 @@ fn staging_stack() -> Result<(DirGuard, Stack, u16), Box<dyn Error>> {
 /// Les vrais `backup.sh` et `restore-check.sh`, sur le vrai PostgreSQL de staging (audit du 22 déc. 2026, T10) : leurs
 /// tests rapides (`backup.rs`, `restore_check.rs`) remplacent `docker` par un faux, donc n'exécutent aucune requête.
 /// Seule différence avec le serveur : le `docker` du PATH vise la pile du test au lieu de `waqf-staging`.
+/// Exercice de restauration (P2-T7a) : la sauvegarde rejouée sur une base vide rend les comptes, la chaîne d'audit et de
+/// quoi retrouver chaque pièce jointe ; chaque perte provoquée ensuite est vue, une purge normale ne l'est pas.
 #[test]
-fn ac_p0_t9c_backup_restored_on_real_postgres() -> TestResult {
+fn ac_p2_t7_restore_drill_passes() -> TestResult {
     let (dir, stack, _) = staging_stack()?;
     let (bin, backups) = (dir.0.join("bin"), dir.0.join("backups"));
     std::fs::create_dir_all(&bin)?;
@@ -231,7 +243,12 @@ fn ac_p0_t9c_backup_restored_on_real_postgres() -> TestResult {
     let path = format!("{}:{}", bin.display(), std::env::var("PATH")?);
     let script = |name: &str| -> Result<(bool, String), Box<dyn Error>> {
         let file = format!("{}/../../deploy/staging/{name}", env!("CARGO_MANIFEST_DIR"));
-        let out = Command::new("bash").arg(file).env("PATH", &path).env("WAQF_BACKUPS", &backups).output()?;
+        let out = Command::new("bash")
+            .arg(file)
+            .env("PATH", &path)
+            .env("WAQF_BACKUPS", &backups)
+            .env("WAQF_RECHECK_SECONDS", "1")
+            .output()?;
         Ok((out.status.success(), String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned()))
     };
     let sql = |statement: &str| {
@@ -253,6 +270,51 @@ fn ac_p0_t9c_backup_restored_on_real_postgres() -> TestResult {
         sql("SELECT audit.audit_append('system', NULL, 'test.restore', NULL, NULL, '{}'::jsonb)")?;
     }
 
+    // Deux comptes, une clé d'accès, et deux pièces jointes rangées comme le fait l'application (`store::blobs`), dans le
+    // dossier que le conteneur `app` monte : il reste en marche, comme sur le serveur.
+    let account = |name: &str| {
+        format!(
+            "INSERT INTO agents (email, display_name, role, created_at)
+             VALUES ('{name}@example.org', '{name}', 'owner', now() - interval '1 hour')"
+        )
+    };
+    sql(&account("amina"))?;
+    sql(&account("bilal"))?;
+    sql("INSERT INTO agent_passkeys (credential_id, agent_id, passkey_json, label, created_at)
+         SELECT '\\x0102', id, '{}', 'Essai', now() - interval '1 hour' FROM agents WHERE display_name = 'amina'")?;
+    stack.ok(&["up", "--detach", "app"])?;
+    let postgres = postgres_image()?;
+    let volume = format!("{}_blobs_test:/blobs", stack.project);
+    let blobs = |command: &str| {
+        docker(&[
+            "run",
+            "--rm",
+            "--user",
+            "65532:65532",
+            "--volume",
+            &volume,
+            "--entrypoint",
+            "bash",
+            postgres,
+            "-c",
+            command,
+        ])
+    };
+    let store = |content: &str| {
+        blobs(&format!(
+            "set -e; umask 077; sha=$(printf %s '{content}' | sha256sum | cut -d ' ' -f 1); dir=/blobs/sha256/${{sha:0:2}}/${{sha:2:2}}
+             mkdir -p $dir; printf %s '{content}' >$dir/$sha; echo $sha"
+        ))
+    };
+    let path_of = |sha: &str| format!("/blobs/sha256/{}/{}/{sha}", &sha[..2], &sha[2..4]);
+    let (kept, purged) = (store("photo de la salle")?, store("ancien fichier")?);
+    for sha in [&kept, &purged] {
+        sql(&format!(
+            "INSERT INTO attachments (message_id, blob_sha256, filename, sniffed_mime, size_bytes, expires_at)
+             SELECT id, '\\x{sha}', 'ecran.png', 'image/png', 14, now() + interval '90 days' FROM messages"
+        ))?;
+    }
+
     let (ok, output) = script("backup.sh")?;
     assert!(ok, "backup.sh : {output}");
     let (ok, output) = script("restore-check.sh")?;
@@ -262,6 +324,27 @@ fn ac_p0_t9c_backup_restored_on_real_postgres() -> TestResult {
     assert!(result.starts_with("OK ") && result.contains(&format!(" migrations={migrations} ")), "{result}");
     let left = sql("SELECT count(*) FROM pg_database WHERE datname = 'waqf_restore_check'")?;
     assert_eq!(left, "0", "base jetable supprimée");
+    assert!(result.contains("comptes=2 clés=1 fichiers=2 lus=2 partis=0"), "{result}");
+
+    // Une pièce jointe purgée après la sauvegarde n'est pas une perte.
+    sql(&format!("UPDATE attachments SET purged_at = now() WHERE blob_sha256 = '\\x{purged}'"))?;
+    blobs(&format!("rm {}", path_of(&purged)))?;
+    let (ok, output) = script("restore-check.sh")?;
+    assert!(ok && last()?.contains("fichiers=2 lus=1 partis=1"), "fichier purgé : {output}");
+    // Un contenu abîmé, puis absent, en est une.
+    for damage in ["echo x >>", "rm"] {
+        blobs(&format!("{damage} {}", path_of(&kept)))?;
+        let (ok, output) = script("restore-check.sh")?;
+        assert!(!ok && output.contains("1 fichier(s) encore attendu(s)") && output.contains(&kept[..12]), "{output}");
+    }
+    store("photo de la salle")?;
+    // Un compte en service depuis une heure et absent de la sauvegarde.
+    sql(&account("dawud"))?;
+    let (ok, output) = script("restore-check.sh")?;
+    assert!(!ok && output.contains("1 compte(s) ou clé(s) d'accès en service absent(s)"), "{output}");
+    sql("DELETE FROM agents WHERE display_name = 'dawud'")?;
+    let (ok, output) = script("restore-check.sh")?;
+    assert!(ok, "tout est revenu : {output}");
 
     // Le journal en service perd sa dernière ligne après la sauvegarde : le contrôle le voit, avec les vraies requêtes.
     sql("ALTER TABLE audit.audit_log DISABLE TRIGGER ALL;
