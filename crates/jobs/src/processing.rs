@@ -15,7 +15,7 @@ use domain::parsed::ParseOutcome;
 use domain::ports::Clock;
 use domain::ports::{BlobError, BlobStore, RawSha256};
 use domain::reply_token::{RecipientToken, recipients_token};
-use domain::threading::{claimed_sender, resolve_thread, subject_number};
+use domain::threading::{ThreadDecision, claimed_sender, follow_up, resolve_thread, subject_number};
 use domain::timestamp::Timestamp;
 use mail::html::Sanitized;
 use mail::reply::ReplyKeys;
@@ -264,7 +264,14 @@ async fn process_one<B: BlobStore + Clone + Send + 'static>(
         None => {
             let sender = claimed_sender(&email);
             let lookup = ingest::thread_index(&mut conn, token.check(), &headers, subject, sender).await?;
-            resolve_thread(&lookup.input, &lookup.known)
+            let thread = resolve_thread(&lookup.input, &lookup.known);
+            let open = match (thread, sender) {
+                (ThreadDecision::NewLinked { previous, .. }, Some(sender)) => {
+                    ingest::open_follow_up(&mut conn, previous, sender).await?
+                }
+                _ => None,
+            };
+            follow_up(thread, open)
         }
     };
     drop(conn);
