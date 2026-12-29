@@ -4,6 +4,7 @@
 
 use crate::ids::{AgentId, TagId};
 use crate::limits;
+use crate::pause::Pause;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ResponseActionsError {
@@ -24,11 +25,11 @@ pub enum MacroAssign {
     Agent(AgentId),
 }
 
-/// Statut après l'envoi : résolue, ou reportée d'un des délais de l'interface (`SNOOZE_CHOICES_SECS`).
+/// Statut après l'envoi : résolue, ou mise en pause.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MacroStatus {
     Resolve,
-    Snooze { secs: u64 },
+    Snooze(Pause),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,9 +66,7 @@ impl MacroActions {
             Some("resolve") => Some(MacroStatus::Resolve),
             Some(other) => {
                 let secs = other.strip_prefix("snooze:").and_then(|s| s.parse::<u64>().ok());
-                let secs =
-                    secs.filter(|s| limits::SNOOZE_CHOICES_SECS.contains(s)).ok_or(ResponseActionsError::Status)?;
-                Some(MacroStatus::Snooze { secs })
+                Some(MacroStatus::Snooze(secs.and_then(Pause::from_secs).ok_or(ResponseActionsError::Status)?))
             }
         };
         Ok(Self { tags: unique, assign, status })
@@ -98,7 +97,7 @@ impl MacroActions {
         });
         let status = self.status.map(|s| match s {
             MacroStatus::Resolve => "resolve".to_owned(),
-            MacroStatus::Snooze { secs } => format!("snooze:{secs}"),
+            MacroStatus::Snooze(pause) => format!("snooze:{}", pause.duration().as_secs()),
         });
         (tags, assign, status)
     }

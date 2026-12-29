@@ -306,7 +306,7 @@ email-preview-short = معاينة
 email-preview-note = هذه هي الرسالة التي ستصل إلى جهة الاتصال. لن يُرسَل شيء قبل أن تختار «إرسال».
 email-preview-failed = تعذّر تحضير المعاينة. أعد تحميل الصفحة ثم حاول مجددًا: انسخ نصّك قبل إعادة التحميل.
 email-preview-gone = هذه المعاينة لم تعد متاحة. أغلقها ثم اطلبها من جديد.
-shortcut-snooze = تأجيل الطلب يومًا واحدًا أو استئنافه
+shortcut-snooze = تأجيل الطلب (المدة المعتادة) أو استئنافه
 shortcut-priority = اختيار الأولوية
 shortcut-palette = البحث عن إجراء
 cancel-hint = ممكن خلال ثوانٍ قليلة بعد الإرسال
@@ -449,12 +449,27 @@ done-next = الطلب التالي
 resolve-unanswered = لم يردّ أحد على هذا الطلب بعد.
 resolve-anyway = إنهاء دون رد
 snooze-for = تأجيل لمدة
-palette-snooze = تأجيل يومًا واحدًا
-snooze-1h = ساعة واحدة
-snooze-4h = 4 ساعات
-snooze-1d = يوم واحد
-snooze-3d = 3 أيام
-snooze-7d = أسبوع واحد
+palette-snooze = تأجيل (المدة المعتادة)
+pause-hours = { $v ->
+    [one] ساعة واحدة
+    [two] ساعتين
+    [few] { $v } ساعات
+   *[other] { $v } ساعة
+}
+pause-days = { $v ->
+    [one] يوم واحد
+    [two] يومين
+    [few] { $v } أيام
+    [many] { $v } يومًا
+   *[other] { $v } يوم
+}
+pause-weeks = { $v ->
+    [one] أسبوع واحد
+    [two] أسبوعين
+    [few] { $v } أسابيع
+    [many] { $v } أسبوعًا
+   *[other] { $v } أسبوع
+}
 responses-title = الردود
 responses-languages = اللغات
 responses-archived = مؤرشف
@@ -1383,6 +1398,13 @@ setting-sla_soon_hours = وضع علامة «تتأخر قريبًا» على ا
 setting-article_review_days = مراجعة المقال المنشور بعد (أيام)
 setting-answer_review_days = مراجعة الرد الجاهز الذي يستعمله الروبوت بعد (أيام)
 setting-translation_late_days = التنبيه إلى ترجمة للروبوت متأخرة منذ أكثر من (أيام)
+settings-pauses = مدد التأجيل
+settings-pauses-help = يعرض زر «تأجيل» هذه المدد من الأقصر إلى الأطول. بالساعات: 24 ليوم واحد، و168 لأسبوع واحد. حقل فارغ: لا تُعرض هذه المدة. يحتفظ الرد الجاهز بالمدة المحددة فيه من قبل.
+setting-pause_usual_hours = التأجيل المعتاد، وهو ما يفعله المفتاح Z (ساعات)
+setting-pause_2_hours = المدة الثانية (ساعات)
+setting-pause_3_hours = المدة الثالثة (ساعات)
+setting-pause_4_hours = المدة الرابعة (ساعات)
+setting-pause_5_hours = المدة الخامسة (ساعات)
 settings-signature = توقيع الردود
 settings-signature-help = يظهر تحت اسم الموظف بدلًا من اسم الأداة. نص بسيط، 4 أسطر و300 حرف على الأكثر. إذا تُرك الحقل فارغًا ظهر اسم الأداة. اللغات الأخرى تأخذ الإنجليزية. تحتفظ الردود المرسلة أو المنتظرة بتوقيعها.
 settings-signature-save = حفظ التوقيع
@@ -1626,6 +1648,15 @@ audit-v-auto_close_hours = الإغلاق التلقائي (بالساعات)
 audit-v-reply_cancel_secs = مهلة إلغاء الإرسال (بالثواني)
 audit-v-raw_days = مدة حفظ الرسائل الأصلية (بالأيام)
 audit-v-sent_file_days = مدة حفظ الملفات المرسلة (بالأيام)
+audit-v-sla_soon_hours = «تتأخر قريبًا» قبل الموعد النهائي (بالساعات)
+audit-v-article_review_days = مراجعة المقالات (بالأيام)
+audit-v-answer_review_days = مراجعة الردود الجاهزة التي يستعملها الروبوت (بالأيام)
+audit-v-translation_late_days = تأخر ترجمة الروبوت (بالأيام)
+audit-v-pause_usual_hours = التأجيل المعتاد (بالساعات)
+audit-v-pause_2_hours = مدة التأجيل الثانية (بالساعات)
+audit-v-pause_3_hours = مدة التأجيل الثالثة (بالساعات)
+audit-v-pause_4_hours = مدة التأجيل الرابعة (بالساعات)
+audit-v-pause_5_hours = مدة التأجيل الخامسة (بالساعات)
 audit-v-help_center = مركز المساعدة
 audit-v-contact_form = نموذج الاتصال
 audit-v-mail_sending = إرسال البريد

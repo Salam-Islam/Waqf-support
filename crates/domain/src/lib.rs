@@ -39,6 +39,7 @@ pub mod organisation;
 pub mod outgoing;
 pub mod parole;
 pub mod parsed;
+pub mod pause;
 pub mod ports;
 pub mod presence;
 pub mod proof_of_work;

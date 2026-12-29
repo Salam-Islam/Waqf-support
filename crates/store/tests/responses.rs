@@ -4,6 +4,7 @@ mod common;
 
 use common::{CHECK_VIOLATION, INSUFFICIENT_PRIVILEGE, as_role, sqlstate};
 use domain::authz::{CanEditSharedResponses, CanReply, can_edit_shared_responses, can_reply};
+use domain::pause::Pause;
 use domain::response::{AllowedLinks, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation};
 use domain::response_actions::MacroActions;
 use domain::rights::{Extra, Extras};
@@ -643,7 +644,7 @@ async fn ac_p1_t12_macro_actions_saved_and_checked() -> R {
     let read = responses::get(&mut conn, id).await?.actions;
     assert_eq!(read, wanted);
     assert_eq!(read.assign(), Some(MacroAssign::Agent(AgentId::parse(AGENT)?)));
-    assert_eq!(read.status(), Some(MacroStatus::Snooze { secs: 3_600 }));
+    assert_eq!(read.status(), Some(MacroStatus::Snooze(Pause::from_hours(1).ok_or("une heure")?)));
     // Refus : étiquette archivée, étiquette inconnue, agent inconnu ; un autre agent n'a pas le droit.
     let bad_tag = MacroActions::parse(&[archived], None, None)?;
     assert_eq!(

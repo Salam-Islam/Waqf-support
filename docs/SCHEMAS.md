@@ -873,6 +873,12 @@ erDiagram
     int article_review_days
     int answer_review_days
     int translation_late_days
+    bigint pauses_version
+    int pause_usual_hours
+    int pause_2_hours
+    int pause_3_hours
+    int pause_4_hours
+    int pause_5_hours
     bigint ai_version
     boolean ai_on
     int ai_calls_a_day

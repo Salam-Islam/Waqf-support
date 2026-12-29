@@ -4,6 +4,7 @@
 use domain::authz::{AccountState, Principal, can_change_sensitive_settings, can_change_settings};
 use domain::conversation::Priority;
 use domain::limits;
+use domain::pause::Pauses;
 use domain::reply::CancelWindow;
 use domain::retention::{RetentionMode, RetentionPolicy};
 use domain::rights::Extras;
@@ -96,6 +97,7 @@ fn ac_p2_t8a_saved_group_replaces_only_itself() -> R {
         cancel: CancelWindow::parse(7)?,
         retention: Some(RetentionPolicy::from_days(RetentionMode::Count, Some(60), None)?),
         reminders: Reminders::from_values([1, 30, 30, 1]).unwrap(),
+        pauses: Pauses::from_values([2, 0, 0, 0, 9])?,
     };
     assert_eq!(server.everyday().values(), [200, 7, 24, 72, 24, 72, 24, 72, 24, 72]);
     assert_eq!(server.lasting().values(), [800, 0, 0], "à l'essai, rien n'est supprimé");

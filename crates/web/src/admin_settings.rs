@@ -14,6 +14,7 @@ use axum::response::{IntoResponse, Response};
 use domain::authz::{Principal, can_change_sensitive_settings, can_change_settings};
 use domain::bot::review::ReviewEvery;
 use domain::limits;
+use domain::pause::Pauses;
 use domain::routing::Routing;
 use domain::service_settings::{BOT_REVIEW, Everyday, Field, Lasting, Reminders, SettingError};
 use domain::signature::{SignatureError, Signatures};
@@ -22,7 +23,7 @@ use store::conversation::{Aging, PgRepo, RepoError};
 use store::retention;
 use store::service_settings::{
     SaveError, Saved, SettingsReauth, save_bot_review as store_review, save_everyday, save_lasting as store_lasting,
-    save_reminders as store_reminders, save_signatures, signatures,
+    save_pauses as store_pauses, save_reminders as store_reminders, save_signatures, signatures,
 };
 use store::sessions::ReauthPurpose;
 
@@ -36,6 +37,7 @@ use crate::{AppState, admin_bot_rules, assets, i18n, no_store, render, with_nav}
 const EVERYDAY: &[Field; 10] = &Everyday::FIELDS;
 const LASTING: &[Field; 3] = &Lasting::FIELDS;
 const REMINDERS: &[Field; 4] = &Reminders::FIELDS;
+const PAUSES: &[Field; 5] = &Pauses::FIELDS;
 const REVIEW: &[Field; 1] = &[BOT_REVIEW];
 
 /// Un champ prêt pour l'affichage : `value` vide veut dire « jamais » (`Field::never`).
@@ -131,6 +133,9 @@ struct SettingsPage<'a> {
     /// Seuil « bientôt en retard » et relectures (P2-T40a).
     reminders_version: i64,
     reminders: Vec<Input>,
+    /// Durées de « Mettre en pause » (P2-T40a).
+    pauses_version: i64,
+    pauses: Vec<Input>,
     signature_version: i64,
     signatures: Vec<Sign>,
     signature_max: usize,
@@ -213,6 +218,8 @@ pub(crate) struct Draft {
     lasting: Option<[String; 3]>,
     /// Version vue et saisie des rappels.
     reminders: Option<(i64, [String; 4])>,
+    /// Version vue et saisie des durées de pause.
+    pauses: Option<(i64, [String; 5])>,
     /// Version vue et saisie des signatures.
     signatures: Option<(i64, [String; 3])>,
     /// Durée et accord (protections du bot).
@@ -234,11 +241,12 @@ pub(crate) async fn show(
     notice: Option<Notice>,
     draft: Draft,
 ) -> Response {
-    let (set, version, reminders_version) = match state.service.reload(&state.pool).await {
-        Ok(read) => (read.settings, read.versions.0, read.reminders_version),
+    let loaded = match state.service.reload(&state.pool).await {
+        Ok(loaded) => loaded,
         Err(error) => return internal(&error),
     };
-    let version = draft.seen.unwrap_or(version);
+    let set = loaded.settings;
+    let version = draft.seen.unwrap_or(loaded.versions.0);
     let read = async {
         let mut conn = state.pool.acquire().await?;
         let routing = store::routing::state(&mut conn).await?;
@@ -275,8 +283,11 @@ pub(crate) async fn show(
     let lasting = draft.lasting.unwrap_or_else(|| shown(LASTING, set.lasting().values()));
     let lasting = LASTING.iter().zip(lasting).map(input).collect();
     let (reminders_version, reminders) =
-        draft.reminders.unwrap_or_else(|| (reminders_version, shown(REMINDERS, set.reminders.values())));
+        draft.reminders.unwrap_or_else(|| (loaded.reminders_version, shown(REMINDERS, set.reminders.values())));
     let reminders = REMINDERS.iter().zip(reminders).map(input).collect();
+    let (pauses_version, pauses) =
+        draft.pauses.unwrap_or_else(|| (loaded.pauses_version, shown(PAUSES, set.pauses.values())));
+    let pauses = PAUSES.iter().zip(pauses).map(input).collect();
     let review = draft.review.unwrap_or_else(|| shown(REVIEW, [every.days()]));
     let review = REVIEW.iter().zip(review).map(input).collect();
     let signatures: Vec<Sign> = SIGNATURES
@@ -305,6 +316,8 @@ pub(crate) async fn show(
             lasting,
             reminders_version,
             reminders,
+            pauses_version,
+            pauses,
             signature_version,
             signatures,
             signature_max: limits::TEAM_SIGNATURE_MAX_CHARS,
@@ -403,6 +416,37 @@ pub(crate) async fn save_reminders(
     let saved = async {
         let mut conn = state.pool.acquire().await?;
         store_reminders(&mut conn, &cap, &state.service, new, seen).await
+    };
+    let (code, notice) = match saved.await {
+        Ok(Saved::Changed) => (StatusCode::OK, Notice::Saved),
+        Ok(Saved::Unchanged) => (StatusCode::OK, Notice::Unchanged),
+        Err(SaveError::Stale) => (StatusCode::CONFLICT, Notice::Stale),
+        Err(error) => return internal(&error),
+    };
+    show(&state, &headers, &principal, code, Some(notice), Draft::default()).await
+}
+
+/// Durées de « Mettre en pause » (P2-T40a) : comme les rappels.
+pub(crate) async fn save_pauses(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    form: Bytes,
+) -> Response {
+    let Ok(cap) = can_change_settings(&principal) else { return StatusCode::NOT_FOUND.into_response() };
+    let seen = field(&form, "pauses_version").parse().unwrap_or(-1);
+    let typed = typed(PAUSES, &form);
+    let new = match numbers(PAUSES, &typed).and_then(Pauses::from_values) {
+        Ok(new) => new,
+        Err(error) => {
+            let draft = Draft { pauses: Some((seen, typed)), ..Draft::default() };
+            let (code, notice) = (StatusCode::UNPROCESSABLE_ENTITY, Some(Notice::Wrong(error)));
+            return show(&state, &headers, &principal, code, notice, draft).await;
+        }
+    };
+    let saved = async {
+        let mut conn = state.pool.acquire().await?;
+        store_pauses(&mut conn, &cap, &state.service, new, seen).await
     };
     let (code, notice) = match saved.await {
         Ok(Saved::Changed) => (StatusCode::OK, Notice::Saved),

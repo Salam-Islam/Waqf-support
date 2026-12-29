@@ -282,7 +282,7 @@ async fn ac_p1_t11_status_actions_follow_domain_table() -> R<()> {
     assert_eq!(act("resolve&confirm=1").await?.2, "resolved");
     assert_eq!(act("reopen").await?.2, "open");
     let until: i64 = {
-        assert_eq!(act("snooze").await?.2, "snoozed");
+        assert_eq!(act("snooze-24h").await?.2, "snoozed");
         sqlx::query_scalar("SELECT (extract(epoch FROM snoozed_until) * 1000000)::bigint FROM conversations")
             .fetch_one(&pool)
             .await?
@@ -403,7 +403,7 @@ async fn ac_p1_t8d_action_keeps_view() -> R<()> {
     for (route, value, done) in [
         ("priority", "high".to_owned(), ""),
         ("assign", other.clone(), passed.as_str()),
-        ("status", "snooze".to_owned(), "&fait=snooze"),
+        ("status", "snooze-24h".to_owned(), "&fait=snooze"),
     ] {
         let expected = format!("/c/WS-{n}?view=pending{done}");
         let version = form_version(&app, n, &agent).await?;
@@ -504,8 +504,8 @@ async fn ac_p1_t13c_agent_can_correct_language_audited() -> R<()> {
     Ok(())
 }
 
-/// P1-T20b : « Reporter » propose plusieurs délais (durées écoulées, F-CONV-4) ; « snooze » seul reste 24 h (touche z).
-/// Un délai qui n'est pas dans la liste est refusé sans effet. La page dit jusqu'à quand la demande est reportée.
+/// P1-T20b : « Reporter » propose plusieurs délais (durées écoulées, F-CONV-4) ; la touche z
+/// prend l'habituel. Une valeur mal écrite ou hors des bornes est refusée sans effet. La page dit jusqu'à quand la demande est reportée.
 #[tokio::test]
 async fn ac_p1_t20_snooze_for_a_chosen_duration() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -513,7 +513,7 @@ async fn ac_p1_t20_snooze_for_a_chosen_duration() -> R<()> {
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
     let (_, page) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
-    for value in ["snooze-1h", "snooze-4h", "snooze", "snooze-3d", "snooze-7d"] {
+    for value in ["snooze-1h", "snooze-4h", "snooze-24h", "snooze-72h", "snooze-168h"] {
         assert!(page.contains(&format!(r#"name="value" value="{value}""#)), "choix {value} absent");
     }
     let until = || async {
@@ -523,7 +523,9 @@ async fn ac_p1_t20_snooze_for_a_chosen_duration() -> R<()> {
                 .await?,
         )
     };
-    for (value, secs) in [("snooze-1h", 3_600), ("snooze-4h", 14_400), ("snooze-3d", 259_200), ("snooze-7d", 604_800)] {
+    // La dernière n'est pas au menu : une page ouverte avant un changement des réglages l'envoie encore (P2-T40a).
+    for (value, secs) in [("snooze-1h", 3_600), ("snooze-24h", 86_400), ("snooze-168h", 604_800), ("snooze-5h", 18_000)]
+    {
         let version = form_version(&app, n, &agent).await?;
         let (code, redirect, _) = post(&app, n, "status", &agent, form(&version, value), true).await?;
         assert_eq!((code, redirect.is_some()), (StatusCode::OK, true), "{value}");
@@ -541,7 +543,7 @@ async fn ac_p1_t20_snooze_for_a_chosen_duration() -> R<()> {
         assert_eq!(post(&app, n, "status", &agent, form(&version, "unsnooze"), true).await?.0, StatusCode::OK);
     }
     let version = form_version(&app, n, &agent).await?;
-    for bad in ["snooze-2h", "snooze-0", "snooze-1h ", "snooze-99999d"] {
+    for bad in ["snooze", "snooze-0h", "snooze-01h", "snooze-+1h", "snooze-1h ", "snooze-1d", "snooze-2161h"] {
         assert_eq!(
             post(&app, n, "status", &agent, form(&version, bad), true).await?.0,
             StatusCode::BAD_REQUEST,

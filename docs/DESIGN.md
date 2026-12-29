@@ -335,7 +335,7 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   reconnexion du même agent. Si la demande a changé depuis le brouillon repris, un avertissement le dit tant que
   le texte n'est pas retouché. Un champ vidé moins de 5 s avant un rechargement peut laisser revenir l'ancien brouillon. Après un refus de session ou de jeton, l'enregistrement s'arrête jusqu'au rechargement.
 - Mettre en pause (P1-T20) : le bouton ouvre un menu « Mettre en pause pendant » 1 heure,
-  4 heures, 1 jour, 3 jours, 1 semaine ; `z` met en pause un jour. L'heure de reprise s'écrit dans l'état, en tête.
+  4 heures, 1 jour, 3 jours, 1 semaine, ou les durées réglées par l'organisation (P2-T40a) ; `z` prend l'habituelle (un jour). L'heure de reprise s'écrit dans l'état, en tête.
   Les demandes en pause ont leur vue « En pause » (lune).
 - Chaque fait une fois (P1-T20, revu par P1-T22b) : le statut est dans l'en-tête, le numéro et les étiquettes dans le panneau ; le destinataire
   est une ligne fine « À adresse » au-dessus du champ ; « adresse non confirmée » est un badge à côté du nom du contact,
