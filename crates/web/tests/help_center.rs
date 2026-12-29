@@ -1170,6 +1170,11 @@ async fn ac_p4_t3_imported_translation_says_what_it_waits_for() -> R {
     assert!(html.contains(&button) && html.contains("Cette traduction vient d&#39;un ancien outil"), "{html}");
     assert!(!html.contains("Publiez d&#39;abord"), "{html}");
     let info = panel(&html);
+    // Publié mais illisible, l'original manque à la comparaison : la page le dit.
+    for (title, said) in [(" bord ", true), ("Heure", false)] {
+        sqlx::query("UPDATE article_versions SET title = $1").bind(title).execute(&pool).await?;
+        assert_eq!(who.get(&page_of(id)).await?.1.contains("Une langue de cet article"), said);
+    }
     let mut sent = vec![("title", "الساعة"), ("body", "نص ثان"), ("expected", "2"), ("original_version", "1")];
     sent.extend(info.iter().map(|(name, value)| (name.as_str(), value.as_str())));
     let (code, _, html) = who.post(&button, &sent).await?;
