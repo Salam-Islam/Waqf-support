@@ -107,8 +107,13 @@ fn pages() -> R<BTreeSet<String>> {
 }
 
 /// Étapes d'un geste, ouvertes depuis la page qui les contient.
-const INSIDE: [&str; 4] =
-    ["/admin/settings/bot", "/admin/settings/lasting", "/admin/routing/rules/new", "/admin/team/invite"];
+const INSIDE: [&str; 5] = [
+    "/admin/ai/confirm",
+    "/admin/settings/bot",
+    "/admin/settings/lasting",
+    "/admin/routing/rules/new",
+    "/admin/team/invite",
+];
 
 /// Chaque page de réglage, et chaque réglage enregistré en base, s'atteint depuis la page unique ; chaque lien ouvre une
 /// page qui porte l'endroit annoncé.

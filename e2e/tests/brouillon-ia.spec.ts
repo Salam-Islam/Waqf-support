@@ -138,3 +138,67 @@ async function journey(page: Page, context: BrowserContext, info: TestInfo, lang
 
 test("ac_p6_t5_draft_fr_e2e", ({ page, context }, info) => journey(page, context, info, "fr"));
 test("ac_p6_t5_draft_ar_e2e", ({ page, context }, info) => journey(page, context, info, "ar"));
+
+// P6-T5b2d : une propriétaire éteint l'IA puis la rallume, avec sa clé (invitation, puis confirmation), dans sa langue.
+async function settings(page: Page, context: BrowserContext, info: TestInfo, lang: "fr" | "ar") {
+  const t = {
+    fr: { on: "L’IA propose des réponses aux agents", off: "Éteint", back: "Allumé", saved: "Réglages enregistrés.", policy: "politique de confidentialité, publiée sur votre site" },
+    ar: { on: "يقترح الذكاء الاصطناعي ردودًا على الموظفين", off: "متوقف", back: "مفعّل", saved: "حُفظت الإعدادات.", policy: "سياسة خصوصية أخرى" },
+  }[lang];
+  const problems: string[] = [];
+  page.on("console", (msg) => problems.push(`${msg.type()}: ${msg.text()}`));
+  page.on("pageerror", (error) => problems.push(String(error)));
+  const invitation = randomBytes(32);
+  const email = `reglages-${lang}@example.org`;
+  // Une invitation ne vaut que si son auteur peut inviter.
+  sql(`WITH a AS (INSERT INTO agents (email, display_name, role) VALUES ('invite-${lang}@example.org', 'Hind Invitation', 'owner') RETURNING id)
+    INSERT INTO agent_invitations (token_hash, email, role, created_by, expires_at)
+    SELECT decode('${createHash("sha256").update(invitation).digest("hex")}', 'hex'), '${email}', 'admin', id, now() + interval '1 hour' FROM a;`);
+  await context.clearCookies();
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", { options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+  await page.goto(`/invitation/${invitation.toString("base64url")}`);
+  await page.getByLabel("Votre nom affiché").fill("Khadija Réglages");
+  await page.getByRole("button", { name: "Créer ma passkey" }).click();
+  await expect(page.locator("#enrol-status")).toHaveText("Votre passkey est enregistrée.");
+  sql(`UPDATE agents SET role = 'owner', security_changed_at = now() - interval '2 days' WHERE email = '${email}';`);
+  await page.goto("/login");
+  await page.getByLabel("Adresse email", { exact: true }).fill(email);
+  await page.getByRole("button", { name: "Se connecter" }).click();
+  await expect(page.locator("#login-status")).toContainText("Vous êtes connecté");
+  await context.addCookies([{ name: "__Host-waqf-lang", value: lang, url: "https://localhost:8081", secure: true }]);
+
+  await page.goto("/admin");
+  await page.locator('main a[href="/admin/ai"]').press("Enter");
+  const on = page.getByRole("checkbox", { name: t.on });
+  await expect(on).toBeChecked();
+  for (const [width, height, colorScheme] of [[1440, 900, "light"], [1440, 900, "dark"], [390, 844, "light"]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ colorScheme });
+    await look(page, info, `reglages-${lang}-${width}-${colorScheme}`);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const stored = () => sql("SELECT ai_on::text || ' ' || ai_calls_a_day FROM service_settings");
+  for (const [press, state, calls] of [["Space", t.off, "40"], ["Space", t.back, "60"]] as const) {
+    await on.press(press);
+    await page.locator('input[name="ai_calls_a_day"]').fill(calls);
+    await page.locator('input[name="ai_calls_a_day"]').press("Enter");
+    await expect(page.locator("tbody tr").first().locator("td").last()).toHaveText(state);
+    await expect(page.locator("#main")).toContainText(t.policy);
+    const save = page.locator("#settings-ai button");
+    await expect(save).toBeHidden();
+    await look(page, info, `confirmer-${lang}-${calls}`);
+    await page.locator("#reauth button").press("Enter");
+    // Le clavier va au bouton qui remplace celui de la clé.
+    await expect(save).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/admin\/ai\?saved=1$/);
+    await expect(page.locator(".fait")).toContainText(t.saved);
+    expect(stored()).toBe(`${state === t.back} ${calls}`);
+  }
+  expect(problems).toEqual([]);
+}
+
+test("ac_p6_t5_settings_fr_e2e", ({ page, context }, info) => settings(page, context, info, "fr"));
+test("ac_p6_t5_settings_ar_e2e", ({ page, context }, info) => settings(page, context, info, "ar"));

@@ -794,7 +794,7 @@ CREATE TABLE service_settings (
   org_mail_host      organisation_line,
   org_backup_days    integer,                        -- 1 à 3 650
   org_outside_eu     boolean,
-  privacy_updated_at timestamptz,                    -- dernier changement de l'association ou d'une durée de conservation
+  privacy_updated_at timestamptz,                    -- dernier changement de l'association, d'une durée de conservation, ou de l'IA (allumée, éteinte)
   -- Protections de la mise en ligne du bot (migration 0153, P5-T17, `store::bot_rules`), avec leur propre version.
   bot_version            bigint NOT NULL DEFAULT 0,
   bot_lockout_hours      integer,                    -- 1 à 168 ; NULL avec le suivant : 24 et le réglage du serveur

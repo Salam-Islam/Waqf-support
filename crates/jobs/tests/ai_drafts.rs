@@ -6,16 +6,19 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ai::context::Nonce;
+use ai::draft::RULES;
 use ai::llm::{ChatReply, ChatRequest, LlmClient, LlmError};
+use ai::profile::Profile;
 use ai::scripted::ScriptedLlm;
+use ai::summary::Summary;
 use domain::ai_run::{Proposal, Reason, Usage};
 use domain::authz::{CanReply, can_edit_shared_responses, can_reply};
 use domain::response::{AllowedLinks, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation};
 use domain::rights::{Extra, Extras};
 use domain::role::Role;
-use domain::source::SourceId;
+use domain::source::{Source, SourceId};
 use domain::{AgentId, ConversationId, Locale, ResponseId, Timestamp, limits};
-use jobs::ai_drafts::{Drafter, run};
+use jobs::ai_drafts::{Drafter, left_out, run};
 use sqlx::PgPool;
 use store::ai_runs::{self, Asked, Cited, State};
 use store::responses::{self, Editor, NewResponse};
@@ -492,5 +495,21 @@ async fn ac_p6_t5_task_idle_is_silent() -> R {
     b.asked(QUESTION).await?;
     b.pass(vec![chosen(), answer(card)]).await;
     assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 1, "brouillons_ia")]);
+    Ok(())
+}
+
+/// La page des réglages compte les fiches sans place dans le sommaire que lira vraiment le modèle.
+#[test]
+fn ac_p6_t5_task_counts_the_cards_left_out() -> R {
+    let card = |n: u32| -> R<Source> {
+        let id = ResponseId::parse(&format!("0190a8f0-0000-7000-8000-{n:012x}"))?;
+        let text = ResponseText::parse(&"a".repeat(70), TextKind::Common, &AllowedLinks::default())?;
+        Ok(Source::response(id, Locale::parse("fr")?, &ResponseTitle::parse("Titre")?, &text))
+    };
+    let cards = (1..=1_000).map(card).collect::<R<Vec<_>>>()?;
+    assert_eq!(left_out(&cards[..5]), 0);
+    let built = Summary::build(&Profile::local(), RULES, &cards);
+    assert!(built.left_out() > 1 && built.len() > 1, "{}", built.left_out());
+    assert_eq!(left_out(&cards), built.left_out());
     Ok(())
 }

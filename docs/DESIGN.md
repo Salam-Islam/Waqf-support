@@ -69,6 +69,8 @@ rester utilisable et ne jamais déborder sur un téléphone.
   allumée. L'attente, la panne ou la raison de ne rien proposer tiennent sur une ligne au-dessus du champ (`role="status"`), mise à jour sans recharger.
   La proposition est un bloc replié ou ouvert, au trait pointillé lapis : texte mis en forme (30 % de la hauteur, puis il défile), fiches citées, et en
   couleur de prudence ce que l'IA n'a pas lu. « Insérer dans la réponse » (bouton à trait) l'ajoute au champ comme une réponse type.
+- Réglages de l'IA (`/admin/ai`, P6-T5b2d) : une case, deux nombres avec leurs bornes, puis « Ce que l'IA connaît » en phrases comptées, chacune avec
+  le geste qui la corrige. Aucun bouton plein : rien n'est enregistré avant la page de confirmation (avant, après, ce qui change pour les personnes).
 - Champ d'ordre (P1-T21d2, CIBLE §7 et §9) : au-dessus de la réponse, un champ à trait (lapis au focus), caché depuis P1-T22b tant que
   la voix n'existe pas ; la commande « Dire un ordre » de la palette le montre, Échap le cache. Entrée envoie la
   phrase au serveur, qui dit ce qu'il a compris ; la ligne d'état dessous (`role="status"`) l'annonce. Un geste qui change
