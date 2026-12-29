@@ -309,7 +309,7 @@ Heuristiques combinées, testées sur le corpus :
   reçue n'entre dans la page). **Un libellé de lien reçu n'est jamais cliquable** : il s'écrit en texte, suivi du site de son adresse,
   seul cliquable (un site qui redirige ailleurs reste possible) ; une adresse trompeuse s'écrit en entier, sans s'ouvrir ; rien n'est cliquable dans un message signalé. La description d'une image se lit à sa place ; un lien sans libellé disparaît.
   Un texte barré s'écrit `~5 h 40~`. Après une cellule de plusieurs lignes (« titre, valeur » d'un reçu), la suivante commence sa ligne.
-  L'original, dans un cadre de moins de 40 rem, perd les largeurs fixes de ses tableaux, cellules et paragraphes (P1-T23d) : il se lit sans glisser, sauf un mot plus large que
+  L'original, dans un cadre de moins de 40 rem, perd les largeurs fixes de ses tableaux, cellules et paragraphes, et ses titres sont plus petits (P1-T23d) : il se lit sans glisser, sauf un mot plus large que
   le cadre dans une cellule (longue adresse) ou beaucoup de colonnes.
   Le texte est gardé si le HTML n'a pas la moitié de ses mots ; s'il en a d'autres que le HTML n'a pas, « ••• » a un fond. La version texte et l'original restent sous « ••• ». Au plus
   `CONVERSATION_LETTERS_MAX_KIB` (2 Mio) de HTML reçu par page, les emails les plus récents d'abord. Rien n'est rangé en base : les emails déjà reçus
