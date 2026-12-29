@@ -574,6 +574,14 @@ L'export et la conversion se font ailleurs, sur le poste qui détient le contenu
 3. Lire le rapport : `refusé` (rien n'est gardé de cette langue de l'article ; corriger le fichier), `à revoir` (repris, mais un lien ou une image ne s'affichera pas, ou un lien vise un article refusé ou déplacé : à refaire dans l'éditeur, car ce texte ne sera plus réécrit), puis les totaux. La commande finit en échec s'il reste un refus. Relancer ne reprend que ce qui manque : un article déjà repris n'est jamais réécrit. Garder ce rapport : le suivant ne redira rien de ces articles, même si l'import s'est arrêté en route. Au-delà d'environ 250 images d'un coup, la place réservée aux copies manque : le rapport le dit, relancer quelques minutes plus tard.
 4. Dans l'outil, tout est en brouillon. Relire et publier l'original d'abord ; sur chaque traduction, comparer, puis « Traduction à jour », puis publier. Les images se copient en quelques minutes. Une image que plus aucun texte ne cite s'efface après 30 jours.
 
+### Reprendre les réponses types d'un ancien outil (P4-T3c)
+
+Même dossier et même marche à suivre, avec un fichier `responses.json` (16 Mio au plus ; exemple inventé : `crates/kb/tests/fixtures/articles-import/responses.json`) et la commande `responses-import`.
+- **Réponses** : `id`, `scope` (`public` : agents et bot ; `agents` : agents seulement), `origin`, `texts` (`lang`, `title`, `body`, et `email` si le texte d'email est différent). Mêmes règles que dans l'écran : longueurs, sites de `allowed_links`, ni adresse email ni numéro, variables dans le texte d'email seulement.
+- Une seule langue refusée refuse toute la réponse : corriger le fichier, puis relancer. La bibliothèque tient 500 réponses, archivées comprises.
+- Le compte doit pouvoir modifier les réponses partagées ; il en devient le responsable. Une réponse `agents` ne se modifie et ne se met en service que par son responsable, un administrateur ou le propriétaire : choisir le compte en conséquence. Les actions de macro (étiquettes, assignation, statut) ne sont pas reprises : les ajouter dans l'écran.
+- Dans l'outil, chaque réponse est « À relire » (onglet « À revoir » de « Réponses types »). La relire dans chaque langue, puis « Mettre en service » : avant cela, ni les agents ni le bot ne s'en servent. Archivée puis restaurée, une réponse reprise redevient « À relire ».
+
 ## 4. Surveillance
 - **Prévu** (P2-T7c) — une sonde sur une **autre machine** (Uptime Kuma, ou un service gratuit) : `/healthz` (`/readyz` n'est pas public), centre d'aide, widget ; alerte par
   email et Telegram/Signal. L'état de la base est suivi par le healthcheck de compose et par les tests de fumée de `deploy.sh`.

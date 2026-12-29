@@ -189,7 +189,7 @@ pub(crate) async fn insert(
         Err(ResponsesError::UnknownResponse) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => return internal(&error),
     };
-    if response.state == ResponseState::Archived {
+    if response.state != ResponseState::Active {
         return (StatusCode::CONFLICT, Json(json!({ "error": "archived" }))).into_response();
     }
     let Ok(chosen) = chosen(&uri) else {

@@ -431,3 +431,37 @@ async fn ac_p1_t12_colleague_agent_only_response_has_no_forms() -> R<()> {
     assert_eq!(post(&app, &target, &admin, &manage("archive"), true).await?.0, StatusCode::OK);
     Ok(())
 }
+
+/// P4-T3c : une réponse reprise d'un ancien outil se voit dans « À revoir », se modifie, et ne sert qu'une fois mise en
+/// service.
+#[tokio::test]
+async fn ac_p4_t3_response_to_review_is_put_in_service() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let owner = signed_in(&app, &pool, "aicha@example.org", "agent").await?;
+    create(&app, &owner, "Écran noir", "agents").await?;
+    let id = id_of(&pool, "Écran noir").await?;
+    sqlx::query("UPDATE responses SET to_review = true, archived_at = now() WHERE id = $1::uuid")
+        .bind(&id)
+        .execute(&pool)
+        .await?;
+    let (page, target) = (format!("/responses/{id}"), format!("/responses/{id}/manage"));
+    let html = get(&app, &page, &owner).await?.1;
+    assert_eq!(html.matches("À relire").count(), 2, "dans la liste et sur la page : {html}");
+    assert!(html.contains("Mettre en service") && html.contains("Modifier") && html.contains(r#"value="archive""#));
+    assert!(!html.contains("Marquer vérifiée") && !html.contains("Restaurer") && !html.contains("Archivée"), "{html}");
+    assert!(!html.contains("Vérifiée le") && !html.contains("<time"), "personne ne l'a relue : {html}");
+    let late = get(&app, "/responses?view=late", &owner).await?.1;
+    assert!(late.contains("Écran noir") && late.contains(r#"À revoir <span class="count">1</span>"#), "{late}");
+    // Un collègue sait pourquoi elle ne sert pas, sans pouvoir la mettre en service.
+    let colleague = signed_in(&app, &pool, "samir@example.org", "agent").await?;
+    let html = get(&app, &page, &colleague).await?.1;
+    assert!(html.contains("ancien outil") && !html.contains("Mettre en service"), "{html}");
+    assert_eq!(post(&app, &target, &owner, &manage("restore"), true).await?.0, StatusCode::OK);
+    let html = get(&app, &page, &owner).await?.1;
+    assert!(!html.contains("À relire") && html.contains("Marquer vérifiée"), "{html}");
+    assert_eq!(row(&pool, &id).await?.4, NOW);
+    assert_eq!(actions(&pool, &id).await?, ["response.reviewed"]);
+    assert!(get(&app, "/responses?view=late", &owner).await?.1.contains(r#"À revoir <span class="count">0</span>"#));
+    Ok(())
+}

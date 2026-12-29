@@ -554,4 +554,5 @@ fn ac_p1_t23_letters_budget_is_two_mebibytes() {
 #[test]
 fn ac_p4_t3_import_limits() {
     assert_eq!((limits::IMPORT_KEY_MAX_BYTES, limits::HELP_IMPORT_MAX_BYTES), (100, 67_108_864));
+    assert_eq!(limits::RESPONSE_IMPORT_MAX_BYTES, 16_777_216);
 }
