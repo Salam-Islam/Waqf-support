@@ -1318,6 +1318,10 @@ pub const ARTICLES_MAX: usize = 2_000;
 pub const IMPORT_KEY_MAX_BYTES: usize = 100;
 /// Fichier des articles à reprendre, sans les images : `ARTICLES_MAX` pages de 30 Kio en moyenne.
 pub const HELP_IMPORT_MAX_BYTES: usize = 64 * MIB;
+/// Ancienne adresse d'un article repris (P4-T3b), décodée ; recopiée dans le CHECK de la migration 0177.
+pub const OLD_PATH_MAX_BYTES: usize = 500;
+/// Anciennes adresses d'une langue d'un article.
+pub const ARTICLE_OLD_PATHS_MAX: usize = 10;
 /// Fichier des réponses types à reprendre (P4-T3c) : `RESPONSE_LIST_MAX` réponses de 30 Kio en moyenne.
 pub const RESPONSE_IMPORT_MAX_BYTES: usize = 16 * MIB;
 /// Versions publiées d'un article : une par semaine pendant près de 20 ans.

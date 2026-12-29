@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use domain::article::{ArticleSlug, ArticleText, ArticleTitle, ArticleVersion};
 use domain::article_info::ArticleInfo;
+use domain::old_path::OldPath;
 use domain::search::Words;
 use domain::{ArticleId, Locale, Timestamp, limits};
 use sqlx::{PgConnection, Row};
@@ -101,6 +102,24 @@ pub async fn article(
         collection: title_in(row.try_get("titles")?, locale).ok_or(ArticlesError::Corrupt)?,
         languages: languages.ok_or(ArticlesError::Corrupt)?,
     }))
+}
+
+/// L'adresse de l'article en ligne qui avait `old` pour adresse dans un ancien outil (P4-T3b).
+pub async fn moved(conn: &mut PgConnection, old: &OldPath, now: Timestamp) -> Result<Option<String>, ArticlesError> {
+    let found = sqlx::query_scalar(
+        "SELECT '/' || a.locale || '/' || c.slug || '/' || a.slug
+         FROM redirects r JOIN articles a ON a.id = r.article_id
+         JOIN article_versions v ON v.article_id = a.id AND v.number = a.live_version
+         JOIN kb_collections c ON c.id = a.collection_id
+         WHERE r.from_path = $1
+           AND (v.valid_from IS NULL OR v.valid_from <= 'epoch'::timestamptz + $2 * interval '1 microsecond')
+           AND (v.valid_until IS NULL OR v.valid_until > 'epoch'::timestamptz + $2 * interval '1 microsecond')",
+    )
+    .bind(old.as_str())
+    .bind(now.as_unix_micros())
+    .fetch_optional(conn)
+    .await?;
+    Ok(found)
 }
 
 /// Une collection et ses articles en ligne dans une langue, dans l'ordre de l'outil.

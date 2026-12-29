@@ -9,6 +9,7 @@ use std::ops::Range;
 
 use domain::article::{ArticleBody, ArticleError, ArticleSlug, ArticleText, ArticleTitle};
 use domain::import_key::ImportKey;
+use domain::old_path::OldPath;
 use domain::response::ResponseError;
 use domain::{Locale, limits};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
@@ -53,6 +54,8 @@ pub enum Fault {
     Text(ArticleError),
     #[error("lien vers une image du dossier ou un article mal écrit")]
     Link,
+    #[error("ancienne adresse invalide, en double ou de trop")]
+    OldPath,
     /// Texte d'une réponse type (P4-T3c).
     #[error("langue {0} : {1}")]
     Response(Locale, ResponseError),
@@ -92,6 +95,8 @@ pub struct Article {
 pub struct Text {
     pub locale: Locale,
     pub content: Result<(ArticleSlug, ArticleText), Fault>,
+    /// Ses adresses dans l'ancien outil (P4-T3b), chacune une fois ; aucune si `content` est refusé.
+    pub old_paths: Vec<OldPath>,
 }
 
 #[derive(Deserialize)]
@@ -132,6 +137,8 @@ struct RawText {
     slug: String,
     title: String,
     body: String,
+    #[serde(default)]
+    old_paths: Vec<String>,
 }
 
 pub fn read(json: &[u8]) -> Result<HelpFile, FileError> {
@@ -194,12 +201,29 @@ fn article(value: Value) -> Result<Article, Fault> {
     let key = ImportKey::parse(&raw.id).map_err(|_| Fault::Key)?;
     let collection = ArticleSlug::parse(&raw.collection).map_err(|_| Fault::Collection)?;
     let mut seen = Vec::new();
-    let one = |t: &RawText| Ok(Text { locale: language(&t.lang, &mut seen)?, content: content(t) });
+    let one = |t: &RawText| {
+        let locale = language(&t.lang, &mut seen)?;
+        let read = content(t).and_then(|content| Ok((content, old_paths(&t.old_paths)?)));
+        let (content, old_paths) = read.map_or_else(|why| (Err(why), Vec::new()), |(content, old)| (Ok(content), old));
+        Ok(Text { locale, content, old_paths })
+    };
     let mut texts: Vec<Text> = raw.texts.iter().map(one).collect::<Result<_, _>>()?;
     let origin = Locale::parse(&raw.origin).map_err(|_| Fault::Language)?;
     let origin = texts.iter().position(|t| t.locale == origin).ok_or(Fault::Origin)?;
     texts.get_mut(..=origin).unwrap_or_default().rotate_right(1);
     Ok(Article { key, collection, texts })
+}
+
+fn old_paths(raw: &[String]) -> Result<Vec<OldPath>, Fault> {
+    let mut paths = Vec::new();
+    for path in raw {
+        let path = OldPath::parse(path).map_err(|_| Fault::OldPath)?;
+        if paths.contains(&path) || paths.len() == limits::ARTICLE_OLD_PATHS_MAX {
+            return Err(Fault::OldPath);
+        }
+        paths.push(path);
+    }
+    Ok(paths)
 }
 
 fn content(raw: &RawText) -> Result<(ArticleSlug, ArticleText), Fault> {

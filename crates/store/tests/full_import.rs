@@ -82,6 +82,7 @@ UPDATE outbox SET created_at = to_timestamp(1796205000), not_before = to_timesta
 ALTER TABLE outbox DROP CONSTRAINT outbox_send_email_message_link;
 INSERT INTO outbox (kind, idempotency_key, payload, sent_at) VALUES ('send_email', 'send_email:00', '{}', now());
 ALTER TABLE outbox ADD CONSTRAINT outbox_send_email_message_link CHECK (kind <> 'send_email' OR message_id IS NOT NULL) NOT VALID;
+INSERT INTO redirects (from_path, article_id) VALUES ('/fr/articles/1', '0190a8f0-0000-7000-8000-000000000601');
 INSERT INTO article_feedback (id, article_id, version_number, locale, useful, created_at) OVERRIDING SYSTEM VALUE
   VALUES (30, '0190a8f0-0000-7000-8000-000000000601', 1, 'fr', true, now());
 INSERT INTO bot_draft_ops (id, op_id, revision, gesture, author_id, created_at) OVERRIDING SYSTEM VALUE

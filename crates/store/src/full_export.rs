@@ -328,6 +328,11 @@ pub const TABLES: &[Table] = &[
         insert: "INSERT INTO public.articles AS t (id, collection_id, translation_group, locale, slug, title, body_md, source_version, author_id, status, live_version, revision, updated_at, products, platforms, app_version_range, authority, valid_from, valid_until, last_reviewed_at, import_key) OVERRIDING SYSTEM VALUE SELECT id, collection_id, translation_group, locale, slug, title, body_md, source_version, author_id, status, live_version, revision, updated_at, products, platforms, app_version_range, authority, valid_from, valid_until, last_reviewed_at, import_key FROM jsonb_populate_record(NULL::public.articles, $1::jsonb) RETURNING to_jsonb(t) - 'original_id' = $1::jsonb - 'original_id'",
     },
     Table {
+        name: "redirects",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.redirects t",
+        insert: "INSERT INTO public.redirects AS t OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_record(NULL::public.redirects, $1::jsonb) RETURNING to_jsonb(t) = $1::jsonb",
+    },
+    Table {
         name: "article_versions",
         open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.article_versions t",
         insert: "INSERT INTO public.article_versions AS t OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_record(NULL::public.article_versions, $1::jsonb) RETURNING to_jsonb(t) = $1::jsonb",
