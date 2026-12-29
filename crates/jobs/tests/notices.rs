@@ -360,6 +360,17 @@ async fn ac_p1_t10_mention_and_assignment_emailed() -> TestResult {
     .fetch_one(&pool)
     .await?;
     sqlx::query(
+        "WITH c AS (INSERT INTO conversations (number, contact_id, channel, status, status_since)
+                    SELECT 42, id, 'email', 'open', now() FROM contacts RETURNING id),
+              note AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+                       SELECT id, 'internal_note', $1::uuid, 'x', 'none' FROM c RETURNING id, conversation_id)
+         INSERT INTO note_mentions (message_id, agent_id, conversation_id) SELECT id, $2::uuid, conversation_id FROM note",
+    )
+    .bind(ADMIN)
+    .bind(AGENT)
+    .execute(&pool)
+    .await?;
+    sqlx::query(
         "INSERT INTO outbox (kind, idempotency_key, payload) VALUES
            ('notify_agent', 'm:1', jsonb_build_object('template', 'conversation_mentioned', 'agent_id', $1::text,
                                                       'about', $1::text, 'at_us', $3::bigint, 'conversation', 42)),
@@ -395,7 +406,7 @@ async fn ac_p1_t10_mention_and_assignment_emailed() -> TestResult {
     // Une annonce sans numéro de demande ne part pas : elle n'aurait pas de lien.
     sqlx::query(
         "INSERT INTO outbox (kind, idempotency_key, payload) VALUES
-           ('notify_agent', 'm:2', jsonb_build_object('template', 'conversation_mentioned', 'agent_id', $1::text,
+           ('notify_agent', 'm:2', jsonb_build_object('template', 'conversation_reply_failed', 'agent_id', $1::text,
                                                       'about', $1::text, 'at_us', $2::bigint))",
     )
     .bind(AGENT)
@@ -564,7 +575,7 @@ async fn ac_p2_t12_broken_digest_never_holds_a_security_alert() -> TestResult {
     seed(&pool, true).await?;
     digest_due(&pool).await?;
     sqlx::raw_sql(
-        "ALTER TABLE note_mentions RENAME TO note_mentions_away;
+        "ALTER TABLE outbox ADD CONSTRAINT no_digest CHECK (payload->>'template' IS DISTINCT FROM 'conversation_digest');
          INSERT INTO outbox (kind, idempotency_key, payload) SELECT 'notify_agent', 'agent_login:1',
            jsonb_build_object('template', 'agent_login', 'agent_id', id::text, 'about', id::text, 'at_us', 1796205600000000)
          FROM agents WHERE email = 'zaynab@example.org'",

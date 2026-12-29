@@ -47,6 +47,8 @@ pub enum About<'a> {
 pub struct Digest<'a> {
     pub mentioned: &'a [String],
     pub assigned: &'a [String],
+    /// Une réponse n'y est pas partie : seulement après une longue panne (P2-T40a).
+    pub failed: &'a [String],
     pub more: bool,
 }
 
@@ -156,7 +158,7 @@ fn french(notice: Notice) -> Lines {
             "Première réponse attendue : demande {n}",
             "La demande {n}, qui vous est assignée, attend encore une première réponse. Regardez son délai : il est peut-être proche ou passé.",
         ),
-        Notice::Digest => same("Résumé de vos avis", "Voici vos avis réunis depuis le dernier résumé."),
+        Notice::Digest => same("Résumé de vos avis", "Voici vos avis réunis."),
         Notice::ArticlesToReview => same(
             "Articles d'aide à relire",
             "Des articles en ligne du centre d'aide attendent une relecture. Ouvrez la liste : ils y sont marqués « À relire ».",
@@ -234,7 +236,7 @@ fn arabic(notice: Notice) -> Lines {
             "مطلوب ردّ أول: الطلب {n}",
             "الطلب {n} المُسند إليك لم يتلقَّ ردًّا أول بعد. راجع مهلته: ربما تكون قريبة من الانتهاء أو انتهت.",
         ),
-        Notice::Digest => same("ملخّص تنبيهاتك", "هذه تنبيهاتك المجمّعة منذ آخر ملخّص."),
+        Notice::Digest => same("ملخّص تنبيهاتك", "هذه تنبيهاتك مجمّعة."),
         Notice::ArticlesToReview => same(
             "مقالات مساعدة تحتاج إلى مراجعة",
             "هناك مقالات منشورة في مركز المساعدة حان وقت مراجعتها. افتح القائمة، فهي معلَّمة فيها بعبارة «للمراجعة».",
@@ -335,7 +337,7 @@ fn english(notice: Notice) -> Lines {
             "First reply needed: request {n}",
             "Request {n}, assigned to you, is still waiting for a first reply. Check its deadline: it may be close or already past.",
         ),
-        Notice::Digest => same("Your notification digest", "Here are your notifications since the last digest."),
+        Notice::Digest => same("Your notification digest", "Here are your notifications, gathered in one email."),
         Notice::ArticlesToReview => same(
             "Help articles to review",
             "Some published help centre articles are due for a review. Open the list: they are marked “To review”.",
@@ -384,22 +386,25 @@ fn footer(lang: &str) -> Footer {
     }
 }
 
-/// Titres des listes du résumé : mentions, assignations, et la phrase quand il y en a d'autres.
-fn digest_titles(lang: &str) -> [&'static str; 3] {
+/// Titres des listes du résumé : mentions, assignations, réponses en échec, et la phrase quand il y en a d'autres.
+fn digest_titles(lang: &str) -> [&'static str; 4] {
     match lang {
         "ar" => [
             "أشار إليك أحد الزملاء في ملاحظة على:",
             "طلبات أُسندت إليك ولم تُحلّ بعد:",
+            "رد لم يُرسل أو لم يصل، يُرجى التحقق في:",
             "وهناك طلبات أخرى. افتح الأداة لرؤيتها:",
         ],
         "en" => [
             "A teammate mentioned you in a note on:",
             "Assigned to you, not resolved yet:",
+            "A reply was not sent or delivered, please check:",
             "There are more. Open the tool to see them:",
         ],
         _ => [
             "Un collègue vous a nommé dans une note de :",
             "Demandes qui vous ont été assignées, pas encore résolues :",
+            "Une réponse n'a pas pu être envoyée ou remise, à vérifier :",
             "Il y en a d'autres. Ouvrez l'outil pour les voir :",
         ],
     }
@@ -407,10 +412,10 @@ fn digest_titles(lang: &str) -> [&'static str; 3] {
 
 /// Le corps du résumé : chaque demande est une adresse seule sur sa ligne. `None` : rien à dire.
 fn digest_links(digest: Digest<'_>, lang: &str, origin: &str) -> Option<String> {
-    if digest.mentioned.is_empty() && digest.assigned.is_empty() {
+    if digest.mentioned.is_empty() && digest.assigned.is_empty() && digest.failed.is_empty() && !digest.more {
         return None;
     }
-    let [mentioned, assigned, more] = digest_titles(lang);
+    let [mentioned, assigned, failed, more] = digest_titles(lang);
     let list = |title: &str, numbers: &[String]| {
         if numbers.is_empty() {
             return String::new();
@@ -419,7 +424,8 @@ fn digest_links(digest: Digest<'_>, lang: &str, origin: &str) -> Option<String> 
         format!("{title}\r\n{links}\r\n")
     };
     let rest = if digest.more { format!("{more}\r\n{origin}/\r\n\r\n") } else { String::new() };
-    Some(format!("{}{}{rest}", list(mentioned, digest.mentioned), list(assigned, digest.assigned)))
+    let lists = [(mentioned, digest.mentioned), (assigned, digest.assigned), (failed, digest.failed)];
+    Some(lists.into_iter().map(|(title, numbers)| list(title, numbers)).collect::<String>() + &rest)
 }
 
 /// Sujet et corps sans le nom de l'outil (texte brut, fins de ligne CRLF). Langue inconnue : le français. `None` : l'annonce mène à une
@@ -504,7 +510,9 @@ mod tests {
                 let locale = Locale::parse(code)?;
                 let one = ["WS-12".to_owned()];
                 let about = match notice {
-                    Notice::Digest => About::Digest(Digest { mentioned: &one, assigned: &[], more: false }),
+                    Notice::Digest => {
+                        About::Digest(Digest { mentioned: &one, assigned: &[], failed: &[], more: false })
+                    }
                     _ => About::Request("WS-12"),
                 };
                 let (subject, concerned) =
@@ -605,11 +613,11 @@ mod tests {
         let numbers = |all: &[&str]| all.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
         let (mentioned, assigned) = (numbers(&["WS-3", "WS-12"]), numbers(&["WS-7"]));
         let body = |code: &str, mentioned: &[String], assigned: &[String], more| {
-            let about = About::Digest(Digest { mentioned, assigned, more });
+            let about = About::Digest(Digest { mentioned, assigned, failed: &[], more });
             let locale = Locale::parse(code).map_err(|e| e.to_string())?;
             Ok::<_, String>(text(Notice::Digest, Reader::Concerned, &locale, "https://x.example", about))
         };
-        let full = "Voici vos avis réunis depuis le dernier résumé.\r\n\r\n\
+        let full = "Voici vos avis réunis.\r\n\r\n\
             Un collègue vous a nommé dans une note de :\r\nhttps://x.example/c/WS-3\r\nhttps://x.example/c/WS-12\r\n\r\n\
             Demandes qui vous ont été assignées, pas encore résolues :\r\nhttps://x.example/c/WS-7\r\n\r\n\
             Il y en a d'autres. Ouvrez l'outil pour les voir :\r\nhttps://x.example/\r\n\r\n\
@@ -617,7 +625,7 @@ mod tests {
         let subject = "Résumé de vos avis".to_owned();
         assert_eq!(body("fr", &mentioned, &assigned, true)?, Some((subject.clone(), full.to_owned())));
         // Une liste vide n'a pas de titre, et rien de plus n'est annoncé.
-        let short = "Voici vos avis réunis depuis le dernier résumé.\r\n\r\n\
+        let short = "Voici vos avis réunis.\r\n\r\n\
             Demandes qui vous ont été assignées, pas encore résolues :\r\nhttps://x.example/c/WS-7\r\n\r\n\
             Message automatique : ne pas répondre.\r\n";
         assert_eq!(body("fr", &[], &assigned, false)?, Some((subject, short.to_owned())));
@@ -628,12 +636,25 @@ mod tests {
             assert!(body.contains(&format!("{title}\r\nhttps://x.example/c/WS-3\r\n")), "{body}");
         }
         // Rien à dire, ou une annonce qui n'a pas les demandes attendues : pas d'email.
-        assert_eq!(body("fr", &[], &[], true)?, None);
+        assert_eq!(body("fr", &[], &[], false)?, None);
+        let (_, more) = body("fr", &[], &[], true)?.ok_or("il en reste")?;
+        assert!(more.contains("Il y en a d'autres"), "{more}");
+        let failed = numbers(&["WS-9"]);
+        for (code, title) in [
+            ("fr", "Une réponse n'a pas pu être envoyée ou remise, à vérifier :"),
+            ("ar", "رد لم يُرسل أو لم يصل، يُرجى التحقق في:"),
+            ("en", "A reply was not sent or delivered, please check:"),
+        ] {
+            let about = About::Digest(Digest { mentioned: &[], assigned: &[], failed: &failed, more: false });
+            let sent = text(Notice::Digest, Reader::Concerned, &Locale::parse(code)?, "https://x.example", about);
+            let (_, body) = sent.ok_or("vide")?;
+            assert!(body.contains(&format!("{title}\r\nhttps://x.example/c/WS-9\r\n")), "{body}");
+        }
         let fr = Locale::parse("fr")?;
         let of = |notice, about| text(notice, Reader::Concerned, &fr, "https://x.example", about);
         assert_eq!(of(Notice::Digest, About::Request("WS-12")), None);
         assert_eq!(of(Notice::Digest, About::Nothing), None);
-        let digest = About::Digest(Digest { mentioned: &mentioned, assigned: &assigned, more: false });
+        let digest = About::Digest(Digest { mentioned: &mentioned, assigned: &assigned, failed: &[], more: false });
         assert_eq!(of(Notice::Mentioned, digest), None);
         Ok(())
     }

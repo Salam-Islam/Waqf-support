@@ -152,7 +152,10 @@ async fn ac_p2_t8a_settings_page_by_role() -> R<()> {
     assert_eq!(status, StatusCode::OK);
     assert!(get(&app, "/admin", &admin).await?.1.contains(r#"href="/admin/settings#"#), "lien dans les réglages");
     let field = r#"name="auto_resolve_hours" value="168" min="24" max="8760""#;
-    assert!(html.contains(field) && html.contains("Conseillé : 720."), "{html}");
+    assert!(
+        html.contains(field) && html.contains("Maximum 8760. Conseillé : jamais.") && html.contains("Conseillé : 365."),
+        "{html}"
+    );
     assert!(html.contains("Seul un propriétaire") && !html.contains(r#"class="button-neutral">Voir"#), "{html}");
     assert_eq!(html.matches(" disabled placeholder=").count(), 3);
     assert_eq!(get(&app, &lasting, &admin).await?.0, StatusCode::NOT_FOUND);
@@ -977,7 +980,7 @@ const REMINDERS: &str = "/admin/settings/reminders";
 fn reminders(version: i64, soon: &str, article: &str, answer: &str, late: &str) -> String {
     format!(
         "reminders_version={version}&sla_soon_hours={soon}&article_review_days={article}&answer_review_days={answer}\
-         &translation_late_days={late}"
+         &translation_late_days={late}&notice_keep_hours="
     )
 }
 
@@ -1030,6 +1033,7 @@ async fn ac_p2_t40_reminders_saved_or_explained() -> R<()> {
         r#"name="article_review_days" value="182" min="30" max="1096""#,
         r#"name="answer_review_days" value="182" min="30" max="1096""#,
         r#"name="translation_late_days" value="14" min="1" max="366""#,
+        r#"name="notice_keep_hours" value="" min="24" max="8760""#,
     ] {
         assert!(html.contains(field), "{field} : {html}");
     }
@@ -1081,6 +1085,16 @@ async fn ac_p2_t40_reminders_saved_or_explained() -> R<()> {
     // Une saisie refusée sur une page périmée le reste une fois corrigée.
     let html = post(&app, REMINDERS, &admin, &reminders(1, "0", "30", "30", "1"), false).await?.1;
     assert!(html.contains(r#"name="reminders_version" value="1""#), "{html}");
+    // P2-T40a : l'abandon d'un avis en retard, jamais au départ, se lit et se règle au même endroit.
+    let keep = |hours: &str| format!("{}{hours}", reminders(2, "10", "", "", "20"));
+    let (status, html) = post(&app, REMINDERS, &admin, &keep("23"), false).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("Valeur hors des limites : Abandonner un avis"), "{html}");
+    assert!(html.contains("Maximum 8760. Conseillé : jamais."), "{html}");
+    assert_eq!(post(&app, REMINDERS, &admin, &keep("24"), false).await?.0, StatusCode::OK);
+    let html = get(&app, "/admin", &admin).await?.1;
+    let (_, item) = html.split_once("/admin/settings#notice_keep_hours\"").ok_or("sommaire")?;
+    assert!(item.split("href=").next().unwrap_or_default().contains("24 heures"), "{item}");
     let changed: Vec<String> = sqlx::query_scalar(
         "SELECT (details->>'setting') || ' ' || (details->>'from') || ' ' || (details->>'to') FROM audit.audit_log
          WHERE action = 'settings.changed' ORDER BY seq",
@@ -1093,7 +1107,10 @@ async fn ac_p2_t40_reminders_saved_or_explained() -> R<()> {
         "answer_review_days 182 0",
         "translation_late_days 14 20",
     ];
-    assert_eq!(changed, first.into_iter().chain(["article_review_days 100 0"]).collect::<Vec<_>>());
+    assert_eq!(
+        changed,
+        first.into_iter().chain(["article_review_days 100 0", "notice_keep_hours 0 24"]).collect::<Vec<_>>()
+    );
     assert_eq!(versions(&pool).await?, (0, 0), "les autres groupes ne bougent pas");
     Ok(())
 }

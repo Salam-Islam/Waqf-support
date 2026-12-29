@@ -9,6 +9,9 @@
 //!
 //! `gather` (P2-T12d) réunit, à l'heure choisie par un agent, ses mentions et assignations en attente : il écrit une seule
 //! annonce, le résumé, et annule celles qu'elle remplace, dans la même transaction. Le résumé suit ensuite la même file.
+//!
+//! Un avis de demande est gardé le temps réglé par l'organisation (`notice_keep_hours`, P2-T40a), sans limite au départ : après
+//! une longue panne, `gather` réunit aussi tous les avis en retard d'un agent, et ce qui ne sert plus n'est pas envoyé.
 
 use domain::AgentId;
 use domain::authz::CanRecordSend;
@@ -46,6 +49,8 @@ pub struct ClaimedNotice {
 pub struct Digest {
     pub mentioned: Vec<i64>,
     pub assigned: Vec<i64>,
+    /// Une réponse n'y est pas partie : seulement après une longue panne.
+    pub failed: Vec<i64>,
     pub more: bool,
 }
 
@@ -61,6 +66,7 @@ struct ClaimRow {
     conversation: Option<i64>,
     mentioned: Vec<i64>,
     assigned: Vec<i64>,
+    failed: Vec<i64>,
     more: bool,
 }
 
@@ -71,8 +77,8 @@ pub struct Swept {
     pub lost: u64,
     /// Tentatives épuisées sans issue définitive : close, avec la dernière erreur.
     pub exhausted: u64,
-    /// Pas partie `NOTICE_MAX_AGE` après le changement (`NOTICE_GROUPED_MAX_AGE` pour une mention ou une assignation) :
-    /// annulée, elle tromperait en arrivant.
+    /// Pas partie `NOTICE_MAX_AGE` après le changement, ou après le délai réglé pour un avis de demande (`Ages`) : annulée,
+    /// elle tromperait en arrivant.
     pub stale: u64,
     /// Le compte qui la lit n'a plus à la recevoir (ni concerné, ni administrateur ou propriétaire actif) : annulée.
     pub ineligible: u64,
@@ -236,6 +242,24 @@ pub async fn time_zones(pool: &PgPool) -> Result<Vec<String>, RepoError> {
     .await?)
 }
 
+/// Âge, en secondes, où une annonce pas encore partie est abandonnée. `None` : jamais.
+struct Ages {
+    /// Annonces de l'équipe, du compte et du bot : jamais réglable.
+    other: i64,
+    /// Avis de demande (`Notice::FOR_AGENT`), réglé par l'organisation (P2-T40a).
+    request: Option<i64>,
+    /// Mention ou assignation (`Notice::GROUPED`) : au moins `NOTICE_LATE_AFTER`, le temps du résumé quotidien.
+    grouped: Option<i64>,
+}
+
+async fn ages(pool: &PgPool) -> Result<Ages, RepoError> {
+    let secs = |age: std::time::Duration| i64::try_from(age.as_secs()).map_err(|_| RepoError::Corrupt);
+    let hours: i32 = sqlx::query_scalar("SELECT notice_keep_hours FROM service_settings").fetch_one(pool).await?;
+    let request = (hours > 0).then(|| i64::from(hours) * 3_600);
+    let floor = secs(limits::NOTICE_LATE_AFTER)?;
+    Ok(Ages { other: secs(limits::NOTICE_MAX_AGE)?, request, grouped: request.map(|age| age.max(floor)) })
+}
+
 /// Clôt les annonces perdues ou épuisées et abandonne les trop anciennes ou sans lecteur, au plus
 /// `NOTICE_SWEEP_MAX` de chaque sorte par appel. `claim` ne prend jamais ces lignes, balayées ou non.
 ///
@@ -243,16 +267,15 @@ pub async fn time_zones(pool: &PgPool) -> Result<Vec<String>, RepoError> {
 /// encore la lire : c'est lui qu'elle concerne (`about`), ou il est administrateur ou propriétaire actif (annonces de
 /// l'équipe et du bot, sans `about` pour le bot) ; un administrateur désactivé ou rétrogradé après la mise en file ne
 /// la reçoit plus ; une annonce de demande ou un résumé (`Notice::FOR_AGENT`) ne part qu'à l'agent lui-même, encore
-/// actif et pas lecteur, et une assignation seulement s'il a toujours la demande (sinon elle tromperait) ; un avis de
-/// délai proche, seulement s'il l'a toujours et qu'elle est encore ouverte et sans réponse. Un avis de demande écarté par
+/// actif et pas lecteur, et seulement si elle sert encore (`notice_still_useful`, migration 0170 : mention pas lue, demande
+/// toujours à lui et à traiter, délai proche encore sans réponse). Un avis de demande écarté par
 /// ces règles (`outdated`), ou que le compte a décoché (`muted`, F-NOTIF-2), est annulé et compté à part, sans alerte.
 /// Mêmes règles dans `claim`, à ceci près : une réponse seulement en file peut encore échouer ou être annulée, l'avis attend.
 pub async fn sweep(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Result<Swept, RepoError> {
     let known: Vec<&str> = Notice::ALL.iter().map(|notice| notice.as_str()).collect();
     let personal: Vec<&str> = Notice::FOR_AGENT.iter().map(|notice| notice.as_str()).collect();
     let grouped: Vec<&str> = Notice::GROUPED.iter().map(|notice| notice.as_str()).collect();
-    let max_age = i64::try_from(limits::NOTICE_MAX_AGE.as_secs()).map_err(|_| RepoError::Corrupt)?;
-    let grouped_age = i64::try_from(limits::NOTICE_GROUPED_MAX_AGE.as_secs()).map_err(|_| RepoError::Corrupt)?;
+    let ages = ages(pool).await?;
     let max = i32::try_from(limits::OUTBOX_MAX_ATTEMPTS).map_err(|_| RepoError::Corrupt)?;
     let bound = i64::from(limits::NOTICE_SWEEP_MAX);
     let mut tx = pool.begin().await?;
@@ -286,15 +309,18 @@ pub async fn sweep(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
          WHERE id IN (SELECT o.id FROM outbox o WHERE o.kind = 'notify_agent' AND o.payload->>'template' = ANY($2) AND o.sent_at IS NULL
              AND o.cancelled_at IS NULL AND o.dead_at IS NULL AND o.lease_until IS NULL
              AND coalesce(CASE WHEN o.payload->>'at_us' ~ '^[0-9]{1,18}$'
-                          THEN 'epoch'::timestamptz + (o.payload->>'at_us')::bigint * interval '1 microsecond' END, o.created_at) <= 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' - CASE WHEN o.payload->>'template' = ANY($5) THEN $6::bigint ELSE $3::bigint END * interval '1 second'
+                          THEN 'epoch'::timestamptz + (o.payload->>'at_us')::bigint * interval '1 microsecond' END, o.created_at) <= 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' - CASE WHEN o.payload->>'template' = ANY($5) THEN $6::bigint
+                 WHEN o.payload->>'template' = ANY($7) THEN $8::bigint ELSE $3::bigint END * interval '1 second'
              LIMIT $4 FOR UPDATE SKIP LOCKED)",
     )
     .bind(now.as_unix_micros())
     .bind(&known)
-    .bind(max_age)
+    .bind(ages.other)
     .bind(bound)
     .bind(&grouped)
-    .bind(grouped_age)
+    .bind(ages.grouped)
+    .bind(&personal)
+    .bind(ages.request)
     .execute(&mut *tx)
     .await?
     .rows_affected();
@@ -317,10 +343,7 @@ pub async fn sweep(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
              WHERE o.kind = 'notify_agent' AND o.payload->>'template' = ANY($2) AND o.sent_at IS NULL
              AND o.cancelled_at IS NULL AND o.dead_at IS NULL AND o.lease_until IS NULL
              AND (a.id IS NULL OR NOT ((a.id::text IS NOT DISTINCT FROM o.payload->>'about' AND (NOT o.payload->>'template' = ANY($4)
-                  OR (a.disabled_at IS NULL AND a.role <> 'viewer' AND (o.payload->>'template' NOT IN ('conversation_assigned', 'conversation_sla_warning')
-                      OR EXISTS (SELECT 1 FROM conversations c WHERE c.assignee_id = a.id AND c.number::text = o.payload->>'conversation'
-                          AND (o.payload->>'template' = 'conversation_assigned' OR (c.status = 'open' AND NOT EXISTS (SELECT 1 FROM messages m
-                              WHERE m.conversation_id = c.id AND m.kind = 'public_reply' AND m.delivery IN ('sent', 'held')))))))))
+                  OR (a.disabled_at IS NULL AND a.role <> 'viewer' AND notice_still_useful(o.payload, a.id))))
                  OR (a.disabled_at IS NULL AND a.role IN ('admin', 'owner') AND NOT o.payload->>'template' = ANY($4))))
              LIMIT $3 FOR UPDATE OF o SKIP LOCKED)
          RETURNING payload->>'template' = ANY($4)",
@@ -339,6 +362,10 @@ pub async fn sweep(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
 /// Écrit le résumé quotidien du prochain agent dont l'heure est venue (P2-T12d). `false` : rien à réunir, ou un autre
 /// travailleur s'en charge.
 ///
+/// Rattrapage (P2-T40a) : dès qu'un avis de demande attend depuis `NOTICE_LATE_AFTER` (longue panne, envoi coupé), tous ceux de
+/// l'agent, réponses en échec et délais proches compris, sont réunis tout de suite, qu'il ait choisi un résumé ou non. Un seul
+/// résumé attend à la fois : dix jours de panne n'en laissent pas dix.
+///
 /// L'heure est la dernière `digest_at` passée, à l'heure de son fuseau : ses mentions et assignations écrites jusque-là
 /// (`Notice::GROUPED`) sont réunies dans une annonce `Notice::Digest`, et annulées dans la même transaction. Pas pendant ses
 /// heures calmes, pas deux fois pour la même heure (clé d'idempotence), pas pour un compte désactivé ou lecteur, ni pour un
@@ -348,35 +375,42 @@ pub async fn sweep(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
 pub async fn gather(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Result<bool, RepoError> {
     let grouped: Vec<&str> = Notice::GROUPED.iter().map(|notice| notice.as_str()).collect();
     let max = i32::try_from(limits::OUTBOX_MAX_ATTEMPTS).map_err(|_| RepoError::Corrupt)?;
+    let about: Vec<&str> = Notice::ABOUT_CONVERSATION.iter().map(|notice| notice.as_str()).collect();
+    let late = i64::try_from(limits::NOTICE_LATE_AFTER.as_secs()).map_err(|_| RepoError::Corrupt)?;
     let closed: i64 = sqlx::query_scalar(
         "WITH clock AS (SELECT 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' AS now),
          zones AS MATERIALIZED (SELECT name FROM pg_timezone_names),
-         waiting AS (
+         queued AS (
              SELECT o.id, o.payload->>'template' AS template, o.payload->>'agent_id' AS agent,
                     CASE WHEN o.payload->>'conversation' ~ '^[0-9]{1,18}$' THEN (o.payload->>'conversation')::bigint END AS number,
                     coalesce(CASE WHEN o.payload->>'at_us' ~ '^[0-9]{1,18}$'
                              THEN 'epoch'::timestamptz + (o.payload->>'at_us')::bigint * interval '1 microsecond' END, o.created_at) AS at
-             FROM outbox o WHERE o.kind = 'notify_agent' AND o.payload->>'template' = ANY($2) AND o.sent_at IS NULL
+             FROM outbox o WHERE o.kind = 'notify_agent' AND o.payload->>'template' = ANY($6) AND o.sent_at IS NULL
              AND o.cancelled_at IS NULL AND o.dead_at IS NULL AND o.lease_until IS NULL AND o.attempts < $3),
+         waiting AS (
+             SELECT q.*, q.at <= clock.now - $7::bigint * interval '1 second' AS late FROM clock, queued q
+             WHERE q.template = ANY($2) OR q.at <= clock.now - $7::bigint * interval '1 second'),
          ready AS (
              SELECT a.id, a.muted_notices, d.at, 'conversation_digest:' || a.id || ':' || (extract(epoch FROM d.at) * 1000000)::bigint AS key
              FROM clock, agents a
              CROSS JOIN LATERAL (SELECT CASE WHEN a.digest_zone IN (SELECT name FROM zones) THEN a.digest_zone END AS zone) z
              CROSS JOIN LATERAL (SELECT clock.now AT TIME ZONE z.zone AS local) l
-             CROSS JOIN LATERAL (SELECT (l.local::date - CASE WHEN l.local::time < a.digest_at THEN 1 ELSE 0 END + a.digest_at) AT TIME ZONE z.zone AS at) d
-             WHERE a.digest_at IS NOT NULL AND a.disabled_at IS NULL AND a.role <> 'viewer' AND d.at <= clock.now
+             CROSS JOIN LATERAL (SELECT CASE WHEN EXISTS (SELECT 1 FROM waiting w WHERE w.agent = a.id::text AND w.late AND NOT w.template = ANY(a.muted_notices))
+                 THEN clock.now
+                 ELSE (l.local::date - CASE WHEN l.local::time < a.digest_at THEN 1 ELSE 0 END + a.digest_at) AT TIME ZONE z.zone END AS at) d
+             WHERE a.disabled_at IS NULL AND a.role <> 'viewer' AND d.at <= clock.now
                AND NOT CASE WHEN a.quiet_zone IN (SELECT name FROM zones)
                     THEN ((clock.now AT TIME ZONE a.quiet_zone)::time - a.quiet_from)::time < (a.quiet_until - a.quiet_from)::time ELSE false END
                AND EXISTS (SELECT 1 FROM waiting w WHERE w.agent = a.id::text AND w.at <= d.at AND NOT w.template = ANY(a.muted_notices))
+               AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.kind = 'notify_agent' AND o.payload->>'template' = 'conversation_digest'
+                   AND o.payload->>'agent_id' = a.id::text AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL)
                AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.idempotency_key = 'conversation_digest:' || a.id || ':' || (extract(epoch FROM d.at) * 1000000)::bigint)
              ORDER BY a.id LIMIT 1),
          due AS (
-             SELECT o.id, w.template, c.number, coalesce(CASE w.template
-                        WHEN 'conversation_mentioned' THEN EXISTS (SELECT 1 FROM note_mentions n
-                            WHERE n.conversation_id = c.id AND n.agent_id = r.id AND n.seen_at IS NULL)
-                        ELSE c.assignee_id = r.id AND c.status NOT IN ('resolved', 'spam') END, false) AS useful
+             SELECT o.id, CASE w.template WHEN 'conversation_sla_warning' THEN 'conversation_assigned' ELSE w.template END AS template,
+                    w.number, coalesce(request_notice_useful(w.template, r.id, w.number), false) AS useful
              FROM ready r JOIN waiting w ON w.agent = r.id::text AND w.at <= r.at AND NOT w.template = ANY(r.muted_notices)
-             JOIN outbox o ON o.id = w.id LEFT JOIN conversations c ON c.number = w.number
+             JOIN outbox o ON o.id = w.id
              WHERE o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL AND o.lease_until IS NULL
              ORDER BY w.at, o.id LIMIT $4 FOR UPDATE OF o SKIP LOCKED),
          listed AS (
@@ -388,6 +422,7 @@ pub async fn gather(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resu
                  'about', r.id::text, 'at_us', $1::bigint,
                  'mentioned', coalesce((SELECT jsonb_agg(number ORDER BY number) FROM listed WHERE template = 'conversation_mentioned' AND place <= $5), '[]'),
                  'assigned', coalesce((SELECT jsonb_agg(number ORDER BY number) FROM listed WHERE template = 'conversation_assigned' AND place <= $5), '[]'),
+                 'reply_failed', coalesce((SELECT jsonb_agg(number ORDER BY number) FROM listed WHERE template = 'conversation_reply_failed' AND place <= $5), '[]'),
                  'more', EXISTS (SELECT 1 FROM listed WHERE place > $5) OR (SELECT count(*) FROM due) >= $4)
              FROM ready r WHERE EXISTS (SELECT 1 FROM listed)
              ON CONFLICT (idempotency_key) DO NOTHING RETURNING id),
@@ -401,6 +436,8 @@ pub async fn gather(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resu
     .bind(max)
     .bind(i64::from(limits::DIGEST_NOTICES_MAX))
     .bind(i64::from(limits::DIGEST_LISTED_MAX))
+    .bind(&about)
+    .bind(late)
     .fetch_one(pool)
     .await?;
     Ok(closed > 0)
@@ -411,33 +448,36 @@ pub async fn gather(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resu
 /// une reprise, ou une ligne rendue par `release`, attend `next_attempt_at`. Un avis de demande attend la fin des heures
 /// calmes de son lecteur (P2-T12f2), relues ici ; une alerte de sécurité ne les regarde pas, et un fuseau que PostgreSQL ne
 /// connaît plus ne retient rien (l'évaluer arrêterait toute la file). Une mention ou une assignation d'un agent qui a choisi
-/// un résumé quotidien n'est jamais prise ici : `gather` la réunit. Plage : le temps écoulé depuis son début, sur un jour,
+/// un résumé quotidien, ou un avis de demande en retard, n'est jamais pris ici : `gather` le réunit. Plage : le temps écoulé depuis son début, sur un jour,
 /// est plus court qu'elle. Une réponse encore en file fait attendre l'avis « délai proche » ; partie, elle l'annule (`sweep`).
 pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Result<Option<ClaimedNotice>, RepoError> {
     let known: Vec<&str> = Notice::ALL.iter().map(|notice| notice.as_str()).collect();
     let personal: Vec<&str> = Notice::FOR_AGENT.iter().map(|notice| notice.as_str()).collect();
     let grouped: Vec<&str> = Notice::GROUPED.iter().map(|notice| notice.as_str()).collect();
-    let max_age = i64::try_from(limits::NOTICE_MAX_AGE.as_secs()).map_err(|_| RepoError::Corrupt)?;
-    let grouped_age = i64::try_from(limits::NOTICE_GROUPED_MAX_AGE.as_secs()).map_err(|_| RepoError::Corrupt)?;
+    let ages = ages(pool).await?;
     let max = i32::try_from(limits::OUTBOX_MAX_ATTEMPTS).map_err(|_| RepoError::Corrupt)?;
+    let about: Vec<&str> = Notice::ABOUT_CONVERSATION.iter().map(|notice| notice.as_str()).collect();
+    let late = i64::try_from(limits::NOTICE_LATE_AFTER.as_secs()).map_err(|_| RepoError::Corrupt)?;
     let lease = i64::try_from(limits::OUTBOX_LEASE_SECS).map_err(|_| RepoError::Corrupt)?;
     let row: Option<ClaimRow> = sqlx::query_as(
         "WITH next AS (SELECT o.id FROM outbox o JOIN agents a ON a.id::text = o.payload->>'agent_id'
              WHERE o.kind = 'notify_agent' AND o.payload->>'template' = ANY($2) AND o.sent_at IS NULL
              AND o.cancelled_at IS NULL AND o.dead_at IS NULL AND o.lease_until IS NULL AND o.attempts < $3
              AND ((o.attempts = 0 AND o.send_error IS NULL) OR o.next_attempt_at <= 'epoch'::timestamptz + $1::bigint * interval '1 microsecond')
-             AND coalesce(CASE WHEN o.payload->>'at_us' ~ '^[0-9]{1,18}$'
-                          THEN 'epoch'::timestamptz + (o.payload->>'at_us')::bigint * interval '1 microsecond' END, o.created_at) > 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' - CASE WHEN o.payload->>'template' = ANY($7) THEN $8::bigint ELSE $5::bigint END * interval '1 second'
+             AND (coalesce(CASE WHEN o.payload->>'at_us' ~ '^[0-9]{1,18}$'
+                          THEN 'epoch'::timestamptz + (o.payload->>'at_us')::bigint * interval '1 microsecond' END, o.created_at) <= 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' - CASE WHEN o.payload->>'template' = ANY($7) THEN $8::bigint
+                 WHEN o.payload->>'template' = ANY($6) THEN $9::bigint ELSE $5::bigint END * interval '1 second') IS NOT TRUE
+             AND NOT (o.payload->>'template' = ANY($10) AND coalesce(CASE WHEN o.payload->>'at_us' ~ '^[0-9]{1,18}$'
+                          THEN 'epoch'::timestamptz + (o.payload->>'at_us')::bigint * interval '1 microsecond' END, o.created_at) <= 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' - $11::bigint * interval '1 second')
              AND NOT o.payload->>'template' = ANY(a.muted_notices)
              AND NOT (o.payload->>'template' = ANY($7) AND a.digest_at IS NOT NULL AND a.digest_zone IN (SELECT name FROM pg_timezone_names))
              AND NOT CASE WHEN o.payload->>'template' = ANY($6) AND a.quiet_zone IN (SELECT name FROM pg_timezone_names)
                   THEN ((('epoch'::timestamptz + $1::bigint * interval '1 microsecond') AT TIME ZONE a.quiet_zone)::time - a.quiet_from)::time
                        < (a.quiet_until - a.quiet_from)::time ELSE false END
              AND ((a.id::text IS NOT DISTINCT FROM o.payload->>'about' AND (NOT o.payload->>'template' = ANY($6)
-                  OR (a.disabled_at IS NULL AND a.role <> 'viewer' AND (o.payload->>'template' NOT IN ('conversation_assigned', 'conversation_sla_warning')
-                      OR EXISTS (SELECT 1 FROM conversations c WHERE c.assignee_id = a.id AND c.number::text = o.payload->>'conversation'
-                          AND (o.payload->>'template' = 'conversation_assigned' OR (c.status = 'open' AND NOT EXISTS (SELECT 1 FROM messages m
-                              WHERE m.conversation_id = c.id AND m.kind = 'public_reply' AND m.delivery IN ('queued', 'sent', 'held')))))))))
+                  OR (a.disabled_at IS NULL AND a.role <> 'viewer' AND notice_still_useful(o.payload, a.id)
+                      AND NOT (o.payload->>'template' = 'conversation_sla_warning' AND EXISTS (SELECT 1 FROM messages m JOIN conversations c ON c.id = m.conversation_id
+                          WHERE c.number::text = o.payload->>'conversation' AND m.kind = 'public_reply' AND m.delivery = 'queued')))))
                   OR (a.disabled_at IS NULL AND a.role IN ('admin', 'owner') AND NOT o.payload->>'template' = ANY($6)))
              ORDER BY o.next_attempt_at, o.id LIMIT 1 FOR UPDATE OF o SKIP LOCKED)
          UPDATE outbox o SET attempts = o.attempts + 1, lease_until = 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' + $4::bigint * interval '1 second'
@@ -445,18 +485,22 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
          RETURNING o.id::text AS outbox_id, o.payload->>'template' AS template, a.id::text AS reader, o.payload->>'about' AS about,
                    a.email::text AS to, a.locale, o.attempts,
                    CASE WHEN o.payload->>'conversation' ~ '^[0-9]{1,18}$' THEN (o.payload->>'conversation')::bigint END AS conversation,
-                   ARRAY(SELECT n::bigint FROM (SELECT jsonb_path_query(o.payload, '$.mentioned[*]') #>> '{}' AS n) t WHERE n ~ '^[0-9]{1,18}$') AS mentioned,
-                   ARRAY(SELECT n::bigint FROM (SELECT jsonb_path_query(o.payload, '$.assigned[*]') #>> '{}' AS n) t WHERE n ~ '^[0-9]{1,18}$') AS assigned,
+                   digest_requests(o.payload, a.id, 'mentioned') AS mentioned,
+                   digest_requests(o.payload, a.id, 'assigned') AS assigned,
+                   digest_requests(o.payload, a.id, 'reply_failed') AS failed,
                    coalesce(o.payload->>'more' = 'true', false) AS more",
     )
     .bind(now.as_unix_micros())
     .bind(&known)
     .bind(max)
     .bind(lease)
-    .bind(max_age)
+    .bind(ages.other)
     .bind(&personal)
     .bind(&grouped)
-    .bind(grouped_age)
+    .bind(ages.grouped)
+    .bind(ages.request)
+    .bind(&about)
+    .bind(late)
     .fetch_optional(pool)
     .await?;
     row.map(|row| {
@@ -468,7 +512,7 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
             locale: row.locale,
             attempts: u32::try_from(row.attempts).map_err(|_| RepoError::Corrupt)?,
             conversation: row.conversation,
-            digest: Digest { mentioned: row.mentioned, assigned: row.assigned, more: row.more },
+            digest: Digest { mentioned: row.mentioned, assigned: row.assigned, failed: row.failed, more: row.more },
         })
     })
     .transpose()

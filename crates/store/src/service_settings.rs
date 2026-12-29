@@ -302,7 +302,7 @@ pub async fn load(db: impl PgExecutor<'_>, server: &ServiceSettings) -> Result<L
                 sla_low_resolution_hours, sla_normal_first_hours, sla_normal_resolution_hours, sla_high_first_hours,
                 sla_high_resolution_hours, sla_urgent_first_hours, sla_urgent_resolution_hours],
                 lasting_version, ARRAY[auto_close_hours, raw_days, sent_file_days], reminders_version,
-                ARRAY[sla_soon_hours, article_review_days, answer_review_days, translation_late_days], pauses_version,
+                ARRAY[sla_soon_hours, article_review_days, answer_review_days, translation_late_days, notice_keep_hours], pauses_version,
                 ARRAY[pause_usual_hours, pause_2_hours, pause_3_hours, pause_4_hours, pause_5_hours] FROM service_settings",
     )
     .fetch_one(db)
@@ -317,7 +317,7 @@ async fn load_locked(tx: &mut Transaction<'_, Postgres>, server: &ServiceSetting
                 sla_low_resolution_hours, sla_normal_first_hours, sla_normal_resolution_hours, sla_high_first_hours,
                 sla_high_resolution_hours, sla_urgent_first_hours, sla_urgent_resolution_hours],
                 lasting_version, ARRAY[auto_close_hours, raw_days, sent_file_days], reminders_version,
-                ARRAY[sla_soon_hours, article_review_days, answer_review_days, translation_late_days], pauses_version,
+                ARRAY[sla_soon_hours, article_review_days, answer_review_days, translation_late_days, notice_keep_hours], pauses_version,
                 ARRAY[pause_usual_hours, pause_2_hours, pause_3_hours, pause_4_hours, pause_5_hours] FROM service_settings
          FOR UPDATE",
     )
@@ -471,7 +471,8 @@ pub async fn save_reminders(
     }
     let reminders_version: i64 = sqlx::query_scalar(
         "UPDATE service_settings SET reminders_version = reminders_version + 1, sla_soon_hours = ($1::int[])[1],
-           article_review_days = ($1::int[])[2], answer_review_days = ($1::int[])[3], translation_late_days = ($1::int[])[4]
+           article_review_days = ($1::int[])[2], answer_review_days = ($1::int[])[3], translation_late_days = ($1::int[])[4],
+           notice_keep_hours = ($1::int[])[5]
          RETURNING reminders_version",
     )
     .bind(ints(&to)?)
@@ -824,23 +825,27 @@ pub struct Waiting {
 }
 
 pub async fn waiting(db: impl PgExecutor<'_>, now: Timestamp) -> Result<Waiting, RepoError> {
-    let micros = |age: std::time::Duration| i64::try_from(age.as_micros()).map_err(|_| RepoError::Corrupt);
     let grouped = Notice::GROUPED.map(Notice::as_str).to_vec();
+    let request = Notice::FOR_AGENT.map(Notice::as_str).to_vec();
+    let secs = |age: std::time::Duration| i64::try_from(age.as_secs()).map_err(|_| RepoError::Corrupt);
     let waiting = sqlx::query_as(
         "SELECT count(*) FILTER (WHERE o.kind = 'send_email' AND b.send_mode = 'live' AND m.delivery = 'queued') AS replies,
                 count(*) FILTER (WHERE o.kind = 'notify_agent'
-                                 AND o.created_at > 'epoch'::timestamptz + interval '1 microsecond' *
-                                     ($1 - CASE WHEN o.payload->>'template' = ANY($3) THEN $4 ELSE $2 END)) AS notices
-         FROM outbox o
+                                 AND (o.created_at <= 'epoch'::timestamptz + interval '1 microsecond' * $1 - interval '1 second' *
+                                     CASE WHEN o.payload->>'template' = ANY($3) THEN CASE WHEN s.notice_keep_hours > 0
+                                              THEN greatest(s.notice_keep_hours * 3600, CASE WHEN o.payload->>'template' = ANY($4) THEN $5 END) END
+                                          ELSE $2 END) IS NOT TRUE) AS notices
+         FROM outbox o CROSS JOIN service_settings s
          LEFT JOIN messages m ON m.id = o.message_id
          LEFT JOIN conversations c ON c.id = m.conversation_id
          LEFT JOIN mailboxes b ON b.id = c.mailbox_id
          WHERE o.sent_at IS NULL AND o.dead_at IS NULL AND o.cancelled_at IS NULL AND o.lease_until IS NULL",
     )
     .bind(now.as_unix_micros())
-    .bind(micros(limits::NOTICE_MAX_AGE)?)
+    .bind(secs(limits::NOTICE_MAX_AGE)?)
+    .bind(request)
     .bind(grouped)
-    .bind(micros(limits::NOTICE_GROUPED_MAX_AGE)?)
+    .bind(secs(limits::NOTICE_LATE_AFTER)?)
     .fetch_one(db)
     .await?;
     Ok(waiting)

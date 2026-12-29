@@ -2,7 +2,7 @@
 //! (`store::reply`, `store::send`, `jobs::outbox`). Règles réécrites ici à partir d'EMAIL §4.4 et §4.5, sans appeler le
 //! vrai code : `tests/postgres.rs` compare les deux ligne à ligne sur un vrai PostgreSQL.
 
-use domain::conversation::{Actor, Trigger};
+use domain::conversation::{Actor, ConversationStatus, Trigger};
 use domain::decide::{Decided, Event};
 use domain::ports::SendFailure;
 use domain::reply::CancelWindow;
@@ -186,7 +186,17 @@ impl Tables {
             Subject::Assigned { agent, conversation } => {
                 let active = self.can_warn(agent);
                 let row = self.conversations.get(&conversation);
-                active && row.is_some_and(|row| row.conversation.assignee() == Some(agent))
+                active
+                    && row.is_some_and(|row| {
+                        let status = row.conversation.status();
+                        row.conversation.assignee() == Some(agent)
+                            && !matches!(
+                                status,
+                                ConversationStatus::Resolved { .. }
+                                    | ConversationStatus::Closed { .. }
+                                    | ConversationStatus::Spam { .. }
+                            )
+                    })
             }
             Subject::ReplyFailed { agent } => self.can_warn(agent),
             Subject::Reply(_) | Subject::Other => true,
@@ -234,10 +244,12 @@ impl Tables {
         counted.reduce(|(tries, waits), (more, also)| (tries.max(more), waits || also))
     }
 
+    /// Avec `notice_keep_hours` = 24, que le vrai dépôt reçoit aussi dans la simulation : sans limite, le réel réunirait les
+    /// avis en retard dans un résumé, que ce modèle ne connaît pas (`store/tests/late_notices.rs` le vérifie).
     fn too_old(item: &Outboxed, now: Timestamp) -> bool {
         // Une assignation peut attendre le résumé quotidien de l'agent (P2-T12d) : elle vieillit moins vite.
         let max = match item.subject {
-            Subject::Assigned { .. } => limits::NOTICE_GROUPED_MAX_AGE,
+            Subject::Assigned { .. } => limits::NOTICE_LATE_AFTER,
             _ => limits::NOTICE_MAX_AGE,
         };
         item.kind == OutboxKind::NotifyAgent && now.duration_since(item.queued_at).is_some_and(|age| age >= max)

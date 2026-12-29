@@ -1172,20 +1172,21 @@ pub const TOOL_NAME_FORM_MAX_BYTES: usize = KIB;
 pub const PUBLIC_FORM_MAX_BYTES: usize = 512 * KIB;
 /// Page d'invitation (P5-T14d2b4) : liens vivants montrés au plus.
 pub const OPEN_INVITATIONS_MAX: u16 = 100;
-/// Annonces d'équipe par email (P5-T14e1) : une annonce pas encore partie après ce délai est abandonnée (elle
-/// tromperait, arrivée trop tard). Compté depuis l'instant du changement (`at_us`), sinon depuis la mise en file.
+/// Annonces d'équipe, du compte et du bot par email (P5-T14e1) : une annonce pas encore partie après ce délai est abandonnée
+/// (elle tromperait, arrivée trop tard). Un avis de demande suit le réglage `notice_keep_hours` (P2-T40a), sans limite au départ. Compté depuis l'instant du changement (`at_us`), sinon depuis la mise en file.
 pub const NOTICE_MAX_AGE: Duration = Duration::from_hours(24);
-/// Mention ou assignation (`Notice::GROUPED`), abandonnée plus tard : elle peut attendre le résumé quotidien (P2-T12d), 25 h
-/// la nuit du passage à l'heure d'hiver, puis la fin des heures calmes.
-pub const NOTICE_GROUPED_MAX_AGE: Duration = Duration::from_hours(48);
+/// Mention ou assignation (`Notice::GROUPED`) : gardée au moins ce délai, même si le réglage est plus court. Elle peut attendre le
+/// résumé quotidien (P2-T12d), 25 h la nuit du passage à l'heure d'hiver, puis la fin des heures calmes. Au-delà, un avis de
+/// demande ne part plus seul : une panne l'a retenu, `store::notices::gather` réunit tous ceux de l'agent en un email.
+pub const NOTICE_LATE_AFTER: Duration = Duration::from_hours(48);
 /// Résumé quotidien (P2-T12d) : demandes citées au plus par liste ; au-delà, l'email dit qu'il y en a d'autres.
 pub const DIGEST_LISTED_MAX: u16 = 50;
 /// … et avis réunis au plus dans un résumé ; le reste attend le suivant.
 pub const DIGEST_NOTICES_MAX: u16 = 1_000;
 /// … et résumés écrits au plus par passage du travailleur des annonces.
 pub const DIGEST_BATCH_MAX: u16 = 50;
-/// Heures calmes d'un agent (P2-T12f2), au plus : bien moins que `NOTICE_MAX_AGE`, sinon un avis retenu serait abandonné
-/// avant de partir. La même borne est écrite dans la migration 0162.
+/// Heures calmes d'un agent (P2-T12f2), au plus : bien moins que le plus court `notice_keep_hours` (24 h), sinon un avis retenu
+/// serait abandonné avant de partir. La même borne est écrite dans la migration 0162.
 pub const QUIET_HOURS_MAX: Duration = Duration::from_hours(16);
 /// Nom de fuseau horaire (`America/Argentina/ComodRivadavia` en fait 32) ; même borne en base.
 pub const TIME_ZONE_MAX_BYTES: usize = 64;

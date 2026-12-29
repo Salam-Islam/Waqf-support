@@ -43,6 +43,17 @@ async fn fixture(pool: &PgPool) -> R<PgPool> {
 
 /// Une annonce en file pour `agent`, à propos de sa demande.
 async fn queue(pool: &PgPool, template: &str, agent: &str) -> R {
+    // Une mention a sa note, pas encore lue par l'agent : lue, elle ne part plus.
+    if template == "conversation_mentioned" {
+        sqlx::query(
+            "WITH note AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+                 SELECT id, 'internal_note', $1::uuid, 'x', 'none' FROM conversations RETURNING id, conversation_id)
+             INSERT INTO note_mentions (message_id, agent_id, conversation_id) SELECT id, $1::uuid, conversation_id FROM note",
+        )
+        .bind(agent)
+        .execute(pool)
+        .await?;
+    }
     sqlx::query(
         "INSERT INTO outbox (kind, idempotency_key, payload)
          SELECT 'notify_agent', $1 || ':' || $2,

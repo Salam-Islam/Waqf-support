@@ -36,7 +36,7 @@ use crate::{AppState, admin_bot_rules, assets, i18n, no_store, render, with_nav}
 
 const EVERYDAY: &[Field; 10] = &Everyday::FIELDS;
 const LASTING: &[Field; 3] = &Lasting::FIELDS;
-const REMINDERS: &[Field; 4] = &Reminders::FIELDS;
+const REMINDERS: &[Field; 5] = &Reminders::FIELDS;
 const PAUSES: &[Field; 5] = &Pauses::FIELDS;
 const REVIEW: &[Field; 1] = &[BOT_REVIEW];
 
@@ -217,7 +217,7 @@ pub(crate) struct Draft {
     everyday: Option<[String; 10]>,
     lasting: Option<[String; 3]>,
     /// Version vue et saisie des rappels.
-    reminders: Option<(i64, [String; 4])>,
+    reminders: Option<(i64, [String; 5])>,
     /// Version vue et saisie des durées de pause.
     pauses: Option<(i64, [String; 5])>,
     /// Version vue et saisie des signatures.

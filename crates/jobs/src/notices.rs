@@ -172,10 +172,11 @@ fn prepare(
     let number = |n: i64| Some(ConversationNumber::new(u64::try_from(n).ok()?).ok()?.to_text(prefix));
     let numbers = |all: &[i64]| all.iter().copied().filter_map(number).collect::<Vec<_>>();
     let conversation = claimed.conversation.and_then(number);
-    let (mentioned, assigned) = (numbers(&claimed.digest.mentioned), numbers(&claimed.digest.assigned));
+    let digest = &claimed.digest;
+    let [mentioned, assigned, failed] = [&digest.mentioned, &digest.assigned, &digest.failed].map(|all| numbers(all));
     let about = match (claimed.notice, conversation.as_deref()) {
         (Notice::Digest, _) => {
-            About::Digest(Digest { mentioned: &mentioned, assigned: &assigned, more: claimed.digest.more })
+            About::Digest(Digest { mentioned: &mentioned, assigned: &assigned, failed: &failed, more: digest.more })
         }
         (_, Some(number)) => About::Request(number),
         (_, None) => About::Nothing,

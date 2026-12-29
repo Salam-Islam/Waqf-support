@@ -96,7 +96,7 @@ fn ac_p2_t8a_saved_group_replaces_only_itself() -> R {
         sla: SlaPolicy::default(),
         cancel: CancelWindow::parse(7)?,
         retention: Some(RetentionPolicy::from_days(RetentionMode::Count, Some(60), None)?),
-        reminders: Reminders::from_values([1, 30, 30, 1]).unwrap(),
+        reminders: Reminders::from_values([1, 30, 30, 1, 24]).unwrap(),
         pauses: Pauses::from_values([2, 0, 0, 0, 9])?,
     };
     assert_eq!(server.everyday().values(), [200, 7, 24, 72, 24, 72, 24, 72, 24, 72]);
@@ -130,7 +130,7 @@ fn ac_p2_t8a_defaults_delete_nothing() {
     assert_eq!(settings.everyday().values(), [168, 10, 24, 72, 24, 72, 24, 72, 24, 72]);
     assert_eq!(settings.everyday().values(), Everyday::FIELDS.map(|f| f.proposed), "les valeurs conseillées");
     let lasting = Lasting::from_values(Lasting::FIELDS.map(|f| f.proposed)).unwrap();
-    assert_eq!(lasting.values(), [720, 90, 365]);
+    assert_eq!(lasting.values(), [0, 90, 365]);
 }
 
 /// D17 : administrateur et propriétaire ; D20 (ce qui ferme ou supprime pour toujours) : propriétaire seulement.
@@ -169,15 +169,17 @@ fn ac_p6_t5_ai_settings_bounded_and_off_by_default() -> Result<(), Box<dyn std::
 }
 
 /// P2-T40a : sans réglage, les délais d'avant ; bornes comprises, une valeur refusée est nommée ; « jamais » pour les deux
-/// relectures seulement, et la limite de chaque rappel est à la microseconde près.
+/// relectures et l'abandon d'un avis (P2-T40a, au départ), et la limite de chaque rappel est à la microseconde près.
 #[test]
 fn ac_p2_t40_bounds_and_default() {
     const DAY: i64 = 86_400_000_000;
     let start = Reminders::default();
-    assert_eq!(start.values(), [4, 182, 182, 14]);
+    assert_eq!(start.values(), [4, 182, 182, 14, 0]);
     assert_eq!(ServiceSettings::default().reminders, start);
+    assert_eq!(ServiceSettings::default().lasting().values(), [0; 3], "aucune fermeture sans réglage");
+    assert_eq!(Lasting::FIELDS.map(|f| f.proposed), [0, 90, 365], "fermeture : jamais, la valeur conseillée");
     let bounds = Reminders::FIELDS.map(|f| (f.min, f.max, f.never));
-    assert_eq!(bounds, [(1, 168, false), (30, 1_096, true), (30, 1_096, true), (1, 366, false)]);
+    assert_eq!(bounds, [(1, 168, false), (30, 1_096, true), (30, 1_096, true), (1, 366, false), (24, 8_760, true)]);
     for (i, field) in Reminders::FIELDS.iter().enumerate() {
         let with = |value: u32| {
             let mut values = start.values();
@@ -196,12 +198,12 @@ fn ac_p2_t40_bounds_and_default() {
     }
     let at = |micros| Timestamp::from_unix_micros(micros).unwrap();
     let now = at(2_000 * DAY + 7);
-    let set = Reminders::from_values([9, 100, 40, 3]).unwrap();
+    let set = Reminders::from_values([9, 100, 40, 3, 0]).unwrap();
     assert_eq!(set.soon(), std::time::Duration::from_hours(9));
     assert_eq!((set.article_days(), set.answer_days(), set.translation_days()), (100, 40, 3));
     assert_eq!(set.articles_due(now), Some(at(1_900 * DAY + 7)));
     assert_eq!(set.answers_due(now), Some(at(1_960 * DAY + 7)));
     assert_eq!(set.translations_late(now), Some(at(1_997 * DAY + 7)));
-    let never = Reminders::from_values([1, 0, 0, 1]).unwrap();
+    let never = Reminders::from_values([1, 0, 0, 1, 0]).unwrap();
     assert_eq!((never.articles_due(now), never.answers_due(now)), (None, None));
 }

@@ -141,7 +141,7 @@ async fn ac_p2_t12_digest_groups_the_day_into_one_email() -> R {
     let sent = pass(&app, "2026-12-29 07:00:00").await?;
     let [digest] = sent.as_slice() else { return Err(format!("un seul email : {sent:?}").into()) };
     assert_eq!((digest.notice, digest.to.as_str(), digest.attempts), (Notice::Digest, "a@example.org", 1));
-    let listed = Digest { mentioned: vec![*one, *two], assigned: vec![*one, *three], more: false };
+    let listed = Digest { mentioned: vec![*one, *two], assigned: vec![*one, *three], failed: vec![], more: false };
     assert_eq!(digest.digest, listed);
     assert_eq!(waiting(&pool).await?, 0, "les avis réunis ne partent pas une seconde fois");
     // Arrivé juste après l'heure : au résumé du lendemain. Rien de nouveau ensuite : pas d'email.
@@ -255,7 +255,7 @@ async fn ac_p2_t12_digest_leaves_out_what_is_already_handled() -> R {
         .await?;
     let sent = pass(&app, "2026-12-29 08:00:00").await?;
     let listed: Vec<_> = sent.iter().map(|c| c.digest.clone()).collect();
-    assert_eq!(listed, [Digest { mentioned: vec![], assigned: vec![*kept], more: false }]);
+    assert_eq!(listed, [Digest { mentioned: vec![], assigned: vec![*kept], failed: vec![], more: false }]);
     assert_eq!(waiting(&pool).await?, 0);
     // Plus rien d'utile : aucun email, et la file est vide.
     queue(&pool, Notice::Assigned, AGENT, *resolved, "2026-12-29 12:00:00").await?;
@@ -363,7 +363,7 @@ async fn ac_p2_t12_digest_says_when_notices_are_left() -> R {
     .await?;
     let sent = pass(&app, "2026-12-29 08:00:00").await?;
     let listed: Vec<_> = sent.iter().map(|c| c.digest.clone()).collect();
-    assert_eq!(listed, [Digest { mentioned: vec![], assigned: vec![number], more: true }]);
+    assert_eq!(listed, [Digest { mentioned: vec![], assigned: vec![number], failed: vec![], more: true }]);
     assert_eq!(waiting(&pool).await?, 1);
     Ok(())
 }
@@ -394,6 +394,7 @@ async fn ac_p2_t12_grouped_notices_expire_later_than_the_others() -> R {
     let app = fixture(&pool, 1).await?;
     let number = *numbers(&pool).await?.first().ok_or("demande")?;
     let cap = testkit::send_worker_capability();
+    sqlx::query("UPDATE service_settings SET notice_keep_hours = 24").execute(&pool).await?;
     for notice in [Notice::Mentioned, Notice::Assigned, Notice::ReplyFailed] {
         queue(&pool, notice, AGENT, number, "2026-12-28 12:00:00").await?;
     }

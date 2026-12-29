@@ -530,8 +530,8 @@ fn ac_p2_t12_quiet_hours_end_before_a_notice_expires() {
 #[test]
 fn ac_p2_t12_digest_leaves_before_its_notices_expire() {
     let longest = std::time::Duration::from_hours(25) + limits::QUIET_HOURS_MAX;
-    assert!(longest + std::time::Duration::from_hours(4) <= limits::NOTICE_GROUPED_MAX_AGE);
-    assert_eq!(limits::NOTICE_GROUPED_MAX_AGE.as_secs(), 172_800);
+    assert!(longest + std::time::Duration::from_hours(4) <= limits::NOTICE_LATE_AFTER);
+    assert_eq!(limits::NOTICE_LATE_AFTER.as_secs(), 172_800);
     assert_eq!((limits::DIGEST_LISTED_MAX, limits::DIGEST_NOTICES_MAX, limits::DIGEST_BATCH_MAX), (50, 1_000, 50));
 }
 
