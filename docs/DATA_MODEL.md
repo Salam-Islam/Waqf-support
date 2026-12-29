@@ -884,7 +884,7 @@ CREATE TABLE outbox (
   send_error       text CHECK (send_error ~ '^(smtp_permanent|smtp_transient|network|tls|unknown_result|no_recipient|compose_failed|attachment_missing|attachment_unavailable|imap_auth|folder_missing|copy_failed)(:[245][0-9]{2})?$'),
                    -- P1-T9a (0016, remplace last_error) : code catégorisé et code SMTP seulement ; une réponse SMTP brute peut citer l'adresse du destinataire
   sent_at          timestamptz,
-  cancelled_at     timestamptz,                   -- notify_agent (P5-T14e1a) : annonce abandonnée, pas partie 24 h après le changement (NOTICE_MAX_AGE ; un avis de demande : notice_keep_hours, jamais sans réglage), devenue inutile, ou réunie dans un résumé (P2-T12d)
+  cancelled_at     timestamptz,                   -- notify_agent (P5-T14e1a) : annonce abandonnée, pas partie dans le délai réglé (avis de demande : notice_keep_hours, jamais sans réglage) ou vieille de 24 h avant la toute première annonce partie (NOTICE_MAX_AGE ; rappel de relecture : toujours), devenue inutile, ou réunie dans un résumé (P2-T12d)
   dead_at          timestamptz,
   held_at          timestamptz,                   -- 0064 (P2-T10a) : réponse retenue par la marche parallèle ; [DB] outbox_held_check : held_at = cancelled_at, jamais sent_at ni dead_at (arrêtée sans envoi, jamais reprise) ; [DB] déclencheur outbox_frozen_columns : une fois posé, ni held_at ni cancelled_at ne changent, même pour app_rw
   settle_checks    smallint NOT NULL DEFAULT 0 CHECK (settle_checks BETWEEN 0 AND 3),  -- 0018 : contrôles d'« Envoyés » déjà faits après un unknown_result (limits::SETTLE_CHECK_DELAYS_SECS)

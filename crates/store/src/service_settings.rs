@@ -877,7 +877,9 @@ pub async fn waiting(db: impl PgExecutor<'_>, now: Timestamp) -> Result<Waiting,
                                  AND (o.created_at <= 'epoch'::timestamptz + interval '1 microsecond' * $1 - interval '1 second' *
                                      CASE WHEN o.payload->>'template' = ANY($3) THEN CASE WHEN s.notice_keep_hours > 0
                                               THEN greatest(s.notice_keep_hours * 3600, CASE WHEN o.payload->>'template' = ANY($4) THEN $5 END) END
-                                          ELSE $2 END) IS NOT TRUE) AS notices
+                                          WHEN o.payload->>'template' = $6 THEN $2
+                                          ELSE $2 + greatest(0, coalesce((SELECT extract(epoch FROM 'epoch'::timestamptz + interval '1 microsecond' * $1 - min(n.sent_at))
+                                                   FROM outbox n WHERE n.kind = 'notify_agent'), 0)) END) IS NOT TRUE) AS notices
          FROM outbox o CROSS JOIN service_settings s
          LEFT JOIN messages m ON m.id = o.message_id
          LEFT JOIN conversations c ON c.id = m.conversation_id
@@ -889,6 +891,7 @@ pub async fn waiting(db: impl PgExecutor<'_>, now: Timestamp) -> Result<Waiting,
     .bind(request)
     .bind(grouped)
     .bind(secs(limits::NOTICE_LATE_AFTER)?)
+    .bind(Notice::ArticlesToReview.as_str())
     .fetch_one(db)
     .await?;
     Ok(waiting)

@@ -287,7 +287,7 @@ impl Model {
             // réponse, une issue inconnue (coupure) accuse aussi la boîte.
             let unreachable = match answer {
                 Ok(()) | Err(SendFailure::Permanent { .. }) => false,
-                Err(SendFailure::Transient { code }) => kind == OutboxKind::SendEmail && code == Some(421),
+                Err(SendFailure::Transient { code }) => code == Some(421),
                 Err(SendFailure::Unknown) => kind == OutboxKind::SendEmail,
                 Err(SendFailure::Network | SendFailure::Tls | SendFailure::Auth { .. }) => true,
             };

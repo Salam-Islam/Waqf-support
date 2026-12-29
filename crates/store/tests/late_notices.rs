@@ -258,6 +258,68 @@ async fn ac_p2_t40_one_digest_waits_at_a_time_and_stays_true() -> R {
     Ok(())
 }
 
+/// AC-NOTIF-8 : dès qu'un email est déjà parti, une alerte de sécurité n'est plus jamais abandonnée, et dit quand le fait a eu
+/// lieu, à l'heure de l'organisation. Avant, l'envoi n'a jamais marché : les alertes de l'installation ne s'accumulent pas.
+#[tokio::test]
+async fn ac_p2_t40_security_alert_is_never_dropped() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = fixture(&pool, 1).await?;
+    let number = *numbers(&pool).await?.first().ok_or("demande")?;
+    let cap = testkit::send_worker_capability();
+    let count =
+        async |now| Ok::<_, Box<dyn std::error::Error>>(store::service_settings::waiting(&pool, now).await?.notices);
+    keep(&pool, 24).await?;
+    // Mise en file à l'heure du fait, comme dans la vie : l'écran compte d'après elle.
+    let aged = "UPDATE outbox SET created_at = 'epoch'::timestamptz + (payload->>'at_us')::bigint * interval '1 microsecond' WHERE payload ? 'at_us'";
+    queue(&pool, Notice::Login, AGENT, number, "2026-07-01 12:00:00").await?;
+    run(&pool, aged).await?;
+    let old = at(&pool, "2026-07-02 12:00:00").await?;
+    assert_eq!(count(old).await?, 0);
+    assert_eq!(notices::claim(&app, &cap, old).await?, None);
+    assert_eq!(notices::sweep(&app, &cap, old).await?, Swept { stale: 1, ..Swept::default() });
+
+    queue(&pool, Notice::Login, AGENT, number, "2026-07-03 12:00:00").await?;
+    let sent = pass(&app, "2026-07-03 12:00:01").await?;
+    let dates: Vec<_> = sent.iter().map(|claimed| claimed.happened.as_str()).collect();
+    assert_eq!(dates, ["2026-07-03 12:00 (UTC)"]);
+
+    // Cinq mois de panne, heure d'été puis d'hiver ; sans instant dans l'annonce, celui de la mise en file.
+    queue(&pool, Notice::PasskeyAdded, AGENT, number, "2026-07-04 12:00:00").await?;
+    queue(&pool, Notice::Login, AGENT, number, "2026-12-01 12:00:00").await?;
+    run(&pool, aged).await?;
+    run(
+        &pool,
+        "UPDATE outbox SET payload = payload - 'at_us' WHERE payload->>'template' = 'agent_login' AND sent_at IS NULL",
+    )
+    .await?;
+    run(&pool, "UPDATE service_settings SET time_zone = 'Europe/Paris'").await?;
+    assert_eq!(count(at(&pool, "2026-12-11 12:00:00").await?).await?, 2);
+    let mut sent = pass(&app, "2026-12-11 12:00:00").await?;
+    sent.sort_by_key(|claimed| claimed.happened.clone());
+    let dates: Vec<_> = sent.iter().map(|claimed| (claimed.notice, claimed.happened.as_str())).collect();
+    let want =
+        [(Notice::PasskeyAdded, "2026-07-04 14:00 (Europe/Paris)"), (Notice::Login, "2026-12-01 13:00 (Europe/Paris)")];
+    assert_eq!(dates, want);
+
+    // Une alerte d'avant l'allumage reste abandonnée, même si la première est partie avant la fin des balayages.
+    queue(&pool, Notice::Login, AGENT, number, "2026-07-02 11:59:59").await?;
+    // Un rappel de relecture d'hier est faux aujourd'hui : il garde ses 24 heures.
+    queue(&pool, Notice::ArticlesToReview, AGENT, number, "2026-12-10 12:00:00").await?;
+    run(&pool, aged).await?;
+    let now = at(&pool, "2026-12-11 12:00:00").await?;
+    assert_eq!(count(now).await?, 0);
+    assert_eq!(notices::claim(&app, &cap, now).await?, None);
+    assert_eq!(notices::sweep(&app, &cap, now).await?, Swept { stale: 2, ..Swept::default() });
+
+    // Un fuseau que la base ne connaît plus ne retient pas l'alerte.
+    run(&pool, "UPDATE service_settings SET time_zone = 'Europe/Atlantis'").await?;
+    queue(&pool, Notice::Login, AGENT, number, "2026-12-12 12:00:00").await?;
+    let sent = pass(&app, "2026-12-12 12:00:01").await?;
+    let dates: Vec<_> = sent.iter().map(|claimed| claimed.happened.as_str()).collect();
+    assert_eq!(dates, ["2026-12-12 12:00 (UTC)"]);
+    Ok(())
+}
+
 /// Un passage par heure pendant dix jours de panne, des avis de toutes sortes jusqu'au bout : au retour, un seul email.
 #[tokio::test]
 async fn ac_p2_t40_ten_days_of_outage_end_in_one_email() -> R {
@@ -377,7 +439,8 @@ async fn ac_p2_t40_catch_up_respects_the_agent() -> R {
     Ok(())
 }
 
-/// Le réglage borne l'attente d'un avis de demande, jamais celle d'une alerte de sécurité, qui garde ses 24 heures.
+/// Le réglage borne l'attente d'un avis de demande, jamais celle d'une alerte de sécurité : ici aucun email n'est encore parti,
+/// elle garde ses 24 heures.
 #[tokio::test]
 async fn ac_p2_t40_keep_hours_drop_request_notices_only() -> R {
     let (pool, _db) = testkit::db::fresh().await?;

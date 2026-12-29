@@ -42,6 +42,8 @@ pub struct ClaimedNotice {
     pub conversation: Option<i64>,
     /// Les demandes du résumé quotidien (P2-T12d) ; vide pour toute autre annonce.
     pub digest: Digest,
+    /// Quand le fait a eu lieu, au fuseau de l'organisation : `2026-12-28 21:00 (Europe/Paris)`.
+    pub happened: String,
 }
 
 /// Numéros des demandes d'un résumé : une note y nomme l'agent, ou elles lui sont assignées. `more` : il y en a d'autres.
@@ -68,6 +70,7 @@ struct ClaimRow {
     assigned: Vec<i64>,
     failed: Vec<i64>,
     more: bool,
+    happened: String,
 }
 
 /// Ce qu'un balayage a clos ou abandonné (`sweep`). Ni adresse ni contenu : des nombres, que le travailleur journalise.
@@ -77,8 +80,7 @@ pub struct Swept {
     pub lost: u64,
     /// Tentatives épuisées sans issue définitive : close, avec la dernière erreur.
     pub exhausted: u64,
-    /// Pas partie `NOTICE_MAX_AGE` après le changement, ou après le délai réglé pour un avis de demande (`Ages`) : annulée,
-    /// elle tromperait en arrivant.
+    /// Pas partie dans le délai de `Ages` : avis de demande au-delà du délai réglé, rappel de relecture d'hier, ou alerte d'avant le premier email parti.
     pub stale: u64,
     /// Le compte qui la lit n'a plus à la recevoir (ni concerné, ni administrateur ou propriétaire actif) : annulée.
     pub ineligible: u64,
@@ -244,20 +246,31 @@ pub async fn time_zones(pool: &PgPool) -> Result<Vec<String>, RepoError> {
 
 /// Âge, en secondes, où une annonce pas encore partie est abandonnée. `None` : jamais.
 struct Ages {
-    /// Annonces de l'équipe, du compte et du bot : jamais réglable.
+    /// Annonces de l'équipe, du compte et du bot : jamais réglable. Seules celles qui avaient déjà
+    /// `NOTICE_MAX_AGE` quand la toute première annonce est partie (l'installation) sont abandonnées : l'allumage de l'envoi ne les
+    /// envoie pas toutes d'un coup, même s'il faut plusieurs balayages pour les clore. Leur âge grandit donc avec le temps.
     other: i64,
+    /// Rappel de relecture : une fois par mois, faux s'il arrive tard. `NOTICE_MAX_AGE`.
+    reminder: i64,
     /// Avis de demande (`Notice::FOR_AGENT`), réglé par l'organisation (P2-T40a).
     request: Option<i64>,
     /// Mention ou assignation (`Notice::GROUPED`) : au moins `NOTICE_LATE_AFTER`, le temps du résumé quotidien.
     grouped: Option<i64>,
 }
 
-async fn ages(pool: &PgPool) -> Result<Ages, RepoError> {
+async fn ages(pool: &PgPool, now: Timestamp) -> Result<Ages, RepoError> {
     let secs = |age: std::time::Duration| i64::try_from(age.as_secs()).map_err(|_| RepoError::Corrupt);
-    let hours: i32 = sqlx::query_scalar("SELECT notice_keep_hours FROM service_settings").fetch_one(pool).await?;
+    // Secondes depuis la toute première annonce partie ; 0 : aucune, ou à l'instant.
+    let (hours, sending): (i32, i64) = sqlx::query_as(
+        "SELECT notice_keep_hours, greatest(0, coalesce((SELECT extract(epoch FROM 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' - min(sent_at))
+             FROM outbox WHERE kind = 'notify_agent'), 0))::bigint FROM service_settings",
+    )
+    .bind(now.as_unix_micros())
+    .fetch_one(pool)
+    .await?;
     let request = (hours > 0).then(|| i64::from(hours) * 3_600);
-    let floor = secs(limits::NOTICE_LATE_AFTER)?;
-    Ok(Ages { other: secs(limits::NOTICE_MAX_AGE)?, request, grouped: request.map(|age| age.max(floor)) })
+    let (floor, reminder) = (secs(limits::NOTICE_LATE_AFTER)?, secs(limits::NOTICE_MAX_AGE)?);
+    Ok(Ages { other: reminder.saturating_add(sending), reminder, request, grouped: request.map(|age| age.max(floor)) })
 }
 
 /// Clôt les annonces perdues ou épuisées et abandonne les trop anciennes ou sans lecteur, au plus
@@ -275,7 +288,7 @@ pub async fn sweep(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
     let known: Vec<&str> = Notice::ALL.iter().map(|notice| notice.as_str()).collect();
     let personal: Vec<&str> = Notice::FOR_AGENT.iter().map(|notice| notice.as_str()).collect();
     let grouped: Vec<&str> = Notice::GROUPED.iter().map(|notice| notice.as_str()).collect();
-    let ages = ages(pool).await?;
+    let ages = ages(pool, now).await?;
     let max = i32::try_from(limits::OUTBOX_MAX_ATTEMPTS).map_err(|_| RepoError::Corrupt)?;
     let bound = i64::from(limits::NOTICE_SWEEP_MAX);
     let mut tx = pool.begin().await?;
@@ -310,7 +323,7 @@ pub async fn sweep(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
              AND o.cancelled_at IS NULL AND o.dead_at IS NULL AND o.lease_until IS NULL
              AND coalesce(CASE WHEN o.payload->>'at_us' ~ '^[0-9]{1,18}$'
                           THEN 'epoch'::timestamptz + (o.payload->>'at_us')::bigint * interval '1 microsecond' END, o.created_at) <= 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' - CASE WHEN o.payload->>'template' = ANY($5) THEN $6::bigint
-                 WHEN o.payload->>'template' = ANY($7) THEN $8::bigint ELSE $3::bigint END * interval '1 second'
+                 WHEN o.payload->>'template' = ANY($7) THEN $8::bigint WHEN o.payload->>'template' = $9 THEN $10::bigint ELSE $3::bigint END * interval '1 second'
              LIMIT $4 FOR UPDATE SKIP LOCKED)",
     )
     .bind(now.as_unix_micros())
@@ -321,6 +334,8 @@ pub async fn sweep(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
     .bind(ages.grouped)
     .bind(&personal)
     .bind(ages.request)
+    .bind(Notice::ArticlesToReview.as_str())
+    .bind(ages.reminder)
     .execute(&mut *tx)
     .await?
     .rows_affected();
@@ -473,7 +488,7 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
     let known: Vec<&str> = Notice::ALL.iter().map(|notice| notice.as_str()).collect();
     let personal: Vec<&str> = Notice::FOR_AGENT.iter().map(|notice| notice.as_str()).collect();
     let grouped: Vec<&str> = Notice::GROUPED.iter().map(|notice| notice.as_str()).collect();
-    let ages = ages(pool).await?;
+    let ages = ages(pool, now).await?;
     let max = i32::try_from(limits::OUTBOX_MAX_ATTEMPTS).map_err(|_| RepoError::Corrupt)?;
     let about: Vec<&str> = Notice::ABOUT_CONVERSATION.iter().map(|notice| notice.as_str()).collect();
     let late = i64::try_from(limits::NOTICE_LATE_AFTER.as_secs()).map_err(|_| RepoError::Corrupt)?;
@@ -485,7 +500,7 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
              AND ((o.attempts = 0 AND o.send_error IS NULL) OR o.next_attempt_at <= 'epoch'::timestamptz + $1::bigint * interval '1 microsecond')
              AND (coalesce(CASE WHEN o.payload->>'at_us' ~ '^[0-9]{1,18}$'
                           THEN 'epoch'::timestamptz + (o.payload->>'at_us')::bigint * interval '1 microsecond' END, o.created_at) <= 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' - CASE WHEN o.payload->>'template' = ANY($7) THEN $8::bigint
-                 WHEN o.payload->>'template' = ANY($6) THEN $9::bigint ELSE $5::bigint END * interval '1 second') IS NOT TRUE
+                 WHEN o.payload->>'template' = ANY($6) THEN $9::bigint WHEN o.payload->>'template' = $12 THEN $13::bigint ELSE $5::bigint END * interval '1 second') IS NOT TRUE
              AND NOT (o.payload->>'template' = ANY($10) AND coalesce(CASE WHEN o.payload->>'at_us' ~ '^[0-9]{1,18}$'
                           THEN 'epoch'::timestamptz + (o.payload->>'at_us')::bigint * interval '1 microsecond' END, o.created_at) <= 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' - $11::bigint * interval '1 second')
              AND NOT (o.payload->>'template' = ANY($10) AND a.id::text IN (SELECT d.payload->>'agent_id' FROM outbox d WHERE d.kind = 'notify_agent'
@@ -509,7 +524,11 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
                    digest_requests(o.payload, a.id, 'mentioned') AS mentioned,
                    ARRAY(SELECT unnest(digest_requests(o.payload, a.id, 'assigned')) UNION SELECT unnest(digest_requests(o.payload, a.id, 'sla_warning')) ORDER BY 1) AS assigned,
                    digest_requests(o.payload, a.id, 'reply_failed') AS failed,
-                   coalesce(o.payload->>'more' = 'true', false) AS more",
+                   coalesce(o.payload->>'more' = 'true', false) AS more,
+                   (SELECT to_char(coalesce(CASE WHEN o.payload->>'at_us' ~ '^[0-9]{1,18}$'
+                               THEN 'epoch'::timestamptz + (o.payload->>'at_us')::bigint * interval '1 microsecond' END, o.created_at) AT TIME ZONE z.name, 'YYYY-MM-DD HH24:MI')
+                           || ' (' || z.name || ')'
+                    FROM (SELECT coalesce((SELECT t.name FROM pg_timezone_names t JOIN service_settings s ON s.time_zone = t.name LIMIT 1), 'UTC') AS name) z) AS happened",
     )
     .bind(now.as_unix_micros())
     .bind(&known)
@@ -522,6 +541,8 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
     .bind(ages.request)
     .bind(&about)
     .bind(late)
+    .bind(Notice::ArticlesToReview.as_str())
+    .bind(ages.reminder)
     .fetch_optional(pool)
     .await?;
     row.map(|row| {
@@ -534,6 +555,7 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
             attempts: u32::try_from(row.attempts).map_err(|_| RepoError::Corrupt)?,
             conversation: row.conversation,
             digest: Digest { mentioned: row.mentioned, assigned: row.assigned, failed: row.failed, more: row.more },
+            happened: row.happened,
         })
     })
     .transpose()
@@ -622,7 +644,7 @@ pub async fn release(
 type SenderRow = (String, String, String, i32, String, String, bool);
 
 /// La boîte qui envoie les annonces : la première boîte activée, comme l'empreinte d'audit. `None` : aucune boîte,
-/// les annonces attendent (et sont abandonnées une fois trop anciennes, `sweep`).
+/// les annonces attendent (âge : `Ages`).
 pub async fn sender(pool: &PgPool) -> Result<Option<MailboxSmtp>, RepoError> {
     let row: Option<SenderRow> = sqlx::query_as(
         "SELECT address::text, reply_domain, smtp_host, smtp_port, coalesce(smtp_user, address::text),

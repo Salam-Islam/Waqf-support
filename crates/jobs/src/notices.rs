@@ -1,8 +1,7 @@
 //! Travailleur des annonces par email (P5-T14e, SECURITY §4 G5, SPEC F-AUTH-6, EMAIL §4.5) : réserve une annonce
 //! (`store::notices::claim`), compose l'email dans la langue de la personne qui lit (`mail::notice`), l'envoie par la
 //! première boîte activée, puis note l'issue. Chaque passage commence par un balayage (`store::notices::sweep`) dont
-//! le compte est journalisé en alerte. Sans boîte activée, rien n'est réservé : les annonces attendent, et sont
-//! abandonnées une fois trop anciennes. Entre les deux, les résumés quotidiens dont l'heure est venue sont écrits
+//! le compte est journalisé en alerte. Sans boîte activée, rien n'est réservé : les annonces attendent. Entre les deux, les résumés quotidiens dont l'heure est venue sont écrits
 //! (`store::notices::gather`, P2-T12d). Ni l'adresse ni le contenu ne sont journalisés.
 
 use domain::limits;
@@ -121,7 +120,7 @@ where
     };
     let failure = match result {
         // Le vrai expéditeur ne se connecte que dans `send` : une boîte injoignable sort de là, pas de `open`.
-        Err(failure @ (SendFailure::Network | SendFailure::Tls | SendFailure::Auth { .. })) => {
+        Err(failure) if failure.mailbox_down() => {
             // Rien n'est parti vers personne : l'annonce est rendue sans compter de tentative, et le passage s'arrête
             // (les suivantes trouveraient la même boîte injoignable). Son âge seul borne l'attente (`sweep`).
             tracing::warn!(code = %failure.error_code(), "boîte d'envoi des annonces inutilisable");
@@ -149,17 +148,16 @@ where
         Err(failure) => failure,
     };
     tracing::warn!(code = %failure.error_code(), attempts = claimed.attempts, "envoi d'une annonce échoué");
-    // Refus temporaire (4xx) d'un avis de demande : il attend comme pendant une panne, le barème continue à son dernier
-    // délai (P2-T40a, AC-NOTIF-7) ; seul son âge le borne. Les autres annonces gardent leurs cinq tentatives.
-    if matches!(failure, SendFailure::Transient { .. }) && Notice::FOR_AGENT.contains(&claimed.notice) {
+    // Refus temporaire (4xx) : l'annonce attend comme pendant une panne, le barème continue à son dernier délai (P2-T40a,
+    // AC-NOTIF-7 et 8) ; seul son âge le borne.
+    if matches!(failure, SendFailure::Transient { .. }) {
         // `release` borne le compte rendu : la tentative suivante a toujours un délai.
         let delay = failure.retry_after(claimed.attempts).unwrap_or_default();
         notices::release(pool, &cap, &claimed, &failure.error_code(), delay, Some(claimed.attempts), now).await?;
         return Ok(Outcome::Retry);
     }
-    let retry = failure.retry_after(claimed.attempts);
-    notices::finish_failed(pool, &cap, &claimed, &failure.error_code(), retry, now).await?;
-    Ok(if retry.is_some() { Outcome::Retry } else { Outcome::Failed })
+    notices::finish_failed(pool, &cap, &claimed, &failure.error_code(), None, now).await?;
+    Ok(Outcome::Failed)
 }
 
 /// Le courriel à envoyer, ou le code d'échec définitif (`outbox.send_error`).
@@ -198,6 +196,7 @@ fn prepare(
         reader: claimed.reader,
         locale: &locale,
         about,
+        happened: &claimed.happened,
         origin,
         now,
         tool,

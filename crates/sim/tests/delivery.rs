@@ -304,19 +304,23 @@ async fn ac_p2_t1_memory_reply_retry_schedule() -> TestResult {
     Ok(())
 }
 
-/// Un 421 compte comme un essai pour une annonce : au bout du barème elle est abandonnée, sans l'attente d'un jour des
-/// réponses (EMAIL §4.5).
+/// Aucun refus temporaire ne clôt une annonce (EMAIL §4.5, P2-T40a) : un 421 vise la boîte et ne compte pas d'essai, un autre 4xx
+/// suit le barème, puis chaque heure.
 #[tokio::test]
-async fn ac_p2_t1_memory_notice_421_exhausts() -> TestResult {
-    let repo = repo()?;
-    assign(&repo, 0).await?;
-    let mut secs = 0;
-    for delay in [60, 300, 900, 3_600, 0] {
-        let held = claim(&repo, OutboxKind::NotifyAgent, secs)?;
-        repo.finish(&held, Err(SendFailure::Transient { code: Some(421) }), at(secs)?)?;
-        secs += delay;
+async fn ac_p2_t1_memory_notice_outlives_temporary_refusals() -> TestResult {
+    let down = SendFailure::Transient { code: Some(421) };
+    for (failure, steps) in
+        [(down, [(60, 0); 6]), (TEMPORARY, [(60, 1), (300, 2), (900, 3), (3_600, 3), (3_600, 3), (3_600, 3)])]
+    {
+        let repo = repo()?;
+        assign(&repo, 0).await?;
+        let mut secs = 0;
+        for (delay, attempts) in steps {
+            repo.finish(&claim(&repo, OutboxKind::NotifyAgent, secs)?, Err(failure), at(secs)?)?;
+            secs += delay;
+            assert_eq!(last(&repo)?, Delivery::Queued { attempts, not_before: at(secs)? });
+        }
     }
-    assert_eq!(last(&repo)?, Delivery::Dead(DeadReason::Exhausted));
     Ok(())
 }
 
