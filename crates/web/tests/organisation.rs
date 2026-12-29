@@ -705,6 +705,8 @@ async fn ac_p2_t41_languages_saved_or_explained() -> R {
     let again = post_form(&app, LANGUAGES, &admin, &form("1", &["fr", "en"], "en")).await?;
     assert!(part(&again.1)?.contains("Aucun changement"));
     assert_eq!(post_form(&app, LANGUAGES, &admin, &form("0", &["fr"], "fr")).await?.0, StatusCode::CONFLICT);
+    // Même quand la version de la base est 1.
+    assert_eq!(post_form(&app, LANGUAGES, &admin, &unseen).await?.0, StatusCode::CONFLICT);
     let hub = get(&app, "/admin", &admin).await?.2;
     assert!(hub.contains("Français · English"), "{hub}");
     let line: String = sqlx::query_scalar(
