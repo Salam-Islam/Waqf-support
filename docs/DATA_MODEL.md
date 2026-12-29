@@ -551,7 +551,7 @@ CREATE TABLE attachments (
   size_bytes      bigint NOT NULL CHECK (size_bytes BETWEEN 0 AND 26214400),  -- limits::MAX_RAW_EMAIL_BYTES = 25 Mio
   -- blob_sha256 n'est pas unique : un même fichier peut être partagé par deux messages. Le blob n'est supprimé que si plus aucune ligne ne le référence.
   scan            scan_status NOT NULL DEFAULT 'pending',  -- `rejected` : format hors de la liste fermée (P1-T7a)
-  expires_at      timestamptz NOT NULL,                    -- réception + 90 jours (limits::ATTACHMENT_RETENTION)
+  expires_at      timestamptz NOT NULL,                    -- `attachment_expiry` : réception + durée réglée (90 jours sans réglage) ; `infinity` : jamais (0171)
   purged_at       timestamptz,                             -- contenu supprimé ; nom et taille restent (« pièce jointe expirée »)
   rendered_sha256 bytea CHECK (length(rendered_sha256) = 32),  -- copie PNG reconstruite d'une image (P1-T7b2b) ; NULL après la purge
   render_attempts smallint NOT NULL DEFAULT 0,                 -- requêtes prises sans réponse, ou contenu absent ou abîmé ; `error` à limits::RENDER_MAX_ATTEMPTS
@@ -756,6 +756,13 @@ CREATE TABLE service_settings (
   auto_close_hours   integer,                        -- 0 : jamais ; sinon 168 à 8 760
   raw_days           integer,                        -- 0 : jamais ; sinon 45 à 3 650
   sent_file_days     integer,                        -- 0 : jamais ; sinon 90 à 3 650
+  -- Même groupe et même version, mais toujours une valeur (migration 0171, P2-T40b). Changer `received_file_days` recalcule
+  -- `attachments.expires_at` des pièces encore là (déclencheur ; un second refuse à app_rw toute autre valeur dans cette colonne).
+  received_file_days      integer NOT NULL DEFAULT 90,   -- jours après la réception ; 0 : jamais ; sinon 30 à 3 650
+  bot_list_email_months   integer NOT NULL DEFAULT 24,   -- email laissé avec une idée, 1 à 120
+  bot_list_settled_months integer NOT NULL DEFAULT 36,   -- idée faite ou écartée, 1 à 120
+  bot_report_days         integer NOT NULL DEFAULT 366,  -- signalement traité du bot, 30 à 3 650
+  article_feedback_days   integer NOT NULL DEFAULT 180,  -- avis sur un article, 30 à 3 650
   bot_review_days    integer,                        -- 0 : jamais ; sinon 7 à 366 (migration 0160) ; NULL : 30
   -- Rappels et seuils (migration 0165, P2-T40a), avec leur propre version. Toujours une valeur.
   reminders_version     bigint NOT NULL DEFAULT 0,
@@ -1065,7 +1072,7 @@ CREATE UNIQUE INDEX messages_one_bulletin_reply ON messages (bulletin_id, conver
 --                 no_answer, translation), lang (avec « translation » seulement), comment (≤ 500), author_id, created_at ; outcome
 --                 (fixed, up_to_date, duplicate, intended), settled_by, settled_at, écrits ensemble une seule fois [DOM]. Unique par bloc,
 --                 auteur, motif et langue tant qu'il est ouvert. [DOM] 200 ouverts au plus, dont 50 par auteur. Conservation (`bot_reports::purge`, tâche
---                 `purge_acces`) : supprimé 366 jours après la suite donnée. app_ro : aucun droit.
+--                 `purge_acces`) : supprimé après la durée réglée (366 jours après la suite donnée, sans réglage). app_ro : aucun droit.
 -- 0151 (P5-T8a, `store::bot_stats`) : bot_stats_daily, chiffres anonymes du bot : (day en UTC, version → bot_versions, lang, channel (site,
 --                 app), block, event (shown, next, solved, team, listed)) PK, count. Aucune autre colonne sans revoir la politique de
 --                 confidentialité. [DOM] 5 000 au plus par ligne. Conservation (`bot_stats::purge`, tâche `purge_acces`) : 757 jours.
@@ -1088,11 +1095,11 @@ CREATE UNIQUE INDEX messages_one_bulletin_reply ON messages (bulletin_id, conver
 -- article_feedback : id bigint croissant, (article_id, version_number) → article_versions (la version en ligne à l'envoi),
 --                    locale, useful, comment (≤ 500, facultatif), created_at. Ni IP, ni empreinte, ni navigateur, ni référent.
 --                    app_rw : SELECT, INSERT, DELETE, jamais UPDATE. app_ro : aucun droit.
--- [DOM] 100 000 avis au plus (le plus ancien part à l'envoi suivant) ; effacés après 180 jours par la purge des traces
+-- [DOM] 100 000 avis au plus (le plus ancien part à l'envoi suivant) ; effacés après la durée réglée (180 jours sans réglage) par la purge des traces
 -- d'accès, 1 000 par passage d'une heure.
 -- Le commentaire est en clair, comme les notes et les messages (pas de chiffrement par colonne). Il peut contenir un nom ou
 -- une adresse : il n'entre dans aucun journal, mais l'effacement d'une personne (P2-T8b) ne le retrouve pas, rien ne le
--- reliant à un contact. D'où la durée de 180 jours. L'export d'un contact ne le contient pas non plus.
+-- reliant à un contact. D'où une durée courte sans réglage. L'export d'un contact ne le contient pas non plus.
 
 -- ===== Widget =====
 -- État : Existe (migration 0097, P3-T1a). Défis de preuve de travail déjà utilisés : la clé primaire garantit l'usage
@@ -1316,7 +1323,7 @@ l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse
 | `kb_feedback` | non concerné (anonyme) |
 | `bot_layout` | non concerné : place des blocs du bot dans le dessin, sans lien avec une personne |
 | `bot_stats_daily` | non concerné : des nombres par jour, sans lien avec une personne |
-| `bot_reports` | non concerné : textes de l'équipe sur le bot, sans lien avec un contact (règle d'écriture dite sous le champ, aucun contrôle automatique) ; supprimés un an après la suite donnée |
+| `bot_reports` | non concerné : textes de l'équipe sur le bot, sans lien avec un contact (règle d'écriture dite sous le champ, aucun contrôle automatique) ; supprimés après la durée réglée (366 jours après la suite donnée, sans réglage) |
 | `bot_reviews` | non concerné : un membre de l'équipe et une date, sans lien avec un contact |
 | `articles`, `article_versions` | non concernés : textes de l'équipe, sans donnée d'un contact (règle d'écriture, aucun contrôle automatique) |
 | `inbound_emails` | **Fait (0027 pour l'exploitation, 0091 pour l'application ; `inbound_outcomes.sender_sha256` de ses adresses remis à NULL)** : ligne gardée (aucune donnée personnelle, elle empêche de ressusciter l'email à une relecture de la boîte) et marquée dans `inbound_purges`. Bruts retrouvés : ceux des conversations du contact, ceux des messages qu'il a écrits ailleurs, et ceux (refusés, doublons, en échec) dont l'expéditeur a l'une de ses adresses (`sender_sha256`). Lancée application arrêtée, refus tant qu'un brut attend son traitement ; par l'application, refus tant qu'un email attend dans une boîte activée, quelle qu'elle soit (sauf rejeu de la liste : seulement les boîtes de ses demandes), et un email purgé pendant son traitement ne crée rien. Limites : un brut dont le `From` ou le fichier était illisible au traitement, un brut mis en échec sans être relu (P1-T18c), ou venu d'une adresse retirée de la fiche, ne se retrouve pas par l'adresse |

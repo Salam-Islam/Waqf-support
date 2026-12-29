@@ -6978,7 +6978,9 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
   // Avec la clé : confirmation, enregistrement, retour à la page.
   sql("UPDATE agent_passkeys SET passkey_json = jsonb_set(passkey_json, '{cred,counter}', '0')");
   problems.length = 0;
-  await page.goto("/admin/settings/lasting?auto_close_hours=8760&raw_days=3650&sent_file_days=");
+  const asked = "/admin/settings/lasting?auto_close_hours=8760&raw_days=3650&sent_file_days="
+    + "&received_file_days=&bot_list_email_months=12&bot_list_settled_months=36&bot_report_days=366&article_feedback_days=90";
+  await page.goto(asked);
   const save = page.locator("#settings-lasting button");
   await page.locator("#reauth button").click();
   await expect(save).toBeVisible();
@@ -6986,13 +6988,14 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
   sql("UPDATE service_settings SET lasting_version = 1, auto_close_hours = 0, raw_days = 0, sent_file_days = 0");
   await save.click();
   await expect(page.locator("#enrol-status")).toContainText("Un collègue a changé ces réglages");
-  await page.goto("/admin/settings/lasting?auto_close_hours=8760&raw_days=3650&sent_file_days=");
+  await page.goto(asked);
   await page.locator("#reauth button").click();
   await save.click();
   await expect(page.getByRole("status").filter({ hasText: "Réglages enregistrés." })).toBeVisible();
   await expect(page.locator('input[name="raw_days"]')).toHaveValue("3650");
   await expect(page.locator('input[name="sent_file_days"]')).toHaveValue("");
   expect(sql("SELECT auto_close_hours, raw_days, sent_file_days, lasting_version FROM service_settings")).toBe("8760|3650|0|2");
+  expect(sql("SELECT received_file_days, bot_list_email_months, article_feedback_days FROM service_settings")).toBe("0|12|90");
   expect(problems.filter((text) => !/409 \(Conflict\)/.test(text))).toEqual([]);
 });
 

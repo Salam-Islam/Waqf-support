@@ -35,7 +35,7 @@ use crate::session::Signed;
 use crate::{AppState, admin_bot_rules, assets, i18n, no_store, render, with_nav};
 
 const EVERYDAY: &[Field; 10] = &Everyday::FIELDS;
-const LASTING: &[Field; 3] = &Lasting::FIELDS;
+const LASTING: &[Field; 8] = &Lasting::FIELDS;
 const REMINDERS: &[Field; 5] = &Reminders::FIELDS;
 const PAUSES: &[Field; 5] = &Pauses::FIELDS;
 const REVIEW: &[Field; 1] = &[BOT_REVIEW];
@@ -215,7 +215,7 @@ pub(crate) struct Draft {
     /// Version de la page qui a envoyé la saisie : corriger un champ ne doit pas effacer le changement d'un collègue.
     seen: Option<i64>,
     everyday: Option<[String; 10]>,
-    lasting: Option<[String; 3]>,
+    lasting: Option<[String; 8]>,
     /// Version vue et saisie des rappels.
     reminders: Option<(i64, [String; 5])>,
     /// Version vue et saisie des durées de pause.
@@ -516,12 +516,12 @@ pub(crate) async fn save_signature(
 }
 
 /// Ce que chaque durée emporterait tout de suite, dans l'ordre de `Lasting::FIELDS`.
-async fn touched(state: &AppState, new: Lasting) -> Result<[i64; 3], RepoError> {
+async fn touched(state: &AppState, new: Lasting) -> Result<[i64; 8], RepoError> {
     let now = state.clock.now();
-    let [close, raw, sent] = new.values();
+    let [close, raw, sent, ..] = new.values();
     let cutoff = |hours: u64| (hours > 0).then(|| now.checked_sub(Duration::from_hours(hours)).ok()).flatten();
-    let mut counts = [0; 3];
-    let [closed, raws, files] = &mut counts;
+    let mut counts = [0; 8];
+    let [closed, raws, files, kept @ ..] = &mut counts;
     if let Some(cutoff) = cutoff(u64::from(close)) {
         *closed = PgRepo::new(state.pool.clone()).count_aged(Aging::Resolved, cutoff).await?;
     }
@@ -531,6 +531,7 @@ async fn touched(state: &AppState, new: Lasting) -> Result<[i64; 3], RepoError> 
     if let Some(cutoff) = cutoff(u64::from(sent) * 24) {
         *files = retention::due_sent_files(&state.pool, cutoff).await?.items;
     }
+    *kept = retention::due_kept(&state.pool, new.kept(), now).await?;
     Ok(counts)
 }
 
@@ -563,7 +564,7 @@ pub(crate) async fn confirm(
         return show(&state, &headers, &principal, StatusCode::OK, Some(Notice::Unchanged), Draft::default()).await;
     }
     let version = old.versions.1;
-    let [close, _, sent] = new.values();
+    let [close, _, sent, ..] = new.values();
     let never_closed = close == 0 && sent > 0;
     let (before, after) = (old.settings.lasting().values(), new.values());
     with_nav(&state, &headers, &principal, "/admin/settings", |tr, csrf_token, nav| {
@@ -599,6 +600,11 @@ pub(crate) struct LastingRequest {
     auto_close_hours: u32,
     raw_days: u32,
     sent_file_days: u32,
+    received_file_days: u32,
+    bot_list_email_months: u32,
+    bot_list_settled_months: u32,
+    bot_report_days: u32,
+    article_feedback_days: u32,
 }
 
 pub(crate) async fn save_lasting(
@@ -609,7 +615,17 @@ pub(crate) async fn save_lasting(
 ) -> Response {
     let Ok(cap) = can_change_sensitive_settings(&principal) else { return StatusCode::NOT_FOUND.into_response() };
     let Some(token) = presented(&headers, ReauthPurpose::SensitiveSettings) else { return refused(&state, &headers) };
-    let Ok(new) = Lasting::from_values([req.auto_close_hours, req.raw_days, req.sent_file_days]) else {
+    let new = Lasting::from_values([
+        req.auto_close_hours,
+        req.raw_days,
+        req.sent_file_days,
+        req.received_file_days,
+        req.bot_list_email_months,
+        req.bot_list_settled_months,
+        req.bot_report_days,
+        req.article_feedback_days,
+    ]);
+    let Ok(new) = new else {
         return StatusCode::UNPROCESSABLE_ENTITY.into_response();
     };
     let reauth = SettingsReauth { session: &session, token: &token };

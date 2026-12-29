@@ -12,6 +12,7 @@ use domain::note::NoteBody;
 use domain::proof_of_work::{ChallengeCrypto, Difficulty, issue};
 use domain::role::Role;
 use domain::search::SearchText;
+use domain::service_settings::{Kept, Lasting};
 use domain::{
     AgentId, BotListId, ConversationNumber, ConversationPrefix, EmailAddress, ListEntryId, Locale, Timestamp, limits,
 };
@@ -372,19 +373,53 @@ async fn ac_p5_t16_old_emails_and_settled_entries_are_forgotten() -> R {
     let late = room.entry(list, "e récente", Some("samira@example.net"), at(day)?).await?;
     let emails = "SELECT count(*)::text FROM bot_list_answers WHERE is_email";
     let moment = Duration::from_micros(1);
-    assert_eq!(bot_lists::purge(&room.app, at(limits::BOT_LIST_EMAIL_KEEP)?).await?, 0, "24 mois pile");
+    assert_eq!(
+        bot_lists::purge(&room.app, Kept::default(), at(Kept::default().list_email())?).await?,
+        0,
+        "24 mois pile"
+    );
     // La tâche `purge_acces` s'en charge.
-    assert_eq!(store::access_purge::purge(&room.app, at(limits::BOT_LIST_EMAIL_KEEP + moment)?).await?, 4);
+    assert_eq!(
+        store::access_purge::purge(&room.app, Kept::default(), at(Kept::default().list_email() + moment)?).await?,
+        4
+    );
     assert_eq!(room.texts(emails).await?, ["1"]);
-    assert_eq!(bot_lists::purge(&room.app, at(limits::BOT_LIST_SETTLED_KEEP)?).await?, 1, "l'email de la récente");
-    assert_eq!(bot_lists::purge(&room.app, at(limits::BOT_LIST_SETTLED_KEEP + moment)?).await?, 1);
+    let due =
+        store::retention::due_kept(&room.app, Kept::default(), at(Kept::default().list_settled() + moment)?).await?;
+    assert_eq!(due, [0, 1, 1, 0, 0], "la confirmation annonce l'email de la récente et l'idée faite");
+    assert_eq!(
+        bot_lists::purge(&room.app, Kept::default(), at(Kept::default().list_settled())?).await?,
+        1,
+        "l'email de la récente"
+    );
+    assert_eq!(bot_lists::purge(&room.app, Kept::default(), at(Kept::default().list_settled() + moment)?).await?, 1);
     let left = ["a ouverte new 0", "c écartée discarded 1", "d retenue selected 1", "e récente new 0"];
     assert_eq!(room.entries().await?, left);
-    assert_eq!(bot_lists::purge(&room.app, at(limits::BOT_LIST_SETTLED_KEEP + day + moment)?).await?, 1);
+    assert_eq!(
+        bot_lists::purge(&room.app, Kept::default(), at(Kept::default().list_settled() + day + moment)?).await?,
+        1
+    );
     room.delete(late, 0).await??;
     assert_eq!(room.entries().await?, ["a ouverte new 0", "d retenue selected 1"]);
     // Avant le premier instant représentable plus la durée : rien à faire.
-    assert_eq!(bot_lists::purge(&room.app, Timestamp::from_unix_micros(0)?).await?, 0);
+    assert_eq!(bot_lists::purge(&room.app, Kept::default(), Timestamp::from_unix_micros(0)?).await?, 0);
+    Ok(())
+}
+
+/// P2-T40b : chaque durée réglée vaut pour ce qu'elle nomme.
+#[tokio::test]
+async fn ac_p2_t40_lists_follow_the_kept_periods() -> R {
+    let room = room().await?;
+    let list = room.list("Idées").await?;
+    let id = room.entry(list, "a", Some("samira@example.net"), now()?).await?;
+    room.status(id, 0, EntryStatus::Done, now()?).await??;
+    let kept = Lasting::from_values([0, 0, 0, 0, 1, 2, 30, 30])?.kept();
+    let day = Duration::from_hours(24);
+    assert_eq!(bot_lists::purge(&room.app, kept, at(day * 31)?).await?, 0);
+    assert_eq!(bot_lists::purge(&room.app, kept, at(day * 32)?).await?, 1, "l'email, après un mois");
+    assert_eq!(room.entries().await?, ["a done 1"]);
+    assert_eq!(bot_lists::purge(&room.app, kept, at(day * 62)?).await?, 1, "l'idée, après deux mois");
+    assert_eq!(room.entries().await?, [""; 0]);
     Ok(())
 }
 
@@ -397,8 +432,9 @@ async fn ac_p5_t16_purge_spares_an_entry_being_reopened() -> R {
     room.status(id, 0, EntryStatus::Done, now()?).await??;
     let mut held = room.app.begin().await?;
     sqlx::query("UPDATE bot_list_entries SET status = 'new'").execute(&mut *held).await?;
-    let late = at(limits::BOT_LIST_SETTLED_KEEP * 2)?;
-    let purged = tokio::time::timeout(Duration::from_secs(5), bot_lists::purge(&room.app, late)).await??;
+    let late = at(Kept::default().list_settled() * 2)?;
+    let purged =
+        tokio::time::timeout(Duration::from_secs(5), bot_lists::purge(&room.app, Kept::default(), late)).await??;
     held.commit().await?;
     assert_eq!((purged, room.entries().await?), (0, vec!["a new 1".to_owned()]));
     Ok(())

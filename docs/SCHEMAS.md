@@ -202,12 +202,12 @@ flowchart TB
 | `releve` | toujours | relève les boîtes activées, range le brut, inscrit le registre (§5) |
 | `traitement` | si `blob_dir` est configuré | transforme chaque email du registre en message d'une demande (§5) |
 | `copie_images` | avec `traitement`, si `render_dir` est configuré | fait recopier les images jointes, puis celles du centre d'aide, par `render` (§5) |
-| `purge_pieces_jointes` | avec `traitement` | supprime le contenu des pièces jointes 90 jours après la réception ; la ligne reste. Efface aussi les images du centre d'aide que rien ne cite, 30 jours après leur envoi |
+| `purge_pieces_jointes` | avec `traitement` | supprime le contenu des pièces jointes après la durée réglée (90 jours après la réception, sans réglage ; P2-T40b) ; la ligne reste. Efface aussi les images du centre d'aide que rien ne cite, 30 jours après leur envoi |
 | `effacement` | avec `traitement` | copie chaque contact effacé dans la liste hors base `<blob_dir>/erasures.list`, efface de nouveau ceux de la liste qu'une restauration a ramenés, purge les bruts dont l'empreinte est effacée, supprime du stockage les contenus effacés qui ne servent plus (P2-T8b) ; `releve` et `traitement` attendent son premier passage |
 | `retention` | avec `traitement` ; ne fait rien sans durée réglée, dans l'application (`service_settings`) ou par `[retention]` | chaque heure, relit les réglages, puis compte (`mode = "count"`) ou marque (`"delete"`) les bruts et les fichiers envoyés dont la durée est passée ; `effacement` supprime leurs contenus (P2-T8b4) |
 | `controle_file` | avec `traitement` | au démarrage puis une fois par jour, compare la file `inbound_queue` au registre et remet en file un email stocké depuis plus d'une heure qu'elle aurait perdu (ligne `ERROR`) |
 | `purge_brouillons` | toujours, avec `reveil` | oublie les brouillons de réponse non enregistrés depuis 30 jours, et ceux de l'IA (texte 30 jours, trace 12 mois) |
-| `purge_acces` | toujours, avec `reveil` | oublie les sessions finies (sauf la dernière de chaque compte) et les invitations expirées depuis 30 jours ; l'email d'une entrée de liste 24 mois après l'envoi, une entrée faite ou écartée 36 mois après (P5-T16a) ; un signalement du bot un an après la suite donnée (P5-T5d) ; un compteur du bot après 757 jours (P5-T8a) |
+| `purge_acces` | toujours, avec `reveil` | oublie les sessions finies (sauf la dernière de chaque compte) et les invitations expirées depuis 30 jours ; l'email d'une entrée de liste 24 mois après l'envoi, une entrée faite ou écartée 36 mois après (P5-T16a) ; un signalement du bot un an après la suite donnée (P5-T5d) ; un avis sur un article après 180 jours ; ces durées se règlent (P2-T40b) et sont relues à chaque passage, sans quoi rien n'est effacé ; un compteur du bot après 757 jours (P5-T8a) |
 | `envoi` | sauf verrou (`send_replies = false`, secret absent) ; attend l'écran (P2-T37b) | envoie les annonces d'équipe aux membres (EMAIL §4.5), puis les réponses en file (§6) ou retient celles des boîtes en marche parallèle ; une boîte injoignable est écartée jusqu'à la fin du passage |
 | `controle_envoyes` | comme `envoi`, aussi quand l'écran dit « Rien » | tranche les envois au résultat inconnu en lisant « Envoyés », puis y dépose la copie des réponses envoyées (`sent_copy = append`) (§6) |
 | `accuses` | comme `envoi` ; sans effet tant que les accusés sont éteints | envoie les accusés de réception en file (EMAIL §4.2), avec un lien de suivi pour une demande du formulaire (P3-T1c) ; ne touche pas à la demande |
@@ -867,6 +867,11 @@ erDiagram
     int auto_close_hours
     int raw_days
     int sent_file_days
+    int received_file_days
+    int bot_list_email_months
+    int bot_list_settled_months
+    int bot_report_days
+    int article_feedback_days
     int bot_review_days
     bigint reminders_version
     int sla_soon_hours
@@ -1291,7 +1296,7 @@ L'application ne peut ni modifier le schéma, ni écrire directement dans le jou
 purgé, remplacer un destinataire par `erased@invalid`) que des déclencheurs limitent aux lignes d'un contact déjà effacé, et aux seules
 valeurs vides, pour tout rôle sauf `migrator` et un superutilisateur ; `erase_contact` tourne avec ses droits (pas de `SECURITY DEFINER`). Un effacement ne se défait pas, ne se pose qu'avec sa ligne
 du registre `contact_erasures` (déclencheur vérifié à la validation), et rien ne se rattache ni ne se réécrit ensuite chez un contact effacé. Pour
-la rétention (P2-T8b4, 0095), elle peut marquer purgés un brut traité et reçu depuis 44 jours, et un fichier envoyé d'une demande fermée depuis 89 jours : d'autres déclencheurs refusent le reste. D'une boîte mail, elle n'écrit que
+la rétention (P2-T8b4, 0095), elle peut marquer purgés un brut traité et reçu depuis 44 jours, et un fichier envoyé d'une demande fermée depuis 89 jours : d'autres déclencheurs refusent le reste. La fin de garde d'une pièce reçue suit la durée réglée (déclencheur `realign_attachments`, 0171) : un autre déclencheur refuse toute autre valeur, et toute valeur sur une pièce déjà purgée. D'une boîte mail, elle n'écrit que
 les curseurs de relève et le mode d'envoi (`send_mode`, P2-T10a, changé par la seule commande du serveur `mailbox-send-mode`). Avec son rôle d'écriture
 elle ne peut pas non plus le lire : la tâche `empreinte_audit` ouvre pour cela une seconde connexion, en `app_ro`.
 Fonctions qu'elle peut exécuter (`EXECUTE`, retiré à `PUBLIC`) : `audit.audit_append` (0003), `agent_invitation_acceptable` (0006), `session_usable` (0007), `search_normalize` (0062), `request_notice_useful`, `digest_requests` et `notice_still_useful` (0170, un avis de demande sert-il encore) et `conversation_sla` (0090, échéances SLA de l'inbox, P2-T4c1).

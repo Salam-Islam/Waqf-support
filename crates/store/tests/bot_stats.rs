@@ -5,6 +5,7 @@ use std::time::Duration;
 use domain::authz::can_see_bot;
 use domain::bot::count::{Batch, Event};
 use domain::report::Period;
+use domain::service_settings::Kept;
 use domain::{AgentId, Role, Timestamp, limits};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
@@ -184,7 +185,7 @@ async fn ac_p5_t8_stats_purged_after_retention() -> R {
     assert_eq!(bot_stats::purge(&room.app, at(limits::BOT_COUNT_KEEP)?).await?, 0, "le jour même reste");
     // La tâche `purge_acces` s'en charge.
     let late = at(limits::BOT_COUNT_KEEP + Duration::from_secs(1))?;
-    assert_eq!(store::access_purge::purge(&room.app, late).await?, 2);
+    assert_eq!(store::access_purge::purge(&room.app, Kept::default(), late).await?, 2);
     assert_eq!(room.rows().await?, ["2026-12-04 1 fr site 2 shown 1"]);
     assert_eq!(bot_stats::purge(&room.app, Timestamp::from_unix_micros(0)?).await?, 0);
     Ok(())

@@ -8,7 +8,7 @@ use domain::pause::Pauses;
 use domain::reply::CancelWindow;
 use domain::retention::{RetentionMode, RetentionPolicy};
 use domain::rights::Extras;
-use domain::service_settings::{Everyday, Field, Lasting, Reminders, ServiceSettings, SettingError};
+use domain::service_settings::{Everyday, Field, Kept, Lasting, Reminders, ServiceSettings, SettingError};
 use domain::sla::{AutoClose, AutoDelays, SlaPolicy, SlaTargets};
 use domain::{AgentId, Role, Timestamp};
 
@@ -40,6 +40,13 @@ fn ac_p2_t8a_settings_keep_the_server_limits() {
     assert_eq!(field(&Lasting::FIELDS, "sent_file_days"), (limits::SENT_FILE_RETENTION_MIN_DAYS, max, true));
 }
 
+/// Clôture, brut et fichiers envoyés ; les autres durées, celles sans réglage.
+fn lasting(first: [u32; 3]) -> [u32; 8] {
+    let mut values = Lasting::FIELDS.map(|field| field.proposed);
+    values[..3].copy_from_slice(&first);
+    values
+}
+
 /// Chaque champ est refusé juste en dehors de ses bornes, et nommé ; accepté sur ses bornes.
 #[test]
 fn ac_p2_t8a_out_of_range_setting_is_named() {
@@ -55,11 +62,12 @@ fn ac_p2_t8a_out_of_range_setting_is_named() {
         }
         assert_eq!(with(field.max + 1), Err(SettingError::OutOfRange(field.name)));
     }
-    let lasting = [168, 45, 90];
+    let lasting = lasting([168, 45, 90]);
     assert_eq!(Lasting::from_values(lasting).unwrap().values(), lasting);
-    assert_eq!(Lasting::from_values([0; 3]).unwrap().values(), [0; 3], "0 : jamais");
+    let never = Lasting::FIELDS.map(|f| if f.never { 0 } else { f.proposed });
+    assert_eq!(Lasting::from_values(never).unwrap().values(), never, "0 : jamais");
     for (i, field) in Lasting::FIELDS.iter().enumerate() {
-        for bad in [1, field.min - 1, field.max + 1] {
+        for bad in [u32::from(field.never), field.min - 1, field.max + 1] {
             let mut values = lasting;
             values[i] = bad;
             assert_eq!(Lasting::from_values(values), Err(SettingError::OutOfRange(field.name)));
@@ -96,11 +104,12 @@ fn ac_p2_t8a_saved_group_replaces_only_itself() -> R {
         sla: SlaPolicy::default(),
         cancel: CancelWindow::parse(7)?,
         retention: Some(RetentionPolicy::from_days(RetentionMode::Count, Some(60), None)?),
+        kept: Kept::default(),
         reminders: Reminders::from_values([1, 30, 30, 1, 24]).unwrap(),
         pauses: Pauses::from_values([2, 0, 0, 0, 9])?,
     };
     assert_eq!(server.everyday().values(), [200, 7, 24, 72, 24, 72, 24, 72, 24, 72]);
-    assert_eq!(server.lasting().values(), [800, 0, 0], "à l'essai, rien n'est supprimé");
+    assert_eq!(server.lasting().values(), lasting([800, 0, 0]), "à l'essai, rien n'est supprimé");
     let day = server.with_everyday(Everyday::from_values(EVERYDAY)?)?;
     assert_eq!((day.everyday().values(), day.lasting()), (EVERYDAY, server.lasting()));
     assert_eq!((day.delays, day.close), (AutoDelays::from_hours(48, 800)?, AutoClose::On));
@@ -111,14 +120,14 @@ fn ac_p2_t8a_saved_group_replaces_only_itself() -> R {
         .with(Priority::High, SlaTargets::from_hours(5, 30)?)
         .with(Priority::Urgent, SlaTargets::from_hours(2, 8)?);
     assert_eq!(day.sla, sla);
-    let kept = server.with_lasting(Lasting::from_values([336, 0, 365])?)?;
-    assert_eq!((kept.everyday(), kept.lasting().values()), (server.everyday(), [336, 0, 365]));
+    let kept = server.with_lasting(Lasting::from_values(lasting([336, 0, 365]))?)?;
+    assert_eq!((kept.everyday(), kept.lasting().values()), (server.everyday(), lasting([336, 0, 365])));
     assert_eq!(kept.delays, AutoDelays::from_hours(200, 336)?);
     // Enregistré depuis l'application : pour de vrai, plus à l'essai.
     assert_eq!(kept.retention, Some(RetentionPolicy::from_days(RetentionMode::Delete, None, Some(365))?));
-    let off = server.with_lasting(Lasting::from_values([0; 3])?)?;
-    assert_eq!((off.close, off.retention, off.lasting().values()), (AutoClose::Off, None, [0; 3]));
-    assert_eq!(off.with_lasting(Lasting::from_values([168, 0, 0])?)?.close, AutoClose::On);
+    let off = server.with_lasting(Lasting::from_values(lasting([0; 3]))?)?;
+    assert_eq!((off.close, off.retention, off.lasting().values()), (AutoClose::Off, None, lasting([0; 3])));
+    assert_eq!(off.with_lasting(Lasting::from_values(lasting([168, 0, 0]))?)?.close, AutoClose::On);
     Ok(())
 }
 
@@ -126,11 +135,11 @@ fn ac_p2_t8a_saved_group_replaces_only_itself() -> R {
 #[test]
 fn ac_p2_t8a_defaults_delete_nothing() {
     let settings = ServiceSettings::default();
-    assert_eq!(settings.lasting().values(), [0; 3]);
+    assert_eq!(settings.lasting().values(), lasting([0; 3]));
     assert_eq!(settings.everyday().values(), [168, 10, 24, 72, 24, 72, 24, 72, 24, 72]);
     assert_eq!(settings.everyday().values(), Everyday::FIELDS.map(|f| f.proposed), "les valeurs conseillées");
-    let lasting = Lasting::from_values(Lasting::FIELDS.map(|f| f.proposed)).unwrap();
-    assert_eq!(lasting.values(), [0, 90, 365]);
+    let proposed = Lasting::from_values(Lasting::FIELDS.map(|f| f.proposed)).unwrap();
+    assert_eq!(proposed.values(), [0, 90, 365, 90, 24, 36, 366, 180]);
 }
 
 /// D17 : administrateur et propriétaire ; D20 (ce qui ferme ou supprime pour toujours) : propriétaire seulement.
@@ -176,8 +185,7 @@ fn ac_p2_t40_bounds_and_default() {
     let start = Reminders::default();
     assert_eq!(start.values(), [4, 182, 182, 14, 0]);
     assert_eq!(ServiceSettings::default().reminders, start);
-    assert_eq!(ServiceSettings::default().lasting().values(), [0; 3], "aucune fermeture sans réglage");
-    assert_eq!(Lasting::FIELDS.map(|f| f.proposed), [0, 90, 365], "fermeture : jamais, la valeur conseillée");
+    assert_eq!(ServiceSettings::default().lasting().values(), lasting([0; 3]), "aucune fermeture sans réglage");
     let bounds = Reminders::FIELDS.map(|f| (f.min, f.max, f.never));
     assert_eq!(bounds, [(1, 168, false), (30, 1_096, true), (30, 1_096, true), (1, 366, false), (24, 8_760, true)]);
     for (i, field) in Reminders::FIELDS.iter().enumerate() {
@@ -206,4 +214,32 @@ fn ac_p2_t40_bounds_and_default() {
     assert_eq!(set.translations_late(now), Some(at(1_997 * DAY + 7)));
     let never = Reminders::from_values([1, 0, 0, 1, 0]).unwrap();
     assert_eq!((never.articles_due(now), never.answers_due(now)), (None, None));
+}
+
+/// P2-T40b : chaque durée a ses bornes, et sa valeur d'avant tant que rien n'est enregistré ; un mois n'efface jamais avant l'heure.
+#[test]
+fn ac_p2_t40_kept_bounds_and_default() -> R {
+    let bounds = |name: &str| {
+        let f = Lasting::FIELDS.iter().find(|f| f.name == name).unwrap();
+        (f.min, f.max, f.never)
+    };
+    assert_eq!(bounds("received_file_days"), (30, 3_650, true));
+    for name in ["bot_report_days", "article_feedback_days"] {
+        assert_eq!(bounds(name), (30, 3_650, false), "{name}");
+    }
+    for name in ["bot_list_email_months", "bot_list_settled_months"] {
+        assert_eq!(bounds(name), (1, 120, false), "{name}");
+    }
+    let days = |keep: std::time::Duration| keep.as_secs() / 86_400;
+    let read = |kept: Kept| {
+        let [email, settled] = [kept.list_email(), kept.list_settled()].map(days);
+        (kept.received_file_days(), email, settled, days(kept.report()), days(kept.feedback()))
+    };
+    assert_eq!(read(Kept::default()), (90, 731, 1_096, 366, 180), "les durées d'avant le réglage");
+    let set = Lasting::from_values([0, 0, 0, 30, 1, 12, 31, 32])?;
+    assert_eq!(read(set.kept()), (30, 31, 366, 31, 32));
+    let settings = ServiceSettings::default().with_lasting(set)?;
+    assert_eq!((settings.kept, settings.lasting()), (set.kept(), set));
+    assert!(std::time::Duration::from_hours(u64::from(limits::KEPT_MIN_DAYS) * 24) >= limits::BOT_REPORT_ANSWER_SHOWN);
+    Ok(())
 }

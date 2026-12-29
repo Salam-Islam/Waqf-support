@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use domain::contact_form::ContactMessage;
 use domain::inbox::InboxView;
+use domain::service_settings::Kept;
 use domain::sla::SlaPolicy;
 use domain::tracking::TrackingToken;
 use domain::{AgentId, ConversationNumber, Timestamp, limits};
@@ -165,8 +166,8 @@ async fn ac_p3_t3_link_lives_ninety_days_after_last_exchange() -> TestResult {
     assert!(read(&pool, &token(1), after(end - US)?).await?.is_some());
     assert!(read(&pool, &token(1), after(end)?).await?.is_none());
     let keep = limits::ACCESS_TRACE_KEEP;
-    assert_eq!(store::access_purge::purge(&pool, after(end + keep)?).await?, 0);
-    assert_eq!(store::access_purge::purge(&pool, after(end + keep + US)?).await?, 1);
+    assert_eq!(store::access_purge::purge(&pool, Kept::default(), after(end + keep)?).await?, 0);
+    assert_eq!(store::access_purge::purge(&pool, Kept::default(), after(end + keep + US)?).await?, 1);
     for (n, change) in [
         (2, "UPDATE conversations SET status = 'spam', status_by_kind = 'system'"),
         (3, "UPDATE tracking_tokens SET revoked_at = created_at"),

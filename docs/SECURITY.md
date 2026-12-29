@@ -207,7 +207,7 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
   de plus réservées à l'aperçu de l'équipe, chacune en 30 s au plus ; 2 recherches à la fois, 100 caractères et 20 réponses au plus ; accueil,
   collections et plan du site gardés 10 s en mémoire ; 2 rendus à la
   fois. Au-delà : 429 ou 503, avec `Retry-After`.
-- Avis (P4-T2c) : corps de 8 Kio, 10 par heure et par IP hachée, 100 par réseau ; 100 000 avis et 180 jours au plus ; commentaire jamais au journal.
+- Avis (P4-T2c) : corps de 8 Kio, 10 par heure et par IP hachée, 100 par réseau ; 100 000 avis au plus, 180 jours sans réglage (§7) ; commentaire jamais au journal.
 - Fichier du bot importé (P5-T3f, `POST /bot/import`) : droit D22 vérifié avant de lire le corps, clé d'accès pour l'empreinte des octets reçus ; 4 Mio au plus, mêmes places et mêmes délais que les fichiers d'une réponse ; refus en bloc, sans valeur du fichier dans la réponse ni le journal.
 - Image envoyée par l'éditeur d'article (P4-T1f3b, `POST /kb/images`) : droit D13 ou, pour le bot, D10 (P5-T15f), session vérifiée avant de lire le corps ; type jugé par les octets,
   ni nom ni type du fichier reçus ; 10 Mio au plus, 3 envois à la fois avec les fichiers des réponses ; seule la copie PNG reconstruite par `render`
@@ -252,7 +252,10 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
 |---|---|---|
 | Email brut (.eml) | 90 jours | Suppression du blob (le texte reste dans la conversation) |
 | Conversations et messages | 24 mois après la clôture | Anonymisation (contact effacé, textes remplacés par un résumé sans donnée personnelle ou supprimés) |
-| Pièces jointes | 12 mois après la clôture | Suppression |
+| Pièces jointes reçues | 90 jours après la réception (réglable, P2-T40b) | Suppression du contenu ; le nom et la taille restent |
+| Fichiers envoyés | 12 mois après la clôture (réglable, P2-T8a) | Suppression du contenu ; le nom et la taille restent |
+| Idée envoyée par le bot vers une liste | email : 24 mois après l'envoi ; l'idée : 36 mois après qu'elle est faite ou écartée (réglables, P2-T40b) | Suppression |
+| Signalement du bot traité, avis sur un article | 366 jours, 180 jours (réglables, P2-T40b) | Suppression |
 | `ai_runs` (sorties masquées) | 12 mois | Suppression |
 | Journaux techniques | 30 jours | Rotation |
 | Traces d'accès en base : sessions finies, invitations expirées (utilisées ou non) | 30 jours après leur fin (`ACCESS_TRACE_KEEP`) | Suppression, un passage par heure (`jobs::access_purge`) ; la session vue le plus récemment de chaque compte reste, pour la revue des accès (G12) |
