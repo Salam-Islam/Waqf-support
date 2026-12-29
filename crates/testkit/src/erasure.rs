@@ -111,6 +111,12 @@ pub fn import_capability() -> domain::authz::CanImportEverything {
     domain::authz::CanImportEverything::for_server_command()
 }
 
+/// La capacité de la commande du serveur `app articles-import` (P4-T3a), au nom de ce compte, pour les tests de l'import.
+#[must_use]
+pub fn content_capability(agent: domain::AgentId) -> domain::authz::CanImportContent {
+    domain::authz::CanImportContent::for_server_command(agent)
+}
+
 /// La capacité de la tâche `effacement`, pour les tests de `store`.
 #[must_use]
 pub fn replay_capability() -> domain::authz::CanErasePerson {

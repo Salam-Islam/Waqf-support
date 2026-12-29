@@ -516,6 +516,40 @@ async fn import_all(config: &Config, dir: &Path) -> Result<String> {
     ))
 }
 
+/// Articles d'un ancien outil (P4-T3a) : `articles.json` et `images/` dans `dir`, repris en brouillon au nom du compte
+/// `email`. Rend le rapport, et s'il ne reste rien de refusé.
+async fn articles_import(config: &Config, email: &str, dir: &Path) -> Result<(String, bool)> {
+    let email = EmailAddress::parse(email).context("adresse email invalide")?;
+    let json = read_bounded(&dir.join("articles.json"), limits::HELP_IMPORT_MAX_BYTES)
+        .context("articles.json absent ou illisible dans le dossier")?;
+    let file = kb::help_import::read(&json).context("articles.json refusé, rien n'est repris")?;
+    let now = Timestamp::from_unix_micros(i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros())?)?;
+    let mut conn = PgConnection::connect_with(&database_options(config, "db_password")?)
+        .await
+        .context("connexion à la base impossible")?;
+    let agent =
+        store::help_import::account(&mut conn, &email).await?.context("aucun compte actif avec cette adresse")?;
+    let cap = domain::authz::CanImportContent::for_server_command(agent);
+    let images = dir.join("images");
+    let image = |name: &domain::import_key::ImportKey| {
+        read_bounded(&images.join(name.as_str()), limits::ARTICLE_IMAGE_MAX_BYTES).ok()
+    };
+    let (report, done) = store::help_import::import(&mut conn, &cap, &file, image, now).await;
+    tracing::info!(imported = report.imported(), refused = report.refused(), "articles repris");
+    if let Err(error) = &done {
+        tracing::error!(%error, "import arrêté : ce qui est déjà repris le reste, relancer reprend la suite");
+    }
+    Ok((report.to_string(), done.is_ok() && report.refused() == 0))
+}
+
+/// Un fichier ordinaire (jamais un lien) ; un octet de plus que `max` : trop gros, à l'appelant de le refuser.
+fn read_bounded(path: &Path, max: usize) -> Result<Vec<u8>> {
+    anyhow::ensure!(std::fs::symlink_metadata(path)?.is_file(), "pas un fichier");
+    let mut content = Vec::new();
+    std::fs::File::open(path)?.take(u64::try_from(max)?.saturating_add(1)).read_to_end(&mut content)?;
+    Ok(content)
+}
+
 /// Au démarrage : rôle superutilisateur ou propriétaire refusé. Base injoignable : on démarre quand même, `/readyz`
 /// répond 503 tant qu'elle ne l'est pas, et le pool de l'application revérifie le rôle à chaque nouvelle connexion.
 async fn check_role_at_startup(options: PgConnectOptions) -> Result<()> {
@@ -1328,6 +1362,7 @@ const USAGE: &str = "usage : app [config.toml] | app bootstrap-admin --email <ad
                      | app migrate [--bootstrap <superutilisateur>] [config.toml] \
                      | app contact-export --contact <identifiant>|--email <adresse ou -> --out <dossier> [config.toml] \
                      | app import-all --from <dossier> [config.toml] \
+                     | app articles-import --email <adresse> --from <dossier> [config.toml] \
                      | app images-retry [config.toml] \
                      | app audit-check <ligne> <empreinte> [config.toml] \
                      | app bot-first-version --languages <fr,ar,…> --digest <empreinte relue> [config.toml]";
@@ -1343,6 +1378,7 @@ enum Command {
     /// Sans contact : l'adresse se lit sur l'entrée standard.
     ContactExport(Option<Who>, PathBuf),
     ImportAll(PathBuf),
+    ArticlesImport(String, PathBuf),
     Migrate,
     MigrateBootstrap(String),
     AuditCheck(store::audit_anchor::Head),
@@ -1397,6 +1433,12 @@ fn parse_args(args: &[String]) -> Result<(Command, PathBuf)> {
         [command, rest @ ..] if command == "import-all" => match rest {
             [flag, dir, rest @ ..] if flag == "--from" && !dir.starts_with('-') => {
                 (Command::ImportAll(PathBuf::from(dir)), rest)
+            }
+            _ => anyhow::bail!(USAGE),
+        },
+        [command, rest @ ..] if command == "articles-import" => match rest {
+            [flag, email, from, dir, rest @ ..] if flag == "--email" && from == "--from" && !dir.starts_with('-') => {
+                (Command::ArticlesImport(email.clone(), PathBuf::from(dir)), rest)
             }
             _ => anyhow::bail!(USAGE),
         },
@@ -1600,6 +1642,12 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
             let line = import_all(&config, dir).await?;
             writeln!(std::io::stdout(), "{line}").context("résultat non affiché")?;
             return Ok(ExitCode::SUCCESS);
+        }
+        Command::ArticlesImport(ref email, ref dir) => {
+            logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
+            let (report, whole) = articles_import(&config, email, dir).await?;
+            writeln!(std::io::stdout(), "{report}").context("rapport non affiché")?;
+            return Ok(if whole { ExitCode::SUCCESS } else { ExitCode::FAILURE });
         }
         Command::Migrate => {
             logs.finish().with(log_filter(level)).init();
@@ -3151,6 +3199,36 @@ mod tests {
             let refused = super::owner_change(&config, "pas-une-adresse", add).await.err().map(|e| e.to_string());
             assert_eq!(refused.as_deref(), Some("adresse email invalide"));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p4_t3_articles_import_command_line() -> anyhow::Result<()> {
+        let line = ["articles-import", "--email", "a@example.org", "--from", "/imports/e"];
+        let wanted = || Command::ArticlesImport("a@example.org".into(), "/imports/e".into());
+        assert_eq!(parse_args(&args(&line))?, (wanted(), "config.toml".into()));
+        assert_eq!(parse_args(&args(&[&line[..], &["c.toml"]].concat()))?, (wanted(), "c.toml".into()));
+        for bad in [
+            &line[..1],
+            &line[..3],
+            &line[..4],
+            &["articles-import", "--mail", "a@example.org", "--from", "/imports/e"],
+            &["articles-import", "--email", "a@example.org", "--out", "/imports/e"],
+            &["articles-import", "--email", "a@example.org", "--from", "--force"],
+        ] {
+            assert!(parse_args(&args(bad)).is_err(), "{bad:?}");
+        }
+        Ok(())
+    }
+
+    /// Un octet de trop est rendu, à l'appelant de refuser ; un dossier n'est pas un fichier.
+    #[test]
+    fn ac_p4_t3_import_files_read_within_bounds() -> anyhow::Result<()> {
+        let path = std::env::temp_dir().join(format!("waqf-borne-{}", std::process::id()));
+        std::fs::write(&path, [7; 5])?;
+        assert_eq!((super::read_bounded(&path, 5)?.len(), super::read_bounded(&path, 3)?.len()), (5, 4));
+        assert!(super::read_bounded(&std::env::temp_dir(), 5).is_err());
+        std::fs::remove_file(&path)?;
         Ok(())
     }
 

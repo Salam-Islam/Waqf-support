@@ -320,9 +320,12 @@ fn ac_p2_t8b_export_app_keeps_other_clippy_bans() -> TestResult {
     };
     let kept = bans("crates/app/clippy.toml")?;
     let lifted: Vec<String> = bans("clippy.toml")?.into_iter().filter(|ban| !kept.contains(ban)).collect();
-    let [export, import] = lifted.as_slice() else { return Err(format!("deux levées attendues : {lifted:?}").into()) };
+    let [export, import, content] = lifted.as_slice() else {
+        return Err(format!("trois levées attendues : {lifted:?}").into());
+    };
     assert!(export.contains("CanExportPerson::for_server_command"), "{export}");
     assert!(import.contains("CanImportEverything::for_server_command"), "{import}");
+    assert!(content.contains("CanImportContent::for_server_command"), "{content}");
     Ok(())
 }
 

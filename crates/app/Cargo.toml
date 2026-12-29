@@ -16,6 +16,8 @@ axum = { version = "0.8.9", default-features = false, features = ["http1", "toki
 domain = { path = "../domain", version = "0.0.0" }
 # Relève des boîtes mail (`jobs::reception`) et sa source IMAP (`mail`, P1-T1d).
 jobs = { path = "../jobs", version = "0.0.0" }
+# Fichier des articles repris d'un ancien outil (P4-T3a).
+kb = { path = "../kb", version = "0.0.0" }
 mail = { path = "../mail", version = "0.0.0" }
 serde = { version = "1.0.228", features = ["derive"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres"] }

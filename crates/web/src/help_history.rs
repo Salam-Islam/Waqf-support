@@ -211,7 +211,7 @@ fn side(published: Published) -> Side {
 
 fn working_copy(article: &Article) -> Side {
     let source = match article.link {
-        Link::Original => None,
+        Link::Original | Link::Pending { .. } => None,
         Link::Translation { source, .. } => Some(source),
     };
     Side { text: article.text.clone(), info: article.info.clone(), source }

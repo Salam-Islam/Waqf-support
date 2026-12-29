@@ -3,7 +3,7 @@
 <p role="alert" class="form-error">{{ tr.msg("kb-languages-unreadable") }}</p>
 {%- endif %}
 {%- if let Some(l) = beside.languages %}
-{%- if !l.others.is_empty() || !l.missing.is_empty() || l.publish_first %}
+{%- if !l.others.is_empty() || !l.missing.is_empty() || l.publish_first.is_some() %}
 <section id="kb-languages" aria-labelledby="kb-languages-title">
 <h2 id="kb-languages-title">{{ tr.msg("kb-languages") }}</h2>
 {%- if !l.others.is_empty() %}
@@ -13,8 +13,8 @@
 {%- endfor %}
 </ul>
 {%- endif %}
-{%- if l.publish_first %}
-<p class="hint">{{ tr.msg("kb-translate-first") }}</p>
+{%- if let Some(first) = l.publish_first %}
+<p class="hint">{{ tr.msg(first) }}</p>
 {%- else if !l.missing.is_empty() %}
 <form method="get" action="/kb/{{ l.original }}/translate" class="gestes-article">
 <label>{{ tr.msg("kb-translate-into") }} <select name="lang">

@@ -30,8 +30,8 @@
 <div id="kb-message" role="status"></div>
 {% include "help_buttons.html" %}
 {%- if let Some(o) = beside.original %}
-{%- if o.follows.is_some() %}
-<p class="hint" id="kb-up-to-date-help">{{ tr.msg("kb-up-to-date-help") }}</p>
+{%- if let Some(help) = o.help %}
+<p class="hint" id="kb-up-to-date-help">{{ tr.msg(help) }}</p>
 <p><button type="button" class="btn-2" aria-describedby="kb-up-to-date-help" hx-post="/kb/{{ a.id }}/step/up-to-date" hx-include="#kb-info [name]" hx-vals='{"original_version":"{{ o.number }}"}' hx-target="#kb-message" hx-swap="innerHTML" hx-sync="this:drop">{{ tr.msg("kb-step-up-to-date") }}</button></p>
 {%- endif %}
 {%- endif %}
