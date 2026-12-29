@@ -1,20 +1,24 @@
 // Service worker de l'outil (P2-T12c), servi à `/sw.js`. Il garde la page « pas de connexion » et ses feuilles de style, rien
 // d'autre : une page de l'outil, une réponse ou un fichier reçu ne sont jamais mis en cache, et un envoi (POST) ne passe pas par
 // lui. Le réseau répond toujours le premier : après une livraison, rien d'ancien n'est montré.
-// CE FICHIER NE DÉPEND NI DE LA LANGUE NI DE LA LIVRAISON : quand il change, Chrome remplace le service worker pendant l'ouverture
-// d'une page, et cette page peut rester bloquée (reproduit le 29 déc. 2026, un retour sur quatorze environ). Ce qu'il garde se met à
-// jour seul (`refresh`). `skipWaiting` : s'il change un jour, il est remplacé tout de suite, pas à l'ouverture suivante.
+// CE FICHIER NE DÉPEND NI DE LA LANGUE NI DE LA LIVRAISON, et le modifier est à éviter : Chrome remplace alors le service worker, et
+// une page qui s'ouvre à ce moment peut rester bloquée jusqu'à ce qu'on la rouvre (reproduit le 29 déc. 2026). Ce qu'il garde se
+// met à jour seul (`refresh`). `skipWaiting` rend ce cas bien plus rare, sans l'exclure : 2 fois en 560 retours.
 const OFFLINE = "/offline";
 const CACHE = "waqf-hors-ligne";
 let checked = false; // une vérification par démarrage : le navigateur arrête un service worker inactif après 30 s environ
 const kept = (path) => caches.match(path, { cacheName: CACHE });
-// Tout ou rien : pendant une livraison, un fichier d'une autre version fait échouer `addAll`, et ce qui était gardé reste.
+// Les feuilles d'abord, vérifiées par l'empreinte que la page donne, la page ensuite : pendant une livraison, un fichier d'une
+// autre version ou une erreur arrête tout avant que la page gardée change.
 async function refresh() {
-  const page = await (await fetch(OFFLINE)).text();
+  const got = await fetch(OFFLINE);
+  if (!got.ok) throw new Error(`${OFFLINE} : ${got.status}`);
+  const page = await got.clone().text();
   if (page === (await (await kept(OFFLINE))?.text())) return;
   const styles = page.matchAll(/href="(\/static\/[^"]+\.css)" integrity="([^"]+)"/g);
   const cache = await caches.open(CACHE);
-  await cache.addAll([OFFLINE, ...Array.from(styles, ([, path, integrity]) => new Request(path, { integrity }))]);
+  await cache.addAll(Array.from(styles, ([, path, integrity]) => new Request(path, { integrity })));
+  await cache.put(OFFLINE, got);
 }
 addEventListener("install", (event) => {
   skipWaiting();

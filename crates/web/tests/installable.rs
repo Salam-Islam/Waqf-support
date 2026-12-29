@@ -93,9 +93,9 @@ async fn ac_p2_t12_pages_announce_the_manifest() -> R {
 }
 
 /// Le service worker garde `/offline` et les feuilles de style que cette page nomme, lues comme il les lit : deux fichiers de
-/// `/static/`, chacun avec l'empreinte du fichier servi. Une page de l'outil n'y est jamais.
+/// `/static/`, chacun avec l'empreinte du fichier servi. Ce qu'il garde vraiment : `ac_p2_t12_nothing_read_is_kept_on_the_phone_e2e`.
 #[tokio::test]
-async fn ac_p2_t12_service_worker_caches_static_only() -> R {
+async fn ac_p2_t12_offline_page_names_its_styles() -> R {
     let (headers, script) = text("/sw.js", "").await?;
     assert_eq!(headers[header::CONTENT_TYPE], "text/javascript; charset=utf-8");
     assert_eq!(headers[header::CACHE_CONTROL], "no-cache");

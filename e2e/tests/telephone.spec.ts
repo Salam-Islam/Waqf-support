@@ -84,19 +84,60 @@ test("ac_p2_t12_offline_page_follows_the_language_e2e", async ({ browser }) => {
   await context.close();
 });
 
-// Serveur en cours de mise à jour : le relais devant l'outil répond 502 à sa place, et la page le dit pareil.
-test("ac_p2_t12_stopped_server_shows_the_offline_page_e2e", async ({ page, baseURL }) => {
-  let stopped = false;
+/// Relais devant l'outil, comme Caddy : `change` rend le corps à servir, ou `null` pour un 502.
+async function relayTo(baseURL: string | undefined, change: (path: string, body: Buffer) => Buffer | string | null) {
   const relay = http.createServer((asked, answer) => {
-    if (stopped) return void answer.writeHead(502).end();
-    http.get(new URL(asked.url ?? "/", baseURL), { headers: asked.headers }, (got) => {
-      answer.writeHead(got.statusCode ?? 500, got.headers);
-      got.pipe(answer);
+    const path = asked.url ?? "/";
+    http.get(new URL(path, baseURL), { headers: asked.headers }, async (got) => {
+      const body = change(path, Buffer.concat(await got.toArray()));
+      if (body === null) return void answer.writeHead(502).end();
+      const { "content-length": _, "transfer-encoding": __, ...headers } = got.headers;
+      answer.writeHead(got.statusCode ?? 500, headers).end(body);
     });
   });
   await new Promise<void>((ready) => relay.listen(0, "localhost", ready));
+  return { relay, address: `http://localhost:${(relay.address() as AddressInfo).port}` };
+}
+
+// Pendant une livraison, la page « pas de connexion » et ses feuilles de style peuvent venir de deux versions : l'appareil garde
+// alors l'ancienne page entière, puis prend la nouvelle à la page suivante.
+test("ac_p2_t12_delivery_never_mixes_two_versions_e2e", async ({ page, baseURL }) => {
+  let state: "before" | "down" | "half" | "after" = "before";
+  let asked = 0;
+  const { relay, address } = await relayTo(baseURL, (path, body) => {
+    if (path !== "/offline" || state === "before") return body;
+    asked += 1;
+    if (state === "down") return null;
+    const next = `${body}<!-- version suivante -->`;
+    return state === "half" ? next.replace(/sha384-..../g, "sha384-AAAA") : next;
+  });
+  const offline = () => page.evaluate(async () => (await caches.match("/offline"))?.text());
   try {
-    await page.goto(`http://localhost:${(relay.address() as AddressInfo).port}/login`);
+    await page.goto(`${address}/login`);
+    await page.evaluate(keptPaths);
+    const first = await offline();
+    for (state of ["down", "half"] as const) {
+      asked = 0;
+      await page.goto(`${address}/login`);
+      await expect.poll(() => asked, state).toBeGreaterThan(0);
+      await page.waitForTimeout(300); // le temps d'écrire à tort, s'il le faisait
+      expect(await offline(), state).toBe(first);
+    }
+    state = "after";
+    await page.goto(`${address}/login`);
+    await expect.poll(offline).toContain("version suivante");
+  } finally {
+    relay.closeAllConnections();
+    relay.close();
+  }
+});
+
+// Serveur en cours de mise à jour : le relais devant l'outil répond 502 à sa place, et la page le dit pareil.
+test("ac_p2_t12_stopped_server_shows_the_offline_page_e2e", async ({ page, baseURL }) => {
+  let stopped = false;
+  const { relay, address } = await relayTo(baseURL, (_path, body) => (stopped ? null : body));
+  try {
+    await page.goto(`${address}/login`);
     await page.evaluate(keptPaths);
     stopped = true;
     await page.reload();
