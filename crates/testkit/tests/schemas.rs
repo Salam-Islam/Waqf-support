@@ -2,7 +2,8 @@
 //! que le dépôt. Crates : arêtes = dépendances internes des `Cargo.toml`. Services : ceux de la pile de staging.
 //! Tâches : celles que lance `crates/app/src/main.rs`. Tables : celles que créent les migrations. Un écart, dans un
 //! sens ou dans l'autre, fait échouer le test. Les planches (`docs/schemas/*.svg`) portent les noms des services, de
-//! leurs réseaux et des tâches de la CI en attributs `data-…`, comparés de même.
+//! leurs réseaux et des tâches de la CI en attributs `data-…`, comparés de même
+//! et relus dans le texte affiché.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -66,6 +67,11 @@ fn is_name(text: &str) -> bool {
     !text.is_empty() && text.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
+/// Nom d'un service ou d'une tâche de CI : le tiret y est admis.
+fn is_key(text: &str) -> bool {
+    !text.is_empty() && text.split('-').all(is_name)
+}
+
 fn crate_names() -> Result<BTreeSet<String>, Box<dyn Error>> {
     let mut names = BTreeSet::new();
     for entry in fs::read_dir(root().join("crates"))? {
@@ -127,29 +133,47 @@ fn attributes(svg: &str, name: &str) -> Vec<String> {
     svg.split(&opening).skip(1).map(|part| part.split('"').next().unwrap_or_default().to_owned()).collect()
 }
 
-/// Services de `compose.yaml` et leurs réseaux (aucun pour `network_mode: none`).
-fn compose_services(compose: &str) -> BTreeMap<String, BTreeSet<String>> {
+/// Textes affichés dans la case qui porte `attribute` : ceux qui la suivent, jusqu'à la forme suivante.
+fn box_texts(svg: &str, attribute: &str) -> Vec<String> {
+    let Some((_, after)) = svg.split_once(attribute) else { return Vec::new() };
+    after
+        .lines()
+        .skip(1)
+        .map_while(|line| line.trim().strip_prefix("<text "))
+        .filter_map(|line| line.split_once('>').and_then(|(_, text)| text.strip_suffix("</text>")))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Services de `compose.yaml` et leurs réseaux (aucun pour `network_mode: none`). Une liste de réseaux écrite autrement
+/// que `[a, b]` est refusée : elle serait lue comme vide.
+fn compose_services(compose: &str) -> Result<BTreeMap<String, BTreeSet<String>>, Box<dyn Error>> {
     let mut services: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let (mut inside, mut current) = (false, String::new());
     for line in compose.lines() {
         if !line.starts_with(' ') && !line.starts_with('#') && !line.is_empty() {
             inside = line == "services:";
-        } else if !inside {
-        } else if let Some(name) = line.strip_prefix("  ").and_then(|l| l.strip_suffix(':'))
-            && is_name(name)
+        }
+        if !inside {
+            continue;
+        }
+        if let Some(name) = line.strip_prefix("  ").and_then(|l| l.strip_suffix(':'))
+            && is_key(name)
         {
             name.clone_into(&mut current);
             services.insert(current.clone(), BTreeSet::new());
-        } else if let Some(list) = line.strip_prefix("    networks: [").and_then(|l| l.strip_suffix(']')) {
+        } else if let Some(value) = line.strip_prefix("    networks:") {
+            let list = value.strip_prefix(" [").and_then(|l| l.strip_suffix(']'));
+            let list = list.ok_or(format!("compose.yaml : réseaux de `{current}` illisibles pour ce test"))?;
             services.entry(current.clone()).or_default().extend(list.split(", ").map(str::to_owned));
         }
     }
-    services
+    Ok(services)
 }
 
 #[test]
 fn ac_docs_schemas_services_match_staging_compose() -> TestResult {
-    let real = compose_services(&read("deploy/staging/compose.yaml")?);
+    let real = compose_services(&read("deploy/staging/compose.yaml")?)?;
     assert!(real.values().any(|networks| !networks.is_empty()), "aucun réseau lu dans deploy/staging/compose.yaml");
     let svg = read("docs/schemas/deploiement-vm.svg")?;
     let (names, networks) = (attributes(&svg, "data-service"), attributes(&svg, "data-networks"));
@@ -159,6 +183,13 @@ fn ac_docs_schemas_services_match_staging_compose() -> TestResult {
         .zip(networks.iter().map(|list| list.split_whitespace().map(str::to_owned).collect()))
         .collect();
     assert_eq!(drawn, real, "deploiement-vm.svg : services et réseaux dessinés (à gauche), compose.yaml (à droite)");
+    for (name, networks) in &drawn {
+        let texts = box_texts(&svg, &format!("data-service=\"{name}\""));
+        let list: Vec<&str> = networks.iter().map(String::as_str).collect();
+        let expected = if list.is_empty() { "aucun réseau".to_owned() } else { list.join(", ") };
+        assert!(texts.contains(name), "deploiement-vm.svg : nom de `{name}` non affiché dans sa case : {texts:?}");
+        assert!(texts.contains(&expected), "deploiement-vm.svg : `{name}` doit afficher « {expected} » : {texts:?}");
+    }
     Ok(())
 }
 
@@ -169,12 +200,17 @@ fn ac_docs_schemas_jobs_match_ci() -> TestResult {
     let real: BTreeSet<String> = jobs
         .lines()
         .filter_map(|line| line.strip_prefix("  ").and_then(|l| l.strip_suffix(':')))
-        .filter(|name| is_name(name))
+        .filter(|name| is_key(name))
         .map(str::to_owned)
         .collect();
     assert!(!real.is_empty(), "aucune tâche lue dans ci.yml");
-    let drawn: BTreeSet<String> = attributes(&read("docs/schemas/livraison.svg")?, "data-job").into_iter().collect();
+    let svg = read("docs/schemas/livraison.svg")?;
+    let drawn: BTreeSet<String> = attributes(&svg, "data-job").into_iter().collect();
     assert_eq!(drawn, real, "livraison.svg : tâches dessinées (à gauche) et tâches de ci.yml (à droite)");
+    for name in &drawn {
+        let texts = box_texts(&svg, &format!("data-job=\"{name}\""));
+        assert!(texts.iter().any(|text| text.contains(name)), "livraison.svg : `{name}` non affiché : {texts:?}");
+    }
     Ok(())
 }
 
@@ -236,7 +272,7 @@ fn ac_docs_schemas_tasks_match_app_main() -> TestResult {
 }
 
 /// Une planche oubliée dans `docs/schemas/` vieillirait sans que personne la relise ; une adresse fausse laisserait une
-/// image cassée. Aucune planche n'appelle l'extérieur ni n'exécute de script.
+/// image cassée. Aucune planche n'appelle l'extérieur ni ne contient de script.
 #[test]
 fn ac_docs_schemas_boards_shown_and_self_contained() -> TestResult {
     let mut files = BTreeSet::new();
@@ -257,7 +293,7 @@ fn ac_docs_schemas_boards_shown_and_self_contained() -> TestResult {
         let svg = read(&format!("docs/schemas/{file}"))?;
         assert!(svg.contains("<title") && svg.contains("<desc"), "{file} : titre et description exigés");
         assert_eq!(svg.matches("http").count(), 1, "{file} : une seule adresse, celle du format SVG");
-        for refused in ["<script", "<image", "<foreignObject", "@import", "href="] {
+        for refused in ["<script", "<image", "<foreignObject", "@import", "href=", " on"] {
             assert!(!svg.contains(refused), "{file} : {refused} refusé");
         }
     }

@@ -88,8 +88,8 @@
   <text x="1080.0" y="177" class="note" text-anchor="middle">pile complète</text>
   <text x="1080.0" y="194" class="note" text-anchor="middle">essayée</text>
   <path d="M600 234 L600 268" class="lien" marker-end="url(#p)"/>
-  <rect x="609.6" y="241" width="108.8" height="18" class="etiq"/>
-  <text x="664" y="254" class="note" text-anchor="middle">fusion dans main</text>
+  <rect x="614.8" y="241" width="310.4" height="18" class="etiq"/>
+  <text x="770" y="254" class="note" text-anchor="middle">fusion dans main, contrôles rejoués sauf mutants</text>
 
   <!-- 2. Publication -->
   <rect x="28" y="268" width="1144" height="140" rx="12" class="zone" data-job="publish"/>

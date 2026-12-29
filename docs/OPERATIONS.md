@@ -185,7 +185,7 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
   peuvent tenir ensemble les 8 places d'envoi d'images du public (503 pour les autres, le temps qu'ils durent) ; l'équipe garde les siennes. **Éteindre** : à l'écran « Site public » (sans l'écran : voir le formulaire, plus bas) ; un navigateur
   peut garder une page 5 min. Avant de revenir à une image plus ancienne, retirer la ligne (clé inconnue : elle refuserait de démarrer).
 - **Modèle local des brouillons de l'IA** (`[ai]`, P6-T5b2b) : absent par défaut, **à ne pas ajouter sans l'accord du propriétaire**. À la fin de `config.local.toml` :
-  `[ai]`, `url = "http://<service>:<port>/v1"` (la machine ou un service de la pile ; tout autre hôte est refusé au démarrage), `model = "<nom>"`. Le serveur du
+  `[ai]`, `url = "http://<service>:<port>/v1"` (un service de la pile, sur le réseau `internal` ; tout autre hôte est refusé au démarrage, et un modèle posé sur la machine elle-même est injoignable depuis `app`), `model = "<nom>"`. Le serveur du
   modèle doit **refuser** une requête plus longue que son contexte (24 000 jetons au moins), jamais la couper : le début porte les consignes. Même alors, rien n'est lu tant qu'un
   propriétaire n'allume pas l'IA (« Réglages », « Brouillons de l'IA », avec sa clé). **Avant d'ajouter la section** : montrer par un essai que ce serveur refuse une requête trop longue ; s'il la coupe, rien
   ne l'alerterait. **En urgence** (`psql`, rôle `migrator`) : `UPDATE service_settings SET ai_on = false, ai_version = ai_version + 1, privacy_updated_at = now();` (geste absent du journal d'audit : le noter ailleurs) : l'appel en cours est abandonné en quelques secondes (`AI_DRAFT_POLL_INTERVAL`), plus rien ne part au modèle.

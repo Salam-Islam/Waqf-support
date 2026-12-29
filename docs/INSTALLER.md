@@ -43,7 +43,7 @@ ni répartiteur de charge, ni stockage objet : tout est dans la machine.
 
    | Port | Source | Pour quoi |
    |---|---|---|
-   | TCP 22 | **votre adresse seulement** | SSH |
+   | TCP 22 | **votre adresse seulement** | SSH ; si votre adresse change, corrigez cette règle dans la console AWS |
    | TCP 80 | partout | obtenir et renouveler le certificat HTTPS |
    | TCP 443 | partout | l'application |
 
@@ -71,10 +71,11 @@ copie hors de la machine, simple à mettre en place, à compléter par une copie
 | Elastic IP | adresse IP fixe ou réservée ; souvent incluse avec un VPS |
 | compte `admin` | `debian`, un compte choisi, ou seulement `root` (voir ci-dessous) |
 
-Si votre hébergeur ne donne que `root`, créez d'abord votre compte (remplacez `amina`), puis reconnectez-vous avec :
+Si votre hébergeur ne donne que `root`, déposez d'abord votre clé SSH chez lui (sinon la dernière ligne échoue), créez votre compte
+(remplacez `amina`), puis reconnectez-vous avec :
 
 ```sh
-apt install sudo && adduser amina && adduser amina sudo
+apt update && apt install -y sudo && adduser amina && adduser amina sudo
 install -d -m 700 -o amina -g amina /home/amina/.ssh
 install -m 600 -o amina -g amina /root/.ssh/authorized_keys /home/amina/.ssh/authorized_keys
 ```
@@ -146,6 +147,8 @@ Relancer `install.sh` est sans danger : il reprend une installation interrompue 
 - **Le chemin d'une version**, du code au serveur, est dessiné dans [`SCHEMAS.md`](SCHEMAS.md) §11.
 - **Sauvegardes** : une par nuit, sur la même machine. Copiez-les régulièrement ailleurs : si la machine est perdue, elles le sont aussi.
 - **Réglages** : nom de l'organisation, politique de confidentialité, délais et signature se règlent dans l'application, menu « Réglages ».
+- **Chiffres de l'équipe et bot public** : ils demandent en plus un réglage sur le serveur (secret `db_ro_password`, et `bot_source` pour le
+  bot), voir [`OPERATIONS.md`](OPERATIONS.md) §2.
 - **Mises à jour** : pas encore de versions numérotées (P2-T51) ni de mise à jour simple (P2-T52). En attendant, « Livraison du staging en
   une commande » dans [`OPERATIONS.md`](OPERATIONS.md) §2 sauvegarde, met à jour et revient seule en arrière en cas d'échec.
 - Les dossiers et scripts portent encore le nom « staging » : c'est un reste de l'essai, sans effet sur votre installation.

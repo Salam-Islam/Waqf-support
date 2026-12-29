@@ -24,7 +24,7 @@ avec la liste de la section 12.
 | Copie des images | `render`, même image, conteneur sans réseau ni secret | §2, §5 |
 | Fichiers | brut des emails et pièces jointes, sur le disque du serveur | §2 |
 | Extérieur | la boîte mail du support (IMAP et SMTP), et un service d'envoi SMTP séparé s'il est réglé (P2-T38a), rien d'autre | §1 |
-| Pages publiques | formulaire de contact, bot, centre d'aide, page de suivi : dans l'application, éteints au départ, allumés à l'écran | §1, §12 |
+| Pages publiques | formulaire de contact, bot, centre d'aide, page de suivi : dans l'application, éteints au départ ; allumés à l'écran, sauf le bot (`bot_source`, sur le serveur) | §1, §12 |
 | IA | brouillons proposés à l'agent par un modèle local ; facultative, éteinte au départ | §1, §4 |
 | Personnes | quatre rôles emboîtés, huit droits en plus cochables sur un agent, des capacités typées | §13 |
 
@@ -34,13 +34,13 @@ registre des emails reçus en est une autre, et les fichiers sont sur disque.
 ![Vue d'ensemble : l'équipe et les visiteurs passent par Caddy vers les pages web ; la boîte mail est relevée par les tâches de fond à travers un filtre de sortie ; base PostgreSQL, fichiers et service d'images isolé à droite](schemas/vue-ensemble.svg)
 
 Légende commune des planches : bleu, entrée publique ; vert, notre programme ; orange, données ; violet, service isolé ; rouge, barrière ou
-contrôle ; bord en tirets, facultatif, ponctuel ou à faire. Une flèche part de qui ouvre la connexion.
+contrôle ; bord en tirets, facultatif, ponctuel ou à faire. Entre deux programmes, une flèche part de qui ouvre la connexion ; entre deux étapes, elle dit l'ordre.
 
 ## 1. Contexte : qui parle à quoi
 
 Sources : `deploy/staging/compose.yaml`, `crates/web/src/lib.rs` (routes), `crates/mail/src/imap/mod.rs`, `crates/mail/src/smtp.rs`.
 
-La vue d'ensemble ci-dessus montre tout ce qui entre et sort. En détail :
+La vue d'ensemble ci-dessus montre l'essentiel. En détail :
 
 | Qui ouvre la connexion | Vers | Protocole | Pour quoi |
 |---|---|---|---|
@@ -48,13 +48,14 @@ La vue d'ensemble ci-dessus montre tout ce qui entre et sort. En détail :
 | un visiteur | Caddy, puis `app` | HTTPS, TLS 1.3 | formulaire, bot et page de suivi (`/w/v1/…`), centre d'aide (`/{langue}/…`), politique de confidentialité ; sans compte, éteints au départ |
 | `app` | la boîte mail | IMAP chiffré, 993 | relever les emails, marquer lu, contrôler et compléter « Envoyés » |
 | `app` | la boîte mail, ou un service d'envoi séparé | SMTP chiffré, 465 ou 587 | envoyer réponses, accusés et avis à l'équipe |
-| `app` | un modèle d'IA local | HTTP, sur la machine ou dans la pile | préparer un brouillon (données personnelles masquées), si `[ai]` est configurée et l'IA allumée |
+| `app` | un modèle d'IA local | HTTP, réseau `internal` | préparer un brouillon (données personnelles masquées), si `[ai]` est configurée et l'IA allumée ; aucun service de modèle n'est fourni dans la pile, et `app` n'atteint pas la machine elle-même (`waqf-egress.sh`) |
+| Caddy | l'autorité de certification | HTTPS, réseau `edge` | obtenir et renouveler le certificat (non dessiné) |
 | le propriétaire du serveur | la machine | SSH, par clé | installer, livrer, dépanner |
 
 La livraison (registre d'images, signature) est dessinée à part, en §11.
 
-Le serveur n'accepte aucune connexion entrante autre que HTTPS (et SSH pour le propriétaire). Il ne sort vers Internet que pour le
-courrier et le DNS (§2). Deux emails de contrôle partent aussi par la boîte du support quand ils sont activés (§4) : l'email
+Le serveur n'accepte aucune connexion entrante autre que HTTPS, HTTP pour le certificat (et SSH pour le propriétaire). L'application, elle, ne sort vers Internet
+que pour le courrier et le DNS (§2). Deux emails de contrôle partent aussi par la boîte du support quand ils sont activés (§4) : l'email
 canari, que l'outil s'envoie à lui-même, et l'empreinte quotidienne du journal d'audit, vers une adresse hors du serveur. Enfin,
 les annonces d'équipe (rôle changé, compte désactivé, alerte de sécurité d'un compte, alerte du bot) partent vers l'adresse de
 chaque membre concerné, par la même file d'envoi.
@@ -63,7 +64,6 @@ chaque membre concerné, par la même file d'envoi.
 
 Sources : `deploy/staging/compose.yaml`, `Caddyfile`, `waqf-egress.sh`, `backup.sh`, `restore-check.sh`, les unités `waqf-*.timer`, `Dockerfile`.
 
-<!-- schema: services -->
 ![Déploiement sur une machine virtuelle : pare-feu de l'hébergeur, pare-feu de la machine, quatre conteneurs, disque de la machine, boîte mail et registre d'images à l'extérieur](schemas/deploiement-vm.svg)
 
 Le dessin ne montre que les briques et leurs liens. Le dossier porte encore le nom « staging », reste de l'essai (P2-T50d) ; c'est
@@ -138,9 +138,9 @@ flowchart TD
 | `jobs` | Relève, traitement, envoi, copie des images, purge, réveil, canari, empreinte d'audit, surveillance (§4) | via `mail` et `store` |
 | `render` | Décoder puis réencoder une image en PNG, avec sa vignette JPEG ; second binaire de l'image | fichiers du dossier d'échange |
 | `app` | Binaire : configuration, démarrage, tâches, arrêt propre ; commandes `migrate`, `import-all`, `bootstrap-admin`, `owner-add`, `owner-remove`, `agent-reset`, `mailbox-send-mode`, `contact-export`, `bot-first-version`, `audit-check`, `images-retry` | tout |
-| `ai` | Port du modèle d'IA (format compatible OpenAI, ADR 0018), masquage, budget, sommaire des fiches et choix par le modèle (ADR 0029, P6-T2b1), assemblage du contexte (sources entre marqueurs, P6-T2a), contrat de sortie et vérifications (P6-T5a), faux modèle, adaptateur HTTP | réseau (vers le modèle de `[ai]`, sur la machine ou dans la pile, par la tâche `brouillons_ia`) |
+| `ai` | Port du modèle d'IA (format compatible OpenAI, ADR 0018), masquage, budget, sommaire des fiches et choix par le modèle (ADR 0029, P6-T2b1), assemblage du contexte (sources entre marqueurs, P6-T2a), contrat de sortie et vérifications (P6-T5a), faux modèle, adaptateur HTTP | réseau (vers le modèle de `[ai]`, un service de la pile, par la tâche `brouillons_ia`) |
 | `testkit` | Horloge et aléa de test, règles du dépôt vérifiées par des tests | aucun |
-| `kb` | Fichier d'échange du bot (`bot_format`, JSON canonique) ; rendu d'un article en HTML sûr (`article_html`), ses sections pour l'IA (`article_sections`, P6-T2b2) ; reste de la base de connaissances prévu (P4) | aucun |
+| `kb` | Fichier d'échange du bot (`bot_format`, JSON canonique) ; rendu d'un article en HTML sûr (`article_html`), ses sections pour l'IA (`article_sections`, P6-T2b2) | aucun |
 | `sim` | Simulation (P2-T1, de développement seulement, jamais dans `app`) : trait `Repo` (le seul du dépôt) et `MemoryRepo`, qui passe la même batterie de contrat que `PgRepo` (`sim/tests/contract.rs`) ; simulateur à graine `sim::world` (P2-T1b, `just sim SEED=…`) ; rejeu du vrai code de `store` et `jobs` sur PostgreSQL, comparé au modèle (P2-T1c1, `just sim-pg`), et croisé avec un second processus (P2-T1c2) | aucun |
 
 `domain` ne dépend d'aucune crate du dépôt : c'est le cœur fonctionnel, tout le reste est l'enveloppe.
@@ -1289,7 +1289,6 @@ Fonctions qu'elle peut exécuter (`EXECUTE`, retiré à `PUBLIC`) : `audit.audit
 
 ## 11. De la PR au serveur
 
-<!-- schema: jobs -->
 Sources : `.github/workflows/ci.yml`, `deploy/staging/deploy.sh` (appelé par `deploy/staging/release.sh`, P2-T22k).
 
 ![Du code au serveur : contrôles de la CI sur la pull request, publication de l'image signée, puis mise en service avec sauvegarde, test et retour arrière](schemas/livraison.svg)

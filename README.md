@@ -37,9 +37,10 @@ Il est écrit pour être repris par d'autres associations.
   pendant un délai réglable, envoi vérifié et relancé si besoin. On voit quand un collègue lit ou écrit sur la même demande.
 - **Travailler au clavier** : palette de commandes, raccourcis, et une barre où l'on tape un ordre (« je prends »,
   « réponse type Colis perdu »). L'outil prépare le geste, une personne le valide ; cette barre ne passe par aucune IA.
-- **Suivre** : l'écran change en direct ; avis par email, avec heures calmes et résumé quotidien au choix ; chiffres de l'équipe et export.
+- **Suivre** : l'écran change en direct ; avis par email, avec heures calmes et résumé quotidien au choix ; chiffres de l'équipe et
+  export (à activer sur le serveur).
 
-**Pour le public** (éteint au départ, allumé dans les réglages)
+**Pour le public** (éteint au départ ; formulaire et centre d'aide s'allument à l'écran, le bot sur le serveur)
 
 - **Un bouton « Aide »** à poser sur un site : bulletins d'incident, recherche, bot, puis formulaire avec fichiers et page de suivi.
 - **Un bot à boutons**, sans IA : l'équipe le dessine dans un éditeur visuel, l'essaie sur un faux site, le fait relire, le met en

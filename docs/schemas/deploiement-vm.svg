@@ -87,12 +87,14 @@
   <text x="362.0" y="516" class="note" text-anchor="middle">refait les images</text>
   <text x="362.0" y="532" class="note" text-anchor="middle">reçues</text>
   <text x="362.0" y="550" class="code" text-anchor="middle">aucun réseau</text>
-  <rect x="750" y="446" width="152" height="64" rx="8" class="option" data-service="migrate" data-networks="internal"/>
-  <text x="826.0" y="474" class="nom" text-anchor="middle">migrate</text>
-  <text x="826.0" y="492" class="note" text-anchor="middle">schéma de la base</text>
-  <rect x="750" y="528" width="152" height="64" rx="8" class="option" data-service="bootstrap" data-networks="internal"/>
-  <text x="826.0" y="556" class="nom" text-anchor="middle">bootstrap</text>
-  <text x="826.0" y="574" class="note" text-anchor="middle">première fois seulement</text>
+  <rect x="750" y="440" width="152" height="74" rx="8" class="option" data-service="migrate" data-networks="internal"/>
+  <text x="826.0" y="465" class="nom" text-anchor="middle">migrate</text>
+  <text x="826.0" y="482" class="note" text-anchor="middle">schéma de la base</text>
+  <text x="826.0" y="499" class="code" text-anchor="middle">internal</text>
+  <rect x="750" y="524" width="152" height="74" rx="8" class="option" data-service="bootstrap" data-networks="internal"/>
+  <text x="826.0" y="549" class="nom" text-anchor="middle">bootstrap</text>
+  <text x="826.0" y="566" class="note" text-anchor="middle">première fois seulement</text>
+  <text x="826.0" y="583" class="code" text-anchor="middle">internal</text>
   <rect x="750" y="246" width="152" height="64" rx="8" class="controle"/>
   <text x="826.0" y="274" class="nom" text-anchor="middle">Filtre de sortie</text>
   <text x="826.0" y="292" class="note" text-anchor="middle">courrier et DNS</text>
@@ -114,7 +116,7 @@
   <path d="M688 278 L750 278" class="lien" marker-end="url(#p)"/>
   <path d="M750 478 L688 478" class="lien pointille" marker-end="url(#p)"/>
   <path d="M750 560 L688 560" class="lien pointille" marker-end="url(#p)"/>
-  <path d="M826 414 L826 446" class="lien" marker-end="url(#p)"/>
+  <path d="M826 414 L826 440" class="lien" marker-end="url(#p)"/>
 
   <!-- Disque de la machine -->
   <rect x="266" y="634" width="670" height="160" rx="10" class="zone2"/>
@@ -153,9 +155,10 @@
   <rect x="202" y="163" width="20" height="18" class="etiq"/>
   <text x="212" y="176" class="note" text-anchor="middle">22</text>
   <path d="M192 310 L282 310" class="lien" marker-end="url(#p)"/>
-  <rect x="199" y="301" width="26" height="18" class="etiq"/>
-  <text x="212" y="314" class="note" text-anchor="middle">443</text>
-  <path d="M110 460 L110 350" class="lien pointille" marker-end="url(#p)"/>
+  <rect x="199" y="293.5" width="26" height="33" class="etiq"/>
+  <text x="212" y="306.5" class="note" text-anchor="middle">80</text>
+  <text x="212" y="321.5" class="note" text-anchor="middle">443</text>
+  <path d="M110 350 L110 460" class="lien pointille" marker-end="url(#p)"/>
   <rect x="55.6" y="396" width="108.8" height="18" class="etiq"/>
   <text x="110" y="409" class="note" text-anchor="middle">trouve l'adresse</text>
 
@@ -173,7 +176,7 @@
   <text x="1092.0" y="728" class="note" text-anchor="middle">à faire vous-même</text>
   <text x="1092.0" y="745" class="note" text-anchor="middle">tant qu'elle n'existe pas</text>
   <path d="M902 278 L1010 278" class="lien" marker-end="url(#p)"/>
-  <path d="M1010 378 L902 378" class="lien" marker-end="url(#p)"/>
+  <path d="M902 378 L1010 378" class="lien" marker-end="url(#p)"/>
   <rect x="915" y="361.5" width="42" height="33" class="etiq"/>
   <text x="936" y="374.5" class="note" text-anchor="middle">image</text>
   <text x="936" y="389.5" class="note" text-anchor="middle">signée</text>

@@ -133,8 +133,8 @@
   <text x="1054.0" y="236" class="note" text-anchor="middle">aucun réseau</text>
   <path d="M956 293 a98.0 9 0 0 1 196 0 v78 a98.0 9 0 0 1 -196 0 z M956 293 a98.0 9 0 0 0 196 0" class="donnees"/>
   <text x="1054.0" y="328" class="nom" text-anchor="middle">Fichiers sur disque</text>
-  <text x="1054.0" y="345" class="note" text-anchor="middle">emails d'origine, pièces jointes</text>
-  <text x="1054.0" y="362" class="note" text-anchor="middle">sauvegardes</text>
+  <text x="1054.0" y="345" class="note" text-anchor="middle">emails d'origine</text>
+  <text x="1054.0" y="362" class="note" text-anchor="middle">et pièces jointes</text>
   <rect x="956" y="404" width="196" height="88" rx="8" class="isole"/>
   <text x="1054.0" y="436" class="nom" text-anchor="middle">render</text>
   <text x="1054.0" y="453" class="note" text-anchor="middle">refait chaque image reçue</text>
