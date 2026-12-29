@@ -10,7 +10,7 @@ use std::ops::Range;
 use domain::article::{ArticleBody, ArticleError, ArticleSlug, ArticleText, ArticleTitle};
 use domain::import_key::ImportKey;
 use domain::{Locale, limits};
-use pulldown_cmark::{Event, Parser, Tag};
+use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -212,31 +212,58 @@ pub enum Local {
 }
 
 /// Les liens locaux d'un texte, dans son ordre, et où leur adresse est écrite. Lus par l'analyse Markdown : le même texte
-/// dans un bloc de code n'est pas un lien. Refusé (`Link`) si l'adresse ne s'y lit pas telle quelle (lien par référence,
-/// nom inconnu) : un lien ne se perd pas en silence. Un texte trop imbriqué est refusé avant toute lecture.
+/// dans du code n'est pas un lien. Refusé (`Link`) si l'adresse ne s'y lit pas telle quelle (lien par référence, nom
+/// inconnu, autre chemin) ou si le lien est écrit d'une façon que l'analyse ne reconnaît pas (HTML, espace dans le nom) :
+/// un lien ne se perd pas en silence. Un texte trop imbriqué est refusé avant toute lecture.
 pub fn local_links(body: &ArticleBody) -> Result<Vec<(Range<usize>, Local)>, Fault> {
     let text = body.as_str();
     if too_deep(text) {
         return Err(Fault::Link);
     }
     let mut found = Vec::new();
+    // Ce qui s'affichera comme du texte, hors du code.
+    let (mut plain, mut code) = (String::new(), false);
     for (event, range) in Parser::new(text).into_offset_iter() {
-        let (url, image) = match event {
-            Event::Start(Tag::Image { dest_url, .. }) => (dest_url, true),
-            Event::Start(Tag::Link { dest_url, .. }) => (dest_url, false),
-            _ => continue,
+        let (url, title, image) = match event {
+            Event::Start(Tag::Image { dest_url, title, .. }) => (dest_url, title, true),
+            Event::Start(Tag::Link { dest_url, title, .. }) => (dest_url, title, false),
+            Event::Html(html) | Event::InlineHtml(html)
+                if [IMAGE, ARTICLE].iter().any(|start| html.contains(start)) =>
+            {
+                return Err(Fault::Link);
+            }
+            Event::Text(part) if !code => {
+                plain.push_str(&part);
+                continue;
+            }
+            other => {
+                match other {
+                    Event::Start(Tag::CodeBlock(_)) => code = true,
+                    Event::End(TagEnd::CodeBlock) => code = false,
+                    _ => {}
+                }
+                plain.push('\n');
+                continue;
+            }
         };
         let key = |name: &str| ImportKey::parse(name).map_err(|_| Fault::Link);
         let local = match (url.strip_prefix(IMAGE), url.strip_prefix(ARTICLE)) {
             (Some(name), _) if image => Local::Image(key(name)?),
             (_, Some(name)) if !image => Local::Article(key(name)?),
-            (None, None) => continue,
+            // Une image au chemin relatif (`./images/a.png`) serait dans le dossier, mais pas trouvée.
+            (None, None) if !image || url.starts_with('/') || url.contains(':') => continue,
             _ => return Err(Fault::Link),
         };
+        if title.contains("](") {
+            return Err(Fault::Link); // l'adresse se chercherait dans le titre
+        }
         // La dernière : le libellé d'un lien peut contenir une image, écrite avant l'adresse du lien.
         let written = text.get(range.clone()).unwrap_or_default();
         let at = written.rfind(&format!("]({url}")).ok_or(Fault::Link)? + "](".len() + range.start;
         found.push((at..at + url.len(), local));
+    }
+    if ["![", "](images/", "](article:"].iter().any(|start| plain.contains(start)) {
+        return Err(Fault::Link);
     }
     found.sort_by_key(|(range, _)| range.start);
     Ok(found)

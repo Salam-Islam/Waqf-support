@@ -143,7 +143,8 @@ fn ac_p4_t3_each_collection_checked_alone() -> R {
 #[test]
 fn ac_p4_t3_local_links_found_and_rewritten() -> R {
     let source = "é [![Écran](images/a.png)](article:12) ![b](images/b_2.PNG \"titre\")\n\n`![c](images/c.png)`\n\n\
-                  ```\n[d](article:9)\n```\n\n[e](https://example.org/images/a.png) [f](article:note-3)";
+                  ```\n[d](article:9)\n```\n\n[e](https://example.org/images/a.png) [f](article:note-3)\n\n\
+                  ![g](/media/1) <b>article: g</b> images/";
     let body = ArticleBody::parse(source)?;
     let links = local_links(&body)?;
     let key = |k: &str| ImportKey::parse(k);
@@ -161,7 +162,7 @@ fn ac_p4_t3_local_links_found_and_rewritten() -> R {
     assert_eq!(
         rewrite(&body, &changes)?.as_str(),
         "é [![Écran](/0)](/1) ![b](/2 \"titre\")\n\n`![c](images/c.png)`\n\n```\n[d](article:9)\n```\n\n\
-         [e](https://example.org/images/a.png) [f](/3)"
+         [e](https://example.org/images/a.png) [f](/3)\n\n![g](/media/1) <b>article: g</b> images/"
     );
     Ok(())
 }
@@ -179,6 +180,17 @@ fn ac_p4_t3_unreadable_local_link_refused() -> R {
         "![a](article:1)",
         "[a](article:1#fin)",
         "[a](article:)",
+        "![a](./images/a.png)",
+        "![a](a.png)",
+        "[a](article:1 \"voir ](article:1\")",
+        // Ce que Markdown ne lit pas comme un lien.
+        "![a](images/ma capture.png)",
+        "[a](images/ma capture.png)",
+        "[a](article:mon article)",
+        "![a][absent]",
+        "```\nx\n```\n![a][absent]",
+        "x <img src=\"images/a.png\"> y",
+        "<p><a href=\"article:1\">a</a></p>",
         deep.as_str(),
     ] {
         assert_eq!(local_links(&ArticleBody::parse(source)?).err(), Some(Fault::Link), "{source}");
