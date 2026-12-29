@@ -943,7 +943,7 @@ CREATE INDEX ON outbound_emails (message_id);
 --                    author_id (dernier auteur du texte), status, live_version (version que voit le public), revision (+1 par geste),
 --                    updated_at. UNIQUE (locale, slug) et (translation_group, locale). [DB] publié ⇒ live_version ; archivé ⇒ aucune.
 --                    app_rw : SELECT, INSERT, UPDATE sauf langue et groupe ; pas de DELETE.
---                    import_key (0171, P4-T3a, `store::help_import`) : identifiant de l'article dans l'ancien outil, le même pour
+--                    import_key (0174, P4-T3a, `store::help_import`) : identifiant de l'article dans l'ancien outil, le même pour
 --                    toutes ses langues, fixe ; UNIQUE (import_key, locale) : relancer l'import ne crée aucun doublon. Une traduction reprise
 --                    n'a pas de source_version (« à comparer à l'original », `Link::Pending`) tant que personne n'a dit laquelle elle
 --                    traduit ; [DB] sans source, ni publiée ni créée autrement que par l'import.
