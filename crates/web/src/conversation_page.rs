@@ -355,6 +355,8 @@ struct ConversationPage<'a> {
     refresh_secs: u64,
     /// Agent qui répond : le brouillon gardé dans l'onglet lui est propre (P1-T20).
     reply_owner: String,
+    /// Brouillon de l'IA (P6-T5b2c) ; `None` tant qu'elle est éteinte : rien n'en paraît.
+    ai: Option<crate::ai_draft::Panel>,
     /// Brouillon enregistré de cet agent (P1-T12f2), avec son instant et la version de la demande qu'il connaissait.
     draft: Option<store::drafts::Draft>,
     /// Fichiers joints à sa réponse (P1-T7d1), dans l'ordre d'ajout.
@@ -627,6 +629,13 @@ pub(crate) async fn page(
             },
             _ => None,
         };
+        let ai = match (page.as_ref(), can_reply(&principal)) {
+            (Some(page), Ok(cap)) => match domain::ConversationId::parse(&page.head.id) {
+                Ok(id) => crate::ai_draft::panel(&state, &mut conn, &principal, &cap, id).await,
+                Err(_) => None,
+            },
+            _ => None,
+        };
         // Fichiers joints à sa réponse (P1-T7d1) : privés à l'agent qui écrit.
         let attached = match (page.as_ref(), can_reply(&principal)) {
             (Some(page), Ok(cap)) => match domain::ConversationId::parse(&page.head.id) {
@@ -653,9 +662,11 @@ pub(crate) async fn page(
             Some(page) => store::bot_trail::answers(&mut conn, &page.head.id).await?,
             None => Vec::new(),
         };
-        Ok::<_, RepoError>(page.map(|page| (page, agents, recent, catalogue, posed, draft, files, attached, bot, told)))
+        Ok::<_, RepoError>(
+            page.map(|page| (page, agents, recent, catalogue, posed, (draft, ai), files, attached, bot, told)),
+        )
     };
-    let (page, agents, recent, catalogue, posed, draft, files, attached, bot, told) = match found.await {
+    let (page, agents, recent, catalogue, posed, (draft, ai), files, attached, bot, told) = match found.await {
         Ok(Some(found)) => found,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => {
@@ -746,6 +757,7 @@ pub(crate) async fn page(
     let assignable = triage.as_ref().is_some_and(|t| t.assignee.is_none());
     let actions = [
         (can, "reply", "palette-reply", "focus", "#reply-body", Some("r")),
+        (can && ai.is_some(), "ai", "ai-draft-palette", "click", "#ia-demander", None),
         (notes, "note", "palette-note", "focus", "#note-body", Some("n")),
         (triage.is_some(), "assign", "palette-assign", "focus", "#triage-assignee", Some("a")),
         (assignable, "assign-me", "triage-assign-me", "click", "#assign-me", None),
@@ -900,6 +912,7 @@ pub(crate) async fn page(
             note_members,
             refresh_secs: limits::DELIVERY_REFRESH_INTERVAL_SECS,
             reply_owner: me.clone().unwrap_or_default(),
+            ai: ai.filter(|_| !reply_closed),
             draft,
             reply_files,
             reply_files_more,

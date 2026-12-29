@@ -134,10 +134,15 @@ async fn queue(
     let outbox = std::slice::from_ref(&item);
     let change = Change { decided: reply.decided, now: reply.now, outbox, audit: audit.as_ref() };
     let committed = write_change(&mut tx, change, AuditActor::Agent(*author), expected).await?;
+    // Le brouillon de l'IA dont vient ce texte (P6-T5b2c) ; jamais pour une réponse groupée.
+    let draft = match group {
+        Some(_) => None,
+        None => crate::ai_runs::borrowed(&mut tx, &id, reply.body.as_str()).await?,
+    };
     sqlx::query(
-        "INSERT INTO messages (id, conversation_id, kind, author_agent_id, body_text, delivery, created_at, bulletin_id)
+        "INSERT INTO messages (id, conversation_id, kind, author_agent_id, body_text, delivery, created_at, bulletin_id, ai_draft_run_id)
          VALUES ($1::uuid, $2::uuid, 'public_reply', $3::uuid, $4, 'queued',
-                 'epoch'::timestamptz + $5 * interval '1 microsecond', $6::uuid)",
+                 'epoch'::timestamptz + $5 * interval '1 microsecond', $6::uuid, $7::uuid)",
     )
     .bind(message.to_string())
     .bind(&id)
@@ -145,6 +150,7 @@ async fn queue(
     .bind(reply.body.as_str())
     .bind(reply.now.as_unix_micros())
     .bind(group.map(|(_, bulletin)| bulletin.as_uuid().to_string()))
+    .bind(draft)
     .execute(&mut *tx)
     .await?;
     // Délai d'annulation (F-MAIL-OUT-4) : la ligne ne part pas avant sa fin.

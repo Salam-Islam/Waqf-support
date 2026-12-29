@@ -1,0 +1,140 @@
+// P6-T5b2c : le brouillon de l'IA dans la page d'une demande : demandé, attendu sans recharger, relu, inséré, écarté, envoyé par
+// l'agent. En français et en arabe, au clavier, clair et sombre, téléphone compris. Aucun modèle n'écoute (127.0.0.1, port 1) :
+// la vraie tâche de fond dit pourquoi elle n'a rien, et la proposition est écrite en base comme elle le ferait. Données inventées.
+import { execFileSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import path from "node:path";
+import AxeBuilder from "@axe-core/playwright";
+import { type BrowserContext, type Page, type TestInfo, expect, test } from "@playwright/test";
+
+const agent = "0190a8f0-0000-7000-8000-0000000000f6";
+const card = "0190a8f0-0000-7000-8000-0000000000f7";
+const token = randomBytes(32);
+
+function sql(input: string) {
+  const args = ["compose", "-f", "deploy/dev/compose.yaml", "exec", "-T", "postgres", "psql", "-qAtX", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "waqf_e2e_formulaire"];
+  return execFileSync("docker", args, { cwd: path.resolve(__dirname, "../.."), input }).toString().trim();
+}
+
+test.describe.configure({ mode: "serial" });
+
+test.beforeAll(() => {
+  sql(`UPDATE service_settings SET ai_on = true;
+    INSERT INTO agents (id, email, display_name, role) VALUES ('${agent}', 'brouillon@example.org', 'Maryam Brouillon', 'agent');
+    INSERT INTO sessions (id_hash, agent_id, expires_at) VALUES (decode('${createHash("sha256").update(token).digest("hex")}', 'hex'), '${agent}', now() + interval '1 day');`);
+});
+test.afterAll(() => {
+  sql("UPDATE service_settings SET ai_on = false;");
+});
+
+test.beforeEach(async ({ context }) => {
+  await context.addCookies([{ name: "__Host-sid", value: token.toString("base64url"), url: "https://localhost:8081", secure: true, httpOnly: true, sameSite: "Strict" }]);
+});
+
+const request = (name: string, text: string) =>
+  sql(`WITH c AS (INSERT INTO contacts (display_name) VALUES ('${name}') RETURNING id),
+      e AS (INSERT INTO contact_emails (email, contact_id, status) SELECT '${name.toLowerCase()}@example.net', id, 'verified' FROM c),
+      v AS (INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since)
+            SELECT c.id, b.id, 'email', 'Écran noir', 'open', now() FROM c, mailboxes b RETURNING id, number, contact_id),
+      m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text) SELECT id, 'inbound', contact_id, '${text}' FROM v)
+    SELECT number FROM v;`);
+
+// Ce que la tâche de fond noterait : la proposition, sa fiche, et l'annonce aux pages ouvertes.
+const propose = (number: string, body: string) => {
+  const run = sql(`INSERT INTO ai_runs (conversation_id, message_id, requested_by, requested_at, lang, started_at, finished_at, model, rules_version, proposal, question_cut)
+    SELECT c.id, m.id, '${agent}'::uuid, now(), 'fr', now(), now(), 'essai', 1, 'answer', true
+    FROM conversations c JOIN messages m ON m.conversation_id = c.id WHERE c.number = ${number} AND m.kind = 'inbound' RETURNING id;`);
+  sql(`INSERT INTO ai_drafts (run_id, body) VALUES ('${run}', '${body}');
+    INSERT INTO ai_run_sources (run_id, place, kind, source_id, title) VALUES ('${run}', 1, 'response', '${card}', 'Écran noir : débrancher');
+    SELECT pg_notify('conv_changed', conversation_id::text) FROM ai_runs WHERE id = '${run}';`);
+};
+
+async function look(page: Page, info: TestInfo, name: string) {
+  expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(" ")}`)).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath(`brouillon-${name}.png`) });
+}
+
+const texts = {
+  fr: {
+    name: "Zubayr", question: "Bonjour, mon écran est noir depuis hier.",
+    ask: "Demander à l’IA", waits: /Demande notée|L’IA prépare/, nothing: "Pas de proposition", insert: "Insérer dans la réponse", seen: "attendez une minute",
+    body: "Bonjour,\n\nDébranchez l’écran, **attendez une minute**, puis rebranchez-le.\n\n- Voyant rouge : dites-le-nous.\n- Voyant vert : patientez deux minutes.",
+  },
+  ar: {
+    name: "Yasin", question: "السلام عليكم، شاشتي سوداء منذ أمس.",
+    ask: "اسأل الذكاء الاصطناعي", waits: /سُجّل الطلب|يحضّر/, nothing: "لا اقتراح", insert: "إدراج في الرد", seen: "انتظر دقيقة",
+    body: "السلام عليكم،\n\nافصل الشاشة، **انتظر دقيقة**، ثم أعد وصلها.\n\n- الضوء أحمر: أخبرنا.\n- الضوء أخضر: انتظر دقيقتين.",
+  },
+};
+
+async function journey(page: Page, context: BrowserContext, info: TestInfo, lang: "fr" | "ar") {
+  const t = texts[lang];
+  const problems: string[] = [];
+  const outside: string[] = [];
+  page.on("console", (msg) => problems.push(`${msg.type()}: ${msg.text()}`));
+  page.on("pageerror", (error) => problems.push(String(error)));
+  page.on("request", (r) => {
+    if (!r.url().startsWith("http://localhost:8081/")) outside.push(r.url());
+  });
+  await context.addCookies([{ name: "__Host-waqf-lang", value: lang, url: "https://localhost:8081", secure: true }]);
+  const number = request(t.name, t.question);
+  await page.goto(`/c/WS-${number}`);
+  const field = page.locator("#reply-body");
+  const ask = page.getByRole("button", { name: t.ask });
+  const state = page.locator("#ia-etat");
+  await expect(page.locator(".ia")).toBeHidden();
+  await field.fill("Début");
+  // Au clavier : l'attente, puis la raison dite par la vraie tâche de fond (pas de fiche, ou pas de modèle), sans recharger ; le texte commencé reste.
+  await ask.focus();
+  await page.keyboard.press("Enter");
+  await expect(state).toHaveText(t.waits);
+  await expect(ask).toBeFocused();
+  await expect(state).toContainText(t.nothing, { timeout: 20_000 });
+  await expect(field).toHaveValue("Début");
+  await look(page, info, `${lang}-rien`);
+
+  propose(number, t.body);
+  const block = page.locator(".ia-texte");
+  await expect(block.locator("strong")).toHaveText(t.seen);
+  await expect(block.locator("li")).toHaveCount(2);
+  await expect(block.getByRole("link")).toHaveAttribute("href", `/responses/${card}`);
+  await expect(field).toHaveValue("Début");
+  for (const [width, height, colorScheme] of [[1440, 900, "light"], [1440, 900, "dark"], [390, 844, "light"]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ colorScheme });
+    await look(page, info, `${lang}-${width}-${colorScheme}`);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // Insérée à la suite, en proposition ; écartée, tout revient.
+  const insert = page.getByRole("button", { name: t.insert });
+  await insert.focus();
+  await page.keyboard.press("Enter");
+  await expect(field).toHaveValue(`Début\n${t.body}`);
+  await expect(field).toBeFocused();
+  await expect(page.locator("form.reply")).toHaveClass(/prop/);
+  await expect(block).not.toHaveAttribute("open");
+  await look(page, info, `${lang}-inseree`);
+  await page.locator("#prop-discard").click();
+  await expect(field).toHaveValue("Début");
+  await field.fill("");
+
+  // Relue, corrigée, envoyée par l'agent : la réponse garde la trace, et la proposition a disparu de la page.
+  await block.locator("summary").click();
+  await insert.click();
+  await field.press("Control+End");
+  await field.pressSequentially(" Salam.");
+  await expect(page.locator("form.reply")).not.toHaveClass(/prop/);
+  await page.locator("form.reply .gestes .btn").click();
+  await expect(field).toHaveValue("");
+  await expect(page.locator(".ia")).toBeHidden();
+  const kept = `SELECT m.body_text = '${t.body} Salam.' AND m.ai_draft_run_id IS NOT NULL
+    FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.number = ${number} AND m.kind = 'public_reply'`;
+  expect(sql(kept)).toBe("t");
+  expect(problems).toEqual([]);
+  expect(outside).toEqual([]);
+}
+
+test("ac_p6_t5_draft_fr_e2e", ({ page, context }, info) => journey(page, context, info, "fr"));
+test("ac_p6_t5_draft_ar_e2e", ({ page, context }, info) => journey(page, context, info, "ar"));

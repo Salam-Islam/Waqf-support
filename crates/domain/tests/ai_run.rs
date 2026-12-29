@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use domain::ai_run::{Proposal, Reason};
+use domain::ai_run::{Proposal, Reason, borrows};
 use domain::{AiRunId, IdError};
 
 /// Chaque raison se relit, et la base n'en connaît pas d'autre.
@@ -25,4 +25,24 @@ fn ac_p6_t5_run_id_read_back() {
     let id = "0190a8f0-0000-7000-8000-0000000000e1";
     assert_eq!(AiRunId::parse(id).map(|id| id.as_uuid().to_string()), Ok(id.to_owned()));
     assert_eq!(AiRunId::parse("x"), Err(IdError::Malformed));
+}
+
+/// Une réponse vient d'un brouillon si elle en reprend huit mots de suite, ou tout quand il est plus court.
+#[test]
+fn ac_p6_t5_reply_borrows_from_a_draft() {
+    let draft = "Un deux trois, quatre cinq **six** sept huit neuf.";
+    for (sent, from) in [
+        (draft, true),
+        ("Salam ! UN DEUX TROIS QUATRE CINQ SIX SEPT HUIT", true),
+        ("deux trois quatre cinq six sept huit neuf dix", true),
+        ("un deux trois quatre cinq six sept", false),
+        ("un deux trois quatre autre cinq six sept huit neuf", false),
+        ("", false),
+    ] {
+        assert_eq!(borrows(sent, draft), from, "{sent}");
+    }
+    assert!(borrows("Bonjour. Quel modèle ? Merci", "Quel modele"));
+    assert!(!borrows("Quel écran ?", "Quel modèle ?"));
+    assert!(borrows("السلام عليكم، افصل الشاشة", "افصل الشاشة."));
+    assert!(!borrows("Bonjour", " … "), "aucun mot : rien à reprendre");
 }

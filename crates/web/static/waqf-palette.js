@@ -113,7 +113,10 @@
         insert(option.dataset.response, option.dataset.lang === option.dataset.pick ? undefined : option.dataset.lang);
       }
       if (!(target instanceof HTMLElement)) return;
-      if (option.dataset.run === "click") target.click();
+      if (option.dataset.run === "click") {
+        if (target.closest(".composer")) reveal(target); // Sa suite s'affiche là.
+        target.click();
+      }
       else if (option.dataset.run === "focus") {
         reveal(target);
         target.focus();
@@ -352,6 +355,25 @@
       write(text, 0, field.value.length); // Ctrl Z rattrape un Écarter fait par erreur ; le brouillon suit
       restoreChips(chips);
       note.textContent = "";
+    });
+    // Le bloc est refait par le temps réel : le clic est lu sur la page. Ajoutée à la fin du texte déjà là, comme une réponse
+    // type : pointillé, « Modifier », « Écarter ». L'agent l'envoie lui-même.
+    const showInsert = () => {
+      const button = document.getElementById("ia-inserer");
+      if (button) button.hidden = !field || !note;
+    };
+    showInsert();
+    document.addEventListener("htmx:after:swap", showInsert);
+    document.addEventListener("click", (event) => {
+      const button = event.target instanceof Element ? event.target.closest("#ia-inserer") : null;
+      if (!(button instanceof HTMLElement) || !field || !note || inserting) return;
+      const end = field.value.length;
+      const snapshot = { text: field.value, chips: queued ? Array.from(queued.children) : [] };
+      field.focus();
+      write(`${end > 0 && !/\s$/.test(field.value) ? "\n" : ""}${button.dataset.text ?? ""}`, end, end);
+      propose(snapshot);
+      note.textContent = button.dataset.note ?? "";
+      button.closest("details")?.removeAttribute("open");
     });
     // Après un envoi accepté, le champ est vidé par waqf-compose.js : plus rien n'est proposé.
     form?.addEventListener("htmx:after:request", (event) => {
