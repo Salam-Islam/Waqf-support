@@ -150,9 +150,11 @@ async fn required(parts: &Parts, state: &AppState, activity: Activity) -> Result
 /// Requête d'un script, d'un cadre ou envoyée par la page seule : 401, rien d'autre, l'agent n'a rien demandé.
 pub(crate) fn unauthenticated(parts: &Parts, activity: Activity) -> Response {
     let headers = &parts.headers;
-    // `Sec-Fetch-Dest` absent (navigateur ancien) : une lecture reste une page.
+    // `Sec-Fetch-Dest` absent (navigateur ancien) : une lecture reste une page. Refaite par le service worker de l'outil
+    // installé (P2-T12c), elle a perdu sa destination mais garde son mode, qu'un script ne peut pas choisir.
+    let relayed = headers.get("sec-fetch-mode").is_some_and(|mode| mode == "navigate");
     let page = matches!(parts.method, Method::GET | Method::HEAD)
-        && headers.get("sec-fetch-dest").is_none_or(|dest| dest == "document");
+        && headers.get("sec-fetch-dest").is_none_or(|dest| dest == "document" || (dest == "empty" && relayed));
     no_store(if activity == Activity::Background {
         StatusCode::UNAUTHORIZED.into_response()
     } else if headers.contains_key("hx-request") {
