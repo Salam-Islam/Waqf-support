@@ -159,8 +159,8 @@ where
     Ok(if retry.is_some() { Outcome::Retry } else { Outcome::Failed })
 }
 
-/// Le courriel à envoyer ; `None` si une donnée de la base ne se relit pas. Langue de la demande, sinon celle par défaut
-/// d'une réponse.
+/// Le courriel à envoyer ; `None` si une donnée de la base ne se relit pas. Langue de la demande, sinon celle
+/// réglée pour une langue inconnue.
 fn prepare(
     ack: &ClaimedAck,
     tracking_link: Option<&str>,

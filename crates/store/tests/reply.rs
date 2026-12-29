@@ -1076,7 +1076,8 @@ async fn ac_p1_t19c_preview_context_quotes_what_the_send_would_quote() -> TestRe
         assert_eq!(preview.language, sent.language);
         Ok::<_, Box<dyn std::error::Error>>((preview.language, preview.quoted))
     };
-    assert_eq!(quoted().await?, (None, None), "aucun message reçu");
+    // Langue inconnue : celle réglée, l'anglais au départ (P1-T22n).
+    assert_eq!(quoted().await?, (Some("en".to_owned()), None), "aucun message reçu");
 
     sqlx::query(
         // Écrit avant la réponse (identifiant plus petit) : l'envoi ne cite rien de ce qui est entré après elle.
@@ -1097,8 +1098,7 @@ async fn ac_p1_t19c_preview_context_quotes_what_the_send_would_quote() -> TestRe
     sqlx::query("UPDATE email_meta SET rfc_message_id = 'c1@example.net', category = 'bulk'").execute(&pool).await?;
     assert_eq!(quoted().await?.1, None, "envoi en masse");
     sqlx::query("UPDATE email_meta SET category = 'human'").execute(&pool).await?;
-    sqlx::query("UPDATE conversations SET language = 'ar'").execute(&pool).await?;
-    assert_eq!(quoted().await?, (Some("ar".to_owned()), Some("Texte nouveau".to_owned())));
+    assert_eq!(quoted().await?, (Some("en".to_owned()), Some("Texte nouveau".to_owned())));
 
     let unknown = ConversationId::parse("0190a8f0-0000-7000-8000-0000000000ff")?;
     assert_eq!(send::preview_context(&mut *app.acquire().await?, &unknown).await?, None);
@@ -2049,5 +2049,84 @@ async fn ac_p6_t5_reply_keeps_the_draft_it_comes_from() -> TestResult {
     ] {
         assert_eq!(trace(&body).await?.as_ref(), from, "{body}");
     }
+    Ok(())
+}
+
+/// Langue de l'email de la réponse en file, relue comme à l'envoi.
+async fn email_language(app: &PgPool, claimed: &send::Claimed) -> TestResult<Option<String>> {
+    Ok(send::context(&mut *app.acquire().await?, claimed).await?.ok_or("contexte absent")?.language)
+}
+
+/// P1-T22n : sans langue connue, la réponse prend la langue réglée, figée à la mise en file ; un renvoi décidé par un
+/// humain prend celle du moment.
+#[tokio::test]
+async fn ac_p1_t22_reply_language_frozen_at_queue() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    sqlx::query("UPDATE team_settings SET responses_unknown_lang = 'ar'").execute(&pool).await?;
+    let (id, message) = queued_reply(&pool).await?;
+    sqlx::query("UPDATE team_settings SET responses_unknown_lang = 'fr'").execute(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    assert_eq!(email_language(&app, &claimed).await?.as_deref(), Some("ar"));
+    // La langue apprise ensuite ne change pas non plus un email peut-être déjà parti.
+    sqlx::query("UPDATE conversations SET language = 'en'").execute(&pool).await?;
+    assert_eq!(email_language(&app, &claimed).await?.as_deref(), Some("ar"));
+    for change in ["UPDATE outbox SET language = NULL", "UPDATE outbox SET language = 'en'"] {
+        assert!(sqlx::query(change).execute(&app).await.is_err(), "figée par la base : {change}");
+    }
+    sqlx::query("UPDATE conversations SET language = NULL").execute(&pool).await?;
+
+    assert!(claim_at(&app, T0 + 301 * SECOND).await?.is_none(), "résultat inconnu");
+    let cap = can_reply(&testkit::active_principal(AgentId::parse(AGENT)?, Role::Agent)?)?;
+    store::reply::resend_unknown(&app, &cap, &id, &message, at_us(T0 + 400 * SECOND)?).await?;
+    let again = claim_at(&app, T0 + 401 * SECOND).await?.ok_or("le renvoi doit partir")?;
+    assert_eq!(email_language(&app, &again).await?.as_deref(), Some("fr"));
+    Ok(())
+}
+
+/// P1-T22n : une langue connue passe avant le réglage, à la mise en file comme au renvoi ; une ligne d'avant la migration
+/// garde la langue de la demande.
+#[tokio::test]
+async fn ac_p1_t22_known_language_wins_over_the_setting() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    sqlx::query("UPDATE team_settings SET responses_unknown_lang = 'ar'").execute(&pool).await?;
+    let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
+    sqlx::query("UPDATE conversations SET language = 'de'").execute(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let (decided, message) = reply(&app, id).await?;
+    queue(&app, &decided, "Salam").await?;
+    sqlx::query("UPDATE outbox SET not_before = 'epoch', next_attempt_at = 'epoch'").execute(&pool).await?;
+    let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    assert_eq!(email_language(&app, &claimed).await?.as_deref(), Some("de"));
+
+    assert!(claim_at(&app, T0 + 301 * SECOND).await?.is_none(), "résultat inconnu");
+    let cap = can_reply(&testkit::active_principal(AgentId::parse(AGENT)?, Role::Agent)?)?;
+    store::reply::resend_unknown(&app, &cap, &id, &message, at_us(T0 + 400 * SECOND)?).await?;
+    let again = claim_at(&app, T0 + 401 * SECOND).await?.ok_or("le renvoi doit partir")?;
+    assert_eq!(email_language(&app, &again).await?.as_deref(), Some("de"));
+
+    sqlx::raw_sql(
+        "ALTER TABLE outbox DISABLE TRIGGER outbox_frozen_columns; UPDATE outbox SET language = NULL;
+         ALTER TABLE outbox ENABLE TRIGGER outbox_frozen_columns; UPDATE conversations SET language = 'tr'",
+    )
+    .execute(&pool)
+    .await?;
+    assert_eq!(email_language(&app, &again).await?.as_deref(), Some("tr"));
+    Ok(())
+}
+
+/// P1-T22n : l'aperçu lit la langue que la mise en file figera.
+#[tokio::test]
+async fn ac_p1_t22_preview_context_follows_the_setting() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
+    sqlx::query("UPDATE team_settings SET responses_unknown_lang = 'ar'").execute(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let mut conn = app.acquire().await?;
+    let read = send::preview_context(&mut conn, &id).await?.ok_or("demande absente")?;
+    assert_eq!(read.language.as_deref(), Some("ar"));
+    sqlx::query("UPDATE conversations SET language = 'fr'").execute(&pool).await?;
+    let read = send::preview_context(&mut conn, &id).await?.ok_or("demande absente")?;
+    assert_eq!(read.language.as_deref(), Some("fr"));
     Ok(())
 }

@@ -223,7 +223,8 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
     let aside: Vec<String> = refused.into_iter().filter(|r| r.waiting).map(|r| r.address).collect();
     let claimed = sqlx::query_as(
         "WITH t AS (SELECT 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' AS now),
-              next AS (SELECT o.id AS outbox_id, c.id, c.number, c.language, '<' || e.rfc_message_id || '>' AS reply_to,
+              next AS (SELECT o.id AS outbox_id, c.id, c.number,
+                              coalesce(c.language, (SELECT responses_unknown_lang FROM team_settings)) AS language, '<' || e.rfc_message_id || '>' AS reply_to,
                               ARRAY(SELECT '<' || r.id || '>' FROM unnest(e.references_ids) WITH ORDINALITY r(id, n)
                                     ORDER BY r.n) AS refs, c.channel = 'widget' AS form, b.address, b.reply_domain, b.smtp_host, b.smtp_port,
                               coalesce(b.smtp_user, b.address::text) AS smtp_user, coalesce(b.smtp_secret_ref, b.secret_ref) AS secret_ref, b.plus_addressing

@@ -553,6 +553,7 @@ Hors de cette tâche : la voix elle-même (transcription sur le serveur, ADR 002
 **[x] P1-T22k** : un écran refusé pour un droit manquant (pièce jointe, export des chiffres par agent) montrait une page blanche ; il dit maintenant « Accès refusé ». Test : AC-NAV-5.
 **[x] P1-T22l** : une réponse type se lit avec sa mise en forme au lieu des marques (`**gras**`, `[lien](…)`). Test : AC-MACRO-10.
 **[x] P1-T22m** : la langue proposée quand celle de la demande est inconnue est un réglage de l'organisation (ADR 0028), l'anglais au départ. Migration `0164`. Test : AC-MACRO-11.
+**[x] P1-T22n** : sans langue connue pour la demande, la formule et le pied de l'email envoyé, son aperçu et l'accusé de réception suivent le réglage de P1-T22m au lieu de rester en français. Migration `0167`. Test : AC-MAIL-OUT-4.
 
 **[x] P1-T23 — Lire les emails comme une discussion** (ajoutée le 28 déc. 2026, demande du propriétaire : « moche à lire, il faut cliquer, pas bien clair », « quelque chose qui ressemble à un chat »).
 **[x] P1-T23a** : bulles du contact et de l'équipe de part et d'autre, email d'origine à un clic à côté de la bulle, citations et marques d'image nettoyées à l'affichage. Tests : AC-INBOX-13.

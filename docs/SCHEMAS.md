@@ -771,6 +771,7 @@ erDiagram
     text recipient
     text_array signatures
     text tool_name
+    text language
     timestamptz not_before
     timestamptz lease_until
     timestamptz held_at

@@ -17,8 +17,8 @@ use lettre::Message;
 use lettre::message::header::{ContentTransferEncoding, ContentType, Header, HeaderName, HeaderValue};
 use lettre::message::{Attachment, Body, Mailbox, MultiPart, SinglePart};
 
-/// Langue de l'email quand la conversation n'en a pas (la détection vient plus tard) : la même à l'envoi et dans
-/// l'aperçu.
+/// Langue des annonces à l'équipe sans langue lisible, et dernier recours, à l'envoi comme dans l'aperçu : une réponse mise en file avant la migration 0167 pour une demande sans
+/// langue connue, ou un code illisible. Sinon `store` donne la langue de la demande ou celle réglée par l'organisation.
 pub const DEFAULT_LOCALE: &str = "fr";
 
 #[derive(Debug, thiserror::Error)]
