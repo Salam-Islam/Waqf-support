@@ -558,6 +558,8 @@ Hors de cette tâche : la voix elle-même (transcription sur le serveur, ADR 002
 **[x] P1-T23b** : échanges précédents de la même personne dans le même fil, au-dessus de la demande, un par clic ; mêmes limites que l'historique (P1-T15) : rien pour une adresse non confirmée. Dans l'aperçu de la liste, une image porte son nom sans `[image: …]`. Tests : AC-INBOX-14.
 **[x] P1-T23c** : une lettre d'information se lit dans la bulle, tirée de son HTML nettoyé (titres, listes, site de chaque lien) au lieu de sa version texte pleine d'adresses de suivi. Tests : AC-INBOX-16.
 
+**[x] P1-T23d** : l'original d'un email mis en page tient dans la largeur du téléphone (en arabe, il paraissait vide) ; dans la bulle, chaque colonne d'un reçu garde son titre et sa valeur ensemble. Tests : AC-INBOX-16.
+
 ---
 
 ## P2 — Robustesse, exploitation, marche parallèle (≈ 20 sessions)
