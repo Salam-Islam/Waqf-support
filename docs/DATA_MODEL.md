@@ -74,7 +74,7 @@ CREATE TABLE agents (
   quiet_from    time,
   quiet_until   time,
   quiet_zone    text CHECK (length(quiet_zone) BETWEEN 1 AND 64),
-  -- P2-T12d (0164) : résumé quotidien des mentions et assignations, à cette heure dans ce fuseau ; les deux ou aucune.
+  -- P2-T12d (0166) : résumé quotidien des mentions et assignations, à cette heure dans ce fuseau ; les deux ou aucune.
   digest_at     time,
   digest_zone   text CHECK (length(digest_zone) BETWEEN 1 AND 64),
   -- P5-T3c (0133, G6) : création, clé d'accès ajoutée, code de secours utilisé, rôle changé ou droit en plus coché ;
