@@ -23,7 +23,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-htmx.js",
-        integrity: "sha384-QF51HIDHE0j81NTy8ZwgTB5xri2A/16uBh72YarwBP1mVgOD6Uvp78/rVXjMwLsS",
+        integrity: "sha384-Vvl4abaI2vOBQFV2PeNwqcGzlKG4EnMq+J4CdXNfY2RaHxFikRvZ4PZS689MRY4V",
         body: include_bytes!("../static/waqf-htmx.js"),
     },
     Asset {
@@ -177,6 +177,12 @@ const FONT_LICENCE: (&str, &[u8]) = ("OFL.txt", include_bytes!("../static/fonts/
 /// Icônes au trait de l'interface (P1-T8e) : un seul fichier, appelé par `<use href>` depuis les gabarits. Sans script,
 /// sans style et sans adresse externe (test `ac_p1_t8e_icon_sprite_served_and_complete`).
 const ICONS: (&str, &[u8]) = ("waqf-icons.svg", include_bytes!("../static/waqf-icons.svg"));
+/// Icône de l'outil installé (P2-T12c) : l'étoile sur fond nuit, dessin dans les quatre cinquièmes du centre, que le téléphone peut
+/// découper en rond. Servie aussi à l'iPhone (`apple-touch-icon`).
+const APP_ICONS: [(&str, &[u8]); 2] = [
+    ("waqf-app-192.png", include_bytes!("../static/waqf-app-192.png")),
+    ("waqf-app-512.png", include_bytes!("../static/waqf-app-512.png")),
+];
 /// Un fichier de police ne change jamais sous le même nom : le navigateur peut le garder un an.
 const FONT_CACHE: &str = "public, max-age=31536000, immutable";
 
@@ -197,6 +203,9 @@ fn file_of(file: &str) -> Response {
     }
     if let Some((_, body)) = FONTS.iter().find(|(name, _)| *name == file) {
         return ([(CONTENT_TYPE, "font/woff2"), (CACHE_CONTROL, FONT_CACHE)], *body).into_response();
+    }
+    if let Some((_, body)) = APP_ICONS.iter().find(|(name, _)| *name == file) {
+        return ([(CONTENT_TYPE, "image/png")], *body).into_response();
     }
     if file == ICONS.0 {
         return ([(CONTENT_TYPE, "image/svg+xml")], ICONS.1).into_response();

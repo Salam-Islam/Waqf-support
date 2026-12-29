@@ -101,6 +101,7 @@ mod help_translate;
 mod history;
 mod i18n;
 mod inbox;
+mod installable;
 pub mod invitation;
 pub mod login;
 mod login_recovery;
@@ -943,6 +944,10 @@ fn build(
         .route("/passkeys/remove", post(passkeys::remove))
         .route("/recovery-codes", get(renew_codes::page).post(renew_codes::renew))
         .route("/static/{file}", get(assets::serve))
+        // L'outil installé sur un téléphone (P2-T12c). `/sw.js` est à la racine : un service worker n'agit que sous sa propre adresse.
+        .route("/manifest.webmanifest", get(installable::manifest))
+        .route("/offline", get(installable::offline))
+        .route("/sw.js", get(installable::service_worker))
         // Centre d'aide public (P4-T2a). Une adresse écrite en toutes lettres ci-dessus passe toujours avant `{lang}`.
         .route("/media/{id}", get(help_media::image))
         .route("/robots.txt", get(help_sitemap::robots))
