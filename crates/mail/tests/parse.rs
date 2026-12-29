@@ -477,7 +477,7 @@ fn ac_p1_t9b_thread_ids_kept_as_sent() -> TestResult {
 }
 
 /// P1-T17 (AC-MAIL-IN-1, volume) : au moins 100 `.eml` inventés, fils compris. Les attendus de chacun sont vérifiés
-/// par les tests de corpus (`expected-parse.txt`, `expected-category.txt`, `threads/`).
+/// par les tests de corpus (`expected-parse.txt`, `expected-category.txt`, `expected.json`).
 #[test]
 fn ac_p1_t17_corpus_has_at_least_100_emails() -> TestResult {
     fn count(dir: &Path) -> Result<usize, Error> {

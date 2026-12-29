@@ -1,0 +1,420 @@
+[
+  {
+    "dir": ".",
+    "why": "Une seule boîte reçoit tout le corpus dans l'ordre. 08 répond à 01 ; 25 porte le Message-ID et l'expéditeur de 01, donc un doublon (F-MAIL-IN-3) ; 09, 10 et 27 n'ont pas d'expéditeur sûr ; les numéros et identifiants cités par les autres n'existent pas.",
+    "steps": [
+      "01-simple-fr.eml c01",
+      "02-windows-1256.eml c02",
+      "03-iso-8859-6.eml c03",
+      "04-multipart-alt.eml c04",
+      "05-attachment-2231.eml c05",
+      "06-no-message-id.eml c06",
+      "07-auto-reply.eml c07",
+      "08-reply-references.eml c01",
+      "09-unparsable-from.eml c09 mismatch",
+      "10-auth-forged.eml c10 mismatch",
+      "11-html-only.eml c11",
+      "12-latin1.eml c12",
+      "13-auto-reply-en.eml c13",
+      "14-auto-reply-ar.eml c14",
+      "15-auto-reply-subject-only.eml c15",
+      "16-dsn-failure.eml c16",
+      "17-dsn-delay.eml c17",
+      "18-mailing-list.eml c18",
+      "19-spam-flagged.eml c19",
+      "20-html-only-ar.eml c20",
+      "21-attachments-multiple.eml c21",
+      "22-arabic-utf8-base64.eml c22",
+      "23-windows-1252.eml c23",
+      "24-iso-8859-15.eml c24",
+      "25-duplicate-message-id.eml duplicate",
+      "26-empty-message-id.eml c26",
+      "27-from-without-domain.eml c27 mismatch",
+      "28-dmarc-pass-other-domain.eml c28",
+      "29-dmarc-pass-protected.eml c29",
+      "30-multiple-from.eml c30",
+      "31-read-receipt.eml c31",
+      "32-bounce-nonstandard.eml c32",
+      "33-loop-header.eml c33",
+      "34-display-name-impersonation.eml c34",
+      "35-dsn-multiple.eml c35",
+      "36-simple-it.eml c36",
+      "37-content-language.eml c37",
+      "38-fr-horaires-ete.eml c38",
+      "39-en-iqama.eml c39",
+      "40-ar-screen.eml c40",
+      "41-tr-question.eml c41",
+      "42-ur-question.eml c42",
+      "43-id-question.eml c43",
+      "44-de-question.eml c44",
+      "45-es-question.eml c45",
+      "46-empty-subject.eml c46",
+      "47-long-subject.eml c47",
+      "48-emoji-subject.eml c48",
+      "49-absence-word-only.eml c49",
+      "50-reply-to-auto-subject.eml c50",
+      "51-auto-submitted-no.eml c51",
+      "52-plus-address.eml c52",
+      "53-auto-reply-fr-subject.eml c53",
+      "54-auto-reply-ar-subject.eml c54",
+      "55-auto-reply-tr-subject.eml c55",
+      "56-auto-reply-id-subject.eml c56",
+      "57-auto-reply-precedence.eml c57",
+      "58-auto-reply-x-autoreply.eml c58",
+      "59-auto-generated-ticket.eml c59",
+      "60-bulk-precedence.eml c60",
+      "61-bulk-list-id.eml c61",
+      "62-loop-header-fr.eml c62",
+      "63-dsn-mailbox-full.eml c63",
+      "64-dsn-domain-unknown.eml c64",
+      "65-bounce-postmaster-fr.eml c65",
+      "66-postmaster-human.eml c66",
+      "67-photo-attached.eml c67",
+      "68-pdf-attached.eml c68",
+      "69-two-attachments-ar.eml c69",
+      "70-alternative-ar.eml c70",
+      "71-html-only-en.eml c71",
+      "72-prompt-injection.eml c72"
+    ]
+  },
+  {
+    "dir": "threads/01-in-reply-to",
+    "why": "Réponse du contact avec In-Reply-To : même conversation.",
+    "steps": [
+      "1.eml A",
+      "2.eml A"
+    ]
+  },
+  {
+    "dir": "threads/02-references-only",
+    "why": "Seulement References (le plus récent en dernier) : même conversation.",
+    "steps": [
+      "1.eml A",
+      "2.eml A"
+    ]
+  },
+  {
+    "dir": "threads/03-subject-number-contact",
+    "why": "Numéro [WS-n] dans le sujet, envoyé par le contact : même conversation.",
+    "steps": [
+      "1.eml A",
+      "2.eml A"
+    ]
+  },
+  {
+    "dir": "threads/04-subject-number-stranger",
+    "why": "Numéro [WS-n] envoyé par un tiers : nouvelle conversation (le numéro se devine).",
+    "steps": [
+      "1.eml A",
+      "2.eml B"
+    ]
+  },
+  {
+    "dir": "threads/05-signed-reply-colleague",
+    "why": "Réponse d'un collègue à l'adresse signée : rattachée, marquée sender_mismatch.",
+    "steps": [
+      "1.eml A",
+      "2.eml A mismatch"
+    ]
+  },
+  {
+    "dir": "threads/06-forged-mac",
+    "why": "Adresse signée avec une autre clé (MAC faux) : nouvelle conversation.",
+    "steps": [
+      "1.eml A",
+      "2.eml B"
+    ]
+  },
+  {
+    "dir": "threads/07-previous-key",
+    "why": "Adresse signée avec la clé précédente (rotation) : rattachée.",
+    "steps": [
+      "1.eml A",
+      "2.eml A"
+    ]
+  },
+  {
+    "dir": "threads/08-closed",
+    "why": "Réponse à une conversation fermée : nouvelle conversation liée à l'ancienne.",
+    "steps": [
+      "1.eml A",
+      "!close A",
+      "2.eml B prev=A"
+    ]
+  },
+  {
+    "dir": "threads/09-conflicting-tokens",
+    "why": "Deux adresses signées valides pour deux conversations : ignorées, nouvelle conversation.",
+    "steps": [
+      "1.eml A",
+      "2.eml B",
+      "3.eml C"
+    ]
+  },
+  {
+    "dir": "threads/10-forward-without-headers",
+    "why": "Transfert sans en-têtes de fil ni numéro : nouvelle conversation.",
+    "steps": [
+      "1.eml A",
+      "2.eml B"
+    ]
+  },
+  {
+    "dir": "threads/11-message-id-from-stranger",
+    "why": "In-Reply-To recopié par un tiers : nouvelle conversation liée, marquée sender_mismatch.",
+    "steps": [
+      "1.eml A",
+      "2.eml B mismatch prev=A"
+    ]
+  },
+  {
+    "dir": "threads/12-delivered-to-first",
+    "why": "Delivered-To (posé par notre serveur) lu avant To : le jeton valide l'emporte sur un faux.",
+    "steps": [
+      "1.eml A",
+      "2.eml A"
+    ]
+  },
+  {
+    "dir": "threads/13-token-beats-headers",
+    "why": "Le jeton signé passe avant In-Reply-To d'une autre conversation.",
+    "steps": [
+      "1.eml A",
+      "2.eml B",
+      "3.eml B"
+    ]
+  },
+  {
+    "dir": "threads/14-gmail-reply-to-agent",
+    "why": "Gmail : le contact répond à notre réponse, dont le Message-ID est le nôtre.",
+    "steps": [
+      "1.eml A",
+      "!reply A",
+      "2.eml A"
+    ]
+  },
+  {
+    "dir": "threads/15-outlook-rewritten-ids",
+    "why": "Outlook : seul notre identifiant est cité, replié à la ligne et réécrit en majuscules.",
+    "steps": [
+      "1.eml A",
+      "!reply A",
+      "2.eml A"
+    ]
+  },
+  {
+    "dir": "threads/16-apple-mail-arabic",
+    "why": "Apple Mail en arabe : sujet « رد: » encodé, corps en base64.",
+    "steps": [
+      "1.eml A",
+      "!reply A",
+      "2.eml A"
+    ]
+  },
+  {
+    "dir": "threads/17-encoded-subject-number",
+    "why": "Webmail qui retire les en-têtes de fil : le numéro est dans un sujet encodé et replié.",
+    "steps": [
+      "1.eml A",
+      "2.eml A"
+    ]
+  },
+  {
+    "dir": "threads/18-unknown-newest-reference",
+    "why": "Le contact répond à un email que nous n'avons jamais reçu ; un identifiant plus ancien est le nôtre.",
+    "steps": [
+      "1.eml A",
+      "2.eml A"
+    ]
+  },
+  {
+    "dir": "threads/19-colleague-then-contact",
+    "why": "Un collègue en copie répond à tous : sa demande est à part, et chacun retrouve toujours la sienne.",
+    "steps": [
+      "1.eml A",
+      "2.eml B mismatch prev=A",
+      "3.eml A",
+      "4.eml B"
+    ]
+  },
+  {
+    "dir": "threads/20-two-requests-same-contact",
+    "why": "Deux demandes ouvertes du même contact, réponses croisées : chacune dans la sienne.",
+    "steps": [
+      "1.eml A",
+      "2.eml B",
+      "!reply A",
+      "!reply B",
+      "3.eml B",
+      "4.eml A"
+    ]
+  },
+  {
+    "dir": "threads/21-headers-beat-subject-number",
+    "why": "Le contact répond à A en laissant le numéro de B dans le sujet : les en-têtes passent avant le numéro.",
+    "steps": [
+      "1.eml A",
+      "2.eml B",
+      "!reply A",
+      "3.eml A"
+    ]
+  },
+  {
+    "dir": "threads/22-dmarc-fail-usurped-contact",
+    "why": "Adresse du contact usurpée (DMARC en échec) qui cite le fil et le numéro : jamais dans la demande du contact.",
+    "steps": [
+      "1.eml A",
+      "2.eml B mismatch prev=A"
+    ]
+  },
+  {
+    "dir": "threads/23-auto-reply-to-agent",
+    "why": "Réponse d'absence du contact à notre réponse : dans sa demande, sans en ouvrir une autre.",
+    "steps": [
+      "1.eml A",
+      "!reply A",
+      "2.eml A"
+    ]
+  },
+  {
+    "dir": "threads/24-bounce-of-our-reply",
+    "why": "Avis de non-remise qui cite notre réponse : dans la demande, jamais au nom du contact.",
+    "steps": [
+      "1.eml A",
+      "!reply A",
+      "2.eml A mismatch"
+    ]
+  },
+  {
+    "dir": "threads/25-reply-found-in-junk",
+    "why": "Réponse du contact rangée à tort dans les indésirables : dans sa demande.",
+    "steps": [
+      "1.eml A",
+      "!reply A",
+      "2.eml A junk"
+    ]
+  },
+  {
+    "dir": "threads/26-same-email-twice",
+    "why": "Le même email remis deux fois par deux chemins : un seul message.",
+    "steps": [
+      "1.eml A",
+      "2.eml A",
+      "3.eml duplicate"
+    ]
+  },
+  {
+    "dir": "threads/27-first-email-without-message-id",
+    "why": "Premier email sans Message-ID : la réponse suit le nôtre ; un nouvel envoi sans lien ouvre une demande.",
+    "steps": [
+      "1.eml A",
+      "!reply A",
+      "2.eml A",
+      "3.eml B"
+    ]
+  },
+  {
+    "dir": "threads/28-reply-to-spam",
+    "why": "Relance d'une demande classée en spam : elle y reste.",
+    "steps": [
+      "1.eml A",
+      "!spam A",
+      "2.eml A spam"
+    ]
+  },
+  {
+    "dir": "threads/29-sender-case-changed",
+    "why": "Le téléphone écrit l'adresse du contact avec d'autres majuscules : même contact.",
+    "steps": [
+      "1.eml A",
+      "2.eml A"
+    ]
+  },
+  {
+    "dir": "threads/30-number-of-another-tool",
+    "why": "Même numéro que la demande du contact, mais avec le préfixe d'un autre outil : nouvelle demande.",
+    "steps": [
+      "1.eml A",
+      "2.eml B"
+    ]
+  },
+  {
+    "dir": "threads/31-other-helpdesk-robot",
+    "why": "Le robot d'un autre support, en copie, répond à notre email : demande à part, liée.",
+    "steps": [
+      "1.eml A",
+      "!reply A",
+      "2.eml B mismatch prev=A"
+    ]
+  },
+  {
+    "dir": "threads/32-reply-all-signed-in-cc",
+    "why": "Répondre à tous : l'adresse signée n'est que dans Cc.",
+    "steps": [
+      "1.eml A",
+      "2.eml A"
+    ]
+  },
+  {
+    "dir": "threads/33-long-thread",
+    "why": "Long échange privé avant de revenir vers nous : seul le plus ancien des 13 identifiants est connu.",
+    "steps": [
+      "1.eml A",
+      "2.eml A"
+    ]
+  },
+  {
+    "dir": "threads/34-closed-then-two-replies",
+    "why": "Deux réponses au même ancien email d'une demande fermée : une seule nouvelle demande.",
+    "steps": [
+      "1.eml A",
+      "!reply A",
+      "!close A",
+      "2.eml B prev=A",
+      "3.eml B"
+    ]
+  },
+  {
+    "dir": "threads/35-closed-then-signed-again",
+    "why": "L'ancienne adresse signée d'une demande fermée resservie : le contact retrouve sa nouvelle demande ; un collègue n'entre pas dans celle du contact.",
+    "steps": [
+      "1.eml A",
+      "!reply A",
+      "!close A",
+      "2.eml B prev=A",
+      "3.eml B",
+      "4.eml C mismatch prev=A"
+    ]
+  },
+  {
+    "dir": "threads/36-robot-cites-us-twice",
+    "why": "Le robot d'un autre support cite deux fois notre réponse : une seule demande à part, jamais celle du contact.",
+    "steps": [
+      "1.eml A",
+      "!reply A",
+      "2.eml B mismatch prev=A",
+      "3.eml B"
+    ]
+  },
+  {
+    "dir": "threads/37-follow-up-closed-too",
+    "why": "La suite est fermée à son tour : une troisième demande, liée à la première citée.",
+    "steps": [
+      "1.eml A",
+      "!reply A",
+      "!close A",
+      "2.eml B prev=A",
+      "!close B",
+      "3.eml C prev=A"
+    ]
+  },
+  {
+    "dir": "threads/38-usurped-contact-twice",
+    "why": "Adresse du contact usurpée deux fois (DMARC en échec) : l'expéditeur n'est le contact de personne, donc aucune suite à retrouver.",
+    "steps": [
+      "1.eml A",
+      "2.eml B mismatch prev=A",
+      "3.eml C mismatch prev=A"
+    ]
+  }
+]

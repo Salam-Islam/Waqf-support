@@ -86,9 +86,15 @@ async function journey(page: Page, context: BrowserContext, info: TestInfo, lang
   await expect(page.locator(".ia")).toBeHidden();
   await field.fill("Début");
   // Au clavier : l'attente, puis la raison dite par la vraie tâche de fond (pas de fiche, ou pas de modèle), sans recharger ; le texte commencé reste.
+  // L'attente peut ne durer qu'un instant si la tâche de fond répond aussitôt : chaque texte affiché est noté.
+  await page.evaluate(() => {
+    const said: string[] = [];
+    Object.assign(window, { said });
+    new MutationObserver(() => said.push(document.querySelector("#ia-etat")?.textContent ?? "")).observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
   await ask.focus();
   await page.keyboard.press("Enter");
-  await expect(state).toHaveText(t.waits);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { said: string[] }).said.join("\n"))).toMatch(t.waits);
   await expect(ask).toBeFocused();
   await expect(state).toContainText(t.nothing, { timeout: 20_000 });
   await expect(field).toHaveValue("Début");

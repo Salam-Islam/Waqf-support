@@ -222,6 +222,26 @@ pub async fn thread_index(
     Ok(ThreadLookup { input: ThreadInput { token, header_matches, subject_match }, known })
 }
 
+/// La plus récente suite de `previous` dont `sender` est le contact et où un message entre encore, ni fermée ni en spam
+/// (P1-T17b, `domain::threading::follow_up`). Une personne effacée n'a plus d'adresse : rien n'est trouvé.
+pub async fn open_follow_up(
+    conn: &mut PgConnection,
+    previous: ConversationId,
+    sender: &EmailAddress,
+) -> Result<Option<ConversationId>, RepoError> {
+    let id: Option<String> = sqlx::query_scalar(
+        "SELECT c.id::text FROM conversations c
+         WHERE c.previous_conversation_id = $1::uuid AND c.status NOT IN ('closed', 'spam')
+           AND EXISTS (SELECT 1 FROM contact_emails e WHERE e.contact_id = c.contact_id AND e.email = $2::citext)
+         ORDER BY c.created_at DESC, c.id DESC LIMIT 1",
+    )
+    .bind(previous.to_string())
+    .bind(sender.as_str())
+    .fetch_optional(conn)
+    .await?;
+    id.as_deref().map(ConversationId::parse).transpose().map_err(|_| RepoError::Corrupt)
+}
+
 /// Ce qu'un statut lu en base change au rattachement d'un email.
 pub(crate) fn conversation_state(status: &str) -> ConversationState {
     match status {

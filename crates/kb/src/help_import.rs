@@ -9,6 +9,7 @@ use std::ops::Range;
 
 use domain::article::{ArticleBody, ArticleError, ArticleSlug, ArticleText, ArticleTitle};
 use domain::import_key::ImportKey;
+use domain::response::ResponseError;
 use domain::{Locale, limits};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use serde::Deserialize;
@@ -52,6 +53,9 @@ pub enum Fault {
     Text(ArticleError),
     #[error("lien vers une image du dossier ou un article mal écrit")]
     Link,
+    /// Texte d'une réponse type (P4-T3c).
+    #[error("langue {0} : {1}")]
+    Response(Locale, ResponseError),
 }
 
 /// Un objet refusé : sa place dans sa liste (à partir de 1) et son identifiant, s'il se lit.
@@ -149,10 +153,10 @@ pub fn read(json: &[u8]) -> Result<HelpFile, FileError> {
 }
 
 /// Lit chaque objet à part ; le second du même nom est refusé.
-fn each<T>(
+pub(crate) fn each<T>(
     values: Vec<Value>,
     name: &str,
-    parse: fn(Value) -> Result<T, Fault>,
+    parse: impl Fn(Value) -> Result<T, Fault>,
     key: fn(&T) -> String,
 ) -> Vec<Result<T, Refused>> {
     let mut seen = std::collections::HashSet::new();
@@ -165,7 +169,7 @@ fn each<T>(
 }
 
 /// Une langue nouvelle dans `seen`, dans la limite d'un article.
-fn language(code: &str, seen: &mut Vec<Locale>) -> Result<Locale, Fault> {
+pub(crate) fn language(code: &str, seen: &mut Vec<Locale>) -> Result<Locale, Fault> {
     let locale = Locale::parse(code).map_err(|_| Fault::Language)?;
     if seen.contains(&locale) || seen.len() == limits::ARTICLE_LANGUAGES_MAX {
         return Err(Fault::Language);
