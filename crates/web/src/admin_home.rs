@@ -138,6 +138,7 @@ pub(crate) fn spoken(tr: &i18n::Tr<'_>, field: &Field, value: u32) -> String {
         _ if value == 0 => return tr.msg(if field.never { "settings-never" } else { "hub-no-delay" }),
         name if name.ends_with("_secs") => "settings-seconds",
         name if name.ends_with("_hours") => "settings-hours",
+        name if name.ends_with("_months") => "settings-months",
         _ => "settings-days",
     };
     tr.with(unit, value)

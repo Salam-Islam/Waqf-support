@@ -5,8 +5,10 @@ mod support;
 
 use std::time::Duration;
 
+use domain::service_settings::{Kept, ServiceSettings};
 use domain::{Timestamp, limits};
 use sqlx::PgPool;
+use store::service_settings::Live;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -93,7 +95,7 @@ async fn ac_p2_t8b_old_sessions_and_invitations_purged() -> TestResult {
     let clock = testkit::FakeClock::new(Timestamp::from_unix_micros(NOW)?);
     let (capture, _guard) = support::Capture::install();
     let mut pause = StopAtFirst(Vec::new());
-    jobs::access_purge::run(&pool, &clock, &mut pause).await;
+    jobs::access_purge::run(&pool, &Live::new(ServiceSettings::default()), &clock, &mut pause).await;
     assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 5, "purge_acces")]);
     assert_eq!(pause.0, [limits::ACCESS_PURGE_INTERVAL]);
     assert_eq!(
@@ -104,6 +106,41 @@ async fn ac_p2_t8b_old_sessions_and_invitations_purged() -> TestResult {
         names(&pool, "SELECT email::text FROM agent_invitations ORDER BY email").await?,
         ["limite@example.org", "vivante@example.org"]
     );
+    Ok(())
+}
+
+/// P2-T40b : la durée réglée à l'écran vaut au passage suivant, sans redémarrer ; réglages illisibles : rien n'est effacé.
+#[tokio::test]
+async fn ac_p2_t40_purge_follows_the_setting() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let id = agent(&pool, "a@example.org").await?;
+    sqlx::query(
+        "INSERT INTO bot_reports (block, reason, author_id, created_at, outcome, settled_by, settled_at)
+         SELECT 1, 'outdated', $1::uuid, t, 'fixed', $1::uuid, t FROM (SELECT to_timestamp($2 / 1000000) - interval '40 days' AS t)",
+    )
+    .bind(&id)
+    .bind(NOW)
+    .execute(&pool)
+    .await?;
+    let clock = testkit::FakeClock::new(Timestamp::from_unix_micros(NOW)?);
+    let live = Live::new(ServiceSettings::default());
+    let (capture, _guard) = support::Capture::install();
+    let left = async || -> TestResult<i64> {
+        jobs::access_purge::run(&pool, &live, &clock, &mut StopAtFirst(Vec::new())).await;
+        Ok(sqlx::query_scalar("SELECT count(*) FROM bot_reports").fetch_one(&pool).await?)
+    };
+    assert_eq!(left().await?, 1, "un an sans réglage");
+    sqlx::query(
+        "UPDATE service_settings SET auto_close_hours = 0, raw_days = 0, sent_file_days = 0, bot_report_days = 30",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query("ALTER TABLE service_settings RENAME TO absente").execute(&pool).await?;
+    assert_eq!(left().await?, 1);
+    sqlx::query("ALTER TABLE absente RENAME TO service_settings").execute(&pool).await?;
+    assert_eq!(left().await?, 0);
+    let line = |level, outcome, count| support::pass_line(level, outcome, count, "purge_acces");
+    assert_eq!(capture.passes(), [line("INFO", "ok", 0), line("WARN", "error", 0), line("INFO", "ok", 1)]);
     Ok(())
 }
 
@@ -129,7 +166,7 @@ async fn ac_p2_t8b_access_purge_is_bounded() -> TestResult {
     let batch = u64::try_from(limits::ACCESS_PURGE_BATCH_MAX)?;
     let mut done = Vec::new();
     for _ in 0..3 {
-        done.push(store::access_purge::purge(&app, now).await?);
+        done.push(store::access_purge::purge(&app, Kept::default(), now).await?);
     }
     assert_eq!(done, [batch, 1, 0], "la dernière session reste");
     Ok(())

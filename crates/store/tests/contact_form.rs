@@ -10,6 +10,7 @@ use domain::contact_files::{AnnouncedFiles, ContactFile};
 use domain::contact_form::{AdmittedRequest, DisposableDomains, IdempotencyKey, Submission};
 use domain::ports::RawSha256;
 use domain::proof_of_work::{ChallengeCrypto, Difficulty, SolvedChallenge, issue, verify};
+use domain::service_settings::Kept;
 use domain::tracking::TrackingToken;
 use domain::{AgentId, ContactId, ConversationId, EmailAddress, Locale, MailboxId, Role, Timestamp, limits};
 use sqlx::PgPool;
@@ -808,10 +809,10 @@ async fn ac_p3_t1d_expired_tracking_tokens_purged() -> TestResult {
         .execute(&admin)
         .await?;
     }
-    assert_eq!(store::access_purge::purge(&pool, now()?).await?, 2);
+    assert_eq!(store::access_purge::purge(&pool, Kept::default(), now()?).await?, 2);
     let kept = "SELECT count(*) FROM tracking_tokens WHERE token_hash IN (sha256('3'), sha256('4'), sha256('5'))";
     assert_eq!((count(&admin, kept).await?, count(&admin, "SELECT count(*) FROM tracking_tokens").await?), (3, 3));
-    assert_eq!(store::access_purge::purge(&pool, now()?).await?, 0);
+    assert_eq!(store::access_purge::purge(&pool, Kept::default(), now()?).await?, 0);
     Ok(())
 }
 

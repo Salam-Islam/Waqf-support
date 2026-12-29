@@ -991,7 +991,7 @@ async fn wake_snoozed(pool: sqlx::PgPool, live: Live, mut pause: StopPause) -> E
     tokio::join!(
         jobs::timers::run(&repo, &web::SystemClock, &mut pause),
         jobs::drafts::run(&pool, &web::SystemClock, &mut drafts_pause),
-        jobs::access_purge::run(&pool, &web::SystemClock, &mut access_pause),
+        jobs::access_purge::run(&pool, &live, &web::SystemClock, &mut access_pause),
         jobs::timers::run_auto_status(&repo, &pool, &live, &web::SystemClock, &mut aging_pause),
     );
     Exit::Stopped

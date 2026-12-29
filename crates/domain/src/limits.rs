@@ -102,11 +102,14 @@ pub const ERASURE_BATCH_MAX: u16 = 100;
 pub const ERASURE_LIST_MAX_BYTES: usize = 4 * MIB;
 /// Durées de conservation réglables (P2-T8b4, `[retention]`), en jours. Planchers : le brut survit aux 35 jours de
 /// sauvegardes, avec une marge (toute sauvegarde contient alors la ligne du registre d'un brut purgé, donc une boîte relue après
-/// une restauration ne le ressuscite pas) ; un fichier envoyé est gardé après la clôture au moins aussi longtemps qu'une
-/// pièce reçue. La base refuse aussi, à un jour près (migration 0095).
+/// une restauration ne le ressuscite pas) ; un fichier envoyé reste au moins trois mois
+/// après la clôture. La base refuse aussi, à un jour près (migration 0095).
 pub const RAW_RETENTION_MIN_DAYS: u32 = 45;
 pub const SENT_FILE_RETENTION_MIN_DAYS: u32 = 90;
 pub const RETENTION_MAX_DAYS: u32 = 3_650;
+/// Les autres durées réglables (P2-T40b) : planchers en jours, plafond en mois pour ce que gardent les listes du bot.
+pub const KEPT_MIN_DAYS: u32 = 30;
+pub const KEPT_MAX_MONTHS: u32 = 120;
 /// Rétention : bruts, et autant de fichiers envoyés, marqués par passage. Deux fois ce nombre reste sous `ERASURE_BATCH_MAX`,
 /// au même rythme : la file des contenus à supprimer se vide à chaque passage, et le fichier d'un contact effacé, qui
 /// prend son tour, attend au plus un passage de plus (sauf fichiers qui résistent, repris à chaque passage).
@@ -256,8 +259,6 @@ pub const ATTACHMENT_NAME_MAX_BYTES: usize = 200;
 pub const ATTACHMENT_SNIFF_BYTES: usize = 64;
 /// Pièces jointes lues pour la page d'une demande (P1-T7c1) : au-delà, les dernières ne sont pas listées.
 pub const ATTACHMENTS_SHOWN_MAX: usize = 400;
-/// Durée de garde du contenu d'une pièce jointe après la réception du message (décision de Bello du 8 déc. 2026).
-pub const ATTACHMENT_RETENTION: Duration = Duration::from_hours(90 * 24);
 /// Pièces jointes purgées par passage, et pause entre deux passages.
 pub const ATTACHMENT_PURGE_BATCH_MAX: u16 = 100;
 pub const ATTACHMENT_PURGE_INTERVAL: Duration = Duration::from_hours(1);
@@ -1054,19 +1055,14 @@ pub const BOT_LIST_EXPORTS_AT_ONCE: usize = 1;
 pub const BOT_LIST_ENTRIES_MAX: usize = 50_000;
 /// À partir d'ici, l'écran « Listes » prévient l'équipe : 90 %, le temps de supprimer ou de changer de liste.
 pub const BOT_LIST_NEARLY_FULL: usize = 45_000;
-/// Email d'une entrée, gardé 24 mois après l'envoi ; entrée faite ou écartée, 36 mois après ce geste (BOT §17). En jours pleins,
-/// années bissextiles comprises : jamais effacé avant l'heure.
-pub const BOT_LIST_EMAIL_KEEP: Duration = Duration::from_hours(731 * 24);
-pub const BOT_LIST_SETTLED_KEEP: Duration = Duration::from_hours(1_096 * 24);
 /// Signalements d'un texte du bot (P5-T5d) : commentaire en caractères, ouverts au plus dans toute l'équipe et par personne (une seule
 /// ne peut pas fermer la porte aux autres), et corps du formulaire.
 pub const BOT_REPORT_COMMENT_MAX_CHARS: usize = 500;
 pub const BOT_REPORTS_OPEN_MAX: usize = 200;
 pub const BOT_REPORTS_OPEN_PER_AUTHOR: usize = 50;
 pub const BOT_REPORT_FORM_MAX_BYTES: usize = 8 * KIB;
-/// La suite donnée est montrée à l'auteur pendant ce temps ; un signalement traité est supprimé après l'autre.
+/// La suite donnée est montrée à l'auteur pendant ce temps ; un signalement traité est gardé au moins autant (`KEPT_MIN_DAYS`).
 pub const BOT_REPORT_ANSWER_SHOWN: Duration = Duration::from_hours(30 * 24);
-pub const BOT_REPORT_SETTLED_KEEP: Duration = Duration::from_hours(366 * 24);
 /// Retards auxquels la revue du bot est rappelée (P5-T8b3b), et délai où une deuxième « revue faite » ne compte pas.
 pub const BOT_REVIEW_REMINDERS: [Duration; 2] = [Duration::from_hours(7 * 24), Duration::from_hours(14 * 24)];
 pub const BOT_REVIEW_ONCE: Duration = Duration::from_hours(1);
@@ -1422,9 +1418,8 @@ pub const ARTICLE_FEEDBACK_FORM_MAX_BYTES: usize = 8 * KIB;
 pub const ARTICLE_FEEDBACK_WINDOW: Duration = Duration::from_hours(1);
 pub const ARTICLE_FEEDBACK_MAX_PER_IP: u32 = 10;
 pub const ARTICLE_FEEDBACK_MAX_PER_PREFIX: u32 = 100;
-/// Avis gardés en tout (le plus ancien s'efface au-delà), et leur durée : un commentaire peut nommer quelqu'un.
+/// Avis gardés en tout : le plus ancien s'efface au-delà.
 pub const ARTICLE_FEEDBACK_MAX: i64 = 100_000;
-pub const ARTICLE_FEEDBACK_KEEP: Duration = Duration::from_hours(180 * 24);
 /// Derniers commentaires montrés à l'équipe sur la page d'un article.
 pub const ARTICLE_FEEDBACK_SHOWN: i64 = 20;
 

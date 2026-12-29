@@ -55,7 +55,8 @@ pub(crate) async fn lock_all(tx: &mut PgConnection, files: &[StoredFile]) -> Res
     Ok(())
 }
 
-/// Écrit les lignes des fichiers de `message`, sous le verrou de chaque contenu.
+/// Écrit les lignes des fichiers de `message`, sous le verrou de chaque contenu. La durée réglée est lue sous verrou partagé :
+/// un changement en cours attend ces lignes, puis recalcule leur échéance avec les autres (migration 0171).
 pub(crate) async fn insert(
     tx: &mut PgConnection,
     message: &str,
@@ -63,7 +64,11 @@ pub(crate) async fn insert(
     received: Timestamp,
 ) -> Result<(), RepoError> {
     lock_all(&mut *tx, files).await?;
-    let expires = received.checked_add(limits::ATTACHMENT_RETENTION).map_err(|_| RepoError::Corrupt)?;
+    if files.is_empty() {
+        return Ok(());
+    }
+    let days: i32 =
+        sqlx::query_scalar("SELECT received_file_days FROM service_settings FOR SHARE").fetch_one(&mut *tx).await?;
     for file in files.iter().take(limits::MAX_MIME_PARTS) {
         let size = i64::try_from(file.size).map_err(|_| RepoError::Corrupt)?;
         // Un format hors de la liste fermée n'ira jamais à l'écran : refusé d'emblée (quarantaine).
@@ -71,7 +76,8 @@ pub(crate) async fn insert(
         sqlx::query(
             "INSERT INTO attachments (message_id, blob_sha256, filename, declared_mime, sniffed_mime, size_bytes, scan,
                                       expires_at)
-             VALUES ($1::uuid, $2, $3, $4, $5, $6, $7::scan_status, 'epoch'::timestamptz + $8 * interval '1 microsecond')",
+             VALUES ($1::uuid, $2, $3, $4, $5, $6, $7::scan_status,
+                     attachment_expiry('epoch'::timestamptz + $8 * interval '1 microsecond', $9))",
         )
         .bind(message)
         .bind(&file.sha.as_bytes()[..])
@@ -80,7 +86,8 @@ pub(crate) async fn insert(
         .bind(file.kind.mime())
         .bind(size)
         .bind(scan)
-        .bind(expires.as_unix_micros())
+        .bind(received.as_unix_micros())
+        .bind(days)
         .execute(&mut *tx)
         .await?;
     }

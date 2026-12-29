@@ -2,12 +2,13 @@
 //! garde, ses lots et sa tâche sont testés dans `jobs` (`access_purge`). Données inventées.
 
 use domain::Timestamp;
+use domain::service_settings::Kept;
 
 #[tokio::test]
 async fn ac_p2_t8b_access_purge_counts_both_kinds() -> Result<(), Box<dyn std::error::Error>> {
     let (pool, _db) = testkit::db::fresh().await?;
     let now = Timestamp::from_unix_micros(1_796_205_600_000_000)?; // 2 déc. 2026
-    assert_eq!(store::access_purge::purge(&pool, now).await?, 0, "rien à effacer");
+    assert_eq!(store::access_purge::purge(&pool, Kept::default(), now).await?, 0, "rien à effacer");
     // Trois sessions finies (la dernière reste) et trois invitations expirées.
     sqlx::raw_sql(
         "INSERT INTO agents (email, display_name, role) VALUES ('a@example.org', 'X', 'agent');
@@ -20,7 +21,7 @@ async fn ac_p2_t8b_access_purge_counts_both_kinds() -> Result<(), Box<dyn std::e
     )
     .execute(&pool)
     .await?;
-    assert_eq!(store::access_purge::purge(&pool, now).await?, 5, "deux sessions et trois invitations");
-    assert_eq!(store::access_purge::purge(&pool, now).await?, 0);
+    assert_eq!(store::access_purge::purge(&pool, Kept::default(), now).await?, 5, "deux sessions et trois invitations");
+    assert_eq!(store::access_purge::purge(&pool, Kept::default(), now).await?, 0);
     Ok(())
 }

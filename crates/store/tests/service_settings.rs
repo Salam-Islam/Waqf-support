@@ -109,6 +109,13 @@ async fn ac_p2_t8a_saved_settings_win_and_are_audited() -> R {
     Ok(())
 }
 
+/// Clôture, brut et fichiers envoyés ; les autres durées, celles sans réglage.
+fn kept(first: [u32; 3]) -> [u32; 8] {
+    let mut values = Lasting::FIELDS.map(|field| field.proposed);
+    values[..3].copy_from_slice(&first);
+    values
+}
+
 /// Page restée ouverte pendant qu'un collègue enregistrait : refus, rien d'écrit.
 #[tokio::test]
 async fn ac_p2_t8a_stale_settings_page_refused() -> R {
@@ -124,7 +131,7 @@ async fn ac_p2_t8a_stale_settings_page_refused() -> R {
     let (session, token) =
         (SessionHash::of_token(&SESSION), ReauthTokenHash::of(&TOKEN, ReauthPurpose::SensitiveSettings));
     let reauth = SettingsReauth { session: &session, token: &token };
-    let lasting = Lasting::from_values([336, 90, 365])?;
+    let lasting = Lasting::from_values(kept([336, 90, 365]))?;
     let stale = service_settings::save_lasting(&mut conn, &lasting_cap()?, reauth, &live, lasting, 1, now()?).await;
     assert!(matches!(stale, Err(SaveError::Stale)), "{stale:?}");
     // L'autre groupe a sa propre version ; un refus ne consomme pas la ré-authentification.
@@ -150,7 +157,7 @@ async fn ac_p2_t8a_sensitive_settings_require_reauth() -> R {
     // Avec les seuls droits de l'application.
     sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
     let session = SessionHash::of_token(&SESSION);
-    let lasting = Lasting::from_values([336, 90, 365])?;
+    let lasting = Lasting::from_values(kept([336, 90, 365]))?;
     let other = ReauthTokenHash::of(&TOKEN, ReauthPurpose::ManageTeam);
     let reauth = SettingsReauth { session: &session, token: &other };
     let refused = service_settings::save_lasting(&mut conn, &lasting_cap()?, reauth, &live, lasting, 0, now()?).await;
@@ -164,13 +171,25 @@ async fn ac_p2_t8a_sensitive_settings_require_reauth() -> R {
     assert_eq!(live.get().lasting(), lasting, "une lecture finie après ne remet pas les anciennes durées");
     let logged = logged(&pool).await?;
     let names: Vec<(&str, i64, i64)> = logged.iter().map(|(n, from, to, _)| (n.as_str(), *from, *to)).collect();
-    assert_eq!(names, [("auto_close_hours", 0, 336), ("raw_days", 0, 90), ("sent_file_days", 0, 365)]);
+    assert_eq!(
+        names,
+        [
+            ("auto_close_hours", 0, 336),
+            ("raw_days", 0, 90),
+            ("sent_file_days", 0, 365),
+            ("received_file_days", 90, 90),
+            ("bot_list_email_months", 24, 24),
+            ("bot_list_settled_months", 36, 36),
+            ("bot_report_days", 366, 366),
+            ("article_feedback_days", 180, 180),
+        ]
+    );
     let again = service_settings::save_lasting(
         &mut conn,
         &lasting_cap()?,
         reauth,
         &live,
-        Lasting::from_values([0; 3])?,
+        Lasting::from_values(kept([0; 3]))?,
         1,
         now()?,
     )
@@ -191,7 +210,7 @@ async fn ac_p2_t8a_never_is_kept_even_when_already_shown() -> R {
         Ok(ServiceSettings { retention, ..ServiceSettings::default() })
     };
     let live = Live::new(server(RetentionMode::Count)?);
-    let never = Lasting::from_values([0; 3])?;
+    let never = Lasting::from_values(kept([0; 3]))?;
     assert_eq!(live.get().lasting(), never);
     let (session, token) =
         (SessionHash::of_token(&SESSION), ReauthTokenHash::of(&TOKEN, ReauthPurpose::SensitiveSettings));
@@ -210,13 +229,13 @@ async fn ac_p2_t8a_never_is_kept_even_when_already_shown() -> R {
         let again = save(never, 1).await;
         assert!(matches!(again, Err(SaveError::Reauth)), "{again:?}");
     }
-    assert_eq!(logged(&pool).await?.len(), 3);
+    assert_eq!(logged(&pool).await?.len(), 8);
     let later = Live::new(server(RetentionMode::Delete)?).reload(&pool).await?.settings;
     assert_eq!((later.retention, later.lasting()), (None, never));
 
     reauthenticated(&pool).await?;
     sqlx::query("UPDATE agents SET role = 'admin'").execute(&pool).await?;
-    let delete = Lasting::from_values([168, 45, 90])?;
+    let delete = Lasting::from_values(kept([168, 45, 90]))?;
     let removed = save(delete, 1).await;
     assert!(matches!(removed, Err(SaveError::Reauth)), "{removed:?}");
     Ok(())
@@ -254,7 +273,10 @@ async fn ac_p2_t8a_database_keeps_the_limits() -> R {
                    sla_high_resolution_hours, sla_urgent_first_hours, sla_urgent_resolution_hours)
                    = (($1::int[])[1], ($1::int[])[2], ($1::int[])[3], ($1::int[])[4], ($1::int[])[5], ($1::int[])[6],
                       ($1::int[])[7], ($1::int[])[8], ($1::int[])[9], ($1::int[])[10]),
-                   (auto_close_hours, raw_days, sent_file_days) = (($2::int[])[1], ($2::int[])[2], ($2::int[])[3])",
+                   (auto_close_hours, raw_days, sent_file_days) = (($2::int[])[1], ($2::int[])[2], ($2::int[])[3]),
+                   received_file_days = coalesce(($2::int[])[4], 90), bot_list_email_months = coalesce(($2::int[])[5], 24),
+                   bot_list_settled_months = coalesce(($2::int[])[6], 36), bot_report_days = coalesce(($2::int[])[7], 366),
+                   article_feedback_days = coalesce(($2::int[])[8], 180)",
             )
             .bind(day)
             .bind(lasting)
@@ -287,15 +309,10 @@ async fn ac_p2_t8a_database_keeps_the_limits() -> R {
         assert!(!write(Some(ints(&values)?), None).await?, "première réponse après la résolution");
     }
     for (i, field) in Lasting::FIELDS.iter().enumerate() {
-        for (value, ok) in [
-            (0, true),
-            (field.min, true),
-            (field.max, true),
-            (1, false),
-            (field.min - 1, false),
-            (field.max + 1, false),
-        ] {
-            let mut values = [0; 3];
+        for (value, ok) in
+            [(0, field.never), (field.min, true), (field.max, true), (field.min - 1, false), (field.max + 1, false)]
+        {
+            let mut values = kept([0; 3]);
             values[i] = value;
             assert_eq!(write(None, Some(ints(&values)?)).await?, ok, "{} {value}", field.name);
         }
@@ -437,14 +454,14 @@ async fn ac_p2_t34_retention_change_dates_the_policy() -> R {
         .await?;
     let live = Live::new(ServiceSettings::default());
     let Privacy { organisation: stored, settings, .. } = service_settings::privacy(&mut conn, &live).await?;
-    assert_eq!((stored.updated.as_deref(), settings.lasting().values()), (Some("2027-01-05"), [0, 0, 0]));
+    assert_eq!((stored.updated.as_deref(), settings.lasting().values()), (Some("2027-01-05"), kept([0; 3])));
     let (session, token) =
         (SessionHash::of_token(&SESSION), ReauthTokenHash::of(&TOKEN, ReauthPurpose::SensitiveSettings));
     let reauth = SettingsReauth { session: &session, token: &token };
-    let lasting = Lasting::from_values([720, 90, 365])?;
+    let lasting = Lasting::from_values(kept([720, 90, 365]))?;
     service_settings::save_lasting(&mut conn, &lasting_cap()?, reauth, &live, lasting, 0, now()?).await?;
     let Privacy { organisation: stored, settings, .. } = service_settings::privacy(&mut conn, &live).await?;
-    assert_eq!((stored.updated.as_deref(), settings.lasting().values()), (Some("2027-01-15"), [720, 90, 365]));
+    assert_eq!((stored.updated.as_deref(), settings.lasting().values()), (Some("2027-01-15"), kept([720, 90, 365])));
     Ok(())
 }
 

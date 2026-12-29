@@ -9,6 +9,7 @@ use std::time::Duration;
 use domain::ids::MailboxId;
 use domain::mailbox::{MailFolder, UidValidity};
 use domain::ports::{BlobError, BlobStore, RawSha256};
+use domain::service_settings::Lasting;
 use domain::timestamp::Timestamp;
 use domain::{ConversationPrefix, limits};
 use jobs::attachments::{purge_batch, purge_reply_files};
@@ -205,6 +206,41 @@ async fn ac_p1_t7_shared_file_kept_until_last_expiry() -> TestResult {
     assert!(f.present(PNG)?, "b.png n'a pas expiré");
     assert_eq!(f.purge(151 * DAY).await?, 1);
     assert!(!f.present(PNG)?);
+    Ok(())
+}
+
+/// P2-T40b : la durée réglée vaut pour les pièces déjà là comme pour les suivantes ; « jamais » les garde toutes ; une pièce déjà
+/// supprimée ne revient pas, et l'application n'écrit toujours pas l'échéance elle-même.
+#[tokio::test]
+async fn ac_p2_t40_received_files_follow_the_setting() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "kept").await?;
+    let set = async |pool: &PgPool, days: i32| -> TestResult {
+        let mut tx = pool.begin().await?;
+        sqlx::query("SET LOCAL ROLE app_rw").execute(&mut *tx).await?;
+        sqlx::query("UPDATE service_settings SET received_file_days = $1").bind(days).execute(&mut *tx).await?;
+        Ok(tx.commit().await?)
+    };
+    let kept = |days| -> Result<_, Error> { Ok(Lasting::from_values([0, 0, 0, days, 1, 1, 30, 30])?.kept()) };
+    let due = async |f: &Fixture, days, after| -> Result<i64, Error> {
+        let [files, ..] = store::retention::due_kept(&f.pool, kept(days)?, now()?.checked_add(after)?).await?;
+        Ok(files)
+    };
+    f.receive(with_files("k1@example.net", &[("a.png", "image/png", PNG_B64)])).await?;
+    assert_eq!((due(&f, 30, 29 * DAY).await?, due(&f, 30, 31 * DAY).await?), (0, 1), "annoncé avant d'enregistrer");
+    assert_eq!(due(&f, 0, 4_000 * DAY).await?, 0);
+    set(&f.pool, 0).await?;
+    f.receive(with_files("k2@example.net", &[("b.png", "image/png", PNG_B64)])).await?;
+    assert_eq!(f.purge(4_000 * DAY).await?, 0, "jamais");
+    set(&f.pool, 30).await?;
+    assert_eq!((f.purge(29 * DAY).await?, f.purge(31 * DAY).await?), (0, 2));
+    assert_eq!(due(&f, 30, 31 * DAY).await?, 0, "déjà supprimées");
+    let ends =
+        "SELECT count(*) FROM attachments WHERE purged_at IS NOT NULL AND expires_at < now() + interval '31 days'";
+    set(&f.pool, 365).await?;
+    assert_eq!(sqlx::query_scalar::<_, i64>(ends).fetch_one(&f.pool).await?, 2);
+    f.receive(with_files("k3@example.net", &[("c.png", "image/png", PNG_B64)])).await?;
+    assert_eq!((f.purge(364 * DAY).await?, f.purge(366 * DAY).await?), (0, 1));
     Ok(())
 }
 

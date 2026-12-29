@@ -6,6 +6,7 @@ use domain::authz::{CanEditBot, CanFollowBot, can_edit_bot, can_follow_bot};
 use domain::bot::graph::BlockId;
 use domain::bot::report::{ReportComment, ReportOutcome, ReportReason};
 use domain::role::Role;
+use domain::service_settings::Kept;
 use domain::{AgentId, BotReportId, Locale, Timestamp, limits};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
@@ -207,13 +208,14 @@ async fn ac_p5_t5_settled_reports_are_purged() -> R {
     let id = room.send(&room.aicha, &report(4, ReportReason::Outdated, "x")?, now).await??;
     let open = room.send(&room.aicha, &report(5, ReportReason::Outdated, "y")?, now).await??;
     room.settle(id, ReportOutcome::Fixed, now).await??;
-    assert_eq!(bot_reports::purge(&room.app, at(limits::BOT_REPORT_SETTLED_KEEP)?).await?, 0);
+    assert_eq!(bot_reports::purge(&room.app, Kept::default().report(), at(Kept::default().report())?).await?, 0);
     // La tâche `purge_acces` s'en charge.
-    let late = at(limits::BOT_REPORT_SETTLED_KEEP + Duration::from_micros(1))?;
-    assert_eq!(store::access_purge::purge(&room.app, late).await?, 1);
+    let late = at(Kept::default().report() + Duration::from_micros(1))?;
+    assert_eq!(store::retention::due_kept(&room.app, Kept::default(), late).await?, [0, 0, 0, 1, 0]);
+    assert_eq!(store::access_purge::purge(&room.app, Kept::default(), late).await?, 1);
     let left: Vec<String> = sqlx::query_scalar("SELECT id::text FROM bot_reports").fetch_all(&room.admin).await?;
     assert_eq!(left, [open.as_uuid().to_string()]);
-    assert_eq!(bot_reports::purge(&room.app, Timestamp::from_unix_micros(0)?).await?, 0);
+    assert_eq!(bot_reports::purge(&room.app, Kept::default().report(), Timestamp::from_unix_micros(0)?).await?, 0);
     Ok(())
 }
 
