@@ -1,3 +1,0 @@
-# Numéro [WS-n] envoyé par un tiers : nouvelle conversation (le numéro se devine).
-1.eml A
-2.eml B

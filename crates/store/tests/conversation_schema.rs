@@ -359,7 +359,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
             "app_rw",
             "responses",
             "UPDATE",
-            "title scope official owner_id verified_at archived_at action_tags action_assign action_status source_lang"
+            "title scope official owner_id verified_at archived_at action_tags action_assign action_status source_lang to_review"
                 .to_string(),
         ),
         ("app_rw", "team_settings", "UPDATE", "responses_source_lang responses_unknown_lang".to_string()),

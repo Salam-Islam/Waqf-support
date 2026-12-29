@@ -6,7 +6,7 @@ use domain::limits;
 use domain::reply_token::{RecipientToken, ReplySigner, format_reply_tag, recipients_token};
 use domain::threading::{
     ConversationState, KnownConversation, SenderCheck, ThreadDecision, ThreadInput, ThreadVia, TokenCheck,
-    attached_unverified, resolve_thread,
+    attached_unverified, follow_up, resolve_thread,
 };
 use proptest::prelude::*;
 use uuid::Uuid;
@@ -339,6 +339,25 @@ fn ac_p1_t9b_numbers_removed_from_a_subject() -> Result<(), Box<dyn std::error::
         let got = domain::threading::without_numbers(subject, &prefix);
         assert_eq!(got, left, "{subject}");
         assert_eq!(domain::threading::subject_number(&got, &prefix), None, "{subject}");
+    }
+    Ok(())
+}
+
+/// P1-T17b : la suite déjà ouverte par le même expéditeur reçoit le message, comme rattachée par les en-têtes (donc
+/// signalée sans DMARC, même avec un jeton) ; sans suite, ou pour toute autre décision, rien ne change.
+#[test]
+fn ac_p1_t17_follow_up_replaces_a_second_linked_conversation() -> TestResult {
+    let (previous, next) = (conv(1)?, conv(2)?);
+    let attached = ThreadDecision::Attach { conversation: next, via: ThreadVia::Headers, sender: SenderCheck::Contact };
+    for sender in [SenderCheck::Contact, SenderCheck::Mismatch] {
+        let linked = ThreadDecision::NewLinked { previous, sender };
+        assert_eq!(follow_up(linked, Some(next)), attached);
+        assert_eq!(follow_up(linked, None), linked);
+    }
+    assert!(attached_unverified(&attached, &AuthResults::Unknown, Some("example.net")));
+    let token = ThreadDecision::Attach { conversation: previous, via: ThreadVia::Token, sender: SenderCheck::Mismatch };
+    for decision in [ThreadDecision::New, token] {
+        assert_eq!(follow_up(decision, Some(next)), decision);
     }
     Ok(())
 }

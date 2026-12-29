@@ -1,0 +1,12 @@
+Authentication-Results: mx.example.org; dmarc=fail header.from=example.net
+From: Samir <contact-t38@example.net>
+To: support@example.org
+Subject: Re: Horloge
+Message-ID: <t38-3@example.net>
+Date: Wed, 09 Dec 2026 10:53:00 +0100
+In-Reply-To: <t38-1@example.net>
+References: <t38-1@example.net>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Répondez vite.

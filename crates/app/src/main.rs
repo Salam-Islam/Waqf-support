@@ -519,27 +519,52 @@ async fn import_all(config: &Config, dir: &Path) -> Result<String> {
 /// Articles d'un ancien outil (P4-T3a) : `articles.json` et `images/` dans `dir`, repris en brouillon au nom du compte
 /// `email`. Rend le rapport, et s'il ne reste rien de refusé.
 async fn articles_import(config: &Config, email: &str, dir: &Path) -> Result<(String, bool)> {
-    let email = EmailAddress::parse(email).context("adresse email invalide")?;
     let json = read_bounded(&dir.join("articles.json"), limits::HELP_IMPORT_MAX_BYTES)
         .context("articles.json absent ou illisible dans le dossier")?;
     let file = kb::help_import::read(&json).context("articles.json refusé, rien n'est repris")?;
-    let now = Timestamp::from_unix_micros(i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros())?)?;
-    let mut conn = PgConnection::connect_with(&database_options(config, "db_password")?)
-        .await
-        .context("connexion à la base impossible")?;
-    let agent =
-        store::help_import::account(&mut conn, &email).await?.context("aucun compte actif avec cette adresse")?;
-    let cap = domain::authz::CanImportContent::for_server_command(agent);
+    let (mut conn, cap, now) = content_import(config, email).await?;
     let images = dir.join("images");
     let image = |name: &domain::import_key::ImportKey| {
         read_bounded(&images.join(name.as_str()), limits::ARTICLE_IMAGE_MAX_BYTES).ok()
     };
     let (report, done) = store::help_import::import(&mut conn, &cap, &file, image, now).await;
     tracing::info!(imported = report.imported(), refused = report.refused(), "articles repris");
+    Ok((report.to_string(), imported_whole(done) && report.refused() == 0))
+}
+
+/// Réponses types d'un ancien outil (P4-T3c) : `responses.json` dans `dir`, reprises « à relire », comme les articles.
+async fn responses_import(config: &Config, email: &str, dir: &Path) -> Result<(String, bool)> {
+    let json = read_bounded(&dir.join("responses.json"), limits::RESPONSE_IMPORT_MAX_BYTES)
+        .context("responses.json absent ou illisible dans le dossier")?;
+    let file = kb::response_import::read(&json, &allowed_links(config)?)
+        .context("responses.json refusé, rien n'est repris")?;
+    let (mut conn, cap, now) = content_import(config, email).await?;
+    let (report, done) = store::response_import::import(&mut conn, &cap, &file, now).await;
+    tracing::info!(imported = report.imported, refused = report.refused.len(), "réponses types reprises");
+    Ok((report.to_string(), imported_whole(done) && report.refused.is_empty()))
+}
+
+/// La base, et la capacité d'importer au nom du compte actif `email`.
+async fn content_import(
+    config: &Config,
+    email: &str,
+) -> Result<(PgConnection, domain::authz::CanImportContent, Timestamp)> {
+    let email = EmailAddress::parse(email).context("adresse email invalide")?;
+    let now = Timestamp::from_unix_micros(i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros())?)?;
+    let mut conn = PgConnection::connect_with(&database_options(config, "db_password")?)
+        .await
+        .context("connexion à la base impossible")?;
+    let agent =
+        store::help_import::account(&mut conn, &email).await?.context("aucun compte actif avec cette adresse")?;
+    Ok((conn, domain::authz::CanImportContent::for_server_command(agent), now))
+}
+
+/// Un import est-il allé au bout ? Sinon, l'arrêt est journalisé.
+fn imported_whole<E: std::fmt::Display>(done: std::result::Result<(), E>) -> bool {
     if let Err(error) = &done {
         tracing::error!(%error, "import arrêté : ce qui est déjà repris le reste, relancer reprend la suite");
     }
-    Ok((report.to_string(), done.is_ok() && report.refused() == 0))
+    done.is_ok()
 }
 
 /// Un fichier ordinaire (jamais un lien) ; un octet de plus que `max` : trop gros, à l'appelant de le refuser.
@@ -1363,6 +1388,7 @@ const USAGE: &str = "usage : app [config.toml] | app bootstrap-admin --email <ad
                      | app contact-export --contact <identifiant>|--email <adresse ou -> --out <dossier> [config.toml] \
                      | app import-all --from <dossier> [config.toml] \
                      | app articles-import --email <adresse> --from <dossier> [config.toml] \
+                     | app responses-import --email <adresse> --from <dossier> [config.toml] \
                      | app images-retry [config.toml] \
                      | app audit-check <ligne> <empreinte> [config.toml] \
                      | app bot-first-version --languages <fr,ar,…> --digest <empreinte relue> [config.toml]";
@@ -1379,6 +1405,7 @@ enum Command {
     ContactExport(Option<Who>, PathBuf),
     ImportAll(PathBuf),
     ArticlesImport(String, PathBuf),
+    ResponsesImport(String, PathBuf),
     Migrate,
     MigrateBootstrap(String),
     AuditCheck(store::audit_anchor::Head),
@@ -1436,9 +1463,14 @@ fn parse_args(args: &[String]) -> Result<(Command, PathBuf)> {
             }
             _ => anyhow::bail!(USAGE),
         },
-        [command, rest @ ..] if command == "articles-import" => match rest {
+        [command, rest @ ..] if command == "articles-import" || command == "responses-import" => match rest {
             [flag, email, from, dir, rest @ ..] if flag == "--email" && from == "--from" && !dir.starts_with('-') => {
-                (Command::ArticlesImport(email.clone(), PathBuf::from(dir)), rest)
+                let (email, dir) = (email.clone(), PathBuf::from(dir));
+                let articles = command == "articles-import";
+                (
+                    if articles { Command::ArticlesImport(email, dir) } else { Command::ResponsesImport(email, dir) },
+                    rest,
+                )
             }
             _ => anyhow::bail!(USAGE),
         },
@@ -1643,9 +1675,14 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
             writeln!(std::io::stdout(), "{line}").context("résultat non affiché")?;
             return Ok(ExitCode::SUCCESS);
         }
-        Command::ArticlesImport(ref email, ref dir) => {
+        Command::ArticlesImport(ref email, ref dir) | Command::ResponsesImport(ref email, ref dir) => {
             logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
-            let (report, whole) = articles_import(&config, email, dir).await?;
+            let articles = matches!(command, Command::ArticlesImport(..));
+            let (report, whole) = if articles {
+                articles_import(&config, email, dir).await?
+            } else {
+                responses_import(&config, email, dir).await?
+            };
             writeln!(std::io::stdout(), "{report}").context("rapport non affiché")?;
             return Ok(if whole { ExitCode::SUCCESS } else { ExitCode::FAILURE });
         }
@@ -3208,6 +3245,9 @@ mod tests {
         let wanted = || Command::ArticlesImport("a@example.org".into(), "/imports/e".into());
         assert_eq!(parse_args(&args(&line))?, (wanted(), "config.toml".into()));
         assert_eq!(parse_args(&args(&[&line[..], &["c.toml"]].concat()))?, (wanted(), "c.toml".into()));
+        let replies = ["responses-import", "--email", "a@example.org", "--from", "/imports/e"];
+        let wanted = Command::ResponsesImport("a@example.org".into(), "/imports/e".into());
+        assert_eq!(parse_args(&args(&replies))?, (wanted, "config.toml".into()));
         for bad in [
             &line[..1],
             &line[..3],
