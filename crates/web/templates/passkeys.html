@@ -54,7 +54,7 @@
 <p class="calmes"><label>{{ tr.msg("quiet-from") }} <input type="time" name="from" value="{{ q.from }}"></label> <label>{{ tr.msg("quiet-until") }} <input type="time" name="until" value="{{ q.until }}"></label></p>
 <p id="quiet-help" class="hint">{{ tr.msg("quiet-help") }}</p>
 <p><label><input type="checkbox" name="digest" value="on" aria-describedby="digest-help"{% if q.digest %} checked{% endif %}> {{ tr.msg("digest-on") }}</label></p>
-<p class="calmes"><label>{{ tr.msg("digest-at") }} <input type="time" name="digest_at" value="{{ q.digest_at }}"></label></p>
+<p><label for="digest-at">{{ tr.msg("digest-at") }}</label> <input type="time" id="digest-at" name="digest_at" value="{{ q.digest_at }}"></p>
 <p id="digest-help" class="hint">{{ tr.msg("digest-help") }}</p>
 <p><label for="quiet-zone">{{ tr.msg("quiet-zone") }}</label> <select id="quiet-zone" name="zone" dir="ltr" data-local-zone>
 <option value="">{{ tr.msg("quiet-zone-none") }}</option>
