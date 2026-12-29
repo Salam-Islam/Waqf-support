@@ -400,8 +400,8 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   un fond quand du texte est caché. Une image montrée sous le message n'a plus sa marque « [image: nom] » dans le texte.
 - Email mis en page (P1-T23c) : lu dans la bulle comme un message ordinaire, titres en gras ; après le libellé d'un lien, le site où il mène,
   plus petit et seul cliquable. L'original, sous « ••• », s'ouvre dans un cadre plus haut (35 rem au plus, moins sur un écran bas).
-- Original ouvert (P1-T23e) : il prend la place de la bulle, « ••• » reste à côté pour revenir. Le fil défile juste assez pour le montrer entier ;
-  le texte brut et le message cité, dépliés sous la bulle, aussi.
+- Original ouvert (P1-T23e) : il prend la place de la bulle, « ••• » reste à côté pour revenir. Le fil défile juste assez pour le montrer (son début, s'il est
+  plus haut que la zone de lecture) ; le texte brut et le message cité, dépliés sous l'original, ou sous la bulle quand il n'y a pas de HTML, aussi.
 - Icônes : au trait, dans un seul fichier `waqf-icons.svg` servi par l'application et appelé par `<use href>`. Ce
   fichier ne contient ni script, ni style, ni adresse externe. Une icône accompagne un texte ; un bouton réduit à une
   icône (28 px) porte toujours un nom accessible (`aria-label`) et une infobulle. Jamais d'emoji comme repère.

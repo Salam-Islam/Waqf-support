@@ -544,6 +544,8 @@ bdi { overflow-wrap: anywhere; }
 .enveloppe:has(> .more[open] > iframe) > .bubble { display: none; }
 .more > iframe { margin-block-start: 0; }
 .more, .more :is(iframe, details) { scroll-margin-block: var(--u2); }
+/* Sous le titre d'un échange précédent, qui reste en vue pendant la lecture. */
+.avant-demande :is(.more, .more iframe, .more details) { scroll-margin-block-start: 3rem; }
 .more iframe { display: block; border-color: var(--trait-doux); border-radius: var(--angle-ligne); resize: vertical; overflow: auto; }
 .warnings { box-sizing: border-box; padding: 0.375rem 0.75rem; border: 1px solid var(--warn-line); border-radius: 0.375rem; background: var(--warn-bg); color: var(--warn-text); font-size: 0.875rem; overflow-wrap: anywhere; }
 .warnings p { margin: 0; }

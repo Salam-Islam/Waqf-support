@@ -314,7 +314,7 @@ Heuristiques combinées, testées sur le corpus :
   seul cliquable (un site qui redirige ailleurs reste possible) ; une adresse trompeuse s'écrit en entier, sans s'ouvrir ; rien n'est cliquable dans un message signalé. La description d'une image se lit à sa place ; un lien sans libellé disparaît.
   Un texte barré s'écrit `~5 h 40~`. Après une cellule de plusieurs lignes (« titre, valeur » d'un reçu), la suivante commence sa ligne.
   L'original, dans un cadre de moins de 40 rem, perd les largeurs fixes de ses tableaux, cellules et paragraphes, et ses titres sont plus petits (P1-T23d) : il se lit sans glisser, sauf un mot plus large que
-  le cadre dans une cellule ou beaucoup de colonnes. Au-delà de 30 caractères sans espace, une adresse passe à la ligne (`<wbr>` ajouté à l'affichage, dans le texte seulement), comme une ligne de code ; au téléphone, les marges intérieures des cellules sont réduites (P1-T23e).
+  le cadre dans une cellule ou beaucoup de colonnes. Au-delà de 30 caractères sans espace, une adresse passe à la ligne (`<wbr>` ajouté à l'affichage, dans le texte seulement), comme une ligne de code ; au téléphone, les marges intérieures écrites dans le style des cellules sont réduites (P1-T23e).
   Le texte est gardé si le HTML n'a pas la moitié de ses mots ; s'il en a d'autres que le HTML n'a pas, « ••• » a un fond. La version texte et l'original restent sous « ••• ». Au plus
   `CONVERSATION_LETTERS_MAX_KIB` (2 Mio) de HTML reçu par page, les emails les plus récents d'abord. Rien n'est rangé en base : les emails déjà reçus
   en profitent ; la liste, la recherche, la langue et l'IA lisent toujours le texte. Une amorce cachée par l'expéditeur s'affiche.

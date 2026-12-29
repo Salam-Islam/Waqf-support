@@ -1202,13 +1202,15 @@ test("ac_p1_t23_letter_reads_in_the_bubble_e2e", async ({ browser }, info) => {
 test("ac_p1_t23_original_opens_in_view_e2e", async ({ browser }, info) => {
   // P1-T23e : « ••• » ouvre l'original à la place de la bulle, entier dans la zone de lecture, le bouton toujours en vue pour
   // le refermer ; ni une longue adresse dans une cellule, ni une ligne de code ne le coupent à droite.
+  // Quatre relectures en direct : le délai par défaut de 30 s ne suffit pas toujours.
+  test.setTimeout(90_000);
   const number = urgentConversation("Original en vue");
   const link = `https://commande.example.org/${"facturation/8f2c0b7d6e5a4931/".repeat(4)}`;
   const mail = (text: string, html: string) =>
     sql(`INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, body_new_text, body_html_clean, created_at)
          SELECT id, 'inbound', contact_id, ${text}, NULLIF('${html}', ''), clock_timestamp() FROM conversations WHERE number = ${number}`);
   for (let i = 0; i < 8; i++) mail(`'Message ancien ${i}', NULL`, "");
-  mail("'Commande confirmée', NULL", `<table width="600"><tbody><tr><td style="padding:40px 50px"><h1>Commande confirmée</h1><p>${"Le détail de la commande. ".repeat(20)}</p><p><a href="${link}">${link}</a></p></td></tr></tbody></table><pre>${"une ligne de code sans fin ".repeat(6)}</pre>`);
+  mail("'Commande confirmée', NULL", `<table width="600"><tbody><tr><td style="padding:40px 50px"><h1>Commande confirmée</h1><p>${"Le détail de la commande. ".repeat(20)}</p><p><a href="${link}">${link}</a></p></td></tr><tr><td style="padding:0"><i>Total</i></td></tr></tbody></table><pre>${"une ligne de code sans fin ".repeat(6)}</pre>`);
   for (const [language, width] of [["fr", 1440], ["ar", 1440], ["fr", 390], ["ar", 390]] as const) {
     const label = `${language} ${width}`;
     const { context, tab } = await signedInTab(browser, info, { language, width });
@@ -1223,6 +1225,14 @@ test("ac_p1_t23_original_opens_in_view_e2e", async ({ browser }, info) => {
     await expect(summary, label).toBeInViewport({ ratio: 0.99 });
     const inside = await (await (await frame.elementHandle())!.contentFrame())!.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
     expect(inside[0], label).toBeLessThanOrEqual(inside[1]);
+    // Une cellule sans marge n'en gagne pas au téléphone.
+    expect(await message.frameLocator("iframe").locator("td", { hasText: /^Total$/ }).evaluate((cell) => getComputedStyle(cell).paddingInlineStart), label).toBe("0px");
+    // Un nouveau message relit la page : l'original reste ouvert.
+    const news = `Nouveau message ${label}`;
+    mail(`'${news}', NULL`, "");
+    sql(`SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${number}`);
+    await expect(tab.locator(".bubble", { hasText: news })).toBeVisible({ timeout: 15_000 });
+    await expect(frame, label).toBeVisible();
     await summary.press("Enter");
     await expect(message.locator(".bubble"), label).toBeVisible();
     await context.close();

@@ -54,13 +54,13 @@ pub(crate) async fn html(
     // Un email mis en page a une largeur fixe, sur plusieurs tableaux emboîtés : dans un cadre étroit, il faudrait le faire glisser,
     // et un email en arabe, aligné à droite, paraîtrait vide. Une largeur en pourcentage est gardée ; dans une cellule, un mot
     // reste entier, sinon les colonnes étroites se liraient lettre par lettre (sauf une longue adresse : `breakable`) ; les titres sont donc plus petits, pour y tenir.
-    // Au téléphone, les grandes marges intérieures d'une cellule prendraient la place du texte.
+    // Au téléphone, les grandes marges intérieures d'une cellule prendraient la place du texte ; une marge nulle le reste.
     let body = format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\">\
          <style>body{{overflow-wrap:anywhere}}pre{{white-space:pre-wrap}}table{{max-width:100%}}\
          @media(max-width:40rem){{:is(table,td,th,div,p):not([width$='%'],[style^='width:100%'],[style*=';width:100%']){{width:auto!important}}\
          td,th{{overflow-wrap:break-word}}h1{{font-size:1.5rem}}h2{{font-size:1.25rem}}}}\
-         @media(max-width:24rem){{:is(td,th)[style*='padding']{{padding-inline:.5rem!important}}}}</style></head>\
+         @media(max-width:24rem){{:is(td,th)[style*='padding']:not([style$='padding:0'],[style*='padding:0;'],[style$='padding:0px'],[style*='padding:0px;']){{padding-inline:.5rem!important}}}}</style></head>\
          <body dir=\"auto\" style=\"font-family: system-ui, sans-serif\">{}</body></html>",
         breakable(html.as_str())
     );
@@ -77,15 +77,12 @@ const WORD_PIECE: usize = 10;
 fn breakable(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut word = String::new();
-    let (mut tag, mut quoted) = (false, false);
+    let mut tag = false;
     for c in html.chars() {
         if tag {
             out.push(c);
-            match c {
-                '"' => quoted = !quoted,
-                '>' if !quoted => tag = false,
-                _ => {}
-            }
+            // Le nettoyage écrit `&gt;` dans un attribut : le premier `>` ferme la balise.
+            tag = c != '>';
         } else if c == '<' || c.is_whitespace() {
             push_word(&mut out, &word);
             word.clear();
