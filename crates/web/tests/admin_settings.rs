@@ -1055,6 +1055,10 @@ async fn ac_p2_t40_reminders_saved_or_explained() -> R<()> {
     }
     let (status, html) = post(&app, REMINDERS, &admin, &reminders(1, "10", "100", "", "20"), false).await?;
     assert_eq!((status, html.contains("Aucun changement")), (StatusCode::OK, true));
+    let unseen = reminders(1, "9", "100", "", "20").replace("reminders_version=1&", "");
+    assert!(!unseen.contains("version"), "{unseen}");
+    let status = post(&app, REMINDERS, &admin, &unseen, false).await?.0;
+    assert_eq!(status, StatusCode::CONFLICT, "sans la version vue, rien n'est écrasé");
     assert_eq!(post(&app, REMINDERS, &admin, &reminders(1, "10", "", "", "20"), false).await?.0, StatusCode::OK);
     assert!(!due().await?.contains("À relire"), "jamais");
 
