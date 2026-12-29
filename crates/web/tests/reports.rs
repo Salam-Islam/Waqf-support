@@ -620,5 +620,9 @@ async fn ac_p2_t40_reports_follow_the_time_zone() -> R {
         let page = open(&app, "/reports", &viewer, "fr").await?.2;
         assert!(page.contains(&format!("({shown})")), "{zone} : {page}");
     }
+    // Réglage illisible : une erreur, jamais une page vide.
+    sqlx::query("ALTER TABLE service_settings RENAME COLUMN time_zone TO ailleurs").execute(&pool).await?;
+    assert_eq!(status(&app, "?table=load", &viewer).await?, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(open(&app, "/reports", &viewer, "fr").await?.0, StatusCode::INTERNAL_SERVER_ERROR);
     Ok(())
 }

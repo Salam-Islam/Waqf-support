@@ -542,6 +542,9 @@ async fn ac_p2_t40_zone_saved_or_explained() -> R {
             "périmée, elle le reste : {refused}"
         );
     }
+    // Sans version, la page est tenue pour périmée.
+    let unseen = post_form(&app, ZONE, &admin, &[("time_zone", "UTC")]).await?;
+    assert_eq!(unseen.0, StatusCode::CONFLICT);
     let (status, html) = post_form(&app, ZONE, &admin, &zone("0", "UTC")).await?;
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(part(&html)?.contains(r#"value="Europe/Paris" selected"#), "{html}");

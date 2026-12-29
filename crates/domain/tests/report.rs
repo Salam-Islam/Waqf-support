@@ -115,6 +115,11 @@ fn ac_p2_t40_weeks_follow_the_zone() -> TestResult {
     assert_eq!(refused(starts.iter().skip(1).copied().collect()), Err(ReportError::Starts));
     assert_eq!(refused(starts.iter().map(|start| start - DAY).collect()), Err(ReportError::Starts));
     assert_eq!(refused(starts.iter().map(|start| start + 26 * HOUR).collect()), Err(ReportError::Starts));
+    // Un jour pile d'écart : déjà trop.
+    let utc = |shift: i64| (0..=15).rev().map(|back| MONDAY - (42 + 7 * back) * DAY + shift).collect::<Vec<i64>>();
+    assert!(Period::in_zone(paris.clone(), current, 2, utc(DAY - 1)).is_ok());
+    assert_eq!(refused(utc(DAY)), Err(ReportError::Starts));
+    assert_eq!(refused(utc(-DAY)), Err(ReportError::Starts));
     assert_eq!(Period::in_zone(paris.clone(), current, 0, starts), Err(ReportError::Weeks));
     Ok(())
 }

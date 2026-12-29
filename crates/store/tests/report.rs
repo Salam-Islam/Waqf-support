@@ -817,5 +817,9 @@ async fn ac_p2_t40_weeks_follow_the_organisation_zone() -> R {
     let used = report::responses(&ro, &viewer, &paris).await?;
     let used: Vec<_> = used.iter().map(|r| r.weeks.clone()).collect();
     assert_eq!(used, [[Some(5), None], [None, Some(5)]]);
+    // Toute autre erreur de la base reste une erreur : jamais des chiffres en UTC à la place.
+    sqlx::query("ALTER TABLE service_settings RENAME COLUMN time_zone TO ailleurs").execute(&pool).await?;
+    let broken = report::period(&pool, now, 2).await;
+    assert!(matches!(broken, Err(ReportError::Db(_))), "{broken:?}");
     Ok(())
 }
