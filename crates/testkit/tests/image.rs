@@ -198,7 +198,12 @@ fn staging_stack() -> Result<(DirGuard, Stack, u16), Box<dyn Error>> {
     // Le brut des emails : en production un dossier de l'hôte à l'utilisateur 65532 ; ici un volume en mémoire aux
     // mêmes droits (le test ne peut pas changer le propriétaire d'un dossier de l'hôte).
     let blobs = "volumes:\n  blobs_test:\n    driver_opts:\n      type: tmpfs\n      device: tmpfs\n      o: uid=65532,gid=65532,mode=0700\n";
-    std::fs::write(dir.join("override.yaml"), format!("services:\n{services}{blobs}"))?;
+    // Le pont `waqf-mail` a un nom fixe, unique sur une machine : deux tests lancent chacun leur pile en même temps.
+    let bridge = format!(
+        "networks:\n  mail:\n    driver_opts:\n      com.docker.network.bridge.name: waqf-{}\n",
+        std::process::id()
+    );
+    std::fs::write(dir.join("override.yaml"), format!("services:\n{services}{blobs}{bridge}"))?;
     let compose = concat!(env!("CARGO_MANIFEST_DIR"), "/../../deploy/staging/compose.yaml");
     let https = free_port()?;
     let stack = Stack {
