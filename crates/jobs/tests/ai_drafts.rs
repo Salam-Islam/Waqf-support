@@ -47,6 +47,26 @@ impl jobs::reception::Pause for StopAfter {
     }
 }
 
+/// Ces passages de suite, puis l'arrêt : l'attente faite pendant un passage ne finit jamais avant lui.
+struct Passes {
+    left: u32,
+    during: bool,
+}
+
+impl jobs::reception::Pause for Passes {
+    fn pause(&mut self, _delay: Duration) -> impl Future<Output = bool> + Send {
+        self.during = !self.during;
+        self.left -= u32::from(!self.during);
+        let (during, go) = (self.during, self.left > 0);
+        async move {
+            if during {
+                std::future::pending::<()>().await;
+            }
+            go
+        }
+    }
+}
+
 /// Un passage qui va au bout : aucune attente ne finit avant lui.
 struct OnePass(bool);
 
@@ -360,13 +380,56 @@ async fn ac_p6_t5_task_stops_during_a_call() -> R {
     let mut pause = StopOnceCalled(Arc::clone(&silent.0));
     tokio::time::timeout(Duration::from_secs(60), run(&b.drafter(silent), &b.clock, &mut pause)).await?;
     assert_eq!(b.state().await?, Some(State::Running));
+    let (capture, _guard) = support::Capture::install();
+    let cut = || capture.messages("brouillons de l'IA interrompus par un arrêt ou une panne").len();
     assert_eq!(b.pass(vec![]).await, []);
+    assert_eq!(cut(), 1);
     assert_eq!(b.state().await?, Some(State::Nothing(Reason::Interrupted)));
     assert_eq!(b.spent().await?, ai::draft::worst(&ai::profile::Profile::local()));
     let later = Timestamp::from_unix_micros(NOW + 1)?;
     assert_eq!(ai_runs::ask(&b.pool, &b.cap, b.conversation, later).await?, Asked::Queued);
     b.pass(vec![chosen(), answer(card)]).await;
     assert!(matches!(b.state().await?, Some(State::Written(_))));
+    assert_eq!(cut(), 0, "rien d'interrompu depuis, rien à dire");
+    Ok(())
+}
+
+/// Un modèle qui compte `more` jetons de plus que notre estimation, et répond n'importe quoi.
+struct Counts(u32);
+
+impl LlmClient for Counts {
+    async fn complete(&self, request: &ChatRequest) -> Result<ChatReply, LlmError> {
+        Ok(ChatReply { text: "?".to_owned(), input_tokens: request.input_tokens() + self.0, output_tokens: 1 })
+    }
+}
+
+/// Le journal prévient dès que le modèle compte un jeton de plus que notre estimation, qui garde de dépasser son contexte.
+#[tokio::test]
+async fn ac_p6_t5_task_warns_when_tokens_are_underestimated() -> R {
+    for (more, warned) in [(0, false), (1, true)] {
+        let b = bench().await?;
+        b.turned_on().await?;
+        b.card(0).await?;
+        b.asked(QUESTION).await?;
+        let (capture, _guard) = support::Capture::install();
+        run(&b.drafter(Counts(more)), &b.clock, &mut OnePass(true)).await;
+        assert_eq!(b.state().await?, Some(State::Nothing(Reason::Refused)));
+        let said = capture.messages("le modèle compte plus de jetons que notre estimation");
+        assert_eq!(!said.is_empty(), warned, "{more} : {said:?}");
+    }
+    Ok(())
+}
+
+/// La boucle continue après un passage, sans relancer le service.
+#[tokio::test]
+async fn ac_p6_t5_task_goes_on_after_a_pass() -> R {
+    let b = bench().await?;
+    b.turned_on().await?;
+    b.card(0).await?;
+    b.asked(QUESTION).await?;
+    let mut pause = Passes { left: 2, during: false };
+    run(&b.drafter(ScriptedLlm::new(vec![Err(LlmError::Unavailable)])), &b.clock, &mut pause).await;
+    assert_eq!((pause.left, pause.during), (0, false), "deux passages entiers");
     Ok(())
 }
 

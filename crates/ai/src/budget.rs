@@ -176,6 +176,7 @@ mod tests {
         complete(&llm, &ledger, now, request(500)?).await?;
         assert_eq!(complete(&llm, &ledger, now, request(500)?).await, Err(LlmError::BudgetExhausted));
         assert_eq!(llm.requests().len(), 3);
+        assert_eq!(ledger.used(), Usage { calls: 3, input_tokens: 30, output_tokens: 95 });
         // Le lendemain (UTC), le budget repart.
         complete(&llm, &ledger, at(20_001 * DAY)?, request(500)?).await?;
         assert_eq!(llm.requests().len(), 4);

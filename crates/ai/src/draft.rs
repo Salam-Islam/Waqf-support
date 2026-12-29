@@ -226,6 +226,12 @@ mod tests {
         Ok(ChatReply { text: text.to_owned(), input_tokens: 500, output_tokens: 100 })
     }
 
+    /// Au pire : le choix, une rédaction, puis une seconde. C'est ce que garde la base si le service s'arrête en route.
+    #[test]
+    fn ac_p6_t5_worst_spending_of_a_draft() {
+        assert_eq!(worst(&Profile::local()), Usage { calls: 3, input_tokens: 72_000, output_tokens: 6_060 });
+    }
+
     fn answer(text: &str) -> String {
         json!({
             "decision": "answer", "language": "fr", "answer_markdown": text,
