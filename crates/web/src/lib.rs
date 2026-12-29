@@ -22,6 +22,7 @@ mod admin_tags_edit;
 mod admin_team;
 mod admin_team_invite;
 mod admin_team_member;
+mod ai_draft;
 mod assets;
 mod attachment;
 mod audit_words;
@@ -233,6 +234,8 @@ struct AppState {
     bot_second: SecondPersonPolicy,
     /// Copies complètes à écrire (P2-T13d), une à la fois ; sans elle, le service n'a pas de dossier où les mettre.
     copies: Option<tokio::sync::mpsc::Sender<store::full_copies::Order>>,
+    /// Un modèle d'IA est configuré (P6-T5b2) ; l'allumer reste un réglage.
+    ai: bool,
 }
 
 impl AppState {
@@ -272,6 +275,8 @@ pub struct Options {
     pub bot_second: SecondPersonPolicy,
     /// File de la tâche qui écrit les copies complètes (P2-T13d).
     pub copies: Option<tokio::sync::mpsc::Sender<store::full_copies::Order>>,
+    /// Un modèle d'IA est configuré (P6-T5b2) ; l'allumer reste un réglage.
+    pub ai: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -460,6 +465,7 @@ fn build(
         door,
         bot,
         bot_second: options.bot_second,
+        ai: options.ai,
         copies: options.copies,
         kb_previews: Arc::new(tokio::sync::Semaphore::new(limits::ARTICLE_PREVIEWS_MAX)),
         bot_previews: Arc::new(tokio::sync::Semaphore::new(limits::BOT_PREVIEWS_MAX)),
@@ -532,6 +538,7 @@ fn build(
         )
         .route("/c/{number}/reply", post(reply::post).layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)))
         .route("/c/{number}/draft", post(draft::save).layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)))
+        .route("/c/{number}/ai-draft", post(ai_draft::ask).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route("/c/{number}/files", get(reply_files::list))
         // Le bouton « Retirer » est dans le formulaire de réponse : htmx envoie aussi son texte, jamais lu (corps borné
         // à `HTTP_BODY_MAX_BYTES` par la couche commune).

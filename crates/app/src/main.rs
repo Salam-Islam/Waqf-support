@@ -1868,7 +1868,17 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     check_bot_reader(bot, reports.is_some())?;
     let clock = Arc::new(web::SystemClock);
     let shared = web::Shared { changes, service: Some(live) };
-    let options = web::Options { blobs, reports, help, contact_form, form_ground, bot, bot_second, copies };
+    let options = web::Options {
+        blobs,
+        reports,
+        help,
+        contact_form,
+        form_ground,
+        bot,
+        bot_second,
+        copies,
+        ai: config.ai.is_some(),
+    };
     let app = web::router_with_tasks(settings, pool, clock, Arc::new(health), shared, options)?;
     let listen = config.listen;
     let listener = tokio::net::TcpListener::bind(listen).await.context("écoute impossible")?;

@@ -638,6 +638,17 @@ a:is(.btn, .btn-2, .btn-3, .button-neutral) { text-decoration: none; }
 .composer:has(.reply.prop) { border-style: dashed; border-color: var(--action); }
 .prop-gestes { display: flex; flex-wrap: wrap; gap: var(--u2); margin: var(--u2) var(--u5) 0; }
 .prop-gestes[hidden] { display: none; }
+/* Brouillon de l'IA (P6-T5b2c), au-dessus du champ : pointillé lapis, comme toute proposition ; rien tant que rien n'est demandé. */
+.ia { margin: 0 var(--u4); font-size: var(--t-13); } /* vide, reste dans l'arbre d'accessibilité : les zones `status` sont annoncées */
+.ia:has(details, .ia-etat:not(:empty)) { margin-block-start: var(--u2); }
+.ia p { margin: 0; }
+.ia-etat { color: var(--encre-2); }
+.ia-texte { padding: 0 var(--u3) var(--u1); border: 1px dashed var(--action); border-radius: var(--angle); }
+.ia-texte > summary { color: var(--action); font-weight: var(--gras-nom); cursor: pointer; }
+.ia .ia-prudence { margin-block-end: var(--u1); color: var(--prudence); }
+.ia-lu { max-block-size: 30vh; margin: var(--u1) 0 var(--u2); overflow-y: auto; font-size: var(--t-15); line-height: 1.6; overflow-wrap: anywhere; }
+.ia-fiches { color: var(--encre-2); overflow-wrap: anywhere; }
+.ia .ia-gestes { margin: var(--u2) 0 var(--u1); }
 .reply-insert-note { margin: 0.25rem var(--u5) 0; color: var(--warn-text); font-size: 0.8125rem; line-height: 1.25; overflow-wrap: anywhere; }
 .reply-insert-note:empty { margin: 0; } /* reste dans l'arbre d'accessibilité : la zone `status` est annoncée */
 /* Actions d'une macro insérée (P1-T12e4) : en file sous le champ, une puce retirable par action. */

@@ -1,5 +1,10 @@
 //! Passage de l'IA (P6-T5b2) : ce qu'il propose, pourquoi il n'y a rien, et ce qu'il a coûté. Des mots fermés, sans contenu.
 
+use std::collections::HashSet;
+
+use crate::limits;
+use crate::search::normalize;
+
 /// Ce que l'IA propose à l'agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Proposal {
@@ -83,4 +88,21 @@ pub struct Usage {
     pub calls: u32,
     pub input_tokens: u32,
     pub output_tokens: u32,
+}
+
+/// La réponse `sent` vient-elle du brouillon `draft` ? Elle en reprend `AI_BORROWED_WORDS` mots de suite, ou tout s'il est plus
+/// court : corriger un mot ne l'efface pas, tout réécrire si. Casse, accents et ponctuation ne comptent pas.
+#[must_use]
+pub fn borrows(sent: &str, draft: &str) -> bool {
+    let [sent, draft] = [sent, draft].map(normalize);
+    let words = |text: &str| -> Vec<String> {
+        text.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_owned).collect()
+    };
+    let (sent, draft) = (words(&sent), words(&draft));
+    let run = draft.len().min(limits::AI_BORROWED_WORDS);
+    if run == 0 {
+        return false;
+    }
+    let runs: HashSet<&[String]> = draft.windows(run).collect();
+    sent.windows(run).any(|words| runs.contains(words))
 }

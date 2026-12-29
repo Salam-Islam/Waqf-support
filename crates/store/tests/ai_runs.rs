@@ -11,7 +11,8 @@ use domain::{AgentId, AiRunId, ArticleId, BulletinId, ConversationId, ResponseId
 use sqlx::PgPool;
 use sqlx::postgres::{PgListener, PgPoolOptions};
 use store::ai_runs::{
-    Asked, Cited, Job, Latest, Plan, State, Written, ask, claim, finish, interrupt, latest, purge, spent, wanted,
+    Asked, Cited, Job, Latest, Plan, State, Written, ask, claim, finish, interrupt, last_written, latest, purge, spent,
+    wanted,
 };
 use store::conversation::RepoError;
 
@@ -300,6 +301,28 @@ async fn ac_p6_t5_draft_follows_the_conversation() -> R {
     b.message(second, "Encore", None, 8).await?;
     b.asked(second, 9).await?;
     assert!(b.seen(second).await?.is_some_and(|latest| latest.state == State::Waiting && !latest.outdated));
+    Ok(())
+}
+
+/// Le dernier brouillon écrit reste lisible pendant qu'un autre se prépare, ou quand il ne donne rien.
+#[tokio::test]
+async fn ac_p6_t5_last_draft_outlives_the_next_ask() -> R {
+    let b = bench().await?;
+    let id = b.request("nadia").await?;
+    b.message(id, "Salam", None, 0).await?;
+    let kept =
+        async || Ok::<_, Box<dyn std::error::Error>>(last_written(&mut *b.app.acquire().await?, &b.cap, id).await?);
+    assert_eq!(kept().await?, None);
+    b.asked(id, 1).await?;
+    let first = b.taken(2).await?.ok_or("passage")?.id;
+    assert_eq!(kept().await?, None, "pas encore écrit");
+    b.done(first, Ok(&written("Bonjour")), WORST, 3).await?;
+    b.asked(id, 4).await?;
+    let draft = Some(Latest { id: first, state: State::Written(written("Bonjour")), outdated: false });
+    assert_eq!((b.state(id).await?, kept().await?), (Some(State::Waiting), draft.clone()));
+    let second = b.taken(5).await?.ok_or("passage")?.id;
+    b.done(second, Err(Reason::NotCovered), WORST, 6).await?;
+    assert_eq!((b.state(id).await?, kept().await?), (Some(State::Nothing(Reason::NotCovered)), draft));
     Ok(())
 }
 
