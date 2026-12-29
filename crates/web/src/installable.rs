@@ -1,20 +1,15 @@
 //! L'outil installé sur un téléphone (P2-T12c, SPEC F-INBOX-6) : manifeste, page « pas de connexion » et service worker.
 //! Ces trois adresses sont publiques, ne lisent pas la base et ne portent rien de personnel.
 
-use std::collections::BTreeMap;
-
 use askama::Template;
 use axum::extract::State;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
-use data_encoding::HEXLOWER;
 use serde_json::json;
-use sha2::{Digest, Sha256};
 
 use crate::{AppState, assets, i18n};
 
-const OFFLINE: &str = "/offline";
 const SCRIPT: &str = include_str!("../static/waqf-hors-ligne.js");
 /// Jeton `--nuit` clair : la barre du système prolonge celle de l'outil.
 const NIGHT: &str = "#141D3C";
@@ -52,19 +47,10 @@ pub(crate) async fn offline(State(state): State<AppState>, headers: HeaderMap) -
     }
 }
 
-/// `GET /sw.js` : le script, précédé de ce qu'il garde. Le nom du cache est l'empreinte du tout : une livraison, un autre nom
-/// d'outil ou une autre langue le changent, et le navigateur refait alors le cache.
-pub(crate) async fn service_worker(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let page = match offline_html(&state, &headers) {
-        Ok(html) => html,
-        Err(status) => return status.into_response(),
-    };
-    let files = [&assets::STYLESHEET, &assets::FONT_STYLESHEET].map(|a| (format!("/static/{}", a.name), a.integrity));
-    let files = BTreeMap::from(files);
-    let seen = Sha256::digest(json!([page, files, SCRIPT]).to_string());
-    let setup = json!({ "cache": HEXLOWER.encode(&seen), "offline": OFFLINE, "files": files });
-    let script = format!("const SETUP = {setup};\n{SCRIPT}");
-    ([(CONTENT_TYPE, "text/javascript; charset=utf-8"), (CACHE_CONTROL, "no-cache")], script).into_response()
+/// `GET /sw.js` : toujours le même texte, quelles que soient la langue et la livraison. Un script qui change est remplacé par le
+/// navigateur pendant l'ouverture d'une page, qui peut alors rester bloquée ; ce qu'il garde se met à jour sans cela.
+pub(crate) async fn service_worker() -> Response {
+    ([(CONTENT_TYPE, "text/javascript; charset=utf-8"), (CACHE_CONTROL, "no-cache")], SCRIPT).into_response()
 }
 
 fn offline_html(state: &AppState, headers: &HeaderMap) -> Result<String, StatusCode> {

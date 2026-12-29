@@ -66,6 +66,24 @@ test("ac_p2_t12_ended_session_leads_to_login_e2e", async ({ page }) => {
   expect(new URL(page.url()).searchParams.get("next")).toBe("/inbox?view=open");
 });
 
+// Le texte du service worker ne change pas avec la langue ; ce qu'il garde la suit, à son démarrage suivant (Chrome l'arrête
+// quand il ne sert pas).
+test("ac_p2_t12_offline_page_follows_the_language_e2e", async ({ browser }) => {
+  const context = await browser.newContext({ locale: "fr" });
+  const page = await context.newPage();
+  await page.goto("/login");
+  await page.evaluate(keptPaths);
+  const offline = () => page.evaluate(async () => (await caches.match("/offline"))?.text());
+  expect(await offline()).toContain('lang="fr"');
+  await context.addCookies([{ name: "__Host-waqf-lang", value: "ar", url: "https://localhost:8080", secure: true }]);
+  const chrome = await context.newCDPSession(page);
+  await chrome.send("ServiceWorker.enable");
+  await chrome.send("ServiceWorker.stopAllWorkers");
+  await page.goto("/login");
+  await expect.poll(offline).toContain('lang="ar"');
+  await context.close();
+});
+
 // Serveur en cours de mise à jour : le relais devant l'outil répond 502 à sa place, et la page le dit pareil.
 test("ac_p2_t12_stopped_server_shows_the_offline_page_e2e", async ({ page, baseURL }) => {
   let stopped = false;

@@ -49,14 +49,6 @@ async fn text(path: &str, cookie: &str) -> R<(HeaderMap, String)> {
     Ok((headers, String::from_utf8(body)?))
 }
 
-/// Réglages du service worker, écrits par le serveur sur sa première ligne.
-async fn setup(cookie: &str) -> R<Value> {
-    let (_, script) = text("/sw.js", cookie).await?;
-    let line = script.lines().next().ok_or("script vide")?;
-    let json = line.strip_prefix("const SETUP = ").and_then(|l| l.strip_suffix(';')).ok_or("réglages absents")?;
-    Ok(serde_json::from_str(json)?)
-}
-
 /// Le manifeste nomme l'outil dans la langue du navigateur, s'ouvre sans barre d'adresse sur les demandes, et chacune de
 /// ses icônes existe à la taille dite.
 #[tokio::test]
@@ -100,29 +92,41 @@ async fn ac_p2_t12_pages_announce_the_manifest() -> R {
     Ok(())
 }
 
-/// Le service worker ne nomme que la page « pas de connexion » et des fichiers de `/static/`, chacun avec l'empreinte du
-/// fichier servi : une page de l'outil n'y est jamais.
+/// Le service worker garde `/offline` et les feuilles de style que cette page nomme, lues comme il les lit : deux fichiers de
+/// `/static/`, chacun avec l'empreinte du fichier servi. Une page de l'outil n'y est jamais.
 #[tokio::test]
 async fn ac_p2_t12_service_worker_caches_static_only() -> R {
-    let (headers, _) = text("/sw.js", "").await?;
+    let (headers, script) = text("/sw.js", "").await?;
     assert_eq!(headers[header::CONTENT_TYPE], "text/javascript; charset=utf-8");
-    assert_eq!(headers[header::CACHE_CONTROL], "no-cache", "une livraison remplace le script dès la page suivante");
-    let setup = setup("").await?;
-    assert_eq!(setup["offline"], "/offline");
-    let files = setup["files"].as_object().ok_or("aucun fichier")?;
-    assert_eq!(files.keys().collect::<Vec<_>>(), ["/static/waqf-fonts.css", "/static/waqf.css"]);
+    assert_eq!(headers[header::CACHE_CONTROL], "no-cache");
+    assert!(script.contains(r#"const OFFLINE = "/offline";"#), "{script}");
     let (_, page) = text("/offline", "").await?;
-    for (path, integrity) in files {
-        assert!(page.contains(&format!(r#"href="{path}""#)), "{path} sert à la page gardée");
-        let (status, _, body) = get(path, "").await?;
-        assert_eq!(status, StatusCode::OK, "{path}");
-        assert_eq!(*integrity, format!("sha384-{}", BASE64.encode(&Sha384::digest(&body))), "{path}");
+    let mut files = Vec::new();
+    for link in page.split(r#"href="/static/"#).skip(1) {
+        let (name, rest) = link.split_once(r#".css" integrity=""#).ok_or("feuille de style sans empreinte")?;
+        let (integrity, _) = rest.split_once('"').ok_or("empreinte mal écrite")?;
+        let (status, _, body) = get(&format!("/static/{name}.css"), "").await?;
+        assert_eq!(status, StatusCode::OK, "{name}");
+        assert_eq!(integrity, format!("sha384-{}", BASE64.encode(&Sha384::digest(&body))), "{name}");
+        files.push(name);
     }
+    assert_eq!(files, ["waqf-fonts", "waqf"]);
+    Ok(())
+}
+
+/// Le script est le même dans toutes les langues : quand il change, le navigateur remplace le service worker pendant
+/// l'ouverture d'une page, et cette page pouvait rester bloquée.
+#[tokio::test]
+async fn ac_p2_t12_service_worker_never_depends_on_the_language() -> R {
+    let (_, french) = text("/sw.js", "__Host-waqf-lang=fr").await?;
+    let (_, arabic) = text("/sw.js", "__Host-waqf-lang=ar").await?;
+    assert_eq!(french, arabic);
+    assert_eq!(french, include_str!("../static/waqf-hors-ligne.js"), "rien n'y est ajouté par le serveur");
     Ok(())
 }
 
 /// Hors réseau : une page dans la langue choisie par l'agent, sans script, sans jeton ni rien de personnel, et la même pour
-/// tous. Changer de langue change le nom du cache, donc la page gardée.
+/// tous.
 #[tokio::test]
 async fn ac_p2_t12_offline_page_says_it_in_the_chosen_language() -> R {
     let (_, french) = text("/offline", "").await?;
@@ -131,10 +135,7 @@ async fn ac_p2_t12_offline_page_says_it_in_the_chosen_language() -> R {
     for absent in ["<script", "csrf", "<form"] {
         assert!(!french.contains(absent), "{absent} : {french}");
     }
-    let arabic = "__Host-waqf-lang=ar";
-    let (_, page) = text("/offline", arabic).await?;
+    let (_, page) = text("/offline", "__Host-waqf-lang=ar").await?;
     assert!(page.contains(r#"<html lang="ar" dir="rtl">"#), "{page}");
-    assert_eq!(setup("").await?["cache"], setup("").await?["cache"], "même contenu, même cache");
-    assert_ne!(setup("").await?["cache"], setup(arabic).await?["cache"]);
     Ok(())
 }
