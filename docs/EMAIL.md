@@ -383,16 +383,18 @@ demandes ouvertes avant cette version gardent une langue vide. Limites connues :
 
 ## 7. Corpus de tests (`fixtures/mail/`)
 
-**État (24 déc. 2026).** Le corpus compte 72 fichiers `.eml` écrits à la main à la racine (103 avec les fils et `out/`) (aucun email réel), plus les fils de `threads/` et les cas de `quotes/` et `html/` ; l'attendu est dans `expected-parse.txt` et `expected-category.txt` (pas de `expected.json`). Ce qui suit est la cible de P1-T17.
+**État (29 déc. 2026).** Le corpus compte 150 fichiers `.eml` écrits à la main (aucun email réel) : 72 à la racine, 75 dans les 33 fils de `threads/`, 3 envois attendus dans `out/`, plus les cas de `quotes/` et `html/`. L'attendu est dans `expected-parse.txt`, `expected-category.txt` et, pour les fils, `expected.json`. Restent hors du corpus : les emails trop profonds ou aux parties trop nombreuses (fabriqués par `mail/tests/parse.rs`) et les pièces jointes hostiles, à ajouter avec l'antivirus (P1-T7c2).
 
-Au moins 100 fichiers `.eml` **inventés** + `expected.json` (conversation attendue, texte nouveau attendu, classification attendue) :
+Au moins 100 fichiers `.eml` **inventés**, avec leur attendu :
 Gmail web et mobile, Outlook (desktop, web, mobile), Apple Mail, Thunderbird, Yahoo, clients arabes ; FR, AR, EN, TR, UR, ID, DE ;
 UTF-8, Windows-1256, ISO-8859-6, ISO-8859-1 ; quoted-printable, base64 ; transferts, réponses à des transferts, CC multiples ;
 auto-réponses de 5 fournisseurs ; DSN de 3 fournisseurs ; boucles ; sujet sans jeton, jeton falsifié, MAC invalide ;
 pièce jointe EICAR (antivirus), zip chiffré, docm ; bombe MIME (profondeur), 26 Mio, en-têtes géants ; emails sans `Message-ID` ; email déposé dans les indésirables.
-Fils (P1-T5c2b) : `fixtures/mail/threads/NN-*/`, des emails dans l'ordre et `expected.txt` (une étiquette de conversation par email, `mismatch`,
-`prev=<étiquette>` pour une conversation liée, `!close` pour fermer). Les adresses signées et numéros s'écrivent `{{reply:A}}`, `{{reply-old:A}}`
-(clé précédente), `{{reply-forged:A}}` (autre clé) et `{{number:A}}`, remplacés au moment du test.
+Fils (`expected.json`, P1-T17) : une liste de scénarios, chacun avec son dossier (`.` pour la racine, reçue en entier par une seule boîte), sa raison et ses étapes dans l'ordre.
+Une étape est `<fichier> <étiquette> [mismatch] [junk] [prev=<étiquette>]` (étiquette nouvelle : conversation nouvelle ; `junk` : reçu dans les indésirables ;
+`prev=` : liée à celle-ci), `<fichier> duplicate`, ou une action sur une conversation : `!reply A` (l'agent répond), `!close A`, `!spam A`.
+Chaque email reçu y figure une fois et une seule. Les adresses signées, numéros et identifiants s'écrivent `{{reply:A}}`, `{{reply-old:A}}` (clé précédente),
+`{{reply-forged:A}}` (autre clé), `{{number:A}}`, `{{sent:A}}` et `{{sent-upper:A}}` (`Message-ID` de notre dernière réponse), remplacés au moment du test.
 
 **Aucun vrai email, même anonymisé** (24 déc. 2026) : le dépôt est public et une anonymisation peut laisser passer un détail. Un cas trouvé sur la vraie boîte est
 **réécrit** : même structure MIME et même encodage, contenu inventé.
