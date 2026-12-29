@@ -1,5 +1,6 @@
 //! Sessions d'agent (P0-T8b1, SPEC F-AUTH-4) : seule l'empreinte SHA-256 du jeton est en base (SECURITY §3).
-//! La règle d'usage (révocation, 7 jours, 12 h d'inactivité) est la fonction SQL `session_usable` (migration 0007).
+//! La règle d'usage (révocation, 7 jours et 12 h d'inactivité au plus, moins si un propriétaire l'a réglé) est la fonction SQL
+//! `session_usable` (migrations 0007 et 0172).
 
 use std::fmt;
 
@@ -283,7 +284,11 @@ pub async fn find_for(
     let idle = now.duration_since(Timestamp::from_unix_micros(last_seen)?);
     let touch = activity == Activity::Agent && state == AccountState::Active;
     if touch && idle.is_some_and(|idle| idle >= limits::SESSION_TOUCH_INTERVAL) {
-        sqlx::query("UPDATE sessions SET last_seen_at = to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond' WHERE id_hash = $1")
+        // La durée réglée a pu raccourcir depuis la lecture : une session finie ne redevient pas active.
+        sqlx::query(
+            "WITH n AS (SELECT to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond' AS at)
+             UPDATE sessions s SET last_seen_at = n.at FROM n WHERE s.id_hash = $1 AND session_usable(s, n.at)",
+        )
             .bind(hash.0.as_slice())
             .bind(now.as_unix_micros())
             .execute(conn)

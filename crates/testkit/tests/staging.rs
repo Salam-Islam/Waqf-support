@@ -16,7 +16,7 @@ const APP_SERVICES: [&str; 4] = ["app", "migrate", "bootstrap", "render"];
 const ALL_SERVICES: [&str; 6] = ["caddy", "postgres", "app", "migrate", "bootstrap", "render"];
 
 fn staging() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/staging")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/stack")
 }
 
 fn read(name: &str) -> Result<String, Box<dyn Error>> {

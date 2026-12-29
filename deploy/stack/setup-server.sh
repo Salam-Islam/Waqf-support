@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mise en place du VPS de staging (OPERATIONS §2, « Mise en place du serveur »).
+# Mise en place du serveur (OPERATIONS §2, « Mise en place du serveur »).
 # À lancer UNE FOIS, sur Debian 13, depuis le compte `debian` : sudo bash setup-server.sh
 # Idempotent : on peut le relancer sans danger. N'affiche jamais un secret.
 #
@@ -20,6 +20,10 @@ set -euo pipefail
 [[ $EUID -eq 0 ]] || { echo "Lancer avec sudo : sudo bash $0" >&2; exit 1; }
 . /etc/os-release
 [[ ${ID:-} == debian && ${VERSION_ID:-} == 13 ]] || { echo "Ce script est prévu pour Debian 13 seulement." >&2; exit 1; }
+
+# Serveur aux noms d'avant P2-T50d : ce script poserait des unités qui ne trouveraient ni la pile ni la base (sauvegarde
+# de nuit perdue). Il passe d'abord aux noms de ce dossier.
+[[ ! -d /srv/waqf/staging ]] || { echo "Noms d'avant (/srv/waqf/staging) : lancer d'abord rename-stack.sh, voir docs/OPERATIONS.md §2." >&2; exit 1; }
 
 # Compte d'administration gardé en SSH à côté de `deploy` (P2-T50b) : `debian` par défaut (image d'OVHcloud), celui de la
 # personne qui installe avec install.sh. Vérifié avant toute écriture : un nom faux couperait l'accès au serveur.
@@ -152,7 +156,7 @@ ls -l /srv/waqf/secrets | awk 'NR>1{print $1, $3, $4, $NF}'
 install -d -m 700 -o deploy -g deploy /srv/waqf/backups
 # Brut des emails reçus : à l'utilisateur 65532 de l'image, rien pour le groupe ni les autres (sinon l'application refuse le dossier).
 install -d -m 700 -o 65532 -g 65532 /srv/waqf/blobs
-install -d -m 755 -o deploy -g deploy /srv/waqf/staging
+install -d -m 755 -o deploy -g deploy /srv/waqf/stack
 # Filtre de sortie du réseau « courrier » (ports 465, 587, 993 et DNS) : script à root hors du dossier de la pile, unité
 # exigée par Docker. Sans les deux fichiers à côté de ce script, arrêt : deploy.sh refuserait de livrer.
 [[ -f $here/waqf-egress.sh && -f $here/waqf-egress.service ]] || { echo "waqf-egress.sh ou waqf-egress.service absent à côté du script" >&2; exit 1; }

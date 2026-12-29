@@ -14,7 +14,7 @@ use domain::inbox::neutralize_bidi;
 use domain::outgoing::Sending;
 use domain::routing::Routing;
 use domain::search::{SearchText, Words, normalize};
-use domain::service_settings::{BOT_REVIEW, Everyday, Field, Lasting, Reminders, ServiceSettings};
+use domain::service_settings::{BOT_REVIEW, Everyday, Field, Lasting, Reminders, ServiceSettings, SessionRule};
 use domain::time_zone::TimeZone;
 use store::bot::BotStoreError;
 use store::conversation::RepoError;
@@ -80,6 +80,8 @@ struct Read {
     review: u32,
     /// Fuseau de l'organisation.
     zone: TimeZone,
+    /// Durée des connexions.
+    sessions: SessionRule,
     /// État des brouillons de l'IA, en clé de traduction.
     ai: &'static str,
 }
@@ -108,6 +110,7 @@ async fn read(state: &AppState, principal: &Principal) -> Result<Read, ReadError
         (true, false) => "hub-ai-no-model",
         (false, _) => "hub-off",
     };
+    let (sessions, _) = store::service_settings::session_rule(&mut conn).await?;
     let (zone, _) = store::service_settings::time_zone(&mut *conn).await?;
     drop(conn);
     Ok(Read {
@@ -118,6 +121,7 @@ async fn read(state: &AppState, principal: &Principal) -> Result<Read, ReadError
         rules,
         review,
         zone,
+        sessions,
         ai,
     })
 }
@@ -138,6 +142,7 @@ pub(crate) fn spoken(tr: &i18n::Tr<'_>, field: &Field, value: u32) -> String {
         _ if value == 0 => return tr.msg(if field.never { "settings-never" } else { "hub-no-delay" }),
         name if name.ends_with("_secs") => "settings-seconds",
         name if name.ends_with("_hours") => "settings-hours",
+        name if name.ends_with("_months") => "settings-months",
         _ => "settings-days",
     };
     tr.with(unit, value)
@@ -191,6 +196,8 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
         Sending::Replies => "sending-replies",
         Sending::RepliesAndAcks => "sending-replies-acks",
     };
+    let sessions: Vec<_> =
+        SessionRule::FIELDS.iter().zip(read.sessions.values()).map(|(field, value)| spoken(tr, field, value)).collect();
     let active = |count| tr.with("hub-active", count);
     let kept = Lasting::FIELDS.iter().map(|field| duration(field.name));
     let copy = link(can_export_everything(principal).is_ok(), "/admin/export", "whole-title", String::new());
@@ -212,6 +219,7 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
                     "rail-team",
                     tr.with("hub-people", known.people),
                 ),
+                link(everyday, "/admin/sessions", "sessions-title", sessions.join(" · ")),
                 link(everyday, "/admin/settings#repartition", "settings-routing", tr.msg(routing)),
                 link(everyday, "/admin/routing", "hub-rules", active(known.rules)),
                 link(can_read_audit(principal).is_ok(), "/admin/audit", "audit-title", String::new()),

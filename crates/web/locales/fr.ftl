@@ -1263,8 +1263,8 @@ settings-first = Première réponse
 settings-resolution = Résolution
 settings-save = Enregistrer
 settings-lasting = Fermeture et suppression
-settings-lasting-help = Ce qui est fermé ou supprimé ne revient pas. Champ vide : jamais. Tant qu'une demande n'est pas fermée, ses fichiers envoyés ne sont pas supprimés.
-settings-owner-only = Seul un propriétaire change ces trois réglages.
+settings-lasting-help = Ce qui est fermé ou supprimé ne revient pas. Champ vide : jamais, là où c'est permis. Tant qu'une demande n'est pas fermée, ses fichiers envoyés ne sont pas supprimés.
+settings-owner-only = Seul un propriétaire change ces réglages.
 settings-check = Voir l'effet avant de confirmer
 settings-min = Minimum { $v }.
 settings-max = Maximum { $v }.
@@ -1278,6 +1278,7 @@ settings-days = { $v ->
     [one] { $v } jour
    *[other] { $v } jours
 }
+settings-months = { $v } mois
 settings-confirm-title = Confirmer la fermeture et la suppression
 settings-confirm-intro = Rien n'est encore enregistré. Ce qui sera fermé ou supprimé ne reviendra pas.
 settings-column = Réglage
@@ -1285,7 +1286,7 @@ settings-before = Aujourd'hui
 settings-after = Après
 settings-now = Déjà concernés
 settings-warn-close = Une demande fermée ne se rouvre jamais. Un nouveau message de la personne crée une nouvelle demande.
-settings-warn-raw = La copie brute d'un email est la dernière copie de ses pièces jointes : les pièces reçues sont supprimées après 90 jours, et celles refusées ou trop lourdes n'ont jamais eu d'autre copie. Le texte reste dans la demande.
+settings-warn-raw = La copie brute d'un email est la dernière copie de ses pièces jointes : les pièces reçues ont leur propre durée, sur cette page, et celles refusées ou trop lourdes n'ont jamais eu d'autre copie. Le texte reste dans la demande.
 settings-confirm = Enregistrer ces durées
 settings-back = Revenir sans rien changer
 settings-error = Les durées n'ont pas été enregistrées. Réessayez.
@@ -1391,6 +1392,11 @@ setting-reply_cancel_secs = Délai pour annuler une réponse envoyée (secondes)
 setting-auto_close_hours = Fermer une demande résolue après (heures)
 setting-raw_days = Supprimer la copie brute d'un email reçu après (jours)
 setting-sent_file_days = Supprimer les fichiers envoyés, ce nombre de jours après la fermeture de la demande
+setting-received_file_days = Supprimer le contenu des pièces reçues, ce nombre de jours après la réception
+setting-bot_list_email_months = Effacer l'email laissé avec une idée envoyée par le bot après (mois)
+setting-bot_list_settled_months = Supprimer une idée traitée ou écartée après (mois)
+setting-bot_report_days = Supprimer un signalement traité du bot après (jours)
+setting-article_feedback_days = Supprimer un avis sur une page d'aide après (jours)
 setting-sla_low_first_hours = première réponse, priorité basse
 setting-sla_low_resolution_hours = résolution, priorité basse
 setting-sla_normal_first_hours = première réponse, priorité normale
@@ -1400,6 +1406,7 @@ setting-sla_high_resolution_hours = résolution, priorité haute
 setting-sla_urgent_first_hours = première réponse, priorité urgente
 setting-sla_urgent_resolution_hours = résolution, priorité urgente
 settings-warn-sent = Un fichier envoyé perd son contenu ; son nom et sa taille restent dans la demande.
+settings-warn-received = Une pièce reçue perd son contenu ; son nom et sa taille restent dans la demande. Une durée plus longue ne ramène pas ce qui est déjà supprimé.
 settings-warn-never-closed = La fermeture automatique est sur « jamais » : les demandes ne se ferment pas, donc leurs fichiers envoyés ne seront pas supprimés.
 settings-pace = La fermeture commence dans la minute, la suppression dans l'heure, puis par petits lots. Remettre « jamais » arrête la suite.
 help-search = Chercher
@@ -1609,6 +1616,8 @@ audit-v-bot_lockout_hours = délai avant mise en ligne (heures)
 audit-v-bot_second_person = accord d'une seconde personne
 audit-v-bot_review_days = revue du bot (jours)
 audit-v-ai_drafts = brouillons de l'IA
+audit-v-signed_in_idle_hours = connexion inactive arrêtée après (heures)
+audit-v-signed_in_max_days = connexion arrêtée en tout après (jours)
 audit-v-ai_calls_a_day = appels au modèle d'IA par jour
 audit-v-ai_fresh_days = âge maximal des fiches de l'IA (jours)
 audit-v-auto_resolve_hours = résolution automatique (heures)
@@ -1616,6 +1625,11 @@ audit-v-auto_close_hours = fermeture automatique (heures)
 audit-v-reply_cancel_secs = délai pour annuler un envoi (secondes)
 audit-v-raw_days = conservation des emails d'origine (jours)
 audit-v-sent_file_days = conservation des fichiers envoyés (jours)
+audit-v-received_file_days = conservation des pièces reçues (jours)
+audit-v-bot_list_email_months = conservation de l'email d'une idée (mois)
+audit-v-bot_list_settled_months = conservation d'une idée traitée (mois)
+audit-v-bot_report_days = conservation d'un signalement du bot (jours)
+audit-v-article_feedback_days = conservation des avis sur les pages d'aide (jours)
 audit-v-sla_soon_hours = « Bientôt en retard » avant l'échéance (heures)
 audit-v-article_review_days = relecture des articles (jours)
 audit-v-answer_review_days = relecture des réponses types citées par le bot (jours)
@@ -2476,7 +2490,7 @@ lists-empty = Personne n’a encore rien envoyé ici.
 lists-nothing = Aucune entrée ne correspond.
 lists-pages = Pages des listes
 lists-asked-by = envoyée { $v } fois
-lists-emptied = L’adresse, seule réponse de cette entrée, a été effacée après deux ans.
+lists-emptied = L’adresse, seule réponse de cette entrée, a été effacée à la fin de sa durée de conservation.
 lists-note = Note de l’équipe
 lists-note-help = Lue par l’équipe seulement. Videz le champ pour l’effacer.
 lists-note-save = Enregistrer la note
@@ -3020,3 +3034,17 @@ ai-note-no-policy = Aucune politique de confidentialité n’est publiée. Avant
 ai-note-other-policy-on = Votre formulaire de contact mène à une autre politique de confidentialité, publiée sur votre site : ajoutez-y l’IA avant de confirmer.
 ai-note-other-policy-off = Votre formulaire de contact mène à une autre politique de confidentialité, publiée sur votre site : pensez à la mettre à jour.
 ai-error = Les réglages de l’IA n’ont pas été enregistrés. Réessayez.
+
+# Durée des connexions (P2-T40c)
+sessions-title = Durée des connexions
+sessions-intro = Au bout de ce temps, chacun se reconnecte avec sa clé. Plus c’est court, moins un ordinateur oublié ouvert est dangereux.
+setting-signed_in_idle_hours = Arrêter une connexion inactive (heures)
+setting-signed_in_idle_hours-help = Compté depuis la dernière action de la personne.
+setting-signed_in_max_days = Arrêter toute connexion, même active (jours)
+setting-signed_in_max_days-help = Compté depuis la connexion avec la clé.
+sessions-confirm-title = Confirmer la durée des connexions
+sessions-ended = { $v ->
+    [0] Aucune connexion ouverte ne s’arrête tout de suite.
+    [one] { $v } connexion ouverte (peut-être la vôtre) s’arrête dès l’enregistrement. La personne se reconnecte avec sa clé ; un texte non envoyé peut être perdu.
+   *[other] { $v } connexions ouvertes (peut-être la vôtre aussi) s’arrêtent dès l’enregistrement. Les personnes se reconnectent avec leur clé ; un texte non envoyé peut être perdu.
+}

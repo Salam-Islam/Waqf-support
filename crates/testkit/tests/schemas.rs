@@ -173,8 +173,8 @@ fn compose_services(compose: &str) -> Result<BTreeMap<String, BTreeSet<String>>,
 
 #[test]
 fn ac_docs_schemas_services_match_staging_compose() -> TestResult {
-    let real = compose_services(&read("deploy/staging/compose.yaml")?)?;
-    assert!(real.values().any(|networks| !networks.is_empty()), "aucun réseau lu dans deploy/staging/compose.yaml");
+    let real = compose_services(&read("deploy/stack/compose.yaml")?)?;
+    assert!(real.values().any(|networks| !networks.is_empty()), "aucun réseau lu dans deploy/stack/compose.yaml");
     let svg = read("docs/schemas/deploiement-vm.svg")?;
     let (names, networks) = (attributes(&svg, "data-service"), attributes(&svg, "data-networks"));
     assert_eq!(names.len(), networks.len(), "deploiement-vm.svg : chaque service porte data-networks, même vide");

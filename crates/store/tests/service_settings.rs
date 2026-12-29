@@ -109,6 +109,13 @@ async fn ac_p2_t8a_saved_settings_win_and_are_audited() -> R {
     Ok(())
 }
 
+/// Clôture, brut et fichiers envoyés ; les autres durées, celles sans réglage.
+fn kept(first: [u32; 3]) -> [u32; 8] {
+    let mut values = Lasting::FIELDS.map(|field| field.proposed);
+    values[..3].copy_from_slice(&first);
+    values
+}
+
 /// Page restée ouverte pendant qu'un collègue enregistrait : refus, rien d'écrit.
 #[tokio::test]
 async fn ac_p2_t8a_stale_settings_page_refused() -> R {
@@ -124,7 +131,7 @@ async fn ac_p2_t8a_stale_settings_page_refused() -> R {
     let (session, token) =
         (SessionHash::of_token(&SESSION), ReauthTokenHash::of(&TOKEN, ReauthPurpose::SensitiveSettings));
     let reauth = SettingsReauth { session: &session, token: &token };
-    let lasting = Lasting::from_values([336, 90, 365])?;
+    let lasting = Lasting::from_values(kept([336, 90, 365]))?;
     let stale = service_settings::save_lasting(&mut conn, &lasting_cap()?, reauth, &live, lasting, 1, now()?).await;
     assert!(matches!(stale, Err(SaveError::Stale)), "{stale:?}");
     // L'autre groupe a sa propre version ; un refus ne consomme pas la ré-authentification.
@@ -150,7 +157,7 @@ async fn ac_p2_t8a_sensitive_settings_require_reauth() -> R {
     // Avec les seuls droits de l'application.
     sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
     let session = SessionHash::of_token(&SESSION);
-    let lasting = Lasting::from_values([336, 90, 365])?;
+    let lasting = Lasting::from_values(kept([336, 90, 365]))?;
     let other = ReauthTokenHash::of(&TOKEN, ReauthPurpose::ManageTeam);
     let reauth = SettingsReauth { session: &session, token: &other };
     let refused = service_settings::save_lasting(&mut conn, &lasting_cap()?, reauth, &live, lasting, 0, now()?).await;
@@ -164,13 +171,25 @@ async fn ac_p2_t8a_sensitive_settings_require_reauth() -> R {
     assert_eq!(live.get().lasting(), lasting, "une lecture finie après ne remet pas les anciennes durées");
     let logged = logged(&pool).await?;
     let names: Vec<(&str, i64, i64)> = logged.iter().map(|(n, from, to, _)| (n.as_str(), *from, *to)).collect();
-    assert_eq!(names, [("auto_close_hours", 0, 336), ("raw_days", 0, 90), ("sent_file_days", 0, 365)]);
+    assert_eq!(
+        names,
+        [
+            ("auto_close_hours", 0, 336),
+            ("raw_days", 0, 90),
+            ("sent_file_days", 0, 365),
+            ("received_file_days", 90, 90),
+            ("bot_list_email_months", 24, 24),
+            ("bot_list_settled_months", 36, 36),
+            ("bot_report_days", 366, 366),
+            ("article_feedback_days", 180, 180),
+        ]
+    );
     let again = service_settings::save_lasting(
         &mut conn,
         &lasting_cap()?,
         reauth,
         &live,
-        Lasting::from_values([0; 3])?,
+        Lasting::from_values(kept([0; 3]))?,
         1,
         now()?,
     )
@@ -191,7 +210,7 @@ async fn ac_p2_t8a_never_is_kept_even_when_already_shown() -> R {
         Ok(ServiceSettings { retention, ..ServiceSettings::default() })
     };
     let live = Live::new(server(RetentionMode::Count)?);
-    let never = Lasting::from_values([0; 3])?;
+    let never = Lasting::from_values(kept([0; 3]))?;
     assert_eq!(live.get().lasting(), never);
     let (session, token) =
         (SessionHash::of_token(&SESSION), ReauthTokenHash::of(&TOKEN, ReauthPurpose::SensitiveSettings));
@@ -210,13 +229,13 @@ async fn ac_p2_t8a_never_is_kept_even_when_already_shown() -> R {
         let again = save(never, 1).await;
         assert!(matches!(again, Err(SaveError::Reauth)), "{again:?}");
     }
-    assert_eq!(logged(&pool).await?.len(), 3);
+    assert_eq!(logged(&pool).await?.len(), 8);
     let later = Live::new(server(RetentionMode::Delete)?).reload(&pool).await?.settings;
     assert_eq!((later.retention, later.lasting()), (None, never));
 
     reauthenticated(&pool).await?;
     sqlx::query("UPDATE agents SET role = 'admin'").execute(&pool).await?;
-    let delete = Lasting::from_values([168, 45, 90])?;
+    let delete = Lasting::from_values(kept([168, 45, 90]))?;
     let removed = save(delete, 1).await;
     assert!(matches!(removed, Err(SaveError::Reauth)), "{removed:?}");
     Ok(())
@@ -254,7 +273,10 @@ async fn ac_p2_t8a_database_keeps_the_limits() -> R {
                    sla_high_resolution_hours, sla_urgent_first_hours, sla_urgent_resolution_hours)
                    = (($1::int[])[1], ($1::int[])[2], ($1::int[])[3], ($1::int[])[4], ($1::int[])[5], ($1::int[])[6],
                       ($1::int[])[7], ($1::int[])[8], ($1::int[])[9], ($1::int[])[10]),
-                   (auto_close_hours, raw_days, sent_file_days) = (($2::int[])[1], ($2::int[])[2], ($2::int[])[3])",
+                   (auto_close_hours, raw_days, sent_file_days) = (($2::int[])[1], ($2::int[])[2], ($2::int[])[3]),
+                   received_file_days = coalesce(($2::int[])[4], 90), bot_list_email_months = coalesce(($2::int[])[5], 24),
+                   bot_list_settled_months = coalesce(($2::int[])[6], 36), bot_report_days = coalesce(($2::int[])[7], 366),
+                   article_feedback_days = coalesce(($2::int[])[8], 180)",
             )
             .bind(day)
             .bind(lasting)
@@ -287,15 +309,10 @@ async fn ac_p2_t8a_database_keeps_the_limits() -> R {
         assert!(!write(Some(ints(&values)?), None).await?, "première réponse après la résolution");
     }
     for (i, field) in Lasting::FIELDS.iter().enumerate() {
-        for (value, ok) in [
-            (0, true),
-            (field.min, true),
-            (field.max, true),
-            (1, false),
-            (field.min - 1, false),
-            (field.max + 1, false),
-        ] {
-            let mut values = [0; 3];
+        for (value, ok) in
+            [(0, field.never), (field.min, true), (field.max, true), (field.min - 1, false), (field.max + 1, false)]
+        {
+            let mut values = kept([0; 3]);
             values[i] = value;
             assert_eq!(write(None, Some(ints(&values)?)).await?, ok, "{} {value}", field.name);
         }
@@ -437,14 +454,14 @@ async fn ac_p2_t34_retention_change_dates_the_policy() -> R {
         .await?;
     let live = Live::new(ServiceSettings::default());
     let Privacy { organisation: stored, settings, .. } = service_settings::privacy(&mut conn, &live).await?;
-    assert_eq!((stored.updated.as_deref(), settings.lasting().values()), (Some("2027-01-05"), [0, 0, 0]));
+    assert_eq!((stored.updated.as_deref(), settings.lasting().values()), (Some("2027-01-05"), kept([0; 3])));
     let (session, token) =
         (SessionHash::of_token(&SESSION), ReauthTokenHash::of(&TOKEN, ReauthPurpose::SensitiveSettings));
     let reauth = SettingsReauth { session: &session, token: &token };
-    let lasting = Lasting::from_values([720, 90, 365])?;
+    let lasting = Lasting::from_values(kept([720, 90, 365]))?;
     service_settings::save_lasting(&mut conn, &lasting_cap()?, reauth, &live, lasting, 0, now()?).await?;
     let Privacy { organisation: stored, settings, .. } = service_settings::privacy(&mut conn, &live).await?;
-    assert_eq!((stored.updated.as_deref(), settings.lasting().values()), (Some("2027-01-15"), [720, 90, 365]));
+    assert_eq!((stored.updated.as_deref(), settings.lasting().values()), (Some("2027-01-15"), kept([720, 90, 365])));
     Ok(())
 }
 
@@ -912,5 +929,92 @@ async fn ac_p2_t40_zone_saved_stale_and_audited() -> R {
     assert_eq!(entries, [("settings.changed".to_owned(), r#"{"setting": "time_zone"}"#.to_owned())]);
     let bad = sqlx::query("UPDATE service_settings SET time_zone = 'a b'").execute(&pool).await;
     assert!(bad.is_err(), "la base tient la même forme que le domaine");
+    Ok(())
+}
+
+/// P2-T40c : une durée raccourcie arrête tout de suite les connexions déjà ouvertes, comptée depuis la vraie connexion même après
+/// une ré-authentification ; rallongée ensuite, elle n'en rouvre aucune ; une session de secours garde ses 15 minutes.
+#[tokio::test]
+async fn ac_p2_t40_session_rule_applies_at_once_and_never_reopens() -> R {
+    use domain::service_settings::SessionRule;
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    reauthenticated(&pool).await?;
+    sqlx::query("UPDATE sessions SET expires_at = created_at + interval '7 days'").execute(&pool).await?;
+    // Nom, heures depuis l'ouverture de la ligne, minutes depuis la dernière activité, heures avant l'échéance.
+    for (name, opened, seen, left, kind) in [
+        ("vive", 2, 5, 166, "full"),
+        ("inactive", 5, 180, 163, "full"),
+        ("ancienne", 72, 5, 96, "full"),
+        ("ancienne, signée depuis", 1, 5, 96, "full"),
+        ("bornes", 48, 119, 120, "full"),
+        ("secours", 0, 0, 0, "recovery"),
+    ] {
+        sqlx::query(
+            "INSERT INTO sessions (id_hash, agent_id, created_at, last_seen_at, expires_at, kind)
+             SELECT sha256($1::text::bytea), $2::uuid, n - $3 * interval '1 hour', n - $4 * interval '1 minute',
+                    n + CASE WHEN $6 = 'full' THEN $5 * interval '1 hour' ELSE interval '10 minutes' END, $6
+             FROM (SELECT 'epoch'::timestamptz + $7 * interval '1 microsecond' AS n)",
+        )
+        .bind(name)
+        .bind(OWNER)
+        .bind(opened)
+        .bind(seen)
+        .bind(left)
+        .bind(kind)
+        .bind(now()?.as_unix_micros())
+        .execute(&pool)
+        .await?;
+    }
+    let (session, token) =
+        (SessionHash::of_token(&SESSION), ReauthTokenHash::of(&TOKEN, ReauthPurpose::SensitiveSettings));
+    let (cap, at) = (lasting_cap()?, now()?);
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let usable = async || -> R<Vec<String>> {
+        let names = ["vive", "inactive", "ancienne", "ancienne, signée depuis", "bornes", "secours"];
+        let sql = "SELECT n FROM unnest($1::text[]) WITH ORDINALITY AS u(n, i) JOIN sessions s ON s.id_hash = sha256(n::bytea)
+                   WHERE session_usable(s, 'epoch'::timestamptz + $2 * interval '1 microsecond') ORDER BY i";
+        Ok(sqlx::query_scalar(sql).bind(names.map(str::to_owned)).bind(at.as_unix_micros()).fetch_all(&pool).await?)
+    };
+    let rule = |idle, days| SessionRule::from_values([idle, days]);
+    assert_eq!(service_settings::session_rule(&mut conn).await?, (SessionRule::default(), 0));
+    assert_eq!(usable().await?.len(), 6);
+    assert_eq!(service_settings::sessions_ended(&mut conn, rule(12, 7)?, at).await?, 0);
+    assert_eq!(service_settings::sessions_ended(&mut conn, rule(2, 7)?, at).await?, 1, "inactive");
+    assert_eq!(service_settings::sessions_ended(&mut conn, rule(2, 2)?, at).await?, 4, "à la limite : refusée");
+    let mut save = async |new, seen| {
+        reauthenticated(&pool).await.map_err(|_| SaveError::Locked)?;
+        let reauth = SettingsReauth { session: &session, token: &token };
+        let saved = service_settings::save_session_rule(&mut conn, &cap, reauth, new, seen, at).await;
+        // Un refus rend ses verrous au prochain usage de la connexion.
+        sqlx::query("SELECT 1").execute(&mut *conn).await?;
+        saved
+    };
+    assert_eq!(save(rule(12, 7)?, 0).await?, Saved::Unchanged);
+    assert!(matches!(save(rule(2, 3)?, 4).await, Err(SaveError::Stale)));
+    assert_eq!(save(rule(2, 3)?, 0).await?, Saved::Changed);
+    assert_eq!(usable().await?, ["vive", "bornes", "secours"], "trois jours depuis la connexion");
+    assert_eq!(save(rule(12, 7)?, 1).await?, Saved::Changed);
+    assert_eq!(usable().await?, ["vive", "bornes", "secours"], "aucune ne revient");
+    let journal: Vec<String> = sqlx::query_scalar(
+        "SELECT concat_ws('|', details->>'setting', details->>'from', details->>'to') FROM audit.audit_log
+         WHERE action = 'settings.changed' ORDER BY seq",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(
+        journal,
+        ["signed_in_idle_hours|12|2", "signed_in_max_days|7|3", "signed_in_idle_hours|2|12", "signed_in_max_days|3|7"]
+    );
+    sqlx::query("UPDATE agents SET role = 'admin'").execute(&pool).await?;
+    let removed = save(rule(1, 1)?, 2).await;
+    assert!(matches!(removed, Err(SaveError::Reauth)), "propriétaire retiré entre-temps : {removed:?}");
+    for (values, admitted) in
+        [("1, 1", true), ("12, 7", true), ("0, 7", false), ("13, 7", false), ("12, 0", false), ("12, 8", false)]
+    {
+        let sql = format!("UPDATE service_settings SET (signed_in_idle_hours, signed_in_max_days) = ({values})");
+        assert_eq!(sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&pool).await.is_ok(), admitted, "{values}");
+    }
     Ok(())
 }

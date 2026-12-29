@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pare-feu du staging (ufw), posé par setup-server.sh à chaque passage (P2-T22a, OPERATIONS §2). Lancé en root.
+# Pare-feu du serveur (ufw), posé par setup-server.sh à chaque passage (P2-T22a, OPERATIONS §2). Lancé en root.
 # Entrée : tout refusé sauf 80/tcp et 443/tcp (Caddy), plus SSH :
 #   - si WireGuard est configuré (WAQF_WG_CONF, /etc/wireguard/wg0.conf par défaut) : son port UDP (ListenPort) est
 #     ouvert, et SSH (22/tcp) n'est joignable QUE par l'interface wg0 ;

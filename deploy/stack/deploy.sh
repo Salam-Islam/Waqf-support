@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Livraison en staging (P0-T9b3, OPERATIONS §2). Lancé sur le serveur par l'utilisateur deploy, jamais par la CI.
+# Livraison (P0-T9b3, OPERATIONS §2). Lancé sur le serveur par l'utilisateur deploy, jamais par la CI.
 # Usage : deploy.sh sha256:<64 caractères hexadécimaux>   (un digest, jamais une étiquette)
 # Environnement : WAQF_STATE (dossier où est noté le digest en service), WAQF_DOMAIN, WAQF_SECRETS et WAQF_BLOBS (compose.yaml),
 # WAQF_HTTPS_PORT (facultatif, 443 par défaut), WAQF_BACKUPS (dossier des sauvegardes ; /srv/waqf/backups par défaut, le
@@ -50,7 +50,7 @@ fi
 case ${WAQF_SEND_SECRET:-non} in
 oui) files+=(--file "$DIR/compose.send.yaml") ;;
 non) ;;
-*) die "WAQF_SEND_SECRET : « oui » ou « non » attendu (staging.env)" ;;
+*) die "WAQF_SEND_SECRET : « oui » ou « non » attendu (waqf.env)" ;;
 esac
 readonly files
 # Empreintes des fichiers montés (P2-T22e) : étiquettes des services qui les lisent, qu'un fichier changé recrée.
@@ -94,12 +94,17 @@ smoke() {
 	return 1
 }
 
+# Une version a déjà été en service : sa base doit être là. Sinon (WAQF_VOLUMES oublié ou faux dans waqf.env, dossier
+# recopié à la main sur un serveur aux noms d'avant, P2-T50d), Compose créerait une base vide à côté de la vraie.
+[[ -z $previous ]] || docker volume inspect "${WAQF_VOLUMES:-waqf}_pgdata" >/dev/null ||
+	die "base de la version en service introuvable (volume ${WAQF_VOLUMES:-waqf}_pgdata) : voir WAQF_VOLUMES et rename-stack.sh, OPERATIONS §2"
+
 export WAQF_APP_DIGEST=$DIGEST
 compose pull app || die "image non tirée, version en service inchangée"
 # Sauvegarde juste avant la migration (audit du 9 déc. 2026, G10). Décidée sur l'état réel, pas sur le fichier du digest :
 # dès qu'un conteneur PostgreSQL de la pile existe (même arrêté, même après une première livraison ratée), la base est
 # démarrée puis sauvegardée, et sans sauvegarde réussie rien n'est migré. Aucun conteneur : rien n'a encore été créé.
-postgres=$(docker ps --all --quiet --filter label=com.docker.compose.project=waqf-staging --filter label=com.docker.compose.service=postgres) ||
+postgres=$(docker ps --all --quiet --filter label=com.docker.compose.project=waqf --filter label=com.docker.compose.service=postgres) ||
 	die "état de la base illisible (docker ps), version en service inchangée"
 if [[ -n $postgres ]]; then
 	# `--no-recreate` (P2-T22a) : on sauvegarde la base EN SERVICE. Si compose.yaml a changé l'image de PostgreSQL, elle

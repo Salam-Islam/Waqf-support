@@ -1,4 +1,4 @@
-# Option de la pile de staging : empreinte quotidienne du journal d'audit (P2-T18, OPERATIONS §2). Ajoutée à compose.yaml
+# Option de la pile : empreinte quotidienne du journal d'audit (P2-T18, OPERATIONS §2). Ajoutée à compose.yaml
 # par deploy.sh quand la configuration règle `audit_anchor_to` ; sans elle, la pile n'exige pas le secret
 # `db_ro_password`, et une livraison ordinaire ne peut pas échouer parce qu'il manque.
 # Le rôle `app_ro` est le seul qui lit le journal d'audit : son mot de passe va à l'application (tâche

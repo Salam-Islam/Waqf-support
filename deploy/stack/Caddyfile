@@ -1,4 +1,4 @@
-# Caddy en staging (P0-T9b2) : TLS automatique, seul accès public à l'application (réseau interne).
+# Caddy sur le serveur (P0-T9b2) : TLS automatique, seul accès public à l'application (réseau interne).
 {
 	admin off
 	servers {

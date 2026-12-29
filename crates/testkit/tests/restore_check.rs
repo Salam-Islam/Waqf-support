@@ -1,4 +1,4 @@
-//! `deploy/staging/restore-check.sh` (audit du 9 déc. 2026, M8 et M11), sans Docker : `docker` est remplacé par un script
+//! `deploy/stack/restore-check.sh` (audit du 9 déc. 2026, M8 et M11), sans Docker : `docker` est remplacé par un script
 //! qui note ses arguments et répond à la place de PostgreSQL. La dernière sauvegarde est restaurée dans une base
 //! jetable, sa chaîne d'audit et celle de la base en service sont vérifiées, la tête de la chaîne sauvegardée doit
 //! exister à l'identique en service, et la base jetable est toujours supprimée. Comptes et fichiers (P2-T7a) : ceux que
@@ -79,7 +79,7 @@ impl Sandbox {
     }
 
     fn run(&self, env: &[(&str, &str)]) -> Result<Output, Box<dyn Error>> {
-        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/staging/restore-check.sh");
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/stack/restore-check.sh");
         let path = format!("{}:/usr/bin:/bin", self.0.join("bin").display());
         let out = Command::new("bash")
             .arg(script)
@@ -253,7 +253,7 @@ fn ac_p0_t9c_restore_check_needs_dump_and_roles() -> TestResult {
 
 #[test]
 fn ac_p0_t9c_restore_check_weekly_unit_sandboxed_and_installed() -> TestResult {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/staging");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/stack");
     let service = fs::read_to_string(dir.join("waqf-restore-check.service"))?;
     for line in [
         "Type=oneshot",
@@ -261,7 +261,7 @@ fn ac_p0_t9c_restore_check_weekly_unit_sandboxed_and_installed() -> TestResult {
         "After=docker.service",
         "User=deploy",
         "Environment=WAQF_BACKUPS=/srv/waqf/backups",
-        "ExecStart=/srv/waqf/staging/restore-check.sh",
+        "ExecStart=/srv/waqf/stack/restore-check.sh",
         "NoNewPrivileges=true",
         "ProtectSystem=strict",
         "ReadWritePaths=/srv/waqf/backups",
@@ -379,7 +379,7 @@ fn ac_p2_t7_restore_drill_uses_the_export_rule_for_kept_files() -> TestResult {
     let words = |text: &str| text.replace("public.", "").split_whitespace().collect::<Vec<_>>().join(" ");
     let export = fs::read_to_string(root.join("crates/store/src/full_export.rs"))?;
     let rule = export.split("const KEPT: &str = \"").nth(1).and_then(|s| s.split(" ORDER BY 1").next());
-    let script = fs::read_to_string(root.join("deploy/staging/restore-check.sh"))?;
+    let script = fs::read_to_string(root.join("deploy/stack/restore-check.sh"))?;
     let used = script.split("readonly KEPT=\"").nth(1).and_then(|s| s.split('"').next());
     assert_eq!(words(used.ok_or("KEPT du script")?), words(rule.ok_or("KEPT de l'export")?));
     Ok(())

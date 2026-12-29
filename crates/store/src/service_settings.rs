@@ -12,7 +12,9 @@ use domain::outgoing::{Chosen, Ground, Outgoing, Sending};
 use domain::pause::Pauses;
 use domain::public_site::{FormSettings, FormState, HelpCenter};
 use domain::routing::Routing;
-use domain::service_settings::{AI_DRAFTS, AiDrafts, BOT_REVIEW, Everyday, Field, Lasting, Reminders, ServiceSettings};
+use domain::service_settings::{
+    AI_DRAFTS, AiDrafts, BOT_REVIEW, Everyday, Field, Lasting, Reminders, ServiceSettings, SessionRule,
+};
 use domain::signature::Signatures;
 use domain::time_zone::TimeZone;
 use domain::tool_name::ToolName;
@@ -304,7 +306,8 @@ pub async fn load(db: impl PgExecutor<'_>, server: &ServiceSettings) -> Result<L
         "SELECT everyday_version, ARRAY[auto_resolve_hours, reply_cancel_secs, sla_low_first_hours,
                 sla_low_resolution_hours, sla_normal_first_hours, sla_normal_resolution_hours, sla_high_first_hours,
                 sla_high_resolution_hours, sla_urgent_first_hours, sla_urgent_resolution_hours],
-                lasting_version, ARRAY[auto_close_hours, raw_days, sent_file_days], reminders_version,
+                lasting_version, ARRAY[auto_close_hours, raw_days, sent_file_days, received_file_days, bot_list_email_months,
+                bot_list_settled_months, bot_report_days, article_feedback_days], reminders_version,
                 ARRAY[sla_soon_hours, article_review_days, answer_review_days, translation_late_days, notice_keep_hours], pauses_version,
                 ARRAY[pause_usual_hours, pause_2_hours, pause_3_hours, pause_4_hours, pause_5_hours] FROM service_settings",
     )
@@ -319,7 +322,8 @@ async fn load_locked(tx: &mut Transaction<'_, Postgres>, server: &ServiceSetting
         "SELECT everyday_version, ARRAY[auto_resolve_hours, reply_cancel_secs, sla_low_first_hours,
                 sla_low_resolution_hours, sla_normal_first_hours, sla_normal_resolution_hours, sla_high_first_hours,
                 sla_high_resolution_hours, sla_urgent_first_hours, sla_urgent_resolution_hours],
-                lasting_version, ARRAY[auto_close_hours, raw_days, sent_file_days], reminders_version,
+                lasting_version, ARRAY[auto_close_hours, raw_days, sent_file_days, received_file_days, bot_list_email_months,
+                bot_list_settled_months, bot_report_days, article_feedback_days], reminders_version,
                 ARRAY[sla_soon_hours, article_review_days, answer_review_days, translation_late_days, notice_keep_hours], pauses_version,
                 ARRAY[pause_usual_hours, pause_2_hours, pause_3_hours, pause_4_hours, pause_5_hours] FROM service_settings
          FOR UPDATE",
@@ -417,7 +421,7 @@ async fn owner_confirmed(
 }
 
 /// Enregistre ce qui ferme ou supprime pour toujours (D20) : comme `save_everyday`, avec la ré-authentification de
-/// l'agent, consommée dans la même transaction.
+/// l'agent, consommée dans la même transaction. La base recalcule l'échéance des pièces reçues (migration 0171).
 pub async fn save_lasting(
     conn: &mut PgConnection,
     cap: &CanChangeSensitiveSettings,
@@ -442,7 +446,9 @@ pub async fn save_lasting(
     }
     let version: i64 = sqlx::query_scalar(
         "UPDATE service_settings SET lasting_version = lasting_version + 1, auto_close_hours = ($1::int[])[1],
-           raw_days = ($1::int[])[2], sent_file_days = ($1::int[])[3],
+           raw_days = ($1::int[])[2], sent_file_days = ($1::int[])[3], received_file_days = ($1::int[])[4],
+           bot_list_email_months = ($1::int[])[5], bot_list_settled_months = ($1::int[])[6],
+           bot_report_days = ($1::int[])[7], article_feedback_days = ($1::int[])[8],
            privacy_updated_at = to_timestamp($2::bigint / 1000000.0) RETURNING lasting_version",
     )
     .bind(ints(&to)?)
@@ -999,6 +1005,77 @@ pub async fn save_ai_drafts(
         append_switch(&mut tx, cap.agent(), "ai_drafts", [on_off(old.on()), on_off(new.on())], &[]).await?;
     }
     audit_changes(&mut tx, cap.agent(), &AI_DRAFTS, false, &old.values(), &to).await?;
+    tx.commit().await?;
+    Ok(Saved::Changed)
+}
+
+/// Durée des connexions (P2-T40c), et la version de ce groupe.
+pub async fn session_rule(conn: &mut PgConnection) -> Result<(SessionRule, i64), RepoError> {
+    let (idle, days, version): (i32, i32, i64) =
+        sqlx::query_as("SELECT signed_in_idle_hours, signed_in_max_days, signed_in_version FROM service_settings")
+            .fetch_one(conn)
+            .await?;
+    let whole = |value: i32| u32::try_from(value).map_err(|_| RepoError::Corrupt);
+    let rule = SessionRule::from_values([whole(idle)?, whole(days)?]).map_err(|_| RepoError::Corrupt)?;
+    Ok((rule, version))
+}
+
+/// Connexions ouvertes que `rule` arrêterait tout de suite.
+pub async fn sessions_ended(conn: &mut PgConnection, rule: SessionRule, now: Timestamp) -> Result<i64, RepoError> {
+    let ended = sqlx::query_scalar(
+        "SELECT count(*) FROM sessions s, (SELECT 'epoch'::timestamptz + $1 * interval '1 microsecond' AS at) n
+         WHERE s.revoked_at IS NULL AND session_usable(s, n.at)
+           AND NOT session_usable_under(s, n.at, ($2::int[])[1], ($2::int[])[2])",
+    )
+    .bind(now.as_unix_micros())
+    .bind(ints(&rule.values())?)
+    .fetch_one(conn)
+    .await?;
+    Ok(ended)
+}
+
+/// Enregistre la durée des connexions (P2-T40c, D20), si la page montrait encore la version en vigueur (`seen`). Elle vaut tout
+/// de suite pour les sessions ouvertes. Celles que l'ancienne durée avait déjà arrêtées sont révoquées d'abord : une durée
+/// rallongée n'en rouvre aucune.
+pub async fn save_session_rule(
+    conn: &mut PgConnection,
+    cap: &CanChangeSensitiveSettings,
+    reauth: SettingsReauth<'_>,
+    new: SessionRule,
+    seen: i64,
+    now: Timestamp,
+) -> Result<Saved, SaveError> {
+    let mut tx = conn.begin().await?;
+    owner_confirmed(&mut tx, cap, reauth, now).await?;
+    sqlx::query("SELECT 1 FROM service_settings FOR UPDATE").execute(&mut *tx).await?;
+    let (old, version) = session_rule(&mut tx).await?;
+    if version != seen {
+        return Err(SaveError::Stale);
+    }
+    if old == new {
+        // Le geste a été confirmé : sa ré-authentification est consommée quand même.
+        tx.commit().await?;
+        return Ok(Saved::Unchanged);
+    }
+    // Une session tenue par une autre action (presque toujours sa révocation) est sautée : l'attendre pourrait bloquer les deux.
+    sqlx::query(
+        "WITH n AS (SELECT 'epoch'::timestamptz + $1 * interval '1 microsecond' AS at),
+              ended AS (SELECT s.id_hash FROM sessions s, n WHERE s.revoked_at IS NULL AND NOT session_usable(s, n.at)
+                        FOR UPDATE OF s SKIP LOCKED)
+         UPDATE sessions SET revoked_at = n.at FROM n WHERE id_hash IN (SELECT id_hash FROM ended)",
+    )
+    .bind(now.as_unix_micros())
+    .execute(&mut *tx)
+    .await?;
+    let to = new.values();
+    sqlx::query(
+        "UPDATE service_settings SET signed_in_version = signed_in_version + 1, signed_in_idle_hours = ($1::int[])[1],
+           signed_in_max_days = ($1::int[])[2]",
+    )
+    .bind(ints(&to)?)
+    .execute(&mut *tx)
+    .await?;
+    audit_changes(&mut tx, cap.agent(), &SessionRule::FIELDS, false, &old.values(), &to).await?;
     tx.commit().await?;
     Ok(Saved::Changed)
 }

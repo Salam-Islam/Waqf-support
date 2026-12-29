@@ -1,4 +1,4 @@
-# Pile de staging (P0-T9b2) : Caddy (seul point d'entrée public), l'application, PostgreSQL. Jamais `deploy/dev/` sur un serveur.
+# Pile du serveur (P0-T9b2) : Caddy (seul point d'entrée public), l'application, PostgreSQL. Jamais `deploy/dev/` sur un serveur.
 # Règle du propriétaire (SECURITY §10) : PostgreSQL sans aucun réseau ni port TCP ; l'application le joint par un socket Unix,
 # dans un dossier en mémoire (tmpfs) en 0770, monté seulement dans les conteneurs de l'application et de PostgreSQL ;
 # mot de passe exigé partout (scram-sha-256).
@@ -8,10 +8,11 @@
 #   WAQF_SECRETS     dossier des secrets : csrf_key, db_password, ip_hash_key, migrator_password, superuser_password,
 #                       reply_key et mailbox-support (mot de passe de la boîte mail, écrit par le propriétaire)
 #                       (root:waqf-secrets, GID 10999, en 0440)
+#   WAQF_VOLUMES     début du nom des volumes durables (`waqf` par défaut ; l'ancien nom sur un serveur renommé, P2-T50d)
 #   WAQF_CONFIG      config.toml de l'application (par défaut celui de ce dossier)
 # Option : compose.audit.yaml (empreinte d'audit, avec le secret du rôle de lecture), ajoutée par deploy.sh si la configuration règle audit_anchor_to.
 # Premier déploiement : `up -d --wait postgres`, `run --rm bootstrap`, puis `run --rm migrate` et `up -d` à chaque livraison.
-name: waqf-staging
+name: waqf
 
 # Journaux des conteneurs : au plus 5 fichiers de 10 Mio chacun, sinon le disque du serveur se remplit (P0-T9c1).
 x-logging: &logging
@@ -228,9 +229,15 @@ networks:
       com.docker.network.bridge.name: waqf-mail
 
 volumes:
-  pgdata: {}
-  caddy_data: {}
-  caddy_config: {}
+  # Noms écrits en entier (P2-T50d) : ils ne suivent pas le nom du projet. Un serveur installé sous l'ancien nom garde ses
+  # volumes, donc ses données, avec `WAQF_VOLUMES` dans waqf.env (posé par rename-stack.sh). Compose rappelle alors à
+  # chaque commande qu'ils viennent d'un autre projet : sans effet.
+  pgdata:
+    name: ${WAQF_VOLUMES:-waqf}_pgdata
+  caddy_data:
+    name: ${WAQF_VOLUMES:-waqf}_caddy_data
+  caddy_config:
+    name: ${WAQF_VOLUMES:-waqf}_caddy_config
   # Dossier du socket : en mémoire, à l'utilisateur et au groupe postgres de l'image (999), droits 0770.
   pgsocket:
     driver_opts:

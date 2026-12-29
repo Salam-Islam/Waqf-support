@@ -1263,8 +1263,8 @@ settings-first = First reply
 settings-resolution = Resolution
 settings-save = Save
 settings-lasting = Closing and deletion
-settings-lasting-help = What is closed or deleted does not come back. Empty field: never. Until a request is closed, its sent files are not deleted.
-settings-owner-only = Only an owner can change these three settings.
+settings-lasting-help = What is closed or deleted does not come back. Empty field: never, where allowed. Until a request is closed, its sent files are not deleted.
+settings-owner-only = Only an owner can change these settings.
 settings-check = See the effect before confirming
 settings-min = Minimum { $v }.
 settings-max = Maximum { $v }.
@@ -1278,6 +1278,10 @@ settings-days = { $v ->
     [one] { $v } day
    *[other] { $v } days
 }
+settings-months = { $v ->
+    [one] { $v } month
+   *[other] { $v } months
+}
 settings-confirm-title = Confirm closing and deletion
 settings-confirm-intro = Nothing is saved yet. What gets closed or deleted will not come back.
 settings-column = Setting
@@ -1285,7 +1289,7 @@ settings-before = Today
 settings-after = After
 settings-now = Already affected
 settings-warn-close = A closed request never reopens. A new message from the person creates a new request.
-settings-warn-raw = The raw copy of an email is the last copy of its attachments: received attachments are deleted after 90 days, and refused or oversized ones never had another copy. The text stays in the request.
+settings-warn-raw = The raw copy of an email is the last copy of its attachments: received attachments have their own period, on this page, and refused or oversized ones never had another copy. The text stays in the request.
 settings-confirm = Save these durations
 settings-back = Go back without changing anything
 settings-error = The durations were not saved. Try again.
@@ -1391,6 +1395,11 @@ setting-reply_cancel_secs = Time to undo a sent reply (seconds)
 setting-auto_close_hours = Close a resolved request after (hours)
 setting-raw_days = Delete the raw copy of a received email after (days)
 setting-sent_file_days = Delete sent files this many days after the request is closed
+setting-received_file_days = Delete the content of received attachments this many days after they arrive
+setting-bot_list_email_months = Erase the email left with an idea sent through the bot after (months)
+setting-bot_list_settled_months = Delete an idea that was dealt with or set aside after (months)
+setting-bot_report_days = Delete a settled bot report after (days)
+setting-article_feedback_days = Delete feedback on a help page after (days)
 setting-sla_low_first_hours = first reply, low priority
 setting-sla_low_resolution_hours = resolution, low priority
 setting-sla_normal_first_hours = first reply, normal priority
@@ -1400,6 +1409,7 @@ setting-sla_high_resolution_hours = resolution, high priority
 setting-sla_urgent_first_hours = first reply, urgent priority
 setting-sla_urgent_resolution_hours = resolution, urgent priority
 settings-warn-sent = A sent file loses its content; its name and size stay in the request.
+settings-warn-received = A received attachment loses its content; its name and size stay in the request. A longer period does not bring back what is already deleted.
 settings-warn-never-closed = Automatic closing is set to “never”: requests do not close, so their sent files will not be deleted.
 settings-pace = Closing starts within a minute, deletion within the hour, then in small batches. Setting “never” again stops the rest.
 help-search = Search
@@ -1609,6 +1619,8 @@ audit-v-bot_lockout_hours = delay before publishing (hours)
 audit-v-bot_second_person = second person approval
 audit-v-bot_review_days = bot review (days)
 audit-v-ai_drafts = AI drafts
+audit-v-signed_in_idle_hours = inactive sign-in ended after (hours)
+audit-v-signed_in_max_days = any sign-in ended after (days)
 audit-v-ai_calls_a_day = AI model calls per day
 audit-v-ai_fresh_days = maximum age of AI cards (days)
 audit-v-auto_resolve_hours = automatic resolution (hours)
@@ -1616,6 +1628,11 @@ audit-v-auto_close_hours = automatic closing (hours)
 audit-v-reply_cancel_secs = time to cancel a send (seconds)
 audit-v-raw_days = original emails kept (days)
 audit-v-sent_file_days = sent files kept (days)
+audit-v-received_file_days = received attachments kept (days)
+audit-v-bot_list_email_months = email of an idea kept (months)
+audit-v-bot_list_settled_months = settled idea kept (months)
+audit-v-bot_report_days = bot report kept (days)
+audit-v-article_feedback_days = help page feedback kept (days)
 audit-v-sla_soon_hours = “Due soon” before the deadline (hours)
 audit-v-article_review_days = article review (days)
 audit-v-answer_review_days = review of saved replies used by the bot (days)
@@ -1913,8 +1930,14 @@ privacy-kept-files = { $v } days after we receive them. Their name and size stay
 privacy-kept-closed = { $v } days after the request is closed. Until it is closed, they stay.
 privacy-kept-mailbox = Until our team deletes them there, or when you ask us to erase them.
 privacy-kept-link = { $v } days after the last exchange.
-privacy-kept-list-email = { $v } months after it was sent.
-privacy-kept-list = { $v } months after we dealt with it or set it aside. Until then it stays, unless you ask us to erase it.
+privacy-kept-list-email = { $v ->
+    [one] { $v } month after it was sent.
+   *[other] { $v } months after it was sent.
+}
+privacy-kept-list = { $v ->
+    [one] { $v } month after we dealt with it or set it aside. Until then it stays, unless you ask us to erase it.
+   *[other] { $v } months after we dealt with it or set it aside. Until then it stays, unless you ask us to erase it.
+}
 privacy-kept-most = { $v ->
     [one] { $v } day at most.
    *[other] { $v } days at most.
@@ -2473,7 +2496,7 @@ lists-empty = Nobody has sent anything here yet.
 lists-nothing = No entry matches.
 lists-pages = List pages
 lists-asked-by = sent { $v } times
-lists-emptied = The address, the only answer in this entry, was erased after two years.
+lists-emptied = The address, the only answer in this entry, was erased at the end of its retention period.
 lists-note = Team note
 lists-note-help = Read by the team only. Empty the field to erase it.
 lists-note-save = Save the note
@@ -3017,3 +3040,17 @@ ai-note-no-policy = No privacy policy is published. Before confirming, fill in t
 ai-note-other-policy-on = Your contact form links to another privacy policy, published on your site: add the AI to it before confirming.
 ai-note-other-policy-off = Your contact form links to another privacy policy, published on your site: remember to update it.
 ai-error = The AI settings were not saved. Try again.
+
+# How long sign-ins last (P2-T40c)
+sessions-title = How long sign-ins last
+sessions-intro = After this time, everyone signs in again with their passkey. The shorter it is, the safer a computer left open.
+setting-signed_in_idle_hours = End an inactive sign-in (hours)
+setting-signed_in_idle_hours-help = Counted from the person’s last action.
+setting-signed_in_max_days = End any sign-in, even an active one (days)
+setting-signed_in_max_days-help = Counted from the sign-in with the passkey.
+sessions-confirm-title = Confirm how long sign-ins last
+sessions-ended = { $v ->
+    [0] No open sign-in ends right away.
+    [one] { $v } open sign-in (maybe yours) ends as soon as you save. The person signs in again with their passkey; unsent text may be lost.
+   *[other] { $v } open sign-ins (maybe yours too) end as soon as you save. People sign in again with their passkey; unsent text may be lost.
+}
