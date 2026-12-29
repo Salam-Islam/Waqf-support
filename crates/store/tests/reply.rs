@@ -2000,3 +2000,54 @@ async fn ac_p2_t35_name_frozen_at_queue() -> TestResult {
     assert_eq!((context.tool.chosen(), context.signatures.texts()[0]), (Some("Second"), Some("Deux")));
     Ok(())
 }
+
+/// Une réponse garde le brouillon de l'IA dont vient son texte (P6-T5b2c), le plus récent d'abord ; pas celui d'une autre demande,
+/// ni pour une réponse écrite à la main.
+#[tokio::test]
+async fn ac_p6_t5_reply_keeps_the_draft_it_comes_from() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
+    let app = app_pool(&pool).await?;
+    let run = async |body: &str, minutes: i32, here: bool| -> TestResult<String> {
+        Ok(sqlx::query_scalar(
+            "WITH c AS (SELECT id, contact_id FROM conversations WHERE id = $1::uuid),
+                  o AS (INSERT INTO conversations (contact_id, channel, status, status_since)
+                        SELECT contact_id, 'email', 'open', now() FROM c WHERE NOT $5 RETURNING id, contact_id),
+                  m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+                        SELECT id, 'inbound', contact_id, 'Bonjour' FROM (SELECT * FROM c WHERE $5 UNION ALL SELECT * FROM o) t
+                        RETURNING id, conversation_id),
+                  r AS (INSERT INTO ai_runs (conversation_id, message_id, requested_by, requested_at, lang, started_at, finished_at,
+                                             model, rules_version, proposal)
+                        SELECT conversation_id, id, $2::uuid, now() - $4 * interval '1 minute', 'fr', now(), now(), 'essai', 1, 'answer'
+                        FROM m RETURNING id)
+             INSERT INTO ai_drafts (run_id, body) SELECT id, $3 FROM r RETURNING run_id::text",
+        )
+        .bind(id.to_string())
+        .bind(AGENT)
+        .bind(body)
+        .bind(minutes)
+        .bind(here)
+        .fetch_one(&pool)
+        .await?)
+    };
+    let old = run("Débranchez l'écran, attendez une minute, puis rebranchez-le doucement.", 2, true).await?;
+    let new = run("Débranchez l'écran, attendez une minute, puis rebranchez-le vite.", 1, true).await?;
+    run("Envoyez-nous une photo du voyant qui se trouve sous l'écran.", 0, false).await?;
+    let trace = async |body: &str| -> TestResult<Option<String>> {
+        let (decided, message) = reply(&app, id).await?;
+        queue(&app, &decided, body).await?;
+        let kept = sqlx::query_scalar("SELECT ai_draft_run_id::text FROM messages WHERE id = $1::uuid");
+        Ok(kept.bind(message.to_string()).fetch_one(&pool).await?)
+    };
+    let sent = "Salam. Débranchez l'écran, attendez une minute, puis rebranchez-le";
+    for (body, from) in [
+        (format!("{sent} doucement."), Some(&new)),
+        ("Bonjour, attendez une minute, puis rebranchez-le doucement, merci d'avance.".to_owned(), None),
+        ("Attendez une minute, puis rebranchez-le doucement, écran attendez.".to_owned(), None),
+        ("Écran : attendez une minute, puis rebranchez-le doucement !".to_owned(), Some(&old)),
+        ("Envoyez-nous une photo du voyant qui se trouve sous l'écran.".to_owned(), None),
+    ] {
+        assert_eq!(trace(&body).await?.as_ref(), from, "{body}");
+    }
+    Ok(())
+}

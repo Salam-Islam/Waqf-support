@@ -65,6 +65,10 @@ rester utilisable et ne jamais déborder sur un téléphone.
   saisie, se rattrape par Ctrl Z. L'insertion est annoncée (« Réponse proposée : Modifier ou Écarter »).
   Avec le focus dans le champ, un anneau lapis s'ajoute. « Envoyer » reste le seul bouton
   plein, et reste un geste de la personne.
+- Brouillon de l'IA (P6-T5b2c) : « Demander à l'IA » (bouton sans trait) suit « Réponse type » dans la barre du champ, et n'existe que si l'IA est
+  allumée. L'attente, la panne ou la raison de ne rien proposer tiennent sur une ligne au-dessus du champ (`role="status"`), mise à jour sans recharger.
+  La proposition est un bloc replié ou ouvert, au trait pointillé lapis : texte mis en forme (30 % de la hauteur, puis il défile), fiches citées, et en
+  couleur de prudence ce que l'IA n'a pas lu. « Insérer dans la réponse » (bouton à trait) l'ajoute au champ comme une réponse type.
 - Champ d'ordre (P1-T21d2, CIBLE §7 et §9) : au-dessus de la réponse, un champ à trait (lapis au focus), caché depuis P1-T22b tant que
   la voix n'existe pas ; la commande « Dire un ordre » de la palette le montre, Échap le cache. Entrée envoie la
   phrase au serveur, qui dit ce qu'il a compris ; la ligne d'état dessous (`role="status"`) l'annonce. Un geste qui change

@@ -179,7 +179,15 @@ réponse), pour V1, V8 et V12 seulement. Tout le reste (aucune fiche, choix illi
 nomme la cause sans contenu, et l'agent écrit lui-même. Trois appels au plus, chacun compté au budget. `Written::question_cut` dit à l'agent
 que la fin de la question n'a pas été lue par le modèle.
 
-**Tâche `brouillons_ia` : existe (P6-T5b2b), éteinte au départ, personne ne demande encore de brouillon** (`jobs::ai_drafts`). Elle n'existe qu'avec la
+**Écran de l'agent : existe (P6-T5b2c), absent tant que l'IA est éteinte** (`web::ai_draft`). Dans la page d'une demande, qui peut répondre demande un
+brouillon (`POST /c/{number}/ai-draft`) ; la page se met à jour seule. Il lit la proposition, les fiches citées (avec leur page s'il peut l'ouvrir), ce que
+l'IA n'a pas lu (fin d'un long message, message arrivé depuis), ou pourquoi il n'y a rien. « Insérer » met le texte dans son champ, à relire ;
+l'envoi reste son geste. Un nouveau brouillon demandé laisse le précédent affiché. À l'envoi, la réponse garde `messages.ai_draft_run_id` si elle
+reprend huit mots de suite (`AI_BORROWED_WORDS`) d'un des derniers brouillons de la demande, ou tout un brouillon plus court
+(`domain::ai_run::borrows`) : la page ne note rien. Limites : un brouillon réécrit de bout en bout ne laisse pas de trace ; une réponse type que
+l'IA avait recopiée, insérée à la main ensuite, en laisse une.
+
+**Tâche `brouillons_ia` : existe (P6-T5b2b), éteinte au départ** (`jobs::ai_drafts`). Elle n'existe qu'avec la
 section `[ai]` de `config.toml` (adresse locale, nom du modèle, jamais de clé). Un brouillon à la fois, le plus ancien demandé d'abord :
 - réglages (`service_settings.ai_*`) et dépense du jour relus en base avant chaque passage ; éteinte ou moins de deux appels restants : pas d'appel,
   la raison est notée ;

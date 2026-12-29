@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use domain::ai_run::{Proposal, Reason, Usage};
+use domain::ai_run::{Proposal, Reason, Usage, borrows};
 use domain::article::ArticleVersion;
 use domain::authz::CanReply;
 use domain::inbox::utc_day;
@@ -26,6 +26,8 @@ pub enum Asked {
     Full,
     /// Aucun message reçu dans cette demande.
     NoMessage,
+    /// Demande fermée ou classée en spam : personne n'y répond.
+    Closed,
 }
 
 /// Demande un brouillon pour le dernier message reçu, dans la langue de la demande, sinon celle du message, sinon celle des
@@ -38,12 +40,13 @@ pub async fn ask(
 ) -> Result<Asked, RepoError> {
     let mut tx = pool.begin().await?;
     // La demande d'abord, comme un effacement : ce qui suit voit s'il vient de passer.
-    let known = sqlx::query("SELECT 1 FROM conversations WHERE id = $1::uuid FOR KEY SHARE")
-        .bind(conversation.to_string())
-        .fetch_optional(&mut *tx)
-        .await?;
-    if known.is_none() {
-        return Err(RepoError::NotFound);
+    let closed: Option<bool> =
+        sqlx::query_scalar("SELECT status IN ('closed', 'spam') FROM conversations WHERE id = $1::uuid FOR KEY SHARE")
+            .bind(conversation.to_string())
+            .fetch_optional(&mut *tx)
+            .await?;
+    if closed.ok_or(RepoError::NotFound)? {
+        return Ok(Asked::Closed);
     }
     let read: Option<(String, String)> = sqlx::query_as(
         "SELECT m.id::text, coalesce(c.language, m.language, t.responses_source_lang)
@@ -76,6 +79,8 @@ pub async fn ask(
     .bind(lang)
     .execute(&mut *tx)
     .await?;
+    // Les collègues qui lisent la même demande voient qu'un brouillon se prépare.
+    sqlx::query("SELECT pg_notify('conv_changed', $1)").bind(conversation.to_string()).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(if queued.rows_affected() == 1 { Asked::Queued } else { Asked::Already })
 }
@@ -304,6 +309,23 @@ pub async fn latest(
     _cap: &CanReply,
     conversation: ConversationId,
 ) -> Result<Option<Latest>, RepoError> {
+    last(conn, conversation, false).await
+}
+
+/// Le dernier brouillon écrit, même si un autre est demandé depuis : la page le garde sous les yeux de qui le relit.
+pub async fn last_written(
+    conn: &mut PgConnection,
+    _cap: &CanReply,
+    conversation: ConversationId,
+) -> Result<Option<Latest>, RepoError> {
+    last(conn, conversation, true).await
+}
+
+async fn last(
+    conn: &mut PgConnection,
+    conversation: ConversationId,
+    written: bool,
+) -> Result<Option<Latest>, RepoError> {
     type Row = (String, bool, bool, Option<String>, Option<String>, Option<String>, bool, bool);
     let row: Option<Row> = sqlx::query_as(
         "SELECT r.id::text, r.started_at IS NOT NULL, r.finished_at IS NOT NULL, r.proposal, r.reason, d.body, r.question_cut,
@@ -311,11 +333,13 @@ pub async fn latest(
                           AND (n.created_at, n.id) > (m.created_at, m.id))
          FROM ai_runs r JOIN messages m ON m.id = r.message_id LEFT JOIN ai_drafts d ON d.run_id = r.id
          WHERE r.conversation_id = $1::uuid
-           AND r.id = (SELECT id FROM ai_runs WHERE conversation_id = $1::uuid ORDER BY requested_at DESC, id DESC LIMIT 1)
+           AND r.id = (SELECT id FROM ai_runs WHERE conversation_id = $1::uuid AND (NOT $2 OR proposal IS NOT NULL)
+                       ORDER BY requested_at DESC, id DESC LIMIT 1)
            AND NOT EXISTS (SELECT 1 FROM messages p WHERE p.conversation_id = r.conversation_id AND p.kind = 'public_reply'
                              AND p.delivery IN ('queued', 'held', 'sent') AND (p.created_at, p.id) > (m.created_at, m.id))",
     )
     .bind(conversation.to_string())
+    .bind(written)
     .fetch_optional(&mut *conn)
     .await?;
     let Some((id, started, finished, proposal, reason, body, question_cut, outdated)) = row else { return Ok(None) };
@@ -330,6 +354,23 @@ pub async fn latest(
         }
     };
     Ok(Some(Latest { id: AiRunId::parse(&id).map_err(|_| RepoError::Corrupt)?, state, outdated }))
+}
+
+/// Le brouillon dont vient ce texte (`domain::ai_run::borrows`), parmi les derniers de la demande : gardé avec la réponse envoyée.
+pub(crate) async fn borrowed(
+    conn: &mut PgConnection,
+    conversation: &str,
+    sent: &str,
+) -> Result<Option<String>, RepoError> {
+    let drafts: Vec<(String, String)> = sqlx::query_as(
+        "SELECT r.id::text, d.body FROM ai_runs r JOIN ai_drafts d ON d.run_id = r.id
+         WHERE r.conversation_id = $1::uuid ORDER BY r.requested_at DESC, r.id DESC LIMIT $2",
+    )
+    .bind(conversation)
+    .bind(limits::AI_BORROWED_DRAFTS_MAX)
+    .fetch_all(conn)
+    .await?;
+    Ok(drafts.into_iter().find(|(_, draft)| borrows(sent, draft)).map(|(id, _)| id))
 }
 
 async fn cited(conn: &mut PgConnection, run: &str) -> Result<Vec<Cited>, RepoError> {

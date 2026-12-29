@@ -911,6 +911,10 @@ pub const AI_SUMMARY_LINE_MIN_CHARS: usize = 25;
 pub const AI_RULES_ECHO_WORDS: usize = 8;
 /// IA (P6-T5b2) : passages demandés et pas finis, toutes demandes confondues, au plus. Un seul est fait à la fois.
 pub const AI_RUNS_OPEN_MAX: i64 = 20;
+/// IA (P6-T5b2c) : mots de suite d'une réponse envoyée repris d'un brouillon qui font dire qu'elle en vient.
+pub const AI_BORROWED_WORDS: usize = 8;
+/// IA : derniers brouillons d'une demande comparés à une réponse envoyée, au plus.
+pub const AI_BORROWED_DRAFTS_MAX: i64 = 10;
 /// IA : un passage pas fini depuis ce délai est oublié (IA éteinte entre-temps).
 pub const AI_RUN_OPEN_MAX_AGE: Duration = Duration::from_hours(24);
 /// IA : pause entre deux regards sur les brouillons demandés.

@@ -501,7 +501,7 @@ CREATE TABLE messages (
   language           text,
   raw_blob_sha256    bytea,                       -- email brut dans le stockage objet
   delivery           message_delivery NOT NULL DEFAULT 'none',
-  ai_draft_run_id    uuid,                        -- si une proposition IA a servi de base
+  ai_draft_run_id    uuid,                        -- brouillon de l'IA dont vient le texte (P6-T5b2c, `ai_runs.id`, sans clé étrangère)
   created_at         timestamptz NOT NULL DEFAULT now(),
   -- [DB] une note interne n'est jamais « envoyable »
   CHECK (kind <> 'internal_note' OR delivery = 'none'),
@@ -1114,7 +1114,7 @@ CREATE TABLE tracking_tokens (
 );
 
 -- ===== IA =====
--- État : Existe (migration 0161, P6-T5b2, `store::ai_runs`), pris par la tâche `brouillons_ia` ; aucun écran ne demande encore :
+-- État : Existe (migration 0161, P6-T5b2, `store::ai_runs`), demandé depuis la page d'une demande, pris par la tâche `brouillons_ia` :
 -- ai_runs : un passage de l'IA, demandé par un agent ; aussi sa file d'attente. id, conversation_id, message_id (message reçu lu),
 --           requested_by → agents, requested_at, lang (langue de la réponse), started_at, finished_at, calls, input_used,
 --           output_used (le pire au départ, puis la dépense réelle : leur somme du jour UTC est le budget dépensé), model, rules_version,
