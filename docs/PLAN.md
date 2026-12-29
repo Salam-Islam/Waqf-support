@@ -552,6 +552,7 @@ Hors de cette tâche : la voix elle-même (transcription sur le serveur, ADR 002
 **[x] P1-T22j** : petits défauts trouvés en essayant toute l'application avant la présentation du 29 déc. 2026 (note ajoutée en rouge, dates `AAAA-MM-JJ` dans la liste, noms latins coupés par le début en arabe, textes trompeurs, champs mal rangés, demande introuvable par son numéro, page blanche pour une adresse inconnue). Tests : AC-INBOX-15, AC-SEARCH-2-4, AC-NAV-4.
 **[x] P1-T22k** : un écran refusé pour un droit manquant (pièce jointe, export des chiffres par agent) montrait une page blanche ; il dit maintenant « Accès refusé ». Test : AC-NAV-5.
 **[x] P1-T22l** : une réponse type se lit avec sa mise en forme au lieu des marques (`**gras**`, `[lien](…)`). Test : AC-MACRO-10.
+**[x] P1-T22m** : la langue proposée quand celle de la demande est inconnue est un réglage de l'organisation (ADR 0028), l'anglais au départ. Migration `0164`. Test : AC-MACRO-11.
 
 **[x] P1-T23 — Lire les emails comme une discussion** (ajoutée le 28 déc. 2026, demande du propriétaire : « moche à lire, il faut cliquer, pas bien clair », « quelque chose qui ressemble à un chat »).
 **[x] P1-T23a** : bulles du contact et de l'équipe de part et d'autre, email d'origine à un clic à côté de la bulle, citations et marques d'image nettoyées à l'affichage. Tests : AC-INBOX-13.
