@@ -484,10 +484,13 @@ responses-error-variable = variable inconnue, ou variable hors du texte de l'ema
 responses-error-denied = seuls les rédacteurs créent une réponse publique ou une procédure officielle.
 responses-field-origin = Langue d'origine
 responses-error-origin = choisissez une langue de la liste.
-responses-team-origin = Langue d'origine de l'équipe
+responses-team-origin = Langues de l'équipe
 responses-team-origin-field = Langue proposée aux nouvelles réponses
 responses-team-origin-help = Langue proposée pour l'original de chaque nouvelle réponse. Les réponses existantes gardent la leur.
 responses-team-origin-save = Enregistrer la langue
+responses-unknown-field = Langue proposée quand celle de la demande est inconnue
+responses-unknown-help = Si la réponse n'a pas cette langue, l'anglais est proposé, puis sa langue d'origine.
+responses-unknown-save = Enregistrer cette langue
 responses-origin = original
 responses-make-origin = Faire de cette langue l'original
 responses-origin-title = Titre de la réponse dans cette langue
@@ -1578,6 +1581,9 @@ audit-v-bot_rules = règles du bot
 audit-v-bot_lockout_hours = délai avant mise en ligne (heures)
 audit-v-bot_second_person = accord d'une seconde personne
 audit-v-bot_review_days = revue du bot (jours)
+audit-v-ai_drafts = brouillons de l'IA
+audit-v-ai_calls_a_day = appels au modèle d'IA par jour
+audit-v-ai_fresh_days = âge maximal des fiches de l'IA (jours)
 audit-v-auto_resolve_hours = résolution automatique (heures)
 audit-v-auto_close_hours = fermeture automatique (heures)
 audit-v-reply_cancel_secs = délai pour annuler un envoi (secondes)
@@ -1693,6 +1699,7 @@ audit-a-response-revised = Réponse type modifiée
 audit-a-response-scope_changed = Portée d'une réponse type changée
 audit-a-response-verified = Réponse type vérifiée
 audit-a-responses-source_lang_changed = Langue source des réponses types changée
+audit-a-responses-unknown_lang_changed = Langue des demandes sans langue connue changée
 audit-a-settings-changed = Réglage modifié
 audit-a-settings-rule-created = Règle de répartition créée
 audit-a-settings-rule-disabled = Règle de répartition coupée
@@ -2805,6 +2812,7 @@ hub-no-delay = Aucun délai, la réponse part tout de suite
 hub-bot-stopped = Arrêté ou indisponible
 hub-on = Allumé
 hub-off = Éteint
+hub-ai-no-model = Allumé, mais sans modèle
 hub-to-confirm = À confirmer : une autre adresse
 hub-public = Public
 hub-help-preview = Visible, caché des moteurs de recherche
@@ -2925,3 +2933,45 @@ whole-told = Les administrateurs et les propriétaires sont prévenus par email 
 whole-error = Rien n'a commencé. Réessayez.
 whole-busy = Rien n'a commencé : une copie est déjà en préparation, ou prête. Rechargez la page.
 whole-start = Préparer la copie
+
+# Réglages des brouillons de l’IA (/admin/ai, P6-T5b2d)
+ai-title = Brouillons de l’IA
+ai-intro = Quand un agent le demande, l’IA installée sur vos serveurs propose une réponse d’après vos réponses types et vos articles. Elle n’envoie rien : une personne relit, corrige et envoie.
+ai-owner-only = Seul un propriétaire change ces réglages.
+ai-no-model = Aucun modèle d’IA n’est installé avec cet outil : rien à allumer.
+ai-no-model-help = La personne qui gère le serveur en ajoute un dans sa configuration.
+setting-ai_on = L’IA propose des réponses aux agents
+ai-on-help = Éteinte, elle ne lit aucun message et son bouton disparaît des demandes.
+setting-ai_calls_a_day = Appels au modèle par jour
+setting-ai_calls_a_day-help = Une proposition en demande deux ou trois. Une fois la limite atteinte, l’IA reprend le lendemain, à minuit UTC.
+setting-ai_fresh_days = Âge maximal d’une fiche (jours)
+setting-ai_fresh_days-help = L’IA n’utilise plus une réponse type ou un article que personne n’a vérifié depuis ce délai. Vide : sans limite.
+ai-cards = Ce que l’IA connaît
+ai-cards-known = { $v ->
+    [0] Aucune fiche : l’IA ne pourra rien proposer.
+    [one] { $v } fiche : réponses types publiques, articles et bulletins en ligne.
+   *[other] { $v } fiches : réponses types publiques, articles et bulletins en ligne.
+}
+ai-cards-write = Écrivez des réponses types publiques ou publiez des articles.
+ai-cards-missing = Ce qu’elle ne connaît pas :
+ai-cards-stale = { $v ->
+    [one] { $v } réponse type ou article vérifié il y a trop longtemps : relisez-le pour qu’il serve de nouveau.
+   *[other] { $v } réponses types ou articles vérifiés il y a trop longtemps : relisez-les pour qu’ils servent de nouveau.
+}
+ai-cards-too-long = { $v ->
+    [one] { $v } article ou passage trop long : ajoutez-y des titres pour le couper.
+   *[other] { $v } articles ou passages trop longs : ajoutez-y des titres pour les couper.
+}
+ai-cards-left-out = { $v ->
+    [one] { $v } fiche de trop : l’IA ne peut pas toutes les lire. Archivez celles qui ne servent plus.
+   *[other] { $v } fiches de trop : l’IA ne peut pas toutes les lire. Archivez celles qui ne servent plus.
+}
+ai-confirm-title = Confirmer les réglages de l’IA
+ai-confirm-intro = Rien n’est encore enregistré.
+ai-note-on = L’IA lira le dernier message d’une demande quand un agent le demandera, après avoir masqué les noms, adresses et numéros reconnus.
+ai-note-off = Une réponse en préparation est abandonnée en quelques secondes. Les propositions déjà écrites ne s’affichent plus et sont supprimées au bout de 30 jours.
+ai-note-policy = La politique de confidentialité que cet outil publie le dira aussitôt, avec la date du jour.
+ai-note-no-policy = Aucune politique de confidentialité n’est publiée. Avant de confirmer, remplissez la page « Association et confidentialité » des réglages : elle dira que l’IA lit des messages.
+ai-note-other-policy-on = Votre formulaire de contact mène à une autre politique de confidentialité, publiée sur votre site : ajoutez-y l’IA avant de confirmer.
+ai-note-other-policy-off = Votre formulaire de contact mène à une autre politique de confidentialité, publiée sur votre site : pensez à la mettre à jour.
+ai-error = Les réglages de l’IA n’ont pas été enregistrés. Réessayez.

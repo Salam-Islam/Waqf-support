@@ -46,6 +46,16 @@
 <p class="hint" id="team-origin-help">{{ tr.msg("responses-team-origin-help") }}</p>
 <p><button class="btn-2">{{ tr.msg("responses-team-origin-save") }}</button></p>
 </form>
+<form class="response-form" method="post" action="/responses/settings" hx-post="/responses/settings" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<label>{{ tr.msg("responses-unknown-field") }}
+<select name="unknown" aria-describedby="team-unknown-help">
+{%- for (code, name) in languages %}
+<option lang="{{ code }}" value="{{ code }}"{% if *code == team_unknown %} selected{% endif %}>{{ name }}</option>
+{%- endfor %}
+</select></label>
+<p class="hint" id="team-unknown-help">{{ tr.msg("responses-unknown-help") }}</p>
+<p><button class="btn-2">{{ tr.msg("responses-unknown-save") }}</button></p>
+</form>
 </details>
 {%- endif %}
 </div>

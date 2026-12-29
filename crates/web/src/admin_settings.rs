@@ -38,11 +38,11 @@ const LASTING: &[Field; 3] = &Lasting::FIELDS;
 const REVIEW: &[Field; 1] = &[BOT_REVIEW];
 
 /// Un champ prêt pour l'affichage : `value` vide veut dire « jamais » (`Field::never`).
-struct Input {
-    field: &'static Field,
-    label: String,
-    value: String,
-    wrong: bool,
+pub(crate) struct Input {
+    pub(crate) field: &'static Field,
+    pub(crate) label: String,
+    pub(crate) value: String,
+    pub(crate) wrong: bool,
 }
 
 /// Champs des signatures, dans l'ordre de `Signatures` : nom, langue, sens d'écriture.
@@ -172,12 +172,15 @@ pub(crate) fn field(form: &[u8], name: &str) -> String {
 }
 
 /// Les saisies d'un formulaire, telles que tapées (réaffichées après un refus).
-fn typed<const N: usize>(fields: &'static [Field; N], form: &[u8]) -> [String; N] {
+pub(crate) fn typed<const N: usize>(fields: &'static [Field; N], form: &[u8]) -> [String; N] {
     std::array::from_fn(|i| fields.get(i).map(|f| field(form, f.name).trim().to_owned()).unwrap_or_default())
 }
 
 /// Les nombres d'un formulaire ; vide vaut 0 (« jamais ») où c'est permis.
-fn numbers<const N: usize>(fields: &'static [Field; N], typed: &[String; N]) -> Result<[u32; N], SettingError> {
+pub(crate) fn numbers<const N: usize>(
+    fields: &'static [Field; N],
+    typed: &[String; N],
+) -> Result<[u32; N], SettingError> {
     let mut values = [0; N];
     for ((value, field), text) in values.iter_mut().zip(fields).zip(typed) {
         if !(field.never && text.is_empty()) {
@@ -187,7 +190,7 @@ fn numbers<const N: usize>(fields: &'static [Field; N], typed: &[String; N]) -> 
     Ok(values)
 }
 
-fn shown<const N: usize>(fields: &'static [Field; N], values: [u32; N]) -> [String; N] {
+pub(crate) fn shown<const N: usize>(fields: &'static [Field; N], values: [u32; N]) -> [String; N] {
     let mut texts = values.map(|value| value.to_string());
     for (text, field) in texts.iter_mut().zip(fields) {
         if field.never && text == "0" {

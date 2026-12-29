@@ -1,0 +1,46 @@
+{% extends "page.html" %}
+{% import "settings_fields.html" as fields %}
+{% block title %}{{ tr.msg("ai-title") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<h1>{{ tr.msg("ai-title") }}</h1>
+<p>{{ tr.msg("ai-intro") }}</p>
+</div>
+</header>
+{%- if let Some(n) = notice %}
+{%- if n.is_error() %}
+<p role="alert" id="reglage-erreur" class="form-error" tabindex="-1" autofocus>{{ n.text(tr) }}</p>
+{%- else %}
+<p role="status" class="fait">{{ n.text(tr) }}</p>
+{%- endif %}
+{%- endif %}
+{%- if !model %}
+<p id="sans-modele">{{ tr.msg("ai-no-model") }} {{ tr.msg("ai-no-model-help") }}</p>
+{%- endif %}
+<form class="reglages-form" action="/admin/ai/confirm" method="get">
+<label><input type="checkbox" name="ai_on" value="1"{% if on %} checked{% endif %}{% if !owner || !model && !on %} disabled{% endif %} aria-describedby="aide-ai_on{% if !model %} sans-modele{% endif %}"> {{ tr.msg("setting-ai_on") }}</label>
+<p class="hint" id="aide-ai_on">{{ tr.msg("ai-on-help") }}{% if !owner %} {{ tr.msg("ai-owner-only") }}{% endif %}</p>
+{%- for f in inputs %}
+<label>{{ tr.msg(f.label) }}
+{% call fields::number(f, "quoi-" ~ f.field.name ~ " aide-" ~ f.field.name) %}{% endcall %}{% if !owner %} disabled{% endif %}></label>
+<p class="hint" id="quoi-{{ f.field.name }}">{{ tr.msg(&format!("{}-help", f.label)) }}</p>
+{% call fields::hint(f) %}{% endcall %}
+{%- endfor %}
+{%- if owner %}
+<p><button class="button-neutral">{{ tr.msg("settings-check") }}</button></p>
+{%- endif %}
+</form>
+{%- if let Some(c) = cards %}
+<h2 id="fiches">{{ tr.msg("ai-cards") }}</h2>
+<p>{{ tr.with("ai-cards-known", c.known) }}{% if c.known == 0 && c.missing.is_empty() %} {{ tr.msg("ai-cards-write") }}{% endif %}</p>
+{%- if !c.missing.is_empty() %}
+<p>{{ tr.msg("ai-cards-missing") }}</p>
+<ul>
+{%- for (key, count) in c.missing %}
+<li>{{ tr.with(key, *count) }}</li>
+{%- endfor %}
+</ul>
+{%- endif %}
+{%- endif %}
+{% endblock %}

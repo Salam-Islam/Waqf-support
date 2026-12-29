@@ -119,13 +119,13 @@ fn ac_p1_t12_language_choice_with_fallback() {
     let l = |s: &str| Locale::parse(s).unwrap();
     let all = [l("fr"), l("ar"), l("en")];
     let fr = l("fr");
-    assert_eq!(choose_language(&all, &fr, Some(&l("ar"))), LanguageChoice::Exact(l("ar")));
-    assert_eq!(choose_language(&all, &fr, Some(&l("fr"))), LanguageChoice::Exact(l("fr")));
-    assert_eq!(choose_language(&all, &fr, Some(&l("de"))), LanguageChoice::Fallback(l("en")));
-    assert_eq!(choose_language(&all, &fr, None), LanguageChoice::Fallback(l("en")));
-    assert_eq!(choose_language(&[l("ar"), l("fr")], &fr, Some(&l("de"))), LanguageChoice::Fallback(l("fr")));
-    assert_eq!(choose_language(&[l("ar")], &fr, Some(&l("de"))), LanguageChoice::Missing);
-    assert_eq!(choose_language(&[], &fr, Some(&l("fr"))), LanguageChoice::Missing);
+    assert_eq!(choose_language(&all, &fr, Some(&l("ar")), &l("en")), LanguageChoice::Exact(l("ar")));
+    assert_eq!(choose_language(&all, &fr, Some(&l("fr")), &l("en")), LanguageChoice::Exact(l("fr")));
+    assert_eq!(choose_language(&all, &fr, Some(&l("de")), &l("en")), LanguageChoice::Fallback(l("en")));
+    assert_eq!(choose_language(&all, &fr, None, &l("en")), LanguageChoice::Fallback(l("en")));
+    assert_eq!(choose_language(&[l("ar"), l("fr")], &fr, Some(&l("de")), &l("en")), LanguageChoice::Fallback(l("fr")));
+    assert_eq!(choose_language(&[l("ar")], &fr, Some(&l("de")), &l("en")), LanguageChoice::Missing);
+    assert_eq!(choose_language(&[], &fr, Some(&l("fr")), &l("en")), LanguageChoice::Missing);
 }
 
 /// ADR 0022 : le dernier repli est la langue d'origine de la réponse, plus forcément le français.
@@ -134,13 +134,29 @@ fn ac_p1_t21_fallback_goes_to_response_origin() {
     let l = |s: &str| Locale::parse(s).unwrap();
     let (ar, de, en, fr) = (l("ar"), l("de"), l("en"), l("fr"));
     // Original en arabe, traduit en français : un contact allemand reçoit l'arabe, pas le français.
-    assert_eq!(choose_language(&[ar, fr], &ar, Some(&de)), LanguageChoice::Fallback(ar));
-    assert_eq!(choose_language(&[ar, fr], &ar, None), LanguageChoice::Fallback(ar));
+    assert_eq!(choose_language(&[ar, fr], &ar, Some(&de), &l("en")), LanguageChoice::Fallback(ar));
+    assert_eq!(choose_language(&[ar, fr], &ar, None, &l("en")), LanguageChoice::Fallback(ar));
     // L'anglais passe toujours avant l'original ; la langue du contact avant tout.
-    assert_eq!(choose_language(&[ar, en], &ar, Some(&de)), LanguageChoice::Fallback(en));
-    assert_eq!(choose_language(&[ar, fr], &ar, Some(&fr)), LanguageChoice::Exact(fr));
+    assert_eq!(choose_language(&[ar, en], &ar, Some(&de), &l("en")), LanguageChoice::Fallback(en));
+    assert_eq!(choose_language(&[ar, fr], &ar, Some(&fr), &l("en")), LanguageChoice::Exact(fr));
     // Original absent des langues écrites (ligne abîmée) : rien à insérer d'office.
-    assert_eq!(choose_language(&[fr], &ar, Some(&de)), LanguageChoice::Missing);
+    assert_eq!(choose_language(&[fr], &ar, Some(&de), &l("en")), LanguageChoice::Missing);
+}
+
+/// F-MACRO-3 : quand la langue de la demande est inconnue, la langue réglée par l'organisation passe avant l'anglais ;
+/// une langue connue mais absente de la réponse suit toujours l'anglais puis l'original.
+#[test]
+fn ac_p1_t22_unknown_language_follows_the_setting() {
+    let l = |s: &str| Locale::parse(s).unwrap();
+    let (ar, de, en, fr) = (l("ar"), l("de"), l("en"), l("fr"));
+    let all = [fr, ar, en];
+    assert_eq!(choose_language(&all, &fr, None, &ar), LanguageChoice::Fallback(ar));
+    assert_eq!(choose_language(&all, &fr, Some(&de), &ar), LanguageChoice::Fallback(en));
+    assert_eq!(choose_language(&all, &fr, Some(&fr), &ar), LanguageChoice::Exact(fr));
+    // La réponse n'a pas la langue réglée : anglais, puis original.
+    assert_eq!(choose_language(&all, &fr, None, &de), LanguageChoice::Fallback(en));
+    assert_eq!(choose_language(&[ar], &ar, None, &de), LanguageChoice::Fallback(ar));
+    assert_eq!(choose_language(&[fr], &ar, None, &de), LanguageChoice::Missing);
 }
 
 fn piece() -> impl Strategy<Value = String> {

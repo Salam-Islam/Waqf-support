@@ -160,8 +160,8 @@ document.addEventListener("DOMContentLoaded", () => {
       for (const button of document.querySelectorAll("[data-after-reauth]")) button.hidden = false;
       status.textContent = "";
       if (file) load.querySelector("button").focus();
-      // Le bouton de confirmation vient de disparaître : le clavier va à celui qui le remplace (bot et ses protections).
-      document.querySelector("#bot-gesture [data-after-reauth] button, #settings-bot button")?.focus();
+      // Le bouton de confirmation vient de disparaître : le clavier va à celui qui le remplace (bot, IA).
+      document.querySelector("#bot-gesture [data-after-reauth] button, #settings-bot button, #settings-ai button")?.focus();
     } catch (error) {
       // Ici, un 401 est la passkey refusée : son propre message.
       explain(error?.message === "401" ? null : error, reauth.dataset);
@@ -228,9 +228,9 @@ document.addEventListener("DOMContentLoaded", () => {
       remove: boxes.filter((box) => !box.checked && "held" in box.dataset).map((box) => box.value),
     };
   });
-  // Réglages sensibles : ce qui ferme ou supprime (P2-T8a), protections du bot (P5-T17). Un enregistrement par
+  // Réglages sensibles : ce qui ferme ou supprime (P2-T8a), protections du bot (P5-T17), IA (P6-T5b2d). Un enregistrement par
   // confirmation, puis retour à la page.
-  const setting = (id, path, read) => {
+  const setting = (id, path, read, back = "/admin/settings") => {
     const form = document.getElementById(id);
     form?.addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -240,7 +240,7 @@ document.addEventListener("DOMContentLoaded", () => {
       try {
         const values = [...new FormData(form)].map(([name, value]) => [name, read(value)]);
         await post(path, Object.fromEntries(values));
-        location.assign("/admin/settings?saved=1");
+        location.assign(`${back}?saved=1`);
       } catch (error) {
         if (error.message === "locked") status.textContent = form.dataset.locked;
         else explain(error, form.dataset);
@@ -250,6 +250,7 @@ document.addEventListener("DOMContentLoaded", () => {
   };
   setting("settings-lasting", "/admin/settings/lasting", Number);
   setting("settings-bot", "/admin/settings/bot", String);
+  setting("settings-ai", "/admin/ai/confirm", Number, "/admin/ai");
   // Effacement d'une personne (P2-T8b2) : un seul envoi ; la page relue dit que c'est fait.
   const erase = document.getElementById("erase-person");
   erase?.addEventListener("submit", async (event) => {

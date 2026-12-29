@@ -739,3 +739,53 @@ async fn ac_p6_t5_drafts_off_until_someone_turns_them_on() -> R {
     }
     Ok(())
 }
+
+/// P6-T5b2d : les réglages de l'IA s'enregistrent avec la clé d'un propriétaire, une ligne au journal par réglage changé ;
+/// l'allumer ou l'éteindre date la politique de confidentialité, changer une limite non.
+#[tokio::test]
+async fn ac_p6_t5_ai_settings_audited_and_policy_dated() -> R {
+    use domain::service_settings::AiDrafts;
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    let (session, token) =
+        (SessionHash::of_token(&SESSION), ReauthTokenHash::of(&TOKEN, ReauthPurpose::SensitiveSettings));
+    let reauth = SettingsReauth { session: &session, token: &token };
+    let (cap, at) = (lasting_cap()?, now()?);
+    let save = async |on, values, seen| {
+        reauthenticated(&pool).await.map_err(|_| SaveError::Locked)?;
+        let new = AiDrafts::new(on, values).map_err(|_| SaveError::Locked)?;
+        service_settings::save_ai_drafts(&mut *pool.acquire().await?, &cap, reauth, new, seen, at).await
+    };
+    let dated = async || -> R<bool> {
+        let sql = "WITH old AS (SELECT privacy_updated_at FROM service_settings), new AS (UPDATE service_settings SET privacy_updated_at = NULL)
+                   SELECT privacy_updated_at = to_timestamp($1::bigint / 1000000) FROM old";
+        Ok(sqlx::query_scalar::<_, Option<bool>>(sql)
+            .bind(at.as_unix_micros())
+            .fetch_one(&pool)
+            .await?
+            .unwrap_or(false))
+    };
+    assert_eq!(save(false, [100, 365], 0).await?, Saved::Unchanged);
+    assert_eq!(save(true, [40, 365], 0).await?, Saved::Changed);
+    assert!(dated().await?, "allumée");
+    assert_eq!(save(true, [40, 0], 1).await?, Saved::Changed);
+    assert!(!dated().await?, "la politique ne parle pas des limites");
+    assert!(matches!(save(true, [50, 0], 1).await, Err(SaveError::Stale)));
+    assert_eq!(save(false, [40, 0], 2).await?, Saved::Changed);
+    assert!(dated().await?, "éteinte");
+    let read = service_settings::ai_drafts(&mut *pool.acquire().await?).await?;
+    assert_eq!(read, (AiDrafts::new(false, [40, 0])?, 3));
+    let journal: Vec<String> = sqlx::query_scalar(
+        "SELECT concat_ws('|', details->>'setting', details->>'from', details->>'to') FROM audit.audit_log
+         WHERE action = 'settings.changed' ORDER BY seq",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(journal, ["ai_drafts|off|on", "ai_calls_a_day|100|40", "ai_fresh_days|365|0", "ai_drafts|on|off"]);
+    let new = AiDrafts::new(true, [40, 0])?;
+    reauthenticated(&pool).await?;
+    sqlx::query("UPDATE agents SET role = 'admin'").execute(&pool).await?;
+    let removed = service_settings::save_ai_drafts(&mut *pool.acquire().await?, &cap, reauth, new, 3, at).await;
+    assert!(matches!(removed, Err(SaveError::Reauth)), "propriétaire retiré entre-temps : {removed:?}");
+    Ok(())
+}
