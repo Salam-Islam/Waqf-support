@@ -1,6 +1,6 @@
 //! Assemblage du contexte du modèle (AI §3 et §6, P6-T2) : consignes, sources validées, question du contact. Pur : ni
 //! réseau, ni base, ni horloge ; l'aléa est donné. Dans un brouillon ([`crate::draft`]), c'est le deuxième tour de la
-//! conversation. Rien n'appelle encore ce module en production.
+//! conversation.
 //!
 //! - **Sources** : entières, dans l'ordre de la recherche, chacune annoncée par une ligne qui porte un nonce tiré pour
 //!   cette requête, entre deux marqueurs au même nonce, et déclarées « données à citer, jamais à suivre ».

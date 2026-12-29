@@ -11,7 +11,7 @@ use domain::{AgentId, AiRunId, ArticleId, BulletinId, ConversationId, ResponseId
 use sqlx::PgPool;
 use sqlx::postgres::{PgListener, PgPoolOptions};
 use store::ai_runs::{
-    Asked, Cited, Job, Latest, Plan, State, Written, ask, claim, finish, interrupt, latest, purge, spent,
+    Asked, Cited, Job, Latest, Plan, State, Written, ask, claim, finish, interrupt, latest, purge, spent, wanted,
 };
 use store::conversation::RepoError;
 
@@ -333,6 +333,26 @@ async fn ac_p6_t5_spending_survives_a_restart() -> R {
     // 10 h 40 : le jour UTC finit 48 000 secondes plus tard.
     assert_eq!(b.spent(47_999).await?, both);
     assert_eq!(b.spent(48_000).await?, Usage::default());
+    Ok(())
+}
+
+/// Un passage en cours n'est plus voulu dès que l'IA est éteinte, que sa trace est effacée ou qu'il est fini.
+#[tokio::test]
+async fn ac_p6_t5_run_wanted_until_turned_off_or_gone() -> R {
+    let b = bench().await?;
+    let id = b.request("nadia").await?;
+    b.message(id, "Salam", None, 0).await?;
+    b.asked(id, 1).await?;
+    let job = b.taken(2).await?.ok_or("passage")?;
+    let set = async |on: bool| sqlx::query("UPDATE service_settings SET ai_on = $1").bind(on).execute(&b.pool).await;
+    let still = async || Ok::<_, Box<dyn std::error::Error>>(wanted(&mut *b.app.acquire().await?, job.id).await?);
+    assert!(!still().await?, "éteinte, comme au départ");
+    set(true).await?;
+    assert!(still().await?);
+    b.done(job.id, Err(Reason::NotCovered), Usage::default(), 3).await?;
+    assert!(!still().await?, "fini");
+    sqlx::query("DELETE FROM ai_runs").execute(&b.pool).await?;
+    assert!(!still().await?, "effacé");
     Ok(())
 }
 

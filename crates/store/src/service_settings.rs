@@ -10,7 +10,7 @@ use domain::organisation::{Organisation, Typed};
 use domain::outgoing::{Chosen, Ground, Outgoing, Sending};
 use domain::public_site::{FormSettings, FormState, HelpCenter};
 use domain::routing::Routing;
-use domain::service_settings::{BOT_REVIEW, Everyday, Field, Lasting, ServiceSettings};
+use domain::service_settings::{AiDrafts, BOT_REVIEW, Everyday, Field, Lasting, ServiceSettings};
 use domain::signature::Signatures;
 use domain::tool_name::ToolName;
 use domain::{AgentId, EmailAddress, Timestamp, limits};
@@ -784,10 +784,33 @@ pub async fn organisation(conn: &mut PgConnection) -> Result<StoredOrganisation,
     Ok(StoredOrganisation { organisation, version: row.org_version, updated: row.updated })
 }
 
-/// Ce que montre la politique de confidentialité, lu en base : l'association, et les réglages en vigueur.
-pub async fn privacy(conn: &mut PgConnection, live: &Live) -> Result<(StoredOrganisation, ServiceSettings), RepoError> {
-    let stored = organisation(conn).await?;
-    Ok((stored, load(conn, &live.server).await?.settings))
+/// Ce que montre la politique de confidentialité, lu en base.
+pub struct Privacy {
+    pub organisation: StoredOrganisation,
+    /// Les réglages en vigueur.
+    pub settings: ServiceSettings,
+    pub ai_on: bool,
+    /// Des textes proposés par l'IA sont encore gardés, même si elle vient d'être éteinte.
+    pub ai_kept: bool,
+}
+
+pub async fn privacy(conn: &mut PgConnection, live: &Live) -> Result<Privacy, RepoError> {
+    let organisation = organisation(conn).await?;
+    let (ai_on, ai_kept) = sqlx::query_as("SELECT ai_on, EXISTS (SELECT 1 FROM ai_drafts) FROM service_settings")
+        .fetch_one(&mut *conn)
+        .await?;
+    Ok(Privacy { organisation, settings: load(conn, &live.server).await?.settings, ai_on, ai_kept })
+}
+
+/// Les brouillons de l'IA (P6-T5b2), et la version de ce groupe.
+pub async fn ai_drafts(conn: &mut PgConnection) -> Result<(AiDrafts, i64), RepoError> {
+    let (on, calls, days, version): (bool, i32, i32, i64) =
+        sqlx::query_as("SELECT ai_on, ai_calls_a_day, ai_fresh_days, ai_version FROM service_settings")
+            .fetch_one(conn)
+            .await?;
+    let whole = |value: i32| u32::try_from(value).map_err(|_| RepoError::Corrupt);
+    let drafts = AiDrafts::new(on, [whole(calls)?, whole(days)?]).map_err(|_| RepoError::Corrupt)?;
+    Ok((drafts, version))
 }
 
 /// Enregistre l'association (quotidien, D17) ou la retire (`None`), si la page montrait encore la version en vigueur
