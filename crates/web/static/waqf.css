@@ -517,6 +517,7 @@ bdi { overflow-wrap: anywhere; }
 #note-status:empty { display: none; }
 #note-status .enregistre { color: var(--fait); }
 .more pre { margin: 0; color: var(--encre-2); font-family: var(--outil); font-size: var(--t-13); }
+.audit-details { margin: 0; padding: 0; list-style: none; }
 .rich { display: flex; flex-direction: column; gap: 0.625rem; }
 .rich :is(p, ul, ol) { margin: 0; }
 .rich strong { font-weight: 600; }

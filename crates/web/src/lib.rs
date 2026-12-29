@@ -25,6 +25,7 @@ mod admin_team_member;
 mod ai_draft;
 mod assets;
 mod attachment;
+mod audit_words;
 mod bot_back;
 mod bot_canvas;
 mod bot_cards;
