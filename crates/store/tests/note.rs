@@ -13,7 +13,11 @@ use store::{note, send};
 
 /// Échéances SLA lues à l'epoch : aucune n'est atteinte, les mentions seules comptent ici.
 fn sla() -> store::inbox::SlaClock {
-    store::inbox::SlaClock { policy: domain::sla::SlaPolicy::default(), now: Timestamp::EPOCH }
+    store::inbox::SlaClock {
+        policy: domain::sla::SlaPolicy::default(),
+        soon: domain::service_settings::Reminders::default().soon(),
+        now: Timestamp::EPOCH,
+    }
 }
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;

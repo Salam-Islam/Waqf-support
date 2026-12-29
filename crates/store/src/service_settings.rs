@@ -10,7 +10,7 @@ use domain::organisation::{Organisation, Typed};
 use domain::outgoing::{Chosen, Ground, Outgoing, Sending};
 use domain::public_site::{FormSettings, FormState, HelpCenter};
 use domain::routing::Routing;
-use domain::service_settings::{AI_DRAFTS, AiDrafts, BOT_REVIEW, Everyday, Field, Lasting, ServiceSettings};
+use domain::service_settings::{AI_DRAFTS, AiDrafts, BOT_REVIEW, Everyday, Field, Lasting, Reminders, ServiceSettings};
 use domain::signature::Signatures;
 use domain::tool_name::ToolName;
 use domain::{AgentId, EmailAddress, Timestamp, limits};
@@ -74,6 +74,8 @@ pub struct Loaded {
     pub settings: ServiceSettings,
     /// Renvoyées par la page, pour refuser un enregistrement périmé.
     pub versions: (i64, i64),
+    /// Celle des rappels (P2-T40a).
+    pub reminders_version: i64,
 }
 
 /// Ce que le public trouve (P2-T37a), et la version de chaque groupe. `None` : jamais enregistré, la configuration du
@@ -127,7 +129,7 @@ impl Live {
     pub fn new(server: ServiceSettings) -> Self {
         Self {
             server,
-            current: Arc::new(RwLock::new(Loaded { settings: server, versions: (0, 0) })),
+            current: Arc::new(RwLock::new(Loaded { settings: server, versions: (0, 0), reminders_version: 0 })),
             tool: Arc::default(),
             site: Arc::default(),
             ground: None,
@@ -185,7 +187,8 @@ impl Live {
     /// Met `new` en service, sauf si la mémoire porte déjà une version plus récente (lecture finie après un enregistrement).
     pub fn publish(&self, new: Loaded) {
         let mut current = self.current.write().unwrap_or_else(PoisonError::into_inner);
-        if new.versions.0 >= current.versions.0 && new.versions.1 >= current.versions.1 {
+        let ordered = |read: &Loaded| [read.versions.0, read.versions.1, read.reminders_version];
+        if ordered(&new).iter().zip(ordered(&current)).all(|(new, current)| *new >= current) {
             *current = new;
         }
     }
@@ -280,8 +283,8 @@ pub async fn overview(db: impl PgExecutor<'_>) -> Result<Overview, RepoError> {
     Ok(Overview { routing, policy, signatures, people, rules, tags, catalogue })
 }
 
-/// Les deux groupes, en tableaux dans l'ordre de `FIELDS`, et leurs versions.
-type Row = (i64, Vec<Option<i32>>, i64, Vec<Option<i32>>);
+/// Les trois groupes, en tableaux dans l'ordre de `FIELDS`, et leurs versions. Les rappels ont toujours une valeur.
+type Row = (i64, Vec<Option<i32>>, i64, Vec<Option<i32>>, i64, Vec<Option<i32>>);
 
 /// Les réglages en vigueur : ceux de la base, sinon ceux du serveur.
 pub async fn load(db: impl PgExecutor<'_>, server: &ServiceSettings) -> Result<Loaded, RepoError> {
@@ -289,7 +292,8 @@ pub async fn load(db: impl PgExecutor<'_>, server: &ServiceSettings) -> Result<L
         "SELECT everyday_version, ARRAY[auto_resolve_hours, reply_cancel_secs, sla_low_first_hours,
                 sla_low_resolution_hours, sla_normal_first_hours, sla_normal_resolution_hours, sla_high_first_hours,
                 sla_high_resolution_hours, sla_urgent_first_hours, sla_urgent_resolution_hours],
-                lasting_version, ARRAY[auto_close_hours, raw_days, sent_file_days] FROM service_settings",
+                lasting_version, ARRAY[auto_close_hours, raw_days, sent_file_days], reminders_version,
+                ARRAY[sla_soon_hours, article_review_days, answer_review_days, translation_late_days] FROM service_settings",
     )
     .fetch_one(db)
     .await?;
@@ -302,7 +306,9 @@ async fn load_locked(tx: &mut Transaction<'_, Postgres>, server: &ServiceSetting
         "SELECT everyday_version, ARRAY[auto_resolve_hours, reply_cancel_secs, sla_low_first_hours,
                 sla_low_resolution_hours, sla_normal_first_hours, sla_normal_resolution_hours, sla_high_first_hours,
                 sla_high_resolution_hours, sla_urgent_first_hours, sla_urgent_resolution_hours],
-                lasting_version, ARRAY[auto_close_hours, raw_days, sent_file_days] FROM service_settings FOR UPDATE",
+                lasting_version, ARRAY[auto_close_hours, raw_days, sent_file_days], reminders_version,
+                ARRAY[sla_soon_hours, article_review_days, answer_review_days, translation_late_days] FROM service_settings
+         FOR UPDATE",
     )
     .fetch_one(&mut **tx)
     .await?;
@@ -310,7 +316,7 @@ async fn load_locked(tx: &mut Transaction<'_, Postgres>, server: &ServiceSetting
 }
 
 fn read(
-    (everyday_version, everyday, lasting_version, lasting): Row,
+    (everyday_version, everyday, lasting_version, lasting, reminders_version, reminders): Row,
     server: &ServiceSettings,
 ) -> Result<Loaded, RepoError> {
     let mut settings = *server;
@@ -322,7 +328,9 @@ fn read(
         let lasting = Lasting::from_values(values).map_err(|_| RepoError::Corrupt)?;
         settings = settings.with_lasting(lasting).map_err(|_| RepoError::Corrupt)?;
     }
-    Ok(Loaded { settings, versions: (everyday_version, lasting_version) })
+    let reminders = group(reminders)?.ok_or(RepoError::Corrupt)?;
+    settings.reminders = Reminders::from_values(reminders).map_err(|_| RepoError::Corrupt)?;
+    Ok(Loaded { settings, versions: (everyday_version, lasting_version), reminders_version })
 }
 
 /// Un groupe entier, ou `None` s'il n'a jamais été enregistré.
@@ -370,7 +378,7 @@ pub async fn save_everyday(
     .await?;
     audit_changes(&mut tx, cap.agent(), &Everyday::FIELDS, seen == 0, &from, &to).await?;
     tx.commit().await?;
-    live.publish(Loaded { settings, versions: (version, old.versions.1) });
+    live.publish(Loaded { settings, versions: (version, old.versions.1), ..old });
     Ok(Saved::Changed)
 }
 
@@ -427,7 +435,38 @@ pub async fn save_lasting(
     .await?;
     audit_changes(&mut tx, cap.agent(), &Lasting::FIELDS, seen == 0, &from, &to).await?;
     tx.commit().await?;
-    live.publish(Loaded { settings, versions: (old.versions.0, version) });
+    live.publish(Loaded { settings, versions: (old.versions.0, version), ..old });
+    Ok(Saved::Changed)
+}
+
+/// Enregistre les rappels (P2-T40a, D17), si la page montrait encore la version en vigueur (`seen`).
+pub async fn save_reminders(
+    conn: &mut PgConnection,
+    cap: &CanChangeSettings,
+    live: &Live,
+    new: Reminders,
+    seen: i64,
+) -> Result<Saved, SaveError> {
+    let mut tx = conn.begin().await?;
+    let old = load_locked(&mut tx, &live.server).await?;
+    if old.reminders_version != seen {
+        return Err(SaveError::Stale);
+    }
+    let (from, to) = (old.settings.reminders.values(), new.values());
+    if from == to {
+        return Ok(Saved::Unchanged);
+    }
+    let reminders_version: i64 = sqlx::query_scalar(
+        "UPDATE service_settings SET reminders_version = reminders_version + 1, sla_soon_hours = ($1::int[])[1],
+           article_review_days = ($1::int[])[2], answer_review_days = ($1::int[])[3], translation_late_days = ($1::int[])[4]
+         RETURNING reminders_version",
+    )
+    .bind(ints(&to)?)
+    .fetch_one(&mut *tx)
+    .await?;
+    audit_changes(&mut tx, cap.agent(), &Reminders::FIELDS, false, &from, &to).await?;
+    tx.commit().await?;
+    live.publish(Loaded { settings: ServiceSettings { reminders: new, ..old.settings }, reminders_version, ..old });
     Ok(Saved::Changed)
 }
 

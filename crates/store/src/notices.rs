@@ -114,10 +114,11 @@ pub async fn warn_sla(pool: &PgPool, policy: &SlaPolicy, now: Timestamp) -> Resu
 }
 
 /// Met en file le rappel « articles à relire » (P4-T5, F-KB-3) pour les administrateurs et propriétaires actifs, quand
-/// un article en ligne n'a pas été relu depuis `KB_REVIEW_AFTER` (règle de `domain::article::review_due`). La clé
+/// un article en ligne est à relire (`due`, règle de `domain::article::review_due` ; `None` : jamais). La clé
 /// d'idempotence nomme la personne et la période : un rappel au plus par `KB_REVIEW_REMINDER_EVERY`, même à deux
 /// processus. L'email ne nomme aucun article : la liste les marque.
-pub async fn queue_article_reviews(pool: &PgPool, now: Timestamp) -> Result<u64, RepoError> {
+pub async fn queue_article_reviews(pool: &PgPool, now: Timestamp, due: Option<Timestamp>) -> Result<u64, RepoError> {
+    let Some(due) = due else { return Ok(0) };
     let micros = |d: std::time::Duration| i64::try_from(d.as_micros()).map_err(|_| RepoError::Corrupt);
     let done = sqlx::query(
         "INSERT INTO outbox (kind, idempotency_key, payload)
@@ -126,11 +127,11 @@ pub async fn queue_article_reviews(pool: &PgPool, now: Timestamp) -> Result<u64,
          FROM agents a
          WHERE a.disabled_at IS NULL AND a.role IN ('admin', 'owner')
            AND EXISTS (SELECT 1 FROM articles k WHERE k.live_version IS NOT NULL
-                 AND k.last_reviewed_at <= 'epoch'::timestamptz + ($1::bigint - $2::bigint) * interval '1 microsecond')
+                 AND k.last_reviewed_at <= 'epoch'::timestamptz + $2::bigint * interval '1 microsecond')
          ON CONFLICT (idempotency_key) DO NOTHING",
     )
     .bind(now.as_unix_micros())
-    .bind(micros(limits::KB_REVIEW_AFTER)?)
+    .bind(due.as_unix_micros())
     .bind(micros(limits::KB_REVIEW_REMINDER_EVERY)?)
     .execute(pool)
     .await?;

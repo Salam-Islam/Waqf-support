@@ -911,6 +911,11 @@ erDiagram
     int raw_days
     int sent_file_days
     int bot_review_days
+    bigint reminders_version
+    int sla_soon_hours
+    int article_review_days
+    int answer_review_days
+    int translation_late_days
     bigint ai_version
     boolean ai_on
     int ai_calls_a_day

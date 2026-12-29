@@ -102,8 +102,88 @@ impl AiDrafts {
     #[must_use]
     pub fn verified_since(self, now: Timestamp) -> Option<Timestamp> {
         let [_, days] = self.values;
-        let age = i64::from(days) * 86_400_000_000;
-        (days > 0).then(|| Timestamp::from_unix_micros(now.as_unix_micros().saturating_sub(age)).ok()).flatten()
+        days_before(now, days)
+    }
+}
+
+/// L'instant `days` jours avant `now` ; `None` : 0 (« jamais »), ou avant 1970.
+fn days_before(now: Timestamp, days: u32) -> Option<Timestamp> {
+    let age = i64::from(days) * 86_400_000_000;
+    (days > 0).then(|| Timestamp::from_unix_micros(now.as_unix_micros().saturating_sub(age)).ok()).flatten()
+}
+
+/// Quand l'outil signale qu'il est temps d'agir (P2-T40a, quotidien) : seuil « bientôt en retard », relecture des articles et
+/// des réponses types que le bot cite, traduction en retard depuis longtemps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reminders([u32; 4]);
+
+impl Default for Reminders {
+    fn default() -> Self {
+        Self(Self::FIELDS.map(|field| field.proposed))
+    }
+}
+
+impl Reminders {
+    pub const FIELDS: [Field; 4] = [
+        Field::new("sla_soon_hours", 1, 168, 4),
+        Field::or_never("article_review_days", 30, 1_096, 182),
+        Field::or_never("answer_review_days", 30, 1_096, 182),
+        Field::new("translation_late_days", 1, 366, 14),
+    ];
+
+    pub fn from_values(values: [u32; 4]) -> Result<Self, SettingError> {
+        Self::FIELDS.iter().zip(values).try_for_each(|(field, value)| field.check(value))?;
+        Ok(Self(values))
+    }
+
+    #[must_use]
+    pub fn values(self) -> [u32; 4] {
+        self.0
+    }
+
+    /// Une demande est « bientôt en retard » quand sa prochaine échéance tombe dans cet intervalle.
+    #[must_use]
+    pub fn soon(self) -> Duration {
+        let [hours, ..] = self.0;
+        Duration::from_hours(u64::from(hours))
+    }
+
+    /// Jours sans relecture au bout desquels un article en ligne est à relire ; 0 : jamais.
+    #[must_use]
+    pub fn article_days(self) -> u32 {
+        let [_, days, ..] = self.0;
+        days
+    }
+
+    /// Un article relu à cet instant ou avant est à relire ; `None` : aucun rappel.
+    #[must_use]
+    pub fn articles_due(self, now: Timestamp) -> Option<Timestamp> {
+        days_before(now, self.article_days())
+    }
+
+    /// Le même délai, pour une réponse type que le bot cite.
+    #[must_use]
+    pub fn answer_days(self) -> u32 {
+        let [_, _, days, _] = self.0;
+        days
+    }
+
+    /// Une réponse vérifiée avant cet instant est à relire ; `None` : aucun rappel.
+    #[must_use]
+    pub fn answers_due(self, now: Timestamp) -> Option<Timestamp> {
+        days_before(now, self.answer_days())
+    }
+
+    /// Jours de retard au-delà desquels une traduction est dite en retard depuis longtemps.
+    #[must_use]
+    pub fn translation_days(self) -> u32 {
+        let [.., days] = self.0;
+        days
+    }
+
+    #[must_use]
+    pub fn translations_late(self, now: Timestamp) -> Option<Timestamp> {
+        days_before(now, self.translation_days())
     }
 }
 
@@ -178,6 +258,7 @@ pub struct ServiceSettings {
     pub sla: SlaPolicy,
     pub cancel: CancelWindow,
     pub retention: Option<RetentionPolicy>,
+    pub reminders: Reminders,
 }
 
 impl ServiceSettings {

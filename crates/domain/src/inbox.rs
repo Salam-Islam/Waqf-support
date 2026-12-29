@@ -21,7 +21,7 @@ pub enum InboxView {
     Mentions,
     /// Demandes ouvertes dont une échéance SLA est passée (F-SLA-1, P2-T4c).
     Late,
-    /// Demandes ouvertes dont la prochaine échéance SLA tombe dans `limits::SLA_SOON_WITHIN`.
+    /// Demandes ouvertes dont la prochaine échéance SLA tombe dans le seuil réglé (`Reminders::soon`).
     Soon,
 }
 

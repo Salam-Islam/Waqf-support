@@ -92,7 +92,7 @@
 {%- endif %}
 {%- if !due.stale.is_empty() %}
 <h2>{{ tr.msg("bot-todo-stale") }}</h2>
-<p class="hint">{{ tr.msg("bot-todo-stale-help") }}</p>
+<p class="hint">{{ tr.with("bot-todo-stale-help", due.stale_after.as_str()) }}</p>
 <ul class="cles signalements" role="list">
 {%- for a in due.stale %}
 <li><div>

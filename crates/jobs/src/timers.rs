@@ -225,7 +225,7 @@ pub async fn run_auto_status<C: Clock, P: Pause>(repo: &PgRepo, pool: &PgPool, l
             // P2-T12a : les avis « délai proche », avec les objectifs en vigueur.
             let warned = store::notices::warn_sla(pool, &set.sla, now).await?;
             // P4-T5 : le rappel des articles à relire.
-            let reminded = store::notices::queue_article_reviews(pool, now).await?;
+            let reminded = store::notices::queue_article_reviews(pool, now, set.reminders.articles_due(now)).await?;
             Ok::<_, RepoError>((done, warned + reminded))
         };
         let (timed, done) = pass_log::watch(Task::Deadlines, pass).await;
