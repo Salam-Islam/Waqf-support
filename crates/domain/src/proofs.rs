@@ -8,15 +8,20 @@ use crate::authz::{
 };
 use crate::bot::TopicId;
 use crate::bot_flow::{Button, Node, NodeKind, Origin, Screen, offers, step};
+use crate::bulletin::ExpectedHours;
 use crate::conversation::{Actor, ConversationStatus, Priority, Trigger, transition};
 use crate::decide::{Command, Conversation, SinceQueued, State, apply, decide};
 use crate::ids::{AgentId, ConversationId, MessageId, TagId};
 use crate::limits;
+use crate::pause::Pause;
+use crate::proof_of_work::Difficulty;
 use crate::reference::expected;
+use crate::reply::CancelWindow;
 use crate::reply_token::{CONV_CHARS, base32_into, decode_base32, same};
+use crate::retention::{RetentionMode, RetentionPolicy};
 use crate::role::Role;
 use crate::routing::Given;
-use crate::sla::{AutoDelays, auto_due, deadline};
+use crate::sla::{AutoDelays, SlaTargets, auto_due, deadline};
 use crate::threading::{
     ConversationState, KnownConversation, SenderCheck, ThreadDecision, ThreadVia, TokenCheck, resolve,
 };
@@ -335,6 +340,58 @@ fn kani_sla_no_overflow() {
     if let Some(due) = deadline(start, delay) {
         assert!(due >= start);
     }
+}
+
+/// K9 : pour tout nombre, une borne de `limits` accepte exactement ce qui est dans ses limites, bornes comprises, et garde la
+/// valeur donnée ; aucun de ces contrôles ne panique. La session SMTP reste entre sa base et son maximum, quel que soit le
+/// poids du message, et un message plus lourd n'a jamais moins de temps.
+#[kani::proof]
+fn kani_limits() {
+    let n: u32 = kani::any();
+    let long: u64 = kani::any();
+    let signed: i64 = kani::any();
+
+    let version = Version::new(long).ok().map(|v| v.get());
+    assert!(version == (long <= limits::VERSION_MAX).then_some(long));
+    let instant = Timestamp::from_unix_micros(signed).ok().map(|t| t.as_unix_micros());
+    let in_time = signed >= limits::TIMESTAMP_MIN_UNIX_MICROS && signed <= limits::TIMESTAMP_MAX_UNIX_MICROS;
+    assert!(instant == in_time.then_some(signed));
+    let window = CancelWindow::parse(long).ok().map(|w| w.secs());
+    assert!(window == (long <= limits::REPLY_CANCEL_WINDOW_MAX_SECS).then_some(long));
+    let bits = Difficulty::parse(n).map(|d| d.bits());
+    assert!(bits == (n >= limits::WIDGET_POW_MIN_BITS && n <= limits::WIDGET_POW_MAX_BITS).then_some(n));
+    let pause = Pause::from_hours(n).map(|p| p.hours());
+    assert!(pause == (n >= 1 && n <= limits::PAUSE_MAX_HOURS).then_some(n));
+    let lasts = ExpectedHours::new(signed).ok().map(|h| i64::from(h.get()));
+    assert!(lasts == (signed >= 1 && signed <= i64::from(limits::BULLETIN_HOURS_MAX)).then_some(signed));
+
+    let other: u32 = kani::any();
+    let hours = |h: u32| std::time::Duration::from_secs(u64::from(h) * 3600);
+    let delays_fit = n >= limits::AUTO_RESOLVE_MIN_HOURS
+        && n <= limits::AUTO_DELAY_MAX_HOURS
+        && other >= limits::AUTO_CLOSE_MIN_HOURS
+        && other <= limits::AUTO_DELAY_MAX_HOURS;
+    let delays = AutoDelays::from_hours(n, other).ok().map(|d| (d.resolve_after(), d.close_after()));
+    assert!(delays == delays_fit.then_some((hours(n), hours(other))));
+    let targets_fit = n >= 1 && n <= other && other <= limits::SLA_TARGET_MAX_HOURS;
+    let targets = SlaTargets::from_hours(n, other).ok().map(|t| (t.first_response(), t.resolution()));
+    assert!(targets == targets_fit.then_some((hours(n), hours(other))));
+    let days_fit = n >= limits::RAW_RETENTION_MIN_DAYS
+        && n <= limits::RETENTION_MAX_DAYS
+        && other >= limits::SENT_FILE_RETENTION_MIN_DAYS
+        && other <= limits::RETENTION_MAX_DAYS;
+    let kept =
+        RetentionPolicy::from_days(RetentionMode::Delete, Some(n), Some(other)).ok().map(|p| (p.raw(), p.sent_files()));
+    let days = |d: u32| Some(std::time::Duration::from_secs(u64::from(d) * 86_400));
+    assert!(kept == days_fit.then_some((days(n), days(other))));
+
+    let (light, heavy): (usize, usize) = (kani::any(), kani::any());
+    kani::assume(light <= heavy);
+    let secs = limits::smtp_session_secs(light);
+    assert!(secs >= limits::SMTP_SESSION_TIMEOUT_SECS && secs <= limits::SMTP_SESSION_MAX_SECS);
+    assert!(secs <= limits::smtp_session_secs(heavy));
+    assert!(limits::smtp_session_secs(0) == limits::SMTP_SESSION_TIMEOUT_SECS);
+    assert!(limits::smtp_session_secs(usize::MAX) == limits::SMTP_SESSION_MAX_SECS);
 }
 
 /// K3 et F-CONV-4 pour l'auto-résolution et l'auto-clôture, délais par défaut : acceptées, la version avance

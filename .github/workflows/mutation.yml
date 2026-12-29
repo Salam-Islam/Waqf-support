@@ -1,0 +1,56 @@
+# Mutation de tout le code sensible (P2-T2b, TESTING, chapitre 2) : chaque dimanche, sur main. Les PR ne mutent que leur diff (`ci.yml`) ; ici
+# on revoit ce que plus personne ne modifie. `domain` compte près de 4 800 mutants, environ 33 h de calcul : un huitième par semaine,
+# partagé entre 6 runners (moins d'une heure chacun). Les mutants sont pris un sur 48 : chaque part est un échantillon de tout
+# `domain`, comparé au seuil. Huit passages couvrent tout si le code ne bouge pas ; s'il bouge, les rangs glissent et ce n'est plus garanti. `ai::verify` (85 mutants) est revu en entier chaque semaine, en deux parts.
+# Rouge = trop de changements du code passent sans qu'un test le voie : lire « Survivants » et ajouter les tests.
+# Lecture seule, aucun secret, aucun cache écrit. La nuit du dimanche, car les runners sont le goulot de la CI.
+name: mutation
+
+on:
+  schedule:
+    - cron: "17 3 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_INSTALL_ROOT: /home/runner/.tools
+
+jobs:
+  mutants:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, verify-0, verify-1]
+    env:
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # le job exécute du code tiers
+      - run: rustup toolchain install
+      # Outils compilés par le job `check` de main, relus sans être réécrits ; s'ils manquent, on les compile.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/.tools
+          key: tools-v2-${{ runner.os }}-${{ hashFiles('tools.toml') }}
+      - name: Installer just, cargo-nextest et cargo-mutants (versions de tools.toml)
+        run: |
+          echo "$CARGO_INSTALL_ROOT/bin" >> "$GITHUB_PATH"
+          for tool in just cargo-nextest cargo-mutants; do
+            cargo install --locked "$tool@$(sed -n "s/^$tool = \"\(.*\)\"$/\1/p" tools.toml)"
+          done
+      - name: Muter et comparer au seuil
+        run: |
+          if [ "${PART%-*}" = verify ]; then
+            just mutants-score 85 -p ai -f crates/ai/src/verify.rs --shard "${PART#*-}/2" --sharding round-robin --in-place
+          else
+            turn=$((GITHUB_RUN_NUMBER % 8)) # le même si on relance ce passage, le suivant au prochain
+            just mutants-score 90 -p domain --shard "$((turn * 6 + PART))/48" --sharding round-robin --in-place
+          fi
