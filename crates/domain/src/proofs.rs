@@ -366,24 +366,32 @@ fn kani_limits() {
     assert!(lasts == (signed >= 1 && signed <= i64::from(limits::BULLETIN_HOURS_MAX)).then_some(signed));
 
     let other: u32 = kani::any();
+    let hours = |h: u32| std::time::Duration::from_secs(u64::from(h) * 3600);
     let delays_fit = n >= limits::AUTO_RESOLVE_MIN_HOURS
         && n <= limits::AUTO_DELAY_MAX_HOURS
         && other >= limits::AUTO_CLOSE_MIN_HOURS
         && other <= limits::AUTO_DELAY_MAX_HOURS;
-    assert!(AutoDelays::from_hours(n, other).is_ok() == delays_fit);
+    let delays = AutoDelays::from_hours(n, other).ok().map(|d| (d.resolve_after(), d.close_after()));
+    assert!(delays == delays_fit.then_some((hours(n), hours(other))));
     let targets_fit = n >= 1 && n <= other && other <= limits::SLA_TARGET_MAX_HOURS;
-    assert!(SlaTargets::from_hours(n, other).is_ok() == targets_fit);
+    let targets = SlaTargets::from_hours(n, other).ok().map(|t| (t.first_response(), t.resolution()));
+    assert!(targets == targets_fit.then_some((hours(n), hours(other))));
     let days_fit = n >= limits::RAW_RETENTION_MIN_DAYS
         && n <= limits::RETENTION_MAX_DAYS
         && other >= limits::SENT_FILE_RETENTION_MIN_DAYS
         && other <= limits::RETENTION_MAX_DAYS;
-    assert!(RetentionPolicy::from_days(RetentionMode::Delete, Some(n), Some(other)).is_ok() == days_fit);
+    let kept =
+        RetentionPolicy::from_days(RetentionMode::Delete, Some(n), Some(other)).ok().map(|p| (p.raw(), p.sent_files()));
+    let days = |d: u32| Some(std::time::Duration::from_secs(u64::from(d) * 86_400));
+    assert!(kept == days_fit.then_some((days(n), days(other))));
 
     let (light, heavy): (usize, usize) = (kani::any(), kani::any());
     kani::assume(light <= heavy);
     let secs = limits::smtp_session_secs(light);
     assert!(secs >= limits::SMTP_SESSION_TIMEOUT_SECS && secs <= limits::SMTP_SESSION_MAX_SECS);
     assert!(secs <= limits::smtp_session_secs(heavy));
+    assert!(limits::smtp_session_secs(0) == limits::SMTP_SESSION_TIMEOUT_SECS);
+    assert!(limits::smtp_session_secs(usize::MAX) == limits::SMTP_SESSION_MAX_SECS);
 }
 
 /// K3 et F-CONV-4 pour l'auto-résolution et l'auto-clôture, délais par défaut : acceptées, la version avance

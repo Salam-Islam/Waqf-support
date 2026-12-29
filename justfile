@@ -241,7 +241,7 @@ mutants-score MIN *ARGS="":
     missed="$(wc -l < "$out/missed.txt")"
     if [ "$killed" -eq 0 ]; then echo "mutants : aucun mutant détecté, rien n'est prouvé" >&2; exit 1; fi
     if [ "$missed" -gt 0 ]; then echo "Survivants :"; cat "$out/missed.txt"; fi
-    echo "mutants : $killed détectés, $missed survivants, soit $((100 * killed / (killed + missed))) % (seuil {{MIN}} %)"
+    echo "mutants : $killed détectés, $missed survivants, soit $((100 * killed / (killed + missed))) % (seuil {{MIN}} %) ; dont $(wc -l < "$out/timeout.txt") par délai dépassé"
     [ $((100 * killed)) -ge $(({{MIN}} * (killed + missed))) ] || { echo "mutants : sous le seuil" >&2; exit 2; }
 
 # Rejoue exactement le scénario de simulation d'une graine (P2-T1b, VERIFICATION §4) ; échoue si un invariant est violé.
