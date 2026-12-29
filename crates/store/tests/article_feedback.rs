@@ -4,6 +4,7 @@ use domain::article::ArticleSlug;
 use domain::article_feedback::{Answer, Feedback, FeedbackComment};
 use domain::authz::can_edit_help_center;
 use domain::rights::{Extra, Extras};
+use domain::service_settings::Kept;
 use domain::{AgentId, ArticleId, Locale, Role, Timestamp, limits};
 use sqlx::PgPool;
 
@@ -59,17 +60,18 @@ async fn ac_p4_t2c_oldest_leaves_beyond_cap() -> R {
     Ok(())
 }
 
-/// Effacés après `ARTICLE_FEEDBACK_KEEP` par la purge des traces, et pas avant.
+/// Effacés après la durée sans réglage par la purge des traces, et pas avant.
 #[tokio::test]
 async fn ac_p4_t2c_feedback_forgotten_after_180_days() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     article(&pool).await?;
     let then = Timestamp::from_unix_micros(NOW)?;
     assert!(record(&pool, then).await?);
-    let limit = then.checked_add(limits::ARTICLE_FEEDBACK_KEEP)?;
-    assert_eq!(store::access_purge::purge(&pool, limit).await?, 0, "180 jours pile : gardé");
+    let limit = then.checked_add(Kept::default().feedback())?;
+    assert_eq!(store::access_purge::purge(&pool, Kept::default(), limit).await?, 0, "180 jours pile : gardé");
     let after = limit.checked_add(std::time::Duration::from_micros(1))?;
-    assert_eq!(store::access_purge::purge(&pool, after).await?, 1);
+    assert_eq!(store::retention::due_kept(&pool, Kept::default(), after).await?, [0, 0, 0, 0, 1]);
+    assert_eq!(store::access_purge::purge(&pool, Kept::default(), after).await?, 1);
     assert!(ids(&pool).await?.is_empty());
     Ok(())
 }
@@ -139,7 +141,7 @@ async fn ac_p4_t2c_purge_takes_one_batch() -> R {
     .execute(&pool)
     .await?;
     let now = Timestamp::from_unix_micros(NOW)?;
-    assert_eq!(store::access_purge::purge(&pool, now).await?, 1_000);
-    assert_eq!(store::access_purge::purge(&pool, now).await?, 1);
+    assert_eq!(store::access_purge::purge(&pool, Kept::default(), now).await?, 1_000);
+    assert_eq!(store::access_purge::purge(&pool, Kept::default(), now).await?, 1);
     Ok(())
 }

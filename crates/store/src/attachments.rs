@@ -55,7 +55,8 @@ pub(crate) async fn lock_all(tx: &mut PgConnection, files: &[StoredFile]) -> Res
     Ok(())
 }
 
-/// Écrit les lignes des fichiers de `message`, sous le verrou de chaque contenu.
+/// Écrit les lignes des fichiers de `message`, sous le verrou de chaque contenu. La durée réglée est lue sous verrou partagé :
+/// un changement en cours attend ces lignes, puis recalcule leur échéance avec les autres (migration 0171).
 pub(crate) async fn insert(
     tx: &mut PgConnection,
     message: &str,
@@ -63,7 +64,11 @@ pub(crate) async fn insert(
     received: Timestamp,
 ) -> Result<(), RepoError> {
     lock_all(&mut *tx, files).await?;
-    let expires = received.checked_add(limits::ATTACHMENT_RETENTION).map_err(|_| RepoError::Corrupt)?;
+    if files.is_empty() {
+        return Ok(());
+    }
+    let days: i32 =
+        sqlx::query_scalar("SELECT received_file_days FROM service_settings FOR SHARE").fetch_one(&mut *tx).await?;
     for file in files.iter().take(limits::MAX_MIME_PARTS) {
         let size = i64::try_from(file.size).map_err(|_| RepoError::Corrupt)?;
         // Un format hors de la liste fermée n'ira jamais à l'écran : refusé d'emblée (quarantaine).
@@ -71,7 +76,8 @@ pub(crate) async fn insert(
         sqlx::query(
             "INSERT INTO attachments (message_id, blob_sha256, filename, declared_mime, sniffed_mime, size_bytes, scan,
                                       expires_at)
-             VALUES ($1::uuid, $2, $3, $4, $5, $6, $7::scan_status, 'epoch'::timestamptz + $8 * interval '1 microsecond')",
+             VALUES ($1::uuid, $2, $3, $4, $5, $6, $7::scan_status,
+                     attachment_expiry('epoch'::timestamptz + $8 * interval '1 microsecond', $9))",
         )
         .bind(message)
         .bind(&file.sha.as_bytes()[..])
@@ -80,7 +86,8 @@ pub(crate) async fn insert(
         .bind(file.kind.mime())
         .bind(size)
         .bind(scan)
-        .bind(expires.as_unix_micros())
+        .bind(received.as_unix_micros())
+        .bind(days)
         .execute(&mut *tx)
         .await?;
     }
@@ -214,19 +221,13 @@ pub async fn retry_unanswered(conn: &mut PgConnection, now: Timestamp) -> Result
 /// Supprime la copie reconstruite d'une pièce expirée, sous le verrou de son contenu, puis la détache de la ligne (la
 /// base retire alors la vignette, migration 0105). Le
 /// contenu reste tant qu'une autre ligne non purgée le référence comme copie. Appelée avant `purge_one`.
-pub async fn purge_rendered_one<F, E>(pool: &PgPool, file: &Expired, remove: F) -> Result<(), E>
+pub async fn purge_rendered_one<F, E>(pool: &PgPool, file: &Expired, now: Timestamp, remove: F) -> Result<(), E>
 where
     F: AsyncFnOnce() -> Result<(), E>,
     E: From<RepoError>,
 {
     let mut tx = pool.begin().await.map_err(RepoError::from)?;
-    // Relue sous le verrou de la ligne (pas l'instantané de `due`) : une copie rangée entre-temps est vue.
-    let current: Option<Option<Vec<u8>>> =
-        sqlx::query_scalar("SELECT rendered_sha256 FROM attachments WHERE id = $1::uuid FOR UPDATE")
-            .bind(&file.id)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(RepoError::from)?;
+    let current = still_due(&mut tx, file, now).await?;
     let Some(copy) = current.flatten().map(sha_of).transpose()? else { return Ok(()) };
     lock(&mut tx, copy.as_bytes()).await?;
     let needed: bool = sqlx::query_scalar(
@@ -252,6 +253,26 @@ where
     Ok(())
 }
 
+/// La copie de la pièce, relue sous le verrou de la ligne (pas l'instantané de `due`) ; `None` : déjà purgée, ou gardée plus
+/// longtemps depuis (P2-T40b). La durée réglée ne change pas avant la fin de la transaction : son verrou vient avant celui
+/// de la ligne, comme à l'enregistrement.
+async fn still_due(
+    conn: &mut PgConnection,
+    file: &Expired,
+    now: Timestamp,
+) -> Result<Option<Option<Vec<u8>>>, RepoError> {
+    sqlx::query("SELECT 1 FROM service_settings FOR SHARE").execute(&mut *conn).await?;
+    let row = sqlx::query_scalar(
+        "SELECT rendered_sha256 FROM attachments WHERE id = $1::uuid AND purged_at IS NULL
+           AND expires_at <= 'epoch'::timestamptz + $2 * interval '1 microsecond' FOR UPDATE",
+    )
+    .bind(&file.id)
+    .bind(now.as_unix_micros())
+    .fetch_optional(conn)
+    .await?;
+    Ok(row)
+}
+
 pub(crate) async fn lock(conn: &mut PgConnection, sha: &[u8; 32]) -> Result<(), RepoError> {
     sqlx::query("SELECT pg_advisory_xact_lock(('x' || encode(substr($1, 1, 8), 'hex'))::bit(64)::bigint)")
         .bind(&sha[..])
@@ -262,7 +283,8 @@ pub(crate) async fn lock(conn: &mut PgConnection, sha: &[u8; 32]) -> Result<(), 
 
 /// Purge une pièce dans une transaction qui tient le verrou de son contenu : si `needed` est faux, `remove` supprime le
 /// contenu, puis la ligne est marquée. `remove` échoue ⇒ rien n'est marqué (la transaction est annulée).
-/// Un contenu est nécessaire tant qu'une autre pièce non expirée ou un fichier joint à une réponse (P1-T7d) le
+/// Un contenu est nécessaire tant qu'une autre pièce pas encore purgée (même échue : le réglage peut la garder plus longtemps
+/// avant son tour) ou un fichier joint à une réponse (P1-T7d) le
 /// référence, ou si c'est la copie brute, pas purgée, d'un email.
 pub async fn purge_one<F, E>(pool: &PgPool, file: &Expired, now: Timestamp, remove: F) -> Result<(), E>
 where
@@ -271,26 +293,19 @@ where
 {
     let mut tx = pool.begin().await.map_err(RepoError::from)?;
     lock(&mut tx, file.sha.as_bytes()).await?;
+    let Some(rendered) = still_due(&mut tx, file, now).await? else { return Ok(()) };
     // Une copie rangée depuis la lecture de `due` n'est pas encore supprimée : la pièce est reprise au passage suivant
     // (`purge_rendered_one` d'abord), jamais purgée avec une copie orpheline.
-    let rendered: Option<Option<Vec<u8>>> =
-        sqlx::query_scalar("SELECT rendered_sha256 FROM attachments WHERE id = $1::uuid FOR UPDATE")
-            .bind(&file.id)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(RepoError::from)?;
-    if rendered.flatten().is_some() {
+    if rendered.is_some() {
         return Ok(());
     }
     let needed: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM attachments WHERE blob_sha256 = $1 AND id <> $2::uuid AND purged_at IS NULL
-                        AND expires_at > 'epoch'::timestamptz + $3 * interval '1 microsecond')
+        "SELECT EXISTS (SELECT 1 FROM attachments WHERE blob_sha256 = $1 AND id <> $2::uuid AND purged_at IS NULL)
              OR EXISTS (SELECT 1 FROM attachments WHERE rendered_sha256 = $1 AND purged_at IS NULL)
              OR EXISTS (SELECT 1 FROM reply_files WHERE blob_sha256 = $1 AND purged_at IS NULL) OR raw_in_use($1)",
     )
     .bind(&file.sha.as_bytes()[..])
     .bind(&file.id)
-    .bind(now.as_unix_micros())
     .fetch_one(&mut *tx)
     .await
     .map_err(RepoError::from)?;

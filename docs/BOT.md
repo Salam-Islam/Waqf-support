@@ -149,7 +149,7 @@ ordinaire : son dernier texte enregistré sert tout de suite. Le contrat que la 
 | `bot_versions` | Une ligne par mise en ligne : numéro, origine, langues servies, graphe avec **copie des textes**, empreinte du contenu, note, date, auteur, accord éventuel | Ajout seul pour le rôle SQL de l'application, sauf le caviardage d'une version qui n'est plus désignée (droits SQL et déclencheur, migration 0140) |
 | `bot_live` | Une seule ligne : version désignée, indicateur d'arrêt, auteur, date et motif du dernier arrêt (motif ajouté en P5-T3b) | Au plus une version en ligne. État initial : aucune version, bot arrêté |
 | `bot_approvals` | Dernier accord de chaque approbateur : empreinte approuvée, date (migration 0135) | Un accord vaut pour une empreinte, 7 jours au plus ; vidée à chaque nouvelle version |
-| `bot_reports` | Signalements : bloc, version lue, motif (liste fermée), commentaire facultatif, auteur, suite donnée (migration 0148, `store::bot_reports`) | Le commentaire n'entre ni dans l'audit ni dans les journaux ; 200 ouverts au plus, dont 50 par personne ; supprimé un an après la suite donnée |
+| `bot_reports` | Signalements : bloc, version lue, motif (liste fermée), commentaire facultatif, auteur, suite donnée (migration 0148, `store::bot_reports`) | Le commentaire n'entre ni dans l'audit ni dans les journaux ; 200 ouverts au plus, dont 50 par personne ; supprimé après la durée réglée (366 jours après la suite donnée, sans réglage) |
 | `bot_reviews` | Revues faites : qui et quand (migration 0160, `store::bot_reviews`) | Ajout seul ; une par heure au plus |
 | `conversations` | Dernier bloc et version suivie (`bot_from`, `bot_version`, migration 0141 ; remplacent `bot_path`) ; `bot_answers_lost` : une réponse n'a pas pu être lue (0142) | Écrits à la création, jamais modifiés |
 | `bot_lists`, `bot_list_entries`, `bot_list_answers` | Listes sans demande, leurs entrées et les réponses des visiteurs (migration 0145, §17) | Une liste s'archive ; une entrée se supprime ; une réponse ne se modifie pas |
@@ -703,7 +703,7 @@ Pour ce qui n'attend pas de réponse : une idée, une traduction à corriger, un
   le formulaire. Un renvoi ne crée qu'une entrée.
 - La liste grandit sans fin, par pages. Effacer ou exporter une fiche cherche aussi ses entrées par email et prend toutes leurs réponses.
   Une personne sans fiche, qui n'a que rempli une liste, se cherche dans l'écran **Listes** (lot c), avant toute mise en ligne du bloc.
-  Sinon l'email s'efface 24 mois après l'envoi, une entrée faite ou écartée 36 mois après ce geste ; une idée ouverte reste. Un administrateur peut
+  Sinon l'email s'efface 24 mois après l'envoi, une entrée faite ou écartée 36 mois après ce geste (durées réglables, 1 à 120 mois, « Délais et conservation », D20, P2-T40b) ; une idée ouverte reste. Un administrateur peut
   chercher un nom dans les textes pour répondre à une demande d'effacement.
   La politique de confidentialité le dit (P5-T16c4), comme les réponses au bot jointes à une demande.
 - Droits : D2 pour lire et traiter, le droit de modifier le bot pour créer ou archiver une liste.
@@ -711,7 +711,7 @@ Pour ce qui n'attend pas de réponse : une idée, une traduction à corriger, un
   suppression, effacement, conservation, exports. Un doublon suit l'état de l'entrée gardée ; sorti de dessous, ou l'entrée gardée supprimée, il
   redevient une entrée. Une page périmée est refusée, pour l'état, la note, un rangement ou une suppression. Tout geste s'inscrit à l'audit, avec le
   nombre d'entrées changées, sans nom de liste ni texte. 200 listes en tout, archivées
-  comprises ; une liste archivée garde ses entrées, et son nom redevient libre. 24 et 36 mois se comptent 731 et 1 096 jours.
+  comprises ; une liste archivée garde ses entrées, et son nom redevient libre. Un mois se compte en jours pleins, arrondi vers le haut : 24 et 36 mois font 731 et 1 096 jours.
 - **Existe** (P5-T16b, `BlockKind::List`, `domain::bot::graph::joined`, `store::bot_lists::send`, `web::bot_entry`) : le bloc et l'envoi. Le bloc
   finit le chemin : la page montre ce qui partira, chaque réponse avec « Retirer », dit à quoi cela sert, puis remercie ; le remerciement peut
   citer une réponse. « Écrire à l'équipe » et « Retour au début » restent là, avant et après l'envoi. Sans script, ou en démonstration, rien ne

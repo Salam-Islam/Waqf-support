@@ -26,6 +26,8 @@ const TOKEN: [u8; 32] = [7; 32];
 const FORM: &str = "application/x-www-form-urlencoded";
 const PAGE: &str = "/admin/settings";
 const LASTING: &str = "/admin/settings/lasting";
+/// Durées qui valent sans réglage (P2-T40b).
+const KEPT: &str = "&received_file_days=90&bot_list_email_months=24&bot_list_settled_months=36&bot_report_days=366&article_feedback_days=180";
 
 fn app(pool: &PgPool) -> R<Router> {
     let settings = Settings {
@@ -136,8 +138,8 @@ async fn versions(pool: &PgPool) -> R<(i64, i64)> {
 async fn ac_p2_t8a_settings_page_by_role() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
-    let lasting = format!("{LASTING}?auto_close_hours=720&raw_days=90&sent_file_days=365");
-    let body = r#"{"version":0,"auto_close_hours":720,"raw_days":90,"sent_file_days":365}"#;
+    let lasting = format!("{LASTING}?auto_close_hours=720&raw_days=90&sent_file_days=365{KEPT}");
+    let body = r#"{"version":0,"auto_close_hours":720,"raw_days":90,"sent_file_days":365,"received_file_days":90,"bot_list_email_months":24,"bot_list_settled_months":36,"bot_report_days":366,"article_feedback_days":180}"#;
     for (seed, role) in [(1, "agent"), (2, "viewer")] {
         let (_, who) = account(&pool, &format!("{role}@example.org"), role, Some(seed)).await?;
         for path in [PAGE, lasting.as_str()] {
@@ -157,7 +159,7 @@ async fn ac_p2_t8a_settings_page_by_role() -> R<()> {
         "{html}"
     );
     assert!(html.contains("Seul un propriétaire") && !html.contains(r#"class="button-neutral">Voir"#), "{html}");
-    assert_eq!(html.matches(" disabled placeholder=").count(), 3);
+    assert_eq!(html.matches(" disabled placeholder=").count(), 8);
     assert_eq!(get(&app, &lasting, &admin).await?.0, StatusCode::NOT_FOUND);
     assert_eq!(post(&app, LASTING, &admin, body, true).await?.0, StatusCode::NOT_FOUND);
     let (_, owner) = account(&pool, "o@example.org", "owner", Some(4)).await?;
@@ -253,23 +255,43 @@ async fn ac_p2_t8a_lasting_confirmed_with_the_key() -> R<()> {
     .execute(&pool)
     .await?;
     let (status, html) =
-        get(&app, &format!("{LASTING}?auto_close_hours=720&raw_days=&sent_file_days=365"), &owner).await?;
+        get(&app, &format!("{LASTING}?auto_close_hours=720&raw_days=&sent_file_days=365{KEPT}"), &owner).await?;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("<td>jamais</td><td>720 heures</td><td>3</td>"), "{html}");
     assert!(html.contains("<td>jamais</td><td>jamais</td><td>0</td>"), "{html}");
     assert!(html.contains("<td>jamais</td><td>365 jours</td><td>1</td>"), "{html}");
     assert!(html.contains(r#"data-purpose="sensitive_settings""#) && !html.contains("ne se ferment pas"), "{html}");
-    let html = get(&app, &format!("{LASTING}?auto_close_hours=&raw_days=90&sent_file_days=365"), &owner).await?.1;
+    let html = get(&app, &format!("{LASTING}?auto_close_hours=&raw_days=90&sent_file_days=365{KEPT}"), &owner).await?.1;
     assert!(html.contains("<td>jamais</td><td>90 jours</td><td>2</td>"), "{html}");
     assert!(html.contains("les demandes ne se ferment pas"), "{html}");
     // Un jour de plus que l'âge du plus vieux : rien n'est touché.
-    let html = get(&app, &format!("{LASTING}?auto_close_hours=&raw_days=92&sent_file_days=367"), &owner).await?.1;
+    let html = get(&app, &format!("{LASTING}?auto_close_hours=&raw_days=92&sent_file_days=367{KEPT}"), &owner).await?.1;
     assert!(html.contains("<td>92 jours</td><td>0</td>") && html.contains("<td>367 jours</td><td>0</td>"), "{html}");
+    // P2-T40b : les autres durées aussi, avant et après, et ce qui partirait.
+    sqlx::query("UPDATE messages SET created_at = to_timestamp($1 / 1000000) - interval '40 days'")
+        .bind(NOW)
+        .execute(&pool)
+        .await?;
+    let files: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM attachments WHERE purged_at IS NULL").fetch_one(&pool).await?;
+    assert!(files > 0);
+    let shorter = KEPT.replace("file_days=90", "file_days=39").replace("months=24", "months=1");
+    let html = get(&app, &format!("{LASTING}?auto_close_hours=&raw_days=&sent_file_days={shorter}"), &owner).await?.1;
+    assert!(html.contains(&format!("<td>90 jours</td><td>39 jours</td><td>{files}</td>")), "{html}");
+    assert!(html.contains("<td>24 mois</td><td>1 mois</td><td>0</td>"), "{html}");
+    let (status, html) = get(
+        &app,
+        &format!("{LASTING}?auto_close_hours=&raw_days=&sent_file_days={}", KEPT.replace("=180", "=")),
+        &owner,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("Valeur hors des limites : Supprimer un avis"), "{html}");
     // « Jamais » partout, jamais enregistré : à confirmer aussi, et rien à signaler sur la clôture.
-    let html = get(&app, &format!("{LASTING}?auto_close_hours=&raw_days=&sent_file_days="), &owner).await?.1;
+    let html = get(&app, &format!("{LASTING}?auto_close_hours=&raw_days=&sent_file_days={KEPT}"), &owner).await?.1;
     assert!(html.contains(r#"data-purpose="sensitive_settings""#) && !html.contains("ne se ferment pas"), "{html}");
     let (status, html) =
-        get(&app, &format!("{LASTING}?auto_close_hours=720&raw_days=5&sent_file_days="), &owner).await?;
+        get(&app, &format!("{LASTING}?auto_close_hours=720&raw_days=5&sent_file_days={KEPT}"), &owner).await?;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(
         html.contains("Valeur hors des limites : Supprimer la copie brute") && html.contains(r#"value="5""#),
@@ -278,7 +300,9 @@ async fn ac_p2_t8a_lasting_confirmed_with_the_key() -> R<()> {
     assert_eq!(versions(&pool).await?, (0, 0), "rien n'est enregistré avant la confirmation");
 
     let body = |version: i64, raw: u32| {
-        format!(r#"{{"version":{version},"auto_close_hours":720,"raw_days":{raw},"sent_file_days":365}}"#)
+        format!(
+            r#"{{"version":{version},"auto_close_hours":720,"raw_days":{raw},"sent_file_days":365,"received_file_days":60,"bot_list_email_months":12,"bot_list_settled_months":13,"bot_report_days":30,"article_feedback_days":31}}"#
+        )
     };
     let save = async |body: String, token| Ok::<_, Box<dyn Error>>(post(&app, LASTING, &owner, &body, token).await?.0);
     let confirmed = || reauthenticated(&pool, "o@example.org", ReauthPurpose::SensitiveSettings);
@@ -291,9 +315,19 @@ async fn ac_p2_t8a_lasting_confirmed_with_the_key() -> R<()> {
     assert_eq!(save(body(0, 0), true).await?, StatusCode::NO_CONTENT);
     assert_eq!(save(body(1, 0), true).await?, StatusCode::UNAUTHORIZED, "usage unique");
     assert_eq!(versions(&pool).await?, (0, 1));
+    // P2-T40b : chaque durée à sa place.
+    let kept: (i32, i32, i32, i32, i32) = sqlx::query_as(
+        "SELECT received_file_days, bot_list_email_months, bot_list_settled_months, bot_report_days, article_feedback_days
+         FROM service_settings",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(kept, (60, 12, 13, 30, 31));
     let html = get(&app, "/admin/settings?saved=1", &owner).await?.1;
     assert!(html.contains("Réglages enregistrés.") && html.contains(r#"value="720""#), "{html}");
-    let html = get(&app, &format!("{LASTING}?auto_close_hours=720&raw_days=&sent_file_days=365"), &owner).await?.1;
+    let same = "&received_file_days=60&bot_list_email_months=12&bot_list_settled_months=13&bot_report_days=30&article_feedback_days=31";
+    let html =
+        get(&app, &format!("{LASTING}?auto_close_hours=720&raw_days=&sent_file_days=365{same}"), &owner).await?.1;
     assert!(html.contains("Aucun changement"), "{html}");
     Ok(())
 }

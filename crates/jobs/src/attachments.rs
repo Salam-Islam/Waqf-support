@@ -1,4 +1,4 @@
-//! Purge des pièces jointes (P1-T7a) : 90 jours après la réception, le contenu est supprimé du stockage ; la ligne
+//! Purge des pièces jointes (P1-T7a) : passé la durée réglée (90 jours après la réception, sans réglage), le contenu est supprimé du stockage ; la ligne
 //! (nom, taille) reste pour afficher « pièce jointe expirée ». Le message, son texte et la copie brute ne sont pas
 //! touchés. Les journaux ne citent que le nombre de fichiers.
 
@@ -24,7 +24,7 @@ pub enum PurgeError {
 
 /// Purge au plus `ATTACHMENT_PURGE_BATCH_MAX` pièces expirées à `now` et renvoie leur nombre. Chaque pièce est traitée
 /// sous le verrou de son contenu (`store::attachments::purge_one`) : le contenu est supprimé avant que la ligne soit
-/// marquée, dans une transaction. Un contenu encore référencé par une pièce non expirée, ou copie brute d'un email, reste
+/// marquée, dans une transaction. Un contenu encore référencé par une autre pièce pas encore purgée, ou copie brute d'un email, reste
 /// sur le disque. Une pièce en erreur est journalisée et la suivante est tentée : la purge ne se bloque pas sur elle.
 pub async fn purge_batch<B: BlobStore + Clone + Send + 'static>(
     pool: &sqlx::PgPool,
@@ -35,7 +35,7 @@ pub async fn purge_batch<B: BlobStore + Clone + Send + 'static>(
     for file in attachments::due(pool, now, limits::ATTACHMENT_PURGE_BATCH_MAX).await? {
         // La copie reconstruite part d'abord (sous son propre verrou) ; si l'original échoue ensuite, la ligne reste à purger.
         if let Some(copy) = file.rendered {
-            let removed = attachments::purge_rendered_one(pool, &file, async || {
+            let removed = attachments::purge_rendered_one(pool, &file, now, async || {
                 remove_sha(blobs, copy).await.map_err(PurgeError::from)
             })
             .await;

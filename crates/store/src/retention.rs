@@ -5,6 +5,7 @@
 
 use domain::Timestamp;
 use domain::limits;
+use domain::service_settings::Kept;
 use sqlx::PgPool;
 
 use crate::conversation::RepoError;
@@ -128,6 +129,33 @@ pub async fn due_sent_files(pool: &PgPool, cutoff: Timestamp) -> Result<Due, Rep
         cutoff,
     )
     .await
+}
+
+/// Ce que ces durées emporteraient à `now`, dans l'ordre de `Kept`. Lecture seule.
+pub async fn due_kept(pool: &PgPool, kept: Kept, now: Timestamp) -> Result<[i64; 5], RepoError> {
+    let micros = |keep| now.checked_sub(keep).map(|at| at.as_unix_micros()).map_err(|_| RepoError::Corrupt);
+    let (files, emails, entries, reports, feedback) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM attachments a JOIN messages m ON m.id = a.message_id
+                  WHERE a.purged_at IS NULL
+                    AND attachment_expiry(m.created_at, $2) <= 'epoch'::timestamptz + $1 * interval '1 microsecond'),
+                (SELECT count(*) FROM bot_list_answers a JOIN bot_list_entries e ON e.id = a.entry_id
+                  WHERE a.is_email AND e.created_at < 'epoch'::timestamptz + $3 * interval '1 microsecond'),
+                (SELECT count(*) FROM bot_list_entries WHERE status IN ('done', 'discarded')
+                    AND status_since < 'epoch'::timestamptz + $4 * interval '1 microsecond'),
+                (SELECT count(*) FROM bot_reports WHERE outcome IS NOT NULL
+                    AND settled_at < 'epoch'::timestamptz + $5 * interval '1 microsecond'),
+                (SELECT count(*) FROM article_feedback
+                  WHERE created_at < 'epoch'::timestamptz + $6 * interval '1 microsecond')",
+    )
+    .bind(now.as_unix_micros())
+    .bind(i32::try_from(kept.received_file_days()).map_err(|_| RepoError::Corrupt)?)
+    .bind(micros(kept.list_email())?)
+    .bind(micros(kept.list_settled())?)
+    .bind(micros(kept.report())?)
+    .bind(micros(kept.feedback())?)
+    .fetch_one(pool)
+    .await?;
+    Ok([files, emails, entries, reports, feedback])
 }
 
 async fn due(pool: &PgPool, sql: &'static str, cutoff: Timestamp) -> Result<Due, RepoError> {

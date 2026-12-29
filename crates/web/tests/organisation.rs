@@ -278,6 +278,22 @@ async fn ac_p2_t34_policy_states_the_periods_in_force() -> R {
     ] {
         assert!(html.contains(shown), "{shown} : {html}");
     }
+    // P2-T40b : la page suit les durées réglées, pas une constante.
+    sqlx::query(
+        "UPDATE service_settings SET received_file_days = 120, bot_list_email_months = 6, bot_list_settled_months = 7,
+           article_feedback_days = 45, auto_close_hours = 0, raw_days = 0, sent_file_days = 0",
+    )
+    .execute(&pool)
+    .await?;
+    let html = get(&app, "/privacy/fr", "").await?.2;
+    for shown in
+        ["120 jours après la réception. Leur nom", "6 mois après l&#39;envoi", "7 mois après que nous", "45 jours"]
+    {
+        assert!(html.contains(shown), "{shown} : {html}");
+    }
+    sqlx::query("UPDATE service_settings SET received_file_days = 0").execute(&pool).await?;
+    assert_eq!(get(&app, "/privacy/fr", "").await?.2.matches(nothing).count(), 4, "pièces gardées");
+    sqlx::query("UPDATE service_settings SET received_file_days = 90").execute(&pool).await?;
     let set = async |close: i32, raw: i32, sent: i32| {
         sqlx::query("UPDATE service_settings SET auto_close_hours = $1, raw_days = $2, sent_file_days = $3")
             .bind(close)

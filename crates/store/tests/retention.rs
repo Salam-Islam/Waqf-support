@@ -226,7 +226,7 @@ async fn ac_p2_t8b_shared_content_leaves_with_its_last_use() -> TestResult {
     let mut removed = 0;
     for file in store::attachments::due(&app, after, 10).await? {
         let karim = file.sha == RawSha256::from_bytes([4; 32]);
-        store::attachments::purge_rendered_one(&app, &file, async || Ok::<_, RepoError>(())).await?;
+        store::attachments::purge_rendered_one(&app, &file, after, async || Ok::<_, RepoError>(())).await?;
         store::attachments::purge_one(&app, &file, after, async || {
             removed += usize::from(karim);
             Ok::<_, RepoError>(())
@@ -277,7 +277,7 @@ async fn ac_p2_t8b_purged_uses_no_longer_hold_other_contents() -> TestResult {
     check(false).await?;
     let mut removed = 0;
     for file in store::attachments::due(&app, ago(-91)?, 10).await?.iter().filter(|f| f.rendered.is_some()) {
-        store::attachments::purge_rendered_one(&app, file, async || {
+        store::attachments::purge_rendered_one(&app, file, ago(-91)?, async || {
             removed += 1;
             Ok::<_, RepoError>(())
         })

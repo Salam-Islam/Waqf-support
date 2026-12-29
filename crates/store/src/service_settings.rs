@@ -304,7 +304,8 @@ pub async fn load(db: impl PgExecutor<'_>, server: &ServiceSettings) -> Result<L
         "SELECT everyday_version, ARRAY[auto_resolve_hours, reply_cancel_secs, sla_low_first_hours,
                 sla_low_resolution_hours, sla_normal_first_hours, sla_normal_resolution_hours, sla_high_first_hours,
                 sla_high_resolution_hours, sla_urgent_first_hours, sla_urgent_resolution_hours],
-                lasting_version, ARRAY[auto_close_hours, raw_days, sent_file_days], reminders_version,
+                lasting_version, ARRAY[auto_close_hours, raw_days, sent_file_days, received_file_days, bot_list_email_months,
+                bot_list_settled_months, bot_report_days, article_feedback_days], reminders_version,
                 ARRAY[sla_soon_hours, article_review_days, answer_review_days, translation_late_days, notice_keep_hours], pauses_version,
                 ARRAY[pause_usual_hours, pause_2_hours, pause_3_hours, pause_4_hours, pause_5_hours] FROM service_settings",
     )
@@ -319,7 +320,8 @@ async fn load_locked(tx: &mut Transaction<'_, Postgres>, server: &ServiceSetting
         "SELECT everyday_version, ARRAY[auto_resolve_hours, reply_cancel_secs, sla_low_first_hours,
                 sla_low_resolution_hours, sla_normal_first_hours, sla_normal_resolution_hours, sla_high_first_hours,
                 sla_high_resolution_hours, sla_urgent_first_hours, sla_urgent_resolution_hours],
-                lasting_version, ARRAY[auto_close_hours, raw_days, sent_file_days], reminders_version,
+                lasting_version, ARRAY[auto_close_hours, raw_days, sent_file_days, received_file_days, bot_list_email_months,
+                bot_list_settled_months, bot_report_days, article_feedback_days], reminders_version,
                 ARRAY[sla_soon_hours, article_review_days, answer_review_days, translation_late_days, notice_keep_hours], pauses_version,
                 ARRAY[pause_usual_hours, pause_2_hours, pause_3_hours, pause_4_hours, pause_5_hours] FROM service_settings
          FOR UPDATE",
@@ -417,7 +419,7 @@ async fn owner_confirmed(
 }
 
 /// Enregistre ce qui ferme ou supprime pour toujours (D20) : comme `save_everyday`, avec la ré-authentification de
-/// l'agent, consommée dans la même transaction.
+/// l'agent, consommée dans la même transaction. La base recalcule l'échéance des pièces reçues (migration 0171).
 pub async fn save_lasting(
     conn: &mut PgConnection,
     cap: &CanChangeSensitiveSettings,
@@ -442,7 +444,9 @@ pub async fn save_lasting(
     }
     let version: i64 = sqlx::query_scalar(
         "UPDATE service_settings SET lasting_version = lasting_version + 1, auto_close_hours = ($1::int[])[1],
-           raw_days = ($1::int[])[2], sent_file_days = ($1::int[])[3],
+           raw_days = ($1::int[])[2], sent_file_days = ($1::int[])[3], received_file_days = ($1::int[])[4],
+           bot_list_email_months = ($1::int[])[5], bot_list_settled_months = ($1::int[])[6],
+           bot_report_days = ($1::int[])[7], article_feedback_days = ($1::int[])[8],
            privacy_updated_at = to_timestamp($2::bigint / 1000000.0) RETURNING lasting_version",
     )
     .bind(ints(&to)?)
