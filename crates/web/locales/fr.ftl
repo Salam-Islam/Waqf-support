@@ -3056,3 +3056,25 @@ sessions-ended = { $v ->
     [one] { $v } connexion ouverte (peut-être la vôtre) s’arrête dès l’enregistrement. La personne se reconnecte avec sa clé ; un texte non envoyé peut être perdu.
    *[other] { $v } connexions ouvertes (peut-être la vôtre aussi) s’arrêtent dès l’enregistrement. Les personnes se reconnectent avec leur clé ; un texte non envoyé peut être perdu.
 }
+
+# Profils de réglages (P2-T36b)
+profiles-title = Profil : seul ou en équipe
+profiles-intro = Un profil règle d’un geste ce qui dépend du nombre de personnes : qui reçoit les nouvelles demandes, et si une deuxième personne donne son accord avant une mise en ligne du bot. Chaque réglage se change ensuite un par un.
+profiles-keeps = Un profil ne supprime rien. Il ne touche ni aux délais, ni à la conservation, ni aux droits, ni aux demandes déjà données.
+profiles-owner-only = Seul un propriétaire applique un profil.
+profiles-choice = Comment travaillez-vous ?
+profiles-now = Aujourd’hui :
+profile-none = Réglages choisis un par un
+profile-solo = Seul
+profile-solo-help = Chaque nouvelle demande vous est donnée. Le bot se met en ligne sans l’accord de personne.
+profile-small-team = Petite équipe
+profile-small-team-help = Les nouvelles demandes arrivent dans « Libres » et chacun prend les siennes. Un administrateur ou un propriétaire met le bot en ligne seul ; un agent demande un accord pour un changement à risque.
+profile-controlled = Équipe avec contrôle
+profile-controlled-help = Les nouvelles demandes sont réparties entre les personnes présentes. Chaque mise en ligne du bot demande l’accord d’une deuxième personne.
+profile-choose = Choisissez un profil.
+profile-same = Vos réglages suivent déjà ce profil : rien à changer.
+profile-applied = Profil appliqué.
+profile-confirm-title = Appliquer le profil « { $v } »
+profile-confirm-intro = Rien n’est encore enregistré. Voici ce qui change.
+profile-confirm = Appliquer ce profil
+profile-error = Le profil n’a pas été appliqué. Réessayez.

@@ -1197,9 +1197,19 @@ pub async fn save_organisation(
 /// que celui en vigueur : rien n'est écrit. Les demandes déjà données ne bougent pas.
 pub async fn save_routing(conn: &mut PgConnection, cap: &CanChangeSettings, to: Routing) -> Result<Saved, SaveError> {
     let mut tx = conn.begin().await?;
+    let saved = write_routing(&mut tx, cap.agent(), to).await?;
+    tx.commit().await?;
+    Ok(saved)
+}
+
+pub(crate) async fn write_routing(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: AgentId,
+    to: Routing,
+) -> Result<Saved, SaveError> {
     let changed = sqlx::query("UPDATE service_settings SET routing_on = $1 WHERE routing_on <> $1")
         .bind(to == Routing::On)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     if changed.rows_affected() == 0 {
         return Ok(Saved::Unchanged);
@@ -1207,8 +1217,7 @@ pub async fn save_routing(conn: &mut PgConnection, cap: &CanChangeSettings, to: 
     let mut details = AuditDetails::new();
     details.insert(AuditCode::from_static("setting")?, AuditValue::Code(AuditCode::from_static("routing")?))?;
     details.insert(AuditCode::from_static("to")?, AuditValue::Code(AuditCode::from_static(to.as_str())?))?;
-    append_change(&mut tx, cap.agent(), details).await?;
-    tx.commit().await?;
+    append_change(tx, agent, details).await?;
     Ok(Saved::Changed)
 }
 

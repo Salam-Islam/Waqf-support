@@ -44,6 +44,7 @@ pub mod parsed;
 pub mod pause;
 pub mod ports;
 pub mod presence;
+pub mod profile;
 pub mod proof_of_work;
 pub mod public_site;
 pub mod quiet_hours;

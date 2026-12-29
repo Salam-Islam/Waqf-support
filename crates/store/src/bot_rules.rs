@@ -115,29 +115,52 @@ pub async fn save(
     now: Timestamp,
 ) -> Result<Saved, RulesError> {
     let mut tx = conn.begin().await?;
-    if !sessions::consume_reauth(&mut tx, reauth.session, cap.agent(), reauth.token, now).await? {
+    owner_confirmed(&mut tx, cap, reauth, now).await?;
+    let saved = write_asked(&mut tx, cap, (server, wanted), seen, now).await?;
+    // Rien de changé : le geste a été confirmé, sa ré-authentification est consommée quand même.
+    tx.commit().await?;
+    Ok(saved)
+}
+
+/// Consomme la ré-authentification d'un propriétaire.
+pub(crate) async fn owner_confirmed(
+    tx: &mut Transaction<'_, Postgres>,
+    cap: &CanChangeSensitiveSettings,
+    reauth: SettingsReauth<'_>,
+    now: Timestamp,
+) -> Result<(), RulesError> {
+    if !sessions::consume_reauth(tx, reauth.session, cap.agent(), reauth.token, now).await? {
         return Err(RulesError::Reauth);
     }
     // Le compte est verrouillé : un propriétaire retiré entre-temps n'enregistre plus rien.
-    if bot_key::role(&mut tx, cap.agent()).await? != domain::Role::Owner {
+    if bot_key::role(tx, cap.agent()).await? != domain::Role::Owner {
         return Err(RulesError::Reauth);
     }
-    let old = locked(&mut tx, server, seen).await?;
-    if bot_key::locked_until(&mut tx, cap.agent(), now).await?.is_some() {
+    Ok(())
+}
+
+/// Écrit ces règles, leurs lignes de journal et l'avis à l'administration ; l'appelant a vérifié la clé ([`owner_confirmed`]).
+pub(crate) async fn write_asked(
+    tx: &mut Transaction<'_, Postgres>,
+    cap: &CanChangeSensitiveSettings,
+    (server, wanted): (SecondPersonPolicy, BotRules),
+    seen: i64,
+    now: Timestamp,
+) -> Result<Saved, RulesError> {
+    let old = locked(tx, server, seen).await?;
+    if bot_key::locked_until(tx, cap.agent(), now).await?.is_some() {
         return Err(RulesError::Locked);
     }
     let settled = old.schedule.settled(now);
     let new = settled.ask(wanted, now).map_err(|_| BotStoreError::Corrupt)?;
     // Jamais enregistrées, les mêmes valeurs s'enregistrent : elles ne suivront plus la configuration du serveur.
     if seen > 0 && new == settled {
-        // Le geste a été confirmé : sa ré-authentification est consommée quand même.
-        tx.commit().await?;
         return Ok(Saved::Unchanged);
     }
-    write(&mut tx, new).await?;
+    write(tx, new).await?;
     let before = settled.current;
     if settled.next.is_some() && new.next != settled.next {
-        dropped(&mut tx, AuditActor::Agent(cap.agent())).await?;
+        dropped(tx, AuditActor::Agent(cap.agent())).await?;
     }
     let hours = |rules: BotRules| AuditValue::Int(i64::from(rules.lockout.hours()));
     let person = |rules: BotRules| AuditCode::from_static(rules.second.as_str()).map(AuditValue::Code);
@@ -153,10 +176,9 @@ pub async fn save(
             ("to", to),
             ("waits", AuditValue::Bool(waits)),
         ];
-        event = record(&mut tx, AuditActor::Agent(cap.agent()), "settings.changed", details).await?;
+        event = record(tx, AuditActor::Agent(cap.agent()), "settings.changed", details).await?;
     }
-    alert(&mut tx, "bot_rules_changed", event).await?;
-    tx.commit().await?;
+    alert(tx, "bot_rules_changed", event).await?;
     Ok(Saved::Changed)
 }
 
@@ -203,7 +225,7 @@ pub(crate) async fn forget_waiting(tx: &mut Transaction<'_, Postgres>) -> Result
     Ok(())
 }
 
-async fn locked(
+pub(crate) async fn locked(
     tx: &mut Transaction<'_, Postgres>,
     server: SecondPersonPolicy,
     seen: i64,

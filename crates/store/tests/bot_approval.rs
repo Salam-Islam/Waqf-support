@@ -1,17 +1,24 @@
 //! P5-T3c : accord d'une deuxième personne (V1, SECURITY §4bis) pour les changements du bot à risque.
 
-use domain::authz::{can_edit_bot, can_follow_bot, can_manage_team, can_publish_bot};
+use domain::authz::{
+    can_change_sensitive_settings, can_edit_bot, can_follow_bot, can_manage_team, can_publish_bot, can_resume_bot,
+};
 use domain::bot::Message;
+use domain::profile::Profile;
 use domain::response::AllowedLinks;
 use domain::rights::{Extra, GrantLength};
+use domain::routing::Routing;
 use domain::{AgentId, BotOpId, Locale, Role, Timestamp};
 use sqlx::PgPool;
-use store::bot::{self, BotStoreError};
+use store::bot::{self, BotStoreError, Live};
 use store::bot_approval::{self, SecondPersonPolicy};
 use store::bot_key::BotKey;
+use store::bot_live;
 use store::bot_proposal::{Ready, propose};
 use store::bot_review::{self, ContentDigest, Publish, Rules};
 use store::bot_rollback::{self, Rollback};
+use store::profile;
+use store::service_settings::SettingsReauth;
 use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
 use store::team;
 
@@ -452,5 +459,49 @@ async fn ac_p5_t17_saved_rule_decides_who_publishes_alone() -> R {
     assert_eq!(rollback(&pool, 13, 1, SecondPersonPolicy::Always).await?, Ok(4));
     set("always").await?;
     assert_eq!(rollback(&pool, 14, 3, SecondPersonPolicy::Never).await?, NEEDED, "même la version précédente");
+    Ok(())
+}
+
+/// P2-T36b : le profil « seul » appliqué, un propriétaire sans autre compte met en ligne un changement à risque, revient en
+/// arrière et relance un bot arrêté, sans l'accord de personne. Avant la fin de l'attente, la règle d'avant vaut encore.
+#[tokio::test]
+async fn ac_p2_t36_solo_never_needs_a_second_person() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    risky(&pool).await?;
+    run(&pool, &format!("DELETE FROM agent_grants WHERE agent_id = '{KB}'")).await?;
+    run(&pool, &format!("UPDATE agents SET role = 'owner' WHERE id = '{KB}'")).await?;
+    run(&pool, &format!("UPDATE agents SET disabled_at = now() WHERE id <> '{KB}'")).await?;
+    run(&pool, "UPDATE agents SET security_changed_at = to_timestamp(0)").await?;
+    let owner = can_change_sensitive_settings(&testkit::active_principal(AgentId::parse(KB)?, Role::Owner)?)?;
+    let solo = async |when: i64| -> R {
+        sign(&pool, KB, ReauthPurpose::SensitiveSettings, when).await?;
+        let session = SessionHash::of_token(&SESSION);
+        let token = ReauthTokenHash::of(&TOKEN, ReauthPurpose::SensitiveSettings);
+        let reauth = SettingsReauth { session: &session, token: &token };
+        let mut conn = pool.acquire().await?;
+        let asked = (SecondPersonPolicy::Always, Profile::Solo);
+        profile::apply(&mut conn, &owner, reauth, asked, (0, Routing::On), at(when)?).await?;
+        Ok(())
+    };
+    solo(NOW - DAY + 1).await?;
+    assert_eq!(publish(&pool, 10, SecondPersonPolicy::Always).await?, NEEDED, "l'attente protège encore");
+    run(&pool, "UPDATE service_settings SET bot_next_at = bot_next_at - interval '1 microsecond'").await?;
+    assert_eq!(publish(&pool, 10, SecondPersonPolicy::Always).await?, Ok(2));
+    assert_eq!(rollback(&pool, 11, 1, SecondPersonPolicy::Always).await?, Ok(3));
+    run(&pool, "UPDATE bot_live SET state = 'stopped', stop_reason = 'account_at_risk'").await?;
+    sign(&pool, KB, ReauthPurpose::BotResume(digest(&pool, 3).await?), NOW).await?;
+    let by = can_resume_bot(&testkit::active_principal(AgentId::parse(KB)?, Role::Owner)?)?;
+    let session = SessionHash::of_token(&SESSION);
+    let key = BotKey { session: &session, token: &TOKEN };
+    let allowed = allowed()?;
+    let rules = Rules { allowed: &allowed, second: SecondPersonPolicy::Always };
+    let stopped: i64 =
+        sqlx::query_scalar("SELECT coalesce((extract(epoch FROM changed_at) * 1000000)::bigint, 0) FROM bot_live")
+            .fetch_one(&pool)
+            .await?;
+    let mut conn = pool.acquire().await?;
+    let running = bot_live::resume(&mut conn, None, &by, (key, stopped), rules, at(NOW)?).await;
+    assert_eq!(running, Ok(Live::Running { version: 3 }));
     Ok(())
 }
