@@ -15,6 +15,7 @@ use domain::article::{
 use domain::article_info::{AppRange, ArticleInfo, Authority, Codes, Validity};
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditTarget, AuditValue};
 use domain::authz::{CanEditHelpCenter, CanPublishHelpCenter};
+use domain::import_key::ImportKey;
 use domain::rights::{Access, Right, active_extras};
 use domain::{AgentId, ArticleId, CollectionId, IdError, Locale, Role, Timestamp, Version, limits};
 use sqlx::postgres::PgRow;
@@ -47,6 +48,9 @@ pub enum ArticlesError {
     /// Version de l'original absente pour une traduction, donnée pour un original, ou ni la dernière ni celle déjà citée.
     #[error("version de l'original invalide")]
     Source,
+    /// Traduction reprise d'un ancien outil : à comparer à son original avant de la publier.
+    #[error("traduction à comparer à son original")]
+    Pending,
     /// L'article a déjà été publié : changer son adresse casserait des liens (redirections : P4-T3). Ou sa collection
     /// est celle de son original.
     #[error("adresse fixe")]
@@ -77,7 +81,9 @@ impl From<sqlx::Error> for ArticlesError {
         let database = error.as_database_error();
         match database.and_then(|e| e.constraint()) {
             Some("articles_locale_slug_key" | "kb_collections_slug_key") => return Self::SlugTaken,
-            Some("articles_translation_group_locale_key") => return Self::LanguageTaken,
+            Some("articles_translation_group_locale_key" | "articles_import_key_locale_key") => {
+                return Self::LanguageTaken;
+            }
             Some("articles_collection_id_fkey") => return Self::UnknownCollection,
             // Image effacée pendant la publication.
             Some("article_version_images_image_id_fkey") => return Self::Image,
@@ -130,6 +136,11 @@ pub enum Link {
         of: ArticleId,
         source: ArticleVersion,
         freshness: Freshness,
+    },
+    /// Traduction reprise d'un ancien outil (P4-T3a) avec son original `of`, sans version citée : personne ne l'a encore
+    /// comparée à lui. Un brouillon, jamais publié avant que quelqu'un dise quelle version elle traduit.
+    Pending {
+        of: ArticleId,
     },
 }
 
@@ -291,7 +302,14 @@ pub async fn create_collection(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {
     Original(CollectionId),
-    Translation { of: ArticleId, source: ArticleVersion },
+    Translation {
+        of: ArticleId,
+        source: ArticleVersion,
+    },
+    /// Traduction reprise d'un ancien outil : son original peut n'avoir jamais été publié (`Link::Pending`).
+    Pending {
+        of: ArticleId,
+    },
 }
 
 pub struct NewArticle {
@@ -309,12 +327,30 @@ pub async fn create(
     now: Timestamp,
 ) -> Result<ArticleId, ArticlesError> {
     let mut tx = conn.begin().await?;
-    room(&mut tx, "SELECT count(*) FROM articles", limits::ARTICLES_MAX).await?;
-    let (collection, group, source) = match new.place {
-        Place::Original(collection) => (collection.as_uuid().to_string(), None, None),
-        Place::Translation { of, source } => {
-            let original = lock(&mut tx, of).await?;
-            if original.group != of || !may_cite(source, None, original.latest) {
+    let id = insert(&mut tx, editor, new, None, now).await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+/// `create`, dans la transaction de l'appelant ; `key` : l'identifiant de l'article dans l'outil d'où il vient (P4-T3a).
+pub(crate) async fn insert(
+    tx: &mut PgConnection,
+    editor: &CanEditHelpCenter,
+    new: &NewArticle,
+    key: Option<&ImportKey>,
+    now: Timestamp,
+) -> Result<ArticleId, ArticlesError> {
+    room(tx, "SELECT count(*) FROM articles", limits::ARTICLES_MAX).await?;
+    let translates = match new.place {
+        Place::Original(collection) => Err(collection),
+        Place::Translation { of, source } => Ok((of, Some(source))),
+        Place::Pending { of } => Ok((of, None)),
+    };
+    let (collection, group, source) = match translates {
+        Err(collection) => (collection.as_uuid().to_string(), None, None),
+        Ok((of, source)) => {
+            let original = lock(tx, of).await?;
+            if original.group != of || source.is_some_and(|source| !may_cite(source, None, original.latest)) {
                 return Err(ArticlesError::Source);
             }
             original.state.revised().map_err(ArticlesError::Refused)?;
@@ -328,17 +364,17 @@ pub async fn create(
             if usize::try_from(languages).map_or(true, |n| n >= limits::ARTICLE_LANGUAGES_MAX) {
                 return Err(ArticlesError::TooMany);
             }
-            (collection, Some(of.as_uuid().to_string()), Some(source.get()))
+            (collection, Some(of.as_uuid().to_string()), source.map(ArticleVersion::get))
         }
     };
     let id: String = sqlx::query_scalar(
         "INSERT INTO articles (id, collection_id, translation_group, locale, slug, title, body_md, source_version,
                                author_id, products, platforms, app_version_range, authority, valid_from, valid_until,
-                               updated_at)
+                               updated_at, import_key)
          SELECT n.id, $2::uuid, coalesce($3::uuid, n.id), $4, $5, $6, $7, $8, $9::uuid,
                 coalesce(o.products, '{}'), coalesce(o.platforms, '{}'), o.app_version_range,
                 coalesce(o.authority, 'team'), o.valid_from, o.valid_until,
-                to_timestamp(0) + ($1 / 1000000) * interval '1 second' + ($1 % 1000000) * interval '1 microsecond'
+                to_timestamp(0) + ($1 / 1000000) * interval '1 second' + ($1 % 1000000) * interval '1 microsecond', $10
          FROM (SELECT uuidv7() AS id) n LEFT JOIN articles o ON o.id = $3::uuid RETURNING id::text",
     )
     .bind(now.as_unix_micros())
@@ -350,13 +386,13 @@ pub async fn create(
     .bind(new.text.body.as_str())
     .bind(source)
     .bind(editor.agent().as_uuid().to_string())
+    .bind(key.map(ImportKey::as_str))
     .fetch_one(&mut *tx)
     .await?;
     let id = ArticleId::parse(&id)?;
-    let detail = ("translation", AuditValue::Bool(source.is_some()));
-    record(&mut tx, editor.agent(), "article.created", Some(AuditTarget::new("article", id.as_uuid())), Some(detail))
+    let detail = ("translation", AuditValue::Bool(translates.is_ok()));
+    record(tx, editor.agent(), "article.created", Some(AuditTarget::new("article", id.as_uuid())), Some(detail))
         .await?;
-    tx.commit().await?;
     Ok(id)
 }
 
@@ -443,7 +479,8 @@ pub(crate) async fn stamp_reviewed(tx: &mut PgConnection, id: ArticleId, now: Ti
 }
 
 /// Remplace la copie de travail (`article.revised`) ; l'article redevient un brouillon, la version visible reste.
-/// `source` : pour une traduction, la version de l'original qu'elle traduit (`may_cite`) ; `None` pour un original.
+/// `source` : pour une traduction, la version de l'original qu'elle traduit (`may_cite`) ; `None` pour un original, ou
+/// pour une traduction reprise que personne n'a encore comparée à lui (`Link::Pending`).
 pub async fn revise(
     conn: &mut PgConnection,
     editor: &CanEditHelpCenter,
@@ -456,7 +493,7 @@ pub async fn revise(
     let locked = lock_at(&mut tx, id, expected).await?;
     let to = locked.state.revised().map_err(ArticlesError::Refused)?;
     let source_ok = match source {
-        None => locked.group == id,
+        None => locked.group == id || locked.source.is_none(),
         Some(given) => locked.group != id && may_cite(given, locked.source, latest(&mut tx, locked.group).await?),
     };
     if !source_ok {
@@ -542,6 +579,10 @@ pub async fn publish(
     let mut tx = conn.begin().await?;
     still_publisher(&mut tx, publisher, now).await?;
     let locked = lock_at(&mut tx, id, expected).await?;
+    // Reprise d'un ancien outil, pas encore comparée à son original : le public ne saurait pas si elle est en retard.
+    if locked.group != id && locked.source.is_none() {
+        return Err(ArticlesError::Pending);
+    }
     let version = ArticleVersion::after(locked.latest).map_err(ArticlesError::Refused)?;
     if version.get() > limits::ARTICLE_VERSIONS_MAX {
         return Err(ArticlesError::TooMany);
@@ -602,7 +643,7 @@ pub(crate) fn info(row: &PgRow) -> Result<ArticleInfo, ArticlesError> {
 
 /// Le lien d'un article de ce groupe avec son original : version citée, texte cité périmé, original visible.
 pub(crate) fn link(
-    group: ArticleId,
+    (id, group): (ArticleId, ArticleId),
     source: Option<i64>,
     late: bool,
     original_live: bool,
@@ -613,19 +654,24 @@ pub(crate) fn link(
         (true, true) => Freshness::Late,
         (true, false) => Freshness::UpToDate,
     };
-    Ok(number(source)?.map_or(Link::Original, |source| Link::Translation { of: group, source, freshness }))
+    Ok(match number(source)? {
+        Some(source) => Link::Translation { of: group, source, freshness },
+        None if id == group => Link::Original,
+        None => Link::Pending { of: group },
+    })
 }
 
 fn article(row: &PgRow) -> Result<Article, ArticlesError> {
+    let id = ArticleId::parse(row.try_get("id")?)?;
     let group = ArticleId::parse(row.try_get("translation_group")?)?;
     Ok(Article {
-        id: ArticleId::parse(row.try_get("id")?)?,
+        id,
         collection: CollectionId::parse(row.try_get("collection_id")?)?,
         locale: Locale::parse(row.try_get("locale")?).map_err(|_| ArticlesError::Corrupt)?,
         slug: ArticleSlug::parse(row.try_get("slug")?).map_err(|_| ArticlesError::Corrupt)?,
         text: text(row.try_get("title")?, row.try_get("body_md")?)?,
         info: info(row)?,
-        link: link(group, row.try_get("source_version")?, row.try_get("late")?, row.try_get("original_live")?)?,
+        link: link((id, group), row.try_get("source_version")?, row.try_get("late")?, row.try_get("original_live")?)?,
         state: state(row.try_get("status")?, row.try_get("live_version")?)?,
         revision: stored_revision(row.try_get("revision")?)?,
         author: AgentId::parse(row.try_get("author_id")?)?,

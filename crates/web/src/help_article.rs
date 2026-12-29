@@ -405,7 +405,7 @@ pub(crate) async fn revise(
         // Une traduction garde la version de l'original qu'elle citait. Lue avant le verrou : si elle change
         // entre-temps, la révision a changé aussi et l'enregistrement est refusé.
         let source = match articles::get(&mut conn, id).await?.link {
-            Link::Original => None,
+            Link::Original | Link::Pending { .. } => None,
             Link::Translation { source, .. } => Some(source),
         };
         articles::revise(&mut conn, &editor.edit, (id, expected), &text, source, state.clock.now()).await

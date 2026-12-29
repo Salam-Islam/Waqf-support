@@ -105,7 +105,7 @@ pub(crate) fn form(tr: &i18n::Tr<'_>, article: &Article, collections: &[Collecti
         collection: article.collection.as_uuid().to_string(),
         collections: match article.link {
             Link::Original => collections.iter().filter_map(choice).collect(),
-            Link::Translation { .. } => Vec::new(),
+            Link::Translation { .. } | Link::Pending { .. } => Vec::new(),
         },
     });
     InfoForm {
