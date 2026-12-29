@@ -264,16 +264,19 @@ pub async fn resend_unknown(
     let recipient = recipient.filter(|r| EmailAddress::parse(r).is_ok()).ok_or(RepoError::NoRecipient)?;
     sqlx::query(
         "INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, not_before, next_attempt_at, signatures,
-                             tool_name)
+                             tool_name, language)
          SELECT 'send_email', $1, $2, $4::uuid, $5, 'epoch'::timestamptz + $3 * interval '1 microsecond',
                 'epoch'::timestamptz + $3 * interval '1 microsecond',
-                ARRAY[signature_fr, signature_ar, signature_en]::text[], tool_name FROM service_settings",
+                ARRAY[signature_fr, signature_ar, signature_en]::text[], tool_name,
+                (SELECT coalesce(c.language, t.responses_unknown_lang) FROM conversations c, team_settings t WHERE c.id = $6::uuid)
+         FROM service_settings",
     )
     .bind(format!("send_email:{message}:{rows}"))
     .bind(&payload)
     .bind(now.as_unix_micros())
     .bind(&message)
     .bind(&recipient)
+    .bind(&conversation)
     .execute(&mut *tx)
     .await?;
     sqlx::query("UPDATE messages SET delivery = 'queued' WHERE id = $1::uuid").bind(&message).execute(&mut *tx).await?;

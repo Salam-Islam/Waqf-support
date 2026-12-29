@@ -786,3 +786,21 @@ async fn ac_p2_t35_ack_carries_the_chosen_name() -> R<()> {
     assert!(!raw.contains("Waqf Support"), "{raw}");
     Ok(())
 }
+
+/// P1-T22n : demande sans langue connue, l'accusé part dans la langue réglée.
+#[tokio::test]
+async fn ac_p1_t22_ack_written_in_the_set_language() -> R<()> {
+    for (lang, said) in [("fr", "Nous avons bien reçu"), ("ar", "وصلتنا"), ("en", "We have received")] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        sqlx::query("UPDATE team_settings SET responses_unknown_lang = $1").bind(lang).execute(&pool).await?;
+        let mut f = Fixture::new(pool.clone(), &format!("langue-{lang}")).await?;
+        f.receive(MailFolder::Inbox, simple("nadia@example.net"), AutoAcks::On).await?;
+        sqlx::query("UPDATE conversations SET language = NULL").execute(&pool).await?;
+        let fake = Fake::default();
+        f.send(&fake, T0).await?;
+        let [mail] = <[_; 1]>::try_from(fake.calls()).map_err(|_| "un seul accusé attendu")?;
+        let text = parsed(&mail)?.text.ok_or("pas de texte")?;
+        assert!(text.contains(said), "{lang} : {text}");
+    }
+    Ok(())
+}

@@ -736,7 +736,7 @@ CREATE TYPE presence_kind AS ENUM ('viewing','composing');
 CREATE TABLE team_settings (
   singleton             boolean PRIMARY KEY DEFAULT true CHECK (singleton),
   responses_source_lang text NOT NULL DEFAULT 'fr',  -- langue proposée pour l'original des nouvelles réponses
-  responses_unknown_lang text NOT NULL DEFAULT 'en'  -- migration 0164 : proposée si la langue de la demande est inconnue
+  responses_unknown_lang text NOT NULL DEFAULT 'en'  -- migration 0164 : proposée si la langue de la demande est inconnue, et langue de l'email dans ce cas (0167)
 );
 
 -- État : Existe (migration 0110, P2-T8a, `store::service_settings`). Réglages changés depuis l'application : une ligne unique,
@@ -871,6 +871,7 @@ CREATE TABLE outbox (
   recipient        text CHECK (recipient IS NULL OR (length(recipient) <= 254 AND recipient ~ '^[^@[:space:][:cntrl:]<>]+@[^@[:space:][:cntrl:]<>]+$')),
   signatures       text[],                        -- (0120) signatures fr, ar, en figées à la mise en file d'un send_email ; ne changent plus
   tool_name        text,                          -- (0154) nom de l'outil figé avec elles ; NULL : celui d'origine
+  language         text CHECK (language ~ '^[a-z]{2,3}$'),  -- (0167) langue de l'email, figée avec elles : celle de la demande, sinon `team_settings.responses_unknown_lang` ; NULL : ligne d'avant ou autre genre
                    -- 0026 (G4) : destinataire figé à la mise en file (adresse du contact à cet instant), recopié par un renvoi ; NULL seulement pour les lignes d'avant 0026 et les autres genres (l'envoi retombe alors sur recipient::primary ; repli à retirer une version plus tard). Déclencheur outbox_frozen_columns : genre, message_id et recipient ne changent plus une fois écrits, et recipient ne revient jamais à NULL. Donnée personnelle
   lease_until      timestamptz,                   -- 0024 : bail d'envoi, posé à la réservation, retiré quand une issue est inscrite ; échu sans issue = fin en unknown_result, jamais de renvoi automatique
   created_at       timestamptz NOT NULL DEFAULT now()

@@ -684,7 +684,7 @@ pub(crate) async fn write_change(
     }
     write_tags(tx, &id, decided.events()).await?;
     insert_events(tx, &id, decided.events(), actor, change.now).await?;
-    insert_outbox(tx, change.outbox).await?;
+    insert_outbox(tx, &id, change.outbox).await?;
     // La notification ne part qu'au COMMIT ; l'audit vient en dernier, pour tenir le verrou de chaîne le moins longtemps.
     notify(tx, &id).await?;
     if let Some(entry) = change.audit {
@@ -693,20 +693,25 @@ pub(crate) async fn write_change(
     Ok(Committed { version: next.version(), events: decided.events().to_vec() })
 }
 
-/// Effets externes de la transaction en cours, exécutés après le COMMIT.
-pub(crate) async fn insert_outbox(tx: &mut PgConnection, items: &[OutboxItem]) -> Result<(), RepoError> {
+/// Effets externes de la transaction en cours sur la conversation `id` (texte d'UUID), exécutés après le COMMIT. Une réponse fige
+/// ici la signature, le nom de l'outil et la langue de son email : celle de la demande, sinon celle réglée (P1-T22n).
+pub(crate) async fn insert_outbox(tx: &mut PgConnection, id: &str, items: &[OutboxItem]) -> Result<(), RepoError> {
     for item in items {
         sqlx::query(
-            "INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, signatures, tool_name)
+            "INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, signatures, tool_name, language)
              VALUES ($1::outbox_kind, $2, $3::jsonb, $4::uuid, $5, CASE WHEN $1::outbox_kind = 'send_email' THEN
                      (SELECT ARRAY[signature_fr, signature_ar, signature_en]::text[] FROM service_settings) END,
-                     CASE WHEN $1::outbox_kind = 'send_email' THEN (SELECT tool_name FROM service_settings) END)",
+                     CASE WHEN $1::outbox_kind = 'send_email' THEN (SELECT tool_name FROM service_settings) END,
+                     CASE WHEN $1::outbox_kind = 'send_email' THEN
+                     (SELECT coalesce(c.language, t.responses_unknown_lang) FROM conversations c, team_settings t
+                      WHERE c.id = $6::uuid) END)",
         )
         .bind(item.kind.as_str())
         .bind(&item.idempotency_key)
         .bind(item.payload.to_string())
         .bind(item.message_id.map(|m| m.to_string()))
         .bind(item.recipient.as_deref())
+        .bind(id)
         .execute(&mut *tx)
         .await?;
     }

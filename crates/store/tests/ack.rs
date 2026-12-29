@@ -561,3 +561,16 @@ async fn ac_p2_t38_acks_use_the_send_login() -> R<()> {
     assert_eq!(login, ("support@example.org", "apikey", "mailbox-send"));
     Ok(())
 }
+
+/// P1-T22n : l'accusé d'une demande sans langue connue prend la langue réglée, celle du moment de l'envoi.
+#[tokio::test]
+async fn ac_p1_t22_ack_of_an_unknown_language_follows_the_setting() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = seed(&pool).await?;
+    queued(&pool, &app).await?;
+    sqlx::query("UPDATE conversations SET language = NULL").execute(&pool).await?;
+    sqlx::query("UPDATE team_settings SET responses_unknown_lang = 'es'").execute(&pool).await?;
+    let claimed = ack::claim(&app, &cap(), at(T0)?).await?.ok_or("aucun accusé réservé")?;
+    assert_eq!(claimed.language.as_deref(), Some("es"));
+    Ok(())
+}

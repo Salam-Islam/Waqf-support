@@ -509,6 +509,7 @@ pub struct SendContext {
     pub conversation_id: String,
     pub number: u64,
     pub subject: String,
+    /// Langue figée à la mise en file (`outbox.language`) ; pour une ligne d'avant, celle de la demande.
     pub language: Option<String>,
     pub body: String,
     pub agent_name: String,
@@ -600,7 +601,7 @@ fn quoted(citable: bool, new_text: Option<String>, body_text: String) -> Option<
     citable.then(|| new_text.unwrap_or(body_text))
 }
 
-/// Ce que l'aperçu d'une réponse (P1-T19c2) lit de la conversation : sa langue et le texte qui serait cité.
+/// Ce que l'aperçu d'une réponse (P1-T19c2) lit de la conversation : la langue que la mise en file figera et le texte qui serait cité.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreviewContext {
     pub language: Option<String>,
@@ -613,10 +614,12 @@ pub async fn preview_context(
     conversation: &ConversationId,
 ) -> Result<Option<PreviewContext>, RepoError> {
     let id = conversation.to_string();
-    let language: Option<Option<String>> = sqlx::query_scalar("SELECT language FROM conversations WHERE id = $1::uuid")
-        .bind(&id)
-        .fetch_optional(&mut *conn)
-        .await?;
+    let language: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT coalesce(c.language, t.responses_unknown_lang) FROM conversations c, team_settings t WHERE c.id = $1::uuid",
+    )
+    .bind(&id)
+    .fetch_optional(&mut *conn)
+    .await?;
     let Some(language) = language else { return Ok(None) };
     let (rfc_id, _, new_text, body_text, citable, _) = last_inbound(conn, &id, None).await?.unwrap_or_default();
     Ok(Some(PreviewContext { language, quoted: quoted(citable && rfc_id.is_some(), new_text, body_text) }))
@@ -639,7 +642,8 @@ async fn context_of(
     delivery: &[&str],
 ) -> Result<Option<SendContext>, RepoError> {
     let row: Option<ContextRow> = sqlx::query_as(
-        "SELECT c.id::text, c.number, c.subject, c.language, m.body_text, a.display_name,
+        "SELECT c.id::text, c.number, c.subject,
+                coalesce((SELECT o.language FROM outbox o WHERE o.id = $2::uuid), c.language), m.body_text, a.display_name,
                 b.address::text, b.reply_domain, b.smtp_host, b.smtp_port,
                 coalesce(b.smtp_user, b.address::text), coalesce(b.smtp_secret_ref, b.secret_ref), b.plus_addressing,
                 (SELECT o.recipient FROM outbox o WHERE o.id = $2::uuid),
