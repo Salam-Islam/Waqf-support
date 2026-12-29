@@ -152,9 +152,9 @@ where
     // Refus temporaire (4xx) d'un avis de demande : il attend comme pendant une panne, le barème continue à son dernier
     // délai (P2-T40a, AC-NOTIF-7) ; seul son âge le borne. Les autres annonces gardent leurs cinq tentatives.
     if matches!(failure, SendFailure::Transient { .. }) && Notice::FOR_AGENT.contains(&claimed.notice) {
-        let tries = claimed.attempts.min(limits::OUTBOX_MAX_ATTEMPTS - 1);
-        let delay = failure.retry_after(tries).unwrap_or_default();
-        notices::release(pool, &cap, &claimed, &failure.error_code(), delay, Some(tries), now).await?;
+        // `release` borne le compte rendu : la tentative suivante a toujours un délai.
+        let delay = failure.retry_after(claimed.attempts).unwrap_or_default();
+        notices::release(pool, &cap, &claimed, &failure.error_code(), delay, Some(claimed.attempts), now).await?;
         return Ok(Outcome::Retry);
     }
     let retry = failure.retry_after(claimed.attempts);
