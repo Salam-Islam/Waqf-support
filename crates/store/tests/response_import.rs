@@ -184,6 +184,16 @@ async fn ac_p4_t3_responses_refused_by_name() -> R {
         report.to_string(),
         "refusé : réponse m-2 : la bibliothèque est pleine\n1 repris, 0 déjà là, 1 refusé(s)"
     );
+    // Compte en cours de modification ailleurs : on le dit, rien n'est repris.
+    let mut held = pool.begin().await?;
+    sqlx::query("SELECT 1 FROM agents FOR UPDATE").execute(&mut *held).await?;
+    assert_eq!(desk.import(SAMPLE).await?, (Report::default(), Err(ResponsesError::Busy)));
+    // Une erreur de la base garde son code, pour le journal.
+    sqlx::query("SET statement_timeout = '100ms'").execute(&mut *desk.conn).await?;
+    let cut = Err(ResponsesError::Database { code: Some("57014".to_owned()) });
+    assert_eq!(desk.import(SAMPLE).await?, (Report::default(), cut));
+    sqlx::query("RESET statement_timeout").execute(&mut *desk.conn).await?;
+    held.rollback().await?;
     sqlx::query("UPDATE agents SET role = 'viewer'").execute(&pool).await?;
     assert_eq!(desk.import(SAMPLE).await?, (Report::default(), Err(ResponsesError::Denied)));
     let bad = sqlx::query("UPDATE responses SET import_key = '.a' WHERE import_key = 'm-1'").execute(&pool).await;

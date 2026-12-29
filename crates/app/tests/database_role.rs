@@ -225,6 +225,13 @@ async fn ac_p4_t3_responses_import_command() -> TestResult {
     fs::write(root.join("responses.json"), r#"{"format": 1, "responses": [{}]}"#)?;
     let (done, journal) = run(&from(&root)?)?;
     assert!(!done && journal.contains("0 repris, 0 déjà là, 1 refusé(s)"), "{journal}");
+    // Arrêt sans aucun refus à montrer : un échec quand même.
+    sqlx::query("UPDATE agents SET role = 'viewer'").execute(&pool).await?;
+    let (done, journal) = run(&from(&sample)?)?;
+    assert!(
+        !done && journal.contains("import arrêté") && journal.contains("0 repris, 0 déjà là, 0 refusé"),
+        "{journal}"
+    );
     fs::remove_dir_all(&root)?;
     Ok(())
 }
