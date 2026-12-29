@@ -201,6 +201,26 @@ async fn ac_p2_t8b_erasure_drafts() -> TestResult {
     Ok(())
 }
 
+/// Ligne ajoutée à la liste par P6-T5b2 : les brouillons de l'IA de ses demandes, et ceux qui répondent à son message dans la
+/// demande d'un autre ; rien de neuf ensuite.
+#[tokio::test]
+async fn ac_p6_t5_erasure_takes_the_ai_drafts() -> TestResult {
+    let (pool, _db) = seeded_and_erased().await?;
+    assert_eq!(texts(&pool, "SELECT body FROM ai_drafts").await?, ["karim-ia"]);
+    assert_eq!(texts(&pool, "SELECT right(id::text, 3) FROM ai_runs").await?, ["503"], "la trace part aussi");
+    let mut conn = pool.acquire().await?;
+    let hers = "INSERT INTO ai_runs (conversation_id, message_id, requested_by, requested_at, lang)
+                SELECT conversation_id, id, '0190a8f0-0000-7000-8000-0000000000a1', now(), 'fr' FROM messages
+                WHERE id = '0190a8f0-0000-7000-8000-0000000002e1'";
+    let elsewhere = "INSERT INTO ai_runs (conversation_id, message_id, requested_by, requested_at, lang)
+                SELECT conversation_id, id, '0190a8f0-0000-7000-8000-0000000000a1', now(), 'fr' FROM messages
+                WHERE id = '0190a8f0-0000-7000-8000-0000000002e8'";
+    for late in [hers, elsewhere] {
+        assert_eq!(as_role(&mut conn, "app_rw", late).await?.as_deref(), Some("55000"), "{late}");
+    }
+    Ok(())
+}
+
 /// AC-BOT-23, ligne ajoutée à la liste par P5-T15d : les réponses qu'elle a données au bot, et elles seules ; l'application ne
 /// supprime pas celles d'un contact en service, et n'en ajoute plus à une demande effacée.
 #[tokio::test]
@@ -353,7 +373,7 @@ async fn ac_p2_t8b_erasure_planned_tables_absent() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     let present = texts(
         &pool,
-        "SELECT name FROM unnest(ARRAY['ai_runs', 'ai_feedback', 'kb_feedback']) AS name
+        "SELECT name FROM unnest(ARRAY['ai_feedback', 'kb_feedback']) AS name
          WHERE to_regclass('public.' || name) IS NOT NULL",
     )
     .await?;

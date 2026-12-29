@@ -318,7 +318,8 @@ que la fin de la question n'a pas été lue par le modèle.
   0,381 pour ce modèle seul (arXiv 2606.18372, anglais) ; les noms restent faibles pour tous les outils sur 25 langues (arXiv 2606.19881).
   Aucun de ces travaux ne porte sur des emails de support en français ou en arabe : seule notre mesure décidera. Aucun outil ne garantit
   de tout trouver : le texte masqué reste une donnée personnelle.
-- `ai_runs` ne stocke que la sortie masquée et des identifiants, jamais le prompt complet.
+- `ai_runs` ne garde aucun texte : des identifiants, le coût et l'issue, 12 mois. Le brouillon proposé, valeurs du contact remises, est dans `ai_drafts`,
+  gardé et effacé comme un brouillon d'agent (30 jours). Ni le prompt, ni le message masqué, ni la correspondance des repères ne sont gardés.
 
 ## 6. Défense contre l'injection de prompt
 - Signes invisibles, de direction et caractères d'étiquette retirés de la question avant le masquage (`ai::context`, P6-T2a) : une
