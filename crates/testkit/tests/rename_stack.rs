@@ -286,49 +286,60 @@ fn ac_p2_t50_rename_failure_restores_the_stack_in_service() -> TestResult {
 
 /// Coupure (`kill -9`) juste avant la commande numéro N du script, pour chaque N, au passage comme au retour ; la même
 /// commande relancée finit toujours, et l'autre ne laisse jamais le site arrêté.
+/// Quatre parts, lancées en même temps : 236 coupures l'une après l'autre prenaient 40 s.
 #[test]
 fn ac_p2_t50_rename_resumes_after_a_power_cut() -> TestResult {
-    for back in [false, true] {
-        let args: &[&str] = if back { &["--back"] } else { &[] };
-        let mut cuts = 0;
-        for step in 1.. {
-            let sandbox = Sandbox::new(&format!("coupure-{back}"))?;
-            if back {
-                assert!(sandbox.run(&[], &[])?.status.success());
-            }
-            // Lu par bash avant le script : le compteur ne vaut que pour lui, pas pour les outils simulés.
-            let trap = sandbox.0.join("coupure.sh");
-            fs::write(
-                &trap,
-                "case \"$0\" in */rename-stack.sh) set -T; n=0; trap '((BASHPID != $$ || ++n != CUT)) || kill -9 $$' DEBUG;; esac\n",
-            )?;
-            let env = [("BASH_ENV", trap.to_string_lossy().into_owned()), ("CUT", step.to_string())];
-            let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
-            if sandbox.run(args, &env)?.status.success() {
-                break;
-            }
-            cuts += 1;
-            let case = format!("retour={back} coupure={step}");
-            // Une fois sur deux, l'autre commande d'abord : elle peut refuser, jamais laisser deux piles.
-            if step % 2 == 0 {
-                let other: &[&str] = if back { &[] } else { &["--back"] };
-                let done = sandbox.run(other, &[])?.status.success();
-                assert!(!sandbox.calls().contains("CONFLIT"), "{case}");
-                if done {
-                    sandbox.assert_only(if back { AFTER } else { BEFORE }, &case);
-                }
-            }
-            let out = sandbox.run(args, &[])?;
-            if out.status.success() {
-                if back { sandbox.assert_before(&case)? } else { sandbox.assert_after(&case)? }
-            } else {
-                // Le retour était déjà fini : il le dit, et la pile d'avant est en service.
-                assert!(back && text(&out).contains("déjà aux noms d'avant"), "{case} : {}", text(&out));
-                sandbox.assert_before(&case)?;
+    let parts = [(false, 1), (false, 2), (true, 1), (true, 2)];
+    std::thread::scope(|scope| {
+        let running =
+            parts.map(|(back, first)| scope.spawn(move || cut_every_step(back, first).map_err(|e| e.to_string())));
+        for part in running {
+            part.join().map_err(|_| "une part a paniqué")??;
+        }
+        Ok(())
+    })
+}
+
+fn cut_every_step(back: bool, first: usize) -> TestResult {
+    let args: &[&str] = if back { &["--back"] } else { &[] };
+    let mut cuts = 0;
+    for step in (first..).step_by(2) {
+        let sandbox = Sandbox::new(&format!("coupure-{back}-{first}"))?;
+        if back {
+            assert!(sandbox.run(&[], &[])?.status.success());
+        }
+        // Lu par bash avant le script : le compteur ne vaut que pour lui, pas pour les outils simulés.
+        let trap = sandbox.0.join("coupure.sh");
+        fs::write(
+            &trap,
+            "case \"$0\" in */rename-stack.sh) set -T; n=0; trap '((BASHPID != $$ || ++n != CUT)) || kill -9 $$' DEBUG;; esac\n",
+        )?;
+        let env = [("BASH_ENV", trap.to_string_lossy().into_owned()), ("CUT", step.to_string())];
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        if sandbox.run(args, &env)?.status.success() {
+            break;
+        }
+        cuts += 1;
+        let case = format!("retour={back} coupure={step}");
+        // Une fois sur deux, l'autre commande d'abord : elle peut refuser, jamais laisser deux piles.
+        if step % 2 == 0 {
+            let other: &[&str] = if back { &[] } else { &["--back"] };
+            let done = sandbox.run(other, &[])?.status.success();
+            assert!(!sandbox.calls().contains("CONFLIT"), "{case}");
+            if done {
+                sandbox.assert_only(if back { AFTER } else { BEFORE }, &case);
             }
         }
-        assert!(cuts > 50, "retour={back} : {cuts} coupures seulement");
+        let out = sandbox.run(args, &[])?;
+        if out.status.success() {
+            if back { sandbox.assert_before(&case)? } else { sandbox.assert_after(&case)? }
+        } else {
+            // Le retour était déjà fini : il le dit, et la pile d'avant est en service.
+            assert!(back && text(&out).contains("déjà aux noms d'avant"), "{case} : {}", text(&out));
+            sandbox.assert_before(&case)?;
+        }
     }
+    assert!(cuts > 25, "retour={back} : {cuts} coupures seulement");
     Ok(())
 }
 
