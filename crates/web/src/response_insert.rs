@@ -20,6 +20,7 @@ use store::tags::{CatalogueTag, TagState};
 
 use crate::conversation_page::{LANGUAGES, tag_label};
 use crate::i18n::Tr;
+use crate::triage::spoken_pause;
 
 use crate::responses_page::{Rights, internal};
 use crate::{AppState, no_store};
@@ -55,15 +56,12 @@ fn queued_actions(
         };
         Some(field("macro_assign", value, label))
     });
-    let status = actions.status().zip(status).and_then(|(what, value)| {
+    let status = actions.status().zip(status).map(|(what, value)| {
         let label = match what {
             MacroStatus::Resolve => tr.msg("action-resolve"),
-            MacroStatus::Snooze { secs } => {
-                let key = crate::triage::SNOOZE_CHOICES.iter().find(|c| c.1 == secs)?.2;
-                format!("{} {}", tr.msg("snooze-for"), tr.msg(key))
-            }
+            MacroStatus::Snooze(pause) => format!("{} {}", tr.msg("snooze-for"), spoken_pause(tr, pause)),
         };
-        Some(field("macro_status", value, label))
+        field("macro_status", value, label)
     });
     tags.chain(assign).chain(status).collect()
 }

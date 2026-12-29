@@ -25,6 +25,7 @@ use crate::admin_settings::{internal, label};
 use crate::bot_page::{Source, today};
 use crate::inbox::Nav;
 use crate::session::Signed;
+use crate::triage::spoken_pause;
 use crate::{AppState, HelpCenter, assets, i18n, render, with_nav};
 
 /// Un réglage : son nom, son état, et où il se change. `None` : sur le serveur.
@@ -156,6 +157,8 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
     };
     let first = Everyday::FIELDS.iter().zip(live.everyday().values()).find(|(f, _)| f.name == "sla_normal_first_hours");
     let target = first.map(|(field, value)| tr.with("hub-target", spoken(tr, field, value))).unwrap_or_default();
+    let pauses: Vec<_> = live.pauses.choices().into_iter().map(|pause| spoken_pause(tr, pause)).collect();
+    let pauses = pauses.join(" · ");
     let policy = if known.policy { "hub-online" } else { "hub-offline" };
     let routing = if known.routing == Routing::On { "hub-routing-on" } else { "hub-routing-off" };
     // Un fait daté, pas une tâche : cette page n'a pas de geste « vu ».
@@ -206,6 +209,7 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
                 link(everyday, "/admin/settings#objectifs", "hub-targets", target),
                 duration("sla_soon_hours"),
                 duration("auto_resolve_hours"),
+                link(everyday, "/admin/settings#pauses", "settings-pauses", pauses),
                 link(can_manage_tags(principal).is_ok(), "/admin/tags", "admin-tags-title", active(known.tags)),
                 link(everyday, "/admin/catalogue", "catalogue-title", active(known.catalogue)),
                 link(everyday, "/admin/ai", "ai-title", tr.msg(read.ai)),

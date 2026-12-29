@@ -306,7 +306,7 @@ email-preview-short = Aperçu
 email-preview-note = Voici l'email que recevra le contact. Rien n'est envoyé tant que vous n'avez pas choisi « Envoyer ».
 email-preview-failed = L'aperçu n'a pas pu être préparé. Rechargez la page, puis réessayez : votre texte reste dans le champ tant que la page est ouverte, copiez-le avant de recharger.
 email-preview-gone = Cet aperçu n'est plus disponible. Fermez-le, puis demandez-le de nouveau.
-shortcut-snooze = Mettre la demande en pause un jour, ou la reprendre
+shortcut-snooze = Mettre la demande en pause (durée habituelle), ou la reprendre
 shortcut-priority = Choisir la priorité
 shortcut-palette = Rechercher une action
 cancel-hint = possible pendant quelques secondes après l'envoi
@@ -449,12 +449,19 @@ done-next = Demande suivante
 resolve-unanswered = Personne n'a encore répondu à cette demande.
 resolve-anyway = Résoudre sans répondre
 snooze-for = Mettre en pause pendant
-palette-snooze = Mettre en pause un jour
-snooze-1h = 1 heure
-snooze-4h = 4 heures
-snooze-1d = 1 jour
-snooze-3d = 3 jours
-snooze-7d = 1 semaine
+palette-snooze = Mettre en pause (durée habituelle)
+pause-hours = { $v ->
+    [one] { $v } heure
+   *[other] { $v } heures
+}
+pause-days = { $v ->
+    [one] { $v } jour
+   *[other] { $v } jours
+}
+pause-weeks = { $v ->
+    [one] { $v } semaine
+   *[other] { $v } semaines
+}
 responses-title = Réponses
 responses-languages = Langues
 responses-archived = Archivée
@@ -1358,6 +1365,13 @@ setting-sla_soon_hours = Marquer une demande « Bientôt en retard » avant l'é
 setting-article_review_days = Relire un article en ligne au bout de (jours)
 setting-answer_review_days = Relire une réponse type citée par le bot au bout de (jours)
 setting-translation_late_days = Signaler une traduction du bot en retard depuis plus de (jours)
+settings-pauses = Durées de pause
+settings-pauses-help = « Mettre en pause » propose ces durées, de la plus courte à la plus longue. En heures : 24 pour un jour, 168 pour une semaine. Champ vide : la durée n'est pas proposée. Une réponse type garde la durée qu'elle porte déjà.
+setting-pause_usual_hours = Pause habituelle, celle de la touche Z (heures)
+setting-pause_2_hours = Deuxième durée (heures)
+setting-pause_3_hours = Troisième durée (heures)
+setting-pause_4_hours = Quatrième durée (heures)
+setting-pause_5_hours = Cinquième durée (heures)
 settings-signature = Signature des réponses
 settings-signature-help = Affichée sous le nom de l'agent, à la place du nom de l'outil. Texte simple, 4 lignes et 300 caractères au plus. Champ vide : le nom de l'outil. Les autres langues prennent l'anglais. Les réponses déjà envoyées ou en attente gardent leur signature.
 settings-signature-save = Enregistrer la signature
@@ -1596,6 +1610,15 @@ audit-v-auto_close_hours = fermeture automatique (heures)
 audit-v-reply_cancel_secs = délai pour annuler un envoi (secondes)
 audit-v-raw_days = conservation des emails d'origine (jours)
 audit-v-sent_file_days = conservation des fichiers envoyés (jours)
+audit-v-sla_soon_hours = « Bientôt en retard » avant l'échéance (heures)
+audit-v-article_review_days = relecture des articles (jours)
+audit-v-answer_review_days = relecture des réponses types citées par le bot (jours)
+audit-v-translation_late_days = traduction du bot en retard (jours)
+audit-v-pause_usual_hours = pause habituelle (heures)
+audit-v-pause_2_hours = deuxième durée de pause (heures)
+audit-v-pause_3_hours = troisième durée de pause (heures)
+audit-v-pause_4_hours = quatrième durée de pause (heures)
+audit-v-pause_5_hours = cinquième durée de pause (heures)
 audit-v-help_center = centre d'aide
 audit-v-contact_form = formulaire de contact
 audit-v-mail_sending = envoi des emails

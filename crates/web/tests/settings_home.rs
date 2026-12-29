@@ -134,6 +134,7 @@ async fn ac_p2_t36_every_setting_reachable() -> R {
             if field.name.starts_with("sla_") && field.name != "sla_soon_hours" { "objectifs" } else { field.name };
         assert!(links.contains(&format!("/admin/settings#{place}")), "{} : {links:?}", field.name);
     }
+    assert!(links.contains("/admin/settings#pauses"), "durées de pause : {links:?}");
     assert!(links.contains("/admin/settings#bot"), "protections du bot : {links:?}");
     for link in &links {
         let (page, place) = link.split_once('#').map_or((link.as_str(), None), |(page, place)| (page, Some(place)));

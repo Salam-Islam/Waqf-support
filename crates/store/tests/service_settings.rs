@@ -789,6 +789,51 @@ async fn ac_p2_t40_reminders_saved_stale_and_audited() -> R {
     Ok(())
 }
 
+/// P2-T40a : comme les rappels, pour les durées de pause.
+#[tokio::test]
+async fn ac_p2_t40_pauses_saved_stale_and_audited() -> R {
+    use domain::pause::Pauses;
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    let live = Live::new(ServiceSettings::default());
+    let mut conn = pool.acquire().await?;
+    let read = live.reload(&pool).await?;
+    let same = Pauses::default();
+    assert_eq!((read.settings.pauses, read.pauses_version), (same, 0));
+    let cap = everyday_cap()?;
+    assert_eq!(service_settings::save_pauses(&mut conn, &cap, &live, same, 0).await?, Saved::Unchanged);
+    let new = Pauses::from_values([48, 2, 0, 72, 336])?;
+    let stale = service_settings::save_pauses(&mut conn, &cap, &live, new, 1).await;
+    assert!(matches!(stale, Err(SaveError::Stale)), "{stale:?}");
+    assert_eq!(service_settings::save_pauses(&mut conn, &cap, &live, new, 0).await?, Saved::Changed);
+    live.publish(read);
+    assert_eq!(live.get().pauses, new, "servi tout de suite, et une lecture finie après ne l'annule pas");
+    let line = |name: &str, from, to| (name.to_owned(), from, to, OWNER.to_owned());
+    let lines = [
+        line("pause_usual_hours", 24, 48),
+        line("pause_2_hours", 1, 2),
+        line("pause_3_hours", 4, 0),
+        line("pause_5_hours", 168, 336),
+    ];
+    assert_eq!(logged(&pool).await?, lines);
+    let read = Live::new(ServiceSettings::default()).reload(&pool).await?;
+    assert_eq!((read.settings.pauses, read.versions, read.reminders_version, read.pauses_version), (new, (0, 0), 0, 1));
+
+    let columns = ["pause_usual_hours", "pause_2_hours", "pause_3_hours", "pause_4_hours", "pause_5_hours"];
+    for ((i, field), column) in Pauses::FIELDS.iter().enumerate().zip(columns) {
+        assert_eq!(field.name, column);
+        for value in [0, 1, field.max, field.max + 1] {
+            let mut values = same.values();
+            values[i] = value;
+            let mut sql = sqlx::QueryBuilder::new("UPDATE service_settings SET ");
+            sql.push(column).push(" = ").push_bind(i32::try_from(value)?);
+            let kept = sql.build().execute(&pool).await.is_ok();
+            assert_eq!(kept, Pauses::from_values(values).is_ok(), "{column} {value}");
+        }
+    }
+    Ok(())
+}
+
 /// P6-T5b2d : les réglages de l'IA s'enregistrent avec la clé d'un propriétaire, une ligne au journal par réglage changé ;
 /// l'allumer ou l'éteindre date la politique de confidentialité, changer une limite non.
 #[tokio::test]

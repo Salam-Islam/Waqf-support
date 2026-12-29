@@ -201,7 +201,7 @@
 <select name="status">
 <option value="">{{ tr.msg("macro-actions-none") }}</option>
 {%- for (value, label, chosen) in m.status %}
-<option value="{{ value }}"{% if chosen %} selected{% endif %}>{% if value == "resolve" %}{{ tr.msg(label) }}{% else %}{{ tr.msg("snooze-for") }} {{ tr.msg(label) }}{% endif %}</option>
+<option value="{{ value }}"{% if chosen %} selected{% endif %}>{{ label }}</option>
 {%- endfor %}
 </select></label>
 <p><button class="btn-2">{{ tr.msg("macro-actions-save") }}</button></p>

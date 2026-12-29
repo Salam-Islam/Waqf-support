@@ -8,10 +8,9 @@
 //! Une réponse partie dont la ligne n'a pas été prise (travailleur arrêté, envoi confirmé par « Envoyés ») est reprise par
 //! `catch_up`. Une assignation faite, ou une étiquette retirée, depuis la mise en file n'est pas défaite.
 
-use std::time::Duration;
-
 use domain::conversation::DomainError;
 use domain::decide::{Command, State, decide};
+use domain::pause::Pause;
 use domain::response_actions::{MacroAssign, MacroStatus};
 use domain::{ConversationId, MessageId, Timestamp};
 use sqlx::PgPool;
@@ -65,7 +64,7 @@ pub async fn apply(pool: &PgPool, message: &str, now: Timestamp) -> Result<(), R
     }
     match actions.status() {
         Some(MacroStatus::Resolve) => commands.push(Kind::Resolve),
-        Some(MacroStatus::Snooze { secs }) => commands.push(Kind::Snooze(secs)),
+        Some(MacroStatus::Snooze(pause)) => commands.push(Kind::Snooze(pause)),
         None => {}
     }
     let repo = PgRepo::new(pool.clone());
@@ -81,7 +80,7 @@ pub async fn apply(pool: &PgPool, message: &str, now: Timestamp) -> Result<(), R
                 Kind::Tag(tag) => Command::Tag { cap, tag },
                 Kind::Assign(agent) => Command::Assign { cap, agent },
                 Kind::Resolve => Command::Resolve { cap },
-                Kind::Snooze(secs) => match now.checked_add(Duration::from_secs(secs)) {
+                Kind::Snooze(pause) => match now.checked_add(pause.duration()) {
                     Ok(until) => Command::Snooze { cap, until },
                     Err(_) => break,
                 },
@@ -106,7 +105,7 @@ enum Kind {
     Tag(domain::TagId),
     Assign(domain::AgentId),
     Resolve,
-    Snooze(u64),
+    Snooze(Pause),
 }
 
 /// Une commande sur la version courante ; refusée sans effet (déjà fait, transition impossible, étiquette ou agent
