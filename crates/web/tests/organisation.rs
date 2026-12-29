@@ -281,7 +281,7 @@ async fn ac_p2_t34_policy_states_the_periods_in_force() -> R {
     // P2-T40b : la page suit les durées réglées, pas une constante.
     sqlx::query(
         "UPDATE service_settings SET received_file_days = 120, bot_list_email_months = 6, bot_list_settled_months = 7,
-           article_feedback_days = 45",
+           article_feedback_days = 45, auto_close_hours = 0, raw_days = 0, sent_file_days = 0",
     )
     .execute(&pool)
     .await?;
