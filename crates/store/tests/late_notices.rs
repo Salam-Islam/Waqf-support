@@ -158,6 +158,8 @@ async fn ac_p2_t40_late_notices_leave_in_one_email() -> R {
     for number in [mine, resolved, closed] {
         queue(&pool, Notice::Assigned, AGENT, *number, written).await?;
     }
+    // Une réponse partie après l'échec : l'agent a déjà réglé la chose.
+    reply(&pool, *resent, "failed").await?;
     for number in [soon, answered] {
         queue(&pool, Notice::SlaWarning, AGENT, *number, written).await?;
     }
@@ -212,8 +214,8 @@ async fn ac_p2_t40_notice_is_late_after_two_days() -> R {
     Ok(())
 }
 
-/// Un résumé retenu par la panne n'en laisse pas un autre se mettre derrière lui ; parti en retard, il ne cite que ce qui
-/// sert encore, et ne part pas s'il ne reste rien.
+/// Un résumé retenu par la panne est refondu avec les avis arrivés depuis, jamais suivi d'un autre ; parti en retard, il ne
+/// cite que ce qui sert encore, et ne part pas s'il ne reste rien.
 #[tokio::test]
 async fn ac_p2_t40_one_digest_waits_at_a_time_and_stays_true() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -227,8 +229,11 @@ async fn ac_p2_t40_one_digest_waits_at_a_time_and_stays_true() -> R {
         queue(&pool, Notice::Mentioned, AGENT, *number, utc).await?;
     }
     assert!(notices::gather(&app, &cap, at(&pool, "2026-12-02 08:00:00").await?).await?);
-    for later in ["2026-12-03 08:00:00", "2026-12-09 08:00:00"] {
-        assert!(!notices::gather(&app, &cap, at(&pool, later).await?).await?, "{later}");
+    for (later, merged) in
+        [("2026-12-02 12:01:00", true), ("2026-12-03 08:00:00", false), ("2026-12-09 08:00:00", false)]
+    {
+        assert_eq!(notices::gather(&app, &cap, at(&pool, later).await?).await?, merged, "{later}");
+        assert_eq!(waiting(&pool).await?, 1, "{later}");
     }
     sqlx::query("UPDATE conversations SET assignee_id = $2::uuid WHERE number = $1")
         .bind(one)
@@ -241,10 +246,8 @@ async fn ac_p2_t40_one_digest_waits_at_a_time_and_stays_true() -> R {
         .await?;
     let sent = pass(&app, "2026-12-09 09:00:00").await?;
     let listed: Vec<_> = sent.iter().map(|c| c.digest.clone()).collect();
-    assert_eq!(listed, [Digest { mentioned: vec![*one], assigned: vec![*two], failed: vec![], more: false }]);
-    let next = pass(&app, "2026-12-09 09:01:00").await?;
-    let listed: Vec<_> = next.iter().map(|c| c.digest.clone()).collect();
-    assert_eq!(listed, [Digest { mentioned: vec![*three], assigned: vec![*three], failed: vec![], more: false }]);
+    let digest = Digest { mentioned: vec![*one, *three], assigned: vec![*two, *three], failed: vec![], more: false };
+    assert_eq!(listed, [digest]);
 
     queue(&pool, Notice::Assigned, AGENT, *three, "2026-12-10 07:00:00").await?;
     let now = at(&pool, "2026-12-10 08:00:00").await?;
@@ -252,6 +255,98 @@ async fn ac_p2_t40_one_digest_waits_at_a_time_and_stays_true() -> R {
     run(&pool, "UPDATE conversations SET status = 'resolved', status_by_kind = 'system'").await?;
     assert_eq!(notices::claim(&app, &cap, now).await?, None);
     assert_eq!(notices::sweep(&app, &cap, now).await?, Swept { outdated: 1, ..Swept::default() });
+    Ok(())
+}
+
+/// Un passage par heure pendant dix jours de panne, des avis de toutes sortes jusqu'au bout : au retour, un seul email.
+#[tokio::test]
+async fn ac_p2_t40_ten_days_of_outage_end_in_one_email() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = fixture(&pool, 5).await?;
+    let all = numbers(&pool).await?;
+    let [first, middle, last, soon, failed] = all.as_slice() else { return Err("cinq demandes".into()) };
+    let cap = testkit::send_worker_capability();
+    reply(&pool, *failed, "failed").await?;
+    for (number, notice, utc) in [
+        (first, Notice::Assigned, "2026-12-01 12:00:00"),
+        (soon, Notice::SlaWarning, "2026-12-01 12:00:00"),
+        (middle, Notice::Mentioned, "2026-12-08 12:00:00"),
+        (last, Notice::Assigned, "2026-12-11 11:00:00"),
+        (failed, Notice::ReplyFailed, "2026-12-11 11:30:00"),
+    ] {
+        queue(&pool, notice, AGENT, *number, utc).await?;
+        let now = at(&pool, utc).await?;
+        notices::sweep(&app, &cap, now).await?;
+        while notices::gather(&app, &cap, now).await? {}
+        if utc > "2026-12-04" {
+            assert_eq!(waiting(&pool).await?, 1, "{utc}");
+        }
+    }
+    // Tant que le résumé attend, un avis arrivé entre-temps ne part pas seul devant lui.
+    queue(&pool, Notice::Mentioned, AGENT, *last, "2026-12-11 11:59:00").await?;
+    let now = at(&pool, "2026-12-11 12:00:00").await?;
+    let claimed = notices::claim(&app, &cap, now).await?.ok_or("le résumé")?;
+    assert_eq!(claimed.notice, Notice::Digest);
+    assert_eq!(notices::claim(&app, &cap, now).await?, None);
+    assert!(!notices::gather(&app, &cap, now).await?, "un résumé en cours d'envoi n'est pas repris");
+    assert!(notices::release(&app, &cap, &claimed, "network", std::time::Duration::from_secs(60), None, now).await?);
+    // Répondue juste avant l'envoi : le délai proche n'est plus cité, même réuni depuis longtemps.
+    let before = pass_digest(&app, &pool, "2026-12-11 12:01:00", None).await?;
+    assert_eq!(before.assigned, [*first, *last, *soon]);
+    let after = pass_digest(&app, &pool, "2026-12-11 12:01:00", Some(*soon)).await?;
+    let digest =
+        Digest { mentioned: vec![*middle, *last], assigned: vec![*first, *last], failed: vec![*failed], more: false };
+    assert_eq!(after, digest);
+    assert_eq!(waiting(&pool).await?, 0);
+    Ok(())
+}
+
+/// Le seul résumé qui partirait à `utc`. Avec `answered`, cette demande reçoit d'abord une réponse, et il part.
+async fn pass_digest(app: &PgPool, pool: &PgPool, utc: &str, answered: Option<i64>) -> R<Digest> {
+    let (cap, now) = (testkit::send_worker_capability(), at(pool, utc).await?);
+    while notices::gather(app, &cap, now).await? {}
+    if let Some(number) = answered {
+        reply(pool, number, "sent").await?;
+    }
+    let claimed = notices::claim(app, &cap, now).await?.ok_or("un résumé")?;
+    assert_eq!(notices::claim(app, &cap, now).await?, None, "un seul email");
+    if answered.is_some() {
+        assert!(notices::finish_sent(app, &cap, &claimed, now).await?);
+    } else {
+        assert!(notices::release(app, &cap, &claimed, "network", std::time::Duration::ZERO, None, now).await?);
+    }
+    Ok(claimed.digest)
+}
+
+/// Un résumé refondu garde « il y en a d'autres », et perd les avis que l'agent a décochés depuis.
+#[tokio::test]
+async fn ac_p2_t40_merged_digest_follows_the_choices() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = fixture(&pool, 2).await?;
+    let all = numbers(&pool).await?;
+    let [one, two] = all.as_slice() else { return Err("deux demandes".into()) };
+    let cap = testkit::send_worker_capability();
+    queue(&pool, Notice::Mentioned, AGENT, *one, "2026-12-01 12:00:00").await?;
+    assert!(notices::gather(&app, &cap, at(&pool, "2026-12-04 12:00:00").await?).await?);
+    run(&pool, "UPDATE outbox SET payload = payload || '{\"more\": true}' WHERE cancelled_at IS NULL").await?;
+    run(&pool, "UPDATE agents SET muted_notices = '{conversation_mentioned}'").await?;
+    queue(&pool, Notice::Assigned, AGENT, *two, "2026-12-04 12:01:00").await?;
+    let sent = pass(&app, "2026-12-04 12:02:00").await?;
+    let listed: Vec<_> = sent.iter().map(|c| c.digest.clone()).collect();
+    assert_eq!(listed, [Digest { mentioned: vec![], assigned: vec![*two], failed: vec![], more: true }]);
+    // Plus rien d'utile, mais « il y en a d'autres » : l'email part, il ne se perd pas dans la refonte.
+    run(&pool, "UPDATE agents SET muted_notices = '{}'").await?;
+    queue(&pool, Notice::Assigned, AGENT, *two, "2026-12-05 12:00:00").await?;
+    assert!(notices::gather(&app, &cap, at(&pool, "2026-12-07 12:00:00").await?).await?);
+    run(
+        &pool,
+        "UPDATE outbox SET payload = payload || '{\"more\": true}' WHERE cancelled_at IS NULL AND sent_at IS NULL",
+    )
+    .await?;
+    queue(&pool, Notice::Assigned, AGENT, *one, "2026-12-07 12:01:00").await?;
+    run(&pool, "UPDATE conversations SET status = 'resolved', status_by_kind = 'system'").await?;
+    let sent = pass_digest(&app, &pool, "2026-12-07 12:02:00", None).await?;
+    assert_eq!(sent, Digest { more: true, ..Digest::default() });
     Ok(())
 }
 

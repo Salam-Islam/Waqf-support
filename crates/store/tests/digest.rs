@@ -341,7 +341,7 @@ async fn ac_p2_t12_digest_in_progress_elsewhere_is_left_alone() -> R {
     Ok(())
 }
 
-/// Au-delà de `DIGEST_NOTICES_MAX`, le résumé dit qu'il y en a d'autres, et le reste attend le suivant.
+/// Au-delà de `DIGEST_NOTICES_MAX`, le résumé dit qu'il y en a d'autres, et le reste le rejoint avant l'envoi (P2-T40a).
 #[tokio::test]
 async fn ac_p2_t12_digest_says_when_notices_are_left() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -361,10 +361,13 @@ async fn ac_p2_t12_digest_says_when_notices_are_left() -> R {
     .bind(i32::from(domain::limits::DIGEST_NOTICES_MAX) + 1)
     .execute(&pool)
     .await?;
-    let sent = pass(&app, "2026-12-29 08:00:00").await?;
+    let cap = testkit::send_worker_capability();
+    assert!(notices::gather(&app, &cap, at(&pool, "2026-12-29 08:00:00").await?).await?);
+    assert_eq!(waiting(&pool).await?, 2, "le résumé, et l'avis de trop");
+    let sent = pass(&app, "2026-12-29 08:00:01").await?;
     let listed: Vec<_> = sent.iter().map(|c| c.digest.clone()).collect();
     assert_eq!(listed, [Digest { mentioned: vec![], assigned: vec![number], failed: vec![], more: true }]);
-    assert_eq!(waiting(&pool).await?, 1);
+    assert_eq!(waiting(&pool).await?, 0);
     Ok(())
 }
 

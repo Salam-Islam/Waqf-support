@@ -236,6 +236,37 @@ async fn ac_p5_t14_team_notice_failures() -> TestResult {
     Ok(())
 }
 
+/// Un serveur qui refuse « pour l'instant » pendant des jours (boîte pleine, 421) ne fait pas perdre un avis de demande ; une
+/// alerte de l'équipe, elle, garde ses cinq tentatives.
+#[tokio::test]
+async fn ac_p2_t40_temporary_refusals_never_lose_a_request_notice() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool, true).await?;
+    digest_due(&pool).await?;
+    sqlx::query("UPDATE agents SET digest_at = NULL, digest_zone = NULL").execute(&pool).await?;
+    let mut now = T0 + 2_000_000;
+    let mut waits = Vec::new();
+    for attempt in 1..=8 {
+        let fake =
+            Fake::new(vec![Err(SendFailure::Transient { code: Some(if attempt % 2 == 0 { 421 } else { 452 }) })]);
+        let at = Timestamp::from_unix_micros(now)?;
+        let end = jobs::notices::run_once(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), at).await?;
+        assert_eq!((end, fake.calls().len()), (Outcome::Retry, 1), "essai {attempt}");
+        let next: i64 = sqlx::query_scalar(
+            "SELECT (extract(epoch FROM next_attempt_at) * 1000000)::bigint FROM outbox WHERE dead_at IS NULL AND cancelled_at IS NULL",
+        )
+        .fetch_one(&pool)
+        .await?;
+        waits.push((next - now) / 60_000_000);
+        now = next;
+    }
+    assert_eq!(waits, [1, 5, 15, 60, 60, 60, 60, 60]);
+    let fake = Fake::new(Vec::new());
+    let at = Timestamp::from_unix_micros(now)?;
+    assert_eq!(jobs::notices::run_once(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), at).await?, Outcome::Sent);
+    Ok(())
+}
+
 /// Audit du 22 déc. 2026 (T2) : le vrai expéditeur, face à un serveur éteint 23 heures. Aucune annonce n'est close, et
 /// toutes partent au retour du serveur.
 #[tokio::test]
