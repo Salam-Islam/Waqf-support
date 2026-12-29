@@ -991,6 +991,7 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .etape-etat .icon { color: var(--fait); }
 .etape-valeur { font-size: var(--t-13); overflow-wrap: anywhere; }
 .etape-gestes { display: flex; flex-wrap: wrap; gap: var(--u2); align-items: center; margin-block-start: var(--u3); }
+.etape-gestes a { box-sizing: border-box; min-block-size: var(--bouton); font-size: var(--t-13); }
 .etape-gestes form { margin: 0; }
 /* Centre d'aide (P4-T1f) : un article par ligne, ses langues et leur état ; en écriture, l'aperçu à côté du champ. */
 .article-nom { flex: 1 1 18rem; overflow-wrap: anywhere; font-weight: var(--gras-nom); }

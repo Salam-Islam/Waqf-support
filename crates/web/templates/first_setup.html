@@ -11,7 +11,10 @@
 {%- if ended %}
 <p id="guide-ferme">{{ tr.msg("start-ended-help") }}</p>
 {%- else if ready %}
-<p id="guide-pret" role="status" class="fait"{% if moved %} tabindex="-1" autofocus{% endif %}>{{ tr.msg("start-ready") }}</p>
+<div class="fait">
+<p id="guide-pret" role="status"{% if moved %} tabindex="-1" autofocus{% endif %}>{{ tr.msg("start-ready") }}</p>
+<div class="fait-gestes">{% call gesture("end", "", tr.msg("start-end")) %}{% endcall %}</div>
+</div>
 {%- endif %}
 <ol class="etapes" role="list">
 {%- for line in lines %}
@@ -23,7 +26,7 @@
 <p class="etape-valeur">{{ tr.msg("start-now") }} <bdi>{{ line.now }}</bdi></p>
 <p class="hint">{{ tr.msg(line.help) }}</p>
 <div class="etape-gestes">
-<a class="{% if line.current %}btn{% else %}btn-2{% endif %}" href="{{ line.page.0 }}">{{ tr.with("start-open", tr.msg(line.page.1)) }}</a>
+<a class="{% if line.current %}button{% else %}btn-2{% endif %}" href="{{ line.page.0 }}">{{ tr.with("start-open", tr.msg(line.page.1)) }}</a>
 {%- if line.standing == Standing::Passed || ended && line.standing == Standing::Todo %}
 {% call gesture("resume", line.name, tr.msg("start-resume")) %}{% endcall %}
 {%- else if line.standing == Standing::Todo %}
@@ -33,7 +36,7 @@
 </li>
 {%- endfor %}
 </ol>
-{%- if !ended %}
+{%- if !ended && !ready %}
 <div id="fermer-guide">
 <p class="hint">{{ tr.msg("start-end-help") }}</p>
 {% call gesture("end", "", tr.msg("start-end")) %}{% endcall %}
