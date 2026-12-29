@@ -536,6 +536,8 @@ fn ac_p2_t12_quiet_hours_end_before_a_notice_expires() {
 fn ac_p6_t5_run_limits() {
     assert_eq!(limits::AI_RUNS_OPEN_MAX, 20);
     assert_eq!(limits::AI_RUN_OPEN_MAX_AGE.as_secs(), 86_400);
+    assert_eq!(limits::AI_DRAFT_POLL_INTERVAL.as_secs(), 5);
+    assert_eq!(limits::AI_DRAFT_PASS_MAX.as_secs(), 2_100);
     assert_eq!(limits::AI_RUN_KEEP.as_secs(), 31_536_000);
 }
 

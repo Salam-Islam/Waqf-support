@@ -50,7 +50,7 @@ Batch : −50 %. Bedrock régional (EU) : +10 %.
 5. Brouillon en JSON, vérifié (§4)                                               (ai::draft::write)
 ```
 
-**Existe (P6-T2b1, P6-T2b2), rien ne l'appelle encore** :
+**Existe (P6-T2b1, P6-T2b2)**, appelé par la tâche `brouillons_ia` :
 - **Une ligne** : numéro, titre, puis les 80 premiers caractères de la première ligne d'au moins 25 caractères (sinon la première), tels
   qu'ils s'affichent, dans la langue d'origine de la fiche, chevrons neutralisés. Consignes et sommaire : trois quarts de la requête au
   plus (local : 40 500 caractères). Une ligne qui ne tient pas est laissée de côté et comptée (`Summary::left_out`) ; les fiches les plus
@@ -149,7 +149,7 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
 | V11 | Aucun repère de masquage inconnu, inventé ou mal recopié (§5). `Redacted::restore` rend une erreur sans contenu |
 | V12 | **Aucune promesse** : le texte n'annonce pas une action de l'équipe, faite ou à venir (« nous avons supprimé », « je contacte l'équipe », « votre don a été annulé ») |
 
-**Existe (P6-T5a), rien ne l'appelle encore** : `ai::verify::verify` rend une réponse, une question au contact ou un passage de main, sinon
+**Existe (P6-T5a)** : `ai::verify::verify` rend une réponse, une question au contact ou un passage de main, sinon
 `Blocked`, qui nomme la vérification échouée sans contenu. Précisions :
 - **V1** : exactement ces sept champs, cohérents avec la décision ; du texte autour du JSON (réflexion du modèle, bloc de code) est refusé.
   La borne de 1 200 caractères est celle d'une réponse de la bibliothèque.
@@ -169,7 +169,7 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
 - **V9** : une date longue (`16/12/2026`) est lue comme un numéro et bloque aussi.
 - Doute = blocage : ces règles arrêtent des réponses justes ; à mesurer avec le jeu doré (P6-T6).
 
-**Chemin d'un brouillon : existe (P6-T5b1), rien ne l'appelle encore** (`ai::draft`). `screen` nettoie et masque la question, puis écarte un sujet
+**Chemin d'un brouillon : existe (P6-T5b1)** (`ai::draft`). `screen` nettoie et masque la question, puis écarte un sujet
 réservé **avant** la recherche des sources ; la garde lit aussi la partie que le modèle ne recevra pas (jusqu'à `AI_REDACT_MAX_CHARS`),
 et `choose` la vérifie encore.
 `choose` envoie consignes (`RULES`), sommaire et question, et lit les numéros. `write` ajoute les fiches relues en base à la même
@@ -178,13 +178,26 @@ garder avec le brouillon. **Un second essai au plus**, avec un rappel ajouté à
 réponse), pour V1, V8 et V12 seulement. Tout le reste (aucune fiche, choix illisible, autre refus, panne, budget épuisé) donne `NoDraft`, qui
 nomme la cause sans contenu, et l'agent écrit lui-même. Trois appels au plus, chacun compté au budget. `Written::question_cut` dit à l'agent
 que la fin de la question n'a pas été lue par le modèle.
+
+**Tâche `brouillons_ia` : existe (P6-T5b2b), éteinte au départ, personne ne demande encore de brouillon** (`jobs::ai_drafts`). Elle n'existe qu'avec la
+section `[ai]` de `config.toml` (adresse locale, nom du modèle, jamais de clé). Un brouillon à la fois, le plus ancien demandé d'abord :
+- réglages (`service_settings.ai_*`) et dépense du jour relus en base avant chaque passage ; éteinte ou moins de deux appels restants : pas d'appel,
+  la raison est notée ;
+- message masqué avec le nom et les adresses de la personne, **avant** toute lecture de fiche ; lecture et découpage des fiches sur un fil à part ;
+- le modèle est appelé sans connexion à la base retenue ; ce qu'il propose est gardé par `store::ai_runs`, la dépense réelle remplace le pire ;
+- à l'arrêt, l'appel est abandonné : au passage suivant, le brouillon est dit « interrompu » et se redemande ;
+- l'IA éteinte ou la personne effacée pendant un passage : l'appel en cours est abandonné en quelques secondes, le suivant ne part pas ; un passage qui
+  n'avance plus est abandonné après `AI_DRAFT_PASS_MAX` (35 min) ;
+- au journal : la cause d'un échec et les compteurs, jamais un contenu ; un avertissement si le modèle compte plus de jetons que notre estimation.
+- **Politique de confidentialité** : dès que `ai_on` est vrai, `/privacy/{lang}` dit qu'une IA de nos serveurs peut lire les messages, et ce qui est gardé ; éteinte, la durée de garde reste dite tant qu'il reste un texte.
+
 - **V12** (`ai::guard::promises`) : listes de verbes en français, anglais et arabe, un membre de phrase à la fois. Dans le doute elle bloque ; « vous
   pouvez nous contacter », « l'équipe vérifie avant de publier » et « si votre compte a été supprimé » passent. « Votre compte sera supprimé au bout
   d'un an » et « le problème a été corrigé » passent aussi : des faits, le plus souvent. Une tournure hors de ces listes passe : l'agent relit.
 
 ## 5. Protection des données envoyées au LLM
 - **Masquage avant envoi** (`ai::redact`) : emails → `[EMAIL_1]`, téléphones → `[TEL_1]`, URLs avec jetons → `[URL_1]`, IBAN et cartes → `[NUM_1]`, IP → `[IP_1]`, personnes → `[FEMME_1]`, `[HOMME_1]` ou `[PERSONNE_1]`, adresses postales → `[ADR_1]`, mots de passe et codes secrets → `[SECRET_1]`. La correspondance reste en mémoire, pour réinjecter dans le brouillon côté agent seulement.
-- **Personnes (ADR 0025 §3, P6-T9b). Existe, pas encore branché.** Le genre vient seulement d'une civilité ou d'un mot de parenté écrit
+- **Personnes (ADR 0025 §3, P6-T9b). Existe.** Le genre vient seulement d'une civilité ou d'un mot de parenté écrit
   **juste devant** le nom (FR, AR, EN : « Mme », « M. », « ma sœur », « Mr », « السيدة », « أختي »…), jamais du prénom ; sans indice, ou avec des
   indices contraires (« M. et Mme Benali »), `[PERSONNE_n]`. Les personnes partagent un seul compteur : si le modèle change le genre d'un
   repère, il devient inconnu et ne donne jamais le nom de quelqu'un d'autre.
@@ -196,7 +209,7 @@ que la fin de la question n'a pas été lue par le modèle.
   - **Retour** : `[SECRET_n]` reste un repère. Un repère inconnu ou abîmé (casse, espaces, crochet perdu, tiret, `\_`, autre numéro, mot
     traduit entre crochets avec `_` et un nombre) donne `UnknownTag`, sans contenu : le brouillon est bloqué (V11). La même règle masque en
     `[TXT_n]` ce qu'un contact tape et qui y ressemble : son texte ne fait jamais sortir une autre valeur.
-- **Profils de modèle (ADR 0025 §1, P6-T9a). Existe, pas encore branché** (`ai::profile::Profile`). Un profil porte un nom court, `Local` ou
+- **Profils de modèle (ADR 0025 §1, P6-T9a). Existe ; seul le profil local est branché** (`ai::profile::Profile`). Un profil porte un nom court, `Local` ou
   `External`, le contexte en jetons, la sortie et le délai au plus ; l'adresse, le modèle et la clé restent dans l'adaptateur.
   `Profile::local()` : 24 000 jetons (ADR 0029), 3 000 de sortie, 10 min. Le reste se déduit : marge = contexte / 8 ;
   entrée = contexte − marge − sortie ; requête = 3 caractères par jeton d'entrée ; sommaire et consignes = 3/4 de la requête ; question = requête / 27

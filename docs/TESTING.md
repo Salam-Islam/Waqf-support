@@ -32,7 +32,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 | Accessibilité | `@axe-core/playwright` | les écrans de l'agent et leurs états (24 contrôles) | CI (job `e2e`) | en place |
 | Budget de vitesse des écrans | `sqlx` (`crates/web/tests/speed_budget.rs`, jeu de volume `fixtures/volume.sql` : une année d'activité inventée) | liste des demandes, page d'une demande | `just check` | en place |
 | Performance | `k6` ou `oha` sur le staging | widget, inbox | avant bascule, puis mensuel | non planifié |
-| Évaluation IA | harnais `eval` | `ai` (port, budget et masquage seulement, pas branchée) | voir AI.md §7 | prévu (P6-T6) |
+| Évaluation IA | harnais `eval` | `ai` (tâche `brouillons_ia`, éteinte par défaut) | voir AI.md §7 | prévu (P6-T6) |
 | Sécurité | `cargo-deny` (dont alertes RustSec), `gitleaks`, `trivy` | tout | CI + veille quotidienne (`veille.yml`) | en place |
 | Sécurité dynamique | ZAP baseline | application déployée | nuit | non planifié |
 

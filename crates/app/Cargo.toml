@@ -9,6 +9,8 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+# Adresse du modèle local (`[ai]`, P6-T5b2b).
+ai = { path = "../ai", version = "0.0.0" }
 anyhow = "1.0.105"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 domain = { path = "../domain", version = "0.0.0" }

@@ -368,7 +368,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
             "app_rw",
             "service_settings",
             "UPDATE",
-            "auto_close_hours auto_resolve_hours bot_lockout_hours bot_next_at bot_next_lockout_hours bot_next_second_person \
+            "ai_calls_a_day ai_fresh_days ai_on ai_version auto_close_hours auto_resolve_hours bot_lockout_hours bot_next_at bot_next_lockout_hours bot_next_second_person \
              bot_review_days bot_second_person bot_version everyday_version form_disposable form_mailbox form_on form_sites form_version \
              help_center help_version lasting_version mail_canary mail_origin mail_sending mail_version org_address org_backup_days org_contact org_host org_mail_host \
              org_name org_outside_eu org_version privacy_updated_at raw_days reply_cancel_secs routing_on sent_file_days \

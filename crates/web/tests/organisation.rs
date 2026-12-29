@@ -340,21 +340,52 @@ async fn ac_p2_t34_policy_is_rate_limited() -> R {
     Ok(())
 }
 
-/// La politique dit qu'aucune intelligence artificielle ne lit les messages. Brancher la crate `ai` exige de changer
-/// d'abord ce texte (`privacy-auto`), puis ce test.
-#[test]
-fn ac_p2_t34_no_ai_while_the_policy_says_so() {
-    for manifest in [
-        include_str!("../Cargo.toml"),
-        include_str!("../../app/Cargo.toml"),
-        include_str!("../../jobs/Cargo.toml"),
-        include_str!("../../mail/Cargo.toml"),
-        include_str!("../../store/Cargo.toml"),
-    ] {
-        assert!(!manifest.lines().any(|line| line.trim_start().starts_with("ai ") || line.starts_with("ai.")));
+/// La politique dit qu'aucune intelligence artificielle ne lit les messages, sauf quand le propriétaire en allume une : elle le
+/// dit alors aussitôt, dans les trois langues, avec ce qui est gardé.
+#[tokio::test]
+async fn ac_p2_t34_no_ai_while_the_policy_says_so() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let admin = account(&pool, "admin", 1).await?;
+    post(&app, &admin, &filled("0", &[])).await?;
+    let texts = [
+        (
+            "fr",
+            "aucune intelligence artificielle ne lit vos messages",
+            ["installée sur nos serveurs", "proposées par l&#39;intelligence"],
+        ),
+        ("en", "no artificial intelligence reads your messages", ["on our own servers", "suggested by the artificial"]),
+        ("ar", "ولا يقرأ أي ذكاء اصطناعي", ["مثبَّت على خوادمنا", "الردود التي يقترحها الذكاء"]),
+    ];
+    // Éteinte après avoir servi, l'IA ne lit plus rien, mais ses textes gardés restent annoncés (`kept`).
+    for (on, kept) in [(false, false), (true, false), (false, true)] {
+        sqlx::query("UPDATE service_settings SET ai_on = $1").bind(on).execute(&pool).await?;
+        if kept {
+            sqlx::raw_sql(AI_DRAFT_KEPT).execute(&pool).await?;
+        }
+        for (lang, none, some) in texts {
+            let html = get(&app, &format!("/privacy/{lang}"), "").await?.2;
+            assert_eq!(html.contains(none), !on, "{lang} : {html}");
+            let [reads, keeps] = some;
+            assert_eq!((html.contains(reads), html.contains(keeps)), (on, on || kept), "{lang} : {html}");
+        }
     }
-    assert!(include_str!("../locales/fr.ftl").contains("aucune intelligence artificielle ne lit vos messages"));
+    Ok(())
 }
+
+/// Un brouillon de l'IA fini, et son texte.
+const AI_DRAFT_KEPT: &str = "
+    INSERT INTO contacts (id, display_name) VALUES ('00000000-0000-4000-8000-0000000000c1', 'Zubayr');
+    INSERT INTO conversations (id, contact_id, channel, status, status_since)
+      VALUES ('00000000-0000-4000-8000-0000000000c2', '00000000-0000-4000-8000-0000000000c1', 'email', 'open', now());
+    INSERT INTO messages (id, conversation_id, kind, author_contact_id, body_text)
+      VALUES ('00000000-0000-4000-8000-0000000000c3', '00000000-0000-4000-8000-0000000000c2', 'inbound',
+              '00000000-0000-4000-8000-0000000000c1', 'Bonjour');
+    INSERT INTO ai_runs (id, conversation_id, message_id, requested_by, requested_at, lang, started_at, finished_at, model,
+                         rules_version, proposal)
+      SELECT '00000000-0000-4000-8000-0000000000c4', '00000000-0000-4000-8000-0000000000c2',
+             '00000000-0000-4000-8000-0000000000c3', id, now(), 'fr', now(), now(), 'essai', 1, 'answer' FROM agents LIMIT 1;
+    INSERT INTO ai_drafts (run_id, body) VALUES ('00000000-0000-4000-8000-0000000000c4', 'Bonjour');";
 
 const NAME_PAGE: &str = "/admin/organisation/tool-name";
 

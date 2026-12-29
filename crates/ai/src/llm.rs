@@ -164,8 +164,15 @@ impl ChatRequest {
         }
     }
 
+    /// Le message masqué qui part.
+    #[must_use]
+    pub fn data(&self) -> &str {
+        &self.data
+    }
+
     /// Jetons d'entrée, estimés avec prudence (`AI_BYTES_PER_TOKEN`) : ce que le budget réserve avant l'appel.
-    pub(crate) fn input_tokens(&self) -> u32 {
+    #[must_use]
+    pub fn input_tokens(&self) -> u32 {
         let bytes: usize = self.parts().map(str::len).sum();
         u32::try_from(bytes.div_ceil(limits::AI_BYTES_PER_TOKEN)).unwrap_or(u32::MAX)
     }

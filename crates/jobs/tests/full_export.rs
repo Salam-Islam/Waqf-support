@@ -180,12 +180,9 @@ async fn ac_p2_t13_background_copy_says_why_it_failed() -> TestResult {
     {
         site.copies.free = free;
         let mut pause = Turns(turns);
-        let (_, sent) = tokio::join!(run(site.copies.clone(), &clock, &mut pause), async {
-            tokio::time::sleep(Duration::from_millis(80)).await;
-            site.send.send(site.ask().await?).await.map_err(|_| "file fermée")?;
-            TestResult::Ok(())
-        });
-        sent?;
+        // Dans la file avant le départ : les tours se comptent pendant la copie, pas en attendant la demande.
+        site.send.send(site.ask().await?).await.map_err(|_| "file fermée")?;
+        assert_eq!(run(site.copies.clone(), &clock, &mut pause).await, Exit::Stopped);
         assert_eq!(site.state().await?, State::Failed(why));
         assert_eq!(site.copies_on_disk()?, 0, "{why:?}");
     }

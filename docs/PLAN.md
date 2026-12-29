@@ -558,6 +558,8 @@ Hors de cette tâche : la voix elle-même (transcription sur le serveur, ADR 002
 **[x] P1-T23b** : échanges précédents de la même personne dans le même fil, au-dessus de la demande, un par clic ; mêmes limites que l'historique (P1-T15) : rien pour une adresse non confirmée. Dans l'aperçu de la liste, une image porte son nom sans `[image: …]`. Tests : AC-INBOX-14.
 **[x] P1-T23c** : une lettre d'information se lit dans la bulle, tirée de son HTML nettoyé (titres, listes, site de chaque lien) au lieu de sa version texte pleine d'adresses de suivi. Tests : AC-INBOX-16.
 
+**[x] P1-T23d** : l'original d'un email mis en page tient dans la largeur du téléphone (en arabe, il paraissait vide) ; dans la bulle, chaque colonne d'un reçu garde son titre et sa valeur ensemble. Tests : AC-INBOX-16.
+
 ---
 
 ## P2 — Robustesse, exploitation, marche parallèle (≈ 20 sessions)
@@ -917,10 +919,11 @@ Ordre décidé le 16 déc. 2026 (propriétaire) : P6 commence avant la bascule, 
   tâche de fond le prépare, il le relit avec ses sources, puis l'insère dans sa réponse. Rien n'est allumé avant b2d.
   - **b2a** (fait, rien de branché) : la demande, le texte, les fiches citées et le coût en base (`store::ai_runs`, migration 0161), purge et effacement.
     Tests `ac_p6_t5_run_*`, `ac_p6_t5_spending_survives_a_restart`, `ac_p6_t5_draft_text_forgotten_before_its_trace`, `ac_p6_t5_erasure_takes_the_ai_drafts`.
-  - **b2b** : tâche de fond, section `[ai]` (adresse et nom du modèle ; absente : pas d'IA), réglages en base (éteint, passages par jour, délai de
-    fraîcheur), politique de confidentialité qui dit l'IA dès qu'elle est allumée.
+  - **b2b** (fait, éteint, personne ne demande encore) : tâche `brouillons_ia` (`jobs::ai_drafts`), section `[ai]` (adresse et nom du modèle local ; absente :
+    pas d'IA), réglages en base (migration 0163 : éteint, appels par jour, fraîcheur), politique de confidentialité qui dit l'IA dès qu'elle est allumée.
+    Tests `ac_p6_t5_task_*`, `ac_p6_t5_every_failure_has_a_reason`, `ac_p6_t5_drafts_off_until_someone_turns_them_on`, `ac_p6_t5_only_a_local_model`.
   - **b2c** : écran de l'agent : demander, relire avec les sources et leurs liens, insérer ; `messages.ai_draft_run_id`.
-  - **b2d** : page du propriétaire (D20, clé) : allumer, budget, fraîcheur, et les fiches que l'IA ne connaît pas (`stale`, `unread`, `too_long`, `left_out`).
+  - **b2d** : page du propriétaire (D20, clé) : allumer, budget, fraîcheur, et les fiches que l'IA ne connaît pas (`stale`, `unread`, `too_long`, `left_out`) ; allumer ou éteindre avance la date de la politique (`privacy_updated_at`), et la page prévient si l'association publie la sienne ailleurs (`widget_privacy`). Condition pour allumer : un essai montre que le serveur du modèle refuse une requête plus longue que son contexte (un serveur qui coupe compterait moins de jetons, rien ne l'alerterait).
 **[ ] P6-T6 — Harnais d'évaluation** (format du jeu doré, métriques, rapport, job CI réduit : accord du propriétaire pour la CI). Dans le dépôt, **des questions inventées seulement** ; un jeu tiré de vraies demandes, s'il existe un jour, reste hors du dépôt et n'est jamais envoyé à un modèle externe. Le juge automatique est facultatif et ne lit que des cas inventés.
 **[ ] P6-T7 — Bac à sable de l'IA** (F-AI-SANDBOX, ajoutée le 17 déc. 2026 à la demande du propriétaire, idée reprise d'answel) : un administrateur tape une question fictive et voit les sources trouvées avec leur score, le brouillon, le résultat des vérifications V1 à V10 et, pour le bot, s'il aurait passé la main et pourquoi. Aucune conversation, aucun envoi, aucun compteur du bot ; l'essai compte dans le budget de l'IA et laisse une ligne d'audit sans le texte. Tests : AC-AI-1.
 **[ ] P6-T8 — Rapport des demandes non couvertes** (F-AI-GAPS, ajoutée le 17 déc. 2026, priorité du propriétaire, idée reprise d'answel) : chaque passage de main du bot ou de l'IA porte une raison prise dans une liste fermée (demande d'un humain, sujet réservé, IA coupée, budget atteint, aucune source, réponse jugée inutile, « Autre demande » du bot) ; le rapport ne compte comme manque que « aucune source », « réponse jugée inutile » et « Autre demande », regroupe ces demandes et propose une réponse ou un nœud du bot qu'un humain valide. Données : compteurs du bot (P5) et passages de main de l'IA. Tests : AC-AI-2.

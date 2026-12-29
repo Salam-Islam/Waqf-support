@@ -1,0 +1,496 @@
+//! P6-T5b2b : la tâche qui prépare les brouillons de l'IA, avec un faux modèle. Données inventées, domaines `example.*`.
+
+mod support;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use ai::context::Nonce;
+use ai::llm::{ChatReply, ChatRequest, LlmClient, LlmError};
+use ai::scripted::ScriptedLlm;
+use domain::ai_run::{Proposal, Reason, Usage};
+use domain::authz::{CanReply, can_edit_shared_responses, can_reply};
+use domain::response::{AllowedLinks, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation};
+use domain::rights::{Extra, Extras};
+use domain::role::Role;
+use domain::source::SourceId;
+use domain::{AgentId, ConversationId, Locale, ResponseId, Timestamp, limits};
+use jobs::ai_drafts::{Drafter, run};
+use sqlx::PgPool;
+use store::ai_runs::{self, Asked, Cited, State};
+use store::responses::{self, Editor, NewResponse};
+use tokio::sync::Notify;
+
+type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+/// 1er décembre 2026, 10 h 40 UTC.
+const NOW: i64 = 1_796_121_600_000_000;
+const DAY: i64 = 86_400_000_000;
+const QUESTION: &str = "Bonjour, je m'appelle Yacine, mon écran est noir depuis hier.";
+
+/// Arrête la boucle à sa `after`-ième attente ; entre-temps, laisse le travail avancer.
+struct StopAfter {
+    after: u32,
+    asked: Vec<Duration>,
+}
+
+impl jobs::reception::Pause for StopAfter {
+    fn pause(&mut self, delay: Duration) -> impl Future<Output = bool> + Send {
+        self.asked.push(delay);
+        let last = self.asked.len() >= usize::try_from(self.after).unwrap_or(usize::MAX);
+        async move {
+            if !last {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            !last
+        }
+    }
+}
+
+/// Ces passages de suite, puis l'arrêt : l'attente faite pendant un passage ne finit jamais avant lui.
+struct Passes {
+    left: u32,
+    during: bool,
+}
+
+impl jobs::reception::Pause for Passes {
+    fn pause(&mut self, _delay: Duration) -> impl Future<Output = bool> + Send {
+        self.during = !self.during;
+        self.left -= u32::from(!self.during);
+        let (during, go) = (self.during, self.left > 0);
+        async move {
+            if during {
+                std::future::pending::<()>().await;
+            }
+            go
+        }
+    }
+}
+
+/// Un passage qui va au bout : aucune attente ne finit avant lui.
+struct OnePass(bool);
+
+impl jobs::reception::Pause for OnePass {
+    fn pause(&mut self, _delay: Duration) -> impl Future<Output = bool> + Send {
+        let first = std::mem::replace(&mut self.0, false);
+        async move {
+            if first {
+                std::future::pending::<()>().await;
+            }
+            false
+        }
+    }
+}
+
+struct Bench {
+    pool: PgPool,
+    cap: CanReply,
+    agent: AgentId,
+    conversation: ConversationId,
+    clock: testkit::FakeClock,
+    _db: testkit::db::TestDb,
+}
+
+async fn bench() -> R<Bench> {
+    let (pool, db) = testkit::db::fresh().await?;
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) VALUES ('aisha@example.org', 'Aïsha', 'agent') RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let agent = AgentId::parse(&id)?;
+    let conversation: String = sqlx::query_scalar(
+        "WITH c AS (INSERT INTO contacts (display_name) VALUES ('Zubayr') RETURNING id),
+              e AS (INSERT INTO contact_emails (email, contact_id) SELECT 'zubayr@example.net', id FROM c)
+         INSERT INTO conversations (contact_id, channel, status, status_since) SELECT id, 'email', 'open', now() FROM c
+         RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    Ok(Bench {
+        cap: can_reply(&testkit::active_principal(agent, Role::Agent)?)?,
+        clock: testkit::FakeClock::new(Timestamp::from_unix_micros(NOW)?),
+        conversation: ConversationId::parse(&conversation)?,
+        pool,
+        agent,
+        _db: db,
+    })
+}
+
+impl Bench {
+    async fn sql(&self, sql: &'static str) -> R {
+        sqlx::query(sql).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    async fn turned_on(&self) -> R {
+        self.sql("UPDATE service_settings SET ai_on = true").await
+    }
+
+    /// Une réponse publique de la bibliothèque, vérifiée il y a `age` microsecondes.
+    async fn card(&self, age: i64) -> R<ResponseId> {
+        let extras = Extras::from_list(&[Extra::SharedMacros]);
+        let kb = can_edit_shared_responses(&testkit::active_principal_with(self.agent, Role::Agent, extras)?)?;
+        let text = "Débranchez l'écran, attendez une minute, puis rebranchez-le.";
+        let new = NewResponse {
+            title: ResponseTitle::parse("Écran noir")?,
+            scope: ResponseScope::Public,
+            official: false,
+            origin: Locale::parse("fr")?,
+            original: Translation::new(ResponseText::parse(text, TextKind::Common, &AllowedLinks::default())?, None)?,
+        };
+        let at = Timestamp::from_unix_micros(NOW - age)?;
+        Ok(responses::create(&mut *self.pool.acquire().await?, Editor::Kb(&kb), &new, at).await?)
+    }
+
+    /// Un message du contact, et le brouillon demandé pour lui.
+    async fn asked(&self, text: &str) -> R {
+        sqlx::query(
+            "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, body_new_text, language, created_at)
+             SELECT id, 'inbound', contact_id, $2, $2, 'fr', 'epoch'::timestamptz + $3 * interval '1 microsecond'
+             FROM conversations WHERE id = $1::uuid",
+        )
+        .bind(self.conversation.to_string())
+        .bind(text)
+        .bind(NOW)
+        .execute(&self.pool)
+        .await?;
+        let now = Timestamp::from_unix_micros(NOW)?;
+        assert_eq!(ai_runs::ask(&self.pool, &self.cap, self.conversation, now).await?, Asked::Queued);
+        Ok(())
+    }
+
+    fn drafter<C>(&self, client: C) -> Drafter<C> {
+        Drafter {
+            pool: self.pool.clone(),
+            client,
+            model: "modele-essai".to_owned(),
+            allowed: AllowedLinks::default(),
+            nonce: || Nonce::draw(&mut web::secret_rng()),
+            recheck: Duration::from_millis(5),
+        }
+    }
+
+    /// Un passage de la tâche, avec ces réponses du modèle ; rend les requêtes reçues.
+    async fn pass(&self, replies: Vec<Result<ChatReply, LlmError>>) -> Vec<ChatRequest> {
+        let drafter = self.drafter(ScriptedLlm::new(replies));
+        run(&drafter, &self.clock, &mut OnePass(true)).await;
+        drafter.client.requests()
+    }
+
+    async fn state(&self) -> R<Option<State>> {
+        let latest = ai_runs::latest(&mut *self.pool.acquire().await?, &self.cap, self.conversation).await?;
+        Ok(latest.map(|latest| latest.state))
+    }
+
+    async fn spent(&self) -> R<Usage> {
+        Ok(ai_runs::spent(&mut *self.pool.acquire().await?, Timestamp::from_unix_micros(NOW)?).await?)
+    }
+}
+
+fn reply(text: impl Into<String>) -> Result<ChatReply, LlmError> {
+    Ok(ChatReply { text: text.into(), input_tokens: 500, output_tokens: 100 })
+}
+
+fn chosen() -> Result<ChatReply, LlmError> {
+    reply(r#"{"fiches": [1]}"#)
+}
+
+fn answer(card: ResponseId) -> Result<ChatReply, LlmError> {
+    let json = serde_json::json!({
+        "decision": "answer", "language": "fr",
+        "answer_markdown": "Bonjour [PERSONNE_1], débranchez votre écran, attendez une minute, puis rebranchez-le.",
+        "citations": [{ "source_id": card.as_uuid().to_string(), "quote": "attendez une minute, puis" }],
+        "clarifying_question": null, "handoff_reason": null, "confidence": 0.8
+    });
+    reply(json.to_string())
+}
+
+fn asks(question: &str) -> Result<ChatReply, LlmError> {
+    let json = serde_json::json!({
+        "decision": "ask_clarification", "language": "fr", "answer_markdown": null, "citations": [],
+        "clarifying_question": question, "handoff_reason": null, "confidence": 0.8
+    });
+    reply(json.to_string())
+}
+
+/// Du message au brouillon montré à l'agent : le modèle ne lit ni nom ni adresse, l'agent les retrouve, avec la fiche citée ; la
+/// dépense réelle remplace le pire ; rien n'est envoyé.
+#[tokio::test]
+async fn ac_p6_t5_task_writes_a_draft_and_sends_nothing() -> R {
+    let b = bench().await?;
+    b.turned_on().await?;
+    let card = b.card(0).await?;
+    b.asked(&format!("{QUESTION} Signé Zubayr, zubayr@example.net")).await?;
+    let requests = b.pass(vec![chosen(), answer(card)]).await;
+    let Some(State::Written(written)) = b.state().await? else { return Err("pas de brouillon".into()) };
+    assert_eq!(written.body, "Bonjour Yacine, débranchez votre écran, attendez une minute, puis rebranchez-le.");
+    assert_eq!((written.proposal, written.question_cut), (Proposal::Answer, false));
+    assert_eq!(written.sources, [Cited { source: SourceId::Response(card), title: "Écran noir".to_owned() }]);
+    assert_eq!(b.spent().await?, Usage { calls: 2, input_tokens: 1_000, output_tokens: 200 });
+    assert_eq!(requests.len(), 2);
+    let messages: i64 = sqlx::query_scalar("SELECT count(*) FROM messages").fetch_one(&b.pool).await?;
+    let outbox: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox").fetch_one(&b.pool).await?;
+    assert_eq!((messages, outbox), (1, 0));
+    let trace: (String, i32) = sqlx::query_as("SELECT model, rules_version FROM ai_runs").fetch_one(&b.pool).await?;
+    assert_eq!(trace, ("modele-essai".to_owned(), i32::try_from(ai::draft::RULES_VERSION)?));
+    Ok(())
+}
+
+/// Le modèle qui note ce qu'il lit : ni le nom et l'adresse connus, ni le nom annoncé dans le message.
+#[tokio::test]
+async fn ac_p6_t5_task_masks_before_any_call() -> R {
+    let b = bench().await?;
+    b.turned_on().await?;
+    b.card(0).await?;
+    b.asked(&format!("{QUESTION} Signé Zubayr, zubayr@example.net")).await?;
+    let requests = b.pass(vec![chosen(), Err(LlmError::Timeout)]).await;
+    assert_eq!(requests.len(), 2);
+    for sent in requests.iter().map(ChatRequest::data) {
+        assert!(sent.contains("écran est noir"), "{sent}");
+        for hidden in ["Yacine", "Zubayr", "zubayr", "example.net"] {
+            assert!(!sent.contains(hidden), "{hidden} : {sent}");
+        }
+    }
+    Ok(())
+}
+
+/// Une question à poser au contact est un brouillon aussi, sans fiche.
+#[tokio::test]
+async fn ac_p6_t5_task_keeps_a_question_to_ask() -> R {
+    let b = bench().await?;
+    b.turned_on().await?;
+    b.card(0).await?;
+    b.asked(QUESTION).await?;
+    b.pass(vec![chosen(), asks("Quel est le modèle de votre écran ?")]).await;
+    let Some(State::Written(written)) = b.state().await? else { return Err("pas de question".into()) };
+    assert_eq!((written.proposal, written.sources.len()), (Proposal::Question, 0));
+    Ok(())
+}
+
+/// Éteinte (le départ), budget dépensé, sujet réservé, fiches trop vieilles : le modèle n'est pas appelé, et l'agent lit pourquoi.
+#[tokio::test]
+async fn ac_p6_t5_task_calls_no_model_without_leave() -> R {
+    let old = 366 * DAY;
+    for (setup, text, age, reason) in [
+        ("UPDATE service_settings SET ai_on = false", QUESTION, 0, Reason::Unavailable),
+        ("UPDATE service_settings SET ai_on = true", "À quelle heure est la prière du fajr ?", 0, Reason::PrayerTime),
+        ("UPDATE service_settings SET ai_on = true", QUESTION, old, Reason::NotCovered),
+        ("UPDATE service_settings SET ai_on = true", " ", 0, Reason::Unreadable),
+    ] {
+        let b = bench().await?;
+        b.sql(setup).await?;
+        let card = b.card(age).await?;
+        b.asked(text).await?;
+        assert_eq!(b.pass(vec![chosen(), answer(card)]).await, [], "{reason:?}");
+        assert_eq!(b.state().await?, Some(State::Nothing(reason)));
+        assert_eq!(b.spent().await?, Usage::default(), "{reason:?}");
+    }
+    let b = bench().await?;
+    b.sql("UPDATE service_settings SET ai_on = true, ai_fresh_days = 0").await?;
+    let card = b.card(old).await?;
+    b.asked(QUESTION).await?;
+    b.pass(vec![chosen(), answer(card)]).await;
+    assert!(matches!(b.state().await?, Some(State::Written(_))), "0 jour : sans limite d'âge");
+    Ok(())
+}
+
+/// Les appels du jour, en base, font le budget : il en faut deux pour un brouillon ; ceux d'hier ne comptent plus.
+#[tokio::test]
+async fn ac_p6_t5_task_stops_at_the_daily_budget() -> R {
+    for (spent, day, written) in [(9, 0, false), (8, 0, true), (10, DAY, true)] {
+        let b = bench().await?;
+        b.sql("UPDATE service_settings SET ai_on = true, ai_calls_a_day = 10").await?;
+        let card = b.card(0).await?;
+        b.asked(QUESTION).await?;
+        b.pass(vec![]).await;
+        sqlx::query(
+            "UPDATE ai_runs SET calls = $1, started_at = started_at - $2 * interval '1 microsecond',
+                                requested_at = requested_at - $2 * interval '1 microsecond' - interval '1 second'",
+        )
+        .bind(spent)
+        .bind(day)
+        .execute(&b.pool)
+        .await?;
+        let now = Timestamp::from_unix_micros(NOW)?;
+        assert_eq!(ai_runs::ask(&b.pool, &b.cap, b.conversation, now).await?, Asked::Queued);
+        let calls = b.pass(vec![chosen(), answer(card)]).await.len();
+        let state = b.state().await?;
+        if written {
+            assert!(calls == 2 && matches!(state, Some(State::Written(_))), "{spent} : {state:?}");
+        } else {
+            assert_eq!((calls, state), (0, Some(State::Nothing(Reason::Budget))));
+        }
+    }
+    Ok(())
+}
+
+/// Un modèle en panne laisse l'agent écrire ; le journal nomme la panne, jamais le message.
+#[tokio::test]
+async fn ac_p6_t5_task_survives_a_model_down() -> R {
+    let b = bench().await?;
+    b.turned_on().await?;
+    b.card(0).await?;
+    b.asked(QUESTION).await?;
+    let (capture, _guard) = support::Capture::install();
+    b.pass(vec![Err(LlmError::Unavailable)]).await;
+    assert_eq!(b.state().await?, Some(State::Nothing(Reason::Unavailable)));
+    assert_eq!(b.spent().await?, Usage { calls: 1, input_tokens: 0, output_tokens: 0 });
+    let lines = capture.all();
+    let said = |message: &str| lines.iter().filter(|line| line.get("message").is_some_and(|m| m == message)).count();
+    assert_eq!((said("brouillon de l'IA impossible"), said("passage")), (1, 1));
+    let journal = format!("{lines:?}");
+    assert!(!journal.contains("Yacine") && !journal.contains("noir"), "{journal}");
+    Ok(())
+}
+
+/// Un modèle qui ne répond jamais ; il dit quand il est appelé.
+#[derive(Default)]
+struct Silent(Arc<Notify>);
+
+impl LlmClient for Silent {
+    async fn complete(&self, _request: &ChatRequest) -> Result<ChatReply, LlmError> {
+        self.0.notify_one();
+        std::future::pending().await
+    }
+}
+
+/// L'arrêt demandé dès que le modèle est appelé.
+struct StopOnceCalled(Arc<Notify>);
+
+impl jobs::reception::Pause for StopOnceCalled {
+    fn pause(&mut self, _delay: Duration) -> impl Future<Output = bool> + Send {
+        let called = Arc::clone(&self.0);
+        async move {
+            called.notified().await;
+            false
+        }
+    }
+}
+
+/// À l'arrêt, l'appel en cours est abandonné ; au passage suivant, il est dit interrompu, sa dépense au pire reste comptée, et
+/// une nouvelle demande passe.
+#[tokio::test]
+async fn ac_p6_t5_task_stops_during_a_call() -> R {
+    let b = bench().await?;
+    b.turned_on().await?;
+    let card = b.card(0).await?;
+    b.asked(QUESTION).await?;
+    let silent = Silent::default();
+    let mut pause = StopOnceCalled(Arc::clone(&silent.0));
+    tokio::time::timeout(Duration::from_secs(60), run(&b.drafter(silent), &b.clock, &mut pause)).await?;
+    assert_eq!(b.state().await?, Some(State::Running));
+    let (capture, _guard) = support::Capture::install();
+    let cut = || capture.messages("brouillons de l'IA interrompus par un arrêt ou une panne").len();
+    assert_eq!(b.pass(vec![]).await, []);
+    assert_eq!(cut(), 1);
+    assert_eq!(b.state().await?, Some(State::Nothing(Reason::Interrupted)));
+    assert_eq!(b.spent().await?, ai::draft::worst(&ai::profile::Profile::local()));
+    let later = Timestamp::from_unix_micros(NOW + 1)?;
+    assert_eq!(ai_runs::ask(&b.pool, &b.cap, b.conversation, later).await?, Asked::Queued);
+    b.pass(vec![chosen(), answer(card)]).await;
+    assert!(matches!(b.state().await?, Some(State::Written(_))));
+    assert_eq!(cut(), 0, "rien d'interrompu depuis, rien à dire");
+    Ok(())
+}
+
+/// Un modèle qui compte `more` jetons de plus que notre estimation, et répond n'importe quoi.
+struct Counts(u32);
+
+impl LlmClient for Counts {
+    async fn complete(&self, request: &ChatRequest) -> Result<ChatReply, LlmError> {
+        Ok(ChatReply { text: "?".to_owned(), input_tokens: request.input_tokens() + self.0, output_tokens: 1 })
+    }
+}
+
+/// Le journal prévient dès que le modèle compte un jeton de plus que notre estimation, qui garde de dépasser son contexte.
+#[tokio::test]
+async fn ac_p6_t5_task_warns_when_tokens_are_underestimated() -> R {
+    for (more, warned) in [(0, false), (1, true)] {
+        let b = bench().await?;
+        b.turned_on().await?;
+        b.card(0).await?;
+        b.asked(QUESTION).await?;
+        let (capture, _guard) = support::Capture::install();
+        run(&b.drafter(Counts(more)), &b.clock, &mut OnePass(true)).await;
+        assert_eq!(b.state().await?, Some(State::Nothing(Reason::Refused)));
+        let said = capture.messages("le modèle compte plus de jetons que notre estimation");
+        assert_eq!(!said.is_empty(), warned, "{more} : {said:?}");
+    }
+    Ok(())
+}
+
+/// La boucle continue après un passage, sans relancer le service.
+#[tokio::test]
+async fn ac_p6_t5_task_goes_on_after_a_pass() -> R {
+    let b = bench().await?;
+    b.turned_on().await?;
+    b.card(0).await?;
+    b.asked(QUESTION).await?;
+    let mut pause = Passes { left: 2, during: false };
+    run(&b.drafter(ScriptedLlm::new(vec![Err(LlmError::Unavailable)])), &b.clock, &mut pause).await;
+    assert_eq!((pause.left, pause.during), (0, false), "deux passages entiers");
+    Ok(())
+}
+
+/// L'IA éteinte, ou la personne effacée, pendant un appel : il est abandonné, et le suivant ne part pas.
+#[tokio::test]
+async fn ac_p6_t5_task_drops_a_call_no_longer_wanted() -> R {
+    for (change, seen) in [
+        ("UPDATE service_settings SET ai_on = false", Some(State::Nothing(Reason::Unavailable))),
+        ("DELETE FROM ai_runs", None),
+    ] {
+        let b = bench().await?;
+        b.turned_on().await?;
+        b.card(0).await?;
+        b.asked(QUESTION).await?;
+        let silent = Silent::default();
+        let called = Arc::clone(&silent.0);
+        let (drafter, mut pause) = (b.drafter(silent), OnePass(true));
+        let changed = async {
+            called.notified().await;
+            b.sql(change).await
+        };
+        let both = async { tokio::join!(run(&drafter, &b.clock, &mut pause), changed) };
+        tokio::time::timeout(Duration::from_secs(60), both).await?.1?;
+        assert_eq!(b.state().await?, seen, "{change}");
+    }
+    Ok(())
+}
+
+/// Un passage qui n'avance plus est abandonné après `AI_DRAFT_PASS_MAX`, et le journal le dit : la boucle, elle, bat toujours.
+#[tokio::test]
+async fn ac_p6_t5_task_gives_up_on_a_stuck_pass() -> R {
+    let b = bench().await?;
+    b.turned_on().await?;
+    b.card(0).await?;
+    b.asked(QUESTION).await?;
+    let ticks = u32::try_from(limits::AI_DRAFT_PASS_MAX.as_secs() / limits::AI_DRAFT_POLL_INTERVAL.as_secs())?;
+    for (after, given_up) in [(ticks, false), (ticks + 1, true)] {
+        let (capture, _guard) = support::Capture::install();
+        let mut pause = StopAfter { after, asked: Vec::new() };
+        run(&b.drafter(Silent::default()), &b.clock, &mut pause).await;
+        assert!(pause.asked.iter().all(|delay| *delay == limits::AI_DRAFT_POLL_INTERVAL));
+        let failed = [support::pass_line("WARN", "failed", 0, "brouillons_ia")];
+        assert_eq!(capture.passes(), if given_up { &failed[..] } else { &[] });
+        b.sql("DELETE FROM ai_runs").await?;
+        let now = Timestamp::from_unix_micros(NOW)?;
+        assert_eq!(ai_runs::ask(&b.pool, &b.cap, b.conversation, now).await?, Asked::Queued);
+    }
+    Ok(())
+}
+
+/// Rien à faire : aucun appel, aucune ligne au journal ; une demande traitée y laisse la ligne de son passage.
+#[tokio::test]
+async fn ac_p6_t5_task_idle_is_silent() -> R {
+    let b = bench().await?;
+    b.turned_on().await?;
+    let card = b.card(0).await?;
+    let (capture, _guard) = support::Capture::install();
+    assert_eq!(b.pass(vec![chosen()]).await, []);
+    assert!(capture.passes().is_empty());
+    b.asked(QUESTION).await?;
+    b.pass(vec![chosen(), answer(card)]).await;
+    assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 1, "brouillons_ia")]);
+    Ok(())
+}

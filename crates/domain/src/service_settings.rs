@@ -10,6 +10,7 @@ use crate::limits;
 use crate::reply::CancelWindow;
 use crate::retention::{RetentionMode, RetentionPolicy};
 use crate::sla::{AutoClose, AutoDelays, SlaPolicy, SlaTargets};
+use crate::timestamp::Timestamp;
 
 /// Un réglage : son nom (colonne, champ du formulaire, journal) et ses bornes. `never` : 0 veut dire « jamais ».
 #[derive(Debug, PartialEq, Eq)]
@@ -53,6 +54,58 @@ pub enum SettingError {
 
 /// Jours entre deux revues du bot (P5-T8b3b, `bot::review`), enregistrés à part.
 pub const BOT_REVIEW: Field = Field::or_never("bot_review_days", 7, 366, 30);
+
+/// Brouillons de l'IA (P6-T5b2) : appels au modèle par jour UTC (un brouillon en demande deux ou trois), puis jours pendant
+/// lesquels une fiche vérifiée sert encore de source.
+pub const AI_DRAFTS: [Field; 2] =
+    [Field::new("ai_calls_a_day", 2, 2_000, 100), Field::or_never("ai_fresh_days", 30, 3_650, 365)];
+
+/// Les brouillons de l'IA, tels que le propriétaire les règle. Par défaut, éteints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AiDrafts {
+    on: bool,
+    values: [u32; 2],
+}
+
+impl Default for AiDrafts {
+    fn default() -> Self {
+        Self { on: false, values: AI_DRAFTS.map(|field| field.proposed) }
+    }
+}
+
+impl AiDrafts {
+    /// `values` : dans l'ordre de [`AI_DRAFTS`].
+    pub fn new(on: bool, values: [u32; 2]) -> Result<Self, SettingError> {
+        for (field, value) in AI_DRAFTS.iter().zip(values) {
+            field.check(value)?;
+        }
+        Ok(Self { on, values })
+    }
+
+    #[must_use]
+    pub fn on(self) -> bool {
+        self.on
+    }
+
+    #[must_use]
+    pub fn values(self) -> [u32; 2] {
+        self.values
+    }
+
+    #[must_use]
+    pub fn calls(self) -> u32 {
+        let [calls, _] = self.values;
+        calls
+    }
+
+    /// Une fiche vérifiée avant cet instant n'est plus une source ; `None` : sans limite d'âge.
+    #[must_use]
+    pub fn verified_since(self, now: Timestamp) -> Option<Timestamp> {
+        let [_, days] = self.values;
+        let age = i64::from(days) * 86_400_000_000;
+        (days > 0).then(|| Timestamp::from_unix_micros(now.as_unix_micros().saturating_sub(age)).ok()).flatten()
+    }
+}
 
 const TARGET_MAX: u32 = limits::SLA_TARGET_MAX_HOURS;
 

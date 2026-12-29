@@ -33,6 +33,7 @@ pub enum Task {
     Erasure,
     Retention,
     FullExport,
+    AiDrafts,
 }
 
 impl Task {
@@ -58,6 +59,7 @@ impl Task {
             Self::Erasure => "effacement",
             Self::Retention => "retention",
             Self::FullExport => "copie_complete",
+            Self::AiDrafts => "brouillons_ia",
         }
     }
 }
