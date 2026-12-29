@@ -736,7 +736,7 @@ CREATE TYPE presence_kind AS ENUM ('viewing','composing');
 CREATE TABLE team_settings (
   singleton             boolean PRIMARY KEY DEFAULT true CHECK (singleton),
   responses_source_lang text NOT NULL DEFAULT 'fr',  -- langue proposée pour l'original des nouvelles réponses
-  responses_unknown_lang text NOT NULL DEFAULT 'en'  -- migration 0162 : proposée si la langue de la demande est inconnue
+  responses_unknown_lang text NOT NULL DEFAULT 'en'  -- migration 0164 : proposée si la langue de la demande est inconnue
 );
 
 -- État : Existe (migration 0110, P2-T8a, `store::service_settings`). Réglages changés depuis l'application : une ligne unique,
