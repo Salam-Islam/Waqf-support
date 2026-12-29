@@ -1,5 +1,5 @@
 //! Ce que « À faire » relève dans le bot en préparation (P5-T5d, BOT §13) : changements pas encore en ligne, traductions qui ne suivent
-//! plus l'original, réponses pas relues depuis six mois, articles dont la carte ne s'affiche pas. Pur, sauf `read`.
+//! plus l'original, réponses à relire (délai réglé), articles dont la carte ne s'affiche pas. Pur, sauf `read`.
 
 use std::collections::{BTreeMap, BTreeSet};
 

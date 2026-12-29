@@ -208,7 +208,7 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
   `auto_close_hours` agit au passage suivant sur **toutes** les demandes déjà au-delà du nouveau délai : les compter d'abord comme ci-dessus. Un
   objectif SLA changé vaut tout de suite pour toutes les demandes ouvertes (calcul à la lecture). **Un groupe enregistré depuis l'application
   l'emporte sur ces clés** (table `service_settings`, P2-T8a) : elles ne sont plus que des valeurs de départ. Deux groupes : le quotidien (résolution
-  automatique, délai d'annulation, objectifs SLA) et le durable (clôture automatique, durées de conservation). Relu par les tâches à chaque passage, sans redémarrer. Ces clés sont refusées par une image plus
+  automatique, délai d'annulation, objectifs SLA) et le durable (clôture automatique, durées de conservation) ; un troisième, les rappels et seuils (P2-T40a), n'a pas de clé ici. Relu par les tâches à chaque passage, sans redémarrer. Ces clés sont refusées par une image plus
   ancienne : les ajouter après la livraison réussie, jamais avant (retour arrière).
 - **Activer l'email canari** (`canary = true`, P2-T17) : une fois l'envoi d'une boîte vérifié (étapes ci-dessous). Chaque boîte activée s'envoie alors un email par heure, de la boîte à la boîte, avec les mêmes réglages d'envoi (serveur, identifiant, secret) que les réponses.
   1. Cocher « Email canari » à l'écran « Envoi des emails » (`canary = true` n'est que la valeur de départ). Dans l'heure, le journal ne doit porter aucune ligne « sonde du canari non envoyée ».

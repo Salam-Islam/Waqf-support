@@ -49,12 +49,12 @@
 <p><button>{{ tr.msg("settings-save") }}</button></p>
 </form>
 <h2 id="rappels">{{ tr.msg("settings-reminders") }}</h2>
-<p class="hint">{{ tr.msg("settings-reminders-help") }}</p>
+<p class="hint" id="aide-rappels">{{ tr.msg("settings-reminders-help") }}</p>
 <form class="reglages-form" hx-post="/admin/settings/reminders" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="reminders_version" value="{{ reminders_version }}">
 {%- for f in reminders %}
 <label>{{ tr.msg(f.label) }}
-{% call number(f, "aide-" ~ f.field.name) %}{% endcall %}></label>
+{% call number(f, "aide-rappels aide-" ~ f.field.name) %}{% endcall %}></label>
 {% call hint(f) %}{% endcall %}
 {%- endfor %}
 <p><button class="button-neutral">{{ tr.msg("settings-save") }}</button></p>

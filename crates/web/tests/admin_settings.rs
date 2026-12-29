@@ -1043,8 +1043,15 @@ async fn ac_p2_t40_reminders_saved_or_explained() -> R<()> {
     let html = due().await?;
     assert!(html.contains(">À relire<") && html.contains("1 article à relire") && html.contains("100 jours"), "{html}");
     let html = get(&app, "/admin", &admin).await?.1;
-    for state in ["10 heures", "100 jours", "20 jours", "jamais"] {
-        assert!(html.contains(state), "{state} : {html}");
+    for (name, state) in [
+        ("sla_soon_hours", "10 heures"),
+        ("article_review_days", "100 jours"),
+        ("answer_review_days", "jamais"),
+        ("translation_late_days", "20 jours"),
+    ] {
+        let (_, item) = html.split_once(&format!("/admin/settings#{name}\"")).ok_or(name)?;
+        let item = item.split("href=").next().unwrap_or_default();
+        assert!(item.contains(state), "{name} : {item}");
     }
     let (status, html) = post(&app, REMINDERS, &admin, &reminders(1, "10", "100", "", "20"), false).await?;
     assert_eq!((status, html.contains("Aucun changement")), (StatusCode::OK, true));

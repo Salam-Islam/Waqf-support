@@ -125,7 +125,8 @@ async fn ac_p2_t36_every_setting_reachable() -> R {
         assert!(reached.contains(&page), "{page} hors de la page « Réglages » : {links:?}");
     }
     for field in Everyday::FIELDS.iter().chain(&Lasting::FIELDS).chain(&Reminders::FIELDS) {
-        let place = if field.name.starts_with("sla_") { "objectifs" } else { field.name };
+        let place =
+            if field.name.starts_with("sla_") && field.name != "sla_soon_hours" { "objectifs" } else { field.name };
         assert!(links.contains(&format!("/admin/settings#{place}")), "{} : {links:?}", field.name);
     }
     assert!(links.contains("/admin/settings#bot"), "protections du bot : {links:?}");

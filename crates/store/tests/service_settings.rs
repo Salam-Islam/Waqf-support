@@ -157,7 +157,10 @@ async fn ac_p2_t8a_sensitive_settings_require_reauth() -> R {
     assert_eq!(live.reload(&pool).await?.settings, ServiceSettings::default());
     let token = ReauthTokenHash::of(&TOKEN, ReauthPurpose::SensitiveSettings);
     let reauth = SettingsReauth { session: &session, token: &token };
+    let old = service_settings::load(&pool, &ServiceSettings::default()).await?;
     service_settings::save_lasting(&mut conn, &lasting_cap()?, reauth, &live, lasting, 0, now()?).await?;
+    live.publish(old);
+    assert_eq!(live.get().lasting(), lasting, "une lecture finie après ne remet pas les anciennes durées");
     let logged = logged(&pool).await?;
     let names: Vec<(&str, i64, i64)> = logged.iter().map(|(n, from, to, _)| (n.as_str(), *from, *to)).collect();
     assert_eq!(names, [("auto_close_hours", 0, 336), ("raw_days", 0, 90), ("sent_file_days", 0, 365)]);
@@ -758,15 +761,15 @@ async fn ac_p2_t40_reminders_saved_stale_and_audited() -> R {
     let stale = service_settings::save_reminders(&mut conn, &cap, &live, new, 1).await;
     assert!(matches!(stale, Err(SaveError::Stale)), "{stale:?}");
     assert_eq!(service_settings::save_reminders(&mut conn, &cap, &live, new, 0).await?, Saved::Changed);
-    assert_eq!(live.get().reminders, new, "servi tout de suite");
+    live.publish(read);
+    assert_eq!(live.get().reminders, new, "servi tout de suite, et une lecture finie après ne l'annule pas");
     let line = |name: &str, from, to| (name.to_owned(), from, to, OWNER.to_owned());
     let lines =
         [line("sla_soon_hours", 4, 10), line("article_review_days", 182, 0), line("answer_review_days", 182, 90)];
     assert_eq!(logged(&pool).await?, lines);
-    // Le quotidien s'enregistre sans toucher aux rappels, et une lecture commencée avant ne les ramène pas.
+    // Le quotidien s'enregistre sans toucher aux rappels.
     let day = Everyday::from_values(DAY)?;
     assert_eq!(service_settings::save_everyday(&mut conn, &cap, &live, day, 0).await?, Saved::Changed);
-    live.publish(read);
     assert_eq!((live.get().everyday(), live.get().reminders), (day, new));
     let read = Live::new(ServiceSettings::default()).reload(&pool).await?;
     assert_eq!((read.settings.reminders, read.versions, read.reminders_version), (new, (1, 0), 1));
