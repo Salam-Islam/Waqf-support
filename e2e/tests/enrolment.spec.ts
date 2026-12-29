@@ -7358,8 +7358,8 @@ test("ac_p2_t37_public_page_e2e", async ({ browser }, info) => {
 test("ac_p2_t12_quiet_hours_in_the_browser", async ({ browser }, info) => {
   // P2-T12f2 (F-NOTIF-2) : heures calmes sur « Mon compte et sécurité ». Le fuseau du navigateur est proposé, jamais imposé.
   const words = {
-    fr: { on: "Ne pas m'envoyer d'avis", save: "Enregistrer mes heures calmes", saved: "Heures calmes enregistrées.", long: "16 heures au plus", off: "Plus d'heures calmes" },
-    ar: { on: "لا ترسل لي تنبيهات", save: "حفظ ساعات الهدوء", saved: "تم حفظ ساعات الهدوء.", long: "16 ساعة على الأكثر", off: "لم تعد هناك ساعات هدوء" },
+    fr: { on: "Ne pas m'envoyer d'avis", digest: "Réunir les mentions", save: "Enregistrer ces horaires", saved: "Horaires enregistrés.", long: "16 heures au plus", time: "indiquez l'heure du résumé" },
+    ar: { on: "لا ترسل لي تنبيهات", digest: "جمع الإشارات", save: "حفظ هذه المواعيد", saved: "تم حفظ المواعيد.", long: "16 ساعة على الأكثر", time: "أدخل ساعة الملخّص" },
   } as const;
   for (const [language, colorScheme, width, timezoneId] of [
     ["fr", "light", 1280, "Europe/Paris"], ["ar", "dark", 1280, "Africa/Casablanca"], ["fr", "dark", 360, "Asia/Kolkata"], ["ar", "light", 360, "Europe/Paris"],
@@ -7384,6 +7384,18 @@ test("ac_p2_t12_quiet_hours_in_the_browser", async ({ browser }, info) => {
     await until.fill("06:30");
     await save.press("Enter");
     await expect(status).toHaveText(w.saved);
+    // P2-T12d : résumé quotidien, au même endroit et dans le même fuseau.
+    const digest = tab.getByRole("checkbox", { name: w.digest });
+    const digestAt = tab.locator('input[name="digest_at"]');
+    await expect(digest).not.toBeChecked();
+    await digest.press("Space");
+    await digestAt.fill("");
+    await save.press("Enter");
+    await expect(status).toContainText(w.time);
+    await digestAt.fill("09:15");
+    await save.press("Enter");
+    await expect(status).toHaveText(w.saved);
+    expect(sql("SELECT digest_at || ' ' || digest_zone FROM agents WHERE email = 'admin@example.org'")).toBe(`09:15:00 ${timezoneId}`);
     expect(sql("SELECT quiet_from || ' ' || quiet_until || ' ' || quiet_zone FROM agents WHERE email = 'admin@example.org'")).toBe(`22:00:00 06:30:00 ${timezoneId}`);
     await tab.locator("#account-quiet").scrollIntoViewIfNeeded();
     expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} : rien ne déborde`).toBe(true);
@@ -7396,10 +7408,19 @@ test("ac_p2_t12_quiet_hours_in_the_browser", async ({ browser }, info) => {
     await expect(box).toBeChecked();
     await expect(zone).toHaveValue("America/New_York");
     await expect(until).toHaveValue("06:30");
+    await expect(digest).toBeChecked();
+    await expect(digestAt).toHaveValue("09:15");
     await box.press("Space");
     await save.press("Enter");
-    await expect(status).toContainText(w.off);
-    expect(sql("SELECT count(*) FROM agents WHERE quiet_zone IS NOT NULL")).toBe("0");
+    await expect(status).toHaveText(w.saved);
+    expect(sql("SELECT coalesce(quiet_zone, '-') || ' ' || digest_zone FROM agents WHERE email = 'admin@example.org'")).toBe("- America/New_York");
+    // Sans heures calmes, le fuseau affiché est celui du résumé.
+    await tab.reload();
+    await expect(zone).toHaveValue("America/New_York");
+    await digest.press("Space");
+    await save.press("Enter");
+    await expect(status).toHaveText(w.saved);
+    expect(sql("SELECT count(*) FROM agents WHERE num_nonnulls(quiet_zone, digest_zone) > 0")).toBe("0");
     expect(errors, name).toEqual([]);
     await context.close();
   }

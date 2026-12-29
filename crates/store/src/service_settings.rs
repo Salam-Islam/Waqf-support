@@ -6,6 +6,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditValue};
 use domain::authz::{CanChangeSensitiveSettings, CanChangeSettings};
 use domain::bot::review::ReviewEvery;
+use domain::notice::Notice;
 use domain::organisation::{Organisation, Typed};
 use domain::outgoing::{Chosen, Ground, Outgoing, Sending};
 use domain::public_site::{FormSettings, FormState, HelpCenter};
@@ -779,18 +780,23 @@ pub struct Waiting {
 }
 
 pub async fn waiting(db: impl PgExecutor<'_>, now: Timestamp) -> Result<Waiting, RepoError> {
-    let max_age = i64::try_from(limits::NOTICE_MAX_AGE.as_micros()).map_err(|_| RepoError::Corrupt)?;
+    let micros = |age: std::time::Duration| i64::try_from(age.as_micros()).map_err(|_| RepoError::Corrupt);
+    let grouped = Notice::GROUPED.map(Notice::as_str).to_vec();
     let waiting = sqlx::query_as(
         "SELECT count(*) FILTER (WHERE o.kind = 'send_email' AND b.send_mode = 'live' AND m.delivery = 'queued') AS replies,
                 count(*) FILTER (WHERE o.kind = 'notify_agent'
-                                 AND o.created_at > 'epoch'::timestamptz + $1 * interval '1 microsecond') AS notices
+                                 AND o.created_at > 'epoch'::timestamptz + interval '1 microsecond' *
+                                     ($1 - CASE WHEN o.payload->>'template' = ANY($3) THEN $4 ELSE $2 END)) AS notices
          FROM outbox o
          LEFT JOIN messages m ON m.id = o.message_id
          LEFT JOIN conversations c ON c.id = m.conversation_id
          LEFT JOIN mailboxes b ON b.id = c.mailbox_id
          WHERE o.sent_at IS NULL AND o.dead_at IS NULL AND o.cancelled_at IS NULL AND o.lease_until IS NULL",
     )
-    .bind(now.as_unix_micros().saturating_sub(max_age))
+    .bind(now.as_unix_micros())
+    .bind(micros(limits::NOTICE_MAX_AGE)?)
+    .bind(grouped)
+    .bind(micros(limits::NOTICE_GROUPED_MAX_AGE)?)
     .fetch_one(db)
     .await?;
     Ok(waiting)

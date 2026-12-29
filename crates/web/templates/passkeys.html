@@ -47,19 +47,22 @@
 </form>
 <p id="notices-status" aria-live="polite"></p>
 {%- endif %}
-{%- if let Some(q) = quiet %}
-<h3 id="account-quiet">{{ tr.msg("quiet-title") }}</h3>
-<form class="avis-form" aria-labelledby="account-quiet" hx-post="/preferences/quiet-hours" hx-sync="this:drop" hx-target="#quiet-status">
-<p><label><input type="checkbox" name="quiet" value="on"{% if q.on %} checked{% endif %}> {{ tr.msg("quiet-on") }}</label></p>
+{%- if let Some(q) = schedule %}
+<h3 id="account-quiet">{{ tr.msg("schedule-title") }}</h3>
+<form class="avis-form" aria-labelledby="account-quiet" hx-post="/preferences/schedule" hx-sync="this:drop" hx-target="#quiet-status">
+<p><label><input type="checkbox" name="quiet" value="on" aria-describedby="quiet-help"{% if q.quiet %} checked{% endif %}> {{ tr.msg("quiet-on") }}</label></p>
 <p class="calmes"><label>{{ tr.msg("quiet-from") }} <input type="time" name="from" value="{{ q.from }}"></label> <label>{{ tr.msg("quiet-until") }} <input type="time" name="until" value="{{ q.until }}"></label></p>
+<p id="quiet-help" class="hint">{{ tr.msg("quiet-help") }}</p>
+<p><label><input type="checkbox" name="digest" value="on" aria-describedby="digest-help"{% if q.digest %} checked{% endif %}> {{ tr.msg("digest-on") }}</label></p>
+<p><label for="digest-at">{{ tr.msg("digest-at") }}</label> <input type="time" id="digest-at" name="digest_at" value="{{ q.digest_at }}"></p>
+<p id="digest-help" class="hint">{{ tr.msg("digest-help") }}</p>
 <p><label for="quiet-zone">{{ tr.msg("quiet-zone") }}</label> <select id="quiet-zone" name="zone" dir="ltr" data-local-zone>
 <option value="">{{ tr.msg("quiet-zone-none") }}</option>
 {%- for zone in q.zones %}
 <option value="{{ zone }}"{% if *zone == q.zone %} selected{% endif %}>{{ zone.replace('_', " ") }}</option>
 {%- endfor %}
 </select></p>
-<p class="hint">{{ tr.msg("quiet-help") }}</p>
-<p><button type="submit" class="button-neutral">{{ tr.msg("quiet-save") }}</button></p>
+<p><button type="submit" class="button-neutral">{{ tr.msg("schedule-save") }}</button></p>
 </form>
 <p id="quiet-status" aria-live="polite"></p>
 {%- endif %}

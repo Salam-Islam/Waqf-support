@@ -427,11 +427,11 @@ async fn ac_p2_t1_memory_swept_notice_refusal() -> TestResult {
     let refused = Err(SendFailure::Auth { code: Some(535) });
     let stale = repo()?;
     assign(&stale, 0).await?;
-    stale.finish(&claim(&stale, OutboxKind::NotifyAgent, DAY - 1)?, refused, at(DAY - 1)?)?;
-    assert_eq!(stale.sweep(at(DAY)?)?.stale, 1);
-    reply(&stale, 1, DAY).await?;
-    assert_eq!(stale.claim(OutboxKind::SendEmail, at(DAY + 58)?)?, None);
-    claim(&stale, OutboxKind::SendEmail, DAY + 59)?;
+    stale.finish(&claim(&stale, OutboxKind::NotifyAgent, 2 * DAY - 1)?, refused, at(2 * DAY - 1)?)?;
+    assert_eq!(stale.sweep(at(2 * DAY)?)?.stale, 1);
+    reply(&stale, 1, 2 * DAY).await?;
+    assert_eq!(stale.claim(OutboxKind::SendEmail, at(2 * DAY + 58)?)?, None);
+    claim(&stale, OutboxKind::SendEmail, 2 * DAY + 59)?;
 
     let lost = repo()?;
     assign(&lost, 0).await?;
@@ -494,7 +494,7 @@ async fn ac_p2_t1_memory_notice_unreachable_mailbox_costs_no_attempt() -> TestRe
     Ok(())
 }
 
-/// Balayage : bail expiré, annonce d'un jour, lecteur qui n'a plus la demande ou ne peut plus la traiter. Chacune comptée, aucune
+/// Balayage : bail expiré, assignation de deux jours (elle peut attendre un résumé, P2-T12d), lecteur qui n'a plus la demande ou ne peut plus la traiter. Chacune comptée, aucune
 /// ne part ensuite.
 #[tokio::test]
 async fn ac_p2_t1_memory_notice_sweep_counts_each_reason() -> TestResult {
@@ -507,9 +507,9 @@ async fn ac_p2_t1_memory_notice_sweep_counts_each_reason() -> TestResult {
 
     let stale = repo()?;
     assign(&stale, 0).await?;
-    assert_eq!(stale.sweep(at(DAY - 1)?)?, Swept::default());
-    assert_eq!(stale.claim(OutboxKind::NotifyAgent, at(DAY)?)?, None, "trop ancienne, même avant le balayage");
-    assert_eq!(stale.sweep(at(DAY)?)?, Swept { stale: 1, ..Swept::default() });
+    assert_eq!(stale.sweep(at(2 * DAY - 1)?)?, Swept::default());
+    assert_eq!(stale.claim(OutboxKind::NotifyAgent, at(2 * DAY)?)?, None, "trop ancienne, même avant le balayage");
+    assert_eq!(stale.sweep(at(2 * DAY)?)?, Swept { stale: 1, ..Swept::default() });
     assert_eq!(last(&stale)?, Delivery::Cancelled);
 
     for (role, account) in [(Role::Viewer, AgentState::Active), (Role::Agent, AgentState::Disabled)] {

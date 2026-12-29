@@ -18,7 +18,7 @@ use store::sessions::{self, ReauthPurpose, SessionError};
 
 use crate::inbox::Nav;
 use crate::login::{failure, refused};
-use crate::preferences::{NoticeChoice, QuietForm, notice_choices};
+use crate::preferences::{NoticeChoice, ScheduleForm, notice_choices};
 use crate::reauth::presented;
 use crate::session::Signed;
 use crate::{AppState, assets, i18n, no_store, render, with_nav};
@@ -42,15 +42,15 @@ struct PasskeysPage<'a> {
     /// Vide pour un lecteur, qui ne reçoit aucun avis de demande.
     notices: Vec<NoticeChoice>,
     /// `None` pour un lecteur, comme `notices`.
-    quiet: Option<QuietForm>,
+    schedule: Option<ScheduleForm>,
 }
 
-/// Les emails d'avis de cet agent et ses heures calmes.
-async fn reminders(state: &AppState, principal: &Principal) -> Result<(Vec<NoticeChoice>, QuietForm), RepoError> {
+/// Les emails d'avis de cet agent, et quand il les reçoit.
+async fn reminders(state: &AppState, principal: &Principal) -> Result<(Vec<NoticeChoice>, ScheduleForm), RepoError> {
     let muted = store::notices::muted(&state.pool, principal.agent()).await?;
-    let hours = store::notices::quiet_hours(&state.pool, principal.agent()).await?;
+    let schedule = store::notices::schedule(&state.pool, principal.agent()).await?;
     let zones = store::notices::time_zones(&state.pool).await?;
-    Ok((notice_choices(&muted), QuietForm::new(hours.as_ref(), zones)))
+    Ok((notice_choices(&muted), ScheduleForm::new(&schedule, zones)))
 }
 
 pub(crate) async fn page(
@@ -63,10 +63,10 @@ pub(crate) async fn page(
         Ok(listed) => listed,
         Err(error) => return failure(&error),
     };
-    let (notices, quiet) = match principal.role() {
+    let (notices, schedule) = match principal.role() {
         Role::Viewer => (Vec::new(), None),
         _ => match reminders(&state, &principal).await {
-            Ok((notices, quiet)) => (notices, Some(quiet)),
+            Ok((notices, schedule)) => (notices, Some(schedule)),
             Err(error) => {
                 tracing::error!(%error, "mon compte : avis illisibles");
                 return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -83,7 +83,7 @@ pub(crate) async fn page(
         })
         .collect();
     with_nav(&state, &headers, &principal, "/passkeys", |tr, csrf_token, nav| {
-        render(&PasskeysPage { nav, tr, csrf_token, purpose: "remove_passkey", items, notices, quiet })
+        render(&PasskeysPage { nav, tr, csrf_token, purpose: "remove_passkey", items, notices, schedule })
     })
     .await
 }
