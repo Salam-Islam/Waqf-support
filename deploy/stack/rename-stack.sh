@@ -23,10 +23,9 @@ readonly NEW_PROJECT=waqf
 readonly UNITS=$PREFIX/etc/systemd/system
 readonly SAVED=unites-avant # dans l'ancien dossier : unités systemd d'avant le passage
 readonly HOOK=$PREFIX/srv/extra-sites/reapply.sh # sites voisins, voir release.sh
+readonly HOOK_URLS=$PREFIX/srv/extra-sites/urls
 readonly SMOKE_ATTEMPTS=30                       # espacés de 2 s, comme deploy.sh
 readonly HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
-STAMP=$(date -u +%Y%m%dT%H%M%SZ)
-readonly STAMP
 
 die() {
 	echo "rename-stack.sh : $*" >&2
@@ -75,13 +74,23 @@ restore_units() {
 	find "$1/$SAVED" -type f -exec install -m 644 -t "$UNITS" {} + && systemctl daemon-reload && rm -r "${1:?}/$SAVED"
 }
 
+# Sites voisins servis par le même Caddy, recréé ici : un écart est dit, il ne défait pas le passage.
+neighbours() {
+	local url
+	[[ -f $HOOK_URLS ]] || return 0
+	while IFS= read -r url || [[ -n $url ]]; do
+		[[ -z $url || $(curl --silent --max-time 10 --output /dev/null --write-out '%{http_code}' "$url") == 200 ]] ||
+			echo "   ATTENTION : $url ne répond pas, voir /srv/extra-sites"
+	done <"$HOOK_URLS"
+}
+
 # Remet en service la pile d'avant, encore à sa place, et écarte la nouvelle.
 restore_old() {
 	[[ ! -f $NEW/waqf.env ]] || as_deploy "$NEW/waqf-compose" down || true
 	gone "$NEW_PROJECT" || die "la nouvelle pile ne s'arrête pas, l'ancienne n'est pas relancée : intervention manuelle (OPERATIONS §2)"
 	start "$OLD" || die "la pile d'avant ne répond pas : intervention manuelle (OPERATIONS §2)"
 	restore_units "$OLD" || die "la pile d'avant est en service, mais ses unités systemd ne sont pas remises : relancer cette commande"
-	mv "$NEW" "$ROOT/stack.abandon-$STAMP"
+	mv -T "$NEW" "$ROOT/stack.abandon-$(date -u +%Y%m%dT%H%M%S%NZ)"
 }
 
 back=0
@@ -97,8 +106,7 @@ cd /
 if [[ -d $OLD ]]; then
 	env_file=$OLD/staging.env
 elif [[ $back == 0 && -d $NEW ]]; then
-	echo "Déjà aux nouveaux noms : rien à faire."
-	exit 0
+	env_file=$NEW/waqf.env
 elif [[ $back == 1 && -d $NEW && -d $KEPT ]]; then
 	env_file=$NEW/waqf.env
 else
@@ -135,6 +143,13 @@ if [[ -d $OLD && -d $NEW ]]; then
 	}
 fi
 
+if [[ $back == 0 && ! -d $OLD ]]; then
+	# Un retour interrompu peut avoir laissé la pile arrêtée.
+	answers "$NEW" || start "$NEW" || die "noms neutres déjà en place, mais la pile ne répond pas : intervention manuelle (OPERATIONS §2)"
+	echo "Déjà aux nouveaux noms, et en service : rien à faire."
+	exit 0
+fi
+
 if ((back == 1)); then
 	kept_digest=$(<"$KEPT/version-au-passage")
 	[[ $(<"$STATE/current-digest") == "$kept_digest" ]] ||
@@ -146,6 +161,8 @@ if ((back == 1)); then
 	# Réglages changés depuis le passage : gardés.
 	[[ ! -f $NEW/config.local.toml ]] || cp -a "$NEW/config.local.toml" "$KEPT/config.local.toml"
 	sed "s#$NEW/#$OLD/#; /^WAQF_VOLUMES=/d" "$NEW/waqf.env" >"$KEPT/staging.env"
+	# Le raccord des sites voisins a pu changer depuis le passage.
+	[[ ! -f $HOOK ]] || bash "$HOOK" "$KEPT" >/dev/null || die "raccord des sites voisins en échec, rien n'est arrêté"
 	echo "== 2/3 Arrêt, puis démarrage sous les noms d'avant"
 	if ! stop "$NEW" "$NEW_PROJECT"; then
 		start "$NEW" || die "la pile ne s'arrête ni ne redémarre : intervention manuelle (OPERATIONS §2)"
@@ -162,7 +179,8 @@ if ((back == 1)); then
 	echo "== 3/3 Unités systemd"
 	restore_units "$OLD" || die "unités systemd d'avant pas remises : relancer cette commande"
 	rm -f "$OLD/version-au-passage"
-	mv "$NEW" "$ROOT/stack.abandon-$STAMP"
+	neighbours
+	mv -T "$NEW" "$ROOT/stack.abandon-$(date -u +%Y%m%dT%H%M%S%NZ)"
 	echo "NOMS D'AVANT : $OLD, pile $OLD_PROJECT"
 	exit 0
 fi
@@ -183,7 +201,7 @@ prepare() {
 		sed -e "s#$OLD/#$NEW/#" -e '$a\' "$OLD/staging.env" &&
 			echo "WAQF_VOLUMES=$OLD_PROJECT"
 	} >"$NEW/waqf.env" || return 1
-	chown -R --reference="$OLD" "$NEW" || return 1
+	chmod --reference="$OLD/staging.env" "$NEW/waqf.env" && chown -R --reference="$OLD" "$NEW" || return 1
 	[[ ! -f $HOOK ]] || bash "$HOOK" "$NEW" >/dev/null || return 1
 	as_deploy "$NEW/waqf-compose" config --quiet
 }
@@ -223,4 +241,5 @@ if ! units; then
 fi
 cp "$STATE/current-digest" "$OLD/version-au-passage"
 mv "$OLD" "$KEPT"
+neighbours
 echo "RENOMMÉ : $NEW, pile $NEW_PROJECT, même version, mêmes données ; ancien dossier gardé dans $KEPT"

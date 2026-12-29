@@ -58,7 +58,7 @@ echo "Digest : $digests"
 echo "Migrations nouvelles : $([[ -z $new ]] && echo aucune || wc -l <<<"$new" | tr -d ' ')"
 [[ -z $new ]] || sed 's/^/  /' <<<"$new"
 echo "Fichiers de la pile changés :"
-git diff --name-status "$OLD" "$commit" -- deploy/stack | sed 's/^/  /'
+git diff -M --name-status "$OLD" "$commit" -- deploy/staging deploy/stack | sed 's/^/  /'
 cat <<TXT
 
 Sur le serveur (compte debian), après l'accord du propriétaire :

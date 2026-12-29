@@ -76,7 +76,7 @@ impl Sandbox {
                 "docker",
                 "p=\"${*: -1}\"; [ \"$1\" = ps ] && { [ ! -e \"$(dirname \"$0\")/../run/${p##*project=}\" ] || echo cid; }",
             ),
-            ("curl", "printf ok"),
+            ("curl", "case \"$*\" in *healthz) printf ok;; *) printf '%s' \"${FAKE_SITE:-200}\";; esac"),
             ("sleep", "true"),
         ];
         for (tool, body) in tools {
@@ -97,7 +97,6 @@ case \"$1\" in
 config) [ -z \"${{FAKE_BAD_CONFIG:-}}\" ];;
 up) [ ! -e '{run}/{other}' ] || {{ echo CONFLIT >> '{log}'; exit 1; }}
   touch '{run}/{me}'
-  [ \"${{FAKE_KILL:-}}\" != {me} ] || kill -9 $PPID
   [ \"${{FAKE_NO_UP:-}}\" != {me} ];;
 down) [ \"$*\" = down ] || {{ echo \"VOLUMES $*\" >> '{log}'; exit 1; }}
   [ \"${{FAKE_NO_DOWN:-}}\" != {me} ] || exit 1
@@ -198,7 +197,8 @@ fn ac_p2_t50_rename_keeps_data_and_settings() -> TestResult {
     assert!(at("waqf-staging backup")? < at("waqf-staging down")? && at("waqf-staging down")? < at("waqf up")?);
     // Relancé : rien à faire.
     let again = sandbox.run(&[], &[])?;
-    assert!(again.status.success() && text(&again).contains("Déjà") && sandbox.calls().is_empty(), "{}", text(&again));
+    assert!(again.status.success() && text(&again).contains("Déjà"), "{}", text(&again));
+    assert_eq!(sandbox.calls(), "waqf exec\n", "seulement regardée");
 
     // Retour : les réglages changés depuis sont gardés.
     fs::write(sandbox.srv("stack/config.local.toml"), "local changé\n")?;
@@ -284,24 +284,63 @@ fn ac_p2_t50_rename_failure_restores_the_stack_in_service() -> TestResult {
     Ok(())
 }
 
+/// Coupure (`kill -9`) juste avant la commande numéro N du script, pour chaque N, au passage comme au retour ; la même
+/// commande relancée finit toujours, et l'autre ne laisse jamais le site arrêté.
 #[test]
 fn ac_p2_t50_rename_resumes_after_a_power_cut() -> TestResult {
-    let sandbox = Sandbox::new("coupure")?;
-    assert!(!sandbox.run(&[], &[("FAKE_KILL", AFTER)])?.status.success());
-    assert!(sandbox.srv("staging").exists() && sandbox.srv("stack").exists());
-    let out = sandbox.run(&[], &[])?;
-    assert!(out.status.success(), "{}", text(&out));
-    sandbox.assert_after("relancé")?;
-
-    // Coupure pendant le retour, puis chacune des deux commandes.
-    for (args, back) in [(&["--back"][..], true), (&[], false)] {
-        let sandbox = Sandbox::new("coupure-retour")?;
-        assert!(sandbox.run(&[], &[])?.status.success());
-        assert!(!sandbox.run(&["--back"], &[("FAKE_KILL", BEFORE)])?.status.success());
-        let out = sandbox.run(args, &[])?;
-        assert!(out.status.success(), "{args:?} : {}", text(&out));
-        if back { sandbox.assert_before("retour relancé")? } else { sandbox.assert_after("passage relancé")? }
+    for back in [false, true] {
+        let args: &[&str] = if back { &["--back"] } else { &[] };
+        let mut cuts = 0;
+        for step in 1.. {
+            let sandbox = Sandbox::new(&format!("coupure-{back}"))?;
+            if back {
+                assert!(sandbox.run(&[], &[])?.status.success());
+            }
+            // Lu par bash avant le script : le compteur ne vaut que pour lui, pas pour les outils simulés.
+            let trap = sandbox.0.join("coupure.sh");
+            fs::write(
+                &trap,
+                "case \"$0\" in */rename-stack.sh) set -T; n=0; trap '((BASHPID != $$ || ++n != CUT)) || kill -9 $$' DEBUG;; esac\n",
+            )?;
+            let env = [("BASH_ENV", trap.to_string_lossy().into_owned()), ("CUT", step.to_string())];
+            let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            if sandbox.run(args, &env)?.status.success() {
+                break;
+            }
+            cuts += 1;
+            let case = format!("retour={back} coupure={step}");
+            // Une fois sur deux, l'autre commande d'abord : elle peut refuser, jamais laisser deux piles.
+            if step % 2 == 0 {
+                let other: &[&str] = if back { &[] } else { &["--back"] };
+                let done = sandbox.run(other, &[])?.status.success();
+                assert!(!sandbox.calls().contains("CONFLIT"), "{case}");
+                if done {
+                    sandbox.assert_only(if back { AFTER } else { BEFORE }, &case);
+                }
+            }
+            let out = sandbox.run(args, &[])?;
+            if out.status.success() {
+                if back { sandbox.assert_before(&case)? } else { sandbox.assert_after(&case)? }
+            } else {
+                // Le retour était déjà fini : il le dit, et la pile d'avant est en service.
+                assert!(back && text(&out).contains("déjà aux noms d'avant"), "{case} : {}", text(&out));
+                sandbox.assert_before(&case)?;
+            }
+        }
+        assert!(cuts > 50, "retour={back} : {cuts} coupures seulement");
     }
+    Ok(())
+}
+
+/// Le Caddy recréé sert aussi les sites voisins : un voisin muet est signalé.
+#[test]
+fn ac_p2_t50_rename_reports_a_silent_neighbour() -> TestResult {
+    let sandbox = Sandbox::new("voisin")?;
+    fs::write(sandbox.0.join("server/srv/extra-sites/urls"), "https://voisin.example.org/\n")?;
+    let out = sandbox.run(&[], &[("FAKE_SITE", "502")])?;
+    assert!(out.status.success() && text(&out).contains("ATTENTION : https://voisin.example.org/"), "{}", text(&out));
+    let out = sandbox.run(&["--back"], &[])?;
+    assert!(out.status.success() && !text(&out).contains("ATTENTION"), "{}", text(&out));
     Ok(())
 }
 
