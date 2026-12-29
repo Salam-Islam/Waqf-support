@@ -29,6 +29,27 @@
 <p><button class="button-neutral">{{ tr.msg("tool-name-save") }}</button></p>
 </form>
 </section>
+<section id="langues">
+<h2>{{ tr.msg("org-languages") }}</h2>
+{% call said(self.said(Part::Languages), "reglage-erreur-langues") %}{% endcall %}
+<p class="hint" id="aide-langues">{{ tr.msg("org-languages-help") }}</p>
+<form class="reglages-form" hx-post="/admin/organisation/languages" hx-sync="this:drop" hx-target="#langues" hx-select="#langues" hx-swap="outerHTML">
+<input type="hidden" name="languages_version" value="{{ languages_version }}">
+<fieldset aria-describedby="aide-langues{% if self.wrong("language") %} reglage-erreur-langues{% endif %}">
+<legend>{{ tr.msg("org-languages-offered") }}</legend>
+{%- for l in &SHIPPED %}
+<label><input type="checkbox" name="language" value="{{ l.code }}"{% if self.speaks(l.code) %} checked{% endif %}{% if self.wrong("language") %} aria-invalid="true"{% endif %}> <span lang="{{ l.code }}" dir="{{ l.dir }}">{{ l.name }}</span></label>
+{%- endfor %}
+</fieldset>
+<label>{{ tr.msg("org-language-default") }}
+<select name="default_language"{% if self.wrong("default_language") %} aria-invalid="true" aria-describedby="reglage-erreur-langues"{% endif %}>
+{%- for l in &SHIPPED %}
+<option value="{{ l.code }}" lang="{{ l.code }}"{% if l.code == languages.1 %} selected{% endif %}>{{ l.name }}</option>
+{%- endfor %}
+</select></label>
+<p><button class="button-neutral">{{ tr.msg("org-languages-save") }}</button></p>
+</form>
+</section>
 <section id="fuseau">
 <h2>{{ tr.msg("org-zone") }}</h2>
 {% call said(self.said(Part::Zone), "reglage-erreur-fuseau") %}{% endcall %}

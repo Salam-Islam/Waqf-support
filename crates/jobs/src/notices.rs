@@ -172,7 +172,7 @@ fn prepare(
     const COMPOSE: &str = "compose_failed";
     let to = EmailAddress::parse(&claimed.to).map_err(|_| "no_recipient")?;
     let from = EmailAddress::parse(&mailbox.address).map_err(|_| COMPOSE)?;
-    // `agents.locale` est fermé par la base (fr, ar, en) ; le français reste le repli d'une valeur inattendue.
+    // Les deux langues possibles sont fermées par la base (fr, ar, en) ; le français reste le repli d'une valeur inattendue.
     let locale = Locale::parse(&claimed.locale).or_else(|_| Locale::parse(DEFAULT_LOCALE)).map_err(|_| COMPOSE)?;
     // Numéro illisible : pas de lien, l'annonce n'est pas composée (`compose_failed`).
     let number = |n: i64| Some(ConversationNumber::new(u64::try_from(n).ok()?).ok()?.to_text(prefix));

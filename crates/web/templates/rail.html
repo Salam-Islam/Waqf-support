@@ -37,12 +37,15 @@
 <form class="profile-presence" hx-post="/preferences/availability" hx-sync="this:drop"><input type="hidden" name="value" value="{% if nav.away() %}here{% else %}away{% endif %}"><button class="button-link" aria-describedby="profile-presence-aide">{% if nav.away() %}{{ tr.msg("away-end") }}{% else %}{{ tr.msg("away-start") }}{% endif %}</button></form>
 <p id="profile-presence-aide">{{ tr.msg("away-help") }}</p>
 {%- endif %}
+{%- let spoken = tr.choices() %}
+{%- if !spoken.is_empty() %}
 <p id="profile-language">{{ tr.msg("profile-language") }}</p>
 <div role="group" aria-labelledby="profile-language">
-{%- for (code, name) in [("fr", "Français"), ("ar", "العربية"), ("en", "English")] %}
-<form hx-post="/preferences/language" hx-sync="this:drop"><input type="hidden" name="value" value="{{ code }}"><button class="button-link" lang="{{ code }}" aria-pressed="{% if *code == tr.lang() %}true{% else %}false{% endif %}">{{ name }}</button></form>
+{%- for l in spoken %}
+<form hx-post="/preferences/language" hx-sync="this:drop"><input type="hidden" name="value" value="{{ l.code }}"><button class="button-link" lang="{{ l.code }}" aria-pressed="{% if l.code == tr.lang() %}true{% else %}false{% endif %}">{{ l.name }}</button></form>
 {%- endfor %}
 </div>
+{%- endif %}
 <p class="profile-lien"><a href="/passkeys"{% if nav.here == "/passkeys" %} aria-current="true"{% endif %}>{{ tr.msg("account-title") }}</a></p>
 <form hx-post="/logout" hx-sync="this:drop"><button class="button-link">{{ tr.msg("profile-logout") }}</button></form>
 </div>

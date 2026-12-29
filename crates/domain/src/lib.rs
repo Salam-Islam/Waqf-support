@@ -30,6 +30,7 @@ pub mod ids;
 pub mod import_key;
 pub mod inbox;
 pub mod language;
+pub mod languages;
 pub mod limits;
 pub mod locale;
 pub mod mailbox;

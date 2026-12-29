@@ -335,7 +335,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 23 d�
 - Un seul fichier CSS écrit à la main (propriétés logiques `margin-inline-start`… pour le RTL), pas de framework CSS.
 - Petits scripts maison seulement si indispensable (raccourcis clavier), servis en `'self'`, compatibles avec la CSP stricte (SECURITY.md §5).
 - i18n : **Fluent** (`.ftl`) pour FR, AR, EN ; la langue de l'agent est choisie dans son profil.
-  La langue est celle que l'agent a choisie dans le menu du profil (cookie `__Host-waqf-lang`, P1-T20d), sinon celle d'`Accept-Language` (première langue livrée citée, sinon le français) ; `dir="rtl"` suit `Locale::is_rtl`.
+  La langue est celle que l'agent a choisie dans le menu du profil (cookie `__Host-waqf-lang`, P1-T20d), sinon celle d'`Accept-Language` (première langue citée), sinon celle par défaut ; toujours parmi les langues que l'organisation propose (P2-T41) ; `dir="rtl"` suit `Locale::is_rtl`.
 - La feuille de style `waqf.css` est servie de la même façon (`/static/waqf.css`, empreinte SRI figée dans `web::assets`, aucun style en ligne).
 - htmx 4.0.2 est servi par l'application (`/static/`, jamais un CDN) avec une empreinte SRI figée dans `web::assets`. L'extension maison `waqf-htmx.js`
   l'adapte à la CSP stricte : politique Trusted Types `htmx`, aucune évaluation de code (htmx 4 n'a plus `allowEval`), scripts des réponses jamais exécutés,

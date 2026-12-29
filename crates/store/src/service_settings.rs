@@ -6,6 +6,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditValue};
 use domain::authz::{CanChangeSensitiveSettings, CanChangeSettings};
 use domain::bot::review::ReviewEvery;
+use domain::languages::Languages;
 use domain::notice::Notice;
 use domain::organisation::{Organisation, Typed};
 use domain::outgoing::{Chosen, Ground, Outgoing, Sending};
@@ -127,6 +128,8 @@ pub struct Live {
     current: Arc<RwLock<Loaded>>,
     /// Le nom de l'outil et sa version.
     tool: Arc<RwLock<(ToolName, i64)>>,
+    /// Les langues proposées et leur version.
+    languages: Arc<RwLock<(Arc<Languages>, i64)>>,
     site: Arc<RwLock<PublicSite>>,
     /// Ce que le serveur dit de l'envoi (P2-T37b) ; `None` : ce processus n'envoie rien.
     ground: Option<Arc<Ground>>,
@@ -145,6 +148,7 @@ impl Live {
                 pauses_version: 0,
             })),
             tool: Arc::default(),
+            languages: Arc::default(),
             site: Arc::default(),
             ground: None,
             mail: Arc::default(),
@@ -221,6 +225,20 @@ impl Live {
         }
     }
 
+    /// Les langues proposées au public et à l'équipe.
+    #[must_use]
+    pub fn languages(&self) -> Arc<Languages> {
+        Arc::clone(&self.languages.read().unwrap_or_else(PoisonError::into_inner).0)
+    }
+
+    /// Comme `publish`, pour les langues.
+    fn publish_languages(&self, new: Languages, version: i64) {
+        let mut current = self.languages.write().unwrap_or_else(PoisonError::into_inner);
+        if version >= current.1 {
+            *current = (Arc::new(new), version);
+        }
+    }
+
     /// Ce que le public trouve, tel qu'enregistré.
     #[must_use]
     pub fn site(&self) -> PublicSite {
@@ -258,6 +276,8 @@ impl Live {
         self.publish_site(public_site(&mut *pool.acquire().await?).await?);
         let (name, version) = tool_name(pool).await?;
         self.publish_tool(name, version);
+        let (spoken, version) = languages(pool).await?;
+        self.publish_languages(spoken, version);
         let loaded = load(pool, &self.server).await?;
         self.publish(loaded);
         Ok(loaded)
@@ -624,6 +644,50 @@ pub async fn save_tool_name(
     append_change(&mut tx, cap.agent(), details).await?;
     tx.commit().await?;
     live.publish_tool(new, version);
+    Ok(Saved::Changed)
+}
+
+/// Les langues proposées (P2-T41) et la version de ce groupe.
+pub async fn languages(db: impl PgExecutor<'_>) -> Result<(Languages, i64), RepoError> {
+    let (offered, default, version): (Vec<String>, String, i64) =
+        sqlx::query_as("SELECT languages, default_language, languages_version FROM service_settings")
+            .fetch_one(db)
+            .await?;
+    // Une image plus ancienne peut lire une langue ajoutée depuis : toutes les siennes plutôt qu'un outil arrêté.
+    Ok((Languages::new(&offered, &default).unwrap_or_default(), version))
+}
+
+/// Enregistre les langues proposées (quotidien, D17), si la page montrait encore la version en vigueur (`seen`), et les met en
+/// service. Une ligne `settings.changed`, sans les langues.
+pub async fn save_languages(
+    conn: &mut PgConnection,
+    cap: &CanChangeSettings,
+    live: &Live,
+    new: Languages,
+    seen: i64,
+) -> Result<Saved, SaveError> {
+    let mut tx = conn.begin().await?;
+    sqlx::query("SELECT 1 FROM service_settings FOR UPDATE").execute(&mut *tx).await?;
+    let (old, version) = languages(&mut *tx).await?;
+    if version != seen {
+        return Err(SaveError::Stale);
+    }
+    if old == new {
+        return Ok(Saved::Unchanged);
+    }
+    let version: i64 = sqlx::query_scalar(
+        "UPDATE service_settings SET languages_version = languages_version + 1, languages = $1, default_language = $2
+         RETURNING languages_version",
+    )
+    .bind(new.codes())
+    .bind(new.default_code())
+    .fetch_one(&mut *tx)
+    .await?;
+    let mut details = AuditDetails::new();
+    details.insert(AuditCode::from_static("setting")?, AuditValue::Code(AuditCode::from_static("languages")?))?;
+    append_change(&mut tx, cap.agent(), details).await?;
+    tx.commit().await?;
+    live.publish_languages(new, version);
     Ok(Saved::Changed)
 }
 
