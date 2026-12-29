@@ -15,6 +15,7 @@ use domain::inbox::utc_date;
 use domain::response::{ResponseScope, ResponseTitle, Translation};
 use domain::response_actions::{MacroActions, MacroAssign};
 use domain::response_passage::{self, PassageEdit, PassageRow, PassageState};
+use domain::richtext::{Block, Inline, authored_blocks};
 use domain::{Locale, ResponseId};
 use store::agents::Assignable;
 use store::responses::{self, NewOrigin, Response as Stored, ResponseState, ResponsesError, Revise, Revision};
@@ -34,7 +35,7 @@ struct Tab {
 }
 
 /// La langue montrée : son texte en vigueur, et la saisie refusée s'il y en a une.
-struct Block {
+struct Pane {
     code: String,
     name: String,
     revision: Option<u32>,
@@ -61,8 +62,10 @@ struct Passage {
     state: &'static str,
     /// Gestes permis sur la ligne : `validate`, `write`, `remove`.
     gestures: Vec<String>,
-    original: String,
+    original: Vec<Block>,
+    /// Le texte en vigueur, sous la forme où on l'écrit (son champ), et le même mis en forme pour la lecture.
     translation: String,
+    shown: Vec<Block>,
     /// À revoir : le texte de l'original que ce passage traduisait, s'il est connu.
     was: Option<String>,
     /// Nouveau texte refusé, remis dans son champ.
@@ -83,6 +86,8 @@ fn passages(part: &'static str, rows: Vec<PassageRow>) -> impl Iterator<Item = P
             .source
             .filter(|s| row.state == PassageState::ToReview && !s.is_empty() && Some(s) != row.original.as_ref());
         let (original, translation) = (row.original.unwrap_or_default(), row.translation.unwrap_or_default());
+        // Le champ garde le texte tel qu'on l'écrit ; la lecture le montre mis en forme.
+        let (original, shown) = (authored_blocks(&original), authored_blocks(&translation));
         Passage {
             part: part.to_owned(),
             at,
@@ -91,6 +96,7 @@ fn passages(part: &'static str, rows: Vec<PassageRow>) -> impl Iterator<Item = P
             gestures,
             original,
             translation,
+            shown,
             was,
             typed: None,
         }
@@ -130,13 +136,13 @@ struct EditPage<'a> {
     origin_revision: Option<u32>,
     /// L'original d'abord, puis les langues dans l'ordre de l'outil.
     tabs: Vec<Tab>,
-    b: Block,
+    b: Pane,
     owner_id: String,
     owner_name: String,
     /// Langue de l'original, pour lire ses passages : code, nom ; son texte commun et son texte d'email.
     origin_code: String,
     origin_name: String,
-    original: (String, String),
+    original: (Vec<Block>, Vec<Block>),
     /// Langues de la liste de l'outil qui n'ont pas encore d'onglet : (code, nom).
     addable: Vec<(String, String)>,
     /// Dernière vérification, `AAAA-MM-JJ` (UTC).
@@ -300,7 +306,8 @@ async fn show(
     let addable = LANGUAGES.iter().filter(|(code, _)| can_edit && !tabs.iter().any(|t| t.code == *code));
     let addable = addable.map(|(code, _)| ((*code).to_owned(), language_name(&tr, code))).collect();
     let origin_revision = response.original().map(|r| r.revision);
-    let original = response.original().map(|r| written(&r.translation)).unwrap_or_default();
+    let (common, long) = response.original().map(|r| written(&r.translation)).unwrap_or_default();
+    let original = (authored_blocks(&common), authored_blocks(&long));
     let current = revisions.iter().find(|r| r.lang == lang).copied();
     let mut passages = rows_of(&response, current);
     let still = current.map(|r| r.revision).zip(origin_revision);
@@ -312,7 +319,7 @@ async fn show(
         row.typed = Some(back.text);
     }
     let (body, email) = current.map(|r| written(&r.translation)).unwrap_or_default();
-    let b = Block {
+    let b = Pane {
         revision: current.map(|r| r.revision),
         origin: lang == origin,
         body,

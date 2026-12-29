@@ -669,7 +669,7 @@ async fn ac_p1_t22_response_shows_one_language() -> R<()> {
     // L'édition du texte entier est repliée quand un texte existe ; une langue neuve l'ouvre, à côté de l'original.
     assert!(!section_of(&html, "ar")?.contains("<details class=\"repli\" open"), "{html}");
     let added = section_of(&get(&app, &format!("{page}?lang=de"), &agent).await?.1, "de")?;
-    assert!(added.contains("<details class=\"repli\" open") && added.contains(">Neuf</div>"), "{added}");
+    assert!(added.contains("<details class=\"repli\" open") && added.contains(">Neuf</p>"), "{added}");
     // Un refus rouvre la langue, l'édition ouverte, avec la saisie.
     let (code, _, html) = post(&app, &revise_to, &agent, &revise("en", "1", "2", "Perdu ?"), true).await?;
     assert_eq!(code, StatusCode::CONFLICT);
