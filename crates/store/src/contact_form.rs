@@ -117,11 +117,15 @@ where
         // Avant l'accusé, comme à la réception d'un email : son verrou, commun à tous les accusés, se prend en dernier.
         attachments::lock_all(&mut tx, &stored).await?;
         put().await?;
-        attachments::insert(&mut tx, &message, &stored, now).await?;
     }
     // Après les fichiers : ni l'étiquette ni l'agent choisi n'attendent leur rangement. Le classement d'abord, la répartition le lit.
     file(&mut tx, request, &judged.told.filed, conversation, now).await?;
     routing::give(&mut tx, conversation, now, |opened, to| request.route(opened, to, now)).await?;
+    if !stored.is_empty() {
+        // Après l'agent choisi : le verrou des réglages vient après celui d'un compte, comme à la réception d'un email et à
+        // l'enregistrement d'une durée (P2-T40b).
+        attachments::insert(&mut tx, &message, &stored, now).await?;
+    }
     let mut acked = Acked::Not;
     if let Some((mailbox, to)) = ack {
         acked = ack::enqueue_form(&mut tx, &to, &message, mailbox, now).await?;

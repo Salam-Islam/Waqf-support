@@ -283,7 +283,8 @@ pub(crate) async fn lock(conn: &mut PgConnection, sha: &[u8; 32]) -> Result<(), 
 
 /// Purge une pièce dans une transaction qui tient le verrou de son contenu : si `needed` est faux, `remove` supprime le
 /// contenu, puis la ligne est marquée. `remove` échoue ⇒ rien n'est marqué (la transaction est annulée).
-/// Un contenu est nécessaire tant qu'une autre pièce non expirée ou un fichier joint à une réponse (P1-T7d) le
+/// Un contenu est nécessaire tant qu'une autre pièce pas encore purgée (même échue : le réglage peut la garder plus longtemps
+/// avant son tour) ou un fichier joint à une réponse (P1-T7d) le
 /// référence, ou si c'est la copie brute, pas purgée, d'un email.
 pub async fn purge_one<F, E>(pool: &PgPool, file: &Expired, now: Timestamp, remove: F) -> Result<(), E>
 where
@@ -299,14 +300,12 @@ where
         return Ok(());
     }
     let needed: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM attachments WHERE blob_sha256 = $1 AND id <> $2::uuid AND purged_at IS NULL
-                        AND expires_at > 'epoch'::timestamptz + $3 * interval '1 microsecond')
+        "SELECT EXISTS (SELECT 1 FROM attachments WHERE blob_sha256 = $1 AND id <> $2::uuid AND purged_at IS NULL)
              OR EXISTS (SELECT 1 FROM attachments WHERE rendered_sha256 = $1 AND purged_at IS NULL)
              OR EXISTS (SELECT 1 FROM reply_files WHERE blob_sha256 = $1 AND purged_at IS NULL) OR raw_in_use($1)",
     )
     .bind(&file.sha.as_bytes()[..])
     .bind(&file.id)
-    .bind(now.as_unix_micros())
     .fetch_one(&mut *tx)
     .await
     .map_err(RepoError::from)?;

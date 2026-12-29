@@ -295,6 +295,36 @@ async fn ac_p2_t40_purge_stops_when_the_period_grows() -> R {
     Ok(())
 }
 
+/// P2-T40b : deux pièces échues au même contenu. La première purgée laisse le fichier à la seconde, que le réglage peut encore
+/// garder plus longtemps ; la dernière l'emporte.
+#[tokio::test]
+async fn ac_p2_t40_shared_file_leaves_with_the_last_purged() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    testkit::erasure::seed(&pool).await?;
+    sqlx::query(
+        "UPDATE attachments SET rendered_sha256 = NULL, blob_sha256 = decode(repeat('5e', 32), 'hex'), purged_at = NULL,
+                expires_at = to_timestamp($1::bigint / 1000000)",
+    )
+    .bind(NOW)
+    .execute(&pool)
+    .await?;
+    let due = attachments::due(&pool, now()?, 100).await?;
+    let (last, first) = due.split_last().ok_or("aucune pièce échue")?;
+    assert!(!first.is_empty(), "deux pièces au moins : {due:?}");
+    let removed = RefCell::new(0);
+    let remove = async || {
+        *removed.borrow_mut() += 1;
+        Ok::<(), RepoError>(())
+    };
+    for file in first {
+        attachments::purge_one(&pool, file, now()?, remove).await?;
+    }
+    assert_eq!(*removed.borrow(), 0, "la dernière s'en sert encore");
+    attachments::purge_one(&pool, last, now()?, remove).await?;
+    assert_eq!(removed.into_inner(), 1);
+    Ok(())
+}
+
 /// Des ajouts simultanés du même agent sur la même demande (deux onglets, double dépôt) ne dépassent jamais la borne :
 /// ils passent un par un sous le verrou du lot.
 #[tokio::test]

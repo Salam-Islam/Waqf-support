@@ -24,7 +24,7 @@ pub enum PurgeError {
 
 /// Purge au plus `ATTACHMENT_PURGE_BATCH_MAX` pièces expirées à `now` et renvoie leur nombre. Chaque pièce est traitée
 /// sous le verrou de son contenu (`store::attachments::purge_one`) : le contenu est supprimé avant que la ligne soit
-/// marquée, dans une transaction. Un contenu encore référencé par une pièce non expirée, ou copie brute d'un email, reste
+/// marquée, dans une transaction. Un contenu encore référencé par une autre pièce pas encore purgée, ou copie brute d'un email, reste
 /// sur le disque. Une pièce en erreur est journalisée et la suivante est tentée : la purge ne se bloque pas sur elle.
 pub async fn purge_batch<B: BlobStore + Clone + Send + 'static>(
     pool: &sqlx::PgPool,
