@@ -1,4 +1,4 @@
-//! Purge des pièces jointes (P1-T7a) : 90 jours après la réception, le contenu est supprimé du stockage ; la ligne
+//! Purge des pièces jointes (P1-T7a) : passé la durée réglée (90 jours après la réception, sans réglage), le contenu est supprimé du stockage ; la ligne
 //! (nom, taille) reste pour afficher « pièce jointe expirée ». Le message, son texte et la copie brute ne sont pas
 //! touchés. Les journaux ne citent que le nombre de fichiers.
 
@@ -35,7 +35,7 @@ pub async fn purge_batch<B: BlobStore + Clone + Send + 'static>(
     for file in attachments::due(pool, now, limits::ATTACHMENT_PURGE_BATCH_MAX).await? {
         // La copie reconstruite part d'abord (sous son propre verrou) ; si l'original échoue ensuite, la ligne reste à purger.
         if let Some(copy) = file.rendered {
-            let removed = attachments::purge_rendered_one(pool, &file, async || {
+            let removed = attachments::purge_rendered_one(pool, &file, now, async || {
                 remove_sha(blobs, copy).await.map_err(PurgeError::from)
             })
             .await;

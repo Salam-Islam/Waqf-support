@@ -757,7 +757,7 @@ CREATE TABLE service_settings (
   raw_days           integer,                        -- 0 : jamais ; sinon 45 à 3 650
   sent_file_days     integer,                        -- 0 : jamais ; sinon 90 à 3 650
   -- Même groupe et même version, mais toujours une valeur (migration 0171, P2-T40b). Changer `received_file_days` recalcule
-  -- `attachments.expires_at` des pièces encore là (déclencheur SECURITY DEFINER : app_rw n'écrit pas cette colonne).
+  -- `attachments.expires_at` des pièces encore là (déclencheur ; un second refuse à app_rw toute autre valeur dans cette colonne).
   received_file_days      integer NOT NULL DEFAULT 90,   -- jours après la réception ; 0 : jamais ; sinon 30 à 3 650
   bot_list_email_months   integer NOT NULL DEFAULT 24,   -- email laissé avec une idée, 1 à 120
   bot_list_settled_months integer NOT NULL DEFAULT 36,   -- idée faite ou écartée, 1 à 120
@@ -1072,7 +1072,7 @@ CREATE UNIQUE INDEX messages_one_bulletin_reply ON messages (bulletin_id, conver
 --                 no_answer, translation), lang (avec « translation » seulement), comment (≤ 500), author_id, created_at ; outcome
 --                 (fixed, up_to_date, duplicate, intended), settled_by, settled_at, écrits ensemble une seule fois [DOM]. Unique par bloc,
 --                 auteur, motif et langue tant qu'il est ouvert. [DOM] 200 ouverts au plus, dont 50 par auteur. Conservation (`bot_reports::purge`, tâche
---                 `purge_acces`) : supprimé 366 jours après la suite donnée. app_ro : aucun droit.
+--                 `purge_acces`) : supprimé après la durée réglée (366 jours après la suite donnée, sans réglage). app_ro : aucun droit.
 -- 0151 (P5-T8a, `store::bot_stats`) : bot_stats_daily, chiffres anonymes du bot : (day en UTC, version → bot_versions, lang, channel (site,
 --                 app), block, event (shown, next, solved, team, listed)) PK, count. Aucune autre colonne sans revoir la politique de
 --                 confidentialité. [DOM] 5 000 au plus par ligne. Conservation (`bot_stats::purge`, tâche `purge_acces`) : 757 jours.

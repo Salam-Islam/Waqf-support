@@ -221,19 +221,13 @@ pub async fn retry_unanswered(conn: &mut PgConnection, now: Timestamp) -> Result
 /// Supprime la copie reconstruite d'une pièce expirée, sous le verrou de son contenu, puis la détache de la ligne (la
 /// base retire alors la vignette, migration 0105). Le
 /// contenu reste tant qu'une autre ligne non purgée le référence comme copie. Appelée avant `purge_one`.
-pub async fn purge_rendered_one<F, E>(pool: &PgPool, file: &Expired, remove: F) -> Result<(), E>
+pub async fn purge_rendered_one<F, E>(pool: &PgPool, file: &Expired, now: Timestamp, remove: F) -> Result<(), E>
 where
     F: AsyncFnOnce() -> Result<(), E>,
     E: From<RepoError>,
 {
     let mut tx = pool.begin().await.map_err(RepoError::from)?;
-    // Relue sous le verrou de la ligne (pas l'instantané de `due`) : une copie rangée entre-temps est vue.
-    let current: Option<Option<Vec<u8>>> =
-        sqlx::query_scalar("SELECT rendered_sha256 FROM attachments WHERE id = $1::uuid FOR UPDATE")
-            .bind(&file.id)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(RepoError::from)?;
+    let current = still_due(&mut tx, file, now).await?;
     let Some(copy) = current.flatten().map(sha_of).transpose()? else { return Ok(()) };
     lock(&mut tx, copy.as_bytes()).await?;
     let needed: bool = sqlx::query_scalar(
@@ -259,6 +253,26 @@ where
     Ok(())
 }
 
+/// La copie de la pièce, relue sous le verrou de la ligne (pas l'instantané de `due`) ; `None` : déjà purgée, ou gardée plus
+/// longtemps depuis (P2-T40b). La durée réglée ne change pas avant la fin de la transaction : son verrou vient avant celui
+/// de la ligne, comme à l'enregistrement.
+async fn still_due(
+    conn: &mut PgConnection,
+    file: &Expired,
+    now: Timestamp,
+) -> Result<Option<Option<Vec<u8>>>, RepoError> {
+    sqlx::query("SELECT 1 FROM service_settings FOR SHARE").execute(&mut *conn).await?;
+    let row = sqlx::query_scalar(
+        "SELECT rendered_sha256 FROM attachments WHERE id = $1::uuid AND purged_at IS NULL
+           AND expires_at <= 'epoch'::timestamptz + $2 * interval '1 microsecond' FOR UPDATE",
+    )
+    .bind(&file.id)
+    .bind(now.as_unix_micros())
+    .fetch_optional(conn)
+    .await?;
+    Ok(row)
+}
+
 pub(crate) async fn lock(conn: &mut PgConnection, sha: &[u8; 32]) -> Result<(), RepoError> {
     sqlx::query("SELECT pg_advisory_xact_lock(('x' || encode(substr($1, 1, 8), 'hex'))::bit(64)::bigint)")
         .bind(&sha[..])
@@ -278,15 +292,10 @@ where
 {
     let mut tx = pool.begin().await.map_err(RepoError::from)?;
     lock(&mut tx, file.sha.as_bytes()).await?;
+    let Some(rendered) = still_due(&mut tx, file, now).await? else { return Ok(()) };
     // Une copie rangée depuis la lecture de `due` n'est pas encore supprimée : la pièce est reprise au passage suivant
     // (`purge_rendered_one` d'abord), jamais purgée avec une copie orpheline.
-    let rendered: Option<Option<Vec<u8>>> =
-        sqlx::query_scalar("SELECT rendered_sha256 FROM attachments WHERE id = $1::uuid FOR UPDATE")
-            .bind(&file.id)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(RepoError::from)?;
-    if rendered.flatten().is_some() {
+    if rendered.is_some() {
         return Ok(());
     }
     let needed: bool = sqlx::query_scalar(

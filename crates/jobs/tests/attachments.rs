@@ -237,9 +237,24 @@ async fn ac_p2_t40_received_files_follow_the_setting() -> TestResult {
     assert_eq!(due(&f, 30, 31 * DAY).await?, 0, "déjà supprimées");
     let ends =
         "SELECT count(*) FROM attachments WHERE purged_at IS NOT NULL AND expires_at < now() + interval '31 days'";
+    let mut app = f.pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *app).await?;
+    let same = sqlx::query("UPDATE attachments SET expires_at = expires_at WHERE purged_at IS NOT NULL");
+    assert!(same.execute(&mut *app).await.is_err(), "une pièce supprimée ne bouge plus");
+    sqlx::query("RESET ROLE").execute(&mut *app).await?;
+    drop(app);
     set(&f.pool, 365).await?;
     assert_eq!(sqlx::query_scalar::<_, i64>(ends).fetch_one(&f.pool).await?, 2);
     f.receive(with_files("k3@example.net", &[("c.png", "image/png", PNG_B64)])).await?;
+    let mut app = f.pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *app).await?;
+    for (value, admitted) in [("expires_at", true), ("expires_at + interval '1 second'", false), ("'-infinity'", false)]
+    {
+        let sql = format!("UPDATE attachments SET expires_at = {value} WHERE purged_at IS NULL");
+        assert_eq!(sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&mut *app).await.is_ok(), admitted, "{value}");
+    }
+    sqlx::query("RESET ROLE").execute(&mut *app).await?;
+    drop(app);
     assert_eq!((f.purge(364 * DAY).await?, f.purge(366 * DAY).await?), (0, 1));
     Ok(())
 }

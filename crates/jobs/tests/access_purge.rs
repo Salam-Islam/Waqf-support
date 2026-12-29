@@ -140,7 +140,7 @@ async fn ac_p2_t40_purge_follows_the_setting() -> TestResult {
     sqlx::query("ALTER TABLE absente RENAME TO service_settings").execute(&pool).await?;
     assert_eq!(left().await?, 0);
     let line = |level, outcome, count| support::pass_line(level, outcome, count, "purge_acces");
-    assert_eq!(capture.passes(), [line("INFO", "ok", 0), line("WARN", "error", 0), line("INFO", "ok", 1)]);
+    assert_eq!(capture.passes(), [line("WARN", "failed", 0), line("INFO", "ok", 1)]);
     Ok(())
 }
 

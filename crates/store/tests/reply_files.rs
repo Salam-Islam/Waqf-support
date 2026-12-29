@@ -240,7 +240,7 @@ async fn ac_p1_t7_reply_file_content_kept_while_used() -> R {
     .fetch_one(&admin)
     .await?;
     let expired = Expired { id: copied.clone(), sha: sha(8), rendered: Some(sha(7)) };
-    attachments::purge_rendered_one(&pool, &expired, async || {
+    attachments::purge_rendered_one(&pool, &expired, now()?, async || {
         *purged.borrow_mut() += 1;
         Ok::<(), RepoError>(())
     })
@@ -254,6 +254,44 @@ async fn ac_p1_t7_reply_file_content_kept_while_used() -> R {
     // Dernier usage retiré : le contenu part.
     assert_eq!(remove(&pool, &bilal, c, &theirs, &deleted).await?, Removed::Removed);
     assert_eq!(*deleted.borrow(), [7]);
+    Ok(())
+}
+
+/// P2-T40b : une pièce échue à la lecture, puis gardée plus longtemps par le réglage, n'est plus supprimée par la purge en cours.
+#[tokio::test]
+async fn ac_p2_t40_purge_stops_when_the_period_grows() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    testkit::erasure::seed(&pool).await?;
+    let received = "WITH m AS (UPDATE messages SET created_at = to_timestamp($1::bigint / 1000000) RETURNING 1)
+                    UPDATE attachments SET expires_at = to_timestamp($1::bigint / 1000000) + interval '90 days'";
+    sqlx::query(received).bind(NOW).execute(&pool).await?;
+    let later = now()?.checked_add(std::time::Duration::from_hours(91 * 24))?;
+    let due = attachments::due(&pool, later, 100).await?;
+    assert!(due.iter().any(|file| file.rendered.is_some()), "{due:?}");
+    let state = async || -> R<Vec<(bool, bool)>> {
+        let sql = "SELECT purged_at IS NULL, rendered_sha256 IS NULL FROM attachments ORDER BY id";
+        Ok(sqlx::query_as(sql).fetch_all(&pool).await?)
+    };
+    let purge = async || -> R<usize> {
+        let removed = RefCell::new(0);
+        let remove = async || {
+            *removed.borrow_mut() += 1;
+            Ok::<(), RepoError>(())
+        };
+        for file in &due {
+            attachments::purge_rendered_one(&pool, file, later, remove).await?;
+            attachments::purge_one(&pool, file, later, remove).await?;
+        }
+        Ok(removed.into_inner())
+    };
+    let before = state().await?;
+    for days in [0, 120] {
+        sqlx::query("UPDATE service_settings SET received_file_days = $1").bind(days).execute(&pool).await?;
+        assert_eq!((purge().await?, state().await?), (0, before.clone()), "{days}");
+    }
+    sqlx::query("UPDATE service_settings SET received_file_days = 90").execute(&pool).await?;
+    assert!(purge().await? > 0);
+    assert!(state().await?.iter().all(|row| *row == (false, true)));
     Ok(())
 }
 

@@ -344,7 +344,8 @@ pub const WIDGET_UPLOADS_MAX: usize = 6;
 pub const WIDGET_UPLOADS_PER_NETWORK: usize = 2;
 pub const WIDGET_UPLOAD_STALL_MAX: Duration = Duration::from_secs(15);
 pub const WIDGET_UPLOAD_MAX: Duration = Duration::from_mins(3);
-/// Volume de fichiers gardés par jour, en Mio commencés, en tout et par réseau : gardés 90 jours, au plus environ 27 Gio.
+/// Volume de fichiers gardés par jour, en Mio commencés, en tout et par réseau : gardés 90 jours (sans réglage), au plus environ 27 Gio ;
+/// gardés plus longtemps (P2-T40b), jusqu'à 107 Gio par an.
 /// Au-delà, les fichiers sont refusés, jamais une demande sans fichier.
 pub const WIDGET_FILES_WINDOW: Duration = Duration::from_hours(24);
 pub const WIDGET_FILES_MIB: u32 = 300;

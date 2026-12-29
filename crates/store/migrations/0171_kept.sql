@@ -18,10 +18,10 @@ AS $$ SELECT CASE WHEN days = 0 THEN 'infinity'::timestamptz ELSE received + day
 REVOKE EXECUTE ON FUNCTION public.attachment_expiry(timestamptz, integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.attachment_expiry(timestamptz, integer) TO app_rw;
 
--- Durée changée : les pièces encore là la suivent, dans la même transaction. L'application ne peut toujours pas écrire
--- `expires_at` elle-même, d'où SECURITY DEFINER.
+-- Durée changée : les pièces encore là la suivent, dans la même transaction. L'application écrit donc `expires_at`, mais
+-- seulement la valeur que donne la durée réglée, sur une pièce encore gardée : `check_attachment_expiry` refuse le reste.
 CREATE FUNCTION public.realign_attachments() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER
+LANGUAGE plpgsql
 SET search_path = pg_catalog, pg_temp
 AS $$
 BEGIN
@@ -30,9 +30,25 @@ BEGIN
   RETURN NULL;
 END
 $$;
-ALTER FUNCTION public.attachment_expiry(timestamptz, integer) OWNER TO migrator;
-ALTER FUNCTION public.realign_attachments() OWNER TO migrator;
 REVOKE EXECUTE ON FUNCTION public.realign_attachments() FROM PUBLIC;
 CREATE TRIGGER service_settings_realign_attachments AFTER UPDATE OF received_file_days ON public.service_settings
   FOR EACH ROW WHEN (OLD.received_file_days IS DISTINCT FROM NEW.received_file_days)
   EXECUTE FUNCTION public.realign_attachments();
+
+CREATE FUNCTION public.check_attachment_expiry() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+  IF OLD.purged_at IS NOT NULL OR NEW.expires_at IS DISTINCT FROM (
+       SELECT public.attachment_expiry(m.created_at, s.received_file_days)
+         FROM public.messages m CROSS JOIN public.service_settings s WHERE m.id = NEW.message_id) THEN
+    RAISE EXCEPTION 'attachments.expires_at suit la durée réglée' USING ERRCODE = '23000';
+  END IF;
+  RETURN NEW;
+END
+$$;
+REVOKE EXECUTE ON FUNCTION public.check_attachment_expiry() FROM PUBLIC;
+CREATE TRIGGER attachments_check_expiry BEFORE UPDATE OF expires_at ON public.attachments
+  FOR EACH ROW WHEN (current_user = 'app_rw') EXECUTE FUNCTION public.check_attachment_expiry();
+GRANT UPDATE (expires_at) ON public.attachments TO app_rw;
