@@ -88,8 +88,8 @@ Points à retenir :
   `waqf-egress` ne laisse sortir de `mail` que le courrier (TCP 465, 587, 993) et le DNS ; le reste est jeté, IPv6 compris.
 - **Sondes** : `/healthz` est public ; `/readyz` (base et rôle) et `/tasksz` (tâches de fond, §4) ne se lisent que depuis le
   réseau interne : Caddy les refuse de l'extérieur. Caddy écrase aussi l'en-tête `X-Waqf-Client-Ip`.
-- **Sauvegardes** : `pg_dump` chaque nuit et avant chaque migration, contrôle d'ancienneté (36 h) chaque jour, essai de restauration
-  chaque semaine. Elles sont **sur le même serveur** : elles protègent d'une erreur, pas de la perte du serveur. Le brut des emails
+- **Sauvegardes** : `pg_dump` chaque nuit et avant chaque migration, contrôle d'ancienneté (36 h) chaque jour, exercice de restauration
+  chaque semaine (comptes, chaîne d'audit, fichiers attendus présents sur le disque). Elles sont **sur le même serveur** : elles protègent d'une erreur, pas de la perte du serveur. Le brut des emails
   n'a pas de copie ; la boîte mail garde les originaux. La copie chiffrée hors serveur n'existe pas encore (§12).
 
 ## 3. Crates et sens des dépendances
