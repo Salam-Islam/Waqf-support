@@ -6,19 +6,76 @@ Guide court pour une première installation. Il suffit de savoir ouvrir une conn
 > **L'image de l'application est encore privée.** Le code est public, mais télécharger l'application prête à installer demande un accès,
 > à demander au responsable du projet (« Accès à l'image », plus bas). L'outil n'est pas encore en production : à réserver à un essai.
 
+![Installer en cinq étapes : la machine, le nom de domaine, install.sh, le premier compte, la boîte mail ; puis le détail de ce que fait install.sh](schemas/installation.svg)
+
 ## Ce qu'il faut
 
 | Quoi | Détail |
 |---|---|
-| Une machine réservée à l'outil | Debian 13, processeur x86-64, 4 Go de mémoire (8 conseillés), 15 Go libres au moins. Un petit serveur loué (VPS) suffit. Kubernetes n'est pas pris en charge. |
+| Une machine réservée à l'outil | Debian 13, processeur x86-64, 4 Go de mémoire (8 conseillés), 15 Go libres au moins. Un petit serveur loué (VPS) ou une machine virtuelle dans un cloud suffit. Kubernetes n'est pas pris en charge. |
 | Un compte personnel sur cette machine | avec `sudo` et une **clé SSH**. Pas `root` : le script va lui fermer la porte, ainsi qu'aux mots de passe. |
 | Un nom de domaine | par exemple `support.mon-association.org`, dont l'enregistrement DNS mène à la machine. |
 | Une boîte mail | avec IMAP (port 993) et SMTP (port 465 ou 587), de préférence un mot de passe d'application. |
 
-Si votre hébergeur ne donne que `root`, créez d'abord votre compte (remplacez `amina`), puis reconnectez-vous avec :
+## Louer la machine
+
+Le montage est le même partout : une seule machine, un pare-feu devant, une adresse IP qui ne change pas. Ni base de données gérée,
+ni répartiteur de charge, ni stockage objet : tout est dans la machine.
+
+![Déploiement sur une machine virtuelle : pare-feu de l'hébergeur, pare-feu de la machine, quatre conteneurs, disque de la machine, boîte mail et registre d'images à l'extérieur](schemas/deploiement-vm.svg)
+
+### Chez AWS (EC2)
+
+> Écrit d'après la documentation d'AWS et de Debian et les contrôles de `install.sh` ; **pas encore essayé sur AWS**.
+
+1. **Lancer une instance** (EC2, « Launch instance »), dans une région proche de vos utilisateurs :
+
+   | Réglage | Valeur |
+   |---|---|
+   | Image (AMI) | [« Debian 13 »](https://aws.amazon.com/marketplace/pp/prodview-goqtn6wuqa2sc), éditeur Debian, 64-bit (x86). Pas la version Arm. |
+   | Type | 4 Gio de mémoire au moins, processeur Intel ou AMD : `t3.medium` pour un essai, `t3.large` (8 Gio) pour être à l'aise. Pas `t4g` (Arm). |
+   | Clé SSH | une paire de clés à vous ; gardez le fichier, il ne se retélécharge pas |
+   | Disque | 30 Gio, type gp3, chiffré. La taille proposée d'office peut être trop petite : le script exige 15 Gio libres. |
+   | Métadonnées | version 2 exigée (« V2 only ») ; aucun rôle IAM : l'outil n'appelle aucun service AWS |
+
+2. **Régler le groupe de sécurité** (le pare-feu d'AWS). En entrée, trois règles ; en sortie, laisser la règle d'origine (tout permis) :
+   la machine filtre elle-même ce que l'application envoie.
+
+   | Port | Source | Pour quoi |
+   |---|---|---|
+   | TCP 22 | **votre adresse seulement** | SSH ; si votre adresse change, corrigez cette règle dans la console AWS |
+   | TCP 80 | partout | obtenir et renouveler le certificat HTTPS |
+   | TCP 443 | partout | l'application |
+
+   Le port 25 n'est pas utilisé : l'envoi passe par votre fournisseur de courrier, en 465 ou 587.
+
+3. **Fixer l'adresse IP** : créer une « Elastic IP » et l'associer à l'instance. Sans elle, l'adresse change à chaque arrêt et le nom
+   de domaine ne mène plus nulle part. AWS facture toute adresse IPv4 publique.
+4. **Créer l'enregistrement DNS** de type A : `support.mon-association.org` vers cette adresse, chez votre registraire ou dans Route 53.
+5. **Se connecter**, puis passer à « Installer » ci-dessous. Le compte fourni, `admin`, a déjà `sudo` et votre clé : rien à créer.
+
+   ```sh
+   ssh -i ma-cle.pem admin@support.mon-association.org
+   ```
+
+Le script dira que le domaine mène à une adresse « qui n'est pas une adresse de cette machine » : c'est normal chez AWS, qui place
+l'adresse publique devant l'instance. Une fois l'outil installé, programmez des instantanés du disque (Data Lifecycle Manager) : c'est une
+copie hors de la machine, simple à mettre en place, à compléter par une copie chez un autre fournisseur.
+
+### Chez un autre hébergeur
+
+| Chez AWS | Ailleurs (OVHcloud, Hetzner, Scaleway, Azure…) |
+|---|---|
+| instance EC2 | VPS ou machine virtuelle, Debian 13, x86-64 |
+| groupe de sécurité | pare-feu de l'hébergeur, mêmes trois ports ; s'il n'y en a pas, celui de la machine (posé par le script) suffit |
+| Elastic IP | adresse IP fixe ou réservée ; souvent incluse avec un VPS |
+| compte `admin` | `debian`, un compte choisi, ou seulement `root` (voir ci-dessous) |
+
+Si votre hébergeur ne donne que `root`, déposez d'abord votre clé SSH chez lui (sinon la dernière ligne échoue), créez votre compte
+(remplacez `amina`), puis reconnectez-vous avec :
 
 ```sh
-apt install sudo && adduser amina && adduser amina sudo
+apt update && apt install -y sudo && adduser amina && adduser amina sudo
 install -d -m 700 -o amina -g amina /home/amina/.ssh
 install -m 600 -o amina -g amina /root/.ssh/authorized_keys /home/amina/.ssh/authorized_keys
 ```
@@ -87,8 +144,11 @@ Relancer `install.sh` est sans danger : il reprend une installation interrompue 
 
 ## Ensuite
 
+- **Le chemin d'une version**, du code au serveur, est dessiné dans [`SCHEMAS.md`](SCHEMAS.md) §11.
 - **Sauvegardes** : une par nuit, sur la même machine. Copiez-les régulièrement ailleurs : si la machine est perdue, elles le sont aussi.
 - **Réglages** : nom de l'organisation, politique de confidentialité, délais et signature se règlent dans l'application, menu « Réglages ».
+- **Chiffres de l'équipe et bot public** : ils demandent en plus un réglage sur le serveur (secret `db_ro_password`, et `bot_source` pour le
+  bot), voir [`OPERATIONS.md`](OPERATIONS.md) §2.
 - **Mises à jour** : pas encore de versions numérotées (P2-T51) ni de mise à jour simple (P2-T52). En attendant, « Livraison du staging en
   une commande » dans [`OPERATIONS.md`](OPERATIONS.md) §2 sauvegarde, met à jour et revient seule en arrière en cas d'échec.
 - Les dossiers et scripts portent encore le nom « staging » : c'est un reste de l'essai, sans effet sur votre installation.

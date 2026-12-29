@@ -4,7 +4,7 @@
 > - **Existe** : créée par une migration de `crates/store/migrations/` au 9 déc. 2026 (numéro indiqué). Les migrations font foi sur les colonnes : en cas d'écart, c'est la migration qui a raison.
 > - **Prévu** : aucune migration ne la crée ; la tâche de `docs/PLAN.md` qui la livre est indiquée, par ex. « Prévu (P4-T1) ».
 >
-> Tables **Prévues** (3) : `redirects`, `kb_feedback`, `ai_feedback`. Table **existante mais jamais lue ni écrite par le code** : `settings`
+> Tables **Prévues** (2) : `redirects`, `ai_feedback`. L'avis des visiteurs sur un article, un temps prévu sous le nom `kb_feedback`, **Existe** : `article_feedback`. Table **existante mais jamais lue ni écrite par le code** : `settings`
 > (créée par 0001 en avance).
 > L'extension `pg_trgm` **Existe** (migration 0065, P2-T5b, créée par `migrator`, extension de confiance) ; `unaccent` n'est plus prévue (la fonction `search_normalize`, migration 0062, **Existe** et retire les accents ; ADR 0023). Extensions créées : `citext` et `pg_trgm`. Le type `kb_status` **Existe** (0096). Le type `kb_authority` **Existe** (0099). Le type `bulletin_status` **Existe** (0127). Dans la liste d'effacement RGPD, les lignes sur des tables **Prévues** sont donc aussi **Prévues**.
 
@@ -379,7 +379,7 @@ CREATE TABLE inbound_copies (
 -- Sert à savoir quand le prochain envoi est dû et à vérifier que le journal porte encore chaque ligne dont l'empreinte
 -- est partie (les 400 plus récentes). Ce n'est qu'un indice : le relevé est sur le même serveur que le journal. La
 -- preuve est dans les emails reçus. Aucune donnée personnelle.
--- État : Existe (migration 0031) ; la tâche qui envoie : Prévu (P2-T18b).
+-- État : Existe (migration 0031) ; la tâche `empreinte_audit` envoie, si `audit_anchor_to` est réglé.
 CREATE TABLE audit_anchors (
   id       uuid PRIMARY KEY DEFAULT uuidv7(),
   seq      bigint NOT NULL CHECK (seq > 0),                       -- numéro de la ligne d'audit
