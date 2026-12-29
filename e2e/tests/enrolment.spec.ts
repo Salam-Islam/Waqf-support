@@ -7155,6 +7155,17 @@ test("ac_p2_t35_tool_name_page_e2e", async ({ browser }, info) => {
     await name.fill("");
     await name.press("Enter");
     await expect(tab).toHaveTitle(new RegExp(w.origin));
+    // P2-T40a : le fuseau se choisit dans la même page, et les chiffres de l'équipe le nomment.
+    const zone = tab.locator('select[name="time_zone"]');
+    for (const [value, spoken] of [["America/Los_Angeles", "America/Los Angeles"], ["UTC", "UTC"]]) {
+      await tab.goto("/admin/organisation");
+      await zone.selectOption(value);
+      await tab.locator("#fuseau button").press("Enter");
+      await expect(tab.locator("#fuseau p.fait")).toBeVisible();
+      await expect(zone).toHaveValue(value);
+      await tab.goto("/reports");
+      await expect(tab.getByText(`(${spoken})`).first()).toBeVisible();
+    }
     expect(problems.filter((text) => !/422 \(Unprocessable/.test(text))).toEqual([]);
     await context.close();
   }

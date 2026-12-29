@@ -13,6 +13,7 @@ use domain::retention::{RetentionMode, RetentionPolicy};
 use domain::routing::Routing;
 use domain::service_settings::{Everyday, Lasting, ServiceSettings};
 use domain::signature::Signatures;
+use domain::time_zone::TimeZone;
 use domain::tool_name::ToolName;
 use domain::{AgentId, EmailAddress, Role, Timestamp};
 use sqlx::PgPool;
@@ -881,5 +882,30 @@ async fn ac_p6_t5_ai_settings_audited_and_policy_dated() -> R {
     sqlx::query("UPDATE agents SET role = 'admin'").execute(&pool).await?;
     let removed = service_settings::save_ai_drafts(&mut *pool.acquire().await?, &cap, reauth, new, 3, at).await;
     assert!(matches!(removed, Err(SaveError::Reauth)), "propriétaire retiré entre-temps : {removed:?}");
+    Ok(())
+}
+
+/// AC-ADMIN-1-7 : le fuseau a sa propre version et une ligne de journal ; un nom que la base ne connaît pas est refusé.
+#[tokio::test]
+async fn ac_p2_t40_zone_saved_stale_and_audited() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let cap = everyday_cap()?;
+    let (paris, nowhere) = (TimeZone::parse("Europe/Paris")?, TimeZone::parse("Mars/Olympus")?);
+    assert_eq!(service_settings::time_zone(&mut *conn).await?, (TimeZone::default(), 0));
+    let unknown = service_settings::save_time_zone(&mut conn, &cap, &nowhere, 0).await;
+    assert!(matches!(unknown, Err(SaveError::Zone)), "{unknown:?}");
+    assert_eq!(service_settings::save_time_zone(&mut conn, &cap, &paris, 0).await?, Saved::Changed);
+    assert_eq!(service_settings::save_time_zone(&mut conn, &cap, &paris, 1).await?, Saved::Unchanged);
+    let stale = service_settings::save_time_zone(&mut conn, &cap, &TimeZone::default(), 0).await;
+    assert!(matches!(stale, Err(SaveError::Stale)), "{stale:?}");
+    assert_eq!(service_settings::time_zone(&mut *conn).await?, (paris, 1));
+    let entries: Vec<(String, String)> =
+        sqlx::query_as("SELECT action, details::text FROM audit.audit_log ORDER BY seq").fetch_all(&pool).await?;
+    assert_eq!(entries, [("settings.changed".to_owned(), r#"{"setting": "time_zone"}"#.to_owned())]);
+    let bad = sqlx::query("UPDATE service_settings SET time_zone = 'a b'").execute(&pool).await;
+    assert!(bad.is_err(), "la base tient la même forme que le domaine");
     Ok(())
 }

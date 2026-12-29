@@ -59,12 +59,15 @@ fn ac_p2_t6c_weekly_masks_small_topics() -> Result<(), Box<dyn std::error::Error
     resolved.extend(many("b", 4, 2, false).into_iter().map(|e| (monday, e)));
     resolved.extend(many("a", 9, 7, false).into_iter().map(|e| (monday - 1, e)));
     let resolved = resolved.into_iter().map(|(t, e)| at(t).map(|t| (t, e))).collect::<Result<Vec<_>, _>>()?;
-    let mut opened = vec![at(monday)?; 5];
-    opened.push(at(monday - 1)?);
+    // Lundi 23 h UTC, mardi 1 h là-bas : la charge se lit à l'heure du fuseau.
+    let mut opened = vec![(at(monday)?, 0); 5];
+    opened.push((at(monday - 1)?, 0));
+    opened.extend(vec![(at(monday + 23 * 3_600_000_000)?, 7_200); 6]);
     let weeks = weekly(&period, &resolved, &opened);
     let [week] = weeks.as_slice() else { return Err("une semaine".into()) };
     let medians: Vec<_> = week.medians.values().copied().collect();
     assert_eq!(medians, [Some(2), None]);
     assert_eq!(week.load.get(&Slot { day: 0, band: 0 }), Some(&5));
+    assert_eq!(week.load.get(&Slot { day: 1, band: 0 }), Some(&6));
     Ok(())
 }

@@ -14,6 +14,7 @@ use domain::public_site::{FormSettings, FormState, HelpCenter};
 use domain::routing::Routing;
 use domain::service_settings::{AI_DRAFTS, AiDrafts, BOT_REVIEW, Everyday, Field, Lasting, Reminders, ServiceSettings};
 use domain::signature::Signatures;
+use domain::time_zone::TimeZone;
 use domain::tool_name::ToolName;
 use domain::{AgentId, EmailAddress, Timestamp, limits};
 use sqlx::{Connection, PgConnection, PgExecutor, PgPool, Postgres, Transaction};
@@ -41,6 +42,8 @@ pub enum SaveError {
     /// Le serveur garde l'envoi éteint, ou il lui manque un secret.
     #[error("envoi verrouillé par le serveur")]
     Locked,
+    #[error("fuseau horaire inconnu de la base")]
+    Zone,
     #[error(transparent)]
     Repo(#[from] RepoError),
     #[error(transparent)]
@@ -614,6 +617,46 @@ pub async fn save_tool_name(
     append_change(&mut tx, cap.agent(), details).await?;
     tx.commit().await?;
     live.publish_tool(new, version);
+    Ok(Saved::Changed)
+}
+
+/// Le fuseau de l'organisation (P2-T40a) et la version de ce groupe.
+pub async fn time_zone(db: impl PgExecutor<'_>) -> Result<(TimeZone, i64), RepoError> {
+    let (zone, version): (String, i64) =
+        sqlx::query_as("SELECT time_zone, zone_version FROM service_settings").fetch_one(db).await?;
+    Ok((TimeZone::parse(&zone).map_err(|_| RepoError::Corrupt)?, version))
+}
+
+/// Enregistre le fuseau (quotidien, D17), comme `save_tool_name` : au journal, le nom du réglage seul. La base doit le connaître.
+pub async fn save_time_zone(
+    conn: &mut PgConnection,
+    cap: &CanChangeSettings,
+    new: &TimeZone,
+    seen: i64,
+) -> Result<Saved, SaveError> {
+    let mut tx = conn.begin().await?;
+    sqlx::query("SELECT 1 FROM service_settings FOR UPDATE").execute(&mut *tx).await?;
+    let (old, version) = time_zone(&mut *tx).await?;
+    if version != seen {
+        return Err(SaveError::Stale);
+    }
+    if old == *new {
+        return Ok(Saved::Unchanged);
+    }
+    let known = sqlx::query(
+        "UPDATE service_settings SET zone_version = zone_version + 1, time_zone = $1
+         WHERE EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = $1)",
+    )
+    .bind(new.as_str())
+    .execute(&mut *tx)
+    .await?;
+    if known.rows_affected() == 0 {
+        return Err(SaveError::Zone);
+    }
+    let mut details = AuditDetails::new();
+    details.insert(AuditCode::from_static("setting")?, AuditValue::Code(AuditCode::from_static("time_zone")?))?;
+    append_change(&mut tx, cap.agent(), details).await?;
+    tx.commit().await?;
     Ok(Saved::Changed)
 }
 

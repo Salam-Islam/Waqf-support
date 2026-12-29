@@ -8,6 +8,7 @@ use domain::report::{
     WeekFigures, nearest_rank, weekly,
 };
 use domain::sla::SlaPolicy;
+use domain::time_zone::TimeZone;
 use domain::{Timestamp, limits};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -78,7 +79,48 @@ fn ac_p2_t6a_period_never_includes_current_week() -> TestResult {
     assert_eq!(period.weeks(), 4);
     assert_eq!(period.start_micros(), MONDAY - 21 * DAY);
     assert_eq!(period.end_micros(), MONDAY + 7 * DAY);
-    assert_eq!(period.trend_start_micros(), MONDAY - 16 * 7 * DAY, "13 semaines avant la première");
+    assert_eq!(period.trend_starts().first(), Some(&(MONDAY - 16 * 7 * DAY)), "13 semaines avant la première");
+    assert_eq!(period.trend_starts().last(), Some(&(MONDAY - 21 * DAY)));
+    Ok(())
+}
+
+/// P2-T40a : dans un fuseau, chaque semaine va de lundi à lundi là-bas ; celle du changement d'heure dure 169 heures.
+#[test]
+fn ac_p2_t40_weeks_follow_the_zone() -> TestResult {
+    let paris = TimeZone::parse("Europe/Paris")?;
+    // Heure d'hiver le dimanche 25 octobre 2026 : la semaine en cours est celle du 26.
+    let current = Week::containing(at(MONDAY - 42 * DAY)?);
+    let start = |back: i64| MONDAY - (42 + 7 * back) * DAY - if back == 0 { HOUR } else { 2 * HOUR };
+    let starts: Vec<i64> = (0..=i64::from(limits::REPORT_TREND_WEEKS) + 2).rev().map(start).collect();
+    let period = Period::in_zone(paris.clone(), current, 2, starts.clone())?;
+    assert_eq!(period.zone(), &paris);
+    assert_eq!((period.start_micros(), period.end_micros()), (start(2), start(0)));
+    assert_eq!(period.starts(1), [start(1), start(0)]);
+    assert_eq!(start(0) - start(1), 7 * DAY + HOUR);
+    assert_eq!(period.last().start_micros(), MONDAY - 49 * DAY, "le lundi, tel qu'il s'écrit là-bas");
+    for (instant, week) in [
+        (start(0), None),
+        (start(0) - 1, Some(period.last())),
+        (start(1), Some(period.last())),
+        (start(1) - 1, Some(period.first())),
+        (start(2), Some(period.first())),
+        (start(i64::from(limits::REPORT_TREND_WEEKS) + 2) - 1, None),
+    ] {
+        assert_eq!(period.week_of(at(instant)?), week, "{instant}");
+    }
+    let oldest = period.week_of(at(start(i64::from(limits::REPORT_TREND_WEEKS) + 2))?).ok_or("tendance")?;
+    assert_eq!(oldest.start_micros(), MONDAY - (56 + 7 * i64::from(limits::REPORT_TREND_WEEKS)) * DAY);
+
+    let refused = |starts: Vec<i64>| Period::in_zone(paris.clone(), current, 2, starts);
+    assert_eq!(refused(starts.iter().skip(1).copied().collect()), Err(ReportError::Starts));
+    assert_eq!(refused(starts.iter().map(|start| start - DAY).collect()), Err(ReportError::Starts));
+    assert_eq!(refused(starts.iter().map(|start| start + 26 * HOUR).collect()), Err(ReportError::Starts));
+    // Un jour pile d'écart : déjà trop.
+    let utc = |shift: i64| (0..=15).rev().map(|back| MONDAY - (42 + 7 * back) * DAY + shift).collect::<Vec<i64>>();
+    assert!(Period::in_zone(paris.clone(), current, 2, utc(DAY - 1)).is_ok());
+    assert_eq!(refused(utc(DAY)), Err(ReportError::Starts));
+    assert_eq!(refused(utc(-DAY)), Err(ReportError::Starts));
+    assert_eq!(Period::in_zone(paris.clone(), current, 0, starts), Err(ReportError::Weeks));
     Ok(())
 }
 
