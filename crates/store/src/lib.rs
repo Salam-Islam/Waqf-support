@@ -47,6 +47,7 @@ pub mod contact_form;
 pub mod conversation;
 pub mod drafts;
 pub mod erasure;
+pub mod first_setup;
 pub mod full_copies;
 pub mod full_export;
 pub mod full_import;

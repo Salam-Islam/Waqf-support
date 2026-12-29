@@ -3088,3 +3088,36 @@ profile-confirm = Appliquer ce profil
 profile-error = Le profil n’a pas été appliqué. Réessayez.
 profile-asked = déjà demandé, à l’heure écrite plus bas
 profile-told = Les administrateurs et les propriétaires recevront un email si l’envoi des emails est allumé.
+
+# Première mise en route (/admin/start, P2-T42a)
+start-title = Mise en route
+start-intro = Cinq étapes pour commencer. Chacune ouvre sa page de réglage. Passez ce qui peut attendre : tout reste modifiable dans « Réglages ».
+start-back = Revenir à la mise en route
+start-go = Commencer par la mise en route
+start-done = Fait
+start-passed = Passée
+start-todo = À faire
+start-now = Aujourd’hui :
+start-open = Ouvrir « { $v } »
+start-pass = Passer cette étape
+start-resume = Reprendre cette étape
+start-name-help = Ce nom s’affiche dans les emails, les pages publiques et la connexion.
+start-profile = Seul ou en équipe
+start-profile-help = Un profil règle la répartition des demandes et les accords à deux.
+start-languages-help = Les langues proposées au public et à l’équipe. Si elles conviennent déjà, passez cette étape.
+start-mailbox = Boîte mail et email d’essai
+start-mailbox-missing = Une boîte s’ajoute sur le serveur, pas encore ici : suivez « Brancher la boîte mail » dans le guide d’installation (docs/INSTALLER.md), puis envoyez-lui un email.
+start-mailbox-try = Aucun email reçu pour l’instant. Depuis une autre adresse, écrivez à cette boîte : l’étape est faite quand votre email apparaît dans les demandes, en quelques minutes.
+start-mailbox-help = La réception marche. Pour que vos réponses partent, allumez l’envoi.
+start-no-mailbox = Aucune boîte
+start-form-help = Un formulaire à poser sur votre site. Il demande une boîte mail, les accusés de réception allumés et une politique de confidentialité.
+start-ready = Aucune étape ne reste. Vous pouvez fermer le guide.
+start-end = Fermer le guide
+start-end-help = Le guide quitte la navigation. Vous le retrouverez dans « Réglages ».
+start-ended = Guide fermé
+start-ended-help = Le guide est fermé. Reprendre une étape le rouvre.
+start-left = { $v ->
+    [0] Aucune étape ne reste
+    [one] { $v } étape reste
+   *[other] { $v } étapes restent
+}

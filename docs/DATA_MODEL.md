@@ -782,6 +782,10 @@ CREATE TABLE service_settings (
   languages_version  bigint NOT NULL DEFAULT 0,
   languages          text[] NOT NULL DEFAULT '{fr,ar,en}',  -- parmi celles-là
   default_language   text NOT NULL DEFAULT 'fr',     -- une de `languages`, donc une au moins
+  -- Première mise en route (migration 0178, P2-T42a, `store::first_setup`), sans version ni journal : étapes passées par le
+  -- propriétaire (name, profile, languages, mailbox, form), et guide fermé (d'office si l'outil avait déjà des demandes).
+  setup_passed       text[] NOT NULL DEFAULT '{}',
+  setup_ended        boolean NOT NULL DEFAULT false,
   -- Durées de « Mettre en pause », en heures (migration 0168, P2-T40a), avec leur propre version. Toujours une valeur.
   pauses_version     bigint NOT NULL DEFAULT 0,
   pause_usual_hours  integer NOT NULL DEFAULT 24,    -- touche z, 1 à 2 160

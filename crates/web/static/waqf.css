@@ -980,6 +980,18 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .seule > main > section + section { margin-block-start: var(--u9); }
 .cles { margin: 0 0 var(--u4); padding: 0; list-style: none; }
 .cles li { display: flex; flex-wrap: wrap; gap: var(--u2) var(--u4); align-items: center; justify-content: space-between; padding-block: var(--u3); border-block-end: 1px solid var(--hairline); }
+/* Première mise en route (P2-T42a) : une étape par ligne ; celle en cours porte un trait et le seul bouton plein. */
+.etapes { margin: 0 0 var(--u6); padding: 0; list-style: none; }
+.etapes > li { padding-block: var(--u4); padding-inline-start: var(--u4); border-block-end: 1px solid var(--hairline); border-inline-start: 3px solid transparent; }
+.etapes > li[aria-current] { border-inline-start-color: var(--action); }
+.etapes p { margin: var(--u1) 0 0; max-inline-size: 70ch; }
+.etape-tete { display: flex; flex-wrap: wrap; gap: var(--u2) var(--u4); align-items: baseline; justify-content: space-between; }
+.etape-tete h2 { margin: 0; }
+.etape-etat { display: inline-flex; align-items: center; gap: var(--u1); color: var(--encre-2); font-size: var(--t-13); }
+.etape-etat .icon { color: var(--fait); }
+.etape-valeur { font-size: var(--t-13); overflow-wrap: anywhere; }
+.etape-gestes { display: flex; flex-wrap: wrap; gap: var(--u2); align-items: center; margin-block-start: var(--u3); }
+.etape-gestes form { margin: 0; }
 /* Centre d'aide (P4-T1f) : un article par ligne, ses langues et leur état ; en écriture, l'aperçu à côté du champ. */
 .article-nom { flex: 1 1 18rem; overflow-wrap: anywhere; font-weight: var(--gras-nom); }
 .article-langues { flex: 1 1 18rem; display: flex; flex-direction: column; gap: var(--u2); margin: 0; padding: 0; list-style: none; font-size: var(--t-13); }

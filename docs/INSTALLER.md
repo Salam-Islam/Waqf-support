@@ -105,6 +105,11 @@ sudo -u deploy -H docker login ghcr.io             # nom GitHub, puis le jeton �
 sudo bash waqf-support/deploy/install.sh           # reprend là où il s'était arrêté
 ```
 
+## Première mise en route
+
+À la première connexion, « Mise en route » guide le propriétaire en cinq étapes : nom, seul ou en équipe, langues, boîte mail et email d'essai,
+formulaire. Chacune se passe et se reprend. Seule la boîte demande encore le serveur : c'est la partie suivante.
+
 ## Brancher la boîte mail
 
 Un écran est prévu (P2-T38). En attendant, trois commandes sur le serveur.

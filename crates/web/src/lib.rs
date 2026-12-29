@@ -82,6 +82,7 @@ mod enrolment;
 mod erase_person;
 mod events;
 mod export_person;
+mod first_setup;
 mod frame;
 mod help_article;
 mod help_center;
@@ -885,6 +886,10 @@ fn build(
             get(admin_sessions::confirm)
                 .post(admin_sessions::save)
                 .layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/admin/start",
+            get(first_setup::page).post(first_setup::save).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
         )
         .route("/admin/profiles", get(admin_profiles::page))
         .route(
