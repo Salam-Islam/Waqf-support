@@ -4,6 +4,7 @@
 mod access_log;
 mod add_passkey;
 mod address;
+mod admin_ai;
 mod admin_audit;
 mod admin_bot_rules;
 mod admin_catalogue;
@@ -234,8 +235,8 @@ struct AppState {
     bot_second: SecondPersonPolicy,
     /// Copies complètes à écrire (P2-T13d), une à la fois ; sans elle, le service n'a pas de dossier où les mettre.
     copies: Option<tokio::sync::mpsc::Sender<store::full_copies::Order>>,
-    /// Un modèle d'IA est configuré (P6-T5b2) ; l'allumer reste un réglage.
-    ai: bool,
+    /// Le modèle d'IA configuré (P6-T5b2) ; l'allumer reste un réglage.
+    ai: Option<LeftOut>,
 }
 
 impl AppState {
@@ -256,6 +257,9 @@ impl AppState {
     }
 }
 
+/// Compte les fiches qui ne tiennent pas dans le sommaire du modèle d'IA configuré.
+pub type LeftOut = fn(&[domain::source::Source]) -> usize;
+
 /// Ce que l'application sert en plus ; par défaut, rien de tout cela.
 #[derive(Default)]
 pub struct Options {
@@ -275,8 +279,8 @@ pub struct Options {
     pub bot_second: SecondPersonPolicy,
     /// File de la tâche qui écrit les copies complètes (P2-T13d).
     pub copies: Option<tokio::sync::mpsc::Sender<store::full_copies::Order>>,
-    /// Un modèle d'IA est configuré (P6-T5b2) ; l'allumer reste un réglage.
-    pub ai: bool,
+    /// Le modèle d'IA configuré (P6-T5b2) ; l'allumer reste un réglage.
+    pub ai: Option<LeftOut>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -858,6 +862,11 @@ fn build(
         .route(
             "/admin/public/form",
             post(admin_public::save_form).layer(DefaultBodyLimit::max(limits::PUBLIC_FORM_MAX_BYTES)),
+        )
+        .route("/admin/ai", get(admin_ai::page))
+        .route(
+            "/admin/ai/confirm",
+            get(admin_ai::confirm).post(admin_ai::save).layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
         )
         .route("/admin/sending", get(admin_sending::page).post(admin_sending::save))
         .route("/admin/settings/signature", post(admin_settings::save_signature))

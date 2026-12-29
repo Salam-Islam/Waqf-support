@@ -1578,6 +1578,9 @@ audit-v-bot_rules = bot rules
 audit-v-bot_lockout_hours = delay before publishing (hours)
 audit-v-bot_second_person = second person approval
 audit-v-bot_review_days = bot review (days)
+audit-v-ai_drafts = AI drafts
+audit-v-ai_calls_a_day = AI model calls per day
+audit-v-ai_fresh_days = maximum age of AI cards (days)
 audit-v-auto_resolve_hours = automatic resolution (hours)
 audit-v-auto_close_hours = automatic closing (hours)
 audit-v-reply_cancel_secs = time to cancel a send (seconds)
@@ -2803,6 +2806,7 @@ hub-no-delay = No delay, the reply leaves at once
 hub-bot-stopped = Stopped or unavailable
 hub-on = On
 hub-off = Off
+hub-ai-no-model = On, but no model
 hub-to-confirm = To confirm: another address
 hub-public = Public
 hub-help-preview = Visible, hidden from search engines
@@ -2923,3 +2927,45 @@ whole-told = Administrators and owners are told about your request by email.
 whole-error = Nothing has started. Try again.
 whole-busy = Nothing has started: a copy is already being prepared, or ready. Reload the page.
 whole-start = Prepare the copy
+
+# AI draft settings (/admin/ai, P6-T5b2d)
+ai-title = AI drafts
+ai-intro = When an agent asks, the AI installed on your servers suggests a reply based on your responses and articles. It sends nothing: a person reads, corrects and sends.
+ai-owner-only = Only an owner can change these settings.
+ai-no-model = No AI model is installed with this tool: there is nothing to turn on.
+ai-no-model-help = The person who runs the server can add one in its configuration.
+setting-ai_on = The AI suggests replies to agents
+ai-on-help = When off, it reads no messages and its button disappears from requests.
+setting-ai_calls_a_day = Calls to the model per day
+setting-ai_calls_a_day-help = One suggestion takes two or three. Once the limit is reached, the AI resumes the next day, at midnight UTC.
+setting-ai_fresh_days = Maximum age of a card (days)
+setting-ai_fresh_days-help = The AI stops using a response or an article that nobody has checked within this time. Empty: no limit.
+ai-cards = What the AI knows
+ai-cards-known = { $v ->
+    [0] No cards: the AI will have nothing to suggest.
+    [one] { $v } card: public responses, online articles and bulletins.
+   *[other] { $v } cards: public responses, online articles and bulletins.
+}
+ai-cards-write = Write public responses or publish articles.
+ai-cards-missing = What it does not know:
+ai-cards-stale = { $v ->
+    [one] { $v } response or article checked too long ago: review it so it can be used again.
+   *[other] { $v } responses or articles checked too long ago: review them so they can be used again.
+}
+ai-cards-too-long = { $v ->
+    [one] { $v } article or section that is too long: add headings to split it.
+   *[other] { $v } articles or sections that are too long: add headings to split them.
+}
+ai-cards-left-out = { $v ->
+    [one] { $v } card too many: the AI cannot read them all. Archive those no longer used.
+   *[other] { $v } cards too many: the AI cannot read them all. Archive those no longer used.
+}
+ai-confirm-title = Confirm the AI settings
+ai-confirm-intro = Nothing is saved yet.
+ai-note-on = The AI will read the latest message of a request when an agent asks, after hiding the names, addresses and numbers it recognises.
+ai-note-off = A reply being prepared is dropped within seconds. Suggestions already written are no longer shown and are deleted after 30 days.
+ai-note-policy = The privacy policy this tool publishes will say so at once, with today’s date.
+ai-note-no-policy = No privacy policy is published. Before confirming, fill in the “Organisation and privacy” settings page: the policy will say that the AI reads messages.
+ai-note-other-policy-on = Your contact form links to another privacy policy, published on your site: add the AI to it before confirming.
+ai-note-other-policy-off = Your contact form links to another privacy policy, published on your site: remember to update it.
+ai-error = The AI settings were not saved. Try again.

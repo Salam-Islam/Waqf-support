@@ -76,6 +76,8 @@ struct Read {
     rules: BotRules,
     /// Jours entre deux revues du bot.
     review: u32,
+    /// État des brouillons de l'IA, en clé de traduction.
+    ai: &'static str,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -95,8 +97,15 @@ async fn read(state: &AppState, principal: &Principal) -> Result<Read, ReadError
         Err(_) => None,
     };
     let rules = in_force(state).await?;
-    let review = store::bot_reviews::every(&mut *state.pool.acquire().await.map_err(RepoError::from)?).await?.days();
-    Ok(Read { settings, overview: overview(&state.pool).await?, unprocessed, bot: bot(state).await, rules, review })
+    let mut conn = state.pool.acquire().await.map_err(RepoError::from)?;
+    let review = store::bot_reviews::every(&mut conn).await?.days();
+    let ai = match (store::service_settings::ai_drafts(&mut conn).await?.0.on(), state.ai.is_some()) {
+        (true, true) => "hub-on",
+        (true, false) => "hub-ai-no-model",
+        (false, _) => "hub-off",
+    };
+    drop(conn);
+    Ok(Read { settings, overview: overview(&state.pool).await?, unprocessed, bot: bot(state).await, rules, review, ai })
 }
 
 /// Même règle que « Qui voit quoi ? » (`bot_who`) : sans formulaire de contact, la page publique du bot n'existe pas.
@@ -197,6 +206,7 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
                 duration("auto_resolve_hours"),
                 link(can_manage_tags(principal).is_ok(), "/admin/tags", "admin-tags-title", active(known.tags)),
                 link(everyday, "/admin/catalogue", "catalogue-title", active(known.catalogue)),
+                link(everyday, "/admin/ai", "ai-title", tr.msg(read.ai)),
             ],
         ),
         (

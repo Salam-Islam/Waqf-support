@@ -1877,7 +1877,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         bot,
         bot_second,
         copies,
-        ai: config.ai.is_some(),
+        ai: config.ai.is_some().then_some(jobs::ai_drafts::left_out),
     };
     let app = web::router_with_tasks(settings, pool, clock, Arc::new(health), shared, options)?;
     let listen = config.listen;
