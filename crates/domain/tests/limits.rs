@@ -590,3 +590,9 @@ fn ac_p1_t16_merge_limits() {
     assert_eq!((limits::CONTACT_MERGE_MAX_CONVERSATIONS, limits::CONTACT_MERGE_MAX_ADDRESSES), (1_000, 20));
     assert_eq!(limits::CONTACT_MERGE_FIELD_MAX_CHARS, 254);
 }
+
+/// P1-T7b3 : la page d'un PDF a moins de temps qu'une image.
+#[test]
+fn ac_p1_t7_pdf_page_time_limit() {
+    assert_eq!((limits::RENDER_PDF_TIMEOUT.as_secs(), limits::RENDER_TIMEOUT.as_secs()), (10, 30));
+}

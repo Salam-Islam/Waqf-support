@@ -148,6 +148,7 @@ conversation-no-text = This message has no plain text: open the original email w
 attachments-truncated = Too many attachments: those of the oldest messages are not listed.
 attachments-label = Attachments
 attachment-waiting = Preview not available yet
+attachment-first-page = First page only, may be incomplete
 attachment-unreadable = Cannot be shown
 attachment-expired = Attachment expired
 attachment-original = Download the original

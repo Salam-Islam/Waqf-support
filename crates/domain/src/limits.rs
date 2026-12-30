@@ -280,6 +280,8 @@ pub const RENDER_MAX_ALLOC_BYTES: u64 = 400 * 1024 * 1024;
 /// Service `render` (P1-T7b2) : durée maximale d'une image (au-delà, le processus s'arrête et redémarre : image
 /// illisible), identifiants du dossier d'échange (longueur) et fichiers examinés par passage.
 pub const RENDER_TIMEOUT: Duration = Duration::from_secs(30);
+/// Le même, pour la page d'un PDF : un document courant prend moins de 0,1 s, un fichier piégé retient la file des images.
+pub const RENDER_PDF_TIMEOUT: Duration = Duration::from_secs(10);
 pub const RENDER_ID_MAX_CHARS: usize = 64;
 pub const RENDER_EXCHANGE_MAX_ENTRIES: usize = 256;
 /// Entrées du dossier d'échange parcourues par passage (au plus `RENDER_EXCHANGE_MAX_ENTRIES` requêtes retenues).

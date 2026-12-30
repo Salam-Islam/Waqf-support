@@ -36,7 +36,24 @@ pub enum FileClass {
 const HEIC_BRANDS: [&[u8]; 5] = [b"heic", b"heix", b"hevc", b"mif1", b"msf1"];
 const MP4_BRANDS: [&[u8]; 9] = [b"isom", b"iso2", b"mp41", b"mp42", b"avc1", b"M4V ", b"3gp4", b"3gp5", b"mmp4"];
 
+/// Ce que montre la copie reconstruite d'une pièce : tout le fichier, ou la première page d'un PDF (P1-T7b3), à dire à l'écran.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyExtent {
+    Whole,
+    FirstPage,
+}
+
+impl CopyExtent {
+    /// `mime` : le type enregistré, lu dans le contenu.
+    pub fn of(mime: &str) -> Self {
+        if mime == FileKind::Pdf.mime() { CopyExtent::FirstPage } else { CopyExtent::Whole }
+    }
+}
+
 impl FileKind {
+    /// Types dont `render` sait tirer une copie : les images, et la première page d'un PDF.
+    pub const RENDERED: [FileKind; 5] = [FileKind::Jpeg, FileKind::Png, FileKind::Gif, FileKind::Webp, FileKind::Pdf];
+
     /// Lit au plus `ATTACHMENT_SNIFF_BYTES` octets, au tout début du contenu (un PDF précédé d'autre chose est refusé).
     pub fn sniff(content: &[u8]) -> FileKind {
         let head = content.get(..limits::ATTACHMENT_SNIFF_BYTES).unwrap_or(content);

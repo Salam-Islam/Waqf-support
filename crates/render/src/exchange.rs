@@ -156,6 +156,11 @@ fn decode(content: Vec<u8>) -> Result<Rendered, RenderError> {
     render_image(&content, FileKind::sniff(&content))
 }
 
+/// Le temps laissé à ce contenu : `deadline`, moins pour un PDF.
+fn allowed(content: &[u8], deadline: Duration) -> Duration {
+    if FileKind::sniff(content) == FileKind::Pdf { deadline.min(limits::RENDER_PDF_TIMEOUT) } else { deadline }
+}
+
 fn handle(dir: &Path, id: &str, deadline: Duration, work_fn: Work) -> Result<(), ExchangeError> {
     let request = dir.join(format!("{id}.req"));
     let work = dir.join(format!("{id}.processing"));
@@ -168,7 +173,7 @@ fn handle(dir: &Path, id: &str, deadline: Duration, work_fn: Work) -> Result<(),
     fs::rename(&request, &work)?;
     let outcome = match read_request(&work)? {
         Err(error) => Err(error),
-        Ok(content) => match with_deadline(deadline, move || work_fn(content)) {
+        Ok(content) => match with_deadline(allowed(&content, deadline), move || work_fn(content)) {
             Ok(result) => result,
             Err(ExchangeError::WorkerDied) => Err(RenderError::Corrupt),
             // Le fichier reste `.processing` : le redémarrage répondra `corrupt`.

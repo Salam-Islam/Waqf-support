@@ -573,7 +573,7 @@ CREATE TABLE attachments (
   scan            scan_status NOT NULL DEFAULT 'pending',  -- `rejected` : format hors de la liste fermée (P1-T7a)
   expires_at      timestamptz NOT NULL,                    -- `attachment_expiry` : réception + durée réglée (90 jours sans réglage) ; `infinity` : jamais (0171)
   purged_at       timestamptz,                             -- contenu supprimé ; nom et taille restent (« pièce jointe expirée »)
-  rendered_sha256 bytea CHECK (length(rendered_sha256) = 32),  -- copie PNG reconstruite d'une image (P1-T7b2b) ; NULL après la purge
+  rendered_sha256 bytea CHECK (length(rendered_sha256) = 32),  -- copie PNG reconstruite d'une image (P1-T7b2b) ou de la première page d'un PDF (P1-T7b3) ; NULL après la purge
   render_attempts smallint NOT NULL DEFAULT 0,                 -- requêtes prises sans réponse, ou contenu absent ou abîmé ; `error` à limits::RENDER_MAX_ATTEMPTS
   thumbnail       bytea CHECK (length(thumbnail) BETWEEN 1 AND 262144),  -- vignette JPEG de l'aperçu (limits::RENDER_THUMBNAIL_MAX_BYTES) ; NULL après la purge ou si la copie date d'avant 0105
   antivirus       antivirus_status NOT NULL DEFAULT 'pending',  -- avis de ClamAV sur l'original, à part de `scan` (état de la copie) ; `clean` seul ouvre le téléchargement

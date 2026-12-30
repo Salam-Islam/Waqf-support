@@ -1,7 +1,7 @@
 //! P1-T7c1 : ce que l'écran d'une demande lit des pièces jointes, et la copie reconstruite qu'un agent peut ouvrir.
 //! Lectures en `app_rw` (le rôle de l'application). Données inventées, domaines `example.*`, contenus synthétiques.
 
-use domain::attachment::Shown;
+use domain::attachment::{CopyExtent, Shown};
 use domain::authz::{CanOpenAttachment, can_open_attachment};
 use domain::ports::RawSha256;
 use domain::role::Role;
@@ -98,10 +98,17 @@ async fn ac_p1_t7_page_lists_files_with_their_state() -> TestResult {
     let d = file(&pool, &m2, "vieux.png", "clean", None, -1, true).await?;
     let e = file(&pool, &m2, "limite.png", "clean", Some(2), 0, false).await?;
     file(&pool, &other, "ailleurs.png", "clean", Some(3), 30, false).await?;
+    sqlx::query("UPDATE attachments SET sniffed_mime = 'application/pdf' WHERE id = $1::uuid")
+        .bind(&c)
+        .execute(&pool)
+        .await?;
     let app = app_pool(&pool).await?;
     let mut conn = app.acquire().await?;
     let page = for_messages(&mut conn, &cap()?, &[m1.clone(), m2.clone()], now()?).await?;
     assert!(!page.truncated);
+    let of_pdf: Vec<&str> =
+        page.files.iter().filter(|f| f.extent == CopyExtent::FirstPage).map(|f| f.id.as_str()).collect();
+    assert_eq!(of_pdf, [c.as_str()], "P1-T7b3 : seul le PDF se montre par sa première page");
     let shown = page.files;
     let got: Vec<(&str, &str, &str, u64, Shown)> =
         shown.iter().map(|f| (f.id.as_str(), f.message_id.as_str(), f.name.as_str(), f.size, f.shown)).collect();
@@ -224,6 +231,12 @@ async fn ac_p1_t7_pending_images_take_turns_between_messages() -> TestResult {
     assert_eq!(queued(&[], 2).await?, [0, 3]);
     // L'image essayée garde sa place dans le compte : son message passe derrière.
     assert_eq!(queued(&ids[..1], 10).await?, [3, 1, 4, 2]);
+    // P1-T7b3 : un PDF passe après toutes les images, même celles des autres messages.
+    sqlx::query("UPDATE attachments SET sniffed_mime = 'application/pdf' WHERE id = $1::uuid")
+        .bind(&ids[0])
+        .execute(&pool)
+        .await?;
+    assert_eq!(queued(&[], 10).await?, [3, 1, 4, 2, 0]);
     Ok(())
 }
 

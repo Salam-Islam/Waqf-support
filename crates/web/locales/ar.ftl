@@ -148,6 +148,7 @@ conversation-no-text = لا تحتوي هذه الرسالة على نص عاد�
 attachments-truncated = المرفقات كثيرة جدًا: مرفقات الرسائل الأقدم غير معروضة.
 attachments-label = المرفقات
 attachment-waiting = المعاينة غير متاحة بعد
+attachment-first-page = الصفحة الأولى فقط، وقد تكون ناقصة
 attachment-unreadable = لا يمكن عرضه
 attachment-expired = انتهت صلاحية المرفق
 attachment-original = تنزيل الملف الأصلي
