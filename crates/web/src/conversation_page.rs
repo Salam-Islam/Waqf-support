@@ -15,6 +15,7 @@ use domain::authz::{
 };
 use domain::bot::graph::walk::Origin;
 use domain::bot::{Label, Texts};
+use domain::catalogue::CatalogueField;
 use domain::history::possible_duplicate;
 use domain::inbox::{InboxView, neutralize_bidi, utc_day};
 use domain::quote::{shown_text, without_image_marks};
@@ -22,6 +23,7 @@ use domain::richtext::{Block, Inline, authored_blocks, blocks};
 use domain::tag::TagLabels;
 use domain::{ConversationNumber, MessageId, Timestamp, limits};
 use store::bot_trail::GivenAnswer;
+use store::catalogue::CatalogueItem;
 use store::conversation::RepoError;
 use store::inbox::{self, AddressRequests, MessageRow, OtherRequest};
 use store::sessions::Activity;
@@ -30,7 +32,7 @@ use store::tags::{CatalogueTag, TagState};
 use crate::inbox::{Filters, PaletteAction, Screen, load_screen};
 use crate::session::{Reread, Signed};
 use crate::timeline::{Days, Line, RequestPath, Run};
-use crate::triage::{pause_value, spoken_pause};
+use crate::triage::{UNSPECIFIED, pause_value, spoken_pause};
 use crate::{AppState, assets, i18n, render, with_csrf};
 
 struct Message {
@@ -319,8 +321,8 @@ struct ConversationPage<'a> {
     priority: &'static str,
     /// Langue de la demande en lecture seule : (code, nom dans sa langue) ; `None` : inconnue.
     language: Option<(String, String)>,
-    /// Produit choisi dans le formulaire, dans la langue de l'agent (P3-T3c2) ; `None` : rien à montrer.
-    product: Option<String>,
+    /// Produit et thème de la demande (P3-T3c2, P2-T29b).
+    choices: Vec<Choice>,
     /// Trajet de la demande, du bot à l'équipe (P1-T22g).
     path: Option<RequestPath>,
     messages: Vec<Message>,
@@ -398,6 +400,48 @@ struct ConversationPage<'a> {
     shortcuts: Vec<(&'static str, &'static str)>,
 }
 
+/// Produit ou thème de la demande : à choisir parmi les entrées en service, ou à lire seulement.
+struct Choice {
+    /// Fin de l'adresse et de l'identifiant du champ.
+    id: &'static str,
+    label: &'static str,
+    /// Nom de l'entrée choisie, dans la langue de l'agent.
+    name: Option<String>,
+    /// (valeur, nom, choisie) : les entrées en service.
+    items: Vec<(String, String, bool)>,
+    /// L'entrée choisie n'est plus proposée : son nom se lit dans le champ.
+    unlisted: bool,
+    /// Le champ a quelque chose à offrir : une entrée en service, ou un choix à retirer.
+    shown: bool,
+}
+
+impl Choice {
+    /// `chosen` : code, puis nom en français, arabe et anglais. `offered` : les entrées en service, toutes sortes.
+    fn of(
+        field: CatalogueField,
+        chosen: Option<&(String, String, String, String)>,
+        offered: &[CatalogueItem],
+        lang: &str,
+    ) -> Self {
+        let (id, label) = match field {
+            CatalogueField::Product => ("product", "details-product"),
+            CatalogueField::Theme => ("theme", "reports-topic"),
+        };
+        let code = chosen.map(|(code, ..)| code.as_str());
+        let of_kind = offered.iter().filter(|item| item.kind == field.kind());
+        let items: Vec<_> = of_kind
+            .map(|item| {
+                let name = neutralize_bidi(label_in(&item.labels, lang));
+                (item.id.as_uuid().to_string(), name, code == Some(item.code.as_str()))
+            })
+            .collect();
+        let unlisted = code.is_some() && !items.iter().any(|(.., chosen)| *chosen);
+        let name = chosen.map(|(_, fr, ar, en)| name_in((fr, ar, en), lang));
+        let shown = unlisted || !items.is_empty();
+        Self { id, label, name, items, unlisted, shown }
+    }
+}
+
 /// Étiquette affichée : libellé dans la langue de l'agent et couleur du catalogue.
 struct TagChip {
     id: String,
@@ -445,6 +489,15 @@ pub(crate) fn bot_way(tr: &i18n::Tr<'_>, labels: &[Texts<Label>], origin: Origin
     };
     let fixed = fixed.map(|key| (tr.lang().to_owned(), tr.msg(key).to_string()));
     labels.iter().filter_map(shown).chain(fixed).collect()
+}
+
+/// Celui des trois noms (français, arabe, anglais) qui est dans la langue de la page.
+pub(crate) fn name_in((fr, ar, en): (&str, &str, &str), lang: &str) -> String {
+    neutralize_bidi(match lang {
+        "ar" => ar,
+        "en" => en,
+        _ => fr,
+    })
 }
 
 /// Libellé dans la langue de la page (français par défaut).
@@ -580,89 +633,101 @@ pub(crate) async fn page(
     let prefix = &state.settings.conversation_prefix;
     let Ok(number) = ConversationNumber::parse(&number, prefix) else { return StatusCode::NOT_FOUND.into_response() };
     let Ok(before) = before(&uri) else { return StatusCode::NOT_FOUND.into_response() };
-    let found = async {
-        let mut conn = state.pool.acquire().await?;
-        let page = inbox::conversation(&mut conn, number, before.as_ref()).await?;
-        // Ouvrir la demande marque lues les mentions qui me nomment dans les notes affichées (P1-T10c), avant de compter
-        // celles qui restent. Un échec n'empêche pas de lire la demande : la mention reste non lue. Une relecture de fond
-        // (temps réel, pastille d'envoi) ne prouve pas que l'agent l'a vue : elle ne marque rien.
-        if activity == Activity::Agent
-            && let Some((id, page)) =
-                page.as_ref().and_then(|page| Some((domain::ConversationId::parse(&page.head.id).ok()?, page)))
-        {
-            let shown: Vec<String> = page.messages.iter().map(|m| m.id.clone()).collect();
-            let now = state.clock.now();
-            if let Err(error) = store::note::mark_seen(&mut conn, principal.agent(), id, &shown, now).await {
-                tracing::error!(%error, "conversation : mentions non marquées lues");
+    let found =
+        async {
+            let mut conn = state.pool.acquire().await?;
+            let page = inbox::conversation(&mut conn, number, before.as_ref()).await?;
+            // Ouvrir la demande marque lues les mentions qui me nomment dans les notes affichées (P1-T10c), avant de compter
+            // celles qui restent. Un échec n'empêche pas de lire la demande : la mention reste non lue. Une relecture de fond
+            // (temps réel, pastille d'envoi) ne prouve pas que l'agent l'a vue : elle ne marque rien.
+            if activity == Activity::Agent
+                && let Some((id, page)) =
+                    page.as_ref().and_then(|page| Some((domain::ConversationId::parse(&page.head.id).ok()?, page)))
+            {
+                let shown: Vec<String> = page.messages.iter().map(|m| m.id.clone()).collect();
+                let now = state.clock.now();
+                if let Err(error) = store::note::mark_seen(&mut conn, principal.agent(), id, &shown, now).await {
+                    tracing::error!(%error, "conversation : mentions non marquées lues");
+                }
             }
-        }
-        let agents =
-            if can_assign(&principal).is_ok() { store::agents::assignable(&mut conn).await? } else { Vec::new() };
-        let recent = match page.as_ref() {
-            Some(page) => Some(inbox::address_requests(&mut conn, &page.head.id).await?),
-            None => None,
-        };
-        // Catalogue et étiquettes posées : lus seulement pour une demande trouvée.
-        let (catalogue, posed) = match page.as_ref() {
-            Some(page) => {
-                let catalogue = store::tags::list(&mut conn).await.map_err(|error| {
-                    tracing::error!(%error, "conversation : catalogue des étiquettes illisible");
+            let agents =
+                if can_assign(&principal).is_ok() { store::agents::assignable(&mut conn).await? } else { Vec::new() };
+            let recent = match page.as_ref() {
+                Some(page) => Some(inbox::address_requests(&mut conn, &page.head.id).await?),
+                None => None,
+            };
+            // Catalogue et étiquettes posées : lus seulement pour une demande trouvée.
+            let (catalogue, posed) = match page.as_ref() {
+                Some(page) => {
+                    let catalogue = store::tags::list(&mut conn).await.map_err(|error| {
+                        tracing::error!(%error, "conversation : catalogue des étiquettes illisible");
+                        RepoError::Corrupt
+                    })?;
+                    (catalogue, inbox::conversation_tags(&mut conn, &page.head.id).await?)
+                }
+                None => (Vec::new(), Vec::new()),
+            };
+            // Produits et thèmes en service : seulement pour qui peut les choisir.
+            let offered = if can_assign(&principal).is_ok() {
+                let items = store::catalogue::list(&mut conn).await.map_err(|error| {
+                    tracing::error!(%error, "conversation : catalogue des produits illisible");
                     RepoError::Corrupt
                 })?;
-                (catalogue, inbox::conversation_tags(&mut conn, &page.head.id).await?)
-            }
-            None => (Vec::new(), Vec::new()),
+                items.into_iter().filter(|item| !item.retired).collect()
+            } else {
+                Vec::new()
+            };
+            // Brouillon de l'agent qui répond (P1-T12f2) : rendu dans le champ s'il n'a rien de plus récent dans l'onglet.
+            // Un brouillon illisible n'empêche pas d'ouvrir la demande : le champ reste vide.
+            let draft = match (page.as_ref(), can_reply(&principal)) {
+                (Some(page), Ok(cap)) => match domain::ConversationId::parse(&page.head.id) {
+                    Ok(id) => store::drafts::read(&mut conn, &cap, id).await.unwrap_or_else(|error| {
+                        tracing::error!(%error, "conversation : brouillon illisible");
+                        None
+                    }),
+                    Err(_) => None,
+                },
+                _ => None,
+            };
+            let ai = match (page.as_ref(), can_reply(&principal)) {
+                (Some(page), Ok(cap)) => match domain::ConversationId::parse(&page.head.id) {
+                    Ok(id) => crate::ai_draft::panel(&state, &mut conn, &principal, &cap, id).await,
+                    Err(_) => None,
+                },
+                _ => None,
+            };
+            // Fichiers joints à sa réponse (P1-T7d1) : privés à l'agent qui écrit.
+            let attached = match (page.as_ref(), can_reply(&principal)) {
+                (Some(page), Ok(cap)) => match domain::ConversationId::parse(&page.head.id) {
+                    Ok(id) => store::reply_files::list(&mut conn, &cap, id).await?,
+                    Err(_) => Vec::new(),
+                },
+                _ => Vec::new(),
+            };
+            // Pièces jointes des messages affichés (P1-T7c1) : jamais lues pour un observateur (D1).
+            let files = match (page.as_ref(), can_open_attachment(&principal)) {
+                (Some(page), Ok(cap)) => {
+                    let shown: Vec<String> = page.messages.iter().map(|m| m.id.clone()).collect();
+                    store::attachments::for_messages(&mut conn, &cap, &shown, state.clock.now()).await?
+                }
+                _ => store::attachments::PageFiles { files: Vec::new(), truncated: false },
+            };
+            // Une version illisible n'empêche pas d'ouvrir la demande.
+            let bot = match page.as_ref().and_then(|page| page.head.bot.as_ref()) {
+                Some((version, from)) => store::bot_trail::read(&mut conn, *version, from).await?,
+                None => None,
+            };
+            // Seule une demande du formulaire en a.
+            let told = match page.as_ref().filter(|page| page.head.from_form) {
+                Some(page) => store::bot_trail::answers(&mut conn, &page.head.id).await?,
+                None => Vec::new(),
+            };
+            Ok::<_, RepoError>(page.map(|page| {
+                (page, agents, recent, (catalogue, posed, offered), (draft, ai), files, attached, bot, told)
+            }))
         };
-        // Brouillon de l'agent qui répond (P1-T12f2) : rendu dans le champ s'il n'a rien de plus récent dans l'onglet.
-        // Un brouillon illisible n'empêche pas d'ouvrir la demande : le champ reste vide.
-        let draft = match (page.as_ref(), can_reply(&principal)) {
-            (Some(page), Ok(cap)) => match domain::ConversationId::parse(&page.head.id) {
-                Ok(id) => store::drafts::read(&mut conn, &cap, id).await.unwrap_or_else(|error| {
-                    tracing::error!(%error, "conversation : brouillon illisible");
-                    None
-                }),
-                Err(_) => None,
-            },
-            _ => None,
-        };
-        let ai = match (page.as_ref(), can_reply(&principal)) {
-            (Some(page), Ok(cap)) => match domain::ConversationId::parse(&page.head.id) {
-                Ok(id) => crate::ai_draft::panel(&state, &mut conn, &principal, &cap, id).await,
-                Err(_) => None,
-            },
-            _ => None,
-        };
-        // Fichiers joints à sa réponse (P1-T7d1) : privés à l'agent qui écrit.
-        let attached = match (page.as_ref(), can_reply(&principal)) {
-            (Some(page), Ok(cap)) => match domain::ConversationId::parse(&page.head.id) {
-                Ok(id) => store::reply_files::list(&mut conn, &cap, id).await?,
-                Err(_) => Vec::new(),
-            },
-            _ => Vec::new(),
-        };
-        // Pièces jointes des messages affichés (P1-T7c1) : jamais lues pour un observateur (D1).
-        let files = match (page.as_ref(), can_open_attachment(&principal)) {
-            (Some(page), Ok(cap)) => {
-                let shown: Vec<String> = page.messages.iter().map(|m| m.id.clone()).collect();
-                store::attachments::for_messages(&mut conn, &cap, &shown, state.clock.now()).await?
-            }
-            _ => store::attachments::PageFiles { files: Vec::new(), truncated: false },
-        };
-        // Une version illisible n'empêche pas d'ouvrir la demande.
-        let bot = match page.as_ref().and_then(|page| page.head.bot.as_ref()) {
-            Some((version, from)) => store::bot_trail::read(&mut conn, *version, from).await?,
-            None => None,
-        };
-        // Seule une demande du formulaire en a.
-        let told = match page.as_ref().filter(|page| page.head.from_form) {
-            Some(page) => store::bot_trail::answers(&mut conn, &page.head.id).await?,
-            None => Vec::new(),
-        };
-        Ok::<_, RepoError>(
-            page.map(|page| (page, agents, recent, catalogue, posed, (draft, ai), files, attached, bot, told)),
-        )
-    };
-    let (page, agents, recent, catalogue, posed, (draft, ai), files, attached, bot, told) = match found.await {
+    let (page, agents, recent, (catalogue, posed, offered), (draft, ai), files, attached, bot, told) = match found.await
+    {
         Ok(Some(found)) => found,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => {
@@ -742,6 +807,13 @@ pub(crate) async fn page(
     let snoozable = offers("snooze") || offers("unsnooze");
     // Le sélecteur d'ajout n'existe que s'il reste une étiquette active à poser : la commande en dépend.
     let can_tag = can_triage && catalogue.iter().any(|t| t.state == TagState::Active && !posed.contains(&t.id));
+    let can_choose = |field: CatalogueField| {
+        let chosen = match field {
+            CatalogueField::Product => &head.product,
+            CatalogueField::Theme => &head.theme,
+        };
+        can_triage && (chosen.is_some() || offered.iter().any(|item| item.kind == field.kind()))
+    };
     let shortcuts = [
         (can, "r", "shortcut-reply"),
         (notes, "n", "shortcut-note"),
@@ -769,6 +841,8 @@ pub(crate) async fn page(
         (offers("reopen"), "reopen", "action-reopen", "click", "#status-reopen", None),
         (triage.is_some(), "priority", "triage-priority", "focus", "#triage-priority", Some("p")),
         (triage.is_some(), "language", "details-language", "focus", "#triage-language", None),
+        (can_choose(CatalogueField::Product), "product", "details-product", "focus", "#triage-product", None),
+        (can_choose(CatalogueField::Theme), "theme", "reports-topic", "focus", "#triage-theme", None),
         (can_tag, "tag", "palette-tag", "focus", "#triage-tag", Some("t")),
         (offers("spam"), "spam", "action-spam", "click", "#status-spam", None),
         (true, "shortcuts", "shortcuts-open", "click", "#shortcuts-open", Some("?")),
@@ -847,13 +921,8 @@ pub(crate) async fn page(
     let others_open: Vec<Recent> = recent.iter().filter(|r: &&Recent| r.open && !r.unconfirmed).cloned().collect();
     let others_duplicate = others_open.iter().any(|r| r.duplicate);
     with_csrf(&state, &headers, |tr, csrf_token| {
-        let product = head.product.as_ref().map(|(fr, ar, en)| {
-            neutralize_bidi(match tr.lang() {
-                "ar" => ar,
-                "en" => en,
-                _ => fr,
-            })
-        });
+        let fields = [(CatalogueField::Product, &head.product), (CatalogueField::Theme, &head.theme)];
+        let choices = fields.map(|(field, chosen)| Choice::of(field, chosen.as_ref(), &offered, tr.lang())).into();
         let path = RequestPath::of(&tr, &head, bot.as_ref(), &told, can_follow_bot(&principal).is_ok());
         let mut screen = screen;
         screen.localise(&tr);
@@ -879,7 +948,7 @@ pub(crate) async fn page(
                 let name = known_language(code).map_or(code, |(_, name)| name);
                 (code.to_owned(), name.to_owned())
             }),
-            product,
+            choices,
             path,
             recent,
             others_open,

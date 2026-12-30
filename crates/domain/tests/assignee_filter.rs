@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use domain::inbox::{AgeFilter, AssigneeFilter, ChannelFilter, InboxSort, LanguageFilter, ReplyFilter};
+use domain::inbox::{AgeFilter, AssigneeFilter, ChannelFilter, CodeFilter, InboxSort, LanguageFilter, ReplyFilter};
 use domain::{AgentId, Locale, Timestamp};
 
 #[test]
@@ -85,5 +85,18 @@ fn ac_p3_t3_channel_filter_names() {
     }
     for other in ["", "Email", "widget ", "bot", "form"] {
         assert_eq!(ChannelFilter::parse(other), None, "{other:?}");
+    }
+}
+
+/// P2-T29b : filtre par produit ou par thème (`?product=`, `?theme=`) : un code du catalogue, ou `-` pour une demande où
+/// rien n'est choisi (aucun code ne commence par un tiret).
+#[test]
+fn ac_p2_t29_code_filter_names_round_trip() {
+    for name in ["-", "app-mobile", "tv", "none"] {
+        assert_eq!(CodeFilter::parse(name).as_ref().map(CodeFilter::as_str), Some(name));
+    }
+    assert_eq!(CodeFilter::parse("-"), Some(CodeFilter::Missing));
+    for other in ["", "--", "- ", "TV", "a b", "télé", "-tv"] {
+        assert_eq!(CodeFilter::parse(other), None, "{other:?}");
     }
 }

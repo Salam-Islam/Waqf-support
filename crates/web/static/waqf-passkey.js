@@ -130,6 +130,7 @@ document.addEventListener("DOMContentLoaded", () => {
   reauth?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const signing = file;
+    const compared = source?.files[0];
     try {
       const { publicKey } = await (await post("/reauth/options", { purpose: reauth.dataset.purpose, contact: take?.dataset.contact, content: file?.digest ?? bot?.elements.content?.value, mark: bot?.elements.mark?.value, revision: bot?.elements.revision?.value })).json();
       publicKey.challenge = decode(publicKey.challenge);
@@ -153,7 +154,7 @@ document.addEventListener("DOMContentLoaded", () => {
       // Les gestes htmx de la page (autres sessions, langue, déconnexion) lisent le leur ici.
       document.querySelector('meta[name="csrf-token"]').content = csrf;
       // Un autre fichier choisi pendant la signature : elle ne vaut pas pour lui.
-      if (file !== signing) return;
+      if (file !== signing || source?.files[0] !== compared) return;
       reauthToken = done.reauth_token;
       reauth.hidden = true;
       if (form ?? renew) (form ?? renew).hidden = false;
@@ -161,7 +162,7 @@ document.addEventListener("DOMContentLoaded", () => {
       status.textContent = "";
       if (file) load.querySelector("button").focus();
       // Le bouton de confirmation vient de disparaître : le clavier va à celui qui le remplace (bot, IA).
-      document.querySelector("#bot-gesture [data-after-reauth] button, #settings-bot button, #settings-ai button, #settings-sessions button, #settings-profile button")?.focus();
+      document.querySelector("#bot-gesture [data-after-reauth] button, #settings-bot button, #settings-ai button, #settings-sessions button, #settings-profile button, #settings-file button")?.focus();
     } catch (error) {
       // Ici, un 401 est la passkey refusée : son propre message.
       explain(error?.message === "401" ? null : error, reauth.dataset);
@@ -228,7 +229,7 @@ document.addEventListener("DOMContentLoaded", () => {
       remove: boxes.filter((box) => !box.checked && "held" in box.dataset).map((box) => box.value),
     };
   });
-  // Réglages sensibles : ce qui ferme ou supprime (P2-T8a), protections du bot (P5-T17), IA (P6-T5b2d), connexions (P2-T40c), profil (P2-T36b). Un enregistrement par
+  // Réglages sensibles : ce qui ferme ou supprime (P2-T8a), protections du bot (P5-T17), IA (P6-T5b2d), connexions (P2-T40c), profil (P2-T36b), fichier (P2-T42b). Un enregistrement par
   // confirmation, puis retour à la page.
   const setting = (id, path, read, back = "/admin/settings") => {
     const form = document.getElementById(id);
@@ -253,6 +254,35 @@ document.addEventListener("DOMContentLoaded", () => {
   setting("settings-ai", "/admin/ai/confirm", Number, "/admin/ai");
   setting("settings-sessions", "/admin/sessions/confirm", Number, "/admin/sessions");
   setting("settings-profile", "/admin/profiles/confirm", String, "/admin/profiles");
+  setting("settings-file", "/admin/settings-file/confirm", String, "/admin/settings-file");
+  // Fichier des réglages (P2-T42b) : lu ici, montré par le serveur (avant et après) ; rien n'est enregistré avant la clé.
+  const source = document.getElementById("settings-source");
+  // Le même fichier, corrigé, peut être choisi de nouveau.
+  source?.addEventListener("click", () => (source.value = ""));
+  source?.addEventListener("change", async () => {
+    const [picked] = source.files;
+    // Le tableau encore attendu et la clé déjà donnée étaient pour le fichier d'avant.
+    source.form.dispatchEvent(new Event("htmx:abort"));
+    reauthToken = null;
+    reauth.hidden = false;
+    document.getElementById("settings-file").hidden = true;
+    document.getElementById("revue").replaceChildren();
+    status.textContent = "";
+    if (!picked) return;
+    if (picked.size > Number(source.dataset.max)) {
+      status.textContent = source.dataset.large;
+      return;
+    }
+    try {
+      const text = await picked.text();
+      // Un autre fichier choisi pendant la lecture : c'est lui qui compte.
+      if (source.files[0] !== picked) return;
+      source.form.elements.content.value = text;
+      source.form.requestSubmit();
+    } catch {
+      status.textContent = source.dataset.error;
+    }
+  });
   // Effacement d'une personne (P2-T8b2) : un seul envoi ; la page relue dit que c'est fait.
   const erase = document.getElementById("erase-person");
   erase?.addEventListener("submit", async (event) => {

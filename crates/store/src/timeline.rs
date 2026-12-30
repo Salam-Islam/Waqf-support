@@ -1,4 +1,5 @@
 //! Événements montrés dans le fil d'une demande (P2-T30, F-CONV-2).
+use domain::catalogue::CatalogueField;
 use domain::conversation::Priority;
 use domain::{Locale, TagId, limits};
 use sqlx::PgConnection;
@@ -21,6 +22,8 @@ pub enum Change {
     Untagged(TagId),
     Priority(Priority),
     Language(String),
+    /// Produit ou thème choisi : son nom en français, arabe et anglais ; `None` : retiré.
+    Classified(CatalogueField, Option<(String, String, String)>),
     /// Liée à un bulletin (`true`), ou plus liée.
     Bulletin(bool),
     Resolved,
@@ -56,6 +59,8 @@ struct Row {
     priority: Option<String>,
     language: Option<String>,
     linked: bool,
+    chosen: bool,
+    item: Option<(String, String, String)>,
     status: Option<String>,
     until: Option<String>,
 }
@@ -77,6 +82,8 @@ pub(crate) async fn read(
                 a.display_name AS actor_name, t.display_name AS agent_name, r.name AS rule_name, e.payload->>'tag_id' AS tag_id,
                 e.payload->>'priority' AS priority, e.payload->>'language' AS language,
                 e.payload->>'bulletin_id' IS NOT NULL AS linked,
+                e.payload->>'item_id' IS NOT NULL AS chosen,
+                CASE WHEN i.id IS NOT NULL THEN ROW(i.label_fr, i.label_ar, i.label_en) END AS item,
                 CASE WHEN e.payload->>'status' = 'open'
                      THEN CASE WHEN p.status = 'snoozed' THEN 'woken' ELSE 'reopened' END
                      ELSE e.payload->>'status' END AS status,
@@ -87,6 +94,7 @@ pub(crate) async fn read(
          LEFT JOIN agents a ON e.actor_kind = 'agent' AND a.id = e.actor_id
          LEFT JOIN agents t ON t.id::text = e.payload->>'agent_id'
          LEFT JOIN routing_rules r ON r.id::text = e.payload->>'rule_id'
+         LEFT JOIN catalogue_items i ON i.id::text = e.payload->>'item_id'
          LEFT JOIN LATERAL (SELECT q.payload->>'status' AS status FROM conversation_events q
                             WHERE e.type = 'StatusChanged' AND e.payload->>'status' = 'open'
                               AND q.conversation_id = e.conversation_id AND q.type = 'StatusChanged'
@@ -94,7 +102,7 @@ pub(crate) async fn read(
                             ORDER BY q.at DESC, q.id DESC LIMIT 1) p ON true
          WHERE e.conversation_id = $1::uuid
            AND e.type IN ('Assigned', 'Unassigned', 'Tagged', 'Untagged', 'PriorityChanged', 'LanguageChanged',
-                          'LinkedToBulletin', 'StatusChanged')
+                          'LinkedToBulletin', 'ProductChanged', 'ThemeChanged', 'StatusChanged')
            AND ($2::uuid IS NULL OR e.at >= (SELECT m.created_at FROM messages m WHERE m.id = $2::uuid))
            AND ($3::uuid IS NULL OR e.at < (SELECT m.created_at FROM messages m
                                             WHERE m.id = $3::uuid AND m.conversation_id = $1::uuid))
@@ -126,6 +134,9 @@ fn event(row: Row) -> Option<TimelineEvent> {
         "PriorityChanged" => Change::Priority(Priority::parse(row.priority.as_deref()?)?),
         "LanguageChanged" => Change::Language(Locale::parse(row.language.as_deref()?).ok()?.as_str().to_owned()),
         "LinkedToBulletin" => Change::Bulletin(row.linked),
+        "ProductChanged" | "ThemeChanged" if row.chosen != row.item.is_some() => return None,
+        "ProductChanged" => Change::Classified(CatalogueField::Product, row.item),
+        "ThemeChanged" => Change::Classified(CatalogueField::Theme, row.item),
         "StatusChanged" => match row.status.as_deref()? {
             "resolved" => Change::Resolved,
             "snoozed" => Change::Snoozed(row.until?),

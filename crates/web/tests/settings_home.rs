@@ -107,10 +107,11 @@ fn pages() -> R<BTreeSet<String>> {
 }
 
 /// Étapes d'un geste, ouvertes depuis la page qui les contient.
-const INSIDE: [&str; 7] = [
+const INSIDE: [&str; 8] = [
     "/admin/ai/confirm",
     "/admin/profiles/confirm",
     "/admin/sessions/confirm",
+    "/admin/settings-file/download",
     "/admin/settings/bot",
     "/admin/settings/lasting",
     "/admin/routing/rules/new",
@@ -313,6 +314,7 @@ async fn ac_p2_t36_search_finds_a_setting() -> R {
                 "/admin/organisation#fuseau",
                 "/admin/organisation#langues",
                 "/admin/organisation#nom-outil",
+                "/admin/settings-file",
                 "/admin/start",
             ],
         ),
