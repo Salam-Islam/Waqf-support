@@ -21,6 +21,29 @@
 8. **Masquage obligatoire** : le texte d'un contact n'entre dans une requête que masqué (`ai::redact::Redacted`, §5), vérifié par le
    compilateur ; les consignes ne contiennent que nos gabarits et des sources validées (vérifié en relecture).
 
+## 1 bis. Toujours branchable (ADR 0030)
+
+Règle du propriétaire, du 30 déc. 2026, pour **toute** fonction d'IA, présente ou future : un port, un format standard, et le lieu du modèle (serveur de
+l'application, serveur dédié, API d'un tiers) est un réglage par fonction. À vérifier avant d'écrire une fonction d'IA :
+
+1. Quel port, quel format standard ? Au moins un serveur libre **et** une API le servent-ils ?
+2. Adresse, modèle, clé, délai et différences entre serveurs viennent-ils d'un profil, sans rien d'écrit pour un fournisseur ?
+3. Que lit cette fonction, et qu'est-ce qui a le droit de partir vers un tiers (§5) ? Peut-on le masquer ? La voix, non (ADR 0021).
+4. L'écran et la politique de confidentialité disent-ils le vrai lieu du modèle ?
+
+**État du code, vérifié le 30 déc. 2026.** Conforme : un port (`LlmClient`), un adaptateur, aucun code par fournisseur, profils `Local` et `External`,
+refus d'un message vers un tiers. Écarts, à traiter en P6-T11 (rien n'est cassé : seul le modèle local est branché, exprès) :
+
+| Écart | Où |
+|---|---|
+| Seul le profil local se branche : pas de clé, tailles, délai et réglage `Thinking` fixes ; un seul modèle pour toutes les fonctions | `[ai]` et `drafter` (`crates/app/src/main.rs`), `jobs::ai_drafts` (`Profile::local()`) |
+| `max_tokens` toujours envoyé : OpenAI le dit déprécié, et ses modèles à raisonnement le refusent (`max_completion_tokens`) | `ai::openai`, `body` |
+| La pile ne laisse sortir l'application que vers le courrier : ni API, ni serveur dédié ne sont joignables | `deploy/stack/waqf-egress.sh` |
+| Serveur dédié : accepté par le code s'il a un nom sans point qui donne une adresse privée ; jamais essayé, pas documenté | `ai::openai`, `targets` |
+| Les textes disent « installée sur nos serveurs » quel que soit le modèle | `privacy-auto-ai`, `ai-intro`, `ai-draft-help` (FR, AR, EN) |
+| Le détecteur (`Detector`) n'a pas d'adaptateur réseau | `ai::detector`, mis de côté (ADR 0026) |
+| La voix n'a ni port ni adaptateur | rien n'existe ; à faire selon l'ADR 0021 |
+
 ## 2. Fonctions, par ordre de risque croissant (et d'activation)
 
 | ID | Fonction | Qui voit le résultat | Modèle par API (option ; défaut : modèle local, ADR 0018) | Phase |
