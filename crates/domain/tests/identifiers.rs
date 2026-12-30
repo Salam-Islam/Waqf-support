@@ -1,8 +1,8 @@
 //! P0-T2b et P0-T2d : identifiants typés, numéro de conversation `<préfixe>-n` et préfixe configurable (ADR 0014).
 
 use domain::{
-    AgentId, BotOpId, ContactId, ConversationId, ConversationNumber, ConversationNumberError, ConversationPrefix,
-    ConversationPrefixError, IdError, RuleId, TeamId, limits,
+    AgentId, BotOpId, CatalogueItemId, ContactId, ConversationId, ConversationNumber, ConversationNumberError,
+    ConversationPrefix, ConversationPrefixError, IdError, RuleId, TeamId, limits,
 };
 use proptest::prelude::*;
 use uuid::Uuid;
@@ -35,7 +35,8 @@ fn ac_p1_t13e_rule_and_team_ids_roundtrip_and_stay_small() {
     assert_eq!(RuleId::parse(SAMPLE).map(|i| i.as_uuid()), Ok(uuid));
     assert_eq!(TeamId::parse(SAMPLE).map(|i| i.as_uuid()), Ok(uuid));
     assert_eq!(RuleId::parse("00000000-0000-0000-0000-000000000000"), Err(IdError::Nil));
-    assert_eq!(size_of::<Option<RuleId>>(), 16);
+    assert_eq!(CatalogueItemId::parse("00000000-0000-0000-0000-000000000000"), Err(IdError::Nil));
+    assert_eq!((size_of::<Option<RuleId>>(), size_of::<Option<CatalogueItemId>>()), (16, 16));
     assert_eq!(size_of::<domain::decide::Event>(), 48);
 }
 
