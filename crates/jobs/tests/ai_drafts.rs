@@ -560,7 +560,8 @@ async fn ac_p6_t11_external_profile_never_gets_a_message() -> R {
     let b = bench().await?;
     b.turned_on().await?;
     let card = b.card(0).await?;
-    b.asked(QUESTION).await?;
+    // Un sujet réservé : lu jusqu'au bout, il donnerait « horaire de prière ». L'arrêt vient donc avant toute lecture.
+    b.asked("À quelle heure est la prière du fajr ?").await?;
     let external = Profile::new("api", Hosting::External, 24_000, 3_000, Duration::from_secs(5))?;
     let requests = b.pass_with(external, vec![chosen(), answer(card)]).await;
     assert!(requests.is_empty());

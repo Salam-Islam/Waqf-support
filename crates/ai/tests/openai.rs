@@ -3,10 +3,12 @@
 
 use std::time::Duration;
 
+use ai::form::{Choices, Form};
 use ai::llm::{ChatRequest, LlmClient, LlmError, Reasoning};
-use ai::openai::{ConfigError, Dialect, Endpoint, OpenAiCompatible, OutputLimit, Thinking};
+use ai::openai::{ConfigError, Dialect, Endpoint, OpenAiCompatible, OutputLimit, Reach, Relay, Thinking};
 use ai::profile::{Hosting, Profile, ProfileError};
 use ai::redact::redact;
+use domain::ai_service::ServiceHost;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
@@ -74,7 +76,15 @@ fn local() -> Result<Profile, ProfileError> {
 fn client(port: u16, timeout: Duration) -> Result<OpenAiCompatible, Box<dyn std::error::Error>> {
     let endpoint = Endpoint::parse(&format!("http://127.0.0.1:{port}/v1"))?;
     let profile = profile(Hosting::Local, timeout)?;
-    Ok(OpenAiCompatible::new(&profile, endpoint, "gemma-4-e4b", None, Dialect::LLAMA_CPP)?)
+    Ok(OpenAiCompatible::new(&profile, endpoint, "gemma-4-e4b", None, Reach::Direct, Dialect::LLAMA_CPP)?)
+}
+
+/// Direct pour un modèle local, par un relais (où rien n'écoute) pour un modèle externe.
+fn reach(profile: &Profile) -> Result<Reach, ConfigError> {
+    Ok(match profile.hosting() {
+        Hosting::Local => Reach::Direct,
+        Hosting::External => Reach::Relay(Relay::parse("http://127.0.0.1:1")?),
+    })
 }
 
 fn request() -> Result<ChatRequest, LlmError> {
@@ -129,7 +139,7 @@ async fn ac_p6_t1_openai_thinking_off_and_no_switch() -> TestResult {
     // Une API qui ne connaît pas ce champ : il n'est pas envoyé.
     let (port, server) = serve(Some(http("200 OK", &ok_body("ok", "stop")))).await?;
     let endpoint = Endpoint::parse(&format!("http://localhost:{port}/v1"))?;
-    let plain = OpenAiCompatible::new(&local()?, endpoint, "m", None, Dialect::PLAIN)?;
+    let plain = OpenAiCompatible::new(&local()?, endpoint, "m", None, Reach::Direct, Dialect::PLAIN)?;
     plain.complete(&off).await?;
     let seen = server.await?;
     assert!(!seen.contains("chat_template_kwargs"));
@@ -214,15 +224,15 @@ fn ac_p6_t1_endpoint_rules() -> TestResult {
     let stack = Endpoint::parse("http://llm:8080/v1")?;
     let key = || Some("cle-de-test".to_owned());
     let new = |profile: &Profile, endpoint: &Endpoint, model: &str, key: Option<String>| {
-        OpenAiCompatible::new(profile, endpoint.clone(), model, key, Dialect::PLAIN).err()
+        OpenAiCompatible::new(profile, endpoint.clone(), model, key, reach(profile)?, Dialect::PLAIN).map(|_| ())
     };
     let remote = Endpoint::parse("https://api.example.org/v1")?;
     let external = profile(Hosting::External, Duration::from_secs(5))?;
-    assert_eq!(new(&local()?, &stack, "m", key()), Some(ConfigError::Key));
-    assert_eq!(new(&external, &remote, "m", Some("clé".to_owned())), Some(ConfigError::Key));
-    assert_eq!(new(&local()?, &stack, "", None), Some(ConfigError::Model));
-    assert_eq!(new(&local()?, &stack, "m\n", None), Some(ConfigError::Model));
-    let client = OpenAiCompatible::new(&external, remote, "m", key(), Dialect::PLAIN)?;
+    assert_eq!(new(&local()?, &stack, "m", key()), Err(ConfigError::Key));
+    assert_eq!(new(&external, &remote, "m", Some("clé".to_owned())), Err(ConfigError::Key));
+    assert_eq!(new(&local()?, &stack, "", None), Err(ConfigError::Model));
+    assert_eq!(new(&local()?, &stack, "m\n", None), Err(ConfigError::Model));
+    let client = OpenAiCompatible::new(&external, remote, "m", key(), reach(&external)?, Dialect::PLAIN)?;
     let shown = format!("{client:?}");
     assert!(!shown.contains("cle-de-test") && shown.contains("OpenAiCompatible") && shown.contains("***"), "{shown}");
     Ok(())
@@ -233,7 +243,8 @@ fn ac_p6_t9_external_profile_without_key_refused() -> TestResult {
     let external = profile(Hosting::External, Duration::from_secs(5))?;
     let new = |profile: &Profile, address: &str, key: Option<&str>| -> Result<Option<ConfigError>, ConfigError> {
         let endpoint = Endpoint::parse(address)?;
-        Ok(OpenAiCompatible::new(profile, endpoint, "m", key.map(str::to_owned), Dialect::PLAIN).err())
+        let reach = reach(profile)?;
+        Ok(OpenAiCompatible::new(profile, endpoint, "m", key.map(str::to_owned), reach, Dialect::PLAIN).err())
     };
     let refused = Some(ConfigError::ExternalNeedsHttpsAndKey);
     assert_eq!(new(&external, "https://api.example.org/v1", None)?, refused);
@@ -257,7 +268,7 @@ async fn ac_p6_t11_output_limit_field_follows_the_profile() -> TestResult {
         let (port, server) = serve(Some(http("200 OK", &ok_body("ok", "stop")))).await?;
         let endpoint = Endpoint::parse(&format!("http://127.0.0.1:{port}/v1"))?;
         let dialect = Dialect { thinking: Thinking::NotSent, output_limit };
-        OpenAiCompatible::new(&local()?, endpoint, "m", None, dialect)?.complete(&request()?).await?;
+        OpenAiCompatible::new(&local()?, endpoint, "m", None, Reach::Direct, dialect)?.complete(&request()?).await?;
         let seen = server.await?;
         bodies.push(serde_json::from_str::<serde_json::Value>(seen.split_once("\r\n\r\n").ok_or("corps")?.1)?);
     }
@@ -269,4 +280,96 @@ async fn ac_p6_t11_output_limit_field_follows_the_profile() -> TestResult {
         assert_eq!(body.as_object().map(serde_json::Map::len), Some(3), "{body}");
     }
     Ok(())
+}
+
+fn api_request(external: &Profile) -> Result<ChatRequest, Box<dyn std::error::Error>> {
+    let form = Form::parse(
+        r#"{"topic":"ecran-noir","product":null,"language":"fr","version":null,"tried":[]}"#,
+        &Choices::new(&["ecran-noir"], &[], &[], &[])?,
+    )?;
+    Ok(ChatRequest::from_form(external, "consignes", &form, 100, Reasoning::Off)?)
+}
+
+fn api(external: &Profile, host: &str, relay: &str) -> Result<OpenAiCompatible, ConfigError> {
+    let (endpoint, relay) = (Endpoint::parse(&format!("https://{host}/v1"))?, Relay::parse(relay)?);
+    let key = Some("cle-de-test".to_owned());
+    OpenAiCompatible::new(external, endpoint, "m", key, Reach::Relay(relay), Dialect::PLAIN)
+}
+
+/// P6-T11c : l'application ne sort jamais elle-même ; vers Internet, le relais est obligatoire, et seulement vers un nom complet
+/// en 443. Le modèle local, lui, ne passe pas par le relais.
+#[test]
+fn ac_p6_t11_external_model_needs_the_relay() -> TestResult {
+    let external = profile(Hosting::External, Duration::from_secs(5))?;
+    let relay = "http://relais:3128";
+    assert!(api(&external, "api.example.org", relay).is_ok());
+    for host in ["api.example.org:8443", "127.0.0.1", "169.254.169.254", "llm", "10.0x5"] {
+        assert_eq!(api(&external, host, relay).err(), Some(ConfigError::ExternalNeedsRelay), "{host}");
+    }
+    let (address, key) = (Endpoint::parse("https://api.example.org/v1")?, Some("cle-de-test".to_owned()));
+    let direct = OpenAiCompatible::new(&external, address, "m", key, Reach::Direct, Dialect::PLAIN);
+    assert_eq!(direct.err(), Some(ConfigError::ExternalNeedsRelay));
+    let (address, through) = (Endpoint::parse("http://llm:8080/v1")?, Reach::Relay(Relay::parse(relay)?));
+    let local = OpenAiCompatible::new(&local()?, address, "m", None, through, Dialect::PLAIN);
+    assert_eq!(local.err(), Some(ConfigError::LocalNeedsLocalAddress));
+    for refused in ["https://relais:3128", "http://relais.example.org:3128", "http://relais:3128/x", "relais:3128"] {
+        assert_eq!(Relay::parse(refused), Err(ConfigError::Relay), "{refused}");
+    }
+    Ok(())
+}
+
+/// P6-T11c : le relais ne voit que le nom du service ; sa réponse devient une erreur claire, et rien ne se dépense.
+#[tokio::test]
+async fn ac_p6_t11_relay_answers_are_typed() -> TestResult {
+    let external = profile(Hosting::External, Duration::from_secs(5))?;
+    let sent = api_request(&external)?;
+    for (answer, expected) in [
+        ("HTTP/1.1 403 Forbidden\r\n\r\n".to_owned(), LlmError::NotOnRelayList),
+        ("HTTP/1.0 403 Forbidden\r\n\r\n".to_owned(), LlmError::NotOnRelayList),
+        ("HTTP/1.1 502 Bad Gateway\r\n\r\n".to_owned(), LlmError::Unavailable),
+        ("HTTP/1.1 200 OK".to_owned(), LlmError::Unavailable),
+        (format!("HTTP/1.1 403 {}\r\n\r\n", "a".repeat(2_000)), LlmError::Unavailable),
+        // Passage ouvert, puis coupé pendant le chiffrement.
+        ("HTTP/1.1 200 OK\r\n\r\n".to_owned(), LlmError::Unavailable),
+    ] {
+        let (port, relay) = serve(Some(answer.clone())).await?;
+        let client = api(&external, "api.example.org", &format!("http://127.0.0.1:{port}"))?;
+        assert_eq!(client.complete(&sent).await, Err(expected), "{answer}");
+        assert_eq!(relay.await?, "CONNECT api.example.org:443 HTTP/1.1\r\nhost: api.example.org:443\r\n\r\n");
+    }
+    Ok(())
+}
+
+/// L'adaptateur et le vrai relais se comprennent : le début du TLS arrive au service, au bon nom, sans la clé ni la fiche.
+#[tokio::test]
+async fn ac_p6_t11_adapter_speaks_through_the_relay() -> TestResult {
+    let external = profile(Hosting::External, Duration::from_secs(5))?;
+    let service = TcpListener::bind("127.0.0.1:0").await?;
+    let here = Here(service.local_addr()?);
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let address = format!("http://{}", listener.local_addr()?);
+    tokio::spawn(relay::serve(listener, relay::Allowed::with(&["ia.example.org".to_owned()])?, here));
+    let seen = tokio::spawn(async move {
+        let mut start = Vec::new();
+        if let Ok((mut socket, _)) = service.accept().await {
+            while relay::read_hello(&start) == relay::Hello::Partial && socket.read_buf(&mut start).await? > 0 {}
+        }
+        Ok::<_, std::io::Error>(start)
+    });
+    let sent = api_request(&external)?;
+    // Le faux service ne sait pas chiffrer : l'échange s'arrête là, sans que la clé soit partie.
+    assert_eq!(api(&external, "ia.example.org", &address)?.complete(&sent).await, Err(LlmError::Unavailable));
+    let start = seen.await??;
+    assert_eq!(relay::read_hello(&start), relay::Hello::For(ServiceHost::parse("ia.example.org")?));
+    assert!(!String::from_utf8_lossy(&start).contains("cle-de-test"));
+    assert_eq!(api(&external, "autre.example.org", &address)?.complete(&sent).await, Err(LlmError::NotOnRelayList));
+    Ok(())
+}
+
+struct Here(std::net::SocketAddr);
+
+impl relay::Resolve for Here {
+    async fn resolve(&self, _: &str) -> Result<Vec<std::net::SocketAddr>, relay::Refusal> {
+        Ok(vec![self.0])
+    }
 }

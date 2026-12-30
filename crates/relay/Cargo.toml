@@ -1,0 +1,17 @@
+[package]
+name = "relay"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+# Relais de sortie vers les services d'IA (P6-T11c, ADR 0031) : proxy CONNECT à liste fermée, sans secret ni déchiffrement.
+# rustls (mêmes version et fonctions que `ai`) ne sert qu'à lire le nom demandé dans le début du TLS.
+[dependencies]
+domain = { path = "../domain", version = "0.0.0" }
+rustls = { version = "=0.23.49", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", default-features = false, features = ["io-util", "macros", "net", "rt", "signal", "sync", "time"] }

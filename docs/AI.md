@@ -37,16 +37,16 @@ refus d'un message vers un tiers. Écarts, à traiter en P6-T11 (rien n'est cass
 | Écart | Où |
 |---|---|
 | Seul le profil local se branche : ni clé, ni choix à l'écran. La tâche des brouillons suit déjà le profil qu'on lui donne (P6-T11a) et n'appelle jamais un profil externe | `[ai]` et `drafter` (`crates/app/src/main.rs`) ; suite : ADR 0031 |
-| La pile ne laisse sortir l'application que vers le courrier : ni API, ni serveur dédié ne sont joignables | `deploy/stack/waqf-egress.sh` ; relais prévu, ADR 0031 §3 |
-| Serveur dédié : accepté par le code s'il a un nom sans point qui donne une adresse privée ; jamais essayé, pas documenté | `ai::openai`, `targets` |
+| La pile ne laisse sortir l'application que vers le courrier : ni API, ni serveur dédié ne sont joignables | `deploy/stack/waqf-egress.sh` ; le relais existe (crate `relay`, P6-T11c1), pas encore dans la pile (c2) |
+| Serveur dédié : accepté par le code s'il a un nom sans point qui donne une adresse privée ; jamais essayé, pas documenté. Il faudra ouvrir le filtre vers lui, et décider des adresses 100.64.0.0/10 (Tailscale), refusées (P6-T11f) | `ai::openai`, `targets` |
 | Les textes disent « installée sur nos serveurs » quel que soit le modèle | `privacy-auto-ai`, `ai-intro`, `ai-draft-help` (FR, AR, EN) |
 | Le détecteur (`Detector`) n'a pas d'adaptateur réseau | `ai::detector`, mis de côté (ADR 0026) |
 | La voix n'a ni port ni adaptateur | rien n'existe ; à faire selon l'ADR 0021 |
 
 **Différences entre serveurs** (`ai::openai::Dialect`, P6-T11b) : le réglage du raisonnement (`Thinking`) et le champ de la limite de sortie
 (`OutputLimit` : `max_tokens`, ou `max_completion_tokens` qu'exigent les modèles à raisonnement d'OpenAI) ; un seul des deux champs part.
-**Adresses** : un profil externe ne joint que des adresses d'Internet (`public`) ; la machine, la pile, un réseau privé ou les métadonnées d'un
-hébergeur sont refusés après résolution du nom, à chaque appel.
+**Chemin** (`ai::openai::Reach`, P6-T11c1) : un modèle local se joint directement, sur la machine ou la pile ; un modèle externe **seulement par le relais**
+(ADR 0031 §3), qui a une liste fermée de noms et refuse toute adresse interne. Un nom absent de la liste donne `NotOnRelayList`, sans dépense.
 
 **Formats lus le 30 déc. 2026 dans les documentations** (à confirmer par « Tester » avec une vraie clé, jamais essayé) :
 

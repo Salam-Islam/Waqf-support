@@ -1214,11 +1214,12 @@ type Drafter = jobs::ai_drafts::Drafter<ai::openai::OpenAiCompatible>;
 
 /// Le modèle de `[ai]`, refusé au démarrage s'il n'est pas local.
 fn drafter(config: &Config, pool: &sqlx::PgPool) -> Result<Option<Arc<Drafter>>> {
-    use ai::openai::{Dialect, Endpoint, OpenAiCompatible};
+    use ai::openai::{Dialect, Endpoint, OpenAiCompatible, Reach};
     let Some(AiConfig { url, model }) = &config.ai else { return Ok(None) };
     let endpoint = Endpoint::parse(url).context("[ai] url")?;
     let profile = ai::profile::Profile::local();
-    let client = OpenAiCompatible::new(&profile, endpoint, model, None, Dialect::LLAMA_CPP).context("[ai]")?;
+    let client =
+        OpenAiCompatible::new(&profile, endpoint, model, None, Reach::Direct, Dialect::LLAMA_CPP).context("[ai]")?;
     let nonce = || ai::context::Nonce::draw(&mut web::secret_rng());
     let allowed = allowed_links(config)?;
     Ok(Some(Arc::new(Drafter {
@@ -3936,11 +3937,16 @@ mod tests {
     /// P6-T11a : la section `[ai]` d'avant donne le même modèle local, avec les mêmes tailles.
     #[tokio::test]
     async fn ac_p6_t11_old_ai_section_unchanged() -> anyhow::Result<()> {
+        use ai::openai::Dialect;
         let dev = include_str!("../../../deploy/dev/config.toml");
         let pool = sqlx::PgPool::connect_lazy("postgres://127.0.0.1/rien")?;
         let old = format!("{dev}\n[ai]\nurl = \"http://llm:8080/v1\"\nmodel = \"modele-essai\"\n");
         let known = crate::drafter(&parse_config(&old)?.0, &pool)?.ok_or_else(|| anyhow::anyhow!("modèle local"))?;
         assert_eq!((known.model.as_str(), &known.profile), ("modele-essai", &ai::profile::Profile::local()));
+        let client = format!("{:?}", known.client);
+        for kept in [r#"host: "llm", port: 8080, path: "/v1""#, "reach: Direct", &format!("{:?}", Dialect::LLAMA_CPP)] {
+            assert!(client.contains(kept), "{kept} : {client}");
+        }
         Ok(())
     }
 
