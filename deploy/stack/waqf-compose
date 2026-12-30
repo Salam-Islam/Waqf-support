@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Commande `docker compose` à la main sur la pile (P2-T22e, OPERATIONS §2), avec ce que deploy.sh lui donne :
 # variables de waqf.env, digest en service (jamais une étiquette), empreintes de config.toml et du Caddyfile, option
-# compose.audit.yaml si la configuration règle `audit_anchor_to`, option compose.send.yaml si waqf.env la demande. Sans cela, une commande tapée à la main échoue
+# compose.audit.yaml si la configuration règle `audit_anchor_to`, option compose.antivirus.yaml si elle règle `clamd_socket`, option compose.send.yaml si waqf.env la demande. Sans cela, une commande tapée à la main échoue
 # (digest manquant) ou recrée un service sans son secret, ou avec une autre empreinte.
 # Usage, depuis n'importe quel dossier : waqf-compose <arguments de docker compose>, par exemple `waqf-compose ps`.
 set -euo pipefail
@@ -32,6 +32,20 @@ readonly CONFIG=${WAQF_CONFIG:-$DIR/config.toml}
 files=(--file "$DIR/compose.yaml")
 if grep -Eq '^[[:space:]]*audit_anchor_to[[:space:]]*=' "$CONFIG"; then
 	files+=(--file "$DIR/compose.audit.yaml")
+fi
+# Option de l'antivirus (P1-T7c2) : décidée par la configuration elle-même, comme l'empreinte d'audit.
+if grep -Eq '^[[:space:]]*clamd_socket[[:space:]]*=' "$CONFIG"; then
+	files+=(--file "$DIR/compose.antivirus.yaml")
+	antivirus_sha=$(cat "$DIR/antivirus/clamd.conf" "$DIR/antivirus/freshclam.conf" | sha256sum) || die "réglages de l'antivirus illisibles ($DIR/antivirus)"
+	export WAQF_ANTIVIRUS_SHA=${antivirus_sha%% *}
+	# Comme deploy.sh : pas de démarrage tant que le filtre de sortie ne connaît pas le pont de l'antivirus.
+	readonly EGRESS=${WAQF_EGRESS:-/run/waqf-egress}
+	for word in "$@"; do
+		case $word in up | run | start | restart | create)
+			grep -qxF waqf-av "$EGRESS" 2>/dev/null || die "filtre de sortie sans l'antivirus (pont waqf-av absent de $EGRESS) : relancer setup-server.sh"
+			;;
+		esac
+	done
 fi
 # Option du fournisseur d'envoi séparé (P2-T38a) : un secret de plus pour app. Toute autre valeur est une faute de frappe.
 case ${WAQF_SEND_SECRET:-non} in

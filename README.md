@@ -72,7 +72,7 @@ L'interface existe en français, en anglais et en arabe (de droite à gauche), e
 - [ ] Test d'intrusion, et exercice de restauration sur une base vide
 - [ ] Essai en parallèle de l'outil actuel, avec de vrais bénévoles, dont un arabophone
 
-**Ensuite** : téléchargement des pièces jointes après analyse antivirus, versions numérotées et mise à jour en une commande, boîtes mail
+**Ensuite** : aperçu des PDF reçus, versions numérotées et mise à jour en une commande, boîtes mail
 ajoutées à l'écran, logo et couleur de l'organisation, traduction et résumé par l'IA, commandes dictées à la voix.
 
 Le détail, tâche par tâche : [`docs/PLAN.md`](docs/PLAN.md).

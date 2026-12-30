@@ -1,7 +1,7 @@
 //! Protections de la mise en ligne du bot que le propriétaire règle depuis l'application (P5-T17, SECURITY §4bis) : quand
-//! l'accord d'une deuxième personne est demandé, et la durée du blocage d'un compte qui vient de changer (G6). Resserrer
-//! vaut tout de suite ; assouplir attend `limits::BOT_RULES_NOTICE`, le temps qu'un administrateur prévenu l'annule :
-//! un compte volé ne peut pas baisser une protection puis publier aussitôt.
+//! l'accord d'une deuxième personne est demandé, et le délai de sécurité, une option éteinte par défaut (P5-T17b). Cochée,
+//! elle bloque un compte qui vient de changer (G6) et fait attendre un assouplissement aussi longtemps, le temps qu'un
+//! administrateur prévenu l'annule. Éteinte, rien n'attend. Resserrer vaut toujours tout de suite.
 
 use std::time::Duration;
 
@@ -52,7 +52,7 @@ impl SecondPersonPolicy {
     }
 }
 
-/// Durée du blocage après un changement du compte (G6), en heures entières.
+/// Durée du délai de sécurité quand il est coché (G6), en heures entières.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct KeyLockout(u32);
 
@@ -74,6 +74,7 @@ impl KeyLockout {
     }
 }
 
+/// La durée proposée à l'écran, jamais appliquée d'elle-même.
 impl Default for KeyLockout {
     fn default() -> Self {
         Self(limits::BOT_KEY_LOCKOUT_HOURS)
@@ -82,7 +83,8 @@ impl Default for KeyLockout {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct BotRules {
-    pub lockout: KeyLockout,
+    /// `None` : aucune attente.
+    pub lockout: Option<KeyLockout>,
     pub second: SecondPersonPolicy,
 }
 
@@ -121,16 +123,20 @@ impl Schedule {
         self.next.map_or(self.current, |(rules, _)| rules)
     }
 
-    /// Demande `wanted` : ce qui resserre vaut tout de suite, ce qui assouplit attend. Redemander ce qui attend déjà ne
-    /// change pas sa date.
+    /// Demande `wanted` : ce qui resserre vaut tout de suite, ce qui assouplit attend le délai en vigueur, ou vaut
+    /// aussi tout de suite s'il n'y en a pas. Redemander ce qui attend déjà ne change pas sa date.
     pub fn ask(self, wanted: BotRules, now: Timestamp) -> Result<Self, TimestampError> {
         let settled = self.settled(now);
         if settled.asked() == wanted {
             return Ok(settled);
         }
         let current = settled.current.strictest(wanted);
-        let next = (current != wanted).then(|| now.checked_add(limits::BOT_RULES_NOTICE).map(|at| (wanted, at)));
-        Ok(Self { current, next: next.transpose()? })
+        match settled.current.lockout {
+            Some(delay) if current != wanted => {
+                Ok(Self { current, next: Some((wanted, now.checked_add(delay.duration())?)) })
+            }
+            _ => Ok(Self { current: wanted, next: None }),
+        }
     }
 
     /// Abandonne le changement qui attend ; les règles en vigueur restent.

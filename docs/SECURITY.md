@@ -94,7 +94,7 @@ Ce document est **protégé** : Claude Code ne le modifie que sur demande explic
 | G3 | Clé d'accès redemandée pour les gestes marqués « clé » (§3) | Existe en partie |
 | G4 | Compte désactivé : tous les droits et toutes les sessions tombent tout de suite | Existe : la requête suivante est refusée. Seul reste : un flux temps réel déjà ouvert (`/events`) relit sa session avant une annonce, toutes les 30 s au plus (`EVENTS_SESSION_RECHECK`). Il peut donc encore dire pendant 30 s environ quelle demande a changé (un identifiant, jamais un contenu), puis se ferme à l'annonce suivante, ou au bout de 5 min s'il est muet |
 | G5 | Chaque changement de rôle ou de droit est écrit au journal d'audit et annoncé par email à la personne, à tous les administrateurs et à tous les propriétaires | Existe (`store::team`, `store::notices`, `jobs::notices`, P5-T14d1 et e1 : audit et annonce dans la même transaction, email dans la langue de chaque lecteur quand l'envoi des emails est réglé (note ci-dessous) ; une panne ou un refus temporaire du serveur d'envoi ne la fait jamais abandonner, elle part ensuite avec la date des faits (P2-T40a) ; une annonce qui ne partira pas (refus définitif, résultat inconnu, lecteur qui n'a plus à la recevoir, ou plus de 24 heures avant la toute première annonce partie) est close et signalée au journal) |
-| G6 | Aucun geste à clé d'accès du bot pendant un délai réglé par un propriétaire (24 heures par défaut, de 1 à 168 heures, P5-T17) après la création du compte, un changement de rôle, un droit en plus coché, l'ajout d'une clé d'accès ou l'usage d'un code de secours | Existe pour tous ces gestes, côté serveur (`store::bot_key`, `agents.security_changed_at`, P5-T3c) et à l'écran, qui dit la fin du délai avant de demander la clé (P5-T5c, P5-T6). Ne s'applique pas aux gestes de l'équipe (D16), décision du propriétaire du 19 déc. 2026 : ré-authentification par passkey et emails G5 à la place |
+| G6 | Si un propriétaire coche le délai de sécurité (**éteint par défaut**, décision du propriétaire du 30 déc. 2026 ; de 1 à 168 heures, P5-T17b), aucun geste à clé d'accès du bot pendant ce délai après la création du compte, un changement de rôle, un droit en plus coché, l'ajout d'une clé d'accès ou l'usage d'un code de secours | Existe pour tous ces gestes, côté serveur (`store::bot_key`, `agents.security_changed_at`, P5-T3c) et à l'écran, qui dit la fin du délai avant de demander la clé (P5-T5c, P5-T6). Ne s'applique pas aux gestes de l'équipe (D16), décision du propriétaire du 19 déc. 2026 : ré-authentification par passkey et emails G5 à la place |
 | G7 | Les tâches automatiques (réception, envoi des emails) ont leurs propres droits et ne passent par aucun rôle | Existe |
 | G8 | Personne ne change son propre rôle ni ses propres droits | Existe (`rights::may_change` appelé par `store::team`, P5-T14d1 ; base : `agent_grants_not_self`) ; appelé par les gestes de l'écran Équipe (P5-T14d2b) |
 | G9 | Un propriétaire n'est nommé ou retiré que par une commande lancée sur le serveur, écrite au journal et annoncée par email aux autres propriétaires ; la commande refuse de retirer le dernier | Existe en partie (`app owner-add`, `owner-remove`, P5-T14b2 : audit et annonce écrite dans l'outbox, envoyée par `jobs::notices` quand l'envoi des emails est réglé (note ci-dessous) ; tient au code : `app_rw` peut modifier `agents`) |
@@ -109,7 +109,7 @@ ce qui part aux personnes, pas les annonces à l'équipe. `send_replies` dans la
 jusqu'à une nouvelle confirmation.
 
 - Un droit en plus retiré, ou arrivé à sa date de fin (D11 et D12 seulement, 1 à 90 jours ou sans fin), tombe dès l'action suivante ; il ne
-  se donne pas en cascade et ne dispense ni du blocage après un changement de compte ni de la deuxième personne.
+  se donne pas en cascade et ne dispense ni du délai de sécurité, s'il est coché, ni de la deuxième personne.
 - Pourquoi le serveur pour les propriétaires : si un propriétaire pouvait en nommer un autre depuis l'application, le voleur d'un seul compte
   de propriétaire pourrait écarter tous les autres. L'accès au serveur est une deuxième barrière, gardée par une clé distincte ; c'est aussi la
   porte qui crée le premier compte et rétablit un propriétaire qui a perdu ses clés d'accès et ses codes de secours.
@@ -133,9 +133,9 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
   transaction de mise en ligne : un texte de la bibliothèque changé entre la relecture et la signature fait échouer la mise en ligne.
   Depuis le 17 déc. 2026 (ADR 0020) : rédacteur = agent avec D10 et D11 ; la relance peut être confiée à un agent par le droit en plus D12
   (clé d'accès, date de fin possible), sauf après un arrêt pour « compte à risque » (G11).
-- **Blocage après un changement de compte** (24 heures par défaut, réglable, voir « Réglages des protections ») : aucun geste à clé d'accès du bot, ni accord, pendant ce délai écoulé après l'ajout d'une clé d'accès, l'usage
-  d'un code de récupération, la création du compte, un changement de rôle ou un droit en plus coché. Chacun de ces événements alerte le
-  titulaire, les administrateurs et les propriétaires (G5, G6 au §4, qui étend ce blocage à tous les gestes à clé).
+- **Délai de sécurité, en option** (éteint par défaut : rien n'attend ; décision du propriétaire du 30 déc. 2026, voir « Réglages des protections »). Coché : aucun geste à clé d'accès du bot, ni accord, pendant ce délai écoulé après l'ajout d'une clé d'accès, l'usage
+  d'un code de récupération, la création du compte, un changement de rôle ou un droit en plus coché. Coché ou non, chacun de ces événements alerte le
+  titulaire, les administrateurs et les propriétaires (G5, G6 au §4, qui étend ce délai à tous les gestes à clé).
 - **Deuxième personne** (décision du propriétaire V1) : `changements à risque` par défaut, `toujours`, `changements à risque sauf si un
   administrateur ou un propriétaire publie`, ou `jamais` (réglable, voir « Réglages des protections »). Changements à risque : lien ajouté ou modifié, demande d'identifiant ajoutée ou modifiée, sujet délicat touché ou dont
   la marque est retirée, langue ajoutée ou retirée, retour à une version autre que la précédente. L'accord vient d'un autre rédacteur ou
@@ -146,21 +146,24 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
   lecture de la différence, clé d'accès liée à l'empreinte de la version désignée. Au moins deux administrateurs actifs, sauf pour qui peut
   mettre en ligne seul un changement à risque (P5-T17) : une personne seule n'a pas de deuxième administrateur.
 - **Réglages des protections** (P5-T17, demande du propriétaire du 27 déc. 2026, `/admin/settings#bot`, `domain::bot_rules`, `store::bot_rules`) :
-  une association peut n'avoir qu'une personne, ou séparer les droits ; elle règle donc le blocage et la deuxième personne à l'écran.
+  une association peut n'avoir qu'une personne, ou séparer les droits ; elle règle donc le délai de sécurité et la deuxième personne à l'écran.
   - **Qui** : un propriétaire (D20), avec sa clé d'accès, et jamais depuis un compte lui-même bloqué. Un administrateur (D17) lit ces réglages et
     annule sans clé un assouplissement en attente : annuler ne fait que protéger.
-  - **Un compte volé ne baisse pas une protection pour publier aussitôt** : resserrer vaut tout de suite, assouplir attend 24 heures fixes
-    (`limits::BOT_RULES_NOTICE`), que le réglage du blocage ne raccourcit pas. Redemander la même chose n'avance pas la date. Le blocage ne
-    descend jamais sous 1 heure.
+  - **Délai décoché (valeur de départ, installations existantes comprises, migration 0181)** : tout changement de ces réglages vaut tout de
+    suite. Restent la clé d'accès redemandée à chaque geste, l'email à l'administration, le journal, la relecture, l'accord d'une deuxième
+    personne et l'arrêt d'urgence. **Risque accepté par le propriétaire** (30 déc. 2026) : qui tient le compte et la clé d'accès d'un
+    propriétaire baisse l'accord et publie aussitôt ; l'alerte et l'arrêt du bot viennent après, pas avant.
+  - **Délai coché (de 1 à 168 heures)** : un compte volé ne baisse pas une protection pour publier aussitôt. Resserrer vaut tout de suite ;
+    assouplir, raccourcir le délai ou le décocher attend le délai en vigueur. Redemander la même chose n'avance pas la date.
   - **Trace** : une ligne au journal par réglage (ancienne valeur, nouvelle, attente ou non), une par attente annulée ou remplacée ; un email à
     chaque administrateur et propriétaire actif, quand l'envoi des emails est réglé (note sous le tableau G) ; et, sans dépendre de l'email, une phrase avec un lien sur les
     pages du bot tant que l'assouplissement attend, pour qui peut l'annuler.
-  - Un accord donné moins longtemps après un changement de compte que le blocage d'aujourd'hui ne compte pas, même si le blocage était plus court ce jour-là.
-  - Base restaurée (X39) : un assouplissement qui attendait dans la sauvegarde est retiré, avec journal et alerte ; il a pu être annulé depuis.
+  - Délai coché : un accord donné moins longtemps après un changement de compte que le blocage d'aujourd'hui ne compte pas, même si le blocage était plus court ce jour-là.
+  - Base restaurée (X39) : un assouplissement demandé dans la sauvegarde, même arrivé à sa date, est retiré (un délai décoché ainsi se recoche), avec journal et alerte ; il a pu être annulé depuis.
   - La signature vaut pour un réglage sensible (`SensitiveSettings`), pas pour les valeurs demandées, comme pour les durées de conservation ;
     l'attente et l'annulation couvrent ce cas.
   - Une valeur illisible en base arrête le geste ; elle ne vaut jamais « pas de protection ».
-  - Limite acceptée : l'attente ne protège que si une personne prévenue agit. Dans une association d'une seule personne, l'alerte n'arrive qu'à
+  - Limite acceptée, délai coché : l'attente ne protège que si une personne prévenue agit. Dans une association d'une seule personne, l'alerte n'arrive qu'à
     elle. Un voleur qui tient la clé d'accès d'un propriétaire peut aussi désactiver les administrateurs depuis l'écran Équipe, avant ou après
     sa demande ; ils reçoivent alors l'email de leur désactivation (G5), qui doit suffire à donner l'alarme. Un second propriétaire, que
     l'écran ne peut pas retirer (G9), garde le pouvoir d'annuler : en avoir deux est le vrai remède.
@@ -230,9 +233,12 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
 - Voir EMAIL §6 pour le rendu. Pièces jointes servies **par l'outil lui-même**, sans domaine ni DNS de plus, pour qu'une autre association déploie l'outil sans rien configurer (décision du propriétaire du 21 déc. 2026, qui remplace le domaine distinct `files.…` et l'URL signée de 5 min). L'isolement vient de la réponse : `Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'` (le navigateur traite le fichier comme une origine opaque, sans accès aux cookies ni à la page de l'outil, même ouvert seul), `nosniff`, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, session obligatoire et droit D2 (l'observateur reçoit 403).
   - **Copie reconstruite** (image réencodée par le service isolé `render`, P1-T7c1) : `Content-Type: image/png`, `Content-Disposition: inline`, contenu revérifié comme PNG avant l'envoi.
   - **Vignette de l'aperçu** (tirée de cette copie par `render`, audit R3) : `Content-Type: image/jpeg`, `Content-Disposition: inline`, contenu revérifié comme JPEG avant l'envoi (sinon la copie est servie), mêmes droit et en-têtes que la copie ; effacée avec elle.
-  - **Original** (P1-T7c2) : seulement si l'antivirus l'a dit sain, toujours `Content-Type: application/octet-stream` et `Content-Disposition: attachment` (jamais affiché dans le navigateur), geste journalisé.
+  - **Original** (P1-T7c2) : seulement si l'antivirus l'a dit sain, toujours `Content-Type: application/octet-stream` et `Content-Disposition: attachment` (jamais affiché dans le navigateur), geste journalisé avant l'envoi (`attachment.downloaded`, sans le nom du fichier ; sans cette ligne, rien ne part). Un format hors de la liste fermée (programme, archive, document bureautique) reste fermé même dit sain. Un fichier infecté perd aussi sa copie et sa vignette.
 - Images téléversées dans la KB : réencodées (suppression EXIF et polyglottes), taille bornée.
-- ClamAV : signatures mises à jour toutes les heures ; si `clamd` est indisponible, `scan=pending` et le fichier n'est **pas** téléchargeable (on échoue en mode fermé).
+- ClamAV (P1-T7c2, option de la pile) : signatures cherchées toutes les heures. On échoue en mode fermé : sans antivirus, `clamd` arrêté ou muet, signatures absentes ou vieilles de plus de 7 jours, fichier analysé en partie seulement ou chiffré, l'original n'est **pas** téléchargeable. Seule la réponse exacte `stream: OK` ouvre.
+  - Un avis (`attachments.antivirus`) ne change plus une fois donné : l'application ne peut pas rouvrir un fichier refusé (déclencheur). Seul « infecté » peut remplacer un autre avis. L'original est relu et son empreinte revérifiée à chaque téléchargement.
+  - Isolement : `clamd`, qui lit des fichiers hostiles, n'a ni réseau, ni secret, ni accès à la base ou aux emails ; `app` ne le joint que par un socket Unix. `freshclam`, seul à sortir (HTTPS et DNS, pont filtré `waqf-av`), ne voit ni fichier ni socket.
+  - Limites : un fichier dit sain n'est pas réanalysé quand les signatures changent (mais il se ferme si le même contenu, reçu de nouveau, est reconnu) ; l'export des données d'une personne, réservé à l'administration, contient les fichiers tels que reçus, avec l'avis de l'antivirus dans le JSON ; si l'antivirus reste arrêté, seule une ligne `WARN` le dit ; un `clamd` compromis pourrait dire sain un fichier infecté. une archive chiffrée cachée derrière un en-tête PDF est dite saine (essayé ; un vrai PDF ou zip à mot de passe, lui, reste fermé). Un antivirus ne reconnaît que ce qu'il connaît : le poste de l'agent garde le sien.
 - **Mot de passe d'envoi refusé par le serveur SMTP** : un seul essai pour toute la boîte, réponses, accusés de réception et annonces à l'équipe ensemble
   (`store::send::refusal`) ; le reste attend son issue sans se connecter. Relances après 1, 5, 15 et 60 min, puis une fois par heure et par
   boîte, même quand une autre ligne prend le relais : un mot de passe faux ne martèle pas le serveur. Limite : le contrôle se fait juste avant
@@ -296,7 +302,7 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
 ## 10. Serveur et réseau
 - Debian 13 ou Ubuntu 24.04 LTS minimal ; `unattended-upgrades` (sécurité) ; redémarrage planifié si nécessaire.
 - SSH : clés uniquement, pas de root, accès via **WireGuard ou Tailscale** (port 22 fermé publiquement) ; `fail2ban` ou CrowdSec.
-- Pare-feu : seuls 80/443 publics ; clamd sur le réseau Docker interne uniquement.
+- Pare-feu : seuls 80/443 publics ; `clamd` sans aucun réseau, joint par un socket Unix (§6).
 - PostgreSQL (décision du propriétaire, 2 déc. 2026) : **aucune connexion en clair sur un réseau**. Même machine : socket Unix uniquement, aucun port TCP
   (`listen_addresses` vide), dossier du socket monté seulement dans les conteneurs `app` et `postgres` (droits 0770). Base sur une autre machine : TLS
   `verify-full` obligatoire. Toujours `scram-sha-256`, jamais `trust` en staging ni en production. L'application refuse une `database_url` qui ne respecte pas cette règle.

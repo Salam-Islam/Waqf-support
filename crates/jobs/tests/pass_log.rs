@@ -24,6 +24,7 @@ async fn ac_p2_t19_pass_line_has_fixed_fields_only() {
         (Task::DraftPurge, "purge_brouillons"),
         (Task::AccessPurge, "purge_acces"),
         (Task::ImageCopy, "copie_images"),
+        (Task::Antivirus, "antivirus"),
         (Task::Canary, "canari"),
         (Task::AuditAnchor, "empreinte_audit"),
         (Task::Reconcile, "rapprochement"),

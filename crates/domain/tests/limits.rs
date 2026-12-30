@@ -457,10 +457,9 @@ fn ac_p5_t3_file_ids_leave_room() {
 }
 
 #[test]
-fn ac_p5_t3_key_lockout_is_24_hours() {
+fn ac_p5_t3_key_lockout_offers_24_hours() {
     let lockout = (limits::BOT_KEY_LOCKOUT_MIN_HOURS, limits::BOT_KEY_LOCKOUT_HOURS, limits::BOT_KEY_LOCKOUT_MAX_HOURS);
     assert_eq!(lockout, (1, 24, 168));
-    assert_eq!(limits::BOT_RULES_NOTICE, Duration::from_hours(24));
     assert_eq!(limits::BOT_APPROVAL_VALIDITY, Duration::from_hours(7 * 24));
     assert_eq!(limits::BOT_STOP_WITHOUT_KEY_EVERY, Duration::from_hours(24));
 }
@@ -567,4 +566,13 @@ fn ac_p4_t3_import_limits() {
     assert_eq!((limits::IMPORT_KEY_MAX_BYTES, limits::HELP_IMPORT_MAX_BYTES), (100, 67_108_864));
     assert_eq!(limits::RESPONSE_IMPORT_MAX_BYTES, 16_777_216);
     assert_eq!((limits::OLD_PATH_MAX_BYTES, limits::ARTICLE_OLD_PATHS_MAX), (500, 10));
+}
+
+/// P1-T7c2 : bornes du contrôle antivirus.
+#[test]
+fn ac_p1_t7_antivirus_limits() {
+    assert_eq!((limits::ANTIVIRUS_BATCH_MAX, limits::ANTIVIRUS_MAX_ATTEMPTS), (20, 3));
+    assert_eq!(limits::ANTIVIRUS_CHUNK_BYTES, 65_536);
+    assert_eq!(limits::ANTIVIRUS_REPLY_MAX_BYTES, 4096);
+    assert_eq!(limits::ANTIVIRUS_SIGNATURES_MAX_AGE.as_secs(), 604_800); // 7 jours
 }

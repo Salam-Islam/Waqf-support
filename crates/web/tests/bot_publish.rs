@@ -1203,8 +1203,9 @@ async fn ac_p5_t6_missing_text_is_said_before_discarded_changes() -> R {
     Ok(())
 }
 
-/// Le compte a changé il y a une heure : la page doit dire quand il pourra de nouveau signer.
+/// Délai de sécurité coché, compte changé il y a une heure : la page doit dire quand il pourra de nouveau signer.
 async fn changed_an_hour_ago(pool: &PgPool) -> R<String> {
+    testkit::bot::delay(pool, 24, "always").await?;
     Ok(sqlx::query_scalar(
         "WITH changed AS (UPDATE agents SET security_changed_at = to_timestamp($1::bigint / 1000000) - interval '1 hour' RETURNING 1)
          SELECT to_char((to_timestamp($1::bigint / 1000000) + interval '23 hours' + interval '59.999999 seconds') AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI\"Z\"')

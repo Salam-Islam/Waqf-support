@@ -84,7 +84,7 @@ async function signIn(page: Page, context: BrowserContext, email: string, name: 
   await page.getByLabel("Votre nom affiché").fill(name);
   await page.getByRole("button", { name: "Créer ma passkey" }).click();
   await expect(page.locator("#enrol-status")).toHaveText("Votre passkey est enregistrée.");
-  // Compte et clé anciens : le délai de 24 heures après un changement de compte est passé.
+  // Compte et clé anciens : un délai de sécurité coché serait passé.
   sql(`UPDATE agents SET security_changed_at = now() - interval '2 days' WHERE email = '${email}';`);
   await page.goto("/login");
   await page.getByLabel("Adresse email", { exact: true }).fill(email);
@@ -131,12 +131,17 @@ test("ac_p5_t6_review_then_publish_e2e", async ({ page, context }, info) => {
   await page.goto("/bot/review");
   await expect(page.locator("ins")).toContainText("Quel est votre besoin ?");
   await everywhere(page, context, info, "pret");
-  // Compte changé à l'instant : l'heure où il pourra signer est dite dès l'ouverture, sans demander la clé d'accès.
+  // Compte changé à l'instant : rien n'attend, la clé d'accès est proposée (P5-T17b).
   sql("UPDATE agents SET security_changed_at = now() WHERE email = 'mise-en-ligne@example.org';");
+  await page.goto("/bot/review");
+  await expect(page.locator("#reauth")).toHaveCount(1);
+  // Délai de sécurité coché : l'heure où il pourra signer est dite dès l'ouverture, sans demander la clé d'accès.
+  sql("UPDATE service_settings SET bot_lockout_on = true, bot_lockout_hours = 24, bot_second_person = 'risky';");
   await page.goto("/bot/review");
   await expect(page.getByText("Vous pourrez le faire à partir de cette heure :").locator("time")).toHaveAttribute("datetime", /Z$/);
   await expect(page.locator("#reauth")).toHaveCount(0);
   await everywhere(page, context, info, "delai");
+  sql("UPDATE service_settings SET bot_lockout_on = false, bot_lockout_hours = NULL, bot_second_person = NULL;");
   sql("UPDATE agents SET security_changed_at = now() - interval '2 days' WHERE email = 'mise-en-ligne@example.org';");
   await page.goto("/bot/review");
   // Un changement s'annule au clavier : la page se relit sans lui. On le remet pour la suite.
@@ -264,19 +269,34 @@ test("ac_p5_t17_protections_e2e", async ({ page, context }, info) => {
   await signIn(page, context, email, "Maryam Propriétaire");
   // Un propriétaire ne se nomme que sur le serveur.
   sql(`UPDATE agents SET role = 'owner', security_changed_at = now() - interval '2 days' WHERE email = '${email}';`);
-  const kept = "SELECT bot_lockout_hours, bot_second_person, bot_next_lockout_hours, bot_next_second_person FROM service_settings;";
+  const kept = "SELECT bot_lockout_on, bot_lockout_hours, bot_second_person, bot_next_lockout_on, bot_next_lockout_hours, bot_next_second_person FROM service_settings;";
   const save = page.getByRole("button", { name: "Enregistrer ces protections" });
   await page.goto("/admin/settings");
-  await expect(page.getByLabel("Délai après un changement de compte")).toHaveValue("24");
+  const wait = page.getByLabel("Faire attendre un compte qui vient de changer");
+  await expect(wait).not.toBeChecked();
+  await expect(page.getByLabel("Durée de cette attente")).toHaveValue("24");
   await everywhere(page, context, info, "protections");
 
-  // Au clavier : la durée plus longue vaut tout de suite, l'accord plus souple attend 24 heures.
-  await page.getByLabel("Délai après un changement de compte").fill("48");
+  // Au clavier, sans délai : rien n'attend. On coche le délai ; il vaut tout de suite.
+  await wait.focus();
+  await page.keyboard.press("Space");
+  await expect(wait).toBeChecked();
+  await page.locator('form[action="/admin/settings/bot"] button').focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".tags tbody tr td:last-child")).toHaveText(["tout de suite", "pas de changement"]);
+  await page.locator("#reauth button").click();
+  await save.click();
+  await expect(page.getByRole("status").filter({ hasText: "Réglages enregistrés." })).toBeVisible();
+  expect(sql(kept)).toBe("t|24|risky|f||");
+
+  // Délai coché : la durée plus longue vaut tout de suite, l'accord plus souple attend.
+  await expect(wait).toBeChecked();
+  await page.getByLabel("Durée de cette attente").fill("48");
   await page.getByLabel("Accord d’une deuxième personne").selectOption("risky_agents");
   await page.locator('form[action="/admin/settings/bot"] button').focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { level: 1, name: "Confirmer les protections du bot" })).toBeVisible();
-  await expect(page.locator(".tags tbody tr td:last-child")).toHaveText(["tout de suite", "dans 24 heures"]);
+  await expect(page.locator(".tags tbody tr td:last-child")).toHaveText(["tout de suite", "plus tard"]);
   await expect(save).toBeHidden();
   await everywhere(page, context, info, "protections-confirmer");
   await page.locator("#reauth button").focus();
@@ -286,7 +306,7 @@ test("ac_p5_t17_protections_e2e", async ({ page, context }, info) => {
   sql(`UPDATE agents SET security_changed_at = now() WHERE email = '${email}';`);
   await page.keyboard.press("Enter");
   await expect(page.locator("#enrol-status")).toContainText("Votre compte a changé il y a peu");
-  expect(sql(kept)).toBe("|||");
+  expect(sql(kept)).toBe("t|24|risky|f||");
   await page.reload();
   await expect(page.locator("#reauth")).toHaveCount(0);
   await everywhere(page, context, info, "protections-delai");
@@ -295,7 +315,7 @@ test("ac_p5_t17_protections_e2e", async ({ page, context }, info) => {
   await page.locator("#reauth button").click();
   await save.click();
   await expect(page.getByRole("status").filter({ hasText: "Réglages enregistrés." })).toBeVisible();
-  expect(sql(kept)).toBe("48|risky|48|risky_agents");
+  expect(sql(kept)).toBe("t|48|risky|t|48|risky_agents");
   await expect(page.getByText("Un changement attend.")).toBeVisible();
   await everywhere(page, context, info, "protections-attente");
   // Dit aussi sur les pages du bot, avec le lien pour annuler.
@@ -315,8 +335,8 @@ test("ac_p5_t17_protections_e2e", async ({ page, context }, info) => {
   await page.keyboard.press("Enter");
   await expect(page.getByText("Changement annulé")).toBeVisible();
   await expect(page.getByText("Un changement attend.")).toHaveCount(0);
-  expect(sql(kept)).toBe("48|risky||");
-  sql("UPDATE service_settings SET bot_version = 0, bot_lockout_hours = NULL, bot_second_person = NULL;");
+  expect(sql(kept)).toBe("t|48|risky|f||");
+  sql("UPDATE service_settings SET bot_version = 0, bot_lockout_on = false, bot_lockout_hours = NULL, bot_second_person = NULL;");
   expect(problems.filter((text) => !/409 \(Conflict\)/.test(text))).toEqual([]);
 });
 
@@ -338,7 +358,7 @@ test("ac_p2_t36_profile_e2e", async ({ page, context }, info) => {
   await page.keyboard.press("Space");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { level: 1, name: "Appliquer le profil « Petite équipe »" })).toBeVisible();
-  await expect(page.locator(".tags tbody tr td:last-child")).toHaveText(["tout de suite", "dans 24 heures"]);
+  await expect(page.locator(".tags tbody tr td:last-child")).toHaveText(["tout de suite", "tout de suite"]);
   await everywhere(page, context, info, "profils-confirmer");
   expect(sql(kept)).toBe(before);
   await page.locator("#reauth button").focus();
@@ -348,7 +368,7 @@ test("ac_p2_t36_profile_e2e", async ({ page, context }, info) => {
   await expect(page.getByRole("status").filter({ hasText: "Profil appliqué." })).toBeVisible();
   await expect(page.locator("#profil-actuel")).toContainText("Petite équipe");
   await expect(page.getByRole("radio", { name: "Petite équipe" })).toBeChecked();
-  expect(sql(kept)).toBe("f|risky|risky_agents");
+  expect(sql(kept)).toBe("f|risky_agents|");
   await everywhere(page, context, info, "profils-applique");
   sql("UPDATE service_settings SET routing_on = true, bot_version = 0, bot_lockout_hours = NULL, bot_second_person = NULL, bot_next_lockout_hours = NULL, bot_next_second_person = NULL, bot_next_at = NULL;");
   expect(problems).toEqual([]);

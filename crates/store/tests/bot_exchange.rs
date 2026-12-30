@@ -395,6 +395,7 @@ async fn ac_p5_t3_import_revises_from_arabic_original() -> R {
 async fn ac_p5_t3_import_needs_key_for_this_file() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     accounts(&pool).await?;
+    testkit::bot::delay(&pool, 24, "risky").await?;
     let bytes = file(vec![cited(R1, "Connexion", false, &[("fr", "Texte.")])?])?;
     let other = file(vec![cited(R1, "Connexion", false, &[("fr", "Autre.")])?])?;
     sign(&pool, ReauthPurpose::BotImport(FileDigest::of(&other))).await?;

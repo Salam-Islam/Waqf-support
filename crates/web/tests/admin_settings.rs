@@ -856,8 +856,12 @@ async fn changed(pool: &PgPool, micros: i64) -> R<()> {
     Ok(())
 }
 
+/// `hours` : délai coché ; vide : décoché.
 fn protections(version: &str, hours: &str, second: &str) -> String {
-    format!(r#"{{"version":"{version}","bot_lockout_hours":"{hours}","bot_second_person":"{second}"}}"#)
+    let (on, hours) = if hours.is_empty() { ("off", "24") } else { ("on", hours) };
+    format!(
+        r#"{{"version":"{version}","bot_lockout_on":"{on}","bot_lockout_hours":"{hours}","bot_second_person":"{second}"}}"#
+    )
 }
 
 /// La partie « bot » de la page.
@@ -868,12 +872,12 @@ async fn protected(app: &Router, who: &str) -> R<String> {
 }
 
 /// P5-T17 : le propriétaire règle les deux protections du bot, l'administrateur les lit et annule ce qui attend, les
-/// autres rôles ne voient rien. Les valeurs de départ sont 24 heures et « changements à risque ».
+/// autres rôles ne voient rien. Au départ : aucun délai (24 heures proposées), et « changements à risque ».
 #[tokio::test]
 async fn ac_p5_t17_protections_by_role() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
-    let ask = format!("{BOT}?bot_lockout_hours=1&bot_second_person=never");
+    let ask = format!("{BOT}?bot_lockout_on=on&bot_lockout_hours=1&bot_second_person=never");
     let body = protections("0", "1", "never");
     for (seed, role) in [(1, "agent"), (2, "viewer"), (3, "admin")] {
         let (_, who) = account(&pool, &format!("{role}@example.org"), role, Some(seed)).await?;
@@ -886,11 +890,12 @@ async fn ac_p5_t17_protections_by_role() -> R<()> {
             assert!(cancelled.1.contains("Aucun changement"), "{}", cancelled.1);
             let html = protected(&app, &who).await?;
             assert!(html.contains("Seul un propriétaire les change"), "{html}");
-            assert_eq!((html.matches(" disabled").count(), html.matches("<button").count()), (2, 0), "{html}");
+            assert_eq!((html.matches(" disabled").count(), html.matches("<button").count()), (3, 0), "{html}");
         }
     }
     let (_, owner) = account(&pool, "o@example.org", "owner", Some(4)).await?;
     let html = protected(&app, &owner).await?;
+    assert!(html.contains(r#"name="bot_lockout_on" value="on" aria"#), "décochée au départ : {html}");
     assert!(html.contains(r#"name="bot_lockout_hours" value="24" min="1" max="168""#), "{html}");
     assert!(html.contains(r#"<option value="risky" selected>"#) && html.matches("<option").count() == 4, "{html}");
     assert_eq!((html.matches(" disabled").count(), html.matches("<button").count()), (0, 1), "{html}");
@@ -907,6 +912,51 @@ async fn ac_p5_t17_protections_by_role() -> R<()> {
     Ok(())
 }
 
+/// P5-T17b : sans délai coché, assouplir vaut tout de suite, même pour un compte qui vient de changer ; cocher le délai
+/// aussi. Coché, le décocher attend, et la page le dit.
+#[tokio::test]
+async fn ac_p5_t17_nothing_waits_until_the_delay_is_ticked() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, owner) = account(&pool, "o@example.org", "owner", Some(1)).await?;
+    changed(&pool, NOW).await?;
+    let html = get(&app, &format!("{BOT}?bot_lockout_hours=&bot_second_person=never"), &owner).await?.1;
+    assert!(html.contains("<td>aucun délai</td><td>aucun délai</td><td>pas de changement</td>"), "{html}");
+    let row = "<td>Pour les changements à risque</td><td>Jamais : chacun publie seul</td><td>tout de suite</td>";
+    assert!(html.contains(row) && html.contains(r#"id="settings-bot""#), "{html}");
+    assert!(
+        !html.contains("commencera à cette heure") && !html.contains("il y a peu (passkey, rôle ou droit). "),
+        "{html}"
+    );
+    assert!(html.contains(r#"name="bot_lockout_on" value="off""#), "{html}");
+    let sign = async || reauthenticated(&pool, "o@example.org", ReauthPurpose::SensitiveSettings).await;
+    sign().await?;
+    assert_eq!(post(&app, BOT, &owner, &protections("0", "", "never"), true).await?.0, StatusCode::NO_CONTENT);
+    let html = protected(&app, &owner).await?;
+    assert!(html.contains(r#"value="never" selected"#) && !html.contains("Un changement attend"), "{html}");
+    assert!(get(&app, "/admin?q=bot", &owner).await?.1.contains("aucun délai"));
+
+    let html =
+        get(&app, &format!("{BOT}?bot_lockout_on=on&bot_lockout_hours=5&bot_second_person=never"), &owner).await?.1;
+    assert!(html.contains("<td>aucun délai</td><td>5 heures</td><td>tout de suite</td>"), "{html}");
+    assert!(html.contains("Ce délai vaut aussi pour votre compte"), "{html}");
+    assert!(html.contains(r#"name="bot_lockout_on" value="on""#), "{html}");
+    sign().await?;
+    assert_eq!(post(&app, BOT, &owner, &protections("1", "5", "never"), true).await?.0, StatusCode::NO_CONTENT);
+    assert!(protected(&app, &owner).await?.contains(r#"name="bot_lockout_on" value="on" checked"#));
+    changed(&pool, NOW - 5 * HOUR).await?;
+    let html = get(&app, &format!("{BOT}?bot_lockout_hours=5&bot_second_person=never"), &owner).await?.1;
+    assert!(html.contains("<td>5 heures</td><td>aucun délai</td><td>plus tard</td>"), "{html}");
+    assert!(!html.contains("Ce délai vaut aussi pour votre compte"), "{html}");
+    assert!(html.contains("2026-11-30 05:54 UTC"), "{html}");
+    sign().await?;
+    assert_eq!(post(&app, BOT, &owner, &protections("2", "", "never"), true).await?.0, StatusCode::NO_CONTENT);
+    let html = protected(&app, &owner).await?;
+    let waits = "Délai de sécurité du bot (heures) : aucun délai</li>";
+    assert!(html.contains("Un changement attend") && html.contains(waits), "{html}");
+    Ok(())
+}
+
 /// Assouplir : la confirmation dit quand cela commence sans rien enregistrer, il faut la clé prévue pour ce geste, et la
 /// page montre ensuite ce qui attend, qu'un administrateur annule. Resserrer vaut tout de suite.
 #[tokio::test]
@@ -915,15 +965,17 @@ async fn ac_p5_t17_loosening_confirmed_then_cancelled() -> R<()> {
     let app = app(&pool)?;
     let (_, owner) = account(&pool, "o@example.org", "owner", Some(1)).await?;
     let (_, admin) = account(&pool, "a@example.org", "admin", Some(2)).await?;
+    testkit::bot::delay(&pool, 24, "risky").await?;
     changed(&pool, NOW - 24 * HOUR).await?;
     let confirm = async |hours: &str, second: &str| {
-        get(&app, &format!("{BOT}?bot_lockout_hours={hours}&bot_second_person={second}"), &owner).await
+        get(&app, &format!("{BOT}?bot_lockout_on=on&bot_lockout_hours={hours}&bot_second_person={second}"), &owner)
+            .await
     };
     let (status, html) = confirm("48", "risky_agents").await?;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("<td>24 heures</td><td>48 heures</td><td>tout de suite</td>"), "{html}");
     let agents = "Pour les changements à risque, sauf si un administrateur ou un propriétaire publie";
-    let row = format!("<td>Pour les changements à risque</td><td>{agents}</td><td>dans 24 heures</td>");
+    let row = format!("<td>Pour les changements à risque</td><td>{agents}</td><td>plus tard</td>");
     assert!(html.contains(&row), "{html}");
     // NOW vaut 2026-11-30 00:53:20 : 24 heures plus tard, à la minute suivante.
     assert!(html.contains(r#"datetime="2026-12-01T00:54Z">2026-12-01 00:54 UTC"#), "{html}");
@@ -936,20 +988,26 @@ async fn ac_p5_t17_loosening_confirmed_then_cancelled() -> R<()> {
     let html = confirm("24", "always").await?.1;
     assert!(html.contains("<td>24 heures</td><td>24 heures</td><td>pas de changement</td>"), "{html}");
     assert!(!html.contains("commencera") && !html.contains("Une personne qui publie seule"), "{html}");
+    assert!(!html.contains("Ce délai vaut aussi pour votre compte"), "même délai, rien à redire : {html}");
     assert!(html.contains("Il faudra toujours deux personnes"), "{html}");
     let stored = async || {
         Ok::<(i64, Option<i32>), Box<dyn Error>>(
             sqlx::query_as("SELECT bot_version, bot_lockout_hours FROM service_settings").fetch_one(&pool).await?,
         )
     };
-    assert_eq!(stored().await?, (0, None), "rien d'enregistré par la confirmation");
+    assert_eq!(stored().await?, (0, Some(24)), "rien d'enregistré par la confirmation");
 
     let body = protections("0", "48", "risky_agents");
     assert_eq!(post(&app, BOT, &owner, &body, false).await?.0, StatusCode::UNAUTHORIZED);
     reauthenticated(&pool, "o@example.org", ReauthPurpose::ManageTeam).await?;
     assert_eq!(post(&app, BOT, &owner, &body, true).await?.0, StatusCode::UNAUTHORIZED, "clé d'un autre geste");
     reauthenticated(&pool, "o@example.org", ReauthPurpose::SensitiveSettings).await?;
-    for wrong in [protections("0", "0", "risky"), protections("0", "24", "off"), protections("x", "24", "risky")] {
+    for wrong in [
+        protections("0", "0", "risky"),
+        protections("0", "24", "off"),
+        protections("x", "24", "risky"),
+        protections("0", "24", "risky").replace("\"on\"", "\"oui\""),
+    ] {
         assert_eq!(post(&app, BOT, &owner, &wrong, true).await?.0, StatusCode::UNPROCESSABLE_ENTITY, "{wrong}");
     }
     assert_eq!(post(&app, BOT, &owner, &body, true).await?.0, StatusCode::NO_CONTENT);
@@ -986,7 +1044,8 @@ async fn ac_p5_t17_locked_account_and_wrong_values() -> R<()> {
     let app = app(&pool)?;
     let (_, owner) = account(&pool, "o@example.org", "owner", Some(1)).await?;
     changed(&pool, NOW - HOUR).await?;
-    let ask = format!("{BOT}?bot_lockout_hours=1&bot_second_person=never");
+    testkit::bot::delay(&pool, 24, "risky").await?;
+    let ask = format!("{BOT}?bot_lockout_on=on&bot_lockout_hours=1&bot_second_person=never");
     let html = get(&app, &ask, &owner).await?.1;
     assert!(html.contains("Votre compte a changé il y a peu") && !html.contains(r#"id="reauth""#), "{html}");
     assert!(!html.contains(r#"id="settings-bot""#), "{html}");
@@ -996,14 +1055,18 @@ async fn ac_p5_t17_locked_account_and_wrong_values() -> R<()> {
     assert_eq!(refused.headers().get("X-Waqf-Refused").ok_or("raison")?, "locked");
 
     for (hours, second) in [("0", "never"), ("169", "never"), ("%3Cb", "never"), ("12", "off"), ("", "")] {
-        let path = format!("{BOT}?bot_lockout_hours={hours}&bot_second_person={second}");
+        let path = format!("{BOT}?bot_lockout_on=on&bot_lockout_hours={hours}&bot_second_person={second}");
         let (status, html) = get(&app, &path, &owner).await?;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path}");
-        assert!(html.contains("Valeur hors des limites : Délai après un changement de compte"), "{html}");
+        assert!(html.contains("Valeur hors des limites : Délai de sécurité du bot"), "{html}");
         assert_eq!(html.matches(r#"aria-invalid="true""#).count(), 1, "le champ à corriger");
         let kept = if hours == "%3Cb" { "&#60;b" } else { hours };
         assert!(html.contains(&format!(r#"name="bot_lockout_hours" value="{kept}""#)), "{path} : {html}");
+        assert!(html.contains(r#"name="bot_lockout_on" value="on" checked"#), "la case reste cochée : {html}");
     }
+    let (status, html) = get(&app, &format!("{BOT}?bot_lockout_hours=12&bot_second_person=off"), &owner).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains(r#"name="bot_lockout_on" value="on" aria"#), "la case reste décochée : {html}");
     sqlx::raw_sql("ALTER TABLE service_settings RENAME COLUMN bot_version TO absente").execute(&pool).await?;
     for path in [PAGE, ask.as_str()] {
         assert_eq!(get(&app, path, &owner).await?.0, StatusCode::INTERNAL_SERVER_ERROR, "{path}");

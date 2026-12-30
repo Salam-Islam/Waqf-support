@@ -50,6 +50,12 @@ const APPROVED: &[(&str, &str)] = &[
         "0178_first_setup.sql",
         "update public.service_settings set setup_ended = true where exists ( select 1 from public.conversations )",
     ),
+    // Aucune attente par défaut (P5-T17b, décision du propriétaire du 30 déc. 2026) : un assouplissement déjà demandé vaut
+    // tout de suite. Seule sa date d'effet, encore à venir, est ramenée à maintenant ; la demande elle-même est gardée.
+    (
+        "0181_no_wait_by_default.sql",
+        "update public.service_settings set bot_next_at = now ( ) where bot_next_at > now ( )",
+    ),
 ];
 
 /// Découpe un script en instructions normalisées : minuscules, espaces simples, parenthèses et virgules isolées,

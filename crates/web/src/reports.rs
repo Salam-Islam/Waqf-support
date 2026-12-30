@@ -1,7 +1,7 @@
 //! Chiffres de l'équipe, sur 4 ou 13 semaines (`weeks`) : écran `/reports` (P2-T6b2) et export CSV d'un tableau (`table`),
 //! `/reports/csv` (P2-T6b1, SPEC F-REPORT-2, F-REPORT-4, F-REPORT-5). Les deux montrent les mêmes tableaux, qui ne se
 //! construisent qu'à partir de valeurs déjà masquées (`domain::report_mask`). Aucune donnée d'un contact : des nombres, des
-//! codes (canal, langue, produit, thème) et, pour qui y a droit, le nom des agents. Lecture au rôle `app_ro`.
+//! valeurs de liste (canal, langue, produit, thème) et, pour qui y a droit, le nom des agents. Lecture au rôle `app_ro`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -13,6 +13,7 @@ use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditValue};
 use domain::authz::{can_manage_team, can_reply, can_see_agent_figures, can_see_reports};
+use domain::catalogue::CatalogueKind;
 use domain::inbox::neutralize_bidi;
 use domain::report::{Channel, Period};
 use domain::report_improve::{ImproveWeek, Slot};
@@ -20,9 +21,11 @@ use domain::report_mask::{Share, ShownWeek};
 use domain::{AgentId, Timestamp, limits};
 use sqlx::PgPool;
 use store::audit::{self, AuditStoreError};
+use store::catalogue::CatalogueItem;
 use store::report::{self, AgentFigures, ReportError, ResponseUse};
 
 use crate::admin_team::day;
+use crate::conversation_page::label_in;
 use crate::inbox::Nav;
 use crate::rate_limit::Verdict;
 use crate::response_list::language_name;
@@ -305,8 +308,32 @@ fn by_response(tr: &i18n::Tr<'_>, used: &[ResponseUse], period: &Period, newest_
     Sheet { head, rows: used.iter().map(row).collect() }
 }
 
-fn code(tr: &i18n::Tr<'_>, value: Option<&str>) -> String {
-    value.map_or_else(|| tr.msg("reports-none"), neutralize_bidi)
+/// Les entrées du catalogue, retirées comprises : elles nomment les produits et les thèmes des tableaux (P2-T28b).
+struct Names(Vec<CatalogueItem>);
+
+impl Names {
+    /// Un catalogue illisible n'empêche pas de lire les chiffres : les codes restent à la place des noms.
+    async fn read(ro: &PgPool) -> Self {
+        let items = async { store::catalogue::list(&mut *ro.acquire().await?).await };
+        Self(items.await.unwrap_or_else(|error| {
+            tracing::error!(%error, "chiffres de l'équipe : catalogue illisible");
+            Vec::new()
+        }))
+    }
+
+    /// Le nom dans la langue de l'agent, suivi du code si une autre entrée porte le même ; le code seul s'il n'est pas au
+    /// catalogue.
+    fn of(&self, tr: &i18n::Tr<'_>, kind: CatalogueKind, code: Option<&str>) -> String {
+        let Some(code) = code else { return tr.msg("reports-none") };
+        let label = |item: &CatalogueItem| label_in(&item.labels, tr.lang()).to_owned();
+        let of_kind = || self.0.iter().filter(|item| item.kind == kind);
+        let Some(name) = of_kind().find(|item| item.code.as_str() == code).map(label) else {
+            return neutralize_bidi(code);
+        };
+        let shared = of_kind().filter(|item| label(item) == name).count() > 1;
+        let name = neutralize_bidi(&name);
+        if shared { format!("{name} ({code})") } else { name }
+    }
 }
 
 /// Les tableaux de priorité 2 (F-REPORT-3) : échanges par thème, sujets à automatiser, charge par jour et 4 heures.
@@ -315,12 +342,14 @@ fn improved(
     tr: &i18n::Tr<'_>,
     table: Table,
     (weeks, candidates): &(Vec<ImproveWeek>, Vec<String>),
+    names: &Names,
     period: &Period,
     newest_first: bool,
 ) -> Sheet {
     let c = Cells(tr);
+    let theme = |code| names.of(tr, CatalogueKind::Theme, code);
     if table == Table::Automation {
-        let rows = candidates.iter().map(|topic| vec![Cell::Text(code(tr, Some(topic)))]).collect();
+        let rows = candidates.iter().map(|topic| vec![Cell::Text(theme(Some(topic.as_str())))]).collect();
         return Sheet { head: vec![Head::Text(tr.msg("reports-topic"))], rows };
     }
     let mut columns: Vec<_> = period.each().zip(weeks).collect();
@@ -343,21 +372,23 @@ fn improved(
     } else {
         let topics: BTreeSet<_> = weeks.iter().flat_map(|week| week.medians.keys()).collect();
         let median = |topic, week: &ImproveWeek| c.count(week.medians.get(topic).copied().flatten());
-        topics.into_iter().map(|topic| row(code(tr, topic.as_deref()), &|week| median(topic, week))).collect()
+        topics.into_iter().map(|topic| row(theme(topic.as_deref()), &|week| median(topic, week))).collect()
     };
     Sheet { head, rows }
 }
 
 /// Le tableau demandé, sauf ceux des agents et des réponses types : ils se lisent autrement.
-fn by_week(tr: &i18n::Tr<'_>, table: Table, weeks: &[ShownWeek], period: &Period) -> Sheet {
-    let code = |value: &Option<String>| value.as_deref().map_or_else(|| tr.msg("reports-none"), neutralize_bidi);
+fn by_week(tr: &i18n::Tr<'_>, table: Table, weeks: &[ShownWeek], names: &Names, period: &Period) -> Sheet {
+    let product = |code: &Option<String>| names.of(tr, CatalogueKind::Product, code.as_deref());
+    let theme = |code: &Option<String>| names.of(tr, CatalogueKind::Theme, code.as_deref());
     let channel = |channel: &Channel| tr.msg(channel_key(*channel));
-    let language = |value: &Option<String>| value.as_deref().map_or_else(|| code(value), |v| language_name(tr, v));
+    let language =
+        |value: &Option<String>| value.as_deref().map_or_else(|| tr.msg("reports-none"), |v| language_name(tr, v));
     match table {
         Table::Channels => breakdown(tr, "reports-channel", weeks, |w| &w.by_channel, channel),
         Table::Languages => breakdown(tr, "reports-language", weeks, |w| &w.by_language, language),
-        Table::Products => breakdown(tr, "reports-product", weeks, |w| &w.by_product, code),
-        Table::Topics => breakdown(tr, "reports-topic", weeks, |w| &w.by_topic, code),
+        Table::Products => breakdown(tr, "reports-product", weeks, |w| &w.by_product, product),
+        Table::Topics => breakdown(tr, "reports-topic", weeks, |w| &w.by_topic, theme),
         _ => weekly(tr, weeks, period),
     }
 }
@@ -426,7 +457,7 @@ pub(crate) fn exported(
     Ok(AuditEntry { actor: AuditActor::Agent(by), action, target: None, ip_hash: None, details })
 }
 
-async fn record(pool: &PgPool, entry: &AuditEntry) -> Result<(), AuditStoreError> {
+pub(crate) async fn record(pool: &PgPool, entry: &AuditEntry) -> Result<(), AuditStoreError> {
     let mut tx = pool.begin().await?;
     audit::append(&mut tx, entry).await?;
     Ok(tx.commit().await?)
@@ -466,10 +497,10 @@ pub(crate) async fn export(
         }
         if matches!(asked.table, Table::Exchanges | Table::Automation | Table::Load) {
             let found = report::improve(ro, &cap, &period).await?;
-            return Ok(improved(&tr, asked.table, &found, &period, false));
+            return Ok(improved(&tr, asked.table, &found, &Names::read(ro).await, &period, false));
         }
         let weeks = report::shown(ro, &cap, &period, &state.service.get().sla).await?;
-        let mut sheet = by_week(&tr, asked.table, &weeks, &period);
+        let mut sheet = by_week(&tr, asked.table, &weeks, &Names::read(ro).await, &period);
         if asked.table == Table::Weeks {
             sheet.head.push(Head::Text(tr.msg("reports-note")));
             let last = sheet.rows.len().saturating_sub(1);
@@ -622,7 +653,8 @@ pub(crate) async fn page(
             Err(_) => None,
         };
         let better = report::improve(ro, &cap, &period).await?;
-        Ok(Some((report::shown(ro, &cap, &period, &state.service.get().sla).await?, agents, used, Some(better))))
+        let weeks = report::shown(ro, &cap, &period, &state.service.get().sla).await?;
+        Ok(Some((weeks, agents, used, Some((better, Names::read(ro).await)))))
     };
     let (found, refused) = match read.await {
         Ok(Some(found)) => (found, None),
@@ -636,7 +668,9 @@ pub(crate) async fn page(
     let agents_title = if can_manage_team(&principal).is_ok() { "reports-by-agent" } else { "reports-mine" };
     let view = |tr: &i18n::Tr<'_>, table: Table, name| {
         let (title, (head, lines)) = match table {
-            Table::Weeks => (tr.msg("reports-by-week"), turned(tr, &by_week(tr, table, &weeks, &period))),
+            Table::Weeks => {
+                (tr.msg("reports-by-week"), turned(tr, &by_week(tr, table, &weeks, &better.as_ref()?.1, &period)))
+            }
             Table::Agents => {
                 let mut sheet = by_agent(tr, agents.as_ref()?, &period);
                 let weeks = usize::from(asked.weeks);
@@ -648,11 +682,12 @@ pub(crate) async fn page(
                 (tr.msg("reports-by-response"), straight(tr, &sheet, None))
             }
             Table::Exchanges | Table::Automation | Table::Load => {
-                let sheet = improved(tr, table, better.as_ref()?, &period, true);
+                let (better, names) = better.as_ref()?;
+                let sheet = improved(tr, table, better, names, &period, true);
                 (tr.msg(&format!("reports-by-{name}")), straight(tr, &sheet, None))
             }
             _ => {
-                let (head, lines) = straight(tr, &by_week(tr, table, &weeks, &period), None);
+                let (head, lines) = straight(tr, &by_week(tr, table, &weeks, &better.as_ref()?.1, &period), None);
                 (head.first().cloned().unwrap_or_default(), (head, lines))
             }
         };

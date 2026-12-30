@@ -9,3 +9,10 @@ développeur ; après la fusion, la CI publie l'image puis la page. Aucune autre
 - **Sécurité** commence par « oui » ou « non » : la version corrige-t-elle une faille ?
 - Un nouveau numéro va dans sa propre PR, jamais avec un changement de `.github/workflows/` : GitHub peut alors refuser la page.
 - Une version dont la CI échoue n'est jamais publiée : corriger, puis prendre le numéro suivant.
+
+## 0.9.0 (30 décembre 2026)
+
+- **Ce qui change** : première version numérotée. L'outil est encore en construction : à réserver à un essai.
+- **À faire avant** : rien pour une nouvelle installation. Serveur installé avant le 29 décembre 2026 : lancer d'abord `rename-stack.sh` (OPERATIONS §2).
+- **Retour arrière** : impossible, aucune version numérotée ne la précède.
+- **Sécurité** : non.
