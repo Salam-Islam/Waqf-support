@@ -559,6 +559,7 @@ async fn ac_p5_t3_second_stop_needs_key() -> R {
     assert_eq!(bot::live(&mut *pool.acquire().await?).await?, Live::Running { version: 2 });
     let content = live_content(&pool).await?;
     let other = ContentDigest::parse_hex(&"00".repeat(32))?;
+    testkit::bot::delay(&pool, 24, "risky").await?;
     for (purpose, changed, expected) in [
         (ReauthPurpose::BotResume(content), 0, Err(BotStoreError::KeyRequired)),
         (ReauthPurpose::BotStop(other), 0, Err(BotStoreError::KeyRequired)),

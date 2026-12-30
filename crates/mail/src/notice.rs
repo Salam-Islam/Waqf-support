@@ -146,7 +146,7 @@ fn french(notice: Notice) -> Lines {
         ),
         Notice::BotRulesChanged => same(
             "Protections du bot modifiées",
-            "Les protections de la mise en ligne du bot ont été modifiées : accord d'une deuxième personne ou délai après un changement de compte. Un assouplissement attend 24 heures : d'ici là, un administrateur peut l'annuler dans les réglages.",
+            "Les protections de la mise en ligne du bot ont été modifiées : accord d'une deuxième personne ou délai de sécurité. Si ce délai est utilisé, un assouplissement attend aussi : d'ici là, un administrateur peut l'annuler dans les réglages.",
         ),
         Notice::RoleRightsChanged => same(
             "Droits des rôles modifiés",
@@ -230,7 +230,7 @@ fn arabic(notice: Notice) -> Lines {
         }
         Notice::BotRulesChanged => same(
             "تعديل إجراءات حماية الروبوت",
-            "عُدّلت إجراءات حماية نشر الروبوت: موافقة شخص ثانٍ أو المهلة بعد تغيير في حساب. لا يسري أي تخفيف إلا بعد 24 ساعة، ويمكن لأي مسؤول إلغاؤه قبل ذلك من الإعدادات.",
+            "عُدّلت إجراءات حماية نشر الروبوت: موافقة شخص ثانٍ أو مهلة الأمان. إذا كانت هذه المهلة مستعملة، فلا يسري أي تخفيف إلا بعدها، ويمكن لأي مسؤول إلغاؤه قبل ذلك من الإعدادات.",
         ),
         Notice::RoleRightsChanged => same(
             "تعديل صلاحيات الأدوار",
@@ -333,7 +333,7 @@ fn english(notice: Notice) -> Lines {
         ),
         Notice::BotRulesChanged => same(
             "Bot protections changed",
-            "The protections for publishing the bot were changed: approval by a second person, or the delay after an account change. Loosening waits 24 hours: until then, an administrator can cancel it in the settings.",
+            "The protections for publishing the bot were changed: approval by a second person, or the security delay. If this delay is in use, loosening waits too: until then, an administrator can cancel it in the settings.",
         ),
         Notice::RoleRightsChanged => same(
             "Role permissions changed",

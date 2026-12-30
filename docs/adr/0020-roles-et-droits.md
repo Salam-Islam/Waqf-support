@@ -24,8 +24,8 @@
    (R6).
 5. **Propriétaires nommés et retirés seulement par une commande du serveur**, journalisée, annoncée aux autres propriétaires, qui refuse de
    retirer le dernier (R8). C'est aussi la porte du premier compte et de la reprise d'un propriétaire qui a perdu ses clés.
-6. **Garde-fous G1 à G13** (SECURITY §4), dont l'annonce de chaque changement à toute l'administration, le blocage de 24 heures étendu à tout
-   geste à clé et au droit coché, et la page « Qui peut quoi » pour la revue trimestrielle.
+6. **Garde-fous G1 à G13** (SECURITY §4), dont l'annonce de chaque changement à toute l'administration, le blocage après un changement de compte étendu à tout
+   geste à clé et au droit coché (depuis le 30 déc. 2026, une option éteinte par défaut, décision du propriétaire : SECURITY §4bis), et la page « Qui peut quoi » pour la revue trimestrielle.
 7. **Reportés** (R7) : rôles sur mesure, conversations réservées à une équipe ou à l'assigné, droits par langue, double rôle.
    **Révisé le 30 déc. 2026** (P2-T39, accord du propriétaire sur maquette) : les quatre rôles restent, sans rôle nouveau, mais le propriétaire règle
    14 droits de l'agent et de l'administrateur dans un tableau (SPEC F-RBAC-6). Le point 3 et « Retirer des droits à un rôle », ci-dessous, ne valent

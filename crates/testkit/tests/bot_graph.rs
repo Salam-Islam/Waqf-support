@@ -51,6 +51,19 @@ async fn ac_p5_t3_signed_session_written() -> Result<(), Box<dyn std::error::Err
     Ok(())
 }
 
+/// `delay` coche le délai de sécurité et pose les deux protections demandées (P5-T17b).
+#[tokio::test]
+async fn ac_p5_t17_test_delay_is_ticked() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    testkit::bot::delay(&pool, 5, "always").await?;
+    let found: (bool, Option<i32>, Option<String>) =
+        sqlx::query_as("SELECT bot_lockout_on, bot_lockout_hours, bot_second_person FROM service_settings")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(found, (true, Some(5), Some("always".to_owned())));
+    Ok(())
+}
+
 /// Le bot posé en base est en marche, et la marque rendue est celle de sa version.
 #[tokio::test]
 async fn ac_p5_t4_test_bot_runs_with_its_mark() -> TestResult {
