@@ -1530,7 +1530,7 @@ section > .barre { block-size: 28px; margin-block-start: var(--u3); border-radiu
 .droits-barre { position: sticky; inset-block-end: calc(-1 * var(--u9)); display: flex; flex-wrap: wrap; align-items: center; gap: var(--u2) var(--u3); margin-block-start: var(--u6); padding: var(--u3) var(--u4); border-block-start: 1px solid var(--trait); background: var(--cote); }
 .droits-barre[hidden] { display: none; }
 /* Au clavier, la case atteinte ne reste ni sous la barre, ni sous les titres de colonnes. */
-.droits-form :is(input, a) { scroll-margin-block: 6rem; }
+.droits-form :is(input, a) { scroll-margin-block: 6rem 8rem; }
 .droits-barre p { flex: 1 1 16rem; margin: 0; }
 .droits-barre span { display: block; color: var(--encre-2); font-size: var(--t-13); }
 main > :is(.droits-seul, .droits-attente) { max-inline-size: 38.75rem; margin-block: var(--u6); padding: var(--u4) var(--u6); border-radius: var(--angle-bloc); background: var(--lettre); }
@@ -1556,3 +1556,5 @@ main > .droits-revue { max-inline-size: var(--texte); }
   .droits thead th:first-child { inline-size: auto; }
   .droits thead th:last-child { inline-size: 6.25rem; }
 }
+/* Page très agrandie ou fenêtre très basse : rien ne reste collé, sinon il ne reste presque plus de place pour le tableau. */
+@media (max-height: 20rem) { .droits thead th, .droits-barre { position: static; } }
