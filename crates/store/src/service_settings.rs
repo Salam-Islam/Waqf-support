@@ -26,6 +26,8 @@ use crate::audit::{self, AuditStoreError};
 use crate::conversation::RepoError;
 use crate::sessions::{self, ReauthTokenHash, SessionError, SessionHash};
 
+pub mod copy;
+
 #[derive(Debug, thiserror::Error)]
 pub enum SaveError {
     /// Un collègue a enregistré ce groupe depuis l'affichage de la page.
@@ -404,6 +406,18 @@ pub async fn save_everyday(
     if from == to && seen > 0 {
         return Ok(Saved::Unchanged);
     }
+    let version = write_everyday(&mut tx, cap.agent(), seen == 0, (from, to)).await?;
+    tx.commit().await?;
+    live.publish(Loaded { settings, versions: (version, old.versions.1), ..old });
+    Ok(Saved::Changed)
+}
+
+async fn write_everyday(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: AgentId,
+    first: bool,
+    (from, to): ([u32; 10], [u32; 10]),
+) -> Result<i64, SaveError> {
     let version: i64 = sqlx::query_scalar(
         "UPDATE service_settings SET everyday_version = everyday_version + 1,
            auto_resolve_hours = ($1::int[])[1], reply_cancel_secs = ($1::int[])[2],
@@ -414,12 +428,10 @@ pub async fn save_everyday(
          RETURNING everyday_version",
     )
     .bind(ints(&to)?)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?;
-    audit_changes(&mut tx, cap.agent(), &Everyday::FIELDS, seen == 0, &from, &to).await?;
-    tx.commit().await?;
-    live.publish(Loaded { settings, versions: (version, old.versions.1), ..old });
-    Ok(Saved::Changed)
+    audit_changes(tx, agent, &Everyday::FIELDS, first, &from, &to).await?;
+    Ok(version)
 }
 
 /// Consomme la ré-authentification d'un propriétaire. Le compte est verrouillé : un propriétaire retiré entre-temps
@@ -464,6 +476,19 @@ pub async fn save_lasting(
         tx.commit().await?;
         return Ok(Saved::Unchanged);
     }
+    let version = write_lasting(&mut tx, cap.agent(), seen == 0, (from, to), now).await?;
+    tx.commit().await?;
+    live.publish(Loaded { settings, versions: (old.versions.0, version), ..old });
+    Ok(Saved::Changed)
+}
+
+async fn write_lasting(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: AgentId,
+    first: bool,
+    (from, to): ([u32; 8], [u32; 8]),
+    now: Timestamp,
+) -> Result<i64, SaveError> {
     let version: i64 = sqlx::query_scalar(
         "UPDATE service_settings SET lasting_version = lasting_version + 1, auto_close_hours = ($1::int[])[1],
            raw_days = ($1::int[])[2], sent_file_days = ($1::int[])[3], received_file_days = ($1::int[])[4],
@@ -473,12 +498,10 @@ pub async fn save_lasting(
     )
     .bind(ints(&to)?)
     .bind(now.as_unix_micros())
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?;
-    audit_changes(&mut tx, cap.agent(), &Lasting::FIELDS, seen == 0, &from, &to).await?;
-    tx.commit().await?;
-    live.publish(Loaded { settings, versions: (old.versions.0, version), ..old });
-    Ok(Saved::Changed)
+    audit_changes(tx, agent, &Lasting::FIELDS, first, &from, &to).await?;
+    Ok(version)
 }
 
 /// Enregistre les rappels (P2-T40a, D17), si la page montrait encore la version en vigueur (`seen`).
@@ -498,19 +521,28 @@ pub async fn save_reminders(
     if from == to {
         return Ok(Saved::Unchanged);
     }
-    let reminders_version: i64 = sqlx::query_scalar(
+    let reminders_version = write_reminders(&mut tx, cap.agent(), (from, to)).await?;
+    tx.commit().await?;
+    live.publish(Loaded { settings: ServiceSettings { reminders: new, ..old.settings }, reminders_version, ..old });
+    Ok(Saved::Changed)
+}
+
+async fn write_reminders(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: AgentId,
+    (from, to): ([u32; 5], [u32; 5]),
+) -> Result<i64, SaveError> {
+    let version: i64 = sqlx::query_scalar(
         "UPDATE service_settings SET reminders_version = reminders_version + 1, sla_soon_hours = ($1::int[])[1],
            article_review_days = ($1::int[])[2], answer_review_days = ($1::int[])[3], translation_late_days = ($1::int[])[4],
            notice_keep_hours = ($1::int[])[5]
          RETURNING reminders_version",
     )
     .bind(ints(&to)?)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?;
-    audit_changes(&mut tx, cap.agent(), &Reminders::FIELDS, false, &from, &to).await?;
-    tx.commit().await?;
-    live.publish(Loaded { settings: ServiceSettings { reminders: new, ..old.settings }, reminders_version, ..old });
-    Ok(Saved::Changed)
+    audit_changes(tx, agent, &Reminders::FIELDS, false, &from, &to).await?;
+    Ok(version)
 }
 
 /// Enregistre les durées de pause (P2-T40a, D17), comme `save_reminders`.
@@ -530,19 +562,28 @@ pub async fn save_pauses(
     if from == to {
         return Ok(Saved::Unchanged);
     }
-    let pauses_version: i64 = sqlx::query_scalar(
+    let pauses_version = write_pauses(&mut tx, cap.agent(), (from, to)).await?;
+    tx.commit().await?;
+    live.publish(Loaded { settings: ServiceSettings { pauses: new, ..old.settings }, pauses_version, ..old });
+    Ok(Saved::Changed)
+}
+
+async fn write_pauses(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: AgentId,
+    (from, to): ([u32; 5], [u32; 5]),
+) -> Result<i64, SaveError> {
+    let version: i64 = sqlx::query_scalar(
         "UPDATE service_settings SET pauses_version = pauses_version + 1, pause_usual_hours = ($1::int[])[1],
            pause_2_hours = ($1::int[])[2], pause_3_hours = ($1::int[])[3], pause_4_hours = ($1::int[])[4],
            pause_5_hours = ($1::int[])[5]
          RETURNING pauses_version",
     )
     .bind(ints(&to)?)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?;
-    audit_changes(&mut tx, cap.agent(), &Pauses::FIELDS, false, &from, &to).await?;
-    tx.commit().await?;
-    live.publish(Loaded { settings: ServiceSettings { pauses: new, ..old.settings }, pauses_version, ..old });
-    Ok(Saved::Changed)
+    audit_changes(tx, agent, &Pauses::FIELDS, false, &from, &to).await?;
+    Ok(version)
 }
 
 /// Signatures gardées en base (ou figées sur une ligne d'outbox) : aucune valeur, ou les trois langues.
@@ -586,6 +627,16 @@ pub async fn save_signatures(
     if old == *new {
         return Ok(Saved::Unchanged);
     }
+    write_signatures(&mut tx, cap.agent(), (&old, new)).await?;
+    tx.commit().await?;
+    Ok(Saved::Changed)
+}
+
+async fn write_signatures(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: AgentId,
+    (old, new): (&Signatures, &Signatures),
+) -> Result<(), SaveError> {
     let [fr, ar, en] = new.texts();
     sqlx::query(
         "UPDATE service_settings SET signature_version = signature_version + 1, signature_fr = $1, signature_ar = $2,
@@ -594,18 +645,17 @@ pub async fn save_signatures(
     .bind(fr)
     .bind(ar)
     .bind(en)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
     let names = ["signature_fr", "signature_ar", "signature_en"];
     for (name, (from, to)) in names.into_iter().zip(old.texts().into_iter().zip(new.texts())) {
         if from != to {
             let mut details = AuditDetails::new();
             details.insert(AuditCode::from_static("setting")?, AuditValue::Code(AuditCode::from_static(name)?))?;
-            append_change(&mut tx, cap.agent(), details).await?;
+            append_change(tx, agent, details).await?;
         }
     }
-    tx.commit().await?;
-    Ok(Saved::Changed)
+    Ok(())
 }
 
 /// Le nom de l'outil (P2-T35a) et la version de ce groupe.
@@ -633,18 +683,23 @@ pub async fn save_tool_name(
     if old == new {
         return Ok(Saved::Unchanged);
     }
+    let version = write_tool_name(&mut tx, cap.agent(), &new).await?;
+    tx.commit().await?;
+    live.publish_tool(new, version);
+    Ok(Saved::Changed)
+}
+
+async fn write_tool_name(tx: &mut Transaction<'_, Postgres>, agent: AgentId, new: &ToolName) -> Result<i64, SaveError> {
     let version: i64 = sqlx::query_scalar(
         "UPDATE service_settings SET tool_version = tool_version + 1, tool_name = $1 RETURNING tool_version",
     )
     .bind(new.chosen())
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?;
     let mut details = AuditDetails::new();
     details.insert(AuditCode::from_static("setting")?, AuditValue::Code(AuditCode::from_static("tool_name")?))?;
-    append_change(&mut tx, cap.agent(), details).await?;
-    tx.commit().await?;
-    live.publish_tool(new, version);
-    Ok(Saved::Changed)
+    append_change(tx, agent, details).await?;
+    Ok(version)
 }
 
 /// Les langues proposées (P2-T41) et la version de ce groupe.
@@ -675,20 +730,29 @@ pub async fn save_languages(
     if old == new {
         return Ok(Saved::Unchanged);
     }
+    let version = write_languages(&mut tx, cap.agent(), &new).await?;
+    tx.commit().await?;
+    live.publish_languages(new, version);
+    Ok(Saved::Changed)
+}
+
+async fn write_languages(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: AgentId,
+    new: &Languages,
+) -> Result<i64, SaveError> {
     let version: i64 = sqlx::query_scalar(
         "UPDATE service_settings SET languages_version = languages_version + 1, languages = $1, default_language = $2
          RETURNING languages_version",
     )
     .bind(new.codes())
     .bind(new.default_code())
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?;
     let mut details = AuditDetails::new();
     details.insert(AuditCode::from_static("setting")?, AuditValue::Code(AuditCode::from_static("languages")?))?;
-    append_change(&mut tx, cap.agent(), details).await?;
-    tx.commit().await?;
-    live.publish_languages(new, version);
-    Ok(Saved::Changed)
+    append_change(tx, agent, details).await?;
+    Ok(version)
 }
 
 /// Le fuseau de l'organisation (P2-T40a) et la version de ce groupe.
@@ -714,21 +778,26 @@ pub async fn save_time_zone(
     if old == *new {
         return Ok(Saved::Unchanged);
     }
+    write_time_zone(&mut tx, cap.agent(), new).await?;
+    tx.commit().await?;
+    Ok(Saved::Changed)
+}
+
+async fn write_time_zone(tx: &mut Transaction<'_, Postgres>, agent: AgentId, new: &TimeZone) -> Result<(), SaveError> {
     let known = sqlx::query(
         "UPDATE service_settings SET zone_version = zone_version + 1, time_zone = $1
          WHERE EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = $1)",
     )
     .bind(new.as_str())
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
     if known.rows_affected() == 0 {
         return Err(SaveError::Zone);
     }
     let mut details = AuditDetails::new();
     details.insert(AuditCode::from_static("setting")?, AuditValue::Code(AuditCode::from_static("time_zone")?))?;
-    append_change(&mut tx, cap.agent(), details).await?;
-    tx.commit().await?;
-    Ok(Saved::Changed)
+    append_change(tx, agent, details).await?;
+    Ok(())
 }
 
 #[derive(sqlx::FromRow)]
@@ -1121,6 +1190,17 @@ pub async fn save_session_rule(
         tx.commit().await?;
         return Ok(Saved::Unchanged);
     }
+    write_session_rule(&mut tx, cap.agent(), (old, new), now).await?;
+    tx.commit().await?;
+    Ok(Saved::Changed)
+}
+
+async fn write_session_rule(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: AgentId,
+    (old, new): (SessionRule, SessionRule),
+    now: Timestamp,
+) -> Result<(), SaveError> {
     // Une session tenue par une autre action (presque toujours sa révocation) est sautée : l'attendre pourrait bloquer les deux.
     sqlx::query(
         "WITH n AS (SELECT 'epoch'::timestamptz + $1 * interval '1 microsecond' AS at),
@@ -1129,7 +1209,7 @@ pub async fn save_session_rule(
          UPDATE sessions SET revoked_at = n.at FROM n WHERE id_hash IN (SELECT id_hash FROM ended)",
     )
     .bind(now.as_unix_micros())
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
     let to = new.values();
     sqlx::query(
@@ -1137,11 +1217,10 @@ pub async fn save_session_rule(
            signed_in_max_days = ($1::int[])[2]",
     )
     .bind(ints(&to)?)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
-    audit_changes(&mut tx, cap.agent(), &SessionRule::FIELDS, false, &old.values(), &to).await?;
-    tx.commit().await?;
-    Ok(Saved::Changed)
+    audit_changes(tx, agent, &SessionRule::FIELDS, false, &old.values(), &to).await?;
+    Ok(())
 }
 
 /// Enregistre l'association (quotidien, D17) ou la retire (`None`), si la page montrait encore la version en vigueur
@@ -1168,6 +1247,17 @@ pub async fn save_organisation(
             return Err(SaveError::Policy);
         }
     }
+    write_organisation(&mut tx, cap.agent(), new, now).await?;
+    tx.commit().await?;
+    Ok(Saved::Changed)
+}
+
+async fn write_organisation(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: AgentId,
+    new: Option<&Organisation>,
+    now: Timestamp,
+) -> Result<(), SaveError> {
     let days = new.map(|new| i32::from(new.backup_days()));
     let typed = new.map(Organisation::typed);
     let typed = typed.as_ref();
@@ -1184,13 +1274,12 @@ pub async fn save_organisation(
     .bind(days)
     .bind(typed.map(|t| t.outside_eu))
     .bind(now.as_unix_micros())
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
     let mut details = AuditDetails::new();
     details.insert(AuditCode::from_static("setting")?, AuditValue::Code(AuditCode::from_static("organisation")?))?;
-    append_change(&mut tx, cap.agent(), details).await?;
-    tx.commit().await?;
-    Ok(Saved::Changed)
+    append_change(tx, agent, details).await?;
+    Ok(())
 }
 
 /// Allume ou coupe la répartition des nouvelles demandes (quotidien, D17), avec sa ligne au journal. Le choix est le même
@@ -1237,11 +1326,20 @@ pub async fn save_bot_review(
     if from == to {
         return Ok(Saved::Unchanged);
     }
-    let days = i32::try_from(to.days()).map_err(|_| RepoError::Corrupt)?;
-    sqlx::query("UPDATE service_settings SET bot_review_days = $1").bind(days).execute(&mut *tx).await?;
-    audit_changes(&mut tx, cap.agent(), &[BOT_REVIEW], false, &[from.days()], &[to.days()]).await?;
+    write_bot_review(&mut tx, cap.agent(), (from, to)).await?;
     tx.commit().await?;
     Ok(Saved::Changed)
+}
+
+async fn write_bot_review(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: AgentId,
+    (from, to): (ReviewEvery, ReviewEvery),
+) -> Result<(), SaveError> {
+    let days = i32::try_from(to.days()).map_err(|_| RepoError::Corrupt)?;
+    sqlx::query("UPDATE service_settings SET bot_review_days = $1").bind(days).execute(&mut **tx).await?;
+    audit_changes(tx, agent, &[BOT_REVIEW], false, &[from.days()], &[to.days()]).await?;
+    Ok(())
 }
 
 /// Une ligne pour un interrupteur : son nom, son état avant et après, et le nom de ce qui change d'autre, sans valeur.

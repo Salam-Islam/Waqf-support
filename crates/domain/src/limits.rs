@@ -1161,6 +1161,10 @@ pub const GRANT_MAX_DAYS: u16 = 90;
 pub const TEAM_FORM_MAX_BYTES: usize = KIB;
 /// Formulaire de la page des réglages (P2-T8a) : onze nombres au plus.
 pub const SETTINGS_FORM_MAX_BYTES: usize = KIB;
+/// Fichier des réglages (P2-T42b), au plus : tous ses textes pleins en font moins de 16 Kio.
+pub const SETTINGS_FILE_MAX_BYTES: usize = 32 * KIB;
+/// Le même fichier dans un formulaire : un octet en prend trois (`%XX`).
+pub const SETTINGS_FILE_FORM_MAX_BYTES: usize = 3 * SETTINGS_FILE_MAX_BYTES + KIB;
 
 /// Corps du formulaire de l'association (P2-T34) : ses champs pleins, encodés, en font moins de 10 Kio.
 pub const ORGANISATION_FORM_MAX_BYTES: usize = 16 * KIB;
