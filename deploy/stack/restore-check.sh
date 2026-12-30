@@ -18,8 +18,8 @@
 #   7. supprime la base jetable, puis relève la dernière ligne d'audit en service pour les contrôles suivants.
 # Le résultat est consigné dans `restore-check.last` (`OK …` ou `ECHEC …`) ; un échec se voit dans `systemctl --failed`.
 # Limites, à connaître :
-#   - les fichiers ne sont pas dans la sauvegarde : ce sont ceux du serveur en service qui sont vérifiés, ils n'ont aucune
-#     copie (P2-T7b) ;
+#   - les fichiers ne sont pas dans la sauvegarde : ce sont ceux du serveur en service qui sont vérifiés, pas leur copie
+#     hors du serveur (offsite.sh, P2-T7b, si elle est réglée) ;
 #   - même serveur et même disque : ce contrôle ne prouve pas la reprise après la perte du serveur ;
 #   - des lignes d'audit ajoutées PUIS supprimées entre deux relevés (sauvegarde ou contrôle) ne sont pas vues ;
 #   - qui peut écrire dans le dossier des sauvegardes (utilisateur deploy ou root) peut fausser les relevés, et un
