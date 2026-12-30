@@ -302,7 +302,7 @@ async fn grant_in(
     }
     let held = held(tx, target).await?;
     let all: Vec<Extra> = rights::active_extras(&held, now).iter().chain(new.iter().map(Grant::extra)).collect();
-    Access::new(role, Extras::from_list(&all), role_rights::in_force(tx, now).await.map_err(|_| TeamError::Corrupt)?)?;
+    Access::new(role, Extras::from_list(&all), role_rights::held(tx, now).await.map_err(|_| TeamError::Corrupt)?)?;
     if new.is_empty() {
         return Ok(());
     }
@@ -548,7 +548,7 @@ async fn lock(
         Some((_, role, false)) if Role::parse(role) == Some(cap.role()) => {}
         _ => return Err(TeamError::Stale),
     }
-    let table = role_rights::in_force(tx, now).await.map_err(|_| TeamError::Corrupt)?;
+    let table = role_rights::held(tx, now).await.map_err(|_| TeamError::Corrupt)?;
     // Ses droits en plus n'y comptent pas : aucun ne donne D16, et ils ne se donnent pas en cascade (F-RBAC-4).
     let author = Access::new(cap.role(), Extras::EMPTY, table)?;
     if !author.allows(Right::ManageTeam) {

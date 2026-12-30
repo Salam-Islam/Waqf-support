@@ -144,6 +144,17 @@ pub struct RoleRules {
 
 impl RoleRules {
     pub const STARTING: Self = Self { rights: RoleRights::STARTING, wait: None };
+
+    /// Ce que `wanted` change sans rien donner : droits retirés, attente allongée.
+    fn safest(self, wanted: Self) -> Self {
+        Self { rights: self.rights.common(wanted.rights), wait: self.wait.max(wanted.wait) }
+    }
+
+    /// `wanted` donne un droit de plus, ou raccourcit l'attente.
+    #[must_use]
+    pub fn loosened_by(self, wanted: Self) -> bool {
+        self.safest(wanted) != wanted
+    }
 }
 
 /// Les règles gardées, et celles qui les remplaceront à une date déjà fixée.
@@ -178,7 +189,7 @@ impl Schedule {
             return Ok(settled);
         }
         let before = settled.current;
-        let safest = RoleRules { rights: before.rights.common(wanted.rights), wait: before.wait.max(wanted.wait) };
+        let safest = before.safest(wanted);
         match before.wait {
             Some(wait) if safest != wanted => {
                 Ok(Self { current: safest, next: Some((wanted, now.checked_add(wait.duration())?)) })

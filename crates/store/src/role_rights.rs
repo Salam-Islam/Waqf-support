@@ -12,6 +12,7 @@ use domain::role_rights::{self, ADJUSTABLE, RoleRights, RoleRules, Schedule};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
 use crate::bot::BotStoreError;
+use crate::bot_key;
 use crate::bot_live::{alert, record};
 use crate::bot_rules::{RulesError, owner_confirmed};
 use crate::conversation::RepoError;
@@ -74,7 +75,20 @@ pub async fn in_force(conn: &mut PgConnection, now: Timestamp) -> Result<RoleRig
     Ok(stored(conn).await?.schedule.settled(now).current.rights)
 }
 
-/// Demande ces règles (D20), si la page montrait encore la version en vigueur (`seen`).
+/// Le même tableau, tenu jusqu'à la fin de la transaction : un retrait en cours finit avant ce geste, ou l'attend. L'appelant tient
+/// déjà les comptes, comme [`save`].
+pub(crate) async fn held(tx: &mut PgConnection, now: Timestamp) -> Result<RoleRights, RepoError> {
+    hold(tx).await?;
+    in_force(tx, now).await
+}
+
+pub(crate) async fn hold(tx: &mut PgConnection) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT 1 FROM role_rights FOR SHARE").execute(tx).await?;
+    Ok(())
+}
+
+/// Demande ces règles (D20), si la page montrait encore la version en vigueur (`seen`). Un compte bloqué après un changement
+/// (G6) ne donne rien de plus, comme pour les protections du bot ; il peut encore retirer.
 pub async fn save(
     conn: &mut PgConnection,
     cap: &CanChangeSensitiveSettings,
@@ -86,6 +100,9 @@ pub async fn save(
     let mut tx = conn.begin().await?;
     owner_confirmed(&mut tx, cap, reauth, now).await?;
     let old = locked(&mut tx, seen).await?.settled(now);
+    if old.current.loosened_by(wanted) && bot_key::locked_until(&mut tx, cap.agent(), now).await?.is_some() {
+        return Err(RulesError::Locked);
+    }
     let new = old.ask(wanted, now).map_err(|_| BotStoreError::Corrupt)?;
     let saved = if new == old { Saved::Unchanged } else { Saved::Changed };
     if saved == Saved::Changed {

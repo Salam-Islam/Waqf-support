@@ -25,7 +25,7 @@ pub struct BotKey<'a> {
 
 /// Consomme la signature de `agent` pour `purpose`, sinon `KeyRequired` ; `KeyLocked` pendant le blocage ;
 /// `Denied` si le compte n'a plus le droit `right`, relu ici. L'appelant annule sa transaction sur une erreur : le jeton
-/// reste alors utilisable. Le compte est pris en partage avant la session : un changement de rôle, de droit ou de clé en
+/// reste alors utilisable. Le compte, puis le tableau des droits, sont pris en partage avant la session : un changement de rôle, de droit ou de clé en
 /// cours est attendu, puis vu. En lecture répétable (mise en ligne, retour), ce changement a aussi allongé le journal
 /// d'audit : l'écriture de la version s'y heurte, et tout est rejoué avec le droit du jour.
 pub(crate) async fn require(
@@ -45,6 +45,7 @@ pub(crate) async fn require(
     .fetch_optional(&mut **tx)
     .await?;
     let locked = account.ok_or(BotStoreError::Denied)?;
+    role_rights::hold(tx).await?;
     if !still_allowed(tx, agent, right, now).await? {
         return Err(BotStoreError::Denied);
     }

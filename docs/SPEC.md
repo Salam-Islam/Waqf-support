@@ -15,7 +15,7 @@ connaît encore les quatre rôles `admin`, `agent`, `kb_editor`, `viewer` et six
 « agent avec D10, D11, D13 et D14 ».
 
 **Un rôle, plus des droits en plus.** Chaque personne a **un seul rôle** parmi quatre, emboîtés : chacun peut tout ce que peut le précédent.
-Un agent de support peut recevoir jusqu'à **huit droits en plus**. Il n'existe ni rôle sur mesure, ni droit retiré à un rôle, ni double rôle :
+Un agent de support peut recevoir jusqu'à **huit droits en plus**. Il n'existe ni rôle sur mesure, ni double rôle, ni droit retiré à une seule personne :
 si une personne ne doit pas tout pouvoir, elle reçoit le rôle du dessous et les droits en plus qu'il lui faut. Partout où une règle dit
 « administrateur », un propriétaire compte aussi.
 
@@ -117,7 +117,8 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
   - **AC-RBAC-6-3** : aucune attente par défaut. Si le propriétaire en coche une (1 à 168 heures), un droit ajouté, et l'attente raccourcie ou
     décochée, attendent la durée en vigueur ; un droit retiré n'attend jamais. Une base restaurée abandonne un ajout qui attendait.
   - **AC-RBAC-6-4** : un droit décoché ferme aussi ce qui était commencé : le geste d'équipe en cours est refusé, le lien d'invitation de qui n'a plus D16
-    n'est plus acceptable.
+    n'est plus acceptable. Un compte bloqué après un changement (G6) ne donne aucun droit par le tableau ; il peut en retirer. Un agent et les comptes
+    qu'il a fait entrer, à toute profondeur, ne comptent pas comme deux personnes pour l'accord du bot.
 - Bot : tout `agent` PEUT arrêter le bot en urgence (D9) ; la relance (D12), l'import, l'export et le caviardage (D22) suivent le tableau. La
   table complète des gestes est dans BOT §10.
 - Reportés exprès (R7, à revoir après l'essai avec les deux pilotes) : rôles sur mesure, conversations réservées à une équipe ou à l'assigné,

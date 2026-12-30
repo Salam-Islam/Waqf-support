@@ -179,6 +179,65 @@ async fn ac_p2_t39_needs_the_owners_key() -> R {
     Ok(())
 }
 
+/// Compte bloqué après un changement (G6) : il ne donne aucun droit par le tableau, mais il peut encore en retirer.
+#[tokio::test]
+async fn ac_p2_t39_locked_owner_only_removes() -> R {
+    let (pool, _db) = testkit::db::shipped().await?;
+    accounts(&pool).await?;
+    sqlx::query("UPDATE service_settings SET bot_lockout_hours = 5, bot_second_person = 'risky'")
+        .execute(&pool)
+        .await?;
+    sqlx::query(
+        "UPDATE agents SET security_changed_at = to_timestamp(0) + $1 * interval '1 microsecond' WHERE id = $2::uuid",
+    )
+    .bind(NOW)
+    .bind(OWNER)
+    .execute(&pool)
+    .await?;
+    let purpose = ReauthPurpose::SensitiveSettings;
+    let start = RoleRights::STARTING;
+    let has = |right: &Right| start.agent_has(*right);
+    let mut agent: Vec<Right> = all().into_iter().filter(has).collect();
+    agent.push(Right::BulkReply);
+    let refused = save_signed(&pool, purpose, (rules(&agent, &all(), 0)?, 0), NOW + 1).await?;
+    assert!(matches!(refused, Err(RulesError::Locked)), "{refused:?}");
+    let fewer = rules(&[Right::TagCatalog], &all(), 0)?;
+    assert_eq!(save(&pool, fewer, 0, NOW + 1).await?, Saved::Changed);
+    assert_eq!(save(&pool, rules(&agent, &all(), 0)?, 1, NOW + 5 * HOUR).await?, Saved::Changed, "blocage fini");
+    Ok(())
+}
+
+/// Un geste qui relit son droit pendant qu'un propriétaire le retire attend la fin du retrait, puis est refusé.
+#[tokio::test]
+async fn ac_p2_t39_a_gesture_waits_for_a_removal_in_progress() -> R {
+    let (pool, _db) = testkit::db::shipped().await?;
+    accounts(&pool).await?;
+    set(&pool, "{manage_team,tag_catalog}", "{manage_team,tag_catalog}").await?;
+    let mut removal = pool.begin().await?;
+    sqlx::query("UPDATE role_rights SET agent_rights = '{}'").execute(&mut *removal).await?;
+    let (cap, other) = (manager(AGENT, Role::Agent)?, AgentId::parse(OTHER)?);
+    let gesture = async {
+        let mut conn = pool.acquire().await?;
+        let give = [(Extra::TagCatalog, GrantLength::FOREVER)];
+        R::Ok(team::grant(&mut conn, &cap, other, &give, at(NOW)?).await)
+    };
+    let commit = async {
+        let waiting =
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
+        for _ in 0..200 {
+            if sqlx::query_scalar::<_, i64>(waiting).fetch_one(&pool).await? > 0 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        removal.commit().await?;
+        R::Ok(())
+    };
+    let (done, ()) = tokio::try_join!(gesture, commit)?;
+    assert!(matches!(done, Err(TeamError::Stale)), "{done:?}");
+    Ok(())
+}
+
 /// La base refuse ce que le domaine refuse, et l'application ne crée ni ne supprime la ligne.
 #[tokio::test]
 async fn ac_p2_t39_base_refuses_an_impossible_table() -> R {
