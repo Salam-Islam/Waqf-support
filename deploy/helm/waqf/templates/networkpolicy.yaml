@@ -1,0 +1,27 @@
+{{- if .Values.networkPolicy.enabled }}
+# Équivalent de waqf-egress.sh : le pod ne sort que vers le courrier et le DNS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "waqf.name" . }}
+  labels: {{- include "waqf.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "waqf.selector" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports: [{ port: http, protocol: TCP }]
+      {{- with .Values.networkPolicy.from }}
+      from: {{- toYaml . | nindent 8 }}
+      {{- end }}
+  egress:
+    - ports:
+        - { port: 465, protocol: TCP }
+        - { port: 587, protocol: TCP }
+        - { port: 993, protocol: TCP }
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+    {{- with .Values.networkPolicy.extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}

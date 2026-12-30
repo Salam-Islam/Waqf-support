@@ -1,0 +1,22 @@
+{{- range $name := list "database" "files" "backups" }}
+{{- $volume := index $.Values.persistence $name }}
+{{- if not $volume.existingClaim }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "waqf.name" $ }}-{{ $name }}
+  labels: {{- include "waqf.labels" $ | nindent 4 }}
+  annotations:
+    # Les données survivent à `helm uninstall`.
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with $volume.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $volume.size }}
+{{- end }}
+{{- end }}
