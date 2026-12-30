@@ -238,7 +238,7 @@ CREATE TABLE contact_emails (
 CREATE INDEX ON contact_emails (contact_id);        -- 0032 : adresse d'un contact, lue par chaque écran (P2-T20)
 
 -- ===== Boîtes mail connectées =====
--- État : Existe (migration 0002, modifiée par 0012, 0014, 0018, 0020, 0064, 0156).
+-- État : Existe (migration 0002, modifiée par 0012, 0014, 0018, 0020, 0064, 0156, 0193).
 CREATE TABLE mailboxes (
   id            uuid PRIMARY KEY DEFAULT uuidv7(),
   address       citext NOT NULL UNIQUE,           -- ex. support@…
@@ -256,7 +256,8 @@ CREATE TABLE mailboxes (
   plus_addressing boolean NOT NULL DEFAULT false, -- la boîte accepte support+r.…@ (sinon : threading par en-têtes et sujet)
   imap_auth     text NOT NULL DEFAULT 'password' CHECK (imap_auth IN ('password','xoauth2')),  -- méthode d'authentification (EMAIL §1)
   authserv_id   text CHECK (char_length(authserv_id) BETWEEN 1 AND 255 AND authserv_id ~ '^[A-Za-z0-9.-]+$'),  -- serveur de confiance (0014) ; NULL : authentification inconnue
-  send_mode     text NOT NULL DEFAULT 'live' CHECK (send_mode IN ('live','parallel')),  -- 0064 (P2-T10a) : parallel = marche parallèle, les réponses sont retenues (EMAIL §4.6) ; changé seulement par `app mailbox-send-mode`, audité ; app_rw a le droit UPDATE sur cette seule colonne réglage
+  send_mode     text NOT NULL DEFAULT 'live' CHECK (send_mode IN ('live','parallel')),  -- 0064 (P2-T10a) : parallel = marche parallèle, les réponses sont retenues (EMAIL §4.6) ; changé seulement par `app mailbox-send-mode`, audité
+  setup_version bigint NOT NULL DEFAULT 1,         -- 0193 (P2-T38c) : version des réglages, une page périmée est refusée
   last_uid      bigint, uid_validity bigint,       -- reprise IMAP (dossier de réception)
   junk_last_uid bigint, junk_uid_validity bigint,  -- reprise IMAP (dossier des indésirables)
   -- [DB] curseur complet ou absent ; UIDVALIDITY de 1 à 2³²−1, dernier UID de 0 à 2³²−1 (RFC 9051)
@@ -264,7 +265,16 @@ CREATE TABLE mailboxes (
   CHECK ((junk_uid_validity IS NULL) = (junk_last_uid IS NULL) AND junk_uid_validity BETWEEN 1 AND 4294967295 AND junk_last_uid BETWEEN 0 AND 4294967295)
 );
 -- app_rw : INSERT sans id ni curseurs ; UPDATE des réglages et des curseurs, jamais de id ni de address ; aucun DELETE (0012).
--- Depuis 0020, app_rw n'écrit plus que les curseurs ; 0064 lui rend `send_mode` seul (commande du serveur, la règle tient au code).
+-- De 0020 à 0193, app_rw n'écrivait que les curseurs, puis `send_mode` (0064 : commande du serveur, la règle tient au code).
+-- Depuis 0193 (P2-T38c), il écrit aussi les réglages que l'écran change (`store::mailbox_setup`), jamais l'adresse, le domaine
+-- de réponse ni la méthode d'authentification.
+CREATE TABLE mailbox_servers (                     -- 0193 : les serveurs de la première utilisation de chaque secret
+  name          text PRIMARY KEY,                 -- nom du secret, même règle que secret_ref
+  imap_host     text, smtp_host text,             -- NULL : jamais servi à cet usage, et n'y servira pas ; l'un des deux au moins
+  CHECK (imap_host IS NOT NULL OR smtp_host IS NOT NULL)
+);
+-- [DB] déclencheur `mailbox_servers_pinned` : sous app_rw, un secret connu vers un autre serveur est refusé (check_violation) ;
+-- sous le propriétaire de la table (migrator), le nouveau serveur remplace l'ancien. app_rw : SELECT, INSERT seulement.
 
 -- ===== Registre de réception (P1-T2, 0013) =====
 -- Une ligne par email relevé, avant tout traitement : file durable des étapes suivantes (P1-T3…). Aucune donnée personnelle.

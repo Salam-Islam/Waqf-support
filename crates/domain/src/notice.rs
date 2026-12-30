@@ -45,6 +45,8 @@ pub enum Notice {
     AllowedLinksChanged,
     /// Le tableau des droits de chaque rôle a changé (P2-T39), aux administrateurs et propriétaires actifs.
     RoleRightsChanged,
+    /// Une boîte mail a été ajoutée ou changée à l'écran (P2-T38c).
+    MailboxChanged,
     /// Une note interne nomme l'agent (P1-T10c), à lui seul.
     Mentioned,
     /// Une demande lui est assignée par quelqu'un d'autre (P1-T10c), à lui seul.
@@ -66,7 +68,7 @@ pub enum Notice {
 }
 
 impl Notice {
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 36] = [
         Self::RoleChanged,
         Self::AdminNamed,
         Self::RightsChanged,
@@ -93,6 +95,7 @@ impl Notice {
         Self::BotRulesChanged,
         Self::AllowedLinksChanged,
         Self::RoleRightsChanged,
+        Self::MailboxChanged,
         Self::Mentioned,
         Self::Assigned,
         Self::ReplyFailed,
@@ -147,6 +150,7 @@ impl Notice {
             Self::BotRulesChanged => "bot_rules_changed",
             Self::AllowedLinksChanged => "allowed_links_changed",
             Self::RoleRightsChanged => "role_rights_changed",
+            Self::MailboxChanged => "mailbox_changed",
             Self::Mentioned => "conversation_mentioned",
             Self::Assigned => "conversation_assigned",
             Self::ReplyFailed => "conversation_reply_failed",
@@ -189,6 +193,8 @@ pub enum Link {
     AllowedLinks,
     /// Les mises à jour, dans les réglages (`/admin/updates`).
     Updates,
+    /// Les boîtes mail (`/admin/mailboxes`).
+    Mailboxes,
 }
 
 impl Notice {
@@ -204,6 +210,7 @@ impl Notice {
             (Self::BotRulesChanged, _) => Link::BotRules,
             (Self::AllowedLinksChanged, _) => Link::AllowedLinks,
             (Self::UpdateWaiting | Self::SecurityUpdateWaiting, _) => Link::Updates,
+            (Self::MailboxChanged, _) => Link::Mailboxes,
             (Self::AccountDisabled, Reader::Concerned) => Link::None,
             (
                 Self::Login
@@ -357,6 +364,7 @@ mod tests {
         assert_eq!(Notice::BotRulesChanged.link(Reader::Team), Link::BotRules);
         assert_eq!(Notice::AllowedLinksChanged.link(Reader::Team), Link::AllowedLinks);
         assert_eq!(Notice::UpdateWaiting.link(Reader::Team), Link::Updates);
+        assert_eq!(Notice::MailboxChanged.link(Reader::Team), Link::Mailboxes);
         assert_eq!(Notice::BotLoadRefused.link(Reader::Concerned), Link::Tool);
     }
 

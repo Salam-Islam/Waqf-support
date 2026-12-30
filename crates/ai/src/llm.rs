@@ -31,6 +31,9 @@ pub enum LlmError {
     /// Statut 3xx ou 4xx : adresse, clé, nom du modèle, ou requête plus longue que son contexte.
     #[error("requête refusée par le serveur du modèle : réglages ou taille à revoir")]
     Rejected,
+    /// Le relais refuse ce nom (ADR 0031) : à autoriser sur le serveur.
+    #[error("service absent de la liste du relais")]
+    NotOnRelayList,
     #[error("échange avec le modèle interrompu")]
     Interrupted,
     #[error("délai dépassé")]

@@ -2,6 +2,7 @@
 
 pub mod ack;
 pub mod ai_run;
+pub mod ai_service;
 pub mod antivirus;
 pub mod article;
 pub mod article_feedback;
@@ -37,6 +38,7 @@ pub mod languages;
 pub mod limits;
 pub mod locale;
 pub mod mailbox;
+pub mod mailbox_setup;
 pub mod mention;
 pub mod note;
 pub mod notice;

@@ -270,20 +270,73 @@ pub async fn run<S, B, P>(
     }
 }
 
-/// Relève toutes les boîtes activées jusqu'à l'arrêt (P1-T1d), une tâche par boîte. Base injoignable : nouvel essai
+/// Relève toutes les boîtes activées jusqu'à l'arrêt (P1-T1d), une tâche par boîte. Leurs réglages sont relus toutes les
+/// `MAILBOX_RELOAD_INTERVAL` (P2-T38c) : ajoutée, changée ou arrêtée à l'écran, une boîte est prise en compte sans redémarrer. Base injoignable : nouvel essai
 /// après une attente bornée. Chaque secret est revérifié juste avant le lancement : un secret refusé est journalisé par
 /// son seul nom et sa boîte est réessayée toutes les `INGEST_MAX_BACKOFF`, sans gêner les autres (si aucune boîte n'a pu
 /// être relevée : `Exit::Failed`, la surveillance relance tout). Boîtes incohérentes, trop nombreuses ou
 /// en XOAUTH2, ou dossier des blobs absent : aucune relève, une erreur au journal, et `Exit::Failed` (la surveillance
-/// réessaiera). Aucune boîte activée : `Exit::Disabled`.
+/// réessaiera). Aucune boîte activée : on attend la première.
 pub async fn ingest_all<S, B, P>(
     pool: &PgPool,
     blobs: Option<B>,
     credentials: Option<&Path>,
     connect: impl Fn(&MailboxConfig, SecretRef) -> Result<S, SourceError>,
     missing: &Arc<Verdict>,
-    mut pause: P,
+    pause: P,
 ) -> Exit
+where
+    S: InboundMailSource + Send + 'static,
+    B: BlobStore + Clone + Send + Sync + 'static,
+    P: Pause + Clone + Send + 'static,
+{
+    ingest_reloading(pool, blobs, credentials, connect, missing, pause, limits::MAILBOX_RELOAD_INTERVAL).await
+}
+
+/// [`ingest_all`], avec un autre délai de relecture des réglages (tests).
+pub async fn ingest_reloading<S, B, P>(
+    pool: &PgPool,
+    blobs: Option<B>,
+    credentials: Option<&Path>,
+    connect: impl Fn(&MailboxConfig, SecretRef) -> Result<S, SourceError>,
+    missing: &Arc<Verdict>,
+    mut pause: P,
+    reload: Duration,
+) -> Exit
+where
+    S: InboundMailSource + Send + 'static,
+    B: BlobStore + Clone + Send + Sync + 'static,
+    P: Pause + Clone + Send + 'static,
+{
+    loop {
+        if let Some(exit) = ingest_unchanged(pool, &blobs, credentials, &connect, missing, &mut pause, reload).await {
+            return exit;
+        }
+        tracing::info!("réglages des boîtes mail changés : relève reprise avec les nouveaux");
+    }
+}
+
+/// Rend la main quand les boîtes en service, ou leurs réglages, ne sont plus `list`. Attend sans battre : une relève muette
+/// reste vue. Une base muette ou des boîtes illisibles ne changent rien à la relève en cours.
+async fn changed(pool: &PgPool, list: &[MailboxConfig], reload: Duration) {
+    loop {
+        tokio::time::sleep(reload).await;
+        if mailboxes::enabled(pool).await.is_ok_and(|now| now != list) {
+            return;
+        }
+    }
+}
+
+/// La relève des boîtes d'aujourd'hui ; `None` : leurs réglages ont changé, tout est à reprendre.
+async fn ingest_unchanged<S, B, P>(
+    pool: &PgPool,
+    blobs: &Option<B>,
+    credentials: Option<&Path>,
+    connect: &impl Fn(&MailboxConfig, SecretRef) -> Result<S, SourceError>,
+    missing: &Arc<Verdict>,
+    pause: &mut P,
+    reload: Duration,
+) -> Option<Exit>
 where
     S: InboundMailSource + Send + 'static,
     B: BlobStore + Clone + Send + Sync + 'static,
@@ -293,25 +346,27 @@ where
     let mut backoff = Backoff { next_failure: limits::INGEST_MIN_POLL_INTERVAL };
     let list = loop {
         match mailboxes::enabled(pool).await {
-            Ok(list) => break list,
+            Ok(list) if !list.is_empty() => break list,
+            Ok(_) => {
+                if !pause.pause(reload).await {
+                    return Some(Exit::Stopped);
+                }
+            }
             Err(error @ MailboxError::Database { .. }) => {
                 tracing::warn!(%error, "boîtes mail illisibles, nouvel essai");
                 if !pause.pause(backoff.after(false)).await {
-                    return Exit::Stopped;
+                    return Some(Exit::Stopped);
                 }
             }
             Err(error) => {
                 tracing::error!(%error, "boîtes mail refusées : aucune relève");
-                return Exit::Failed;
+                return Some(Exit::Failed);
             }
         }
     };
-    if list.is_empty() {
-        return Exit::Disabled;
-    }
     let Some(blobs) = blobs else {
         tracing::error!("blob_dir absent ou refusé : aucune relève");
-        return Exit::Failed;
+        return Some(Exit::Failed);
     };
     let open = |mailbox: &MailboxConfig| {
         let dir = credentials.ok_or(SourceError::SecretUnavailable)?;
@@ -320,7 +375,8 @@ where
     };
     let mut tasks = JoinSet::new();
     // Boîtes pas encore relevées : toutes, puis celles au secret refusé, réessayées à intervalle fixe.
-    let (mut waiting, mut retrying) = (list, false);
+    let (mut waiting, mut retrying) = (list.clone(), false);
+    let mut changed = std::pin::pin!(changed(pool, &list, reload));
     loop {
         let mut refused = Vec::new();
         for mailbox in waiting {
@@ -343,7 +399,7 @@ where
         }
         if tasks.is_empty() {
             // Toutes les boîtes ont été refusées (déjà journalisé) : ce n'est pas un arrêt, la surveillance réessaiera.
-            return Exit::Failed;
+            return Some(Exit::Failed);
         }
         (waiting, retrying) = (refused, true);
         // Une relève ne rend la main qu'à l'arrêt : les autres finissent alors leur cycle. Si l'une meurt (panique), on rend
@@ -354,10 +410,15 @@ where
                     Some(Ok(())) => waiting.clear(),
                     Some(Err(_)) => {
                         tracing::error!("relève d'une boîte interrompue (panique)");
-                        return Exit::Failed;
+                        return Some(Exit::Failed);
                     }
-                    None => return Exit::Stopped,
+                    None => return Some(Exit::Stopped),
                 },
+                () = &mut changed => {
+                    // Un email à moitié relevé n'est pas inscrit : la reprise le relit depuis son curseur.
+                    tasks.shutdown().await;
+                    return None;
+                }
                 again = pause.pause(limits::INGEST_MAX_BACKOFF), if !waiting.is_empty() => {
                     if again {
                         break;

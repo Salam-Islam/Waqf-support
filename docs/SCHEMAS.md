@@ -127,6 +127,7 @@ flowchart TD
   render --> domain
   testkit --> domain
   ai --> domain
+  relay --> domain
   kb --> domain
   store --> kb
   sim --> store
@@ -144,6 +145,7 @@ flowchart TD
 | `render` | Décoder puis réencoder en PNG une image ou la première page d'un PDF, avec sa vignette JPEG ; second binaire de l'image | fichiers du dossier d'échange |
 | `app` | Binaire : configuration, démarrage, tâches, arrêt propre ; commandes `migrate`, `import-all`, `bootstrap-admin`, `owner-add`, `owner-remove`, `agent-reset`, `mailbox-send-mode`, `contact-export`, `articles-import`, `responses-import`, `bot-first-version`, `audit-check`, `audit-file`, `images-retry`, `update-due`, `update-seen` | tout |
 | `ai` | Port du modèle d'IA (format compatible OpenAI, ADR 0018), masquage, budget, sommaire des fiches et choix par le modèle (ADR 0029, P6-T2b1), assemblage du contexte (sources entre marqueurs, P6-T2a), contrat de sortie et vérifications (P6-T5a), faux modèle, adaptateur HTTP | réseau (vers le modèle de `[ai]`, un service de la pile, par la tâche `brouillons_ia`) |
+| `relay` | Relais de sortie vers les services d'IA (ADR 0031, P6-T11c) : proxy `CONNECT` à liste fermée, sans secret ni déchiffrement ; troisième programme, pas encore dans l'image | réseau |
 | `testkit` | Horloge et aléa de test, règles du dépôt vérifiées par des tests | aucun |
 | `kb` | Fichier d'échange du bot (`bot_format`, JSON canonique) ; rendu d'un article en HTML sûr (`article_html`), ses sections pour l'IA (`article_sections`, P6-T2b2) | aucun |
 | `sim` | Simulation (P2-T1, de développement seulement, jamais dans `app`) : trait `Repo` (le seul du dépôt) et `MemoryRepo`, qui passe la même batterie de contrat que `PgRepo` (`sim/tests/contract.rs`) ; simulateur à graine `sim::world` (P2-T1b, `just sim SEED=…`) ; rejeu du vrai code de `store` et `jobs` sur PostgreSQL, comparé au modèle (P2-T1c1, `just sim-pg`), et croisé avec un second processus (P2-T1c2) | aucun |
@@ -641,6 +643,7 @@ erDiagram
 ```mermaid
 erDiagram
   mailboxes ||--o{ conversations : "reçoit"
+  mailbox_servers ||--o{ mailboxes : "tient les serveurs de son secret"
   mailboxes ||--o{ inbound_emails : "relève"
   inbound_emails ||--o| inbound_outcomes : "issue"
   inbound_emails ||--o| inbound_queue : "attend son traitement"
@@ -664,6 +667,12 @@ erDiagram
     boolean enabled
     text send_mode
     bigint last_uid
+    bigint setup_version
+  }
+  mailbox_servers {
+    text name PK
+    text imap_host
+    text smtp_host
   }
   inbound_emails {
     uuid id PK

@@ -69,28 +69,23 @@ async fn ac_p1_t9c_sent_folder_checks() -> sqlx::Result<()> {
     Ok(())
 }
 
-/// Audit du 7 déc. (S3) : l'application web ne peut ni créer une boîte ni changer où elle se connecte, avec quel
-/// secret, ni à qui elle fait confiance pour l'authentification : sinon un web compromis redirige le mot de passe
-/// de la boîte vers son serveur. Elle n'écrit que les curseurs de relève.
+/// Audit du 7 déc. (S3) : un web compromis ne redirige pas le mot de passe d'une boîte vers son serveur. Depuis P2-T38c, l'écran
+/// règle les boîtes : la base refuse seulement un secret connu vers un autre serveur, et ce que l'écran ne règle pas.
 #[tokio::test]
-async fn ac_p1_t1_mailbox_config_not_writable_by_app_rw() -> sqlx::Result<()> {
+async fn ac_p1_t1_mailbox_password_not_redirected_by_app_rw() -> sqlx::Result<()> {
     let (pool, _db) = testkit::db::fresh().await?;
     sqlx::query(INSERT).bind("support@example.org").bind("mailbox-support.imap").execute(&pool).await?;
     let mut conn = pool.acquire().await?;
     let denied = Some(INSUFFICIENT_PRIVILEGE.to_string());
-    let forbidden: [&'static str; 11] = [
+    let elsewhere = [
         "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref) VALUES ('b@example.org', 'example.org', 'evil.example.net', 993, 'evil.example.net', 465, 'mailbox-support.imap')",
         "UPDATE mailboxes SET imap_host = 'evil.example.net'",
         "UPDATE mailboxes SET smtp_host = 'evil.example.net'",
-        "UPDATE mailboxes SET imap_port = 143",
-        "UPDATE mailboxes SET secret_ref = 'mailbox-other'",
-        "UPDATE mailboxes SET authserv_id = 'mx.example.net'",
-        "UPDATE mailboxes SET sent_folder = 'Sent'",
-        "UPDATE mailboxes SET enabled = false",
-        "UPDATE mailboxes SET reply_domain = 'example.net'",
-        "UPDATE mailboxes SET imap_auth = 'xoauth2'",
-        "UPDATE mailboxes SET sent_copy = 'append'",
     ];
+    for sql in elsewhere {
+        assert_eq!(as_role(&mut conn, "app_rw", sql).await?, Some(CHECK_VIOLATION.to_string()), "{sql}");
+    }
+    let forbidden = ["UPDATE mailboxes SET reply_domain = 'example.net'", "UPDATE mailboxes SET imap_auth = 'xoauth2'"];
     for sql in forbidden {
         assert_eq!(as_role(&mut conn, "app_rw", sql).await?, denied, "{sql}");
     }
@@ -131,8 +126,8 @@ async fn ac_p1_t1_mailbox_cursor_checks() -> sqlx::Result<()> {
     Ok(())
 }
 
-/// `app_rw` avance les curseurs de relève et lit les boîtes, rien d'autre (0020) : ni création, ni réglage, ni
-/// identifiant, ni adresse, ni suppression.
+/// `app_rw` avance les curseurs de relève, et règle une boîte pour l'écran (0193) sans lier son secret à un autre serveur ; ni
+/// identifiant, ni adresse, ni curseur à la création, ni suppression.
 #[tokio::test]
 async fn ac_p1_t1_mailbox_app_rw_privileges() -> sqlx::Result<()> {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -141,15 +136,15 @@ async fn ac_p1_t1_mailbox_app_rw_privileges() -> sqlx::Result<()> {
     let allowed = [
         "UPDATE mailboxes SET uid_validity = 1, last_uid = 10, junk_uid_validity = 2, junk_last_uid = 0",
         "SELECT * FROM mailboxes",
+        "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+         VALUES ('c@example.org', 'example.org', 'imap', 993, 'smtp', 465, 'mailbox-c')",
+        "UPDATE mailboxes SET enabled = false, junk_folder = 'Junk'",
     ];
     for sql in allowed {
         assert_eq!(as_role(&mut conn, "app_rw", sql).await?, None, "app_rw : {sql}");
     }
     let denied = Some(INSUFFICIENT_PRIVILEGE.to_string());
     for sql in [
-        "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
-         VALUES ('c@example.org', 'example.org', 'imap', 993, 'smtp', 465, 'mailbox-c')",
-        "UPDATE mailboxes SET enabled = false, junk_folder = 'Junk', secret_ref = 'mailbox-support.imap2'",
         "UPDATE mailboxes SET address = 'other@example.org'",
         "UPDATE mailboxes SET id = uuidv7()",
         "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, last_uid, uid_validity)
@@ -245,10 +240,9 @@ async fn ac_p2_t38_send_login_is_whole_or_absent() -> sqlx::Result<()> {
         assert_eq!(sqlstate(set.execute(&pool).await)?, expected, "{user:?} {secret:?}");
     }
     let mut conn = pool.acquire().await?;
-    for sql in ["UPDATE mailboxes SET smtp_user = 'voleur'", "UPDATE mailboxes SET smtp_secret_ref = 'mailbox-support'"]
-    {
-        let denied = Some(INSUFFICIENT_PRIVILEGE.to_string());
-        assert_eq!(as_role(&mut conn, "app_rw", sql).await?, denied, "{sql}");
+    // L'application règle l'envoi (0193), dans les mêmes règles.
+    for sql in ["UPDATE mailboxes SET smtp_user = 'voleur'", "UPDATE mailboxes SET smtp_secret_ref = 'mailbox-send'"] {
+        assert_eq!(as_role(&mut conn, "app_rw", sql).await?, Some(CHECK_VIOLATION.to_string()), "{sql}");
     }
     Ok(())
 }

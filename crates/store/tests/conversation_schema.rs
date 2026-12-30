@@ -161,7 +161,9 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 88] = [
+    let more_objects: [(&str, &str, &str); 89] = [
+        // Le premier serveur de chaque secret (P2-T38c, 0193) : ajouté, jamais changé ni supprimé.
+        ("app_rw", "mailbox_servers", "INSERT SELECT"),
         // Centre d'aide (P4-T1b, 0096) : rien ne se supprime, une version publiée s'ajoute et ne se modifie jamais.
         ("app_rw", "kb_collections", "INSERT SELECT"),
         ("app_rw", "bulletins", "INSERT SELECT"),
@@ -313,7 +315,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         first_responded_at previous_conversation_id merged_into bulletin_id version updated_at";
     // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
-    let columns: [(&str, &str, &str, String); 61] = [
+    let columns: [(&str, &str, &str, String); 62] = [
         // Un jeton de suivi (P3-T1c, 0104) ne se modifie que pour être révoqué.
         ("app_rw", "tracking_tokens", "UPDATE", "revoked_at".to_string()),
         // Titres et ordre d'une collection (P4-T1c, 0099) : son adresse est fixe.
@@ -412,6 +414,13 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "canary_probes", "UPDATE", "seen_at inbound_id".to_string()),
         ("app_rw", "canary_probes", "INSERT", "mailbox_id token_hash sent_at".to_string()),
         ("app_rw", "audit_anchors", "INSERT", "seq hash sent_at".to_string()),
+        // Une boîte ajoutée à l'écran (P2-T38c) : jamais son curseur ni son mode d'envoi.
+        (
+            "app_rw",
+            "mailboxes",
+            "INSERT",
+            "address authserv_id enabled imap_host imap_port junk_folder plus_addressing reply_domain secret_ref sent_copy sent_folder smtp_host smtp_port smtp_secret_ref smtp_user".to_string(),
+        ),
         // Rapports : les heures des sondes, sans l'empreinte du jeton.
         ("app_ro", "canary_probes", "SELECT", "id mailbox_id sent_at seen_at".to_string()),
         // Rapports (P1-T5b) : issues et catégories, sans adresse, sujet ni Message-ID.
@@ -440,7 +449,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
             "app_rw",
             "mailboxes",
             "UPDATE",
-            "last_uid uid_validity junk_last_uid junk_uid_validity send_mode".to_string(),
+            "authserv_id enabled imap_host imap_port junk_folder junk_last_uid junk_uid_validity last_uid plus_addressing secret_ref send_mode sent_copy sent_folder setup_version smtp_host smtp_port smtp_secret_ref smtp_user uid_validity".to_string(),
         ),
         ("app_ro", "conversations", "SELECT", reportable.to_string()),
         // Chiffres (P2-T6c, 0136) : le titre d'une réponse type, écrit par l'équipe ; jamais son texte.

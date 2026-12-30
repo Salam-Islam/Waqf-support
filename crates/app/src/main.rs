@@ -707,7 +707,9 @@ async fn saved_form(pool: &sqlx::PgPool) -> Option<bool> {
 
 async fn check_mailboxes_at_startup(pool: &sqlx::PgPool, config: &Config) -> Result<()> {
     let (from, found) = (form_ack_from(config)?, store::mailboxes::enabled(pool).await);
+    // Formulaire du serveur éteint : sa boîte peut être hors service (P2-T38c), elle n'a pas d'accusé à envoyer.
     if let Ok(mailboxes) = &found
+        && config.widget_enabled
         && saved_form(pool).await.is_none()
     {
         check_form_ack_from(from.as_ref(), mailboxes).context("démarrage refusé")?;
@@ -1214,16 +1216,17 @@ type Drafter = jobs::ai_drafts::Drafter<ai::openai::OpenAiCompatible>;
 
 /// Le modèle de `[ai]`, refusé au démarrage s'il n'est pas local.
 fn drafter(config: &Config, pool: &sqlx::PgPool) -> Result<Option<Arc<Drafter>>> {
-    use ai::openai::{Endpoint, OpenAiCompatible, Thinking};
+    use ai::openai::{Dialect, Endpoint, OpenAiCompatible, Reach};
     let Some(AiConfig { url, model }) = &config.ai else { return Ok(None) };
     let endpoint = Endpoint::parse(url).context("[ai] url")?;
     let profile = ai::profile::Profile::local();
     let client =
-        OpenAiCompatible::new(&profile, endpoint, model, None, Thinking::ChatTemplateKwargs).context("[ai]")?;
+        OpenAiCompatible::new(&profile, endpoint, model, None, Reach::Direct, Dialect::LLAMA_CPP).context("[ai]")?;
     let nonce = || ai::context::Nonce::draw(&mut web::secret_rng());
     let allowed = allowed_links(config)?;
     Ok(Some(Arc::new(Drafter {
         pool: pool.clone(),
+        profile,
         client,
         model: model.clone(),
         allowed,
@@ -2684,6 +2687,19 @@ mod tests {
         Ok(())
     }
 
+    /// P2-T38c : le formulaire du serveur éteint, sa boîte mise hors service à l'écran n'empêche pas de redémarrer.
+    #[tokio::test]
+    async fn ac_p2_t38_closed_form_needs_no_mailbox() -> anyhow::Result<()> {
+        let staging = include_str!("../../../deploy/stack/config.toml");
+        let acks = "send_replies = true\nauto_ack = true\nform_ack_from = \"support@example.org\"";
+        let (pool, _db) = testkit::db::fresh().await.map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        for (lines, starts) in [(acks.to_owned(), true), (format!("{acks}\nwidget_enabled = true"), false)] {
+            let config = parse_config(&format!("{lines}\n{staging}"))?.0;
+            assert_eq!(check_mailboxes_at_startup(&pool, &config).await.is_ok(), starts, "{lines}");
+        }
+        Ok(())
+    }
+
     /// P2-T37b : absent, l'écran décide ; `false`, il ne peut pas allumer ; `true` sans les secrets refuse le démarrage.
     #[test]
     fn ac_p2_t37_server_says_what_the_screen_may_send() -> anyhow::Result<()> {
@@ -3931,6 +3947,22 @@ mod tests {
         ] {
             assert!(parse_config(bad).is_err(), "{bad}");
         }
+    }
+
+    /// P6-T11a : la section `[ai]` d'avant donne le même modèle local, avec les mêmes tailles.
+    #[tokio::test]
+    async fn ac_p6_t11_old_ai_section_unchanged() -> anyhow::Result<()> {
+        use ai::openai::Dialect;
+        let dev = include_str!("../../../deploy/dev/config.toml");
+        let pool = sqlx::PgPool::connect_lazy("postgres://127.0.0.1/rien")?;
+        let old = format!("{dev}\n[ai]\nurl = \"http://llm:8080/v1\"\nmodel = \"modele-essai\"\n");
+        let known = crate::drafter(&parse_config(&old)?.0, &pool)?.ok_or_else(|| anyhow::anyhow!("modèle local"))?;
+        assert_eq!((known.model.as_str(), &known.profile), ("modele-essai", &ai::profile::Profile::local()));
+        let client = format!("{:?}", known.client);
+        for kept in [r#"host: "llm", port: 8080, path: "/v1""#, "reach: Direct", &format!("{:?}", Dialect::LLAMA_CPP)] {
+            assert!(client.contains(kept), "{kept} : {client}");
+        }
+        Ok(())
     }
 
     /// P6-T5b2b : sans `[ai]`, aucun modèle ; avec, seulement un modèle de la machine ou de la pile.

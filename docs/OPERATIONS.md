@@ -144,8 +144,9 @@ La pile (`deploy/stack/compose.yaml`, P0-T9b2) :
   Le mot de passe d'une boîte mail est un fichier `mailbox-…` du même dossier (`mailbox-support`, par exemple), mêmes droits : une boîte ne peut
   désigner que ces fichiers, jamais un secret du serveur (P1-T1a). Une boîte dont le secret est refusé n'est pas relevée ; il est réessayé
   toutes les 5 minutes, sans redémarrer app, et les autres boîtes continuent. Une boîte ajoutée ou activée est relevée elle aussi au redémarrage d'app.
-  La configuration d'une boîte (serveurs, secret, `authserv_id`, dossiers, activation) se règle avec le rôle `migrator` (propriétaire du schéma), jamais avec celui de l'application (migration 0020) :
-  un web compromis ne peut ni créer une boîte ni rediriger sa connexion. L'interface d'administration (P2-T8a) accordera de nouveau ces droits, colonne par colonne.
+  La configuration d'une boîte (serveurs, secret, `authserv_id`, dossiers, activation) se règle avec le rôle `migrator` (propriétaire du schéma). Depuis la migration 0190 (P2-T38c),
+  l'application peut aussi l'écrire, pour l'écran à venir, mais la base refuse qu'elle lie un secret déjà utilisé à un autre serveur : un web compromis ne reçoit pas son mot de passe. Avec `migrator`, le nouveau serveur remplace l'ancien.
+  Un changement est pris en compte par la relève en 30 secondes, sans redémarrer.
   Mise en service d'une boîte : régler `authserv_id` (l'identifiant en tête de l'`Authentication-Results` écrit par le fournisseur), puis envoyer un email
   qui contient un `Authentication-Results` forgé portant cet identifiant et `dmarc=pass` : le fournisseur doit le supprimer, ou le laisser sous le sien.
   Sinon, ne pas régler `authserv_id` (tout reste « inconnu »). Attention : sans `authserv_id`, toute réponse rattachée par ses en-têtes ou son sujet affiche le bandeau

@@ -34,12 +34,16 @@ const NAMES_MAX: usize = 12;
 /// Cases de deux colonnes, délai coché, sa durée et la version lue : le reste de l'adresse n'est pas lu.
 const FIELDS_MAX: usize = 2 * ADJUSTABLE.len() + 3;
 
-/// Les lignes du tableau, rangées par sujet comme on y travaille.
-const GROUPS: [(&str, &[Right]); 4] = [
-    ("roles-group-requests", &[Right::SharedMacros, Right::TagCatalog, Right::BulkReply, Right::Reception]),
-    ("roles-group-bot", &[Right::EditBot, Right::PublishBot, Right::ResumeBot, Right::AdministerBot]),
-    ("roles-group-help", &[Right::EditHelpCenter, Right::PublishHelpCenter]),
-    ("roles-group-team", &[Right::Settings, Right::PersonData, Right::ManageTeam, Right::AuditLog]),
+/// Les lignes du tableau, rangées par sujet comme on y travaille : titre, icône (celle de la navigation), droits.
+const GROUPS: [(&str, &str, &[Right]); 4] = [
+    (
+        "roles-group-requests",
+        "view-unassigned",
+        &[Right::SharedMacros, Right::TagCatalog, Right::BulkReply, Right::Reception],
+    ),
+    ("roles-group-bot", "bot", &[Right::EditBot, Right::PublishBot, Right::ResumeBot, Right::AdministerBot]),
+    ("roles-group-help", "help", &[Right::EditHelpCenter, Right::PublishHelpCenter]),
+    ("roles-group-team", "team", &[Right::Settings, Right::PersonData, Right::ManageTeam, Right::AuditLog]),
 ];
 
 /// La saisie d'un formulaire, telle quelle : noms cochés par colonne, et la durée si l'attente est cochée.
@@ -171,7 +175,7 @@ struct Page<'a> {
     notice: Option<(String, bool)>,
     /// Après un enregistrement : l'adresse qui remet comme avant.
     undo: Option<String>,
-    groups: Vec<(&'static str, Vec<Line>)>,
+    groups: Vec<(&'static str, &'static str, Vec<Line>)>,
     people: [People; 2],
     alone: bool,
     /// Une saisie en cours : le tableau est ouvert, même pour une personne seule.
@@ -304,7 +308,8 @@ async fn show(
                 ],
             }
         };
-        let groups = GROUPS.map(|(title, rights)| (title, rights.iter().copied().map(line).collect())).into();
+        let groups =
+            GROUPS.map(|(title, icon, rights)| (title, icon, rights.iter().copied().map(line).collect())).into();
         let waiting = schedule.next.map(|(_, at)| Waiting {
             labels: given(&tr, current.rights, asked.rights),
             wait: (current.wait != asked.wait).then(|| {

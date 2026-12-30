@@ -48,15 +48,17 @@
 {% if alone %}<details{% if open %} open{% endif %}><summary>{{ tr.msg("roles-alone-see") }}</summary>{% endif %}
 <form id="droits" class="droits-form" action="/admin/role-rights/confirm" method="get" data-needs='{{ tr.with("roles-auto-needs", "%") }}' data-depends='{{ tr.with("roles-auto-depends", "%") }}' data-admin='{{ tr.msg("roles-auto-admin") }}' data-agent='{{ tr.msg("roles-auto-agent") }}'>
 <input type="hidden" name="version" value="{{ version }}">
+<div class="droits-colonnes">
+<div>
 <table class="droits">
 <caption class="visually-hidden">{{ tr.msg("roles-title") }}</caption>
 <thead><tr><th scope="col">{{ tr.msg("roles-right") }}</th>
 {%- for (key, people) in ["roles-agent", "roles-admin"].iter().zip(people) %}<th scope="col">{{ tr.msg(key) }} <small>{{ tr.with("roles-people", people.count()) }}</small></th>{% endfor %}</tr></thead>
-{%- for (title, lines) in groups %}
+{%- for (title, icon, lines) in groups %}
 <tbody>
-<tr><th scope="rowgroup" colspan="3">{{ tr.msg(title) }}</th></tr>
+<tr><th scope="rowgroup" colspan="3"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ icon }}"/></svg>{{ tr.msg(title) }}</th></tr>
 {%- if loop.first %}
-<tr><th scope="row">{{ tr.msg("roles-right-always") }}</th><td class="toujours">{{ tr.msg("roles-always") }}</td><td class="toujours">{{ tr.msg("roles-always") }}</td></tr>
+<tr><th scope="row">{{ tr.msg("roles-right-always") }}</th><td class="toujours"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#check"/></svg>{{ tr.msg("roles-always") }}</td><td class="toujours"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#check"/></svg>{{ tr.msg("roles-always") }}</td></tr>
 {%- endif %}
 {%- for line in lines %}
 <tr><th scope="row">{{ line.label }}{% if line.key %} <small><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#lock"/></svg>{{ tr.msg("roles-key") }}</small>{% endif %}</th>
@@ -74,7 +76,8 @@
 <p class="droits-heures"><label>{{ tr.msg("roles-wait-hours") }} <input type="number" name="hours" min="{{ bounds.0 }}" max="{{ bounds.1 }}" inputmode="numeric" value="{{ hours }}" data-was="{{ stored_hours }}"></label></p>
 <p class="hint" id="droits-delai-aide">{{ tr.msg("roles-wait-help") }}</p>
 </fieldset>
-<section>
+</div>
+<section class="droits-fixe">
 <h2>{{ tr.msg("roles-fixed") }}</h2>
 <dl class="droits-fixes">
 {%- for fixed in ["owner", "viewer", "stop", "self"] %}
@@ -82,6 +85,7 @@
 {%- endfor %}
 </dl>
 </section>
+</div>
 <p class="visually-hidden" role="status" id="droits-annonce"></p>
 <div class="droits-barre" id="droits-barre">
 <p><b id="droits-compte" data-text='{{ tr.msg("roles-count") }}'></b> <span id="droits-note"></span></p>

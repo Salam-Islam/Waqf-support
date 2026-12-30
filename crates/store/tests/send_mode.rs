@@ -293,16 +293,20 @@ async fn ac_p2_t10_held_row_is_stopped_without_sending() -> R<()> {
     Ok(())
 }
 
-/// Le rôle de l'application ne change, d'une boîte, que son mode d'envoi (en plus des curseurs de relève) : ni ses
-/// serveurs ni son secret (migration 0020).
+/// Le rôle de l'application change le mode d'envoi, ni l'adresse d'une boîte ni sa façon de se connecter. Depuis P2-T38c il
+/// écrit aussi les serveurs, mais la base garde chaque secret à ses premiers : il ne peut l'envoyer ailleurs.
 #[tokio::test]
 async fn ac_p2_t10_app_role_changes_only_the_send_mode() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     let mut conn = pool.acquire().await?;
     assert_eq!(common::as_role(&mut conn, "app_rw", "UPDATE mailboxes SET send_mode = 'parallel'").await?, None);
+    for sql in ["UPDATE mailboxes SET address = 'autre@example.net'", "UPDATE mailboxes SET imap_auth = 'xoauth2'"] {
+        let state = common::as_role(&mut conn, "app_rw", sql).await?;
+        assert_eq!(state.as_deref(), Some(common::INSUFFICIENT_PRIVILEGE), "{sql}");
+    }
     let state = common::as_role(&mut conn, "app_rw", "UPDATE mailboxes SET smtp_host = 'evil.example.net'").await?;
-    assert_eq!(state.as_deref(), Some(common::INSUFFICIENT_PRIVILEGE));
+    assert_eq!(state.as_deref(), Some(common::CHECK_VIOLATION));
     let state = common::as_role(&mut conn, "app_rw", "UPDATE mailboxes SET send_mode = 'off'").await?;
     assert_eq!(state.as_deref(), Some(common::CHECK_VIOLATION));
     Ok(())

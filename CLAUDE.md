@@ -16,7 +16,7 @@ Le propriétaire n'est pas développeur (expert en sécurité) : chaque tâche f
 ## Stack (figée par ADR)
 Rust stable, édition 2024, workspace ; axum, tokio, sqlx (PostgreSQL 18), askama, htmx 4 (flux SSE `/events`).
 Navigateur : JavaScript simple et court, servi tel quel (ni TypeScript, ni construction, ni paquet npm ; ADR 0024). Formulaire du site : page rendue par Rust dans un cadre (iframe), ouverte par un petit script.
-Crates : `domain` (pur, sans I/O) · `mail` · `store` · `authn` (connexion, sessions) · `web` · `jobs` (tâches de fond) · `render` (copie sûre des images, processus isolé) · `ai` (port du modèle et masquage ; éteinte par défaut) · `app` (binaire) · `testkit` · `kb` (fichier d'échange du bot, rendu des articles) · `sim` (simulation déterministe : `MemoryRepo`, simulateur à graine).
+Crates : `domain` (pur, sans I/O) · `mail` · `store` · `authn` (connexion, sessions) · `web` · `jobs` (tâches de fond) · `render` (copie sûre des images, processus isolé) · `ai` (port du modèle et masquage ; éteinte par défaut) · `relay` (sortie vers les services d'IA, liste fermée) · `app` (binaire) · `testkit` · `kb` (fichier d'échange du bot, rendu des articles) · `sim` (simulation déterministe : `MemoryRepo`, simulateur à graine).
 
 ## Commandes (`just`)
 - `just check` : fmt + clippy `-D warnings` + nextest sur un vrai PostgreSQL (chaque requête SQL est exécutée par un test ; pas de `query!` : les requêtes SQL ne sont pas vérifiées à la compilation) + cargo-deny. **Vert avant de déclarer fini.**
