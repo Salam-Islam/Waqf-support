@@ -4,9 +4,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use domain::authz::CanSeeBot;
+use domain::authz::{CanFollowBot, CanSeeBot};
 use domain::bot::count::{Batch, Event, Subjects};
 use domain::bot::figures::{Begun, Count, Origin, Release, Week, entries, numbered_as_draft, same_numbering};
+use domain::bot::graph::walk;
 use domain::bot::graph::{BlockId, FlowId, Graph};
 use domain::report::Period;
 use domain::{Locale, Timestamp, limits};
@@ -122,26 +123,7 @@ pub async fn figures(
     period: &Period,
     of: Of,
 ) -> Result<Read, RepoError> {
-    let mut rows: Vec<ReleaseRow> = sqlx::query_as(
-        "SELECT number, origin, content_digest, (extract(epoch FROM created_at) * 1000000)::bigint
-         FROM bot_versions ORDER BY number DESC LIMIT $1",
-    )
-    .bind(limits::BOT_FIGURES_VERSIONS_MAX)
-    .fetch_all(&mut *conn)
-    .await?;
-    rows.reverse();
-    let releases = rows.into_iter().map(release).collect::<Result<Vec<_>, _>>()?;
-    let imports: Vec<i64> = sqlx::query_scalar(
-        "SELECT (extract(epoch FROM at) * 1000000)::bigint FROM audit.audit_log WHERE action = 'bot.imported' ORDER BY seq",
-    )
-    .fetch_all(journal)
-    .await?;
-    let imports = imports.into_iter().map(instant).collect::<Result<Vec<_>, _>>()?;
-    let versions = match of {
-        Of::Online => same_numbering(&releases, &imports),
-        Of::Draft(now) => numbered_as_draft(&releases, &imports, now),
-    };
-    let versions: Vec<i64> = versions.into_iter().collect();
+    let (versions, online) = numbered(conn, journal, of).await?;
     let counts: Vec<(i32, i64, String, i64, bool)> = sqlx::query_as(
         "SELECT (day - (('epoch'::timestamptz + $1 * interval '1 microsecond') AT TIME ZONE 'UTC')::date) / 7 AS week, block, event, sum(count)::bigint, bool_or(count >= $4) FROM bot_stats_daily
          WHERE day >= (('epoch'::timestamptz + $1 * interval '1 microsecond') AT TIME ZONE 'UTC')::date
@@ -177,8 +159,102 @@ pub async fn figures(
         weeks,
         requests: requests.into_iter().map(|(id, n)| Ok((block(id)?, whole(n)?))).collect::<Result<_, RepoError>>()?,
         flows,
-        renumbered: versions.is_empty() && !releases.is_empty(),
+        renumbered: versions.is_empty() && online,
     })
+}
+
+/// Les versions qui numérotent leurs blocs comme `of`, et `true` si le bot a déjà été en ligne.
+async fn numbered(conn: &mut PgConnection, journal: &mut PgConnection, of: Of) -> Result<(Vec<i64>, bool), RepoError> {
+    let mut rows: Vec<ReleaseRow> = sqlx::query_as(
+        "SELECT number, origin, content_digest, (extract(epoch FROM created_at) * 1000000)::bigint
+         FROM bot_versions ORDER BY number DESC LIMIT $1",
+    )
+    .bind(limits::BOT_FIGURES_VERSIONS_MAX)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.reverse();
+    let releases = rows.into_iter().map(release).collect::<Result<Vec<_>, _>>()?;
+    let imports: Vec<i64> = sqlx::query_scalar(
+        "SELECT (extract(epoch FROM at) * 1000000)::bigint FROM audit.audit_log WHERE action = 'bot.imported' ORDER BY seq",
+    )
+    .fetch_all(journal)
+    .await?;
+    let imports = imports.into_iter().map(instant).collect::<Result<Vec<_>, _>>()?;
+    let versions = match of {
+        Of::Online => same_numbering(&releases, &imports),
+        Of::Draft(now) => numbered_as_draft(&releases, &imports, now),
+    };
+    Ok((versions.into_iter().collect(), !releases.is_empty()))
+}
+
+/// Des demandes qui ont quitté le bot au même endroit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Handed {
+    pub origin: walk::Origin,
+    /// Le bot leur a posé une étiquette en route.
+    pub filed: bool,
+    pub count: u64,
+    /// Les `BOT_GAP_REQUESTS_MAX` dernières, la plus récente d'abord ; celles d'une personne effacée après les autres, sans texte.
+    pub latest: Vec<Request>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Request {
+    pub number: i64,
+    /// Jour UTC, `AAAA-MM-JJ`.
+    pub day: String,
+    /// Début de son premier message, tel qu'en base.
+    pub said: String,
+}
+
+/// Origine, classée, combien, puis une demande : numéro, jour, début du message.
+type HandedRow = (String, bool, i64, i64, String, String);
+
+/// Les demandes venues du bot en ligne entre ces deux instants (le second exclu), indésirables mises à part, par endroit quitté
+/// (P6-T8) : celui qui en a le plus d'abord. Montre des messages : réservé à qui suit le bot (D8), qui lit déjà les demandes (D1).
+/// `journal` : comme [`figures`].
+pub async fn handed(
+    conn: &mut PgConnection,
+    journal: &mut PgConnection,
+    _cap: &CanFollowBot,
+    (since, until): (Timestamp, Timestamp),
+) -> Result<Vec<Handed>, RepoError> {
+    let (versions, _) = numbered(conn, journal, Of::Online).await?;
+    let rows: Vec<HandedRow> = sqlx::query_as(
+        "WITH left_bot AS (
+           SELECT c.id, c.number, c.created_at, c.bot_from, p.erased_at IS NOT NULL AS erased,
+                  EXISTS (SELECT 1 FROM conversation_events e
+                          WHERE e.conversation_id = c.id AND e.type = 'Tagged' AND e.actor_kind = 'system') AS filed
+           FROM conversations c JOIN contacts p ON p.id = c.contact_id
+           WHERE c.created_at >= 'epoch'::timestamptz + $1 * interval '1 microsecond'
+             AND c.created_at < 'epoch'::timestamptz + $2 * interval '1 microsecond'
+             AND c.bot_version = ANY($3) AND c.status <> 'spam'),
+         ranked AS (
+           SELECT *, count(*) OVER (PARTITION BY bot_from, filed) AS total,
+                  row_number() OVER (PARTITION BY bot_from, filed ORDER BY erased, created_at DESC, id DESC) AS rank
+           FROM left_bot)
+         SELECT r.bot_from, r.filed, r.total, r.number, to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD'),
+                coalesce((SELECT left(m.body_text, $5) FROM messages m
+                          WHERE m.conversation_id = r.id AND m.kind = 'inbound' AND NOT r.erased ORDER BY m.created_at, m.id LIMIT 1), '')
+         FROM ranked r WHERE r.rank <= $4 ORDER BY r.total DESC, r.bot_from, r.filed, r.rank",
+    )
+    .bind(since.as_unix_micros())
+    .bind(until.as_unix_micros())
+    .bind(&versions)
+    .bind(i64::from(limits::BOT_GAP_REQUESTS_MAX))
+    .bind(i32::from(limits::INBOX_PREVIEW_CHARS))
+    .fetch_all(conn)
+    .await?;
+    let mut handed: Vec<Handed> = Vec::new();
+    for (from, filed, count, number, day, said) in rows {
+        let origin = walk::Origin::parse(&from).ok_or(RepoError::Corrupt)?;
+        let request = Request { number, day, said };
+        match handed.last_mut().filter(|last| last.origin == origin && last.filed == filed) {
+            Some(last) => last.latest.push(request),
+            None => handed.push(Handed { origin, filed, count: whole(count)?, latest: vec![request] }),
+        }
+    }
+    Ok(handed)
 }
 
 /// Visites commencées chaque semaine, écrites dans `weeks`, et dans chaque parcours : celles du premier écran, qui change d'une version

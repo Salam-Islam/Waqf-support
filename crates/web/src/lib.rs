@@ -64,6 +64,7 @@ mod bot_subs;
 mod bot_switch;
 mod bot_take_back;
 mod bot_todo;
+mod bot_uncovered;
 mod bot_who;
 mod bulletin_reply;
 mod bulletins_page;
@@ -692,6 +693,7 @@ fn build(
         .route("/bot/choices", get(bot_choices::page))
         .route("/bot/figures", get(bot_figures::page))
         .route("/bot/figures/csv", get(bot_figures::export))
+        .route("/bot/uncovered", get(bot_uncovered::page))
         .route("/bot/history", get(bot_history::list))
         .route("/bot/history/{number}", get(bot_history::version))
         .route("/bot/history/{number}/back", get(bot_back::page))

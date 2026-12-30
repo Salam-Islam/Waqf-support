@@ -227,9 +227,10 @@ fn ac_p1_t4_display_name_impersonation_two_part_suffix() {
     assert!(imitates("Serveur interne", "interne"));
 }
 
-/// Contrôle hebdomadaire du 30 déc. 2026 (P2-T2b) : chaque lettre sosie vaut la lettre qu'elle imite en minuscule, et sa
-/// majuscule est repliée de même. Une seule lettre oubliée suffirait à un nom affiché trompeur pour passer. Codes et non dessins : à l'écran, la
-/// sosie et la vraie lettre se confondent.
+/// Contrôle hebdomadaire du 30 déc. 2026 (P2-T2b) : chaque lettre sosie vaut la lettre qu'elle imite, majuscule comprise
+/// (sauf Nu grec, dont la majuscule imite « n » : `ac_p1_t4_display_name_accents_and_styles_folded`). Une seule lettre
+/// oubliée suffirait à un nom affiché trompeur pour passer. Codes et non dessins : à l'écran, la sosie et la vraie lettre
+/// se confondent.
 #[test]
 fn ac_p2_t2b_every_lookalike_letter_is_caught() {
     let lookalikes = [
@@ -249,7 +250,6 @@ fn ac_p2_t2b_every_lookalike_letter_is_caught() {
         ('t', "\u{442}\u{3c4}"),
         ('d', "\u{501}"),
         ('g', "\u{261}"),
-        ('v', "\u{3bd}"),
     ];
     for (real, fakes) in lookalikes {
         // La lettre est au milieu du nom protégé : sans elle, il ne se reconnaît plus.
@@ -263,6 +263,8 @@ fn ac_p2_t2b_every_lookalike_letter_is_caught() {
             );
         }
     }
+    let v = ["wqvwq.org".to_owned()];
+    assert!(domain::auth::impersonates(Some("wq\u{3bd}wq"), Some("example.net"), &v), "Nu grec minuscule");
     let protected = ["wqtwq.org".to_owned()];
     assert!(!domain::auth::impersonates(Some("Support wqkwq"), Some("example.net"), &protected), "une autre lettre");
 }
@@ -326,4 +328,49 @@ fn ac_p2_t2b_first_dmarc_result_wins() -> TestResult {
     let value = "mx.example.org; dmarc=fail header.from=example.org; dmarc=pass header.from=example.net";
     assert_eq!(summary(&parse_trusted(&[value], &trusted()?)), "spf=- dkim=- dmarc=fail arc=- from=example.org");
     Ok(())
+}
+
+/// P1-T4c : un nom affiché avec accents, en pleine chasse, en lettres mathématiques ou en majuscules sosies se lit comme
+/// le nom protégé. « Mosquée » est l'écriture naturelle de `mosquee` : l'oublier laissait passer l'imitation la plus simple.
+#[test]
+fn ac_p1_t4_display_name_accents_and_styles_folded() {
+    let protected = ["mosquee.org".to_owned()];
+    let imitates =
+        |name: &str, protected: &[String]| domain::auth::impersonates(Some(name), Some("example.net"), protected);
+    for name in [
+        "Support Mosquée",
+        "SUPPORT MOSQUÉE",
+        "Support Mosque\u{301}e",                                   // accent en caractère séparé
+        "M\u{f6}squee",                                             // tréma
+        "\u{ff2d}\u{ff4f}\u{ff53}\u{ff51}\u{ff55}\u{ff45}\u{ff45}", // pleine chasse
+        "\u{1d40c}\u{1d428}\u{1d42c}\u{1d42a}\u{1d42e}\u{1d41e}\u{1d41e}", // gras mathématique
+        "\u{39c}osquee",                                            // Mu grec majuscule
+        "m\u{f8}squee",                                             // o barré
+    ] {
+        assert!(imitates(name, &protected), "{}", name.escape_unicode());
+    }
+    // Majuscules qui ressemblent à une autre lettre que leur minuscule, puis lettres sans décomposition et autres sosies.
+    for (real, fakes) in [
+        ('m', "\u{39c}"),
+        ('n', "\u{39d}"),
+        ('b', "\u{392}\u{412}"),
+        ('h', "\u{397}\u{41d}"),
+        ('z', "\u{396}"),
+        ('i', "\u{131}"),
+        ('l', "\u{142}\u{141}"),
+        ('o', "\u{f8}\u{d8}"),
+        ('a', "\u{251}\u{2c6d}"),
+        ('d', "\u{111}\u{110}"),
+        ('q', "\u{51b}\u{51a}"),
+        ('h', "\u{4bb}\u{4ba}"),
+        ('w', "\u{51d}\u{51c}"),
+    ] {
+        for fake in fakes.chars() {
+            let name = format!("xx{fake}xx");
+            assert!(imitates(&name, &[format!("xx{real}xx.org")]), "{} imite « {real} »", fake.escape_unicode());
+        }
+    }
+    for name in ["Marquée", "Mosqué", "مسجد", "Édith Moreau"] {
+        assert!(!imitates(name, &protected), "{name}");
+    }
 }

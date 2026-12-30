@@ -1,7 +1,7 @@
 //! P5-T4c2 : d'où vient, dans le bot, la demande d'un visiteur (F-BOT-4, BOT §9). Textes inventés.
 
 use domain::bot::graph::Filing;
-use domain::bot::graph::trail::{Path, Trail, VersionMark, last_read, replay, way};
+use domain::bot::graph::trail::{Path, Trail, VersionMark, last_read, replay, tagged, way};
 use domain::bot::graph::walk::{At, Origin, Screen, Tap};
 use domain::bot::graph::{
     AnswerKind, AnswerName, Block, BlockId, BlockKind, Button, Flow, FlowId, FlowKind, Graph, Skip,
@@ -139,6 +139,35 @@ fn ac_p5_t5_last_text_read_before_the_form() {
     assert_eq!(last_read(&told, Origin::Block(at(1, 4, None))), Some(b(2)));
     let silent = direct(vec![(1, BlockKind::Start { next: Some(b(3)) }), (3, mark(4)), (4, BlockKind::Team)]);
     assert_eq!(last_read(&silent, Origin::Block(at(1, 4, None))), None);
+}
+
+/// P6-T8 : une étiquette posée au début ou après un bouton se voit sur le chemin ; une priorité n'en est pas une.
+#[test]
+fn ac_p6_t8_tag_found_on_the_way() {
+    let mark = |set, next| BlockKind::Mark { set, next: Some(b(next)) };
+    let tag = || Filing::Tag(TagId::parse("0190a8f0-0000-7000-8000-000000000003").unwrap());
+    let direct = |blocks| Graph::new(vec![flow(1, FlowKind::Default, blocks)]).unwrap();
+    let home = |first| {
+        direct(vec![
+            (1, BlockKind::Start { next: Some(b(first)) }),
+            (
+                2,
+                BlockKind::Buttons {
+                    text: say("Quoi ?"), buttons: vec![tap("Reçu", Some(3)), tap("Urgent", Some(5))]
+                },
+            ),
+            (3, mark(tag(), 4)),
+            (4, BlockKind::Team),
+            (5, mark(Filing::Priority(Priority::High), 6)),
+            (6, BlockKind::Team),
+            (7, mark(tag(), 2)),
+        ])
+    };
+    let found = |graph: &Graph| [4, 6, 9].map(|block| tagged(graph, Origin::Block(at(1, block, None))));
+    assert_eq!(found(&home(2)), [true, false, false]);
+    assert_eq!(found(&home(7)), [true, true, false]);
+    // Classé, puis resté sur un écran : la question suivante n'y change rien.
+    assert!(tagged(&home(7), Origin::DontKnow(at(1, 2, None))) && !tagged(&home(2), Origin::DontKnow(at(1, 2, None))));
 }
 
 /// Une seule écriture par origine ; tout le reste est inconnu.

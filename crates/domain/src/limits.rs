@@ -1087,6 +1087,9 @@ pub const BOT_WATCH_MAX: usize = 5;
 /// Les chiffres sur le dessin et dans la liste des parcours (P5-T8b5) : au-delà, la page se montre sans eux.
 pub const BOT_FIGURES_WAIT: Duration = Duration::from_secs(2);
 pub const BOT_WATCH_PERCENT_MIN: u64 = 20;
+/// Sujets que le bot ne couvre pas (P6-T8) : endroits montrés au plus, et dernières demandes citées pour chacun.
+pub const BOT_GAPS_MAX: usize = 20;
+pub const BOT_GAP_REQUESTS_MAX: u8 = 3;
 /// Suites d'un écran tracées dans le schéma des chiffres du bot, les plus visitées d'abord ; celles du premier écran le sont toutes.
 pub const BOT_FIGURES_NEXT_MAX: usize = 3;
 /// Versions relues, les plus récentes, pour savoir lesquelles numérotent leurs blocs comme celle en ligne.

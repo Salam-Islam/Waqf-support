@@ -383,6 +383,7 @@ fn ac_p4_t2c_feedback_limits_match_brief() {
     assert_eq!((limits::BOT_REPORTS_OPEN_PER_AUTHOR, limits::BOT_REPORT_FORM_MAX_BYTES), (50, 8 * 1_024));
     assert_eq!(limits::BOT_REPORT_ANSWER_SHOWN, hour * 24 * 30);
     assert_eq!((limits::BOT_EVENTS_MAX, limits::BOT_EVENTS_MAX_BYTES), (20, 4_096)); // P5-T8a, BOT §11
+    assert_eq!((limits::BOT_GAPS_MAX, limits::BOT_GAP_REQUESTS_MAX), (20, 3)); // P6-T8
     assert_eq!((limits::BOT_EVENTS_PER_IP, limits::BOT_EVENTS_PER_NETWORK), (60, 600));
     assert_eq!((limits::BOT_COUNT_DAY_MAX, limits::BOT_COUNTED_VERSIONS_MAX), (5_000, 64));
     assert_eq!(limits::BOT_COUNTS_AT_ONCE, 1);
