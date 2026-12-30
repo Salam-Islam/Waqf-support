@@ -158,7 +158,7 @@ fn french(notice: Notice) -> Lines {
         ),
         Notice::MailboxChanged => same(
             "Boîte mail ajoutée ou modifiée",
-            "Une boîte mail de l'outil a été ajoutée ou modifiée : serveurs, dossiers, ou mise en service. Vérifiez-la : si ce n'est pas un propriétaire que vous connaissez, prévenez l'équipe et mettez la boîte hors service.",
+            "Une boîte mail de l'outil a été ajoutée ou modifiée : serveurs, dossiers, ou mise en service. Vérifiez-la : si ce n'est pas un propriétaire que vous connaissez, prévenez l'équipe, mettez la boîte hors service et éteignez l'envoi des emails.",
         ),
         Notice::Mentioned => {
             same("Mention dans la demande {n}", "Un collègue vous a nommé dans une note interne de la demande {n}.")
@@ -258,7 +258,7 @@ fn arabic(notice: Notice) -> Lines {
         ),
         Notice::MailboxChanged => same(
             "إضافة صندوق بريد أو تعديله",
-            "أُضيف صندوق بريد إلى الأداة أو عُدّل: الخوادم أو المجلدات أو التشغيل. يُرجى التحقق منه: إن لم يفعل ذلك مالك تعرفه، فأبلغ الفريق وأوقف الصندوق.",
+            "أُضيف صندوق بريد إلى الأداة أو عُدّل: الخوادم أو المجلدات أو التشغيل. يُرجى التحقق منه: إن لم يفعل ذلك مالك تعرفه، فأبلغ الفريق وأوقف الصندوق وإرسال البريد.",
         ),
         Notice::Mentioned => same("إشارة إليك في الطلب {n}", "أشار إليك أحد الزملاء في ملاحظة داخلية على الطلب {n}."),
         Notice::Assigned => same("طلب مُسند إليك: {n}", "أُسند إليك الطلب {n}."),
@@ -377,7 +377,7 @@ fn english(notice: Notice) -> Lines {
         ),
         Notice::MailboxChanged => same(
             "Mailbox added or changed",
-            "A mailbox of the tool was added or changed: servers, folders, or whether it is in use. Check it: if this was not done by an owner you know, tell the team and turn the mailbox off.",
+            "A mailbox of the tool was added or changed: servers, folders, or whether it is in use. Check it: if this was not done by an owner you know, tell the team, take the mailbox out of use and turn outgoing email off.",
         ),
         Notice::Mentioned => {
             same("Mentioned in request {n}", "A teammate mentioned you in an internal note on request {n}.")

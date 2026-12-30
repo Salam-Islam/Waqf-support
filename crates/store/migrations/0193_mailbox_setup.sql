@@ -15,10 +15,10 @@ GRANT SELECT, INSERT ON public.mailbox_servers TO app_rw;
 
 -- Les boîtes déjà réglées : la plus ancienne décide pour son secret.
 INSERT INTO public.mailbox_servers (name, imap_host, smtp_host)
-SELECT DISTINCT ON (secret_ref) secret_ref, imap_host, CASE WHEN smtp_secret_ref IS NULL THEN smtp_host END
+SELECT DISTINCT ON (secret_ref) secret_ref, lower(imap_host), CASE WHEN smtp_secret_ref IS NULL THEN lower(smtp_host) END
 FROM public.mailboxes ORDER BY secret_ref, id;
 INSERT INTO public.mailbox_servers (name, smtp_host)
-SELECT DISTINCT ON (smtp_secret_ref) smtp_secret_ref, smtp_host
+SELECT DISTINCT ON (smtp_secret_ref) smtp_secret_ref, lower(smtp_host)
 FROM public.mailboxes WHERE smtp_secret_ref IS NOT NULL ORDER BY smtp_secret_ref, id
 ON CONFLICT (name) DO NOTHING;
 
@@ -31,10 +31,16 @@ DECLARE
   server boolean := pg_has_role((SELECT relowner FROM pg_class WHERE oid = TG_RELID), 'USAGE');
   used   record;
 BEGIN
+  -- Rien ne change de ce côté : la boîte garde ses serveurs, même si son secret est tenu à d'autres (deux boîtes d'avant la 0193
+  -- qui partagent un secret). Elle doit pouvoir être mise hors service.
+  IF TG_OP = 'UPDATE' AND (NEW.secret_ref, NEW.smtp_secret_ref, lower(NEW.imap_host), lower(NEW.smtp_host))
+     IS NOT DISTINCT FROM (OLD.secret_ref, OLD.smtp_secret_ref, lower(OLD.imap_host), lower(OLD.smtp_host)) THEN
+    RETURN NEW;
+  END IF;
   FOR used IN
-    SELECT NEW.secret_ref AS name, NEW.imap_host, CASE WHEN own THEN NEW.smtp_host END AS smtp_host
+    SELECT NEW.secret_ref AS name, lower(NEW.imap_host) AS imap_host, CASE WHEN own THEN lower(NEW.smtp_host) END AS smtp_host
     UNION ALL
-    SELECT NEW.smtp_secret_ref, NULL, NEW.smtp_host WHERE NOT own
+    SELECT NEW.smtp_secret_ref, NULL, lower(NEW.smtp_host) WHERE NOT own
   LOOP
     IF server THEN
       INSERT INTO public.mailbox_servers (name, imap_host, smtp_host) VALUES (used.name, used.imap_host, used.smtp_host)

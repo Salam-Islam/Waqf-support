@@ -707,7 +707,9 @@ async fn saved_form(pool: &sqlx::PgPool) -> Option<bool> {
 
 async fn check_mailboxes_at_startup(pool: &sqlx::PgPool, config: &Config) -> Result<()> {
     let (from, found) = (form_ack_from(config)?, store::mailboxes::enabled(pool).await);
+    // Formulaire du serveur éteint : sa boîte peut être hors service (P2-T38c), elle n'a pas d'accusé à envoyer.
     if let Ok(mailboxes) = &found
+        && config.widget_enabled
         && saved_form(pool).await.is_none()
     {
         check_form_ack_from(from.as_ref(), mailboxes).context("démarrage refusé")?;
@@ -2681,6 +2683,19 @@ mod tests {
         .execute(&pool)
         .await?;
         assert!(check_privacy_at_startup(&pool, &off).await.is_err());
+        Ok(())
+    }
+
+    /// P2-T38c : le formulaire du serveur éteint, sa boîte mise hors service à l'écran n'empêche pas de redémarrer.
+    #[tokio::test]
+    async fn ac_p2_t38_closed_form_needs_no_mailbox() -> anyhow::Result<()> {
+        let staging = include_str!("../../../deploy/stack/config.toml");
+        let acks = "send_replies = true\nauto_ack = true\nform_ack_from = \"support@example.org\"";
+        let (pool, _db) = testkit::db::fresh().await.map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        for (lines, starts) in [(acks.to_owned(), true), (format!("{acks}\nwidget_enabled = true"), false)] {
+            let config = parse_config(&format!("{lines}\n{staging}"))?.0;
+            assert_eq!(check_mailboxes_at_startup(&pool, &config).await.is_ok(), starts, "{lines}");
+        }
         Ok(())
     }
 

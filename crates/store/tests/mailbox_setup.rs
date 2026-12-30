@@ -55,6 +55,18 @@ async fn signed(pool: &PgPool, purpose: ReauthPurpose) -> R<PgConnection> {
     Ok(conn)
 }
 
+/// `check`, lancé avant l'enregistrement, annonce exactement les refus qui ne tiennent ni à la clé ni à la version.
+fn agree<T>(ahead: &Result<(), SetupError>, done: &Result<T, SetupError>) {
+    let told = |error: Option<&SetupError>| match error {
+        Some(SetupError::Rules(_) | SetupError::Unknown) | None => None,
+        Some(error) => Some(error.to_string()),
+    };
+    assert!(!matches!(ahead, Err(SetupError::Rules(_))), "{ahead:?}");
+    if !matches!(done, Err(SetupError::Rules(_))) {
+        assert_eq!(told(ahead.as_ref().err()), told(done.as_ref().err()));
+    }
+}
+
 async fn add_for(
     pool: &PgPool,
     purpose: ReauthPurpose,
@@ -67,7 +79,10 @@ async fn add_for(
     let cap = can_change_sensitive_settings(&testkit::active_principal(AgentId::parse(OWNER)?, Role::Owner)?)?;
     let (address, new, now) = (EmailAddress::parse(address)?, read(new)?, Timestamp::from_unix_micros(NOW)?);
     let reauth = SettingsReauth { session: &session, token: &token };
-    Ok(mailbox_setup::add(&mut conn, &cap, reauth, (&address, &new), now).await)
+    let ahead = mailbox_setup::check(&mut conn, None, (&address, &new)).await;
+    let done = mailbox_setup::add(&mut conn, &cap, reauth, (&address, &new), now).await;
+    agree(&ahead, &done);
+    Ok(done)
 }
 
 async fn add(pool: &PgPool, address: &str, new: &Typed) -> R<Result<MailboxId, SetupError>> {
@@ -86,7 +101,12 @@ async fn change_for(
     let cap = can_change_sensitive_settings(&testkit::active_principal(AgentId::parse(OWNER)?, Role::Owner)?)?;
     let reauth = SettingsReauth { session: &session, token: &token };
     let now = Timestamp::from_unix_micros(NOW)?;
-    Ok(mailbox_setup::change(&mut conn, &cap, reauth, (id, &read(new)?), seen, now).await)
+    let (address, new) = (mailbox_setup::list(&mut conn, Some(id)).await?.pop().map(|b| b.address), read(new)?);
+    let address = address.unwrap_or_else(|| "absente@example.org".into());
+    let ahead = mailbox_setup::check(&mut conn, Some(id), (&EmailAddress::parse(&address)?, &new)).await;
+    let done = mailbox_setup::change(&mut conn, &cap, reauth, (id, &new), seen, now).await;
+    agree(&ahead, &done);
+    Ok(done)
 }
 
 async fn change(pool: &PgPool, id: MailboxId, new: &Typed, seen: i64) -> R<Result<Saved, SetupError>> {
@@ -231,6 +251,82 @@ async fn ac_p2_t38_password_never_reaches_another_server() -> R {
         .execute(&pool)
         .await?;
     assert_eq!(change(&pool, id, &Typed { junk_folder: "Junk".into(), ..smtp }, 3).await??, Saved::Changed);
+    Ok(())
+}
+
+/// Deux boîtes d'avant la migration partagent un secret avec des serveurs différents, écrits en majuscules : chacune se met
+/// hors service et garde ses serveurs, aucune ne prend ceux d'un autre.
+#[tokio::test]
+async fn ac_p2_t38_older_mailboxes_still_changed() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    accounts(&pool).await?;
+    sqlx::query(
+        "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+         VALUES ('a@example.org', 'example.org', 'IMAP.example.org', 993, 'SMTP.example.org', 465, 'mailbox-support'),
+                ('b@example.org', 'example.org', 'IMAP.example.net', 993, 'SMTP.example.net', 465, 'mailbox-support')",
+    )
+    .execute(&pool)
+    .await?;
+    for (found, host) in boxes(&pool).await?.into_iter().zip(["example.org", "example.net"]) {
+        let off = Typed { enabled: false, ..typed(host, "mailbox-support") };
+        assert_eq!(change(&pool, found.id, &off, 1).await??, Saved::Changed, "{host}");
+        let other = Typed { smtp_host: "smtp.example.com".into(), ..off };
+        assert!(matches!(change(&pool, found.id, &other, 2).await?, Err(SetupError::OtherServer)), "{host}");
+    }
+    let hosts: Vec<_> = boxes(&pool).await?.into_iter().map(|b| b.settings.imap_host).collect();
+    assert_eq!(hosts, ["imap.example.org", "imap.example.net"]);
+    // En XOAUTH2, réglée en SQL seulement : la mettre en service arrêterait toutes les autres.
+    sqlx::query("UPDATE mailboxes SET imap_auth = 'xoauth2' WHERE address = 'b@example.org'").execute(&pool).await?;
+    assert_eq!(boxes(&pool).await?.len(), 1);
+    Ok(())
+}
+
+/// Une boîte qui a déjà reçu ne change ni de serveur de réception ni de dossier des indésirables à l'écran : des emails du
+/// nouvel endroit pourraient porter des numéros déjà lus. Le reste se change.
+#[tokio::test]
+async fn ac_p2_t38_place_already_read_kept() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    accounts(&pool).await?;
+    let mine = typed("example.org", "mailbox-support");
+    let id = add(&pool, "support@example.org", &mine).await??;
+    let moved = Typed { imap_host: "imap.example.net".into(), secret: "mailbox-neuf".into(), ..mine.clone() };
+    let junk = Typed { junk_folder: "Spam".into(), ..mine.clone() };
+    let seen = |sql: &'static str| sqlx::query(sql).execute(&pool);
+    seen("UPDATE mailboxes SET uid_validity = 1, last_uid = 5").await?;
+    assert!(matches!(change(&pool, id, &moved, 1).await?, Err(SetupError::Received)));
+    assert_eq!(change(&pool, id, &junk, 1).await??, Saved::Changed, "indésirables jamais lus");
+    seen("UPDATE mailboxes SET uid_validity = NULL, last_uid = NULL, junk_uid_validity = 1, junk_last_uid = 5").await?;
+    for wrong in [
+        &mine,
+        &Typed { junk_folder: "Junk".into(), ..mine.clone() },
+        &Typed { junk_folder: "Spam".into(), ..moved.clone() },
+    ] {
+        assert!(matches!(change(&pool, id, wrong, 2).await?, Err(SetupError::Received)), "{wrong:?}");
+    }
+    assert_eq!(change(&pool, id, &Typed { smtp_port: "587".into(), ..junk }, 2).await??, Saved::Changed);
+    Ok(())
+}
+
+/// Deux enregistrements en même temps, deux serveurs pour le même secret neuf : un seul passe.
+#[tokio::test]
+async fn ac_p2_t38_one_first_server_even_at_once() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let insert = |host: &'static str| {
+        let pool = pool.clone();
+        async move {
+            let mut conn = pool.acquire().await?.detach();
+            sqlx::query("SET ROLE app_rw").execute(&mut conn).await?;
+            sqlx::query(
+                "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+                 VALUES ($1 || '@example.org', 'example.org', $1 || '.example.org', 993, 'smtp.example.org', 465, 'mailbox-neuf')",
+            )
+            .bind(host)
+            .execute(&mut conn)
+            .await
+        }
+    };
+    let (one, two) = tokio::join!(insert("un"), insert("deux"));
+    assert_eq!([one.is_ok(), two.is_ok()].iter().filter(|ok| **ok).count(), 1, "{one:?} {two:?}");
     Ok(())
 }
 

@@ -28,6 +28,10 @@ pub enum SetupError {
     /// Le formulaire de contact ouvert répond par cette boîte : elle ne s'arrête pas avant lui.
     #[error("boîte du formulaire de contact ouvert")]
     FormUses,
+    /// Elle a déjà reçu des emails : ceux d'un autre serveur ou dossier pourraient porter les mêmes numéros (UID), et ne
+    /// seraient jamais lus. Le changement se fait sur le serveur, après contrôle (OPERATIONS §2).
+    #[error("boîte déjà relevée à un autre endroit")]
+    Received,
     #[error("trop de boîtes en service")]
     TooMany,
     #[error("boîte inconnue")]
@@ -108,19 +112,64 @@ impl TryFrom<Row> for Mailbox {
     }
 }
 
-/// Toutes les boîtes, en service ou non, par adresse ; celle de `only` s'il est donné.
+/// Toutes les boîtes, en service ou non, par adresse ; celle de `only` s'il est donné. Pas celles en XOAUTH2, réglées en SQL : la
+/// relève ne sait pas les lire, une seule en service arrêterait les autres.
 pub async fn list(db: impl PgExecutor<'_>, only: Option<MailboxId>) -> Result<Vec<Mailbox>, BotStoreError> {
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT id::text, address::text, imap_host, smtp_host, smtp_port, secret_ref, smtp_user, smtp_secret_ref, junk_folder,
                 sent_folder, authserv_id, sent_copy = 'server' AS server_copies, plus_addressing, enabled,
                 send_mode <> 'live' AS held, setup_version
-         FROM mailboxes WHERE $1::uuid IS NULL OR id = $1::uuid ORDER BY address LIMIT $2",
+         FROM mailboxes WHERE imap_auth = 'password' AND ($1::uuid IS NULL OR id = $1::uuid) ORDER BY address LIMIT $2",
     )
     .bind(only.map(|id| id.to_string()))
     .bind(i64::try_from(limits::MAILBOX_LIST_MAX).unwrap_or(i64::MAX))
     .fetch_all(db)
     .await?;
     rows.into_iter().map(Mailbox::try_from).collect()
+}
+
+/// Ce qui ferait refuser ces réglages, à dire avant de demander la clé ; `id` : la boîte changée. L'enregistrement refait
+/// ces contrôles sous verrou.
+pub async fn check(
+    conn: &mut PgConnection,
+    id: Option<MailboxId>,
+    (address, new): (&EmailAddress, &MailboxSettings),
+) -> Result<(), SetupError> {
+    let refusal: Option<String> = sqlx::query_scalar(
+        "WITH old AS (SELECT * FROM mailboxes WHERE id = $2::uuid),
+              kept AS (SELECT 1 FROM old WHERE secret_ref = $3 AND coalesce(smtp_secret_ref, secret_ref) = $5
+                                           AND lower(imap_host) = $4 AND lower(smtp_host) = $6)
+         SELECT CASE
+           WHEN EXISTS (SELECT 1 FROM mailboxes WHERE address = $1::citext AND id IS DISTINCT FROM $2::uuid) THEN 'taken'
+           WHEN NOT EXISTS (SELECT 1 FROM kept)
+            AND EXISTS (SELECT 1 FROM mailbox_servers p WHERE (p.name = $3 AND p.imap_host IS DISTINCT FROM $4)
+                                                           OR (p.name = $5 AND p.smtp_host IS DISTINCT FROM $6)) THEN 'other_server'
+           WHEN EXISTS (SELECT 1 FROM old
+                        WHERE (lower(imap_host) <> $4 AND (last_uid IS NOT NULL OR junk_last_uid IS NOT NULL))
+                           OR (junk_folder IS DISTINCT FROM $9 AND junk_last_uid IS NOT NULL)) THEN 'received'
+           WHEN $7 AND (SELECT count(*) FROM mailboxes WHERE enabled AND id IS DISTINCT FROM $2::uuid) >= $8 THEN 'full'
+         END",
+    )
+    .bind(address.as_str())
+    .bind(id.map(|id| id.to_string()))
+    .bind(new.secret.as_str())
+    .bind(new.imap_host.as_str())
+    .bind(new.send_login.as_ref().map_or(&new.secret, |login| &login.secret).as_str())
+    .bind(new.smtp_host.as_str())
+    .bind(new.enabled)
+    .bind(i64::try_from(limits::MAX_MAILBOXES).unwrap_or(i64::MAX))
+    .bind(new.junk_folder.as_deref())
+    .fetch_one(&mut *conn)
+    .await?;
+    match (refusal.as_deref(), id) {
+        (Some("taken"), _) => Err(SetupError::Taken),
+        (Some("other_server"), _) => Err(SetupError::OtherServer),
+        (Some("received"), _) => Err(SetupError::Received),
+        // Au-delà, la relève refuserait toutes les boîtes (`mailboxes::enabled`).
+        (Some(_), _) => Err(SetupError::TooMany),
+        (None, Some(id)) if !new.enabled && form_uses(conn, id).await? => Err(SetupError::FormUses),
+        (None, _) => Ok(()),
+    }
 }
 
 /// Ajoute la boîte `address`.
@@ -133,6 +182,7 @@ pub async fn add(
 ) -> Result<MailboxId, SetupError> {
     let mut tx = conn.begin().await?;
     allowed(&mut tx, cap, reauth, now).await?;
+    check(&mut tx, None, (address, new)).await?;
     let id: String = sqlx::query_scalar(
         "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, smtp_user,
                                 smtp_secret_ref, junk_folder, sent_folder, authserv_id, sent_copy, plus_addressing, enabled)
@@ -184,9 +234,8 @@ pub async fn change(
         tx.commit().await?;
         return Ok(Saved::Unchanged);
     }
-    if old.settings.enabled && !new.enabled && form_uses(&mut *tx, id).await? {
-        return Err(SetupError::FormUses);
-    }
+    let address = EmailAddress::parse(&old.address).map_err(|_| BotStoreError::Corrupt)?;
+    check(&mut tx, Some(id), (&address, new)).await?;
     sqlx::query(
         "UPDATE mailboxes SET setup_version = setup_version + 1, imap_port = CASE WHEN imap_host = $2 THEN imap_port ELSE $3 END,
                 imap_host = $2, smtp_host = $4, smtp_port = $5, secret_ref = $6, smtp_user = $7, smtp_secret_ref = $8,
@@ -240,11 +289,6 @@ async fn finish(
     (id, action): (MailboxId, &'static str),
     new: &MailboxSettings,
 ) -> Result<(), SetupError> {
-    // Au-delà, la relève refuserait toutes les boîtes (`mailboxes::enabled`).
-    let on: i64 = sqlx::query_scalar("SELECT count(*) FROM mailboxes WHERE enabled").fetch_one(&mut *tx).await?;
-    if usize::try_from(on).map_or(true, |on| on > limits::MAX_MAILBOXES) {
-        return Err(SetupError::TooMany);
-    }
     let state = AuditCode::from_static(if new.enabled { "on" } else { "off" }).map_err(RulesError::from)?;
     let target = AuditTarget::new("mailbox", id.as_uuid()).map_err(RulesError::from)?;
     let details = vec![("status", AuditValue::Code(state))];

@@ -649,7 +649,7 @@ impl Pause for ShortPause {
 }
 
 /// P2-T38c : partie sans boîte, la relève prend celle qu'on ajoute, suit son nouveau serveur, puis l'arrêt de la boîte, sans
-/// redémarrer ; une base muette ou un réglage inchangé ne la recommencent pas.
+/// redémarrer ; un réglage inchangé ne la recommence pas.
 #[tokio::test]
 async fn ac_p2_t38_reception_follows_the_screen() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
