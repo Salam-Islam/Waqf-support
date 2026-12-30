@@ -376,3 +376,15 @@ async fn ac_p2_t39_unreadable_table_gives_nothing() -> R {
     assert!(read.is_err());
     Ok(())
 }
+
+/// Un tableau que la base ne rend pas : l'erreur garde son code SQL, pour l'alerte, et rien ne change.
+#[tokio::test]
+async fn ac_p2_t39_unreadable_table_keeps_the_sql_code() -> R {
+    let (pool, _db) = testkit::db::shipped().await?;
+    accounts(&pool).await?;
+    sqlx::query("ALTER TABLE role_rights RENAME COLUMN next_wait_hours TO autre").execute(&pool).await?;
+    let refused = save(&pool, rules(&[], &all(), 0)?, 0, NOW).await;
+    let refused = refused.err().ok_or("enregistré")?.to_string();
+    assert!(refused.contains("42703"), "{refused}");
+    Ok(())
+}
