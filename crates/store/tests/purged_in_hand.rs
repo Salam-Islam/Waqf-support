@@ -2,10 +2,11 @@
 //! `store`, pour que la mutation de `store::ingest` le lance ; le reste de `commit_inbound` est testé dans `testkit`.
 
 use domain::auth::AuthResults;
+use domain::bounce::BounceOutcome;
 use domain::classify::Category;
 use domain::parsed::{IdempotenceKey, KeyAuth, ParsedEmail, Sender};
-use domain::threading::ThreadDecision;
-use domain::{EmailAddress, Timestamp};
+use domain::threading::{SenderCheck, ThreadDecision, ThreadVia};
+use domain::{AckId, EmailAddress, Timestamp};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use store::conversation::RepoError;
@@ -158,5 +159,32 @@ async fn ac_p2_t8b_raw_purged_in_hand_creates_nothing() -> TestResult {
     ] {
         assert_eq!(count(&pool, table).await?, expected, "{table}");
     }
+    Ok(())
+}
+
+/// L'avis d'un accusé entre dans la demande sans la faire remonter ; un email de la personne, si (P1-T16c).
+#[tokio::test]
+async fn ac_p1_t16_ack_bounce_leaves_the_request_in_place() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let emails = stored(&pool, 3).await?;
+    let [first, notice, follow_up] = emails.as_slice() else { return Err("trois emails attendus".into()) };
+    let app = app_pool(&pool).await?;
+    let opened = ingest(&app, first, &email("un@example.net", FROM), Category::Human, ThreadDecision::New).await?;
+    let Ingested::Message { conversation, .. } = opened else { return Err(format!("{opened:?}").into()) };
+    sqlx::query("UPDATE conversations SET updated_at = 'epoch'").execute(&pool).await?;
+    let moved = "SELECT count(*) FROM conversations WHERE updated_at > 'epoch'";
+
+    let ack = AckId::parse("0190a8f0-0000-7000-8000-0000000000a7")?;
+    let bounce = ThreadDecision::AckBounce { conversation, ack, outcome: BounceOutcome::Delayed };
+    let from = "mailer-daemon@example.org";
+    ingest(&app, notice, &email("deux@example.net", from), Category::Bounce, bounce).await?;
+    assert_eq!(count(&pool, "SELECT count(*) FROM messages").await?, 2, "l'avis est dans la demande");
+    assert_eq!(count(&pool, moved).await?, 0);
+    let named = "SELECT count(*) FROM email_meta WHERE category = 'ack_bounce'";
+    assert_eq!(count(&pool, named).await?, 1, "seul l'avis porte cette catégorie");
+
+    let attach = ThreadDecision::Attach { conversation, via: ThreadVia::Token, sender: SenderCheck::Contact };
+    ingest(&app, follow_up, &email("trois@example.net", FROM), Category::Human, attach).await?;
+    assert_eq!(count(&pool, moved).await?, 1);
     Ok(())
 }
