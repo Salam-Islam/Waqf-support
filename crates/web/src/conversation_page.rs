@@ -29,7 +29,7 @@ use store::tags::{CatalogueTag, TagState};
 
 use crate::inbox::{Filters, PaletteAction, Screen, load_screen};
 use crate::session::{Reread, Signed};
-use crate::timeline::{Days, Line, Run};
+use crate::timeline::{Days, Line, RequestPath, Run};
 use crate::triage::{pause_value, spoken_pause};
 use crate::{AppState, assets, i18n, render, with_csrf};
 
@@ -321,16 +321,8 @@ struct ConversationPage<'a> {
     language: Option<(String, String)>,
     /// Produit choisi dans le formulaire, dans la langue de l'agent (P3-T3c2) ; `None` : rien à montrer.
     product: Option<String>,
-    /// Parcours du bot déclaré par le visiteur (P5-T4c2) : les boutons choisis, puis le bouton fixe par lequel il est venu écrire.
-    bot: Option<Vec<(String, String)>>,
-    /// Le bloc du bot d'où il est venu écrire, et sa version : à signaler, pour qui suit le bot (P5-T5d).
-    bot_block: Option<(u32, i64)>,
-    /// Réponses données au bot, déclarées par le visiteur (P5-T15d).
-    given: Vec<Given>,
-    /// Bot arrêté ou version remplacée pendant la visite.
-    given_unverified: bool,
-    /// Une réponse au bot au moins n'a pas pu être lue.
-    given_lost: bool,
+    /// Trajet de la demande, du bot à l'équipe (P1-T22g).
+    path: Option<RequestPath>,
     messages: Vec<Message>,
     /// Événements après le dernier message affiché (P2-T30).
     trailing: Run,
@@ -862,12 +854,7 @@ pub(crate) async fn page(
                 _ => fr,
             })
         });
-        let follows = can_follow_bot(&principal).is_ok();
-        let version = head.bot.as_ref().map(|(version, _)| *version).filter(|_| follows);
-        let read = bot.as_ref().and_then(|journey| journey.last_read);
-        let bot_block = read.zip(version).map(|(block, version)| (block.get(), version));
-        let bot = bot.as_ref().map(|journey| bot_way(&tr, &journey.labels, journey.origin));
-        let given = told.iter().map(|answer| given(&tr, answer)).collect();
+        let path = RequestPath::of(&tr, &head, bot.as_ref(), &told, can_follow_bot(&principal).is_ok());
         let mut screen = screen;
         screen.localise(&tr);
         let lang = tr.lang().to_owned();
@@ -893,11 +880,7 @@ pub(crate) async fn page(
                 (code.to_owned(), name.to_owned())
             }),
             product,
-            bot,
-            bot_block,
-            given,
-            given_unverified: told.iter().any(|answer| !answer.verified),
-            given_lost: head.bot_answers_lost,
+            path,
             recent,
             others_open,
             others_open_total,
