@@ -1197,6 +1197,16 @@ pub const AI_SCRIPTED_REQUESTS_MAX: usize = 1_000;
 pub const AI_REPLY_MAX_BYTES: usize = 256 * KIB;
 /// IA : délai d'un appel au modèle, au plus (configurable en dessous ; le modèle local met 1 à 3 minutes sur le staging).
 pub const AI_CALL_TIMEOUT_MAX: Duration = Duration::from_mins(10);
+/// Service d'IA saisi à l'écran (ADR 0031) : adresse et clé, en octets au plus ; essais par quart d'heure, au plus.
+pub const AI_ADDRESS_MAX_BYTES: usize = 300;
+pub const AI_KEY_MAX_BYTES: usize = 512;
+pub const AI_TESTS_MAX: i32 = 10;
+pub const AI_TESTS_WINDOW: Duration = Duration::from_mins(15);
+/// Un essai : sortie en jetons (un modèle qui réfléchit en dépense avant son mot), et délai.
+pub const AI_TEST_OUTPUT_TOKENS: u32 = 1_000;
+pub const AI_TEST_TIMEOUT: Duration = Duration::from_secs(40);
+/// La confirmation du service : adresse, modèle et clé.
+pub const AI_SERVICE_FORM_MAX_BYTES: usize = 2 * KIB;
 /// Relais vers les services d'IA (ADR 0031) : demande d'ouverture, puis début du TLS, en octets au plus.
 pub const AI_RELAY_HEAD_MAX_BYTES: usize = KIB;
 pub const AI_RELAY_HELLO_MAX_BYTES: usize = 16 * KIB;

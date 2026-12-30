@@ -43,6 +43,8 @@ pub enum Notice {
     BotRulesChanged,
     /// La liste des liens permis a changé (P2-T37c).
     AllowedLinksChanged,
+    /// Le service d'IA extérieur, sa clé ou ce qui l'autorise a changé (P6-T11e), aux administrateurs et propriétaires actifs.
+    AiServiceChanged,
     /// Le tableau des droits de chaque rôle a changé (P2-T39), aux administrateurs et propriétaires actifs.
     RoleRightsChanged,
     /// Une boîte mail a été ajoutée ou changée à l'écran (P2-T38c).
@@ -68,7 +70,7 @@ pub enum Notice {
 }
 
 impl Notice {
-    pub const ALL: [Self; 36] = [
+    pub const ALL: [Self; 37] = [
         Self::RoleChanged,
         Self::AdminNamed,
         Self::RightsChanged,
@@ -94,6 +96,7 @@ impl Notice {
         Self::BotLoadRefused,
         Self::BotRulesChanged,
         Self::AllowedLinksChanged,
+        Self::AiServiceChanged,
         Self::RoleRightsChanged,
         Self::MailboxChanged,
         Self::Mentioned,
@@ -149,6 +152,7 @@ impl Notice {
             Self::BotLoadRefused => "bot_load_refused",
             Self::BotRulesChanged => "bot_rules_changed",
             Self::AllowedLinksChanged => "allowed_links_changed",
+            Self::AiServiceChanged => "ai_service_changed",
             Self::RoleRightsChanged => "role_rights_changed",
             Self::MailboxChanged => "mailbox_changed",
             Self::Mentioned => "conversation_mentioned",
@@ -191,6 +195,8 @@ pub enum Link {
     BotRules,
     /// Les liens permis (`/admin/links`).
     AllowedLinks,
+    /// L'intelligence artificielle, dans les réglages (`/admin/ai`).
+    Ai,
     /// Les mises à jour, dans les réglages (`/admin/updates`).
     Updates,
     /// Les boîtes mail (`/admin/mailboxes`).
@@ -209,6 +215,7 @@ impl Notice {
             (Self::ArticlesToReview, _) => Link::HelpCenter,
             (Self::BotRulesChanged, _) => Link::BotRules,
             (Self::AllowedLinksChanged, _) => Link::AllowedLinks,
+            (Self::AiServiceChanged, _) => Link::Ai,
             (Self::UpdateWaiting | Self::SecurityUpdateWaiting, _) => Link::Updates,
             (Self::MailboxChanged, _) => Link::Mailboxes,
             (Self::AccountDisabled, Reader::Concerned) => Link::None,
@@ -363,6 +370,7 @@ mod tests {
         assert_eq!(Notice::BotStopped.link(Reader::Team), Link::Tool);
         assert_eq!(Notice::BotRulesChanged.link(Reader::Team), Link::BotRules);
         assert_eq!(Notice::AllowedLinksChanged.link(Reader::Team), Link::AllowedLinks);
+        assert_eq!(Notice::AiServiceChanged.link(Reader::Team), Link::Ai);
         assert_eq!(Notice::UpdateWaiting.link(Reader::Team), Link::Updates);
         assert_eq!(Notice::MailboxChanged.link(Reader::Team), Link::Mailboxes);
         assert_eq!(Notice::BotLoadRefused.link(Reader::Concerned), Link::Tool);

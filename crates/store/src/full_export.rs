@@ -74,6 +74,7 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ("agent_invitations", "secret : lien d'invitation, propre à cette adresse du service"),
     ("agent_passkeys", "clé d'accès liée au domaine du service : à refaire après un déménagement"),
     ("agent_recovery_codes", "secret : codes de secours"),
+    ("ai_service", "secret : clé d'API d'un service payant, chiffrée pour ce serveur ; à saisir de nouveau ailleurs"),
     ("audit_anchors", "propre au journal d'audit de ce serveur, qui a son export signé : ailleurs, fausse alerte"),
     ("bot_approvals", "éphémère : accords en attente de la version suivante"),
     ("canary_probes", "éphémère : sondes de l'email canari"),

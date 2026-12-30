@@ -3499,3 +3499,13 @@ roles-alone-later = Cette page servira le jour où quelqu’un vous rejoint. Vou
 roles-alone-see = Voir les droits de départ
 team-member-by-role = Son rôle lui donne déjà ce droit.
 team-member-cannot-give = Votre rôle n’a pas ce droit : vous ne pouvez pas le donner.
+
+# Service d'IA extérieur (P6-T11e)
+audit-v-ai_service = service d'IA extérieur
+audit-v-set = enregistré
+audit-v-not_set = absent
+audit-k-address = adresse
+audit-k-model = modèle
+audit-k-api_key = clé d'API
+audit-k-contract = contrat lu
+audit-k-register = registre et analyse d'impact

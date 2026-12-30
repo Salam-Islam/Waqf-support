@@ -3804,6 +3804,7 @@ dependencies = [
 name = "store"
 version = "0.0.0"
 dependencies = [
+ "aws-lc-rs",
  "data-encoding",
  "domain",
  "hmac",

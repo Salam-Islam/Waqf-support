@@ -3601,3 +3601,13 @@ roles-alone-later = ستفيدك هذه الصفحة يوم ينضم إليك أ
 roles-alone-see = عرض الصلاحيات الأولية
 team-member-by-role = دوره يمنحه هذه الصلاحية من قبل.
 team-member-cannot-give = دورك لا يملك هذه الصلاحية، فلا يمكنك منحها.
+
+# Service d'IA extérieur (P6-T11e)
+audit-v-ai_service = خدمة الذكاء الاصطناعي الخارجية
+audit-v-set = محفوظة
+audit-v-not_set = غير موجودة
+audit-k-address = العنوان
+audit-k-model = النموذج
+audit-k-api_key = مفتاح API
+audit-k-contract = قراءة العقد
+audit-k-register = السجل وتحليل الأثر

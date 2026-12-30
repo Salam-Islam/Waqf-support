@@ -1066,6 +1066,7 @@ erDiagram
   messages ||--o{ ai_runs : "message lu"
   ai_runs ||--o| ai_drafts : "texte proposé"
   ai_runs ||--o{ ai_run_sources : "fiches citées"
+  agents |o--o| ai_service : "déclare contrat et registre"
   bot_versions |o--o{ bot_reports : "version lue"
   bot_versions ||--o{ bot_stats_daily : "écrans vus"
   bot_lists ||--o{ bot_list_entries : "range"
@@ -1160,6 +1161,17 @@ erDiagram
   ai_drafts {
     uuid run_id PK
     text body
+  }
+  ai_service {
+    boolean singleton PK
+    uuid id
+    uuid revision
+    text address
+    text model
+    bytea key_sealed
+    timestamptz tested_at
+    uuid contract_by FK
+    uuid register_by FK
   }
   ai_run_sources {
     uuid run_id PK
