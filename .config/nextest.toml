@@ -20,7 +20,8 @@ default-filter = "binary_id(mail::imap_dovecot)"
 
 # Les tests des réglages passent en premier dans `store` et `web` : ils prennent quelques secondes et arrêtent tout de suite un code de
 # réglage fautif ; ceux de la fiche contact (P1-T16d) de même. Rangés à leur place, chaque mutant de `service_settings` attendait la suite entière (environ 3 min), et une
-# part du job `mutants` dépassait 45 min (P2-T42b1). Seul l'ordre change : chaque test tourne toujours une fois.
+# part du job `mutants` dépassait 45 min (P2-T42b1 ; même cause pour
+# l'écran des droits, P2-T39b). Seul l'ordre change : chaque test tourne toujours une fois.
 [[profile.default.overrides]]
-filter = "(package(store) and (binary(anonymise) or binary(contact_card) or binary(settings_copy) or binary(service_settings) or binary(bot_reviews))) or (package(web) and (binary(settings_file) or binary(contact_card)))"
+filter = "(package(store) and (binary(anonymise) or binary(contact_card) or binary(settings_copy) or binary(service_settings) or binary(bot_reviews))) or (package(jobs) and binary(anonymise)) or (package(web) and (binary(settings_file) or binary(contact_card) or binary(role_rights)))"
 priority = 100
