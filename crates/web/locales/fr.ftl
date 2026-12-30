@@ -3145,6 +3145,35 @@ start-left = { $v ->
    *[other] { $v } étapes restent
 }
 
+# Fichier des réglages (P2-T42b)
+file-title = Fichier des réglages
+file-intro = Pour donner à une autre installation de l’outil les mêmes réglages que celle-ci.
+file-take = Télécharger
+file-take-help = Le fichier contient le nom de l’outil, les langues, le fuseau horaire, l’association et sa politique de confidentialité, la signature, la répartition, les délais, les rappels, les pauses, la revue du bot, les durées de conservation et la durée des connexions. Il ne contient ni mot de passe, ni clé, ni demande.
+file-download = Télécharger le fichier
+file-left = Restent à régler à la main : le site public, l’envoi des emails et les boîtes, l’IA, l’accord à deux et le délai du bot. Les règles de répartition, les étiquettes, le catalogue et les comptes n’y sont pas non plus.
+file-give = Reprendre un fichier
+file-give-help = Choisissez un fichier venu d’une autre installation. Vous verrez ce qui change avant de confirmer avec votre clé.
+file-owner-only = Seul un propriétaire reprend un fichier.
+file-choose = Fichier des réglages
+file-large = Rien n’est enregistré. Ce fichier est trop gros pour un fichier de réglages.
+file-unread = Le fichier n’a pas pu être lu. Choisissez-le de nouveau.
+file-other = Rien n’est enregistré. Ce n’est pas un fichier de réglages de l’outil, ou il a été abîmé.
+file-newer = Rien n’est enregistré. Ce fichier vient d’une version plus récente de l’outil : mettez d’abord cette installation à jour.
+file-refused = Rien n’est enregistré. Valeur non permise dans le fichier : { $v }.
+file-review = Ce qui change
+file-review-intro = Rien n’est encore enregistré. Les réglages qui ne sont pas dans ce tableau restent comme ils sont.
+file-same = Ce fichier donne les réglages déjà en vigueur : rien à changer.
+file-empty = vide
+file-policy = La politique de confidentialité que lit le public suivra ces changements. Relisez-la après l’enregistrement : elle engage l’association.
+file-policy-new = L’enregistrement met en ligne la politique de confidentialité, avec cette association. Relisez-la ensuite : elle engage l’association.
+file-yes = oui
+file-no = non
+file-confirm = Reprendre ces réglages
+file-error = Les réglages n’ont pas été repris. Réessayez.
+file-conflict = Un réglage a changé depuis que ce tableau est affiché. Choisissez le fichier de nouveau.
+file-saved = Réglages repris du fichier.
+
 # Sujets que le bot ne couvre pas (/bot/uncovered, P6-T8)
 uncovered-title = Sujets que le bot ne couvre pas
 uncovered-intro = Les demandes que le bot aurait pu éviter, regroupées par l’écran d’où elles sont parties.
