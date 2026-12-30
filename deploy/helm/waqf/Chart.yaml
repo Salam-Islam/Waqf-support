@@ -1,0 +1,9 @@
+apiVersion: v2
+name: waqf
+description: Outil de support par email, dans un cluster Kubernetes existant (P2-T53, docs/KUBERNETES.md)
+type: application
+# Numéro du chart seulement. La version de l'application est celle de l'image, donnée par `image.digest`.
+version: 0.1.0
+# Conteneurs auxiliaires natifs (PostgreSQL démarre avant les migrations et s'arrête après l'application).
+kubeVersion: ">=1.29.0-0"
+home: https://github.com/salam-islam/waqf-support
