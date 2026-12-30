@@ -85,6 +85,8 @@ Ce document est **protégé** : Claude Code ne le modifie que sur demande explic
 - **Rôles et droits** (validés par le propriétaire le 17 déc. 2026, ADR 0020, SPEC §0 ; **Prévu**, P5-T14) : un seul rôle par personne parmi
   quatre emboîtés (`viewer`, `agent`, `admin`, `owner`), plus au plus huit droits en plus sur un agent ; liste fermée de 24 droits, calculés
   par une fonction pure à partir du rôle et des droits en plus, jamais copiés ; test exhaustif 4 rôles × 256 combinaisons × 24 droits.
+  Depuis P2-T39, le propriétaire règle 14 de ces droits pour l'agent et l'administrateur (SPEC F-RBAC-6, avec sa clé, audité et annoncé) ;
+  D19 à D21 restent à lui seul.
   L'observateur n'ouvre pas les pièces jointes (justificatifs des mosquées). Garde-fous :
 
 | N° | Règle | État |

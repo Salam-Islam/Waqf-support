@@ -220,7 +220,7 @@ async fn ac_p2_t39_page_changes_at_once_with_the_key() -> R {
     let losses = shown.find("Ne pourront plus").ok_or("pertes")?;
     let [publish, tags] = ["Mettre le bot en ligne", "Gérer les étiquettes"].map(|label| shown.find(label));
     assert!(publish > Some(gains) && publish < Some(losses) && tags > Some(losses), "{shown}");
-    assert!(shown.contains("<h2>Agents</h2>") && !shown.contains("<h2>Administrateurs</h2>"), "{shown}");
+    assert!(shown.contains(">Agents</h2>") && !shown.contains(">Administrateurs</h2>"), "{shown}");
     assert!(shown.contains("<bdi>agent</bdi>") && shown.contains("valent dès la confirmation"), "{shown}");
     assert!(!shown.contains("Délai avant un nouveau droit"), "le délai ne change pas : {shown}");
     assert!(shown.contains(&format!(r#"name="agent" value="{wanted}""#)), "{shown}");
@@ -292,9 +292,7 @@ async fn ac_p2_t39_page_says_what_waits() -> R {
     let drop = html.split("Abandonner ces changements").next().and_then(|before| before.rsplit(r#"<a href=""#).next());
     let drop = drop.and_then(|rest| rest.split('"').next()).ok_or("abandonner")?;
     let html = get(&app, &drop.replace("&#38;", "&").replace("&amp;", "&"), &owner).await?.1;
-    assert!(
-        html.contains("Droits en attente abandonnés") && html.contains("<li>Agent : Envoyer une réponse groupée</li>")
-    );
+    assert!(html.contains("Droits en attente abandonnés") && html.contains(">Agent : Envoyer une réponse groupée<"));
     assert!(!html.contains("Pourront aussi") && !html.contains("Ne pourront plus"), "{html}");
     key(&pool).await?;
     let kept = "shared_macros tag_catalog bot_edit kb_edit";
