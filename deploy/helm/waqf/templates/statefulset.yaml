@@ -1,0 +1,203 @@
+{{- $image := include "waqf.image" . }}
+{{- $name := include "waqf.name" . }}
+{{- $app := 65532 }}
+{{- $pg := 999 }}
+# Un pod, un exemplaire (P2-T53) : PostgreSQL est joint par un socket Unix, comme dans compose.yaml, jamais par le réseau.
+# Ordre de démarrage : dossiers, PostgreSQL, sauvegarde si l'image change, migrations, puis l'application.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels: {{- include "waqf.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  serviceName: {{ $name }}
+  # Sans `Parallel`, un pod qui ne démarre pas bloque aussi le retour arrière : il faudrait le supprimer à la main.
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {{- include "waqf.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "waqf.labels" . | nindent 8 }}
+      annotations:
+        # Une configuration changée recrée le pod.
+        waqf/config-sha256: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # Un envoi en cours peut prendre 255 s (compose.yaml) ; PostgreSQL s'arrête après l'application.
+      terminationGracePeriodSeconds: 300
+      securityContext:
+        runAsNonRoot: true
+        # Groupe de PostgreSQL : socket et secrets lisibles par les conteneurs du pod qui les montent.
+        fsGroup: {{ $pg }}
+        # Jamais de changement de droits dans le dossier de la base, que PostgreSQL refuserait.
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: { type: RuntimeDefault }
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        # Brut des emails : dossier à l'utilisateur de l'application, fermé aux autres (sinon elle le refuse).
+        - name: folders
+          image: {{ .Values.postgres.image }}
+          command: [mkdir, -p, -m, "0700", /files/blobs]
+          {{- include "waqf.locked" $app | nindent 10 }}
+          resources: {{- toYaml .Values.resources.backup | nindent 12 }}
+          volumeMounts:
+            - { name: files, mountPath: /files }
+        - name: postgres
+          image: {{ .Values.postgres.image }}
+          restartPolicy: Always
+          args:
+            - postgres
+            - -c
+            - listen_addresses=
+            - -c
+            - unix_socket_directories=/run/postgresql,/run/waqf-pg
+            - -c
+            - unix_socket_permissions=0770
+            - -c
+            - hba_file=/etc/waqf-pg/pg_hba.conf
+            - -c
+            - password_encryption=scram-sha-256
+          env:
+            - { name: POSTGRES_PASSWORD_FILE, value: /run/secrets/superuser_password }
+            - name: POSTGRES_INITDB_ARGS
+              value: "--encoding=UTF8 --locale=C.UTF-8 --locale-provider=builtin --builtin-locale=PG_UNICODE_FAST --auth-local=scram-sha-256 --auth-host=reject"
+          {{- include "waqf.locked" $pg | nindent 10 }}
+          startupProbe:
+            exec: { command: [pg_isready, -h, /run/waqf-pg, -d, waqf] }
+            periodSeconds: 2
+            timeoutSeconds: 3
+            # Dix minutes : une base coupée net rejoue son journal.
+            failureThreshold: 300
+          resources: {{- toYaml .Values.resources.postgres | nindent 12 }}
+          volumeMounts:
+            - { name: database, mountPath: /var/lib/postgresql }
+            - { name: pgsocket, mountPath: /run/waqf-pg }
+            - { name: scratch, mountPath: /tmp, subPath: pg-tmp }
+            - { name: scratch, mountPath: /run/postgresql, subPath: pg-run }
+            - { name: config, mountPath: /etc/waqf-pg/pg_hba.conf, subPath: pg_hba.conf, readOnly: true }
+            - { name: config, mountPath: /docker-entrypoint-initdb.d/10-waqf.sql, subPath: 10-waqf.sql, readOnly: true }
+            {{- include "waqf.secrets" (list "superuser_password" "migrator_password" "db_password") | nindent 12 }}
+        - name: backup-before-change
+          image: {{ .Values.postgres.image }}
+          command: [bash, /etc/waqf/backup.sh, before-change]
+          env:
+            - { name: WAQF_IMAGE, value: {{ $image | quote }} }
+            - { name: WAQF_ACCEPT_EMPTY, value: {{ .Values.acceptEmptyDatabase | quote }} }
+          {{- include "waqf.locked" $pg | nindent 10 }}
+          resources: {{- toYaml .Values.resources.backup | nindent 12 }}
+          volumeMounts:
+            - { name: backups, mountPath: /backups }
+            - { name: pgsocket, mountPath: /run/waqf-pg }
+            - { name: config, mountPath: /etc/waqf/backup.sh, subPath: backup.sh, readOnly: true }
+            {{- include "waqf.secrets" (list "superuser_password") | nindent 12 }}
+        {{- range $step := list
+          (dict "name" "bootstrap" "args" (list "migrate" "--bootstrap" "postgres" "/etc/waqf/config.toml") "secret" "superuser_password")
+          (dict "name" "migrate" "args" (list "migrate" "/etc/waqf/config.toml") "secret" "migrator_password") }}
+        - name: {{ $step.name }}
+          image: {{ $image }}
+          args: {{ $step.args | toJson }}
+          env:
+            - { name: CREDENTIALS_DIRECTORY, value: /run/secrets }
+          {{- include "waqf.locked" $app | nindent 10 }}
+          resources: {{- toYaml $.Values.resources.app | nindent 12 }}
+          volumeMounts:
+            - { name: pgsocket, mountPath: /run/waqf-pg }
+            - { name: config, mountPath: /etc/waqf/config.toml, subPath: config.toml, readOnly: true }
+            {{- include "waqf.secrets" (list $step.secret) | nindent 12 }}
+        {{- end }}
+        - name: read-only-role
+          image: {{ .Values.postgres.image }}
+          command: [bash, /etc/waqf/app-ro.sh]
+          {{- include "waqf.locked" $pg | nindent 10 }}
+          resources: {{- toYaml .Values.resources.backup | nindent 12 }}
+          volumeMounts:
+            - { name: pgsocket, mountPath: /run/waqf-pg }
+            - { name: config, mountPath: /etc/waqf/app-ro.sh, subPath: app-ro.sh, readOnly: true }
+            {{- include "waqf.secrets" (list "superuser_password" "db_ro_password") | nindent 12 }}
+      containers:
+        - name: app
+          image: {{ $image }}
+          args: [/etc/waqf/config.toml]
+          env:
+            - { name: CREDENTIALS_DIRECTORY, value: /run/secrets }
+          {{- include "waqf.locked" $app | nindent 10 }}
+          resources: {{- toYaml .Values.resources.app | nindent 12 }}
+          volumeMounts:
+            - { name: files, mountPath: /var/lib/waqf/files }
+            - { name: pgsocket, mountPath: /run/waqf-pg }
+            - { name: config, mountPath: /etc/waqf/config.toml, subPath: config.toml, readOnly: true }
+            {{- if .Values.imagePreviews }}
+            - { name: render, mountPath: /var/lib/waqf/render }
+            {{- end }}
+            {{- include "waqf.secrets" (list "csrf_key" "db_password" "db_ro_password" "ip_hash_key" "reply_key" "mailbox-support") | nindent 12 }}
+            {{- if .Values.mailboxSendSecret }}
+            {{- include "waqf.secrets" (list "mailbox-send") | nindent 12 }}
+            {{- end }}
+        - name: caddy
+          image: {{ .Values.caddy.image }}
+          env:
+            - { name: WAQF_TRUSTED_PROXIES, value: {{ join " " .Values.trustedProxies | quote }} }
+          ports:
+            - { name: http, containerPort: 8081 }
+            - { name: probes, containerPort: 8082 }
+          {{- include "waqf.locked" $app | nindent 10 }}
+          readinessProbe:
+            httpGet: { path: /readyz, port: probes }
+            periodSeconds: 5
+            timeoutSeconds: 3
+          resources: {{- toYaml .Values.resources.caddy | nindent 12 }}
+          volumeMounts:
+            - { name: config, mountPath: /etc/caddy/Caddyfile, subPath: Caddyfile, readOnly: true }
+        - name: backup
+          image: {{ .Values.postgres.image }}
+          command: [bash, /etc/waqf/backup.sh, watch]
+          env:
+            - { name: WAQF_BACKUP_HOUR, value: {{ .Values.backupHour | quote }} }
+          {{- include "waqf.locked" $pg | nindent 10 }}
+          resources: {{- toYaml .Values.resources.backup | nindent 12 }}
+          volumeMounts:
+            - { name: backups, mountPath: /backups }
+            - { name: pgsocket, mountPath: /run/waqf-pg }
+            - { name: config, mountPath: /etc/waqf/backup.sh, subPath: backup.sh, readOnly: true }
+            {{- include "waqf.secrets" (list "superuser_password") | nindent 12 }}
+        {{- if .Values.imagePreviews }}
+        # Copie sûre des images : ni secret, ni socket de la base, ni fichiers des emails ; seul le dossier d'échange est partagé.
+        - name: render
+          image: {{ $image }}
+          command: [/usr/local/bin/render]
+          args: [/var/lib/waqf/render]
+          # Premier processus du conteneur, il ne reçoit pas SIGTERM : sans cette demande, chaque mise à jour attendrait 5 min.
+          lifecycle: { preStop: { exec: { command: [/usr/local/bin/render, --stop, /var/lib/waqf/render] } } }
+          {{- include "waqf.locked" $app | nindent 10 }}
+          resources: {{- toYaml .Values.resources.render | nindent 12 }}
+          volumeMounts:
+            - { name: render, mountPath: /var/lib/waqf/render }
+        {{- end }}
+      volumes:
+        {{- range $volume := list "database" "files" "backups" }}
+        - name: {{ $volume }}
+          persistentVolumeClaim:
+            claimName: {{ (index $.Values.persistence $volume).existingClaim | default (printf "%s-%s" $name $volume) }}
+        {{- end }}
+        - { name: pgsocket, emptyDir: { medium: Memory, sizeLimit: 1Mi } }
+        - { name: scratch, emptyDir: { medium: Memory, sizeLimit: 64Mi } }
+        {{- if .Values.imagePreviews }}
+        - { name: render, emptyDir: { medium: Memory, sizeLimit: 96Mi } }
+        {{- end }}
+        - name: config
+          configMap: { name: {{ $name }} }
+        - name: secrets
+          secret: { secretName: {{ .Values.secretName }}, defaultMode: 0440 }
