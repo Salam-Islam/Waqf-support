@@ -3073,3 +3073,27 @@ sessions-ended = { $v ->
     [one] { $v } open sign-in (maybe yours) ends as soon as you save. The person signs in again with their passkey; unsent text may be lost.
    *[other] { $v } open sign-ins (maybe yours too) end as soon as you save. People sign in again with their passkey; unsent text may be lost.
 }
+
+# Settings profiles (P2-T36b)
+profiles-title = Profile: alone or as a team
+profiles-intro = A profile sets in one go what depends on how many people you are: who gets new requests, and whether a second person approves before the bot is published. Each setting can still be changed on its own afterwards.
+profiles-keeps = A profile deletes nothing. It does not touch delays, how long data is kept, people’s rights, or requests already given out.
+profiles-owner-only = Only an owner can apply a profile.
+profiles-choice = How do you work?
+profiles-now = Today:
+profile-none = Settings chosen one by one
+profile-solo = On my own
+profile-solo-help = For a single account. Each new request is given to you, unless you set yourself as away. The bot is published without anyone’s approval.
+profile-small-team = Small team
+profile-small-team-help = New requests arrive in “Unassigned” and everyone picks their own. An administrator or an owner publishes the bot alone; an agent asks for approval for a risky change.
+profile-controlled = Team with checks
+profile-controlled-help = New requests are shared out among the people present. Every publication of the bot needs a second person’s approval.
+profile-choose = Choose a profile.
+profile-same = Your settings already follow this profile: nothing to change.
+profile-applied = Profile applied.
+profile-confirm-title = Apply the profile “{ $v }”
+profile-confirm-intro = Nothing is saved yet. Here is what changes.
+profile-confirm = Apply this profile
+profile-error = The profile was not applied. Try again.
+profile-asked = already asked for, at the time given below
+profile-told = Administrators and owners will get an email if sending is turned on.

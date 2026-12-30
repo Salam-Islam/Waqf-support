@@ -115,11 +115,17 @@ impl Schedule {
         }
     }
 
+    /// Les dernières règles demandées : celles qui attendent, sinon celles en vigueur.
+    #[must_use]
+    pub fn asked(self) -> BotRules {
+        self.next.map_or(self.current, |(rules, _)| rules)
+    }
+
     /// Demande `wanted` : ce qui resserre vaut tout de suite, ce qui assouplit attend. Redemander ce qui attend déjà ne
     /// change pas sa date.
     pub fn ask(self, wanted: BotRules, now: Timestamp) -> Result<Self, TimestampError> {
         let settled = self.settled(now);
-        if settled.next.map_or(settled.current, |(rules, _)| rules) == wanted {
+        if settled.asked() == wanted {
             return Ok(settled);
         }
         let current = settled.current.strictest(wanted);

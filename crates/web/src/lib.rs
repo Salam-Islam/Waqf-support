@@ -13,6 +13,7 @@ mod admin_export;
 mod admin_gaps;
 mod admin_home;
 mod admin_organisation;
+mod admin_profiles;
 mod admin_public;
 mod admin_routing;
 mod admin_rules;
@@ -885,6 +886,13 @@ fn build(
             "/admin/sessions/confirm",
             get(admin_sessions::confirm)
                 .post(admin_sessions::save)
+                .layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
+        )
+        .route("/admin/profiles", get(admin_profiles::page))
+        .route(
+            "/admin/profiles/confirm",
+            get(admin_profiles::confirm)
+                .post(admin_profiles::save)
                 .layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
         )
         .route("/admin/sending", get(admin_sending::page).post(admin_sending::save))

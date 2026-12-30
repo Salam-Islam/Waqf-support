@@ -63,6 +63,7 @@ pub mod notices;
 pub mod owners;
 pub mod passkeys;
 pub mod presence;
+pub mod profile;
 pub mod realtime;
 pub mod recipient;
 pub mod reconcile;

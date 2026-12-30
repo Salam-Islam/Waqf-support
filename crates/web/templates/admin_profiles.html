@@ -1,0 +1,34 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("profiles-title") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<h1>{{ tr.msg("profiles-title") }}</h1>
+<p>{{ tr.msg("profiles-intro") }}</p>
+</div>
+</header>
+{%- if let Some((key, error)) = notice %}
+{%- if *error %}
+<p role="alert" id="erreur-profil" class="form-error" tabindex="-1" autofocus>{{ tr.msg(key) }}</p>
+{%- else %}
+<p role="status" class="fait">{{ tr.msg(key) }}</p>
+{%- endif %}
+{%- endif %}
+<p id="profil-actuel">{{ tr.msg("profiles-now") }} <b>{{ tr.msg(current) }}</b></p>
+{%- if waits %}
+<p>{{ tr.msg("bot-rules-loosening") }} <a href="/admin/settings#bot">{{ tr.msg("bot-rules-see") }}</a></p>
+{%- endif %}
+<form class="reglages-form" action="/admin/profiles/confirm" method="get">
+<fieldset aria-describedby="aide-profils{% if let Some((_, true)) = notice %} erreur-profil{% endif %}">
+<legend>{{ tr.msg("profiles-choice") }}</legend>
+{%- for (value, key, chosen) in choices %}
+<label><input type="radio" name="profile" value="{{ value }}" required{% if *chosen %} checked{% endif %}{% if !owner %} disabled{% endif %} aria-describedby="aide-{{ value }}"> {{ tr.msg(key) }}</label>
+<p class="hint" id="aide-{{ value }}">{{ tr.msg(&format!("{key}-help")) }}</p>
+{%- endfor %}
+</fieldset>
+<p class="hint" id="aide-profils">{{ tr.msg("profiles-keeps") }}{% if !owner %} {{ tr.msg("profiles-owner-only") }}{% endif %}</p>
+{%- if owner %}
+<p><button class="button-neutral">{{ tr.msg("settings-check") }}</button></p>
+{%- endif %}
+</form>
+{% endblock %}

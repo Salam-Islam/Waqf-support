@@ -161,7 +161,7 @@ document.addEventListener("DOMContentLoaded", () => {
       status.textContent = "";
       if (file) load.querySelector("button").focus();
       // Le bouton de confirmation vient de disparaître : le clavier va à celui qui le remplace (bot, IA).
-      document.querySelector("#bot-gesture [data-after-reauth] button, #settings-bot button, #settings-ai button, #settings-sessions button")?.focus();
+      document.querySelector("#bot-gesture [data-after-reauth] button, #settings-bot button, #settings-ai button, #settings-sessions button, #settings-profile button")?.focus();
     } catch (error) {
       // Ici, un 401 est la passkey refusée : son propre message.
       explain(error?.message === "401" ? null : error, reauth.dataset);
@@ -228,7 +228,7 @@ document.addEventListener("DOMContentLoaded", () => {
       remove: boxes.filter((box) => !box.checked && "held" in box.dataset).map((box) => box.value),
     };
   });
-  // Réglages sensibles : ce qui ferme ou supprime (P2-T8a), protections du bot (P5-T17), IA (P6-T5b2d), connexions (P2-T40c). Un enregistrement par
+  // Réglages sensibles : ce qui ferme ou supprime (P2-T8a), protections du bot (P5-T17), IA (P6-T5b2d), connexions (P2-T40c), profil (P2-T36b). Un enregistrement par
   // confirmation, puis retour à la page.
   const setting = (id, path, read, back = "/admin/settings") => {
     const form = document.getElementById(id);
@@ -252,6 +252,7 @@ document.addEventListener("DOMContentLoaded", () => {
   setting("settings-bot", "/admin/settings/bot", String);
   setting("settings-ai", "/admin/ai/confirm", Number, "/admin/ai");
   setting("settings-sessions", "/admin/sessions/confirm", Number, "/admin/sessions");
+  setting("settings-profile", "/admin/profiles/confirm", String, "/admin/profiles");
   // Effacement d'une personne (P2-T8b2) : un seul envoi ; la page relue dit que c'est fait.
   const erase = document.getElementById("erase-person");
   erase?.addEventListener("submit", async (event) => {
