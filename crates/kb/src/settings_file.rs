@@ -279,3 +279,14 @@ pub fn read(text: &str, now: &SettingsCopy) -> Result<SettingsCopy, FileError> {
         sessions: SessionRule::from_values(sessions)?,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Pairs;
+
+    #[test]
+    fn ac_p2_t42_settings_file_group_must_be_an_object() {
+        let error = serde_json::from_str::<Pairs<String>>("[]").err().map(|error| error.to_string());
+        assert!(error.is_some_and(|error| error.contains("un objet de réglages")));
+    }
+}
