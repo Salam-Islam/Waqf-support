@@ -144,6 +144,8 @@ struct ConfirmPage<'a> {
     from: Option<Moment>,
     /// Un assouplissement attendait déjà : celui-ci le remplace.
     replaces: bool,
+    /// Le délai apparaît ou s'allonge : il vaut aussi pour qui le coche.
+    longer: bool,
     alone: bool,
     always: bool,
     version: i64,
@@ -209,6 +211,7 @@ pub(crate) async fn confirm(
             effects,
             from: new.next.map(|(_, at)| moment(at)),
             replaces: old.next.is_some(),
+            longer: wanted.lockout > old.current.lockout,
             alone: wanted.second < SecondPersonPolicy::Risky,
             always: wanted.second == SecondPersonPolicy::Always,
             version,

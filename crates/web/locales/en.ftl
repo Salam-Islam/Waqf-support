@@ -2852,6 +2852,7 @@ bot-rules-lockout-help = Unticked: no wait. Ticked: after a passkey is added, a 
 bot-rules-delay-on = Make an account that has just changed wait
 bot-rules-delay-hours = Length of this wait (hours)
 bot-rules-delay-only = Only used if the box is ticked.
+bot-rules-delay-you = This delay also applies to your account: if it changed more recently than that, you will wait too, even to untick the box.
 bot-rules-no-delay = no delay
 bot-rules-second-help = Risky changes: link, image, question to the visitor, official procedure, language, flow, return to an old version. Whoever publishes alone can also resume the bot without a second administrator.
 bot-rules-always = For every publication

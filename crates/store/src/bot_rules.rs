@@ -1,7 +1,7 @@
 //! Protections de la mise en ligne du bot (P5-T17, migration 0153, SECURITY §4bis) : lues dans la transaction de chaque
 //! geste, changées par un propriétaire avec sa clé d'accès, jamais depuis un compte bloqué. Chaque changement laisse ses
 //! lignes au journal et prévient par email chaque administrateur et propriétaire. Un assouplissement n'attend
-//! que si le délai de sécurité est coché (`domain::bot_rules::Schedule`, migration 0180) ; un administrateur peut alors
+//! que si le délai de sécurité est coché (`domain::bot_rules::Schedule`, migration 0181) ; un administrateur peut alors
 //! l'annuler sans clé, car annuler ne fait que protéger.
 
 use domain::audit::{AuditActor, AuditCode, AuditError, AuditValue};
@@ -69,7 +69,7 @@ pub async fn stored(conn: &mut PgConnection, server: SecondPersonPolicy) -> Resu
     .fetch_one(conn)
     .await?;
     let current = match (row.bot_lockout_hours, row.bot_second_person) {
-        (None, None) => BotRules { second: server, ..BotRules::default() },
+        (None, None) if !row.bot_lockout_on => BotRules { second: server, ..BotRules::default() },
         (hours, second) => read((row.bot_lockout_on, hours), second.as_deref())?,
     };
     let next = match row.next_at {

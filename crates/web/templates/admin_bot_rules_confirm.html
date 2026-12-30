@@ -22,6 +22,9 @@
 <p>{{ tr.msg("bot-rules-from") }} <b><time dir="ltr" data-local{% if let Some(iso) = from.iso %} datetime="{{ iso }}"{% endif %}>{{ from.at }} UTC</time></b></p>
 <p>{{ tr.msg("bot-rules-why-wait") }}</p>
 {%- endif %}
+{%- if longer %}
+<p>{{ tr.msg("bot-rules-delay-you") }}</p>
+{%- endif %}
 {%- if alone %}
 <p>{{ tr.msg("bot-rules-alone") }}</p>
 {%- endif %}

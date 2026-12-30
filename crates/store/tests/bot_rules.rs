@@ -149,7 +149,24 @@ async fn ac_p5_t17_no_delay_means_no_wait() -> R {
     Ok(())
 }
 
-/// Installation d'avant la migration 0180 : son délai de 24 heures s'éteint, un assouplissement demandé n'attend plus, et
+/// Retour à l'image précédente : elle annule un assouplissement sans connaître la case, qui ne vaut alors plus rien.
+#[tokio::test]
+async fn ac_p5_t17_previous_image_can_still_cancel() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    accounts(&pool).await?;
+    testkit::bot::delay(&pool, 48, "risky").await?;
+    save(&pool, rules(48, Never)?, 0, NOW).await?;
+    sqlx::query(
+        "UPDATE service_settings SET bot_version = bot_version + 1, bot_next_lockout_hours = NULL,
+           bot_next_second_person = NULL, bot_next_at = NULL",
+    )
+    .execute(&pool)
+    .await?;
+    assert_eq!(stored(&pool).await?.schedule, Schedule { current: rules(48, Risky)?, next: None });
+    Ok(())
+}
+
+/// Installation d'avant la migration 0181 : son délai de 24 heures s'éteint, un assouplissement demandé n'attend plus, et
 /// l'accord choisi ne bouge pas.
 #[tokio::test]
 async fn ac_p5_t17_existing_installation_stops_waiting() -> R {
@@ -161,7 +178,7 @@ async fn ac_p5_t17_existing_installation_stops_waiting() -> R {
     )
     .execute(&pool)
     .await?;
-    let migration = store::setup::MIGRATOR.iter().find(|m| m.version == 180).ok_or("migration 0180")?;
+    let migration = store::setup::MIGRATOR.iter().find(|m| m.version == 181).ok_or("migration 0181")?;
     sqlx::raw_sql(migration.sql.clone()).execute(&pool).await?;
     let StoredRules { version, schedule } = stored(&pool).await?;
     assert_eq!((version, schedule.current, schedule.asked()), (4, no_wait(Always), no_wait(Risky)));
@@ -259,7 +276,6 @@ async fn ac_p5_t17_database_keeps_the_bounds() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     for wrong in [
         "UPDATE service_settings SET bot_lockout_on = true",
-        "UPDATE service_settings SET bot_lockout_hours = 24, bot_second_person = 'risky', bot_next_lockout_on = true",
         "UPDATE service_settings SET bot_lockout_hours = 0, bot_second_person = 'risky'",
         "UPDATE service_settings SET bot_lockout_hours = 169, bot_second_person = 'risky'",
         "UPDATE service_settings SET bot_lockout_hours = 24, bot_second_person = 'rarely'",
@@ -279,7 +295,16 @@ async fn ac_p5_t17_database_keeps_the_bounds() -> R {
     sqlx::query("UPDATE service_settings SET bot_lockout_hours = 0, bot_second_person = 'never'")
         .execute(&pool)
         .await?;
-    let read = bot_rules::in_force(&mut *pool.acquire().await?, Risky, at(NOW)?).await;
-    assert_eq!(read, Err(BotStoreError::Corrupt));
+    let read = async || {
+        bot_rules::in_force(&mut *pool.acquire().await?, Risky, at(NOW).map_err(|_| BotStoreError::Corrupt)?).await
+    };
+    assert_eq!(read().await, Err(BotStoreError::Corrupt));
+    // Case cochée sans durée : refusée aussi, jamais lue comme « aucun délai ».
+    sqlx::query("ALTER TABLE service_settings DROP CONSTRAINT service_settings_bot_lockout_hours_known")
+        .execute(&pool)
+        .await?;
+    let torn = "UPDATE service_settings SET bot_lockout_on = true, bot_lockout_hours = NULL, bot_second_person = NULL";
+    sqlx::query(torn).execute(&pool).await?;
+    assert_eq!(read().await, Err(BotStoreError::Corrupt));
     Ok(())
 }

@@ -109,7 +109,7 @@ ce qui part aux personnes, pas les annonces à l'équipe. `send_replies` dans la
 jusqu'à une nouvelle confirmation.
 
 - Un droit en plus retiré, ou arrivé à sa date de fin (D11 et D12 seulement, 1 à 90 jours ou sans fin), tombe dès l'action suivante ; il ne
-  se donne pas en cascade et ne dispense ni du blocage après un changement de compte ni de la deuxième personne.
+  se donne pas en cascade et ne dispense ni du délai de sécurité, s'il est coché, ni de la deuxième personne.
 - Pourquoi le serveur pour les propriétaires : si un propriétaire pouvait en nommer un autre depuis l'application, le voleur d'un seul compte
   de propriétaire pourrait écarter tous les autres. L'accès au serveur est une deuxième barrière, gardée par une clé distincte ; c'est aussi la
   porte qui crée le premier compte et rétablit un propriétaire qui a perdu ses clés d'accès et ses codes de secours.
@@ -149,7 +149,7 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
   une association peut n'avoir qu'une personne, ou séparer les droits ; elle règle donc le délai de sécurité et la deuxième personne à l'écran.
   - **Qui** : un propriétaire (D20), avec sa clé d'accès, et jamais depuis un compte lui-même bloqué. Un administrateur (D17) lit ces réglages et
     annule sans clé un assouplissement en attente : annuler ne fait que protéger.
-  - **Délai décoché (valeur de départ, installations existantes comprises, migration 0180)** : tout changement de ces réglages vaut tout de
+  - **Délai décoché (valeur de départ, installations existantes comprises, migration 0181)** : tout changement de ces réglages vaut tout de
     suite. Restent la clé d'accès redemandée à chaque geste, l'email à l'administration, le journal, la relecture, l'accord d'une deuxième
     personne et l'arrêt d'urgence. **Risque accepté par le propriétaire** (30 déc. 2026) : qui tient le compte et la clé d'accès d'un
     propriétaire baisse l'accord et publie aussitôt ; l'alerte et l'arrêt du bot viennent après, pas avant.
@@ -159,7 +159,7 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
     chaque administrateur et propriétaire actif, quand l'envoi des emails est réglé (note sous le tableau G) ; et, sans dépendre de l'email, une phrase avec un lien sur les
     pages du bot tant que l'assouplissement attend, pour qui peut l'annuler.
   - Délai coché : un accord donné moins longtemps après un changement de compte que le blocage d'aujourd'hui ne compte pas, même si le blocage était plus court ce jour-là.
-  - Base restaurée (X39) : un assouplissement qui attendait dans la sauvegarde est retiré, avec journal et alerte ; il a pu être annulé depuis.
+  - Base restaurée (X39) : un assouplissement demandé dans la sauvegarde, même arrivé à sa date, est retiré (un délai décoché ainsi se recoche), avec journal et alerte ; il a pu être annulé depuis.
   - La signature vaut pour un réglage sensible (`SensitiveSettings`), pas pour les valeurs demandées, comme pour les durées de conservation ;
     l'attente et l'annulation couvrent ce cas.
   - Une valeur illisible en base arrête le geste ; elle ne vaut jamais « pas de protection ».

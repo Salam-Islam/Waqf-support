@@ -345,7 +345,7 @@ Le bot est un parcours à boutons écrit par l'équipe, sans IA jusqu'à P7. L'a
 - **AC-BOT-13** : chaque geste de la table d'équivalence (BOT §16) est réalisable au clavier seul et à un seul pointeur.
 - **AC-BOT-14** : un plan prêt de format 1 se convertit en un graphe prêt aux mêmes marches, mêmes textes et mêmes boutons, sauf « Retour », remplacé par « Retour au début ». Refusé plutôt que perdu : un plan à un seul thème, dont le libellé n'aurait pas de place (P5-T1e4c).
 - **AC-BOT-15** : un texte de bloc contenant du balisage s'affiche comme texte sur le canevas, dans le panneau et dans l'essai.
-- **AC-BOT-16** : un agent qui a reçu D11 ou D12 en droit en plus (ce qui remplace la délégation, 17 déc. 2026) ne peut ni le donner, ni mettre en ligne ou relancer pendant le blocage de son compte, ni passer outre l'accord d'une deuxième personne.
+- **AC-BOT-16** : un agent qui a reçu D11 ou D12 en droit en plus (ce qui remplace la délégation, 17 déc. 2026) ne peut ni le donner, ni mettre en ligne ou relancer pendant le blocage de son compte si le délai de sécurité est coché, ni passer outre l'accord d'une deuxième personne.
 - **AC-BOT-17** : un parcours arrêté donne au public la même réponse que l'absence de parcours.
 - **AC-BOT-18** : le contrôle d'accessibilité automatique ne trouve aucune erreur sur la liste des parcours, le canevas, la vue Plan et le panneau, en clair et sombre, en français, arabe et anglais.
 - **AC-BOT-19** : un visiteur qui répond aux questions puis quitte la page n'a rien envoyé au serveur et n'a rien laissé dans le stockage du navigateur.

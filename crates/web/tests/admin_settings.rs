@@ -930,6 +930,7 @@ async fn ac_p5_t17_nothing_waits_until_the_delay_is_ticked() -> R<()> {
     let html =
         get(&app, &format!("{BOT}?bot_lockout_on=on&bot_lockout_hours=5&bot_second_person=never"), &owner).await?.1;
     assert!(html.contains("<td>aucun délai</td><td>5 heures</td><td>tout de suite</td>"), "{html}");
+    assert!(html.contains("Ce délai vaut aussi pour votre compte"), "{html}");
     assert!(html.contains(r#"name="bot_lockout_on" value="on""#), "{html}");
     sign().await?;
     assert_eq!(post(&app, BOT, &owner, &protections("1", "5", "never"), true).await?.0, StatusCode::NO_CONTENT);
@@ -937,6 +938,7 @@ async fn ac_p5_t17_nothing_waits_until_the_delay_is_ticked() -> R<()> {
     changed(&pool, NOW - 5 * HOUR).await?;
     let html = get(&app, &format!("{BOT}?bot_lockout_hours=5&bot_second_person=never"), &owner).await?.1;
     assert!(html.contains("<td>5 heures</td><td>aucun délai</td><td>plus tard</td>"), "{html}");
+    assert!(!html.contains("Ce délai vaut aussi pour votre compte"), "{html}");
     assert!(html.contains("2026-11-30 05:54 UTC"), "{html}");
     sign().await?;
     assert_eq!(post(&app, BOT, &owner, &protections("2", "", "never"), true).await?.0, StatusCode::NO_CONTENT);

@@ -2846,6 +2846,7 @@ bot-rules-lockout-help = Décochée : aucune attente. Cochée : après une passk
 bot-rules-delay-on = Faire attendre un compte qui vient de changer
 bot-rules-delay-hours = Durée de cette attente (heures)
 bot-rules-delay-only = Ne sert que si la case est cochée.
+bot-rules-delay-you = Ce délai vaut aussi pour votre compte : s’il a changé il y a moins longtemps, vous attendrez, même pour décocher la case.
 bot-rules-no-delay = aucun délai
 bot-rules-second-help = Changements à risque : lien, image, question au visiteur, procédure officielle, langue, parcours, retour à une ancienne version. Qui publie seul peut aussi relancer le bot sans un deuxième administrateur.
 bot-rules-always = Pour chaque mise en ligne

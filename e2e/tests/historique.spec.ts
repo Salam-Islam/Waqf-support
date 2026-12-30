@@ -91,7 +91,7 @@ test("ac_p5_t5_stop_and_resume_e2e", async ({ page, context }, info) => {
   await page.getByLabel("Votre nom affiché").fill("Maryam Arrêt");
   await page.getByRole("button", { name: "Créer ma passkey" }).click();
   await expect(page.locator("#enrol-status")).toHaveText("Votre passkey est enregistrée.");
-  // Compte et clé anciens : le délai de 24 heures après un changement de compte est passé.
+  // Compte et clé anciens : un délai de sécurité coché serait passé.
   sql("UPDATE agents SET security_changed_at = now() - interval '2 days' WHERE email = 'arret@example.org';");
   await page.goto("/login");
   await page.getByLabel("Adresse email", { exact: true }).fill("arret@example.org");
