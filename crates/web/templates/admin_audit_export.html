@@ -15,7 +15,7 @@
 <p>{{ tr.msg("audit-export-signed") }}</p>
 <p>{{ tr.msg("audit-export-traced") }}</p>
 {% include "reauth_form.html" %}
-<form id="export-audit" data-after-reauth hidden data-done='{{ tr.msg("audit-export-done") }}' data-more='{{ tr.msg("audit-export-more") }}' data-error='{{ tr.msg("audit-export-error") }}' data-conflict='{{ tr.msg("audit-export-conflict") }}' data-busy='{{ tr.msg("audit-export-busy") }}' data-limited='{{ tr.msg("audit-export-limited") }}'>
+<form id="export-audit" data-after-reauth hidden data-done='{{ tr.msg("audit-export-done") }}' data-more='{{ tr.msg("audit-export-more") }}' data-error='{{ tr.msg("audit-export-error") }}' data-cut='{{ tr.msg("audit-export-cut") }}' data-conflict='{{ tr.msg("audit-export-conflict") }}' data-busy='{{ tr.msg("audit-export-busy") }}' data-limited='{{ tr.msg("audit-export-limited") }}'>
 {%- if let Some(last) = last %}
 <fieldset>
 <legend>{{ tr.msg("audit-export-which") }}</legend>

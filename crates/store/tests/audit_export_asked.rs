@@ -91,6 +91,8 @@ async fn ac_p2_t24_export_consumes_the_key_of_this_gesture() -> R {
     let line = format!("agent|{ADMIN}|{{\"last\": {seq}, \"rows\": {rows}, \"after\": 0, \"complete\": true}}");
     assert_eq!(written(&pool).await?, [line]);
     assert_eq!(last(&pool, &owner()?).await?, Some(Last { seq, complete: true }));
+    let other = testkit::active_principal(AgentId::parse("0190a8f0-0000-7000-8000-0000000000b7")?, Role::Owner)?;
+    assert_eq!(last(&pool, &can_export_audit(&other)?).await?, None, "un autre propriétaire n'a pas ce fichier");
     assert!(matches!(ask(&pool, 0, max).await?, Err(AuditExportError::Reauth)), "déjà utilisée");
     Ok(())
 }
@@ -123,6 +125,27 @@ async fn ac_p2_t24_export_is_refused_to_a_disabled_account() -> R {
     sign(&pool, ReauthPurpose::ExportAudit).await?;
     pool.execute("UPDATE agents SET disabled_at = now() WHERE role = 'admin'").await?;
     assert!(matches!(ask(&pool, 0, AUDIT_EXPORT_MAX_BYTES).await?, Err(AuditExportError::Reauth)));
+    assert_eq!(written(&pool).await?, Vec::<String>::new());
+    Ok(())
+}
+
+/// La clé est relue après la lecture : reprise entre-temps, le fichier déjà lu ne sort pas et rien n'est écrit.
+#[tokio::test]
+async fn ac_p2_t24_export_checks_the_key_again_after_reading() -> R {
+    let (pool, _db) = base(1).await?;
+    sign(&pool, ReauthPurpose::ExportAudit).await?;
+    let mut hold = pool.begin().await?;
+    hold.execute("LOCK TABLE audit.audit_log IN ACCESS EXCLUSIVE MODE").await?;
+    let taken = async {
+        // La lecture attend ce verrou : la première vérification est passée.
+        testkit::db::wait_for_locks(&pool, 1).await?;
+        hold.execute("UPDATE sessions SET reauth_at = NULL, reauth_token_hash = NULL").await?;
+        hold.commit().await?;
+        Ok::<_, Box<dyn std::error::Error>>(())
+    };
+    let (asked, taken) = tokio::join!(ask(&pool, 0, AUDIT_EXPORT_MAX_BYTES), taken);
+    taken?;
+    assert!(matches!(asked?, Err(AuditExportError::Reauth)));
     assert_eq!(written(&pool).await?, Vec::<String>::new());
     Ok(())
 }

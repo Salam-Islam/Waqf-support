@@ -420,6 +420,10 @@ async fn confirmed(pool: &PgPool, agent: &str, purpose: ReauthPurpose) -> R {
 
 /// Demande un export, avec le jeton CSRF et celui de la clé.
 async fn take(app: &Router, cookie: &str, body: &str) -> R<Response<Body>> {
+    take_with(app, cookie, body, &BASE64URL_NOPAD.encode(&REAUTH)).await
+}
+
+async fn take_with(app: &Router, cookie: &str, body: &str, token: &str) -> R<Response<Body>> {
     let req = Request::get("/login").header(header::COOKIE, cookie).body(Body::empty())?;
     let res = app.clone().oneshot(req).await?;
     let set = res.headers().get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?;
@@ -432,7 +436,7 @@ async fn take(app: &Router, cookie: &str, body: &str) -> R<Response<Body>> {
         .header("HX-CSRF", csrf)
         .header(header::ORIGIN, ORIGIN)
         .header(header::CONTENT_TYPE, "application/json")
-        .header("X-Waqf-Reauth", BASE64URL_NOPAD.encode(&REAUTH))
+        .header("X-Waqf-Reauth", token)
         .body(Body::from(body.to_owned()))?;
     Ok(app.clone().oneshot(req).await?)
 }
@@ -483,6 +487,7 @@ async fn ac_p2_t24_the_owner_downloads_a_signed_file_with_the_key() -> R {
     confirmed(&pool, &id, ReauthPurpose::ExportEverything).await?;
     assert_eq!(take(&app, &cookie, all).await?.status(), StatusCode::UNAUTHORIZED, "clé d'un autre geste");
     confirmed(&pool, &id, ReauthPurpose::ExportAudit).await?;
+    assert_eq!(take_with(&app, &cookie, all, "").await?.status(), StatusCode::UNAUTHORIZED, "jeton illisible");
     for bad in [r#"{"after":-1}"#, r#"{"after":"0"}"#, "{}"] {
         assert_eq!(take(&app, &cookie, bad).await?.status(), StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
     }
@@ -511,15 +516,31 @@ async fn ac_p2_t24_the_owner_downloads_a_signed_file_with_the_key() -> R {
     Ok(())
 }
 
+/// Un journal illisible est une panne, jamais un fichier vide ; la clé sert encore ensuite.
+#[tokio::test]
+async fn ac_p2_t24_an_unreadable_journal_is_an_error() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true).await?;
+    let (id, cookie) = signed_in(&pool, "Amina", "owner").await?;
+    confirmed(&pool, &id, ReauthPurpose::ExportAudit).await?;
+    sqlx::raw_sql("ALTER TABLE audit.audit_log RENAME TO absente").execute(&pool).await?;
+    assert_eq!(open(&app, EXPORT, &cookie, "fr").await?.0, StatusCode::INTERNAL_SERVER_ERROR);
+    let all = r#"{"after":0}"#;
+    assert_eq!(take(&app, &cookie, all).await?.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    sqlx::raw_sql("ALTER TABLE audit.absente RENAME TO audit_log").execute(&pool).await?;
+    assert_eq!(take(&app, &cookie, all).await?.status(), StatusCode::OK);
+    Ok(())
+}
+
 /// Un fichier coupé par la borne : la page propose d'abord la suite.
 #[tokio::test]
 async fn ac_p2_t24_a_cut_file_is_continued_first() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool, true).await?;
-    let (_, cookie) = signed_in(&pool, "Amina", "owner").await?;
+    let (id, cookie) = signed_in(&pool, "Amina", "owner").await?;
     let mut details = detail("last", AuditValue::Int(41))?;
     details.insert(AuditCode::from_static("complete")?, AuditValue::Bool(false))?;
-    write(&pool, AuditActor::System, "audit.exported", details).await?;
+    write(&pool, AuditActor::Agent(AgentId::parse(&id)?), "audit.exported", details).await?;
     let page = open(&app, EXPORT, &cookie, "fr").await?.1;
     assert!(page.contains(r#"name="after" value="41" checked>"#), "{page}");
     assert!(page.contains(r#"<input type="radio" name="after" value="0">"#), "{page}");

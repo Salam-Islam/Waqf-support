@@ -337,12 +337,15 @@ document.addEventListener("DOMContentLoaded", () => {
     try {
       const res = await post(location.pathname, { after: Number(new FormData(journal).get("after")) });
       const [, name] = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition")) ?? [];
-      await save(res, name ?? "journal-audit.jsonl");
+      // Écrit au journal, mais coupé en route : à refaire depuis la même ligne.
+      await save(res, name ?? "journal-audit.jsonl").catch(() => {
+        throw new Error("cut");
+      });
       journal.hidden = true;
       document.getElementById("export-again").hidden = false;
       status.textContent = res.headers.get("X-Waqf-Complete") === "true" ? journal.dataset.done : journal.dataset.more;
     } catch (error) {
-      const own = { 423: journal.dataset.busy, 429: journal.dataset.limited }[error.message];
+      const own = { cut: journal.dataset.cut, 423: journal.dataset.busy, 429: journal.dataset.limited }[error.message];
       if (own) status.textContent = own;
       else explain(error, journal.dataset);
       go.disabled = false;

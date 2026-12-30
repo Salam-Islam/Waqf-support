@@ -4163,7 +4163,7 @@ test("ac_p1_t22_other_pages_share_the_navigation_e2e", async ({ browser }, info)
   const person = `WS-${sql(`WITH c AS (INSERT INTO contacts (unverified_email) VALUES ('amina-t22@example.net') RETURNING id)
     INSERT INTO conversations (contact_id, channel, subject, status, status_since)
     SELECT id, 'email', 'Demande de T22', 'closed', now() FROM c RETURNING number`)}`;
-  const pages = [`/c/${person}/export`, "/search?period=all", "/admin/team", `/admin/team/${member}`, "/admin/team/invite", "/admin/tags", "/admin/catalogue", "/admin/audit", "/admin/audit/export", "/admin/gaps", "/admin/emails",
+  const pages = [`/c/${person}/export`, "/search?period=all", "/admin/team", `/admin/team/${member}`, "/admin/team/invite", "/admin/tags", "/admin/catalogue", "/admin/audit", "/admin/gaps", "/admin/emails",
     "/admin/routing", "/admin/routing/rules/new", "/passkeys", "/passkeys/new", "/recovery-codes"];
   for (const [language, colorScheme, width, height] of [
     ["fr", "light", 1440, 900], ["ar", "dark", 1280, 529], ["fr", "dark", 390, 844], ["ar", "light", 390, 844],
@@ -7595,6 +7595,8 @@ test("ac_p2_t24_audit_export_screen_e2e", async ({ browser }, info) => {
     ar: { link: "تصدير سجل التدقيق", start: "تنزيل الملف" },
   } as const;
   const tags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
+  // Un export déjà fait : le choix entre tout et la suite est montré.
+  sql(`SELECT audit.audit_append('agent', (SELECT id FROM agents WHERE email = 'admin@example.org'), 'audit.exported', NULL, NULL, '{"after": 0, "last": 1, "rows": 1, "complete": true}')`);
   for (const [language, colorScheme, width] of [["fr", "light", 1440], ["ar", "dark", 1440], ["fr", "dark", 390], ["ar", "light", 390]] as const) {
     const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
     const w = words[language];
@@ -7604,6 +7606,8 @@ test("ac_p2_t24_audit_export_screen_e2e", async ({ browser }, info) => {
     await expect(tab.locator("#export-audit button")).toBeHidden();
     // Ce que la clé découvre, montré sans elle pour le regarder dans chaque rendu.
     await tab.locator("#export-audit").evaluate((form: HTMLElement) => (form.hidden = false));
+    await tab.locator("#reauth").evaluate((form: HTMLElement) => (form.hidden = true));
+    await expect(tab.locator("#export-audit input[type=radio]")).toHaveCount(2);
     await expect(tab.getByRole("button", { name: w.start })).toBeVisible();
     const name = `p2-t24-${language}-${colorScheme}-${width}`;
     expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} : rien ne déborde`).toBe(true);
@@ -7628,6 +7632,19 @@ test("ac_p2_t24_audit_export_screen_e2e", async ({ browser }, info) => {
     await expect(button).toBeHidden();
     return { name: download.suggestedFilename(), lines: fs.readFileSync(file, "utf8").trimEnd().split("\n").map((l) => JSON.parse(l)) };
   };
+  // Coupé en route : la page dit de refaire le même export, sans prétendre que rien n'est écrit.
+  await page.evaluate(() => {
+    const blob = Response.prototype.blob;
+    Response.prototype.blob = () => {
+      Response.prototype.blob = blob;
+      return Promise.reject(new TypeError("coupé"));
+    };
+  });
+  await page.locator("#reauth button").click();
+  await page.locator("#export-audit button").click();
+  await expect(page.locator("#enrol-status")).toHaveText("Le fichier n'est pas arrivé en entier. Refaites le même export, sans changer de choix.");
+  await page.reload();
+  sql("UPDATE agent_passkeys SET passkey_json = jsonb_set(passkey_json, '{cred,counter}', '0')");
   const first = await take();
   const last = Number(/^journal-audit-0-(\d+)\.jsonl$/.exec(first.name)?.[1]);
   expect(first.lines[0]).toMatchObject({ format: "audit-export-v1", after_seq: 0 });

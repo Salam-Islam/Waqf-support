@@ -37,19 +37,20 @@ pub struct Asked<'a> {
     pub max_bytes: usize,
 }
 
-/// Le dernier fichier remis : sa dernière ligne, et s'il allait jusqu'au bout du journal.
+/// Le dernier fichier remis à ce compte : sa dernière ligne, et s'il allait jusqu'au bout du journal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Last {
     pub seq: i64,
     pub complete: bool,
 }
 
-/// Le dernier export écrit au journal, de qui que ce soit.
-pub async fn last(ro: &PgPool, _cap: &CanExportAudit) -> Result<Option<Last>, sqlx::Error> {
+/// Son dernier export écrit au journal ; pas celui d'un autre propriétaire, qui aurait gardé le début pour lui.
+pub async fn last(ro: &PgPool, cap: &CanExportAudit) -> Result<Option<Last>, sqlx::Error> {
     let found: Option<(i64, bool)> = sqlx::query_as(
         "SELECT (details->>'last')::bigint, (details->>'complete')::boolean FROM audit.audit_log
-         WHERE action = 'audit.exported' ORDER BY seq DESC LIMIT 1",
+         WHERE action = 'audit.exported' AND actor_id = $1::uuid ORDER BY seq DESC LIMIT 1",
     )
+    .bind(cap.agent().to_string())
     .fetch_optional(ro)
     .await?;
     Ok(found.map(|(seq, complete)| Last { seq, complete }))
