@@ -1,0 +1,9 @@
+[Unit]
+Description=Copie quotidienne hors du serveur de Waqf, après la sauvegarde
+
+[Timer]
+OnCalendar=*-*-* 04:47:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target
