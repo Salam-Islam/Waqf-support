@@ -7160,6 +7160,19 @@ test("ac_p2_t39_role_rights_e2e", async ({ browser }, info) => {
     await expect(tab.getByText(w.added, { exact: true }).filter({ visible: true })).toHaveCount(1);
     // Une fraction de pixel peut tomber sous le bord, selon la hauteur du texte.
     await expect(bar).toBeInViewport({ ratio: 0.98 });
+    // Au bas du tableau, les titres de colonnes se voient encore, au-dessus de la dernière ligne.
+    await box("agent", "audit_log").focus();
+    const heads = tab.locator("table.droits thead th");
+    for (const head of [heads.nth(1), heads.nth(2)]) await expect(head).toBeInViewport({ ratio: 0.98 });
+    // En remontant au clavier, la case atteinte n'est jamais cachée sous eux.
+    for (let step = 0; step < 26; step += 1) {
+      await tab.keyboard.press("Shift+Tab");
+      const hidden = await tab.evaluate(() => {
+        const [cell, head] = [document.activeElement, document.querySelector("table.droits thead th")].map((e) => e?.getBoundingClientRect());
+        return !cell || !head || cell.top < head.bottom - 1;
+      });
+      expect(hidden, `${name} : case visible en remontant, pas ${step}`).toBe(false);
+    }
     await tab.locator('input[name="wait"]').press("Space");
     await tab.locator('input[name="hours"]').fill("24");
     await expect(tab.locator("#droits-compte")).toHaveText(`${w.count} 2`);

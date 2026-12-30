@@ -10,50 +10,56 @@
 </header>
 <div class="droits-revue">
 {%- for e in effects %}
-<section>
-<h2>{{ tr.msg(e.title) }}</h2>
+<section class="droits-role">
+<h2><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#team"/></svg>{{ tr.msg(e.title) }}</h2>
 <p class="hint">{% for name in e.people.names %}<bdi>{{ name }}</bdi>{% if !loop.last %}{{ tr.msg("roles-comma") }}{% endif %}{% endfor %}{% if e.people.more > 0 %} {{ tr.with("roles-more", e.people.more) }}{% endif %}{% if e.people.count() == 0 %}{{ tr.with("roles-people", 0) }}{% endif %}</p>
+<div class="droits-effets">
 {%- if !e.given.is_empty() %}
+<div>
 <h3 class="plus">{{ tr.msg("roles-given") }}</h3>
 <ul>
 {%- for label in e.given %}
-<li>{{ label }}</li>
+<li class="plus"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#plus"/></svg><span>{{ label }}</span></li>
 {%- endfor %}
 </ul>
+</div>
 {%- endif %}
 {%- if !e.removed.is_empty() %}
+<div>
 <h3 class="moins">{{ tr.msg("roles-lost") }}</h3>
 <ul>
 {%- for label in e.removed %}
-<li>{{ label }}</li>
+<li class="moins"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#minus"/></svg><span>{{ label }}</span></li>
 {%- endfor %}
 </ul>
+</div>
 {%- endif %}
+</div>
 </section>
 {%- endfor %}
 {%- if !dropped.is_empty() %}
-<section>
+<section class="droits-role">
 <h2>{{ tr.msg("roles-dropped") }}</h2>
 <ul>
 {%- for label in dropped %}
-<li>{{ label }}</li>
+<li><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#minus"/></svg><span>{{ label }}</span></li>
 {%- endfor %}
 </ul>
 </section>
 {%- endif %}
-<section>
+<section class="droits-quand">
 {%- if let Some(wait) = wait %}
 <p><b>{{ tr.msg("roles-wait") }}{{ tr.msg("roles-colon") }}{{ wait }}</b></p>
 {%- endif %}
 {%- if let Some(from) = from %}
-<p>{{ tr.msg("roles-when-later") }} <b><time dir="ltr" data-local{% if let Some(iso) = from.iso %} datetime="{{ iso }}"{% endif %}>{{ from.at }} UTC</time></b></p>
+<p><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#snooze"/></svg><span>{{ tr.msg("roles-when-later") }} <b><time dir="ltr" data-local{% if let Some(iso) = from.iso %} datetime="{{ iso }}"{% endif %}>{{ from.at }} UTC</time></b></span></p>
 {%- if postponed %}
 <p>{{ tr.msg("roles-postponed") }}</p>
 {%- endif %}
 {%- else %}
-<p>{{ tr.msg("roles-when-now") }}</p>
+<p><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#check"/></svg><span>{{ tr.msg("roles-when-now") }}</span></p>
 {%- endif %}
-<p class="hint">{{ tr.msg("roles-mail") }}</p>
+<p class="hint"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#mail"/></svg><span>{{ tr.msg("roles-mail") }}</span></p>
 </section>
 </div>
 {%- if let Some(lock) = lock %}

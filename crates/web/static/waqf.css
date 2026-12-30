@@ -1485,21 +1485,30 @@ section > .barre { block-size: 28px; margin-block-start: var(--u3); border-radiu
 }
 @media (forced-colors: active) { :is(.barre rect, .courbe path, .trace path, .chemin > path, .legende li::before, .mesures li::before, .reglage-chiffres dt::before) { forced-color-adjust: none; } }
 /* Droits de chaque rôle (P2-T39) : la marque d'une case dit ce qui change par rapport à ce qui est enregistré. */
-.droits-form { max-inline-size: 50rem; }
-.droits { inline-size: 100%; table-layout: fixed; border-collapse: collapse; }
+.droits-form { max-inline-size: 64rem; }
+/* Le tableau, et à côté ce qui ne bouge pas : la place vide sert, le tableau garde ses cases près des mots. */
+.droits-colonnes { display: grid; gap: var(--u6) var(--u12); }
+@media (min-width: 75rem) { .droits-colonnes { grid-template-columns: minmax(0, 1fr) var(--panneau); align-items: start; } }
+.droits { inline-size: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
 .droits :is(th, td) { padding: 0; border-block-end: 1px solid var(--trait-doux); text-align: center; vertical-align: middle; }
-.droits thead th { inline-size: 18%; padding-block-end: 10px; border-block-end-color: var(--trait); font-weight: var(--gras-titre); vertical-align: bottom; overflow-wrap: anywhere; }
+/* Les titres de colonnes restent en haut : au bas du tableau, on sait encore quelle case est à qui. */
+.droits thead th { position: sticky; z-index: 1; inset-block-start: calc(-1 * var(--u9)); inline-size: 18%; padding-block: var(--u3) 10px; background: var(--papier); border-block-end-color: var(--trait); font-weight: var(--gras-titre); vertical-align: bottom; overflow-wrap: anywhere; }
 .droits thead th:first-child { inline-size: 64%; }
 .droits th:first-child { padding-inline-end: var(--u3); text-align: start; }
-.droits [scope="rowgroup"] { padding-block: 22px 6px; font-size: var(--t-15); font-weight: var(--gras-titre); }
+.droits [scope="rowgroup"] { padding-block: var(--u6) var(--u2); font-size: var(--t-15); font-weight: var(--gras-titre); }
+.droits [scope="rowgroup"] .icon { margin-inline-end: var(--u2); color: var(--action); vertical-align: -2px; }
+.droits tr:has(input):hover > * { background: var(--cote); }
 .droits [scope="row"] { padding-block: var(--u2); font-weight: var(--gras-texte); }
 .droits small { display: flex; align-items: center; gap: var(--u1); color: var(--encre-2); font-size: var(--t-12); font-weight: var(--gras-texte); }
 .droits thead small { display: block; }
 .droits small .icon { inline-size: 13px; block-size: 13px; }
-.droits .toujours { color: var(--encre-2); font-size: var(--t-13); }
-.droits label { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-block-size: 50px; margin: 0; cursor: pointer; }
+.droits .toujours { padding-block: 6px; color: var(--encre-2); font-size: var(--t-12); }
+.droits .toujours .icon { display: block; margin: 0 auto 2px; }
+.droits label { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-block-size: 50px; margin: 2px; border-radius: var(--angle-ligne); cursor: pointer; }
+.droits label:has(input:checked:not([data-was])) { background: var(--fait-fond); }
+.droits label:has(input[data-was]:not(:checked)) { background: var(--alerte-fond); }
 .droits input { margin: 0; accent-color: var(--action); }
-.droits span { display: none; font-size: var(--t-12); font-weight: var(--gras-nom); line-height: 1.2; }
+.droits span { display: none; font-size: var(--t-12); font-weight: var(--gras-nom); line-height: 1.4; }
 .droits input:checked:not([data-was]) ~ .plus, .droits input[data-was]:not(:checked) ~ .moins, .droits input:checked ~ .attend { display: block; }
 .droits .plus, .droits-revue .plus { color: var(--fait); }
 .droits .moins, .droits-revue .moins { color: var(--alerte); }
@@ -1509,27 +1518,41 @@ section > .barre { block-size: 28px; margin-block-start: var(--u3); border-radiu
 .droits-delai input { accent-color: var(--action); }
 .droits-delai p:not(.droits-heures) label { display: flex; align-items: center; gap: var(--u2); }
 .droits-form:not(:has([name="wait"]:checked)) .droits-heures { display: none; }
-.droits-heures input { max-inline-size: 6rem; }
+.droits-heures label { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u2) var(--u3); }
+.droits-heures input { max-inline-size: 6rem; margin: 0; }
+@media (min-width: 75rem) { .droits-fixe { position: sticky; inset-block-start: 0; } }
+.droits-fixe { padding: var(--u4) var(--u5); border-radius: var(--angle-bloc); background: var(--cote); }
+.droits-fixe h2 { margin: 0; font-size: var(--t-15); }
 .droits-fixes { margin: 0; font-size: var(--t-13); }
-.droits-fixes > div { display: flex; flex-wrap: wrap; gap: 0 var(--u4); padding-block: var(--u2); border-block-start: 1px solid var(--trait-doux); }
-.droits-fixes dt { flex: 0 0 12rem; font-weight: var(--gras-nom); }
-.droits-fixes dd { flex: 1 1 18rem; margin: 0; color: var(--encre-2); }
+.droits-fixes > div { margin-block-start: var(--u3); }
+.droits-fixes dt { font-weight: var(--gras-nom); }
+.droits-fixes dd { margin: 2px 0 0; color: var(--encre-2); }
 .droits-barre { position: sticky; inset-block-end: calc(-1 * var(--u9)); display: flex; flex-wrap: wrap; align-items: center; gap: var(--u2) var(--u3); margin-block-start: var(--u6); padding: var(--u3) var(--u4); border-block-start: 1px solid var(--trait); background: var(--cote); }
 .droits-barre[hidden] { display: none; }
-/* Au clavier, la case atteinte ne reste pas sous la barre. */
-.droits-form :is(input, a) { scroll-margin-block-end: 6rem; }
+/* Au clavier, la case atteinte ne reste ni sous la barre, ni sous les titres de colonnes. */
+.droits-form :is(input, a) { scroll-margin-block: 6rem; }
 .droits-barre p { flex: 1 1 16rem; margin: 0; }
 .droits-barre span { display: block; color: var(--encre-2); font-size: var(--t-13); }
-.droits-seul, .droits-attente { max-inline-size: 38.75rem; margin-block: var(--u6); padding: var(--u4) var(--u6); border-radius: var(--angle-bloc); background: var(--lettre); }
+main > :is(.droits-seul, .droits-attente) { max-inline-size: 38.75rem; margin-block: var(--u6); padding: var(--u4) var(--u6); border-radius: var(--angle-bloc); background: var(--lettre); }
 .droits-seul h2, .droits-attente h2 { margin: 0; }
-.droits-revue { max-inline-size: 38.75rem; }
-.droits-revue section { margin-block-start: var(--u5); padding-block-start: var(--u4); border-block-start: 1px solid var(--trait); }
-.droits-revue h2 { margin: 0; }
-.droits-revue h3 { margin: var(--u3) 0 0; font-size: var(--t-14); font-weight: var(--gras-nom); }
-.droits-revue ul { margin: 0; }
+main > .droits-revue { max-inline-size: var(--texte); }
+.droits-role { margin-block-end: var(--u3); padding: var(--u4) var(--u5); border-radius: var(--angle-bloc); background: var(--cote); }
+.droits-role h2 { display: flex; align-items: center; gap: var(--u2); margin: 0; font-size: var(--t-15); }
+.droits-role h2 .icon { color: var(--action); }
+.droits-role .hint { margin: 2px 0 0; }
+.droits-effets { display: flex; flex-wrap: wrap; gap: 0 var(--u6); }
+.droits-effets > div { flex: 1 1 16rem; }
+.droits-revue h3 { margin: var(--u4) 0 0; font-size: var(--t-13); font-weight: var(--gras-nom); }
+.droits-revue ul { margin: 0; padding: 0; list-style: none; }
+.droits-revue li { display: flex; gap: var(--u2); margin-block-start: var(--u2); }
+.droits-revue li span { color: var(--encre); }
+.droits-revue :is(li, .droits-quand p) .icon { margin-block-start: 0.25em; }
+.droits-quand { margin-block: var(--u5); }
+.droits-quand p { margin: var(--u2) 0 0; }
+.droits-quand p:has(> .icon) { display: flex; gap: var(--u2); }
 @media (max-width: 47.9375rem) {
   .droits-barre { inset-block-end: 0; }
-  .droits thead th { inline-size: 4rem; font-size: var(--t-12); }
+  .droits thead th { inset-block-start: 0; inline-size: 4rem; font-size: var(--t-12); }
   .droits thead th:first-child { inline-size: auto; }
   .droits thead th:last-child { inline-size: 6.25rem; }
 }
