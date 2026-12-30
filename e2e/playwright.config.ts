@@ -22,11 +22,11 @@ export default defineConfig({
   reporter: "list",
   use: { baseURL: "http://localhost:8080", locale: "fr-FR", trace: "off" },
   projects: [
-    { name: "chromium", testIgnore: ["aide.spec.ts", "formulaire.spec.ts", "bouton.spec.ts", "demonstration.spec.ts", "parcours.spec.ts", "chiffres.spec.ts", "chiffres-ecran.spec.ts", "listes.spec.ts", "editeur.spec.ts", "historique.spec.ts", "traiter-listes.spec.ts", "apercu.spec.ts", "publier.spec.ts", "modifier.spec.ts", "liste-parcours.spec.ts", "envoi.spec.ts", "brouillon-ia.spec.ts"], use: desktop },
+    { name: "chromium", testIgnore: ["aide.spec.ts", "incidents.spec.ts", "formulaire.spec.ts", "bouton.spec.ts", "demonstration.spec.ts", "parcours.spec.ts", "chiffres.spec.ts", "chiffres-ecran.spec.ts", "listes.spec.ts", "editeur.spec.ts", "historique.spec.ts", "traiter-listes.spec.ts", "apercu.spec.ts", "publier.spec.ts", "modifier.spec.ts", "liste-parcours.spec.ts", "envoi.spec.ts", "brouillon-ia.spec.ts"], use: desktop },
     // Après les autres : ses articles ont besoin d'un compte, et l'invitation du premier admin exige une base sans compte.
     { name: "aide", testMatch: "aide.spec.ts", dependencies: ["chromium"], use: desktop },
     // Même raison ; ce serveur lit le journal d'audit, que celui du formulaire n'a pas.
-    { name: "chiffres-ecran", testMatch: "chiffres-ecran.spec.ts", dependencies: ["aide"], use: desktop },
+    { name: "chiffres-ecran", testMatch: ["chiffres-ecran.spec.ts", "incidents.spec.ts"], dependencies: ["aide"], use: desktop },
     // Son propre serveur : le formulaire du site allumé (P3-T2a).
     { name: "formulaire", testMatch: ["formulaire.spec.ts", "bouton.spec.ts", "demonstration.spec.ts", "parcours.spec.ts", "chiffres.spec.ts", "listes.spec.ts", "editeur.spec.ts", "historique.spec.ts", "traiter-listes.spec.ts", "apercu.spec.ts", "publier.spec.ts", "envoi.spec.ts", "brouillon-ia.spec.ts"], use: { ...desktop, baseURL: "http://localhost:8081" },
       // Un fichier à la fois : `editeur`, `historique`, `publier` et `listes` changent la version en ligne et l'état du bot, uniques dans la base.

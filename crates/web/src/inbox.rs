@@ -14,12 +14,14 @@ use domain::inbox::{
 };
 use domain::routing::Availability;
 use domain::tag::TagSlug;
-use domain::{AgentId, ConversationNumber, ConversationPrefix, Version};
+use domain::{AgentId, ConversationNumber, ConversationPrefix, Timestamp, Version};
 use store::agents::Assignable;
+use store::bulletins::Bulletin;
 use store::conversation::RepoError;
 use store::inbox::{self, InboxRow, ListFilter, SlaMark, ViewCounts};
 use store::tags::{CatalogueTag, TagState};
 
+use crate::bulletins_page::{self, Incident};
 use crate::conversation_page::{LANGUAGES, known_language, priority_key, tag_label};
 use crate::session::{Reread, Signed};
 use crate::{AppState, assets, i18n, render, with_csrf};
@@ -477,6 +479,12 @@ pub(crate) struct Screen {
     /// Les collègues assignables (la liste de l'inbox seulement), puis le nom de l'agent précis du filtre en cours.
     pub(crate) agents: Vec<Assignable>,
     pub(crate) assignee_name: Option<String>,
+    /// Bulletins en cours, lus avec la liste ; `localise` en fait `incidents`, dans la langue de l'agent.
+    pub(crate) served: Vec<Bulletin>,
+    pub(crate) incidents: Vec<Incident>,
+    pub(crate) read_at: Timestamp,
+    /// Le lien vers la page des bulletins (D13).
+    pub(crate) edits_bulletins: bool,
 }
 
 #[derive(Template)]
@@ -546,9 +554,10 @@ pub(crate) async fn load_screen(
         } else {
             None
         };
-        Ok::<_, RepoError>(Some((page, counts, agent, catalogue, tag_id.is_some(), assignee, named, agents)))
+        let served = bulletins_page::current(&mut conn, now).await;
+        Ok::<_, RepoError>(Some((page, counts, agent, catalogue, tag_id.is_some(), assignee, named, agents, served)))
     };
-    let Some((page, counts, agent, catalogue, tag_known, assignee, assignee_name, agents)) =
+    let Some((page, counts, agent, catalogue, tag_known, assignee, assignee_name, agents, served)) =
         loaded.await.map_err(|error| {
             tracing::error!(%error, "inbox illisible");
             StatusCode::INTERNAL_SERVER_ERROR
@@ -557,7 +566,7 @@ pub(crate) async fn load_screen(
         return Err(StatusCode::NOT_FOUND);
     };
     let next = page.next.and_then(|n| ConversationNumber::new(u64::try_from(n).ok()?).ok()).map(|n| n.to_text(prefix));
-    let now = now.as_unix_micros();
+    let (read_at, now) = (now, now.as_unix_micros());
     let rows = page.rows.into_iter().map(|row| Row::of(row, prefix, now)).collect::<Option<Vec<_>>>();
     let Some(mut rows) = rows else {
         tracing::error!("inbox : conversation incohérente en base");
@@ -621,6 +630,10 @@ pub(crate) async fn load_screen(
         assignee_name: assignee_name.map(|name| neutralize_bidi(&name)),
         tag_catalogue: catalogue,
         tag_options: Vec::new(),
+        served,
+        incidents: Vec::new(),
+        read_at,
+        edits_bulletins: domain::authz::can_edit_help_center(principal).is_ok(),
     })
 }
 
@@ -640,6 +653,7 @@ impl Screen {
     /// Ce qui dépend de la langue de l'agent : les choix des filtres par étiquette et par agent, et les pastilles des
     /// filtres posés.
     pub(crate) fn localise(&mut self, tr: &i18n::Tr<'_>) {
+        self.incidents = bulletins_page::incidents(tr, &self.served, self.read_at);
         let catalogue = self.tag_catalogue.take().unwrap_or_default();
         let chosen = self.tag.as_deref();
         if !self.priority_options.is_empty() {

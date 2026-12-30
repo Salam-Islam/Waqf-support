@@ -3,6 +3,16 @@
 // de l'attribut `datetime` des messages. Relancé quand la page est relue sans rechargement (P1-T20c) : la fusion de
 // `#main` remet le texte du serveur (heures UTC et séparateurs).
 "use strict";
+// Journal d'audit (P2-T24), fin prévue d'un incident (P4-T4d) : date et heure du navigateur, partout où une page le demande.
+const localTimes = () => {
+  for (const time of document.querySelectorAll("time[data-local][datetime]")) {
+    const at = new Date(time.dateTime);
+    if (Number.isNaN(at.getTime())) continue;
+    const local = `${document.documentElement.lang || "fr"}-u-nu-latn`;
+    time.textContent = new Intl.DateTimeFormat(local, { dateStyle: "medium", timeStyle: "short", hourCycle: "h23" }).format(at);
+    time.removeAttribute("dir"); // la date suit maintenant la langue de la page
+  }
+};
 const localize = () => {
   // Heures calmes (P2-T12f2) : tant qu'aucun fuseau n'est enregistré, celui du navigateur est proposé, s'il est dans la liste.
   const zone = document.querySelector("select[data-local-zone]");
@@ -11,14 +21,7 @@ const localize = () => {
   const named = new Intl.DateTimeFormat().resolvedOptions().timeZone;
   const here = renamed[named] || named;
   if (zone && !zone.value && Array.from(zone.options).some((option) => option.value === here)) zone.value = here;
-  // Journal d'audit (P2-T24) : date et heure du navigateur, partout où une page le demande.
-  for (const time of document.querySelectorAll("time[data-local][datetime]")) {
-    const at = new Date(time.dateTime);
-    if (Number.isNaN(at.getTime())) continue;
-    const local = `${document.documentElement.lang || "fr"}-u-nu-latn`;
-    time.textContent = new Intl.DateTimeFormat(local, { dateStyle: "medium", timeStyle: "short", hourCycle: "h23" }).format(at);
-    time.removeAttribute("dir"); // la date suit maintenant la langue de la page
-  }
+  localTimes();
   const thread = document.querySelector(".thread");
   if (!thread) return;
   const locale = `${document.documentElement.lang || "fr"}-u-nu-latn`;
@@ -79,4 +82,5 @@ document.addEventListener("DOMContentLoaded", localize);
 document.addEventListener("htmx:after:swap", (event) => {
   const target = event.detail?.ctx?.target;
   if (target?.id === "main" || target?.matches?.(".entree, .avant-plus")) localize();
+  if (target?.id === "volet") localTimes();
 });

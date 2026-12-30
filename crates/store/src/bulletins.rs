@@ -174,38 +174,52 @@ pub async fn step(
     .await?;
     let target = Some(AuditTarget::new("bulletin", id.as_uuid()));
     record(&mut tx, publisher.agent(), action, target, None).await?;
+    // Les écrans ouverts de l'équipe le montrent (F-BULLETIN-2) : au COMMIT, ils relisent tout (`store::realtime`).
+    sqlx::query("SELECT pg_notify('conv_changed', $1)").bind(crate::realtime::REREAD).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(())
 }
 
 /// Pour l'équipe : ceux en ligne d'abord (ils ne sortent jamais de la liste), puis les plus récents.
 pub async fn list(conn: &mut PgConnection, now: Timestamp) -> Result<Vec<Bulletin>, BulletinsError> {
-    read(conn, None, now).await
+    read(conn, Which::Every, now).await
 }
 
 pub async fn get(conn: &mut PgConnection, id: BulletinId) -> Result<Option<Bulletin>, BulletinsError> {
-    Ok(read(conn, Some(id), Timestamp::EPOCH).await?.pop())
+    Ok(read(conn, Which::One(id), Timestamp::EPOCH).await?.pop())
 }
 
-async fn read(
-    conn: &mut PgConnection,
-    only: Option<BulletinId>,
-    now: Timestamp,
-) -> Result<Vec<Bulletin>, BulletinsError> {
+/// Ce qu'une lecture rend.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Which {
+    Every,
+    One(BulletinId),
+    /// En ligne à cet instant ; les plus graves d'abord, avant la borne de la liste.
+    Served,
+}
+
+async fn read(conn: &mut PgConnection, which: Which, now: Timestamp) -> Result<Vec<Bulletin>, BulletinsError> {
+    let only = match which {
+        Which::One(id) => Some(id.as_uuid().to_string()),
+        Which::Every | Which::Served => None,
+    };
     let rows = sqlx::query(
         "SELECT b.id::text AS id, b.severity, b.status::text AS status, b.symptoms, b.lasts_hours,
                 b.published_at IS NOT NULL AS published,
                 (extract(epoch FROM b.ends_at) * 1000000)::bigint AS ends_at, b.revision, t.locale, t.title, t.message, t.workaround
-         FROM (SELECT *, published_at IS NOT NULL AND status <> 'resolved'
-                 AND (ends_at IS NULL OR ends_at > to_timestamp(0) + $2 * interval '1 microsecond') AS live FROM bulletins
-               WHERE $3::uuid IS NULL OR id = $3::uuid
-               ORDER BY live DESC, created_at DESC, id DESC LIMIT $1) b
+         FROM (SELECT *, CASE WHEN $4 THEN severity ELSE 0 END AS weight
+               FROM (SELECT *, published_at IS NOT NULL AND status <> 'resolved'
+                       AND (ends_at IS NULL OR ends_at > to_timestamp(0) + $2 * interval '1 microsecond') AS live
+                     FROM bulletins WHERE $3::uuid IS NULL OR id = $3::uuid) known
+               WHERE live OR NOT $4
+               ORDER BY live DESC, weight DESC, created_at DESC, id DESC LIMIT $1) b
          JOIN bulletin_texts t ON t.bulletin_id = b.id
-         ORDER BY b.live DESC, b.created_at DESC, b.id DESC, t.locale",
+         ORDER BY b.live DESC, b.weight DESC, b.created_at DESC, b.id DESC, t.locale",
     )
     .bind(limits::BULLETINS_LISTED_MAX)
     .bind(now.as_unix_micros())
-    .bind(only.map(|id| id.as_uuid().to_string()))
+    .bind(only)
+    .bind(which == Which::Served)
     .fetch_all(conn)
     .await?;
     let mut bulletins: Vec<Bulletin> = Vec::new();
@@ -235,10 +249,10 @@ async fn read(
     Ok(bulletins)
 }
 
-/// Ceux que le public voit à `now`, les plus graves d'abord (AC-BULLETIN-1) ; l'affichage vient avec le lot b.
+/// Ceux que le public et l'équipe voient à `now`, les plus graves d'abord (AC-BULLETIN-1, AC-BULLETIN-2).
 pub async fn served(conn: &mut PgConnection, now: Timestamp) -> Result<Vec<Bulletin>, BulletinsError> {
-    let mut served = list(conn, now).await?;
+    let mut served = read(conn, Which::Served, now).await?;
+    // La règle reste celle du domaine ; la base ne fait que choisir avant la borne.
     served.retain(|b| b.state.served(now));
-    served.sort_by_key(|b| std::cmp::Reverse(b.severity.get()));
     Ok(served)
 }

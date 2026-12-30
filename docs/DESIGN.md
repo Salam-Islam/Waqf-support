@@ -102,6 +102,9 @@ rester utilisable et ne jamais déborder sur un téléphone.
   « Toutes » ; « En retard » en tête de liste, sur fond rouge clair, seulement s'il y en a ; le reste (bientôt en retard,
   résolues, spam) en tête du menu « Trier et filtrer », avec les filtres. L'onglet ou la vue ouverte porte
   `aria-current="page"`, l'entrée de navigation qui la contient `aria-current="true"`.
+- Incidents en cours (P4-T4d) : au-dessus de la liste, une ligne repliée avec leur nombre, seulement s'il y en a ; le clic les
+  montre, du plus grave au moins grave. Rien ne clignote et rien ne s'ouvre seul. Elle suit la liste : repliée, ou au
+  téléphone sur la page d'une demande, elle n'est pas montrée.
 - Sans demande ouverte, la liste est toujours visible. À côté d'une demande, elle est ouverte à partir de 62 rem (992 px),
   repliée de 48 à 62 rem ; repliée, elle laisse la navigation et ses
   nombres. Bouton en tête de la navigation ou touche `[` (qui suit le réglage des touches seules). Le dernier choix est gardé

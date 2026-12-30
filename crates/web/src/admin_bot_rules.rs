@@ -46,7 +46,7 @@ pub(crate) struct Moment {
     pub(crate) at: String,
 }
 
-fn moment(at: Timestamp) -> Moment {
+pub(crate) fn moment(at: Timestamp) -> Moment {
     let minutes = at.as_unix_micros().saturating_add(59_999_999) / 60_000_000;
     let (year, month, day) = utc_date(minutes.saturating_mul(60_000_000));
     let at = format!("{year:04}-{month:02}-{day:02} {:02}:{:02}", minutes / 60 % 24, minutes % 60);
