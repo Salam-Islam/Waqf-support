@@ -88,7 +88,7 @@ pub(crate) const PREVIEW_SCRIPT: Asset = Asset {
 /// Script du dessin du bot dans l'éditeur (P5-T11), seul sur `/bot`.
 pub(crate) const CANVAS_SCRIPT: Asset = Asset {
     name: "waqf-canevas.js",
-    integrity: "sha384-yQ0e+hYm4z/dg32rd9/+DpuxIXqokQ+jeI+iv5ILlZu+qGQdrTSL2l1iFg4q9Xii",
+    integrity: "sha384-3FaH8bmQYMUIydPo/5CV4S/Jw0UxfE8a0tu2JN1ZWWgDNDYDuBx+R9CT3qY7w8gW",
     body: include_bytes!("../static/waqf-canevas.js"),
 };
 
