@@ -1,0 +1,11 @@
+[Unit]
+Description=Chaque heure, demande à Waqf si c'est l'heure de chercher une mise à jour
+
+[Timer]
+# De la minute 25 à 55, toujours la même sur un serveur : après le départ de la sauvegarde (03:17 UTC), jamais au-delà de l'heure.
+OnCalendar=*-*-* *:25:00
+RandomizedDelaySec=30min
+FixedRandomDelay=true
+
+[Install]
+WantedBy=timers.target

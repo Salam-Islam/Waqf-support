@@ -154,6 +154,7 @@ fi
 cmp -s "$copy/config.toml" "$TARGET/config.toml" || echo "   config.toml a changé : relire config.local.toml, jamais modifié ici"
 outdated=()
 cmp -s "$HERE/waqf-egress.sh" "$PREFIX/usr/local/sbin/waqf-egress.sh" || outdated+=(waqf-egress.sh)
+cmp -s "$HERE/update.sh" "$PREFIX/usr/local/sbin/waqf-update.sh" || outdated+=(waqf-update.sh)
 for unit in "$HERE"/*.service "$HERE"/*.timer; do
 	cmp -s "$unit" "$PREFIX/etc/systemd/system/$(basename "$unit")" || outdated+=("$(basename "$unit")")
 done

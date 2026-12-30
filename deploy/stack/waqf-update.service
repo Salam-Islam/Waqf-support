@@ -1,0 +1,14 @@
+[Unit]
+Description=Mises à jour de Waqf au choix du propriétaire (P2-T52b)
+# Après la sauvegarde de nuit si elle tourne : elle bloquerait la migration.
+After=docker.service network-online.target waqf-backup.service
+Wants=network-online.target
+ConditionPathExists=/srv/waqf/state/current-digest
+
+[Service]
+Type=oneshot
+# En root, comme une livraison à la main : release.sh écrit la pile et lit les minuteries. Copie de root, hors de /srv/waqf/stack.
+ExecStart=/usr/local/sbin/waqf-update.sh --auto
+# Une livraison ne s'interrompt pas à mi-chemin : large, sauvegarde et migration comprises.
+TimeoutStartSec=6h
+PrivateTmp=true
