@@ -361,6 +361,23 @@
 </form>
 {%- endif %}
 {%- endfor %}
+{%- if contact_language.is_some() || !contact_mosque.is_empty() %}
+<dl class="facts">
+{%- if let Some(language) = contact_language %}
+<dt>{{ tr.msg("card-language-short") }}</dt><dd>{{ language }}</dd>
+{%- endif %}
+{%- if !contact_mosque.is_empty() %}
+<dt>{{ tr.msg("card-mosque-short") }}</dt><dd><bdi>{{ contact_mosque }}</bdi></dd>
+{%- endif %}
+</dl>
+{%- endif %}
+{%- if !contact_notes.is_empty() %}
+<p class="fiche-sous">{{ tr.msg("card-notes") }}</p>
+<p class="fiche-notes" dir="auto">{{ contact_notes }}</p>
+{%- endif %}
+{%- if can_edit_contact %}
+<p class="back"><a href="/c/{{ number }}/contact">{{ tr.msg("card-link") }}</a></p>
+{%- endif %}
 {%- if !recent.is_empty() %}
 <p class="fiche-sous">{{ tr.msg("details-recent") }}</p>
 <ul class="recent">

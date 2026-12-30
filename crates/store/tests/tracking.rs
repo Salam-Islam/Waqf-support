@@ -200,6 +200,15 @@ async fn ac_p3_t3_confirm_links_provisional_contact() -> TestResult {
         }
     };
     let provisional = contact(id.clone()).await?;
+    // Ce que l'équipe a écrit sur la fiche provisoire suit (P1-T16d), sans rien remplacer.
+    sqlx::query("UPDATE contacts SET notes = 'imam', locale = 'ar', mosque_ref = 'lilas' WHERE id = $1::uuid")
+        .bind(&provisional)
+        .execute(&admin)
+        .await?;
+    sqlx::query("UPDATE contacts SET notes = 'le soir', locale = 'fr' WHERE id = $1::uuid")
+        .bind(&card)
+        .execute(&admin)
+        .await?;
     assert!(confirm(&pool, &token(1), now()?).await?);
     assert_eq!(contact(id.clone()).await?, card);
     assert_ne!(contact(other).await?, card, "l'autre demande attend son propre lien");
@@ -208,7 +217,18 @@ async fn ac_p3_t3_confirm_links_provisional_contact() -> TestResult {
             .bind(&provisional)
             .fetch_one(&admin)
             .await?;
-    assert_eq!(left, (None, Some(card)));
+    assert_eq!(left, (None, Some(card.clone())));
+    let kept: (Option<String>, Option<String>, Option<String>) =
+        sqlx::query_as("SELECT notes, locale, mosque_ref FROM contacts WHERE id = $1::uuid")
+            .bind(&card)
+            .fetch_one(&admin)
+            .await?;
+    let double: Option<String> = sqlx::query_scalar("SELECT notes FROM contacts WHERE id = $1::uuid")
+        .bind(&provisional)
+        .fetch_one(&admin)
+        .await?;
+    assert_eq!(double, None, "les notes ne sont qu'à un endroit");
+    assert_eq!(kept, (Some("le soir\nimam".into()), Some("fr".into()), Some("lilas".into())));
     let tracked = read(&pool, &token(1), now()?).await?;
     assert_eq!(tracked.as_ref().map(|t| t.confirmed), Some(true));
     assert_eq!(shown(tracked)?, [(false, "Bonjour 1".to_owned())], "son message la suit");
@@ -257,6 +277,27 @@ async fn ac_p3_t3_confirm_links_provisional_contact() -> TestResult {
     Ok(())
 }
 
+/// Le nom écrit par un agent sur la fiche provisoire (P1-T16d) complète une fiche qui n'en a pas.
+#[tokio::test]
+async fn ac_p1_t16_card_name_follows_the_tracking_link() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let card = card(&admin).await?;
+    let id = request(&admin, 1).await?;
+    sqlx::query("UPDATE contacts SET display_name = ' ' WHERE id = $1::uuid").bind(&card).execute(&admin).await?;
+    sqlx::query("UPDATE contacts SET display_name = 'Samia' WHERE id = (SELECT contact_id FROM conversations WHERE id = $1::uuid)")
+        .bind(&id)
+        .execute(&admin)
+        .await?;
+    assert!(confirm(&pool, &token(1), now()?).await?);
+    let name: Option<String> = sqlx::query_scalar("SELECT display_name FROM contacts WHERE id = $1::uuid")
+        .bind(&card)
+        .fetch_one(&admin)
+        .await?;
+    assert_eq!(name.as_deref(), Some("Samia"));
+    Ok(())
+}
+
 /// Adresse inconnue : la fiche provisoire devient la fiche. Deux demandes confirmées en même temps n'en font qu'une.
 #[tokio::test]
 async fn ac_p3_t3_confirm_without_card_becomes_the_card() -> TestResult {
@@ -265,6 +306,12 @@ async fn ac_p3_t3_confirm_without_card_becomes_the_card() -> TestResult {
     for n in 1..=2 {
         request(&admin, n).await?;
     }
+    // Ce que l'équipe a noté sur chaque fiche provisoire (P1-T16d) finit sur celle qui reste, et nulle part ailleurs.
+    sqlx::query(
+        "UPDATE contacts k SET notes = 'note ' || r.n FROM (SELECT id, row_number() OVER (ORDER BY id) AS n FROM contacts) r WHERE r.id = k.id",
+    )
+    .execute(&admin)
+    .await?;
     let (first, second) = (token(1), token(2));
     let both = tokio::join!(confirm(&pool, &first, now()?), confirm(&pool, &second, now()?));
     assert!(both.0? && both.1?);
@@ -273,6 +320,8 @@ async fn ac_p3_t3_confirm_without_card_becomes_the_card() -> TestResult {
                  (SELECT bool_and(c.contact_id = e.contact_id AND c.confirmed_email = e.email AND e.status = 'unverified')
                   FROM conversations c, contact_emails e))";
     assert_eq!(text(&admin, one).await?.as_deref(), Some("1|1|1|0|t"));
+    let notes = text(&admin, "SELECT string_agg((merged_into IS NULL) || ':' || notes, '|') FROM contacts").await?;
+    assert!(matches!(notes.as_deref(), Some("true:note 1\nnote 2" | "true:note 2\nnote 1")), "{notes:?}");
     // L'adresse retirée de la fiche s'oublie aussi dans la demande.
     sqlx::query("DELETE FROM contact_emails").execute(&admin).await?;
     assert_eq!(text(&admin, "SELECT string_agg(confirmed_email::text, '') FROM conversations").await?, None);

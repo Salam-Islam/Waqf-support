@@ -333,6 +333,12 @@ pub struct ConversationHead {
     pub addresses: Vec<String>,
     /// Fiche avec une adresse à elle, donc pas effacée : une autre peut y être rangée (P1-T16b).
     pub mergeable: bool,
+    /// Ce que l'équipe sait de la personne (P1-T16d) : langue, mosquée liée, notes.
+    pub contact_language: Option<String>,
+    pub contact_mosque: Option<String>,
+    pub contact_notes: Option<String>,
+    /// Fiche ni effacée ni en cours d'effacement : elle peut être corrigée.
+    pub editable: bool,
     /// Demande du formulaire de contact : son adresse a été tapée par la personne, ou par une autre.
     pub from_form: bool,
     /// « Ce n'est pas moi » (P3-T3b) : seul motif qui range une demande du formulaire en indésirable au nom du système.
@@ -440,7 +446,9 @@ pub async fn conversation(
                       ORDER BY ce.created_at, ce.email) AS bouncing,
                 ARRAY(SELECT ce.email::text FROM contact_emails ce WHERE ce.contact_id = c.contact_id AND ce.status <> 'bouncing'
                       ORDER BY ce.created_at, ce.email) AS addresses,
-                ct.unverified_email IS NULL AND EXISTS (SELECT 1 FROM contact_emails ce WHERE ce.contact_id = ct.id) AS mergeable
+                ct.unverified_email IS NULL AND EXISTS (SELECT 1 FROM contact_emails ce WHERE ce.contact_id = ct.id) AS mergeable,
+                ct.locale AS contact_language, ct.mosque_ref AS contact_mosque, ct.notes AS contact_notes,
+                ct.erased_at IS NULL AND NOT EXISTS (SELECT 1 FROM erasure_followups f WHERE f.contact_id = ct.id) AS editable
          FROM conversations c JOIN contacts ct ON ct.id = c.contact_id LEFT JOIN agents a ON a.id = c.assignee_id
          LEFT JOIN mailboxes b ON b.id = c.mailbox_id
          LEFT JOIN catalogue_items p ON p.kind = 'product' AND p.slug = c.product

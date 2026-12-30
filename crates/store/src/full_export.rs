@@ -140,7 +140,7 @@ pub const TABLES: &[Table] = &[
     Table {
         name: "contacts",
         open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.contacts t",
-        insert: "INSERT INTO public.contacts AS t (id, display_name, locale, mosque_ref, notes, merged_into, unverified_email, erased_at, created_at) OVERRIDING SYSTEM VALUE SELECT id, display_name, locale, mosque_ref, notes, merged_into, unverified_email, erased_at, created_at FROM jsonb_populate_record(NULL::public.contacts, $1::jsonb) RETURNING to_jsonb(t) - 'name_search' = $1::jsonb - 'name_search'",
+        insert: "INSERT INTO public.contacts AS t (id, display_name, locale, mosque_ref, notes, merged_into, unverified_email, erased_at, created_at, former_names) OVERRIDING SYSTEM VALUE SELECT id, display_name, locale, mosque_ref, notes, merged_into, unverified_email, erased_at, created_at, former_names FROM jsonb_populate_record(NULL::public.contacts, $1::jsonb) RETURNING to_jsonb(t) - 'name_search' = $1::jsonb - 'name_search'",
     },
     Table {
         name: "contact_emails",

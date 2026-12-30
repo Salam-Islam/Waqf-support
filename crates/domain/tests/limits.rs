@@ -593,6 +593,13 @@ fn ac_p1_t7_antivirus_limits() {
     assert_eq!(limits::ANTIVIRUS_SIGNATURES_MAX_AGE.as_secs(), 604_800); // 7 jours
 }
 
+/// P1-T16d : bornes d'une fiche contact corrigée à la main.
+#[test]
+fn ac_p1_t16_card_limits() {
+    assert_eq!((limits::CONTACT_NOTES_MAX_CHARS, limits::CONTACT_FORMER_NAMES_MAX), (2_000, 10));
+    assert_eq!(limits::CONTACT_CARD_FORM_MAX_BYTES, 131_072);
+}
+
 /// P1-T16b : bornes d'une fusion de deux fiches contact, faite en une transaction.
 #[test]
 fn ac_p1_t16_merge_limits() {

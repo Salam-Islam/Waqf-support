@@ -19,6 +19,7 @@ pub mod bulletin;
 pub mod canary;
 pub mod catalogue;
 pub mod classify;
+pub mod contact_card;
 pub mod contact_files;
 pub mod contact_form;
 pub mod conversation;
