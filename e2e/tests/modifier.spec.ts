@@ -487,6 +487,139 @@ test("ac_p5_t7_remove_a_block_e2e", async ({ page }) => {
   expect(problems).toEqual([]);
 });
 
+// Dupliquer pose la copie à côté, ouverte, avec ses suites ; copier puis coller la pose sur une sortie, même d'un autre parcours.
+test("ac_p5_t7_copy_a_block_by_clicks_e2e", async ({ page, context }, info) => {
+  const sub = { id: 2, name: "Connexion", kind: "sub", exits: ["Réglé"], blocks: [{ id: 20, type: "start", next: 21 }, { id: 21, type: "sub_end", exit: 0 }] };
+  sql(`UPDATE bot_draft SET next_flow = 3, plan = jsonb_insert(plan::jsonb, '{flows,1}', $sub$${JSON.stringify(sub)}$sub$)::text;`);
+  const problems = listen(page);
+  for (const [lang, first, paste, copied] of [["fr", 200, "Coller la copie", "Bloc copié"], ["ar", 201, "لصق النسخة", "نُسخ المربع"]] as const) {
+    await speak(context, lang);
+    await page.goto("/bot");
+    await page.locator("#bloc-4").click();
+    // Ce qui vient d'être tapé est dans la copie.
+    await field(page, 4, "text-fr").fill(`Ouvrez votre profil : ${lang}`);
+    await page.locator("#double-4").click();
+    await expect(page.locator(`#fiche-${first}`)).toBeFocused();
+    expect(kept(first)).toEqual({ id: first, type: "message", text: { fr: `Ouvrez votre profil : ${lang}` }, next: 5 });
+    // Dans la colonne de l'original, sans le cacher.
+    const [from, to] = [await box(page, 4), await box(page, first)];
+    expect(Math.abs(from.x - to.x)).toBeLessThan(2);
+    expect(to.y).toBeGreaterThanOrEqual(from.y + from.height);
+    await look(page, info, `duplique-${lang}`);
+    if (lang === "fr") continue;
+    await page.locator("#bloc-4").click();
+    await page.locator("#copie-4").click();
+    await expect(page.locator("#copie")).toContainText(copied);
+    await look(page, info, `copie-${lang}`);
+    await page.locator("#bloc-3").click();
+    await page.locator("#ajoute-3-0").click();
+    await expect(page.locator("#ajouter-copie")).toContainText(paste);
+    await expect(page.locator("#ajouter-copie bdi")).toContainText("Ouvrez votre profil : ar");
+    await look(page, info, `coller-${lang}`);
+    await page.locator("[data-colle]").click();
+    await expect(page.locator("#fiche-202")).toBeFocused();
+    expect((kept(3).buttons as { next: number }[])[0].next).toBe(202);
+    expect(kept(202).next).toBe(4);
+    // Dans l'autre parcours, une autre page ; en passant par la liste des parcours, où l'on ne colle rien.
+    await page.goto("/bot/flows");
+    await page.goto("/bot?flow=2");
+    await page.locator("#bloc-20").click();
+    await page.locator("#ajoute-20-0").click();
+    await page.locator("[data-colle]").click();
+    await expect(page.locator("#fiche-203")).toBeFocused();
+    await expect(page.locator("#suite-203-0")).toHaveValue("21");
+    // Annuler la retire.
+    await page.locator("#annuler").click();
+    await expect(page.locator("#bloc-203")).toHaveCount(0);
+  }
+  // Rien de copié dans un onglet neuf : rien à coller.
+  const other = await context.newPage();
+  await other.goto("/bot");
+  await other.locator("#bloc-1").click();
+  await expect(other.locator("#fiche-1 [data-copie], #fiche-1 [data-double]")).toHaveCount(0);
+  await other.locator("#ajoute-1-0").click();
+  await expect(other.locator("#ajouter-copie")).toBeHidden();
+  expect(problems).toEqual([]);
+});
+
+test("ac_p5_t7_copy_a_block_by_keys_e2e", async ({ page }, info) => {
+  const problems = listen(page);
+  await page.goto("/bot");
+  const at = (id: number) => page.locator(`#bloc-${id}`);
+  // Une touche sans effet le dit.
+  const said = page.locator("#copie");
+  await at(4).focus();
+  await page.keyboard.press("Control+v");
+  await expect(said).toHaveText("Rien à coller : copiez d’abord un bloc");
+  await at(1).focus();
+  await page.keyboard.press("Control+c");
+  await expect(said).toHaveText("Le Début ne se copie pas");
+  await at(4).focus();
+  await page.keyboard.press("Control+c");
+  await expect(said).toHaveText("Bloc copié Message : Ouvrez votre profil.");
+  await at(5).focus();
+  await page.keyboard.press("Control+v");
+  await expect(said).toHaveText("Rien ne suit ce bloc : choisissez-en un autre");
+  // Plusieurs suites, toutes reliées : à la personne de dire laquelle.
+  await at(2).focus();
+  await page.keyboard.press("Control+v");
+  await expect(page.locator("#copie")).toHaveText("Choisissez la suite où coller");
+  // Sur sa seule suite : entre les deux.
+  await at(1).focus();
+  await page.keyboard.press("Control+v");
+  await expect(page.locator("#fiche-200")).toBeFocused();
+  expect([kept(1).next, kept(200).next]).toEqual([200, 2]);
+  // Depuis le panneau aussi, puis Ctrl Z.
+  await page.keyboard.press("Control+d");
+  await expect(page.locator("#fiche-201")).toBeFocused();
+  await page.keyboard.press("Control+z");
+  await expect(at(201)).toHaveCount(0);
+  // Un clavier arabe : la touche compte, pas la lettre. Dans la liste aussi.
+  await page.locator('[data-vue="plan"]').click();
+  await page.locator('#plan [data-montre][data-bloc="4"]').first().focus();
+  await page.evaluate(() => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "ي", code: "KeyD", ctrlKey: true, bubbles: true, cancelable: true })));
+  await expect(page.locator("#fiche-202")).toBeFocused();
+  // Changé par une collègue depuis : rien n'est collé, et la page dit de recommencer.
+  sql(`UPDATE bot_draft SET revision = revision + 1, plan = replace(plan, 'Ouvrez votre profil.', 'Fermez tout.');`);
+  await page.locator('#plan [data-montre][data-bloc="1"]').first().focus();
+  await page.keyboard.press("Control+v");
+  await expect(page.locator("#suite-1-0-refus")).toHaveText("Le bloc copié a changé ou n’existe plus : copiez-le de nouveau.");
+  await expect(page.locator("#fiche-4-nom")).toContainText("Fermez tout.");
+  await page.locator("#etat-voir").click();
+  await expect(page.locator("#suite-1-0-refus")).toBeVisible();
+  await look(page, info, "copie-perimee");
+  // La sortie visée a changé, puis le bloc à dupliquer n'est plus là : la page le dit, et rien n'est écrit.
+  await page.locator('#plan [data-montre][data-bloc="4"]').first().focus();
+  await page.keyboard.press("Control+c");
+  sql(`UPDATE bot_draft SET revision = revision + 1, plan = regexp_replace(plan, '("next": ?)200', '\\14');`);
+  expect(kept(1).next).toBe(4);
+  await page.locator('#plan [data-montre][data-bloc="1"]').first().focus();
+  await page.keyboard.press("Control+v");
+  await expect(page.locator("#suite-1-0-refus")).toHaveText("Le bot a changé entre-temps. Voici la page à jour : recommencez si c’est encore utile.");
+  sql(`UPDATE bot_draft SET revision = revision + 1, plan = (SELECT jsonb_set(plan::jsonb, '{flows,0,blocks}', jsonb_agg(block)) FROM jsonb_array_elements(plan::jsonb #> '{flows,0,blocks}') block WHERE block->>'id' <> '202')::text;`);
+  await page.locator('#plan [data-montre][data-bloc="202"]').first().focus();
+  await page.keyboard.press("Control+d");
+  await expect(said).toContainText("Le bot a changé entre-temps.");
+  await look(page, info, "dupliquer-refuse");
+  await expect(at(202)).toHaveCount(0);
+  // Dans un texte, les touches restent celles du navigateur.
+  await page.locator('[data-vue="dessin"]').click();
+  await at(4).click();
+  const count = gestures();
+  await field(page, 4, "text-fr").focus();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Control+v");
+  await expect(at(203)).toHaveCount(0);
+  expect(gestures()).toBe(count);
+  // Sur la ligne d'une sortie, dans la liste : c'est elle.
+  await page.locator('[data-vue="plan"]').click();
+  await page.locator('.plan-sortie[data-bloc="3"]').nth(1).focus();
+  await page.keyboard.press("Control+v");
+  await expect(page.locator("#fiche-203")).toBeFocused();
+  expect((kept(3).buttons as { next: number }[])[1].next).toBe(203);
+  expect(problems).toEqual(Array(3).fill(expect.stringContaining("409 (Conflict)")));
+});
+
 test("ac_p5_t7_shape_changed_meanwhile_e2e", async ({ page, context }) => {
   await page.goto("/bot");
   await page.locator("#bloc-3").click();

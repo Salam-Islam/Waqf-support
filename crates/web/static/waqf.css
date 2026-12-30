@@ -1132,7 +1132,11 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .atelier-gestes output:empty { margin-inline-end: calc(-1 * var(--u2)); }
 .vues { display: flex; gap: var(--u1); }
 .vues [aria-pressed="true"] { border-color: var(--action); background: var(--action-fond); color: var(--action); }
-.etabli { flex: 1; display: flex; min-block-size: 0; }
+.etabli { position: relative; flex: 1; display: flex; min-block-size: 0; }
+/* Ce qu'a fait une copie, au-dessus des outils du dessin : dans l'en-tête, il pousserait les boutons sous la souris. */
+#copie { position: absolute; z-index: 3; inset-block-end: 4.5rem; inset-inline-start: var(--u4); max-inline-size: min(26rem, calc(100% - 2 * var(--u4))); margin: 0; font-size: var(--t-13); overflow-wrap: anywhere; pointer-events: none; }
+#copie:not(:empty) { padding: var(--u2) var(--u3); border: var(--trait-l) solid var(--trait-doux); border-radius: var(--angle-ligne); background: var(--papier); }
+#copie[data-attention] { color: var(--danger-text); }
 .canevas { position: relative; display: flex; flex-direction: column; flex: 1; min-inline-size: 0; min-block-size: 0; }
 /* En bas, la barre du zoom flotte : un bloc atteint au clavier s'arrête au-dessus. */
 .toile { display: flex; box-sizing: border-box; scroll-padding-block-end: 72px; flex: 1; min-block-size: 0; overflow: auto; background: var(--cote) radial-gradient(var(--trait-doux) 1.2px, transparent 1.2px) 0 0 / 22px 22px local; cursor: grab; user-select: none; scrollbar-width: thin; }

@@ -932,3 +932,79 @@ async fn ac_p5_t12_exit_removed_meanwhile_is_not_another() -> R {
     assert_eq!(blocks.last().and_then(|block| block.get("exits")), Some(&serde_json::json!([null, 5])));
     Ok(())
 }
+
+/// Le contenu d'un bloc, tel que la page le tient pour le copier.
+fn seal(html: &str, id: u32) -> R<String> {
+    let sheet = html.split(&format!(r#"<section id="fiche-{id}""#)).nth(1).ok_or("fiche")?;
+    let head = sheet.split('>').next().ok_or("fiche")?;
+    Ok(head.split(r#"data-sceau=""#).nth(1).and_then(|rest| rest.split('"').next()).ok_or("sceau")?.to_owned())
+}
+
+/// Dupliqué : à côté, avec ses suites, ouvert aussitôt. Changé entre-temps par une autre personne : rien n'est copié.
+#[tokio::test]
+async fn ac_p5_t7_block_duplicated_from_its_panel() -> R {
+    let bench = Bench::new("admin").await?;
+    let html = bench.get("/bot").await?.1;
+    let (seen, start) = (seal(&html, 3)?, seal(&html, 1));
+    assert!(start.is_err(), "le Début ne se copie pas");
+    let copy = |seen| [("gesture", "duplicate"), ("copied", seen)];
+    let (status, html) = bench.shape(1, "3", &copy(&seen)).await?;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let made = json!({"id": 10, "type": "message", "text": {"fr": "Merci {{2}}.\nBienvenue."}, "next": 4});
+    assert_eq!(bench.at("9").await?, made);
+    assert!(html.contains(r#"data-ouvre="10""#), "la copie s'ouvre");
+    // Renvoyé après une coupure : une seule copie.
+    assert_eq!(bench.shape(1, "3", &copy(&seen)).await?.0, StatusCode::OK);
+    assert_eq!(bench.gestures().await?, 1);
+    // Où il mène ne compte pas, ce qu'il dit, si.
+    let link = [("gesture", "link"), ("exit", "0"), ("was", "4"), ("to", "")];
+    assert_eq!(bench.shape(2, "3", &link).await?.0, StatusCode::OK);
+    assert_eq!(bench.shape(3, "3", &copy(&seen)).await?.0, StatusCode::OK);
+    assert_eq!(bench.set(4, "3", "text-fr", "Merci {{Prénom}}.\nBienvenue.", "Merci.").await?.0, StatusCode::OK);
+    let (status, said) = bench.shape(5, "3", &copy(&seen)).await?;
+    assert!(status == StatusCode::CONFLICT && said.contains("Voici la page à jour"), "{status} {said}");
+    assert_eq!(bench.shape(6, "99", &copy(&seen)).await?.0, StatusCode::CONFLICT);
+    let (status, said) = bench.shape(7, "1", &copy(&seen)).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    assert_eq!(bench.gestures().await?, 4);
+    Ok(())
+}
+
+/// Collé sur une sortie, même d'un autre parcours : il garde le chemin ; là où il n'a pas sa place, la raison est dite.
+#[tokio::test]
+async fn ac_p5_t7_copied_block_pasted_on_an_exit() -> R {
+    let bench = Bench::new("admin").await?;
+    let mut kept = bench.kept().await?;
+    let sub = json!({ "id": 2, "name": "Connexion", "kind": "sub", "exits": ["Réglé"],
+        "blocks": [{ "id": 20, "type": "start", "next": 21 }, { "id": 21, "type": "sub_end", "exit": 0 }] });
+    kept.pointer_mut("/flows").and_then(Value::as_array_mut).ok_or("parcours")?.push(sub);
+    let sql = "UPDATE bot_draft SET plan = $1, next_id = 30, next_flow = 3";
+    sqlx::query(sql).bind(kept.to_string()).execute(&bench.pool).await?;
+    let (main, other) = (bench.get("/bot").await?.1, bench.get("/bot?flow=2").await?.1);
+    let (question, team, end) = (seal(&main, 2)?, seal(&main, 9)?, seal(&other, 21)?);
+    let paste = |exit, was, source, seen| {
+        [("gesture", "paste"), ("exit", exit), ("was", was), ("source", source), ("copied", seen)]
+    };
+    let (status, html) = bench.shape(1, "20", &paste("0", "21", "2", &question)).await?;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let made = json!({"id": 30, "type": "question", "name": "Prénom 2", "answer": "short_text",
+        "text": {"fr": "Votre prénom ?"}, "fallback": {"fr": "vous"}, "received": 21, "skipped": null});
+    assert_eq!(bench.kept().await?.pointer("/flows/1/blocks/2"), Some(&made));
+    let refused = StatusCode::UNPROCESSABLE_ENTITY;
+    for (to, exit, was, source, seen, status, why) in [
+        ("5", "0", "6", "9", &team, refused, "finit le parcours"),
+        ("4", "1", "", "21", &end, refused, "pas sa place"),
+        ("4", "1", "5", "9", &team, StatusCode::CONFLICT, "Voici la page à jour"),
+        ("4", "1", "", "9", &question, StatusCode::CONFLICT, "copié a changé"),
+        ("4", "1", "", "77", &team, StatusCode::CONFLICT, "copié a changé"),
+        ("4", "1", "", "x", &team, StatusCode::BAD_REQUEST, ""),
+    ] {
+        let (got, said) = bench.shape(2, to, &paste(exit, was, source, seen)).await?;
+        assert!(got == status && said.contains(why), "{to} {source} : {got} {said}");
+    }
+    assert_eq!(bench.gestures().await?, 1);
+    let (status, html) = bench.shape(3, "4", &paste("1", "", "9", &team)).await?;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert_eq!(bench.at("3/buttons/1/next").await?, json!(31));
+    Ok(())
+}

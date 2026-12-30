@@ -13,7 +13,9 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{CanAddImages, CanEditBot, can_add_images, can_edit_bot};
 use domain::bot::Label;
-use domain::bot::graph::{BlockId, BlockKind, FlowId, FlowKind, Graph, GraphDraft, GraphError, GraphOp, GraphOpError};
+use domain::bot::graph::{
+    BlockId, BlockKind, Flow, FlowId, FlowKind, Graph, GraphDraft, GraphError, GraphOp, GraphOpError,
+};
 use domain::response::AllowedLinks;
 use domain::{ArticleImageId, BotOpId, limits};
 use sqlx::PgConnection;
@@ -25,7 +27,7 @@ use store::bot_undo::{self, Outcome, Way};
 
 use crate::bot_canvas::named_exit;
 use crate::bot_choices::{offered, sub_end};
-use crate::bot_fields::{Field, NOT_OFFERED, Questions, Refused, Rework, changed, reworked, seal, value};
+use crate::bot_fields::{Field, NOT_OFFERED, Questions, Refused, Rework, changed, content_seal, reworked, seal, value};
 use crate::bot_new::New;
 use crate::i18n::Tr;
 use crate::session::Signed;
@@ -53,6 +55,12 @@ enum Asked {
         was: Option<BlockId>,
         new: New,
         address: String,
+    },
+    /// Une copie du bloc `source`, à côté de lui, ou posée sur une sortie comme un bloc neuf ; `seen` : ce qu'il contenait à l'écran.
+    Copy {
+        source: BlockId,
+        seen: String,
+        at: Option<(BlockId, Exit, Option<BlockId>)>,
     },
     /// `was` : ses suites à l'écran.
     Remove {
@@ -139,6 +147,12 @@ impl Asked {
                 new: New::parse(&field("kind")?)?,
                 address: field("address").unwrap_or_default().into_owned(),
             },
+            "duplicate" => Self::Copy { source: block()?, seen: field("copied")?.into_owned(), at: None },
+            "paste" => Self::Copy {
+                source: BlockId::new(field("source")?.parse().ok()?).ok()?,
+                seen: field("copied")?.into_owned(),
+                at: Some((block()?, exit()?, was()?)),
+            },
             "remove" => Self::Remove { block: block()?, was: field("was")?.into_owned() },
             "buttons" => {
                 let rank = field("rank").filter(|rank| !rank.is_empty()).map(|rank| rank.parse());
@@ -180,6 +194,7 @@ impl From<BotStoreError> for Refusal {
                 _ => "gesture-refused",
             }),
             BotStoreError::Edit(GraphOpError::CopyText(_)) => refused("flows-copy-long"),
+            BotStoreError::Edit(GraphOpError::Misplaced) => refused("copy-misplaced"),
             BotStoreError::Edit(_) => refused("gesture-refused"),
             BotStoreError::TooLarge => refused("gesture-too-large"),
             BotStoreError::TooManyGestures => refused("gesture-too-many"),
@@ -196,6 +211,12 @@ impl From<BotStoreError> for Refusal {
 
 /// Le champ, ou son bloc, n'est plus celui que montrait la page.
 pub(crate) const GONE: Refusal = Refusal(StatusCode::CONFLICT, "gesture-changed");
+
+/// Le bloc à copier n'est plus celui que l'on a vu.
+const COPY_GONE: Refusal = Refusal(StatusCode::CONFLICT, "copy-changed");
+
+/// Ce que l'on voulait copier, ou la sortie où coller, a changé.
+const MOVED: Refusal = Refusal(StatusCode::CONFLICT, "gesture-moved");
 
 fn kind_of(graph: &Graph, id: BlockId) -> Option<&BlockKind> {
     let mut blocks = graph.flows().iter().flat_map(|flow| &flow.blocks);
@@ -246,6 +267,19 @@ fn plan(draft: &GraphDraft, asked: &Asked, (allowed, name): (&AllowedLinks, &str
             }
             let kind = new.block(address, name, (graph, allowed))?;
             Ok(Some(GraphOp::InsertBlock { from: *from, exit: exit.rank, kind }))
+        }
+        Asked::Copy { source, seen, at } => {
+            let kind = kind_of(graph, *source).filter(|kind| content_seal(kind) == *seen);
+            // Dupliquer ou coller se refait sur la page à jour ; seul un bloc copié avant est à copier de nouveau.
+            let kind = kind.ok_or(if at.is_some() { COPY_GONE } else { MOVED })?;
+            if let Some((from, exit, was)) = at {
+                unchanged(graph, *from, exit, *was).map_err(|_| MOVED)?;
+                // Ce qui suivait resterait sans chemin.
+                if kind.exits().is_empty() && was.is_some() {
+                    return Err(Refused("gesture-ends").into());
+                }
+            }
+            Ok(Some(GraphOp::CopyBlock { id: *source, at: at.as_ref().map(|(from, exit, _)| (*from, exit.rank)) }))
         }
         Asked::Buttons { block, rework, was } => {
             let Some(BlockKind::Buttons { text, buttons }) = kind_of(graph, *block) else { return Err(GONE) };
@@ -330,10 +364,10 @@ async fn write(
     (state, cap, images): (&AppState, &CanEditBot, &CanAddImages),
     (op, asked): (BotOpId, &Asked),
     tr: &Tr<'_>,
-) -> Result<(), Refusal> {
+) -> Result<Place, Refusal> {
     // Renvoyé après une coupure : déjà gardé, même si le bot a changé depuis.
     if bot::is_done(conn, cap, op).await? {
-        return Ok(());
+        return Ok(None);
     }
     if let Some(Wanted { new, flow, choice }) = wanted(conn, asked).await? {
         let usable = if new.sends() {
@@ -352,7 +386,14 @@ async fn write(
     let name = tr.msg("canvas-block-answer");
     let links = state.links(conn).await?;
     let plan = |draft: &GraphDraft| plan(draft, asked, (&links, &name));
-    decided(conn, (state, cap), op, plan).await.map(|_| ())
+    let after = decided(conn, (state, cap), op, plan).await?;
+    // Une copie posée à côté : rien n'y mène, la page doit dire laquelle c'est.
+    let Asked::Copy { at: None, .. } = asked else { return Ok(None) };
+    let made = |after: GraphDraft| {
+        let id = BlockId::new(after.next_block().checked_sub(1)?).ok()?;
+        place_of(after.graph().flows(), id)
+    };
+    Ok(after.and_then(made))
 }
 
 /// Écrit le geste que `plan` décide sur les changements en attente du moment, et rend leur suite ; `None` : c'est déjà fait.
@@ -375,9 +416,15 @@ pub(crate) async fn decided(
     Err(BotStoreError::Busy.into())
 }
 
-/// Où regarder après avoir annulé ou rétabli : le bloc touché et son parcours. `Err` : le dernier geste est celui d'une autre
-/// personne, dont voici le nom.
-type Back = Result<Option<(FlowId, BlockId)>, String>;
+/// Où regarder après le geste : un bloc et son parcours.
+type Place = Option<(FlowId, BlockId)>;
+
+fn place_of<'a>(flows: impl IntoIterator<Item = &'a Flow>, id: BlockId) -> Place {
+    flows.into_iter().find(|flow| flow.blocks.iter().any(|block| block.id == id)).map(|flow| (flow.id, id))
+}
+
+/// Le bloc touché en annulant ou en rétablissant. `Err` : le dernier geste est celui d'une autre personne, dont voici le nom.
+type Back = Result<Place, String>;
 
 async fn step_back(
     conn: &mut PgConnection,
@@ -394,9 +441,8 @@ async fn step_back(
         }
     };
     // Retiré par ce geste, le bloc n'est plus que dans le graphe d'avant.
-    let mut flows = after.graph().flows().iter().chain(before.graph().flows());
-    let place = |id| flows.find(|flow| flow.blocks.iter().any(|b| b.id == id)).map(|flow| (flow.id, id));
-    Ok(Ok(block.and_then(place)))
+    let flows = after.graph().flows().iter().chain(before.graph().flows());
+    Ok(Ok(block.and_then(|id| place_of(flows, id))))
 }
 
 /// Un bot vide : « Accueil » et son Début, à continuer dans le dessin. Déjà commencé, par un double clic ou une autre personne : la page
@@ -444,8 +490,7 @@ pub(crate) async fn gesture(
             bot_layout::set(&mut conn, &cap, places).await?;
             return Ok(Ok(None));
         }
-        write(&mut conn, (&state, &cap, &images), (op, &asked), &tr).await?;
-        Ok(Ok(None))
+        write(&mut conn, (&state, &cap, &images), (op, &asked), &tr).await.map(Ok)
     };
     let place = match done.await {
         Ok(Ok(place)) => place,
@@ -484,6 +529,7 @@ mod tests {
             (shape(GraphError::TooManyBlocks), refused, "gesture-bot-full"),
             (shape(GraphError::TooManyFlows), refused, "flows-full"),
             (BotStoreError::Edit(GraphOpError::CopyText(block)), refused, "flows-copy-long"),
+            (BotStoreError::Edit(GraphOpError::Misplaced), refused, "copy-misplaced"),
             (shape(GraphError::TooManyScreens(flow)), refused, "gesture-long-path"),
             (shape(GraphError::TooManyPathBlocks(flow)), refused, "gesture-long-path"),
             (shape(GraphError::TooManyQuestions(flow)), refused, "gesture-questions"),

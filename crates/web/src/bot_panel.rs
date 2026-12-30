@@ -11,7 +11,7 @@ use domain::{Locale, ResponseId, limits};
 
 use crate::bot_canvas::{Look, Part, Reader, named_exit};
 use crate::bot_faults::{Faults, Told};
-use crate::bot_fields::{ANSWERS, Field, Questions, SKIPS, seal, value as field_value};
+use crate::bot_fields::{ANSWERS, Field, Questions, SKIPS, content_seal, seal, value as field_value};
 use crate::bot_gesture::targets;
 use crate::bot_new::New;
 use crate::response_list::language_name;
@@ -91,6 +91,8 @@ pub(crate) struct Sheet {
     pub(crate) starts: bool,
     /// Ses suites, telles que le serveur les relira pour retirer le bloc.
     pub(crate) next: String,
+    /// Ce qu'il contient, tel que le serveur le relira pour le copier ; aucun pour le Début, ou pour qui lit seulement.
+    pub(crate) seal: Option<String>,
     /// Ce que le bloc va chercher ailleurs, à remplacer : la sorte du bloc et le choix d'aujourd'hui.
     pub(crate) choice: Option<(&'static str, String)>,
     /// L'adresse de son image, pour qui peut la revoir avant la mise en ligne.
@@ -373,6 +375,7 @@ impl Reader<'_> {
                 from: self.flow.blocks.iter().filter(leads_here).map(|other| self.go(other)).collect(),
                 starts: matches!(kind, BlockKind::Start { .. }),
                 next: targets(kind),
+                seal: edits.filter(|_| !matches!(kind, BlockKind::Start { .. })).map(|_| content_seal(kind)),
                 choice: edits.and_then(|edits| {
                     Some((New::chosen(kind)?.code(), field_value(kind, Field::Cited, &edits.questions)?))
                 }),

@@ -385,6 +385,8 @@ fn ac_p5_t1_graph_ops_codes_without_text() {
     let ops = [
         (GraphOp::NewBlock { flow: f(1), kind: BlockKind::Team }, "new_block", Some(1)),
         (GraphOp::InsertBlock { from: b(1), exit: 0, kind: BlockKind::Team }, "insert_block", Some(1)),
+        (GraphOp::CopyBlock { id: b(3), at: None }, "copy_block", Some(3)),
+        (GraphOp::CopyBlock { id: b(3), at: Some((b(1), 0)) }, "copy_block", Some(1)),
         (GraphOp::RemoveBlock { id: b(3) }, "remove_block", Some(3)),
         (GraphOp::BypassBlock { id: b(3), to: Some(b(4)) }, "bypass_block", Some(3)),
         (
@@ -444,6 +446,8 @@ fn any_op() -> impl Strategy<Value = GraphOp> {
                 _ => BlockKind::Team,
             },
         }),
+        (id(), proptest::option::of((id(), 0usize..3)))
+            .prop_map(|(n, at)| GraphOp::CopyBlock { id: b(n), at: at.map(|(from, exit)| (b(from), exit)) }),
         (id(), proptest::option::of(id())).prop_map(|(n, t)| GraphOp::BypassBlock { id: b(n), to: t.map(b) }),
         (id(), proptest::option::of(id())).prop_map(|(n, t)| GraphOp::SetBlock { id: b(n), kind: message(t) }),
         (id(), 0usize..3, proptest::option::of(id())).prop_map(|(n, e, t)| GraphOp::Link {
@@ -708,6 +712,72 @@ fn ac_p5_t12_copied_flow_has_its_own_blocks() {
     ];
     assert_eq!(copy.blocks, expected);
     assert_eq!((next.next_block(), next.next_flow()), (17, 5));
+}
+
+#[cfg(test)]
+fn last(draft: &GraphDraft, flow: usize) -> Block {
+    draft.graph().flows().get(flow).and_then(|fl| fl.blocks.last()).unwrap().clone()
+}
+
+#[test]
+fn ac_p5_t7_duplicated_block_keeps_its_ways() {
+    let draft = asking("Prénom", "Merci {{9}}.");
+    // Mêmes suites, rien n'y mène encore ; l'original et ce qui y menait ne changent pas.
+    let next = round_trip(&draft, GraphOp::CopyBlock { id: b(2), at: None });
+    assert_eq!(last(&next, 0), block(11, buttons(&[Some(9), Some(4)])));
+    let kept = &next.graph().flows().first().unwrap().blocks;
+    assert_eq!(kept.split_last().unwrap().1, draft.graph().flows().first().unwrap().blocks);
+    assert_eq!((next.next_block(), next.next_flow()), (12, 4));
+    // Une question copiée porte un autre nom ; un texte cite toujours la même réponse.
+    let next = round_trip(&draft, GraphOp::CopyBlock { id: b(9), at: None });
+    assert_eq!(last(&next, 0), block(11, question("Prénom 2", Some(b(10)), Some(b(4)))));
+    let cites = draft.graph().flows().first().unwrap().blocks.last().unwrap().kind.clone();
+    let next = round_trip(&draft, GraphOp::CopyBlock { id: b(10), at: None });
+    assert_eq!(last(&next, 0), block(11, cites));
+}
+
+#[test]
+fn ac_p5_t7_pasted_block_takes_the_exit() {
+    let draft = sample();
+    // Entre deux blocs, même d'un autre parcours : sa première suite mène là où menait la sortie, les autres se relient.
+    let next = round_trip(&draft, GraphOp::CopyBlock { id: b(2), at: Some((b(5), 0)) });
+    assert_eq!(last(&next, 1), block(9, buttons(&[Some(6), None])));
+    let start = next.graph().flows().get(1).and_then(|fl| fl.blocks.first()).unwrap();
+    assert_eq!(start.kind, BlockKind::Start { next: Some(b(9)) });
+    assert_eq!(next.graph().flows().first(), draft.graph().flows().first(), "l'original ne change pas");
+    // Collé sur sa propre sortie : pas de boucle.
+    let next = round_trip(&draft, GraphOp::CopyBlock { id: b(2), at: Some((b(2), 1)) });
+    assert_eq!(last(&next, 0), block(9, buttons(&[Some(4), None])));
+}
+
+#[test]
+fn ac_p5_t7_copy_refused_where_it_has_no_place() {
+    let goto = GraphOp::SetBlock { id: b(4), kind: BlockKind::GoTo { flow: f(3), exits: vec![Some(b(3))] } };
+    let draft = sample().decide(goto).unwrap().0;
+    let kind = FlowKind::Sub { exits: vec![name("Fini")] };
+    let draft = draft.decide(GraphOp::NewFlow { name: name("Autre"), kind }).unwrap().0;
+    let copy = |id, at| draft.decide(GraphOp::CopyBlock { id: b(id), at }).map(|_| ());
+    // Une fin désigne une sortie de son sous-parcours : ailleurs, le même rang en serait une autre.
+    assert_eq!(copy(8, Some((b(9), 0))), Err(GraphOpError::Misplaced));
+    assert_eq!(copy(8, Some((b(5), 0))), Err(GraphOpError::Misplaced));
+    assert_eq!(copy(8, Some((b(7), 0))), Ok(()));
+    // Un seul niveau d'appel.
+    assert_eq!(copy(4, Some((b(7), 0))), Err(GraphOpError::Misplaced));
+    assert_eq!(copy(4, Some((b(5), 0))), Ok(()));
+    // Un parcours n'a qu'un Début.
+    assert_eq!(copy(1, None), Err(GraphOpError::Misplaced));
+    assert_eq!(copy(1, Some((b(5), 0))), Err(GraphOpError::Misplaced));
+    assert_eq!(copy(99, None), Err(GraphOpError::Unknown));
+    assert_eq!(copy(2, Some((b(99), 0))), Err(GraphOpError::Unknown));
+    assert_eq!(copy(2, Some((b(5), 1))), Err(GraphOpError::Exit));
+    let full = GraphDraft::new(draft.graph().clone(), 0, u32::MAX, 9).unwrap();
+    assert_eq!(full.decide(GraphOp::CopyBlock { id: b(2), at: None }), Err(GraphOpError::Exhausted));
+}
+
+#[test]
+fn ac_p5_t7_unlinked_keeps_only_the_content() {
+    assert_eq!(buttons(&[Some(3), Some(4)]).unlinked(), buttons(&[None, None]));
+    assert_eq!(BlockKind::Team.unlinked(), BlockKind::Team);
 }
 
 #[test]

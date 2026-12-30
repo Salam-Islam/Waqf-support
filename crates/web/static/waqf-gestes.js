@@ -48,6 +48,8 @@
     else say(last === "undo" || last === "redo" ? last : "saved");
   };
 
+  // Un geste de plus : ce qu'a fait la copie d'avant ne se dit plus. Demandé pendant que la page se remplace, il ne la trouve pas.
+  const hush = () => byId("copie")?.replaceChildren();
   const accept = (field) => {
     for (const name of ["aria-invalid", "aria-describedby", "data-refuse", "data-conflit"]) field.removeAttribute(name);
     byId(`${field.id}-refus`)?.remove();
@@ -170,6 +172,10 @@
     for (const item of queue.filter(({ body }) => ["remove", "buttons"].includes(body.gesture) && body.block === done.body.block)) {
       item.body.was = seen(page.getElementById(item.id)) ?? item.body.was;
     }
+    // Une copie demandée juste après l'avoir changé : celle du bloc tel qu'il est maintenant.
+    for (const { body } of queue.filter(({ body }) => "copied" in body && (body.source ?? body.block) === done.body.block)) {
+      body.copied = page.getElementById(`fiche-${done.body.block}`)?.dataset.sceau ?? body.copied;
+    }
   };
 
   // Un bouton du bloc retiré ou déplacé : les champs des autres changent de rang, et ce qui y est tapé les suit.
@@ -234,7 +240,7 @@
     const opened = [...main.querySelectorAll("details[id][open]")].map((details) => details.id);
     for (const id of opened) page.getElementById(id)?.setAttribute("open", "");
     // L'état et les textes perdus restent les mêmes éléments : un lecteur d'écran suit ceux qu'il connaît.
-    for (const id of ["etat", "etat-voir", "etat-encore", "perdus"]) page.getElementById(id).replaceWith(byId(id));
+    for (const id of ["etat", "etat-voir", "etat-encore", "perdus", "copie"]) page.getElementById(id).replaceWith(byId(id));
     const frame = next.querySelector("iframe");
     // Sans `ask` : la personne qui modifie ne choisit pas la langue à chaque enregistrement.
     if (frame) {
@@ -316,12 +322,19 @@
       }
     }
     const place = byId(item.refused?.() ?? item.id);
-    if (!place) return;
+    // Pour une copie, la phrase du serveur dit quoi refaire.
+    const said = page && !("copied" in item.body) ? byId("perdus").dataset.moved : why(answer);
+    if (!place) {
+      // Retiré par une autre personne : l'annonce le dit, sinon la page paraîtrait avoir fait ce que l'on demandait.
+      byId("copie").textContent = said;
+      byId("copie").dataset.attention = "";
+      return;
+    }
     if (!page && item.body.gesture === "link") {
       place.dataset.etait = item.body.was;
       if (place.value === item.body.to) place.value = item.body.was;
     }
-    refuse(place, page ? byId("perdus").dataset.moved : why(answer)).dataset.reste = queue.length;
+    refuse(place, said).dataset.reste = queue.length;
     if (calm(item)) place.focus();
   };
 
@@ -446,6 +459,7 @@
     if (body.gesture !== "link" && body.gesture !== "place" && queue.some(twice)) return;
     const { flow, layer } = document.querySelector(".etabli").dataset;
     accept(byId(id));
+    hush();
     queue.push({ id, acts, ...calls, body: { op: crypto.randomUUID(), flow, layer, ...body } });
     tries = 0;
     send();
@@ -461,6 +475,7 @@
     const { flow, layer } = document.querySelector(".etabli").dataset;
     const pressed = document.activeElement?.id === id;
     accept(byId(id));
+    hush();
     // Un bloc vient d'être déplacé : c'est cela que l'on annule, sans toucher au bot.
     const before = queue.findLast(({ unplaces, undone }) => !unplaces && !undone);
     const back = id === "annuler" && (before ? before.back : places.pop());
