@@ -1,4 +1,4 @@
-//! Copier un parcours (P5-T12a) ou un seul bloc (P5-T7k) : mêmes blocs et mêmes textes, sous des numéros neufs. Les liens et les réponses citées suivent la
+//! Copier un parcours (P5-T12a) ou des blocs (P5-T7k, P5-T7d3) : mêmes blocs et mêmes textes, sous des numéros neufs. Les liens et les réponses citées suivent la
 //! copie ; ce qui est hors du parcours (sous-parcours appelé, question qu'il pose) reste le même. Le nom d'une réponse est unique dans le
 //! bot : celui de la copie est numéroté.
 

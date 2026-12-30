@@ -104,6 +104,11 @@ fn sample() -> GraphDraft {
     GraphDraft::new(graph, 4, 9, 4).unwrap()
 }
 
+#[cfg(test)]
+fn copy_of(ids: &[u32], at: Option<(BlockId, usize)>) -> GraphOp {
+    GraphOp::CopyBlocks { ids: ids.iter().copied().map(b).collect(), at }
+}
+
 /// Décide `op`, vérifie que l'inverse rend le graphe de départ (identifiants jamais rendus), et rend l'état suivant.
 #[cfg(test)]
 fn round_trip(draft: &GraphDraft, op: GraphOp) -> GraphDraft {
@@ -385,8 +390,10 @@ fn ac_p5_t1_graph_ops_codes_without_text() {
     let ops = [
         (GraphOp::NewBlock { flow: f(1), kind: BlockKind::Team }, "new_block", Some(1)),
         (GraphOp::InsertBlock { from: b(1), exit: 0, kind: BlockKind::Team }, "insert_block", Some(1)),
-        (GraphOp::CopyBlock { id: b(3), at: None }, "copy_block", Some(3)),
-        (GraphOp::CopyBlock { id: b(3), at: Some((b(1), 0)) }, "copy_block", Some(1)),
+        (copy_of(&[3], None), "copy_blocks", Some(3)),
+        (copy_of(&[3], Some((b(1), 0))), "copy_blocks", Some(1)),
+        (GraphOp::RemoveBlocks { ids: [b(4), b(3)].into() }, "remove_blocks", Some(3)),
+        (GraphOp::Several(vec![GraphOp::RemoveBlock { id: b(3) }]), "several", Some(3)),
         (GraphOp::RemoveBlock { id: b(3) }, "remove_block", Some(3)),
         (GraphOp::BypassBlock { id: b(3), to: Some(b(4)) }, "bypass_block", Some(3)),
         (
@@ -418,7 +425,7 @@ fn ac_p5_t1_graph_ops_codes_without_text() {
     ];
     for (op, code, target) in ops {
         assert_eq!((op.code(), op.target()), (code, target));
-        assert_eq!(op.is_restore(), code.starts_with("restore_"), "{code}");
+        assert_eq!(op.is_restore(), code.starts_with("restore_") || code == "several", "{code}");
     }
 }
 
@@ -446,8 +453,9 @@ fn any_op() -> impl Strategy<Value = GraphOp> {
                 _ => BlockKind::Team,
             },
         }),
-        (id(), proptest::option::of((id(), 0usize..3)))
-            .prop_map(|(n, at)| GraphOp::CopyBlock { id: b(n), at: at.map(|(from, exit)| (b(from), exit)) }),
+        (proptest::collection::btree_set(id().prop_map(b), 0..4), proptest::option::of((id().prop_map(b), 0usize..3)))
+            .prop_map(|(ids, at)| GraphOp::CopyBlocks { ids, at }),
+        proptest::collection::btree_set(id().prop_map(b), 0..4).prop_map(|ids| GraphOp::RemoveBlocks { ids }),
         (id(), proptest::option::of(id())).prop_map(|(n, t)| GraphOp::BypassBlock { id: b(n), to: t.map(b) }),
         (id(), proptest::option::of(id())).prop_map(|(n, t)| GraphOp::SetBlock { id: b(n), kind: message(t) }),
         (id(), 0usize..3, proptest::option::of(id())).prop_map(|(n, e, t)| GraphOp::Link {
@@ -634,6 +642,37 @@ proptest! {
         }
     }
 
+    /// Coller ne laisse jamais une suite sans chemin : ce qui suivait la sortie se trouve toujours après elle.
+    #[test]
+    fn ac_p5_t7_pasted_blocks_lead_on(
+        ops in proptest::collection::vec(any_op(), 0..12),
+        ids in proptest::collection::btree_set((1u32..16).prop_map(b), 1..5),
+        (from, exit) in ((1u32..16).prop_map(b), 0usize..3),
+    ) {
+        let mut draft = sample();
+        for op in ops {
+            if let Ok((next, _)) = draft.decide(op) {
+                draft = next;
+            }
+        }
+        let ways = |draft: &GraphDraft, id: BlockId| {
+            let mut blocks = draft.graph().flows().iter().flat_map(|flow| &flow.blocks);
+            blocks.find(|block| block.id == id).map_or_default(|block| block.kind.exits())
+        };
+        let was = ways(&draft, from).get(exit).copied().flatten();
+        if let (Some(was), Ok((next, _))) = (was, draft.decide(GraphOp::CopyBlocks { ids, at: Some((from, exit)) })) {
+            let (mut ahead, mut seen) = (vec![from], std::collections::BTreeSet::new());
+            let head = ways(&next, from).get(exit).copied().flatten();
+            ahead.splice(.., head);
+            while let Some(id) = ahead.pop() {
+                if seen.insert(id) {
+                    ahead.extend(ways(&next, id).into_iter().flatten());
+                }
+            }
+            prop_assert!(seen.contains(&was));
+        }
+    }
+
     /// Toute suite de gestes acceptés se défait exactement, geste par geste, en ordre inverse (annuler, BOT §16).
     #[test]
     fn ac_p5_t1_graph_ops_inverse_round_trip(ops in proptest::collection::vec(any_op(), 1..20)) {
@@ -723,16 +762,16 @@ fn last(draft: &GraphDraft, flow: usize) -> Block {
 fn ac_p5_t7_duplicated_block_keeps_its_ways() {
     let draft = asking("Prénom", "Merci {{9}}.");
     // Mêmes suites, rien n'y mène encore ; l'original et ce qui y menait ne changent pas.
-    let next = round_trip(&draft, GraphOp::CopyBlock { id: b(2), at: None });
+    let next = round_trip(&draft, copy_of(&[2], None));
     assert_eq!(last(&next, 0), block(11, buttons(&[Some(9), Some(4)])));
     let kept = &next.graph().flows().first().unwrap().blocks;
     assert_eq!(kept.split_last().unwrap().1, draft.graph().flows().first().unwrap().blocks);
     assert_eq!((next.next_block(), next.next_flow()), (12, 4));
     // Une question copiée porte un autre nom ; un texte cite toujours la même réponse.
-    let next = round_trip(&draft, GraphOp::CopyBlock { id: b(9), at: None });
+    let next = round_trip(&draft, copy_of(&[9], None));
     assert_eq!(last(&next, 0), block(11, question("Prénom 2", Some(b(10)), Some(b(4)))));
     let cites = draft.graph().flows().first().unwrap().blocks.last().unwrap().kind.clone();
-    let next = round_trip(&draft, GraphOp::CopyBlock { id: b(10), at: None });
+    let next = round_trip(&draft, copy_of(&[10], None));
     assert_eq!(last(&next, 0), block(11, cites));
 }
 
@@ -740,13 +779,13 @@ fn ac_p5_t7_duplicated_block_keeps_its_ways() {
 fn ac_p5_t7_pasted_block_takes_the_exit() {
     let draft = sample();
     // Entre deux blocs, même d'un autre parcours : sa première suite mène là où menait la sortie, les autres se relient.
-    let next = round_trip(&draft, GraphOp::CopyBlock { id: b(2), at: Some((b(5), 0)) });
+    let next = round_trip(&draft, copy_of(&[2], Some((b(5), 0))));
     assert_eq!(last(&next, 1), block(9, buttons(&[Some(6), None])));
     let start = next.graph().flows().get(1).and_then(|fl| fl.blocks.first()).unwrap();
     assert_eq!(start.kind, BlockKind::Start { next: Some(b(9)) });
     assert_eq!(next.graph().flows().first(), draft.graph().flows().first(), "l'original ne change pas");
     // Collé sur sa propre sortie : pas de boucle.
-    let next = round_trip(&draft, GraphOp::CopyBlock { id: b(2), at: Some((b(2), 1)) });
+    let next = round_trip(&draft, copy_of(&[2], Some((b(2), 1))));
     assert_eq!(last(&next, 0), block(9, buttons(&[Some(4), None])));
 }
 
@@ -756,11 +795,12 @@ fn ac_p5_t7_copy_refused_where_it_has_no_place() {
     let draft = sample().decide(goto).unwrap().0;
     let kind = FlowKind::Sub { exits: vec![name("Fini")] };
     let draft = draft.decide(GraphOp::NewFlow { name: name("Autre"), kind }).unwrap().0;
-    let copy = |id, at| draft.decide(GraphOp::CopyBlock { id: b(id), at }).map(|_| ());
+    let copy = |id, at| draft.decide(copy_of(&[id], at)).map(|_| ());
     // Une fin désigne une sortie de son sous-parcours : ailleurs, le même rang en serait une autre.
     assert_eq!(copy(8, Some((b(9), 0))), Err(GraphOpError::Misplaced));
     assert_eq!(copy(8, Some((b(5), 0))), Err(GraphOpError::Misplaced));
-    assert_eq!(copy(8, Some((b(7), 0))), Ok(()));
+    assert_eq!(copy(8, None), Ok(()));
+    assert_eq!(copy(8, Some((b(7), 0))), Err(GraphOpError::Ends));
     // Un seul niveau d'appel.
     assert_eq!(copy(4, Some((b(7), 0))), Err(GraphOpError::Misplaced));
     assert_eq!(copy(4, Some((b(5), 0))), Ok(()));
@@ -771,7 +811,69 @@ fn ac_p5_t7_copy_refused_where_it_has_no_place() {
     assert_eq!(copy(2, Some((b(99), 0))), Err(GraphOpError::Unknown));
     assert_eq!(copy(2, Some((b(5), 1))), Err(GraphOpError::Exit));
     let full = GraphDraft::new(draft.graph().clone(), 0, u32::MAX, 9).unwrap();
-    assert_eq!(full.decide(GraphOp::CopyBlock { id: b(2), at: None }), Err(GraphOpError::Exhausted));
+    assert_eq!(full.decide(copy_of(&[2], None)), Err(GraphOpError::Exhausted));
+}
+
+#[test]
+fn ac_p5_t7_copied_blocks_keep_their_links() {
+    let draft = asking("Prénom", "Merci {{9}}.");
+    // Boutons 2, question 9 et texte 10 : entre elles, les copies se mènent et se citent ; vers le reste, comme les originaux.
+    let next = round_trip(&draft, copy_of(&[10, 2, 9], None));
+    let blocks = &next.graph().flows().first().unwrap().blocks;
+    let of = |id: u32| blocks.iter().find(|block| block.id == b(id)).map(|block| block.kind.clone()).unwrap();
+    assert_eq!(of(11), buttons(&[Some(12), Some(4)]));
+    assert_eq!(of(12), question("Prénom 2", Some(b(13)), Some(b(4))));
+    assert_eq!(of(13).cited(), [b(12)].into());
+    assert_eq!(next.next_block(), 14);
+    // Collées : la sortie mène à la première, et la première sortie libre en suivant le chemin mène à l'ancienne suite.
+    let next = round_trip(&draft, copy_of(&[2, 9, 10], Some((b(5), 0))));
+    let blocks = &next.graph().flows().get(1).unwrap().blocks;
+    let of = |id: u32| blocks.iter().find(|block| block.id == b(id)).map(|block| block.kind.clone()).unwrap();
+    assert_eq!(of(5), BlockKind::Start { next: Some(b(11)) });
+    assert_eq!(of(11), buttons(&[Some(12), Some(6)]));
+    assert_eq!(of(12), question("Prénom 2", Some(b(13)), None));
+}
+
+#[test]
+fn ac_p5_t7_pasted_blocks_never_lose_the_way() {
+    // Une équipe finit la marche : collée entre deux blocs, elle laisserait l'ancienne suite sans chemin.
+    let draft = sample();
+    let paste = |ids: &[u32], at| draft.decide(copy_of(ids, Some(at))).map(|_| ());
+    assert_eq!(paste(&[4], (b(5), 0)), Err(GraphOpError::Ends));
+    assert_eq!(paste(&[2, 3, 4], (b(5), 0)), Err(GraphOpError::Ends));
+    assert_eq!(paste(&[2, 4], (b(5), 0)), Ok(()));
+    // Deux débuts : celui d'où l'on peut continuer, même rangé après.
+    let two = draft.decide(GraphOp::NewBlock { flow: f(1), kind: message(None) }).unwrap().0;
+    let next = round_trip(&two, copy_of(&[4, 9], Some((b(5), 0))));
+    assert_eq!(last(&next, 1), block(11, message(Some(6))));
+    // Sur une sortie libre, rien ne se perd.
+    let free = draft.decide(GraphOp::Link { from: b(5), exit: 0, to: None }).unwrap().0;
+    round_trip(&free, copy_of(&[2, 3, 4], Some((b(5), 0))));
+    // Des blocs de deux parcours, ou aucun.
+    assert_eq!(draft.decide(copy_of(&[2, 6], None)), Err(GraphOpError::Unknown));
+    assert_eq!(draft.decide(copy_of(&[], None)), Err(GraphOpError::Unknown));
+}
+
+#[test]
+fn ac_p5_t7_removed_blocks_leave_the_way_whole() {
+    let mut draft = sample();
+    for (from, exit) in [(1, 0), (9, 0), (10, 0)] {
+        draft = draft.decide(GraphOp::InsertBlock { from: b(from), exit, kind: message(None) }).unwrap().0;
+    }
+    // Début 1 → 9 → 10 → 11 → Boutons 2 : sans 9, 10 et 11, le Début mène aux boutons.
+    let next = round_trip(&draft, GraphOp::RemoveBlocks { ids: [b(10), b(9), b(11)].into() });
+    assert_eq!(next.graph(), sample().graph());
+    assert_eq!(next.revision(), draft.revision() + 1);
+    // Avec les boutons, il n'y a plus une seule suite : le Début est à relier.
+    let next = round_trip(&draft, GraphOp::RemoveBlocks { ids: [b(2), b(10), b(9), b(11)].into() });
+    let start = next.graph().flows().first().and_then(|flow| flow.blocks.first()).unwrap();
+    assert_eq!(start.kind, BlockKind::Start { next: None });
+    let refused = |ids: &[u32]| {
+        draft.decide(GraphOp::RemoveBlocks { ids: ids.iter().copied().map(b).collect() }).map(|_| ()).unwrap_err()
+    };
+    assert_eq!(refused(&[1, 2]), GraphOpError::Graph(GraphError::Start(f(1))));
+    assert_eq!(refused(&[2, 6]), GraphOpError::Unknown);
+    assert_eq!(refused(&[]), GraphOpError::Unknown);
 }
 
 #[test]

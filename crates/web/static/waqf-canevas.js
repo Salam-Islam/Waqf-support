@@ -40,10 +40,11 @@
   };
   const flush = () => {
     clearTimeout(timer);
-    const { block, from } = nudged ?? {};
+    const moves = nudged?.moves ?? [];
     nudged = null;
-    if (byId(`bloc-${block}`)) send(`bloc-${block}`, [[block, wish.get(block), from]]);
-    else if (block) wish.delete(block);
+    const here = moves.filter(([block]) => byId(`bloc-${block}`));
+    for (const move of moves) if (!here.includes(move)) wish.delete(move[0]);
+    if (here.length) send(`bloc-${here[0][0]}`, here.map(([block, from]) => [block, wish.get(block), from]));
   };
 
   // Les flèches du panneau, pour qui ne peut ni glisser ni taper : le même pas que le clavier.
@@ -78,6 +79,8 @@
       const { x, y } = offset(block);
       return [Number(block.dataset.x) + flip * (x - block.dataset.dx), Number(block.dataset.y) + y - block.dataset.dy];
     };
+    // Un bloc d'un groupe (`waqf-groupe.js`) bouge avec les autres.
+    const team = (block) => ("groupe" in block.dataset ? [block, ...blocks.filter((other) => other !== block && "groupe" in other.dataset)] : [block]);
     const lay = (block) => {
       const [x, y] = spot(block);
       [block.style.left, block.style.top] = [`${x}px`, `${y}px`];
@@ -196,7 +199,8 @@
       }
       if (block) {
         flush();
-        dragged = { block, seen: offset(block), from: asked(block), before: wish.get(idOf(block)), start: [event.clientX, event.clientY], x: event.clientX + stage.scrollLeft, y: event.clientY + stage.scrollTop };
+        const all = team(block).map((one) => ({ block: one, id: idOf(one), seen: offset(one), from: asked(one), before: wish.get(idOf(one)) }));
+        dragged = { all, start: [event.clientX, event.clientY], x: event.clientX + stage.scrollLeft, y: event.clientY + stage.scrollTop };
         return;
       }
       held = [event.clientX + stage.scrollLeft, event.clientY + stage.scrollTop];
@@ -208,10 +212,13 @@
         if (!dragged || Math.hypot(x, y) < 4) return;
         stage.setPointerCapture(event.pointerId);
         stage.dataset.tire = "";
-        dragged.block.dataset.tire = "";
+        dragged.moved = true;
+        for (const { block } of dragged.all) block.dataset.tire = "";
       }
-      wish.set(idOf(dragged.block), { x: limit(dragged.seen.x + (flip * x) / zoom), y: limit(dragged.seen.y + y / zoom) });
-      move(dragged.block);
+      // Le même pas pour tous : ils gardent leur place les uns par rapport aux autres.
+      const [right, down] = [limit((flip * x) / zoom), limit(y / zoom)];
+      for (const { id, seen: at } of dragged.all) wish.set(id, { x: limit(at.x + right), y: limit(at.y + down) });
+      for (const { block } of dragged.all) move(block);
     };
     // Glisser le « + » d'une sortie jusqu'à un bloc la relie (P5-T7g) ; où elle peut mener, `waqf-blocs.js` le sait déjà. Rien n'est
     // demandé si on lâche ailleurs.
@@ -271,18 +278,20 @@
     // Posé, ou remis d'où il vient par Échap.
     const release = (keep) => {
       if (!dragged) return;
-      const { block, seen: at, from, before } = dragged;
-      const [id, to, moved] = [idOf(block), offset(block), "tire" in block.dataset];
+      const { all, moved } = dragged;
       dragged = null;
-      delete block.dataset.tire;
-      if (keep && moved && (to.x !== at.x || to.y !== at.y)) {
-        send(block.id, [[id, to, from]]);
+      if (!moved) return;
+      for (const { block } of all) delete block.dataset.tire;
+      const gone = all.map(({ block, id, from }) => [id, offset(block), from]);
+      if (keep && all.some(({ seen: at }, i) => gone[i][1].x !== at.x || gone[i][1].y !== at.y)) {
+        send(all[0].block.id, gone);
         return;
       }
-      if (!moved) return;
-      if (before) wish.set(id, before);
-      else wish.delete(id);
-      move(block);
+      for (const { id, before } of all) {
+        if (before) wish.set(id, before);
+        else wish.delete(id);
+      }
+      for (const { block } of all) move(block);
     };
     // La page va être remplacée : ce que l'on tenait n'y sera plus.
     abandon = () => {
@@ -367,6 +376,7 @@
     const list = drawing.querySelector("ol");
     list.setAttribute("role", "listbox");
     list.setAttribute("aria-labelledby", stage.id);
+    if (movable) list.setAttribute("aria-multiselectable", "true");
     for (const block of blocks) {
       block.tabIndex = block === (byId(stop) ?? blocks[0]) ? 0 : -1;
       block.setAttribute("role", "option");
@@ -386,13 +396,17 @@
     const sides = { ArrowLeft: [-flip, 0], ArrowRight: [flip, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     push = (block, key) => {
       const side = sides[key];
-      const [id, from] = [idOf(block), asked(block)];
-      if (nudged?.block !== id) {
+      const all = team(block);
+      const who = all.map(idOf).join(" ");
+      if (nudged?.who !== who) {
         flush();
-        nudged = { block: id, from };
+        nudged = { who, moves: all.map((one) => [idOf(one), asked(one)]) };
       }
-      wish.set(id, { x: limit(from.x + side[0] * NUDGE), y: limit(from.y + side[1] * NUDGE) });
-      move(block);
+      for (const one of all) {
+        const from = asked(one);
+        wish.set(idOf(one), { x: limit(from.x + side[0] * NUDGE), y: limit(from.y + side[1] * NUDGE) });
+      }
+      for (const one of all) move(one);
       uncover(block);
       clearTimeout(timer);
       timer = setTimeout(flush, 600);

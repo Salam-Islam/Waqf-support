@@ -127,6 +127,7 @@
     };
     const choose = (id, read) => {
       mark(id);
+      document.dispatchEvent(new CustomEvent("waqf:choisi"));
       follow(id);
       panel.scrollTop = 0;
       // Sur un petit écran, le panneau vient de remplacer le dessin et la liste : le clavier y va aussi.
@@ -141,7 +142,7 @@
       panel.hidden = true;
       const back = plan.hidden ? byId(`bloc-${chosen}`) : rowOf(chosen);
       // La recherche cache peut-être sa ligne ; la vue du visiteur, tout le dessin.
-      const shown = back.getClientRects().length > 0 ? back : field;
+      const shown = back?.getClientRects().length > 0 ? back : field;
       (shown.getClientRects().length > 0 ? shown : views.find((view) => view.getAttribute("aria-pressed") === "true"))?.focus();
     };
 

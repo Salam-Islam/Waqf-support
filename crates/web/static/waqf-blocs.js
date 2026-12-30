@@ -280,10 +280,18 @@
     }
   };
   const flow = () => main.querySelector(".etabli").dataset.flow;
-  const sight = (id) => {
-    const sheet = byId(`fiche-${id}`);
-    const seen = sheet?.dataset.sceau;
-    return seen ? { id, seen, flow: flow(), name: byId(`fiche-${id}-nom`).textContent.trim(), ends: !sheet.querySelector("[data-suite]") } : null;
+  // Les blocs choisis ensemble (`waqf-groupe.js`) si celui-ci en est, ou lui seul.
+  const group = (id) => {
+    const all = [...main.querySelectorAll(".bloc[data-groupe]")].map((block) => block.id.slice("bloc-".length));
+    return id === "groupe" || all.includes(id) ? all : [id];
+  };
+  // Le Début n'a pas d'état : il ne se copie pas, les autres si.
+  const sight = (all) => {
+    const ids = all.filter((id) => byId(`fiche-${id}`)?.dataset.sceau);
+    if (!ids.length) return null;
+    const ways = ids.flatMap((id) => [...byId(`fiche-${id}`).querySelectorAll("[data-suite]")]);
+    const name = ids.length > 1 ? `${byId("copie").dataset.plusieurs} ${ids.length}` : byId(`fiche-${ids[0]}-nom`).textContent.trim();
+    return { ids, seen: ids.map((id) => byId(`fiche-${id}`).dataset.sceau).join(","), flow: flow(), name, ends: ways.every(({ dataset }) => ids.includes(dataset.etait)) };
   };
   // Une touche sans effet se dit : sans cela, on croirait avoir copié.
   const tell = (why, ...more) => {
@@ -293,10 +301,21 @@
   };
   // Changé sous les yeux, le bloc se colle tel qu'il est maintenant ; retiré, il ne se colle plus.
   const renewCopy = () => {
-    if (copy?.flow === flow()) keep(sight(copy.id));
+    if (!copy?.ids) keep(null);
+    else if (copy.flow === flow()) {
+      const now = sight(copy.ids);
+      keep(now?.ids.length === copy.ids.length ? now : null);
+    }
+  };
+  // Les copies ont les derniers numéros, à la suite : la page donne le dernier.
+  const landed = (count) => (calm) => {
+    const { ouvre } = main.querySelector(".etabli").dataset;
+    if (!calm || !ouvre) return;
+    if (count === 1) open(ouvre);
+    else document.dispatchEvent(new CustomEvent("waqf:groupe", { detail: Array.from({ length: count }, (_, i) => String(ouvre - count + 1 + i)) }));
   };
   const take = (id) => {
-    const seen = sight(id);
+    const seen = sight(group(id));
     if (!seen) {
       tell("fixe");
       return;
@@ -307,12 +326,9 @@
     tell("fait", " ", name);
   };
   const duplicate = (id) => {
-    const seen = sight(id);
-    if (!seen) tell("fixe");
-    else ask(`double-${id}`, { gesture: "duplicate", block: id, copied: seen.seen }, { then: (calm) => {
-      const { ouvre } = main.querySelector(".etabli").dataset;
-      if (calm && ouvre) open(ouvre);
-    } });
+    const { ids, seen } = sight(group(id)) ?? {};
+    if (!ids) tell("fixe");
+    else ask(`double-${ids.length > 1 ? "groupe" : ids[0]}`, { gesture: "duplicate", block: ids.join(","), copied: seen }, { then: landed(ids.length) });
   };
   // `at` porte la sortie telle que la personne l'a vue : changée depuis, le serveur refuse.
   const paste = (at) => {
@@ -322,10 +338,7 @@
       return;
     }
     const { nom, etait } = at;
-    ask(way.id, { gesture: "paste", block: at.de, exit: at.rang, name: nom ?? "", was: etait, source: copy.id, copied: copy.seen }, { then: (calm) => {
-      const id = byId(way.id)?.value;
-      if (calm && id) open(id);
-    } });
+    ask(way.id, { gesture: "paste", block: at.de, exit: at.rang, name: nom ?? "", was: etait, source: copy.ids.join(","), copied: copy.seen }, { then: landed(copy.ids.length) });
   };
   // Au clavier, sur sa seule suite, ou sur la première à relier ; sinon, c'est à la personne de dire où.
   const pasteAfter = (id, row) => {
@@ -335,7 +348,7 @@
     const way = chosen ?? (ways.length === 1 ? ways[0] : ways.find(({ dataset }) => !dataset.etait));
     if (!copy) tell("rien");
     else if (way) paste(way.dataset);
-    else tell(ways.length ? "ou" : "fin");
+    else tell(ways.length || id === "groupe" ? "ou" : "fin");
   };
   main.addEventListener("keydown", (event) => {
     if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.isComposing) return;
@@ -450,6 +463,15 @@
     const change = target.closest("[data-change]");
     if (change) {
       rework(change);
+      return;
+    }
+    if (target.closest("#retire-groupe")) {
+      // Le Début reste : il n'a pas de quoi se retirer.
+      const ids = group("groupe").filter((id) => byId(`retire-${id}`));
+      const was = ids.map((id) => byId(`retire-${id}`).dataset.etait).join(",");
+      ask("retire-groupe", { gesture: "remove", block: ids.join(","), was }, { then: (calm) => {
+        if (calm) document.querySelector(".bloc").focus();
+      } });
       return;
     }
     const drop = target.closest("[data-retire]");

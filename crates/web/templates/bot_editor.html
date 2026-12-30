@@ -8,6 +8,7 @@
 {%- if edits %}
 <script src="/static/{{ assets::GESTURES_SCRIPT.name }}" integrity="{{ assets::GESTURES_SCRIPT.integrity }}" defer></script>
 <script src="/static/{{ assets::SHAPES_SCRIPT.name }}" integrity="{{ assets::SHAPES_SCRIPT.integrity }}" defer></script>
+<script src="/static/{{ assets::GROUP_SCRIPT.name }}" integrity="{{ assets::GROUP_SCRIPT.integrity }}" defer></script>
 {%- endif %}
 {%- endif %}
 {%- endblock %}
@@ -152,7 +153,8 @@
 {%- let canvas = &drawn.canvas %}
 <div class="etabli"{% if edits %} data-flow="{% for flow in flows %}{% if flow.here %}{{ flow.id }}{% endif %}{% endfor %}" data-layer="{{ layer.code() }}"{% if let Some(open) = open %} data-ouvre="{{ open }}"{% endif %}{% endif %}>
 {%- if edits %}
-<p id="copie" role="status" data-fait="{{ tr.msg("copy-done") }}" data-fixe="{{ tr.msg("copy-fixed") }}" data-rien="{{ tr.msg("paste-nothing") }}" data-ou="{{ tr.msg("paste-where") }}" data-fin="{{ tr.msg("paste-after-end") }}"></p>
+<p id="copie" role="status" data-fait="{{ tr.msg("copy-done") }}" data-fixe="{{ tr.msg("copy-fixed") }}" data-rien="{{ tr.msg("paste-nothing") }}" data-ou="{{ tr.msg("paste-where") }}" data-fin="{{ tr.msg("paste-after-end") }}" data-plusieurs="{{ tr.msg("group-title") }}"></p>
+<p id="groupe-dit" class="visually-hidden" role="status"></p>
 {%- endif %}
 <div class="canevas">
 {#- Le défilement reste compté depuis la gauche en arabe aussi : le dessin arrive déjà retourné. #}
@@ -207,7 +209,7 @@
 {%- if edits %}
 <button type="button" id="ranger" class="button-link"{% if !canvas.moved() %} hidden{% endif %}>{{ tr.msg("canvas-tidy") }}</button>
 {%- endif %}
-<p id="aide-toile">{{ tr.msg("canvas-keys") }}{% if edits %} {{ tr.msg("canvas-keys-move") }} {{ tr.msg("canvas-keys-copy") }}{% endif %}</p>
+<p id="aide-toile">{{ tr.msg("canvas-keys") }}{% if edits %} {{ tr.msg("canvas-keys-move") }} <span>{{ tr.msg("canvas-keys-group") }} {{ tr.msg("canvas-keys-copy") }}</span>{% endif %}</p>
 </div>
 <svg id="mini-carte" class="mini-carte" viewBox="0 0 {{ canvas.width }} {{ canvas.height }}" aria-hidden="true" hidden>
 {%- for card in canvas.cards %}<rect x="{{ card.x }}" y="{{ card.y }}" width="{{ canvas.card_width }}" height="{{ card.height }}"/>{% endfor -%}
@@ -391,6 +393,25 @@
 {%- endif %}
 </section>
 {%- endfor %}
+{%- if edits %}
+<section id="fiche-groupe" tabindex="-1" aria-labelledby="fiche-groupe-nom" hidden>
+<h2 id="fiche-groupe-nom">{{ tr.msg("group-title") }} <span id="groupe-nombre"></span></h2>
+<p>{{ tr.msg("group-how") }}</p>
+<div class="bouton-tete bloc-place">
+<h3>{{ tr.msg("block-place") }}</h3>
+<div role="group" aria-label="{{ tr.msg("block-place") }}">
+{%- for (key, icon, label) in [("ArrowUp", "up", "place-up"), ("ArrowDown", "down", "place-down"), ("ArrowLeft", "left", "place-left"), ("ArrowRight", "right", "place-right")] %}
+<button type="button" id="pousse-groupe-{{ icon }}" class="icon-button" data-pousse="{{ key }}" aria-label="{{ tr.msg(label) }}" title="{{ tr.msg(label) }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ icon }}"/></svg></button>
+{%- endfor %}
+</div>
+</div>
+<p class="reglage-citer">
+<button type="button" id="double-groupe" class="button-neutral" data-double="groupe" aria-keyshortcuts="Control+D">{{ tr.msg("block-duplicate") }}</button>
+<button type="button" id="copie-groupe" class="button-neutral" data-copie="groupe" aria-keyshortcuts="Control+C">{{ tr.msg("block-copy") }}</button>
+</p>
+<p><button type="button" id="retire-groupe" class="button-link danger">{{ tr.msg("group-remove") }}</button></p>
+</section>
+{%- endif %}
 </aside>
 {%- if let Some((flow, spoken)) = preview %}
 {% include "bot_preview_panel.html" %}

@@ -8,7 +8,7 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use domain::response::AllowedLinks;
-use domain::{AgentId, Timestamp};
+use domain::{AgentId, Timestamp, limits};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use store::sessions;
@@ -967,6 +967,45 @@ async fn ac_p5_t7_block_duplicated_from_its_panel() -> R {
     let (status, said) = bench.shape(7, "1", &copy(&seen)).await?;
     assert_eq!(status, StatusCode::CONFLICT, "{said}");
     assert_eq!(bench.gestures().await?, 4);
+    Ok(())
+}
+
+/// Les suites d'un bloc, telles que la page les montre.
+fn html_ways(html: &str, id: u32) -> R<String> {
+    let from = html.split(&format!(r#"id="retire-{id}""#)).nth(1).ok_or("bloc")?;
+    Ok(from.split(r#"data-etait=""#).nth(1).and_then(|rest| rest.split('"').next()).ok_or("suites")?.to_owned())
+}
+
+/// Plusieurs blocs en un geste : copiés avec leurs liens, collés, retirés ; un seul « Annuler ».
+#[tokio::test]
+async fn ac_p5_t7_several_blocks_in_one_gesture() -> R {
+    let bench = Bench::new("admin").await?;
+    let first = bench.kept().await?;
+    let html = bench.get("/bot").await?.1;
+    let seen = format!("{},{}", seal(&html, 3)?, seal(&html, 4)?);
+    let copy = |seen| [("gesture", "duplicate"), ("copied", seen)];
+    let (status, html) = bench.shape(1, "3,4", &copy(&seen)).await?;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert_eq!(bench.at("9/next").await?, json!(11), "la copie mène à la copie");
+    assert!(html.contains(r#"data-ouvre="11""#), "la dernière copie");
+    // Il manque un état, un bloc n'existe pas, un autre a changé : rien n'est écrit.
+    let bad = StatusCode::BAD_REQUEST;
+    assert_eq!(bench.shape(2, "3,4,5", &copy(&seen)).await?.0, bad);
+    assert_eq!(bench.shape(2, "3,x", &copy(&seen)).await?.0, bad);
+    assert_eq!(bench.shape(2, "3,99", &copy(&seen)).await?.0, StatusCode::CONFLICT);
+    let half = format!("{},périmé", seal(&html, 3)?);
+    assert_eq!(bench.shape(2, "3,4", &copy(&half)).await?.0, StatusCode::CONFLICT, "un seul a changé");
+    let many = (1..=limits::BOT_FLOW_BLOCKS_MAX + 1).map(|n| n.to_string()).collect::<Vec<_>>().join(",");
+    assert_eq!(bench.shape(2, &many, &copy(&",".repeat(limits::BOT_FLOW_BLOCKS_MAX))).await?.0, bad);
+    let drop = |was| [("gesture", "remove"), ("was", was)];
+    assert_eq!(bench.shape(3, "10,11", &drop("11,")).await?.0, StatusCode::CONFLICT);
+    let ways = html_ways(&html, 11)?;
+    let was = format!("11,{ways}");
+    assert_eq!(bench.shape(4, "1,10", &drop("2,11")).await?.0, StatusCode::UNPROCESSABLE_ENTITY, "le Début reste");
+    let (status, html) = bench.shape(5, "10,11", &drop(&was)).await?;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert_eq!(bench.kept().await?.pointer("/flows"), first.pointer("/flows"));
+    assert_eq!(bench.gestures().await?, 2);
     Ok(())
 }
 

@@ -1138,6 +1138,8 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 #copie { position: absolute; z-index: 3; inset-block-end: 4.5rem; inset-inline-start: var(--u4); max-inline-size: min(26rem, calc(100% - 2 * var(--u4))); margin: 0; font-size: var(--t-13); overflow-wrap: anywhere; pointer-events: none; }
 #copie:not(:empty) { padding: var(--u2) var(--u3); border: var(--trait-l) solid var(--trait-doux); border-radius: var(--angle-ligne); background: var(--papier); }
 #copie[data-attention] { color: var(--danger-text); }
+/* Le cadre qui choisit plusieurs blocs. */
+.lasso { position: fixed; z-index: 4; border: 1px dashed var(--action); background: var(--action-fond); opacity: 0.6; pointer-events: none; }
 .canevas { position: relative; display: flex; flex-direction: column; flex: 1; min-inline-size: 0; min-block-size: 0; }
 /* En bas, la barre du zoom flotte : un bloc atteint au clavier s'arrête au-dessus. */
 .toile { display: flex; box-sizing: border-box; scroll-padding-block-end: 72px; flex: 1; min-block-size: 0; overflow: auto; background: var(--cote) radial-gradient(var(--trait-doux) 1.2px, transparent 1.2px) 0 0 / 22px 22px local; cursor: grab; user-select: none; scrollbar-width: thin; }
@@ -1350,10 +1352,12 @@ div[data-boutons] > [data-change=add] { margin-block-start: var(--u3); }
 .outils { position: absolute; z-index: 2; inset-block-end: var(--u4); inset-inline-start: var(--u4); display: flex; align-items: center; gap: var(--u1); max-inline-size: calc(100% - 2 * var(--u4)); min-block-size: 40px; padding-inline: 6px var(--u3); border: var(--trait-l) solid var(--trait-doux); border-radius: var(--angle-ligne); background: var(--papier); box-shadow: var(--ombre); }
 .outils[hidden], .mini-carte[hidden], .canevas[hidden], .plan[hidden], .atelier-gestes[hidden], .reglage[hidden], .plan li[hidden] { display: none; }
 .outils output { min-inline-size: 3.25rem; text-align: center; font-size: var(--t-13); color: var(--encre-2); }
-.outils .button-link { margin-inline-start: var(--u2); font-size: var(--t-14); }
+.outils .button-link { flex: none; margin-inline-start: var(--u2); font-size: var(--t-14); white-space: nowrap; }
 .outils [aria-disabled="true"] { opacity: 0.45; cursor: default; }
 #aide-toile { display: none; margin: 0; margin-inline-start: var(--u2); font-size: var(--t-13); color: var(--encre-2); }
 .canevas:has(.bloc:focus-visible) #aide-toile { display: block; }
+/* Fenêtre basse : l'aide entière ne laisserait pas la place du bloc ; un lecteur d'écran la dit toujours. */
+@media (max-height: 45rem) { #aide-toile > span { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); } }
 /* Au clavier, la carte cacherait le bloc atteint. */
 .canevas:has(.bloc:focus-visible) .mini-carte { visibility: hidden; }
 .mini-carte { position: absolute; inset-block-end: var(--u4); inset-inline-end: var(--u4); padding: 6px; box-shadow: var(--ombre); border: var(--trait-l) solid var(--trait-doux); border-radius: var(--angle-ligne); background: var(--papier); cursor: pointer; touch-action: none; }
