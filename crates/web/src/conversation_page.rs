@@ -350,8 +350,8 @@ struct ConversationPage<'a> {
     note_members: Vec<String>,
     /// Formulaire de réponse : seulement pour qui peut répondre (P1-T9a), avec la version lue.
     reply_version: Option<i64>,
-    /// Demande en spam ou fermée : le champ de réponse est là, caché.
-    reply_closed: bool,
+    /// Demande en spam ou fermée : pourquoi elle ne reçoit plus de réponse ; le champ de réponse est là, caché.
+    reply_closed: Option<&'static str>,
     /// Intervalle de relecture de la pastille d'une réponse en file (P1-T20h), en secondes.
     refresh_secs: u64,
     /// Agent qui répond : le brouillon gardé dans l'onglet lui est propre (P1-T20).
@@ -487,6 +487,8 @@ struct Recent {
     unconfirmed: bool,
     /// Reçue à moins de 24 h de la demande lue, ou même objet (`domain::history::possible_duplicate`).
     duplicate: bool,
+    /// Ouverte après la fermeture de la demande lue (`OtherRequest::follows`) : jamais dite « doublon ».
+    follows: bool,
 }
 
 struct Triage {
@@ -732,8 +734,12 @@ pub(crate) async fn page(
     let me = can_reply(&principal).ok().map(|cap| cap.agent().to_string());
     let reply_version = me.as_ref().map(|_| head.version);
     // L'envoi serait refusé (`reply-closed`) : le champ est mis de côté avec son texte, et la page dit pourquoi.
-    let reply_closed = matches!(head.status.as_str(), "spam" | "closed");
-    let can = reply_version.is_some() && !reply_closed;
+    let reply_closed = match head.status.as_str() {
+        "spam" => Some("reply-closed-spam"),
+        "closed" => Some("reply-closed-final"),
+        _ => None,
+    };
+    let can = reply_version.is_some() && reply_closed.is_none();
     let notes = can_note(&principal).is_ok();
     // Une action de statut est offerte (en-tête ou « Autres actions ») : la commande de la palette en dépend.
     let offers = |value: &str| {
@@ -916,7 +922,7 @@ pub(crate) async fn page(
             note_members,
             refresh_secs: limits::DELIVERY_REFRESH_INTERVAL_SECS,
             reply_owner: me.clone().unwrap_or_default(),
-            ai: ai.filter(|_| !reply_closed),
+            ai: ai.filter(|_| reply_closed.is_none()),
             draft,
             reply_files,
             reply_files_more,
@@ -949,7 +955,7 @@ fn recent_request(
 ) -> Option<Recent> {
     let number = ConversationNumber::new(u64::try_from(row.number).ok()?).ok()?.to_text(prefix);
     let duplicate = match (this.0, Timestamp::from_unix_micros(row.created_us).ok()) {
-        (Some(at), Some(other)) => possible_duplicate((at, this.1), (other, &row.subject)),
+        (Some(at), Some(other)) if !row.follows => possible_duplicate((at, this.1), (other, &row.subject)),
         _ => false,
     };
     Some(Recent {
@@ -960,5 +966,6 @@ fn recent_request(
         unconfirmed: row.unconfirmed,
         assignee: neutralize_bidi(row.assignee_name.as_deref().unwrap_or_default()),
         duplicate,
+        follows: row.follows,
     })
 }

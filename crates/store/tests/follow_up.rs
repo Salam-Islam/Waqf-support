@@ -1,9 +1,9 @@
-//! P1-T17b : la suite d'une demande déjà ouverte par le même expéditeur (`store::ingest::open_follow_up`). Données
+//! P1-T17b, P1-T22o : la suite d'une demande déjà ouverte par le même expéditeur (`store::ingest::open_follow_up`). Données
 //! inventées, domaines `example.*`.
 
 use domain::{ConversationId, EmailAddress};
 use sqlx::PgPool;
-use store::ingest::open_follow_up;
+use store::ingest::{open_follow_up, spoken_before};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -52,5 +52,26 @@ async fn ac_p1_t17_open_follow_up_of_the_same_sender_only() -> TestResult {
     assert_eq!(found(&pool, FIRST, nadia).await?.as_deref(), Some(OLDER), "une suite résolue se rouvre");
     sqlx::query(set).bind(OLDER).bind("closed").bind(None::<&str>).execute(&pool).await?;
     assert_eq!(found(&pool, FIRST, nadia).await?, None, "une suite fermée ne compte pas");
+    Ok(())
+}
+
+/// La langue d'une demande fermée ne passe à sa suite que pour le même contact ; inconnue, elle le reste.
+#[tokio::test]
+async fn ac_p1_t22_language_of_the_closed_request_for_its_contact_only() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let [contact, other] = ["0190a8f0-0000-7000-8000-0000000000d1", "0190a8f0-0000-7000-8000-0000000000d2"];
+    sqlx::raw_sql(
+        "INSERT INTO contacts (id) VALUES ('0190a8f0-0000-7000-8000-0000000000d1'), ('0190a8f0-0000-7000-8000-0000000000d2');
+         INSERT INTO conversations (id, contact_id, channel, status, status_since, language)
+           VALUES ('0190a8f0-0000-7000-8000-0000000000c1', '0190a8f0-0000-7000-8000-0000000000d1', 'email', 'closed', now(), 'ar'),
+                  ('0190a8f0-0000-7000-8000-0000000000c2', '0190a8f0-0000-7000-8000-0000000000d1', 'email', 'closed', now(), NULL)",
+    )
+    .execute(&pool)
+    .await?;
+    let mut conn = pool.acquire().await?;
+    let spoken = spoken_before(&mut conn, ConversationId::parse(FIRST)?, contact).await?;
+    assert_eq!(spoken.map(|l| l.to_string()).as_deref(), Some("ar"));
+    assert_eq!(spoken_before(&mut conn, ConversationId::parse(FIRST)?, other).await?, None, "un tiers");
+    assert_eq!(spoken_before(&mut conn, ConversationId::parse(OLDER)?, contact).await?, None, "langue inconnue");
     Ok(())
 }

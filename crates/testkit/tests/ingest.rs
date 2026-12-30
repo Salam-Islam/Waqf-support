@@ -700,6 +700,32 @@ async fn ac_p1_t13c_reception_sets_the_language_of_a_new_request() -> TestResult
     Ok(())
 }
 
+/// P1-T22o : la suite d'une demande fermée garde la langue du contact quand le message est trop court pour la dire ; la
+/// langue lue passe avant, celle d'un tiers ou d'un robot ne se devine pas.
+#[tokio::test]
+async fn ac_p1_t22_follow_up_keeps_the_language_of_the_contact() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app_pool(&pool).await?;
+    let inbound = stored(&pool, "inbox", 5).await?;
+    let [a, b, c, d, e] = inbound.as_slice() else { return Err("cinq emails".into()) };
+    let first =
+        opened(ingest(&app, a, &email_in("1@example.net", Some("ar")), Category::Human, ThreadDecision::New).await?)?;
+    let linked = ThreadDecision::NewLinked { previous: first, sender: SenderCheck::Contact };
+    let other = ThreadDecision::NewLinked { previous: first, sender: SenderCheck::Mismatch };
+    let short = opened(ingest(&app, b, &email_in("2@example.net", None), Category::Human, linked).await?)?;
+    assert_eq!(languages(&pool, short).await?, (Some("ar".into()), vec![None]));
+    let french = opened(ingest(&app, c, &email_in("3@example.net", Some("fr")), Category::Human, linked).await?)?;
+    assert_eq!(languages(&pool, french).await?.0, Some("fr".into()));
+    let third = ParsedEmail { language: None, ..email("4@example.net", "tiers@example.net") };
+    let third = opened(ingest(&app, d, &third, Category::Human, other).await?)?;
+    assert_eq!(languages(&pool, third).await?.0, None);
+    let robot = opened(
+        ingest(&app, e, &email_in("5@example.net", None), Category::AutoReply(AutoReplySignal::Header), linked).await?,
+    )?;
+    assert_eq!(languages(&pool, robot).await?.0, None);
+    Ok(())
+}
+
 #[tokio::test]
 async fn ac_p1_t13c_language_is_filled_once_and_never_flips() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;

@@ -5520,7 +5520,7 @@ test("ac_p1_t9a_spam_puts_the_reply_aside_e2e", async ({ browser }, info) => {
   // Audit du 22 déc. 2026 (W10) : classée en spam par un collègue pendant qu'on écrit, la demande n'offre plus le champ
   // de réponse et dit pourquoi ; le focus n'est pas perdu, la palette n'insère plus de réponse type, la note reste. « Pas
   // un spam » : le texte est encore là. Français et arabe.
-  for (const [language, why] of [["fr", "classée en spam"], ["ar", "مصنفة كرسائل مزعجة"]] as const) {
+  for (const [language, why] of [["fr", "classée en spam"], ["ar", "مصنف كرسائل مزعجة"]] as const) {
     const number = replyableConversation(`Classée ${language}`);
     const { context, tab } = await signedInTab(browser, info, { language });
     const errors = consoleErrors(tab);

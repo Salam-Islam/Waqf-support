@@ -112,6 +112,9 @@ fn line(tr: &i18n::Tr<'_>, row: AuditRow, names: &[(String, String)]) -> Line {
         (_, None) => row.actor_id.unwrap_or_default(),
     };
     let details = serde_json::from_str::<serde_json::Map<_, _>>(&row.details).unwrap_or_default();
+    // Un changement se lit dans l'ordre : quoi, avant, après ; le reste garde l'ordre des clés.
+    let mut details: Vec<_> = details.iter().collect();
+    details.sort_by_key(|(key, _)| ["setting", "from", "to"].iter().position(|first| first == key).unwrap_or(3));
     Line {
         datetime: iso_minute(&row.at),
         at: row.at,
@@ -120,7 +123,7 @@ fn line(tr: &i18n::Tr<'_>, row: AuditRow, names: &[(String, String)]) -> Line {
         sentence,
         target: audit_words::target(tr, &row.target.unwrap_or_default()),
         target_name: row.target_name.map(|name| neutralize_bidi(&name)).unwrap_or_default(),
-        details: details.iter().map(|(k, v)| audit_words::detail(tr, &row.action, k, v, names)).collect(),
+        details: details.into_iter().map(|(k, v)| audit_words::detail(tr, &row.action, k, v, names)).collect(),
     }
 }
 
