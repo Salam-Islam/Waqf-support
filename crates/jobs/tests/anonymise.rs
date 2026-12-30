@@ -125,7 +125,7 @@ async fn ac_p2_t8b_old_requests_task_follows_the_setting() -> TestResult {
     Ok(())
 }
 
-/// Une personne impossible à traiter n'arrête pas les autres : le passage est dit en échec, avec ce qui est fait. Base illisible :
+/// Une personne impossible à traiter n'arrête pas les autres, une base qui s'arrête si : le passage est dit en échec, avec ce qui est fait. Base illisible :
 /// nouvel essai bientôt.
 #[tokio::test]
 async fn ac_p2_t8b_old_requests_task_goes_past_a_failure() -> TestResult {
@@ -153,6 +153,18 @@ async fn ac_p2_t8b_old_requests_task_goes_past_a_failure() -> TestResult {
     let refused = field("personnes impossibles à rendre anonymes, nouvel essai au prochain tour", "contacts");
     assert_eq!(refused.as_deref(), Some("1"));
     assert_eq!([field("passage", "level"), field("passage", "items")], [Some("WARN".to_owned()), Some("2".to_owned())]);
+
+    // Base qui s'arrête au milieu du lot : tout le lot s'interrompt, sans compter la personne comme refusée.
+    sqlx::raw_sql(
+        "CREATE OR REPLACE FUNCTION bloque() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+           RAISE EXCEPTION 'arrêt' USING ERRCODE = 'admin_shutdown'; END $$",
+    )
+    .execute(&pool)
+    .await?;
+    let now = Timestamp::from_unix_micros(NOW)?;
+    let mut after = None;
+    assert!(pass(&app, now.checked_sub(Duration::from_hours(24 * 731))?, now, &mut after).await.is_err());
+    assert_eq!((after, named(&pool).await?), (None, 1));
 
     sqlx::query("REVOKE SELECT ON conversations FROM app_rw").execute(&pool).await?;
     let mut pause = FakePause::new(1);

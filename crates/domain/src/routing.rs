@@ -90,6 +90,13 @@ pub fn email_is_given(category: Category, date: Option<i64>, now: Timestamp) -> 
     category == Category::Human && date.is_none_or(|date| date >= oldest)
 }
 
+/// Une règle fixe-t-elle la priorité de la demande ouverte par cet email ? Seulement si une personne l'a écrit, de tout âge : un
+/// indésirable ou une réponse automatique garde la priorité normale, un vieil email, que personne ne reçoit, a la sienne.
+#[must_use]
+pub fn email_is_ranked(category: Category) -> bool {
+    category == Category::Human
+}
+
 /// À qui donner une nouvelle demande, au hasard parmi les agents présents, chacun avec la même chance ; `None` si personne
 /// n'est présent (elle reste dans « Libres »).
 #[must_use]
@@ -397,6 +404,14 @@ mod tests {
         assert!(!given(Some(1_796_205_600 - week - 1)));
         for category in [Category::Spam, Category::Bulk, Category::Loop] {
             assert!(!email_is_given(category, None, now), "{category:?}");
+        }
+    }
+
+    #[test]
+    fn ac_p2_t23_only_a_person_s_email_is_ranked() {
+        assert!(email_is_ranked(Category::Human));
+        for category in [Category::Spam, Category::Bulk, Category::Loop, Category::Bounce] {
+            assert!(!email_is_ranked(category), "{category:?}");
         }
     }
 

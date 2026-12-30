@@ -130,6 +130,33 @@ fn ac_p1_t7_render_daemon_serves_and_recovers_after_restart() -> TestResult {
 }
 
 #[test]
+fn ac_p2_t53_render_daemon_stops_when_asked() -> TestResult {
+    let dir = scratch("stop")?;
+    // Une demande restée d'avant ne doit pas empêcher le démarrage.
+    exchange::ask_stop(&dir)?;
+    fs::write(dir.join("s1.req"), png()?)?;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_render")).arg(&dir).stdin(Stdio::null()).spawn()?;
+    let start = Instant::now();
+    while !dir.join("s1.png").exists() {
+        assert!(start.elapsed() < Duration::from_secs(20), "le démon n'a pas répondu");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!exchange::stop_asked(&dir));
+    let asked = Command::new(env!("CARGO_BIN_EXE_render")).arg("--stop").arg(&dir).status()?;
+    assert!(asked.success());
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "le démon ne s'arrête pas");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(status.success());
+    assert!(!Command::new(env!("CARGO_BIN_EXE_render")).arg("--stop").arg(dir.join("absent")).status()?.success());
+    Ok(())
+}
+
+#[test]
 fn ac_p1_t7_render_daemon_refuses_missing_exchange_dir() -> TestResult {
     let status = Command::new(env!("CARGO_BIN_EXE_render"))
         .arg(std::env::temp_dir().join("waqf-render-absent-dir"))

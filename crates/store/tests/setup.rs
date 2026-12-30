@@ -260,6 +260,34 @@ async fn ac_p2_t22d_migrate_accepts_newer_schema(pool: PgPool) -> TestResult {
     Ok(())
 }
 
+/// Dans un cluster, l'amorçage est relancé à chaque démarrage (P2-T53) : sur une base déjà livrée il ne fait rien, même si elle
+/// est en avance sur ce binaire (retour arrière). La table de suivi reste contrôlée avant que le superutilisateur la lise.
+#[sqlx::test(migrations = false)]
+async fn ac_p2_t53_bootstrap_does_nothing_on_a_delivered_database(pool: PgPool) -> TestResult {
+    let mut conn = pool.acquire().await?;
+    give_database_to_migrator(&mut conn).await?;
+    setup::bootstrap(&mut conn).await?;
+    set_role(&mut conn, "migrator").await?;
+    setup::migrate(&mut conn).await?;
+    sqlx::query(
+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+         VALUES (99999, 'version future', true, '\\x00'::bytea, 0)",
+    )
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+    let before = applied(&mut conn).await?;
+    setup::bootstrap(&mut conn).await?;
+    assert_eq!(applied(&mut conn).await?, before);
+    // Une vue au nom de la table ferait exécuter son code par qui la lit.
+    set_role(&mut conn, "migrator").await?;
+    sqlx::query("ALTER TABLE _sqlx_migrations RENAME TO vraie").execute(&mut *conn).await?;
+    sqlx::query("CREATE VIEW _sqlx_migrations AS SELECT * FROM vraie").execute(&mut *conn).await?;
+    sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+    assert!(matches!(setup::bootstrap(&mut conn).await, Err(SetupError::LedgerTampered)));
+    Ok(())
+}
+
 /// Une migration appliquée inconnue du binaire mais plus ancienne que sa dernière (trou, base d'une autre branche) reste
 /// refusée : ce n'est pas un retour en arrière (P2-T22d).
 #[test]
