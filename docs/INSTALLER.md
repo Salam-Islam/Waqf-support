@@ -154,6 +154,8 @@ Ouvrez aussi la boîte une fois chez votre hébergeur, pour vérifier les noms d
 | `sudo waqf update` | Passe à la dernière version. Montre d'abord ce qui change, puis attend « oui ». |
 | `sudo waqf rollback` | Revient à la version d'avant, si elle marche encore sur la base. Les demandes et les réglages restent. |
 | `sudo waqf backup` | Sauvegarde tout de suite, et copie hors du serveur si c'est réglé. |
+| `sudo waqf restore` | Remet une sauvegarde : elle est vérifiée d'abord, et la base en service est gardée tant que la restaurée n'a pas démarré. |
+| `sudo waqf resume` | Rallume l'envoi après une restauration, une fois les demandes relues. |
 | `sudo waqf logs` | Montre les derniers messages de l'application. |
 
 ## Si quelque chose bloque

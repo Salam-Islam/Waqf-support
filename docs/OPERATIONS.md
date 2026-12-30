@@ -46,9 +46,9 @@ des versions de `main`, garde la plus récente dont l'étiquette existe, montre 
 `release.sh` de cette version. Jamais de version plus ancienne que celle en service ; revenir en arrière est un geste à part (`waqf rollback`). `--check` : rien
 n'est changé, code 0 à jour, 10 si une version attend. Le staging, qui suit `main`, garde la méthode suivante.
 
-**La commande `waqf`** (P2-T54a, `deploy/stack/waqf`, lien `/usr/local/bin/waqf` posé par `setup-server.sh` ; sur un serveur installé avant : `sudo bash /srv/waqf/stack/waqf …`) : `status`, `update`, `rollback`, `backup`, `logs`.
+**La commande `waqf`** (P2-T54a, `deploy/stack/waqf`, lien `/usr/local/bin/waqf` posé par `setup-server.sh` ; sur un serveur installé avant : `sudo bash /srv/waqf/stack/waqf …`) : `status`, `update`, `rollback`, `backup`, `restore`, `resume` (§3, « Restaurer »), `logs`.
 - `status` : code 0 si tout va bien, 1 si un point est à voir. Il ne change rien.
-- `rollback` revient à la version que la dernière livraison a remplacée. `release.sh` la note dans `state/previous` avec ses fichiers (`stack.avant-…`, à ne pas supprimer tant qu'on veut pouvoir revenir) et pose `VERSIONS.md` dans la pile. La commande relit « Retour arrière » de chaque version quittée, refuse si l'une dit « impossible », demande « oui », puis passe par le `deploy.sh` de l'ancienne version (signature, sauvegarde, tests de fumée). `waqf.env` et `config.local.toml` restent ceux d'aujourd'hui. Refait, il annule le retour. Codes : 0 revenu ; 2 revenu, mais un point est à voir ; 1 rien n'a changé.
+- `rollback` revient à la version que la dernière livraison a remplacée. `release.sh` la note dans `state/previous` avec ses fichiers (`stack.avant-…`, à ne pas supprimer tant qu'on veut pouvoir revenir) et pose `VERSIONS.md` dans la pile. La commande relit « Retour arrière » de chaque version quittée, refuse si l'une ne dit pas « possible », demande « oui », puis passe par le `deploy.sh` de l'ancienne version (signature, sauvegarde, tests de fumée). `waqf.env` et `config.local.toml` restent ceux d'aujourd'hui. Refait, il annule le retour. Codes : 0 revenu ; 2 revenu, mais un point est à voir ; 1 pas revenu, la version d'avant l'essai reste. Sortie gardée dans `stack.log`.
 - Entre deux versions numérotées (staging), `VERSIONS.md` ne garantit rien : la commande le dit, lire les notes de retour plus bas avant « oui ». Une livraison faite par `deploy.sh` seul n'est pas notée : le retour se fait alors à la main.
 
 **Mises à jour au choix du propriétaire** (P2-T52b, page `/admin/updates`) : `waqf-update.timer`, posée par `setup-server.sh`, lance chaque heure `/usr/local/sbin/waqf-update.sh --auto` (copie de `update.sh`, à root), qui pose deux questions à l'application. `app update-due` répond `now` à l'heure choisie, sinon `later`. `app update-seen none`, ou `app update-seen <version> ordinary|security alone|by-hand`, garde ce que le serveur a trouvé, prévient les propriétaires s'il le faut, et répond `install` ou `wait`. L'application ne peut donc rien installer elle-même.
@@ -399,7 +399,7 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
 - **Prévu, à décider** (P2-T7d) — **pgBackRest** : sauvegarde complète hebdomadaire, différentielle quotidienne, WAL en continu ⇒ restauration à n'importe quel instant (PITR). Cible : stockage objet S3 de l'hébergeur, **chiffré côté client**. Sans lui, une panne du disque peut perdre jusqu'à un jour.
 - **Copie chiffrée hors du serveur** (P2-T7b) : `deploy/stack/offsite.sh`, chaque nuit à 04 h 47 UTC (`waqf-offsite.timer`), vers un **second fournisseur** (règle 3-2-1). **Éteinte tant que `/srv/waqf/offsite.env` n'existe pas** : l'ouverture du compte est une dépense, choix du propriétaire. Mise en route et relecture : « Copie hors du serveur », plus bas.
 - **Existe** — **Staging, en attendant** (P0-T9c1) : `deploy/stack/backup.sh` fait chaque nuit à 03 h 17 UTC un export `pg_dump` (format personnalisé) dans `/srv/waqf/backups`
-  (dossier 0700, fichiers 0600), vérifié avec `pg_restore --list`, et garde les 14 dernières. Les images du centre d'aide sont en base (P4-T1e, 2 Gio au plus) : prévoir
+  (dossier 0700, fichiers 0600), vérifié avec `pg_restore --list`, et garde celles des 14 derniers jours (la première et la dernière de chaque jour). Les images du centre d'aide sont en base (P4-T1e, 2 Gio au plus) : prévoir
   jusqu'à 14 fois leur poids dans ce dossier. Leur plafond (1 000 images, 2 Gio) vaut pour tout ce qui a été publié un jour : l'image d'une version,
   même ancienne ou dépubliée, ne s'efface jamais. Au plafond, tout nouvel envoi est refusé (`TooMany`). Où on en est, en lecture (`psql`, rôle `migrator`) :
   `SELECT count(*), pg_size_pretty(sum(CASE state WHEN 'pending' THEN greatest(octet_length(source), 8388608) ELSE coalesce(octet_length(png), 0) END)) FROM article_images;`
@@ -576,6 +576,16 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   (nombre de conversations, dernier message reçu, chaîne d'audit). Le résultat est consigné.
 - Objectifs : RPO 15 min, RTO 4 h.
 
+### Restaurer (P2-T54b)
+
+`sudo waqf restore` (`deploy/stack/restore.sh`) montre les sauvegardes du serveur et demande laquelle ; `sudo waqf restore <nom>.dump` va droit au but. Elle demande de taper l'adresse du site avant de changer quoi que ce soit.
+1. La sauvegarde est chargée dans une base à part et vérifiée (schéma, chaîne d'audit) pendant que l'application tourne. Une sauvegarde d'une version **plus récente** que celle en service est refusée ; une plus ancienne est mise à jour par les migrations. **Un retour arrière « impossible » n'est donc pas réglé par cette commande** : voir « Revenir à une version antérieure » (§2).
+2. L'application s'arrête, la base en service est sauvegardée (`avant-migration-…`), puis les deux bases changent de nom d'un seul geste. Si l'application ne répond pas ensuite, l'ancienne est remise, avec ses secrets.
+3. **Aucune réponse ne part** : la file du jour de la sauvegarde contient des réponses peut-être déjà parties. Chaque boîte en envoi normal passe en marche parallèle, sa file est retenue pour toujours, et `state/send-held` garde la liste. `waqf status` le rappelle. Relire les demandes, renvoyer ce qui manque, puis `sudo waqf resume`. Les accusés de réception sont retenus aussi : les emails reçus depuis la sauvegarde sont relevés de nouveau sans que personne reçoive un second accusé.
+4. Les personnes effacées depuis la sauvegarde le sont de nouveau au démarrage (`erasures.list`, hors de la base, n'est pas touchée). Les fichiers du serveur restent : ceux purgés depuis la sauvegarde manqueront, c'est normal.
+
+**Machine neuve, serveur perdu** : installer l'outil avec la même version ou une plus récente (`docs/INSTALLER.md`, sans ouvrir le lien du premier compte), ouvrir la copie avec `offsite-open.sh` (« Relire la copie » plus bas), ajouter dans son dossier `secrets/` les fichiers gardés à part (`reply_key`, `ip_hash_key`, `mailbox-support`, `mailbox-send`), puis `sudo waqf restore --from <dossier>`. Supprimer ce dossier ensuite : il est en clair. Même nom de domaine exigé pour que les clés d'accès de l'équipe marchent encore.
+
 ### Copie hors du serveur (P2-T7b)
 
 **Ce qui part, et comment.** Chaque nuit : la dernière sauvegarde de la base, ses rôles, les nouveaux fichiers (emails bruts, pièces jointes), puis un inventaire : la sauvegarde, les fichiers qui vont avec et la liste des personnes effacées. Tous les 10 jours, tous les fichiers repartent, car le stockage efface seul ce qui a plus de 31 jours : une personne effacée disparaît ainsi des copies en 35 jours. Compter environ trois à quatre fois la taille des fichiers, plus 31 sauvegardes de la base.
@@ -595,7 +605,7 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
 **Relire la copie** (à l'installation, puis avec l'exercice mensuel), sur une machine qui a la clé privée et une clé d'accès de **lecture** créée pour l'occasion :
 1. Télécharger l'espace entier (`db/`, `files/`, `inventory/`) : `rclone copy <source>:<espace> <dossier téléchargé>`. Après un piratage, l'état d'avant : la même commande avec `--s3-version-at "AAAA-MM-JJ HH:MM:SS"` (heure de la machine qui télécharge ; essayé avec une fausse sauvegarde déposée sous le nom de la vraie).
 2. `deploy/stack/offsite-open.sh cle-copie-waqf.txt <dossier téléchargé> <dossier neuf>` : il déchiffre la dernière nuit (une autre : ajouter le chemin de son inventaire en 4ᵉ argument), compare chaque fichier à son empreinte, range le tout dans `backups/` et `blobs/`, et échoue s'il manque un fichier. Ce dossier est en clair : l'effacer après.
-3. Restaurer la sauvegarde choisie comme plus haut, mettre `blobs/` à la place de `blob_dir` (utilisateur 65532, 0700 et 0600), garder `send_replies = false` au premier démarrage. `erasures.list` y est déjà : les personnes effacées le sont de nouveau. Celles effacées **après** la nuit choisie reviendraient : relire aussi l'inventaire le plus récent auquel on se fie.
+3. `sudo waqf restore --from <dossier neuf>` (« Restaurer », plus haut). `erasures.list` y est déjà : les personnes effacées le sont de nouveau. Celles effacées **après** la nuit choisie reviendraient : relire aussi l'inventaire le plus récent auquel on se fie.
 
 ### Déménager sur un autre serveur (P2-T13c)
 

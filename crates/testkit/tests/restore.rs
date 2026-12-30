@@ -1,0 +1,261 @@
+//! Restaurer en une commande (P2-T54b) : `deploy/stack/restore.sh` sur un faux serveur (dossier jetable, `WAQF_PREFIX`), avec de
+//! faux outils. Le faux `docker` suit le nom des bases dans `bases` : l'échange et la remise se voient. Sans réseau ni Docker.
+
+use std::error::Error;
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+const DOMAIN: &str = "support.example.org";
+const NIGHT: &str = "waqf-20270102T031700Z.dump";
+const BEFORE_UPDATE: &str = "avant-migration-20270103T090000Z.dump";
+
+fn script(path: &Path, body: &str) -> TestResult {
+    fs::write(path, format!("#!/usr/bin/env bash\n{body}\n"))?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+    Ok(())
+}
+
+struct Said {
+    code: Option<i32>,
+    text: String,
+    calls: String,
+}
+
+/// `bases` : une ligne par base, « nom contenu ». Au départ, `waqf` contient « service ».
+struct Server(PathBuf);
+
+impl Server {
+    fn new(name: &str) -> Result<Self, Box<dyn Error>> {
+        let dir = std::env::temp_dir().join(format!("waqf-restore-cmd-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let this = Self(dir);
+        let root = this.root();
+        for d in ["stack", "state", "backups", "blobs/sha256", "secrets"] {
+            fs::create_dir_all(root.join(d))?;
+        }
+        fs::create_dir_all(this.0.join("bin"))?;
+        let bases = this.0.join("bases").display().to_string();
+        let log = this.0.join("calls.log").display().to_string();
+        fs::write(this.0.join("bases"), "waqf service\n")?;
+        for name in [NIGHT, BEFORE_UPDATE] {
+            fs::write(root.join("backups").join(name), format!("PGDMP {name}"))?;
+        }
+        fs::write(root.join("backups/notes.dump"), "pas une sauvegarde")?;
+        let at = |name: &str| root.join(name).display().to_string();
+        fs::write(
+            root.join("stack/waqf.env"),
+            format!(
+                "WAQF_DOMAIN={DOMAIN}\nWAQF_STATE={}\nWAQF_BLOBS={}\nWAQF_SECRETS={}\n",
+                at("state"),
+                at("blobs"),
+                at("secrets")
+            ),
+        )?;
+        script(
+            &root.join("stack/waqf-compose"),
+            &format!(
+                "echo \"compose $*\" >> '{log}'
+                case \"$*\" in
+                *readyz) [ \"${{FAKE_BROKEN:-}}\" = \"$(sed -n 's/^waqf //p' '{bases}')\" ] || printf ready ;;
+                *\"${{FAKE_FAIL:-aucune}}\"*) exit 1 ;;
+                esac"
+            ),
+        )?;
+        script(
+            &root.join("stack/backup.sh"),
+            &format!("echo \"backup.sh $*\" >> '{log}'; exit \"${{FAKE_BACKUP:-0}}\""),
+        )?;
+        for (tool, body) in [
+            ("runuser", "[ \"$1 $2 $3\" = '-u deploy --' ] || exit 9; shift 3; exec \"$@\"".to_owned()),
+            (
+                "docker",
+                format!(
+                    "case \"$*\" in
+                    ps*) echo cid ;;
+                    *pg_restore*) [ -z \"${{FAKE_UNREADABLE:-}}\" ] || exit 1; sed -i \"s/^waqf_restauration .*/waqf_restauration $(cut -d' ' -f2)/\" '{bases}' ;;
+                    *psql*) q=$(cat); echo \"sql ${{*: -1}} $q\" | tr '\\n' ' ' >> '{log}'; echo >> '{log}'
+                      case \"$q\" in
+                      'DROP DATABASE'*) n=${{q#*EXISTS }}; sed -i \"/^${{n%% *}} /d\" '{bases}' ;;
+                      'CREATE DATABASE'*) echo 'waqf_restauration vide' >> '{bases}' ;;
+                      'BEGIN; ALTER DATABASE waqf RENAME TO waqf_avant;'*) sed -i 's/^waqf /waqf_avant /; s/^waqf_restauration /waqf /' '{bases}' ;;
+                      'BEGIN; ALTER DATABASE waqf RENAME TO waqf_restauration;'*) sed -i 's/^waqf /waqf_restauration /; s/^waqf_avant /waqf /' '{bases}' ;;
+                      *_sqlx_migrations*) if [ \"${{*: -1}}\" = waqf ]; then echo 190; else echo \"${{FAKE_VERSION:-180}}\"; fi ;;
+                      *verify_chain*) echo \"${{FAKE_CHAIN:-intact}}\" ;;
+                      *mailboxes*) echo a@example.org ;;
+                      *) echo '12 demande(s)' ;;
+                      esac ;;
+                    esac"
+                ),
+            ),
+            ("curl", "printf ok".to_owned()),
+            ("sleep", String::new()),
+            ("chown", String::new()),
+            // Propriétaire et groupe demandent root.
+            ("install", "exec /usr/bin/install -m \"$2\" \"${@: -2}\"".to_owned()),
+            ("df", "echo Avail; echo \"${FAKE_FREE:-9999999}\"".to_owned()),
+        ] {
+            script(&this.0.join("bin").join(tool), &body)?;
+        }
+        Ok(this)
+    }
+
+    fn root(&self) -> PathBuf {
+        self.0.join("server/srv/waqf")
+    }
+
+    fn read(&self, name: &str) -> Result<String, Box<dyn Error>> {
+        Ok(fs::read_to_string(self.root().join(name))?)
+    }
+
+    fn bases(&self) -> Result<String, Box<dyn Error>> {
+        Ok(fs::read_to_string(self.0.join("bases"))?)
+    }
+
+    fn run(&self, args: &[&str], answer: &str, env: &[(&str, &str)]) -> Result<Said, Box<dyn Error>> {
+        let _ = fs::remove_file(self.0.join("calls.log"));
+        let mut child = Command::new("bash")
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/stack/restore.sh"))
+            .args(args)
+            .env_clear()
+            .env("PATH", format!("{}:/usr/bin:/bin", self.0.join("bin").display()))
+            .env("WAQF_PREFIX", self.0.join("server"))
+            .envs(env.iter().copied())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let _ = child.stdin.take().ok_or("entrée")?.write_all(answer.as_bytes());
+        let out = child.wait_with_output()?;
+        Ok(Said {
+            code: out.status.code(),
+            text: format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)),
+            calls: fs::read_to_string(self.0.join("calls.log")).unwrap_or_default(),
+        })
+    }
+
+    /// Une copie ouverte par offsite-open.sh, avec les secrets gardés à part.
+    fn carried(&self) -> Result<PathBuf, Box<dyn Error>> {
+        let from = self.0.join("copie");
+        for d in ["backups", "blobs/sha256/ab/cd", "secrets"] {
+            fs::create_dir_all(from.join(d))?;
+        }
+        fs::write(from.join("backups").join(NIGHT), "PGDMP ailleurs")?;
+        fs::write(from.join("blobs/sha256/ab/cd/abcd"), "email")?;
+        fs::write(from.join("blobs/erasures.list"), "contact 1 s\ncontact 2 s\n")?;
+        fs::write(from.join("secrets/reply_key"), "ancienne")?;
+        Ok(from)
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Chargée à côté, vérifiée, puis échangée ; base en service sauvegardée d'abord ; envoi coupé avant le redémarrage.
+#[test]
+fn ac_p2_t54_restore_checks_then_swaps_and_holds_replies() -> TestResult {
+    let server = Server::new("ok")?;
+    // La plus récente d'abord, quel que soit son nom : la 2 est la nocturne. Un autre fichier n'est pas proposé.
+    let said = server.run(&[], &format!("2\n{DOMAIN}\n"), &[])?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    assert!(
+        said.text.contains("1. 03/01/2027 à 09 h 00 UTC (juste avant") && !said.text.contains("3. "),
+        "{}",
+        said.text
+    );
+    assert!(said.text.contains("RESTAURÉ : la base est celle du 02/01/2027 à 03 h 17 UTC"), "{}", said.text);
+    assert_eq!(server.bases()?, format!("waqf {NIGHT}\n"), "seule la base restaurée reste");
+    assert_eq!(server.read("state/send-held")?, "a@example.org\n");
+    let order =
+        |what: &str| said.calls.lines().position(|l| l.contains(what)).ok_or(format!("{what} : {}", said.calls));
+    let steps = [
+        "verify_chain",
+        "compose stop app",
+        "backup.sh --before-migration",
+        "ALTER DATABASE waqf RENAME TO waqf_avant",
+        "compose run --rm migrate",
+        "mailbox-send-mode --address a@example.org parallel --force",
+        "compose up --detach --wait --force-recreate app",
+    ];
+    let places = steps.iter().map(|s| order(s)).collect::<Result<Vec<_>, _>>()?;
+    assert!(places.is_sorted(), "{}", said.calls);
+    Ok(())
+}
+
+/// Avant l'arrêt de l'application, tout refus laisse le service comme il était.
+#[test]
+fn ac_p2_t54_restore_refuses_without_touching_the_service() -> TestResult {
+    let server = Server::new("refus")?;
+    let yes = format!("{DOMAIN}\n");
+    for (what, args, answer, env, expected) in [
+        ("sans le nom du site", vec![NIGHT], "oui\n", vec![], "rien n'a été changé"),
+        ("numéro inconnu", vec![], "3\n", vec![], "rien n'a été changé"),
+        ("sauvegarde inconnue", vec!["waqf-20200101T000000Z.dump"], yes.as_str(), vec![], "introuvable"),
+        ("chemin", vec!["../state/x"], yes.as_str(), vec![], "introuvable"),
+        ("disque plein", vec![NIGHT], yes.as_str(), vec![("FAKE_FREE", "1000")], "place libre"),
+        ("illisible", vec![NIGHT], yes.as_str(), vec![("FAKE_UNREADABLE", "1")], "illisible"),
+        ("version plus récente", vec![NIGHT], yes.as_str(), vec![("FAKE_VERSION", "191")], "waqf update d'abord"),
+        ("journal rompu", vec![NIGHT], yes.as_str(), vec![("FAKE_CHAIN", "7")], "rompu"),
+        ("copie pas ouverte", vec!["--from", "/tmp"], yes.as_str(), vec![], "offsite-open.sh"),
+    ] {
+        let said = server.run(&args, answer, &env)?;
+        assert!(said.code == Some(1) && said.text.contains(expected), "{what} : {}", said.text);
+        assert!(!said.calls.contains("compose"), "{what} : {}", said.calls);
+        assert_eq!(server.bases()?, "waqf service\n", "{what}");
+    }
+    Ok(())
+}
+
+/// Après l'arrêt, tout échec remet la base d'avant et relance l'application.
+#[test]
+fn ac_p2_t54_restore_failure_brings_the_service_back() -> TestResult {
+    for (what, env) in [
+        ("sauvegarde", ("FAKE_BACKUP", "1")),
+        ("migration", ("FAKE_FAIL", "run --rm migrate")),
+        ("envoi", ("FAKE_FAIL", "mailbox-send-mode")),
+        ("redémarrage", ("FAKE_BROKEN", NIGHT)),
+    ] {
+        let server = Server::new(what)?;
+        let said = server.run(&[NIGHT], &format!("{DOMAIN}\n"), &[env])?;
+        assert!(said.code == Some(1) && said.text.contains("restauration annulée"), "{what} : {}", said.text);
+        assert!(!said.text.contains("RESTAURÉ"), "{what} : {}", said.text);
+        assert_eq!(server.bases()?, "waqf service\n", "{what}");
+        assert!(said.calls.trim_end().ends_with("wget -q -T 2 -O- http://app:8080/readyz"), "{what} : {}", said.calls);
+        assert!(!server.root().join("state/send-held").exists(), "{what}");
+    }
+    Ok(())
+}
+
+/// Machine neuve : base, fichiers, personnes effacées et secrets de l'ancien serveur ; un échec rend les secrets d'ici.
+#[test]
+fn ac_p2_t54_restore_from_another_server() -> TestResult {
+    let server = Server::new("neuve")?;
+    let from = server.carried()?;
+    let args = ["--from", from.to_str().ok_or("chemin")?];
+    fs::write(server.root().join("secrets/reply_key"), "neuve")?;
+    fs::write(server.root().join("blobs/erasures.list"), "contact 2 s\ncontact 3 s\n")?;
+    let yes = format!("{DOMAIN}\n");
+    let failed = server.run(&args, &yes, &[("FAKE_BROKEN", "ailleurs")])?;
+    assert_eq!(failed.code, Some(1), "{}", failed.text);
+    assert_eq!(server.read("secrets/reply_key")?, "neuve");
+
+    let said = server.run(&args, &yes, &[])?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    assert!(said.text.contains("ip_hash_key absent") && !said.text.contains("reply_key absent"), "{}", said.text);
+    assert_eq!(server.bases()?, "waqf ailleurs\n");
+    assert_eq!(server.read("blobs/sha256/ab/cd/abcd")?, "email");
+    assert_eq!(server.read("blobs/erasures.list")?, "contact 2 s\ncontact 3 s\ncontact 1 s\n");
+    assert_eq!(server.read("secrets/reply_key")?, "ancienne");
+    assert!(!server.root().join("secrets/reply_key.avant").exists());
+    std::os::unix::fs::symlink("/etc/passwd", from.join("blobs/sha256/lien"))?;
+    let said = server.run(&args, &yes, &[])?;
+    assert!(said.code == Some(1) && said.text.contains("autre chose que des fichiers"), "{}", said.text);
+    Ok(())
+}

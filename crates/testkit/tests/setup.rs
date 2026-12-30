@@ -40,6 +40,7 @@ fn ac_p0_t9c_scripts_parse_and_use_waqf_names() -> TestResult {
         "set-ro-password.sh",
         "waqf-firewall.sh",
         "waqf",
+        "restore.sh",
     ] {
         let status = Command::new("bash").arg("-n").arg(staging().join(name)).status()?;
         assert!(status.success(), "{name} : syntaxe bash");

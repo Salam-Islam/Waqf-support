@@ -186,7 +186,9 @@ fn ac_p2_t22k_release_copies_deploys_and_proves() -> TestResult {
     // Le journal est compté, jamais recopié ; ce que cette commande n'installe pas est signalé.
     assert!(said.contains("1 ERROR, 1 WARN") && !said.contains("secret-du-journal"), "{said}");
     assert!(
-        said.contains("setup-server.sh : waqf-egress.sh waqf-update.sh waqf-egress.service waqf-backup.timer"),
+        said.contains(
+            "setup-server.sh : waqf-egress.sh waqf-update.sh waqf-egress.service waqf-backup.timer commande waqf"
+        ),
         "{said}"
     );
     Ok(())
@@ -238,6 +240,14 @@ fn ac_p2_t22k_release_never_announces_a_failure_as_done() -> TestResult {
     let out = sandbox.run(&[("FAKE_DEPLOY_FAIL", "1")])?;
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out).contains("PAS LIVRÉ") && !text(&out).contains("LIVRÉ :"), "{}", text(&out));
+    // La version en service garde ses fichiers : relancée et réussie, la livraison note bien ceux d'avant (P2-T54a).
+    assert_eq!(sandbox.compose()?, "ancien\n");
+    assert!(!sandbox.0.join("server/srv/waqf/state/previous").exists());
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert!(sandbox.run(&[])?.status.success());
+    let noted = fs::read_to_string(sandbox.0.join("server/srv/waqf/state/previous"))?;
+    let files = sandbox.0.join("server/srv/waqf").join(noted.split(' ').nth(1).ok_or("copie")?);
+    assert_eq!(fs::read_to_string(files.join("compose.yaml"))?, "ancien\n");
     // Raccord en échec : rien n'est redémarré.
     let sandbox = Sandbox::new("raccord")?;
     script(&sandbox.0.join("server/srv/extra-sites/reapply.sh"), "exit 1")?;

@@ -5,7 +5,8 @@
 # superutilisateur : rien de secret ne passe par l'hôte. Il est vérifié (`pg_restore --list`) avant d'être gardé ;
 # en cas d'échec, aucun fichier partiel et aucune ancienne sauvegarde n'est touchée. Les rôles SQL (app_rw, migrator…),
 # que l'export d'une base ne contient pas, sont écrits à côté dans `<nom>.roles.sql`, sans leurs mots de passe : après
-# une restauration sur un serveur neuf, les mots de passe sont remis depuis les secrets. On garde les 14 dernières, et à part
+# une restauration sur un serveur neuf, les mots de passe sont remis depuis les secrets. On garde les 14 derniers jours (la
+# première et la dernière du jour : des sauvegardes répétées à la main n'effacent pas les nuits d'avant, P2-T54a), et à part
 # les 5 dernières faites avant une migration (`backup.sh --before-migration`, lancé par deploy.sh).
 # Âge maximal (P2-T34) : la politique de confidentialité l'annonce (`/admin/organisation`, lu dans la base). Après une
 # sauvegarde réussie, celles des deux sortes qui le dépasseraient avant le passage de la nuit suivante sont effacées,
@@ -73,11 +74,27 @@ mv "$roles_tmp" "${final%.dump}.roles.sql"
 
 # Rotation : noms à date fixe, l'ordre alphabétique est l'ordre chronologique.
 mapfile -t all < <(find "$BACKUPS" -maxdepth 1 -name "$prefix-*.dump" -printf '%f\n' | sort)
-if ((${#all[@]} > keep)); then
-	for old in "${all[@]:0:${#all[@]}-keep}"; do
-		rm -f -- "$BACKUPS/$old" "$BACKUPS/${old%.dump}.roles.sql"
+gone=()
+if [[ $prefix == waqf ]]; then
+	# Du plus récent au plus ancien : `day` est le jour en cours, `held` celle dont on ne sait pas encore si c'est la première du jour.
+	days_seen=0 day="" held=""
+	for ((i = ${#all[@]} - 1; i >= 0; i--)); do
+		name=${all[i]}
+		if [[ ${name:0:13} != "$day" ]]; then
+			day=${name:0:13} held=""
+			days_seen=$((days_seen + 1))
+		else
+			[[ -z $held ]] || gone+=("$held")
+			held=$name
+		fi
+		((days_seen <= keep)) || gone+=("$name")
 	done
+elif ((${#all[@]} > keep)); then
+	gone=("${all[@]:0:${#all[@]}-keep}")
 fi
+for old in "${gone[@]}"; do
+	rm -f -- "$BACKUPS/$old" "$BACKUPS/${old%.dump}.roles.sql"
+done
 # Purge par âge, les deux préfixes : une livraison ou une nuit suffit à tenir l'âge annoncé. La base d'avant la
 # migration 0122 n'a pas la colonne : la sauvegarde reste réussie.
 if ! days=$(docker exec "$cid" sh -c 'PGPASSWORD=$(cat /run/secrets/superuser_password) exec psql -h /run/waqf-pg -U postgres -d waqf -v ON_ERROR_STOP=1 -tAXc "SELECT org_backup_days FROM public.service_settings"'); then

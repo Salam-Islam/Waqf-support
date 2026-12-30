@@ -102,8 +102,16 @@ echo "${changed:-   aucun fichier changé}"
 echo "   fichiers d'avant : $copy"
 
 step "3/5 Livraison (l'arrêt de l'ancienne version peut prendre 4 min 30)"
-as_deploy "$TARGET/deploy.sh" "$DIGEST" ||
-	die "PAS LIVRÉ (voir le message de deploy.sh) ; fichiers d'avant : $copy"
+if ! as_deploy "$TARGET/deploy.sh" "$DIGEST"; then
+	# La version en service reprend ses fichiers (P2-T54a) : sinon la livraison suivante les garderait comme ceux d'avant, et un
+	# retour lancerait l'ancienne image avec la pile d'une version jamais mise en service.
+	if [[ $(<"$STATE/current-digest") == "$previous" ]]; then
+		cp -a "$copy/." "$TARGET/"
+		as_deploy "$TARGET/waqf-compose" up --detach app caddy render </dev/null ||
+			echo "release.sh : version d'avant pas relancée avec ses fichiers : « sudo waqf status »" >&2
+	fi
+	die "PAS LIVRÉ (voir le message de deploy.sh) ; fichiers d'avant remis depuis $copy"
+fi
 # Ce qu'il faut à « waqf rollback » (P2-T54a) : la version remplacée, ses fichiers, et celle qui la remplace. Livrée de nouveau à
 # l'identique, une version n'est pas sa propre version d'avant.
 [[ $previous == "$DIGEST" ]] || as_deploy tee "$STATE/previous" <<<"$previous $(basename "$copy") $DIGEST" >/dev/null
@@ -163,6 +171,7 @@ cmp -s "$HERE/update.sh" "$PREFIX/usr/local/sbin/waqf-update.sh" || outdated+=(w
 for unit in "$HERE"/*.service "$HERE"/*.timer; do
 	cmp -s "$unit" "$PREFIX/etc/systemd/system/$(basename "$unit")" || outdated+=("$(basename "$unit")")
 done
+[[ -L $PREFIX/usr/local/bin/waqf ]] || outdated+=("commande waqf")
 ((${#outdated[@]} == 0)) || echo "   pas à jour sur le serveur, à installer par setup-server.sh : ${outdated[*]}"
 step ""
 
