@@ -404,3 +404,95 @@ async fn ac_p1_t22_late_is_shown_only_when_there_are_some() -> R<()> {
     assert_eq!(late.matches("id=\"view-late\"").count(), 1, "une seule place : {late}");
     Ok(())
 }
+
+/// Un bulletin et son texte français ; `published`, `resolved` et `ends` en heures autour de `NOW`.
+async fn bulletin(pool: &PgPool, title: &str, severity: i16, times: [Option<i64>; 3], more: &str) -> R<()> {
+    let [published, resolved, ends] = times;
+    sqlx::query(
+        "WITH b AS (
+           INSERT INTO bulletins (severity, status, published_at, resolved_at, ends_at, created_by, created_at)
+           SELECT $2, CASE WHEN $5::bigint IS NOT NULL THEN 'resolved' WHEN $4::bigint IS NULL THEN 'investigating'
+                      ELSE 'identified' END::bulletin_status,
+                  to_timestamp($3 + $4::bigint * 3600), to_timestamp($3 + $5::bigint * 3600),
+                  to_timestamp($3 + $6::bigint * 3600), (SELECT min(id::text)::uuid FROM agents), to_timestamp($3)
+           RETURNING id)
+         INSERT INTO bulletin_texts (bulletin_id, locale, title, message, workaround)
+         SELECT id, 'fr', $1, 'Nous <cherchons>.', nullif($7, '') FROM b
+         UNION ALL SELECT id, 'ar', 'عطل', 'نبحث', NULL FROM b",
+    )
+    .bind(title)
+    .bind(severity)
+    .bind(NOW / 1_000_000)
+    .bind(published)
+    .bind(resolved)
+    .bind(ends)
+    .bind(more)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Le bloc des incidents en cours, s'il est dans la page.
+fn incidents(html: &str) -> Option<&str> {
+    let (_, rest) = html.split_once(r#"<details class="incidents""#)?;
+    rest.split_once("</details>").map(|(block, _)| block)
+}
+
+/// F-BULLETIN-2, AC-BULLETIN-2 : les incidents en cours sont en tête de la liste, sur la liste et à côté d'une demande.
+#[tokio::test]
+async fn ac_p4_t4_current_incidents_above_the_requests() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
+    let (_, admin) = signed_in(&pool, "a@example.org", "admin").await?;
+    let number = conversation(&pool, "Horaires", "open", None).await?;
+    bulletin(&pool, "Brouillon", 4, [None, None, None], "").await?;
+    bulletin(&pool, "Clos", 4, [Some(-5), Some(-1), None], "").await?;
+    bulletin(&pool, "Échu", 4, [Some(-5), None, Some(0)], "").await?;
+    let (_, html) = get(&app, "/inbox?view=open", &viewer).await?;
+    assert_eq!(incidents(&html), None, "rien en cours : aucun bloc");
+
+    bulletin(&pool, "Lenteur", 1, [Some(-1), None, None], "").await?;
+    bulletin(&pool, "Écran noir", 3, [Some(-2), None, Some(2)], "Redémarrer & attendre").await?;
+    for uri in ["/inbox?view=open".to_owned(), format!("/c/WS-{number}")] {
+        let (status, html) = get(&app, &uri, &viewer).await?;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        let block = incidents(&html).ok_or("bloc absent")?;
+        let (summary, body) = block.split_once("</summary>").ok_or("titre absent")?;
+        assert!(
+            summary.contains("Incidents en cours") && summary.contains(r#"<span class="count">2</span>"#),
+            "{summary}"
+        );
+        let (grave, minor) = (body.find("Écran noir").ok_or("grave")?, body.find("Lenteur").ok_or("mineur")?);
+        assert!(grave < minor, "le plus grave d'abord");
+        assert!(body.contains("Cause trouvée") && body.contains("Nous &#60;cherchons&#62;."), "{body}");
+        assert!(body.contains("Redémarrer &#38; attendre"), "{body}");
+        assert_eq!(body.matches("Que faire en attendant").count(), 1, "sans contournement, rien n'est annoncé");
+        assert_eq!(body.matches("Fin prévue").count(), 1);
+        assert!(body.contains(r#"datetime="2026-11-30T"#), "{body}");
+        for hidden in ["Brouillon", "Clos", "Échu", "/kb/bulletins"] {
+            assert!(!block.contains(hidden), "{uri} : {hidden}");
+        }
+    }
+    // Qui prépare les bulletins y va d'ici ; le texte suit la langue de l'agent.
+    // Le lien des bulletins : à qui peut les écrire, pas à qui répond seulement.
+    let (_, agent) = signed_in(&pool, "g@example.org", "agent").await?;
+    let (_, html) = get(&app, "/inbox?view=open", &agent).await?;
+    assert!(incidents(&html).is_some_and(|b| !b.contains("/kb/bulletins")));
+    let (_, html) = get(&app, "/inbox?view=open", &admin).await?;
+    assert!(incidents(&html).is_some_and(|b| b.contains(r#"href="/kb/bulletins""#)));
+    let (_, html) = get(&app, "/inbox?view=open", &format!("{admin}; __Host-waqf-lang=ar")).await?;
+    let block = incidents(&html).ok_or("bloc arabe")?;
+    assert!(block.contains(r#"lang="ar" dir="rtl""#) && block.contains("عطل") && !block.contains("Lenteur"), "{block}");
+    // Sans texte dans la langue de l'agent : le français.
+    let (_, html) = get(&app, "/inbox?view=open", &format!("{admin}; __Host-waqf-lang=en")).await?;
+    assert!(incidents(&html).is_some_and(|b| b.contains("Lenteur") && b.contains("Current incidents")));
+
+    // Un bulletin abîmé ne coupe pas l'accès aux demandes.
+    sqlx::query("ALTER TABLE bulletin_texts DROP CONSTRAINT bulletin_texts_title_check").execute(&pool).await?;
+    sqlx::query("UPDATE bulletin_texts SET title = ''").execute(&pool).await?;
+    let (status, html) = get(&app, "/inbox?view=open", &viewer).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(incidents(&html).is_none() && html.contains("Horaires"));
+    Ok(())
+}

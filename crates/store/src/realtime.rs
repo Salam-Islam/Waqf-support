@@ -16,6 +16,9 @@ use tokio::time::timeout;
 /// Canal de PostgreSQL écouté (voir `conversation.rs` et `ingest.rs`).
 const CHANNEL: &str = "conv_changed";
 
+/// Annonce qui ne nomme aucune demande : ce qui a changé se voit sur tous les écrans (bulletin), tout est relu.
+pub(crate) const REREAD: &str = "relire";
+
 /// Ce qu'un navigateur apprend : telle demande a changé, ou « des changements ont pu manquer, tout relire ».
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Change {
@@ -91,7 +94,7 @@ pub async fn relay(pool: &PgPool, changes: &Changes, silence: Duration, mut link
         loop {
             match timeout(silence, listener.try_recv()).await {
                 Ok(Ok(Some(notification))) => {
-                    // Illisible, donc jamais émise par l'application : ne rien deviner, tout relire.
+                    // `REREAD`, ou illisible, donc jamais émise par l'application : ne rien deviner, tout relire.
                     let change =
                         ConversationId::parse(notification.payload()).map_or(Change::Resync, Change::Conversation);
                     changes.publish(change);

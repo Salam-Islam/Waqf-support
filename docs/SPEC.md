@@ -376,6 +376,7 @@ Le bot est un parcours à boutons écrit par l'équipe, sans IA jusqu'à P7. L'a
 - **F-BULLETIN-2** : un bulletin publié apparaît en tête du widget et du centre d'aide et dans la vue agent en **moins de 60 s**. Il est prioritaire dans le contexte de l'IA.
 - **F-BULLETIN-3** : un agent peut lier des conversations à un bulletin. À sa résolution, une personne qui a le droit **D24** (administrateur, ou agent à qui il est coché, SPEC §0) PEUT envoyer une réponse groupée (macro) aux conversations liées, avec prévisualisation et confirmation.
 - **AC-BULLETIN-1** : un bulletin expiré n'est plus servi (horloge simulée).
+- **AC-BULLETIN-2** (P4-T4d) : dès qu'un bulletin est en ligne, la liste des demandes le montre en tête à toute l'équipe, seule ou à côté d'une demande : une ligne avec le nombre d'incidents, puis au clic, du plus grave au moins grave, le titre, l'avancement, la fin prévue, le message et le contournement, dans la langue de l'agent (sinon le français). Un écran déjà ouvert le montre sans être rechargé, en moins de 60 s, et l'oublie une fois le bulletin clos ; un bulletin échu disparaît à la relecture suivante. La liste repliée, ou la page d'une demande au téléphone, ne le montre pas : il faut ouvrir la liste. Rien en cours : rien d'affiché. Des bulletins illisibles ne coupent pas l'accès aux demandes.
 
 ## 14. IA (F-AI) — détails dans AI.md
 

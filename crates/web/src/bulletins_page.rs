@@ -13,9 +13,11 @@ use domain::bulletin::{
 };
 use domain::locale::Locale;
 use domain::{Timestamp, limits};
+use sqlx::PgConnection;
 use store::articles::ArticlesError;
 use store::bulletins::{self, Bulletin, BulletinsError, NewBulletin, Step};
 
+use crate::admin_bot_rules::{Moment, moment};
 use crate::admin_tags::field_among;
 use crate::conversation_page::LANGUAGES;
 use crate::help_article::{Refusal, direction, expected_in, invalid, with_status};
@@ -61,12 +63,12 @@ struct Field {
 }
 
 /// Un texte du bulletin : qui publie voit tout ce qui partira.
-struct Shown {
-    lang: String,
-    dir: &'static str,
-    title: String,
-    message: String,
-    workaround: String,
+pub(crate) struct Shown {
+    pub(crate) lang: String,
+    pub(crate) dir: &'static str,
+    pub(crate) title: String,
+    pub(crate) message: String,
+    pub(crate) workaround: String,
 }
 
 struct Row {
@@ -125,9 +127,37 @@ fn shown((lang, text): &(Locale, BulletinText)) -> Shown {
     }
 }
 
-/// Le texte dans la langue de l'écran, sinon le premier.
+/// Le texte dans la langue de l'écran, sinon le français, sinon le premier.
 fn own<'b>(tr: &i18n::Tr<'_>, bulletin: &'b Bulletin) -> Option<&'b (Locale, BulletinText)> {
-    bulletin.texts.iter().find(|(lang, _)| lang.as_str() == tr.lang()).or_else(|| bulletin.texts.first())
+    let find = |code: &str| bulletin.texts.iter().find(|(lang, _)| lang.as_str() == code);
+    find(tr.lang()).or_else(|| find("fr")).or_else(|| bulletin.texts.first())
+}
+
+/// Un incident en cours, en tête de la liste des demandes (F-BULLETIN-2).
+pub(crate) struct Incident {
+    pub(crate) text: Shown,
+    /// Clé de l'avancement.
+    pub(crate) phase: &'static str,
+    pub(crate) ends: Option<Moment>,
+}
+
+/// Illisibles, les incidents manquent à l'écran : les demandes restent accessibles.
+pub(crate) async fn current(conn: &mut PgConnection, now: Timestamp) -> Vec<Bulletin> {
+    bulletins::served(conn, now).await.unwrap_or_else(|error| {
+        tracing::error!(%error, "bulletins illisibles");
+        Vec::new()
+    })
+}
+
+pub(crate) fn incidents(tr: &i18n::Tr<'_>, served: &[Bulletin], now: Timestamp) -> Vec<Incident> {
+    let incident = |b: &Bulletin| {
+        let ends = match b.state {
+            BulletinState::Live { ends_at, .. } => ends_at.map(moment),
+            BulletinState::Draft | BulletinState::Resolved => None,
+        };
+        Some(Incident { text: shown(own(tr, b)?), phase: state_key(b.state, now), ends })
+    };
+    served.iter().filter_map(incident).collect()
 }
 
 pub(crate) fn title(tr: &i18n::Tr<'_>, bulletin: &Bulletin) -> String {

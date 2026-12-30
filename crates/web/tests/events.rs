@@ -107,7 +107,7 @@ async fn ac_p1_t8c_events_announce_changed_conversations() -> R<()> {
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(changes.publish(Change::Resync), 1);
     let next = waiting.await??.ok_or("flux fermé")??;
-    assert!(std::str::from_utf8(&next)?.starts_with("event: resync\n"));
+    assert!(std::str::from_utf8(&next)?.starts_with("event: resync\ndata: tout\n"));
     Ok(())
 }
 
@@ -123,7 +123,7 @@ async fn ac_p1_t8c_late_stream_asks_to_reload_everything() -> R<()> {
         changes.publish(Change::Conversation(ConversationId::parse(ID)?));
     }
     let seen = read_until(res, "\n\n").await?;
-    assert!(seen.starts_with("event: resync\n"), "{seen}");
+    assert!(seen.starts_with("event: resync\ndata: tout\n"), "{seen}");
     Ok(())
 }
 
@@ -258,7 +258,7 @@ async fn ac_p2_t21b_stream_stops_with_its_session() -> R<()> {
     assert_eq!(changes.publish(Change::Resync), 2);
     let next = tokio::time::timeout(Duration::from_secs(2), revoked.into_body().into_data_stream().next()).await?;
     assert!(next.is_none(), "flux d'une session révoquée fermé, sans annonce");
-    read_until(kept, "event: resync").await?;
+    read_until(kept, "event: resync\ndata: tout").await?;
     Ok(())
 }
 
@@ -274,7 +274,7 @@ async fn ac_p2_t21b_stream_session_read_at_most_every_30_s() -> R<()> {
     let almost = limits::EVENTS_SESSION_RECHECK.checked_sub(Duration::from_secs(1)).ok_or("délai")?;
     clock.set(Timestamp::from_unix_micros(NOW)?.checked_add(almost)?);
     changes.publish(Change::Resync);
-    read_until(res, "event: resync").await?;
+    read_until(res, "event: resync\ndata: tout").await?;
     Ok(())
 }
 
