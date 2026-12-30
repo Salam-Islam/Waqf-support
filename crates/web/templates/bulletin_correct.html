@@ -1,0 +1,41 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("kb-bulletin-correct-title") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/kb/bulletins">{{ tr.msg("kb-bulletins") }}</a></p>
+<h1>{{ tr.msg("kb-bulletin-correct-title") }}</h1>
+</div>
+</header>
+{%- if let Some(why) = error %}
+<p role="alert" class="form-error" id="kb-problem" tabindex="-1" autofocus>{% include "help_refused.html" %}</p>
+{%- else if saved %}
+<p role="status" tabindex="-1" autofocus>{{ tr.msg("kb-bulletin-corrected") }}</p>
+{%- else if let Some(key) = blocked %}
+<p>{{ tr.msg(key) }}</p>
+{%- endif %}
+{%- if let Some(r) = current %}
+<section aria-labelledby="current"><h2 id="current">{{ tr.msg("kb-bulletin-current") }}</h2>
+<p class="hint">{{ tr.with("kb-bulletin-level", r.severity) }}{% if !r.symptoms.is_empty() %} · <bdi>{{ r.symptoms }}</bdi>{% endif %}</p>
+{%- let t = r.name %}
+{% include "bulletin_text.html" %}
+{%- for t in r.others %}
+{% include "bulletin_text.html" %}
+{%- endfor %}
+</section>
+{%- endif %}
+{%- if blocked.is_some() %}
+{%- for t in form.fields %}
+{%- if !t.title.is_empty() || !t.message.is_empty() || !t.workaround.is_empty() %}
+{% include "bulletin_text.html" %}
+{%- endif %}
+{%- endfor %}
+{%- else %}
+<form class="response-form" method="post" action="/kb/bulletins/{{ id }}" hx-post="/kb/bulletins/{{ id }}" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="expected" value="{{ expected }}">
+<p class="hint">{% if live %}{{ tr.msg("kb-bulletin-correct-live") }} {% endif %}{{ tr.msg("kb-bulletin-correct-help") }}</p>
+{% include "bulletin_fields.html" %}
+<p><button class="btn">{{ tr.msg("kb-save") }}</button></p>
+</form>
+{%- endif %}
+{% endblock %}

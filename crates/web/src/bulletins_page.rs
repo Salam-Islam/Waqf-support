@@ -1,5 +1,5 @@
 //! Page `/kb/bulletins` (P4-T4a, SPEC F-BULLETIN-1) : préparer un bulletin d'incident (D13), le publier, dire où il en
-//! est et le clore (D14). 404 sans D13, comme le reste du centre d'aide.
+//! est et le clore (D14). `/kb/bulletins/{id}` le corrige (P4-T4e), avec D14 en plus s'il est en ligne. 404 sans D13, comme le reste du centre d'aide.
 
 use askama::Template;
 use axum::body::Bytes;
@@ -12,7 +12,7 @@ use domain::bulletin::{
     BulletinError, BulletinState, BulletinText, ExpectedHours, Phase, Severity, symptoms as parse_symptoms,
 };
 use domain::locale::Locale;
-use domain::{Timestamp, limits};
+use domain::{Timestamp, Version, limits};
 use sqlx::PgConnection;
 use store::articles::ArticlesError;
 use store::bulletins::{self, Bulletin, BulletinsError, NewBulletin, Step};
@@ -36,7 +36,7 @@ const DURATIONS: [(u32, &str); 6] = [
     (168, "kb-bulletin-7d"),
 ];
 
-/// La saisie d'une création, réaffichée après un refus.
+/// La saisie d'une création ou d'une correction, réaffichée après un refus.
 #[derive(Default)]
 struct Typed {
     severity: String,
@@ -54,12 +54,22 @@ struct Said {
 }
 
 struct Field {
-    code: &'static str,
+    lang: &'static str,
     dir: &'static str,
     language: String,
     title: String,
     message: String,
     workaround: String,
+}
+
+/// Les champs d'un bulletin (`bulletin_fields.html`), à la création comme à la correction.
+struct Form {
+    fields: Vec<Field>,
+    severities: [(u8, bool); 4],
+    durations: Vec<(u32, &'static str, bool)>,
+    symptoms: String,
+    /// En ligne : la durée annoncée ne se corrige pas ; elle repart telle quelle.
+    fixed_hours: Option<String>,
 }
 
 /// Un texte du bulletin : qui publie voit tout ce qui partira.
@@ -88,6 +98,8 @@ struct Row {
     closed: bool,
     /// En ligne et non échu : son avancement peut changer.
     running: bool,
+    /// Cette personne peut le corriger.
+    correctable: bool,
 }
 
 #[derive(Template)]
@@ -100,10 +112,26 @@ struct BulletinsPage<'a> {
     /// Répondre aux demandes liées à un bulletin clos (D24).
     may_reply: bool,
     rows: Vec<Row>,
-    fields: Vec<Field>,
-    severities: [(u8, bool); 4],
-    durations: Vec<(u32, &'static str, bool)>,
+    form: Form,
     said: Said,
+}
+
+#[derive(Template)]
+#[template(path = "bulletin_correct.html")]
+struct CorrectPage<'a> {
+    tr: i18n::Tr<'a>,
+    nav: Nav,
+    csrf_token: String,
+    id: String,
+    expected: u64,
+    form: Form,
+    error: Option<Refusal>,
+    saved: bool,
+    live: bool,
+    /// Pourquoi rien ne se corrige ici, en clé de traduction : la saisie se lit et se copie, sans bouton.
+    blocked: Option<&'static str>,
+    /// Après un conflit : ce qui est enregistré, face à la saisie.
+    current: Option<Row>,
 }
 
 fn state_key(state: BulletinState, now: Timestamp) -> &'static str {
@@ -171,7 +199,16 @@ pub(crate) fn choices(tr: &i18n::Tr<'_>, listed: &[Bulletin], now: Timestamp) ->
     published.map(|b| (b.id.as_uuid().to_string(), label(b))).collect()
 }
 
-fn row(tr: &i18n::Tr<'_>, bulletin: &Bulletin, now: Timestamp) -> Option<Row> {
+/// Pourquoi cette personne ne peut pas corriger ce bulletin ; `None` : elle le peut.
+fn blocked(editor: &Editor, bulletin: BulletinState, now: Timestamp) -> Option<&'static str> {
+    match bulletin {
+        _ if !bulletin.correctable(now) => Some("kb-bulletin-correct-closed"),
+        BulletinState::Live { .. } if editor.publish.is_none() => Some("kb-bulletin-correct-denied"),
+        _ => None,
+    }
+}
+
+fn row(tr: &i18n::Tr<'_>, editor: &Editor, bulletin: &Bulletin, now: Timestamp) -> Option<Row> {
     let name = own(tr, bulletin)?;
     let hours = bulletin.lasts.map_or(0, ExpectedHours::get);
     Some(Row {
@@ -191,7 +228,39 @@ fn row(tr: &i18n::Tr<'_>, bulletin: &Bulletin, now: Timestamp) -> Option<Row> {
         live: matches!(bulletin.state, BulletinState::Live { .. }),
         closed: bulletin.state == BulletinState::Resolved,
         running: bulletin.state.served(now),
+        correctable: blocked(editor, bulletin.state, now).is_none(),
     })
+}
+
+fn form(tr: &i18n::Tr<'_>, typed: &Typed, live: bool) -> Form {
+    let field = |(code, _): (&'static str, &'static str)| {
+        let kept = typed.texts.iter().find(|(lang, _)| *lang == code).map(|(_, t)| t.clone());
+        let [title, message, workaround] = kept.unwrap_or_default();
+        Field { lang: code, dir: direction(code), language: language_name(tr, code), title, message, workaround }
+    };
+    let severity = typed.severity.parse().unwrap_or(2);
+    let hours = typed.hours.parse().unwrap_or(24);
+    Form {
+        fields: LANGUAGES.into_iter().map(field).collect(),
+        severities: [1, 2, 3, 4].map(|level| (level, level == severity)),
+        durations: DURATIONS.map(|(h, key)| (h, key, h == hours)).to_vec(),
+        symptoms: typed.symptoms.clone(),
+        fixed_hours: live.then(|| hours.to_string()),
+    }
+}
+
+/// Le bulletin tel qu'enregistré, dans les champs.
+fn stored(bulletin: &Bulletin) -> Typed {
+    let text = |code: &str| {
+        let text = bulletin.texts.iter().find(|(lang, _)| lang.as_str() == code).map(shown)?;
+        Some([text.title, text.message, text.workaround])
+    };
+    Typed {
+        severity: bulletin.severity.get().to_string(),
+        hours: bulletin.lasts.map_or(0, ExpectedHours::get).to_string(),
+        symptoms: bulletin.symptoms.join(", "),
+        texts: LANGUAGES.into_iter().filter_map(|(code, _)| Some((code, text(code)?))).collect(),
+    }
 }
 
 async fn show(state: &AppState, headers: &HeaderMap, editor: &Editor, said: Said) -> Response {
@@ -206,35 +275,11 @@ async fn show(state: &AppState, headers: &HeaderMap, editor: &Editor, said: Said
     let now = state.clock.now();
     let refused = said.error;
     let page = with_nav(state, headers, &editor.principal, "/kb", |tr, csrf_token, nav| {
-        let rows = listed.iter().filter_map(|b| row(&tr, b, now)).collect();
-        let typed = &said.typed;
-        let fields = LANGUAGES
-            .into_iter()
-            .map(|(code, _)| {
-                let kept = typed.texts.iter().find(|(lang, _)| *lang == code).map(|(_, t)| t.clone());
-                let [title, message, workaround] = kept.unwrap_or_default();
-                let language = language_name(&tr, code);
-                Field { code, dir: direction(code), language, title, message, workaround }
-            })
-            .collect();
-        let severity = typed.severity.parse().unwrap_or(2);
-        let severities = [1, 2, 3, 4].map(|level| (level, level == severity));
-        let hours = typed.hours.parse().unwrap_or(24);
-        let durations = DURATIONS.map(|(h, key)| (h, key, h == hours)).to_vec();
+        let rows = listed.iter().filter_map(|b| row(&tr, editor, b, now)).collect();
+        let form = form(&tr, &said.typed, false);
         let may_publish = editor.publish.is_some();
         let may_reply = can_bulk_reply(&editor.principal).is_ok();
-        render(&BulletinsPage {
-            tr,
-            nav,
-            csrf_token,
-            may_publish,
-            may_reply,
-            rows,
-            fields,
-            severities,
-            durations,
-            said,
-        })
+        render(&BulletinsPage { tr, nav, csrf_token, may_publish, may_reply, rows, form, said })
     });
     with_status(page.await, refused)
 }
@@ -316,6 +361,95 @@ pub(crate) async fn create(State(state): State<AppState>, editor: Editor, header
         },
     };
     show(&state, &headers, &editor, said).await
+}
+
+/// Une correction refusée : la révision qu'elle portait, le refus, la saisie.
+type Unsaved = (Version, Refusal, Typed);
+
+/// La page de correction : le bulletin tel qu'enregistré, ou une saisie refusée.
+async fn show_one(
+    state: &AppState,
+    headers: &HeaderMap,
+    editor: &Editor,
+    id: BulletinId,
+    unsaved: Option<Unsaved>,
+    saved: bool,
+) -> Response {
+    let read = async {
+        let mut conn = state.pool.acquire().await.map_err(BulletinsError::from)?;
+        bulletins::get(&mut conn, id).await
+    };
+    let bulletin = match read.await {
+        Ok(Some(bulletin)) => bulletin,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return internal(&error),
+    };
+    let now = state.clock.now();
+    let blocked = blocked(editor, bulletin.state, now);
+    let (expected, error, typed) = match unsaved {
+        // Conflit : ce qui est enregistré est montré, un second envoi le remplace en connaissance de cause.
+        Some((_, (StatusCode::CONFLICT, field, "kb-bulletin-error-conflict"), typed)) => {
+            let key = blocked.unwrap_or("kb-bulletin-error-edited");
+            (bulletin.revision, Some((StatusCode::CONFLICT, field, key)), typed)
+        }
+        Some((expected, why, typed)) => (expected, Some(why), typed),
+        None => (bulletin.revision, None, stored(&bulletin)),
+    };
+    let page = with_nav(state, headers, &editor.principal, "/kb", |tr, csrf_token, nav| {
+        let conflict = error.is_some_and(|(.., key)| key == "kb-bulletin-error-edited");
+        let live = matches!(bulletin.state, BulletinState::Live { .. });
+        render(&CorrectPage {
+            nav,
+            csrf_token,
+            id: id.as_uuid().to_string(),
+            expected: expected.get(),
+            form: form(&tr, &typed, live),
+            error,
+            saved,
+            live,
+            blocked,
+            current: conflict.then(|| row(&tr, editor, &bulletin, now)).flatten(),
+            tr,
+        })
+    });
+    with_status(page.await, error)
+}
+
+pub(crate) async fn one(
+    State(state): State<AppState>,
+    editor: Editor,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let Ok(id) = BulletinId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
+    show_one(&state, &headers, &editor, id, None, false).await
+}
+
+pub(crate) async fn correct(
+    State(state): State<AppState>,
+    editor: Editor,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    form: Bytes,
+) -> Response {
+    let Ok(id) = BulletinId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
+    let Some(expected) = expected_in(&form) else { return StatusCode::BAD_REQUEST.into_response() };
+    let typed = typed(&form);
+    let write = async {
+        let new = parsed(&typed)?;
+        let mut conn = state.pool.acquire().await?;
+        let who = (&editor.edit, editor.publish.as_ref());
+        bulletins::correct(&mut conn, who, (id, expected), &new, state.clock.now()).await
+    };
+    let unsaved = match write.await {
+        Ok(()) => None,
+        Err(error) => match refusal(&error) {
+            Some(why) => Some((expected, why, typed)),
+            None => return internal(&error),
+        },
+    };
+    let saved = unsaved.is_none();
+    show_one(&state, &headers, &editor, id, unsaved, saved).await
 }
 
 /// `publish`, `advance` (avec l'avancement choisi) ou `resolve`.
