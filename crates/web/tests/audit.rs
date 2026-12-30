@@ -140,6 +140,45 @@ async fn ac_p2_t24_entries_are_readable_and_carry_no_address() -> R {
     Ok(())
 }
 
+/// L'accord d'une deuxième personne (P5-T17, profils) se lit en mots dans les trois langues, jamais « risky_agents ».
+#[tokio::test]
+async fn ac_p1_t22_second_person_rule_reads_in_words() -> R {
+    use domain::bot_rules::SecondPersonPolicy::{Always, Never, Risky, RiskyAgents};
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true).await?;
+    let (_, cookie) = signed_in(&pool, "Amina", "owner").await?;
+    for policy in [Always, Risky, RiskyAgents, Never] {
+        let value = AuditValue::Code(AuditCode::from_static(policy.as_str())?);
+        write(&pool, AuditActor::System, "settings.changed", detail("to", value)?).await?;
+    }
+    for (lang, never) in [("fr", "<bdi>jamais</bdi>"), ("ar", "<bdi>أبدًا</bdi>"), ("en", "<bdi>never</bdi>")] {
+        let page = open(&app, "/admin/audit", &cookie, lang).await?.1;
+        assert!(page.contains(never), "{lang} : {page}");
+        for policy in [Always, Risky, RiskyAgents, Never] {
+            assert!(!page.contains(&format!("<bdi dir=\"ltr\">{}</bdi>", policy.as_str())), "{lang} : {policy:?}");
+        }
+    }
+    Ok(())
+}
+
+/// Un réglage modifié se lit dans l'ordre : lequel, avant, après, puis le reste (P1-T22o).
+#[tokio::test]
+async fn ac_p1_t22_setting_change_reads_before_then_after() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true).await?;
+    let (_, cookie) = signed_in(&pool, "Amina", "owner").await?;
+    let mut details = detail("setting", AuditValue::Code(AuditCode::from_static("languages")?))?;
+    details.insert(AuditCode::from_static("from")?, AuditValue::Int(12))?;
+    details.insert(AuditCode::from_static("to")?, AuditValue::Int(8))?;
+    details.insert(AuditCode::from_static("count")?, AuditValue::Int(3))?;
+    write(&pool, AuditActor::System, "settings.changed", details).await?;
+    let page = open(&app, "/admin/audit", &cookie, "fr").await?.1;
+    let at = |word: &str| page.find(word).ok_or_else(|| format!("{word} : {page}"));
+    let places = [at("réglage")?, at("avant")?, at("après")?, at("nombre")?];
+    assert!(places.is_sorted(), "{places:?}");
+    Ok(())
+}
+
 /// Les détails et la cible se lisent en mots : rôle, comptes nommés, dates, oui et non ; l'inconnu reste tel quel.
 #[tokio::test]
 async fn ac_p2_t24_details_and_target_read_in_words() -> R {

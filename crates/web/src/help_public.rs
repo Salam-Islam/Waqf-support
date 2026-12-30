@@ -261,6 +261,9 @@ pub(crate) async fn guarded<T>(
     };
     match served {
         Ok(page) => shown(page),
+        // Le premier mot n'est pas une langue : l'adresse n'est pas celle du centre d'aide. La page « introuvable » de
+        // l'outil répond, dans la langue du navigateur (AC-NAV-4).
+        Err(StatusCode::NOT_FOUND) if language(lang).is_err() => StatusCode::NOT_FOUND.into_response(),
         Err(status) => robots(state.help_center(), refused(state.i18n.of_address(lang), status)),
     }
 }

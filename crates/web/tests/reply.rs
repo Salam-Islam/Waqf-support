@@ -973,9 +973,18 @@ async fn ac_p1_t9a_no_reply_field_on_spam_or_closed() -> R<()> {
     let me = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
     let url = format!("/c/WS-{n}");
-    let why = "Cette conversation est fermée ou classée en spam : rouvrez-la avant de répondre.";
-    for (status, offered) in [("open", true), ("pending", true), ("resolved", true), ("spam", false), ("closed", false)]
-    {
+    let any = "Cette demande est fermée ou classée en spam : elle ne reçoit plus de réponse.";
+    let spam = "Cette demande est classée en spam : elle ne reçoit pas de réponse.";
+    // Rien ne rouvre une demande fermée : la page ne le propose pas (P1-T22o).
+    let closed = "Cette demande est fermée et ne se rouvre pas. Un nouveau message";
+    let cases = [
+        ("open", true, any),
+        ("pending", true, any),
+        ("resolved", true, any),
+        ("spam", false, spam),
+        ("closed", false, closed),
+    ];
+    for (status, offered, why) in cases {
         sqlx::query(
             "UPDATE conversations SET status = $2::conv_status,
                     status_by_kind = CASE WHEN $2 IN ('resolved', 'spam') THEN 'system' END WHERE number = $1",

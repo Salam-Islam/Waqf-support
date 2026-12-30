@@ -362,18 +362,19 @@ async fn ac_p4_t2_hidden_and_unknown_answer_the_same() -> R {
         let reply = get(&app, PAGE, &[]).await?;
         assert_eq!((reply.status, &reply.body), (StatusCode::NOT_FOUND, &unknown_body), "{hidden}");
     }
-    // Une langue inconnue de l'outil, ou qui n'en est pas une : la page en anglais ; l'arabe en arabe.
-    for (uri, tag) in [
-        ("/ar/ecran/x", r#"<html lang="ar" dir="rtl">"#),
-        ("/zz/ecran/x", r#"<html lang="en" dir="ltr">"#),
-        ("/FR/ecran/veille", r#"<html lang="en" dir="ltr">"#),
-        ("/fr-FR/ecran/veille", r#"<html lang="en" dir="ltr">"#),
-        ("/toolong/ecran/x", r#"<html lang="en" dir="ltr">"#),
-        ("/fr/ecran/%FF", r#"<html lang="en" dir="ltr">"#),
-    ] {
+    // Une langue inconnue de l'outil : la page en anglais ; l'arabe en arabe.
+    for (uri, tag) in
+        [("/ar/ecran/x", r#"<html lang="ar" dir="rtl">"#), ("/zz/ecran/x", r#"<html lang="en" dir="ltr">"#)]
+    {
         let reply = get(&app, uri, &[]).await?;
         assert_eq!(reply.status, StatusCode::NOT_FOUND, "{uri}");
         assert!(reply.html()?.contains(tag), "{uri} : {}", reply.html()?);
+    }
+    // Ce qui n'est pas une langue, ou une adresse illisible : le 404 vide de l'outil, que `missing_page` habille pour un
+    // navigateur (AC-NAV-4).
+    for uri in ["/FR/ecran/veille", "/fr-FR/ecran/veille", "/toolong/ecran/x", "/fr/ecran/%FF"] {
+        let reply = get(&app, uri, &[]).await?;
+        assert_eq!((reply.status, reply.body.len()), (StatusCode::NOT_FOUND, 0), "{uri}");
     }
     Ok(())
 }

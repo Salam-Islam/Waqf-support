@@ -13,7 +13,7 @@ use testkit::FakeClock;
 use tower::ServiceExt;
 use web::client_ip::ClientIpSource;
 use web::session::new_session_token;
-use web::{CsrfKey, IpHashKey, PublicOrigin, Settings};
+use web::{CsrfKey, HelpCenter, IpHashKey, PublicOrigin, Settings};
 
 type R<T> = Result<T, Box<dyn Error>>;
 
@@ -22,6 +22,10 @@ const NOW: i64 = 1_796_000_000_000_000;
 const HTML: &str = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 
 fn app(pool: &PgPool) -> R<Router> {
+    app_with(pool, HelpCenter::Off)
+}
+
+fn app_with(pool: &PgPool, help: HelpCenter) -> R<Router> {
     let settings = Settings {
         public_origin: PublicOrigin::parse(ORIGIN)?,
         client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
@@ -34,7 +38,7 @@ fn app(pool: &PgPool) -> R<Router> {
         sla: domain::sla::SlaPolicy::default(),
     };
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
-    Ok(web::router(settings, pool.clone(), clock)?)
+    Ok(web::router_with_help(settings, pool.clone(), clock, help)?)
 }
 
 /// Réponse complète : code, `Cache-Control`, présence d'un cookie posé, corps.
@@ -93,6 +97,24 @@ async fn ac_p1_t22_unknown_address_says_so_and_leads_home() -> R<()> {
     // Une réponse vide qui n'est pas un 404 non plus : la redirection vers la connexion reste une redirection.
     let (status, _, _, body) = get(&app, "/inbox", &[("accept", HTML)]).await?;
     assert_eq!((status, body.as_str()), (StatusCode::SEE_OTHER, ""));
+    Ok(())
+}
+
+/// Centre d'aide en ligne (P1-T22o) : une adresse dont le premier mot n'est pas une langue n'est pas la sienne ; la même page,
+/// dans la langue du navigateur, avec le lien vers l'accueil. Une langue garde la page du centre d'aide.
+#[tokio::test]
+async fn ac_p1_t22_unknown_address_with_help_center_on() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app_with(&pool, HelpCenter::Public)?;
+    let headers = [("accept", HTML), ("accept-language", "fr"), ("x-waqf-client-ip", "192.0.2.1")];
+    for uri in ["/nexiste", "/nexiste/pas", "/nexiste/pas/ici", "/nexiste/search", "/FR"] {
+        let (status, _, cookie, html) = get(&app, uri, &headers).await?;
+        assert_eq!((status, cookie), (StatusCode::NOT_FOUND, false), "{uri}");
+        assert!(html.contains("<html lang=\"fr\"") && html.contains("Aller à l&#39;accueil"), "{uri} {html}");
+    }
+    let (status, _, _, html) = get(&app, "/ar/x", &headers).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(html.contains("<html lang=\"ar\"") && !html.contains("<a href=\"/\">"), "{html}");
     Ok(())
 }
 

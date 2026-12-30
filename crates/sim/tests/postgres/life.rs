@@ -939,12 +939,18 @@ impl Life {
                     .fetch_one(&self.admin)
                     .await?;
                 let (kind, about) = key.split_once(':').ok_or("annonce sans demande")?;
-                // Échec d'une réponse (P2-T31) : à son auteur, que ces vies ne désactivent pas.
+                // Échec d'une réponse (P2-T31) : à son auteur ; s'il ne peut plus traiter de demandes, à l'assigné du moment.
                 let reader = if kind == "conversation_reply_failed" {
-                    sqlx::query_scalar("SELECT author_agent_id::text FROM messages WHERE id = $1::uuid")
-                        .bind(about)
-                        .fetch_one(&self.admin)
-                        .await?
+                    sqlx::query_scalar(
+                        "SELECT a.id::text FROM messages m JOIN agents a ON a.id = m.author_agent_id
+                             OR EXISTS (SELECT 1 FROM conversation_events e WHERE e.conversation_id = m.conversation_id
+                                        AND e.type = 'Assigned' AND e.payload->>'agent_id' = a.id::text)
+                         WHERE m.id = $1::uuid ORDER BY a.email = $2::citext DESC, a.id = m.author_agent_id DESC LIMIT 1",
+                    )
+                    .bind(about)
+                    .bind(&to)
+                    .fetch_one(&self.admin)
+                    .await?
                 } else {
                     let about = about.split(':').next().unwrap_or_default();
                     let (conversation, _) = real
