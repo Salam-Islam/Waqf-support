@@ -89,6 +89,8 @@ async fn ac_p2_t36_profile_applies_its_settings() -> R {
     let bot = ["bot_lockout_hours", "bot_second_person"];
     assert_eq!(traces(&pool).await?, (bot.map(str::to_owned).to_vec(), 1), "la répartition n'a pas changé");
     assert_eq!(applied(&pool, Controlled, (1, On), NOW).await?, Saved::Unchanged);
+    // Rien à changer, mais un choix est fait : le guide de mise en route le sait (P2-T42a).
+    assert!(store::first_setup::read(&pool).await?.profile);
     assert_eq!(state(&pool, NOW).await?, (true, Always, None, 1));
 
     assert_eq!(applied(&pool, SmallTeam, (1, On), NOW).await?, Saved::Changed);
@@ -165,7 +167,7 @@ async fn ac_p2_t36_profile_deletes_nothing() -> R {
     .execute(&pool)
     .await?;
     let others = "SELECT to_jsonb(s) - ARRAY['routing_on', 'bot_version', 'bot_lockout_hours', 'bot_second_person',
-                  'bot_next_lockout_hours', 'bot_next_second_person', 'bot_next_at'] FROM service_settings s";
+                  'bot_next_lockout_hours', 'bot_next_second_person', 'bot_next_at', 'setup_profile'] FROM service_settings s";
     let kept = async || sqlx::query_scalar::<_, serde_json::Value>(others).fetch_one(&pool).await;
     let settings = kept().await?;
     let mut version = 0;

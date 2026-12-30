@@ -3104,3 +3104,36 @@ profile-confirm = Apply this profile
 profile-error = The profile was not applied. Try again.
 profile-asked = already asked for, at the time given below
 profile-told = Administrators and owners will get an email if sending is turned on.
+
+# First setup (/admin/start, P2-T42a)
+start-title = Getting started
+start-intro = Five steps to begin. Each one opens its own settings page. Skip what can wait: everything can still be changed in “Settings”.
+start-back = Back to getting started
+start-go = Start with the setup guide
+start-done = Done
+start-passed = Skipped
+start-todo = To do
+start-now = Today:
+start-open = Open “{ $v }”
+start-pass = Skip this step
+start-resume = Take this step up again
+start-name-help = This name appears in emails, on public pages and on the sign-in page. If it already suits you, skip this step.
+start-profile = Alone or as a team
+start-profile-help = A profile sets how requests are shared out and when two people must agree.
+start-languages-help = The languages offered to the public and the team. If they already suit you, skip this step.
+start-mailbox = Mailbox and test email
+start-mailbox-missing = A mailbox is added on the server, not here yet: follow “Brancher la boîte mail” in the installation guide (docs/INSTALLER.md, in French), then send it an email.
+start-mailbox-try = No email received so far. Write to this mailbox from another address: the step is done when your email appears among the requests, within a few minutes.
+start-mailbox-help = An email has already arrived through this mailbox. Sending your replies is set in “Outgoing email”.
+start-no-mailbox = No mailbox in use
+start-form-help = A form to place on your website. It needs a mailbox, acknowledgements turned on and a privacy policy.
+start-ready = No step is left. You can close the guide.
+start-end = Close the guide
+start-end-help = The guide leaves the navigation. You will find it again in “Settings”.
+start-ended = Guide closed
+start-ended-help = The guide is closed. Taking a step up again reopens it.
+start-left = { $v ->
+    [0] No step left
+    [one] { $v } step left
+   *[other] { $v } steps left
+}

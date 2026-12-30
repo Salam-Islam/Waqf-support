@@ -353,3 +353,56 @@ test("ac_p2_t36_profile_e2e", async ({ page, context }, info) => {
   sql("UPDATE service_settings SET routing_on = true, bot_version = 0, bot_lockout_hours = NULL, bot_second_person = NULL, bot_next_lockout_hours = NULL, bot_next_second_person = NULL, bot_next_at = NULL;");
   expect(problems).toEqual([]);
 });
+
+test("ac_p2_t42_first_setup_e2e", async ({ page, context }, info) => {
+  test.setTimeout(120_000);
+  const problems = listen(page);
+  const email = "mise-en-route@example.org";
+  await signIn(page, context, email, "Salma Propriétaire");
+  sql(`UPDATE agents SET role = 'owner', security_changed_at = now() - interval '2 days' WHERE email = '${email}';`);
+  const before = sql("SELECT setup_passed, setup_ended, setup_profile, tool_version, languages_version FROM service_settings;");
+  sql("UPDATE service_settings SET setup_passed = '{}', setup_ended = false, setup_profile = false, tool_version = 0, languages_version = 0;");
+  await page.goto("/inbox");
+  await page.getByRole("link", { name: "Commencer par la mise en route" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Mise en route" })).toBeVisible();
+  const current = page.locator('.etapes > li[aria-current="step"]');
+  await expect(current).toHaveAttribute("id", "etape-name");
+  await everywhere(page, context, info, "mise-en-route");
+
+  // Fenêtre basse ou téléphone : l'entrée du guide laisse sa place ; là où elle se montre, la navigation tient.
+  const entry = page.locator("#mise-en-route");
+  for (const [width, height, shown] of [[910, 608, false], [910, 609, true], [910, 784, true], [910, 785, true], [390, 800, false]] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(entry, `${width} x ${height}`).toBeVisible({ visible: shown });
+    const tall = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+    expect(shown ? tall : 0, `${width} x ${height}`).toBeLessThanOrEqual(0);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // Au clavier : passer l'étape ; la lecture reprend à la suivante.
+  await current.getByRole("button", { name: "Passer cette étape" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(current).toHaveAttribute("id", "etape-profile");
+  await expect(current.getByRole("heading")).toBeFocused();
+  // La page normale, puis le retour.
+  await current.getByRole("link", { name: "Ouvrir « Profil : seul ou en équipe »" }).click();
+  await everywhere(page, context, info, "mise-en-route-retour");
+  await page.getByRole("link", { name: "Revenir à la mise en route" }).click();
+  await page.locator("#etape-name").getByRole("button", { name: "Reprendre cette étape" }).click();
+  await expect(current).toHaveAttribute("id", "etape-name");
+  for (const step of ["name", "profile", "languages", "mailbox", "form"]) {
+    const pass = page.locator(`#etape-${step}`).getByRole("button", { name: "Passer cette étape" });
+    if (await pass.count()) {
+      await pass.click();
+      await expect(page.locator(`#etape-${step} .etape-etat`)).toHaveText("Passée");
+    }
+  }
+  await expect(page.getByText("Aucune étape ne reste.")).toBeFocused();
+  await everywhere(page, context, info, "mise-en-route-prete");
+  await page.getByRole("button", { name: "Fermer le guide" }).click();
+  await expect(page).toHaveURL(/\/inbox$/);
+  await expect(page.locator("#mise-en-route")).toHaveCount(0);
+  const [passed, ended, profile, tool, languages] = before.split("|");
+  sql(`UPDATE service_settings SET setup_passed = '${passed}', setup_ended = '${ended}', setup_profile = '${profile}', tool_version = ${tool}, languages_version = ${languages};`);
+  expect(problems).toEqual([]);
+});

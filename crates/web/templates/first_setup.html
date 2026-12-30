@@ -1,0 +1,45 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("start-title") }} · {% endblock %}
+{% macro gesture(kind, step, label) %}<form hx-post="/admin/start" hx-sync="this:drop"><input type="hidden" name="gesture" value="{{ kind }}">{% if !step.is_empty() %}<input type="hidden" name="step" value="{{ step }}">{% endif %}<button class="btn-2"{% if !step.is_empty() %} aria-describedby="titre-{{ step }}"{% endif %}>{{ label }}</button></form>{% endmacro %}
+{% block main %}
+<header class="page-tete">
+<div>
+<h1>{{ tr.msg("start-title") }}</h1>
+<p>{{ tr.msg("start-intro") }}</p>
+</div>
+</header>
+{%- if ended %}
+<p id="guide-ferme">{{ tr.msg("start-ended-help") }}</p>
+{%- else if ready %}
+<div class="fait">
+<p id="guide-pret" role="status"{% if moved %} tabindex="-1" autofocus{% endif %}>{{ tr.msg("start-ready") }}</p>
+<div class="fait-gestes">{% call gesture("end", "", tr.msg("start-end")) %}{% endcall %}</div>
+</div>
+{%- endif %}
+<ol class="etapes" role="list">
+{%- for line in lines %}
+<li id="etape-{{ line.name }}"{% if line.current %} aria-current="step"{% endif %}>
+<div class="etape-tete">
+<h2 id="titre-{{ line.name }}"{% if line.current && moved %} tabindex="-1" autofocus{% endif %}>{{ tr.msg(line.title) }}</h2>
+<span class="etape-etat">{% match line.standing %}{% when Standing::Done %}<svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#check"/></svg>{{ tr.msg("start-done") }}{% when Standing::Passed %}{{ tr.msg("start-passed") }}{% when Standing::Todo %}{{ tr.msg("start-todo") }}{% endmatch %}</span>
+</div>
+<p class="etape-valeur">{{ tr.msg("start-now") }} <bdi>{{ line.now }}</bdi></p>
+<p class="hint">{{ tr.msg(line.help) }}</p>
+<div class="etape-gestes">
+<a class="{% if line.current && line.enough %}button{% else %}btn-2{% endif %}" href="{{ line.page.0 }}">{{ tr.with("start-open", tr.msg(line.page.1)) }}</a>
+{%- if line.standing == Standing::Passed || ended && line.standing == Standing::Todo %}
+{% call gesture("resume", line.name, tr.msg("start-resume")) %}{% endcall %}
+{%- else if line.standing == Standing::Todo %}
+{% call gesture("pass", line.name, tr.msg("start-pass")) %}{% endcall %}
+{%- endif %}
+</div>
+</li>
+{%- endfor %}
+</ol>
+{%- if !ended && !ready %}
+<div id="fermer-guide">
+<p class="hint">{{ tr.msg("start-end-help") }}</p>
+{% call gesture("end", "", tr.msg("start-end")) %}{% endcall %}
+</div>
+{%- endif %}
+{% endblock %}

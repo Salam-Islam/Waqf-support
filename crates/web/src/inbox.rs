@@ -23,6 +23,7 @@ use store::tags::{CatalogueTag, TagState};
 
 use crate::bulletins_page::{self, Incident};
 use crate::conversation_page::{LANGUAGES, known_language, priority_key, tag_label};
+use crate::first_setup;
 use crate::session::{Reread, Signed};
 use crate::{AppState, assets, i18n, render, with_csrf};
 
@@ -324,6 +325,8 @@ pub(crate) struct Nav {
     pub(crate) tools: Vec<ToolLink>,
     /// « Réglages » (`admin_home`) a au moins une ligne pour cette personne.
     pub(crate) settings: bool,
+    /// Étapes qui restent de la première mise en route (P2-T42a) ; `None` : rien à en montrer.
+    pub(crate) setup: Option<usize>,
     /// Identifiant de l'agent : `waqf-compose.js` efface de l'onglet les textes d'un autre compte.
     pub(crate) agent_id: String,
     pub(crate) agent: String,
@@ -339,6 +342,7 @@ impl Nav {
         counts: &ViewCounts,
         agent: Option<(String, Availability)>,
         view: Option<InboxView>,
+        setup: Option<usize>,
     ) -> Self {
         // Seul qui peut écrire une note peut être nommé : un lecteur n'a pas de vue « Mentions ».
         let mentions = domain::authz::can_note(principal).is_ok().then_some(InboxView::Mentions);
@@ -372,6 +376,7 @@ impl Nav {
             here: "",
             tools: tool_links(principal),
             settings: crate::admin_home::has_settings(principal),
+            setup,
             agent_id,
             agent,
             agent_initial,
@@ -389,6 +394,8 @@ impl Nav {
         match self.here {
             "/admin" => Some("page"),
             "/admin/team" => None,
+            // Tant que le guide est ouvert, il a la sienne.
+            first_setup::PATH if self.setup.is_some() => None,
             here => here.starts_with("/admin/").then_some("true"),
         }
     }
@@ -407,7 +414,8 @@ impl Nav {
             tracing::error!(%error, "navigation illisible");
             StatusCode::INTERNAL_SERVER_ERROR
         })?;
-        Ok(Self { here, ..Self::of(principal, &counts, agent, None) })
+        let setup = first_setup::left(state, principal).await;
+        Ok(Self { here, ..Self::of(principal, &counts, agent, None, setup) })
     }
 }
 
@@ -555,9 +563,22 @@ pub(crate) async fn load_screen(
             None
         };
         let served = bulletins_page::current(&mut conn, now).await;
-        Ok::<_, RepoError>(Some((page, counts, agent, catalogue, tag_id.is_some(), assignee, named, agents, served)))
+        drop(conn);
+        let setup = first_setup::left(state, principal).await;
+        Ok::<_, RepoError>(Some((
+            page,
+            counts,
+            agent,
+            catalogue,
+            tag_id.is_some(),
+            assignee,
+            named,
+            agents,
+            served,
+            setup,
+        )))
     };
-    let Some((page, counts, agent, catalogue, tag_known, assignee, assignee_name, agents, served)) =
+    let Some((page, counts, agent, catalogue, tag_known, assignee, assignee_name, agents, served, setup)) =
         loaded.await.map_err(|error| {
             tracing::error!(%error, "inbox illisible");
             StatusCode::INTERNAL_SERVER_ERROR
@@ -604,7 +625,7 @@ pub(crate) async fn load_screen(
     };
     let me = principal.agent().to_string();
     Ok(Screen {
-        nav: Nav::of(principal, &counts, agent, Some(view)),
+        nav: Nav::of(principal, &counts, agent, Some(view), setup),
         view: view.as_str(),
         title: format!("view-{}", view.as_str()),
         heading: format!("view-{}", heading.as_str()),

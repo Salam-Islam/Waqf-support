@@ -886,6 +886,9 @@ erDiagram
     bigint languages_version
     text[] languages
     text default_language
+    text[] setup_passed
+    boolean setup_ended
+    boolean setup_profile
     bigint pauses_version
     int pause_usual_hours
     int pause_2_hours
