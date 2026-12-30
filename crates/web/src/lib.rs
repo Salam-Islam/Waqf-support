@@ -26,6 +26,7 @@ mod admin_tags_edit;
 mod admin_team;
 mod admin_team_invite;
 mod admin_team_member;
+mod admin_updates;
 mod ai_draft;
 mod assets;
 mod attachment;
@@ -928,6 +929,13 @@ fn build(
             "/admin/sessions/confirm",
             get(admin_sessions::confirm)
                 .post(admin_sessions::save)
+                .layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
+        )
+        .route("/admin/updates", get(admin_updates::page))
+        .route(
+            "/admin/updates/confirm",
+            get(admin_updates::confirm)
+                .post(admin_updates::save)
                 .layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
         )
         .route(

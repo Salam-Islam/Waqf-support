@@ -1,0 +1,30 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("updates-confirm-title") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/admin/updates">{{ tr.msg("settings-back") }}</a></p>
+<h1>{{ tr.msg("updates-confirm-title") }}</h1>
+<p>{{ tr.msg("ai-confirm-intro") }}</p>
+</div>
+</header>
+<div class="tableau" role="region" aria-label='{{ tr.msg("updates-confirm-title") }}' tabindex="0">
+<table class="tags">
+<thead><tr><th scope="col">{{ tr.msg("settings-column") }}</th><th scope="col">{{ tr.msg("settings-before") }}</th><th scope="col">{{ tr.msg("settings-after") }}</th></tr></thead>
+<tbody>
+{%- for (label, before, after) in effects %}
+<tr><th scope="row">{{ tr.msg(label) }}</th><td>{{ before }}</td><td>{{ after }}</td></tr>
+{%- endfor %}
+</tbody>
+</table>
+</div>
+<p>{{ meaning }}</p>
+{% include "reauth_form.html" %}
+<form id="settings-updates" data-after-reauth hidden data-error='{{ tr.msg("settings-error") }}' data-conflict='{{ tr.msg("settings-conflict") }}'>
+<input type="hidden" name="version" value="{{ version }}">
+<input type="hidden" name="updates_mode" value="{{ new.mode().as_str() }}">
+<input type="hidden" name="updates_hour" value="{{ new.hour() }}">
+<button>{{ tr.msg("settings-save") }}</button>
+</form>
+<p id="enrol-status" aria-live="polite"></p>
+{% endblock %}

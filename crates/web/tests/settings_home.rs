@@ -107,7 +107,7 @@ fn pages() -> R<BTreeSet<String>> {
 }
 
 /// Étapes d'un geste, ouvertes depuis la page qui les contient.
-const INSIDE: [&str; 8] = [
+const INSIDE: [&str; 9] = [
     "/admin/ai/confirm",
     "/admin/profiles/confirm",
     "/admin/sessions/confirm",
@@ -116,6 +116,7 @@ const INSIDE: [&str; 8] = [
     "/admin/settings/lasting",
     "/admin/routing/rules/new",
     "/admin/team/invite",
+    "/admin/updates/confirm",
 ];
 
 /// Chaque page de réglage, et chaque réglage enregistré en base, s'atteint depuis la page unique ; chaque lien ouvre une
@@ -316,6 +317,7 @@ async fn ac_p2_t36_search_finds_a_setting() -> R {
                 "/admin/organisation#nom-outil",
                 "/admin/settings-file",
                 "/admin/start",
+                "/admin/updates",
             ],
         ),
         ("%D8%AA%D9%88%D9%82%D9%8A%D8%B9", "ar", vec!["/admin/settings#signature"]),
