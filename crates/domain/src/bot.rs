@@ -24,6 +24,7 @@ pub mod graph;
 pub mod graph_ready;
 pub mod handoff;
 pub mod list;
+pub mod note;
 mod ready;
 pub mod report;
 pub mod review;

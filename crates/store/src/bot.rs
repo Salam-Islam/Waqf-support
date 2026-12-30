@@ -413,8 +413,9 @@ pub(crate) async fn import(tx: &mut PgConnection, ask: &Import<'_>, now: Timesta
         .bind(now.as_unix_micros())
         .execute(&mut *tx)
         .await?;
-        // Le fichier numérote ses blocs à sa façon : une place gardée irait à un autre.
+        // Le fichier numérote ses blocs à sa façon : une place ou une note gardée irait à un autre.
         sqlx::query("DELETE FROM bot_layout").execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM bot_notes").execute(&mut *tx).await?;
     }
     let previous = before.map(|b| plan_json(b.graph())).transpose()?;
     let step = Step {
@@ -438,7 +439,7 @@ pub(crate) struct Step {
     pub revision: i64,
     pub code: &'static str,
     pub target: Option<i64>,
-    /// Import seulement : empreinte du fichier.
+    /// Un import, défait ou rétabli compris : empreinte du fichier.
     pub file: Option<FileDigest>,
     pub previous: Option<String>,
     pub now: Timestamp,

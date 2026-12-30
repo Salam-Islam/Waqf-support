@@ -37,11 +37,11 @@ const flows = [
 test.beforeEach(async ({ context }) => {
   await context.addCookies([{ name: "__Host-sid", value: token.toString("base64url"), url: "https://localhost:8081", secure: true, httpOnly: true, sameSite: "Strict" }]);
   const plan = JSON.stringify({ format: 3, flows, responses: [] });
-  sql(`DELETE FROM bot_layout; DELETE FROM bot_draft_ops; DELETE FROM bot_draft; INSERT INTO bot_draft (id, format, revision, next_id, next_flow, plan, updated_by, updated_at) VALUES (1, 3, 0, 200, 4, $plan$${plan}$plan$, '${agent}', now());`);
+  sql(`DELETE FROM bot_layout; DELETE FROM bot_notes; DELETE FROM bot_draft_ops; DELETE FROM bot_draft; INSERT INTO bot_draft (id, format, revision, next_id, next_flow, plan, updated_by, updated_at) VALUES (1, 3, 0, 200, 4, $plan$${plan}$plan$, '${agent}', now());`);
 });
 
 test.afterAll(() => {
-  sql("DELETE FROM bot_layout; DELETE FROM bot_draft_ops; DELETE FROM bot_draft;");
+  sql("DELETE FROM bot_layout; DELETE FROM bot_notes; DELETE FROM bot_draft_ops; DELETE FROM bot_draft;");
 });
 
 const speak = (context: BrowserContext, lang: string) =>

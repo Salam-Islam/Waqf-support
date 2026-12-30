@@ -335,6 +335,7 @@ async fn ac_p5_t7_unreadable_gesture_refused() -> R {
 async fn ac_p5_t7_only_for_who_edits_the_bot() -> R {
     let bench = Bench::new("agent").await?;
     assert_eq!(bench.set(1, "4", "text-fr", "Quel souci ?", "Un.").await?.0, StatusCode::FORBIDDEN);
+    assert_eq!(bench.set(1, "4", "note", "", "Un.").await?.0, StatusCode::FORBIDDEN);
     assert_eq!(bench.gestures().await?, 0);
     let page = async |bench: &Bench, uri: &str| -> R<String> {
         let req = Request::get(uri).header(header::COOKIE, &bench.cookie).header(header::ACCEPT_LANGUAGE, "fr");
@@ -774,6 +775,62 @@ async fn ac_p5_t7_place_is_not_a_gesture() -> R {
     // Qui ne modifie pas le bot ne déplace rien.
     let (_, html) = Bench::new("agent").await?.get("/bot").await?;
     assert!(!html.contains("data-deplace") && !html.contains(r#"id="ranger""#));
+    Ok(())
+}
+
+/// Une note de l'équipe se lit sur le bloc, dans le plan et dans le panneau, sans rien changer au bot ; ni les versions en ligne ni l'exemple
+/// n'en ont.
+#[tokio::test]
+async fn ac_p5_t7_note_is_not_a_gesture() -> R {
+    let bench = Bench::new("admin").await?;
+    let (_, bare) = bench.get("/bot").await?;
+    assert!(
+        bare.contains(r#"id="champ-3-note""#) && !bare.contains("bloc-note") && !bare.contains("plan-note"),
+        "{bare}"
+    );
+    // Renvoyée après une coupure : déjà gardée.
+    for _ in 0..2 {
+        let (status, html) = bench.set(1, "3", "note", "", " À revoir avec <b>Aïcha</b> ").await?;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        for place in [r#"<p class="bloc-note">"#, r#"<small class="plan-note">"#, r#"id="champ-3-note""#] {
+            let after = html.split(place).nth(1).ok_or("note absente")?;
+            assert!(
+                after.chars().take(700).collect::<String>().contains("À revoir avec &#60;b&#62;Aïcha&#60;/b&#62;"),
+                "{place} {html}"
+            );
+        }
+        assert_eq!(html.matches("bloc-note").count(), 1);
+    }
+    assert_eq!((bench.kept().await?, bench.gestures().await?), (plan(), 0));
+    // La note du début et celle du passage à l'équipe : aussi.
+    for id in ["1", "9"] {
+        assert_eq!(bench.set(2, id, "note", "", "Ici").await?.0, StatusCode::OK, "{id}");
+    }
+    let (status, said) = bench.set(3, "3", "note", "", "Autre").await?;
+    assert!(status == StatusCode::CONFLICT && said.contains("Modifié entre-temps"), "{status} {said}");
+    let (status, said) = bench.set(4, "4", "note", "", &"é".repeat(limits::BOT_NOTE_MAX_CHARS + 1)).await?;
+    assert!(
+        status == StatusCode::UNPROCESSABLE_ENTITY && said.contains("500 caractères") && !said.contains("éé"),
+        "{said}"
+    );
+    assert_eq!(bench.set(5, "90", "note", "", "Perdue").await?.0, StatusCode::CONFLICT);
+    // L'exemple et l'aperçu n'en disent rien.
+    for path in ["/bot?version=example", "/bot/preview"] {
+        let (_, html) = bench.get(path).await?;
+        assert!(!html.contains("À revoir avec") && !html.contains("bloc-note"), "{path}");
+    }
+    // Qui suit le brouillon la lit, sans champ pour l'écrire.
+    let reader = agent(&bench.pool, "agent").await?.1;
+    let req =
+        Request::get("/bot").header(header::COOKIE, reader).header(header::ACCEPT_LANGUAGE, "fr").body(Body::empty())?;
+    let html = body(bench.app.clone().oneshot(req).await?).await?;
+    assert!(
+        html.contains("bloc-note") && html.matches("À revoir avec").count() >= 3 && !html.contains("champ-3-note"),
+        "{html}"
+    );
+    // Vidée : retirée.
+    let (_, html) = bench.set(6, "3", "note", "À revoir avec <b>Aïcha</b>", "  ").await?;
+    assert!(!html.contains("À revoir avec"), "{html}");
     Ok(())
 }
 

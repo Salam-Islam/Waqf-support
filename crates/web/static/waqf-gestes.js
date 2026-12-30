@@ -22,10 +22,12 @@
     for (const field of fields(root)) field.dataset.was = field.value;
   };
   const typed = (field) => field.value !== field.dataset.was;
+  const isNote = ({ field }) => field === "note";
   const ways = () => [...main.querySelectorAll("[data-suite]")];
   const chosen = (way) => way.value !== way.dataset.etait;
   const reverses = ({ gesture }) => gesture === "undo" || gesture === "redo";
-  // Places d'avant de chaque bloc déplacé depuis le dernier changement du bot : « Annuler » les rend d'abord, la dernière en premier.
+  // Ce qui n'est pas dans le bot a son propre « Annuler », tant que la page reste ouverte : les places d'avant de chaque bloc déplacé, et les
+  // notes d'avant, depuis le dernier changement du bot ; rendues d'abord, la dernière en premier.
   const places = [];
   // Ce que chaque champ a contenu par cette page même : « Annuler » peut le remettre sans que ce soit le texte d'une autre personne.
   const known = new Map();
@@ -150,8 +152,8 @@
   // Une question renommée : les textes en attente la citent par son nouveau nom, comme ceux du serveur.
   const renamed = (from, to) => {
     const cited = (text) => text.replaceAll(`{{${from}}}`, `{{${to}}}`);
-    for (const { body } of queue) if (body.gesture === "set") [body.was, body.value] = [cited(body.was), cited(body.value)];
-    for (const field of main.querySelectorAll("textarea[data-champ]")) {
+    for (const { body } of queue) if (body.gesture === "set" && !isNote(body)) [body.was, body.value] = [cited(body.was), cited(body.value)];
+    for (const field of main.querySelectorAll('textarea[data-champ]:not([data-champ="note"])')) {
       const [value, was] = [cited(field.value), cited(field.dataset.was)];
       if (value !== field.value) {
         const caret = [field.selectionStart, field.selectionEnd].map((at) => cited(field.value.slice(0, at)).length);
@@ -207,11 +209,13 @@
     if (gesture === "set") known.set(done.id, [...(known.get(done.id) ?? []), before, page.getElementById(done.id)?.value].slice(-KNOWN));
     // Les boutons ont changé de rang : leurs textes connus aussi.
     if (gesture === "buttons") known.clear();
+    // La note qu'« Annuler » vient de remettre.
+    const undone = done?.unplaces && isNote(done.body) && `champ-${done.body.block}-note`;
     for (const old of fields()) {
       const id = place(old.id);
       const field = shuffled(old) ? null : page.getElementById(id);
       // Tapé depuis « Annuler » : ce texte part de ce qu'il a remis, sans conflit avec moi-même. Le texte d'une autre personne, lui, en reste un.
-      const own = field && reverses(done?.body ?? {}) && known.get(id)?.includes(field.value);
+      const own = field && (undone === id || reverses(done?.body ?? {})) && known.get(id)?.includes(field.value);
       const mine = queue.filter((item) => item.id === old.id);
       const [waiting] = mine;
       if (waiting && field && (own || done?.id === old.id)) waiting.body.was = field.value;
@@ -310,7 +314,7 @@
   const shapeRefused = async (item, answer) => {
     const page = answer.status === 409 ? await load() : null;
     // Chaque déplacement parle d'autres blocs, ou d'une autre place : un refus ne vaut que pour lui.
-    const same = ({ id, body }) => id === item.id && body.gesture === item.body.gesture && body.gesture !== "place";
+    const same = ({ id, body }) => id === item.id && body.gesture === item.body.gesture && body.gesture !== "place" && !item.unplaces;
     item.kept?.();
     queue.shift();
     if (page) {
@@ -342,7 +346,7 @@
 
   // Un refus : rien n'est écrit, la saisie reste, et la phrase est sous le champ.
   const refused = async (item, answer) => {
-    if (item.body.gesture !== "set") {
+    if (item.body.gesture !== "set" || item.unplaces) {
       await shapeRefused(item, answer);
       return;
     }
@@ -351,7 +355,9 @@
       const page = await load();
       const kept = page.getElementById(item.id)?.value;
       await swap(page);
-      queue.splice(0, queue.length, ...queue.filter(({ id, body }) => id !== item.id && !reverses(body)));
+      const dropped = queue.filter(({ id }) => id === item.id);
+      const vain = dropped.map(({ undone }) => undone);
+      queue.splice(0, queue.length, ...queue.filter((other) => !dropped.includes(other) && !vain.includes(other) && !reverses(other.body)));
       const field = byId(item.id);
       if (!field) return;
       field.dataset.was = kept;
@@ -360,7 +366,7 @@
     }
     queue.shift();
     // « Annuler » demandé pour ce texte-là : il n'est pas écrit, et le geste d'avant n'a rien demandé.
-    queue.splice(0, queue.length, ...queue.filter(({ body }) => !reverses(body)));
+    queue.splice(0, queue.length, ...queue.filter((other) => other !== item.undone && !reverses(other.body)));
     const later = queue.find(({ id }) => id === item.id);
     if (later) {
       later.body.was = item.body.was;
@@ -407,10 +413,19 @@
           queue.shift();
           last = item.unplaces ? "undo" : item.body.gesture;
           // Un texte quitté qui n'a rien changé n'est pas un geste : « Annuler », demandé pour lui, ne défait pas celui d'avant.
-          const idle = last === "set" && answer.page?.getElementById("annuler")?.dataset.was === byId("annuler").dataset.was;
+          const [aside, note] = [item.body.gesture === "place" || isNote(item.body), last === "set" && isNote(item.body)];
+          if (note) {
+            // Ce que le serveur en a gardé, sans les blancs autour, si personne ne l'a changée depuis ; rien de changé, rien à annuler.
+            const [mine, shown] = [item.body.value.trim(), answer.page?.getElementById(item.id)?.value];
+            const now = shown?.trim() === mine ? shown : mine;
+            item.back = { ...item.back, was: now, value: item.body.was };
+            if (item.undone) Object.assign(item.undone.body, item.back);
+            else if (now === item.body.was) delete item.back;
+          }
+          const idle = last === "set" && !note && answer.page?.getElementById("annuler")?.dataset.was === byId("annuler").dataset.was;
           if (idle) queue.splice(0, queue.length, ...queue.filter(({ body }) => !reverses(body)));
           if (item.back && !item.undone) places.push(item.back);
-          if (!idle && item.body.gesture !== "place") places.length = 0;
+          if (!idle && !aside) places.length = 0;
           // C'est gardé. Si la page reçue ne se lit pas, on la redemande en entier plutôt que de montrer un dessin périmé.
           await swap(answer.page, item).then(() => item.then?.(calm(item))).catch(() => window.location.reload());
         } else if ([400, 409, 413, 422].includes(answer.status)) {
@@ -448,7 +463,9 @@
     accept(field);
     const { flow, layer } = document.querySelector(".etabli").dataset;
     const body = { op: crypto.randomUUID(), gesture: "set", flow, layer, block: field.dataset.de, field: field.dataset.champ, was: field.dataset.was, value: field.value };
-    queue.push({ id: field.id, body });
+    // Une note n'est pas dans le bot : « Annuler » la remet comme elle était.
+    const back = isNote(body) && { gesture: "set", block: body.block, field: "note", was: body.value, value: body.was };
+    queue.push({ id: field.id, body, ...(back && { back }) });
     field.dataset.was = field.value;
     tries = 0;
     send();
@@ -478,16 +495,16 @@
     const pressed = document.activeElement?.id === id;
     accept(byId(id));
     hush();
-    // Un bloc vient d'être déplacé : c'est cela que l'on annule, sans toucher au bot.
+    // Un bloc vient d'être déplacé, ou sa note écrite : c'est cela que l'on annule, sans toucher au bot.
     const before = queue.findLast(({ unplaces, undone }) => !unplaces && !undone);
     const back = id === "annuler" && (before ? before.back : places.pop());
     if (back) {
-      if (before) before.undone = true;
       const again = (calm) => {
         if (calm && pressed && !byId(id).disabled) byId(id).focus();
       };
-      const item = { id, acts, then: again, unplaces: true, body: { op: crypto.randomUUID(), gesture: "place", places: back, flow, layer } };
-      document.dispatchEvent(new CustomEvent("waqf:places", { detail: item }));
+      const item = { id, acts, then: again, unplaces: true, body: { op: crypto.randomUUID(), flow, layer, ...back } };
+      if (before) before.undone = item;
+      if (back.places) document.dispatchEvent(new CustomEvent("waqf:places", { detail: item }));
       queue.push(item);
       tries = 0;
       send();

@@ -161,7 +161,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 90] = [
+    let more_objects: [(&str, &str, &str); 91] = [
         // Le premier serveur de chaque secret (P2-T38c, 0193) : ajouté, jamais changé ni supprimé.
         ("app_rw", "mailbox_servers", "INSERT SELECT"),
         // Centre d'aide (P4-T1b, 0096) : rien ne se supprime, une version publiée s'ajoute et ne se modifie jamais.
@@ -192,6 +192,8 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "bot_draft_ops", "DELETE INSERT SELECT"),
         // Blocs déplacés à la main (P5-T7, 0149).
         ("app_rw", "bot_layout", "DELETE INSERT SELECT"),
+        // Notes de l'équipe sur les blocs (P5-T7, 0196).
+        ("app_rw", "bot_notes", "DELETE INSERT SELECT"),
         // Écarts d'un retour arrière (P5-T3b4b, 0046) : remplacés à chaque retour.
         ("app_rw", "bot_discarded", "DELETE INSERT SELECT"),
         // Accords d'une deuxième personne (P5-T3c, 0135) : effacés à chaque version ; qui a invité ou promu qui, ajout seul.
@@ -316,7 +318,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         first_responded_at previous_conversation_id merged_into bulletin_id version updated_at";
     // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
-    let columns: [(&str, &str, &str, String); 62] = [
+    let columns: [(&str, &str, &str, String); 63] = [
         // Un jeton de suivi (P3-T1c, 0104) ne se modifie que pour être révoqué.
         ("app_rw", "tracking_tokens", "UPDATE", "revoked_at".to_string()),
         // Titres et ordre d'une collection (P4-T1c, 0099) : son adresse est fixe.
@@ -354,6 +356,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
                 .to_string(),
         ),
         ("app_rw", "bot_layout", "UPDATE", "x y".to_string()),
+        ("app_rw", "bot_notes", "UPDATE", "text".to_string()),
         ("app_rw", "bot_approvals", "UPDATE", "content_digest approved_at".to_string()),
         // Le déclencheur de 0140 n'admet que le caviardage d'une version qui n'est plus désignée.
         ("app_rw", "bot_versions", "UPDATE", "texts plan note redacted_at".to_string()),

@@ -184,6 +184,9 @@
 {%- if let Some((first, more)) = card.fault %}
 <p class="bloc-faute"><svg class="icon mark-warn" aria-hidden="true"><use href="/static/waqf-icons.svg#mark-warn"/></svg><span><span class="visually-hidden">{{ tr.msg("fault-title") }} : </span>{{ first }}</span>{% if *more > 0 %}<b>+{{ more }}</b>{% endif %}</p>
 {%- endif %}
+{%- if let Some(note) = card.note %}
+<p class="bloc-note"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#lock"/></svg><span><span class="visually-hidden">{{ tr.msg("bot-note-title") }} : </span><bdi>{{ note }}</bdi></span></p>
+{%- endif %}
 {%- if !card.exits.is_empty() %}
 <ul role="list">
 {%- for exit in card.exits %}
@@ -223,7 +226,7 @@
 {%- when Row::Exit { of, name, linked } %}
 <li role="treeitem" class="plan-sortie" data-niveau="{{ line.level }}" aria-level="{{ line.level }}" data-bloc="{{ of }}"><bdi>{{ name }}</bdi>{% if !linked %} <small>({{ tr.msg("canvas-unlinked") }})</small>{% endif %}</li>
 {%- when Row::Block { id, title, icon, note } %}
-<li role="treeitem" data-niveau="{{ line.level }}" aria-level="{{ line.level }}" data-bloc="{{ id }}" data-montre><svg class="icon{% if *icon == "block-start" || *icon == "pass" %} sens{% endif %}" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ icon }}"/></svg><bdi>{{ title }}</bdi>{% if let Some(note) = note %} <small>({{ tr.msg(note.key()) }})</small>{% endif %}{% if *note != Some(Note::Again) %}{% if let Some(mark) = drawn.mark(id) %} <small{% if mark.todo %} class="plan-faute"{% endif %}><span aria-hidden="true">{{ mark.sign }}</span> {{ mark.text }}</small>{% endif %}{% endif %}{% if drawn.is_wrong(id, note) %} <small class="plan-faute"><svg class="icon mark-warn" aria-hidden="true"><use href="/static/waqf-icons.svg#mark-warn"/></svg>{{ tr.msg("fault-title") }}</small>{% endif %}</li>
+<li role="treeitem" data-niveau="{{ line.level }}" aria-level="{{ line.level }}" data-bloc="{{ id }}" data-montre><svg class="icon{% if *icon == "block-start" || *icon == "pass" %} sens{% endif %}" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ icon }}"/></svg><bdi>{{ title }}</bdi>{% if let Some(note) = note %} <small>({{ tr.msg(note.key()) }})</small>{% endif %}{% if *note != Some(Note::Again) %}{% if let Some(mark) = drawn.mark(id) %} <small{% if mark.todo %} class="plan-faute"{% endif %}><span aria-hidden="true">{{ mark.sign }}</span> {{ mark.text }}</small>{% endif %}{% if let Some(text) = drawn.note(id) %} <small class="plan-note"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#lock"/></svg><span class="visually-hidden">{{ tr.msg("bot-note-title") }} : </span><bdi>{{ text }}</bdi></small>{% endif %}{% endif %}{% if drawn.is_wrong(id, note) %} <small class="plan-faute"><svg class="icon mark-warn" aria-hidden="true"><use href="/static/waqf-icons.svg#mark-warn"/></svg>{{ tr.msg("fault-title") }}</small>{% endif %}</li>
 {%- endmatch %}
 {%- endfor %}
 </ul>
@@ -351,6 +354,18 @@
 <p class="reglage-vide">{{ tr.msg("button-full") }}</p>
 {%- endif %}
 {%- endif %}
+{%- endif %}
+</div>
+{%- endif %}
+{%- if let Some(note) = &sheet.note %}
+<div class="reglage-note">
+{%- let label = &note.label %}
+{%- for input in note.inputs %}
+{% include "bot_field.html" %}
+{%- endfor %}
+{%- if note.inputs.is_empty() %}
+{%- let facts = std::slice::from_ref(note) %}
+{% include "bot_facts.html" %}
 {%- endif %}
 </div>
 {%- endif %}

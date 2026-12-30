@@ -25,6 +25,8 @@
   const wish = new Map();
   // Défilement au bord pendant un glisser : à quelle distance du bord, combien par milliseconde, et jusqu'où après le dessin.
   const [EDGE, PACE, BEYOND] = [28, 0.7, 240];
+  // À quelle distance d'un bloc, en pixels de l'écran, celui que l'on glisse s'aligne sur lui.
+  const REACH = 6;
   let [nudged, timer] = [null, null];
   // `moves` : `[bloc, écart voulu, écart d'avant]` ; `back` défera d'un seul « Annuler ».
   const hope = (moves) => {
@@ -36,7 +38,7 @@
   const send = (id, moves, then) => {
     const written = (at) => moves.map((move) => `${move[0]}:${move[at].x}:${move[at].y}`).join(" ");
     const kept = hope(moves);
-    document.dispatchEvent(new CustomEvent("waqf:geste", { detail: { id, body: { gesture: "place", places: written(1) }, back: written(2), kept, then, refused: () => "annuler" } }));
+    document.dispatchEvent(new CustomEvent("waqf:geste", { detail: { id, body: { gesture: "place", places: written(1) }, back: { gesture: "place", places: written(2) }, kept, then, refused: () => "annuler" } }));
   };
   const flush = () => {
     clearTimeout(timer);
@@ -184,7 +186,22 @@
     // Glisser à la souris ; au doigt, le défilement du navigateur suffit.
     const onScrollbar = (event) => event.offsetX > stage.clientWidth || event.offsetY > stage.clientHeight;
     let [held, dragged, pulled] = [null, null, null];
-    const limit = (n) => Math.max(-FARTHEST, Math.min(FARTHEST, Math.round(n / GRID) * GRID));
+    const within = (n) => Math.max(-FARTHEST, Math.min(FARTHEST, n));
+    const step = (n) => Math.round(n / GRID) * GRID;
+    // Où s'aligner : le bord le plus proche de `wanted` parmi ceux des autres blocs ; `undefined` : aucun assez près.
+    const near = (edges, wanted) => edges.filter((edge) => Math.abs(edge - wanted) <= REACH / zoom).sort((a, b) => Math.abs(a - wanted) - Math.abs(b - wanted))[0];
+    // Un trait d'un bloc à l'autre, le long du bord qu'ils partagent.
+    const guide = (block, [column, row]) => {
+      const line = wires.querySelector("[data-guide]") ?? document.createElementNS("http://www.w3.org/2000/svg", "path");
+      const shared = (rank, edge) => [spot(block), ...dragged.others.map(({ at }) => at)].filter((at) => at[rank] === edge);
+      const [wide, tall] = [block.offsetWidth, block.offsetHeight];
+      const side = flip > 0 ? 0 : wide;
+      const down = column === undefined ? [] : shared(0, column).map(([, y]) => y);
+      const across = row === undefined ? [] : shared(1, row).map(([x]) => x);
+      line.dataset.guide = "";
+      line.setAttribute("d", (down.length ? `M${column + side} ${Math.min(...down) - 16}V${Math.max(...down) + tall + 16}` : "") + (across.length ? `M${Math.min(...across) - 16} ${row}H${Math.max(...across) + wide + 16}` : ""));
+      wires.append(line);
+    };
     stage.addEventListener("pointerdown", (event) => {
       if (event.button !== 0 || event.pointerType !== "mouse" || (event.target === stage && onScrollbar(event))) return;
       const block = movable && event.target.closest(".bloc");
@@ -200,7 +217,9 @@
       if (block) {
         flush();
         const all = team(block).map((one) => ({ block: one, id: idOf(one), seen: offset(one), from: asked(one), before: wish.get(idOf(one)) }));
-        dragged = { all, start: [event.clientX, event.clientY], x: event.clientX + stage.scrollLeft, y: event.clientY + stage.scrollTop };
+        // Les autres ne bougent pas pendant ce temps : le bord de chacun, une fois.
+        const others = blocks.filter((other) => !all.some(({ block: one }) => one === other)).map((other) => ({ at: spot(other) }));
+        dragged = { all, others, from: spot(block), start: [event.clientX, event.clientY], x: event.clientX + stage.scrollLeft, y: event.clientY + stage.scrollTop };
         return;
       }
       held = [event.clientX + stage.scrollLeft, event.clientY + stage.scrollTop];
@@ -215,10 +234,15 @@
         dragged.moved = true;
         for (const { block } of dragged.all) block.dataset.tire = "";
       }
-      // Le même pas pour tous : ils gardent leur place les uns par rapport aux autres.
-      const [right, down] = [limit((flip * x) / zoom), limit(y / zoom)];
-      for (const { id, seen: at } of dragged.all) wish.set(id, { x: limit(at.x + right), y: limit(at.y + down) });
-      for (const { block } of dragged.all) move(block);
+      // Le bloc tenu revient sur la grille. Le même pas pour tous : ils gardent leur place les uns par rapport aux autres.
+      const { all, others, from } = dragged;
+      const [{ seen }] = all;
+      const [column, row] = [near(others.map(({ at }) => at[0]), from[0] + x / zoom), near(others.map(({ at }) => at[1]), from[1] + y / zoom)];
+      const right = column === undefined ? step(seen.x + (flip * x) / zoom) - seen.x : flip * (column - from[0]);
+      const down = row === undefined ? step(seen.y + y / zoom) - seen.y : row - from[1];
+      for (const { id, seen: at } of all) wish.set(id, { x: within(at.x + right), y: within(at.y + down) });
+      for (const { block } of all) move(block);
+      guide(all[0].block, [column, row]);
     };
     // Glisser le « + » d'une sortie jusqu'à un bloc la relie (P5-T7g) ; où elle peut mener, `waqf-blocs.js` le sait déjà. Rien n'est
     // demandé si on lâche ailleurs.
@@ -280,6 +304,7 @@
       if (!dragged) return;
       const { all, moved } = dragged;
       dragged = null;
+      wires.querySelector("[data-guide]")?.remove();
       if (!moved) return;
       for (const { block } of all) delete block.dataset.tire;
       const gone = all.map(({ block, id, from }) => [id, offset(block), from]);
@@ -404,7 +429,7 @@
       }
       for (const one of all) {
         const from = asked(one);
-        wish.set(idOf(one), { x: limit(from.x + side[0] * NUDGE), y: limit(from.y + side[1] * NUDGE) });
+        wish.set(idOf(one), { x: within(from.x + side[0] * NUDGE), y: within(from.y + side[1] * NUDGE) });
       }
       for (const one of all) move(one);
       uncover(block);

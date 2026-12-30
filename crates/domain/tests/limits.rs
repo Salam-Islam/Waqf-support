@@ -492,6 +492,13 @@ fn ac_p5_t6_publish_limit() {
     assert_eq!(limits::BOT_PUBLISH_MAX_BYTES, 4_096); // 4 Kio, P5-T6c
 }
 
+/// La longueur d'une note est aussi celle de la base (migration 0196).
+#[test]
+fn ac_p5_t7_note_limit_matches_migration() {
+    let sql = include_str!("../../store/migrations/0196_bot_notes.sql");
+    assert_eq!(sql.matches(&format!("BETWEEN 1 AND {})", limits::BOT_NOTE_MAX_CHARS)).count(), 1);
+}
+
 /// La borne d'un bloc déplacé est aussi celle de la base (migration 0149).
 #[test]
 fn ac_p5_t7_layout_limit_matches_migration() {

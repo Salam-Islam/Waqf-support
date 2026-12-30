@@ -564,7 +564,7 @@ Ces limites sont des constantes `BOT_*` de `domain::limits`, non réglables.
 - **Liste des parcours** : nom, déclencheur en une phrase, état écrit, changements en attente, chiffres sur 4 semaines ; priorité changée par
   glisser-déposer ou Alt ↑ / Alt ↓ ; parcours masqués et sous-parcours inutilisés signalés ; arrêt d'un seul parcours par tout agent.
 - **Canevas** : blocs et liens dessinés, déplacer (glisser, Espace, deux doigts, flèches), zoom 25 à 200 % (moins à la main, pour voir en entier un grand parcours) avec détail selon le zoom,
-  « Ajuster », mini-carte, grille de 8 px, « Ranger » (disposition en couches déterministe), sélection multiple, copier-coller, notes internes,
+  « Ajuster », mini-carte, grille de 8 px, « Ranger » (disposition en couches déterministe), guides d'alignement, sélection multiple, copier-coller, notes internes sur un bloc,
   couches « Traductions », « Changements », « Chiffres », erreurs marquées par un texte et une forme, jamais par la couleur seule.
 - **Vue Plan** : le même graphe en Tree View, un bloc à plusieurs entrées montré une fois puis en renvoi ; tous les gestes logiques y existent.
 - **Clavier** : un seul arrêt de tabulation ; les flèches suivent les liens (pas la géométrie) ; Alt + flèche déplace d'une case ; Ctrl L
@@ -577,7 +577,7 @@ Ces limites sont des constantes `BOT_*` de `domain::limits`, non réglables.
 ### Enregistrement et versions
 
 - Chaque geste logique est une opération décidée par `domain`, avec identifiant de rejeu ; annuler (50 gestes) remet le graphe gardé avant le dernier (§17). La **disposition**
-  (place des blocs déplacés : **existe**, §17 ; notes : **prévu**) est gardée à part, dans `bot_layout`, sans audit ; elle n'entre ni dans l'empreinte signée ni dans la table d'écrans.
+  (place des blocs déplacés, notes de l'équipe : **existe**, §17) est gardée à part, dans `bot_layout` et `bot_notes`, sans audit ; elle n'entre ni dans l'empreinte signée ni dans la table d'écrans.
 - Une mise en ligne fige **tous les parcours ensemble** ; la relecture montre une comparaison sur le canevas et en liste. Changements à risque
   ajoutés (V1) : déclencheur ajouté ou modifié, priorité qui change le parcours vu, sous-parcours appelé par deux parcours ou plus modifié,
   parcours supprimé.
@@ -813,10 +813,16 @@ autorisés se remplit avant l'import.
   plus, jamais un effacement du journal : il remet le graphe gardé avant le geste. Il ne vaut donc que pour le tout dernier : si c'est celui d'une
   autre personne, il est refusé en la nommant. Un nouveau geste vide ce qui restait à rétablir ; la mise en ligne vide tout.
 - **Déplacer un bloc** (P5-T7f, `store::bot_layout`, `waqf-canevas.js`, **existe**) : glisser à la souris (Échap abandonne), Alt et une flèche, ou
-  les quatre flèches du panneau (« Place dans le dessin », pour qui ne peut pas glisser), sur une grille de 8 px ; ses liens le suivent. Seul l'**écart** avec la place calculée est gardé : un bloc ajouté ou retiré ailleurs décale tout le
+  les quatre flèches du panneau (« Place dans le dessin », pour qui ne peut pas glisser), sur une grille de 8 px (de là où il est, avec les flèches) ; ses liens le suivent. Seul l'**écart** avec la place calculée est gardé : un bloc ajouté ou retiré ailleurs décale tout le
   parcours ensemble, et le bloc garde son écart. Là où un bloc en cacherait un autre, l'un des deux se dessine juste au-dessus ou au-dessous, au plus près ; la place demandée reste gardée. « Ranger » rend à tous leur place calculée. Ni la version, ni
   l'empreinte, ni le journal ne changent. « Annuler » rend d'abord les places déplacées depuis le dernier changement du bot, tant que la page
-  reste ouverte. Deux personnes qui déplacent le même bloc : la dernière place l'emporte. La version en ligne se dessine à ses places calculées. Au doigt, le dessin défile sans rien déplacer. **Prévu** : guides, notes.
+  reste ouverte. Deux personnes qui déplacent le même bloc : la dernière place l'emporte. La version en ligne se dessine à ses places calculées. Au doigt, le dessin défile sans rien déplacer.
+  **Guides** (P5-T7d4) : à la souris, à 6 pixels d'écran ou moins du haut ou du bord de départ d'un autre bloc, le bloc tenu s'y aligne, et un trait pointillé relie les deux ; sinon, la grille.
+- **Note de l'équipe sur un bloc** (P5-T7d4, `store::bot_notes`, `domain::bot::note`, **existe**) : une par bloc, 500 caractères, écrite dans son panneau, lue aussi
+  sur le bloc et dans la vue Plan, et trouvée par la recherche. Jamais dans une version, l'aperçu, l'exemple, la comparaison, le fichier d'export du bot ni l'empreinte ; ni la révision ni le journal ne changent.
+  Qui suit les changements en attente (D8) la lit, qui modifie le bot (D10) l'écrit. Comme tout champ : gardée quand on la quitte, rejouée après une coupure, et la note d'une autre personne n'est
+  jamais remplacée sans le dire. « Annuler » rend d'abord la note d'avant, comme une place, tant que la page reste ouverte ; elle ne se rétablit pas. Un bloc copié n'emporte pas sa note ; un bloc retiré la retrouve
+  s'il revient. Un import les efface toutes, même annulé ensuite : les blocs changent de numéro, et la page d'import le dit.
 - **Copier un bloc** (P5-T7k, `GraphOp::CopyBlocks`, `web::bot_gesture`, `waqf-blocs.js`, **existe**) : « Dupliquer » (Ctrl D) pose la copie juste avant la suite de l'original,
   ouverte, avec les mêmes suites ; rien n'y mène encore, et la page le dit. « Copier » (Ctrl C), puis « Coller la copie » dans la palette (Ctrl V) la pose sur une
   sortie, même d'un autre parcours, comme un bloc neuf : sa première suite reprend le chemin, les autres se relient. Ctrl V colle sur la seule suite du bloc, ou
