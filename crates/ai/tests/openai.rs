@@ -336,6 +336,11 @@ async fn ac_p6_t11_relay_answers_are_typed() -> TestResult {
         ("HTTP/1.1 502 Bad Gateway\r\n\r\n".to_owned(), LlmError::Unavailable),
         ("HTTP/1.1 200 OK".to_owned(), LlmError::Unavailable),
         (format!("HTTP/1.1 403 {}\r\n\r\n", "a".repeat(2_000)), LlmError::Unavailable),
+        // Tout juste au plafond.
+        (
+            format!("HTTP/1.1 403 {}\r\n\r\n", "a".repeat(domain::limits::AI_RELAY_HEAD_MAX_BYTES - 17)),
+            LlmError::NotOnRelayList,
+        ),
         // Passage ouvert, puis coupé pendant le chiffrement.
         ("HTTP/1.1 200 OK\r\n\r\n".to_owned(), LlmError::Unavailable),
     ] {
@@ -344,6 +349,28 @@ async fn ac_p6_t11_relay_answers_are_typed() -> TestResult {
         assert_eq!(client.complete(&sent).await, Err(expected), "{answer}");
         assert_eq!(relay.await?, "CONNECT api.example.org:443 HTTP/1.1\r\nhost: api.example.org:443\r\n\r\n");
     }
+    Ok(())
+}
+
+/// Des octets en trop avant le chiffrement : la connexion est fermée, le TLS ne commence même pas.
+#[tokio::test]
+async fn ac_p6_t11_relay_with_extra_bytes_gets_nothing() -> TestResult {
+    let external = profile(Hosting::External, Duration::from_secs(5))?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let client = api(&external, "api.example.org", &format!("http://{}", listener.local_addr()?))?;
+    let relay = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await?;
+        let mut asked = Vec::new();
+        while !asked.ends_with(b"\r\n\r\n") {
+            asked.push(socket.read_u8().await?);
+        }
+        socket.write_all(b"HTTP/1.1 200 OK\r\n\r\nde trop").await?;
+        let mut after = Vec::new();
+        socket.read_to_end(&mut after).await?;
+        Ok::<_, std::io::Error>(after)
+    });
+    assert_eq!(client.complete(&api_request(&external)?).await, Err(LlmError::Unavailable));
+    assert_eq!(relay.await??, b"");
     Ok(())
 }
 
