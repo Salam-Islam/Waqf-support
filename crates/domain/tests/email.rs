@@ -145,3 +145,10 @@ fn ac_p0_t2_email_errors_and_debug_never_echo_input() {
         }
     }
 }
+
+/// P2-T2b : le texte de débogage dit que l'adresse est masquée, sans jamais la montrer (journaux sans donnée personnelle).
+#[test]
+fn ac_p2_t2b_debug_masks_the_address() {
+    let shown = EmailAddress::parse("nadia@example.net").map(|email| format!("{email:?}"));
+    assert_eq!(shown, Ok("EmailAddress(<masquée>)".to_owned()));
+}
