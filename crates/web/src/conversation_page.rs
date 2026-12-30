@@ -8,10 +8,11 @@ use axum::extract::{Path, State};
 use axum::http::Uri;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::attachment::{Shown, SizeUnit, size_label};
+use domain::antivirus::Original;
+use domain::attachment::{CopyExtent, Shown, SizeUnit, size_label};
 use domain::authz::{
-    can_assign, can_erase_person, can_follow_bot, can_note, can_open_attachment, can_propose_tags, can_reception,
-    can_reply,
+    can_assign, can_erase_person, can_follow_bot, can_merge_contacts, can_note, can_open_attachment, can_propose_tags,
+    can_reception, can_reply,
 };
 use domain::bot::graph::walk::Origin;
 use domain::bot::{Label, Texts};
@@ -33,7 +34,7 @@ use crate::inbox::{Filters, PaletteAction, Screen, load_screen};
 use crate::session::{Reread, Signed};
 use crate::timeline::{Days, Line, RequestPath, Run};
 use crate::triage::{UNSPECIFIED, pause_value, spoken_pause};
-use crate::{AppState, assets, i18n, render, with_csrf};
+use crate::{AppState, Installed, assets, i18n, render, with_csrf};
 
 struct Message {
     id: String,
@@ -100,12 +101,35 @@ struct FileChip {
     size: u64,
     unit: &'static str,
     opens: Opens,
+    original: OriginalLink,
+}
+
+/// L'original d'une pièce reçue (P1-T7c2), si un antivirus est installé.
+enum OriginalLink {
+    /// Sain : lien de téléchargement.
+    Open,
+    /// Clé du texte qui dit pourquoi il est fermé.
+    Not(&'static str),
+    Nothing,
+}
+
+/// Ce que l'application peut servir : le contenu des pièces, et leur original.
+#[derive(Clone, Copy)]
+struct Plugged {
+    blobs: bool,
+    antivirus: Installed,
+}
+
+impl Plugged {
+    fn of(state: &AppState) -> Self {
+        Self { blobs: state.blobs.is_some(), antivirus: state.antivirus }
+    }
 }
 
 /// Ce qui accompagne le nom et la taille d'une pastille.
 enum Opens {
-    /// Copie visible : lien et aperçu.
-    Copy,
+    /// Copie visible : lien et aperçu ; pour un PDF, l'écran dit que c'est la première page seulement.
+    Copy(CopyExtent),
     /// Clé du texte qui dit pourquoi elle ne s'ouvre pas.
     Not(&'static str),
     /// Fichier que nous avons envoyé (P1-T7d3) : rien de plus, ni lien ni mention.
@@ -113,9 +137,16 @@ enum Opens {
 }
 
 impl FileChip {
-    /// Sans stockage branché (`plugged` faux), aucune copie ne peut être servie : pas de lien mort, « pas encore ».
-    fn of(file: store::attachments::ShownFile, plugged: bool) -> Self {
+    /// Sans stockage branché, aucune copie ne peut être servie : pas de lien mort, « pas encore ».
+    fn of(file: store::attachments::ShownFile, plugged: Plugged) -> Self {
         let (size, unit) = size_label(file.size);
+        let original = match file.original {
+            _ if !plugged.blobs || plugged.antivirus == Installed::No => OriginalLink::Nothing,
+            Original::Open => OriginalLink::Open,
+            Original::Checking => OriginalLink::Not("attachment-checking"),
+            Original::Unchecked => OriginalLink::Not("attachment-unchecked"),
+            Original::Closed => OriginalLink::Nothing,
+        };
         Self {
             id: file.id,
             name: neutralize_bidi(&file.name),
@@ -126,12 +157,14 @@ impl FileChip {
                 SizeUnit::Mib => "size-mib",
             },
             opens: match file.shown {
-                Shown::Visible if plugged => Opens::Copy,
+                Shown::Visible if plugged.blobs => Opens::Copy(file.extent),
                 Shown::Visible | Shown::Waiting => Opens::Not("attachment-waiting"),
                 Shown::Unreadable => Opens::Not("attachment-unreadable"),
+                Shown::Blocked => Opens::Not("attachment-blocked"),
                 Shown::Expired => Opens::Not("attachment-expired"),
                 Shown::Sent => Opens::Nothing,
             },
+            original,
         }
     }
 }
@@ -203,7 +236,7 @@ impl Message {
         *previous = author;
     }
 
-    fn of(row: MessageRow, files: &[store::attachments::ShownFile], plugged: bool) -> Self {
+    fn of(row: MessageRow, files: &[store::attachments::ShownFile], plugged: Plugged) -> Self {
         let suspicion = |reason: &str| row.suspicion.iter().any(|s| s == reason);
         let warnings = [
             (row.sender_mismatch, "warn-sender-mismatch"),
@@ -314,6 +347,8 @@ struct ConversationPage<'a> {
     contact: String,
     /// Adresses en échec (P2-T27) : (adresse, échec désigné au bouton, jour).
     bouncing: Vec<(String, i64, Option<String>)>,
+    /// Ses autres adresses, celles où cette demande ne répond pas (P1-T16b).
+    other_addresses: Vec<String>,
     email: String,
     status: &'static str,
     /// Assignation et priorité en lecture seule, pour qui ne peut pas les modifier.
@@ -340,6 +375,8 @@ struct ConversationPage<'a> {
     can_note: bool,
     /// Exporter ou effacer les données de la personne (D3) : un lien vers chaque page.
     can_erase: bool,
+    /// Ranger une autre fiche dans celle-ci (D2, P1-T16b).
+    can_merge: bool,
     /// Collègues qu'une note peut nommer (P1-T10b) : ceux qui traitent les demandes, noms neutralisés.
     note_members: Vec<String>,
     /// Formulaire de réponse : seulement pour qui peut répondre (P1-T9a), avec la version lue.
@@ -858,7 +895,7 @@ pub(crate) async fn page(
     let mut days = Days { previous: None, today };
     let mut changes = page.events.into_iter().filter_map(|e| Line::of(e, &catalogue)).peekable();
     let mut previous_author = None;
-    let plugged = state.blobs.is_some();
+    let plugged = Plugged::of(&state);
     let messages: Vec<Message> = page
         .messages
         .into_iter()
@@ -960,6 +997,12 @@ pub(crate) async fn page(
             contact,
             email,
             bouncing,
+            other_addresses: head
+                .addresses
+                .iter()
+                .filter(|address| head.contact_email.as_ref() != Some(address))
+                .map(|address| neutralize_bidi(address))
+                .collect(),
             status,
             messages,
             trailing,
@@ -971,6 +1014,7 @@ pub(crate) async fn page(
             reply_closed,
             can_note: notes,
             can_erase: can_erase_person(&principal).is_ok(),
+            can_merge: head.mergeable && can_merge_contacts(&principal).is_ok(),
             note_members,
             refresh_secs: limits::DELIVERY_REFRESH_INTERVAL_SECS,
             reply_owner: me.clone().unwrap_or_default(),

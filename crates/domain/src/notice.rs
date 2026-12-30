@@ -43,6 +43,8 @@ pub enum Notice {
     BotRulesChanged,
     /// La liste des liens permis a changé (P2-T37c).
     AllowedLinksChanged,
+    /// Le tableau des droits de chaque rôle a changé (P2-T39), aux administrateurs et propriétaires actifs.
+    RoleRightsChanged,
     /// Une note interne nomme l'agent (P1-T10c), à lui seul.
     Mentioned,
     /// Une demande lui est assignée par quelqu'un d'autre (P1-T10c), à lui seul.
@@ -57,10 +59,14 @@ pub enum Notice {
     ArticlesToReview,
     /// Un propriétaire a demandé une copie de toutes les données (P2-T13d), aux administrateurs et propriétaires actifs.
     AllDataRequested,
+    /// Une version plus récente de l'application attend (P2-T52b), aux propriétaires actifs, une fois par version.
+    UpdateWaiting,
+    /// De même, et elle corrige une faille.
+    SecurityUpdateWaiting,
 }
 
 impl Notice {
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 35] = [
         Self::RoleChanged,
         Self::AdminNamed,
         Self::RightsChanged,
@@ -86,6 +92,7 @@ impl Notice {
         Self::BotLoadRefused,
         Self::BotRulesChanged,
         Self::AllowedLinksChanged,
+        Self::RoleRightsChanged,
         Self::Mentioned,
         Self::Assigned,
         Self::ReplyFailed,
@@ -93,6 +100,8 @@ impl Notice {
         Self::Digest,
         Self::ArticlesToReview,
         Self::AllDataRequested,
+        Self::UpdateWaiting,
+        Self::SecurityUpdateWaiting,
     ];
 
     /// Annonces d'une demande (P1-T10c, P2-T31, P2-T12a) : seul l'agent qu'elles visent les lit, et seulement tant que son compte est
@@ -137,6 +146,7 @@ impl Notice {
             Self::BotLoadRefused => "bot_load_refused",
             Self::BotRulesChanged => "bot_rules_changed",
             Self::AllowedLinksChanged => "allowed_links_changed",
+            Self::RoleRightsChanged => "role_rights_changed",
             Self::Mentioned => "conversation_mentioned",
             Self::Assigned => "conversation_assigned",
             Self::ReplyFailed => "conversation_reply_failed",
@@ -144,6 +154,8 @@ impl Notice {
             Self::Digest => "conversation_digest",
             Self::ArticlesToReview => "kb_review_due",
             Self::AllDataRequested => "data_export_requested",
+            Self::UpdateWaiting => "update_waiting",
+            Self::SecurityUpdateWaiting => "update_security_waiting",
         }
     }
 
@@ -175,6 +187,8 @@ pub enum Link {
     BotRules,
     /// Les liens permis (`/admin/links`).
     AllowedLinks,
+    /// Les mises à jour, dans les réglages (`/admin/updates`).
+    Updates,
 }
 
 impl Notice {
@@ -189,6 +203,7 @@ impl Notice {
             (Self::ArticlesToReview, _) => Link::HelpCenter,
             (Self::BotRulesChanged, _) => Link::BotRules,
             (Self::AllowedLinksChanged, _) => Link::AllowedLinks,
+            (Self::UpdateWaiting | Self::SecurityUpdateWaiting, _) => Link::Updates,
             (Self::AccountDisabled, Reader::Concerned) => Link::None,
             (
                 Self::Login
@@ -206,6 +221,7 @@ impl Notice {
                 | Self::BotResumed
                 | Self::BotRestored
                 | Self::BotLoadRefused
+                | Self::RoleRightsChanged
                 | Self::AllDataRequested,
                 _,
             )
@@ -340,6 +356,7 @@ mod tests {
         assert_eq!(Notice::BotStopped.link(Reader::Team), Link::Tool);
         assert_eq!(Notice::BotRulesChanged.link(Reader::Team), Link::BotRules);
         assert_eq!(Notice::AllowedLinksChanged.link(Reader::Team), Link::AllowedLinks);
+        assert_eq!(Notice::UpdateWaiting.link(Reader::Team), Link::Updates);
         assert_eq!(Notice::BotLoadRefused.link(Reader::Concerned), Link::Tool);
     }
 

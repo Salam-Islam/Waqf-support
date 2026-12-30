@@ -1,0 +1,48 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("merge-title") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/c/{{ number }}">{{ tr.msg("history-back") }} <bdi dir="ltr">{{ number }}</bdi></a></p>
+<h1>{{ tr.msg("merge-title") }}</h1>
+<p>{{ tr.msg("merge-intro") }}</p>
+</div>
+</header>
+{%- if let Some(key) = error %}
+<p role="alert" class="form-error" tabindex="-1" autofocus>{{ tr.msg(key) }}</p>
+{%- endif %}
+<form class="tag-form" hx-post="/c/{{ number }}/merge" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<label>{{ tr.msg("merge-field") }}
+<input name="with" required maxlength="{{ field_max }}" dir="ltr" autocomplete="off" spellcheck="false" value="{{ typed }}"></label>
+<p><button{% if !cards.is_empty() %} class="button-neutral"{% endif %}>{{ tr.msg("merge-find") }}</button></p>
+</form>
+{%- if let [kept, other] = cards.as_slice() %}
+<h2>{{ tr.msg("merge-compare") }}</h2>
+<div class="fiches-fusion">
+{%- for c in cards %}
+<section>
+<h3>{% if loop.first %}{{ tr.msg("merge-kept") }}{% else %}{{ tr.msg("merge-other") }}{% endif %}</h3>
+<dl class="facts">
+<dt>{{ tr.msg("erase-name") }}</dt><dd>{% if let Some(name) = c.name %}<bdi>{{ name }}</bdi>{% else %}{{ tr.msg("merge-no-name") }}{% endif %}</dd>
+<dt>{{ tr.msg("erase-addresses") }}</dt><dd>{% for address in c.addresses %}<bdi dir="ltr">{{ address }}</bdi>{% endfor %}</dd>
+<dt>{{ tr.msg("erase-requests") }}</dt><dd>{{ c.conversations }}</dd>
+{%- if let Some((last, subject)) = c.last %}
+<dt>{{ tr.msg("merge-last") }}</dt><dd><span><a href="/c/{{ last }}" dir="ltr">{{ last }}</a> · <bdi>{{ subject }}</bdi></span></dd>
+{%- endif %}
+</dl>
+</section>
+{%- endfor %}
+</div>
+<p>{{ tr.msg("merge-effect") }}</p>
+<p>{{ tr.msg("merge-warning") }}</p>
+<form hx-post="/c/{{ number }}/merge" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="with" value="{{ typed }}">
+<input type="hidden" name="kept" value="{{ kept.id }}">
+<input type="hidden" name="kept_count" value="{{ kept.addresses.len() }}">
+<input type="hidden" name="other" value="{{ other.id }}">
+<input type="hidden" name="other_count" value="{{ other.addresses.len() }}">
+<button>{{ tr.msg("merge-confirm") }}</button>
+</form>
+<p><a href="/c/{{ number }}">{{ tr.msg("merge-cancel") }}</a></p>
+{%- endif %}
+{% endblock %}

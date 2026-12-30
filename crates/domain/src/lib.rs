@@ -2,6 +2,7 @@
 
 pub mod ack;
 pub mod ai_run;
+pub mod antivirus;
 pub mod article;
 pub mod article_feedback;
 pub mod article_image;
@@ -64,6 +65,7 @@ pub mod retention;
 pub mod richtext;
 pub mod rights;
 pub mod role;
+pub mod role_rights;
 pub mod routing;
 pub mod script;
 pub mod search;
@@ -79,6 +81,7 @@ pub mod time_zone;
 pub mod timestamp;
 pub mod tool_name;
 pub mod tracking;
+pub mod updates;
 pub mod version;
 pub mod youtube;
 

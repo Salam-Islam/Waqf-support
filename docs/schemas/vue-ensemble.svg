@@ -108,7 +108,7 @@
   <text x="725.0" y="369" class="note" text-anchor="middle">états, droits, délais, limites</text>
   <text x="725.0" y="386" class="note" text-anchor="middle">sans réseau, ni base, ni horloge</text>
   <rect x="578" y="432" width="294" height="152" rx="8" class="zone2"/>
-  <text x="725.0" y="479" class="nom" text-anchor="middle">20 tâches de fond</text>
+  <text x="725.0" y="479" class="nom" text-anchor="middle">21 tâches de fond</text>
   <text x="725.0" y="496" class="note" text-anchor="middle">relève et traitement des emails</text>
   <text x="725.0" y="513" class="note" text-anchor="middle">file d'envoi, accusés, avis à l'équipe</text>
   <text x="725.0" y="530" class="note" text-anchor="middle">échéances, conservation, effacement</text>

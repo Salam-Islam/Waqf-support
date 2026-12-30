@@ -1,4 +1,4 @@
--- P2-T37c (SPEC AC-ADMIN-1-10, SECURITY §4bis) — Les liens permis dans les réponses et le bot se règlent à l'écran. Version 0 :
+-- P2-T37c (SPEC AC-ADMIN-1-11, SECURITY §4bis) — Les liens permis dans les réponses et le bot se règlent à l'écran. Version 0 :
 -- jamais enregistré, la configuration du serveur vaut encore. Entrées `hôte/début-de-chemin`, relues par `domain::response`.
 ALTER TABLE public.service_settings
   ADD COLUMN links_version bigint NOT NULL DEFAULT 0,

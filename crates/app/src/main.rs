@@ -9,6 +9,8 @@
 //! `app import-all --from <dossier> [chemin/config.toml]` remet un export complet dans une base neuve (P2-T13c) ;
 //! `app images-retry [chemin/config.toml]` remet en attente les images que le service `render`, en panne, n'a pas copiées ;
 //! `app migrate [--bootstrap <superutilisateur>] [chemin/config.toml]` joue les migrations (P0-T9b, ARCHITECTE §8).
+//! `app update-due [chemin/config.toml]` et `app update-seen none|<version> ordinary|security alone|by-hand [chemin/config.toml]`
+//! servent à la minuterie des mises à jour du serveur (P2-T52b) : est-ce l'heure, et que faire de la version trouvée.
 //! Ce fichier ne contient jamais de secret (ARCHITECTURE §10) :
 //! les secrets viennent d'un fichier d'identifiants systemd (`$CREDENTIALS_DIRECTORY/<nom>`), sinon (développement) de la
 //! variable `WAQF_<NOM>`.
@@ -29,6 +31,7 @@ use domain::proof_of_work::Difficulty;
 use domain::retention::{RetentionMode, RetentionPolicy};
 use domain::service_settings::ServiceSettings;
 use domain::sla::AutoClose;
+use domain::updates::{Content, Install, Release, Step, Waiting as Update};
 use domain::{ContactId, ConversationPrefix, EmailAddress, Locale, Timestamp, limits};
 use jobs::heartbeat::{Beat, Heartbeats};
 use jobs::pass_log::Task;
@@ -79,6 +82,10 @@ struct Config {
     /// sans copie (aucun aperçu), rien n'est jamais affiché en original.
     #[serde(default)]
     render_dir: Option<PathBuf>,
+    /// Socket Unix de l'antivirus (P1-T7c2), option de la pile (`compose.antivirus.yaml`) : sans lui, l'original d'une pièce
+    /// jointe reste fermé. Exige `blob_dir`.
+    #[serde(default)]
+    clamd_socket: Option<PathBuf>,
     /// Envoi des réponses des agents (P1-T9b) : absent, l'écran décide (P2-T37b), éteint au départ. `true` : allumé au départ ;
     /// exige `$CREDENTIALS_DIRECTORY` et le secret `reply_key`. `false` : verrou, l'écran ne peut pas l'allumer.
     #[serde(default)]
@@ -414,6 +421,15 @@ fn reply_cancel(config: &Config) -> Result<domain::reply::CancelWindow> {
     })
 }
 
+/// Socket de l'antivirus : chemin absolu, avec un `blob_dir` (sans lui, aucun fichier à contrôler). Son absence au démarrage
+/// n'arrête rien : l'antivirus met une demi-minute à charger ses signatures.
+fn antivirus_socket(config: &Config) -> Result<Option<PathBuf>> {
+    let Some(socket) = &config.clamd_socket else { return Ok(None) };
+    anyhow::ensure!(socket.is_absolute(), "clamd_socket : chemin absolu attendu");
+    anyhow::ensure!(config.blob_dir.is_some(), "clamd_socket exige blob_dir : sans lui, aucun fichier n'est gardé");
+    Ok(Some(socket.clone()))
+}
+
 fn allowed_links(config: &Config) -> Result<domain::response::AllowedLinks> {
     let entries: Vec<&str> = config.allowed_links.iter().map(String::as_str).collect();
     domain::response::AllowedLinks::parse(&entries).context("allowed_links : `hôte/chemin`, 50 au plus")
@@ -505,6 +521,30 @@ async fn images_retry(config: &Config) -> Result<u64> {
     let count = store::attachments::retry_unanswered(&mut conn, now).await.context("reprise des images refusée")?;
     tracing::info!(count, "images remises en attente de copie");
     Ok(count)
+}
+
+/// La réponse à la minuterie des mises à jour, connexion comprise.
+async fn update_answer(config: &Config, command: &Command) -> Result<&'static str> {
+    let now = Timestamp::from_unix_micros(i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros())?)?;
+    let mut conn = PgConnection::connect_with(&database_options(config, "db_password")?)
+        .await
+        .context("connexion à la base impossible")?;
+    update_word(&mut conn, command, now).await
+}
+
+/// Ce que l'application répond (P2-T52b), en un mot. Dans le doute, une erreur : le script n'installe que sur « install ».
+async fn update_word(conn: &mut PgConnection, command: &Command, now: Timestamp) -> Result<&'static str> {
+    match command {
+        Command::UpdateDue => Ok(if store::service_settings::updates::due(conn, now).await? { "now" } else { "later" }),
+        Command::UpdateSeen(update) => {
+            let step = store::service_settings::updates::record(conn, *update, now).await?;
+            if let Some(update) = update {
+                tracing::info!(release = %update.release, ?step, "version plus récente trouvée");
+            }
+            Ok(if step == Step::Install { "install" } else { "wait" })
+        }
+        _ => anyhow::bail!("commande sans réponse pour la minuterie"),
+    }
 }
 
 /// Import d'un export complet (P2-T13c) dans la base neuve de ce serveur : les données en `migrator`, propriétaire des
@@ -963,11 +1003,12 @@ async fn send_acks(
     Exit::Stopped
 }
 
-/// Dossiers du traitement : contenus (`blob_dir`) et échange avec `render` (`render_dir`).
+/// Dossiers du traitement : contenus (`blob_dir`), échange avec `render` (`render_dir`), et socket de l'antivirus.
 #[derive(Clone)]
 struct Folders {
     blobs: Option<PathBuf>,
     render: Option<PathBuf>,
+    antivirus: Option<PathBuf>,
 }
 
 /// Traitement des emails stockés (P1-T5c) : analyse, classement, rattachement et enregistrement, jusqu'à l'arrêt.
@@ -981,7 +1022,7 @@ async fn process(
     erasure: Arc<jobs::erasure::Verdict>,
     mut pause: StopPause,
 ) -> Exit {
-    let Folders { blobs: blob_dir, render: render_dir } = folders;
+    let Folders { blobs: blob_dir, render: render_dir, antivirus } = folders;
     let Some(dir) = blob_dir else { return Exit::Disabled };
     let Ok(blobs) = store::blobs::FsBlobStore::open(&dir) else {
         // Sans le chemin : il ne doit pas fuiter dans les journaux.
@@ -1012,6 +1053,13 @@ async fn process(
             jobs::render::run(&pool, &blobs, dir, &web::SystemClock, render_pause).await;
         }
     };
+    // Antivirus (P1-T7c2) : seulement s'il est installé. Son propre battement.
+    let mut antivirus_pause = antivirus.as_ref().map(|_| pause.named("antivirus"));
+    let scanning = async {
+        if let (Some(socket), Some(antivirus_pause)) = (&antivirus, &mut antivirus_pause) {
+            jobs::antivirus::run(&pool, &blobs, socket, &web::SystemClock, antivirus_pause).await;
+        }
+    };
     // Durées de conservation (P2-T8b4) : ici, car la tâche `effacement` supprime les fichiers qu'elle met en file.
     let mut retention_pause = pause.named("retention");
     let flood = jobs::ack::FloodAlert::default();
@@ -1032,6 +1080,7 @@ async fn process(
         jobs::erasure::run(&pool, &blobs, &erasures, &web::SystemClock, &erasure, &mut erasure_pause),
         jobs::queue_check::run(&pool, &web::SystemClock, &mut check_pause),
         rendering,
+        scanning,
         jobs::retention::run(&pool, &live, &web::SystemClock, &mut retention_pause),
     );
     Exit::Stopped
@@ -1118,6 +1167,17 @@ async fn reconcile(
         imap_source(mailbox, secret)
     };
     jobs::reconcile::run(&pool, connect, &web::SystemClock, &verdict, &mut pause).await;
+    Exit::Stopped
+}
+
+/// Archivage des vieux emails de chaque boîte en service (P2-T16), jusqu'à l'arrêt. Secret relu à chaque passage.
+async fn archive_mail(pool: sqlx::PgPool, live: Live, credentials_dir: PathBuf, mut pause: StopPause) -> Exit {
+    let connect = |mailbox: &MailboxConfig| {
+        let secret = mail::SecretRef::check(mailbox.secret_ref.clone(), &credentials_dir)
+            .map_err(|_| domain::mailbox::SourceError::SecretUnavailable)?;
+        imap_source(mailbox, secret)
+    };
+    jobs::mail_archive::run(&pool, &live, connect, &web::SystemClock, &mut pause).await;
     Exit::Stopped
 }
 
@@ -1404,6 +1464,8 @@ const USAGE: &str = "usage : app [config.toml] | app bootstrap-admin --email <ad
                      | app articles-import --email <adresse> --from <dossier> [config.toml] \
                      | app responses-import --email <adresse> --from <dossier> [config.toml] \
                      | app images-retry [config.toml] \
+                     | app update-due [config.toml] \
+                     | app update-seen none|<version> ordinary|security alone|by-hand [config.toml] \
                      | app audit-check <ligne> <empreinte> [config.toml] \
                      | app bot-first-version --languages <fr,ar,…> --digest <empreinte relue> [config.toml]";
 
@@ -1424,6 +1486,9 @@ enum Command {
     MigrateBootstrap(String),
     AuditCheck(store::audit_anchor::Head),
     ImagesRetry,
+    UpdateDue,
+    /// `None` : aucune version plus récente.
+    UpdateSeen(Option<Update>),
     BotFirstVersion(Vec<Locale>, store::bot_review::ContentDigest),
 }
 
@@ -1493,6 +1558,25 @@ fn parse_args(args: &[String]) -> Result<(Command, PathBuf)> {
         }
         [command, rest @ ..] if command == "migrate" => (Command::Migrate, rest),
         [command, rest @ ..] if command == "images-retry" => (Command::ImagesRetry, rest),
+        [command, rest @ ..] if command == "update-due" => (Command::UpdateDue, rest),
+        [command, none, rest @ ..] if command == "update-seen" && none == "none" => (Command::UpdateSeen(None), rest),
+        [command, release, content, install, rest @ ..] if command == "update-seen" => {
+            let update = Update {
+                release: Release::parse(release)?,
+                content: match content.as_str() {
+                    "ordinary" => Content::Ordinary,
+                    "security" => Content::Security,
+                    _ => anyhow::bail!(USAGE),
+                },
+                install: match install.as_str() {
+                    "alone" => Install::Alone,
+                    "by-hand" => Install::ByHand,
+                    _ => anyhow::bail!(USAGE),
+                },
+            };
+            (Command::UpdateSeen(Some(update)), rest)
+        }
+        [command, ..] if command == "update-seen" => anyhow::bail!(USAGE),
         [command, rest @ ..] if command == "audit-check" => match rest {
             [seq, hash, rest @ ..] => {
                 let head = store::audit_anchor::Head::parse(seq, hash).context("ligne ou empreinte mal formée")?;
@@ -1715,6 +1799,12 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
                 .context("résultat non affiché")?;
             return Ok(ExitCode::SUCCESS);
         }
+        Command::UpdateDue | Command::UpdateSeen(_) => {
+            logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
+            writeln!(std::io::stdout(), "{}", update_answer(&config, &command).await?)
+                .context("réponse non affichée")?;
+            return Ok(ExitCode::SUCCESS);
+        }
         Command::AuditCheck(head) => {
             logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
             let (code, line) = audit_check_report(audit_check(&config, &head).await?, head.seq);
@@ -1776,6 +1866,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         ..ServiceSettings::default()
     })
     .with_ground(mail_ground(&config, credentials_dir().as_deref())?);
+    let antivirus = antivirus_socket(&config)?;
     let help = help_center(&config)?;
     let (contact_form, form_ground) = (contact_form(&config)?, Some(form_ground(&config)?));
     let bot = bot_source(&config)?;
@@ -1899,9 +1990,12 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     // relevée non plus) ; il ne fait que lire la boîte.
     let reconciled = Arc::new(jobs::reconcile::Verdict::default());
     if let Some(dir) = credentials_dir() {
-        let (pool, verdict) = (jobs_pool.clone(), reconciled.clone());
-        let start = move |pause| reconcile(pool.clone(), dir.clone(), verdict.clone(), pause);
+        let (pool, secrets, verdict) = (jobs_pool.clone(), dir.clone(), reconciled.clone());
+        let start = move |pause| reconcile(pool.clone(), secrets.clone(), verdict.clone(), pause);
         tasks.push(("rapprochement", spawn_supervised("rapprochement", start, pause.clone())));
+        let (pool, live) = (jobs_pool.clone(), live.clone());
+        let start = move |pause| archive_mail(pool.clone(), live.clone(), dir.clone(), pause);
+        tasks.push(("archivage", spawn_supervised("archivage", start, pause.clone())));
     }
     {
         let (pool, live) = (jobs_pool.clone(), live.clone());
@@ -1927,7 +2021,8 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         tasks.push(("temps_reel", spawn_supervised("temps_reel", start, pause.clone())));
     }
     {
-        let folders = Folders { blobs: config.blob_dir.clone(), render: config.render_dir.clone() };
+        let folders =
+            Folders { blobs: config.blob_dir.clone(), render: config.render_dir.clone(), antivirus: antivirus.clone() };
         let prefix = settings.conversation_prefix.clone();
         let (erasure, live) = (erasure.clone(), live.clone());
         let start = move |pause| {
@@ -1979,6 +2074,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         bot_second,
         copies,
         ai: config.ai.is_some().then_some(jobs::ai_drafts::left_out),
+        antivirus: if antivirus.is_some() { web::Installed::Yes } else { web::Installed::No },
         version: running_version(&std::env::var("WAQF_VERSION").unwrap_or_default()),
     };
     let app = web::router_with_tasks(settings, pool, clock, Arc::new(health), shared, options)?;
@@ -2017,6 +2113,7 @@ mod tests {
     };
     use domain::retention::{RetentionMode, RetentionPolicy};
     use domain::sla::AutoClose;
+    use domain::updates::{Content, Install, Release, Waiting as Update};
     use tracing::Level;
 
     /// Journal d'essai : tout ce que `tracing` écrit va dans un tampon partagé.
@@ -2179,6 +2276,21 @@ mod tests {
             !log_filter(Level::ERROR).would_enable("webauthn_rs_core", &Level::WARN),
             "jamais plus bavard que log_level"
         );
+    }
+
+    /// P1-T7c2 : l'antivirus est une option. Absent de la configuration de la pile ; un chemin relatif, ou sans dossier des
+    /// contenus, refuse le démarrage.
+    #[test]
+    fn ac_p1_t7_antivirus_socket_from_config() -> anyhow::Result<()> {
+        let stack = include_str!("../../../deploy/stack/config.toml");
+        assert_eq!(super::antivirus_socket(&parse_config(stack)?.0)?, None);
+        let set = format!("{stack}\nclamd_socket = \"/run/waqf-clamd/clamd.sock\"\n");
+        assert_eq!(super::antivirus_socket(&parse_config(&set)?.0)?, Some("/run/waqf-clamd/clamd.sock".into()));
+        let relative = format!("{stack}\nclamd_socket = \"clamd.sock\"\n");
+        assert!(super::antivirus_socket(&parse_config(&relative)?.0).is_err());
+        let blobless = set.replace("blob_dir =", "# blob_dir =");
+        assert!(super::antivirus_socket(&parse_config(&blobless)?.0).is_err());
+        Ok(())
     }
 
     /// P1-T12c1 : liens permis des réponses lus dans la configuration ; absents, aucun ; une entrée invalide refuse le
@@ -3043,6 +3155,60 @@ mod tests {
         assert_eq!(args(&["images-retry"])?, (Command::ImagesRetry, "config.toml".into()));
         assert_eq!(args(&["images-retry", "/etc/x.toml"])?, (Command::ImagesRetry, "/etc/x.toml".into()));
         assert!(args(&["images-retry", "--force"]).is_err());
+        Ok(())
+    }
+
+    /// P2-T52b : les deux commandes de la minuterie ; un mot inconnu n'est jamais pris pour « rien à installer ».
+    #[test]
+    fn ac_p2_t52_update_commands() -> anyhow::Result<()> {
+        let args = |list: &[&str]| parse_args(&list.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>());
+        let seen = |release, content, install| -> anyhow::Result<Command> {
+            Ok(Command::UpdateSeen(Some(Update { release: Release::parse(release)?, content, install })))
+        };
+        assert_eq!(args(&["update-due", "/etc/x.toml"])?, (Command::UpdateDue, "/etc/x.toml".into()));
+        assert_eq!(args(&["update-seen", "none", "/etc/x.toml"])?, (Command::UpdateSeen(None), "/etc/x.toml".into()));
+        let flaw = args(&["update-seen", "1.2.3", "security", "alone", "/etc/x.toml"])?;
+        assert_eq!(flaw, (seen("1.2.3", Content::Security, Install::Alone)?, "/etc/x.toml".into()));
+        let plain = args(&["update-seen", "1.2.3", "ordinary", "by-hand"])?;
+        assert_eq!(plain, (seen("1.2.3", Content::Ordinary, Install::ByHand)?, "config.toml".into()));
+        for wrong in [
+            &["update-seen"][..],
+            &["update-seen", "1.2.3"],
+            &["update-seen", "1.2.3", "security"],
+            &["update-seen", "1.2", "security", "alone"],
+            &["update-seen", "1.2.3", "alone", "security"],
+            &["update-seen", "1.2.3", "security", "yes"],
+            &["update-due", "a.toml", "b.toml"],
+        ] {
+            assert!(args(wrong).is_err(), "{wrong:?}");
+        }
+        Ok(())
+    }
+
+    /// P2-T52b : un mot par question ; une base injoignable est une erreur, jamais une permission d'installer.
+    #[tokio::test]
+    async fn ac_p2_t52_update_answers() -> anyhow::Result<()> {
+        let (pool, _db) = testkit::db::fresh().await.map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let mut conn = pool.acquire().await?;
+        // 15 janvier 2027, 8 h UTC ; au départ, l'heure choisie est 3 h.
+        let at = |hour: i64| domain::Timestamp::from_unix_micros(1_800_000_000_000_000 + (hour - 8) * 3_600_000_000);
+        for (hour, word) in [(3, "now"), (4, "later")] {
+            assert_eq!(super::update_word(&mut conn, &Command::UpdateDue, at(hour)?).await?, word);
+        }
+        let update = Update { release: Release::parse("1.2.3")?, content: Content::Security, install: Install::Alone };
+        let found = Command::UpdateSeen(Some(update));
+        assert_eq!(super::update_word(&mut conn, &found, at(3)?).await?, "wait", "prévenir seulement");
+        sqlx::query("UPDATE service_settings SET updates_mode = 'security'").execute(&pool).await?;
+        assert_eq!(super::update_word(&mut conn, &found, at(3)?).await?, "install");
+        assert_eq!(super::update_word(&mut conn, &Command::UpdateSeen(None), at(3)?).await?, "wait");
+        assert!(super::update_word(&mut conn, &Command::ImagesRetry, at(3)?).await.is_err());
+
+        let (mut config, _, _, _) = parse_config(include_str!("../../../deploy/stack/config.toml"))?;
+        config.database_url = sqlx::ConnectOptions::to_url_lossy(&*pool.connect_options()).to_string();
+        assert_eq!(super::update_answer(&config, &found).await?, "install");
+        let closed = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
+        config.database_url = format!("postgres://app_rw@{closed}/waqf?sslmode=disable");
+        assert!(super::update_answer(&config, &found).await.is_err());
         Ok(())
     }
 

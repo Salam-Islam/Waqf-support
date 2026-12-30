@@ -3,6 +3,7 @@
 pub mod access_purge;
 pub mod ack;
 pub mod ai_drafts;
+pub mod antivirus;
 pub mod article_images;
 pub mod attachments;
 pub mod audit_anchor;
@@ -13,6 +14,7 @@ pub mod full_export;
 pub mod health;
 pub mod heartbeat;
 pub mod macro_actions;
+pub mod mail_archive;
 pub mod notices;
 pub mod outbox;
 pub mod pass_log;

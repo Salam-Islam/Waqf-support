@@ -12,7 +12,7 @@ mod seeded_rng;
 mod send_worker;
 
 pub use fake_clock::FakeClock;
-pub use principal::{active_principal, active_principal_with};
+pub use principal::{active_principal, active_principal_with, principal_with_table};
 pub use reception::reception_capability;
 pub use seeded_rng::SeededRng;
 pub use send_worker::send_worker_capability;

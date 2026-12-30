@@ -184,6 +184,11 @@ fn ac_p2_t10_reconcile_limits() {
     assert_eq!(limits::RECONCILE_MAX_SPAN, std::time::Duration::from_hours(72));
     assert_eq!(limits::RECONCILE_FETCH_BATCH, 200);
     assert_eq!(limits::RECONCILE_PASS_BUDGET, std::time::Duration::from_mins(20));
+    // Archivage de la boîte (P2-T16).
+    assert_eq!(limits::MAILBOX_ARCHIVE_PERIOD, std::time::Duration::from_hours(1));
+    assert_eq!((limits::MAILBOX_ARCHIVE_BATCH, limits::MAILBOX_ARCHIVE_PASS_MAX), (100, 2_000));
+    assert_eq!(limits::MAILBOX_ARCHIVE_MIN_MONTHS, 3);
+    assert_eq!(limits::MAILBOX_ARCHIVE_BUDGET, std::time::Duration::from_mins(20));
     assert_eq!(limits::RECONCILE_OVERDUE, std::time::Duration::from_hours(26));
     assert!(limits::RECONCILE_OVERDUE > limits::RECONCILE_PERIOD, "le retard laisse passer une période");
     assert!(limits::RECONCILE_OVERLAP > limits::RECONCILE_UNPROCESSED_GRACE, "la marge couvre la grâce");
@@ -555,6 +560,13 @@ fn ac_p1_t23_letters_budget_is_two_mebibytes() {
     assert_eq!(limits::CONVERSATION_LETTERS_MAX_KIB, 2_048);
 }
 
+/// P2-T52b : numéros de version, et vérification quotidienne des mises à jour (un jour manqué, plus deux heures).
+#[test]
+fn ac_p2_t52_update_limits() {
+    assert_eq!(limits::RELEASE_PART_MAX_DIGITS, 6);
+    assert_eq!(limits::UPDATE_CHECK_LATE_AFTER.as_secs(), 180_000);
+}
+
 /// P4-T3a : reprise des articles d'un ancien outil.
 #[test]
 fn ac_p4_t3_import_limits() {
@@ -566,4 +578,26 @@ fn ac_p4_t3_import_limits() {
 #[test]
 fn ac_p2_t37_links_form_limit() {
     assert_eq!((limits::RESPONSE_ALLOWED_LINKS_MAX, limits::LINKS_FORM_MAX_BYTES), (50, 65_536));
+}
+
+/// P1-T7c2 : bornes du contrôle antivirus.
+#[test]
+fn ac_p1_t7_antivirus_limits() {
+    assert_eq!((limits::ANTIVIRUS_BATCH_MAX, limits::ANTIVIRUS_MAX_ATTEMPTS), (20, 3));
+    assert_eq!(limits::ANTIVIRUS_CHUNK_BYTES, 65_536);
+    assert_eq!(limits::ANTIVIRUS_REPLY_MAX_BYTES, 4096);
+    assert_eq!(limits::ANTIVIRUS_SIGNATURES_MAX_AGE.as_secs(), 604_800); // 7 jours
+}
+
+/// P1-T16b : bornes d'une fusion de deux fiches contact, faite en une transaction.
+#[test]
+fn ac_p1_t16_merge_limits() {
+    assert_eq!((limits::CONTACT_MERGE_MAX_CONVERSATIONS, limits::CONTACT_MERGE_MAX_ADDRESSES), (1_000, 20));
+    assert_eq!(limits::CONTACT_MERGE_FIELD_MAX_CHARS, 254);
+}
+
+/// P1-T7b3 : la page d'un PDF a moins de temps qu'une image.
+#[test]
+fn ac_p1_t7_pdf_page_time_limit() {
+    assert_eq!((limits::RENDER_PDF_TIMEOUT.as_secs(), limits::RENDER_TIMEOUT.as_secs()), (10, 30));
 }

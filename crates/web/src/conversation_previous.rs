@@ -7,13 +7,14 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use domain::ConversationNumber;
+use domain::attachment::CopyExtent;
 use domain::authz::can_open_attachment;
 use domain::inbox::{neutralize_bidi, utc_day};
 use domain::richtext::{Block, Inline};
 use store::conversation::RepoError;
 use store::inbox::{self, AddressHistory};
 
-use super::{Days, Message, Opens};
+use super::{Days, Message, Opens, OriginalLink, Plugged};
 use crate::session::Signed;
 use crate::{AppState, i18n, no_store, render};
 
@@ -83,7 +84,7 @@ pub(crate) async fn exchange(
     };
     let mut days = Days { previous: None, today: utc_day(state.clock.now().as_unix_micros()) };
     let mut author = None;
-    let plugged = state.blobs.is_some();
+    let plugged = Plugged::of(&state);
     let messages = page.messages.into_iter().map(|row| {
         let (at_us, agent) = (row.at_us, row.author_agent_id.clone());
         let mut message = Message::of(row, &files.files, plugged);

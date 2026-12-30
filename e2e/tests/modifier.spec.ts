@@ -367,7 +367,7 @@ test("ac_p5_t7_caret_and_state_stay_true_e2e", async ({ page }) => {
   await expect(state(page)).toHaveText("Enregistré");
   await expect(page.locator("iframe[name=apercu]")).toHaveAttribute("src", /lang=ar(&block=\d+)?$/);
   // Le droit de modifier est retiré : on le dit, et la saisie reste.
-  sql(`UPDATE agents SET role = 'agent' WHERE id = '${agent}';`);
+  sql(`UPDATE agents SET role = 'viewer' WHERE id = '${agent}';`);
   try {
     await page.locator("#bloc-4").click();
     await field(page, 4, "text-fr").fill("Encore.");

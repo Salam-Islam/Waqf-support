@@ -359,6 +359,44 @@ async fn ac_p5_t3_unreadable_live_needs_second_person() -> R {
     Ok(())
 }
 
+/// P2-T39 : un agent peut recevoir « gérer l'équipe ». Des comptes qu'il a fait entrer, à toute profondeur, ne comptent ni pour lui ni
+/// entre eux, et il n'approuve pas pour eux. Un administrateur qui a invité tout le monde donne encore son accord.
+#[tokio::test]
+async fn ac_p2_t39_an_agent_and_its_guests_are_not_two_people() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    risky(&pool).await?;
+    approve(&pool, SECOND, reviewed(&pool).await?, NOW).await?;
+    let links = async |pairs: &[(&str, &str)]| -> R {
+        run(&pool, "DELETE FROM agent_sponsors").await?;
+        for (guest, host) in pairs {
+            run(&pool, &format!("INSERT INTO agent_sponsors (agent_id, sponsor_id) VALUES ('{guest}', '{host}')"))
+                .await?;
+        }
+        Ok(())
+    };
+    for pairs in [
+        // Invité de son invité ; hôte du demandeur ; même hôte ; une boucle ne tourne pas sans fin.
+        &[(SECOND, THIRD), (THIRD, KB)][..],
+        &[(KB, SECOND)],
+        &[(KB, THIRD), (SECOND, THIRD)],
+        &[(KB, THIRD), (THIRD, KB), (SECOND, THIRD)],
+    ] {
+        links(pairs).await?;
+        assert_eq!(publish(&pool, 10, SecondPersonPolicy::Risky).await?, NEEDED, "{pairs:?}");
+    }
+    for host in ["admin", "owner"] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        setup(&pool).await?;
+        risky(&pool).await?;
+        approve(&pool, SECOND, reviewed(&pool).await?, NOW).await?;
+        run(&pool, &format!("UPDATE agents SET role = '{host}' WHERE id = '{THIRD}'")).await?;
+        run(&pool, &format!("INSERT INTO agent_sponsors VALUES ('{KB}', '{THIRD}'), ('{SECOND}', '{THIRD}')")).await?;
+        assert_eq!(publish(&pool, 10, SecondPersonPolicy::Risky).await?, Ok(2), "{host}");
+    }
+    Ok(())
+}
+
 /// L'écran Équipe garde qui a monté qui, une seule fois ; la personne montée ne peut plus approuver pour lui.
 #[tokio::test]
 async fn ac_p5_t3_sponsor_recorded() -> R {

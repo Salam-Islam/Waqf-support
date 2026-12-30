@@ -15,7 +15,7 @@ connaît encore les quatre rôles `admin`, `agent`, `kb_editor`, `viewer` et six
 « agent avec D10, D11, D13 et D14 ».
 
 **Un rôle, plus des droits en plus.** Chaque personne a **un seul rôle** parmi quatre, emboîtés : chacun peut tout ce que peut le précédent.
-Un agent de support peut recevoir jusqu'à **huit droits en plus**. Il n'existe ni rôle sur mesure, ni droit retiré à un rôle, ni double rôle :
+Un agent de support peut recevoir jusqu'à **huit droits en plus**. Il n'existe ni rôle sur mesure, ni double rôle, ni droit retiré à une seule personne :
 si une personne ne doit pas tout pouvoir, elle reçoit le rôle du dessous et les droits en plus qu'il lui faut. Partout où une règle dit
 « administrateur », un propriétaire compte aussi.
 
@@ -26,8 +26,11 @@ si une personne ne doit pas tout pouvoir, elle reçoit le rôle du dessous et le
 | Administrateur | `admin` | Les responsables du support | Contenus publics (bot, centre d'aide), macros partagées, étiquettes, réponse groupée, équipe des agents et des observateurs, réglages courants, journal, données d'une personne |
 | Propriétaire | `owner` (nouveau) | Deux ou trois personnes de confiance (« administrateur global ») | Nomme et retire les administrateurs, réglages sensibles, sortie complète des données ; nommé seulement par une commande du serveur |
 
-**Liste fermée de 24 droits**, écrite dans le code. Un droit est **calculé** à partir du rôle et des droits en plus, jamais copié sur la
-personne. « Clé » : la clé d'accès est redemandée au moment du geste (§1, SECURITY §3). « En plus » : le droit peut être coché sur un agent.
+**Liste fermée de 24 droits**, écrite dans le code. Un droit est **calculé** à partir du rôle, du tableau réglé par le propriétaire et des
+droits en plus, jamais copié sur la personne. « Clé » : la clé d'accès est redemandée au moment du geste (§1, SECURITY §3). « En plus » : le droit peut être coché sur un agent.
+
+**Réglable (P2-T39, F-RBAC-6)** : pour D3, D5, D6, D10 à D14, D16 à D18, D22 à D24, les colonnes « Agent » et « Admin. » donnent les **valeurs
+de départ** (choix du propriétaire du 30 déc. 2026) ; le propriétaire les change pour son organisation. Les autres lignes ne bougent jamais.
 
 | N° | Droit | Actions comprises | Observateur | Agent | Admin. | Propr. | En plus |
 |---|---|---|---|---|---|---|---|
@@ -38,15 +41,15 @@ personne. « Clé » : la clé d'accès est redemandée au moment du geste (§1,
 | D4 | Macros personnelles | Utiliser les macros, créer et modifier les siennes | non | oui | oui | oui | |
 | D8 | Suivre le bot | Changements en attente, historique, signaler une réponse, exporter les chiffres masqués | non | oui | oui | oui | |
 | D9 | Arrêter le bot | Arrêt d'urgence du bot ou d'un parcours, sans clé | non | oui | oui | oui | |
-| D5 | Macros partagées | Créer, modifier, retirer les macros de l'équipe | non | non | oui | oui | oui |
-| D6 | Catalogue des étiquettes | Créer, renommer, fusionner, archiver une étiquette | non | non | oui | oui | oui |
+| D5 | Macros partagées | Créer, modifier, retirer les macros de l'équipe | non | oui | oui | oui | oui |
+| D6 | Catalogue des étiquettes | Créer, renommer, fusionner, archiver une étiquette | non | oui | oui | oui | oui |
 | D24 | Réponse groupée | Même réponse à toutes les conversations liées à un bulletin (F-BULLETIN-3) | non | non | oui | oui | oui |
-| D10 | Modifier le bot | Modifier un texte, traduire, modifier la structure, annuler un changement, écarter un signalement, envoyer une image dans la bibliothèque commune avec le centre d'aide et revoir celles qui y sont, créer, renommer ou archiver une liste sans demande | non | non | oui | oui | oui |
+| D10 | Modifier le bot | Modifier un texte, traduire, modifier la structure, annuler un changement, écarter un signalement, envoyer une image dans la bibliothèque commune avec le centre d'aide et revoir celles qui y sont, créer, renommer ou archiver une liste sans demande | non | oui | oui | oui | oui |
 | D11 | Mettre en ligne le bot | Mettre en ligne, corriger en ligne, retirer un sujet, revenir à une version, approuver la mise en ligne d'un autre | non | non | clé | clé | oui, exige D10 ; date de fin possible |
 | D12 | Relancer le bot | Relancer après un arrêt, après lecture de ce qui a changé | non | non | clé | clé | oui ; date de fin possible |
-| D13 | Modifier le centre d'aide | Créer et modifier articles et bulletins, traduire, proposer à la relecture | non | non | oui | oui | oui |
+| D13 | Modifier le centre d'aide | Créer et modifier articles et bulletins, traduire, proposer à la relecture | non | oui | oui | oui | oui |
 | D14 | Publier le centre d'aide | Publier, dépublier, archiver un article ou un bulletin ; corriger un bulletin en ligne | non | non | oui | oui | oui, exige D13 |
-| D23 | Réception des emails | Sortir une demande des indésirables, page des emails non traités | non | non | oui | oui | |
+| D23 | Réception des emails | Sortir une demande des indésirables, page des emails non traités | non | oui | oui | oui | |
 | D3 | Données d'une personne | Exporter ou effacer un contact (RGPD, F-CONTACT-4) | non | non | clé | clé | |
 | D22 | Administrer le bot | Importer, exporter, caviarder une version | non | non | clé | clé | |
 | D16 | Gérer l'équipe | Inviter un agent ou un observateur, changer son rôle entre ces deux-là, donner ou retirer ses droits en plus, désactiver ou réactiver son compte, fermer ses sessions | non | non | clé | clé | |
@@ -60,7 +63,7 @@ Hors de cette liste, exprès : **son propre compte** (clés d'accès, codes de s
 (machine, dépôt, nom de domaine, secrets, qui ne se règlent pas dans l'application).
 
 **Droits en plus.** Huit droits se cochent sur un **agent** seulement : D10, D11, D12, D13, D14, D5, D6, D24. L'observateur reste en lecture
-seule ; l'administrateur les a déjà. Deux raccourcis de l'écran cochent d'un coup : **Responsable du bot** (D10 et D11) et **Rédacteur du
+seule ; l'administrateur les a déjà, sauf tableau réglé autrement. Deux raccourcis de l'écran cochent d'un coup : **Responsable du bot** (D10 et D11) et **Rédacteur du
 centre d'aide** (D13 et D14) ; seuls les droits cochés sont enregistrés. Pour D11 et D12, celui qui coche choisit une durée de 1 à 90 jours
 ou sans fin ; à la date de fin, le droit tombe seul. Un droit en plus ne se donne pas en cascade et n'exempte ni du délai de sécurité s'il est coché (AC-ADMIN-1-3)
 ni de l'accord d'une deuxième personne (BOT §10, §12).
@@ -81,7 +84,8 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
   - **AC-RBAC-3-1** : après retrait ou à la date de fin, le geste suivant est refusé, même avec une session ouverte avant ; une durée hors de
     1 à 90 jours, ou une date de fin sur un autre droit, est refusée.
 - **F-RBAC-4** : **on ne donne que ce qu'on a.** Personne ne change son propre rôle ni ses propres droits (G8). Un administrateur gère les
-  agents et les observateurs ; il ne nomme, ne modifie ni ne désactive un administrateur ou un propriétaire (G10). Seul un propriétaire gère les
+  agents et les observateurs ; il ne nomme, ne modifie ni ne désactive un administrateur ou un propriétaire (G10). Un agent à qui le tableau donne D16 a
+  les mêmes limites, et ne donne en plus qu'un droit que **son rôle** a (jamais un droit reçu en plus) ; il ne devient pas administrateur : G11 ne change pas. Seul un propriétaire gère les
   administrateurs (D19). Un propriétaire n'est nommé ou retiré que par une **commande lancée sur le serveur**, écrite au journal et annoncée par
   email aux autres propriétaires ; elle refuse de retirer le dernier propriétaire actif (G9). Aucune invitation ne crée un propriétaire, sauf celle du premier compte (sans créateur, tant qu'aucun compte n'existe : `app bootstrap-admin`).
   - **AC-RBAC-4-1** : une personne qui change son propre rôle ou ses propres droits reçoit 403 et rien n'est écrit.
@@ -103,10 +107,21 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
   - **AC-RBAC-5-3** : après un arrêt pour « compte à risque », un agent qui a D12 ne peut pas relancer ; un administrateur le peut.
   - **AC-RBAC-5-4** : la page « Équipe » liste chaque compte actif avec son rôle, ses droits en plus et leur date de fin ; avec un seul
     propriétaire actif, l'avertissement de G13 s'affiche aux administrateurs et aux propriétaires.
-- **F-RBAC-6** (prévu, attend l'accord du propriétaire : ADR 0020 l'avait reporté, ADR 0028) : le propriétaire règle ce que l'agent et l'administrateur peuvent faire, dans les limites du socle : le
-  propriétaire garde tous les droits, un droit à clé garde sa clé, F-RBAC-4 et F-RBAC-5 restent vrais. Sans réglage, le tableau ci-dessus.
-  - **AC-RBAC-6-1** (P2-T39) : pour chaque tableau enregistré, un droit est accordé exactement à qui il est coché ; aucun tableau n'ôte un droit
+- **F-RBAC-6** (P2-T39, accord du propriétaire du 30 déc. 2026, ADR 0020 et 0028) : le propriétaire règle, dans un tableau, ce que l'agent et
+  l'administrateur peuvent faire parmi les 14 droits réglables ; le reste est le socle : le propriétaire garde tous les droits, un droit à clé
+  garde sa clé, F-RBAC-4 et F-RBAC-5 restent vrais. L'administrateur a toujours au moins ce que l'agent a ; D11 exige D10, D14 exige D13.
+  - **AC-RBAC-6-1** : pour chaque tableau enregistré, un droit est accordé exactement à qui il est coché ; aucun tableau n'ôte un droit
     au propriétaire, ne donne à un autre un droit réservé au propriétaire (D19 à D21), ni ne dispense de la clé.
+  - **AC-RBAC-6-2** : un changement exige la clé d'accès du propriétaire, vaut dès la requête suivante de chacun, et écrit dans la même transaction une ligne
+    d'audit par rôle touché et un email à chaque administrateur et propriétaire actifs.
+  - **AC-RBAC-6-3** : aucune attente par défaut. Si le propriétaire en coche une (1 à 168 heures), un droit ajouté, et l'attente raccourcie ou
+    décochée, attendent la durée en vigueur ; un droit retiré n'attend jamais. Une base restaurée abandonne un ajout qui attendait.
+  - **AC-RBAC-6-4** : un droit décoché ferme aussi ce qui était commencé : le geste d'équipe en cours est refusé, le lien d'invitation de qui n'a plus D16
+    n'est plus acceptable. Un compte bloqué après un changement (G6) ne donne aucun droit par le tableau ; il peut en retirer. Un agent et les comptes
+    qu'il a fait entrer, à toute profondeur, ne comptent pas comme deux personnes pour l'accord du bot.
+  - **AC-RBAC-6-5** : seul un propriétaire ouvre `/admin/role-rights`. Il voit le tableau, qui gagne et qui perd quoi, ce qui attend et comment
+    l'abandonner, et peut remettre comme avant ; une saisie impossible revient telle quelle et nomme le droit qui manque. Seul dans l'outil, il lit
+    qu'il n'a rien à régler. La page d'une personne dit les droits que son rôle donne déjà et ne propose pas ceux que l'auteur ne peut pas donner.
 - Bot : tout `agent` PEUT arrêter le bot en urgence (D9) ; la relance (D12), l'import, l'export et le caviardage (D22) suivent le tableau. La
   table complète des gestes est dans BOT §10.
 - Reportés exprès (R7, à revoir après l'essai avec les deux pilotes) : rôles sur mesure, conversations réservées à une équipe ou à l'assigné,
@@ -257,7 +272,7 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
 
 - **F-CONTACT-1** : fiche : nom (facultatif), emails (un ou plusieurs, avec statut vérifié ou en échec), langue, mosquée liée (identifiant externe, facultatif), notes.
 - **F-CONTACT-2** : historique de toutes ses conversations.
-- **F-CONTACT-3** : fusion de deux contacts (avec audit).
+- **F-CONTACT-3** : fusion de deux contacts (avec audit), depuis une demande (D2). L'agent désigne l'autre fiche par une adresse ou un numéro de demande, compare les deux, puis confirme. La fiche de la demande ouverte est gardée ; elle reçoit les adresses, les demandes et ce qui lui manque. Chaque demande garde l'adresse où l'on répondait. Définitif. Une fiche sans adresse à elle (formulaire du site jamais confirmé, email que DMARC contredit) ne se fusionne pas.
 - **F-CONTACT-4** : **effacement RGPD** : un admin efface le contact. Les données personnelles et les pièces jointes sont purgées, les conversations sont anonymisées, les statistiques sont conservées. L'opération est journalisée sans données personnelles.
 - **F-CONTACT-5** : **export RGPD** (droit d'accès) au format JSON + emails `.eml`, en un clic, par un admin.
 - **AC-CONTACT-1** : après effacement, une recherche de l'email ou du nom ne renvoie rien (y compris dans `kb`, `ai_runs` et les fichiers).
@@ -463,7 +478,8 @@ entières, jamais le jour en cours.
   - **AC-ADMIN-1-7** (P2-T40a) : le fuseau de l'organisation se choisit dans « Organisation » (D17), parmi ceux que la base connaît, UTC sans réglage, avec les mêmes garanties que AC-ADMIN-1-1, sauf que le journal dit le changement sans la valeur, comme pour le nom de l'outil. Les semaines et la charge des « Chiffres de l'équipe », à l'écran et dans l'export, le suivent tout de suite, changement d'heure compris ; l'écran et les exports par semaine, par agent et de la charge le nomment. Un fuseau que la base ne connaît plus vaut UTC. Les chiffres du bot restent en UTC : ils sont comptés par jour UTC, sans l'heure.
   - **AC-ADMIN-1-8** (P2-T40b) : la durée de garde du contenu d'une pièce reçue (30 à 3 650 jours après la réception, ou jamais ; 90 sans réglage), de l'email laissé avec une idée du bot et d'une idée traitée (1 à 120 mois ; 24 et 36), d'un signalement traité du bot et d'un avis sur un article (30 à 3 650 jours ; 366 et 180) se règlent avec la clôture et les autres durées (D20), avec les mêmes garanties que AC-ADMIN-1-1 et AC-ADMIN-1-2. Une nouvelle durée vaut pour les pièces déjà reçues comme pour les suivantes ; ce qui est déjà supprimé ne revient pas. La politique de confidentialité dit la durée réglée.
   - **AC-ADMIN-1-9** (P2-T41, ADR 0014 §2) : les langues proposées au public et à l'équipe se choisissent dans « Organisation » (D17) parmi celles de l'outil (français, arabe, anglais), une au moins, avec une langue par défaut qui en fait partie ; toutes, et le français par défaut, sans réglage. Mêmes garanties que AC-ADMIN-1-1, sauf que le journal dit le changement sans la valeur. Une langue qui n'est pas proposée n'est ni montrée ni choisie : pages publiques, bouton du site, connexion, outil, emails de l'outil à l'équipe. Une page suit la langue choisie dans le profil, sinon le navigateur, sinon la langue par défaut. Avec une seule langue, le profil ne propose plus de choix. Le contenu garde ses langues : articles, bulletins, réponses types, réponse et accusé dans la langue de la demande, parcours du bot ; la politique de confidentialité reste lisible à une adresse déjà donnée.
-  - **AC-ADMIN-1-10** (P2-T37c, SECURITY §4bis) : la page « Sites autorisés » (D17 pour lire, propriétaire avec sa clé pour changer, D20) règle les sites que les réponses types et le bot peuvent citer : 50 au plus, « hôte » ou « hôte/début de chemin », en https. Une ligne refusée est citée et la saisie reste affichée. Avant d'enregistrer, une page montre les sites ajoutés et retirés, le nombre de réponses types qui citent un site absent de la liste, et si le bot en ligne s'arrêtera. Le changement vaut tout de suite, sans redémarrer ; il laisse une ligne au journal (nombres seulement) et prévient par email chaque administrateur et propriétaire. Un site retiré que cite le bot en ligne arrête le bot, avec une alerte ; une réponse type déjà écrite n'est pas modifiée. Jamais enregistrée, la liste suit la configuration du serveur, et ne la suit plus ensuite. Une page périmée est refusée ; si le délai de sécurité est coché, un compte bloqué ne change rien.
+  - **AC-ADMIN-1-10** (P2-T16) : un email de la réception traité par l'outil est rangé dans le dossier d'archives de la même boîte mail 24 mois après son arrivée ; l'âge se règle avec les autres durées (D20 : 3 à 120 mois, ou jamais), avec les mêmes garanties que AC-ADMIN-1-1 et AC-ADMIN-1-2. Aucun email n'est supprimé. Un email en attente, refusé ou en échec (tant que l'outil en garde la copie brute), une boîte en marche parallèle et le dossier des indésirables ne bougent pas ; un serveur qui ne sait pas déplacer garde sa réception telle quelle. La page dit que le nombre d'emails concernés n'est connu qu'au passage.
+  - **AC-ADMIN-1-11** (P2-T37c, SECURITY §4bis) : la page « Sites autorisés » (D17 pour lire, propriétaire avec sa clé pour changer, D20) règle les sites que les réponses types et le bot peuvent citer : 50 au plus, « hôte » ou « hôte/début de chemin », en https. Une ligne refusée est citée et la saisie reste affichée. Avant d'enregistrer, une page montre les sites ajoutés et retirés, le nombre de réponses types qui citent un site absent de la liste, et si le bot en ligne s'arrêtera. Le changement vaut tout de suite, sans redémarrer ; il laisse une ligne au journal (nombres seulement) et prévient par email chaque administrateur et propriétaire. Un site retiré que cite le bot en ligne arrête le bot, avec une alerte ; une réponse type déjà écrite n'est pas modifiée. Jamais enregistrée, la liste suit la configuration du serveur, et ne la suit plus ensuite. Une page périmée est refusée ; si le délai de sécurité est coché, un compte bloqué ne change rien.
 - **F-ADMIN-3** (ADR 0028) : le nom de l'outil, son logo et sa couleur sont ceux de l'organisation. Sans réglage, « Waqf Support ».
   - **AC-ADMIN-3-1** (P2-T35) : le nom enregistré s'affiche dans les emails, les pages publiques, la connexion et l'outil, et « Waqf Support » n'y apparaît plus ; une réponse déjà en file garde son nom.
 - **F-ADMIN-4** (ADR 0028) : tous les réglages s'atteignent depuis une seule page, rangés par sujet, avec leur état. Des profils (seul, petite équipe, équipe avec contrôle) les remplissent d'un geste, après avoir montré ce qui change.
@@ -473,7 +489,9 @@ entières, jamais le jour en cours.
   - **AC-ADMIN-5-1** (P2-T38) : une boîte dont l'envoi a son identifiant et son secret envoie avec eux et reçoit avec les siens ; l'essai nomme ce qui échoue (connexion, mot de passe, dossier) sans rien envoyer à un contact.
 - **F-ADMIN-6** (ADR 0028) : une première mise en route guide le premier propriétaire. Les réglages, sans aucun secret, s'exportent et s'importent.
   - **AC-ADMIN-6-1** (P2-T42a) : tant que le guide n'est pas fermé, un propriétaire trouve « Mise en route » dans la navigation, avec le nombre d'étapes qui restent, à côté de la liste tant qu'aucune demande n'est ouverte, et en tête des pages de réglage (sur un téléphone ou une fenêtre basse, la navigation ne le montre pas : « Réglages » y mène en premier). Cinq étapes : nom, seul ou en équipe, langues, boîte et email d'essai, formulaire. Chacune dit ce qui est réglé aujourd'hui et ouvre la page de réglage normale. Elle est faite quand cette page l'a réglée (seul ou en équipe : quand un profil a été appliqué ; la boîte : quand une boîte en service a apporté un premier email), se passe sans rien régler et se reprend. Le propriétaire ferme le guide quand il veut ; il le retrouve dans « Réglages ». Un outil qui a déjà des demandes n'est pas guidé d'office. Personne d'autre ne voit le guide.
-  - **AC-ADMIN-6-2** (P2-T42b) : la page « Fichier des réglages » donne à un administrateur (D17) un fichier JSON des réglages : nom de l'outil, langues, fuseau, association, signature, répartition, délais, rappels, pauses, revue du bot, conservation, durée des connexions. Il ne contient aucun secret, aucune demande, ni ce qui dépend du serveur ou demande un geste à part : site public, envoi, boîtes, IA, protections du bot ; la page le dit. Un propriétaire (D20) reprend un tel fichier : la page montre chaque réglage qui change, avant et après, ce que les nouvelles durées emporteraient et si la politique de confidentialité sera mise en ligne, puis demande sa clé, une par fichier choisi. Tout est repris ou rien, au journal comme depuis chaque page ; un réglage changé entre-temps refuse la reprise. Un réglage absent du fichier garde sa valeur, et l'association n'est jamais retirée. Un fichier d'une autre sorte, plus récent, trop gros ou avec une valeur hors des bornes est refusé en entier, avec le réglage en cause, sans répéter ce qu'il contient.
+  - **AC-ADMIN-6-2** (P2-T42b) : la page « Fichier des réglages » donne à un administrateur (D17) un fichier JSON des réglages : nom de l'outil, langues, fuseau, association, signature, répartition, délais, rappels, pauses, revue du bot, conservation, durée des connexions. Il ne contient aucun secret, aucune demande, ni ce qui dépend du serveur ou demande un geste à part : site public, envoi, boîtes, IA, protections du bot, mises à jour ; la page le dit. Un propriétaire (D20) reprend un tel fichier : la page montre chaque réglage qui change, avant et après, ce que les nouvelles durées emporteraient et si la politique de confidentialité sera mise en ligne, puis demande sa clé, une par fichier choisi. Tout est repris ou rien, au journal comme depuis chaque page ; un réglage changé entre-temps refuse la reprise. Un réglage absent du fichier garde sa valeur, et l'association n'est jamais retirée. Un fichier d'une autre sorte, plus récent, trop gros ou avec une valeur hors des bornes est refusé en entier, avec le réglage en cause, sans répéter ce qu'il contient.
+- **F-ADMIN-7** (ADR 0014 et 0028) : l'outil dit quand une version plus récente existe, et l'installe seul si le propriétaire l'a choisi.
+  - **AC-ADMIN-7-1** (P2-T52b) : la page « Mises à jour » montre la version en service, celle qui attend, si elle corrige une faille ou demande un geste, et la dernière vérification du serveur. Un propriétaire choisit, avec sa clé (D20) : prévenir seulement (sans réglage), installer les correctifs de sécurité, installer toutes les versions, ou garder la version actuelle ; et l'heure, au fuseau de l'organisation. Chaque propriétaire actif reçoit au plus un email par version (un de plus si elle est ensuite reconnue comme correctif de sécurité), retiré de la file s'il n'est plus vrai avant de partir, jamais pour ce qui s'installe seul ; version gardée : seulement si une faille est corrigée. Une version qui demande un geste, ou dont on ne peut pas revenir, ne s'installe jamais seule.
 - **F-ADMIN-2** : **journal d'audit** consultable et exportable, chaîné par hachage et exporté chaque jour vers un stockage immuable (Object Lock).
 - **F-GDPR-1** : durées de rétention appliquées par un job au moins quotidien (valeurs par défaut dans SECURITY.md §7).
 - **F-GDPR-2** : registre des traitements (tenu par l'association, hors de l'outil) et politique de confidentialité publiée. L'association saisit ses informations dans l'application (nom, adresse, contact, hébergeur, messagerie, sauvegardes) ; l'outil fournit le texte en FR, AR et EN, avec les durées en vigueur. Rien n'est en ligne tant que tout n'est pas rempli.

@@ -40,6 +40,10 @@ struct ExtraChoice {
     until: Option<String>,
     /// D11 et D12 seulement : une durée peut être donnée (F-RBAC-3).
     may_expire: bool,
+    /// Son rôle le donne déjà (P2-T39).
+    by_role: bool,
+    /// L'auteur ne l'a pas par son rôle : il peut le retirer, pas le donner.
+    blocked: bool,
 }
 
 #[derive(Template)]
@@ -74,7 +78,7 @@ async fn manageable(
 ) -> Result<Option<(String, Role, AccountState)>, sqlx::Error> {
     let mut conn = state.pool.acquire().await?;
     let Some((role, account)) = agents::account(&mut conn, target).await? else { return Ok(None) };
-    if may_change(cap.agent(), cap.role(), &TeamChange::Account { target, role }).is_err() {
+    if may_change(cap.agent(), cap.access(), &TeamChange::Account { target, role }).is_err() {
         return Ok(None);
     }
     Ok(agents::display_name(&mut conn, target).await?.map(|name| (name, role, account)))
@@ -96,12 +100,14 @@ pub(crate) async fn page(
     };
     let roles = [Role::Viewer, Role::Agent, Role::Admin, Role::Owner]
         .into_iter()
-        .filter(|to| may_change(cap.agent(), cap.role(), &TeamChange::SetRole { target, from: role, to: *to }).is_ok())
+        .filter(|to| {
+            may_change(cap.agent(), cap.access(), &TeamChange::SetRole { target, from: role, to: *to }).is_ok()
+        })
         .map(|to| RoleChoice { value: to.as_str(), key: role_key(to) })
         .collect();
     let disabled = account == AccountState::Disabled;
     let extras = if role == Role::Agent && !disabled {
-        match extra_choices(&state, target).await {
+        match extra_choices(&state, &cap, target).await {
             Ok(extras) => extras,
             Err(error) => return internal(&error),
         }
@@ -129,11 +135,12 @@ pub(crate) async fn page(
 }
 
 /// Les huit droits en plus, cochés s'ils sont actifs maintenant.
-async fn extra_choices(state: &AppState, target: AgentId) -> Result<Vec<ExtraChoice>, RepoError> {
+async fn extra_choices(state: &AppState, cap: &CanManageTeam, target: AgentId) -> Result<Vec<ExtraChoice>, RepoError> {
     let now = state.clock.now();
     let mut conn = state.pool.acquire().await?;
     let grants = agents::grants(&mut conn, target).await?;
     let active = active_extras(&grants, now);
+    let table = store::role_rights::in_force(&mut conn, now).await?;
     Ok(Extra::ALL
         .into_iter()
         .map(|extra| ExtraChoice {
@@ -146,6 +153,8 @@ async fn extra_choices(state: &AppState, target: AgentId) -> Result<Vec<ExtraCho
                 .and_then(|g| g.ends_at())
                 .map(day),
             may_expire: extra.may_expire(),
+            by_role: table.agent_has(extra.right()),
+            blocked: !cap.access().may_give(extra) && !active.contains(extra),
         })
         .collect())
 }
@@ -238,7 +247,7 @@ pub(crate) async fn authorized(
         let Ok(cap) = can_manage_team(&principal) else { return Ok(Err(Refusal::NotFound)) };
         let Some(token) = presented(headers, ReauthPurpose::ManageTeam) else { return Ok(Err(Refusal::Reauth)) };
         let mut tx = state.pool.begin().await?;
-        if let Err(error) = team::hold(&mut tx, &cap, target.unwrap_or(cap.agent())).await {
+        if let Err(error) = team::hold(&mut tx, &cap, target.unwrap_or(cap.agent()), state.clock.now()).await {
             return Ok(Err(Refusal::Team(error)));
         }
         if !sessions::consume_reauth(&mut tx, &hash, principal.agent(), &token, now).await? {

@@ -3,6 +3,7 @@
 //! Liste fermée : seuls les formats reconnus ici pourront être montrés à un agent. Tout le reste est mis en
 //! quarantaine, quel que soit le nom ou le type déclaré par l'expéditeur.
 
+use crate::antivirus::Antivirus;
 use crate::limits;
 
 /// Type reconnu par la signature du contenu.
@@ -35,7 +36,24 @@ pub enum FileClass {
 const HEIC_BRANDS: [&[u8]; 5] = [b"heic", b"heix", b"hevc", b"mif1", b"msf1"];
 const MP4_BRANDS: [&[u8]; 9] = [b"isom", b"iso2", b"mp41", b"mp42", b"avc1", b"M4V ", b"3gp4", b"3gp5", b"mmp4"];
 
+/// Ce que montre la copie reconstruite d'une pièce : tout le fichier, ou la première page d'un PDF (P1-T7b3), à dire à l'écran.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyExtent {
+    Whole,
+    FirstPage,
+}
+
+impl CopyExtent {
+    /// `mime` : le type enregistré, lu dans le contenu.
+    pub fn of(mime: &str) -> Self {
+        if mime == FileKind::Pdf.mime() { CopyExtent::FirstPage } else { CopyExtent::Whole }
+    }
+}
+
 impl FileKind {
+    /// Types dont `render` sait tirer une copie : les images, et la première page d'un PDF.
+    pub const RENDERED: [FileKind; 5] = [FileKind::Jpeg, FileKind::Png, FileKind::Gif, FileKind::Webp, FileKind::Pdf];
+
     /// Lit au plus `ATTACHMENT_SNIFF_BYTES` octets, au tout début du contenu (un PDF précédé d'autre chose est refusé).
     pub fn sniff(content: &[u8]) -> FileKind {
         let head = content.get(..limits::ATTACHMENT_SNIFF_BYTES).unwrap_or(content);
@@ -233,6 +251,8 @@ pub enum Shown {
     Waiting,
     /// Refusée, infectée ou illisible : jamais montrée.
     Unreadable,
+    /// Refusée par l'antivirus (P1-T7c2) : ni copie ni original.
+    Blocked,
     /// Contenu supprimé (reçu ou envoyé : durée réglée, P2-T40b et P2-T8b4) : le nom et la taille restent.
     Expired,
     /// Fichier que nous avons joint à une réponse partie (P1-T7d3) : nom et taille seulement, ni aperçu ni lien (aucun
@@ -255,9 +275,12 @@ pub enum Retention {
 }
 
 /// État affiché : la fin de la garde l'emporte, puis le refus ; une copie n'est montrée que si l'analyse l'a dite saine.
-pub fn shown(scan: Scan, copy: Rendered, retention: Retention) -> Shown {
+pub fn shown(scan: Scan, antivirus: Antivirus, copy: Rendered, retention: Retention) -> Shown {
     if retention == Retention::Ended {
         return Shown::Expired;
+    }
+    if antivirus == Antivirus::Infected {
+        return Shown::Blocked;
     }
     match scan {
         Scan::Clean if copy == Rendered::Yes => Shown::Visible,

@@ -476,7 +476,73 @@ fn ac_p1_t7_render_image_answers_without_network() -> TestResult {
     }
     assert!(target.exists(), "render n'a pas répondu : {}", docker(&["logs", &name]).unwrap_or_default());
     assert_eq!(std::fs::read_to_string(&target)?, "unsupported");
+    // P1-T7b3 : une vraie page de PDF, avec les bibliothèques de l'image.
+    std::fs::write(dir.join("h2.req"), include_bytes!("../../render/tests/fixtures/arabe.pdf"))?;
+    let page = dir.join("h2.png");
+    for _ in 0..HEALTH_ATTEMPTS {
+        if page.exists() {
+            break;
+        }
+        sleep(Duration::from_millis(200));
+    }
+    assert!(std::fs::read(&page)?.starts_with(b"\x89PNG"), "première page du PDF dessinée");
     let state = docker(&["inspect", "--format", "{{.State.Running}} {{.HostConfig.NetworkMode}}", &name])?;
     assert_eq!(state, "true none", "le service tourne, sans réseau");
+    Ok(())
+}
+
+/// Demande un avis au vrai `clamd`, par son socket, comme `jobs::antivirus` : un fichier par argument, en hexadécimal.
+const ASK_CLAMD: &str = r#"
+use IO::Socket::UNIX;
+sub ask { my ($command, $content) = @_;
+  my $s = IO::Socket::UNIX->new(Peer => "/run/waqf-clamd/clamd.sock") or die "socket : $!";
+  print $s "z$command\0"; print $s pack("N/a*", $content) . pack("N", 0) if defined $content; $s->flush;
+  local $/ = "\0"; my $said = <$s>; chomp $said; print "$said\n"; }
+ask("VERSION"); ask("INSTREAM", pack("H*", $_)) for @ARGV;
+"#;
+
+/// P1-T7c2 : le vrai ClamAV, avec la vraie option de la pile et l'utilisateur de `app` : EICAR est refusé, même caché dans une
+/// archive derrière un en-tête PDF ; un fichier ordinaire est sain. Un autre utilisateur n'atteint pas le socket.
+#[test]
+fn ac_p1_t7_real_antivirus_refuses_eicar() -> TestResult {
+    let (dir, mut stack, _) = staging_stack()?;
+    stack.files.insert(1, concat!(env!("CARGO_MANIFEST_DIR"), "/../../deploy/stack/compose.antivirus.yaml").to_owned());
+    stack.ok(&["up", "--detach", "--no-deps", "--wait", "--wait-timeout", "240", "clamd"])?;
+    let volume = format!("{}_clamd_socket:/run/waqf-clamd", stack.project);
+    let ask = |user: &str, files: &[&str]| {
+        let mut args = vec!["run", "--rm", "--network", "none", "--user", user, "--volume", &volume];
+        args.extend(["--entrypoint", "perl", postgres_image()?, "-e", ASK_CLAMD]);
+        args.extend(files);
+        docker(&args)
+    };
+    let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    // Coupé en deux dans la source : ce fichier-ci ne doit pas déclencher d'antivirus.
+    let eicar = [r"X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-", "ANTIVIRUS-TEST-FILE!$H+H*"].concat();
+    // Une archive, au besoin derrière un en-tête PDF : la liste des formats y voit un PDF, l'antivirus lit l'archive.
+    let zip = |head: &str, content: &[u8]| -> Result<Vec<u8>, Box<dyn Error>> {
+        let (inside, archive) = (dir.0.join("dedans.com"), dir.0.join("a.pdf"));
+        std::fs::write(&inside, content)?;
+        let code = "import sys,zipfile; f=open(sys.argv[2],'wb'); f.write(sys.argv[3].encode()); zipfile.ZipFile(f,'a').write(sys.argv[1],'a.com')";
+        assert!(
+            Command::new("python3").args(["-I", "-c", code]).args([&inside, &archive]).arg(head).status()?.success()
+        );
+        Ok(std::fs::read(archive)?)
+    };
+    let hidden = zip("%PDF-1.4 %%EOF ", eicar.as_bytes())?;
+    // Contenu banal marqué chiffré (drapeau du format zip) : `clamd` ne peut pas le lire.
+    let mut locked = zip("", b"rien de dangereux")?;
+    for (mark, flag) in [(b"PK\x03\x04", 6), (b"PK\x01\x02", 8)] {
+        let at = locked.windows(4).position(|w| w == mark).ok_or("zip")?;
+        *locked.get_mut(at + flag).ok_or("zip")? |= 1;
+    }
+    let said = ask("65532:65532", &[&hex(eicar.as_bytes()), &hex(&hidden), &hex(&locked), &hex(b"%PDF-1.4\n%%EOF\n")])?;
+    let lines: Vec<&str> = said.lines().collect();
+    let [version, plain, hidden, locked, clean] = lines.as_slice() else { return Err(said.into()) };
+    assert!(domain::antivirus::signatures_date(version).is_some(), "{version}");
+    use domain::antivirus::{Verdict, verdict};
+    assert_eq!((verdict(plain), verdict(hidden)), (Some(Verdict::Infected), Some(Verdict::Infected)), "{said}");
+    assert!(verdict(locked).is_none() && locked.contains("Encrypted"), "{said}");
+    assert_eq!(verdict(clean), Some(Verdict::Clean), "{said}");
+    assert!(ask("1234:1234", &[]).is_err(), "un autre utilisateur atteint le socket");
     Ok(())
 }

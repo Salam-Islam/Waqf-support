@@ -135,6 +135,36 @@ async fn ac_p0_t8b_disabled_agent_loses_sessions() -> R<()> {
     Ok(())
 }
 
+/// P2-T39 : le tableau des droits est relu à chaque requête ; une session déjà ouverte gagne et perd un droit aussitôt.
+#[tokio::test]
+async fn ac_p2_t39_open_session_follows_the_table() -> R<()> {
+    use domain::rights::Right;
+    let (pool, _db) = testkit::db::shipped().await?;
+    let id = agent(&pool, "a@example.org").await?;
+    let mut conn = app_rw(&pool).await?;
+    let now = at(NOW)?;
+    let hash = open(&mut conn, 1, id, now).await?;
+    let mut may = async |when: Timestamp| -> R<[bool; 2]> {
+        let found = authn::authenticate_for(&mut conn, &hash, when, Activity::Agent).await?.ok_or("session")?;
+        Ok([found.allows(Right::EditBot), found.allows(Right::AuditLog)])
+    };
+    assert_eq!(may(now).await?, [true, false], "valeurs de départ");
+    sqlx::query("UPDATE role_rights SET agent_rights = '{audit_log}'").execute(&pool).await?;
+    assert_eq!(may(now).await?, [false, true]);
+    sqlx::query(
+        "UPDATE role_rights SET next_agent_rights = '{}', next_admin_rights = '{}', next_at = to_timestamp($1 / 1e6)",
+    )
+    .bind(NOW + 1_000_000)
+    .execute(&pool)
+    .await?;
+    assert_eq!(may(now).await?, [false, true]);
+    assert_eq!(may(at(NOW + 1_000_000)?).await?, [false, false]);
+    // Sans tableau lisible, personne n'entre.
+    sqlx::query("DELETE FROM role_rights").execute(&pool).await?;
+    assert!(may(now).await.is_err());
+    Ok(())
+}
+
 #[tokio::test]
 async fn ac_p0_t8b_sessions_per_agent_bounded() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;

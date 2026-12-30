@@ -78,6 +78,15 @@ pub const RECONCILE_PASS_BUDGET: Duration = Duration::from_mins(20);
 /// Rapprochement : une boîte activée sans rapport abouti depuis cette durée (une période et deux passages de marge)
 /// est en retard : alerte `rapprochement_en_retard`.
 pub const RECONCILE_OVERDUE: Duration = Duration::from_hours(26);
+/// Archivage des vieux emails de la boîte (P2-T16) : pause entre deux passages.
+pub const MAILBOX_ARCHIVE_PERIOD: Duration = Duration::from_hours(1);
+/// Archivage : âge minimal réglable, en mois : l'équipe retrouve toujours les emails récents dans la réception.
+pub const MAILBOX_ARCHIVE_MIN_MONTHS: u32 = 3;
+/// Archivage : emails déplacés par commande, et au plus par boîte et par passage (la suite au passage suivant).
+pub const MAILBOX_ARCHIVE_BATCH: usize = 100;
+pub const MAILBOX_ARCHIVE_PASS_MAX: usize = 2_000;
+/// Archivage : au-delà de ce temps, un passage ne commence plus ni boîte ni lot.
+pub const MAILBOX_ARCHIVE_BUDGET: Duration = Duration::from_mins(20);
 /// Brouillon d'une réponse (P1-T12f) : oublié 30 jours après son dernier enregistrement.
 pub const DRAFT_KEEP: Duration = Duration::from_hours(720);
 /// Brouillons oubliés par passage de purge, au plus (la suite au passage suivant).
@@ -271,6 +280,8 @@ pub const RENDER_MAX_ALLOC_BYTES: u64 = 400 * 1024 * 1024;
 /// Service `render` (P1-T7b2) : durée maximale d'une image (au-delà, le processus s'arrête et redémarre : image
 /// illisible), identifiants du dossier d'échange (longueur) et fichiers examinés par passage.
 pub const RENDER_TIMEOUT: Duration = Duration::from_secs(30);
+/// Le même, pour la page d'un PDF : un document courant prend moins de 0,1 s, un fichier piégé retient la file des images.
+pub const RENDER_PDF_TIMEOUT: Duration = Duration::from_secs(10);
 pub const RENDER_ID_MAX_CHARS: usize = 64;
 pub const RENDER_EXCHANGE_MAX_ENTRIES: usize = 256;
 /// Entrées du dossier d'échange parcourues par passage (au plus `RENDER_EXCHANGE_MAX_ENTRIES` requêtes retenues).
@@ -294,6 +305,16 @@ pub const RENDER_ANSWER_MAX_BYTES: usize = 24 * MIB;
 pub const RENDER_THUMBNAIL_WIDTH: u32 = 320;
 pub const RENDER_THUMBNAIL_HEIGHT: u32 = 240;
 pub const RENDER_THUMBNAIL_MAX_BYTES: usize = 256 * KIB;
+/// Antivirus (P1-T7c2) : fichiers analysés par passage, pause entre deux passages, essais avant de renoncer à un fichier,
+/// attente d'une réponse (le `MaxScanTime` de `clamd.conf`, 120 s, plus une marge), morceau envoyé, réponse lue au plus.
+pub const ANTIVIRUS_BATCH_MAX: u16 = 20;
+pub const ANTIVIRUS_JOB_INTERVAL: Duration = Duration::from_secs(30);
+pub const ANTIVIRUS_MAX_ATTEMPTS: i16 = 3;
+pub const ANTIVIRUS_DEADLINE: Duration = Duration::from_secs(150);
+pub const ANTIVIRUS_CHUNK_BYTES: usize = 64 * KIB;
+pub const ANTIVIRUS_REPLY_MAX_BYTES: usize = 4 * KIB;
+/// Au-delà de cet âge des signatures, plus aucun fichier n'est dit sain : leur mise à jour est en panne.
+pub const ANTIVIRUS_SIGNATURES_MAX_AGE: Duration = Duration::from_hours(7 * 24);
 pub const WIDGET_MAX_ATTACHMENTS: usize = 3;
 pub const WIDGET_MAX_ATTACHMENTS_BYTES: usize = 10 * MIB;
 pub const WIDGET_MAX_MESSAGE_CHARS: usize = 5000;
@@ -728,6 +749,11 @@ pub const TAG_CATALOGUE_MAX: usize = 500;
 pub const TAG_DESCRIPTION_MAX_CHARS: usize = 300;
 /// Fusion d'étiquettes (P2-T26a) : demandes touchées au plus par la transaction ; au-delà la fusion est refusée.
 pub const TAG_MERGE_MAX_CONVERSATIONS: u32 = 5000;
+/// Fusion de deux fiches contact (P1-T16b) : demandes et adresses des deux fiches réunies ; au-delà la fusion est refusée.
+pub const CONTACT_MERGE_MAX_CONVERSATIONS: u32 = 1000;
+pub const CONTACT_MERGE_MAX_ADDRESSES: usize = 20;
+/// Ce que l'agent tape pour désigner l'autre fiche : une adresse (254 octets) ou un numéro.
+pub const CONTACT_MERGE_FIELD_MAX_CHARS: usize = 254;
 /// Propositions d'étiquettes en attente (P2-T26b) : au plus par agent, et en tout.
 pub const TAG_PROPOSALS_PER_AGENT: usize = 5;
 pub const TAG_PROPOSALS_MAX: usize = 100;
@@ -1196,6 +1222,10 @@ pub const DIGEST_BATCH_MAX: u16 = 50;
 pub const QUIET_HOURS_MAX: Duration = Duration::from_hours(16);
 /// Nom de fuseau horaire (`America/Argentina/ComodRivadavia` en fait 32) ; même borne en base.
 pub const TIME_ZONE_MAX_BYTES: usize = 64;
+/// Chiffres de chaque partie d'un numéro de version (`domain::updates`), comme `deploy/version.sh` ; même borne en base.
+pub const RELEASE_PART_MAX_DIGITS: usize = 6;
+/// Une vérification des mises à jour a lieu chaque jour : plus ancienne, l'écran dit que la minuterie du serveur s'est arrêtée (P2-T52b).
+pub const UPDATE_CHECK_LATE_AFTER: Duration = Duration::from_hours(50);
 /// Rappel de relecture des articles (P4-T5, F-KB-3) : tant qu'il en reste à relire (délai réglé,
 /// `service_settings::Reminders`), chaque administrateur est prévenu au plus une fois par période de 30 jours.
 pub const KB_REVIEW_REMINDER_EVERY: Duration = Duration::from_hours(30 * 24);

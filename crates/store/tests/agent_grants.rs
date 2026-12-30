@@ -47,9 +47,13 @@ async fn ac_p5_t14_grants_read_back() -> R<()> {
     assert_eq!(names, [Extra::EditBot, Extra::PublishBot]);
     let end = Timestamp::from_unix_micros(1_796_169_600_000_000)?; // 2026-12-02T00:00:00Z
     assert_eq!(grants.get(1).and_then(|g| g.ends_at()), Some(end));
-    let before = Access::new(Role::Agent, active_extras(&grants, Timestamp::from_unix_micros(1_796_169_599_000_000)?))?;
+    let before = Access::new(
+        Role::Agent,
+        active_extras(&grants, Timestamp::from_unix_micros(1_796_169_599_000_000)?),
+        domain::role_rights::RoleRights::STARTING,
+    )?;
     assert!(before.allows(Right::PublishBot));
-    let after = Access::new(Role::Agent, active_extras(&grants, end))?;
+    let after = Access::new(Role::Agent, active_extras(&grants, end), domain::role_rights::RoleRights::STARTING)?;
     assert!(after.allows(Right::EditBot) && !after.allows(Right::PublishBot));
     assert!(agents::grants(&mut conn, AgentId::parse(ADMIN)?).await?.is_empty());
     Ok(())

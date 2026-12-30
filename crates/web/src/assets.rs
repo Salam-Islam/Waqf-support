@@ -49,7 +49,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-passkey.js",
-        integrity: "sha384-sMUzEpHd3RiM+r0JFPvhtYC30TXPgGvwhZk43Aki+KEBo/TTr+01xW+/lxebqu/K",
+        integrity: "sha384-kSbkgEwLyvh1h5Zrw8QDSjpKl8oRWDCfSlqUH+YIdLZ5iLgBA3tb/b9TkWoil1mg",
         body: include_bytes!("../static/waqf-passkey.js"),
     },
     Asset {
@@ -124,7 +124,7 @@ pub(crate) const HOME_SCRIPT: Asset = Asset {
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-4SRQ/IWlK2ajQL/vg1n9sipXdp8TJfiCkPHktjYP3HhZR4jAKM+hLzU4mxkBn55D",
+    integrity: "sha384-WXOx+2DOTj29Eo5udPLqkV8x9TKJPIf675HQ/vKYb/jZfADh1WorHIsST6cPh9mO",
     body: include_bytes!("../static/waqf.css"),
 };
 
@@ -156,6 +156,11 @@ pub(crate) const SITE_STYLESHEET: Asset = Asset {
     name: "waqf-site.css",
     integrity: "sha384-7tEgbJ+fET5Z7lZmKfQD5F5la9JvPNj9jPqNnnCgr+0IOQguUVf9HscJtcetrTdP",
     body: include_bytes!("../static/waqf-site.css"),
+};
+pub(crate) const RIGHTS_SCRIPT: Asset = Asset {
+    name: "waqf-droits.js",
+    integrity: "sha384-5VRPw8tZ9Tx/NmT8YGnXUnaZ0bpdNBUQvb7nM4OvI1YMkogtc4HU3E6HIcNSJ6Hk",
+    body: include_bytes!("../static/waqf-droits.js"),
 };
 pub(crate) const SITE_SCRIPT: Asset = Asset {
     name: "waqf-site.js",
@@ -225,6 +230,7 @@ fn file_of(file: &str) -> Response {
             &SHAPES_SCRIPT,
             &HOME_SCRIPT,
             &SITE_SCRIPT,
+            &RIGHTS_SCRIPT,
         ])
         .find(|asset| asset.name == file)
     {

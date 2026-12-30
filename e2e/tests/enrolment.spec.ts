@@ -5081,7 +5081,7 @@ test("ac_p1_t7_attachments_shown_e2e", async ({ browser }, info) => {
         SELECT m.id, sha256('original'), f.name, f.mime, f.size, f.scan::scan_status,
                CASE WHEN f.copy THEN decode('${hex}', 'hex') END, CASE WHEN f.copy THEN decode('${thumbnail}', 'hex') END, now() + f.keep, CASE WHEN f.keep < interval '0' THEN now() END
         FROM m, (VALUES ('ecran-salle.jpg', 'image/jpeg', 1843200, 'clean', true, interval '90 days'),
-                        ('horaires-ramadan.pdf', 'application/pdf', 245760, 'pending', false, interval '90 days'),
+                        ('horaires-ramadan.pdf', 'application/pdf', 245760, 'clean', true, interval '90 days'),
                         ('installer.bin', 'application/octet-stream', 52000, 'rejected', false, interval '90 days'),
                         ('ancienne-photo.png', 'image/png', 3500, 'clean', false, interval '-1 day')) f(name, mime, size, scan, copy, keep)`);
   const number = sql("SELECT number FROM conversations WHERE subject = 'Photo de l''écran de la salle' ORDER BY number DESC LIMIT 1");
@@ -5092,10 +5092,14 @@ test("ac_p1_t7_attachments_shown_e2e", async ({ browser }, info) => {
     await tab.goto(`/c/WS-${number}`);
     const list = tab.locator("ul.pj");
     await expect(list.locator("li")).toHaveCount(4);
-    const image = list.locator("img");
-    await expect(image).toHaveCount(1);
+    await expect(list.locator("img")).toHaveCount(2);
+    const image = list.locator("img").first();
     await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBe(120);
-    await expect(list.locator("a")).toHaveCount(1);
+    await expect(list.locator("a")).toHaveCount(2);
+    // P1-T7b3 : d'un PDF, la première page seulement, et l'écran le dit.
+    const first = language === "fr" ? "Première page seulement, peut-être incomplète" : "الصفحة الأولى فقط، وقد تكون ناقصة";
+    await expect(list.locator("li", { hasText: "horaires-ramadan.pdf" })).toContainText(first);
+    await expect(list.getByText(first)).toHaveCount(1);
     await expect(list).toContainText(language === "fr" ? "Pièce jointe expirée" : "انتهت صلاحية المرفق");
     const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
@@ -5103,7 +5107,7 @@ test("ac_p1_t7_attachments_shown_e2e", async ({ browser }, info) => {
     await tab.screenshot({ path: info.outputPath(`pieces-jointes-${language}-${colorScheme}.png`) });
     // Au clavier : le lien de l'aperçu se prend au Tab et s'ouvre dans un onglet, en image seule.
     const opened = context.waitForEvent("page");
-    await list.locator("a").focus();
+    await list.locator("a").first().focus();
     await tab.keyboard.press("Enter");
     const copy = await opened;
     await copy.waitForLoadState();
@@ -5112,6 +5116,51 @@ test("ac_p1_t7_attachments_shown_e2e", async ({ browser }, info) => {
     expect(errors).toEqual([]);
     await context.close();
   }
+});
+
+test("ac_p1_t7_original_download_e2e", async ({ browser }, info) => {
+  // P1-T7c2 : le fichier d'origine dit sain se télécharge au clavier, octet pour octet, sans quitter la demande ; les autres disent
+  // pourquoi ils restent fermés. Axe sans violation, FR clair et AR sombre. L'avis de l'antivirus est écrit ici : aucun `clamd`.
+  const pdf = Buffer.from("%PDF-1.4\n% attestation inventée\n%%EOF\n");
+  const hex = createHash("sha256").update(pdf).digest("hex");
+  const folder = path.join("/tmp/waqf_e2e-blobs/sha256", hex.slice(0, 2), hex.slice(2, 4));
+  fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(folder, hex), pdf, { mode: 0o600 });
+  const number = replyableConversation("Attestation à télécharger");
+  sql(`INSERT INTO attachments (message_id, blob_sha256, filename, sniffed_mime, size_bytes, scan, antivirus, expires_at)
+       SELECT m.id, decode('${hex}', 'hex'), f.name, f.mime, ${pdf.length}, f.scan::scan_status, f.antivirus::antivirus_status, now() + interval '90 days'
+       FROM messages m JOIN conversations c ON c.id = m.conversation_id,
+            (VALUES ('attestation.pdf', 'application/pdf', 'pending', 'clean'), ('attente.pdf', 'application/pdf', 'pending', 'pending'),
+                    ('erreur.pdf', 'application/pdf', 'pending', 'error'), ('piege.pdf', 'application/pdf', 'pending', 'infected'),
+                    ('installer.bin', 'application/octet-stream', 'rejected', 'pending')) f(name, mime, scan, antivirus)
+       WHERE c.number = ${number} AND m.kind = 'inbound'`);
+  for (const [language, colorScheme] of [["fr", "light"], ["ar", "dark"]] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width: 1440 });
+    const errors: string[] = [];
+    tab.on("console", (msg) => msg.type() === "error" && errors.push(msg.text()));
+    await tab.goto(`/c/WS-${number}`);
+    const list = tab.locator("ul.pj");
+    await expect(list.locator("li")).toHaveCount(5);
+    await expect(list.locator("a")).toHaveCount(1);
+    const texts = language === "fr"
+      ? ["Contrôle antivirus en cours", "Non contrôlée par l'antivirus", "Bloquée par l'antivirus"]
+      : ["فحص مكافح الفيروسات جارٍ", "تعذّر فحصه", "حظره مكافح الفيروسات"];
+    for (const text of texts) await expect(list).toContainText(text);
+    const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+    await list.scrollIntoViewIfNeeded();
+    await tab.screenshot({ path: info.outputPath(`original-${language}-${colorScheme}.png`) });
+    const download = tab.waitForEvent("download");
+    await list.locator("a").focus();
+    await tab.keyboard.press("Enter");
+    const file = await download;
+    expect(file.suggestedFilename()).toBe("attestation.pdf");
+    expect(fs.readFileSync(await file.path()).equals(pdf), "octet pour octet").toBe(true);
+    expect(tab.url()).toContain(`/c/WS-${number}`);
+    expect(errors).toEqual([]);
+    await context.close();
+  }
+  expect(sql(`SELECT count(*) FROM audit.audit_log WHERE action = 'attachment.downloaded'`)).toBe("2");
 });
 
 test("ac_p1_t7_reply_files_e2e", async ({ browser }, info) => {
@@ -6986,6 +7035,9 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
     await expect(last).toHaveValue(secs % 2 ? "336" : "");
     await expect(soon).toHaveValue(String(secs));
     await tab.locator('input[name="auto_close_hours"]').fill("720");
+    // P2-T16 : l'âge d'archivage, 24 mois au départ.
+    await expect(tab.locator('input[name="mailbox_archive_months"]')).toHaveValue("24");
+    await tab.locator('input[name="mailbox_archive_months"]').fill("12");
     await tab.locator('form[action="/admin/settings/lasting"] button').click();
     await expect(tab.getByRole("heading", { level: 1, name: w.confirm })).toBeVisible();
     await expect(tab.locator(".tags tbody tr").first().locator("td").nth(1)).toHaveText(w.hours);
@@ -7008,7 +7060,7 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
   sql("UPDATE agent_passkeys SET passkey_json = jsonb_set(passkey_json, '{cred,counter}', '0')");
   problems.length = 0;
   const asked = "/admin/settings/lasting?auto_close_hours=8760&raw_days=3650&sent_file_days="
-    + "&received_file_days=&bot_list_email_months=12&bot_list_settled_months=36&bot_report_days=366&article_feedback_days=90";
+    + "&received_file_days=&bot_list_email_months=12&bot_list_settled_months=36&bot_report_days=366&article_feedback_days=90&mailbox_archive_months=";
   await page.goto(asked);
   const save = page.locator("#settings-lasting button");
   await page.locator("#reauth button").click();
@@ -7024,7 +7076,7 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
   await expect(page.locator('input[name="raw_days"]')).toHaveValue("3650");
   await expect(page.locator('input[name="sent_file_days"]')).toHaveValue("");
   expect(sql("SELECT auto_close_hours, raw_days, sent_file_days, lasting_version FROM service_settings")).toBe("8760|3650|0|2");
-  expect(sql("SELECT received_file_days, bot_list_email_months, article_feedback_days FROM service_settings")).toBe("0|12|90");
+  expect(sql("SELECT received_file_days, bot_list_email_months, article_feedback_days, mailbox_archive_months FROM service_settings")).toBe("0|12|90|0");
   await page.goto("/admin/sessions/confirm?signed_in_idle_hours=8&signed_in_max_days=7");
   const shorten = page.locator("#settings-sessions button");
   await page.locator("#reauth button").click();
@@ -7036,8 +7088,100 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
   expect(problems.filter((text) => !/409 \(Conflict\)/.test(text))).toEqual([]);
 });
 
+test("ac_p2_t39_role_rights_e2e", async ({ browser }, info) => {
+  // P2-T39 (F-RBAC-6) : le tableau des droits au clavier, les cases liées, la vérification, puis la clé et « Remettre comme avant ».
+  // Français et arabe, clair et sombre, large et téléphone, axe sans violation.
+  const starting = "{shared_macros,tag_catalog,bot_edit,kb_edit,reception}";
+  const agents = () => sql("SELECT agent_rights FROM role_rights");
+  // La clé d'essai vient d'être ajoutée : le compte serait bloqué (G6), cas déjà couvert côté serveur.
+  sql("UPDATE agents SET security_changed_at = now() - interval '30 days' WHERE role = 'owner'");
+  const words = {
+    fr: { title: "Droits de chaque rôle", count: "Changements à vérifier :", needs: "« Écrire dans le centre d’aide » est coché aussi", added: "Ajouté", check: "Vérifier les changements" },
+    ar: { title: "صلاحيات كل دور", count: "تغييرات للمراجعة:", needs: "«الكتابة في مركز المساعدة»", added: "أُضيفت", check: "مراجعة التغييرات" },
+  } as const;
+  for (const [language, colorScheme, width] of [
+    ["fr", "light", 1280], ["ar", "dark", 1280], ["fr", "dark", 390], ["ar", "light", 390],
+  ] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    const w = words[language];
+    const name = `p2-t39-${language}-${colorScheme}-${width}`;
+    const errors: string[] = [];
+    tab.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) errors.push(msg.text()); });
+    tab.on("pageerror", (err) => errors.push(err.message));
+    const sound = async (screen: string) => {
+      await expect(tab.locator("html")).toHaveAttribute("dir", language === "ar" ? "rtl" : "ltr");
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} ${screen} : rien ne déborde`).toBe(true);
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${name} ${screen} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await tab.screenshot({ path: info.outputPath(`${name}-${screen}.png`), fullPage: true });
+    };
+    await tab.goto("/admin");
+    await tab.locator('#reglages-liste a[href="/admin/role-rights"]').press("Enter");
+    await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
+    const bar = tab.locator("#droits-barre");
+    const box = (role: string, right: string) => tab.locator(`input[name="${role}"][value="${right}"]`);
+    await expect(bar).toBeHidden();
+    await expect(tab.locator('input[name="hours"]')).toBeHidden();
+    await sound("page");
+    // Décocher « écrire » pour l'administrateur retire aussi « publier », et les deux à l'agent.
+    await box("admin", "kb_edit").focus();
+    await tab.keyboard.press("Space");
+    for (const [role, right] of [["admin", "kb_publish"], ["agent", "kb_edit"], ["agent", "kb_publish"]]) await expect(box(role, right)).not.toBeChecked();
+    await expect(tab.locator("#droits-compte")).toHaveText(`${w.count} 3`);
+    // Cocher « publier » pour l'agent coche tout ce qu'il faut : il ne reste qu'un changement.
+    await box("agent", "kb_publish").focus();
+    await tab.keyboard.press("Space");
+    for (const [role, right] of [["admin", "kb_edit"], ["admin", "kb_publish"], ["agent", "kb_edit"]]) await expect(box(role, right)).toBeChecked();
+    await expect(tab.locator("#droits-compte")).toHaveText(`${w.count} 1`);
+    await expect(tab.locator("#droits-note")).toContainText(w.needs);
+    // La même chose est dite au lecteur d'écran, hors de la barre qui vient d'apparaître.
+    await expect(tab.locator("#droits-annonce")).toContainText(w.needs);
+    await expect(tab.getByText(w.added, { exact: true }).filter({ visible: true })).toHaveCount(1);
+    await expect(bar).toBeInViewport({ ratio: 1 });
+    await tab.locator('input[name="wait"]').press("Space");
+    await tab.locator('input[name="hours"]').fill("24");
+    await expect(tab.locator("#droits-compte")).toHaveText(`${w.count} 2`);
+    await sound("coche");
+    await bar.getByRole("button").press("Enter");
+    await expect(tab.getByRole("heading", { level: 1, name: w.check })).toBeVisible();
+    await expect(tab.locator(".droits-revue li")).toHaveCount(1);
+    await expect(tab.locator("#settings-roles button")).toBeHidden();
+    await sound("verifier");
+    // Revenir en arrière garde la saisie et son compte.
+    await tab.goBack();
+    await expect(box("agent", "kb_publish")).toBeChecked();
+    await expect(tab.locator("#droits-compte")).toHaveText(`${w.count} 2`);
+    await bar.getByRole("link").press("Enter");
+    await expect(bar).toBeHidden();
+    await expect(box("agent", "kb_publish")).not.toBeChecked();
+    expect(errors, name).toEqual([]);
+    await context.close();
+  }
+  expect(agents()).toBe(starting);
+
+  // Avec la clé : enregistré tout de suite, puis remis comme avant.
+  sql("UPDATE agent_passkeys SET passkey_json = jsonb_set(passkey_json, '{cred,counter}', '0')");
+  problems.length = 0;
+  await page.goto("/admin/role-rights");
+  await page.locator('input[name="agent"][value="bulk_reply"]').press("Space");
+  await page.locator("#droits-barre button").press("Enter");
+  const save = page.locator("#settings-roles button");
+  await page.locator("#reauth button").press("Enter");
+  await expect(save).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: "Les droits sont enregistrés." })).toBeVisible();
+  expect(agents()).toBe("{shared_macros,tag_catalog,bot_edit,kb_edit,reception,bulk_reply}");
+  await page.getByRole("link", { name: "Remettre comme avant" }).press("Enter");
+  await page.locator("#reauth button").press("Enter");
+  await expect(save).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: "Les droits sont enregistrés." })).toBeVisible();
+  expect(agents()).toBe(starting);
+  expect(problems).toEqual([]);
+});
+
 test("ac_p2_t37_allowed_sites_e2e", async ({ browser }, info) => {
-  // P2-T37c (AC-ADMIN-1-10) : la liste des sites s'ouvre depuis les réglages, une ligne fausse est nommée sans perdre la saisie,
+  // P2-T37c (AC-ADMIN-1-11) : la liste des sites s'ouvre depuis les réglages, une ligne fausse est nommée sans perdre la saisie,
   // la page de confirmation dit ce qui change, la clé enregistre. Français et arabe, clair et sombre, large et téléphone, axe.
   sql("UPDATE agents SET role = 'owner' WHERE email = 'admin@example.org'");
   const words = {
@@ -7093,6 +7237,7 @@ test("ac_p2_t37_allowed_sites_e2e", async ({ browser }, info) => {
   expect(sql("SELECT links_version, array_to_string(allowed_links, ' ') FROM service_settings")).toBe("1|example.org/aide www.example.org/");
   expect(problems.filter((text) => !/422 \(Unprocessable/.test(text))).toEqual([]);
 });
+
 
 test("ac_p2_t36_one_settings_page_e2e", async ({ browser }, info) => {
   // P2-T36a (F-ADMIN-4) : la page unique « Réglages », trouvée et parcourue au clavier. La recherche filtre pendant la frappe, sans

@@ -8,6 +8,7 @@ use domain::pause::Pauses;
 use domain::reply::CancelWindow;
 use domain::retention::{RetentionMode, RetentionPolicy};
 use domain::rights::Extras;
+use domain::role_rights::RoleRights;
 use domain::service_settings::{Everyday, Field, Kept, Lasting, Reminders, ServiceSettings, SessionRule, SettingError};
 use domain::sla::{AutoClose, AutoDelays, SlaPolicy, SlaTargets};
 use domain::{AgentId, Role, Timestamp};
@@ -41,7 +42,7 @@ fn ac_p2_t8a_settings_keep_the_server_limits() {
 }
 
 /// Clôture, brut et fichiers envoyés ; les autres durées, celles sans réglage.
-fn lasting(first: [u32; 3]) -> [u32; 8] {
+fn lasting(first: [u32; 3]) -> [u32; 9] {
     let mut values = Lasting::FIELDS.map(|field| field.proposed);
     values[..3].copy_from_slice(&first);
     values
@@ -139,7 +140,7 @@ fn ac_p2_t8a_defaults_delete_nothing() {
     assert_eq!(settings.everyday().values(), [168, 10, 24, 72, 24, 72, 24, 72, 24, 72]);
     assert_eq!(settings.everyday().values(), Everyday::FIELDS.map(|f| f.proposed), "les valeurs conseillées");
     let proposed = Lasting::from_values(Lasting::FIELDS.map(|f| f.proposed)).unwrap();
-    assert_eq!(proposed.values(), [0, 90, 365, 90, 24, 36, 366, 180]);
+    assert_eq!(proposed.values(), [0, 90, 365, 90, 24, 36, 366, 180, 24]);
 }
 
 /// D17 : administrateur et propriétaire ; D20 (ce qui ferme ou supprime pour toujours) : propriétaire seulement.
@@ -147,7 +148,7 @@ fn ac_p2_t8a_defaults_delete_nothing() {
 fn ac_p2_t8a_who_changes_settings() -> R {
     let agent = AgentId::parse("00000000-0000-0000-0000-000000000001")?;
     for role in Role::ALL {
-        let p = Principal::new(agent, role, Extras::EMPTY, AccountState::Active)?;
+        let p = Principal::new(agent, role, (Extras::EMPTY, RoleRights::STARTING), AccountState::Active)?;
         let (day, lasting) = (can_change_settings(&p), can_change_sensitive_settings(&p));
         assert_eq!(day.is_ok(), matches!(role, Role::Admin | Role::Owner), "{role:?}");
         assert_eq!(lasting.is_ok(), role == Role::Owner, "{role:?}");
@@ -216,6 +217,21 @@ fn ac_p2_t40_bounds_and_default() {
     assert_eq!((never.articles_due(now), never.answers_due(now)), (None, None));
 }
 
+/// P2-T16 : sans rien enregistrer, un email de la boîte est rangé après deux ans pleins ; 0 : jamais.
+#[test]
+fn ac_p2_t16_archive_after_two_years_unless_never() -> R {
+    let field = Lasting::FIELDS.iter().find(|f| f.name == "mailbox_archive_months").ok_or("absent")?;
+    assert_eq!((field.min, field.max, field.never, field.proposed), (3, 120, true, 24));
+    let days = |kept: Kept| kept.mailbox_archive().map(|keep| keep.as_secs() / 86_400);
+    assert_eq!(days(Kept::default()), Some(731));
+    let mut values = Lasting::FIELDS.map(|field| field.proposed);
+    values[8] = 3;
+    assert_eq!(days(Lasting::from_values(values)?.kept()), Some(92));
+    values[8] = 0;
+    assert_eq!(days(Lasting::from_values(values)?.kept()), None);
+    Ok(())
+}
+
 /// P2-T40b : chaque durée a ses bornes, et sa valeur d'avant tant que rien n'est enregistré ; un mois n'efface jamais avant l'heure.
 #[test]
 fn ac_p2_t40_kept_bounds_and_default() -> R {
@@ -236,7 +252,7 @@ fn ac_p2_t40_kept_bounds_and_default() -> R {
         (kept.received_file_days(), email, settled, days(kept.report()), days(kept.feedback()))
     };
     assert_eq!(read(Kept::default()), (90, 731, 1_096, 366, 180), "les durées d'avant le réglage");
-    let set = Lasting::from_values([0, 0, 0, 30, 1, 12, 31, 32])?;
+    let set = Lasting::from_values([0, 0, 0, 30, 1, 12, 31, 32, 0])?;
     assert_eq!(read(set.kept()), (30, 31, 366, 31, 32));
     let settings = ServiceSettings::default().with_lasting(set)?;
     assert_eq!((settings.kept, settings.lasting()), (set.kept(), set));

@@ -55,7 +55,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 ## 3. Conventions
 - Nom des tests : `ac_<phase>_<tache>_<cas>` pour l'acceptation (`ac_p0_t5c_stale_version_rejected` : phase `p0`, tâche `t5c`, cas `stale_version_rejected` ; c'est le **seul** format), `prop_<invariant>` pour les propriétés, `kani_<propriete>` pour les preuves.
 - Un test = un comportement. Chaque fichier de tests prépare ses données par de petites fonctions à lui (`fixture`, `conversation`, `agent`…). Des builders communs dans `testkit` (`ConversationBuilder`) seraient mieux, mais **n'existent pas** (aucune tâche).
-- Base de test (P2-T2c) : `let (pool, _db) = testkit::db::fresh().await?;` sous `#[tokio::test]`. Les migrations sont jouées une
+- Base de test (P2-T2c) : `let (pool, _db) = testkit::db::fresh().await?;` sous `#[tokio::test]`. L'agent n'y a aucun droit réglable (P2-T39) : un test qui en suppose un le donne en clair ; `testkit::db::shipped` garde les valeurs de départ. Les migrations sont jouées une
   fois dans une base modèle (`waqf_tpl_<empreinte des migrations>`, créée sous verrou par le premier test, refaite quand une
   migration change) ; chaque test en reçoit une copie à lui (`CREATE DATABASE … TEMPLATE`), avec les réglages et les droits de
   base rejoués (une copie ne les reprend pas), supprimée quand `_db` est libéré, même si le test échoue (jamais `let (pool, _)`).

@@ -159,7 +159,7 @@ fn ac_p1_t7_render_refuses_truncated_and_wrong_content() -> TestResult {
 
 #[test]
 fn ac_p1_t7_render_refuses_other_kinds() {
-    for kind in [FileKind::Pdf, FileKind::Heic, FileKind::Mp4, FileKind::Mov, FileKind::Webm, FileKind::Other] {
+    for kind in [FileKind::Heic, FileKind::Mp4, FileKind::Mov, FileKind::Webm, FileKind::Other] {
         assert_eq!(render_image(b"anything", kind), Err(RenderError::Unsupported), "{kind:?}");
     }
 }

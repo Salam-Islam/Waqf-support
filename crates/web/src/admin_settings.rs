@@ -35,7 +35,7 @@ use crate::session::Signed;
 use crate::{AppState, admin_bot_rules, assets, i18n, no_store, render, with_nav};
 
 const EVERYDAY: &[Field; 10] = &Everyday::FIELDS;
-const LASTING: &[Field; 8] = &Lasting::FIELDS;
+const LASTING: &[Field; 9] = &Lasting::FIELDS;
 const REMINDERS: &[Field; 5] = &Reminders::FIELDS;
 const PAUSES: &[Field; 5] = &Pauses::FIELDS;
 const REVIEW: &[Field; 1] = &[BOT_REVIEW];
@@ -151,8 +151,9 @@ struct Effect {
     label: String,
     before: String,
     after: String,
-    /// Éléments déjà au-delà de la nouvelle durée : ils partent en premier, par lots.
-    now: i64,
+    /// Éléments déjà au-delà de la nouvelle durée : ils partent en premier, par lots. `None` : seul le serveur de
+    /// messagerie peut les compter.
+    now: Option<i64>,
 }
 
 #[derive(Template)]
@@ -215,7 +216,7 @@ pub(crate) struct Draft {
     /// Version de la page qui a envoyé la saisie : corriger un champ ne doit pas effacer le changement d'un collègue.
     seen: Option<i64>,
     everyday: Option<[String; 10]>,
-    lasting: Option<[String; 8]>,
+    lasting: Option<[String; 9]>,
     /// Version vue et saisie des rappels.
     reminders: Option<(i64, [String; 5])>,
     /// Version vue et saisie des durées de pause.
@@ -516,7 +517,7 @@ pub(crate) async fn save_signature(
 }
 
 /// Ce que chaque durée emporterait tout de suite, dans l'ordre de `Lasting::FIELDS`.
-pub(crate) async fn touched(state: &AppState, new: Lasting) -> Result<[i64; 8], RepoError> {
+pub(crate) async fn touched(state: &AppState, new: Lasting) -> Result<[Option<i64>; 9], RepoError> {
     let now = state.clock.now();
     let [close, raw, sent, ..] = new.values();
     let cutoff = |hours: u64| (hours > 0).then(|| now.checked_sub(Duration::from_hours(hours)).ok()).flatten();
@@ -532,7 +533,8 @@ pub(crate) async fn touched(state: &AppState, new: Lasting) -> Result<[i64; 8], 
         *files = retention::due_sent_files(&state.pool, cutoff).await?.items;
     }
     *kept = retention::due_kept(&state.pool, new.kept(), now).await?;
-    Ok(counts)
+    let mut counts = counts.into_iter();
+    Ok(std::array::from_fn(|_| counts.next()))
 }
 
 /// Page de confirmation : rien n'est encore enregistré.
@@ -605,6 +607,7 @@ pub(crate) struct LastingRequest {
     bot_list_settled_months: u32,
     bot_report_days: u32,
     article_feedback_days: u32,
+    mailbox_archive_months: u32,
 }
 
 pub(crate) async fn save_lasting(
@@ -624,6 +627,7 @@ pub(crate) async fn save_lasting(
         req.bot_list_settled_months,
         req.bot_report_days,
         req.article_feedback_days,
+        req.mailbox_archive_months,
     ]);
     let Ok(new) = new else {
         return StatusCode::UNPROCESSABLE_ENTITY.into_response();

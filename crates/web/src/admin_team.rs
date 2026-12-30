@@ -78,7 +78,7 @@ fn row(cap: &CanManageTeam, member: Member) -> Row {
     let extras =
         member.grants.iter().map(|g| ExtraRow { key: extra_key(g.extra()), until: g.ends_at().map(day) }).collect();
     let account = TeamChange::Account { target: member.agent, role: member.role };
-    let href = may_change(cap.agent(), cap.role(), &account).is_ok().then(|| format!("/admin/team/{}", member.agent));
+    let href = may_change(cap.agent(), cap.access(), &account).is_ok().then(|| format!("/admin/team/{}", member.agent));
     Row { href, name: member.name, role: role_key(member.role), extras, last_seen: member.last_seen.map(day) }
 }
 

@@ -110,7 +110,7 @@ async fn ac_p2_t8a_saved_settings_win_and_are_audited() -> R {
 }
 
 /// Clôture, brut et fichiers envoyés ; les autres durées, celles sans réglage.
-fn kept(first: [u32; 3]) -> [u32; 8] {
+fn kept(first: [u32; 3]) -> [u32; 9] {
     let mut values = Lasting::FIELDS.map(|field| field.proposed);
     values[..3].copy_from_slice(&first);
     values
@@ -182,6 +182,7 @@ async fn ac_p2_t8a_sensitive_settings_require_reauth() -> R {
             ("bot_list_settled_months", 36, 36),
             ("bot_report_days", 366, 366),
             ("article_feedback_days", 180, 180),
+            ("mailbox_archive_months", 24, 24),
         ]
     );
     let again = service_settings::save_lasting(
@@ -229,7 +230,7 @@ async fn ac_p2_t8a_never_is_kept_even_when_already_shown() -> R {
         let again = save(never, 1).await;
         assert!(matches!(again, Err(SaveError::Reauth)), "{again:?}");
     }
-    assert_eq!(logged(&pool).await?.len(), 8);
+    assert_eq!(logged(&pool).await?.len(), 9);
     let later = Live::new(server(RetentionMode::Delete)?).reload(&pool).await?.settings;
     assert_eq!((later.retention, later.lasting()), (None, never));
 
@@ -276,7 +277,8 @@ async fn ac_p2_t8a_database_keeps_the_limits() -> R {
                    (auto_close_hours, raw_days, sent_file_days) = (($2::int[])[1], ($2::int[])[2], ($2::int[])[3]),
                    received_file_days = coalesce(($2::int[])[4], 90), bot_list_email_months = coalesce(($2::int[])[5], 24),
                    bot_list_settled_months = coalesce(($2::int[])[6], 36), bot_report_days = coalesce(($2::int[])[7], 366),
-                   article_feedback_days = coalesce(($2::int[])[8], 180)",
+                   article_feedback_days = coalesce(($2::int[])[8], 180),
+                   mailbox_archive_months = coalesce(($2::int[])[9], 24)",
             )
             .bind(day)
             .bind(lasting)

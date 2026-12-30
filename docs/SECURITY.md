@@ -235,11 +235,15 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
 
 ## 6. Fichiers et emails (ASVS V5, V12)
 - Voir EMAIL §6 pour le rendu. Pièces jointes servies **par l'outil lui-même**, sans domaine ni DNS de plus, pour qu'une autre association déploie l'outil sans rien configurer (décision du propriétaire du 21 déc. 2026, qui remplace le domaine distinct `files.…` et l'URL signée de 5 min). L'isolement vient de la réponse : `Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'` (le navigateur traite le fichier comme une origine opaque, sans accès aux cookies ni à la page de l'outil, même ouvert seul), `nosniff`, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, session obligatoire et droit D2 (l'observateur reçoit 403).
-  - **Copie reconstruite** (image réencodée par le service isolé `render`, P1-T7c1) : `Content-Type: image/png`, `Content-Disposition: inline`, contenu revérifié comme PNG avant l'envoi.
+  - **Copie reconstruite** (image, ou première page d'un PDF, redessinée par le service isolé `render`, P1-T7c1 et P1-T7b3 : pixels seuls, ni script, ni lien, ni fichier joint) : `Content-Type: image/png`, `Content-Disposition: inline`, contenu revérifié comme PNG avant l'envoi.
   - **Vignette de l'aperçu** (tirée de cette copie par `render`, audit R3) : `Content-Type: image/jpeg`, `Content-Disposition: inline`, contenu revérifié comme JPEG avant l'envoi (sinon la copie est servie), mêmes droit et en-têtes que la copie ; effacée avec elle.
-  - **Original** (P1-T7c2) : seulement si l'antivirus l'a dit sain, toujours `Content-Type: application/octet-stream` et `Content-Disposition: attachment` (jamais affiché dans le navigateur), geste journalisé.
+  - **Original** (P1-T7c2) : seulement si l'antivirus l'a dit sain, toujours `Content-Type: application/octet-stream` et `Content-Disposition: attachment` (jamais affiché dans le navigateur), geste journalisé avant l'envoi (`attachment.downloaded`, sans le nom du fichier ; sans cette ligne, rien ne part). Un format hors de la liste fermée (programme, archive, document bureautique) reste fermé même dit sain. Un fichier infecté perd aussi sa copie et sa vignette.
+  - **Page d'un PDF** : refusée si le fichier a un mot de passe, si une image, une police non latine ou un morceau du dessin est illisible ou absent, ou si le dessin dépasse 10 s ou 1,5 Gio (le processus s'arrête, la pièce est « illisible »). `hayro` ne signale pas tout (formulaire rempli sans dessin de ses champs, fichier ou photo coupés, dessin imbriqué illisible) : l'écran dit donc « première page seulement, peut-être incomplète », et l'original fait foi. Les PDF passent après les images : une série de PDF piégés les retarde d'un lot (20 PDF, 10 s chacun) au plus, à chaque passage.
 - Images téléversées dans la KB : réencodées (suppression EXIF et polyglottes), taille bornée.
-- ClamAV : signatures mises à jour toutes les heures ; si `clamd` est indisponible, `scan=pending` et le fichier n'est **pas** téléchargeable (on échoue en mode fermé).
+- ClamAV (P1-T7c2, option de la pile) : signatures cherchées toutes les heures. On échoue en mode fermé : sans antivirus, `clamd` arrêté ou muet, signatures absentes ou vieilles de plus de 7 jours, fichier analysé en partie seulement ou chiffré, l'original n'est **pas** téléchargeable. Seule la réponse exacte `stream: OK` ouvre.
+  - Un avis (`attachments.antivirus`) ne change plus une fois donné : l'application ne peut pas rouvrir un fichier refusé (déclencheur). Seul « infecté » peut remplacer un autre avis. L'original est relu et son empreinte revérifiée à chaque téléchargement.
+  - Isolement : `clamd`, qui lit des fichiers hostiles, n'a ni réseau, ni secret, ni accès à la base ou aux emails ; `app` ne le joint que par un socket Unix. `freshclam`, seul à sortir (HTTPS et DNS, pont filtré `waqf-av`), ne voit ni fichier ni socket.
+  - Limites : un fichier dit sain n'est pas réanalysé quand les signatures changent (mais il se ferme si le même contenu, reçu de nouveau, est reconnu) ; l'export des données d'une personne, réservé à l'administration, contient les fichiers tels que reçus, avec l'avis de l'antivirus dans le JSON ; si l'antivirus reste arrêté, seule une ligne `WARN` le dit ; un `clamd` compromis pourrait dire sain un fichier infecté. une archive chiffrée cachée derrière un en-tête PDF est dite saine (essayé ; un vrai PDF ou zip à mot de passe, lui, reste fermé). Un antivirus ne reconnaît que ce qu'il connaît : le poste de l'agent garde le sien.
 - **Mot de passe d'envoi refusé par le serveur SMTP** : un seul essai pour toute la boîte, réponses, accusés de réception et annonces à l'équipe ensemble
   (`store::send::refusal`) ; le reste attend son issue sans se connecter. Relances après 1, 5, 15 et 60 min, puis une fois par heure et par
   boîte, même quand une autre ligne prend le relais : un mot de passe faux ne martèle pas le serveur. Limite : le contrôle se fait juste avant
@@ -259,6 +263,7 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
 | Donnée | Durée par défaut (à valider par l'association) | Ensuite |
 |---|---|---|
 | Email brut (.eml) | 90 jours | Suppression du blob (le texte reste dans la conversation) |
+| Emails dans la boîte mail (réception) | 24 mois après leur arrivée (réglable, P2-T16) | Déplacement dans le dossier d'archives de la même boîte ; **pas de suppression** (choix du propriétaire, 30 déc. 2026) |
 | Conversations et messages | 24 mois après la clôture | Anonymisation (contact effacé, textes remplacés par un résumé sans donnée personnelle ou supprimés) |
 | Pièces jointes reçues | 90 jours après la réception (réglable, P2-T40b) | Suppression du contenu ; le nom et la taille restent |
 | Fichiers envoyés | 12 mois après la clôture (réglable, P2-T8a) | Suppression du contenu ; le nom et la taille restent |
@@ -302,7 +307,7 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
 ## 10. Serveur et réseau
 - Debian 13 ou Ubuntu 24.04 LTS minimal ; `unattended-upgrades` (sécurité) ; redémarrage planifié si nécessaire.
 - SSH : clés uniquement, pas de root, accès via **WireGuard ou Tailscale** (port 22 fermé publiquement) ; `fail2ban` ou CrowdSec.
-- Pare-feu : seuls 80/443 publics ; clamd sur le réseau Docker interne uniquement.
+- Pare-feu : seuls 80/443 publics ; `clamd` sans aucun réseau, joint par un socket Unix (§6).
 - PostgreSQL (décision du propriétaire, 2 déc. 2026) : **aucune connexion en clair sur un réseau**. Même machine : socket Unix uniquement, aucun port TCP
   (`listen_addresses` vide), dossier du socket monté seulement dans les conteneurs `app` et `postgres` (droits 0770). Base sur une autre machine : TLS
   `verify-full` obligatoire. Toujours `scram-sha-256`, jamais `trust` en staging ni en production. L'application refuse une `database_url` qui ne respecte pas cette règle.

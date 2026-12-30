@@ -307,7 +307,8 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
 
 Droits de SPEC §0 (modèle validé le 17 déc. 2026, ADR 0020 ; **Prévu**, P5-T14). Le **rédacteur** est désormais un agent de support à qui
 l'on a coché D10 (modifier) et, pour les gestes à clé, D11 (mettre en ligne) : le raccourci « Responsable du bot » coche les deux. Le rôle
-`kb_editor` disparaît. Un propriétaire a tous les droits de l'administrateur.
+`kb_editor` disparaît. Un propriétaire a tous les droits de l'administrateur. D10, D11, D12 et D22 se règlent par rôle (P2-T39, SPEC F-RBAC-6) : au départ, tout
+agent a D10 ; la colonne « Agent » ci-dessous est celle d'un agent à qui D10 est retiré.
 
 | Geste | Droit | Observateur | Agent | Rédacteur (agent + D10, D11) | Administrateur |
 |---|---|---|---|---|---|

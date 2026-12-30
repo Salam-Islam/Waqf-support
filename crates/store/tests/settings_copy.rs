@@ -27,7 +27,7 @@ const SET: &str = "UPDATE service_settings SET tool_name = 'Aide Exemple', langu
   sla_normal_first_hours = 3, sla_normal_resolution_hours = 4, sla_high_first_hours = 5, sla_high_resolution_hours = 6,
   sla_urgent_first_hours = 7, sla_urgent_resolution_hours = 8, sla_soon_hours = 2, pause_usual_hours = 12, bot_review_days = 60,
   lasting_version = 1, auto_close_hours = 400, raw_days = 100, sent_file_days = 400, received_file_days = 120,
-  bot_list_email_months = 12, bot_list_settled_months = 24, bot_report_days = 100, article_feedback_days = 90,
+  bot_list_email_months = 12, bot_list_settled_months = 24, bot_report_days = 100, article_feedback_days = 90, mailbox_archive_months = 36,
   signed_in_idle_hours = 8, signed_in_max_days = 2, help_version = 1, help_center = 'public', mail_version = 1,
   mail_sending = 'replies', mail_canary = true, mail_origin = 'https://repere-origine.example.org', ai_on = true,
   form_version = 1, form_sites = '{https://repere-site.example.org}', form_disposable = '{repere-jetable.example.org}'";
@@ -92,7 +92,8 @@ async fn ac_p2_t42_settings_file_has_no_secret() -> R {
     let expected = "kind format tool_name languages time_zone organisation signatures routing everyday reminders pauses \
                     bot_review_days lasting sessions";
     assert_eq!(keys, expected.split_whitespace().collect());
-    for hidden in ["repere", "mail_sending", "help_center", "ai_", "second_person", "lockout", "mailbox"] {
+    for hidden in ["repere", "mail_sending", "help_center", "ai_", "second_person", "lockout", "form_mailbox", "secret"]
+    {
         assert!(!text.contains(hidden), "{hidden} : {text}");
     }
     // La seule adresse est celle que la politique de confidentialité publie.
@@ -110,12 +111,13 @@ async fn ac_p2_t42_settings_file_every_column_placed() -> R {
     )
     .fetch_all(&pool)
     .await?;
-    // Ouverture au public, liens permis et envoi ; boîte et adresses de cette base ; IA ; protections du bot ; état de cette installation.
+    // Ouverture au public, liens permis et envoi ; boîte et adresses de cette base ; IA ; protections du bot ; mises à jour de ce serveur ; état de cette installation.
     let left_out =
         "singleton allowed_links help_center form_on form_sites form_disposable form_mailbox mail_sending mail_canary mail_origin
         ai_on ai_calls_a_day ai_fresh_days bot_lockout_on bot_lockout_hours bot_second_person bot_next_lockout_on
         bot_next_lockout_hours bot_next_second_person
-        bot_next_at privacy_updated_at setup_passed setup_ended setup_profile";
+        bot_next_at privacy_updated_at updates_mode updates_hour updates_checked_at updates_found updates_security
+        updates_by_hand setup_passed setup_ended setup_profile";
     let left_out: BTreeSet<&str> = left_out.split_whitespace().collect();
     // Réglages rangés autrement dans le fichier.
     let renamed = "languages default_language org_name org_address org_contact org_host org_mail_host org_backup_days

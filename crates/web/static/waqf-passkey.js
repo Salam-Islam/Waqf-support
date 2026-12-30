@@ -162,7 +162,7 @@ document.addEventListener("DOMContentLoaded", () => {
       status.textContent = "";
       if (file) load.querySelector("button").focus();
       // Le bouton de confirmation vient de disparaître : le clavier va à celui qui le remplace (bot, IA).
-      document.querySelector("#bot-gesture [data-after-reauth] button, #settings-bot button, #settings-ai button, #settings-sessions button, #settings-links button, #settings-profile button, #settings-file button")?.focus();
+      document.querySelector("#bot-gesture [data-after-reauth] button, #settings-bot button, #settings-ai button, #settings-sessions button, #settings-links button, #settings-roles button, #settings-profile button, #settings-file button")?.focus();
     } catch (error) {
       // Ici, un 401 est la passkey refusée : son propre message.
       explain(error?.message === "401" ? null : error, reauth.dataset);
@@ -213,7 +213,7 @@ document.addEventListener("DOMContentLoaded", () => {
     button.addEventListener("click", () => {
       for (const value of button.dataset.shortcut.split(" ")) {
         const box = button.form.querySelector(`input[name="extra"][value="${value}"]`);
-        if (box) box.checked = true;
+        if (box && !box.disabled) box.checked = true;
       }
     });
   }
@@ -241,7 +241,7 @@ document.addEventListener("DOMContentLoaded", () => {
       try {
         const values = [...new FormData(form)].map(([name, value]) => [name, read(value)]);
         await post(path, Object.fromEntries(values));
-        location.assign(`${back}?saved=1`);
+        location.assign(form.dataset.back ?? `${back}?saved=1`);
       } catch (error) {
         if (error.message === "locked") status.textContent = form.dataset.locked;
         else explain(error, form.dataset);
@@ -254,6 +254,7 @@ document.addEventListener("DOMContentLoaded", () => {
   setting("settings-ai", "/admin/ai/confirm", Number, "/admin/ai");
   setting("settings-sessions", "/admin/sessions/confirm", Number, "/admin/sessions");
   setting("settings-links", "/admin/links/confirm", String, "/admin/links");
+  setting("settings-roles", "/admin/role-rights/confirm", String);
   setting("settings-profile", "/admin/profiles/confirm", String, "/admin/profiles");
   setting("settings-file", "/admin/settings-file/confirm", String, "/admin/settings-file");
   // Fichier des réglages (P2-T42b) : lu ici, montré par le serveur (avant et après) ; rien n'est enregistré avant la clé.
@@ -292,7 +293,8 @@ document.addEventListener("DOMContentLoaded", () => {
     if (go.disabled) return;
     go.disabled = true;
     try {
-      await post(location.pathname, { contact: erase.dataset.contact, apart: erase.dataset.apart.split(" ").filter(Boolean) });
+      const ids = (list) => list.split(" ").filter(Boolean);
+      await post(location.pathname, { contact: erase.dataset.contact, apart: ids(erase.dataset.apart), merged: ids(erase.dataset.merged) });
       location.reload();
     } catch (error) {
       if (error.message === "423") status.textContent = erase.dataset.busy;

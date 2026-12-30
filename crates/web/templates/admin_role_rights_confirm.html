@@ -1,0 +1,75 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("roles-check") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/admin/role-rights">{{ tr.msg("roles-back") }}</a></p>
+<h1>{{ tr.msg("roles-check") }}</h1>
+<p>{{ tr.msg("ai-confirm-intro") }}</p>
+</div>
+</header>
+<div class="droits-revue">
+{%- for e in effects %}
+<section>
+<h2>{{ tr.msg(e.title) }}</h2>
+<p class="hint">{% for name in e.people.names %}<bdi>{{ name }}</bdi>{% if !loop.last %}{{ tr.msg("roles-comma") }}{% endif %}{% endfor %}{% if e.people.more > 0 %} {{ tr.with("roles-more", e.people.more) }}{% endif %}{% if e.people.count() == 0 %}{{ tr.with("roles-people", 0) }}{% endif %}</p>
+{%- if !e.given.is_empty() %}
+<h3 class="plus">{{ tr.msg("roles-given") }}</h3>
+<ul>
+{%- for label in e.given %}
+<li>{{ label }}</li>
+{%- endfor %}
+</ul>
+{%- endif %}
+{%- if !e.removed.is_empty() %}
+<h3 class="moins">{{ tr.msg("roles-lost") }}</h3>
+<ul>
+{%- for label in e.removed %}
+<li>{{ label }}</li>
+{%- endfor %}
+</ul>
+{%- endif %}
+</section>
+{%- endfor %}
+{%- if !dropped.is_empty() %}
+<section>
+<h2>{{ tr.msg("roles-dropped") }}</h2>
+<ul>
+{%- for label in dropped %}
+<li>{{ label }}</li>
+{%- endfor %}
+</ul>
+</section>
+{%- endif %}
+<section>
+{%- if let Some(wait) = wait %}
+<p><b>{{ tr.msg("roles-wait") }}{{ tr.msg("roles-colon") }}{{ wait }}</b></p>
+{%- endif %}
+{%- if let Some(from) = from %}
+<p>{{ tr.msg("roles-when-later") }} <b><time dir="ltr" data-local{% if let Some(iso) = from.iso %} datetime="{{ iso }}"{% endif %}>{{ from.at }} UTC</time></b></p>
+{%- if postponed %}
+<p>{{ tr.msg("roles-postponed") }}</p>
+{%- endif %}
+{%- else %}
+<p>{{ tr.msg("roles-when-now") }}</p>
+{%- endif %}
+<p class="hint">{{ tr.msg("roles-mail") }}</p>
+</section>
+</div>
+{%- if let Some(lock) = lock %}
+<section>
+{% include "bot_locked.html" %}
+<p>{{ tr.msg("roles-locked") }}</p>
+</section>
+{%- else %}
+{% include "reauth_form.html" %}
+<form id="settings-roles" data-after-reauth hidden data-back="{{ back }}" data-error='{{ tr.msg("roles-error") }}' data-conflict='{{ tr.msg("settings-conflict") }}' data-locked='{{ tr.msg("bot-gesture-locked") }}'>
+<input type="hidden" name="version" value="{{ version }}">
+<input type="hidden" name="agent" value="{{ draft.agent.join(" ") }}">
+<input type="hidden" name="admin" value="{{ draft.admin.join(" ") }}">
+<input type="hidden" name="hours" value="{{ draft.wait.as_deref().unwrap_or_default() }}">
+<button>{{ tr.msg("settings-save") }}</button>
+</form>
+<p id="enrol-status" aria-live="polite"></p>
+{%- endif %}
+{% endblock %}

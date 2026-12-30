@@ -75,6 +75,8 @@ Le dessin ne montre que les briques et leurs liens. C'est la même pile chez tou
 | `app` | `internal`, `mail` (sortie filtrée) | `csrf_key`, `db_password`, `ip_hash_key`, `reply_key`, `mailbox-support` | dossier blobs de l'hôte (0700), socket de la base, dossier d'échange | 1 Gio ; utilisateur 65532 ; aucune capacité |
 | `postgres` | aucun | `superuser_password`, `migrator_password`, `db_password` | données (volume), socket Unix en mémoire (0770) | 1 Gio ; utilisateur 999 ; aucune capacité |
 | `render` | aucun | aucun | dossier d'échange en mémoire (0700, 96 Mio) | 1,5 Gio, 1 processeur ; aucune capacité |
+| `clamd` (option) | aucun | aucun | signatures en lecture seule (volume), socket en mémoire (0750) | 2 Gio (environ 1 utilisé), 1 processeur ; utilisateur 1000 ; aucune capacité |
+| `freshclam` (option) | `signatures` (sortie filtrée) | aucun | signatures (volume) | 512 Mio ; utilisateur 1000 ; aucune capacité |
 | `migrate` | `internal` | `migrator_password` | socket de la base | lancé par `deploy.sh`, puis arrêté |
 | `bootstrap` | `internal` | `superuser_password` | socket de la base | lancé une fois, à la première installation |
 
@@ -86,6 +88,8 @@ Points à retenir :
 - **Base sans réseau** : `app` la joint par un socket Unix dans un dossier en mémoire, avec mot de passe (scram-sha-256).
 - **Trois réseaux** : `edge` (Caddy vers Internet), `internal` (Caddy vers `app`, sans sortie) et `mail` (sortie de `app`). Sur l'hôte,
   `waqf-egress` ne laisse sortir de `mail` que le courrier (TCP 465, 587, 993) et le DNS ; le reste est jeté, IPv6 compris.
+- **Option antivirus** (`compose.antivirus.yaml`, ajoutée par `deploy.sh` si la configuration règle `clamd_socket`) : `app` joint `clamd` par un
+  socket Unix ; `freshclam` a son pont à lui, d'où ne sortent que HTTPS et DNS. Absente du dessin.
 - **Sondes** : `/healthz` est public ; `/readyz` (base et rôle) et `/tasksz` (tâches de fond, §4) ne se lisent que depuis le
   réseau interne : Caddy les refuse de l'extérieur. Caddy écrase aussi l'en-tête `X-Waqf-Client-Ip`.
 - **Sauvegardes** : `pg_dump` chaque nuit et avant chaque migration, contrôle d'ancienneté (36 h) chaque jour, exercice de restauration
@@ -137,8 +141,8 @@ flowchart TD
 | `authn` | Seule à créer un `Principal`, depuis une session utilisable, avec les droits en plus actifs ; exception : l'auteur d'une réponse en file, pour ses actions de macro (P1-T12e3) | via `store` |
 | `web` | Pages htmx, formulaires, CSRF, sessions, passkeys : demandes, réponses types, centre d'aide, recherche, équipe et droits, barre de parole, présence ; pages publiques du centre d'aide, leur recherche et leur plan du site, éteints par défaut (P4-T2a, P4-T2b) | HTTP |
 | `jobs` | Relève, traitement, envoi, copie des images, purge, réveil, canari, empreinte d'audit, surveillance (§4) | via `mail` et `store` |
-| `render` | Décoder puis réencoder une image en PNG, avec sa vignette JPEG ; second binaire de l'image | fichiers du dossier d'échange |
-| `app` | Binaire : configuration, démarrage, tâches, arrêt propre ; commandes `migrate`, `import-all`, `bootstrap-admin`, `owner-add`, `owner-remove`, `agent-reset`, `mailbox-send-mode`, `contact-export`, `articles-import`, `responses-import`, `bot-first-version`, `audit-check`, `images-retry` | tout |
+| `render` | Décoder puis réencoder en PNG une image ou la première page d'un PDF, avec sa vignette JPEG ; second binaire de l'image | fichiers du dossier d'échange |
+| `app` | Binaire : configuration, démarrage, tâches, arrêt propre ; commandes `migrate`, `import-all`, `bootstrap-admin`, `owner-add`, `owner-remove`, `agent-reset`, `mailbox-send-mode`, `contact-export`, `articles-import`, `responses-import`, `bot-first-version`, `audit-check`, `images-retry`, `update-due`, `update-seen` | tout |
 | `ai` | Port du modèle d'IA (format compatible OpenAI, ADR 0018), masquage, budget, sommaire des fiches et choix par le modèle (ADR 0029, P6-T2b1), assemblage du contexte (sources entre marqueurs, P6-T2a), contrat de sortie et vérifications (P6-T5a), faux modèle, adaptateur HTTP | réseau (vers le modèle de `[ai]`, un service de la pile, par la tâche `brouillons_ia`) |
 | `testkit` | Horloge et aléa de test, règles du dépôt vérifiées par des tests | aucun |
 | `kb` | Fichier d'échange du bot (`bot_format`, JSON canonique) ; rendu d'un article en HTML sûr (`article_html`), ses sections pour l'IA (`article_sections`, P6-T2b2) | aucun |
@@ -150,7 +154,7 @@ flowchart TD
 
 Sources : `crates/app/src/main.rs` (lancement, contrôlé par le test), `crates/jobs/src/`, `crates/domain/src/limits.rs`, `docs/OPERATIONS.md` §4.
 
-Le conteneur `app` est **un seul processus** : le serveur web et vingt tâches de fond, chacune surveillée. Il n'y a pas de service
+Le conteneur `app` est **un seul processus** : le serveur web et vingt et une tâches de fond, chacune surveillée. Il n'y a pas de service
 « worker » séparé : à l'échelle visée (quelques milliers de demandes par mois), un second service coûterait plus qu'il ne rapporte.
 
 <!-- schema: tasks -->
@@ -158,7 +162,7 @@ Le conteneur `app` est **un seul processus** : le serveur web et vingt tâches d
 flowchart TB
   subgraph proc["Processus app"]
     web["Serveur web<br/>pages et sondes"]
-    subgraph tasks["Vingt tâches de fond, surveillées et relancées"]
+    subgraph tasks["Vingt et une tâches de fond, surveillées et relancées"]
       direction LR
       subgraph watch["Échéances et contrôles"]
         direction TB
@@ -168,6 +172,7 @@ flowchart TB
         purge_acces["purge_acces"]
         canari["canari"]
         rapprochement["rapprochement"]
+        archivage["archivage"]
         empreinte_audit["empreinte_audit"]
         temps_reel["temps_reel"]
         copie_complete["copie_complete"]
@@ -184,6 +189,7 @@ flowchart TB
         releve["releve"]
         traitement["traitement"]
         copie_images["copie_images"]
+        antivirus["antivirus"]
         purge_pieces_jointes["purge_pieces_jointes"]
         effacement["effacement"]
         retention["retention"]
@@ -203,6 +209,7 @@ flowchart TB
 | `releve` | toujours | relève les boîtes activées, range le brut, inscrit le registre (§5) |
 | `traitement` | si `blob_dir` est configuré | transforme chaque email du registre en message d'une demande (§5) |
 | `copie_images` | avec `traitement`, si `render_dir` est configuré | fait recopier les images jointes, puis celles du centre d'aide, par `render` (§5) |
+| `antivirus` | avec `traitement`, si `clamd_socket` est configuré | demande à `clamd` son avis sur chaque pièce jointe reçue, une à la fois (§5) |
 | `purge_pieces_jointes` | avec `traitement` | supprime le contenu des pièces jointes après la durée réglée (90 jours après la réception, sans réglage ; P2-T40b) ; la ligne reste. Efface aussi les images du centre d'aide que rien ne cite, 30 jours après leur envoi |
 | `effacement` | avec `traitement` | copie chaque contact effacé dans la liste hors base `<blob_dir>/erasures.list`, efface de nouveau ceux de la liste qu'une restauration a ramenés, purge les bruts dont l'empreinte est effacée, supprime du stockage les contenus effacés qui ne servent plus (P2-T8b) ; `releve` et `traitement` attendent son premier passage |
 | `retention` | avec `traitement` ; ne fait rien sans durée réglée, dans l'application (`service_settings`) ou par `[retention]` | chaque heure, relit les réglages, puis compte (`mode = "count"`) ou marque (`"delete"`) les bruts et les fichiers envoyés dont la durée est passée ; `effacement` supprime leurs contenus (P2-T8b4) |
@@ -216,6 +223,7 @@ flowchart TB
 | `echeances` | toujours, avec `reveil` | résout les demandes en attente du client depuis 168 h (`auto_resolve_hours`) ; si la clôture est allumée (`service_settings`, sinon `auto_close = true`), ferme les résolues depuis 720 h (`auto_close_hours`) (§7) ; jamais si le contact a écrit depuis ; puis met en file les avis « délai de première réponse proche » (P2-T12a, EMAIL §4.5) ; n'envoie rien elle-même |
 | `canari` | si les secrets des boîtes sont lisibles ; sans effet tant qu'il est éteint | chaque boîte s'envoie une sonde ; alerte si elle ne revient pas en 15 min |
 | `rapprochement` | si les secrets des boîtes sont lisibles (`$CREDENTIALS_DIRECTORY`) | une fois par jour et par boîte, compare la boîte IMAP (lecture seule) au registre des emails reçus ; alerte sur un écart ou un rapport impossible (EMAIL §4.7) |
+| `archivage` | si les secrets des boîtes sont lisibles (`$CREDENTIALS_DIRECTORY`) | toutes les heures, range dans le dossier d'archives de chaque boîte en service les emails traités arrivés depuis plus de 24 mois (réglable, ou jamais) ; ne supprime rien (EMAIL §4.8) |
 | `temps_reel` | toujours | écoute `NOTIFY conv_changed` (demande écrite, email reçu, envoi en échec ou au résultat inconnu ; bulletin publié, avancé, corrigé en ligne ou clos : « tout relire ») et le diffuse aux flux `/events` des navigateurs (identifiant seul ; « tout relire » après une coupure) ; sans annonce pendant 25 s, vérifie que la base répond encore, sinon change de connexion (ligne `WARN`) |
 | `empreinte_audit` | si `audit_anchor_to` est renseigné (secret `db_ro_password` exigé) | envoie hors du serveur le numéro et l'empreinte de la dernière ligne d'audit |
 | `copie_complete` | si `blob_dir` est lisible | écrit la copie de toutes les données qu'un propriétaire vient de demander (§12) ; chaque minute hors écriture, et avant chaque copie, supprime de `<blob_dir>/exports/` tout ce qui n'est pas la copie prête, et celle-ci au bout de 7 jours ou dès qu'une personne ou un texte du bot est effacé (P2-T13d) |
@@ -303,7 +311,7 @@ sequenceDiagram
   J->>P: pièces jointes image en scan = pending
   J->>X: déposer id.req (octets de l'image)
   S->>X: prendre la requête (id.processing)
-  S->>S: décoder, réencoder en PNG, sans métadonnées, et en tirer une vignette JPEG
+  S->>S: décoder l'image ou dessiner la première page du PDF, réencoder en PNG, sans métadonnées, et en tirer une vignette JPEG
   S->>X: écrire id.thumb puis id.png, ou id.err (un code, jamais du contenu)
   J->>X: lire la réponse : fichier ordinaire, taille bornée, signature PNG (JPEG pour la vignette)
   J->>P: copie rangée dans les blobs, vignette dans la ligne, scan = clean (sinon error, sans relance)
@@ -314,6 +322,16 @@ erreur et l'image attend. Une requête prise sans réponse, ou un contenu absent
 `app images-retry` (rôle `migrator`) remet en attente.
 
 La file est servie **à tour de rôle entre les messages** (une image de chaque message, puis la deuxième de chacun), et relue au plus tard après 45 s de copie : un email chargé d'images ne retarde pas les aperçus des autres.
+### Fichier d'origine : avis de l'antivirus (option)
+
+Sources : `crates/jobs/src/antivirus.rs`, `crates/domain/src/antivirus.rs`, `crates/store/src/antivirus.rs`.
+
+`app` envoie chaque pièce jointe d'un format permis à `clamd` (`VERSION`, puis `INSTREAM`), au plus tard 30 s après son arrivée, et garde l'avis
+dans `attachments.antivirus`. `clamd` absent, ou signatures de plus de 7 jours : rien n'est compté, tout attend. Fichier envoyé
+sans réponse, ou contenu absent : un essai ; au troisième, `error`. Seul `clean` ouvre le téléchargement, écrit au journal d'audit avant l'envoi.
+
+### Ce que l'écran montre
+
 L'écran ne montre jamais l'image d'origine : l'aperçu sous le message est la vignette (320 × 240 au plus, `GET …/a/{id}/thumb`, ou la copie s'il n'y en a pas), le lien ouvre la copie. Le service `render` est tenu pour hostile : sa réponse est revérifiée par `app`.
 
 Les **images du centre d'aide et du bot** (P4-T1e, P5-T15f, `jobs::article_images`) suivent chaque lot dans la même tâche et le même dossier d'échange, même si ce lot
@@ -533,6 +551,7 @@ erDiagram
     conv_status status
     uuid assignee_id FK
     citext confirmed_email FK
+    citext reply_email FK
     bigint version
   }
   messages {
@@ -862,6 +881,17 @@ erDiagram
     text responses_source_lang
     text responses_unknown_lang
   }
+  role_rights {
+    boolean singleton PK
+    bigint version
+    text[] agent_rights
+    text[] admin_rights
+    int wait_hours
+    text[] next_agent_rights
+    text[] next_admin_rights
+    int next_wait_hours
+    timestamptz next_at
+  }
   service_settings {
     boolean singleton PK
     bigint everyday_version
@@ -876,6 +906,7 @@ erDiagram
     int bot_list_settled_months
     int bot_report_days
     int article_feedback_days
+    int mailbox_archive_months
     int bot_review_days
     bigint reminders_version
     int sla_soon_hours
@@ -904,6 +935,13 @@ erDiagram
     bigint signed_in_version
     int signed_in_idle_hours
     int signed_in_max_days
+    bigint updates_version
+    text updates_mode
+    int updates_hour
+    timestamptz updates_checked_at
+    text updates_found
+    boolean updates_security
+    boolean updates_by_hand
     bigint signature_version
     signature_text signature_fr
     signature_text signature_ar
@@ -1335,8 +1373,7 @@ Sources : `.github/workflows/ci.yml`, `deploy/version.sh`, `deploy/stack/deploy.
 
 ## 12. Écart avec la cible, et tenue à jour
 
-Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : antivirus (`clamd`, P1-T7c2) et téléchargement de l'original d'une pièce
-jointe, fiche et fusion de contacts (P1-T16b), stockage objet, alerte externe qui lit `/tasksz` (P2-T7c), sauvegarde chiffrée hors du serveur
+Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : fiche et fusion de contacts (P1-T16b), stockage objet, alerte externe qui lit `/tasksz` (P2-T7c), sauvegarde chiffrée hors du serveur
 (P2-T7b), mise à jour automatique au choix (P2-T52b), ajout d'une boîte mail à l'écran (P2-T38c), traduction et
 résumé par l'IA (P6-T3), réponse de l'IA au public (P7).
 
@@ -1352,13 +1389,13 @@ Présent, avec ses limites :
 - **Reprise des réponses types d'un ancien outil** (P4-T3c) : `store::response_import` (capacité `CanImportContent`, D5 relu en base), par la commande `app responses-import` ; `ResponseState::ToReview` jusqu'à « Mettre en service » (audit `response.imported`, puis `response.reviewed`).
 - **Reprise des articles d'un ancien outil** (P4-T3a) : `store::help_import` (capacité `CanImportContent`, au nom d'un compte actif qui a D13 et D14, relus en base), par la commande `app articles-import` ; tout en brouillon, audit `article.created` et `help_center.imported`.
 - **Import complet** (P2-T13c) : `store::full_import` (capacité `CanImportEverything`), par la commande `app import-all` en `migrator`, dans une base neuve de la même version ; aucun envoi en attente ne repart, boîtes en marche parallèle, audit `data.imported`.
-- **Fichier des réglages** (P2-T42b) : `/admin/settings-file` (`web::admin_settings_file`) ; lu et écrit par `kb::settings_file`, repris en une transaction par `store::service_settings::copy` (D20 et ré-authentification « clé »), une ligne `settings.changed` par réglage changé. Une liste fermée : ni secret, ni site public, ni envoi, ni boîte, ni IA, ni protections du bot.
+- **Fichier des réglages** (P2-T42b) : `/admin/settings-file` (`web::admin_settings_file`) ; lu et écrit par `kb::settings_file`, repris en une transaction par `store::service_settings::copy` (D20 et ré-authentification « clé »), une ligne `settings.changed` par réglage changé. Une liste fermée : ni secret, ni site public, ni envoi, ni boîte, ni IA, ni protections du bot, ni mises à jour.
 - **Centre d'aide** : règles (`domain::article`), tables (`store::articles`), images (`store::article_images`), rendu (`kb::article_html`), éditeur `/kb` et bulletins existent ; les pages publiques (`web::help_public`), leur recherche (`web::help_search`) et l'avis des visiteurs (`web::help_feedback`) sont éteints par défaut. Une ancienne adresse d'article (table `redirects`, écrite par l'import) mène par une 301 à sa page en ligne (`web::help_moved`).
 - **IA** : `ai` et la tâche `brouillons_ia` proposent un brouillon que l'agent demande, relit et insère (`web::ai_draft`) ; un propriétaire l'allume à `/admin/ai`. Modèle local seulement ; pas encore d'évaluation (P6-T6).
 - **Bot** : son graphe et ses règles (`domain::bot_flow`), son fichier d'échange (`kb`), sa mise en ligne, son retour arrière et son arrêt (`store`) existent ; `/bot` montre ses changements en attente et sa version en ligne (`web::bot_editor`) et modifie leurs textes, leurs réglages et leur forme : ajouter, relier, retirer un bloc (`web::bot_gesture`, `web::bot_new`), `/bot/review` les fait relire, reçoit l'accord d'une deuxième personne puis les met en ligne (`web::bot_publish`), `/bot/history` ses versions et ce que chacune a changé (`web::bot_history`), d'où l'on revient à l'une d'elles (`web::bot_back`), `/bot/import` remplace ses changements en attente par un fichier (`web::bot_import`), `/bot/figures` dit combien de visites chaque écran a reçues et comment elles l'ont quitté (`web::bot_figures`), `/bot/uncovered` les demandes qu'il aurait pu éviter (`web::bot_uncovered`), et sa page publique (`web::bot_page`, `/w/v1/bot`), éteinte par défaut, montre le bot d'exemple ou la version en marche, avec ses questions et le formulaire en dernier écran ; elle compte les écrans vus de la version en marche (`web::bot_events`, `store::bot_stats`).
 - **Formulaire de contact** : ses règles (`domain::contact_form`), sa preuve de travail (`domain::proof_of_work`, clé `web::contact_challenge`) et l'usage unique d'un défi (`store::contact_form`, table `contact_form_challenges`, sans lien avec les autres) existent (P3-T1a), ainsi que la création de la demande en une transaction (`store::contact_form::create`, relances dans `contact_form_replies`, P3-T1b ; ses fichiers joints dans `attachments`, `domain::contact_files`, P3-T3d) ; l'accusé de réception et son lien de suivi (`tracking_tokens`, P3-T1c) partent par la tâche `accuses` si `form_ack_from` est réglé ; deux adresses publiques les appellent (`web::contact_form`, P3-T1d1), éteintes sauf `widget_enabled = true`, comme la page du formulaire qui les appelle (`web::contact_page`, P3-T2a ; elle lit les produits de `catalogue_items`, et le produit choisi va dans `conversations.product`, P3-T3c2), que le bouton posé sur un site ouvre dans un cadre (`waqf-bouton.js`, P3-T2b) et la page de suivi (`web::tracking_page`, `store::tracking`, P3-T3) : confirmer, « ce n'est pas moi » (indésirable au nom du système), répondre.
 - **Mise à jour en direct** : la file (volet) est relue dès qu'une demande change, par le flux SSE `/events` (P1-T8c), et la demande ouverte quand le flux la nomme (P1-T8c2). La présence d'un collègue (« consulte » ou « écrit ») et la pastille d'une réponse en file sont relues par le navigateur à intervalle fixe (10 s pour la présence, `PRESENCE_BEAT_SECS`).
-- **Pièces jointes** : la page d'une demande liste celles de chaque message (nom, taille, état) et montre la copie reconstruite d'une image saine (`GET /c/{number}/a/{id}`, `web::attachment`, P1-T7c1), jamais à un observateur ; l'original, l'antivirus et la copie d'un PDF restent à faire (T7c2, T7b3). Un agent peut joindre des fichiers à sa réponse (liste sous le champ, retrait ; P1-T7d1) et ils partent avec l'email (P1-T7d2) ; « Annuler l'envoi » les rend au brouillon ; la réponse envoyée les montre (P1-T7d3).
+- **Pièces jointes** : la page d'une demande liste celles de chaque message (nom, taille, état) et montre la copie reconstruite d'une image saine (`GET /c/{number}/a/{id}`, `web::attachment`, P1-T7c1), jamais à un observateur. Avec l'antivirus installé, l'original dit sain se télécharge (`GET …/a/{id}/original`, P1-T7c2) ; d'un PDF, la copie est sa première page, et l'écran le dit (`CopyExtent`, P1-T7b3). Un agent peut joindre des fichiers à sa réponse (liste sous le champ, retrait ; P1-T7d1) et ils partent avec l'email (P1-T7d2) ; « Annuler l'envoi » les rend au brouillon ; la réponse envoyée les montre (P1-T7d3).
 - **Marche parallèle** (P2-T10) : l'envoi coupé par boîte (P2-T10a : `mailboxes.send_mode`, réponses retenues, commande `app mailbox-send-mode`) et le rapprochement quotidien de chaque boîte avec le registre (P2-T10b : tâche `rapprochement`, tables `reconcile_reports`, `reconcile_gaps`, `reconcile_pending` et `inbound_copies`, alertes dans `/tasksz`) existent ; le tableau d'écarts pour l'administration (P2-T10c, page `/admin/gaps`) existe aussi.
 - **Chiffres de l'équipe** (F-REPORT) : le calcul de priorité 1 existe (`domain::report`, lecture `store::report` au rôle `app_ro`, P2-T6a), avec les chiffres par agent, le masquage des petits nombres (`domain::report_mask`) et l'export CSV (`GET /reports/csv`, `web::reports`, P2-T6b1), servi seulement si `app` a le secret `db_ro_password` ; l'écran `/reports` montre les mêmes tableaux, ouvert depuis la navigation (P2-T6b2), avec les chiffres de priorité 2 (P2-T6c) ; les jours et les heures y sont en UTC (fuseau réglable : P2-T40a3).
 - **Empreinte d'audit** : la tâche, la commande `audit-check` et l'option de la pile existent (§4) ; elle n'est pas encore activée sur le staging (adresse de destination à choisir par le propriétaire).
@@ -1412,9 +1449,12 @@ Les rôles sont **emboîtés** : chacun peut tout ce que peut le précédent.
 | Rôle | Ce qu'il ajoute (droits d'office) | Qui le donne |
 |---|---|---|
 | Lecteur (`viewer`) | voir les demandes (D1), voir le bot (D7), voir les chiffres de l'équipe (D15) | un administrateur |
-| Agent (`agent`) | traiter les demandes (D2), ses propres chiffres (`CanSeeAgentFigures`, P2-T6b1), ses réponses types personnelles (D4), suivre et arrêter le bot (D8, D9) | un administrateur |
-| Administrateur (`admin`) | données d'une personne (D3), réponses types partagées et étiquettes (D5, D6), bot et centre d'aide (D10 à D14), équipe et chiffres de chaque agent (D16), réglages (D17), journal d'audit (D18), administration du bot (D22), réception (D23), réponse en lot (D24) | un propriétaire |
+| Agent (`agent`) | traiter les demandes (D2), ses propres chiffres (`CanSeeAgentFigures`, P2-T6b1), ses réponses types personnelles (D4), suivre et arrêter le bot (D8, D9) ; au départ aussi, réglable : réponses types partagées et étiquettes (D5, D6), modifier le bot (D10), écrire dans le centre d'aide (D13), réception (D23) | un administrateur |
+| Administrateur (`admin`) | au départ, réglable : données d'une personne (D3), mettre en ligne et relancer le bot (D11, D12), publier le centre d'aide (D14), équipe et chiffres de chaque agent (D16), réglages (D17), journal d'audit (D18), administration du bot (D22), réception (D23), réponse en lot (D24) | un propriétaire |
 | Propriétaire (`owner`) | gérer les administrateurs (D19), réglages sensibles (D20), export des données (D21) | une commande sur le serveur (`owner-add`), jamais l'interface |
+
+Le propriétaire règle les 14 droits « réglables » de l'agent et de l'administrateur dans un tableau (`domain::role_rights`, table `role_rights`, P2-T39), relu
+à chaque requête (`authn`) et dans la transaction des gestes qui relisent un droit (`store::role_rights::in_force`).
 
 Huit **droits en plus** se cochent sur un agent seulement, pour 1 à 90 jours ou sans fin : modifier, mettre en ligne et relancer le
 bot, modifier et publier le centre d'aide, réponses types partagées, étiquettes, réponse en lot. Mettre en ligne exige de pouvoir

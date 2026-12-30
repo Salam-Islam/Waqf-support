@@ -32,7 +32,7 @@ async fn ac_p5_t14_kb_editor_converted() -> R {
     )
     .execute(&pool)
     .await?;
-    let before = Access::new(Role::KbEditor, Extras::EMPTY)?;
+    let before = Access::new(Role::KbEditor, Extras::EMPTY, domain::role_rights::RoleRights::STARTING)?;
     sqlx::raw_sql(CONVERSION).execute(&pool).await?;
     sqlx::raw_sql(CONVERSION).execute(&pool).await?;
     let roles: Vec<String> = sqlx::query_scalar("SELECT role::text FROM agents ORDER BY id").fetch_all(&pool).await?;
@@ -48,7 +48,7 @@ async fn ac_p5_t14_kb_editor_converted() -> R {
     let mut conn = pool.acquire().await?;
     let now = Timestamp::from_unix_micros(1_796_000_000_000_000)?;
     let grants = store::agents::grants(&mut conn, AgentId::parse(EDITOR)?).await?;
-    let after = Access::new(Role::Agent, active_extras(&grants, now))?;
+    let after = Access::new(Role::Agent, active_extras(&grants, now), domain::role_rights::RoleRights::STARTING)?;
     assert!(domain::rights::Right::ALL.iter().all(|r| after.allows(*r) == before.allows(*r)));
     assert!(store::agents::grants(&mut conn, AgentId::parse(RETIRED)?).await?.is_empty());
     // L'invitation ouverte devient une invitation d'agent ; le rôle ne se donne plus, ni en compte ni en invitation.
