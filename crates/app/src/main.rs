@@ -354,6 +354,21 @@ fn sla_policy(config: &Config) -> Result<domain::sla::SlaPolicy> {
     Ok(policy)
 }
 
+/// Version inscrite dans l'image (P2-T51). Illisible : l'écran dit « développement », sans empêcher de démarrer.
+fn running_version() -> web::Version {
+    let text = std::env::var("WAQF_VERSION").unwrap_or_default();
+    match web::Version::parse(&text) {
+        Ok(version) => {
+            tracing::info!(?version, "version en service");
+            version
+        }
+        Err(error) => {
+            tracing::warn!(%error, "WAQF_VERSION ignorée");
+            web::Version::Development
+        }
+    }
+}
+
 fn parse_config(text: &str) -> Result<(Config, Level, ConversationPrefix, web::client_ip::ClientIpSource)> {
     let config: Config = toml::from_str(text).context("configuration invalide")?;
     if let Some(address) = &config.audit_anchor_to {
@@ -1964,6 +1979,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         bot_second,
         copies,
         ai: config.ai.is_some().then_some(jobs::ai_drafts::left_out),
+        version: running_version(),
     };
     let app = web::router_with_tasks(settings, pool, clock, Arc::new(health), shared, options)?;
     let listen = config.listen;

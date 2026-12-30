@@ -30,7 +30,7 @@ use crate::first_setup;
 use crate::inbox::Nav;
 use crate::session::Signed;
 use crate::triage::spoken_pause;
-use crate::{AppState, HelpCenter, assets, i18n, render, with_nav};
+use crate::{AppState, HelpCenter, Version, assets, i18n, render, with_nav};
 
 /// Un réglage : son nom, son état, et où il se change. `None` : sur le serveur.
 struct Item {
@@ -55,6 +55,7 @@ struct HomePage<'a> {
     found: Option<usize>,
     too_long: bool,
     topics: Vec<Topic>,
+    version: Version,
 }
 
 /// Une de ces pages au moins s'ouvre pour cette personne.
@@ -330,7 +331,7 @@ pub(crate) async fn page(
             topics = matching(topics, words);
         }
         let found = words.is_some().then(|| topics.iter().map(|topic| topic.items.len()).sum());
-        render(&HomePage { tr, nav, csrf_token, typed, found, too_long, topics })
+        render(&HomePage { tr, nav, csrf_token, typed, found, too_long, topics, version: state.version.clone() })
     })
     .await
 }

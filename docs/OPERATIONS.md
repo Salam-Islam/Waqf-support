@@ -37,6 +37,10 @@ Procédure (automatisée par la CI, approuvée à la main pour la production) :
    Une étiquette (`latest`, `:<sha>`) est refusée : seul un digest sha256 est accepté.
 3. En cas d'échec des tests de fumée : retour automatique au digest noté ; le script sort en erreur dans tous les cas.
 ```
+**Publier une version numérotée** (P2-T51) : une PR ajoute son numéro et ses quatre lignes en tête de `docs/VERSIONS.md`. Après la fusion, la CI
+inscrit le numéro dans l'image, la publie signée, puis crée l'étiquette `v…` et la page GitHub avec l'empreinte. Une image faite entre deux
+versions porte « 1.2.3+<code du commit> », et les réglages l'appellent « version d'essai ». La page informe seulement : la confiance vient de la signature.
+
 Livraison en une commande (P2-T22k), qui appelle `deploy.sh` :
 1. Dans le dépôt : `deploy/release-info.sh <commit en service>`. Refus si la CI de main n'est pas verte, si une migration nouvelle demande le superutilisateur ou si une PR ouverte apporte une migration plus petite que la dernière de main ; sinon, il affiche ce qui change et la commande du serveur.
 2. Accord du propriétaire, avec le digest.

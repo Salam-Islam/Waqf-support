@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 640" width="1200" height="640" role="img" aria-labelledby="t d">
   <title id="t">Du code au serveur</title>
-  <desc id="d">La pull request passe les contrôles de la CI. Après fusion, publish construit l'image, l'analyse et la signe. Sur le serveur, deploy.sh vérifie la signature, sauvegarde, migre, démarre et teste ; en cas d'échec il revient à la version précédente.</desc>
+  <desc id="d">La pull request passe les contrôles de la CI. Après fusion, publish construit l'image, l'analyse et la signe, puis release écrit la page d'une version numérotée. Sur le serveur, deploy.sh vérifie la signature, sauvegarde, migre, démarre et teste ; en cas d'échec il revient à la version précédente.</desc>
   <style>
     text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; fill: #1b2733; font-size: 13px }
     .fond { fill: #ffffff; stroke: #d5dde5 }
@@ -92,32 +92,38 @@
   <text x="770" y="254" class="note" text-anchor="middle">fusion dans main, contrôles rejoués sauf mutants</text>
 
   <!-- 2. Publication -->
-  <rect x="28" y="268" width="1144" height="140" rx="12" class="zone" data-job="publish"/>
+  <rect x="28" y="268" width="930" height="140" rx="12" class="zone" data-job="publish"/>
   <text x="46" y="294" class="nom">2. Publication de l'image (tâche publish)</text>
-  <rect x="46" y="312" width="200" height="76" rx="8" class="app"/>
-  <text x="146.0" y="338" class="nom" text-anchor="middle">Construite</text>
-  <text x="146.0" y="355" class="note" text-anchor="middle">en archive locale,</text>
-  <text x="146.0" y="372" class="note" text-anchor="middle">sans identifiant</text>
-  <path d="M246 350.0 L272 350.0" class="lien" marker-end="url(#p)"/>
-  <rect x="272" y="312" width="200" height="76" rx="8" class="controle"/>
-  <text x="372.0" y="338" class="nom" text-anchor="middle">Analysée</text>
-  <text x="372.0" y="355" class="note" text-anchor="middle">Trivy : une faille grave</text>
-  <text x="372.0" y="372" class="note" text-anchor="middle">corrigeable bloque</text>
-  <path d="M472 350.0 L498 350.0" class="lien" marker-end="url(#p)"/>
-  <rect x="498" y="312" width="200" height="76" rx="8" class="app"/>
-  <text x="598.0" y="338" class="nom" text-anchor="middle">Poussée</text>
-  <text x="598.0" y="355" class="note" text-anchor="middle">registre GitHub,</text>
-  <text x="598.0" y="372" class="note" text-anchor="middle">désignée par empreinte</text>
-  <path d="M698 350.0 L724 350.0" class="lien" marker-end="url(#p)"/>
-  <rect x="724" y="312" width="200" height="76" rx="8" class="controle"/>
-  <text x="824.0" y="338" class="nom" text-anchor="middle">Comparée</text>
-  <text x="824.0" y="355" class="note" text-anchor="middle">couches identiques à</text>
-  <text x="824.0" y="372" class="note" text-anchor="middle">l'archive analysée</text>
-  <path d="M924 350.0 L950 350.0" class="lien" marker-end="url(#p)"/>
-  <rect x="950" y="312" width="200" height="76" rx="8" class="app"/>
-  <text x="1050.0" y="338" class="nom" text-anchor="middle">Signée</text>
-  <text x="1050.0" y="355" class="note" text-anchor="middle">cosign, inventaire SBOM</text>
-  <text x="1050.0" y="372" class="note" text-anchor="middle">et provenance joints</text>
+  <rect x="46" y="312" width="160" height="76" rx="8" class="app"/>
+  <text x="126" y="338" class="nom" text-anchor="middle">Construite</text>
+  <text x="126" y="355" class="note" text-anchor="middle">en archive locale,</text>
+  <text x="126" y="372" class="note" text-anchor="middle">sans identifiant</text>
+  <path d="M206 350 L229.5 350" class="lien" marker-end="url(#p)"/>
+  <rect x="229.5" y="312" width="160" height="76" rx="8" class="controle"/>
+  <text x="309.5" y="338" class="nom" text-anchor="middle">Analysée</text>
+  <text x="309.5" y="355" class="note" text-anchor="middle">Trivy : une faille grave</text>
+  <text x="309.5" y="372" class="note" text-anchor="middle">corrigeable bloque</text>
+  <path d="M389.5 350 L413 350" class="lien" marker-end="url(#p)"/>
+  <rect x="413" y="312" width="160" height="76" rx="8" class="app"/>
+  <text x="493" y="338" class="nom" text-anchor="middle">Poussée</text>
+  <text x="493" y="355" class="note" text-anchor="middle">registre GitHub,</text>
+  <text x="493" y="372" class="note" text-anchor="middle">désignée par empreinte</text>
+  <path d="M573 350 L596.5 350" class="lien" marker-end="url(#p)"/>
+  <rect x="596.5" y="312" width="160" height="76" rx="8" class="controle"/>
+  <text x="676.5" y="338" class="nom" text-anchor="middle">Comparée</text>
+  <text x="676.5" y="355" class="note" text-anchor="middle">couches identiques à</text>
+  <text x="676.5" y="372" class="note" text-anchor="middle">l'archive analysée</text>
+  <path d="M756.5 350 L780 350" class="lien" marker-end="url(#p)"/>
+  <rect x="780" y="312" width="160" height="76" rx="8" class="app"/>
+  <text x="860" y="338" class="nom" text-anchor="middle">Signée</text>
+  <text x="860" y="355" class="note" text-anchor="middle">cosign, inventaire SBOM</text>
+  <text x="860" y="372" class="note" text-anchor="middle">et provenance joints</text>
+  <path d="M958 350 L992 350" class="lien pointille" marker-end="url(#p)"/>
+  <rect x="992" y="268" width="180" height="140" rx="12" class="zone" data-job="release"/>
+  <text x="1082" y="312" class="nom" text-anchor="middle">release</text>
+  <text x="1082" y="338" class="note" text-anchor="middle">nouveau numéro dans</text>
+  <text x="1082" y="355" class="note" text-anchor="middle">docs/VERSIONS.md :</text>
+  <text x="1082" y="372" class="note" text-anchor="middle">page de la version</text>
   <path d="M600 408 L600 442" class="lien" marker-end="url(#p)"/>
   <rect x="609.4" y="415" width="285.2" height="18" class="etiq"/>
   <text x="752" y="428" class="note" text-anchor="middle">empreinte sha256, sur accord du propriétaire</text>
