@@ -228,8 +228,9 @@ fn ac_p1_t4_display_name_impersonation_two_part_suffix() {
 }
 
 /// Contrôle hebdomadaire du 30 déc. 2026 (P2-T2b) : chaque lettre sosie vaut la lettre qu'elle imite, majuscule comprise
-/// (sauf Nu grec, dont la majuscule imite « n » : `ac_p1_t4_display_name_accents_and_styles_folded`). Une seule lettre oubliée suffirait à un nom affiché trompeur pour passer. Codes et non dessins : à l'écran, la
-/// sosie et la vraie lettre se confondent.
+/// (sauf Nu grec, dont la majuscule imite « n » : `ac_p1_t4_display_name_accents_and_styles_folded`). Une seule lettre
+/// oubliée suffirait à un nom affiché trompeur pour passer. Codes et non dessins : à l'écran, la sosie et la vraie lettre
+/// se confondent.
 #[test]
 fn ac_p2_t2b_every_lookalike_letter_is_caught() {
     let lookalikes = [
@@ -348,7 +349,7 @@ fn ac_p1_t4_display_name_accents_and_styles_folded() {
     ] {
         assert!(imitates(name, &protected), "{}", name.escape_unicode());
     }
-    // Majuscules qui ressemblent à une autre lettre que leur minuscule, puis lettres sans décomposition Unicode.
+    // Majuscules qui ressemblent à une autre lettre que leur minuscule, puis lettres sans décomposition et autres sosies.
     for (real, fakes) in [
         ('m', "\u{39c}"),
         ('n', "\u{39d}"),
@@ -358,10 +359,15 @@ fn ac_p1_t4_display_name_accents_and_styles_folded() {
         ('i', "\u{131}"),
         ('l', "\u{142}\u{141}"),
         ('o', "\u{f8}\u{d8}"),
+        ('a', "\u{251}\u{2c6d}"),
+        ('d', "\u{111}\u{110}"),
+        ('q', "\u{51b}\u{51a}"),
+        ('h', "\u{4bb}\u{4ba}"),
+        ('w', "\u{51d}\u{51c}"),
     ] {
         for fake in fakes.chars() {
-            let name = format!("wq{fake}wq");
-            assert!(imitates(&name, &[format!("wq{real}wq.org")]), "{} imite « {real} »", fake.escape_unicode());
+            let name = format!("xx{fake}xx");
+            assert!(imitates(&name, &[format!("xx{real}xx.org")]), "{} imite « {real} »", fake.escape_unicode());
         }
     }
     for name in ["Marquée", "Mosqué", "مسجد", "Édith Moreau"] {
