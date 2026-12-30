@@ -372,10 +372,15 @@
       block.setAttribute("role", "option");
       block.setAttribute("aria-selected", "false");
     }
+    // L'aide du clavier prend plus ou moins de lignes selon la largeur et la langue : le bloc s'arrête au-dessus d'elle.
+    const uncover = (block) => {
+      stage.style.scrollPaddingBlockEnd = `${stage.getBoundingClientRect().bottom - document.querySelector(".outils").getBoundingClientRect().top + 16}px`;
+      block.scrollIntoView({ block: "nearest", inline: "nearest" });
+    };
     drawing.addEventListener("focusin", ({ target }) => {
       for (const block of blocks) block.tabIndex = block === target ? 0 : -1;
       // À la souris, le bloc est déjà sous les yeux : le déplacer gênerait un glisser.
-      if (target.matches(":focus-visible")) target.scrollIntoView({ block: "nearest", inline: "nearest" });
+      if (target.matches(":focus-visible")) uncover(target);
     });
     // Alt et une flèche : le bloc lui-même bouge, d'une case ; il part quand la main s'arrête.
     const sides = { ArrowLeft: [-flip, 0], ArrowRight: [flip, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
@@ -388,7 +393,7 @@
       }
       wish.set(id, { x: limit(from.x + side[0] * NUDGE), y: limit(from.y + side[1] * NUDGE) });
       move(block);
-      block.scrollIntoView({ block: "nearest", inline: "nearest" });
+      uncover(block);
       clearTimeout(timer);
       timer = setTimeout(flush, 600);
     };
