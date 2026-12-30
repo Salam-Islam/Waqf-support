@@ -597,6 +597,51 @@ async fn ac_p2_t6c_priority_two_tables_shown_and_exported() -> R {
     Ok(())
 }
 
+/// F-REPORT-1 : produits et thèmes portent leur nom du catalogue, dans la langue de l'agent, même retirés ; chaque sorte a le
+/// sien ; un code hors du catalogue reste tel quel ; un catalogue illisible laisse lire les chiffres.
+#[tokio::test]
+async fn ac_p2_t28_products_and_topics_show_their_catalogue_name() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true).await?;
+    let (id, cookie) = signed_in(&pool, "Aicha", "agent").await?;
+    sqlx::raw_sql(
+        "INSERT INTO catalogue_items (kind, slug, label_fr, label_ar, label_en, position, retired)
+         VALUES ('product', 'son', '=Télé', 'تلفاز', 'TV set', 1, true), ('theme', 'son', 'Le son', 'الصوت', 'Sound', 1, false)",
+    )
+    .execute(&pool)
+    .await?;
+    requests(&pool, 25, M + HOUR, "email", None, Some(&id)).await?;
+    sqlx::query("UPDATE conversations SET product = 'son', topic = 'son'").execute(&pool).await?;
+    // Une seule réponse, venue d'une réponse type : ce thème est un sujet à automatiser.
+    sqlx::raw_sql(
+        r#"INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, at)
+           SELECT c.id, e.type, e.payload, 'system', c.created_at + interval '1 hour' FROM conversations c,
+                (VALUES ('PublicReplyQueued', '{"message_id": "m"}'::jsonb), ('PublicReplySent', '{"message_id": "m"}'),
+                        ('ResponseInserted', '{}')) AS e (type, payload)"#,
+    )
+    .execute(&pool)
+    .await?;
+    for (table, fr, ar, en) in [
+        ("products", "'=Télé", "تلفاز", "TV set"),
+        ("topics", "Le son", "الصوت", "Sound"),
+        ("exchanges", "Le son", "الصوت", "Sound"),
+        ("automation", "Le son", "الصوت", "Sound"),
+    ] {
+        for (lang, name) in [("fr", fr), ("ar", ar), ("en", en)] {
+            let body = get(&app, &format!("?table={table}"), &cookie, lang).await?.2;
+            assert!(body.contains(&format!("\n\"{name}\"")) && !body.contains("\"son\""), "{table} {lang} : {body}");
+            let page = screen(&open(&app, "/reports", &cookie, lang).await?.2, table)?;
+            assert_eq!(page[1][0], name.trim_start_matches('\''), "{table} {lang}");
+        }
+    }
+    sqlx::query("UPDATE conversations SET product = 'perdu'").execute(&pool).await?;
+    assert_eq!(rows(&app, "?table=products", &cookie).await?[1][0], "perdu");
+    sqlx::query("ALTER TABLE catalogue_items RENAME TO ailleurs").execute(&pool).await?;
+    assert_eq!(rows(&app, "?table=topics", &cookie).await?[1][0], "son");
+    assert_eq!(screen(&open(&app, "/reports", &cookie, "fr").await?.2, "topics")?[1][0], "son");
+    Ok(())
+}
+
 /// AC-ADMIN-1-7 : les semaines et la charge suivent le fuseau de l'organisation, nommé à l'écran et dans l'export.
 #[tokio::test]
 async fn ac_p2_t40_reports_follow_the_time_zone() -> R {
