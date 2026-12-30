@@ -415,10 +415,12 @@ struct Choice {
     label: &'static str,
     /// Nom de l'entrée choisie, dans la langue de l'agent.
     name: Option<String>,
-    /// (valeur, nom, choisie) ; vide : rien à choisir (lecteur, ou aucune entrée en service).
+    /// (valeur, nom, choisie) : les entrées en service.
     items: Vec<(String, String, bool)>,
     /// L'entrée choisie n'est plus proposée : son nom se lit dans le champ.
     unlisted: bool,
+    /// Le champ a quelque chose à offrir : une entrée en service, ou un choix à retirer.
+    shown: bool,
 }
 
 impl Choice {
@@ -443,7 +445,8 @@ impl Choice {
             .collect();
         let unlisted = code.is_some() && !items.iter().any(|(.., chosen)| *chosen);
         let name = chosen.map(|(_, fr, ar, en)| name_in((fr, ar, en), lang));
-        Self { id, label, name, items, unlisted }
+        let shown = unlisted || !items.is_empty();
+        Self { id, label, name, items, unlisted, shown }
     }
 }
 
@@ -812,7 +815,13 @@ pub(crate) async fn page(
     let snoozable = offers("snooze") || offers("unsnooze");
     // Le sélecteur d'ajout n'existe que s'il reste une étiquette active à poser : la commande en dépend.
     let can_tag = can_triage && catalogue.iter().any(|t| t.state == TagState::Active && !posed.contains(&t.id));
-    let can_choose = |field: CatalogueField| offered.iter().any(|item| item.kind == field.kind());
+    let can_choose = |field: CatalogueField| {
+        let chosen = match field {
+            CatalogueField::Product => &head.product,
+            CatalogueField::Theme => &head.theme,
+        };
+        can_triage && (chosen.is_some() || offered.iter().any(|item| item.kind == field.kind()))
+    };
     let shortcuts = [
         (can, "r", "shortcut-reply"),
         (notes, "n", "shortcut-note"),

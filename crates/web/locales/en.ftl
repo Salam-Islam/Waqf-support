@@ -1815,11 +1815,11 @@ audit-a-team-rights-revoked = Extra rights removed
 audit-a-team-role-changed = Role changed
 audit-a-team-sessions-closed = Account sessions closed
 
-catalogue-title = Products, platforms and themes
+catalogue-title = Products, platforms and topics
 catalogue-intro = What requests and articles can point to. While a list is empty, its field is shown nowhere.
 catalogue-products = Products
 catalogue-platforms = Platforms
-catalogue-themes = Themes
+catalogue-themes = Topics
 catalogue-empty = No entry.
 catalogue-retired = Retired
 catalogue-position = Display order

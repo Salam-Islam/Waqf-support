@@ -225,8 +225,8 @@ La table est codée **une seule fois** dans `domain::conversation::transition()`
 
 Tous les événements sont écrits dans `conversation_events` (en ajout seulement) dans la même transaction que l'état.
 
-**Existe** — 14 événements (`domain::decide::Event`) : `ConversationOpened`, `MessageReceived`, `InternalNoteAdded`, `Assigned`, `Unassigned`, `Tagged`, `Untagged`, `PriorityChanged`,
-`LanguageChanged`, `Classified`, `StatusChanged`, `PublicReplyQueued`, `PublicReplySent`, `PublicReplyFailed`. `Classified` (P2-T29b) s'écrit `ProductChanged` ou `ThemeChanged`, avec l'identifiant de l'entrée du catalogue, ou rien si le choix est retiré ; pas de ligne d'audit, comme la priorité.
+**Existe** — 15 événements (`domain::decide::Event`) : `ConversationOpened`, `MessageReceived`, `InternalNoteAdded`, `Assigned`, `Unassigned`, `Tagged`, `Untagged`, `PriorityChanged`,
+`LanguageChanged`, `LinkedToBulletin`, `Classified`, `StatusChanged`, `PublicReplyQueued`, `PublicReplySent`, `PublicReplyFailed`. `Classified` (P2-T29b) s'écrit `ProductChanged` ou `ThemeChanged`, avec l'identifiant de l'entrée du catalogue, ou rien si le choix est retiré ; pas de ligne d'audit, comme la priorité.
 
 **Prévu** — les autres événements de la cible, liste complète ci-dessous (ceux déjà livrés y figurent aussi) :
 
@@ -235,7 +235,7 @@ Tous les événements sont écrits dans `conversation_events` (en ajout seulemen
 `PriorityChanged`, `LanguageChanged`, `Merged`, `SlaBreached`, `BotPathRecorded`,
 `ResponseInserted`, `AiDraftGenerated`, `AiDraftUsed`, `AiAnswerShown`, `AiAbstained`, `HandedOffToHuman`, `LinkedToBulletin`, `ContactErased`.
 
-Dans cette liste, **Prévu** désigne tout nom qui n'est pas l'un des 14 ci-dessus ni `ResponseInserted`, écrit par `store::responses::record_insert` (P2-T6c) : identifiant de la réponse et langue, sans changer la demande. Le premier message d'une demande n'écrit que
+Dans cette liste, **Prévu** désigne tout nom qui n'est pas l'un des 15 ci-dessus ni `ResponseInserted`, écrit par `store::responses::record_insert` (P2-T6c) : identifiant de la réponse et langue, sans changer la demande. Le premier message d'une demande n'écrit que
 `ConversationOpened` ; un message qui ne rouvre pas (indésirable, rebond, auto-réponse reconnue à ses en-têtes) n'écrit aucun événement, sauf un avis d'échec de notre réponse (`PublicReplyFailed`).
 
 Un email rejeté avant d'être lu (trop gros, en-têtes trop gros) n'appartient à aucune conversation : il devient une ligne `rejected` du registre

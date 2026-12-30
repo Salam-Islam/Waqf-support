@@ -477,7 +477,8 @@ async fn ac_p1_t8c_page_names_the_list_it_shows() -> R<()> {
 }
 
 /// Le produit choisi dans le formulaire se lit dans les détails, dans la langue de l'agent, même retiré du catalogue ; un code
-/// inconnu se lit tel quel, sans signe qui retourne le texte. Sans produit, aucune ligne vide.
+/// inconnu se lit tel quel, sans signe qui retourne le texte. Sans produit, aucune ligne vide. Qui trie les demandes le lit
+/// dans le champ qui permet de le retirer (P2-T29b).
 #[tokio::test]
 async fn ac_p3_t3_agent_reads_the_product() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -495,18 +496,26 @@ async fn ac_p3_t3_agent_reads_the_product() -> R<()> {
         let (_, cookie) = signed_in(&pool, email, role).await?;
         for (code, lang, shown) in [
             (None, "fr", None),
-            (Some("tv"), "fr", Some("<dt>Produit</dt>\n<dd><bdi>Télé &#60;b&#62;</bdi></dd>")),
-            (Some("tv"), "ar", Some("<dt>المنتج</dt>\n<dd><bdi>تلفاز</bdi></dd>")),
-            (Some("tv"), "en", Some("<dt>Product</dt>\n<dd><bdi>TV set</bdi></dd>")),
-            (Some("son"), "fr", Some("<dd><bdi>son</bdi></dd>")),
-            (Some("\u{202e}x"), "fr", Some("<dd><bdi>x</bdi></dd>")),
+            (Some("tv"), "fr", Some(("Produit", "Télé &#60;b&#62;"))),
+            (Some("tv"), "ar", Some(("المنتج", "تلفاز"))),
+            (Some("tv"), "en", Some(("Product", "TV set"))),
+            (Some("son"), "fr", Some(("Produit", "son"))),
+            (Some("\u{202e}x"), "fr", Some(("Produit", "x"))),
         ] {
             sqlx::query("UPDATE conversations SET product = $1").bind(code).execute(&pool).await?;
             let (status, html) = get(&app, &page, &format!("{cookie}; __Host-waqf-lang={lang}")).await?;
             assert_eq!(status, StatusCode::OK);
             match shown {
-                Some(line) => assert!(html.contains(line), "{role} {code:?} {lang} : {html}"),
-                None => assert!(!html.contains("<dt>Produit</dt>")),
+                Some((label, name)) if role == "viewer" => {
+                    let line = format!("<dt>{label}</dt>\n<dd><bdi>{name}</bdi></dd>");
+                    assert!(html.contains(&line), "{code:?} {lang} : {html}");
+                }
+                Some((label, name)) => {
+                    assert!(html.contains(&format!("<label for=\"triage-product\">{label}</label>")), "{html}");
+                    let kept = format!("<option value=\"\" disabled selected>{name}</option>");
+                    assert!(html.contains(&kept), "{code:?} {lang} : {html}");
+                }
+                None => assert!(!html.contains("<dt>Produit</dt>") && !html.contains("triage-product")),
             }
         }
     }

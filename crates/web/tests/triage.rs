@@ -978,6 +978,9 @@ async fn ac_p2_t29_agent_chooses_product_and_theme() -> R<()> {
     assert!(html.contains(r##"data-target="#triage-product""##) && !html.contains(r##"data-target="#triage-theme""##));
     assert!(html.contains(r#"<option value="none" selected>Non précisé</option>"#), "{html}");
     assert!(html.contains(&format!(r#"<option value="{tv}">Télé &#60;b&#62;</option>"#)), "{html}");
+    // L'entrée d'attente n'existe que pour un choix sorti de la liste.
+    let waiting = "<select id=\"triage-product\" name=\"value\">\n<option value=\"\" disabled";
+    assert!(!html.contains(waiting), "{html}");
     let sound = item("theme", "son", "Son").await?;
     sqlx::query("UPDATE catalogue_items SET retired = true WHERE slug = 'old'").execute(&pool).await?;
     let version = form_version(&app, n, &agent).await?;
@@ -1018,19 +1021,22 @@ async fn ac_p2_t29_agent_chooses_product_and_theme() -> R<()> {
         html.contains("Produit : <bdi>Télé &#60;b&#62;</bdi>") && html.contains("Thème : <bdi>Son</bdi>"),
         "{html}"
     );
+    assert!(!html.contains(waiting), "{html}");
     let (_, read) = get(&app, &page, &viewer).await?;
     assert!(read.contains("<dt>Produit</dt>\n<dd><bdi>Télé &#60;b&#62;</bdi></dd>"), "{read}");
     assert!(read.contains("<dt>Thème</dt>\n<dd><bdi>Son</bdi></dd>") && !read.contains("triage-product"), "{read}");
-    // Retirée du catalogue après le choix : lue, plus proposée ; l'agent peut encore l'enlever.
-    item("product", "app", "Appli").await?;
+    // Retirée du catalogue après le choix : lue, plus proposée ; l'agent peut encore l'enlever, même s'il n'en reste aucune.
     sqlx::query("UPDATE catalogue_items SET retired = true WHERE slug = 'tv'").execute(&pool).await?;
     let (_, html) = get(&app, &page, &agent).await?;
     assert!(html.contains(r#"<option value="" disabled selected>Télé &#60;b&#62;</option>"#), "{html}");
+    assert!(html.contains(waiting) && html.contains(r##"data-target="#triage-product""##), "{html}");
+    let (_, read) = get(&app, &page, &viewer).await?;
+    assert!(read.contains("<dd><bdi>Télé &#60;b&#62;</bdi></dd>") && !read.contains("triage-product"), "{read}");
     assert!(!html.contains(&tv) || !html.contains(&format!(r#"<option value="{tv}""#)), "{html}");
     let version = form_version(&app, n, &agent).await?;
     assert_eq!(post(&app, n, "product", &agent, form(&version, "none"), true).await?.0, StatusCode::OK);
     assert_eq!(stored().await?, (None, Some("son".to_owned())));
     let (_, html) = get(&app, &page, &agent).await?;
-    assert!(html.contains("Produit retiré"), "{html}");
+    assert!(html.contains("Produit retiré") && !html.contains(r#"id="triage-product""#), "{html}");
     Ok(())
 }

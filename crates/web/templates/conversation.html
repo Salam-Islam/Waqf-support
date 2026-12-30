@@ -392,12 +392,7 @@
 <dd>{% if let Some((code, name)) = language %}<bdi lang="{{ code }}">{{ name }}</bdi>{% else %}{{ tr.msg("details-language-unknown") }}{% endif %}</dd>
 {%- endif %}
 {%- for c in choices %}
-{%- if c.items.is_empty() %}
-{%- if let Some(name) = c.name %}
-<dt>{{ tr.msg(c.label) }}</dt>
-<dd><bdi>{{ name }}</bdi></dd>
-{%- endif %}
-{%- else if let Some(t) = triage %}
+{%- if let (Some(t), true) = (triage.as_ref(), c.shown) %}
 <dt><label for="triage-{{ c.id }}">{{ tr.msg(c.label) }}</label></dt>
 <dd>
 <form hx-post="/c/{{ number }}/{{ c.id }}" hx-sync="this:drop" data-save-when-changed autocomplete="off" hx-target="#triage-status">
@@ -414,6 +409,9 @@
 <button class="button-neutral" data-save>{{ tr.msg("triage-save") }}</button>
 </form>
 </dd>
+{%- else if let Some(name) = c.name %}
+<dt>{{ tr.msg(c.label) }}</dt>
+<dd><bdi>{{ name }}</bdi></dd>
 {%- endif %}
 {%- endfor %}
 {%- if let Some(steps) = bot %}

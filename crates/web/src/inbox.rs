@@ -610,7 +610,10 @@ pub(crate) async fn load_screen(
             None
         };
         let items = if current.is_none() || filters.product.is_some() || filters.theme.is_some() {
-            store::catalogue::list(&mut conn).await.map_err(|_| RepoError::Corrupt)?
+            store::catalogue::list(&mut conn).await.map_err(|error| {
+                tracing::error!(%error, "liste : catalogue illisible");
+                RepoError::Corrupt
+            })?
         } else {
             Vec::new()
         };

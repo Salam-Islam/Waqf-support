@@ -133,6 +133,8 @@ fn any_conversation(tags: [Option<TagId>; limits::MAX_TAGS_PER_CONVERSATION]) ->
         // Sans allocation (Kani) : la langue ne joue sur aucun invariant prouvé ici, testée dans `conversation_tests`.
         language: None,
         bulletin: None,
+        product: None,
+        theme: None,
         version: assumed(Version::new(kani::any())),
     }
 }
