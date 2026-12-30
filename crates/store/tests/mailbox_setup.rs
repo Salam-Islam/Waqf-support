@@ -326,7 +326,18 @@ async fn ac_p2_t38_one_first_server_even_at_once() -> R {
         }
     };
     let (one, two) = tokio::join!(insert("un"), insert("deux"));
-    assert_eq!([one.is_ok(), two.is_ok()].iter().filter(|ok| **ok).count(), 1, "{one:?} {two:?}");
+    let refusals: Vec<_> = [one, two].into_iter().filter_map(Result::err).collect();
+    let codes: Vec<_> = refusals.iter().map(|e| e.as_database_error().and_then(|e| e.code())).collect();
+    assert_eq!(codes, [Some("23514".into())], "{refusals:?}");
+    // Dit comme un refus de la page, même quand un autre enregistrement est passé entre le contrôle et l'écriture.
+    for refused in refusals {
+        assert!(matches!(SetupError::from(refused), SetupError::OtherServer));
+    }
+    let failed = async |sql| sqlx::query(sql).execute(&pool).await.err().map(SetupError::from).ok_or("accepté");
+    let again = "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+                 SELECT address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref FROM mailboxes";
+    assert!(matches!(failed(again).await?, SetupError::Taken));
+    assert!(matches!(failed("UPDATE mailboxes SET imap_port = 0").await?, SetupError::Rules(_)));
     Ok(())
 }
 
