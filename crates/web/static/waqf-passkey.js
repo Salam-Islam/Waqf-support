@@ -163,7 +163,7 @@ document.addEventListener("DOMContentLoaded", () => {
       status.textContent = "";
       if (file) load.querySelector("button").focus();
       // Le bouton de confirmation vient de disparaître : le clavier va à celui qui le remplace (bot, IA, journal).
-      document.querySelector("#bot-gesture [data-after-reauth] button, #bot-export button, #settings-bot button, #settings-ai button, #settings-sessions button, #settings-links button, #settings-mailbox button, #settings-roles button, #settings-updates button, #settings-profile button, #settings-file button, #export-audit :is(input:checked, button)")?.focus();
+      document.querySelector("#bot-gesture [data-after-reauth] button, #bot-export button, #settings-bot button, #settings-ai button, #settings-ai-service :is(input[type=password], button), #settings-sessions button, #settings-links button, #settings-mailbox button, #settings-roles button, #settings-updates button, #settings-profile button, #settings-file button, #export-audit :is(input:checked, button)")?.focus();
     } catch (error) {
       // Ici, un 401 est la passkey refusée : son propre message.
       explain(error?.message === "401" ? null : error, reauth.dataset);
@@ -244,7 +244,8 @@ document.addEventListener("DOMContentLoaded", () => {
         await post(path, Object.fromEntries(values));
         location.assign(form.dataset.back ?? `${back}?saved=1`);
       } catch (error) {
-        if (error.message === "locked") status.textContent = form.dataset.locked;
+        const own = { locked: form.dataset.locked, key: form.dataset.key }[error.message];
+        if (own) status.textContent = own;
         else explain(error, form.dataset);
         save.disabled = false;
       }
@@ -253,6 +254,7 @@ document.addEventListener("DOMContentLoaded", () => {
   setting("settings-lasting", "/admin/settings/lasting", Number);
   setting("settings-bot", "/admin/settings/bot", String);
   setting("settings-ai", "/admin/ai/confirm", Number, "/admin/ai");
+  setting("settings-ai-service", "/admin/ai/service/confirm", String);
   setting("settings-sessions", "/admin/sessions/confirm", Number, "/admin/sessions");
   setting("settings-links", "/admin/links/confirm", String, "/admin/links");
   setting("settings-roles", "/admin/role-rights/confirm", String);

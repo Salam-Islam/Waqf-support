@@ -1,0 +1,47 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("ai-service-confirm-title") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/admin/ai#service">{{ tr.msg("settings-back") }}</a></p>
+<h1>{{ tr.msg("ai-service-confirm-title") }}</h1>
+<p>{{ tr.msg("ai-confirm-intro") }}</p>
+</div>
+</header>
+<div class="tableau" role="region" aria-label='{{ tr.msg("ai-service-confirm-title") }}' tabindex="0">
+<table class="tags">
+<thead><tr><th scope="col">{{ tr.msg("settings-column") }}</th><th scope="col">{{ tr.msg("settings-before") }}</th><th scope="col">{{ tr.msg("settings-after") }}</th></tr></thead>
+<tbody>
+{%- for (label, before, after) in effects %}
+<tr><th scope="row">{{ tr.msg(label) }}</th><td><bdi>{{ before }}</bdi></td><td><bdi>{{ after }}</bdi></td></tr>
+{%- endfor %}
+</tbody>
+</table>
+</div>
+{%- if let Some(lock) = lock %}
+{% include "bot_locked.html" %}
+{%- else %}
+{%- if wanted.is_none() %}
+<p>{{ tr.msg("ai-service-forget-note") }}</p>
+{%- else %}
+<p>{{ tr.msg("ai-service-key-later") }}</p>
+{%- endif %}
+{% include "reauth_form.html" %}
+<form id="settings-ai-service" method="post" class="reglages-form" data-after-reauth hidden data-back="/admin/ai?saved=1" data-error='{{ tr.msg("ai-error") }}' data-key='{{ tr.msg("ai-service-wrong-key") }}' data-locked='{{ tr.msg("bot-gesture-locked") }}' data-conflict='{{ tr.msg("settings-conflict") }}'>
+<input type="hidden" name="version" value="{{ version }}">
+{%- if let Some(w) = wanted %}
+<input type="hidden" name="address" value="{{ w.address }}">
+<input type="hidden" name="model" value="{{ w.model }}">
+<input type="hidden" name="contract" value="{% if w.contract %}1{% else %}0{% endif %}">
+<input type="hidden" name="register" value="{% if w.register %}1{% else %}0{% endif %}">
+<label>{{ tr.msg("ai-service-key") }}
+<input type="password" name="key" autocomplete="off" dir="ltr" maxlength="512"{% if w.key_needed %} required{% endif %} aria-describedby="aide-cle"></label>
+<p class="hint" id="aide-cle">{% if !w.key_needed %}{{ tr.msg("ai-service-key-keep") }} {% endif %}{{ tr.msg("ai-service-key-help") }} <bdi dir="ltr">{{ w.host }}</bdi></p>
+{%- else %}
+<input type="hidden" name="forget" value="1">
+{%- endif %}
+<p><button>{% if wanted.is_some() %}{{ tr.msg("settings-save") }}{% else %}{{ tr.msg("ai-service-forget") }}{% endif %}</button></p>
+</form>
+<p id="enrol-status" aria-live="polite"></p>
+{%- endif %}
+{% endblock %}

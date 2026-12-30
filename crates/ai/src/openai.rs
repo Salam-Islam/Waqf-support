@@ -389,6 +389,7 @@ fn parse(status: StatusCode, body: &[u8], max_output_tokens: u32) -> Result<Chat
     match status {
         s if s.is_success() => {}
         StatusCode::SERVICE_UNAVAILABLE | StatusCode::TOO_MANY_REQUESTS => return Err(LlmError::Unavailable),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err(LlmError::KeyRefused),
         s if s.is_redirection() || s.is_client_error() => return Err(LlmError::Rejected),
         _ => return Err(LlmError::Interrupted),
     }
