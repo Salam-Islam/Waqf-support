@@ -532,7 +532,7 @@ CREATE TABLE email_meta (
   suspicion          text[] NOT NULL DEFAULT '{}'   -- raisons (P1-T4b), valeurs vérifiées par CHECK
                      CHECK (suspicion <@ ARRAY['dmarc_not_pass','ambiguous_from','display_name_impersonation']),
   sender_mismatch    boolean NOT NULL DEFAULT false,
-  category           text NOT NULL CHECK (category IN ('human','auto_reply_header','auto_reply_subject','bulk','bounce','read_receipt','spam','loop')),  -- P1-T4
+  category           text NOT NULL CHECK (category IN ('human','auto_reply_header','auto_reply_subject','bulk','bounce','ack_bounce','read_receipt','spam','loop')),  -- P1-T4 ; ack_bounce : avis d'un accusé (0182, P1-T16c)
   from_junk          boolean NOT NULL DEFAULT false, -- relevé dans le dossier des indésirables (affiché à l'agent)
   received_at        timestamptz NOT NULL DEFAULT now()  -- heure de traitement (horloge injectée), jamais la date annoncée
 );

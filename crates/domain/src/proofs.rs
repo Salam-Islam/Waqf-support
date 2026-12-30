@@ -529,7 +529,7 @@ fn kani_thread_priority() {
         ThreadDecision::NewLinked { previous, .. } => Some(previous),
         ThreadDecision::New => None,
         // Un avis de non-remise ne passe pas par `resolve`.
-        ThreadDecision::Bounce { .. } => unreachable!(),
+        ThreadDecision::Bounce { .. } | ThreadDecision::AckBounce { .. } => unreachable!(),
     };
     let decision = resolve(token, headers, subject, &known);
     let first_own = headers.iter().filter_map(|id| find(*id)).find(|k| k.sender == SenderCheck::Contact);

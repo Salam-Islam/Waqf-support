@@ -724,6 +724,7 @@ async fn ac_p1_t12_macro_status_yields_to_an_unread_message() -> TestResult {
         ("auto_reply_header", false, true),
         ("read_receipt", false, true),
         ("loop", false, true),
+        ("ack_bounce", false, true),
         ("spam", true, true),
     ] {
         let (pool, _db) = testkit::db::fresh().await?;
