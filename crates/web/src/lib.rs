@@ -92,6 +92,7 @@ mod help_history;
 mod help_images;
 mod help_info;
 mod help_media;
+mod help_moved;
 mod help_preview;
 mod help_public;
 mod help_search;
@@ -479,6 +480,7 @@ fn build(
         bot_previews: Arc::new(tokio::sync::Semaphore::new(limits::BOT_PREVIEWS_MAX)),
         exports: Arc::new(rate_limit::RateLimiter::report_export()),
     };
+    let moved = from_fn_with_state(state.clone(), help_moved::or_moved);
     Ok(Router::new()
         .route("/", get(index))
         .route("/events", get(events::stream))
@@ -957,11 +959,11 @@ fn build(
         .route("/media/{id}", get(help_media::image))
         .route("/robots.txt", get(help_sitemap::robots))
         .route("/sitemap.xml", get(help_sitemap::sitemap))
-        .route("/{lang}", get(help_shelf::home))
+        .route("/{lang}", get(help_shelf::home).layer(moved.clone()))
         // `domain::article::SEARCH_SLUG` : aucune collection ne prend cette adresse.
         .route("/{lang}/search", get(help_search::page))
-        .route("/{lang}/{collection}", get(help_shelf::collection))
-        .route("/{lang}/{collection}/{slug}", get(help_public::article))
+        .route("/{lang}/{collection}", get(help_shelf::collection).layer(moved.clone()))
+        .route("/{lang}/{collection}/{slug}", get(help_public::article).layer(moved))
         // Politique de confidentialité (P2-T34), même centre d'aide éteint : 404 tant que l'association n'est pas renseignée.
         .route("/privacy/{lang}", get(privacy_page::page))
         .route("/healthz", get(|| async { "ok" }))
@@ -970,7 +972,7 @@ fn build(
         // Boucles de fond : aucune n'est muette (P1-T18b). Sonde à part : `deploy.sh` juge une livraison sur `/readyz`,
         // qui ne doit pas rougir pour une boîte mail lente.
         .route("/tasksz", get(tasksz))
-        .fallback(|| async { StatusCode::NOT_FOUND })
+        .fallback(help_moved::unknown)
         // Corps borné à `HTTP_BODY_MAX_BYTES` pour tout ce qui est au-dessus ; seuls l'envoi d'un fichier joint à une
         // réponse (P1-T7d1), d'une image d'article (P4-T1f3b) et d'un bot (P5-T3f), déclarés juste après, ont leur propre borne.
         .layer(RequestBodyLimitLayer::new(limits::HTTP_BODY_MAX_BYTES))

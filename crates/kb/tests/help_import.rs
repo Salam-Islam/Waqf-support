@@ -139,6 +139,31 @@ fn ac_p4_t3_each_collection_checked_alone() -> R {
     Ok(())
 }
 
+/// Anciennes adresses d'un texte (P4-T3b) : facultatives, lues, une fois chacune et en nombre borné.
+#[test]
+fn ac_p4_t3_old_addresses_read_with_the_text() -> R {
+    let max = limits::ARTICLE_OLD_PATHS_MAX;
+    let paths = |n: usize| (0..n).map(|n| format!("/a/{n}")).collect::<Vec<_>>();
+    let twice = vec!["/%61".to_owned(), "/a".to_owned()];
+    for (old, wanted) in [
+        (paths(0), Some(0)),
+        (paths(max), Some(max)),
+        (paths(max + 1), None),
+        (twice, None),
+        (vec!["https://example.org/a".to_owned()], None),
+    ] {
+        let mut text = text("fr", "x");
+        text["old_paths"] = json!(old);
+        let read = file(&json!([]), &json!([{"id": "k", "collection": "c", "origin": "fr", "texts": [text]}]))?;
+        let read = read.articles.first().and_then(|a| a.as_ref().ok()).and_then(|a| a.texts.first()).ok_or("refusé")?;
+        match wanted {
+            Some(n) => assert!(read.content.is_ok() && read.old_paths.len() == n, "{old:?}"),
+            None => assert!(read.content == Err(Fault::OldPath) && read.old_paths.is_empty(), "{old:?}"),
+        }
+    }
+    Ok(())
+}
+
 /// Les liens locaux sont trouvés là où Markdown en voit, et réécrits sans toucher au reste.
 #[test]
 fn ac_p4_t3_local_links_found_and_rewritten() -> R {

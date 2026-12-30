@@ -1191,6 +1191,7 @@ erDiagram
   article_versions ||--o{ article_version_images : "cite"
   article_images ||--o{ article_version_images : "citée par"
   article_versions ||--o{ article_feedback : "avis des visiteurs"
+  articles ||--o{ redirects : "anciennes adresses"
 
   kb_collections {
     uuid id PK
@@ -1240,6 +1241,10 @@ erDiagram
     boolean useful
     text comment
     timestamptz created_at
+  }
+  redirects {
+    text from_path PK
+    uuid article_id FK
   }
 ```
 
@@ -1341,7 +1346,7 @@ Présent, avec ses limites :
 - **Reprise des réponses types d'un ancien outil** (P4-T3c) : `store::response_import` (capacité `CanImportContent`, D5 relu en base), par la commande `app responses-import` ; `ResponseState::ToReview` jusqu'à « Mettre en service » (audit `response.imported`, puis `response.reviewed`).
 - **Reprise des articles d'un ancien outil** (P4-T3a) : `store::help_import` (capacité `CanImportContent`, au nom d'un compte actif qui a D13 et D14, relus en base), par la commande `app articles-import` ; tout en brouillon, audit `article.created` et `help_center.imported`.
 - **Import complet** (P2-T13c) : `store::full_import` (capacité `CanImportEverything`), par la commande `app import-all` en `migrator`, dans une base neuve de la même version ; aucun envoi en attente ne repart, boîtes en marche parallèle, audit `data.imported`.
-- **Centre d'aide** : règles (`domain::article`), tables (`store::articles`), images (`store::article_images`), rendu (`kb::article_html`), éditeur `/kb` et bulletins existent ; les pages publiques (`web::help_public`), leur recherche (`web::help_search`) et l'avis des visiteurs (`web::help_feedback`) sont éteints par défaut. De la reprise d'un ancien outil, les redirections restent à faire (P4-T3b).
+- **Centre d'aide** : règles (`domain::article`), tables (`store::articles`), images (`store::article_images`), rendu (`kb::article_html`), éditeur `/kb` et bulletins existent ; les pages publiques (`web::help_public`), leur recherche (`web::help_search`) et l'avis des visiteurs (`web::help_feedback`) sont éteints par défaut. Une ancienne adresse d'article (table `redirects`, écrite par l'import) mène par une 301 à sa page en ligne (`web::help_moved`).
 - **IA** : `ai` et la tâche `brouillons_ia` proposent un brouillon que l'agent demande, relit et insère (`web::ai_draft`) ; un propriétaire l'allume à `/admin/ai`. Modèle local seulement ; pas encore d'évaluation (P6-T6).
 - **Bot** : son graphe et ses règles (`domain::bot_flow`), son fichier d'échange (`kb`), sa mise en ligne, son retour arrière et son arrêt (`store`) existent ; `/bot` montre ses changements en attente et sa version en ligne (`web::bot_editor`) et modifie leurs textes, leurs réglages et leur forme : ajouter, relier, retirer un bloc (`web::bot_gesture`, `web::bot_new`), `/bot/review` les fait relire, reçoit l'accord d'une deuxième personne puis les met en ligne (`web::bot_publish`), `/bot/history` ses versions et ce que chacune a changé (`web::bot_history`), d'où l'on revient à l'une d'elles (`web::bot_back`), `/bot/import` remplace ses changements en attente par un fichier (`web::bot_import`), `/bot/figures` dit combien de visites chaque écran a reçues et comment elles l'ont quitté (`web::bot_figures`), et sa page publique (`web::bot_page`, `/w/v1/bot`), éteinte par défaut, montre le bot d'exemple ou la version en marche, avec ses questions et le formulaire en dernier écran ; elle compte les écrans vus de la version en marche (`web::bot_events`, `store::bot_stats`).
 - **Formulaire de contact** : ses règles (`domain::contact_form`), sa preuve de travail (`domain::proof_of_work`, clé `web::contact_challenge`) et l'usage unique d'un défi (`store::contact_form`, table `contact_form_challenges`, sans lien avec les autres) existent (P3-T1a), ainsi que la création de la demande en une transaction (`store::contact_form::create`, relances dans `contact_form_replies`, P3-T1b ; ses fichiers joints dans `attachments`, `domain::contact_files`, P3-T3d) ; l'accusé de réception et son lien de suivi (`tracking_tokens`, P3-T1c) partent par la tâche `accuses` si `form_ack_from` est réglé ; deux adresses publiques les appellent (`web::contact_form`, P3-T1d1), éteintes sauf `widget_enabled = true`, comme la page du formulaire qui les appelle (`web::contact_page`, P3-T2a ; elle lit les produits de `catalogue_items`, et le produit choisi va dans `conversations.product`, P3-T3c2), que le bouton posé sur un site ouvre dans un cadre (`waqf-bouton.js`, P3-T2b) et la page de suivi (`web::tracking_page`, `store::tracking`, P3-T3) : confirmer, « ce n'est pas moi » (indésirable au nom du système), répondre.

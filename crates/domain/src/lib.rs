@@ -38,6 +38,7 @@ pub mod mailbox;
 pub mod mention;
 pub mod note;
 pub mod notice;
+pub mod old_path;
 pub mod organisation;
 pub mod outgoing;
 pub mod parole;

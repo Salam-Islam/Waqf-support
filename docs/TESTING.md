@@ -24,9 +24,9 @@ tâche `prévu` est encore ouverte dans le PLAN.
 | Intégration email | Dovecot (IMAP réel, profil nextest `mail`), via `mail-test` | `mail` | CI (job `image`) + `just mail-test` | en place |
 | Corpus email | `fixtures/mail/**/*.eml` (166 fichiers synthétiques) | `mail` (analyse, catégorie), `jobs` (fils, `expected.json`) | `just check` | en place |
 | Test de mutation sur le diff | `cargo-mutants` (`--in-diff`, §6) | code Rust modifié par la PR | CI (job `mutants`, sur PR) + `just mutants-diff` | en place |
-| Mutation complète avec seuils | `cargo-mutants` | `domain`, `mail::thread`, `ai::verify` | chaque semaine | prévu (P2-T2b) |
+| Mutation complète avec seuils | `cargo-mutants` (`just mutants-score`) | `domain` (dont le rattachement des emails, `domain::threading`) et `ai::verify` | chaque dimanche (`mutation.yml`) : `ai::verify` en entier, un huitième de `domain`, différent chaque semaine (échantillon, sans garantie d'avoir tout vu) | en place |
 | Simulation déterministe | crate `sim` (`MemoryRepo` et sa batterie de contrat commune avec `PgRepo`, P2-T1a ; simulateur `sim::world`, graines rejouées de `crates/sim/regressions.txt`, `just sim SEED=…`, P2-T1b) | domaine, `MemoryRepo`, réception, réponses et envoi modélisés ; et le vrai code de `store` et `jobs` sur PostgreSQL, comparé au modèle (demandes, journal, outbox, réponses, destinataires) et arrêté à un ordre SQL choisi, ou croisé avec un second processus à chaque ordre (`sim/tests/postgres`, `just sim-pg`, P2-T1c1 et c2) | 200 graines en mémoire et 6 sur PostgreSQL (plancher d'activité exigé) à chaque `just check` ; la nuit de 1 000 graines n'est pas branchée (P2-T1c4, change la CI) | en place |
-| Preuves bornées | `kani` | `domain` (`proofs.rs`, 18 preuves : K1 à K4, K6 à K8, K10, K11) | CI (job `kani`, si `domain` change) | en place ; K9 : prévu (P2-T2b) ; K5 retirée (9 déc. 2026) |
+| Preuves bornées | `kani` | `domain` (`proofs.rs`, 19 preuves : K1 à K4, K6 à K11) | CI (job `kani`, si `domain` change) | en place ; K5 retirée (9 déc. 2026) |
 | Fuzzing (§7) | `cargo-fuzz` | analyse d'un email, nettoyage HTML, normalisation arabe de la recherche, jeton de réponse | 10 min par cible chaque nuit (`fuzz.yml`) + `just fuzz <cible>` ; corpus rejoué par `just check` (`crates/mail/tests/fuzz_corpus.rs`) | en place |
 | Bout en bout | `@playwright/test` sous Chromium seulement (3 fichiers : l'enrôlement, qui porte presque tous les parcours malgré son nom, la CSP de htmx, et le centre d'aide public, lancé après les autres) | parcours agent, pages publiques | CI (job `e2e`) + `just e2e` | en place ; parcours de la §5 : voir la §5 |
 | Accessibilité | `@axe-core/playwright` | les écrans de l'agent et leurs états (24 contrôles) | CI (job `e2e`) | en place |
@@ -42,7 +42,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 |---|---|---|
 | Tests | 100 % verts, aucun `#[ignore]`, aucun `test.skip`, `test.fixme` ni `test.only` dans le navigateur (`ac_p2_t2a_no_test_is_skipped`) | en place |
 | Mutation sur le diff d'une PR | aucun mutant manqué ; une exclusion se justifie dans la recette `mutants-diff` du `justfile` (`--exclude`), relue comme du code | en place |
-| Mutation complète (mutants survivants non justifiés) | `domain` ≥ 90 % tués ; `mail::thread`, `ai::verify` ≥ 85 % | prévu (P2-T2b) |
+| Mutation complète (part des mutants détectés) | `domain` ≥ 90 % sur chaque part de la semaine ; `ai::verify` ≥ 85 % | en place (`mutation.yml`, P2-T2b) |
 | Couverture de lignes (indicative, `cargo-llvm-cov`) | `domain` ≥ 95 %, global ≥ 80 % | non planifié (la mutation la remplace) |
 | Corpus email | 100 % des fils et classifications attendus | en place (analyse et catégorie sur les 72 de la racine, fils sur `threads/`) |
 | Simulation | 0 violation d'invariant sur les graines de CI | en place (200 graines en mémoire, P2-T1b ; 6 sur PostgreSQL, P2-T1c1) |
@@ -123,7 +123,9 @@ tâche `prévu` est encore ouverte dans le PLAN.
 
 `fuzz.yml`, chaque nuit (01 h 43 UTC) et à la main, jamais sur une PR : fuzzing, 10 min par cible, sur un seul runner (§7).
 
-Prévu, rien de cela ne tourne encore : la nuit de simulation, la mutation complète (P2-T2b), Playwright sous Firefox et
+`mutation.yml`, chaque dimanche (03 h 17 UTC) et à la main, jamais sur une PR : mutation complète, 8 runners, une heure environ (§2).
+
+Prévu, rien de cela ne tourne encore : la nuit de simulation, Playwright sous Firefox et
 WebKit. Le déploiement en staging se fait à la main (OPERATIONS).
 
 Les jobs lourds (Kani, mutation, fuzzing, simulation longue) tournent **en CI, pas dans la session Claude Code**. Cela économise le quota de l'abonnement.

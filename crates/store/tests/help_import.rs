@@ -268,6 +268,45 @@ async fn ac_p4_t3_link_to_a_refused_article_reported() -> R {
     Ok(())
 }
 
+/// P4-T3b : les anciennes adresses entrent avec leur texte ; déjà prise, une adresse refuse le texte entier.
+#[tokio::test]
+async fn ac_p4_t3_old_addresses_come_with_their_article() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut desk = desk(&pool).await?;
+    let with = |slug: &str, old: &[&str]| {
+        let mut text = text("fr", slug, "x");
+        text["old_paths"] = json!(old);
+        article(slug, &[text])
+    };
+    let all = [with("a", &["/fr/articles/1-%C3%A9", "/articles/1"]), with("b", &["/articles/2", "/articles/1"])];
+    assert_eq!(
+        desk.import(&file(&all)?).await??.to_string(),
+        "refusé : article b (fr) : ancienne adresse déjà prise par un autre texte\n2 repris, 0 déjà là, 1 refusé(s)"
+    );
+    let kept: Vec<String> = sqlx::query_scalar(
+        "SELECT from_path FROM redirects r JOIN articles a ON a.id = r.article_id WHERE a.import_key = 'a' ORDER BY 1",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(kept, ["/articles/1", "/fr/articles/1-é"]);
+    assert_eq!((desk.count("SELECT count(*) FROM redirects").await?, desk.count(ARTICLES).await?), (2, 1));
+    // Un article déjà repris reçoit les adresses qui manquent, jamais celle d'un autre.
+    let again = [with("a", &["/articles/1", "/articles/3"]), with("b", &["/articles/2"])];
+    assert_eq!(
+        desk.import(&file(&again)?).await??.to_string(),
+        "déjà là : article a (fr) : 1 ancienne(s) adresse(s) ajoutée(s)\n1 repris, 2 déjà là, 0 refusé(s)"
+    );
+    let again = [with("a", &["/articles/2", "/articles/4"]), with("b", &["/articles/2"])];
+    assert_eq!(
+        desk.import(&file(&again)?).await??.to_string(),
+        "refusé : article a (fr) : ancienne adresse déjà prise par un autre texte\n0 repris, 2 déjà là, 1 refusé(s)"
+    );
+    assert_eq!(desk.count("SELECT count(*) FROM redirects").await?, 4);
+    let changed = as_role(&mut desk.conn, "app_rw", "UPDATE redirects SET from_path = '/x'").await?;
+    assert_eq!(changed.as_deref(), Some(INSUFFICIENT_PRIVILEGE));
+    Ok(())
+}
+
 /// Un import arrêté en route rend quand même le rapport de ce qui est repris, noté à l'audit ; relancer reprend la suite.
 #[tokio::test]
 async fn ac_p4_t3_interrupted_import_keeps_its_report() -> R {
