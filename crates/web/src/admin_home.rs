@@ -219,6 +219,7 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
                 link(everyday, "/admin/organisation#langues", "org-languages", offered.join(" · ")),
                 link(everyday, "/admin/organisation#fuseau", "org-zone", read.zone.spoken()),
                 link(everyday, "/admin/organisation#confidentialite", "org-policy", tr.msg(policy)),
+                link(everyday, "/admin/settings-file", "file-title", String::new()),
             ],
         ),
         (

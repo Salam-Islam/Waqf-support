@@ -4,7 +4,7 @@
 //! Limite acceptée : une conversation qui change entre deux pages peut y sauter ou s'y répéter.
 
 use domain::conversation::Priority;
-use domain::inbox::{AssigneeFilter, ChannelFilter, InboxSort, InboxView, LanguageFilter, ReplyFilter};
+use domain::inbox::{AssigneeFilter, ChannelFilter, CodeFilter, InboxSort, InboxView, LanguageFilter, ReplyFilter};
 use domain::sla::SlaPolicy;
 use domain::{AgentId, ConversationNumber, MessageId, TagId, Timestamp, limits};
 use sqlx::PgConnection;
@@ -112,7 +112,7 @@ pub struct InboxPage {
 }
 
 /// Filtres de la liste (F-INBOX-2), tous facultatifs et cumulés entre eux et avec la vue : une demande doit les passer tous.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ListFilter {
     pub tag: Option<TagId>,
     pub priority: Option<Priority>,
@@ -122,6 +122,8 @@ pub struct ListFilter {
     pub reply: Option<ReplyFilter>,
     pub language: Option<LanguageFilter>,
     pub channel: Option<ChannelFilter>,
+    pub product: Option<CodeFilter>,
+    pub theme: Option<CodeFilter>,
     /// `None` : le tri par défaut, par priorité puis par ancienneté de la dernière activité.
     pub sort: Option<InboxSort>,
 }
@@ -174,6 +176,8 @@ pub async fn list(
              AND ($13::text IS NULL OR c.language = $13::text)
              AND (NOT $14 OR c.language IS NULL)
              AND ($20::text IS NULL OR c.channel = $20::conv_channel)
+             AND ($21::text IS NULL OR CASE $21 WHEN '-' THEN c.product IS NULL ELSE c.product = $21 END)
+             AND ($22::text IS NULL OR CASE $22 WHEN '-' THEN c.topic IS NULL ELSE c.topic = $22 END)
              AND ($3::bigint IS NULL OR CASE WHEN $12
                   THEN (c.updated_at, c.id) < ((SELECT k.updated_at FROM cursor k), (SELECT k.id FROM cursor k))
                   ELSE EXISTS (SELECT 1 FROM cursor k WHERE c.priority < k.priority
@@ -240,6 +244,8 @@ pub async fn list(
     .bind(sla.now)
     .bind(sla.soon)
     .bind(filter.channel.map(ChannelFilter::as_str))
+    .bind(filter.product.as_ref().map(CodeFilter::as_str))
+    .bind(filter.theme.as_ref().map(CodeFilter::as_str))
     .fetch_all(conn)
     .await?;
     let full = rows.len() > usize::from(limits::INBOX_PAGE_MAX);
@@ -336,8 +342,11 @@ pub struct ConversationHead {
     pub priority: String,
     /// Langue de la demande (P1-T13c), code en minuscules ; `None` : inconnue.
     pub language: Option<String>,
-    /// Produit de la demande, en français, arabe et anglais ; son code s'il n'est pas au catalogue. `None` : non précisé.
-    pub product: Option<(String, String, String)>,
+    /// Produit de la demande : code, puis nom en français, arabe et anglais (le code s'il n'est pas au catalogue). `None` :
+    /// non précisé.
+    pub product: Option<(String, String, String, String)>,
+    /// Son thème (P2-T29b), de même.
+    pub theme: Option<(String, String, String, String)>,
     /// Parcours du bot déclaré par le visiteur (P5-T4c2) : version et dernier bloc, à lire par `bot_trail::read`.
     pub bot: Option<(i64, String)>,
     /// Une réponse au bot au moins n'a pas pu être lue (P5-T15d) ; les autres : `bot_trail::answers`.
@@ -412,8 +421,10 @@ pub async fn conversation(
                 NULL::text AS contact_email, false AS contact_email_confirmed, c.channel = 'widget' AS from_form,
                 c.disowned_at IS NOT NULL AS disowned, c.version,
                 c.assignee_id::text AS assignee_id, a.display_name AS assignee_name, c.priority::text AS priority,
-                c.language, CASE WHEN c.product IS NOT NULL THEN ROW(coalesce(p.label_fr, c.product),
+                c.language, CASE WHEN c.product IS NOT NULL THEN ROW(c.product, coalesce(p.label_fr, c.product),
                     coalesce(p.label_ar, c.product), coalesce(p.label_en, c.product)) END AS product,
+                CASE WHEN c.topic IS NOT NULL THEN ROW(c.topic, coalesce(h.label_fr, c.topic),
+                    coalesce(h.label_ar, c.topic), coalesce(h.label_en, c.topic)) END AS theme,
                 CASE WHEN c.bot_version IS NOT NULL THEN ROW(c.bot_version, c.bot_from) END AS bot, c.bot_answers_lost,
                 to_char(c.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS received_at,
                 to_char(c.snoozed_until AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS snoozed_until,
@@ -426,6 +437,7 @@ pub async fn conversation(
          FROM conversations c JOIN contacts ct ON ct.id = c.contact_id LEFT JOIN agents a ON a.id = c.assignee_id
          LEFT JOIN mailboxes b ON b.id = c.mailbox_id
          LEFT JOIN catalogue_items p ON p.kind = 'product' AND p.slug = c.product
+         LEFT JOIN catalogue_items h ON h.kind = 'theme' AND h.slug = c.topic
          WHERE c.number = $1",
     )
     .bind(number)

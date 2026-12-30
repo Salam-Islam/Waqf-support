@@ -20,6 +20,7 @@ mod admin_rules;
 mod admin_sending;
 mod admin_sessions;
 mod admin_settings;
+mod admin_settings_file;
 mod admin_tags;
 mod admin_tags_edit;
 mod admin_team;
@@ -580,6 +581,11 @@ fn build(
             "/c/{number}/language",
             post(triage::set_language).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
         )
+        .route(
+            "/c/{number}/product",
+            post(triage::set_product).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
+        )
+        .route("/c/{number}/theme", post(triage::set_theme).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route("/c/{number}/tag", post(triage::tag).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route("/c/{number}/untag", post(triage::untag).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route("/c/{number}/presence", post(presence::beat).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
@@ -907,6 +913,16 @@ fn build(
             get(admin_profiles::confirm)
                 .post(admin_profiles::save)
                 .layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
+        )
+        .route("/admin/settings-file", get(admin_settings_file::page))
+        .route("/admin/settings-file/download", get(admin_settings_file::download))
+        .route(
+            "/admin/settings-file/review",
+            post(admin_settings_file::review).layer(DefaultBodyLimit::max(limits::SETTINGS_FILE_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/admin/settings-file/confirm",
+            post(admin_settings_file::save).layer(DefaultBodyLimit::max(limits::SETTINGS_FILE_FORM_MAX_BYTES)),
         )
         .route("/admin/sending", get(admin_sending::page).post(admin_sending::save))
         .route("/admin/settings/signature", post(admin_settings::save_signature))

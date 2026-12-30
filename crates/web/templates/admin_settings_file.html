@@ -1,0 +1,79 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("file-title") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<h1>{{ tr.msg("file-title") }}</h1>
+<p>{{ tr.msg("file-intro") }}</p>
+</div>
+</header>
+{%- if saved %}
+<p role="status" class="fait">{{ tr.msg("file-saved") }}</p>
+{%- endif %}
+<h2>{{ tr.msg("file-take") }}</h2>
+<p>{{ tr.msg("file-take-help") }}</p>
+<p>{{ tr.msg("file-left") }}</p>
+<p><a class="button-neutral" href="/admin/settings-file/download" download>{{ tr.msg("file-download") }}</a></p>
+<h2>{{ tr.msg("file-give") }}</h2>
+{%- if !owner %}
+<p>{{ tr.msg("file-owner-only") }}</p>
+{%- else %}
+<p id="aide-fichier">{{ tr.msg("file-give-help") }}</p>
+<form class="reglages-form" hx-post="/admin/settings-file/review" hx-sync="this:replace" hx-target="#revue" hx-select="#revue" hx-swap="outerHTML">
+<label for="settings-source">{{ tr.msg("file-choose") }}</label>
+<input id="settings-source" type="file" accept=".json,application/json" aria-describedby="aide-fichier" data-max="{{ max }}" data-large='{{ tr.msg("file-large") }}' data-error='{{ tr.msg("file-unread") }}'>
+<input type="hidden" name="content">
+</form>
+<div id="revue">
+{%- match shown %}
+{%- when Shown::Nothing %}
+{%- when Shown::Refused(why) %}
+<p role="alert" class="form-error" tabindex="-1" autofocus>{{ why }}</p>
+{%- when Shown::Same %}
+<p role="status" tabindex="-1" autofocus>{{ tr.msg("file-same") }}</p>
+{%- when Shown::Review(review) %}
+<h2 id="revue-titre" tabindex="-1" autofocus>{{ tr.msg("file-review") }}</h2>
+<p>{{ tr.msg("file-review-intro") }}</p>
+<div class="tableau" role="region" aria-labelledby="revue-titre" tabindex="0">
+<table class="tags">
+<thead><tr><th scope="col">{{ tr.msg("settings-column") }}</th><th scope="col">{{ tr.msg("settings-before") }}</th><th scope="col">{{ tr.msg("settings-after") }}</th>{% if review.lasting %}<th scope="col">{{ tr.msg("settings-now") }}</th>{% endif %}</tr></thead>
+<tbody>
+{%- for row in &review.rows %}
+<tr><th scope="row">{{ row.label }}</th><td><bdi>{{ row.before }}</bdi></td><td><bdi>{{ row.after }}</bdi></td>{% if review.lasting %}<td>{% if let Some(now) = row.now %}{{ now }}{% endif %}</td>{% endif %}</tr>
+{%- endfor %}
+</tbody>
+</table>
+</div>
+{%- match review.policy %}
+{%- when Policy::Same %}
+{%- when Policy::Published %}
+<p>{{ tr.msg("file-policy-new") }}</p>
+{%- when Policy::Changed %}
+<p>{{ tr.msg("file-policy") }}</p>
+{%- endmatch %}
+{%- if let Some(ended) = review.ended %}
+<p>{{ tr.with("sessions-ended", *ended) }}</p>
+{%- endif %}
+{%- if review.lasting %}
+<p>{{ tr.msg("settings-warn-close") }}</p>
+<p>{{ tr.msg("settings-warn-raw") }}</p>
+<p>{{ tr.msg("settings-warn-sent") }}</p>
+<p>{{ tr.msg("settings-warn-received") }}</p>
+{%- if review.never_closed %}
+<p class="form-error">{{ tr.msg("settings-warn-never-closed") }}</p>
+{%- endif %}
+<p>{{ tr.msg("settings-pace") }}</p>
+{%- endif %}
+<input type="hidden" form="settings-file" name="content" value="{{ review.content }}">
+<input type="hidden" form="settings-file" name="seen" value="{{ review.seen }}">
+{%- endmatch %}
+</div>
+<div id="revue-cle">
+{% include "reauth_form.html" %}
+<form id="settings-file" data-after-reauth hidden data-error='{{ tr.msg("file-error") }}' data-conflict='{{ tr.msg("file-conflict") }}'>
+<button>{{ tr.msg("file-confirm") }}</button>
+</form>
+</div>
+<p id="enrol-status" aria-live="polite"></p>
+{%- endif %}
+{% endblock %}

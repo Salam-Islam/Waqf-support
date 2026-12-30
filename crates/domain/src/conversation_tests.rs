@@ -9,9 +9,10 @@ use crate::authz::{
     AccountState, CanAssign, CanIngest, CanNote, CanReception, CanRecordSend, CanReply, Principal, can_assign,
     can_note, can_reception, can_reply,
 };
+use crate::catalogue::CatalogueField;
 use crate::conversation::{Actor, ConversationStatus, DomainError, Outcome, Priority, Trigger, transition};
 use crate::decide::{Command, Conversation, Event, SinceQueued, State, apply, decide, language_from_email};
-use crate::ids::{AgentId, BulletinId, ConversationId, MessageId, TagId};
+use crate::ids::{AgentId, BulletinId, CatalogueItemId, ConversationId, MessageId, TagId};
 use crate::limits;
 use crate::locale::Locale;
 use crate::reference::{Cell, Kind, TABLE, cell, execute, expected, trigger_of};
@@ -535,6 +536,7 @@ enum Spec {
     Language(usize),
     LanguageFromEmail(usize),
     Bulletin(Option<u128>),
+    Classify(CatalogueField, Option<u128>),
     Reply { stale: bool },
 }
 impl Spec {
@@ -579,6 +581,7 @@ impl Spec {
                 Command::SetLanguageFromEmail { cap: CanIngest::for_reception_job(), language: language(n) }
             }
             Spec::Bulletin(n) => Command::LinkBulletin { cap: handler(1), bulletin: n.map(bulletin) },
+            Spec::Classify(field, n) => Command::Classify { cap: handler(1), field, item: n.map(item) },
             Spec::Sent => recorded(),
             Spec::SentCrossed => recorded_since(SinceQueued::Superseded),
             Spec::Failed => failed(),
@@ -588,6 +591,9 @@ impl Spec {
 }
 fn bulletin(n: u128) -> BulletinId {
     BulletinId::parse(&agent(n).to_string()).unwrap()
+}
+fn item(n: u128) -> CatalogueItemId {
+    CatalogueItemId::parse(&agent(n).to_string()).unwrap()
 }
 fn language(n: usize) -> Locale {
     Locale::parse(["fr", "ar", "en"][n % 3]).unwrap()
@@ -618,6 +624,9 @@ fn any_command() -> impl Strategy<Value = Spec> {
         (0_usize..3).prop_map(Spec::Language),
         (0_usize..3).prop_map(Spec::LanguageFromEmail),
         prop::option::of(1_u128..4).prop_map(Spec::Bulletin),
+        (any::<bool>(), prop::option::of(1_u128..4)).prop_map(|(product, n)| {
+            Spec::Classify(if product { CatalogueField::Product } else { CatalogueField::Theme }, n)
+        }),
         Just(Spec::Sent),
         Just(Spec::SentCrossed),
         Just(Spec::Failed),
@@ -666,6 +675,7 @@ fn rank(command: &Command) -> usize {
         Command::LinkBulletin { .. } => 26,
         Command::TagByBot { .. } => 27,
         Command::SetPriorityByBot { .. } => 28,
+        Command::Classify { .. } => 29,
     }
 }
 
@@ -676,7 +686,7 @@ fn ac_p0_t3_any_command_covers_every_command() {
     let state = opened();
     let seen: std::collections::BTreeSet<usize> =
         (0..2_000).map(|_| rank(&any_command().new_tree(&mut runner).unwrap().current().build(&state))).collect();
-    assert_eq!(seen, (0..29).collect());
+    assert_eq!(seen, (0..30).collect());
 }
 
 proptest! {
@@ -962,6 +972,35 @@ fn ac_p4_t4_request_is_linked_then_unlinked() {
     assert_eq!(conversation(&other).bulletin(), Some(bulletin(2)));
     let (none, _) = execute(&other, link(None), t(3)).unwrap();
     assert_eq!(conversation(&none).bulletin(), None);
+}
+
+/// P2-T29b : un agent choisit le produit et le thème, chacun à part, les change ou les retire, à son nom ; refaire le même
+/// choix ne change rien, et rien d'autre ne bouge.
+#[test]
+fn ac_p2_t29_product_and_theme_are_chosen_changed_and_removed() {
+    let choose = |field, n: Option<u128>| Command::Classify { cap: handler(1), field, item: n.map(item) };
+    let (product, theme) = (CatalogueField::Product, CatalogueField::Theme);
+    let state = opened();
+    for field in [product, theme] {
+        assert_eq!(decide_events(&state, choose(field, None), t(1)), Err(DomainError::NoChange));
+    }
+    let decided = decide(&state, choose(product, Some(1)), t(1)).unwrap();
+    assert_eq!(decided.actor(), Actor::Agent(agent(1)));
+    assert_eq!(decided.events(), &[Event::Classified { field: product, item: Some(item(1)) }][..]);
+    let sold = apply(&state, decided.events()).unwrap();
+    let c = conversation(&sold);
+    assert_eq!((c.product(), c.theme(), c.status()), (Some(item(1)), None, ConversationStatus::Open));
+    assert_eq!(decide_events(&sold, choose(product, Some(1)), t(2)), Err(DomainError::NoChange));
+    let (both, _) = execute(&sold, choose(theme, Some(1)), t(2)).unwrap();
+    let c = conversation(&both);
+    assert_eq!((c.product(), c.theme()), (Some(item(1)), Some(item(1))));
+    let restored = Conversation::restore(conv_id(), c.status(), None, c.priority(), &[], None, c.version()).unwrap();
+    assert_eq!(&restored.classified(Some(item(1)), Some(item(1))), c);
+    assert_eq!(decide_events(&both, choose(theme, Some(1)), t(3)), Err(DomainError::NoChange));
+    let (other, _) = execute(&both, choose(theme, Some(2)), t(3)).unwrap();
+    assert_eq!(conversation(&other).theme(), Some(item(2)));
+    let (none, _) = execute(&other, choose(product, None), t(4)).unwrap();
+    assert_eq!((conversation(&none).product(), conversation(&none).theme()), (None, Some(item(2))));
 }
 
 /// P1-T13c3 : la réception fixe la langue d'une demande une seule fois, au nom du système ; l'agent la corrige, à son nom.

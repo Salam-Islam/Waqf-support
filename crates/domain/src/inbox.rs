@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use crate::catalogue::CatalogueCode;
 use crate::{AgentId, Locale, Timestamp};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -237,6 +238,33 @@ impl LanguageFilter {
             return Some(Self::Unknown);
         }
         Locale::parse(input).ok().filter(|locale| locale.as_str() == input).map(Self::Is)
+    }
+}
+
+/// Filtre de la liste par produit ou par thème (F-INBOX-2, P2-T29b).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CodeFilter {
+    /// Les demandes qui portent ce code du catalogue.
+    Is(CatalogueCode),
+    /// Les demandes où rien n'est choisi.
+    Missing,
+}
+
+impl CodeFilter {
+    /// Nom dans l'URL (`?product=`, `?theme=`) : le code, ou `-`, qu'aucun code ne peut être.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Is(code) => code.as_str(),
+            Self::Missing => "-",
+        }
+    }
+
+    pub fn parse(input: &str) -> Option<Self> {
+        if input == Self::Missing.as_str() {
+            return Some(Self::Missing);
+        }
+        CatalogueCode::parse(input).ok().map(Self::Is)
     }
 }
 

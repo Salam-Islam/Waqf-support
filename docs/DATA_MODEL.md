@@ -470,8 +470,8 @@ CREATE TABLE conversations (
   assignee_id      uuid REFERENCES agents(id),
   team_id          uuid REFERENCES teams(id),
   language         text,
-  product          text,                          -- code d'un produit de `catalogue_items` (P3-T3c2 : choisi dans le formulaire)
-  topic            text,
+  product          text,                          -- code d'un produit de `catalogue_items` (P3-T3c2 : choisi dans le formulaire ; P2-T29b : par l'agent)
+  topic            text,                          -- code d'un thème de `catalogue_items` (P2-T29b : choisi par l'agent)
   attributes       jsonb NOT NULL DEFAULT '{}',    -- plateforme, versions… (schéma validé dans domain)
   bot_path         text[] NOT NULL DEFAULT '{}',   -- jamais écrit, remplacé par les deux suivantes ; à retirer une version plus tard
   bot_version      bigint REFERENCES bot_versions(number), -- 0141 : version du bot suivie avant d'écrire, déclarée par le visiteur

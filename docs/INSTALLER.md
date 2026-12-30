@@ -110,6 +110,9 @@ sudo bash waqf-support/deploy/install.sh           # reprend là où il s'était
 À la première connexion, « Mise en route » guide le propriétaire en cinq étapes : nom, seul ou en équipe, langues, boîte mail et email d'essai,
 formulaire. Chacune se passe et se reprend. Seule la boîte demande encore le serveur : c'est la partie suivante.
 
+Une autre installation est déjà réglée comme vous le voulez : « Réglages », puis « Fichier des réglages », donne un fichier à reprendre
+ici. Il ne contient aucun secret. Le site public, l'envoi, la boîte, l'IA et les protections du bot restent à régler à la main.
+
 ## Brancher la boîte mail
 
 Un écran est prévu (P2-T38). En attendant, trois commandes sur le serveur.
