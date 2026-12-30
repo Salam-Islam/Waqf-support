@@ -2150,6 +2150,7 @@ async fn ac_p4_t4_screen_corrects_a_bulletin(pool: PgPool) -> R {
         ("expected", "0"),
         ("severity", "4"),
         ("hours", "24"),
+        ("symptoms", "gel"),
         ("title-fr", "Ma version"),
         ("message-fr", "Mon texte."),
     ];
@@ -2158,14 +2159,27 @@ async fn ac_p4_t4_screen_corrects_a_bulletin(pool: PgPool) -> R {
     assert!(html.contains(r#"value="Ma version""#) && html.contains("Version enregistrée"), "{html}");
     assert!(html.contains("<strong>Panne</strong>") && html.contains(r#"name="expected" value="1""#), "{html}");
 
+    assert!(html.contains("Durée prévue après publication : 1 jour"), "la durée enregistrée se compare aussi : {html}");
+    let again: Vec<_> = mine.iter().map(|&(n, v)| if n == "expected" { (n, "1") } else { (n, v) }).collect();
+    assert_eq!(writer.post(&uri, &again).await?.0, StatusCode::OK);
+    let title: String = sqlx::query_scalar("SELECT title FROM bulletin_texts").fetch_one(&pool).await?;
+    assert_eq!(title, "Ma version");
+
     // En ligne : D13 seul lit, sans bouton ; D14 corrige, prévenu que le public le voit.
-    let step = [("expected", "1"), ("phase", "investigating")];
+    let step = [("expected", "2"), ("phase", "investigating")];
     assert_eq!(publisher.post(&format!("{uri}/publish"), &step).await?.0, StatusCode::OK);
     assert!(!writer.get("/kb/bulletins").await?.1.contains(&link));
     let html = writer.get(&uri).await?.1;
     assert!(!html.contains(&save) && html.contains("ne pouvez pas le corriger"), "{html}");
+    // Publié pendant qu'il écrivait : rien ne passe, la raison est dite, la saisie se copie.
+    let (status, _, html) = writer.post(&uri, &again).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    for said in ["Pas enregistré. Votre saisie", "ne pouvez pas le corriger", "Mon texte.", "Gravité 4 sur 4", "gel"]
+    {
+        assert!(html.contains(said), "{said} : {html}");
+    }
     let live = [
-        ("expected", "2"),
+        ("expected", "3"),
         ("severity", "2"),
         ("hours", "24"),
         ("title-fr", "Panne du son"),
@@ -2183,11 +2197,15 @@ async fn ac_p4_t4_screen_corrects_a_bulletin(pool: PgPool) -> R {
     assert_eq!(title, "Panne du son");
 
     // Clos : plus de correction, et la page le dit.
-    assert_eq!(publisher.post(&format!("{uri}/resolve"), &[("expected", "3")]).await?.0, StatusCode::OK);
+    assert_eq!(publisher.post(&format!("{uri}/resolve"), &[("expected", "4")]).await?.0, StatusCode::OK);
     assert!(!publisher.get("/kb/bulletins").await?.1.contains(&link));
-    let late = [("expected", "4"), ("severity", "2"), ("hours", "24"), ("title-fr", "Tard"), ("message-fr", "Tard.")];
+    let late = [("expected", "5"), ("severity", "2"), ("hours", "24"), ("title-fr", "Tard"), ("message-fr", "Tard.")];
     let (status, _, html) = publisher.post(&uri, &late).await?;
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(!html.contains(&save) && html.contains("ne se corrige plus") && html.contains("Tard."), "{html}");
+    // Une saisie incomplète aussi : la page dit pourquoi elle n'a plus de bouton.
+    let (status, _, html) = publisher.post(&uri, &[("expected", "5"), ("message-fr", "Tard.")]).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("ne se corrige plus") && html.contains("Pas enregistré."), "{html}");
     Ok(())
 }

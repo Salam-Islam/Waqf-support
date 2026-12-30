@@ -1867,6 +1867,7 @@ kb-bulletin-correct-closed = Échu ou clos, ce bulletin ne se corrige plus.
 kb-bulletin-correct-denied = Ce bulletin est en ligne : sans le droit de publier, vous ne pouvez pas le corriger.
 kb-bulletin-current = Version enregistrée
 kb-bulletin-error-edited = Pas enregistré : ce bulletin a changé entre-temps. Votre saisie est restée dans les champs, la version enregistrée est montrée avant. Enregistrer de nouveau la remplace par la vôtre.
+kb-bulletin-error-blocked = Pas enregistré. Votre saisie est affichée plus bas pour que vous puissiez la copier.
 kb-bulletin-reply = Répondre aux demandes liées
 kb-bulletin-reply-intro = Écrire un texte par langue. Une langue laissée vide n’envoie rien. Rien ne part avant l’aperçu et votre confirmation.
 kb-bulletin-reply-text = Réponse dans cette langue

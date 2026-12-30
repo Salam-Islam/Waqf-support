@@ -366,6 +366,22 @@ pub(crate) async fn create(State(state): State<AppState>, editor: Editor, header
 /// Une correction refusée : la révision qu'elle portait, le refus, la saisie.
 type Unsaved = (Version, Refusal, Typed);
 
+/// Un refus, dit d'après l'état du bulletin maintenant ; et la révision d'où partira le prochain envoi.
+fn retold((read, why): (Version, Refusal), bulletin: &Bulletin, blocked: bool) -> (Version, Refusal) {
+    let (status, _, key) = why;
+    match status {
+        // Plus rien ne se corrige : la page dit pourquoi, et la saisie se copie encore.
+        _ if blocked => (read, (status, "", "kb-bulletin-error-blocked")),
+        // Conflit : ce qui est enregistré est montré, un second envoi le remplace en connaissance de cause.
+        _ if key == "kb-bulletin-error-conflict" => (bulletin.revision, (status, "", "kb-bulletin-error-edited")),
+        // Un brouillon n'exige que D13 : c'est lui qui vient d'être retiré.
+        StatusCode::FORBIDDEN if bulletin.state == BulletinState::Draft => {
+            (read, (status, "", "kb-error-denied-write"))
+        }
+        _ => (read, why),
+    }
+}
+
 /// La page de correction : le bulletin tel qu'enregistré, ou une saisie refusée.
 async fn show_one(
     state: &AppState,
@@ -387,12 +403,10 @@ async fn show_one(
     let now = state.clock.now();
     let blocked = blocked(editor, bulletin.state, now);
     let (expected, error, typed) = match unsaved {
-        // Conflit : ce qui est enregistré est montré, un second envoi le remplace en connaissance de cause.
-        Some((_, (StatusCode::CONFLICT, field, "kb-bulletin-error-conflict"), typed)) => {
-            let key = blocked.unwrap_or("kb-bulletin-error-edited");
-            (bulletin.revision, Some((StatusCode::CONFLICT, field, key)), typed)
+        Some((read, why, typed)) => {
+            let (expected, why) = retold((read, why), &bulletin, blocked.is_some());
+            (expected, Some(why), typed)
         }
-        Some((expected, why, typed)) => (expected, Some(why), typed),
         None => (bulletin.revision, None, stored(&bulletin)),
     };
     let page = with_nav(state, headers, &editor.principal, "/kb", |tr, csrf_token, nav| {
@@ -501,6 +515,35 @@ mod tests {
             (live(Phase::Monitoring), "kb-bulletin-monitoring"),
         ] {
             assert_eq!(state_key(state, now), key);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p4_t4_refused_correction_is_said() -> Result<(), Box<dyn std::error::Error>> {
+        let draft = Bulletin {
+            id: BulletinId::parse("0190a8f0-0000-7000-8000-000000000001")?,
+            state: BulletinState::Draft,
+            severity: Severity::new(1)?,
+            symptoms: Vec::new(),
+            lasts: None,
+            revision: Version::new(7)?,
+            texts: Vec::new(),
+        };
+        let phase = Phase::Identified;
+        let live = Bulletin { state: BulletinState::Live { phase, ends_at: None }, ..draft.clone() };
+        let conflict = (StatusCode::CONFLICT, "", "kb-bulletin-error-conflict");
+        let busy = (StatusCode::CONFLICT, "", "kb-error-busy");
+        let denied = (StatusCode::FORBIDDEN, "", "kb-error-denied-publish");
+        for (why, bulletin, blocked, revision, key) in [
+            (conflict, &draft, false, 7, "kb-bulletin-error-edited"),
+            (conflict, &live, true, 2, "kb-bulletin-error-blocked"),
+            (busy, &draft, false, 2, "kb-error-busy"),
+            (denied, &draft, false, 2, "kb-error-denied-write"),
+            (denied, &live, false, 2, "kb-error-denied-publish"),
+        ] {
+            let (expected, (status, _, said)) = retold((Version::new(2)?, why), bulletin, blocked);
+            assert_eq!((expected.get(), status, said), (revision, why.0, key));
         }
         Ok(())
     }

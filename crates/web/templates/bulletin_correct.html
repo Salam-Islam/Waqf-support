@@ -11,12 +11,13 @@
 <p role="alert" class="form-error" id="kb-problem" tabindex="-1" autofocus>{% include "help_refused.html" %}</p>
 {%- else if saved %}
 <p role="status" tabindex="-1" autofocus>{{ tr.msg("kb-bulletin-corrected") }}</p>
-{%- else if let Some(key) = blocked %}
+{%- endif %}
+{%- if let Some(key) = blocked %}
 <p>{{ tr.msg(key) }}</p>
 {%- endif %}
 {%- if let Some(r) = current %}
 <section aria-labelledby="current"><h2 id="current">{{ tr.msg("kb-bulletin-current") }}</h2>
-<p class="hint">{{ tr.with("kb-bulletin-level", r.severity) }}{% if !r.symptoms.is_empty() %} · <bdi>{{ r.symptoms }}</bdi>{% endif %}</p>
+<p class="hint">{{ tr.with("kb-bulletin-level", r.severity) }}{% if !r.symptoms.is_empty() %} · <bdi>{{ r.symptoms }}</bdi>{% endif %}{% if let Some(key) = r.lasts %} · {{ tr.msg("kb-bulletin-duration") }} : {{ tr.msg(key) }}{% endif %}</p>
 {%- let t = r.name %}
 {% include "bulletin_text.html" %}
 {%- for t in r.others %}
@@ -25,6 +26,7 @@
 </section>
 {%- endif %}
 {%- if blocked.is_some() %}
+<p class="hint">{% for (level, chosen) in form.severities %}{% if chosen %}{{ tr.with("kb-bulletin-level", *level) }}{% endif %}{% endfor %}{% if !form.symptoms.is_empty() %} · <bdi>{{ form.symptoms }}</bdi>{% endif %}</p>
 {%- for t in form.fields %}
 {%- if !t.title.is_empty() || !t.message.is_empty() || !t.workaround.is_empty() %}
 {% include "bulletin_text.html" %}

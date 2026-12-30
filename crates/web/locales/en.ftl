@@ -1870,6 +1870,7 @@ kb-bulletin-correct-closed = Expired or closed, this bulletin can no longer be c
 kb-bulletin-correct-denied = This bulletin is online: without the right to publish, you cannot correct it.
 kb-bulletin-current = Saved version
 kb-bulletin-error-edited = Not saved: this bulletin changed in the meantime. Your text is still in the fields, and the saved version is shown before them. Saving again replaces it with yours.
+kb-bulletin-error-blocked = Not saved. What you typed is shown below so that you can copy it.
 kb-bulletin-reply = Reply to linked requests
 kb-bulletin-reply-intro = Write one text per language. A language left empty sends nothing. Nothing leaves before the preview and your confirmation.
 kb-bulletin-reply-text = Reply in this language
