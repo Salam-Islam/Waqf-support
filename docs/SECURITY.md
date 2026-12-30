@@ -252,6 +252,7 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
 | Donnée | Durée par défaut (à valider par l'association) | Ensuite |
 |---|---|---|
 | Email brut (.eml) | 90 jours | Suppression du blob (le texte reste dans la conversation) |
+| Emails dans la boîte mail (réception) | 24 mois après leur arrivée (réglable, P2-T16) | Déplacement dans le dossier d'archives de la même boîte ; **pas de suppression** (choix du propriétaire, 30 déc. 2026) |
 | Conversations et messages | 24 mois après la clôture | Anonymisation (contact effacé, textes remplacés par un résumé sans donnée personnelle ou supprimés) |
 | Pièces jointes reçues | 90 jours après la réception (réglable, P2-T40b) | Suppression du contenu ; le nom et la taille restent |
 | Fichiers envoyés | 12 mois après la clôture (réglable, P2-T8a) | Suppression du contenu ; le nom et la taille restent |

@@ -27,7 +27,7 @@ const FORM: &str = "application/x-www-form-urlencoded";
 const PAGE: &str = "/admin/settings";
 const LASTING: &str = "/admin/settings/lasting";
 /// Durées qui valent sans réglage (P2-T40b).
-const KEPT: &str = "&received_file_days=90&bot_list_email_months=24&bot_list_settled_months=36&bot_report_days=366&article_feedback_days=180";
+const KEPT: &str = "&received_file_days=90&bot_list_email_months=24&bot_list_settled_months=36&bot_report_days=366&article_feedback_days=180&mailbox_archive_months=24";
 
 fn app(pool: &PgPool) -> R<Router> {
     let settings = Settings {
@@ -139,7 +139,7 @@ async fn ac_p2_t8a_settings_page_by_role() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let lasting = format!("{LASTING}?auto_close_hours=720&raw_days=90&sent_file_days=365{KEPT}");
-    let body = r#"{"version":0,"auto_close_hours":720,"raw_days":90,"sent_file_days":365,"received_file_days":90,"bot_list_email_months":24,"bot_list_settled_months":36,"bot_report_days":366,"article_feedback_days":180}"#;
+    let body = r#"{"version":0,"auto_close_hours":720,"raw_days":90,"sent_file_days":365,"received_file_days":90,"bot_list_email_months":24,"bot_list_settled_months":36,"bot_report_days":366,"article_feedback_days":180,"mailbox_archive_months":24}"#;
     for (seed, role) in [(1, "agent"), (2, "viewer")] {
         let (_, who) = account(&pool, &format!("{role}@example.org"), role, Some(seed)).await?;
         for path in [PAGE, lasting.as_str()] {
@@ -159,7 +159,7 @@ async fn ac_p2_t8a_settings_page_by_role() -> R<()> {
         "{html}"
     );
     assert!(html.contains("Seul un propriétaire") && !html.contains(r#"class="button-neutral">Voir"#), "{html}");
-    assert_eq!(html.matches(" disabled placeholder=").count(), 8);
+    assert_eq!(html.matches(" disabled placeholder=").count(), 9);
     assert_eq!(get(&app, &lasting, &admin).await?.0, StatusCode::NOT_FOUND);
     assert_eq!(post(&app, LASTING, &admin, body, true).await?.0, StatusCode::NOT_FOUND);
     let (_, owner) = account(&pool, "o@example.org", "owner", Some(4)).await?;
@@ -275,10 +275,16 @@ async fn ac_p2_t8a_lasting_confirmed_with_the_key() -> R<()> {
     let files: i64 =
         sqlx::query_scalar("SELECT count(*) FROM attachments WHERE purged_at IS NULL").fetch_one(&pool).await?;
     assert!(files > 0);
-    let shorter = KEPT.replace("file_days=90", "file_days=39").replace("months=24", "months=1");
+    let shorter = KEPT.replace("file_days=90", "file_days=39").replace("months=24", "months=3");
     let html = get(&app, &format!("{LASTING}?auto_close_hours=&raw_days=&sent_file_days={shorter}"), &owner).await?.1;
     assert!(html.contains(&format!("<td>90 jours</td><td>39 jours</td><td>{files}</td>")), "{html}");
-    assert!(html.contains("<td>24 mois</td><td>1 mois</td><td>0</td>"), "{html}");
+    assert!(html.contains("<td>24 mois</td><td>3 mois</td><td>0</td>"), "{html}");
+    // P2-T16 : seul le serveur de messagerie sait combien d'emails seraient rangés ; la page le dit, sans inventer un zéro.
+    assert!(html.contains("<td>24 mois</td><td>3 mois</td><td>compté au passage</td>"), "{html}");
+    assert!(
+        html.contains("Un email rangé n'est pas supprimé") || html.contains("Un email rangé n&#39;est pas supprimé"),
+        "{html}"
+    );
     let (status, html) = get(
         &app,
         &format!("{LASTING}?auto_close_hours=&raw_days=&sent_file_days={}", KEPT.replace("=180", "=")),
@@ -301,7 +307,7 @@ async fn ac_p2_t8a_lasting_confirmed_with_the_key() -> R<()> {
 
     let body = |version: i64, raw: u32| {
         format!(
-            r#"{{"version":{version},"auto_close_hours":720,"raw_days":{raw},"sent_file_days":365,"received_file_days":60,"bot_list_email_months":12,"bot_list_settled_months":13,"bot_report_days":30,"article_feedback_days":31}}"#
+            r#"{{"version":{version},"auto_close_hours":720,"raw_days":{raw},"sent_file_days":365,"received_file_days":60,"bot_list_email_months":12,"bot_list_settled_months":13,"bot_report_days":30,"article_feedback_days":31,"mailbox_archive_months":12}}"#
         )
     };
     let save = async |body: String, token| Ok::<_, Box<dyn Error>>(post(&app, LASTING, &owner, &body, token).await?.0);
@@ -316,16 +322,16 @@ async fn ac_p2_t8a_lasting_confirmed_with_the_key() -> R<()> {
     assert_eq!(save(body(1, 0), true).await?, StatusCode::UNAUTHORIZED, "usage unique");
     assert_eq!(versions(&pool).await?, (0, 1));
     // P2-T40b : chaque durée à sa place.
-    let kept: (i32, i32, i32, i32, i32) = sqlx::query_as(
-        "SELECT received_file_days, bot_list_email_months, bot_list_settled_months, bot_report_days, article_feedback_days
-         FROM service_settings",
+    let kept: (i32, i32, i32, i32, i32, i32) = sqlx::query_as(
+        "SELECT received_file_days, bot_list_email_months, bot_list_settled_months, bot_report_days, article_feedback_days,
+                mailbox_archive_months FROM service_settings",
     )
     .fetch_one(&pool)
     .await?;
-    assert_eq!(kept, (60, 12, 13, 30, 31));
+    assert_eq!(kept, (60, 12, 13, 30, 31, 12));
     let html = get(&app, "/admin/settings?saved=1", &owner).await?.1;
     assert!(html.contains("Réglages enregistrés.") && html.contains(r#"value="720""#), "{html}");
-    let same = "&received_file_days=60&bot_list_email_months=12&bot_list_settled_months=13&bot_report_days=30&article_feedback_days=31";
+    let same = "&received_file_days=60&bot_list_email_months=12&bot_list_settled_months=13&bot_report_days=30&article_feedback_days=31&mailbox_archive_months=12";
     let html =
         get(&app, &format!("{LASTING}?auto_close_hours=720&raw_days=&sent_file_days=365{same}"), &owner).await?.1;
     assert!(html.contains("Aucun changement"), "{html}");

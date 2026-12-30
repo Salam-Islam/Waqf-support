@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use domain::limits;
 use domain::mailbox::{Fetched, ImapUid, MailCursor, MailFolder, SecretName, SentMessageId, SourceError, UidValidity};
-use domain::ports::{InboundMailSource, MailboxListing, SentDeposit, SentLookup};
+use domain::ports::{InboundMailSource, MailboxArchive, MailboxListing, SentDeposit, SentLookup};
 use mail::imap::tls_with_roots;
 use mail::{ImapIdleSource, ImapSettings, SecretRef};
 use rustls::pki_types::pem::PemObject;
@@ -53,6 +53,14 @@ struct Mailbox {
     appends: usize,
     /// `EXAMINE` et `SELECT` sont refusés par `NO`.
     refused_folder: bool,
+    /// `MOVE` est annoncé ; et la fin d'un déplacement est refusée par `NO`.
+    moves: bool,
+    refused_move: bool,
+    /// Nom du dossier (entre guillemets) dont `CREATE` est refusé ; `Archive"` : tous ; vide : aucun.
+    refused_create: &'static str,
+    /// Recherches demandées, et commandes qui changent la boîte, sans leur étiquette.
+    searched: Vec<String>,
+    changes: Vec<String>,
 }
 
 /// Ce que fait le serveur d'une commande `IDLE`.
@@ -170,7 +178,8 @@ async fn converse(tcp: TcpStream, acceptor: TlsAcceptor, mailbox: Shared) {
         let (data, complete) = match command.split(' ').nth(1) {
             Some("CAPABILITY") => {
                 let absent = mailbox.lock().is_ok_and(|m| matches!(m.idle, Idle::Absent));
-                (format!("* CAPABILITY IMAP4rev1{}\r\n", if absent { "" } else { " IDLE" }), true)
+                let moves = if mailbox.lock().is_ok_and(|m| m.moves) { " MOVE" } else { "" };
+                (format!("* CAPABILITY IMAP4rev1{}{moves}\r\n", if absent { "" } else { " IDLE" }), true)
             }
             Some("LOGIN") => {
                 if let Ok(mut m) = mailbox.lock() {
@@ -193,9 +202,29 @@ async fn converse(tcp: TcpStream, acceptor: TlsAcceptor, mailbox: Shared) {
             }
             Some("SELECT" | "EXAMINE") if mailbox.lock().is_ok_and(|m| m.refused_folder) => (String::new(), false),
             Some("SELECT" | "EXAMINE") => ("* 1 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n".to_owned(), true),
+            Some("CREATE" | "SUBSCRIBE") => {
+                let bare = command.split_once(' ').map(|(_, bare)| bare).unwrap_or_default();
+                let accepted = mailbox.lock().is_ok_and(|mut m| {
+                    m.changes.push(bare.to_owned());
+                    let refused = !m.refused_create.is_empty() && bare == format!("CREATE {}", m.refused_create);
+                    !(refused || (m.refused_create == "Archive\"" && bare.starts_with("CREATE")))
+                });
+                (String::new(), accepted)
+            }
+            Some("UID") if command.split(' ').nth(2) == Some("MOVE") => {
+                let bare = command.split_once(' ').map(|(_, bare)| bare).unwrap_or_default();
+                let accepted = mailbox.lock().is_ok_and(|mut m| {
+                    m.changes.push(bare.to_owned());
+                    !m.refused_move
+                });
+                (String::new(), accepted)
+            }
             Some("UID") => mailbox
                 .lock()
                 .map(|mut m| {
+                    if let Some((_, query)) = command.split_once(" UID SEARCH ") {
+                        m.searched.push(query.to_owned());
+                    }
                     let answered = answer(&m, command);
                     if let Some(uid) = m.deleted_after_listing.take() {
                         m.uids.remove(&uid);
@@ -604,5 +633,112 @@ async fn ac_p1_t9b_refused_folder_is_missing_only_if_unlisted() -> R<()> {
         assert_eq!(source.deposit_sent(&id, b"Salam").await, Err(error), "{test}");
         assert_eq!(server.lock().map_err(|_| "verrou")?.appends, 0, "{test}");
     }
+    Ok(())
+}
+
+// ---- P2-T16 : rangement des vieux emails (EMAIL §4.8) ----
+
+const INBOX_ONLY: &str = "* LIST () \".\" INBOX\r\n";
+
+fn tidy(uids: &[u32], list: &'static str) -> Mailbox {
+    Mailbox { moves: true, list, ..mailbox(uids.iter().copied(), &[], &[]) }
+}
+
+fn numbered(uids: &[u32]) -> R<(UidValidity, Vec<ImapUid>)> {
+    Ok((UidValidity::new(7).ok_or("nulle")?, uids.iter().copied().filter_map(ImapUid::new).collect()))
+}
+
+/// Les commandes qui changent la boîte, depuis le dernier appel.
+fn changes(server: &Shared) -> R<Vec<String>> {
+    Ok(std::mem::take(&mut server.lock().map_err(|_| "verrou")?.changes))
+}
+
+/// La recherche demande la veille du jour limite : jamais un email trop jeune, quel que soit le fuseau du serveur.
+#[tokio::test]
+async fn ac_p2_t16_search_keeps_a_day_of_margin() -> R<()> {
+    let (mut source, server) = serve("archive-search", tidy(&[4, 9], INBOX_ONLY)).await?;
+    // 2 décembre 2026, 10 h UTC.
+    let before = domain::Timestamp::from_unix_micros(1_796_205_600_000_000)?;
+    assert_eq!(source.arrived_before(before).await?, numbered(&[4, 9])?);
+    let asked = server.lock().map_err(|_| "verrou")?.searched.clone();
+    assert_eq!(asked, ["BEFORE 1-Dec-2026"]);
+    assert_eq!(changes(&server)?, [""; 0]);
+    server.lock().map_err(|_| "verrou")?.refused_search = Some("NO panne");
+    assert_eq!(
+        source.arrived_before(before).await,
+        Err(SourceError::Protocol),
+        "une panne n'est pas « rien de vieux »"
+    );
+    Ok(())
+}
+
+/// Le dossier annoncé d'abord, sinon un dossier « Archive » à sa place habituelle ; un dossier rangé ailleurs, ou qui ne
+/// peut rien contenir, n'est jamais pris. Une seule commande déplace, aucune ne supprime.
+#[tokio::test]
+async fn ac_p2_t16_archive_folder_is_found() -> R<()> {
+    for (test, list, folder) in [
+        ("announced", "* LIST () \".\" Archives\r\n* LIST (\\Archive) \".\" Vieux\r\n", "Vieux"),
+        (
+            "plain",
+            "* LIST () \".\" INBOX\r\n* LIST () \".\" Projet.Archive\r\n* LIST () \".\" archives\r\n",
+            "archives",
+        ),
+        ("below", "* LIST () \"/\" INBOX\r\n* LIST () \"/\" INBOX/Archive\r\n", "INBOX/Archive"),
+        ("closed", "* LIST (\\Noselect \\Archive) \".\" Tout\r\n* LIST () \".\" Archive\r\n", "Archive"),
+    ] {
+        let (mut source, server) = serve(&format!("archive-{test}"), tidy(&[4, 5, 9], list)).await?;
+        let (validity, uids) = numbered(&[4, 9])?;
+        source.archive(validity, &uids).await?;
+        assert_eq!(changes(&server)?, [format!("UID MOVE 4,9 \"{folder}\"")], "{test}");
+    }
+    Ok(())
+}
+
+/// Sans dossier d'archives, il est créé une fois, là où le serveur l'accepte ; s'il refuse partout, rien ne bouge.
+#[tokio::test]
+async fn ac_p2_t16_archive_folder_is_created_once() -> R<()> {
+    let (validity, uids) = numbered(&[4])?;
+    let (mut source, server) = serve("archive-create", tidy(&[4, 5], INBOX_ONLY)).await?;
+    source.archive(validity, &uids).await?;
+    source.archive(validity, &numbered(&[5])?.1).await?;
+    let expected = ["CREATE \"Archive\"", "SUBSCRIBE \"Archive\"", "UID MOVE 4 \"Archive\"", "UID MOVE 5 \"Archive\""];
+    assert_eq!(changes(&server)?, expected);
+
+    let refused = Mailbox { refused_create: "\"Archive\"", ..tidy(&[4], "* LIST () \"/\" INBOX\r\n") };
+    let (mut source, server) = serve("archive-below", refused).await?;
+    source.archive(validity, &uids).await?;
+    let expected = [
+        "CREATE \"Archive\"",
+        "CREATE \"INBOX/Archive\"",
+        "SUBSCRIBE \"INBOX/Archive\"",
+        "UID MOVE 4 \"INBOX/Archive\"",
+    ];
+    assert_eq!(changes(&server)?, expected);
+
+    let refused = Mailbox { refused_create: "Archive\"", ..tidy(&[4], INBOX_ONLY) };
+    let (mut source, server) = serve("archive-refused", refused).await?;
+    assert_eq!(source.archive(validity, &uids).await, Err(SourceError::FolderMissing));
+    assert_eq!(changes(&server)?, ["CREATE \"Archive\"", "CREATE \"INBOX.Archive\""]);
+    Ok(())
+}
+
+/// Serveur sans `MOVE`, dossier renuméroté, déplacement refusé : une erreur nommée, et jamais une copie suivie d'une suppression.
+#[tokio::test]
+async fn ac_p2_t16_nothing_moves_when_unsure() -> R<()> {
+    let (seven, uids) = numbered(&[4])?;
+    let old = Mailbox { moves: false, ..tidy(&[4], INBOX_ONLY) };
+    let (mut source, server) = serve("archive-old", old).await?;
+    assert_eq!(source.archive(seven, &uids).await, Err(SourceError::MoveUnsupported));
+    assert_eq!(changes(&server)?, [""; 0]);
+
+    let (mut source, server) = serve("archive-validity", tidy(&[4], "* LIST () \".\" Archive\r\n")).await?;
+    let eight = UidValidity::new(8).ok_or("nulle")?;
+    assert_eq!(source.archive(eight, &uids).await, Err(SourceError::UidValidityMismatch));
+    assert_eq!(changes(&server)?, [""; 0]);
+
+    let refused = Mailbox { refused_move: true, ..tidy(&[4], "* LIST () \".\" Archive\r\n") };
+    let (mut source, server) = serve("archive-no", refused).await?;
+    assert_eq!(source.archive(seven, &uids).await, Err(SourceError::FolderMissing));
+    assert_eq!(changes(&server)?, ["UID MOVE 4 \"Archive\""]);
     Ok(())
 }

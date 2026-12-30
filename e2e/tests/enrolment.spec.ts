@@ -7008,7 +7008,7 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
   sql("UPDATE agent_passkeys SET passkey_json = jsonb_set(passkey_json, '{cred,counter}', '0')");
   problems.length = 0;
   const asked = "/admin/settings/lasting?auto_close_hours=8760&raw_days=3650&sent_file_days="
-    + "&received_file_days=&bot_list_email_months=12&bot_list_settled_months=36&bot_report_days=366&article_feedback_days=90";
+    + "&received_file_days=&bot_list_email_months=12&bot_list_settled_months=36&bot_report_days=366&article_feedback_days=90&mailbox_archive_months=";
   await page.goto(asked);
   const save = page.locator("#settings-lasting button");
   await page.locator("#reauth button").click();
@@ -7024,7 +7024,7 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
   await expect(page.locator('input[name="raw_days"]')).toHaveValue("3650");
   await expect(page.locator('input[name="sent_file_days"]')).toHaveValue("");
   expect(sql("SELECT auto_close_hours, raw_days, sent_file_days, lasting_version FROM service_settings")).toBe("8760|3650|0|2");
-  expect(sql("SELECT received_file_days, bot_list_email_months, article_feedback_days FROM service_settings")).toBe("0|12|90");
+  expect(sql("SELECT received_file_days, bot_list_email_months, article_feedback_days, mailbox_archive_months FROM service_settings")).toBe("0|12|90|0");
   await page.goto("/admin/sessions/confirm?signed_in_idle_hours=8&signed_in_max_days=7");
   const shorten = page.locator("#settings-sessions button");
   await page.locator("#reauth button").click();

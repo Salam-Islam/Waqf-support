@@ -150,7 +150,7 @@ flowchart TD
 
 Sources : `crates/app/src/main.rs` (lancement, contrôlé par le test), `crates/jobs/src/`, `crates/domain/src/limits.rs`, `docs/OPERATIONS.md` §4.
 
-Le conteneur `app` est **un seul processus** : le serveur web et vingt tâches de fond, chacune surveillée. Il n'y a pas de service
+Le conteneur `app` est **un seul processus** : le serveur web et vingt et une tâches de fond, chacune surveillée. Il n'y a pas de service
 « worker » séparé : à l'échelle visée (quelques milliers de demandes par mois), un second service coûterait plus qu'il ne rapporte.
 
 <!-- schema: tasks -->
@@ -158,7 +158,7 @@ Le conteneur `app` est **un seul processus** : le serveur web et vingt tâches d
 flowchart TB
   subgraph proc["Processus app"]
     web["Serveur web<br/>pages et sondes"]
-    subgraph tasks["Vingt tâches de fond, surveillées et relancées"]
+    subgraph tasks["Vingt et une tâches de fond, surveillées et relancées"]
       direction LR
       subgraph watch["Échéances et contrôles"]
         direction TB
@@ -168,6 +168,7 @@ flowchart TB
         purge_acces["purge_acces"]
         canari["canari"]
         rapprochement["rapprochement"]
+        archivage["archivage"]
         empreinte_audit["empreinte_audit"]
         temps_reel["temps_reel"]
         copie_complete["copie_complete"]
@@ -216,6 +217,7 @@ flowchart TB
 | `echeances` | toujours, avec `reveil` | résout les demandes en attente du client depuis 168 h (`auto_resolve_hours`) ; si la clôture est allumée (`service_settings`, sinon `auto_close = true`), ferme les résolues depuis 720 h (`auto_close_hours`) (§7) ; jamais si le contact a écrit depuis ; puis met en file les avis « délai de première réponse proche » (P2-T12a, EMAIL §4.5) ; n'envoie rien elle-même |
 | `canari` | si les secrets des boîtes sont lisibles ; sans effet tant qu'il est éteint | chaque boîte s'envoie une sonde ; alerte si elle ne revient pas en 15 min |
 | `rapprochement` | si les secrets des boîtes sont lisibles (`$CREDENTIALS_DIRECTORY`) | une fois par jour et par boîte, compare la boîte IMAP (lecture seule) au registre des emails reçus ; alerte sur un écart ou un rapport impossible (EMAIL §4.7) |
+| `archivage` | si les secrets des boîtes sont lisibles (`$CREDENTIALS_DIRECTORY`) | toutes les heures, range dans le dossier d'archives de chaque boîte en service les emails traités arrivés depuis plus de 24 mois (réglable, ou jamais) ; ne supprime rien (EMAIL §4.8) |
 | `temps_reel` | toujours | écoute `NOTIFY conv_changed` (demande écrite, email reçu, envoi en échec ou au résultat inconnu ; bulletin publié, avancé, corrigé en ligne ou clos : « tout relire ») et le diffuse aux flux `/events` des navigateurs (identifiant seul ; « tout relire » après une coupure) ; sans annonce pendant 25 s, vérifie que la base répond encore, sinon change de connexion (ligne `WARN`) |
 | `empreinte_audit` | si `audit_anchor_to` est renseigné (secret `db_ro_password` exigé) | envoie hors du serveur le numéro et l'empreinte de la dernière ligne d'audit |
 | `copie_complete` | si `blob_dir` est lisible | écrit la copie de toutes les données qu'un propriétaire vient de demander (§12) ; chaque minute hors écriture, et avant chaque copie, supprime de `<blob_dir>/exports/` tout ce qui n'est pas la copie prête, et celle-ci au bout de 7 jours ou dès qu'une personne ou un texte du bot est effacé (P2-T13d) |
@@ -875,6 +877,7 @@ erDiagram
     int bot_list_settled_months
     int bot_report_days
     int article_feedback_days
+    int mailbox_archive_months
     int bot_review_days
     bigint reminders_version
     int sla_soon_hours

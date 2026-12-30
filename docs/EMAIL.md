@@ -287,6 +287,15 @@ On signe toujours avec `reply_key` ; `reply_key_previous` ne sert qu'à vérifie
 - **Tableau d'écarts** (P2-T10c, page `/admin/gaps`, droit de réception) : sur 14 jours (UTC), le dernier rapport de chaque jour et de chaque boîte, ses écarts (lien vers la demande si l'email a été traité depuis, sinon vers `/admin/emails` s'il y figure), et les réponses retenues (nombre, lien vers la demande). 200 lignes au plus par liste ; aucune donnée personnelle.
 - Décision du lot (22 déc. 2026) : une réponse retenue en marche parallèle **ne fait toujours pas avancer la demande** (pas de fait `PublicReplyHeld`, ni « en attente », ni actions de macro). Raison : l'essai compare la réception, pas le suivi ; faire comme si la réponse était partie ajouterait un fait et des effets (macros) qui ne doivent jamais se produire sans envoi réel. L'agent change le statut lui-même ; à revoir si l'essai montre une gêne.
 
+### 4.8 Archivage des vieux emails de la boîte (P2-T16)
+- Tâche `archivage` (`jobs::mail_archive`), toutes les heures, pour chaque boîte activée et en service. Un email de la **réception** arrivé (`INTERNALDATE`) depuis plus de 24 mois (`mailbox_archive_months`, D20, ou jamais) va dans le dossier d'archives de la même boîte. **Aucune commande ne supprime** : la seule qui change la boîte est `UID MOVE` (RFC 6851), qui garde l'email, sa date et son état « lu ». Un serveur sans `MOVE` garde sa réception telle quelle : copier puis effacer pourrait perdre un email.
+- Ne bougent pas : un email que l'application n'a pas fini de traiter (inconnu du registre, en attente, refusé, en échec, rejeté à la relève), pour qu'une personne le voie ; une boîte en marche parallèle, que l'ancien outil lit encore ; les indésirables et « Envoyés ».
+- **Âge** : recherche `BEFORE` avec un jour de marge (le serveur compte les jours dans son fuseau) : jamais trop tôt, un à deux jours plus tard.
+- **Dossier** : celui que le serveur annonce `\Archive` (RFC 6154), sinon `Archive` ou `Archives` à la racine ou juste sous `INBOX`, sinon `Archive` est créé (sous `INBOX` si le serveur l'exige).
+- Bornes : 100 emails par commande, 2 000 par boîte et par passage, pas de nouveau lot après 20 min (`MAILBOX_ARCHIVE_*`). UIDVALIDITY changée entre la recherche et le déplacement : rien ne bouge.
+- Sans effet sur l'application : la demande, son texte et ses pièces restent ; la relève (curseur) et le rapprochement (72 h au plus) ne regardent pas si loin. Un email remis à la main dans la réception est reconnu (`inbound_copies`), puis rangé de nouveau.
+- Limites dites : la relève ne lit pas le dossier d'archives (reprise après sinistre : OPERATIONS §3) ; l'effacement d'une personne ne touche pas la boîte, archives comprises (DATA_MODEL).
+
 ## 5. Extraction du texte nouveau
 
 Heuristiques combinées, testées sur le corpus :
