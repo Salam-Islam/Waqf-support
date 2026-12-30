@@ -12,7 +12,8 @@
 #   5. cosign, à la version de la CI (`COSIGN_VERSION` plus bas, test `ac_p0_t9c_server_cosign_matches_ci`), somme de contrôle SHA-256 épinglée dans ce script ;
 #   6. utilisateur `deploy` (groupe docker, pas de sudo ; le groupe docker équivaut à root : clé SSH protégée comme celle de root) ;
 #   7. dossiers /srv/waqf/{state,secrets,backups,blobs}, les 7 secrets aléatoires (créés seulement s'ils manquent), le fichier vide du mot de passe de la boîte, le filtre de sortie du courrier (waqf-egress*), et la sauvegarde
-#      nocturne de la base (waqf-backup*.service et .timer, fournis à côté de ce script, T9c1).
+#      nocturne de la base (waqf-backup*.service et .timer, fournis à côté de ce script, T9c1), et sa copie hors du serveur
+#      (waqf-offsite*, avec `age` ; elle ne fait rien sans /srv/waqf/offsite.env, P2-T7b).
 # Ce qu'il ne fait PAS : installer WireGuard (OPERATIONS §2 ; une fois en place, une relance le garde), jeton GHCR,
 # premier déploiement (first-deploy.sh).
 set -euo pipefail
@@ -49,7 +50,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 echo "== 1/7 Paquets de base et mises à jour automatiques"
 apt-get update -qq
-apt-get install -y -qq ca-certificates curl gnupg ufw unattended-upgrades openssl >/dev/null
+apt-get install -y -qq ca-certificates curl gnupg ufw unattended-upgrades openssl age >/dev/null
 printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n' >/etc/apt/apt.conf.d/20auto-upgrades
 
 echo "== 2/7 Utilisateur deploy (sans sudo)"
@@ -170,13 +171,13 @@ systemctl enable --now waqf-egress.service >/dev/null
 # Après le filtre, qu'il exige. Un Docker déjà installé mais arrêté ferait échouer la suite.
 systemctl enable --now docker.service >/dev/null
 units=(waqf-backup.service waqf-backup.timer waqf-backup-check.service waqf-backup-check.timer
-	waqf-restore-check.service waqf-restore-check.timer)
+	waqf-restore-check.service waqf-restore-check.timer waqf-offsite.service waqf-offsite.timer)
 missing=0
 for u in "${units[@]}"; do [[ -f $here/$u ]] || missing=1; done
 if ((missing == 0)); then
 	for u in "${units[@]}"; do install -m 644 -o root -g root "$here/$u" /etc/systemd/system/; done
 	systemctl daemon-reload
-	systemctl enable --now waqf-backup.timer waqf-backup-check.timer waqf-restore-check.timer >/dev/null
+	systemctl enable --now waqf-backup.timer waqf-backup-check.timer waqf-restore-check.timer waqf-offsite.timer >/dev/null
 else
 	echo "unités waqf-backup* absentes à côté du script : sauvegarde non installée" >&2
 fi
