@@ -111,6 +111,14 @@ fn ac_p0_t9a_image_runs_as_non_root() -> TestResult {
     Ok(())
 }
 
+/// P2-T51 : l'image porte le numéro donné à sa construction ; vide ici, où aucun n'est donné.
+#[test]
+fn ac_p2_t51_image_carries_its_version() -> TestResult {
+    let env = docker(&["image", "inspect", "--format", "{{json .Config.Env}}", &image()])?;
+    assert!(env.contains("\"WAQF_VERSION=\""), "{env}");
+    Ok(())
+}
+
 #[test]
 fn ac_p0_t9a_image_under_100mib() -> TestResult {
     let size: usize = docker(&["image", "inspect", "--format", "{{.Size}}", &image()])?.parse()?;

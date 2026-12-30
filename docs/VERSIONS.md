@@ -1,0 +1,11 @@
+# Versions
+
+Une organisation suit ces versions, jamais chaque changement du code. Chacune a sa page sur GitHub (« Releases »), avec l'empreinte de son
+image signée. **Publier une version** : ajouter en tête, dans une PR, un titre et ces quatre lignes, écrites pour quelqu'un qui n'est pas
+développeur ; après la fusion, la CI publie l'image puis la page. Aucune autre étape, aucune étiquette à poser à la main.
+
+- Le numéro monte toujours : le dernier chiffre pour des corrections, celui du milieu pour des nouveautés, le premier quand il faut agir.
+- **Retour arrière** commence par « possible » ou « impossible » : la version d'avant marche-t-elle encore sur la base ? (OPERATIONS §2)
+- **Sécurité** commence par « oui » ou « non » : la version corrige-t-elle une faille ?
+- Un nouveau numéro va dans sa propre PR, jamais avec un changement de `.github/workflows/` : GitHub peut alors refuser la page.
+- Une version dont la CI échoue n'est jamais publiée : corriger, puis prendre le numéro suivant.

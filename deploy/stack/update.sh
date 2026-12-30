@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# Mettre à jour l'application en une commande (P2-T52a, guide : docs/INSTALLER.md). Sur le serveur, depuis un compte qui a sudo :
+#   sudo bash /srv/waqf/stack/update.sh            montre ce qui change, demande « oui », puis met à jour
+#   sudo bash /srv/waqf/stack/update.sh --check    montre seulement (code 0 : à jour ; 10 : une version plus récente existe)
+# Ne suit que les versions numérotées (docs/VERSIONS.md de main), jamais chaque changement du code, et n'installe jamais une
+# version plus ancienne que celle en service. La liste informe ; la confiance vient de la signature de l'image, exigée ici pour ce
+# commit précis avant de télécharger et de lancer quoi que ce soit de la nouvelle version. Sauvegarde, migration, contrôles et retour : release.sh.
+# WAQF_PREFIX (tests seulement) : dossier mis devant les chemins du serveur.
+set -euo pipefail
+umask 022
+
+readonly REPO=salam-islam/waqf-support
+readonly IMAGE=ghcr.io/$REPO
+readonly IDENTITY=https://github.com/Salam-Islam/Waqf-support/.github/workflows/ci.yml@refs/heads/main
+readonly ISSUER=https://token.actions.githubusercontent.com
+readonly PREFIX=${WAQF_PREFIX:-}
+readonly TARGET=$PREFIX/srv/waqf/stack
+readonly TITLE='^## ((0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})) \(.+\)$'
+readonly LIST_MAX_BYTES=$((1024 * 1024))
+readonly ARCHIVE_MAX_BYTES=$((100 * 1024 * 1024))
+readonly UPDATE_AVAILABLE=10
+
+die() {
+	echo "update.sh : $*" >&2
+	exit 1
+}
+as_deploy() { runuser -u deploy -- env HOME="$PREFIX/home/deploy" "$@"; }
+fetch() { curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 "$@"; }
+# newer <a> <b> : a est strictement plus récente que b.
+newer() { [[ $1 != "$2" && $(printf '%s\n' "$1" "$2" | sort -V | tail -1) == "$1" ]]; }
+
+check_only=0
+case "${1:-}" in
+"") ;;
+--check) check_only=1 ;;
+*) die "usage : update.sh [--check]" ;;
+esac
+[[ $# -le 1 ]] || die "usage : update.sh [--check]"
+[[ -r $TARGET/waqf.env ]] || die "application pas installée ici ($TARGET/waqf.env illisible) : lancer avec sudo, ou voir docs/INSTALLER.md"
+set -a
+# shellcheck source=/dev/null
+. "$TARGET/waqf.env"
+set +a
+digest=$(<"${WAQF_STATE:?dossier WAQF_STATE exigé (waqf.env)}/current-digest") || die "aucune version en service"
+[[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || die "digest en service illisible"
+
+# « 1.2.3 », « 1.2.3+<code> » entre deux versions, ou rien pour une image d'avant les versions numérotées.
+label=$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$IMAGE@$digest" | sed -n 's/^WAQF_VERSION=//p') ||
+	die "image en service introuvable"
+current=${label%%+*}
+[[ -z $current || "## $current (x)" =~ $TITLE ]] || die "version en service illisible : $label"
+echo "En service : ${label:-une version sans numéro}"
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+fetch --max-filesize "$LIST_MAX_BYTES" --output "$work/VERSIONS.md" "https://raw.githubusercontent.com/$REPO/main/docs/VERSIONS.md" ||
+	die "liste des versions illisible (connexion à GitHub ?)"
+numbers=$(sed -nE "s/$TITLE/\1/p" "$work/VERSIONS.md" | sort -rV)
+[[ -n $numbers ]] || die "aucune version lisible dans la liste : impossible de dire si celle-ci est à jour"
+
+# La plus récente dont l'étiquette existe : une version tout juste écrite n'est pas encore publiée.
+version="" commit=""
+while IFS= read -r candidate; do
+	[[ -z $current ]] || newer "$candidate" "$current" || break
+	status=$(fetch --no-fail --header 'Accept: application/vnd.github.sha' --max-filesize 1000000 --output "$work/commit" --write-out '%{http_code}' \
+		"https://api.github.com/repos/$REPO/commits/tags%2Fv$candidate") || die "GitHub ne répond pas"
+	case $status in
+	200)
+		version=$candidate commit=$(<"$work/commit")
+		break
+		;;
+	404 | 422) echo "   (version $candidate pas encore publiée)" ;;
+	*) die "GitHub répond $status : réessayer plus tard" ;;
+	esac
+done <<<"$numbers"
+if [[ -z $version ]]; then
+	echo "À jour : aucune version plus récente."
+	exit 0
+fi
+[[ $commit =~ ^[0-9a-f]{40}$ ]] || die "commit de la version $version illisible"
+
+echo "Nouvelle version : $version"
+echo
+# Tout ce qui sépare les deux versions, sans caractère de commande pour le terminal (C0, C1) ni de sens du texte.
+shown=0
+while IFS= read -r line; do
+	if [[ $line =~ $TITLE ]]; then
+		shown=0
+		if ! newer "${BASH_REMATCH[1]}" "$version" && { [[ -z $current ]] || newer "${BASH_REMATCH[1]}" "$current"; }; then shown=1; fi
+	fi
+	((shown == 0)) || printf '%s\n' "$line"
+done < <(tr -d '\000-\010\013-\037\177' <"$work/VERSIONS.md" |
+	LC_ALL=C sed 's/\xc2[\x80-\x9f]//g; s/\xe2\x80[\xaa-\xae]//g; s/\xe2\x81[\xa6-\xa9]//g')
+((check_only == 0)) || exit "$UPDATE_AVAILABLE"
+
+echo
+echo "Une sauvegarde est faite d'abord ; l'application s'arrête quelques minutes au plus. Si la nouvelle ne démarre pas, l'ancienne est remise."
+read -r -p "Avez-vous fait ce que demande « À faire avant » ? Écrivez « oui » pour mettre à jour : " answer || answer=""
+[[ $answer == oui ]] || die "rien n'a été changé"
+
+new_digest=$(as_deploy docker buildx imagetools inspect "$IMAGE:$commit" --format '{{.Manifest.Digest}}') ||
+	die "image non lisible : accès au registre manquant ou expiré (docs/INSTALLER.md, « Accès à l'image ») ; rien n'a été changé"
+[[ $new_digest =~ ^sha256:[0-9a-f]{64}$ ]] || die "réponse inattendue du registre d'images"
+# Avant tout code de la nouvelle version : le release.sh de l'archive ne peut pas se porter garant de lui-même. Une étiquette
+# déplacée vers un commit jamais fusionné, ou construit pour un autre numéro, s'arrête ici.
+as_deploy cosign verify "$IMAGE@$new_digest" --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" \
+	--certificate-github-workflow-sha "$commit" >/dev/null ||
+	die "image non signée, ou construite depuis un autre commit que $commit ; rien n'a été changé"
+built=$(as_deploy docker buildx imagetools inspect "$IMAGE@$new_digest" --format '{{json .Image}}') || die "image illisible"
+[[ $built == *"\"WAQF_VERSION=$version\""* ]] || die "l'image n'est pas la version $version ; rien n'a été changé"
+fetch --max-filesize "$ARCHIVE_MAX_BYTES" --output "$work/archive.tar.gz" "https://codeload.github.com/$REPO/tar.gz/$commit" || die "archive de la version illisible"
+mkdir "$work/archive"
+tar -xzf "$work/archive.tar.gz" -C "$work/archive" --no-same-owner
+files=("$work"/archive/*-"$commit")
+[[ ${#files[@]} -eq 1 && -r ${files[0]}/deploy/stack/release.sh ]] || die "archive inattendue"
+[[ $(sed -nE "s/$TITLE/\1/p" "${files[0]}/docs/VERSIONS.md" | awk 'NR == 1') == "$version" ]] || die "l'archive n'est pas la version $version"
+# Une connexion coupée n'efface pas l'archive pendant que release.sh y lit encore.
+trap '' HUP PIPE
+bash "${files[0]}/deploy/stack/release.sh" "$new_digest"
