@@ -470,13 +470,18 @@ bdi { overflow-wrap: anywhere; }
 .avant h2 > a { font-size: var(--t-13); font-weight: var(--gras-nom); }
 .avant :is(h2, .avant-ici)::before, .avant :is(h2, .avant-ici)::after { content: ""; flex: 1 1 0; border-block-start: 1px solid var(--trait-doux); }
 .avant:not(:has(.avant-demande)) .avant-ici { display: none; }
-/* Réponses données au bot avant d'écrire (P5-T15d), en tête du fil, alignées sur le texte des messages. */
-.au-bot { display: flex; flex-direction: column; gap: var(--u2); padding-inline-start: calc(var(--u9) + var(--u3)); color: var(--encre-3); font-size: var(--t-12); overflow-wrap: anywhere; }
-.au-bot :is(h2, p, dl, dd) { margin: 0; }
-.au-bot h2 { color: var(--encre-2); font-size: var(--t-12); font-weight: var(--gras-nom); }
-.au-bot dl { display: flex; flex-direction: column; gap: var(--u2); }
-.au-bot dt { font-size: var(--t-13); }
-.au-bot dd { color: var(--encre); font-size: var(--t-15); line-height: 1.6; white-space: pre-line; }
+/* Trajet de la demande (P1-T22g), en tête du fil : une étape par ligne, son icône sous les ronds, son texte sur celui des messages ;
+   un trait relie les étapes. */
+.trajet { color: var(--encre-3); font-size: var(--t-13); overflow-wrap: anywhere; }
+.trajet :is(ol, p, dl, dd) { margin: 0; padding: 0; }
+.trajet ol { display: flex; flex-direction: column; gap: var(--u4); list-style: none; }
+.trajet li { position: relative; display: flex; flex-direction: column; gap: var(--u2); padding-inline-start: calc(var(--u9) + var(--u3)); }
+.trajet li > .icon { position: absolute; inset-block-start: -1px; inset-inline-start: calc(var(--u9) / 2 - .5em); inline-size: 1em; block-size: 1em; font-size: 1.25rem; }
+.trajet li:not(:last-child)::before { content: ""; position: absolute; inset-block: 1.75rem calc(-1 * var(--u3)); inset-inline-start: calc(var(--u9) / 2); border-inline-start: 1px solid var(--trait); }
+.trajet strong { color: var(--encre); font-weight: var(--gras-nom); }
+.trajet .trajet-choix { color: var(--encre-2); }
+.trajet dl { display: flex; flex-direction: column; gap: var(--u2); }
+.trajet dd { color: var(--encre); font-size: var(--t-15); line-height: 1.6; white-space: pre-line; }
 /* Message : nom et heure, puis le texte sur un fond : ivoire pour le contact, lapis clair pour l'équipe, safran pour une
    note interne. */
 .message { display: grid; grid-template-columns: var(--u9) minmax(0, 1fr); column-gap: var(--u3); }
