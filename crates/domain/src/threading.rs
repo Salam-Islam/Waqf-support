@@ -4,7 +4,9 @@
 //! 2. `In-Reply-To` puis `References` : rattache seulement si l'expéditeur est le contact du fil (D6 durci). Sinon,
 //!    nouvelle conversation liée, non concordante : un Message-ID se devine ou se recopie ;
 //! 3. `[WS-n]` du sujet : seulement si l'expéditeur est le contact ;
-//! 4. sinon, nouvelle conversation. Un fil `Closed` donne toujours une nouvelle conversation liée.
+//! 4. sinon, nouvelle conversation. Un fil `Closed` donne une nouvelle conversation liée.
+//!
+//! Une nouvelle conversation liée ne s'ouvre qu'une fois par expéditeur : tant que la sienne est active, `follow_up` y mène.
 
 use crate::EmailAddress;
 use crate::auth::{AuthResults, AuthVerdict, dmarc_aligned};
@@ -130,6 +132,19 @@ pub fn attached_unverified(decision: &ThreadDecision, auth: &AuthResults, from_d
 
 pub fn resolve_thread(input: &ThreadInput, known: &[KnownConversation]) -> ThreadDecision {
     resolve(input.token, &input.header_matches, input.subject_match, known)
+}
+
+/// La suite `open` déjà ouverte par le même expéditeur après la conversation citée, et encore active, plutôt qu'une
+/// deuxième (P1-T17b). Rattachée comme par les en-têtes : même un jeton signé ne vaut que pour la conversation citée, donc
+/// l'agent est averti si rien ne prouve l'expéditeur (`attached_unverified`).
+#[must_use]
+pub fn follow_up(decision: ThreadDecision, open: Option<ConversationId>) -> ThreadDecision {
+    match (decision, open) {
+        (ThreadDecision::NewLinked { .. }, Some(conversation)) => {
+            ThreadDecision::Attach { conversation, via: ThreadVia::Headers, sender: SenderCheck::Contact }
+        }
+        (decision, _) => decision,
+    }
 }
 
 /// Forme sur des tranches, pour les preuves Kani (K7).

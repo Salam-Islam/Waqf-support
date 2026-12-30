@@ -143,7 +143,7 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
 - **F-MAIL-IN-6** : le texte nouveau est extrait (citations et signatures retirées), et le corps complet reste consultable.
 - **F-MAIL-IN-7** : les résultats SPF/DKIM/DMARC sont conservés et affichés. Un message qui se réclame d'un domaine protégé (celui d'une boîte, sous-domaines compris) sans DMARC `pass` du serveur de confiance pour ce domaine exact (échec, absent, inconnu, ou `pass` évalué pour un autre domaine) est marqué « suspect ». Un message sans `From`, avec plusieurs `From` ou plusieurs adresses dans le `From` l'est aussi. Un message d'un domaine extérieur dont le nom affiché imite un domaine protégé (homoglyphes courants compris) l'est aussi. L'agent voit la raison.
 - **F-MAIL-IN-8** : les pièces jointes sont analysées (ClamAV) et typées par signature. Elles ne sont téléchargeables que si elles sont saines.
-- **F-MAIL-IN-9** : un email reçu sur une conversation `Closed` crée une nouvelle conversation liée à la précédente.
+- **F-MAIL-IN-9** : un email reçu sur une conversation `Closed` crée une nouvelle conversation liée à la précédente ; les suivants du même expéditeur y entrent tant qu'elle est active.
 - **AC-MAIL-IN-1** : le corpus `fixtures/mail/` (au moins 100 emails) produit exactement les fils attendus de `expected.json` (100 %).
 - **AC-MAIL-IN-2** : le même email ingéré 2 fois, ou 2 fois en parallèle, donne 1 seul message (test de concurrence).
 - **AC-MAIL-IN-3** : une auto-réponse (`Auto-Submitted: auto-replied`) ne change pas le statut d'une conversation `Pending`.

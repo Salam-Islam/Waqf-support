@@ -203,3 +203,35 @@ async fn ac_p4_t3_articles_import_command() -> TestResult {
     fs::remove_dir_all(&root)?;
     Ok(())
 }
+
+/// Les réponses types d'un ancien outil entrent par la même méthode, à relire (P4-T3c). Jeu inventé.
+#[tokio::test]
+async fn ac_p4_t3_responses_import_command() -> TestResult {
+    let root = std::env::temp_dir().join(format!("waqf-app-reponses-{}", std::process::id()));
+    let (pool, db) = testkit::db::fresh().await?;
+    let config = prepare(&root, &server()?.database(db.name().as_str()).username("app_rw"))?;
+    sqlx::query("INSERT INTO agents (email, display_name, role) VALUES ('a@example.org', 'A', 'admin')")
+        .execute(&pool)
+        .await?;
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../kb/tests/fixtures/articles-import");
+    let from = |dir: &Path| dir.to_str().map(str::to_owned).ok_or("chemin");
+    let run = |dir: &str| finish(&root, &["responses-import", "--email", "a@example.org", "--from", dir], &config);
+    let (done, journal) = run(&from(&root)?)?;
+    assert!(!done && journal.contains("responses.json absent ou illisible"), "{journal}");
+    let (done, journal) = run(&from(&sample)?)?;
+    assert!(done && journal.contains("2 repris, 0 déjà là, 0 refusé(s)\n"), "{journal}");
+    let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM responses WHERE to_review").fetch_one(&pool).await?;
+    assert_eq!(waiting, 2);
+    fs::write(root.join("responses.json"), r#"{"format": 1, "responses": [{}]}"#)?;
+    let (done, journal) = run(&from(&root)?)?;
+    assert!(!done && journal.contains("0 repris, 0 déjà là, 1 refusé(s)"), "{journal}");
+    // Arrêt sans aucun refus à montrer : un échec quand même.
+    sqlx::query("UPDATE agents SET role = 'viewer'").execute(&pool).await?;
+    let (done, journal) = run(&from(&sample)?)?;
+    assert!(
+        !done && journal.contains("import arrêté") && journal.contains("0 repris, 0 déjà là, 0 refusé"),
+        "{journal}"
+    );
+    fs::remove_dir_all(&root)?;
+    Ok(())
+}

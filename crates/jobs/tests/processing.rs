@@ -84,8 +84,8 @@ impl Fixture {
     }
 
     /// Dépose l'email, le relève (registre `stored`), puis traite le lot.
-    async fn receive(&mut self, folder: MailFolder, raw: String) -> Result<Processed, Error> {
-        self.source.deliver(folder, raw.into_bytes())?;
+    async fn receive(&mut self, folder: MailFolder, raw: impl Into<Vec<u8>>) -> Result<Processed, Error> {
+        self.source.deliver(folder, raw.into())?;
         ingest_once(&mut self.source, &self.blobs, &self.pool, self.id, folder).await?;
         self.process().await
     }
@@ -788,11 +788,26 @@ async fn ac_p1_t5_token_ignored_without_plus_addressing() -> TestResult {
 
 const OLD_KEY: &str = "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e";
 
+/// Une conversation du scénario : son étiquette, son id, et le `Message-ID` de notre dernière réponse.
+struct Labelled {
+    label: String,
+    id: String,
+    sent: Option<String>,
+}
+
+fn label_id(labels: &[Labelled], label: &str) -> Option<String> {
+    labels.iter().find(|l| l.label == label).map(|l| l.id.clone())
+}
+
 /// `{{reply:A}}`, `{{reply-old:A}}`, `{{reply-forged:A}}` (adresse signée par la clé courante, précédente ou une
-/// autre) et `{{number:A}}` (`WS-n`) de la conversation `A` du scénario.
-async fn fill(f: &Fixture, raw: &str, labels: &[(String, String)]) -> Result<String, Error> {
-    let mut out = raw.to_owned();
-    for (label, id) in labels {
+/// autre), `{{number:A}}` (`WS-n`), `{{digits:A}}` (`n`), `{{sent:A}}` et `{{sent-upper:A}}` (`Message-ID` de notre dernière réponse) de la
+/// conversation `A` du scénario.
+async fn fill(f: &Fixture, raw: Vec<u8>, labels: &[Labelled]) -> Result<Vec<u8>, Error> {
+    if !raw.windows(2).any(|w| w == b"{{") {
+        return Ok(raw);
+    }
+    let mut out = String::from_utf8(raw)?;
+    for Labelled { label, id, sent } in labels {
         let conv = domain::ConversationId::parse(id)?;
         for (kind, key) in [("reply", KEY), ("reply-old", OLD_KEY), ("reply-forged", OTHER_KEY)] {
             let tag = domain::reply_token::format_reply_tag(&conv, &ReplyKey::from_hex(key.as_bytes(), "k")?);
@@ -803,81 +818,176 @@ async fn fill(f: &Fixture, raw: &str, labels: &[(String, String)]) -> Result<Str
             .fetch_one(&f.pool)
             .await?;
         out = out.replace(&format!("{{{{number:{label}}}}}"), &format!("WS-{number}"));
+        out = out.replace(&format!("{{{{digits:{label}}}}}"), &number.to_string());
+        if let Some(sent) = sent {
+            out = out.replace(&format!("{{{{sent:{label}}}}}"), sent);
+            out = out.replace(&format!("{{{{sent-upper:{label}}}}}"), &sent.to_uppercase());
+        }
     }
     if out.contains("{{") {
         return Err(format!("étiquette inconnue : {out}").into());
     }
-    Ok(out)
+    Ok(out.into_bytes())
 }
 
-fn label_id(labels: &[(String, String)], label: &str) -> Option<String> {
-    labels.iter().find(|(l, _)| l == label).map(|(_, id)| id.clone())
+/// Une réponse de l'agent, déjà remise au serveur de courrier ; rend son `Message-ID` (`<id>@<reply_domain>`).
+async fn agent_reply(f: &Fixture, conversation: &str) -> Result<String, Error> {
+    let message: String = sqlx::query_scalar(
+        "WITH agent AS (INSERT INTO agents (email, display_name, role) VALUES ('agent@example.org', 'Aïcha', 'agent')
+                        ON CONFLICT (email) DO UPDATE SET display_name = excluded.display_name RETURNING id)
+         INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+         SELECT $1::uuid, 'public_reply', id, 'Salam, voici la réponse.', 'sent' FROM agent RETURNING id::text",
+    )
+    .bind(conversation)
+    .fetch_one(&f.pool)
+    .await?;
+    let handed = sqlx::query(
+        "WITH line AS (INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, not_before,
+                                           next_attempt_at, sent_at)
+                       SELECT 'send_email', 'send_email:' || m.id, '{}', m.id, e.email::text, now(), now(), now()
+                       FROM messages m JOIN conversations c ON c.id = m.conversation_id
+                       JOIN contact_emails e ON e.contact_id = c.contact_id WHERE m.id = $1::uuid
+                       RETURNING id, message_id, recipient)
+         INSERT INTO outbound_emails (outbox_id, message_id, recipient, raw_sha256, size_bytes, attempt, handed_at)
+         SELECT id, message_id, recipient, sha256('x'), 1, 1, now() FROM line",
+    )
+    .bind(&message)
+    .execute(&f.pool)
+    .await?;
+    assert_eq!(handed.rows_affected(), 1);
+    Ok(format!("{message}@example.org"))
 }
 
-/// P1-T5c2b (EMAIL §3, PLAN P1-T5) : corpus des fils `fixtures/mail/threads/NN-*/`, rejoué par le vrai worker sur
-/// une base jetable, avec `plus_addressing` et une rotation de clés en cours. Chaque ligne d'`expected.txt` :
-/// `<fichier> <étiquette> [mismatch] [prev=<étiquette>]` (étiquette nouvelle : conversation nouvelle), ou
-/// `!close <étiquette>`. Juste à 100 %.
+/// Un scénario d'`expected.json` : ses étapes dans l'ordre, rejouées dans la boîte de `f`. Rend les écarts et ajoute à
+/// `seen` les fichiers rejoués.
+async fn replay(
+    f: &mut Fixture,
+    root: &Path,
+    scenario: &serde_json::Value,
+    seen: &mut Vec<PathBuf>,
+) -> Result<Vec<String>, Error> {
+    let name = scenario["dir"].as_str().ok_or("« dir » absent")?;
+    let mut wrong = Vec::new();
+    let mut labels: Vec<Labelled> = Vec::new();
+    for step in scenario["steps"].as_array().ok_or("« steps » absent")? {
+        let step = step.as_str().ok_or("étape illisible")?;
+        let words: Vec<&str> = step.split_whitespace().collect();
+        if let [action, label] = words.as_slice()
+            && action.starts_with('!')
+        {
+            let known = labels.iter_mut().find(|l| l.label == *label).ok_or("étiquette inconnue")?;
+            let status = match *action {
+                "!close" => "closed",
+                "!spam" => "spam",
+                "!reply" => {
+                    known.sent = Some(agent_reply(f, &known.id).await?);
+                    continue;
+                }
+                _ => return Err(format!("{name} : « {step} »").into()),
+            };
+            sqlx::query(
+                "UPDATE conversations SET status = $2::conv_status,
+                        status_by_kind = CASE WHEN $2 = 'spam' THEN 'system' END WHERE id = $1::uuid",
+            )
+            .bind(&known.id)
+            .bind(status)
+            .execute(&f.pool)
+            .await?;
+            continue;
+        }
+        let [file, label, flags @ ..] = words.as_slice() else {
+            return Err(format!("{name} : « {step} »").into());
+        };
+        let unknown = |flag: &&str| !matches!(*flag, "mismatch" | "junk" | "spam") && !flag.starts_with("prev=");
+        if flags.iter().any(unknown) {
+            return Err(format!("{name} : « {step} »").into());
+        }
+        let path = root.join(name).join(file);
+        let raw = fill(f, std::fs::read(&path)?, &labels).await?;
+        seen.push(path.strip_prefix(root)?.components().filter(|c| c.as_os_str() != ".").collect());
+        let folder = if flags.contains(&"junk") { MailFolder::Junk } else { MailFolder::Inbox };
+        let done = f.receive(folder, raw).await?;
+        let expected = match *label {
+            "duplicate" => Processed { duplicates: 1, ..Processed::default() },
+            _ => Processed { ingested: 1, ..Processed::default() },
+        };
+        if (Processed { invalid_tokens: 0, ..done }) != expected {
+            wrong.push(format!("{name} : attendu « {step} », obtenu {done:?}"));
+            continue;
+        }
+        if *label == "duplicate" {
+            continue;
+        }
+        let (conv, mismatch, spam, first, previous): (String, bool, bool, bool, Option<String>) = sqlx::query_as(
+            "SELECT m.conversation_id::text, e.sender_mismatch, c.status = 'spam',
+                    (SELECT count(*) FROM messages o WHERE o.conversation_id = c.id) = 1, c.previous_conversation_id::text
+             FROM messages m JOIN email_meta e ON e.message_id_pk = m.id JOIN conversations c ON c.id = m.conversation_id
+             ORDER BY m.created_at DESC, m.id DESC LIMIT 1",
+        )
+        .fetch_one(&f.pool)
+        .await?;
+        let in_label = labels.iter().find(|l| l.id == conv).map(|l| l.label.clone());
+        let fresh = in_label.is_none();
+        let got = in_label
+            .unwrap_or_else(|| if first && label_id(&labels, label).is_none() { (*label).into() } else { "?".into() });
+        if fresh {
+            labels.push(Labelled { label: got.clone(), id: conv, sent: None });
+        }
+        // Le lien vers l'ancienne demande n'est attendu que sur l'email qui ouvre la nouvelle.
+        let previous = previous.filter(|_| fresh).map(|id| {
+            let known = labels.iter().find(|l| l.id == id).map_or("?", |l| l.label.as_str());
+            format!("prev={known}")
+        });
+        let expected_previous = flags.iter().find(|f| f.starts_with("prev=")).map(|f| (*f).to_owned());
+        if (got.as_str(), mismatch, spam, &previous)
+            != (*label, flags.contains(&"mismatch"), flags.contains(&"spam"), &expected_previous)
+        {
+            wrong.push(format!(
+                "{name} : attendu « {step} », obtenu {got} (non concordant : {mismatch}, spam : {spam}, précédente : {previous:?})"
+            ));
+        }
+    }
+    Ok(wrong)
+}
+
+fn emails_under(dir: &Path, root: &Path, found: &mut Vec<PathBuf>) -> TestResult {
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            emails_under(&path, root, found)?;
+        } else if path.extension().is_some_and(|e| e == "eml") {
+            found.push(path.strip_prefix(root)?.to_owned());
+        }
+    }
+    Ok(())
+}
+
+/// AC-MAIL-IN-1 (P1-T17, EMAIL §3 et §7) : tout le corpus reçu, rejoué par le vrai traitement sur une base jetable, avec
+/// `plus_addressing`, une rotation de clés en cours et un serveur de confiance, donne exactement les fils
+/// d'`expected.json`. Une étape est `<fichier> <étiquette> [mismatch] [junk] [spam] [prev=<étiquette>]` (étiquette nouvelle :
+/// conversation nouvelle), `<fichier> duplicate`, ou `!close`, `!spam`, `!reply` (réponse de l'agent) et une étiquette.
+/// Chaque `.eml` reçu (tous, sauf nos envois de `out/`) y figure une fois et une seule. Juste à 100 %.
 #[tokio::test]
-async fn ac_p1_t5_corpus_threads() -> TestResult {
+async fn ac_p1_t17_corpus_threads_match() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "corpus-threads").await?;
     f.config.plus_addressing = true;
+    f.config.authserv_id = Some(domain::auth::AuthservId::parse("mx.example.org")?);
     let current = ReplyKey::from_hex(KEY.as_bytes(), "reply_key")?;
     f.keys = Some(ReplyKeys::new(current, Some(ReplyKey::from_hex(OLD_KEY.as_bytes(), "reply_key_previous")?)));
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mail/threads");
-    let mut scenarios: Vec<PathBuf> =
-        std::fs::read_dir(&root)?.map(|e| e.map(|e| e.path())).collect::<Result<_, _>>()?;
-    scenarios.sort();
-    assert!(scenarios.len() >= 13, "corpus incomplet");
-    let mut wrong = Vec::new();
-    for dir in &scenarios {
-        let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_owned();
-        let mut labels: Vec<(String, String)> = Vec::new();
-        for line in std::fs::read_to_string(dir.join("expected.txt"))?.lines().filter(|l| !l.starts_with('#')) {
-            let words: Vec<&str> = line.split_whitespace().collect();
-            if let ["!close", label] = words.as_slice() {
-                let id = label_id(&labels, label).ok_or("étiquette inconnue")?;
-                sqlx::query("UPDATE conversations SET status = 'closed' WHERE id = $1::uuid")
-                    .bind(id)
-                    .execute(&f.pool)
-                    .await?;
-                continue;
-            }
-            let [file, label, flags @ ..] = words.as_slice() else {
-                return Err(format!("{name} : « {line} »").into());
-            };
-            let raw = fill(&f, &std::fs::read_to_string(dir.join(file))?, &labels).await?;
-            if f.receive(MailFolder::Inbox, raw).await?.ingested != 1 {
-                wrong.push(format!("{name}/{file} : pas ingéré"));
-                continue;
-            }
-            let (conv, mismatch, previous): (String, bool, Option<String>) = sqlx::query_as(
-                "SELECT m.conversation_id::text, e.sender_mismatch, c.previous_conversation_id::text
-                 FROM messages m JOIN email_meta e ON e.message_id_pk = m.id JOIN conversations c ON c.id = m.conversation_id
-                 ORDER BY m.created_at DESC, m.id DESC LIMIT 1",
-            )
-            .fetch_one(&f.pool)
-            .await?;
-            let expected_conv = match label_id(&labels, label) {
-                Some(id) => id,
-                None if labels.iter().any(|(_, id)| *id == conv) => String::new(),
-                None => {
-                    labels.push(((*label).to_owned(), conv.clone()));
-                    conv.clone()
-                }
-            };
-            let expected_previous =
-                flags.iter().find_map(|f| f.strip_prefix("prev=")).map(|l| label_id(&labels, l)).unwrap_or(None);
-            let got = (conv == expected_conv, mismatch, previous);
-            if got != (true, flags.contains(&"mismatch"), expected_previous.clone()) {
-                wrong.push(format!(
-                    "{name}/{file} : attendu {line}, obtenu {got:?} (précédente attendue {expected_previous:?})"
-                ));
-            }
-        }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mail");
+    let scenarios: Vec<serde_json::Value> =
+        serde_json::from_str(&std::fs::read_to_string(root.join("expected.json"))?)?;
+    let (mut wrong, mut seen, mut present) = (Vec::new(), Vec::new(), Vec::new());
+    for scenario in &scenarios {
+        wrong.extend(replay(&mut f, &root, scenario, &mut seen).await?);
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    emails_under(&root, &root, &mut present)?;
+    present.retain(|path| !path.starts_with("out"));
+    present.sort();
+    seen.sort();
+    assert_eq!(seen, present, "chaque email reçu du corpus a son fil attendu, une seule fois");
     Ok(())
 }
 

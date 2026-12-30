@@ -212,7 +212,7 @@ fn gaps(cited: &CitedResponse, held: Option<&Response>) -> Vec<(ResponseId, Gap)
     let found = match held {
         _ if cited.texts.is_empty() => vec![Gap::Empty],
         None => Vec::new(),
-        Some(held) if held.state == ResponseState::Archived => vec![Gap::Archived],
+        Some(held) if held.state != ResponseState::Active => vec![Gap::Archived],
         Some(held) if held.scope == ResponseScope::Agents => vec![Gap::AgentsOnly],
         Some(held) => {
             let same = held.revisions.len() == cited.texts.len()

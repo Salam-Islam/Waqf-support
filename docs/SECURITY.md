@@ -34,7 +34,7 @@ Ce document est **protégé** : Claude Code ne le modifie que sur demande explic
   permettrait de bloquer la récupération d'un agent dont on connaît l'adresse (décision du propriétaire du 9 déc. 2026, `docs/DECISIONS.md`, audit M5).
 - Identifiant de session : 256 bits aléatoires (`OsRng`), stocké haché (SHA-256), cookie `__Host-sid; Secure; HttpOnly; SameSite=Strict; Path=/`
   (`Strict` plutôt que `Lax`, décision du propriétaire du 3 déc. 2026 : un lien ouvert depuis un email arrive sans session ; après la connexion,
-  retour à la page demandée, par un chemin relatif seulement). Rotation à la connexion et à toute élévation ; 12 h d'inactivité ; 7 jours au maximum
+  retour à la page demandée, par un chemin relatif seulement). Rotation à la connexion et à toute élévation ; 12 h d'inactivité ; 7 jours au maximum (réglables par un propriétaire vers le bas seulement, AC-AUTH-7)
   (fonction SQL `session_usable` et contrainte de la migration 0007) ; désactiver un compte révoque ses sessions, le réactiver aussi
   (aucune session ouverte entre-temps ne revient).
 - **Une seule garde de session** (`web::session::Signed`, P2-T21) : toute route refuse une requête sans session complète, sauf la liste

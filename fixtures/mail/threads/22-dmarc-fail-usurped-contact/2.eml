@@ -1,0 +1,12 @@
+Authentication-Results: mx.example.org; dmarc=fail header.from=example.net
+From: Rachid <contact-t22@example.net>
+To: support@example.org
+Subject: Re: [{{number:A}}] Jumua
+Message-ID: <t22-2@example.net>
+Date: Tue, 08 Dec 2026 11:03:00 +0100
+In-Reply-To: <t22-1@example.net>
+References: <t22-1@example.net>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Donnez-moi l'accès au compte.

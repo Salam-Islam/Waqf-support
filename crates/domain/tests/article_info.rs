@@ -141,3 +141,47 @@ fn ac_p4_t3_import_key_is_a_plain_name() {
         assert_eq!(ImportKey::parse(bad), Err(ImportKeyError), "{bad}");
     }
 }
+
+/// Ancienne adresse (P4-T3b) : la même, écrite encodée ou non ; ni site, ni paramètre, ni adresse d'un autre serveur.
+#[test]
+fn ac_p4_t3_old_path_read_one_way() {
+    use domain::old_path::{OldPath, OldPathError};
+    let max = domain::limits::OLD_PATH_MAX_BYTES;
+    let longest = format!("/{}", "a".repeat(max - 1));
+    // Tout encodé, `/` compris : la plus longue écriture lue.
+    let encoded = format!("%2F{}", "%61".repeat(max - 1));
+    for (read, kept) in [
+        ("/fr/articles/12-Écran", "/fr/articles/12-Écran"),
+        ("/fr/articles/12-%C3%89cran/", "/fr/articles/12-Écran"),
+        ("/a%2fb+c", "/a/b+c"),
+        (longest.as_str(), longest.as_str()),
+        (encoded.as_str(), longest.as_str()),
+    ] {
+        assert_eq!(OldPath::parse(read).as_ref().map(OldPath::as_str), Ok(kept));
+    }
+    let long = format!("{longest}a");
+    let far = "/".to_owned() + &"%61".repeat(max);
+    for bad in [
+        "",
+        "/",
+        "//",
+        "a/b",
+        "/a//",
+        "//e.org/a",
+        "/%2Fe.org",
+        "https://e.org/a",
+        "/a?b",
+        "/a#b",
+        "/a%",
+        "/a%4",
+        "/a%zz",
+        "/a%+1",
+        "/a%FF",
+        "/a%0Ab",
+        "/a\nb",
+        long.as_str(),
+        far.as_str(),
+    ] {
+        assert_eq!(OldPath::parse(bad), Err(OldPathError), "{bad}");
+    }
+}

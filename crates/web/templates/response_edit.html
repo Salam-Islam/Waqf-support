@@ -7,8 +7,9 @@
 <p class="retour"><a href="/responses{% if lib.late %}?view=late{% endif %}">{{ tr.msg("rail-responses") }}</a></p>
 <h1{% if title_lang.as_str() != tr.lang() %} lang="{{ title_lang.as_str() }}"{% endif %}><bdi>{{ title }}</bdi></h1>
 <div class="conv-ligne">
-<p class="conv-qui"><span>{{ tr.msg("responses-owner") }} : <bdi>{{ owner_name }}</bdi> · {{ tr.msg("responses-verified") }} <time datetime="{{ verified }}">{{ tr.day(verified) }}</time></span>
+<p class="conv-qui"><span>{{ tr.msg("responses-owner") }} : <bdi>{{ owner_name }}</bdi>{% if !to_review %} · {{ tr.msg("responses-verified") }} <time datetime="{{ verified }}">{{ tr.day(verified) }}</time>{% endif %}</span>
 {%- if archived %} <span class="mark mark-status">{{ tr.msg("responses-archived") }}</span>{% endif %}
+{%- if to_review %} <span class="mark mark-warn">{{ tr.msg("responses-to-review") }}</span>{% endif %}
 {%- if official %} <span class="mark mark-status">{{ tr.msg("responses-official") }}</span>{% endif %} <span class="mark mark-status">{% if public %}{{ tr.msg("responses-scope-public") }}{% else %}{{ tr.msg("responses-scope-agents") }}{% endif %}</span></p>
 {%- if can_manage %}
 <div class="conv-actions"><details class="menu" data-menu>
@@ -17,7 +18,9 @@
 {%- if archived %}
 <form method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML"><input type="hidden" name="action" value="restore"><button>{{ tr.msg("responses-restore") }}</button></form>
 {%- else %}
+{%- if !to_review %}
 <form method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML"><input type="hidden" name="action" value="verify"><button>{{ tr.msg("responses-verify") }}</button></form>
+{%- endif %}
 <form method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML"><input type="hidden" name="action" value="archive"><button>{{ tr.msg("responses-archive") }}</button></form>
 {%- endif %}
 </div>
@@ -45,6 +48,12 @@
 <h2 id="lang-{{ b.code }}" class="visually-hidden">{{ b.name }}</h2>
 {%- if let Some(key) = alert %}
 <p role="alert" class="form-error" tabindex="-1" autofocus>{{ tr.msg(key) }}</p>
+{%- endif %}
+{%- if to_review %}
+<p id="to-review-help">{{ tr.msg("responses-to-review-help") }}</p>
+{%- if can_manage %}
+<form method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML"><input type="hidden" name="action" value="restore"><p><button class="btn" aria-describedby="to-review-help">{{ tr.msg("responses-put-in-service") }}</button></p></form>
+{%- endif %}
 {%- endif %}
 {%- if let Some(text) = lost %}
 <p class="hint">{{ tr.msg("responses-lost") }}</p>

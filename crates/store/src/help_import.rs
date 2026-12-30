@@ -51,6 +51,8 @@ pub enum Outcome {
         more: bool,
     },
     AlreadyThere,
+    /// Texte déjà là, laissé tel quel ; autant d'anciennes adresses ajoutées.
+    OldPaths(u64),
     /// Texte repris, mais son lien vers cet article ne mène pas à la page voulue.
     LostLink(String),
     Refused(Refusal),
@@ -107,10 +109,13 @@ impl fmt::Display for Report {
                 Outcome::LostLink(to) => {
                     writeln!(f, "à revoir : {about} : lien vers l'article « {to} », pas repris à cette adresse")?;
                 }
+                Outcome::OldPaths(added) => {
+                    writeln!(f, "déjà là : {about} : {added} ancienne(s) adresse(s) ajoutée(s)")?
+                }
                 Outcome::AlreadyThere => {}
             }
         }
-        let there = self.count(|o| matches!(o, Outcome::AlreadyThere));
+        let there = self.count(|o| matches!(o, Outcome::AlreadyThere | Outcome::OldPaths(_)));
         write!(f, "{} repris, {there} déjà là, {} refusé(s)", self.imported(), self.refused())
     }
 }
@@ -244,7 +249,8 @@ async fn articles<F: Fn(&ImportKey) -> Option<Vec<u8>>>(
         for (at, text) in article.texts.iter().enumerate() {
             let about = about(&article.key, text.locale);
             if known.is_some_and(|(_, langs)| langs.iter().any(|lang| lang == text.locale.as_str())) {
-                report.say(about, Outcome::AlreadyThere);
+                let outcome = import.old_paths(conn, &article.key, text).await?;
+                report.say(about, outcome);
                 continue;
             }
             let place = match (original, collections.get(article.collection.as_str())) {
@@ -257,7 +263,7 @@ async fn articles<F: Fn(&ImportKey) -> Option<Vec<u8>>>(
             let done = match (place, &text.content) {
                 (Err(why), _) => Err(why),
                 (_, Err(fault)) => Err((*fault).into()),
-                (Ok(place), Ok(content)) => import.text(conn, (&article.key, place), text.locale, content).await?,
+                (Ok(place), Ok(content)) => import.text(conn, (&article.key, place), text, content).await?,
             };
             let outcome = done.map_or_else(Outcome::Refused, |(id, outcome)| {
                 original.get_or_insert(id);
@@ -335,14 +341,42 @@ async fn collections(
 type Done = Result<(ArticleId, Outcome), Refusal>;
 
 impl<F: Fn(&ImportKey) -> Option<Vec<u8>>> Import<'_, F> {
+    /// Les anciennes adresses d'un texte déjà repris, que le fichier n'avait pas encore.
+    async fn old_paths(
+        &self,
+        conn: &mut PgConnection,
+        key: &ImportKey,
+        read: &kb::help_import::Text,
+    ) -> Result<Outcome, ArticlesError> {
+        if read.old_paths.is_empty() {
+            return Ok(Outcome::AlreadyThere);
+        }
+        let mut tx = conn.begin().await?;
+        still_allowed(&mut tx, self.cap.agent(), Right::EditHelpCenter, self.now).await?;
+        let id: String = sqlx::query_scalar("SELECT id::text FROM articles WHERE import_key = $1 AND locale = $2")
+            .bind(key.as_str())
+            .bind(read.locale.as_str())
+            .fetch_one(&mut *tx)
+            .await?;
+        match articles::add_old_paths(&mut tx, ArticleId::parse(&id)?, &read.old_paths).await {
+            Ok(0) => Ok(Outcome::AlreadyThere),
+            Ok(added) => {
+                tx.commit().await?;
+                Ok(Outcome::OldPaths(added))
+            }
+            Err(error) => own(error).map(Outcome::Refused),
+        }
+    }
+
     /// Une langue d'un article, avec ses images, dans une transaction.
     async fn text(
         &mut self,
         conn: &mut PgConnection,
         (key, place): (&ImportKey, Place),
-        locale: Locale,
+        read: &kb::help_import::Text,
         (slug, text): &(ArticleSlug, ArticleText),
     ) -> Result<Done, ArticlesError> {
+        let locale = read.locale;
         let links = match self.links(locale, &text.body) {
             Ok(links) => links,
             Err(why) => return Ok(Err(why)),
@@ -391,6 +425,9 @@ impl<F: Fn(&ImportKey) -> Option<Vec<u8>>> Import<'_, F> {
             Ok(id) => id,
             Err(error) => return own(error).map(Err),
         };
+        if let Err(error) = articles::add_old_paths(&mut tx, id, &read.old_paths).await {
+            return own(error).map(Err);
+        }
         tx.commit().await?;
         self.images.extend(added);
         self.written.extend(written);

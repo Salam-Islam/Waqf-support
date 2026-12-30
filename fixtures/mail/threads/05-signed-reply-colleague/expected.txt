@@ -1,3 +1,0 @@
-# Réponse d'un collègue à l'adresse signée : rattachée, marquée sender_mismatch.
-1.eml A
-2.eml A mismatch

@@ -224,6 +224,26 @@ mutants-diff BASE="origin/main" *ARGS="":
         *) echo "mutants : échec (code $status), voir target/mutants.out" >&2; exit "$status" ;;
     esac
 
+# Mutation de tout un code, pas seulement d'un diff (P2-T2b, `mutation.yml` chaque semaine) : part des mutants détectés, comparée
+# au seuil MIN en pour cent (TESTING §2). Un délai dépassé compte comme détecté ; un mutant qui ne compile pas ne compte pas. Les
+# survivants sont affichés même au-dessus du seuil. ARGS : ce qu'on mute (`-p domain`, `-f <fichier>`), `--shard`, `--in-place`.
+mutants-score MIN *ARGS="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p target
+    rm -rf target/mutants.out
+    status=0
+    cargo mutants --test-tool nextest {{mutants_exclusions}} --no-shuffle --output target {{ARGS}} || status=$?
+    # 0 : tous détectés ; 2 : des survivants ; 3 : des délais dépassés. Tout autre code (essais rouges sans mutant, erreur) est un échec.
+    case "$status" in 0 | 2 | 3) ;; *) echo "mutants : échec (code $status)" >&2; exit "$status" ;; esac
+    out=target/mutants.out
+    killed="$(cat "$out/caught.txt" "$out/timeout.txt" | wc -l)"
+    missed="$(wc -l < "$out/missed.txt")"
+    if [ "$killed" -eq 0 ]; then echo "mutants : aucun mutant détecté, rien n'est prouvé" >&2; exit 1; fi
+    if [ "$missed" -gt 0 ]; then echo "Survivants :"; cat "$out/missed.txt"; fi
+    echo "mutants : $killed détectés, $missed survivants, soit $((100 * killed / (killed + missed))) % (seuil {{MIN}} %) ; dont $(wc -l < "$out/timeout.txt") par délai dépassé"
+    [ $((100 * killed)) -ge $(({{MIN}} * (killed + missed))) ] || { echo "mutants : sous le seuil" >&2; exit 2; }
+
 # Rejoue exactement le scénario de simulation d'une graine (P2-T1b, VERIFICATION §4) ; échoue si un invariant est violé.
 sim SEED="1":
     cargo run -q -p sim --example sim -- {{SEED}}

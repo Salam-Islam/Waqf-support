@@ -1,0 +1,40 @@
+{
+  "format": 1,
+  "responses": [
+    {
+      "id": "m-1",
+      "scope": "public",
+      "origin": "fr",
+      "texts": [
+        {
+          "lang": "en",
+          "title": "Screen stays black",
+          "body": "Unplug the screen, wait **ten seconds**, then plug it back in."
+        },
+        {
+          "lang": "fr",
+          "title": "Écran noir",
+          "body": "Débranchez l'écran, attendez **dix secondes**, puis rebranchez-le.",
+          "email": "Bonjour {{contact.prenom}},\n\nDébranchez l'écran, attendez dix secondes, puis rebranchez-le."
+        },
+        {
+          "lang": "ar",
+          "title": "Écran noir",
+          "body": "افصل الشاشة، وانتظر عشر ثوانٍ، ثم أعد وصلها."
+        }
+      ]
+    },
+    {
+      "id": "m-2",
+      "scope": "agents",
+      "origin": "en",
+      "texts": [
+        {
+          "lang": "en",
+          "title": "Ask for a photo",
+          "body": "Could you send us a photo of the screen?"
+        }
+      ]
+    }
+  ]
+}

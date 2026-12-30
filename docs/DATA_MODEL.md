@@ -4,7 +4,7 @@
 > - **Existe** : créée par une migration de `crates/store/migrations/` au 9 déc. 2026 (numéro indiqué). Les migrations font foi sur les colonnes : en cas d'écart, c'est la migration qui a raison.
 > - **Prévu** : aucune migration ne la crée ; la tâche de `docs/PLAN.md` qui la livre est indiquée, par ex. « Prévu (P4-T1) ».
 >
-> Tables **Prévues** (2) : `redirects`, `ai_feedback`. L'avis des visiteurs sur un article, un temps prévu sous le nom `kb_feedback`, **Existe** : `article_feedback`. Table **existante mais jamais lue ni écrite par le code** : `settings`
+> Tables **Prévues** (1) : `ai_feedback`. L'avis des visiteurs sur un article, un temps prévu sous le nom `kb_feedback`, **Existe** : `article_feedback`. Table **existante mais jamais lue ni écrite par le code** : `settings`
 > (créée par 0001 en avance).
 > L'extension `pg_trgm` **Existe** (migration 0065, P2-T5b, créée par `migrator`, extension de confiance) ; `unaccent` n'est plus prévue (la fonction `search_normalize`, migration 0062, **Existe** et retire les accents ; ADR 0023). Extensions créées : `citext` et `pg_trgm`. Le type `kb_status` **Existe** (0096). Le type `kb_authority` **Existe** (0099). Le type `bulletin_status` **Existe** (0127). Dans la liste d'effacement RGPD, les lignes sur des tables **Prévues** sont donc aussi **Prévues**.
 
@@ -615,6 +615,8 @@ CREATE TABLE responses (
   owner_id     uuid NOT NULL REFERENCES agents(id), -- responsable (transférable)
   verified_at  timestamptz NOT NULL,                -- dernière vérification
   archived_at  timestamptz,                         -- archivée, jamais supprimée
+  import_key   text UNIQUE,                         -- identifiant dans l'ancien outil (0176, P4-T3c), fixe : relancer l'import ne crée aucun doublon
+  to_review    boolean NOT NULL DEFAULT false,      -- reprise, pas encore relue (0176) : lue avec archived_at, qui la tient hors service partout
   created_at   timestamptz NOT NULL,
   source_lang  text NOT NULL DEFAULT 'fr',          -- langue de l'original (migration 0053, ADR 0022), 2 ou 3 lettres
   -- Actions de la macro (migration 0039, P1-T12e), exécutées à l'envoi de la réponse insérée, hors révisions :
@@ -653,7 +655,7 @@ CREATE TABLE response_revisions (
   FOREIGN KEY (response_id, origin_lang, origin_revision) REFERENCES response_revisions (response_id, lang, revision)
 );
 -- [DB] app_rw : SELECT, INSERT sur les deux tables ; UPDATE de title, scope, official, owner_id, verified_at, archived_at,
--- action_tags, action_assign, action_status, source_lang (0056) sur responses. app_ro : SELECT de id, title, archived_at seulement (0136, chiffres F-REPORT-3.2).
+-- action_tags, action_assign, action_status, source_lang (0056), to_review (0176) sur responses. app_ro : SELECT de id, title, archived_at seulement (0136, chiffres F-REPORT-3.2).
 
 -- État : Existe (migration 0038, P1-T12f). Un brouillon par agent et par demande ; quand la réponse part en file (même
 -- transaction), le texte est effacé et la ligne garde la version écrite (`body` NULL) : un enregistrement plus ancien
@@ -984,8 +986,9 @@ CREATE INDEX ON outbound_emails (message_id);
 -- que rien ne cite (ni article, ni version, changement en attente ou geste annulable du bot) est effacée 30 jours après son envoi
 -- (`purge_unused`). Aucune donnée d'un contact : l'effacement ne les touche pas.
 
--- État : Prévu (P4-T3). Aucune migration ne la crée.
-CREATE TABLE redirects (from_path text PRIMARY KEY, to_path text NOT NULL);
+-- État : Existe (P4-T3b, migration 0177). Adresses des articles dans un ancien outil, décodées, sans `/` final (`domain::old_path`). La cible
+-- est l'article : la redirection suit sa page, et n'existe que s'il est en ligne. app_rw : SELECT et INSERT seulement (écrites par l'import).
+CREATE TABLE redirects (from_path text PRIMARY KEY, article_id uuid NOT NULL REFERENCES articles(id));
 
 -- État : Existe (P4-T4a, migration 0127 : types, droits et CHECK dans le fichier). Produits et versions : avec P2-T33.
 CREATE TYPE bulletin_status AS ENUM ('investigating','identified','monitoring','resolved');
