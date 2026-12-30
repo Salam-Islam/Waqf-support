@@ -65,7 +65,7 @@ pub(crate) struct Section {
     pub(crate) limits: (u32, u32, u32),
 }
 
-async fn stored(state: &AppState) -> Result<StoredRules, BotStoreError> {
+pub(crate) async fn stored(state: &AppState) -> Result<StoredRules, BotStoreError> {
     bot_rules::stored(&mut *state.pool.acquire().await?, state.bot_second).await
 }
 
