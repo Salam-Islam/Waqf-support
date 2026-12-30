@@ -462,7 +462,7 @@ CREATE TABLE conversations (
   attributes       jsonb NOT NULL DEFAULT '{}',    -- plateforme, versions… (schéma validé dans domain)
   bot_path         text[] NOT NULL DEFAULT '{}',   -- jamais écrit, remplacé par les deux suivantes ; à retirer une version plus tard
   bot_version      bigint REFERENCES bot_versions(number), -- 0141 : version du bot suivie avant d'écrire, déclarée par le visiteur
-  bot_from         text,                          -- 0141 : dernier bloc, « parcours.bloc.appel.sorte » ; les deux ou aucune, jamais modifiées
+  bot_from         text,                          -- 0141 : dernier bloc, « parcours.bloc.appel.sorte » ; les deux ou aucune, jamais modifiées ; lue aussi par `bot_stats::handed` (P6-T8)
   bot_answers_lost boolean NOT NULL DEFAULT false, -- 0142 : une réponse au bot au moins n'a pas pu être lue ; écrite à la création seulement
   first_response_due_at timestamptz,            -- non remplie : échéances SLA calculées à la lecture (P2-T4c1), règle écrite une
                                                 --   seule fois : fonction conversation_sla(objectifs, instant), STABLE, search_path
@@ -750,6 +750,8 @@ CREATE TABLE team_settings (
 -- deux groupes. Un groupe est entier ou NULL (jamais enregistré : les valeurs de la configuration du serveur valent).
 -- Bornes en CHECK, les mêmes que `domain::service_settings`. Chaque valeur changée laisse une ligne d'audit `settings.changed`
 -- (nom du réglage, ancienne et nouvelle valeur ; protections du bot : `waits`, ou `cancelled` pour une annulation). app_rw : SELECT, UPDATE de tout sauf `singleton`. app_ro : aucun droit.
+-- Fichier des réglages (P2-T42b, `kb::settings_file`) : JSON, `kind` = `waqf-settings`, `format` = 1, 32 Kio au plus. Une colonne
+-- neuve va dans ce fichier (`domain::settings_copy`) ou dans la liste du test `ac_p2_t42_settings_file_every_column_placed`.
 CREATE TABLE service_settings (
   singleton          boolean PRIMARY KEY DEFAULT true CHECK (singleton),
   everyday_version   bigint NOT NULL DEFAULT 0,      -- refuse l'enregistrement d'une page périmée

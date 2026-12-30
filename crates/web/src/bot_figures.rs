@@ -494,7 +494,7 @@ async fn find(state: &AppState, principal: &Principal, sees: &CanSeeBot, weeks: 
     Ok((period, shown, read))
 }
 
-fn asked_weeks(query: Option<&str>) -> Option<u8> {
+pub(crate) fn asked_weeks(query: Option<&str>) -> Option<u8> {
     let weeks = parameter(query, "weeks")?.parse().ok()?;
     limits::REPORT_PERIODS.contains(&weeks).then_some(weeks)
 }

@@ -68,6 +68,7 @@ pub mod routing;
 pub mod script;
 pub mod search;
 pub mod service_settings;
+pub mod settings_copy;
 pub mod signature;
 pub mod sla;
 pub mod source;

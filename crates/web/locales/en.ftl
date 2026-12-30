@@ -3148,3 +3148,25 @@ start-left = { $v ->
     [one] { $v } step left
    *[other] { $v } steps left
 }
+
+# Topics the bot does not cover (/bot/uncovered, P6-T8)
+uncovered-title = Topics the bot does not cover
+uncovered-intro = Requests the bot could have avoided, grouped by the screen they came from.
+uncovered-none = Nothing to report: no request received points to a missing topic. A bot import, once online, restarts this page from zero.
+uncovered-count = { $v ->
+    [one] { $v } request.
+   *[other] { $v } requests.
+}
+uncovered-way = Shortest path:
+uncovered-unknown = “I don’t know”: no choice on this screen was right.
+uncovered-unknown-do = To do: if the same topic keeps coming up in these messages, add a choice and an answer for it.
+uncovered-team = The bot handed these requests to the team, with no answer and no tag.
+uncovered-team-do = To do: place an answer before this block. If the team should handle this topic itself, place “File the request” with a tag before it: the next requests will no longer count here.
+uncovered-answer = The visitor wrote right after reading this answer.
+uncovered-answer-do = To do: complete this answer with what these messages still ask.
+uncovered-answer-open = Open the answer
+uncovered-more = Other screens concerned, not shown: { $v }
+uncovered-apart = What does not count as a missing topic
+uncovered-asked = Requests from people who preferred to write to the team: { $v }
+uncovered-reserved = Requests the bot filed, then handed to the team: { $v }
+uncovered-gone = Requests from a screen the bot no longer has: { $v }

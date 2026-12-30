@@ -66,6 +66,9 @@
 {%- endfor %}
 </ol>
 {%- endif %}
+{%- if follows %}
+<p><a href="/bot/uncovered?weeks={{ weeks }}">{{ tr.msg("uncovered-title") }}</a></p>
+{%- endif %}
 </section>
 {%- if t.path %}
 <section>
