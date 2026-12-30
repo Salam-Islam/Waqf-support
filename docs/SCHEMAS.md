@@ -154,7 +154,7 @@ flowchart TD
 
 Sources : `crates/app/src/main.rs` (lancement, contrôlé par le test), `crates/jobs/src/`, `crates/domain/src/limits.rs`, `docs/OPERATIONS.md` §4.
 
-Le conteneur `app` est **un seul processus** : le serveur web et vingt et une tâches de fond, chacune surveillée. Il n'y a pas de service
+Le conteneur `app` est **un seul processus** : le serveur web et vingt-trois tâches de fond, chacune surveillée. Il n'y a pas de service
 « worker » séparé : à l'échelle visée (quelques milliers de demandes par mois), un second service coûterait plus qu'il ne rapporte.
 
 <!-- schema: tasks -->
@@ -162,7 +162,7 @@ Le conteneur `app` est **un seul processus** : le serveur web et vingt et une t�
 flowchart TB
   subgraph proc["Processus app"]
     web["Serveur web<br/>pages et sondes"]
-    subgraph tasks["Vingt et une tâches de fond, surveillées et relancées"]
+    subgraph tasks["Vingt-trois tâches de fond, surveillées et relancées"]
       direction LR
       subgraph watch["Échéances et contrôles"]
         direction TB
@@ -193,6 +193,7 @@ flowchart TB
         purge_pieces_jointes["purge_pieces_jointes"]
         effacement["effacement"]
         retention["retention"]
+        anonymisation["anonymisation"]
         controle_file["controle_file"]
       end
     end
@@ -213,6 +214,7 @@ flowchart TB
 | `purge_pieces_jointes` | avec `traitement` | supprime le contenu des pièces jointes après la durée réglée (90 jours après la réception, sans réglage ; P2-T40b) ; la ligne reste. Efface aussi les images du centre d'aide que rien ne cite, 30 jours après leur envoi |
 | `effacement` | avec `traitement` | copie chaque contact effacé dans la liste hors base `<blob_dir>/erasures.list`, efface de nouveau ceux de la liste qu'une restauration a ramenés, purge les bruts dont l'empreinte est effacée, supprime du stockage les contenus effacés qui ne servent plus (P2-T8b) ; `releve` et `traitement` attendent son premier passage |
 | `retention` | avec `traitement` ; ne fait rien sans durée réglée, dans l'application (`service_settings`) ou par `[retention]` | chaque heure, relit les réglages, puis compte (`mode = "count"`) ou marque (`"delete"`) les bruts et les fichiers envoyés dont la durée est passée ; `effacement` supprime leurs contenus (P2-T8b4) |
+| `anonymisation` | avec `traitement`, après le premier passage d'`effacement` ; ne fait rien tant que l'option est décochée (`anonymise_months`) | chaque heure, par lots de 20, efface chaque personne dont toutes les demandes sont finies depuis la durée réglée ; ses demandes restent, vides (P2-T8b5) ; `effacement` supprime les fichiers |
 | `controle_file` | avec `traitement` | au démarrage puis une fois par jour, compare la file `inbound_queue` au registre et remet en file un email stocké depuis plus d'une heure qu'elle aurait perdu (ligne `ERROR`) |
 | `purge_brouillons` | toujours, avec `reveil` | oublie les brouillons de réponse non enregistrés depuis 30 jours, et ceux de l'IA (texte 30 jours, trace 12 mois) |
 | `purge_acces` | toujours, avec `reveil` | oublie les sessions finies (sauf la dernière de chaque compte) et les invitations expirées depuis 30 jours ; l'email d'une entrée de liste 24 mois après l'envoi, une entrée faite ou écartée 36 mois après (P5-T16a) ; un signalement du bot un an après la suite donnée (P5-T5d) ; un avis sur un article après 180 jours ; ces durées se règlent (P2-T40b) et sont relues à chaque passage, sans quoi rien n'est effacé ; un compteur du bot après 757 jours (P5-T8a) |
@@ -907,6 +909,7 @@ erDiagram
     int bot_report_days
     int article_feedback_days
     int mailbox_archive_months
+    int anonymise_months
     int bot_review_days
     bigint reminders_version
     int sla_soon_hours
@@ -1382,7 +1385,7 @@ Présent, avec ses limites :
 - **Notes internes** : écrites depuis la page d'une demande (`web::note`, `store::note`, P1-T10a), jamais envoyées (aucune ligne d'outbox ; la base refuse `delivery` autre que `none`) ; les mentions `@` (P1-T10b) et la vue « Mentions » avec ses mentions non lues (P1-T10c1, `store::note::mark_seen` à l'ouverture de la demande) existent ; l'annonce par email d'une mention ou d'une assignation (`notify_agent`, P1-T10c2) aussi.
 - **Recherche** : la page « Demandes » (`store::search`, P1-T21e1) cherche des mots normalisés (arabe sans tashkil ni tatweel, formes d'alif, de ya et de ta marbuta réunies, latin sans accents : `domain::search::normalize` et la fonction SQL `search_normalize`, P2-T5a) comme une suite dans la forme stockée à l'écriture (colonnes générées `*_search`), avec les filtres `tag:`, `lang:` et `from:`, bornée par la période et 200 résultats ; la liste se filtre par vue, étiquette, priorité, agent, ancienneté, réponse attendue, langue, canal, produit et thème. Depuis P2-T5b, la suite est cherchée par `LIKE '%…%'` (motif échappé, même sens) que servent les index GIN de `pg_trgm` (migration 0065, ADR 0023) ; il n'y a ni lemmatisation par langue ni tolérance aux fautes de frappe. Ses gestes en lot (`/search/bulk`, P1-T21e2) passent par le même chemin que le tri d'une demande (`decide`, `PgRepo::commit`), une demande à la fois.
 - **Effacement d'un contact (RGPD)** : `store::erasure::erase` (capacité `CanErasePerson`, D3, et ré-authentification « clé » consommée dans la transaction) traite toute la liste d'effacement de DATA_MODEL dans une transaction (fonction SQL `erase_contact`, migration 0091), avec la ligne d'audit `contact.erased` ; la tâche `effacement` tient la liste hors base, la rejoue après une restauration et supprime les fichiers. La page `/c/{numéro}/erase` (`web::erase_person`, P2-T8b2) l'appelle depuis une demande.
-- **Durées de conservation** (P2-T8b4) : le brut des emails et les fichiers envoyés ont leur réglage, éteint par défaut : `service_settings` (P2-T8a, `store::service_settings`), sinon `[retention]` ; l'anonymisation des vieilles conversations (P2-T8b5) n'existe pas.
+- **Durées de conservation** (P2-T8b4) : le brut des emails et les fichiers envoyés ont leur réglage, éteint par défaut : `service_settings` (P2-T8a, `store::service_settings`), sinon `[retention]` ; l'anonymisation des vieilles demandes (P2-T8b5, tâche `anonymisation`) est une option décochée au départ.
 - **Lecture du journal d'audit** (P2-T24) : `/admin/audit` (capacité `CanReadAudit`, D18), `store::audit_read` au rôle `app_ro`. Lecture seule, sans export.
 - **Export d'un contact (RGPD)** : `store::contact_export` (capacité `CanExportPerson`), `export.json` et fichiers numérotés, audit `contact.exported` (format : DATA_MODEL). Deux voies : la commande du serveur `app contact-export`, dans un dossier neuf ; la page `/c/{numéro}/export` (D3 et ré-authentification « clé » pour cette personne, consommée avec l'audit), dans une archive `.zip` faite en mémoire (`store::zip`), bornée plus bas, une à la fois.
 - **Export complet de portabilité** (P2-T13a, b, d) : `/admin/export` (`web::admin_export`, D21 et ré-authentification « clé » pour ce geste) note la demande (`store::full_copies`, table `full_exports`), prévient les administrateurs et propriétaires, et la passe par la mémoire à la tâche `copie_complete` (`jobs::full_export`). `store::full_export` écrit les tables, les contenus gardés, le journal d'audit signé et le manifeste dans `<blob_dir>/exports/<id>`, avec l'audit `data.exported` ; place libre et taille bornées. Rien ne passe par le navigateur.

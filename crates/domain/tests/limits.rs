@@ -188,6 +188,10 @@ fn ac_p2_t10_reconcile_limits() {
     assert_eq!(limits::MAILBOX_ARCHIVE_PERIOD, std::time::Duration::from_hours(1));
     assert_eq!((limits::MAILBOX_ARCHIVE_BATCH, limits::MAILBOX_ARCHIVE_PASS_MAX), (100, 2_000));
     assert_eq!(limits::MAILBOX_ARCHIVE_MIN_MONTHS, 3);
+    assert_eq!(
+        (limits::ANONYMISE_MIN_MONTHS, limits::ANONYMISE_USUAL_MONTHS, limits::ANONYMISE_BATCH_MAX),
+        (6, 24, 20)
+    );
     assert_eq!(limits::MAILBOX_ARCHIVE_BUDGET, std::time::Duration::from_mins(20));
     assert_eq!(limits::RECONCILE_OVERDUE, std::time::Duration::from_hours(26));
     assert!(limits::RECONCILE_OVERDUE > limits::RECONCILE_PERIOD, "le retard laisse passer une période");

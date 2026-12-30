@@ -1062,6 +1062,13 @@ async fn process(
     };
     // Durées de conservation (P2-T8b4) : ici, car la tâche `effacement` supprime les fichiers qu'elle met en file.
     let mut retention_pause = pause.named("retention");
+    // Vieilles demandes rendues anonymes (P2-T8b5), si l'option est cochée : après le rejeu des effacements, et sur des réglages lus.
+    let mut age_pause = pause.named("anonymisation");
+    let anonymising = async {
+        if known(&erasure, &live, &pool, &mut age_pause).await {
+            jobs::anonymise::run(&pool, &live, &web::SystemClock, &mut age_pause).await;
+        }
+    };
     let flood = jobs::ack::FloodAlert::default();
     let settings = || {
         let acks = if live.outgoing().acks() { AutoAcks::On } else { AutoAcks::Off };
@@ -1082,6 +1089,7 @@ async fn process(
         rendering,
         scanning,
         jobs::retention::run(&pool, &live, &web::SystemClock, &mut retention_pause),
+        anonymising,
     );
     Exit::Stopped
 }
