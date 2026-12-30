@@ -982,6 +982,7 @@ async fn ac_p5_t17_loosening_confirmed_then_cancelled() -> R<()> {
     let html = confirm("24", "always").await?.1;
     assert!(html.contains("<td>24 heures</td><td>24 heures</td><td>pas de changement</td>"), "{html}");
     assert!(!html.contains("commencera") && !html.contains("Une personne qui publie seule"), "{html}");
+    assert!(!html.contains("Ce délai vaut aussi pour votre compte"), "même délai, rien à redire : {html}");
     assert!(html.contains("Il faudra toujours deux personnes"), "{html}");
     let stored = async || {
         Ok::<(i64, Option<i32>), Box<dyn Error>>(
