@@ -371,7 +371,7 @@ test("ac_p2_t42_first_setup_e2e", async ({ page, context }, info) => {
 
   // Fenêtre basse ou téléphone : l'entrée du guide laisse sa place ; là où elle se montre, la navigation tient.
   const entry = page.locator("#mise-en-route");
-  for (const [width, height, shown] of [[910, 433, false], [910, 640, false], [910, 641, true], [390, 800, false]] as const) {
+  for (const [width, height, shown] of [[910, 608, false], [910, 609, true], [910, 784, true], [910, 785, true], [390, 800, false]] as const) {
     await page.setViewportSize({ width, height });
     await expect(entry, `${width} x ${height}`).toBeVisible({ visible: shown });
     const tall = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);

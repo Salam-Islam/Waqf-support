@@ -23,7 +23,7 @@
 {%- endif %}
 <div class="rail-pied">
 {%- if let Some(left) = nav.setup %}
-<nav aria-label='{{ tr.msg("start-title") }}'><a id="mise-en-route" class="rail-lien" href="/admin/start"{% if nav.here == "/admin/start" %} aria-current="page"{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#check"/></svg>{{ tr.msg("start-title") }}{% if *left > 0 %} <span class="count">{{ left }}</span>{% endif %}</a></nav>
+<nav class="rail-guide" aria-label='{{ tr.msg("start-title") }}'><a id="mise-en-route" class="rail-lien" href="/admin/start"{% if nav.here == "/admin/start" %} aria-current="page"{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#check"/></svg>{{ tr.msg("start-title") }}{% if *left > 0 %} <span class="count">{{ left }}</span>{% endif %}</a></nav>
 {%- endif %}
 {%- if nav.settings %}
 <nav aria-label='{{ tr.msg("rail-settings") }}'><a id="reglages" class="rail-lien" href="/admin"{% if let Some(here) = nav.in_settings() %} aria-current="{{ here }}"{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#settings"/></svg>{{ tr.msg("rail-settings") }}</a></nav>
