@@ -8,6 +8,7 @@ use axum::extract::{RawQuery, State};
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use domain::accent::Accent;
 use domain::authz::{Principal, can_change_sensitive_settings, can_change_settings};
 use domain::inbox::neutralize_bidi;
 use domain::languages::Languages;
@@ -89,6 +90,7 @@ struct Page<'a> {
 fn label(name: &str) -> String {
     let key = match name {
         "tool_name" => "tool-name",
+        "accent" => "org-accent",
         "languages" => "org-languages",
         "time_zone" => "org-zone",
         "routing" => "settings-routing",
@@ -150,6 +152,7 @@ fn values(tr: &i18n::Tr<'_>, copy: &SettingsCopy) -> Vec<(&'static str, String)>
     let [offered, default] = languages(&copy.languages);
     let mut all = vec![
         ("tool_name", copy.tool.chosen().unwrap_or_default().to_owned()),
+        ("accent", copy.accent.map(Accent::hex).unwrap_or_default()),
         ("languages", offered),
         ("language-default", default),
         ("time_zone", copy.zone.spoken()),

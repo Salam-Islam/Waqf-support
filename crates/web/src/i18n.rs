@@ -11,6 +11,8 @@ use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
 use store::service_settings::Live;
 use unic_langid::LanguageIdentifier;
 
+use crate::assets::AccentSheet;
+
 /// Langues livrées, celles de `domain::languages::SHIPPED`.
 const CATALOGS: [(&str, &str); 3] = [
     ("fr", include_str!("../locales/fr.ftl")),
@@ -134,6 +136,11 @@ impl Tr<'_> {
     /// Le nom donné à l'outil par l'organisation (P2-T35a), sinon celui d'origine dans la langue de la page.
     pub(crate) fn app_name(&self) -> String {
         self.1.tool().chosen().map_or_else(|| self.msg("app-name"), str::to_owned)
+    }
+
+    /// La feuille de la couleur choisie par l'organisation (P2-T35b), à charger après celle de la page ; `None` : couleur d'origine.
+    pub(crate) fn accent(&self) -> Option<AccentSheet> {
+        self.1.accent().map(AccentSheet::new)
     }
 
     /// Texte du message `id` ; l'identifiant lui-même s'il manque (visible en test, jamais une panique).

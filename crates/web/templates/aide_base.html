@@ -12,6 +12,9 @@
 {%- block head %}{% endblock %}
 <link rel="stylesheet" href="/static/{{ assets::FONT_STYLESHEET.name }}" integrity="{{ assets::FONT_STYLESHEET.integrity }}">
 <link rel="stylesheet" href="/static/{{ assets::HELP_STYLESHEET.name }}" integrity="{{ assets::HELP_STYLESHEET.integrity }}">
+{%- if let Some(sheet) = tr.accent() %}
+<link rel="stylesheet" href="/static/{{ sheet.name }}" integrity="{{ sheet.integrity }}">
+{%- endif %}
 </head>
 <body>
 <a class="saut" href="#main" lang="{{ tr.lang() }}" dir="{{ tr.dir() }}">{{ tr.msg("skip-to-content") }}</a>

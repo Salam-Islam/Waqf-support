@@ -1,5 +1,6 @@
 //! P2-T42b : le fichier des réglages, écrit puis relu. Données inventées, domaines `example.*`.
 
+use domain::accent::Accent;
 use domain::bot::review::ReviewEvery;
 use domain::languages::Languages;
 use domain::limits;
@@ -23,6 +24,7 @@ const LASTING: [u32; 10] = [0, 90, 365, 90, 24, 36, 366, 180, 24, 0];
 fn plain() -> R<SettingsCopy> {
     Ok(SettingsCopy {
         tool: ToolName::default(),
+        accent: None,
         languages: Languages::default(),
         zone: TimeZone::default(),
         organisation: None,
@@ -50,6 +52,7 @@ fn full() -> R<SettingsCopy> {
     };
     Ok(SettingsCopy {
         tool: ToolName::parse("Aide « Exemple »")?,
+        accent: Some(Accent::parse("#7a1f5c")?),
         languages: Languages::new(&["ar", "en"], "ar")?,
         zone: TimeZone::parse("Europe/Paris")?,
         organisation: Organisation::parse(&typed).map_err(|(_, error)| error)?,
@@ -113,6 +116,8 @@ fn ac_p2_t42_settings_file_refused_value_named() -> R {
     };
     for (part, name) in [
         (json!({"tool_name": "x".repeat(200)}), "tool_name"),
+        (json!({"accent": "bleu"}), "accent"),
+        (json!({"accent": "#ffd400"}), "accent"),
         (json!({"languages": {"offered": ["fr"], "default": "ar"}}), "languages"),
         (json!({"time_zone": "a b"}), "time_zone"),
         (json!({"routing": "maybe"}), "routing"),

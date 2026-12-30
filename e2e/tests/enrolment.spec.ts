@@ -7401,6 +7401,58 @@ test("ac_p2_t34_organisation_page_e2e", async ({ browser }, info) => {
   }
 });
 
+test("ac_p2_t35_accent_page_e2e", async ({ browser }, info) => {
+  // P2-T35b (F-ADMIN-3) : une couleur trop claire est refusée et la plus proche proposée ; enregistrée, elle colore aussitôt
+  // l'outil et la page de connexion, sans défaut de contraste ; puis celle d'origine revient.
+  const saved = { fr: "Enregistrer la couleur", ar: "حفظ اللون" } as const;
+  for (const [language, colorScheme, width] of [["fr", "light", 1280], ["ar", "dark", 390]] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    const problems: string[] = [];
+    // Le refus (422) s'écrit de lui-même dans la console.
+    tab.on("console", (msg) => { if (["error", "warning"].includes(msg.type()) && !msg.text().includes("422")) problems.push(msg.text()); });
+    const action = (page: typeof tab) => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--action").trim().toLowerCase());
+    const sound = async (page: typeof tab, where: string) => {
+      const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${language} ${where} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "rien ne déborde").toBe(true);
+    };
+    await tab.goto("/admin/organisation");
+    const origin = await action(tab);
+    const colour = tab.locator('input[name="accent"]');
+    const save = tab.getByRole("button", { name: saved[language] });
+    await colour.fill("#ffe14d");
+    await save.press("Enter");
+    await expect(tab.locator("#couleur [role=alert]")).toBeVisible();
+    await expect(colour).toHaveAttribute("aria-invalid", "true");
+    const offered = await colour.inputValue();
+    expect(offered).not.toBe("#ffe14d");
+    expect(await action(tab)).toBe(origin);
+    await tab.locator("#couleur").screenshot({ path: info.outputPath(`p2-t35-refus-${language}-${width}.png`) });
+    for (const picked of [offered, "#0b6b4f"]) {
+      await colour.fill(picked);
+      await save.press("Enter");
+      await expect(tab.locator("#couleur p.fait")).toBeVisible();
+      await expect(tab.locator(`link[href="/static/waqf-couleur-${picked.slice(1)}.css"]`)).toHaveCount(1);
+      if (colorScheme === "light") expect(await action(tab)).toBe(picked);
+      else expect([origin, picked]).not.toContain(await action(tab));
+      await sound(tab, picked);
+    }
+    await tab.screenshot({ path: info.outputPath(`p2-t35-couleur-${language}-${width}.png`), fullPage: true });
+    const visitor = await browser.newContext({ baseURL: info.project.use.baseURL, colorScheme, viewport: { width, height: 800 } });
+    const login = await visitor.newPage();
+    await login.goto("/login");
+    expect(await action(login)).toBe(await action(tab));
+    await sound(login, "connexion");
+    await login.screenshot({ path: info.outputPath(`p2-t35-connexion-${language}-${width}.png`) });
+    await visitor.close();
+    await tab.locator('#couleur button[name="original"]').press("Enter");
+    await expect(tab.locator('#couleur button[name="original"]')).toHaveCount(0);
+    expect(await action(tab)).toBe(origin);
+    expect(problems).toEqual([]);
+    await context.close();
+  }
+});
+
 test("ac_p2_t35_tool_name_page_e2e", async ({ browser }, info) => {
   // P2-T35a (F-ADMIN-3) : le nom de l'outil changé au clavier, lu aussitôt dans le titre de l'onglet, puis par un visiteur ;
   // vidé, celui d'origine revient. Nom inventé.

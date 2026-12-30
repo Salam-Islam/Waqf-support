@@ -859,6 +859,10 @@ CREATE TABLE service_settings (
   -- Nom de l'outil (migration 0154, P2-T35a), avec sa propre version. NULL : « Waqf Support ». Journal : jamais le texte.
   tool_version       bigint NOT NULL DEFAULT 0,
   tool_name          organisation_line,              -- 40 caractères au plus ; le domaine refuse aussi les invisibles
+  -- Couleur de l'organisation (migration 0194, P2-T35b), avec sa propre version. NULL : celle d'origine. Le domaine refuse aussi une couleur
+  -- illisible ; lue ainsi en base, celle d'origine vaut. Journal : jamais la valeur.
+  accent_version     bigint NOT NULL DEFAULT 0,
+  accent             text,                           -- `#rrggbb`, en minuscules
   -- Ce que le public trouve (migrations 0155 et 0157, P2-T37a). Version 0 : jamais enregistré, la configuration du serveur vaut.
   -- Journal : `help_center` ou `contact_form`, état avant et après, et le nom de ce qui change (`mailbox`, `sites`, `disposable`), jamais un site ni un domaine.
   help_version       bigint NOT NULL DEFAULT 0,

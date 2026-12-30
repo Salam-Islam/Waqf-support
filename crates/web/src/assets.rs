@@ -5,6 +5,9 @@ use axum::extract::Path;
 use axum::http::header::{ACCESS_CONTROL_ALLOW_ORIGIN, CACHE_CONTROL, CONTENT_TYPE};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
+use data_encoding::BASE64;
+use domain::accent::{Accent, Shades};
+use sha2::{Digest, Sha384};
 
 pub(crate) struct Asset {
     pub(crate) name: &'static str,
@@ -131,7 +134,7 @@ pub(crate) const HOME_SCRIPT: Asset = Asset {
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-xWOSbL9iCBtfpAVH3OjViRM2W2HS0Ksd2LLEIZXUu/QOwJaYB6gW/vtkHr9CA8Td",
+    integrity: "sha384-6W8Gg8ILv2gflU6DZ8U1OjKvGwheyTnnRPweZi3cznR/WvasMWRz/W5sFWHgpold",
     body: include_bytes!("../static/waqf.css"),
 };
 
@@ -198,6 +201,48 @@ const APP_ICONS: [(&str, &[u8]); 2] = [
 /// Un fichier de police ne change jamais sous le même nom : le navigateur peut le garder un an.
 const FONT_CACHE: &str = "public, max-age=31536000, immutable";
 
+/// Nom de la feuille d'une couleur, entre ces deux textes : ses six chiffres.
+const ACCENT_NAME: (&str, &str) = ("waqf-couleur-", ".css");
+
+/// La couleur de l'organisation (P2-T35b) : une feuille de quatre jetons, chargée après celle de la page. Tout est dans son nom, sans
+/// lire la base ; son empreinte est calculée avec elle.
+pub(crate) struct AccentSheet {
+    /// `#rrggbb`.
+    pub(crate) colour: String,
+    pub(crate) name: String,
+    pub(crate) integrity: String,
+}
+
+impl AccentSheet {
+    pub(crate) fn new(accent: Accent) -> Self {
+        let colour = accent.hex();
+        let name = format!("{}{}{}", ACCENT_NAME.0, colour.trim_start_matches('#'), ACCENT_NAME.1);
+        let hash = Sha384::digest(accent_css(accent).as_bytes());
+        Self { colour, name, integrity: format!("sha384-{}", BASE64.encode(&hash)) }
+    }
+}
+
+fn accent_css(accent: Accent) -> String {
+    let tokens = |shades: Shades| {
+        format!(
+            ":root {{ --action: {}; --action-fort: {}; --action-fond: {}; --sur-action: {}; }}",
+            shades.action.hex(),
+            shades.strong.hex(),
+            shades.ground.hex(),
+            shades.on.hex()
+        )
+    };
+    let (light, dark) = (tokens(accent.light()), tokens(accent.dark()));
+    format!("{light}\n@media screen and (prefers-color-scheme: dark) {{ {dark} }}\n")
+}
+
+/// La couleur que nomme ce fichier, écrite comme l'outil l'écrit et lisible.
+fn named_accent(file: &str) -> Option<Accent> {
+    let digits = file.strip_prefix(ACCENT_NAME.0)?.strip_suffix(ACCENT_NAME.1)?;
+    let colour = format!("#{digits}");
+    Accent::parse(&colour).ok().filter(|accent| accent.hex() == colour)
+}
+
 /// `Access-Control-Allow-Origin: *` : ces fichiers sont publics et les mêmes pour tous ; l'aperçu du bot (P5-T5b), cadre isolé donc
 /// d'une autre origine, ne peut vérifier leur empreinte ni charger les polices qu'à cette condition.
 pub(crate) async fn serve(Path(file): Path<String>) -> Response {
@@ -212,6 +257,9 @@ fn file_of(file: &str) -> Response {
         .find(|sheet| sheet.name == file)
     {
         return ([(CONTENT_TYPE, "text/css; charset=utf-8")], sheet.body).into_response();
+    }
+    if let Some(accent) = named_accent(file) {
+        return ([(CONTENT_TYPE, "text/css; charset=utf-8")], accent_css(accent)).into_response();
     }
     if let Some((_, body)) = FONTS.iter().find(|(name, _)| *name == file) {
         return ([(CONTENT_TYPE, "font/woff2"), (CACHE_CONTROL, FONT_CACHE)], *body).into_response();

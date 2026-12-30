@@ -934,6 +934,10 @@ fn build(
             post(admin_organisation::save_name).layer(DefaultBodyLimit::max(limits::TOOL_NAME_FORM_MAX_BYTES)),
         )
         .route(
+            "/admin/organisation/accent",
+            post(admin_organisation::save_accent_colour).layer(DefaultBodyLimit::max(limits::TOOL_NAME_FORM_MAX_BYTES)),
+        )
+        .route(
             "/admin/organisation/languages",
             post(admin_organisation::save_spoken).layer(DefaultBodyLimit::max(limits::TOOL_NAME_FORM_MAX_BYTES)),
         )

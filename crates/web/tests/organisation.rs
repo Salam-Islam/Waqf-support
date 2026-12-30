@@ -74,7 +74,10 @@ async fn send(app: &Router, request: Request<Body>) -> R<(StatusCode, HeaderMap,
 }
 
 async fn get(app: &Router, path: &str, cookie: &str) -> R<(StatusCode, HeaderMap, String)> {
-    let request = Request::get(path).header("x-waqf-client-ip", "192.0.2.7").header(header::COOKIE, cookie);
+    let request = Request::get(path)
+        .header("x-waqf-client-ip", "192.0.2.7")
+        .header(header::COOKIE, cookie)
+        .header(header::ACCEPT, "text/html");
     send(app, request.body(Body::empty())?).await
 }
 
@@ -585,7 +588,10 @@ const LANGUAGES: &str = "/admin/organisation/languages";
 
 /// Une page lue avec ce cookie et cet `Accept-Language`.
 async fn read_in(app: &Router, path: &str, cookie: &str, browser: &str) -> R<(StatusCode, String)> {
-    let request = Request::get(path).header("x-waqf-client-ip", "192.0.2.7").header(header::COOKIE, cookie);
+    let request = Request::get(path)
+        .header("x-waqf-client-ip", "192.0.2.7")
+        .header(header::COOKIE, cookie)
+        .header(header::ACCEPT, "text/html");
     let (status, _, html) = send(app, request.header(header::ACCEPT_LANGUAGE, browser).body(Body::empty())?).await?;
     Ok((status, html))
 }
@@ -725,5 +731,168 @@ async fn ac_p2_t41_languages_saved_or_explained() -> R {
         let html = get(&app, PAGE, &format!("{account}; __Host-waqf-lang={language}")).await?.2;
         assert!(!html.contains("org-language"), "{language}");
     }
+    Ok(())
+}
+
+const ACCENT: &str = "/admin/organisation/accent";
+
+/// Enregistre une couleur et rend la page au retour.
+async fn save_accent(app: &Router, who: &str, fields: &[(&str, &str)]) -> R<String> {
+    let form = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(fields).finish();
+    let (status, headers, html) =
+        post_to(app, ACCENT, "/login", who, "application/x-www-form-urlencoded", form).await?;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let back = headers.get("hx-redirect").ok_or("pas de retour")?.to_str()?;
+    assert_eq!(back, "/admin/organisation?saved=accent");
+    Ok(get(app, back, who).await?.2)
+}
+
+fn accent_part(html: &str) -> R<String> {
+    let part = html.split_once(r#"<section id="couleur">"#).and_then(|(_, rest)| rest.split_once("</section>"));
+    Ok(part.ok_or("partie")?.0.to_owned())
+}
+
+/// AC-ADMIN-3-2 : la couleur choisie colore tout de suite les pages publiques, la connexion, l'outil et le bouton du site ; celle
+/// d'origine revient sur demande. Chaque page charge la feuille par son empreinte.
+#[tokio::test]
+async fn ac_p2_t35_accent_colours_every_page() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app_with_form(&pool, None)?;
+    let admin = account(&pool, "admin", 1).await?;
+    let pages = [
+        ("/login", ""),
+        ("/w/v1/home?lang=ar", ""),
+        ("/w/v1/form?lang=fr", ""),
+        ("/offline", ""),
+        ("/nulle-part", ""),
+        ("/admin/tags", admin.as_str()),
+    ];
+    for (path, who) in pages {
+        assert!(!get(&app, path, who).await?.2.contains("waqf-couleur"), "{path} : couleur d'origine");
+    }
+    let (_, _, button) = get(&app, "/w/v1/button.js", "").await?;
+    assert_eq!((button.matches("#2743B8").count(), button.matches("#A9B8FF").count()), (3, 2), "bouton d'origine");
+
+    let html = save_accent(&app, &admin, &[("accent_version", "0"), ("accent", "#7A1F5C")]).await?;
+    let part = accent_part(&html)?;
+    assert!(part.contains("Réglages enregistrés.") && part.contains(r##"value="#7a1f5c""##), "{part}");
+    assert!(part.contains(r#"name="accent_version" value="1""#), "{part}");
+    assert_eq!(html.matches("Réglages enregistrés.").count(), 1);
+    assert!(get(&app, "/admin", &admin).await?.2.contains("#7a1f5c"));
+
+    let (status, headers, css) = get(&app, "/static/waqf-couleur-7a1f5c.css", "").await?;
+    assert_eq!((status, headers[header::CONTENT_TYPE].to_str()?), (StatusCode::OK, "text/css; charset=utf-8"));
+    assert_eq!(headers["access-control-allow-origin"], "*", "l'aperçu du bot est d'une autre origine");
+    // Une version suivante peut calculer d'autres teintes sous le même nom.
+    assert!(!headers.contains_key(header::CACHE_CONTROL));
+    assert!(css.contains("--action: #7a1f5c;") && css.contains("--sur-action: #ffffff;"), "{css}");
+    let hash = data_encoding::BASE64.encode(&<sha2::Sha384 as sha2::Digest>::digest(css.as_bytes()));
+    let link = format!(r#"href="/static/waqf-couleur-7a1f5c.css" integrity="sha384-{hash}""#);
+    for (path, who) in pages {
+        let html = get(&app, path, who).await?.2;
+        let before = html.split_once(&link).ok_or(format!("{path} : {html}"))?.0;
+        assert!(
+            before.contains("/static/waqf.css") || before.contains("/static/waqf-aide.css"),
+            "après la feuille : {path}"
+        );
+    }
+    let (_, _, coloured) = get(&app, "/w/v1/button.js", "").await?;
+    assert_eq!(coloured.matches("#7a1f5c").count(), 3, "{coloured}");
+    for old in ["#2743B8", "#1B308C", "#A9B8FF"] {
+        assert!(!coloured.contains(old), "{old}");
+    }
+
+    for name in ["7A1F5C", "ffff00", "7a1f5", "../../x", "7a1f5c0"] {
+        assert_eq!(
+            get(&app, &format!("/static/waqf-couleur-{name}.css"), "").await?.0,
+            StatusCode::NOT_FOUND,
+            "{name}"
+        );
+    }
+
+    let html = save_accent(&app, &admin, &[("accent_version", "1"), ("accent", "#7a1f5c"), ("original", "1")]).await?;
+    assert!(!html.contains("waqf-couleur") && accent_part(&html)?.contains(r##"value="#2743b8""##), "{html}");
+    assert_eq!(get(&app, "/w/v1/button.js", "").await?.2, button);
+    Ok(())
+}
+
+/// AC-ADMIN-3-2 : une couleur trop claire est refusée, et la plus proche qui se lit est proposée. D17 pour écrire ; une page
+/// périmée n'écrase rien.
+#[tokio::test]
+async fn ac_p2_t35_unreadable_accent_refused() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let typed = |version, colour| [("accent_version", version), ("accent", colour)];
+    for (seed, role) in [(1, "agent"), (2, "viewer")] {
+        let who = account(&pool, role, seed).await?;
+        assert_eq!(post_form(&app, ACCENT, &who, &typed("0", "#7a1f5c")).await?.0, StatusCode::NOT_FOUND, "{role}");
+    }
+    let admin = account(&pool, "admin", 3).await?;
+    let (status, html) = post_form(&app, ACCENT, &admin, &typed("0", "#ffd400")).await?;
+    let part = accent_part(&html)?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(part.contains("trop claire") && part.contains(r#"aria-invalid="true""#), "{part}");
+    assert_eq!(part.matches("reglage-erreur-couleur").count(), 2, "le champ dit son erreur : {part}");
+    assert!(part.contains(r#"name="accent_version" value="0""#) && !part.contains("#ffd400"), "{part}");
+    // La teinte proposée s'enregistre telle quelle.
+    let proposed = part.split_once(r#"name="accent" value=""#).and_then(|(_, rest)| rest.split_once('"'));
+    let proposed = proposed.ok_or("teinte proposée")?.0.to_owned();
+    assert!(save_accent(&app, &admin, &typed("0", &proposed)).await?.contains(&proposed));
+
+    let (status, html) = post_form(&app, ACCENT, &admin, &typed("1", "bleu")).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let part = accent_part(&html)?;
+    assert!(part.contains("Rien n&#39;est enregistré") && !part.contains("bleu") && part.contains(&proposed), "{part}");
+    let (status, html) = post_form(&app, ACCENT, &admin, &typed("1", &proposed)).await?;
+    assert!(status == StatusCode::OK && accent_part(&html)?.contains("Aucun changement"), "{html}");
+    for fields in [typed("0", "#7a1f5c").as_slice(), &[("accent", "#7a1f5c")]] {
+        let (status, html) = post_form(&app, ACCENT, &admin, fields).await?;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(accent_part(&html)?.contains(&proposed), "{html}");
+    }
+    for language in ["en", "ar"] {
+        let html = get(&app, PAGE, &format!("{admin}; __Host-waqf-lang={language}")).await?.2;
+        assert!(!html.contains("org-accent"), "{language}");
+    }
+    Ok(())
+}
+
+/// Chaque page qui charge une feuille de l'outil charge aussi la couleur, après elle.
+#[test]
+fn ac_p2_t35_every_page_asks_for_the_accent() -> R {
+    let mut seen = 0;
+    for file in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/templates"))? {
+        let path = file?.path();
+        let text = std::fs::read_to_string(&path)?;
+        let sheet = ["assets::STYLESHEET", "assets::HELP_STYLESHEET"].iter().filter_map(|name| text.rfind(name)).max();
+        // Le site inventé de la démonstration a son propre habillage.
+        let Some(sheet) = sheet.filter(|_| !path.ends_with("bot_site.html")) else { continue };
+        seen += 1;
+        assert!(text.rfind("tr.accent()").is_some_and(|accent| accent > sheet), "{}", path.display());
+    }
+    assert!(seen > 8, "{seen}");
+    Ok(())
+}
+
+/// Les fonds et les encres dont `domain::accent` se sert sont ceux du design : les changer oblige à revoir la règle.
+#[test]
+fn ac_p2_t35_accent_uses_the_design_papers() -> R {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/design/jetons.json");
+    let tokens: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+    for (theme, expected) in [
+        ("clair", ["#FFFFFF", "#F5F2EA", "#FAF8F3", "#FBE3DE", "#E0F0E1", "#1A1D27", "#4C5160", "#FFFFFF", "#2743B8"]),
+        ("sombre", ["#1C2130", "#161A27", "#191E2B", "#4A2523", "#213A28", "#ECEAE3", "#C0C4D0", "#141B34", "#A9B8FF"]),
+    ] {
+        for (name, value) in
+            ["papier", "lettre", "cote", "alerte-fond", "fait-fond", "encre", "encre-2", "sur-action", "action"]
+                .into_iter()
+                .zip(expected)
+        {
+            assert_eq!(tokens[theme][name], value, "{theme} : {name}");
+        }
+    }
+    // Le fond du survol est calculé par la feuille : la règle en a recopié le résultat.
+    let sheet = include_str!("../static/waqf.css");
+    assert!(sheet.contains("--surface: color-mix(in srgb, var(--encre) 5%, var(--lettre));"));
     Ok(())
 }

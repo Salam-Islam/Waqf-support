@@ -3,6 +3,7 @@
 mod common;
 
 use common::{CHECK_VIOLATION, INSUFFICIENT_PRIVILEGE, as_role, sqlstate};
+use domain::accent::Accent;
 use domain::authz::{
     CanChangeSensitiveSettings, CanChangeSettings, can_change_sensitive_settings, can_change_settings,
 };
@@ -556,6 +557,45 @@ async fn ac_p2_t35_name_saved_stale_and_audited_without_text() -> R {
     let stored: (i64, Option<String>) =
         sqlx::query_as("SELECT tool_version, tool_name::text FROM service_settings").fetch_one(&pool).await?;
     assert_eq!((stored, live.tool()), ((2, None), ToolName::default()));
+    Ok(())
+}
+
+/// AC-ADMIN-3-2 : la couleur s'enregistre une fois, une page périmée est refusée, le journal dit le changement sans la valeur.
+#[tokio::test]
+async fn ac_p2_t35_accent_saved_stale_and_audited() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let (live, other) = (Live::new(ServiceSettings::default()), Live::new(ServiceSettings::default()));
+    let (cap, plum) = (everyday_cap()?, Some(Accent::parse("#7a1f5c")?));
+    assert_eq!(service_settings::accent(&mut *conn).await?, (None, 0));
+    assert_eq!(service_settings::save_accent(&mut conn, &cap, &live, plum, 0).await?, Saved::Changed);
+    assert_eq!(service_settings::accent(&mut *conn).await?, (plum, 1));
+    assert_eq!((live.accent(), other.accent()), (plum, None));
+    other.reload(&pool).await?;
+    assert_eq!(other.accent(), plum);
+    assert_eq!(service_settings::save_accent(&mut conn, &cap, &live, plum, 1).await?, Saved::Unchanged);
+    let stale = service_settings::save_accent(&mut conn, &cap, &live, None, 0).await;
+    assert!(matches!(stale, Err(SaveError::Stale)), "{stale:?}");
+    let entries: Vec<(String, String)> =
+        sqlx::query_as("SELECT action, details::text FROM audit.audit_log ORDER BY seq").fetch_all(&pool).await?;
+    assert_eq!(entries, [("settings.changed".to_owned(), r#"{"setting": "accent"}"#.to_owned())]);
+    service_settings::save_accent(&mut conn, &cap, &live, None, 1).await?;
+    assert_eq!((service_settings::accent(&mut *conn).await?, live.accent()), ((None, 2), None));
+
+    for bad in ["7a1f5c", "#7A1F5C", "#7a1f5c0", "red", ""] {
+        let written = sqlx::query("UPDATE service_settings SET accent = $1").bind(bad).execute(&pool).await;
+        assert_eq!(sqlstate(written)?.as_deref(), Some(CHECK_VIOLATION), "{bad:?}");
+    }
+    // Bien écrite mais illisible (règle durcie depuis) : la couleur d'origine, pas une page en panne.
+    sqlx::query("UPDATE service_settings SET accent = '#ffd400'").execute(&pool).await?;
+    assert_eq!(service_settings::accent(&pool).await?.0, None);
+    let (_, seen) = service_settings::accent(&pool).await?;
+    assert_eq!(service_settings::save_accent(&mut conn, &cap, &live, None, seen).await?, Saved::Changed);
+    let left: Option<String> = sqlx::query_scalar("SELECT accent FROM service_settings").fetch_one(&pool).await?;
+    assert_eq!(left, None);
+    assert_eq!(service_settings::save_accent(&mut conn, &cap, &live, None, seen + 1).await?, Saved::Unchanged);
     Ok(())
 }
 

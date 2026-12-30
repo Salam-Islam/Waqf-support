@@ -213,6 +213,7 @@ async fn ac_p2_t36_state_read_without_opening() -> R {
     let (_, html) = get(&app_off, HOME, &owner, "fr").await?;
     for (mark, state) in [
         ("#nom-outil", "Waqf Support"),
+        ("#couleur", "Couleur d&#39;origine"),
         ("#confidentialite", "Pas en ligne"),
         ("#repartition", "Allumée"),
         ("#signature", "Aucune"),
@@ -315,6 +316,7 @@ async fn ac_p2_t36_search_finds_a_setting() -> R {
             "fr",
             vec![
                 "/admin/organisation#confidentialite",
+                "/admin/organisation#couleur",
                 "/admin/organisation#fuseau",
                 "/admin/organisation#langues",
                 "/admin/organisation#nom-outil",

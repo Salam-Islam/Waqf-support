@@ -6,9 +6,10 @@ use sha2::{Digest, Sha256};
 
 use super::{
     CanChangeSensitiveSettings, Live, Loaded, PgConnection, RepoError, SaveError, Saved, SettingsReauth, Timestamp,
-    languages, load, load_locked, organisation, owner_confirmed, session_rule, signatures, time_zone, tool_name,
-    write_bot_review, write_everyday, write_languages, write_lasting, write_organisation, write_pauses,
-    write_reminders, write_routing, write_session_rule, write_signatures, write_time_zone, write_tool_name,
+    accent, languages, load, load_locked, organisation, owner_confirmed, session_rule, signatures, time_zone,
+    tool_name, write_accent, write_bot_review, write_everyday, write_languages, write_lasting, write_organisation,
+    write_pauses, write_reminders, write_routing, write_session_rule, write_signatures, write_time_zone,
+    write_tool_name,
 };
 use domain::settings_copy::SettingsCopy;
 use domain::time_zone::TimeZone;
@@ -39,6 +40,7 @@ async fn beside(conn: &mut PgConnection, loaded: &Loaded) -> Result<SettingsCopy
     let settings = loaded.settings;
     Ok(SettingsCopy {
         tool: tool_name(&mut *conn).await?.0,
+        accent: accent(&mut *conn).await?.0,
         languages: languages(&mut *conn).await?.0,
         zone: time_zone(&mut *conn).await?.0,
         organisation: organisation(conn).await?.organisation,
@@ -85,6 +87,9 @@ pub async fn apply(
     let agent = cap.agent();
     if new.tool != old.tool {
         write_tool_name(&mut tx, agent, &new.tool).await?;
+    }
+    if new.accent != old.accent {
+        write_accent(&mut tx, agent, new.accent).await?;
     }
     if new.languages != old.languages {
         write_languages(&mut tx, agent, &new.languages).await?;

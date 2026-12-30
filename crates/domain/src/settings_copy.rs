@@ -2,6 +2,7 @@
 //! ouvre au public ou envoie des emails, les boîtes, l'IA et les protections du bot. Ces réglages dépendent du serveur ou
 //! demandent un geste à part.
 
+use crate::accent::Accent;
 use crate::bot::review::ReviewEvery;
 use crate::languages::Languages;
 use crate::organisation::Organisation;
@@ -15,6 +16,8 @@ use crate::tool_name::ToolName;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SettingsCopy {
     pub tool: ToolName,
+    /// `None` : la couleur d'origine.
+    pub accent: Option<Accent>,
     pub languages: Languages,
     pub zone: TimeZone,
     /// `None` : pas encore remplie. Un fichier ne la retire jamais.

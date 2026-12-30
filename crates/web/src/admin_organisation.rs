@@ -1,12 +1,13 @@
 //! Page `/admin/organisation` (P2-T34, SPEC F-GDPR-2, D17) : l'association dit qui elle est, et la politique de
 //! confidentialité (`privacy_page`) est en ligne dès que tout est rempli. Tout vider la retire, sauf si le formulaire du
-//! site y mène. Le nom de l'outil (P2-T35a, F-ADMIN-3), les langues proposées (P2-T41) et le fuseau s'y règlent à part.
+//! site y mène. Le nom de l'outil et sa couleur (P2-T35, F-ADMIN-3), les langues proposées (P2-T41) et le fuseau s'y règlent à part.
 
 use askama::Template;
 use axum::body::Bytes;
 use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use domain::accent::{Accent, AccentError, Shades};
 use domain::authz::{Principal, can_change_settings};
 use domain::display_name::DisplayNameError;
 use domain::languages::{Languages, LanguagesError, SHIPPED};
@@ -16,8 +17,8 @@ use domain::time_zone::TimeZone;
 use domain::tool_name::ToolName;
 use store::conversation::RepoError;
 use store::service_settings::{
-    SaveError, Saved, languages, organisation, save_languages, save_organisation, save_time_zone, save_tool_name,
-    time_zone, tool_name,
+    SaveError, Saved, accent, languages, organisation, save_accent, save_languages, save_organisation, save_time_zone,
+    save_tool_name, time_zone, tool_name,
 };
 
 use crate::admin_settings::{field, internal};
@@ -25,10 +26,14 @@ use crate::inbox::Nav;
 use crate::session::Signed;
 use crate::{AppState, assets, i18n, no_store, privacy_page, render, with_nav};
 
-/// Les quatre formulaires de la page. Un enregistrement ne remplace que le sien : la saisie de l'autre reste.
+/// Jeton `--action` clair : la couleur d'origine, montrée dans le champ tant qu'aucune n'est choisie.
+const ORIGINAL: &str = "#2743b8";
+
+/// Les cinq formulaires de la page. Un enregistrement ne remplace que le sien : la saisie de l'autre reste.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Part {
     Name,
+    Accent,
     Languages,
     Zone,
     Policy,
@@ -44,6 +49,7 @@ enum Notice {
     /// Le champ refusé, et pourquoi.
     Wrong(&'static str, OrganisationError),
     WrongName(DisplayNameError),
+    WrongAccent(AccentError),
     WrongLanguages(LanguagesError),
     /// Fuseau illisible ou inconnu de la base.
     WrongZone,
@@ -57,6 +63,8 @@ impl Notice {
             Self::Stale => tr.msg("settings-stale"),
             Self::Needed => tr.msg("org-needed"),
             Self::WrongZone => tr.msg("org-zone-unknown"),
+            Self::WrongAccent(AccentError::Unreadable(_)) => tr.msg("org-accent-pale"),
+            Self::WrongAccent(AccentError::Form) => tr.msg("org-accent-form"),
             Self::WrongLanguages(LanguagesError::Empty) => tr.msg("org-languages-empty"),
             Self::WrongLanguages(_) => tr.msg("org-languages-default"),
             Self::WrongName(DisplayNameError::TooLong) => tr.with("org-long", tr.msg("tool-name")),
@@ -84,6 +92,7 @@ impl Notice {
             Self::Wrong(name, _) => name == field,
             Self::WrongName(_) => field == "tool_name",
             Self::WrongZone => field == "time_zone",
+            Self::WrongAccent(_) => field == "accent",
             Self::WrongLanguages(LanguagesError::Empty) => field == "language",
             Self::WrongLanguages(_) => field == "default_language",
             _ => false,
@@ -102,6 +111,11 @@ struct Page<'a> {
     typed: Typed,
     tool_version: i64,
     tool_name: String,
+    accent_version: i64,
+    /// Celle du champ : en vigueur, ou proposée à la place d'une couleur refusée.
+    accent: String,
+    /// Les teintes en vigueur ; `None` : couleur d'origine.
+    shades: Option<[Shades; 2]>,
     languages_version: i64,
     /// Codes cochés, et celui de la langue par défaut.
     languages: (Vec<String>, String),
@@ -131,6 +145,8 @@ impl Page<'_> {
 enum Draft {
     Organisation(i64, Typed),
     Name(i64, String),
+    /// La couleur proposée ; `None` : celle en vigueur.
+    Accent(i64, Option<Accent>),
     Languages(i64, (Vec<String>, String)),
     /// Le fuseau refusé n'est pas dans la liste : celui en vigueur revient.
     Zone(i64),
@@ -149,15 +165,16 @@ async fn show(
         let mut conn = state.pool.acquire().await?;
         let stored = organisation(&mut conn).await?;
         let (name, zone) = (tool_name(&mut *conn).await?, time_zone(&mut *conn).await?);
-        let spoken = languages(&mut *conn).await?;
+        let (spoken, colour) = (languages(&mut *conn).await?, accent(&mut *conn).await?);
         drop(conn);
-        Ok::<_, RepoError>((stored, name, spoken, zone, store::notices::time_zones(&state.pool).await?))
+        Ok::<_, RepoError>((stored, name, colour, spoken, zone, store::notices::time_zones(&state.pool).await?))
     };
-    let (stored, (name, tool_version), (spoken, mut languages_version), (zone, mut zone_version), mut zones) =
-        match read.await {
-            Ok(stored) => stored,
-            Err(error) => return internal(&error),
-        };
+    let (stored, name, colour, spoken, zone, mut zones) = match read.await {
+        Ok(stored) => stored,
+        Err(error) => return internal(&error),
+    };
+    let ((name, tool_version), (colour, mut accent_version)) = (name, colour);
+    let ((spoken, mut languages_version), (zone, mut zone_version)) = (spoken, zone);
     // Celui en vigueur reste montré, même si la base ne le propose plus.
     if !zones.iter().any(|name| name == zone.as_str()) {
         zones.insert(0, zone.as_str().to_owned());
@@ -167,9 +184,11 @@ async fn show(
     let (mut version, mut typed) = (stored.version, current);
     let (mut tool_version, mut tool_name) = (tool_version, name.chosen().unwrap_or_default().to_owned());
     let mut languages = (spoken.codes().into_iter().map(str::to_owned).collect(), spoken.default_code().to_owned());
+    let mut field_colour = colour;
     match draft {
         Some(Draft::Organisation(seen, draft)) => (version, typed) = (seen, draft),
         Some(Draft::Name(seen, draft)) => (tool_version, tool_name) = (seen, draft),
+        Some(Draft::Accent(seen, proposed)) => (accent_version, field_colour) = (seen, proposed.or(colour)),
         Some(Draft::Languages(seen, draft)) => (languages_version, languages) = (seen, draft),
         Some(Draft::Zone(seen)) => zone_version = seen,
         None => {}
@@ -185,6 +204,9 @@ async fn show(
             typed,
             tool_version,
             tool_name,
+            accent_version,
+            accent: field_colour.map_or_else(|| ORIGINAL.to_owned(), Accent::hex),
+            shades: colour.map(|colour| [colour.light(), colour.dark()]),
             languages_version,
             languages,
             zone_version,
@@ -209,8 +231,12 @@ pub(crate) async fn page(
     if can_change_settings(&principal).is_err() {
         return StatusCode::NOT_FOUND.into_response();
     }
-    // Retour de l'enregistrement des langues (`save_spoken`).
-    let notice = (query.as_deref() == Some("saved=1")).then_some((Part::Languages, Notice::Saved));
+    // Retour de l'enregistrement des langues ou de la couleur, qui changent toute la page.
+    let notice = match query.as_deref() {
+        Some("saved=1") => Some((Part::Languages, Notice::Saved)),
+        Some("saved=accent") => Some((Part::Accent, Notice::Saved)),
+        _ => None,
+    };
     show(&state, &headers, &principal, StatusCode::OK, notice, None).await
 }
 
@@ -296,6 +322,39 @@ pub(crate) async fn save_name(
         save_tool_name(&mut conn, &cap, &state.service, new, seen).await
     };
     outcome(&state, &headers, &principal, Part::Name, saved.await).await
+}
+
+/// `POST /admin/organisation/accent` : la couleur de l'organisation (P2-T35b), ou celle d'origine (`original`).
+pub(crate) async fn save_accent_colour(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    form: Bytes,
+) -> Response {
+    let Ok(cap) = can_change_settings(&principal) else { return StatusCode::NOT_FOUND.into_response() };
+    let seen = field(&form, "accent_version").parse().unwrap_or(-1);
+    let new = if field(&form, "original").is_empty() {
+        match Accent::parse(&field(&form, "accent")) {
+            Ok(new) => Some(new),
+            Err(error) => {
+                let proposed = if let AccentError::Unreadable(closest) = error { Some(closest) } else { None };
+                let (code, notice) =
+                    (StatusCode::UNPROCESSABLE_ENTITY, Some((Part::Accent, Notice::WrongAccent(error))));
+                return show(&state, &headers, &principal, code, notice, Some(Draft::Accent(seen, proposed))).await;
+            }
+        }
+    } else {
+        None
+    };
+    let saved = async {
+        let mut conn = state.pool.acquire().await?;
+        save_accent(&mut conn, &cap, &state.service, new, seen).await
+    };
+    match saved.await {
+        // Toute la page change de couleur : elle revient entière.
+        Ok(Saved::Changed) => no_store([("HX-Redirect", "/admin/organisation?saved=accent")].into_response()),
+        saved => outcome(&state, &headers, &principal, Part::Accent, saved).await,
+    }
 }
 
 /// `POST /admin/organisation/languages` : les langues proposées au public et à l'équipe, et celle par défaut (P2-T41).
