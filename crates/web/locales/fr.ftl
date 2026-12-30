@@ -1716,6 +1716,12 @@ audit-v-bot_review_days = revue du bot (jours)
 audit-v-ai_drafts = brouillons de l'IA
 audit-v-signed_in_idle_hours = connexion inactive arrêtée après (heures)
 audit-v-signed_in_max_days = connexion arrêtée en tout après (jours)
+audit-v-updates_mode = mises à jour
+audit-v-updates_hour = heure des mises à jour
+audit-v-tell = prévenir seulement
+audit-v-security = installer les correctifs de sécurité
+audit-v-every = installer toutes les versions
+audit-v-frozen = garder la version actuelle
 audit-v-ai_calls_a_day = appels au modèle d'IA par jour
 audit-v-ai_fresh_days = âge maximal des fiches de l'IA (jours)
 audit-v-auto_resolve_hours = résolution automatique (heures)
@@ -3178,6 +3184,33 @@ ai-note-no-policy = Aucune politique de confidentialité n’est publiée. Avant
 ai-note-other-policy-on = Votre formulaire de contact mène à une autre politique de confidentialité, publiée sur votre site : ajoutez-y l’IA avant de confirmer.
 ai-note-other-policy-off = Votre formulaire de contact mène à une autre politique de confidentialité, publiée sur votre site : pensez à la mettre à jour.
 ai-error = Les réglages de l’IA n’ont pas été enregistrés. Réessayez.
+
+# Mises à jour (P2-T52b)
+updates-title = Mises à jour
+updates-intro = Le serveur cherche chaque jour une version plus récente. Seule une version signée par le projet peut être installée, après une sauvegarde.
+updates-state = État
+updates-running = En service :
+updates-waiting = La version { $v } est disponible.
+updates-flaw = Elle corrige une faille de sécurité.
+updates-by-hand = Elle ne s’installera pas seule : elle demande un geste avant, ne permet pas de revenir en arrière, ou un premier essai a échoué.
+updates-notes = Lire ce qui change
+updates-command = Pour l’installer maintenant, lancez cette commande sur le serveur :
+updates-none = Aucune version plus récente.
+updates-checked = Dernière vérification :
+updates-late = Le serveur ne vérifie plus : demandez à la personne qui s’en occupe. Dernière vérification :
+updates-never-checked = Ce serveur n’a encore jamais vérifié. Tant que la vérification quotidienne n’y est pas en place, rien ne s’installe seul et personne n’est prévenu.
+updates-mode = Quand une version plus récente existe
+updates-mode-tell = Prévenir seulement
+updates-mode-tell-help = Les propriétaires reçoivent un email par version. Rien ne s’installe seul.
+updates-mode-security = Installer les correctifs de sécurité
+updates-mode-security-help = Une version qui corrige une faille s’installe seule, avec toutes les nouveautés publiées avant elle. Pour les autres, ou si elle demande un geste, les propriétaires reçoivent un email.
+updates-mode-every = Installer toutes les versions
+updates-mode-every-help = Chaque version s’installe seule. Si elle demande un geste, les propriétaires reçoivent un email à la place.
+updates-mode-frozen = Garder la version actuelle
+updates-mode-frozen-help = Rien ne s’installe seul. Les propriétaires reçoivent un email seulement si une faille est corrigée.
+setting-updates_hour = Heure de la vérification et de l’installation
+setting-updates_hour-help = De 0 à 23, au fuseau de l’organisation. L’outil peut s’arrêter quelques minutes : choisissez une heure calme.
+updates-confirm-title = Confirmer les mises à jour
 
 # Durée des connexions (P2-T40c)
 sessions-title = Durée des connexions

@@ -1,0 +1,60 @@
+{% extends "page.html" %}
+{% import "settings_fields.html" as fields %}
+{% block title %}{{ tr.msg("updates-title") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<h1>{{ tr.msg("updates-title") }}</h1>
+<p>{{ tr.msg("updates-intro") }}</p>
+</div>
+</header>
+{%- if let Some(n) = notice %}
+{%- if n.is_error() %}
+<p role="alert" id="reglage-erreur" class="form-error" tabindex="-1" autofocus>{{ n.text(tr) }}</p>
+{%- else %}
+<p role="status" class="fait">{{ n.text(tr) }}</p>
+{%- endif %}
+{%- endif %}
+<h2>{{ tr.msg("updates-state") }}</h2>
+<p id="en-service">{{ tr.msg("updates-running") }}
+{%- match version %}
+{%- when Version::Release(release) %} {{ tr.with("version-release", release.as_str()) }}
+{%- when Version::After { release, commit } %} {{ tr.with("version-after", release.as_str()) }} <bdi>({{ commit }})</bdi>
+{%- when Version::Development %} {{ tr.msg("version-development") }}
+{%- endmatch %}</p>
+{%- if let Some(w) = waiting %}
+<p id="en-attente"><strong>{{ tr.with("updates-waiting", w.release.to_string()) }}</strong>
+{%- if w.content == Content::Security %} {{ tr.msg("updates-flaw") }}{% endif %}
+{%- if w.install == Install::ByHand %} {{ tr.msg("updates-by-hand") }}{% endif %}
+<a href="{{ RELEASES }}{{ w.release }}" rel="noreferrer">{{ tr.msg("updates-notes") }}</a></p>
+<p>{{ tr.msg("updates-command") }}</p>
+<pre dir="ltr" tabindex="0"><code>sudo bash /srv/waqf/stack/update.sh</code></pre>
+{%- endif %}
+{%- match check %}
+{%- when Check::Never %}
+<p id="verification">{{ tr.msg("updates-never-checked") }}</p>
+{%- when Check::Late(m) %}
+<p id="verification" class="form-error">{{ tr.msg("updates-late") }} <time dir="ltr" data-local{% if let Some(iso) = m.iso %} datetime="{{ iso }}"{% endif %}>{{ m.at }} UTC</time></p>
+{%- when Check::Fresh(m) %}
+<p id="verification">{% if waiting.is_none() %}{{ tr.msg("updates-none") }} {% endif %}{{ tr.msg("updates-checked") }} <time dir="ltr" data-local{% if let Some(iso) = m.iso %} datetime="{{ iso }}"{% endif %}>{{ m.at }} UTC</time></p>
+{%- endmatch %}
+<form class="reglages-form" action="/admin/updates/confirm" method="get">
+<fieldset>
+<legend>{{ tr.msg("updates-mode") }}</legend>
+{%- if !owner %}
+<p class="hint">{{ tr.msg("settings-owner-only") }}</p>
+{%- endif %}
+{%- for (value, key, chosen) in choices %}
+<label><input type="radio" name="updates_mode" value="{{ value }}" required{% if *chosen %} checked{% endif %}{% if !owner %} disabled{% endif %} aria-describedby="aide-{{ value }}"> {{ tr.msg(key) }}</label>
+<p class="hint" id="aide-{{ value }}">{{ tr.msg(&format!("{key}-help")) }}</p>
+{%- endfor %}
+</fieldset>
+<label>{{ tr.msg(hour.label) }}
+{% call fields::number(hour, "quoi-updates_hour aide-updates_hour") %}{% endcall %}{% if !owner %} disabled{% endif %}></label>
+<p class="hint" id="quoi-updates_hour">{{ tr.msg("setting-updates_hour-help") }}</p>
+{% call fields::hint(hour) %}{% endcall %}
+{%- if owner %}
+<p><button class="button-neutral">{{ tr.msg("settings-check") }}</button></p>
+{%- endif %}
+</form>
+{% endblock %}

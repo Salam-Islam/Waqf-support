@@ -44,7 +44,7 @@ impl Sandbox {
         let archive = this.archive();
         fs::create_dir_all(archive.join("initdb"))?;
         let staging = repo().join("deploy/stack");
-        for f in ["release.sh", "waqf-egress.sh", "waqf-egress.service", "waqf-backup.timer"] {
+        for f in ["release.sh", "update.sh", "waqf-egress.sh", "waqf-egress.service", "waqf-backup.timer"] {
             fs::copy(staging.join(f), archive.join(f))?;
         }
         fs::write(archive.join("compose.yaml"), "neuf\n")?;
@@ -177,7 +177,10 @@ fn ac_p2_t22k_release_copies_deploys_and_proves() -> TestResult {
     assert!(fs::read_to_string(sandbox.0.join("server/srv/waqf/stack.log"))?.contains("LIVRÉ : "));
     // Le journal est compté, jamais recopié ; ce que cette commande n'installe pas est signalé.
     assert!(said.contains("1 ERROR, 1 WARN") && !said.contains("secret-du-journal"), "{said}");
-    assert!(said.contains("setup-server.sh : waqf-egress.sh waqf-egress.service waqf-backup.timer"), "{said}");
+    assert!(
+        said.contains("setup-server.sh : waqf-egress.sh waqf-update.sh waqf-egress.service waqf-backup.timer"),
+        "{said}"
+    );
     Ok(())
 }
 

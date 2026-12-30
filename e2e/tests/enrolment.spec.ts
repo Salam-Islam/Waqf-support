@@ -7094,6 +7094,18 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
   await expect(page.getByRole("status").filter({ hasText: "Réglages enregistrés." })).toBeVisible();
   await expect(page.locator('input[name="signed_in_idle_hours"]')).toHaveValue("8");
   expect(sql("SELECT signed_in_idle_hours, signed_in_max_days, signed_in_version FROM service_settings")).toBe("8|7|1");
+  // P2-T52b : les mises à jour, avec la clé et au clavier.
+  await page.goto("/admin/updates");
+  await page.getByRole("radio", { name: "Installer les correctifs de sécurité" }).check();
+  await page.locator('input[name="updates_hour"]').fill("4");
+  await page.keyboard.press("Enter");
+  const updates = page.locator("#settings-updates button");
+  await page.locator("#reauth button").click();
+  await expect(updates).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: "Réglages enregistrés." })).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Installer les correctifs de sécurité" })).toBeChecked();
+  expect(sql("SELECT updates_mode, updates_hour, updates_version FROM service_settings")).toBe("security|4|1");
   expect(problems.filter((text) => !/409 \(Conflict\)/.test(text))).toEqual([]);
 });
 
@@ -7877,4 +7889,38 @@ test("ac_p2_t12_quiet_hours_in_the_browser", async ({ browser }, info) => {
     expect(errors, name).toEqual([]);
     await context.close();
   }
+});
+
+test("ac_p2_t52_updates_screen_e2e", async ({ browser }, info) => {
+  // P2-T52b (F-ADMIN-7) : la page des mises à jour avec une version qui attend. Français et arabe, clair et sombre, large et
+  // téléphone, axe sans violation, rien ne déborde, console vide.
+  sql("UPDATE service_settings SET updates_checked_at = now(), updates_found = '99.0.1', updates_security = true, updates_by_hand = true");
+  for (const [language, colorScheme, width] of [
+    ["fr", "light", 1280], ["ar", "dark", 1280], ["fr", "dark", 320], ["ar", "light", 390],
+  ] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    const name = `p2-t52-${language}-${colorScheme}-${width}`;
+    const errors: string[] = [];
+    tab.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) errors.push(msg.text()); });
+    tab.on("pageerror", (err) => errors.push(err.message));
+    const sound = async (screen: string) => {
+      await expect(tab.locator("html")).toHaveAttribute("dir", language === "ar" ? "rtl" : "ltr");
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} ${screen} : rien ne déborde`).toBe(true);
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${name} ${screen} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await tab.screenshot({ path: info.outputPath(`${name}-${screen}.png`), fullPage: true });
+    };
+    await tab.goto("/admin/updates");
+    await expect(tab.locator("#en-attente")).toContainText("99.0.1");
+    await sound("page");
+    await tab.locator('input[name="updates_mode"][value="frozen"]').check();
+    await tab.locator('input[name="updates_hour"]').fill("5");
+    await tab.keyboard.press("Enter");
+    await expect(tab.locator(".tags tbody tr")).toHaveCount(2);
+    await expect(tab.locator("#settings-updates button")).toBeHidden();
+    await sound("confirmer");
+    expect(errors).toEqual([]);
+    await context.close();
+  }
+  sql("UPDATE service_settings SET updates_checked_at = NULL, updates_found = NULL, updates_security = NULL, updates_by_hand = NULL");
 });
