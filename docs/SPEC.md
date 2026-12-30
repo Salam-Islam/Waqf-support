@@ -45,7 +45,7 @@ personne. « Clé » : la clé d'accès est redemandée au moment du geste (§1,
 | D11 | Mettre en ligne le bot | Mettre en ligne, corriger en ligne, retirer un sujet, revenir à une version, approuver la mise en ligne d'un autre | non | non | clé | clé | oui, exige D10 ; date de fin possible |
 | D12 | Relancer le bot | Relancer après un arrêt, après lecture de ce qui a changé | non | non | clé | clé | oui ; date de fin possible |
 | D13 | Modifier le centre d'aide | Créer et modifier articles et bulletins, traduire, proposer à la relecture | non | non | oui | oui | oui |
-| D14 | Publier le centre d'aide | Publier, dépublier, archiver un article ou un bulletin | non | non | oui | oui | oui, exige D13 |
+| D14 | Publier le centre d'aide | Publier, dépublier, archiver un article ou un bulletin ; corriger un bulletin en ligne | non | non | oui | oui | oui, exige D13 |
 | D23 | Réception des emails | Sortir une demande des indésirables, page des emails non traités | non | non | oui | oui | |
 | D3 | Données d'une personne | Exporter ou effacer un contact (RGPD, F-CONTACT-4) | non | non | clé | clé | |
 | D22 | Administrer le bot | Importer, exporter, caviarder une version | non | non | clé | clé | |
@@ -374,6 +374,7 @@ Le bot est un parcours à boutons écrit par l'équipe, sans IA jusqu'à P7. L'a
 ## 13. Bulletins d'incident (F-BULLETIN)
 
 - **F-BULLETIN-1** : champs : titre et message par langue, produits et versions concernés, symptômes (mots-clés), contournement, sévérité, statut (`investigating`, `identified`, `monitoring`, `resolved`), début, fin prévue.
+  Un bulletin se corrige après sa création (P4-T4e) : textes, langues, gravité, symptômes, et la durée prévue tant qu'il est un brouillon. Un brouillon demande D13 ; en ligne, D14 en plus. Échu ou clos, il ne se corrige plus.
 - **F-BULLETIN-2** : un bulletin publié apparaît en tête du widget et du centre d'aide et dans la vue agent en **moins de 60 s**. Il est prioritaire dans le contexte de l'IA.
 - **F-BULLETIN-3** : un agent peut lier des conversations à un bulletin. À sa résolution, une personne qui a le droit **D24** (administrateur, ou agent à qui il est coché, SPEC §0) PEUT envoyer une réponse groupée (macro) aux conversations liées, avec prévisualisation et confirmation.
 - **AC-BULLETIN-1** : un bulletin expiré n'est plus servi (horloge simulée).

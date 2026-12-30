@@ -1,0 +1,29 @@
+{#- Champs d'un bulletin (`Form`), à la création comme à la correction. #}
+{%- for f in form.fields %}
+<fieldset class="langue"><legend>{{ f.language }}</legend>
+<label>{{ tr.msg("kb-bulletin-title") }}
+<input name="title-{{ f.lang }}" maxlength="150" autocomplete="off" lang="{{ f.lang }}" dir="{{ f.dir }}" value="{{ f.title }}"></label>
+<label>{{ tr.msg("kb-bulletin-message") }}
+<textarea name="message-{{ f.lang }}" maxlength="2000" rows="3" lang="{{ f.lang }}" dir="{{ f.dir }}">{{ f.message }}</textarea></label>
+<label>{{ tr.msg("kb-bulletin-workaround") }}
+<textarea name="workaround-{{ f.lang }}" maxlength="2000" rows="2" lang="{{ f.lang }}" dir="{{ f.dir }}">{{ f.workaround }}</textarea></label>
+</fieldset>
+{%- endfor %}
+<label>{{ tr.msg("kb-bulletin-severity") }}
+<select name="severity">
+{%- for (level, chosen) in form.severities %}
+<option value="{{ level }}"{% if chosen %} selected{% endif %}>{{ level }}</option>
+{%- endfor %}
+</select></label>
+{%- if let Some(hours) = form.fixed_hours %}
+<input type="hidden" name="hours" value="{{ hours }}">
+{%- else %}
+<label>{{ tr.msg("kb-bulletin-duration") }}
+<select name="hours">
+{%- for (hours, key, chosen) in form.durations %}
+<option value="{{ hours }}"{% if chosen %} selected{% endif %}>{{ tr.msg(key) }}</option>
+{%- endfor %}
+</select></label>
+{%- endif %}
+<label>{{ tr.msg("kb-bulletin-symptoms") }}
+<input name="symptoms" maxlength="500" autocomplete="off" value="{{ form.symptoms }}"></label>
