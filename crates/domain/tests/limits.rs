@@ -363,6 +363,11 @@ fn ac_p2_t8a_settings_form_limit() {
 }
 
 #[test]
+fn ac_p2_t42_settings_file_limits() {
+    assert_eq!((limits::SETTINGS_FILE_MAX_BYTES, limits::SETTINGS_FILE_FORM_MAX_BYTES), (32_768, 99_328));
+}
+
+#[test]
 fn ac_p4_t2c_feedback_limits_match_brief() {
     let hour = std::time::Duration::from_secs(3_600);
     assert_eq!((limits::ARTICLE_FEEDBACK_COMMENT_MAX_CHARS, limits::ARTICLE_FEEDBACK_FORM_MAX_BYTES), (500, 8_192));

@@ -17,3 +17,10 @@ default-filter = "binary_id(testkit::image)"
 # Contrat d'`InboundMailSource` sur un vrai serveur IMAP (P1-T1b) : exige Dovecot (`just mail-test`, job CI `image`).
 [profile.mail]
 default-filter = "binary_id(mail::imap_dovecot)"
+
+# Les tests des réglages passent en premier dans `store` : ils prennent quelques secondes et arrêtent tout de suite un code de
+# réglage fautif. Rangés à leur place, chaque mutant de `service_settings` attendait la suite entière (environ 3 min), et une
+# part du job `mutants` dépassait 45 min (P2-T42b1). Seul l'ordre change : chaque test tourne toujours une fois.
+[[profile.default.overrides]]
+filter = "package(store) and (binary(settings_copy) or binary(service_settings) or binary(bot_reviews))"
+priority = 100
