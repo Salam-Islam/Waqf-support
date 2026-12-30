@@ -218,6 +218,8 @@ struct AppState {
     streams: Arc<events::Streams>,
     /// Stockage des pièces jointes (P1-T7c1) : sans lui, aucune copie n'est servie.
     blobs: Option<Arc<dyn BlobStore + Send + Sync>>,
+    /// Un antivirus contrôle les pièces jointes (P1-T7c2) : sans lui, aucun original n'est servi.
+    antivirus: Installed,
     /// Envois de fichiers joints en cours (P1-T7d1), au plus `REPLY_FILE_UPLOADS_MAX`.
     uploads: Arc<tokio::sync::Semaphore>,
     /// Export des données d'une personne en cours (P2-T8b6), au plus `CONTACT_EXPORT_SCREENS_AT_ONCE`.
@@ -266,11 +268,21 @@ impl AppState {
 /// Compte les fiches qui ne tiennent pas dans le sommaire du modèle d'IA configuré.
 pub type LeftOut = fn(&[domain::source::Source]) -> usize;
 
+/// Un service facultatif de la pile, présent ou non.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Installed {
+    Yes,
+    #[default]
+    No,
+}
+
 /// Ce que l'application sert en plus ; par défaut, rien de tout cela.
 #[derive(Default)]
 pub struct Options {
     /// Copies reconstruites des pièces jointes (P1-T7c1).
     pub blobs: Option<Arc<dyn BlobStore + Send + Sync>>,
+    /// Antivirus des pièces jointes (P1-T7c2), absent sauf réglage.
+    pub antivirus: Installed,
     /// Base lue au rôle `app_ro`, pour les chiffres de l'équipe (P2-T6b).
     pub reports: Option<PgPool>,
     /// Centre d'aide public (P4-T2a), éteint sauf réglage.
@@ -467,6 +479,7 @@ fn build(
         service,
         streams: Arc::new(events::Streams::default()),
         blobs: options.blobs,
+        antivirus: options.antivirus,
         uploads: Arc::new(tokio::sync::Semaphore::new(limits::REPLY_FILE_UPLOADS_MAX)),
         person_exports: Arc::new(tokio::sync::Semaphore::new(limits::CONTACT_EXPORT_SCREENS_AT_ONCE)),
         list_exports: Arc::new(tokio::sync::Semaphore::new(limits::BOT_LIST_EXPORTS_AT_ONCE)),
@@ -587,6 +600,7 @@ fn build(
         .route("/c/{number}/m/{message}/html", get(frame::html))
         .route("/c/{number}/a/{id}", get(attachment::copy))
         .route("/c/{number}/a/{id}/thumb", get(attachment::preview))
+        .route("/c/{number}/a/{id}/original", get(attachment::original))
         .route(
             "/c/{number}/preview",
             get(email_preview::frame)

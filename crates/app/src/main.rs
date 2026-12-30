@@ -79,6 +79,10 @@ struct Config {
     /// sans copie (aucun aperçu), rien n'est jamais affiché en original.
     #[serde(default)]
     render_dir: Option<PathBuf>,
+    /// Socket Unix de l'antivirus (P1-T7c2), option de la pile (`compose.antivirus.yaml`) : sans lui, l'original d'une pièce
+    /// jointe reste fermé. Exige `blob_dir`.
+    #[serde(default)]
+    clamd_socket: Option<PathBuf>,
     /// Envoi des réponses des agents (P1-T9b) : absent, l'écran décide (P2-T37b), éteint au départ. `true` : allumé au départ ;
     /// exige `$CREDENTIALS_DIRECTORY` et le secret `reply_key`. `false` : verrou, l'écran ne peut pas l'allumer.
     #[serde(default)]
@@ -398,6 +402,15 @@ fn reply_cancel(config: &Config) -> Result<domain::reply::CancelWindow> {
     config.reply_cancel_secs.map_or(Ok(domain::reply::CancelWindow::default()), |secs| {
         domain::reply::CancelWindow::parse(secs).context("reply_cancel_secs : de 0 à 30 secondes")
     })
+}
+
+/// Socket de l'antivirus : chemin absolu, avec un `blob_dir` (sans lui, aucun fichier à contrôler). Son absence au démarrage
+/// n'arrête rien : l'antivirus met une demi-minute à charger ses signatures.
+fn antivirus_socket(config: &Config) -> Result<Option<PathBuf>> {
+    let Some(socket) = &config.clamd_socket else { return Ok(None) };
+    anyhow::ensure!(socket.is_absolute(), "clamd_socket : chemin absolu attendu");
+    anyhow::ensure!(config.blob_dir.is_some(), "clamd_socket exige blob_dir : sans lui, aucun fichier n'est gardé");
+    Ok(Some(socket.clone()))
 }
 
 fn allowed_links(config: &Config) -> Result<domain::response::AllowedLinks> {
@@ -949,11 +962,12 @@ async fn send_acks(
     Exit::Stopped
 }
 
-/// Dossiers du traitement : contenus (`blob_dir`) et échange avec `render` (`render_dir`).
+/// Dossiers du traitement : contenus (`blob_dir`), échange avec `render` (`render_dir`), et socket de l'antivirus.
 #[derive(Clone)]
 struct Folders {
     blobs: Option<PathBuf>,
     render: Option<PathBuf>,
+    antivirus: Option<PathBuf>,
 }
 
 /// Traitement des emails stockés (P1-T5c) : analyse, classement, rattachement et enregistrement, jusqu'à l'arrêt.
@@ -967,7 +981,7 @@ async fn process(
     erasure: Arc<jobs::erasure::Verdict>,
     mut pause: StopPause,
 ) -> Exit {
-    let Folders { blobs: blob_dir, render: render_dir } = folders;
+    let Folders { blobs: blob_dir, render: render_dir, antivirus } = folders;
     let Some(dir) = blob_dir else { return Exit::Disabled };
     let Ok(blobs) = store::blobs::FsBlobStore::open(&dir) else {
         // Sans le chemin : il ne doit pas fuiter dans les journaux.
@@ -998,6 +1012,13 @@ async fn process(
             jobs::render::run(&pool, &blobs, dir, &web::SystemClock, render_pause).await;
         }
     };
+    // Antivirus (P1-T7c2) : seulement s'il est installé. Son propre battement.
+    let mut antivirus_pause = antivirus.as_ref().map(|_| pause.named("antivirus"));
+    let scanning = async {
+        if let (Some(socket), Some(antivirus_pause)) = (&antivirus, &mut antivirus_pause) {
+            jobs::antivirus::run(&pool, &blobs, socket, &web::SystemClock, antivirus_pause).await;
+        }
+    };
     // Durées de conservation (P2-T8b4) : ici, car la tâche `effacement` supprime les fichiers qu'elle met en file.
     let mut retention_pause = pause.named("retention");
     let flood = jobs::ack::FloodAlert::default();
@@ -1018,6 +1039,7 @@ async fn process(
         jobs::erasure::run(&pool, &blobs, &erasures, &web::SystemClock, &erasure, &mut erasure_pause),
         jobs::queue_check::run(&pool, &web::SystemClock, &mut check_pause),
         rendering,
+        scanning,
         jobs::retention::run(&pool, &live, &web::SystemClock, &mut retention_pause),
     );
     Exit::Stopped
@@ -1762,6 +1784,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         ..ServiceSettings::default()
     })
     .with_ground(mail_ground(&config, credentials_dir().as_deref())?);
+    let antivirus = antivirus_socket(&config)?;
     let help = help_center(&config)?;
     let (contact_form, form_ground) = (contact_form(&config)?, Some(form_ground(&config)?));
     let bot = bot_source(&config)?;
@@ -1912,7 +1935,8 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         tasks.push(("temps_reel", spawn_supervised("temps_reel", start, pause.clone())));
     }
     {
-        let folders = Folders { blobs: config.blob_dir.clone(), render: config.render_dir.clone() };
+        let folders =
+            Folders { blobs: config.blob_dir.clone(), render: config.render_dir.clone(), antivirus: antivirus.clone() };
         let prefix = settings.conversation_prefix.clone();
         let (erasure, live) = (erasure.clone(), live.clone());
         let start = move |pause| {
@@ -1964,6 +1988,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         bot_second,
         copies,
         ai: config.ai.is_some().then_some(jobs::ai_drafts::left_out),
+        antivirus: if antivirus.is_some() { web::Installed::Yes } else { web::Installed::No },
     };
     let app = web::router_with_tasks(settings, pool, clock, Arc::new(health), shared, options)?;
     let listen = config.listen;
@@ -2156,6 +2181,21 @@ mod tests {
             !log_filter(Level::ERROR).would_enable("webauthn_rs_core", &Level::WARN),
             "jamais plus bavard que log_level"
         );
+    }
+
+    /// P1-T7c2 : l'antivirus est une option. Absent de la configuration de la pile ; un chemin relatif, ou sans dossier des
+    /// contenus, refuse le démarrage.
+    #[test]
+    fn ac_p1_t7_antivirus_socket_from_config() -> anyhow::Result<()> {
+        let stack = include_str!("../../../deploy/stack/config.toml");
+        assert_eq!(super::antivirus_socket(&parse_config(stack)?.0)?, None);
+        let set = format!("{stack}\nclamd_socket = \"/run/waqf-clamd/clamd.sock\"\n");
+        assert_eq!(super::antivirus_socket(&parse_config(&set)?.0)?, Some("/run/waqf-clamd/clamd.sock".into()));
+        let relative = format!("{stack}\nclamd_socket = \"clamd.sock\"\n");
+        assert!(super::antivirus_socket(&parse_config(&relative)?.0).is_err());
+        let blobless = set.replace("blob_dir =", "# blob_dir =");
+        assert!(super::antivirus_socket(&parse_config(&blobless)?.0).is_err());
+        Ok(())
     }
 
     /// P1-T12c1 : liens permis des réponses lus dans la configuration ; absents, aucun ; une entrée invalide refuse le

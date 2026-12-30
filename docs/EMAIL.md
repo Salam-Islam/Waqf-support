@@ -64,7 +64,7 @@ IMAP IDLE (UIDVALIDITY + dernier UID), sur le dossier de réception ET le dossie
        auto-réponse par le seul sujet (expressions entières en tête, 7 langues) → pas d'accusé, mais rouvre (signal faible)
   6. Rattachement (§3)
   7. Extraction du texte nouveau (§5) ; HTML → nettoyé (ammonia, liste blanche) ; texte → normalisé
-  8. Pièces jointes : type par signature (magic bytes), nom de fichier nettoyé, ClamAV INSTREAM ; quarantaine si exécutable, archive chiffrée, macro Office
+  8. Pièces jointes : type par signature (magic bytes), nom de fichier nettoyé, ClamAV INSTREAM (après la réception, si l'antivirus est installé : `jobs::antivirus`, P1-T7c2) ; quarantaine si exécutable, archive chiffrée, macro Office
   9. Transaction : messages + email_meta + attachments + conversation (création ou mise à jour) + événement + NOTIFY
  10. Marquer l'email \Seen côté IMAP **après** COMMIT (jamais avant), puis avancer last_uid
 ```

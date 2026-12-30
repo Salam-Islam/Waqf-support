@@ -554,3 +554,141 @@ async fn ac_p1_t23_shown_image_replaces_its_mark() -> R<()> {
     assert!(article(&page, &m)?.contains("Le code [image: photo.png]"));
     Ok(())
 }
+
+fn with_antivirus(pool: &PgPool, blobs: Option<Arc<dyn BlobStore + Send + Sync>>) -> R<Router> {
+    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
+    let options = web::Options { blobs, antivirus: web::Installed::Yes, ..web::Options::default() };
+    Ok(web::router_with_options(settings()?, pool.clone(), clock, options)?)
+}
+
+async fn judged(pool: &PgPool, id: &str, status: &str) -> R<()> {
+    let sql = "UPDATE attachments SET antivirus = $2::antivirus_status WHERE id = $1::uuid";
+    sqlx::query(sql).bind(id).bind(status).execute(pool).await?;
+    Ok(())
+}
+
+async fn downloads(pool: &PgPool) -> R<Vec<(Option<String>, Option<String>, String)>> {
+    let sql =
+        "SELECT actor_id::text, target, details::text FROM audit.audit_log WHERE action = 'attachment.downloaded'";
+    Ok(sqlx::query_as(sql).fetch_all(pool).await?)
+}
+
+/// P1-T7c2 : sous chaque pièce, l'original se télécharge s'il est sain, sinon la page dit où en est le contrôle. Un virus
+/// ferme tout. Sans antivirus installé, rien de tout cela n'apparaît.
+#[tokio::test]
+async fn ac_p1_t7_page_offers_the_original_when_clean() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let cookie = signed_in(&pool, "agent@example.org", "agent").await?;
+    let (number, m) = request(&pool).await?;
+    let mut ids = Vec::new();
+    for (name, scan, copy, status) in [
+        ("saine.png", "clean", Some(1), Some("clean")),
+        ("attente.pdf", "pending", None, None),
+        ("virus.png", "clean", Some(1), Some("infected")),
+        ("illisible.png", "clean", Some(1), Some("error")),
+        ("programme.exe", "rejected", None, None),
+    ] {
+        let id = file(&pool, &m, name, scan, copy, 30).await?;
+        if let Some(status) = status {
+            judged(&pool, &id, status).await?;
+        }
+        ids.push(id);
+    }
+    let blobs = Blobs::with(&[(1, PNG)]);
+    let guarded = with_antivirus(&pool, Some(blobs.clone()))?;
+    let uri = format!("/c/WS-{number}");
+    let page = get(&guarded, &uri, Some(&cookie)).await?.text();
+    let chips: Vec<&str> = ids
+        .iter()
+        .map(|id| {
+            let from = page.find(&format!("id=\"pj-{id}\"")).and_then(|at| page.get(at..)).unwrap_or_default();
+            from.split("</li>").next().unwrap_or_default()
+        })
+        .collect();
+    let [clean, waiting, infected, failed, refused] = chips.as_slice() else { return Err("cinq pièces".into()) };
+    let link = |id: &str| format!("href=\"/c/WS-{number}/a/{id}/original\" download>Télécharger l'original");
+    assert!(clean.contains(&link(&ids[0]).replace('\'', "&#39;")) || clean.contains(&link(&ids[0])), "{clean}");
+    assert!(clean.contains("<span class=\"visually-hidden\"> <bdi>saine.png</bdi></span>"), "{clean}");
+    assert!(waiting.contains("Contrôle antivirus en cours") && !waiting.contains("/original"), "{waiting}");
+    assert!(infected.contains("Bloquée par l") && !infected.contains("/a/"), "{infected}");
+    assert!(!infected.contains("Contrôle") && !infected.contains("Non contrôlée"), "{infected}");
+    assert!(failed.contains("Non contrôlée") && failed.contains("/thumb") && !failed.contains("/original"), "{failed}");
+    assert!(refused.contains("Ne peut pas être affichée") && !refused.contains("Contrôle"), "{refused}");
+    // Ni antivirus, ni stockage : aucune mention, aucun lien ; le virus déjà trouvé reste fermé.
+    for app in [app(&pool, Some(blobs))?, with_antivirus(&pool, None)?] {
+        let page = get(&app, &uri, Some(&cookie)).await?.text();
+        assert!(!page.contains("/original") && !page.contains("Contrôle antivirus") && !page.contains("Non contrôlée"));
+        assert!(page.contains("Bloquée par l"));
+    }
+    Ok(())
+}
+
+/// P1-T7c2, SECURITY §6 : l'original part tel quel, toujours enregistré et jamais affiché, sous son nom ; le geste est au
+/// journal d'audit, sans le nom du fichier.
+#[tokio::test]
+async fn ac_p1_t7_original_downloaded_and_audited() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let cookie = signed_in(&pool, "agent@example.org", "agent").await?;
+    let (number, m) = request(&pool).await?;
+    let id = file(&pool, &m, "écran (1).html", "error", None, 30).await?;
+    judged(&pool, &id, "clean").await?;
+    let page = b"<script>alert(1)</script>";
+    let app = with_antivirus(&pool, Some(Blobs::with(&[(9, page)])))?;
+    let got = get(&app, &format!("/c/WS-{number}/a/{id}/original"), Some(&cookie)).await?;
+    assert_eq!((got.status, got.body.as_slice()), (StatusCode::OK, &page[..]));
+    assert_eq!(got.header("content-type"), "application/octet-stream");
+    let name = "attachment; filename=\"_cran__1_.html\"; filename*=UTF-8''%C3%A9cran%20%281%29.html";
+    assert_eq!(got.header("content-disposition"), name);
+    assert_eq!(got.header("content-security-policy"), CSP);
+    assert_eq!(got.header("x-content-type-options"), "nosniff");
+    assert_eq!(got.header("cache-control"), "no-store");
+    assert_eq!(got.header("referrer-policy"), "no-referrer");
+    let agent: String = sqlx::query_scalar("SELECT id::text FROM agents").fetch_one(&pool).await?;
+    assert_eq!(downloads(&pool).await?, [(Some(agent), Some(format!("attachment:{id}")), "{}".to_owned())]);
+    Ok(())
+}
+
+/// P1-T7c2 : tout le reste est refusé, sans ligne d'audit : pas d'antivirus installé, avis absent, virus, autre demande,
+/// observateur, personne. Sans ligne d'audit possible, rien ne part.
+#[tokio::test]
+async fn ac_p1_t7_original_refused_otherwise() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let cookie = signed_in(&pool, "agent@example.org", "agent").await?;
+    let viewer = signed_in(&pool, "viewer@example.org", "viewer").await?;
+    let (number, m) = request(&pool).await?;
+    let (other, _) = request(&pool).await?;
+    let clean = file(&pool, &m, "a.png", "clean", Some(1), 30).await?;
+    judged(&pool, &clean, "clean").await?;
+    let waiting = file(&pool, &m, "b.png", "clean", Some(1), 30).await?;
+    let infected = file(&pool, &m, "c.png", "clean", Some(1), 30).await?;
+    judged(&pool, &infected, "infected").await?;
+    let blobs = Blobs::with(&[(1, PNG), (9, PNG)]);
+    let guarded = with_antivirus(&pool, Some(blobs.clone()))?;
+    let uri = |number: i64, id: &str| format!("/c/WS-{number}/a/{id}/original");
+    let status = async |app: &Router, uri: String, cookie: Option<&str>| {
+        Ok::<_, Box<dyn Error>>(get(app, &uri, cookie).await?.status)
+    };
+    for refused in [
+        uri(number, &waiting),
+        uri(number, &infected),
+        uri(other, &clean),
+        uri(number, "x"),
+        format!("/c/WS-{number}/a/{infected}"),
+    ] {
+        assert_eq!(status(&guarded, refused.clone(), Some(&cookie)).await?, StatusCode::NOT_FOUND, "{refused}");
+    }
+    assert_eq!(status(&app(&pool, Some(blobs))?, uri(number, &clean), Some(&cookie)).await?, StatusCode::NOT_FOUND);
+    assert_eq!(status(&with_antivirus(&pool, None)?, uri(number, &clean), Some(&cookie)).await?, StatusCode::NOT_FOUND);
+    let gone = with_antivirus(&pool, Some(Blobs::with(&[])))?;
+    assert_eq!(status(&gone, uri(number, &clean), Some(&cookie)).await?, StatusCode::NOT_FOUND);
+    let broken = with_antivirus(&pool, Some(Arc::new(Broken)))?;
+    assert_eq!(status(&broken, uri(number, &clean), Some(&cookie)).await?, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(status(&guarded, uri(number, &clean), Some(&viewer)).await?, StatusCode::FORBIDDEN);
+    let anonymous = status(&guarded, uri(number, &clean), None).await?;
+    assert!(anonymous != StatusCode::OK, "{anonymous}");
+    assert!(downloads(&pool).await?.is_empty());
+    sqlx::query("ALTER FUNCTION audit.audit_append RENAME TO audit_append_absente").execute(&pool).await?;
+    let unwritten = get(&guarded, &uri(number, &clean), Some(&cookie)).await?;
+    assert_eq!((unwritten.status, unwritten.body.is_empty()), (StatusCode::INTERNAL_SERVER_ERROR, true));
+    Ok(())
+}

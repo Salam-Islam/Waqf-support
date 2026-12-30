@@ -6,7 +6,8 @@
 # dossier que posent setup-server.sh et waqf-backup.service), WAQF_CONFIG (config.toml de l'application ; celui de ce
 # dossier par défaut). Si cette configuration règle `audit_anchor_to` (empreinte d'audit, docs/OPERATIONS.md §2),
 # l'option compose.audit.yaml est ajoutée à la pile : elle exige le secret db_ro_password. De même,
-# `WAQF_SEND_SECRET=oui` ajoute compose.send.yaml, qui exige le secret mailbox-send (P2-T38a).
+# `WAQF_SEND_SECRET=oui` ajoute compose.send.yaml, qui exige le secret mailbox-send (P2-T38a), et `clamd_socket` dans la
+# configuration ajoute compose.antivirus.yaml (P1-T7c2) : l'antivirus démarre après un succès, et sa panne n'annule rien.
 # Étapes : signature et attestation SBOM vérifiées (identité exacte du workflow de main) avant toute commande Docker ;
 # image tirée ; dès qu'une base existe, sauvegarde (backup.sh --before-migration) juste avant la migration, et sans
 # sauvegarde réussie rien n'est migré (le retour arrière remet l'ancienne image, jamais l'ancien schéma) ;
@@ -46,6 +47,14 @@ files=(--file "$DIR/compose.yaml")
 if grep -Eq '^[[:space:]]*audit_anchor_to[[:space:]]*=' "$CONFIG"; then
 	files+=(--file "$DIR/compose.audit.yaml")
 fi
+# Option de l'antivirus (P1-T7c2) : décidée par la configuration elle-même, comme l'empreinte d'audit.
+antivirus=non
+if grep -Eq '^[[:space:]]*clamd_socket[[:space:]]*=' "$CONFIG"; then
+	antivirus=oui
+	files+=(--file "$DIR/compose.antivirus.yaml")
+	antivirus_sha=$(cat "$DIR/antivirus/clamd.conf" "$DIR/antivirus/freshclam.conf" | sha256sum) || die "réglages de l'antivirus illisibles ($DIR/antivirus)"
+	export WAQF_ANTIVIRUS_SHA=${antivirus_sha%% *}
+fi
 # Option du fournisseur d'envoi séparé (P2-T38a) : un secret de plus pour app. Toute autre valeur est une faute de frappe.
 case ${WAQF_SEND_SECRET:-non} in
 oui) files+=(--file "$DIR/compose.send.yaml") ;;
@@ -68,6 +77,11 @@ cosign verify-attestation --type cyclonedx "$ref" --certificate-identity "$IDENT
 # réseau `mail` de compose.yaml donnerait à l'application tout Internet. Vérifié avant toute commande Docker.
 systemctl is-active --quiet waqf-egress.service ||
 	die "filtre de sortie inactif (waqf-egress.service) : relancer setup-server.sh, voir docs/OPERATIONS.md"
+
+# L'antivirus a son propre pont vers Internet (signatures) : la version du filtre posée sur l'hôte doit le connaître.
+readonly EGRESS=${WAQF_EGRESS:-/run/waqf-egress}
+[[ $antivirus == non ]] || grep -qxF waqf-av "$EGRESS" 2>/dev/null ||
+	die "filtre de sortie sans l'antivirus (pont waqf-av absent de $EGRESS) : relancer setup-server.sh, voir docs/OPERATIONS.md"
 
 previous=""
 if [[ -f $STATE/current-digest ]]; then
@@ -122,6 +136,9 @@ if compose up --detach --wait app caddy render && smoke; then
 	printf '%s\n' "$DIGEST" >"$STATE/current-digest.tmp"
 	mv "$STATE/current-digest.tmp" "$STATE/current-digest"
 	echo "déployé : $DIGEST"
+	# Sans lui, les originaux restent fermés : un échec se dit, sans annuler la livraison.
+	[[ $antivirus == non ]] || compose up --detach clamd freshclam ||
+		echo "deploy.sh : antivirus non démarré, les originaux des pièces jointes restent fermés (OPERATIONS §7)" >&2
 	exit 0
 fi
 
