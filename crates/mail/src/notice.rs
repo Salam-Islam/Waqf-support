@@ -173,6 +173,14 @@ fn french(notice: Notice) -> Lines {
             "Copie de toutes les données demandée",
             "Un propriétaire a demandé une copie complète des données de l'outil. Elle est gardée sur le serveur. Si personne de l'équipe ne l'a prévue, un compte est peut-être volé : parlez-en tout de suite au propriétaire.",
         ),
+        Notice::UpdateWaiting => same(
+            "Nouvelle version disponible",
+            "Une version plus récente de l'outil est disponible. Elle ne s'est pas installée toute seule : la page des mises à jour dit pourquoi et comment l'installer.",
+        ),
+        Notice::SecurityUpdateWaiting => same(
+            "Mise à jour de sécurité à installer",
+            "Une version plus récente de l'outil corrige une faille de sécurité. Elle ne s'est pas installée toute seule : installez-la dès que possible, la page des mises à jour dit comment.",
+        ),
     }
 }
 
@@ -254,6 +262,14 @@ fn arabic(notice: Notice) -> Lines {
         Notice::AllDataRequested => same(
             "طلب نسخة من جميع البيانات",
             "طلب أحد المالكين نسخة كاملة من بيانات الأداة، وستُحفظ على الخادم. إن لم يكن أحد في الفريق ينتظر ذلك، فقد يكون أحد الحسابات مسروقًا: أخبروا المالك فورًا.",
+        ),
+        Notice::UpdateWaiting => same(
+            "إصدار جديد متاح",
+            "يتوفر إصدار أحدث من الأداة، ولم يُثبَّت تلقائيًا. توضح صفحة التحديثات السبب وطريقة التثبيت.",
+        ),
+        Notice::SecurityUpdateWaiting => same(
+            "تحديث أمني ينبغي تثبيته",
+            "يتوفر إصدار أحدث من الأداة يصلح ثغرة أمنية، ولم يُثبَّت تلقائيًا. يُرجى تثبيته في أقرب وقت، وتوضح صفحة التحديثات الطريقة.",
         ),
     }
 }
@@ -359,6 +375,14 @@ fn english(notice: Notice) -> Lines {
         Notice::AllDataRequested => same(
             "Copy of all data requested",
             "An owner has requested a full copy of the data in the tool. It is kept on the server. If nobody on the team expected this, an account may have been stolen: tell the owner right away.",
+        ),
+        Notice::UpdateWaiting => same(
+            "New version available",
+            "A newer version of the tool is available. It was not installed by itself: the updates page says why, and how to install it.",
+        ),
+        Notice::SecurityUpdateWaiting => same(
+            "Security update to install",
+            "A newer version of the tool fixes a security flaw. It was not installed by itself: please install it as soon as possible, the updates page says how.",
         ),
     }
 }
@@ -481,6 +505,7 @@ pub fn text(
         Link::Keys => format!("{see_keys}\r\n{origin}/passkeys\r\n\r\n"),
         Link::None => String::new(),
         Link::BotRules => format!("{see_rules}\r\n{origin}/admin/settings#bot\r\n\r\n"),
+        Link::Updates => format!("{see_rules}\r\n{origin}/admin/updates\r\n\r\n"),
         Link::HelpCenter => format!("{see_articles}\r\n{origin}/kb\r\n\r\n"),
         Link::Conversation if number.is_empty() => return None,
         Link::Conversation => format!("{open_request}\r\n{origin}/c/{number}\r\n\r\n"),
@@ -491,11 +516,12 @@ pub fn text(
     };
     let (subject, line) = (subject.replace("{n}", number), line.replace("{n}", number));
     // La date et le conseil de sécurité valent pour un changement de compte ou d'équipe, pas pour le travail à faire.
-    let (when, advice) = if matches!(notice.link(reader), Link::Conversation | Link::Conversations | Link::HelpCenter) {
-        (String::new(), String::new())
-    } else {
-        (format!("{}\r\n{happened}\r\n\r\n", happened_title(lang)), format!("{advice}\r\n\r\n"))
-    };
+    let (when, advice) =
+        if matches!(notice.link(reader), Link::Conversation | Link::Conversations | Link::HelpCenter | Link::Updates) {
+            (String::new(), String::new())
+        } else {
+            (format!("{}\r\n{happened}\r\n\r\n", happened_title(lang)), format!("{advice}\r\n\r\n"))
+        };
     Some((subject, format!("{line}\r\n\r\n{when}{link}{advice}{automatic}\r\n")))
 }
 
@@ -554,6 +580,7 @@ mod tests {
                     Link::Keys => Some("\r\nhttps://x.example/passkeys\r\n"),
                     Link::None => None,
                     Link::BotRules => Some("\r\nhttps://x.example/admin/settings#bot\r\n"),
+                    Link::Updates => Some("\r\nhttps://x.example/admin/updates\r\n"),
                     Link::HelpCenter => Some("\r\nhttps://x.example/kb\r\n"),
                     Link::Conversation | Link::Conversations => Some("\r\nhttps://x.example/c/WS-12\r\n"),
                 };
@@ -649,7 +676,8 @@ mod tests {
                 };
                 let (_, body) =
                     text(notice, Reader::Team, &locale, "https://x.example", about, WHEN).ok_or("sans texte")?;
-                let work = Notice::FOR_AGENT.contains(&notice) || notice == Notice::ArticlesToReview;
+                let todo = [Notice::ArticlesToReview, Notice::UpdateWaiting, Notice::SecurityUpdateWaiting];
+                let work = Notice::FOR_AGENT.contains(&notice) || todo.contains(&notice);
                 let dated = body.contains(&format!("\r\n\r\n{title}\r\n{WHEN}\r\n\r\n"));
                 assert_eq!(dated, !work, "{notice:?} : {body}");
                 assert_eq!(body.contains(WHEN), !work, "{notice:?}");

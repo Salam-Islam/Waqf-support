@@ -81,6 +81,7 @@ pub mod time_zone;
 pub mod timestamp;
 pub mod tool_name;
 pub mod tracking;
+pub mod updates;
 pub mod version;
 pub mod youtube;
 

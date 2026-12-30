@@ -827,6 +827,15 @@ CREATE TABLE service_settings (
   signed_in_version    bigint NOT NULL DEFAULT 0,
   signed_in_idle_hours integer NOT NULL DEFAULT 12,    -- 1 à 12
   signed_in_max_days   integer NOT NULL DEFAULT 7,     -- 1 à 7
+  -- Mises à jour de l'application (migration 0188, P2-T52b, `store::service_settings::updates`), avec leur propre version.
+  updates_version    bigint NOT NULL DEFAULT 0,
+  updates_mode       text NOT NULL DEFAULT 'tell',   -- 'frozen', 'tell', 'security', 'every'
+  updates_hour       integer NOT NULL DEFAULT 3,     -- 0 à 23, au fuseau de l'organisation
+  -- Ce que le serveur a trouvé, sans journal : dernière vérification, puis la version qui attend (les trois ensemble, ou aucune).
+  updates_checked_at timestamptz,
+  updates_found      text,                           -- « 1.2.3 »
+  updates_security   boolean,                        -- elle, ou une version entre les deux, corrige une faille
+  updates_by_hand    boolean,                        -- elle, ou une version entre les deux : un geste avant, ou pas de retour arrière
   -- Signature des réponses (migration 0120, P2-T32b), dans le quotidien mais avec sa propre version. Domaine
   -- `signature_text` : 1 à 300 caractères, 4 lignes au plus, ni ligne vide ni espace aux bords, ni contrôle (hors saut de
   -- ligne) ni marque bidirectionnelle. NULL : le nom de l'outil. Au journal : le nom du réglage, jamais le texte.

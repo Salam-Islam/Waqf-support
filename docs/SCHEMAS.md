@@ -142,7 +142,7 @@ flowchart TD
 | `web` | Pages htmx, formulaires, CSRF, sessions, passkeys : demandes, réponses types, centre d'aide, recherche, équipe et droits, barre de parole, présence ; pages publiques du centre d'aide, leur recherche et leur plan du site, éteints par défaut (P4-T2a, P4-T2b) | HTTP |
 | `jobs` | Relève, traitement, envoi, copie des images, purge, réveil, canari, empreinte d'audit, surveillance (§4) | via `mail` et `store` |
 | `render` | Décoder puis réencoder une image en PNG, avec sa vignette JPEG ; second binaire de l'image | fichiers du dossier d'échange |
-| `app` | Binaire : configuration, démarrage, tâches, arrêt propre ; commandes `migrate`, `import-all`, `bootstrap-admin`, `owner-add`, `owner-remove`, `agent-reset`, `mailbox-send-mode`, `contact-export`, `articles-import`, `responses-import`, `bot-first-version`, `audit-check`, `images-retry` | tout |
+| `app` | Binaire : configuration, démarrage, tâches, arrêt propre ; commandes `migrate`, `import-all`, `bootstrap-admin`, `owner-add`, `owner-remove`, `agent-reset`, `mailbox-send-mode`, `contact-export`, `articles-import`, `responses-import`, `bot-first-version`, `audit-check`, `images-retry`, `update-due`, `update-seen` | tout |
 | `ai` | Port du modèle d'IA (format compatible OpenAI, ADR 0018), masquage, budget, sommaire des fiches et choix par le modèle (ADR 0029, P6-T2b1), assemblage du contexte (sources entre marqueurs, P6-T2a), contrat de sortie et vérifications (P6-T5a), faux modèle, adaptateur HTTP | réseau (vers le modèle de `[ai]`, un service de la pile, par la tâche `brouillons_ia`) |
 | `testkit` | Horloge et aléa de test, règles du dépôt vérifiées par des tests | aucun |
 | `kb` | Fichier d'échange du bot (`bot_format`, JSON canonique) ; rendu d'un article en HTML sûr (`article_html`), ses sections pour l'IA (`article_sections`, P6-T2b2) | aucun |
@@ -935,6 +935,13 @@ erDiagram
     bigint signed_in_version
     int signed_in_idle_hours
     int signed_in_max_days
+    bigint updates_version
+    text updates_mode
+    int updates_hour
+    timestamptz updates_checked_at
+    text updates_found
+    boolean updates_security
+    boolean updates_by_hand
     bigint signature_version
     signature_text signature_fr
     signature_text signature_ar
@@ -1380,7 +1387,7 @@ Présent, avec ses limites :
 - **Reprise des réponses types d'un ancien outil** (P4-T3c) : `store::response_import` (capacité `CanImportContent`, D5 relu en base), par la commande `app responses-import` ; `ResponseState::ToReview` jusqu'à « Mettre en service » (audit `response.imported`, puis `response.reviewed`).
 - **Reprise des articles d'un ancien outil** (P4-T3a) : `store::help_import` (capacité `CanImportContent`, au nom d'un compte actif qui a D13 et D14, relus en base), par la commande `app articles-import` ; tout en brouillon, audit `article.created` et `help_center.imported`.
 - **Import complet** (P2-T13c) : `store::full_import` (capacité `CanImportEverything`), par la commande `app import-all` en `migrator`, dans une base neuve de la même version ; aucun envoi en attente ne repart, boîtes en marche parallèle, audit `data.imported`.
-- **Fichier des réglages** (P2-T42b) : `/admin/settings-file` (`web::admin_settings_file`) ; lu et écrit par `kb::settings_file`, repris en une transaction par `store::service_settings::copy` (D20 et ré-authentification « clé »), une ligne `settings.changed` par réglage changé. Une liste fermée : ni secret, ni site public, ni envoi, ni boîte, ni IA, ni protections du bot.
+- **Fichier des réglages** (P2-T42b) : `/admin/settings-file` (`web::admin_settings_file`) ; lu et écrit par `kb::settings_file`, repris en une transaction par `store::service_settings::copy` (D20 et ré-authentification « clé »), une ligne `settings.changed` par réglage changé. Une liste fermée : ni secret, ni site public, ni envoi, ni boîte, ni IA, ni protections du bot, ni mises à jour.
 - **Centre d'aide** : règles (`domain::article`), tables (`store::articles`), images (`store::article_images`), rendu (`kb::article_html`), éditeur `/kb` et bulletins existent ; les pages publiques (`web::help_public`), leur recherche (`web::help_search`) et l'avis des visiteurs (`web::help_feedback`) sont éteints par défaut. Une ancienne adresse d'article (table `redirects`, écrite par l'import) mène par une 301 à sa page en ligne (`web::help_moved`).
 - **IA** : `ai` et la tâche `brouillons_ia` proposent un brouillon que l'agent demande, relit et insère (`web::ai_draft`) ; un propriétaire l'allume à `/admin/ai`. Modèle local seulement ; pas encore d'évaluation (P6-T6).
 - **Bot** : son graphe et ses règles (`domain::bot_flow`), son fichier d'échange (`kb`), sa mise en ligne, son retour arrière et son arrêt (`store`) existent ; `/bot` montre ses changements en attente et sa version en ligne (`web::bot_editor`) et modifie leurs textes, leurs réglages et leur forme : ajouter, relier, retirer un bloc (`web::bot_gesture`, `web::bot_new`), `/bot/review` les fait relire, reçoit l'accord d'une deuxième personne puis les met en ligne (`web::bot_publish`), `/bot/history` ses versions et ce que chacune a changé (`web::bot_history`), d'où l'on revient à l'une d'elles (`web::bot_back`), `/bot/import` remplace ses changements en attente par un fichier (`web::bot_import`), `/bot/figures` dit combien de visites chaque écran a reçues et comment elles l'ont quitté (`web::bot_figures`), `/bot/uncovered` les demandes qu'il aurait pu éviter (`web::bot_uncovered`), et sa page publique (`web::bot_page`, `/w/v1/bot`), éteinte par défaut, montre le bot d'exemple ou la version en marche, avec ses questions et le formulaire en dernier écran ; elle compte les écrans vus de la version en marche (`web::bot_events`, `store::bot_stats`).

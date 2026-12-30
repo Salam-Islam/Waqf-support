@@ -27,6 +27,7 @@ use crate::conversation::RepoError;
 use crate::sessions::{self, ReauthTokenHash, SessionError, SessionHash};
 
 pub mod copy;
+pub mod updates;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SaveError {
