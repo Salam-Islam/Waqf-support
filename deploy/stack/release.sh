@@ -91,6 +91,8 @@ while IFS= read -r -d '' file; do
 	chown --reference="$TARGET" "$(dirname "$TARGET/$name")" "$TARGET/$name.nouveau"
 	mv -f "$TARGET/$name.nouveau" "$TARGET/$name"
 done < <(find "$HERE" -type f -print0)
+# Dit si l'on peut revenir en arrière, même sans réseau (waqf).
+if [[ -f $HERE/../../docs/VERSIONS.md ]]; then install -m 644 "$HERE/../../docs/VERSIONS.md" "$TARGET/VERSIONS.md"; fi
 if [[ -f $HOOK ]] && ! bash "$HOOK" "$TARGET" >/dev/null; then
 	cp -a "$copy/." "$TARGET/"
 	die "raccord des sites voisins en échec : fichiers d'avant remis, rien n'est redémarré"
@@ -102,6 +104,9 @@ echo "   fichiers d'avant : $copy"
 step "3/5 Livraison (l'arrêt de l'ancienne version peut prendre 4 min 30)"
 as_deploy "$TARGET/deploy.sh" "$DIGEST" ||
 	die "PAS LIVRÉ (voir le message de deploy.sh) ; fichiers d'avant : $copy"
+# Ce qu'il faut à « waqf rollback » (P2-T54a) : la version remplacée, ses fichiers, et celle qui la remplace. Livrée de nouveau à
+# l'identique, une version n'est pas sa propre version d'avant.
+[[ $previous == "$DIGEST" ]] || as_deploy tee "$STATE/previous" <<<"$previous $(basename "$copy") $DIGEST" >/dev/null
 
 step "4/5 Preuves"
 failures=0

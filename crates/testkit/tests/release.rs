@@ -48,6 +48,9 @@ impl Sandbox {
             fs::copy(staging.join(f), archive.join(f))?;
         }
         fs::write(archive.join("compose.yaml"), "neuf\n")?;
+        let docs = this.0.join(format!("Waqf-support-{COMMIT}/docs"));
+        fs::create_dir_all(&docs)?;
+        fs::write(docs.join("VERSIONS.md"), "# Versions\n")?;
         // Comme `tar` sous un umask strict : rien pour les autres.
         fs::set_permissions(archive.join("compose.yaml"), fs::Permissions::from_mode(0o600))?;
         fs::write(archive.join("config.toml"), "log_level = \"info\"\n")?;
@@ -173,6 +176,11 @@ fn ac_p2_t22k_release_copies_deploys_and_proves() -> TestResult {
     let watched = position("sleep ").ok_or("aucune surveillance")?;
     assert!(signed < deployed && deployed < watched, "{calls}");
     assert!(calls.lines().any(|l| l.starts_with("sleep ") && l.ends_with(" 60")), "{calls}");
+    // Ce que lit `waqf rollback` (P2-T54a) : version remplacée, ses fichiers, version livrée ; et la liste des versions.
+    let noted = fs::read_to_string(sandbox.0.join("server/srv/waqf/state/previous"))?;
+    let copy_name = copy.file_name().ok_or("nom")?.to_string_lossy();
+    assert_eq!(noted, format!("{OLD} {copy_name} {DIGEST}\n"));
+    assert_eq!(fs::read_to_string(sandbox.target().join("VERSIONS.md"))?, "# Versions\n");
     // La sortie reste lisible sur le serveur si la connexion est coupée.
     assert!(fs::read_to_string(sandbox.0.join("server/srv/waqf/stack.log"))?.contains("LIVRÉ : "));
     // Le journal est compté, jamais recopié ; ce que cette commande n'installe pas est signalé.

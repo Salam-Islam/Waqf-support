@@ -43,8 +43,13 @@ versions porte « 1.2.3+<code du commit> », et les réglages l'appellent « ver
 
 **Passer à la dernière version numérotée** (P2-T52a) : `sudo bash /srv/waqf/stack/update.sh`, sur le serveur, sans rien à recopier. Elle lit la liste
 des versions de `main`, garde la plus récente dont l'étiquette existe, montre tout ce qui sépare les deux versions et demande « oui », puis lance le
-`release.sh` de cette version. Jamais de version plus ancienne que celle en service ; revenir en arrière reste un geste à part (plus bas). `--check` : rien
+`release.sh` de cette version. Jamais de version plus ancienne que celle en service ; revenir en arrière est un geste à part (`waqf rollback`). `--check` : rien
 n'est changé, code 0 à jour, 10 si une version attend. Le staging, qui suit `main`, garde la méthode suivante.
+
+**La commande `waqf`** (P2-T54a, `deploy/stack/waqf`, lien `/usr/local/bin/waqf` posé par `setup-server.sh` ; sur un serveur installé avant : `sudo bash /srv/waqf/stack/waqf …`) : `status`, `update`, `rollback`, `backup`, `logs`.
+- `status` : code 0 si tout va bien, 1 si un point est à voir. Il ne change rien.
+- `rollback` revient à la version que la dernière livraison a remplacée. `release.sh` la note dans `state/previous` avec ses fichiers (`stack.avant-…`, à ne pas supprimer tant qu'on veut pouvoir revenir) et pose `VERSIONS.md` dans la pile. La commande relit « Retour arrière » de chaque version quittée, refuse si l'une dit « impossible », demande « oui », puis passe par le `deploy.sh` de l'ancienne version (signature, sauvegarde, tests de fumée). `waqf.env` et `config.local.toml` restent ceux d'aujourd'hui. Refait, il annule le retour. Codes : 0 revenu ; 2 revenu, mais un point est à voir ; 1 rien n'a changé.
+- Entre deux versions numérotées (staging), `VERSIONS.md` ne garantit rien : la commande le dit, lire les notes de retour plus bas avant « oui ». Une livraison faite par `deploy.sh` seul n'est pas notée : le retour se fait alors à la main.
 
 **Mises à jour au choix du propriétaire** (P2-T52b, page `/admin/updates`) : `waqf-update.timer`, posée par `setup-server.sh`, lance chaque heure `/usr/local/sbin/waqf-update.sh --auto` (copie de `update.sh`, à root), qui pose deux questions à l'application. `app update-due` répond `now` à l'heure choisie, sinon `later`. `app update-seen none`, ou `app update-seen <version> ordinary|security alone|by-hand`, garde ce que le serveur a trouvé, prévient les propriétaires s'il le faut, et répond `install` ou `wait`. L'application ne peut donc rien installer elle-même.
 - **Jamais installée seule** : une version, ou une version entre les deux, dont la ligne « À faire avant » n'est pas exactement « rien », ou dont « Retour arrière » n'est pas « possible ». Ces lignes sont relues dans l'archive du commit signé avant `release.sh`.
