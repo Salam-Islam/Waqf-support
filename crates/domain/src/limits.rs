@@ -1353,8 +1353,8 @@ pub const BULLETINS_LISTED_MAX: i64 = 50;
 pub const BULLETINS_MAX: i64 = 2_000;
 /// Formulaire d'un bulletin : toutes les langues de l'écran, encodées (l'arabe prend 6 octets par lettre).
 pub const BULLETIN_FORM_MAX_BYTES: usize = 256 * KIB;
-/// Trois champs par langue, trois autres et ceux du protocole.
-pub const BULLETIN_FORM_MAX_FIELDS: usize = 64;
+/// Trois champs par langue, trois autres, ceux du protocole, et une case par produit du catalogue (P4-T4f).
+pub const BULLETIN_FORM_MAX_FIELDS: usize = 64 + CATALOGUE_ITEMS_MAX;
 /// Réponse groupée (P4-T4c) : demandes montrées et envoyées par geste au plus ; le reste vient au geste suivant.
 pub const BULLETIN_REPLY_BATCH_MAX: usize = BULK_PICKS_MAX;
 /// Une case par demande, au plus autant de langues, le geste et le compte montré.

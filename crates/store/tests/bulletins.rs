@@ -1,12 +1,14 @@
 //! P4-T4a : bulletins d'incident en base (SPEC F-BULLETIN, AC-BULLETIN-1).
 
+use std::collections::BTreeSet;
+
 use domain::authz::{can_edit_help_center, can_publish_help_center};
 use domain::bulletin::{BulletinError, BulletinState, BulletinText, ExpectedHours, Phase, Severity};
 use domain::rights::{Extra, Extras};
-use domain::{AgentId, Locale, Role, Timestamp, Version, limits};
-use sqlx::PgPool;
+use domain::{AgentId, CatalogueItemId, Locale, Role, Timestamp, Version, limits};
+use sqlx::{PgConnection, PgPool};
 use store::articles::ArticlesError;
-use store::bulletins::{self, BulletinsError, NewBulletin, Step};
+use store::bulletins::{self, Bulletin, BulletinsError, NewBulletin, Step};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -38,6 +40,7 @@ async fn ac_p4_t4_expired_bulletin_hidden(pool: PgPool) -> R {
         symptoms: vec!["écran".to_owned()],
         lasts: Some(ExpectedHours::new(2)?),
         texts: vec![(Locale::parse("fr")?, BulletinText::parse("Panne", "Nous cherchons.", "Redémarrer.")?)],
+        products: BTreeSet::new(),
     };
     let empty = NewBulletin { texts: Vec::new(), ..new.clone() };
     let refused = bulletins::create(&mut conn, &editor, &empty, at(0)?).await;
@@ -148,6 +151,7 @@ async fn ac_p4_t4_public_step_makes_open_screens_reread(pool: PgPool) -> R {
         symptoms: Vec::new(),
         lasts: None,
         texts: vec![(Locale::parse("fr")?, BulletinText::parse("Panne", "Nous cherchons.", "")?)],
+        products: BTreeSet::new(),
     };
     let id = bulletins::create(&mut conn, &editor, &new, at(0)?).await?;
     let publish = Step::Publish(Phase::Investigating);
@@ -196,6 +200,7 @@ async fn ac_p4_t4_bulletin_is_corrected() -> R {
             (ar, BulletinText::parse("عطل", "نبحث", "")?),
             (fr, BulletinText::parse("Pane", "Texte.", "Rien.")?),
         ],
+        products: BTreeSet::new(),
     };
     let id = bulletins::create(&mut conn, &editor, &first, at(0)?).await?;
     let other = bulletins::create(&mut conn, &editor, &first, at(0)?).await?;
@@ -209,6 +214,7 @@ async fn ac_p4_t4_bulletin_is_corrected() -> R {
             (en, BulletinText::parse("Outage", "Text.", "")?),
             (fr, BulletinText::parse("Panne", "Corrigé.", "")?),
         ],
+        products: BTreeSet::new(),
     };
     let empty = NewBulletin { texts: Vec::new(), ..second.clone() };
     let refused = bulletins::correct(&mut conn, (&editor, None), (id, Version::INITIAL), &empty, at(0)?).await;
@@ -270,5 +276,94 @@ async fn ac_p4_t4_bulletin_is_corrected() -> R {
         said.push(next.payload().to_owned());
     }
     assert_eq!(said, ["relire", "relire", "relire", "fin"]);
+    Ok(())
+}
+
+/// La liste de l'équipe, produits compris.
+async fn named(conn: &mut PgConnection, now: Timestamp) -> R<Vec<Bulletin>> {
+    let mut listed = bulletins::list(conn, now).await?;
+    bulletins::name_products(conn, &mut listed).await?;
+    Ok(listed)
+}
+
+/// P4-T4f : les produits se gardent, se remplacent et se lisent dans l'ordre du catalogue ; seul un produit en service se
+/// choisit, et celui qui est retiré ensuite reste où il était.
+#[tokio::test]
+async fn ac_p4_t4_products_are_stored_and_checked() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'p@example.org', 'A', 'admin')")
+        .bind(PUBLISHER)
+        .execute(&pool)
+        .await?;
+    let who = testkit::active_principal_with(AgentId::parse(PUBLISHER)?, Role::Admin, Extras::from_list(&[]))?;
+    let (editor, publisher) = (can_edit_help_center(&who)?, can_publish_help_center(&who)?);
+    let item = |n: u8| CatalogueItemId::parse(&format!("0190a8f0-0000-7000-8000-0000000000e{n}"));
+    let (clock, screen, old, theme, unknown) = (item(1)?, item(2)?, item(3)?, item(4)?, item(5)?);
+    sqlx::query(
+        "INSERT INTO catalogue_items (id, kind, slug, label_fr, label_ar, label_en, position, retired)
+         SELECT ('0190a8f0-0000-7000-8000-0000000000e' || n)::uuid, kind, slug, slug, slug, slug, position, retired
+         FROM (VALUES (1, 'product', 'horloge', 2, false), (2, 'product', 'ecran', 1, false),
+                      (3, 'product', 'ancien', 3, true), (4, 'theme', 'panne', 1, false)) AS i (n, kind, slug, position, retired)",
+    )
+    .execute(&pool)
+    .await?;
+    let mut conn = pool.acquire().await?;
+    let with = |products: &[CatalogueItemId]| -> R<NewBulletin> {
+        Ok(NewBulletin {
+            severity: Severity::new(1)?,
+            symptoms: Vec::new(),
+            lasts: None,
+            texts: vec![(Locale::parse("fr")?, BulletinText::parse("Panne", "Texte.", "")?)],
+            products: products.iter().copied().collect(),
+        })
+    };
+    for bad in [old, theme, unknown] {
+        let refused = bulletins::create(&mut conn, &editor, &with(&[clock, bad])?, at(0)?).await;
+        assert_eq!(refused, Err(BulletinsError::Refused(BulletinError::Products)), "{bad:?}");
+    }
+    let none: i64 = sqlx::query_scalar("SELECT count(*) FROM bulletins").fetch_one(&mut *conn).await?;
+    assert_eq!(none, 0, "un refus n'écrit rien");
+    let both = bulletins::create(&mut conn, &editor, &with(&[clock, screen])?, at(0)?).await?;
+    let bare = bulletins::create(&mut conn, &editor, &with(&[])?, at(1)?).await?;
+    let one = bulletins::create(&mut conn, &editor, &with(&[clock])?, at(2)?).await?;
+    let listed = named(&mut conn, at(2)?).await?;
+    let read: Vec<_> = listed.iter().map(|b| (b.id, b.products.iter().map(|p| p.id).collect::<Vec<_>>())).collect();
+    assert_eq!(read, [(one, vec![clock]), (bare, vec![]), (both, vec![screen, clock])]);
+    let names: Vec<_> = listed.iter().flat_map(|b| &b.products).map(|p| p.labels.fr().to_owned()).collect();
+    assert_eq!(names, ["horloge", "ecran", "horloge"]);
+
+    // Retiré depuis : il reste là où il était, il ne s'ajoute pas ailleurs, et une fois ôté il ne revient pas.
+    sqlx::query("UPDATE catalogue_items SET retired = true WHERE slug = 'ecran'").execute(&mut *conn).await?;
+    let public = (&editor, Some(&publisher));
+    bulletins::correct(&mut conn, public, (both, Version::INITIAL), &with(&[screen])?, at(3)?).await?;
+    let refused = bulletins::correct(&mut conn, public, (one, Version::INITIAL), &with(&[screen])?, at(3)?).await;
+    assert_eq!(refused, Err(BulletinsError::Refused(BulletinError::Products)));
+    let publish = Step::Publish(Phase::Identified);
+    bulletins::step(&mut conn, &publisher, (both, Version::new(1)?), publish, at(3)?).await?;
+    let mut served = bulletins::served(&mut conn, at(3)?).await?;
+    assert_eq!(
+        (served.len(), served.iter().flat_map(|b| &b.products).count()),
+        (1, 0),
+        "jamais pour le public ni pour l'IA"
+    );
+    bulletins::name_products(&mut conn, &mut served).await?;
+    assert_eq!(served.iter().flat_map(|b| &b.products).map(|p| p.id).collect::<Vec<_>>(), [screen]);
+    bulletins::correct(&mut conn, public, (both, Version::new(2)?), &with(&[clock])?, at(3)?).await?;
+    let back = bulletins::correct(&mut conn, public, (both, Version::new(3)?), &with(&[screen])?, at(3)?).await;
+    assert_eq!(back, Err(BulletinsError::Refused(BulletinError::Products)));
+    let kept: Vec<_> = named(&mut conn, at(3)?).await?.into_iter().map(|b| (b.id, b.products.len())).collect();
+    assert_eq!(kept, [(both, 1), (one, 1), (bare, 0)], "en ligne d'abord ; les autres bulletins ne bougent pas");
+
+    // Un retrait en cours de validation : la création l'attend, puis refuse.
+    let mut retiring = pool.begin().await?;
+    sqlx::query("UPDATE catalogue_items SET retired = true WHERE slug = 'horloge'").execute(&mut *retiring).await?;
+    let new = with(&[clock])?;
+    let commit = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        retiring.commit().await
+    };
+    let (raced, committed) = tokio::join!(bulletins::create(&mut conn, &editor, &new, at(4)?), commit);
+    committed?;
+    assert_eq!(raced, Err(BulletinsError::Refused(BulletinError::Products)));
     Ok(())
 }

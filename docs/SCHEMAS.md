@@ -1213,12 +1213,14 @@ erDiagram
   }
 ```
 
-**Bulletins** (P4-T4a, `store::bulletins`, page `/kb/bulletins`) : brouillon, puis en ligne avec son avancement, puis clos. En ligne, il est aussi au-dessus de la liste des demandes de l'équipe (P4-T4d). Il se corrige tant qu'il est un brouillon ou en ligne (P4-T4e, page `/kb/bulletins/{id}`). Une demande se lie à un bulletin (P4-T4c) ; une fois clos, chaque demande liée reçoit au plus une réponse groupée, son propre message et son propre email (`store::bulletin_reply`, page `/kb/bulletins/{id}/reply`).
+**Bulletins** (P4-T4a, `store::bulletins`, page `/kb/bulletins`) : brouillon, puis en ligne avec son avancement, puis clos. En ligne, il est aussi au-dessus de la liste des demandes de l'équipe (P4-T4d). Il se corrige tant qu'il est un brouillon ou en ligne (P4-T4e, page `/kb/bulletins/{id}`). Les produits concernés se cochent dans le catalogue (P4-T4f) ; seule l'équipe les voit. Une demande se lie à un bulletin (P4-T4c) ; une fois clos, chaque demande liée reçoit au plus une réponse groupée, son propre message et son propre email (`store::bulletin_reply`, page `/kb/bulletins/{id}/reply`).
 
 ```mermaid
 erDiagram
   agents ||--o{ bulletins : "crée"
   bulletins ||--o{ bulletin_texts : "une par langue"
+  bulletins ||--o{ bulletin_products : "concerne"
+  catalogue_items ||--o{ bulletin_products : "produit"
   bulletins |o--o{ conversations : "liées"
   bulletins |o--o{ messages : "réponse groupée"
 
@@ -1235,6 +1237,10 @@ erDiagram
     text locale PK
     text title
     text message
+  }
+  bulletin_products {
+    uuid bulletin_id PK
+    uuid item_id PK
   }
 ```
 

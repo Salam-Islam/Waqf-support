@@ -12,7 +12,8 @@ test.beforeAll(() => {
   const args = ["compose", "-f", "deploy/dev/compose.yaml", "exec", "-T", "postgres", "psql", "-qAtX", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "waqf_e2e"];
   const input = people.map(({ id, role, token }) => `
     INSERT INTO agents (id, email, display_name, role) VALUES ('${id}', 'incidents-${role}@example.org', 'Incidents', '${role}') ON CONFLICT DO NOTHING;
-    INSERT INTO sessions (id_hash, agent_id, expires_at) VALUES (decode('${createHash("sha256").update(token).digest("hex")}', 'hex'), '${id}', now() + interval '1 day');`).join("");
+    INSERT INTO sessions (id_hash, agent_id, expires_at) VALUES (decode('${createHash("sha256").update(token).digest("hex")}', 'hex'), '${id}', now() + interval '1 day');`).join("") + `
+    INSERT INTO catalogue_items (kind, slug, label_fr, label_ar, label_en, position) VALUES ('product', 'e2e-ecran', 'Écran mural', 'شاشة جدارية', 'Wall screen', 901), ('product', 'e2e-horloge', 'Horloge d’essai', 'ساعة تجريبية', 'Test clock', 902) ON CONFLICT DO NOTHING;`;
   execFileSync("docker", args, { cwd: path.resolve(__dirname, "../.."), input });
 });
 
@@ -24,8 +25,8 @@ const enter = (context: BrowserContext, who: number, lang: string) =>
   ]);
 
 const words = {
-  fr: { title: "Écran noir <b>", message: "Nous cherchons.\nMerci de patienter.", help: "Redémarrer l’écran.", found: "Cause trouvée", correct: "Corriger", saved: "Bulletin corrigé.", kept: "Version enregistrée", fixed: "Écran figé", meanwhile: "Que faire en attendant" },
-  ar: { title: "شاشة سوداء", message: "نبحث عن السبب.\nشكرًا لصبركم.", help: "أعيدوا تشغيل الشاشة.", found: "حُدّد السبب", correct: "تصحيح", saved: "تم تصحيح النشرة.", kept: "النسخة المحفوظة", fixed: "شاشة متجمدة", meanwhile: "ما العمل في الأثناء" },
+  fr: { title: "Écran noir <b>", message: "Nous cherchons.\nMerci de patienter.", help: "Redémarrer l’écran.", found: "Cause trouvée", correct: "Corriger", saved: "Bulletin corrigé.", kept: "Version enregistrée", fixed: "Écran figé", meanwhile: "Que faire en attendant", product: "Écran mural", other: "Horloge d’essai" },
+  ar: { title: "شاشة سوداء", message: "نبحث عن السبب.\nشكرًا لصبركم.", help: "أعيدوا تشغيل الشاشة.", found: "حُدّد السبب", correct: "تصحيح", saved: "تم تصحيح النشرة.", kept: "النسخة المحفوظة", fixed: "شاشة متجمدة", meanwhile: "ما العمل في الأثناء", product: "شاشة جدارية", other: "ساعة تجريبية" },
 } as const;
 
 async function journey(browser: import("@playwright/test").Browser, info: TestInfo, lang: keyof typeof words) {
@@ -49,6 +50,16 @@ async function journey(browser: import("@playwright/test").Browser, info: TestIn
   await desk.locator(`[name="title-${lang}"]`).fill(w.title);
   await desk.locator(`[name="message-${lang}"]`).fill(w.message);
   await desk.locator(`[name="workaround-${lang}"]`).fill(w.help);
+  // P4-T4f : le produit concerné, coché au clavier.
+  await desk.getByRole("checkbox", { name: w.product }).focus();
+  await desk.keyboard.press("Space");
+  for (const [name, width, scheme] of [["1440", 1440, "light"], ["320-sombre", 320, "dark"]] as const) {
+    await desk.setViewportSize({ width, height: 844 });
+    await desk.emulateMedia({ colorScheme: scheme });
+    await look(desk, info, `produits-${lang}-${name}`);
+  }
+  await desk.setViewportSize({ width: 1280, height: 720 });
+  await desk.emulateMedia({ colorScheme: "light" });
   await desk.locator('form[action="/kb/bulletins"] button').click();
   await desk.locator('form[action$="/publish"] button').click();
 
@@ -61,6 +72,8 @@ async function journey(browser: import("@playwright/test").Browser, info: TestIn
   await page.keyboard.press("Enter");
   await expect(block.getByRole("heading", { name: w.title })).toBeVisible();
   await expect(block.getByText(w.meanwhile)).toBeVisible();
+  await expect(block.getByText(w.product)).toBeVisible();
+  await expect(block.getByText(w.other)).toHaveCount(0);
   await expect(block.locator("time")).not.toContainText("UTC");
 
   // L'avancement suit ; ce que l'agent a ouvert le reste, et l'heure reste celle du navigateur.
@@ -93,10 +106,13 @@ async function correct(desk: Page, page: Page, info: TestInfo, lang: keyof typeo
   const title = (tab: Page) => tab.locator(`[name="title-${lang}"]`);
   await expect(title(desk)).toHaveValue(w.title);
   await expect(desk.locator(`[name="message-${lang}"]`)).toHaveValue(w.message);
+  await expect(desk.getByRole("checkbox", { name: w.product })).toBeChecked();
+  await desk.getByRole("checkbox", { name: w.other }).check();
   await title(desk).fill(`${w.fixed} 1`);
   await title(desk).press("Enter");
   await expect(desk.getByRole("status").filter({ hasText: w.saved })).toBeFocused();
   await expect(page.locator("#incidents").getByRole("heading", { name: `${w.fixed} 1` })).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator("#incidents").getByText(w.other)).toBeVisible();
 
   await title(late).fill(w.fixed);
   await title(late).press("Enter");

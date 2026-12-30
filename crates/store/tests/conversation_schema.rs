@@ -161,13 +161,14 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 89] = [
+    let more_objects: [(&str, &str, &str); 90] = [
         // Le premier serveur de chaque secret (P2-T38c, 0193) : ajouté, jamais changé ni supprimé.
         ("app_rw", "mailbox_servers", "INSERT SELECT"),
         // Centre d'aide (P4-T1b, 0096) : rien ne se supprime, une version publiée s'ajoute et ne se modifie jamais.
         ("app_rw", "kb_collections", "INSERT SELECT"),
         ("app_rw", "bulletins", "INSERT SELECT"),
         ("app_rw", "bulletin_texts", "DELETE INSERT SELECT"),
+        ("app_rw", "bulletin_products", "DELETE INSERT SELECT"),
         ("app_rw", "bulletin_answered", "SELECT"),
         ("app_rw", "bulletin_waiting", "SELECT"),
         ("app_rw", "articles", "INSERT SELECT"),

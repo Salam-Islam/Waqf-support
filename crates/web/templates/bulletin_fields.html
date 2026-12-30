@@ -27,3 +27,11 @@
 {%- endif %}
 <label>{{ tr.msg("kb-bulletin-symptoms") }}
 <input name="symptoms" maxlength="500" autocomplete="off" value="{{ form.symptoms }}"></label>
+{%- if !form.products.is_empty() %}
+<fieldset aria-describedby="products-help"><legend>{{ tr.msg("kb-bulletin-products") }}</legend>
+{%- for p in form.products %}
+<label><input type="checkbox" name="product" value="{{ p.id }}"{% if p.chosen %} checked{% endif %}> <span><bdi>{{ p.name }}</bdi>{% if p.retired %} {{ tr.msg("kb-bulletin-product-retired") }}{% endif %}</span></label>
+{%- endfor %}
+<p class="hint" id="products-help">{{ tr.msg("kb-bulletin-products-help") }}</p>
+</fieldset>
+{%- endif %}

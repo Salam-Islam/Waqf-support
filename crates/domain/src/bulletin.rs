@@ -1,5 +1,5 @@
 //! Bulletin d'incident (P4-T4, SPEC F-BULLETIN-1 et 2) : brouillon, puis en ligne avec son avancement, puis clos. Le
-//! public ne voit qu'un bulletin en ligne et non échu (AC-BULLETIN-1). Produits et versions : avec le catalogue (P2-T33).
+//! public ne voit qu'un bulletin en ligne et non échu (AC-BULLETIN-1). Produits concernés : ceux du catalogue (P4-T4f).
 
 use std::time::Duration;
 
@@ -22,6 +22,8 @@ pub enum BulletinError {
     Severity,
     #[error("durée prévue invalide")]
     Duration,
+    #[error("produit inconnu du catalogue ou retiré")]
+    Products,
 }
 
 /// 1 (mineur) à 4 (grave).

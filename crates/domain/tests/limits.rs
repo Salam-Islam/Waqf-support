@@ -473,6 +473,7 @@ fn ac_p5_t3_key_lockout_offers_24_hours() {
 fn ac_p4_t4_group_reply_limits() {
     assert_eq!((limits::BULLETIN_REPLY_BATCH_MAX, limits::BULLETIN_REPLY_FORM_MAX_FIELDS), (50, 104));
     assert_eq!(limits::BULLETIN_REPLY_FORM_MAX_BYTES, 524_288);
+    assert_eq!(limits::BULLETIN_FORM_MAX_FIELDS, 164, "chaque produit du catalogue a sa case");
 }
 
 #[test]

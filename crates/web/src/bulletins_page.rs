@@ -6,20 +6,23 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::BulletinId;
 use domain::authz::can_bulk_reply;
 use domain::bulletin::{
     BulletinError, BulletinState, BulletinText, ExpectedHours, Phase, Severity, symptoms as parse_symptoms,
 };
+use domain::catalogue::CatalogueKind;
+use domain::inbox::neutralize_bidi;
 use domain::locale::Locale;
-use domain::{Timestamp, Version, limits};
+use domain::{BulletinId, CatalogueItemId, Timestamp, Version, limits};
 use sqlx::PgConnection;
 use store::articles::ArticlesError;
 use store::bulletins::{self, Bulletin, BulletinsError, NewBulletin, Step};
+use store::catalogue::{self, CatalogueItem, CatalogueStoreError};
 
 use crate::admin_bot_rules::{Moment, moment};
 use crate::admin_tags::field_among;
-use crate::conversation_page::LANGUAGES;
+use crate::bot_changes::separators;
+use crate::conversation_page::{LANGUAGES, label_in};
 use crate::help_article::{Refusal, direction, expected_in, invalid, with_status};
 use crate::help_center::{Editor, internal};
 use crate::inbox::Nav;
@@ -44,6 +47,8 @@ struct Typed {
     symptoms: String,
     /// Langue, titre, message, contournement.
     texts: Vec<(&'static str, [String; 3])>,
+    /// Cases cochées, telles qu'envoyées.
+    products: Vec<String>,
 }
 
 #[derive(Default)]
@@ -62,6 +67,20 @@ struct Field {
     workaround: String,
 }
 
+/// Les produits concernés, dans la langue de l'écran (`bulletin_products.html`) ; vide : rien n'est dit.
+pub(crate) struct Products {
+    pub(crate) names: Vec<String>,
+    pub(crate) comma: &'static str,
+}
+
+/// Une case du formulaire.
+struct ProductChoice {
+    id: String,
+    name: String,
+    chosen: bool,
+    retired: bool,
+}
+
 /// Les champs d'un bulletin (`bulletin_fields.html`), à la création comme à la correction.
 struct Form {
     fields: Vec<Field>,
@@ -70,6 +89,15 @@ struct Form {
     symptoms: String,
     /// En ligne : la durée annoncée ne se corrige pas ; elle repart telle quelle.
     fixed_hours: Option<String>,
+    /// Les produits en service, et ceux déjà cochés même retirés.
+    products: Vec<ProductChoice>,
+}
+
+impl Form {
+    fn chosen(&self, tr: &i18n::Tr<'_>) -> Products {
+        let names = self.products.iter().filter(|p| p.chosen).map(|p| p.name.clone()).collect();
+        Products { names, comma: separators(tr).0 }
+    }
 }
 
 /// Un texte du bulletin : qui publie voit tout ce qui partira.
@@ -90,6 +118,7 @@ struct Row {
     phase: &'static str,
     severity: u8,
     symptoms: String,
+    products: Products,
     revision: u64,
     /// Clé de l'état.
     state: &'static str,
@@ -167,14 +196,39 @@ pub(crate) struct Incident {
     /// Clé de l'avancement.
     pub(crate) phase: &'static str,
     pub(crate) ends: Option<Moment>,
+    pub(crate) products: Products,
+}
+
+fn products(tr: &i18n::Tr<'_>, bulletin: &Bulletin) -> Products {
+    let names = bulletin.products.iter().map(|p| neutralize_bidi(label_in(&p.labels, tr.lang()))).collect();
+    Products { names, comma: separators(tr).0 }
+}
+
+/// Les produits du catalogue, retirés compris. Illisible, la page de correction s'arrête : sans ses cases, elle les effacerait.
+async fn catalogue_products(conn: &mut PgConnection) -> Result<Vec<CatalogueItem>, BulletinsError> {
+    let mut items = catalogue::list(conn).await.map_err(|error| match error {
+        CatalogueStoreError::Database(error) => BulletinsError::from(error),
+        _ => ArticlesError::Corrupt.into(),
+    })?;
+    items.retain(|item| item.kind == CatalogueKind::Product);
+    Ok(items)
 }
 
 /// Illisibles, les incidents manquent à l'écran : les demandes restent accessibles.
 pub(crate) async fn current(conn: &mut PgConnection, now: Timestamp) -> Vec<Bulletin> {
-    bulletins::served(conn, now).await.unwrap_or_else(|error| {
+    let mut served = bulletins::served(conn, now).await.unwrap_or_else(|error| {
         tracing::error!(%error, "bulletins illisibles");
         Vec::new()
-    })
+    });
+    name_products(conn, &mut served).await;
+    served
+}
+
+/// Illisibles, les produits manquent à l'écran : le bulletin se lit, se publie et se clôt quand même.
+async fn name_products(conn: &mut PgConnection, bulletins: &mut [Bulletin]) {
+    if let Err(error) = bulletins::name_products(conn, bulletins).await {
+        tracing::error!(%error, "produits des bulletins illisibles");
+    }
 }
 
 pub(crate) fn incidents(tr: &i18n::Tr<'_>, served: &[Bulletin], now: Timestamp) -> Vec<Incident> {
@@ -183,7 +237,7 @@ pub(crate) fn incidents(tr: &i18n::Tr<'_>, served: &[Bulletin], now: Timestamp) 
             BulletinState::Live { ends_at, .. } => ends_at.map(moment),
             BulletinState::Draft | BulletinState::Resolved => None,
         };
-        Some(Incident { text: shown(own(tr, b)?), phase: state_key(b.state, now), ends })
+        Some(Incident { text: shown(own(tr, b)?), phase: state_key(b.state, now), ends, products: products(tr, b) })
     };
     served.iter().filter_map(incident).collect()
 }
@@ -222,6 +276,7 @@ fn row(tr: &i18n::Tr<'_>, editor: &Editor, bulletin: &Bulletin, now: Timestamp) 
         },
         severity: bulletin.severity.get(),
         symptoms: bulletin.symptoms.join(", "),
+        products: products(tr, bulletin),
         revision: bulletin.revision.get(),
         state: state_key(bulletin.state, now),
         draft: bulletin.state == BulletinState::Draft,
@@ -232,7 +287,7 @@ fn row(tr: &i18n::Tr<'_>, editor: &Editor, bulletin: &Bulletin, now: Timestamp) 
     })
 }
 
-fn form(tr: &i18n::Tr<'_>, typed: &Typed, live: bool) -> Form {
+fn form(tr: &i18n::Tr<'_>, typed: &Typed, live: bool, items: &[CatalogueItem]) -> Form {
     let field = |(code, _): (&'static str, &'static str)| {
         let kept = typed.texts.iter().find(|(lang, _)| *lang == code).map(|(_, t)| t.clone());
         let [title, message, workaround] = kept.unwrap_or_default();
@@ -240,12 +295,19 @@ fn form(tr: &i18n::Tr<'_>, typed: &Typed, live: bool) -> Form {
     };
     let severity = typed.severity.parse().unwrap_or(2);
     let hours = typed.hours.parse().unwrap_or(24);
+    let product = |item: &CatalogueItem| {
+        let id = item.id.as_uuid().to_string();
+        let chosen = typed.products.contains(&id);
+        let name = neutralize_bidi(label_in(&item.labels, tr.lang()));
+        (chosen || !item.retired).then_some(ProductChoice { id, name, chosen, retired: item.retired })
+    };
     Form {
         fields: LANGUAGES.into_iter().map(field).collect(),
         severities: [1, 2, 3, 4].map(|level| (level, level == severity)),
         durations: DURATIONS.map(|(h, key)| (h, key, h == hours)).to_vec(),
         symptoms: typed.symptoms.clone(),
         fixed_hours: live.then(|| hours.to_string()),
+        products: items.iter().filter_map(product).collect(),
     }
 }
 
@@ -260,23 +322,31 @@ fn stored(bulletin: &Bulletin) -> Typed {
         hours: bulletin.lasts.map_or(0, ExpectedHours::get).to_string(),
         symptoms: bulletin.symptoms.join(", "),
         texts: LANGUAGES.into_iter().filter_map(|(code, _)| Some((code, text(code)?))).collect(),
+        products: bulletin.products.iter().map(|p| p.id.as_uuid().to_string()).collect(),
     }
 }
 
 async fn show(state: &AppState, headers: &HeaderMap, editor: &Editor, said: Said) -> Response {
     let read = async {
         let mut conn = state.pool.acquire().await.map_err(BulletinsError::from)?;
-        bulletins::list(&mut conn, state.clock.now()).await
+        let mut listed = bulletins::list(&mut conn, state.clock.now()).await?;
+        name_products(&mut conn, &mut listed).await;
+        // Sans catalogue, un nouveau bulletin se prépare encore, sans produit.
+        let items = catalogue_products(&mut conn).await.unwrap_or_else(|error| {
+            tracing::error!(%error, "bulletins : catalogue illisible");
+            Vec::new()
+        });
+        Ok::<_, BulletinsError>((listed, items))
     };
-    let listed = match read.await {
-        Ok(listed) => listed,
+    let (listed, items) = match read.await {
+        Ok(read) => read,
         Err(error) => return internal(&error),
     };
     let now = state.clock.now();
     let refused = said.error;
     let page = with_nav(state, headers, &editor.principal, "/kb", |tr, csrf_token, nav| {
         let rows = listed.iter().filter_map(|b| row(&tr, editor, b, now)).collect();
-        let form = form(&tr, &said.typed, false);
+        let form = form(&tr, &said.typed, false, &items);
         let may_publish = editor.publish.is_some();
         let may_reply = can_bulk_reply(&editor.principal).is_ok();
         render(&BulletinsPage { tr, nav, csrf_token, may_publish, may_reply, rows, form, said })
@@ -289,6 +359,7 @@ fn refusal(error: &BulletinsError) -> Option<Refusal> {
         BulletinsError::Refused(BulletinError::Title) => invalid("", "kb-error-title"),
         BulletinsError::Refused(BulletinError::Text) => invalid("", "kb-bulletin-error-text"),
         BulletinsError::Refused(BulletinError::Symptoms) => invalid("", "kb-bulletin-error-symptoms"),
+        BulletinsError::Refused(BulletinError::Products) => invalid("", "kb-bulletin-error-products"),
         BulletinsError::Refused(BulletinError::Severity | BulletinError::Duration) => {
             invalid("", "kb-bulletin-error-text")
         }
@@ -317,6 +388,11 @@ fn typed(form: &[u8]) -> Typed {
         hours: value(form, "hours"),
         symptoms: value(form, "symptoms"),
         texts: LANGUAGES.into_iter().map(|(code, _)| (code, text(code))).collect(),
+        products: url::form_urlencoded::parse(form)
+            .take(limits::BULLETIN_FORM_MAX_FIELDS)
+            .filter(|(name, _)| name == "product")
+            .map(|(_, id)| id.into_owned())
+            .collect(),
     }
 }
 
@@ -338,11 +414,13 @@ fn parsed(typed: &Typed) -> Result<NewBulletin, BulletinError> {
         0 => None,
         hours => Some(ExpectedHours::new(hours)?),
     };
+    let products = typed.products.iter().map(|id| CatalogueItemId::parse(id)).collect::<Result<_, _>>();
     Ok(NewBulletin {
         severity: Severity::new(number(&typed.severity).ok_or(BulletinError::Severity)?)?,
         symptoms: parse_symptoms(&typed.symptoms)?,
         lasts,
         texts,
+        products: products.map_err(|_| BulletinError::Products)?,
     })
 }
 
@@ -393,11 +471,12 @@ async fn show_one(
 ) -> Response {
     let read = async {
         let mut conn = state.pool.acquire().await.map_err(BulletinsError::from)?;
-        bulletins::get(&mut conn, id).await
+        let bulletin = bulletins::get(&mut conn, id).await?;
+        Ok::<_, BulletinsError>((bulletin, catalogue_products(&mut conn).await?))
     };
-    let bulletin = match read.await {
-        Ok(Some(bulletin)) => bulletin,
-        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+    let (bulletin, items) = match read.await {
+        Ok((Some(bulletin), items)) => (bulletin, items),
+        Ok((None, _)) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => return internal(&error),
     };
     let now = state.clock.now();
@@ -417,7 +496,7 @@ async fn show_one(
             csrf_token,
             id: id.as_uuid().to_string(),
             expected: expected.get(),
-            form: form(&tr, &typed, live),
+            form: form(&tr, &typed, live, &items),
             error,
             saved,
             live,
@@ -529,6 +608,7 @@ mod tests {
             lasts: None,
             revision: Version::new(7)?,
             texts: Vec::new(),
+            products: Vec::new(),
         };
         let phase = Phase::Identified;
         let live = Bulletin { state: BulletinState::Live { phase, ends_at: None }, ..draft.clone() };
@@ -554,6 +634,7 @@ mod tests {
             (BulletinsError::Refused(BulletinError::Title), (422, "kb-error-title")),
             (BulletinsError::Refused(BulletinError::Symptoms), (422, "kb-bulletin-error-symptoms")),
             (BulletinsError::Articles(ArticlesError::TooMany), (409, "kb-error-full")),
+            (BulletinsError::Refused(BulletinError::Products), (422, "kb-bulletin-error-products")),
             (BulletinsError::Refused(BulletinError::Severity), (422, "kb-bulletin-error-text")),
             (BulletinsError::Refused(BulletinError::Duration), (422, "kb-bulletin-error-text")),
             (BulletinsError::Articles(ArticlesError::Busy), (409, "kb-error-busy")),

@@ -328,6 +328,11 @@ pub const TABLES: &[Table] = &[
         insert: "INSERT INTO public.bulletin_texts AS t OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_record(NULL::public.bulletin_texts, $1::jsonb) RETURNING to_jsonb(t) = $1::jsonb",
     },
     Table {
+        name: "bulletin_products",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.bulletin_products t",
+        insert: "INSERT INTO public.bulletin_products AS t OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_record(NULL::public.bulletin_products, $1::jsonb) RETURNING to_jsonb(t) = $1::jsonb",
+    },
+    Table {
         name: "kb_collections",
         open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.kb_collections t",
         insert: "INSERT INTO public.kb_collections AS t OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_record(NULL::public.kb_collections, $1::jsonb) RETURNING to_jsonb(t) = $1::jsonb",

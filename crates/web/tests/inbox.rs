@@ -488,6 +488,26 @@ async fn ac_p4_t4_current_incidents_above_the_requests() -> R<()> {
     let (_, html) = get(&app, "/inbox?view=open", &format!("{admin}; __Host-waqf-lang=en")).await?;
     assert!(incidents(&html).is_some_and(|b| b.contains("Lenteur") && b.contains("Current incidents")));
 
+    // P4-T4f : les produits concernés, dans la langue de l'agent ; rien pour un bulletin sans produit.
+    sqlx::query(
+        "WITH item AS (
+           INSERT INTO catalogue_items (kind, slug, label_fr, label_ar, label_en, position)
+           VALUES ('product', 'ecran', 'Écran mural', 'شاشة', 'Wall screen', 1),
+                  ('product', 'horloge', 'Horloge', 'ساعة', 'Clock', 2) RETURNING id)
+         INSERT INTO bulletin_products (bulletin_id, item_id)
+         SELECT t.bulletin_id, item.id FROM bulletin_texts t, item WHERE t.title = 'Écran noir'",
+    )
+    .execute(&pool)
+    .await?;
+    for (lang, line) in [
+        ("fr", "Produits concernés : <bdi>Écran mural</bdi>, <bdi>Horloge</bdi>"),
+        ("ar", "المنتجات المعنية: <bdi>شاشة</bdi>، <bdi>ساعة</bdi>"),
+    ] {
+        let (_, html) = get(&app, "/inbox?view=open", &format!("{viewer}; __Host-waqf-lang={lang}")).await?;
+        let block = incidents(&html).ok_or("bloc avec produits")?;
+        assert_eq!(block.matches(line).count(), 1, "{block}");
+    }
+
     // Un bulletin abîmé ne coupe pas l'accès aux demandes.
     sqlx::query("ALTER TABLE bulletin_texts DROP CONSTRAINT bulletin_texts_title_check").execute(&pool).await?;
     sqlx::query("UPDATE bulletin_texts SET title = ''").execute(&pool).await?;

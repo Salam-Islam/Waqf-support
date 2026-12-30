@@ -2211,3 +2211,106 @@ async fn ac_p4_t4_screen_corrects_a_bulletin() -> R {
     assert!(html.contains("ne se corrige plus") && html.contains("Pas enregistré."), "{html}");
     Ok(())
 }
+
+/// P4-T4f : les produits d'un bulletin se cochent à la création et à la correction, et l'équipe les lit ; un produit retiré
+/// reste s'il y était, sinon il est refusé et la saisie reste.
+#[tokio::test]
+async fn ac_p4_t4_screen_chooses_products() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let writer = Agent::writer(&pool).await?;
+    let (_, html) = writer.get("/kb/bulletins").await?;
+    assert!(!html.contains(r#"name="product""#), "catalogue vide : rien à cocher");
+
+    let [clock, screen, old] = ["1", "2", "3"].map(|n| format!("0190a8f0-0000-7000-8000-0000000000e{n}"));
+    sqlx::query(
+        "INSERT INTO catalogue_items (id, kind, slug, label_fr, label_ar, label_en, position, retired) VALUES
+           ($1::uuid, 'product', 'horloge', 'Horloge & co', 'ساعة', 'Clock', 2, false),
+           ($2::uuid, 'product', 'ecran', 'Écran', 'شاشة', 'Screen', 1, false),
+           ($3::uuid, 'product', 'ancien', 'Ancien', 'قديم', 'Old', 3, true),
+           (uuidv7(), 'theme', 'panne', 'Thème panne', 'عطل', 'Outage', 1, false)",
+    )
+    .bind(&clock)
+    .bind(&screen)
+    .bind(&old)
+    .execute(&pool)
+    .await?;
+    let ticked = |id: &str| format!(r#"name="product" value="{id}" checked"#);
+    let offered = |id: &str| format!(r#"name="product" value="{id}""#);
+    let (_, html) = writer.get("/kb/bulletins").await?;
+    assert!(html.contains(&offered(&clock)) && html.contains(&offered(&screen)), "{html}");
+    assert!(!html.contains(&offered(&old)) && !html.contains("Thème panne"), "{html}");
+    assert!(!html.contains(&ticked(&clock)) && !html.contains("Produits concernés :"), "{html}");
+
+    // Le formulaire entier, tel que le navigateur l'envoie : les cases viennent après tous les autres champs.
+    let names: Vec<String> = ["fr", "ar", "en", "es", "de", "tr", "nl", "pt", "it"]
+        .iter()
+        .flat_map(|lang| ["title", "message", "workaround"].map(|field| format!("{field}-{lang}")))
+        .collect();
+    let mut sent: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "")).collect();
+    sent.iter_mut().filter(|(n, _)| *n == "title-fr" || *n == "message-fr").for_each(|(_, v)| *v = "Panne");
+    sent.extend([("severity", "2"), ("hours", "24"), ("symptoms", "")]);
+    // Autant de cases qu'un grand catalogue : la dernière est lue aussi.
+    sent.extend([("product", clock.as_str()); 40]);
+    sent.push(("product", &screen));
+    let (status, _, html) = writer.post("/kb/bulletins", &sent).await?;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let line = "Produits concernés : <bdi>Écran</bdi>, <bdi>Horloge &#38; co</bdi>";
+    assert!(html.contains(line), "dans l'ordre du catalogue : {html}");
+    assert!(!html.contains(&ticked(&clock)), "le formulaire repart vide : {html}");
+
+    // La correction porte les produits enregistrés, même celui qui a été retiré depuis.
+    sqlx::query("UPDATE catalogue_items SET retired = true WHERE slug = 'ecran'").execute(&pool).await?;
+    let id: String = sqlx::query_scalar("SELECT id::text FROM bulletins").fetch_one(&pool).await?;
+    let uri = format!("/kb/bulletins/{id}");
+    let (_, html) = writer.get(&uri).await?;
+    assert!(html.contains(&ticked(&clock)) && html.contains(&ticked(&screen)), "{html}");
+    assert_eq!(html.matches("(retiré)").count(), 1, "{html}");
+    let base = [("severity", "2"), ("hours", "24"), ("title-fr", "Panne"), ("message-fr", "Panne")];
+    let with = |expected: &'static str, products: &[&str]| -> Vec<(&str, String)> {
+        let base = base.iter().map(|&(n, v)| (n, v.to_owned()));
+        let products = products.iter().map(|id| ("product", (*id).to_owned()));
+        std::iter::once(("expected", expected.to_owned())).chain(base).chain(products).collect()
+    };
+    let post = async |fields: Vec<(&str, String)>| {
+        let fields: Vec<(&str, &str)> = fields.iter().map(|(n, v)| (*n, v.as_str())).collect();
+        writer.post(&uri, &fields).await
+    };
+    let (status, _, html) = post(with("0", &[&screen])).await?;
+    assert_eq!(status, StatusCode::OK, "retiré mais déjà là : gardé. {html}");
+    assert!(html.contains(&ticked(&screen)) && !html.contains(&ticked(&clock)), "{html}");
+
+    // Un produit retiré qui n'y était pas, ou un identifiant illisible : refusé, la saisie reste cochée.
+    for bad in [old.as_str(), "x"] {
+        let (status, _, html) = post(with("1", &[&clock, bad])).await?;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+        assert!(html.contains("n’est plus au catalogue") && html.contains(&ticked(&clock)), "{html}");
+        assert!(!html.contains(&ticked(&screen)), "décoché par la personne : {html}");
+        assert_eq!(html.contains(&ticked(&old)), bad == old, "{html}");
+    }
+
+    // Conflit : les produits enregistrés sont montrés face à la saisie. Puis plus aucun produit.
+    let (status, _, html) = post(with("0", &[&clock])).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(html.contains("Produits concernés : <bdi>Écran</bdi>") && html.contains(&ticked(&clock)), "{html}");
+    let (status, _, html) = post(with("1", &[])).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!html.contains(&ticked(&screen)) && !html.contains(&offered(&screen)), "{html}");
+    assert!(!html.contains("Produits concernés : aucun"), "{html}");
+    let (status, _, html) = post(with("1", &[&clock])).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(html.contains("Produits concernés : aucun"), "l'écart est dit : {html}");
+
+    // Clos par ailleurs : la saisie se copie encore, produits compris.
+    sqlx::query("UPDATE bulletins SET status = 'resolved', published_at = now(), resolved_at = now()")
+        .execute(&pool)
+        .await?;
+    let (_, _, html) = post(with("2", &[&clock])).await?;
+    assert!(html.contains("Produits concernés : <bdi>Horloge &#38; co</bdi>"), "{html}");
+
+    // Catalogue abîmé : la liste s'ouvre encore ; la correction s'arrête, sinon elle effacerait les produits.
+    sqlx::query("ALTER TABLE catalogue_items DROP CONSTRAINT catalogue_items_label_fr_check").execute(&pool).await?;
+    sqlx::query("UPDATE catalogue_items SET label_fr = '' WHERE slug = 'panne'").execute(&pool).await?;
+    assert_eq!(writer.get("/kb/bulletins").await?.0, StatusCode::OK);
+    assert_eq!(writer.get(&uri).await?.0, StatusCode::INTERNAL_SERVER_ERROR);
+    Ok(())
+}

@@ -120,6 +120,7 @@ impl Desk {
             symptoms: Vec::new(),
             lasts: Some(ExpectedHours::new(lasts)?),
             texts: texts.iter().map(text).collect::<R<_>>()?,
+            products: std::collections::BTreeSet::new(),
         };
         let id = bulletins::create(&mut self.conn, &self.editor, &new, at(0)?).await?;
         let publish = Step::Publish(Phase::Investigating);
