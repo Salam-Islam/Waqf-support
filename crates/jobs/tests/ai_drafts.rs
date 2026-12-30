@@ -8,7 +8,7 @@ use std::time::Duration;
 use ai::context::Nonce;
 use ai::draft::RULES;
 use ai::llm::{ChatReply, ChatRequest, LlmClient, LlmError};
-use ai::profile::Profile;
+use ai::profile::{Hosting, Profile};
 use ai::scripted::ScriptedLlm;
 use ai::summary::Summary;
 use domain::ai_run::{Proposal, Reason, Usage};
@@ -166,6 +166,7 @@ impl Bench {
     fn drafter<C>(&self, client: C) -> Drafter<C> {
         Drafter {
             pool: self.pool.clone(),
+            profile: Profile::local(),
             client,
             model: "modele-essai".to_owned(),
             allowed: AllowedLinks::default(),
@@ -176,7 +177,11 @@ impl Bench {
 
     /// Un passage de la tâche, avec ces réponses du modèle ; rend les requêtes reçues.
     async fn pass(&self, replies: Vec<Result<ChatReply, LlmError>>) -> Vec<ChatRequest> {
-        let drafter = self.drafter(ScriptedLlm::new(replies));
+        self.pass_with(Profile::local(), replies).await
+    }
+
+    async fn pass_with(&self, profile: Profile, replies: Vec<Result<ChatReply, LlmError>>) -> Vec<ChatRequest> {
+        let drafter = Drafter { profile, ..self.drafter(ScriptedLlm::new(replies)) };
         run(&drafter, &self.clock, &mut OnePass(true)).await;
         drafter.client.requests()
     }
@@ -529,5 +534,38 @@ fn ac_p6_t5_task_counts_the_cards_left_out() -> R {
     let built = Summary::build(&Profile::local(), RULES, &cards);
     assert!(built.left_out() > 1 && built.len() > 1, "{}", built.left_out());
     assert_eq!(left_out(&cards), built.left_out());
+    Ok(())
+}
+
+/// P6-T11a : la tâche suit le profil de sa fonction, pas une taille écrite dans le code.
+#[tokio::test]
+async fn ac_p6_t11_each_function_has_its_profile() -> R {
+    let b = bench().await?;
+    b.turned_on().await?;
+    let card = b.card(0).await?;
+    b.asked(QUESTION).await?;
+    let small = Profile::new("petit", Hosting::Local, 24_000, 1_000, Duration::from_secs(5))?;
+    let requests = b.pass_with(small, vec![chosen(), answer(card)]).await;
+    assert!(matches!(b.state().await?, Some(State::Written(_))));
+    let shown: Vec<String> = requests.iter().map(|request| format!("{request:?}")).collect();
+    let [choice, draft] = shown.as_slice() else { return Err("deux appels".into()) };
+    assert!(choice.contains("max_output_tokens: 60,") && draft.contains("max_output_tokens: 1000,"), "{draft}");
+    Ok(())
+}
+
+/// P6-T11a : vers un modèle externe, aucun appel ne part, même masqué, tant que la fiche (ADR 0026) n'est pas branchée ; rien
+/// n'est compté comme dépensé, et l'agent lit que l'IA ne répond pas.
+#[tokio::test]
+async fn ac_p6_t11_external_profile_never_gets_a_message() -> R {
+    let b = bench().await?;
+    b.turned_on().await?;
+    let card = b.card(0).await?;
+    // Un sujet réservé : lu jusqu'au bout, il donnerait « horaire de prière ». L'arrêt vient donc avant toute lecture.
+    b.asked("À quelle heure est la prière du fajr ?").await?;
+    let external = Profile::new("api", Hosting::External, 24_000, 3_000, Duration::from_secs(5))?;
+    let requests = b.pass_with(external, vec![chosen(), answer(card)]).await;
+    assert!(requests.is_empty());
+    assert!(matches!(b.state().await?, Some(State::Nothing(Reason::Unavailable))));
+    assert_eq!(b.spent().await?, Usage::default());
     Ok(())
 }

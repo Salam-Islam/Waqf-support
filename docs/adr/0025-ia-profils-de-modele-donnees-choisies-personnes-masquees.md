@@ -1,6 +1,6 @@
 # ADR 0025 — IA : profils de modèle, données choisies, personnes masquées
 
-- Statut : accepté (24 décembre 2026, direction donnée par le propriétaire ; détails par Claude). Aucun code encore. §2 remplacé en partie par l'ADR 0026 pour un profil externe. Taille du profil local : ADR 0029.
+- Statut : accepté (24 décembre 2026, direction donnée par le propriétaire ; détails par Claude). Aucun code encore. §2 remplacé en partie par l'ADR 0026 pour un profil externe. Taille du profil local : ADR 0029. §1 et « Avant d'allumer », point 4 (clé en fichier secret), remplacés en partie par l'ADR 0031 : modèle, adresse et clé se règlent à l'écran.
 - Remplace : dans l'ADR 0006, « articles entiers » comme seule forme et « 25 000 tokens ». Complète l'ADR 0018 (un port, un adaptateur).
 - Inchangé : aucun outil, vérifications V1 à V10 (ADR 0005), pas de recherche vectorielle, IA éteinte par défaut, un humain relit et envoie.
 

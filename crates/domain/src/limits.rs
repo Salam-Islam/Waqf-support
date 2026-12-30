@@ -1195,6 +1195,18 @@ pub const AI_SCRIPTED_REQUESTS_MAX: usize = 1_000;
 pub const AI_REPLY_MAX_BYTES: usize = 256 * KIB;
 /// IA : délai d'un appel au modèle, au plus (configurable en dessous ; le modèle local met 1 à 3 minutes sur le staging).
 pub const AI_CALL_TIMEOUT_MAX: Duration = Duration::from_mins(10);
+/// Relais vers les services d'IA (ADR 0031) : demande d'ouverture, puis début du TLS, en octets au plus.
+pub const AI_RELAY_HEAD_MAX_BYTES: usize = KIB;
+pub const AI_RELAY_HELLO_MAX_BYTES: usize = 16 * KIB;
+/// Relais : attente de sa réponse par l'application, au plus ; un peu plus que ce qu'il se donne pour ouvrir.
+pub const AI_RELAY_ANSWER_TIMEOUT: Duration = Duration::from_secs(25);
+/// Relais : temps pour ouvrir un passage (demande, nom, connexion, début du TLS), puis pour s'en servir, au plus.
+pub const AI_RELAY_OPEN_TIMEOUT: Duration = Duration::from_secs(20);
+pub const AI_RELAY_TUNNEL_MAX: Duration = Duration::from_mins(11);
+pub const AI_RELAY_ACCEPT_PAUSE: Duration = Duration::from_millis(100);
+/// Relais : passages ouverts en même temps ; noms ajoutés sur le serveur ; au plus.
+pub const AI_RELAY_TUNNELS_MAX: usize = 16;
+pub const AI_RELAY_EXTRA_HOSTS_MAX: usize = 20;
 /// IA : nom du modèle dans la configuration, en caractères au plus.
 pub const AI_MODEL_NAME_MAX_CHARS: usize = 200;
 // Une réponse longue passe le nettoyage du message du formulaire avant d'être mesurée.
