@@ -619,5 +619,6 @@ fn ac_p6_t11_relay_limits() {
     assert_eq!((limits::AI_RELAY_HEAD_MAX_BYTES, limits::AI_RELAY_HELLO_MAX_BYTES), (1_024, 16_384));
     assert_eq!((limits::AI_RELAY_TUNNELS_MAX, limits::AI_RELAY_EXTRA_HOSTS_MAX), (16, 20));
     assert_eq!((limits::AI_RELAY_OPEN_TIMEOUT.as_secs(), limits::AI_RELAY_ACCEPT_PAUSE.as_millis()), (20, 100));
+    assert_eq!(limits::AI_RELAY_ANSWER_TIMEOUT.as_secs(), limits::AI_RELAY_OPEN_TIMEOUT.as_secs() + 5);
     assert_eq!(limits::AI_RELAY_TUNNEL_MAX.as_secs(), limits::AI_CALL_TIMEOUT_MAX.as_secs() + 60);
 }

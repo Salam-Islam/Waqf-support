@@ -9,6 +9,7 @@ use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use domain::ai_service::{KNOWN_SERVICES, ServiceHost};
 use domain::limits;
@@ -93,8 +94,19 @@ impl Resolve for SystemDns {
     }
 }
 
+/// Temps donné pour ouvrir un passage, puis pour s'en servir. [`Times::LIMITS`] en production ; les essais les raccourcissent.
+#[derive(Debug, Clone, Copy)]
+pub struct Times {
+    pub open: Duration,
+    pub tunnel: Duration,
+}
+
+impl Times {
+    pub const LIMITS: Self = Self { open: limits::AI_RELAY_OPEN_TIMEOUT, tunnel: limits::AI_RELAY_TUNNEL_MAX };
+}
+
 /// Sert sans fin. Au-delà de `AI_RELAY_TUNNELS_MAX` passages, les suivants attendent leur tour.
-pub async fn serve<R: Resolve>(listener: TcpListener, allowed: Allowed, dns: R) -> io::Result<()> {
+pub async fn serve<R: Resolve>(listener: TcpListener, allowed: Allowed, dns: R, times: Times) -> io::Result<()> {
     let (allowed, dns) = (Arc::new(allowed), Arc::new(dns));
     let places = Arc::new(Semaphore::new(limits::AI_RELAY_TUNNELS_MAX));
     loop {
@@ -106,7 +118,7 @@ pub async fn serve<R: Resolve>(listener: TcpListener, allowed: Allowed, dns: R) 
         };
         let (allowed, dns) = (allowed.clone(), dns.clone());
         tokio::spawn(async move {
-            if let Err(refusal) = pass(client, &allowed, &*dns).await {
+            if let Err(refusal) = pass(client, &allowed, &*dns, times).await {
                 eprintln!("relay : passage refusé : {refusal}");
             }
             drop(place);
@@ -115,20 +127,36 @@ pub async fn serve<R: Resolve>(listener: TcpListener, allowed: Allowed, dns: R) 
 }
 
 /// Un passage : ouvert dans le délai, puis les octets chiffrés dans les deux sens, sans les lire.
-async fn pass<R: Resolve>(mut client: TcpStream, allowed: &Allowed, dns: &R) -> Result<(), Refusal> {
-    let opened = timeout(limits::AI_RELAY_OPEN_TIMEOUT, open(&mut client, allowed, dns)).await;
+async fn pass<R: Resolve>(mut client: TcpStream, allowed: &Allowed, dns: &R, times: Times) -> Result<(), Refusal> {
+    let opened = timeout(times.open, open(&mut client, allowed, dns)).await;
     let mut service = match opened.unwrap_or(Err(Refusal::Interrupted)) {
         Ok(service) => service,
         Err(refusal) => {
             if let Some(answer) = refusal.answer() {
-                let _ = timeout(limits::AI_RELAY_OPEN_TIMEOUT, client.write_all(answer.as_bytes())).await;
+                let _ = timeout(times.open, client.write_all(answer.as_bytes())).await;
             }
             return Err(refusal);
         }
     };
     // Une coupure d'un côté ou de l'autre est la fin normale d'un échange.
-    let _ = timeout(limits::AI_RELAY_TUNNEL_MAX, tokio::io::copy_bidirectional(&mut client, &mut service)).await;
+    let _ = timeout(times.tunnel, carry(&mut client, &mut service)).await;
     Ok(())
+}
+
+/// Porte les octets jusqu'au départ du client, qui rend sa place tout de suite : un service lent à fermer ne la garde pas.
+async fn carry(client: &mut TcpStream, service: &mut TcpStream) {
+    let (mut from_client, mut to_client) = client.split();
+    let (mut from_service, mut to_service) = service.split();
+    let answers = async {
+        let _ = tokio::io::copy(&mut from_service, &mut to_client).await;
+        // Le service a fini : le client lit la fin, puis ferme à son tour.
+        let _ = to_client.shutdown().await;
+        std::future::pending::<()>().await;
+    };
+    tokio::select! {
+        _ = tokio::io::copy(&mut from_client, &mut to_service) => {}
+        () = answers => {}
+    }
 }
 
 async fn open<R: Resolve>(client: &mut TcpStream, allowed: &Allowed, dns: &R) -> Result<TcpStream, Refusal> {

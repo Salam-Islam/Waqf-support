@@ -46,7 +46,7 @@ veut une solution simple, qui marche chez une autre organisation (une machine, A
 - Il lit le nom annoncé au début du TLS (SNI) et exige qu'il soit celui de la demande : sinon un passage ouvert pour un service de la liste
   mènerait à un autre site, servi par la même adresse.
 - L'adaptateur externe **exige** le relais (`Reach::Relay`), un nom complet et le port 443 ; il ne résout pas le nom et ne se connecte jamais lui-même.
-- Un proxy que l'organisation met à la place doit garantir la même chose : liste fermée de noms, port 443 seulement, refus des adresses internes. L'application
+- Un proxy que l'organisation met à la place s'écrit `http://nom:port` et doit être à une adresse privée. Il doit garantir la même chose : liste fermée de noms, port 443 seulement, refus des adresses internes. L'application
   ne peut pas le vérifier : la marche à suivre le dira.
 - Il n'a ni secret, ni base, ni volume, et ne voit que des octets chiffrés : le TLS va de l'application au service.
 - Aucun port publié : rien n'entre. Éteint au départ ; **l'allumer demande l'accord du propriétaire**.

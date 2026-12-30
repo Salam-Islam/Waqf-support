@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use domain::limits;
-use relay::{Allowed, Hello, ListError, Refusal, Resolve, SystemDns, read_hello, serve};
+use relay::{Allowed, Hello, ListError, Refusal, Resolve, SystemDns, Times, read_hello, serve};
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, ClientConnection, RootCertStore};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -27,6 +27,10 @@ impl Resolve for Here {
 
 /// Un faux service : dit ce qu'il a reçu, puis répond « vu » ; les noms joints par le relais y mènent tous.
 async fn bench(extra: &[&str]) -> R<(SocketAddr, mpsc::UnboundedReceiver<Vec<u8>>)> {
+    bench_within(extra, Times::LIMITS).await
+}
+
+async fn bench_within(extra: &[&str], times: Times) -> R<(SocketAddr, mpsc::UnboundedReceiver<Vec<u8>>)> {
     let service = TcpListener::bind("127.0.0.1:0").await?;
     let here = Here(service.local_addr()?);
     let (tell, seen) = mpsc::unbounded_channel();
@@ -43,13 +47,13 @@ async fn bench(extra: &[&str]) -> R<(SocketAddr, mpsc::UnboundedReceiver<Vec<u8>
         }
     });
     let extra: Vec<String> = extra.iter().map(|&name| name.to_owned()).collect();
-    Ok((start(Allowed::with(&extra)?, here).await?, seen))
+    Ok((start(Allowed::with(&extra)?, here, times).await?, seen))
 }
 
-async fn start<D: Resolve>(allowed: Allowed, dns: D) -> R<SocketAddr> {
+async fn start<D: Resolve>(allowed: Allowed, dns: D, times: Times) -> R<SocketAddr> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;
-    tokio::spawn(serve(listener, allowed, dns));
+    tokio::spawn(serve(listener, allowed, dns, times));
     Ok(address)
 }
 
@@ -131,7 +135,10 @@ async fn ac_p6_t11_relay_only_opens_listed_names() -> R {
 #[tokio::test]
 async fn ac_p6_t11_relay_checks_the_name_inside_tls() -> R {
     let (relay, mut seen) = bench(&[]).await?;
-    let endless = [&[22, 3, 1, 0x40, 0][..], &[0; 20 * 1024]].concat();
+    // Un début de TLS bien formé mais sans fin : 65 280 octets annoncés, en morceaux de 4 Kio. Seul le plafond l'arrête.
+    let piece = |first: &[u8]| [&[22, 3, 1, 0x10, 0][..], first, &vec![0; 4_096 - first.len()]].concat();
+    let endless = [piece(&[1, 0, 0xff, 0]), piece(&[]), piece(&[]), piece(&[]), piece(&[])].concat();
+    assert_eq!(read_hello(&endless), Hello::Partial);
     for start in [hello("autre.example.org")?, hello("9.9.9.9")?, b"GET / HTTP/1.1\r\n\r\n".to_vec(), endless] {
         let (mut client, answer) = ask(relay, &connect("api.openai.com")).await?;
         assert_eq!(answer, OPENED);
@@ -150,7 +157,7 @@ async fn ac_p6_t11_relay_says_when_a_service_is_out_of_reach() -> R {
     assert_eq!(SystemDns.resolve("127.0.0.1").await, Err(Refusal::Address));
     assert_eq!(SystemDns.resolve("9.9.9.9").await, Ok(vec!["9.9.9.9:443".parse()?]));
     let nobody = TcpListener::bind("127.0.0.1:0").await?.local_addr()?;
-    let relay = start(Allowed::with(&[])?, Here(nobody)).await?;
+    let relay = start(Allowed::with(&[])?, Here(nobody), Times::LIMITS).await?;
     let (_, answer) = ask(relay, &connect("api.openai.com")).await?;
     assert!(answer.starts_with("HTTP/1.1 502 "), "{answer}");
     Ok(())
@@ -169,6 +176,56 @@ async fn ac_p6_t11_relay_bounds_its_tunnels() -> R {
     assert!(tokio::time::timeout(Duration::from_millis(200), &mut next).await.is_err());
     open.pop();
     let (_, answer) = tokio::time::timeout(Duration::from_secs(5), next).await.map_err(|_| "aucune place rendue")??;
+    assert_eq!(answer, OPENED);
+    Ok(())
+}
+
+/// Des clients muets, avant la demande ou après l'ouverture, ou un échange sans fin : chacun rend sa place dans le délai.
+#[tokio::test]
+async fn ac_p6_t11_relay_gives_back_places_in_time() -> R {
+    let short = Duration::from_millis(300);
+    let long = Duration::from_secs(60);
+    for (times, stage) in [
+        (Times { open: short, tunnel: long }, "avant la demande"),
+        (Times { open: short, tunnel: long }, "après l'ouverture"),
+        (Times { open: long, tunnel: short }, "échange sans fin"),
+    ] {
+        let (relay, _seen) = bench_within(&[], times).await?;
+        let mut held = Vec::new();
+        for _ in 0..limits::AI_RELAY_TUNNELS_MAX {
+            if stage == "avant la demande" {
+                held.push(TcpStream::connect(relay).await?);
+                continue;
+            }
+            let (mut client, _) = ask(relay, &connect("api.openai.com")).await?;
+            if stage == "échange sans fin" {
+                client.write_all(&hello("api.openai.com")?).await?;
+            }
+            held.push(client);
+        }
+        let request = connect("api.openai.com");
+        let (_, answer) = tokio::time::timeout(Duration::from_secs(10), ask(relay, &request)).await??;
+        assert_eq!(answer, OPENED, "{stage}");
+        drop(held);
+    }
+    Ok(())
+}
+
+/// Le client parti, sa place se libère même si le service garde la connexion ouverte.
+#[tokio::test]
+async fn ac_p6_t11_relay_frees_the_place_of_a_gone_client() -> R {
+    let service = TcpListener::bind("127.0.0.1:0").await?;
+    let relay = start(Allowed::with(&[])?, Here(service.local_addr()?), Times::LIMITS).await?;
+    let mut kept = Vec::new();
+    for _ in 0..limits::AI_RELAY_TUNNELS_MAX {
+        let (mut client, _) = ask(relay, &connect("api.openai.com")).await?;
+        let (mut socket, _) = service.accept().await?;
+        client.write_all(&hello("api.openai.com")?).await?;
+        socket.read_exact(&mut [0_u8; 1]).await?;
+        kept.push(socket);
+    }
+    let request = connect("api.openai.com");
+    let (_, answer) = tokio::time::timeout(Duration::from_secs(5), ask(relay, &request)).await??;
     assert_eq!(answer, OPENED);
     Ok(())
 }

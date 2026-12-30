@@ -312,7 +312,11 @@ fn ac_p6_t11_external_model_needs_the_relay() -> TestResult {
     let (address, through) = (Endpoint::parse("http://llm:8080/v1")?, Reach::Relay(Relay::parse(relay)?));
     let local = OpenAiCompatible::new(&local()?, address, "m", None, through, Dialect::PLAIN);
     assert_eq!(local.err(), Some(ConfigError::LocalNeedsLocalAddress));
-    for refused in ["https://relais:3128", "http://relais.example.org:3128", "http://relais:3128/x", "relais:3128"] {
+    // Le proxy d'une organisation : un nom complet ou une adresse de son réseau.
+    for proxy in ["http://proxy.interne.example:3128", "http://10.0.0.5:3128"] {
+        assert!(Relay::parse(proxy).is_ok(), "{proxy}");
+    }
+    for refused in ["https://relais:3128", "http://relais:3128/x", "http://a@relais:3128", "relais:3128"] {
         assert_eq!(Relay::parse(refused), Err(ConfigError::Relay), "{refused}");
     }
     Ok(())
@@ -326,6 +330,9 @@ async fn ac_p6_t11_relay_answers_are_typed() -> TestResult {
     for (answer, expected) in [
         ("HTTP/1.1 403 Forbidden\r\n\r\n".to_owned(), LlmError::NotOnRelayList),
         ("HTTP/1.0 403 Forbidden\r\n\r\n".to_owned(), LlmError::NotOnRelayList),
+        // Le refus d'un proxy ordinaire porte une page, plus longue que ce qui se lit.
+        (format!("HTTP/1.1 403 Forbidden\r\n\r\n<p>{}", "a".repeat(8_000)), LlmError::NotOnRelayList),
+        ("HTTP/1.1 200 OK\r\n\r\nde trop".to_owned(), LlmError::Unavailable),
         ("HTTP/1.1 502 Bad Gateway\r\n\r\n".to_owned(), LlmError::Unavailable),
         ("HTTP/1.1 200 OK".to_owned(), LlmError::Unavailable),
         (format!("HTTP/1.1 403 {}\r\n\r\n", "a".repeat(2_000)), LlmError::Unavailable),
@@ -348,7 +355,12 @@ async fn ac_p6_t11_adapter_speaks_through_the_relay() -> TestResult {
     let here = Here(service.local_addr()?);
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let address = format!("http://{}", listener.local_addr()?);
-    tokio::spawn(relay::serve(listener, relay::Allowed::with(&["ia.example.org".to_owned()])?, here));
+    tokio::spawn(relay::serve(
+        listener,
+        relay::Allowed::with(&["ia.example.org".to_owned()])?,
+        here,
+        relay::Times::LIMITS,
+    ));
     let seen = tokio::spawn(async move {
         let mut start = Vec::new();
         if let Ok((mut socket, _)) = service.accept().await {

@@ -1194,6 +1194,8 @@ pub const AI_CALL_TIMEOUT_MAX: Duration = Duration::from_mins(10);
 /// Relais vers les services d'IA (ADR 0031) : demande d'ouverture, puis début du TLS, en octets au plus.
 pub const AI_RELAY_HEAD_MAX_BYTES: usize = KIB;
 pub const AI_RELAY_HELLO_MAX_BYTES: usize = 16 * KIB;
+/// Relais : attente de sa réponse par l'application, au plus ; un peu plus que ce qu'il se donne pour ouvrir.
+pub const AI_RELAY_ANSWER_TIMEOUT: Duration = Duration::from_secs(25);
 /// Relais : temps pour ouvrir un passage (demande, nom, connexion, début du TLS), puis pour s'en servir, au plus.
 pub const AI_RELAY_OPEN_TIMEOUT: Duration = Duration::from_secs(20);
 pub const AI_RELAY_TUNNEL_MAX: Duration = Duration::from_mins(11);

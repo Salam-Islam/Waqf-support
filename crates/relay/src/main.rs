@@ -2,7 +2,7 @@
 
 use std::process::ExitCode;
 
-use relay::{Allowed, SystemDns, serve};
+use relay::{Allowed, SystemDns, Times, serve};
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -29,7 +29,7 @@ async fn main() -> ExitCode {
     };
     tokio::select! {
         _ = stop.recv() => ExitCode::SUCCESS,
-        ended = serve(listener, allowed, SystemDns) => {
+        ended = serve(listener, allowed, SystemDns, Times::LIMITS) => {
             if let Err(error) = ended {
                 eprintln!("relay : arrêt : {error}");
             }

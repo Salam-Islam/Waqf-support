@@ -41,7 +41,7 @@ pub enum ConfigError {
     LocalNeedsLocalAddress,
     #[error("modèle externe : seulement par le relais, un nom complet et le port 443")]
     ExternalNeedsRelay,
-    #[error("relais : un nom de la pile ou la machine, en http, sans chemin")]
+    #[error("relais : http://nom:port, sans chemin")]
     Relay,
     #[error("autorités de certification du système illisibles")]
     Tls,
@@ -59,6 +59,14 @@ pub struct Endpoint {
 
 impl Endpoint {
     pub fn parse(input: &str) -> Result<Self, ConfigError> {
+        let endpoint = Self::read(input)?;
+        if !endpoint.tls && !local_host(&endpoint.host) {
+            return Err(ConfigError::CleartextOnNetwork);
+        }
+        Ok(endpoint)
+    }
+
+    fn read(input: &str) -> Result<Self, ConfigError> {
         let (tls, rest) = match (input.strip_prefix("https://"), input.strip_prefix("http://")) {
             (Some(rest), _) => (true, rest),
             (None, Some(rest)) => (false, rest),
@@ -74,9 +82,6 @@ impl Endpoint {
         let label_ok = |l: &str| !l.is_empty() && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
         if port == 0 || !host.split('.').all(label_ok) {
             return Err(ConfigError::Endpoint);
-        }
-        if !tls && !local_host(&host) {
-            return Err(ConfigError::CleartextOnNetwork);
         }
         let path_ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.');
         if !path.chars().all(path_ok) || path.contains("..") {
@@ -100,30 +105,41 @@ pub enum Reach {
     Relay(Relay),
 }
 
-/// Adresse du relais (`http://relais:3128`), sur la machine ou la pile.
+/// Adresse du relais (`http://relais:3128`), ou du proxy de l'organisation. En clair : il ne voit que le nom du service et des octets
+/// chiffrés. Sur la machine ou un réseau privé, ce que la résolution contrôle à chaque appel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Relay(Endpoint);
 
 impl Relay {
     pub fn parse(input: &str) -> Result<Self, ConfigError> {
-        let endpoint = Endpoint::parse(input).map_err(|_| ConfigError::Relay)?;
+        let endpoint = Endpoint::read(input).map_err(|_| ConfigError::Relay)?;
         if endpoint.tls || !endpoint.path.is_empty() { Err(ConfigError::Relay) } else { Ok(Self(endpoint)) }
     }
 
     /// Demande un passage vers `host` ; le TLS se fait ensuite avec le service lui-même, le relais n'en voit que des octets.
-    async fn open(&self, host: &str) -> Result<TcpStream, LlmError> {
+    /// Délai à part : un relais muet ou plein est injoignable, et rien n'est dépensé.
+    async fn open(&self, host: &str, within: Duration) -> Result<TcpStream, LlmError> {
+        tokio::time::timeout(within, self.ask(host)).await.unwrap_or(Err(LlmError::Unavailable))
+    }
+
+    async fn ask(&self, host: &str) -> Result<TcpStream, LlmError> {
         let mut tcp = connect_local(&self.0.host, self.0.port).await?;
         let request = format!("CONNECT {host}:443 HTTP/1.1\r\nhost: {host}:443\r\n\r\n");
         tcp.write_all(request.as_bytes()).await.map_err(|_| LlmError::Unavailable)?;
         let mut answer = Vec::new();
-        while !answer.ends_with(b"\r\n\r\n") {
+        // Jusqu'à la première ligne vide : un proxy joint souvent une page à son refus.
+        let end = loop {
+            if let Some(end) = answer.windows(4).position(|w| w == b"\r\n\r\n") {
+                break end + 4;
+            }
             let read = (&mut tcp).take(512).read_buf(&mut answer).await.map_err(|_| LlmError::Unavailable)?;
             if read == 0 || answer.len() > limits::AI_RELAY_HEAD_MAX_BYTES {
                 return Err(LlmError::Unavailable);
             }
-        }
+        };
         match answer.get(..12) {
-            Some(b"HTTP/1.1 200" | b"HTTP/1.0 200") => Ok(tcp),
+            // Des octets de trop avant le chiffrement : ce n'est pas un passage.
+            Some(b"HTTP/1.1 200" | b"HTTP/1.0 200") if answer.len() == end => Ok(tcp),
             Some(b"HTTP/1.1 403" | b"HTTP/1.0 403") => Err(LlmError::NotOnRelayList),
             _ => Err(LlmError::Unavailable),
         }
@@ -278,7 +294,7 @@ impl OpenAiCompatible {
         let request = builder.body(Full::new(Bytes::from(body))).map_err(|_| LlmError::Malformed)?;
         let tcp = match &self.reach {
             Reach::Direct => connect_local(host, *port).await?,
-            Reach::Relay(relay) => relay.open(host).await?,
+            Reach::Relay(relay) => relay.open(host, limits::AI_RELAY_ANSWER_TIMEOUT).await?,
         };
         match &self.tls {
             Some(config) => {
@@ -417,6 +433,17 @@ mod tests {
         let v4 = listener.local_addr()?;
         let v6 = SocketAddr::new(Ipv6Addr::LOCALHOST.into(), v4.port());
         connect_in_order(&[v6, v4]).await?;
+        Ok(())
+    }
+
+    /// P6-T11c : un relais qui ne répond pas (plein, bloqué) est injoignable, sans attendre le délai du modèle.
+    #[tokio::test]
+    async fn ac_p6_t11_mute_relay_is_unavailable() -> Result<(), Box<dyn std::error::Error>> {
+        let mute = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let relay = Relay::parse(&format!("http://{}", mute.local_addr()?))?;
+        let opened =
+            tokio::time::timeout(Duration::from_secs(5), relay.open("api.example.org", Duration::from_millis(50)));
+        assert_eq!(opened.await?.err(), Some(LlmError::Unavailable));
         Ok(())
     }
 
