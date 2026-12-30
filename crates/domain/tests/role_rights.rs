@@ -208,6 +208,11 @@ fn ac_p2_t39_chosen_wait_holds_additions_never_removals() -> TestResult {
     assert_eq!(start.ask(none, now)?, Schedule { current: base, next: Some((none, end)) });
     let longer = RoleRules { wait: KeyLockout::from_hours(6), ..base };
     assert_eq!(start.ask(longer, now)?, Schedule { current: longer, next: None });
+    // La colonne de l'administrateur suit la même règle : le droit retiré l'est, l'ajouté attend.
+    let admin = |right| RoleRights::new(&[], &[right]).map(|rights| RoleRules { rights, wait: base.wait });
+    let (had, wants) = (Schedule { current: admin(Right::Settings)?, next: None }, admin(Right::AuditLog)?);
+    let bare = RoleRules { rights: RoleRights::new(&[], &[])?, wait: base.wait };
+    assert_eq!(had.ask(wants, now)?, Schedule { current: bare, next: Some((wants, end)) });
     assert!(base.loosened_by(swap) && base.loosened_by(none));
     assert!(!base.loosened_by(base) && !base.loosened_by(fewer) && !base.loosened_by(longer));
     Ok(())
