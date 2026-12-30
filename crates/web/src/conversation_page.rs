@@ -481,7 +481,7 @@ pub(crate) fn given(tr: &i18n::Tr<'_>, answer: &GivenAnswer) -> Given {
 }
 
 /// Les boutons choisis, dans la langue de l'agent si la version la sert, puis le bouton fixe s'il y en a un : (langue, texte).
-fn bot_way(tr: &i18n::Tr<'_>, labels: &[Texts<Label>], origin: Origin) -> Vec<(String, String)> {
+pub(crate) fn bot_way(tr: &i18n::Tr<'_>, labels: &[Texts<Label>], origin: Origin) -> Vec<(String, String)> {
     let shown = |label: &Texts<Label>| {
         let own = label.entries().iter().find(|(locale, _)| locale.as_str() == tr.lang());
         let (locale, text) = own.or(label.entries().first())?;

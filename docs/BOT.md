@@ -315,6 +315,7 @@ l'on a coché D10 (modifier) et, pour les gestes à clé, D11 (mettre en ligne) 
 | Voir les changements en attente, l'historique, la page de relecture | D8 | non | oui | oui | oui |
 | Signaler une réponse | D8 | non | oui | oui | oui |
 | Exporter les chiffres (masqués) | D8 | non | oui | oui | oui |
+| Voir les sujets que le bot ne couvre pas, avec le début des messages (P6-T8) | D8 | non | oui | oui | oui |
 | Arrêter le bot | D9 | non | oui | oui | oui |
 | Écarter un signalement | D10 | non | non | oui | oui |
 | Modifier un texte, traduire, modifier la structure, annuler un changement, partir du modèle | D10 | non | non | oui | oui |
@@ -378,6 +379,18 @@ sécurité de ces gestes (clé d'accès liée au contenu, blocage du compte, deu
 - **Existe** (P5-T8b4) : ces tableaux s'exportent en CSV (`/bot/figures/csv`), par semaine ou par écran (avec le numéro du bloc), pour qui suit le bot (D8). Les cases sont
   celles de la page, déjà masquées ; la colonne « Remarque » marque les chiffres douteux. Chaque export écrit une ligne d'audit (qui, quel
   tableau, quelle période, aucun chiffre) et compte dans la limite horaire des exports de chiffres de l'équipe. Rien à exporter : pas de fichier.
+- **Existe** (P6-T8, `/bot/uncovered`, `domain::bot::handoff`, `bot_stats::handed`, `web::bot_uncovered`) : la page « Sujets que le bot ne couvre
+  pas », pour qui suit le bot (D8, qui lit déjà les demandes). Les demandes venues du bot en ligne depuis quatre ou treize semaines, indésirables mises à part,
+  regroupées par l'écran d'où elles sont parties, avec le plus court chemin qui y mène, le début des trois dernières (`BOT_GAP_REQUESTS_MAX`) et ce qu'on peut faire ;
+  20 endroits au plus (`BOT_GAPS_MAX`), les autres sont comptés. Chaque demande a une raison, déduite de `bot_from` et prise dans une liste
+  fermée. Sont des manques : « Je ne sais pas », un passage à l'équipe sans réponse ni étiquette, et écrire juste après une réponse. N'en
+  sont pas : « Écrire à l'équipe » depuis un écran qui n'est pas une réponse, ou après « C'est réglé », et un sujet que le bot classe d'une
+  étiquette avant de le confier à l'équipe (étiquette posée, ou bloc « Classer » sur le plus court chemin, même si elle est archivée) ; ils sont comptés
+  à part. Limites acceptées : un bouton « Parler à quelqu'un » qui mène droit à l'équipe compte comme un manque tant qu'aucune étiquette n'est
+  posée devant ; une étiquette posée très tôt réserve à l'équipe tout ce qui la suit ; un message, un lien ou un article montré en route n'est
+  pas compté comme une réponse. Les nombres sont exacts : cette page montre les demandes elles-mêmes, pas les compteurs
+  anonymes. Un import fait repartir la page, comme les chiffres. Rien ne change tout seul : la page propose, une personne modifie le bot. Les
+  raisons de l'IA (coupée, budget, aucune source, sujet réservé) viendront avec elle.
 - L'identifiant numérique demandé au visiteur ne vit que dans la demande créée.
 - Aucun texte du bot, aucune note, aucune saisie n'entre dans les journaux, l'audit, les messages d'erreur publics ni les emails : seulement des
   numéros et des codes.

@@ -3141,3 +3141,25 @@ start-left = { $v ->
     [one] { $v } étape reste
    *[other] { $v } étapes restent
 }
+
+# Sujets que le bot ne couvre pas (/bot/uncovered, P6-T8)
+uncovered-title = Sujets que le bot ne couvre pas
+uncovered-intro = Les demandes que le bot aurait pu éviter, regroupées par l’écran d’où elles sont parties.
+uncovered-none = Rien à signaler : aucune demande reçue ne montre un sujet oublié. Un import du bot, une fois en ligne, fait repartir cette page de zéro.
+uncovered-count = { $v ->
+    [one] { $v } demande.
+   *[other] { $v } demandes.
+}
+uncovered-way = Chemin le plus court :
+uncovered-unknown = « Je ne sais pas » : aucun choix de cet écran ne convenait.
+uncovered-unknown-do = À faire : si un même sujet revient dans ces messages, ajoutez-lui un choix et une réponse.
+uncovered-team = Le bot a passé ces demandes à l’équipe, sans réponse ni étiquette.
+uncovered-team-do = À faire : placez une réponse avant ce bloc. Si l’équipe doit traiter ce sujet elle-même, placez avant lui « Classer la demande » avec une étiquette : les prochaines demandes ne compteront plus ici.
+uncovered-answer = Le visiteur a écrit juste après avoir lu cette réponse.
+uncovered-answer-do = À faire : complétez cette réponse avec ce que ces messages demandent encore.
+uncovered-answer-open = Ouvrir la réponse
+uncovered-more = Autres écrans concernés, non affichés : { $v }
+uncovered-apart = Ce qui n’est pas compté comme un oubli
+uncovered-asked = Demandes de personnes qui ont préféré écrire à l’équipe : { $v }
+uncovered-reserved = Demandes que le bot a classées puis confiées à l’équipe : { $v }
+uncovered-gone = Demandes parties d’un écran que le bot n’a plus : { $v }

@@ -8,6 +8,7 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use domain::authz::can_edit_bot;
+use domain::bot::graph::Filing;
 use domain::bot::graph::{
     AnswerKind, AnswerName, Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, GraphDraft,
     GraphOp, Skip, Trigger,
@@ -32,6 +33,8 @@ const KB: &str = "0190a8f0-0000-7000-8000-00000000000a";
 const NOW: i64 = 1_796_205_600_000_000;
 const IMAGE: &str = "0193b5f0-0000-7000-8000-0000000000e1";
 const ARTICLE: &str = "0193b5f0-0000-7000-8000-0000000000a1";
+const ANSWER: &str = "0190a8f0-0000-7000-8000-0000000000c1";
+const TAG: &str = "0190a8f0-0000-7000-8000-000000000077";
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\ninvente";
 
 fn app(pool: &PgPool, reports: Option<PgPool>) -> R<Router> {
@@ -152,6 +155,20 @@ async fn running_in(plan: &GraphDraft, served: &[Locale], links: &AllowedLinks) 
     testkit::bot::stored_image(&pool, IMAGE, KB, PNG, NOW).await?;
     sqlx::query("INSERT INTO bot_lists (id, name, created_at) VALUES ($1::uuid, 'Idées', to_timestamp(0))")
         .bind(testkit::bot::LIST)
+        .execute(&pool)
+        .await?;
+    sqlx::query(
+        "WITH r AS (INSERT INTO responses (id, title, scope, owner_id, verified_at, created_at)
+                    VALUES ($1::uuid, 'Accès', 'public', $2::uuid, now(), now()) RETURNING id, owner_id)
+         INSERT INTO response_revisions (response_id, lang, revision, body, body_links, author_id, created_at)
+         SELECT id, 'fr', 1, 'Réponse du jour.', '[]', owner_id, now() FROM r",
+    )
+    .bind(ANSWER)
+    .bind(KB)
+    .execute(&pool)
+    .await?;
+    sqlx::query("INSERT INTO tags (id, slug, label, color) VALUES ($1::uuid, 'recu', '{\"fr\":\"R\",\"ar\":\"ر\",\"en\":\"R\"}', '#336699')")
+        .bind(TAG)
         .execute(&pool)
         .await?;
     let body = "## Réglage\n\nPremière <phrase>.";
@@ -1429,5 +1446,239 @@ async fn ac_p5_t8_monthly_review_of_the_bot() -> R {
     assert_eq!(part(&staff(&app, &cookie, "/bot/todo").await?), None);
     sqlx::query("UPDATE agents SET role = 'agent'").execute(&pool).await?;
     assert_eq!(send(&app, &cookie, set, "bot_review_days=30").await?.0, StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+/// Une demande venue du bot il y a `days` jours ; `tagged` : le bot lui a posé une étiquette.
+async fn came(pool: &PgPool, days: i32, from: &str, said: &str, tagged: bool) -> R {
+    sqlx::query(
+        "WITH p AS (INSERT INTO contacts DEFAULT VALUES RETURNING id),
+              c AS (INSERT INTO conversations (contact_id, channel, status, status_since, created_at, bot_version, bot_from)
+                    SELECT id, 'widget', 'open', now(), now() - $1 * interval '1 day', 1, $2 FROM p RETURNING id, contact_id),
+              m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+                    SELECT id, 'inbound', contact_id, $3 FROM c),
+              opened AS (INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, at)
+                         SELECT id, 'ConversationOpened', '{}', 'system', now() FROM c)
+         INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, at)
+         SELECT id, 'Tagged', '{}', 'system', now() FROM c WHERE $4",
+    )
+    .bind(days)
+    .bind(from)
+    .bind(said)
+    .bind(tagged)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Un parcours où un choix mène à une réponse de la bibliothèque, un autre droit à l'équipe.
+fn answering() -> R<GraphDraft> {
+    let fr = [Locale::parse("fr")?];
+    let to = |n| BlockId::new(n).map(Some);
+    let tap = |text, next| R::Ok(Button { label: testkit::bot::label(&fr, text)?, next });
+    let buttons = vec![tap("Connexion", to(3)?)?, tap("Autre demande", to(4)?)?];
+    testkit::bot::single_flow(vec![
+        BlockKind::Start { next: to(2)? },
+        BlockKind::Buttons { text: testkit::bot::message(&fr, "Quel souci ?")?, buttons },
+        BlockKind::Answer(domain::ResponseId::parse(ANSWER)?),
+        BlockKind::Team,
+    ])
+}
+
+/// Le morceau de page de l'endroit `block`.
+fn gap(html: &str, block: u32) -> Option<&str> {
+    let mut parts = html.split("<li><div>");
+    parts
+        .find(|part| part.contains(&format!("#ouvrir-{block}\"")))
+        .and_then(|part| part.split_once("</ul></li>"))
+        .map(|p| p.0)
+}
+
+/// P6-T8, AC-AI-2 : les demandes que le bot aurait pu régler, par écran, le plus grand nombre d'abord, avec les messages et le
+/// chemin ; celles qui voulaient l'équipe, ou que le bot lui réserve, sont comptées à part.
+#[tokio::test]
+async fn ac_p6_t8_uncovered_topics_screen() -> R {
+    let (pool, _db) = running_with(&answering()?).await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    let html = staff(&app, &cookie, "/bot/uncovered").await?;
+    assert!(html.contains("Rien à signaler") && !html.contains("Ce qui n’est pas compté"), "{html}");
+    for (days, from, said, tagged) in [
+        (1, "1.2.0.d", "Une <b>mosquée</b> absente", false),
+        (2, "1.4.0.b", "Un prêt de tapis", false),
+        (3, "1.4.0.b", "Une autre idée", false),
+        (4, "1.4.0.b", "Reçu fiscal", true),
+        (5, "1.3.0.w", "Le lien ne marche pas", false),
+        (6, "1.2.0.w", "Je veux quelqu'un", false),
+        (7, "1.3.0.s", "Merci encore", false),
+        (8, "1.9.0.d", "Écran disparu", false),
+        (30, "1.2.0.d", "Il y a un mois", false),
+    ] {
+        came(&pool, days, from, said, tagged).await?;
+    }
+    let html = staff(&app, &cookie, "/bot/uncovered").await?;
+    let [unknown, team, answer] = [2, 4, 3].map(|block| gap(&html, block).unwrap_or_default());
+    assert!(
+        unknown.contains("<b>1 demande.</b> « Je ne sais pas »") && unknown.contains("ajoutez-lui un choix"),
+        "{html}"
+    );
+    assert!(unknown.contains("Une &#60;b&#62;mosquée&#60;/b&#62; absente"), "{unknown}");
+    assert!(
+        unknown.contains(r#"href="/bot?version=live&#38;flow=1#ouvrir-2"><bdi>Boutons : Quel souci ?</bdi>"#),
+        "{unknown}"
+    );
+    assert!(
+        unknown.contains(r#"<bdi lang="fr">Je ne sais pas</bdi>"#) && !unknown.contains("/responses/"),
+        "{unknown}"
+    );
+    assert!(
+        team.contains("<b>2 demandes.</b> Le bot a passé ces demandes") && team.contains("Classer la demande"),
+        "{html}"
+    );
+    assert!(team.contains(r#"<bdi lang="fr">Autre demande</bdi>"#) && !team.contains("Reçu fiscal"), "{team}");
+    let (first, second) = (team.find("Un prêt de tapis"), team.find("Une autre idée"));
+    assert!(first.is_some() && first < second, "la dernière d'abord : {team}");
+    assert!(
+        answer.contains("<b>1 demande.</b> Le visiteur a écrit juste après")
+            && answer.contains("Le lien ne marche pas"),
+        "{html}"
+    );
+    assert!(answer.contains(&format!("href=\"/responses/{ANSWER}\"")), "{answer}");
+    assert_eq!(html.matches("<li><div>").count(), 3);
+    assert!(html.find("#ouvrir-4\"") < html.find("#ouvrir-2\""), "le plus grand nombre d'abord : {html}");
+    let numbers: Vec<i64> =
+        sqlx::query_scalar("SELECT number FROM conversations ORDER BY number LIMIT 1").fetch_all(&pool).await?;
+    let link = format!("<a href=\"/c/WS-{}\">", numbers.first().ok_or("numéro")?);
+    assert!(unknown.contains(&link), "{link} {unknown}");
+    for said in ["préféré écrire à l’équipe : 2", "confiées à l’équipe : 1", "que le bot n’a plus : 1"] {
+        assert!(html.contains(said), "{said} {html}");
+    }
+    for apart in ["Je veux quelqu", "Merci encore", "Écran disparu", "Il y a un mois", "Autres écrans concernés"] {
+        assert!(!html.contains(apart), "{apart} {html}");
+    }
+    assert!(html.contains(r#"?weeks=4" class="ici" aria-current="true""#), "{html}");
+    let long = staff(&app, &cookie, "/bot/uncovered?weeks=13").await?;
+    assert!(
+        long.contains("Il y a un mois") && long.contains(r#"?weeks=13" class="ici" aria-current="true""#),
+        "{long}"
+    );
+    for from in ["/bot", "/bot/todo"] {
+        assert!(staff(&app, &cookie, from).await?.contains(r#"<a href="/bot/uncovered">"#), "{from}");
+    }
+    Ok(())
+}
+
+/// Un écran ne compte qu'une fois, qu'on y arrive étiqueté ou non : ses demandes s'additionnent avant le tri, les dernières restent. Une
+/// étiquette du chemin, archivée depuis, dit encore que l'équipe attend ce sujet. Sans chemin en ligne, rien n'est inventé.
+#[tokio::test]
+async fn ac_p6_t8_uncovered_topics_add_up_by_screen() -> R {
+    let fr = [Locale::parse("fr")?];
+    let to = |n| BlockId::new(n).map(Some);
+    let tap = |text, next| R::Ok(Button { label: testkit::bot::label(&fr, text)?, next });
+    let tag = Filing::Tag(domain::TagId::parse(TAG)?);
+    let graph = testkit::bot::single_flow(vec![
+        BlockKind::Start { next: to(2)? },
+        BlockKind::Buttons {
+            text: testkit::bot::message(&fr, "Quel souci ?")?,
+            buttons: vec![tap("Reçu", to(3)?)?, tap("Autre", to(5)?)?],
+        },
+        BlockKind::Mark { set: tag, next: to(4)? },
+        BlockKind::Team,
+        BlockKind::Team,
+    ])?;
+    let (pool, _db) = running_with(&graph).await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    for (days, from, said, tagged) in [
+        (6, "1.2.0.d", "Six", false),
+        (5, "1.2.0.d", "Cinq", true),
+        (4, "1.2.0.d", "Quatre", false),
+        (3, "1.2.0.d", "Trois", true),
+        (1, "1.5.0.b", "Autre un", false),
+        (2, "1.5.0.b", "Autre deux", false),
+        (3, "1.5.0.b", "Autre trois", false),
+        (1, "1.4.0.b", "Sans étiquette", false),
+        (1, "1.2.9.d", "Autre appel", false),
+    ] {
+        came(&pool, days, from, said, tagged).await?;
+    }
+    let html = staff(&app, &cookie, "/bot/uncovered").await?;
+    assert_eq!(html.matches("<li><div>").count(), 2, "{html}");
+    let menu = gap(&html, 2).unwrap_or_default();
+    assert!(menu.contains("<b>5 demandes.</b>"), "{menu}");
+    let places = ["Autre appel", "Trois", "Quatre"].map(|said| menu.find(said));
+    assert!(places.iter().all(Option::is_some) && places.is_sorted(), "les dernières d'abord : {menu}");
+    assert!(!menu.contains("Cinq") && !menu.contains("Six"), "{menu}");
+    assert!(html.find("#ouvrir-2\"") < html.find("#ouvrir-5\""), "{html}");
+    assert!(html.contains("confiées à l’équipe : 1") && !html.contains("Sans étiquette"), "{html}");
+    Ok(())
+}
+
+/// Au plus `BOT_GAPS_MAX` endroits ; les autres sont comptés.
+#[tokio::test]
+async fn ac_p6_t8_uncovered_topics_are_bounded() -> R {
+    let fr = [Locale::parse("fr")?];
+    let screens = u32::try_from(limits::BOT_GAPS_MAX)? + 1;
+    // Des écrans côte à côte, sous trois menus : un chemin reste court.
+    let menus = screens.div_ceil(9);
+    let mut blocks = vec![BlockKind::Start { next: Some(BlockId::new(2)?) }];
+    let menu = |text: String, next: std::ops::Range<u32>| {
+        let tap =
+            |n| R::Ok(Button { label: testkit::bot::label(&fr, &format!("Choix {n}"))?, next: Some(BlockId::new(n)?) });
+        R::Ok(BlockKind::Buttons {
+            text: testkit::bot::message(&fr, &text)?,
+            buttons: next.map(tap).collect::<R<_>>()?,
+        })
+    };
+    blocks.push(menu("Accueil".to_owned(), 3..3 + menus)?);
+    let (first, team) = (3 + menus, 3 + menus + screens);
+    for n in 0..menus {
+        let start = first + n * 7;
+        blocks.push(menu(format!("Menu {n}"), start..(start + 7).min(team))?);
+    }
+    for n in first..team {
+        blocks.push(menu(format!("Écran {n}"), team..team + 2)?);
+    }
+    blocks.extend([BlockKind::Team, BlockKind::Team]);
+    let (pool, _db) = running_with(&testkit::bot::single_flow(blocks)?).await?;
+    let app = in_service(&pool).await?;
+    let cookie = signed_in(&pool).await?;
+    for n in first..team {
+        came(&pool, 1, &format!("1.{n}.0.d"), "Bonjour", false).await?;
+    }
+    let html = staff(&app, &cookie, "/bot/uncovered").await?;
+    assert_eq!(html.matches("<li><div>").count(), limits::BOT_GAPS_MAX);
+    assert!(html.contains("non affichés : 1<"), "{html}");
+    Ok(())
+}
+
+/// Des messages s'y lisent : page réservée à qui suit le bot. Sans lecteur du journal, ou sans version, elle dit pourquoi elle est
+/// vide ; une panne n'est pas « rien à signaler ».
+#[tokio::test]
+async fn ac_p6_t8_uncovered_topics_need_the_right_and_say_what_is_missing() -> R {
+    let (pool, _db) = running().await?;
+    let cookie = signed_in(&pool).await?;
+    came(&pool, 1, "1.2.0.d", "Bonjour", false).await?;
+    let html = staff(&app(&pool, None)?, &cookie, "/bot/uncovered").await?;
+    assert!(html.contains("<p>Les chiffres ne sont pas disponibles") && !html.contains("Rien à signaler"), "{html}");
+    let app = in_service(&pool).await?;
+    let status = async |uri: &str| {
+        let request = Request::get(uri).header(header::COOKIE, &cookie).header("x-waqf-client-ip", "192.0.2.7");
+        R::Ok(app.clone().oneshot(request.body(Body::empty())?).await?.status())
+    };
+    assert_eq!(status("/bot/uncovered").await?, StatusCode::OK);
+    counters(&pool, 1, &[("shown", 60)]).await?;
+    let link = r#"href="/bot/uncovered?weeks=13""#;
+    assert!(staff(&app, &cookie, "/bot/figures").await?.contains(link));
+    sqlx::query("UPDATE agents SET role = 'viewer'").execute(&pool).await?;
+    assert_eq!(status("/bot/uncovered").await?, StatusCode::NOT_FOUND);
+    assert!(!staff(&app, &cookie, "/bot/figures").await?.contains(link), "un observateur n'y va pas");
+    sqlx::query("UPDATE agents SET role = 'agent'").execute(&pool).await?;
+    state(&pool, "stopped").await?;
+    sqlx::query("UPDATE bot_live SET version = NULL").execute(&pool).await?;
+    let html = staff(&app, &cookie, "/bot/uncovered").await?;
+    assert!(!html.contains("Rien à signaler") && !html.contains("Bonjour"), "aucune version en ligne : {html}");
+    sqlx::query("ALTER TABLE conversation_events RENAME TO away").execute(&pool).await?;
+    assert_eq!(status("/bot/uncovered").await?, StatusCode::INTERNAL_SERVER_ERROR);
     Ok(())
 }

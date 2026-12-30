@@ -22,6 +22,7 @@ mod edit;
 pub mod figures;
 pub mod graph;
 pub mod graph_ready;
+pub mod handoff;
 pub mod list;
 mod ready;
 pub mod report;
