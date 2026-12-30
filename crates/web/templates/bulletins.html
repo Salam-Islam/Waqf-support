@@ -29,9 +29,12 @@
 {%- if !r.others.is_empty() %}
 <details class="repli"><summary aria-describedby="name-{{ r.id }}">{{ tr.msg("kb-bulletin-others") }}</summary>
 {%- for t in r.others %}
-<p lang="{{ t.lang }}" dir="{{ t.dir }}"><strong>{{ t.title }}</strong><br>{{ t.message }}{% if !t.workaround.is_empty() %}<br>{{ t.workaround }}{% endif %}</p>
+{% include "bulletin_text.html" %}
 {%- endfor %}
 </details>
+{%- endif %}
+{%- if r.correctable %}
+<p><a href="/kb/bulletins/{{ r.id }}" aria-describedby="name-{{ r.id }}">{{ tr.msg("kb-bulletin-correct") }}</a></p>
 {%- endif %}
 {%- if may_reply && r.closed %}
 <p><a href="/kb/bulletins/{{ r.id }}/reply" aria-describedby="name-{{ r.id }}">{{ tr.msg("kb-bulletin-reply") }}</a></p>
@@ -64,30 +67,7 @@
 <h2>{{ tr.msg("kb-bulletin-new") }}</h2>
 <form class="response-form" method="post" action="/kb/bulletins" hx-post="/kb/bulletins" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <p class="hint">{{ tr.msg("kb-bulletin-new-help") }}</p>
-{%- for f in fields %}
-<fieldset class="langue"><legend>{{ f.language }}</legend>
-<label>{{ tr.msg("kb-bulletin-title") }}
-<input name="title-{{ f.code }}" maxlength="150" autocomplete="off" lang="{{ f.code }}" dir="{{ f.dir }}" value="{{ f.title }}"></label>
-<label>{{ tr.msg("kb-bulletin-message") }}
-<textarea name="message-{{ f.code }}" maxlength="2000" rows="3" lang="{{ f.code }}" dir="{{ f.dir }}">{{ f.message }}</textarea></label>
-<label>{{ tr.msg("kb-bulletin-workaround") }}
-<textarea name="workaround-{{ f.code }}" maxlength="2000" rows="2" lang="{{ f.code }}" dir="{{ f.dir }}">{{ f.workaround }}</textarea></label>
-</fieldset>
-{%- endfor %}
-<label>{{ tr.msg("kb-bulletin-severity") }}
-<select name="severity">
-{%- for (level, chosen) in severities %}
-<option value="{{ level }}"{% if chosen %} selected{% endif %}>{{ level }}</option>
-{%- endfor %}
-</select></label>
-<label>{{ tr.msg("kb-bulletin-duration") }}
-<select name="hours">
-{%- for (hours, key, chosen) in durations %}
-<option value="{{ hours }}"{% if chosen %} selected{% endif %}>{{ tr.msg(key) }}</option>
-{%- endfor %}
-</select></label>
-<label>{{ tr.msg("kb-bulletin-symptoms") }}
-<input name="symptoms" maxlength="500" autocomplete="off" value="{{ said.typed.symptoms }}"></label>
+{% include "bulletin_fields.html" %}
 <p><button class="btn">{{ tr.msg("kb-bulletin-create") }}</button></p>
 </form>
 {% endblock %}

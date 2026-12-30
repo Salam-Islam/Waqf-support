@@ -729,7 +729,7 @@ Réactivé, le compte n'a plus aucun moyen d'entrer : lui en rendre un avec `age
 
 **R2 — Le domaine sert à envoyer du spam** : couper l'envoi (à l'écran « Envoi des emails » ; si un compte peut être volé, `send_replies = false` dans `config.toml` puis livraison, que l'écran ne peut pas lever, ou tout de suite `./waqf-compose run --rm app mailbox-send-mode --address <boîte> parallel --force /etc/waqf/config.toml`, qui retient aussi les réponses en attente), révoquer les identifiants SMTP, analyser l'origine, remettre en service progressivement.
 
-**R3 — Article ou bulletin falsifié** : dépublier l'article dans `/kb` (ses versions restent dans l'historique) ou clore le bulletin dans `/kb/bulletins`, identifier l'auteur dans l'audit, appliquer R1 si besoin.
+**R3 — Article ou bulletin falsifié** : dépublier l'article dans `/kb` (ses versions restent dans l'historique) ou corriger ou clore le bulletin dans `/kb/bulletins` (le texte remplacé n'est pas gardé : le copier d'abord), identifier l'auteur dans l'audit, appliquer R1 si besoin.
 
 **R4 — L'IA dérape** (éteinte au départ ; elle propose un brouillon, une personne l'envoie) : un propriétaire l'éteint à `/admin/ai`, avec sa clé ; sans clé, la commande d'urgence de la §2. L'appel en cours est abandonné en quelques secondes. Chaque passage laisse une trace sans texte 12 mois (`ai_runs`) et son texte 30 jours (`ai_drafts`). Le jeu doré est prévu (P6-T6).
 

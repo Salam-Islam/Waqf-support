@@ -1,5 +1,5 @@
 // P4-T4d (F-BULLETIN-2, AC-BULLETIN-2) : un bulletin publié paraît au-dessus des demandes d'un écran déjà ouvert, sans le
-// recharger, se lit, suit son avancement et disparaît une fois clos.
+// recharger, se lit, suit son avancement, se corrige (P4-T4e) et disparaît une fois clos.
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
@@ -24,8 +24,8 @@ const enter = (context: BrowserContext, who: number, lang: string) =>
   ]);
 
 const words = {
-  fr: { title: "Écran noir <b>", message: "Nous cherchons.\nMerci de patienter.", help: "Redémarrer l’écran.", found: "Cause trouvée", meanwhile: "Que faire en attendant" },
-  ar: { title: "شاشة سوداء", message: "نبحث عن السبب.\nشكرًا لصبركم.", help: "أعيدوا تشغيل الشاشة.", found: "حُدّد السبب", meanwhile: "ما العمل في الأثناء" },
+  fr: { title: "Écran noir <b>", message: "Nous cherchons.\nMerci de patienter.", help: "Redémarrer l’écran.", found: "Cause trouvée", correct: "Corriger", saved: "Bulletin corrigé.", kept: "Version enregistrée", fixed: "Écran figé", meanwhile: "Que faire en attendant" },
+  ar: { title: "شاشة سوداء", message: "نبحث عن السبب.\nشكرًا لصبركم.", help: "أعيدوا تشغيل الشاشة.", found: "حُدّد السبب", correct: "تصحيح", saved: "تم تصحيح النشرة.", kept: "النسخة المحفوظة", fixed: "شاشة متجمدة", meanwhile: "ما العمل في الأثناء" },
 } as const;
 
 async function journey(browser: import("@playwright/test").Browser, info: TestInfo, lang: keyof typeof words) {
@@ -75,10 +75,45 @@ async function journey(browser: import("@playwright/test").Browser, info: TestIn
     await page.emulateMedia({ colorScheme: scheme });
     await look(page, info, `${lang}-${name}`);
   }
+  await correct(desk, page, info, lang);
   await desk.locator('form[action$="/resolve"] button').click();
   await expect(block).toHaveCount(0, { timeout: 10_000 });
   expect(problems).toEqual([]);
   await Promise.all([team.close(), watching.close()]);
+}
+
+// P4-T4e : deux onglets ouverts sur le même bulletin ; le second voit le conflit, garde sa saisie, puis enregistre.
+async function correct(desk: Page, page: Page, info: TestInfo, lang: keyof typeof words) {
+  const w = words[lang];
+  const link = desk.getByRole("link", { name: w.correct, exact: true });
+  const late = await desk.context().newPage();
+  await late.goto((await link.getAttribute("href")) as string);
+  await link.focus();
+  await desk.keyboard.press("Enter");
+  const title = (tab: Page) => tab.locator(`[name="title-${lang}"]`);
+  await expect(title(desk)).toHaveValue(w.title);
+  await expect(desk.locator(`[name="message-${lang}"]`)).toHaveValue(w.message);
+  await title(desk).fill(`${w.fixed} 1`);
+  await title(desk).press("Enter");
+  await expect(desk.getByRole("status").filter({ hasText: w.saved })).toBeFocused();
+  await expect(page.locator("#incidents").getByRole("heading", { name: `${w.fixed} 1` })).toBeVisible({ timeout: 10_000 });
+
+  await title(late).fill(w.fixed);
+  await title(late).press("Enter");
+  await expect(late.locator("#kb-problem")).toBeFocused();
+  await expect(late.getByRole("heading", { name: w.kept })).toBeVisible();
+  await expect(late.locator("#main").getByText(`${w.fixed} 1`)).toBeVisible();
+  await expect(title(late)).toHaveValue(w.fixed);
+  for (const [name, width, scheme] of [["1440", 1440, "light"], ["1440-sombre", 1440, "dark"], ["320", 320, "light"]] as const) {
+    await late.setViewportSize({ width, height: 844 });
+    await late.emulateMedia({ colorScheme: scheme });
+    await look(late, info, `corriger-${lang}-${name}`);
+  }
+  await title(late).press("Enter");
+  await expect(late.getByRole("status").filter({ hasText: w.saved })).toBeFocused();
+  await expect(page.locator("#incidents").getByRole("heading", { name: w.fixed, exact: true })).toBeVisible({ timeout: 10_000 });
+  await late.close();
+  await desk.locator(".back a").click();
 }
 
 async function look(page: Page, info: TestInfo, name: string) {

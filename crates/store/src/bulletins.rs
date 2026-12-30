@@ -1,15 +1,16 @@
-//! Bulletins d'incident (P4-T4, SPEC F-BULLETIN). Écrire exige D13, publier, faire avancer ou clore D14 (compte et droit
-//! relus sous verrou, comme un article). Chaque geste part de la révision lue, est décidé par `domain::bulletin`, puis
+//! Bulletins d'incident (P4-T4, SPEC F-BULLETIN). Écrire exige D13 ; publier, faire avancer, clore ou
+//! corriger ce qui est en ligne, D14 (compte et droit relus sous verrou, comme un article). Chaque geste part de la révision lue, est décidé par `domain::bulletin`, puis
 //! écrit et audité dans la même transaction.
 
 use domain::audit::{AuditTarget, AuditValue};
 use domain::authz::{CanEditHelpCenter, CanPublishHelpCenter};
 use domain::bulletin::{BulletinError, BulletinState, BulletinText, ExpectedHours, Phase, Severity, symptoms};
+use domain::rights::Right;
 use domain::{BulletinId, Locale, Timestamp, Version, limits};
 use sqlx::postgres::PgRow;
 use sqlx::{Connection, PgConnection, Row};
 
-use crate::articles::{ArticlesError, CREATE_LOCK, record, still_publisher};
+use crate::articles::{ArticlesError, CREATE_LOCK, record, still_allowed, still_publisher};
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum BulletinsError {
@@ -26,6 +27,7 @@ impl From<sqlx::Error> for BulletinsError {
     }
 }
 
+/// Ce que le formulaire remplit, à la création comme à la correction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewBulletin {
     pub severity: Severity,
@@ -63,6 +65,62 @@ fn state(row: &PgRow) -> Result<BulletinState, BulletinsError> {
     Ok(BulletinState::Live { phase: Phase::parse(&status).map_err(corrupt)?, ends_at })
 }
 
+/// Une langue au moins, `ARTICLE_LANGUAGES_MAX` au plus.
+fn text_count(new: &NewBulletin) -> Result<AuditValue, BulletinError> {
+    match new.texts.len() {
+        count @ 1..=limits::ARTICLE_LANGUAGES_MAX => Ok(AuditValue::Int(i64::try_from(count).unwrap_or(i64::MAX))),
+        _ => Err(BulletinError::Text),
+    }
+}
+
+fn hours(lasts: Option<ExpectedHours>) -> Option<i32> {
+    lasts.map(|h| i32::try_from(h.get()).unwrap_or(i32::MAX))
+}
+
+/// Écrit chaque texte, à la place de celui de sa langue s'il y en a un.
+async fn write_texts(tx: &mut PgConnection, id: &str, new: &NewBulletin) -> Result<(), BulletinsError> {
+    for (locale, text) in &new.texts {
+        sqlx::query(
+            "INSERT INTO bulletin_texts (bulletin_id, locale, title, message, workaround)
+             VALUES ($1::uuid, $2, $3, $4, $5)
+             ON CONFLICT (bulletin_id, locale) DO UPDATE
+             SET title = excluded.title, message = excluded.message, workaround = excluded.workaround",
+        )
+        .bind(id)
+        .bind(locale.as_str())
+        .bind(text.title.as_str())
+        .bind(text.message.as_str())
+        .bind(text.workaround.as_ref().map(|w| w.as_str()))
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Le bulletin, verrouillé jusqu'au COMMIT, si `expected` est toujours sa révision.
+async fn lock_at(tx: &mut PgConnection, id: BulletinId, expected: Version) -> Result<PgRow, BulletinsError> {
+    let row = sqlx::query(
+        "SELECT b.id::text AS id, b.severity, b.status::text AS status, b.symptoms, b.lasts_hours,
+                b.published_at IS NOT NULL AS published,
+                (extract(epoch FROM b.ends_at) * 1000000)::bigint AS ends_at, b.revision
+         FROM bulletins b WHERE b.id = $1::uuid FOR UPDATE OF b",
+    )
+    .bind(id.as_uuid().to_string())
+    .fetch_optional(tx)
+    .await?;
+    let row = row.ok_or(ArticlesError::Conflict)?;
+    if u64::try_from(row.try_get::<i64, _>("revision")?).ok() != Some(expected.get()) {
+        return Err(ArticlesError::Conflict.into());
+    }
+    Ok(row)
+}
+
+/// Les écrans ouverts de l'équipe le montrent (F-BULLETIN-2) : au COMMIT, ils relisent tout (`store::realtime`).
+async fn announce(tx: &mut PgConnection) -> Result<(), BulletinsError> {
+    sqlx::query("SELECT pg_notify('conv_changed', $1)").bind(crate::realtime::REREAD).execute(tx).await?;
+    Ok(())
+}
+
 /// Crée un brouillon (`bulletin.created`).
 pub async fn create(
     conn: &mut PgConnection,
@@ -70,9 +128,7 @@ pub async fn create(
     new: &NewBulletin,
     now: Timestamp,
 ) -> Result<BulletinId, BulletinsError> {
-    if new.texts.is_empty() || new.texts.len() > limits::ARTICLE_LANGUAGES_MAX {
-        return Err(BulletinError::Text.into());
-    }
+    let texts = text_count(new)?;
     let mut tx = conn.begin().await?;
     sqlx::query("SET LOCAL lock_timeout = '2s'").execute(&mut *tx).await?;
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(CREATE_LOCK).execute(&mut *tx).await?;
@@ -86,30 +142,65 @@ pub async fn create(
     )
     .bind(i16::from(new.severity.get()))
     .bind(&new.symptoms)
-    .bind(new.lasts.map(|h| i32::try_from(h.get()).unwrap_or(i32::MAX)))
+    .bind(hours(new.lasts))
     .bind(editor.agent().to_string())
     .bind(now.as_unix_micros())
     .fetch_one(&mut *tx)
     .await?;
-    for (locale, text) in &new.texts {
-        sqlx::query(
-            "INSERT INTO bulletin_texts (bulletin_id, locale, title, message, workaround)
-             VALUES ($1::uuid, $2, $3, $4, $5)",
-        )
-        .bind(&id)
-        .bind(locale.as_str())
-        .bind(text.title.as_str())
-        .bind(text.message.as_str())
-        .bind(text.workaround.as_ref().map(|w| w.as_str()))
-        .execute(&mut *tx)
-        .await?;
-    }
+    write_texts(&mut tx, &id, new).await?;
     let id = BulletinId::parse(&id).map_err(corrupt)?;
     let target = Some(AuditTarget::new("bulletin", id.as_uuid()));
-    let count = ("count", AuditValue::Int(i64::try_from(new.texts.len()).unwrap_or(i64::MAX)));
-    record(&mut tx, editor.agent(), "bulletin.created", target, Some(count)).await?;
+    record(&mut tx, editor.agent(), "bulletin.created", target, Some(("count", texts))).await?;
     tx.commit().await?;
     Ok(id)
+}
+
+/// Remplace les textes, la gravité et les symptômes (`bulletin.corrected`), si `expected` est toujours la révision ; une
+/// langue absente de `new` est retirée. En ligne, le public lit la correction : il faut D14 en plus, et la durée annoncée
+/// ne change pas. Échu ou clos : refusé.
+pub async fn correct(
+    conn: &mut PgConnection,
+    (editor, publisher): (&CanEditHelpCenter, Option<&CanPublishHelpCenter>),
+    (id, expected): (BulletinId, Version),
+    new: &NewBulletin,
+    now: Timestamp,
+) -> Result<(), BulletinsError> {
+    let texts = text_count(new)?;
+    let mut tx = conn.begin().await?;
+    still_allowed(&mut tx, editor.agent(), Right::EditHelpCenter, now).await?;
+    let before = state(&lock_at(&mut tx, id, expected).await?)?;
+    if !before.correctable(now) {
+        return Err(BulletinError::State.into());
+    }
+    let public = before != BulletinState::Draft;
+    if public {
+        still_publisher(&mut tx, publisher.ok_or(ArticlesError::Denied)?, now).await?;
+        announce(&mut tx).await?;
+    }
+    let key = id.as_uuid().to_string();
+    sqlx::query(
+        "UPDATE bulletins SET severity = $2, symptoms = $3, revision = revision + 1,
+           lasts_hours = CASE WHEN $5 THEN lasts_hours ELSE $4 END
+         WHERE id = $1::uuid",
+    )
+    .bind(&key)
+    .bind(i16::from(new.severity.get()))
+    .bind(&new.symptoms)
+    .bind(hours(new.lasts))
+    .bind(public)
+    .execute(&mut *tx)
+    .await?;
+    let kept: Vec<&str> = new.texts.iter().map(|(locale, _)| locale.as_str()).collect();
+    sqlx::query("DELETE FROM bulletin_texts WHERE bulletin_id = $1::uuid AND locale <> ALL($2)")
+        .bind(&key)
+        .bind(&kept)
+        .execute(&mut *tx)
+        .await?;
+    write_texts(&mut tx, &key, new).await?;
+    let target = Some(AuditTarget::new("bulletin", id.as_uuid()));
+    record(&mut tx, editor.agent(), "bulletin.corrected", target, Some(("count", texts))).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Geste public sur un bulletin.
@@ -130,19 +221,7 @@ pub async fn step(
 ) -> Result<(), BulletinsError> {
     let mut tx = conn.begin().await?;
     still_publisher(&mut tx, publisher, now).await?;
-    let row = sqlx::query(
-        "SELECT b.id::text AS id, b.severity, b.status::text AS status, b.symptoms, b.lasts_hours,
-                b.published_at IS NOT NULL AS published,
-                (extract(epoch FROM b.ends_at) * 1000000)::bigint AS ends_at, b.revision
-         FROM bulletins b WHERE b.id = $1::uuid FOR UPDATE OF b",
-    )
-    .bind(id.as_uuid().to_string())
-    .fetch_optional(&mut *tx)
-    .await?;
-    let row = row.ok_or(ArticlesError::Conflict)?;
-    if u64::try_from(row.try_get::<i64, _>("revision")?).ok() != Some(expected.get()) {
-        return Err(ArticlesError::Conflict.into());
-    }
+    let row = lock_at(&mut tx, id, expected).await?;
     let before = state(&row)?;
     let (after, action) = match step {
         Step::Publish(phase) => {
@@ -174,8 +253,7 @@ pub async fn step(
     .await?;
     let target = Some(AuditTarget::new("bulletin", id.as_uuid()));
     record(&mut tx, publisher.agent(), action, target, None).await?;
-    // Les écrans ouverts de l'équipe le montrent (F-BULLETIN-2) : au COMMIT, ils relisent tout (`store::realtime`).
-    sqlx::query("SELECT pg_notify('conv_changed', $1)").bind(crate::realtime::REREAD).execute(&mut *tx).await?;
+    announce(&mut tx).await?;
     tx.commit().await?;
     Ok(())
 }

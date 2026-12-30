@@ -664,12 +664,18 @@ test("ac_p5_t15_agent_reads_the_answers", async ({ browser }, info) => {
     const context = await browser.newContext({ baseURL: info.project.use.baseURL, locale: lang, colorScheme, viewport: { width, height: 900 }, extraHTTPHeaders: { "Accept-Language": lang } });
     await context.addCookies([{ name: "__Host-sid", value: token.toString("base64url"), domain: "localhost", path: "/", secure: true, httpOnly: true, sameSite: "Lax" }]);
     const page = await context.newPage();
-    const answers = page.locator(".au-bot");
+    const answers = page.locator(".trajet");
     for (const [name, number] of [["verifiees", verified], ["non-verifiees", unverified]] as const) {
       await page.goto(`/c/WS-${number}`);
       await expect(answers.getByRole("definition")).toHaveCount(2);
       expect(await answers.getByRole("definition").allInnerTexts()).toEqual(["<b>Amina</b>", "Un rappel\navant la prière"]);
       await expect(answers.locator("dd b")).toHaveCount(0);
+      // P1-T22g : deux étapes, au-dessus du premier message ; l'arrivée à l'heure du navigateur.
+      await expect(answers.getByRole("listitem")).toHaveCount(2);
+      await expect(answers.locator("time")).toHaveText(/\d{4}.*\d{2}:\d{2}$/);
+      await expect(answers.locator("time")).not.toContainText("UTC");
+      const [path, first] = await Promise.all([answers.boundingBox(), page.locator(".message").first().boundingBox()]);
+      expect(path!.y + path!.height).toBeLessThanOrEqual(first!.y);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(" ")}`)).toEqual([]);
       await page.screenshot({ path: info.outputPath(`agent-${lang}-${width}-${colorScheme}-${name}.png`) });
