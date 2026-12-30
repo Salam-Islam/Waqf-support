@@ -55,10 +55,14 @@ pub enum Notice {
     ArticlesToReview,
     /// Un propriétaire a demandé une copie de toutes les données (P2-T13d), aux administrateurs et propriétaires actifs.
     AllDataRequested,
+    /// Une version plus récente de l'application attend (P2-T52b), aux propriétaires actifs, une fois par version.
+    UpdateWaiting,
+    /// De même, et elle corrige une faille.
+    SecurityUpdateWaiting,
 }
 
 impl Notice {
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 33] = [
         Self::RoleChanged,
         Self::AdminNamed,
         Self::RightsChanged,
@@ -90,6 +94,8 @@ impl Notice {
         Self::Digest,
         Self::ArticlesToReview,
         Self::AllDataRequested,
+        Self::UpdateWaiting,
+        Self::SecurityUpdateWaiting,
     ];
 
     /// Annonces d'une demande (P1-T10c, P2-T31, P2-T12a) : seul l'agent qu'elles visent les lit, et seulement tant que son compte est
@@ -140,6 +146,8 @@ impl Notice {
             Self::Digest => "conversation_digest",
             Self::ArticlesToReview => "kb_review_due",
             Self::AllDataRequested => "data_export_requested",
+            Self::UpdateWaiting => "update_waiting",
+            Self::SecurityUpdateWaiting => "update_security_waiting",
         }
     }
 
@@ -169,6 +177,8 @@ pub enum Link {
     HelpCenter,
     /// Les protections du bot, dans les réglages (`/admin/settings#bot`).
     BotRules,
+    /// Les mises à jour, dans les réglages (`/admin/updates`).
+    Updates,
 }
 
 impl Notice {
@@ -182,6 +192,7 @@ impl Notice {
             (Self::Digest, _) => Link::Conversations,
             (Self::ArticlesToReview, _) => Link::HelpCenter,
             (Self::BotRulesChanged, _) => Link::BotRules,
+            (Self::UpdateWaiting | Self::SecurityUpdateWaiting, _) => Link::Updates,
             (Self::AccountDisabled, Reader::Concerned) => Link::None,
             (
                 Self::Login
@@ -332,6 +343,7 @@ mod tests {
         assert_eq!(Notice::Login.link(Reader::Team), Link::Keys);
         assert_eq!(Notice::BotStopped.link(Reader::Team), Link::Tool);
         assert_eq!(Notice::BotRulesChanged.link(Reader::Team), Link::BotRules);
+        assert_eq!(Notice::UpdateWaiting.link(Reader::Team), Link::Updates);
         assert_eq!(Notice::BotLoadRefused.link(Reader::Concerned), Link::Tool);
     }
 

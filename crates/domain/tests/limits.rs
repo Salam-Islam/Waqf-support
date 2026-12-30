@@ -555,6 +555,13 @@ fn ac_p1_t23_letters_budget_is_two_mebibytes() {
     assert_eq!(limits::CONVERSATION_LETTERS_MAX_KIB, 2_048);
 }
 
+/// P2-T52b : numéros de version, et vérification quotidienne des mises à jour (un jour manqué, plus deux heures).
+#[test]
+fn ac_p2_t52_update_limits() {
+    assert_eq!(limits::RELEASE_PART_MAX_DIGITS, 6);
+    assert_eq!(limits::UPDATE_CHECK_LATE_AFTER.as_secs(), 180_000);
+}
+
 /// P4-T3a : reprise des articles d'un ancien outil.
 #[test]
 fn ac_p4_t3_import_limits() {

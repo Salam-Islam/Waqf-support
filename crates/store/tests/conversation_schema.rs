@@ -376,7 +376,8 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
              help_center help_version languages languages_version lasting_version mail_canary mail_origin mail_sending mail_version notice_keep_hours org_address org_backup_days org_contact org_host org_mail_host \
              org_name org_outside_eu org_version pause_2_hours pause_3_hours pause_4_hours pause_5_hours pause_usual_hours pauses_version privacy_updated_at raw_days received_file_days reminders_version reply_cancel_secs routing_on sent_file_days setup_ended setup_passed setup_profile \
              signature_ar signature_en signature_fr signature_version signed_in_idle_hours signed_in_max_days signed_in_version sla_high_first_hours sla_high_resolution_hours sla_low_first_hours sla_low_resolution_hours \
-             sla_normal_first_hours sla_normal_resolution_hours sla_soon_hours sla_urgent_first_hours sla_urgent_resolution_hours time_zone tool_name tool_version translation_late_days zone_version"
+             sla_normal_first_hours sla_normal_resolution_hours sla_soon_hours sla_urgent_first_hours sla_urgent_resolution_hours time_zone tool_name tool_version translation_late_days \
+             updates_by_hand updates_checked_at updates_found updates_hour updates_mode updates_security updates_version zone_version"
                 .to_string(),
         ),
         // Un tag s'archive, se modifie et se fusionne (0114) : jamais son identifiant ni son slug.

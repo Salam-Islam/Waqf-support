@@ -46,6 +46,8 @@ des versions de `main`, garde la plus récente dont l'étiquette existe, montre 
 `release.sh` de cette version. Jamais de version plus ancienne que celle en service ; revenir en arrière reste un geste à part (plus bas). `--check` : rien
 n'est changé, code 0 à jour, 10 si une version attend. Le staging, qui suit `main`, garde la méthode suivante.
 
+**Mises à jour au choix du propriétaire** (P2-T52b) : la page du choix (lot b2) et la minuterie du serveur (lot b3) ne sont pas encore là ; la minuterie pose deux questions à l'application. `app update-due` répond `now` à l'heure choisie, sinon `later`. `app update-seen none`, ou `app update-seen <version> ordinary|security alone|by-hand`, garde ce que le serveur a trouvé, prévient les propriétaires s'il le faut, et répond `install` ou `wait`. L'application ne peut donc rien installer elle-même.
+
 Livraison en une commande (P2-T22k), qui appelle `deploy.sh` :
 1. Dans le dépôt : `deploy/release-info.sh <commit en service>`. Refus si la CI de main n'est pas verte, si une migration nouvelle demande le superutilisateur ou si une PR ouverte apporte une migration plus petite que la dernière de main ; sinon, il affiche ce qui change et la commande du serveur.
 2. Accord du propriétaire, avec le digest.
