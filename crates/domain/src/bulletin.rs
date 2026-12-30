@@ -114,6 +114,12 @@ impl BulletinState {
         }
     }
 
+    /// Son texte se corrige encore (P4-T4e) : brouillon, ou montré au public.
+    #[must_use]
+    pub fn correctable(self, now: Timestamp) -> bool {
+        self == Self::Draft || self.served(now)
+    }
+
     /// Montré au public à `now` : en ligne, et la fin prévue pas encore atteinte.
     #[must_use]
     pub fn served(self, now: Timestamp) -> bool {
@@ -202,6 +208,9 @@ mod tests {
         assert_eq!(live.advanced(Phase::Monitoring, at(2)?), Err(BulletinError::State));
         let open = BulletinState::Draft.published(Phase::Identified, None, at(0)?)?;
         assert!(open.served(at(10_000)?));
+        // Se corrige : un brouillon, et ce que le public voit encore.
+        assert!(BulletinState::Draft.correctable(at(0)?) && live.correctable(at(1)?));
+        assert!(!live.correctable(at(2)?) && !open.resolved()?.correctable(at(1)?));
         assert!(!BulletinState::Draft.served(at(0)?));
         assert!(!open.resolved()?.served(at(1)?));
         Ok(())

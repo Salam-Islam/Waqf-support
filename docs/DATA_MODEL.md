@@ -997,7 +997,9 @@ CREATE INDEX ON outbound_emails (message_id);
 -- est l'article : la redirection suit sa page, et n'existe que s'il est en ligne. app_rw : SELECT et INSERT seulement (écrites par l'import).
 CREATE TABLE redirects (from_path text PRIMARY KEY, article_id uuid NOT NULL REFERENCES articles(id));
 
--- État : Existe (P4-T4a, migration 0127 : types, droits et CHECK dans le fichier). Produits et versions : avec P2-T33.
+-- État : Existe (P4-T4a, migration 0127 : types, droits et CHECK dans le fichier). Correction (P4-T4e, migration 0179) :
+-- app_rw écrit severity, symptoms, lasts_hours et les textes, et retire le texte d'une langue ; jamais un bulletin.
+-- Produits et versions : P4-T4f.
 CREATE TYPE bulletin_status AS ENUM ('investigating','identified','monitoring','resolved');
 CREATE TABLE bulletins (
   id uuid PRIMARY KEY DEFAULT uuidv7(), severity smallint NOT NULL, status bulletin_status NOT NULL,
