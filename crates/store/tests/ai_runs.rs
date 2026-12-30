@@ -127,6 +127,10 @@ async fn ac_p6_t5_run_from_the_ask_to_the_draft() -> R {
     sqlx::query("INSERT INTO contacts (display_name, merged_into) SELECT 'nadia b.', id FROM contacts WHERE display_name = 'nadia'")
         .execute(&b.pool)
         .await?;
+    // Son nom d'avant une correction (P1-T16d) aussi.
+    sqlx::query("UPDATE contacts SET former_names = '{nadia a.}' WHERE display_name = 'nadia'")
+        .execute(&b.pool)
+        .await?;
     b.message(id, "Où est le lien ?", Some("ar"), 1).await?;
     assert_eq!(b.seen(id).await?, None);
     assert_eq!(b.asked(id, 5).await?, Asked::Queued);
@@ -135,7 +139,9 @@ async fn ac_p6_t5_run_from_the_ask_to_the_draft() -> R {
 
     let job = b.taken(10).await?.ok_or("passage")?;
     assert_eq!((job.message.as_str(), job.lang.as_str()), ("Où est le lien ?", "ar"));
-    assert_eq!(job.names, ["nadia", "nadia b."]);
+    let mut names = job.names.clone();
+    names.sort();
+    assert_eq!(names, ["nadia", "nadia a.", "nadia b."]);
     let mut addresses = job.addresses.clone();
     addresses.sort();
     assert_eq!(addresses, ["nadia-autre@example.com", "nadia@example.net"]);

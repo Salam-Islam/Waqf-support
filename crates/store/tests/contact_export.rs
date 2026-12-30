@@ -193,7 +193,7 @@ async fn ac_p2_t8b_export_holds_everything_about_the_contact() -> TestResult {
             "counts": {"messages": 3, "files_present": 5, "contents_expired": 0, "contents_absent": 0},
             "left_out": {"internal_notes": 2, "replies_not_sent_to_this_contact": 1, "replies_returned": 0},
             "contacts": [{
-                "id": NADIA, "name": "nadia-nom", "locale": null, "mosque_ref": "nadia-mosquee",
+                "id": NADIA, "name": "nadia-nom", "former_names": [], "locale": null, "mosque_ref": "nadia-mosquee",
                 "unverified_email": "nadia-pro@example.org", "created_at": "date",
                 "emails": [{"email": "nadia-perso@example.net", "status": "unverified", "bounced_at": null, "created_at": "date"}],
             }],

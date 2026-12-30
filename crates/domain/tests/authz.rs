@@ -421,6 +421,17 @@ fn ac_p1_t16_merge_contacts_needs_handling_right() -> Result<(), Box<dyn std::er
     Ok(())
 }
 
+/// P1-T16d (SPEC §0, D2) : corriger une fiche contact aussi.
+#[test]
+fn ac_p1_t16_edit_contact_needs_handling_right() -> Result<(), Box<dyn std::error::Error>> {
+    for role in Role::ALL {
+        assert_eq!(authz::can_edit_contact(&active(6, role)?).is_ok(), role != Role::Viewer, "{role:?}");
+    }
+    assert_eq!(authz::can_edit_contact(&active(6, Role::Viewer)?).err(), Some(Denied::Role));
+    assert_eq!(authz::can_edit_contact(&active(6, Role::Agent)?).map(|c| c.agent()), Ok(agent(6)?));
+    Ok(())
+}
+
 /// P1-T7c1 (SPEC §0, D1 et D2) : ouvrir une pièce jointe est un geste de traitement ; l'observateur lit les demandes
 /// « sans les pièces jointes ».
 #[test]

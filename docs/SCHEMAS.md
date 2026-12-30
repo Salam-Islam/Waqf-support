@@ -1380,7 +1380,7 @@ Sources : `.github/workflows/ci.yml`, `deploy/version.sh`, `deploy/stack/deploy.
 
 ## 12. Écart avec la cible, et tenue à jour
 
-Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : fiche et fusion de contacts (P1-T16b), stockage objet, alerte externe qui lit `/tasksz` (P2-T7c), sauvegarde chiffrée hors du serveur
+Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : stockage objet, alerte externe qui lit `/tasksz` (P2-T7c), sauvegarde chiffrée hors du serveur
 (P2-T7b), mise à jour automatique au choix (P2-T52b), ajout d'une boîte mail à l'écran (P2-T38c), traduction et
 résumé par l'IA (P6-T3), réponse de l'IA au public (P7).
 

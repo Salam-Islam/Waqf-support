@@ -611,6 +611,7 @@ a:is(.btn, .btn-2, .btn-3, .button-neutral) { text-decoration: none; }
 .fiche :is(p, ul, dl, dd, form) { margin: 0; }
 .fiche h2 { margin: 0; color: var(--encre-2); font-size: var(--t-12); font-weight: var(--gras-titre); line-height: 22px; }
 .fiche-sous { padding-block-start: var(--u1); color: var(--encre-3); font-size: var(--t-12); }
+.fiche-notes { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
 .facts { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); align-items: baseline; gap: var(--u2); }
 .facts dt, .facts label { display: inline; margin: 0; color: var(--encre-3); }
 .facts dd { display: flex; flex-direction: column; align-items: flex-start; gap: var(--u1); min-inline-size: 0; }

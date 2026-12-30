@@ -1,0 +1,37 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("card-title") }} · {% endblock %}
+{% macro marks(name, help) %}{% if self.wrong(name) %} aria-invalid="true" aria-describedby="fiche-erreur{% if help != "" %} {{ help }}{% endif %}"{% else if help != "" %} aria-describedby="{{ help }}"{% endif %}{% endmacro %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/c/{{ number }}">{{ tr.msg("history-back") }} <bdi dir="ltr">{{ number }}</bdi></a></p>
+<h1>{{ tr.msg("card-title") }}</h1>
+<p>{{ tr.msg("card-intro") }}</p>
+</div>
+</header>
+{%- if let Some(r) = refusal %}
+<p role="alert" id="fiche-erreur" class="form-error" tabindex="-1" autofocus>{{ tr.msg(r.message) }}{% if self.stale() %} <a href="/c/{{ number }}/contact">{{ tr.msg("card-reload") }}</a>{% endif %}</p>
+{%- endif %}
+<form class="reglages-form" hx-post="/c/{{ number }}/contact" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="contact" value="{{ contact }}">
+<input type="hidden" name="revision" value="{{ revision }}">
+<label>{{ tr.msg("card-name") }}
+<input type="text" name="name" value="{{ typed.name }}" dir="auto" autocomplete="off"{% call marks("name", "") %}{% endcall %}></label>
+<label>{{ tr.msg("card-language") }}
+<select name="language" autocomplete="off"{% call marks("language", "aide-langue") %}{% endcall %}>
+<option value="">{{ tr.msg("card-language-none") }}</option>
+{%- for (code, name) in languages %}
+<option value="{{ code }}" lang="{{ code }}"{% if typed.language == *code %} selected{% endif %}>{{ name }}</option>
+{%- endfor %}
+</select></label>
+<p class="hint" id="aide-langue">{{ tr.msg("card-language-help") }}</p>
+<label>{{ tr.msg("card-mosque") }}
+<input type="text" name="mosque" value="{{ typed.mosque }}" dir="auto" autocomplete="off"{% call marks("mosque", "aide-mosquee") %}{% endcall %}></label>
+<p class="hint" id="aide-mosquee">{{ tr.msg("card-mosque-help") }}</p>
+<label>{{ tr.msg("card-notes") }}
+<textarea name="notes" rows="6" dir="auto" autocomplete="off"{% call marks("notes", "aide-notes") %}{% endcall %}>{{ typed.notes }}</textarea></label>
+<p class="hint" id="aide-notes">{{ tr.msg("card-notes-help") }}</p>
+<p><button>{{ tr.msg("card-save") }}</button> <a href="/c/{{ number }}">{{ tr.msg("card-cancel") }}</a></p>
+</form>
+<p class="hint">{{ tr.msg("card-addresses") }}</p>
+{% endblock %}

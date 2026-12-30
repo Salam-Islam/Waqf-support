@@ -45,6 +45,7 @@ pub mod bulletin_reply;
 pub mod bulletins;
 pub mod canary;
 pub mod catalogue;
+pub mod contact_card;
 pub mod contact_export;
 pub mod contact_form;
 pub mod contact_merge;

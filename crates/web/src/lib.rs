@@ -75,6 +75,7 @@ mod bulletin_reply;
 mod bulletins_page;
 pub mod client_ip;
 mod clock;
+mod contact_card;
 pub mod contact_challenge;
 mod contact_files;
 mod contact_form;
@@ -583,6 +584,12 @@ fn build(
             post(export_person::export)
                 .layer(DefaultBodyLimit::max(limits::AUTH_BODY_MAX_BYTES))
                 .get(export_person::page),
+        )
+        .route(
+            "/c/{number}/contact",
+            post(contact_card::save)
+                .layer(DefaultBodyLimit::max(limits::CONTACT_CARD_FORM_MAX_BYTES))
+                .get(contact_card::page),
         )
         .route(
             "/c/{number}/merge",

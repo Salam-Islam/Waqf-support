@@ -151,6 +151,16 @@ pub async fn confirm(pool: &PgPool, token: &TrackingToken, now: Timestamp) -> Re
     .bind(&typed)
     .execute(&mut *tx)
     .await?;
+    // Ce que l'équipe a écrit sur la fiche provisoire (P1-T16d) suit la demande ; le nom, tapé par le visiteur, reste où il est.
+    sqlx::query(
+        "UPDATE contacts k SET locale = coalesce(k.locale, o.locale), mosque_ref = coalesce(k.mosque_ref, o.mosque_ref),
+                notes = nullif(concat_ws(E'\\n', k.notes, o.notes), '')
+         FROM contacts o WHERE k.id = $2::uuid AND o.id = $1::uuid AND k.id <> o.id",
+    )
+    .bind(&found.contact)
+    .bind(&card)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query("UPDATE contacts SET unverified_email = NULL, merged_into = nullif($2::uuid, id) WHERE id = $1::uuid")
         .bind(&found.contact)
         .bind(&card)

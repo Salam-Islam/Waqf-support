@@ -200,6 +200,15 @@ async fn ac_p3_t3_confirm_links_provisional_contact() -> TestResult {
         }
     };
     let provisional = contact(id.clone()).await?;
+    // Ce que l'équipe a écrit sur la fiche provisoire suit (P1-T16d), sans rien remplacer.
+    sqlx::query("UPDATE contacts SET notes = 'imam', locale = 'ar', mosque_ref = 'lilas' WHERE id = $1::uuid")
+        .bind(&provisional)
+        .execute(&admin)
+        .await?;
+    sqlx::query("UPDATE contacts SET notes = 'le soir', locale = 'fr' WHERE id = $1::uuid")
+        .bind(&card)
+        .execute(&admin)
+        .await?;
     assert!(confirm(&pool, &token(1), now()?).await?);
     assert_eq!(contact(id.clone()).await?, card);
     assert_ne!(contact(other).await?, card, "l'autre demande attend son propre lien");
@@ -208,7 +217,13 @@ async fn ac_p3_t3_confirm_links_provisional_contact() -> TestResult {
             .bind(&provisional)
             .fetch_one(&admin)
             .await?;
-    assert_eq!(left, (None, Some(card)));
+    assert_eq!(left, (None, Some(card.clone())));
+    let kept: (Option<String>, Option<String>, Option<String>) =
+        sqlx::query_as("SELECT notes, locale, mosque_ref FROM contacts WHERE id = $1::uuid")
+            .bind(&card)
+            .fetch_one(&admin)
+            .await?;
+    assert_eq!(kept, (Some("le soir\nimam".into()), Some("fr".into()), Some("lilas".into())));
     let tracked = read(&pool, &token(1), now()?).await?;
     assert_eq!(tracked.as_ref().map(|t| t.confirmed), Some(true));
     assert_eq!(shown(tracked)?, [(false, "Bonjour 1".to_owned())], "son message la suit");
