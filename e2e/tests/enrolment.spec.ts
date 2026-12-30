@@ -7133,7 +7133,8 @@ test("ac_p2_t39_role_rights_e2e", async ({ browser }, info) => {
     // La même chose est dite au lecteur d'écran, hors de la barre qui vient d'apparaître.
     await expect(tab.locator("#droits-annonce")).toContainText(w.needs);
     await expect(tab.getByText(w.added, { exact: true }).filter({ visible: true })).toHaveCount(1);
-    await expect(bar).toBeInViewport({ ratio: 1 });
+    // Une fraction de pixel peut tomber sous le bord, selon la hauteur du texte.
+    await expect(bar).toBeInViewport({ ratio: 0.98 });
     await tab.locator('input[name="wait"]').press("Space");
     await tab.locator('input[name="hours"]').fill("24");
     await expect(tab.locator("#droits-compte")).toHaveText(`${w.count} 2`);

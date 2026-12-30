@@ -222,6 +222,7 @@ async fn ac_p2_t39_page_changes_at_once_with_the_key() -> R {
     assert!(publish > Some(gains) && publish < Some(losses) && tags > Some(losses), "{shown}");
     assert!(shown.contains("<h2>Agents</h2>") && !shown.contains("<h2>Administrateurs</h2>"), "{shown}");
     assert!(shown.contains("<bdi>agent</bdi>") && shown.contains("valent dès la confirmation"), "{shown}");
+    assert!(!shown.contains("Délai avant un nouveau droit"), "le délai ne change pas : {shown}");
     assert!(shown.contains(&format!(r#"name="agent" value="{wanted}""#)), "{shown}");
     let back = shown.split(r#"data-back=""#).nth(1).and_then(|rest| rest.split('"').next()).ok_or("retour")?;
     let back = back.replace("&#38;", "&").replace("&amp;", "&");
@@ -310,6 +311,7 @@ async fn ac_p2_t39_page_says_what_waits() -> R {
     assert!(html.contains("Des changements attendent") && html.contains(said), "{html}");
     let html = get(&app, &asked(wanted, ALL, ""), &owner).await?.1;
     assert!(html.contains("Ce qui attendait déjà attendra jusqu’à cette heure aussi."), "{html}");
+    assert!(html.contains("Délai avant un nouveau droit : aucun"), "demandé, pas encore en vigueur : {html}");
     let html = get(&app, &asked(wanted, ALL, "24"), &owner).await?.1;
     assert!(!html.contains("Ce qui attendait déjà"), "rien de gardé : {html}");
     key(&pool).await?;
@@ -337,6 +339,10 @@ async fn ac_p2_t39_page_says_when_the_table_changed_meanwhile() -> R {
         assert!(html.contains(r#"name="version" value="1""#), "{html}");
         assert!(!cell(&html, "agent", "reception")?.contains(" checked"), "{html}");
     }
+    // La saisie la plus longue est lue jusqu'au bout ; ce qui dépasse ne l'est pas.
+    let (longest, padding) = (format!("{}&version=0", asked(ALL, ALL, "24")), "x=1&".repeat(31));
+    assert_eq!(get(&app, &longest, &owner).await?.0, StatusCode::CONFLICT);
+    assert_eq!(get(&app, &format!("{CONFIRM}?{padding}version=0"), &owner).await?.0, StatusCode::OK);
     let fresh = format!("{}&version=1", asked("settings", "settings", ""));
     assert!(get(&app, &fresh, &owner).await?.1.contains(r#"id="settings-roles""#));
     Ok(())
