@@ -134,6 +134,7 @@ pub fn trigger_of(command: &Command) -> Option<Trigger> {
         | Command::SetPriorityByBot { .. }
         | Command::SetLanguage { .. }
         | Command::LinkBulletin { .. }
+        | Command::Classify { .. }
         | Command::SetLanguageFromEmail { .. }
         | Command::Untag { .. }
         | Command::SendPublicReply { .. } => None,

@@ -406,10 +406,29 @@
 <dt>{{ tr.msg("details-language") }}</dt>
 <dd>{% if let Some((code, name)) = language %}<bdi lang="{{ code }}">{{ name }}</bdi>{% else %}{{ tr.msg("details-language-unknown") }}{% endif %}</dd>
 {%- endif %}
-{%- if let Some(name) = product %}
-<dt>{{ tr.msg("details-product") }}</dt>
+{%- for c in choices %}
+{%- if let (Some(t), true) = (triage.as_ref(), c.shown) %}
+<dt><label for="triage-{{ c.id }}">{{ tr.msg(c.label) }}</label></dt>
+<dd>
+<form hx-post="/c/{{ number }}/{{ c.id }}" hx-sync="this:drop" data-save-when-changed autocomplete="off" hx-target="#triage-status">
+<input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
+<select id="triage-{{ c.id }}" name="value">
+{%- if c.unlisted %}
+<option value="" disabled selected>{{ c.name.as_deref().unwrap_or_default() }}</option>
+{%- endif %}
+<option value="{{ UNSPECIFIED }}"{% if c.name.is_none() %} selected{% endif %}>{{ tr.msg("details-unspecified") }}</option>
+{%- for (value, name, selected) in c.items %}
+<option value="{{ value }}"{% if *selected %} selected{% endif %}>{{ name }}</option>
+{%- endfor %}
+</select>
+<button class="button-neutral" data-save>{{ tr.msg("triage-save") }}</button>
+</form>
+</dd>
+{%- else if let Some(name) = c.name %}
+<dt>{{ tr.msg(c.label) }}</dt>
 <dd><bdi>{{ name }}</bdi></dd>
 {%- endif %}
+{%- endfor %}
 <dt>{{ tr.msg("details-tags") }}</dt>
 <dd>
 {%- if tags.is_empty() %}
