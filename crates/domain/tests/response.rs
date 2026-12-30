@@ -3,7 +3,7 @@
 
 use domain::ResponseId;
 use domain::response::{
-    AllowedLinks, ResponseError, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation,
+    AllowedLinks, LinksError, ResponseError, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation,
 };
 use proptest::prelude::*;
 
@@ -392,4 +392,31 @@ fn ac_p5_t12_allowed_links_give_trigger_pages() {
     };
     assert_eq!(pages(&["example.org/aide", "example.net/", "example.com/aide"]), ["/aide", "/"]);
     assert_eq!(pages(&[]), [""; 0]);
+}
+
+/// Une liste tapée à l'écran : formes admises, répétitions, puis la ligne refusée ou le trop-plein.
+#[test]
+fn ac_p2_t37_typed_links_are_read_or_the_line_is_named() {
+    let typed = " https://Example.org/aide/ \n\nexample.org/aide\r\nvideos.example.net\nexample.org/Aide\n";
+    let list = AllowedLinks::typed(typed).unwrap();
+    assert_eq!(list.entries(), ["example.org/aide", "videos.example.net/", "example.org/Aide"]);
+    let again: Vec<String> = list.entries();
+    let again: Vec<&str> = again.iter().map(String::as_str).collect();
+    assert_eq!(AllowedLinks::parse(&again), Ok(list));
+    assert_eq!(AllowedLinks::typed(" \n"), Ok(AllowedLinks::default()));
+    for bad in [
+        "http://example.org/",
+        "example",
+        "example.org/a?b=1",
+        "example.org:8443/",
+        "example.org/../x",
+        "*.example.org/",
+    ] {
+        let refused = AllowedLinks::typed(&format!("example.net/\n{bad}"));
+        assert_eq!(refused, Err(LinksError::Entry(bad.to_owned())), "{bad}");
+    }
+    let many = |n: usize| (0..n).map(|i| format!("s{i}.example.org")).collect::<Vec<_>>().join("\n");
+    assert_eq!(AllowedLinks::typed(&many(50)).unwrap().entries().len(), 50);
+    assert_eq!(AllowedLinks::typed(&(many(50) + "s0.example.org")).unwrap().entries().len(), 50);
+    assert_eq!(AllowedLinks::typed(&many(51)), Err(LinksError::TooMany));
 }

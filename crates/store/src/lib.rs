@@ -58,6 +58,7 @@ pub mod inbound;
 pub mod inbox;
 pub mod ingest;
 pub mod invitations;
+pub mod links;
 pub mod mailboxes;
 pub mod note;
 pub mod notices;

@@ -74,7 +74,7 @@ async fn read(
 ) -> Result<Option<Read>, ReadError> {
     let s = bot_switch::read(state, cap, principal).await?;
     let mut conn = state.pool.acquire().await?;
-    let rules = Rules { allowed: &state.settings.allowed_links, second: state.bot_second };
+    let rules = Rules { allowed: &state.links(&mut conn).await?, second: state.bot_second };
     let found = bot_rollback::propose(&mut conn, cap, number, rules, state.clock.now()).await?;
     let Some(proposal) = found.filter(|p| p.after != Kept::Redacted) else { return Ok(None) };
     let cited = cited(&mut conn, [Some(&proposal.after), Some(&proposal.before)]).await?;
@@ -168,8 +168,8 @@ pub(crate) async fn rollback(
             None => None,
         };
         let key = BotKey { session: &session, token: &token };
-        let rules = Rules { allowed: &state.settings.allowed_links, second: state.bot_second };
         let mut conn = state.pool.acquire().await?;
+        let rules = Rules { allowed: &state.links(&mut conn).await?, second: state.bot_second };
         bot_rollback::rollback(&mut conn, reader.as_deref_mut(), &cap, key, ask, rules, state.clock.now()).await
     };
     match done.await {

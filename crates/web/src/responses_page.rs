@@ -11,8 +11,11 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{CanEditSharedResponses, CanReply, Principal, can_edit_shared_responses, can_reply};
-use domain::response::{ResponseError, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation};
+use domain::response::{
+    AllowedLinks, ResponseError, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation,
+};
 use domain::{AgentId, Locale};
+use store::bot::BotStoreError;
 use store::responses::{self, Editor, NewResponse, ResponsesError};
 
 use crate::admin_tags::field;
@@ -171,18 +174,22 @@ fn text_error(error: ResponseError) -> &'static str {
 }
 
 /// Le formulaire lu en types du domaine, ou le champ en cause et le message.
-fn parse(state: &AppState, draft: &Draft) -> Result<(ResponseTitle, Translation), (&'static str, &'static str)> {
+fn parse(links: &AllowedLinks, draft: &Draft) -> Result<(ResponseTitle, Translation), (&'static str, &'static str)> {
     let title = ResponseTitle::parse(&draft.title).map_err(|_| ("responses-field-title", "responses-error-title"))?;
-    Ok((title, translation(state, &draft.body, &draft.email)?))
+    Ok((title, translation(links, &draft.body, &draft.email)?))
+}
+
+/// Les liens permis en ce moment.
+pub(crate) async fn permitted(state: &AppState) -> Result<AllowedLinks, BotStoreError> {
+    state.links(&mut *state.pool.acquire().await?).await
 }
 
 /// Texte commun et texte d'email facultatif (vide = absent), ou le champ en cause et le message.
 pub(crate) fn translation(
-    state: &AppState,
+    allowed: &AllowedLinks,
     body: &str,
     email: &str,
 ) -> Result<Translation, (&'static str, &'static str)> {
-    let allowed = &state.settings.allowed_links;
     let body = ResponseText::parse_input(body, TextKind::Common, allowed)
         .map_err(|error| ("responses-field-body", text_error(error)))?;
     let email = if email.trim().is_empty() {
@@ -211,7 +218,11 @@ pub(crate) async fn create(State(state): State<AppState>, rights: Rights, header
         let error = Some(("responses-field-origin", "responses-error-origin"));
         return show(&state, &headers, StatusCode::UNPROCESSABLE_ENTITY, &rights, error, draft).await;
     }
-    let (title, translation) = match parse(&state, &draft) {
+    let links = match permitted(&state).await {
+        Ok(links) => links,
+        Err(error) => return internal(&error),
+    };
+    let (title, translation) = match parse(&links, &draft) {
         Ok(parsed) => parsed,
         Err(error) => {
             return show(&state, &headers, StatusCode::UNPROCESSABLE_ENTITY, &rights, Some(error), draft).await;

@@ -317,8 +317,8 @@ pub(crate) async fn read(
 ) -> Result<Option<Read>, ReadError> {
     let s = bot_switch::read(state, cap, principal).await?;
     let mut conn = state.pool.acquire().await?;
-    let (links, now) = (&state.settings.allowed_links, state.clock.now());
-    let found = propose(&mut conn, cap, (asked, &first()), links, now).await?;
+    let (links, now) = (state.links(&mut conn).await?, state.clock.now());
+    let found = propose(&mut conn, cap, (asked, &first()), &links, now).await?;
     let Some(proposal) = found.filter(|p| !p.draft.graph().flows().is_empty()) else { return Ok(None) };
     let before = match proposal.version {
         Some(version) => bot_history::content(&mut conn, cap, version).await?,
@@ -523,8 +523,8 @@ pub(crate) async fn publish(
     let Some(token) = token(&headers) else { return refused(&state, &headers) };
     let done = async {
         let (key, second) = (BotKey { session: &session, token: &token }, state.bot_second);
-        let rules = Rules { allowed: &state.settings.allowed_links, second };
         let mut conn = state.pool.acquire().await?;
+        let rules = Rules { allowed: &state.links(&mut conn).await?, second };
         bot_review::publish(&mut conn, &cap, key, ask, rules, state.clock.now()).await
     };
     answer(&state, &headers, done.await.map(|_| ()))

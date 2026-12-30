@@ -550,9 +550,9 @@ async fn articles_import(config: &Config, email: &str, dir: &Path) -> Result<(St
 async fn responses_import(config: &Config, email: &str, dir: &Path) -> Result<(String, bool)> {
     let json = read_bounded(&dir.join("responses.json"), limits::RESPONSE_IMPORT_MAX_BYTES)
         .context("responses.json absent ou illisible dans le dossier")?;
-    let file = kb::response_import::read(&json, &allowed_links(config)?)
-        .context("responses.json refusé, rien n'est repris")?;
     let (mut conn, cap, now) = content_import(config, email).await?;
+    let links = store::links::in_force(&mut conn, &allowed_links(config)?).await?;
+    let file = kb::response_import::read(&json, &links).context("responses.json refusé, rien n'est repris")?;
     let (report, done) = store::response_import::import(&mut conn, &cap, &file, now).await;
     tracing::info!(imported = report.imported, refused = report.refused.len(), "réponses types reprises");
     Ok((report.to_string(), imported_whole(done) && report.refused.is_empty()))
@@ -1729,7 +1729,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
             let mut conn = PgConnection::connect_with(&database_options(&config, "db_password")?)
                 .await
                 .context("connexion à la base impossible")?;
-            let allowed = allowed_links(&config)?;
+            let allowed = store::links::in_force(&mut conn, &allowed_links(&config)?).await?;
             let number = store::bot_review::first_version(
                 &mut conn,
                 &served,
@@ -1835,7 +1835,8 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         if reader.is_none() {
             tracing::warn!("contrôle du bot sans journal d'audit (secret db_ro_password absent) : empreintes seules");
         }
-        Ok(store::bot_live::check_on_load(&mut conn, reader.as_deref_mut(), &settings.allowed_links, now).await?)
+        let links = store::links::in_force(&mut conn, &settings.allowed_links).await?;
+        Ok(store::bot_live::check_on_load(&mut conn, reader.as_deref_mut(), &links, now).await?)
     }
     .await;
     match bot_check {

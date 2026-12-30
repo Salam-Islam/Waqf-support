@@ -487,12 +487,12 @@ async fn show(
     let (Some(op), Some(default_op), Some(sub_op)) = (fresh_op(), fresh_op(), fresh_op()) else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
-    let allowed = &state.settings.allowed_links;
     let read = async {
         let mut conn = state.pool.acquire().await?;
-        pending(&mut conn, &cap, allowed, Layer::Texts).await
+        let allowed = state.links(&mut conn).await?;
+        Ok::<_, crate::bot_names::ReadError>((pending(&mut conn, &cap, &allowed, Layer::Texts).await?, allowed))
     };
-    let read = match read.await {
+    let (read, allowed) = match read.await {
         Ok(read) => read,
         Err(error) => {
             tracing::error!(%error, "parcours du bot : erreur");
@@ -586,7 +586,8 @@ async fn write(
     if bot::is_done(&mut conn, cap, op).await? {
         return Ok(Written::Before);
     }
-    let plan = |draft: &GraphDraft| plan(draft.graph(), asked, (typed, &state.settings.allowed_links));
+    let links = state.links(&mut conn).await?;
+    let plan = |draft: &GraphDraft| plan(draft.graph(), asked, (typed, &links));
     let after = decided(&mut conn, (state, cap), op, plan).await;
     // Aucun changement en attente : la page le dit avec ses mots.
     after.map(Written::Now).map_err(|error| if error == GONE { Refusal(error.0, "flows-empty") } else { error })

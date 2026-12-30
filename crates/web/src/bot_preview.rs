@@ -97,7 +97,8 @@ async fn served(state: &AppState, cap: &CanFollowBot, example: bool) -> Result<V
         return Ok(first);
     }
     let mut conn = state.pool.acquire().await?;
-    let checked = check_draft(&mut conn, cap, &first, &state.settings.allowed_links).await?;
+    let links = state.links(&mut conn).await?;
+    let checked = check_draft(&mut conn, cap, &first, &links).await?;
     Ok(checked.map(|checked| checked.languages).unwrap_or_default())
 }
 

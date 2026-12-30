@@ -148,6 +148,10 @@ fn french(notice: Notice) -> Lines {
             "Protections du bot modifiées",
             "Les protections de la mise en ligne du bot ont été modifiées : accord d'une deuxième personne ou délai de sécurité. Si ce délai est utilisé, un assouplissement attend aussi : d'ici là, un administrateur peut l'annuler dans les réglages.",
         ),
+        Notice::AllowedLinksChanged => same(
+            "Sites autorisés modifiés",
+            "La liste des sites que les réponses et le bot peuvent citer a été modifiée. Vérifiez-la : un site ajouté peut être montré au public tout de suite.",
+        ),
         Notice::Mentioned => {
             same("Mention dans la demande {n}", "Un collègue vous a nommé dans une note interne de la demande {n}.")
         }
@@ -227,6 +231,10 @@ fn arabic(notice: Notice) -> Lines {
         Notice::BotRulesChanged => same(
             "تعديل إجراءات حماية الروبوت",
             "عُدّلت إجراءات حماية نشر الروبوت: موافقة شخص ثانٍ أو مهلة الأمان. إذا كانت هذه المهلة مستعملة، فلا يسري أي تخفيف إلا بعدها، ويمكن لأي مسؤول إلغاؤه قبل ذلك من الإعدادات.",
+        ),
+        Notice::AllowedLinksChanged => same(
+            "تعديل المواقع المسموح بها",
+            "عُدّلت قائمة المواقع التي يمكن أن تذكرها الردود والروبوت. يُرجى التحقق منها: قد يظهر أي موقع مُضاف للجمهور فورًا.",
         ),
         Notice::Mentioned => same("إشارة إليك في الطلب {n}", "أشار إليك أحد الزملاء في ملاحظة داخلية على الطلب {n}."),
         Notice::Assigned => same("طلب مُسند إليك: {n}", "أُسند إليك الطلب {n}."),
@@ -326,6 +334,10 @@ fn english(notice: Notice) -> Lines {
         Notice::BotRulesChanged => same(
             "Bot protections changed",
             "The protections for publishing the bot were changed: approval by a second person, or the security delay. If this delay is in use, loosening waits too: until then, an administrator can cancel it in the settings.",
+        ),
+        Notice::AllowedLinksChanged => same(
+            "Allowed sites changed",
+            "The list of sites that replies and the bot can link to was changed. Check it: an added site can be shown to the public right away.",
         ),
         Notice::Mentioned => {
             same("Mentioned in request {n}", "A teammate mentioned you in an internal note on request {n}.")
@@ -469,6 +481,7 @@ pub fn text(
         Link::Keys => format!("{see_keys}\r\n{origin}/passkeys\r\n\r\n"),
         Link::None => String::new(),
         Link::BotRules => format!("{see_rules}\r\n{origin}/admin/settings#bot\r\n\r\n"),
+        Link::AllowedLinks => format!("{see_rules}\r\n{origin}/admin/links\r\n\r\n"),
         Link::HelpCenter => format!("{see_articles}\r\n{origin}/kb\r\n\r\n"),
         Link::Conversation if number.is_empty() => return None,
         Link::Conversation => format!("{open_request}\r\n{origin}/c/{number}\r\n\r\n"),
@@ -542,6 +555,7 @@ mod tests {
                     Link::Keys => Some("\r\nhttps://x.example/passkeys\r\n"),
                     Link::None => None,
                     Link::BotRules => Some("\r\nhttps://x.example/admin/settings#bot\r\n"),
+                    Link::AllowedLinks => Some("\r\nhttps://x.example/admin/links\r\n"),
                     Link::HelpCenter => Some("\r\nhttps://x.example/kb\r\n"),
                     Link::Conversation | Link::Conversations => Some("\r\nhttps://x.example/c/WS-12\r\n"),
                 };

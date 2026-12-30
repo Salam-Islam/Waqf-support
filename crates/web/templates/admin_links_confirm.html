@@ -1,0 +1,47 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("links-confirm-title") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/admin/links">{{ tr.msg("settings-back") }}</a></p>
+<h1>{{ tr.msg("links-confirm-title") }}</h1>
+<p>{{ tr.msg("links-confirm-intro") }}</p>
+</div>
+</header>
+{%- if added.is_empty() && removed.is_empty() %}
+<p>{{ tr.msg("links-same") }}</p>
+{%- endif %}
+{%- if !added.is_empty() %}
+<h2>{{ tr.msg("links-added") }}</h2>
+<ul id="liens-ajoutes">
+{%- for link in added %}
+<li><bdi dir="ltr">{{ link }}</bdi></li>
+{%- endfor %}
+</ul>
+{%- endif %}
+{%- if !removed.is_empty() %}
+<h2>{{ tr.msg("links-removed") }}</h2>
+<ul id="liens-retires">
+{%- for link in removed %}
+<li><bdi dir="ltr">{{ link }}</bdi></li>
+{%- endfor %}
+</ul>
+{%- endif %}
+{%- if stops %}
+<p id="bot-arrete"><strong>{{ tr.msg("links-bot-stops") }}</strong></p>
+{%- endif %}
+{%- if outside > 0 %}
+<p id="reponses-dehors">{{ tr.with("links-outside", outside) }}</p>
+{%- endif %}
+{%- if let Some(lock) = lock %}
+{% include "bot_locked.html" %}
+{%- else %}
+{% include "reauth_form.html" %}
+<form id="settings-links" data-after-reauth hidden data-error='{{ tr.msg("settings-error") }}' data-conflict='{{ tr.msg("settings-conflict") }}' data-locked='{{ tr.msg("bot-gesture-locked") }}'>
+<input type="hidden" name="version" value="{{ version }}">
+<input type="hidden" name="links" value="{{ links }}">
+<button>{{ tr.msg("settings-save") }}</button>
+</form>
+<p id="enrol-status" aria-live="polite"></p>
+{%- endif %}
+{% endblock %}
