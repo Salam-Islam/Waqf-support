@@ -319,3 +319,37 @@ test("ac_p5_t17_protections_e2e", async ({ page, context }, info) => {
   sql("UPDATE service_settings SET bot_version = 0, bot_lockout_hours = NULL, bot_second_person = NULL;");
   expect(problems.filter((text) => !/409 \(Conflict\)/.test(text))).toEqual([]);
 });
+
+test("ac_p2_t36_profile_e2e", async ({ page, context }, info) => {
+  test.setTimeout(120_000);
+  const problems = listen(page);
+  const email = "profils@example.org";
+  await signIn(page, context, email, "Salma Propriétaire");
+  sql(`UPDATE agents SET role = 'owner', security_changed_at = now() - interval '2 days' WHERE email = '${email}';`);
+  const kept = "SELECT routing_on, bot_second_person, bot_next_second_person FROM service_settings;";
+  const before = sql(kept);
+  await page.goto("/admin?q=profil");
+  await page.getByRole("link", { name: "Profil : seul ou en équipe" }).click();
+  await expect(page.locator("#profil-actuel")).toContainText("Réglages choisis un par un");
+  await everywhere(page, context, info, "profils");
+
+  // Au clavier : choisir, voir avant et après, toucher sa clé, appliquer.
+  await page.getByRole("radio", { name: "Petite équipe" }).focus();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: "Appliquer le profil « Petite équipe »" })).toBeVisible();
+  await expect(page.locator(".tags tbody tr td:last-child")).toHaveText(["tout de suite", "dans 24 heures"]);
+  await everywhere(page, context, info, "profils-confirmer");
+  expect(sql(kept)).toBe(before);
+  await page.locator("#reauth button").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Appliquer ce profil" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: "Profil appliqué." })).toBeVisible();
+  await expect(page.locator("#profil-actuel")).toContainText("Petite équipe");
+  await expect(page.getByRole("radio", { name: "Petite équipe" })).toBeChecked();
+  expect(sql(kept)).toBe("f|risky|risky_agents");
+  await everywhere(page, context, info, "profils-applique");
+  sql("UPDATE service_settings SET routing_on = true, bot_version = 0, bot_lockout_hours = NULL, bot_second_person = NULL, bot_next_lockout_hours = NULL, bot_next_second_person = NULL, bot_next_at = NULL;");
+  expect(problems).toEqual([]);
+});

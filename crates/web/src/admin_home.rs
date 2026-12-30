@@ -12,6 +12,7 @@ use domain::authz::{
 use domain::bot_rules::BotRules;
 use domain::inbox::neutralize_bidi;
 use domain::outgoing::Sending;
+use domain::profile::Profile;
 use domain::routing::Routing;
 use domain::search::{SearchText, Words, normalize};
 use domain::service_settings::{BOT_REVIEW, Everyday, Field, Lasting, Reminders, ServiceSettings, SessionRule};
@@ -22,6 +23,7 @@ use store::inbound::{self, InboundError};
 use store::service_settings::{Overview, overview};
 
 use crate::admin_bot_rules::{in_force, second_key};
+use crate::admin_profiles;
 use crate::admin_settings::{internal, label};
 use crate::bot_page::{Source, today};
 use crate::inbox::Nav;
@@ -80,6 +82,8 @@ struct Read {
     review: u32,
     /// Fuseau de l'organisation.
     zone: TimeZone,
+    /// Profil que suivent les réglages.
+    profile: Option<Profile>,
     /// Durée des connexions.
     sessions: SessionRule,
     /// État des brouillons de l'IA, en clé de traduction.
@@ -103,6 +107,7 @@ async fn read(state: &AppState, principal: &Principal) -> Result<Read, ReadError
         Err(_) => None,
     };
     let rules = in_force(state).await?;
+    let profile = admin_profiles::current(state).await?;
     let mut conn = state.pool.acquire().await.map_err(RepoError::from)?;
     let review = store::bot_reviews::every(&mut conn).await?.days();
     let ai = match (store::service_settings::ai_drafts(&mut conn).await?.0.on(), state.ai.is_some()) {
@@ -121,6 +126,7 @@ async fn read(state: &AppState, principal: &Principal) -> Result<Read, ReadError
         rules,
         review,
         zone,
+        profile,
         sessions,
         ai,
     })
@@ -215,6 +221,7 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
         (
             "hub-team",
             vec![
+                link(everyday, "/admin/profiles", "profiles-title", tr.msg(admin_profiles::name(read.profile))),
                 link(
                     can_manage_team(principal).is_ok(),
                     "/admin/team",

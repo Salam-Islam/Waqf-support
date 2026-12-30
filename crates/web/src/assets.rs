@@ -49,7 +49,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-passkey.js",
-        integrity: "sha384-ZIc4EHomghzjKceIzbq9D0NqM+Tl3IzJzZKoiaRBHSDHHHicG+nSYg0GZanbcaSS",
+        integrity: "sha384-yTKJHgilnUrGh0jmsP8IhJAiAtiHysKJrQftlx+OqeiPMXULvL1TXLUFMBiZm03q",
         body: include_bytes!("../static/waqf-passkey.js"),
     },
     Asset {
