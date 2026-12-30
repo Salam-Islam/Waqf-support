@@ -1,5 +1,8 @@
 {% extends "page.html" %}
 {% block title %}{{ tr.msg("org-title") }} · {% endblock %}
+{% block head %}
+<script src="/static/{{ assets::LOGO_SCRIPT.name }}" integrity="{{ assets::LOGO_SCRIPT.integrity }}" defer></script>
+{% endblock %}
 {% macro marks(name) %}{% if self.wrong(name) %} aria-invalid="true" aria-describedby="reglage-erreur"{% endif %}{% endmacro %}
 {% macro line(name, label, value) %}<label>{{ tr.msg(label) }}
 <input type="text" name="{{ name }}" value="{{ value }}" maxlength="{{ limits::ORGANISATION_LINE_MAX_CHARS }}" dir="auto" autocomplete="off"{% call marks(name) %}{% endcall %}></label>{% endmacro %}
@@ -27,6 +30,34 @@
 <label>{{ tr.msg("tool-name") }}
 <input type="text" name="tool_name" value="{{ tool_name }}" maxlength="{{ limits::TOOL_NAME_MAX_CHARS }}" placeholder="{{ tr.msg("app-name") }}" dir="auto" autocomplete="off"{% if self.wrong("tool_name") %} aria-invalid="true"{% endif %} aria-describedby="aide-nom{% if self.wrong("tool_name") %} reglage-erreur-nom{% endif %}"></label>
 <p><button class="button-neutral">{{ tr.msg("tool-name-save") }}</button></p>
+</form>
+</section>
+<section id="logo">
+<h2>{{ tr.msg("org-logo") }}</h2>
+{% call said(self.said(Part::Logo), "reglage-erreur-logo") %}{% endcall %}
+<p class="hint" id="aide-logo">{{ tr.msg("org-logo-help") }}</p>
+{%- let current = tr.logo() %}
+{%- if candidate.is_some() || current.is_some() %}
+<form class="reglages-form" hx-post="/admin/organisation/logo" hx-sync="this:drop" hx-target="#logo" hx-select="#logo" hx-swap="outerHTML">
+<input type="hidden" name="logo_version" value="{{ logo_version }}">
+<ul class="fonds" role="list">
+{%- for (ground, label) in [("clair", "org-accent-light"), ("sombre", "org-accent-dark")] %}
+<li>{{ tr.msg(label) }} <span class="fond {{ ground }}"><img class="logo" src="{% if let Some(id) = candidate %}/admin/organisation/logo/{{ id.as_uuid() }}{% else if let Some(address) = current %}{{ address }}{% endif %}" alt=""></span></li>
+{%- endfor %}
+</ul>
+{%- if let Some(id) = candidate %}
+<input type="hidden" name="logo" value="{{ id.as_uuid() }}">
+<p><button class="button-neutral" autofocus>{{ tr.msg("org-logo-use") }}</button></p>
+{%- else %}
+<p><button class="button-link" name="remove" value="1">{{ tr.msg("org-logo-remove") }}</button></p>
+{%- endif %}
+</form>
+{%- endif %}
+<form class="reglages-form" id="logo-envoi" hx-get="/admin/organisation" hx-target="#logo" hx-select="#logo" hx-swap="outerHTML" data-max="{{ limits::LOGO_FILE_MAX_BYTES }}">
+<input type="hidden" name="logo">
+<label>{{ tr.msg("org-logo-file") }}
+<input type="file" id="logo-fichier" accept="image/png,image/jpeg,image/webp,image/gif" aria-describedby="aide-logo logo-etat"></label>
+<p id="logo-etat" role="status" data-envoi='{{ tr.msg("org-logo-sending") }}' data-lourd='{{ tr.msg("org-logo-heavy") }}' data-format='{{ tr.msg("org-logo-format") }}' data-illisible='{{ tr.msg("org-logo-unreadable") }}' data-plein='{{ tr.msg("org-logo-full") }}' data-lent='{{ tr.msg("org-logo-slow") }}' data-session='{{ tr.msg("error-session") }}' data-perime='{{ tr.msg("error-stale") }}' data-occupe='{{ tr.msg("org-logo-busy") }}' data-echec='{{ tr.msg("org-logo-failed") }}'></p>
 </form>
 </section>
 <section id="couleur">

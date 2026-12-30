@@ -324,6 +324,7 @@ fn ac_p4_t1e_image_limits_match_brief() {
     assert_eq!(limits::ARTICLE_IMAGE_TEXT_MAX_CHARS, 300);
     assert_eq!(limits::ARTICLE_IMAGES_STORED_MAX_BYTES, 2_147_483_648);
     assert_eq!(limits::ARTICLE_IMAGE_UNUSED_AFTER, std::time::Duration::from_hours(720));
+    assert_eq!((limits::LOGO_FILE_MAX_BYTES, limits::LOGO_MAX_BYTES), (2 * MIB, MIB / 2));
     assert_eq!((limits::ARTICLE_IMAGE_PURGE_BATCH_MAX, limits::ARTICLE_DROPPED_MAX), (100, 50));
 }
 

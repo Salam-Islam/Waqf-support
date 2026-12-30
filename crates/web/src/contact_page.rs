@@ -18,7 +18,7 @@ use domain::languages::Languages;
 use domain::limits;
 use store::catalogue;
 
-use crate::bot_page::{Asked, Source};
+use crate::bot_page::{Asked, Source, with_images};
 use crate::contact_form::Desk;
 use crate::conversation_page::label_in;
 use crate::frame::OwnPolicy;
@@ -34,6 +34,11 @@ const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; f
 /// La CSP complète. `sites` : des origines relues par `ContactForm::origins`, sans joker ni séparateur.
 pub(crate) fn policy<'a>(sites: impl Iterator<Item = &'a str>) -> Option<HeaderValue> {
     with_sites(POLICY, sites)
+}
+
+/// Avec un logo (P2-T35b), la page lit aussi les images de l'outil.
+fn opened(tr: &i18n::Tr<'_>, policy: HeaderValue) -> HeaderValue {
+    if tr.logo().is_some() { with_images(&policy) } else { policy }
 }
 
 fn with_sites<'a>(base: &str, sites: impl Iterator<Item = &'a str>) -> Option<HeaderValue> {
@@ -137,9 +142,10 @@ pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: Heade
         return response;
     }
     let form = Form::new(&state, &desk, tr.lang()).await;
+    let policy = opened(&tr, desk.frame_policy());
     let mut response = no_store(render(&Page { tr, form }));
     let own = response.headers_mut();
-    own.insert(CONTENT_SECURITY_POLICY, desk.frame_policy());
+    own.insert(CONTENT_SECURITY_POLICY, policy);
     own.insert(REFERRER_POLICY, HeaderValue::from_static("strict-origin-when-cross-origin"));
     response.extensions_mut().insert(OwnPolicy);
     response
@@ -204,6 +210,7 @@ pub(crate) async fn home(State(state): State<AppState>, uri: Uri, headers: Heade
         tracing::warn!(%status, "accueil du cadre servi sans la base");
         Arc::default()
     });
+    let policy = opened(&tr, desk.home_policy());
     let mut response = no_store(render(&Home {
         tr,
         search: entries.search,
@@ -212,7 +219,7 @@ pub(crate) async fn home(State(state): State<AppState>, uri: Uri, headers: Heade
         asked: Asked::read(&state, &uri),
     }));
     let own = response.headers_mut();
-    own.insert(CONTENT_SECURITY_POLICY, desk.home_policy());
+    own.insert(CONTENT_SECURITY_POLICY, policy);
     own.insert(REFERRER_POLICY, HeaderValue::from_static("strict-origin-when-cross-origin"));
     response.extensions_mut().insert(OwnPolicy);
     response

@@ -1437,6 +1437,10 @@ pub const ARTICLE_IMAGES_STORED_MAX_BYTES: i64 = 2 * 1024 * 1024 * 1024;
 /// Une image que rien ne cite est effacée ce temps après son envoi, par lots, à chaque passage de la purge.
 pub const ARTICLE_IMAGE_UNUSED_AFTER: Duration = Duration::from_hours(30 * 24);
 pub const ARTICLE_IMAGE_PURGE_BATCH_MAX: u16 = 100;
+/// Logo de l'organisation (P2-T35b) : le fichier envoyé, puis sa copie PNG, lue par chaque visiteur. Un dessin de 1 000 pixels de
+/// côté y tient ; une photo, non. La copie est recopiée dans le CHECK de la migration 0199.
+pub const LOGO_FILE_MAX_BYTES: usize = 2 * MIB;
+pub const LOGO_MAX_BYTES: usize = 512 * KIB;
 /// Liens et images écartés que le rendu signale à l'auteur, au plus.
 pub const ARTICLE_DROPPED_MAX: usize = 50;
 /// Historique d'un article (P4-T1g) : versions lues par page.
