@@ -139,7 +139,8 @@ async fn ac_p2_t39_chosen_wait_is_kept_in_base() -> R {
     let base = rules(&[Right::TagCatalog], &all(), 5)?;
     assert_eq!(save(&pool, base, 0, NOW).await?, Saved::Changed);
     let wait = json!({"setting": "role_rights_wait_hours", "from": 0, "to": 5, "waits": false});
-    assert_eq!(traces(&pool).await?.0.last(), Some(&wait));
+    let first = traces(&pool).await?.0;
+    assert_eq!(first.last(), Some(&wait));
 
     let wanted = rules(&[Right::AuditLog], &all(), 3)?;
     assert_eq!(save(&pool, wanted, 1, NOW).await?, Saved::Changed);
@@ -149,7 +150,7 @@ async fn ac_p2_t39_chosen_wait_is_kept_in_base() -> R {
     let lines = traces(&pool).await?.0;
     let agent = json!({"setting": "role_rights", "role": "agent", "tag_catalog": "removed", "audit_log": "waits"});
     let wait = json!({"setting": "role_rights_wait_hours", "from": 5, "to": 3, "waits": true});
-    assert_eq!(lines.get(lines.len() - 2..), Some(&[agent, wait][..]));
+    assert_eq!(lines.get(first.len()..), Some(&[agent, wait][..]), "rien n'attendait : rien d'abandonné");
     let mut conn = pool.acquire().await?;
     assert_eq!(role_rights::in_force(&mut conn, at(NOW + 5 * HOUR - 1)?).await?, current.rights);
     assert_eq!(role_rights::in_force(&mut conn, at(NOW + 5 * HOUR)?).await?, wanted.rights);
