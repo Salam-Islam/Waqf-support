@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Première installation chez une organisation, en une commande (P2-T50b, guide : docs/INSTALLER.md). Sur une machine
 # neuve et réservée à l'outil, Debian 13, depuis un compte qui a sudo et une clé SSH :
-#   git clone https://github.com/salam-islam/waqf-support && sudo bash waqf-support/deploy/install.sh
+#   (cloner puis choisir la dernière version numérotée : docs/INSTALLER.md)   sudo bash waqf-support/deploy/install.sh
 # Pose deux questions (domaine, adresse du premier propriétaire), contrôle la machine, demande « oui », puis enchaîne
 # setup-server.sh (serveur), first-deploy.sh (application) et bootstrap-admin (lien du premier compte).
 # Avant le « oui », rien n'est écrit. L'image est celle du commit de ces fichiers, et sa signature doit le prouver.
@@ -146,7 +146,7 @@ echo "== Version à installer"
 DIGEST=$(as_deploy docker buildx imagetools inspect "$IMAGE:$COMMIT" --format '{{.Manifest.Digest}}') || {
 	echo "   Le serveur est prêt, mais l'image de la version $COMMIT n'est pas lisible. Deux causes possibles :" >&2
 	echo "   - pas d'accès : sudo -u deploy -H docker login ghcr.io (docs/INSTALLER.md, « Accès à l'image »), puis relancer ;" >&2
-	echo "   - version toute neuve, pas encore publiée : attendre une heure et relancer, sinon « git pull » puis relancer." >&2
+	echo "   - version toute neuve, pas encore publiée : attendre une heure et relancer, ou choisir la dernière version numérotée (docs/INSTALLER.md)." >&2
 	die "image non lisible, application pas installée"
 }
 [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || die "réponse inattendue du registre d'images"

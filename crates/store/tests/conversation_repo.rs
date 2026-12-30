@@ -5,11 +5,12 @@
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry};
 use domain::authz::{CanAssign, CanNote, can_assign, can_note};
 use domain::bulletin::BulletinState;
+use domain::catalogue::CatalogueField;
 use domain::conversation::Priority;
 use domain::conversation::{Actor, ConversationStatus, DomainError};
 use domain::decide::{Command, Decided, Event, State, decide};
 use domain::role::Role;
-use domain::{AgentId, BulletinId, ConversationId, Locale, TagId, Timestamp};
+use domain::{AgentId, BulletinId, CatalogueItemId, ConversationId, Locale, TagId, Timestamp};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::{PgListener, PgPoolOptions};
@@ -634,5 +635,76 @@ async fn ac_p1_t11_release_checked_in_write_transaction() -> TestResult {
     let release = decided(&repo, id, Command::ReleaseAssignee, now(5)?).await?;
     repo.commit(change(&release, now(5)?)).await?;
     assert_eq!(repo.load(id).await?.and_then(|c| c.assignee()), None);
+    Ok(())
+}
+
+/// P2-T29b : le produit et le thème s'écrivent par leur code, chacun dans son champ, et se relisent ; le fil les nomme ;
+/// la demande garde sa place dans la file. Une entrée retirée, d'une autre sorte ou inconnue est refusée sans rien écrire.
+#[tokio::test]
+async fn ac_p2_t29_choice_is_stored_by_its_code_and_read_back() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (id, agent) = fixture(&pool).await?;
+    let repo = app_repo(&pool).await?;
+    let items: Vec<String> = sqlx::query_scalar(
+        "INSERT INTO catalogue_items (kind, slug, label_fr, label_ar, label_en, position, retired)
+         VALUES ('product', 'tv', 'Télé', 'تلفاز', 'TV', 1, false), ('theme', 'tv', 'Écran', 'شاشة', 'Screen', 1, false),
+                ('product', 'old', 'Ancien', 'قديم', 'Old', 2, true), ('platform', 'ios', 'iOS', 'iOS', 'iOS', 1, false)
+         RETURNING id::text",
+    )
+    .fetch_all(&pool)
+    .await?;
+    let items = items.iter().map(|i| CatalogueItemId::parse(i)).collect::<Result<Vec<_>, _>>()?;
+    let [tv, screen, old, ios] = items[..] else { return Err("quatre entrées attendues".into()) };
+    sqlx::query("UPDATE conversations SET updated_at = 'epoch'").execute(&pool).await?;
+    let number: i64 = sqlx::query_scalar("SELECT number FROM conversations").fetch_one(&pool).await?;
+    let number = domain::ConversationNumber::new(u64::try_from(number)?)?;
+    let choose = |field, item| -> TestResult<Command> { Ok(Command::Classify { cap: handler(agent)?, field, item }) };
+    let name = |fr: &str, ar: &str, en: &str| Some((fr.to_owned(), ar.to_owned(), en.to_owned()));
+    let (product, theme) = (CatalogueField::Product, CatalogueField::Theme);
+    let mut conn = pool.acquire().await?;
+    for (field, item, codes, shown) in [
+        (product, Some(tv), (Some("tv"), None), name("Télé", "تلفاز", "TV")),
+        (theme, Some(screen), (Some("tv"), Some("tv")), name("Écran", "شاشة", "Screen")),
+        (product, None, (None, Some("tv")), None),
+    ] {
+        let change_to = decided(&repo, id, choose(field, item)?, now(1)?).await?;
+        repo.commit(change(&change_to, now(1)?)).await?;
+        let stored: (Option<String>, Option<String>, i64) =
+            sqlx::query_as("SELECT product, topic, extract(epoch FROM updated_at)::bigint FROM conversations")
+                .fetch_one(&pool)
+                .await?;
+        assert_eq!((stored.0.as_deref(), stored.1.as_deref(), stored.2), (codes.0, codes.1, 0));
+        let read = repo.load(id).await?.ok_or("demande absente")?;
+        assert_eq!((read.product(), read.theme()), (codes.0.map(|_| tv), codes.1.map(|_| screen)));
+        let page = store::inbox::conversation(&mut conn, number, None).await?.ok_or("demande absente")?;
+        assert_eq!(page.events.last().map(|e| e.change.clone()), Some(Shown::Classified(field, shown)));
+        assert_eq!(page.head.product.map(|p| p.0).as_deref(), codes.0);
+        assert_eq!(page.head.theme.map(|t| t.0).as_deref(), codes.1);
+    }
+    // Un autre geste ne touche ni l'un ni l'autre, même quand le code n'est plus au catalogue.
+    sqlx::query("UPDATE conversations SET product = 'perdu'").execute(&pool).await?;
+    let urgent = Command::SetPriority { cap: handler(agent)?, priority: Priority::Urgent };
+    repo.commit(change(&decided(&repo, id, urgent, now(2)?).await?, now(2)?)).await?;
+    let unknown = CatalogueItemId::parse(&agent.to_string())?;
+    for (field, item) in [(product, old), (product, screen), (theme, tv), (theme, ios), (product, unknown)] {
+        let refused = decided(&repo, id, choose(field, Some(item))?, now(3)?).await?;
+        let refused = repo.commit(change(&refused, now(3)?)).await;
+        assert!(matches!(refused, Err(RepoError::CatalogueItemUnavailable)), "{refused:?}");
+    }
+    let kept: (Option<String>, Option<String>, i64) =
+        sqlx::query_as("SELECT product, topic, version FROM conversations").fetch_one(&pool).await?;
+    assert_eq!(kept, (Some("perdu".to_owned()), Some("tv".to_owned()), 4));
+    // Un événement qui nomme une entrée disparue ne dit pas « retiré ».
+    sqlx::query(
+        "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind)
+         VALUES ($1::uuid, 'ThemeChanged', jsonb_build_object('item_id', $2::text), 'system')",
+    )
+    .bind(id.to_string())
+    .bind(agent.to_string())
+    .execute(&pool)
+    .await?;
+    let page = store::inbox::conversation(&mut conn, number, None).await?.ok_or("demande absente")?;
+    let choices = page.events.iter().filter(|e| matches!(e.change, Shown::Classified(..))).count();
+    assert_eq!(choices, 3);
     Ok(())
 }

@@ -17,7 +17,7 @@ use sqlx::PgPool;
 use testkit::FakeClock;
 use tower::ServiceExt;
 use web::client_ip::ClientIpSource;
-use web::{BotSource, ContactForm, CsrfKey, HelpCenter, IpHashKey, PublicOrigin, Settings};
+use web::{BotSource, ContactForm, CsrfKey, HelpCenter, IpHashKey, PublicOrigin, Settings, Version};
 
 type R<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -107,10 +107,11 @@ fn pages() -> R<BTreeSet<String>> {
 }
 
 /// Étapes d'un geste, ouvertes depuis la page qui les contient.
-const INSIDE: [&str; 7] = [
+const INSIDE: [&str; 8] = [
     "/admin/ai/confirm",
     "/admin/profiles/confirm",
     "/admin/sessions/confirm",
+    "/admin/settings-file/download",
     "/admin/settings/bot",
     "/admin/settings/lasting",
     "/admin/routing/rules/new",
@@ -313,6 +314,7 @@ async fn ac_p2_t36_search_finds_a_setting() -> R {
                 "/admin/organisation#fuseau",
                 "/admin/organisation#langues",
                 "/admin/organisation#nom-outil",
+                "/admin/settings-file",
                 "/admin/start",
             ],
         ),
@@ -334,5 +336,58 @@ async fn ac_p2_t36_search_finds_a_setting() -> R {
     let (status, html) = get(&app, &format!("{HOME}?q={}", "a".repeat(101)), &owner, "fr").await?;
     assert_eq!((status, links(&html)?), (StatusCode::OK, all), "trop longue : tout reste montré");
     assert!(html.contains("Recherche trop longue"), "{html}");
+    Ok(())
+}
+
+/// P2-T51 : la version en service se lit en bas des réglages. Une image faite entre deux versions le dit, avec son code.
+#[tokio::test]
+async fn ac_p2_t51_running_version_shown() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let owner = account(&pool, "owner", 1).await?;
+    let at = |version: Version| -> R<Router> {
+        let options = web::Options { version, ..web::Options::default() };
+        Ok(web::router_with_options(settings()?, pool.clone(), clock()?, options)?)
+    };
+    let shown = |html: &str| -> R<String> {
+        let rest = html.split_once(r#"<p id="version" class="hint">"#).ok_or("version absente")?.1;
+        Ok(rest.split_once("</p>").ok_or("fin")?.0.replace(['\u{2068}', '\u{2069}'], ""))
+    };
+    let release = at(Version::parse("1.2.3")?)?;
+    for (language, text) in [("fr", "Version 1.2.3"), ("en", "Version 1.2.3"), ("ar", "الإصدار 1.2.3")] {
+        let (_, html) = get(&release, HOME, &owner, language).await?;
+        assert_eq!(shown(&html)?, text);
+    }
+    let (_, html) = get(&at(Version::parse("1.2.3+0123456789ab")?)?, HOME, &owner, "fr").await?;
+    assert_eq!(shown(&html)?, "Version d&#39;essai, après la 1.2.3 <bdi>(0123456789ab)</bdi>");
+    let (_, html) = get(&app(&pool)?, HOME, &owner, "fr").await?;
+    assert_eq!(shown(&html)?, "Version de développement");
+    Ok(())
+}
+
+#[test]
+fn ac_p2_t51_version_parsed_strictly() -> R {
+    assert_eq!(Version::parse("")?, Version::Development);
+    assert_eq!(Version::parse("10.0.12")?, Version::Release("10.0.12".to_owned()));
+    let after = Version::After { release: "1.2.3".to_owned(), commit: "0123456789ab".to_owned() };
+    assert_eq!(Version::parse("1.2.3+0123456789ab")?, after);
+    for wrong in [
+        "1.2",
+        "1.2.3.4",
+        "v1.2.3",
+        "1..3",
+        "1.2.x",
+        "1.2.3+",
+        "1.2.3+0123456789a",
+        "1.2.3+0123456789abc",
+        "1.2.3+0123456789aB",
+        "1.2.3+0123456789ag",
+        "1.2.3+a+b",
+        " 1.2.3",
+        "1.2.1234567",
+        "<b>.2.3",
+    ] {
+        assert!(Version::parse(wrong).is_err(), "{wrong}");
+    }
+    assert!(Version::parse("123456.2.3").is_ok(), "six chiffres au plus par partie");
     Ok(())
 }

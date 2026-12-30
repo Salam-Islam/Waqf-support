@@ -121,17 +121,17 @@ impl ListEntryId {
     }
 }
 
-/// Entrée du catalogue des produits, plateformes et thèmes (table `catalogue_items`, P2-T33).
+/// Entrée du catalogue des produits, plateformes et thèmes (table `catalogue_items`, P2-T33). Jamais nul, comme `RuleId` et pour la même raison.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct CatalogueItemId(u128);
+pub struct CatalogueItemId(NonZeroU128);
 
 impl CatalogueItemId {
     pub fn parse(input: &str) -> Result<Self, IdError> {
-        parse_hyphenated(input).map(|u| Self(u.as_u128()))
+        NonZeroU128::new(parse_hyphenated(input)?.as_u128()).map(Self).ok_or(IdError::Nil)
     }
     #[must_use]
     pub fn as_uuid(&self) -> Uuid {
-        Uuid::from_u128(self.0)
+        Uuid::from_u128(self.0.get())
     }
 }
 

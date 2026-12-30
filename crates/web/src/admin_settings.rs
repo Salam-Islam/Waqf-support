@@ -517,7 +517,7 @@ pub(crate) async fn save_signature(
 }
 
 /// Ce que chaque durée emporterait tout de suite, dans l'ordre de `Lasting::FIELDS`.
-async fn touched(state: &AppState, new: Lasting) -> Result<[Option<i64>; 9], RepoError> {
+pub(crate) async fn touched(state: &AppState, new: Lasting) -> Result<[Option<i64>; 9], RepoError> {
     let now = state.clock.now();
     let [close, raw, sent, ..] = new.values();
     let cutoff = |hours: u64| (hours > 0).then(|| now.checked_sub(Duration::from_hours(hours)).ok()).flatten();

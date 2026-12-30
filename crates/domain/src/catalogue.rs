@@ -41,6 +41,24 @@ impl CatalogueKind {
     }
 }
 
+/// Ce qu'un agent choisit dans le catalogue pour une demande (P2-T29b).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CatalogueField {
+    Product,
+    Theme,
+}
+
+impl CatalogueField {
+    /// La sorte d'entrée que ce champ admet.
+    #[must_use]
+    pub fn kind(self) -> CatalogueKind {
+        match self {
+            Self::Product => CatalogueKind::Product,
+            Self::Theme => CatalogueKind::Theme,
+        }
+    }
+}
+
 /// Code stable d'une entrée : la même forme que les codes d'un article (`article_info::Codes`), pour les y rattacher.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CatalogueCode(String);

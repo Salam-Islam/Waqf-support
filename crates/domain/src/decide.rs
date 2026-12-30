@@ -2,8 +2,9 @@
 //! `apply` rejoue les événements d'une commande acceptée et augmente `version` d'exactement 1 (INV-3).
 
 use crate::authz::{CanAssign, CanIngest, CanNote, CanReception, CanRecordSend, CanReply};
+use crate::catalogue::CatalogueField;
 use crate::conversation::{Actor, ConversationStatus, DomainError, Outcome, Priority, Trigger, transition};
-use crate::ids::{AgentId, BulletinId, ConversationId, MessageId, RuleId, TagId};
+use crate::ids::{AgentId, BulletinId, CatalogueItemId, ConversationId, MessageId, RuleId, TagId};
 use crate::limits;
 use crate::locale::Locale;
 use crate::routing::Given;
@@ -23,6 +24,9 @@ pub struct Conversation {
     pub(crate) language: Option<Locale>,
     /// Bulletin d'incident auquel un agent l'a liée (P4-T4c).
     pub(crate) bulletin: Option<BulletinId>,
+    /// Produit et thème du catalogue (P2-T29b) : choisis dans le formulaire ou par un agent.
+    pub(crate) product: Option<CatalogueItemId>,
+    pub(crate) theme: Option<CatalogueItemId>,
     pub(crate) version: Version,
 }
 
@@ -45,12 +49,24 @@ impl Conversation {
         for (slot, tag) in slots.iter_mut().zip(tags) {
             *slot = Some(*tag);
         }
-        Ok(Self { id, status, assignee, priority, tags: slots, language, bulletin: None, version })
+        let (bulletin, product, theme) = (None, None, None);
+        Ok(Self { id, status, assignee, priority, tags: slots, language, bulletin, product, theme, version })
     }
     /// Le bulletin lu en base, à la suite de `restore`.
     #[must_use]
     pub fn in_bulletin(self, bulletin: Option<BulletinId>) -> Self {
         Self { bulletin, ..self }
+    }
+    /// Le produit et le thème lus en base, à la suite de `restore`.
+    #[must_use]
+    pub fn classified(self, product: Option<CatalogueItemId>, theme: Option<CatalogueItemId>) -> Self {
+        Self { product, theme, ..self }
+    }
+    pub fn product(&self) -> Option<CatalogueItemId> {
+        self.product
+    }
+    pub fn theme(&self) -> Option<CatalogueItemId> {
+        self.theme
     }
     pub fn bulletin(&self) -> Option<BulletinId> {
         self.bulletin
@@ -153,6 +169,12 @@ pub enum Command {
     LinkBulletin {
         cap: CanAssign,
         bulletin: Option<BulletinId>,
+    },
+    /// Choisit le produit ou le thème de la demande, ou le retire (`None`) (P2-T29b) ; refusée sans effet si rien ne change.
+    Classify {
+        cap: CanAssign,
+        field: CatalogueField,
+        item: Option<CatalogueItemId>,
     },
     /// La réception fixe la langue lue dans l'email (P1-T13c2) : une seule fois, refusée sans effet si elle est connue.
     SetLanguageFromEmail {
@@ -271,6 +293,11 @@ pub enum Event {
     LinkedToBulletin {
         bulletin: Option<BulletinId>,
     },
+    /// `None` : le produit (ou le thème) n'est plus choisi.
+    Classified {
+        field: CatalogueField,
+        item: Option<CatalogueItemId>,
+    },
     StatusChanged {
         to: ConversationStatus,
     },
@@ -337,6 +364,7 @@ fn command_actor(command: &Command) -> Actor {
         | Command::SetPriority { cap, .. }
         | Command::SetLanguage { cap, .. }
         | Command::LinkBulletin { cap, .. }
+        | Command::Classify { cap, .. }
         | Command::Untag { cap, .. }
         | Command::Snooze { cap, .. }
         | Command::Unassign { cap }
@@ -436,6 +464,13 @@ fn decide_opened(conversation: &Conversation, command: Command, now: Timestamp) 
             return Err(DomainError::NoChange);
         }
         Command::LinkBulletin { bulletin, .. } => return Ok(vec![Event::LinkedToBulletin { bulletin }]),
+        Command::Classify { field, item, .. } => {
+            let now = match field {
+                CatalogueField::Product => conversation.product,
+                CatalogueField::Theme => conversation.theme,
+            };
+            return if now == item { Err(DomainError::NoChange) } else { Ok(vec![Event::Classified { field, item }]) };
+        }
         Command::SetLanguageFromEmail { .. } if conversation.language.is_some() => return Err(DomainError::NoChange),
         Command::SetLanguage { language, .. } | Command::SetLanguageFromEmail { language, .. } => {
             return Ok(vec![Event::LanguageChanged { to: language }]);
@@ -533,6 +568,8 @@ pub fn apply(state: &State, events: &[Event]) -> Result<State, DomainError> {
                 tags: [None; limits::MAX_TAGS_PER_CONVERSATION],
                 language: None,
                 bulletin: None,
+                product: None,
+                theme: None,
                 version: Version::INITIAL,
             })));
         }
@@ -554,6 +591,8 @@ pub fn apply(state: &State, events: &[Event]) -> Result<State, DomainError> {
             Event::PriorityChanged { to } => conversation.priority = *to,
             Event::LanguageChanged { to } => conversation.language = Some(*to),
             Event::LinkedToBulletin { bulletin } => conversation.bulletin = *bulletin,
+            Event::Classified { field: CatalogueField::Product, item } => conversation.product = *item,
+            Event::Classified { field: CatalogueField::Theme, item } => conversation.theme = *item,
             Event::Tagged { tag } => {
                 tag_event(&conversation, *tag)?;
                 if let Some(slot) = conversation.tags.iter_mut().find(|slot| slot.is_none()) {

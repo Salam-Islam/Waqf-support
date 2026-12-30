@@ -1,7 +1,7 @@
 //! P1-T14 : filtres de la liste de l'inbox par agent, par ancienneté et par langue, au niveau de la requête.
 //! Données inventées.
 
-use domain::inbox::{AssigneeFilter, ChannelFilter, InboxSort, InboxView, LanguageFilter, ReplyFilter};
+use domain::inbox::{AssigneeFilter, ChannelFilter, CodeFilter, InboxSort, InboxView, LanguageFilter, ReplyFilter};
 use domain::{AgentId, Locale, Timestamp};
 use sqlx::PgPool;
 use store::inbox::{self, ListFilter};
@@ -157,11 +157,11 @@ async fn ac_p1_t14_list_filters_awaiting_and_sorts_recent() -> TestResult {
     let recent = ListFilter { sort: Some(InboxSort::Recent), ..ListFilter::default() };
     // Chaque ordre complet, puis la suite après chacune de ses demandes : ni saut ni doublon, même entre égalités.
     for (filter, full) in [(ListFilter::default(), [c, a, b, d, later]), (recent, [later, d, c, b, a])] {
-        let page = inbox::list(&mut conn, InboxView::Open, me, None, filter, sla()?).await?;
+        let page = inbox::list(&mut conn, InboxView::Open, me, None, filter.clone(), sla()?).await?;
         assert_eq!(page.rows.iter().map(|row| row.number).collect::<Vec<_>>(), full, "{filter:?}");
         for (at, number) in full.iter().enumerate() {
             let after = Some(domain::ConversationNumber::new(u64::try_from(*number)?)?);
-            let page = inbox::list(&mut conn, InboxView::Open, me, after, filter, sla()?).await?;
+            let page = inbox::list(&mut conn, InboxView::Open, me, after, filter.clone(), sla()?).await?;
             let rest = page.rows.iter().map(|row| row.number).collect::<Vec<_>>();
             assert_eq!(Some(rest.as_slice()), full.get(at + 1..), "après {number}, {filter:?}");
         }
@@ -282,5 +282,55 @@ async fn ac_p3_t3_list_filters_by_channel() -> TestResult {
     assert_eq!(numbers(&pool, by(ChannelFilter::Widget)).await?, [form, mine]);
     let both = ListFilter { assignee: Some(AssigneeFilter::Me), ..by(ChannelFilter::Widget) };
     assert_eq!(numbers(&pool, both).await?, [mine]);
+    Ok(())
+}
+
+/// Filtres par produit et par thème (F-INBOX-2, P2-T29b) : un code, ou rien de choisi ; seuls, ensemble et avec un autre.
+#[tokio::test]
+async fn ac_p2_t29_list_filters_by_product_and_theme() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    sqlx::query(
+        "INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'moi@example.org', 'Agent', 'agent')",
+    )
+    .bind(ME)
+    .execute(&pool)
+    .await?;
+    let mut all = Vec::new();
+    for (assignee, product, theme) in [
+        (None, Some("tv"), Some("son")),
+        (Some(ME), Some("tv"), None),
+        (None, Some("app"), Some("son")),
+        (None, None, None),
+    ] {
+        let number = conv(&pool, assignee, 10).await?;
+        sqlx::query("UPDATE conversations SET product = $2, topic = $3 WHERE number = $1")
+            .bind(number)
+            .bind(product)
+            .bind(theme)
+            .execute(&pool)
+            .await?;
+        all.push(number);
+    }
+    let code = |name: &str| CodeFilter::parse(name).ok_or("filtre refusé");
+    let by = |product: Option<&str>, theme: Option<&str>| -> TestResult<ListFilter> {
+        let (product, theme) = (product.map(code).transpose()?, theme.map(code).transpose()?);
+        Ok(ListFilter { product, theme, ..ListFilter::default() })
+    };
+    for (product, theme, kept) in [
+        (Some("tv"), None, vec![0, 1]),
+        (Some("app"), None, vec![2]),
+        (Some("-"), None, vec![3]),
+        (Some("autre"), None, vec![]),
+        (None, Some("son"), vec![0, 2]),
+        (None, Some("-"), vec![1, 3]),
+        (None, Some("tv"), vec![]),
+        (Some("tv"), Some("son"), vec![0]),
+        (Some("tv"), Some("-"), vec![1]),
+    ] {
+        let kept: Vec<i64> = kept.into_iter().filter_map(|at: usize| all.get(at).copied()).collect();
+        assert_eq!(numbers(&pool, by(product, theme)?).await?, kept, "{product:?} {theme:?}");
+    }
+    let mine = ListFilter { assignee: Some(AssigneeFilter::Unassigned), ..by(Some("tv"), None)? };
+    assert_eq!(numbers(&pool, mine).await?, all.get(..1).ok_or("vide")?);
     Ok(())
 }

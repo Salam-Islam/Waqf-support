@@ -488,7 +488,8 @@ async fn ac_p1_t8e_icon_sprite_served_and_complete() -> R<()> {
 }
 
 /// Audit du 22 déc. 2026 (E5) : tout élément qui écrit (`hx-post`) porte `hx-sync` et laisse tomber un second envoi
-/// pendant le premier ; par défaut, htmx 4 le met en attente et l'envoie ensuite. Seul le battement de présence remplace.
+/// pendant le premier ; par défaut, htmx 4 le met en attente et l'envoie ensuite. Remplacent : le battement de présence,
+/// et l'aperçu d'un fichier de réglages, qui n'enregistre rien (le dernier fichier choisi compte).
 #[test]
 fn ac_p1_t10_every_writing_form_drops_a_second_submit() -> R<()> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
@@ -499,7 +500,8 @@ fn ac_p1_t10_every_writing_form_drops_a_second_submit() -> R<()> {
         for (at, _) in text.match_indices("hx-post=") {
             let start = text.get(..at).and_then(|before| before.rfind('<')).ok_or("balise sans début")?;
             let tag = text.get(start..).and_then(|tag| tag.lines().next()).unwrap_or_default();
-            let sync = if tag.contains(r#"id="presence""#) { "this:replace" } else { "this:drop" };
+            let latest = [r#"id="presence""#, r#"hx-post="/admin/settings-file/review""#];
+            let sync = if latest.iter().any(|mark| tag.contains(mark)) { "this:replace" } else { "this:drop" };
             // Attribut cherché avant l'élément suivant de la même ligne.
             let own = tag.get(1..).and_then(|rest| rest.split('<').next()).unwrap_or_default();
             if !own.contains(&format!(r#"hx-sync="{sync}""#)) {
