@@ -85,7 +85,15 @@ install -m 600 -o amina -g amina /root/.ssh/authorized_keys /home/amina/.ssh/aut
 ```sh
 sudo apt update && sudo apt install -y git
 git clone https://github.com/salam-islam/waqf-support
-sudo bash waqf-support/deploy/install.sh --check   # contrôle la machine, ne change rien
+# Choisit la dernière version numérotée, puis contrôle la machine sans rien changer
+version=$(git -C waqf-support describe --tags --match 'v[0-9]*' --abbrev=0) &&
+  git -C waqf-support -c advice.detachedHead=false checkout "$version" &&
+  sudo bash waqf-support/deploy/install.sh --check
+```
+
+Si tout est bon :
+
+```sh
 sudo bash waqf-support/deploy/install.sh
 ```
 
@@ -145,7 +153,7 @@ Relancer `install.sh` est sans danger : il reprend une installation interrompue 
 | Message | Quoi faire |
 |---|---|
 | « à corriger : … » | Rien n'a été changé. Corriger chaque point, puis relancer. |
-| « image non lisible » | Accès manquant (voir plus haut), ou version pas encore publiée : attendre une heure et relancer ; si cela dure, `git -C waqf-support pull`, puis relancer. |
+| « image non lisible » | Accès manquant (voir plus haut), ou version pas encore publiée : attendre une heure et relancer. Vérifier que la commande « dernière version » (plus haut) a bien été lancée. |
 | « signature absente ou invalide », « image non signée » | Ne pas contourner. Relancer plus tard ; si cela dure, prévenir le projet. |
 | « tests de fumée en échec » | Le plus souvent, le domaine ne mène pas encore à la machine, donc pas de certificat HTTPS. Vérifier le DNS (et une ancienne adresse IPv6 oubliée), attendre, relancer. |
 | « pas de lien » | Un compte existe déjà, ou un premier lien est encore valable. Lien perdu : [`OPERATIONS.md`](OPERATIONS.md) §2. |
@@ -157,5 +165,7 @@ Relancer `install.sh` est sans danger : il reprend une installation interrompue 
 - **Réglages** : nom de l'organisation, politique de confidentialité, délais et signature se règlent dans l'application, menu « Réglages ».
 - **Chiffres de l'équipe et bot public** : ils demandent en plus un réglage sur le serveur (secret `db_ro_password`, et `bot_source` pour le
   bot), voir [`OPERATIONS.md`](OPERATIONS.md) §2.
-- **Mises à jour** : pas encore de versions numérotées (P2-T51) ni de mise à jour simple (P2-T52). En attendant, « Livraison en
-  une commande » dans [`OPERATIONS.md`](OPERATIONS.md) §2 sauvegarde, met à jour et revient seule en arrière en cas d'échec.
+- **Mises à jour** : `sudo bash /srv/waqf/stack/update.sh`. La commande trouve la dernière
+  [version numérotée](https://github.com/salam-islam/waqf-support/releases), montre ce qui change et ce qu'il faut faire avant, puis attend
+  « oui ». Elle sauvegarde d'abord ; si la nouvelle version ne démarre pas, l'ancienne est remise. `--check` montre sans rien changer. La version en
+  service se lit en bas de la page « Réglages ».

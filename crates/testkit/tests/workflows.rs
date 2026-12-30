@@ -225,12 +225,42 @@ fn ac_p0_t9a_publish_only_on_main_by_digest() -> TestResult {
         images.len() >= 2 && images.iter().all(|l| l.contains("@sha256:")),
         "images d'outils non épinglées : {images:?}"
     );
-    // Les autres jobs n'obtiennent aucun droit d'écriture : seules les permissions de tête (`contents: read`) s'appliquent.
+    // Les autres jobs n'obtiennent aucun droit d'écriture, sauf `release` (P2-T51, `ac_p2_t51_release_job_only_writes_the_page`) :
+    // seules les permissions de tête (`contents: read`) s'appliquent.
     for (path, text) in workflows()? {
         let writes = text.matches(": write").count();
-        let expected = if path.ends_with("ci.yml") { 2 } else { 0 };
-        assert_eq!(writes, expected, "{} : droits d'écriture hors du job publish", path.display());
+        let expected = if path.ends_with("ci.yml") { 3 } else { 0 };
+        assert_eq!(writes, expected, "{} : droits d'écriture hors des jobs publish et release", path.display());
     }
+    Ok(())
+}
+
+/// P2-T51 : la page d'une version vient après la signature, dans un job à part qui n'a que le droit de l'écrire : ni image,
+/// ni identité de signature, ni outil tiers. Le numéro est inscrit dans l'image par les deux constructions.
+#[test]
+fn ac_p2_t51_release_job_only_writes_the_page() -> TestResult {
+    let ci = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/ci.yml"))?;
+    let publish = job(&ci, "publish").ok_or("job publish absent de ci.yml")?;
+    let builds: Vec<&str> = publish.split("docker buildx build ").skip(1).collect();
+    assert_eq!(builds.len(), 2, "une construction pour l'analyse, une pour le registre");
+    for build in builds {
+        assert!(build.contains("--build-arg \"WAQF_VERSION=$VERSION\""), "même numéro dans les deux constructions");
+    }
+    assert!(publish.contains("fetch-depth: 2"), "le commit précédent dit si le numéro est nouveau");
+    let release = job(&ci, "release").ok_or("job release absent de ci.yml")?;
+    let head = "  release:\n    needs: [publish]\n    if: needs.publish.outputs.release != ''\n";
+    assert!(release.starts_with(head), "après la publication signée, pour un nouveau numéro seulement");
+    assert!(release.contains("    permissions:\n      contents: write # "), "un seul droit");
+    assert_eq!(release.matches(": write").count(), 1, "un seul droit d'écriture");
+    assert!(release.contains("persist-credentials: false"), "le jeton n'est pas laissé dans .git/config");
+    assert_eq!(release.matches("uses:").count(), 1, "aucune action hors checkout");
+    assert!(!release.contains("docker "), "aucun conteneur");
+    assert!(release.contains("--target \"$GITHUB_SHA\""), "l'étiquette désigne le commit de l'image");
+    let known = release.find("git/matching-refs/tags/").ok_or("un numéro déjà pris n'est pas refusé")?;
+    assert!(known < release.find("gh release create \"$tag\"").ok_or("page absente")?, "numéro contrôlé avant");
+    // Rien de ce que le dépôt écrit n'est collé dans un script : tout passe par des variables.
+    let script = release.split("run: |").nth(1).ok_or("script absent")?;
+    assert!(!script.contains("${{"), "valeur collée dans le script");
     Ok(())
 }
 
