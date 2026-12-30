@@ -7,6 +7,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
+use domain::ai_service::ServiceHost;
 use domain::limits;
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::Bytes;
@@ -16,6 +17,7 @@ use hyper_util::rt::TokioIo;
 use rustls::ClientConfig;
 use rustls::pki_types::ServerName;
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 
@@ -37,6 +39,10 @@ pub enum ConfigError {
     ExternalNeedsHttpsAndKey,
     #[error("profil local : adresse de la machine ou du réseau interne de la pile exigée")]
     LocalNeedsLocalAddress,
+    #[error("modèle externe : seulement par le relais, un nom complet et le port 443")]
+    ExternalNeedsRelay,
+    #[error("relais : http://nom:port, sans chemin")]
+    Relay,
     #[error("autorités de certification du système illisibles")]
     Tls,
 }
@@ -53,6 +59,14 @@ pub struct Endpoint {
 
 impl Endpoint {
     pub fn parse(input: &str) -> Result<Self, ConfigError> {
+        let endpoint = Self::read(input)?;
+        if !endpoint.tls && !local_host(&endpoint.host) {
+            return Err(ConfigError::CleartextOnNetwork);
+        }
+        Ok(endpoint)
+    }
+
+    fn read(input: &str) -> Result<Self, ConfigError> {
         let (tls, rest) = match (input.strip_prefix("https://"), input.strip_prefix("http://")) {
             (Some(rest), _) => (true, rest),
             (None, Some(rest)) => (false, rest),
@@ -69,9 +83,6 @@ impl Endpoint {
         if port == 0 || !host.split('.').all(label_ok) {
             return Err(ConfigError::Endpoint);
         }
-        if !tls && !local_host(&host) {
-            return Err(ConfigError::CleartextOnNetwork);
-        }
         let path_ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.');
         if !path.chars().all(path_ok) || path.contains("..") {
             return Err(ConfigError::Endpoint);
@@ -86,6 +97,55 @@ fn local_host(host: &str) -> bool {
     host == "127.0.0.1" || (!host.contains('.') && host.starts_with(|c: char| c.is_ascii_alphabetic()))
 }
 
+/// Par où l'on joint le modèle (ADR 0031) : directement sur la machine ou la pile, ou par le relais vers un service d'Internet.
+/// L'application ne sort jamais elle-même.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reach {
+    Direct,
+    Relay(Relay),
+}
+
+/// Adresse du relais (`http://relais:3128`), ou du proxy de l'organisation. En clair : il ne voit que le nom du service et des octets
+/// chiffrés. Sur la machine ou un réseau privé, ce que la résolution contrôle à chaque appel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Relay(Endpoint);
+
+impl Relay {
+    pub fn parse(input: &str) -> Result<Self, ConfigError> {
+        let endpoint = Endpoint::read(input).map_err(|_| ConfigError::Relay)?;
+        if endpoint.tls || !endpoint.path.is_empty() { Err(ConfigError::Relay) } else { Ok(Self(endpoint)) }
+    }
+
+    /// Demande un passage vers `host` ; le TLS se fait ensuite avec le service lui-même, le relais n'en voit que des octets.
+    /// Délai à part : un relais muet ou plein est injoignable, et rien n'est dépensé.
+    async fn open(&self, host: &str, within: Duration) -> Result<TcpStream, LlmError> {
+        tokio::time::timeout(within, self.ask(host)).await.unwrap_or(Err(LlmError::Unavailable))
+    }
+
+    async fn ask(&self, host: &str) -> Result<TcpStream, LlmError> {
+        let mut tcp = connect_local(&self.0.host, self.0.port).await?;
+        let request = format!("CONNECT {host}:443 HTTP/1.1\r\nhost: {host}:443\r\n\r\n");
+        tcp.write_all(request.as_bytes()).await.map_err(|_| LlmError::Unavailable)?;
+        let mut answer = Vec::new();
+        // Jusqu'à la première ligne vide : un proxy joint souvent une page à son refus.
+        let end = loop {
+            if let Some(end) = answer.windows(4).position(|w| w == b"\r\n\r\n") {
+                break end + 4;
+            }
+            let read = (&mut tcp).take(512).read_buf(&mut answer).await.map_err(|_| LlmError::Unavailable)?;
+            if read == 0 || answer.len() > limits::AI_RELAY_HEAD_MAX_BYTES {
+                return Err(LlmError::Unavailable);
+            }
+        };
+        match answer.get(..12) {
+            // Des octets de trop avant le chiffrement : ce n'est pas un passage.
+            Some(b"HTTP/1.1 200" | b"HTTP/1.0 200") if answer.len() == end => Ok(tcp),
+            Some(b"HTTP/1.1 403" | b"HTTP/1.0 403") => Err(LlmError::NotOnRelayList),
+            _ => Err(LlmError::Unavailable),
+        }
+    }
+}
+
 /// Comment dire au serveur d'activer ou non le raisonnement : `chat_template_kwargs.enable_thinking` (llama.cpp, vLLM ;
 /// sans lui, Gemma raisonne toujours), ou rien pour une API qui refuse les champs inconnus. Avec le premier partent aussi
 /// `thinking_budget_tokens: 0` quand le modèle ne doit pas réfléchir (llama.cpp : l'un sans l'autre donne une réponse vide
@@ -96,13 +156,45 @@ pub enum Thinking {
     NotSent,
 }
 
+/// Champ qui porte la limite de sortie (ADR 0030) : `max_tokens` (serveurs libres, Mistral), ou `max_completion_tokens`, que les
+/// modèles à raisonnement d'OpenAI exigent. Un seul part : un serveur peut refuser celui qu'il ne connaît pas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputLimit {
+    MaxTokens,
+    MaxCompletionTokens,
+}
+
+impl OutputLimit {
+    const fn field(self) -> &'static str {
+        match self {
+            Self::MaxTokens => "max_tokens",
+            Self::MaxCompletionTokens => "max_completion_tokens",
+        }
+    }
+}
+
+/// Les différences entre serveurs « compatibles », réglées avec le modèle. Aucune ne porte le nom d'un fournisseur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dialect {
+    pub thinking: Thinking,
+    pub output_limit: OutputLimit,
+}
+
+impl Dialect {
+    /// Le modèle local servi par llama.cpp (ADR 0029).
+    pub const LLAMA_CPP: Self = Self { thinking: Thinking::ChatTemplateKwargs, output_limit: OutputLimit::MaxTokens };
+    /// Le format commun, sans rien de plus.
+    pub const PLAIN: Self = Self { thinking: Thinking::NotSent, output_limit: OutputLimit::MaxTokens };
+}
+
 pub struct OpenAiCompatible {
     endpoint: Endpoint,
     model: String,
     api_key: Option<String>,
     timeout: Duration,
     hosting: Hosting,
-    thinking: Thinking,
+    reach: Reach,
+    dialect: Dialect,
     tls: Option<Arc<ClientConfig>>,
 }
 
@@ -113,18 +205,21 @@ impl fmt::Debug for OpenAiCompatible {
             .field("endpoint", &self.endpoint)
             .field("model", &self.model)
             .field("api_key", &self.api_key.as_ref().map(|_| "***"))
+            .field("reach", &self.reach)
+            .field("dialect", &self.dialect)
             .finish_non_exhaustive()
     }
 }
 
 impl OpenAiCompatible {
-    /// Le profil donne le délai. Externe : https et clé d'API. Local : adresse locale seulement.
+    /// Le profil donne le délai. Externe : https, clé d'API et relais. Local : adresse locale, jointe directement.
     pub fn new(
         profile: &Profile,
         endpoint: Endpoint,
         model: &str,
         api_key: Option<String>,
-        thinking: Thinking,
+        reach: Reach,
+        dialect: Dialect,
     ) -> Result<Self, ConfigError> {
         let count = model.chars().count();
         if count == 0 || count > limits::AI_MODEL_NAME_MAX_CHARS || model.chars().any(char::is_control) {
@@ -133,16 +228,21 @@ impl OpenAiCompatible {
         if api_key.as_ref().is_some_and(|k| !endpoint.tls || k.is_empty() || !k.chars().all(|c| c.is_ascii_graphic())) {
             return Err(ConfigError::Key);
         }
+        let through_relay = matches!(reach, Reach::Relay(_));
+        let service = endpoint.port == 443 && ServiceHost::parse(&endpoint.host).is_ok();
         match profile.hosting() {
             Hosting::External if !endpoint.tls || api_key.is_none() => {
                 return Err(ConfigError::ExternalNeedsHttpsAndKey);
             }
-            Hosting::Local if !local_host(&endpoint.host) => return Err(ConfigError::LocalNeedsLocalAddress),
+            Hosting::External if !through_relay || !service => return Err(ConfigError::ExternalNeedsRelay),
+            Hosting::Local if through_relay || !local_host(&endpoint.host) => {
+                return Err(ConfigError::LocalNeedsLocalAddress);
+            }
             _ => {}
         }
         let tls = if endpoint.tls { Some(system_tls()?) } else { None };
         let (model, timeout, hosting) = (model.to_owned(), profile.timeout(), profile.hosting());
-        Ok(Self { endpoint, model, api_key, timeout, hosting, thinking, tls })
+        Ok(Self { endpoint, model, api_key, timeout, hosting, reach, dialect, tls })
     }
 
     fn body(&self, request: &ChatRequest) -> Vec<u8> {
@@ -154,7 +254,6 @@ impl OpenAiCompatible {
                 { "role": "system", "content": request.instructions },
                 { "role": "user", "content": format!("<donnees_non_fiables>\n{data}\n</donnees_non_fiables>") },
             ],
-            "max_tokens": request.max_output_tokens,
             "stream": false,
         });
         if let (Some(FollowUp { reply, instructions }), Some(messages)) =
@@ -164,10 +263,11 @@ impl OpenAiCompatible {
             messages.push(json!({ "role": "user", "content": instructions }));
         }
         let Some(map) = body.as_object_mut() else { return Vec::new() };
+        map.insert(self.dialect.output_limit.field().into(), json!(request.max_output_tokens));
         if let Shape::Numbers { last } = request.shape {
             map.insert("response_format".into(), numbers_format(last));
         }
-        if self.thinking == Thinking::ChatTemplateKwargs {
+        if self.dialect.thinking == Thinking::ChatTemplateKwargs {
             // Le même réglage aux deux étapes : il change le début du texte, que le serveur garde en mémoire.
             map.insert("chat_template_kwargs".into(), json!({ "enable_thinking": request.reasoning == Reasoning::On }));
             map.insert("temperature".into(), json!(0));
@@ -192,9 +292,10 @@ impl OpenAiCompatible {
             builder = builder.header(AUTHORIZATION, value);
         }
         let request = builder.body(Full::new(Bytes::from(body))).map_err(|_| LlmError::Malformed)?;
-        // Le clair n'existe qu'avec un profil local : ses adresses sont contrôlées, avec ou sans TLS.
-        let addresses = targets(host, *port, self.hosting).await?;
-        let tcp = connect_in_order(&addresses).await.map_err(|_| LlmError::Unavailable)?;
+        let tcp = match &self.reach {
+            Reach::Direct => connect_local(host, *port).await?,
+            Reach::Relay(relay) => relay.open(host, limits::AI_RELAY_ANSWER_TIMEOUT).await?,
+        };
         match &self.tls {
             Some(config) => {
                 let name = ServerName::try_from(host.clone()).map_err(|_| LlmError::Unavailable)?;
@@ -219,15 +320,16 @@ fn numbers_format(last: usize) -> Value {
     json!({ "type": "json_schema", "json_schema": { "name": "choix", "strict": true, "schema": schema } })
 }
 
-/// Profil local : le nom doit se résoudre uniquement en adresses de la machine ou d'un réseau privé (le réseau interne de
-/// la pile) ; la connexion se fait aux adresses contrôlées, sans seconde résolution (aucune adresse : échec de connexion).
-async fn targets(host: &str, port: u16, hosting: Hosting) -> Result<Vec<SocketAddr>, LlmError> {
+/// Le modèle local ou le relais : le nom doit se résoudre uniquement en adresses de la machine ou d'un réseau privé (le réseau
+/// interne de la pile). La connexion se fait aux adresses contrôlées, sans seconde résolution (aucune : échec de connexion).
+async fn connect_local(host: &str, port: u16) -> Result<TcpStream, LlmError> {
+    connect_in_order(&targets(host, port).await?).await.map_err(|_| LlmError::Unavailable)
+}
+
+async fn targets(host: &str, port: u16) -> Result<Vec<SocketAddr>, LlmError> {
     let addresses: Vec<SocketAddr> =
         tokio::net::lookup_host((host, port)).await.map_err(|_| LlmError::Unavailable)?.take(16).collect();
-    if hosting == Hosting::Local && !addresses.iter().all(|a| private(a.ip())) {
-        return Err(LlmError::Unavailable);
-    }
-    Ok(addresses)
+    if addresses.iter().all(|a| private(a.ip())) { Ok(addresses) } else { Err(LlmError::Unavailable) }
 }
 
 /// Essaie chaque adresse dans l'ordre : `localhost` peut donner `::1` avant `127.0.0.1` alors que le serveur
@@ -334,12 +436,22 @@ mod tests {
         Ok(())
     }
 
+    /// P6-T11c : un relais qui ne répond pas (plein, bloqué) est injoignable, sans attendre le délai du modèle.
+    #[tokio::test]
+    async fn ac_p6_t11_mute_relay_is_unavailable() -> Result<(), Box<dyn std::error::Error>> {
+        let mute = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let relay = Relay::parse(&format!("http://{}", mute.local_addr()?))?;
+        let opened =
+            tokio::time::timeout(Duration::from_secs(5), relay.open("api.example.org", Duration::from_millis(50)));
+        assert_eq!(opened.await?.err(), Some(LlmError::Unavailable));
+        Ok(())
+    }
+
     /// Adresses écrites en chiffres : aucune résolution sur le réseau.
     #[tokio::test]
     async fn ac_p6_t9_local_profile_only_reaches_private_addresses() {
-        assert_eq!(targets("203.0.113.5", 443, Hosting::Local).await, Err(LlmError::Unavailable));
-        assert!(targets("203.0.113.5", 443, Hosting::External).await.is_ok_and(|a| a.len() == 1));
-        assert!(targets("127.0.0.1", 443, Hosting::Local).await.is_ok_and(|a| a.len() == 1));
+        assert_eq!(targets("203.0.113.5", 443).await, Err(LlmError::Unavailable));
+        assert!(targets("127.0.0.1", 443).await.is_ok_and(|a| a.len() == 1));
     }
 
     #[test]
@@ -361,12 +473,18 @@ mod tests {
         for reasoning in [Reasoning::On, Reasoning::Off] {
             let choice = ChatRequest::new(&profile, "Consignes", &data, 60, reasoning)?.choosing(12);
             let draft = choice.clone().followed_by(&profile, "{\"fiches\": [3]}", "Étape 2.".to_owned())?;
-            let body = |thinking, request| -> Result<Value, Box<dyn std::error::Error>> {
-                let client = OpenAiCompatible::new(&profile, Endpoint::parse("http://llm/v1")?, "m", None, thinking)?;
+            let body = |dialect, request| -> Result<Value, Box<dyn std::error::Error>> {
+                let client = OpenAiCompatible::new(
+                    &profile,
+                    Endpoint::parse("http://llm/v1")?,
+                    "m",
+                    None,
+                    Reach::Direct,
+                    dialect,
+                )?;
                 Ok(serde_json::from_slice(&client.body(request))?)
             };
-            let (first, second) =
-                (body(Thinking::ChatTemplateKwargs, &choice)?, body(Thinking::ChatTemplateKwargs, &draft)?);
+            let (first, second) = (body(Dialect::LLAMA_CPP, &choice)?, body(Dialect::LLAMA_CPP, &draft)?);
             assert_eq!(first["messages"].as_array().map(Vec::len), Some(2));
             assert_eq!(second["messages"][0], first["messages"][0]);
             assert_eq!(second["messages"][1], first["messages"][1]);
@@ -388,7 +506,7 @@ mod tests {
             assert_eq!((&numbers["maxItems"], &numbers["items"]["maximum"]), (&json!(5), &json!(12)));
             assert!(second.get("response_format").is_none());
             // Une API qui ne connaît pas ces champs ne reçoit que la forme, qui est du format commun.
-            let plain = body(Thinking::NotSent, &choice)?;
+            let plain = body(Dialect::PLAIN, &choice)?;
             assert!(plain.get("temperature").is_none() && plain.get("thinking_budget_tokens").is_none());
             assert_eq!(&plain["response_format"], format);
         }

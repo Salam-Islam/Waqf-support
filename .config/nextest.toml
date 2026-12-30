@@ -24,5 +24,5 @@ default-filter = "binary_id(mail::imap_dovecot)"
 # part du job `mutants` dépassait 45 min (P2-T42b1 ; même cause pour
 # l'écran des droits, P2-T39b). Seul l'ordre change : chaque test tourne toujours une fois.
 [[profile.default.overrides]]
-filter = "(package(store) and (binary(anonymise) or binary(contact_card) or binary(settings_copy) or binary(service_settings) or binary(bot_reviews))) or (package(jobs) and binary(anonymise)) or (package(web) and (binary(settings_file) or binary(contact_card) or binary(role_rights)))"
+filter = "(package(store) and (binary(anonymise) or binary(contact_card) or binary(settings_copy) or binary(service_settings) or binary(bot_reviews))) or (package(jobs) and binary(anonymise)) or (package(ai) and binary(openai)) or (package(web) and (binary(settings_file) or binary(contact_card) or binary(role_rights)))"
 priority = 100

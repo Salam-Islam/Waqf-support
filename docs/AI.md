@@ -7,8 +7,8 @@
 4. **Abstention plutôt qu'invention.** Si les sources ne couvrent pas la question : « je transmets à l'équipe », avec le contexte.
 5. **Humain dans la boucle par défaut.** Les brouillons ne sont jamais envoyés automatiquement. Les réponses autonomes du bot ne sont activées qu'après le mode ombre et des seuils chiffrés (§7).
 6. **Interchangeable (ADR 0018).** Un seul port, `ai::llm::LlmClient`, et un seul adaptateur réseau au format compatible OpenAI
-   (`/v1/chat/completions`) : llama.cpp, vLLM, Ollama, Mistral, OpenRouter, etc. Adresse, modèle, clé et raisonnement se règlent dans
-   la configuration. **Modèle de départ : Gemma 4 E4B, raisonnement coupé et réglable** (ADR 0029), servi par llama.cpp sur le
+   (`/v1/chat/completions`) : llama.cpp, vLLM, Ollama, Mistral, OpenRouter, etc. Adresse et modèle se règlent dans
+   la configuration ; à l'écran, clé comprise, avec l'ADR 0031 (pas encore codé). **Modèle de départ : Gemma 4 E4B, raisonnement coupé et réglable** (ADR 0029), servi par llama.cpp sur le
    serveur. Les modèles Claude cités plus bas restent des options par API, plus des défauts. L'adaptateur (`ai::openai`)
    n'accepte une adresse en clair que vers `127.0.0.1` ou un service de la pile (nom sans point qui commence par une lettre, qui ne
    doit se résoudre qu'en adresses de bouclage ou privées, contrôlé à chaque appel), une clé d'API qu'en https, ne suit
@@ -36,13 +36,26 @@ refus d'un message vers un tiers. Écarts, à traiter en P6-T11 (rien n'est cass
 
 | Écart | Où |
 |---|---|
-| Seul le profil local se branche : pas de clé, tailles, délai et réglage `Thinking` fixes ; un seul modèle pour toutes les fonctions | `[ai]` et `drafter` (`crates/app/src/main.rs`), `jobs::ai_drafts` (`Profile::local()`) |
-| `max_tokens` toujours envoyé : OpenAI le dit déprécié, et ses modèles à raisonnement le refusent (`max_completion_tokens`) | `ai::openai`, `body` |
-| La pile ne laisse sortir l'application que vers le courrier : ni API, ni serveur dédié ne sont joignables | `deploy/stack/waqf-egress.sh` |
-| Serveur dédié : accepté par le code s'il a un nom sans point qui donne une adresse privée ; jamais essayé, pas documenté | `ai::openai`, `targets` |
+| Seul le profil local se branche : ni clé, ni choix à l'écran. La tâche des brouillons suit déjà le profil qu'on lui donne (P6-T11a) et n'appelle jamais un profil externe | `[ai]` et `drafter` (`crates/app/src/main.rs`) ; suite : ADR 0031 |
+| La pile ne laisse sortir l'application que vers le courrier : ni API, ni serveur dédié ne sont joignables | `deploy/stack/waqf-egress.sh` ; le relais existe (crate `relay`, P6-T11c1), pas encore dans la pile (c2) |
+| Serveur dédié : accepté par le code s'il a un nom sans point qui donne une adresse privée ; jamais essayé, pas documenté. Il faudra ouvrir le filtre vers lui, et décider des adresses 100.64.0.0/10 (Tailscale), refusées (P6-T11f) | `ai::openai`, `targets` |
 | Les textes disent « installée sur nos serveurs » quel que soit le modèle | `privacy-auto-ai`, `ai-intro`, `ai-draft-help` (FR, AR, EN) |
 | Le détecteur (`Detector`) n'a pas d'adaptateur réseau | `ai::detector`, mis de côté (ADR 0026) |
 | La voix n'a ni port ni adaptateur | rien n'existe ; à faire selon l'ADR 0021 |
+
+**Différences entre serveurs** (`ai::openai::Dialect`, P6-T11b) : le réglage du raisonnement (`Thinking`) et le champ de la limite de sortie
+(`OutputLimit` : `max_tokens`, ou `max_completion_tokens` qu'exigent les modèles à raisonnement d'OpenAI) ; un seul des deux champs part.
+**Chemin** (`ai::openai::Reach`, P6-T11c1) : un modèle local se joint directement, sur la machine ou la pile ; un modèle externe **seulement par le relais**
+(ADR 0031 §3), qui a une liste fermée de noms et refuse toute adresse interne. Un nom absent de la liste donne `NotOnRelayList`, sans dépense.
+
+**Formats lus le 30 déc. 2026 dans les documentations** (à confirmer par « Tester » avec une vraie clé, jamais essayé) :
+
+| Service | Adresse | À savoir |
+|---|---|---|
+| OpenAI | `https://api.openai.com/v1` | `max_tokens` déprécié, refusé par la série o |
+| Mistral, région UE | `https://api.eu.mistral.ai/v1` | `max_tokens` ; 10 % plus cher que l'adresse mondiale |
+| Google | `https://generativelanguage.googleapis.com/v1beta/openai` | encore en bêta ; limite de sortie non documentée |
+| Anthropic | `https://api.anthropic.com/v1` | les deux champs ; `json_schema` strict seulement ; format dit « pas pour la production » par Anthropic |
 
 ## 2. Fonctions, par ordre de risque croissant (et d'activation)
 
