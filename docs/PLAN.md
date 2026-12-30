@@ -557,6 +557,7 @@ Hors de cette tâche : la voix elle-même (transcription sur le serveur, ADR 002
 **[x] P1-T22l** : une réponse type se lit avec sa mise en forme au lieu des marques (`**gras**`, `[lien](…)`). Test : AC-MACRO-10.
 **[x] P1-T22m** : la langue proposée quand celle de la demande est inconnue est un réglage de l'organisation (ADR 0028), l'anglais au départ. Migration `0164`. Test : AC-MACRO-11.
 **[x] P1-T22n** : sans langue connue pour la demande, la formule et le pied de l'email envoyé, son aperçu et l'accusé de réception suivent le réglage de P1-T22m au lieu de rester en français. Migration `0167`. Test : AC-MAIL-OUT-4.
+**[x] P1-T22o** : défauts trouvés le 30 déc. 2026 en essayant les nouveautés comme un agent et comme un propriétaire : une demande fermée disait « rouvrez-la », ce qui est impossible ; sa suite était dite « doublon possible » et perdait la langue du contact quand son message est court ; centre d'aide allumé, une adresse inconnue répondait en anglais et sans lien ; le journal écrivait « avant, réglage, après », et « risky_agents » pour l'accord d'une deuxième personne. Tests : AC-CONV-3, AC-NAV-4.
 
 **[x] P1-T23 — Lire les emails comme une discussion** (ajoutée le 28 déc. 2026, demande du propriétaire : « moche à lire, il faut cliquer, pas bien clair », « quelque chose qui ressemble à un chat »).
 **[x] P1-T23a** : bulles du contact et de l'équipe de part et d'autre, email d'origine à un clic à côté de la bulle, citations et marques d'image nettoyées à l'affichage. Tests : AC-INBOX-13.

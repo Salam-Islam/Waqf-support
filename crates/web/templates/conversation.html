@@ -120,7 +120,7 @@
 <summary>{{ tr.msg("history-open-title") }} <span class="count">{{ others_open_total }}</span>{% if others_duplicate %} <span class="badge">{{ tr.msg("history-duplicate") }}</span>{% endif %}</summary>
 <ul>
 {%- for r in others_open %}
-<li><a href="/c/{{ r.number }}?view={{ screen.view }}{{ screen.filter_query }}"><bdi dir="ltr">{{ r.number }}</bdi></a> <bdi>{{ r.subject }}</bdi> · {% if r.assignee.is_empty() %}{{ tr.msg("details-unassigned") }}{% else %}{{ tr.msg("history-assigned-to") }} <bdi>{{ r.assignee }}</bdi>{% endif %}{% if r.duplicate %} <span class="badge">{{ tr.msg("history-duplicate") }}</span>{% endif %}</li>
+<li><a href="/c/{{ r.number }}?view={{ screen.view }}{{ screen.filter_query }}"><bdi dir="ltr">{{ r.number }}</bdi></a> <bdi>{{ r.subject }}</bdi> · {% if r.assignee.is_empty() %}{{ tr.msg("details-unassigned") }}{% else %}{{ tr.msg("history-assigned-to") }} <bdi>{{ r.assignee }}</bdi>{% endif %}{% if r.follows %} <span class="badge">{{ tr.msg("history-follows") }}</span>{% endif %}{% if r.duplicate %} <span class="badge">{{ tr.msg("history-duplicate") }}</span>{% endif %}</li>
 {%- endfor %}
 </ul>
 </details>
@@ -233,7 +233,7 @@
 {%- if disowned %}
 <p class="thread-note" id="disowned">{{ tr.msg("conversation-disowned") }}</p>
 {%- endif %}
-<p class="thread-note" id="reply-closed"{% if !reply_closed %} hidden{% endif %}>{{ tr.msg("reply-closed") }}</p>
+<p class="thread-note" id="reply-closed"{% if reply_closed.is_none() %} hidden{% endif %}>{{ tr.msg(reply_closed.unwrap_or("reply-closed")) }}</p>
 {%- if let Some(ai) = ai %}
 {#- Brouillon de l'IA (P6-T5b2c) : demandé par le bouton de la barre d'outils, relu ici, inséré par waqf-palette.js. Relu par le temps réel. #}
 <form id="ia" hx-post="/c/{{ number }}/ai-draft" hx-sync="this:drop" hx-target="#ia-refus"></form>
@@ -260,7 +260,7 @@
 {%- endif %}
 </div>
 {%- endif %}
-<form class="reply"{% if reply_closed %} hidden{% endif %} data-morph-keep="class" hx-post="/c/{{ number }}/reply" hx-sync="this:drop" data-draft="/c/{{ number }}/draft" data-draft-restored="{{ tr.msg("reply-draft-restored") }}" data-draft-changed="{{ tr.msg("reply-draft-changed") }}" data-draft-newer="{{ tr.msg("reply-draft-newer") }}" data-draft-elsewhere="{{ tr.msg("reply-draft-elsewhere") }}" data-draft-swap="{{ tr.msg("reply-draft-swap") }}" data-draft-swapped="{{ tr.msg("reply-draft-swapped") }}" data-draft-kept="{{ tr.msg("reply-draft-kept") }}" hx-target="#reply-status" data-owner="{{ reply_owner }}" data-restored="{{ tr.msg("reply-restored") }}">
+<form class="reply"{% if reply_closed.is_some() %} hidden{% endif %} data-morph-keep="class" hx-post="/c/{{ number }}/reply" hx-sync="this:drop" data-draft="/c/{{ number }}/draft" data-draft-restored="{{ tr.msg("reply-draft-restored") }}" data-draft-changed="{{ tr.msg("reply-draft-changed") }}" data-draft-newer="{{ tr.msg("reply-draft-newer") }}" data-draft-elsewhere="{{ tr.msg("reply-draft-elsewhere") }}" data-draft-swap="{{ tr.msg("reply-draft-swap") }}" data-draft-swapped="{{ tr.msg("reply-draft-swapped") }}" data-draft-kept="{{ tr.msg("reply-draft-kept") }}" hx-target="#reply-status" data-owner="{{ reply_owner }}" data-restored="{{ tr.msg("reply-restored") }}">
 {#- `autocomplete="off"` sur chaque champ `version` : au rechargement, le navigateur ne remet pas une version périmée (P1-T11d). #}
 <input type="hidden" name="version" value="{{ version }}" autocomplete="off">
 {%- if email.is_empty() && !bouncing.is_empty() %}

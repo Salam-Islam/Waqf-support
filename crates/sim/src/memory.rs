@@ -73,6 +73,8 @@ struct Row {
     conversation: Conversation,
     /// Début du statut (`status_since`).
     since: Timestamp,
+    /// La demande fermée dont celle-ci est la suite, et l'ouverture de celle-ci.
+    follows: Option<(ConversationId, Timestamp)>,
 }
 
 impl Row {
@@ -91,7 +93,7 @@ impl Row {
         let conversation = Conversation::restore(id, status, assignee, priority, &tags, language, version)
             .map_err(|_| RepoError::Corrupt)?
             .in_bulletin(next.bulletin());
-        Ok(Self { conversation, since })
+        Ok(Self { conversation, since, follows: self.follows })
     }
 }
 
@@ -237,6 +239,17 @@ fn audit_actor(decided: &Decided) -> AuditActor {
 }
 
 impl Tables {
+    /// La plus récente suite de la demande fermée `previous` où un message entre encore, ni fermée ni en spam.
+    fn open_follow_up(&self, previous: ConversationId) -> Option<ConversationId> {
+        use ConversationStatus::{Closed, Spam};
+        let open = self.conversations.iter().filter_map(|(id, row)| {
+            let (to, opened) = row.follows?;
+            let ended = matches!(row.conversation.status(), Closed { .. } | Spam { .. });
+            (to == previous && !ended).then_some((opened, *id))
+        });
+        open.max().map(|(_, id)| id)
+    }
+
     fn rows(&self) -> usize {
         self.conversations.len()
             + self.agents.len()
@@ -472,7 +485,7 @@ impl MemoryRepo {
                 return Err(database(UNIQUE_VIOLATION));
             }
             tables.fits(1)?;
-            tables.conversations.insert(id, Row { conversation, since: status_since(status, now) });
+            tables.conversations.insert(id, Row { conversation, since: status_since(status, now), follows: None });
             Ok(())
         })
     }
@@ -508,7 +521,9 @@ impl MemoryRepo {
 
     /// Réception d'un email (P2-T1b, modèle de `store::ingest`) : un email déjà reçu ne fait rien ; sinon, en une
     /// écriture, l'empreinte et une demande neuve, ou un message du contact dans la demande `to` (qui rouvre la demande,
-    /// sauf en indésirable, où il entre sans bruit). Une demande `to` fermée en ouvre une neuve. `language` : celle lue
+    /// sauf en indésirable, où il entre sans bruit). Une demande `to` fermée en ouvre une neuve, qui
+    /// garde sa langue si l'email ne dit pas la sienne ; mais l'email entre dans la suite déjà ouverte, s'il y en a une
+    /// (`store::ingest::open_follow_up` ; ici, `to` n'est donné que pour l'email de son contact). `language` : celle lue
     /// dans l'email ; seule l'ouverture la donne à la demande (sans DMARC, un rattachement ne prouve pas son auteur).
     pub fn ingest(
         &self,
@@ -525,12 +540,13 @@ impl MemoryRepo {
             if tables.emails.contains_key(&key) {
                 return Ok(Ingested::Duplicate);
             }
-            let status = match to {
+            let to = to.map(|to| tables.open_follow_up(to).unwrap_or(to));
+            let (status, known) = match to {
                 Some(id) => {
                     let row = tables.conversations.get(&id).ok_or_else(|| database(FOREIGN_KEY_VIOLATION))?;
-                    Some((id, row.conversation.status()))
+                    (Some((id, row.conversation.status())), row.conversation.language().copied())
                 }
-                None => None,
+                None => (None, None),
             };
             let ingested = match status {
                 Some((id, status)) if !matches!(status, ConversationStatus::Closed { .. }) => {
@@ -544,8 +560,10 @@ impl MemoryRepo {
                 _ if tables.conversations.contains_key(&new_id) => return Err(database(UNIQUE_VIOLATION)),
                 _ => {
                     tables.fits(OPENED_MAX_ROWS)?;
-                    tables.conversations.insert(new_id, Row { conversation: fresh, since: now });
-                    if let Some(to) = language {
+                    tables
+                        .conversations
+                        .insert(new_id, Row { conversation: fresh, since: now, follows: to.map(|to| (to, now)) });
+                    if let Some(to) = language.or(known) {
                         tables.system_events(new_id, vec![Event::LanguageChanged { to }], now)?;
                     }
                     tables.route(new_id, now)?;

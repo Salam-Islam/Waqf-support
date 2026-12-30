@@ -530,8 +530,13 @@ async fn open(
         let change = Change { decided: &spam, now: r.now, outbox: &[], audit: None };
         write_change(tx, change, AuditActor::System, conversation.version()).await?;
     }
-    // Celui qui ouvre une demande en est le contact : sa langue, s'il est une personne, est celle de la demande.
-    if let Some(spoken) = for_request(r.email.language.as_ref(), r.category, SenderCheck::Contact, false) {
+    // Celui qui ouvre une demande en est le contact : sa langue, s'il est une personne, est celle de la demande. Un message
+    // trop court pour la dire (« Toujours pas. ») garde celle de la demande fermée qu'il suit.
+    let known = match (previous, &r.email.language) {
+        (Some(previous), None) => spoken_before(tx, previous, contact).await?,
+        (_, read) => *read,
+    };
+    if let Some(spoken) = for_request(known.as_ref(), r.category, SenderCheck::Contact, false) {
         set_language(tx, &id.to_string(), *spoken, caps.language, r.now).await?;
     }
     if email_is_given(r.category, r.email.date, r.now) {
@@ -540,6 +545,21 @@ async fn open(
         routing::give(tx, id, r.now, route).await?;
     }
     Ok(id)
+}
+
+/// Langue de la demande `previous`, si elle est du même contact : un tiers qui écrit à la suite n'a pas forcément sa langue.
+pub async fn spoken_before(
+    tx: &mut PgConnection,
+    previous: ConversationId,
+    contact: &str,
+) -> Result<Option<domain::Locale>, RepoError> {
+    let language: Option<Option<String>> =
+        sqlx::query_scalar("SELECT language FROM conversations WHERE id = $1::uuid AND contact_id = $2::uuid")
+            .bind(previous.to_string())
+            .bind(contact)
+            .fetch_optional(tx)
+            .await?;
+    language.flatten().map(|code| domain::Locale::parse(&code)).transpose().map_err(|_| RepoError::Corrupt)
 }
 
 /// Langue fixée par la réception (P1-T13c), par `decide` (`language_from_email`, testée dans `domain`) : une langue

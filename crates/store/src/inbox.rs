@@ -505,6 +505,8 @@ pub struct OtherRequest {
     pub assignee_id: Option<AgentId>,
     /// Une réponse y attend son envoi (`delivery = 'queued'`).
     pub reply_queued: bool,
+    /// Ouverte par un message reçu après la fermeture de la demande lue : sa suite, pas un doublon.
+    pub follows: bool,
     /// Réception, en microsecondes UTC.
     pub created_us: i64,
 }
@@ -534,6 +536,7 @@ struct AddressRow {
     assignee_name: Option<String>,
     assignee_id: Option<String>,
     reply_queued: Option<bool>,
+    follows: Option<bool>,
     created_us: Option<i64>,
 }
 
@@ -553,6 +556,7 @@ pub async fn address_requests(conn: &mut PgConnection, id: &str) -> Result<Addre
               other AS (SELECT c.id, c.number, c.subject, c.status, c.updated_at, c.created_at, c.assignee_id,
                                c.status IN ('open', 'pending', 'snoozed') AS in_progress,
                                ct.unverified_email IS NULL AS confirmed,
+                               coalesce(c.previous_conversation_id = (SELECT id FROM me), false) AS follows,
                                EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.delivery = 'queued') AS reply_queued
                         FROM conversations c JOIN kin ON kin.id = c.contact_id JOIN contacts ct ON ct.id = c.contact_id
                         WHERE c.id <> (SELECT id FROM me))
@@ -564,6 +568,7 @@ pub async fn address_requests(conn: &mut PgConnection, id: &str) -> Result<Addre
                 CASE WHEN me.provisional THEN NULL ELSE a.display_name END AS assignee_name,
                 CASE WHEN me.provisional THEN NULL ELSE o.assignee_id::text END AS assignee_id,
                 CASE WHEN me.provisional THEN NULL ELSE o.reply_queued END AS reply_queued,
+                CASE WHEN me.provisional THEN NULL ELSE o.follows END AS follows,
                 CASE WHEN me.provisional THEN NULL ELSE (extract(epoch FROM o.created_at) * 1000000)::bigint END AS created_us
          FROM me LEFT JOIN other o ON true LEFT JOIN agents a ON a.id = o.assignee_id
          ORDER BY (o.in_progress AND o.confirmed) DESC NULLS LAST, (o.assignee_id IS NOT NULL OR o.reply_queued) DESC,
@@ -597,8 +602,18 @@ pub async fn address_requests(conn: &mut PgConnection, id: &str) -> Result<Addre
             Some(in_progress),
             Some(unconfirmed),
             Some(reply_queued),
+            Some(follows),
             Some(created_us),
-        ) = (r.number, r.subject, r.status, r.other_in_progress, r.unconfirmed, r.reply_queued, r.created_us)
+        ) = (
+            r.number,
+            r.subject,
+            r.status,
+            r.other_in_progress,
+            r.unconfirmed,
+            r.reply_queued,
+            r.follows,
+            r.created_us,
+        )
         else {
             continue;
         };
@@ -611,6 +626,7 @@ pub async fn address_requests(conn: &mut PgConnection, id: &str) -> Result<Addre
             assignee_name: r.assignee_name,
             assignee_id,
             reply_queued,
+            follows,
             created_us,
         });
     }
