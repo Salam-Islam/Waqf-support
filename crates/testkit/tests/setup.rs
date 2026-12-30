@@ -30,6 +30,8 @@ fn ac_p0_t9c_scripts_parse_and_use_waqf_names() -> TestResult {
     for name in [
         "backup.sh",
         "restore-check.sh",
+        "offsite.sh",
+        "offsite-open.sh",
         "setup-server.sh",
         "first-deploy.sh",
         "deploy.sh",

@@ -1,0 +1,17 @@
+[Unit]
+Description=Copie chiffrée hors du serveur de Waqf (P2-T7b)
+After=docker.service network-online.target waqf-backup.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=deploy
+Environment=WAQF_BACKUPS=/srv/waqf/backups WAQF_OFFSITE=/srv/waqf/offsite.env
+ExecStart=/srv/waqf/stack/offsite.sh
+# Le premier passage et chaque renvoi complet envoient tout ; un arrêt reprend la nuit suivante là où il en était.
+TimeoutStartSec=6h
+Nice=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/srv/waqf/backups
+PrivateTmp=true

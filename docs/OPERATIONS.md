@@ -17,7 +17,7 @@
 - `app` : image signée, référencée **par digest**, utilisateur non-root, `read_only`, `cap_drop: [ALL]`, mémoire limitée à 1 Go.
 - `postgres` : `postgres:18` épinglé par digest, volume dédié, `shared_buffers=1GB`, `wal_level=replica`, archivage WAL via pgBackRest.
 - `clamd` : mémoire limitée à 2 Go, mises à jour des signatures par `freshclam`.
-- `pgbackrest` (tâche planifiée) et `restic` (copie hors fournisseur).
+- `pgbackrest` (tâche planifiée). La copie hors fournisseur, elle, existe : `offsite.sh` (§3).
 
 Procédure (automatisée par la CI, approuvée à la main pour la production) :
 ```
@@ -368,7 +368,7 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
 
 ## 3. Sauvegardes et restauration
 - **Prévu, à décider** (P2-T7d) — **pgBackRest** : sauvegarde complète hebdomadaire, différentielle quotidienne, WAL en continu ⇒ restauration à n'importe quel instant (PITR). Cible : stockage objet S3 de l'hébergeur, **chiffré côté client**. Sans lui, une panne du disque peut perdre jusqu'à un jour.
-- **Prévu** (P2-T7b ; décision du propriétaire, stockage payant) — **restic** : copie quotidienne chiffrée vers un **second fournisseur** (règle 3-2-1). Rétention de 35 jours.
+- **Copie chiffrée hors du serveur** (P2-T7b) : `deploy/stack/offsite.sh`, chaque nuit à 04 h 47 UTC (`waqf-offsite.timer`), vers un **second fournisseur** (règle 3-2-1). **Éteinte tant que `/srv/waqf/offsite.env` n'existe pas** : l'ouverture du compte est une dépense, choix du propriétaire. Mise en route et relecture : « Copie hors du serveur », plus bas.
 - **Existe** — **Staging, en attendant** (P0-T9c1) : `deploy/stack/backup.sh` fait chaque nuit à 03 h 17 UTC un export `pg_dump` (format personnalisé) dans `/srv/waqf/backups`
   (dossier 0700, fichiers 0600), vérifié avec `pg_restore --list`, et garde les 14 dernières. Les images du centre d'aide sont en base (P4-T1e, 2 Gio au plus) : prévoir
   jusqu'à 14 fois leur poids dans ce dossier. Leur plafond (1 000 images, 2 Gio) vaut pour tout ce qui a été publié un jour : l'image d'une version,
@@ -381,11 +381,11 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   (et, quand l'alerte externe sera en place, §4, par une alerte). Essai à la main : `sudo -u deploy WAQF_BACKUPS=/srv/waqf/backups /srv/waqf/stack/backup.sh`.
   `deploy.sh` lance aussi cette sauvegarde juste avant chaque migration (§2) et refuse de livrer si elle échoue.
   **Limite** : cette copie est sur le même disque que la base ; elle protège d'une erreur, pas de la perte du serveur. La copie hors serveur chiffrée
-  (restic, ci-dessus) demande un stockage payant : décision du propriétaire. Restauration d'essai dans une base jetable :
+  (`offsite.sh`, ci-dessus) demande un stockage payant : décision du propriétaire. Restauration d'essai dans une base jetable :
   `docker exec -i <conteneur postgres> sh -c 'PGPASSWORD=$(cat /run/secrets/superuser_password) exec createdb -h /run/waqf-pg -U postgres essai'`, puis le même `exec` avec
   `pg_restore -h /run/waqf-pg -U postgres -d essai --no-owner < waqf-<date>.dump`, et `dropdb essai` ensuite. Le brut des emails (`blob_dir`, `/srv/waqf/blobs`) n'est pas dans cet export, et il n'a **pas de copie locale** : une copie sur le même disque ne protégerait de rien,
   et la boîte mail garde les originaux (voir « Reprise des emails après sinistre » : curseur remis à zéro, tout est relu). La vraie protection est la copie hors serveur chiffrée
-  (restic, ci-dessus), à mettre en place **avant la première vraie boîte de production** : stockage payant, décision du propriétaire.
+  (`offsite.sh`, ci-dessus), à mettre en place **avant la première vraie boîte de production** : stockage payant, décision du propriétaire.
 - Stockage objet des blobs : versioning activé, réplication quotidienne vers le second fournisseur.
 - **Brut des emails en staging** (P1-T2) : dossier local `blob_dir` (`<blob_dir>/sha256/ab/cd/<empreinte>` ; à chaque démarrage, l'application y efface les restes `.tmp-*` de plus d'une heure, laissés par une écriture coupée), dossiers en 0700 et fichiers en 0600, rien pour les
   « autres » (sinon démarrage refusé). Il contient des données personnelles. Durée de conservation : **sans limite par défaut** (décision du
@@ -484,7 +484,7 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   le fichier était déjà illisible au traitement, ni ceux d'une adresse retirée de la fiche. Elle purge aussi le brut d'un tiers écrit dans une
   conversation du contact (il le cite ou s'adresse à lui). Un brut déjà purgé par la rétention n'est pas repris par elle : son empreinte ne rejoint
   la liste des effacements qu'avec l'effacement complet (`erase_contact`).
-- **Reprise des emails après sinistre** : si des blobs manquent (copie restic plus ancienne que la base restaurée), remettre à zéro le curseur de la boîte
+- **Reprise des emails après sinistre** : si des blobs manquent (copie plus ancienne que la base restaurée), remettre à zéro le curseur de la boîte
   (`last_uid`, `uid_validity` et ceux des indésirables à NULL) : tout est relu, et l'idempotence (empreinte du brut, UID) écarte ce qui est déjà inscrit.
 - **Rejouer un email en échec** : la page `/admin/emails` (droit D23, administrateur et propriétaire) liste les emails rejetés, refusés ou en échec, avec les 8 derniers caractères de leur
   identifiant. Avant de rejouer : lire la cause dans le journal (`inbound = <identifiant>`) ; un brut absent du disque échouera de nouveau. La ligne
@@ -544,6 +544,27 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   (nombre de conversations, dernier message reçu, chaîne d'audit). Le résultat est consigné.
 - Objectifs : RPO 15 min, RTO 4 h.
 
+### Copie hors du serveur (P2-T7b)
+
+**Ce qui part, et comment.** Chaque nuit : la dernière sauvegarde de la base, ses rôles, les nouveaux fichiers (emails bruts, pièces jointes), puis un inventaire : la sauvegarde, les fichiers qui vont avec et la liste des personnes effacées. Tous les 10 jours, tous les fichiers repartent, car le stockage efface seul ce qui a plus de 31 jours : une personne effacée disparaît ainsi des copies en 35 jours. Compter environ trois à quatre fois la taille des fichiers, plus 31 sauvegardes de la base.
+**Ce qui protège.** Tout est chiffré sur le serveur avant l'envoi, avec la seule clé **publique** du propriétaire (`age`) : ni l'hébergeur ni un pirate du serveur ne relit les copies. La clé d'accès du serveur sait déposer, rien d'autre. Chaque dépôt est verrouillé 30 jours, même pour le titulaire du compte. Après un piratage, il reste donc au moins 20 jours pour retrouver une copie complète d'avant.
+**Ce qui n'est pas protégé.** Un pirate du serveur peut déposer de fausses copies, y compris **sous le nom des vraies** (la vraie reste, verrouillée, comme ancienne version). Après un piratage, ne jamais se fier au nom ni à la date écrite dedans : télécharger l'état du stockage d'**avant** le piratage, d'après la date de dépôt tenue par le fournisseur (« Relire la copie », étape 1). Fermer le compte du fournisseur peut effacer les copies : double authentification dessus, et mot de passe à part. **Clé privée perdue = copies illisibles pour toujours.**
+
+**Mise en route** (le propriétaire, une fois) :
+1. Sur son ordinateur, jamais sur le serveur : `age-keygen -o cle-copie-waqf.txt`. Garder ce fichier dans le gestionnaire de mots de passe **et** sur un second support. Y ranger aussi `reply_key`, `ip_hash_key` et les secrets des boîtes : ils ne partent pas avec la copie, et la restauration en a besoin.
+2. Chez le fournisseur : un espace privé dans l'Union européenne, avec **verrouillage des objets (Object Lock)**, mode **conformité (compliance)**, durée par défaut **30 jours** ; une règle de cycle de vie qui expire les objets après **31 jours** et supprime les anciennes versions après **1 jour**.
+3. Une clé d'accès limitée au **dépôt** d'objets (ni lecture ni effacement), pour le serveur. Chez Scaleway : application avec le seul droit `ObjectStorageObjectsWrite`.
+4. Sur le serveur : relancer `setup-server.sh` (il installe `age` et la minuterie), puis créer `/srv/waqf/offsite.env`, à `deploy`, en 0600, avec cinq lignes : `URL=https://<serveur du fournisseur>/<espace>`, `REGION=…`, `RECIPIENT=age1…` (la clé publique), `ACCESS_KEY=…`, `SECRET_KEY=…`.
+5. Essai : `sudo -u deploy WAQF_BACKUPS=/srv/waqf/backups WAQF_OFFSITE=/srv/waqf/offsite.env /srv/waqf/stack/offsite.sh --probe` (refuse une clé qui lit ou efface), puis la même commande sans `--probe`. Depuis le compte du fournisseur, vérifier qu'un objet affiche bien le verrou et sa date. **À vérifier de nouveau 35 jours plus tard** : les objets du premier jour ont disparu, anciennes versions comprises ; sinon une personne effacée resterait dans les copies.
+6. Relire la copie (ci-dessous) avant de compter dessus. Ajouter le fournisseur à la page de confidentialité (`/admin/organisation`) et au registre ; l'âge maximal d'une sauvegarde annoncé là doit être d'**au moins 35 jours** (sinon le script avertit chaque nuit). Changer plus tard d'espace ou de clé publique renvoie tout de lui-même.
+
+`waqf-backup-check.timer` échoue (`systemctl --failed`) si la dernière copie réussie a plus de 36 h. Un envoi coupé reprend la nuit suivante. « fichier(s) que la base garde encore sont absents du disque » : tout le reste est parti ; `restore-check.sh` dit lesquels manquent. Pour arrêter la copie : supprimer `offsite.env` **et** `/srv/waqf/backups/offsite` (un réglage perdu seul est une alerte). Une base chiffrée de plus de 5 Go est refusée : prévoir alors l'envoi en plusieurs parties.
+
+**Relire la copie** (à l'installation, puis avec l'exercice mensuel), sur une machine qui a la clé privée et une clé d'accès de **lecture** créée pour l'occasion :
+1. Télécharger l'espace entier (`db/`, `files/`, `inventory/`) : `rclone copy <source>:<espace> <dossier téléchargé>`. Après un piratage, l'état d'avant : la même commande avec `--s3-version-at "AAAA-MM-JJ HH:MM:SS"` (heure de la machine qui télécharge ; essayé avec une fausse sauvegarde déposée sous le nom de la vraie).
+2. `deploy/stack/offsite-open.sh cle-copie-waqf.txt <dossier téléchargé> <dossier neuf>` : il déchiffre la dernière nuit (une autre : ajouter le chemin de son inventaire en 4ᵉ argument), compare chaque fichier à son empreinte, range le tout dans `backups/` et `blobs/`, et échoue s'il manque un fichier. Ce dossier est en clair : l'effacer après.
+3. Restaurer la sauvegarde choisie comme plus haut, mettre `blobs/` à la place de `blob_dir` (utilisateur 65532, 0700 et 0600), garder `send_replies = false` au premier démarrage. `erasures.list` y est déjà : les personnes effacées le sont de nouveau. Celles effacées **après** la nuit choisie reviendraient : relire aussi l'inventaire le plus récent auquel on se fie.
+
 ### Déménager sur un autre serveur (P2-T13c)
 
 Un propriétaire fait préparer la copie dans les réglages, « Copie de toutes les données » (`/admin/export`, P2-T13d), avec sa clé d'accès. Elle contient **toute** la correspondance, en clair : la transporter chiffrée, la supprimer des deux serveurs à la fin.
@@ -551,7 +572,7 @@ Un propriétaire fait préparer la copie dans les réglages, « Copie de toutes 
 - **Combien de temps** : 7 jours, moins si une personne ou un texte du bot est effacé, ou si un propriétaire la supprime. Chaque minute (sauf pendant qu'une copie s'écrit), la tâche `copie_complete` supprime de `exports/` tout ce qui n'est pas la copie prête : **ne rien y ranger**, et ne pas le remplacer par un lien vers un autre disque (la tâche le refuse).
 - **Place** : elle double à peu près la place des emails et des fichiers. L'export s'arrête de lui-même quand il reste 2 Gio libres, pour que la base continue d'écrire.
 - **Journal d'audit** : joint si le secret `db_ro_password` est monté pour `app` (`audit_anchor_to` réglé) ; sinon la page dit qu'il manque.
-- Une sauvegarde de `blob_dir` (à venir, P2-T7b) devra laisser `exports/` de côté : elle garderait en clair des personnes effacées.
+- La copie hors du serveur (P2-T7b) laisse `exports/` de côté : elle n'envoie que les fichiers que la base garde encore.
 1. **Nouveau serveur** : l'installer avec la **même version** que l'ancien, sans `bootstrap-admin` (une base qui a déjà une invitation est refusée), puis `./waqf-compose stop app`.
    Y recopier, sous les mêmes noms : `reply_key` (et `reply_key_previous` s'il existe), sinon les réponses aux anciens emails ouvrent de nouvelles demandes ; `ip_hash_key`, qui
    signe la liste des effacements ; les secrets des boîtes.
@@ -716,7 +737,7 @@ Réactivé, le compte n'a plus aucun moyen d'entrer : lui en rendre un avec `age
 
 **R4 — L'IA dérape** (éteinte au départ ; elle propose un brouillon, une personne l'envoie) : un propriétaire l'éteint à `/admin/ai`, avec sa clé ; sans clé, la commande d'urgence de la §2. L'appel en cours est abandonné en quelques secondes. Chaque passage laisse une trace sans texte 12 mois (`ai_runs`) et son texte 30 jours (`ai_drafts`). Le jeu doré est prévu (P6-T6).
 
-**R5 — Perte du serveur** : **aujourd'hui, aucune copie n'existe hors du serveur** (sauvegardes et brut des emails sont sur son disque, §3) : la base est perdue. Ce qui se refait : nouveau VPS, `setup-server.sh`, `first-deploy.sh`, mise à jour du DNS (TTL de 300 s) ; les comptes et les réglages sont à recréer. Prévu (pgBackRest et copie chiffrée hors serveur, §3, décision du propriétaire) : restauration au dernier point et des blobs. La boîte mail conserve les emails non lus : l'IMAP rattrape automatiquement (idempotence).
+**R5 — Perte du serveur** : si la copie hors du serveur est réglée (§3, « Copie hors du serveur »), installer un serveur neuf, y remettre les secrets gardés à part, puis suivre « Relire la copie » : au plus un jour de demandes est perdu. **Sans elle (état actuel, tant que `/srv/waqf/offsite.env` n'existe pas), rien n'existe hors du serveur** : la base est perdue. Ce qui se refait : nouveau VPS, `setup-server.sh`, `first-deploy.sh`, mise à jour du DNS (TTL de 300 s) ; les comptes et les réglages sont à recréer. Prévu (pgBackRest, P2-T7d) : restauration à la minute près. La boîte mail conserve les emails non lus : l'IMAP rattrape automatiquement (idempotence).
 
 **R6 — Clé DKIM ou HMAC compromise** : générer une nouvelle clé, publier le DNS (DKIM : nouveau sélecteur), **révoquer immédiatement** l'ancienne clé HMAC (pas de période de vérification seule : les réponses signées avec elle tombent en `sender_mismatch` ou en nouvelle conversation). La rotation normale, elle, garde l'ancienne clé en vérification seule pendant 6 mois (SECURITY §8).
 
