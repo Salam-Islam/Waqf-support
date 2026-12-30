@@ -142,6 +142,10 @@ async fn ac_p2_t42_every_step_can_be_skipped() -> R {
     let (status, html) = get(&app, PAGE, &owner).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!((current(&html), left(&html)), (Some("name"), Some("5")), "{html}");
+    assert!(!html.contains(r#"id="guide-pret""#) && html.contains(r#"id="fermer-guide""#), "{html}");
+    // Après un geste seulement, la lecture reprend à l'étape en cours.
+    let focused = r#"id="titre-name" tabindex="-1" autofocus"#;
+    assert!(!html.contains(focused) && get(&app, &format!("{PAGE}?next"), &owner).await?.1.contains(focused));
     for (rank, name) in STEPS.iter().enumerate() {
         assert!(step(&html, name)?.contains("Passer cette étape"), "{name}");
         assert_eq!(
@@ -156,6 +160,7 @@ async fn ac_p2_t42_every_step_can_be_skipped() -> R {
             "{part}"
         );
         let more = 4 - rank;
+        assert_eq!(html.contains(r#"id="guide-pret""#), more == 0, "{name}");
         assert_eq!(left(&html), Some(if more == 0 { String::new() } else { more.to_string() }.as_str()), "{name}");
     }
     // Passer deux fois ne change rien ; reprendre rouvre cette étape seule.
@@ -176,6 +181,9 @@ async fn ac_p2_t42_every_step_can_be_skipped() -> R {
         assert_eq!(left(&get(&app, path, &owner).await?.1), None, "{path}");
     }
     assert!(!get(&app, "/inbox", &owner).await?.1.contains(PAGE));
+    // Sans son entrée, la page du guide se range sous « Réglages ».
+    let settings = r#"href="/admin" aria-current="true""#;
+    assert!(!html.contains(settings) && get(&app, PAGE, &owner).await?.1.contains(settings));
     assert!(get(&app, "/admin", &owner).await?.1.contains(r#"href="/admin/start""#));
     post(&app, &owner, "gesture=resume&step=form").await?;
     assert_eq!(left(&get(&app, PAGE, &owner).await?.1), Some("2"));
