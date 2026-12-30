@@ -44,6 +44,12 @@ const APPROVED: &[(&str, &str)] = &[
         "0050_kb_editor_conversion.sql",
         "update public.agent_invitations set role = '' where role = '' and used_at is null",
     ),
+    // Guide de mise en route fermé sur un outil déjà en service (P2-T42a) : la colonne est créée par cette migration, aucune
+    // valeur n'est donc perdue, et la version précédente ne la lit pas.
+    (
+        "0178_first_setup.sql",
+        "update public.service_settings set setup_ended = true where exists ( select 1 from public.conversations )",
+    ),
 ];
 
 /// Découpe un script en instructions normalisées : minuscules, espaces simples, parenthèses et virgules isolées,

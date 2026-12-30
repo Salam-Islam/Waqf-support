@@ -10,6 +10,7 @@ use sqlx::{Connection, PgConnection};
 
 use crate::bot::BotStoreError;
 use crate::bot_rules::{self, RulesError};
+use crate::first_setup;
 use crate::routing;
 use crate::service_settings::{SaveError, Saved, SettingsReauth, write_routing};
 
@@ -52,6 +53,7 @@ pub async fn apply(
     if write_routing(&mut tx, cap.agent(), profile.routing()).await? == Saved::Changed {
         done = Saved::Changed;
     }
+    first_setup::profile_chosen(&mut tx).await?;
     tx.commit().await?;
     Ok(done)
 }

@@ -6,8 +6,8 @@ use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{
-    Principal, can_change_settings, can_export_everything, can_manage_tags, can_manage_team, can_read_audit,
-    can_reception,
+    Principal, can_change_sensitive_settings, can_change_settings, can_export_everything, can_manage_tags,
+    can_manage_team, can_read_audit, can_reception,
 };
 use domain::bot_rules::BotRules;
 use domain::inbox::neutralize_bidi;
@@ -26,6 +26,7 @@ use crate::admin_bot_rules::{in_force, second_key};
 use crate::admin_profiles;
 use crate::admin_settings::{internal, label};
 use crate::bot_page::{Source, today};
+use crate::first_setup;
 use crate::inbox::Nav;
 use crate::session::Signed;
 use crate::triage::spoken_pause;
@@ -155,7 +156,7 @@ pub(crate) fn spoken(tr: &i18n::Tr<'_>, field: &Field, value: u32) -> String {
 }
 
 /// Les réglages que `principal` atteint, par sujet.
-fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Read) -> Vec<Topic> {
+fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Read, setup: Option<usize>) -> Vec<Topic> {
     let (known, live) = (&read.overview, &read.settings);
     let everyday = can_change_settings(principal).is_ok();
     let link = |allowed: bool, href: &str, key: &str, state: String| {
@@ -208,10 +209,12 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
     let kept = Lasting::FIELDS.iter().map(|field| duration(field.name));
     let copy = link(can_export_everything(principal).is_ok(), "/admin/export", "whole-title", String::new());
     let offered: Vec<_> = tr.languages().iter().map(|language| language.name).collect();
+    let guide = setup.map_or_else(|| tr.msg("start-ended"), |left| tr.with("start-left", left));
     let groups = [
         (
             "hub-organisation",
             vec![
+                link(can_change_sensitive_settings(principal).is_ok(), first_setup::PATH, "start-title", guide),
                 link(everyday, "/admin/organisation#nom-outil", "tool-name", neutralize_bidi(&tr.app_name())),
                 link(everyday, "/admin/organisation#langues", "org-languages", offered.join(" · ")),
                 link(everyday, "/admin/organisation#fuseau", "org-zone", read.zone.spoken()),
@@ -322,7 +325,7 @@ pub(crate) async fn page(
         Err(error) => return internal(&error),
     };
     with_nav(&state, &headers, &principal, "/admin", |tr, csrf_token, nav| {
-        let mut topics = topics(&state, &principal, &tr, &read);
+        let mut topics = topics(&state, &principal, &tr, &read, nav.setup);
         if let Some(words) = &words {
             topics = matching(topics, words);
         }

@@ -2,5 +2,5 @@
 {% block title %}{{ tr.msg(screen.title) }} · {% endblock %}
 {% block main %}
 <h1 class="visually-hidden">{{ tr.msg("inbox-title") }}</h1>
-<p class="empty-hint"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#khatim"/></svg>{{ tr.msg("inbox-choose") }}</p>
+<p class="empty-hint"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#khatim"/></svg>{{ tr.msg("inbox-choose") }}{% if screen.nav.setup.is_some() %}<a href="/admin/start">{{ tr.msg("start-go") }}</a>{% endif %}</p>
 {% endblock %}
