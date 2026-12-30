@@ -63,7 +63,10 @@ impl Server {
                 ),
             )?;
             for (tool, body) in [
-                ("waqf-compose", "case \"$*\" in *tasksz) printf %s \"${FAKE_TASKS:-ok}\" ;; esac"),
+                (
+                    "waqf-compose",
+                    "case \"$*\" in *tasksz) printf %s \"${FAKE_TASKS:-ok}\" ;; *psql*c@example.org) echo live ;; *psql*d@example.org) ;; *psql*) echo parallel ;; esac",
+                ),
                 ("backup.sh", "exit \"${FAKE_BACKUP:-0}\""),
                 ("offsite.sh", "exit \"${FAKE_OFFSITE:-0}\""),
                 ("restore.sh", "exit 7"),
@@ -308,7 +311,7 @@ fn ac_p2_t54_resume_sends_again_only_when_asked() -> TestResult {
     let server = Server::new("resume")?;
     let said = server.run(&["resume"], "oui\n", &[])?;
     assert!(said.code == Some(1) && said.calls.is_empty(), "{}", said.text);
-    fs::write(server.root().join("state/send-held"), "a@example.org\nb@example.org\n")?;
+    fs::write(server.root().join("state/send-held"), "a@example.org\nc@example.org\nd@example.org\nb@example.org\n")?;
     let said = server.run(&["status"], "", &[])?;
     assert!(said.code == Some(1) && said.text.contains("sudo waqf resume"), "{}", said.text);
     let said = server.run(&["resume"], "non\n", &[])?;
@@ -322,6 +325,12 @@ fn ac_p2_t54_resume_sends_again_only_when_asked() -> TestResult {
             said.calls
         );
     }
+    // Relancée après une coupure : une boîte déjà rallumée, ou retirée depuis, n'arrête pas les suivantes.
+    assert_eq!(said.calls.matches("\nwaqf-compose run").count(), 2, "{}", said.calls);
+    assert!(
+        said.text.contains("c@example.org : déjà rallumée")
+            && said.text.contains("d@example.org : cette boîte n'existe plus")
+    );
     assert_eq!(server.read("state/send-held")?, "");
     Ok(())
 }

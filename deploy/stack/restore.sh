@@ -18,7 +18,7 @@ readonly TARGET=$ROOT/stack
 readonly BACKUPS=$ROOT/backups
 readonly LOADED=waqf_restauration # base où la sauvegarde est chargée
 readonly BEFORE=waqf_avant        # base en service, gardée jusqu'à ce que la restaurée ait démarré
-readonly NAME='(waqf|avant-migration)-([0-9]{4})([0-9]{2})([0-9]{2})T([0-9]{2})([0-9]{2})[0-9]{2}Z\.dump'
+readonly NAME='(waqf|avant-migration|avant-restauration)-([0-9]{4})([0-9]{2})([0-9]{2})T([0-9]{2})([0-9]{2})[0-9]{2}Z\.dump'
 readonly CARRIED=(reply_key ip_hash_key mailbox-support mailbox-send)
 readonly LISTED=20
 readonly MARGIN_KIB=$((2 * 1024 * 1024))
@@ -44,7 +44,7 @@ smoke() {
 	local attempt
 	for ((attempt = 0; attempt < SMOKE_ATTEMPTS; attempt++)); do
 		if [[ $(compose exec -T caddy wget -q -T 2 -O- http://app:8080/readyz 2>/dev/null </dev/null) == ready &&
-			$(curl --silent --max-time 2 --resolve "$WAQF_DOMAIN:443:127.0.0.1" "https://$WAQF_DOMAIN/healthz") == ok ]]; then
+			$(curl --silent --max-time 2 --resolve "$WAQF_DOMAIN:${WAQF_HTTPS_PORT:-443}:127.0.0.1" "https://$WAQF_DOMAIN/healthz") == ok ]]; then
 			return 0
 		fi
 		sleep 2
@@ -86,7 +86,8 @@ elif [[ -z $dump ]]; then
 	echo "Sauvegardes, de la plus récente à la plus ancienne :"
 	for ((i = 0; i < ${#found[@]} && i < LISTED; i++)); do
 		kind=""
-		[[ ${found[i]} != avant-* ]] || kind=" (juste avant une mise à jour ou une restauration)"
+		[[ ${found[i]} != avant-* ]] || kind=" (juste avant une mise à jour)"
+		[[ ${found[i]} != avant-restauration-* ]] || kind=" (juste avant une restauration)"
 		echo "  $((i + 1)). $(taken "${found[i]}")$kind"
 	done
 	read -r -p "Laquelle ? (son numéro) " answer || answer=""
@@ -111,6 +112,8 @@ Tout ce qui a été fait depuis la sauvegarde disparaît de l'application : dema
 Les emails restent dans la boîte mail. Une sauvegarde de la base en service est faite d'abord. Aucune réponse ne partira avant « sudo waqf resume ».
 TXT
 if [[ -n $from ]]; then
+	# Charger une sauvegarde exécute ce qu'elle contient, en maître de la base : rien ne prouve l'origine d'une copie (offsite-open.sh).
+	echo "ATTENTION : ne continuer que si cette copie vient de vous. Après un piratage, prendre l'état du stockage d'avant (docs/OPERATIONS.md §3)."
 	[[ -s $from/secrets/reply_key ]] ||
 		echo "ATTENTION : $from/secrets/reply_key absent : une réponse à un ancien email ouvrira une nouvelle demande."
 	[[ -s $from/secrets/ip_hash_key ]] ||
@@ -120,14 +123,18 @@ read -r -p "Pour continuer, écrivez l'adresse du site ($WAQF_DOMAIN) : " answer
 [[ $answer == "$WAQF_DOMAIN" ]] || die "rien n'a été changé"
 
 # Une connexion coupée n'arrête pas une restauration en chemin (comme release.sh).
-trap '' HUP PIPE INT
-exec > >(tee -p -a "$TARGET.log") 2>&1
+trap '' HUP PIPE INT TERM
+exec > >(exec 8>&- 9>&- && exec tee -p -a "$TARGET.log") 2>&1
 
 echo "== 1/4 Chargement et vérification, à côté de la base en service"
 drop() { sql postgres <<<"DROP DATABASE IF EXISTS $1 WITH (FORCE)"; }
 # Restes d'un passage interrompu : la base remplacée avait été sauvegardée avant l'échange.
 drop "$LOADED" && drop "$BEFORE" || die "base d'un passage précédent impossible à supprimer ; rien n'a été changé"
 trap 'drop "$LOADED" >/dev/null 2>&1 || true' EXIT
+for name in "${CARRIED[@]}"; do
+	# Secret d'ici mis de côté par un passage interrompu : il revient avant tout, sinon il serait perdu.
+	[[ ! -e $WAQF_SECRETS/$name.avant ]] || mv -f "$WAQF_SECRETS/$name.avant" "$WAQF_SECRETS/$name" || die "secret $name impossible à remettre ; rien n'a été changé"
+done
 # Comme initdb/10-waqf.sql : l'export ne contient pas ce qui touche la base elle-même.
 sql postgres <<SQL || die "base impossible à créer ; rien n'a été changé"
 CREATE DATABASE $LOADED OWNER migrator TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER builtin BUILTIN_LOCALE 'PG_UNICODE_FAST' LOCALE 'C.UTF-8';
@@ -142,64 +149,75 @@ loaded=$(sql "$LOADED" <<<"$NEWEST") && serving=$(sql waqf <<<"$NEWEST") || die 
 ((loaded <= serving)) || die "cette sauvegarde vient d'une version plus récente que celle en service : sudo waqf update d'abord ; rien n'a été changé"
 chain=$(sql "$LOADED" <<<"SELECT coalesce(audit.verify_chain()::text, 'intact')") || die "journal d'audit illisible ; rien n'a été changé"
 [[ $chain == intact ]] || die "journal d'audit rompu dans cette sauvegarde (ligne $chain) : en choisir une autre ; rien n'a été changé"
+# Envoi coupé dès maintenant, avant que cette base puisse servir : même une coupure de courant après l'échange ne laisse rien partir.
+# L'application retient ensuite elle-même la file d'une boîte coupée (store::send), et « waqf resume » ce qu'il en reste.
+live=$(sql "$LOADED" <<<"UPDATE public.mailboxes SET send_mode = 'parallel' WHERE send_mode = 'live' RETURNING address") || die "envoi impossible à couper dans cette sauvegarde ; rien n'a été changé"
 
 echo "== 2/4 Arrêt de l'application et sauvegarde de la base en service (jusqu'à 4 min 30)"
 swapped=0
 kept=()
+added=()
+held_before=$(cat "$WAQF_STATE/send-held" 2>/dev/null) || held_before=""
+# hold <adresses> : la liste des boîtes que « waqf resume » rallumera ; vide, pas de fichier.
+hold() {
+	if [[ -n $1 ]]; then
+		as_deploy tee "$WAQF_STATE/send-held" <<<"$1" >/dev/null
+	else
+		as_deploy rm -f "$WAQF_STATE/send-held"
+	fi
+}
 undo() {
 	trap - EXIT
 	echo "waqf restore : $1 ; la base d'avant est remise" >&2
 	compose stop app </dev/null || true
 	local name
 	for name in "${kept[@]}"; do mv -f "${WAQF_SECRETS:?}/${name:?}.avant" "${WAQF_SECRETS:?}/${name:?}"; done
+	for name in "${added[@]}"; do rm -f -- "${WAQF_SECRETS:?}/${name:?}"; done
 	if ((swapped == 1)); then
 		sql postgres <<<"BEGIN; ALTER DATABASE waqf RENAME TO $LOADED; ALTER DATABASE $BEFORE RENAME TO waqf; COMMIT;" ||
-			die "remise en échec : la base d'avant s'appelle $BEFORE, et sa sauvegarde est la plus récente « avant-migration » (docs/OPERATIONS.md §3)"
+			die "remise en échec : la base d'avant s'appelle $BEFORE, et sa sauvegarde est la plus récente « avant-restauration » (docs/OPERATIONS.md §3)"
 	fi
+	hold "$held_before" || true
 	drop "$LOADED" || true
 	compose up --detach --wait --force-recreate app </dev/null && smoke || die "application pas relancée : sudo waqf status"
 	die "restauration annulée, rien n'a changé dans l'application"
 }
+trap 'undo "arrêt inattendu"' EXIT
 compose stop app </dev/null || undo "arrêt en échec"
-as_deploy env WAQF_BACKUPS="$BACKUPS" "$TARGET/backup.sh" --before-migration || undo "sauvegarde de la base en service en échec"
+as_deploy env WAQF_BACKUPS="$BACKUPS" "$TARGET/backup.sh" --before-restore || undo "sauvegarde de la base en service en échec"
 
 echo "== 3/4 Remplacement"
 if [[ -n $from ]]; then
-	# Jamais par-dessus un fichier présent : le nom est l'empreinte du contenu.
-	cp --recursive --update=none "$from/blobs/sha256" "$WAQF_BLOBS/" || undo "copie des fichiers en échec"
+	# Écrits par l'utilisateur de l'application (65532), jamais par root : ce dossier est à elle, un lien posé là ne mène pas plus loin
+	# que ses droits. Un fichier présent est réécrit : son nom est l'empreinte du contenu, et une copie coupée l'aurait tronqué.
+	as_app() { setpriv --reuid 65532 --regid 65532 --clear-groups "$@"; }
+	tar --create --mode u=rwX,go= --directory "$from/blobs" sha256 | as_app tar --extract --directory "$WAQF_BLOBS" || undo "copie des fichiers en échec"
 	if [[ -s $from/blobs/erasures.list ]]; then
-		touch "$WAQF_BLOBS/erasures.list"
-		added=$(grep -vxFf "$WAQF_BLOBS/erasures.list" "$from/blobs/erasures.list" || true)
-		[[ -z $added ]] || printf '%s\n' "$added" >>"$WAQF_BLOBS/erasures.list"
+		# shellcheck disable=SC2016 # développé sous l'autre compte
+		as_app bash -c 'set -e; cd "$1"; touch erasures.list; new=$(grep -vxFf erasures.list) || [[ $? -eq 1 ]]; [[ -z $new ]] || printf "%s\n" "$new" >>erasures.list' bash "$WAQF_BLOBS" <"$from/blobs/erasures.list" ||
+			undo "liste des personnes effacées en échec"
 	fi
-	chown -R 65532:65532 "$WAQF_BLOBS" && chmod -R u=rwX,go= "$WAQF_BLOBS" || undo "droits des fichiers en échec"
 	for name in "${CARRIED[@]}"; do
 		[[ -s $from/secrets/$name ]] || continue
 		if [[ -e $WAQF_SECRETS/$name ]]; then
 			cp -a "$WAQF_SECRETS/$name" "$WAQF_SECRETS/$name.avant" || undo "copie des secrets en échec"
 			kept+=("$name")
+		else
+			added+=("$name")
 		fi
 		install -m 0440 -o root -g waqf-secrets "$from/secrets/$name" "$WAQF_SECRETS/$name" || undo "copie des secrets en échec"
 	done
 fi
+# Avant l'échange : une coupure juste après laisse la liste, donc l'alerte de « waqf status » et « waqf resume ». Ajoutées à celles
+# qu'une restauration précédente aurait laissées coupées.
+hold "$(printf '%s\n' "$held_before" "$live" | sed '/^$/d' | sort -u)" || undo "liste des boîtes coupées en échec"
 sql postgres <<<"BEGIN; ALTER DATABASE waqf RENAME TO $BEFORE; ALTER DATABASE $LOADED RENAME TO waqf; COMMIT;" || undo "échange des bases en échec"
 swapped=1
 compose run --rm migrate </dev/null || undo "migrations en échec"
-live=$(sql waqf <<<"SELECT address FROM public.mailboxes WHERE send_mode = 'live' ORDER BY address") || undo "boîtes illisibles"
-while IFS= read -r address; do
-	[[ -n $address ]] || continue
-	compose run --rm --no-deps -T app mailbox-send-mode --address "$address" parallel --force /etc/waqf/config.toml </dev/null || undo "envoi impossible à couper"
-done <<<"$live"
 
 echo "== 4/4 Redémarrage"
 compose up --detach --wait --force-recreate app </dev/null && smoke || undo "l'application ne répond pas sur la base restaurée"
 trap - EXIT
-# Ajoutées à celles qu'une restauration précédente aurait laissées coupées.
-held=$({
-	cat "$WAQF_STATE/send-held" 2>/dev/null || true
-	printf '%s\n' "$live"
-} | sed '/^$/d' | sort -u)
-as_deploy tee "$WAQF_STATE/send-held" <<<"$held" >/dev/null
 drop "$BEFORE" || echo "waqf restore : ancienne base $BEFORE pas supprimée, elle prend de la place" >&2
 for name in "${kept[@]}"; do rm -f -- "${WAQF_SECRETS:?}/${name:?}.avant"; done
 cat <<TXT

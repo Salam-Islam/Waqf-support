@@ -60,7 +60,7 @@ status() {
 		if [[ -n $state ]]; then ok "$service tourne"; else bad "$service ne tourne pas" "sudo waqf logs, puis sudo -u deploy -H $TARGET/waqf-compose up -d"; fi
 	done
 	# Le site par le Caddy de cette machine, puis par son nom : le premier dit si l'application va bien, le second si on la trouve.
-	if [[ $(curl --silent --max-time 10 --resolve "$WAQF_DOMAIN:443:127.0.0.1" "https://$WAQF_DOMAIN/healthz") == ok ]]; then
+	if [[ $(curl --silent --max-time 10 --resolve "$WAQF_DOMAIN:${WAQF_HTTPS_PORT:-443}:127.0.0.1" "https://$WAQF_DOMAIN/healthz") == ok ]]; then
 		ok "l'application répond en HTTPS"
 		[[ $(curl --silent --max-time 10 "https://$WAQF_DOMAIN/healthz") == ok ]] ||
 			note "le nom $WAQF_DOMAIN ne mène pas ici vu du serveur : normal chez certains hébergeurs, sinon voir le DNS"
@@ -185,7 +185,7 @@ rollback() {
 
 	# Une connexion coupée n'arrête pas un retour en chemin : la suite continue et reste lisible ici (comme release.sh).
 	trap '' HUP PIPE INT
-	exec > >(tee -p -a "$TARGET.log") 2>&1
+	exec > >(exec 8>&- 9>&- && exec tee -p -a "$TARGET.log") 2>&1
 	copy=$TARGET.avant-$(date -u +%Y%m%dT%H%M%SZ)
 	[[ ! -e $copy ]] || die "$copy existe déjà"
 	cp -a "$TARGET" "$copy" || die "copie des fichiers en service impossible ; rien n'a été changé"
@@ -220,13 +220,22 @@ backup() {
 
 # resume : une boîte coupée exprès avant la restauration n'est pas dans la liste, et le reste.
 resume() {
-	local address
-	[[ -s $WAQF_STATE/send-held ]] || die "aucune restauration n'a coupé l'envoi : il se règle dans l'application, « Envoi des emails »"
+	local address mode
+	[[ -s $WAQF_STATE/send-held ]] || die "aucune restauration n'a coupé l'envoi sur ce serveur"
 	echo "Les réponses écrites depuis la restauration ne partiront pas : elles sont à renvoyer. Les suivantes partiront vers de vraies personnes."
 	read -r -p "Écrivez « oui » pour rallumer l'envoi : " address || address=""
 	[[ $address == oui ]] || die "rien n'a été changé"
 	while IFS= read -r address; do
-		compose run --rm --no-deps -T app mailbox-send-mode --address "$address" live /etc/waqf/config.toml </dev/null || die "envoi pas rallumé pour toutes les boîtes (raison plus haut)"
+		# Lu avant d'agir : cette commande se relance après une coupure, et une boîte a pu être rallumée ou retirée à la main.
+		# shellcheck disable=SC2016 # développé dans le conteneur
+		mode=$(compose exec -T postgres sh -c 'PGPASSWORD=$(cat /run/secrets/superuser_password) exec psql -h /run/waqf-pg -U postgres -X -q -At -v ON_ERROR_STOP=1 -v address="$1" -d waqf' sh "$address" \
+			<<<"SELECT send_mode FROM public.mailboxes WHERE address = :'address'") || die "boîtes illisibles ; relancer sudo waqf resume"
+		[[ $mode != parallel ]] || compose run --rm --no-deps -T app mailbox-send-mode --address "$address" live /etc/waqf/config.toml </dev/null || die "envoi pas rallumé pour toutes les boîtes (raison plus haut)"
+		case $mode in
+		parallel) ;;
+		"") echo "$address : cette boîte n'existe plus" ;;
+		*) echo "$address : déjà rallumée" ;;
+		esac
 		sed -i 1d "$WAQF_STATE/send-held"
 	done < <(cat "$WAQF_STATE/send-held")
 	echo "Envoi rallumé."

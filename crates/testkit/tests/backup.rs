@@ -192,6 +192,11 @@ fn ac_p0_t9c_backup_before_migration_rotates_apart() -> TestResult {
     let before = files.iter().filter(|f| f.starts_with("avant-migration-") && f.ends_with(".dump")).count();
     assert_eq!((nightly, before), (14, 5), "nocturnes intactes, 5 d'avant migration : {files:?}");
     assert!(!files.contains(&"avant-migration-20260104T000000Z.dump".to_owned()), "les plus anciennes partent");
+    // Avant une restauration (P2-T54b) : à part aussi, des essais ratés n'effacent pas la sauvegarde qu'on restaure.
+    assert!(sandbox.run_with(&["--before-restore"], &[])?.status.success());
+    let after = sandbox.files()?;
+    assert!(files.iter().all(|f| after.contains(f)), "{after:?}");
+    assert!(after.iter().any(|f| f.starts_with("avant-restauration-") && f.ends_with(".dump")), "{after:?}");
     Ok(())
 }
 
@@ -211,7 +216,12 @@ fn aged(sandbox: &Sandbox, prefix: &str, days: u32) -> Result<String, Box<dyn Er
 fn ac_p2_t34_backups_older_than_the_announced_age_are_removed() -> TestResult {
     for args in [&[][..], &["--before-migration"][..]] {
         let sandbox = Sandbox::new(&format!("age-{}", args.len()))?;
-        let gone = [aged(&sandbox, "waqf", 40)?, aged(&sandbox, "avant-migration", 90)?, aged(&sandbox, "waqf", 29)?];
+        let gone = [
+            aged(&sandbox, "waqf", 40)?,
+            aged(&sandbox, "avant-migration", 90)?,
+            aged(&sandbox, "avant-restauration", 90)?,
+            aged(&sandbox, "waqf", 29)?,
+        ];
         let kept = [aged(&sandbox, "waqf", 28)?, aged(&sandbox, "avant-migration", 3)?];
         let out = sandbox.run_with(args, &[("FAKE_BACKUP_DAYS", "30")])?;
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));

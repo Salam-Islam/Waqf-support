@@ -86,7 +86,7 @@ impl Server {
                       'BEGIN; ALTER DATABASE waqf RENAME TO waqf_restauration;'*) sed -i 's/^waqf /waqf_restauration /; s/^waqf_avant /waqf /' '{bases}' ;;
                       *_sqlx_migrations*) if [ \"${{*: -1}}\" = waqf ]; then echo 190; else echo \"${{FAKE_VERSION:-180}}\"; fi ;;
                       *verify_chain*) echo \"${{FAKE_CHAIN:-intact}}\" ;;
-                      *mailboxes*) echo a@example.org ;;
+                      *mailboxes*) echo \"${{FAKE_LIVE-a@example.org}}\" ;;
                       *) echo '12 demande(s)' ;;
                       esac ;;
                     esac"
@@ -94,7 +94,12 @@ impl Server {
             ),
             ("curl", "printf ok".to_owned()),
             ("sleep", String::new()),
-            ("chown", String::new()),
+            // Changer d'utilisateur demande root.
+            (
+                "setpriv",
+                "[ \"$1 $2 $3 $4 $5\" = '--reuid 65532 --regid 65532 --clear-groups' ] || exit 9; shift 5; exec \"$@\""
+                    .to_owned(),
+            ),
             // Propriétaire et groupe demandent root.
             ("install", "exec /usr/bin/install -m \"$2\" \"${@: -2}\"".to_owned()),
             ("df", "echo Avail; echo \"${FAKE_FREE:-9999999}\"".to_owned()),
@@ -177,15 +182,20 @@ fn ac_p2_t54_restore_checks_then_swaps_and_holds_replies() -> TestResult {
         |what: &str| said.calls.lines().position(|l| l.contains(what)).ok_or(format!("{what} : {}", said.calls));
     let steps = [
         "verify_chain",
+        "sql waqf_restauration UPDATE public.mailboxes SET send_mode = 'parallel'",
         "compose stop app",
-        "backup.sh --before-migration",
+        "backup.sh --before-restore",
         "ALTER DATABASE waqf RENAME TO waqf_avant",
         "compose run --rm migrate",
-        "mailbox-send-mode --address a@example.org parallel --force",
         "compose up --detach --wait --force-recreate app",
     ];
     let places = steps.iter().map(|s| order(s)).collect::<Result<Vec<_>, _>>()?;
     assert!(places.is_sorted(), "{}", said.calls);
+    // Aucune boîte en envoi : rien à rallumer, donc pas d'alerte sans fin.
+    let quiet = Server::new("muet")?;
+    let said = quiet.run(&[NIGHT], &format!("{DOMAIN}\n"), &[("FAKE_LIVE", "")])?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    assert!(!quiet.root().join("state/send-held").exists());
     Ok(())
 }
 
@@ -219,16 +229,17 @@ fn ac_p2_t54_restore_failure_brings_the_service_back() -> TestResult {
     for (what, env) in [
         ("sauvegarde", ("FAKE_BACKUP", "1")),
         ("migration", ("FAKE_FAIL", "run --rm migrate")),
-        ("envoi", ("FAKE_FAIL", "mailbox-send-mode")),
         ("redémarrage", ("FAKE_BROKEN", NIGHT)),
     ] {
         let server = Server::new(what)?;
+        // Reste d'une restauration précédente, pas encore rallumée.
+        fs::write(server.root().join("state/send-held"), "b@example.org\n")?;
         let said = server.run(&[NIGHT], &format!("{DOMAIN}\n"), &[env])?;
         assert!(said.code == Some(1) && said.text.contains("restauration annulée"), "{what} : {}", said.text);
         assert!(!said.text.contains("RESTAURÉ"), "{what} : {}", said.text);
         assert_eq!(server.bases()?, "waqf service\n", "{what}");
         assert!(said.calls.trim_end().ends_with("wget -q -T 2 -O- http://app:8080/readyz"), "{what} : {}", said.calls);
-        assert!(!server.root().join("state/send-held").exists(), "{what}");
+        assert_eq!(server.read("state/send-held")?, "b@example.org\n", "{what}");
     }
     Ok(())
 }
@@ -245,6 +256,14 @@ fn ac_p2_t54_restore_from_another_server() -> TestResult {
     let failed = server.run(&args, &yes, &[("FAKE_BROKEN", "ailleurs")])?;
     assert_eq!(failed.code, Some(1), "{}", failed.text);
     assert_eq!(server.read("secrets/reply_key")?, "neuve");
+
+    // Passage coupé net : le secret d'ici attend dans `.avant`, et un fichier n'est écrit qu'à moitié.
+    fs::rename(server.root().join("secrets/reply_key"), server.root().join("secrets/reply_key.avant"))?;
+    fs::write(server.root().join("secrets/reply_key"), "ancienne")?;
+    fs::write(server.root().join("blobs/sha256/ab/cd/abcd"), "ema")?;
+    let failed = server.run(&args, &yes, &[("FAKE_BROKEN", "ailleurs")])?;
+    assert_eq!(failed.code, Some(1), "{}", failed.text);
+    assert_eq!(server.read("secrets/reply_key")?, "neuve", "jamais remplacé par celui de la copie");
 
     let said = server.run(&args, &yes, &[])?;
     assert_eq!(said.code, Some(0), "{}", said.text);
