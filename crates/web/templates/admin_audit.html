@@ -27,6 +27,9 @@
 </select>
 <button>{{ tr.msg("audit-filter") }}</button>
 </form>
+{%- if exports %}
+<p><a href="/admin/audit/export">{{ tr.msg("audit-export-title") }}</a></p>
+{%- endif %}
 {%- if lines.is_empty() %}
 <p>{{ tr.msg("audit-empty") }}</p>
 {%- else %}

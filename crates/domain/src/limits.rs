@@ -544,6 +544,11 @@ pub const AUDIT_EXPORT_PAGE_ROWS: usize = 1_000;
 pub const AUDIT_PAGE_MAX: u16 = 50;
 /// Comptes proposés par le filtre « acteur » du journal (P2-T24).
 pub const AUDIT_ACTORS_MAX: u16 = 200;
+/// Exports du journal par compte et par fenêtre (P2-T24) : au-delà, refus sans lecture ni ligne d'audit. Un à la fois pour
+/// tout le service : chacun tient un fichier entier en mémoire jusqu'à la fin de son envoi.
+pub const AUDIT_EXPORT_MAX_PER_WINDOW: u32 = 10;
+pub const AUDIT_EXPORT_WINDOW: Duration = Duration::from_hours(1);
+pub const AUDIT_EXPORTS_AT_ONCE: usize = 1;
 /// Fichier d'un secret lu au démarrage (`$CREDENTIALS_DIRECTORY/<nom>`).
 pub const SECRET_FILE_MAX_BYTES: usize = 4 * KIB;
 

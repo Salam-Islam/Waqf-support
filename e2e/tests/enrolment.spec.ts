@@ -4163,7 +4163,7 @@ test("ac_p1_t22_other_pages_share_the_navigation_e2e", async ({ browser }, info)
   const person = `WS-${sql(`WITH c AS (INSERT INTO contacts (unverified_email) VALUES ('amina-t22@example.net') RETURNING id)
     INSERT INTO conversations (contact_id, channel, subject, status, status_since)
     SELECT id, 'email', 'Demande de T22', 'closed', now() FROM c RETURNING number`)}`;
-  const pages = [`/c/${person}/export`, "/search?period=all", "/admin/team", `/admin/team/${member}`, "/admin/team/invite", "/admin/tags", "/admin/catalogue", "/admin/audit", "/admin/gaps", "/admin/emails",
+  const pages = [`/c/${person}/export`, "/search?period=all", "/admin/team", `/admin/team/${member}`, "/admin/team/invite", "/admin/tags", "/admin/catalogue", "/admin/audit", "/admin/audit/export", "/admin/gaps", "/admin/emails",
     "/admin/routing", "/admin/routing/rules/new", "/passkeys", "/passkeys/new", "/recovery-codes"];
   for (const [language, colorScheme, width, height] of [
     ["fr", "light", 1440, 900], ["ar", "dark", 1280, 529], ["fr", "dark", 390, 844], ["ar", "light", 390, 844],
@@ -7584,6 +7584,64 @@ test("ac_p2_t13_full_copy_screen_e2e", async ({ browser }, info) => {
   await page.getByRole("button", { name: "Supprimer la copie" }).click();
   await expect(page.getByText("La copie est supprimée.")).toBeVisible();
   await expect.poll(() => fs.existsSync(folder), { timeout: 70_000 }).toBe(false);
+  expect(problems).toEqual([]);
+});
+
+test("ac_p2_t24_audit_export_screen_e2e", async ({ browser }, info) => {
+  // P2-T24 (F-ADMIN-2, D21) : du journal à la page d'export, la vraie clé, le fichier signé remis au navigateur, puis la suite
+  // proposée. Français et arabe, clair et sombre, large et téléphone, axe sans violation. Données inventées.
+  const words = {
+    fr: { link: "Exporter le journal d'audit", start: "Télécharger le fichier" },
+    ar: { link: "تصدير سجل التدقيق", start: "تنزيل الملف" },
+  } as const;
+  const tags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
+  for (const [language, colorScheme, width] of [["fr", "light", 1440], ["ar", "dark", 1440], ["fr", "dark", 390], ["ar", "light", 390]] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    const w = words[language];
+    await tab.goto("/admin/audit");
+    await tab.getByRole("link", { name: w.link }).click();
+    await expect(tab.getByRole("heading", { level: 1, name: w.link })).toBeVisible();
+    await expect(tab.locator("#export-audit button")).toBeHidden();
+    // Ce que la clé découvre, montré sans elle pour le regarder dans chaque rendu.
+    await tab.locator("#export-audit").evaluate((form: HTMLElement) => (form.hidden = false));
+    await expect(tab.getByRole("button", { name: w.start })).toBeVisible();
+    const name = `p2-t24-${language}-${colorScheme}-${width}`;
+    expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} : rien ne déborde`).toBe(true);
+    const results = await new AxeBuilder({ page: tab }).withTags(tags).analyze();
+    expect(results.violations.map((v) => `${name} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+    await tab.screenshot({ path: info.outputPath(`${name}.png`), fullPage: true });
+    await context.close();
+  }
+  sql("UPDATE agent_passkeys SET passkey_json = jsonb_set(passkey_json, '{cred,counter}', '0')");
+  problems.length = 0;
+  await page.goto("/admin/audit/export");
+  const take = async () => {
+    await page.locator("#reauth button").focus();
+    await page.keyboard.press("Enter");
+    const button = page.locator("#export-audit button");
+    await expect(button).toBeVisible();
+    await expect(page.locator("#export-audit :focus")).toHaveCount(1);
+    const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Enter")]);
+    const file = info.outputPath(download.suggestedFilename());
+    await download.saveAs(file);
+    await expect(page.locator("#enrol-status")).toHaveText("Le fichier est téléchargé. Il va jusqu'à la fin du journal.");
+    await expect(button).toBeHidden();
+    return { name: download.suggestedFilename(), lines: fs.readFileSync(file, "utf8").trimEnd().split("\n").map((l) => JSON.parse(l)) };
+  };
+  const first = await take();
+  const last = Number(/^journal-audit-0-(\d+)\.jsonl$/.exec(first.name)?.[1]);
+  expect(first.lines[0]).toMatchObject({ format: "audit-export-v1", after_seq: 0 });
+  expect(first.lines.at(-2)).toMatchObject({ end: true, complete: true });
+  expect(first.lines.at(-1).signature).toMatch(/^hmac-sha256:[0-9a-f]{64}$/);
+  // La suite du dernier fichier : la ligne du premier export en fait partie.
+  sql("UPDATE agent_passkeys SET passkey_json = jsonb_set(passkey_json, '{cred,counter}', '0')");
+  await page.getByRole("link", { name: "Faire un autre export" }).click();
+  await expect(page.locator("#export-audit")).toBeHidden();
+  await page.locator(`#export-audit input[value="${last}"]`).evaluate((input: HTMLInputElement) => (input.checked = true));
+  const second = await take();
+  expect(second.name).toMatch(new RegExp(`^journal-audit-${last}-\\d+\\.jsonl$`));
+  expect(second.lines[1]).toMatchObject({ prev_hash: first.lines.at(-3).hash });
+  expect(second.lines.some((l) => l.action === "audit.exported")).toBe(true);
   expect(problems).toEqual([]);
 });
 

@@ -73,6 +73,8 @@ fn ac_p0_t2_limits_match_docs() {
     assert_eq!(limits::AUDIT_EXPORT_MAX_ROWS, 100_000);
     assert_eq!(limits::AUDIT_EXPORT_MAX_BYTES, 32 * 1024 * 1024);
     assert_eq!(limits::AUDIT_EXPORT_PAGE_ROWS, 1_000);
+    assert_eq!((limits::AUDIT_EXPORT_MAX_PER_WINDOW, limits::AUDIT_EXPORT_WINDOW.as_secs()), (10, 3600)); // PLAN P2-T24
+    assert_eq!(limits::AUDIT_EXPORTS_AT_ONCE, 1);
     assert_eq!(limits::SECRET_FILE_MAX_BYTES, 4 * limits::KIB);
     assert_eq!(limits::INVITATION_VALIDITY.as_secs(), 48 * 3600);
     assert_eq!(limits::DB_ACQUIRE_TIMEOUT.as_secs(), 2); // /readyz répond vite quand la base ne répond pas

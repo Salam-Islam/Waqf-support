@@ -1316,7 +1316,7 @@ Si le renommage final échoue, la ligne d'audit reste sans dossier. Format `full
 - `manifest.json` : `format`, `exported_at_unix_micros`, `schema_version` (dernière migration), `tables` (`table`, `rows`, `sha256` du fichier),
   `left_out` (`table`, `reason`), `files` (`present`, `missing`) et `audit` (nombre de lignes, `null` sans journal joint) ;
 - `audit-000001.jsonl`, `audit-000002.jsonl`… : le journal d'audit entier, dans son format signé (« audit_log »), lu en `app_ro` ; chaque fichier part de la dernière
-  empreinte du précédent. Clé de signature : dérivée de `ip_hash_key` (contexte `waqf:audit-export:v1`), donc vérifiable seulement par qui tient ce secret. Sans le secret
+  empreinte du précédent. Clé de signature : dérivée de `ip_hash_key` (contexte `waqf:audit-export:v1`), donc vérifiable seulement par qui tient ce secret. La même clé signe l'export du journal à la demande (P2-T24). Sans le secret
   `db_ro_password`, la copie se fait sans ces fichiers, et l'écran le dit. L'import ne les lit pas : le nouveau serveur commence son propre journal.
 
 Toute table du schéma `public` (sauf `_sqlx_migrations`, tenue par sqlx) est dans `TABLES` ou dans `LEFT_OUT` avec sa raison : secrets (sessions, codes de secours, invitations, liens de suivi), clés

@@ -328,6 +328,21 @@ pub struct CanReadAudit {
     _p: Private,
 }
 
+/// D21 : exporter le journal d'audit (P2-T24). Geste « clé » : `store::audit_export` exige en plus une ré-authentification
+/// faite pour lui.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanExportAudit {
+    agent: AgentId,
+    _p: Private,
+}
+
+impl CanExportAudit {
+    #[must_use]
+    pub fn agent(&self) -> AgentId {
+        self.agent
+    }
+}
+
 /// D15 : voir les chiffres de l'équipe (P2-T6b), sans ceux de chaque agent.
 #[derive(Debug, PartialEq, Eq)]
 pub struct CanSeeReports {
@@ -753,6 +768,11 @@ pub fn can_erase_person(p: &Principal) -> Result<CanErasePerson, Denied> {
 /// D21 : propriétaire seulement.
 pub fn can_export_everything(p: &Principal) -> Result<CanExportEverything, Denied> {
     allow(p, Right::DataExport).map(|()| CanExportEverything { agent: p.agent, _p: Private })
+}
+
+/// D21, comme la copie de toutes les données.
+pub fn can_export_audit(p: &Principal) -> Result<CanExportAudit, Denied> {
+    allow(p, Right::DataExport).map(|()| CanExportAudit { agent: p.agent, _p: Private })
 }
 
 /// D3, comme l'effacement.
