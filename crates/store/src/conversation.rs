@@ -193,7 +193,10 @@ pub fn event_record(event: &Event) -> (&'static str, Value) {
             ("Assigned", json!({ "agent_id": agent.to_string(), "rule_id": rule.as_uuid().to_string() }))
         }
         Event::Unassigned { agent } => ("Unassigned", json!({ "agent_id": agent.to_string() })),
-        Event::PriorityChanged { to } => ("PriorityChanged", json!({ "priority": to.as_str() })),
+        Event::PriorityChanged { to, rule: None } => ("PriorityChanged", json!({ "priority": to.as_str() })),
+        Event::PriorityChanged { to, rule: Some(rule) } => {
+            ("PriorityChanged", json!({ "priority": to.as_str(), "rule_id": rule.as_uuid().to_string() }))
+        }
         Event::LanguageChanged { to } => ("LanguageChanged", json!({ "language": to.as_str() })),
         Event::LinkedToBulletin { bulletin } => {
             ("LinkedToBulletin", json!({ "bulletin_id": bulletin.map(|b| b.as_uuid().to_string()) }))

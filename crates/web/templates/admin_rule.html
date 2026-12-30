@@ -1,9 +1,9 @@
 {% extends "page.html" %}
 {% block title %}{% if id.is_empty() %}{{ tr.msg("routing-rule-new") }}{% else %}{{ tr.msg("routing-rule-edit") }}{% endif %} · {% endblock %}
-{% macro choices(name, label, list) %}
+{% macro choices(name, label, none, list) %}
 <label>{{ tr.msg(label) }}
 <select name="{{ name }}">
-<option value="">{{ tr.msg("routing-filter-any") }}</option>
+<option value="">{{ tr.msg(none) }}</option>
 {%- for (value, text, chosen) in list %}
 <option value="{{ value }}"{% if chosen %} selected{% endif %}>{{ text }}</option>
 {%- endfor %}
@@ -26,10 +26,18 @@
 <fieldset>
 <legend>{{ tr.msg("routing-rule-when") }}</legend>
 <p class="hint">{{ tr.msg("routing-rule-when-help") }}</p>
-{% call choices("language", "routing-filter-language", languages) %}{% endcall %}
-{% call choices("channel", "routing-filter-channel", channels) %}{% endcall %}
-{% call choices("tag", "routing-filter-tag", tags) %}{% endcall %}
+{% call choices("language", "routing-filter-language", "routing-filter-any", languages) %}{% endcall %}
+{% call choices("channel", "routing-filter-channel", "routing-filter-any", channels) %}{% endcall %}
+{%- if !products.is_empty() %}
+{% call choices("product", "details-product", "routing-filter-any", products) %}{% endcall %}
+{%- endif %}
+{% call choices("tag", "routing-filter-tag", "routing-filter-any", tags) %}{% endcall %}
 <p class="hint">{{ tr.msg("routing-tag-help") }}</p>
+</fieldset>
+<fieldset>
+<legend>{{ tr.msg("triage-priority") }}</legend>
+<p class="hint">{{ tr.msg("routing-rule-priority-help") }}</p>
+{% call choices("priority", "triage-priority", "routing-rule-priority-keep", priorities) %}{% endcall %}
 </fieldset>
 <fieldset>
 <legend>{{ tr.msg("routing-rule-to") }}</legend>

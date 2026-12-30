@@ -63,6 +63,9 @@
 <p>{% if r.filters.is_empty() %}{{ tr.msg("routing-filter-none") }}{% endif %}
 {%- for (key, value) in r.filters %}{% if !loop.first %} · {% endif %}{{ tr.msg(key) }}{{ tr.msg("routing-colon") }}<bdi>{{ value }}</bdi>{% endfor %}</p>
 <ul>
+{%- if let Some(key) = r.priority %}
+<li>{{ tr.msg("triage-priority") }}{{ tr.msg("routing-colon") }}<bdi>{{ tr.msg(key) }}</bdi></li>
+{%- endif %}
 {%- for (name, percent) in r.shares %}
 <li>{% if let Some(name) = name %}<bdi>{{ name }}</bdi>{% else %}{{ tr.msg("routing-share-gone") }}{% endif %}{{ tr.msg("routing-colon") }}<bdi dir="ltr">{{ percent }} %</bdi></li>
 {%- endfor %}
@@ -86,11 +89,17 @@
 <form class="response-form" method="get" action="/admin/routing#essai">
 {% call choices("channel", "routing-filter-channel", "", trial.channels, true) %}{% endcall %}
 {% call choices("language", "routing-filter-language", "routing-trial-unknown", trial.languages, false) %}{% endcall %}
+{%- if !trial.products.is_empty() %}
+{% call choices("product", "details-product", "details-unspecified", trial.products, false) %}{% endcall %}
+{%- endif %}
 {% call choices("tag", "routing-filter-tag", "routing-trial-no-tag", trial.tags, false) %}{% endcall %}
 <p><button class="button-neutral">{{ tr.msg("routing-trial-run") }}</button></p>
 </form>
 {%- if let Some((key, name)) = trial.answer %}
 <p role="status">{{ tr.msg(key) }}{% if let Some(name) = name %}{{ tr.msg("routing-colon") }}<strong><bdi>{{ name }}</bdi></strong>{% endif %}</p>
+{%- endif %}
+{%- if let Some((key, name)) = trial.priority %}
+<p role="status">{{ tr.msg("triage-priority") }}{{ tr.msg("routing-colon") }}<bdi>{{ tr.msg(key) }}</bdi> · <strong><bdi>{{ name }}</bdi></strong></p>
 {%- endif %}
 <h2 id="equipes">{{ tr.msg("routing-teams") }}</h2>
 <p class="hint">{{ tr.msg("routing-teams-help") }}</p>

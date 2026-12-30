@@ -7326,6 +7326,48 @@ test("ac_p1_t13f_rules_screen_with_keyboard_and_arabic", async ({ browser }, inf
   sql("DELETE FROM routing_rules");
 });
 
+test("ac_p2_t23_priority_rule_with_keyboard_and_arabic", async ({ browser }, info) => {
+  // P2-T23 : une règle qui fixe seulement la priorité, au clavier : refusée si elle ne fait rien, puis enregistrée et essayée.
+  const words = {
+    fr: { save: "Enregistrer", trial: "Essayer", nothing: "Cette règle ne ferait rien", high: "Priorité : haute" },
+    ar: { save: "حفظ", trial: "تجربة", nothing: "هذه القاعدة لا تفعل شيئًا", high: "الأولوية: عالية" },
+  } as const;
+  for (const [language, colorScheme, width] of [["fr", "light", 1280], ["ar", "dark", 390]] as const) {
+    sql("DELETE FROM routing_rules");
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    const w = words[language];
+    const errors: string[] = [];
+    tab.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) errors.push(msg.text()); });
+    const main = tab.locator("#main");
+    const save = async () => {
+      await main.getByRole("button", { name: w.save, exact: true }).focus();
+      await tab.keyboard.press("Enter");
+    };
+    await tab.goto("/admin/routing/rules/new");
+    await tab.locator('input[name="name"]').fill("Formulaire");
+    await tab.locator('select[name="channel"]').selectOption("widget");
+    await save();
+    await expect(main.getByRole("alert")).toContainText(w.nothing);
+    await expect(tab.locator('select[name="channel"]')).toHaveValue("widget");
+    await tab.locator('select[name="priority"]').selectOption("high");
+    await tab.screenshot({ path: info.outputPath(`p2-t23-${language}-regle.png`), fullPage: true });
+    await save();
+    await expect(tab).toHaveURL(/\/admin\/routing\?saved=1$/);
+    await expect(tab.locator(".regles li li")).toHaveText([w.high]);
+    await tab.locator('select[name="channel"]').selectOption("widget");
+    await tab.getByRole("button", { name: w.trial, exact: true }).focus();
+    await tab.keyboard.press("Enter");
+    await expect(main.getByRole("status").last()).toHaveText(`${w.high} · Formulaire`);
+    expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "rien ne déborde").toBe(true);
+    const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations.map((v) => `${language} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+    await tab.screenshot({ path: info.outputPath(`p2-t23-${language}.png`), fullPage: true });
+    expect(errors.filter((text) => !/422 \(Unprocessable/.test(text))).toEqual([]);
+    await context.close();
+  }
+  sql("DELETE FROM routing_rules");
+});
+
 test("ac_p2_t8b_export_screen_e2e", async ({ browser }, info) => {
   // P2-T8b6 (F-CONTACT-5) : du panneau d'une demande à la page d'export, puis le fichier avec la clé. Français et arabe,
   // clair et sombre, large et téléphone, axe sans violation. Données inventées.

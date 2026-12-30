@@ -871,7 +871,9 @@ CREATE TABLE routing_rules (
   language  text,                                    -- filtres : NULL ne filtre pas
   channel   conv_channel,
   tag_id    uuid REFERENCES tags(id),                -- compte seulement si posée par le système (bot, IA)
-  version   bigint NOT NULL DEFAULT 1                -- migration 0125 (P1-T13f)
+  version   bigint NOT NULL DEFAULT 1,               -- migration 0125 (P1-T13f)
+  priority  conv_priority,                           -- fixée à l'arrivée (0186, P2-T23, F-CONV-3) ; NULL : n'y touche pas
+  product_id uuid REFERENCES catalogue_items(id)     -- filtre (0186) ; [APP] un produit en service
 );
 CREATE TABLE routing_shares (
   id        uuid PRIMARY KEY DEFAULT uuidv7(),

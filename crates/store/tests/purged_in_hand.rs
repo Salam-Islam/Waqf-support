@@ -50,6 +50,7 @@ fn caps() -> ReceptionCaps {
         status: reception_capability(),
         language: reception_capability(),
         routing: reception_capability(),
+        priority: reception_capability(),
     }
 }
 

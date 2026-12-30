@@ -650,7 +650,8 @@ async fn ac_p1_t13f_rule_change_needs_right_and_audited() -> R<()> {
     let wrong = "Choisissez au moins une destination";
     let refusals = [
         (RULES, format!("name=+&to=a:{agent}&percent=5"), StatusCode::UNPROCESSABLE_ENTITY, "Il faut un nom"),
-        (RULES, "name=Saisie".to_owned(), StatusCode::UNPROCESSABLE_ENTITY, wrong),
+        (RULES, "name=Saisie".to_owned(), StatusCode::UNPROCESSABLE_ENTITY, "Cette règle ne ferait rien"),
+        (RULES, format!("name=Saisie&priority=high&to=a:{agent}&percent=0"), StatusCode::UNPROCESSABLE_ENTITY, wrong),
         (RULES, format!("name=Saisie&to=a:{agent}&percent=101"), StatusCode::UNPROCESSABLE_ENTITY, wrong),
         (RULES, format!("name=Saisie&to=a:{agent}&percent=abc"), StatusCode::UNPROCESSABLE_ENTITY, wrong),
         (
@@ -671,7 +672,7 @@ async fn ac_p1_t13f_rule_change_needs_right_and_audited() -> R<()> {
         assert!(html.contains(text), "{body} : {html}");
         assert_eq!(html.contains(r#"value="Saisie""#), body.contains("Saisie"), "{body} : {html}");
     }
-    for body in ["language=xx", "channel=xx", "tag=xx"] {
+    for body in ["language=xx", "channel=xx", "tag=xx", "product=xx", "priority=xx"] {
         assert_eq!(post(&app, RULES, &boss, body, false).await?.0, StatusCode::BAD_REQUEST, "{body}");
     }
     assert_eq!(post(&app, &format!("{one}/zz"), &boss, "version=1", false).await?.0, StatusCode::NOT_FOUND);
@@ -825,6 +826,73 @@ async fn ac_p1_t13f_rule_is_shown_as_saved() -> R<()> {
     assert_eq!(post(&app, ROUTING, &boss, "routing=off", false).await?.0, StatusCode::OK);
     let html = get(&app, &trial, &boss).await?.1;
     assert!(html.contains("La répartition est coupée") && !html.contains("<strong><bdi>Tele"), "{html}");
+    Ok(())
+}
+
+/// P2-T23 (F-CONV-3) : une règle fixe une priorité, avec ou sans destination, d'après le produit s'il y en a au catalogue ; la
+/// liste, le formulaire et l'essai le disent, même répartition coupée. Un produit retiré sort du formulaire, qui le dit.
+#[tokio::test]
+async fn ac_p2_t23_priority_rule_on_screen() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (agent, _) = account(&pool, "agent@example.org", "agent", Some(1)).await?;
+    let (_, boss) = account(&pool, "admin@example.org", "admin", Some(2)).await?;
+    let new = format!("{RULES}/new");
+    for page in [new.as_str(), "/admin/routing"] {
+        assert!(!get(&app, page, &boss).await?.1.contains(r#"name="product""#), "catalogue vide : {page}");
+    }
+    let items: Vec<String> = sqlx::query_scalar(
+        "INSERT INTO catalogue_items (kind, slug, label_fr, label_ar, label_en, position, retired)
+         VALUES ('product', 'ecran', 'Écran', 'x', 'x', 1, false), ('product', 'vieux', 'Ancien', 'x', 'x', 2, true),
+                ('theme', 'panne', 'Panne', 'x', 'x', 1, false) RETURNING id::text",
+    )
+    .fetch_all(&pool)
+    .await?;
+    let [screen, old, theme] = items.as_slice() else { return Err("trois entrées".into()) };
+    let page = get(&app, &new, &boss).await?.1;
+    assert!(page.contains(screen.as_str()) && !page.contains(old.as_str()) && !page.contains(theme.as_str()), "{page}");
+    for body in [
+        format!("name=Panne&product={screen}&priority=high&to=&percent="),
+        format!("name=Tout&priority=low&to=a:{agent}&percent=100"),
+    ] {
+        assert_eq!(post(&app, RULES, &boss, &body, false).await?.0, StatusCode::OK, "{body}");
+    }
+    let refused = post(&app, RULES, &boss, &format!("name=Autre&product={old}&priority=high"), false).await?;
+    assert_eq!(refused.0, StatusCode::CONFLICT);
+    assert!(refused.1.contains(r#"<option value="high" selected>haute</option>"#), "saisie gardée : {}", refused.1);
+
+    let list = get(&app, "/admin/routing", &boss).await?.1;
+    let list = list.split(r#"<ol class="regles">"#).nth(1).and_then(|l| l.split("</ol>").next()).ok_or("liste")?;
+    let (first, second) = list.split_once(r#"class="regle-gestes""#).ok_or("gestes")?;
+    for shown in ["Produit : <bdi>Écran</bdi>", "<li>Priorité : <bdi>haute</bdi></li>"] {
+        assert!(first.contains(shown), "{shown} : {first}");
+    }
+    assert!(!list.contains("À revoir") && !list.contains("Le reste : au hasard"), "{list}");
+    assert!(second.contains("<li>Priorité : <bdi>basse</bdi></li>") && second.contains("100 %"), "{second}");
+
+    let trial = async |query: &str| -> R<Vec<String>> {
+        let html = get(&app, &format!("/admin/routing?{query}"), &boss).await?.1;
+        let said = html.split(r#"<p role="status">"#).skip(1).filter_map(|t| t.split("</p>").next());
+        Ok(said.map(ToOwned::to_owned).collect())
+    };
+    let gives = "Règle qui décide : <strong><bdi>Tout</bdi></strong>".to_owned();
+    let high = "Priorité : <bdi>haute</bdi> · <strong><bdi>Panne</bdi></strong>".to_owned();
+    let low = "Priorité : <bdi>basse</bdi> · <strong><bdi>Tout</bdi></strong>".to_owned();
+    assert_eq!(trial(&format!("channel=email&product={screen}")).await?, [gives.clone(), high.clone()]);
+    assert_eq!(trial("channel=email").await?, [gives, low]);
+    assert_eq!(post(&app, ROUTING, &boss, "routing=off", false).await?.0, StatusCode::OK);
+    let off = trial(&format!("channel=email&product={screen}")).await?;
+    assert!(off.len() == 2 && off[0].contains("La répartition est coupée") && off[1] == high, "{off:?}");
+
+    let one = format!("{RULES}/{}", rule_id(&pool, "Panne").await?);
+    let lost = "n&#39;est donc plus dans ce formulaire";
+    let form = get(&app, &one, &boss).await?.1;
+    assert!(form.contains(&format!(r#"<option value="{screen}" selected>Écran</option>"#)), "{form}");
+    assert!(form.contains(r#"<option value="high" selected>"#) && !form.contains(lost), "{form}");
+    sqlx::query("UPDATE catalogue_items SET retired = true WHERE slug = 'ecran'").execute(&pool).await?;
+    assert!(get(&app, &one, &boss).await?.1.contains(lost));
+    let html = get(&app, "/admin/routing", &boss).await?.1;
+    assert_eq!(html.matches("À revoir").count(), 1, "{html}");
     Ok(())
 }
 

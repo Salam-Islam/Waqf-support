@@ -94,7 +94,7 @@ async fn ac_p2_t30_events_are_typed_ordered_and_named() -> R {
     event(&pool, &seed, 2, Event::Unassigned { agent }, "system").await?;
     event(&pool, &seed, 3, Event::Tagged { tag }, "agent").await?;
     event(&pool, &seed, 4, Event::Untagged { tag }, "agent").await?;
-    event(&pool, &seed, 5, Event::PriorityChanged { to: Priority::High }, "agent").await?;
+    event(&pool, &seed, 5, Event::PriorityChanged { to: Priority::High, rule: None }, "agent").await?;
     event(&pool, &seed, 6, Event::LanguageChanged { to: domain::Locale::parse("ar")? }, "bot").await?;
     status(&pool, &seed, 7, ConversationStatus::Snoozed { until }).await?;
     status(&pool, &seed, 8, ConversationStatus::Open).await?;
@@ -115,7 +115,7 @@ async fn ac_p2_t30_events_are_typed_ordered_and_named() -> R {
             Change::Unassigned(name()),
             Change::Tagged(tag),
             Change::Untagged(tag),
-            Change::Priority(Priority::High),
+            Change::Priority(Priority::High, None),
             Change::Language("ar".to_owned()),
             Change::Snoozed("2026-12-02 00:00".to_owned()),
             Change::Woken,
@@ -172,7 +172,7 @@ async fn ac_p2_t30_events_bounded_keeping_the_most_recent() -> R {
     let seed = seed(&pool).await?;
     let max = i64::from(domain::limits::CONVERSATION_PAGE_MAX_EVENTS);
     for at in 1..=max + 3 {
-        event(&pool, &seed, at, Event::PriorityChanged { to: Priority::Low }, "agent").await?;
+        event(&pool, &seed, at, Event::PriorityChanged { to: Priority::Low, rule: None }, "agent").await?;
     }
     let events = page(&pool, &seed, None).await?.events;
     assert_eq!(i64::try_from(events.len())?, max);
@@ -192,7 +192,7 @@ async fn ac_p2_t30_events_follow_the_message_pages_without_duplicate() -> R {
     }
     // Avant le premier message, entre les deux pages, à l'instant du premier message récent, après le dernier.
     for at in [50, 105, 110, 100 + shown * 10 + 5] {
-        event(&pool, &seed, at, Event::PriorityChanged { to: Priority::Low }, "agent").await?;
+        event(&pool, &seed, at, Event::PriorityChanged { to: Priority::Low, rule: None }, "agent").await?;
     }
     let at = |page: &ConversationPage| -> Vec<i64> { page.events.iter().map(|e| e.at_us / 1_000_000 - T0).collect() };
     let latest = page(&pool, &seed, None).await?;

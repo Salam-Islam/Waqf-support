@@ -303,5 +303,11 @@ async fn ac_p1_t13e_thread_says_which_rule_or_chance_gave_the_request() -> R {
     assert!(fr.contains("<bdi>Automatique</bdi> · Assignée au hasard à <bdi>Aïcha</bdi></p>"), "{fr}");
     let by_rule = "Assignée par une règle à <bdi>Aïcha</bdi> · <bdi>&#60;i&#62;Arabe&#60;/i&#62;</bdi></p>";
     assert!(fr.contains(by_rule), "{fr}");
+    // P2-T23 : de même pour la priorité ; changée par un agent, aucune règle n'est nommée.
+    page.event(50, "PriorityChanged", &format!(r#"{{"priority":"urgent","rule_id":"{rule}"}}"#)).await?;
+    page.priority(40).await?;
+    let fr = page.thread(&page.cookie, "fr").await?;
+    let by_rule = "Priorité fixée par une règle : <bdi>urgente</bdi> · <bdi>&#60;i&#62;Arabe&#60;/i&#62;</bdi></p>";
+    assert!(fr.contains(by_rule) && fr.contains("Priorité : <bdi>haute</bdi></p>"), "{fr}");
     Ok(())
 }

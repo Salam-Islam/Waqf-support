@@ -292,6 +292,7 @@ message ; celle de la demande est fixée une fois, par le premier message conclu
 (`SetLanguageFromEmail`, événement `LanguageChanged` au nom du système) ; une langue déjà connue, ou corrigée par un agent, ne change plus.
 Une demande ouverte par un email d'une personne (ou par le formulaire) est ensuite donnée, dans la même transaction, à un agent présent, choisi par la première règle qui convient (P1-T13e), sinon au hasard
 (`store::routing::give`, commande `Route`, événement `Assigned` au nom du système, P1-T13d) ; personne de présent ou répartition coupée : elle reste sans assigné.
+Juste avant, la première règle qui convient et dit une priorité la fixe, même répartition coupée (`store::routing::prioritize`, P2-T23), sauf si le bot l'a déjà dite.
 Un avis de non-remise qui cite exactement une de nos réponses entre dans sa demande ; s'il annonce un échec définitif, la même transaction
 met la réponse en échec et rouvre la demande (`PublicReplyFailed`, P2-T4c2, EMAIL §4.4). L'avis d'un accusé de réception entre de même dans
 sa demande, sans la rouvrir (P1-T16c, EMAIL §4.2).
@@ -842,6 +843,7 @@ erDiagram
   agents ||--o{ drafts : "écrit"
   routing_rules ||--o{ routing_shares : "parts"
   tags ||--o{ routing_rules : "filtre"
+  catalogue_items ||--o{ routing_rules : "filtre"
   agents ||--o{ routing_shares : "destination"
   teams ||--o{ routing_shares : "destination"
   conversations ||--o{ drafts : "brouillon"
@@ -968,6 +970,8 @@ erDiagram
     text language
     conv_channel channel
     uuid tag_id FK
+    conv_priority priority
+    uuid product_id FK
   }
   routing_shares {
     uuid id PK

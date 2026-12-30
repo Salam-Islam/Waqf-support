@@ -97,7 +97,7 @@ pub(crate) struct Line {
     actor_key: &'static str,
     pub key: &'static str,
     value: Value,
-    /// Règle de répartition qui a donné la demande.
+    /// Règle qui a donné la demande, ou fixé sa priorité.
     pub rule: Option<String>,
 }
 
@@ -120,7 +120,11 @@ impl Line {
             Change::Unassigned(name) => ("change-unassigned", Value::Name(neutralize_bidi(&name))),
             Change::Tagged(id) => ("change-tagged", tag(id)?),
             Change::Untagged(id) => ("change-untagged", tag(id)?),
-            Change::Priority(priority) => ("change-priority", Value::Key(priority_key(priority.as_str())?)),
+            Change::Priority(priority, by) => {
+                rule = by.map(|name| neutralize_bidi(&name));
+                let key = if rule.is_some() { "change-priority-rule" } else { "change-priority" };
+                (key, Value::Key(priority_key(priority.as_str())?))
+            }
             Change::Language(code) => {
                 let name = known_language(&code).map_or(code.as_str(), |(_, name)| name);
                 ("change-language", Value::Name(name.to_owned()))

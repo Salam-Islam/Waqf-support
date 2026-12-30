@@ -155,10 +155,11 @@ pub enum Command {
         cap: CanIngest,
         tag: TagId,
     },
-    /// Priorité d'un bloc « Classer » du bot, de même.
-    SetPriorityByBot {
+    /// Priorité posée à l'arrivée, au nom du système : par un bloc « Classer » du bot (`None`), ou par une règle (P2-T23).
+    SetPriorityBySystem {
         cap: CanIngest,
         priority: Priority,
+        rule: Option<RuleId>,
     },
     /// Corrige la langue de la demande (P1-T13c3) ; refusée sans effet si elle est déjà celle-là.
     SetLanguage {
@@ -283,8 +284,10 @@ pub enum Event {
     Untagged {
         tag: TagId,
     },
+    /// `rule` : la règle qui a posé la priorité ; `None` pour le bot ou le geste d'un agent.
     PriorityChanged {
         to: Priority,
+        rule: Option<RuleId>,
     },
     LanguageChanged {
         to: Locale,
@@ -351,7 +354,7 @@ fn command_actor(command: &Command) -> Actor {
         | Command::SetLanguageFromEmail { .. }
         | Command::Route { .. }
         | Command::TagByBot { .. }
-        | Command::SetPriorityByBot { .. }
+        | Command::SetPriorityBySystem { .. }
         | Command::WakeSnoozed
         | Command::ReleaseAssignee
         | Command::AutoResolve { .. }
@@ -449,13 +452,14 @@ fn decide_opened(conversation: &Conversation, command: Command, now: Timestamp) 
         }
         Command::Untag { tag, .. } if !conversation.tags.contains(&Some(tag)) => return Err(DomainError::NoChange),
         Command::Untag { tag, .. } => return Ok(vec![Event::Untagged { tag }]),
-        Command::SetPriority { priority, .. } | Command::SetPriorityByBot { priority, .. }
+        Command::SetPriority { priority, .. } | Command::SetPriorityBySystem { priority, .. }
             if conversation.priority == priority =>
         {
             return Err(DomainError::NoChange);
         }
-        Command::SetPriority { priority, .. } | Command::SetPriorityByBot { priority, .. } => {
-            return Ok(vec![Event::PriorityChanged { to: priority }]);
+        Command::SetPriority { priority, .. } => return Ok(vec![Event::PriorityChanged { to: priority, rule: None }]),
+        Command::SetPriorityBySystem { priority, rule, .. } => {
+            return Ok(vec![Event::PriorityChanged { to: priority, rule }]);
         }
         Command::SetLanguage { language, .. } if conversation.language.as_ref() == Some(&language) => {
             return Err(DomainError::NoChange);
@@ -588,7 +592,7 @@ pub fn apply(state: &State, events: &[Event]) -> Result<State, DomainError> {
             | Event::PublicReplyFailed { .. } => {}
             Event::Assigned { agent, .. } => conversation.assignee = Some(*agent),
             Event::Unassigned { .. } => conversation.assignee = None,
-            Event::PriorityChanged { to } => conversation.priority = *to,
+            Event::PriorityChanged { to, .. } => conversation.priority = *to,
             Event::LanguageChanged { to } => conversation.language = Some(*to),
             Event::LinkedToBulletin { bulletin } => conversation.bulletin = *bulletin,
             Event::Classified { field: CatalogueField::Product, item } => conversation.product = *item,
