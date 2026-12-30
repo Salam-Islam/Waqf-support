@@ -1,11 +1,12 @@
 [Unit]
-Description=Contrôle de l'âge de la dernière sauvegarde de Waqf (36 h au plus)
+Description=Contrôle de l'âge de la dernière sauvegarde de Waqf et de sa copie hors du serveur (36 h au plus)
 
 [Service]
 Type=oneshot
 User=deploy
-Environment=WAQF_BACKUPS=/srv/waqf/backups
+Environment=WAQF_BACKUPS=/srv/waqf/backups WAQF_OFFSITE=/srv/waqf/offsite.env
 ExecStart=/srv/waqf/stack/backup.sh --check
+ExecStart=/srv/waqf/stack/offsite.sh --check
 NoNewPrivileges=true
 ProtectSystem=strict
 ReadWritePaths=/srv/waqf/backups
