@@ -25,10 +25,20 @@ fn script(path: &Path, body: &str) -> TestResult {
 }
 
 fn versions(numbers: &[&str]) -> String {
-    let entry = |n: &&str| {
-        format!("## {n} (1 janvier 2027)\n\n- **Ce qui change** : nouveautés de {n}.\u{1b}[2J\u{9b}2J\u{202e}\n\n")
+    listed(&numbers.iter().map(|n| (*n, PLAIN)).collect::<Vec<_>>())
+}
+
+/// Les trois lignes qu'une installation sans personne relit : rien à faire, retour possible, pas de faille.
+const PLAIN: &str = "- **À faire avant** : rien.\n- **Retour arrière** : possible.\n- **Sécurité** : non.";
+
+/// La liste, avec ces lignes pour chaque version.
+fn listed(entries: &[(&str, &str)]) -> String {
+    let entry = |(n, lines): &(&str, &str)| {
+        format!(
+            "## {n} (1 janvier 2027)\n\n- **Ce qui change** : nouveautés de {n}.\u{1b}[2J\u{9b}2J\u{202e}\n{lines}\n\n"
+        )
     };
-    format!("# Versions\n\nMode d'emploi.\n\n{}", numbers.iter().map(entry).collect::<String>())
+    format!("# Versions\n\nMode d'emploi.\n\n{}", entries.iter().map(entry).collect::<String>())
 }
 
 /// Ce que montre un passage.
@@ -63,7 +73,7 @@ impl Server {
         script(
             &this.0.join(&root).join("deploy/stack/release.sh"),
             &format!(
-                "echo \"release.sh $* $(basename \"$(cd \"$(dirname \"$0\")/../..\" && pwd)\")\" >> '{log}'; exit \"${{FAKE_RELEASE:-0}}\""
+                "echo \"release.sh $* $(basename \"$(cd \"$(dirname \"$0\")/../..\" && pwd)\")\" >> '{log}'; [ -n \"${{FAKE_REFUSED:-}}\" ] || mkdir -p \"$WAQF_PREFIX/srv/waqf/stack.avant-x$$\"; exit \"${{FAKE_RELEASE:-0}}\""
             ),
         )?;
         let tar = Command::new("tar")
@@ -71,6 +81,18 @@ impl Server {
             .current_dir(this.0.join("web"))
             .status()?;
         assert!(tar.success());
+        // L'application : un mot par question.
+        script(
+            &this.0.join("server/srv/waqf/stack/waqf-compose"),
+            &format!(
+                "echo \"compose $*\" >> '{log}'; case \"$*\" in
+                'run --rm --no-deps -T app update-due /etc/waqf/config.toml') echo \"${{FAKE_DUE-now}}\" ;;
+                *' update-seen '*' by-hand /etc/waqf/config.toml') echo \"${{FAKE_BY_HAND-wait}}\" ;;
+                *' update-seen none /etc/waqf/config.toml') echo wait ;;
+                *' update-seen '*' alone /etc/waqf/config.toml') echo \"${{FAKE_SEEN-install}}\" ;;
+                *) exit 9 ;; esac"
+            ),
+        )?;
         let state = this.0.join("server/srv/waqf/state");
         fs::write(this.0.join("server/srv/waqf/stack/waqf.env"), format!("WAQF_STATE={}\n", state.display()))?;
         fs::write(state.join("current-digest"), format!("{OLD}\n"))?;
@@ -80,7 +102,7 @@ impl Server {
         for (tool, body) in [
             ("runuser", "[ \"$1 $2 $3\" = '-u deploy --' ] || exit 9; shift 3; exec \"$@\"".to_owned()),
             ("docker", format!("case \"$*\" in *'image inspect'*@{OLD}) echo PATH=/bin; {env} ;; *'.Image}}}}') printf '[\"WAQF_VERSION=%s\"]' \"${{FAKE_BUILT:-{top}}}\" ;; *imagetools*:{COMMIT}*) [ -z \"${{FAKE_NO_ACCESS:-}}\" ] || exit 1; echo {DIGEST} ;; *) exit 9 ;; esac")),
-            ("cosign", "exit \"${FAKE_COSIGN:-0}\"".to_owned()),
+            ("cosign", "[ -z \"${FAKE_RACE:-}\" ] || echo autre > \"$WAQF_STATE/current-digest\"; exit \"${FAKE_COSIGN:-0}\"".to_owned()),
             (
                 "curl",
                 format!(
@@ -223,5 +245,153 @@ fn ac_p2_t52_update_stops_on_doubt() -> TestResult {
         assert!(said.text.contains(reason), "{name} : {}", said.text);
         assert!(!said.calls.contains("release.sh"), "{name} : {}", said.calls);
     }
+    Ok(())
+}
+
+/// Les questions posées à l'application, sans leur enrobage.
+fn asked(said: &Said) -> Vec<&str> {
+    said.calls
+        .lines()
+        .filter_map(|line| {
+            line.strip_prefix("compose run --rm --no-deps -T app ")?.strip_suffix(" /etc/waqf/config.toml")
+        })
+        .collect()
+}
+
+impl Server {
+    /// Récrit la liste de `main` et celle de l'archive.
+    fn list(&self, main: &str, inside: &str) -> TestResult {
+        fs::write(self.0.join("web/VERSIONS.md"), main)?;
+        let root = format!("Waqf-support-{COMMIT}");
+        fs::write(self.0.join("web").join(&root).join("docs/VERSIONS.md"), inside)?;
+        let tar =
+            Command::new("tar").args(["-czf", "archive.tar.gz", &root]).current_dir(self.0.join("web")).status()?;
+        assert!(tar.success());
+        Ok(())
+    }
+}
+
+/// P2-T52b : en automatique, l'application décide ; aucune question, et la même signature exigée.
+#[test]
+fn ac_p2_t52_auto_installs_only_when_told() -> TestResult {
+    let server = Server::new("auto", "0.9.0", &["0.10.0", "0.9.0"], "0.10.0")?;
+    let said = server.run(&["--auto"], "", &[])?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    assert_eq!(asked(&said), ["update-due", "update-seen 0.10.0 ordinary alone"]);
+    assert!(said.calls.find("cosign").ok_or("signature")? < said.calls.find("codeload").ok_or("archive")?);
+    assert!(said.calls.ends_with(&format!("release.sh {DIGEST} Waqf-support-{COMMIT}\n")), "{}", said.calls);
+    for (env, questions, code) in [
+        (("FAKE_DUE", "later"), &["update-due"][..], 0),
+        // Une réponse vide ou inconnue n'est jamais une permission.
+        (("FAKE_DUE", ""), &["update-due"], 1),
+        (("FAKE_SEEN", "wait"), &["update-due", "update-seen 0.10.0 ordinary alone"], 0),
+        (("FAKE_SEEN", ""), &["update-due", "update-seen 0.10.0 ordinary alone"], 0),
+    ] {
+        fs::remove_file(server.0.join("server/srv/waqf/state/update-tried"))
+            .or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })?;
+        let said = server.run(&["--auto"], "oui\n", &[env])?;
+        assert_eq!((said.code, asked(&said)), (Some(code), questions.to_vec()), "{env:?} : {}", said.text);
+        assert!(!said.calls.contains("release.sh") && !said.calls.contains("codeload"), "{env:?} : {}", said.calls);
+    }
+    let said = Server::new("auto-jour", "0.10.0", &["0.10.0"], "x")?.run(&["--auto"], "", &[])?;
+    assert_eq!((said.code, asked(&said)), (Some(0), vec!["update-due", "update-seen none"]), "{}", said.text);
+    Ok(())
+}
+
+/// Tout ce qui sépare les deux versions compte : une faille corrigée, un geste, un retour impossible, une ligne douteuse.
+#[test]
+fn ac_p2_t52_auto_reads_every_version_between() -> TestResult {
+    let server = Server::new("auto-lignes", "0.9.0", &["0.11.0"], "0.11.0")?;
+    for (between, expected) in [
+        (PLAIN.to_owned(), "ordinary alone"),
+        (PLAIN.replace("rien.", "Rien"), "ordinary alone"),
+        (PLAIN.replace("non.", "oui, une faille."), "security alone"),
+        (PLAIN.replace("rien.", "relancer setup-server.sh."), "ordinary by-hand"),
+        (PLAIN.replace("rien.", "rien, sauf un ancien serveur."), "ordinary by-hand"),
+        (PLAIN.replace("possible", "impossible").replace("non.", "oui."), "security by-hand"),
+        (PLAIN.replace("- **Sécurité** : non.", ""), "ordinary by-hand"),
+        (PLAIN.replace("non.", "peut-être."), "ordinary by-hand"),
+        (format!("{PLAIN}\n- **À faire avant** : une copie."), "ordinary by-hand"),
+        (PLAIN.replace("rien.", "rien.\n  sauf relancer setup-server.sh."), "ordinary by-hand"),
+        (format!("- **Ce qui change** : ceci,\n  et cela.\n{PLAIN}"), "ordinary alone"),
+        (String::new(), "ordinary by-hand"),
+    ] {
+        // La version en service demandait un geste : il est déjà fait.
+        let list = listed(&[("0.11.0", PLAIN), ("0.10.0", &between), ("0.9.0", "- **À faire avant** : tout.")]);
+        server.list(&list, &list)?;
+        let said = server.run(&["--auto"], "", &[("FAKE_SEEN", "wait")])?;
+        assert_eq!(said.code, Some(0), "{}", said.text);
+        assert_eq!(asked(&said), ["update-due", &format!("update-seen 0.11.0 {expected}")], "{between}");
+    }
+    Ok(())
+}
+
+/// La liste de `main` n'est pas signée : si l'archive signée dit autre chose, rien ne s'installe.
+#[test]
+fn ac_p2_t52_auto_trusts_only_the_signed_lines() -> TestResult {
+    let server = Server::new("auto-signe", "0.9.0", &["0.10.0"], "0.10.0")?;
+    for signed in [PLAIN.replace("rien.", "une copie."), PLAIN.replace("non.", "oui.")] {
+        server.list(&listed(&[("0.10.0", PLAIN)]), &listed(&[("0.10.0", &signed)]))?;
+        let said = server.run(&["--auto"], "", &[])?;
+        assert_eq!(said.code, Some(1), "{}", said.text);
+        assert!(said.text.contains("ne dit pas la même chose") && !said.calls.contains("release.sh"), "{}", said.text);
+    }
+    Ok(())
+}
+
+/// Un échec se dit aux propriétaires, et l'application n'est pas arrêtée chaque nuit pour la même version.
+#[test]
+fn ac_p2_t52_auto_failure_told_and_not_repeated() -> TestResult {
+    let (alone, by_hand) = ("update-seen 0.10.0 ordinary alone", "update-seen 0.10.0 ordinary by-hand");
+    // Avant release.sh : dit, puis essayé à nouveau le lendemain.
+    let server = Server::new("auto-echec", "0.9.0", &["0.10.0"], "0.10.0")?;
+    let said = server.run(&["--auto"], "", &[("FAKE_COSIGN", "1")])?;
+    assert_eq!((said.code, asked(&said)), (Some(1), vec!["update-due", alone, by_hand]), "{}", said.text);
+    let said = server.run(&["--auto"], "", &[("FAKE_RELEASE", "1")])?;
+    assert_eq!((said.code, asked(&said)), (Some(1), vec!["update-due", alone, by_hand]), "{}", said.text);
+    let said = server.run(&["--auto"], "", &[])?;
+    assert_eq!((said.code, asked(&said)), (Some(0), vec!["update-due", by_hand]), "{}", said.text);
+    assert!(!said.calls.contains("release.sh"), "{}", said.calls);
+    // Même si l'application le demande.
+    let said = server.run(&["--auto"], "", &[("FAKE_BY_HAND", "install")])?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    assert!(!said.calls.contains("codeload"), "{}", said.calls);
+    // À la main, la même version s'installe toujours.
+    assert_eq!(server.run(&[], "oui\n", &[])?.code, Some(0));
+    // Refusée par les contrôles de release.sh, sans rien toucher : essayée à nouveau.
+    let server = Server::new("auto-refus", "0.9.0", &["0.10.0"], "0.10.0")?;
+    let said = server.run(&["--auto"], "", &[("FAKE_RELEASE", "1"), ("FAKE_REFUSED", "1")])?;
+    assert_eq!((said.code, asked(&said)), (Some(1), vec!["update-due", alone, by_hand]), "{}", said.text);
+    let said = server.run(&["--auto"], "", &[])?;
+    assert_eq!((said.code, asked(&said)), (Some(0), vec!["update-due", alone]), "{}", said.text);
+    // Installée, puis retirée par un retour arrière : jamais remise seule. De même après une installation à la main.
+    assert_eq!(asked(&server.run(&["--auto"], "", &[])?), ["update-due", by_hand]);
+    let server = Server::new("auto-retour", "0.9.0", &["0.10.0"], "0.10.0")?;
+    assert_eq!(server.run(&[], "oui\n", &[])?.code, Some(0));
+    assert_eq!(asked(&server.run(&["--auto"], "", &[])?), ["update-due", by_hand]);
+    // Une livraison à la main finit pendant la vérification.
+    let server = Server::new("auto-course", "0.9.0", &["0.10.0"], "0.10.0")?;
+    let said = server.run(&["--auto"], "", &[("FAKE_RACE", "1")])?;
+    assert!(said.text.contains("vient d'être livrée") && !said.calls.contains("release.sh"), "{}", said.text);
+    // Livrée, un contrôle en échec : elle est en service, rien n'est dit « pas installé ».
+    let server = Server::new("auto-controle", "0.9.0", &["0.10.0"], "0.10.0")?;
+    let said = server.run(&["--auto"], "", &[("FAKE_RELEASE", "2")])?;
+    assert_eq!((said.code, asked(&said)), (Some(2), vec!["update-due", alone]), "{}", said.text);
+    Ok(())
+}
+
+/// La minuterie passe chaque heure, sur la copie de root posée par setup-server.sh.
+#[test]
+fn ac_p2_t52_timer_runs_the_root_copy() -> TestResult {
+    let read = |name: &str| fs::read_to_string(repo().join("deploy/stack").join(name));
+    let (service, timer, setup) = (read("waqf-update.service")?, read("waqf-update.timer")?, read("setup-server.sh")?);
+    for line in ["Type=oneshot", "ExecStart=/usr/local/sbin/waqf-update.sh --auto", "TimeoutStartSec=6h"] {
+        assert!(service.lines().any(|l| l == line), "{line}");
+    }
+    for line in ["OnCalendar=*-*-* *:25:00", "RandomizedDelaySec=30min", "FixedRandomDelay=true"] {
+        assert!(timer.lines().any(|l| l == line), "{line}");
+    }
+    assert!(setup.contains("install -m 755 -o root -g root \"$here/update.sh\" /usr/local/sbin/waqf-update.sh"));
+    assert!(setup.contains("systemctl enable --now waqf-update.timer"));
     Ok(())
 }

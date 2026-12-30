@@ -13,7 +13,7 @@
 #   6. utilisateur `deploy` (groupe docker, pas de sudo ; le groupe docker équivaut à root : clé SSH protégée comme celle de root) ;
 #   7. dossiers /srv/waqf/{state,secrets,backups,blobs}, les 7 secrets aléatoires (créés seulement s'ils manquent), le fichier vide du mot de passe de la boîte, le filtre de sortie du courrier (waqf-egress*), et la sauvegarde
 #      nocturne de la base (waqf-backup*.service et .timer, fournis à côté de ce script, T9c1), et sa copie hors du serveur
-#      (waqf-offsite*, avec `age` ; elle ne fait rien sans /srv/waqf/offsite.env, P2-T7b).
+#      (waqf-offsite*, avec `age` ; elle ne fait rien sans /srv/waqf/offsite.env, P2-T7b), et la minuterie des mises à jour (waqf-update*, P2-T52b).
 # Ce qu'il ne fait PAS : installer WireGuard (OPERATIONS §2 ; une fois en place, une relance le garde), jeton GHCR,
 # premier déploiement (first-deploy.sh).
 set -euo pipefail
@@ -180,6 +180,17 @@ if ((missing == 0)); then
 	systemctl enable --now waqf-backup.timer waqf-backup-check.timer waqf-restore-check.timer waqf-offsite.timer >/dev/null
 else
 	echo "unités waqf-backup* absentes à côté du script : sauvegarde non installée" >&2
+fi
+
+# Mises à jour au choix du propriétaire (P2-T52b) : script à root hors du dossier de la pile, comme le filtre de sortie. Tant que
+# le choix est « prévenir seulement » (départ), rien ne s'installe seul.
+if [[ -f $here/update.sh && -f $here/waqf-update.service && -f $here/waqf-update.timer ]]; then
+	install -m 755 -o root -g root "$here/update.sh" /usr/local/sbin/waqf-update.sh
+	install -m 644 -o root -g root "$here/waqf-update.service" "$here/waqf-update.timer" /etc/systemd/system/
+	systemctl daemon-reload
+	systemctl enable --now waqf-update.timer >/dev/null
+else
+	echo "update.sh ou waqf-update* absents à côté du script : mises à jour non surveillées" >&2
 fi
 
 echo
