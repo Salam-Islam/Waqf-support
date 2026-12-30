@@ -208,5 +208,7 @@ fn ac_p2_t39_chosen_wait_holds_additions_never_removals() -> TestResult {
     assert_eq!(start.ask(none, now)?, Schedule { current: base, next: Some((none, end)) });
     let longer = RoleRules { wait: KeyLockout::from_hours(6), ..base };
     assert_eq!(start.ask(longer, now)?, Schedule { current: longer, next: None });
+    assert!(base.loosened_by(swap) && base.loosened_by(none));
+    assert!(!base.loosened_by(base) && !base.loosened_by(fewer) && !base.loosened_by(longer));
     Ok(())
 }
