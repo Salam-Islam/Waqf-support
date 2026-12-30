@@ -18,6 +18,7 @@ use domain::decide::{Event, State, apply};
 use domain::proof_of_work::{ChallengeCrypto, Difficulty, ProofError, issue, verify};
 use domain::rights::Extras;
 use domain::role::Role;
+use domain::role_rights::RoleRights;
 use domain::{AgentId, ConversationId, EmailError, Locale, TagId, Timestamp, limits};
 use proptest::prelude::*;
 
@@ -479,8 +480,10 @@ fn ac_p3_t1d_rate_limits_match_spec() {
 #[test]
 fn ac_p5_t16_list_request_opens_like_the_form() {
     let agent = AgentId::parse("0190a8f0-0000-7000-8000-000000000001").unwrap();
-    let cap =
-        can_handle_lists(&Principal::new(agent, Role::Agent, Extras::EMPTY, AccountState::Active).unwrap()).unwrap();
+    let cap = can_handle_lists(
+        &Principal::new(agent, Role::Agent, (Extras::EMPTY, RoleRights::STARTING), AccountState::Active).unwrap(),
+    )
+    .unwrap();
     let locale = Locale::parse("ar").unwrap();
     let ask = |email: &str, texts: &[&str]| ListRequest::new(&cap, email, texts, locale);
     let request =

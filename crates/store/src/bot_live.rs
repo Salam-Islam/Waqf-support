@@ -26,8 +26,8 @@ use crate::audit;
 use crate::bot::{BotStoreError, Live, live, live_of};
 use crate::bot_key::{self, BotKey};
 use crate::bot_review::{ContentDigest, Rules, content_of, number_u64, record_digest};
-use crate::bot_rules;
 use crate::sessions::ReauthPurpose;
+use crate::{bot_rules, role_rights};
 
 /// Administrateurs actifs exigés pour relancer (V4).
 const ADMINS_TO_RESUME: usize = 2;
@@ -268,6 +268,7 @@ pub async fn check_instance(conn: &mut PgConnection, now: Timestamp) -> Result<I
     sqlx::query("UPDATE bot_live SET instance = $1 WHERE id = 1").bind(&current).execute(&mut *tx).await?;
     if found == Instance::Restored {
         bot_rules::forget_waiting(&mut tx).await?;
+        role_rights::forget_waiting(&mut tx).await?;
         let version = match state {
             Live::Running { version } | Live::Stopped { version: Some(version) } => Some(as_i64(version)?),
             Live::Stopped { version: None } => None,

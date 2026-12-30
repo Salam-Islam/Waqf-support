@@ -880,6 +880,17 @@ erDiagram
     text responses_source_lang
     text responses_unknown_lang
   }
+  role_rights {
+    boolean singleton PK
+    bigint version
+    text[] agent_rights
+    text[] admin_rights
+    int wait_hours
+    text[] next_agent_rights
+    text[] next_admin_rights
+    int next_wait_hours
+    timestamptz next_at
+  }
   service_settings {
     boolean singleton PK
     bigint everyday_version
@@ -1428,9 +1439,12 @@ Les rôles sont **emboîtés** : chacun peut tout ce que peut le précédent.
 | Rôle | Ce qu'il ajoute (droits d'office) | Qui le donne |
 |---|---|---|
 | Lecteur (`viewer`) | voir les demandes (D1), voir le bot (D7), voir les chiffres de l'équipe (D15) | un administrateur |
-| Agent (`agent`) | traiter les demandes (D2), ses propres chiffres (`CanSeeAgentFigures`, P2-T6b1), ses réponses types personnelles (D4), suivre et arrêter le bot (D8, D9) | un administrateur |
-| Administrateur (`admin`) | données d'une personne (D3), réponses types partagées et étiquettes (D5, D6), bot et centre d'aide (D10 à D14), équipe et chiffres de chaque agent (D16), réglages (D17), journal d'audit (D18), administration du bot (D22), réception (D23), réponse en lot (D24) | un propriétaire |
+| Agent (`agent`) | traiter les demandes (D2), ses propres chiffres (`CanSeeAgentFigures`, P2-T6b1), ses réponses types personnelles (D4), suivre et arrêter le bot (D8, D9) ; au départ aussi, réglable : réponses types partagées et étiquettes (D5, D6), modifier le bot (D10), écrire dans le centre d'aide (D13), réception (D23) | un administrateur |
+| Administrateur (`admin`) | au départ, réglable : données d'une personne (D3), mettre en ligne et relancer le bot (D11, D12), publier le centre d'aide (D14), équipe et chiffres de chaque agent (D16), réglages (D17), journal d'audit (D18), administration du bot (D22), réception (D23), réponse en lot (D24) | un propriétaire |
 | Propriétaire (`owner`) | gérer les administrateurs (D19), réglages sensibles (D20), export des données (D21) | une commande sur le serveur (`owner-add`), jamais l'interface |
+
+Le propriétaire règle les 14 droits « réglables » de l'agent et de l'administrateur dans un tableau (`domain::role_rights`, table `role_rights`, P2-T39), relu
+à chaque requête (`authn`) et dans la transaction des gestes qui relisent un droit (`store::role_rights::in_force`).
 
 Huit **droits en plus** se cochent sur un agent seulement, pour 1 à 90 jours ou sans fin : modifier, mettre en ligne et relancer le
 bot, modifier et publier le centre d'aide, réponses types partagées, étiquettes, réponse en lot. Mettre en ligne exige de pouvoir

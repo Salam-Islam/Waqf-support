@@ -6,6 +6,7 @@
 
 use domain::authz::{AccountState, Principal};
 use domain::rights::{self, Extras};
+use domain::role_rights::RoleRights;
 use domain::{AgentId, Timestamp};
 use sqlx::PgConnection;
 use store::sessions::{self, Activity, SessionError, SessionHash, SessionKind};
@@ -24,9 +25,9 @@ pub async fn authenticate_for(
     if found.kind != SessionKind::Full {
         return Ok(None);
     }
-    // Droits en plus actifs à `now` (P5-T14c1), relus à chaque requête : un droit retiré ou arrivé à sa fin ne vaut plus.
+    // Tableau des droits en vigueur (P2-T39) et droits en plus actifs à `now` (P5-T14c1), relus à chaque requête : un droit retiré ou arrivé à sa fin ne vaut plus.
     let extras = rights::active_extras(&found.grants, now);
-    match Principal::new(found.agent, found.role, extras, found.state) {
+    match Principal::new(found.agent, found.role, (extras, found.table), found.state) {
         Ok(principal) => Ok(Some(principal)),
         Err(denied) => {
             tracing::warn!(%denied, "session refusée");
@@ -42,8 +43,8 @@ pub async fn authenticate_for(
 /// ne donne que le droit de tri : jamais un `Principal` entier.
 pub async fn for_queued_actions(conn: &mut PgConnection, agent: AgentId) -> Result<Option<QueuedActor>, sqlx::Error> {
     let Some((role, state)) = store::agents::account(conn, agent).await? else { return Ok(None) };
-    // Seul le droit de tri (D2) en sort : les droits en plus n'y changent rien.
-    Ok(Principal::new(agent, role, Extras::EMPTY, state).ok().map(QueuedActor))
+    // Seul le droit de tri (D2) en sort : ni les droits en plus ni le tableau des droits (P2-T39) n'y changent rien.
+    Ok(Principal::new(agent, role, (Extras::EMPTY, RoleRights::STARTING), state).ok().map(QueuedActor))
 }
 
 /// Auteur d'actions de macro en file (P1-T12e3) : seul le droit de tri en sort.

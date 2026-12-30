@@ -167,8 +167,9 @@ async fn ac_p4_t4_public_step_makes_open_screens_reread(pool: PgPool) -> R {
 }
 
 /// P4-T4e : un brouillon se corrige avec D13, un bulletin en ligne avec D14 en plus ; échu ou clos, plus rien ne change.
-#[sqlx::test]
-async fn ac_p4_t4_bulletin_is_corrected(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p4_t4_bulletin_is_corrected() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'p@example.org', 'A', 'agent')")
         .bind(PUBLISHER)
         .execute(&pool)

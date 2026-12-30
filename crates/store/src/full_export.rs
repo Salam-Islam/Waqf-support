@@ -118,6 +118,11 @@ pub const TABLES: &[Table] = &[
         insert: "INSERT INTO public.team_settings AS t OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_record(NULL::public.team_settings, $1::jsonb) RETURNING to_jsonb(t) = $1::jsonb",
     },
     Table {
+        name: "role_rights",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.role_rights t",
+        insert: "INSERT INTO public.role_rights AS t OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_record(NULL::public.role_rights, $1::jsonb) RETURNING to_jsonb(t) = $1::jsonb",
+    },
+    Table {
         name: "service_settings",
         open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.service_settings t",
         insert: "INSERT INTO public.service_settings AS t OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_record(NULL::public.service_settings, $1::jsonb) RETURNING to_jsonb(t) = $1::jsonb",

@@ -1981,8 +1981,9 @@ async fn ac_p4_t5_list_flags_what_waits_for_review() -> R {
 }
 
 /// P4-T4a : préparer (D13), publier et clore (D14) un bulletin depuis l'écran ; 404 sans droit.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p4_t4_screen_create_publish_close(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p4_t4_screen_create_publish_close() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let plain = Agent::new(&pool, "a@example.org", "agent", &[]).await?;
     assert_eq!(plain.get("/kb/bulletins").await?.0, StatusCode::NOT_FOUND);
     let writer = Agent::writer(&pool).await?;
@@ -2080,8 +2081,9 @@ async fn ac_p4_t4_screen_shows_texts_phase_and_refusals(pool: PgPool) -> R {
 
 /// P4-T4e : corriger un brouillon (D13), puis un bulletin en ligne (D14 en plus) ; un conflit garde la saisie et montre
 /// la version en vigueur ; clos, il ne se corrige plus.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p4_t4_screen_corrects_a_bulletin(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p4_t4_screen_corrects_a_bulletin() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let plain = Agent::new(&pool, "a@example.org", "agent", &[]).await?;
     let writer = Agent::writer(&pool).await?;
     let publisher = Agent::new(&pool, "p@example.org", "agent", &["kb_edit", "kb_publish"]).await?;

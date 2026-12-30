@@ -94,7 +94,7 @@ CREATE TABLE agents (
 --   (NOT VALID : l'historique des invitations utilisées reste) : la valeur reste dans le type (PostgreSQL ne retire pas
 --   une valeur d'énumération) mais ne se donne plus. Commande du serveur (P5-T14b2, store::owners) : nomme ou retire un propriétaire,
 --   refuse de retirer le dernier actif ; l'invitation du premier compte porte 'owner'.
---   Les droits (D1 à D24) ne sont jamais stockés : domain::rights les calcule à partir du rôle et des lignes ci-dessous
+--   Les droits d'une personne ne sont jamais stockés : domain::rights les calcule à partir du rôle, de role_rights et des lignes ci-dessous
 --   (store::agents::grants les relit ; store::sessions::find les lit avec la session, P5-T14c1 ; une combinaison
 --   refusée par le domaine, comme un droit en plus sur un non-agent, refuse la session entière).
 CREATE TYPE agent_grant AS ENUM ('bot_edit','bot_publish','bot_resume','kb_edit','kb_publish',
@@ -112,6 +112,19 @@ CREATE TABLE agent_grants (
 -- [DOM] seulement sur un compte de rôle 'agent' ; bot_publish exige bot_edit, kb_publish exige kb_edit ; un retrait supprime
 -- la ligne. Chaque ajout, retrait ou changement de rôle : audit + email (outbox) dans la même transaction (G5, P5-T14c2 et d).
 -- Remplace bot_delegations (ancienne P5-T13).
+
+-- Tableau des droits de l'agent et de l'administrateur (migration 0186, P2-T39, store::role_rights, domain::role_rights) : une seule ligne.
+CREATE TABLE role_rights (
+  singleton         boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+  version           bigint NOT NULL DEFAULT 0,       -- 0 : jamais réglé, valeurs de départ de domain::role_rights
+  agent_rights      text[] NOT NULL,                 -- [DB] inclus dans admin_rights ; bot_publish exige bot_edit, kb_publish exige kb_edit
+  admin_rights      text[] NOT NULL,                 -- [DB] parmi les 14 noms réglables, jamais D19 à D21
+  wait_hours        integer,                         -- vide : aucune attente ; sinon 1 à 168
+  next_agent_rights text[], next_admin_rights text[], next_wait_hours integer,
+  next_at           timestamptz                      -- à cette date, next_* remplace les valeurs ci-dessus
+);
+-- app_rw : SELECT et UPDATE (sauf la clé) ; ni INSERT ni DELETE. Une ligne illisible refuse tout le monde.
+-- agent_invitation_acceptable la lit : un lien ne vaut que si son auteur a encore D16.
 
 -- État : Existe (migration 0001, modifiée par 0004 à 0006 et 0049).
 CREATE TABLE agent_invitations (

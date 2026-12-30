@@ -15,7 +15,7 @@ connaît encore les quatre rôles `admin`, `agent`, `kb_editor`, `viewer` et six
 « agent avec D10, D11, D13 et D14 ».
 
 **Un rôle, plus des droits en plus.** Chaque personne a **un seul rôle** parmi quatre, emboîtés : chacun peut tout ce que peut le précédent.
-Un agent de support peut recevoir jusqu'à **huit droits en plus**. Il n'existe ni rôle sur mesure, ni droit retiré à un rôle, ni double rôle :
+Un agent de support peut recevoir jusqu'à **huit droits en plus**. Il n'existe ni rôle sur mesure, ni double rôle, ni droit retiré à une seule personne :
 si une personne ne doit pas tout pouvoir, elle reçoit le rôle du dessous et les droits en plus qu'il lui faut. Partout où une règle dit
 « administrateur », un propriétaire compte aussi.
 
@@ -26,8 +26,11 @@ si une personne ne doit pas tout pouvoir, elle reçoit le rôle du dessous et le
 | Administrateur | `admin` | Les responsables du support | Contenus publics (bot, centre d'aide), macros partagées, étiquettes, réponse groupée, équipe des agents et des observateurs, réglages courants, journal, données d'une personne |
 | Propriétaire | `owner` (nouveau) | Deux ou trois personnes de confiance (« administrateur global ») | Nomme et retire les administrateurs, réglages sensibles, sortie complète des données ; nommé seulement par une commande du serveur |
 
-**Liste fermée de 24 droits**, écrite dans le code. Un droit est **calculé** à partir du rôle et des droits en plus, jamais copié sur la
-personne. « Clé » : la clé d'accès est redemandée au moment du geste (§1, SECURITY §3). « En plus » : le droit peut être coché sur un agent.
+**Liste fermée de 24 droits**, écrite dans le code. Un droit est **calculé** à partir du rôle, du tableau réglé par le propriétaire et des
+droits en plus, jamais copié sur la personne. « Clé » : la clé d'accès est redemandée au moment du geste (§1, SECURITY §3). « En plus » : le droit peut être coché sur un agent.
+
+**Réglable (P2-T39, F-RBAC-6)** : pour D3, D5, D6, D10 à D14, D16 à D18, D22 à D24, les colonnes « Agent » et « Admin. » donnent les **valeurs
+de départ** (choix du propriétaire du 30 déc. 2026) ; le propriétaire les change pour son organisation. Les autres lignes ne bougent jamais.
 
 | N° | Droit | Actions comprises | Observateur | Agent | Admin. | Propr. | En plus |
 |---|---|---|---|---|---|---|---|
@@ -38,15 +41,15 @@ personne. « Clé » : la clé d'accès est redemandée au moment du geste (§1,
 | D4 | Macros personnelles | Utiliser les macros, créer et modifier les siennes | non | oui | oui | oui | |
 | D8 | Suivre le bot | Changements en attente, historique, signaler une réponse, exporter les chiffres masqués | non | oui | oui | oui | |
 | D9 | Arrêter le bot | Arrêt d'urgence du bot ou d'un parcours, sans clé | non | oui | oui | oui | |
-| D5 | Macros partagées | Créer, modifier, retirer les macros de l'équipe | non | non | oui | oui | oui |
-| D6 | Catalogue des étiquettes | Créer, renommer, fusionner, archiver une étiquette | non | non | oui | oui | oui |
+| D5 | Macros partagées | Créer, modifier, retirer les macros de l'équipe | non | oui | oui | oui | oui |
+| D6 | Catalogue des étiquettes | Créer, renommer, fusionner, archiver une étiquette | non | oui | oui | oui | oui |
 | D24 | Réponse groupée | Même réponse à toutes les conversations liées à un bulletin (F-BULLETIN-3) | non | non | oui | oui | oui |
-| D10 | Modifier le bot | Modifier un texte, traduire, modifier la structure, annuler un changement, écarter un signalement, envoyer une image dans la bibliothèque commune avec le centre d'aide et revoir celles qui y sont, créer, renommer ou archiver une liste sans demande | non | non | oui | oui | oui |
+| D10 | Modifier le bot | Modifier un texte, traduire, modifier la structure, annuler un changement, écarter un signalement, envoyer une image dans la bibliothèque commune avec le centre d'aide et revoir celles qui y sont, créer, renommer ou archiver une liste sans demande | non | oui | oui | oui | oui |
 | D11 | Mettre en ligne le bot | Mettre en ligne, corriger en ligne, retirer un sujet, revenir à une version, approuver la mise en ligne d'un autre | non | non | clé | clé | oui, exige D10 ; date de fin possible |
 | D12 | Relancer le bot | Relancer après un arrêt, après lecture de ce qui a changé | non | non | clé | clé | oui ; date de fin possible |
-| D13 | Modifier le centre d'aide | Créer et modifier articles et bulletins, traduire, proposer à la relecture | non | non | oui | oui | oui |
+| D13 | Modifier le centre d'aide | Créer et modifier articles et bulletins, traduire, proposer à la relecture | non | oui | oui | oui | oui |
 | D14 | Publier le centre d'aide | Publier, dépublier, archiver un article ou un bulletin ; corriger un bulletin en ligne | non | non | oui | oui | oui, exige D13 |
-| D23 | Réception des emails | Sortir une demande des indésirables, page des emails non traités | non | non | oui | oui | |
+| D23 | Réception des emails | Sortir une demande des indésirables, page des emails non traités | non | oui | oui | oui | |
 | D3 | Données d'une personne | Exporter ou effacer un contact (RGPD, F-CONTACT-4) | non | non | clé | clé | |
 | D22 | Administrer le bot | Importer, exporter, caviarder une version | non | non | clé | clé | |
 | D16 | Gérer l'équipe | Inviter un agent ou un observateur, changer son rôle entre ces deux-là, donner ou retirer ses droits en plus, désactiver ou réactiver son compte, fermer ses sessions | non | non | clé | clé | |
@@ -60,7 +63,7 @@ Hors de cette liste, exprès : **son propre compte** (clés d'accès, codes de s
 (machine, dépôt, nom de domaine, secrets, qui ne se règlent pas dans l'application).
 
 **Droits en plus.** Huit droits se cochent sur un **agent** seulement : D10, D11, D12, D13, D14, D5, D6, D24. L'observateur reste en lecture
-seule ; l'administrateur les a déjà. Deux raccourcis de l'écran cochent d'un coup : **Responsable du bot** (D10 et D11) et **Rédacteur du
+seule ; l'administrateur les a déjà, sauf tableau réglé autrement. Deux raccourcis de l'écran cochent d'un coup : **Responsable du bot** (D10 et D11) et **Rédacteur du
 centre d'aide** (D13 et D14) ; seuls les droits cochés sont enregistrés. Pour D11 et D12, celui qui coche choisit une durée de 1 à 90 jours
 ou sans fin ; à la date de fin, le droit tombe seul. Un droit en plus ne se donne pas en cascade et n'exempte ni du délai de sécurité s'il est coché (AC-ADMIN-1-3)
 ni de l'accord d'une deuxième personne (BOT §10, §12).
@@ -81,7 +84,8 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
   - **AC-RBAC-3-1** : après retrait ou à la date de fin, le geste suivant est refusé, même avec une session ouverte avant ; une durée hors de
     1 à 90 jours, ou une date de fin sur un autre droit, est refusée.
 - **F-RBAC-4** : **on ne donne que ce qu'on a.** Personne ne change son propre rôle ni ses propres droits (G8). Un administrateur gère les
-  agents et les observateurs ; il ne nomme, ne modifie ni ne désactive un administrateur ou un propriétaire (G10). Seul un propriétaire gère les
+  agents et les observateurs ; il ne nomme, ne modifie ni ne désactive un administrateur ou un propriétaire (G10). Un agent à qui le tableau donne D16 a
+  les mêmes limites, et ne donne en plus qu'un droit que **son rôle** a (jamais un droit reçu en plus) ; il ne devient pas administrateur : G11 ne change pas. Seul un propriétaire gère les
   administrateurs (D19). Un propriétaire n'est nommé ou retiré que par une **commande lancée sur le serveur**, écrite au journal et annoncée par
   email aux autres propriétaires ; elle refuse de retirer le dernier propriétaire actif (G9). Aucune invitation ne crée un propriétaire, sauf celle du premier compte (sans créateur, tant qu'aucun compte n'existe : `app bootstrap-admin`).
   - **AC-RBAC-4-1** : une personne qui change son propre rôle ou ses propres droits reçoit 403 et rien n'est écrit.
@@ -103,10 +107,18 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
   - **AC-RBAC-5-3** : après un arrêt pour « compte à risque », un agent qui a D12 ne peut pas relancer ; un administrateur le peut.
   - **AC-RBAC-5-4** : la page « Équipe » liste chaque compte actif avec son rôle, ses droits en plus et leur date de fin ; avec un seul
     propriétaire actif, l'avertissement de G13 s'affiche aux administrateurs et aux propriétaires.
-- **F-RBAC-6** (prévu, attend l'accord du propriétaire : ADR 0020 l'avait reporté, ADR 0028) : le propriétaire règle ce que l'agent et l'administrateur peuvent faire, dans les limites du socle : le
-  propriétaire garde tous les droits, un droit à clé garde sa clé, F-RBAC-4 et F-RBAC-5 restent vrais. Sans réglage, le tableau ci-dessus.
-  - **AC-RBAC-6-1** (P2-T39) : pour chaque tableau enregistré, un droit est accordé exactement à qui il est coché ; aucun tableau n'ôte un droit
+- **F-RBAC-6** (P2-T39, accord du propriétaire du 30 déc. 2026, ADR 0020 et 0028) : le propriétaire règle, dans un tableau, ce que l'agent et
+  l'administrateur peuvent faire parmi les 14 droits réglables ; le reste est le socle : le propriétaire garde tous les droits, un droit à clé
+  garde sa clé, F-RBAC-4 et F-RBAC-5 restent vrais. L'administrateur a toujours au moins ce que l'agent a ; D11 exige D10, D14 exige D13.
+  - **AC-RBAC-6-1** : pour chaque tableau enregistré, un droit est accordé exactement à qui il est coché ; aucun tableau n'ôte un droit
     au propriétaire, ne donne à un autre un droit réservé au propriétaire (D19 à D21), ni ne dispense de la clé.
+  - **AC-RBAC-6-2** : un changement exige la clé d'accès du propriétaire, vaut dès la requête suivante de chacun, et écrit dans la même transaction une ligne
+    d'audit par rôle touché et un email à chaque administrateur et propriétaire actifs.
+  - **AC-RBAC-6-3** : aucune attente par défaut. Si le propriétaire en coche une (1 à 168 heures), un droit ajouté, et l'attente raccourcie ou
+    décochée, attendent la durée en vigueur ; un droit retiré n'attend jamais. Une base restaurée abandonne un ajout qui attendait.
+  - **AC-RBAC-6-4** : un droit décoché ferme aussi ce qui était commencé : le geste d'équipe en cours est refusé, le lien d'invitation de qui n'a plus D16
+    n'est plus acceptable. Un compte bloqué après un changement (G6) ne donne aucun droit par le tableau ; il peut en retirer. Un agent et les comptes
+    qu'il a fait entrer, à toute profondeur, ne comptent pas comme deux personnes pour l'accord du bot.
 - Bot : tout `agent` PEUT arrêter le bot en urgence (D9) ; la relance (D12), l'import, l'export et le caviardage (D22) suivent le tableau. La
   table complète des gestes est dans BOT §10.
 - Reportés exprès (R7, à revoir après l'essai avec les deux pilotes) : rôles sur mesure, conversations réservées à une équipe ou à l'assigné,
