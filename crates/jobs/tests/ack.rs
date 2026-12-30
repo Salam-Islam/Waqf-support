@@ -431,6 +431,43 @@ async fn ac_p1_t16_full_mailbox_keeps_the_address() -> R<()> {
     Ok(())
 }
 
+/// Après une fusion (P1-T16b) : un email de l'une ou l'autre adresse arrive dans la fiche gardée, on répond à celle d'où il
+/// vient, et le dernier message de la fiche rangée est encore celui que la réponse cite.
+#[tokio::test]
+async fn ac_p1_t16_emails_after_a_merge_join_the_kept_card() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "fusion").await?;
+    f.receive(MailFolder::Inbox, email("nadia@example.net", "a@example.net", "Travail", ""), AutoAcks::Off).await?;
+    f.receive(MailFolder::Inbox, email("nadia@example.com", "b@example.com", "Maison", ""), AutoAcks::Off).await?;
+    let cards: Vec<String> = sqlx::query_scalar(
+        "SELECT contact_id::text FROM contact_emails WHERE email IN ('nadia@example.net', 'nadia@example.com') ORDER BY created_at",
+    )
+    .fetch_all(&f.pool)
+    .await?;
+    let [kept, other] = cards.as_slice() else { return Err("deux fiches".into()) };
+    let agent = domain::AgentId::parse("0190a8f0-0000-7000-8000-0000000000a1")?;
+    let cap = domain::authz::can_merge_contacts(&testkit::active_principal(agent, domain::Role::Agent)?)?;
+    let (kept, other) = (domain::ContactId::parse(kept)?, domain::ContactId::parse(other)?);
+    store::contact_merge::merge(&mut *f.pool.acquire().await?, &cap, (kept, 1), (other, 1)).await?;
+
+    f.receive(MailFolder::Inbox, email("nadia@example.com", "c@example.com", "Encore", ""), AutoAcks::Off).await?;
+    let requests: Vec<(String, String, String)> =
+        sqlx::query_as("SELECT id::text, subject, contact_id::text FROM conversations ORDER BY number")
+            .fetch_all(&f.pool)
+            .await?;
+    let mut conn = f.pool.acquire().await?;
+    let mut seen = Vec::new();
+    for (id, subject, card) in &requests {
+        assert_eq!(*card, kept.to_string(), "{subject}");
+        let to = store::recipient::primary(&mut conn, id).await?.ok_or("adresse")?.email;
+        let quoted = store::send::preview_context(&mut conn, &domain::ConversationId::parse(id)?).await?;
+        seen.push((subject.as_str(), to, quoted.is_some_and(|context| context.quoted.is_some())));
+    }
+    let expected = [("Travail", "nadia@example.net"), ("Maison", "nadia@example.com"), ("Encore", "nadia@example.com")];
+    assert_eq!(seen, expected.map(|(subject, to)| (subject, to.to_owned(), true)));
+    Ok(())
+}
+
 /// Un refus temporaire arrête le passage (la boîte est sans doute gênée) ; l'accusé est repris après le délai, sous le même
 /// `Message-ID`, les autres au passage suivant.
 #[tokio::test]

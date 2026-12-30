@@ -145,7 +145,7 @@ pub async fn list(
         "WITH cursor AS (SELECT priority, updated_at, id FROM conversations WHERE number = $3),
          sla AS MATERIALIZED (SELECT * FROM conversation_sla($15, $16, $17, $18, $19)),
          page AS (
-           SELECT c.id, c.channel, c.confirmed_email, c.number, c.subject, c.contact_id, c.status, c.assignee_id, c.updated_at, c.priority
+           SELECT c.id, c.channel, c.confirmed_email, c.reply_email, c.number, c.subject, c.contact_id, c.status, c.assignee_id, c.updated_at, c.priority
            FROM conversations c
            WHERE CASE $1
                    WHEN 'unassigned' THEN c.status = 'open' AND c.assignee_id IS NULL
@@ -189,7 +189,7 @@ pub async fn list(
            LIMIT $4)
          SELECT c.number, c.subject, ct.display_name AS contact_name,
                 coalesce((SELECT ce.email::text FROM contact_emails ce WHERE ce.contact_id = c.contact_id AND ce.status <> 'bouncing'
-                          ORDER BY ce.email = c.confirmed_email DESC NULLS LAST, ce.created_at, ce.email LIMIT 1),
+                          ORDER BY ce.email = c.confirmed_email DESC NULLS LAST, ce.email = c.reply_email DESC NULLS LAST, ce.created_at, ce.email LIMIT 1),
                          CASE WHEN c.channel = 'widget' THEN ct.unverified_email::text END) AS contact_email,
                 c.status::text AS status, a.display_name AS assignee,
                 to_char(c.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS updated,
@@ -329,6 +329,10 @@ pub struct ConversationHead {
     /// Adresses du contact « en échec » (P2-T27), montrées même quand aucune autre ne reste : (adresse, depuis quand en
     /// microsecondes, 0 si inconnu : désigne cet échec au bouton « Réessayer » ; jour UTC).
     pub bouncing: Vec<(String, i64, Option<String>)>,
+    /// Les adresses du contact qui marchent (P1-T16b), de la plus ancienne à la plus récente, `contact_email` comprise.
+    pub addresses: Vec<String>,
+    /// Fiche avec une adresse à elle, donc pas effacée : une autre peut y être rangée (P1-T16b).
+    pub mergeable: bool,
     /// Demande du formulaire de contact : son adresse a été tapée par la personne, ou par une autre.
     pub from_form: bool,
     /// « Ce n'est pas moi » (P3-T3b) : seul motif qui range une demande du formulaire en indésirable au nom du système.
@@ -433,7 +437,10 @@ pub async fn conversation(
                                  coalesce((extract(epoch FROM ce.bounced_at) * 1000000)::bigint, 0),
                                  to_char(ce.bounced_at AT TIME ZONE 'UTC', 'YYYY-MM-DD'))
                       FROM contact_emails ce WHERE ce.contact_id = c.contact_id AND ce.status = 'bouncing'
-                      ORDER BY ce.created_at, ce.email) AS bouncing
+                      ORDER BY ce.created_at, ce.email) AS bouncing,
+                ARRAY(SELECT ce.email::text FROM contact_emails ce WHERE ce.contact_id = c.contact_id AND ce.status <> 'bouncing'
+                      ORDER BY ce.created_at, ce.email) AS addresses,
+                ct.unverified_email IS NULL AND EXISTS (SELECT 1 FROM contact_emails ce WHERE ce.contact_id = ct.id) AS mergeable
          FROM conversations c JOIN contacts ct ON ct.id = c.contact_id LEFT JOIN agents a ON a.id = c.assignee_id
          LEFT JOIN mailboxes b ON b.id = c.mailbox_id
          LEFT JOIN catalogue_items p ON p.kind = 'product' AND p.slug = c.product

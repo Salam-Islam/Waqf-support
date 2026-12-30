@@ -747,6 +747,11 @@ pub const TAG_CATALOGUE_MAX: usize = 500;
 pub const TAG_DESCRIPTION_MAX_CHARS: usize = 300;
 /// Fusion d'étiquettes (P2-T26a) : demandes touchées au plus par la transaction ; au-delà la fusion est refusée.
 pub const TAG_MERGE_MAX_CONVERSATIONS: u32 = 5000;
+/// Fusion de deux fiches contact (P1-T16b) : demandes et adresses des deux fiches réunies ; au-delà la fusion est refusée.
+pub const CONTACT_MERGE_MAX_CONVERSATIONS: u32 = 1000;
+pub const CONTACT_MERGE_MAX_ADDRESSES: usize = 20;
+/// Ce que l'agent tape pour désigner l'autre fiche : une adresse (254 octets) ou un numéro.
+pub const CONTACT_MERGE_FIELD_MAX_CHARS: usize = 254;
 /// Propositions d'étiquettes en attente (P2-T26b) : au plus par agent, et en tout.
 pub const TAG_PROPOSALS_PER_AGENT: usize = 5;
 pub const TAG_PROPOSALS_MAX: usize = 100;

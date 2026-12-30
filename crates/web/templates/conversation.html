@@ -342,6 +342,14 @@
 {%- if !email.is_empty() %}
 <p><bdi dir="ltr">{{ email }}</bdi></p>
 {%- endif %}
+{%- if !other_addresses.is_empty() %}
+<p class="fiche-sous">{{ tr.msg("details-other-addresses") }}</p>
+<ul class="recent">
+{%- for address in other_addresses %}
+<li><bdi dir="ltr">{{ address }}</bdi></li>
+{%- endfor %}
+</ul>
+{%- endif %}
 {%- for (address, since, day) in bouncing %}
 <p><bdi dir="ltr">{{ address }}</bdi> <span class="badge-alerte">{{ tr.msg("address-bouncing") }}</span>{% if let Some(day) = day %} {{ tr.msg("address-bouncing-since") }} <time dir="ltr" datetime="{{ day }}">{{ day }}</time>{% endif %}</p>
 <p class="fiche-sous">{{ tr.msg("address-bouncing-why") }}</p>
@@ -361,6 +369,9 @@
 {%- endfor %}
 </ul>
 <p class="back"><a href="/c/{{ number }}/history">{{ tr.msg("details-history-all") }}</a></p>
+{%- endif %}
+{%- if can_merge %}
+<p class="back"><a href="/c/{{ number }}/merge">{{ tr.msg("merge-link") }}</a></p>
 {%- endif %}
 {%- if can_erase %}
 <p class="back"><a href="/c/{{ number }}/export">{{ tr.msg("person-export-link") }}</a></p>

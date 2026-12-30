@@ -444,9 +444,10 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_ro", "conversations", "SELECT", reportable.to_string()),
         // Chiffres (P2-T6c, 0136) : le titre d'une réponse type, écrit par l'équipe ; jamais son texte.
         ("app_ro", "responses", "SELECT", "id title archived_at".to_string()),
-        ("app_rw", "conversations", "INSERT", format!("id channel subject attributes created_at bot_version bot_from bot_answers_lost {mutable}")),
-        // `confirmed_email` : adresse du formulaire confirmée par le lien de suivi (P3-T3a, 0112) ; `disowned_at` : reniée par ce lien (0117).
-        ("app_rw", "conversations", "UPDATE", format!("{mutable} confirmed_email disowned_at")),
+        ("app_rw", "conversations", "INSERT", format!("id channel subject attributes created_at bot_version bot_from bot_answers_lost reply_email {mutable}")),
+        // `confirmed_email` : adresse du formulaire confirmée par le lien de suivi (P3-T3a, 0112) ; `disowned_at` : reniée par ce lien (0117) ;
+        // `reply_email` : où l'on répond quand la fiche a plusieurs adresses (P1-T16b, 0187).
+        ("app_rw", "conversations", "UPDATE", format!("{mutable} confirmed_email disowned_at reply_email")),
         ("app_rw", "messages", "UPDATE", "delivery body_text body_new_text body_html_clean language".to_string()),
         ("app_rw", "agent_invitations", "UPDATE", "used_at".to_string()),
         // Effacement d'un contact (P2-T8b, 0091) : chacun limité par `erasure_guard` aux lignes d'un contact effacé.

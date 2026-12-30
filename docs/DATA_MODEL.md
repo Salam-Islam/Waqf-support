@@ -211,13 +211,16 @@ CREATE TABLE contacts (
   locale        text,                             -- fr, ar, en, … : code de langue seul (0091, `^[a-z]{2,3}$`), gardé à l'effacement
   mosque_ref    text,                             -- identifiant externe, facultatif
   notes         text,
-  merged_into   uuid REFERENCES contacts(id),
+  merged_into   uuid REFERENCES contacts(id) CHECK (merged_into <> id),  -- [DB] 0187 : fiche rangée dans une autre (lien de suivi, P3-T3a ; fusion, P1-T16b)
   unverified_email citext,                        -- contact provisoire du widget (SPEC F-WIDGET-4b) : email pas encore confirmé
   erased_at     timestamptz,                      -- RGPD : si non nul, plus aucune donnée personnelle
   created_at    timestamptz NOT NULL DEFAULT now(),
   CHECK (erased_at IS NULL OR (display_name IS NULL AND notes IS NULL AND mosque_ref IS NULL AND unverified_email IS NULL))  -- [DB]
 );
 CREATE INDEX ON contacts (unverified_email) WHERE unverified_email IS NOT NULL;  -- 0034 : historique d'une adresse (P1-T15)
+CREATE INDEX ON contacts (merged_into) WHERE merged_into IS NOT NULL;  -- 0187
+-- [DB] fiche rangée : aucune demande ne s'y attache (`conversations_not_merged`, 0187). [DOM] `store::contact_merge` : ni adresse,
+--   ni demande, un seul saut jusqu'à la fiche gardée ; elle reste l'auteur de ses anciens messages et garde son nom.
 -- [DOM] un contact provisoire (unverified_email non nul) n'a aucune ligne dans contact_emails : il ne touche pas la fiche existante du même email.
 
 CREATE TYPE email_status AS ENUM ('unverified','verified','bouncing');
@@ -483,6 +486,7 @@ CREATE TABLE conversations (
   resolution_due_at     timestamptz,            -- non remplie (idem)
   first_responded_at    timestamptz,            -- non remplie : lue dans messages (réponse publique partie)
   confirmed_email  citext REFERENCES contact_emails(email) ON UPDATE CASCADE ON DELETE SET NULL, -- 0112 : adresse du formulaire confirmée par le lien de suivi ; on y répond
+  reply_email      citext REFERENCES contact_emails(email) ON UPDATE CASCADE ON DELETE SET NULL, -- 0187 : où l'on répond quand la fiche a plusieurs adresses (d'où la demande a été écrite) ; `confirmed_email` l'emporte ; NULL : la plus ancienne qui marche
   disowned_at      timestamptz,                   -- 0117 : « ce n'est pas moi » dit depuis le lien de suivi ; montré à l'agent, même hors des indésirables
   previous_conversation_id uuid REFERENCES conversations(id),
   merged_into      uuid REFERENCES conversations(id),
@@ -1350,10 +1354,10 @@ l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse
 
 | Élément | Traitement |
 |---|---|
-| `contacts` | `display_name`, `notes`, `mosque_ref`, `unverified_email` à NULL ; `erased_at` rempli ; identifiant inscrit dans `contact_erasures`. **Fiches liées (P2-T8b1-suite, 0094, `linked_contacts`)** : le lien part des adresses de la fiche effacée (vérifiées, non vérifiée, et `email_meta.from_address` de ses messages, seule trace d'un email dont DMARC échoue). Les fiches « ombres » (aucune adresse vérifiée, et rien que des adresses de la personne) sont effacées à sa suite, chacune avec sa ligne d'audit. Une adresse que la personne n'a pas prouvée et qui est celle d'une autre fiche ne relie personne : l'effacement aboutit, l'autre fiche et ses demandes restent, l'écran la montre, et l'audit garde le nombre de fiches laissées (`kept`), sans adresse. Une fiche liée qui a aussi une adresse à elle, ou qui a écrit sous une autre adresse, n'est **jamais** effacée d'office ; l'écran la montre (P2-T8b2), elle et ses demandes restent (sauf ce qu'elle a écrit dans une demande effacée, lignes `messages`), comptée dans `kept`, à effacer à part si c'est la même personne ; pas encore montrée à l'agent, elle fait refuser (`ErasureError::Linked`). Le rejeu de la liste la laisse entière aussi. Deux fiches sans adresse vérifiée qui annoncent la même adresse, que personne n'a vérifiée, partent ensemble : c'est l'adresse que l'on efface. Les ombres sont notées dans la transaction de l'effacement (`erasure_followups`, nombre `linked` à l'audit), puis effacées à la suite par la tâche `effacement`, au plus 500 par passage (audit `contact.erasure.followup`), relues sous verrou ; une fiche refusée passe derrière les autres : une inondation d'emails usurpés ne retarde pas l'effacement. Limites : un `From` illisible qui contient l'adresse parmi d'autres mots n'est pas relié |
+| `contacts` | `display_name`, `notes`, `mosque_ref`, `unverified_email` à NULL ; `erased_at` rempli ; identifiant inscrit dans `contact_erasures`. **Fiches liées (P2-T8b1-suite, 0094, `linked_contacts`)** : le lien part des adresses de la fiche effacée (vérifiées, non vérifiée, et `email_meta.from_address` de ses messages, seule trace d'un email dont DMARC échoue). Les fiches rangées dans la sienne (`merged_into`, 0187) sont la même personne : toujours effacées à sa suite, leurs adresses et leurs messages comptés comme les siens. Les fiches « ombres » (aucune adresse vérifiée, et rien que des adresses de la personne) sont effacées à sa suite, chacune avec sa ligne d'audit. Une adresse que la personne n'a pas prouvée et qui est celle d'une autre fiche ne relie personne : l'effacement aboutit, l'autre fiche et ses demandes restent, l'écran la montre, et l'audit garde le nombre de fiches laissées (`kept`), sans adresse. Une fiche liée qui a aussi une adresse à elle, ou qui a écrit sous une autre adresse, n'est **jamais** effacée d'office ; l'écran la montre (P2-T8b2), elle et ses demandes restent (sauf ce qu'elle a écrit dans une demande effacée, lignes `messages`), comptée dans `kept`, à effacer à part si c'est la même personne ; pas encore montrée à l'agent, elle fait refuser (`ErasureError::Linked`). Le rejeu de la liste la laisse entière aussi. Deux fiches sans adresse vérifiée qui annoncent la même adresse, que personne n'a vérifiée, partent ensemble : c'est l'adresse que l'on efface. Les ombres sont notées dans la transaction de l'effacement (`erasure_followups`, nombre `linked` à l'audit), puis effacées à la suite par la tâche `effacement`, au plus 500 par passage (audit `contact.erasure.followup`), relues sous verrou ; une fiche refusée passe derrière les autres : une inondation d'emails usurpés ne retarde pas l'effacement. Limites : un `From` illisible qui contient l'adresse parmi d'autres mots n'est pas relié |
 | `contact_emails` | lignes supprimées (l'adresse non vérifiée y est d'abord ajoutée le temps de la transaction, pour retrouver ses bruts) |
 | `messages` (toutes celles de ses conversations, notes comprises, et celles qu'il a écrites ailleurs) | `body_text` remplacé par un texte fixe « [effacé] », `body_new_text` et `body_html_clean` à NULL |
-| `conversations` | `subject` vidé, `attributes` vidés (`{}` : aucune clé n'est sûre d'être non personnelle), `confirmed_email` vidé avec l'adresse (clé étrangère) |
+| `conversations` | `subject` vidé, `attributes` vidés (`{}` : aucune clé n'est sûre d'être non personnelle), `confirmed_email` et `reply_email` vidés avec l'adresse (clés étrangères) |
 | `email_meta` | `from_address`, `to_addresses`, `rfc_message_id`, `in_reply_to`, `references_ids`, `auth_results` vidés ; `message_id_hash` et `raw_sha256` conservés (idempotence, valeurs non réversibles) |
 | `attachments` | lignes supprimées ; contenu et copie supprimés par la tâche `effacement` si plus aucune référence |
 | `drafts` | lignes des conversations du contact supprimées |

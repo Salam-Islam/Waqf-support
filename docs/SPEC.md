@@ -269,7 +269,7 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
 
 - **F-CONTACT-1** : fiche : nom (facultatif), emails (un ou plusieurs, avec statut vérifié ou en échec), langue, mosquée liée (identifiant externe, facultatif), notes.
 - **F-CONTACT-2** : historique de toutes ses conversations.
-- **F-CONTACT-3** : fusion de deux contacts (avec audit).
+- **F-CONTACT-3** : fusion de deux contacts (avec audit), depuis une demande (D2). L'agent désigne l'autre fiche par une adresse ou un numéro de demande, compare les deux, puis confirme. La fiche de la demande ouverte est gardée ; elle reçoit les adresses, les demandes et ce qui lui manque. Chaque demande garde l'adresse où l'on répondait. Définitif. Une fiche sans adresse à elle (formulaire du site jamais confirmé, email que DMARC contredit) ne se fusionne pas.
 - **F-CONTACT-4** : **effacement RGPD** : un admin efface le contact. Les données personnelles et les pièces jointes sont purgées, les conversations sont anonymisées, les statistiques sont conservées. L'opération est journalisée sans données personnelles.
 - **F-CONTACT-5** : **export RGPD** (droit d'accès) au format JSON + emails `.eml`, en un clic, par un admin.
 - **AC-CONTACT-1** : après effacement, une recherche de l'email ou du nom ne renvoie rien (y compris dans `kb`, `ai_runs` et les fichiers).

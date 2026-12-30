@@ -291,7 +291,8 @@ document.addEventListener("DOMContentLoaded", () => {
     if (go.disabled) return;
     go.disabled = true;
     try {
-      await post(location.pathname, { contact: erase.dataset.contact, apart: erase.dataset.apart.split(" ").filter(Boolean) });
+      const ids = (list) => list.split(" ").filter(Boolean);
+      await post(location.pathname, { contact: erase.dataset.contact, apart: ids(erase.dataset.apart), merged: ids(erase.dataset.merged) });
       location.reload();
     } catch (error) {
       if (error.message === "423") status.textContent = erase.dataset.busy;
