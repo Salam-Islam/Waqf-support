@@ -508,8 +508,8 @@ impl MemoryRepo {
 
     /// Réception d'un email (P2-T1b, modèle de `store::ingest`) : un email déjà reçu ne fait rien ; sinon, en une
     /// écriture, l'empreinte et une demande neuve, ou un message du contact dans la demande `to` (qui rouvre la demande,
-    /// sauf en indésirable, où il entre sans bruit). Une demande `to` fermée en ouvre une neuve. `language` : celle lue
-    /// dans l'email ; seule l'ouverture la donne à la demande (sans DMARC, un rattachement ne prouve pas son auteur).
+    /// sauf en indésirable, où il entre sans bruit). Une demande `to` fermée en ouvre une neuve, qui garde sa langue si
+    /// l'email ne dit pas la sienne. `language` : celle lue dans l'email ; seule l'ouverture la donne à la demande (sans DMARC, un rattachement ne prouve pas son auteur).
     pub fn ingest(
         &self,
         key: EmailKey,
@@ -525,12 +525,12 @@ impl MemoryRepo {
             if tables.emails.contains_key(&key) {
                 return Ok(Ingested::Duplicate);
             }
-            let status = match to {
+            let (status, known) = match to {
                 Some(id) => {
                     let row = tables.conversations.get(&id).ok_or_else(|| database(FOREIGN_KEY_VIOLATION))?;
-                    Some((id, row.conversation.status()))
+                    (Some((id, row.conversation.status())), row.conversation.language().copied())
                 }
-                None => None,
+                None => (None, None),
             };
             let ingested = match status {
                 Some((id, status)) if !matches!(status, ConversationStatus::Closed { .. }) => {
@@ -545,7 +545,7 @@ impl MemoryRepo {
                 _ => {
                     tables.fits(OPENED_MAX_ROWS)?;
                     tables.conversations.insert(new_id, Row { conversation: fresh, since: now });
-                    if let Some(to) = language {
+                    if let Some(to) = language.or(known) {
                         tables.system_events(new_id, vec![Event::LanguageChanged { to }], now)?;
                     }
                     tables.route(new_id, now)?;

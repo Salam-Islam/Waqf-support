@@ -350,8 +350,7 @@ struct ConversationPage<'a> {
     note_members: Vec<String>,
     /// Formulaire de réponse : seulement pour qui peut répondre (P1-T9a), avec la version lue.
     reply_version: Option<i64>,
-    /// Demande en spam ou fermée : le champ de réponse est là, caché.
-    /// Pourquoi la demande ne reçoit plus de réponse.
+    /// Demande en spam ou fermée : pourquoi elle ne reçoit plus de réponse ; le champ de réponse est là, caché.
     reply_closed: Option<&'static str>,
     /// Intervalle de relecture de la pastille d'une réponse en file (P1-T20h), en secondes.
     refresh_secs: u64,
