@@ -260,10 +260,10 @@ impl Everyday {
 /// réception), fichiers envoyés (jours après la clôture). 0 : jamais, la valeur conseillée pour la clôture (choix du
 /// propriétaire). Puis les durées qui valent sans rien enregistrer (`Kept`, P2-T40b). Valeurs conseillées : SECURITY §7.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Lasting([u32; 8]);
+pub struct Lasting([u32; 9]);
 
 impl Lasting {
-    pub const FIELDS: [Field; 8] = [
+    pub const FIELDS: [Field; 9] = [
         Field::or_never("auto_close_hours", limits::AUTO_CLOSE_MIN_HOURS, limits::AUTO_DELAY_MAX_HOURS, 0),
         Field::or_never("raw_days", limits::RAW_RETENTION_MIN_DAYS, limits::RETENTION_MAX_DAYS, 90),
         Field::or_never("sent_file_days", limits::SENT_FILE_RETENTION_MIN_DAYS, limits::RETENTION_MAX_DAYS, 365),
@@ -272,15 +272,16 @@ impl Lasting {
         Field::new("bot_list_settled_months", 1, limits::KEPT_MAX_MONTHS, 36),
         Field::new("bot_report_days", limits::KEPT_MIN_DAYS, limits::RETENTION_MAX_DAYS, 366),
         Field::new("article_feedback_days", limits::KEPT_MIN_DAYS, limits::RETENTION_MAX_DAYS, 180),
+        Field::or_never("mailbox_archive_months", limits::MAILBOX_ARCHIVE_MIN_MONTHS, limits::KEPT_MAX_MONTHS, 24),
     ];
 
-    pub fn from_values(values: [u32; 8]) -> Result<Self, SettingError> {
+    pub fn from_values(values: [u32; 9]) -> Result<Self, SettingError> {
         Self::FIELDS.iter().zip(values).try_for_each(|(field, value)| field.check(value))?;
         Ok(Self(values))
     }
 
     #[must_use]
-    pub fn values(self) -> [u32; 8] {
+    pub fn values(self) -> [u32; 9] {
         self.0
     }
 
@@ -292,9 +293,10 @@ impl Lasting {
 }
 
 /// Durées de conservation toujours en vigueur, réglées ou non (P2-T40b) : contenu d'une pièce reçue, email laissé avec une
-/// idée du bot et idée traitée, signalement traité du bot, avis sur un article.
+/// idée du bot et idée traitée, signalement traité du bot, avis sur un article ; et l'âge auquel un email de la boîte est rangé
+/// dans son dossier d'archives, sans être supprimé (P2-T16).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Kept([u32; 5]);
+pub struct Kept([u32; 6]);
 
 impl Default for Kept {
     fn default() -> Self {
@@ -325,14 +327,21 @@ impl Kept {
 
     #[must_use]
     pub fn report(self) -> Duration {
-        let [.., days, _] = self.0;
+        let [.., days, _, _] = self.0;
         full_days(days)
     }
 
     #[must_use]
     pub fn feedback(self) -> Duration {
-        let [.., days] = self.0;
+        let [.., days, _] = self.0;
         full_days(days)
+    }
+
+    /// Âge d'un email rangé aux archives de la boîte ; `None` : jamais rangé.
+    #[must_use]
+    pub fn mailbox_archive(self) -> Option<Duration> {
+        let [.., months] = self.0;
+        (months > 0).then(|| full_months(months))
     }
 }
 
@@ -382,7 +391,7 @@ impl ServiceSettings {
     pub fn lasting(&self) -> Lasting {
         let deletes = self.retention.filter(|policy| policy.mode() == RetentionMode::Delete);
         let days = |keep: Option<Duration>| keep.map_or(0, |keep| hours(keep) / 24);
-        let [received, list_email, list_settled, report, feedback] = self.kept.0;
+        let [received, list_email, list_settled, report, feedback, archive] = self.kept.0;
         Lasting([
             match self.close {
                 AutoClose::On => hours(self.delays.close_after()),
@@ -395,6 +404,7 @@ impl ServiceSettings {
             list_settled,
             report,
             feedback,
+            archive,
         ])
     }
 

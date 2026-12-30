@@ -532,7 +532,7 @@ CREATE TABLE email_meta (
   suspicion          text[] NOT NULL DEFAULT '{}'   -- raisons (P1-T4b), valeurs vérifiées par CHECK
                      CHECK (suspicion <@ ARRAY['dmarc_not_pass','ambiguous_from','display_name_impersonation']),
   sender_mismatch    boolean NOT NULL DEFAULT false,
-  category           text NOT NULL CHECK (category IN ('human','auto_reply_header','auto_reply_subject','bulk','bounce','read_receipt','spam','loop')),  -- P1-T4
+  category           text NOT NULL CHECK (category IN ('human','auto_reply_header','auto_reply_subject','bulk','bounce','ack_bounce','read_receipt','spam','loop')),  -- P1-T4 ; ack_bounce : avis d'un accusé (0182, P1-T16c)
   from_junk          boolean NOT NULL DEFAULT false, -- relevé dans le dossier des indésirables (affiché à l'agent)
   received_at        timestamptz NOT NULL DEFAULT now()  -- heure de traitement (horloge injectée), jamais la date annoncée
 );
@@ -542,6 +542,7 @@ CREATE INDEX ON email_meta (from_address, received_at);  -- décompte des boucle
 -- app_rw : SELECT, INSERT ; ni UPDATE ni DELETE (effacement RGPD en P2). app_ro : category, sender_mismatch, from_junk, received_at.
 
 CREATE TYPE scan_status AS ENUM ('pending','clean','infected','rejected','error');
+CREATE TYPE antivirus_status AS ENUM ('pending','clean','infected','error');  -- 0184 (P1-T7c2)
 -- État : Existe (migration 0022, modifiée par 0021, 0023).
 CREATE TABLE attachments (
   id              uuid PRIMARY KEY DEFAULT uuidv7(),
@@ -558,10 +559,13 @@ CREATE TABLE attachments (
   rendered_sha256 bytea CHECK (length(rendered_sha256) = 32),  -- copie PNG reconstruite d'une image (P1-T7b2b) ; NULL après la purge
   render_attempts smallint NOT NULL DEFAULT 0,                 -- requêtes prises sans réponse, ou contenu absent ou abîmé ; `error` à limits::RENDER_MAX_ATTEMPTS
   thumbnail       bytea CHECK (length(thumbnail) BETWEEN 1 AND 262144),  -- vignette JPEG de l'aperçu (limits::RENDER_THUMBNAIL_MAX_BYTES) ; NULL après la purge ou si la copie date d'avant 0105
+  antivirus       antivirus_status NOT NULL DEFAULT 'pending',  -- avis de ClamAV sur l'original, à part de `scan` (état de la copie) ; `clean` seul ouvre le téléchargement
+  antivirus_attempts smallint NOT NULL DEFAULT 0,               -- fichier envoyé, aucune réponse, ou contenu absent ; `error` à limits::ANTIVIRUS_MAX_ATTEMPTS
   CONSTRAINT attachments_thumbnail_with_copy CHECK (thumbnail IS NULL OR (rendered_sha256 IS NOT NULL AND purged_at IS NULL))
 );
 -- Migrations 0022 (P1-T7a) et 0023 (P1-T7b2b : `rendered_sha256`). [DB] app_rw : SELECT, INSERT, UPDATE de `purged_at`,
 -- `rendered_sha256`, `thumbnail`, `render_attempts` et `scan` seulement (`scan` : `pending` → `clean` ou `error`, imposé par un déclencheur) ; app_ro : rien.
+-- 0184 : app_rw met à jour `antivirus` et `antivirus_attempts` ; un avis donné ne change plus, sauf vers `infected` (même contenu reconnu plus tard ; déclencheur) ; seul `migrator` remet `error` en `pending`.
 -- 0105 : `thumbnail`, dans la ligne et non dans les blobs : elle part avec la ligne à l'effacement d'une personne, et un déclencheur la retire avec la copie ou à la purge.
 -- 0070 : `migrator` seul peut aussi remettre `error` à `pending` (`app images-retry`).
 
@@ -769,6 +773,7 @@ CREATE TABLE service_settings (
   bot_list_settled_months integer NOT NULL DEFAULT 36,   -- idée faite ou écartée, 1 à 120
   bot_report_days         integer NOT NULL DEFAULT 366,  -- signalement traité du bot, 30 à 3 650
   article_feedback_days   integer NOT NULL DEFAULT 180,  -- avis sur un article, 30 à 3 650
+  mailbox_archive_months  integer NOT NULL DEFAULT 24,   -- emails de la boîte rangés aux archives (0185, P2-T16) ; 0 : jamais ; sinon 3 à 120
   bot_review_days    integer,                        -- 0 : jamais ; sinon 7 à 366 (migration 0160) ; NULL : 30
   -- Rappels et seuils (migration 0165, P2-T40a), avec leur propre version. Toujours une valeur.
   reminders_version     bigint NOT NULL DEFAULT 0,
@@ -1334,7 +1339,7 @@ copie l'identifiant dans la liste hors base, rejoue cette liste après une resta
 INV-7 est vérifié sur toute la base et le stockage (`testkit::erasure::personal_data_left`, tests `ac_p2_t8b_inv7_no_personal_data_left` et
 `ac_p2_t8b_erasure_raw_blobs`). Écran : `/c/{numéro}/erase` (P2-T8b2).
 
-Limites connues du lot 1 : les copies des emails restées dans la boîte IMAP du fournisseur ne sont pas supprimées (P2-T16) ; les contenus des pièces
+Limites connues du lot 1 : les copies des emails restées dans la boîte IMAP du fournisseur, réception ou dossier d'archives, ne sont pas supprimées (P2-T16 les range, sans rien effacer) ; les contenus des pièces
 jointes sont rangés juste après l'enregistrement du message (`jobs::processing`, après `commit_inbound`) : un effacement qui passe entre les deux
 supprime les lignes avant que le contenu soit écrit, et ce contenu reste orphelin dans le stockage, cité par aucune ligne (ni lisible par
 l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse-miettes du stockage (suite de P2-T8b).
@@ -1363,7 +1368,7 @@ l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse
 | `articles`, `article_versions` | non concernés : textes de l'équipe, sans donnée d'un contact (règle d'écriture, aucun contrôle automatique) |
 | `inbound_emails` | **Fait (0027 pour l'exploitation, 0091 pour l'application ; `inbound_outcomes.sender_sha256` de ses adresses remis à NULL)** : ligne gardée (aucune donnée personnelle, elle empêche de ressusciter l'email à une relecture de la boîte) et marquée dans `inbound_purges`. Bruts retrouvés : ceux des conversations du contact, ceux des messages qu'il a écrits ailleurs, et ceux (refusés, doublons, en échec) dont l'expéditeur a l'une de ses adresses (`sender_sha256`). Lancée application arrêtée, refus tant qu'un brut attend son traitement ; par l'application, refus tant qu'un email attend dans une boîte activée, quelle qu'elle soit (sauf rejeu de la liste : seulement les boîtes de ses demandes), et un email purgé pendant son traitement ne crée rien. Limites : un brut dont le `From` ou le fichier était illisible au traitement, un brut mis en échec sans être relu (P1-T18c), ou venu d'une adresse retirée de la fiche, ne se retrouve pas par l'adresse |
 | Boîte IMAP (P2-T8b1-suite) | **Fait en partie (0094)** : l'empreinte de chaque brut purgé est gardée (`erased_raws`) et copiée dans la liste hors base ; un email de même empreinte relu dans la boîte est purgé dès son enregistrement, sorti de la file `inbound_queue` et jamais traité (`ac_p2_t8b_erasure_imap_mailbox`, `ac_p2_t8b_erased_raw_leaves_the_queue`), ou au passage suivant si l'empreinte arrive après lui (`ac_p2_t8b_fingerprint_after_email_swept`). La relève et le traitement attendent le premier passage de la tâche `effacement`. Email déjà traité : son message n'est pas effacé d'office, `/tasksz` rend `efface_revenu`. Les emails restent **dans la boîte** : les supprimer à la main (OPERATIONS §3) |
-| Empreintes gardées (`erased_raws`, `inbound_emails.raw_sha256`, `email_meta.raw_sha256`, liste hors base) | **Gardées après l'effacement, et pourquoi** : SHA-256 de l'email entier. On ne retrouve ni la personne ni le texte à partir d'elle, mais **qui détient déjà l'email exact peut prouver qu'il a été reçu ici, puis effacé** : c'est une donnée pseudonyme, pas anonyme (`app_ro` ne la lit pas, les journaux ne la citent jamais). Sans elle, un email effacé reviendrait à la première relecture de la boîte. **Durée** : au moins celle des sauvegardes (35 jours), et plus longtemps tant que l'email peut rester dans la boîte IMAP, que l'application ne vide pas (P2-T16) : une boîte renumérotée ou une base restaurée la relit en entier. Donc sans limite aujourd'hui ; quand la rétention de la boîte existera, P2-T8b4 fixera la fin (la plus longue des deux durées) |
+| Empreintes gardées (`erased_raws`, `inbound_emails.raw_sha256`, `email_meta.raw_sha256`, liste hors base) | **Gardées après l'effacement, et pourquoi** : SHA-256 de l'email entier. On ne retrouve ni la personne ni le texte à partir d'elle, mais **qui détient déjà l'email exact peut prouver qu'il a été reçu ici, puis effacé** : c'est une donnée pseudonyme, pas anonyme (`app_ro` ne la lit pas, les journaux ne la citent jamais). Sans elle, un email effacé reviendrait à la première relecture de la boîte. **Durée** : au moins celle des sauvegardes (35 jours), et plus longtemps tant que l'email peut rester dans la boîte IMAP, que l'application ne vide pas (P2-T16 déplace, sans supprimer) : une boîte renumérotée ou une base restaurée la relit en entier. Donc sans limite aujourd'hui ; quand la rétention de la boîte existera, P2-T8b4 fixera la fin (la plus longue des deux durées) |
 | Blobs `.eml` bruts | **Fait (P2-T8b)** : supprimés par la tâche `effacement` (`erasure_blobs`) s'ils ne servent plus ; la procédure `erase_mail_traces` (0027) laisse encore la suppression à la main. **Cible** : supprimés, **y compris toutes leurs versions** (versioning du stockage objet) et la copie chez le second fournisseur |
 | Sauvegardes | effacement au fil de la rotation (35 jours), mentionné dans la politique de confidentialité ; une base restaurée d'avant l'effacement est effacée de nouveau par la liste hors base `<blob_dir>/erasures.list` (tâche `effacement`, `ac_p2_t8b_erasure_replayed_after_restore`). Chaque ligne de la liste est signée (HMAC-SHA-256, sous-clé de `ip_hash_key`, hors du dossier de la liste) : une ligne modifiée ou ajoutée à la main est ignorée, avec une alerte et le passage en échec (`/tasksz` : `effacement_en_panne`). Limite : un serveur perdu avec son disque perd aussi la liste, d'où sa copie hors serveur (OPERATIONS §3) |
 | `conversation_events`, `audit_log` | rien à faire : ne contiennent aucune donnée personnelle (INV-11) |

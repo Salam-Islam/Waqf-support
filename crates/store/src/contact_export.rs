@@ -575,10 +575,10 @@ async fn attached(tx: &mut PgConnection, messages: &[Message], bounds: Bounds) -
     let ids: Vec<&str> = messages.iter().map(|message| message.id.as_str()).collect();
     let rows: Vec<(String, String, Vec<u8>, bool)> = sqlx::query_as(
         "SELECT message_id::text, jsonb_build_object('name', filename, 'mime', sniffed_mime, 'size_bytes', size_bytes,
-                  'scan', scan)::text, blob_sha256, purged_at IS NOT NULL FROM (
-           SELECT message_id, id, filename, sniffed_mime, size_bytes, scan::text, blob_sha256, purged_at FROM attachments
+                  'scan', scan, 'antivirus', antivirus)::text, blob_sha256, purged_at IS NOT NULL FROM (
+           SELECT message_id, id, filename, sniffed_mime, size_bytes, scan::text, antivirus::text, blob_sha256, purged_at FROM attachments
            UNION ALL
-           SELECT message_id, id, filename, sniffed_mime, size_bytes, NULL, blob_sha256, purged_at FROM reply_files) AS f
+           SELECT message_id, id, filename, sniffed_mime, size_bytes, NULL, NULL, blob_sha256, purged_at FROM reply_files) AS f
          WHERE message_id = ANY ($1::uuid[]) ORDER BY message_id, id LIMIT $2",
     )
     .bind(ids)

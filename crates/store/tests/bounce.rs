@@ -5,11 +5,11 @@
 mod bounced_reply;
 
 use bounced_reply::{CONVERSATION, MAILBOX, MESSAGE, TestResult, fixture, linked, run};
-use domain::ConversationId;
 use domain::bounce::BounceOutcome;
 use domain::ids::MailboxId;
 use domain::parsed::DsnReport;
 use domain::threading::{ConversationState, SenderCheck, ThreadDecision, TokenCheck};
+use domain::{AckId, ConversationId};
 use sqlx::PgPool;
 use store::bounce::cited;
 use store::ingest::thread_index;
@@ -119,5 +119,62 @@ async fn ac_p2_t4_bounce_shares_the_request_state_with_threading() -> TestResult
         let lookup = thread_index(&mut *app.acquire().await?, token, &[], None, None).await?;
         assert_eq!(lookup.known.iter().map(|k| k.state).collect::<Vec<_>>(), [want]);
     }
+    Ok(())
+}
+
+const ACK: &str = "0190a8f0-0000-7000-8000-0000000000a7";
+
+/// Un accusé de l'email reçu `e2`, remis à `omar@example.net`, dans la demande de la réponse.
+async fn with_ack(pool: &PgPool) -> TestResult<PgPool> {
+    let app = fixture(pool).await?;
+    run(
+        pool,
+        "INSERT INTO messages (id, conversation_id, kind, author_contact_id, body_text)
+           VALUES ('0190a8f0-0000-7000-8000-0000000000e2', '0190a8f0-0000-7000-8000-0000000000c1', 'inbound',
+                   '0190a8f0-0000-7000-8000-0000000000d1', 'Salam');
+         INSERT INTO outbox (id, kind, idempotency_key, payload, message_id, recipient, attempts, sent_at)
+           VALUES ('0190a8f0-0000-7000-8000-0000000000a7', 'ack_email', 'ack:e2', '{}',
+                   '0190a8f0-0000-7000-8000-0000000000e2', 'omar@example.net', 1, 'epoch');
+         INSERT INTO outbound_emails (outbox_id, message_id, recipient, raw_sha256, size_bytes, attempt, handed_at)
+           VALUES ('0190a8f0-0000-7000-8000-0000000000a7', '0190a8f0-0000-7000-8000-0000000000e2', 'omar@example.net',
+                   decode(repeat('02', 32), 'hex'), 10, 1, 'epoch')",
+    )
+    .await?;
+    Ok(app)
+}
+
+fn ack_failed(recipient: &str) -> DsnReport {
+    failed(&format!("ack-{ACK}@reply.example.org"), recipient)
+}
+
+/// L'avis d'un accusé désigne la demande accusée, même fermée, si l'accusé, la boîte, le domaine et l'adresse correspondent.
+#[tokio::test]
+async fn ac_p1_t16_ack_bounce_designates_its_request() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = with_ack(&pool).await?;
+    let want = |outcome| -> TestResult<_> {
+        let (conversation, ack) = (ConversationId::parse(CONVERSATION)?, AckId::parse(ACK)?);
+        Ok(Some(ThreadDecision::AckBounce { conversation, ack, outcome }))
+    };
+    let dsn = ack_failed("Omar@example.net");
+    assert_eq!(found(&app, MAILBOX, &dsn).await?, want(BounceOutcome::Failed)?);
+    let delayed = DsnReport { failed: vec![], delayed: vec!["omar@example.net".into()], ..ack_failed(CLIENT) };
+    assert_eq!(found(&app, MAILBOX, &delayed).await?, want(BounceOutcome::Delayed)?);
+    let unknown = failed(&format!("ack-{MESSAGE}@reply.example.org"), "omar@example.net");
+    let reply_row = failed("ack-0190a8f0-0000-7000-8000-000000000071@reply.example.org", CLIENT);
+    let elsewhere = failed(&format!("ack-{ACK}@example.net"), "omar@example.net");
+    for (case, mailbox, other) in [
+        ("autre boîte, même domaine", OTHER_MAILBOX, &dsn),
+        ("accusé inconnu", MAILBOX, &unknown),
+        ("ligne d'une réponse, pas d'un accusé", MAILBOX, &reply_row),
+        ("autre domaine", MAILBOX, &elsewhere),
+        ("adresse d'une réponse, pas de l'accusé", MAILBOX, &ack_failed(CLIENT)),
+    ] {
+        assert_eq!(found(&app, mailbox, other).await?, None, "{case}");
+    }
+    run(&pool, "UPDATE conversations SET status = 'closed'").await?;
+    assert_eq!(found(&app, MAILBOX, &dsn).await?, want(BounceOutcome::Failed)?);
+    run(&pool, "UPDATE outbound_emails SET recipient = 'erased@invalid'").await?;
+    assert_eq!(found(&app, MAILBOX, &ack_failed("erased@invalid")).await?, None, "personne effacée");
     Ok(())
 }

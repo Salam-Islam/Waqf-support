@@ -2,7 +2,7 @@
 //! avis : il ne compte que s'il cite exactement le Message-ID d'une de nos réponses, sur la boîte qui l'a envoyée, et
 //! nomme l'adresse à laquelle elle est partie. La couche base fournit cette réponse ; ces fonctions comparent.
 
-use crate::ids::{ConversationId, MessageId};
+use crate::ids::{AckId, ConversationId, MessageId};
 use crate::parsed::DsnReport;
 use crate::threading::{ConversationState, SenderCheck, ThreadDecision};
 
@@ -62,6 +62,20 @@ pub fn cited_reply(dsn: &DsnReport) -> Option<CitedReply> {
     let (id, domain) = dsn.original_message_id.as_deref()?.split_once('@')?;
     let message = MessageId::parse(id).ok().filter(|message| message.to_string() == id)?;
     Some(CitedReply { message, domain: domain.to_owned() })
+}
+
+/// L'accusé de réception que l'avis dit citer (P1-T16c), comme `CitedReply`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CitedAck {
+    pub ack: AckId,
+    pub domain: String,
+}
+
+/// `None` si le Message-ID cité n'a pas exactement la forme d'un accusé (`<ack-uuid>@<domaine>`, EMAIL §4.2).
+pub fn cited_ack(dsn: &DsnReport) -> Option<CitedAck> {
+    let (id, domain) = dsn.original_message_id.as_deref()?.strip_prefix("ack-")?.split_once('@')?;
+    let ack = AckId::parse(id).ok().filter(|ack| ack.as_uuid().to_string() == id)?;
+    Some(CitedAck { ack, domain: domain.to_owned() })
 }
 
 /// Ce que l'avis dit de `recipient`, l'adresse à laquelle la réponse est partie ; `None` s'il n'en dit rien. Un avis qui

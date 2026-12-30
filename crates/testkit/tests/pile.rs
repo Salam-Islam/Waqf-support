@@ -32,6 +32,10 @@ impl Stack {
         fs::create_dir_all(dir.join("state"))?;
         fs::create_dir_all(dir.join("stack"))?;
         fs::copy(staging().join("waqf-compose"), dir.join("stack/waqf-compose"))?;
+        fs::create_dir_all(dir.join("stack/antivirus"))?;
+        for conf in ["clamd.conf", "freshclam.conf"] {
+            fs::write(dir.join("stack/antivirus").join(conf), "LogTime no\n")?;
+        }
         fs::write(dir.join("stack/Caddyfile"), "{$WAQF_DOMAIN} {\n}\n")?;
         fs::write(dir.join("stack/config.local.toml"), config)?;
         let env = format!(
@@ -44,7 +48,7 @@ impl Stack {
             fs::write(dir.join("state/current-digest"), format!("{d}\n"))?;
         }
         let docker = format!(
-            "#!/bin/sh\necho \"docker digest=${{WAQF_APP_DIGEST:-}} domain=${{WAQF_DOMAIN:-}} config=${{WAQF_CONFIG_SHA:-}} $*\" >> '{}'\n",
+            "#!/bin/sh\necho \"docker digest=${{WAQF_APP_DIGEST:-}} domain=${{WAQF_DOMAIN:-}} config=${{WAQF_CONFIG_SHA:-}} av=${{WAQF_ANTIVIRUS_SHA:-}} $*\" >> '{}'\n",
             dir.join("calls.log").display()
         );
         fs::write(dir.join("bin/docker"), docker)?;
@@ -58,6 +62,7 @@ impl Stack {
             .args(args)
             .env_clear()
             .env("PATH", format!("{}:/usr/bin:/bin", self.0.join("bin").display()))
+            .env("WAQF_EGRESS", self.0.join("ponts"))
             .output()?)
     }
 
@@ -86,7 +91,7 @@ fn ac_p2_t22e_waqf_compose_uses_the_running_digest() -> TestResult {
     let calls = stack.calls();
     let prefix = format!("docker digest={DIGEST} domain=staging.example.org config=");
     assert!(calls.starts_with(&prefix), "{calls}");
-    let tail = format!(" compose --project-directory {0} --file {0}/compose.yaml ps\n", dir.display());
+    let tail = format!(" av= compose --project-directory {0} --file {0}/compose.yaml ps\n", dir.display());
     assert!(calls.ends_with(&tail), "{calls}");
     assert!(!calls.contains("compose.audit.yaml"), "pas d'option d'audit sans audit_anchor_to : {calls}");
 
@@ -94,6 +99,26 @@ fn ac_p2_t22e_waqf_compose_uses_the_running_digest() -> TestResult {
     let stack = Stack::new("audit", Some(DIGEST), "audit_anchor_to = \"x@example.org\"\n")?;
     assert!(stack.run(&["ps"])?.status.success());
     assert!(stack.calls().contains(&format!("--file {}/compose.audit.yaml ps", stack.0.join("stack").display())));
+
+    // Antivirus réglé (P1-T7c2) : de même.
+    let stack = Stack::new("antivirus", Some(DIGEST), "clamd_socket = \"/run/waqf-clamd/clamd.sock\"\n")?;
+    assert!(stack.run(&["ps"])?.status.success());
+    let added = format!("--file {}/compose.antivirus.yaml ps", stack.0.join("stack").display());
+    assert!(stack.calls().contains(&added), "{}", stack.calls());
+    // Rien ne démarre sans le filtre de sortie de son pont ; un réglage modifié change l'empreinte, donc recrée le conteneur.
+    let up = ["up", "--detach", "clamd"];
+    let out = stack.run(&up)?;
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("waqf-av"));
+    assert!(!stack.calls().contains(" up "), "{}", stack.calls());
+    fs::write(stack.0.join("ponts"), "waqf-mail\nwaqf-av\n")?;
+    assert!(stack.run(&up)?.status.success());
+    let seal =
+        |calls: String| calls.lines().last().and_then(|l| l.split(" av=").nth(1)?.split(' ').next().map(str::to_owned));
+    let before = seal(stack.calls()).ok_or("empreinte")?;
+    assert_eq!(before.len(), 64);
+    fs::write(stack.0.join("stack/antivirus/freshclam.conf"), "Checks 12\n")?;
+    assert!(stack.run(&up)?.status.success());
+    assert_ne!(seal(stack.calls()), Some(before));
     Ok(())
 }
 

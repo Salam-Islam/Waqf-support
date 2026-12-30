@@ -5114,6 +5114,51 @@ test("ac_p1_t7_attachments_shown_e2e", async ({ browser }, info) => {
   }
 });
 
+test("ac_p1_t7_original_download_e2e", async ({ browser }, info) => {
+  // P1-T7c2 : le fichier d'origine dit sain se télécharge au clavier, octet pour octet, sans quitter la demande ; les autres disent
+  // pourquoi ils restent fermés. Axe sans violation, FR clair et AR sombre. L'avis de l'antivirus est écrit ici : aucun `clamd`.
+  const pdf = Buffer.from("%PDF-1.4\n% attestation inventée\n%%EOF\n");
+  const hex = createHash("sha256").update(pdf).digest("hex");
+  const folder = path.join("/tmp/waqf_e2e-blobs/sha256", hex.slice(0, 2), hex.slice(2, 4));
+  fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(folder, hex), pdf, { mode: 0o600 });
+  const number = replyableConversation("Attestation à télécharger");
+  sql(`INSERT INTO attachments (message_id, blob_sha256, filename, sniffed_mime, size_bytes, scan, antivirus, expires_at)
+       SELECT m.id, decode('${hex}', 'hex'), f.name, f.mime, ${pdf.length}, f.scan::scan_status, f.antivirus::antivirus_status, now() + interval '90 days'
+       FROM messages m JOIN conversations c ON c.id = m.conversation_id,
+            (VALUES ('attestation.pdf', 'application/pdf', 'pending', 'clean'), ('attente.pdf', 'application/pdf', 'pending', 'pending'),
+                    ('erreur.pdf', 'application/pdf', 'pending', 'error'), ('piege.pdf', 'application/pdf', 'pending', 'infected'),
+                    ('installer.bin', 'application/octet-stream', 'rejected', 'pending')) f(name, mime, scan, antivirus)
+       WHERE c.number = ${number} AND m.kind = 'inbound'`);
+  for (const [language, colorScheme] of [["fr", "light"], ["ar", "dark"]] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width: 1440 });
+    const errors: string[] = [];
+    tab.on("console", (msg) => msg.type() === "error" && errors.push(msg.text()));
+    await tab.goto(`/c/WS-${number}`);
+    const list = tab.locator("ul.pj");
+    await expect(list.locator("li")).toHaveCount(5);
+    await expect(list.locator("a")).toHaveCount(1);
+    const texts = language === "fr"
+      ? ["Contrôle antivirus en cours", "Non contrôlée par l'antivirus", "Bloquée par l'antivirus"]
+      : ["فحص مكافح الفيروسات جارٍ", "تعذّر فحصه", "حظره مكافح الفيروسات"];
+    for (const text of texts) await expect(list).toContainText(text);
+    const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+    await list.scrollIntoViewIfNeeded();
+    await tab.screenshot({ path: info.outputPath(`original-${language}-${colorScheme}.png`) });
+    const download = tab.waitForEvent("download");
+    await list.locator("a").focus();
+    await tab.keyboard.press("Enter");
+    const file = await download;
+    expect(file.suggestedFilename()).toBe("attestation.pdf");
+    expect(fs.readFileSync(await file.path()).equals(pdf), "octet pour octet").toBe(true);
+    expect(tab.url()).toContain(`/c/WS-${number}`);
+    expect(errors).toEqual([]);
+    await context.close();
+  }
+  expect(sql(`SELECT count(*) FROM audit.audit_log WHERE action = 'attachment.downloaded'`)).toBe("2");
+});
+
 test("ac_p1_t7_reply_files_e2e", async ({ browser }, info) => {
   // P1-T7d1 : « Joindre un fichier » au clavier ouvre le choix de fichiers ; le fichier part, la liste sous le champ se
   // relit (nom, taille, « Retirer ») et le texte en cours reste ; un format refusé est annoncé ; « Retirer » vide la
@@ -6986,6 +7031,9 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
     await expect(last).toHaveValue(secs % 2 ? "336" : "");
     await expect(soon).toHaveValue(String(secs));
     await tab.locator('input[name="auto_close_hours"]').fill("720");
+    // P2-T16 : l'âge d'archivage, 24 mois au départ.
+    await expect(tab.locator('input[name="mailbox_archive_months"]')).toHaveValue("24");
+    await tab.locator('input[name="mailbox_archive_months"]').fill("12");
     await tab.locator('form[action="/admin/settings/lasting"] button').click();
     await expect(tab.getByRole("heading", { level: 1, name: w.confirm })).toBeVisible();
     await expect(tab.locator(".tags tbody tr").first().locator("td").nth(1)).toHaveText(w.hours);
@@ -7008,7 +7056,7 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
   sql("UPDATE agent_passkeys SET passkey_json = jsonb_set(passkey_json, '{cred,counter}', '0')");
   problems.length = 0;
   const asked = "/admin/settings/lasting?auto_close_hours=8760&raw_days=3650&sent_file_days="
-    + "&received_file_days=&bot_list_email_months=12&bot_list_settled_months=36&bot_report_days=366&article_feedback_days=90";
+    + "&received_file_days=&bot_list_email_months=12&bot_list_settled_months=36&bot_report_days=366&article_feedback_days=90&mailbox_archive_months=";
   await page.goto(asked);
   const save = page.locator("#settings-lasting button");
   await page.locator("#reauth button").click();
@@ -7024,7 +7072,7 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
   await expect(page.locator('input[name="raw_days"]')).toHaveValue("3650");
   await expect(page.locator('input[name="sent_file_days"]')).toHaveValue("");
   expect(sql("SELECT auto_close_hours, raw_days, sent_file_days, lasting_version FROM service_settings")).toBe("8760|3650|0|2");
-  expect(sql("SELECT received_file_days, bot_list_email_months, article_feedback_days FROM service_settings")).toBe("0|12|90");
+  expect(sql("SELECT received_file_days, bot_list_email_months, article_feedback_days, mailbox_archive_months FROM service_settings")).toBe("0|12|90|0");
   await page.goto("/admin/sessions/confirm?signed_in_idle_hours=8&signed_in_max_days=7");
   const shorten = page.locator("#settings-sessions button");
   await page.locator("#reauth button").click();

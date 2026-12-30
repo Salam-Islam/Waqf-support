@@ -330,7 +330,7 @@ pub async fn load(db: impl PgExecutor<'_>, server: &ServiceSettings) -> Result<L
                 sla_low_resolution_hours, sla_normal_first_hours, sla_normal_resolution_hours, sla_high_first_hours,
                 sla_high_resolution_hours, sla_urgent_first_hours, sla_urgent_resolution_hours],
                 lasting_version, ARRAY[auto_close_hours, raw_days, sent_file_days, received_file_days, bot_list_email_months,
-                bot_list_settled_months, bot_report_days, article_feedback_days], reminders_version,
+                bot_list_settled_months, bot_report_days, article_feedback_days, mailbox_archive_months], reminders_version,
                 ARRAY[sla_soon_hours, article_review_days, answer_review_days, translation_late_days, notice_keep_hours], pauses_version,
                 ARRAY[pause_usual_hours, pause_2_hours, pause_3_hours, pause_4_hours, pause_5_hours] FROM service_settings",
     )
@@ -346,7 +346,7 @@ async fn load_locked(tx: &mut Transaction<'_, Postgres>, server: &ServiceSetting
                 sla_low_resolution_hours, sla_normal_first_hours, sla_normal_resolution_hours, sla_high_first_hours,
                 sla_high_resolution_hours, sla_urgent_first_hours, sla_urgent_resolution_hours],
                 lasting_version, ARRAY[auto_close_hours, raw_days, sent_file_days, received_file_days, bot_list_email_months,
-                bot_list_settled_months, bot_report_days, article_feedback_days], reminders_version,
+                bot_list_settled_months, bot_report_days, article_feedback_days, mailbox_archive_months], reminders_version,
                 ARRAY[sla_soon_hours, article_review_days, answer_review_days, translation_late_days, notice_keep_hours], pauses_version,
                 ARRAY[pause_usual_hours, pause_2_hours, pause_3_hours, pause_4_hours, pause_5_hours] FROM service_settings
          FOR UPDATE",
@@ -487,7 +487,7 @@ async fn write_lasting(
     tx: &mut Transaction<'_, Postgres>,
     agent: AgentId,
     first: bool,
-    (from, to): ([u32; 8], [u32; 8]),
+    (from, to): ([u32; 9], [u32; 9]),
     now: Timestamp,
 ) -> Result<i64, SaveError> {
     let version: i64 = sqlx::query_scalar(
@@ -495,6 +495,7 @@ async fn write_lasting(
            raw_days = ($1::int[])[2], sent_file_days = ($1::int[])[3], received_file_days = ($1::int[])[4],
            bot_list_email_months = ($1::int[])[5], bot_list_settled_months = ($1::int[])[6],
            bot_report_days = ($1::int[])[7], article_feedback_days = ($1::int[])[8],
+           mailbox_archive_months = ($1::int[])[9],
            privacy_updated_at = to_timestamp($2::bigint / 1000000.0) RETURNING lasting_version",
     )
     .bind(ints(&to)?)

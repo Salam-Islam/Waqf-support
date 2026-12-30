@@ -8,6 +8,7 @@ use axum::extract::{Path, State};
 use axum::http::Uri;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use domain::antivirus::Original;
 use domain::attachment::{Shown, SizeUnit, size_label};
 use domain::authz::{
     can_assign, can_erase_person, can_follow_bot, can_note, can_open_attachment, can_propose_tags, can_reception,
@@ -33,7 +34,7 @@ use crate::inbox::{Filters, PaletteAction, Screen, load_screen};
 use crate::session::{Reread, Signed};
 use crate::timeline::{Days, Line, RequestPath, Run};
 use crate::triage::{UNSPECIFIED, pause_value, spoken_pause};
-use crate::{AppState, assets, i18n, render, with_csrf};
+use crate::{AppState, Installed, assets, i18n, render, with_csrf};
 
 struct Message {
     id: String,
@@ -100,6 +101,29 @@ struct FileChip {
     size: u64,
     unit: &'static str,
     opens: Opens,
+    original: OriginalLink,
+}
+
+/// L'original d'une pièce reçue (P1-T7c2), si un antivirus est installé.
+enum OriginalLink {
+    /// Sain : lien de téléchargement.
+    Open,
+    /// Clé du texte qui dit pourquoi il est fermé.
+    Not(&'static str),
+    Nothing,
+}
+
+/// Ce que l'application peut servir : le contenu des pièces, et leur original.
+#[derive(Clone, Copy)]
+struct Plugged {
+    blobs: bool,
+    antivirus: Installed,
+}
+
+impl Plugged {
+    fn of(state: &AppState) -> Self {
+        Self { blobs: state.blobs.is_some(), antivirus: state.antivirus }
+    }
 }
 
 /// Ce qui accompagne le nom et la taille d'une pastille.
@@ -113,9 +137,16 @@ enum Opens {
 }
 
 impl FileChip {
-    /// Sans stockage branché (`plugged` faux), aucune copie ne peut être servie : pas de lien mort, « pas encore ».
-    fn of(file: store::attachments::ShownFile, plugged: bool) -> Self {
+    /// Sans stockage branché, aucune copie ne peut être servie : pas de lien mort, « pas encore ».
+    fn of(file: store::attachments::ShownFile, plugged: Plugged) -> Self {
         let (size, unit) = size_label(file.size);
+        let original = match file.original {
+            _ if !plugged.blobs || plugged.antivirus == Installed::No => OriginalLink::Nothing,
+            Original::Open => OriginalLink::Open,
+            Original::Checking => OriginalLink::Not("attachment-checking"),
+            Original::Unchecked => OriginalLink::Not("attachment-unchecked"),
+            Original::Closed => OriginalLink::Nothing,
+        };
         Self {
             id: file.id,
             name: neutralize_bidi(&file.name),
@@ -126,12 +157,14 @@ impl FileChip {
                 SizeUnit::Mib => "size-mib",
             },
             opens: match file.shown {
-                Shown::Visible if plugged => Opens::Copy,
+                Shown::Visible if plugged.blobs => Opens::Copy,
                 Shown::Visible | Shown::Waiting => Opens::Not("attachment-waiting"),
                 Shown::Unreadable => Opens::Not("attachment-unreadable"),
+                Shown::Blocked => Opens::Not("attachment-blocked"),
                 Shown::Expired => Opens::Not("attachment-expired"),
                 Shown::Sent => Opens::Nothing,
             },
+            original,
         }
     }
 }
@@ -203,7 +236,7 @@ impl Message {
         *previous = author;
     }
 
-    fn of(row: MessageRow, files: &[store::attachments::ShownFile], plugged: bool) -> Self {
+    fn of(row: MessageRow, files: &[store::attachments::ShownFile], plugged: Plugged) -> Self {
         let suspicion = |reason: &str| row.suspicion.iter().any(|s| s == reason);
         let warnings = [
             (row.sender_mismatch, "warn-sender-mismatch"),
@@ -858,7 +891,7 @@ pub(crate) async fn page(
     let mut days = Days { previous: None, today };
     let mut changes = page.events.into_iter().filter_map(|e| Line::of(e, &catalogue)).peekable();
     let mut previous_author = None;
-    let plugged = state.blobs.is_some();
+    let plugged = Plugged::of(&state);
     let messages: Vec<Message> = page
         .messages
         .into_iter()

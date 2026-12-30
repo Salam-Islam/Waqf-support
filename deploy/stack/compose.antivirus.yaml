@@ -1,0 +1,85 @@
+# Option de la pile : antivirus des pièces jointes reçues (P1-T7c2, OPERATIONS §2). Ajoutée à compose.yaml par deploy.sh et
+# waqf-compose quand la configuration règle `clamd_socket` ; sans elle, l'original d'une pièce jointe reste fermé.
+# Mémoire : environ 1 Gio de plus en service (OPERATIONS §7).
+services:
+  app:
+    volumes:
+      - clamd_socket:/run/waqf-clamd
+
+  # Analyse, sans aucun réseau ni secret, ni accès à la base ou aux emails : il ne reçoit que des octets, par le socket.
+  clamd:
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    image: clamav/clamav-debian:1.5.5@sha256:cae7b04f62d66416f2355847b4b300df1d6c18244a15cc6ec1733665eafac9a4
+    # Utilisateur clamav de l'image, à qui sont ses signatures ; jamais root.
+    user: "1000:1000"
+    entrypoint: ["/usr/sbin/clamd", "--config-file=/etc/waqf/clamd.conf"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    network_mode: none
+    # Les deux fichiers de réglages, montés un par un : sans cette empreinte, un changement n'atteindrait pas le conteneur (P2-T22e).
+    labels:
+      waqf.antivirus-sha256: ${WAQF_ANTIVIRUS_SHA:-}
+    restart: unless-stopped
+    volumes:
+      - ./antivirus/clamd.conf:/etc/waqf/clamd.conf:ro
+      - signatures:/var/lib/clamav:ro
+      - clamd_socket:/run/waqf-clamd
+    tmpfs: ["/tmp:size=256m,mode=1777,noexec,nosuid,nodev"]
+    healthcheck:
+      test: ["CMD", "clamdscan", "--config-file=/etc/waqf/clamd.conf", "--ping", "1"]
+      interval: 30s
+      timeout: 10s
+      start_period: 5m
+    mem_limit: 2g
+    memswap_limit: 2g
+    cpus: 1.0
+    pids_limit: 64
+
+  # Mise à jour des signatures : seul conteneur de l'option qui sort vers Internet, et il ne voit aucun fichier reçu.
+  freshclam:
+    logging: *logging
+    image: clamav/clamav-debian:1.5.5@sha256:cae7b04f62d66416f2355847b4b300df1d6c18244a15cc6ec1733665eafac9a4
+    user: "1000:1000"
+    entrypoint: ["/usr/bin/freshclam", "--daemon", "--config-file=/etc/waqf/freshclam.conf"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    # Pont au nom fixe, filtré sur l'hôte par waqf-egress.sh : HTTPS et DNS seulement.
+    networks: [signatures]
+    labels:
+      waqf.antivirus-sha256: ${WAQF_ANTIVIRUS_SHA:-}
+    restart: unless-stopped
+    volumes:
+      - ./antivirus/freshclam.conf:/etc/waqf/freshclam.conf:ro
+      - signatures:/var/lib/clamav
+    tmpfs: ["/tmp:size=64m,mode=1777,noexec,nosuid,nodev"]
+    healthcheck:
+      disable: true
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 0.5
+    pids_limit: 32
+
+networks:
+  signatures:
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.name: waqf-av
+
+volumes:
+  # Rempli par l'image au premier démarrage, puis tenu à jour par `freshclam`.
+  signatures:
+    name: ${WAQF_VOLUMES:-waqf}_signatures
+  # Dossier du socket : à l'utilisateur de `clamd` ; le groupe 65532 est celui de `app`, qui peut seulement s'y connecter.
+  clamd_socket:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: uid=1000,gid=65532,mode=0750,size=1m

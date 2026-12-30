@@ -78,6 +78,15 @@ pub const RECONCILE_PASS_BUDGET: Duration = Duration::from_mins(20);
 /// Rapprochement : une boîte activée sans rapport abouti depuis cette durée (une période et deux passages de marge)
 /// est en retard : alerte `rapprochement_en_retard`.
 pub const RECONCILE_OVERDUE: Duration = Duration::from_hours(26);
+/// Archivage des vieux emails de la boîte (P2-T16) : pause entre deux passages.
+pub const MAILBOX_ARCHIVE_PERIOD: Duration = Duration::from_hours(1);
+/// Archivage : âge minimal réglable, en mois : l'équipe retrouve toujours les emails récents dans la réception.
+pub const MAILBOX_ARCHIVE_MIN_MONTHS: u32 = 3;
+/// Archivage : emails déplacés par commande, et au plus par boîte et par passage (la suite au passage suivant).
+pub const MAILBOX_ARCHIVE_BATCH: usize = 100;
+pub const MAILBOX_ARCHIVE_PASS_MAX: usize = 2_000;
+/// Archivage : au-delà de ce temps, un passage ne commence plus ni boîte ni lot.
+pub const MAILBOX_ARCHIVE_BUDGET: Duration = Duration::from_mins(20);
 /// Brouillon d'une réponse (P1-T12f) : oublié 30 jours après son dernier enregistrement.
 pub const DRAFT_KEEP: Duration = Duration::from_hours(720);
 /// Brouillons oubliés par passage de purge, au plus (la suite au passage suivant).
@@ -294,6 +303,16 @@ pub const RENDER_ANSWER_MAX_BYTES: usize = 24 * MIB;
 pub const RENDER_THUMBNAIL_WIDTH: u32 = 320;
 pub const RENDER_THUMBNAIL_HEIGHT: u32 = 240;
 pub const RENDER_THUMBNAIL_MAX_BYTES: usize = 256 * KIB;
+/// Antivirus (P1-T7c2) : fichiers analysés par passage, pause entre deux passages, essais avant de renoncer à un fichier,
+/// attente d'une réponse (le `MaxScanTime` de `clamd.conf`, 120 s, plus une marge), morceau envoyé, réponse lue au plus.
+pub const ANTIVIRUS_BATCH_MAX: u16 = 20;
+pub const ANTIVIRUS_JOB_INTERVAL: Duration = Duration::from_secs(30);
+pub const ANTIVIRUS_MAX_ATTEMPTS: i16 = 3;
+pub const ANTIVIRUS_DEADLINE: Duration = Duration::from_secs(150);
+pub const ANTIVIRUS_CHUNK_BYTES: usize = 64 * KIB;
+pub const ANTIVIRUS_REPLY_MAX_BYTES: usize = 4 * KIB;
+/// Au-delà de cet âge des signatures, plus aucun fichier n'est dit sain : leur mise à jour est en panne.
+pub const ANTIVIRUS_SIGNATURES_MAX_AGE: Duration = Duration::from_hours(7 * 24);
 pub const WIDGET_MAX_ATTACHMENTS: usize = 3;
 pub const WIDGET_MAX_ATTACHMENTS_BYTES: usize = 10 * MIB;
 pub const WIDGET_MAX_MESSAGE_CHARS: usize = 5000;

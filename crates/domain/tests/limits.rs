@@ -184,6 +184,11 @@ fn ac_p2_t10_reconcile_limits() {
     assert_eq!(limits::RECONCILE_MAX_SPAN, std::time::Duration::from_hours(72));
     assert_eq!(limits::RECONCILE_FETCH_BATCH, 200);
     assert_eq!(limits::RECONCILE_PASS_BUDGET, std::time::Duration::from_mins(20));
+    // Archivage de la boîte (P2-T16).
+    assert_eq!(limits::MAILBOX_ARCHIVE_PERIOD, std::time::Duration::from_hours(1));
+    assert_eq!((limits::MAILBOX_ARCHIVE_BATCH, limits::MAILBOX_ARCHIVE_PASS_MAX), (100, 2_000));
+    assert_eq!(limits::MAILBOX_ARCHIVE_MIN_MONTHS, 3);
+    assert_eq!(limits::MAILBOX_ARCHIVE_BUDGET, std::time::Duration::from_mins(20));
     assert_eq!(limits::RECONCILE_OVERDUE, std::time::Duration::from_hours(26));
     assert!(limits::RECONCILE_OVERDUE > limits::RECONCILE_PERIOD, "le retard laisse passer une période");
     assert!(limits::RECONCILE_OVERLAP > limits::RECONCILE_UNPROCESSED_GRACE, "la marge couvre la grâce");
@@ -568,4 +573,13 @@ fn ac_p4_t3_import_limits() {
     assert_eq!((limits::IMPORT_KEY_MAX_BYTES, limits::HELP_IMPORT_MAX_BYTES), (100, 67_108_864));
     assert_eq!(limits::RESPONSE_IMPORT_MAX_BYTES, 16_777_216);
     assert_eq!((limits::OLD_PATH_MAX_BYTES, limits::ARTICLE_OLD_PATHS_MAX), (500, 10));
+}
+
+/// P1-T7c2 : bornes du contrôle antivirus.
+#[test]
+fn ac_p1_t7_antivirus_limits() {
+    assert_eq!((limits::ANTIVIRUS_BATCH_MAX, limits::ANTIVIRUS_MAX_ATTEMPTS), (20, 3));
+    assert_eq!(limits::ANTIVIRUS_CHUNK_BYTES, 65_536);
+    assert_eq!(limits::ANTIVIRUS_REPLY_MAX_BYTES, 4096);
+    assert_eq!(limits::ANTIVIRUS_SIGNATURES_MAX_AGE.as_secs(), 604_800); // 7 jours
 }

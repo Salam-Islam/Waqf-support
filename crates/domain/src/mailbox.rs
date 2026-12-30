@@ -189,6 +189,13 @@ pub enum SourceError {
     /// Copie d'une réponse plus grosse que `MAX_RAW_EMAIL_BYTES` (P1-T9b3) : jamais déposée, rien ne sert de réessayer.
     #[error("email trop gros pour être déposé")]
     TooLarge,
+    /// Archivage (P2-T16) : le serveur ne sait pas déplacer (`MOVE`, RFC 6851). Rien n'est rangé : copier puis supprimer
+    /// pourrait perdre un email.
+    #[error("le serveur de messagerie ne sait pas déplacer un email")]
+    MoveUnsupported,
+    /// Archivage (P2-T16) : le serveur refuse de déplacer ces emails-là (dossier plein, email verrouillé). Ils restent.
+    #[error("le serveur de messagerie refuse de déplacer ces emails")]
+    MoveRefused,
 }
 
 impl SourceError {
@@ -203,6 +210,8 @@ impl SourceError {
             }
             Self::SecretUnavailable => "secret_unavailable",
             Self::TooMany => "too_many",
+            Self::MoveUnsupported => "move_unsupported",
+            Self::MoveRefused => "move_refused",
         }
     }
 }

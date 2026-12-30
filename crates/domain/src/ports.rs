@@ -233,6 +233,22 @@ pub trait MailboxListing {
     ) -> impl Future<Output = Result<crate::reconcile::Listing, SourceError>> + Send;
 }
 
+/// Rangement des vieux emails de la réception dans le dossier d'archives de la même boîte (P2-T16, EMAIL §4.8). Aucune
+/// commande de suppression n'existe ici : un email rangé reste dans la boîte.
+pub trait MailboxArchive {
+    /// Numérotation de la réception, et UID croissants des emails arrivés avant le jour UTC de `before`. Lecture seule.
+    fn arrived_before(
+        &mut self,
+        before: Timestamp,
+    ) -> impl Future<Output = Result<(UidValidity, Vec<ImapUid>), SourceError>> + Send;
+    /// Déplace ces emails. `UidValidityMismatch` : dossier renuméroté depuis, rien n'est déplacé.
+    fn archive(
+        &mut self,
+        uid_validity: UidValidity,
+        uids: &[ImapUid],
+    ) -> impl Future<Output = Result<(), SourceError>> + Send;
+}
+
 /// Envoi d'un message (SMTP en production, faux en mémoire dans les tests).
 pub trait OutboundMail {
     fn send(&self, mail: &OutgoingMail) -> impl Future<Output = Result<(), SendFailure>> + Send;
