@@ -15,7 +15,7 @@ La même page va du trajet à la conversation puis au champ de réponse : jamais
 | Zone | Largeur | Contenu |
 |---|---|---|
 | Navigation | 88 px, indigo | icône et mot : À moi, Libres, Mentions, Toutes ; Réponses types, Équipe ; en bas Réglages et le profil |
-| Liste | 316 px, ivoire | onglets À traiter, En attente, En pause, avec leur compte ; les urgentes d'abord, puis les plus anciennes ; En retard en tête s'il y en a ; Résolues et Spam dans « Trier et filtrer » |
+| Liste | 316 px, ivoire | onglets À traiter, En attente, En pause, avec leur compte ; les urgentes d'abord, puis les plus anciennes ; En retard en tête s'il y en a, puis Incidents en cours, repliés ; Résolues et Spam dans « Trier et filtrer » |
 | Demande | le reste, texte de 740 px au plus, blanc | en-tête, trajet, conversation, un seul champ |
 | Panneau | 304 px, repliable | diagnostic (s'il y a une IA), contact, classement |
 

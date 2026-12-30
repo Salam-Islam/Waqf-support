@@ -297,6 +297,20 @@ bdi { overflow-wrap: anywhere; }
 .liste-onglets a[aria-current] { background: var(--papier); box-shadow: inset 0 0 0 1px var(--trait-doux); color: var(--encre); font-weight: var(--gras-titre); }
 .liste-onglets .count { margin: 0; font-size: inherit; font-weight: inherit; }
 .liste-retard a { display: flex; align-items: center; gap: 6px; min-block-size: 32px; margin: 0 var(--u2) var(--u2); padding: 0 var(--u3); border-radius: var(--angle); background: var(--alerte-fond); color: var(--alerte); font-weight: var(--gras-nom); }
+/* Incidents en cours (P4-T4d) : une ligne, le détail au clic, au-dessus des demandes. */
+.incidents { flex: none; margin: 0 var(--u2) var(--u2); border-radius: var(--angle); background: var(--prudence-fond); color: var(--prudence); }
+.incidents > summary { display: flex; align-items: center; gap: 6px; min-block-size: 32px; padding: 0 var(--u3); font-weight: var(--gras-nom); list-style: none; }
+.incidents .count { margin: 0; }
+.incidents > summary::-webkit-details-marker { display: none; }
+.incidents > summary::after { content: "+" / ""; margin-inline-start: auto; }
+.incidents[open] > summary::after { content: "−" / ""; }
+.incidents-corps { max-block-size: 40vh; overflow-y: auto; padding: var(--u2) var(--u3) var(--u3); color: var(--encre); font-size: var(--t-13); overflow-wrap: anywhere; }
+.incidents-corps section + section { margin-block-start: var(--u3); padding-block-start: var(--u3); border-block-start: 1px solid var(--prudence-trait); }
+.incidents-corps :is(h3, p) { margin: 0 0 var(--u1); }
+.incidents-corps h3 { font-size: var(--t-15); font-weight: var(--gras-titre); }
+.incidents-corps .hint { color: var(--encre-2); }
+.incident-texte { line-height: 1.6; white-space: pre-line; }
+.incident-aide { font-weight: var(--gras-nom); }
 .file { flex: 1; min-block-size: 0; overflow-y: auto; padding: 0 var(--u2) var(--u3); }
 .conversations { display: flex; flex-direction: column; gap: 2px; }
 .volet .filter-chips { padding: var(--u1) var(--u1) var(--u3); }

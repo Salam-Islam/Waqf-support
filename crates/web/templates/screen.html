@@ -97,6 +97,26 @@
 {%- if let Some(v) = screen.late %}
 <p class="liste-retard"><a id="view-{{ v.name }}" href="/inbox?view={{ v.name }}"{% if let Some(here) = v.here %} aria-current="{{ here }}"{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#mark-late"/></svg>{{ tr.msg(v.label) }}{% if let Some(count) = v.count %} <span class="count">{{ count }}</span>{% endif %}</a></p>
 {%- endif %}
+{%- if !screen.incidents.is_empty() %}
+<details class="incidents" id="incidents"><summary><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#mark-warn"/></svg>{{ tr.msg("inbox-incidents") }} <span class="count">{{ screen.incidents.len() }}</span></summary>
+<div class="incidents-corps" tabindex="0" role="group" aria-label='{{ tr.msg("inbox-incidents") }}'>
+{%- for i in screen.incidents %}
+<section>
+<h3 lang="{{ i.text.lang }}" dir="{{ i.text.dir }}">{{ i.text.title }}</h3>
+<p class="hint">{{ tr.msg(i.phase) }}{% if let Some(end) = i.ends %} · {{ tr.msg("inbox-incident-ends") }} <time dir="ltr" data-local{% if let Some(iso) = end.iso %} datetime="{{ iso }}"{% endif %}>{{ end.at }} UTC</time>{% endif %}</p>
+<p class="incident-texte" lang="{{ i.text.lang }}" dir="{{ i.text.dir }}">{{ i.text.message }}</p>
+{%- if !i.text.workaround.is_empty() %}
+<p class="incident-aide">{{ tr.msg("inbox-incident-meanwhile") }}</p>
+<p class="incident-texte" lang="{{ i.text.lang }}" dir="{{ i.text.dir }}">{{ i.text.workaround }}</p>
+{%- endif %}
+</section>
+{%- endfor %}
+{%- if screen.edits_bulletins %}
+<p><a href="/kb/bulletins">{{ tr.msg("kb-bulletins") }}</a></p>
+{%- endif %}
+</div>
+</details>
+{%- endif %}
 <div class="file">
 {%- if !screen.chips.is_empty() %}
 <ul class="filter-chips" aria-label="{{ tr.msg("filter-active") }}">

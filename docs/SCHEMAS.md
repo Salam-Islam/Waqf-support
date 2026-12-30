@@ -215,7 +215,7 @@ flowchart TB
 | `echeances` | toujours, avec `reveil` | résout les demandes en attente du client depuis 168 h (`auto_resolve_hours`) ; si la clôture est allumée (`service_settings`, sinon `auto_close = true`), ferme les résolues depuis 720 h (`auto_close_hours`) (§7) ; jamais si le contact a écrit depuis ; puis met en file les avis « délai de première réponse proche » (P2-T12a, EMAIL §4.5) ; n'envoie rien elle-même |
 | `canari` | si les secrets des boîtes sont lisibles ; sans effet tant qu'il est éteint | chaque boîte s'envoie une sonde ; alerte si elle ne revient pas en 15 min |
 | `rapprochement` | si les secrets des boîtes sont lisibles (`$CREDENTIALS_DIRECTORY`) | une fois par jour et par boîte, compare la boîte IMAP (lecture seule) au registre des emails reçus ; alerte sur un écart ou un rapport impossible (EMAIL §4.7) |
-| `temps_reel` | toujours | écoute `NOTIFY conv_changed` (demande écrite, email reçu, envoi en échec ou au résultat inconnu) et le diffuse aux flux `/events` des navigateurs (identifiant seul ; « tout relire » après une coupure) ; sans annonce pendant 25 s, vérifie que la base répond encore, sinon change de connexion (ligne `WARN`) |
+| `temps_reel` | toujours | écoute `NOTIFY conv_changed` (demande écrite, email reçu, envoi en échec ou au résultat inconnu ; bulletin publié, avancé ou clos : « tout relire ») et le diffuse aux flux `/events` des navigateurs (identifiant seul ; « tout relire » après une coupure) ; sans annonce pendant 25 s, vérifie que la base répond encore, sinon change de connexion (ligne `WARN`) |
 | `empreinte_audit` | si `audit_anchor_to` est renseigné (secret `db_ro_password` exigé) | envoie hors du serveur le numéro et l'empreinte de la dernière ligne d'audit |
 | `copie_complete` | si `blob_dir` est lisible | écrit la copie de toutes les données qu'un propriétaire vient de demander (§12) ; chaque minute hors écriture, et avant chaque copie, supprime de `<blob_dir>/exports/` tout ce qui n'est pas la copie prête, et celle-ci au bout de 7 jours ou dès qu'une personne ou un texte du bot est effacé (P2-T13d) |
 | `brouillons_ia` | si `[ai]` est configurée ; n'appelle pas le modèle tant que l'IA est éteinte (`service_settings.ai_on`, éteinte au départ) | prend un par un les brouillons demandés, masque le message, appelle le modèle local et note la proposition ou la raison de son absence (AI §4, P6-T5b2b) ; n'écrit à personne |
@@ -1151,7 +1151,7 @@ erDiagram
   }
 ```
 
-**Bulletins** (P4-T4a, `store::bulletins`, page `/kb/bulletins`) : brouillon, puis en ligne avec son avancement, puis clos. Une demande se lie à un bulletin (P4-T4c) ; une fois clos, chaque demande liée reçoit au plus une réponse groupée, son propre message et son propre email (`store::bulletin_reply`, page `/kb/bulletins/{id}/reply`).
+**Bulletins** (P4-T4a, `store::bulletins`, page `/kb/bulletins`) : brouillon, puis en ligne avec son avancement, puis clos. En ligne, il est aussi au-dessus de la liste des demandes de l'équipe (P4-T4d). Une demande se lie à un bulletin (P4-T4c) ; une fois clos, chaque demande liée reçoit au plus une réponse groupée, son propre message et son propre email (`store::bulletin_reply`, page `/kb/bulletins/{id}/reply`).
 
 ```mermaid
 erDiagram

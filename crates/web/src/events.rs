@@ -68,7 +68,8 @@ fn deadline(now: Instant) -> Instant {
 fn event(change: Change) -> Event {
     match change {
         Change::Conversation(id) => Event::default().event("conv").data(id.to_string()),
-        Change::Resync => Event::default().event("resync").data(""),
+        // Un navigateur ignore un événement sans donnée, et `data("")` n'en écrit aucune.
+        Change::Resync => Event::default().event("resync").data("tout"),
     }
 }
 
