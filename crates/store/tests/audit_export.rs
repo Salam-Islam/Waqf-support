@@ -172,11 +172,16 @@ async fn ac_p0_t6_export_tamper_detected() -> Result<(), Box<dyn std::error::Err
         Some(ExportError::MissingSignature)
     );
 
+    // Rien ne s'ajoute à la ligne de signature, que la signature ne couvre pas.
+    let added = file.strip_suffix("\"}\n").map(|f| format!("{f}\",\"note\":\"ajout\"}}\n")).unwrap_or_default();
+    assert_eq!(audit::verify_export(&added, &key, &ZERO).err(), Some(ExportError::BadSignature));
+
     // Même avec la clé (fichier re-signé), la chaîne trahit la modification, à la bonne ligne (l'en-tête est la ligne 1).
     let check = |body: String| audit::verify_export(&audit::sign_export(body, &key), &key, &ZERO).err();
     assert_eq!(check(edited_body(&edited)), Some(ExportError::BrokenChain { line: 2 }));
     assert_eq!(check(join(&[0, 1, 3, 4, 5])), Some(ExportError::BrokenChain { line: 3 }));
-    assert_eq!(check(join(&[0, 2, 3, 4, 5])), Some(ExportError::Detached), "la première ligne ne part plus de l'ancre");
+    // L'en-tête porte la bonne ancre : c'est le journal qui a perdu sa première ligne, pas un mauvais fichier précédent.
+    assert_eq!(check(join(&[0, 2, 3, 4, 5])), Some(ExportError::BrokenChain { line: 2 }));
     // Fin retirée, lignes en moins ou en plus que la fin n'en annonce, ligne après la fin, en-tête ou ligne illisible.
     assert_eq!(check(join(&[0, 1, 2, 3, 4])), Some(ExportError::Malformed { line: 6 }));
     assert_eq!(check(join(&[0, 1, 2, 3, 5])), Some(ExportError::Malformed { line: 5 }));
