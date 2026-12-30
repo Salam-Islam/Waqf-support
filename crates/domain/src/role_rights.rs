@@ -35,20 +35,21 @@ const fn bit(right: Right) -> u32 {
     1 << (right as u32)
 }
 
+// Somme de bits distincts : elle vaut leur réunion.
 const ALL_ADJUSTABLE: u32 = bit(Right::PersonData)
-    | bit(Right::SharedMacros)
-    | bit(Right::TagCatalog)
-    | bit(Right::EditBot)
-    | bit(Right::PublishBot)
-    | bit(Right::ResumeBot)
-    | bit(Right::EditHelpCenter)
-    | bit(Right::PublishHelpCenter)
-    | bit(Right::ManageTeam)
-    | bit(Right::Settings)
-    | bit(Right::AuditLog)
-    | bit(Right::AdministerBot)
-    | bit(Right::Reception)
-    | bit(Right::BulkReply);
+    + bit(Right::SharedMacros)
+    + bit(Right::TagCatalog)
+    + bit(Right::EditBot)
+    + bit(Right::PublishBot)
+    + bit(Right::ResumeBot)
+    + bit(Right::EditHelpCenter)
+    + bit(Right::PublishHelpCenter)
+    + bit(Right::ManageTeam)
+    + bit(Right::Settings)
+    + bit(Right::AuditLog)
+    + bit(Right::AdministerBot)
+    + bit(Right::Reception)
+    + bit(Right::BulkReply);
 
 /// Refus d'un tableau. Ne contient aucune donnée personnelle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -73,10 +74,10 @@ impl RoleRights {
     /// Les valeurs de départ, choisies par le propriétaire le 30 déc. 2026 ; la migration 0186 porte les mêmes.
     pub const STARTING: Self = Self {
         agent: bit(Right::SharedMacros)
-            | bit(Right::TagCatalog)
-            | bit(Right::EditBot)
-            | bit(Right::EditHelpCenter)
-            | bit(Right::Reception),
+            + bit(Right::TagCatalog)
+            + bit(Right::EditBot)
+            + bit(Right::EditHelpCenter)
+            + bit(Right::Reception),
         admin: ALL_ADJUSTABLE,
     };
 

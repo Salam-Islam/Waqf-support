@@ -61,6 +61,8 @@ fn ac_p2_t39_rights_table_exhaustive() -> TestResult {
     assert_eq!(every.len(), 14);
     let numbers: Vec<u8> = every.iter().map(|right| right.number()).collect();
     assert_eq!(numbers, [3, 5, 6, 10, 11, 12, 13, 14, 16, 17, 18, 22, 23, 24]);
+    let twice = RoleRights::new(&[], &[Right::BulkReply, Right::BulkReply])?;
+    assert!(twice.admin_has(Right::BulkReply), "un nom donné deux fois compte une fois");
     let mut valid = 0;
     for bits in 0..1u32 << 14 {
         let chosen: Vec<Right> =

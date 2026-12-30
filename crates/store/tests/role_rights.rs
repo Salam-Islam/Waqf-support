@@ -184,9 +184,11 @@ async fn ac_p2_t39_needs_the_owners_key() -> R {
 async fn ac_p2_t39_locked_owner_only_removes() -> R {
     let (pool, _db) = testkit::db::shipped().await?;
     accounts(&pool).await?;
-    sqlx::query("UPDATE service_settings SET bot_lockout_hours = 5, bot_second_person = 'risky'")
-        .execute(&pool)
-        .await?;
+    sqlx::query(
+        "UPDATE service_settings SET bot_lockout_on = true, bot_lockout_hours = 5, bot_second_person = 'risky'",
+    )
+    .execute(&pool)
+    .await?;
     sqlx::query(
         "UPDATE agents SET security_changed_at = to_timestamp(0) + $1 * interval '1 microsecond' WHERE id = $2::uuid",
     )
