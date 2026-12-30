@@ -141,6 +141,7 @@ mod tag_proposals;
 mod timeline;
 mod tracking_page;
 mod triage;
+mod version;
 
 use std::sync::Arc;
 
@@ -169,6 +170,7 @@ pub use contact_form::{ContactForm, ContactFormError, FormGround, PrivacyUrls};
 pub use domain::public_site::HelpCenter;
 pub use i18n::I18nError;
 pub use settings::{BotSource, CsrfKey, IpHashKey, PublicOrigin, Settings, SettingsError};
+pub use version::{Version, VersionError};
 
 /// En-têtes posés sur **toutes** les réponses, valeurs exactes de SECURITY §5.
 const SECURITY_HEADERS: [(&str, &str); 7] = [
@@ -244,6 +246,7 @@ struct AppState {
     copies: Option<tokio::sync::mpsc::Sender<store::full_copies::Order>>,
     /// Le modèle d'IA configuré (P6-T5b2) ; l'allumer reste un réglage.
     ai: Option<LeftOut>,
+    version: Version,
 }
 
 impl AppState {
@@ -288,6 +291,8 @@ pub struct Options {
     pub copies: Option<tokio::sync::mpsc::Sender<store::full_copies::Order>>,
     /// Le modèle d'IA configuré (P6-T5b2) ; l'allumer reste un réglage.
     pub ai: Option<LeftOut>,
+    /// Version en service (P2-T51).
+    pub version: Version,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -477,6 +482,7 @@ fn build(
         bot,
         bot_second: options.bot_second,
         ai: options.ai,
+        version: options.version,
         copies: options.copies,
         kb_previews: Arc::new(tokio::sync::Semaphore::new(limits::ARTICLE_PREVIEWS_MAX)),
         bot_previews: Arc::new(tokio::sync::Semaphore::new(limits::BOT_PREVIEWS_MAX)),

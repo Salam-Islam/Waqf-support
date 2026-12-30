@@ -23,6 +23,10 @@ COPY --from=build /app /usr/local/bin/app
 # Le service `render` (copie reconstruite des images, P1-T7b2) est le même dépôt et la même image : un seul digest signé ;
 # compose le lance avec `entrypoint`, sans réseau ni secret.
 COPY --from=build /render /usr/local/bin/render
+# Version donnée par la CI (P2-T51, deploy/version.sh), montrée dans les réglages ; vide pour une construction à la main.
+# Après les copies : elle change à chaque commit et n'ajoute aucune couche.
+ARG WAQF_VERSION=""
+ENV WAQF_VERSION=$WAQF_VERSION
 # Utilisateur `nonroot` de distroless, en numérique (vérifiable sans lire /etc/passwd).
 USER 65532:65532
 EXPOSE 8080
