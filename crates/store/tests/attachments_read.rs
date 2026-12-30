@@ -534,3 +534,28 @@ async fn ac_p1_t7_antivirus_verdict_is_final() -> TestResult {
     sqlx::query("RESET ROLE").execute(&mut *migrator).await?;
     Ok(())
 }
+
+/// P1-T7c2 : l'avis est demandé pour chaque fichier gardé, sans avis et d'un format admis, à tour de rôle entre les messages.
+#[tokio::test]
+async fn ac_p1_t7_unscanned_files_take_turns_between_messages() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (_, first) = message(&pool).await?;
+    let (_, second) = message(&pool).await?;
+    let a = file(&pool, &first, "a.png", "pending", None, 30, false).await?;
+    let b = file(&pool, &first, "b.png", "clean", Some(1), 30, false).await?;
+    let c = file(&pool, &second, "c.png", "error", None, 30, false).await?;
+    file(&pool, &second, "refuse.bin", "rejected", None, 30, false).await?;
+    file(&pool, &second, "limite.png", "pending", None, 0, false).await?;
+    file(&pool, &second, "purge.png", "pending", None, 30, true).await?;
+    let judged = file(&pool, &second, "vu.png", "pending", None, 30, false).await?;
+    let app = app_pool(&pool).await?;
+    store::antivirus::set_verdict(&app, &judged, domain::antivirus::Verdict::Clean).await?;
+    let waiting = async |limit: u16| -> TestResult<Vec<String>> {
+        let files = store::antivirus::unscanned(&app, now()?, limit).await?;
+        assert!(files.iter().all(|f| f.sha.as_bytes() == &[7; 32]));
+        Ok(files.into_iter().map(|f| f.id).collect())
+    };
+    assert_eq!(waiting(10).await?, [a.clone(), c.clone(), b]);
+    assert_eq!(waiting(2).await?, [a, c]);
+    Ok(())
+}
