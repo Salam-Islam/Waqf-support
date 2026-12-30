@@ -1297,8 +1297,9 @@ fn audit_check_report(verification: store::audit_anchor::Verification, seq: i64)
 }
 
 /// Vérifie un fichier exporté du journal d'audit (`audit-file`, P2-T24), lu sur l'entrée standard, sans la base : signature,
-/// raccord à `after`, chaîne. Rend la ligne à afficher et le code de sortie, les mêmes que `audit-check`.
-fn audit_file(input: impl Read, key: &store::audit::AuditExportKey, after: &[u8; 32]) -> Result<(u8, String)> {
+/// raccord à `after` (l'empreinte où finit le fichier précédent, sinon le début du journal), chaîne. Rend la ligne à
+/// afficher et le code de sortie, les mêmes que `audit-check`.
+fn audit_file(input: impl Read, key: &store::audit::AuditExportKey, after: Option<[u8; 32]>) -> Result<(u8, String)> {
     use store::audit::ExportError;
     let mut file = Vec::new();
     // Un octet de trop : un fichier trop grand est refusé, pas coupé.
@@ -1310,29 +1311,40 @@ fn audit_file(input: impl Read, key: &store::audit::AuditExportKey, after: &[u8;
     let Ok(file) = String::from_utf8(file) else {
         return Ok((2, "ÉCART : ce n'est pas un fichier d'export du journal".to_owned()));
     };
-    Ok(match store::audit::verify_export(&file, key, after) {
+    let error = match store::audit::verify_export(&file, key, &after.unwrap_or_default()) {
         Ok(verified) => {
-            let hash: String = verified.last_hash.iter().map(|byte| format!("{byte:02x}")).collect();
-            let rest = if verified.complete { "" } else { " ; le journal continuait, dans un fichier suivant" };
             let (rows, last) = (verified.rows, verified.last_seq);
-            (
+            let rest = if verified.complete { "" } else { " ; le journal continuait, dans un fichier suivant" };
+            if rows == 0 {
+                return Ok((0, format!("conforme, mais vide : aucune ligne après la ligne {last} du journal{rest}")));
+            }
+            let hash: String = verified.last_hash.iter().map(|byte| format!("{byte:02x}")).collect();
+            return Ok((
                 0,
                 format!(
-                    "conforme : {rows} ligne(s), rien de modifié ni de retiré ; finit à la ligne {last}, empreinte {hash}{rest}"
+                    "conforme : {rows} ligne(s), intactes depuis l'export ; finit à la ligne {last} du journal, \
+                     empreinte {hash}{rest}"
                 ),
-            )
+            ));
         }
-        Err(ExportError::Detached) => (
-            2,
-            "ÉCART : fichier bien signé, mais il ne suit pas l'empreinte donnée ; donner avec --after l'empreinte où \
-             finit le fichier précédent"
-                .to_owned(),
-        ),
-        Err(error @ (ExportError::MissingSignature | ExportError::BadSignature)) => {
-            (2, format!("ÉCART : {error} ; fichier modifié, coupé, ou signé par un autre serveur ou un ancien secret"))
+        Err(error) => error,
+    };
+    let why = match error {
+        ExportError::MissingSignature | ExportError::BadSignature => {
+            "fichier modifié, coupé, ou signé par un autre serveur ou un ancien secret"
         }
-        Err(error) => (2, format!("ÉCART : {error}")),
-    })
+        ExportError::TooLarge => "ce n'est pas un fichier d'export du journal",
+        ExportError::Detached if after.is_none() => {
+            "ce fichier est la suite d'un autre : donner avec --after l'empreinte où finit le précédent"
+        }
+        ExportError::Detached => {
+            "ce n'est pas la suite du fichier précédent donné, ou le journal a été réécrit entre les deux exports"
+        }
+        ExportError::BrokenChain { .. } | ExportError::Malformed { .. } => {
+            "ligne comptée dans le fichier ; la signature est bonne : le journal était déjà altéré quand il a été exporté"
+        }
+    };
+    Ok((2, format!("ÉCART : {error} ; {why}")))
 }
 
 /// Réglages de l'empreinte d'audit, vérifiés avant de lancer la moindre tâche : adresse, secrets, pool de lecture.
@@ -1533,8 +1545,8 @@ enum Command {
     Migrate,
     MigrateBootstrap(String),
     AuditCheck(store::audit_anchor::Head),
-    /// Empreinte où finit le fichier précédent ; 32 octets nuls pour un fichier qui part du début du journal.
-    AuditFile([u8; 32]),
+    /// Empreinte où finit le fichier précédent ; `None` pour un fichier qui part du début du journal.
+    AuditFile(Option<[u8; 32]>),
     ImagesRetry,
     UpdateDue,
     /// `None` : aucune version plus récente.
@@ -1636,9 +1648,9 @@ fn parse_args(args: &[String]) -> Result<(Command, PathBuf)> {
         },
         [command, flag, hash, rest @ ..] if command == "audit-file" && flag == "--after" => {
             let head = store::audit_anchor::Head::parse("1", hash).context("empreinte mal formée")?;
-            (Command::AuditFile(head.hash), rest)
+            (Command::AuditFile(Some(head.hash)), rest)
         }
-        [command, rest @ ..] if command == "audit-file" => (Command::AuditFile([0; 32]), rest),
+        [command, rest @ ..] if command == "audit-file" => (Command::AuditFile(None), rest),
         [command, rest @ ..] if command == "bot-first-version" => match rest {
             [flag, codes, digest_flag, digest, rest @ ..] if flag == "--languages" && digest_flag == "--digest" => {
                 let served = codes.split(',').map(Locale::parse).collect::<Result<Vec<_>, _>>();
@@ -1868,8 +1880,9 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         }
         Command::AuditFile(after) => {
             logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
-            let key = store::audit::AuditExportKey::derive_from_hex(&secret("ip_hash_key")?)?;
-            let (code, line) = audit_file(std::io::stdin().lock(), &key, &after)?;
+            let secret = secret("ip_hash_key").context("NON VÉRIFIÉ : secret « ip_hash_key » illisible")?;
+            let key = store::audit::AuditExportKey::derive_from_hex(&secret).context("NON VÉRIFIÉ : secret refusé")?;
+            let (code, line) = audit_file(std::io::stdin().lock(), &key, after)?;
             writeln!(std::io::stdout(), "{line}").context("résultat non affiché")?;
             return Ok(ExitCode::from(code));
         }
@@ -2436,10 +2449,10 @@ mod tests {
     fn ac_p2_t24_audit_file_command_line() -> anyhow::Result<()> {
         let hex = "ab".repeat(32);
         for (given, after, config) in [
-            (&["audit-file"][..], [0; 32], "config.toml"),
-            (&["audit-file", "c.toml"], [0; 32], "c.toml"),
-            (&["audit-file", "--after", &hex], [0xab; 32], "config.toml"),
-            (&["audit-file", "--after", &hex, "c.toml"], [0xab; 32], "c.toml"),
+            (&["audit-file"][..], None, "config.toml"),
+            (&["audit-file", "c.toml"], None, "c.toml"),
+            (&["audit-file", "--after", &hex], Some([0xab; 32]), "config.toml"),
+            (&["audit-file", "--after", &hex, "c.toml"], Some([0xab; 32]), "c.toml"),
         ] {
             assert_eq!(parse_args(&args(given))?, (Command::AuditFile(after), config.into()), "{given:?}");
         }
@@ -2466,33 +2479,50 @@ mod tests {
             )
         };
         let file = sign_export(body(true), &key);
-        let said = |file: &[u8], after| audit_file(file, &key, &after);
+        let said = |file: &[u8], after| audit_file(file, &key, after);
+        let before = Some([0xab; 32]);
 
-        let (code, line) = said(file.as_bytes(), [0xab; 32])?;
-        assert!(code == 0 && line.starts_with("conforme : 0 ligne(s)"), "{line}");
-        assert!(line.contains("ligne 41") && line.ends_with(&hex), "de quoi vérifier le fichier suivant : {line}");
-        let (code, line) = said(sign_export(body(false), &key).as_bytes(), [0xab; 32])?;
+        let (code, line) = said(file.as_bytes(), before)?;
+        assert!(code == 0 && line == "conforme, mais vide : aucune ligne après la ligne 41 du journal", "{line}");
+        // Une ligne du journal (inventée), raccrochée à l'empreinte donnée.
+        let last = "154c048331e10a8e5b930a10c44111abc60158fd320f02ae84828d180cc41448";
+        let row = format!(
+            "{{\"seq\":42,\"at_us\":1000,\"actor_kind\":\"system\",\"actor_id\":null,\"action\":\"agent.login\",\
+             \"target\":null,\"ip_hash\":null,\"details\":\"{{}}\",\"prev_hash\":\"{hex}\",\"hash\":\"{last}\"}}\n"
+        );
+        let full = body(true).replace("rows\":0", "rows\":1").replacen("}\n", &format!("}}\n{row}"), 1);
+        let (code, line) = said(sign_export(full.clone(), &key).as_bytes(), before)?;
+        assert!(code == 0 && line.starts_with("conforme : 1 ligne(s)"), "{line}");
+        assert!(
+            line.ends_with(&format!("la ligne 42 du journal, empreinte {last}")),
+            "pour le fichier suivant : {line}"
+        );
+        let altered = sign_export(full.replace("agent.login", "agent.logout"), &key);
+        let (code, line) = said(altered.as_bytes(), before)?;
+        assert!(code == 2 && line.contains("rompue à la ligne 2") && line.contains("déjà altéré"), "{line}");
+        let (code, line) = said(sign_export(body(false), &key).as_bytes(), before)?;
         assert!(code == 0 && line.contains("le journal continuait"), "{line}");
 
-        let (code, line) = said(file.as_bytes(), [0; 32])?;
-        assert!(code == 2 && line.starts_with("ÉCART") && line.contains("--after"), "{line}");
         let edited = file.replace("41", "42");
-        for (wrong, why) in [
-            (edited.as_bytes(), "signature d'export invalide ; fichier modifié"),
-            (&b"{}\n"[..], "signature d'export absente ; fichier modifié"),
-            (&b"\xff\n"[..], "pas un fichier d'export"),
-            (sign_export("{}\n".to_owned(), &key).as_bytes(), "mal formé à la ligne 1"),
+        let broken = sign_export("{}\n".to_owned(), &key);
+        for (wrong, after, why) in [
+            (edited.as_bytes(), before, "signature d'export invalide ; fichier modifié"),
+            (&b"{}\n"[..], before, "signature d'export absente ; fichier modifié"),
+            (&b"\xff\n"[..], before, "pas un fichier d'export"),
+            (broken.as_bytes(), before, "mal formé à la ligne 1 ; ligne comptée dans le fichier"),
+            (file.as_bytes(), None, "--after"),
+            (file.as_bytes(), Some([0xcd; 32]), "réécrit entre les deux exports"),
         ] {
-            let (code, line) = said(wrong, [0xab; 32])?;
+            let (code, line) = said(wrong, after)?;
             assert!(code == 2 && line.starts_with("ÉCART") && line.contains(why), "{line}");
         }
         let other = AuditExportKey::derive(&[8; 32])?;
-        assert_eq!(audit_file(file.as_bytes(), &other, &[0xab; 32])?.0, 2, "autre secret");
+        assert_eq!(audit_file(file.as_bytes(), &other, before)?.0, 2, "autre secret");
 
         // Un octet de trop est vu, une suite sans fin n'est pas lue ; rien reçu n'est pas une vérification.
-        let (code, line) = audit_file(std::io::repeat(b'a'), &key, &[0; 32])?;
+        let (code, line) = audit_file(std::io::repeat(b'a'), &key, None)?;
         assert!(code == 2 && line.contains("trop grand"), "{line}");
-        let nothing = said(b"", [0; 32]).err().map(|error| error.to_string());
+        let nothing = said(b"", None).err().map(|error| error.to_string());
         assert!(nothing.is_some_and(|error| error.starts_with("NON VÉRIFIÉ")));
         Ok(())
     }

@@ -32,7 +32,7 @@ const PAGE: &str = "/admin/role-rights";
 /// Noms montrés par rôle avant « et d'autres ».
 const NAMES_MAX: usize = 12;
 /// Cases de deux colonnes, délai coché, sa durée et la version lue : le reste de l'adresse n'est pas lu.
-const FIELDS_MAX: usize = 2 * ADJUSTABLE.len() + 4;
+const FIELDS_MAX: usize = 2 * ADJUSTABLE.len() + 3;
 
 /// Les lignes du tableau, rangées par sujet comme on y travaille.
 const GROUPS: [(&str, &[Right]); 4] = [
