@@ -41,6 +41,8 @@ pub enum Notice {
     BotLoadRefused,
     /// Les protections de la mise en ligne ont été changées, ou un assouplissement annulé (P5-T17).
     BotRulesChanged,
+    /// Le tableau des droits de chaque rôle a changé (P2-T39), aux administrateurs et propriétaires actifs.
+    RoleRightsChanged,
     /// Une note interne nomme l'agent (P1-T10c), à lui seul.
     Mentioned,
     /// Une demande lui est assignée par quelqu'un d'autre (P1-T10c), à lui seul.
@@ -58,7 +60,7 @@ pub enum Notice {
 }
 
 impl Notice {
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 32] = [
         Self::RoleChanged,
         Self::AdminNamed,
         Self::RightsChanged,
@@ -83,6 +85,7 @@ impl Notice {
         Self::BotRestored,
         Self::BotLoadRefused,
         Self::BotRulesChanged,
+        Self::RoleRightsChanged,
         Self::Mentioned,
         Self::Assigned,
         Self::ReplyFailed,
@@ -133,6 +136,7 @@ impl Notice {
             Self::BotRestored => "bot_restored",
             Self::BotLoadRefused => "bot_load_refused",
             Self::BotRulesChanged => "bot_rules_changed",
+            Self::RoleRightsChanged => "role_rights_changed",
             Self::Mentioned => "conversation_mentioned",
             Self::Assigned => "conversation_assigned",
             Self::ReplyFailed => "conversation_reply_failed",
@@ -199,6 +203,7 @@ impl Notice {
                 | Self::BotResumed
                 | Self::BotRestored
                 | Self::BotLoadRefused
+                | Self::RoleRightsChanged
                 | Self::AllDataRequested,
                 _,
             )

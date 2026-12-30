@@ -75,6 +75,7 @@ pub mod report;
 pub mod response_import;
 pub mod responses;
 pub mod retention;
+pub mod role_rights;
 pub mod routing;
 pub mod routing_rules;
 pub mod search;

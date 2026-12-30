@@ -59,7 +59,7 @@ fn any_principal() -> Principal {
     assumed(Principal::new(
         any_agent(),
         Role::ALL[usize::from(kani::any::<u8>() % 5)],
-        crate::rights::Extras::EMPTY,
+        (crate::rights::Extras::EMPTY, crate::role_rights::RoleRights::STARTING),
         AccountState::Active,
     ))
 }
@@ -73,7 +73,7 @@ fn any_admin() -> CanReception {
     assumed(can_reception(&assumed(Principal::new(
         any_agent(),
         Role::Admin,
-        crate::rights::Extras::EMPTY,
+        (crate::rights::Extras::EMPTY, crate::role_rights::RoleRights::STARTING),
         AccountState::Active,
     ))))
 }

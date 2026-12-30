@@ -13,6 +13,7 @@ use crate::agents;
 use crate::bot::BotStoreError;
 use crate::bot_approval::SecondPersonPolicy;
 use crate::bot_rules;
+use crate::role_rights;
 use crate::sessions::{self, ReauthPurpose, ReauthTokenHash, SessionError, SessionHash};
 
 /// Ce que la requête présente : sa session et le jeton brut reçu à la signature. Pas de `Debug` : le jeton est un secret.
@@ -99,7 +100,8 @@ pub(crate) async fn still_allowed(
 ) -> Result<bool, BotStoreError> {
     let role = role(tx, agent).await?;
     let grants = agents::grants(tx, agent).await.map_err(|_| BotStoreError::Corrupt)?;
-    Ok(Access::new(role, active_extras(&grants, now)).is_ok_and(|access| access.allows(right)))
+    let table = role_rights::in_force(tx, now).await.map_err(|_| BotStoreError::Corrupt)?;
+    Ok(Access::new(role, active_extras(&grants, now), table).is_ok_and(|access| access.allows(right)))
 }
 
 /// Le rôle de ce compte aujourd'hui.

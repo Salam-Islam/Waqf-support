@@ -7,9 +7,15 @@ use domain::article::{
 use domain::authz::{self, AccountState, Principal};
 use domain::richtext::is_web_address;
 use domain::rights::{Extra, Extras};
+use domain::role_rights::{self, RoleRights};
 use domain::{AgentId, ArticleId, CollectionId, IdError, Role, limits};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+/// Le tableau d'avant P2-T39 : l'agent n'a aucun droit réglable, l'administrateur les a tous.
+fn strict() -> RoleRights {
+    RoleRights::new(&[], &role_rights::ADJUSTABLE.map(|(right, _)| right)).unwrap()
+}
 
 fn v(n: i64) -> R<ArticleVersion> {
     Ok(ArticleVersion::new(n)?)
@@ -164,7 +170,8 @@ fn ac_p4_t1a_article_ids_typed() -> R {
 #[test]
 fn ac_p4_t1a_edit_and_publish_are_separate_rights() -> R {
     let id = AgentId::parse("0190a8f0-0000-7000-8000-00000000000a")?;
-    let who = |role, extras: &[Extra]| Principal::new(id, role, Extras::from_list(extras), AccountState::Active);
+    let who =
+        |role, extras: &[Extra]| Principal::new(id, role, (Extras::from_list(extras), strict()), AccountState::Active);
     let both = [Extra::EditHelpCenter, Extra::PublishHelpCenter];
     for (principal, edit, publish) in [
         (who(Role::Viewer, &[])?, false, false),

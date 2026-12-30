@@ -97,8 +97,16 @@ impl Drop for TestDb {
     }
 }
 
-/// Nouvelle base de test migrée, à elle seule : son pool (5 connexions au plus) et sa garde de suppression.
+/// Comme [`shipped`], sous le tableau des droits le plus strict pour l'agent (P2-T39 : aucun droit réglable, l'administrateur
+/// les a tous), comme `testkit::active_principal` : un test qui suppose un droit de plus à l'agent le dit en clair.
 pub async fn fresh() -> Result<(PgPool, TestDb), sqlx::Error> {
+    let (pool, db) = shipped().await?;
+    sqlx::query("UPDATE role_rights SET agent_rights = '{}'").execute(&pool).await?;
+    Ok((pool, db))
+}
+
+/// Nouvelle base de test migrée, à elle seule : son pool (5 connexions au plus) et sa garde de suppression.
+pub async fn shipped() -> Result<(PgPool, TestDb), sqlx::Error> {
     let admin = admin_options()?;
     let mut conn = PgConnection::connect_with(&admin).await?;
     let current = template_name(&mut conn, &MIGRATOR).await?;

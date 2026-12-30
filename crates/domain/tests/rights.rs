@@ -5,6 +5,7 @@ use std::time::Duration;
 use domain::rights::{
     Access, Extra, Extras, Grant, GrantError, GrantLength, ManageError, Right, TeamChange, active_extras, may_change,
 };
+use domain::role_rights::{self, RoleRights};
 use domain::{AgentId, IdError, Role, Timestamp};
 use uuid::Uuid;
 
@@ -60,6 +61,15 @@ fn at(seconds: i64) -> Result<Timestamp, Box<dyn std::error::Error>> {
     Ok(Timestamp::from_unix_micros(seconds * 1_000_000)?)
 }
 
+/// Le tableau d'avant P2-T39 : l'agent n'a aucun droit réglable, l'administrateur les a tous.
+fn strict() -> RoleRights {
+    RoleRights::new(&[], &role_rights::ADJUSTABLE.map(|(right, _)| right)).unwrap()
+}
+
+fn plain(role: Role) -> Result<Access, GrantError> {
+    Access::new(role, Extras::EMPTY, strict())
+}
+
 #[test]
 fn ac_p5_t14_rights_table_exhaustive() {
     assert_eq!(Right::ALL.len(), 24);
@@ -71,7 +81,7 @@ fn ac_p5_t14_rights_table_exhaustive() {
     for (column, role) in ROLES.into_iter().enumerate() {
         for bits in 0..256 {
             let extras = subset(bits);
-            let Ok(access) = Access::new(role, extras) else { continue };
+            let Ok(access) = Access::new(role, extras, strict()) else { continue };
             for (_, right, by_role, extra) in TABLE {
                 let base = by_role.get(column).copied().unwrap_or(false);
                 let added = extra.is_some_and(|e| role == Role::Agent && extras.contains(e));
@@ -89,12 +99,12 @@ fn ac_p5_t14_grant_on_non_agent_refused() {
     for role in [Role::Viewer, Role::Admin, Role::Owner, Role::KbEditor] {
         for extra in Extra::ALL {
             assert_eq!(
-                Access::new(role, Extras::from_list(&[extra])),
+                Access::new(role, Extras::from_list(&[extra]), strict()),
                 Err(GrantError::NotAnAgent),
                 "{role:?} {extra:?}"
             );
         }
-        assert!(Access::new(role, Extras::EMPTY).is_ok());
+        assert!(Access::new(role, Extras::EMPTY, strict()).is_ok());
     }
 }
 
@@ -102,18 +112,19 @@ fn ac_p5_t14_grant_on_non_agent_refused() {
 fn ac_p5_t14_grant_dependencies_enforced() {
     let refused = [(Extra::PublishBot, Extra::EditBot), (Extra::PublishHelpCenter, Extra::EditHelpCenter)];
     for (extra, needed) in refused {
-        assert_eq!(Access::new(Role::Agent, Extras::from_list(&[extra])), Err(GrantError::Requires(needed)));
-        assert!(Access::new(Role::Agent, Extras::from_list(&[extra, needed])).is_ok());
+        assert_eq!(Access::new(Role::Agent, Extras::from_list(&[extra]), strict()), Err(GrantError::Requires(needed)));
+        assert!(Access::new(Role::Agent, Extras::from_list(&[extra, needed]), strict()).is_ok());
     }
-    assert!(Access::new(Role::Agent, Extras::from_list(&[Extra::ResumeBot])).is_ok());
+    assert!(Access::new(Role::Agent, Extras::from_list(&[Extra::ResumeBot]), strict()).is_ok());
 }
 
 #[test]
 fn ac_p5_t14_kb_editor_keeps_rights_until_converted() -> TestResult {
-    let legacy = Access::new(Role::KbEditor, Extras::EMPTY)?;
+    let legacy = Access::new(Role::KbEditor, Extras::EMPTY, strict())?;
     let converted = Access::new(
         Role::Agent,
         Extras::from_list(&[Extra::EditBot, Extra::PublishBot, Extra::EditHelpCenter, Extra::PublishHelpCenter]),
+        strict(),
     )?;
     for right in Right::ALL {
         assert_eq!(legacy.allows(right), converted.allows(right), "{right:?}");
@@ -176,9 +187,9 @@ fn ac_p5_t14_revoked_or_expired_grant_refused() -> TestResult {
     assert!(before.contains(Extra::PublishBot) && before.contains(Extra::EditBot));
     let after = active_extras(&[edit, publish], end);
     assert!(!after.contains(Extra::PublishBot) && after.contains(Extra::EditBot));
-    assert!(!Access::new(Role::Agent, after)?.allows(Right::PublishBot));
+    assert!(!Access::new(Role::Agent, after, strict())?.allows(Right::PublishBot));
     // Retiré = absent de la liste lue : le droit tombe au calcul suivant.
-    assert!(!Access::new(Role::Agent, active_extras(&[], start))?.allows(Right::EditBot));
+    assert!(!Access::new(Role::Agent, active_extras(&[], start), strict())?.allows(Right::EditBot));
     Ok(())
 }
 
@@ -192,7 +203,7 @@ fn ac_p5_t14_cannot_change_own_rights() -> TestResult {
             TeamChange::Account { target: me, role },
         ];
         for change in changes {
-            assert_eq!(may_change(me, role, &change), Err(ManageError::OwnAccount), "{role:?} {change:?}");
+            assert_eq!(may_change(me, plain(role)?, &change), Err(ManageError::OwnAccount), "{role:?} {change:?}");
         }
     }
     Ok(())
@@ -201,7 +212,7 @@ fn ac_p5_t14_cannot_change_own_rights() -> TestResult {
 #[test]
 fn ac_p5_t14_admin_cannot_touch_admin_or_owner() -> TestResult {
     let (me, other) = (agent(1)?, agent(2)?);
-    let ok = |actor: Role, change: TeamChange| may_change(me, actor, &change).is_ok();
+    let ok = |actor: Role, change: TeamChange| plain(actor).is_ok_and(|actor| may_change(me, actor, &change).is_ok());
     for actor in [Role::Viewer, Role::Agent, Role::KbEditor] {
         assert!(!ok(actor, TeamChange::Invite { role: Role::Viewer }), "{actor:?}");
         assert!(!ok(actor, TeamChange::Account { target: other, role: Role::Viewer }), "{actor:?}");
@@ -258,9 +269,10 @@ fn ac_p5_t14_team_changes_exhaustive() -> TestResult {
     let cell =
         |table: &[[bool; 5]; 5], a: usize, b: usize| table.get(a).and_then(|row| row.get(b)).copied() == Some(true);
     for (a, actor) in ALL_ROLES.into_iter().enumerate() {
+        let access = plain(actor)?;
         for (t, role) in ALL_ROLES.into_iter().enumerate() {
             let check = |change: TeamChange, expected: bool| {
-                assert_eq!(may_change(me, actor, &change).is_ok(), expected, "{actor:?} {change:?}");
+                assert_eq!(may_change(me, access, &change).is_ok(), expected, "{actor:?} {change:?}");
             };
             check(TeamChange::Invite { role }, cell(&GIVES, a, t));
             check(TeamChange::Account { target: other, role }, cell(&MANAGES, a, t));

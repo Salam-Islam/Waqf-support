@@ -336,6 +336,32 @@ async fn ac_p5_t17_restore_forgets_a_waiting_loosening() -> R {
     Ok(())
 }
 
+/// P2-T39 : de même pour un droit ajouté qui attendait dans la sauvegarde.
+#[tokio::test]
+async fn ac_p2_t39_restore_forgets_a_waiting_right() -> R {
+    let (pool, _db) = testkit::db::shipped().await?;
+    setup(&pool, false).await?;
+    let told = "SELECT count(*) FROM outbox WHERE payload->>'template' = 'role_rights_changed'";
+    let noted = "SELECT count(*) FROM audit.audit_log WHERE action = 'settings.changed'
+                   AND details->>'setting' = 'role_rights' AND details->>'cancelled' = 'true'";
+    sqlx::query("UPDATE bot_live SET instance = '1/1/1'").execute(&pool).await?;
+    assert_eq!(instance(&pool).await?, Instance::Restored);
+    assert_eq!((count(&pool, told).await?, count(&pool, noted).await?), (0, 0), "rien n'attendait");
+    sqlx::query(
+        "UPDATE role_rights SET next_agent_rights = admin_rights, next_admin_rights = admin_rights,
+           next_wait_hours = 5, next_at = to_timestamp(0)",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query("UPDATE bot_live SET instance = '1/1/1'").execute(&pool).await?;
+    assert_eq!(instance(&pool).await?, Instance::Restored);
+    let stored = store::role_rights::stored(&mut *pool.acquire().await?).await?;
+    let current = domain::role_rights::RoleRules::STARTING;
+    assert_eq!(stored.schedule, domain::role_rights::Schedule { current, next: None });
+    assert_eq!((count(&pool, told).await?, count(&pool, noted).await?), (2, 1));
+    Ok(())
+}
+
 /// Sans version, une base restaurée garde le bot arrêté : l'empreinte est relevée, l'audit le note.
 #[tokio::test]
 async fn ac_p5_t3_restore_without_version() -> R {

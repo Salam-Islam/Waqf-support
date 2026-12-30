@@ -4,6 +4,7 @@
 use domain::authz::{self, AccountState, Principal};
 use domain::conversation::{ConversationStatus, DomainError, Priority};
 use domain::decide::{Command, Conversation, State, apply, decide};
+use domain::role_rights::RoleRights;
 use domain::{AgentId, ConversationId, Role, Timestamp, Version};
 use uuid::Uuid;
 
@@ -15,7 +16,7 @@ fn agent(n: u128) -> Result<AgentId, Box<dyn std::error::Error>> {
 }
 
 fn principal(n: u128, role: Role) -> Result<Principal, Box<dyn std::error::Error>> {
-    Ok(Principal::new(agent(n)?, role, domain::rights::Extras::EMPTY, AccountState::Active)?)
+    Ok(Principal::new(agent(n)?, role, (domain::rights::Extras::EMPTY, RoleRights::STARTING), AccountState::Active)?)
 }
 
 fn state(status: ConversationStatus, assignee: Option<AgentId>) -> StateResult {

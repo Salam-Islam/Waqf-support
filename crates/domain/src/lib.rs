@@ -64,6 +64,7 @@ pub mod retention;
 pub mod richtext;
 pub mod rights;
 pub mod role;
+pub mod role_rights;
 pub mod routing;
 pub mod script;
 pub mod search;

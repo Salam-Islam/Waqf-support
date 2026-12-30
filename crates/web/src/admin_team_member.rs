@@ -74,7 +74,7 @@ async fn manageable(
 ) -> Result<Option<(String, Role, AccountState)>, sqlx::Error> {
     let mut conn = state.pool.acquire().await?;
     let Some((role, account)) = agents::account(&mut conn, target).await? else { return Ok(None) };
-    if may_change(cap.agent(), cap.role(), &TeamChange::Account { target, role }).is_err() {
+    if may_change(cap.agent(), cap.access(), &TeamChange::Account { target, role }).is_err() {
         return Ok(None);
     }
     Ok(agents::display_name(&mut conn, target).await?.map(|name| (name, role, account)))
@@ -96,7 +96,9 @@ pub(crate) async fn page(
     };
     let roles = [Role::Viewer, Role::Agent, Role::Admin, Role::Owner]
         .into_iter()
-        .filter(|to| may_change(cap.agent(), cap.role(), &TeamChange::SetRole { target, from: role, to: *to }).is_ok())
+        .filter(|to| {
+            may_change(cap.agent(), cap.access(), &TeamChange::SetRole { target, from: role, to: *to }).is_ok()
+        })
         .map(|to| RoleChoice { value: to.as_str(), key: role_key(to) })
         .collect();
     let disabled = account == AccountState::Disabled;
@@ -238,7 +240,7 @@ pub(crate) async fn authorized(
         let Ok(cap) = can_manage_team(&principal) else { return Ok(Err(Refusal::NotFound)) };
         let Some(token) = presented(headers, ReauthPurpose::ManageTeam) else { return Ok(Err(Refusal::Reauth)) };
         let mut tx = state.pool.begin().await?;
-        if let Err(error) = team::hold(&mut tx, &cap, target.unwrap_or(cap.agent())).await {
+        if let Err(error) = team::hold(&mut tx, &cap, target.unwrap_or(cap.agent()), state.clock.now()).await {
             return Ok(Err(Refusal::Team(error)));
         }
         if !sessions::consume_reauth(&mut tx, &hash, principal.agent(), &token, now).await? {
