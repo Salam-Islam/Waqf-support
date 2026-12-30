@@ -626,6 +626,7 @@ fn ac_p1_t7_pdf_page_time_limit() {
 fn ac_p2_t38_mailbox_setup_limits() {
     assert_eq!((limits::MAX_MAILBOXES, limits::MAILBOX_LIST_MAX), (50, 200));
     assert_eq!(limits::MAILBOX_RELOAD_INTERVAL.as_secs(), 30);
+    assert_eq!((limits::MAILBOX_FORM_FIELDS_MAX, limits::MAILBOX_FORM_MAX_BYTES), (20, 8_192));
 }
 
 /// Relais vers les services d'IA (P6-T11c, ADR 0031) : un passage dure plus longtemps que l'appel le plus long.

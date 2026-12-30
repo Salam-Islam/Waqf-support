@@ -85,6 +85,9 @@ services:
       # Brut des emails reçus (`blob_dir` de config.toml) : dossier de l'hôte à l'utilisateur 65532, en 0700, créé par
       # setup-server.sh. Exigé : sans lui les emails iraient dans une couche jetable du conteneur, perdue au redémarrage.
       - ${WAQF_BLOBS:?dossier du brut des emails exigé}:/var/lib/waqf/blobs
+      # Mots de passe des boîtes mail, posés par mailbox-secret.sh (P2-T38c) : le dossier entier, pour voir un fichier ajouté
+      # ou remplacé sans redémarrer. Le secret `mailbox-support` plus bas reste lu s'il n'est pas dans ce dossier.
+      - ${WAQF_SECRETS:?dossier des secrets exigé}/mailboxes:/run/secrets/mailboxes:ro
       # Dossier d'échange avec `render` (copie reconstruite des images, P1-T7b2).
       - render_exchange:/var/lib/waqf/render
     secrets:

@@ -74,7 +74,7 @@ Le dessin ne montre que les briques et leurs liens. C'est la même pile chez tou
 | Service | Réseaux | Secrets lus | Stockage | Limites |
 |---|---|---|---|---|
 | `caddy` | `edge` (Internet), `internal` | aucun | certificats (volume) | 256 Mio ; seule capacité : écouter sur 80 et 443 |
-| `app` | `internal`, `mail` (sortie filtrée) | `csrf_key`, `db_password`, `ip_hash_key`, `reply_key`, `mailbox-support` | dossier blobs de l'hôte (0700), socket de la base, dossier d'échange | 1 Gio ; utilisateur 65532 ; aucune capacité |
+| `app` | `internal`, `mail` (sortie filtrée) | `csrf_key`, `db_password`, `ip_hash_key`, `reply_key`, `mailbox-support`, dossier `mailboxes` (lecture) | dossier blobs de l'hôte (0700), socket de la base, dossier d'échange | 1 Gio ; utilisateur 65532 ; aucune capacité |
 | `postgres` | aucun | `superuser_password`, `migrator_password`, `db_password` | données (volume), socket Unix en mémoire (0770) | 1 Gio ; utilisateur 999 ; aucune capacité |
 | `render` | aucun | aucun | dossier d'échange en mémoire (0700, 96 Mio) | 1,5 Gio, 1 processeur ; aucune capacité |
 | `clamd` (option) | aucun | aucun | signatures en lecture seule (volume), socket en mémoire (0750) | 2 Gio (environ 1 utilisé), 1 processeur ; utilisateur 1000 ; aucune capacité |

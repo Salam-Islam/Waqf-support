@@ -218,6 +218,10 @@ fn ac_p0_t9c_mail_secrets_for_app_only() -> TestResult {
         let file = format!("file: ${{WAQF_SECRETS:?dossier des secrets exigé}}/{secret}");
         assert!(has_line(&compose, &file), "secret {secret} pris dans WAQF_SECRETS");
     }
+    // Le dossier des mots de passe posés à la main (P2-T38c) : en lecture, pour `app` seul.
+    let folder = "- ${WAQF_SECRETS:?dossier des secrets exigé}/mailboxes:/run/secrets/mailboxes:ro";
+    assert!(has_line(&app, folder));
+    assert_eq!(compose.matches("/mailboxes:ro").count(), 1, "aucun autre service");
     // `reply_key` est aléatoire comme les autres ; le mot de passe de la boîte est un fichier vide que seul le
     // propriétaire remplit (jamais généré, jamais affiché), aux mêmes droits.
     let setup = read("setup-server.sh")?;
@@ -229,5 +233,6 @@ fn ac_p0_t9c_mail_secrets_for_app_only() -> TestResult {
         &setup,
         "[[ -e /srv/waqf/secrets/mailbox-support ]] || install -m 0440 -o root -g waqf-secrets /dev/null /srv/waqf/secrets/mailbox-support"
     ));
+    assert!(has_line(&setup, "install -d -m 750 -o root -g waqf-secrets /srv/waqf/secrets/mailboxes"));
     Ok(())
 }

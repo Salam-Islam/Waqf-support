@@ -7277,6 +7277,70 @@ test("ac_p2_t37_allowed_sites_e2e", async ({ browser }, info) => {
   expect(problems.filter((text) => !/422 \(Unprocessable/.test(text))).toEqual([]);
 });
 
+test("ac_p2_t38_mailboxes_e2e", async ({ browser }, info) => {
+  // P2-T38c (AC-ADMIN-5-2) : une boîte s'ajoute depuis les réglages, une faute est nommée sans perdre la saisie, la confirmation
+  // dit ce qui manque au serveur, la clé enregistre hors service. Français et arabe, clair et sombre, large et téléphone, axe.
+  sql("UPDATE agents SET role = 'owner' WHERE email = 'admin@example.org'");
+  const words = {
+    fr: { title: "Boîtes mail", add: "Ajouter une boîte", confirm: "Confirmer la boîte" },
+    ar: { title: "صناديق البريد", add: "إضافة صندوق بريد", confirm: "تأكيد صندوق البريد" },
+  } as const;
+  for (const [language, colorScheme, width] of [
+    ["fr", "light", 1280], ["ar", "dark", 1280], ["fr", "dark", 390], ["ar", "light", 390],
+  ] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    const w = words[language];
+    const name = `p2-t38c-${language}-${colorScheme}-${width}`;
+    const sound = async (screen: string) => {
+      await expect(tab.locator("html")).toHaveAttribute("dir", language === "ar" ? "rtl" : "ltr");
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} ${screen} : rien ne déborde`).toBe(true);
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${name} ${screen} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await tab.screenshot({ path: info.outputPath(`${name}-${screen}.png`), fullPage: true });
+    };
+    await tab.goto("/admin");
+    await tab.locator('main a[href="/admin/mailboxes"]').first().click();
+    await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
+    await sound("liste");
+    await tab.getByRole("link", { name: w.add }).click();
+    const field = (id: string) => tab.locator(`input[name="${id}"]`);
+    await field("address").fill("nouvelle@example.org");
+    await field("imap_host").fill("192.0.2.1");
+    await field("smtp_host").fill("smtp.example.org");
+    await field("secret").fill("mailbox-nouvelle");
+    await tab.locator("main summary").click();
+    await sound("ajouter");
+    await field("secret").press("Enter");
+    await expect(tab.locator("#reglage-erreur")).toBeVisible();
+    await expect(field("imap_host")).toHaveAttribute("aria-invalid", "true");
+    await expect(field("secret")).toHaveValue("mailbox-nouvelle");
+    await sound("refus");
+    await field("imap_host").fill("imap.example.org");
+    await field("enabled").check();
+    await field("secret").press("Enter");
+    await expect(tab.getByRole("heading", { level: 1, name: w.confirm })).toBeVisible();
+    await expect(tab.locator("#manque")).toBeVisible();
+    await expect(tab.locator("#settings-mailbox")).toHaveCount(0);
+    await sound("manque");
+    await context.close();
+  }
+  expect(sql("SELECT count(*) FROM mailboxes WHERE address = 'nouvelle@example.org'")).toBe("0");
+
+  sql("UPDATE agent_passkeys SET passkey_json = jsonb_set(passkey_json, '{cred,counter}', '0')");
+  problems.length = 0;
+  await page.goto("/admin/mailboxes/confirm?version=0&address=nouvelle@example.org&imap_host=imap.example.org&smtp_host=smtp.example.org&smtp_port=465&secret=mailbox-nouvelle");
+  const save = page.locator("#settings-mailbox button");
+  await page.locator("#reauth button").click();
+  await expect(save).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: "Enregistré." })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: "nouvelle@example.org" })).toBeVisible();
+  await expect(page.getByText("mailbox-secret.sh mailbox-nouvelle")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("p2-t38c-enregistree.png"), fullPage: true });
+  expect(sql("SELECT enabled, setup_version FROM mailboxes WHERE address = 'nouvelle@example.org'")).toBe("f|1");
+  sql("DELETE FROM mailboxes WHERE address = 'nouvelle@example.org'");
+  expect(problems.filter((text) => !/422 \(Unprocessable/.test(text))).toEqual([]);
+});
 
 test("ac_p2_t36_one_settings_page_e2e", async ({ browser }, info) => {
   // P2-T36a (F-ADMIN-4) : la page unique « Réglages », trouvée et parcourue au clavier. La recherche filtre pendant la frappe, sans
