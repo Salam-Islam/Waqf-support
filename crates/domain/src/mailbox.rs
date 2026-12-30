@@ -193,6 +193,9 @@ pub enum SourceError {
     /// pourrait perdre un email.
     #[error("le serveur de messagerie ne sait pas déplacer un email")]
     MoveUnsupported,
+    /// Archivage (P2-T16) : le serveur refuse de déplacer ces emails-là (dossier plein, email verrouillé). Ils restent.
+    #[error("le serveur de messagerie refuse de déplacer ces emails")]
+    MoveRefused,
 }
 
 impl SourceError {
@@ -208,6 +211,7 @@ impl SourceError {
             Self::SecretUnavailable => "secret_unavailable",
             Self::TooMany => "too_many",
             Self::MoveUnsupported => "move_unsupported",
+            Self::MoveRefused => "move_refused",
         }
     }
 }

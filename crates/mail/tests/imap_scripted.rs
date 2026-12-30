@@ -685,6 +685,10 @@ async fn ac_p2_t16_archive_folder_is_found() -> R<()> {
         ),
         ("below", "* LIST () \"/\" INBOX\r\n* LIST () \"/\" INBOX/Archive\r\n", "INBOX/Archive"),
         ("closed", "* LIST (\\Noselect \\Archive) \".\" Tout\r\n* LIST () \".\" Archive\r\n", "Archive"),
+        ("node", "* LIST (\\Noselect) \".\" Archive\r\n* LIST () \".\" INBOX.Archive\r\n", "INBOX.Archive"),
+        ("flat", "* LIST (\\Archive) NIL Vieux\r\n", "Vieux"),
+        ("inside", "* LIST (\\Archive) \".\" INBOX.Vieux\r\n", "INBOX.Vieux"),
+        ("shared", "* LIST (\\Archive) \"/\" Partage/autre/Archive\r\n* LIST () \"/\" Archive\r\n", "Archive"),
     ] {
         let (mut source, server) = serve(&format!("archive-{test}"), tidy(&[4, 5, 9], list)).await?;
         let (validity, uids) = numbered(&[4, 9])?;
@@ -738,7 +742,12 @@ async fn ac_p2_t16_nothing_moves_when_unsure() -> R<()> {
 
     let refused = Mailbox { refused_move: true, ..tidy(&[4], "* LIST () \".\" Archive\r\n") };
     let (mut source, server) = serve("archive-no", refused).await?;
-    assert_eq!(source.archive(seven, &uids).await, Err(SourceError::FolderMissing));
+    assert_eq!(source.archive(seven, &uids).await, Err(SourceError::MoveRefused));
     assert_eq!(changes(&server)?, ["UID MOVE 4 \"Archive\""]);
+    // La connexion reste bonne : le lot suivant part, sans rien rouvrir.
+    let logins = server.lock().map_err(|_| "verrou")?.logins;
+    server.lock().map_err(|_| "verrou")?.refused_move = false;
+    source.archive(seven, &uids).await?;
+    assert_eq!(server.lock().map_err(|_| "verrou")?.logins, logins);
     Ok(())
 }

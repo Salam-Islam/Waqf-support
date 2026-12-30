@@ -148,6 +148,7 @@ fn ac_p2_t10_source_error_codes_carry_no_data() {
         SourceError::TooMany,
         SourceError::TooLarge,
         SourceError::MoveUnsupported,
+        SourceError::MoveRefused,
     ]
     .map(|e| e.code());
     assert_eq!(
@@ -163,7 +164,8 @@ fn ac_p2_t10_source_error_codes_carry_no_data() {
             "secret_unavailable",
             "too_many",
             "protocol",
-            "move_unsupported"
+            "move_unsupported",
+            "move_refused"
         ]
     );
 }

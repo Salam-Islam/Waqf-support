@@ -66,7 +66,8 @@ where
     Ok(done)
 }
 
-/// Une boîte, lot par lot. Erreur de la boîte : rendue à l'intérieur ; erreur de la base : le passage s'arrête.
+/// Une boîte, lot par lot. Un lot refusé reste dans la réception et n'arrête pas les suivants ; au second refus, la boîte
+/// attend le passage suivant. Erreur de la boîte : rendue à l'intérieur ; erreur de la base : le passage s'arrête.
 async fn tidy<A: MailboxArchive>(
     pool: &PgPool,
     source: &mut A,
@@ -79,7 +80,7 @@ async fn tidy<A: MailboxArchive>(
         Ok(found) => found,
         Err(error) => return Ok(Err(error)),
     };
-    let mut left = MAILBOX_ARCHIVE_PASS_MAX;
+    let (mut left, mut outcome) = (MAILBOX_ARCHIVE_PASS_MAX, Ok(()));
     // Les emails non traités restent dans la réception et reviennent à chaque passage : ils ne comptent pas dans `left`.
     for listed in old.chunks(MAILBOX_ARCHIVE_BATCH) {
         if left == 0 || spent(clock, start) {
@@ -90,13 +91,18 @@ async fn tidy<A: MailboxArchive>(
         if ready.is_empty() {
             continue;
         }
-        if let Err(error) = source.archive(validity, &ready).await {
-            return Ok(Err(error));
+        match source.archive(validity, &ready).await {
+            Ok(()) => {}
+            Err(SourceError::MoveRefused) if outcome.is_ok() => {
+                outcome = Err(SourceError::MoveRefused);
+                continue;
+            }
+            Err(error) => return Ok(Err(error)),
         }
         left = left.saturating_sub(ready.len());
         *moved = moved.saturating_add(pass_log::count(ready.len()));
     }
-    Ok(Ok(()))
+    Ok(outcome)
 }
 
 /// La tâche : un passage par `MAILBOX_ARCHIVE_PERIOD`, jusqu'à l'arrêt. Réglage à « jamais » : la boîte n'est pas ouverte.

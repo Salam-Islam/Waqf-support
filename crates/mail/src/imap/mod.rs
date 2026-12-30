@@ -472,27 +472,39 @@ impl ImapIdleSource {
         let uids: Vec<u32> = uids.iter().map(|uid| uid.get()).collect();
         for set in domain::reconcile::fetch_sets(&uids) {
             session.get_mut().reset();
-            bounded(session.uid_mv(set, &folder)).await?;
+            match bounded(session.uid_mv(set, &folder)).await {
+                // Un refus ne coupe pas la connexion : le lot suivant peut passer.
+                Err(SourceError::FolderMissing) => {
+                    self.session = Some(session);
+                    return Err(SourceError::MoveRefused);
+                }
+                other => other?,
+            }
         }
         self.session = Some(session);
         Ok(())
     }
 
-    /// Le dossier que le serveur annonce `\Archive` (RFC 6154), sinon `Archive` ou `Archives` à la racine ou juste sous
-    /// `INBOX`, sinon `Archive`, créé là où le serveur l'accepte.
+    /// À la racine ou juste sous `INBOX` seulement (ailleurs, il peut être partagé avec d'autres comptes) : le dossier que le
+    /// serveur annonce `\Archive` (RFC 6154), sinon `Archive` ou `Archives`, sinon `Archive`, créé là où le serveur l'accepte.
     async fn archive_folder(session: &mut ImapSession) -> Result<String, SourceError> {
         let names = Self::folders(session).await?;
         let usable = |name: &&Name| !name.attributes().iter().any(|a| matches!(a, NameAttribute::NoSelect));
-        let below = |name: &Name| {
-            let (head, rest) = name.delimiter().and_then(|mark| name.name().split_once(mark))?;
-            head.eq_ignore_ascii_case("INBOX").then(|| rest.to_owned())
+        // Nom sans `INBOX` devant ; rien pour un dossier rangé plus bas.
+        let own = |name: &Name| {
+            let Some(mark) = name.delimiter() else { return Some(name.name().to_owned()) };
+            let last = match name.name().split_once(mark) {
+                Some((head, rest)) if head.eq_ignore_ascii_case("INBOX") => rest,
+                _ => name.name(),
+            };
+            (!last.contains(mark)).then(|| last.to_owned())
         };
         let plain = |name: &&Name| {
-            let last = below(name).unwrap_or_else(|| name.name().to_owned());
-            last.eq_ignore_ascii_case("Archive") || last.eq_ignore_ascii_case("Archives")
+            own(name).is_some_and(|last| last.eq_ignore_ascii_case("Archive") || last.eq_ignore_ascii_case("Archives"))
         };
-        let announced = names.iter().filter(usable).find(|name| name.attributes().contains(&NameAttribute::Archive));
-        if let Some(found) = announced.or_else(|| names.iter().filter(usable).find(plain)) {
+        let announced = |name: &&Name| name.attributes().contains(&NameAttribute::Archive) && own(name).is_some();
+        let mut candidates = names.iter().filter(usable);
+        if let Some(found) = candidates.clone().find(announced).or_else(|| candidates.find(plain)) {
             return Ok(found.name().to_owned());
         }
         session.get_mut().reset();

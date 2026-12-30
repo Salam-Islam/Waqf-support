@@ -30,6 +30,8 @@ struct Fake {
     sets: Mutex<Vec<Vec<u32>>>,
     asked: Mutex<Vec<Timestamp>>,
     refuses: Option<SourceError>,
+    /// UID que le serveur refuse de déplacer : tout leur lot reste.
+    stuck: Vec<u32>,
     clock: testkit::FakeClock,
     slow: Duration,
 }
@@ -41,6 +43,7 @@ impl Fake {
             sets: Mutex::default(),
             asked: Mutex::default(),
             refuses: None,
+            stuck: Vec::new(),
             clock: testkit::FakeClock::new(Timestamp::from_unix_micros(T0)?),
             slow: Duration::ZERO,
         })
@@ -70,6 +73,9 @@ impl MailboxArchive for Shared<'_> {
         }
         assert_eq!(validity.get(), 7);
         let uids: Vec<u32> = uids.iter().map(|uid| uid.get()).collect();
+        if uids.iter().any(|uid| self.0.stuck.contains(uid)) {
+            return Err(SourceError::MoveRefused);
+        }
         self.0.inbox.lock().map_err(|_| SourceError::Protocol)?.retain(|uid| !uids.contains(uid));
         self.0.sets.lock().map_err(|_| SourceError::Protocol)?.push(uids);
         self.0.clock.advance(self.0.slow).map_err(|_| SourceError::Protocol)?;
@@ -172,6 +178,24 @@ async fn ac_p2_t16_slow_server_stops_at_the_budget() -> TestResult {
     let done = pass(&app, |_: &MailboxConfig| Ok(Shared(&fake)), Duration::from_hours(DAY), &fake.clock).await?;
     assert_eq!((done, fake.sizes()), (Pass { moved: 200, failed: vec![] }, vec![100, 100]));
     assert_eq!(fake.asked.lock().map(|asked| asked.len()).unwrap_or_default(), 1);
+    Ok(())
+}
+
+/// Un lot que le serveur refuse ne retient pas les suivants ; au second refus, la boîte attend. Le refus est toujours dit.
+#[tokio::test]
+async fn ac_p2_t16_refused_batch_does_not_hold_the_rest() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let id = mailbox(&pool, "support", 450).await?;
+    let app = app_pool(&pool).await?;
+    let failed = vec![(id, SourceError::MoveRefused)];
+    let mut fake = Fake::new(1..=250)?;
+    fake.stuck = vec![7];
+    let done = pass(&app, |_: &MailboxConfig| Ok(Shared(&fake)), Duration::from_hours(DAY), &fake.clock).await?;
+    assert_eq!((done, fake.sizes()), (Pass { moved: 150, failed: failed.clone() }, vec![100, 50]));
+    let mut fake = Fake::new(1..=450)?;
+    fake.stuck = vec![7, 207];
+    let done = pass(&app, |_: &MailboxConfig| Ok(Shared(&fake)), Duration::from_hours(DAY), &fake.clock).await?;
+    assert_eq!((done, fake.sizes()), (Pass { moved: 100, failed }, vec![100]));
     Ok(())
 }
 
