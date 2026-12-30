@@ -4,7 +4,7 @@
 {%- if let Some((hours, second, from)) = bot.next %}
 <p>{{ tr.msg("bot-rules-waiting") }} <b><time dir="ltr" data-local{% if let Some(iso) = from.iso %} datetime="{{ iso }}"{% endif %}>{{ from.at }} UTC</time></b></p>
 <ul>
-<li>{{ tr.msg("setting-bot_lockout_hours") }}{{ tr.msg("bot-rules-colon") }} {{ tr.with("settings-hours", *hours) }}</li>
+<li>{{ tr.msg("setting-bot_lockout_hours") }}{{ tr.msg("bot-rules-colon") }} {% if let Some(hours) = hours %}{{ tr.with("settings-hours", *hours) }}{% else %}{{ tr.msg("bot-rules-no-delay") }}{% endif %}</li>
 <li>{{ tr.msg("setting-bot_second_person") }}{{ tr.msg("bot-rules-colon") }} {{ tr.msg(second) }}</li>
 </ul>
 <form class="reglages-form" hx-post="/admin/settings/bot/cancel" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
@@ -13,9 +13,11 @@
 </form>
 {%- endif %}
 <form class="reglages-form" action="/admin/settings/bot" method="get">
-<label>{{ tr.msg("setting-bot_lockout_hours") }}
-<input type="number" name="bot_lockout_hours" value="{{ bot.hours }}" min="{{ bot.limits.0 }}" max="{{ bot.limits.1 }}" inputmode="numeric" required{% if bot.wrong %} aria-invalid="true"{% endif %} aria-describedby="aide-bot_lockout_hours{% if bot.wrong %} reglage-erreur{% endif %}"{% if !owner %} disabled{% endif %}></label>
-<p class="hint" id="aide-bot_lockout_hours">{{ tr.msg("bot-rules-lockout-help") }} {{ tr.with("settings-min", bot.limits.0) }} {{ tr.with("settings-max", bot.limits.1) }} {{ tr.with("settings-proposed", bot.limits.2) }}</p>
+<label><input type="checkbox" name="bot_lockout_on" value="on"{% if bot.on %} checked{% endif %} aria-describedby="aide-bot_lockout_on"{% if !owner %} disabled{% endif %}> {{ tr.msg("bot-rules-delay-on") }}</label>
+<p class="hint" id="aide-bot_lockout_on">{{ tr.msg("bot-rules-lockout-help") }}</p>
+<label>{{ tr.msg("bot-rules-delay-hours") }}
+<input type="number" name="bot_lockout_hours" value="{{ bot.hours }}" min="{{ bot.limits.0 }}" max="{{ bot.limits.1 }}" inputmode="numeric"{% if bot.wrong %} aria-invalid="true"{% endif %} aria-describedby="aide-bot_lockout_hours{% if bot.wrong %} reglage-erreur{% endif %}"{% if !owner %} disabled{% endif %}></label>
+<p class="hint" id="aide-bot_lockout_hours">{{ tr.msg("bot-rules-delay-only") }} {{ tr.with("settings-min", bot.limits.0) }} {{ tr.with("settings-max", bot.limits.1) }} {{ tr.with("settings-proposed", bot.limits.2) }}</p>
 <label>{{ tr.msg("setting-bot_second_person") }}
 <select name="bot_second_person" aria-describedby="aide-bot_second_person"{% if !owner %} disabled{% endif %}>
 {%- for (value, key, chosen) in bot.choices %}

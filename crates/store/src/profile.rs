@@ -1,5 +1,5 @@
 //! Applique un profil de réglages (P2-T36b, `domain::profile`) : la répartition et l'accord d'une deuxième personne, dans une
-//! seule transaction, par les mêmes chemins que leurs propres pages (journal, avis, attente d'un assouplissement).
+//! seule transaction, par les mêmes chemins que leurs propres pages (journal, avis, attente d'un assouplissement si le délai est coché).
 
 use domain::Timestamp;
 use domain::authz::CanChangeSensitiveSettings;

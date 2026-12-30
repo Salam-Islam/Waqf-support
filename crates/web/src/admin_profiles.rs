@@ -7,7 +7,7 @@ use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{Principal, can_change_sensitive_settings, can_change_settings};
-use domain::bot_rules::{BotRules, Schedule, SecondPersonPolicy};
+use domain::bot_rules::{Schedule, SecondPersonPolicy};
 use domain::profile::Profile;
 use domain::routing::Routing;
 use serde::Deserialize;
@@ -17,7 +17,7 @@ use store::profile::{ProfileError, apply};
 use store::service_settings::SettingsReauth;
 use store::sessions::ReauthPurpose;
 
-use crate::admin_bot_rules::{Moment, moment, second_key, stored};
+use crate::admin_bot_rules::{Moment, delay, moment, second_key, stored};
 use crate::admin_settings::{field, internal};
 use crate::bot_switch::{Lock, lock};
 use crate::inbox::Nav;
@@ -198,13 +198,12 @@ pub(crate) async fn confirm(
                 when: when(now.second == wanted.second, next.second != wanted.second),
             },
         ];
-        // Un délai plus court attendait déjà : le profil le garde, mais sa date peut reculer avec le reste.
+        // Un délai plus court, ou sa fin, attendait déjà : le profil le garde, mais sa date peut reculer avec le reste.
         if wanted.lockout != now.lockout {
-            let hours = |rules: BotRules| tr.with("settings-hours", rules.lockout.hours());
             effects.push(Effect {
                 label: "setting-bot_lockout_hours",
-                before: hours(now),
-                after: hours(wanted),
+                before: delay(&tr, now),
+                after: delay(&tr, wanted),
                 when: when(false, next.lockout != wanted.lockout),
             });
         }

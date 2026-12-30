@@ -31,8 +31,8 @@ impl NewAgent {
 }
 
 /// Note un changement de sécurité du compte : clé d'accès ajoutée, code de secours utilisé, rôle changé, droit en plus
-/// coché. Il bloque les gestes du bot à clé d'accès pendant la durée réglée (G6, `bot_rules`). La création compte par la
-/// valeur par défaut de la colonne. La date n'avance que vers l'avant.
+/// coché. Il bloque les gestes du bot à clé d'accès pendant le délai de sécurité, si un propriétaire l'a coché (G6,
+/// `bot_rules`). La création compte par la valeur par défaut de la colonne. La date n'avance que vers l'avant.
 pub(crate) async fn security_changed(
     conn: &mut PgConnection,
     agent: AgentId,
