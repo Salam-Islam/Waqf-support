@@ -9,7 +9,7 @@ use ai::context::{ContextError, Question};
 use ai::detector::{Category, Detection, Detector, DetectorError, redact_checked};
 use ai::form::{Choices, Form};
 use ai::llm::{ChatRequest, LlmClient, LlmError, Reasoning};
-use ai::openai::{Endpoint, OpenAiCompatible, Thinking};
+use ai::openai::{Dialect, Endpoint, OpenAiCompatible};
 use ai::personal::Known;
 use ai::profile::{Hosting, Profile, ProfileError};
 use ai::redact::{redact, redact_all};
@@ -190,7 +190,7 @@ async fn ac_p6_t9_external_profile_gets_only_the_form() -> R {
     // Une requête faite pour le modèle local ne part pas non plus par l'adaptateur externe : refus avant tout réseau
     // (port 1 : une connexion serait refusée).
     let endpoint = Endpoint::parse("https://127.0.0.1:1/v1")?;
-    let client = OpenAiCompatible::new(&external, endpoint, "m", Some("cle-de-test".to_owned()), Thinking::NotSent)?;
+    let client = OpenAiCompatible::new(&external, endpoint, "m", Some("cle-de-test".to_owned()), Dialect::PLAIN)?;
     assert_eq!(client.complete(&message).await.err(), Some(LlmError::MessageNotAllowed));
     assert_eq!(client.complete(&message.capped(1)).await.err(), Some(LlmError::MessageNotAllowed));
     assert_eq!(client.complete(&sendable).await.err(), Some(LlmError::Unavailable));

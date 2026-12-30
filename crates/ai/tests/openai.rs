@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use ai::llm::{ChatRequest, LlmClient, LlmError, Reasoning};
-use ai::openai::{ConfigError, Endpoint, OpenAiCompatible, Thinking};
+use ai::openai::{ConfigError, Dialect, Endpoint, OpenAiCompatible, OutputLimit, Thinking};
 use ai::profile::{Hosting, Profile, ProfileError};
 use ai::redact::redact;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -74,7 +74,7 @@ fn local() -> Result<Profile, ProfileError> {
 fn client(port: u16, timeout: Duration) -> Result<OpenAiCompatible, Box<dyn std::error::Error>> {
     let endpoint = Endpoint::parse(&format!("http://127.0.0.1:{port}/v1"))?;
     let profile = profile(Hosting::Local, timeout)?;
-    Ok(OpenAiCompatible::new(&profile, endpoint, "gemma-4-e4b", None, Thinking::ChatTemplateKwargs)?)
+    Ok(OpenAiCompatible::new(&profile, endpoint, "gemma-4-e4b", None, Dialect::LLAMA_CPP)?)
 }
 
 fn request() -> Result<ChatRequest, LlmError> {
@@ -129,7 +129,7 @@ async fn ac_p6_t1_openai_thinking_off_and_no_switch() -> TestResult {
     // Une API qui ne connaît pas ce champ : il n'est pas envoyé.
     let (port, server) = serve(Some(http("200 OK", &ok_body("ok", "stop")))).await?;
     let endpoint = Endpoint::parse(&format!("http://localhost:{port}/v1"))?;
-    let plain = OpenAiCompatible::new(&local()?, endpoint, "m", None, Thinking::NotSent)?;
+    let plain = OpenAiCompatible::new(&local()?, endpoint, "m", None, Dialect::PLAIN)?;
     plain.complete(&off).await?;
     let seen = server.await?;
     assert!(!seen.contains("chat_template_kwargs"));
@@ -214,7 +214,7 @@ fn ac_p6_t1_endpoint_rules() -> TestResult {
     let stack = Endpoint::parse("http://llm:8080/v1")?;
     let key = || Some("cle-de-test".to_owned());
     let new = |profile: &Profile, endpoint: &Endpoint, model: &str, key: Option<String>| {
-        OpenAiCompatible::new(profile, endpoint.clone(), model, key, Thinking::NotSent).err()
+        OpenAiCompatible::new(profile, endpoint.clone(), model, key, Dialect::PLAIN).err()
     };
     let remote = Endpoint::parse("https://api.example.org/v1")?;
     let external = profile(Hosting::External, Duration::from_secs(5))?;
@@ -222,7 +222,7 @@ fn ac_p6_t1_endpoint_rules() -> TestResult {
     assert_eq!(new(&external, &remote, "m", Some("clé".to_owned())), Some(ConfigError::Key));
     assert_eq!(new(&local()?, &stack, "", None), Some(ConfigError::Model));
     assert_eq!(new(&local()?, &stack, "m\n", None), Some(ConfigError::Model));
-    let client = OpenAiCompatible::new(&external, remote, "m", key(), Thinking::NotSent)?;
+    let client = OpenAiCompatible::new(&external, remote, "m", key(), Dialect::PLAIN)?;
     let shown = format!("{client:?}");
     assert!(!shown.contains("cle-de-test") && shown.contains("OpenAiCompatible") && shown.contains("***"), "{shown}");
     Ok(())
@@ -233,7 +233,7 @@ fn ac_p6_t9_external_profile_without_key_refused() -> TestResult {
     let external = profile(Hosting::External, Duration::from_secs(5))?;
     let new = |profile: &Profile, address: &str, key: Option<&str>| -> Result<Option<ConfigError>, ConfigError> {
         let endpoint = Endpoint::parse(address)?;
-        Ok(OpenAiCompatible::new(profile, endpoint, "m", key.map(str::to_owned), Thinking::NotSent).err())
+        Ok(OpenAiCompatible::new(profile, endpoint, "m", key.map(str::to_owned), Dialect::PLAIN).err())
     };
     let refused = Some(ConfigError::ExternalNeedsHttpsAndKey);
     assert_eq!(new(&external, "https://api.example.org/v1", None)?, refused);
@@ -245,6 +245,28 @@ fn ac_p6_t9_external_profile_without_key_refused() -> TestResult {
     }
     for public in ["https://api.example.org/v1", "https://192.0.2.1/v1", "https://2130706433/v1"] {
         assert_eq!(new(&local()?, public, None)?, Some(ConfigError::LocalNeedsLocalAddress), "{public}");
+    }
+    Ok(())
+}
+
+/// P6-T11b : le champ de la limite de sortie est un réglage, seul des deux envoyé ; le reste de la requête ne change pas.
+#[tokio::test]
+async fn ac_p6_t11_output_limit_field_follows_the_profile() -> TestResult {
+    let mut bodies = Vec::new();
+    for output_limit in [OutputLimit::MaxTokens, OutputLimit::MaxCompletionTokens] {
+        let (port, server) = serve(Some(http("200 OK", &ok_body("ok", "stop")))).await?;
+        let endpoint = Endpoint::parse(&format!("http://127.0.0.1:{port}/v1"))?;
+        let dialect = Dialect { thinking: Thinking::NotSent, output_limit };
+        OpenAiCompatible::new(&local()?, endpoint, "m", None, dialect)?.complete(&request()?).await?;
+        let seen = server.await?;
+        bodies.push(serde_json::from_str::<serde_json::Value>(seen.split_once("\r\n\r\n").ok_or("corps")?.1)?);
+    }
+    let [old, new] = bodies.as_mut_slice() else { return Err("deux requêtes".into()) };
+    assert_eq!((&old["max_tokens"], old.get("max_completion_tokens")), (&2500.into(), None));
+    assert_eq!((&new["max_completion_tokens"], new.get("max_tokens")), (&2500.into(), None));
+    for (body, field) in [(old, "max_tokens"), (new, "max_completion_tokens")] {
+        body.as_object_mut().ok_or("objet")?.remove(field);
+        assert_eq!(body.as_object().map(serde_json::Map::len), Some(3), "{body}");
     }
     Ok(())
 }

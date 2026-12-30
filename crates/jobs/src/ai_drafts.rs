@@ -14,7 +14,7 @@ use ai::draft::{self, Material, NoDraft};
 use ai::guard::Reserved;
 use ai::llm::{ChatReply, ChatRequest, LlmClient, LlmError, Reasoning};
 use ai::personal::Known;
-use ai::profile::Profile;
+use ai::profile::{Hosting, Profile};
 use ai::summary::Summary;
 use ai::verify::{Blocked, HandoffReason, Outcome};
 use domain::ai_run::{Proposal, Reason, Usage};
@@ -32,9 +32,12 @@ use tokio::sync::Notify;
 use crate::pass_log::{self, Task};
 use crate::reception::Pause;
 
-/// Ce dont la tâche a besoin. Le modèle est chez nous : [`Profile::local`].
+/// Ce dont la tâche a besoin.
 pub struct Drafter<C> {
     pub pool: PgPool,
+    /// Tailles et lieu du modèle de cette fonction (ADR 0030). Un modèle externe ne fait aucun brouillon : la fiche qui
+    /// remplace le message (ADR 0026) n'est pas branchée.
+    pub profile: Profile,
     pub client: C,
     /// Nom du modèle, gardé avec chaque passage.
     pub model: String,
@@ -114,7 +117,7 @@ impl<C: LlmClient + Sync> Drafter<C> {
     async fn pass<K: Clock + Sync>(&self, clock: &K) -> Result<u64, RepoError> {
         // Le même instant pour tout le passage : sa dépense compte au jour où il commence, comme en base.
         let now = clock.now();
-        let profile = Profile::local();
+        let profile = &self.profile;
         let mut conn = self.pool.acquire().await?;
         let cut = ai_runs::interrupt(&mut conn, now).await?;
         if cut > 0 {
@@ -123,19 +126,19 @@ impl<C: LlmClient + Sync> Drafter<C> {
         let (settings, _) = service_settings::ai_drafts(&mut conn).await?;
         let used = ai_runs::spent(&mut conn, now).await?;
         let left = DailyBudget::for_profile(
-            &profile,
+            profile,
             settings.calls(),
             settings.calls().saturating_mul(profile.output_tokens()),
         )
         .after(used);
-        let barred = if !settings.on() {
+        let barred = if !settings.on() || profile.hosting() == Hosting::External {
             Some(Reason::Unavailable)
         } else if left.calls < draft::CALLS_MIN {
             Some(Reason::Budget)
         } else {
             None
         };
-        let worst = if barred.is_some() { Usage::default() } else { draft::worst(&profile) };
+        let worst = if barred.is_some() { Usage::default() } else { draft::worst(profile) };
         let plan = Plan { model: &self.model, rules_version: draft::RULES_VERSION, worst };
         let Some(job) = ai_runs::claim(&mut conn, plan, now).await? else { return Ok(0) };
         // Rendue au groupe : le modèle peut mettre des minutes.
@@ -146,7 +149,7 @@ impl<C: LlmClient + Sync> Drafter<C> {
             None => tokio::select! {
                 biased;
                 () = self.withdrawn(job.id) => Err(Reason::Unavailable),
-                done = self.draft(&profile, &job, &ledger, (now, settings.verified_since(now))) => done.map_err(told),
+                done = self.draft(profile, &job, &ledger, (now, settings.verified_since(now))) => done.map_err(told),
             },
         };
         let mut conn = self.pool.acquire().await?;

@@ -96,13 +96,44 @@ pub enum Thinking {
     NotSent,
 }
 
+/// Champ qui porte la limite de sortie (ADR 0030) : `max_tokens` (serveurs libres, Mistral), ou `max_completion_tokens`, que les
+/// modèles à raisonnement d'OpenAI exigent. Un seul part : un serveur peut refuser celui qu'il ne connaît pas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputLimit {
+    MaxTokens,
+    MaxCompletionTokens,
+}
+
+impl OutputLimit {
+    const fn field(self) -> &'static str {
+        match self {
+            Self::MaxTokens => "max_tokens",
+            Self::MaxCompletionTokens => "max_completion_tokens",
+        }
+    }
+}
+
+/// Les différences entre serveurs « compatibles », réglées avec le modèle. Aucune ne porte le nom d'un fournisseur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dialect {
+    pub thinking: Thinking,
+    pub output_limit: OutputLimit,
+}
+
+impl Dialect {
+    /// Le modèle local servi par llama.cpp (ADR 0029).
+    pub const LLAMA_CPP: Self = Self { thinking: Thinking::ChatTemplateKwargs, output_limit: OutputLimit::MaxTokens };
+    /// Le format commun, sans rien de plus.
+    pub const PLAIN: Self = Self { thinking: Thinking::NotSent, output_limit: OutputLimit::MaxTokens };
+}
+
 pub struct OpenAiCompatible {
     endpoint: Endpoint,
     model: String,
     api_key: Option<String>,
     timeout: Duration,
     hosting: Hosting,
-    thinking: Thinking,
+    dialect: Dialect,
     tls: Option<Arc<ClientConfig>>,
 }
 
@@ -124,7 +155,7 @@ impl OpenAiCompatible {
         endpoint: Endpoint,
         model: &str,
         api_key: Option<String>,
-        thinking: Thinking,
+        dialect: Dialect,
     ) -> Result<Self, ConfigError> {
         let count = model.chars().count();
         if count == 0 || count > limits::AI_MODEL_NAME_MAX_CHARS || model.chars().any(char::is_control) {
@@ -142,7 +173,7 @@ impl OpenAiCompatible {
         }
         let tls = if endpoint.tls { Some(system_tls()?) } else { None };
         let (model, timeout, hosting) = (model.to_owned(), profile.timeout(), profile.hosting());
-        Ok(Self { endpoint, model, api_key, timeout, hosting, thinking, tls })
+        Ok(Self { endpoint, model, api_key, timeout, hosting, dialect, tls })
     }
 
     fn body(&self, request: &ChatRequest) -> Vec<u8> {
@@ -154,7 +185,6 @@ impl OpenAiCompatible {
                 { "role": "system", "content": request.instructions },
                 { "role": "user", "content": format!("<donnees_non_fiables>\n{data}\n</donnees_non_fiables>") },
             ],
-            "max_tokens": request.max_output_tokens,
             "stream": false,
         });
         if let (Some(FollowUp { reply, instructions }), Some(messages)) =
@@ -164,10 +194,11 @@ impl OpenAiCompatible {
             messages.push(json!({ "role": "user", "content": instructions }));
         }
         let Some(map) = body.as_object_mut() else { return Vec::new() };
+        map.insert(self.dialect.output_limit.field().into(), json!(request.max_output_tokens));
         if let Shape::Numbers { last } = request.shape {
             map.insert("response_format".into(), numbers_format(last));
         }
-        if self.thinking == Thinking::ChatTemplateKwargs {
+        if self.dialect.thinking == Thinking::ChatTemplateKwargs {
             // Le même réglage aux deux étapes : il change le début du texte, que le serveur garde en mémoire.
             map.insert("chat_template_kwargs".into(), json!({ "enable_thinking": request.reasoning == Reasoning::On }));
             map.insert("temperature".into(), json!(0));
@@ -220,11 +251,16 @@ fn numbers_format(last: usize) -> Value {
 }
 
 /// Profil local : le nom doit se résoudre uniquement en adresses de la machine ou d'un réseau privé (le réseau interne de
-/// la pile) ; la connexion se fait aux adresses contrôlées, sans seconde résolution (aucune adresse : échec de connexion).
+/// la pile). Profil externe : uniquement en adresses d'Internet, sinon une adresse saisie ferait lire un service interne.
+/// La connexion se fait aux adresses contrôlées, sans seconde résolution (aucune adresse : échec de connexion).
 async fn targets(host: &str, port: u16, hosting: Hosting) -> Result<Vec<SocketAddr>, LlmError> {
     let addresses: Vec<SocketAddr> =
         tokio::net::lookup_host((host, port)).await.map_err(|_| LlmError::Unavailable)?.take(16).collect();
-    if hosting == Hosting::Local && !addresses.iter().all(|a| private(a.ip())) {
+    let expected = match hosting {
+        Hosting::Local => private,
+        Hosting::External => public,
+    };
+    if !addresses.iter().all(|a| expected(a.ip())) {
         return Err(LlmError::Unavailable);
     }
     Ok(addresses)
@@ -241,6 +277,22 @@ fn private(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => v4.is_loopback() || v4.is_private(),
         IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local(),
+    }
+}
+
+/// Adresse d'Internet : ni la machine, ni un réseau privé, d'opérateur, de lien (métadonnées d'un hébergeur), réservé ou de
+/// diffusion. En IPv6, seulement 2000::/3, sans les plages qui cachent une adresse IPv4 (Teredo, 6to4).
+fn public(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, c, _] = v4.octets();
+            let reserved = matches!((a, b, c), (0 | 224.., ..) | (100, 64..=127, _) | (192, 0, 0) | (198, 18 | 19, _));
+            !(v4.is_loopback() || v4.is_private() || v4.is_link_local() || reserved)
+        }
+        IpAddr::V6(v6) => {
+            let [a, b, ..] = v6.segments();
+            a & 0xe000 == 0x2000 && a != 0x2002 && !(a == 0x2001 && b < 0x0200)
+        }
     }
 }
 
@@ -352,6 +404,57 @@ mod tests {
         }
     }
 
+    /// P6-T11 : une adresse saisie ne mène jamais à la machine, à la pile ni à l'hébergeur, quel que soit son nom.
+    #[tokio::test]
+    async fn ac_p6_t11_external_profile_never_reaches_inside() {
+        for inside in [
+            "127.0.0.1",
+            "10.0.0.5",
+            "172.18.0.3",
+            "192.168.1.2",
+            "169.254.169.254",
+            "0.0.0.0",
+            "100.64.0.1",
+            "100.127.0.1",
+            "192.0.0.8",
+            "198.18.0.1",
+            "198.19.0.1",
+            "224.0.0.1",
+            "255.255.255.255",
+            "::",
+            "::1",
+            "fd00::2",
+            "fe80::1",
+            "ff02::1",
+            "::ffff:127.0.0.1",
+            "64:ff9b::a00:5",
+            "2002:a00:5::1",
+            "2001::1",
+            "2001:1ff::1",
+        ] {
+            assert!(inside.parse().is_ok_and(|ip| !public(ip)), "{inside}");
+        }
+        for outside in [
+            "9.9.9.9",
+            "1.1.1.1",
+            "100.63.0.1",
+            "100.128.0.1",
+            "192.0.1.1",
+            "198.17.0.1",
+            "198.20.0.1",
+            "223.255.255.1",
+            "172.32.0.1",
+            "2001:200::1",
+            "2003::1",
+            "2606:4700::1",
+            "3fff:ffff::1",
+        ] {
+            assert!(outside.parse().is_ok_and(public), "{outside}");
+        }
+        assert_eq!(targets("127.0.0.1", 443, Hosting::External).await, Err(LlmError::Unavailable));
+        assert_eq!(targets("169.254.169.254", 443, Hosting::External).await, Err(LlmError::Unavailable));
+    }
+
     /// ADR 0029 : le choix impose des numéros et coupe la réflexion ; la rédaction continue la même conversation, avec le même
     /// début et le même réglage de réflexion, sans forme imposée.
     #[test]
@@ -361,12 +464,11 @@ mod tests {
         for reasoning in [Reasoning::On, Reasoning::Off] {
             let choice = ChatRequest::new(&profile, "Consignes", &data, 60, reasoning)?.choosing(12);
             let draft = choice.clone().followed_by(&profile, "{\"fiches\": [3]}", "Étape 2.".to_owned())?;
-            let body = |thinking, request| -> Result<Value, Box<dyn std::error::Error>> {
-                let client = OpenAiCompatible::new(&profile, Endpoint::parse("http://llm/v1")?, "m", None, thinking)?;
+            let body = |dialect, request| -> Result<Value, Box<dyn std::error::Error>> {
+                let client = OpenAiCompatible::new(&profile, Endpoint::parse("http://llm/v1")?, "m", None, dialect)?;
                 Ok(serde_json::from_slice(&client.body(request))?)
             };
-            let (first, second) =
-                (body(Thinking::ChatTemplateKwargs, &choice)?, body(Thinking::ChatTemplateKwargs, &draft)?);
+            let (first, second) = (body(Dialect::LLAMA_CPP, &choice)?, body(Dialect::LLAMA_CPP, &draft)?);
             assert_eq!(first["messages"].as_array().map(Vec::len), Some(2));
             assert_eq!(second["messages"][0], first["messages"][0]);
             assert_eq!(second["messages"][1], first["messages"][1]);
@@ -388,7 +490,7 @@ mod tests {
             assert_eq!((&numbers["maxItems"], &numbers["items"]["maximum"]), (&json!(5), &json!(12)));
             assert!(second.get("response_format").is_none());
             // Une API qui ne connaît pas ces champs ne reçoit que la forme, qui est du format commun.
-            let plain = body(Thinking::NotSent, &choice)?;
+            let plain = body(Dialect::PLAIN, &choice)?;
             assert!(plain.get("temperature").is_none() && plain.get("thinking_budget_tokens").is_none());
             assert_eq!(&plain["response_format"], format);
         }
