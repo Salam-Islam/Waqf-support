@@ -745,6 +745,12 @@ fn build(
                 .layer(DefaultBodyLimit::max(limits::BULLETIN_FORM_MAX_BYTES)),
         )
         .route(
+            "/kb/bulletins/{id}",
+            get(bulletins_page::one)
+                .post(bulletins_page::correct)
+                .layer(DefaultBodyLimit::max(limits::BULLETIN_FORM_MAX_BYTES)),
+        )
+        .route(
             "/kb/bulletins/{id}/reply",
             get(bulletin_reply::page)
                 .post(bulletin_reply::post)
