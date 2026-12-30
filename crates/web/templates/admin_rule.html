@@ -30,6 +30,7 @@
 {% call choices("channel", "routing-filter-channel", "routing-filter-any", channels) %}{% endcall %}
 {%- if !products.is_empty() %}
 {% call choices("product", "details-product", "routing-filter-any", products) %}{% endcall %}
+<p class="hint">{{ tr.msg("routing-product-help") }}</p>
 {%- endif %}
 {% call choices("tag", "routing-filter-tag", "routing-filter-any", tags) %}{% endcall %}
 <p class="hint">{{ tr.msg("routing-tag-help") }}</p>

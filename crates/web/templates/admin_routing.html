@@ -57,8 +57,8 @@
 {%- for r in rules %}
 <li>
 <h3 id="regle-{{ r.id }}"><bdi>{{ r.name }}</bdi>{% if !r.enabled %} · {{ tr.msg("routing-rule-is-off") }}{% endif %}</h3>
-{%- if r.review %}
-<p class="form-error">{{ tr.msg("routing-rule-review") }}</p>
+{%- if let Some(key) = r.review %}
+<p class="form-error">{{ tr.msg(key) }}</p>
 {%- endif %}
 <p>{% if r.filters.is_empty() %}{{ tr.msg("routing-filter-none") }}{% endif %}
 {%- for (key, value) in r.filters %}{% if !loop.first %} · {% endif %}{{ tr.msg(key) }}{{ tr.msg("routing-colon") }}<bdi>{{ value }}</bdi>{% endfor %}</p>
@@ -91,6 +91,7 @@
 {% call choices("language", "routing-filter-language", "routing-trial-unknown", trial.languages, false) %}{% endcall %}
 {%- if !trial.products.is_empty() %}
 {% call choices("product", "details-product", "details-unspecified", trial.products, false) %}{% endcall %}
+<p class="hint">{{ tr.msg("routing-product-help") }}</p>
 {%- endif %}
 {% call choices("tag", "routing-filter-tag", "routing-trial-no-tag", trial.tags, false) %}{% endcall %}
 <p><button class="button-neutral">{{ tr.msg("routing-trial-run") }}</button></p>

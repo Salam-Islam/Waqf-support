@@ -186,6 +186,41 @@ async fn ac_p2_t23_priority_and_product_saved() -> R {
     Ok(())
 }
 
+/// La règle la plus chargée (quatre filtres, dix destinations, une priorité) tient dans une entrée du journal.
+#[tokio::test]
+async fn ac_p2_t23_fullest_rule_fits_the_journal() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let admin = agent(&pool, "c", "admin").await?;
+    let tag: String = sqlx::query_scalar(
+        "INSERT INTO tags (slug, label, color) VALUES ('ecran', '{\"fr\":\"x\",\"ar\":\"x\",\"en\":\"x\"}', '#2e7d32')
+         RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let product: String = sqlx::query_scalar(
+        "INSERT INTO catalogue_items (kind, slug, label_fr, label_ar, label_en, position)
+         VALUES ('product', 'ecran', 'x', 'x', 'x', 1) RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let mut shares = Vec::new();
+    for n in 0..limits::ROUTING_SHARES_MAX {
+        shares.push(Share { to: Destination::Agent(agent(&pool, &format!("a{n}"), "agent").await?), percent: 10 });
+    }
+    let filters = Filters {
+        language: Some(Locale::parse("ar")?),
+        channel: Some(Channel::Widget),
+        tag: Some(TagId::parse(&tag)?),
+        product: Some(CatalogueItemId::parse(&product)?),
+    };
+    let effect = Effect::Both(Shares::new(shares)?, Priority::Low);
+    let full = RuleDraft { name: RoutingName::parse("Tout").ok_or("nom refusé")?, filters, effect };
+    routing_rules::create(&mut *pool.acquire().await?, &cap(admin)?, &full).await?;
+    let written = journal(&pool).await?.pop().ok_or("journal vide")?.1;
+    assert_eq!(written.as_object().map(serde_json::Map::len), Some(limits::AUDIT_DETAILS_MAX_ENTRIES));
+    Ok(())
+}
+
 /// L'ordre change d'un rang à la fois ; au bout, rien n'est écrit. Au plus `ROUTING_RULES_MAX` règles, coupées comprises.
 #[tokio::test]
 async fn ac_p1_t13f_rules_shifted_one_by_one_and_bounded() -> R {

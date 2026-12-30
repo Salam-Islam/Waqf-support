@@ -565,7 +565,7 @@ mod tests {
         assert_eq!(ranked(&rules, about(None)), Some((Priority::Low, rules[2].id)), "produit inconnu");
         assert_eq!(ranked(&rules[..2], about(None)), None, "aucune règle ne convient");
         let retired = Rule { filter_gone: true, ..rules[1].clone() };
-        assert_eq!(ranked(&[retired.clone()], about(Some(5))), None, "produit retiré");
+        assert_eq!(ranked(std::slice::from_ref(&retired), about(Some(5))), None, "produit retiré");
         assert!(retired.needs_review(&here(&[a])));
     }
 
@@ -586,7 +586,7 @@ mod tests {
         let lost = Shares::new(vec![Share { to: Destination::Agent(gone), percent: 50 }]).unwrap();
         let both = Rule { effect: Effect::Both(lost, Priority::High), ..given.clone() };
         assert!(both.needs_review(&roster) && both.leaves_a_rest());
-        assert_eq!(rank(&[both.clone()], &asked), Some(Ranked { priority: Priority::High, rule: both.id }));
+        assert_eq!(rank(std::slice::from_ref(&both), &asked), Some(Ranked { priority: Priority::High, rule: both.id }));
         assert_eq!(give(&[both], &asked, &roster, Draw(3)).unwrap().rule, None);
     }
 

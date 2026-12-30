@@ -140,7 +140,8 @@ pub(crate) struct RuleLine {
     pub version: i64,
     pub name: String,
     pub enabled: bool,
-    pub review: bool,
+    /// Ce qui est à revoir, s'il y a lieu.
+    pub review: Option<&'static str>,
     /// Critère, puis sa valeur.
     pub filters: Vec<(&'static str, String)>,
     /// Destination (`None` : plus en service) et sa part.
@@ -150,6 +151,14 @@ pub(crate) struct RuleLine {
     pub priority: Option<&'static str>,
     pub first: bool,
     pub last: bool,
+}
+
+/// Un filtre perdu ou un contenu refusé arrête la règle entière ; des destinations perdues, seulement la répartition.
+fn review(rule: Option<&Rule>, roster: &Roster) -> Option<&'static str> {
+    let Some(rule) = rule.filter(|rule| !rule.filter_gone) else { return Some("routing-rule-review") };
+    let nobody =
+        if rule.effect.priority().is_some() { "routing-rule-review-rank" } else { "routing-rule-review-nobody" };
+    rule.needs_review(roster).then_some(nobody)
 }
 
 pub(crate) fn lines(facts: &Facts, tr: &Tr<'_>) -> Vec<RuleLine> {
@@ -169,7 +178,7 @@ pub(crate) fn lines(facts: &Facts, tr: &Tr<'_>) -> Vec<RuleLine> {
             version: listed.version,
             name: listed.name.clone(),
             enabled: listed.enabled,
-            review: rule.as_ref().is_none_or(|rule| rule.needs_review(&facts.roster)),
+            review: review(rule.as_ref(), &facts.roster),
             filters: language
                 .into_iter()
                 .chain(channel.map(|c| ("routing-filter-channel", tr.msg(channel_key(c)))))

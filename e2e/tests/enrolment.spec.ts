@@ -7277,8 +7277,8 @@ test("ac_p2_t35_tool_name_page_e2e", async ({ browser }, info) => {
 test("ac_p1_t13f_rules_screen_with_keyboard_and_arabic", async ({ browser }, info) => {
   // P1-T13f : ajouter deux règles, les ordonner, en couper une et essayer une demande, au clavier seul ; français puis arabe.
   const words = {
-    fr: { save: "Enregistrer", up: "Monter", off: "Couper", trial: "Essayer", rule: "Règle qui décide", chance: "Aucune règle ne convient" },
-    ar: { save: "حفظ", up: "رفع", off: "إيقاف", trial: "تجربة", rule: "القاعدة التي تقرر", chance: "لا قاعدة مناسبة" },
+    fr: { save: "Enregistrer", up: "Monter", off: "Couper", trial: "Essayer", rule: "Règle qui décide", chance: "Aucune règle ne dit à qui la donner" },
+    ar: { save: "حفظ", up: "رفع", off: "إيقاف", trial: "تجربة", rule: "القاعدة التي تقرر", chance: "لا قاعدة تحدد من يستلمه" },
   } as const;
   for (const [language, colorScheme, width] of [["fr", "light", 1280], ["ar", "dark", 390]] as const) {
     sql("DELETE FROM routing_rules");

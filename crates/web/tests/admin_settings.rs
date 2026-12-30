@@ -764,14 +764,14 @@ async fn ac_p1_t13f_order_and_trial() -> R<()> {
     assert!(absent.contains("Au hasard, car personne") && absent.contains("Arabe"), "{absent}");
     sqlx::query("UPDATE agents SET available = true").execute(&pool).await?;
     assert_eq!(gesture("Tout", "off").await?, StatusCode::OK);
-    assert!(answer("channel=email&language=fr&tag=").await?.contains("Aucune règle ne convient"));
+    assert!(answer("channel=email&language=fr&tag=").await?.contains("Aucune règle ne dit à qui la donner"));
 
     let review = "À revoir";
     assert!(!get(&app, "/admin/routing", &boss).await?.1.contains(review));
     sqlx::query("UPDATE agents SET disabled_at = now() WHERE email = 'agent@example.org'").execute(&pool).await?;
     let html = get(&app, "/admin/routing", &boss).await?.1;
     assert_eq!(html.matches(review).count(), 3, "{html}");
-    assert!(answer("channel=widget&language=ar&tag=").await?.contains("Aucune règle ne convient"));
+    assert!(answer("channel=widget&language=ar&tag=").await?.contains("Aucune règle ne dit à qui la donner"));
     sqlx::query("UPDATE agents SET available = false").execute(&pool).await?;
     assert!(answer("channel=email&language=&tag=").await?.contains("Personne n&#39;est présent"));
     assert_eq!(post(&app, ROUTING, &boss, "routing=off", false).await?.0, StatusCode::OK);
@@ -878,10 +878,10 @@ async fn ac_p2_t23_priority_rule_on_screen() -> R<()> {
     let gives = "Règle qui décide : <strong><bdi>Tout</bdi></strong>".to_owned();
     let high = "Priorité : <bdi>haute</bdi> · <strong><bdi>Panne</bdi></strong>".to_owned();
     let low = "Priorité : <bdi>basse</bdi> · <strong><bdi>Tout</bdi></strong>".to_owned();
-    assert_eq!(trial(&format!("channel=email&product={screen}")).await?, [gives.clone(), high.clone()]);
+    assert_eq!(trial(&format!("channel=widget&product={screen}")).await?, [gives.clone(), high.clone()]);
     assert_eq!(trial("channel=email").await?, [gives, low]);
     assert_eq!(post(&app, ROUTING, &boss, "routing=off", false).await?.0, StatusCode::OK);
-    let off = trial(&format!("channel=email&product={screen}")).await?;
+    let off = trial(&format!("channel=widget&product={screen}")).await?;
     assert!(off.len() == 2 && off[0].contains("La répartition est coupée") && off[1] == high, "{off:?}");
 
     let one = format!("{RULES}/{}", rule_id(&pool, "Panne").await?);
@@ -893,6 +893,15 @@ async fn ac_p2_t23_priority_rule_on_screen() -> R<()> {
     assert!(get(&app, &one, &boss).await?.1.contains(lost));
     let html = get(&app, "/admin/routing", &boss).await?.1;
     assert_eq!(html.matches("À revoir").count(), 1, "{html}");
+    assert!(html.contains("cette règle ne joue plus"), "{html}");
+    // Destinations perdues : la phrase dit si la priorité joue encore.
+    sqlx::query("UPDATE agents SET disabled_at = now() WHERE email = 'agent@example.org'").execute(&pool).await?;
+    let (rank, nobody) = ("mais fixe toujours la priorité", "elle ne donne donc plus de demande");
+    let html = get(&app, "/admin/routing", &boss).await?.1;
+    assert!(html.contains(rank) && !html.contains(nobody), "{html}");
+    sqlx::query("UPDATE routing_rules SET priority = NULL WHERE name = 'Tout'").execute(&pool).await?;
+    let html = get(&app, "/admin/routing", &boss).await?.1;
+    assert!(!html.contains(rank) && html.contains(nobody), "{html}");
     Ok(())
 }
 

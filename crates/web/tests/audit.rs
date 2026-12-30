@@ -142,6 +142,34 @@ async fn ac_p2_t24_entries_are_readable_and_carry_no_address() -> R {
 
 /// L'accord d'une deuxième personne (P5-T17, profils) se lit en mots dans les trois langues, jamais « risky_agents ».
 #[tokio::test]
+async fn ac_p2_t23_rule_priority_reads_in_words() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (id, cookie) = signed_in(&pool, "Aïcha", "owner").await?;
+    let by = || Ok::<_, Box<dyn std::error::Error>>(AuditActor::Agent(AgentId::parse(&id)?));
+    let mut details = detail("product", AuditValue::Int(1))?;
+    details.insert(AuditCode::from_static("priority")?, AuditValue::Code(AuditCode::from_static("low")?))?;
+    write(&pool, by()?, "settings.rule.created", details).await?;
+    for level in ["normal", "high", "urgent"] {
+        let level = AuditValue::Code(AuditCode::from_static(level)?);
+        write(&pool, by()?, "settings.rule.updated", detail("priority", level)?).await?;
+    }
+    let app = app(&pool, true).await?;
+    for (lang, words) in [
+        ("fr", ["priorité", "produit", "basse", "normale", "haute", "urgente"]),
+        ("en", ["priority", "product", "low", "normal", "high", "urgent"]),
+        ("ar", ["الأولوية", "المنتج", "منخفضة", "عادية", "عالية", "عاجلة"]),
+    ] {
+        let page = open(&app, "/admin/audit", &cookie, lang).await?.1;
+        let [priority, product, levels @ ..] = words;
+        assert!(page.contains(&format!("<bdi>{product}</bdi> : ")), "{product} : {page}");
+        for level in levels {
+            assert!(page.contains(&format!("<bdi>{priority}</bdi> : <bdi>{level}</bdi>")), "{level} : {page}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn ac_p1_t22_second_person_rule_reads_in_words() -> R {
     use domain::bot_rules::SecondPersonPolicy::{Always, Never, Risky, RiskyAgents};
     let (pool, _db) = testkit::db::fresh().await?;

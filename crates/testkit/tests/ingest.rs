@@ -1031,8 +1031,8 @@ async fn ac_p2_t23_priority_rule_plays_on_arrival() -> TestResult {
             let id = opened(ingest(&app, p, &mail, category, ThreadDecision::New).await?)?;
             Ok(sqlx::query_as(read).bind(id.to_string()).fetch_one(&pool).await?)
         };
-    let inbound = stored(&pool, "inbox", 5).await?;
-    let [one, two, three, four, five] = inbound.as_slice() else { return Err("cinq emails".into()) };
+    let inbound = stored(&pool, "inbox", 6).await?;
+    let [one, two, three, four, five, six] = inbound.as_slice() else { return Err("six emails".into()) };
     let (high, normal) = ("high".to_owned(), "normal".to_owned());
     let named = Some(format!("system high {arabic}"));
     let human = Category::Human;
@@ -1046,7 +1046,9 @@ async fn ac_p2_t23_priority_rule_plays_on_arrival() -> TestResult {
     sqlx::query("UPDATE service_settings SET routing_on = false").execute(&pool).await?;
     assert_eq!(arrive(four, 4, Some("ar"), 0, human).await?, (high, None, named), "répartition coupée");
     sqlx::query("UPDATE routing_rules SET priority = 'high', language = NULL").execute(&pool).await?;
-    assert_eq!(arrive(five, 5, Some("ar"), 0, Category::Spam).await?, (normal, None, None), "indésirable");
+    assert_eq!(arrive(five, 5, Some("ar"), 0, Category::Spam).await?, (normal.clone(), None, None), "indésirable");
+    let auto = Category::AutoReply(AutoReplySignal::Header);
+    assert_eq!(arrive(six, 6, Some("ar"), 0, auto).await?, (normal, None, None), "réponse automatique");
     assert_ne!(giving, arabic);
     Ok(())
 }
