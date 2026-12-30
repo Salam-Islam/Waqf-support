@@ -3245,3 +3245,97 @@ uncovered-apart = Ce qui n’est pas compté comme un oubli
 uncovered-asked = Demandes de personnes qui ont préféré écrire à l’équipe : { $v }
 uncovered-reserved = Demandes que le bot a classées puis confiées à l’équipe : { $v }
 uncovered-gone = Demandes parties d’un écran que le bot n’a plus : { $v }
+
+# Droits de chaque rôle (P2-T39, `/admin/role-rights`)
+roles-title = Droits de chaque rôle
+roles-intro = Cochez ce que chaque rôle peut faire.
+roles-intro-team = Pour donner un droit à une seule personne, ouvrez la page Équipe.
+roles-right = Droit
+roles-agent = Agent
+roles-admin = Administrateur
+roles-agents = Agents
+roles-admins = Administrateurs
+roles-people = { $v ->
+    [0] aucun
+    [one] { $v } personne
+   *[other] { $v } personnes
+}
+roles-more = { $v ->
+    [one] et { $v } autre personne
+   *[other] et { $v } autres personnes
+}
+roles-comma = ,{" "}
+roles-colon = {" "}:{" "}
+roles-group-requests = Demandes
+roles-group-bot = Bot
+roles-group-help = Centre d’aide
+roles-group-team = Équipe et réglages
+roles-right-always = Répondre et traiter les demandes
+roles-right-shared_macros = Créer des réponses pour toute l’équipe
+roles-right-tag_catalog = Gérer les étiquettes
+roles-right-bulk_reply = Envoyer une réponse groupée
+roles-right-reception = Voir les emails non traités et les indésirables
+roles-right-bot_edit = Modifier le bot
+roles-right-bot_publish = Mettre le bot en ligne
+roles-right-bot_resume = Relancer le bot après un arrêt
+roles-right-bot_administer = Importer et exporter le bot
+roles-right-kb_edit = Écrire dans le centre d’aide
+roles-right-kb_publish = Publier dans le centre d’aide
+roles-right-settings = Régler les délais, les signatures et le site public
+roles-right-person_data = Exporter ou effacer les données d’une personne
+roles-right-manage_team = Gérer l’équipe
+roles-right-audit_log = Consulter le journal d’audit
+roles-always = Toujours
+roles-key = Demande la passkey
+roles-added = Ajouté
+roles-removed = Retiré
+roles-waits = En attente
+roles-reset = Remettre les valeurs de départ
+roles-wait = Délai avant un nouveau droit
+roles-wait-on = Attendre avant qu’un droit ajouté prenne effet
+roles-wait-hours = Délai en heures (de 1 à 168)
+roles-wait-help = Décoché : tout changement vaut tout de suite. Retirer un droit n’attend jamais.
+roles-wait-none = aucun
+roles-fixed = Ce qui ne change jamais
+roles-fixed-owner = Propriétaire
+roles-fixed-owner-text = Tous les droits. Lui seul nomme les administrateurs, règle les durées de conservation, exporte toute la base et modifie cette page.
+roles-fixed-viewer = Observateur
+roles-fixed-viewer-text = Lit les demandes sans les pièces jointes et ne change rien.
+roles-fixed-stop = Arrêt d’urgence du bot
+roles-fixed-stop-text = Ouvert à tous les agents et administrateurs.
+roles-fixed-self = Ses propres droits
+roles-fixed-self-text = Personne ne peut changer les siens.
+roles-count = Changements à vérifier :
+roles-cancel = Annuler
+roles-check = Vérifier les changements
+roles-back = Revenir au tableau
+roles-auto-needs = « { $v } » est coché aussi : ce droit en a besoin.
+roles-auto-depends = « { $v } » est retiré aussi : il en dépend.
+roles-auto-admin = Coché aussi pour l’administrateur : il peut tout ce que peut l’agent.
+roles-auto-agent = Retiré aussi à l’agent : il ne peut pas avoir plus que l’administrateur.
+roles-error-needs = Cochez aussi « { $v } » : un droit coché en a besoin.
+roles-error-admin = Cochez aussi « { $v } » pour l’administrateur : il peut tout ce que peut l’agent.
+roles-error-unknown = Ces droits n’ont pas pu être lus. Rechargez la page.
+roles-given = Pourront aussi
+roles-lost = Ne pourront plus
+roles-dropped = Droits en attente abandonnés
+roles-when-now = Les changements valent dès la confirmation.
+roles-when-later = Les droits retirés et un délai plus long valent dès la confirmation. Le reste commencera à cette heure :
+roles-mail = Tous les administrateurs et propriétaires reçoivent un email si l’envoi des emails est allumé, et le journal d’audit garde la trace.
+roles-error = Les droits n’ont pas été enregistrés. Réessayez.
+roles-locked = Vous pouvez quand même retirer des droits dès maintenant, sans en ajouter. Si des droits attendent, abandonnez-les d’abord.
+roles-postponed = Ce qui attendait déjà attendra jusqu’à cette heure aussi.
+roles-unchanged = Aucun changement : c’est déjà ce qui est enregistré.
+roles-changed = Les droits ont changé entre-temps. Voici le tableau actuel : refaites vos changements.
+roles-wait-until-then = D’ici là, il reste à { $v }.
+roles-saved = Les droits sont enregistrés.
+roles-undo = Remettre comme avant
+roles-waiting = Des changements attendent
+roles-waiting-from = Ils commenceront à cette heure :
+roles-waiting-drop = Abandonner ces changements
+roles-alone = Il n’y a que vous dans l’outil
+roles-alone-nothing = Vous êtes propriétaire : vous avez déjà tous les droits. Il n’y a rien à régler ici.
+roles-alone-later = Cette page servira le jour où quelqu’un vous rejoint. Vous pourrez alors changer les droits de départ.
+roles-alone-see = Voir les droits de départ
+team-member-by-role = Son rôle lui donne déjà ce droit.
+team-member-cannot-give = Votre rôle n’a pas ce droit : vous ne pouvez pas le donner.

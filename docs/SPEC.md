@@ -119,6 +119,9 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
   - **AC-RBAC-6-4** : un droit décoché ferme aussi ce qui était commencé : le geste d'équipe en cours est refusé, le lien d'invitation de qui n'a plus D16
     n'est plus acceptable. Un compte bloqué après un changement (G6) ne donne aucun droit par le tableau ; il peut en retirer. Un agent et les comptes
     qu'il a fait entrer, à toute profondeur, ne comptent pas comme deux personnes pour l'accord du bot.
+  - **AC-RBAC-6-5** : seul un propriétaire ouvre `/admin/role-rights`. Il voit le tableau, qui gagne et qui perd quoi, ce qui attend et comment
+    l'abandonner, et peut remettre comme avant ; une saisie impossible revient telle quelle et nomme le droit qui manque. Seul dans l'outil, il lit
+    qu'il n'a rien à régler. La page d'une personne dit les droits que son rôle donne déjà et ne propose pas ceux que l'auteur ne peut pas donner.
 - Bot : tout `agent` PEUT arrêter le bot en urgence (D9) ; la relance (D12), l'import, l'export et le caviardage (D22) suivent le tableau. La
   table complète des gestes est dans BOT §10.
 - Reportés exprès (R7, à revoir après l'essai avec les deux pilotes) : rôles sur mesure, conversations réservées à une équipe ou à l'assigné,

@@ -15,6 +15,7 @@ mod admin_home;
 mod admin_organisation;
 mod admin_profiles;
 mod admin_public;
+mod admin_role_rights;
 mod admin_routing;
 mod admin_rules;
 mod admin_sending;
@@ -922,6 +923,13 @@ fn build(
         .route(
             "/admin/ai/confirm",
             get(admin_ai::confirm).post(admin_ai::save).layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
+        )
+        .route("/admin/role-rights", get(admin_role_rights::page))
+        .route(
+            "/admin/role-rights/confirm",
+            get(admin_role_rights::confirm)
+                .post(admin_role_rights::save)
+                .layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
         )
         .route("/admin/sessions", get(admin_sessions::page))
         .route(

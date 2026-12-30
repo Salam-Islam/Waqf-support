@@ -7084,6 +7084,99 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
   expect(problems.filter((text) => !/409 \(Conflict\)/.test(text))).toEqual([]);
 });
 
+test("ac_p2_t39_role_rights_e2e", async ({ browser }, info) => {
+  // P2-T39 (F-RBAC-6) : le tableau des droits au clavier, les cases liées, la vérification, puis la clé et « Remettre comme avant ».
+  // Français et arabe, clair et sombre, large et téléphone, axe sans violation.
+  const starting = "{shared_macros,tag_catalog,bot_edit,kb_edit,reception}";
+  const agents = () => sql("SELECT agent_rights FROM role_rights");
+  // La clé d'essai vient d'être ajoutée : le compte serait bloqué (G6), cas déjà couvert côté serveur.
+  sql("UPDATE agents SET security_changed_at = now() - interval '30 days' WHERE role = 'owner'");
+  const words = {
+    fr: { title: "Droits de chaque rôle", count: "Changements à vérifier :", needs: "« Écrire dans le centre d’aide » est coché aussi", added: "Ajouté", check: "Vérifier les changements" },
+    ar: { title: "صلاحيات كل دور", count: "تغييرات للمراجعة:", needs: "«الكتابة في مركز المساعدة»", added: "أُضيفت", check: "مراجعة التغييرات" },
+  } as const;
+  for (const [language, colorScheme, width] of [
+    ["fr", "light", 1280], ["ar", "dark", 1280], ["fr", "dark", 390], ["ar", "light", 390],
+  ] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    const w = words[language];
+    const name = `p2-t39-${language}-${colorScheme}-${width}`;
+    const errors: string[] = [];
+    tab.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) errors.push(msg.text()); });
+    tab.on("pageerror", (err) => errors.push(err.message));
+    const sound = async (screen: string) => {
+      await expect(tab.locator("html")).toHaveAttribute("dir", language === "ar" ? "rtl" : "ltr");
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} ${screen} : rien ne déborde`).toBe(true);
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${name} ${screen} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await tab.screenshot({ path: info.outputPath(`${name}-${screen}.png`), fullPage: true });
+    };
+    await tab.goto("/admin");
+    await tab.locator('#reglages-liste a[href="/admin/role-rights"]').press("Enter");
+    await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
+    const bar = tab.locator("#droits-barre");
+    const box = (role: string, right: string) => tab.locator(`input[name="${role}"][value="${right}"]`);
+    await expect(bar).toBeHidden();
+    await expect(tab.locator('input[name="hours"]')).toBeHidden();
+    await sound("page");
+    // Décocher « écrire » pour l'administrateur retire aussi « publier », et les deux à l'agent.
+    await box("admin", "kb_edit").focus();
+    await tab.keyboard.press("Space");
+    for (const [role, right] of [["admin", "kb_publish"], ["agent", "kb_edit"], ["agent", "kb_publish"]]) await expect(box(role, right)).not.toBeChecked();
+    await expect(tab.locator("#droits-compte")).toHaveText(`${w.count} 3`);
+    // Cocher « publier » pour l'agent coche tout ce qu'il faut : il ne reste qu'un changement.
+    await box("agent", "kb_publish").focus();
+    await tab.keyboard.press("Space");
+    for (const [role, right] of [["admin", "kb_edit"], ["admin", "kb_publish"], ["agent", "kb_edit"]]) await expect(box(role, right)).toBeChecked();
+    await expect(tab.locator("#droits-compte")).toHaveText(`${w.count} 1`);
+    await expect(tab.locator("#droits-note")).toContainText(w.needs);
+    // La même chose est dite au lecteur d'écran, hors de la barre qui vient d'apparaître.
+    await expect(tab.locator("#droits-annonce")).toContainText(w.needs);
+    await expect(tab.getByText(w.added, { exact: true }).filter({ visible: true })).toHaveCount(1);
+    // Une fraction de pixel peut tomber sous le bord, selon la hauteur du texte.
+    await expect(bar).toBeInViewport({ ratio: 0.98 });
+    await tab.locator('input[name="wait"]').press("Space");
+    await tab.locator('input[name="hours"]').fill("24");
+    await expect(tab.locator("#droits-compte")).toHaveText(`${w.count} 2`);
+    await sound("coche");
+    await bar.getByRole("button").press("Enter");
+    await expect(tab.getByRole("heading", { level: 1, name: w.check })).toBeVisible();
+    await expect(tab.locator(".droits-revue li")).toHaveCount(1);
+    await expect(tab.locator("#settings-roles button")).toBeHidden();
+    await sound("verifier");
+    // Revenir en arrière garde la saisie et son compte.
+    await tab.goBack();
+    await expect(box("agent", "kb_publish")).toBeChecked();
+    await expect(tab.locator("#droits-compte")).toHaveText(`${w.count} 2`);
+    await bar.getByRole("link").press("Enter");
+    await expect(bar).toBeHidden();
+    await expect(box("agent", "kb_publish")).not.toBeChecked();
+    expect(errors, name).toEqual([]);
+    await context.close();
+  }
+  expect(agents()).toBe(starting);
+
+  // Avec la clé : enregistré tout de suite, puis remis comme avant.
+  sql("UPDATE agent_passkeys SET passkey_json = jsonb_set(passkey_json, '{cred,counter}', '0')");
+  problems.length = 0;
+  await page.goto("/admin/role-rights");
+  await page.locator('input[name="agent"][value="bulk_reply"]').press("Space");
+  await page.locator("#droits-barre button").press("Enter");
+  const save = page.locator("#settings-roles button");
+  await page.locator("#reauth button").press("Enter");
+  await expect(save).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: "Les droits sont enregistrés." })).toBeVisible();
+  expect(agents()).toBe("{shared_macros,tag_catalog,bot_edit,kb_edit,reception,bulk_reply}");
+  await page.getByRole("link", { name: "Remettre comme avant" }).press("Enter");
+  await page.locator("#reauth button").press("Enter");
+  await expect(save).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: "Les droits sont enregistrés." })).toBeVisible();
+  expect(agents()).toBe(starting);
+  expect(problems).toEqual([]);
+});
+
 test("ac_p2_t36_one_settings_page_e2e", async ({ browser }, info) => {
   // P2-T36a (F-ADMIN-4) : la page unique « Réglages », trouvée et parcourue au clavier. La recherche filtre pendant la frappe, sans
   // perdre le focus ni la saisie. Français et arabe, clair et sombre, large et téléphone, axe sans violation.

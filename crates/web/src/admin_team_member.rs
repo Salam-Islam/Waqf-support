@@ -40,6 +40,10 @@ struct ExtraChoice {
     until: Option<String>,
     /// D11 et D12 seulement : une durée peut être donnée (F-RBAC-3).
     may_expire: bool,
+    /// Son rôle le donne déjà (P2-T39).
+    by_role: bool,
+    /// L'auteur ne l'a pas par son rôle : il peut le retirer, pas le donner.
+    blocked: bool,
 }
 
 #[derive(Template)]
@@ -103,7 +107,7 @@ pub(crate) async fn page(
         .collect();
     let disabled = account == AccountState::Disabled;
     let extras = if role == Role::Agent && !disabled {
-        match extra_choices(&state, target).await {
+        match extra_choices(&state, &cap, target).await {
             Ok(extras) => extras,
             Err(error) => return internal(&error),
         }
@@ -131,11 +135,12 @@ pub(crate) async fn page(
 }
 
 /// Les huit droits en plus, cochés s'ils sont actifs maintenant.
-async fn extra_choices(state: &AppState, target: AgentId) -> Result<Vec<ExtraChoice>, RepoError> {
+async fn extra_choices(state: &AppState, cap: &CanManageTeam, target: AgentId) -> Result<Vec<ExtraChoice>, RepoError> {
     let now = state.clock.now();
     let mut conn = state.pool.acquire().await?;
     let grants = agents::grants(&mut conn, target).await?;
     let active = active_extras(&grants, now);
+    let table = store::role_rights::in_force(&mut conn, now).await?;
     Ok(Extra::ALL
         .into_iter()
         .map(|extra| ExtraChoice {
@@ -148,6 +153,8 @@ async fn extra_choices(state: &AppState, target: AgentId) -> Result<Vec<ExtraCho
                 .and_then(|g| g.ends_at())
                 .map(day),
             may_expire: extra.may_expire(),
+            by_role: table.agent_has(extra.right()),
+            blocked: !cap.access().may_give(extra) && !active.contains(extra),
         })
         .collect())
 }

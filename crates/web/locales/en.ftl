@@ -3251,3 +3251,97 @@ uncovered-apart = What does not count as a missing topic
 uncovered-asked = Requests from people who preferred to write to the team: { $v }
 uncovered-reserved = Requests the bot filed, then handed to the team: { $v }
 uncovered-gone = Requests from a screen the bot no longer has: { $v }
+
+# Droits de chaque rôle (P2-T39, `/admin/role-rights`)
+roles-title = What each role can do
+roles-intro = Tick what each role can do.
+roles-intro-team = To give a right to one person only, open the Team page.
+roles-right = Right
+roles-agent = Agent
+roles-admin = Administrator
+roles-agents = Agents
+roles-admins = Administrators
+roles-people = { $v ->
+    [0] nobody
+    [one] { $v } person
+   *[other] { $v } people
+}
+roles-more = { $v ->
+    [one] and { $v } other person
+   *[other] and { $v } other people
+}
+roles-comma = ,{" "}
+roles-colon = :{" "}
+roles-group-requests = Requests
+roles-group-bot = Bot
+roles-group-help = Help centre
+roles-group-team = Team and settings
+roles-right-always = Answer and handle requests
+roles-right-shared_macros = Create replies for the whole team
+roles-right-tag_catalog = Manage tags
+roles-right-bulk_reply = Send a group reply
+roles-right-reception = See unprocessed emails and spam
+roles-right-bot_edit = Edit the bot
+roles-right-bot_publish = Put the bot online
+roles-right-bot_resume = Restart the bot after a stop
+roles-right-bot_administer = Import and export the bot
+roles-right-kb_edit = Write in the help centre
+roles-right-kb_publish = Publish in the help centre
+roles-right-settings = Set delays, signatures and the public site
+roles-right-person_data = Export or erase a person’s data
+roles-right-manage_team = Manage the team
+roles-right-audit_log = Read the audit log
+roles-always = Always
+roles-key = Asks for the passkey
+roles-added = Added
+roles-removed = Removed
+roles-waits = Waiting
+roles-reset = Go back to the starting values
+roles-wait = Delay before a new right
+roles-wait-on = Wait before an added right takes effect
+roles-wait-hours = Delay in hours (from 1 to 168)
+roles-wait-help = Unticked: every change applies at once. Removing a right never waits.
+roles-wait-none = none
+roles-fixed = What never changes
+roles-fixed-owner = Owner
+roles-fixed-owner-text = Every right. Only an owner names administrators, sets how long data is kept, exports the whole database and changes this page.
+roles-fixed-viewer = Viewer
+roles-fixed-viewer-text = Reads requests without the attachments and changes nothing.
+roles-fixed-stop = Emergency stop of the bot
+roles-fixed-stop-text = Open to all agents and administrators.
+roles-fixed-self = One’s own rights
+roles-fixed-self-text = Nobody can change their own.
+roles-count = Changes to check:
+roles-cancel = Cancel
+roles-check = Check the changes
+roles-back = Back to the table
+roles-auto-needs = “{ $v }” is ticked too: this right needs it.
+roles-auto-depends = “{ $v }” is removed too: it depends on it.
+roles-auto-admin = Ticked for the administrator too: they can do everything an agent can.
+roles-auto-agent = Removed from the agent too: they cannot have more than the administrator.
+roles-error-needs = Tick “{ $v }” too: a ticked right needs it.
+roles-error-admin = Tick “{ $v }” for the administrator too: they can do everything an agent can.
+roles-error-unknown = These rights could not be read. Reload the page.
+roles-given = Will also be able to
+roles-lost = Will no longer be able to
+roles-dropped = Waiting rights given up
+roles-when-now = The changes apply as soon as you confirm.
+roles-when-later = Removed rights and a longer delay apply as soon as you confirm. The rest will start at this time:
+roles-mail = All administrators and owners get an email if sending email is on, and the audit log keeps a record.
+roles-error = The rights were not saved. Try again.
+roles-locked = You can still remove rights now, without adding any. If some rights are waiting, drop them first.
+roles-postponed = What was already waiting will also wait until this time.
+roles-unchanged = No change: this is already what is saved.
+roles-changed = The rights changed in the meantime. This is the current table: make your changes again.
+roles-wait-until-then = Until then, it stays at { $v }.
+roles-saved = The rights are saved.
+roles-undo = Put back as before
+roles-waiting = Changes are waiting
+roles-waiting-from = They will start at this time:
+roles-waiting-drop = Give up these changes
+roles-alone = You are the only person in the tool
+roles-alone-nothing = You are the owner: you already have every right. There is nothing to set here.
+roles-alone-later = This page will be useful the day someone joins you. You will then be able to change the starting rights.
+roles-alone-see = See the starting rights
+team-member-by-role = Their role already gives them this right.
+team-member-cannot-give = Your role does not have this right, so you cannot give it.

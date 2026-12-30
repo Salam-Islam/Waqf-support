@@ -3334,3 +3334,101 @@ uncovered-apart = ما لا يُحسب موضوعًا ناقصًا
 uncovered-asked = طلبات من أشخاص فضّلوا الكتابة إلى الفريق: { $v }
 uncovered-reserved = طلبات صنّفها الروبوت ثم أحالها إلى الفريق: { $v }
 uncovered-gone = طلبات جاءت من شاشة لم تعد في الروبوت: { $v }
+
+# Droits de chaque rôle (P2-T39, `/admin/role-rights`)
+roles-title = صلاحيات كل دور
+roles-intro = حدّد ما يستطيع كل دور فعله.
+roles-intro-team = لمنح صلاحية لشخص واحد فقط، افتح صفحة الفريق.
+roles-right = الصلاحية
+roles-agent = موظف دعم
+roles-admin = مسؤول
+roles-agents = موظفو الدعم
+roles-admins = المسؤولون
+roles-people = { $v ->
+    [0] لا أحد
+    [one] شخص واحد
+    [two] شخصان
+    [few] { $v } أشخاص
+   *[other] { $v } شخصًا
+}
+roles-more = { $v ->
+    [one] وشخص آخر
+    [two] وشخصان آخران
+    [few] و{ $v } أشخاص آخرين
+   *[other] و{ $v } شخصًا آخر
+}
+roles-comma = ،{" "}
+roles-colon = :{" "}
+roles-group-requests = الطلبات
+roles-group-bot = الروبوت
+roles-group-help = مركز المساعدة
+roles-group-team = الفريق والإعدادات
+roles-right-always = الرد على الطلبات ومعالجتها
+roles-right-shared_macros = إنشاء ردود للفريق كله
+roles-right-tag_catalog = إدارة الوسوم
+roles-right-bulk_reply = إرسال رد جماعي
+roles-right-reception = عرض الرسائل غير المعالجة وغير المرغوب فيها
+roles-right-bot_edit = تعديل الروبوت
+roles-right-bot_publish = نشر الروبوت
+roles-right-bot_resume = إعادة تشغيل الروبوت بعد إيقافه
+roles-right-bot_administer = استيراد الروبوت وتصديره
+roles-right-kb_edit = الكتابة في مركز المساعدة
+roles-right-kb_publish = النشر في مركز المساعدة
+roles-right-settings = ضبط المُهل والتوقيعات والموقع العام
+roles-right-person_data = تصدير بيانات شخص أو محوها
+roles-right-manage_team = إدارة الفريق
+roles-right-audit_log = الاطلاع على سجل التدقيق
+roles-always = دائمًا
+roles-key = يتطلب مفتاح المرور
+roles-added = أُضيفت
+roles-removed = سُحبت
+roles-waits = قيد الانتظار
+roles-reset = استعادة القيم الأولية
+roles-wait = مهلة قبل منح صلاحية جديدة
+roles-wait-on = الانتظار قبل أن يسري مفعول الصلاحية المضافة
+roles-wait-hours = المهلة بالساعات (من 1 إلى 168)
+roles-wait-help = إن لم تُحدَّد: يسري كل تغيير فورًا. سحب صلاحية لا ينتظر أبدًا.
+roles-wait-none = لا مهلة
+roles-fixed = ما لا يتغير أبدًا
+roles-fixed-owner = المالك
+roles-fixed-owner-text = له كل الصلاحيات. وهو وحده يعيّن المسؤولين، ويضبط مدد الحفظ، ويصدّر قاعدة البيانات كاملة، ويعدّل هذه الصفحة.
+roles-fixed-viewer = المراقب
+roles-fixed-viewer-text = يقرأ الطلبات دون المرفقات، ولا يغيّر شيئًا.
+roles-fixed-stop = الإيقاف العاجل للروبوت
+roles-fixed-stop-text = يبقى متاحًا لكل موظفي الدعم والمسؤولين.
+roles-fixed-self = الصلاحيات الشخصية
+roles-fixed-self-text = لا يستطيع أحد تغيير صلاحياته بنفسه.
+roles-count = تغييرات للمراجعة:
+roles-cancel = إلغاء
+roles-check = مراجعة التغييرات
+roles-back = العودة إلى الجدول
+roles-auto-needs = حُدّدت أيضًا «{ $v }» لأن هذه الصلاحية تحتاج إليها.
+roles-auto-depends = سُحبت أيضًا «{ $v }» لأنها تعتمد عليها.
+roles-auto-admin = حُدّدت أيضًا للمسؤول: يستطيع كل ما يستطيعه موظف الدعم.
+roles-auto-agent = سُحبت أيضًا من موظف الدعم: لا يمكن أن تتجاوز صلاحياته صلاحيات المسؤول.
+roles-error-needs = حدّد أيضًا «{ $v }»: تحتاج إليها صلاحية محددة.
+roles-error-admin = حدّد أيضًا «{ $v }» للمسؤول: يستطيع كل ما يستطيعه موظف الدعم.
+roles-error-unknown = تعذرت قراءة هذه الصلاحيات. أعد تحميل الصفحة.
+roles-given = سيستطيعون أيضًا
+roles-lost = لن يستطيعوا بعد الآن
+roles-dropped = صلاحيات كانت قيد الانتظار وأُلغيت
+roles-when-now = تسري التغييرات فور التأكيد.
+roles-when-later = تسري الصلاحيات المسحوبة والمهلة الأطول فور التأكيد. ويسري الباقي في هذا الوقت:
+roles-mail = يتلقى كل المسؤولين والمالكين رسالة بالبريد إذا كان إرسال البريد مفعّلًا، ويحتفظ سجل التدقيق بالأثر.
+roles-error = لم تُحفظ الصلاحيات. حاول مرة أخرى.
+roles-locked = يمكنك مع ذلك سحب صلاحيات من الآن، دون إضافة أي صلاحية. وإن كانت هناك صلاحيات تنتظر، فألغها أولًا.
+roles-postponed = وما كان ينتظر من قبل سينتظر أيضًا حتى هذا الوقت.
+roles-unchanged = لا تغيير: هذا هو المحفوظ بالفعل.
+roles-changed = تغيّرت الصلاحيات في هذه الأثناء. هذا هو الجدول الحالي: أعد إدخال تغييراتك.
+roles-wait-until-then = وحتى ذلك الحين تبقى المهلة: { $v }.
+roles-saved = حُفظت الصلاحيات.
+roles-undo = إعادة ما كان
+roles-waiting = تغييرات قيد الانتظار
+roles-waiting-from = ستسري في هذا الوقت:
+roles-waiting-drop = إلغاء هذه التغييرات
+roles-alone = أنت وحدك في الأداة
+roles-alone-nothing = أنت المالك: لديك كل الصلاحيات، ولا شيء يحتاج إلى ضبط هنا.
+roles-alone-later = ستفيدك هذه الصفحة يوم ينضم إليك أحد. ويمكنك حينها تغيير الصلاحيات الأولية.
+roles-alone-see = عرض الصلاحيات الأولية
+team-member-by-role = دوره يمنحه هذه الصلاحية من قبل.
+team-member-cannot-give = دورك لا يملك هذه الصلاحية، فلا يمكنك منحها.
