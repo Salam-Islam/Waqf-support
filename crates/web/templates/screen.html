@@ -63,6 +63,24 @@
 {%- endfor %}
 </select></p>
 {%- endif %}
+{%- if !screen.product_options.is_empty() %}
+<p><label for="product-filter">{{ tr.msg("details-product") }}</label>
+<select id="product-filter" name="product" autocomplete="off">
+<option value="">{{ tr.msg("filter-product-all") }}</option>
+{%- for (value, label, selected) in screen.product_options %}
+<option value="{{ value }}"{% if *selected %} selected{% endif %}>{{ label }}</option>
+{%- endfor %}
+</select></p>
+{%- endif %}
+{%- if !screen.theme_options.is_empty() %}
+<p><label for="theme-filter">{{ tr.msg("reports-topic") }}</label>
+<select id="theme-filter" name="theme" autocomplete="off">
+<option value="">{{ tr.msg("filter-theme-all") }}</option>
+{%- for (value, label, selected) in screen.theme_options %}
+<option value="{{ value }}"{% if *selected %} selected{% endif %}>{{ label }}</option>
+{%- endfor %}
+</select></p>
+{%- endif %}
 {%- if !screen.tag_options.is_empty() %}
 <p><label for="tag-filter">{{ tr.msg("filter-tag") }}</label>
 <select id="tag-filter" name="tag" autocomplete="off">

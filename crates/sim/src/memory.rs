@@ -92,7 +92,8 @@ impl Row {
         let (status, assignee, priority) = (next.status(), next.assignee(), next.priority());
         let conversation = Conversation::restore(id, status, assignee, priority, &tags, language, version)
             .map_err(|_| RepoError::Corrupt)?
-            .in_bulletin(next.bulletin());
+            .in_bulletin(next.bulletin())
+            .classified(next.product(), next.theme());
         Ok(Self { conversation, since, follows: self.follows })
     }
 }
@@ -366,6 +367,10 @@ impl Tables {
                 && self.tags.get(tag) != Some(&TagState::Active)
             {
                 return Err(RepoError::TagUnavailable);
+            }
+            // Pas de catalogue ici : aucune entrée n'est connue.
+            if let Event::Classified { item: Some(_), .. } = event {
+                return Err(RepoError::CatalogueItemUnavailable);
             }
         }
         let mut linked = false;

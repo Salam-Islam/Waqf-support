@@ -28,4 +28,10 @@
 </ul>
 {%- endfor %}
 </div>
+<p id="version" class="hint">
+{%- match version %}
+{%- when Version::Release(release) %}{{ tr.with("version-release", release.as_str()) }}
+{%- when Version::After { release, commit } %}{{ tr.with("version-after", release.as_str()) }} <bdi>({{ commit }})</bdi>
+{%- when Version::Development %}{{ tr.msg("version-development") }}
+{%- endmatch %}</p>
 {% endblock %}

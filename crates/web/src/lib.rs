@@ -20,6 +20,7 @@ mod admin_rules;
 mod admin_sending;
 mod admin_sessions;
 mod admin_settings;
+mod admin_settings_file;
 mod admin_tags;
 mod admin_tags_edit;
 mod admin_team;
@@ -140,6 +141,7 @@ mod tag_proposals;
 mod timeline;
 mod tracking_page;
 mod triage;
+mod version;
 
 use std::sync::Arc;
 
@@ -168,6 +170,7 @@ pub use contact_form::{ContactForm, ContactFormError, FormGround, PrivacyUrls};
 pub use domain::public_site::HelpCenter;
 pub use i18n::I18nError;
 pub use settings::{BotSource, CsrfKey, IpHashKey, PublicOrigin, Settings, SettingsError};
+pub use version::{Version, VersionError};
 
 /// En-têtes posés sur **toutes** les réponses, valeurs exactes de SECURITY §5.
 const SECURITY_HEADERS: [(&str, &str); 7] = [
@@ -243,6 +246,7 @@ struct AppState {
     copies: Option<tokio::sync::mpsc::Sender<store::full_copies::Order>>,
     /// Le modèle d'IA configuré (P6-T5b2) ; l'allumer reste un réglage.
     ai: Option<LeftOut>,
+    version: Version,
 }
 
 impl AppState {
@@ -287,6 +291,8 @@ pub struct Options {
     pub copies: Option<tokio::sync::mpsc::Sender<store::full_copies::Order>>,
     /// Le modèle d'IA configuré (P6-T5b2) ; l'allumer reste un réglage.
     pub ai: Option<LeftOut>,
+    /// Version en service (P2-T51).
+    pub version: Version,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -476,6 +482,7 @@ fn build(
         bot,
         bot_second: options.bot_second,
         ai: options.ai,
+        version: options.version,
         copies: options.copies,
         kb_previews: Arc::new(tokio::sync::Semaphore::new(limits::ARTICLE_PREVIEWS_MAX)),
         bot_previews: Arc::new(tokio::sync::Semaphore::new(limits::BOT_PREVIEWS_MAX)),
@@ -580,6 +587,11 @@ fn build(
             "/c/{number}/language",
             post(triage::set_language).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
         )
+        .route(
+            "/c/{number}/product",
+            post(triage::set_product).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
+        )
+        .route("/c/{number}/theme", post(triage::set_theme).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route("/c/{number}/tag", post(triage::tag).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route("/c/{number}/untag", post(triage::untag).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route("/c/{number}/presence", post(presence::beat).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
@@ -907,6 +919,16 @@ fn build(
             get(admin_profiles::confirm)
                 .post(admin_profiles::save)
                 .layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
+        )
+        .route("/admin/settings-file", get(admin_settings_file::page))
+        .route("/admin/settings-file/download", get(admin_settings_file::download))
+        .route(
+            "/admin/settings-file/review",
+            post(admin_settings_file::review).layer(DefaultBodyLimit::max(limits::SETTINGS_FILE_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/admin/settings-file/confirm",
+            post(admin_settings_file::save).layer(DefaultBodyLimit::max(limits::SETTINGS_FILE_FORM_MAX_BYTES)),
         )
         .route("/admin/sending", get(admin_sending::page).post(admin_sending::save))
         .route("/admin/settings/signature", post(admin_settings::save_signature))
