@@ -17,7 +17,7 @@ use async_imap::types::{Name, NameAttribute};
 use async_imap::{Client, Session};
 use domain::limits;
 use domain::mailbox::{FetchBatch, Fetched, ImapUid, MailCursor, MailFolder, SentMessageId, SourceError, UidValidity};
-use domain::ports::{Deposited, InboundMailSource, MailboxListing, SentDeposit, SentLookup};
+use domain::ports::{Deposited, InboundMailSource, MailboxArchive, MailboxListing, SentDeposit, SentLookup};
 use domain::timestamp::Timestamp;
 use futures_util::TryStreamExt;
 use rustls::ClientConfig;
@@ -59,6 +59,8 @@ pub struct ImapIdleSource {
     idle_wait: Duration,
     /// Le serveur sait-il attendre (`IDLE`) ? `None` : pas encore demandé.
     idle: Option<bool>,
+    /// Dossier d'archives, trouvé ou créé au premier rangement.
+    archive: Option<String>,
 }
 
 struct Waiting {
@@ -118,6 +120,7 @@ impl ImapIdleSource {
             patience: limits::IMAP_UNREADABLE_PATIENCE,
             idle_wait: limits::IMAP_IDLE_TIMEOUT,
             idle: None,
+            archive: None,
         }
     }
 
@@ -431,6 +434,94 @@ impl ImapIdleSource {
         Ok(domain::reconcile::Listing { uid_validity, last_uid, emails })
     }
 
+    /// Emails de la réception arrivés avant le jour de `before`, un jour de marge en plus (`search_date` : le serveur compte
+    /// les jours dans son propre fuseau). `EXAMINE` : lecture seule.
+    async fn arrived_before_now(&mut self, before: Timestamp) -> Result<(UidValidity, Vec<ImapUid>), SourceError> {
+        let date = domain::reconcile::search_date(before).ok_or(SourceError::Protocol)?;
+        let mut session = self.session().await?;
+        session.get_mut().reset();
+        let mailbox = bounded(session.examine("INBOX")).await?;
+        let validity = mailbox.uid_validity.and_then(UidValidity::new).ok_or(SourceError::Protocol)?;
+        let found = Self::search(&mut session, &format!("BEFORE {date}")).await?;
+        self.session = Some(session);
+        Ok((validity, found.into_iter().filter_map(ImapUid::new).collect()))
+    }
+
+    /// Une seule commande, `UID MOVE` : l'email est dans l'un ou l'autre dossier, jamais dans aucun (RFC 6851). Un serveur
+    /// qui ne l'annonce pas garde sa réception telle quelle.
+    async fn archive_now(&mut self, validity: UidValidity, uids: &[ImapUid]) -> Result<(), SourceError> {
+        let mut session = self.session().await?;
+        let folder = match &self.archive {
+            Some(folder) => folder.clone(),
+            None => {
+                session.get_mut().reset();
+                let known = bounded(session.capabilities()).await?;
+                // async-imap rend une liste vide quand la connexion est coupée.
+                if known.is_empty() {
+                    return Err(SourceError::Unavailable);
+                }
+                if !known.has_str("MOVE") {
+                    return Err(SourceError::MoveUnsupported);
+                }
+                self.archive.insert(Self::archive_folder(&mut session).await?).clone()
+            }
+        };
+        if self.select(&mut session, MailFolder::Inbox).await? != validity {
+            return Err(SourceError::UidValidityMismatch);
+        }
+        let uids: Vec<u32> = uids.iter().map(|uid| uid.get()).collect();
+        for set in domain::reconcile::fetch_sets(&uids) {
+            session.get_mut().reset();
+            match bounded(session.uid_mv(set, &folder)).await {
+                // Un refus ne coupe pas la connexion : le lot suivant peut passer.
+                Err(SourceError::FolderMissing) => {
+                    self.session = Some(session);
+                    return Err(SourceError::MoveRefused);
+                }
+                other => other?,
+            }
+        }
+        self.session = Some(session);
+        Ok(())
+    }
+
+    /// À la racine ou juste sous `INBOX` seulement (ailleurs, il peut être partagé avec d'autres comptes) : le dossier que le
+    /// serveur annonce `\Archive` (RFC 6154), sinon `Archive` ou `Archives`, sinon `Archive`, créé là où le serveur l'accepte.
+    async fn archive_folder(session: &mut ImapSession) -> Result<String, SourceError> {
+        let names = Self::folders(session).await?;
+        let usable = |name: &&Name| !name.attributes().iter().any(|a| matches!(a, NameAttribute::NoSelect));
+        // Nom sans `INBOX` devant ; rien pour un dossier rangé plus bas.
+        let own = |name: &Name| {
+            let Some(mark) = name.delimiter() else { return Some(name.name().to_owned()) };
+            let last = match name.name().split_once(mark) {
+                Some((head, rest)) if head.eq_ignore_ascii_case("INBOX") => rest,
+                _ => name.name(),
+            };
+            (!last.contains(mark)).then(|| last.to_owned())
+        };
+        let plain = |name: &&Name| {
+            own(name).is_some_and(|last| last.eq_ignore_ascii_case("Archive") || last.eq_ignore_ascii_case("Archives"))
+        };
+        let announced = |name: &&Name| name.attributes().contains(&NameAttribute::Archive) && own(name).is_some();
+        let mut candidates = names.iter().filter(usable);
+        if let Some(found) = candidates.clone().find(announced).or_else(|| candidates.find(plain)) {
+            return Ok(found.name().to_owned());
+        }
+        session.get_mut().reset();
+        let mut folder = "Archive".to_owned();
+        match bounded(session.create(&folder)).await {
+            // Certains serveurs n'acceptent un dossier que sous `INBOX`.
+            Err(SourceError::FolderMissing) => {
+                folder = format!("INBOX{}Archive", names.iter().find_map(Name::delimiter).unwrap_or("."));
+                bounded(session.create(&folder)).await?;
+            }
+            other => other?,
+        }
+        // Sans abonnement, certaines messageries cachent le dossier. Un refus n'empêche pas d'y ranger.
+        let _ = bounded(session.subscribe(&folder)).await;
+        Ok(folder)
+    }
+
     async fn mark_seen_now(
         &mut self,
         folder: MailFolder,
@@ -520,6 +611,22 @@ impl MailboxListing for ImapIdleSource {
         since: Timestamp,
     ) -> impl Future<Output = Result<domain::reconcile::Listing, SourceError>> + Send {
         self.list_since_now(folder, since)
+    }
+}
+
+impl MailboxArchive for ImapIdleSource {
+    fn arrived_before(
+        &mut self,
+        before: Timestamp,
+    ) -> impl Future<Output = Result<(UidValidity, Vec<ImapUid>), SourceError>> + Send {
+        self.arrived_before_now(before)
+    }
+    fn archive(
+        &mut self,
+        uid_validity: UidValidity,
+        uids: &[ImapUid],
+    ) -> impl Future<Output = Result<(), SourceError>> + Send {
+        self.archive_now(uid_validity, uids)
     }
 }
 

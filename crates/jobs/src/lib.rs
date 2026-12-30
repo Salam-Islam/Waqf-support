@@ -14,6 +14,7 @@ pub mod full_export;
 pub mod health;
 pub mod heartbeat;
 pub mod macro_actions;
+pub mod mail_archive;
 pub mod notices;
 pub mod outbox;
 pub mod pass_log;

@@ -396,3 +396,35 @@ async fn ac_p2_t10_imap_lists_recent_message_ids() -> TestResult {
     assert_eq!(boxes.seen(MailFolder::Inbox, with_id).await?, Some(false), "la liste ne marque rien lu");
     Ok(())
 }
+
+// ---- P2-T16 : rangement des vieux emails dans le dossier d'archives (EMAIL §4.8) ----
+
+/// Seul l'email d'avant la limite quitte la réception ; il est dans « Archive », créé pour lui, à l'octet près, avec sa
+/// date et son état « lu ».
+#[tokio::test]
+async fn ac_p2_t16_imap_old_email_moves_to_archive() -> TestResult {
+    use domain::ports::MailboxArchive;
+    let mut boxes = Dovecot::open("archive").await?;
+    let old = b"Message-ID: <old@example.net>\r\nSubject: vieux\r\n\r\nSalam".as_slice();
+    boxes.admin.append("INBOX", Some("(\\Seen)"), Some("\"01-Jan-2020 00:00:00 +0000\""), old).await?;
+    let recent = boxes.deposit(MailFolder::Inbox, b"Subject: neuf\r\n\r\nSalam".to_vec()).await?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+    let before = domain::Timestamp::from_unix_micros(i64::try_from(now.as_micros())?)?
+        .checked_sub(Duration::from_hours(731 * 24))?;
+    let (validity, found) = boxes.source.arrived_before(before).await?;
+    assert_eq!(found.len(), 1);
+    boxes.source.archive(validity, &found).await?;
+    assert_eq!(boxes.source.arrived_before(before).await?, (validity, vec![]));
+    boxes.admin.examine("INBOX").await?;
+    assert_eq!(boxes.admin.uid_search("ALL").await?.into_iter().collect::<Vec<_>>(), [recent.get()]);
+    boxes.admin.examine("Archive").await?;
+    let kept: Vec<_> = boxes.admin.fetch("1:*", "(FLAGS INTERNALDATE BODY.PEEK[])").await?.try_collect().await?;
+    let [email] = kept.as_slice() else { return Err(format!("{} emails aux archives", kept.len()).into()) };
+    assert_eq!(email.body(), Some(old));
+    assert!(email.flags().any(|flag| flag == async_imap::types::Flag::Seen));
+    assert_eq!(email.internal_date().map(|at| at.timestamp()), Some(1_577_836_800));
+    // Une relève ne revoit pas l'email rangé.
+    let left = boxes.source.fetch(MailFolder::Inbox, None).await?;
+    assert_eq!(uids(left.items()), [recent.get()]);
+    Ok(())
+}

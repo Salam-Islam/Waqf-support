@@ -13,7 +13,7 @@
 <thead><tr><th scope="col">{{ tr.msg("settings-column") }}</th><th scope="col">{{ tr.msg("settings-before") }}</th><th scope="col">{{ tr.msg("settings-after") }}</th><th scope="col">{{ tr.msg("settings-now") }}</th></tr></thead>
 <tbody>
 {%- for e in effects %}
-<tr><th scope="row">{{ tr.msg(e.label) }}</th><td>{{ e.before }}</td><td>{{ e.after }}</td><td>{{ e.now }}</td></tr>
+<tr><th scope="row">{{ tr.msg(e.label) }}</th><td>{{ e.before }}</td><td>{{ e.after }}</td><td>{% if let Some(now) = e.now %}{{ now }}{% else %}{{ tr.msg("settings-not-counted") }}{% endif %}</td></tr>
 {%- endfor %}
 </tbody>
 </table>
@@ -22,6 +22,7 @@
 <p>{{ tr.msg("settings-warn-raw") }}</p>
 <p>{{ tr.msg("settings-warn-sent") }}</p>
 <p>{{ tr.msg("settings-warn-received") }}</p>
+<p>{{ tr.msg("settings-warn-archive") }}</p>
 {%- if never_closed %}
 <p class="form-error">{{ tr.msg("settings-warn-never-closed") }}</p>
 {%- endif %}

@@ -656,10 +656,10 @@ Exigences (relecture de sécurité de la PR #18) :
   Règle à écrire dans SECURITY §8 : un préfixe de contexte par usage HMAC.
 - Journaux du job : nombre de lignes, `seq` de début et de fin, empreinte finale ; jamais le contenu d'une ligne.
 - À long terme (§9 d'ARCHITECTE) : si un tiers doit vérifier un export sans pouvoir en signer, ADR pour Ed25519 avec une clé hors serveur ; le champ `format` permet ce changement.
-**[ ] P2-T16 — Rétention côté boîte mail** (condition G de l'architecte, P1-T2) : au-delà de 90 jours (réglable), déplacer les emails relevés vers
-un dossier d'archive ou les supprimer de la boîte IMAP, pour tenir la rétention de SECURITY §6 ; le choix est à faire avec Bello. Côté application, la purge à
-90 jours (P2-T8b) supprime le blob et garde la ligne du registre avec un statut `purged`. Tests : `ac_p2_t16_old_emails_leave_mailbox`,
-`ac_p2_t8b_purged_email_never_resurrected` (une relecture complète de la boîte ne recrée pas un email effacé).
+**[x] P2-T16 — Archivage des vieux emails de la boîte** (condition G de l'architecte, P1-T2 ; choix du propriétaire du 30 déc. 2026 : « pas supprimé mais archiver après 2 ans ») :
+tâche `archivage`, un email traité de la réception, arrivé depuis plus de 24 mois (réglable, 3 à 120, ou jamais ; D20, migration 0185), est déplacé dans le dossier d'archives de la
+même boîte (EMAIL §4.8). Rien n'est supprimé ; un email pas traité, une boîte en marche parallèle et les indésirables ne bougent pas. Côté application, la purge du brut
+(P2-T8b4) reste à part. Tests : `ac_p2_t16_*`, dont `ac_p2_t16_old_emails_leave_mailbox` ; `ac_p2_t8b_purged_email_never_resurrected`.
 **[ ] P2-T15 — (facultatif) CSAT** (F-REPORT-1) : enquête de satisfaction 1 à 5 après résolution, sans pixel de suivi.
 **[x] P2-T17 — Email canari** (ajoutée le 14 déc. 2026, avant la marche parallèle) : à rythme fixe, l'outil s'envoie un email par la vraie boîte du support et vérifie qu'il est devenu un email reçu et traité dans le délai fixé ; sinon la sonde interne le dit et une alerte part. Le canari ne crée pas de demande visible des agents. But : prouver de bout en bout, comme le vit une mosquée, que rien ne se perd (DNS, boîte, relève, traitement, base). Limites et délais dans `domain::limits`.
 **[x] T17a** : reconnaître la sonde à la réception. `domain::canary::ProbeToken` (jeton de 32 octets porté par le sujet, forme exacte exigée), migration 0030 (`canary_probes` : empreinte du jeton, heures d'envoi et de retour ; issue `canary` des emails), `store::canary` (`record_sent`, `seen`), et le traitement qui s'arrête sur une sonde reconnue. Un sujet de sonde ne cache jamais un email : jeton inconnu, rejoué, d'une autre boîte ou d'une sonde de plus de 24 h (`CANARY_PROBE_MAX_AGE`), l'email devient une demande ordinaire.

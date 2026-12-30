@@ -61,7 +61,7 @@ async fn read<'a>(
     let Privacy { organisation: stored, settings, ai_on, ai_kept } = read.await?;
     let org = stored.organisation.ok_or(StatusCode::NOT_FOUND)?;
     let tr = state.i18n.of_address(lang);
-    let [_, raw, sent, received, list_email, list_settled, _, feedback] = settings.lasting().values();
+    let [_, raw, sent, received, list_email, list_settled, _, feedback, _] = settings.lasting().values();
     let raw = if raw == 0 { tr.msg("privacy-kept-asked") } else { tr.with("privacy-kept-received", raw) };
     let sent = if sent == 0 { tr.msg("privacy-kept-asked") } else { tr.with("privacy-kept-closed", sent) };
     let received = if received == 0 { tr.msg("privacy-kept-asked") } else { tr.with("privacy-kept-files", received) };
