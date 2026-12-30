@@ -1055,7 +1055,11 @@ async fn ac_p5_t17_locked_account_and_wrong_values() -> R<()> {
         assert_eq!(html.matches(r#"aria-invalid="true""#).count(), 1, "le champ à corriger");
         let kept = if hours == "%3Cb" { "&#60;b" } else { hours };
         assert!(html.contains(&format!(r#"name="bot_lockout_hours" value="{kept}""#)), "{path} : {html}");
+        assert!(html.contains(r#"name="bot_lockout_on" value="on" checked"#), "la case reste cochée : {html}");
     }
+    let (status, html) = get(&app, &format!("{BOT}?bot_lockout_hours=12&bot_second_person=off"), &owner).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains(r#"name="bot_lockout_on" value="on" aria"#), "la case reste décochée : {html}");
     sqlx::raw_sql("ALTER TABLE service_settings RENAME COLUMN bot_version TO absente").execute(&pool).await?;
     for path in [PAGE, ask.as_str()] {
         assert_eq!(get(&app, path, &owner).await?.0, StatusCode::INTERNAL_SERVER_ERROR, "{path}");
