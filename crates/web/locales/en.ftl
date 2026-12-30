@@ -3138,6 +3138,35 @@ start-left = { $v ->
    *[other] { $v } steps left
 }
 
+# Settings file (P2-T42b)
+file-title = Settings file
+file-intro = To give another installation of the tool the same settings as this one.
+file-take = Download
+file-take-help = The file holds the tool name, languages, time zone, the organisation and its privacy policy, the signature, request sharing, delays, reminders, pauses, the bot review, retention periods and how long sign-ins last. It holds no password, no key and no request.
+file-download = Download the file
+file-left = Still to be set by hand: the public site, email sending and mailboxes, AI, the bot’s two-person approval and delay. Sharing rules, tags, the catalogue and accounts are not in the file either.
+file-give = Use a file
+file-give-help = Choose a file from another installation. You will see what changes before you confirm with your key.
+file-owner-only = Only an owner can use a file.
+file-choose = Settings file
+file-large = Nothing is saved. This file is too big to be a settings file.
+file-unread = The file could not be read. Choose it again.
+file-other = Nothing is saved. This is not a settings file from the tool, or it has been damaged.
+file-newer = Nothing is saved. This file comes from a newer version of the tool: update this installation first.
+file-refused = Nothing is saved. Value not allowed in the file: { $v }.
+file-review = What changes
+file-review-intro = Nothing is saved yet. Settings that are not in this table stay as they are.
+file-same = This file gives the settings already in use: nothing to change.
+file-empty = empty
+file-policy = The privacy policy the public reads will follow these changes. Read it again after saving: it commits the organisation.
+file-policy-new = Saving puts the privacy policy online, with this organisation. Read it again afterwards: it commits the organisation.
+file-yes = yes
+file-no = no
+file-confirm = Use these settings
+file-error = The settings were not taken from the file. Try again.
+file-conflict = A setting has changed since this table was shown. Choose the file again.
+file-saved = Settings taken from the file.
+
 # Topics the bot does not cover (/bot/uncovered, P6-T8)
 uncovered-title = Topics the bot does not cover
 uncovered-intro = Requests the bot could have avoided, grouped by the screen they came from.
