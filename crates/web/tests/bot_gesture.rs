@@ -988,15 +988,22 @@ async fn ac_p5_t7_several_blocks_in_one_gesture() -> R {
     assert_eq!(status, StatusCode::OK, "{html}");
     assert_eq!(bench.at("9/next").await?, json!(11), "la copie mène à la copie");
     assert!(html.contains(r#"data-ouvre="11""#), "la dernière copie");
-    // Il manque un état, un bloc n'existe pas, un autre a changé : rien n'est écrit.
+    // Il manque un état, il y en a un de trop, un bloc n'existe pas, un autre a changé : rien n'est écrit.
     let bad = StatusCode::BAD_REQUEST;
     assert_eq!(bench.shape(2, "3,4,5", &copy(&seen)).await?.0, bad);
+    let extra = format!("{seen},en trop");
+    assert_eq!(bench.shape(2, "3,4", &copy(&extra)).await?.0, bad);
     assert_eq!(bench.shape(2, "3,x", &copy(&seen)).await?.0, bad);
     assert_eq!(bench.shape(2, "3,99", &copy(&seen)).await?.0, StatusCode::CONFLICT);
     let half = format!("{},périmé", seal(&html, 3)?);
     assert_eq!(bench.shape(2, "3,4", &copy(&half)).await?.0, StatusCode::CONFLICT, "un seul a changé");
     let many = (1..=limits::BOT_FLOW_BLOCKS_MAX + 1).map(|n| n.to_string()).collect::<Vec<_>>().join(",");
-    assert_eq!(bench.shape(2, &many, &copy(&",".repeat(limits::BOT_FLOW_BLOCKS_MAX))).await?.0, bad);
+    let as_many = ",".repeat(limits::BOT_FLOW_BLOCKS_MAX);
+    assert_eq!(bench.shape(2, &many, &copy(&as_many)).await?.0, bad);
+    let one_less = ",".repeat(limits::BOT_FLOW_BLOCKS_MAX - 1);
+    assert_eq!(bench.shape(2, &many, &copy(&one_less)).await?.0, bad);
+    let most = (1..=limits::BOT_FLOW_BLOCKS_MAX).map(|n| n.to_string()).collect::<Vec<_>>().join(",");
+    assert_eq!(bench.shape(2, &most, &copy(&one_less)).await?.0, StatusCode::CONFLICT, "autant qu'un parcours : lus");
     let drop = |was| [("gesture", "remove"), ("was", was)];
     assert_eq!(bench.shape(3, "10,11", &drop("11,")).await?.0, StatusCode::CONFLICT);
     let ways = html_ways(&html, 11)?;
