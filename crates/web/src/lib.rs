@@ -12,6 +12,7 @@ mod admin_emails;
 mod admin_export;
 mod admin_gaps;
 mod admin_home;
+mod admin_links;
 mod admin_organisation;
 mod admin_profiles;
 mod admin_public;
@@ -158,8 +159,10 @@ use axum::routing::{get, post};
 use domain::authz::Principal;
 use domain::limits;
 use domain::ports::{BlobStore, Clock, TaskHealth};
+use domain::response::AllowedLinks;
 use domain::service_settings::ServiceSettings;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
+use store::bot::BotStoreError;
 use store::bot_approval::SecondPersonPolicy;
 use store::service_settings::Live;
 use tower_http::limit::RequestBodyLimitLayer;
@@ -254,6 +257,11 @@ struct AppState {
 }
 
 impl AppState {
+    /// Les liens permis dans les réponses et le bot (P2-T37c) : ceux de l'écran, sinon ceux du serveur.
+    async fn links(&self, conn: &mut PgConnection) -> Result<AllowedLinks, BotStoreError> {
+        store::links::in_force(conn, &self.settings.allowed_links).await
+    }
+
     /// L'état du centre d'aide : celui de l'écran, sinon celui du serveur.
     fn help_center(&self) -> HelpCenter {
         let site = self.service.site();
@@ -923,6 +931,13 @@ fn build(
         .route(
             "/admin/ai/confirm",
             get(admin_ai::confirm).post(admin_ai::save).layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
+        )
+        .route("/admin/links", get(admin_links::page))
+        .route(
+            "/admin/links/confirm",
+            post(admin_links::save)
+                .layer(DefaultBodyLimit::max(limits::LINKS_FORM_MAX_BYTES))
+                .get(admin_links::confirm),
         )
         .route("/admin/role-rights", get(admin_role_rights::page))
         .route(

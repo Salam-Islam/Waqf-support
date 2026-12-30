@@ -127,7 +127,8 @@ async fn run(
     ask: Import<'_>,
 ) -> Result<(Imported, Titles), BotStoreError> {
     let mut conn = state.pool.acquire().await?;
-    let done = bot_exchange::import(&mut conn, cap, key, ask, &state.settings.allowed_links, state.clock.now()).await?;
+    let links = state.links(&mut conn).await?;
+    let done = bot_exchange::import(&mut conn, cap, key, ask, &links, state.clock.now()).await?;
     let ids: Vec<ResponseId> = done.gaps.iter().map(|(id, _)| *id).collect();
     let held = responses::read(&mut conn, &ids).await.map_err(BotStoreError::Response)?;
     Ok((done, held.into_iter().map(|r| (r.id, r.title.as_str().to_owned())).collect()))

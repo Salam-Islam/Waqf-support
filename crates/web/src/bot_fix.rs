@@ -103,8 +103,8 @@ async fn read(
 ) -> Result<Option<Read>, ReadError> {
     let s = bot_switch::read(state, cap, principal).await?;
     let mut conn = state.pool.acquire().await?;
-    let (links, now) = (&state.settings.allowed_links, state.clock.now());
-    let Some(proposal) = bot_fix::propose(&mut conn, cap, what, links, now).await? else { return Ok(None) };
+    let (links, now) = (state.links(&mut conn).await?, state.clock.now());
+    let Some(proposal) = bot_fix::propose(&mut conn, cap, what, &links, now).await? else { return Ok(None) };
     let (before, after) = (Kept::Content(proposal.before.clone()), proposal.after.clone().map(Kept::Content));
     let cited = cited(&mut conn, [Some(&before), after.as_ref()]).await?;
     Ok(Some(Read { s, proposal, policy: in_force(state).await?.second, cited }))
@@ -221,8 +221,8 @@ pub(crate) async fn put(
             None => None,
         };
         let key = BotKey { session: &session, token: &token };
-        let rules = Rules { allowed: &state.settings.allowed_links, second: state.bot_second };
         let mut conn = state.pool.acquire().await?;
+        let rules = Rules { allowed: &state.links(&mut conn).await?, second: state.bot_second };
         bot_fix::put(&mut conn, reader.as_deref_mut(), &cap, key, ask, rules, state.clock.now()).await
     };
     match done.await {

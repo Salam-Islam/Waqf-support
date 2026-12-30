@@ -49,7 +49,8 @@ pub(crate) async fn read(
     cap: &CanFollowBot,
 ) -> Result<Option<Read>, ReadError> {
     let now = state.clock.now();
-    let pending = pending(conn, cap, &state.settings.allowed_links, Layer::Changes).await?;
+    let links = state.links(conn).await?;
+    let pending = pending(conn, cap, &links, Layer::Changes).await?;
     let Some((graph, responses, found)) = pending else { return Ok(None) };
     let kinds = || graph.flows().iter().flat_map(|flow| &flow.blocks).map(|block| &block.kind);
     let cited: Vec<ResponseId> = kinds().filter_map(BlockKind::response).collect();

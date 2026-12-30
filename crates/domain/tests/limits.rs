@@ -575,6 +575,11 @@ fn ac_p4_t3_import_limits() {
     assert_eq!((limits::OLD_PATH_MAX_BYTES, limits::ARTICLE_OLD_PATHS_MAX), (500, 10));
 }
 
+#[test]
+fn ac_p2_t37_links_form_limit() {
+    assert_eq!((limits::RESPONSE_ALLOWED_LINKS_MAX, limits::LINKS_FORM_MAX_BYTES), (50, 65_536));
+}
+
 /// P1-T7c2 : bornes du contrôle antivirus.
 #[test]
 fn ac_p1_t7_antivirus_limits() {

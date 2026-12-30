@@ -167,10 +167,14 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
     elle. Un voleur qui tient la clé d'accès d'un propriétaire peut aussi désactiver les administrateurs depuis l'écran Équipe, avant ou après
     sa demande ; ils reçoivent alors l'email de leur désactivation (G5), qui doit suffire à donner l'alarme. Un second propriétaire, que
     l'écran ne peut pas retirer (G9), garde le pouvoir d'annuler : en avoir deux est le vrai remède.
-- **Configuration du serveur, pas l'écran** : listes de sites (hôte et début de chemin) et de coordonnées officielles, langues, langue source,
-  source publique, débuts de chemin que peut viser le déclencheur d'un parcours (tirés de la liste des sites,
-  `AllowedLinks::pages` ; refusés à la saisie, puis de nouveau à la mise en ligne, P5-T12a). Un compte volé, même administrateur, ne peut pas les élargir. Un réglage inconnu ou une
-  liste vide empêchent le démarrage.
+- **Sites autorisés** (P2-T37c, `/admin/links`) : hôte et début de chemin, seuls sites que les réponses et le bot peuvent citer, et que peut viser le
+  déclencheur d'un parcours (`AllowedLinks::pages` ; refusés à la saisie, puis de nouveau à la mise en ligne, P5-T12a). Réservés au propriétaire,
+  avec sa clé d'accès, à une page de confirmation qui montre ce qui s'ajoute et se retire ; ligne au journal et email à chaque administrateur et
+  propriétaire. La liste est relue en base à chaque contrôle : une liste illisible refuse, jamais « tout est permis ». Sans enregistrement, `allowed_links` du serveur vaut.
+  - Limite acceptée (décision du propriétaire du 30 déc. 2026) : aucune attente, sauf si le délai de sécurité est coché. Un compte administrateur
+    volé ne peut pas élargir la liste ; un compte de propriétaire volé, avec sa clé, le peut, et l'email aux autres est alors l'alarme, si l'envoi des emails est allumé.
+- **Configuration du serveur, pas l'écran** : coordonnées officielles, langues, langue source, source publique du bot. Un compte volé, même
+  administrateur, ne peut pas les élargir. Un réglage inconnu ou une liste vide empêchent le démarrage.
 - **Contenu** : liens stockés en parties et reconstruits par le serveur ; coordonnées refusées sur une copie repliée du texte ; caractères de
   contrôle, de direction et invisibles refusés ; tous les textes affichés comme du texte ; le composant de parcours ne contient aucune fonction
   d'insertion de HTML et revérifie protocole et hôte avant d'afficher un lien.

@@ -515,8 +515,8 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
 
 ## 15. Réutilisation par d'autres associations
 
-Aucun thème, site ni texte propre à une association dans le code (ADR 0014) ; langues servies, langue source, listes de sites et de coordonnées
-dans la configuration du serveur. Les règles propres à une écriture (voyelles brèves de l'arabe, pluriels) sont attachées à la langue, pas à
+Aucun thème, site ni texte propre à une association dans le code (ADR 0014) ; langues servies, langue source et coordonnées
+officielles dans la configuration du serveur, sites autorisés réglés à l'écran (P2-T37c). Les règles propres à une écriture (voyelles brèves de l'arabe, pluriels) sont attachées à la langue, pas à
 l'association.
 
 ## 16. Éditeur à canevas et plusieurs parcours (17 déc. 2026, ADR 0019)

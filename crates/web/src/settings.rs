@@ -58,6 +58,7 @@ pub struct Settings {
     /// Préfixe des numéros de conversation de cette instance (ADR 0014), pour les afficher et les lire.
     pub conversation_prefix: domain::ConversationPrefix,
     /// Liens permis dans les réponses de la bibliothèque (BOT §4, P1-T12c) : hôte exact et début de chemin.
+    /// Vaut tant que la liste n'est pas enregistrée à l'écran : lire `AppState::links`.
     pub allowed_links: domain::response::AllowedLinks,
     /// Délai d'annulation d'une réponse (P1-T9c5) sans réglage de l'application (P2-T8a, `Shared::service`).
     pub reply_cancel: domain::reply::CancelWindow,

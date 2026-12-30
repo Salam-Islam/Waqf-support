@@ -50,7 +50,7 @@ struct RawText {
     email: Option<String>,
 }
 
-/// `allowed` : les sites autorisés du serveur, comme pour un texte écrit dans l'outil.
+/// `allowed` : les sites autorisés, comme pour un texte écrit dans l'outil.
 pub fn read(json: &[u8], allowed: &AllowedLinks) -> Result<Vec<Result<SavedReply, Refused>>, FileError> {
     if json.len() > limits::RESPONSE_IMPORT_MAX_BYTES {
         return Err(FileError::TooLarge);

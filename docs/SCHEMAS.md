@@ -977,6 +977,8 @@ erDiagram
     text mail_sending
     boolean mail_canary
     text mail_origin
+    bigint links_version
+    text[] allowed_links
   }
   routing_rules {
     uuid id PK

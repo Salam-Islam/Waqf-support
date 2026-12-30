@@ -350,7 +350,8 @@ async fn write(
         }
     }
     let name = tr.msg("canvas-block-answer");
-    let plan = |draft: &GraphDraft| plan(draft, asked, (&state.settings.allowed_links, &name));
+    let links = state.links(conn).await?;
+    let plan = |draft: &GraphDraft| plan(draft, asked, (&links, &name));
     decided(conn, (state, cap), op, plan).await.map(|_| ())
 }
 

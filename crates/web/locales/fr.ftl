@@ -2463,7 +2463,7 @@ bot-import-error = Rien n’a été importé. Réessayez.
 bot-import-stale = Rien n’a été importé : le bot a changé depuis l’ouverture de cette page. Rechargez-la, puis recommencez.
 bot-import-large = Rien n’a été importé : le fichier est trop gros.
 bot-import-format = Rien n’a été importé : ce n’est pas un fichier de bot que cette version sait lire.
-bot-import-link-refused = Rien n’a été importé : le fichier contient un lien vers un site qui n’est pas dans la liste des sites autorisés du serveur.
+bot-import-link-refused = Rien n’a été importé : le fichier contient un lien vers un site qui n’est pas dans la liste des sites autorisés.
 bot-import-content = Rien n’a été importé : un bloc ou une réponse du fichier ne respecte pas les règles du bot.
 bot-gap-unnamed = Réponse absente de la bibliothèque
 bot-gap-empty = aucun texte dans le fichier
@@ -3247,6 +3247,27 @@ uncovered-asked = Demandes de personnes qui ont préféré écrire à l’équip
 uncovered-reserved = Demandes que le bot a classées puis confiées à l’équipe : { $v }
 uncovered-gone = Demandes parties d’un écran que le bot n’a plus : { $v }
 
+links-title = Sites autorisés
+links-intro = Les réponses types et le bot ne peuvent citer que ces sites. N’ajoutez que des sites tenus par votre organisation : ce qui est cité est montré au public.
+links-field = Adresses autorisées, une par ligne
+links-hint = « www.exemple.org » autorise tout ce site. « www.exemple.org/aide » autorise seulement cette page et celles qui sont dessous. Un sous-domaine se met à part. 50 adresses au plus ; liste vide : aucun lien.
+links-wrong = Adresse refusée : { $v }. Écrivez-la comme « www.exemple.org/aide », en https, sans point d’interrogation ni accent.
+links-many = { $v } adresses au plus.
+links-confirm-title = Confirmer les sites autorisés
+links-confirm-intro = Rien n’est encore enregistré. Le changement vaudra tout de suite, et les administrateurs et les propriétaires recevront un email si l’envoi des emails est allumé.
+links-error = Les sites autorisés n’ont pas été enregistrés. Réessayez.
+links-stale = Un collègue a changé la liste depuis l’ouverture de cette page. Vérifiez votre saisie, puis continuez : elle remplacera la liste entière.
+links-same = La liste reste la même. Une fois enregistrée ici, elle ne suivra plus la configuration du serveur.
+links-added = Ajoutés
+links-removed = Retirés
+links-bot-stops = Le bot en ligne cite un site retiré : il s’arrêtera dès l’enregistrement. Pour l’éviter, retirez d’abord ce lien du bot et remettez-le en ligne.
+links-outside = { $v ->
+    [one] 1 réponse type citera un site hors de la liste. Son lien reste jusqu’à ce que quelqu’un la corrige.
+   *[other] { $v } réponses types citeront un site hors de la liste. Leurs liens restent jusqu’à ce que quelqu’un les corrige.
+}
+audit-v-allowed_links = sites autorisés
+audit-k-links_added = ajoutés
+audit-k-links_removed = retirés
 # Droits de chaque rôle (P2-T39, `/admin/role-rights`)
 roles-title = Droits de chaque rôle
 roles-intro = Cochez ce que chaque rôle peut faire.

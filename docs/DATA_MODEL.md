@@ -861,6 +861,10 @@ CREATE TABLE service_settings (
   mail_sending       text,                           -- off, replies ou replies_acks ; NULL avec la version 0
   mail_canary        boolean NOT NULL DEFAULT false,
   mail_origin        text,                           -- adresse publique où c'est décidé ; ailleurs, rien ne part
+  -- Sites que les réponses et le bot peuvent citer (migration 0189, P2-T37c, `store::links`). Version 0 : jamais enregistré,
+  -- `allowed_links` du serveur vaut. Journal : `allowed_links`, nombre de sites ajoutés et retirés.
+  links_version      bigint NOT NULL DEFAULT 0,
+  allowed_links      text[],                         -- « hôte/début-de-chemin », 50 au plus ; NULL avec la version 0
   routing_on         boolean NOT NULL DEFAULT true,  -- répartition des nouvelles demandes (migration 0121, P1-T13d)
   -- Association (migration 0122, P2-T34), imprimée dans la politique publique ; entière ou NULL, avec sa propre version.
   -- Domaine `organisation_line` : 1 à 120 caractères, une ligne, mêmes refus que `signature_text`. Journal : jamais le texte.

@@ -111,9 +111,9 @@ async fn ac_p2_t42_settings_file_every_column_placed() -> R {
     )
     .fetch_all(&pool)
     .await?;
-    // Ouverture au public et envoi ; boîte et adresses de cette base ; IA ; protections du bot ; mises à jour de ce serveur ; état de cette installation.
+    // Ouverture au public, liens permis et envoi ; boîte et adresses de cette base ; IA ; protections du bot ; mises à jour de ce serveur ; état de cette installation.
     let left_out =
-        "singleton help_center form_on form_sites form_disposable form_mailbox mail_sending mail_canary mail_origin
+        "singleton allowed_links help_center form_on form_sites form_disposable form_mailbox mail_sending mail_canary mail_origin
         ai_on ai_calls_a_day ai_fresh_days bot_lockout_on bot_lockout_hours bot_second_person bot_next_lockout_on
         bot_next_lockout_hours bot_next_second_person
         bot_next_at privacy_updated_at updates_mode updates_hour updates_checked_at updates_found updates_security

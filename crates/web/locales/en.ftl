@@ -2472,7 +2472,7 @@ bot-import-error = Nothing was imported. Try again.
 bot-import-stale = Nothing was imported: the bot has changed since this page was opened. Reload it, then try again.
 bot-import-large = Nothing was imported: the file is too large.
 bot-import-format = Nothing was imported: this is not a bot file that this version can read.
-bot-import-link-refused = Nothing was imported: the file contains a link to a site that is not in the server’s list of allowed sites.
+bot-import-link-refused = Nothing was imported: the file contains a link to a site that is not in the list of allowed sites.
 bot-import-content = Nothing was imported: a block or an answer in the file breaks the rules of the bot.
 bot-gap-unnamed = Answer missing from the library
 bot-gap-empty = no text in the file
@@ -3253,6 +3253,27 @@ uncovered-asked = Requests from people who preferred to write to the team: { $v 
 uncovered-reserved = Requests the bot filed, then handed to the team: { $v }
 uncovered-gone = Requests from a screen the bot no longer has: { $v }
 
+links-title = Allowed sites
+links-intro = Saved replies and the bot can only link to these sites. Add only sites your organisation runs: what is linked is shown to the public.
+links-field = Allowed addresses, one per line
+links-hint = “www.example.org” allows the whole site. “www.example.org/help” allows only that page and the ones below it. A subdomain needs its own line. 50 addresses at most; empty list: no links.
+links-wrong = Address refused: { $v }. Write it like “www.example.org/help”, in https, with no question mark or accent.
+links-many = { $v } addresses at most.
+links-confirm-title = Confirm the allowed sites
+links-confirm-intro = Nothing is saved yet. The change will apply at once, and administrators and owners will get an email if sending is turned on.
+links-error = The allowed sites were not saved. Try again.
+links-stale = A colleague changed the list after you opened this page. Check what you typed, then continue: it will replace the whole list.
+links-same = The list stays the same. Once saved here, it no longer follows the server configuration.
+links-added = Added
+links-removed = Removed
+links-bot-stops = The live bot links to a removed site: it will stop as soon as you save. To avoid this, first remove that link from the bot and publish it again.
+links-outside = { $v ->
+    [one] 1 saved reply will link to a site outside the list. Its link stays until someone corrects it.
+   *[other] { $v } saved replies will link to a site outside the list. Their links stay until someone corrects them.
+}
+audit-v-allowed_links = allowed sites
+audit-k-links_added = added
+audit-k-links_removed = removed
 # Droits de chaque rôle (P2-T39, `/admin/role-rights`)
 roles-title = What each role can do
 roles-intro = Tick what each role can do.

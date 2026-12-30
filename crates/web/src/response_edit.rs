@@ -26,7 +26,7 @@ use crate::admin_tags::field;
 use crate::conversation_page::{LANGUAGES, known_language, tag_label};
 use crate::i18n::Tr;
 use crate::response_list::{self, Asked, Library, language_name, reopened};
-use crate::responses_page::{Rights, internal, translation};
+use crate::responses_page::{Rights, internal, permitted, translation};
 use crate::triage::spoken_pause;
 use crate::{AppState, assets, i18n, render, with_csrf};
 
@@ -450,7 +450,11 @@ pub(crate) async fn revise(
         let refused = Refused { error, body: body.clone(), email: email.clone(), title: title.clone() };
         self::refuse(&state, &headers, &rights, id, status, Shown::Refused(lang, refused))
     };
-    let translation = match translation(&state, &body, &email) {
+    let links = match permitted(&state).await {
+        Ok(links) => links,
+        Err(error) => return internal(&error),
+    };
+    let translation = match translation(&links, &body, &email) {
         Ok(translation) => translation,
         Err(error) => return refuse(StatusCode::UNPROCESSABLE_ENTITY, error).await,
     };
@@ -560,7 +564,11 @@ pub(crate) async fn passage(
     } else {
         (text_email, sources.email) = (joined, done.sources);
     }
-    let translation = match translation(&state, &body, &text_email) {
+    let links = match permitted(&state).await {
+        Ok(links) => links,
+        Err(error) => return internal(&error),
+    };
+    let translation = match translation(&links, &body, &text_email) {
         Ok(translation) => translation,
         Err((_, key)) => return alert(StatusCode::UNPROCESSABLE_ENTITY, key).await,
     };

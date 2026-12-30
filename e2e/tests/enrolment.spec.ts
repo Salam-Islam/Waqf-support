@@ -7181,6 +7181,65 @@ test("ac_p2_t39_role_rights_e2e", async ({ browser }, info) => {
   expect(problems).toEqual([]);
 });
 
+test("ac_p2_t37_allowed_sites_e2e", async ({ browser }, info) => {
+  // P2-T37c (AC-ADMIN-1-11) : la liste des sites s'ouvre depuis les réglages, une ligne fausse est nommée sans perdre la saisie,
+  // la page de confirmation dit ce qui change, la clé enregistre. Français et arabe, clair et sombre, large et téléphone, axe.
+  sql("UPDATE agents SET role = 'owner' WHERE email = 'admin@example.org'");
+  const words = {
+    fr: { title: "Sites autorisés", confirm: "Confirmer les sites autorisés" },
+    ar: { title: "المواقع المسموح بها", confirm: "تأكيد المواقع المسموح بها" },
+  } as const;
+  for (const [language, colorScheme, width] of [
+    ["fr", "light", 1280], ["ar", "dark", 1280], ["fr", "dark", 390], ["ar", "light", 390],
+  ] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    const w = words[language];
+    const name = `p2-t37c-${language}-${colorScheme}-${width}`;
+    const sound = async (screen: string) => {
+      await expect(tab.locator("html")).toHaveAttribute("dir", language === "ar" ? "rtl" : "ltr");
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} ${screen} : rien ne déborde`).toBe(true);
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${name} ${screen} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await tab.screenshot({ path: info.outputPath(`${name}-${screen}.png`), fullPage: true });
+    };
+    await tab.goto("/admin");
+    await tab.locator('main a[href="/admin/links"]').first().click();
+    await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
+    const list = tab.locator('textarea[name="links"]');
+    await expect(list).toHaveValue("example.org/aide");
+    await sound("page");
+    await list.fill("www.example.org\nhttp://example.net");
+    await list.press("Tab");
+    await tab.keyboard.press("Enter");
+    await expect(tab.locator("#reglage-erreur")).toContainText("http://example.net");
+    await expect(list).toHaveValue("www.example.org\nhttp://example.net");
+    await sound("refus");
+    await list.fill("https://www.example.org\nexample.org/centre");
+    await list.press("Tab");
+    await tab.keyboard.press("Enter");
+    await expect(tab.getByRole("heading", { level: 1, name: w.confirm })).toBeVisible();
+    await expect(tab.locator("#liens-ajoutes li")).toHaveCount(2);
+    await expect(tab.locator("#liens-retires li")).toHaveText(["example.org/aide"]);
+    await expect(tab.locator("#settings-links button")).toBeHidden();
+    await sound("confirmer");
+    await context.close();
+  }
+  expect(sql("SELECT links_version FROM service_settings")).toBe("0");
+
+  sql("UPDATE agent_passkeys SET passkey_json = jsonb_set(passkey_json, '{cred,counter}', '0')");
+  problems.length = 0;
+  await page.goto("/admin/links/confirm?version=0&links=example.org/aide%0Awww.example.org");
+  const save = page.locator("#settings-links button");
+  await page.locator("#reauth button").click();
+  await expect(save).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: "Réglages enregistrés." })).toBeVisible();
+  await expect(page.locator('textarea[name="links"]')).toHaveValue("example.org/aide\nwww.example.org/");
+  expect(sql("SELECT links_version, array_to_string(allowed_links, ' ') FROM service_settings")).toBe("1|example.org/aide www.example.org/");
+  expect(problems.filter((text) => !/422 \(Unprocessable/.test(text))).toEqual([]);
+});
+
+
 test("ac_p2_t36_one_settings_page_e2e", async ({ browser }, info) => {
   // P2-T36a (F-ADMIN-4) : la page unique « Réglages », trouvée et parcourue au clavier. La recherche filtre pendant la frappe, sans
   // perdre le focus ni la saisie. Français et arabe, clair et sombre, large et téléphone, axe sans violation.
