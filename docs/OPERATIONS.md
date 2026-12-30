@@ -41,6 +41,11 @@ Procédure (automatisée par la CI, approuvée à la main pour la production) :
 inscrit le numéro dans l'image, la publie signée, puis crée l'étiquette `v…` et la page GitHub avec l'empreinte. Une image faite entre deux
 versions porte « 1.2.3+<code du commit> », et les réglages l'appellent « version d'essai ». La page informe seulement : la confiance vient de la signature.
 
+**Passer à la dernière version numérotée** (P2-T52a) : `sudo bash /srv/waqf/stack/update.sh`, sur le serveur, sans rien à recopier. Elle lit la liste
+des versions de `main`, garde la plus récente dont l'étiquette existe, montre tout ce qui sépare les deux versions et demande « oui », puis lance le
+`release.sh` de cette version. Jamais de version plus ancienne que celle en service ; revenir en arrière reste un geste à part (plus bas). `--check` : rien
+n'est changé, code 0 à jour, 10 si une version attend. Le staging, qui suit `main`, garde la méthode suivante.
+
 Livraison en une commande (P2-T22k), qui appelle `deploy.sh` :
 1. Dans le dépôt : `deploy/release-info.sh <commit en service>`. Refus si la CI de main n'est pas verte, si une migration nouvelle demande le superutilisateur ou si une PR ouverte apporte une migration plus petite que la dernière de main ; sinon, il affiche ce qui change et la commande du serveur.
 2. Accord du propriétaire, avec le digest.

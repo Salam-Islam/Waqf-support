@@ -1332,7 +1332,7 @@ Sources : `.github/workflows/ci.yml`, `deploy/version.sh`, `deploy/stack/deploy.
 
 Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : antivirus (`clamd`, P1-T7c2) et téléchargement de l'original d'une pièce
 jointe, fiche et fusion de contacts (P1-T16b), stockage objet, alerte externe qui lit `/tasksz` (P2-T7c), sauvegarde chiffrée hors du serveur
-(P2-T7b), mise à jour en une commande (P2-T52), ajout d'une boîte mail à l'écran (P2-T38c), traduction et
+(P2-T7b), mise à jour automatique au choix (P2-T52b), ajout d'une boîte mail à l'écran (P2-T38c), traduction et
 résumé par l'IA (P6-T3), réponse de l'IA au public (P7).
 
 Présent, avec ses limites :

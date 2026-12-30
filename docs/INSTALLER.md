@@ -162,7 +162,8 @@ Relancer `install.sh` est sans danger : il reprend une installation interrompue 
 - **Réglages** : nom de l'organisation, politique de confidentialité, délais et signature se règlent dans l'application, menu « Réglages ».
 - **Chiffres de l'équipe et bot public** : ils demandent en plus un réglage sur le serveur (secret `db_ro_password`, et `bot_source` pour le
   bot), voir [`OPERATIONS.md`](OPERATIONS.md) §2.
-- **Mises à jour** : suivez les [versions numérotées](https://github.com/salam-islam/waqf-support/releases), jamais chaque changement du code ;
-  celle en service se lit en bas de la page « Réglages ». La mise à jour simple n'existe pas encore (P2-T52). En attendant,
-  `release.sh`, expliqué dans [`OPERATIONS.md`](OPERATIONS.md) §2 (« Livraison en une commande », étape 3), sauvegarde, met à jour et revient
-  seule en arrière en cas d'échec : lui donner le commit et l'empreinte écrits sur la page de la version.
+- **Mises à jour** : `sudo bash /srv/waqf/stack/update.sh`. La commande trouve la dernière
+  [version numérotée](https://github.com/salam-islam/waqf-support/releases), montre ce qui change et ce qu'il faut faire avant, puis attend
+  « oui ». Elle sauvegarde d'abord ; si la nouvelle version ne démarre pas, l'ancienne est remise. `--check` montre sans rien changer. La version en
+  service se lit en bas de la page « Réglages ». Installé avec la version 0.9.0, qui n'a pas encore cette commande : reprendre les trois lignes
+  « dernière version » plus haut (après `git -C waqf-support fetch --tags`), sans `install.sh`, puis `sudo bash waqf-support/deploy/stack/update.sh`.
