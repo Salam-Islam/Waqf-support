@@ -157,8 +157,8 @@ fn ac_p5_t10_layout_sample() {
 
 #[test]
 fn ac_p5_t10_layout_longest_walk_and_unreached() {
-    // Un bloc atteint par deux chemins de longueurs différentes se range après le plus long ; un bloc non atteint
-    // part de la première colonne, sous le Début.
+    // Un bloc atteint par deux chemins de longueurs différentes se range après le plus long ; un bloc non atteint, juste
+    // avant sa suite et sous les blocs atteints ; sans suite, dans la première colonne, sous le Début.
     let graph = Graph::new(vec![flow(
         1,
         FlowKind::Default,
@@ -168,12 +168,24 @@ fn ac_p5_t10_layout_longest_walk_and_unreached() {
             block(3, BlockKind::Message { text: text(), next: Some(b(4)) }),
             block(4, BlockKind::Team),
             block(5, BlockKind::Message { text: text(), next: Some(b(4)) }),
+            block(6, BlockKind::Message { text: text(), next: Some(b(5)) }),
+            block(7, BlockKind::Team),
+            block(8, BlockKind::Message { text: text(), next: None }),
         ],
     )])
     .unwrap();
     assert_eq!(
         layout(&graph, f(1)).unwrap(),
-        [(b(1), place(0, 0)), (b(2), place(1, 0)), (b(3), place(2, 0)), (b(4), place(3, 0)), (b(5), place(0, 1)),]
+        [
+            (b(1), place(0, 0)),
+            (b(2), place(1, 0)),
+            (b(3), place(2, 0)),
+            (b(4), place(3, 0)),
+            (b(5), place(2, 1)),
+            (b(6), place(1, 1)),
+            (b(7), place(0, 1)),
+            (b(8), place(0, 2)),
+        ]
     );
 }
 

@@ -1,6 +1,6 @@
 //! Disposition automatique d'un parcours (P5-T10b, « Ranger », BOT §16, ADR 0019 §3), en cases logiques : la colonne
 //! d'un bloc est la plus longue marche qui y mène depuis un bloc sans entrée (le Début, ou un bloc non atteint), la
-//! rangée son rang dans la colonne. Dans une colonne, les blocs suivent l'ordre de leur premier parent (rangée, puis
+//! rangée son rang dans la colonne ; un bloc que rien n'atteint et qui a une suite va juste avant elle (P5-T7k). Dans une colonne, les blocs suivent l'ordre de leur premier parent (rangée, puis
 //! rang de la sortie), puis l'ordre du parcours. Déterministe et sans chevauchement ; tout lien va vers la droite (le
 //! graphe n'a pas de boucle). L'écran multiplie par la taille d'une case et calcule le miroir en arabe.
 
@@ -36,6 +36,27 @@ pub fn layout(graph: &Graph, flow: FlowId) -> Option<Vec<(BlockId, Cell)>> {
             }
         }
     }
+    // Ce que le Début n'atteint pas (un bloc dupliqué) se rapproche de sa suite, sans jamais repasser devant un parent.
+    let mut reached: Vec<bool> = (0..count).map(|i| i == 0).collect();
+    for _ in 0..count {
+        for &(p, _, c) in &links {
+            if reached.get(p) == Some(&true)
+                && let Some(slot) = reached.get_mut(c)
+            {
+                *slot = true;
+            }
+        }
+    }
+    for _ in 0..count {
+        for p in (0..count).filter(|p| reached.get(*p) == Some(&false)) {
+            let next = links.iter().filter(|(from, ..)| *from == p).filter_map(|(_, _, c)| column.get(*c)).min();
+            if let Some(before) = next.and_then(|c| c.checked_sub(1))
+                && let Some(slot) = column.get_mut(p)
+            {
+                *slot = before;
+            }
+        }
+    }
     // Rangées, colonne par colonne : un parent est toujours dans une colonne plus à gauche, déjà rangée.
     let mut row: Vec<usize> = vec![0; count];
     let last = column.iter().copied().max().unwrap_or(0);
@@ -48,8 +69,8 @@ pub fn layout(graph: &Graph, flow: FlowId) -> Option<Vec<(BlockId, Cell)>> {
                 (parent, i)
             })
             .collect();
-        // Seule la première colonne a des blocs sans parent (Début, non atteints) : elle suit l'ordre du parcours.
-        here.sort_by_key(|(parent, i)| (*parent, *i));
+        // Sans parent, après les autres : un bloc non atteint ne prend pas la place d'un bloc du chemin.
+        here.sort_by_key(|(parent, i)| (parent.is_none(), *parent, *i));
         for (r, (_, i)) in here.into_iter().enumerate() {
             if let Some(slot) = row.get_mut(i) {
                 *slot = r;

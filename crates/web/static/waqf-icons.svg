@@ -45,6 +45,7 @@
 <symbol id="close" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
 <symbol id="undo" viewBox="0 0 16 16"><path d="M6 3.5L2.500 7L6 10.500M2.500 7H10a3.500 3.500 0 010 7H7"/></symbol>
 <symbol id="redo" viewBox="0 0 16 16"><path d="M10 3.5L13.500 7L10 10.500M13.500 7H6a3.500 3.500 0 000 7h3"/></symbol>
+<symbol id="copy" viewBox="0 0 16 16"><path d="M6 6h7.500v7.500H6z M10 6V2.500H2.500V10H6"/></symbol>
 <symbol id="chevron" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></symbol>
 <symbol id="minus" viewBox="0 0 16 16"><path d="M3 8h10"/></symbol>
 </svg>

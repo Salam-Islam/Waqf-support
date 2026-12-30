@@ -1,4 +1,4 @@
-//! Copier un parcours (P5-T12a) : mêmes blocs et mêmes textes, sous des numéros neufs. Les liens et les réponses citées suivent la
+//! Copier un parcours (P5-T12a) ou un seul bloc (P5-T7k) : mêmes blocs et mêmes textes, sous des numéros neufs. Les liens et les réponses citées suivent la
 //! copie ; ce qui est hors du parcours (sous-parcours appelé, question qu'il pose) reste le même. Le nom d'une réponse est unique dans le
 //! bot : celui de la copie est numéroté.
 
@@ -27,21 +27,31 @@ pub(super) fn copied(
     let there = |id: BlockId| ids.get(&id).copied().unwrap_or(id);
     let mut blocks = Vec::new();
     for block in &source.blocks {
-        let mut kind = block.kind.clone();
-        for exit in kind.exits_mut() {
-            *exit = exit.map(there);
-        }
-        if let Some(text) = kind.text_mut() {
-            let entries = text.entries().iter().map(|(locale, text)| Ok((*locale, text.citing(there)?)));
-            // Un numéro plus long peut faire déborder un texte à sa limite.
-            let entries = entries.collect::<Result<_, _>>().and_then(Texts::new);
-            *text = entries.map_err(|_| GraphOpError::CopyText(block.id))?;
-        }
-        if let BlockKind::Question { name, .. } = &mut kind {
-            *name = AnswerName::free(name.as_str(), &taken).map_err(|_| GraphOpError::CopyText(block.id))?;
-            taken.insert(name.as_str().to_lowercase());
-        }
+        let kind = copied_kind(block, there, &mut taken)?;
         blocks.push(Block { id: there(block.id), kind });
     }
     Ok(Flow { id, name, kind, blocks })
+}
+
+/// Ce que contient `block`, ses liens et ses citations menés `there`. Le nom d'une réponse, numéroté, rejoint `taken`.
+pub(super) fn copied_kind(
+    block: &Block,
+    there: impl Fn(BlockId) -> BlockId,
+    taken: &mut BTreeSet<String>,
+) -> Result<BlockKind, GraphOpError> {
+    let mut kind = block.kind.clone();
+    for exit in kind.exits_mut() {
+        *exit = exit.map(&there);
+    }
+    if let Some(text) = kind.text_mut() {
+        let entries = text.entries().iter().map(|(locale, text)| Ok((*locale, text.citing(&there)?)));
+        // Un numéro plus long peut faire déborder un texte à sa limite.
+        let entries = entries.collect::<Result<_, _>>().and_then(Texts::new);
+        *text = entries.map_err(|_| GraphOpError::CopyText(block.id))?;
+    }
+    if let BlockKind::Question { name, .. } = &mut kind {
+        *name = AnswerName::free(name.as_str(), taken).map_err(|_| GraphOpError::CopyText(block.id))?;
+        taken.insert(name.as_str().to_lowercase());
+    }
+    Ok(kind)
 }

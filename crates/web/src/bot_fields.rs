@@ -318,6 +318,13 @@ pub(crate) fn seal(buttons: &[Button]) -> String {
     format!("{:016x}", hasher.finish())
 }
 
+/// Ce que contient un bloc, en un mot que la page renvoie pour le copier ; où il mène ne compte pas.
+pub(crate) fn content_seal(kind: &BlockKind) -> String {
+    let mut hasher = DefaultHasher::new();
+    format!("{:?}", kind.unlinked()).hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
 /// Un bouton de plus, à écrire et à relier ; ou un bouton retiré ou déplacé, avec ses textes et sa suite.
 pub(crate) fn reworked(buttons: &[Button], rework: Rework) -> Result<Vec<Button>, Refused> {
     const GONE: Refused = Refused("gesture-refused");

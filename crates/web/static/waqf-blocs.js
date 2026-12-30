@@ -261,6 +261,95 @@
     }, then);
   };
 
+  // Le bloc copié (P5-T7k), gardé pour cet onglet : aller dans un autre parcours change de page. Seuls son numéro, son nom et le mot qui dit
+  // ce qu'il contient : le serveur copie lui-même, et refuse si ce n'est plus ce que l'on a vu.
+  // Sous le compte de la personne : sur un poste partagé, `waqf-compose.js` efface ce qui est à un autre.
+  const COPY = `waqf.bot-copie:${document.querySelector(".rail")?.dataset.agent ?? ""}:`;
+  let copy = null;
+  try {
+    copy = JSON.parse(window.sessionStorage.getItem(COPY));
+  } catch {
+    // stockage refusé, ou illisible
+  }
+  const keep = (next) => {
+    copy = next;
+    try {
+      window.sessionStorage.setItem(COPY, JSON.stringify(next));
+    } catch {
+      // stockage refusé : la copie vaut pour cette page
+    }
+  };
+  const flow = () => main.querySelector(".etabli").dataset.flow;
+  const sight = (id) => {
+    const sheet = byId(`fiche-${id}`);
+    const seen = sheet?.dataset.sceau;
+    return seen ? { id, seen, flow: flow(), name: byId(`fiche-${id}-nom`).textContent.trim(), ends: !sheet.querySelector("[data-suite]") } : null;
+  };
+  // Une touche sans effet se dit : sans cela, on croirait avoir copié.
+  const tell = (why, ...more) => {
+    const said = byId("copie");
+    delete said.dataset.attention;
+    said.replaceChildren(said.dataset[why], ...more);
+  };
+  // Changé sous les yeux, le bloc se colle tel qu'il est maintenant ; retiré, il ne se colle plus.
+  const renewCopy = () => {
+    if (copy?.flow === flow()) keep(sight(copy.id));
+  };
+  const take = (id) => {
+    const seen = sight(id);
+    if (!seen) {
+      tell("fixe");
+      return;
+    }
+    keep(seen);
+    const name = document.createElement("bdi");
+    name.textContent = seen.name;
+    tell("fait", " ", name);
+  };
+  const duplicate = (id) => {
+    const seen = sight(id);
+    if (!seen) tell("fixe");
+    else ask(`double-${id}`, { gesture: "duplicate", block: id, copied: seen.seen }, { then: (calm) => {
+      const { ouvre } = main.querySelector(".etabli").dataset;
+      if (calm && ouvre) open(ouvre);
+    } });
+  };
+  // `at` porte la sortie telle que la personne l'a vue : changée depuis, le serveur refuse.
+  const paste = (at) => {
+    const way = wayOf(at);
+    if (!way) {
+      tell("ou");
+      return;
+    }
+    const { nom, etait } = at;
+    ask(way.id, { gesture: "paste", block: at.de, exit: at.rang, name: nom ?? "", was: etait, source: copy.id, copied: copy.seen }, { then: (calm) => {
+      const id = byId(way.id)?.value;
+      if (calm && id) open(id);
+    } });
+  };
+  // Au clavier, sur sa seule suite, ou sur la première à relier ; sinon, c'est à la personne de dire où.
+  const pasteAfter = (id, row) => {
+    const ways = [...byId(`fiche-${id}`).querySelectorAll("[data-suite]")];
+    // Dans la vue Plan, la ligne d'une sortie dit laquelle.
+    const chosen = row.matches(".plan-sortie") ? ways[[...document.querySelectorAll(`.plan-sortie[data-bloc="${id}"]`)].indexOf(row)] : null;
+    const way = chosen ?? (ways.length === 1 ? ways[0] : ways.find(({ dataset }) => !dataset.etait));
+    if (!copy) tell("rien");
+    else if (way) paste(way.dataset);
+    else tell(ways.length ? "ou" : "fin");
+  };
+  main.addEventListener("keydown", (event) => {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.isComposing) return;
+    const { target } = event;
+    const id = target.matches(".bloc") ? target.id.slice("bloc-".length) : target.dataset.bloc ?? (target.matches("input, textarea, select") ? null : target.closest("#reglage > section")?.id.slice("fiche-".length));
+    const key = /^[a-z]$/i.test(event.key) ? event.key.toLowerCase() : { KeyC: "c", KeyV: "v", KeyD: "d" }[event.code];
+    const act = { c: take, v: pasteAfter, d: duplicate }[key];
+    // Un texte sélectionné se copie comme partout.
+    if (!id || !act || (key === "c" && !window.getSelection().isCollapsed)) return;
+    event.preventDefault();
+    if (!event.repeat) act(id, target);
+  });
+  renewCopy();
+
   // Un bouton du bloc : ajouté, on l'écrit ; déplacé, le clavier le suit ; retiré, on reste dans le bloc.
   const rework = ({ id, dataset: { change }, parentElement: { dataset: { de, rang } } }) => {
     ask(id, { gesture: "buttons", block: de, change, rank: rang ?? "", was: byId(id).closest("[data-boutons]").dataset.boutons }, { then: (calm) => {
@@ -303,6 +392,9 @@
       // Un bloc qui finit le parcours ne se pose pas entre deux blocs.
       const linked = Boolean(etait);
       for (const choice of palette.querySelectorAll("[data-finit]")) choice.hidden = linked;
+      const held = byId("ajouter-copie");
+      held.hidden = !copy || (linked && copy.ends);
+      held.querySelector("bdi").textContent = copy?.name ?? "";
       address.value = "";
       other = null;
       show(null, "ajouter-choix");
@@ -347,6 +439,14 @@
       search.focus();
       return;
     }
+    if (target.closest("[data-colle]")) {
+      shut();
+      paste(place);
+      return;
+    }
+    const { double, copie } = target.closest("[data-double], [data-copie]")?.dataset ?? {};
+    if (double) duplicate(double);
+    if (copie) take(copie);
     const change = target.closest("[data-change]");
     if (change) {
       rework(change);
@@ -406,6 +506,7 @@
   });
   // Ce qui peut s'ajouter dépend du parcours, que « Annuler » peut changer ; une palette ouverte garde ce qu'elle montre jusqu'à sa fermeture.
   document.addEventListener("waqf:dessin", () => {
+    renewCopy();
     const next = main.querySelector("#ajouter");
     fresh = next?.querySelector("#ajouter-choix") ?? fresh;
     next?.remove();

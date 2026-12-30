@@ -102,14 +102,14 @@ pub(crate) const EDITOR_SCRIPT: Asset = Asset {
 /// Ajouter, relier et retirer un bloc du bot (P5-T7b), avec le précédent.
 pub(crate) const SHAPES_SCRIPT: Asset = Asset {
     name: "waqf-blocs.js",
-    integrity: "sha384-TBy38SivNO2ZHEBZadmjCKkLh5zFaNIwTibJKdnFIc0JXJHxNbzN+nxnstnoH4OD",
+    integrity: "sha384-9mKH8zHOVPeBST3zioUTwuGvGsWJUn8tYZzT/LMWbcWDgCcyGJ654t8ss8dxdIbH",
     body: include_bytes!("../static/waqf-blocs.js"),
 };
 
 /// Gestes de l'éditeur du bot (P5-T7), seul sur `/bot`, pour qui modifie le bot.
 pub(crate) const GESTURES_SCRIPT: Asset = Asset {
     name: "waqf-gestes.js",
-    integrity: "sha384-JoRBTg3roKKkRSkLWHitp50nnPMGIZ7JTSeCmfjU3P5fxVB+Mxq1owGkav6ga4Sc",
+    integrity: "sha384-QgWxV1PncI4/DhN7msGTGDSqgZrLmF1XG2S8iSR7GvFFNlJIHpGjEky4m5Y3ODZd",
     body: include_bytes!("../static/waqf-gestes.js"),
 };
 
@@ -124,7 +124,7 @@ pub(crate) const HOME_SCRIPT: Asset = Asset {
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-WXOx+2DOTj29Eo5udPLqkV8x9TKJPIf675HQ/vKYb/jZfADh1WorHIsST6cPh9mO",
+    integrity: "sha384-I8a120CzJ7MZEf/6DZRd3fvaRE5Gg8TZfUBrG0YnU6ECwSaWckgwdrmtPbkbE6OA",
     body: include_bytes!("../static/waqf.css"),
 };
 
