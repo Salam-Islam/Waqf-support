@@ -1,0 +1,60 @@
+{#- Sujets que le bot ne couvre pas (P6-T8, BOT §11) : où le bot n'a pas suffi, ce que les gens y ont écrit, et ce qu'on peut faire. #}
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("uncovered-title") }} · {% endblock %}
+{% block main_attrs %} class="corps"{% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/bot">{{ tr.msg("canvas-title") }}</a></p>
+<h1>{{ tr.msg("uncovered-title") }}</h1>
+<p>{{ days[0] }} – {{ days[1] }}. {{ tr.msg("uncovered-intro") }}</p>
+</div>
+<nav class="segments" aria-label="{{ tr.msg("reports-period") }}">
+{%- for n in domain::limits::REPORT_PERIODS %}
+<a href="/bot/uncovered?weeks={{ n }}"{% if n == weeks %} class="ici" aria-current="true"{% endif %}>{{ tr.with("reports-weeks", *n) }}</a>
+{%- endfor %}
+</nav>
+</header>
+{%- if let Some(reason) = missing %}
+<p>{{ tr.msg(reason) }}</p>
+{%- else %}
+{%- if found.gaps.is_empty() %}
+<p>{{ tr.msg("uncovered-none") }}</p>
+{%- else %}
+<ol class="a-regarder" role="list">
+{%- for g in found.gaps %}
+<li><div>
+<h2><a href="/bot?version=live&#38;flow={{ g.flow }}#ouvrir-{{ g.block }}"><bdi>{{ g.title }}</bdi></a></h2>
+<p><b>{{ tr.with("uncovered-count", g.count) }}</b> {{ tr.msg(g.what) }}</p>
+{% if !g.way.is_empty() %}<p class="hint">{{ tr.msg("uncovered-way") }} {% for (lang, step) in g.way %}{% if !loop.first %} / {% endif %}<bdi lang="{{ lang }}">{{ step }}</bdi>{% endfor %}</p>{% endif %}
+<p>{{ tr.msg(g.advice) }}{% if let Some(id) = g.answer %} <a href="/responses/{{ id }}">{{ tr.msg("uncovered-answer-open") }}</a>{% endif %}</p>
+</div>
+<ul>
+{%- for q in g.quotes %}
+<li><a href="/c/{{ q.number }}"><bdi>{{ q.number }}</bdi></a> · {{ q.day }}{% if !q.said.is_empty() %}<br><q dir="auto">{{ q.said }}</q>{% endif %}</li>
+{%- endfor %}
+</ul></li>
+{%- endfor %}
+</ol>
+{%- if found.more > 0 %}
+<p>{{ tr.with("uncovered-more", found.more) }}</p>
+{%- endif %}
+{%- endif %}
+{%- if found.asked > 0 || found.reserved > 0 || found.gone > 0 %}
+<section class="lecture">
+<h2>{{ tr.msg("uncovered-apart") }}</h2>
+<ul>
+{%- if found.asked > 0 %}
+<li>{{ tr.with("uncovered-asked", found.asked) }}</li>
+{%- endif %}
+{%- if found.reserved > 0 %}
+<li>{{ tr.with("uncovered-reserved", found.reserved) }}</li>
+{%- endif %}
+{%- if found.gone > 0 %}
+<li>{{ tr.with("uncovered-gone", found.gone) }}</li>
+{%- endif %}
+</ul>
+</section>
+{%- endif %}
+{%- endif %}
+{% endblock %}

@@ -4,19 +4,19 @@ import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { type BrowserContext, type Page, type TestInfo, expect, test } from "@playwright/test";
 
 function sql(input: string): string {
   const args = ["compose", "-f", "deploy/dev/compose.yaml", "exec", "-T", "postgres", "psql", "-qAtX", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "waqf_e2e"];
   return execFileSync("docker", args, { cwd: path.resolve(__dirname, "../.."), input }).toString().trim();
 }
 
-// Ouvert depuis l'éditeur par un observateur, clair et sombre, au téléphone, au clavier.
-test("ac_p5_t8_figures_screen_e2e", async ({ page, context }, info) => {
+/** Une version en ligne avec sa ligne d'audit, et un compte connecté de ce rôle. */
+async function begin(page: Page, context: BrowserContext, info: TestInfo, { version, role }: { version: number; role: string }) {
   const problems: string[] = [];
   page.on("console", (msg) => problems.push(`${msg.type()}: ${msg.text()}`));
   page.on("pageerror", (error) => problems.push(String(error)));
-  const agent = "0190a8f0-0000-7000-8000-0000000000f8";
+  const agent = `0190a8f0-0000-7000-8000-0000000001${version}`;
   const token = randomBytes(32);
   const said = (fr: string, ar: string) => ({ fr, ar });
   const button = (fr: string, ar: string, next: number) => ({ label: said(fr, ar), next });
@@ -34,14 +34,14 @@ test("ac_p5_t8_figures_screen_e2e", async ({ page, context }, info) => {
     { id: 9, type: "team" }] }], responses: [
     answer(6, "Adresse perdue", "بريد مفقود"), answer(7, "Changer d’adresse", "تغيير البريد"), answer(8, "Heure décalée", "وقت خاطئ")] });
   const live = sql("SELECT coalesce(version::text, 'NULL') FROM bot_live;");
-  sql(`INSERT INTO agents (id, email, display_name, role) VALUES ('${agent}', 'chiffres@example.org', 'Salma Chiffres', 'viewer');
+  sql(`INSERT INTO agents (id, email, display_name, role) VALUES ('${agent}', 'chiffres${version}@example.org', 'Salma Chiffres', '${role}');
     INSERT INTO sessions (id_hash, agent_id, expires_at) VALUES (decode('${createHash("sha256").update(token).digest("hex")}', 'hex'), '${agent}', now() + interval '1 day');
     INSERT INTO bot_versions (number, origin, languages, plan, texts, content_digest, record_digest, note, author_id, created_at)
-      SELECT 21, 'publish', '{fr,ar}', '', t, c, sha256(convert_to('waqf-bot-version/1' || chr(10) || '21' || chr(10) || 'publish' || chr(10), 'UTF8') || c), '', '${agent}'::uuid, now() - interval '30 days'
+      SELECT ${version}, 'publish', '{fr,ar}', '', t, c, sha256(convert_to('waqf-bot-version/1' || chr(10) || '${version}' || chr(10) || 'publish' || chr(10), 'UTF8') || c), '', '${agent}'::uuid, now() - interval '30 days'
       FROM (SELECT t, sha256(convert_to('waqf-bot-content/format-3' || chr(10) || 'fr,ar,' || chr(10) || t, 'UTF8')) AS c FROM (SELECT '${plan}'::text AS t) AS a) AS b;
     SELECT audit.audit_append('agent', '${agent}', 'bot.version.published', NULL, NULL, jsonb_build_object('version', number,
-        'content', encode(content_digest, 'hex'), 'record', encode(record_digest, 'hex'))) FROM bot_versions WHERE number = 21;
-    UPDATE bot_live SET version = 21;`);
+        'content', encode(content_digest, 'hex'), 'record', encode(record_digest, 'hex'))) FROM bot_versions WHERE number = ${version};
+    UPDATE bot_live SET version = ${version};`);
   await context.addCookies([{ name: "__Host-sid", value: token.toString("base64url"), url: "https://localhost:8080", secure: true, httpOnly: true, sameSite: "Strict" }]);
   const look = async (name: string) => {
     expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(" ")}`)).toEqual([]);
@@ -53,6 +53,12 @@ test("ac_p5_t8_figures_screen_e2e", async ({ page, context }, info) => {
     await page.setViewportSize({ width, height });
   };
   const speak = (value: string) => context.addCookies([{ name: "__Host-waqf-lang", value, url: "https://localhost:8080", secure: true }]);
+  return { problems, agent, plan, live, look, speak };
+}
+
+// Ouvert depuis l'éditeur par un observateur, clair et sombre, au téléphone, au clavier.
+test("ac_p5_t8_figures_screen_e2e", async ({ page, context }, info) => {
+  const { problems, agent, plan, live, look, speak } = await begin(page, context, info, { version: 21, role: "viewer" });
   try {
     await page.goto("/bot/figures");
     await expect(page.getByText("Aucune visite n’est comptée")).toBeVisible();
@@ -157,6 +163,44 @@ test("ac_p5_t8_figures_screen_e2e", async ({ page, context }, info) => {
     }
   } finally {
     sql(`DELETE FROM bot_stats_daily WHERE version = 21; DELETE FROM bot_draft; UPDATE bot_live SET version = ${live};`);
+  }
+  expect(problems).toEqual([]);
+});
+
+// Ce que le bot ne couvre pas, ouvert depuis « À faire », avec les messages reçus ; un message arabe reste lisible en français.
+test("ac_p6_t8_uncovered_topics_e2e", async ({ page, context }, info) => {
+  const { problems, live, look, speak } = await begin(page, context, info, { version: 22, role: "agent" });
+  try {
+    sql(`WITH v AS (SELECT * FROM (VALUES (1, '1.2.0.d', 'Je cherche comment déclarer une nouvelle mosquée dans ma ville, je ne vois rien pour cela.'), (2, '1.2.0.d', 'كيف أضيف مسجد الحي؟ الرقم 12 لا يظهر.'),
+          (3, '1.9.0.b', 'Je voudrais proposer mon aide comme traducteur.'), (4, '1.9.0.b', 'Peut-on imprimer les horaires ?'), (5, '1.9.0.b', 'Bonjour'), (6, '1.9.0.b', 'Bonsoir'),
+          (7, '1.8.0.w', 'L’heure est toujours fausse après avoir suivi vos étapes.'), (8, '1.3.0.w', 'Je préfère vous écrire.')) AS v (n, origin, said)),
+        p AS (INSERT INTO contacts (display_name) SELECT 'Sujet oublié ' || n FROM v RETURNING id, display_name),
+        c AS (INSERT INTO conversations (contact_id, channel, status, status_since, created_at, bot_version, bot_from)
+          SELECT p.id, 'widget', 'open', now(), now() - v.n * interval '1 day', 22, v.origin FROM v JOIN p ON p.display_name = 'Sujet oublié ' || v.n RETURNING id, contact_id)
+      INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+        SELECT c.id, 'inbound', c.contact_id, v.said FROM c JOIN p ON p.id = c.contact_id JOIN v ON p.display_name = 'Sujet oublié ' || v.n;`);
+    for (const lang of ["ar", "fr"]) {
+      await speak(lang);
+      for (const [width, height, colorScheme] of [[1440, 900, "light"], [1440, 900, "dark"], [390, 800, "light"], [320, 640, "light"]] as const) {
+        await page.setViewportSize({ width, height });
+        await page.emulateMedia({ colorScheme });
+        await page.goto("/bot/uncovered");
+        await expect(page.locator(".a-regarder > li")).toHaveCount(3);
+        await look(`oublis-${lang}-${width}-${colorScheme}`);
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/bot/todo");
+    await page.locator('a[href="/bot/uncovered"]').focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("4 demandes.")).toBeVisible();
+    await page.locator('.a-regarder h2 a[href$="#ouvrir-2"]').focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#fiche-2")).toBeFocused();
+  } finally {
+    sql(`CREATE TEMP TABLE gone AS SELECT id FROM contacts WHERE display_name LIKE 'Sujet oublié %';
+      DELETE FROM messages WHERE author_contact_id IN (SELECT id FROM gone); DELETE FROM conversations WHERE contact_id IN (SELECT id FROM gone); DELETE FROM contacts WHERE id IN (SELECT id FROM gone);
+      DELETE FROM bot_draft; UPDATE bot_live SET version = ${live};`);
   }
   expect(problems).toEqual([]);
 });
