@@ -77,6 +77,7 @@ fn ac_p0_t9c_egress_filter_allows_mail_ports_only() -> TestResult {
         .arg(staging().join("waqf-egress.sh"))
         .env_clear()
         .env("PATH", format!("{}:/usr/bin:/bin", dir.join("bin").display()))
+        .env("WAQF_EGRESS", dir.join("ponts"))
         .stdin(Stdio::null())
         .output()?;
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -88,10 +89,15 @@ fn ac_p0_t9c_egress_filter_allows_mail_ports_only() -> TestResult {
     let expected = [
         "*filter",
         ":WAQF-MAIL - [0:0]",
+        ":WAQF-AV - [0:0]",
         "-A WAQF-MAIL -p tcp -m multiport --dports 465,587,993 -j RETURN",
         "-A WAQF-MAIL -p udp --dport 53 -j RETURN",
         "-A WAQF-MAIL -p tcp --dport 53 -j RETURN",
         "-A WAQF-MAIL -j DROP",
+        "-A WAQF-AV -p tcp --dport 443 -j RETURN",
+        "-A WAQF-AV -p udp --dport 53 -j RETURN",
+        "-A WAQF-AV -p tcp --dport 53 -j RETURN",
+        "-A WAQF-AV -j DROP",
         "COMMIT",
     ];
     assert_eq!(rules.lines().collect::<Vec<_>>(), expected, "ports du courrier et DNS, puis tout est jeté");
@@ -104,9 +110,16 @@ fn ac_p0_t9c_egress_filter_allows_mail_ports_only() -> TestResult {
         "iptables -w -I INPUT -i waqf-mail -j DROP",
         "ip6tables -w -I DOCKER-USER -i waqf-mail -j DROP",
         "ip6tables -w -I INPUT -i waqf-mail -j DROP",
+        "iptables -w -I DOCKER-USER -i waqf-av -j WAQF-AV",
+        "iptables -w -I INPUT -i waqf-av -j DROP",
+        "ip6tables -w -I DOCKER-USER -i waqf-av -j DROP",
+        "ip6tables -w -I INPUT -i waqf-av -j DROP",
     ] {
         assert!(has_line(&calls, rule), "{rule} attendu : {calls}");
     }
+
+    // Tout posé : les deux ponts filtrés sont nommés, pour `deploy.sh` (P1-T7c2).
+    assert_eq!(fs::read_to_string(dir.join("ponts"))?, "waqf-mail\nwaqf-av\n");
 
     // Deuxième passage, sauts déjà posés (`-C` répond « présent ») : aucun doublon.
     let again =
@@ -115,6 +128,7 @@ fn ac_p0_t9c_egress_filter_allows_mail_ports_only() -> TestResult {
         .arg(staging().join("waqf-egress.sh"))
         .env_clear()
         .env("PATH", format!("{}:/usr/bin:/bin", again.join("bin").display()))
+        .env("WAQF_EGRESS", again.join("ponts"))
         .stdin(Stdio::null())
         .output()?;
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -128,12 +142,15 @@ fn ac_p0_t9c_egress_filter_allows_mail_ports_only() -> TestResult {
 fn ac_p0_t9c_egress_filter_fails_closed() -> TestResult {
     // Règles refusées par le noyau : le script échoue, donc l'unité aussi, et Docker (qui l'exige) ne démarre pas.
     let dir = sandbox("closed", &[("iptables", "true"), ("ip6tables", "true"), ("iptables-restore", "exit 1")])?;
+    fs::write(dir.join("ponts"), "waqf-mail\nwaqf-av\n")?;
     let out = Command::new("bash")
         .arg(staging().join("waqf-egress.sh"))
         .env_clear()
         .env("PATH", format!("{}:/usr/bin:/bin", dir.join("bin").display()))
+        .env("WAQF_EGRESS", dir.join("ponts"))
         .output()?;
     assert!(!out.status.success(), "échec des règles ignoré");
+    assert!(!dir.join("ponts").exists(), "un filtre pas posé n'est pas annoncé");
     let _ = fs::remove_dir_all(dir);
 
     let unit = read("waqf-egress.service")?;

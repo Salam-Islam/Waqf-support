@@ -204,11 +204,11 @@ async fn ac_p2_t8b_export_holds_everything_about_the_contact() -> TestResult {
                 "messages": [
                     {"from": "contact", "address": "nadia-perso@example.net", "at": "date", "language": null,
                      "text": "nadia-texte", "raw_email": {"state": "present", "file": "000004.eml"}, "files": [
-                        {"name": "nadia-photo.png", "mime": "image/png", "size_bytes": 10, "scan": "clean", "state": "present", "file": "000001.bin"},
-                        {"name": "nadia-commun.pdf", "mime": "application/pdf", "size_bytes": 10, "scan": "clean", "state": "present", "file": "000002.bin"}]},
+                        {"name": "nadia-photo.png", "mime": "image/png", "size_bytes": 10, "scan": "clean", "antivirus": "pending", "state": "present", "file": "000001.bin"},
+                        {"name": "nadia-commun.pdf", "mime": "application/pdf", "size_bytes": 10, "scan": "clean", "antivirus": "pending", "state": "present", "file": "000002.bin"}]},
                     {"from": "support", "address": null, "at": "date", "language": null, "text": "nadia-reponse",
                      "raw_email": null, "files": [
-                        {"name": "nadia-facture.pdf", "mime": "application/pdf", "size_bytes": 10, "scan": null, "state": "present", "file": "000003.bin"}]},
+                        {"name": "nadia-facture.pdf", "mime": "application/pdf", "size_bytes": 10, "scan": null, "antivirus": null, "state": "present", "file": "000003.bin"}]},
                 ],
             }],
             "list_entries": [{"language": "fr", "created_at": "date", "answers": [

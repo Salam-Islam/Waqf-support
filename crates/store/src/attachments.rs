@@ -3,6 +3,7 @@
 //! garde la ligne (nom, taille) et ne concerne jamais la copie brute de l'email. Rôle `app_rw`.
 
 use domain::ConversationNumber;
+use domain::antivirus::{Antivirus, Original, original};
 use domain::attachment::{FileKind, FileName, Rendered, Retention, Scan, Shown, shown};
 use domain::authz::CanOpenAttachment;
 use domain::limits;
@@ -333,6 +334,8 @@ pub struct ShownFile {
     pub name: String,
     pub size: u64,
     pub shown: Shown,
+    /// L'original (P1-T7c2) ; ne compte que si un antivirus est installé.
+    pub original: Original,
 }
 
 /// Les pièces jointes lues pour une page, et si d'autres, plus anciennes, ont été laissées de côté.
@@ -355,19 +358,19 @@ pub async fn for_messages(
     if messages.is_empty() {
         return Ok(PageFiles { files: Vec::new(), truncated: false });
     }
-    type Row = (String, String, String, i64, Option<String>, bool, bool);
+    type Row = (String, String, String, i64, Option<String>, Option<String>, bool, bool);
     let max = i64::try_from(limits::ATTACHMENTS_SHOWN_MAX).map_err(|_| RepoError::Corrupt)?;
     // Une seule requête pour les pièces reçues et nos fichiers envoyés (P1-T7d3, budget SQL de la page) : un fichier
     // envoyé n'a pas d'analyse (`scan` NULL) ; il se range dans son ordre d'ajout, comme dans l'email.
     let mut rows: Vec<Row> = sqlx::query_as(
-        "SELECT id, message_id::text, filename, size_bytes, scan, copy, ended FROM (
-           SELECT id::text, message_id, filename, size_bytes, scan::text AS scan,
+        "SELECT id, message_id::text, filename, size_bytes, scan, antivirus, copy, ended FROM (
+           SELECT id::text, message_id, filename, size_bytes, scan::text AS scan, antivirus::text AS antivirus,
                   rendered_sha256 IS NOT NULL AS copy,
                   purged_at IS NOT NULL OR expires_at <= 'epoch'::timestamptz + $2 * interval '1 microsecond' AS ended,
                   '-infinity'::timestamptz AS added, id AS tie
              FROM attachments WHERE message_id = ANY($1::uuid[])
            UNION ALL
-           SELECT id::text, message_id, filename, size_bytes, NULL, false, purged_at IS NOT NULL, created_at, id
+           SELECT id::text, message_id, filename, size_bytes, NULL, NULL, false, purged_at IS NOT NULL, created_at, id
              FROM reply_files WHERE message_id = ANY($1::uuid[])
          ) f
          ORDER BY array_position($1::uuid[], message_id) DESC, added DESC, tie DESC LIMIT $3 + 1",
@@ -382,23 +385,25 @@ pub async fn for_messages(
     rows.reverse();
     let files = rows
         .into_iter()
-        .map(|(id, message_id, name, size, scan, copy, ended)| {
+        .map(|(id, message_id, name, size, scan, antivirus, copy, ended)| {
             let size = u64::try_from(size).map_err(|_| RepoError::Corrupt)?;
-            let Some(scan) = scan else {
+            let (Some(scan), Some(antivirus)) = (scan, antivirus) else {
                 let shown = if ended { Shown::Expired } else { Shown::Sent };
-                return Ok(ShownFile { id, message_id, name, size, shown });
+                return Ok(ShownFile { id, message_id, name, size, shown, original: Original::Closed });
             };
             let scan = Scan::parse(&scan).ok_or(RepoError::Corrupt)?;
+            let antivirus = Antivirus::parse(&antivirus).ok_or(RepoError::Corrupt)?;
             let copy = if copy { Rendered::Yes } else { Rendered::No };
             let retention = if ended { Retention::Ended } else { Retention::Kept };
-            Ok(ShownFile { id, message_id, name, size, shown: shown(scan, copy, retention) })
+            let original = original(scan, antivirus, retention);
+            Ok(ShownFile { id, message_id, name, size, shown: shown(scan, antivirus, copy, retention), original })
         })
         .collect::<Result<_, RepoError>>()?;
     Ok(PageFiles { files, truncated })
 }
 
 /// Empreinte de la copie reconstruite de la pièce `id` de la demande `number`, si elle peut être montrée : saine, avec
-/// une copie, ni purgée ni expirée à `now`. Exige la capacité d'ouvrir une pièce jointe (D2).
+/// une copie, pas refusée par l'antivirus, ni purgée ni expirée à `now`. Exige la capacité d'ouvrir une pièce jointe (D2).
 pub async fn rendered_copy(
     conn: &mut PgConnection,
     _cap: &CanOpenAttachment,
@@ -411,6 +416,7 @@ pub async fn rendered_copy(
         "SELECT a.rendered_sha256 FROM attachments a
            JOIN messages m ON m.id = a.message_id JOIN conversations c ON c.id = m.conversation_id
          WHERE a.id = $1::uuid AND c.number = $2 AND a.scan = 'clean' AND a.rendered_sha256 IS NOT NULL
+           AND a.antivirus <> 'infected'
            AND a.purged_at IS NULL AND a.expires_at > 'epoch'::timestamptz + $3 * interval '1 microsecond'",
     )
     .bind(id)
@@ -435,6 +441,7 @@ pub async fn thumbnail(
         "SELECT a.thumbnail FROM attachments a
            JOIN messages m ON m.id = a.message_id JOIN conversations c ON c.id = m.conversation_id
          WHERE a.id = $1::uuid AND c.number = $2 AND a.scan = 'clean' AND a.rendered_sha256 IS NOT NULL
+           AND a.antivirus <> 'infected'
            AND a.purged_at IS NULL AND a.expires_at > 'epoch'::timestamptz + $3 * interval '1 microsecond'",
     )
     .bind(id)

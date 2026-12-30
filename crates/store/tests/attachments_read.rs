@@ -418,3 +418,144 @@ async fn ac_p1_t7_copy_and_thumbnail_set_once() -> TestResult {
     assert_eq!(thumbnail(&mut conn, &cap, n, &id, now()?).await?.as_deref(), Some(&b"vignette"[..]));
     Ok(())
 }
+
+async fn judged(pool: &PgPool, id: &str, status: &str) -> TestResult {
+    let sql = "UPDATE attachments SET antivirus = $2::antivirus_status WHERE id = $1::uuid";
+    sqlx::query(sql).bind(id).bind(status).execute(pool).await?;
+    Ok(())
+}
+
+/// P1-T7c2 : l'original ne se lit que sain, d'un format admis, de cette demande et encore gardé.
+#[tokio::test]
+async fn ac_p1_t7_original_only_when_clean() -> TestResult {
+    use domain::antivirus::Original;
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app_pool(&pool).await?;
+    let (number, m) = message(&pool).await?;
+    let (other, _) = message(&pool).await?;
+    let clean = file(&pool, &m, "a.png", "error", None, 30, false).await?;
+    let waiting = file(&pool, &m, "b.png", "clean", Some(1), 30, false).await?;
+    let infected = file(&pool, &m, "c.png", "clean", Some(2), 30, false).await?;
+    let failed = file(&pool, &m, "d.png", "clean", Some(3), 30, false).await?;
+    let refused = file(&pool, &m, "e.png", "rejected", None, 30, false).await?;
+    let old = file(&pool, &m, "f.png", "clean", None, 0, false).await?;
+    let purged = file(&pool, &m, "g.png", "clean", None, 30, true).await?;
+    for id in [&clean, &refused, &old, &purged] {
+        judged(&app, id, "clean").await?;
+    }
+    judged(&app, &infected, "infected").await?;
+    judged(&app, &failed, "error").await?;
+    let mut conn = app.acquire().await?;
+    let here = ConversationNumber::new(u64::try_from(number)?)?;
+    let found = store::antivirus::original_file(&mut conn, &cap()?, here, &clean, now()?).await?;
+    let found = found.ok_or("original absent")?;
+    assert_eq!((found.name.as_str(), found.sha), ("a.png", RawSha256::from_bytes([7; 32])));
+    for id in [&waiting, &infected, &failed, &refused, &old, &purged] {
+        assert_eq!(store::antivirus::original_file(&mut conn, &cap()?, here, id, now()?).await?, None);
+    }
+    let elsewhere = ConversationNumber::new(u64::try_from(other)?)?;
+    assert_eq!(store::antivirus::original_file(&mut conn, &cap()?, elsewhere, &clean, now()?).await?, None);
+    // Un virus ferme aussi la copie et la vignette ; une analyse en attente ou en échec, non.
+    assert!(rendered_copy(&mut conn, &cap()?, here, &infected, now()?).await?.is_none());
+    assert!(rendered_copy(&mut conn, &cap()?, here, &waiting, now()?).await?.is_some());
+    assert!(rendered_copy(&mut conn, &cap()?, here, &failed, now()?).await?.is_some());
+    for id in [&infected, &waiting] {
+        sqlx::query("UPDATE attachments SET thumbnail = '\\xffd8' WHERE id = $1::uuid").bind(id).execute(&pool).await?;
+    }
+    assert!(thumbnail(&mut conn, &cap()?, here, &infected, now()?).await?.is_none());
+    assert!(thumbnail(&mut conn, &cap()?, here, &waiting, now()?).await?.is_some());
+    let page = for_messages(&mut conn, &cap()?, &[m], now()?).await?;
+    let said: Vec<_> = page.files.iter().map(|f| (f.shown, f.original)).collect();
+    assert_eq!(
+        said,
+        [
+            (Shown::Unreadable, Original::Open),
+            (Shown::Visible, Original::Checking),
+            (Shown::Blocked, Original::Closed),
+            (Shown::Visible, Original::Unchecked),
+            (Shown::Unreadable, Original::Closed),
+            (Shown::Expired, Original::Closed),
+            (Shown::Expired, Original::Closed),
+        ]
+    );
+    Ok(())
+}
+
+/// P1-T7c2, migration 0184 : un avis donné ne change plus ; seul `migrator` redemande celui d'un fichier en erreur.
+#[tokio::test]
+async fn ac_p1_t7_antivirus_verdict_is_final() -> TestResult {
+    use domain::antivirus::Verdict;
+    use store::antivirus::{note_attempt, set_verdict};
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app_pool(&pool).await?;
+    let (_, m) = message(&pool).await?;
+    let status = async |id: &str| -> TestResult<(String, i16)> {
+        let sql = "SELECT antivirus::text, antivirus_attempts FROM attachments WHERE id = $1::uuid";
+        Ok(sqlx::query_as(sql).bind(id).fetch_one(&pool).await?)
+    };
+    let bad = file(&pool, &m, "a.png", "pending", None, 30, false).await?;
+    set_verdict(&app, &bad, Verdict::Infected).await?;
+    set_verdict(&app, &bad, Verdict::Clean).await?;
+    note_attempt(&app, &bad).await?;
+    assert_eq!(status(&bad).await?, ("infected".into(), 0));
+    // Le même contenu, dit sain avant que sa signature existe, se ferme avec lui ; un autre reste sain.
+    let (old, twin, other) = (
+        file(&pool, &m, "c.png", "pending", None, 30, false).await?,
+        file(&pool, &m, "d.png", "pending", None, 30, false).await?,
+        file(&pool, &m, "e.png", "pending", None, 30, false).await?,
+    );
+    let same = "UPDATE attachments SET blob_sha256 = sha256('jumeau') WHERE id = ANY($1::uuid[])";
+    sqlx::query(same).bind([&old, &twin]).execute(&pool).await?;
+    sqlx::query("UPDATE attachments SET blob_sha256 = sha256('autre') WHERE id = $1::uuid")
+        .bind(&other)
+        .execute(&pool)
+        .await?;
+    set_verdict(&app, &other, Verdict::Clean).await?;
+    set_verdict(&app, &old, Verdict::Clean).await?;
+    assert_eq!((status(&old).await?.0, status(&twin).await?.0), ("clean".into(), "pending".into()));
+    set_verdict(&app, &twin, Verdict::Infected).await?;
+    assert_eq!((status(&old).await?.0, status(&twin).await?.0), ("infected".into(), "infected".into()));
+    assert_eq!(status(&other).await?.0, "clean");
+    for to in ["clean", "pending", "error"] {
+        assert!(judged(&app, &bad, to).await.is_err(), "{to}");
+    }
+    let failed = file(&pool, &m, "b.png", "pending", None, 30, false).await?;
+    for wanted in [("pending", 1), ("pending", 2), ("error", 3)] {
+        note_attempt(&app, &failed).await?;
+        assert_eq!(status(&failed).await?, (wanted.0.to_owned(), wanted.1));
+    }
+    assert!(judged(&app, &failed, "pending").await.is_err(), "app_rw ne redemande pas un avis");
+    let mut migrator = pool.acquire().await?;
+    sqlx::query("SET ROLE migrator").execute(&mut *migrator).await?;
+    let again = "UPDATE attachments SET antivirus = 'pending', antivirus_attempts = 0 WHERE antivirus = 'error'";
+    assert_eq!(sqlx::query(again).execute(&mut *migrator).await?.rows_affected(), 1);
+    let clean = "UPDATE attachments SET antivirus = 'clean' WHERE antivirus = 'infected'";
+    assert!(sqlx::query(clean).execute(&mut *migrator).await.is_err());
+    sqlx::query("RESET ROLE").execute(&mut *migrator).await?;
+    Ok(())
+}
+
+/// P1-T7c2 : l'avis est demandé pour chaque fichier gardé, sans avis et d'un format admis, à tour de rôle entre les messages.
+#[tokio::test]
+async fn ac_p1_t7_unscanned_files_take_turns_between_messages() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (_, first) = message(&pool).await?;
+    let (_, second) = message(&pool).await?;
+    let a = file(&pool, &first, "a.png", "pending", None, 30, false).await?;
+    let b = file(&pool, &first, "b.png", "clean", Some(1), 30, false).await?;
+    let c = file(&pool, &second, "c.png", "error", None, 30, false).await?;
+    file(&pool, &second, "refuse.bin", "rejected", None, 30, false).await?;
+    file(&pool, &second, "limite.png", "pending", None, 0, false).await?;
+    file(&pool, &second, "purge.png", "pending", None, 30, true).await?;
+    let judged = file(&pool, &second, "vu.png", "pending", None, 30, false).await?;
+    let app = app_pool(&pool).await?;
+    store::antivirus::set_verdict(&app, &judged, domain::antivirus::Verdict::Clean).await?;
+    let waiting = async |limit: u16| -> TestResult<Vec<String>> {
+        let files = store::antivirus::unscanned(&app, now()?, limit).await?;
+        assert!(files.iter().all(|f| f.sha.as_bytes() == &[7; 32]));
+        Ok(files.into_iter().map(|f| f.id).collect())
+    };
+    assert_eq!(waiting(10).await?, [a.clone(), c.clone(), b]);
+    assert_eq!(waiting(2).await?, [a, c]);
+    Ok(())
+}

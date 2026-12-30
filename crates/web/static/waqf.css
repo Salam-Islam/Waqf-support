@@ -521,6 +521,8 @@ bdi { overflow-wrap: anywhere; }
 .pj { display: flex; flex-wrap: wrap; gap: var(--u2) var(--u4); margin: var(--u2) 0 0; padding: 0; list-style: none; color: var(--encre-2); font-family: var(--outil); font-size: var(--t-13); }
 .pj li { display: flex; flex-wrap: wrap; align-items: last baseline; gap: var(--u1) var(--u2); min-inline-size: 0; }
 .pj a { display: inline-flex; flex-direction: column; gap: var(--u1); color: var(--action); }
+/* « Télécharger l'original » (P1-T7c2) : un geste à part, à côté de la taille. */
+.pj .pj-original { display: inline; font-size: var(--t-12); }
 .message:not(.message-inbound) .pj { justify-content: flex-end; }
 .message:not(.message-inbound) .pj li:has(img) { align-items: flex-end; }
 .pj img { display: block; max-inline-size: min(260px, 100%); max-block-size: 200px; border: 1px solid var(--trait-doux); border-radius: var(--angle); background: var(--lettre); }

@@ -457,7 +457,7 @@ pub(crate) fn exported(
     Ok(AuditEntry { actor: AuditActor::Agent(by), action, target: None, ip_hash: None, details })
 }
 
-async fn record(pool: &PgPool, entry: &AuditEntry) -> Result<(), AuditStoreError> {
+pub(crate) async fn record(pool: &PgPool, entry: &AuditEntry) -> Result<(), AuditStoreError> {
     let mut tx = pool.begin().await?;
     audit::append(&mut tx, entry).await?;
     Ok(tx.commit().await?)

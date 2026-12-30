@@ -1,13 +1,14 @@
 //! Avis de non-remise relié à la réponse qu'il cite (P2-T4c2, EMAIL §4.4). `cited` cherche cette réponse, `record`
-//! inscrit l'échec dans la transaction de la réception. Règles et comparaisons : `domain::bounce`.
+//! inscrit l'échec dans la transaction de la réception. L'avis d'un accusé de réception (P1-T16c) suit le même chemin
+//! (`record_ack`), sans toucher au statut de la demande. Règles et comparaisons : `domain::bounce`.
 
 use domain::authz::CanIngest;
-use domain::bounce::{BounceOutcome, bounce_thread, cited_reply, outcome_for};
+use domain::bounce::{BounceOutcome, bounce_thread, cited_ack, cited_reply, outcome_for};
 use domain::conversation::ConversationStatus;
 use domain::decide::{Command, State, decide};
 use domain::parsed::DsnReport;
 use domain::threading::ThreadDecision;
-use domain::{ConversationId, MailboxId, MessageId, Timestamp, Version};
+use domain::{AckId, ConversationId, MailboxId, MessageId, Timestamp, Version};
 use sqlx::PgConnection;
 
 use crate::conversation::{Change, RepoError, read, write_change};
@@ -23,7 +24,7 @@ pub async fn cited(
     mailbox: MailboxId,
     dsn: &DsnReport,
 ) -> Result<Option<ThreadDecision>, RepoError> {
-    let Some(cited) = cited_reply(dsn) else { return Ok(None) };
+    let Some(cited) = cited_reply(dsn) else { return cited_by_ack(conn, mailbox, dsn).await };
     let row: Option<(String, String, String)> = sqlx::query_as(
         "SELECT c.id::text, c.status::text, handed.recipient
          FROM messages m JOIN conversations c ON c.id = m.conversation_id JOIN mailboxes b ON b.id = c.mailbox_id
@@ -41,6 +42,72 @@ pub async fn cited(
     let conversation = ConversationId::parse(&conversation).map_err(|_| RepoError::Corrupt)?;
     let thread = |outcome| bounce_thread(conversation, conversation_state(&status), cited.message, outcome);
     Ok(outcome_for(dsn, &recipient).map(thread))
+}
+
+/// Comme `cited`, pour l'avis d'un accusé de réception : mêmes correspondances, avec la ligne d'envoi de l'accusé.
+async fn cited_by_ack(
+    conn: &mut PgConnection,
+    mailbox: MailboxId,
+    dsn: &DsnReport,
+) -> Result<Option<ThreadDecision>, RepoError> {
+    let Some(cited) = cited_ack(dsn) else { return Ok(None) };
+    let row: Option<(String, String)> = sqlx::query_as(
+        "SELECT c.id::text, handed.recipient
+         FROM outbox o JOIN messages m ON m.id = o.message_id JOIN conversations c ON c.id = m.conversation_id
+         JOIN mailboxes b ON b.id = c.mailbox_id
+         JOIN LATERAL (SELECT recipient FROM outbound_emails WHERE outbox_id = o.id
+                       ORDER BY handed_at DESC, id DESC LIMIT 1) handed ON true
+         WHERE o.id = $1::uuid AND o.kind = 'ack_email' AND b.id = $2::uuid AND lower(b.reply_domain) = lower($3)
+           AND handed.recipient <> 'erased@invalid'",
+    )
+    .bind(cited.ack.as_uuid().to_string())
+    .bind(mailbox.to_string())
+    .bind(&cited.domain)
+    .fetch_optional(conn)
+    .await?;
+    let Some((conversation, recipient)) = row else { return Ok(None) };
+    let conversation = ConversationId::parse(&conversation).map_err(|_| RepoError::Corrupt)?;
+    Ok(outcome_for(dsn, &recipient).map(|outcome| ThreadDecision::AckBounce { conversation, ack: cited.ack, outcome }))
+}
+
+/// Inscrit l'avis d'un accusé : un échec définitif finit sa ligne d'envoi et, si l'adresse n'existe pas, la met « en
+/// échec », une seule fois. Ni statut, ni événement : rien n'attend l'équipe, elle voit l'avis en ouvrant la demande. Rend
+/// l'issue (sans `Default`, comme `record`).
+pub(crate) async fn record_ack(
+    tx: &mut PgConnection,
+    conversation: &str,
+    ack: AckId,
+    outcome: BounceOutcome,
+    now: Timestamp,
+) -> Result<BounceOutcome, RepoError> {
+    // Mêmes verrous, dans le même ordre, que `record` et que l'envoi : demande, puis outbox.
+    sqlx::query("SELECT 1 FROM conversations WHERE id = $1::uuid FOR UPDATE")
+        .bind(conversation)
+        .execute(&mut *tx)
+        .await?;
+    let gone = match outcome {
+        BounceOutcome::Delayed => return Ok(outcome),
+        BounceOutcome::Failed => false,
+        BounceOutcome::AddressGone => true,
+    };
+    let failed: Option<String> = sqlx::query_scalar(
+        "UPDATE outbox SET send_error = 'smtp_permanent', lease_until = NULL,
+                dead_at = CASE WHEN sent_at IS NULL
+                               THEN coalesce(dead_at, 'epoch'::timestamptz + $2 * interval '1 microsecond') END
+         WHERE id = $1::uuid AND kind = 'ack_email' AND cancelled_at IS NULL
+           AND send_error IS DISTINCT FROM 'smtp_permanent'
+         RETURNING message_id::text",
+    )
+    .bind(ack.as_uuid().to_string())
+    .bind(now.as_unix_micros())
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(message) = failed else { return Ok(outcome) };
+    if gone {
+        let message = MessageId::parse(&message).map_err(|_| RepoError::Corrupt)?;
+        crate::bouncing::mark(tx, conversation, message, now).await?;
+    }
+    Ok(outcome)
 }
 
 /// Inscrit l'avis dans la demande, sous son verrou. Un échec définitif met la réponse en échec et la demande revient

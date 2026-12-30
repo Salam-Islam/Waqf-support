@@ -315,3 +315,59 @@ fn ac_p2_t38_send_overlay_adds_only_the_send_secret() -> TestResult {
     assert_eq!(rest, "  mailbox-send:\n    file: ${WAQF_SECRETS:?dossier des secrets exigé}/mailbox-send\n");
     Ok(())
 }
+
+/// P1-T7c2, SECURITY §6 et §10 : l'antivirus est une option. `clamd`, qui lit des fichiers hostiles, n'a ni réseau, ni secret,
+/// ni accès aux emails ; `freshclam`, seul à sortir (HTTPS, pont filtré `waqf-av`), ne voit ni fichier ni socket.
+#[test]
+fn ac_p1_t7_antivirus_overlay_isolated() -> TestResult {
+    assert!(!read("compose.yaml")?.contains("  clamd:"), "la pile ordinaire n'a pas d'antivirus");
+    let overlay = read("compose.antivirus.yaml")?;
+    let app = service(&overlay, "app")?;
+    assert_eq!(app.trim_end(), "  app:\n    volumes:\n      - clamd_socket:/run/waqf-clamd", "rien d'autre pour app");
+    let (clamd, freshclam) = (service(&overlay, "clamd")?, service(&overlay, "freshclam")?);
+    for (name, block) in [("clamd", &clamd), ("freshclam", &freshclam)] {
+        for line in [
+            "read_only: true",
+            "cap_drop: [ALL]",
+            "- no-new-privileges:true",
+            "user: \"1000:1000\"",
+            "restart: unless-stopped",
+            "waqf.antivirus-sha256: ${WAQF_ANTIVIRUS_SHA:-}",
+        ] {
+            assert!(has_line(block, line), "{name} : {line}");
+        }
+        for key in ["mem_limit: ", "memswap_limit: ", "pids_limit: ", "cpus: ", "logging: "] {
+            assert!(block.lines().any(|l| l.trim_start().starts_with(key)), "{name} : {key}");
+        }
+        for banned in ["secrets", "ports:", "environment", "pgsocket", "WAQF_BLOBS", "render_exchange"] {
+            assert!(!block.contains(banned), "{name} : {banned}");
+        }
+        let image = block.lines().find_map(|l| l.trim().strip_prefix("image: ")).ok_or("image")?;
+        assert!(image.starts_with("clamav/clamav-debian:") && image.contains("@sha256:"), "{image}");
+    }
+    assert!(has_line(&clamd, "network_mode: none") && !clamd.contains("networks:"));
+    assert!(has_line(&clamd, "- signatures:/var/lib/clamav:ro"), "clamd ne change pas ses signatures");
+    assert!(has_line(&freshclam, "networks: [signatures]") && !freshclam.contains("clamd_socket"));
+    for line in
+        ["com.docker.network.bridge.name: waqf-av", "enable_ipv6: false", "o: uid=1000,gid=65532,mode=0750,size=1m"]
+    {
+        assert!(has_line(&overlay, line), "{line}");
+    }
+    Ok(())
+}
+
+/// Les réglages de `clamd` sans lesquels un fichier pas analysé en entier serait dit sain, ou un fichier rangé, refusé.
+#[test]
+fn ac_p1_t7_clamd_config_fails_closed() -> TestResult {
+    let config = read("antivirus/clamd.conf")?;
+    for line in ["AlertExceedsMax yes", "AlertEncrypted yes", "LocalSocket /run/waqf-clamd/clamd.sock"] {
+        assert!(has_line(&config, line), "{line}");
+    }
+    assert!(!config.contains("TCPSocket"), "aucun port");
+    let value = |key: &str| config.lines().find_map(|l| l.strip_prefix(key)).map(|v| v.trim().trim_end_matches('M'));
+    let stream: usize = value("StreamMaxLength").ok_or("StreamMaxLength")?.parse()?;
+    assert!(stream * domain::limits::MIB > domain::limits::MAX_RAW_EMAIL_BYTES);
+    let scan: u128 = value("MaxScanTime").ok_or("MaxScanTime")?.parse()?;
+    assert!(scan < domain::limits::ANTIVIRUS_DEADLINE.as_millis(), "l'analyse finit avant l'attente de app");
+    Ok(())
+}

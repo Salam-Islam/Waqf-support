@@ -1,10 +1,12 @@
 //! P2-T4c2 : un avis de non-remise ne compte que s'il cite exactement un Message-ID de la forme des nôtres et nomme
 //! l'adresse de la réponse. Données inventées, domaines `example.*`.
 
-use domain::bounce::{BounceOutcome, CitedReply, EnhancedStatus, bounce_thread, cited_reply, outcome_for};
+use domain::bounce::{
+    BounceOutcome, CitedAck, CitedReply, EnhancedStatus, bounce_thread, cited_ack, cited_reply, outcome_for,
+};
 use domain::parsed::DsnReport;
 use domain::threading::{ConversationState, SenderCheck, ThreadDecision};
-use domain::{ConversationId, MessageId};
+use domain::{AckId, ConversationId, MessageId};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -25,6 +27,23 @@ fn ac_p2_t4_bounce_reads_our_message_id_exactly() -> TestResult {
         assert_eq!(cited_reply(&citing(Some(other))), None, "{other}");
     }
     assert_eq!(cited_reply(&citing(None)), None);
+    Ok(())
+}
+
+/// Le Message-ID d'un accusé (`ack-<ligne>`) ne se confond pas avec celui d'une réponse, ni l'inverse.
+#[test]
+fn ac_p1_t16_ack_bounce_reads_our_message_id_exactly() -> TestResult {
+    let ours = format!("ack-{MESSAGE}@reply.example.org");
+    let want = CitedAck { ack: AckId::parse(MESSAGE)?, domain: "reply.example.org".into() };
+    assert_eq!(cited_ack(&citing(Some(&ours))), Some(want));
+    assert_eq!(cited_reply(&citing(Some(&ours))), None);
+    let upper = format!("ack-{}@reply.example.org", MESSAGE.to_uppercase());
+    let reply = format!("{MESSAGE}@reply.example.org");
+    let twice = format!("ack-{ours}");
+    for other in ["", "ack-", &format!("ack-{MESSAGE}"), "ack-0189dead@reply.example.org", &upper, &reply, &twice] {
+        assert_eq!(cited_ack(&citing(Some(other))), None, "{other}");
+    }
+    assert_eq!(cited_ack(&citing(None)), None);
     Ok(())
 }
 

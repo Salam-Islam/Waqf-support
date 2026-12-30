@@ -350,6 +350,8 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
     // demande.
     let language = r.email.language.as_ref();
     let unproven = attached_unverified(&r.thread, &r.email.auth, r.email.from.domain().as_deref());
+    // Un accusé perdu ne demande aucun geste : la demande garde sa place dans la file, et l'avis ne la retient pas (P1-T16c).
+    let ack_notice = matches!(r.thread, ThreadDecision::AckBounce { .. });
     let (conversation, mismatch) = match r.thread {
         ThreadDecision::Attach { conversation, sender, .. } => {
             let id = conversation.to_string();
@@ -383,6 +385,11 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
             bounce::record(&mut tx, &conversation.to_string(), message, outcome, caps.status, r.now).await?;
             (conversation, true)
         }
+        // L'accusé n'est pas revenu à son contact : l'avis entre dans la demande, qui ne change pas d'état (P1-T16c).
+        ThreadDecision::AckBounce { conversation, ack, outcome } => {
+            bounce::record_ack(&mut tx, &conversation.to_string(), ack, outcome, r.now).await?;
+            (conversation, true)
+        }
         ThreadDecision::NewLinked { previous, sender } => {
             (open(&mut tx, &r, &contact, Some(previous), caps).await?, sender == SenderCheck::Mismatch)
         }
@@ -390,7 +397,12 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
         ThreadDecision::New => (open(&mut tx, &r, &contact, None, caps).await?, claimed_sender(r.email).is_none()),
     };
     let id = conversation.to_string();
-    sqlx::query("UPDATE conversations SET updated_at = now() WHERE id = $1::uuid").bind(&id).execute(&mut *tx).await?;
+    if !ack_notice {
+        sqlx::query("UPDATE conversations SET updated_at = now() WHERE id = $1::uuid")
+            .bind(&id)
+            .execute(&mut *tx)
+            .await?;
+    }
     // Texte nouveau (P1-T6a) : gardé seulement s'il diffère du corps complet.
     let body = r.email.text.as_deref().unwrap_or_default();
     let message: String = sqlx::query_scalar(
@@ -433,7 +445,7 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
     .bind(auth_json(&r.email.auth).to_string())
     .bind(r.email.suspicion.iter().map(|s| suspicion_name(*s)).collect::<Vec<_>>())
     .bind(mismatch)
-    .bind(category_name(r.category))
+    .bind(if ack_notice { "ack_bounce" } else { category_name(r.category) })
     .bind(r.pending.folder == MailFolder::Junk)
     .bind(r.now.as_unix_micros())
     .bind(unproven)

@@ -294,6 +294,16 @@ pub const RENDER_ANSWER_MAX_BYTES: usize = 24 * MIB;
 pub const RENDER_THUMBNAIL_WIDTH: u32 = 320;
 pub const RENDER_THUMBNAIL_HEIGHT: u32 = 240;
 pub const RENDER_THUMBNAIL_MAX_BYTES: usize = 256 * KIB;
+/// Antivirus (P1-T7c2) : fichiers analysés par passage, pause entre deux passages, essais avant de renoncer à un fichier,
+/// attente d'une réponse (le `MaxScanTime` de `clamd.conf`, 120 s, plus une marge), morceau envoyé, réponse lue au plus.
+pub const ANTIVIRUS_BATCH_MAX: u16 = 20;
+pub const ANTIVIRUS_JOB_INTERVAL: Duration = Duration::from_secs(30);
+pub const ANTIVIRUS_MAX_ATTEMPTS: i16 = 3;
+pub const ANTIVIRUS_DEADLINE: Duration = Duration::from_secs(150);
+pub const ANTIVIRUS_CHUNK_BYTES: usize = 64 * KIB;
+pub const ANTIVIRUS_REPLY_MAX_BYTES: usize = 4 * KIB;
+/// Au-delà de cet âge des signatures, plus aucun fichier n'est dit sain : leur mise à jour est en panne.
+pub const ANTIVIRUS_SIGNATURES_MAX_AGE: Duration = Duration::from_hours(7 * 24);
 pub const WIDGET_MAX_ATTACHMENTS: usize = 3;
 pub const WIDGET_MAX_ATTACHMENTS_BYTES: usize = 10 * MIB;
 pub const WIDGET_MAX_MESSAGE_CHARS: usize = 5000;

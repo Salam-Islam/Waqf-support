@@ -407,7 +407,8 @@ impl PgRepo {
                                WHERE m.conversation_id = conversations.id AND m.kind = 'inbound'
                                  AND m.created_at > conversations.status_since
                                  AND e.category IS DISTINCT FROM 'auto_reply_header'
-                                 AND e.category IS DISTINCT FROM 'read_receipt' AND e.category IS DISTINCT FROM 'loop')
+                                 AND e.category IS DISTINCT FROM 'read_receipt' AND e.category IS DISTINCT FROM 'loop'
+                                 AND e.category IS DISTINCT FROM 'ack_bounce')
                AND ($3::bigint IS NULL OR (status_since, id) > ('epoch'::timestamptz + $3 * interval '1 microsecond', $4::uuid))
              ORDER BY status_since, id LIMIT $5",
         )
@@ -437,7 +438,8 @@ impl PgRepo {
                                WHERE m.conversation_id = conversations.id AND m.kind = 'inbound'
                                  AND m.created_at > conversations.status_since
                                  AND e.category IS DISTINCT FROM 'auto_reply_header'
-                                 AND e.category IS DISTINCT FROM 'read_receipt' AND e.category IS DISTINCT FROM 'loop')",
+                                 AND e.category IS DISTINCT FROM 'read_receipt' AND e.category IS DISTINCT FROM 'loop'
+                                 AND e.category IS DISTINCT FROM 'ack_bounce')",
         )
         .bind(status)
         .bind(cutoff.as_unix_micros())
@@ -505,7 +507,8 @@ async fn unread_since(tx: &mut PgConnection, id: &str, reply: Option<&MessageId>
                         WHERE c.id = $1::uuid AND m.kind = 'inbound'
                           AND CASE WHEN $2::uuid IS NULL THEN m.created_at > c.status_since ELSE m.id > $2::uuid END
                           AND e.category IS DISTINCT FROM 'auto_reply_header'
-                          AND e.category IS DISTINCT FROM 'read_receipt' AND e.category IS DISTINCT FROM 'loop')",
+                          AND e.category IS DISTINCT FROM 'read_receipt' AND e.category IS DISTINCT FROM 'loop'
+                                 AND e.category IS DISTINCT FROM 'ack_bounce')",
     )
     .bind(id)
     .bind(reply.map(ToString::to_string))
