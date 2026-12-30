@@ -1,13 +1,15 @@
 //! Rôles et droits (SPEC §0, ADR 0020) : la liste fermée des 24 droits, les huit droits en plus d'un agent, et
 //! les règles « qui peut changer quoi » (G8, G10). Pur : aucun accès à la base, aucune horloge.
 //!
-//! Un droit n'est jamais stocké : il se calcule ici, à partir du rôle et des droits en plus actifs.
+//! Un droit n'est jamais stocké : il se calcule ici, à partir du rôle, du tableau réglé par le propriétaire
+//! (`role_rights`, P2-T39) et des droits en plus actifs.
 
 use std::time::Duration;
 
 use crate::ids::AgentId;
 use crate::limits::{GRANT_MAX_DAYS, GRANT_MIN_DAYS};
 use crate::role::Role;
+use crate::role_rights::RoleRights;
 use crate::timestamp::Timestamp;
 
 /// Les 24 droits de SPEC §0. Le numéro `Dn` est donné par [`Right::number`].
@@ -91,13 +93,12 @@ impl Right {
         !matches!(self.number(), 1 | 2 | 4..=10 | 13..=15 | 17 | 18 | 23 | 24)
     }
 
-    /// Le plus faible rôle qui a ce droit d'office (colonnes de SPEC §0).
+    /// Le plus faible rôle qui a toujours ce droit, quel que soit le tableau des droits (colonnes de SPEC §0).
     fn least_rank(self) -> Rank {
         match self.number() {
             1 | 7 | 15 => Rank::Viewer,
             2 | 4 | 8 | 9 => Rank::Agent,
-            3 | 5 | 6 | 10..=14 | 16..=18 | 22..=24 => Rank::Admin,
-            // D19 à D21, et par prudence tout droit oublié ci-dessus : propriétaire seulement.
+            // Droits réglables (`role_rights`), D19 à D21, et par prudence tout droit oublié ci-dessus : propriétaire.
             _ => Rank::Owner,
         }
     }
@@ -244,11 +245,12 @@ pub enum GrantError {
 pub struct Access {
     rank: Rank,
     extras: Extras,
+    table: RoleRights,
 }
 
 impl Access {
-    /// Refuse un droit en plus sur un autre rôle qu'agent, et D11 sans D10 ou D14 sans D13.
-    pub fn new(role: Role, extras: Extras) -> Result<Access, GrantError> {
+    /// `table` : le tableau des droits en vigueur, jamais supposé (`store::role_rights::in_force`). Refuse un droit en plus sur un autre rôle qu'agent, et D11 sans D10 ou D14 sans D13.
+    pub fn new(role: Role, extras: Extras, table: RoleRights) -> Result<Access, GrantError> {
         let rank = match role {
             Role::Viewer => Rank::Viewer,
             Role::Agent | Role::KbEditor => Rank::Agent,
@@ -262,12 +264,35 @@ impl Access {
             return Err(GrantError::Requires(needed));
         }
         let extras = if role == Role::KbEditor { Extras::of_kb_editor() } else { extras };
-        Ok(Access { rank, extras })
+        Ok(Access { rank, extras, table })
     }
 
     #[must_use]
     pub fn allows(&self, right: Right) -> bool {
-        self.rank >= right.least_rank() || Extra::giving(right).is_some_and(|extra| self.extras.contains(extra))
+        self.by_role(right) || Extra::giving(right).is_some_and(|extra| self.extras.contains(extra))
+    }
+
+    /// Le droit vient du rôle, sans compter les droits en plus.
+    fn by_role(&self, right: Right) -> bool {
+        self.rank >= right.least_rank()
+            || match self.rank {
+                Rank::Viewer | Rank::Owner => false,
+                Rank::Agent => self.table.agent_has(right),
+                Rank::Admin => self.table.admin_has(right),
+            }
+    }
+
+    /// Administrateur ou propriétaire, même si le tableau lui a retiré des droits ; jamais un agent, même s'il gère l'équipe.
+    #[must_use]
+    pub fn administers(&self) -> bool {
+        self.rank >= Rank::Admin
+    }
+
+    /// « On ne donne que ce qu'on a » (F-RBAC-4) : seulement ce que le rôle donne, car un droit en plus ne se donne pas
+    /// en cascade.
+    #[must_use]
+    pub fn may_give(&self, extra: Extra) -> bool {
+        self.by_role(Right::ManageTeam) && self.by_role(extra.right())
     }
 }
 
@@ -359,24 +384,25 @@ pub enum ManageError {
     NotAllowed,
 }
 
-/// Rôles qu'une personne gère : l'administrateur, les agents et observateurs ; le propriétaire, aussi les administrateurs.
-/// Un propriétaire n'est jamais géré dans l'application (commande du serveur, G9).
-fn manages(actor: Role, role: Role) -> bool {
-    match actor {
-        Role::Admin => matches!(role, Role::Viewer | Role::Agent | Role::KbEditor),
-        Role::Owner => matches!(role, Role::Viewer | Role::Agent | Role::KbEditor | Role::Admin),
-        Role::Agent | Role::KbEditor | Role::Viewer => false,
-    }
+/// Rôles qu'une personne gère si le tableau lui donne D16 : l'agent et l'administrateur, les agents et observateurs ; le
+/// propriétaire, aussi les administrateurs. Un propriétaire n'est jamais géré dans l'application (commande du serveur, G9).
+fn manages(actor: Access, role: Role) -> bool {
+    actor.by_role(Right::ManageTeam)
+        && match role {
+            Role::Viewer | Role::Agent | Role::KbEditor => true,
+            Role::Admin => actor.rank == Rank::Owner,
+            Role::Owner => false,
+        }
 }
 
 /// Un rôle qu'on peut donner : `kb_editor` ne s'attribue plus, `owner` seulement par le serveur.
-fn assignable(actor: Role, role: Role) -> bool {
+fn assignable(actor: Access, role: Role) -> bool {
     role != Role::KbEditor && manages(actor, role)
 }
 
-/// « On ne donne que ce qu'on a » (G8, G10) : personne ne touche à son propre compte, un administrateur ne touche ni aux
-/// administrateurs ni aux propriétaires, et aucun propriétaire n'est nommé ici.
-pub fn may_change(actor_id: AgentId, actor: Role, change: &TeamChange) -> Result<(), ManageError> {
+/// « On ne donne que ce qu'on a » (G8, G10) : personne ne touche à son propre compte, seul un propriétaire touche aux
+/// administrateurs, et aucun propriétaire n'est nommé ici.
+pub fn may_change(actor_id: AgentId, actor: Access, change: &TeamChange) -> Result<(), ManageError> {
     let target = match change {
         TeamChange::Invite { .. } => None,
         TeamChange::SetRole { target, .. }

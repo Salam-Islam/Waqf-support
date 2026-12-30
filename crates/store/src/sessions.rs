@@ -7,6 +7,7 @@ use std::fmt;
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditTarget, IpHash};
 use domain::authz::{AccountState, Principal};
 use domain::rights::Grant;
+use domain::role_rights::RoleRights;
 use domain::{AgentId, ContactId, Role, Timestamp, TimestampError, limits};
 use sha2::{Digest, Sha256};
 use sqlx::{Acquire, PgConnection, Postgres, Transaction};
@@ -15,6 +16,7 @@ use crate::audit::{self, AuditStoreError};
 use crate::bot_exchange::{ExportOf, FileDigest};
 use crate::bot_review::ContentDigest;
 use crate::passkeys;
+use crate::role_rights;
 
 /// Empreinte SHA-256 du jeton de session : on ne peut la construire qu'en hachant un jeton.
 #[derive(PartialEq, Eq)]
@@ -57,6 +59,8 @@ pub struct SessionAgent {
     pub reauthenticated: bool,
     /// Droits en plus de l'agent (P5-T14c1), échus ou non, lus par la même requête : `domain::rights` décide.
     pub grants: Vec<Grant>,
+    /// Tableau des droits en vigueur au même instant (P2-T39).
+    pub table: RoleRights,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -247,7 +251,9 @@ pub async fn find_for(
     now: Timestamp,
     activity: Activity,
 ) -> Result<Option<SessionAgent>, SessionError> {
-    type Row = (String, String, bool, i64, String, bool, Vec<String>, Vec<Option<i64>>);
+    type Rights = Option<Vec<String>>;
+    type Row = (String, String, bool, i64, String, bool, Vec<String>, Vec<Option<i64>>, Rights, Rights);
+    // Le tableau des droits en vigueur (`role_rights`, P2-T39) vient avec la session : une requête de moins par écran.
     let row: Option<Row> = sqlx::query_as(
         "SELECT a.id::text, a.role::text, a.disabled_at IS NOT NULL,
                 (extract(epoch FROM s.last_seen_at) * 1000000)::bigint, s.kind,
@@ -255,8 +261,12 @@ pub async fn find_for(
                      AND s.reauth_at <= to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond', false),
                 ARRAY(SELECT g.grant_name::text FROM agent_grants g WHERE g.agent_id = a.id ORDER BY g.grant_name),
                 ARRAY(SELECT (extract(epoch FROM g.ends_at) * 1000000)::bigint FROM agent_grants g
-                      WHERE g.agent_id = a.id ORDER BY g.grant_name)
+                      WHERE g.agent_id = a.id ORDER BY g.grant_name),
+                CASE WHEN r.next_at <= n.at THEN r.next_agent_rights ELSE r.agent_rights END,
+                CASE WHEN r.next_at <= n.at THEN r.next_admin_rights ELSE r.admin_rights END
          FROM sessions s JOIN agents a ON a.id = s.agent_id
+              CROSS JOIN (SELECT to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond' AS at) n
+              LEFT JOIN role_rights r ON true
          WHERE s.id_hash = $1 AND session_usable(s, to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond')",
     )
     .bind(hash.0.as_slice())
@@ -264,7 +274,11 @@ pub async fn find_for(
     .bind(reauth_since(now)?)
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((agent, role, disabled, last_seen, kind, reauthenticated, names, ends)) = row else { return Ok(None) };
+    let Some((agent, role, disabled, last_seen, kind, reauthenticated, names, ends, agents, admins)) = row else {
+        return Ok(None);
+    };
+    let (agents, admins) = agents.zip(admins).ok_or(SessionError::Corrupt)?;
+    let table = role_rights::table(&agents, &admins).map_err(|_| SessionError::Corrupt)?;
     if names.len() != ends.len() {
         return Err(SessionError::Corrupt);
     }
@@ -294,7 +308,7 @@ pub async fn find_for(
             .execute(conn)
             .await?;
     }
-    Ok(Some(SessionAgent { agent, role, state, kind, reauthenticated, grants }))
+    Ok(Some(SessionAgent { agent, role, state, kind, reauthenticated, grants, table }))
 }
 
 /// Début de la fenêtre de ré-authentification : une signature plus ancienne (ou égale) ne vaut plus.

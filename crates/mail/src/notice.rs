@@ -148,6 +148,10 @@ fn french(notice: Notice) -> Lines {
             "Protections du bot modifiées",
             "Les protections de la mise en ligne du bot ont été modifiées : accord d'une deuxième personne ou délai de sécurité. Si ce délai est utilisé, un assouplissement attend aussi : d'ici là, un administrateur peut l'annuler dans les réglages.",
         ),
+        Notice::RoleRightsChanged => same(
+            "Droits des rôles modifiés",
+            "Un propriétaire a modifié ce que les agents ou les administrateurs peuvent faire dans l'outil. Si vous ne vous y attendiez pas, parlez-en tout de suite à un propriétaire. Le détail est dans le journal et dans les réglages.",
+        ),
         Notice::Mentioned => {
             same("Mention dans la demande {n}", "Un collègue vous a nommé dans une note interne de la demande {n}.")
         }
@@ -227,6 +231,10 @@ fn arabic(notice: Notice) -> Lines {
         Notice::BotRulesChanged => same(
             "تعديل إجراءات حماية الروبوت",
             "عُدّلت إجراءات حماية نشر الروبوت: موافقة شخص ثانٍ أو مهلة الأمان. إذا كانت هذه المهلة مستعملة، فلا يسري أي تخفيف إلا بعدها، ويمكن لأي مسؤول إلغاؤه قبل ذلك من الإعدادات.",
+        ),
+        Notice::RoleRightsChanged => same(
+            "تعديل صلاحيات الأدوار",
+            "عدّل أحد المالكين ما يستطيع موظفو الدعم أو المسؤولون فعله في الأداة. إن لم تكن تتوقع ذلك، فأخبر أحد المالكين فورًا. التفاصيل في السجل وفي الإعدادات.",
         ),
         Notice::Mentioned => same("إشارة إليك في الطلب {n}", "أشار إليك أحد الزملاء في ملاحظة داخلية على الطلب {n}."),
         Notice::Assigned => same("طلب مُسند إليك: {n}", "أُسند إليك الطلب {n}."),
@@ -326,6 +334,10 @@ fn english(notice: Notice) -> Lines {
         Notice::BotRulesChanged => same(
             "Bot protections changed",
             "The protections for publishing the bot were changed: approval by a second person, or the security delay. If this delay is in use, loosening waits too: until then, an administrator can cancel it in the settings.",
+        ),
+        Notice::RoleRightsChanged => same(
+            "Role permissions changed",
+            "An owner changed what agents or administrators can do in the tool. If you were not expecting this, tell an owner right away. The details are in the audit log and in the settings.",
         ),
         Notice::Mentioned => {
             same("Mentioned in request {n}", "A teammate mentioned you in an internal note on request {n}.")

@@ -110,14 +110,15 @@ SET CONSTRAINTS ALL IMMEDIATE";
 const FIND_ROWS: &str = "DO $$ DECLARE r record; found boolean; BEGIN
   PERFORM set_config('waqf.import_not_empty', '', true);
   FOR r IN SELECT c.relname FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r'
-              AND c.relname NOT IN ('_sqlx_migrations', 'audit_anchors', 'team_settings', 'service_settings', 'bot_live') ORDER BY 1 LOOP
+              AND c.relname NOT IN ('_sqlx_migrations', 'audit_anchors', 'team_settings', 'service_settings', 'role_rights', 'bot_live') ORDER BY 1 LOOP
     EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I)', r.relname) INTO found;
     IF found THEN PERFORM set_config('waqf.import_not_empty', r.relname, true); EXIT; END IF;
   END LOOP;
 END $$";
 
 /// Les réglages posés par les migrations laissent la place à ceux de l'export.
-const DROP_SEEDS: &str = "DELETE FROM team_settings; DELETE FROM service_settings; DELETE FROM bot_live";
+const DROP_SEEDS: &str =
+    "DELETE FROM team_settings; DELETE FROM service_settings; DELETE FROM role_rights; DELETE FROM bot_live";
 
 /// Les compteurs repartent après la dernière ligne importée (`setval` ignore une table vide).
 const COUNTERS: &str = "SELECT setval('public.conversation_number_seq', (SELECT max(number) FROM conversations));

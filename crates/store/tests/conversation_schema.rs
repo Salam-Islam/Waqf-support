@@ -161,7 +161,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 87] = [
+    let more_objects: [(&str, &str, &str); 88] = [
         // Centre d'aide (P4-T1b, 0096) : rien ne se supprime, une version publiée s'ajoute et ne se modifie jamais.
         ("app_rw", "kb_collections", "INSERT SELECT"),
         ("app_rw", "bulletins", "INSERT SELECT"),
@@ -220,6 +220,8 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "team_settings", "SELECT"),
         // Réglages changés depuis l'application (P2-T8a, 0110) : une ligne unique, lue ; tout s'y modifie sauf sa clé.
         ("app_rw", "service_settings", "SELECT"),
+        // Tableau des droits (P2-T39, 0186) : une ligne unique, lue ; tout s'y modifie sauf sa clé.
+        ("app_rw", "role_rights", "SELECT"),
         // Règles de répartition (P1-T13e, 0123 ; P1-T13f, 0125) : une règle s'ajoute et se coupe, jamais supprimée ; ses parts
         // sont remplacées à chaque enregistrement.
         ("app_rw", "routing_rules", "INSERT SELECT"),
@@ -311,7 +313,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         first_responded_at previous_conversation_id merged_into bulletin_id version updated_at";
     // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
-    let columns: [(&str, &str, &str, String); 60] = [
+    let columns: [(&str, &str, &str, String); 61] = [
         // Un jeton de suivi (P3-T1c, 0104) ne se modifie que pour être révoqué.
         ("app_rw", "tracking_tokens", "UPDATE", "revoked_at".to_string()),
         // Titres et ordre d'une collection (P4-T1c, 0099) : son adresse est fixe.
@@ -341,6 +343,13 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
             "format revision next_id next_flow base_version plan updated_by updated_at".to_string(),
         ),
         ("app_rw", "bot_draft_ops", "UPDATE", "previous".to_string()),
+        (
+            "app_rw",
+            "role_rights",
+            "UPDATE",
+            "version agent_rights admin_rights wait_hours next_agent_rights next_admin_rights next_wait_hours next_at"
+                .to_string(),
+        ),
         ("app_rw", "bot_layout", "UPDATE", "x y".to_string()),
         ("app_rw", "bot_approvals", "UPDATE", "content_digest approved_at".to_string()),
         // Le déclencheur de 0140 n'admet que le caviardage d'une version qui n'est plus désignée.

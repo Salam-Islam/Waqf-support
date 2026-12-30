@@ -1,6 +1,6 @@
 //! Changements de l'équipe (P5-T14d1, SPEC §0, F-RBAC-4 et 5) : changer un rôle, donner ou retirer des droits en plus,
 //! désactiver ou réactiver un compte. Chaque geste exige `CanManageTeam` (D16) ; l'auteur et la cible sont relus sous
-//! verrou dans la transaction (rôle de l'auteur égal à celui de sa session, sinon `Stale`), puis `rights::may_change`
+//! verrou dans la transaction (rôle de l'auteur égal à celui de sa session et équipe toujours à lui, sinon `Stale`), puis `rights::may_change`
 //! décide (G8 : jamais son propre compte ; G10 : un administrateur ne touche ni aux administrateurs ni aux
 //! propriétaires ; aucun propriétaire n'est nommé ni touché ici, G9). Un changement de rôle et une désactivation
 //! retirent les droits en plus ; retirer un droit retire ceux qui en dépendent. Chaque changement est écrit au journal
@@ -9,13 +9,14 @@
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget, AuditValue};
 use domain::authz::CanManageTeam;
-use domain::rights::{self, Access, Extra, Extras, Grant, GrantError, GrantLength, ManageError, TeamChange};
+use domain::rights::{self, Access, Extra, Extras, Grant, GrantError, GrantLength, ManageError, Right, TeamChange};
 use domain::{AgentId, EmailAddress, Role, Timestamp};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
 use crate::agents::{self, stored_grant};
 use crate::audit;
 use crate::invitations::{self, ACCEPT_LOCK, InvitationError, TokenHash, role_entry};
+use crate::role_rights;
 
 #[derive(Debug, thiserror::Error)]
 pub enum TeamError {
@@ -76,8 +77,8 @@ async fn invite_in(
     role: Role,
     now: Timestamp,
 ) -> Result<(), TeamError> {
-    lock(tx, cap, cap.agent()).await?;
-    rights::may_change(cap.agent(), cap.role(), &TeamChange::Invite { role })?;
+    let author = lock(tx, cap, cap.agent(), now).await?.author;
+    rights::may_change(cap.agent(), author, &TeamChange::Invite { role })?;
     // Même verrou que l'acceptation : aucun compte ne naît de cette adresse entre le contrôle et la validation.
     sqlx::query("SET LOCAL lock_timeout = '2s'").execute(&mut **tx).await?;
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(ACCEPT_LOCK).execute(&mut **tx).await?;
@@ -134,7 +135,7 @@ impl OpenInvitation {
 fn invitable(cap: &CanManageTeam) -> Vec<&'static str> {
     Role::ALL
         .into_iter()
-        .filter(|role| rights::may_change(cap.agent(), cap.role(), &TeamChange::Invite { role: *role }).is_ok())
+        .filter(|role| rights::may_change(cap.agent(), cap.access(), &TeamChange::Invite { role: *role }).is_ok())
         .map(|role| role.as_str())
         .collect()
 }
@@ -193,7 +194,7 @@ async fn revoke_invitation_in(
     email: &EmailAddress,
     now: Timestamp,
 ) -> Result<(), TeamError> {
-    lock(tx, cap, cap.agent()).await?;
+    lock(tx, cap, cap.agent(), now).await?;
     sqlx::query("SET LOCAL lock_timeout = '2s'").execute(&mut **tx).await?;
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(ACCEPT_LOCK).execute(&mut **tx).await?;
     let gone: Vec<(String, Option<String>)> = sqlx::query_as(
@@ -243,8 +244,8 @@ async fn set_role_in(
     to: Role,
     now: Timestamp,
 ) -> Result<(), TeamError> {
-    let (from, disabled) = lock(tx, cap, target).await?;
-    rights::may_change(cap.agent(), cap.role(), &TeamChange::SetRole { target, from, to })?;
+    let Locked { author, role: from, disabled } = lock(tx, cap, target, now).await?;
+    rights::may_change(cap.agent(), author, &TeamChange::SetRole { target, from, to })?;
     // Un compte désactivé garde son rôle : le changer en cachette le rendrait autre à sa réactivation.
     if disabled {
         return Err(TeamError::Disabled);
@@ -285,8 +286,8 @@ async fn grant_in(
     wanted: &[(Extra, GrantLength)],
     now: Timestamp,
 ) -> Result<(), TeamError> {
-    let (role, disabled) = lock(tx, cap, target).await?;
-    rights::may_change(cap.agent(), cap.role(), &TeamChange::SetExtras { target, role })?;
+    let Locked { author, role, disabled } = lock(tx, cap, target, now).await?;
+    rights::may_change(cap.agent(), author, &TeamChange::SetExtras { target, role })?;
     if disabled {
         return Err(TeamError::Disabled);
     }
@@ -296,9 +297,12 @@ async fn grant_in(
             new.push(Grant::new(extra, now, *length)?);
         }
     }
+    if new.iter().any(|grant| !author.may_give(grant.extra())) {
+        return Err(TeamError::Refused(ManageError::NotAllowed));
+    }
     let held = held(tx, target).await?;
     let all: Vec<Extra> = rights::active_extras(&held, now).iter().chain(new.iter().map(Grant::extra)).collect();
-    Access::new(role, Extras::from_list(&all))?;
+    Access::new(role, Extras::from_list(&all), role_rights::held(tx, now).await.map_err(|_| TeamError::Corrupt)?)?;
     if new.is_empty() {
         return Ok(());
     }
@@ -369,8 +373,8 @@ async fn revoke_in(
     remove: &[Extra],
     now: Timestamp,
 ) -> Result<(), TeamError> {
-    let (role, _) = lock(tx, cap, target).await?;
-    rights::may_change(cap.agent(), cap.role(), &TeamChange::SetExtras { target, role })?;
+    let Locked { author, role, .. } = lock(tx, cap, target, now).await?;
+    rights::may_change(cap.agent(), author, &TeamChange::SetExtras { target, role })?;
     let gone: Vec<Extra> = Extra::ALL
         .into_iter()
         .filter(|e| remove.contains(e) || e.requires().is_some_and(|needed| remove.contains(&needed)))
@@ -403,8 +407,8 @@ async fn set_disabled_in(
     disabled: bool,
     now: Timestamp,
 ) -> Result<(), TeamError> {
-    let (role, was) = lock(tx, cap, target).await?;
-    rights::may_change(cap.agent(), cap.role(), &TeamChange::Account { target, role })?;
+    let Locked { author, role, disabled: was } = lock(tx, cap, target, now).await?;
+    rights::may_change(cap.agent(), author, &TeamChange::Account { target, role })?;
     if was == disabled {
         return Ok(());
     }
@@ -473,8 +477,8 @@ async fn close_sessions_in(
     target: AgentId,
     now: Timestamp,
 ) -> Result<(), TeamError> {
-    let (role, _) = lock(tx, cap, target).await?;
-    rights::may_change(cap.agent(), cap.role(), &TeamChange::Account { target, role })?;
+    let Locked { author, role, .. } = lock(tx, cap, target, now).await?;
+    rights::may_change(cap.agent(), author, &TeamChange::Account { target, role })?;
     let usable: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM sessions s WHERE s.agent_id = $1::uuid
            AND session_usable(s, to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond'))",
@@ -504,20 +508,33 @@ async fn finish(tx: Transaction<'_, Postgres>, done: Result<(), TeamError>) -> R
 /// Prend le compte de l'auteur et celui de `target` avant tout autre verrou du geste (sa ré-authentification comprise),
 /// dans l'ordre des identifiants : deux personnes qui agissent l'une sur l'autre se suivent, et la seconde est refusée
 /// (`Stale`) si la première a changé ses droits. Un compte visé absent se dit au geste lui-même.
-pub async fn hold(tx: &mut Transaction<'_, Postgres>, cap: &CanManageTeam, target: AgentId) -> Result<(), TeamError> {
-    match lock(tx, cap, target).await {
+pub async fn hold(
+    tx: &mut Transaction<'_, Postgres>,
+    cap: &CanManageTeam,
+    target: AgentId,
+    now: Timestamp,
+) -> Result<(), TeamError> {
+    match lock(tx, cap, target, now).await {
         Ok(_) | Err(TeamError::NotFound) => Ok(()),
         Err(error) => Err(error),
     }
 }
 
-/// Verrouille l'auteur et la cible (dans l'ordre des identifiants, comme `owners::remove`) ; rend le rôle de la cible
-/// et si elle est désactivée. L'auteur doit être actif avec le rôle de sa session.
+/// L'auteur, avec les droits que son rôle donne à cet instant, et la cible.
+struct Locked {
+    author: Access,
+    role: Role,
+    disabled: bool,
+}
+
+/// Verrouille l'auteur et la cible (dans l'ordre des identifiants, comme `owners::remove`). L'auteur doit être actif, avec
+/// le rôle de sa session, et gérer encore l'équipe (D16) selon le tableau des droits relu ici.
 async fn lock(
     tx: &mut Transaction<'_, Postgres>,
     cap: &CanManageTeam,
     target: AgentId,
-) -> Result<(Role, bool), TeamError> {
+    now: Timestamp,
+) -> Result<Locked, TeamError> {
     let ids = vec![cap.agent().to_string(), target.to_string()];
     let rows: Vec<(String, String, bool)> = sqlx::query_as(
         "SELECT id::text, role::text, disabled_at IS NOT NULL FROM agents WHERE id = ANY($1::uuid[]) ORDER BY id
@@ -531,8 +548,14 @@ async fn lock(
         Some((_, role, false)) if Role::parse(role) == Some(cap.role()) => {}
         _ => return Err(TeamError::Stale),
     }
+    let table = role_rights::held(tx, now).await.map_err(|_| TeamError::Corrupt)?;
+    // Ses droits en plus n'y comptent pas : aucun ne donne D16, et ils ne se donnent pas en cascade (F-RBAC-4).
+    let author = Access::new(cap.role(), Extras::EMPTY, table)?;
+    if !author.allows(Right::ManageTeam) {
+        return Err(TeamError::Stale);
+    }
     let (_, role, disabled) = find(target).ok_or(TeamError::NotFound)?;
-    Ok((Role::parse(role).ok_or(TeamError::Corrupt)?, *disabled))
+    Ok(Locked { author, role: Role::parse(role).ok_or(TeamError::Corrupt)?, disabled: *disabled })
 }
 
 /// Droits en plus enregistrés pour cet agent, échus compris.

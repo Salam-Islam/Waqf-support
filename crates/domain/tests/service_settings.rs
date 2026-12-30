@@ -8,6 +8,7 @@ use domain::pause::Pauses;
 use domain::reply::CancelWindow;
 use domain::retention::{RetentionMode, RetentionPolicy};
 use domain::rights::Extras;
+use domain::role_rights::RoleRights;
 use domain::service_settings::{Everyday, Field, Kept, Lasting, Reminders, ServiceSettings, SessionRule, SettingError};
 use domain::sla::{AutoClose, AutoDelays, SlaPolicy, SlaTargets};
 use domain::{AgentId, Role, Timestamp};
@@ -147,7 +148,7 @@ fn ac_p2_t8a_defaults_delete_nothing() {
 fn ac_p2_t8a_who_changes_settings() -> R {
     let agent = AgentId::parse("00000000-0000-0000-0000-000000000001")?;
     for role in Role::ALL {
-        let p = Principal::new(agent, role, Extras::EMPTY, AccountState::Active)?;
+        let p = Principal::new(agent, role, (Extras::EMPTY, RoleRights::STARTING), AccountState::Active)?;
         let (day, lasting) = (can_change_settings(&p), can_change_sensitive_settings(&p));
         assert_eq!(day.is_ok(), matches!(role, Role::Admin | Role::Owner), "{role:?}");
         assert_eq!(lasting.is_ok(), role == Role::Owner, "{role:?}");

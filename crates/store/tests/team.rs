@@ -543,12 +543,12 @@ async fn ac_p2_t21b_team_gesture_holds_both_accounts() -> R {
     seed(&pool).await?;
     let free = "SELECT id::text FROM agents WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE SKIP LOCKED";
     let mut tx = pool.begin().await?;
-    team::hold(&mut tx, &manager(ADMIN, Role::Admin)?, id(AGENT)?).await?;
+    team::hold(&mut tx, &manager(ADMIN, Role::Admin)?, id(AGENT)?, now()?).await?;
     let left: Vec<String> = sqlx::query_scalar(free).bind(vec![AGENT, ADMIN, ADMIN2]).fetch_all(&pool).await?;
     assert_eq!(left, [ADMIN2]);
-    team::hold(&mut tx, &manager(ADMIN, Role::Admin)?, id(OWNER2)?).await?;
+    team::hold(&mut tx, &manager(ADMIN, Role::Admin)?, id(OWNER2)?, now()?).await?;
     tx.rollback().await?;
     let mut tx = pool.begin().await?;
-    assert!(is(team::hold(&mut tx, &manager(ADMIN, Role::Owner)?, id(AGENT)?).await, &TeamError::Stale));
+    assert!(is(team::hold(&mut tx, &manager(ADMIN, Role::Owner)?, id(AGENT)?, now()?).await, &TeamError::Stale));
     Ok(())
 }
