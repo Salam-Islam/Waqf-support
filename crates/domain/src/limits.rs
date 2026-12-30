@@ -816,7 +816,7 @@ pub const RESPONSE_EMAIL_LINKS_MAX: usize = 3;
 pub const RESPONSE_MARKS_MAX: usize = 4;
 /// Bibliothèque de réponses : chiffres à la suite (séparateurs retirés) admis ; un de plus ressemble à un numéro.
 pub const RESPONSE_DIGITS_MAX: usize = 6;
-/// Bibliothèque de réponses : entrées de la liste des liens autorisés (configuration du serveur), au plus.
+/// Bibliothèque de réponses : entrées de la liste des liens autorisés, au plus.
 pub const RESPONSE_ALLOWED_LINKS_MAX: usize = 50;
 /// Formulaire des liens permis (P2-T37c) : autant que l'adresse de la page de confirmation peut en porter.
 pub const LINKS_FORM_MAX_BYTES: usize = 64 * KIB;

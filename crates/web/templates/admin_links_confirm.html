@@ -37,7 +37,7 @@
 {% include "bot_locked.html" %}
 {%- else %}
 {% include "reauth_form.html" %}
-<form id="settings-links" data-after-reauth hidden data-error='{{ tr.msg("settings-error") }}' data-conflict='{{ tr.msg("settings-conflict") }}' data-locked='{{ tr.msg("bot-gesture-locked") }}'>
+<form id="settings-links" data-after-reauth hidden data-error='{{ tr.msg("links-error") }}' data-conflict='{{ tr.msg("settings-conflict") }}' data-locked='{{ tr.msg("bot-gesture-locked") }}'>
 <input type="hidden" name="version" value="{{ version }}">
 <input type="hidden" name="links" value="{{ links }}">
 <button>{{ tr.msg("settings-save") }}</button>

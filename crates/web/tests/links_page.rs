@@ -176,7 +176,7 @@ async fn ac_p2_t37_links_changed_with_the_key() -> R {
     assert_eq!((added.matches("<li>").count(), removed.matches("<li>").count()), (2, 1));
     assert!(removed.contains(">serveur.example.org/aide<"), "{removed}");
     for said in
-        [r#"data-purpose="sensitive_settings""#, r#"name="links" value="www.example.org/aide videos.example.net/""#]
+        [r#"data-purpose="sensitive_settings""#, r#"name="links" value="videos.example.net/ www.example.org/aide""#]
     {
         assert!(html.contains(said), "{said} : {html}");
     }
@@ -188,11 +188,21 @@ async fn ac_p2_t37_links_changed_with_the_key() -> R {
     assert_eq!(save(&app, &owner, (5, new), true).await?, StatusCode::CONFLICT);
     assert_eq!(save(&app, &owner, (0, new), true).await?, StatusCode::NO_CONTENT);
     assert_eq!(save(&app, &owner, (1, "example.org"), true).await?, StatusCode::UNAUTHORIZED, "usage unique");
-    let kept = vec!["www.example.org/aide".to_owned(), "videos.example.net/".to_owned()];
+    let kept = vec!["videos.example.net/".to_owned(), "www.example.org/aide".to_owned()];
     assert_eq!(stored(&pool).await?, (1, Some(kept)));
     let (_, html) = get(&app, "/admin/links?saved=1", &owner).await?;
-    assert!(html.contains("Réglages enregistrés.") && html.contains("videos.example.net/</textarea>"), "{html}");
+    assert!(html.contains("Réglages enregistrés.") && html.contains("www.example.org/aide</textarea>"), "{html}");
+    // L'ordre des lignes ne compte pas.
     assert!(get(&app, NEW, &owner).await?.1.contains("Aucun changement"));
+    // Un collègue a enregistré depuis l'ouverture de la page : dit, et la saisie reste.
+    assert!(html.contains(r#"name="version" value="1""#), "{html}");
+    let (status, html) = get(&app, "/admin/links/confirm?version=0&links=neuf.example.org", &owner).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(
+        html.contains("Un collègue a changé la liste") && html.contains(">\nneuf.example.org</textarea>"),
+        "{html}"
+    );
+    assert_eq!(get(&app, "/admin/links/confirm?version=1&links=neuf.example.org", &owner).await?.0, StatusCode::OK);
     let (_, html) = get(&app, "/admin/audit", &owner).await?;
     assert!(html.contains("sites autorisés") && html.contains("ajoutés") && html.contains("retirés"), "{html}");
     // Compte changé il y a peu, délai de sécurité coché : dit dès la page de confirmation, puis refusé.

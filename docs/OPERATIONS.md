@@ -542,7 +542,7 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   mots de passe des rôles depuis les secrets.
 - **Bot après une restauration** (X39) : au premier démarrage sur une base restaurée (export rejoué ou reprise à un instant passé),
   l'application voit que l'instance PostgreSQL a changé et arrête le bot s'il tournait (alerte aux administrateurs, audit
-  `bot.restore.detected`). Relire la version désignée, puis un administrateur relance. Une mise à niveau majeure de PostgreSQL
+  `bot.restore.detected`). Relire la version désignée et la page « Sites autorisés » (un site retiré après la sauvegarde y est revenu), puis un administrateur relance. Une mise à niveau majeure de PostgreSQL
   et la bascule sur un serveur secondaire (nouvelle ligne de temps, vue au plus tard au démarrage suivant) produisent le même
   arrêt. Un assouplissement des protections du bot demandé dans la sauvegarde, même arrivé à sa date, est retiré (un délai de sécurité décoché ainsi se recoche) : relire « Mise en ligne du bot » dans « Délais et conservation ». Non détecté : un instantané du disque ou de la machine remis en place (même instance, même ligne de temps) et une
   copie faite avant le premier démarrage avec la migration 0047 ; dans ces cas, arrêter le bot à la main avant d'ouvrir le

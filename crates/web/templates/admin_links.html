@@ -15,6 +15,7 @@
 {%- endif %}
 {%- endif %}
 <form class="reglages-form" action="/admin/links/confirm" method="get">
+<input type="hidden" name="version" value="{{ version }}">
 <label>{{ tr.msg("links-field") }}
 <textarea name="links" rows="{{ rows }}" dir="ltr" spellcheck="false" autocapitalize="off" placeholder="www.example.org/aide" aria-describedby="aide-links{% if wrong %} reglage-erreur{% endif %}"{% if wrong %} aria-invalid="true"{% endif %}{% if !owner %} readonly{% endif %}>
 {{ typed }}</textarea></label>

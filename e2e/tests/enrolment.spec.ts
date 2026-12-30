@@ -7083,7 +7083,7 @@ test("ac_p2_t37_allowed_sites_e2e", async ({ browser }, info) => {
 
   sql("UPDATE agent_passkeys SET passkey_json = jsonb_set(passkey_json, '{cred,counter}', '0')");
   problems.length = 0;
-  await page.goto("/admin/links/confirm?links=example.org/aide%0Awww.example.org");
+  await page.goto("/admin/links/confirm?version=0&links=example.org/aide%0Awww.example.org");
   const save = page.locator("#settings-links button");
   await page.locator("#reauth button").click();
   await expect(save).toBeFocused();

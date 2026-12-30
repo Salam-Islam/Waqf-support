@@ -31,6 +31,8 @@ use crate::{AppState, assets, i18n, no_store, render, with_nav};
 enum Notice {
     Saved,
     Unchanged,
+    /// La liste a changé depuis la page où la saisie a commencé.
+    Stale,
     Wrong(LinksError),
 }
 
@@ -39,6 +41,7 @@ impl Notice {
         match self {
             Self::Saved => tr.msg("settings-saved"),
             Self::Unchanged => tr.msg("settings-unchanged"),
+            Self::Stale => tr.msg("links-stale"),
             Self::Wrong(LinksError::Entry(line)) => tr.with("links-wrong", neutralize_bidi(line)),
             Self::Wrong(LinksError::TooMany) => tr.with("links-many", limits::RESPONSE_ALLOWED_LINKS_MAX),
         }
@@ -57,6 +60,7 @@ struct Page<'a> {
     typed: String,
     rows: usize,
     wrong: bool,
+    version: i64,
 }
 
 #[derive(Template)]
@@ -85,17 +89,17 @@ async fn show(
     (status, notice): (StatusCode, Option<Notice>),
     typed: Option<String>,
 ) -> Response {
-    let read = async { state.links(&mut *state.pool.acquire().await?).await };
-    let links = match read.await {
+    let read = async { links::stored(&mut *state.pool.acquire().await?, &state.settings.allowed_links).await };
+    let (links, version) = match read.await {
         Ok(links) => links,
         Err(error) => return internal(&error),
     };
     let typed = typed.unwrap_or_else(|| links.entries().join("\n"));
     let rows = typed.lines().count().saturating_add(2).clamp(5, 20);
     let owner = can_change_sensitive_settings(principal).is_ok();
-    let wrong = matches!(notice, Some(Notice::Wrong(_)));
+    let wrong = matches!(notice, Some(Notice::Wrong(_) | Notice::Stale));
     let mut res = with_nav(state, headers, principal, "/admin/links", |tr, csrf_token, nav| {
-        render(&Page { tr, nav, csrf_token, notice, owner, typed, rows, wrong })
+        render(&Page { tr, nav, csrf_token, notice, owner, typed, rows, wrong, version })
     })
     .await;
     if res.status().is_success() {
@@ -138,7 +142,8 @@ pub(crate) async fn confirm(
     if can_change_sensitive_settings(&principal).is_err() {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let typed = field(query.unwrap_or_default().as_bytes(), "links");
+    let query = query.unwrap_or_default();
+    let (typed, seen) = (field(query.as_bytes(), "links"), field(query.as_bytes(), "version"));
     let new = match AllowedLinks::typed(&typed) {
         Ok(new) => new,
         Err(error) => {
@@ -157,6 +162,10 @@ pub(crate) async fn confirm(
         Ok(read) => read,
         Err(error) => return internal(&error),
     };
+    if seen.parse().is_ok_and(|seen: i64| seen != version) {
+        let answer = (StatusCode::CONFLICT, Some(Notice::Stale));
+        return show(&state, &headers, &principal, answer, Some(typed)).await;
+    }
     let (from, to) = (old.entries(), new.entries());
     // Jamais enregistrée, la même liste s'enregistre : elle ne suivra plus la configuration du serveur.
     if version > 0 && from == to {
@@ -204,7 +213,7 @@ pub(crate) async fn save(
         Err(error) => return internal(&error),
     }
     // Enregistré. Si ce contrôle échoue, la prochaine visite du bot le refait (`bot_page::Source::bot`).
-    match recheck(&state, &new).await {
+    match recheck(&state).await {
         Ok(Some(Loaded::Refused { version, .. })) => tracing::warn!(version, "bot arrêté : lien retiré de la liste"),
         Ok(_) => {}
         Err(error) => tracing::error!(%error, "liens permis changés, mais bot pas encore contrôlé"),
@@ -212,8 +221,8 @@ pub(crate) async fn save(
     no_store(StatusCode::NO_CONTENT.into_response())
 }
 
-/// Contrôle le bot en marche avec la nouvelle liste : un site retiré l'arrête, avec une alerte.
-async fn recheck(state: &AppState, new: &AllowedLinks) -> Result<Option<Loaded>, BotStoreError> {
+/// Contrôle le bot en marche avec la liste en vigueur, qu'un collègue a pu changer entre-temps : un site retiré l'arrête, avec une alerte.
+async fn recheck(state: &AppState) -> Result<Option<Loaded>, BotStoreError> {
     let mut reader = match &state.reports {
         Some(pool) => Some(pool.acquire().await?),
         None => None,
@@ -222,5 +231,6 @@ async fn recheck(state: &AppState, new: &AllowedLinks) -> Result<Option<Loaded>,
     if bot_live::pointer(&mut conn).await?.is_none() {
         return Ok(None);
     }
-    bot_live::check_on_load(&mut conn, reader.as_deref_mut(), new, state.clock.now()).await.map(Some)
+    let links = state.links(&mut conn).await?;
+    bot_live::check_on_load(&mut conn, reader.as_deref_mut(), &links, state.clock.now()).await.map(Some)
 }

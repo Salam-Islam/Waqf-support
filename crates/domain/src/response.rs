@@ -152,12 +152,12 @@ impl AllowedLinks {
         Ok(Self(found))
     }
 
-    /// Les entrées, telles que [`AllowedLinks::parse`] les relit.
+    /// Les entrées, telles que [`AllowedLinks::parse`] les relit, triées et sans doublon : deux listes égales permettent les mêmes liens.
     pub fn entries(&self) -> Vec<String> {
         let entry = |(host, prefix): &(String, String)| {
             if prefix.is_empty() { format!("{host}/") } else { format!("{host}{prefix}") }
         };
-        self.0.iter().map(entry).collect()
+        self.0.iter().map(entry).collect::<std::collections::BTreeSet<_>>().into_iter().collect()
     }
 
     /// Débuts de chemin des sites autorisés : les seules pages qu'un déclencheur du bot peut viser (BOT §16). Un site entier

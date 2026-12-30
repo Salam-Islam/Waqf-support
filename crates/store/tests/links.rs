@@ -78,7 +78,7 @@ async fn ac_p2_t37_links_follow_the_server_until_first_save() -> R {
     assert_eq!(stored(&pool).await?, (server.clone(), 0));
     assert_eq!(save(&pool, settings, &server, 0).await??, Saved::Changed, "la même liste s'enregistre une fois");
     assert_eq!(save(&pool, settings, &server, 1).await??, Saved::Unchanged);
-    let new = list(&["serveur.example.org/aide", "www.example.org/", "videos.example.net/a/b"])?;
+    let new = list(&["serveur.example.org/aide", "videos.example.net/a/b", "www.example.org/"])?;
     assert_eq!(save(&pool, settings, &new, 1).await??, Saved::Changed);
     assert_eq!(stored(&pool).await?, (new, 2));
     assert_eq!(save(&pool, settings, &AllowedLinks::default(), 2).await??, Saved::Changed);

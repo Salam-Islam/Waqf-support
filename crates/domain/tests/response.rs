@@ -399,10 +399,10 @@ fn ac_p5_t12_allowed_links_give_trigger_pages() {
 fn ac_p2_t37_typed_links_are_read_or_the_line_is_named() {
     let typed = " https://Example.org/aide/ \n\nexample.org/aide\r\nvideos.example.net\nexample.org/Aide\n";
     let list = AllowedLinks::typed(typed).unwrap();
-    assert_eq!(list.entries(), ["example.org/aide", "videos.example.net/", "example.org/Aide"]);
+    assert_eq!(list.entries(), ["example.org/Aide", "example.org/aide", "videos.example.net/"]);
     let again: Vec<String> = list.entries();
     let again: Vec<&str> = again.iter().map(String::as_str).collect();
-    assert_eq!(AllowedLinks::parse(&again), Ok(list));
+    assert_eq!(AllowedLinks::parse(&again).unwrap().entries(), again);
     assert_eq!(AllowedLinks::typed(" \n"), Ok(AllowedLinks::default()));
     for bad in [
         "http://example.org/",

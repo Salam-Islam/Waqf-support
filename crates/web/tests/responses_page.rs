@@ -516,5 +516,10 @@ async fn ac_p2_t37_responses_follow_the_links_of_the_screen() -> R<()> {
     assert_ne!(send("neuf.example.org").await?, refused);
     assert_eq!(send("example.org").await?, refused);
     assert_eq!(responses(&pool).await?.len(), 2);
+    // La page des sites dit combien de réponses en citeront un hors de la liste.
+    sqlx::query("UPDATE agents SET role = 'owner'").execute(&pool).await?;
+    let html = get(&app, "/admin/links/confirm?links=example.org", &editor).await?.1;
+    assert!(html.contains(r#"id="reponses-dehors""#) && html.contains("1 réponse type citera"), "{html}");
+    assert!(get(&app, "/admin/links/confirm?links=", &editor).await?.1.contains("2 réponses types citeront"));
     Ok(())
 }
