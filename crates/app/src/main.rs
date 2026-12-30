@@ -1296,6 +1296,45 @@ fn audit_check_report(verification: store::audit_anchor::Verification, seq: i64)
     }
 }
 
+/// Vérifie un fichier exporté du journal d'audit (`audit-file`, P2-T24), lu sur l'entrée standard, sans la base : signature,
+/// raccord à `after`, chaîne. Rend la ligne à afficher et le code de sortie, les mêmes que `audit-check`.
+fn audit_file(input: impl Read, key: &store::audit::AuditExportKey, after: &[u8; 32]) -> Result<(u8, String)> {
+    use store::audit::ExportError;
+    let mut file = Vec::new();
+    // Un octet de trop : un fichier trop grand est refusé, pas coupé.
+    input
+        .take(u64::try_from(limits::AUDIT_EXPORT_MAX_BYTES)?.saturating_add(1))
+        .read_to_end(&mut file)
+        .context("NON VÉRIFIÉ : fichier illisible")?;
+    anyhow::ensure!(!file.is_empty(), "NON VÉRIFIÉ : aucun fichier reçu (le donner avec « < fichier »)");
+    let Ok(file) = String::from_utf8(file) else {
+        return Ok((2, "ÉCART : ce n'est pas un fichier d'export du journal".to_owned()));
+    };
+    Ok(match store::audit::verify_export(&file, key, after) {
+        Ok(verified) => {
+            let hash: String = verified.last_hash.iter().map(|byte| format!("{byte:02x}")).collect();
+            let rest = if verified.complete { "" } else { " ; le journal continuait, dans un fichier suivant" };
+            let (rows, last) = (verified.rows, verified.last_seq);
+            (
+                0,
+                format!(
+                    "conforme : {rows} ligne(s), rien de modifié ni de retiré ; finit à la ligne {last}, empreinte {hash}{rest}"
+                ),
+            )
+        }
+        Err(ExportError::Detached) => (
+            2,
+            "ÉCART : fichier bien signé, mais il ne suit pas l'empreinte donnée ; donner avec --after l'empreinte où \
+             finit le fichier précédent"
+                .to_owned(),
+        ),
+        Err(error @ (ExportError::MissingSignature | ExportError::BadSignature)) => {
+            (2, format!("ÉCART : {error} ; fichier modifié, coupé, ou signé par un autre serveur ou un ancien secret"))
+        }
+        Err(error) => (2, format!("ÉCART : {error}")),
+    })
+}
+
 /// Réglages de l'empreinte d'audit, vérifiés avant de lancer la moindre tâche : adresse, secrets, pool de lecture.
 fn audit_anchor_setup(config: &Config, credentials_dir: Option<PathBuf>) -> Result<Option<AnchorSetup>> {
     let Some(to) = config.audit_anchor_to.as_deref() else { return Ok(None) };
@@ -1475,6 +1514,7 @@ const USAGE: &str = "usage : app [config.toml] | app bootstrap-admin --email <ad
                      | app update-due [config.toml] \
                      | app update-seen none|<version> ordinary|security alone|by-hand [config.toml] \
                      | app audit-check <ligne> <empreinte> [config.toml] \
+                     | app audit-file [--after <empreinte>] [config.toml] < <fichier exporté> \
                      | app bot-first-version --languages <fr,ar,…> --digest <empreinte relue> [config.toml]";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1493,6 +1533,8 @@ enum Command {
     Migrate,
     MigrateBootstrap(String),
     AuditCheck(store::audit_anchor::Head),
+    /// Empreinte où finit le fichier précédent ; 32 octets nuls pour un fichier qui part du début du journal.
+    AuditFile([u8; 32]),
     ImagesRetry,
     UpdateDue,
     /// `None` : aucune version plus récente.
@@ -1592,6 +1634,11 @@ fn parse_args(args: &[String]) -> Result<(Command, PathBuf)> {
             }
             _ => anyhow::bail!(USAGE),
         },
+        [command, flag, hash, rest @ ..] if command == "audit-file" && flag == "--after" => {
+            let head = store::audit_anchor::Head::parse("1", hash).context("empreinte mal formée")?;
+            (Command::AuditFile(head.hash), rest)
+        }
+        [command, rest @ ..] if command == "audit-file" => (Command::AuditFile([0; 32]), rest),
         [command, rest @ ..] if command == "bot-first-version" => match rest {
             [flag, codes, digest_flag, digest, rest @ ..] if flag == "--languages" && digest_flag == "--digest" => {
                 let served = codes.split(',').map(Locale::parse).collect::<Result<Vec<_>, _>>();
@@ -1816,6 +1863,13 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         Command::AuditCheck(head) => {
             logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
             let (code, line) = audit_check_report(audit_check(&config, &head).await?, head.seq);
+            writeln!(std::io::stdout(), "{line}").context("résultat non affiché")?;
+            return Ok(ExitCode::from(code));
+        }
+        Command::AuditFile(after) => {
+            logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
+            let key = store::audit::AuditExportKey::derive_from_hex(&secret("ip_hash_key")?)?;
+            let (code, line) = audit_file(std::io::stdin().lock(), &key, &after)?;
             writeln!(std::io::stdout(), "{line}").context("résultat non affiché")?;
             return Ok(ExitCode::from(code));
         }
@@ -2113,8 +2167,8 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
 mod tests {
     use super::{
         AutoAcks, Command, Duration, Exit, Heartbeats, StopPause, allowed_links, audit_anchor_setup,
-        audit_check_report, auto_acks, auto_close, auto_delays, bot_source, check_form_ack_from, check_found,
-        check_mailboxes, check_mailboxes_at_startup, check_privacy_at_startup, contact_form, finish_tasks,
+        audit_check_report, audit_file, auto_acks, auto_close, auto_delays, bot_source, check_form_ack_from,
+        check_found, check_mailboxes, check_mailboxes_at_startup, check_privacy_at_startup, contact_form, finish_tasks,
         form_ack_from, help_center, images_retry, log_filter, log_panics_without_payload, parse_args, parse_config,
         privacy_ready, reply_cancel, retention, run, run_then_quit, secret_from, serve_logs, serve_until_stopped,
         shutdown_grace, sla_policy, spawn_supervised,
@@ -2374,6 +2428,72 @@ mod tests {
         ] {
             assert!(parse_args(&args(bad)).is_err(), "{bad:?}");
         }
+        Ok(())
+    }
+
+    /// P2-T24 : la commande du serveur qui vérifie un fichier exporté depuis l'écran du journal.
+    #[test]
+    fn ac_p2_t24_audit_file_command_line() -> anyhow::Result<()> {
+        let hex = "ab".repeat(32);
+        for (given, after, config) in [
+            (&["audit-file"][..], [0; 32], "config.toml"),
+            (&["audit-file", "c.toml"], [0; 32], "c.toml"),
+            (&["audit-file", "--after", &hex], [0xab; 32], "config.toml"),
+            (&["audit-file", "--after", &hex, "c.toml"], [0xab; 32], "c.toml"),
+        ] {
+            assert_eq!(parse_args(&args(given))?, (Command::AuditFile(after), config.into()), "{given:?}");
+        }
+        for bad in [
+            &["audit-file", "--after"][..],
+            &["audit-file", "--after", "abcd"],
+            &["audit-file", "--before", &hex],
+            &["audit-file", "a.toml", "b.toml"],
+        ] {
+            assert!(parse_args(&args(bad)).is_err(), "{bad:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p2_t24_audit_file_says_whether_an_export_was_changed() -> anyhow::Result<()> {
+        use store::audit::{AuditExportKey, sign_export};
+        let key = AuditExportKey::derive(&[7; 32])?;
+        let hex = "ab".repeat(32);
+        let body = |complete: bool| {
+            format!(
+                "{{\"format\":\"audit-export-v1\",\"after_seq\":41,\"anchor\":\"{hex}\"}}\n\
+                 {{\"end\":true,\"rows\":0,\"complete\":{complete}}}\n"
+            )
+        };
+        let file = sign_export(body(true), &key);
+        let said = |file: &[u8], after| audit_file(file, &key, &after);
+
+        let (code, line) = said(file.as_bytes(), [0xab; 32])?;
+        assert!(code == 0 && line.starts_with("conforme : 0 ligne(s)"), "{line}");
+        assert!(line.contains("ligne 41") && line.ends_with(&hex), "de quoi vérifier le fichier suivant : {line}");
+        let (code, line) = said(sign_export(body(false), &key).as_bytes(), [0xab; 32])?;
+        assert!(code == 0 && line.contains("le journal continuait"), "{line}");
+
+        let (code, line) = said(file.as_bytes(), [0; 32])?;
+        assert!(code == 2 && line.starts_with("ÉCART") && line.contains("--after"), "{line}");
+        let edited = file.replace("41", "42");
+        for (wrong, why) in [
+            (edited.as_bytes(), "signature d'export invalide ; fichier modifié"),
+            (&b"{}\n"[..], "signature d'export absente ; fichier modifié"),
+            (&b"\xff\n"[..], "pas un fichier d'export"),
+            (sign_export("{}\n".to_owned(), &key).as_bytes(), "mal formé à la ligne 1"),
+        ] {
+            let (code, line) = said(wrong, [0xab; 32])?;
+            assert!(code == 2 && line.starts_with("ÉCART") && line.contains(why), "{line}");
+        }
+        let other = AuditExportKey::derive(&[8; 32])?;
+        assert_eq!(audit_file(file.as_bytes(), &other, &[0xab; 32])?.0, 2, "autre secret");
+
+        // Un octet de trop est vu, une suite sans fin n'est pas lue ; rien reçu n'est pas une vérification.
+        let (code, line) = audit_file(std::io::repeat(b'a'), &key, &[0; 32])?;
+        assert!(code == 2 && line.contains("trop grand"), "{line}");
+        let nothing = said(b"", [0; 32]).err().map(|error| error.to_string());
+        assert!(nothing.is_some_and(|error| error.starts_with("NON VÉRIFIÉ")));
         Ok(())
     }
 
