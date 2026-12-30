@@ -630,6 +630,17 @@ async fn ac_p1_t22_journey_from_bot_to_team() -> R<()> {
         );
         assert_eq!(shown.matches("<li").count(), 2);
     }
+    // Des messages plus anciens cachés : le trajet reste avant leur lien, dans l'ordre du temps.
+    sqlx::query(
+        "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+         SELECT id, 'inbound', contact_id, 'encore' FROM conversations, generate_series(1, $1)",
+    )
+    .bind(i32::from(domain::limits::CONVERSATION_PAGE_MAX_MESSAGES))
+    .execute(&pool)
+    .await?;
+    let html = read("fr").await?;
+    let (_, after) = html.split_once("<section class=\"trajet\"").ok_or("trajet absent")?;
+    assert!(after.contains("&#38;before=") || after.contains("&before="), "lien vers les plus anciens sous le trajet");
     Ok(())
 }
 

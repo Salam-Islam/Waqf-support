@@ -29,7 +29,8 @@ pub(crate) struct RequestPath {
 }
 
 impl RequestPath {
-    /// `None` : rien ne dit que la demande vient du bot ; son premier message porte déjà la date. `follows` : suit le bot (D8).
+    /// `None` : rien à montrer du bot (demande arrivée sans lui, ou version caviardée ou illisible, sans réponse gardée) ; le
+    /// premier message porte déjà la date. `follows` : suit le bot (D8).
     pub(crate) fn of(
         tr: &Tr<'_>,
         head: &ConversationHead,

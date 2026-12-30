@@ -21,7 +21,7 @@ La même page va du trajet à la conversation puis au champ de réponse : jamais
 
 - Sous 1360 px, le panneau passe par-dessus la page ; sous 992 px, la liste se plie ; sous 768 px, une zone à la fois.
 - **En-tête** : l'objet sur toute la largeur ; dessous, le contact, l'état, « Passer à », « Pause », « … », « Résoudre ».
-- **Trajet** : les étapes avec leur heure, au-dessus de la conversation. Une étape absente n'est pas montrée.
+- **Trajet** : les étapes avec leur heure si elle est connue (pas celle du bot : rien n'est gardé d'une visite), au-dessus de la conversation. Une étape absente n'est pas montrée.
 - **Conversation** (revu par P1-T23 le 28 déc. 2026, demande du propriétaire) : un fil de discussion, contact au début de la ligne avec ses initiales, équipe à la fin, chaque bulle à la largeur de son texte ; contact sur ivoire, équipe sur lapis clair, note interne sur safran avec un cadenas et le mot « Note interne ».
 - **Un seul champ**, onglets « Répondre » et « Note interne ». Un brouillon par demande. « Réponse type » porte son nom, pas seulement une icône.
 - **Après un geste** (envoyer, passer, mettre en pause, résoudre) : un bandeau à la place du champ dit ce qui est fait, permet d'annuler, puis « Continuer ici » ou « Demande suivante ». Résoudre sans avoir répondu demande une confirmation.
