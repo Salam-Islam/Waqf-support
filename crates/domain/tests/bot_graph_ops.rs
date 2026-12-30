@@ -849,6 +849,9 @@ fn ac_p5_t7_pasted_blocks_never_lose_the_way() {
     // Sur une sortie libre, rien ne se perd.
     let free = draft.decide(GraphOp::Link { from: b(5), exit: 0, to: None }).unwrap().0;
     round_trip(&free, copy_of(&[2, 3, 4], Some((b(5), 0))));
+    // Annuler le groupe est un geste de plus, comme un autre : un écran resté à l'état d'avant est vu.
+    let (pasted, back) = free.decide(copy_of(&[2, 3, 4], Some((b(5), 0)))).unwrap();
+    assert_eq!(pasted.decide(back).unwrap().0.revision(), free.revision() + 2);
     // Des blocs de deux parcours, ou aucun.
     assert_eq!(draft.decide(copy_of(&[2, 6], None)), Err(GraphOpError::Unknown));
     assert_eq!(draft.decide(copy_of(&[], None)), Err(GraphOpError::Unknown));

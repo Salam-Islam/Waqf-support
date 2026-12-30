@@ -2,7 +2,7 @@
 # par défaut (`just test`) et forment le profil `image` (`just image`, job CI `image`). Rien n'est ignoré : chaque test
 # tourne dans exactement un des deux profils.
 [profile.default]
-default-filter = "not binary_id(testkit::image) and not binary_id(mail::imap_dovecot)"
+default-filter = "not binary_id(testkit::image) and not binary_id(testkit::helm) and not binary_id(mail::imap_dovecot)"
 # Un test bloqué est arrêté au bout de 5 min (5 périodes de 60 s) et compte comme un échec, au lieu de tenir le job de CI
 # jusqu'à sa limite de 30 min (P2-T22g, audit M5). Le plus lent des tests mesurés prend quelques secondes.
 slow-timeout = { period = "60s", terminate-after = 5 }
@@ -11,16 +11,18 @@ slow-timeout = { period = "60s", terminate-after = 5 }
 status-level = "slow"
 final-status-level = "slow"
 
+# `testkit::helm` (P2-T53) y est aussi : le chart est rendu par l'image de Helm.
 [profile.image]
-default-filter = "binary_id(testkit::image)"
+default-filter = "binary_id(testkit::image) or binary_id(testkit::helm)"
 
 # Contrat d'`InboundMailSource` sur un vrai serveur IMAP (P1-T1b) : exige Dovecot (`just mail-test`, job CI `image`).
 [profile.mail]
 default-filter = "binary_id(mail::imap_dovecot)"
 
 # Les tests des réglages passent en premier dans `store` et `web` : ils prennent quelques secondes et arrêtent tout de suite un code de
-# réglage fautif ; ceux de la fiche contact (P1-T16d) et de l'écran des droits (P2-T39b) de même. Rangés à leur place, chaque mutant de `service_settings` attendait la suite entière (environ 3 min), et une
-# part du job `mutants` dépassait 45 min (P2-T42b1). Seul l'ordre change : chaque test tourne toujours une fois.
+# réglage fautif ; ceux de la fiche contact (P1-T16d) de même. Rangés à leur place, chaque mutant de `service_settings` attendait la suite entière (environ 3 min), et une
+# part du job `mutants` dépassait 45 min (P2-T42b1 ; même cause pour
+# l'écran des droits, P2-T39b). Seul l'ordre change : chaque test tourne toujours une fois.
 [[profile.default.overrides]]
-filter = "(package(store) and (binary(mailbox_setup) or binary(mailboxes) or binary(anonymise) or binary(contact_card) or binary(settings_copy) or binary(service_settings) or binary(bot_reviews))) or (package(ai) and binary(openai)) or (package(web) and (binary(settings_file) or binary(organisation) or binary(contact_card) or binary(role_rights)))"
+filter = "(package(store) and (binary(mailbox_setup) or binary(mailboxes) or binary(anonymise) or binary(contact_card) or binary(settings_copy) or binary(service_settings) or binary(bot_reviews))) or (package(jobs) and (binary(reception) or binary(supervise) or binary(anonymise))) or (package(ai) and binary(openai)) or (package(web) and (binary(settings_file) or binary(organisation) or binary(contact_card) or binary(role_rights)))"
 priority = 100

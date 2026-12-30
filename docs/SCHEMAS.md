@@ -65,6 +65,8 @@ chaque membre concerné, par la même file d'envoi.
 
 Sources : `deploy/stack/compose.yaml`, `Caddyfile`, `waqf-egress.sh`, `backup.sh`, `offsite.sh`, `restore-check.sh`, les unités `waqf-*.timer`, `Dockerfile`.
 
+Dans un cluster (P2-T53), les mêmes services sont réunis dans un seul pod par le chart `deploy/helm/waqf` : [`KUBERNETES.md`](KUBERNETES.md).
+
 ![Déploiement sur une machine virtuelle : pare-feu de l'hébergeur, pare-feu de la machine, quatre conteneurs, disque de la machine, boîte mail et registre d'images à l'extérieur](schemas/deploiement-vm.svg)
 
 Le dessin ne montre que les briques et leurs liens. C'est la même pile chez toute organisation. Pour l'installer, AWS compris : `INSTALLER.md`. Le détail, service par service :
