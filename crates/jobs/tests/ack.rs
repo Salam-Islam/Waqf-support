@@ -341,11 +341,31 @@ async fn ac_p1_t16_failed_ack_leaves_the_request_alone() -> R<()> {
     Ok(())
 }
 
-/// L'avis de non-remise d'un accusé (il cite notre `ack-…`, pas une réponse) ne rouvre rien, ne touche pas à la demande de la
-/// personne et n'est pas accusé à son tour : il reste visible de l'équipe, dans une demande à part (EMAIL §4.4).
+/// L'avis de non-remise de l'accusé `id`, pour `to`, de code `status`.
+fn ack_notice(id: &str, to: &str, status: &str, unique: &str) -> String {
+    format!(
+        "From: Mail Delivery System <mailer-daemon@mx.example.net>\r\nTo: support@example.org\r\n\
+         Subject: Undelivered Mail Returned to Sender\r\nMessage-ID: <{unique}@mx.example.net>\r\n\
+         Auto-Submitted: auto-replied\r\nMIME-Version: 1.0\r\n\
+         Content-Type: multipart/report; report-type=delivery-status; boundary=\"b\"\r\n\r\n\
+         --b\r\nContent-Type: text/plain\r\n\r\nNon remis.\r\n\
+         --b\r\nContent-Type: message/delivery-status\r\n\r\nReporting-MTA: dns; mx.example.net\r\n\r\n\
+         Final-Recipient: rfc822; {to}\r\nAction: {action}\r\nStatus: {status}\r\n\
+         --b\r\nContent-Type: text/rfc822-headers\r\n\r\nMessage-ID: <{id}>\r\n--b--\r\n",
+        action = if status.starts_with('4') { "delayed" } else { "failed" }
+    )
+}
+
+const ADDRESS: &str = "SELECT count(*) FROM contact_emails WHERE status = 'bouncing' AND NOT bounced_was_verified";
+const FAILED: &str = "SELECT count(*) FROM outbox WHERE kind = 'ack_email' AND send_error = 'smtp_permanent'
+                        AND sent_at IS NOT NULL AND dead_at IS NULL";
+
+/// L'avis de non-remise d'un accusé entre dans sa demande, en attente, résolue ou fermée, sans la rouvrir, sans événement et
+/// sans accusé de plus. L'adresse qui n'existe pas passe « en échec », une seule fois : un agent qui la remet en service
+/// ne la voit pas retomber au second avis. Un retard ne dit rien de l'adresse.
 #[tokio::test]
-async fn ac_p1_t16_bounce_of_an_ack_reopens_nothing() -> R<()> {
-    for status in ["resolved", "closed"] {
+async fn ac_p1_t16_bounce_of_an_ack_joins_its_request() -> R<()> {
+    for status in ["pending", "resolved", "closed"] {
         let (pool, _db) = testkit::db::fresh().await?;
         let mut f = Fixture::new(pool, status).await?;
         f.receive(MailFolder::Inbox, simple("nadia@example.net"), AutoAcks::On).await?;
@@ -358,24 +378,56 @@ async fn ac_p1_t16_bounce_of_an_ack_reopens_nothing() -> R<()> {
             .bind(status)
             .execute(&f.pool)
             .await?;
-        let first = "SELECT to_jsonb(c)::text FROM conversations c ORDER BY number LIMIT 1";
-        let before: String = sqlx::query_scalar(first).fetch_one(&f.pool).await?;
-        let dsn = format!(
-            "From: Mail Delivery System <mailer-daemon@mx.example.net>\r\nTo: support@example.org\r\n\
-             Subject: Undelivered Mail Returned to Sender\r\nMessage-ID: <avis@mx.example.net>\r\n\
-             Auto-Submitted: auto-replied\r\nMIME-Version: 1.0\r\n\
-             Content-Type: multipart/report; report-type=delivery-status; boundary=\"b\"\r\n\r\n\
-             --b\r\nContent-Type: text/plain\r\n\r\nNon remis.\r\n\
-             --b\r\nContent-Type: message/delivery-status\r\n\r\nReporting-MTA: dns; mx.example.net\r\n\r\n\
-             Final-Recipient: rfc822; nadia@example.net\r\nAction: failed\r\nStatus: 5.1.1\r\n\
-             --b\r\nContent-Type: text/rfc822-headers\r\n\r\nMessage-ID: <{id}>\r\n--b--\r\n"
-        );
-        f.receive(MailFolder::Inbox, dsn, AutoAcks::On).await?;
-        let after: String = sqlx::query_scalar(first).fetch_one(&f.pool).await?;
+        let request = "SELECT concat((SELECT to_jsonb(c) FROM conversations c),
+                                     (SELECT jsonb_agg(to_jsonb(e) ORDER BY e.id) FROM conversation_events e))";
+        let before: String = sqlx::query_scalar(request).fetch_one(&f.pool).await?;
+        for (code, unique, bouncing, failed) in
+            [("4.4.1", "retard", 0, 0), ("5.1.1", "echec", 1, 1), ("5.1.1", "encore", 0, 1)]
+        {
+            f.receive(MailFolder::Inbox, ack_notice(&id, "nadia@example.net", code, unique), AutoAcks::On).await?;
+            assert_eq!(f.count("SELECT count(*) FROM conversations").await?, 1, "{status} {unique}");
+            assert_eq!(f.count(ADDRESS).await?, bouncing, "{status} {unique}");
+            assert_eq!(f.count(FAILED).await?, failed, "{status} {unique}");
+            sqlx::query("UPDATE contact_emails SET status = 'unverified', bounced_at = NULL").execute(&f.pool).await?;
+        }
+        let after: String = sqlx::query_scalar(request).fetch_one(&f.pool).await?;
         assert_eq!(after, before, "{status}");
-        assert_eq!(f.count("SELECT count(*) FROM conversations").await?, 2, "l'avis reste visible");
+        let marked =
+            "SELECT count(*) FROM email_meta WHERE sender_mismatch AND attached_unverified AND category = 'ack_bounce'";
+        assert_eq!(f.count(marked).await?, 3, "jamais au nom du contact");
         assert_eq!(f.count(ACKS).await?, 1);
     }
+    Ok(())
+}
+
+/// L'avis peut arriver avant que notre envoi soit noté : la ligne finit en échec, et la fin d'envoi n'y revient pas.
+#[tokio::test]
+async fn ac_p1_t16_ack_bounce_before_the_send_is_recorded() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "avant").await?;
+    f.receive(MailFolder::Inbox, simple("nadia@example.net"), AutoAcks::On).await?;
+    let fake = Fake::default();
+    f.send(&fake, T0).await?;
+    let id = parsed(fake.calls().first().ok_or("accusé")?)?.message_id.ok_or("Message-ID")?;
+    sqlx::query("UPDATE outbox SET sent_at = NULL, lease_until = now() + interval '1 minute'").execute(&f.pool).await?;
+    f.receive(MailFolder::Inbox, ack_notice(&id, "nadia@example.net", "5.1.1", "avant"), AutoAcks::On).await?;
+    let failed = "SELECT count(*) FROM outbox WHERE send_error = 'smtp_permanent' AND sent_at IS NULL
+                    AND dead_at IS NOT NULL AND lease_until IS NULL";
+    assert_eq!(f.count(failed).await?, 1);
+    Ok(())
+}
+
+/// Boîte pleine : l'accusé a échoué, l'adresse existe.
+#[tokio::test]
+async fn ac_p1_t16_full_mailbox_keeps_the_address() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "pleine").await?;
+    f.receive(MailFolder::Inbox, simple("nadia@example.net"), AutoAcks::On).await?;
+    let fake = Fake::default();
+    f.send(&fake, T0).await?;
+    let id = parsed(fake.calls().first().ok_or("accusé")?)?.message_id.ok_or("Message-ID")?;
+    f.receive(MailFolder::Inbox, ack_notice(&id, "nadia@example.net", "5.2.2", "pleine"), AutoAcks::On).await?;
+    assert_eq!((f.count(FAILED).await?, f.count(ADDRESS).await?), (1, 0));
     Ok(())
 }
 

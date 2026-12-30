@@ -710,6 +710,8 @@ async fn ac_p2_t4_auto_resolve_skips_when_inbound_since_pending() -> TestResult 
     let away = aged(&pool, "pending", 0).await?;
     inbound(&pool, away, -60, "human").await?;
     inbound(&pool, away, 60, "auto_reply_header").await?;
+    // Avis de non-remise d'un accusé : aucun geste attendu (P1-T16c).
+    inbound(&pool, away, 90, "ack_bounce").await?;
     let resolved_junk = aged(&pool, "resolved", 0).await?;
     inbound(&pool, resolved_junk, 60, "spam").await?;
 

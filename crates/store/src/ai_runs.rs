@@ -51,7 +51,9 @@ pub async fn ask(
     let read: Option<(String, String)> = sqlx::query_as(
         "SELECT m.id::text, coalesce(c.language, m.language, t.responses_source_lang)
          FROM conversations c JOIN messages m ON m.conversation_id = c.id AND m.kind = 'inbound' CROSS JOIN team_settings t
-         WHERE c.id = $1::uuid ORDER BY m.created_at DESC, m.id DESC LIMIT 1",
+         WHERE c.id = $1::uuid
+           AND NOT EXISTS (SELECT 1 FROM email_meta e WHERE e.message_id_pk = m.id AND e.category = 'ack_bounce')
+         ORDER BY m.created_at DESC, m.id DESC LIMIT 1",
     )
     .bind(conversation.to_string())
     .fetch_optional(&mut *tx)
