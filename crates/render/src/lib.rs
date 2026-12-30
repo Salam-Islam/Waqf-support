@@ -1,8 +1,9 @@
-//! Copie reconstruite d'une image reçue (P1-T7b, décision de Bello du 8 déc. 2026) : jamais l'original à l'écran. Le
-//! contenu est décodé puis réencodé en PNG, sans aucune métadonnée (EXIF, profil, commentaires), orienté, borné en taille.
+//! Copie reconstruite d'une image reçue (P1-T7b, décision de Bello du 8 déc. 2026) ou de la première page d'un PDF (P1-T7b3) :
+//! jamais l'original à l'écran. Le contenu est décodé puis réencodé en PNG, sans aucune métadonnée (EXIF, profil, commentaires), orienté, borné en taille.
 //! Ce code tourne dans un processus isolé sans réseau (T7b2) ; ici, une fonction pure sur des octets.
 
 pub mod exchange;
+mod pdf;
 
 use std::io::Cursor;
 
@@ -14,7 +15,7 @@ use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, Rgb, R
 /// Pourquoi aucune copie n'a été produite. Le détail du décodeur n'est pas gardé : il peut citer du contenu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum RenderError {
-    /// Format hors des quatre admis (JPEG, PNG, GIF, WebP) : HEIC, vidéo, PDF, quarantaine.
+    /// Format hors des cinq admis (JPEG, PNG, GIF, WebP, PDF) : HEIC, vidéo, quarantaine ; PDF à mot de passe ou dessiné en partie.
     #[error("format non pris en charge")]
     Unsupported,
     /// Trop de pixels ou trop grand : refusé avant tout décodage.
@@ -46,10 +47,13 @@ fn format_of(kind: FileKind) -> Option<ImageFormat> {
 
 /// `kind` vient de `FileKind::sniff` (le contenu, jamais le type annoncé). Un GIF animé donne sa première image.
 pub fn render_image(content: &[u8], kind: FileKind) -> Result<Rendered, RenderError> {
-    let format = format_of(kind).ok_or(RenderError::Unsupported)?;
     if content.len() > limits::MAX_RAW_EMAIL_BYTES {
         return Err(RenderError::TooLarge);
     }
+    if kind == FileKind::Pdf {
+        return copy_of(pdf::first_page(content)?);
+    }
+    let format = format_of(kind).ok_or(RenderError::Unsupported)?;
     if kind == FileKind::Webp {
         check_webp(content)?;
     }
@@ -76,7 +80,11 @@ pub fn render_image(content: &[u8], kind: FileKind) -> Result<Rendered, RenderEr
     }
     picture.apply_orientation(orientation);
     // Pixels seuls : le réencodage RGBA n'emporte ni profil de couleur, ni EXIF, ni commentaire de l'original.
-    let pixels = picture.to_rgba8();
+    copy_of(picture.to_rgba8())
+}
+
+/// Le PNG et sa vignette, tirés de ces seuls pixels.
+fn copy_of(pixels: RgbaImage) -> Result<Rendered, RenderError> {
     let thumbnail = thumbnail(&pixels)?;
     let picture = DynamicImage::ImageRgba8(pixels);
     let mut png = Cursor::new(Vec::new());

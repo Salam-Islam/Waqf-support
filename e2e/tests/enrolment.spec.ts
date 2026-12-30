@@ -5081,7 +5081,7 @@ test("ac_p1_t7_attachments_shown_e2e", async ({ browser }, info) => {
         SELECT m.id, sha256('original'), f.name, f.mime, f.size, f.scan::scan_status,
                CASE WHEN f.copy THEN decode('${hex}', 'hex') END, CASE WHEN f.copy THEN decode('${thumbnail}', 'hex') END, now() + f.keep, CASE WHEN f.keep < interval '0' THEN now() END
         FROM m, (VALUES ('ecran-salle.jpg', 'image/jpeg', 1843200, 'clean', true, interval '90 days'),
-                        ('horaires-ramadan.pdf', 'application/pdf', 245760, 'pending', false, interval '90 days'),
+                        ('horaires-ramadan.pdf', 'application/pdf', 245760, 'clean', true, interval '90 days'),
                         ('installer.bin', 'application/octet-stream', 52000, 'rejected', false, interval '90 days'),
                         ('ancienne-photo.png', 'image/png', 3500, 'clean', false, interval '-1 day')) f(name, mime, size, scan, copy, keep)`);
   const number = sql("SELECT number FROM conversations WHERE subject = 'Photo de l''écran de la salle' ORDER BY number DESC LIMIT 1");
@@ -5092,10 +5092,14 @@ test("ac_p1_t7_attachments_shown_e2e", async ({ browser }, info) => {
     await tab.goto(`/c/WS-${number}`);
     const list = tab.locator("ul.pj");
     await expect(list.locator("li")).toHaveCount(4);
-    const image = list.locator("img");
-    await expect(image).toHaveCount(1);
+    await expect(list.locator("img")).toHaveCount(2);
+    const image = list.locator("img").first();
     await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBe(120);
-    await expect(list.locator("a")).toHaveCount(1);
+    await expect(list.locator("a")).toHaveCount(2);
+    // P1-T7b3 : d'un PDF, la première page seulement, et l'écran le dit.
+    const first = language === "fr" ? "Première page seulement, peut-être incomplète" : "الصفحة الأولى فقط، وقد تكون ناقصة";
+    await expect(list.locator("li", { hasText: "horaires-ramadan.pdf" })).toContainText(first);
+    await expect(list.getByText(first)).toHaveCount(1);
     await expect(list).toContainText(language === "fr" ? "Pièce jointe expirée" : "انتهت صلاحية المرفق");
     const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
@@ -5103,7 +5107,7 @@ test("ac_p1_t7_attachments_shown_e2e", async ({ browser }, info) => {
     await tab.screenshot({ path: info.outputPath(`pieces-jointes-${language}-${colorScheme}.png`) });
     // Au clavier : le lien de l'aperçu se prend au Tab et s'ouvre dans un onglet, en image seule.
     const opened = context.waitForEvent("page");
-    await list.locator("a").focus();
+    await list.locator("a").first().focus();
     await tab.keyboard.press("Enter");
     const copy = await opened;
     await copy.waitForLoadState();

@@ -148,6 +148,7 @@ conversation-no-text = Ce message n'a pas de texte brut : ouvrez l'email d'origi
 attachments-truncated = Trop de pièces jointes : celles des messages les plus anciens ne sont pas listées.
 attachments-label = Pièces jointes
 attachment-waiting = Aperçu pas encore disponible
+attachment-first-page = Première page seulement, peut-être incomplète
 attachment-unreadable = Ne peut pas être affichée
 attachment-expired = Pièce jointe expirée
 attachment-original = Télécharger l'original
