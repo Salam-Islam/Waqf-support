@@ -2077,3 +2077,135 @@ async fn ac_p4_t4_screen_shows_texts_phase_and_refusals(pool: PgPool) -> R {
     );
     Ok(())
 }
+
+/// P4-T4e : corriger un brouillon (D13), puis un bulletin en ligne (D14 en plus) ; un conflit garde la saisie et montre
+/// la version en vigueur ; clos, il ne se corrige plus.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p4_t4_screen_corrects_a_bulletin(pool: PgPool) -> R {
+    let plain = Agent::new(&pool, "a@example.org", "agent", &[]).await?;
+    let writer = Agent::writer(&pool).await?;
+    let publisher = Agent::new(&pool, "p@example.org", "agent", &["kb_edit", "kb_publish"]).await?;
+    let sent = [
+        ("severity", "3"),
+        ("hours", "6"),
+        ("symptoms", "son, image"),
+        ("title-fr", "Pane"),
+        ("message-fr", "Nous cherchons."),
+        ("title-ar", "عطل"),
+        ("message-ar", "نبحث"),
+        ("workaround-ar", "انتظروا"),
+    ];
+    writer.post("/kb/bulletins", &sent).await?;
+    let id: String = sqlx::query_scalar("SELECT id::text FROM bulletins").fetch_one(&pool).await?;
+    let uri = format!("/kb/bulletins/{id}");
+    let link = format!(r#"href="{uri}""#);
+    let save = format!(r#"action="{uri}""#);
+
+    // Le formulaire porte ce qui est enregistré.
+    assert!(writer.get("/kb/bulletins").await?.1.contains(&link));
+    let (status, html) = writer.get(&uri).await?;
+    assert_eq!(status, StatusCode::OK);
+    for kept in [
+        r#"value="Pane""#,
+        ">Nous cherchons.</textarea>",
+        r#"lang="ar" dir="rtl" value="عطل""#,
+        ">انتظروا</textarea>",
+        r#"<option value="3" selected>"#,
+        r#"<option value="6" selected>"#,
+        r#"value="son, image""#,
+        r#"name="expected" value="0""#,
+        save.as_str(),
+    ] {
+        assert!(html.contains(kept), "{kept} : {html}");
+    }
+    assert!(!html.contains("moins d’une minute"), "brouillon : rien n'est public");
+    assert_eq!(plain.get(&uri).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(writer.get("/kb/bulletins/0190a8f0-0000-7000-8000-0000000000ff").await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(writer.get("/kb/bulletins/x").await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(writer.post("/kb/bulletins/x", &[("expected", "0")]).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(writer.post(&uri, &[("severity", "1")]).await?.0, StatusCode::BAD_REQUEST);
+
+    // Refus : la saisie et la révision lue restent.
+    let bad = [("expected", "0"), ("severity", "1"), ("hours", "24"), ("message-fr", "Sans titre.")];
+    let (status, _, html) = writer.post(&uri, &bad).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains(">Sans titre.</textarea>") && html.contains(r#"name="expected" value="0""#), "{html}");
+    assert!(!html.contains("Version enregistrée"), "{html}");
+
+    // Corrigé ; la langue vidée est retirée.
+    let good = [
+        ("expected", "0"),
+        ("severity", "1"),
+        ("hours", "24"),
+        ("title-fr", "Panne"),
+        ("message-fr", "Nous cherchons."),
+    ];
+    let (status, _, html) = writer.post(&uri, &good).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Bulletin corrigé.") && html.contains(r#"name="expected" value="1""#), "{html}");
+    assert!(html.contains(r#"value="Panne""#) && !html.contains("عطل"), "{html}");
+
+    // Conflit : ma saisie reste, l'autre version est montrée, et je peux enregistrer en connaissance de cause.
+    let mine = [
+        ("expected", "0"),
+        ("severity", "4"),
+        ("hours", "24"),
+        ("symptoms", "gel"),
+        ("title-fr", "Ma version"),
+        ("message-fr", "Mon texte."),
+    ];
+    let (status, _, html) = writer.post(&uri, &mine).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(html.contains(r#"value="Ma version""#) && html.contains("Version enregistrée"), "{html}");
+    assert!(html.contains("<strong>Panne</strong>") && html.contains(r#"name="expected" value="1""#), "{html}");
+
+    assert!(html.contains("Durée prévue après publication : 1 jour"), "la durée enregistrée se compare aussi : {html}");
+    let again: Vec<_> = mine.iter().map(|&(n, v)| if n == "expected" { (n, "1") } else { (n, v) }).collect();
+    assert_eq!(writer.post(&uri, &again).await?.0, StatusCode::OK);
+    let title: String = sqlx::query_scalar("SELECT title FROM bulletin_texts").fetch_one(&pool).await?;
+    assert_eq!(title, "Ma version");
+
+    // En ligne : D13 seul lit, sans bouton ; D14 corrige, prévenu que le public le voit.
+    let step = [("expected", "2"), ("phase", "investigating")];
+    assert_eq!(publisher.post(&format!("{uri}/publish"), &step).await?.0, StatusCode::OK);
+    assert!(!writer.get("/kb/bulletins").await?.1.contains(&link));
+    let html = writer.get(&uri).await?.1;
+    assert!(!html.contains(&save) && html.contains("ne pouvez pas le corriger"), "{html}");
+    // Publié pendant qu'il écrivait : rien ne passe, la raison est dite, la saisie se copie.
+    let (status, _, html) = writer.post(&uri, &again).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    for said in ["Pas enregistré. Votre saisie", "ne pouvez pas le corriger", "Mon texte.", "Gravité 4 sur 4", "gel"]
+    {
+        assert!(html.contains(said), "{said} : {html}");
+    }
+    let live = [
+        ("expected", "3"),
+        ("severity", "2"),
+        ("hours", "24"),
+        ("title-fr", "Panne du son"),
+        ("message-fr", "Trouvé."),
+    ];
+    let (status, _, html) = writer.post(&uri, &live).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(html.contains("Panne du son"), "la saisie refusée se relit encore : {html}");
+    assert!(publisher.get("/kb/bulletins").await?.1.contains(&link));
+    let html = publisher.get(&uri).await?.1;
+    assert!(html.contains("moins d’une minute") && !html.contains(r#"<select name="hours""#), "{html}");
+    let (status, _, html) = publisher.post(&uri, &live).await?;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let title: String = sqlx::query_scalar("SELECT title FROM bulletin_texts").fetch_one(&pool).await?;
+    assert_eq!(title, "Panne du son");
+
+    // Clos : plus de correction, et la page le dit.
+    assert_eq!(publisher.post(&format!("{uri}/resolve"), &[("expected", "4")]).await?.0, StatusCode::OK);
+    assert!(!publisher.get("/kb/bulletins").await?.1.contains(&link));
+    let late = [("expected", "5"), ("severity", "2"), ("hours", "24"), ("title-fr", "Tard"), ("message-fr", "Tard.")];
+    let (status, _, html) = publisher.post(&uri, &late).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(!html.contains(&save) && html.contains("ne se corrige plus") && html.contains("Tard."), "{html}");
+    // Une saisie incomplète aussi : la page dit pourquoi elle n'a plus de bouton.
+    let (status, _, html) = publisher.post(&uri, &[("expected", "5"), ("message-fr", "Tard.")]).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("ne se corrige plus") && html.contains("Pas enregistré."), "{html}");
+    Ok(())
+}
