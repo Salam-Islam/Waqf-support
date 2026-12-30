@@ -534,7 +534,7 @@ async fn ac_p5_t4_agent_reads_the_bot_journey() -> R<()> {
     let number = conversation(&pool, "Écran", "open", None).await?;
     inbound(&pool, number, "Bonjour", false, &[], false).await?;
     let page = format!("/c/WS-{number}");
-    let title = "<dt>Parcours du bot (déclaré par le visiteur)</dt>";
+    let title = "<strong>Parcours du bot</strong> déclaré par le visiteur</p>";
     for (role, email) in [("agent", "a@example.org"), ("viewer", "v@example.org")] {
         let (_, cookie) = signed_in(&pool, email, role).await?;
         for (from, steps) in [
@@ -561,7 +561,10 @@ async fn ac_p5_t4_agent_reads_the_bot_journey() -> R<()> {
             assert_eq!(status, StatusCode::OK);
             match steps {
                 Some(steps) => {
-                    assert!(html.contains(&format!("{title}\n<dd>{steps}</dd>")), "{role} {from:?} : {html}");
+                    assert!(
+                        html.contains(&format!("{title}\n<p class=\"trajet-choix\">{steps}</p>")),
+                        "{role} {from:?} : {html}"
+                    );
                     // P5-T5d : qui suit le bot (D8) signale le dernier bloc que le visiteur a lu, dans sa version ;
                     // le bloc Équipe ne dit rien.
                     let (block, version) = match from {
@@ -583,6 +586,53 @@ async fn ac_p5_t4_agent_reads_the_bot_journey() -> R<()> {
     Ok(())
 }
 
+/// AC-INBOX-18 : le trajet, du bot à l'équipe, est daté et au-dessus des messages ; une étape absente n'est pas montrée, et une
+/// demande arrivée sans le bot n'a pas de trajet (la date est celle de son premier message).
+#[tokio::test]
+async fn ac_p1_t22_journey_from_bot_to_team() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    testkit::bot::raw_running(&pool).await?;
+    let number = conversation(&pool, "Écran", "open", None).await?;
+    inbound(&pool, number, "Bonjour", false, &[], false).await?;
+    let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    let read = async |lang: &str| {
+        let (status, html) =
+            get(&app, &format!("/c/WS-{number}"), &format!("{cookie}; __Host-waqf-lang={lang}")).await?;
+        assert_eq!(status, StatusCode::OK);
+        Ok::<_, Box<dyn std::error::Error>>(html)
+    };
+    for channel in ["email", "widget"] {
+        sqlx::query("UPDATE conversations SET channel = $1::conv_channel").bind(channel).execute(&pool).await?;
+        assert!(!read("fr").await?.contains("class=\"trajet\""), "{channel} sans bot");
+    }
+    sqlx::query(
+        "UPDATE conversations SET bot_version = 1, bot_from = '1.4.0.b', created_at = '2026-11-03 20:54:10+00'",
+    )
+    .execute(&pool)
+    .await?;
+    for (lang, title, bot, team) in [
+        ("fr", "Trajet de la demande", "Parcours du bot", "Reçue par l&#39;équipe"),
+        ("ar", "مسار الطلب", "مسار الروبوت", "وصل إلى الفريق"),
+        ("en", "Path of the request", "Bot journey", "Received by the team"),
+    ] {
+        let html = read(lang).await?;
+        let (_, rest) = html.split_once("<section class=\"trajet\"").ok_or("trajet absent")?;
+        let (shown, after) = rest.split_once("</section>").ok_or("trajet ouvert")?;
+        assert!(after.contains("<article"), "au-dessus des messages");
+        assert!(shown.contains(title), "{lang} : {shown}");
+        let (first, second) = shown.split_once("</li>").ok_or("deux étapes")?;
+        assert!(first.contains(bot) && !first.contains("<time"), "{lang} : {first}");
+        assert!(second.contains(&format!("<strong>{team}</strong>")), "{lang} : {second}");
+        assert!(
+            second.contains(r#"<time dir="ltr" data-local datetime="2026-11-03T20:54Z">2026-11-03 20:54 UTC</time>"#),
+            "{second}"
+        );
+        assert_eq!(shown.matches("<li").count(), 2);
+    }
+    Ok(())
+}
+
 /// AC-BOT-20 : l'agent lit les réponses au bot en tête de la demande, déclarées par le visiteur, comme du texte.
 #[tokio::test]
 async fn ac_p5_t15_agent_reads_the_answers() -> R<()> {
@@ -596,7 +646,7 @@ async fn ac_p5_t15_agent_reads_the_answers() -> R<()> {
     let read = async || {
         let (status, html) = get(&app, &page, &cookie).await?;
         assert_eq!(status, StatusCode::OK);
-        let shown = html.split_once("<section class=\"au-bot\"").and_then(|(_, rest)| rest.split_once("</section>"));
+        let shown = html.split_once("<section class=\"trajet\"").and_then(|(_, rest)| rest.split_once("</section>"));
         Ok::<_, Box<dyn std::error::Error>>(shown.map(|(shown, after)| (shown.to_owned(), after.contains("<article"))))
     };
     sqlx::query("UPDATE conversations SET channel = 'widget'").execute(&pool).await?;
@@ -612,7 +662,8 @@ async fn ac_p5_t15_agent_reads_the_answers() -> R<()> {
     write(Some(1)).execute(&pool).await?;
     let (shown, before_messages) = read().await?.ok_or("réponses absentes")?;
     assert!(before_messages);
-    assert!(shown.contains("Réponses au bot (déclarées par le visiteur)"), "{shown}");
+    assert!(shown.contains("<strong>Parcours du bot</strong> déclaré par le visiteur</p>"), "{shown}");
+    assert!(!shown.contains("trajet-choix"), "aucun chemin connu : {shown}");
     let first =
         "<dt><bdi lang=\"fr\">Votre &#60;prénom&#62; ?</bdi></dt><dd><bdi>&#60;b&#62;Amina&#60;/b&#62;</bdi></dd>";
     assert!(shown.contains(first), "{shown}");

@@ -141,22 +141,37 @@
 {%- if older > 0 %}{% if let Some(first) = messages.first() %}
 <p class="thread-note"><a href="/c/{{ number }}?view={{ screen.view }}{{ screen.filter_query }}&before={{ first.id }}">{{ tr.msg("conversation-older") }} {{ older }}</a></p>
 {%- endif %}{% endif %}
-{%- if !given.is_empty() || given_lost %}
-<section class="au-bot" aria-labelledby="au-bot">
-<h2 id="au-bot">{{ tr.msg("bot-given-title") }}</h2>
-{%- if given_unverified %}
+{%- if let Some(p) = path %}
+{#- Trajet de la demande (P1-T22g) : une étape absente n'est pas montrée. #}
+<section class="trajet" aria-labelledby="trajet">
+<h2 id="trajet" class="visually-hidden">{{ tr.msg("path-title") }}</h2>
+<ol>
+<li><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#bot"/></svg>
+<p><strong>{{ tr.msg("path-bot") }}</strong> {{ tr.msg("path-declared") }}</p>
+{%- if let Some(way) = p.way %}
+<p class="trajet-choix">{% for (lang, step) in way %}{% if !loop.first %} / {% endif %}<bdi lang="{{ lang }}">{{ step }}</bdi>{% endfor %}</p>
+{%- endif %}
+{%- if p.unverified %}
 <p>{{ tr.msg("bot-given-unverified") }}</p>
 {%- endif %}
-{%- if !given.is_empty() %}
+{%- if !p.given.is_empty() %}
 <dl>
-{%- for a in given %}
+{%- for a in p.given %}
 <div><dt>{% if let Some((lang, title)) = a.title %}<bdi lang="{{ lang }}">{{ title }}</bdi>{% else %}{{ tr.msg("bot-given-no-question") }}{% endif %}</dt><dd><bdi>{{ a.value }}</bdi></dd></div>
 {%- endfor %}
 </dl>
 {%- endif %}
-{%- if given_lost %}
+{%- if p.lost %}
 <p>{{ tr.msg("bot-given-lost") }}</p>
 {%- endif %}
+{%- if let Some((block, version)) = p.block %}
+<p><a href="/bot/report?block={{ block }}&#38;version={{ version }}">{{ tr.msg("bot-report-open") }}</a></p>
+{%- endif %}
+</li>
+<li><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#view-unassigned"/></svg>
+<p><strong>{{ tr.msg("path-team") }}</strong> <time dir="ltr" data-local{% if let Some(d) = p.datetime %} datetime="{{ d }}"{% endif %}>{{ p.received }} UTC</time></p>
+</li>
+</ol>
 </section>
 {%- endif %}
 {%- if files_truncated %}
@@ -394,13 +409,6 @@
 {%- if let Some(name) = product %}
 <dt>{{ tr.msg("details-product") }}</dt>
 <dd><bdi>{{ name }}</bdi></dd>
-{%- endif %}
-{%- if let Some(steps) = bot %}
-<dt>{{ tr.msg("details-bot") }}</dt>
-<dd>{% for (lang, step) in steps %}{% if !loop.first %} / {% endif %}<bdi lang="{{ lang }}">{{ step }}</bdi>{% endfor %}</dd>
-{%- if let Some((block, version)) = bot_block %}
-<dd><a href="/bot/report?block={{ block }}&#38;version={{ version }}">{{ tr.msg("bot-report-open") }}</a></dd>
-{%- endif %}
 {%- endif %}
 <dt>{{ tr.msg("details-tags") }}</dt>
 <dd>
