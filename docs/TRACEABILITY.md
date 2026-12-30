@@ -220,6 +220,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | F-AI-ASSIST | P6-T1 à P6-T5 |
 | F-AI-ANSWER, F-AI-EVAL | P6-T6, P7-T1 à P7-T3 |
 | F-AI-SAFETY | P6-T1, P6-T5 |
+| F-AI-PLUG | P6-T1 (texte), P6-T11 ; voix : après la bascule (ADR 0021) |
 | F-SLA-1 | P2-T4c1 (P2-T12a pour l'annonce « SLA proche ») |
 | F-NOTIF-1 | P1-T10 (mentions), P2-T12 (le reste) |
 | F-NOTIF-2 | P2-T12 (lot e ; choix des emails d'avis : f1 ; heures calmes : f2 ; résumé quotidien : d, faits) |

@@ -400,6 +400,7 @@ Le bot est un parcours à boutons écrit par l'équipe, sans IA jusqu'à P7. L'a
 - **F-AI-ASSIST** (agents) : brouillon de réponse dans la langue du contact, résumé de conversation, traduction à la demande, suggestion de tags et d'articles. **Jamais envoyé automatiquement.**
 - **F-AI-ANSWER** (bot) : réponse sourcée ou abstention, au format de sortie contractuel (AI.md §4), avec vérifications déterministes. Désactivable globalement en 1 clic (coupe-circuit).
 - **F-AI-SAFETY** : pas d'horaire de prière, pas d'avis religieux, pas de demande de compte ou de propriété de mosquée au-delà du lien vers la procédure (F-SENSITIVE-3), pas de données personnelles envoyées sans masquage, budget journalier plafonné.
+- **F-AI-PLUG** (ADR 0030) : toute fonction d'IA, voix comprise, se branche par un format standard sur un modèle du serveur, d'un serveur dédié ou d'une API externe, par un réglage propre à chaque fonction, sans changer le code. Ce qui a le droit de partir reste fixé par F-AI-SAFETY.
 - **F-AI-EVAL** : jeu doré, métriques, CI bloquante, mode ombre avant activation (AI.md §7).
 - **F-AI-SANDBOX** : un administrateur peut essayer l'IA sur une question fictive et voir les sources trouvées, le brouillon, les vérifications et la décision de passer la main, sans rien écrire ni envoyer.
   - **AC-AI-1** : un essai dans le bac à sable ne crée aucune conversation, aucun message, aucune ligne d'outbox ni aucun compteur du bot ; il écrit une ligne d'audit sans le texte de la question.
