@@ -71,6 +71,20 @@ impl AiRunId {
     }
 }
 
+/// Ligne d'envoi (table `outbox`) d'un accusé de réception : son Message-ID la porte (`ack-<ligne>`, P1-T16c).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct AckId(u128);
+
+impl AckId {
+    pub fn parse(input: &str) -> Result<Self, IdError> {
+        parse_hyphenated(input).map(|u| Self(u.as_u128()))
+    }
+    #[must_use]
+    pub fn as_uuid(&self) -> Uuid {
+        Uuid::from_u128(self.0)
+    }
+}
+
 /// Liste sans demande (table `bot_lists`, P5-T16).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct BotListId(u128);

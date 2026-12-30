@@ -284,7 +284,8 @@ message ; celle de la demande est fixée une fois, par le premier message conclu
 Une demande ouverte par un email d'une personne (ou par le formulaire) est ensuite donnée, dans la même transaction, à un agent présent, choisi par la première règle qui convient (P1-T13e), sinon au hasard
 (`store::routing::give`, commande `Route`, événement `Assigned` au nom du système, P1-T13d) ; personne de présent ou répartition coupée : elle reste sans assigné.
 Un avis de non-remise qui cite exactement une de nos réponses entre dans sa demande ; s'il annonce un échec définitif, la même transaction
-met la réponse en échec et rouvre la demande (`PublicReplyFailed`, P2-T4c2, EMAIL §4.4).
+met la réponse en échec et rouvre la demande (`PublicReplyFailed`, P2-T4c2, EMAIL §4.4). L'avis d'un accusé de réception entre de même dans
+sa demande, sans la rouvrir (P1-T16c, EMAIL §4.2).
 
 ### Images jointes : copie reconstruite
 

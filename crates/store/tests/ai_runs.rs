@@ -214,6 +214,15 @@ async fn ac_p6_t5_run_refused_when_it_makes_no_sense() -> R {
     assert_eq!(b.asked(id, 0).await?, Asked::NoMessage);
     let unknown = ConversationId::parse("0190a8f0-0000-7000-8000-0000000000ff")?;
     assert!(matches!(ask(&b.app, &b.cap, unknown, at(0)?).await, Err(RepoError::NotFound)));
+    // L'avis de non-remise d'un accusé n'est pas une question (P1-T16c).
+    b.message(id, "Undelivered", None, 0).await?;
+    sqlx::query(
+        "INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category)
+         SELECT id, sha256('a'), sha256('b'), 'daemon@example.net', '{}', 'ack_bounce' FROM messages",
+    )
+    .execute(&b.pool)
+    .await?;
+    assert_eq!(b.asked(id, 0).await?, Asked::NoMessage);
     b.message(id, "Salam", None, 0).await?;
     let fill = "WITH c AS (INSERT INTO contacts (display_name) SELECT 'x' FROM generate_series(1, $1) RETURNING id),
                      v AS (INSERT INTO conversations (contact_id, channel, status, status_since)

@@ -12,7 +12,7 @@ use crate::EmailAddress;
 use crate::auth::{AuthResults, AuthVerdict, dmarc_aligned};
 use crate::bounce::BounceOutcome;
 use crate::conversation_number::{ConversationNumber, ConversationPrefix};
-use crate::ids::{ConversationId, MessageId};
+use crate::ids::{AckId, ConversationId, MessageId};
 use crate::parsed::ParsedEmail;
 
 /// Résultat de la vérification du jeton de réponse (`reply_token::recipients_token`).
@@ -76,6 +76,13 @@ pub enum ThreadDecision {
         message: MessageId,
         outcome: BounceOutcome,
     },
+    /// Avis de non-remise qui cite exactement notre accusé `ack` (P1-T16c) : il entre dans la demande accusée, même fermée,
+    /// sans rien changer à son statut. Jamais rendu par `resolve_thread`.
+    AckBounce {
+        conversation: ConversationId,
+        ack: AckId,
+        outcome: BounceOutcome,
+    },
     /// Nouvelle conversation liée à `previous` : fil `Closed`, ou Message-ID d'un fil dont l'expéditeur n'est pas le contact.
     NewLinked {
         previous: ConversationId,
@@ -125,7 +132,9 @@ pub fn claimed_sender(email: &ParsedEmail) -> Option<&EmailAddress> {
 pub fn attached_unverified(decision: &ThreadDecision, auth: &AuthResults, from_domain: Option<&str>) -> bool {
     let by_guessable_key = matches!(
         decision,
-        ThreadDecision::Attach { via: ThreadVia::Headers | ThreadVia::Subject, .. } | ThreadDecision::Bounce { .. }
+        ThreadDecision::Attach { via: ThreadVia::Headers | ThreadVia::Subject, .. }
+            | ThreadDecision::Bounce { .. }
+            | ThreadDecision::AckBounce { .. }
     );
     by_guessable_key && !dmarc_aligned(auth, from_domain)
 }

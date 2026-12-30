@@ -488,7 +488,7 @@ async fn ac_p2_t8a_count_matches_what_is_due() -> TestResult {
     for since in [10, 20, 30, 900] {
         ids.push(aged(&pool, "resolved", since).await?);
     }
-    for (id, category) in ids.iter().zip(["human", "auto_reply_header"]) {
+    for (id, category) in ids.iter().zip(["human", "auto_reply_header", "ack_bounce"]) {
         sqlx::query(
             "WITH m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, created_at)
                         SELECT id, 'inbound', contact_id, 'x', status_since + interval '1 second' FROM conversations
