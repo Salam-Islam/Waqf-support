@@ -306,6 +306,12 @@ async fn ac_p3_t3_confirm_without_card_becomes_the_card() -> TestResult {
     for n in 1..=2 {
         request(&admin, n).await?;
     }
+    // Ce que l'équipe a noté sur chaque fiche provisoire (P1-T16d) finit sur celle qui reste, et nulle part ailleurs.
+    sqlx::query(
+        "UPDATE contacts k SET notes = 'note ' || r.n FROM (SELECT id, row_number() OVER (ORDER BY id) AS n FROM contacts) r WHERE r.id = k.id",
+    )
+    .execute(&admin)
+    .await?;
     let (first, second) = (token(1), token(2));
     let both = tokio::join!(confirm(&pool, &first, now()?), confirm(&pool, &second, now()?));
     assert!(both.0? && both.1?);
@@ -314,6 +320,8 @@ async fn ac_p3_t3_confirm_without_card_becomes_the_card() -> TestResult {
                  (SELECT bool_and(c.contact_id = e.contact_id AND c.confirmed_email = e.email AND e.status = 'unverified')
                   FROM conversations c, contact_emails e))";
     assert_eq!(text(&admin, one).await?.as_deref(), Some("1|1|1|0|t"));
+    let notes = text(&admin, "SELECT string_agg((merged_into IS NULL) || ':' || notes, '|') FROM contacts").await?;
+    assert!(matches!(notes.as_deref(), Some("true:note 1\nnote 2" | "true:note 2\nnote 1")), "{notes:?}");
     // L'adresse retirée de la fiche s'oublie aussi dans la demande.
     sqlx::query("DELETE FROM contact_emails").execute(&admin).await?;
     assert_eq!(text(&admin, "SELECT string_agg(confirmed_email::text, '') FROM conversations").await?, None);
