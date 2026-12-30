@@ -4,9 +4,10 @@
 //! identifiant déjà attribué. La disposition (positions, notes) n'est pas un geste logique (`bot_layout`).
 
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 use std::mem::replace;
 
-use super::copy::copied;
+use super::copy::{copied, copied_kind};
 use super::{Block, BlockId, BlockKind, Flow, FlowId, FlowKind, Graph, GraphError};
 use crate::bot::Label;
 use crate::limits;
@@ -35,6 +36,9 @@ pub enum GraphOpError {
     /// Recopié, un texte de ce bloc ou le nom de sa réponse ne tient plus : le raccourcir d'abord.
     #[error("un texte du bloc {0:?} ne tient plus une fois recopié")]
     CopyText(BlockId),
+    /// Copie sans place dans ce parcours : Début, fin d'un autre sous-parcours, appel dans un sous-parcours.
+    #[error("bloc sans place dans ce parcours")]
+    Misplaced,
 }
 
 /// Un geste logique. Un nouveau bloc va à la fin de son parcours ; un nouveau parcours à déclencheur juste avant le
@@ -51,6 +55,12 @@ pub enum GraphOp {
         from: BlockId,
         exit: usize,
         kind: BlockKind,
+    },
+    /// Copie d'un bloc, sous un numéro neuf. Sans `at` : dans son parcours, avec les mêmes suites, et rien n'y mène encore.
+    /// Sinon posée sur cette sortie, de n'importe quel parcours, comme par `InsertBlock`.
+    CopyBlock {
+        id: BlockId,
+        at: Option<(BlockId, usize)>,
     },
     RemoveBlock {
         id: BlockId,
@@ -134,6 +144,7 @@ impl GraphOp {
         match self {
             Self::NewBlock { .. } => "new_block",
             Self::InsertBlock { .. } => "insert_block",
+            Self::CopyBlock { .. } => "copy_block",
             Self::RemoveBlock { .. } => "remove_block",
             Self::BypassBlock { .. } => "bypass_block",
             Self::RestoreBlock { .. } => "restore_block",
@@ -151,7 +162,7 @@ impl GraphOp {
         }
     }
 
-    /// Bloc ou parcours visé, pour le journal des gestes ; le code dit lequel des deux. Pour une insertion, le bloc d'avant. Rien pour un nouveau parcours.
+    /// Bloc ou parcours visé, pour le journal des gestes ; le code dit lequel des deux. Pour une insertion ou une copie collée, le bloc d'avant. Rien pour un nouveau parcours.
     pub fn target(&self) -> Option<u32> {
         match self {
             Self::NewFlow { .. } => None,
@@ -159,6 +170,8 @@ impl GraphOp {
             | Self::BypassBlock { id, .. }
             | Self::SetBlock { id, .. }
             | Self::Link { from: id, .. }
+            | Self::CopyBlock { id, at: None }
+            | Self::CopyBlock { at: Some((id, _)), .. }
             | Self::InsertBlock { from: id, .. } => Some(id.0),
             Self::RestoreBlock { block, .. } => Some(block.id.0),
             Self::RestoreFlow { flow, .. } => Some(flow.id.0),
@@ -233,6 +246,9 @@ impl GraphDraft {
                 GraphOp::RemoveBlock { id }
             }
             GraphOp::InsertBlock { from, exit, kind } => insert_block(&mut flows, fresh_block()?, from, exit, kind)?,
+            GraphOp::CopyBlock { id, at } => {
+                copy_block(&mut flows, fresh_block()?, (id, at), &mut self.graph.answer_names())?
+            }
             GraphOp::RemoveBlock { id } => remove_block(&mut flows, id, None)?,
             GraphOp::BypassBlock { id, to } => remove_block(&mut flows, id, to)?,
             GraphOp::RestoreBlock { flow, at, block, relink, instead } => {
@@ -340,6 +356,48 @@ fn insert_block(
     }
     flow.blocks.push(Block { id, kind });
     Ok(removal(id, to))
+}
+
+/// `new` : le numéro de la copie. `taken` : les noms de réponse déjà pris.
+fn copy_block(
+    flows: &mut [Flow],
+    new: BlockId,
+    (id, at): (BlockId, Option<(BlockId, usize)>),
+    taken: &mut BTreeSet<String>,
+) -> Result<GraphOp, GraphOpError> {
+    let of = |id: BlockId| flows.iter().find(|f| f.blocks.iter().any(|b| b.id == id)).ok_or(GraphOpError::Unknown);
+    let source = of(id)?;
+    let into = at.map_or(Ok(source), |(from, _)| of(from))?;
+    let block = source.blocks.iter().find(|b| b.id == id).ok_or(GraphOpError::Unknown)?;
+    let sub = matches!(into.kind, FlowKind::Sub { .. });
+    let fits = match &block.kind {
+        BlockKind::Start { .. } => false,
+        // Une fin désigne sa sortie par son rang : ailleurs, ce serait une autre sortie.
+        BlockKind::SubEnd { .. } => into.id == source.id,
+        BlockKind::GoTo { .. } => !sub,
+        BlockKind::Message { .. }
+        | BlockKind::Buttons { .. }
+        | BlockKind::Answer(_)
+        | BlockKind::Question { .. }
+        | BlockKind::Team
+        | BlockKind::Mark { .. }
+        | BlockKind::Link { .. }
+        | BlockKind::Video { .. }
+        | BlockKind::Image { .. }
+        | BlockKind::Article { .. }
+        | BlockKind::List { .. } => true,
+    };
+    if !fits {
+        return Err(GraphOpError::Misplaced);
+    }
+    // Ce qu'un texte cite reste la même question.
+    let kind = copied_kind(block, |id| id, taken)?;
+    let into = into.id;
+    if let Some((from, exit)) = at {
+        return insert_block(flows, new, from, exit, kind.unlinked());
+    }
+    flow_mut(flows, into)?.blocks.push(Block { id: new, kind });
+    Ok(GraphOp::RemoveBlock { id: new })
 }
 
 /// Le geste qui retire `id` et fait mener à `to` ce qui y menait.

@@ -70,9 +70,9 @@ fn ac_p0_t2_limits_match_docs() {
     assert_eq!(limits::AUDIT_CODE_SEGMENT_MAX_BYTES, 32);
     assert_eq!(limits::AUDIT_DETAILS_MAX_ENTRIES, 16);
     assert_eq!(limits::AUDIT_DETAILS_MAX_BYTES, 4096);
-    assert_eq!(limits::AUDIT_EXPORT_MAX_ROWS, 100_000);
-    assert_eq!(limits::AUDIT_EXPORT_MAX_BYTES, 32 * 1024 * 1024);
-    assert_eq!(limits::AUDIT_EXPORT_PAGE_ROWS, 1_000);
+    assert_eq!((limits::AUDIT_EXPORT_MAX_ROWS, limits::AUDIT_EXPORT_PAGE_ROWS), (100_000, 1_000));
+    assert_eq!((limits::AUDIT_EXPORT_MAX_BYTES, limits::AUDIT_EXPORTS_AT_ONCE), (32 * 1024 * 1024, 1));
+    assert_eq!((limits::AUDIT_EXPORT_MAX_PER_WINDOW, limits::AUDIT_EXPORT_WINDOW.as_secs()), (10, 3600)); // PLAN P2-T24
     assert_eq!(limits::SECRET_FILE_MAX_BYTES, 4 * limits::KIB);
     assert_eq!(limits::INVITATION_VALIDITY.as_secs(), 48 * 3600);
     assert_eq!(limits::DB_ACQUIRE_TIMEOUT.as_secs(), 2); // /readyz répond vite quand la base ne répond pas
@@ -188,6 +188,10 @@ fn ac_p2_t10_reconcile_limits() {
     assert_eq!(limits::MAILBOX_ARCHIVE_PERIOD, std::time::Duration::from_hours(1));
     assert_eq!((limits::MAILBOX_ARCHIVE_BATCH, limits::MAILBOX_ARCHIVE_PASS_MAX), (100, 2_000));
     assert_eq!(limits::MAILBOX_ARCHIVE_MIN_MONTHS, 3);
+    assert_eq!(
+        (limits::ANONYMISE_MIN_MONTHS, limits::ANONYMISE_USUAL_MONTHS, limits::ANONYMISE_BATCH_MAX),
+        (6, 24, 20)
+    );
     assert_eq!(limits::MAILBOX_ARCHIVE_BUDGET, std::time::Duration::from_mins(20));
     assert_eq!(limits::RECONCILE_OVERDUE, std::time::Duration::from_hours(26));
     assert!(limits::RECONCILE_OVERDUE > limits::RECONCILE_PERIOD, "le retard laisse passer une période");
@@ -575,6 +579,11 @@ fn ac_p4_t3_import_limits() {
     assert_eq!((limits::OLD_PATH_MAX_BYTES, limits::ARTICLE_OLD_PATHS_MAX), (500, 10));
 }
 
+#[test]
+fn ac_p2_t37_links_form_limit() {
+    assert_eq!((limits::RESPONSE_ALLOWED_LINKS_MAX, limits::LINKS_FORM_MAX_BYTES), (50, 65_536));
+}
+
 /// P1-T7c2 : bornes du contrôle antivirus.
 #[test]
 fn ac_p1_t7_antivirus_limits() {
@@ -584,9 +593,22 @@ fn ac_p1_t7_antivirus_limits() {
     assert_eq!(limits::ANTIVIRUS_SIGNATURES_MAX_AGE.as_secs(), 604_800); // 7 jours
 }
 
+/// P1-T16d : bornes d'une fiche contact corrigée à la main.
+#[test]
+fn ac_p1_t16_card_limits() {
+    assert_eq!((limits::CONTACT_NOTES_MAX_CHARS, limits::CONTACT_FORMER_NAMES_MAX), (2_000, 10));
+    assert_eq!(limits::CONTACT_CARD_FORM_MAX_BYTES, 131_072);
+}
+
 /// P1-T16b : bornes d'une fusion de deux fiches contact, faite en une transaction.
 #[test]
 fn ac_p1_t16_merge_limits() {
     assert_eq!((limits::CONTACT_MERGE_MAX_CONVERSATIONS, limits::CONTACT_MERGE_MAX_ADDRESSES), (1_000, 20));
     assert_eq!(limits::CONTACT_MERGE_FIELD_MAX_CHARS, 254);
+}
+
+/// P1-T7b3 : la page d'un PDF a moins de temps qu'une image.
+#[test]
+fn ac_p1_t7_pdf_page_time_limit() {
+    assert_eq!((limits::RENDER_PDF_TIMEOUT.as_secs(), limits::RENDER_TIMEOUT.as_secs()), (10, 30));
 }

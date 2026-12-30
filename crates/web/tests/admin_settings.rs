@@ -139,7 +139,7 @@ async fn ac_p2_t8a_settings_page_by_role() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let lasting = format!("{LASTING}?auto_close_hours=720&raw_days=90&sent_file_days=365{KEPT}");
-    let body = r#"{"version":0,"auto_close_hours":720,"raw_days":90,"sent_file_days":365,"received_file_days":90,"bot_list_email_months":24,"bot_list_settled_months":36,"bot_report_days":366,"article_feedback_days":180,"mailbox_archive_months":24}"#;
+    let body = r#"{"version":0,"auto_close_hours":720,"raw_days":90,"sent_file_days":365,"received_file_days":90,"bot_list_email_months":24,"bot_list_settled_months":36,"bot_report_days":366,"article_feedback_days":180,"mailbox_archive_months":24,"anonymise_months":0}"#;
     for (seed, role) in [(1, "agent"), (2, "viewer")] {
         let (_, who) = account(&pool, &format!("{role}@example.org"), role, Some(seed)).await?;
         for path in [PAGE, lasting.as_str()] {
@@ -307,7 +307,7 @@ async fn ac_p2_t8a_lasting_confirmed_with_the_key() -> R<()> {
 
     let body = |version: i64, raw: u32| {
         format!(
-            r#"{{"version":{version},"auto_close_hours":720,"raw_days":{raw},"sent_file_days":365,"received_file_days":60,"bot_list_email_months":12,"bot_list_settled_months":13,"bot_report_days":30,"article_feedback_days":31,"mailbox_archive_months":12}}"#
+            r#"{{"version":{version},"auto_close_hours":720,"raw_days":{raw},"sent_file_days":365,"received_file_days":60,"bot_list_email_months":12,"bot_list_settled_months":13,"bot_report_days":30,"article_feedback_days":31,"mailbox_archive_months":12,"anonymise_months":18}}"#
         )
     };
     let save = async |body: String, token| Ok::<_, Box<dyn Error>>(post(&app, LASTING, &owner, &body, token).await?.0);
@@ -322,19 +322,91 @@ async fn ac_p2_t8a_lasting_confirmed_with_the_key() -> R<()> {
     assert_eq!(save(body(1, 0), true).await?, StatusCode::UNAUTHORIZED, "usage unique");
     assert_eq!(versions(&pool).await?, (0, 1));
     // P2-T40b : chaque durée à sa place.
-    let kept: (i32, i32, i32, i32, i32, i32) = sqlx::query_as(
+    let kept: (i32, i32, i32, i32, i32, i32, i32) = sqlx::query_as(
         "SELECT received_file_days, bot_list_email_months, bot_list_settled_months, bot_report_days, article_feedback_days,
-                mailbox_archive_months FROM service_settings",
+                mailbox_archive_months, anonymise_months FROM service_settings",
     )
     .fetch_one(&pool)
     .await?;
-    assert_eq!(kept, (60, 12, 13, 30, 31, 12));
+    assert_eq!(kept, (60, 12, 13, 30, 31, 12, 18));
     let html = get(&app, "/admin/settings?saved=1", &owner).await?.1;
     assert!(html.contains("Réglages enregistrés.") && html.contains(r#"value="720""#), "{html}");
-    let same = "&received_file_days=60&bot_list_email_months=12&bot_list_settled_months=13&bot_report_days=30&article_feedback_days=31&mailbox_archive_months=12";
+    let same = "&received_file_days=60&bot_list_email_months=12&bot_list_settled_months=13&bot_report_days=30&article_feedback_days=31&mailbox_archive_months=12&anonymise_on=on&anonymise_months=18";
     let html =
         get(&app, &format!("{LASTING}?auto_close_hours=720&raw_days=&sent_file_days=365{same}"), &owner).await?.1;
     assert!(html.contains("Aucun changement"), "{html}");
+    Ok(())
+}
+
+/// P2-T8b5 : la case est décochée partout au départ, avec 24 mois proposés ; décochée, ses mois ne comptent pas ; cochée, il les lui
+/// faut. La confirmation dit combien de demandes seraient vidées, et que rien ne revient.
+#[tokio::test]
+async fn ac_p2_t8b_old_requests_option_unticked_until_chosen() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    testkit::erasure::seed(&pool).await?;
+    sqlx::raw_sql(
+        "UPDATE conversations SET status = 'closed', status_since = '2020-01-01Z';
+         UPDATE messages SET created_at = '2020-01-01Z';
+         UPDATE inbound_emails SET received_at = '2020-01-01Z';
+         UPDATE drafts SET updated_at = '2020-01-01Z';
+         DELETE FROM bot_list_entries",
+    )
+    .execute(&pool)
+    .await?;
+    let app = app(&pool)?;
+    let (_, admin) = account(&pool, "a@example.org", "admin", Some(1)).await?;
+    let (_, owner) = account(&pool, "o@example.org", "owner", Some(2)).await?;
+    let box_of = |html: &str| -> R<(String, String)> {
+        let (_, rest) = html.split_once(r#"name="anonymise_on""#).ok_or("case")?;
+        let (tick, rest) = rest.split_once('>').ok_or("case")?;
+        let (_, rest) = rest.split_once(r#"name="anonymise_months""#).ok_or("mois")?;
+        Ok((tick.to_owned(), rest.split_once('>').ok_or("mois")?.0.to_owned()))
+    };
+    let (tick, months) = box_of(&get(&app, PAGE, &owner).await?.1)?;
+    assert!(!tick.contains("checked") && !tick.contains("disabled"), "{tick}");
+    assert!(months.contains(r#"value="24" min="6" max="120""#) && !months.contains("disabled"), "{months}");
+    let (tick, months) = box_of(&get(&app, PAGE, &admin).await?.1)?;
+    assert!(tick.contains("disabled") && months.contains("disabled"), "{tick} {months}");
+
+    let ask = async |rest: &str| {
+        get(&app, &format!("{LASTING}?auto_close_hours=&raw_days=&sent_file_days={KEPT}{rest}"), &owner).await
+    };
+    let warning = "Une demande rendue anonyme ne revient pas";
+    for unticked in ["", "&anonymise_months=24", "&anonymise_months=", "&anonymise_on=off&anonymise_months=24"] {
+        let html = ask(unticked).await?.1;
+        assert!(
+            html.contains(r#"name="anonymise_months" value="0""#) && !html.contains(warning),
+            "{unticked} : {html}"
+        );
+    }
+    let (status, html) = ask("&anonymise_on=on&anonymise_months=24").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("<td>jamais</td><td>24 mois</td><td>2</td>") && html.contains(warning), "{html}");
+    assert!(html.contains(r#"name="anonymise_months" value="24""#), "{html}");
+    for wrong in ["", "0", "5", "121", "x"] {
+        let (status, html) = ask(&format!("&anonymise_on=on&anonymise_months={wrong}")).await?;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{wrong}");
+        assert!(html.contains("Valeur hors des limites : Rendre anonymes"), "{html}");
+        let (tick, months) = box_of(&html)?;
+        assert!(tick.contains("checked") && months.contains(&format!(r#"value="{wrong}""#)), "{tick} {months}");
+        assert!(months.contains(r#"aria-invalid="true""#), "{months}");
+    }
+    // Une autre durée refusée garde la case et ses mois tels que tapés.
+    let (_, html) = get(&app, &format!("{LASTING}?raw_days=5{KEPT}&anonymise_months=30"), &owner).await?;
+    let (tick, months) = box_of(&html)?;
+    assert!(!tick.contains("checked") && months.contains(r#"value="30""#), "{tick} {months}");
+
+    sqlx::query(
+        "UPDATE service_settings SET anonymise_months = 36, auto_close_hours = 0, raw_days = 0, sent_file_days = 0",
+    )
+    .execute(&pool)
+    .await?;
+    for language in ["fr", "en", "ar"] {
+        let html = get(&app, PAGE, &format!("{owner}; __Host-waqf-lang={language}")).await?.1;
+        let (tick, months) = box_of(&html)?;
+        assert!(tick.contains("checked") && months.contains(r#"value="36""#), "{language} : {tick} {months}");
+        assert!(!html.contains(">settings-") && !html.contains("setting-anonymise"), "clé non traduite, {language}");
+    }
     Ok(())
 }
 
@@ -650,7 +722,8 @@ async fn ac_p1_t13f_rule_change_needs_right_and_audited() -> R<()> {
     let wrong = "Choisissez au moins une destination";
     let refusals = [
         (RULES, format!("name=+&to=a:{agent}&percent=5"), StatusCode::UNPROCESSABLE_ENTITY, "Il faut un nom"),
-        (RULES, "name=Saisie".to_owned(), StatusCode::UNPROCESSABLE_ENTITY, wrong),
+        (RULES, "name=Saisie".to_owned(), StatusCode::UNPROCESSABLE_ENTITY, "Cette règle ne ferait rien"),
+        (RULES, format!("name=Saisie&priority=high&to=a:{agent}&percent=0"), StatusCode::UNPROCESSABLE_ENTITY, wrong),
         (RULES, format!("name=Saisie&to=a:{agent}&percent=101"), StatusCode::UNPROCESSABLE_ENTITY, wrong),
         (RULES, format!("name=Saisie&to=a:{agent}&percent=abc"), StatusCode::UNPROCESSABLE_ENTITY, wrong),
         (
@@ -671,7 +744,7 @@ async fn ac_p1_t13f_rule_change_needs_right_and_audited() -> R<()> {
         assert!(html.contains(text), "{body} : {html}");
         assert_eq!(html.contains(r#"value="Saisie""#), body.contains("Saisie"), "{body} : {html}");
     }
-    for body in ["language=xx", "channel=xx", "tag=xx"] {
+    for body in ["language=xx", "channel=xx", "tag=xx", "product=xx", "priority=xx"] {
         assert_eq!(post(&app, RULES, &boss, body, false).await?.0, StatusCode::BAD_REQUEST, "{body}");
     }
     assert_eq!(post(&app, &format!("{one}/zz"), &boss, "version=1", false).await?.0, StatusCode::NOT_FOUND);
@@ -763,14 +836,14 @@ async fn ac_p1_t13f_order_and_trial() -> R<()> {
     assert!(absent.contains("Au hasard, car personne") && absent.contains("Arabe"), "{absent}");
     sqlx::query("UPDATE agents SET available = true").execute(&pool).await?;
     assert_eq!(gesture("Tout", "off").await?, StatusCode::OK);
-    assert!(answer("channel=email&language=fr&tag=").await?.contains("Aucune règle ne convient"));
+    assert!(answer("channel=email&language=fr&tag=").await?.contains("Aucune règle ne dit à qui la donner"));
 
     let review = "À revoir";
     assert!(!get(&app, "/admin/routing", &boss).await?.1.contains(review));
     sqlx::query("UPDATE agents SET disabled_at = now() WHERE email = 'agent@example.org'").execute(&pool).await?;
     let html = get(&app, "/admin/routing", &boss).await?.1;
     assert_eq!(html.matches(review).count(), 3, "{html}");
-    assert!(answer("channel=widget&language=ar&tag=").await?.contains("Aucune règle ne convient"));
+    assert!(answer("channel=widget&language=ar&tag=").await?.contains("Aucune règle ne dit à qui la donner"));
     sqlx::query("UPDATE agents SET available = false").execute(&pool).await?;
     assert!(answer("channel=email&language=&tag=").await?.contains("Personne n&#39;est présent"));
     assert_eq!(post(&app, ROUTING, &boss, "routing=off", false).await?.0, StatusCode::OK);
@@ -825,6 +898,82 @@ async fn ac_p1_t13f_rule_is_shown_as_saved() -> R<()> {
     assert_eq!(post(&app, ROUTING, &boss, "routing=off", false).await?.0, StatusCode::OK);
     let html = get(&app, &trial, &boss).await?.1;
     assert!(html.contains("La répartition est coupée") && !html.contains("<strong><bdi>Tele"), "{html}");
+    Ok(())
+}
+
+/// P2-T23 (F-CONV-3) : une règle fixe une priorité, avec ou sans destination, d'après le produit s'il y en a au catalogue ; la
+/// liste, le formulaire et l'essai le disent, même répartition coupée. Un produit retiré sort du formulaire, qui le dit.
+#[tokio::test]
+async fn ac_p2_t23_priority_rule_on_screen() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (agent, _) = account(&pool, "agent@example.org", "agent", Some(1)).await?;
+    let (_, boss) = account(&pool, "admin@example.org", "admin", Some(2)).await?;
+    let new = format!("{RULES}/new");
+    for page in [new.as_str(), "/admin/routing"] {
+        assert!(!get(&app, page, &boss).await?.1.contains(r#"name="product""#), "catalogue vide : {page}");
+    }
+    let items: Vec<String> = sqlx::query_scalar(
+        "INSERT INTO catalogue_items (kind, slug, label_fr, label_ar, label_en, position, retired)
+         VALUES ('product', 'ecran', 'Écran', 'x', 'x', 1, false), ('product', 'vieux', 'Ancien', 'x', 'x', 2, true),
+                ('theme', 'panne', 'Panne', 'x', 'x', 1, false) RETURNING id::text",
+    )
+    .fetch_all(&pool)
+    .await?;
+    let [screen, old, theme] = items.as_slice() else { return Err("trois entrées".into()) };
+    let page = get(&app, &new, &boss).await?.1;
+    assert!(page.contains(screen.as_str()) && !page.contains(old.as_str()) && !page.contains(theme.as_str()), "{page}");
+    for body in [
+        format!("name=Panne&product={screen}&priority=high&to=&percent="),
+        format!("name=Tout&priority=low&to=a:{agent}&percent=100"),
+    ] {
+        assert_eq!(post(&app, RULES, &boss, &body, false).await?.0, StatusCode::OK, "{body}");
+    }
+    let refused = post(&app, RULES, &boss, &format!("name=Autre&product={old}&priority=high"), false).await?;
+    assert_eq!(refused.0, StatusCode::CONFLICT);
+    assert!(refused.1.contains(r#"<option value="high" selected>haute</option>"#), "saisie gardée : {}", refused.1);
+
+    let list = get(&app, "/admin/routing", &boss).await?.1;
+    let list = list.split(r#"<ol class="regles">"#).nth(1).and_then(|l| l.split("</ol>").next()).ok_or("liste")?;
+    let (first, second) = list.split_once(r#"class="regle-gestes""#).ok_or("gestes")?;
+    for shown in ["Produit : <bdi>Écran</bdi>", "<li>Priorité : <bdi>haute</bdi></li>"] {
+        assert!(first.contains(shown), "{shown} : {first}");
+    }
+    assert!(!list.contains("À revoir") && !list.contains("Le reste : au hasard"), "{list}");
+    assert!(second.contains("<li>Priorité : <bdi>basse</bdi></li>") && second.contains("100 %"), "{second}");
+
+    let trial = async |query: &str| -> R<Vec<String>> {
+        let html = get(&app, &format!("/admin/routing?{query}"), &boss).await?.1;
+        let said = html.split(r#"<p role="status">"#).skip(1).filter_map(|t| t.split("</p>").next());
+        Ok(said.map(ToOwned::to_owned).collect())
+    };
+    let gives = "Règle qui décide : <strong><bdi>Tout</bdi></strong>".to_owned();
+    let high = "Priorité : <bdi>haute</bdi> · <strong><bdi>Panne</bdi></strong>".to_owned();
+    let low = "Priorité : <bdi>basse</bdi> · <strong><bdi>Tout</bdi></strong>".to_owned();
+    assert_eq!(trial(&format!("channel=widget&product={screen}")).await?, [gives.clone(), high.clone()]);
+    assert_eq!(trial("channel=email").await?, [gives, low]);
+    assert_eq!(post(&app, ROUTING, &boss, "routing=off", false).await?.0, StatusCode::OK);
+    let off = trial(&format!("channel=widget&product={screen}")).await?;
+    assert!(off.len() == 2 && off[0].contains("La répartition est coupée") && off[1] == high, "{off:?}");
+
+    let one = format!("{RULES}/{}", rule_id(&pool, "Panne").await?);
+    let lost = "n&#39;est donc plus dans ce formulaire";
+    let form = get(&app, &one, &boss).await?.1;
+    assert!(form.contains(&format!(r#"<option value="{screen}" selected>Écran</option>"#)), "{form}");
+    assert!(form.contains(r#"<option value="high" selected>"#) && !form.contains(lost), "{form}");
+    sqlx::query("UPDATE catalogue_items SET retired = true WHERE slug = 'ecran'").execute(&pool).await?;
+    assert!(get(&app, &one, &boss).await?.1.contains(lost));
+    let html = get(&app, "/admin/routing", &boss).await?.1;
+    assert_eq!(html.matches("À revoir").count(), 1, "{html}");
+    assert!(html.contains("cette règle ne joue plus"), "{html}");
+    // Destinations perdues : la phrase dit si la priorité joue encore.
+    sqlx::query("UPDATE agents SET disabled_at = now() WHERE email = 'agent@example.org'").execute(&pool).await?;
+    let (rank, nobody) = ("mais fixe toujours la priorité", "elle ne donne donc plus de demande");
+    let html = get(&app, "/admin/routing", &boss).await?.1;
+    assert!(html.contains(rank) && !html.contains(nobody), "{html}");
+    sqlx::query("UPDATE routing_rules SET priority = NULL WHERE name = 'Tout'").execute(&pool).await?;
+    let html = get(&app, "/admin/routing", &boss).await?.1;
+    assert!(!html.contains(rank) && html.contains(nobody), "{html}");
     Ok(())
 }
 

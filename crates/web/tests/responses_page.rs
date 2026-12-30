@@ -496,3 +496,30 @@ async fn ac_p1_t22_response_read_with_its_formatting() -> R<()> {
     assert!(compared.contains("<bdi dir=\"ltr\">https://example.org/aide</bdi>"), "{compared}");
     Ok(())
 }
+
+/// P2-T37c : les sites réglés à l'écran remplacent ceux du serveur, sans redémarrer.
+#[tokio::test]
+async fn ac_p2_t37_responses_follow_the_links_of_the_screen() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let editor = signed_in(&app, &pool, "redaction@example.org", "admin").await?;
+    let text =
+        |host: &str| form(&[("title", host), ("scope", "agents"), ("body", &format!("[Voir](https://{host}/aide)"))]);
+    let send =
+        async |host: &str| -> R<StatusCode> { Ok(post(&app, "/responses", &editor, &text(host), true).await?.0) };
+    let refused = StatusCode::UNPROCESSABLE_ENTITY;
+    assert_eq!(send("neuf.example.org").await?, refused);
+    assert_ne!(send("example.org").await?, refused);
+    sqlx::query("UPDATE service_settings SET links_version = 1, allowed_links = '{neuf.example.org/}'")
+        .execute(&pool)
+        .await?;
+    assert_ne!(send("neuf.example.org").await?, refused);
+    assert_eq!(send("example.org").await?, refused);
+    assert_eq!(responses(&pool).await?.len(), 2);
+    // La page des sites dit combien de réponses en citeront un hors de la liste.
+    sqlx::query("UPDATE agents SET role = 'owner'").execute(&pool).await?;
+    let html = get(&app, "/admin/links/confirm?links=example.org", &editor).await?.1;
+    assert!(html.contains(r#"id="reponses-dehors""#) && html.contains("1 réponse type citera"), "{html}");
+    assert!(get(&app, "/admin/links/confirm?links=", &editor).await?.1.contains("2 réponses types citeront"));
+    Ok(())
+}

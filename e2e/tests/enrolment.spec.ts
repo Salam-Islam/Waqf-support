@@ -5081,7 +5081,7 @@ test("ac_p1_t7_attachments_shown_e2e", async ({ browser }, info) => {
         SELECT m.id, sha256('original'), f.name, f.mime, f.size, f.scan::scan_status,
                CASE WHEN f.copy THEN decode('${hex}', 'hex') END, CASE WHEN f.copy THEN decode('${thumbnail}', 'hex') END, now() + f.keep, CASE WHEN f.keep < interval '0' THEN now() END
         FROM m, (VALUES ('ecran-salle.jpg', 'image/jpeg', 1843200, 'clean', true, interval '90 days'),
-                        ('horaires-ramadan.pdf', 'application/pdf', 245760, 'pending', false, interval '90 days'),
+                        ('horaires-ramadan.pdf', 'application/pdf', 245760, 'clean', true, interval '90 days'),
                         ('installer.bin', 'application/octet-stream', 52000, 'rejected', false, interval '90 days'),
                         ('ancienne-photo.png', 'image/png', 3500, 'clean', false, interval '-1 day')) f(name, mime, size, scan, copy, keep)`);
   const number = sql("SELECT number FROM conversations WHERE subject = 'Photo de l''écran de la salle' ORDER BY number DESC LIMIT 1");
@@ -5092,10 +5092,14 @@ test("ac_p1_t7_attachments_shown_e2e", async ({ browser }, info) => {
     await tab.goto(`/c/WS-${number}`);
     const list = tab.locator("ul.pj");
     await expect(list.locator("li")).toHaveCount(4);
-    const image = list.locator("img");
-    await expect(image).toHaveCount(1);
+    await expect(list.locator("img")).toHaveCount(2);
+    const image = list.locator("img").first();
     await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBe(120);
-    await expect(list.locator("a")).toHaveCount(1);
+    await expect(list.locator("a")).toHaveCount(2);
+    // P1-T7b3 : d'un PDF, la première page seulement, et l'écran le dit.
+    const first = language === "fr" ? "Première page seulement, peut-être incomplète" : "الصفحة الأولى فقط، وقد تكون ناقصة";
+    await expect(list.locator("li", { hasText: "horaires-ramadan.pdf" })).toContainText(first);
+    await expect(list.getByText(first)).toHaveCount(1);
     await expect(list).toContainText(language === "fr" ? "Pièce jointe expirée" : "انتهت صلاحية المرفق");
     const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
@@ -5103,7 +5107,7 @@ test("ac_p1_t7_attachments_shown_e2e", async ({ browser }, info) => {
     await tab.screenshot({ path: info.outputPath(`pieces-jointes-${language}-${colorScheme}.png`) });
     // Au clavier : le lien de l'aperçu se prend au Tab et s'ouvre dans un onglet, en image seule.
     const opened = context.waitForEvent("page");
-    await list.locator("a").focus();
+    await list.locator("a").first().focus();
     await tab.keyboard.press("Enter");
     const copy = await opened;
     await copy.waitForLoadState();
@@ -7034,10 +7038,19 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
     // P2-T16 : l'âge d'archivage, 24 mois au départ.
     await expect(tab.locator('input[name="mailbox_archive_months"]')).toHaveValue("24");
     await tab.locator('input[name="mailbox_archive_months"]').fill("12");
+    // P2-T8b5 : l'anonymisation est décochée, 24 mois proposés ; cochée au clavier, la confirmation prévient.
+    const anonymise = tab.locator('input[name="anonymise_on"]');
+    await expect(anonymise).not.toBeChecked();
+    await expect(tab.locator('input[name="anonymise_months"]')).toHaveValue("24");
+    await anonymise.focus();
+    await tab.keyboard.press("Space");
+    await expect(anonymise).toBeChecked();
     await tab.locator('form[action="/admin/settings/lasting"] button').click();
     await expect(tab.getByRole("heading", { level: 1, name: w.confirm })).toBeVisible();
     await expect(tab.locator(".tags tbody tr").first().locator("td").nth(1)).toHaveText(w.hours);
     await expect(tab.locator("#settings-lasting button")).toBeHidden();
+    await expect(tab.locator("main .form-error")).toHaveCount(1);
+    await expect(tab.locator('#settings-lasting input[name="anonymise_months"]')).toHaveValue("24");
     await sound("confirmer");
     // P2-T40c : la durée des connexions a sa page.
     await tab.goto("/admin/sessions");
@@ -7056,7 +7069,7 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
   sql("UPDATE agent_passkeys SET passkey_json = jsonb_set(passkey_json, '{cred,counter}', '0')");
   problems.length = 0;
   const asked = "/admin/settings/lasting?auto_close_hours=8760&raw_days=3650&sent_file_days="
-    + "&received_file_days=&bot_list_email_months=12&bot_list_settled_months=36&bot_report_days=366&article_feedback_days=90&mailbox_archive_months=";
+    + "&received_file_days=&bot_list_email_months=12&bot_list_settled_months=36&bot_report_days=366&article_feedback_days=90&mailbox_archive_months=&anonymise_on=on&anonymise_months=36";
   await page.goto(asked);
   const save = page.locator("#settings-lasting button");
   await page.locator("#reauth button").click();
@@ -7072,7 +7085,7 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
   await expect(page.locator('input[name="raw_days"]')).toHaveValue("3650");
   await expect(page.locator('input[name="sent_file_days"]')).toHaveValue("");
   expect(sql("SELECT auto_close_hours, raw_days, sent_file_days, lasting_version FROM service_settings")).toBe("8760|3650|0|2");
-  expect(sql("SELECT received_file_days, bot_list_email_months, article_feedback_days, mailbox_archive_months FROM service_settings")).toBe("0|12|90|0");
+  expect(sql("SELECT received_file_days, bot_list_email_months, article_feedback_days, mailbox_archive_months, anonymise_months FROM service_settings")).toBe("0|12|90|0|36");
   await page.goto("/admin/sessions/confirm?signed_in_idle_hours=8&signed_in_max_days=7");
   const shorten = page.locator("#settings-sessions button");
   await page.locator("#reauth button").click();
@@ -7081,6 +7094,18 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
   await expect(page.getByRole("status").filter({ hasText: "Réglages enregistrés." })).toBeVisible();
   await expect(page.locator('input[name="signed_in_idle_hours"]')).toHaveValue("8");
   expect(sql("SELECT signed_in_idle_hours, signed_in_max_days, signed_in_version FROM service_settings")).toBe("8|7|1");
+  // P2-T52b : les mises à jour, avec la clé et au clavier.
+  await page.goto("/admin/updates");
+  await page.getByRole("radio", { name: "Installer les correctifs de sécurité" }).check();
+  await page.locator('input[name="updates_hour"]').fill("4");
+  await page.keyboard.press("Enter");
+  const updates = page.locator("#settings-updates button");
+  await page.locator("#reauth button").click();
+  await expect(updates).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: "Réglages enregistrés." })).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Installer les correctifs de sécurité" })).toBeChecked();
+  expect(sql("SELECT updates_mode, updates_hour, updates_version FROM service_settings")).toBe("security|4|1");
   expect(problems.filter((text) => !/409 \(Conflict\)/.test(text))).toEqual([]);
 });
 
@@ -7176,6 +7201,65 @@ test("ac_p2_t39_role_rights_e2e", async ({ browser }, info) => {
   expect(agents()).toBe(starting);
   expect(problems).toEqual([]);
 });
+
+test("ac_p2_t37_allowed_sites_e2e", async ({ browser }, info) => {
+  // P2-T37c (AC-ADMIN-1-11) : la liste des sites s'ouvre depuis les réglages, une ligne fausse est nommée sans perdre la saisie,
+  // la page de confirmation dit ce qui change, la clé enregistre. Français et arabe, clair et sombre, large et téléphone, axe.
+  sql("UPDATE agents SET role = 'owner' WHERE email = 'admin@example.org'");
+  const words = {
+    fr: { title: "Sites autorisés", confirm: "Confirmer les sites autorisés" },
+    ar: { title: "المواقع المسموح بها", confirm: "تأكيد المواقع المسموح بها" },
+  } as const;
+  for (const [language, colorScheme, width] of [
+    ["fr", "light", 1280], ["ar", "dark", 1280], ["fr", "dark", 390], ["ar", "light", 390],
+  ] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    const w = words[language];
+    const name = `p2-t37c-${language}-${colorScheme}-${width}`;
+    const sound = async (screen: string) => {
+      await expect(tab.locator("html")).toHaveAttribute("dir", language === "ar" ? "rtl" : "ltr");
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} ${screen} : rien ne déborde`).toBe(true);
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${name} ${screen} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await tab.screenshot({ path: info.outputPath(`${name}-${screen}.png`), fullPage: true });
+    };
+    await tab.goto("/admin");
+    await tab.locator('main a[href="/admin/links"]').first().click();
+    await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
+    const list = tab.locator('textarea[name="links"]');
+    await expect(list).toHaveValue("example.org/aide");
+    await sound("page");
+    await list.fill("www.example.org\nhttp://example.net");
+    await list.press("Tab");
+    await tab.keyboard.press("Enter");
+    await expect(tab.locator("#reglage-erreur")).toContainText("http://example.net");
+    await expect(list).toHaveValue("www.example.org\nhttp://example.net");
+    await sound("refus");
+    await list.fill("https://www.example.org\nexample.org/centre");
+    await list.press("Tab");
+    await tab.keyboard.press("Enter");
+    await expect(tab.getByRole("heading", { level: 1, name: w.confirm })).toBeVisible();
+    await expect(tab.locator("#liens-ajoutes li")).toHaveCount(2);
+    await expect(tab.locator("#liens-retires li")).toHaveText(["example.org/aide"]);
+    await expect(tab.locator("#settings-links button")).toBeHidden();
+    await sound("confirmer");
+    await context.close();
+  }
+  expect(sql("SELECT links_version FROM service_settings")).toBe("0");
+
+  sql("UPDATE agent_passkeys SET passkey_json = jsonb_set(passkey_json, '{cred,counter}', '0')");
+  problems.length = 0;
+  await page.goto("/admin/links/confirm?version=0&links=example.org/aide%0Awww.example.org");
+  const save = page.locator("#settings-links button");
+  await page.locator("#reauth button").click();
+  await expect(save).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: "Réglages enregistrés." })).toBeVisible();
+  await expect(page.locator('textarea[name="links"]')).toHaveValue("example.org/aide\nwww.example.org/");
+  expect(sql("SELECT links_version, array_to_string(allowed_links, ' ') FROM service_settings")).toBe("1|example.org/aide www.example.org/");
+  expect(problems.filter((text) => !/422 \(Unprocessable/.test(text))).toEqual([]);
+});
+
 
 test("ac_p2_t36_one_settings_page_e2e", async ({ browser }, info) => {
   // P2-T36a (F-ADMIN-4) : la page unique « Réglages », trouvée et parcourue au clavier. La recherche filtre pendant la frappe, sans
@@ -7370,8 +7454,8 @@ test("ac_p2_t35_tool_name_page_e2e", async ({ browser }, info) => {
 test("ac_p1_t13f_rules_screen_with_keyboard_and_arabic", async ({ browser }, info) => {
   // P1-T13f : ajouter deux règles, les ordonner, en couper une et essayer une demande, au clavier seul ; français puis arabe.
   const words = {
-    fr: { save: "Enregistrer", up: "Monter", off: "Couper", trial: "Essayer", rule: "Règle qui décide", chance: "Aucune règle ne convient" },
-    ar: { save: "حفظ", up: "رفع", off: "إيقاف", trial: "تجربة", rule: "القاعدة التي تقرر", chance: "لا قاعدة مناسبة" },
+    fr: { save: "Enregistrer", up: "Monter", off: "Couper", trial: "Essayer", rule: "Règle qui décide", chance: "Aucune règle ne dit à qui la donner" },
+    ar: { save: "حفظ", up: "رفع", off: "إيقاف", trial: "تجربة", rule: "القاعدة التي تقرر", chance: "لا قاعدة تحدد من يستلمه" },
   } as const;
   for (const [language, colorScheme, width] of [["fr", "light", 1280], ["ar", "dark", 390]] as const) {
     sql("DELETE FROM routing_rules");
@@ -7414,6 +7498,48 @@ test("ac_p1_t13f_rules_screen_with_keyboard_and_arabic", async ({ browser }, inf
     await tab.goto("/admin/routing/rules/new");
     await tab.screenshot({ path: info.outputPath(`p1-t13f-${language}-regle.png`), fullPage: true });
     expect(errors).toEqual([]);
+    await context.close();
+  }
+  sql("DELETE FROM routing_rules");
+});
+
+test("ac_p2_t23_priority_rule_with_keyboard_and_arabic", async ({ browser }, info) => {
+  // P2-T23 : une règle qui fixe seulement la priorité, au clavier : refusée si elle ne fait rien, puis enregistrée et essayée.
+  const words = {
+    fr: { save: "Enregistrer", trial: "Essayer", nothing: "Cette règle ne ferait rien", high: "Priorité : haute" },
+    ar: { save: "حفظ", trial: "تجربة", nothing: "هذه القاعدة لا تفعل شيئًا", high: "الأولوية: عالية" },
+  } as const;
+  for (const [language, colorScheme, width] of [["fr", "light", 1280], ["ar", "dark", 390]] as const) {
+    sql("DELETE FROM routing_rules");
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    const w = words[language];
+    const errors: string[] = [];
+    tab.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) errors.push(msg.text()); });
+    const main = tab.locator("#main");
+    const save = async () => {
+      await main.getByRole("button", { name: w.save, exact: true }).focus();
+      await tab.keyboard.press("Enter");
+    };
+    await tab.goto("/admin/routing/rules/new");
+    await tab.locator('input[name="name"]').fill("Formulaire");
+    await tab.locator('select[name="channel"]').selectOption("widget");
+    await save();
+    await expect(main.getByRole("alert")).toContainText(w.nothing);
+    await expect(tab.locator('select[name="channel"]')).toHaveValue("widget");
+    await tab.locator('select[name="priority"]').selectOption("high");
+    await tab.screenshot({ path: info.outputPath(`p2-t23-${language}-regle.png`), fullPage: true });
+    await save();
+    await expect(tab).toHaveURL(/\/admin\/routing\?saved=1$/);
+    await expect(tab.locator(".regles li li")).toHaveText([w.high]);
+    await tab.locator('select[name="channel"]').selectOption("widget");
+    await tab.getByRole("button", { name: w.trial, exact: true }).focus();
+    await tab.keyboard.press("Enter");
+    await expect(main.getByRole("status").last()).toHaveText(`${w.high} · Formulaire`);
+    expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "rien ne déborde").toBe(true);
+    const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations.map((v) => `${language} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+    await tab.screenshot({ path: info.outputPath(`p2-t23-${language}.png`), fullPage: true });
+    expect(errors.filter((text) => !/422 \(Unprocessable/.test(text))).toEqual([]);
     await context.close();
   }
   sql("DELETE FROM routing_rules");
@@ -7513,6 +7639,81 @@ test("ac_p2_t13_full_copy_screen_e2e", async ({ browser }, info) => {
   await page.getByRole("button", { name: "Supprimer la copie" }).click();
   await expect(page.getByText("La copie est supprimée.")).toBeVisible();
   await expect.poll(() => fs.existsSync(folder), { timeout: 70_000 }).toBe(false);
+  expect(problems).toEqual([]);
+});
+
+test("ac_p2_t24_audit_export_screen_e2e", async ({ browser }, info) => {
+  // P2-T24 (F-ADMIN-2, D21) : du journal à la page d'export, la vraie clé, le fichier signé remis au navigateur, puis la suite
+  // proposée. Français et arabe, clair et sombre, large et téléphone, axe sans violation. Données inventées.
+  const words = {
+    fr: { link: "Exporter le journal d'audit", start: "Télécharger le fichier" },
+    ar: { link: "تصدير سجل التدقيق", start: "تنزيل الملف" },
+  } as const;
+  const tags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
+  // Un export déjà fait : le choix entre tout et la suite est montré.
+  sql(`SELECT audit.audit_append('agent', (SELECT id FROM agents WHERE email = 'admin@example.org'), 'audit.exported', NULL, NULL, '{"after": 0, "last": 1, "rows": 1, "complete": true}')`);
+  for (const [language, colorScheme, width] of [["fr", "light", 1440], ["ar", "dark", 1440], ["fr", "dark", 390], ["ar", "light", 390]] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    const w = words[language];
+    await tab.goto("/admin/audit");
+    await tab.getByRole("link", { name: w.link }).click();
+    await expect(tab.getByRole("heading", { level: 1, name: w.link })).toBeVisible();
+    await expect(tab.locator("#export-audit button")).toBeHidden();
+    // Ce que la clé découvre, montré sans elle pour le regarder dans chaque rendu.
+    await tab.locator("#export-audit").evaluate((form: HTMLElement) => (form.hidden = false));
+    await tab.locator("#reauth").evaluate((form: HTMLElement) => (form.hidden = true));
+    await expect(tab.locator("#export-audit input[type=radio]")).toHaveCount(2);
+    await expect(tab.getByRole("button", { name: w.start })).toBeVisible();
+    const name = `p2-t24-${language}-${colorScheme}-${width}`;
+    expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} : rien ne déborde`).toBe(true);
+    const results = await new AxeBuilder({ page: tab }).withTags(tags).analyze();
+    expect(results.violations.map((v) => `${name} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+    await tab.screenshot({ path: info.outputPath(`${name}.png`), fullPage: true });
+    await context.close();
+  }
+  sql("UPDATE agent_passkeys SET passkey_json = jsonb_set(passkey_json, '{cred,counter}', '0')");
+  problems.length = 0;
+  await page.goto("/admin/audit/export");
+  const take = async () => {
+    await page.locator("#reauth button").focus();
+    await page.keyboard.press("Enter");
+    const button = page.locator("#export-audit button");
+    await expect(button).toBeVisible();
+    await expect(page.locator("#export-audit :focus")).toHaveCount(1);
+    const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Enter")]);
+    const file = info.outputPath(download.suggestedFilename());
+    await download.saveAs(file);
+    await expect(page.locator("#enrol-status")).toHaveText("Le fichier est téléchargé. Il va jusqu'à la fin du journal.");
+    await expect(button).toBeHidden();
+    return { name: download.suggestedFilename(), lines: fs.readFileSync(file, "utf8").trimEnd().split("\n").map((l) => JSON.parse(l)) };
+  };
+  // Coupé en route : la page dit de refaire le même export, sans prétendre que rien n'est écrit.
+  await page.evaluate(() => {
+    const blob = Response.prototype.blob;
+    Response.prototype.blob = () => {
+      Response.prototype.blob = blob;
+      return Promise.reject(new TypeError("coupé"));
+    };
+  });
+  await page.locator("#reauth button").click();
+  await page.locator("#export-audit button").click();
+  await expect(page.locator("#enrol-status")).toHaveText("Le fichier n'est pas arrivé en entier. Refaites le même export, sans changer de choix.");
+  await page.reload();
+  sql("UPDATE agent_passkeys SET passkey_json = jsonb_set(passkey_json, '{cred,counter}', '0')");
+  const first = await take();
+  const last = Number(/^journal-audit-0-(\d+)\.jsonl$/.exec(first.name)?.[1]);
+  expect(first.lines[0]).toMatchObject({ format: "audit-export-v1", after_seq: 0 });
+  expect(first.lines.at(-2)).toMatchObject({ end: true, complete: true });
+  expect(first.lines.at(-1).signature).toMatch(/^hmac-sha256:[0-9a-f]{64}$/);
+  // La suite du dernier fichier : la ligne du premier export en fait partie.
+  sql("UPDATE agent_passkeys SET passkey_json = jsonb_set(passkey_json, '{cred,counter}', '0')");
+  await page.getByRole("link", { name: "Faire un autre export" }).click();
+  await expect(page.locator("#export-audit")).toBeHidden();
+  await page.locator(`#export-audit input[value="${last}"]`).evaluate((input: HTMLInputElement) => (input.checked = true));
+  const second = await take();
+  expect(second.name).toMatch(new RegExp(`^journal-audit-${last}-\\d+\\.jsonl$`));
+  expect(second.lines[1]).toMatchObject({ prev_hash: first.lines.at(-3).hash });
+  expect(second.lines.some((l) => l.action === "audit.exported")).toBe(true);
   expect(problems).toEqual([]);
 });
 
@@ -7688,4 +7889,38 @@ test("ac_p2_t12_quiet_hours_in_the_browser", async ({ browser }, info) => {
     expect(errors, name).toEqual([]);
     await context.close();
   }
+});
+
+test("ac_p2_t52_updates_screen_e2e", async ({ browser }, info) => {
+  // P2-T52b (F-ADMIN-7) : la page des mises à jour avec une version qui attend. Français et arabe, clair et sombre, large et
+  // téléphone, axe sans violation, rien ne déborde, console vide.
+  sql("UPDATE service_settings SET updates_checked_at = now(), updates_found = '99.0.1', updates_security = true, updates_by_hand = true");
+  for (const [language, colorScheme, width] of [
+    ["fr", "light", 1280], ["ar", "dark", 1280], ["fr", "dark", 320], ["ar", "light", 390],
+  ] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    const name = `p2-t52-${language}-${colorScheme}-${width}`;
+    const errors: string[] = [];
+    tab.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) errors.push(msg.text()); });
+    tab.on("pageerror", (err) => errors.push(err.message));
+    const sound = async (screen: string) => {
+      await expect(tab.locator("html")).toHaveAttribute("dir", language === "ar" ? "rtl" : "ltr");
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} ${screen} : rien ne déborde`).toBe(true);
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${name} ${screen} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await tab.screenshot({ path: info.outputPath(`${name}-${screen}.png`), fullPage: true });
+    };
+    await tab.goto("/admin/updates");
+    await expect(tab.locator("#en-attente")).toContainText("99.0.1");
+    await sound("page");
+    await tab.locator('input[name="updates_mode"][value="frozen"]').check();
+    await tab.locator('input[name="updates_hour"]').fill("5");
+    await tab.keyboard.press("Enter");
+    await expect(tab.locator(".tags tbody tr")).toHaveCount(2);
+    await expect(tab.locator("#settings-updates button")).toBeHidden();
+    await sound("confirmer");
+    expect(errors).toEqual([]);
+    await context.close();
+  }
+  sql("UPDATE service_settings SET updates_checked_at = NULL, updates_found = NULL, updates_security = NULL, updates_by_hand = NULL");
 });

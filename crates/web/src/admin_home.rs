@@ -17,14 +17,16 @@ use domain::routing::Routing;
 use domain::search::{SearchText, Words, normalize};
 use domain::service_settings::{BOT_REVIEW, Everyday, Field, Lasting, Reminders, ServiceSettings, SessionRule};
 use domain::time_zone::TimeZone;
+use domain::updates::{UpdateMode, Waiting};
 use store::bot::BotStoreError;
 use store::conversation::RepoError;
 use store::inbound::{self, InboundError};
-use store::service_settings::{Overview, overview};
+use store::service_settings::{Overview, overview, updates};
 
 use crate::admin_bot_rules::{delay, in_force, second_key};
 use crate::admin_profiles;
 use crate::admin_settings::{internal, label};
+use crate::admin_updates::{mode_key, still_waiting};
 use crate::bot_page::{Source, today};
 use crate::first_setup;
 use crate::inbox::Nav;
@@ -86,8 +88,12 @@ struct Read {
     zone: TimeZone,
     /// Profil que suivent les réglages.
     profile: Option<Profile>,
+    /// Sites que les réponses et le bot peuvent citer.
+    links: usize,
     /// Durée des connexions.
     sessions: SessionRule,
+    /// Mises à jour : le choix, et la version qui attend.
+    updates: (UpdateMode, Option<Waiting>),
     /// État des brouillons de l'IA, en clé de traduction.
     ai: &'static str,
 }
@@ -118,9 +124,13 @@ async fn read(state: &AppState, principal: &Principal) -> Result<Read, ReadError
         (false, _) => "hub-off",
     };
     let (sessions, _) = store::service_settings::session_rule(&mut conn).await?;
+    let updates =
+        (updates::rule(&mut conn).await?.0.mode(), still_waiting(updates::seen(&mut conn).await?, &state.version));
     let (zone, _) = store::service_settings::time_zone(&mut *conn).await?;
+    let links = state.links(&mut conn).await?.entries().len();
     drop(conn);
     Ok(Read {
+        links,
         settings,
         overview: overview(&state.pool).await?,
         unprocessed,
@@ -130,6 +140,7 @@ async fn read(state: &AppState, principal: &Principal) -> Result<Read, ReadError
         zone,
         profile,
         sessions,
+        updates,
         ai,
     })
 }
@@ -211,6 +222,9 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
     let copy = link(can_export_everything(principal).is_ok(), "/admin/export", "whole-title", String::new());
     let offered: Vec<_> = tr.languages().iter().map(|language| language.name).collect();
     let guide = setup.map_or_else(|| tr.msg("start-ended"), |left| tr.with("start-left", left));
+    let (mode, waiting) = read.updates;
+    let updates = waiting
+        .map_or_else(|| tr.msg(&mode_key(mode)), |waiting| tr.with("updates-waiting", waiting.release.to_string()));
     let groups = [
         (
             "hub-organisation",
@@ -220,6 +234,7 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
                 link(everyday, "/admin/organisation#langues", "org-languages", offered.join(" · ")),
                 link(everyday, "/admin/organisation#fuseau", "org-zone", read.zone.spoken()),
                 link(everyday, "/admin/organisation#confidentialite", "org-policy", tr.msg(policy)),
+                link(everyday, "/admin/updates", "updates-title", updates),
                 link(everyday, "/admin/settings-file", "file-title", String::new()),
             ],
         ),
@@ -279,6 +294,7 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
                 link(everyday, "/admin/public#formulaire", "hub-form", tr.msg(form)),
                 link(everyday, "/admin/public#centre-aide", "rail-kb", tr.msg(help)),
                 duration("article_review_days"),
+                link(everyday, "/admin/links", "links-title", active(i64::try_from(read.links).unwrap_or(i64::MAX))),
                 server("rail-bot", read.bot),
                 protection("setting-bot_lockout_hours", delay(tr, read.rules)),
                 protection("setting-bot_second_person", tr.msg(second_key(read.rules.second))),

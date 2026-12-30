@@ -348,7 +348,7 @@ async fn read(state: &AppState, wanted: Wanted) -> Result<Read, ReadError> {
         None => None,
     };
     let mut conn = state.pool.acquire().await?;
-    let allowed = &state.settings.allowed_links;
+    let allowed = &state.links(&mut conn).await?;
     let mut found: Option<Found> = None;
     let (shown, graph, responses) = match wanted {
         Wanted::Pending(follows, layer) => match pending(&mut conn, &follows, allowed, layer).await? {

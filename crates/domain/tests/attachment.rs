@@ -1,6 +1,6 @@
 //! P1-T7a : type d'une pièce jointe lu dans son contenu, et nom de fichier nettoyé (EMAIL §2, étape 8).
 
-use domain::attachment::{FileClass, FileKind, FileName};
+use domain::attachment::{CopyExtent, FileClass, FileKind, FileName};
 use domain::limits;
 use proptest::prelude::*;
 
@@ -234,4 +234,13 @@ fn ac_p1_t7_outgoing_file_kinds() {
     assert_eq!(outgoing_kind(&largest), Ok(FileKind::Pdf));
     largest.push(b' ');
     assert_eq!(outgoing_kind(&largest), Err(OutgoingError::TooLarge));
+}
+
+/// P1-T7b3 : d'un PDF, la copie ne montre que la première page ; d'une image, tout.
+#[test]
+fn ac_p1_t7_copy_extent_of_a_pdf_is_its_first_page() {
+    for kind in FileKind::RENDERED {
+        let expected = if kind == FileKind::Pdf { CopyExtent::FirstPage } else { CopyExtent::Whole };
+        assert_eq!(CopyExtent::of(kind.mime()), expected, "{kind:?}");
+    }
 }

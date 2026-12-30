@@ -131,7 +131,7 @@ pub fn trigger_of(command: &Command) -> Option<Trigger> {
         | Command::Tag { .. }
         | Command::TagByBot { .. }
         | Command::SetPriority { .. }
-        | Command::SetPriorityByBot { .. }
+        | Command::SetPriorityBySystem { .. }
         | Command::SetLanguage { .. }
         | Command::LinkBulletin { .. }
         | Command::Classify { .. }

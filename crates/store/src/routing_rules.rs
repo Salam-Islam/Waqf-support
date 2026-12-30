@@ -1,9 +1,10 @@
-//! Changer les règles de répartition (P1-T13f, F-COLLAB-6) : ajouter, modifier, ordonner, couper. Chaque geste exige
+//! Changer les règles des nouvelles demandes (P1-T13f, P2-T23, F-COLLAB-6, F-CONV-3) : ajouter, modifier, ordonner, couper. Chaque geste exige
 //! `CanChangeSettings` (D17) et laisse une ligne d'audit, dans la même transaction. Leur lecture est dans `routing`.
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditTarget, AuditValue};
 use domain::authz::CanChangeSettings;
-use domain::routing::{Destination, Filters, RoutingName, Shares};
+use domain::conversation::Priority;
+use domain::routing::{Destination, Effect, Filters, RoutingName};
 use domain::{RuleId, limits};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
@@ -19,7 +20,7 @@ pub enum RuleError {
     /// Modifiée depuis l'ouverture de la page, ou inconnue.
     #[error("page périmée")]
     Stale,
-    /// Une destination ou l'étiquette choisie n'est plus en service.
+    /// Une destination, l'étiquette ou le produit choisi n'est plus en service.
     #[error("choix indisponible")]
     Unavailable,
     #[error("entrée d'audit invalide")]
@@ -45,7 +46,7 @@ impl From<sqlx::Error> for RuleError {
 pub struct RuleDraft {
     pub name: RoutingName,
     pub filters: Filters,
-    pub shares: Shares,
+    pub effect: Effect,
 }
 
 /// Déplacement d'un rang dans l'ordre de lecture.
@@ -157,24 +158,29 @@ async fn bump(tx: &mut PgConnection, id: RuleId, seen: i64) -> Result<(), RuleEr
 
 async fn write(tx: &mut PgConnection, id: RuleId, new: &RuleDraft) -> Result<(), RuleError> {
     let id = id.as_uuid().to_string();
-    // Une étiquette archivée n'est pas proposée ; choisie malgré tout, elle est refusée.
+    // Une étiquette archivée ou un produit retiré n'est pas proposé ; choisi malgré tout, il est refusé.
     let written = sqlx::query(
-        "UPDATE routing_rules SET name = $2, language = $3, channel = $4::conv_channel, tag_id = $5::uuid
+        "UPDATE routing_rules SET name = $2, language = $3, channel = $4::conv_channel, tag_id = $5::uuid,
+                product_id = $6::uuid, priority = $7::conv_priority
          WHERE id = $1::uuid
-           AND ($5::uuid IS NULL OR EXISTS (SELECT 1 FROM tags WHERE id = $5::uuid AND archived_at IS NULL))",
+           AND ($5::uuid IS NULL OR EXISTS (SELECT 1 FROM tags WHERE id = $5::uuid AND archived_at IS NULL))
+           AND ($6::uuid IS NULL OR EXISTS (SELECT 1 FROM catalogue_items
+                                            WHERE id = $6::uuid AND kind = 'product' AND NOT retired))",
     )
     .bind(&id)
     .bind(new.name.as_str())
     .bind(new.filters.language.as_ref().map(domain::Locale::as_str))
     .bind(new.filters.channel.map(domain::report::Channel::as_str))
     .bind(new.filters.tag.map(|tag| tag.as_uuid().to_string()))
+    .bind(new.filters.product.map(|product| product.as_uuid().to_string()))
+    .bind(new.effect.priority().map(Priority::as_str))
     .execute(&mut *tx)
     .await?;
     if written.rows_affected() == 0 {
         return Err(RuleError::Unavailable);
     }
     sqlx::query("DELETE FROM routing_shares WHERE rule_id = $1::uuid").bind(&id).execute(&mut *tx).await?;
-    for share in new.shares.as_slice() {
+    for share in new.effect.shares() {
         let (agent, team) = match share.to {
             Destination::Agent(agent) => (Some(agent.to_string()), None),
             Destination::Team(team) => (None, Some(team.as_uuid().to_string())),
@@ -213,15 +219,26 @@ fn content(rule: &RuleDraft) -> Result<AuditDetails, AuditError> {
     if let Some(tag) = rule.filters.tag {
         details.insert(AuditCode::from_static("tag")?, AuditValue::Id(tag.as_uuid()))?;
     }
-    for (key, share) in TO.into_iter().zip(rule.shares.as_slice()) {
+    if let Some(product) = rule.filters.product {
+        details.insert(AuditCode::from_static("product")?, AuditValue::Id(product.as_uuid()))?;
+    }
+    for (key, share) in TO.into_iter().zip(rule.effect.shares()) {
         let id = match share.to {
             Destination::Agent(agent) => agent.as_uuid(),
             Destination::Team(team) => team.as_uuid(),
         };
         details.insert(AuditCode::from_static(key)?, AuditValue::Id(id))?;
     }
-    let percent = rule.shares.as_slice().iter().map(|s| i64::from(s.percent)).sum();
-    details.insert(AuditCode::from_static("percent")?, AuditValue::Int(percent))?;
+    if !rule.effect.shares().is_empty() {
+        let percent = rule.effect.shares().iter().map(|s| i64::from(s.percent)).sum();
+        details.insert(AuditCode::from_static("percent")?, AuditValue::Int(percent))?;
+    }
+    if let Some(priority) = rule.effect.priority() {
+        details.insert(
+            AuditCode::from_static("priority")?,
+            AuditValue::Code(AuditCode::from_static(priority.as_str())?),
+        )?;
+    }
     Ok(details)
 }
 

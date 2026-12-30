@@ -339,7 +339,7 @@ async fn read(
     let (contact, ids) = find(&mut tx, who).await?;
     let max = i64::try_from(bounds.messages).unwrap_or(i64::MAX);
     let rows: Vec<String> = sqlx::query_scalar(
-        "SELECT jsonb_build_object('id', c.id, 'name', c.display_name, 'locale', c.locale, 'mosque_ref', c.mosque_ref,
+        "SELECT jsonb_build_object('id', c.id, 'name', c.display_name, 'former_names', c.former_names, 'locale', c.locale, 'mosque_ref', c.mosque_ref,
                   'unverified_email', c.unverified_email, 'created_at', to_char(c.created_at AT TIME ZONE 'UTC', $2),
                   'emails', (SELECT coalesce(jsonb_agg(jsonb_build_object('email', e.email, 'status', e.status,
                                       'bounced_at', to_char(e.bounced_at AT TIME ZONE 'UTC', $2),

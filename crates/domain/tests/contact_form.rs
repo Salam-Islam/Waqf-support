@@ -13,13 +13,14 @@ use domain::contact_form::{
     ContactMessage, ContactMessageError, DisposableDomains, DomainListError, IdempotencyKey, ListRequest, Refusal,
     Submission,
 };
-use domain::conversation::{Actor, Priority};
+use domain::conversation::{Actor, DomainError, Priority};
 use domain::decide::{Event, State, apply};
 use domain::proof_of_work::{ChallengeCrypto, Difficulty, ProofError, issue, verify};
 use domain::rights::Extras;
 use domain::role::Role;
 use domain::role_rights::RoleRights;
-use domain::{AgentId, ConversationId, EmailError, Locale, TagId, Timestamp, limits};
+use domain::routing::Ranked;
+use domain::{AgentId, ConversationId, EmailError, Locale, RuleId, TagId, Timestamp, limits};
 use proptest::prelude::*;
 
 const NONCE: [u8; 16] = [7; 16];
@@ -397,6 +398,21 @@ fn ac_p3_t1_admitted_request_opens_as_system() {
     }
 }
 
+/// P2-T23 : une règle fixe la priorité au nom du système, et l'événement la nomme ; déjà celle-là : refus sans effet.
+#[test]
+fn ac_p2_t23_admitted_request_ranked_by_a_rule() {
+    let id = ConversationId::parse("01900000-0000-7000-8000-000000000001").unwrap();
+    let rule = RuleId::parse("01900000-0000-7000-8000-000000000002").unwrap();
+    let request = admit(|_| ()).unwrap();
+    let opening = request.open(id, now()).unwrap();
+    let State::Opened(opened) = apply(&State::NotOpened, opening.opened.events()).unwrap() else { panic!("ouverte") };
+    let ranked = |priority| request.rank(*opened.clone(), Ranked { priority, rule }, now());
+    let done = ranked(Priority::High).unwrap();
+    let expected = [Event::PriorityChanged { to: Priority::High, rule: Some(rule) }];
+    assert_eq!((done.actor(), done.events()), (Actor::System, &expected[..]));
+    assert!(matches!(ranked(Priority::Normal), Err(DomainError::NoChange)));
+}
+
 /// Le classement du bot ne bloque jamais la demande : étiquettes en trop et priorité déjà posée s'oublient, le reste est posé.
 #[test]
 fn ac_p5_t15_filing_never_blocks_the_request() {
@@ -415,7 +431,7 @@ fn ac_p5_t15_filing_never_blocks_the_request() {
         done.iter().flat_map(|decided| decided.events().to_vec()).collect::<Vec<_>>()
     };
     assert_eq!(events(&filed(Priority::Normal)), posed);
-    let high = [Event::PriorityChanged { to: Priority::High }];
+    let high = [Event::PriorityChanged { to: Priority::High, rule: None }];
     assert_eq!(events(&filed(Priority::High)), [posed, high.to_vec()].concat());
 }
 

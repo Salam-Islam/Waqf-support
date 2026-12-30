@@ -16,16 +16,16 @@ use domain::bot::review::ReviewEvery;
 use domain::limits;
 use domain::pause::Pauses;
 use domain::routing::Routing;
-use domain::service_settings::{BOT_REVIEW, Everyday, Field, Lasting, Reminders, SettingError};
+use domain::service_settings::{ANONYMISE, BOT_REVIEW, Everyday, Field, Lasting, Reminders, SettingError};
 use domain::signature::{SignatureError, Signatures};
 use serde::Deserialize;
 use store::conversation::{Aging, PgRepo, RepoError};
-use store::retention;
 use store::service_settings::{
     SaveError, Saved, SettingsReauth, save_bot_review as store_review, save_everyday, save_lasting as store_lasting,
     save_pauses as store_pauses, save_reminders as store_reminders, save_signatures, signatures,
 };
 use store::sessions::ReauthPurpose;
+use store::{anonymise, retention};
 
 use crate::admin_home::spoken;
 use crate::inbox::Nav;
@@ -35,7 +35,7 @@ use crate::session::Signed;
 use crate::{AppState, admin_bot_rules, assets, i18n, no_store, render, with_nav};
 
 const EVERYDAY: &[Field; 10] = &Everyday::FIELDS;
-const LASTING: &[Field; 9] = &Lasting::FIELDS;
+const LASTING: &[Field; 10] = &Lasting::FIELDS;
 const REMINDERS: &[Field; 5] = &Reminders::FIELDS;
 const PAUSES: &[Field; 5] = &Pauses::FIELDS;
 const REVIEW: &[Field; 1] = &[BOT_REVIEW];
@@ -130,6 +130,10 @@ struct SettingsPage<'a> {
     /// Objectifs par priorité, la plus pressée d'abord : libellé, première réponse, résolution.
     targets: Vec<(&'static str, Input, Input)>,
     lasting: Vec<Input>,
+    /// Rendre anonymes les vieilles demandes (P2-T8b5) : la case, et ses mois.
+    anonymise_on: bool,
+    anonymise: Option<Input>,
+    anonymise_usual: u32,
     /// Seuil « bientôt en retard » et relectures (P2-T40a).
     reminders_version: i64,
     reminders: Vec<Input>,
@@ -168,6 +172,8 @@ struct ConfirmPage<'a> {
     values: Vec<(&'static str, u32)>,
     /// Fichiers envoyés à durée limitée, mais clôture automatique éteinte : aucune demande ne se ferme, rien ne part.
     never_closed: bool,
+    /// Les vieilles demandes deviendront anonymes.
+    anonymise: bool,
 }
 
 pub(crate) fn internal(error: &dyn std::fmt::Display) -> Response {
@@ -216,7 +222,8 @@ pub(crate) struct Draft {
     /// Version de la page qui a envoyé la saisie : corriger un champ ne doit pas effacer le changement d'un collègue.
     seen: Option<i64>,
     everyday: Option<[String; 10]>,
-    lasting: Option<[String; 9]>,
+    /// La case de l'anonymisation, et les durées.
+    lasting: Option<(bool, [String; 10])>,
     /// Version vue et saisie des rappels.
     reminders: Option<(i64, [String; 5])>,
     /// Version vue et saisie des durées de pause.
@@ -281,8 +288,13 @@ pub(crate) async fn show(
             targets.insert(0, (key, first, resolution));
         }
     }
-    let lasting = draft.lasting.unwrap_or_else(|| shown(LASTING, set.lasting().values()));
-    let lasting = LASTING.iter().zip(lasting).map(input).collect();
+    let (anonymise_on, lasting) =
+        draft.lasting.unwrap_or_else(|| (set.kept.anonymise().is_some(), shown(LASTING, set.lasting().values())));
+    let mut lasting: Vec<Input> = LASTING.iter().zip(lasting).map(input).collect();
+    let mut anonymise = lasting.pop();
+    if let Some(months) = anonymise.as_mut().filter(|months| !anonymise_on && months.value.is_empty()) {
+        months.value = limits::ANONYMISE_USUAL_MONTHS.to_string();
+    }
     let (reminders_version, reminders) =
         draft.reminders.unwrap_or_else(|| (loaded.reminders_version, shown(REMINDERS, set.reminders.values())));
     let reminders = REMINDERS.iter().zip(reminders).map(input).collect();
@@ -315,6 +327,9 @@ pub(crate) async fn show(
             everyday,
             targets,
             lasting,
+            anonymise_on,
+            anonymise,
+            anonymise_usual: limits::ANONYMISE_USUAL_MONTHS,
             reminders_version,
             reminders,
             pauses_version,
@@ -517,7 +532,7 @@ pub(crate) async fn save_signature(
 }
 
 /// Ce que chaque durée emporterait tout de suite, dans l'ordre de `Lasting::FIELDS`.
-pub(crate) async fn touched(state: &AppState, new: Lasting) -> Result<[Option<i64>; 9], RepoError> {
+pub(crate) async fn touched(state: &AppState, new: Lasting) -> Result<[Option<i64>; 10], RepoError> {
     let now = state.clock.now();
     let [close, raw, sent, ..] = new.values();
     let cutoff = |hours: u64| (hours > 0).then(|| now.checked_sub(Duration::from_hours(hours)).ok()).flatten();
@@ -533,8 +548,25 @@ pub(crate) async fn touched(state: &AppState, new: Lasting) -> Result<[Option<i6
         *files = retention::due_sent_files(&state.pool, cutoff).await?.items;
     }
     *kept = retention::due_kept(&state.pool, new.kept(), now).await?;
-    let mut counts = counts.into_iter();
-    Ok(std::array::from_fn(|_| counts.next()))
+    let anonymised = match new.kept().anonymise().and_then(|keep| now.checked_sub(keep).ok()) {
+        Some(before) => anonymise::due(&state.pool, before).await?,
+        None => 0,
+    };
+    // Le rangement des emails se compte au passage.
+    let [a, b, c, d, e, f, g, h] = counts.map(Some);
+    Ok([a, b, c, d, e, f, g, h, None, Some(anonymised)])
+}
+
+/// Les durées du formulaire. L'anonymisation ne vaut que cochée ; cochée, il lui faut ses mois : vide ne veut pas dire « jamais ».
+fn lasting(on: bool, typed: &[String; 10]) -> Result<Lasting, SettingError> {
+    let [kept @ .., _] = numbers(LASTING, typed)?;
+    let [a, b, c, d, e, f, g, h, i] = kept;
+    let months = match (on, typed.last()) {
+        (true, Some(text)) => text.parse().ok().filter(|months| *months > 0),
+        _ => Some(0),
+    };
+    let months = months.ok_or(SettingError::OutOfRange(ANONYMISE.name))?;
+    Lasting::from_values([a, b, c, d, e, f, g, h, i, months])
 }
 
 /// Page de confirmation : rien n'est encore enregistré.
@@ -547,11 +579,12 @@ pub(crate) async fn confirm(
     if can_change_sensitive_settings(&principal).is_err() {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let typed = typed(LASTING, query.as_deref().unwrap_or_default().as_bytes());
-    let new = match numbers(LASTING, &typed).and_then(Lasting::from_values) {
+    let form = query.as_deref().unwrap_or_default().as_bytes();
+    let (on, typed) = (field(form, "anonymise_on") == "on", typed(LASTING, form));
+    let new = match lasting(on, &typed) {
         Ok(new) => new,
         Err(error) => {
-            let draft = Draft { lasting: Some(typed), ..Draft::default() };
+            let draft = Draft { lasting: Some((on, typed)), ..Draft::default() };
             let (code, notice) = (StatusCode::UNPROCESSABLE_ENTITY, Some(Notice::Wrong(error)));
             return show(&state, &headers, &principal, code, notice, draft).await;
         }
@@ -590,6 +623,7 @@ pub(crate) async fn confirm(
             version,
             values,
             never_closed,
+            anonymise: new.kept().anonymise().is_some(),
             tr,
         })
     })
@@ -608,6 +642,7 @@ pub(crate) struct LastingRequest {
     bot_report_days: u32,
     article_feedback_days: u32,
     mailbox_archive_months: u32,
+    anonymise_months: u32,
 }
 
 pub(crate) async fn save_lasting(
@@ -628,6 +663,7 @@ pub(crate) async fn save_lasting(
         req.bot_report_days,
         req.article_feedback_days,
         req.mailbox_archive_months,
+        req.anonymise_months,
     ]);
     let Ok(new) = new else {
         return StatusCode::UNPROCESSABLE_ENTITY.into_response();

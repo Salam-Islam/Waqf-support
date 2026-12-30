@@ -42,7 +42,7 @@ fn ac_p2_t8a_settings_keep_the_server_limits() {
 }
 
 /// Clôture, brut et fichiers envoyés ; les autres durées, celles sans réglage.
-fn lasting(first: [u32; 3]) -> [u32; 9] {
+fn lasting(first: [u32; 3]) -> [u32; 10] {
     let mut values = Lasting::FIELDS.map(|field| field.proposed);
     values[..3].copy_from_slice(&first);
     values
@@ -140,7 +140,7 @@ fn ac_p2_t8a_defaults_delete_nothing() {
     assert_eq!(settings.everyday().values(), [168, 10, 24, 72, 24, 72, 24, 72, 24, 72]);
     assert_eq!(settings.everyday().values(), Everyday::FIELDS.map(|f| f.proposed), "les valeurs conseillées");
     let proposed = Lasting::from_values(Lasting::FIELDS.map(|f| f.proposed)).unwrap();
-    assert_eq!(proposed.values(), [0, 90, 365, 90, 24, 36, 366, 180, 24]);
+    assert_eq!(proposed.values(), [0, 90, 365, 90, 24, 36, 366, 180, 24, 0]);
 }
 
 /// D17 : administrateur et propriétaire ; D20 (ce qui ferme ou supprime pour toujours) : propriétaire seulement.
@@ -232,6 +232,22 @@ fn ac_p2_t16_archive_after_two_years_unless_never() -> R {
     Ok(())
 }
 
+/// P2-T8b5 : sans choix du propriétaire, aucune demande ne devient anonyme ; choisie, jamais avant six mois pleins.
+#[test]
+fn ac_p2_t8b_old_requests_stay_unless_chosen() -> R {
+    let field = Lasting::FIELDS.last().ok_or("absent")?;
+    assert_eq!((field.name, field.min, field.max, field.never, field.proposed), ("anonymise_months", 6, 120, true, 0));
+    let days = |kept: Kept| kept.anonymise().map(|keep| keep.as_secs() / 86_400);
+    assert_eq!(days(Kept::default()), None);
+    let mut values = Lasting::FIELDS.map(|field| field.proposed);
+    values[9] = limits::ANONYMISE_USUAL_MONTHS;
+    let set = Lasting::from_values(values)?;
+    assert_eq!((days(set.kept()), set.kept().mailbox_archive()), (Some(731), Kept::default().mailbox_archive()));
+    let settings = ServiceSettings::default().with_lasting(set)?;
+    assert_eq!((settings.kept, settings.lasting()), (set.kept(), set));
+    Ok(())
+}
+
 /// P2-T40b : chaque durée a ses bornes, et sa valeur d'avant tant que rien n'est enregistré ; un mois n'efface jamais avant l'heure.
 #[test]
 fn ac_p2_t40_kept_bounds_and_default() -> R {
@@ -252,7 +268,7 @@ fn ac_p2_t40_kept_bounds_and_default() -> R {
         (kept.received_file_days(), email, settled, days(kept.report()), days(kept.feedback()))
     };
     assert_eq!(read(Kept::default()), (90, 731, 1_096, 366, 180), "les durées d'avant le réglage");
-    let set = Lasting::from_values([0, 0, 0, 30, 1, 12, 31, 32, 0])?;
+    let set = Lasting::from_values([0, 0, 0, 30, 1, 12, 31, 32, 0, 0])?;
     assert_eq!(read(set.kept()), (30, 31, 366, 31, 32));
     let settings = ServiceSettings::default().with_lasting(set)?;
     assert_eq!((settings.kept, settings.lasting()), (set.kept(), set));

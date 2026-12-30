@@ -1,0 +1,27 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("links-title") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<h1>{{ tr.msg("links-title") }}</h1>
+<p>{{ tr.msg("links-intro") }}{% if !owner %} {{ tr.msg("settings-owner-only") }}{% endif %}</p>
+</div>
+</header>
+{%- if let Some(n) = notice %}
+{%- if wrong %}
+<p role="alert" id="reglage-erreur" class="form-error" tabindex="-1" autofocus dir="auto">{{ n.text(tr) }}</p>
+{%- else %}
+<p role="status" class="fait">{{ n.text(tr) }}</p>
+{%- endif %}
+{%- endif %}
+<form class="reglages-form" action="/admin/links/confirm" method="get">
+<input type="hidden" name="version" value="{{ version }}">
+<label>{{ tr.msg("links-field") }}
+<textarea name="links" rows="{{ rows }}" dir="ltr" spellcheck="false" autocapitalize="off" placeholder="www.example.org/aide" aria-describedby="aide-links{% if wrong %} reglage-erreur{% endif %}"{% if wrong %} aria-invalid="true"{% endif %}{% if !owner %} readonly{% endif %}>
+{{ typed }}</textarea></label>
+<p class="hint" id="aide-links">{{ tr.msg("links-hint") }}</p>
+{%- if owner %}
+<p><button class="button-neutral">{{ tr.msg("settings-check") }}</button></p>
+{%- endif %}
+</form>
+{% endblock %}

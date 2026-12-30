@@ -515,8 +515,8 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
 
 ## 15. Réutilisation par d'autres associations
 
-Aucun thème, site ni texte propre à une association dans le code (ADR 0014) ; langues servies, langue source, listes de sites et de coordonnées
-dans la configuration du serveur. Les règles propres à une écriture (voyelles brèves de l'arabe, pluriels) sont attachées à la langue, pas à
+Aucun thème, site ni texte propre à une association dans le code (ADR 0014) ; langues servies, langue source et coordonnées
+officielles dans la configuration du serveur, sites autorisés réglés à l'écran (P2-T37c). Les règles propres à une écriture (voyelles brèves de l'arabe, pluriels) sont attachées à la langue, pas à
 l'association.
 
 ## 16. Éditeur à canevas et plusieurs parcours (17 déc. 2026, ADR 0019)
@@ -696,7 +696,7 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
   branche quittée ne partent pas.
 - Quitter la page ou changer de langue avec des réponses tapées avertit, comme le formulaire le fait pour le message.
 - À l'envoi, le formulaire les montre ; la personne peut en retirer une. Elles comptent dans l'empreinte qui reconnaît un renvoi.
-- L'agent les voit en tête de la demande, « déclarées par le visiteur », comme du texte. Elles suivent la demande : anonymisation (**Prévu**, P2-T8b5), effacement
+- L'agent les voit en tête de la demande, « déclarées par le visiteur », comme du texte. Elles suivent la demande : anonymisation (P2-T8b5), effacement
   d'un contact, export d'une personne, export complet. La base garde le numéro de la question, jamais son intitulé, lu dans la version.
 - Jamais dans un journal, un compteur, une adresse, un email d'alerte ni l'objet de la demande.
 - Une réponse refusée par le serveur ne bloque pas la demande : elle est écartée, et l'agent voit « une réponse n'a pas pu être lue ».
@@ -817,6 +817,14 @@ autorisés se remplit avant l'import.
   parcours ensemble, et le bloc garde son écart. Là où un bloc en cacherait un autre, l'un des deux se dessine juste au-dessus ou au-dessous, au plus près ; la place demandée reste gardée. « Ranger » rend à tous leur place calculée. Ni la version, ni
   l'empreinte, ni le journal ne changent. « Annuler » rend d'abord les places déplacées depuis le dernier changement du bot, tant que la page
   reste ouverte. Deux personnes qui déplacent le même bloc : la dernière place l'emporte. La version en ligne se dessine à ses places calculées. Au doigt, le dessin défile sans rien déplacer. **Prévu** : guides, sélection multiple, notes.
+- **Copier un bloc** (P5-T7k, `GraphOp::CopyBlock`, `web::bot_gesture`, `waqf-blocs.js`, **existe**) : « Dupliquer » (Ctrl D) pose la copie juste avant la suite de l'original,
+  ouverte, avec les mêmes suites ; rien n'y mène encore, et la page le dit. « Copier » (Ctrl C), puis « Coller la copie » dans la palette (Ctrl V) la pose sur une
+  sortie, même d'un autre parcours, comme un bloc neuf : sa première suite reprend le chemin, les autres se relient. Ctrl V colle sur la seule suite du bloc, ou
+  sur la première à relier ; si toutes mènent déjà quelque part, il demande où ; dans la vue Plan, sur la sortie de la ligne. Une touche sans effet se dit. Le navigateur ne garde, pour l'onglet et ce compte, que le numéro du bloc, son nom et une
+  empreinte de son contenu : le serveur copie lui-même, et refuse un bloc changé depuis qu'on l'a vu (où il mène ne compte pas). Une question copiée porte
+  un nom numéroté ; un texte cite toujours la même réponse. Ni le Début, ni une « Fin du sous-parcours » hors du sien, ni un appel dans un
+  sous-parcours. Un bloc que rien n'atteint se dessine juste avant sa suite, sous ceux du chemin ; sans suite, sous le Début. **Prévu** : plusieurs blocs à la fois,
+  en faire un sous-parcours.
 - **Relier à la souris** (P5-T7g, `waqf-canevas.js`, **existe**) : glisser le « + » d'une sortie jusqu'à un bloc. Les blocs qui feraient tourner en rond
   s'effacent, le bloc visé se marque ; lâché ailleurs, ou Échap, rien ne change. Au bord, le dessin défile. Au clavier et au doigt : « Mène à ».
 - **Commencer, appeler, finir** (P5-T7h, **existe**) : un bot vide ne montre aucun dessin, que l'on prendrait pour le sien ; le bot d'exemple a sa page (`/bot?version=example`), qui se dit exemple dans son titre, ses onglets et son aperçu, sans aucun geste sur le vrai bot. Un bot vide se commence d'un bouton, avec un parcours « Accueil » (nommé dans la langue de l'écran) et son Début ; un import peut
@@ -851,6 +859,8 @@ autorisés se remplit avant l'import.
   | Rendre toutes les places | « Ranger » | « Ranger » | « Ranger » |
   | Relier une sortie | Glisser son « + » | « Mène à » | « Mène à » |
   | Ajouter un bloc | « + » du bloc | « Ajouter un bloc ici » | « Ajouter un bloc ici » |
+  | Dupliquer un bloc | « Dupliquer » | « Dupliquer » | Ctrl D, ou « Dupliquer » |
+  | Copier, coller un bloc | « Copier », puis « Coller la copie » de la palette | Les mêmes boutons | Ctrl C, Ctrl V, ou les mêmes boutons |
   | Retirer un bloc | « Retirer ce bloc » | « Retirer ce bloc » | « Retirer ce bloc » |
   | Ajouter, monter, descendre, retirer un bouton | Boutons du panneau | Boutons du panneau | Boutons du panneau |
   | Annuler, rétablir | Boutons en tête | Boutons en tête | Ctrl Z, Ctrl Maj Z, ou les boutons |
@@ -867,7 +877,7 @@ autorisés se remplit avant l'import.
   200 % (boutons, Ctrl et molette), « Tout voir » (jamais sous 40 %, où rien ne se lirait : le bouton dit alors « Vue large »), mini-carte, texte seul en grand sous 50 %. Une sorte de bloc ajoutée à `BlockKind` se dessine
   avec son texte et ses sorties ; seuls son nom et son icône sont à donner (`face`). Sans script, une liste. **Clavier** (P5-T11c) : un seul arrêt de tabulation ; vers l'avant, le bloc
   suivant (le dernier pris) ; vers l'arrière, celui d'où l'on vient ; haut et bas, les autres sorties du même bloc ; Début (Home), le premier bloc ;
-  un bloc que rien n'atteint est à côté du Début ; avant et arrière s'inversent en arabe. Un lecteur d'écran lit tout le bloc et où mène chaque
+  un bloc que rien n'atteint se trouve, au clavier, à côté du Début ; avant et arrière s'inversent en arabe. Un lecteur d'écran lit tout le bloc et où mène chaque
   sortie. Pas encore : positions enregistrées.
 - **Existe** (P5-T5a) : **panneau du bloc choisi** (clic, Entrée, Espace ou F2) : ce qu'il dit dans chaque langue, ses réglages, où mène chaque
   sortie et d'où l'on vient, chaque voisin étant un bouton (la langue de l'écran d'abord ; un lien d'une réponse par son

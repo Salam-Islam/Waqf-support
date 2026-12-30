@@ -58,6 +58,7 @@ fn caps() -> ReceptionCaps {
         status: CanIngest::for_reception_job(),
         language: CanIngest::for_reception_job(),
         routing: CanIngest::for_reception_job(),
+        priority: CanIngest::for_reception_job(),
     }
 }
 
@@ -999,6 +1000,56 @@ async fn ac_p1_t13e_rules_read_in_order_on_arrival() -> TestResult {
     assert_eq!(arrive(three, "3@example.net", Some("ar")).await?, (a.clone(), Some(second.clone())));
     sqlx::query("UPDATE agents SET available = false WHERE id = $1::uuid").bind(&a).execute(&pool).await?;
     assert_eq!(arrive(four, "4@example.net", Some("ar")).await?, (b, None), "personne de la règle : le hasard");
+    Ok(())
+}
+
+/// P2-T23 (F-CONV-3) : la première règle qui dit une priorité la fixe à l'arrivée d'un email, au nom du système, et
+/// l'événement la nomme ; répartition coupée ou vieil email compris. Un indésirable ou une réponse automatique garde la normale.
+#[tokio::test]
+async fn ac_p2_t23_priority_rule_plays_on_arrival() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app_pool(&pool).await?;
+    let a = colleague(&pool, "a", "agent", true).await?;
+    let giving = rule(&pool, 1, None, &[(&a, 100)]).await?;
+    let arabic = rule(&pool, 2, Some("ar"), &[]).await?;
+    let rest = rule(&pool, 3, None, &[]).await?;
+    for (id, priority) in [(&arabic, "high"), (&rest, "normal")] {
+        sqlx::query("UPDATE routing_rules SET priority = $2::conv_priority WHERE id = $1::uuid")
+            .bind(id)
+            .bind(priority)
+            .execute(&pool)
+            .await?;
+    }
+    let read = "SELECT c.priority::text, c.assignee_id::text,
+                       (SELECT concat_ws(' ', e.actor_kind, e.payload->>'priority', e.payload->>'rule_id')
+                        FROM conversation_events e WHERE e.conversation_id = c.id AND e.type = 'PriorityChanged')
+                FROM conversations c WHERE c.id = $1::uuid";
+    let arrive =
+        async |p: &_, n: i64, language, days: i64, category| -> TestResult<(String, Option<String>, Option<String>)> {
+            let mut mail = email_in(&format!("{n}@example.net"), language);
+            mail.date = Some(NOW / 1_000_000 - days * 24 * 3600);
+            let id = opened(ingest(&app, p, &mail, category, ThreadDecision::New).await?)?;
+            Ok(sqlx::query_as(read).bind(id.to_string()).fetch_one(&pool).await?)
+        };
+    let inbound = stored(&pool, "inbox", 6).await?;
+    let [one, two, three, four, five, six] = inbound.as_slice() else { return Err("six emails".into()) };
+    let (high, normal) = ("high".to_owned(), "normal".to_owned());
+    let named = Some(format!("system high {arabic}"));
+    let human = Category::Human;
+    assert_eq!(arrive(one, 1, Some("ar"), 0, human).await?, (high.clone(), Some(a.clone()), named.clone()));
+    assert_eq!(
+        arrive(two, 2, Some("fr"), 0, human).await?,
+        (normal.clone(), Some(a), None),
+        "déjà normale : rien d'écrit"
+    );
+    assert_eq!(arrive(three, 3, Some("ar"), 30, human).await?, (high.clone(), None, named.clone()), "vieil email");
+    sqlx::query("UPDATE service_settings SET routing_on = false").execute(&pool).await?;
+    assert_eq!(arrive(four, 4, Some("ar"), 0, human).await?, (high, None, named), "répartition coupée");
+    sqlx::query("UPDATE routing_rules SET priority = 'high', language = NULL").execute(&pool).await?;
+    assert_eq!(arrive(five, 5, Some("ar"), 0, Category::Spam).await?, (normal.clone(), None, None), "indésirable");
+    let auto = Category::AutoReply(AutoReplySignal::Header);
+    assert_eq!(arrive(six, 6, Some("ar"), 0, auto).await?, (normal, None, None), "réponse automatique");
+    assert_ne!(giving, arabic);
     Ok(())
 }
 

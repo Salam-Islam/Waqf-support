@@ -1282,6 +1282,41 @@ async fn filing(pool: &PgPool, id: ConversationId) -> TestResult<Filing> {
     .await?)
 }
 
+/// P2-T23 (F-CONV-3) : une règle fixe la priorité d'une demande du formulaire, d'après le produit de la personne ou du bot ; la
+/// priorité dite par le bot l'emporte, même quand c'est la normale.
+#[tokio::test]
+async fn ac_p2_t23_form_request_ranked_by_product() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let mark = testkit::bot::raw_filing(&admin).await?;
+    sqlx::query(
+        "INSERT INTO routing_rules (name, position, product_id, priority)
+         SELECT slug, position, id, CASE slug WHEN 'tableau' THEN 'urgent' ELSE 'low' END::conv_priority
+         FROM catalogue_items WHERE kind = 'product' AND slug IN ('tableau', 'horloge')",
+    )
+    .execute(&admin)
+    .await?;
+    let sent = async |n: u8, request: AdmittedRequest| -> TestResult<String> {
+        Ok(filing(&admin, created(create(&pool, &request, &key(n)?, now()?).await?)?).await?.1)
+    };
+    let chose = |n, product: &str| {
+        let mut sent = submission(n, None, "", &[])?;
+        sent.product = Some(product.to_owned());
+        Ok::<_, Box<dyn std::error::Error>>(sent.admit(&DisposableDomains::default(), &Easy)?)
+    };
+    assert_eq!(sent(1, chose(1, "tableau")?).await?, "urgent");
+    assert_eq!(sent(2, chose(2, "horloge")?).await?, "low");
+    assert_eq!(sent(3, chose(3, "inconnu")?).await?, "normal");
+    // Le bot dit « haute » dans ce parcours, et « normale » dans celui qui s'ouvre sur le formulaire.
+    sqlx::query("UPDATE routing_rules SET priority = 'urgent', product_id = NULL").execute(&admin).await?;
+    assert_eq!(sent(4, told(4, Some(format!("{mark}.1.8.0.b")), "0", &[])?).await?, "high");
+    let mut direct = submission(5, Some(format!("{mark}.2.15.0.b")), "", &[])?;
+    direct.joined = Joined::parse(None, []);
+    assert_eq!(sent(5, direct.admit(&DisposableDomains::default(), &Easy)?).await?, "normal");
+    assert_eq!(sent(6, chose(6, "inconnu")?).await?, "urgent", "sans le bot, la règle");
+    Ok(())
+}
+
 /// P5-T15e : le chemin rejoué classe la demande ; un chemin forgé, un bot arrêté ou une étiquette archivée n'empêchent rien.
 #[tokio::test]
 async fn ac_p5_t15_followed_path_files_the_request() -> TestResult {

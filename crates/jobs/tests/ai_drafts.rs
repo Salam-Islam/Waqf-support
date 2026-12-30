@@ -240,6 +240,24 @@ async fn ac_p6_t5_task_writes_a_draft_and_sends_nothing() -> R {
     Ok(())
 }
 
+/// P2-T37c : un brouillon peut citer un site réglé à l'écran, que la configuration du serveur ne permet pas.
+#[tokio::test]
+async fn ac_p2_t37_draft_follows_the_links_of_the_screen() -> R {
+    let b = bench().await?;
+    b.turned_on().await?;
+    let card = b.card(0).await?;
+    b.asked(QUESTION).await?;
+    let saved = "UPDATE service_settings SET links_version = 1, allowed_links = '{neuf.example.org/aide}'";
+    sqlx::query(saved).execute(&b.pool).await?;
+    let mut linked = answer(card)?;
+    linked.text =
+        linked.text.replace("rebranchez-le.", "rebranchez-le : [voir l'aide](https://neuf.example.org/aide).");
+    b.pass(vec![chosen(), Ok(linked)]).await;
+    let Some(State::Written(written)) = b.state().await? else { return Err("pas de brouillon".into()) };
+    assert!(written.body.contains("https://neuf.example.org/aide"), "{}", written.body);
+    Ok(())
+}
+
 /// Le modèle qui note ce qu'il lit : ni le nom et l'adresse connus, ni le nom annoncé dans le message.
 #[tokio::test]
 async fn ac_p6_t5_task_masks_before_any_call() -> R {

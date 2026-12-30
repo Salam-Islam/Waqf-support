@@ -104,7 +104,16 @@ fn path_ok(path: &str) -> bool {
         && path.split('/').all(segment_ok)
 }
 
-/// Liste des liens autorisés (configuration du serveur) : entrées `hôte/début-de-chemin`, comparées à l'hôte exact
+/// Pourquoi une liste tapée à l'écran est refusée.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum LinksError {
+    #[error("adresse refusée")]
+    Entry(String),
+    #[error("trop d'adresses")]
+    TooMany,
+}
+
+/// Liste des liens autorisés (réglée à l'écran, P2-T37c ; avant, configuration du serveur) : entrées `hôte/début-de-chemin`, comparées à l'hôte exact
 /// (ni sous-domaine ni port) et au début du chemin coupé sur un `/`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AllowedLinks(Vec<(String, String)>);
@@ -123,6 +132,32 @@ impl AllowedLinks {
             Ok((host.to_owned(), prefix.trim_end_matches('/').to_owned()))
         };
         entries.iter().map(entry).collect::<Result<_, _>>().map(Self)
+    }
+
+    /// La liste tapée par une personne, une adresse par ligne : `https://` et la barre finale sont facultatifs, l'hôte se
+    /// lit en minuscules, une adresse répétée ne compte qu'une fois.
+    pub fn typed(text: &str) -> Result<Self, LinksError> {
+        let mut found = Vec::new();
+        for line in text.split_whitespace() {
+            let whole = if line.contains("://") { line.to_owned() } else { format!("https://{line}") };
+            let link = LinkParts::parse(&whole).map_err(|_| LinksError::Entry(line.to_owned()))?;
+            let entry = (link.host, link.path.trim_end_matches('/').to_owned());
+            if !found.contains(&entry) {
+                found.push(entry);
+            }
+            if found.len() > limits::RESPONSE_ALLOWED_LINKS_MAX {
+                return Err(LinksError::TooMany);
+            }
+        }
+        Ok(Self(found))
+    }
+
+    /// Les entrées, telles que [`AllowedLinks::parse`] les relit, triées et sans doublon : deux listes égales permettent les mêmes liens.
+    pub fn entries(&self) -> Vec<String> {
+        let entry = |(host, prefix): &(String, String)| {
+            if prefix.is_empty() { format!("{host}/") } else { format!("{host}{prefix}") }
+        };
+        self.0.iter().map(entry).collect::<std::collections::BTreeSet<_>>().into_iter().collect()
     }
 
     /// Débuts de chemin des sites autorisés : les seules pages qu'un déclencheur du bot peut viser (BOT §16). Un site entier

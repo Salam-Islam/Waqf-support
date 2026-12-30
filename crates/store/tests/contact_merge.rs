@@ -99,7 +99,7 @@ async fn ac_p1_t16_merge_moves_addresses_and_requests() -> TestResult {
     let cards = "SELECT string_agg(concat_ws('|', display_name, notes, mosque_ref, locale, merged_into), E'\\n--\\n' ORDER BY id) FROM contacts";
     assert_eq!(
         text(&pool, cards).await?,
-        format!("nadia-nom|nadia-note\nkarim-note|nadia-mosquee|ar\n--\nkarim-nom|karim-note|karim-mosquee|ar|{NADIA}")
+        format!("nadia-nom|nadia-note\nkarim-note|nadia-mosquee|ar\n--\nkarim-nom|karim-mosquee|ar|{NADIA}")
     );
     let owners = "SELECT concat((SELECT string_agg(DISTINCT contact_id::text, ',') FROM contact_emails), ' ',
                                 (SELECT string_agg(DISTINCT contact_id::text, ',') FROM conversations))";

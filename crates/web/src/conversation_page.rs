@@ -9,10 +9,10 @@ use axum::http::Uri;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::antivirus::Original;
-use domain::attachment::{Shown, SizeUnit, size_label};
+use domain::attachment::{CopyExtent, Shown, SizeUnit, size_label};
 use domain::authz::{
-    can_assign, can_erase_person, can_follow_bot, can_merge_contacts, can_note, can_open_attachment, can_propose_tags,
-    can_reception, can_reply,
+    can_assign, can_edit_contact, can_erase_person, can_follow_bot, can_merge_contacts, can_note, can_open_attachment,
+    can_propose_tags, can_reception, can_reply,
 };
 use domain::bot::graph::walk::Origin;
 use domain::bot::{Label, Texts};
@@ -30,7 +30,9 @@ use store::inbox::{self, AddressRequests, MessageRow, OtherRequest};
 use store::sessions::Activity;
 use store::tags::{CatalogueTag, TagState};
 
+use crate::contact_card::neutralized_lines;
 use crate::inbox::{Filters, PaletteAction, Screen, load_screen};
+use crate::response_list::language_name;
 use crate::session::{Reread, Signed};
 use crate::timeline::{Days, Line, RequestPath, Run};
 use crate::triage::{UNSPECIFIED, pause_value, spoken_pause};
@@ -128,8 +130,8 @@ impl Plugged {
 
 /// Ce qui accompagne le nom et la taille d'une pastille.
 enum Opens {
-    /// Copie visible : lien et aperçu.
-    Copy,
+    /// Copie visible : lien et aperçu ; pour un PDF, l'écran dit que c'est la première page seulement.
+    Copy(CopyExtent),
     /// Clé du texte qui dit pourquoi elle ne s'ouvre pas.
     Not(&'static str),
     /// Fichier que nous avons envoyé (P1-T7d3) : rien de plus, ni lien ni mention.
@@ -157,7 +159,7 @@ impl FileChip {
                 SizeUnit::Mib => "size-mib",
             },
             opens: match file.shown {
-                Shown::Visible if plugged.blobs => Opens::Copy,
+                Shown::Visible if plugged.blobs => Opens::Copy(file.extent),
                 Shown::Visible | Shown::Waiting => Opens::Not("attachment-waiting"),
                 Shown::Unreadable => Opens::Not("attachment-unreadable"),
                 Shown::Blocked => Opens::Not("attachment-blocked"),
@@ -377,6 +379,12 @@ struct ConversationPage<'a> {
     can_erase: bool,
     /// Ranger une autre fiche dans celle-ci (D2, P1-T16b).
     can_merge: bool,
+    /// Corriger sa fiche (D2, P1-T16d).
+    can_edit_contact: bool,
+    /// Langue, mosquée liée et notes de sa fiche ; vides, rien n'est montré.
+    contact_language: Option<String>,
+    contact_mosque: String,
+    contact_notes: String,
     /// Collègues qu'une note peut nommer (P1-T10b) : ceux qui traitent les demandes, noms neutralisés.
     note_members: Vec<String>,
     /// Formulaire de réponse : seulement pour qui peut répondre (P1-T9a), avec la version lue.
@@ -964,6 +972,7 @@ pub(crate) async fn page(
         let mut screen = screen;
         screen.localise(&tr);
         let lang = tr.lang().to_owned();
+        let contact_language = head.contact_language.as_deref().map(|code| language_name(&tr, code));
         let tags = catalogue.iter().filter(|t| posed.contains(&t.id)).map(|t| tag_chip(t, &lang)).collect();
         let addable = catalogue
             .iter()
@@ -1015,6 +1024,10 @@ pub(crate) async fn page(
             can_note: notes,
             can_erase: can_erase_person(&principal).is_ok(),
             can_merge: head.mergeable && can_merge_contacts(&principal).is_ok(),
+            can_edit_contact: head.editable && can_edit_contact(&principal).is_ok(),
+            contact_language,
+            contact_mosque: neutralize_bidi(head.contact_mosque.as_deref().unwrap_or_default()),
+            contact_notes: head.contact_notes.as_deref().map(neutralized_lines).unwrap_or_default(),
             note_members,
             refresh_secs: limits::DELIVERY_REFRESH_INTERVAL_SECS,
             reply_owner: me.clone().unwrap_or_default(),

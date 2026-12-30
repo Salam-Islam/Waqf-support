@@ -98,6 +98,13 @@
 {% call fields::number(f, "aide-" ~ f.field.name) %}{% endcall %}{% if !owner %} disabled placeholder="{{ tr.msg("settings-never") }}"{% endif %}></label>
 {% call fields::hint(f) %}{% endcall %}
 {%- endfor %}
+{%- if let Some(f) = anonymise %}
+<label><input type="checkbox" name="anonymise_on" value="on"{% if anonymise_on %} checked{% endif %} aria-describedby="aide-anonymise_on"{% if !owner %} disabled{% endif %}> {{ tr.msg("settings-anonymise-on") }}</label>
+<p class="hint" id="aide-anonymise_on">{{ tr.msg("settings-anonymise-help") }}</p>
+<label>{{ tr.msg("settings-anonymise-months") }}
+{% call fields::number(f, "aide-anonymise_months") %}{% endcall %}{% if !owner %} disabled{% endif %}></label>
+<p class="hint" id="aide-anonymise_months">{{ tr.msg("settings-anonymise-only") }} {{ tr.with("settings-min", f.field.min) }} {{ tr.with("settings-max", f.field.max) }} {{ tr.with("settings-proposed", anonymise_usual) }}</p>
+{%- endif %}
 {%- if owner %}
 <p><button class="button-neutral">{{ tr.msg("settings-check") }}</button></p>
 {%- endif %}

@@ -20,7 +20,8 @@ pub enum Change {
     Unassigned(String),
     Tagged(TagId),
     Untagged(TagId),
-    Priority(Priority),
+    /// Priorité, et nom de la règle qui l'a fixée.
+    Priority(Priority, Option<String>),
     Language(String),
     /// Produit ou thème choisi : son nom en français, arabe et anglais ; `None` : retiré.
     Classified(CatalogueField, Option<(String, String, String)>),
@@ -131,7 +132,7 @@ fn event(row: Row) -> Option<TimelineEvent> {
         "Unassigned" => Change::Unassigned(row.agent_name?),
         "Tagged" => Change::Tagged(tag()?),
         "Untagged" => Change::Untagged(tag()?),
-        "PriorityChanged" => Change::Priority(Priority::parse(row.priority.as_deref()?)?),
+        "PriorityChanged" => Change::Priority(Priority::parse(row.priority.as_deref()?)?, row.rule_name),
         "LanguageChanged" => Change::Language(Locale::parse(row.language.as_deref()?).ok()?.as_str().to_owned()),
         "LinkedToBulletin" => Change::Bulletin(row.linked),
         "ProductChanged" | "ThemeChanged" if row.chosen != row.item.is_some() => return None,

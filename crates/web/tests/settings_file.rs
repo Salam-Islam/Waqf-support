@@ -278,6 +278,23 @@ async fn ac_p2_t16_settings_file_says_archive_age() -> R {
     Ok(())
 }
 
+/// P2-T8b5 : un fichier qui rendrait anonymes les vieilles demandes le dit, avec leur nombre ; un autre n'en parle pas.
+#[tokio::test]
+async fn ac_p2_t8b_settings_file_says_requests_become_anonymous() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let owner = account(&pool, "owner", 1).await?;
+    let warning = "Une demande rendue anonyme ne revient pas";
+    let (_, html) = review(&app, &owner, &file(r#""lasting":{"anonymise_months":24}"#)).await?;
+    let label = "Rendre anonymes les demandes d&#39;une personne quand tout est fini depuis";
+    let expected: [Vec<String>; 1] = [[label, "jamais", "24 mois", "0"].map(String::from).to_vec()];
+    assert_eq!(rows(&html), expected, "{html}");
+    assert!(html.contains(warning), "{html}");
+    let (_, html) = review(&app, &owner, &file(r#""lasting":{"mailbox_archive_months":12}"#)).await?;
+    assert!(!html.contains(warning), "{html}");
+    Ok(())
+}
+
 /// Un fichier refusé dit pourquoi, sans répéter ce qu'il contient, et n'ouvre pas la clé.
 #[tokio::test]
 async fn ac_p2_t42_settings_file_refusal_explained() -> R {

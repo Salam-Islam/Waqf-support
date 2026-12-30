@@ -5,6 +5,8 @@
 # d'envoi), limitée à `crates/jobs/src/outbox.rs` par la garde `ac_p1_t9c_record_send_capability_only_in_send_worker`.
 # Et `CanErasePerson::for_erasure_replay` (P2-T8b, rejeu de la liste des effacés), limitée à
 # `crates/jobs/src/erasure.rs` par la garde `ac_p2_t8b_replay_capability_only_in_erasure_job`.
+# Et `CanErasePerson::for_aged_requests` (P2-T8b5), limitée à `crates/jobs/src/anonymise.rs` par la garde
+# `ac_p2_t8b_age_capability_only_in_its_job`.
 # `Principal::new` reste interdit ici par clippy et par sa garde textuelle.
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true

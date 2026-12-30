@@ -148,6 +148,10 @@ fn french(notice: Notice) -> Lines {
             "Protections du bot modifiées",
             "Les protections de la mise en ligne du bot ont été modifiées : accord d'une deuxième personne ou délai de sécurité. Si ce délai est utilisé, un assouplissement attend aussi : d'ici là, un administrateur peut l'annuler dans les réglages.",
         ),
+        Notice::AllowedLinksChanged => same(
+            "Sites autorisés modifiés",
+            "La liste des sites que les réponses et le bot peuvent citer a été modifiée. Vérifiez-la : un site ajouté peut être montré au public tout de suite.",
+        ),
         Notice::RoleRightsChanged => same(
             "Droits des rôles modifiés",
             "Un propriétaire a modifié ce que les agents ou les administrateurs peuvent faire dans l'outil. Si vous ne vous y attendiez pas, parlez-en tout de suite à un propriétaire. Le détail est dans le journal et dans les réglages.",
@@ -239,6 +243,10 @@ fn arabic(notice: Notice) -> Lines {
         Notice::BotRulesChanged => same(
             "تعديل إجراءات حماية الروبوت",
             "عُدّلت إجراءات حماية نشر الروبوت: موافقة شخص ثانٍ أو مهلة الأمان. إذا كانت هذه المهلة مستعملة، فلا يسري أي تخفيف إلا بعدها، ويمكن لأي مسؤول إلغاؤه قبل ذلك من الإعدادات.",
+        ),
+        Notice::AllowedLinksChanged => same(
+            "تعديل المواقع المسموح بها",
+            "عُدّلت قائمة المواقع التي يمكن أن تذكرها الردود والروبوت. يُرجى التحقق منها: قد يظهر أي موقع مُضاف للجمهور فورًا.",
         ),
         Notice::RoleRightsChanged => same(
             "تعديل صلاحيات الأدوار",
@@ -350,6 +358,10 @@ fn english(notice: Notice) -> Lines {
         Notice::BotRulesChanged => same(
             "Bot protections changed",
             "The protections for publishing the bot were changed: approval by a second person, or the security delay. If this delay is in use, loosening waits too: until then, an administrator can cancel it in the settings.",
+        ),
+        Notice::AllowedLinksChanged => same(
+            "Allowed sites changed",
+            "The list of sites that replies and the bot can link to was changed. Check it: an added site can be shown to the public right away.",
         ),
         Notice::RoleRightsChanged => same(
             "Role permissions changed",
@@ -505,6 +517,7 @@ pub fn text(
         Link::Keys => format!("{see_keys}\r\n{origin}/passkeys\r\n\r\n"),
         Link::None => String::new(),
         Link::BotRules => format!("{see_rules}\r\n{origin}/admin/settings#bot\r\n\r\n"),
+        Link::AllowedLinks => format!("{see_rules}\r\n{origin}/admin/links\r\n\r\n"),
         Link::Updates => format!("{see_rules}\r\n{origin}/admin/updates\r\n\r\n"),
         Link::HelpCenter => format!("{see_articles}\r\n{origin}/kb\r\n\r\n"),
         Link::Conversation if number.is_empty() => return None,
@@ -580,6 +593,7 @@ mod tests {
                     Link::Keys => Some("\r\nhttps://x.example/passkeys\r\n"),
                     Link::None => None,
                     Link::BotRules => Some("\r\nhttps://x.example/admin/settings#bot\r\n"),
+                    Link::AllowedLinks => Some("\r\nhttps://x.example/admin/links\r\n"),
                     Link::Updates => Some("\r\nhttps://x.example/admin/updates\r\n"),
                     Link::HelpCenter => Some("\r\nhttps://x.example/kb\r\n"),
                     Link::Conversation | Link::Conversations => Some("\r\nhttps://x.example/c/WS-12\r\n"),

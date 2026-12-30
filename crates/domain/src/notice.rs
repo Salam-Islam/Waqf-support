@@ -41,6 +41,8 @@ pub enum Notice {
     BotLoadRefused,
     /// Les protections de la mise en ligne ont été changées, ou un assouplissement annulé (P5-T17).
     BotRulesChanged,
+    /// La liste des liens permis a changé (P2-T37c).
+    AllowedLinksChanged,
     /// Le tableau des droits de chaque rôle a changé (P2-T39), aux administrateurs et propriétaires actifs.
     RoleRightsChanged,
     /// Une note interne nomme l'agent (P1-T10c), à lui seul.
@@ -64,7 +66,7 @@ pub enum Notice {
 }
 
 impl Notice {
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 35] = [
         Self::RoleChanged,
         Self::AdminNamed,
         Self::RightsChanged,
@@ -89,6 +91,7 @@ impl Notice {
         Self::BotRestored,
         Self::BotLoadRefused,
         Self::BotRulesChanged,
+        Self::AllowedLinksChanged,
         Self::RoleRightsChanged,
         Self::Mentioned,
         Self::Assigned,
@@ -142,6 +145,7 @@ impl Notice {
             Self::BotRestored => "bot_restored",
             Self::BotLoadRefused => "bot_load_refused",
             Self::BotRulesChanged => "bot_rules_changed",
+            Self::AllowedLinksChanged => "allowed_links_changed",
             Self::RoleRightsChanged => "role_rights_changed",
             Self::Mentioned => "conversation_mentioned",
             Self::Assigned => "conversation_assigned",
@@ -181,6 +185,8 @@ pub enum Link {
     HelpCenter,
     /// Les protections du bot, dans les réglages (`/admin/settings#bot`).
     BotRules,
+    /// Les liens permis (`/admin/links`).
+    AllowedLinks,
     /// Les mises à jour, dans les réglages (`/admin/updates`).
     Updates,
 }
@@ -196,6 +202,7 @@ impl Notice {
             (Self::Digest, _) => Link::Conversations,
             (Self::ArticlesToReview, _) => Link::HelpCenter,
             (Self::BotRulesChanged, _) => Link::BotRules,
+            (Self::AllowedLinksChanged, _) => Link::AllowedLinks,
             (Self::UpdateWaiting | Self::SecurityUpdateWaiting, _) => Link::Updates,
             (Self::AccountDisabled, Reader::Concerned) => Link::None,
             (
@@ -348,6 +355,7 @@ mod tests {
         assert_eq!(Notice::Login.link(Reader::Team), Link::Keys);
         assert_eq!(Notice::BotStopped.link(Reader::Team), Link::Tool);
         assert_eq!(Notice::BotRulesChanged.link(Reader::Team), Link::BotRules);
+        assert_eq!(Notice::AllowedLinksChanged.link(Reader::Team), Link::AllowedLinks);
         assert_eq!(Notice::UpdateWaiting.link(Reader::Team), Link::Updates);
         assert_eq!(Notice::BotLoadRefused.link(Reader::Concerned), Link::Tool);
     }

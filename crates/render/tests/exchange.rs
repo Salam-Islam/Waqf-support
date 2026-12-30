@@ -44,7 +44,7 @@ fn ac_p1_t7_render_exchange_answers_with_png() -> TestResult {
 #[test]
 fn ac_p1_t7_render_exchange_refusals_are_codes_not_content() -> TestResult {
     let dir = scratch("refusals")?;
-    fs::write(dir.join("b1.req"), b"%PDF-1.7 not an image")?;
+    fs::write(dir.join("b1.req"), b"PK\x03\x04 not an image")?;
     fs::write(dir.join("b2.req"), [&b"\x89PNG\r\n\x1a\n"[..], &[0u8; 40]].concat())?;
     fs::write(dir.join("b3.req"), b"")?;
     assert_eq!(exchange::serve_pending(&dir)?, 3);

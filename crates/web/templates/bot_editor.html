@@ -151,6 +151,9 @@
 {%- if let Some(drawn) = drawn %}
 {%- let canvas = &drawn.canvas %}
 <div class="etabli"{% if edits %} data-flow="{% for flow in flows %}{% if flow.here %}{{ flow.id }}{% endif %}{% endfor %}" data-layer="{{ layer.code() }}"{% if let Some(open) = open %} data-ouvre="{{ open }}"{% endif %}{% endif %}>
+{%- if edits %}
+<p id="copie" role="status" data-fait="{{ tr.msg("copy-done") }}" data-fixe="{{ tr.msg("copy-fixed") }}" data-rien="{{ tr.msg("paste-nothing") }}" data-ou="{{ tr.msg("paste-where") }}" data-fin="{{ tr.msg("paste-after-end") }}"></p>
+{%- endif %}
 <div class="canevas">
 {#- Le défilement reste compté depuis la gauche en arabe aussi : le dessin arrive déjà retourné. #}
 <div id="toile" class="toile" dir="ltr" role="region" tabindex="0" aria-label="{{ tr.msg("canvas-drawing") }}">
@@ -204,7 +207,7 @@
 {%- if edits %}
 <button type="button" id="ranger" class="button-link"{% if !canvas.moved() %} hidden{% endif %}>{{ tr.msg("canvas-tidy") }}</button>
 {%- endif %}
-<p id="aide-toile">{{ tr.msg("canvas-keys") }}{% if edits %} {{ tr.msg("canvas-keys-move") }}{% endif %}</p>
+<p id="aide-toile">{{ tr.msg("canvas-keys") }}{% if edits %} {{ tr.msg("canvas-keys-move") }} {{ tr.msg("canvas-keys-copy") }}{% endif %}</p>
 </div>
 <svg id="mini-carte" class="mini-carte" viewBox="0 0 {{ canvas.width }} {{ canvas.height }}" aria-hidden="true" hidden>
 {%- for card in canvas.cards %}<rect x="{{ card.x }}" y="{{ card.y }}" width="{{ canvas.card_width }}" height="{{ card.height }}"/>{% endfor -%}
@@ -232,7 +235,7 @@
 <button type="button" id="reglage-ferme" class="icon-button" aria-label="{{ tr.msg("panel-close") }}" title="{{ tr.msg("panel-close") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#close"/></svg></button>
 </div>
 {%- for sheet in drawn.sheets %}
-<section id="fiche-{{ sheet.id }}"{% if sheet.starts %} data-debut{% endif %} tabindex="-1" aria-labelledby="fiche-{{ sheet.id }}-nom" hidden>
+<section id="fiche-{{ sheet.id }}"{% if sheet.starts %} data-debut{% endif %}{% if let Some(seal) = &sheet.seal %} data-sceau="{{ seal }}"{% endif %} tabindex="-1" aria-labelledby="fiche-{{ sheet.id }}-nom" hidden>
 <h2 id="fiche-{{ sheet.id }}-nom"><svg class="icon{% if sheet.icon == "block-start" || sheet.icon == "pass" %} sens{% endif %}" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ sheet.icon }}"/></svg><bdi data-dit>{{ sheet.title }}</bdi></h2>
 {%- let told = &sheet.told %}
 {% include "bot_faults.html" %}
@@ -373,6 +376,10 @@
 </div>
 </div>
 {%- if !sheet.starts %}
+<p class="reglage-citer">
+<button type="button" id="double-{{ sheet.id }}" class="button-neutral" data-double="{{ sheet.id }}" aria-keyshortcuts="Control+D">{{ tr.msg("block-duplicate") }}</button>
+<button type="button" id="copie-{{ sheet.id }}" class="button-neutral" data-copie="{{ sheet.id }}" aria-keyshortcuts="Control+C">{{ tr.msg("block-copy") }}</button>
+</p>
 <p><button type="button" id="retire-{{ sheet.id }}" class="button-link danger" data-retire data-de="{{ sheet.id }}" data-etait="{{ sheet.next }}">{{ tr.msg("block-remove") }}</button></p>
 {%- endif %}
 {%- endif %}
@@ -393,6 +400,7 @@
 <dialog id="ajouter" class="ajouter" aria-labelledby="ajouter-titre" data-titre="{{ tr.msg("new-title") }}" data-autre-titre="{{ tr.msg("choose-other") }}" data-boucle="{{ tr.msg("way-loop") }}" data-libre="{{ tr.msg("way-free") }}">
 <h2 id="ajouter-titre">{{ tr.msg("new-title") }}</h2>
 <ul id="ajouter-choix">
+<li id="ajouter-copie" hidden><button type="button" data-colle><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#copy"/></svg><span><b>{{ tr.msg("paste-here") }}</b> <bdi></bdi></span></button></li>
 {%- for new in news %}
 {%- let (icon, name, what) = new.face() %}
 <li{% if new.ends() %} data-finit{% endif %}><button type="button" data-sorte="{{ new.code() }}"{% if new.wants_address() %} data-demande="{% if *new == New::Video %}{{ tr.msg("new-video-address") }}{% else %}{{ tr.msg("new-link-address") }}{% endif %}"{% endif %}{% if new.chooses() %} data-choisit{% endif %}{% if new.sends() %} data-envoie{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ icon }}"/></svg><span><b>{{ tr.msg(name) }}</b> {{ tr.msg(what) }}</span></button></li>

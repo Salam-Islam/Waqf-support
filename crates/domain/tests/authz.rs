@@ -421,6 +421,17 @@ fn ac_p1_t16_merge_contacts_needs_handling_right() -> Result<(), Box<dyn std::er
     Ok(())
 }
 
+/// P1-T16d (SPEC §0, D2) : corriger une fiche contact aussi.
+#[test]
+fn ac_p1_t16_edit_contact_needs_handling_right() -> Result<(), Box<dyn std::error::Error>> {
+    for role in Role::ALL {
+        assert_eq!(authz::can_edit_contact(&active(6, role)?).is_ok(), role != Role::Viewer, "{role:?}");
+    }
+    assert_eq!(authz::can_edit_contact(&active(6, Role::Viewer)?).err(), Some(Denied::Role));
+    assert_eq!(authz::can_edit_contact(&active(6, Role::Agent)?).map(|c| c.agent()), Ok(agent(6)?));
+    Ok(())
+}
+
 /// P1-T7c1 (SPEC §0, D1 et D2) : ouvrir une pièce jointe est un geste de traitement ; l'observateur lit les demandes
 /// « sans les pièces jointes ».
 #[test]
@@ -477,6 +488,16 @@ fn ac_p5_t5_online_bot_follows_d7() -> TestResult {
 fn ac_p2_t24_audit_reading_follows_d18() -> TestResult {
     for (role, allowed) in [(Role::Viewer, false), (Role::Agent, false), (Role::Admin, true), (Role::Owner, true)] {
         assert_eq!(authz::can_read_audit(&active(3, role)?).is_ok(), allowed, "{role:?}");
+    }
+    Ok(())
+}
+
+/// D21 : le propriétaire seul, même face à un administrateur qui lit le journal ; la capacité garde qui exporte.
+#[test]
+fn ac_p2_t24_audit_export_follows_d21() -> TestResult {
+    for (role, allowed) in [(Role::Viewer, false), (Role::Agent, false), (Role::Admin, false), (Role::Owner, true)] {
+        let by = authz::can_export_audit(&active(3, role)?).ok().map(|cap| cap.agent());
+        assert_eq!(by, allowed.then_some(agent(3)?), "{role:?}");
     }
     Ok(())
 }

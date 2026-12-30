@@ -413,7 +413,7 @@ async fn ac_p2_t40_lists_follow_the_kept_periods() -> R {
     let list = room.list("Idées").await?;
     let id = room.entry(list, "a", Some("samira@example.net"), now()?).await?;
     room.status(id, 0, EntryStatus::Done, now()?).await??;
-    let kept = Lasting::from_values([0, 0, 0, 0, 1, 2, 30, 30, 0])?.kept();
+    let kept = Lasting::from_values([0, 0, 0, 0, 1, 2, 30, 30, 0, 0])?.kept();
     let day = Duration::from_hours(24);
     assert_eq!(bot_lists::purge(&room.app, kept, at(day * 31)?).await?, 0);
     assert_eq!(bot_lists::purge(&room.app, kept, at(day * 32)?).await?, 1, "l'email, après un mois");

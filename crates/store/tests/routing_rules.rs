@@ -1,10 +1,11 @@
 //! P1-T13f (F-COLLAB-6) : règles de répartition changées en base, au journal. Données inventées.
 
 use domain::authz::{CanChangeSettings, can_change_settings};
+use domain::conversation::Priority;
 use domain::report::Channel;
 use domain::role::Role;
-use domain::routing::{Destination, Filters, RoutingName, Share, Shares};
-use domain::{AgentId, Locale, RuleId, TagId, TeamId, limits};
+use domain::routing::{Destination, Effect, Filters, RoutingName, Share, Shares};
+use domain::{AgentId, CatalogueItemId, Locale, RuleId, TagId, TeamId, limits};
 use sqlx::{PgConnection, PgPool};
 use store::routing::{Listed, listed, playing};
 use store::routing_rules::{self, Move, RuleDraft, RuleError};
@@ -24,7 +25,11 @@ fn cap(admin: AgentId) -> R<CanChangeSettings> {
 
 fn draft(name: &str, filters: Filters, shares: &[(Destination, u8)]) -> R<RuleDraft> {
     let shares = shares.iter().map(|(to, percent)| Share { to: *to, percent: *percent }).collect();
-    Ok(RuleDraft { name: RoutingName::parse(name).ok_or("nom refusé")?, filters, shares: Shares::new(shares)? })
+    Ok(RuleDraft {
+        name: RoutingName::parse(name).ok_or("nom refusé")?,
+        filters,
+        effect: Effect::Give(Shares::new(shares)?),
+    })
 }
 
 async fn names(conn: &mut PgConnection) -> R<String> {
@@ -58,6 +63,7 @@ async fn ac_p1_t13f_rule_saved_changed_and_cut() -> R {
         language: Some(Locale::parse("ar")?),
         channel: Some(Channel::Widget),
         tag: Some(TagId::parse(&tag)?),
+        product: None,
     };
     let shares = [(Destination::Agent(a), 50), (Destination::Team(TeamId::parse(&team)?), 30)];
     let first = draft("Arabe", filters, &shares)?;
@@ -69,8 +75,8 @@ async fn ac_p1_t13f_rule_saved_changed_and_cut() -> R {
         version: 1,
         enabled: true,
         filters,
-        tag_archived: false,
-        shares: Some(first.shares.clone()),
+        filter_gone: false,
+        effect: Some(first.effect.clone()),
     };
     assert_eq!(rule, expected);
     assert_eq!(playing(std::slice::from_ref(&rule)), [rule.rule().ok_or("règle lisible")?]);
@@ -93,7 +99,7 @@ async fn ac_p1_t13f_rule_saved_changed_and_cut() -> R {
     ] {
         assert!(matches!(stale, Err(RuleError::Stale)), "{stale:?}");
     }
-    assert_eq!(listed(&mut conn).await?, [Listed { tag_archived: true, ..rule.clone() }], "rien d'écrit");
+    assert_eq!(listed(&mut conn).await?, [Listed { filter_gone: true, ..rule.clone() }], "rien d'écrit");
 
     let second = draft("Tout", Filters::default(), &[(Destination::Agent(a), 100)])?;
     routing_rules::update(&mut conn, &cap, (rule.id, 1), &second).await?;
@@ -102,8 +108,8 @@ async fn ac_p1_t13f_rule_saved_changed_and_cut() -> R {
     routing_rules::set_enabled(&mut conn, &cap, (rule.id, 2), false).await?;
     let cut = only(&mut conn, "Tout").await?;
     assert_eq!(
-        (cut.enabled, cut.version, cut.filters, cut.shares.clone()),
-        (false, 3, Filters::default(), Some(second.shares))
+        (cut.enabled, cut.version, cut.filters, cut.effect.clone()),
+        (false, 3, Filters::default(), Some(second.effect))
     );
     assert_eq!(playing(&[cut]), [], "coupée");
     routing_rules::set_enabled(&mut conn, &cap, (rule.id, 3), true).await?;
@@ -117,6 +123,101 @@ async fn ac_p1_t13f_rule_saved_changed_and_cut() -> R {
         ("settings.rule.enabled", serde_json::json!({})),
     ];
     assert_eq!(journal(&pool).await?, expected.map(|(action, details)| (action.to_owned(), details)));
+    Ok(())
+}
+
+/// P2-T23 : une règle fixe une priorité, avec ou sans destination, et filtre par produit ; le journal le dit. Un produit retiré
+/// se refuse à l'enregistrement et met la règle à revoir ; ni priorité ni destination : la règle ne joue pas.
+#[tokio::test]
+async fn ac_p2_t23_priority_and_product_saved() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let admin = agent(&pool, "c", "admin").await?;
+    let items: Vec<String> = sqlx::query_scalar(
+        "INSERT INTO catalogue_items (kind, slug, label_fr, label_ar, label_en, position, retired)
+         VALUES ('product', 'ecran', 'x', 'x', 'x', 1, false), ('product', 'vieux', 'x', 'x', 'x', 2, true),
+                ('theme', 'panne', 'x', 'x', 'x', 1, false) RETURNING id::text",
+    )
+    .fetch_all(&pool)
+    .await?;
+    let [screen, old, theme] = items.as_slice() else { return Err("trois entrées".into()) };
+    let (cap, mut conn) = (cap(admin)?, pool.acquire().await?);
+    let about =
+        |id: &str| -> R<Filters> { Ok(Filters { product: Some(CatalogueItemId::parse(id)?), ..Filters::default() }) };
+    let shares = Shares::new(vec![Share { to: Destination::Agent(admin), percent: 40 }])?;
+    let rule = |filters, effect| -> R<RuleDraft> {
+        Ok(RuleDraft { name: RoutingName::parse("Écran").ok_or("nom refusé")?, filters, effect })
+    };
+    for refused in [old, theme] {
+        let refused =
+            routing_rules::create(&mut conn, &cap, &rule(about(refused)?, Effect::Rank(Priority::High))?).await;
+        assert!(matches!(refused, Err(RuleError::Unavailable)), "{refused:?}");
+    }
+    routing_rules::create(&mut conn, &cap, &rule(about(screen)?, Effect::Rank(Priority::High))?).await?;
+    let saved = only(&mut conn, "Écran").await?;
+    assert_eq!((saved.filters, saved.effect.clone()), (about(screen)?, Some(Effect::Rank(Priority::High))));
+    let both = rule(Filters::default(), Effect::Both(shares, Priority::Urgent))?;
+    routing_rules::update(&mut conn, &cap, (saved.id, 1), &both).await?;
+    let saved = only(&mut conn, "Écran").await?;
+    assert_eq!(
+        (saved.filters, saved.filter_gone, saved.effect.as_ref()),
+        (Filters::default(), false, Some(&both.effect))
+    );
+    let expected = [
+        ("settings.rule.created", serde_json::json!({"product": screen, "priority": "high"})),
+        ("settings.rule.updated", serde_json::json!({"to_a": admin.to_string(), "percent": 40, "priority": "urgent"})),
+    ];
+    assert_eq!(journal(&pool).await?, expected.map(|(action, details)| (action.to_owned(), details)));
+
+    for (item, gone) in [(screen, false), (old, true)] {
+        sqlx::query("UPDATE routing_rules SET product_id = $1::uuid").bind(item).execute(&pool).await?;
+        assert_eq!(only(&mut conn, "Écran").await?.filter_gone, gone, "{item}");
+    }
+    // Plus de 100 % en tout : la règle entière est à revoir, sa priorité comprise.
+    sqlx::query("INSERT INTO routing_shares (rule_id, agent_id, percent) SELECT id, $1::uuid, 70 FROM routing_rules")
+        .bind(agent(&pool, "d", "agent").await?.to_string())
+        .execute(&pool)
+        .await?;
+    assert_eq!(only(&mut conn, "Écran").await?.effect, None);
+    sqlx::query("DELETE FROM routing_shares").execute(&pool).await?;
+    assert_eq!(only(&mut conn, "Écran").await?.effect, Some(Effect::Rank(Priority::Urgent)));
+    sqlx::query("UPDATE routing_rules SET priority = NULL").execute(&pool).await?;
+    let nothing = only(&mut conn, "Écran").await?;
+    assert_eq!((nothing.effect.clone(), playing(&[nothing])), (None, vec![]));
+    Ok(())
+}
+
+/// La règle la plus chargée (quatre filtres, dix destinations, une priorité) tient dans une entrée du journal.
+#[tokio::test]
+async fn ac_p2_t23_fullest_rule_fits_the_journal() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let admin = agent(&pool, "c", "admin").await?;
+    let tag: String = sqlx::query_scalar(
+        "INSERT INTO tags (slug, label, color) VALUES ('ecran', '{\"fr\":\"x\",\"ar\":\"x\",\"en\":\"x\"}', '#2e7d32')
+         RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let product: String = sqlx::query_scalar(
+        "INSERT INTO catalogue_items (kind, slug, label_fr, label_ar, label_en, position)
+         VALUES ('product', 'ecran', 'x', 'x', 'x', 1) RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let mut shares = Vec::new();
+    for n in 0..limits::ROUTING_SHARES_MAX {
+        shares.push(Share { to: Destination::Agent(agent(&pool, &format!("a{n}"), "agent").await?), percent: 10 });
+    }
+    let filters = Filters {
+        language: Some(Locale::parse("ar")?),
+        channel: Some(Channel::Widget),
+        tag: Some(TagId::parse(&tag)?),
+        product: Some(CatalogueItemId::parse(&product)?),
+    };
+    let effect = Effect::Both(Shares::new(shares)?, Priority::Low);
+    let full = RuleDraft { name: RoutingName::parse("Tout").ok_or("nom refusé")?, filters, effect };
+    routing_rules::create(&mut *pool.acquire().await?, &cap(admin)?, &full).await?;
+    let written = journal(&pool).await?.pop().ok_or("journal vide")?.1;
+    assert_eq!(written.as_object().map(serde_json::Map::len), Some(limits::AUDIT_DETAILS_MAX_ENTRIES));
     Ok(())
 }
 

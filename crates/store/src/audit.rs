@@ -80,11 +80,15 @@ impl AuditExportKey {
     /// Sous-clé du secret en hexadécimal `ip_hash_key`, qui suit déjà un déménagement (OPERATIONS §3) : elle ne signe que
     /// ces exports. Un secret illisible est dit trop court.
     pub fn derive_from_hex(hex: &str) -> Result<Self, AuditStoreError> {
-        let secret = data_encoding::HEXLOWER_PERMISSIVE.decode(hex.trim().as_bytes()).unwrap_or_default();
+        Self::derive(&data_encoding::HEXLOWER_PERMISSIVE.decode(hex.trim().as_bytes()).unwrap_or_default())
+    }
+
+    /// La même sous-clé, depuis les octets de ce secret.
+    pub fn derive(secret: &[u8]) -> Result<Self, AuditStoreError> {
         if secret.len() < KEY_MIN_BYTES {
             return Err(AuditStoreError::KeyTooShort);
         }
-        let parent = Hmac::<Sha256>::new_from_slice(&secret).map_err(|_| AuditStoreError::KeyTooShort)?;
+        let parent = Hmac::<Sha256>::new_from_slice(secret).map_err(|_| AuditStoreError::KeyTooShort)?;
         Self::from_bytes(&parent.chain_update(DERIVED_KEY_CONTEXT).finalize().into_bytes())
     }
 
@@ -211,8 +215,12 @@ pub async fn export_after(
 /// Ajoute à `body` (lignes terminées par `\n`) sa ligne de signature, sans recopier le corps.
 pub fn sign_export(mut body: String, key: &AuditExportKey) -> String {
     let signature = HEXLOWER.encode(&key.mac(&body).finalize().into_bytes());
-    body.push_str(&format!("{}\n", json!({ "signature": format!("{SIGNATURE_PREFIX}{signature}") })));
+    body.push_str(&format!("{}\n", signature_line(&signature)));
     body
+}
+
+fn signature_line(hex: &str) -> String {
+    json!({ "signature": format!("{SIGNATURE_PREFIX}{hex}") }).to_string()
 }
 
 /// Export vérifié. `last_hash` (l'ancre si l'export est vide) est l'ancre attendue de l'export suivant.
@@ -270,11 +278,15 @@ pub fn verify_export(file: &str, key: &AuditExportKey, anchor: &[u8; 32]) -> Res
     }
     let content = file.strip_suffix('\n').ok_or(ExportError::MissingSignature)?;
     let body_len = content.rfind('\n').map_or(0, |i| i + 1);
-    let (body, signature_line) = content.split_at_checked(body_len).ok_or(ExportError::MissingSignature)?;
-    let signature = serde_json::from_str::<Value>(signature_line)
+    let (body, last_line) = content.split_at_checked(body_len).ok_or(ExportError::MissingSignature)?;
+    let signature = serde_json::from_str::<Value>(last_line)
         .ok()
         .and_then(|v| v.get("signature")?.as_str()?.strip_prefix(SIGNATURE_PREFIX).map(str::to_owned))
         .ok_or(ExportError::MissingSignature)?;
+    // La signature ne couvre pas sa propre ligne : rien d'autre n'y est admis.
+    if last_line != signature_line(&signature) {
+        return Err(ExportError::BadSignature);
+    }
     let signature = HEXLOWER.decode(signature.as_bytes()).map_err(|_| ExportError::BadSignature)?;
     key.mac(body).verify_slice(&signature).map_err(|_| ExportError::BadSignature)?;
 
@@ -304,7 +316,7 @@ pub fn verify_export(file: &str, key: &AuditExportKey, anchor: &[u8; 32]) -> Res
         }
         let row = parse_row(&value).ok_or(ExportError::Malformed { line })?;
         if row.prev_hash != verified.last_hash {
-            return Err(if verified.rows == 0 { ExportError::Detached } else { ExportError::BrokenChain { line } });
+            return Err(ExportError::BrokenChain { line });
         }
         let expected: [u8; 32] =
             Sha256::new().chain_update(row.prev_hash).chain_update(row.canonical.as_bytes()).finalize().into();

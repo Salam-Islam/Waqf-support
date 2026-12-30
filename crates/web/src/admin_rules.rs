@@ -1,5 +1,6 @@
-//! Règles de répartition (P1-T13f, SPEC F-COLLAB-6), sur la page « Répartition » : la liste ordonnée, le formulaire d'une
-//! règle, les gestes (ordonner, couper, allumer) et « où irait cette demande ? ». Droit « réglages » (D17) partout.
+//! Règles des nouvelles demandes (P1-T13f, SPEC F-COLLAB-6 ; priorité : P2-T23, F-CONV-3), sur la page « Répartition » : la
+//! liste ordonnée, le formulaire d'une règle, les gestes (ordonner, couper, allumer) et « où irait cette demande ? ». Droit
+//! « réglages » (D17) partout.
 
 use askama::Template;
 use axum::body::Bytes;
@@ -7,13 +8,17 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::Principal;
+use domain::catalogue::CatalogueKind;
+use domain::conversation::Priority;
 use domain::inbox::neutralize_bidi;
 use domain::report::Channel;
 use domain::routing::{
-    Arrival, Availability, Destination, Filters, Roster, Routing, RoutingName, Rule, Share, Shares, matching,
+    Arrival, Availability, Destination, Effect, Filters, Roster, Routing, RoutingName, Rule, Share, Shares, matching,
+    rank,
 };
-use domain::{AgentId, Locale, RuleId, TagId, TeamId, limits};
+use domain::{AgentId, CatalogueItemId, Locale, RuleId, TagId, TeamId, limits};
 use store::agents::{Assignable, assignable};
+use store::catalogue::{self, CatalogueItem};
 use store::conversation::RepoError;
 use store::routing::{Listed, listed, playing, roster, state as routing_state};
 use store::routing_rules::{self, Move, RuleDraft, RuleError};
@@ -21,7 +26,8 @@ use store::tags::{self, CatalogueTag, TagState};
 use store::teams::{self, Team};
 
 use crate::admin_routing::{Settler, field, internal, saved, stale};
-use crate::conversation_page::{LANGUAGES, known_language, tag_label};
+use crate::bot_canvas::priority_key;
+use crate::conversation_page::{LANGUAGES, known_language, label_in, tag_label};
 use crate::i18n::Tr;
 use crate::inbox::Nav;
 use crate::{AppState, assets, i18n, render, with_nav};
@@ -31,6 +37,8 @@ pub(crate) struct Facts {
     pub agents: Vec<Assignable>,
     pub teams: Vec<Team>,
     tags: Vec<CatalogueTag>,
+    /// Produits du catalogue, retirés compris.
+    products: Vec<CatalogueItem>,
     rules: Vec<Listed>,
     roster: Roster,
     routing: Routing,
@@ -39,10 +47,12 @@ pub(crate) struct Facts {
 pub(crate) async fn facts(state: &AppState) -> Result<Facts, RepoError> {
     let mut conn = state.pool.acquire().await?;
     let conn = &mut *conn;
+    let items = catalogue::list(conn).await.map_err(|_| RepoError::Corrupt)?;
     Ok(Facts {
         agents: assignable(conn).await?,
         teams: teams::list(conn).await.map_err(|_| RepoError::Corrupt)?,
         tags: tags::list(conn).await.map_err(|_| RepoError::Corrupt)?,
+        products: items.into_iter().filter(|item| item.kind == CatalogueKind::Product).collect(),
         rules: listed(conn).await?,
         roster: roster(conn).await?,
         routing: routing_state(conn).await?,
@@ -107,6 +117,21 @@ impl Facts {
         let active = self.tags.iter().filter(|t| t.state == TagState::Active);
         active.map(|t| (hyphenated(t.id.as_uuid()), tag_label(t, tr.lang()), chosen == Some(t.id))).collect()
     }
+
+    /// Produits en service ; aucun : le critère ne se propose pas.
+    fn products(&self, tr: &Tr<'_>, chosen: Option<CatalogueItemId>) -> Vec<Choice> {
+        let active = self.products.iter().filter(|p| !p.retired);
+        active.map(|p| (hyphenated(p.id.as_uuid()), product_name(p, tr), chosen == Some(p.id))).collect()
+    }
+
+    fn priorities(tr: &Tr<'_>, chosen: Option<Priority>) -> Vec<Choice> {
+        let choice = |p: Priority| (p.as_str().to_owned(), tr.msg(priority_key(p)), chosen == Some(p));
+        Priority::ALL.into_iter().map(choice).collect()
+    }
+}
+
+fn product_name(product: &CatalogueItem, tr: &Tr<'_>) -> String {
+    neutralize_bidi(label_in(&product.labels, tr.lang()))
 }
 
 /// Une règle dans la liste.
@@ -115,41 +140,54 @@ pub(crate) struct RuleLine {
     pub version: i64,
     pub name: String,
     pub enabled: bool,
-    pub review: bool,
+    /// Ce qui est à revoir, s'il y a lieu.
+    pub review: Option<&'static str>,
     /// Critère, puis sa valeur.
     pub filters: Vec<(&'static str, String)>,
     /// Destination (`None` : plus en service) et sa part.
     pub shares: Vec<(Option<String>, u8)>,
     /// Une part reste au hasard.
     pub rest: bool,
+    pub priority: Option<&'static str>,
     pub first: bool,
     pub last: bool,
+}
+
+/// Un filtre perdu ou un contenu refusé arrête la règle entière ; des destinations perdues, seulement la répartition.
+fn review(rule: Option<&Rule>, roster: &Roster) -> Option<&'static str> {
+    let Some(rule) = rule.filter(|rule| !rule.filter_gone) else { return Some("routing-rule-review") };
+    let nobody =
+        if rule.effect.priority().is_some() { "routing-rule-review-rank" } else { "routing-rule-review-nobody" };
+    rule.needs_review(roster).then_some(nobody)
 }
 
 pub(crate) fn lines(facts: &Facts, tr: &Tr<'_>) -> Vec<RuleLine> {
     let last = facts.rules.len().saturating_sub(1);
     let line = |(rank, listed): (usize, &Listed)| {
-        let Filters { language, channel, tag } = listed.filters;
+        let Filters { language, channel, tag, product } = listed.filters;
         let language = language.map(|l| {
             let name = known_language(l.as_str()).map_or(l.as_str(), |(_, name)| name);
             ("routing-filter-language", name.to_owned())
         });
         let tag = tag.and_then(|id| facts.tags.iter().find(|t| t.id == id)).map(|t| tag_label(t, tr.lang()));
-        let shares = listed.shares.as_ref().map(Shares::as_slice).unwrap_or_default();
+        let product = product.and_then(|id| facts.products.iter().find(|p| p.id == id)).map(|p| product_name(p, tr));
+        let shares = listed.effect.as_ref().map(Effect::shares).unwrap_or_default();
         let rule = listed.rule();
         RuleLine {
             id: hyphenated(listed.id.as_uuid()),
             version: listed.version,
             name: listed.name.clone(),
             enabled: listed.enabled,
-            review: rule.as_ref().is_none_or(|rule| rule.needs_review(&facts.roster)),
+            review: review(rule.as_ref(), &facts.roster),
             filters: language
                 .into_iter()
                 .chain(channel.map(|c| ("routing-filter-channel", tr.msg(channel_key(c)))))
                 .chain(tag.map(|name| ("routing-filter-tag", name)))
+                .chain(product.map(|name| ("details-product", name)))
                 .collect(),
             shares: shares.iter().map(|s| (facts.name(s.to).map(ToOwned::to_owned), s.percent)).collect(),
             rest: rule.as_ref().is_some_and(Rule::leaves_a_rest),
+            priority: listed.effect.as_ref().and_then(Effect::priority).map(priority_key),
             first: rank == 0,
             last: rank == last,
         }
@@ -162,17 +200,27 @@ pub(crate) struct Trial {
     pub languages: Vec<Choice>,
     pub channels: Vec<Choice>,
     pub tags: Vec<Choice>,
+    pub products: Vec<Choice>,
     /// Phrase, et la règle qu'elle nomme.
     pub answer: Option<(&'static str, Option<String>)>,
+    /// Priorité qu'une règle fixerait, et cette règle.
+    pub priority: Option<(&'static str, String)>,
 }
 
 pub(crate) fn trial(facts: &Facts, tr: &Tr<'_>, query: &[u8]) -> Trial {
     let filters = filters(query).unwrap_or_default();
-    let answer = filters.channel.map(|channel| {
-        let arrival = Arrival { language: filters.language, channel, tags: filters.tag.into_iter().collect() };
+    let arrival = filters.channel.map(|channel| Arrival {
+        language: filters.language,
+        channel,
+        tags: filters.tag.into_iter().collect(),
+        product: filters.product,
+    });
+    let rules = playing(&facts.rules);
+    let named = |id| facts.rules.iter().find(|r| r.id == id).map(|r| r.name.clone());
+    let ranked = arrival.as_ref().and_then(|arrival| rank(&rules, arrival));
+    let answer = arrival.map(|arrival| {
         let present = facts.roster.agents.iter().any(|(_, a)| *a == Availability::Here);
-        let Some(rule) = matching(&playing(&facts.rules), &arrival, &facts.roster)
-            .filter(|_| facts.routing == Routing::On && present)
+        let Some(rule) = matching(&rules, &arrival, &facts.roster).filter(|_| facts.routing == Routing::On && present)
         else {
             return match (facts.routing, present) {
                 (Routing::Off, _) => ("routing-trial-off", None),
@@ -185,13 +233,15 @@ pub(crate) fn trial(facts: &Facts, tr: &Tr<'_>, query: &[u8]) -> Trial {
             (true, true) => "routing-trial-part",
             (true, false) => "routing-trial-rule",
         };
-        (key, facts.rules.iter().find(|r| r.id == rule.id).map(|r| r.name.clone()))
+        (key, named(rule.id))
     });
     Trial {
         languages: Facts::languages(filters.language),
         channels: Facts::channels(tr, filters.channel),
         tags: facts.tags(tr, filters.tag),
+        products: facts.products(tr, filters.product),
         answer,
+        priority: ranked.and_then(|r| Some((priority_key(r.priority), named(r.rule)?))),
     }
 }
 
@@ -205,6 +255,7 @@ fn filters(form: &[u8]) -> Option<Filters> {
         },
         channel: chosen("channel").map(|c| Channel::parse(&c)).transpose().ok()?,
         tag: chosen("tag").map(|t| TagId::parse(&t)).transpose().ok()?,
+        product: chosen("product").map(|p| CatalogueItemId::parse(&p)).transpose().ok()?,
     })
 }
 
@@ -263,6 +314,8 @@ struct RulePage<'a> {
     languages: Vec<Choice>,
     channels: Vec<Choice>,
     tags: Vec<Choice>,
+    products: Vec<Choice>,
+    priorities: Vec<Choice>,
     shares: Vec<ShareRow>,
     error: Option<&'static str>,
 }
@@ -273,6 +326,7 @@ struct Shown {
     rule: Option<(RuleId, i64)>,
     name: String,
     filters: Filters,
+    priority: Option<Priority>,
     shares: Vec<(String, String)>,
 }
 
@@ -289,6 +343,8 @@ async fn show(
             languages: Facts::languages(shown.filters.language),
             channels: Facts::channels(&tr, shown.filters.channel),
             tags: facts.tags(&tr, shown.filters.tag),
+            products: facts.products(&tr, shown.filters.product),
+            priorities: Facts::priorities(&tr, shown.priority),
             shares: share_rows(facts, &shown.shares),
             id: shown.rule.map(|(id, _)| hyphenated(id.as_uuid())).unwrap_or_default(),
             version: shown.rule.map_or(0, |(_, version)| version),
@@ -331,14 +387,18 @@ pub(crate) async fn edit_page(
     };
     let known = RuleId::parse(&id).ok().and_then(|id| facts.rules.iter().find(|r| r.id == id));
     let Some(rule) = known else { return StatusCode::NOT_FOUND.into_response() };
-    let shares = rule.shares.as_ref().map(Shares::as_slice).unwrap_or_default();
-    // Une étiquette ou une destination plus en service n'est plus proposée : le dire, enregistrer tel quel élargirait la règle.
+    let shares = rule.effect.as_ref().map(Effect::shares).unwrap_or_default();
+    // Une étiquette, un produit ou une destination plus en service n'est plus proposée : le dire, enregistrer tel quel élargirait la règle.
     let active = |id| facts.tags.iter().any(|t| t.id == id && t.state == TagState::Active);
-    let lost = rule.filters.tag.is_some_and(|id| !active(id)) || shares.iter().any(|s| facts.name(s.to).is_none());
+    let retired = |id| !facts.products.iter().any(|p| p.id == id && !p.retired);
+    let lost = rule.filters.tag.is_some_and(|id| !active(id))
+        || rule.filters.product.is_some_and(retired)
+        || shares.iter().any(|s| facts.name(s.to).is_none());
     let shown = Shown {
         rule: Some((rule.id, rule.version)),
         name: rule.name.clone(),
         filters: rule.filters,
+        priority: rule.effect.as_ref().and_then(Effect::priority),
         shares: shares
             .iter()
             .filter(|s| facts.name(s.to).is_some())
@@ -371,7 +431,13 @@ async fn save(
     id: Option<RuleId>,
     form: Bytes,
 ) -> Response {
-    let Some(filters) = filters(&form) else { return StatusCode::BAD_REQUEST.into_response() };
+    let priority = match field(&form, "priority").as_str() {
+        "" => Some(None),
+        code => Priority::parse(code).map(Some),
+    };
+    let (Some(filters), Some(priority)) = (filters(&form), priority) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
     // Sans version lisible, la page est tenue pour périmée.
     let seen = field(&form, "version").parse().unwrap_or(-1);
     let (name, typed) = (field(&form, "name"), typed_shares(&form));
@@ -379,12 +445,18 @@ async fn save(
         .iter()
         .map(|(to, percent)| Some(Share { to: parse_destination(to)?, percent: percent.trim().parse().ok()? }))
         .collect();
-    let shares = shares.and_then(|shares| Shares::new(shares).ok());
-    let (status, error) = match (RoutingName::parse(&name), shares) {
+    // Sans destination, la règle ne donne la demande à personne : il lui faut une priorité.
+    let effect = match shares {
+        Some(none) if none.is_empty() => Effect::of(None, priority).ok_or("routing-rule-nothing"),
+        shares => shares
+            .and_then(|shares| Effect::of(Some(Shares::new(shares).ok()?), priority))
+            .ok_or("routing-rule-shares-wrong"),
+    };
+    let (status, error) = match (RoutingName::parse(&name), effect) {
         (None, _) => (StatusCode::UNPROCESSABLE_ENTITY, "routing-rule-name-wrong"),
-        (_, None) => (StatusCode::UNPROCESSABLE_ENTITY, "routing-rule-shares-wrong"),
-        (Some(name), Some(shares)) => {
-            let draft = RuleDraft { name, filters, shares };
+        (_, Err(error)) => (StatusCode::UNPROCESSABLE_ENTITY, error),
+        (Some(name), Ok(effect)) => {
+            let draft = RuleDraft { name, filters, effect };
             let written = async {
                 let mut conn = state.pool.acquire().await?;
                 match id {
@@ -405,7 +477,7 @@ async fn save(
         Ok(facts) => facts,
         Err(error) => return internal(&error),
     };
-    let shown = Shown { rule: id.map(|id| (id, seen)), name, filters, shares: typed };
+    let shown = Shown { rule: id.map(|id| (id, seen)), name, filters, priority, shares: typed };
     show(&state, &headers, &principal, &facts, shown, Some((status, error))).await
 }
 

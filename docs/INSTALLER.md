@@ -167,5 +167,6 @@ Relancer `install.sh` est sans danger : il reprend une installation interrompue 
   bot), voir [`OPERATIONS.md`](OPERATIONS.md) §2.
 - **Mises à jour** : `sudo bash /srv/waqf/stack/update.sh`. La commande trouve la dernière
   [version numérotée](https://github.com/salam-islam/waqf-support/releases), montre ce qui change et ce qu'il faut faire avant, puis attend
-  « oui ». Elle sauvegarde d'abord ; si la nouvelle version ne démarre pas, l'ancienne est remise. `--check` montre sans rien changer. La version en
+  « oui ». Elle sauvegarde d'abord ; si la nouvelle version ne démarre pas, l'ancienne est remise. `--check` montre sans rien changer. Le serveur cherche aussi
+  chaque jour : « Réglages », « Mises à jour » choisit entre prévenir par email (au départ) et installer seul. La version en
   service se lit en bas de la page « Réglages ».

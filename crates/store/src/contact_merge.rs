@@ -177,7 +177,7 @@ pub async fn merge(
     .bind(&into)
     .fetch_all(&mut *tx)
     .await?;
-    // La fiche gardée complète ce qui lui manque ; les notes des deux sont gardées.
+    // La fiche gardée complète ce qui lui manque ; les notes des deux y sont réunies, et n'existent plus ailleurs.
     sqlx::query(
         "UPDATE contacts k SET display_name = coalesce(nullif(btrim(k.display_name), ''), o.display_name),
                 locale = coalesce(k.locale, o.locale), mosque_ref = coalesce(k.mosque_ref, o.mosque_ref),
@@ -189,11 +189,13 @@ pub async fn merge(
     .execute(&mut *tx)
     .await?;
     // Les fiches déjà rangées dans `other` visent `kept` : un seul saut à suivre.
-    sqlx::query("UPDATE contacts SET merged_into = $2::uuid WHERE id = $1::uuid OR merged_into = $1::uuid")
-        .bind(&from)
-        .bind(&into)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE contacts SET merged_into = $2::uuid, notes = NULL WHERE id = $1::uuid OR merged_into = $1::uuid",
+    )
+    .bind(&from)
+    .bind(&into)
+    .execute(&mut *tx)
+    .await?;
     audit::append(&mut tx, &entry(cap, kept.0, other.0)?).await?;
     // Les pages ouvertes sur une demande de l'une ou de l'autre se relisent.
     sqlx::query("SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE contact_id = $1::uuid")

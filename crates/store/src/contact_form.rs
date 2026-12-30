@@ -120,6 +120,10 @@ where
     }
     // Après les fichiers : ni l'étiquette ni l'agent choisi n'attendent leur rangement. Le classement d'abord, la répartition le lit.
     file(&mut tx, request, &judged.told.filed, conversation, now).await?;
+    // La priorité dite par le bot l'emporte sur les règles, même si c'est la normale.
+    if judged.told.filed.priority.is_none() {
+        routing::prioritize(&mut tx, conversation, now, |opened, to| request.rank(opened, to, now)).await?;
+    }
     routing::give(&mut tx, conversation, now, |opened, to| request.route(opened, to, now)).await?;
     if !stored.is_empty() {
         // Après l'agent choisi : le verrou des réglages vient après celui d'un compte, comme à la réception d'un email et à

@@ -338,6 +338,14 @@ impl BlockKind {
         }
     }
 
+    /// Ce que contient le bloc, sans dire où il mène.
+    #[must_use]
+    pub fn unlinked(&self) -> Self {
+        let mut kind = self.clone();
+        kind.exits_mut().into_iter().for_each(|exit| *exit = None);
+        kind
+    }
+
     /// Boutons du bloc, à choisir par leur rang.
     pub fn buttons(&self) -> &[Button] {
         match self {

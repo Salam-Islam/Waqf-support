@@ -476,6 +476,16 @@ fn ac_p1_t7_render_image_answers_without_network() -> TestResult {
     }
     assert!(target.exists(), "render n'a pas répondu : {}", docker(&["logs", &name]).unwrap_or_default());
     assert_eq!(std::fs::read_to_string(&target)?, "unsupported");
+    // P1-T7b3 : une vraie page de PDF, avec les bibliothèques de l'image.
+    std::fs::write(dir.join("h2.req"), include_bytes!("../../render/tests/fixtures/arabe.pdf"))?;
+    let page = dir.join("h2.png");
+    for _ in 0..HEALTH_ATTEMPTS {
+        if page.exists() {
+            break;
+        }
+        sleep(Duration::from_millis(200));
+    }
+    assert!(std::fs::read(&page)?.starts_with(b"\x89PNG"), "première page du PDF dessinée");
     let state = docker(&["inspect", "--format", "{{.State.Running}} {{.HostConfig.NetworkMode}}", &name])?;
     assert_eq!(state, "true none", "le service tourne, sans réseau");
     Ok(())

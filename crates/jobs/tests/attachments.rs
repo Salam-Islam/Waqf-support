@@ -221,7 +221,7 @@ async fn ac_p2_t40_received_files_follow_the_setting() -> TestResult {
         sqlx::query("UPDATE service_settings SET received_file_days = $1").bind(days).execute(&mut *tx).await?;
         Ok(tx.commit().await?)
     };
-    let kept = |days| -> Result<_, Error> { Ok(Lasting::from_values([0, 0, 0, days, 1, 1, 30, 30, 0])?.kept()) };
+    let kept = |days| -> Result<_, Error> { Ok(Lasting::from_values([0, 0, 0, days, 1, 1, 30, 30, 0, 0])?.kept()) };
     let due = async |f: &Fixture, days, after| -> Result<i64, Error> {
         let [files, ..] = store::retention::due_kept(&f.pool, kept(days)?, now()?.checked_add(after)?).await?;
         Ok(files)
@@ -964,7 +964,7 @@ async fn ac_p1_t7_render_job_hostile_answers_refused() -> TestResult {
 }
 
 #[tokio::test]
-async fn ac_p1_t7_render_job_sends_images_only() -> TestResult {
+async fn ac_p1_t7_render_job_sends_images_and_pdfs_only() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "render-kinds").await?;
     f.receive(with_files(
@@ -973,12 +973,11 @@ async fn ac_p1_t7_render_job_sends_images_only() -> TestResult {
     ))
     .await?;
     let dir = exchange_dir("kinds")?;
-    assert_eq!(
-        render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_millis(200), &mut Vec::new(), || false).await?,
-        0
-    );
-    assert_eq!(std::fs::read_dir(&dir)?.count(), 0, "aucune requête pour un PDF ou un format refusé");
-    assert_eq!(scan_and_copy(&f.pool, "recu.pdf").await?.0, "pending");
+    let service = responder(&dir, answer_both, 1);
+    render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(5), &mut Vec::new(), || false).await?;
+    service.join().map_err(|_| "responder")?;
+    assert_eq!(std::fs::read_dir(&dir)?.count(), 0, "aucune requête pour un format refusé");
+    assert_eq!(scan_and_copy(&f.pool, "recu.pdf").await?.0, "clean");
     assert_eq!(scan_and_copy(&f.pool, "x.pdf").await?.0, "rejected");
     Ok(())
 }

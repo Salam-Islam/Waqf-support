@@ -104,7 +104,7 @@ impl Verdict {
 }
 
 /// Base injoignable ou qui s'arrête (sans code, connexion perdue, arrêt, plus de place) : elle reviendra.
-fn outage(error: &RepoError) -> bool {
+pub(crate) fn outage(error: &RepoError) -> bool {
     match error {
         RepoError::Database { sqlstate: None } => true,
         RepoError::Database { sqlstate: Some(code) } => {

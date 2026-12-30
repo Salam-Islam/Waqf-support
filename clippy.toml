@@ -11,6 +11,7 @@ disallowed-methods = [
     { path = "domain::authz::Principal::new", reason = "réservé à la couche d'authentification (P0-T4)" },
     { path = "domain::authz::CanIngest::for_reception_job", reason = "réservé au job de réception des emails (P1-T1)" },
     { path = "domain::authz::CanRecordSend::for_send_worker", reason = "réservé au travailleur d'envoi des réponses (P1-T9c)" },
+    { path = "domain::authz::CanErasePerson::for_aged_requests", reason = "réservé à la tâche anonymisation (P2-T8b5)" },
     { path = "domain::authz::CanErasePerson::for_erasure_replay", reason = "réservé au rejeu de la liste des effacements (P2-T8b)" },
     { path = "domain::authz::CanExportPerson::for_server_command", reason = "réservé à la commande contact-export du serveur (P2-T8b3)" },
     { path = "domain::authz::CanImportEverything::for_server_command", reason = "réservé à la commande import-all du serveur (P2-T13c)" },
