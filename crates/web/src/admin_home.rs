@@ -233,6 +233,12 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
                     "rail-team",
                     tr.with("hub-people", known.people),
                 ),
+                link(
+                    can_change_sensitive_settings(principal).is_ok(),
+                    "/admin/role-rights",
+                    "roles-title",
+                    String::new(),
+                ),
                 link(everyday, "/admin/sessions", "sessions-title", sessions.join(" · ")),
                 link(everyday, "/admin/settings#repartition", "settings-routing", tr.msg(routing)),
                 link(everyday, "/admin/routing", "hub-rules", active(known.rules)),
