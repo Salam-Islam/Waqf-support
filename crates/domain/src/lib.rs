@@ -89,7 +89,7 @@ pub use conversation_number::{
 pub use display_name::{DisplayName, DisplayNameError};
 pub use email::{EmailAddress, EmailError};
 pub use ids::{
-    AgentId, AiRunId, ArticleId, ArticleImageId, BotListId, BotOpId, BotReportId, BulletinId, CatalogueItemId,
+    AckId, AgentId, AiRunId, ArticleId, ArticleImageId, BotListId, BotOpId, BotReportId, BulletinId, CatalogueItemId,
     CollectionId, ContactId, ConversationId, IdError, ListEntryId, MailboxId, MessageId, ResponseId, RuleId, TagId,
     TagProposalId, TeamId,
 };

@@ -467,7 +467,8 @@ async fn ac_p5_t5_resume_refusals_have_a_reason() -> R {
     let plain = app(&pool)?;
     let (admin, agent, content) = setup(&pool).await?;
     assert_eq!(post(&plain, "/bot/stop", &agent, r#"{"reason":"other"}"#, false).await?, OK);
-    // Compte changé il y a moins de 24 heures.
+    // Délai de sécurité coché, compte changé il y a moins de 24 heures.
+    testkit::bot::delay(&pool, 24, "risky").await?;
     let changed =
         "UPDATE agents SET security_changed_at = to_timestamp($1::bigint / 1000000) WHERE email = 'admin@example.org'";
     sqlx::query(changed).bind(NOW).execute(&pool).await?;
@@ -527,8 +528,9 @@ async fn ac_p5_t5_reauth_needs_shown_version() -> R {
     Ok(())
 }
 
-/// Le compte a changé il y a une heure : la page doit dire quand il pourra de nouveau signer.
+/// Délai de sécurité coché, compte changé il y a une heure : la page doit dire quand il pourra de nouveau signer.
 async fn changed_an_hour_ago(pool: &PgPool) -> R<String> {
+    testkit::bot::delay(pool, 24, "risky").await?;
     Ok(sqlx::query_scalar(
         "WITH changed AS (UPDATE agents SET security_changed_at = to_timestamp($1::bigint / 1000000) - interval '1 hour' RETURNING 1)
          SELECT to_char((to_timestamp($1::bigint / 1000000) + interval '23 hours' + interval '59.999999 seconds') AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI\"Z\"')

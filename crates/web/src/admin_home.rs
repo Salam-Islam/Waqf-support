@@ -22,7 +22,7 @@ use store::conversation::RepoError;
 use store::inbound::{self, InboundError};
 use store::service_settings::{Overview, overview};
 
-use crate::admin_bot_rules::{in_force, second_key};
+use crate::admin_bot_rules::{delay, in_force, second_key};
 use crate::admin_profiles;
 use crate::admin_settings::{internal, label};
 use crate::bot_page::{Source, today};
@@ -274,7 +274,7 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
                 link(everyday, "/admin/public#centre-aide", "rail-kb", tr.msg(help)),
                 duration("article_review_days"),
                 server("rail-bot", read.bot),
-                protection("setting-bot_lockout_hours", tr.with("settings-hours", read.rules.lockout.hours())),
+                protection("setting-bot_lockout_hours", delay(tr, read.rules)),
                 protection("setting-bot_second_person", tr.msg(second_key(read.rules.second))),
                 link(
                     everyday,

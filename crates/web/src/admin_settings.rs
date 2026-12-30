@@ -222,14 +222,14 @@ pub(crate) struct Draft {
     pauses: Option<(i64, [String; 5])>,
     /// Version vue et saisie des signatures.
     signatures: Option<(i64, [String; 3])>,
-    /// Durée et accord (protections du bot).
-    bot: Option<(String, String)>,
+    /// Protections du bot.
+    bot: Option<admin_bot_rules::Typed>,
     review: Option<[String; 1]>,
 }
 
 impl Draft {
-    pub(crate) fn bot(hours: String, second: String) -> Self {
-        Self { bot: Some((hours, second)), ..Self::default() }
+    pub(crate) fn bot(typed: admin_bot_rules::Typed) -> Self {
+        Self { bot: Some(typed), ..Self::default() }
     }
 }
 

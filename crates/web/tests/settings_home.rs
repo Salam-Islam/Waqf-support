@@ -221,7 +221,7 @@ async fn ac_p2_t36_state_read_without_opening() -> R {
         ("#formulaire", "Éteint"),
         ("#centre-aide", "Éteint"),
         (">Bot<", "Éteint (se règle sur le serveur)"),
-        ("Délai après un changement de compte", "changement de compte 24 heures"),
+        ("Délai de sécurité du bot", "aucun délai"),
         ("Accord d’une deuxième personne", "Pour les changements à risque"),
     ] {
         let line = line(&html, mark)?;

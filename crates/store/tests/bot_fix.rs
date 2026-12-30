@@ -506,6 +506,7 @@ async fn ac_p5_t6_other_kind_taken_back_is_not_a_withdrawal() -> R {
 async fn ac_p5_t6_lone_change_waits_and_runs_once() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
+    testkit::bot::delay(&pool, 24, "never").await?;
     let since = |hours: i64| {
         sqlx::query(
             "UPDATE agents SET security_changed_at = to_timestamp($1::bigint / 1000000) - $2 * interval '1 hour'",
