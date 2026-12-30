@@ -13,7 +13,7 @@ use domain::ids::MailboxId;
 use domain::limits;
 use domain::mailbox::{FetchBatch, Fetched, ImapUid, MailCursor, MailFolder, SourceError, UidValidity};
 use domain::ports::{InboundMailSource, Rng};
-use jobs::reception::{Pause, Verdict, ingest_all, ingest_once, run};
+use jobs::reception::{Pause, Verdict, ingest_all, ingest_once, ingest_reloading, run};
 use mail::MemorySource;
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
@@ -634,6 +634,70 @@ async fn ac_p1_t18_refused_mailbox_ingested_once_its_secret_is_fixed() -> TestRe
     opened.sort();
     assert_eq!(opened, ["other@example.org", "support@example.org"], "chaque boîte ouverte une seule fois");
     assert_eq!(capture.messages("secret ou source refusés : boîte non relevée, réessayée").len(), 1);
+    Ok(())
+}
+
+/// Pause courte et sans fin, jusqu'à l'arrêt demandé.
+#[derive(Clone)]
+struct ShortPause(Arc<std::sync::atomic::AtomicBool>);
+
+impl Pause for ShortPause {
+    async fn pause(&mut self, _delay: Duration) -> bool {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        !self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+/// P2-T38c : partie sans boîte, la relève prend celle qu'on ajoute, suit son nouveau serveur, puis l'arrêt de la boîte, sans
+/// redémarrer ; une base muette ou un réglage inchangé ne la recommencent pas.
+#[tokio::test]
+async fn ac_p2_t38_reception_follows_the_screen() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (dir, blobs) = blob_dir("ecran")?;
+    let credentials = dir.with_extension("credentials");
+    let _ = std::fs::remove_dir_all(&credentials);
+    std::fs::create_dir_all(&credentials)?;
+    std::fs::write(credentials.join("mailbox-support"), "aaaa")?;
+    std::fs::set_permissions(credentials.join("mailbox-support"), std::os::unix::fs::PermissionsExt::from_mode(0o400))?;
+    let opened = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let task = {
+        let (pool, opened, pause) = (pool.clone(), Arc::clone(&opened), ShortPause(Arc::clone(&stop)));
+        tokio::spawn(async move {
+            let connect = |mailbox: &MailboxConfig, _| {
+                opened.lock().map_err(|_| SourceError::Protocol)?.push(mailbox.imap_host.clone());
+                Ok(MemorySource::new(UidValidity::new(7).ok_or(SourceError::Protocol)?))
+            };
+            let missing = Default::default();
+            let every = Duration::from_millis(30);
+            ingest_reloading(&pool, Some(blobs), Some(&credentials), connect, &missing, pause, every).await
+        })
+    };
+    let hosts = || opened.lock().map(|hosts| hosts.clone()).unwrap_or_default();
+    let until = async |count: usize| {
+        for _ in 0..500 {
+            if hosts().len() >= count {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    mailbox(&pool).await?;
+    until(1).await;
+    // Un geste sans rapport avec la relève ne la recommence pas.
+    sqlx::query("UPDATE mailboxes SET setup_version = setup_version + 1").execute(&pool).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(hosts().len(), 1);
+    sqlx::query("UPDATE mailboxes SET imap_host = 'nouveau.example.org'").execute(&pool).await?;
+    until(2).await;
+    assert_eq!(hosts().get(1).map(String::as_str), Some("nouveau.example.org"));
+    sqlx::query("UPDATE mailboxes SET enabled = false").execute(&pool).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    sqlx::query("UPDATE mailboxes SET enabled = true").execute(&pool).await?;
+    until(3).await;
+    assert_eq!(hosts().len(), 3, "arrêtée puis remise en service");
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(tokio::time::timeout(Duration::from_secs(10), task).await??, jobs::supervise::Exit::Stopped);
     Ok(())
 }
 

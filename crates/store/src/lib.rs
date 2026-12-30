@@ -65,6 +65,7 @@ pub mod ingest;
 pub mod invitations;
 pub mod links;
 pub mod mail_archive;
+pub mod mailbox_setup;
 pub mod mailboxes;
 pub mod note;
 pub mod notices;

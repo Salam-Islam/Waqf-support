@@ -612,3 +612,9 @@ fn ac_p1_t16_merge_limits() {
 fn ac_p1_t7_pdf_page_time_limit() {
     assert_eq!((limits::RENDER_PDF_TIMEOUT.as_secs(), limits::RENDER_TIMEOUT.as_secs()), (10, 30));
 }
+
+#[test]
+fn ac_p2_t38_mailbox_setup_limits() {
+    assert_eq!((limits::MAX_MAILBOXES, limits::MAILBOX_LIST_MAX), (50, 200));
+    assert_eq!(limits::MAILBOX_RELOAD_INTERVAL.as_secs(), 30);
+}

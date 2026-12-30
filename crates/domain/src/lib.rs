@@ -37,6 +37,7 @@ pub mod languages;
 pub mod limits;
 pub mod locale;
 pub mod mailbox;
+pub mod mailbox_setup;
 pub mod mention;
 pub mod note;
 pub mod notice;

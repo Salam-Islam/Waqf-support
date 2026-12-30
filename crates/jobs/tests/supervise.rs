@@ -195,22 +195,22 @@ async fn ac_p1_t2_missing_junk_alert_forgets_disabled_mailbox() -> TestResult {
     let missing = Arc::new(jobs::reception::Verdict::default());
     missing.set(domain::MailboxId::parse("00000000-0000-7000-8000-000000000001")?, true);
     let connect = |_: &MailboxConfig, _| Ok(PanickingSource);
-    let pause = CountedPause::new(usize::MAX);
-    let exit = ingest_all(&pool, Some(blobs), Some(&credentials), connect, &missing, pause).await;
-    assert_eq!(exit, Exit::Disabled);
+    let exit = ingest_all(&pool, Some(blobs), Some(&credentials), connect, &missing, CountedPause::new(1)).await;
+    assert_eq!(exit, Exit::Stopped);
     assert!(!missing.raised());
     Ok(())
 }
 
+/// Sans boîte, la relève attend la première ajoutée à l'écran (P2-T38c), jusqu'à l'arrêt.
 #[tokio::test]
-async fn ac_p1_t18_ingestion_without_mailbox_is_disabled() -> TestResult {
+async fn ac_p1_t18_ingestion_without_mailbox_waits() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     let (blobs, credentials) = dirs("disabled")?;
     let connect = |_: &MailboxConfig, _| Ok(PanickingSource);
-    let exit =
-        ingest_all(&pool, Some(blobs), Some(&credentials), connect, &Default::default(), CountedPause::new(usize::MAX))
-            .await;
-    assert_eq!(exit, Exit::Disabled);
+    let pause = CountedPause::new(2);
+    let exit = ingest_all(&pool, Some(blobs), Some(&credentials), connect, &Default::default(), pause.clone()).await;
+    assert_eq!(exit, Exit::Stopped);
+    assert_eq!(pause.delays(), [limits::MAILBOX_RELOAD_INTERVAL; 2]);
     Ok(())
 }
 

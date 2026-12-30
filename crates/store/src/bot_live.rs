@@ -12,7 +12,7 @@
 
 use std::collections::BTreeMap;
 
-use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditValue};
+use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget, AuditValue};
 use domain::authz::{CanFollowBot, CanResumeBot, CanSeeBot, CanStopBot};
 use domain::bot::StopReason;
 use domain::bot::graph::trail::VersionMark;
@@ -343,11 +343,21 @@ pub(crate) async fn record(
     action: &'static str,
     values: Vec<(&'static str, AuditValue)>,
 ) -> Result<i64, BotStoreError> {
+    record_on(tx, actor, action, None, values).await
+}
+
+pub(crate) async fn record_on(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: AuditActor,
+    action: &'static str,
+    target: Option<AuditTarget>,
+    values: Vec<(&'static str, AuditValue)>,
+) -> Result<i64, BotStoreError> {
     let mut details = AuditDetails::new();
     for (key, value) in values {
         details.insert(code(key)?, value).map_err(|_| BotStoreError::Corrupt)?;
     }
-    let entry = AuditEntry { actor, action: code(action)?, target: None, ip_hash: None, details };
+    let entry = AuditEntry { actor, action: code(action)?, target, ip_hash: None, details };
     audit::append(tx, &entry).await.map_err(|e| match e {
         audit::AuditStoreError::Database { sqlstate } => BotStoreError::Database { code: sqlstate },
         _ => BotStoreError::Corrupt,

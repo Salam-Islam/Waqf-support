@@ -641,6 +641,7 @@ erDiagram
 ```mermaid
 erDiagram
   mailboxes ||--o{ conversations : "reçoit"
+  mailbox_servers ||--o{ mailboxes : "tient les serveurs de son secret"
   mailboxes ||--o{ inbound_emails : "relève"
   inbound_emails ||--o| inbound_outcomes : "issue"
   inbound_emails ||--o| inbound_queue : "attend son traitement"
@@ -664,6 +665,12 @@ erDiagram
     boolean enabled
     text send_mode
     bigint last_uid
+    bigint setup_version
+  }
+  mailbox_servers {
+    text name PK
+    text imap_host
+    text smtp_host
   }
   inbound_emails {
     uuid id PK
