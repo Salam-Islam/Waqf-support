@@ -1,0 +1,178 @@
+# Installer dans un cluster Kubernetes (Helm)
+
+Pour une organisation qui a **déjà** un cluster et quelqu'un pour l'entretenir. Sinon, une simple machine ([`INSTALLER.md`](INSTALLER.md))
+est plus simple et tout aussi solide : l'outil tourne en un seul exemplaire, un cluster n'y ajoute aucune haute disponibilité.
+
+> Essayé dans un cluster k3s 1.34 d'un seul nœud : installation, mise à jour, version cassée, retour arrière. **Pas encore essayé** sur
+> AWS (EKS), Azure (AKS) ou Google (GKE), ni avec une vraie boîte mail, ni derrière une vraie entrée HTTPS.
+
+## Ce que le chart installe
+
+Un pod, avec le même contenu que la machine unique : l'application, PostgreSQL, Caddy, la sauvegarde et l'aperçu des images. La base se
+joint par un fichier du pod, jamais par le réseau. Trois disques : base, fichiers des emails, sauvegardes. Le certificat HTTPS est tenu
+par l'entrée du cluster (Ingress).
+
+| Il faut | Détail |
+|---|---|
+| Kubernetes 1.29 au moins | des machines x86-64 (l'image n'existe pas pour Arm) |
+| Des disques durables | une `StorageClass` par défaut, ou nommée dans les réglages ; disque de type bloc (EBS, Azure Disk), pas un partage de fichiers (EFS, NFS) |
+| Une entrée HTTPS | un contrôleur Ingress et un certificat pour le domaine |
+| Un réseau qui applique les `NetworkPolicy` | sinon l'application peut sortir vers tout Internet (contrôle plus bas) |
+| Sur votre poste | `git`, `kubectl`, `helm` 3 ou 4, `openssl`, `cosign` |
+
+## Installer
+
+1. **Récupérer la dernière version** et lire l'empreinte de son image sur sa
+   [page](https://github.com/salam-islam/waqf-support/releases) (« Image signée », `sha256:…`) :
+
+   ```sh
+   git clone https://github.com/salam-islam/waqf-support && cd waqf-support
+   git checkout "$(git describe --tags --match 'v[0-9]*' --abbrev=0)"
+   DIGEST=sha256:…
+   ```
+
+2. **Vérifier la signature.** Si cette commande échoue, ne pas continuer :
+
+   ```sh
+   cosign verify "ghcr.io/salam-islam/waqf-support@$DIGEST" \
+     --certificate-identity https://github.com/Salam-Islam/Waqf-support/.github/workflows/ci.yml@refs/heads/main \
+     --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null && echo "signature bonne"
+   ```
+
+3. **Créer l'espace de noms et les secrets.** Le script tire les mots de passe au hasard, sans les afficher, et refuse de les refaire :
+
+   ```sh
+   kubectl create namespace support
+   kubectl label namespace support pod-security.kubernetes.io/enforce=restricted
+   bash deploy/helm/create-secrets.sh support
+   ```
+
+   Gardez-en une copie dans votre coffre de mots de passe (`kubectl -n support get secret waqf-secrets -o yaml`). Tant que l'image est
+   privée, ajoutez l'accès : `kubectl -n support create secret docker-registry waqf-registry --docker-server=ghcr.io
+   --docker-username=… --docker-password=…`, et `pullSecrets` ci-dessous.
+
+4. **Écrire vos réglages** dans un fichier à vous, `mes-reglages.yaml` (tous les réglages : [`values.yaml`](../deploy/helm/waqf/values.yaml)) :
+
+   ```yaml
+   domain: support.mon-association.org
+   image:
+     pullSecrets: [{ name: waqf-registry }] # seulement tant que l'image est privée
+   ingress:
+     className: traefik
+     tlsSecret: support-tls # le certificat, par exemple créé par cert-manager
+   networkPolicy:
+     from: # n'admettre que l'entrée du cluster : ici, l'espace de noms de Traefik
+       - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: traefik } }
+   ```
+
+5. **Installer**, puis suivre ce que la commande affiche (attendre, demander le lien du premier compte) :
+
+   ```sh
+   helm upgrade --install waqf deploy/helm/waqf -n support -f mes-reglages.yaml --set image.digest="$DIGEST" --wait --timeout 15m
+   ```
+
+Installée sous un autre nom que `waqf`, l'application donne ce nom au pod (`<nom>-0`) dans les commandes de cette page.
+
+### L'entrée HTTPS, chez AWS (EKS)
+
+Écrit d'après la documentation d'AWS, **pas encore essayé**. Avec le contrôleur « AWS Load Balancer » et un certificat ACM :
+
+```yaml
+ingress:
+  className: alb
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+    alb.ingress.kubernetes.io/ssl-policy: ELBSecurityPolicy-TLS13-1-3-2021-06
+    alb.ingress.kubernetes.io/certificate-arn: arn:aws:acm:…
+    alb.ingress.kubernetes.io/healthcheck-path: /healthz
+```
+
+EKS demande aussi, de votre côté, le pilote de disques EBS avec une `StorageClass`, et les `NetworkPolicy` allumées dans le module réseau (VPC CNI).
+
+### À régler sur toute entrée
+
+- **TLS 1.3 seulement** si possible, et le port 80 redirigé vers 443 : sur une machine, Caddy l'impose ; ici, c'est l'entrée qui décide.
+- **Fichiers joints** : accepter des envois de 11 Mio au moins.
+- **Adresse du visiteur** : l'entrée doit écrire `X-Forwarded-For`. Elle sert à limiter les essais de connexion. Par défaut, seules les
+  adresses privées sont crues comme proxys ; si votre entrée a une autre adresse, mettez-la dans `trustedProxies`, sinon tous les
+  visiteurs comptent pour un seul et peuvent se bloquer entre eux. Le mieux est d'y mettre les seules adresses de l'entrée.
+- **Qui peut joindre le pod** : sans `networkPolicy.from`, tout autre pod du cluster peut se faire passer pour n'importe quel visiteur et
+  contourner cette limite. N'admettez que l'entrée du cluster : son espace de noms, ou les sous-réseaux de l'équilibreur chez AWS
+  (`from: [{ ipBlock: { cidr: 10.0.0.0/20 } }]`).
+
+## Contrôler la limite de sortie
+
+Cette commande doit écrire « bloqué ». « OUVERT » : votre réseau n'applique pas les règles, à corriger avant d'ouvrir le service. Une
+erreur, ou rien : le contrôle n'a pas eu lieu.
+
+```sh
+kubectl -n support exec waqf-0 -c backup -- bash -c 'getent hosts github.com >/dev/null || { echo "DNS en panne"; exit 1; }
+  if timeout 5 bash -c "</dev/tcp/github.com/443" 2>/dev/null; then echo OUVERT; else echo bloqué; fi'
+```
+
+## Brancher la boîte mail
+
+```sh
+bash deploy/helm/create-secrets.sh support --mailbox      # demande le mot de passe, sans l'afficher
+kubectl -n support exec -i waqf-0 -c postgres -- sh -c 'PGPASSWORD=$(cat /run/secrets/migrator_password) psql -v ON_ERROR_STOP=1 -h /run/waqf-pg -U migrator -d waqf' <<'SQL'
+INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, enabled)
+VALUES ('support@mon-association.org', 'mon-association.org', 'imap.hebergeur.example', 993, 'smtp.hebergeur.example', 587, 'mailbox-support', true);
+SQL
+kubectl -n support rollout restart statefulset/waqf
+```
+
+La suite (envoi, dossiers) est la même que sur une machine : [`INSTALLER.md`](INSTALLER.md). Un secret changé n'est lu qu'après ce redémarrage.
+
+## Mettre à jour, revenir en arrière
+
+Lire « À faire avant » sur la page de la version, se placer sur elle (`git fetch --tags && git checkout v…`), vérifier sa signature, puis
+relancer la commande `helm upgrade` de l'installation avec la nouvelle empreinte. La base est sauvegardée d'abord ; sans sauvegarde
+réussie, rien n'est migré. Le site est coupé le temps du redémarrage : moins de 20 secondes à l'essai, jusqu'à 5 minutes si un email est en
+train de partir.
+
+Si la commande échoue ou si la version déplaît :
+
+```sh
+helm -n support rollback waqf
+```
+
+L'application précédente revient avec les données d'aujourd'hui. **Seulement si la page de la version dit « Retour arrière : possible »** :
+sinon, l'ancienne application tournerait sur une base qu'elle ne comprend pas. Dans ce cas, prenez un instantané des disques avant la
+mise à jour : c'est lui qui permet de revenir. Même règle pour `--rollback-on-failure` (Helm 4) ou `--atomic` (Helm 3), qui font ce retour seuls.
+
+**Agrandir un disque** se fait à part d'une mise à jour : un disque ne rétrécit pas, donc `helm rollback` vers une révision où il était plus
+petit est refusé. Pour revenir quand même, relancez `helm upgrade` avec l'ancienne empreinte et la nouvelle taille.
+
+**« base vide alors que des sauvegardes existent »** dans le journal de `backup-before-change` : l'application refuse de démarrer, car la vraie
+base n'est pas sur le disque monté. Vérifiez `persistence.database` avant tout ; `acceptEmptyDatabase: true` repart de zéro, exprès.
+
+## Sauvegardes
+
+Une par jour dans le disque `backups` (14 gardées), plus une avant chaque changement de version (5 gardées) ; l'âge annoncé dans la politique
+de confidentialité est respecté. Un échec s'écrit dans le journal du conteneur `backup` et se réessaie toutes les dix minutes.
+
+```sh
+kubectl -n support exec waqf-0 -c backup -- bash /etc/waqf/backup.sh check && echo "moins de 36 h"
+kubectl -n support exec waqf-0 -c backup -- bash /etc/waqf/backup.sh now     # une tout de suite
+```
+
+**Ce n'est pas suffisant seul** : ces sauvegardes sont dans le même cluster, et les fichiers des emails n'y sont pas. Programmez des
+instantanés réguliers des trois disques (`VolumeSnapshot`, ou l'outil de votre hébergeur), et gardez les secrets ailleurs. Il n'y a pas
+encore ici de restauration en une commande, d'exercice de restauration ni de copie chiffrée vers un stockage S3, qui existent sur une
+machine : essayez une restauration depuis vos instantanés avant de vous y fier.
+
+`helm uninstall` garde les trois disques et les secrets. Pour tout effacer, il faut supprimer les `PersistentVolumeClaim` à la main.
+
+## Ce qui est moins isolé que sur une machine
+
+- **L'aperçu des images et des PDF** (`imagePreviews`, allumé) : sur une machine, le programme qui ouvre ces fichiers, venus d'inconnus, n'a
+  **aucun réseau**. Dans un pod, le réseau est commun : s'il était pris en défaut, il pourrait joindre l'application et sortir vers les ports du
+  courrier et le DNS. Il n'a toujours ni secret, ni accès à la base, ni aux emails gardés. Pour le retirer : `imagePreviews: false` ; les agents
+  voient alors le nom des fichiers, pas leur contenu.
+- **La limite de sortie** vaut pour tout le pod et dépend du réseau du cluster (contrôle ci-dessus). Sur une machine, elle est posée et vérifiée par nos scripts.
+- **Entre l'entrée et le pod**, le trafic est en clair dans le réseau du cluster.
+- **Les administrateurs du cluster** peuvent lire les secrets et les disques. Chiffrez les disques et les secrets du cluster (réglage de l'hébergeur).
+- **L'antivirus** des pièces jointes n'est pas encore proposé ici : les originaux restent fermés.

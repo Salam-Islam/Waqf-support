@@ -122,7 +122,8 @@ async fn applied(conn: &mut PgConnection) -> Result<Vec<i64>, SetupError> {
 
 /// Amorçage, en superutilisateur : chaque migration qui l'exige, et celles d'entre deux jouées en `migrator` comme à
 /// une livraison (leurs objets lui appartiennent) ; `migrator` crée la table de suivi, qui est vérifiée avant chaque écriture du superutilisateur. Sur une base déjà livrée,
-/// seule la migration en attente qui exige le superutilisateur est jouée.
+/// seule la migration en attente qui exige le superutilisateur est jouée ; aucune en attente : rien n'est fait, même si la base
+/// est en avance sur ce binaire (retour arrière dans un cluster, où l'amorçage est relancé à chaque démarrage, P2-T53).
 pub async fn bootstrap(conn: &mut PgConnection) -> Result<(), SetupError> {
     check_database(conn).await?;
     if !is_superuser(conn).await? {
@@ -131,6 +132,16 @@ pub async fn bootstrap(conn: &mut PgConnection) -> Result<(), SetupError> {
     // Pas de schéma « $user » : `migrator`, propriétaire de la base, pourrait créer un schéma au nom du superutilisateur
     // et y placer une fausse table de suivi.
     sqlx::query("SET search_path = public").execute(&mut *conn).await?;
+    let delivered: bool =
+        sqlx::query_scalar("SELECT to_regclass('public._sqlx_migrations') IS NOT NULL").fetch_one(&mut *conn).await?;
+    if delivered {
+        // Vérifiée avant d'être lue : une fausse table (vue) ferait exécuter son code par le superutilisateur.
+        ledger_plain(conn).await?;
+        let done = applied(conn).await?;
+        if SUPERUSER_MIGRATIONS.iter().all(|v| done.contains(v)) {
+            return Ok(());
+        }
+    }
     for version in SUPERUSER_MIGRATIONS {
         // Pour 0001, rien avant : `migrator` crée seulement la table de suivi.
         sqlx::query("SET ROLE migrator").execute(&mut *conn).await?;

@@ -1,0 +1,81 @@
+# Réglages d'installation dans un cluster (docs/KUBERNETES.md). Deux sont obligatoires : `domain` et `image.digest`.
+# Aucun secret ici : ils sont dans le Secret `secretName`.
+
+# Domaine public, sans https:// (exemple : support.mon-association.org).
+domain: ""
+
+image:
+  repository: ghcr.io/salam-islam/waqf-support
+  # Digest `sha256:…` de l'image signée, lu sur la page de la version. Jamais une étiquette.
+  digest: ""
+  # Secrets d'accès au registre, tant que l'image est privée : [{ name: waqf-registry }]
+  pullSecrets: []
+
+# Secret créé par deploy/helm/create-secrets.sh, dans le même espace de noms.
+secretName: waqf-secrets
+# `true` si ce Secret contient aussi `mailbox-send` (fournisseur d'envoi séparé, OPERATIONS §2).
+mailboxSendSecret: false
+
+# Préfixe des numéros de demande : 1 à 5 lettres majuscules.
+conversationPrefix: WS
+# Lignes ajoutées telles quelles à config.toml (clés de l'application, OPERATIONS). Jamais un secret, ni une clé déjà écrite par
+# templates/configmap.yaml : en double, l'application refuse de démarrer.
+extraConfig: ""
+
+# Aperçu des images et PDF reçus. ISOLEMENT PLUS FAIBLE que sur une machine simple : le programme qui ouvre ces fichiers
+# partage le réseau du pod (courrier, DNS et application), alors qu'il n'a là-bas aucun réseau. Il n'a ni secret ni accès à la
+# base. `false` : les agents voient le nom du fichier, pas l'image (docs/KUBERNETES.md).
+imagePreviews: true
+
+# Entrée HTTPS du cluster. `false` : à brancher soi-même sur le Service (Gateway API…).
+ingress:
+  enabled: true
+  className: ""
+  annotations: {}
+  # Secret TLS du domaine (cert-manager le crée). Vide : certificat géré ailleurs (AWS ACM…).
+  tlsSecret: ""
+
+# Adresses des proxys placés devant (entrée du cluster) : eux seuls peuvent dire l'IP du visiteur, qui sert à limiter les
+# essais de connexion. `private_ranges` : toutes les adresses privées, donc aussi tout autre pod du cluster. À resserrer sur les
+# adresses de l'entrée, ou à compléter par `networkPolicy.from`.
+trustedProxies: [private_ranges]
+
+networkPolicy:
+  # Sortie limitée au courrier (465, 587, 993) et au DNS. Sans effet si le réseau du cluster n'applique pas les NetworkPolicy.
+  enabled: true
+  # Qui peut joindre l'application dans le cluster (liste `from`). Vide : tout le cluster.
+  from: []
+  # Sorties en plus (liste `egress`), par exemple un modèle d'IA du cluster.
+  extraEgress: []
+
+# Disques. `storageClass` vide : celle du cluster par défaut. `existingClaim` : un volume déjà créé.
+# Ils survivent à `helm uninstall`. Agrandir se fait ici ; réduire est impossible.
+persistence:
+  database: { size: 20Gi, storageClass: "", existingClaim: "" }
+  files: { size: 20Gi, storageClass: "", existingClaim: "" }
+  backups: { size: 20Gi, storageClass: "", existingClaim: "" }
+
+# À n'allumer que pour repartir exprès d'une base vide alors que des sauvegardes existent (sinon le démarrage est refusé).
+acceptEmptyDatabase: false
+
+# Heure UTC à partir de laquelle la base est sauvegardée, chaque jour (0 à 23).
+backupHour: 3
+
+# Mêmes images que deploy/stack/compose.yaml (comparées par un test).
+caddy:
+  image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+postgres:
+  image: postgres:18.7-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+
+# Mémoire et processeur. Les plafonds sont ceux de compose.yaml.
+resources:
+  app: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 1Gi } }
+  postgres: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 1Gi } }
+  caddy: { requests: { cpu: 20m, memory: 64Mi }, limits: { memory: 256Mi } }
+  backup: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 512Mi } }
+  render: { requests: { cpu: 20m, memory: 64Mi }, limits: { cpu: "1", memory: 1536Mi } }
+
+# Choix des machines du cluster. L'image n'existe que pour x86-64.
+nodeSelector: { kubernetes.io/arch: amd64 }
+tolerations: []
+affinity: {}
