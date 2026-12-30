@@ -286,6 +286,9 @@ Tests : AC-MAIL-IN-3, `ac_p1_t4_*`, corpus (catégorie attendue = 100 %, `expect
 **[x] P1-T4b** : nom affiché qui imite une boîte protégée depuis un domaine extérieur (suspect), raisons de suspicion, détails des DSN (Action,
 destinataires en échec, Message-ID d'origine) ; une adresse ne sera marquée en échec que si le DSN cite un Message-ID que nous avons envoyé.
 Tests : `ac_p1_t4_display_name_*`, `ac_p1_t4_dsn_*`, `prop_suspicion_reasons_unique_and_bounded`.
+**[x] P1-T4c** (trouvé le 30 déc. 2026 en relisant les tests de P2-T2b) : un nom affiché avec accents (« Mosquée » pour `mosquee.org`), en pleine
+chasse, en lettres mathématiques ou en majuscules sosies (grec, cyrillique) est reconnu comme une imitation ; les accents étaient supprimés avec leur
+lettre. Test : `ac_p1_t4_display_name_accents_and_styles_folded`.
 
 **[x] P1-T5 — Threading et adresse de réponse signée** (plan validé le 4 déc. : D1 à D8, D6 durci, voir EMAIL §3)
 **[x] P1-T5a** : `domain::reply_token` (MAC par le port `ReplySigner`, deux clés pendant une rotation) et `domain::threading::resolve_thread`, purs ;

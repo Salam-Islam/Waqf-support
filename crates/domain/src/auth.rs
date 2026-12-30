@@ -4,6 +4,8 @@
 //! réglé pour la boîte : un expéditeur peut écrire lui-même autant d'`Authentication-Results` qu'il veut, plus bas.
 //! Sans cet en-tête, ou s'il est illisible ou hors bornes : `Unknown`, traité comme non vérifié.
 
+use unicode_normalization::UnicodeNormalization;
+
 use crate::limits;
 
 /// Identifiant du serveur de confiance d'une boîte (réglage `mailboxes.authserv_id`) : nom d'hôte, en minuscules.
@@ -131,9 +133,9 @@ fn own_name(domain: &str) -> &str {
 }
 
 /// Nom affiché qui imite un domaine protégé depuis un domaine extérieur (décision D6 de P1-T4) : le nom, ramené en
-/// minuscules ASCII (homoglyphes courants compris, espaces et ponctuation retirés), contient le nom d'un domaine
-/// protégé (`example` pour `example.org`, 4 caractères au moins). Sans normalisation Unicode complète, d'autres
-/// homoglyphes passent : limite connue.
+/// minuscules ASCII (accents ôtés, homoglyphes courants compris, espaces et ponctuation retirés), contient le nom d'un
+/// domaine protégé (`example` pour `example.org`, 4 caractères au moins). D'autres homoglyphes, hors de la liste de
+/// `skeleton`, passent : limite connue.
 pub fn impersonates(display_name: Option<&str>, from_domain: Option<&str>, protected: &[String]) -> bool {
     let Some(name) = display_name else { return false };
     if from_domain.is_some_and(|from| is_protected(&from.to_ascii_lowercase(), protected)) {
@@ -146,28 +148,41 @@ pub fn impersonates(display_name: Option<&str>, from_domain: Option<&str>, prote
     })
 }
 
-/// Minuscules ASCII seulement, après repli des homoglyphes courants (chiffres, cyrillique, grec).
+/// Minuscules ASCII seulement, après décomposition Unicode (NFKD : « é » donne « e » et un accent, ôté ensuite ; pleine chasse
+/// et lettres mathématiques redeviennent des lettres simples) et repli des homoglyphes courants (chiffres, cyrillique, grec).
 fn skeleton(text: &str) -> String {
-    text.chars()
+    text.nfkd()
+        // Avant la mise en minuscules : ces majuscules ne ressemblent pas à la même lettre que leur minuscule.
+        .map(|c| match c {
+            '\u{39c}' => 'm',
+            '\u{39d}' => 'n',
+            '\u{392}' | '\u{412}' => 'b',
+            '\u{397}' | '\u{41d}' => 'h',
+            '\u{396}' => 'z',
+            _ => c,
+        })
         .flat_map(char::to_lowercase)
         .map(|c| match c {
-            '0' | 'о' | 'ο' => 'o',
-            '1' | '|' | 'ӏ' => 'l',
-            '3' | 'е' | 'ε' | 'ё' => 'e',
+            '0' | 'о' | 'ο' | 'ø' => 'o',
+            '1' | '|' | 'ӏ' | 'ł' => 'l',
+            '3' | 'е' | 'ε' => 'e',
             '5' | 'ѕ' => 's',
-            'а' | 'α' => 'a',
+            'а' | 'α' | 'ɑ' => 'a',
             'р' | 'ρ' => 'p',
             'с' => 'c',
             'х' | 'χ' => 'x',
             'у' | 'υ' => 'y',
-            'і' | 'ι' => 'i',
+            'і' | 'ι' | 'ı' => 'i',
             'ј' => 'j',
             'к' | 'κ' => 'k',
             'м' => 'm',
             'т' | 'τ' => 't',
-            'ԁ' => 'd',
+            'ԁ' | 'đ' => 'd',
             'ɡ' => 'g',
             'ν' => 'v',
+            'ԛ' => 'q',
+            'һ' => 'h',
+            'ԝ' => 'w',
             _ => c,
         })
         .filter(char::is_ascii_alphanumeric)
