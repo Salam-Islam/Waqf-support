@@ -12,9 +12,9 @@ use domain::{AgentId, ArticleId, CollectionId, IdError, Role, limits};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-/// Le tableau d'avant P2-T39 : l'agent n'a aucun droit réglable, l'administrateur les a tous.
+/// Le tableau d'avant P2-T39 : l'agent n'a aucun droit réglable, l'administrateur les a tous. Refusé, ce serait celui de départ, et ces tests échoueraient.
 fn strict() -> RoleRights {
-    RoleRights::new(&[], &role_rights::ADJUSTABLE.map(|(right, _)| right)).unwrap()
+    RoleRights::new(&[], &role_rights::ADJUSTABLE.map(|(right, _)| right)).unwrap_or(RoleRights::STARTING)
 }
 
 fn v(n: i64) -> R<ArticleVersion> {

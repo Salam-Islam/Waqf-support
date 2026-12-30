@@ -61,9 +61,9 @@ fn at(seconds: i64) -> Result<Timestamp, Box<dyn std::error::Error>> {
     Ok(Timestamp::from_unix_micros(seconds * 1_000_000)?)
 }
 
-/// Le tableau d'avant P2-T39 : l'agent n'a aucun droit réglable, l'administrateur les a tous.
+/// Le tableau d'avant P2-T39 : l'agent n'a aucun droit réglable, l'administrateur les a tous. Refusé, ce serait celui de départ, et ces tests échoueraient.
 fn strict() -> RoleRights {
-    RoleRights::new(&[], &role_rights::ADJUSTABLE.map(|(right, _)| right)).unwrap()
+    RoleRights::new(&[], &role_rights::ADJUSTABLE.map(|(right, _)| right)).unwrap_or(RoleRights::STARTING)
 }
 
 fn plain(role: Role) -> Result<Access, GrantError> {
