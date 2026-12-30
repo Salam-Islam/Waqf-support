@@ -134,8 +134,14 @@ async fn ac_p2_t38_mailbox_added_then_changed() -> R {
     let first = Typed { smtp_port: "587".into(), enabled: false, ..typed("example.org", "mailbox-support") };
     let id = add(&pool, "Support@aide.example.org", &first).await??;
     let seen = boxes(&pool).await?;
-    let expected =
-        Mailbox { id, address: "support@aide.example.org".into(), settings: first.clone(), held: false, version: 1 };
+    let expected = Mailbox {
+        id,
+        address: "support@aide.example.org".into(),
+        imap_port: 993,
+        settings: first.clone(),
+        held: false,
+        version: 1,
+    };
     assert_eq!(seen, [expected]);
     assert!(store::mailboxes::enabled(&pool).await?.is_empty(), "hors service : ni relève ni envoi");
     assert_eq!(change(&pool, id, &first, 1).await??, Saved::Unchanged);
@@ -262,7 +268,7 @@ async fn ac_p2_t38_older_mailboxes_still_changed() -> R {
     accounts(&pool).await?;
     sqlx::query(
         "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
-         VALUES ('a@example.org', 'example.org', 'IMAP.example.org', 993, 'SMTP.example.org', 465, 'mailbox-support'),
+         VALUES ('a@example.org', 'example.org', 'IMAP.example.org', 1993, 'SMTP.example.org', 465, 'mailbox-support'),
                 ('b@example.org', 'example.org', 'IMAP.example.net', 993, 'SMTP.example.net', 465, 'mailbox-support')",
     )
     .execute(&pool)
@@ -273,8 +279,9 @@ async fn ac_p2_t38_older_mailboxes_still_changed() -> R {
         let other = Typed { smtp_host: "smtp.example.com".into(), ..off };
         assert!(matches!(change(&pool, found.id, &other, 2).await?, Err(SetupError::OtherServer)), "{host}");
     }
-    let hosts: Vec<_> = boxes(&pool).await?.into_iter().map(|b| b.settings.imap_host).collect();
-    assert_eq!(hosts, ["imap.example.org", "imap.example.net"]);
+    // Le même serveur, écrit autrement, garde son port.
+    let places: Vec<_> = boxes(&pool).await?.into_iter().map(|b| (b.settings.imap_host, b.imap_port)).collect();
+    assert_eq!(places, [("imap.example.org".to_owned(), 1993), ("imap.example.net".to_owned(), 993)]);
     // En XOAUTH2, réglée en SQL seulement : la mettre en service arrêterait toutes les autres.
     sqlx::query("UPDATE mailboxes SET imap_auth = 'xoauth2' WHERE address = 'b@example.org'").execute(&pool).await?;
     assert_eq!(boxes(&pool).await?.len(), 1);

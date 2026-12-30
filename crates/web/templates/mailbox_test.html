@@ -5,11 +5,11 @@
 {%- endfor %}
 </ul>
 {%- if !folders.is_empty() %}
-<p class="hint">{{ tr.msg("mailbox-test-folders") }} {% for f in folders %}<bdi dir="ltr">{{ f.name }}</bdi>{% if !loop.last %} · {% endif %}{% endfor %}</p>
+<p class="hint">{{ tr.msg("mailbox-test-folders") }} {% for (_, shown) in folders %}<bdi dir="auto">{{ shown }}</bdi>{% if !loop.last %} · {% endif %}{% endfor %}</p>
 {%- if offered %}
 <datalist id="dossiers">
-{%- for f in folders %}
-<option value="{{ f.name }}"></option>
+{%- for (name, shown) in folders %}
+<option value="{{ name }}">{{ shown }}</option>
 {%- endfor %}
 </datalist>
 {%- endif %}

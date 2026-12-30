@@ -10,16 +10,17 @@ use axum::response::{IntoResponse, Response};
 use domain::authz::can_change_settings;
 use domain::inbox::neutralize_bidi;
 use domain::mailbox::{SecretName, SourceError};
-use domain::mailbox_setup::{IMAP_PORT, SmtpPort, Typed, reply_domain};
+use domain::mailbox_setup::{SmtpPort, Typed, reply_domain};
 use domain::ports::SendFailure;
 use domain::{EmailAddress, limits};
-use mail::imap::{Folder, FolderRole, system_tls};
+use mail::imap::{Folder, FolderRole, readable, system_tls};
 use mail::smtp::{SmtpSender, SmtpSettings};
 use mail::{ImapIdleSource, ImapSettings, SecretRef};
 use store::mailbox_setup::Mailbox;
 use tokio::time::timeout;
 
 use crate::admin_mailboxes::{named, read};
+use crate::rate_limit::Verdict;
 use crate::session::Signed;
 use crate::{AppState, i18n, render};
 
@@ -36,7 +37,8 @@ struct Said {
 struct Answer<'a> {
     tr: i18n::Tr<'a>,
     said: Vec<Said>,
-    folders: Vec<Folder>,
+    /// Nom exact et nom lisible de chaque dossier.
+    folders: Vec<(String, String)>,
     /// Pour le formulaire de la boîte : les noms lus sont proposés sous ses champs.
     offered: bool,
 }
@@ -56,12 +58,15 @@ pub(crate) async fn run(
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(status) => return status.into_response(),
     };
-    let tr = state.i18n.negotiate(&headers);
     let offered = form.contains_key("folders");
-    let Ok(_slot) = state.mailbox_tests.try_acquire() else {
-        let said = vec![Said { ok: false, key: "mailbox-test-busy", name: None }];
-        return render(&Answer { tr, said, folders: Vec::new(), offered });
+    let not_now = |key| {
+        let said = vec![Said { ok: false, key, name: None }];
+        render(&Answer { tr: state.i18n.negotiate(&headers), said, folders: Vec::new(), offered })
     };
+    let Ok(_slot) = state.mailbox_tests.try_acquire() else { return not_now("mailbox-test-busy") };
+    if state.mailbox_tries.hit(found.id, state.clock.now()) == Verdict::Limited {
+        return not_now("mailbox-test-often");
+    }
     let secrets = state.mail_secrets.as_deref();
     let reception = async {
         let attempt = timeout(limits::MAILBOX_TEST_TIMEOUT, receive(&found, secrets));
@@ -73,9 +78,16 @@ pub(crate) async fn run(
     };
     let (reception, sending) = tokio::join!(reception, sending);
     let said = told(&found.settings, &reception, &sending);
-    let folders = reception.unwrap_or_default().into_iter().take(limits::MAILBOX_FOLDERS_MAX);
-    let folders = folders.map(|folder| Folder { name: neutralize_bidi(&folder.name), ..folder }).collect();
-    render(&Answer { tr, said, folders, offered })
+    // Sans adresse, serveur ni mot du serveur.
+    tracing::info!(mailbox = %found.id, received = reception.is_ok(), sent = sending.is_ok(), "essai d'une boîte mail");
+    let folders = names(&reception.unwrap_or_default());
+    render(&Answer { tr: state.i18n.negotiate(&headers), said, folders, offered })
+}
+
+/// Le nom exact, pour les réglages, et le nom lisible.
+fn names(folders: &[Folder]) -> Vec<(String, String)> {
+    let shown = folders.iter().take(limits::MAILBOX_FOLDERS_MAX);
+    shown.map(|folder| (neutralize_bidi(&folder.name), neutralize_bidi(&readable(&folder.name)))).collect()
 }
 
 fn secret(name: &str, dir: Option<&Path>) -> Option<SecretRef> {
@@ -86,7 +98,7 @@ async fn receive(found: &Mailbox, dir: Option<&Path>) -> Result<Vec<Folder>, Sou
     let secret = secret(&found.settings.secret, dir).ok_or(SourceError::SecretUnavailable)?;
     let settings = ImapSettings {
         host: found.settings.imap_host.clone(),
-        port: IMAP_PORT,
+        port: found.imap_port,
         user: found.address.clone(),
         junk_folder: None,
         sent_folder: None,
@@ -101,24 +113,25 @@ enum SendTest {
     Refused(SendFailure),
 }
 
-/// Identifiant, nom du mot de passe et port d'envoi : ceux d'un service séparé s'il est réglé, sinon ceux de la boîte.
-fn sending(found: &Mailbox) -> (&str, &str, u16) {
+/// Réglages d'envoi et nom du mot de passe : ceux d'un service séparé s'il est réglé, sinon ceux de la boîte.
+fn sending(found: &Mailbox) -> (SmtpSettings, &str) {
     let typed = &found.settings;
     let own = typed.send_user.is_empty();
     let (user, secret) = if own { (&found.address, &typed.secret) } else { (&typed.send_user, &typed.send_secret) };
-    (user, secret, typed.smtp_port.parse().unwrap_or(SmtpPort::Tls.number()))
+    let port = typed.smtp_port.parse().unwrap_or(SmtpPort::Tls.number());
+    let settings = SmtpSettings {
+        host: typed.smtp_host.clone(),
+        port,
+        implicit_tls: port == SmtpPort::Tls.number(),
+        user: user.clone(),
+        hello_name: EmailAddress::parse(&found.address).map(|a| reply_domain(&a).to_owned()).unwrap_or_default(),
+    };
+    (settings, secret)
 }
 
 async fn send(found: &Mailbox, dir: Option<&Path>) -> Result<(), SendTest> {
-    let (user, name, port) = sending(found);
+    let (settings, name) = sending(found);
     let password = secret(name, dir).and_then(|secret| secret.read().ok()).ok_or(SendTest::NoSecret)?;
-    let settings = SmtpSettings {
-        host: found.settings.smtp_host.clone(),
-        port,
-        implicit_tls: port == SmtpPort::Tls.number(),
-        user: user.to_owned(),
-        hello_name: EmailAddress::parse(&found.address).map(|a| reply_domain(&a).to_owned()).unwrap_or_default(),
-    };
     let sender = SmtpSender::connect_tls(&settings, password.expose(), &[]).map_err(SendTest::Refused)?;
     sender.try_out().await.map_err(SendTest::Refused)
 }
@@ -160,9 +173,10 @@ fn folder(folders: &[Folder], set: &str, role: FolderRole) -> Option<Said> {
             (false, true) => "mailbox-test-sent-ok",
             (false, false) => "mailbox-test-sent-missing",
         };
-        return Some(Said { ok: there, key, name: Some(neutralize_bidi(set)) });
+        return Some(Said { ok: there, key, name: Some(neutralize_bidi(&readable(set))) });
     }
-    let announced = folders.iter().find(|folder| folder.role == Some(role)).map(|folder| neutralize_bidi(&folder.name));
+    let announced =
+        folders.iter().find(|folder| folder.role == Some(role)).map(|folder| neutralize_bidi(&readable(&folder.name)));
     match (junk, announced) {
         // Indésirables non lus : un choix possible, dit sans être une faute.
         (true, Some(name)) => Some(Said { ok: true, key: "mailbox-test-junk-unread", name: Some(name) }),
@@ -237,15 +251,22 @@ mod tests {
         assert_eq!(said("", "", folders().into_iter().take(1).collect()), ["-mailbox-test-sent-unset "]);
     }
 
-    /// L'essai prend l'identifiant, le mot de passe et le port de l'envoi réel.
+    /// L'essai prend l'identifiant, le mot de passe, le port et le chiffrement de l'envoi réel.
     #[test]
     fn ac_p2_t38_test_uses_the_real_login() -> Result<(), Box<dyn std::error::Error>> {
         let settings = Typed { secret: "mailbox-a".into(), smtp_port: "587".into(), ..Typed::default() };
         let id = MailboxId::parse("0190a8f0-0000-7000-8000-000000000001")?;
-        let mut found = Mailbox { id, address: "aide@example.org".into(), settings, held: false, version: 1 };
-        assert_eq!(sending(&found), ("aide@example.org", "mailbox-a", 587));
+        let mut found =
+            Mailbox { id, address: "aide@example.org".into(), imap_port: 993, settings, held: false, version: 1 };
+        let used = |found: &Mailbox| {
+            let (smtp, secret) = sending(found);
+            (smtp.user, secret.to_owned(), smtp.port, smtp.implicit_tls)
+        };
+        assert_eq!(used(&found), ("aide@example.org".into(), "mailbox-a".into(), 587, false));
         found.settings = Typed { send_user: "relais".into(), send_secret: "mailbox-b".into(), ..found.settings };
-        assert_eq!(sending(&found), ("relais", "mailbox-b", 587));
+        assert_eq!(used(&found), ("relais".into(), "mailbox-b".into(), 587, false));
+        found.settings.smtp_port = "465".into();
+        assert_eq!(used(&found), ("relais".into(), "mailbox-b".into(), 465, true));
         Ok(())
     }
 
@@ -256,6 +277,7 @@ mod tests {
         let hostile = Folder { name: "<b>\"x".into(), role: None };
         let shown = |folders: Vec<Folder>, offered| {
             let said = told(&Typed::default(), &Ok(folders.clone()), &Ok(()));
+            let folders = names(&folders);
             Answer { tr: i18n.negotiate(&HeaderMap::new()), said, folders, offered }.render()
         };
         let list = shown(folders().into_iter().chain([hostile]).collect(), false)?;
@@ -263,6 +285,11 @@ mod tests {
         assert!(!list.contains("<b>"), "{list}");
         let form = shown(folders(), true)?;
         assert!(form.contains(r#"<option value="Envoyes">"#), "{form}");
+        // Un nom accentué se lit ; les réglages gardent celui du serveur.
+        let coded = Folder { name: "Envoy&AOk-s".into(), role: Some(FolderRole::Sent) };
+        let form = shown(vec![coded; limits::MAILBOX_FOLDERS_MAX + 1], true)?;
+        assert_eq!(form.matches(r#"<option value="Envoy&#38;AOk-s">Envoyés</option>"#).count(), 100, "{form}");
+        assert!(form.contains("« Envoyés »"), "{form}");
         assert!(!shown(Vec::new(), true)?.contains("<datalist"));
         Ok(())
     }

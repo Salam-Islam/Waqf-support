@@ -59,6 +59,8 @@ impl From<sqlx::Error> for SetupError {
 pub struct Mailbox {
     pub id: MailboxId,
     pub address: String,
+    /// Port de réception, 993 sauf réglage fait sur le serveur.
+    pub imap_port: u16,
     pub settings: Typed,
     /// Marche parallèle : ses réponses sont retenues (EMAIL §4.6), réglé sur le serveur.
     pub held: bool,
@@ -70,6 +72,7 @@ struct Row {
     id: String,
     address: String,
     imap_host: String,
+    imap_port: i32,
     smtp_host: String,
     smtp_port: i32,
     secret_ref: String,
@@ -92,6 +95,7 @@ impl TryFrom<Row> for Mailbox {
         Ok(Self {
             id: MailboxId::parse(&row.id).map_err(|_| BotStoreError::Corrupt)?,
             address: row.address,
+            imap_port: u16::try_from(row.imap_port).map_err(|_| BotStoreError::Corrupt)?,
             held: row.held,
             version: row.setup_version,
             settings: Typed {
@@ -116,7 +120,7 @@ impl TryFrom<Row> for Mailbox {
 /// relève ne sait pas les lire, une seule en service arrêterait les autres.
 pub async fn list(db: impl PgExecutor<'_>, only: Option<MailboxId>) -> Result<Vec<Mailbox>, BotStoreError> {
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT id::text, address::text, imap_host, smtp_host, smtp_port, secret_ref, smtp_user, smtp_secret_ref, junk_folder,
+        "SELECT id::text, address::text, imap_host, imap_port, smtp_host, smtp_port, secret_ref, smtp_user, smtp_secret_ref, junk_folder,
                 sent_folder, authserv_id, sent_copy = 'server' AS server_copies, plus_addressing, enabled,
                 send_mode <> 'live' AS held, setup_version
          FROM mailboxes WHERE imap_auth = 'password' AND ($1::uuid IS NULL OR id = $1::uuid) ORDER BY address LIMIT $2",
@@ -268,7 +272,7 @@ pub async fn change(
     let address = EmailAddress::parse(&old.address).map_err(|_| BotStoreError::Corrupt)?;
     check(&mut tx, Some(id), (&address, new)).await?;
     sqlx::query(
-        "UPDATE mailboxes SET setup_version = setup_version + 1, imap_port = CASE WHEN imap_host = $2 THEN imap_port ELSE $3 END,
+        "UPDATE mailboxes SET setup_version = setup_version + 1, imap_port = CASE WHEN lower(imap_host) = $2 THEN imap_port ELSE $3 END,
                 imap_host = $2, smtp_host = $4, smtp_port = $5, secret_ref = $6, smtp_user = $7, smtp_secret_ref = $8,
                 junk_folder = $9, sent_folder = $10, authserv_id = $11, sent_copy = $12, plus_addressing = $13, enabled = $14
          WHERE id = $1::uuid",

@@ -254,6 +254,8 @@ struct AppState {
     bot_previews: Arc<tokio::sync::Semaphore>,
     /// Essais de boîtes mail en cours (P2-T38b), au plus `MAILBOX_TESTS_MAX`.
     mailbox_tests: Arc<tokio::sync::Semaphore>,
+    /// Essais de chaque boîte, comptés.
+    mailbox_tries: Arc<rate_limit::RateLimiter<domain::ids::MailboxId>>,
     /// Base lue au rôle `app_ro`, pour les chiffres de l'équipe (P2-T6b) ; sans elle, ils disent qu'ils ne sont pas servis.
     reports: Option<PgPool>,
     /// Exports CSV de ces chiffres, comptés par compte.
@@ -539,6 +541,7 @@ fn build(
         kb_previews: Arc::new(tokio::sync::Semaphore::new(limits::ARTICLE_PREVIEWS_MAX)),
         bot_previews: Arc::new(tokio::sync::Semaphore::new(limits::BOT_PREVIEWS_MAX)),
         mailbox_tests: Arc::new(tokio::sync::Semaphore::new(limits::MAILBOX_TESTS_MAX)),
+        mailbox_tries: Arc::new(rate_limit::RateLimiter::mailbox_tests()),
         exports: Arc::new(rate_limit::RateLimiter::report_export()),
     };
     let moved = from_fn_with_state(state.clone(), help_moved::or_moved);

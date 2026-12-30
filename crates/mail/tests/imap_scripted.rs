@@ -775,3 +775,22 @@ async fn ac_p2_t38_reception_try_out_reads_the_folders() -> R<()> {
     }
     Ok(())
 }
+
+/// AC-ADMIN-5-1 : un dossier accentué ou arabe se lit ; un nom mal codé reste tel quel.
+#[test]
+fn ac_p2_t38_folder_names_are_readable() {
+    for (name, shown) in [
+        ("INBOX", "INBOX"),
+        ("Envoy&AOk-s", "Envoyés"),
+        ("&BicGRAZFBjEGMwZE-", "ا\u{644}\u{645}\u{631}\u{633}\u{644}"),
+        ("&ZeVnLIqe-/&U,BTFw-", "日本語/台北"),
+        ("A&-B &- C", "A&B & C"),
+        ("&2D3eAA-", "😀"),
+        ("&A+A-", "Ϡ"),
+        ("Reste & seul", "Reste & seul"),
+        ("&*-", "&*-"),
+        ("&2D0-", "&2D0-"),
+    ] {
+        assert_eq!(mail::imap::readable(name), shown, "{name}");
+    }
+}

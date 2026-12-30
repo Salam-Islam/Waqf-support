@@ -77,6 +77,53 @@ pub enum FolderRole {
     Sent,
 }
 
+/// Le nom d'un dossier tel que son propriétaire le lit : IMAP écrit les accents et l'arabe en UTF-7 modifié (RFC 3501 §5.1.3),
+/// `Envoy&AOk-s` pour « Envoyés ». Un passage mal formé reste tel quel.
+#[must_use]
+pub fn readable(name: &str) -> String {
+    let mut out = String::new();
+    let mut rest = name;
+    while let Some((before, after)) = rest.split_once('&') {
+        out.push_str(before);
+        let Some((coded, next)) = after.split_once('-') else {
+            out.push('&');
+            rest = after;
+            continue;
+        };
+        match (coded, utf7(coded)) {
+            ("", _) => out.push('&'),
+            (_, Some(text)) => out.push_str(&text),
+            (_, None) => out.extend(["&", coded, "-"]),
+        }
+        rest = next;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// UTF-16 en base64, où `,` remplace `/`, sans remplissage.
+fn utf7(coded: &str) -> Option<String> {
+    let mut units = Vec::new();
+    let (mut bits, mut held) = (0_u32, 0_u32);
+    for byte in coded.bytes() {
+        let six = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b',' => 63,
+            _ => return None,
+        };
+        (bits, held) = ((bits << 6) + u32::from(six), held + 6);
+        if held >= 16 {
+            held -= 16;
+            units.push(u16::try_from(bits >> held).ok()?);
+            bits &= (1 << held) - 1;
+        }
+    }
+    String::from_utf16(&units).ok()
+}
+
 struct Waiting {
     folder: MailFolder,
     validity: UidValidity,

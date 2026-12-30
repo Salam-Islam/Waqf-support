@@ -11,7 +11,7 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use data_encoding::BASE64URL_NOPAD;
-use domain::Timestamp;
+use domain::{Timestamp, limits};
 use sqlx::PgPool;
 use store::sessions::{ReauthPurpose, ReauthTokenHash};
 use testkit::FakeClock;
@@ -467,11 +467,17 @@ async fn ac_p2_t38_mailbox_tested_from_the_page() -> R {
     }
     let (status, html) = tried(&app, &admin, &id).await?;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(html.matches("absent du serveur").count(), 2, "{html}");
+    assert_eq!(html.matches("absent du serveur ou illisible").count(), 2, "{html}");
     put(&dir.join("mailboxes/mailbox-support"), "tres-secret")?;
     let (_, html) = tried(&app, &admin, &id).await?;
     assert_eq!((html.matches("injoignable").count(), html.matches("À corriger.").count()), (2, 2), "{html}");
     assert!(!html.contains("tres-secret") && !html.contains("Réussi."), "{html}");
+    // Trop d'essais refusés feraient bloquer la boîte chez l'hébergeur : cinq, puis un quart d'heure.
+    for _ in 3..=limits::MAILBOX_TESTS_PER_WINDOW {
+        assert!(!tried(&app, &admin, &id).await?.1.contains("un quart d’heure"));
+    }
+    let (_, html) = tried(&app, &admin, &id).await?;
+    assert!(html.contains("un quart d’heure") && !html.contains("injoignable"), "{html}");
     assert_eq!(stored(&pool).await?, before);
     // La page offre l'essai, et dit qu'aucun email n'est passé.
     let (_, html) = get(&app, PAGE, &admin).await?;
