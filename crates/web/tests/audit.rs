@@ -6,13 +6,14 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
-use axum::http::{Request, StatusCode, header};
+use axum::http::{Request, Response, StatusCode, header};
+use data_encoding::BASE64URL_NOPAD;
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget, AuditValue, IpHash};
 use domain::{AgentId, Timestamp, limits};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
-use store::audit;
-use store::sessions;
+use store::audit::{self, AuditExportKey};
+use store::sessions::{self, ReauthPurpose, ReauthTokenHash};
 use testkit::FakeClock;
 use tower::ServiceExt;
 use web::client_ip::ClientIpSource;
@@ -397,5 +398,182 @@ async fn ac_p2_t24_every_action_written_by_the_code_has_a_sentence() -> R {
         let wanted: BTreeSet<String> = codes.iter().map(|c| format!("audit-a-{}", c.replace('.', "-"))).collect();
         assert_eq!(phrases, wanted.iter().map(String::as_str).collect(), "{lang}");
     }
+    Ok(())
+}
+
+const EXPORT: &str = "/admin/audit/export";
+const REAUTH: [u8; 32] = [7; 32];
+
+/// État laissé par une ré-authentification réussie à NOW de la session de `agent`, pour `purpose`.
+async fn confirmed(pool: &PgPool, agent: &str, purpose: ReauthPurpose) -> R {
+    sqlx::query(
+        "UPDATE sessions SET reauth_at = to_timestamp($1::bigint / 1000000), reauth_token_hash = $2
+         WHERE agent_id = $3::uuid",
+    )
+    .bind(NOW)
+    .bind(ReauthTokenHash::of(&REAUTH, purpose).as_bytes().as_slice())
+    .bind(agent)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Demande un export, avec le jeton CSRF et celui de la clé.
+async fn take(app: &Router, cookie: &str, body: &str) -> R<Response<Body>> {
+    take_with(app, cookie, body, &BASE64URL_NOPAD.encode(&REAUTH)).await
+}
+
+async fn take_with(app: &Router, cookie: &str, body: &str, token: &str) -> R<Response<Body>> {
+    let req = Request::get("/login").header(header::COOKIE, cookie).body(Body::empty())?;
+    let res = app.clone().oneshot(req).await?;
+    let set = res.headers().get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?;
+    let set = set.split(';').next().ok_or("cookie vide")?.to_owned();
+    let html = String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?;
+    let after = html.split(r#"<meta name="csrf-token" content=""#).nth(1).ok_or("pas de jeton")?;
+    let csrf = after.split('"').next().ok_or("jeton mal formé")?;
+    let req = Request::post(EXPORT)
+        .header(header::COOKIE, format!("{set}; {cookie}"))
+        .header("HX-CSRF", csrf)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("X-Waqf-Reauth", token)
+        .body(Body::from(body.to_owned()))?;
+    Ok(app.clone().oneshot(req).await?)
+}
+
+async fn exports_written(pool: &PgPool) -> R<i64> {
+    let sql = "SELECT count(*) FROM audit.audit_log WHERE action = 'audit.exported'";
+    Ok(sqlx::query_scalar(sql).fetch_one(pool).await?)
+}
+
+/// D21 : ni page, ni lien, ni fichier sans le droit, même pour un administrateur qui lit le journal.
+#[tokio::test]
+async fn ac_p2_t24_only_the_owner_exports_the_journal() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true).await?;
+    for role in ["viewer", "agent", "admin"] {
+        let (id, cookie) = signed_in(&pool, role, role).await?;
+        confirmed(&pool, &id, ReauthPurpose::ExportAudit).await?;
+        assert_eq!(open(&app, EXPORT, &cookie, "fr").await?.0, StatusCode::NOT_FOUND, "{role}");
+        assert_eq!(take(&app, &cookie, r#"{"after":0}"#).await?.status(), StatusCode::NOT_FOUND, "{role}");
+        assert!(!open(&app, "/admin/audit", &cookie, "fr").await?.1.contains(EXPORT), "{role}");
+    }
+    let (_, cookie) = signed_in(&pool, "Amina", "owner").await?;
+    assert!(open(&app, "/admin/audit", &cookie, "fr").await?.1.contains(&format!("href=\"{EXPORT}\"")));
+    for (lang, title) in
+        [("fr", "Exporter le journal d'audit"), ("en", "Export the audit log"), ("ar", "تصدير سجل التدقيق")]
+    {
+        let (status, page) = open(&app, EXPORT, &cookie, lang).await?;
+        assert_eq!(status, StatusCode::OK, "{lang}");
+        assert!(page.contains(title) || page.contains(&title.replace('\'', "&#39;")), "{lang} : {page}");
+        assert!(!page.contains("audit-export-"), "phrase manquante, {lang} : {page}");
+        assert!(page.contains(r#"data-purpose="export_audit""#) && page.contains(r#"id="export-audit""#));
+        assert!(page.contains(r#"<input type="hidden" name="after" value="0">"#), "rien à continuer : {page}");
+    }
+    assert_eq!(exports_written(&pool).await?, 0);
+    Ok(())
+}
+
+/// Le fichier est signé et vérifiable, son nom ne dit que des numéros de ligne, sa ligne d'audit est écrite ; la page
+/// propose ensuite la suite.
+#[tokio::test]
+async fn ac_p2_t24_the_owner_downloads_a_signed_file_with_the_key() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true).await?;
+    let (id, cookie) = signed_in(&pool, "Amina", "owner").await?;
+    write(&pool, AuditActor::System, "tag.created", AuditDetails::new()).await?;
+    let all = r#"{"after":0}"#;
+    assert_eq!(take(&app, &cookie, all).await?.status(), StatusCode::UNAUTHORIZED, "sans clé");
+    confirmed(&pool, &id, ReauthPurpose::ExportEverything).await?;
+    assert_eq!(take(&app, &cookie, all).await?.status(), StatusCode::UNAUTHORIZED, "clé d'un autre geste");
+    confirmed(&pool, &id, ReauthPurpose::ExportAudit).await?;
+    assert_eq!(take_with(&app, &cookie, all, "").await?.status(), StatusCode::UNAUTHORIZED, "jeton illisible");
+    for bad in [r#"{"after":-1}"#, r#"{"after":"0"}"#, "{}"] {
+        assert_eq!(take(&app, &cookie, bad).await?.status(), StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+    }
+    assert_eq!(take(&app, &cookie, r#"{"after":999}"#).await?.status(), StatusCode::CONFLICT, "ligne absente");
+    assert_eq!(exports_written(&pool).await?, 0, "aucun refus n'est écrit");
+
+    let res = take(&app, &cookie, all).await?;
+    assert_eq!(res.status(), StatusCode::OK, "la clé des refus sert encore");
+    let head = |name: &str| res.headers().get(name).and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned();
+    assert_eq!(head("content-type"), "application/x-ndjson");
+    assert_eq!((head("cache-control"), head("x-waqf-complete")), ("no-store".into(), "true".into()));
+    let name = head("content-disposition");
+    let file = String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?;
+    let key = AuditExportKey::derive_from_hex(&"21".repeat(32))?;
+    let verified = audit::verify_export(&file, &key, &[0; 32])?;
+    assert_eq!(name, format!("attachment; filename=\"journal-audit-0-{}.jsonl\"", verified.last_seq));
+    assert!(verified.complete && file.contains("tag.created") && !file.contains("audit.exported"));
+    assert_eq!(exports_written(&pool).await?, 1);
+    assert_eq!(take(&app, &cookie, all).await?.status(), StatusCode::UNAUTHORIZED, "la clé ne sert qu'une fois");
+
+    let page = open(&app, EXPORT, &cookie, "fr").await?.1;
+    let next = format!(r#"<input type="radio" name="after" value="{}">"#, verified.last_seq);
+    assert!(page.contains(r#"name="after" value="0" checked>"#) && page.contains(&next), "{page}");
+    let journal = open(&app, "/admin/audit?family=settings", &cookie, "fr").await?.1;
+    assert!(journal.contains("Journal d&#39;audit exporté") && journal.contains("dernière ligne"), "{journal}");
+    Ok(())
+}
+
+/// Un journal illisible est une panne, jamais un fichier vide ; la clé sert encore ensuite.
+#[tokio::test]
+async fn ac_p2_t24_an_unreadable_journal_is_an_error() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true).await?;
+    let (id, cookie) = signed_in(&pool, "Amina", "owner").await?;
+    confirmed(&pool, &id, ReauthPurpose::ExportAudit).await?;
+    sqlx::raw_sql("ALTER TABLE audit.audit_log RENAME TO absente").execute(&pool).await?;
+    assert_eq!(open(&app, EXPORT, &cookie, "fr").await?.0, StatusCode::INTERNAL_SERVER_ERROR);
+    let all = r#"{"after":0}"#;
+    assert_eq!(take(&app, &cookie, all).await?.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    sqlx::raw_sql("ALTER TABLE audit.absente RENAME TO audit_log").execute(&pool).await?;
+    assert_eq!(take(&app, &cookie, all).await?.status(), StatusCode::OK);
+    Ok(())
+}
+
+/// Un fichier coupé par la borne : la page propose d'abord la suite.
+#[tokio::test]
+async fn ac_p2_t24_a_cut_file_is_continued_first() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true).await?;
+    let (id, cookie) = signed_in(&pool, "Amina", "owner").await?;
+    let mut details = detail("last", AuditValue::Int(41))?;
+    details.insert(AuditCode::from_static("complete")?, AuditValue::Bool(false))?;
+    write(&pool, AuditActor::Agent(AgentId::parse(&id)?), "audit.exported", details).await?;
+    let page = open(&app, EXPORT, &cookie, "fr").await?.1;
+    assert!(page.contains(r#"name="after" value="41" checked>"#), "{page}");
+    assert!(page.contains(r#"<input type="radio" name="after" value="0">"#), "{page}");
+    Ok(())
+}
+
+/// Un fichier à la fois, gardé jusqu'à la fin de son envoi ; dix par heure et par compte ; rien sans le rôle de lecture.
+#[tokio::test]
+async fn ac_p2_t24_exports_are_paced_and_need_the_read_role() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (id, cookie) = signed_in(&pool, "Amina", "owner").await?;
+    let all = r#"{"after":0}"#;
+    let blind = app(&pool, false).await?;
+    confirmed(&pool, &id, ReauthPurpose::ExportAudit).await?;
+    assert_eq!(take(&blind, &cookie, all).await?.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let page = open(&blind, EXPORT, &cookie, "fr").await?.1;
+    assert!(page.contains("secret de lecture") && !page.contains("export-audit"), "{page}");
+
+    let app = app(&pool, true).await?;
+    let sending = take(&app, &cookie, all).await?;
+    assert_eq!(sending.status(), StatusCode::OK);
+    confirmed(&pool, &id, ReauthPurpose::ExportAudit).await?;
+    assert_eq!(take(&app, &cookie, all).await?.status(), StatusCode::LOCKED, "le premier n'est pas fini d'envoyer");
+    drop(sending);
+    for n in 2..=limits::AUDIT_EXPORT_MAX_PER_WINDOW {
+        confirmed(&pool, &id, ReauthPurpose::ExportAudit).await?;
+        assert_eq!(take(&app, &cookie, all).await?.status(), StatusCode::OK, "{n}");
+    }
+    confirmed(&pool, &id, ReauthPurpose::ExportAudit).await?;
+    assert_eq!(take(&app, &cookie, all).await?.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(exports_written(&pool).await?, i64::from(limits::AUDIT_EXPORT_MAX_PER_WINDOW));
+    let (other, second) = signed_in(&pool, "Badr", "owner").await?;
+    confirmed(&pool, &other, ReauthPurpose::ExportAudit).await?;
+    assert_eq!(take(&app, &second, all).await?.status(), StatusCode::OK, "compté par compte");
     Ok(())
 }

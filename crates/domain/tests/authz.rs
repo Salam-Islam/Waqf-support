@@ -481,6 +481,16 @@ fn ac_p2_t24_audit_reading_follows_d18() -> TestResult {
     Ok(())
 }
 
+/// D21 : le propriétaire seul, même face à un administrateur qui lit le journal ; la capacité garde qui exporte.
+#[test]
+fn ac_p2_t24_audit_export_follows_d21() -> TestResult {
+    for (role, allowed) in [(Role::Viewer, false), (Role::Agent, false), (Role::Admin, false), (Role::Owner, true)] {
+        let by = authz::can_export_audit(&active(3, role)?).ok().map(|cap| cap.agent());
+        assert_eq!(by, allowed.then_some(agent(3)?), "{role:?}");
+    }
+    Ok(())
+}
+
 /// P2-T26b : propose une étiquette qui peut en poser une (D2) et n'a pas le catalogue (D6), et personne d'autre.
 #[test]
 fn ac_p2_t26_who_proposes_a_tag() -> TestResult {

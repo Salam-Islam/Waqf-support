@@ -161,8 +161,8 @@ document.addEventListener("DOMContentLoaded", () => {
       for (const button of document.querySelectorAll("[data-after-reauth]")) button.hidden = false;
       status.textContent = "";
       if (file) load.querySelector("button").focus();
-      // Le bouton de confirmation vient de disparaître : le clavier va à celui qui le remplace (bot, IA).
-      document.querySelector("#bot-gesture [data-after-reauth] button, #settings-bot button, #settings-ai button, #settings-sessions button, #settings-links button, #settings-roles button, #settings-profile button, #settings-file button")?.focus();
+      // Le bouton de confirmation vient de disparaître : le clavier va à celui qui le remplace (bot, IA, journal).
+      document.querySelector("#bot-gesture [data-after-reauth] button, #settings-bot button, #settings-ai button, #settings-sessions button, #settings-links button, #settings-roles button, #settings-profile button, #settings-file button, #export-audit :is(input:checked, button)")?.focus();
     } catch (error) {
       // Ici, un 401 est la passkey refusée : son propre message.
       explain(error?.message === "401" ? null : error, reauth.dataset);
@@ -318,6 +318,39 @@ document.addEventListener("DOMContentLoaded", () => {
       go.disabled = false;
     }
   });
+  // Un fichier reçu du serveur, remis au navigateur sous ce nom.
+  const save = async (res, name) => {
+    const file = URL.createObjectURL(await res.blob());
+    const link = document.createElement("a");
+    link.href = file;
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(file), 60_000);
+  };
+  // Export du journal d'audit (P2-T24) : un fichier par confirmation, nommé par le serveur.
+  const journal = document.getElementById("export-audit");
+  journal?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const go = journal.querySelector("button");
+    if (go.disabled) return;
+    go.disabled = true;
+    try {
+      const res = await post(location.pathname, { after: Number(new FormData(journal).get("after")) });
+      const [, name] = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition")) ?? [];
+      // Écrit au journal, mais coupé en route : à refaire depuis la même ligne.
+      await save(res, name ?? "journal-audit.jsonl").catch(() => {
+        throw new Error("cut");
+      });
+      journal.hidden = true;
+      document.getElementById("export-again").hidden = false;
+      status.textContent = res.headers.get("X-Waqf-Complete") === "true" ? journal.dataset.done : journal.dataset.more;
+    } catch (error) {
+      const own = { cut: journal.dataset.cut, 423: journal.dataset.busy, 429: journal.dataset.limited }[error.message];
+      if (own) status.textContent = own;
+      else explain(error, journal.dataset);
+      go.disabled = false;
+    }
+  });
   // Export des données d'une personne (P2-T8b6) : le fichier est remis au navigateur, un par confirmation.
   take?.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -325,12 +358,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (go.disabled) return;
     go.disabled = true;
     try {
-      const file = URL.createObjectURL(await (await post(location.pathname, { contact: take.dataset.contact })).blob());
-      const link = document.createElement("a");
-      link.href = file;
-      link.download = take.dataset.file;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(file), 60_000);
+      await save(await post(location.pathname, { contact: take.dataset.contact }), take.dataset.file);
       take.hidden = true;
       status.textContent = take.dataset.done;
     } catch (error) {

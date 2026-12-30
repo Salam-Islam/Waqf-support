@@ -357,6 +357,8 @@ pub enum ReauthPurpose {
     SensitiveSettings,
     /// Préparer une copie de toutes les données (P2-T13d, D21).
     ExportEverything,
+    /// Exporter le journal d'audit (P2-T24, D21).
+    ExportAudit,
 }
 
 /// Empreinte SHA-256 du jeton de ré-authentification et de l'action visée : on ne peut la construire qu'en hachant un
@@ -431,6 +433,7 @@ impl ReauthTokenHash {
             }
             ReauthPurpose::SensitiveSettings => b"waqf:reauth:sensitive_settings:",
             ReauthPurpose::ExportEverything => b"waqf:reauth:export_everything:",
+            ReauthPurpose::ExportAudit => b"waqf:reauth:export_audit:",
         };
         Self(Sha256::digest([purpose, &aim, token.as_slice()].concat()).into())
     }

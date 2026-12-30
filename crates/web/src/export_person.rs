@@ -88,15 +88,21 @@ pub(crate) struct ExportRequest {
     contact: String,
 }
 
-/// L'archive et la place prise : la place est rendue quand la réponse est envoyée, ou que le client a coupé.
-struct Download {
-    zip: Vec<u8>,
+/// Le fichier et la place prise : la place est rendue quand la réponse est envoyée, ou que le client a coupé.
+pub(crate) struct Download {
+    file: Vec<u8>,
     _slot: OwnedSemaphorePermit,
+}
+
+impl Download {
+    pub(crate) fn new(file: Vec<u8>, slot: OwnedSemaphorePermit) -> Self {
+        Self { file, _slot: slot }
+    }
 }
 
 impl AsRef<[u8]> for Download {
     fn as_ref(&self) -> &[u8] {
-        &self.zip
+        &self.file
     }
 }
 
@@ -148,7 +154,7 @@ pub(crate) async fn export(
         let state = state.clone();
         async move {
             let zip = prepare(&state, &cap, &session, &token, number, contact).await?;
-            Ok(zip.map(|zip| Download { zip, _slot: slot }))
+            Ok(zip.map(|zip| Download::new(zip, slot)))
         }
     };
     let done = tokio::spawn(work).await.unwrap_or(Err(ExportError::Files(ErrorKind::Other)));
