@@ -954,3 +954,75 @@ async fn ac_p3_t3_filter_by_channel() -> R<()> {
     assert_eq!(chips(&ar), vec![("القناة نموذج الموقع".to_owned(), "/inbox?view=open".to_owned())]);
     Ok(())
 }
+
+/// Filtres par produit et par thème (`?product=`, `?theme=`, P2-T29b) : offerts quand le catalogue a une entrée en service
+/// de cette sorte, ou déjà posés dans l'adresse ; « Non précisé » (`-`) trouve les demandes sans choix. Une entrée retirée
+/// n'est plus proposée mais reste lue ; valeur mal formée : 400.
+#[tokio::test]
+async fn ac_p2_t29_filter_by_product_and_theme() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let me = signed_in(&app, &pool, "moi@example.org", "agent").await?;
+    let (tv, phone, none) = (conv(&pool, "tv").await?, conv(&pool, "app").await?, conv(&pool, "sans").await?);
+    for (n, product, theme) in [(tv, "tv", Some("son")), (phone, "app", None)] {
+        sqlx::query("UPDATE conversations SET product = $2, topic = $3 WHERE number = $1")
+            .bind(n)
+            .bind(product)
+            .bind(theme)
+            .execute(&pool)
+            .await?;
+    }
+    let open = |filter: &str| format!("/inbox?view=open&{filter}");
+    let (_, bare) = get(&app, &open(""), &me, "fr").await?;
+    assert!(!bare.contains("product-filter") && !bare.contains("theme-filter"), "catalogue vide : {bare}");
+    sqlx::raw_sql(
+        "INSERT INTO catalogue_items (kind, slug, label_fr, label_ar, label_en, position, retired)
+         VALUES ('product', 'tv', 'Télé', 'تلفاز', 'TV set', 1, false), ('product', 'app', 'Appli', 'تطبيق', 'App', 2, true),
+                ('theme', 'tv', 'Autre', 'آخر', 'Other', 1, true), ('platform', 'ios', 'iOS', 'iOS', 'iOS', 1, false)",
+    )
+    .execute(&pool)
+    .await?;
+    let (_, half) = get(&app, &open(""), &me, "fr").await?;
+    assert!(half.contains(r##"data-target="#product-filter""##) && !half.contains("theme-filter"), "{half}");
+    assert!(half.contains(r#"<label for="product-filter">Produit</label>"#), "{half}");
+    assert!(half.contains(r#"<option value="tv">Télé</option>"#) && !half.contains("Appli"), "{half}");
+    assert!(half.contains(r#"<option value="-">Non précisé</option>"#) && !half.contains("iOS"), "{half}");
+    for (filter, kept) in [
+        ("product=tv", vec![ws(tv)]),
+        ("product=app", vec![ws(phone)]),
+        ("product=-", vec![ws(none)]),
+        ("product=", vec![ws(tv), ws(phone), ws(none)]),
+        ("theme=son", vec![ws(tv)]),
+        ("theme=-", vec![ws(phone), ws(none)]),
+        ("product=app&theme=-", vec![ws(phone)]),
+        ("product=tv&theme=-", vec![]),
+        ("product=inconnu", vec![]),
+    ] {
+        assert_eq!(shown(&app, &open(filter), &me).await?, (StatusCode::OK, sorted(kept)), "{filter}");
+    }
+    for bad in ["product=TV", "product=--", "theme=a%20b", "theme=son&theme=%3Cb%3E"] {
+        let (status, html) = get(&app, &open(bad), &me, "fr").await?;
+        assert_eq!((status, listed(&html).len()), (StatusCode::BAD_REQUEST, 0), "{bad}");
+    }
+    let (_, retired) = get(&app, &open("product=app&theme=son"), &me, "fr").await?;
+    assert!(retired.contains(r#"<option value="app" selected>Appli</option>"#), "{retired}");
+    assert!(
+        retired.contains(r#"<option value="son" selected>son</option>"#),
+        "hors du catalogue : son code : {retired}"
+    );
+    let alone = |rest: &str| format!("/inbox?view=open&{rest}");
+    assert_eq!(
+        chips(&retired),
+        vec![("Produit Appli".to_owned(), alone("theme=son")), ("Thème son".to_owned(), alone("product=app"))]
+    );
+    let (_, ar) = get(&app, &open("product=tv&theme=-"), &me, "ar").await?;
+    assert_eq!(chips(&ar).first().map(|c| c.0.clone()).as_deref(), Some("المنتج تلفاز"));
+    let (_, en) = get(&app, &open("product=-"), &me, "en").await?;
+    assert_eq!(chips(&en), vec![("Product Not specified".to_owned(), "/inbox?view=open".to_owned())]);
+    // À côté d'une demande : la liste reste filtrée, la pastille nomme le produit, sans panneau de filtres.
+    let (_, beside) = get(&app, &format!("/c/{}?view=open&product=tv&theme=TV", ws(tv)), &me, "fr").await?;
+    assert_eq!((listed(&beside), beside.contains("product-filter")), (vec![ws(tv)], false));
+    assert_eq!(chips(&beside).first().map(|c| c.0.clone()).as_deref(), Some("Produit Télé"));
+    assert_eq!(chips(&beside).len(), 1);
+    Ok(())
+}

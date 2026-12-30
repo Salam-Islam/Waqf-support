@@ -1,12 +1,13 @@
 //! P2-T30 (F-CONV-2) : les lignes d'événements du fil d'une demande, et les repères de jour qu'elles partagent avec les
 //! messages.
 
+use domain::catalogue::CatalogueField;
 use domain::inbox::{neutralize_bidi, utc_day};
 use domain::{TagId, limits};
 use store::tags::CatalogueTag;
 use store::timeline::{Actor, Change, TimelineEvent};
 
-use crate::conversation_page::{known_language, priority_key, tag_label};
+use crate::conversation_page::{known_language, name_in, priority_key, tag_label};
 use crate::i18n::Tr;
 
 /// Repères de jour (UTC) du fil : un à chaque changement de jour.
@@ -33,6 +34,8 @@ enum Value {
     /// Fin d'un report, « AAAA-MM-JJ HH:MI ».
     Until(String),
     Tag(Box<CatalogueTag>),
+    /// Nom en français, arabe et anglais.
+    Item((String, String, String)),
 }
 
 pub(crate) struct Line {
@@ -75,6 +78,15 @@ impl Line {
             Change::Language(code) => {
                 let name = known_language(&code).map_or(code.as_str(), |(_, name)| name);
                 ("change-language", Value::Name(name.to_owned()))
+            }
+            Change::Classified(field, item) => {
+                let key = match (field, &item) {
+                    (CatalogueField::Product, Some(_)) => "change-product",
+                    (CatalogueField::Product, None) => "change-product-none",
+                    (CatalogueField::Theme, Some(_)) => "change-theme",
+                    (CatalogueField::Theme, None) => "change-theme-none",
+                };
+                (key, item.map_or(Value::None, Value::Item))
             }
             Change::Bulletin(true) => ("change-bulletin", Value::None),
             Change::Bulletin(false) => ("change-bulletin-none", Value::None),
@@ -120,6 +132,7 @@ impl Line {
             Value::Name(name) => Some(name.clone()),
             Value::Key(key) => Some(tr.msg(key)),
             Value::Until(at) => Some(format!("{} UTC", tr.day(at))),
+            Value::Item((fr, ar, en)) => Some(name_in((fr, ar, en), tr.lang())),
             Value::Tag(tag) => Some(neutralize_bidi(&tag_label(tag, tr.lang()))),
         }
     }

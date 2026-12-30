@@ -1,5 +1,5 @@
-//! Tri d'une conversation depuis sa page (P1-T11a) : statut, assignation, priorité, étiquettes (P1-T11b2) et langue (P1-T13c3). Un formulaire de deux champs,
-//! `version` (celle de la page) et `value` ; il faut pouvoir traiter les conversations (`can_assign`), sinon 403. La
+//! Tri d'une conversation depuis sa page (P1-T11a) : statut, assignation, priorité, étiquettes (P1-T11b2), langue (P1-T13c3), produit
+//! et thème (P2-T29b). Un formulaire de deux champs, `version` (celle de la page) et `value` ; il faut pouvoir traiter les conversations (`can_assign`), sinon 403. La
 //! page périmée est refusée (409) sans rien écrire. Toute décision passe par `domain::decide`. « Pas un spam » est
 //! réservé à l'admin (403 sinon) et inscrit au journal d'audit, comme la correction de la langue (un code de la liste).
 
@@ -10,10 +10,11 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget, AuditValue};
 use domain::authz::{CanAssign, CanReception, can_assign, can_reception};
+use domain::catalogue::CatalogueField;
 use domain::conversation::{DomainError, Priority};
 use domain::decide::{Command, State as Conversation, decide};
 use domain::pause::Pause;
-use domain::{AgentId, ConversationNumber, Locale, TagId, Timestamp, Version, limits};
+use domain::{AgentId, CatalogueItemId, ConversationNumber, Locale, TagId, Timestamp, Version, limits};
 use store::conversation::{Change, PgRepo, RepoError};
 use store::reply::find;
 
@@ -30,12 +31,15 @@ pub(crate) enum Kind {
     Status,
     Priority,
     Language,
+    Choice(CatalogueField),
     Tag,
     Untag,
 }
 
 /// Choix « Remettre dans Libres » de « Passer à » : la demande revient à l'équipe.
 const UNASSIGN: &str = "none";
+/// « Non précisé » : le produit ou le thème est retiré.
+pub(crate) const UNSPECIFIED: &str = "none";
 
 struct Fields {
     version: Version,
@@ -146,6 +150,26 @@ pub(crate) async fn set_language(
     run(Kind::Language, state, signed, headers, number, form).await
 }
 
+pub(crate) async fn set_product(
+    state: State<AppState>,
+    signed: Signed,
+    headers: HeaderMap,
+    number: Path<String>,
+    form: Bytes,
+) -> Response {
+    run(Kind::Choice(CatalogueField::Product), state, signed, headers, number, form).await
+}
+
+pub(crate) async fn set_theme(
+    state: State<AppState>,
+    signed: Signed,
+    headers: HeaderMap,
+    number: Path<String>,
+    form: Bytes,
+) -> Response {
+    run(Kind::Choice(CatalogueField::Theme), state, signed, headers, number, form).await
+}
+
 pub(crate) async fn tag(
     state: State<AppState>,
     signed: Signed,
@@ -247,6 +271,10 @@ async fn run(
         Kind::Language => known_language(&value)
             .and_then(|(code, _)| Locale::parse(code).ok())
             .map(|language| Command::SetLanguage { cap, language }),
+        Kind::Choice(field) if value == UNSPECIFIED => Some(Command::Classify { cap, field, item: None }),
+        Kind::Choice(field) => {
+            CatalogueItemId::parse(&value).ok().map(|item| Command::Classify { cap, field, item: Some(item) })
+        }
         Kind::Tag => TagId::parse(&value).ok().map(|tag| Command::Tag { cap, tag }),
         Kind::Untag => TagId::parse(&value).ok().map(|tag| Command::Untag { cap, tag }),
     };
@@ -303,6 +331,10 @@ async fn run(
         Err(RepoError::StaleVersion) => status(&state, &headers, StatusCode::CONFLICT, "triage-stale"),
         // Vérifié dans la transaction d'écriture (`store::conversation::write_change`) : désactivé, `viewer` ou inconnu.
         Err(RepoError::AssigneeUnavailable) => status(&state, &headers, StatusCode::CONFLICT, "triage-unknown-agent"),
+        // Entrée retirée du catalogue, inconnue ou d'une autre sorte : de même.
+        Err(RepoError::CatalogueItemUnavailable) => {
+            status(&state, &headers, StatusCode::CONFLICT, "triage-choice-unavailable")
+        }
         // Tag archivé ou inconnu : vérifié dans la même transaction d'écriture, rien n'est écrit.
         Err(RepoError::TagUnavailable) => status(&state, &headers, StatusCode::CONFLICT, "triage-tag-unavailable"),
         Err(error) => {

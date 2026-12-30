@@ -947,3 +947,90 @@ async fn ac_p1_t22_resolve_without_reply_asks_first() -> R<()> {
     }
     Ok(())
 }
+
+/// P2-T29b : dans « Détails », l'agent choisit le produit et le thème parmi les entrées en service du catalogue, dans sa
+/// langue, ou revient à « Non précisé ». Sans entrée en service, aucun champ. Une entrée retirée reste lue sans être proposée ;
+/// choisie quand même (page ouverte avant), 409 sans rien écrire. Un `viewer` lit sans pouvoir changer.
+#[tokio::test]
+async fn ac_p2_t29_agent_chooses_product_and_theme() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
+    let n = conversation(&pool).await?;
+    let page = format!("/c/WS-{n}");
+    let item = |kind: &'static str, slug: &'static str, name: &'static str| {
+        sqlx::query_scalar::<_, String>(
+            "INSERT INTO catalogue_items (kind, slug, label_fr, label_ar, label_en, position)
+             VALUES ($1, $2, $3, 'تلفاز', 'Screen', 1) RETURNING id::text",
+        )
+        .bind(kind)
+        .bind(slug)
+        .bind(name)
+        .fetch_one(&pool)
+    };
+    item("platform", "ios", "iOS").await?;
+    let (_, html) = get(&app, &page, &agent).await?;
+    assert!(!html.contains("triage-product") && !html.contains("triage-theme"), "{html}");
+    let (tv, gone) = (item("product", "tv", "Télé <b>").await?, item("product", "old", "Ancien").await?);
+    let (_, html) = get(&app, &page, &agent).await?;
+    assert!(html.contains(r#"<select id="triage-product" name="value">"#) && !html.contains("triage-theme"), "{html}");
+    assert!(html.contains(r##"data-target="#triage-product""##) && !html.contains(r##"data-target="#triage-theme""##));
+    assert!(html.contains(r#"<option value="none" selected>Non précisé</option>"#), "{html}");
+    assert!(html.contains(&format!(r#"<option value="{tv}">Télé &#60;b&#62;</option>"#)), "{html}");
+    let sound = item("theme", "son", "Son").await?;
+    sqlx::query("UPDATE catalogue_items SET retired = true WHERE slug = 'old'").execute(&pool).await?;
+    let version = form_version(&app, n, &agent).await?;
+    for bad in ["", "tv", "None"] {
+        for route in ["product", "theme"] {
+            assert_eq!(
+                post(&app, n, route, &agent, form(&version, bad), true).await?.0,
+                StatusCode::BAD_REQUEST,
+                "{bad}"
+            );
+        }
+    }
+    assert_eq!(post(&app, n, "product", &viewer, form(&version, &tv), true).await?.0, StatusCode::FORBIDDEN);
+    assert_eq!(post(&app, n, "theme", &viewer, form(&version, &sound), true).await?.0, StatusCode::FORBIDDEN);
+    for (route, value) in [("product", &gone), ("product", &sound), ("theme", &tv)] {
+        let (code, _, body) = post(&app, n, route, &agent, form(&version, value), true).await?;
+        assert_eq!(code, StatusCode::CONFLICT);
+        assert!(body.contains("n'est plus dans la liste"), "{body}");
+    }
+    let (code, _, body) = post(&app, n, "theme", &agent, form(&version, "none"), true).await?;
+    assert!(code == StatusCode::CONFLICT && body.contains("déjà le cas"), "{body}");
+    assert_eq!(post(&app, n, "product", &agent, form(&version, &tv), true).await?.0, StatusCode::OK);
+    assert_eq!(post(&app, n, "theme", &agent, form(&version, &sound), true).await?.0, StatusCode::CONFLICT, "périmée");
+    let version = form_version(&app, n, &agent).await?;
+    assert_eq!(post(&app, n, "theme", &agent, form(&version, &sound), true).await?.0, StatusCode::OK);
+    let stored = || {
+        sqlx::query_as::<_, (Option<String>, Option<String>)>("SELECT product, topic FROM conversations")
+            .fetch_one(&pool)
+    };
+    assert_eq!(stored().await?, (Some("tv".to_owned()), Some("son".to_owned())));
+    assert_eq!(events(&pool, "ProductChanged").await?, vec![serde_json::json!({ "item_id": tv })]);
+    assert_eq!(events(&pool, "ThemeChanged").await?, vec![serde_json::json!({ "item_id": sound })]);
+    let (_, html) = get(&app, &page, &agent).await?;
+    assert!(html.contains(&format!(r#"<option value="{tv}" selected>Télé &#60;b&#62;</option>"#)), "{html}");
+    assert!(html.contains(&format!(r#"<option value="{sound}" selected>Son</option>"#)), "{html}");
+    assert!(html.contains(r#"<option value="none">Non précisé</option>"#) && !html.contains("Ancien"), "{html}");
+    assert!(
+        html.contains("Produit : <bdi>Télé &#60;b&#62;</bdi>") && html.contains("Thème : <bdi>Son</bdi>"),
+        "{html}"
+    );
+    let (_, read) = get(&app, &page, &viewer).await?;
+    assert!(read.contains("<dt>Produit</dt>\n<dd><bdi>Télé &#60;b&#62;</bdi></dd>"), "{read}");
+    assert!(read.contains("<dt>Thème</dt>\n<dd><bdi>Son</bdi></dd>") && !read.contains("triage-product"), "{read}");
+    // Retirée du catalogue après le choix : lue, plus proposée ; l'agent peut encore l'enlever.
+    item("product", "app", "Appli").await?;
+    sqlx::query("UPDATE catalogue_items SET retired = true WHERE slug = 'tv'").execute(&pool).await?;
+    let (_, html) = get(&app, &page, &agent).await?;
+    assert!(html.contains(r#"<option value="" disabled selected>Télé &#60;b&#62;</option>"#), "{html}");
+    assert!(!html.contains(&tv) || !html.contains(&format!(r#"<option value="{tv}""#)), "{html}");
+    let version = form_version(&app, n, &agent).await?;
+    assert_eq!(post(&app, n, "product", &agent, form(&version, "none"), true).await?.0, StatusCode::OK);
+    assert_eq!(stored().await?, (None, Some("son".to_owned())));
+    let (_, html) = get(&app, &page, &agent).await?;
+    assert!(html.contains("Produit retiré"), "{html}");
+    Ok(())
+}

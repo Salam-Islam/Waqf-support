@@ -7,22 +7,24 @@ use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use domain::authz::Principal;
+use domain::catalogue::CatalogueField;
 use domain::conversation::Priority;
 use domain::inbox::{
-    AgeFilter, AssigneeFilter, ChannelFilter, InboxSort, InboxView, LanguageFilter, RelativeTime, ReplyFilter,
-    neutralize_bidi, relative_time,
+    AgeFilter, AssigneeFilter, ChannelFilter, CodeFilter, InboxSort, InboxView, LanguageFilter, RelativeTime,
+    ReplyFilter, neutralize_bidi, relative_time,
 };
 use domain::routing::Availability;
 use domain::tag::TagSlug;
 use domain::{AgentId, ConversationNumber, ConversationPrefix, Timestamp, Version};
 use store::agents::Assignable;
 use store::bulletins::Bulletin;
+use store::catalogue::CatalogueItem;
 use store::conversation::RepoError;
 use store::inbox::{self, InboxRow, ListFilter, SlaMark, ViewCounts};
 use store::tags::{CatalogueTag, TagState};
 
 use crate::bulletins_page::{self, Incident};
-use crate::conversation_page::{LANGUAGES, known_language, priority_key, tag_label};
+use crate::conversation_page::{LANGUAGES, known_language, label_in, priority_key, tag_label};
 use crate::first_setup;
 use crate::session::{Reread, Signed};
 use crate::{AppState, assets, i18n, render, with_csrf};
@@ -167,6 +169,8 @@ pub(crate) struct Filters {
     pub(crate) reply: Option<ReplyFilter>,
     pub(crate) language: Option<LanguageFilter>,
     pub(crate) channel: Option<ChannelFilter>,
+    pub(crate) product: Option<CodeFilter>,
+    pub(crate) theme: Option<CodeFilter>,
     /// Le tri voyage avec les filtres : même lecture, mêmes liens, même pastille.
     pub(crate) sort: Option<InboxSort>,
 }
@@ -181,6 +185,8 @@ pub(crate) struct FiltersRead {
     reply: Option<Option<ReplyFilter>>,
     language: Option<Option<LanguageFilter>>,
     channel: Option<Option<ChannelFilter>>,
+    product: Option<Option<CodeFilter>>,
+    theme: Option<Option<CodeFilter>>,
     sort: Option<Option<InboxSort>>,
 }
 
@@ -194,6 +200,8 @@ impl FiltersRead {
             reply: Some(None),
             language: Some(None),
             channel: Some(None),
+            product: Some(None),
+            theme: Some(None),
             sort: Some(None),
         };
         for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
@@ -206,6 +214,8 @@ impl FiltersRead {
                 "reply" => read.reply = read.reply.and(filter_value(&value, ReplyFilter::parse)),
                 "language" => read.language = read.language.and(filter_value(&value, LanguageFilter::parse)),
                 "channel" => read.channel = read.channel.and(filter_value(&value, ChannelFilter::parse)),
+                "product" => read.product = read.product.and(filter_value(&value, CodeFilter::parse)),
+                "theme" => read.theme = read.theme.and(filter_value(&value, CodeFilter::parse)),
                 "sort" => read.sort = read.sort.and(filter_value(&value, InboxSort::parse)),
                 _ => {}
             }
@@ -227,12 +237,14 @@ impl Filters {
             reply: read.reply.flatten(),
             language: read.language.flatten(),
             channel: read.channel.flatten(),
+            product: read.product.flatten(),
+            theme: read.theme.flatten(),
             sort: read.sort.flatten(),
         }
     }
 
-    /// Suite d'une adresse, `&priority=…&assignee=…&older=…&reply=…&language=…&channel=…&tag=…&sort=…` : seules des formes
-    /// canoniques (énumérations, identifiant d'agent réécrit, code de langue et identifiant court d'étiquette déjà
+    /// Suite d'une adresse, `&priority=…&assignee=…&older=…&reply=…&language=…&channel=…&product=…&theme=…&tag=…&sort=…` : seules
+    /// des formes canoniques (énumérations, identifiant d'agent réécrit, code de langue, code du catalogue et identifiant court d'étiquette déjà
     /// validés), jamais la valeur reçue.
     pub(crate) fn query(&self) -> String {
         let pairs = [
@@ -242,6 +254,8 @@ impl Filters {
             ("reply", self.reply.map(|reply| reply.as_str().to_owned())),
             ("language", self.language.map(|language| language.as_str().to_owned())),
             ("channel", self.channel.map(|channel| channel.as_str().to_owned())),
+            ("product", self.product.as_ref().map(|code| code.as_str().to_owned())),
+            ("theme", self.theme.as_ref().map(|code| code.as_str().to_owned())),
             ("tag", self.tag.as_ref().map(|slug| slug.as_str().to_owned())),
             ("sort", self.sort.map(|sort| sort.as_str().to_owned())),
         ];
@@ -281,6 +295,33 @@ fn age_label(age: AgeFilter) -> &'static str {
         AgeFilter::Days7 => "filter-older-7d",
         AgeFilter::Days30 => "filter-older-30d",
     }
+}
+
+/// Nom d'un filtre par produit ou par thème dans la langue de l'agent ; hors du catalogue, son code.
+fn code_name(items: &[CatalogueItem], field: CatalogueField, filter: &CodeFilter, tr: &i18n::Tr<'_>) -> String {
+    let CodeFilter::Is(code) = filter else { return tr.msg("details-unspecified") };
+    let item = items.iter().find(|item| item.kind == field.kind() && item.code == *code);
+    item.map_or_else(|| code.as_str().to_owned(), |item| neutralize_bidi(label_in(&item.labels, tr.lang())))
+}
+
+/// Choix de ce filtre : les entrées en service, « Non précisé », et le choix en cours même retiré. Vide sans entrée en
+/// service ni choix en cours.
+fn code_options(
+    items: &[CatalogueItem],
+    field: CatalogueField,
+    chosen: Option<&CodeFilter>,
+    tr: &i18n::Tr<'_>,
+) -> Vec<(String, String, bool)> {
+    let active = items.iter().filter(|item| item.kind == field.kind() && !item.retired);
+    let mut codes: Vec<CodeFilter> = active.map(|item| CodeFilter::Is(item.code.clone())).collect();
+    if codes.is_empty() && chosen.is_none() {
+        return Vec::new();
+    }
+    codes.push(CodeFilter::Missing);
+    codes.extend(chosen.filter(|chosen| !codes.contains(chosen)).cloned());
+    let option =
+        |code: &CodeFilter| (code.as_str().to_owned(), code_name(items, field, code, tr), chosen == Some(code));
+    codes.iter().map(option).collect()
 }
 
 /// Pastille d'un filtre posé : la suivre retire ce filtre et garde les autres.
@@ -480,6 +521,10 @@ pub(crate) struct Screen {
     pub(crate) sort_options: Vec<FilterOption>,
     /// Vide aussi quand le formulaire du site est éteint et le filtre absent : un seul canal, rien à choisir.
     pub(crate) channel_options: Vec<FilterOption>,
+    /// Catalogue des produits et thèmes, puis les choix de ces deux filtres (`code_options`), remplis par `localise`.
+    pub(crate) items: Vec<CatalogueItem>,
+    pub(crate) product_options: Vec<(String, String, bool)>,
+    pub(crate) theme_options: Vec<(String, String, bool)>,
     /// Choix du filtre par langue : (code, nom, choisi), remplis par `localise`.
     pub(crate) language_options: Vec<(String, String, bool)>,
     /// Choix du filtre par agent : (valeur, libellé, choisi), remplis par `localise` à partir de `agents`.
@@ -547,6 +592,8 @@ pub(crate) async fn load_screen(
             reply: filters.reply,
             language: filters.language,
             channel: filters.channel,
+            product: filters.product.clone(),
+            theme: filters.theme.clone(),
             sort: filters.sort,
         };
         let agents = if current.is_none() { store::agents::assignable(&mut conn).await? } else { Vec::new() };
@@ -562,6 +609,11 @@ pub(crate) async fn load_screen(
         } else {
             None
         };
+        let items = if current.is_none() || filters.product.is_some() || filters.theme.is_some() {
+            store::catalogue::list(&mut conn).await.map_err(|_| RepoError::Corrupt)?
+        } else {
+            Vec::new()
+        };
         let served = bulletins_page::current(&mut conn, now).await;
         drop(conn);
         let setup = first_setup::left(state, principal).await;
@@ -569,7 +621,7 @@ pub(crate) async fn load_screen(
             page,
             counts,
             agent,
-            catalogue,
+            (catalogue, items),
             tag_id.is_some(),
             assignee,
             named,
@@ -578,7 +630,7 @@ pub(crate) async fn load_screen(
             setup,
         )))
     };
-    let Some((page, counts, agent, catalogue, tag_known, assignee, assignee_name, agents, served, setup)) =
+    let Some((page, counts, agent, (catalogue, items), tag_known, assignee, assignee_name, agents, served, setup)) =
         loaded.await.map_err(|error| {
             tracing::error!(%error, "inbox illisible");
             StatusCode::INTERNAL_SERVER_ERROR
@@ -644,6 +696,9 @@ pub(crate) async fn load_screen(
         reply_options,
         sort_options,
         channel_options,
+        items,
+        product_options: Vec::new(),
+        theme_options: Vec::new(),
         language_options: Vec::new(),
         assignee_options: Vec::new(),
         // « À moi » me désigne déjà.
@@ -732,6 +787,13 @@ impl Screen {
                 })
                 .collect();
         }
+        let items = std::mem::take(&mut self.items);
+        if !self.priority_options.is_empty() {
+            self.product_options = code_options(&items, CatalogueField::Product, all.product.as_ref(), tr);
+            self.theme_options = code_options(&items, CatalogueField::Theme, all.theme.as_ref(), tr);
+        }
+        let product = all.product.as_ref().map(|code| code_name(&items, CatalogueField::Product, code, tr));
+        let theme = all.theme.as_ref().map(|code| code_name(&items, CatalogueField::Theme, code, tr));
         let tag = catalogue.iter().find(|t| chosen == Some(t.slug.as_str())).map(|t| tag_label(t, tr.lang()));
         let chips = [
             (
@@ -748,6 +810,8 @@ impl Screen {
                 all.channel.map(|c| tr.msg(channel_label(c))),
                 Filters { channel: None, ..all.clone() },
             ),
+            ("details-product", product, Filters { product: None, ..all.clone() }),
+            ("reports-topic", theme, Filters { theme: None, ..all.clone() }),
             ("filter-tag", tag, Filters { tag: None, ..all.clone() }),
             ("filter-sort", all.sort.map(|_| tr.msg("filter-sort-recent")), Filters { sort: None, ..all.clone() }),
         ];
@@ -784,6 +848,14 @@ impl Screen {
                     "focus",
                     "#channel-filter",
                 ),
+                (
+                    !self.product_options.is_empty(),
+                    "filter-product",
+                    "palette-filter-product",
+                    "focus",
+                    "#product-filter",
+                ),
+                (!self.theme_options.is_empty(), "filter-theme", "palette-filter-theme", "focus", "#theme-filter"),
                 (true, "filter-sort", "palette-filter-sort", "focus", "#sort-filter"),
                 (!self.tag_options.is_empty(), "filter-tag", "palette-filter-tag", "focus", "#tag-filter"),
                 (!self.chips.is_empty(), "filter-clear", "filter-clear", "click", "#filter-clear"),
@@ -883,12 +955,15 @@ pub(crate) async fn page(
     else {
         return StatusCode::BAD_REQUEST.into_response();
     };
+    let (Some(product), Some(theme)) = (read.product, read.theme) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
     let screen = match load_screen(
         &state,
         &principal,
         view,
         after,
-        &Filters { tag, priority, assignee, age, reply, language, channel, sort },
+        &Filters { tag, priority, assignee, age, reply, language, channel, product, theme, sort },
         None,
     )
     .await
