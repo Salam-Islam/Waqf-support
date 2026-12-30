@@ -186,3 +186,14 @@ pub async fn signed(
     .await?;
     Ok(())
 }
+
+/// Délai de sécurité coché par le propriétaire (P5-T17b), avec cet accord d'une deuxième personne : sans cet appel, rien
+/// n'attend.
+pub async fn delay(pool: &sqlx::PgPool, hours: i32, second: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE service_settings SET bot_lockout_on = true, bot_lockout_hours = $1, bot_second_person = $2")
+        .bind(hours)
+        .bind(second)
+        .execute(pool)
+        .await?;
+    Ok(())
+}

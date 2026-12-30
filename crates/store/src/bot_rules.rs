@@ -1,7 +1,8 @@
 //! Protections de la mise en ligne du bot (P5-T17, migration 0153, SECURITY §4bis) : lues dans la transaction de chaque
 //! geste, changées par un propriétaire avec sa clé d'accès, jamais depuis un compte bloqué. Chaque changement laisse ses
-//! lignes au journal et prévient par email chaque administrateur et propriétaire. Un assouplissement attend 24 heures
-//! (`domain::bot_rules::Schedule`) ; un administrateur peut l'annuler sans clé, car annuler ne fait que protéger.
+//! lignes au journal et prévient par email chaque administrateur et propriétaire. Un assouplissement n'attend
+//! que si le délai de sécurité est coché (`domain::bot_rules::Schedule`, migration 0180) ; un administrateur peut alors
+//! l'annuler sans clé, car annuler ne fait que protéger.
 
 use domain::audit::{AuditActor, AuditCode, AuditError, AuditValue};
 use domain::authz::{CanChangeSensitiveSettings, CanChangeSettings};
@@ -49,8 +50,10 @@ pub struct StoredRules {
 #[derive(sqlx::FromRow)]
 struct Row {
     bot_version: i64,
+    bot_lockout_on: bool,
     bot_lockout_hours: Option<i32>,
     bot_second_person: Option<String>,
+    bot_next_lockout_on: bool,
     bot_next_lockout_hours: Option<i32>,
     bot_next_second_person: Option<String>,
     next_at: Option<i64>,
@@ -59,19 +62,20 @@ struct Row {
 /// `server` : le réglage `bot_second_person` du serveur, tant que rien n'est enregistré.
 pub async fn stored(conn: &mut PgConnection, server: SecondPersonPolicy) -> Result<StoredRules, BotStoreError> {
     let row: Row = sqlx::query_as(
-        "SELECT bot_version, bot_lockout_hours, bot_second_person, bot_next_lockout_hours, bot_next_second_person,
+        "SELECT bot_version, bot_lockout_on, bot_lockout_hours, bot_second_person, bot_next_lockout_on,
+                bot_next_lockout_hours, bot_next_second_person,
                 (extract(epoch FROM bot_next_at) * 1000000)::bigint AS next_at FROM service_settings",
     )
     .fetch_one(conn)
     .await?;
     let current = match (row.bot_lockout_hours, row.bot_second_person) {
         (None, None) => BotRules { second: server, ..BotRules::default() },
-        (hours, second) => read(hours, second.as_deref())?,
+        (hours, second) => read((row.bot_lockout_on, hours), second.as_deref())?,
     };
     let next = match row.next_at {
         None => None,
         Some(at) => Some((
-            read(row.bot_next_lockout_hours, row.bot_next_second_person.as_deref())?,
+            read((row.bot_next_lockout_on, row.bot_next_lockout_hours), row.bot_next_second_person.as_deref())?,
             Timestamp::from_unix_micros(at).map_err(|_| BotStoreError::Corrupt)?,
         )),
     };
@@ -79,10 +83,13 @@ pub async fn stored(conn: &mut PgConnection, server: SecondPersonPolicy) -> Resu
 }
 
 /// Une valeur que le domaine refuse arrête le geste : jamais lue comme « pas de protection ».
-fn read(hours: Option<i32>, second: Option<&str>) -> Result<BotRules, BotStoreError> {
+fn read((on, hours): (bool, Option<i32>), second: Option<&str>) -> Result<BotRules, BotStoreError> {
     let lockout = hours.and_then(|hours| u32::try_from(hours).ok()).and_then(KeyLockout::from_hours);
     let second = second.and_then(SecondPersonPolicy::parse);
-    lockout.zip(second).map(|(lockout, second)| BotRules { lockout, second }).ok_or(BotStoreError::Corrupt)
+    lockout
+        .zip(second)
+        .map(|(lockout, second)| BotRules { lockout: on.then_some(lockout), second })
+        .ok_or(BotStoreError::Corrupt)
 }
 
 /// Les règles qui valent à cet instant.
@@ -162,7 +169,8 @@ pub(crate) async fn write_asked(
     if settled.next.is_some() && new.next != settled.next {
         dropped(tx, AuditActor::Agent(cap.agent())).await?;
     }
-    let hours = |rules: BotRules| AuditValue::Int(i64::from(rules.lockout.hours()));
+    // 0 : aucun délai.
+    let hours = |rules: BotRules| AuditValue::Int(rules.lockout.map_or(0, |delay| i64::from(delay.hours())));
     let person = |rules: BotRules| AuditCode::from_static(rules.second.as_str()).map(AuditValue::Code);
     let lines = [
         ("bot_lockout_hours", hours(before), hours(wanted), new.current.lockout != wanted.lockout),
@@ -213,8 +221,8 @@ async fn dropped(tx: &mut Transaction<'_, Postgres>, actor: AuditActor) -> Resul
 /// date est passée ; les règles d'avant valent, et l'administration est prévenue.
 pub(crate) async fn forget_waiting(tx: &mut Transaction<'_, Postgres>) -> Result<(), BotStoreError> {
     let changed = sqlx::query(
-        "UPDATE service_settings SET bot_version = bot_version + 1, bot_next_lockout_hours = NULL,
-           bot_next_second_person = NULL, bot_next_at = NULL WHERE bot_next_at IS NOT NULL",
+        "UPDATE service_settings SET bot_version = bot_version + 1, bot_next_lockout_on = false,
+           bot_next_lockout_hours = NULL, bot_next_second_person = NULL, bot_next_at = NULL WHERE bot_next_at IS NOT NULL",
     )
     .execute(&mut **tx)
     .await?;
@@ -236,18 +244,23 @@ pub(crate) async fn locked(
 }
 
 async fn write(tx: &mut Transaction<'_, Postgres>, new: Schedule) -> Result<(), BotStoreError> {
-    let hours = |rules: BotRules| i32::try_from(rules.lockout.hours()).map_err(|_| BotStoreError::Corrupt);
+    // Sans délai, la durée proposée est gardée : la base n'en admet pas d'autre, et rien ne la lit.
+    let hours =
+        |rules: BotRules| i32::try_from(rules.lockout.unwrap_or_default().hours()).map_err(|_| BotStoreError::Corrupt);
     let (next, at) = new.next.unzip();
     sqlx::query(
         "UPDATE service_settings SET bot_version = bot_version + 1, bot_lockout_hours = $1, bot_second_person = $2,
            bot_next_lockout_hours = $3, bot_next_second_person = $4,
-           bot_next_at = to_timestamp(0) + ($5 / 1000000) * interval '1 second' + ($5 % 1000000) * interval '1 microsecond'",
+           bot_next_at = to_timestamp(0) + ($5 / 1000000) * interval '1 second' + ($5 % 1000000) * interval '1 microsecond',
+           bot_lockout_on = $6, bot_next_lockout_on = $7",
     )
     .bind(hours(new.current)?)
     .bind(new.current.second.as_str())
     .bind(next.map(hours).transpose()?)
     .bind(next.map(|rules| rules.second.as_str()))
     .bind(at.map(|at| at.as_unix_micros()))
+    .bind(new.current.lockout.is_some())
+    .bind(next.is_some_and(|rules| rules.lockout.is_some()))
     .execute(&mut **tx)
     .await?;
     Ok(())

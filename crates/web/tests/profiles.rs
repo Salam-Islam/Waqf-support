@@ -142,6 +142,7 @@ async fn ac_p2_t36_profiles_read_by_admins_applied_by_owners() -> R {
 async fn ac_p2_t36_profile_shows_before_applying() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
+    testkit::bot::delay(&pool, 24, "risky").await?;
     let owner = account(&pool, "owner", 1).await?;
     let ask = async |profile: &str| get(&app, &format!("{CONFIRM}?profile={profile}"), &owner).await;
     let risky = "Pour les changements à risque";
@@ -150,7 +151,7 @@ async fn ac_p2_t36_profile_shows_before_applying() -> R {
     assert!(html.contains("Appliquer le profil « Petite équipe »"), "{html}");
     assert!(html.contains("<td>Allumée</td><td>Coupée</td><td>tout de suite</td>"), "{html}");
     let agents = format!("{risky}, sauf si un administrateur ou un propriétaire publie");
-    assert!(html.contains(&format!("<td>{risky}</td><td>{agents}</td><td>dans 24 heures</td>")), "{html}");
+    assert!(html.contains(&format!("<td>{risky}</td><td>{agents}</td><td>plus tard</td>")), "{html}");
     assert!(html.contains(r#"datetime="2026-12-01T00:54Z">2026-12-01 00:54 UTC"#), "{html}");
     assert!(html.contains("Un profil ne supprime rien") && html.contains("Une personne qui publie seule"), "{html}");
     assert!(!html.contains("Il faudra toujours deux") && !html.contains("celui-ci le remplace"), "{html}");
@@ -185,18 +186,20 @@ async fn ac_p2_t36_profile_shows_before_applying() -> R {
     assert!(html.contains("celui-ci le remplace") && html.contains(r#"name="routing" value="off""#), "{html}");
     assert_eq!(stored(&pool).await?, waiting);
 
-    // Le même accord attend déjà : son heure ne bouge pas, et la page ne promet pas 24 heures de plus.
+    // Le même accord attend déjà : son heure ne bouge pas, et la page ne promet pas une attente de plus.
     sqlx::query("UPDATE service_settings SET routing_on = true, bot_next_at = bot_next_at - interval '23 hours'")
         .execute(&pool)
         .await?;
     let html = ask("small-team").await?.1;
     assert!(html.contains("<td>déjà demandé, à l’heure écrite plus bas</td>"), "{html}");
-    assert!(html.contains("2026-11-30 01:54 UTC") && !html.contains("dans 24 heures"), "{html}");
+    assert!(html.contains("2026-11-30 01:54 UTC") && !html.contains("plus tard"), "{html}");
     assert!(!html.contains("celui-ci le remplace") && !html.contains("recevront un email"), "{html}");
     // Un délai plus court attend : le profil le garde, et dit que son attente repart.
-    sqlx::query("UPDATE service_settings SET bot_next_lockout_hours = 2").execute(&pool).await?;
+    sqlx::query("UPDATE service_settings SET bot_next_lockout_on = true, bot_next_lockout_hours = 2")
+        .execute(&pool)
+        .await?;
     let html = ask("controlled").await?.1;
-    assert!(html.contains("<td>24 heures</td><td>2 heures</td><td>dans 24 heures</td>"), "{html}");
+    assert!(html.contains("<td>24 heures</td><td>2 heures</td><td>plus tard</td>"), "{html}");
     assert!(html.contains("celui-ci le remplace") && html.contains("recevront un email"), "{html}");
     Ok(())
 }
@@ -206,6 +209,7 @@ async fn ac_p2_t36_profile_shows_before_applying() -> R {
 async fn ac_p2_t36_profile_waits_for_a_changed_account() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
+    testkit::bot::delay(&pool, 24, "risky").await?;
     let owner = account(&pool, "owner", 1).await?;
     let changed = "UPDATE agents SET security_changed_at = to_timestamp($1 / 1000000)";
     sqlx::query(changed).bind(NOW).execute(&pool).await?;

@@ -50,12 +50,12 @@ fn ac_p2_t36_profile_values_and_names() {
 #[test]
 fn ac_p2_t36_profile_leaves_the_lockout() -> R {
     let hours = |hours| KeyLockout::from_hours(hours).ok_or("durée");
-    let current = BotRules { lockout: hours(72)?, second: Risky };
-    assert_eq!(Solo.rules(Schedule { current, next: None }), BotRules { lockout: hours(72)?, second: Never });
-    let waiting = BotRules { lockout: hours(2)?, second: Never };
+    let current = BotRules { lockout: Some(hours(72)?), second: Risky };
+    assert_eq!(Solo.rules(Schedule { current, next: None }), BotRules { lockout: Some(hours(72)?), second: Never });
+    let waiting = BotRules { lockout: Some(hours(2)?), second: Never };
     let schedule = Schedule { current, next: Some((waiting, Timestamp::from_unix_micros(1)?)) };
     assert_eq!(schedule.asked(), waiting);
-    assert_eq!(SmallTeam.rules(schedule), BotRules { lockout: hours(2)?, second: RiskyAgents });
+    assert_eq!(SmallTeam.rules(schedule), BotRules { lockout: Some(hours(2)?), second: RiskyAgents });
     assert_eq!(Profile::of(On, schedule), Some(Solo), "ce qui attend compte");
     Ok(())
 }
