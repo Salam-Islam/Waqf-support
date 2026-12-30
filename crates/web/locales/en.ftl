@@ -1719,6 +1719,12 @@ audit-v-bot_review_days = bot review (days)
 audit-v-ai_drafts = AI drafts
 audit-v-signed_in_idle_hours = inactive sign-in ended after (hours)
 audit-v-signed_in_max_days = any sign-in ended after (days)
+audit-v-updates_mode = updates
+audit-v-updates_hour = hour of updates
+audit-v-tell = only tell us
+audit-v-security = install security fixes
+audit-v-every = install every version
+audit-v-frozen = keep the current version
 audit-v-ai_calls_a_day = AI model calls per day
 audit-v-ai_fresh_days = maximum age of AI cards (days)
 audit-v-auto_resolve_hours = automatic resolution (hours)
@@ -3187,6 +3193,33 @@ ai-note-no-policy = No privacy policy is published. Before confirming, fill in t
 ai-note-other-policy-on = Your contact form links to another privacy policy, published on your site: add the AI to it before confirming.
 ai-note-other-policy-off = Your contact form links to another privacy policy, published on your site: remember to update it.
 ai-error = The AI settings were not saved. Try again.
+
+# Updates (P2-T52b)
+updates-title = Updates
+updates-intro = The server looks for a newer version every day. Only a version signed by the project can be installed, after a backup.
+updates-state = Status
+updates-running = Running:
+updates-waiting = Version { $v } is available.
+updates-flaw = It fixes a security flaw.
+updates-by-hand = It will not install by itself: it needs something done first, cannot be undone, or a first try failed.
+updates-notes = Read what changes
+updates-command = To install it now, run this command on the server:
+updates-none = No newer version.
+updates-checked = Last check:
+updates-late = The server has stopped checking: ask the person who looks after it. Last check:
+updates-never-checked = This server has never checked yet. Until the daily check is set up there, nothing installs by itself and nobody is told.
+updates-mode = When a newer version exists
+updates-mode-tell = Only tell us
+updates-mode-tell-help = Owners get one email per version. Nothing installs by itself.
+updates-mode-security = Install security fixes
+updates-mode-security-help = A version that fixes a flaw installs by itself, along with everything new published before it. For the others, or if it needs something done first, owners get an email.
+updates-mode-every = Install every version
+updates-mode-every-help = Each version installs by itself. If it needs something done, owners get an email instead.
+updates-mode-frozen = Keep the current version
+updates-mode-frozen-help = Nothing installs by itself. Owners get an email only if a flaw is fixed.
+setting-updates_hour = Hour of the check and the installation
+setting-updates_hour-help = From 0 to 23, in the organisation’s time zone. The tool may stop for a few minutes: choose a quiet hour.
+updates-confirm-title = Confirm updates
 
 # How long sign-ins last (P2-T40c)
 sessions-title = How long sign-ins last

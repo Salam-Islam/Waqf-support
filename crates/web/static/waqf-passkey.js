@@ -162,7 +162,7 @@ document.addEventListener("DOMContentLoaded", () => {
       status.textContent = "";
       if (file) load.querySelector("button").focus();
       // Le bouton de confirmation vient de disparaître : le clavier va à celui qui le remplace (bot, IA, journal).
-      document.querySelector("#bot-gesture [data-after-reauth] button, #settings-bot button, #settings-ai button, #settings-sessions button, #settings-links button, #settings-roles button, #settings-profile button, #settings-file button, #export-audit :is(input:checked, button)")?.focus();
+      document.querySelector("#bot-gesture [data-after-reauth] button, #settings-bot button, #settings-ai button, #settings-sessions button, #settings-links button, #settings-roles button, #settings-updates button, #settings-profile button, #settings-file button, #export-audit :is(input:checked, button)")?.focus();
     } catch (error) {
       // Ici, un 401 est la passkey refusée : son propre message.
       explain(error?.message === "401" ? null : error, reauth.dataset);
@@ -229,7 +229,7 @@ document.addEventListener("DOMContentLoaded", () => {
       remove: boxes.filter((box) => !box.checked && "held" in box.dataset).map((box) => box.value),
     };
   });
-  // Réglages sensibles : ce qui ferme ou supprime (P2-T8a), protections du bot (P5-T17), IA (P6-T5b2d), connexions (P2-T40c), liens permis (P2-T37c), profil (P2-T36b), fichier (P2-T42b). Un enregistrement par
+  // Réglages sensibles : ce qui ferme ou supprime (P2-T8a), protections du bot (P5-T17), IA (P6-T5b2d), connexions (P2-T40c), liens permis (P2-T37c), mises à jour (P2-T52b), profil (P2-T36b), fichier (P2-T42b). Un enregistrement par
   // confirmation, puis retour à la page.
   const setting = (id, path, read, back = "/admin/settings") => {
     const form = document.getElementById(id);
@@ -255,6 +255,7 @@ document.addEventListener("DOMContentLoaded", () => {
   setting("settings-sessions", "/admin/sessions/confirm", Number, "/admin/sessions");
   setting("settings-links", "/admin/links/confirm", String, "/admin/links");
   setting("settings-roles", "/admin/role-rights/confirm", String);
+  setting("settings-updates", "/admin/updates/confirm", String, "/admin/updates");
   setting("settings-profile", "/admin/profiles/confirm", String, "/admin/profiles");
   setting("settings-file", "/admin/settings-file/confirm", String, "/admin/settings-file");
   // Fichier des réglages (P2-T42b) : lu ici, montré par le serveur (avant et après) ; rien n'est enregistré avant la clé.
