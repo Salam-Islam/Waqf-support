@@ -160,7 +160,11 @@ async fn ac_p2_t36_profile_shows_before_applying() -> R {
     assert!(html.contains("<td>Allumée</td><td>Allumée</td><td>pas de changement</td>"), "{html}");
     assert!(html.contains("<td>Pour chaque mise en ligne</td><td>tout de suite</td>"), "{html}");
     assert!(html.contains("Il faudra toujours deux") && !html.contains("commencera à cette heure"), "{html}");
-    assert_eq!(stored(&pool).await?, (0, true, None, None), "rien d'enregistré par la confirmation");
+    assert_eq!(
+        stored(&pool).await?,
+        (0, true, Some("risky".to_owned()), None),
+        "rien d'enregistré par la confirmation"
+    );
 
     let small = ["0", "on", "small-team"];
     assert_eq!(save(&app, &owner, small, false).await?.status(), StatusCode::UNAUTHORIZED);

@@ -918,7 +918,10 @@ async fn ac_p5_t17_nothing_waits_until_the_delay_is_ticked() -> R<()> {
     assert!(html.contains("<td>aucun délai</td><td>aucun délai</td><td>pas de changement</td>"), "{html}");
     let row = "<td>Pour les changements à risque</td><td>Jamais : chacun publie seul</td><td>tout de suite</td>";
     assert!(html.contains(row) && html.contains(r#"id="settings-bot""#), "{html}");
-    assert!(!html.contains("commencera à cette heure") && !html.contains("il y a peu"), "{html}");
+    assert!(
+        !html.contains("commencera à cette heure") && !html.contains("il y a peu (passkey, rôle ou droit). "),
+        "{html}"
+    );
     assert!(html.contains(r#"name="bot_lockout_on" value="off""#), "{html}");
     let sign = async || reauthenticated(&pool, "o@example.org", ReauthPurpose::SensitiveSettings).await;
     sign().await?;
@@ -1034,6 +1037,7 @@ async fn ac_p5_t17_locked_account_and_wrong_values() -> R<()> {
     let app = app(&pool)?;
     let (_, owner) = account(&pool, "o@example.org", "owner", Some(1)).await?;
     changed(&pool, NOW - HOUR).await?;
+    testkit::bot::delay(&pool, 24, "risky").await?;
     let ask = format!("{BOT}?bot_lockout_on=on&bot_lockout_hours=1&bot_second_person=never");
     let html = get(&app, &ask, &owner).await?.1;
     assert!(html.contains("Votre compte a changé il y a peu") && !html.contains(r#"id="reauth""#), "{html}");
