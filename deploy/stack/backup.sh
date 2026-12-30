@@ -14,7 +14,7 @@
 # `backup.sh --check` (minuterie waqf-backup-check) échoue sans toucher à Docker si la dernière sauvegarde a plus de 36 h
 # ou n'existe pas : l'échec se voit dans `systemctl --failed` (alerte par Uptime Kuma, OPERATIONS §4).
 # Attention : cette copie est sur le même disque que la base. Elle protège d'une erreur, pas de la perte du serveur
-# (copie hors serveur chiffrée : OPERATIONS §3, décision du propriétaire).
+# (copie hors serveur chiffrée : offsite.sh, OPERATIONS §3).
 set -euo pipefail
 
 readonly KEEP=14

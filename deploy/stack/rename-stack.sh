@@ -125,7 +125,7 @@ readonly STATE DOMAIN
 as_deploy touch "$STATE/deploy.lock"
 exec 6>"$OLD.lock" 7>"$NEW.lock" 9<"$STATE/deploy.lock"
 for lock in 6 7 9; do flock --nonblock "$lock" || die "une livraison est en cours"; done
-for unit in waqf-backup waqf-restore-check; do
+for unit in waqf-backup waqf-restore-check waqf-offsite; do
 	[[ $(systemctl show --property ActiveState --value "$unit.service") != activating ]] || die "$unit.service est en cours : attendre sa fin"
 done
 systemctl is-active --quiet waqf-egress.service || die "filtre de sortie inactif (waqf-egress.service)"

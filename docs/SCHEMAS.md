@@ -50,6 +50,7 @@ La vue d'ensemble ci-dessus montre l'essentiel. En détail :
 | `app` | la boîte mail, ou un service d'envoi séparé | SMTP chiffré, 465 ou 587 | envoyer réponses, accusés et avis à l'équipe |
 | `app` | un modèle d'IA local | HTTP, réseau `internal` | préparer un brouillon (données personnelles masquées), si `[ai]` est configurée et l'IA allumée ; aucun service de modèle n'est fourni dans la pile, et `app` n'atteint pas la machine elle-même (`waqf-egress.sh`) |
 | Caddy | l'autorité de certification | HTTPS, réseau `edge` | obtenir et renouveler le certificat (non dessiné) |
+| la machine (`offsite.sh`, pas un conteneur) | un stockage d'un autre fournisseur | HTTPS | y déposer chaque nuit la copie déjà chiffrée, si `/srv/waqf/offsite.env` existe (non dessiné) |
 | le propriétaire du serveur | la machine | SSH, par clé | installer, livrer, dépanner |
 
 La livraison (registre d'images, signature) est dessinée à part, en §11.
@@ -62,7 +63,7 @@ chaque membre concerné, par la même file d'envoi.
 
 ## 2. Déploiement : une machine, une pile
 
-Sources : `deploy/stack/compose.yaml`, `Caddyfile`, `waqf-egress.sh`, `backup.sh`, `restore-check.sh`, les unités `waqf-*.timer`, `Dockerfile`.
+Sources : `deploy/stack/compose.yaml`, `Caddyfile`, `waqf-egress.sh`, `backup.sh`, `offsite.sh`, `restore-check.sh`, les unités `waqf-*.timer`, `Dockerfile`.
 
 ![Déploiement sur une machine virtuelle : pare-feu de l'hébergeur, pare-feu de la machine, quatre conteneurs, disque de la machine, boîte mail et registre d'images à l'extérieur](schemas/deploiement-vm.svg)
 
