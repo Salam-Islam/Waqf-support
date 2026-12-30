@@ -14,7 +14,7 @@ use domain::parsed::ParseRefusal;
 use domain::parsed::{ParsedEmail, SuspicionReason};
 use domain::ports::RawSha256;
 use domain::quote::NewText;
-use domain::routing::email_is_given;
+use domain::routing::{Ranked, email_is_given, email_is_ranked};
 use domain::threading::{
     ConversationState, KnownConversation, SenderCheck, ThreadDecision, ThreadInput, TokenCheck, attached_unverified,
     claimed_sender,
@@ -302,6 +302,8 @@ pub struct ReceptionCaps {
     pub language: CanIngest,
     /// Répartition (P1-T13d) : la nouvelle demande va à un agent présent, au nom du système.
     pub routing: CanIngest,
+    /// Priorité posée par une règle (P2-T23), au nom du système.
+    pub priority: CanIngest,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -552,6 +554,13 @@ async fn open(
     };
     if let Some(spoken) = for_request(known.as_ref(), r.category, SenderCheck::Contact, false) {
         set_language(tx, &id.to_string(), *spoken, caps.language, r.now).await?;
+    }
+    if email_is_ranked(r.category) {
+        let rank = |opened, Ranked { priority, rule }| {
+            let command = Command::SetPriorityBySystem { cap: caps.priority, priority, rule: Some(rule) };
+            decide(&State::Opened(Box::new(opened)), command, r.now)
+        };
+        routing::prioritize(tx, id, r.now, rank).await?;
     }
     if email_is_given(r.category, r.email.date, r.now) {
         let route =

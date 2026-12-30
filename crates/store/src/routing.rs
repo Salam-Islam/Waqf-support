@@ -1,15 +1,16 @@
 //! Répartition des nouvelles demandes (P1-T13, F-COLLAB-6) : à l'ouverture d'une demande, dans la même transaction, un
 //! agent présent la reçoit : d'après une règle, sinon au hasard. Elle ne joue qu'une fois ; personne n'est présent, ou la répartition est coupée : la demande
-//! reste dans « Libres ».
+//! reste dans « Libres ». La priorité se règle avant (P2-T23, F-CONV-3), par une règle seulement, répartition coupée ou non.
 
 use domain::audit::AuditActor;
-use domain::conversation::DomainError;
+use domain::conversation::{DomainError, Priority};
 use domain::decide::{Conversation, Decided};
 use domain::report::Channel;
 use domain::routing::{
-    self, Arrival, Availability, Destination, Draw, Filters, Given, Roster, Routing, Rule, Share, Shares,
+    self, Arrival, Availability, Destination, Draw, Effect, Filters, Given, Ranked, Roster, Routing, Rule, Share,
+    Shares,
 };
-use domain::{AgentId, ConversationId, Locale, RuleId, TagId, TeamId, Timestamp, limits};
+use domain::{AgentId, CatalogueItemId, ConversationId, Locale, RuleId, TagId, TeamId, Timestamp, limits};
 use sqlx::PgConnection;
 
 use crate::conversation::{Change, RepoError, read, write_change};
@@ -58,7 +59,9 @@ struct RuleRow {
     language: Option<String>,
     channel: Option<String>,
     tag_id: Option<String>,
-    tag_archived: bool,
+    product_id: Option<String>,
+    filter_gone: bool,
+    priority: Option<String>,
     agents: Vec<Option<String>>,
     teams: Vec<Option<String>>,
     percents: Vec<i16>,
@@ -72,17 +75,18 @@ pub struct Listed {
     pub version: i64,
     pub enabled: bool,
     pub filters: Filters,
-    pub tag_archived: bool,
-    /// `None` : destinations que le domaine refuse (aucune, plus de 100 %).
-    pub shares: Option<Shares>,
+    /// Étiquette archivée, ou produit retiré.
+    pub filter_gone: bool,
+    /// `None` : ce que le domaine refuse (ni destination ni priorité, plus de 100 %).
+    pub effect: Option<Effect>,
 }
 
 impl Listed {
     /// La règle, si le domaine l'accepte.
     #[must_use]
     pub fn rule(&self) -> Option<Rule> {
-        let shares = self.shares.clone()?;
-        Some(Rule { id: self.id, filters: self.filters, tag_archived: self.tag_archived, shares })
+        let effect = self.effect.clone()?;
+        Some(Rule { id: self.id, filters: self.filters, filter_gone: self.filter_gone, effect })
     }
 }
 
@@ -96,11 +100,18 @@ impl RuleRow {
             };
             Some(Share { to, percent: u8::try_from(*percent).ok()? })
         });
-        let shares = shares.collect::<Option<_>>().and_then(|shares| Shares::new(shares).ok());
+        let shares: Option<Vec<Share>> = shares.collect();
+        let priority = self.priority.map(|p| Priority::parse(&p).ok_or(())).transpose().ok()?;
+        let effect = match shares {
+            Some(none) if none.is_empty() => Effect::of(None, priority),
+            // Des destinations illisibles : la règle entière est à revoir, pas seulement ses destinations.
+            shares => shares.and_then(|s| Shares::new(s).ok()).and_then(|shares| Effect::of(Some(shares), priority)),
+        };
         let filters = Filters {
             language: self.language.map(|l| Locale::parse(&l)).transpose().ok()?,
             channel: self.channel.map(|c| Channel::parse(&c)).transpose().ok()?,
             tag: self.tag_id.map(|t| TagId::parse(&t)).transpose().ok()?,
+            product: self.product_id.map(|p| CatalogueItemId::parse(&p)).transpose().ok()?,
         };
         Some(Listed {
             id: RuleId::parse(&self.id).ok()?,
@@ -108,8 +119,8 @@ impl RuleRow {
             version: self.version,
             enabled: self.enabled,
             filters,
-            tag_archived: self.tag_archived,
-            shares,
+            filter_gone: self.filter_gone,
+            effect,
         })
     }
 }
@@ -118,11 +129,13 @@ impl RuleRow {
 pub async fn listed(conn: &mut PgConnection) -> Result<Vec<Listed>, RepoError> {
     let rows: Vec<RuleRow> = sqlx::query_as(
         "SELECT r.id::text AS id, r.name, r.version, r.enabled, r.language, r.channel::text AS channel,
-                r.tag_id::text AS tag_id, coalesce(t.archived_at IS NOT NULL, false) AS tag_archived,
+                r.tag_id::text AS tag_id, r.product_id::text AS product_id, r.priority::text AS priority,
+                (t.archived_at IS NOT NULL OR coalesce(p.retired, false)) AS filter_gone,
                 array(SELECT s.agent_id::text FROM routing_shares s WHERE s.rule_id = r.id ORDER BY s.id) AS agents,
                 array(SELECT s.team_id::text FROM routing_shares s WHERE s.rule_id = r.id ORDER BY s.id) AS teams,
                 array(SELECT s.percent FROM routing_shares s WHERE s.rule_id = r.id ORDER BY s.id) AS percents
-         FROM routing_rules r LEFT JOIN tags t ON t.id = r.tag_id ORDER BY r.position, r.id LIMIT $1",
+         FROM routing_rules r LEFT JOIN tags t ON t.id = r.tag_id
+              LEFT JOIN catalogue_items p ON p.id = r.product_id ORDER BY r.position, r.id LIMIT $1",
     )
     .bind(rows_max(limits::ROUTING_RULES_MAX))
     .fetch_all(conn)
@@ -138,12 +151,13 @@ pub fn playing(listed: &[Listed]) -> Vec<Rule> {
 
 /// Ce que les règles regardent. Les étiquettes : seulement celles que le système a posées (bot, IA), jamais un agent.
 pub async fn arrival(tx: &mut PgConnection, id: &str) -> Result<Arrival, RepoError> {
-    let (language, channel, tags): (Option<String>, String, Vec<String>) = sqlx::query_as(
+    let (language, channel, tags, product): (Option<String>, String, Vec<String>, Option<String>) = sqlx::query_as(
         "SELECT c.language, c.channel::text, array(
                   SELECT t.tag_id::text FROM conversation_tags t WHERE t.conversation_id = c.id
                      AND EXISTS (SELECT 1 FROM conversation_events e WHERE e.conversation_id = c.id AND e.type = 'Tagged'
                                    AND e.actor_kind IN ('system', 'bot') AND e.payload->>'tag_id' = t.tag_id::text)
-                  ORDER BY t.tag_id)
+                  ORDER BY t.tag_id),
+                (SELECT p.id::text FROM catalogue_items p WHERE p.kind = 'product' AND p.slug = c.product)
          FROM conversations c WHERE c.id = $1::uuid",
     )
     .bind(id)
@@ -153,6 +167,7 @@ pub async fn arrival(tx: &mut PgConnection, id: &str) -> Result<Arrival, RepoErr
         language: language.map(|l| Locale::parse(&l)).transpose().map_err(|_| RepoError::Corrupt)?,
         channel: Channel::parse(&channel).map_err(|_| RepoError::Corrupt)?,
         tags: tags.iter().map(|t| TagId::parse(t)).collect::<Result<_, _>>().map_err(|_| RepoError::Corrupt)?,
+        product: product.map(|p| CatalogueItemId::parse(&p)).transpose().map_err(|_| RepoError::Corrupt)?,
     })
 }
 
@@ -164,6 +179,27 @@ async fn lock_present(tx: &mut PgConnection, agent: AgentId) -> Result<bool, Rep
            AND role IN ('owner', 'admin', 'agent', 'kb_editor') FOR SHARE",
     );
     Ok(found.bind(agent.to_string()).fetch_optional(tx).await?.is_some())
+}
+
+/// Fixe la priorité de la demande `id`, que cette transaction vient d'ouvrir, d'après la première règle qui en dit une ; déjà
+/// celle-là, ou aucune règle : rien n'est écrit. `rank` en fait la décision, comme `route` pour `give`.
+pub(crate) async fn prioritize(
+    tx: &mut PgConnection,
+    id: ConversationId,
+    now: Timestamp,
+    rank: impl FnOnce(Conversation, Ranked) -> Result<Decided, DomainError> + Send,
+) -> Result<(), RepoError> {
+    let (rules, arrival) = (playing(&listed(tx).await?), arrival(tx, &id.to_string()).await?);
+    let Some(to) = routing::rank(&rules, &arrival) else { return Ok(()) };
+    let opened = read(tx, &id.to_string()).await?.ok_or(RepoError::NotFound)?;
+    if opened.priority() == to.priority {
+        return Ok(());
+    }
+    let version = opened.version();
+    let decided = rank(opened, to)?;
+    let change = Change { decided: &decided, now, outbox: &[], audit: None };
+    write_change(tx, change, AuditActor::System, version).await?;
+    Ok(())
 }
 
 /// Donne à un agent présent la demande `id`, que cette transaction vient d'ouvrir : la première règle qui convient, sinon

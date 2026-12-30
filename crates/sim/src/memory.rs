@@ -315,7 +315,7 @@ impl Tables {
     /// assignable ; la simulation n'a pas de règle.
     fn route(&mut self, id: ConversationId, now: Timestamp) -> Result<(), RepoError> {
         let present = self.present.iter().copied().filter(|agent| self.assignable(*agent));
-        let arrival = Arrival { language: None, channel: Channel::Email, tags: vec![] };
+        let arrival = Arrival { language: None, channel: Channel::Email, tags: vec![], product: None };
         let roster = Roster { agents: present.map(|agent| (agent, Availability::Here)).collect(), ..Roster::default() };
         let Some(Given { agent, .. }) = give(&[], &arrival, &roster, Draw::of(id)) else { return Ok(()) };
         self.system_events(id, vec![Event::Assigned { agent, rule: None }], now)?;

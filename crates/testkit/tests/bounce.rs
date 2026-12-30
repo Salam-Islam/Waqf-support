@@ -81,8 +81,12 @@ async fn receives(
         acks: AutoAcks::Off,
     };
     let cap = CanIngest::for_reception_job;
-    Ok(commit_inbound(app, received, ReceptionCaps { open: cap(), status: cap(), language: cap(), routing: cap() })
-        .await)
+    Ok(commit_inbound(
+        app,
+        received,
+        ReceptionCaps { open: cap(), status: cap(), language: cap(), routing: cap(), priority: cap() },
+    )
+    .await)
 }
 
 /// (statut de la demande, remise de la réponse, code de la ligne d'outbox).

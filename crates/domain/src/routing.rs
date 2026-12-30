@@ -1,7 +1,9 @@
-//! Répartition des nouvelles demandes (P1-T13, F-COLLAB-6) : qui peut en recevoir, et le tirage au hasard.
+//! Règles des nouvelles demandes : à qui elles vont (P1-T13, F-COLLAB-6), par une règle ou au hasard, et leur priorité
+//! (P2-T23, F-CONV-3).
 
 use crate::classify::Category;
-use crate::ids::{AgentId, ConversationId, RuleId, TagId, TeamId};
+use crate::conversation::Priority;
+use crate::ids::{AgentId, CatalogueItemId, ConversationId, RuleId, TagId, TeamId};
 use crate::locale::Locale;
 use crate::report::Channel;
 use crate::response::forbidden;
@@ -86,6 +88,13 @@ pub fn email_is_given(category: Category, date: Option<i64>, now: Timestamp) -> 
     let max = i64::try_from(limits::ROUTING_MAX_AGE.as_secs()).unwrap_or(i64::MAX);
     let oldest = now.as_unix_micros().div_euclid(1_000_000).saturating_sub(max);
     category == Category::Human && date.is_none_or(|date| date >= oldest)
+}
+
+/// Une règle fixe-t-elle la priorité de la demande ouverte par cet email ? Seulement si une personne l'a écrit, de tout âge : un
+/// indésirable ou une réponse automatique garde la priorité normale, un vieil email, que personne ne reçoit, a la sienne.
+#[must_use]
+pub fn email_is_ranked(category: Category) -> bool {
+    category == Category::Human
 }
 
 /// À qui donner une nouvelle demande, au hasard parmi les agents présents, chacun avec la même chance ; `None` si personne
@@ -179,15 +188,54 @@ pub struct Filters {
     pub language: Option<Locale>,
     pub channel: Option<Channel>,
     pub tag: Option<TagId>,
+    pub product: Option<CatalogueItemId>,
 }
 
-/// Une règle allumée. Une étiquette archivée ne sert plus de filtre : la règle est à revoir, et sautée.
+/// Ce qu'une règle fait d'une demande : la donner, fixer sa priorité, ou les deux ; jamais rien.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Effect {
+    Give(Shares),
+    Rank(Priority),
+    Both(Shares, Priority),
+}
+
+impl Effect {
+    /// `None` : la règle ne ferait rien.
+    #[must_use]
+    pub fn of(shares: Option<Shares>, priority: Option<Priority>) -> Option<Self> {
+        match (shares, priority) {
+            (Some(shares), None) => Some(Self::Give(shares)),
+            (None, Some(priority)) => Some(Self::Rank(priority)),
+            (Some(shares), Some(priority)) => Some(Self::Both(shares, priority)),
+            (None, None) => None,
+        }
+    }
+
+    /// Les destinations, dans l'ordre ; vide si la règle ne donne la demande à personne.
+    #[must_use]
+    pub fn shares(&self) -> &[Share] {
+        match self {
+            Self::Give(shares) | Self::Both(shares, _) => shares.as_slice(),
+            Self::Rank(_) => &[],
+        }
+    }
+
+    #[must_use]
+    pub fn priority(&self) -> Option<Priority> {
+        match self {
+            Self::Give(_) => None,
+            Self::Rank(priority) | Self::Both(_, priority) => Some(*priority),
+        }
+    }
+}
+
+/// Une règle allumée. Une étiquette archivée ou un produit retiré ne sert plus de filtre : la règle est à revoir, et sautée.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rule {
     pub id: RuleId,
     pub filters: Filters,
-    pub tag_archived: bool,
-    pub shares: Shares,
+    pub filter_gone: bool,
+    pub effect: Effect,
 }
 
 /// Ce que l'on sait d'une demande à son arrivée. `tags` : posées par le bot ou l'IA, jamais à la main (F-COLLAB-6).
@@ -196,6 +244,8 @@ pub struct Arrival {
     pub language: Option<Locale>,
     pub channel: Channel,
     pub tags: Vec<TagId>,
+    /// Choisi par la personne sur le formulaire, ou par le bot.
+    pub product: Option<CatalogueItemId>,
 }
 
 /// Les agents assignables, présents ou en absence, et les membres des équipes.
@@ -210,6 +260,13 @@ pub struct Roster {
 pub struct Given {
     pub agent: AgentId,
     pub rule: Option<RuleId>,
+}
+
+/// La priorité d'une nouvelle demande, et la règle qui la fixe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ranked {
+    pub priority: Priority,
+    pub rule: RuleId,
 }
 
 impl Roster {
@@ -230,40 +287,51 @@ impl Roster {
 }
 
 impl Rule {
-    /// À revoir : étiquette archivée, ou plus personne qui puisse traiter une demande, même en absence.
+    /// À revoir : un filtre plus en service, ou des destinations sans plus personne qui puisse traiter une demande, même en
+    /// absence. Dans ce second cas, sa priorité joue encore.
     #[must_use]
     pub fn needs_review(&self, roster: &Roster) -> bool {
-        self.tag_archived
-            || !self.shares.0.iter().any(|s| roster.agents.iter().any(|(id, _)| roster.in_destination(s.to, *id)))
+        self.filter_gone || (!self.effect.shares().is_empty() && !self.has_people(roster))
+    }
+
+    /// L'une de ses destinations a quelqu'un, présent ou en absence.
+    fn has_people(&self, roster: &Roster) -> bool {
+        self.effect.shares().iter().any(|s| roster.agents.iter().any(|(id, _)| roster.in_destination(s.to, *id)))
     }
 
     /// L'une de ses destinations a quelqu'un de présent ; sinon la règle laisse place au hasard.
     #[must_use]
     pub fn has_present(&self, roster: &Roster) -> bool {
-        self.shares.0.iter().any(|s| !roster.present_in(s.to).is_empty())
+        self.effect.shares().iter().any(|s| !roster.present_in(s.to).is_empty())
     }
 
-    /// Ses parts font moins de 100 % : le reste va au hasard.
+    /// Elle a des destinations, dont les parts font moins de 100 % : le reste va au hasard.
     #[must_use]
     pub fn leaves_a_rest(&self) -> bool {
-        total(self.shares.0.iter().map(|s| s.percent)) < 100
+        (1..100).contains(&total(self.effect.shares().iter().map(|s| s.percent)))
     }
 
     fn matches(&self, arrival: &Arrival) -> bool {
         self.filters.language.is_none_or(|l| arrival.language == Some(l))
             && self.filters.channel.is_none_or(|c| arrival.channel == c)
             && self.filters.tag.is_none_or(|t| arrival.tags.contains(&t))
+            && self.filters.product.is_none_or(|p| arrival.product == Some(p))
     }
 
     /// Le tirage des parts, puis celui de la personne. `None` : le reste au hasard, ou personne de la règle n'est présent.
     /// La part d'une destination sans personne de présent va aux autres destinations de la règle.
     fn pick(&self, roster: &Roster, draw: Draw) -> Option<AgentId> {
         let (rank, draw) = draw.split(100)?;
-        if rank >= total(self.shares.0.iter().map(|s| s.percent)) {
+        if rank >= total(self.effect.shares().iter().map(|s| s.percent)) {
             return None;
         }
-        let open: Vec<(Share, Vec<AgentId>)> =
-            self.shares.0.iter().map(|s| (*s, roster.present_in(s.to))).filter(|(_, ids)| !ids.is_empty()).collect();
+        let open: Vec<(Share, Vec<AgentId>)> = self
+            .effect
+            .shares()
+            .iter()
+            .map(|s| (*s, roster.present_in(s.to)))
+            .filter(|(_, ids)| !ids.is_empty())
+            .collect();
         let (mut rank, draw) = draw.split(total(open.iter().map(|(s, _)| s.percent)))?;
         for (share, ids) in &open {
             match rank.checked_sub(u64::from(share.percent)) {
@@ -275,10 +343,18 @@ impl Rule {
     }
 }
 
-/// La première règle qui convient ; celles à revoir sont sautées.
+/// La première règle qui convient et donne la demande à quelqu'un ; celles à revoir sont sautées.
 #[must_use]
 pub fn matching(rules: &[Rule], arrival: &Arrival, roster: &Roster) -> Option<Rule> {
-    rules.iter().find(|r| !r.needs_review(roster) && r.matches(arrival)).cloned()
+    rules.iter().find(|r| !r.filter_gone && r.has_people(roster) && r.matches(arrival)).cloned()
+}
+
+/// La priorité d'une nouvelle demande : la première règle qui convient et en fixe une, quoi qu'elle fasse d'autre. `None` :
+/// aucune règle n'en dit rien.
+#[must_use]
+pub fn rank(rules: &[Rule], arrival: &Arrival) -> Option<Ranked> {
+    let mut fitting = rules.iter().filter(|r| !r.filter_gone && r.matches(arrival));
+    fitting.find_map(|r| Some(Ranked { priority: r.effect.priority()?, rule: r.id }))
 }
 
 /// À qui donner une nouvelle demande : la première règle qui convient (celles à revoir sont sautées), sinon le hasard
@@ -331,6 +407,14 @@ mod tests {
         }
     }
 
+    #[test]
+    fn ac_p2_t23_only_a_person_s_email_is_ranked() {
+        assert!(email_is_ranked(Category::Human));
+        for category in [Category::Spam, Category::Bulk, Category::Loop, Category::Bounce] {
+            assert!(!email_is_ranked(category), "{category:?}");
+        }
+    }
+
     fn agents(n: usize) -> Vec<AgentId> {
         (1..=n).map(|i| AgentId::from_uuid(uuid::Uuid::from_u128(i as u128)).unwrap()).collect()
     }
@@ -343,13 +427,13 @@ mod tests {
 
     fn arrival(language: &str, tags: &[u128]) -> Arrival {
         let tags = tags.iter().map(|n| TagId::from_uuid(uuid::Uuid::from_u128(*n)).unwrap()).collect();
-        Arrival { language: Locale::parse(language).ok(), channel: Channel::Email, tags }
+        Arrival { language: Locale::parse(language).ok(), channel: Channel::Email, tags, product: None }
     }
 
     fn rule(n: u128, filters: Filters, shares: &[(Destination, u8)]) -> Rule {
         let shares = shares.iter().map(|(to, percent)| Share { to: *to, percent: *percent }).collect();
         let id = RuleId::parse(&uuid::Uuid::from_u128(n).hyphenated().to_string()).unwrap();
-        Rule { id, filters, tag_archived: false, shares: Shares::new(shares).unwrap() }
+        Rule { id, filters, filter_gone: false, effect: Effect::Give(Shares::new(shares).unwrap()) }
     }
 
     fn here(ids: &[AgentId]) -> Roster {
@@ -456,7 +540,7 @@ mod tests {
         let empty = TeamId::parse(&uuid::Uuid::from_u128(9).hyphenated().to_string()).unwrap();
         let roster = here(&[a, b]);
         let next = rule(2, Filters::default(), &[(Destination::Agent(b), 100)]);
-        let archived = Rule { tag_archived: true, ..rule(1, Filters::default(), &[(Destination::Agent(a), 100)]) };
+        let archived = Rule { filter_gone: true, ..rule(1, Filters::default(), &[(Destination::Agent(a), 100)]) };
         let left = rule(1, Filters::default(), &[(Destination::Agent(gone), 100)]);
         let nobody = rule(1, Filters::default(), &[(Destination::Team(empty), 100)]);
         for broken in [archived, left, nobody] {
@@ -468,6 +552,67 @@ mod tests {
         away.agents[1].1 = Availability::Away;
         assert!(!next.needs_review(&away), "une absence passe, la règle reste bonne");
         assert_eq!(give(&[], &arrival("fr", &[]), &Roster::default(), Draw(3)), None, "personne");
+    }
+
+    fn product(n: u128) -> CatalogueItemId {
+        CatalogueItemId::parse(&uuid::Uuid::from_u128(n).hyphenated().to_string()).unwrap()
+    }
+
+    /// Une règle qui ne fait que fixer la priorité.
+    fn ranking(n: u128, filters: Filters, priority: Priority) -> Rule {
+        Rule { effect: Effect::Rank(priority), ..rule(n, filters, &[(Destination::Agent(agents(1)[0]), 100)]) }
+    }
+
+    /// La première règle qui convient **et** dit une priorité la fixe ; celles qui donnent seulement la demande passent.
+    #[test]
+    fn ac_p2_t23_first_rule_with_a_priority_ranks() {
+        let [a] = agents(1)[..] else { panic!("un agent") };
+        let screen = Filters { product: Some(product(5)), ..Filters::default() };
+        let rules = [
+            rule(1, Filters::default(), &[(Destination::Agent(a), 100)]),
+            ranking(2, screen, Priority::High),
+            ranking(3, Filters::default(), Priority::Low),
+        ];
+        let about = |n: Option<u128>| Arrival { product: n.map(product), ..arrival("fr", &[]) };
+        let ranked = |rules: &[Rule], arrival| rank(rules, &arrival).map(|r| (r.priority, r.rule));
+        assert_eq!(ranked(&rules, about(Some(5))), Some((Priority::High, rules[1].id)));
+        assert_eq!(ranked(&rules, about(Some(6))), Some((Priority::Low, rules[2].id)), "autre produit");
+        assert_eq!(ranked(&rules, about(None)), Some((Priority::Low, rules[2].id)), "produit inconnu");
+        assert_eq!(ranked(&rules[..2], about(None)), None, "aucune règle ne convient");
+        let retired = Rule { filter_gone: true, ..rules[1].clone() };
+        assert_eq!(ranked(std::slice::from_ref(&retired), about(Some(5))), None, "produit retiré");
+        assert!(retired.needs_review(&here(&[a])));
+    }
+
+    /// Une règle de priorité seule ne donne la demande à personne, et n'arrête pas la recherche de qui la reçoit.
+    #[test]
+    fn ac_p2_t23_ranking_and_giving_are_decided_apart() {
+        let ids = agents(3);
+        let [a, b, gone] = ids[..] else { panic!("trois agents") };
+        let roster = here(&[a, b]);
+        let urgent = ranking(1, Filters::default(), Priority::Urgent);
+        let given = rule(2, Filters::default(), &[(Destination::Agent(b), 100)]);
+        let rules = [urgent.clone(), given.clone()];
+        let asked = arrival("fr", &[]);
+        assert_eq!(give(&rules, &asked, &roster, Draw(3)), Some(Given { agent: b, rule: Some(given.id) }));
+        assert_eq!(give(&rules[..1], &asked, &roster, Draw(3)).unwrap().rule, None, "au hasard");
+        assert!(!urgent.needs_review(&roster) && !urgent.leaves_a_rest() && !urgent.has_present(&roster));
+        // Plus personne pour la recevoir : à revoir, mais sa priorité joue encore.
+        let lost = Shares::new(vec![Share { to: Destination::Agent(gone), percent: 50 }]).unwrap();
+        let both = Rule { effect: Effect::Both(lost, Priority::High), ..given.clone() };
+        assert!(both.needs_review(&roster) && both.leaves_a_rest());
+        assert_eq!(rank(std::slice::from_ref(&both), &asked), Some(Ranked { priority: Priority::High, rule: both.id }));
+        assert_eq!(give(&[both], &asked, &roster, Draw(3)).unwrap().rule, None);
+    }
+
+    #[test]
+    fn ac_p2_t23_rule_always_does_something() {
+        let shares = Shares::new(vec![Share { to: Destination::Agent(agents(1)[0]), percent: 40 }]).unwrap();
+        assert_eq!(Effect::of(None, None), None);
+        for (to, priority) in [(true, None), (false, Some(Priority::Low)), (true, Some(Priority::Urgent))] {
+            let effect = Effect::of(to.then(|| shares.clone()), priority).unwrap();
+            assert_eq!((effect.shares().len(), effect.priority()), (usize::from(to), priority));
+        }
     }
 
     #[test]

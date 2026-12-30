@@ -19,7 +19,7 @@ use crate::limits;
 use crate::locale::Locale;
 use crate::proof_of_work::{ChallengeCrypto, ProofError, SolvedChallenge, verify};
 use crate::response::forbidden;
-use crate::routing::Given;
+use crate::routing::{Given, Ranked};
 use crate::timestamp::Timestamp;
 use crate::version::Version;
 
@@ -243,12 +243,19 @@ impl AdmittedRequest {
         decide(&State::Opened(Box::new(opened)), command, now)
     }
 
+    /// Fixe la priorité qu'une règle donne à la demande que celle-ci vient d'ouvrir (P2-T23), au nom du système.
+    pub fn rank(&self, opened: Conversation, to: Ranked, now: Timestamp) -> Result<Decided, DomainError> {
+        let Ranked { priority, rule } = to;
+        let cap = CanIngest::for_admitted_request(self);
+        decide(&State::Opened(Box::new(opened)), Command::SetPriorityBySystem { cap, priority, rule: Some(rule) }, now)
+    }
+
     /// Pose le classement du bot sur la demande que celle-ci vient d'ouvrir (P5-T15e), au nom du système : les décisions, dans
     /// l'ordre où les écrire. Le produit n'en est pas une : il se fixe à l'ouverture.
     pub fn file(&self, opened: Conversation, filed: &Filed, now: Timestamp) -> Result<Vec<Decided>, DomainError> {
         let cap = || CanIngest::for_admitted_request(self);
         let tags = filed.tags.iter().map(|tag| Command::TagByBot { cap: cap(), tag: *tag });
-        let priority = filed.priority.map(|priority| Command::SetPriorityByBot { cap: cap(), priority });
+        let priority = filed.priority.map(|priority| Command::SetPriorityBySystem { cap: cap(), priority, rule: None });
         let (mut state, mut done) = (State::Opened(Box::new(opened)), Vec::new());
         for command in tags.chain(priority) {
             match decide(&state, command, now) {

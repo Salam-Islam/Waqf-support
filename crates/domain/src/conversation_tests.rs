@@ -573,9 +573,11 @@ impl Spec {
             Spec::SystemSpam => Command::MarkSpamBySystem { cap: CanIngest::for_reception_job() },
             Spec::Receive => Command::ReceiveMessage { cap: CanIngest::for_reception_job() },
             Spec::Priority(n) => Command::SetPriority { cap: handler(1), priority: Priority::ALL[n % 4] },
-            Spec::PriorityByBot(n) => {
-                Command::SetPriorityByBot { cap: CanIngest::for_reception_job(), priority: Priority::ALL[n % 4] }
-            }
+            Spec::PriorityByBot(n) => Command::SetPriorityBySystem {
+                cap: CanIngest::for_reception_job(),
+                priority: Priority::ALL[n % 4],
+                rule: None,
+            },
             Spec::Language(n) => Command::SetLanguage { cap: handler(1), language: language(n) },
             Spec::LanguageFromEmail(n) => {
                 Command::SetLanguageFromEmail { cap: CanIngest::for_reception_job(), language: language(n) }
@@ -674,7 +676,7 @@ fn rank(command: &Command) -> usize {
         Command::Route { .. } => 25,
         Command::LinkBulletin { .. } => 26,
         Command::TagByBot { .. } => 27,
-        Command::SetPriorityByBot { .. } => 28,
+        Command::SetPriorityBySystem { .. } => 28,
         Command::Classify { .. } => 29,
     }
 }
@@ -940,7 +942,7 @@ fn ac_p1_t11_priority_changes_only_priority() {
     let set = |p| Command::SetPriority { cap: handler(1), priority: p };
     assert_eq!(decide_events(&state, set(Priority::Normal), t(1)), Err(DomainError::NoChange));
     let events = decide_events(&state, set(Priority::Urgent), t(1)).unwrap();
-    assert_eq!(events, vec![Event::PriorityChanged { to: Priority::Urgent }]);
+    assert_eq!(events, vec![Event::PriorityChanged { to: Priority::Urgent, rule: None }]);
     let next = apply(&state, &events).unwrap();
     let c = conversation(&next);
     assert_eq!((c.priority(), c.status(), c.assignee()), (Priority::Urgent, ConversationStatus::Open, None));
