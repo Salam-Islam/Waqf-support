@@ -1,0 +1,13 @@
+Attendre que tout soit prêt (la première fois, quelques minutes) :
+  kubectl -n {{ .Release.Namespace }} rollout status statefulset/{{ include "waqf.name" . }}
+
+Puis demander le lien du premier compte (valable 48 h, affiché une seule fois, à ne coller nulle part) :
+  kubectl -n {{ .Release.Namespace }} exec {{ include "waqf.name" . }}-0 -c app -- /usr/local/bin/app bootstrap-admin --email VOTRE-ADRESSE /etc/waqf/config.toml
+
+Adresse : https://{{ .Values.domain }}
+Boîte mail, mises à jour, sauvegardes : docs/KUBERNETES.md
+{{- if not (and .Values.networkPolicy.enabled .Values.networkPolicy.from) }}
+
+À RÉGLER : tout pod du cluster peut joindre l'application et se faire passer pour n'importe quel visiteur. N'admettre que l'entrée du
+cluster : `networkPolicy.from` (docs/KUBERNETES.md, « À régler sur toute entrée »).
+{{- end }}

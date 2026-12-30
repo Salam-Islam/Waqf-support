@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "waqf.name" . }}
+  labels: {{- include "waqf.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  # Un seul exemplaire : un conteneur annexe qui redémarre (aperçu d'une image piégée, sauvegarde) ne doit pas couper le site.
+  publishNotReadyAddresses: true
+  selector: {{- include "waqf.selector" . | nindent 4 }}
+  ports:
+    - { name: http, port: 80, targetPort: http }
