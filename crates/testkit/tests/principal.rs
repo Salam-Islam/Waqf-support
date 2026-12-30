@@ -310,6 +310,26 @@ fn ac_p2_t8b_replay_capability_only_in_erasure_job() -> TestResult {
     Ok(())
 }
 
+/// P2-T8b5 : la capacité de rendre anonymes les vieilles demandes n'est créée que par la tâche `anonymisation`.
+#[test]
+fn ac_p2_t8b_age_capability_only_in_its_job() -> TestResult {
+    let root = root();
+    let mut files = Vec::new();
+    rust_files(&root, &mut files)?;
+    let needle = format!("{}_aged_requests", "for"); // construit ici pour que ce fichier ne se détecte pas lui-même
+    let allowed = ["crates/domain/src/authz.rs", "crates/jobs/src/anonymise.rs", "crates/testkit/src/erasure.rs"];
+    let mut found = Vec::new();
+    for file in &files {
+        let relative = file.strip_prefix(&root)?;
+        if !is_test_code(relative) && fs::read_to_string(file)?.contains(&needle) {
+            found.push(relative.display().to_string());
+        }
+    }
+    found.sort();
+    assert_eq!(found, allowed);
+    Ok(())
+}
+
 /// Une interdiction du `clippy.toml` racine manque dans celui d'`app` : seulement celles des commandes d'export d'un
 /// contact (P2-T8b3) et d'import complet (P2-T13c).
 #[test]

@@ -1426,6 +1426,11 @@ setting-bot_list_settled_months = Delete an idea that was dealt with or set asid
 setting-bot_report_days = Delete a settled bot report after (days)
 setting-article_feedback_days = Delete feedback on a help page after (days)
 setting-mailbox_archive_months = Move old emails in the mailbox to its archive folder, without deleting them, after (months)
+setting-anonymise_months = Make a person's requests anonymous once everything has been over for (months)
+settings-anonymise-on = Make old requests anonymous
+settings-anonymise-help = Unticked, nothing changes. Ticked: when all of a person's requests have been resolved, closed or spam for this long, their name, address, messages and files are erased from the tool. The number, dates, language, status and classification (tags, topic, priority) stay, for the figures. A person who still has an open or recent request keeps their whole history, and so does one whose requests hold messages from someone else who is not done. To keep a request, leave it open.
+settings-anonymise-months = Delay (months)
+settings-anonymise-only = Only used when the box is ticked.
 setting-sla_low_first_hours = first reply, low priority
 setting-sla_low_resolution_hours = resolution, low priority
 setting-sla_normal_first_hours = first reply, normal priority
@@ -1438,6 +1443,7 @@ settings-warn-sent = A sent file loses its content; its name and size stay in th
 settings-warn-received = A received attachment loses its content; its name and size stay in the request. A longer period does not bring back what is already deleted.
 settings-not-counted = counted as it runs
 settings-warn-archive = An archived email is not deleted: it leaves the inbox for the archive folder of the same mailbox. An email the tool has not processed stays in the inbox. To undo this, move the emails back from your mail app.
+settings-warn-anonymise = A request made anonymous does not come back: its messages, its files and the person's contact sheet are erased from the tool. Emails in the mailbox are not touched, and backups keep this data until they expire. Unticking the box stops the rest, without bringing anything back.
 settings-warn-never-closed = Automatic closing is set to “never”: requests do not close, so their sent files will not be deleted.
 settings-pace = Closing starts within a minute, deletion within the hour, then in small batches. Setting “never” again stops the rest.
 help-search = Search
@@ -1693,6 +1699,7 @@ audit-v-bot_list_settled_months = settled idea kept (months)
 audit-v-bot_report_days = bot report kept (days)
 audit-v-article_feedback_days = help page feedback kept (days)
 audit-v-mailbox_archive_months = old mailbox emails archived after (months)
+audit-v-anonymise_months = old requests made anonymous after (months)
 audit-v-sla_soon_hours = “Due soon” before the deadline (hours)
 audit-v-article_review_days = article review (days)
 audit-v-answer_review_days = review of saved replies used by the bot (days)
@@ -1789,6 +1796,7 @@ audit-a-bulletin-resolved = Bulletin closed
 audit-a-bulletin-replied = Group reply sent
 audit-a-contact-erasure-followup = Follow-up of a contact erasure
 audit-a-contact-erasure-replayed = Erasure replayed after a restore
+audit-a-contact-anonymised = Contact made anonymous: their requests had long been over
 audit-a-contact-exported = Contact data exported
 audit-a-contact-merged = Contact records merged
 audit-a-data-export-requested = Copy of all data requested
@@ -2015,6 +2023,10 @@ privacy-kept-link = { $v } days after the last exchange.
 privacy-kept-list-email = { $v ->
     [one] { $v } month after it was sent.
    *[other] { $v } months after it was sent.
+}
+privacy-kept-request = { $v ->
+    [one] { $v } month after your last request is over, or sooner if you ask us to erase them. They then become anonymous: only their number, dates, language, status and classification stay.
+   *[other] { $v } months after your last request is over, or sooner if you ask us to erase them. They then become anonymous: only their number, dates, language, status and classification stay.
 }
 privacy-kept-list = { $v ->
     [one] { $v } month after we dealt with it or set it aside. Until then it stays, unless you ask us to erase it.

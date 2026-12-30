@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 const EVERYDAY: [u32; 10] = [168, 10, 24, 72, 24, 72, 24, 72, 24, 72];
-const LASTING: [u32; 9] = [0, 90, 365, 90, 24, 36, 366, 180, 24];
+const LASTING: [u32; 10] = [0, 90, 365, 90, 24, 36, 366, 180, 24, 0];
 
 /// Une installation jamais réglée.
 fn plain() -> R<SettingsCopy> {
@@ -59,7 +59,7 @@ fn full() -> R<SettingsCopy> {
         reminders: Reminders::from_values([2, 0, 40, 20, 48])?,
         pauses: Pauses::from_values([12, 0, 2, 3, 0])?,
         bot_review: ReviewEvery::from_days(0)?,
-        lasting: Lasting::from_values([400, 0, 400, 100, 12, 24, 100, 90, 36])?,
+        lasting: Lasting::from_values([400, 0, 400, 100, 12, 24, 100, 90, 36, 48])?,
         sessions: SessionRule::from_values([8, 2])?,
     })
 }

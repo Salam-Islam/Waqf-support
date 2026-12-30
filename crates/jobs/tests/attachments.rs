@@ -221,7 +221,7 @@ async fn ac_p2_t40_received_files_follow_the_setting() -> TestResult {
         sqlx::query("UPDATE service_settings SET received_file_days = $1").bind(days).execute(&mut *tx).await?;
         Ok(tx.commit().await?)
     };
-    let kept = |days| -> Result<_, Error> { Ok(Lasting::from_values([0, 0, 0, days, 1, 1, 30, 30, 0])?.kept()) };
+    let kept = |days| -> Result<_, Error> { Ok(Lasting::from_values([0, 0, 0, days, 1, 1, 30, 30, 0, 0])?.kept()) };
     let due = async |f: &Fixture, days, after| -> Result<i64, Error> {
         let [files, ..] = store::retention::due_kept(&f.pool, kept(days)?, now()?.checked_add(after)?).await?;
         Ok(files)

@@ -119,6 +119,13 @@ pub const RETENTION_MAX_DAYS: u32 = 3_650;
 /// Les autres durées réglables (P2-T40b) : planchers en jours, plafond en mois pour ce que gardent les listes du bot.
 pub const KEPT_MIN_DAYS: u32 = 30;
 pub const KEPT_MAX_MONTHS: u32 = 120;
+/// Anonymisation des vieilles demandes (P2-T8b5) : durée la plus courte qu'on puisse choisir (rien ne revient), et celle que
+/// l'écran propose quand on coche l'option.
+pub const ANONYMISE_MIN_MONTHS: u32 = 6;
+pub const ANONYMISE_USUAL_MONTHS: u32 = 24;
+/// Anonymisation : personnes par passage. Peu, car chacune met plusieurs fichiers dans la file des contenus à supprimer, où ceux
+/// d'un effacement demandé prennent leur tour. Pauses : celles de la rétention.
+pub const ANONYMISE_BATCH_MAX: u16 = 20;
 /// Rétention : bruts, et autant de fichiers envoyés, marqués par passage. Deux fois ce nombre reste sous `ERASURE_BATCH_MAX`,
 /// au même rythme : la file des contenus à supprimer se vide à chaque passage, et le fichier d'un contact effacé, qui
 /// prend son tour, attend au plus un passage de plus (sauf fichiers qui résistent, repris à chaque passage).

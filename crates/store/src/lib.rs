@@ -5,6 +5,7 @@ pub mod access_reset;
 pub mod ack;
 pub mod agents;
 pub mod ai_runs;
+pub mod anonymise;
 pub mod antivirus;
 pub mod article_feedback;
 pub mod article_images;

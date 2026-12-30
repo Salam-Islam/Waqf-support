@@ -183,7 +183,7 @@ pub async fn preview(
 }
 
 /// Les fiches rangées dans celle-ci.
-async fn merged_into(conn: &mut PgConnection, contact: ContactId) -> Result<Vec<ContactId>, RepoError> {
+pub(crate) async fn merged_into(conn: &mut PgConnection, contact: ContactId) -> Result<Vec<ContactId>, RepoError> {
     let ids = sqlx::query_scalar("SELECT id::text FROM contacts WHERE merged_into = $1::uuid ORDER BY id")
         .bind(contact.to_string())
         .fetch_all(conn)
@@ -214,6 +214,8 @@ pub async fn erase(
             (AuditActor::Agent(agent), "contact.erased")
         }
         Eraser::Replay => (AuditActor::System, "contact.erasure.replayed"),
+        // L'âge seul ne décide pas d'un effacement complet : `store::anonymise` relit la règle.
+        Eraser::Age => return Err(ErasureError::Reauth),
     };
     lock_contact(&mut tx, contact).await?;
     // La file avant les liens : un email validé entre les deux lectures a déjà sa fiche, lue juste après.
@@ -311,7 +313,7 @@ pub async fn postpone(pool: &PgPool, contact: ContactId, now: Timestamp) -> Resu
 /// traité après l'effacement il la ferait revenir. Une boîte désactivée n'est pas traitée et un email en échec définitif
 /// a son issue : ni l'un ni l'autre ne bloque pour toujours. Le rejeu de la liste ne pose pas la question : le
 /// traitement l'attend. `erase_contact` refuse en plus, pour tous, sur les boîtes des demandes du contact.
-async fn mail_waiting(tx: &mut PgConnection) -> Result<bool, ErasureError> {
+pub(crate) async fn mail_waiting(tx: &mut PgConnection) -> Result<bool, ErasureError> {
     let waiting = "SELECT EXISTS (SELECT 1 FROM inbound_queue q JOIN mailboxes b ON b.id = q.mailbox_id WHERE b.enabled
                      AND NOT EXISTS (SELECT 1 FROM inbound_outcomes o WHERE o.inbound_id = q.inbound_id))";
     Ok(sqlx::query_scalar(waiting).fetch_one(tx).await?)
@@ -349,7 +351,7 @@ async fn others(
 }
 
 /// Verrouille une fiche dans l'ordre de `erase_contact` : ses demandes, puis elle.
-async fn lock_contact(tx: &mut PgConnection, contact: ContactId) -> Result<(), ErasureError> {
+pub(crate) async fn lock_contact(tx: &mut PgConnection, contact: ContactId) -> Result<(), ErasureError> {
     for lock in [
         "SELECT 1 FROM conversations WHERE contact_id = $1::uuid ORDER BY id FOR UPDATE",
         "SELECT 1 FROM contacts WHERE id = $1::uuid FOR UPDATE",
@@ -360,7 +362,7 @@ async fn lock_contact(tx: &mut PgConnection, contact: ContactId) -> Result<(), E
 }
 
 /// Une fiche et sa ligne d'audit ; faux si elle était déjà effacée.
-async fn erase_one(
+pub(crate) async fn erase_one(
     tx: &mut PgConnection,
     (actor, action): (AuditActor, &'static str),
     id: ContactId,
@@ -419,11 +421,11 @@ async fn erase_one(
     Ok(true)
 }
 
-fn contact_ids(ids: Vec<String>) -> Result<Vec<ContactId>, RepoError> {
+pub(crate) fn contact_ids(ids: Vec<String>) -> Result<Vec<ContactId>, RepoError> {
     ids.iter().map(|id| ContactId::parse(id).map_err(|_| RepoError::Corrupt)).collect()
 }
 
-fn texts(ids: &[ContactId]) -> Vec<String> {
+pub(crate) fn texts(ids: &[ContactId]) -> Vec<String> {
     ids.iter().map(ContactId::to_string).collect()
 }
 

@@ -291,6 +291,12 @@ async fn ac_p2_t34_policy_states_the_periods_in_force() -> R {
     {
         assert!(html.contains(shown), "{shown} : {html}");
     }
+    // P2-T8b5 : cochée, l'anonymisation donne un terme aux demandes.
+    sqlx::query("UPDATE service_settings SET anonymise_months = 24").execute(&pool).await?;
+    let html = get(&app, "/privacy/fr", "").await?.2;
+    assert!(html.contains("24 mois après la fin de votre dernière demande"), "{html}");
+    assert_eq!(html.matches(nothing).count(), 2, "copie, fichiers envoyés : {html}");
+    sqlx::query("UPDATE service_settings SET anonymise_months = 0").execute(&pool).await?;
     sqlx::query("UPDATE service_settings SET received_file_days = 0").execute(&pool).await?;
     assert_eq!(get(&app, "/privacy/fr", "").await?.2.matches(nothing).count(), 4, "pièces gardées");
     sqlx::query("UPDATE service_settings SET received_file_days = 90").execute(&pool).await?;

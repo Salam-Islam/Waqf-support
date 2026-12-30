@@ -123,6 +123,12 @@ pub fn replay_capability() -> domain::authz::CanErasePerson {
     domain::authz::CanErasePerson::for_erasure_replay()
 }
 
+/// La capacité de la tâche `anonymisation` (P2-T8b5), pour les tests de `store`.
+#[must_use]
+pub fn age_capability() -> domain::authz::CanErasePerson {
+    domain::authz::CanErasePerson::for_aged_requests()
+}
+
 /// Jeton de la session complète de l'administrateur, et jeton de sa ré-authentification pour l'effacement.
 pub const ADMIN_SESSION: [u8; 32] = [0xa1; 32];
 pub const ERASE_TOKEN: [u8; 32] = [0xe1; 32];

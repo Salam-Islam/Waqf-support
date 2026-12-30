@@ -352,11 +352,13 @@ pub struct CanManageTeam {
 }
 
 /// Qui efface un contact : un agent qui a D3 (données d'une personne), ou le rejeu de la liste des effacements après
-/// une restauration (tâche `effacement`, sans agent derrière : l'auteur est `Actor::System`).
+/// une restauration (tâche `effacement`, sans agent derrière : l'auteur est `Actor::System`), ou l'option du propriétaire qui
+/// rend anonymes les demandes anciennes (tâche `anonymisation`, P2-T8b5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Eraser {
     Agent(AgentId),
     Replay,
+    Age,
 }
 
 /// D3 : effacer un contact (SPEC F-CONTACT-4). Geste irréversible : la route exige en plus une ré-authentification
@@ -375,6 +377,14 @@ impl CanErasePerson {
     pub fn for_erasure_replay() -> Self {
         Self { by: Eraser::Replay, _p: Private }
     }
+
+    /// Réservé à la tâche `anonymisation` (`jobs::anonymise`), avec les mêmes gardes (`ac_p2_t8b_age_capability_only_in_its_job`).
+    /// Le propriétaire a coché l'option avec sa clé ; la base relit la règle pour chaque personne.
+    #[must_use]
+    pub fn for_aged_requests() -> Self {
+        Self { by: Eraser::Age, _p: Private }
+    }
+
     #[must_use]
     pub fn by(&self) -> Eraser {
         self.by

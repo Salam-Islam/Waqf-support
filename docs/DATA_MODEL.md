@@ -421,6 +421,7 @@ CREATE TABLE inbound_purges (
 -- Effacement d'un contact (P2-T8b). État : Existe (migration 0091).
 -- Registre des contacts effacés, identifiants seulement ; `listed_at` : copié dans la liste hors base `<blob_dir>/erasures.list`
 -- (tâche `effacement`), rejouée après toute restauration. app_rw : SELECT, INSERT, UPDATE (listed_at).
+-- Rempli aussitôt, sans y être copié, pour une personne rendue anonyme par la règle des vieilles demandes (P2-T8b5).
 CREATE TABLE contact_erasures (
   contact_id  uuid PRIMARY KEY REFERENCES contacts(id),
   erased_at   timestamptz NOT NULL,
@@ -791,6 +792,7 @@ CREATE TABLE service_settings (
   bot_report_days         integer NOT NULL DEFAULT 366,  -- signalement traité du bot, 30 à 3 650
   article_feedback_days   integer NOT NULL DEFAULT 180,  -- avis sur un article, 30 à 3 650
   mailbox_archive_months  integer NOT NULL DEFAULT 24,   -- emails de la boîte rangés aux archives (0185, P2-T16) ; 0 : jamais ; sinon 3 à 120
+  anonymise_months        integer NOT NULL DEFAULT 0,    -- vieilles demandes rendues anonymes (0190, P2-T8b5) ; 0 : jamais, au départ ; sinon 6 à 120
   bot_review_days    integer,                        -- 0 : jamais ; sinon 7 à 366 (migration 0160) ; NULL : 30
   -- Rappels et seuils (migration 0165, P2-T40a), avec leur propre version. Toujours une valeur.
   reminders_version     bigint NOT NULL DEFAULT 0,
@@ -1333,7 +1335,7 @@ de la **même version** (`schema_version`) et vide (hors `audit_anchors` et les 
 - déclencheurs et clés étrangères suspendus, chaque ligne posée par la requête `insert` de sa table et relue à l'identique (colonnes calculées à part), compteurs recalés, puis clés étrangères revérifiées par PostgreSQL sur toutes les lignes et déclencheurs remis ;
 - `outbox` : tout ce qui attendait est annulé (`cancelled_at` ; réponses et accusés aussi `held_at`, message `held`). Un envoi en cours (bail) finit en « résultat inconnu »,
   jamais renvoyé, comme après une panne ;
-- `mailboxes.send_mode` passe à `parallel` ; `contact_erasures.listed_at` et `erased_raws.listed_at` sont vidés : la tâche `effacement` réécrit la liste hors base du nouveau serveur ;
+- `mailboxes.send_mode` passe à `parallel` ; `contact_erasures.listed_at` et `erased_raws.listed_at` sont vidés : la tâche `effacement` réécrit la liste hors base du nouveau serveur, personnes rendues anonymes comprises (P2-T8b5) ;
 - les contenus sont rangés après contrôle de leur empreinte ; l'audit `data.imported` (nombres seulement) est validé juste avant la transaction.
 Un refus ne laisse rien en base (des contenus peuvent rester rangés, réécrits à l'identique au nouvel essai). Le manifeste montre un dossier **abîmé**, pas un dossier **falsifié** : il
 n'est pas signé. **Nouvelle table** : écrire aussi sa requête `insert` ; nouveau compteur : l'ajouter à `COUNTERS` (des tests le rappellent).
@@ -1359,6 +1361,10 @@ demande neuve ; un nouvel email de la même adresse ouvre un nouveau contact. La
 copie l'identifiant dans la liste hors base, rejoue cette liste après une restauration (audit `contact.erasure.replayed`) et supprime les fichiers.
 INV-7 est vérifié sur toute la base et le stockage (`testkit::erasure::personal_data_left`, tests `ac_p2_t8b_inv7_no_personal_data_left` et
 `ac_p2_t8b_erasure_raw_blobs`). Écran : `/c/{numéro}/erase` (P2-T8b2).
+
+**Existe (P2-T8b5, migration 0190)** : la fonction SQL `aged_contact(contact, avant)` dit si tout est fini pour une personne depuis cette date : elle a une demande, et toutes les siennes, celles où
+elle ou une fiche rangée dans la sienne a écrit, celles de la même adresse sur une autre fiche et celles de toute autre personne qui a écrit dans les siennes sont résolues, fermées ou indésirables depuis plus longtemps, sans message depuis ; aucun envoi en attente,
+aucun brouillon récent, aucune réponse groupée à venir, aucun email d'elle refusé depuis, aucune idée d'elle encore gardée dans une liste du bot. Dans le doute, faux. Jamais vrai à moins de six mois. `store::anonymise` relit le réglage et la règle sous verrou, puis efface la personne et les fiches rangées dans la sienne par `erase_contact` avec l'audit `contact.anonymised` (acteur système).
 
 Limites connues du lot 1 : les copies des emails restées dans la boîte IMAP du fournisseur, réception ou dossier d'archives, ne sont pas supprimées (P2-T16 les range, sans rien effacer) ; les contenus des pièces
 jointes sont rangés juste après l'enregistrement du message (`jobs::processing`, après `commit_inbound`) : un effacement qui passe entre les deux
