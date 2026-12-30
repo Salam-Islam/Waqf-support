@@ -507,3 +507,29 @@ async fn ac_p1_t9c_brief_login_trouble_is_not_a_refused_password() -> R<()> {
     }
     Ok(())
 }
+
+/// P2-T38b : l'essai va jusqu'au mot de passe, jamais plus loin ; chaque panne garde son sens.
+#[tokio::test]
+async fn ac_p2_t38_send_try_out_stops_at_the_password() -> R<()> {
+    let pki = pki("essai")?;
+    for (name, auth_reply, want) in [
+        ("accepte", None, Ok(())),
+        ("refuse", Some("535 5.7.8 bad credentials"), Err(SendFailure::Auth { code: Some(535) })),
+    ] {
+        let script = Script { starttls: Some(pki.acceptor.clone()), auth_reply, ..Script::default() };
+        let (addr, seen, _) = serve(script, None).await?;
+        assert_eq!(tls_sender(addr, "localhost", false, &pki, true)?.try_out().await, want, "{name}");
+        let sent = commands(&seen);
+        assert!(sent.iter().any(|(c, secure)| c.starts_with("AUTH") && *secure), "{name} : {sent:?}");
+        assert!(!sent.iter().any(|(c, _)| c.starts_with("MAIL") || c.starts_with("DATA")), "{name} : {sent:?}");
+    }
+    // Sans chiffrement offert, l'identifiant ne part pas.
+    let (addr, seen, _) = serve(Script::default(), None).await?;
+    assert_eq!(tls_sender(addr, "localhost", false, &pki, true)?.try_out().await, Err(SendFailure::Tls));
+    assert!(!commands(&seen).iter().any(|(c, _)| c.starts_with("AUTH")));
+    // Serveur muet : borné.
+    let (sender, _, _) = plain(Script { stall_on: Some("EHLO"), ..Script::default() }).await?;
+    let sender = sender.with_session_timeout(Duration::from_millis(400));
+    assert_eq!(sender.try_out().await, Err(SendFailure::Network));
+    Ok(())
+}

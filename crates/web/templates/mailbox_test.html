@@ -1,0 +1,16 @@
+{#- Résultat de « Tester » une boîte (P2-T38b), posé dans une zone `role="status"`. #}
+<ul>
+{%- for s in said %}
+<li>{% if s.ok %}{{ tr.msg("mailbox-test-good") }}{% else %}<strong>{{ tr.msg("mailbox-test-bad") }}</strong>{% endif %} {% if let Some(name) = s.name %}{{ tr.with(s.key, name.as_str()) }}{% else %}{{ tr.msg(s.key) }}{% endif %}</li>
+{%- endfor %}
+</ul>
+{%- if !folders.is_empty() %}
+<p class="hint">{{ tr.msg("mailbox-test-folders") }} {% for f in folders %}<bdi dir="ltr">{{ f.name }}</bdi>{% if !loop.last %} · {% endif %}{% endfor %}</p>
+{%- if offered %}
+<datalist id="dossiers">
+{%- for f in folders %}
+<option value="{{ f.name }}"></option>
+{%- endfor %}
+</datalist>
+{%- endif %}
+{%- endif %}

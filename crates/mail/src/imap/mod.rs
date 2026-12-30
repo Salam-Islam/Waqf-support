@@ -63,6 +63,20 @@ pub struct ImapIdleSource {
     archive: Option<String>,
 }
 
+/// Un dossier que le serveur liste, et ce qu'il en dit (SPECIAL-USE, RFC 6154).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Folder {
+    /// Son nom exact, celui des réglages de la boîte.
+    pub name: String,
+    pub role: Option<FolderRole>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderRole {
+    Junk,
+    Sent,
+}
+
 struct Waiting {
     folder: MailFolder,
     validity: UidValidity,
@@ -134,6 +148,27 @@ impl ImapIdleSource {
     #[must_use]
     pub fn with_idle_wait(self, idle_wait: Duration) -> Self {
         Self { idle_wait, ..self }
+    }
+
+    /// Essai de la boîte (P2-T38b) : connexion, mot de passe, `INBOX` en lecture seule, puis ses dossiers. Rien n'est lu ni
+    /// marqué. Un dossier qui ne s'ouvre pas (simple nœud) n'y est pas.
+    pub async fn try_out(&mut self) -> Result<Vec<Folder>, SourceError> {
+        let mut session = self.session().await?;
+        session.get_mut().reset();
+        bounded(session.examine("INBOX")).await?;
+        let names = Self::folders(&mut session).await?;
+        let role = |name: &Name| {
+            name.attributes().iter().find_map(|attribute| match attribute {
+                NameAttribute::Junk => Some(FolderRole::Junk),
+                NameAttribute::Sent => Some(FolderRole::Sent),
+                _ => None,
+            })
+        };
+        let opens = |name: &&Name| !name.attributes().contains(&NameAttribute::NoSelect);
+        let folders = names.iter().filter(opens).map(|name| Folder { name: name.name().to_owned(), role: role(name) });
+        let folders = folders.collect();
+        self.session = Some(session);
+        Ok(folders)
     }
 
     fn folder_name(&self, folder: MailFolder) -> Result<&str, SourceError> {

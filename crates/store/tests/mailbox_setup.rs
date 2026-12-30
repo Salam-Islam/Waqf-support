@@ -6,7 +6,7 @@ use domain::mailbox_setup::{MailboxSettings, Typed};
 use domain::{AgentId, EmailAddress, Role, Timestamp};
 use sqlx::{PgConnection, PgPool};
 use store::bot_rules::RulesError;
-use store::mailbox_setup::{self, Mailbox, SetupError};
+use store::mailbox_setup::{self, Activity, Mailbox, SetupError};
 use store::service_settings::{Saved, SettingsReauth};
 use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
 
@@ -371,5 +371,38 @@ async fn ac_p2_t38_mailbox_in_use_and_limit() -> R {
     assert_eq!(change(&pool, id, &off, 2).await??, Saved::Changed);
     assert_eq!(change(&pool, extra, &on, 1).await??, Saved::Changed);
     assert_eq!(store::mailboxes::enabled(&pool).await?.len(), 50);
+    Ok(())
+}
+
+/// P2-T38b : dernier email reçu et dernière réponse partie, boîte par boîte ; ni un accusé, ni une réponse encore en file.
+#[tokio::test]
+async fn ac_p2_t38_last_received_and_sent_per_mailbox() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    accounts(&pool).await?;
+    let one = add(&pool, "a@example.org", &typed("example.org", "mailbox-a")).await??;
+    let two = add(&pool, "b@example.org", &typed("example.org", "mailbox-b")).await??;
+    let none = Activity { received: None, sent: None };
+    assert_eq!(mailbox_setup::activity(&pool).await?, [(one, none), (two, none)]);
+    sqlx::raw_sql(
+        "INSERT INTO inbound_emails (mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes, received_at)
+         SELECT id, 'inbox', 1, n, 'stored', sha256(n::text::bytea), 1, to_timestamp(n) FROM mailboxes, generate_series(10, 11) n
+         WHERE address = 'a@example.org';
+         WITH who AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id),
+         asked AS (INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since)
+                   SELECT who.id, b.id, 'email', 'Test', 'open', now() FROM who, mailboxes b WHERE b.address = 'b@example.org' RETURNING id),
+         said AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+                  SELECT asked.id, 'public_reply', '00000000-0000-0000-0000-0000000000a1', 'Salam', 'sent' FROM asked, generate_series(1, 3)
+                  RETURNING id, conversation_id),
+         line AS (SELECT *, row_number() OVER () AS n FROM said)
+         INSERT INTO outbox (kind, idempotency_key, payload, message_id, sent_at)
+         SELECT (CASE n WHEN 3 THEN 'sent_copy' ELSE 'send_email' END)::outbox_kind, CASE n WHEN 3 THEN 'sent_copy:' ELSE 'send_email:' END || id,
+                jsonb_build_object('message_id', id, 'conversation_id', conversation_id), id,
+                CASE n WHEN 1 THEN to_timestamp(20) WHEN 3 THEN to_timestamp(30) END FROM line",
+    )
+    .execute(&pool)
+    .await?;
+    let at = |secs: i64| Timestamp::from_unix_micros(secs * 1_000_000).ok();
+    let want = [(one, Activity { received: at(11), sent: None }), (two, Activity { received: None, sent: at(20) })];
+    assert_eq!(mailbox_setup::activity(&pool).await?, want);
     Ok(())
 }

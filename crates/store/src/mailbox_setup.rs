@@ -128,6 +128,37 @@ pub async fn list(db: impl PgExecutor<'_>, only: Option<MailboxId>) -> Result<Ve
     rows.into_iter().map(Mailbox::try_from).collect()
 }
 
+/// Dernier email reçu et dernière réponse partie d'une boîte, s'il y en a.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Activity {
+    pub received: Option<Timestamp>,
+    pub sent: Option<Timestamp>,
+}
+
+/// L'activité des boîtes de `list`, par numéro (P2-T38b).
+pub async fn activity(db: impl PgExecutor<'_>) -> Result<Vec<(MailboxId, Activity)>, BotStoreError> {
+    let rows: Vec<(String, Option<i64>, Option<i64>)> = sqlx::query_as(
+        "SELECT b.id::text, (extract(epoch FROM i.at) * 1000000)::bigint, (extract(epoch FROM o.at) * 1000000)::bigint
+         FROM mailboxes b
+         LEFT JOIN (SELECT mailbox_id, max(received_at) AS at FROM inbound_emails GROUP BY mailbox_id) i ON i.mailbox_id = b.id
+         LEFT JOIN (SELECT c.mailbox_id, max(o.sent_at) AS at
+                    FROM outbox o JOIN messages m ON m.id = o.message_id JOIN conversations c ON c.id = m.conversation_id
+                    WHERE o.kind = 'send_email' AND o.sent_at IS NOT NULL GROUP BY c.mailbox_id) o ON o.mailbox_id = b.id
+         ORDER BY b.address LIMIT $1",
+    )
+    .bind(i64::try_from(limits::MAILBOX_LIST_MAX).unwrap_or(i64::MAX))
+    .fetch_all(db)
+    .await?;
+    let at =
+        |micros: Option<i64>| micros.map(Timestamp::from_unix_micros).transpose().map_err(|_| BotStoreError::Corrupt);
+    rows.into_iter()
+        .map(|(id, received, sent)| {
+            let id = MailboxId::parse(&id).map_err(|_| BotStoreError::Corrupt)?;
+            Ok((id, Activity { received: at(received)?, sent: at(sent)? }))
+        })
+        .collect()
+}
+
 /// Ce qui ferait refuser ces réglages, à dire avant de demander la clé ; `id` : la boîte changée. L'enregistrement refait
 /// ces contrôles sous verrou.
 pub async fn check(

@@ -7338,6 +7338,18 @@ test("ac_p2_t38_mailboxes_e2e", async ({ browser }, info) => {
   await expect(page.getByText("mailbox-secret.sh mailbox-nouvelle")).toBeVisible();
   await page.screenshot({ path: info.outputPath("p2-t38c-enregistree.png"), fullPage: true });
   expect(sql("SELECT enabled, setup_version FROM mailboxes WHERE address = 'nouvelle@example.org'")).toBe("f|1");
+  // P2-T38b : « Tester » au clavier ; sans mot de passe sur le serveur, chaque côté le dit et rien n'est joint.
+  await page.getByRole("button", { name: "Tester" }).press("Enter");
+  const tried = page.getByRole("status").filter({ hasText: "À corriger." });
+  await expect(tried.getByRole("listitem")).toHaveCount(2);
+  await expect(tried).toContainText("Réception : mot de passe absent du serveur");
+  await expect(page.getByRole("button", { name: "Tester" })).toBeFocused();
+  await page.screenshot({ path: info.outputPath("p2-t38b-essai.png"), fullPage: true });
+  await page.getByRole("link", { name: "Modifier" }).click();
+  await page.locator("main summary").click();
+  await page.getByRole("button", { name: "Lire les dossiers" }).press("Enter");
+  await expect(page.locator("#dossiers-lus")).toContainText("Envoi : mot de passe absent du serveur");
+  await page.screenshot({ path: info.outputPath("p2-t38b-dossiers.png"), fullPage: true });
   sql("DELETE FROM mailboxes WHERE address = 'nouvelle@example.org'");
   expect(problems.filter((text) => !/422 \(Unprocessable/.test(text))).toEqual([]);
 });
