@@ -2,9 +2,8 @@
 
 use domain::authz::{CanChangeSensitiveSettings, can_change_sensitive_settings};
 use domain::first_setup::Step::{Form, Languages, Name};
-use domain::routing::Routing;
 use domain::{AgentId, Role};
-use store::first_setup::{Gesture, Stored, apply, read};
+use store::first_setup::{Gesture, Stored, apply, is_ended, read};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -22,8 +21,7 @@ async fn ac_p2_t42_gestures_kept_by_the_database() -> R {
         ended: false,
         named: false,
         languages: false,
-        protections: false,
-        routing: Routing::On,
+        profile: false,
         mailbox: None,
         received: false,
     };
@@ -39,6 +37,7 @@ async fn ac_p2_t42_gestures_kept_by_the_database() -> R {
         (Gesture::Resume(Form), vec![Name], false),
     ] {
         apply(&pool, &cap, gesture).await?;
+        assert_eq!(is_ended(&pool).await?, ended, "{gesture:?}");
         assert_eq!(read(&pool).await?, Stored { passed, ended, ..start.clone() }, "{gesture:?}");
     }
     assert!(sqlx::query("UPDATE service_settings SET setup_passed = '{autre}'").execute(&pool).await.is_err());
@@ -51,15 +50,15 @@ async fn ac_p2_t42_gestures_kept_by_the_database() -> R {
 #[tokio::test]
 async fn ac_p2_t42_settings_read_for_each_step() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
-    sqlx::query("UPDATE service_settings SET tool_version = 1, routing_on = false").execute(&pool).await?;
+    sqlx::query("UPDATE service_settings SET tool_version = 1").execute(&pool).await?;
     let now = read(&pool).await?;
-    assert_eq!((now.named, now.languages, now.protections, now.routing), (true, false, false, Routing::Off));
+    assert_eq!((now.named, now.languages, now.profile), (true, false, false));
     sqlx::query("UPDATE service_settings SET tool_version = 0, languages_version = 1").execute(&pool).await?;
     let now = read(&pool).await?;
-    assert_eq!((now.named, now.languages, now.protections), (false, true, false));
-    sqlx::query("UPDATE service_settings SET languages_version = 0, bot_version = 1").execute(&pool).await?;
+    assert_eq!((now.named, now.languages, now.profile), (false, true, false));
+    sqlx::query("UPDATE service_settings SET languages_version = 0, setup_profile = true").execute(&pool).await?;
     let now = read(&pool).await?;
-    assert_eq!((now.named, now.languages, now.protections), (false, false, true));
+    assert_eq!((now.named, now.languages, now.profile), (false, false, true));
     // Deux boîtes, dont une hors service qui a reçu : seule celle en service compte.
     sqlx::query(
         "WITH b AS (INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, enabled)

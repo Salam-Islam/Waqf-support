@@ -786,6 +786,7 @@ CREATE TABLE service_settings (
   -- propriétaire (name, profile, languages, mailbox, form), et guide fermé (d'office si l'outil avait déjà des demandes).
   setup_passed       text[] NOT NULL DEFAULT '{}',
   setup_ended        boolean NOT NULL DEFAULT false,
+  setup_profile      boolean NOT NULL DEFAULT false,  -- un profil a été appliqué (`store::profile`)
   -- Durées de « Mettre en pause », en heures (migration 0168, P2-T40a), avec leur propre version. Toujours une valeur.
   pauses_version     bigint NOT NULL DEFAULT 0,
   pause_usual_hours  integer NOT NULL DEFAULT 24,    -- touche z, 1 à 2 160

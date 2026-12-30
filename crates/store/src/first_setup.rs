@@ -3,21 +3,19 @@
 
 use domain::authz::CanChangeSensitiveSettings;
 use domain::first_setup::Step;
-use domain::routing::Routing;
-use sqlx::PgExecutor;
+use sqlx::{PgConnection, PgExecutor};
 
 use crate::conversation::RepoError;
 
-/// Ce que dit la base ; le formulaire allumé et les règles du serveur se lisent ailleurs.
+/// Ce que dit la base ; le formulaire allumé se lit ailleurs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stored {
     pub passed: Vec<Step>,
     pub ended: bool,
-    /// Un nom, des langues ou des protections du bot ont été enregistrés.
+    /// Un nom, des langues ont été enregistrés ; un profil a été appliqué.
     pub named: bool,
     pub languages: bool,
-    pub protections: bool,
-    pub routing: Routing,
+    pub profile: bool,
     /// La première boîte en service, dans l'ordre alphabétique.
     pub mailbox: Option<String>,
     /// Une boîte en service a déjà apporté une demande.
@@ -30,8 +28,7 @@ struct Row {
     setup_ended: bool,
     named: bool,
     languages: bool,
-    protections: bool,
-    routing_on: bool,
+    profile: bool,
     mailbox: Option<String>,
     received: bool,
 }
@@ -39,7 +36,7 @@ struct Row {
 pub async fn read(db: impl PgExecutor<'_>) -> Result<Stored, RepoError> {
     let row: Row = sqlx::query_as(
         "SELECT setup_passed, setup_ended, tool_version > 0 AS named, languages_version > 0 AS languages,
-                bot_version > 0 AS protections, routing_on,
+                setup_profile AS profile,
                 (SELECT address::text FROM mailboxes WHERE enabled ORDER BY address LIMIT 1) AS mailbox,
                 EXISTS (SELECT 1 FROM conversations c JOIN mailboxes b ON b.id = c.mailbox_id
                         WHERE b.enabled AND c.channel = 'email') AS received
@@ -53,11 +50,21 @@ pub async fn read(db: impl PgExecutor<'_>) -> Result<Stored, RepoError> {
         ended: row.setup_ended,
         named: row.named,
         languages: row.languages,
-        protections: row.protections,
-        routing: if row.routing_on { Routing::On } else { Routing::Off },
+        profile: row.profile,
         mailbox: row.mailbox,
         received: row.received,
     })
+}
+
+/// Guide fermé : la navigation n'a rien d'autre à lire.
+pub async fn is_ended(db: impl PgExecutor<'_>) -> Result<bool, RepoError> {
+    Ok(sqlx::query_scalar("SELECT setup_ended FROM service_settings").fetch_one(db).await?)
+}
+
+/// Un profil vient d'être appliqué, même s'il n'avait rien à changer.
+pub(crate) async fn profile_chosen(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE service_settings SET setup_profile = true WHERE NOT setup_profile").execute(conn).await?;
+    Ok(())
 }
 
 /// Un geste du guide ; le refaire ne change rien.

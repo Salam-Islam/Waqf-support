@@ -408,12 +408,11 @@ impl Nav {
             let agent = store::agents::name_and_availability(&mut conn, principal.agent()).await?;
             Ok::<_, RepoError>((counts, agent))
         };
-        let illegible = |error| {
+        let (counts, agent) = read.await.map_err(|error| {
             tracing::error!(%error, "navigation illisible");
             StatusCode::INTERNAL_SERVER_ERROR
-        };
-        let (counts, agent) = read.await.map_err(illegible)?;
-        let setup = first_setup::left(state, principal).await.map_err(illegible)?;
+        })?;
+        let setup = first_setup::left(state, principal).await;
         Ok(Self { here, ..Self::of(principal, &counts, agent, None, setup) })
     }
 }
@@ -556,7 +555,7 @@ pub(crate) async fn load_screen(
             None
         };
         drop(conn);
-        let setup = first_setup::left(state, principal).await?;
+        let setup = first_setup::left(state, principal).await;
         Ok::<_, RepoError>(Some((page, counts, agent, catalogue, tag_id.is_some(), assignee, named, agents, setup)))
     };
     let Some((page, counts, agent, catalogue, tag_known, assignee, assignee_name, agents, setup)) =

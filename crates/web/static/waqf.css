@@ -333,6 +333,8 @@ bdi { overflow-wrap: anywhere; }
   .rail-lien .icon { inline-size: 16px; block-size: 16px; }
   .rail-clavier { display: none; }
 }
+/* Fenêtre basse ou téléphone : le guide (P2-T42a) laisse sa place aux entrées de tous les jours ; « Réglages » y mène, en premier. */
+@media (max-height: 40rem), (max-width: 47.9375rem) { #mise-en-route { display: none; } }
 /* Sans demande ouverte, la liste est l'écran : rien ne la replie ; la place est gardée, la navigation ne saute pas. */
 .screen:not(.demande, .ouverte) #volet-fold { visibility: hidden; }
 /* Au téléphone, une zone à la fois : la navigation en haut, puis la liste ou la demande. */

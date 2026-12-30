@@ -9,9 +9,7 @@ use axum::response::{IntoResponse, Response};
 use domain::authz::{Principal, can_change_sensitive_settings};
 use domain::first_setup::{Progress, Standing, Step};
 use domain::inbox::neutralize_bidi;
-use domain::profile::Profile;
-use store::conversation::RepoError;
-use store::first_setup::{Gesture, Stored, apply, read};
+use store::first_setup::{Gesture, Stored, apply, is_ended, read};
 
 use crate::admin_profiles;
 use crate::admin_settings::{field, internal};
@@ -22,11 +20,9 @@ use crate::{AppState, assets, i18n, no_store, render, with_nav};
 pub(crate) const PATH: &str = "/admin/start";
 
 fn progress(state: &AppState, stored: &Stored) -> Progress {
-    // Rien d'enregistré pour le bot : la règle du serveur vaut, et un profil peut n'avoir eu que la répartition à changer.
-    let follows = |p: &Profile| p.routing() == stored.routing && p.second() == state.bot_second;
     let done = |step: &Step| match step {
         Step::Name => stored.named,
-        Step::Profile => stored.protections || Profile::ALL.iter().any(follows),
+        Step::Profile => stored.profile,
         Step::Languages => stored.languages,
         Step::Mailbox => stored.received,
         Step::Form => state.desk().is_some(),
@@ -34,12 +30,16 @@ fn progress(state: &AppState, stored: &Stored) -> Progress {
     Progress { done: Step::ALL.into_iter().filter(done).collect(), passed: stored.passed.clone(), ended: stored.ended }
 }
 
-/// Étapes qui restent, pour la navigation ; `None` : guide fermé, ou pas pour cette personne.
-pub(crate) async fn left(state: &AppState, principal: &Principal) -> Result<Option<usize>, RepoError> {
-    if can_change_sensitive_settings(principal).is_err() {
-        return Ok(None);
-    }
-    Ok(progress(state, &read(&state.pool).await?).left())
+/// Étapes qui restent, pour la navigation ; `None` : guide fermé, pas pour cette personne, ou illisible (le guide ne doit pas
+/// empêcher d'ouvrir une page).
+pub(crate) async fn left(state: &AppState, principal: &Principal) -> Option<usize> {
+    can_change_sensitive_settings(principal).ok()?;
+    let read = async { if is_ended(&state.pool).await? { Ok(None) } else { read(&state.pool).await.map(Some) } };
+    let stored = read.await.unwrap_or_else(|error: store::conversation::RepoError| {
+        tracing::error!(%error, "mise en route illisible");
+        None
+    });
+    progress(state, &stored?).left()
 }
 
 struct Line {
@@ -54,6 +54,8 @@ struct Line {
     help: &'static str,
     /// La page de réglage, et la clé de son nom.
     page: (&'static str, &'static str),
+    /// Cette page suffit à faire l'étape.
+    enough: bool,
 }
 
 #[derive(Template)]
@@ -118,7 +120,9 @@ pub(crate) async fn page(
                 Step::Form => ("hub-form", tr.msg(form), "start-form-help", ("/admin/public#formulaire", "hub-form")),
             };
             let (standing, current) = (progress.standing(step), progress.current() == Some(step));
-            Line { name: step.as_str(), title, standing, current, now, help, page }
+            // Une boîte s'ajoute encore sur le serveur (P2-T38c).
+            let enough = step != Step::Mailbox || stored.mailbox.is_some();
+            Line { name: step.as_str(), title, standing, current, now, help, page, enough }
         };
         render(&Page {
             lines: Step::ALL.into_iter().map(line).collect(),

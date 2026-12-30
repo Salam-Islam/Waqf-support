@@ -8,7 +8,6 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use data_encoding::BASE64URL_NOPAD;
 use domain::Timestamp;
-use domain::bot_rules::SecondPersonPolicy;
 use domain::contact_form::DisposableDomains;
 use domain::proof_of_work::Difficulty;
 use sqlx::PgPool;
@@ -71,13 +70,17 @@ async fn get(app: &Router, path: &str, who: &str) -> R<(StatusCode, String)> {
 
 /// Un geste du guide : son statut, et où il mène.
 async fn post(app: &Router, who: &str, body: &str) -> R<(StatusCode, Option<String>)> {
+    post_to(app, PAGE, who, body).await
+}
+
+async fn post_to(app: &Router, path: &str, who: &str, body: &str) -> R<(StatusCode, Option<String>)> {
     let req = Request::get("/login").header("x-waqf-client-ip", "192.0.2.7").header(header::COOKIE, who);
     let res = app.clone().oneshot(req.body(Body::empty())?).await?;
     let cookie = res.headers().get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?;
     let cookie = cookie.split(';').next().ok_or("cookie vide")?.to_owned();
     let html = String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?;
     let after = html.split(r#"<meta name="csrf-token" content=""#).nth(1).ok_or("pas de jeton")?;
-    let req = Request::post(PAGE)
+    let req = Request::post(path)
         .header("x-waqf-client-ip", "192.0.2.7")
         .header(header::COOKIE, format!("{cookie}; {who}"))
         .header("HX-CSRF", after.split('"').next().ok_or("jeton mal formé")?)
@@ -217,25 +220,29 @@ async fn ac_p2_t42_step_done_by_the_normal_page() -> R {
         assert!(main.contains(r#"<p class="back"><a href="/admin/start">"#), "{href}");
     }
     assert!(step(&html, "mailbox")?.contains("Aucune boîte"), "{html}");
+    assert!(step(&html, "name")?.contains(r#"<a class="button""#) && html.matches(r#"class="button""#).count() == 1);
     post(&app, &owner, "gesture=pass&step=name").await?;
-    sqlx::query("UPDATE service_settings SET tool_name = 'Aide <Exemple>', tool_version = 1").execute(&pool).await?;
+    let body = "tool_version=0&tool_name=Aide+%3CExemple%3E";
+    assert_eq!(post_to(&app, "/admin/organisation/tool-name", &owner, body).await?.0, StatusCode::OK);
     let html = get(&app, PAGE, &owner).await?.1;
     let part = step(&html, "name")?;
     assert!(part.contains("Fait") && !part.contains("Passée") && !part.contains("<form"), "{part}");
-    sqlx::query("UPDATE service_settings SET languages = '{fr}', languages_version = 1").execute(&pool).await?;
+    assert!(part.contains("Aide &#60;Exemple&#62;"), "{part}");
+    let body = "languages_version=0&language=fr&default_language=fr";
+    assert_eq!(post_to(&app, "/admin/organisation/languages", &owner, body).await?.0, StatusCode::OK);
     let html = get(&app, PAGE, &owner).await?.1;
     assert_eq!((current(&html), left(&html)), (Some("profile"), Some("3")));
-    // Un profil appliqué, puis un de ses réglages changé seul : l'étape reste faite.
-    for (routing, second, version) in [(false, "risky_agents", 1), (true, "risky_agents", 2)] {
-        sqlx::query("UPDATE service_settings SET routing_on = $1, bot_second_person = $2, bot_lockout_hours = 24, bot_version = $3")
-            .bind(routing)
-            .bind(second)
-            .bind(i64::from(version))
-            .execute(&pool)
-            .await?;
-        let html = get(&app, PAGE, &owner).await?.1;
-        assert_eq!((current(&html), left(&html)), (Some("mailbox"), Some("2")), "{routing}");
-    }
+    // Les protections du bot réglées seules ne sont pas un profil.
+    sqlx::query("UPDATE service_settings SET bot_second_person = 'always', bot_lockout_hours = 24, bot_version = 1")
+        .execute(&pool)
+        .await?;
+    assert_eq!(current(&get(&app, PAGE, &owner).await?.1), Some("profile"));
+    sqlx::query("UPDATE service_settings SET setup_profile = true").execute(&pool).await?;
+    let html = get(&app, PAGE, &owner).await?.1;
+    assert_eq!((current(&html), left(&html)), (Some("mailbox"), Some("2")));
+    assert!(!html.contains(r#"class="button""#), "sans boîte, cette page ne suffit pas : {html}");
+    mailbox(&pool, true).await?;
+    assert!(step(&get(&app, PAGE, &owner).await?.1, "mailbox")?.contains(r#"<a class="button""#));
     Ok(())
 }
 
@@ -291,7 +298,7 @@ async fn ac_p2_t42_guide_for_owners_only() -> R {
     Ok(())
 }
 
-/// Le formulaire allumé est une étape faite ; un profil que la règle du serveur suit déjà aussi.
+/// Le formulaire allumé par le serveur est une étape faite.
 #[tokio::test]
 async fn ac_p2_t42_step_done_by_the_server() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -300,11 +307,6 @@ async fn ac_p2_t42_step_done_by_the_server() -> R {
     let form = ContactForm::new(Vec::new(), DisposableDomains::default(), Difficulty::default(), from, None);
     let with_form = web::router_with_bot(settings()?, pool.clone(), clock()?, Some(form), (BotSource::Example, None))?;
     let html = get(&with_form, PAGE, &owner).await?.1;
-    assert!(step(&html, "form")?.contains("Fait") && step(&html, "profile")?.contains("À faire"), "{html}");
-    let always = web::router_with_second_person(settings()?, pool.clone(), clock()?, SecondPersonPolicy::Always, None)?;
-    assert!(step(&get(&always, PAGE, &owner).await?.1, "profile")?.contains("Fait"));
-    // Répartition coupée et accord à chaque fois : aucun profil.
-    sqlx::query("UPDATE service_settings SET routing_on = false").execute(&pool).await?;
-    assert!(step(&get(&always, PAGE, &owner).await?.1, "profile")?.contains("À faire"));
+    assert!(step(&html, "form")?.contains("Fait"), "{html}");
     Ok(())
 }

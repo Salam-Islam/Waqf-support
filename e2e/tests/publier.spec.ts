@@ -360,14 +360,24 @@ test("ac_p2_t42_first_setup_e2e", async ({ page, context }, info) => {
   const email = "mise-en-route@example.org";
   await signIn(page, context, email, "Salma Propriétaire");
   sql(`UPDATE agents SET role = 'owner', security_changed_at = now() - interval '2 days' WHERE email = '${email}';`);
-  const before = sql("SELECT setup_passed, setup_ended FROM service_settings;");
-  sql("UPDATE service_settings SET setup_passed = '{}', setup_ended = false, tool_version = 0, languages_version = 0;");
+  const before = sql("SELECT setup_passed, setup_ended, setup_profile, tool_version, languages_version FROM service_settings;");
+  sql("UPDATE service_settings SET setup_passed = '{}', setup_ended = false, setup_profile = false, tool_version = 0, languages_version = 0;");
   await page.goto("/inbox");
   await page.getByRole("link", { name: "Commencer par la mise en route" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Mise en route" })).toBeVisible();
   const current = page.locator('.etapes > li[aria-current="step"]');
   await expect(current).toHaveAttribute("id", "etape-name");
   await everywhere(page, context, info, "mise-en-route");
+
+  // Fenêtre basse ou téléphone : l'entrée du guide laisse sa place ; là où elle se montre, la navigation tient.
+  const entry = page.locator("#mise-en-route");
+  for (const [width, height, shown] of [[910, 433, false], [910, 640, false], [910, 641, true], [390, 800, false]] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(entry, `${width} x ${height}`).toBeVisible({ visible: shown });
+    const tall = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+    expect(shown ? tall : 0, `${width} x ${height}`).toBeLessThanOrEqual(0);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
 
   // Au clavier : passer l'étape ; la lecture reprend à la suivante.
   await current.getByRole("button", { name: "Passer cette étape" }).focus();
@@ -392,7 +402,7 @@ test("ac_p2_t42_first_setup_e2e", async ({ page, context }, info) => {
   await page.getByRole("button", { name: "Fermer le guide" }).click();
   await expect(page).toHaveURL(/\/inbox$/);
   await expect(page.locator("#mise-en-route")).toHaveCount(0);
-  const [passed, ended] = before.split("|");
-  sql(`UPDATE service_settings SET setup_passed = '${passed}', setup_ended = '${ended}';`);
+  const [passed, ended, profile, tool, languages] = before.split("|");
+  sql(`UPDATE service_settings SET setup_passed = '${passed}', setup_ended = '${ended}', setup_profile = '${profile}', tool_version = ${tool}, languages_version = ${languages};`);
   expect(problems).toEqual([]);
 });
