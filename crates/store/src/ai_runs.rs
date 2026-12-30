@@ -124,8 +124,9 @@ pub async fn claim(conn: &mut PgConnection, plan: Plan<'_>, now: Timestamp) -> R
            WHERE id = (SELECT id FROM ai_runs WHERE started_at IS NULL ORDER BY requested_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
            RETURNING id, lang, message_id)
          SELECT r.id::text, r.lang, coalesce(m.body_new_text, m.body_text),
+                -- Les noms des fiches rangées dans celle de la demande aussi (P1-T16b) : ils peuvent signer le message.
                 ARRAY(SELECT DISTINCT p.display_name FROM contacts p
-                       WHERE p.id IN (m.author_contact_id, c.contact_id) AND p.display_name IS NOT NULL),
+                       WHERE (p.id IN (m.author_contact_id, c.contact_id) OR p.merged_into = c.contact_id) AND p.display_name IS NOT NULL),
                 ARRAY(SELECT e.email::text FROM contact_emails e WHERE e.contact_id IN (m.author_contact_id, c.contact_id)
                       UNION SELECT p.unverified_email::text FROM contacts p
                        WHERE p.id IN (m.author_contact_id, c.contact_id) AND p.unverified_email IS NOT NULL

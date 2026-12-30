@@ -1,5 +1,5 @@
-//! Limitation des tentatives par empreinte d'IP (P0-T8b2a) ou d'adresse (P0-T8b3b), et des exports des chiffres par compte
-//! (P2-T6b), en mémoire : une seule instance en P0 (OPERATIONS). Fenêtre fixe par clé ; table bornée qui, pleine, évince la clé la plus ancienne (relecture de
+//! Limitation des tentatives par empreinte d'IP (P0-T8b2a) ou d'adresse (P0-T8b3b), et des exports des chiffres et du journal d'audit par
+//! compte (P2-T6b, P2-T24), en mémoire : une seule instance en P0 (OPERATIONS). Fenêtre fixe par clé ; table bornée qui, pleine, évince la clé la plus ancienne (relecture de
 //! sécurité de P0, M1 : refuser toute clé nouvelle bloquait la connexion de tous).
 
 use std::collections::HashMap;
@@ -89,6 +89,11 @@ impl RateLimiter<AgentId> {
     #[must_use]
     pub fn report_export() -> Self {
         Self::new(limits::REPORT_EXPORT_WINDOW, limits::REPORT_EXPORT_MAX_PER_WINDOW)
+    }
+
+    /// Export du journal d'audit : `AUDIT_EXPORT_MAX_PER_WINDOW` par `AUDIT_EXPORT_WINDOW` et par compte.
+    pub(crate) fn audit_export() -> Self {
+        Self::new(limits::AUDIT_EXPORT_WINDOW, limits::AUDIT_EXPORT_MAX_PER_WINDOW)
     }
 }
 

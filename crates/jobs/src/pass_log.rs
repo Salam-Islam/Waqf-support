@@ -34,6 +34,7 @@ pub enum Task {
     MailArchive,
     Erasure,
     Retention,
+    Anonymise,
     FullExport,
     AiDrafts,
 }
@@ -62,6 +63,7 @@ impl Task {
             Self::MailArchive => "archivage",
             Self::Erasure => "effacement",
             Self::Retention => "retention",
+            Self::Anonymise => "anonymisation",
             Self::FullExport => "copie_complete",
             Self::AiDrafts => "brouillons_ia",
         }

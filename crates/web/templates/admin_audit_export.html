@@ -1,0 +1,33 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("audit-export-title") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/admin/audit">{{ tr.msg("audit-title") }}</a></p>
+<h1>{{ tr.msg("audit-export-title") }}</h1>
+<p>{{ tr.msg("audit-export-intro") }}</p>
+</div>
+</header>
+{%- if !served %}
+<div class="warnings"><p>{{ tr.msg("audit-unavailable") }}</p></div>
+{%- else %}
+<p>{{ tr.msg("audit-export-holds") }}</p>
+<p>{{ tr.msg("audit-export-signed") }}</p>
+<p>{{ tr.msg("audit-export-traced") }}</p>
+{% include "reauth_form.html" %}
+<form id="export-audit" data-after-reauth hidden data-done='{{ tr.msg("audit-export-done") }}' data-more='{{ tr.msg("audit-export-more") }}' data-error='{{ tr.msg("audit-export-error") }}' data-cut='{{ tr.msg("audit-export-cut") }}' data-conflict='{{ tr.msg("audit-export-conflict") }}' data-busy='{{ tr.msg("audit-export-busy") }}' data-limited='{{ tr.msg("audit-export-limited") }}'>
+{%- if let Some(last) = last %}
+<fieldset>
+<legend>{{ tr.msg("audit-export-which") }}</legend>
+<p><label><input type="radio" name="after" value="0"{% if last.complete %} checked{% endif %}> {{ tr.msg("audit-export-all") }}</label></p>
+<p><label><input type="radio" name="after" value="{{ last.seq }}"{% if !last.complete %} checked{% endif %}> {{ tr.with("audit-export-next", last.seq) }}</label></p>
+</fieldset>
+{%- else %}
+<input type="hidden" name="after" value="0">
+{%- endif %}
+<button>{{ tr.msg("audit-export-start") }}</button>
+</form>
+<p id="enrol-status" aria-live="polite"></p>
+<p id="export-again" hidden><a href="/admin/audit/export">{{ tr.msg("audit-export-again") }}</a></p>
+{%- endif %}
+{% endblock %}

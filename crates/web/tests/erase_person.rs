@@ -118,7 +118,7 @@ async fn nadia(pool: &PgPool) -> R<String> {
 
 fn body(contact: &str, apart: &[&str]) -> String {
     let apart: Vec<String> = apart.iter().map(|id| format!("{id:?}")).collect();
-    format!(r#"{{"contact":"{contact}","apart":[{}]}}"#, apart.join(","))
+    format!(r#"{{"contact":"{contact}","apart":[{}],"merged":[]}}"#, apart.join(","))
 }
 
 /// D3 : ni page ni geste sans le droit ; le lien n'est montré qu'à qui peut. Il faut la clé, pour ce geste ; la page

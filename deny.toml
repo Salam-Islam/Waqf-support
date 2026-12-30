@@ -46,6 +46,13 @@ skip = [
   # Ajoutée le 8 décembre 2026 (P1-T7b, ADR 0015 §6, accord de Bello) : doublon interne à `image` 0.25.10 (png 0.18 garde miniz_oxide 0.8,
   # flate2 1.1.11 prend 0.9). À retirer quand png passe à miniz_oxide 0.9 (Renovate).
   { crate = "miniz_oxide@0.8", reason = "Interne à png 0.18.1 (image 0.25.10, ADR 0015 §6) ; flate2 utilise miniz_oxide 0.9." },
+  # Ajoutées le 30 décembre 2026 (P1-T7b3, ADR 0015 §10, bibliothèque PDF acceptée par Bello) : doublons internes à `hayro` 0.10.0.
+  # À retirer quand ses crates suivent les versions du reste (Renovate).
+  { crate = "hashbrown@0.17", reason = "Interne à vello_cpu 0.4 (hayro 0.10.0, ADR 0015 §10) ; le reste utilise hashbrown 0.16." },
+  { crate = "phf@0.13", reason = "Interne à hayro-font 0.6 (hayro 0.10.0, ADR 0015 §10) ; le reste utilise phf 0.14." },
+  { crate = "phf_generator@0.13", reason = "Macro de phf 0.13, interne à hayro-font 0.6. Compilation seulement." },
+  { crate = "phf_shared@0.13", reason = "Interne à phf 0.13 (hayro-font 0.6) ; le reste utilise phf_shared 0.14." },
+  { crate = "pxfm@0.2", reason = "Interne à pic-scale 0.7 (hayro 0.10.0, ADR 0015 §10) ; moxcms (image) utilise pxfm 0.1." },
   { crate = "nom@7", reason = "Interne à webauthn-rs 0.6.2 (ADR 0012) ; imap-proto 0.17 (async-imap, ADR 0015) utilise nom 8." },
 ]
 

@@ -38,6 +38,7 @@ pub struct Drafter<C> {
     pub client: C,
     /// Nom du modèle, gardé avec chaque passage.
     pub model: String,
+    /// Liens permis par la configuration du serveur, tant que l'écran n'en a pas enregistré d'autres.
     pub allowed: AllowedLinks,
     pub nonce: fn() -> Result<Nonce, SecretRngError>,
     /// Pendant un passage, délai entre deux vérifications qu'il est toujours voulu.
@@ -53,6 +54,8 @@ enum Failed {
     Handoff(HandoffReason),
     #[error("fiches illisibles : {0}")]
     Sources(#[from] SourcesError),
+    #[error("liens permis illisibles : {0}")]
+    Links(#[from] store::bot::BotStoreError),
     #[error("lecture des fiches interrompue")]
     Reading(#[from] tokio::task::JoinError),
     #[error(transparent)]
@@ -184,9 +187,10 @@ impl<C: LlmClient + Sync> Drafter<C> {
         let known: Vec<Known<'_>> = names.chain(job.addresses.iter().map(|one| Known::Exact(one))).collect();
         let question = draft::screen(profile, &job.message, &known)?;
         let summary = self.summary(profile, now, since).await?;
+        let allowed = store::links::in_force(&mut *self.pool.acquire().await?, &self.allowed).await?;
         let client = Watched(&self.client);
         let material =
-            Material { profile, summary: &summary, lang: job.lang, allowed: &self.allowed, reasoning: Reasoning::Off };
+            Material { profile, summary: &summary, lang: job.lang, allowed: &allowed, reasoning: Reasoning::Off };
         let choice = draft::choose(&client, ledger, now, &material, question).await?;
         let cards = self.cards(choice.ids().to_vec(), job.lang, now, since).await?;
         let nonce = (self.nonce)()?;
@@ -276,9 +280,11 @@ fn reason(failed: &Failed) -> Reason {
             | NoDraft::Blocked(_)
             | NoDraft::Model(LlmError::ReplyTooLarge | LlmError::Malformed | LlmError::Truncated),
         ) => Reason::Refused,
-        Failed::NoDraft(NoDraft::Model(_)) | Failed::Sources(_) | Failed::Reading(_) | Failed::Rng(_) => {
-            Reason::Unavailable
-        }
+        Failed::NoDraft(NoDraft::Model(_))
+        | Failed::Sources(_)
+        | Failed::Links(_)
+        | Failed::Reading(_)
+        | Failed::Rng(_) => Reason::Unavailable,
     }
 }
 

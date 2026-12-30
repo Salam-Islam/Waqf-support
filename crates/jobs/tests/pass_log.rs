@@ -31,6 +31,7 @@ async fn ac_p2_t19_pass_line_has_fixed_fields_only() {
         (Task::MailArchive, "archivage"),
         (Task::Erasure, "effacement"),
         (Task::Retention, "retention"),
+        (Task::Anonymise, "anonymisation"),
         (Task::FullExport, "copie_complete"),
         (Task::AiDrafts, "brouillons_ia"),
         (Task::QueueCheck, "controle_file"),

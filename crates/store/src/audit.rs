@@ -80,11 +80,15 @@ impl AuditExportKey {
     /// Sous-clé du secret en hexadécimal `ip_hash_key`, qui suit déjà un déménagement (OPERATIONS §3) : elle ne signe que
     /// ces exports. Un secret illisible est dit trop court.
     pub fn derive_from_hex(hex: &str) -> Result<Self, AuditStoreError> {
-        let secret = data_encoding::HEXLOWER_PERMISSIVE.decode(hex.trim().as_bytes()).unwrap_or_default();
+        Self::derive(&data_encoding::HEXLOWER_PERMISSIVE.decode(hex.trim().as_bytes()).unwrap_or_default())
+    }
+
+    /// La même sous-clé, depuis les octets de ce secret.
+    pub fn derive(secret: &[u8]) -> Result<Self, AuditStoreError> {
         if secret.len() < KEY_MIN_BYTES {
             return Err(AuditStoreError::KeyTooShort);
         }
-        let parent = Hmac::<Sha256>::new_from_slice(&secret).map_err(|_| AuditStoreError::KeyTooShort)?;
+        let parent = Hmac::<Sha256>::new_from_slice(secret).map_err(|_| AuditStoreError::KeyTooShort)?;
         Self::from_bytes(&parent.chain_update(DERIVED_KEY_CONTEXT).finalize().into_bytes())
     }
 

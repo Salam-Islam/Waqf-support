@@ -525,9 +525,9 @@ async fn open(
     let version = i64::try_from(conversation.version().get()).map_err(|_| RepoError::Corrupt)?;
     sqlx::query(
         "INSERT INTO conversations (id, contact_id, mailbox_id, channel, subject, status, status_since, version,
-                                    previous_conversation_id, language)
+                                    previous_conversation_id, language, reply_email)
          VALUES ($1::uuid, $2::uuid, $3::uuid, 'email', $4, 'open', 'epoch'::timestamptz + $5 * interval '1 microsecond',
-                 $6, $7::uuid, NULL)",
+                 $6, $7::uuid, NULL, $8::citext)",
     )
     .bind(id.to_string())
     .bind(contact)
@@ -536,6 +536,8 @@ async fn open(
     .bind(r.now.as_unix_micros())
     .bind(version)
     .bind(previous.map(|p| p.to_string()))
+    // On répond à l'adresse d'où la personne a écrit, même si sa fiche en a une plus ancienne (P1-T16b).
+    .bind(claimed_sender(r.email).map(EmailAddress::as_str))
     .execute(&mut *tx)
     .await?;
     insert_events(tx, &id.to_string(), opened.events(), AuditActor::System, r.now).await?;

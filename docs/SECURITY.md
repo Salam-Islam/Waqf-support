@@ -167,10 +167,14 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
     elle. Un voleur qui tient la clé d'accès d'un propriétaire peut aussi désactiver les administrateurs depuis l'écran Équipe, avant ou après
     sa demande ; ils reçoivent alors l'email de leur désactivation (G5), qui doit suffire à donner l'alarme. Un second propriétaire, que
     l'écran ne peut pas retirer (G9), garde le pouvoir d'annuler : en avoir deux est le vrai remède.
-- **Configuration du serveur, pas l'écran** : listes de sites (hôte et début de chemin) et de coordonnées officielles, langues, langue source,
-  source publique, débuts de chemin que peut viser le déclencheur d'un parcours (tirés de la liste des sites,
-  `AllowedLinks::pages` ; refusés à la saisie, puis de nouveau à la mise en ligne, P5-T12a). Un compte volé, même administrateur, ne peut pas les élargir. Un réglage inconnu ou une
-  liste vide empêchent le démarrage.
+- **Sites autorisés** (P2-T37c, `/admin/links`) : hôte et début de chemin, seuls sites que les réponses et le bot peuvent citer, et que peut viser le
+  déclencheur d'un parcours (`AllowedLinks::pages` ; refusés à la saisie, puis de nouveau à la mise en ligne, P5-T12a). Réservés au propriétaire,
+  avec sa clé d'accès, à une page de confirmation qui montre ce qui s'ajoute et se retire ; ligne au journal et email à chaque administrateur et
+  propriétaire. La liste est relue en base à chaque contrôle : une liste illisible refuse, jamais « tout est permis ». Sans enregistrement, `allowed_links` du serveur vaut.
+  - Limite acceptée (décision du propriétaire du 30 déc. 2026) : aucune attente, sauf si le délai de sécurité est coché. Un compte administrateur
+    volé ne peut pas élargir la liste ; un compte de propriétaire volé, avec sa clé, le peut, et l'email aux autres est alors l'alarme, si l'envoi des emails est allumé.
+- **Configuration du serveur, pas l'écran** : coordonnées officielles, langues, langue source, source publique du bot. Un compte volé, même
+  administrateur, ne peut pas les élargir. Un réglage inconnu ou une liste vide empêchent le démarrage.
 - **Contenu** : liens stockés en parties et reconstruits par le serveur ; coordonnées refusées sur une copie repliée du texte ; caractères de
   contrôle, de direction et invisibles refusés ; tous les textes affichés comme du texte ; le composant de parcours ne contient aucune fonction
   d'insertion de HTML et revérifie protocole et hôte avant d'afficher un lien.
@@ -231,9 +235,10 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
 
 ## 6. Fichiers et emails (ASVS V5, V12)
 - Voir EMAIL §6 pour le rendu. Pièces jointes servies **par l'outil lui-même**, sans domaine ni DNS de plus, pour qu'une autre association déploie l'outil sans rien configurer (décision du propriétaire du 21 déc. 2026, qui remplace le domaine distinct `files.…` et l'URL signée de 5 min). L'isolement vient de la réponse : `Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'` (le navigateur traite le fichier comme une origine opaque, sans accès aux cookies ni à la page de l'outil, même ouvert seul), `nosniff`, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, session obligatoire et droit D2 (l'observateur reçoit 403).
-  - **Copie reconstruite** (image réencodée par le service isolé `render`, P1-T7c1) : `Content-Type: image/png`, `Content-Disposition: inline`, contenu revérifié comme PNG avant l'envoi.
+  - **Copie reconstruite** (image, ou première page d'un PDF, redessinée par le service isolé `render`, P1-T7c1 et P1-T7b3 : pixels seuls, ni script, ni lien, ni fichier joint) : `Content-Type: image/png`, `Content-Disposition: inline`, contenu revérifié comme PNG avant l'envoi.
   - **Vignette de l'aperçu** (tirée de cette copie par `render`, audit R3) : `Content-Type: image/jpeg`, `Content-Disposition: inline`, contenu revérifié comme JPEG avant l'envoi (sinon la copie est servie), mêmes droit et en-têtes que la copie ; effacée avec elle.
   - **Original** (P1-T7c2) : seulement si l'antivirus l'a dit sain, toujours `Content-Type: application/octet-stream` et `Content-Disposition: attachment` (jamais affiché dans le navigateur), geste journalisé avant l'envoi (`attachment.downloaded`, sans le nom du fichier ; sans cette ligne, rien ne part). Un format hors de la liste fermée (programme, archive, document bureautique) reste fermé même dit sain. Un fichier infecté perd aussi sa copie et sa vignette.
+  - **Page d'un PDF** : refusée si le fichier a un mot de passe, si une image, une police non latine ou un morceau du dessin est illisible ou absent, ou si le dessin dépasse 10 s ou 1,5 Gio (le processus s'arrête, la pièce est « illisible »). `hayro` ne signale pas tout (formulaire rempli sans dessin de ses champs, fichier ou photo coupés, dessin imbriqué illisible) : l'écran dit donc « première page seulement, peut-être incomplète », et l'original fait foi. Les PDF passent après les images : une série de PDF piégés les retarde d'un lot (20 PDF, 10 s chacun) au plus, à chaque passage.
 - Images téléversées dans la KB : réencodées (suppression EXIF et polyglottes), taille bornée.
 - ClamAV (P1-T7c2, option de la pile) : signatures cherchées toutes les heures. On échoue en mode fermé : sans antivirus, `clamd` arrêté ou muet, signatures absentes ou vieilles de plus de 7 jours, fichier analysé en partie seulement ou chiffré, l'original n'est **pas** téléchargeable. Seule la réponse exacte `stream: OK` ouvre.
   - Un avis (`attachments.antivirus`) ne change plus une fois donné : l'application ne peut pas rouvrir un fichier refusé (déclencheur). Seul « infecté » peut remplacer un autre avis. L'original est relu et son empreinte revérifiée à chaque téléchargement.
@@ -259,7 +264,7 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
 |---|---|---|
 | Email brut (.eml) | 90 jours | Suppression du blob (le texte reste dans la conversation) |
 | Emails dans la boîte mail (réception) | 24 mois après leur arrivée (réglable, P2-T16) | Déplacement dans le dossier d'archives de la même boîte ; **pas de suppression** (choix du propriétaire, 30 déc. 2026) |
-| Conversations et messages | 24 mois après la clôture | Anonymisation (contact effacé, textes remplacés par un résumé sans donnée personnelle ou supprimés) |
+| Conversations et messages | Gardés ; **option décochée au départ** : 24 mois (réglable, 6 à 120) après la fin de toutes les demandes de la personne (P2-T8b5, choix du propriétaire, 30 déc. 2026) | Anonymisation : contact effacé, textes supprimés ; restent numéro, dates, langue et étiquettes |
 | Pièces jointes reçues | 90 jours après la réception (réglable, P2-T40b) | Suppression du contenu ; le nom et la taille restent |
 | Fichiers envoyés | 12 mois après la clôture (réglable, P2-T8a) | Suppression du contenu ; le nom et la taille restent |
 | Idée envoyée par le bot vers une liste | email : 24 mois après l'envoi ; l'idée : 36 mois après qu'elle est faite ou écartée (réglables, P2-T40b) | Suppression |

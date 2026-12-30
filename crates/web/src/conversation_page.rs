@@ -9,10 +9,10 @@ use axum::http::Uri;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::antivirus::Original;
-use domain::attachment::{Shown, SizeUnit, size_label};
+use domain::attachment::{CopyExtent, Shown, SizeUnit, size_label};
 use domain::authz::{
-    can_assign, can_erase_person, can_follow_bot, can_note, can_open_attachment, can_propose_tags, can_reception,
-    can_reply,
+    can_assign, can_erase_person, can_follow_bot, can_merge_contacts, can_note, can_open_attachment, can_propose_tags,
+    can_reception, can_reply,
 };
 use domain::bot::graph::walk::Origin;
 use domain::bot::{Label, Texts};
@@ -128,8 +128,8 @@ impl Plugged {
 
 /// Ce qui accompagne le nom et la taille d'une pastille.
 enum Opens {
-    /// Copie visible : lien et aperçu.
-    Copy,
+    /// Copie visible : lien et aperçu ; pour un PDF, l'écran dit que c'est la première page seulement.
+    Copy(CopyExtent),
     /// Clé du texte qui dit pourquoi elle ne s'ouvre pas.
     Not(&'static str),
     /// Fichier que nous avons envoyé (P1-T7d3) : rien de plus, ni lien ni mention.
@@ -157,7 +157,7 @@ impl FileChip {
                 SizeUnit::Mib => "size-mib",
             },
             opens: match file.shown {
-                Shown::Visible if plugged.blobs => Opens::Copy,
+                Shown::Visible if plugged.blobs => Opens::Copy(file.extent),
                 Shown::Visible | Shown::Waiting => Opens::Not("attachment-waiting"),
                 Shown::Unreadable => Opens::Not("attachment-unreadable"),
                 Shown::Blocked => Opens::Not("attachment-blocked"),
@@ -347,6 +347,8 @@ struct ConversationPage<'a> {
     contact: String,
     /// Adresses en échec (P2-T27) : (adresse, échec désigné au bouton, jour).
     bouncing: Vec<(String, i64, Option<String>)>,
+    /// Ses autres adresses, celles où cette demande ne répond pas (P1-T16b).
+    other_addresses: Vec<String>,
     email: String,
     status: &'static str,
     /// Assignation et priorité en lecture seule, pour qui ne peut pas les modifier.
@@ -373,6 +375,8 @@ struct ConversationPage<'a> {
     can_note: bool,
     /// Exporter ou effacer les données de la personne (D3) : un lien vers chaque page.
     can_erase: bool,
+    /// Ranger une autre fiche dans celle-ci (D2, P1-T16b).
+    can_merge: bool,
     /// Collègues qu'une note peut nommer (P1-T10b) : ceux qui traitent les demandes, noms neutralisés.
     note_members: Vec<String>,
     /// Formulaire de réponse : seulement pour qui peut répondre (P1-T9a), avec la version lue.
@@ -993,6 +997,12 @@ pub(crate) async fn page(
             contact,
             email,
             bouncing,
+            other_addresses: head
+                .addresses
+                .iter()
+                .filter(|address| head.contact_email.as_ref() != Some(address))
+                .map(|address| neutralize_bidi(address))
+                .collect(),
             status,
             messages,
             trailing,
@@ -1004,6 +1014,7 @@ pub(crate) async fn page(
             reply_closed,
             can_note: notes,
             can_erase: can_erase_person(&principal).is_ok(),
+            can_merge: head.mergeable && can_merge_contacts(&principal).is_ok(),
             note_members,
             refresh_secs: limits::DELIVERY_REFRESH_INTERVAL_SECS,
             reply_owner: me.clone().unwrap_or_default(),

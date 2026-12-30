@@ -119,6 +119,13 @@ pub const RETENTION_MAX_DAYS: u32 = 3_650;
 /// Les autres durées réglables (P2-T40b) : planchers en jours, plafond en mois pour ce que gardent les listes du bot.
 pub const KEPT_MIN_DAYS: u32 = 30;
 pub const KEPT_MAX_MONTHS: u32 = 120;
+/// Anonymisation des vieilles demandes (P2-T8b5) : durée la plus courte qu'on puisse choisir (rien ne revient), et celle que
+/// l'écran propose quand on coche l'option.
+pub const ANONYMISE_MIN_MONTHS: u32 = 6;
+pub const ANONYMISE_USUAL_MONTHS: u32 = 24;
+/// Anonymisation : personnes par passage. Peu, car chacune met plusieurs fichiers dans la file des contenus à supprimer, où ceux
+/// d'un effacement demandé prennent leur tour. Pauses : celles de la rétention.
+pub const ANONYMISE_BATCH_MAX: u16 = 20;
 /// Rétention : bruts, et autant de fichiers envoyés, marqués par passage. Deux fois ce nombre reste sous `ERASURE_BATCH_MAX`,
 /// au même rythme : la file des contenus à supprimer se vide à chaque passage, et le fichier d'un contact effacé, qui
 /// prend son tour, attend au plus un passage de plus (sauf fichiers qui résistent, repris à chaque passage).
@@ -280,6 +287,8 @@ pub const RENDER_MAX_ALLOC_BYTES: u64 = 400 * 1024 * 1024;
 /// Service `render` (P1-T7b2) : durée maximale d'une image (au-delà, le processus s'arrête et redémarre : image
 /// illisible), identifiants du dossier d'échange (longueur) et fichiers examinés par passage.
 pub const RENDER_TIMEOUT: Duration = Duration::from_secs(30);
+/// Le même, pour la page d'un PDF : un document courant prend moins de 0,1 s, un fichier piégé retient la file des images.
+pub const RENDER_PDF_TIMEOUT: Duration = Duration::from_secs(10);
 pub const RENDER_ID_MAX_CHARS: usize = 64;
 pub const RENDER_EXCHANGE_MAX_ENTRIES: usize = 256;
 /// Entrées du dossier d'échange parcourues par passage (au plus `RENDER_EXCHANGE_MAX_ENTRIES` requêtes retenues).
@@ -535,6 +544,11 @@ pub const AUDIT_EXPORT_PAGE_ROWS: usize = 1_000;
 pub const AUDIT_PAGE_MAX: u16 = 50;
 /// Comptes proposés par le filtre « acteur » du journal (P2-T24).
 pub const AUDIT_ACTORS_MAX: u16 = 200;
+/// Exports du journal par compte et par fenêtre (P2-T24) : au-delà, refus sans lecture ni ligne d'audit. Un à la fois pour
+/// tout le service : chacun tient un fichier entier en mémoire jusqu'à la fin de son envoi.
+pub const AUDIT_EXPORT_MAX_PER_WINDOW: u32 = 10;
+pub const AUDIT_EXPORT_WINDOW: Duration = Duration::from_hours(1);
+pub const AUDIT_EXPORTS_AT_ONCE: usize = 1;
 /// Fichier d'un secret lu au démarrage (`$CREDENTIALS_DIRECTORY/<nom>`).
 pub const SECRET_FILE_MAX_BYTES: usize = 4 * KIB;
 
@@ -747,6 +761,11 @@ pub const TAG_CATALOGUE_MAX: usize = 500;
 pub const TAG_DESCRIPTION_MAX_CHARS: usize = 300;
 /// Fusion d'étiquettes (P2-T26a) : demandes touchées au plus par la transaction ; au-delà la fusion est refusée.
 pub const TAG_MERGE_MAX_CONVERSATIONS: u32 = 5000;
+/// Fusion de deux fiches contact (P1-T16b) : demandes et adresses des deux fiches réunies ; au-delà la fusion est refusée.
+pub const CONTACT_MERGE_MAX_CONVERSATIONS: u32 = 1000;
+pub const CONTACT_MERGE_MAX_ADDRESSES: usize = 20;
+/// Ce que l'agent tape pour désigner l'autre fiche : une adresse (254 octets) ou un numéro.
+pub const CONTACT_MERGE_FIELD_MAX_CHARS: usize = 254;
 /// Propositions d'étiquettes en attente (P2-T26b) : au plus par agent, et en tout.
 pub const TAG_PROPOSALS_PER_AGENT: usize = 5;
 pub const TAG_PROPOSALS_MAX: usize = 100;
@@ -835,8 +854,10 @@ pub const RESPONSE_EMAIL_LINKS_MAX: usize = 3;
 pub const RESPONSE_MARKS_MAX: usize = 4;
 /// Bibliothèque de réponses : chiffres à la suite (séparateurs retirés) admis ; un de plus ressemble à un numéro.
 pub const RESPONSE_DIGITS_MAX: usize = 6;
-/// Bibliothèque de réponses : entrées de la liste des liens autorisés (configuration du serveur), au plus.
+/// Bibliothèque de réponses : entrées de la liste des liens autorisés, au plus.
 pub const RESPONSE_ALLOWED_LINKS_MAX: usize = 50;
+/// Formulaire des liens permis (P2-T37c) : autant que l'adresse de la page de confirmation peut en porter.
+pub const LINKS_FORM_MAX_BYTES: usize = 64 * KIB;
 /// Longueur d'une valeur insérée dans une réponse (prénom, numéro de demande), en caractères, après nettoyage.
 pub const RESPONSE_VALUE_MAX_CHARS: usize = 60;
 /// Bibliothèque de réponses : titre d'une réponse, en caractères au plus.
@@ -1213,6 +1234,10 @@ pub const DIGEST_BATCH_MAX: u16 = 50;
 pub const QUIET_HOURS_MAX: Duration = Duration::from_hours(16);
 /// Nom de fuseau horaire (`America/Argentina/ComodRivadavia` en fait 32) ; même borne en base.
 pub const TIME_ZONE_MAX_BYTES: usize = 64;
+/// Chiffres de chaque partie d'un numéro de version (`domain::updates`), comme `deploy/version.sh` ; même borne en base.
+pub const RELEASE_PART_MAX_DIGITS: usize = 6;
+/// Une vérification des mises à jour a lieu chaque jour : plus ancienne, l'écran dit que la minuterie du serveur s'est arrêtée (P2-T52b).
+pub const UPDATE_CHECK_LATE_AFTER: Duration = Duration::from_hours(50);
 /// Rappel de relecture des articles (P4-T5, F-KB-3) : tant qu'il en reste à relire (délai réglé,
 /// `service_settings::Reminders`), chaque administrateur est prévenu au plus une fois par période de 30 jours.
 pub const KB_REVIEW_REMINDER_EVERY: Duration = Duration::from_hours(30 * 24);

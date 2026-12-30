@@ -6,15 +6,18 @@ mod add_passkey;
 mod address;
 mod admin_ai;
 mod admin_audit;
+mod admin_audit_export;
 mod admin_bot_rules;
 mod admin_catalogue;
 mod admin_emails;
 mod admin_export;
 mod admin_gaps;
 mod admin_home;
+mod admin_links;
 mod admin_organisation;
 mod admin_profiles;
 mod admin_public;
+mod admin_role_rights;
 mod admin_routing;
 mod admin_rules;
 mod admin_sending;
@@ -109,6 +112,7 @@ mod installable;
 pub mod invitation;
 pub mod login;
 mod login_recovery;
+mod merge_person;
 mod message_action;
 mod missing_page;
 mod note;
@@ -156,8 +160,10 @@ use axum::routing::{get, post};
 use domain::authz::Principal;
 use domain::limits;
 use domain::ports::{BlobStore, Clock, TaskHealth};
+use domain::response::AllowedLinks;
 use domain::service_settings::ServiceSettings;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
+use store::bot::BotStoreError;
 use store::bot_approval::SecondPersonPolicy;
 use store::service_settings::Live;
 use tower_http::limit::RequestBodyLimitLayer;
@@ -228,6 +234,9 @@ struct AppState {
     /// Export des données d'une personne en cours (P2-T8b6), au plus `CONTACT_EXPORT_SCREENS_AT_ONCE`.
     person_exports: Arc<tokio::sync::Semaphore>,
     list_exports: Arc<tokio::sync::Semaphore>,
+    /// Export du journal d'audit en cours (P2-T24), au plus `AUDIT_EXPORTS_AT_ONCE` ; et ces exports, comptés par compte.
+    audit_slot: Arc<tokio::sync::Semaphore>,
+    audit_exports: Arc<rate_limit::RateLimiter<domain::AgentId>>,
     /// Aperçus d'articles en cours (P4-T1f), au plus `ARTICLE_PREVIEWS_MAX`.
     kb_previews: Arc<tokio::sync::Semaphore>,
     /// Aperçus du bot en cours (P5-T5b), au plus `BOT_PREVIEWS_MAX`.
@@ -252,6 +261,11 @@ struct AppState {
 }
 
 impl AppState {
+    /// Les liens permis dans les réponses et le bot (P2-T37c) : ceux de l'écran, sinon ceux du serveur.
+    async fn links(&self, conn: &mut PgConnection) -> Result<AllowedLinks, BotStoreError> {
+        store::links::in_force(conn, &self.settings.allowed_links).await
+    }
+
     /// L'état du centre d'aide : celui de l'écran, sinon celui du serveur.
     fn help_center(&self) -> HelpCenter {
         let site = self.service.site();
@@ -489,6 +503,8 @@ fn build(
         uploads: Arc::new(tokio::sync::Semaphore::new(limits::REPLY_FILE_UPLOADS_MAX)),
         person_exports: Arc::new(tokio::sync::Semaphore::new(limits::CONTACT_EXPORT_SCREENS_AT_ONCE)),
         list_exports: Arc::new(tokio::sync::Semaphore::new(limits::BOT_LIST_EXPORTS_AT_ONCE)),
+        audit_slot: Arc::new(tokio::sync::Semaphore::new(limits::AUDIT_EXPORTS_AT_ONCE)),
+        audit_exports: Arc::new(rate_limit::RateLimiter::audit_export()),
         reports: options.reports,
         help: Arc::new(help_media::Help::new(options.help)),
         door,
@@ -567,6 +583,12 @@ fn build(
                 .layer(DefaultBodyLimit::max(limits::AUTH_BODY_MAX_BYTES))
                 .get(export_person::page),
         )
+        .route(
+            "/c/{number}/merge",
+            post(merge_person::post)
+                .layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES))
+                .get(merge_person::page),
+        )
         .route("/c/{number}/reply", post(reply::post).layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)))
         .route("/c/{number}/draft", post(draft::save).layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)))
         .route("/c/{number}/ai-draft", post(ai_draft::ask).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
@@ -622,6 +644,12 @@ fn build(
         .route("/reports", get(reports::page))
         .route("/reports/csv", get(reports::export))
         .route("/admin/audit", get(admin_audit::page))
+        .route(
+            "/admin/audit/export",
+            post(admin_audit_export::export)
+                .layer(DefaultBodyLimit::max(limits::AUTH_BODY_MAX_BYTES))
+                .get(admin_audit_export::page),
+        )
         .route("/admin/emails", get(admin_emails::page))
         .route("/admin/gaps", get(admin_gaps::page))
         .route(
@@ -915,6 +943,20 @@ fn build(
         .route(
             "/admin/ai/confirm",
             get(admin_ai::confirm).post(admin_ai::save).layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
+        )
+        .route("/admin/links", get(admin_links::page))
+        .route(
+            "/admin/links/confirm",
+            post(admin_links::save)
+                .layer(DefaultBodyLimit::max(limits::LINKS_FORM_MAX_BYTES))
+                .get(admin_links::confirm),
+        )
+        .route("/admin/role-rights", get(admin_role_rights::page))
+        .route(
+            "/admin/role-rights/confirm",
+            get(admin_role_rights::confirm)
+                .post(admin_role_rights::save)
+                .layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
         )
         .route("/admin/sessions", get(admin_sessions::page))
         .route(

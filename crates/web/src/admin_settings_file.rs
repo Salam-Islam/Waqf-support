@@ -58,6 +58,8 @@ struct Review {
     /// Une durée de fermeture ou de suppression change.
     lasting: bool,
     never_closed: bool,
+    /// Les vieilles demandes deviendront anonymes.
+    anonymise: bool,
     /// Connexions que la nouvelle durée arrêterait, si elle change.
     ended: Option<i64>,
 }
@@ -166,7 +168,7 @@ fn values(tr: &i18n::Tr<'_>, copy: &SettingsCopy) -> Vec<(&'static str, String)>
 }
 
 /// Les lignes du tableau : seulement ce qui change. `touched` : dans l'ordre de `Lasting::FIELDS`.
-fn rows(tr: &i18n::Tr<'_>, (old, new): (&SettingsCopy, &SettingsCopy), touched: [Option<i64>; 9]) -> Vec<Row> {
+fn rows(tr: &i18n::Tr<'_>, (old, new): (&SettingsCopy, &SettingsCopy), touched: [Option<i64>; 10]) -> Vec<Row> {
     let said = |text: String| if text.is_empty() { tr.msg("file-empty") } else { neutralize_bidi(&text) };
     let changed = values(tr, old).into_iter().zip(values(tr, new)).filter(|(old, new)| old != new);
     changed
@@ -209,7 +211,7 @@ async fn compare(state: &AppState, tr: &i18n::Tr<'_>, file: &str) -> Result<Revi
     };
     drop(conn);
     let lasting = new.lasting != old.lasting;
-    let touched = if lasting { touched(state, new.lasting).await? } else { [None; 9] };
+    let touched = if lasting { touched(state, new.lasting).await? } else { [None; 10] };
     let policy = match (&old.organisation, &new.organisation) {
         (None, Some(_)) => Policy::Published,
         (Some(before), Some(after)) if lasting || before != after => Policy::Changed,
@@ -223,6 +225,7 @@ async fn compare(state: &AppState, tr: &i18n::Tr<'_>, file: &str) -> Result<Revi
         policy,
         lasting,
         never_closed: close == 0 && sent > 0,
+        anonymise: new.lasting.kept().anonymise().is_some(),
         ended,
     })
 }

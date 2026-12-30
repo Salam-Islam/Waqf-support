@@ -1,0 +1,93 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("roles-title") }} · {% endblock %}
+{% block head %}
+<script src="/static/{{ assets::RIGHTS_SCRIPT.name }}" integrity="{{ assets::RIGHTS_SCRIPT.integrity }}" defer></script>
+{% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/admin">{{ tr.msg("rail-settings") }}</a></p>
+<h1>{{ tr.msg("roles-title") }}</h1>
+{%- if !alone %}
+<p>{{ tr.msg("roles-intro") }} <a href="/admin/team">{{ tr.msg("roles-intro-team") }}</a></p>
+{%- endif %}
+</div>
+</header>
+{%- if let Some((text, error)) = notice %}
+{%- if *error %}
+<p role="alert" id="reglage-erreur" class="form-error" tabindex="-1" autofocus>{{ text }}</p>
+{%- else %}
+<div class="fait" role="status"><p>{{ text }}</p>{% if let Some(undo) = undo %}<div class="fait-gestes"><a href="{{ undo }}">{{ tr.msg("roles-undo") }}</a></div>{% endif %}</div>
+{%- endif %}
+{%- endif %}
+{%- if let Some(w) = waiting %}
+<section class="droits-attente">
+<h2>{{ tr.msg("roles-waiting") }}</h2>
+<p>{{ tr.msg("roles-waiting-from") }} <b><time dir="ltr" data-local{% if let Some(iso) = w.from.iso %} datetime="{{ iso }}"{% endif %}>{{ w.from.at }} UTC</time></b></p>
+{%- if !w.labels.is_empty() || w.wait.is_some() %}
+<ul>
+{%- for label in w.labels %}
+<li>{{ label }}</li>
+{%- endfor %}
+{%- if let Some(wait) = w.wait %}
+<li>{{ wait }}</li>
+{%- endif %}
+</ul>
+{%- endif %}
+<p><a href="{{ w.drop }}">{{ tr.msg("roles-waiting-drop") }}</a></p>
+</section>
+{%- endif %}
+{%- if alone %}
+<section class="droits-seul">
+<h2>{{ tr.msg("roles-alone") }}</h2>
+<p>{{ tr.msg("roles-alone-nothing") }}</p>
+<p>{{ tr.msg("roles-alone-later") }}</p>
+<p><a class="button-neutral button" href="/admin/team/invite">{{ tr.msg("team-invite-title") }}</a></p>
+</section>
+{%- endif %}
+{% if alone %}<details{% if open %} open{% endif %}><summary>{{ tr.msg("roles-alone-see") }}</summary>{% endif %}
+<form id="droits" class="droits-form" action="/admin/role-rights/confirm" method="get" data-needs='{{ tr.with("roles-auto-needs", "%") }}' data-depends='{{ tr.with("roles-auto-depends", "%") }}' data-admin='{{ tr.msg("roles-auto-admin") }}' data-agent='{{ tr.msg("roles-auto-agent") }}'>
+<input type="hidden" name="version" value="{{ version }}">
+<table class="droits">
+<caption class="visually-hidden">{{ tr.msg("roles-title") }}</caption>
+<thead><tr><th scope="col">{{ tr.msg("roles-right") }}</th>
+{%- for (key, people) in ["roles-agent", "roles-admin"].iter().zip(people) %}<th scope="col">{{ tr.msg(key) }} <small>{{ tr.with("roles-people", people.count()) }}</small></th>{% endfor %}</tr></thead>
+{%- for (title, lines) in groups %}
+<tbody>
+<tr><th scope="rowgroup" colspan="3">{{ tr.msg(title) }}</th></tr>
+{%- if loop.first %}
+<tr><th scope="row">{{ tr.msg("roles-right-always") }}</th><td class="toujours">{{ tr.msg("roles-always") }}</td><td class="toujours">{{ tr.msg("roles-always") }}</td></tr>
+{%- endif %}
+{%- for line in lines %}
+<tr><th scope="row">{{ line.label }}{% if line.key %} <small><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#lock"/></svg>{{ tr.msg("roles-key") }}</small>{% endif %}</th>
+{%- for cell in line.cells %}
+<td><label><input type="checkbox" name="{{ cell.role }}" value="{{ line.name }}" aria-label="{{ tr.msg(cell.role_key) }}{{ tr.msg("roles-colon") }}{{ line.label }}"{% if cell.checked %} checked{% endif %}{% if cell.was %} data-was{% endif %}{% if let Some(needs) = line.needs %} data-needs="{{ needs }}"{% endif %}{% if cell.waits %} aria-describedby="attend-{{ cell.role }}-{{ line.name }}"{% endif %}><span class="plus">{{ tr.msg("roles-added") }}</span><span class="moins">{{ tr.msg("roles-removed") }}</span>{% if cell.waits %}<span class="attend" id="attend-{{ cell.role }}-{{ line.name }}">{{ tr.msg("roles-waits") }}</span>{% endif %}</label></td>
+{%- endfor %}</tr>
+{%- endfor %}
+</tbody>
+{%- endfor %}
+</table>
+<p><a href="/admin/role-rights?start=1">{{ tr.msg("roles-reset") }}</a></p>
+<fieldset class="droits-delai">
+<legend>{{ tr.msg("roles-wait") }}</legend>
+<p><label><input type="checkbox" name="wait" value="1" aria-describedby="droits-delai-aide"{% if waits %} checked{% endif %}{% if waited %} data-was{% endif %}> {{ tr.msg("roles-wait-on") }}</label></p>
+<p class="droits-heures"><label>{{ tr.msg("roles-wait-hours") }} <input type="number" name="hours" min="{{ bounds.0 }}" max="{{ bounds.1 }}" inputmode="numeric" value="{{ hours }}" data-was="{{ stored_hours }}"></label></p>
+<p class="hint" id="droits-delai-aide">{{ tr.msg("roles-wait-help") }}</p>
+</fieldset>
+<section>
+<h2>{{ tr.msg("roles-fixed") }}</h2>
+<dl class="droits-fixes">
+{%- for fixed in ["owner", "viewer", "stop", "self"] %}
+<div><dt>{{ tr.msg(&format!("roles-fixed-{fixed}")) }}</dt><dd>{{ tr.msg(&format!("roles-fixed-{fixed}-text")) }}</dd></div>
+{%- endfor %}
+</dl>
+</section>
+<p class="visually-hidden" role="status" id="droits-annonce"></p>
+<div class="droits-barre" id="droits-barre">
+<p><b id="droits-compte" data-text='{{ tr.msg("roles-count") }}'></b> <span id="droits-note"></span></p>
+<a class="button-neutral button" href="/admin/role-rights">{{ tr.msg("roles-cancel") }}</a>
+<button>{{ tr.msg("roles-check") }}</button>
+</div>
+</form>
+{% if alone %}</details>{% endif %}
+{% endblock %}

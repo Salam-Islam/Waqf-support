@@ -51,6 +51,7 @@ enum Purpose {
     ErasePerson,
     ExportPerson,
     ExportEverything,
+    ExportAudit,
     BotStop,
     BotResume,
     BotImport,
@@ -112,6 +113,7 @@ pub(crate) async fn options(
         Purpose::SensitiveSettings => ReauthPurpose::SensitiveSettings,
         Purpose::ErasePerson => ReauthPurpose::ErasePerson,
         Purpose::ExportEverything => ReauthPurpose::ExportEverything,
+        Purpose::ExportAudit => ReauthPurpose::ExportAudit,
         Purpose::ExportPerson => match req.contact.map(|id| ContactId::parse(&id)) {
             Some(Ok(contact)) => ReauthPurpose::ExportPerson(contact),
             _ => return StatusCode::UNPROCESSABLE_ENTITY.into_response(),

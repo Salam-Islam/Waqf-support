@@ -316,8 +316,8 @@ pub(crate) async fn resume(
             None => None,
         };
         let key = BotKey { session: &session, token: &token };
-        let rules = Rules { allowed: &state.settings.allowed_links, second: state.bot_second };
         let mut conn = state.pool.acquire().await?;
+        let rules = Rules { allowed: &state.links(&mut conn).await?, second: state.bot_second };
         bot_live::resume(&mut conn, reader.as_deref_mut(), &cap, (key, seen), rules, state.clock.now()).await
     };
     let done = done.await;

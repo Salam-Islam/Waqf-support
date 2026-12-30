@@ -77,6 +77,8 @@ pub struct ErasureReauth<'a> {
     pub token: &'a ReauthTokenHash,
     /// Fiches liées que l'écran a montrées à l'agent : elles restent entières, à effacer à part si c'est la même personne.
     pub apart: &'a [ContactId],
+    /// Fiches rangées dans la sienne quand l'écran a compté ses données (`Preview::merged`).
+    pub merged: &'a [ContactId],
 }
 
 /// Ce que l'écran montre avant un effacement (P2-T8b2). Lecture seule : `erase` relit tout sous verrou.
@@ -96,6 +98,8 @@ pub struct Preview {
     pub files: i64,
     /// Fiches « ombres », effacées à la suite.
     pub following: usize,
+    /// Fiches rangées dans la sienne (P1-T16b) : effacées à la suite, déjà comptées avec elle.
+    pub merged: Vec<ContactId>,
     /// Fiches qui resteront (`others`), et leur dernière demande s'il y en a une : la même personne, ou une autre.
     pub apart: Vec<(ContactId, Option<i64>)>,
 }
@@ -109,16 +113,19 @@ pub async fn preview(
     let number = i64::try_from(number.get()).map_err(|_| RepoError::Corrupt)?;
     type Row = (String, bool, Option<String>, i64, i64, i64, i64, i64);
     let row: Option<Row> = sqlx::query_as(
-        "SELECT c.id::text, c.erased_at IS NOT NULL, c.display_name,
+        // `same` : elle, et les fiches rangées dans la sienne (P1-T16b), dont les messages sont les siens.
+        "WITH same AS MATERIALIZED (SELECT k.id FROM contacts k JOIN conversations v ON k.id = v.contact_id OR k.merged_into = v.contact_id
+                                    WHERE v.number = $1)
+         SELECT c.id::text, c.erased_at IS NOT NULL, c.display_name,
                 (SELECT count(*) FROM conversations WHERE contact_id = c.id), m.messages, m.by_others, m.elsewhere,
                 m.files + (SELECT count(*) FROM reply_files r JOIN conversations o ON o.id = r.conversation_id
                             WHERE o.contact_id = c.id AND r.purged_at IS NULL)
          FROM conversations v JOIN contacts c ON c.id = v.contact_id, LATERAL (
-           SELECT count(*) AS messages, count(*) FILTER (WHERE m.author_contact_id <> c.id) AS by_others,
+           SELECT count(*) AS messages, count(*) FILTER (WHERE m.author_contact_id NOT IN (SELECT same.id FROM same)) AS by_others,
                   count(*) FILTER (WHERE o.contact_id <> c.id) AS elsewhere,
                   coalesce(sum((SELECT count(*) FROM attachments a WHERE a.message_id = m.id AND a.purged_at IS NULL)), 0)::bigint AS files
              FROM messages m JOIN conversations o ON o.id = m.conversation_id
-            WHERE o.contact_id = c.id OR m.author_contact_id = c.id) AS m
+            WHERE o.contact_id = c.id OR m.author_contact_id IN (SELECT same.id FROM same)) AS m
          WHERE v.number = $1",
     )
     .bind(number)
@@ -133,7 +140,8 @@ pub async fn preview(
                     AND lower(e.auth_results->>'dmarc_from') = split_part(lower(e.from_address::text), '@', 2)
                     AND 'ambiguous_from' <> ALL (e.suspicion), false)) AS proven
              FROM messages m JOIN email_meta e ON e.message_id_pk = m.id
-            WHERE m.author_contact_id = $1::uuid AND e.from_address::text <> '' GROUP BY e.from_address)
+            WHERE m.author_contact_id IN (SELECT id FROM contacts WHERE id = $1::uuid OR merged_into = $1::uuid)
+              AND e.from_address::text <> '' GROUP BY e.from_address)
          SELECT min(address::text), bool_or(proven) FROM (
            SELECT address, proven FROM written
            UNION ALL SELECT email, status = 'verified' FROM contact_emails WHERE contact_id = $1::uuid
@@ -145,7 +153,8 @@ pub async fn preview(
     .await?;
     let linked = if erased { Vec::new() } else { linked(conn, contact).await? };
     let mut apart: Vec<ContactId> = linked.iter().filter(|(_, shadow)| !shadow).map(|(id, _)| *id).collect();
-    let following = linked.len() - apart.len();
+    let merged = merged_into(conn, contact).await?;
+    let following = linked.iter().filter(|(id, shadow)| *shadow && !merged.contains(id)).count();
     if !erased {
         apart = others(conn, contact, &apart).await?;
     }
@@ -168,8 +177,18 @@ pub async fn preview(
         elsewhere,
         files,
         following,
+        merged,
         apart,
     }))
+}
+
+/// Les fiches rangées dans celle-ci.
+pub(crate) async fn merged_into(conn: &mut PgConnection, contact: ContactId) -> Result<Vec<ContactId>, RepoError> {
+    let ids = sqlx::query_scalar("SELECT id::text FROM contacts WHERE merged_into = $1::uuid ORDER BY id")
+        .bind(contact.to_string())
+        .fetch_all(conn)
+        .await?;
+    contact_ids(ids)
 }
 
 /// Efface le contact : ré-authentification consommée (agent), toute la liste, le registre et la ligne d'audit, dans une
@@ -195,11 +214,25 @@ pub async fn erase(
             (AuditActor::Agent(agent), "contact.erased")
         }
         Eraser::Replay => (AuditActor::System, "contact.erasure.replayed"),
+        // L'âge seul ne décide pas d'un effacement complet : `store::anonymise` relit la règle.
+        Eraser::Age => return Err(ErasureError::Reauth),
     };
     lock_contact(&mut tx, contact).await?;
     // La file avant les liens : un email validé entre les deux lectures a déjà sa fiche, lue juste après.
     if matches!(cap.by(), Eraser::Agent(_)) && mail_waiting(&mut tx).await? {
         return Err(ErasureError::Busy);
+    }
+    // Une fusion (P1-T16b) faite depuis la page change ce qui partirait : rien n'est effacé sans avoir été montré.
+    if let Some(reauth) = reauth {
+        let hidden: bool = sqlx::query_scalar(
+            "SELECT coalesce(bool_or(merged_into IS NOT NULL), false) FROM contacts WHERE id = $1::uuid",
+        )
+        .bind(contact.to_string())
+        .fetch_one(&mut *tx)
+        .await?;
+        if hidden || merged_into(&mut tx, contact).await? != reauth.merged {
+            return Err(ErasureError::Linked(Vec::new()));
+        }
     }
     let linked = linked(&mut tx, contact).await?;
     let separate: Vec<ContactId> = linked.iter().filter(|(_, shadow)| !shadow).map(|(id, _)| *id).collect();
@@ -280,7 +313,7 @@ pub async fn postpone(pool: &PgPool, contact: ContactId, now: Timestamp) -> Resu
 /// traité après l'effacement il la ferait revenir. Une boîte désactivée n'est pas traitée et un email en échec définitif
 /// a son issue : ni l'un ni l'autre ne bloque pour toujours. Le rejeu de la liste ne pose pas la question : le
 /// traitement l'attend. `erase_contact` refuse en plus, pour tous, sur les boîtes des demandes du contact.
-async fn mail_waiting(tx: &mut PgConnection) -> Result<bool, ErasureError> {
+pub(crate) async fn mail_waiting(tx: &mut PgConnection) -> Result<bool, ErasureError> {
     let waiting = "SELECT EXISTS (SELECT 1 FROM inbound_queue q JOIN mailboxes b ON b.id = q.mailbox_id WHERE b.enabled
                      AND NOT EXISTS (SELECT 1 FROM inbound_outcomes o WHERE o.inbound_id = q.inbound_id))";
     Ok(sqlx::query_scalar(waiting).fetch_one(tx).await?)
@@ -307,7 +340,7 @@ async fn others(
         "SELECT contact_id::text FROM (SELECT o.contact_id FROM contact_emails o JOIN (
            SELECT unverified_email AS address FROM contacts WHERE id = $1::uuid
            UNION SELECT e.from_address FROM messages m JOIN email_meta e ON e.message_id_pk = m.id
-                  WHERE m.author_contact_id = $1::uuid) AS a ON a.address = o.email
+                  WHERE m.author_contact_id IN (SELECT id FROM contacts WHERE id = $1::uuid OR merged_into = $1::uuid)) AS a ON a.address = o.email
           WHERE o.contact_id <> $1::uuid UNION SELECT unnest($2::uuid[])) AS others ORDER BY contact_id",
     )
     .bind(contact.to_string())
@@ -318,7 +351,7 @@ async fn others(
 }
 
 /// Verrouille une fiche dans l'ordre de `erase_contact` : ses demandes, puis elle.
-async fn lock_contact(tx: &mut PgConnection, contact: ContactId) -> Result<(), ErasureError> {
+pub(crate) async fn lock_contact(tx: &mut PgConnection, contact: ContactId) -> Result<(), ErasureError> {
     for lock in [
         "SELECT 1 FROM conversations WHERE contact_id = $1::uuid ORDER BY id FOR UPDATE",
         "SELECT 1 FROM contacts WHERE id = $1::uuid FOR UPDATE",
@@ -329,7 +362,7 @@ async fn lock_contact(tx: &mut PgConnection, contact: ContactId) -> Result<(), E
 }
 
 /// Une fiche et sa ligne d'audit ; faux si elle était déjà effacée.
-async fn erase_one(
+pub(crate) async fn erase_one(
     tx: &mut PgConnection,
     (actor, action): (AuditActor, &'static str),
     id: ContactId,
@@ -388,11 +421,11 @@ async fn erase_one(
     Ok(true)
 }
 
-fn contact_ids(ids: Vec<String>) -> Result<Vec<ContactId>, RepoError> {
+pub(crate) fn contact_ids(ids: Vec<String>) -> Result<Vec<ContactId>, RepoError> {
     ids.iter().map(|id| ContactId::parse(id).map_err(|_| RepoError::Corrupt)).collect()
 }
 
-fn texts(ids: &[ContactId]) -> Vec<String> {
+pub(crate) fn texts(ids: &[ContactId]) -> Vec<String> {
     ids.iter().map(ContactId::to_string).collect()
 }
 

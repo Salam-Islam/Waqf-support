@@ -242,10 +242,10 @@ pub(crate) async fn undo(
     let Some(op) = fresh_op() else { return StatusCode::INTERNAL_SERVER_ERROR.into_response() };
     let done = async {
         let mut conn = state.pool.acquire().await?;
-        let (links, now) = (&state.settings.allowed_links, state.clock.now());
+        let (links, now) = (state.links(&mut conn).await?, state.clock.now());
         match seen {
             Some(seen) => {
-                bot_rollback::undo_response(&mut conn, Editor::Kb(&kb), id, seen, links, now).await.map(|_| ())
+                bot_rollback::undo_response(&mut conn, Editor::Kb(&kb), id, seen, &links, now).await.map(|_| ())
             }
             None => bot_rollback::undo(&mut conn, &cap, op, id, revision, now).await.map(|_| ()),
         }

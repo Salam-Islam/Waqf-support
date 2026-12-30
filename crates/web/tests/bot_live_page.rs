@@ -1682,3 +1682,91 @@ async fn ac_p6_t8_uncovered_topics_need_the_right_and_say_what_is_missing() -> R
     assert_eq!(status("/bot/uncovered").await?, StatusCode::INTERNAL_SERVER_ERROR);
     Ok(())
 }
+
+/// Un bot en marche qui mène à `aide.example.org`, sur un serveur qui le permet.
+async fn linking() -> R<(PgPool, testkit::db::TestDb, Router)> {
+    let file = serde_json::json!({"format": 3, "responses": [], "flows": [{"id": 1, "name": "Accueil", "kind": "default", "blocks": [
+        {"id": 1, "type": "start", "next": 2},
+        {"id": 2, "type": "link", "text": {"fr": "Voir l'aide"}, "url": "https://aide.example.org/a", "next": 3},
+        {"id": 3, "type": "team"}]}]});
+    let links = AllowedLinks::parse(&["aide.example.org/"])?;
+    let exchange =
+        kb::bot_format::read_graph(file.to_string().as_bytes(), &links, &domain::bot::Label::parse("Essai")?)
+            .map_err(|e| format!("{e:?}"))?;
+    let (pool, db) = running_in(exchange.draft(), &[Locale::parse("fr")?], &links).await?;
+    let options = web::Options { bot: BotSource::Live, reports: Some(pool.clone()), ..web::Options::default() };
+    let app = app_linked(&pool, Arc::new(web::SystemClock), true, (options, links))?;
+    Ok((pool, db, app))
+}
+
+async fn bot_state(pool: &PgPool) -> R<String> {
+    Ok(sqlx::query_scalar("SELECT state FROM bot_live").fetch_one(pool).await?)
+}
+
+/// P2-T37c : le bot déjà en mémoire relit la liste à chaque visite ; un site ajouté ne change rien, un site retiré l'arrête, même
+/// si le contrôle de l'enregistrement n'a pas eu lieu.
+#[tokio::test]
+async fn ac_p2_t37_removed_link_never_served_again() -> R {
+    let (pool, _db, app) = linking().await?;
+    assert!(get(&app, BOT).await?.1.contains("https://aide.example.org/a"));
+    let set = async |entries: &[&str]| {
+        let sql = "UPDATE service_settings SET links_version = links_version + 1, allowed_links = $1";
+        sqlx::query(sql).bind(entries).execute(&pool).await
+    };
+    set(&["aide.example.org/", "autre.example.org/"]).await?;
+    assert!(get(&app, BOT).await?.1.contains("https://aide.example.org/a"));
+    assert_eq!(bot_state(&pool).await?, "running");
+    set(&["autre.example.org/"]).await?;
+    assert_form(&app, "site retiré").await?;
+    assert_eq!(bot_state(&pool).await?, "stopped");
+    Ok(())
+}
+
+/// P2-T37c : la page de confirmation annonce l'arrêt du bot ; l'enregistrement l'arrête tout de suite, avec une alerte.
+#[tokio::test]
+async fn ac_p2_t37_removing_a_link_of_the_bot_is_announced() -> R {
+    const TOKEN: [u8; 32] = [7; 32];
+    let (pool, _db, app) = linking().await?;
+    let cookie = signed_in(&pool).await?;
+    sqlx::query("UPDATE agents SET role = 'owner'").execute(&pool).await?;
+    let warns = async |links: &str| -> R<bool> {
+        let html = staff(&app, &cookie, &format!("/admin/links/confirm?links={links}")).await?;
+        Ok(html.contains(r#"id="bot-arrete""#))
+    };
+    assert!(warns("autre.example.org").await?);
+    assert!(!warns("autre.example.org%0Aaide.example.org/a").await?);
+    let save = async |version: i64, links: &str| -> R<StatusCode> {
+        use store::sessions::{ReauthPurpose, ReauthTokenHash};
+        let signed = ReauthTokenHash::of(&TOKEN, ReauthPurpose::SensitiveSettings);
+        sqlx::query("UPDATE sessions SET reauth_at = now(), reauth_token_hash = $1")
+            .bind(signed.as_bytes().as_slice())
+            .execute(&pool)
+            .await?;
+        let request = Request::get("/login").header(header::COOKIE, &cookie).header("x-waqf-client-ip", "192.0.2.7");
+        let res = app.clone().oneshot(request.body(Body::empty())?).await?;
+        let seed = res.headers().get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?;
+        let seed = seed.split(';').next().ok_or("cookie vide")?.to_owned();
+        let html = String::from_utf8(to_bytes(res.into_body(), 1 << 20).await?.to_vec())?;
+        let token = html.split_once(r#"<meta name="csrf-token" content=""#).ok_or("pas de jeton")?.1;
+        let request = Request::post("/admin/links/confirm")
+            .header(header::COOKIE, format!("{seed}; {cookie}"))
+            .header("HX-CSRF", token.split('"').next().ok_or("jeton mal formé")?)
+            .header("X-Waqf-Reauth", data_encoding::BASE64URL_NOPAD.encode(&TOKEN))
+            .header(header::ORIGIN, "https://support.example.org")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("x-waqf-client-ip", "192.0.2.7");
+        let body = serde_json::json!({"version": version.to_string(), "links": links}).to_string();
+        Ok(app.clone().oneshot(request.body(Body::from(body))?).await?.status())
+    };
+    assert_eq!(save(0, "aide.example.org/ autre.example.org/").await?, StatusCode::NO_CONTENT);
+    assert_eq!(bot_state(&pool).await?, "running");
+    assert_eq!(save(1, "autre.example.org/").await?, StatusCode::NO_CONTENT);
+    assert_eq!(bot_state(&pool).await?, "stopped", "sans attendre une visite");
+    let told = "SELECT count(*) FROM outbox WHERE payload->>'template' = 'bot_load_refused'";
+    assert_eq!(sqlx::query_scalar::<_, i64>(told).fetch_one(&pool).await?, 1);
+    assert!(!warns("").await?, "déjà arrêté");
+    // Un bot arrêté n'est pas contrôlé : aucune alerte de plus.
+    assert_eq!(save(2, "").await?, StatusCode::NO_CONTENT);
+    assert_eq!(sqlx::query_scalar::<_, i64>(told).fetch_one(&pool).await?, 1);
+    Ok(())
+}

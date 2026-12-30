@@ -26,6 +26,7 @@ use domain::richtext::{Block, Inline};
 use domain::{ArticleId, ArticleImageId, Locale, Timestamp, limits};
 use kb::bot_format::{GraphExchange, read_graph};
 use sqlx::PgPool;
+use store::bot::BotStoreError;
 use store::bot_live::{self, Pointer};
 use tokio::sync::Mutex;
 use tracing::Instrument;
@@ -121,10 +122,11 @@ pub(crate) async fn today(state: &AppState, source: &Source) -> Option<Arc<Bot>>
     tokio::time::timeout(limits::WIDGET_HOME_WAIT, source.bot(state)).await.ok().flatten()
 }
 
-/// Le dernier chargement de la version en marche : quand, pour quel pointeur, et le bot s'il a réussi.
+/// Le dernier chargement de la version en marche : quand, pour quel pointeur et quels liens permis, et le bot s'il a réussi.
 pub(crate) struct Kept {
     read_at: Timestamp,
     pointer: Pointer,
+    links: AllowedLinks,
     bot: Option<Arc<Bot>>,
 }
 
@@ -152,24 +154,32 @@ impl Source {
     }
 
     /// `None` : rien à montrer. La version en marche se relit à chaque visite par son pointeur ; son contenu, gardé en
-    /// mémoire, seulement quand le pointeur a changé, ou `BOT_LOAD_RETRY` après un échec.
+    /// mémoire, seulement quand le pointeur ou les liens permis ont changé, ou `BOT_LOAD_RETRY` après un échec.
     pub(crate) async fn bot(&self, state: &AppState) -> Option<Arc<Bot>> {
         let kept = match self {
             Self::Example(bot) => return Some(Arc::clone(bot)),
             Self::Live(kept) => kept,
         };
-        let pointer = state.help.read(&state.pool, |conn| Box::pin(bot_live::pointer(conn))).await.ok()??;
+        // La liste des liens permis se relit avec lui : un site retiré arrête la version qui le cite.
+        let server = state.settings.allowed_links.clone();
+        let read = state.help.read(&state.pool, move |conn| {
+            Box::pin(async move {
+                let Some(pointer) = bot_live::pointer(&mut *conn).await? else { return Ok(None) };
+                Ok::<_, BotStoreError>(Some((pointer, store::links::in_force(conn, &server).await?)))
+            })
+        });
+        let (pointer, links) = read.await.ok()??;
         // Un seul chargement à la fois : les autres visites attendent le sien.
         let mut kept = Arc::clone(kept).lock_owned().await;
         let now = state.clock.now();
-        if let Some(last) = kept.as_ref().filter(|last| last.pointer == pointer) {
+        if let Some(last) = kept.as_ref().filter(|last| last.pointer == pointer && last.links == links) {
             // Horloge revenue en arrière (`None`) : nouvel essai.
             let waits = now.duration_since(last.read_at).is_some_and(|age| age < limits::BOT_LOAD_RETRY);
             if last.bot.is_some() || waits {
                 return last.bot.clone();
             }
         }
-        let (pool, audit, links) = (state.pool.clone(), state.reports.clone(), state.settings.allowed_links.clone());
+        let (pool, audit) = (state.pool.clone(), state.reports.clone());
         // Dans sa propre tâche : un visiteur parti n'interrompt pas un chargement que les suivants attendent.
         let load = async move {
             let loaded =
@@ -182,7 +192,7 @@ impl Source {
                     (pointer, None)
                 }
             };
-            *kept = Some(Kept { read_at: now, pointer, bot: bot.clone() });
+            *kept = Some(Kept { read_at: now, pointer, links, bot: bot.clone() });
             bot
         };
         tokio::spawn(load.in_current_span()).await.ok().flatten()

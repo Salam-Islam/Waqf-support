@@ -380,12 +380,13 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
             "app_rw",
             "service_settings",
             "UPDATE",
-            "ai_calls_a_day ai_fresh_days ai_on ai_version answer_review_days article_feedback_days article_review_days auto_close_hours auto_resolve_hours bot_list_email_months bot_list_settled_months bot_lockout_hours bot_lockout_on bot_next_at bot_next_lockout_hours bot_next_lockout_on bot_next_second_person \
+            "ai_calls_a_day ai_fresh_days ai_on ai_version allowed_links anonymise_months answer_review_days article_feedback_days article_review_days auto_close_hours auto_resolve_hours bot_list_email_months bot_list_settled_months bot_lockout_hours bot_lockout_on bot_next_at bot_next_lockout_hours bot_next_lockout_on bot_next_second_person \
              bot_report_days bot_review_days bot_second_person bot_version default_language everyday_version form_disposable form_mailbox form_on form_sites form_version \
-             help_center help_version languages languages_version lasting_version mail_canary mail_origin mail_sending mail_version mailbox_archive_months notice_keep_hours org_address org_backup_days org_contact org_host org_mail_host \
+             help_center help_version languages languages_version lasting_version links_version mail_canary mail_origin mail_sending mail_version mailbox_archive_months notice_keep_hours org_address org_backup_days org_contact org_host org_mail_host \
              org_name org_outside_eu org_version pause_2_hours pause_3_hours pause_4_hours pause_5_hours pause_usual_hours pauses_version privacy_updated_at raw_days received_file_days reminders_version reply_cancel_secs routing_on sent_file_days setup_ended setup_passed setup_profile \
              signature_ar signature_en signature_fr signature_version signed_in_idle_hours signed_in_max_days signed_in_version sla_high_first_hours sla_high_resolution_hours sla_low_first_hours sla_low_resolution_hours \
-             sla_normal_first_hours sla_normal_resolution_hours sla_soon_hours sla_urgent_first_hours sla_urgent_resolution_hours time_zone tool_name tool_version translation_late_days zone_version"
+             sla_normal_first_hours sla_normal_resolution_hours sla_soon_hours sla_urgent_first_hours sla_urgent_resolution_hours time_zone tool_name tool_version translation_late_days \
+             updates_by_hand updates_checked_at updates_found updates_hour updates_mode updates_security updates_version zone_version"
                 .to_string(),
         ),
         // Un tag s'archive, se modifie et se fusionne (0114) : jamais son identifiant ni son slug.
@@ -444,9 +445,10 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_ro", "conversations", "SELECT", reportable.to_string()),
         // Chiffres (P2-T6c, 0136) : le titre d'une réponse type, écrit par l'équipe ; jamais son texte.
         ("app_ro", "responses", "SELECT", "id title archived_at".to_string()),
-        ("app_rw", "conversations", "INSERT", format!("id channel subject attributes created_at bot_version bot_from bot_answers_lost {mutable}")),
-        // `confirmed_email` : adresse du formulaire confirmée par le lien de suivi (P3-T3a, 0112) ; `disowned_at` : reniée par ce lien (0117).
-        ("app_rw", "conversations", "UPDATE", format!("{mutable} confirmed_email disowned_at")),
+        ("app_rw", "conversations", "INSERT", format!("id channel subject attributes created_at bot_version bot_from bot_answers_lost reply_email {mutable}")),
+        // `confirmed_email` : adresse du formulaire confirmée par le lien de suivi (P3-T3a, 0112) ; `disowned_at` : reniée par ce lien (0117) ;
+        // `reply_email` : où l'on répond quand la fiche a plusieurs adresses (P1-T16b, 0187).
+        ("app_rw", "conversations", "UPDATE", format!("{mutable} confirmed_email disowned_at reply_email")),
         ("app_rw", "messages", "UPDATE", "delivery body_text body_new_text body_html_clean language".to_string()),
         ("app_rw", "agent_invitations", "UPDATE", "used_at".to_string()),
         // Effacement d'un contact (P2-T8b, 0091) : chacun limité par `erasure_guard` aux lignes d'un contact effacé.

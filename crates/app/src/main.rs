@@ -9,6 +9,8 @@
 //! `app import-all --from <dossier> [chemin/config.toml]` remet un export complet dans une base neuve (P2-T13c) ;
 //! `app images-retry [chemin/config.toml]` remet en attente les images que le service `render`, en panne, n'a pas copiées ;
 //! `app migrate [--bootstrap <superutilisateur>] [chemin/config.toml]` joue les migrations (P0-T9b, ARCHITECTE §8).
+//! `app update-due [chemin/config.toml]` et `app update-seen none|<version> ordinary|security alone|by-hand [chemin/config.toml]`
+//! servent à la minuterie des mises à jour du serveur (P2-T52b) : est-ce l'heure, et que faire de la version trouvée.
 //! Ce fichier ne contient jamais de secret (ARCHITECTURE §10) :
 //! les secrets viennent d'un fichier d'identifiants systemd (`$CREDENTIALS_DIRECTORY/<nom>`), sinon (développement) de la
 //! variable `WAQF_<NOM>`.
@@ -29,6 +31,7 @@ use domain::proof_of_work::Difficulty;
 use domain::retention::{RetentionMode, RetentionPolicy};
 use domain::service_settings::ServiceSettings;
 use domain::sla::AutoClose;
+use domain::updates::{Content, Install, Release, Step, Waiting as Update};
 use domain::{ContactId, ConversationPrefix, EmailAddress, Locale, Timestamp, limits};
 use jobs::heartbeat::{Beat, Heartbeats};
 use jobs::pass_log::Task;
@@ -520,6 +523,30 @@ async fn images_retry(config: &Config) -> Result<u64> {
     Ok(count)
 }
 
+/// La réponse à la minuterie des mises à jour, connexion comprise.
+async fn update_answer(config: &Config, command: &Command) -> Result<&'static str> {
+    let now = Timestamp::from_unix_micros(i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros())?)?;
+    let mut conn = PgConnection::connect_with(&database_options(config, "db_password")?)
+        .await
+        .context("connexion à la base impossible")?;
+    update_word(&mut conn, command, now).await
+}
+
+/// Ce que l'application répond (P2-T52b), en un mot. Dans le doute, une erreur : le script n'installe que sur « install ».
+async fn update_word(conn: &mut PgConnection, command: &Command, now: Timestamp) -> Result<&'static str> {
+    match command {
+        Command::UpdateDue => Ok(if store::service_settings::updates::due(conn, now).await? { "now" } else { "later" }),
+        Command::UpdateSeen(update) => {
+            let step = store::service_settings::updates::record(conn, *update, now).await?;
+            if let Some(update) = update {
+                tracing::info!(release = %update.release, ?step, "version plus récente trouvée");
+            }
+            Ok(if step == Step::Install { "install" } else { "wait" })
+        }
+        _ => anyhow::bail!("commande sans réponse pour la minuterie"),
+    }
+}
+
 /// Import d'un export complet (P2-T13c) dans la base neuve de ce serveur : les données en `migrator`, propriétaire des
 /// tables, la ligne d'audit sous le rôle de l'application. La ligne rendue ne porte que des nombres.
 async fn import_all(config: &Config, dir: &Path) -> Result<String> {
@@ -563,9 +590,9 @@ async fn articles_import(config: &Config, email: &str, dir: &Path) -> Result<(St
 async fn responses_import(config: &Config, email: &str, dir: &Path) -> Result<(String, bool)> {
     let json = read_bounded(&dir.join("responses.json"), limits::RESPONSE_IMPORT_MAX_BYTES)
         .context("responses.json absent ou illisible dans le dossier")?;
-    let file = kb::response_import::read(&json, &allowed_links(config)?)
-        .context("responses.json refusé, rien n'est repris")?;
     let (mut conn, cap, now) = content_import(config, email).await?;
+    let links = store::links::in_force(&mut conn, &allowed_links(config)?).await?;
+    let file = kb::response_import::read(&json, &links).context("responses.json refusé, rien n'est repris")?;
     let (report, done) = store::response_import::import(&mut conn, &cap, &file, now).await;
     tracing::info!(imported = report.imported, refused = report.refused.len(), "réponses types reprises");
     Ok((report.to_string(), imported_whole(done) && report.refused.is_empty()))
@@ -1035,6 +1062,13 @@ async fn process(
     };
     // Durées de conservation (P2-T8b4) : ici, car la tâche `effacement` supprime les fichiers qu'elle met en file.
     let mut retention_pause = pause.named("retention");
+    // Vieilles demandes rendues anonymes (P2-T8b5), si l'option est cochée : après le rejeu des effacements, et sur des réglages lus.
+    let mut age_pause = pause.named("anonymisation");
+    let anonymising = async {
+        if known(&erasure, &live, &pool, &mut age_pause).await {
+            jobs::anonymise::run(&pool, &live, &web::SystemClock, &mut age_pause).await;
+        }
+    };
     let flood = jobs::ack::FloodAlert::default();
     let settings = || {
         let acks = if live.outgoing().acks() { AutoAcks::On } else { AutoAcks::Off };
@@ -1055,6 +1089,7 @@ async fn process(
         rendering,
         scanning,
         jobs::retention::run(&pool, &live, &web::SystemClock, &mut retention_pause),
+        anonymising,
     );
     Exit::Stopped
 }
@@ -1261,6 +1296,45 @@ fn audit_check_report(verification: store::audit_anchor::Verification, seq: i64)
     }
 }
 
+/// Vérifie un fichier exporté du journal d'audit (`audit-file`, P2-T24), lu sur l'entrée standard, sans la base : signature,
+/// raccord à `after`, chaîne. Rend la ligne à afficher et le code de sortie, les mêmes que `audit-check`.
+fn audit_file(input: impl Read, key: &store::audit::AuditExportKey, after: &[u8; 32]) -> Result<(u8, String)> {
+    use store::audit::ExportError;
+    let mut file = Vec::new();
+    // Un octet de trop : un fichier trop grand est refusé, pas coupé.
+    input
+        .take(u64::try_from(limits::AUDIT_EXPORT_MAX_BYTES)?.saturating_add(1))
+        .read_to_end(&mut file)
+        .context("NON VÉRIFIÉ : fichier illisible")?;
+    anyhow::ensure!(!file.is_empty(), "NON VÉRIFIÉ : aucun fichier reçu (le donner avec « < fichier »)");
+    let Ok(file) = String::from_utf8(file) else {
+        return Ok((2, "ÉCART : ce n'est pas un fichier d'export du journal".to_owned()));
+    };
+    Ok(match store::audit::verify_export(&file, key, after) {
+        Ok(verified) => {
+            let hash: String = verified.last_hash.iter().map(|byte| format!("{byte:02x}")).collect();
+            let rest = if verified.complete { "" } else { " ; le journal continuait, dans un fichier suivant" };
+            let (rows, last) = (verified.rows, verified.last_seq);
+            (
+                0,
+                format!(
+                    "conforme : {rows} ligne(s), rien de modifié ni de retiré ; finit à la ligne {last}, empreinte {hash}{rest}"
+                ),
+            )
+        }
+        Err(ExportError::Detached) => (
+            2,
+            "ÉCART : fichier bien signé, mais il ne suit pas l'empreinte donnée ; donner avec --after l'empreinte où \
+             finit le fichier précédent"
+                .to_owned(),
+        ),
+        Err(error @ (ExportError::MissingSignature | ExportError::BadSignature)) => {
+            (2, format!("ÉCART : {error} ; fichier modifié, coupé, ou signé par un autre serveur ou un ancien secret"))
+        }
+        Err(error) => (2, format!("ÉCART : {error}")),
+    })
+}
+
 /// Réglages de l'empreinte d'audit, vérifiés avant de lancer la moindre tâche : adresse, secrets, pool de lecture.
 fn audit_anchor_setup(config: &Config, credentials_dir: Option<PathBuf>) -> Result<Option<AnchorSetup>> {
     let Some(to) = config.audit_anchor_to.as_deref() else { return Ok(None) };
@@ -1437,7 +1511,10 @@ const USAGE: &str = "usage : app [config.toml] | app bootstrap-admin --email <ad
                      | app articles-import --email <adresse> --from <dossier> [config.toml] \
                      | app responses-import --email <adresse> --from <dossier> [config.toml] \
                      | app images-retry [config.toml] \
+                     | app update-due [config.toml] \
+                     | app update-seen none|<version> ordinary|security alone|by-hand [config.toml] \
                      | app audit-check <ligne> <empreinte> [config.toml] \
+                     | app audit-file [--after <empreinte>] [config.toml] < <fichier exporté> \
                      | app bot-first-version --languages <fr,ar,…> --digest <empreinte relue> [config.toml]";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1456,7 +1533,12 @@ enum Command {
     Migrate,
     MigrateBootstrap(String),
     AuditCheck(store::audit_anchor::Head),
+    /// Empreinte où finit le fichier précédent ; 32 octets nuls pour un fichier qui part du début du journal.
+    AuditFile([u8; 32]),
     ImagesRetry,
+    UpdateDue,
+    /// `None` : aucune version plus récente.
+    UpdateSeen(Option<Update>),
     BotFirstVersion(Vec<Locale>, store::bot_review::ContentDigest),
 }
 
@@ -1526,6 +1608,25 @@ fn parse_args(args: &[String]) -> Result<(Command, PathBuf)> {
         }
         [command, rest @ ..] if command == "migrate" => (Command::Migrate, rest),
         [command, rest @ ..] if command == "images-retry" => (Command::ImagesRetry, rest),
+        [command, rest @ ..] if command == "update-due" => (Command::UpdateDue, rest),
+        [command, none, rest @ ..] if command == "update-seen" && none == "none" => (Command::UpdateSeen(None), rest),
+        [command, release, content, install, rest @ ..] if command == "update-seen" => {
+            let update = Update {
+                release: Release::parse(release)?,
+                content: match content.as_str() {
+                    "ordinary" => Content::Ordinary,
+                    "security" => Content::Security,
+                    _ => anyhow::bail!(USAGE),
+                },
+                install: match install.as_str() {
+                    "alone" => Install::Alone,
+                    "by-hand" => Install::ByHand,
+                    _ => anyhow::bail!(USAGE),
+                },
+            };
+            (Command::UpdateSeen(Some(update)), rest)
+        }
+        [command, ..] if command == "update-seen" => anyhow::bail!(USAGE),
         [command, rest @ ..] if command == "audit-check" => match rest {
             [seq, hash, rest @ ..] => {
                 let head = store::audit_anchor::Head::parse(seq, hash).context("ligne ou empreinte mal formée")?;
@@ -1533,6 +1634,11 @@ fn parse_args(args: &[String]) -> Result<(Command, PathBuf)> {
             }
             _ => anyhow::bail!(USAGE),
         },
+        [command, flag, hash, rest @ ..] if command == "audit-file" && flag == "--after" => {
+            let head = store::audit_anchor::Head::parse("1", hash).context("empreinte mal formée")?;
+            (Command::AuditFile(head.hash), rest)
+        }
+        [command, rest @ ..] if command == "audit-file" => (Command::AuditFile([0; 32]), rest),
         [command, rest @ ..] if command == "bot-first-version" => match rest {
             [flag, codes, digest_flag, digest, rest @ ..] if flag == "--languages" && digest_flag == "--digest" => {
                 let served = codes.split(',').map(Locale::parse).collect::<Result<Vec<_>, _>>();
@@ -1748,9 +1854,22 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
                 .context("résultat non affiché")?;
             return Ok(ExitCode::SUCCESS);
         }
+        Command::UpdateDue | Command::UpdateSeen(_) => {
+            logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
+            writeln!(std::io::stdout(), "{}", update_answer(&config, &command).await?)
+                .context("réponse non affichée")?;
+            return Ok(ExitCode::SUCCESS);
+        }
         Command::AuditCheck(head) => {
             logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
             let (code, line) = audit_check_report(audit_check(&config, &head).await?, head.seq);
+            writeln!(std::io::stdout(), "{line}").context("résultat non affiché")?;
+            return Ok(ExitCode::from(code));
+        }
+        Command::AuditFile(after) => {
+            logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
+            let key = store::audit::AuditExportKey::derive_from_hex(&secret("ip_hash_key")?)?;
+            let (code, line) = audit_file(std::io::stdin().lock(), &key, &after)?;
             writeln!(std::io::stdout(), "{line}").context("résultat non affiché")?;
             return Ok(ExitCode::from(code));
         }
@@ -1762,7 +1881,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
             let mut conn = PgConnection::connect_with(&database_options(&config, "db_password")?)
                 .await
                 .context("connexion à la base impossible")?;
-            let allowed = allowed_links(&config)?;
+            let allowed = store::links::in_force(&mut conn, &allowed_links(&config)?).await?;
             let number = store::bot_review::first_version(
                 &mut conn,
                 &served,
@@ -1869,7 +1988,8 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         if reader.is_none() {
             tracing::warn!("contrôle du bot sans journal d'audit (secret db_ro_password absent) : empreintes seules");
         }
-        Ok(store::bot_live::check_on_load(&mut conn, reader.as_deref_mut(), &settings.allowed_links, now).await?)
+        let links = store::links::in_force(&mut conn, &settings.allowed_links).await?;
+        Ok(store::bot_live::check_on_load(&mut conn, reader.as_deref_mut(), &links, now).await?)
     }
     .await;
     match bot_check {
@@ -2047,14 +2167,15 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
 mod tests {
     use super::{
         AutoAcks, Command, Duration, Exit, Heartbeats, StopPause, allowed_links, audit_anchor_setup,
-        audit_check_report, auto_acks, auto_close, auto_delays, bot_source, check_form_ack_from, check_found,
-        check_mailboxes, check_mailboxes_at_startup, check_privacy_at_startup, contact_form, finish_tasks,
+        audit_check_report, audit_file, auto_acks, auto_close, auto_delays, bot_source, check_form_ack_from,
+        check_found, check_mailboxes, check_mailboxes_at_startup, check_privacy_at_startup, contact_form, finish_tasks,
         form_ack_from, help_center, images_retry, log_filter, log_panics_without_payload, parse_args, parse_config,
         privacy_ready, reply_cancel, retention, run, run_then_quit, secret_from, serve_logs, serve_until_stopped,
         shutdown_grace, sla_policy, spawn_supervised,
     };
     use domain::retention::{RetentionMode, RetentionPolicy};
     use domain::sla::AutoClose;
+    use domain::updates::{Content, Install, Release, Waiting as Update};
     use tracing::Level;
 
     /// Journal d'essai : tout ce que `tracing` écrit va dans un tampon partagé.
@@ -2307,6 +2428,72 @@ mod tests {
         ] {
             assert!(parse_args(&args(bad)).is_err(), "{bad:?}");
         }
+        Ok(())
+    }
+
+    /// P2-T24 : la commande du serveur qui vérifie un fichier exporté depuis l'écran du journal.
+    #[test]
+    fn ac_p2_t24_audit_file_command_line() -> anyhow::Result<()> {
+        let hex = "ab".repeat(32);
+        for (given, after, config) in [
+            (&["audit-file"][..], [0; 32], "config.toml"),
+            (&["audit-file", "c.toml"], [0; 32], "c.toml"),
+            (&["audit-file", "--after", &hex], [0xab; 32], "config.toml"),
+            (&["audit-file", "--after", &hex, "c.toml"], [0xab; 32], "c.toml"),
+        ] {
+            assert_eq!(parse_args(&args(given))?, (Command::AuditFile(after), config.into()), "{given:?}");
+        }
+        for bad in [
+            &["audit-file", "--after"][..],
+            &["audit-file", "--after", "abcd"],
+            &["audit-file", "--before", &hex],
+            &["audit-file", "a.toml", "b.toml"],
+        ] {
+            assert!(parse_args(&args(bad)).is_err(), "{bad:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p2_t24_audit_file_says_whether_an_export_was_changed() -> anyhow::Result<()> {
+        use store::audit::{AuditExportKey, sign_export};
+        let key = AuditExportKey::derive(&[7; 32])?;
+        let hex = "ab".repeat(32);
+        let body = |complete: bool| {
+            format!(
+                "{{\"format\":\"audit-export-v1\",\"after_seq\":41,\"anchor\":\"{hex}\"}}\n\
+                 {{\"end\":true,\"rows\":0,\"complete\":{complete}}}\n"
+            )
+        };
+        let file = sign_export(body(true), &key);
+        let said = |file: &[u8], after| audit_file(file, &key, &after);
+
+        let (code, line) = said(file.as_bytes(), [0xab; 32])?;
+        assert!(code == 0 && line.starts_with("conforme : 0 ligne(s)"), "{line}");
+        assert!(line.contains("ligne 41") && line.ends_with(&hex), "de quoi vérifier le fichier suivant : {line}");
+        let (code, line) = said(sign_export(body(false), &key).as_bytes(), [0xab; 32])?;
+        assert!(code == 0 && line.contains("le journal continuait"), "{line}");
+
+        let (code, line) = said(file.as_bytes(), [0; 32])?;
+        assert!(code == 2 && line.starts_with("ÉCART") && line.contains("--after"), "{line}");
+        let edited = file.replace("41", "42");
+        for (wrong, why) in [
+            (edited.as_bytes(), "signature d'export invalide ; fichier modifié"),
+            (&b"{}\n"[..], "signature d'export absente ; fichier modifié"),
+            (&b"\xff\n"[..], "pas un fichier d'export"),
+            (sign_export("{}\n".to_owned(), &key).as_bytes(), "mal formé à la ligne 1"),
+        ] {
+            let (code, line) = said(wrong, [0xab; 32])?;
+            assert!(code == 2 && line.starts_with("ÉCART") && line.contains(why), "{line}");
+        }
+        let other = AuditExportKey::derive(&[8; 32])?;
+        assert_eq!(audit_file(file.as_bytes(), &other, &[0xab; 32])?.0, 2, "autre secret");
+
+        // Un octet de trop est vu, une suite sans fin n'est pas lue ; rien reçu n'est pas une vérification.
+        let (code, line) = audit_file(std::io::repeat(b'a'), &key, &[0; 32])?;
+        assert!(code == 2 && line.contains("trop grand"), "{line}");
+        let nothing = said(b"", [0; 32]).err().map(|error| error.to_string());
+        assert!(nothing.is_some_and(|error| error.starts_with("NON VÉRIFIÉ")));
         Ok(())
     }
 
@@ -3096,6 +3283,60 @@ mod tests {
         assert_eq!(args(&["images-retry"])?, (Command::ImagesRetry, "config.toml".into()));
         assert_eq!(args(&["images-retry", "/etc/x.toml"])?, (Command::ImagesRetry, "/etc/x.toml".into()));
         assert!(args(&["images-retry", "--force"]).is_err());
+        Ok(())
+    }
+
+    /// P2-T52b : les deux commandes de la minuterie ; un mot inconnu n'est jamais pris pour « rien à installer ».
+    #[test]
+    fn ac_p2_t52_update_commands() -> anyhow::Result<()> {
+        let args = |list: &[&str]| parse_args(&list.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>());
+        let seen = |release, content, install| -> anyhow::Result<Command> {
+            Ok(Command::UpdateSeen(Some(Update { release: Release::parse(release)?, content, install })))
+        };
+        assert_eq!(args(&["update-due", "/etc/x.toml"])?, (Command::UpdateDue, "/etc/x.toml".into()));
+        assert_eq!(args(&["update-seen", "none", "/etc/x.toml"])?, (Command::UpdateSeen(None), "/etc/x.toml".into()));
+        let flaw = args(&["update-seen", "1.2.3", "security", "alone", "/etc/x.toml"])?;
+        assert_eq!(flaw, (seen("1.2.3", Content::Security, Install::Alone)?, "/etc/x.toml".into()));
+        let plain = args(&["update-seen", "1.2.3", "ordinary", "by-hand"])?;
+        assert_eq!(plain, (seen("1.2.3", Content::Ordinary, Install::ByHand)?, "config.toml".into()));
+        for wrong in [
+            &["update-seen"][..],
+            &["update-seen", "1.2.3"],
+            &["update-seen", "1.2.3", "security"],
+            &["update-seen", "1.2", "security", "alone"],
+            &["update-seen", "1.2.3", "alone", "security"],
+            &["update-seen", "1.2.3", "security", "yes"],
+            &["update-due", "a.toml", "b.toml"],
+        ] {
+            assert!(args(wrong).is_err(), "{wrong:?}");
+        }
+        Ok(())
+    }
+
+    /// P2-T52b : un mot par question ; une base injoignable est une erreur, jamais une permission d'installer.
+    #[tokio::test]
+    async fn ac_p2_t52_update_answers() -> anyhow::Result<()> {
+        let (pool, _db) = testkit::db::fresh().await.map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let mut conn = pool.acquire().await?;
+        // 15 janvier 2027, 8 h UTC ; au départ, l'heure choisie est 3 h.
+        let at = |hour: i64| domain::Timestamp::from_unix_micros(1_800_000_000_000_000 + (hour - 8) * 3_600_000_000);
+        for (hour, word) in [(3, "now"), (4, "later")] {
+            assert_eq!(super::update_word(&mut conn, &Command::UpdateDue, at(hour)?).await?, word);
+        }
+        let update = Update { release: Release::parse("1.2.3")?, content: Content::Security, install: Install::Alone };
+        let found = Command::UpdateSeen(Some(update));
+        assert_eq!(super::update_word(&mut conn, &found, at(3)?).await?, "wait", "prévenir seulement");
+        sqlx::query("UPDATE service_settings SET updates_mode = 'security'").execute(&pool).await?;
+        assert_eq!(super::update_word(&mut conn, &found, at(3)?).await?, "install");
+        assert_eq!(super::update_word(&mut conn, &Command::UpdateSeen(None), at(3)?).await?, "wait");
+        assert!(super::update_word(&mut conn, &Command::ImagesRetry, at(3)?).await.is_err());
+
+        let (mut config, _, _, _) = parse_config(include_str!("../../../deploy/stack/config.toml"))?;
+        config.database_url = sqlx::ConnectOptions::to_url_lossy(&*pool.connect_options()).to_string();
+        assert_eq!(super::update_answer(&config, &found).await?, "install");
+        let closed = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
+        config.database_url = format!("postgres://app_rw@{closed}/waqf?sslmode=disable");
+        assert!(super::update_answer(&config, &found).await.is_err());
         Ok(())
     }
 

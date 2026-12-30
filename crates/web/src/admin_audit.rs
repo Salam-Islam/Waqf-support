@@ -8,7 +8,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use domain::AgentId;
-use domain::authz::can_read_audit;
+use domain::authz::{can_export_audit, can_read_audit};
 use domain::inbox::neutralize_bidi;
 use store::audit_read::{self, AuditFilter, AuditRow};
 
@@ -23,7 +23,7 @@ const FAMILIES: [(&str, &[&str]); 10] = [
     ("team", &["team"]),
     ("requests", &["attachment", "conversation", "reply", "ack", "tracking"]),
     ("contacts", &["contact"]),
-    ("settings", &["settings", "mailbox", "catalogue", "data"]),
+    ("settings", &["settings", "mailbox", "catalogue", "data", "audit"]),
     ("reports", &["reports"]),
     ("tags", &["tag"]),
     ("responses", &["response", "responses"]),
@@ -52,6 +52,8 @@ struct AuditPage<'a> {
     csrf_token: String,
     /// `false` : la base de lecture n'est pas configurée.
     served: bool,
+    /// Le propriétaire peut l'exporter (D21).
+    exports: bool,
     /// Choix des filtres : valeur, texte, choisi.
     actors: Vec<(String, String, bool)>,
     families: Vec<(&'static str, String, bool)>,
@@ -160,6 +162,7 @@ pub(crate) async fn page(
         })
         .collect();
     let newest = asked.before.map(|_| asked.address(None));
+    let exports = served && can_export_audit(&principal).is_ok();
     let older = next.map(|before| asked.address(Some(before)));
     with_nav(&state, &headers, &principal, "/admin/audit", |tr, csrf_token, nav| {
         let families = FAMILIES
@@ -170,7 +173,7 @@ pub(crate) async fn page(
             })
             .collect();
         let lines = rows.into_iter().map(|row| line(&tr, row, &names)).collect();
-        render(&AuditPage { nav, csrf_token, served, actors, families, lines, newest, older, tr })
+        render(&AuditPage { nav, csrf_token, served, exports, actors, families, lines, newest, older, tr })
     })
     .await
 }

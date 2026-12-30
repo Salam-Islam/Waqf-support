@@ -161,8 +161,8 @@ document.addEventListener("DOMContentLoaded", () => {
       for (const button of document.querySelectorAll("[data-after-reauth]")) button.hidden = false;
       status.textContent = "";
       if (file) load.querySelector("button").focus();
-      // Le bouton de confirmation vient de disparaître : le clavier va à celui qui le remplace (bot, IA).
-      document.querySelector("#bot-gesture [data-after-reauth] button, #settings-bot button, #settings-ai button, #settings-sessions button, #settings-profile button, #settings-file button")?.focus();
+      // Le bouton de confirmation vient de disparaître : le clavier va à celui qui le remplace (bot, IA, journal).
+      document.querySelector("#bot-gesture [data-after-reauth] button, #settings-bot button, #settings-ai button, #settings-sessions button, #settings-links button, #settings-roles button, #settings-profile button, #settings-file button, #export-audit :is(input:checked, button)")?.focus();
     } catch (error) {
       // Ici, un 401 est la passkey refusée : son propre message.
       explain(error?.message === "401" ? null : error, reauth.dataset);
@@ -213,7 +213,7 @@ document.addEventListener("DOMContentLoaded", () => {
     button.addEventListener("click", () => {
       for (const value of button.dataset.shortcut.split(" ")) {
         const box = button.form.querySelector(`input[name="extra"][value="${value}"]`);
-        if (box) box.checked = true;
+        if (box && !box.disabled) box.checked = true;
       }
     });
   }
@@ -229,7 +229,7 @@ document.addEventListener("DOMContentLoaded", () => {
       remove: boxes.filter((box) => !box.checked && "held" in box.dataset).map((box) => box.value),
     };
   });
-  // Réglages sensibles : ce qui ferme ou supprime (P2-T8a), protections du bot (P5-T17), IA (P6-T5b2d), connexions (P2-T40c), profil (P2-T36b), fichier (P2-T42b). Un enregistrement par
+  // Réglages sensibles : ce qui ferme ou supprime (P2-T8a), protections du bot (P5-T17), IA (P6-T5b2d), connexions (P2-T40c), liens permis (P2-T37c), profil (P2-T36b), fichier (P2-T42b). Un enregistrement par
   // confirmation, puis retour à la page.
   const setting = (id, path, read, back = "/admin/settings") => {
     const form = document.getElementById(id);
@@ -241,7 +241,7 @@ document.addEventListener("DOMContentLoaded", () => {
       try {
         const values = [...new FormData(form)].map(([name, value]) => [name, read(value)]);
         await post(path, Object.fromEntries(values));
-        location.assign(`${back}?saved=1`);
+        location.assign(form.dataset.back ?? `${back}?saved=1`);
       } catch (error) {
         if (error.message === "locked") status.textContent = form.dataset.locked;
         else explain(error, form.dataset);
@@ -253,6 +253,8 @@ document.addEventListener("DOMContentLoaded", () => {
   setting("settings-bot", "/admin/settings/bot", String);
   setting("settings-ai", "/admin/ai/confirm", Number, "/admin/ai");
   setting("settings-sessions", "/admin/sessions/confirm", Number, "/admin/sessions");
+  setting("settings-links", "/admin/links/confirm", String, "/admin/links");
+  setting("settings-roles", "/admin/role-rights/confirm", String);
   setting("settings-profile", "/admin/profiles/confirm", String, "/admin/profiles");
   setting("settings-file", "/admin/settings-file/confirm", String, "/admin/settings-file");
   // Fichier des réglages (P2-T42b) : lu ici, montré par le serveur (avant et après) ; rien n'est enregistré avant la clé.
@@ -291,7 +293,8 @@ document.addEventListener("DOMContentLoaded", () => {
     if (go.disabled) return;
     go.disabled = true;
     try {
-      await post(location.pathname, { contact: erase.dataset.contact, apart: erase.dataset.apart.split(" ").filter(Boolean) });
+      const ids = (list) => list.split(" ").filter(Boolean);
+      await post(location.pathname, { contact: erase.dataset.contact, apart: ids(erase.dataset.apart), merged: ids(erase.dataset.merged) });
       location.reload();
     } catch (error) {
       if (error.message === "423") status.textContent = erase.dataset.busy;
@@ -315,6 +318,39 @@ document.addEventListener("DOMContentLoaded", () => {
       go.disabled = false;
     }
   });
+  // Un fichier reçu du serveur, remis au navigateur sous ce nom.
+  const save = async (res, name) => {
+    const file = URL.createObjectURL(await res.blob());
+    const link = document.createElement("a");
+    link.href = file;
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(file), 60_000);
+  };
+  // Export du journal d'audit (P2-T24) : un fichier par confirmation, nommé par le serveur.
+  const journal = document.getElementById("export-audit");
+  journal?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const go = journal.querySelector("button");
+    if (go.disabled) return;
+    go.disabled = true;
+    try {
+      const res = await post(location.pathname, { after: Number(new FormData(journal).get("after")) });
+      const [, name] = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition")) ?? [];
+      // Écrit au journal, mais coupé en route : à refaire depuis la même ligne.
+      await save(res, name ?? "journal-audit.jsonl").catch(() => {
+        throw new Error("cut");
+      });
+      journal.hidden = true;
+      document.getElementById("export-again").hidden = false;
+      status.textContent = res.headers.get("X-Waqf-Complete") === "true" ? journal.dataset.done : journal.dataset.more;
+    } catch (error) {
+      const own = { cut: journal.dataset.cut, 423: journal.dataset.busy, 429: journal.dataset.limited }[error.message];
+      if (own) status.textContent = own;
+      else explain(error, journal.dataset);
+      go.disabled = false;
+    }
+  });
   // Export des données d'une personne (P2-T8b6) : le fichier est remis au navigateur, un par confirmation.
   take?.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -322,12 +358,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (go.disabled) return;
     go.disabled = true;
     try {
-      const file = URL.createObjectURL(await (await post(location.pathname, { contact: take.dataset.contact })).blob());
-      const link = document.createElement("a");
-      link.href = file;
-      link.download = take.dataset.file;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(file), 60_000);
+      await save(await post(location.pathname, { contact: take.dataset.contact }), take.dataset.file);
       take.hidden = true;
       status.textContent = take.dataset.done;
     } catch (error) {

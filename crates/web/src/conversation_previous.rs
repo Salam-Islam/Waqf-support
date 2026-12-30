@@ -7,6 +7,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use domain::ConversationNumber;
+use domain::attachment::CopyExtent;
 use domain::authz::can_open_attachment;
 use domain::inbox::{neutralize_bidi, utc_day};
 use domain::richtext::{Block, Inline};

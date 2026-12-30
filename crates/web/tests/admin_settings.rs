@@ -139,7 +139,7 @@ async fn ac_p2_t8a_settings_page_by_role() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let lasting = format!("{LASTING}?auto_close_hours=720&raw_days=90&sent_file_days=365{KEPT}");
-    let body = r#"{"version":0,"auto_close_hours":720,"raw_days":90,"sent_file_days":365,"received_file_days":90,"bot_list_email_months":24,"bot_list_settled_months":36,"bot_report_days":366,"article_feedback_days":180,"mailbox_archive_months":24}"#;
+    let body = r#"{"version":0,"auto_close_hours":720,"raw_days":90,"sent_file_days":365,"received_file_days":90,"bot_list_email_months":24,"bot_list_settled_months":36,"bot_report_days":366,"article_feedback_days":180,"mailbox_archive_months":24,"anonymise_months":0}"#;
     for (seed, role) in [(1, "agent"), (2, "viewer")] {
         let (_, who) = account(&pool, &format!("{role}@example.org"), role, Some(seed)).await?;
         for path in [PAGE, lasting.as_str()] {
@@ -307,7 +307,7 @@ async fn ac_p2_t8a_lasting_confirmed_with_the_key() -> R<()> {
 
     let body = |version: i64, raw: u32| {
         format!(
-            r#"{{"version":{version},"auto_close_hours":720,"raw_days":{raw},"sent_file_days":365,"received_file_days":60,"bot_list_email_months":12,"bot_list_settled_months":13,"bot_report_days":30,"article_feedback_days":31,"mailbox_archive_months":12}}"#
+            r#"{{"version":{version},"auto_close_hours":720,"raw_days":{raw},"sent_file_days":365,"received_file_days":60,"bot_list_email_months":12,"bot_list_settled_months":13,"bot_report_days":30,"article_feedback_days":31,"mailbox_archive_months":12,"anonymise_months":18}}"#
         )
     };
     let save = async |body: String, token| Ok::<_, Box<dyn Error>>(post(&app, LASTING, &owner, &body, token).await?.0);
@@ -322,19 +322,91 @@ async fn ac_p2_t8a_lasting_confirmed_with_the_key() -> R<()> {
     assert_eq!(save(body(1, 0), true).await?, StatusCode::UNAUTHORIZED, "usage unique");
     assert_eq!(versions(&pool).await?, (0, 1));
     // P2-T40b : chaque durée à sa place.
-    let kept: (i32, i32, i32, i32, i32, i32) = sqlx::query_as(
+    let kept: (i32, i32, i32, i32, i32, i32, i32) = sqlx::query_as(
         "SELECT received_file_days, bot_list_email_months, bot_list_settled_months, bot_report_days, article_feedback_days,
-                mailbox_archive_months FROM service_settings",
+                mailbox_archive_months, anonymise_months FROM service_settings",
     )
     .fetch_one(&pool)
     .await?;
-    assert_eq!(kept, (60, 12, 13, 30, 31, 12));
+    assert_eq!(kept, (60, 12, 13, 30, 31, 12, 18));
     let html = get(&app, "/admin/settings?saved=1", &owner).await?.1;
     assert!(html.contains("Réglages enregistrés.") && html.contains(r#"value="720""#), "{html}");
-    let same = "&received_file_days=60&bot_list_email_months=12&bot_list_settled_months=13&bot_report_days=30&article_feedback_days=31&mailbox_archive_months=12";
+    let same = "&received_file_days=60&bot_list_email_months=12&bot_list_settled_months=13&bot_report_days=30&article_feedback_days=31&mailbox_archive_months=12&anonymise_on=on&anonymise_months=18";
     let html =
         get(&app, &format!("{LASTING}?auto_close_hours=720&raw_days=&sent_file_days=365{same}"), &owner).await?.1;
     assert!(html.contains("Aucun changement"), "{html}");
+    Ok(())
+}
+
+/// P2-T8b5 : la case est décochée partout au départ, avec 24 mois proposés ; décochée, ses mois ne comptent pas ; cochée, il les lui
+/// faut. La confirmation dit combien de demandes seraient vidées, et que rien ne revient.
+#[tokio::test]
+async fn ac_p2_t8b_old_requests_option_unticked_until_chosen() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    testkit::erasure::seed(&pool).await?;
+    sqlx::raw_sql(
+        "UPDATE conversations SET status = 'closed', status_since = '2020-01-01Z';
+         UPDATE messages SET created_at = '2020-01-01Z';
+         UPDATE inbound_emails SET received_at = '2020-01-01Z';
+         UPDATE drafts SET updated_at = '2020-01-01Z';
+         DELETE FROM bot_list_entries",
+    )
+    .execute(&pool)
+    .await?;
+    let app = app(&pool)?;
+    let (_, admin) = account(&pool, "a@example.org", "admin", Some(1)).await?;
+    let (_, owner) = account(&pool, "o@example.org", "owner", Some(2)).await?;
+    let box_of = |html: &str| -> R<(String, String)> {
+        let (_, rest) = html.split_once(r#"name="anonymise_on""#).ok_or("case")?;
+        let (tick, rest) = rest.split_once('>').ok_or("case")?;
+        let (_, rest) = rest.split_once(r#"name="anonymise_months""#).ok_or("mois")?;
+        Ok((tick.to_owned(), rest.split_once('>').ok_or("mois")?.0.to_owned()))
+    };
+    let (tick, months) = box_of(&get(&app, PAGE, &owner).await?.1)?;
+    assert!(!tick.contains("checked") && !tick.contains("disabled"), "{tick}");
+    assert!(months.contains(r#"value="24" min="6" max="120""#) && !months.contains("disabled"), "{months}");
+    let (tick, months) = box_of(&get(&app, PAGE, &admin).await?.1)?;
+    assert!(tick.contains("disabled") && months.contains("disabled"), "{tick} {months}");
+
+    let ask = async |rest: &str| {
+        get(&app, &format!("{LASTING}?auto_close_hours=&raw_days=&sent_file_days={KEPT}{rest}"), &owner).await
+    };
+    let warning = "Une demande rendue anonyme ne revient pas";
+    for unticked in ["", "&anonymise_months=24", "&anonymise_months=", "&anonymise_on=off&anonymise_months=24"] {
+        let html = ask(unticked).await?.1;
+        assert!(
+            html.contains(r#"name="anonymise_months" value="0""#) && !html.contains(warning),
+            "{unticked} : {html}"
+        );
+    }
+    let (status, html) = ask("&anonymise_on=on&anonymise_months=24").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("<td>jamais</td><td>24 mois</td><td>2</td>") && html.contains(warning), "{html}");
+    assert!(html.contains(r#"name="anonymise_months" value="24""#), "{html}");
+    for wrong in ["", "0", "5", "121", "x"] {
+        let (status, html) = ask(&format!("&anonymise_on=on&anonymise_months={wrong}")).await?;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{wrong}");
+        assert!(html.contains("Valeur hors des limites : Rendre anonymes"), "{html}");
+        let (tick, months) = box_of(&html)?;
+        assert!(tick.contains("checked") && months.contains(&format!(r#"value="{wrong}""#)), "{tick} {months}");
+        assert!(months.contains(r#"aria-invalid="true""#), "{months}");
+    }
+    // Une autre durée refusée garde la case et ses mois tels que tapés.
+    let (_, html) = get(&app, &format!("{LASTING}?raw_days=5{KEPT}&anonymise_months=30"), &owner).await?;
+    let (tick, months) = box_of(&html)?;
+    assert!(!tick.contains("checked") && months.contains(r#"value="30""#), "{tick} {months}");
+
+    sqlx::query(
+        "UPDATE service_settings SET anonymise_months = 36, auto_close_hours = 0, raw_days = 0, sent_file_days = 0",
+    )
+    .execute(&pool)
+    .await?;
+    for language in ["fr", "en", "ar"] {
+        let html = get(&app, PAGE, &format!("{owner}; __Host-waqf-lang={language}")).await?.1;
+        let (tick, months) = box_of(&html)?;
+        assert!(tick.contains("checked") && months.contains(r#"value="36""#), "{language} : {tick} {months}");
+        assert!(!html.contains(">settings-") && !html.contains("setting-anonymise"), "clé non traduite, {language}");
+    }
     Ok(())
 }
 

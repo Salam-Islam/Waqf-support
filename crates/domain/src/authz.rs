@@ -173,6 +173,13 @@ pub struct CanOpenAttachment {
     _p: Private,
 }
 
+/// D2 (« fusionner, corriger un contact ») : ranger une fiche contact dans une autre (P1-T16b).
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanMergeContacts {
+    agent: AgentId,
+    _p: Private,
+}
+
 /// D6 : créer, archiver, restaurer une étiquette du catalogue.
 #[derive(Debug, PartialEq, Eq)]
 pub struct CanManageTags {
@@ -321,6 +328,21 @@ pub struct CanReadAudit {
     _p: Private,
 }
 
+/// D21 : exporter le journal d'audit (P2-T24). Geste « clé » : `store::audit_export` exige en plus une ré-authentification
+/// faite pour lui.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanExportAudit {
+    agent: AgentId,
+    _p: Private,
+}
+
+impl CanExportAudit {
+    #[must_use]
+    pub fn agent(&self) -> AgentId {
+        self.agent
+    }
+}
+
 /// D15 : voir les chiffres de l'équipe (P2-T6b), sans ceux de chaque agent.
 #[derive(Debug, PartialEq, Eq)]
 pub struct CanSeeReports {
@@ -345,11 +367,13 @@ pub struct CanManageTeam {
 }
 
 /// Qui efface un contact : un agent qui a D3 (données d'une personne), ou le rejeu de la liste des effacements après
-/// une restauration (tâche `effacement`, sans agent derrière : l'auteur est `Actor::System`).
+/// une restauration (tâche `effacement`, sans agent derrière : l'auteur est `Actor::System`), ou l'option du propriétaire qui
+/// rend anonymes les demandes anciennes (tâche `anonymisation`, P2-T8b5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Eraser {
     Agent(AgentId),
     Replay,
+    Age,
 }
 
 /// D3 : effacer un contact (SPEC F-CONTACT-4). Geste irréversible : la route exige en plus une ré-authentification
@@ -368,6 +392,14 @@ impl CanErasePerson {
     pub fn for_erasure_replay() -> Self {
         Self { by: Eraser::Replay, _p: Private }
     }
+
+    /// Réservé à la tâche `anonymisation` (`jobs::anonymise`), avec les mêmes gardes (`ac_p2_t8b_age_capability_only_in_its_job`).
+    /// Le propriétaire a coché l'option avec sa clé ; la base relit la règle pour chaque personne.
+    #[must_use]
+    pub fn for_aged_requests() -> Self {
+        Self { by: Eraser::Age, _p: Private }
+    }
+
     #[must_use]
     pub fn by(&self) -> Eraser {
         self.by
@@ -548,6 +580,13 @@ impl CanSeeAgentFigures {
     }
 }
 
+impl CanMergeContacts {
+    #[must_use]
+    pub fn agent(&self) -> AgentId {
+        self.agent
+    }
+}
+
 impl CanManageTags {
     #[must_use]
     pub fn agent(&self) -> AgentId {
@@ -643,6 +682,10 @@ pub fn can_open_attachment(p: &Principal) -> Result<CanOpenAttachment, Denied> {
     allow(p, Right::HandleConversations).map(|()| CanOpenAttachment { agent: p.agent, _p: Private })
 }
 
+pub fn can_merge_contacts(p: &Principal) -> Result<CanMergeContacts, Denied> {
+    allow(p, Right::HandleConversations).map(|()| CanMergeContacts { agent: p.agent, _p: Private })
+}
+
 pub fn can_manage_tags(p: &Principal) -> Result<CanManageTags, Denied> {
     allow(p, Right::TagCatalog).map(|()| CanManageTags { agent: p.agent, _p: Private })
 }
@@ -725,6 +768,11 @@ pub fn can_erase_person(p: &Principal) -> Result<CanErasePerson, Denied> {
 /// D21 : propriétaire seulement.
 pub fn can_export_everything(p: &Principal) -> Result<CanExportEverything, Denied> {
     allow(p, Right::DataExport).map(|()| CanExportEverything { agent: p.agent, _p: Private })
+}
+
+/// D21, comme la copie de toutes les données.
+pub fn can_export_audit(p: &Principal) -> Result<CanExportAudit, Denied> {
+    allow(p, Right::DataExport).map(|()| CanExportAudit { agent: p.agent, _p: Private })
 }
 
 /// D3, comme l'effacement.

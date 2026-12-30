@@ -46,7 +46,7 @@
 <p>{{ tr.msg("erase-copies") }}</p>
 <p>{{ tr.msg("erase-mailbox-first") }}</p>
 {% include "reauth_form.html" %}
-<form id="erase-person" data-after-reauth hidden data-contact="{{ who.contact }}" data-apart="{% for (id, _) in apart %}{{ id }} {% endfor %}" data-error='{{ tr.msg("erase-error") }}' data-conflict='{{ tr.msg("erase-conflict") }}' data-busy='{{ tr.msg("erase-busy") }}'>
+<form id="erase-person" data-after-reauth hidden data-contact="{{ who.contact }}" data-apart="{% for (id, _) in apart %}{{ id }} {% endfor %}" data-merged="{% for id in who.merged %}{{ id }} {% endfor %}" data-error='{{ tr.msg("erase-error") }}' data-conflict='{{ tr.msg("erase-conflict") }}' data-busy='{{ tr.msg("erase-busy") }}'>
 <button>{{ tr.msg("erase-confirm") }}</button>
 </form>
 <p id="enrol-status" aria-live="polite"></p>

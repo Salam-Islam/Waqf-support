@@ -207,6 +207,15 @@ async fn ac_p1_t7_page_shows_files_under_each_message() -> R<()> {
         assert!(message.contains(said), "{said}");
         assert!(!message.contains(&format!("/a/{id}")), "{name} sans lien");
     }
+    // P1-T7b3 : d'un PDF, seule la première page est montrée, et l'écran le dit.
+    assert!(!message.contains("Première page"), "une image est montrée en entier");
+    sqlx::query("UPDATE attachments SET sniffed_mime = 'application/pdf' WHERE id = $1::uuid")
+        .bind(&ok)
+        .execute(&pool)
+        .await?;
+    let page = get(&app, &format!("/c/WS-{number}"), Some(&cookie)).await?.text();
+    let message = article(&page, &m)?;
+    assert!(message.contains(&link) && message.contains("Première page seulement, peut-être incomplète"), "{message}");
     // Ordre d'arrivée.
     let at = |s: &str| message.find(s).unwrap_or(usize::MAX);
     assert!(at("facture") < at("attente.png") && at("attente.png") < at("programme.png"));

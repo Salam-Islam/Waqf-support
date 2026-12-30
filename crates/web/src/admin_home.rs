@@ -86,6 +86,8 @@ struct Read {
     zone: TimeZone,
     /// Profil que suivent les réglages.
     profile: Option<Profile>,
+    /// Sites que les réponses et le bot peuvent citer.
+    links: usize,
     /// Durée des connexions.
     sessions: SessionRule,
     /// État des brouillons de l'IA, en clé de traduction.
@@ -119,8 +121,10 @@ async fn read(state: &AppState, principal: &Principal) -> Result<Read, ReadError
     };
     let (sessions, _) = store::service_settings::session_rule(&mut conn).await?;
     let (zone, _) = store::service_settings::time_zone(&mut *conn).await?;
+    let links = state.links(&mut conn).await?.entries().len();
     drop(conn);
     Ok(Read {
+        links,
         settings,
         overview: overview(&state.pool).await?,
         unprocessed,
@@ -233,6 +237,12 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
                     "rail-team",
                     tr.with("hub-people", known.people),
                 ),
+                link(
+                    can_change_sensitive_settings(principal).is_ok(),
+                    "/admin/role-rights",
+                    "roles-title",
+                    String::new(),
+                ),
                 link(everyday, "/admin/sessions", "sessions-title", sessions.join(" · ")),
                 link(everyday, "/admin/settings#repartition", "settings-routing", tr.msg(routing)),
                 link(everyday, "/admin/routing", "hub-rules", active(known.rules)),
@@ -273,6 +283,7 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
                 link(everyday, "/admin/public#formulaire", "hub-form", tr.msg(form)),
                 link(everyday, "/admin/public#centre-aide", "rail-kb", tr.msg(help)),
                 duration("article_review_days"),
+                link(everyday, "/admin/links", "links-title", active(i64::try_from(read.links).unwrap_or(i64::MAX))),
                 server("rail-bot", read.bot),
                 protection("setting-bot_lockout_hours", delay(tr, read.rules)),
                 protection("setting-bot_second_person", tr.msg(second_key(read.rules.second))),
