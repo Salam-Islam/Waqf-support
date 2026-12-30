@@ -165,3 +165,109 @@ async fn ac_p4_t4_public_step_makes_open_screens_reread(pool: PgPool) -> R {
     assert_eq!(said, ["relire", "relire", "fin"]);
     Ok(())
 }
+
+/// P4-T4e : un brouillon se corrige avec D13, un bulletin en ligne avec D14 en plus ; échu ou clos, plus rien ne change.
+#[sqlx::test]
+async fn ac_p4_t4_bulletin_is_corrected(pool: PgPool) -> R {
+    sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'p@example.org', 'A', 'agent')")
+        .bind(PUBLISHER)
+        .execute(&pool)
+        .await?;
+    sqlx::query(
+        "INSERT INTO agent_grants (agent_id, grant_name, granted_at)
+         SELECT $1::uuid, g::agent_grant, now() FROM unnest(ARRAY['kb_edit', 'kb_publish']) AS g",
+    )
+    .bind(PUBLISHER)
+    .execute(&pool)
+    .await?;
+    let extras = Extras::from_list(&[Extra::EditHelpCenter, Extra::PublishHelpCenter]);
+    let who = testkit::active_principal_with(AgentId::parse(PUBLISHER)?, Role::Agent, extras)?;
+    let (editor, publisher) = (can_edit_help_center(&who)?, can_publish_help_center(&who)?);
+    let mut heard = sqlx::postgres::PgListener::connect_with(&pool).await?;
+    heard.listen("conv_changed").await?;
+    let mut conn = pool.acquire().await?;
+    let (fr, ar, en) = (Locale::parse("fr")?, Locale::parse("ar")?, Locale::parse("en")?);
+    let first = NewBulletin {
+        severity: Severity::new(1)?,
+        symptoms: vec!["son".to_owned()],
+        lasts: Some(ExpectedHours::new(2)?),
+        texts: vec![
+            (ar, BulletinText::parse("عطل", "نبحث", "")?),
+            (fr, BulletinText::parse("Pane", "Texte.", "Rien.")?),
+        ],
+    };
+    let id = bulletins::create(&mut conn, &editor, &first, at(0)?).await?;
+    let other = bulletins::create(&mut conn, &editor, &first, at(0)?).await?;
+
+    // Brouillon, sans D14 : tout change, une langue arrive, une autre part ; l'autre bulletin ne bouge pas.
+    let second = NewBulletin {
+        severity: Severity::new(4)?,
+        symptoms: vec!["écran".to_owned(), "image".to_owned()],
+        lasts: Some(ExpectedHours::new(6)?),
+        texts: vec![
+            (en, BulletinText::parse("Outage", "Text.", "")?),
+            (fr, BulletinText::parse("Panne", "Corrigé.", "")?),
+        ],
+    };
+    let empty = NewBulletin { texts: Vec::new(), ..second.clone() };
+    let refused = bulletins::correct(&mut conn, (&editor, None), (id, Version::INITIAL), &empty, at(0)?).await;
+    assert_eq!(refused, Err(BulletinsError::Refused(BulletinError::Text)));
+    bulletins::correct(&mut conn, (&editor, None), (id, Version::INITIAL), &second, at(0)?).await?;
+    let read = bulletins::get(&mut conn, id).await?.ok_or("absent")?;
+    assert_eq!((read.severity, &read.symptoms, read.lasts), (second.severity, &second.symptoms, second.lasts));
+    assert_eq!((&read.texts, read.revision, read.state), (&second.texts, Version::new(1)?, BulletinState::Draft));
+    let untouched = bulletins::get(&mut conn, other).await?.ok_or("absent")?;
+    assert_eq!((&untouched.texts, untouched.revision), (&first.texts, Version::INITIAL));
+
+    // Révision dépassée : rien n'est écrasé.
+    let stale = bulletins::correct(&mut conn, (&editor, None), (id, Version::INITIAL), &first, at(0)?).await;
+    assert_eq!(stale, Err(BulletinsError::Articles(ArticlesError::Conflict)));
+
+    // En ligne : le public lit le texte aussitôt, D14 est exigé ; la fin prévue annoncée ne bouge pas.
+    bulletins::step(&mut conn, &publisher, (id, Version::new(1)?), Step::Publish(Phase::Identified), at(0)?).await?;
+    let two = Version::new(2)?;
+    let denied = bulletins::correct(&mut conn, (&editor, None), (id, two), &first, at(1)?).await;
+    assert_eq!(denied, Err(BulletinsError::Articles(ArticlesError::Denied)));
+    bulletins::correct(&mut conn, (&editor, Some(&publisher)), (id, two), &first, at(1)?).await?;
+    let served = bulletins::served(&mut conn, at(1)?).await?;
+    let live = BulletinState::Live { phase: Phase::Identified, ends_at: Some(at(6)?) };
+    assert_eq!(
+        served.iter().map(|b| (&b.texts, b.state, b.lasts)).collect::<Vec<_>>(),
+        [(&first.texts, live, second.lasts)]
+    );
+
+    // Sur la même connexion : un geste refusé n'y rend ses verrous qu'à la requête suivante.
+    // Droits relus sous verrou : D14 retiré, un brouillon se corrige encore ; D13 retiré, plus rien.
+    let three = Version::new(3)?;
+    let both = (&editor, Some(&publisher));
+    let revoke = "DELETE FROM agent_grants WHERE agent_id = $1::uuid AND grant_name = $2::agent_grant";
+    sqlx::query(revoke).bind(PUBLISHER).bind("kb_publish").execute(&mut *conn).await?;
+    let denied = bulletins::correct(&mut conn, both, (id, three), &second, at(1)?).await;
+    assert_eq!(denied, Err(BulletinsError::Articles(ArticlesError::Denied)));
+    bulletins::correct(&mut conn, both, (other, Version::INITIAL), &second, at(1)?).await?;
+    sqlx::query(revoke).bind(PUBLISHER).bind("kb_edit").execute(&mut *conn).await?;
+    let denied = bulletins::correct(&mut conn, both, (other, Version::new(1)?), &first, at(1)?).await;
+    assert_eq!(denied, Err(BulletinsError::Articles(ArticlesError::Denied)));
+    sqlx::query("UPDATE agents SET role = 'admin' WHERE id = $1::uuid").bind(PUBLISHER).execute(&mut *conn).await?;
+
+    // Échu, puis clos.
+    let expired = bulletins::correct(&mut conn, both, (id, three), &second, at(6)?).await;
+    assert_eq!(expired, Err(BulletinsError::Refused(BulletinError::State)));
+    bulletins::step(&mut conn, &publisher, (id, three), Step::Resolve, at(2)?).await?;
+    let closed = bulletins::correct(&mut conn, both, (id, Version::new(4)?), &second, at(2)?).await;
+    assert_eq!(closed, Err(BulletinsError::Refused(BulletinError::State)));
+
+    let corrected: i64 = sqlx::query_scalar("SELECT count(*) FROM audit.audit_log WHERE action = 'bulletin.corrected'")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(corrected, 3);
+    // Les écrans ouverts relisent ce qui est en ligne (publié, corrigé, clos), jamais un brouillon.
+    sqlx::query("SELECT pg_notify('conv_changed', 'fin')").execute(&mut *conn).await?;
+    let mut said = Vec::new();
+    while said.last().map(String::as_str) != Some("fin") {
+        let next = tokio::time::timeout(std::time::Duration::from_secs(5), heard.recv()).await??;
+        said.push(next.payload().to_owned());
+    }
+    assert_eq!(said, ["relire", "relire", "relire", "fin"]);
+    Ok(())
+}
