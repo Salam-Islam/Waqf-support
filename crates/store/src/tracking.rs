@@ -151,9 +151,11 @@ pub async fn confirm(pool: &PgPool, token: &TrackingToken, now: Timestamp) -> Re
     .bind(&typed)
     .execute(&mut *tx)
     .await?;
-    // Ce que l'équipe a écrit sur la fiche provisoire (P1-T16d) suit la demande ; le nom, tapé par le visiteur, reste où il est.
+    // Ce que l'équipe a écrit sur la fiche provisoire (P1-T16d) suit la demande, sans rien remplacer ; le formulaire ne donne
+    // pas de nom, celui-ci est donc aussi de l'équipe. Les notes ne restent pas en double sur la fiche rangée.
     sqlx::query(
-        "UPDATE contacts k SET locale = coalesce(k.locale, o.locale), mosque_ref = coalesce(k.mosque_ref, o.mosque_ref),
+        "UPDATE contacts k SET display_name = coalesce(nullif(btrim(k.display_name), ''), o.display_name),
+                locale = coalesce(k.locale, o.locale), mosque_ref = coalesce(k.mosque_ref, o.mosque_ref),
                 notes = nullif(concat_ws(E'\\n', k.notes, o.notes), '')
          FROM contacts o WHERE k.id = $2::uuid AND o.id = $1::uuid AND k.id <> o.id",
     )
@@ -161,11 +163,14 @@ pub async fn confirm(pool: &PgPool, token: &TrackingToken, now: Timestamp) -> Re
     .bind(&card)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("UPDATE contacts SET unverified_email = NULL, merged_into = nullif($2::uuid, id) WHERE id = $1::uuid")
-        .bind(&found.contact)
-        .bind(&card)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE contacts SET unverified_email = NULL, merged_into = nullif($2::uuid, id),
+                notes = CASE WHEN id = $2::uuid THEN notes END WHERE id = $1::uuid",
+    )
+    .bind(&found.contact)
+    .bind(&card)
+    .execute(&mut *tx)
+    .await?;
     crate::audit::append(&mut tx, &entry("tracking.confirmed", &found.id)?).await?;
     notify(&mut tx, &found.id).await?;
     tx.commit().await?;

@@ -7,6 +7,7 @@ use domain::display_name::DisplayName;
 use domain::{AgentId, ContactId, ConversationNumber, Locale, Role, limits};
 use sqlx::postgres::PgListener;
 use sqlx::{PgConnection, PgPool};
+use store::audit::AuditStoreError;
 use store::contact_card::{CardError, ContactCard, edit, read};
 use testkit::erasure::{ADMIN, KARIM, KARIM_CONV, NADIA, NADIA_CONV, personal_data_left};
 
@@ -156,10 +157,44 @@ async fn ac_p1_t16_card_refusals_write_nothing() -> TestResult {
     assert_eq!((text(&pool, CARDS).await?, text(&pool, AUDIT).await?), before);
 
     let now = card(&pool, NADIA_CONV).await?;
+    let queued = "INSERT INTO erasure_followups (contact_id, queued_at) VALUES ($1::uuid, now())";
+    sqlx::query(queued).bind(NADIA).execute(&pool).await?;
+    let refused = edit(&mut app(&pool).await?, &cap()?, number, (now.contact, &now.revision), &change).await;
+    assert!(matches!(refused, Err(CardError::Gone)), "{refused:?}");
+    assert!(matches!(read(&mut app(&pool).await?, &cap()?, number).await, Err(CardError::Gone)));
+    sqlx::query("DELETE FROM erasure_followups").execute(&pool).await?;
+    assert_eq!((text(&pool, CARDS).await?, text(&pool, AUDIT).await?), before);
     sqlx::query("SELECT erase_contact($1::uuid, now())").bind(NADIA).execute(&pool).await?;
     let refused = edit(&mut app(&pool).await?, &cap()?, number, (now.contact, &now.revision), &change).await;
     assert!(matches!(refused, Err(CardError::Gone)), "{refused:?}");
     assert!(matches!(read(&mut app(&pool).await?, &cap()?, number).await, Err(CardError::Gone)));
+    Ok(())
+}
+
+/// Deux agents en même temps : le second attend, relit la fiche et n'écrase pas ce que le premier vient d'écrire.
+#[tokio::test]
+async fn ac_p1_t16_card_second_writer_sees_the_first() -> TestResult {
+    let (pool, _db) = seeded().await?;
+    let (seen, number) = (card(&pool, NADIA_CONV).await?, number_of(&pool, NADIA_CONV).await?);
+    let mut first = pool.begin().await?;
+    sqlx::query("UPDATE contacts SET notes = 'du collègue' WHERE id = $1::uuid")
+        .bind(NADIA)
+        .execute(&mut *first)
+        .await?;
+    let (mut conn, cap, change) = (app(&pool).await?, cap()?, named("nadia-autre")?);
+    let waiting = "SELECT EXISTS (SELECT 1 FROM pg_locks l JOIN pg_stat_activity a USING (pid)
+                                   WHERE NOT l.granted AND a.datname = current_database())";
+    let release = async {
+        while !sqlx::query_scalar::<_, bool>(waiting).fetch_one(&pool).await? {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        first.commit().await
+    };
+    let (refused, released) =
+        tokio::join!(edit(&mut conn, &cap, number, (seen.contact, &seen.revision), &change), release);
+    released?;
+    assert!(matches!(refused, Err(CardError::Stale)), "{refused:?}");
+    assert!(text(&pool, CARDS).await?.starts_with("nadia-nom|nadia-mosquee|du collègue|{}"));
     Ok(())
 }
 
@@ -176,6 +211,8 @@ async fn ac_p1_t16_card_busy_only_for_a_conflict() -> TestResult {
         let raise = format!("DO $$ BEGIN RAISE EXCEPTION 'essai' USING ERRCODE = '{state}'; END $$");
         let error = sqlx::raw_sql(sqlx::AssertSqlSafe(raise)).execute(&pool).await.err().ok_or("erreur attendue")?;
         assert_eq!(matches!(CardError::from(error), CardError::Busy), busy, "{state}");
+        let audit = AuditStoreError::Database { sqlstate: Some(state.to_owned()) };
+        assert_eq!(matches!(CardError::from(audit), CardError::Busy), busy, "journal, {state}");
     }
     Ok(())
 }

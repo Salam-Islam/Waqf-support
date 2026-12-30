@@ -23,17 +23,31 @@ pub enum CardError {
     #[error(transparent)]
     Store(#[from] RepoError),
     #[error(transparent)]
-    Audit(#[from] audit::AuditStoreError),
+    Audit(audit::AuditStoreError),
 }
 
 impl From<sqlx::Error> for CardError {
     fn from(error: sqlx::Error) -> Self {
-        // Fiche tenue par une fusion ou un effacement : attente bornée, ou blocage mutuel ; rien n'est écrit.
-        match error.as_database_error().and_then(|e| e.code()).as_deref() {
-            Some(code) if code == "55P03" || code.starts_with("40") => Self::Busy,
-            _ => Self::Store(error.into()),
+        if conflict(error.as_database_error().and_then(|e| e.code()).as_deref()) {
+            Self::Busy
+        } else {
+            Self::Store(error.into())
         }
     }
+}
+
+impl From<audit::AuditStoreError> for CardError {
+    fn from(error: audit::AuditStoreError) -> Self {
+        match &error {
+            audit::AuditStoreError::Database { sqlstate } if conflict(sqlstate.as_deref()) => Self::Busy,
+            _ => Self::Audit(error),
+        }
+    }
+}
+
+/// Fiche ou journal tenus par une fusion, un effacement : attente bornée, ou blocage mutuel ; rien n'est écrit.
+fn conflict(sqlstate: Option<&str>) -> bool {
+    sqlstate.is_some_and(|code| code == "55P03" || code.starts_with("40"))
 }
 
 /// La fiche d'une demande, textes tels qu'en base (un nom peut venir d'un email) : à neutraliser à l'affichage.

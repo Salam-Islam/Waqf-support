@@ -194,7 +194,7 @@ async fn ac_p1_t16_card_edited_from_the_request() -> R<()> {
     let (_, page) = get(&b.app, &request, &b.agent).await?;
     for wanted in [
         "Nadia Benali",
-        "<dt>Langue</dt><dd>Arabe</dd>",
+        "<dt>Parle</dt><dd>Arabe</dd>",
         "<dt>Mosquée</dt><dd><bdi>Mosquée &#60;des&#62; Lilas</bdi></dd>",
         "<p class=\"fiche-notes\" dir=\"auto\">Imam.\n&#60;b&#62;Le soir&#60;/b&#62;</p>",
     ] {
@@ -214,7 +214,7 @@ async fn ac_p1_t16_card_edited_from_the_request() -> R<()> {
 async fn ac_p1_t16_card_untouched_fields_are_kept() -> R<()> {
     let b = bench().await?;
     let (name, notes) =
-        (format!("Nadia\u{202e}\t{}", "n".repeat(90)), format!("un\ndeux\t\u{202e}{}", "é".repeat(2_100)));
+        (format!("Nadia\u{202e}\t{}", "n".repeat(90)), format!("un\ndeux\t\u{202e}{}", "م".repeat(6_000)));
     sqlx::query("UPDATE contacts SET display_name = $1, locale = 'wo', notes = $2")
         .bind(&name)
         .bind(&notes)
@@ -296,6 +296,13 @@ async fn ac_p1_t16_card_needs_the_right_and_a_living_card() -> R<()> {
         assert_eq!(get(&b.app, unknown, &b.agent).await?.0, StatusCode::NOT_FOUND);
     }
     assert_eq!(b.card().await?, "Nadia B.|-|-|imam");
+
+    sqlx::query("INSERT INTO erasure_followups (contact_id, queued_at) SELECT id, now() FROM contacts")
+        .execute(&b.pool)
+        .await?;
+    assert!(!get(&b.app, &request, &b.agent).await?.1.contains(&card), "effacement en cours");
+    assert_eq!(get(&b.app, &card, &b.agent).await?.0, StatusCode::NOT_FOUND);
+    sqlx::query("DELETE FROM erasure_followups").execute(&b.pool).await?;
 
     let gone = self::request(&b.pool, "Partie", "p@example.net").await?;
     sqlx::query("SELECT erase_contact(id, now()) FROM contacts WHERE display_name = 'Partie'").execute(&b.pool).await?;

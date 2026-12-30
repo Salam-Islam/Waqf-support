@@ -597,7 +597,7 @@ fn ac_p1_t7_antivirus_limits() {
 #[test]
 fn ac_p1_t16_card_limits() {
     assert_eq!((limits::CONTACT_NOTES_MAX_CHARS, limits::CONTACT_FORMER_NAMES_MAX), (2_000, 10));
-    assert_eq!(limits::CONTACT_CARD_FORM_MAX_BYTES, 26_944);
+    assert_eq!(limits::CONTACT_CARD_FORM_MAX_BYTES, 131_072);
 }
 
 /// P1-T16b : bornes d'une fusion de deux fiches contact, faite en une transaction.

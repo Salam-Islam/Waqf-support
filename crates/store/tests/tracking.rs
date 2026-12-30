@@ -223,6 +223,11 @@ async fn ac_p3_t3_confirm_links_provisional_contact() -> TestResult {
             .bind(&card)
             .fetch_one(&admin)
             .await?;
+    let double: Option<String> = sqlx::query_scalar("SELECT notes FROM contacts WHERE id = $1::uuid")
+        .bind(&provisional)
+        .fetch_one(&admin)
+        .await?;
+    assert_eq!(double, None, "les notes ne sont qu'à un endroit");
     assert_eq!(kept, (Some("le soir\nimam".into()), Some("fr".into()), Some("lilas".into())));
     let tracked = read(&pool, &token(1), now()?).await?;
     assert_eq!(tracked.as_ref().map(|t| t.confirmed), Some(true));
@@ -269,6 +274,27 @@ async fn ac_p3_t3_confirm_links_provisional_contact() -> TestResult {
     .execute(&admin)
     .await?;
     assert!(!store::recipient::proven(&mut conn, &id, TYPED).await?);
+    Ok(())
+}
+
+/// Le nom écrit par un agent sur la fiche provisoire (P1-T16d) complète une fiche qui n'en a pas.
+#[tokio::test]
+async fn ac_p1_t16_card_name_follows_the_tracking_link() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let card = card(&admin).await?;
+    let id = request(&admin, 1).await?;
+    sqlx::query("UPDATE contacts SET display_name = ' ' WHERE id = $1::uuid").bind(&card).execute(&admin).await?;
+    sqlx::query("UPDATE contacts SET display_name = 'Samia' WHERE id = (SELECT contact_id FROM conversations WHERE id = $1::uuid)")
+        .bind(&id)
+        .execute(&admin)
+        .await?;
+    assert!(confirm(&pool, &token(1), now()?).await?);
+    let name: Option<String> = sqlx::query_scalar("SELECT display_name FROM contacts WHERE id = $1::uuid")
+        .bind(&card)
+        .fetch_one(&admin)
+        .await?;
+    assert_eq!(name.as_deref(), Some("Samia"));
     Ok(())
 }
 

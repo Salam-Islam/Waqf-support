@@ -364,7 +364,7 @@
 {%- if contact_language.is_some() || !contact_mosque.is_empty() %}
 <dl class="facts">
 {%- if let Some(language) = contact_language %}
-<dt>{{ tr.msg("details-language") }}</dt><dd>{{ language }}</dd>
+<dt>{{ tr.msg("card-language-short") }}</dt><dd>{{ language }}</dd>
 {%- endif %}
 {%- if !contact_mosque.is_empty() %}
 <dt>{{ tr.msg("card-mosque-short") }}</dt><dd><bdi>{{ contact_mosque }}</bdi></dd>

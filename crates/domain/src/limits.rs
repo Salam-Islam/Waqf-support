@@ -770,9 +770,8 @@ pub const CONTACT_MERGE_FIELD_MAX_CHARS: usize = 254;
 /// avant l'IA, les plus récents.
 pub const CONTACT_NOTES_MAX_CHARS: usize = 2_000;
 pub const CONTACT_FORMER_NAMES_MAX: usize = 10;
-/// Son formulaire : les notes, le nom et la mosquée encodés (4 octets par caractère, `%XX`), et une marge.
-pub const CONTACT_CARD_FORM_MAX_BYTES: usize =
-    (CONTACT_NOTES_MAX_CHARS + 2 * AGENT_DISPLAY_NAME_MAX_CHARS) * 4 * 3 + KIB;
+/// Son formulaire : il renvoie aussi les notes réunies par des fusions, plus longues qu'une saisie (6 octets par lettre arabe).
+pub const CONTACT_CARD_FORM_MAX_BYTES: usize = 128 * KIB;
 /// Propositions d'étiquettes en attente (P2-T26b) : au plus par agent, et en tout.
 pub const TAG_PROPOSALS_PER_AGENT: usize = 5;
 pub const TAG_PROPOSALS_MAX: usize = 100;
