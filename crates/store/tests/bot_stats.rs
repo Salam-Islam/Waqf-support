@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use domain::authz::can_see_bot;
+use domain::authz::{can_follow_bot, can_see_bot};
 use domain::bot::count::{Batch, Event};
 use domain::report::Period;
 use domain::service_settings::Kept;
@@ -235,14 +235,19 @@ impl Room {
         self.read_of(Of::Online).await
     }
 
-    async fn read_of(&self, of: Of) -> R<bot_stats::Read> {
+    /// Le lecteur du journal d'audit.
+    async fn journal(&self) -> R<PgPool> {
         let connect = PgPoolOptions::new().after_connect(|conn, _| {
             Box::pin(async move {
                 sqlx::query("SET ROLE app_ro").execute(conn).await?;
                 Ok(())
             })
         });
-        let journal = connect.connect_with((*self.admin.connect_options()).clone()).await?;
+        Ok(connect.connect_with((*self.admin.connect_options()).clone()).await?)
+    }
+
+    async fn read_of(&self, of: Of) -> R<bot_stats::Read> {
+        let journal = self.journal().await?;
         let agent = AgentId::parse("0190a8f0-0000-7000-8000-0000000000ee")?;
         let sees = can_see_bot(&testkit::active_principal(agent, Role::Viewer)?)?;
         let period = Period::ending_before(at(Duration::ZERO)?, 4)?;
@@ -403,5 +408,111 @@ async fn ac_p5_t8_visits_counted_by_flow() -> R {
     let flows: Vec<_> = read.flows.into_iter().map(|(flow, begun)| (flow.get(), begun.count)).collect();
     assert_eq!(flows, [(1, 10), (2, 10), (4, 6)]);
     assert_eq!(read.weeks.iter().map(|week| week.begun).sum::<u64>(), 16);
+    Ok(())
+}
+
+impl Room {
+    /// Une demande venue du bot, son message `said` ; `tagged` : qui lui a posé une étiquette (`system` : le bot).
+    async fn request(
+        &self,
+        at: &str,
+        version: i64,
+        from: &str,
+        status: &str,
+        (said, tagged): (&str, Option<&str>),
+    ) -> R {
+        sqlx::query(
+            "WITH p AS (INSERT INTO contacts DEFAULT VALUES RETURNING id),
+                  c AS (INSERT INTO conversations (contact_id, channel, status, status_by_kind, status_since, created_at, bot_version, bot_from)
+                        SELECT id, 'widget', $4::conv_status, CASE WHEN $4 = 'spam' THEN 'system' END, now(), $1::timestamptz, $2, $3 FROM p RETURNING id, contact_id),
+                  opened AS (INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, at)
+                             SELECT id, 'ConversationOpened', '{}', 'system', now() FROM c),
+                  auto AS (INSERT INTO messages (conversation_id, kind, body_text, created_at)
+                           SELECT id, 'system', 'Accusé', $1::timestamptz FROM c),
+                  m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, created_at)
+                        SELECT id, 'inbound', contact_id, said, $1::timestamptz + rank * interval '1 hour'
+                        FROM c, unnest(ARRAY[$5, 'La suite']) WITH ORDINALITY AS s (said, rank))
+             INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, actor_id, at)
+             SELECT id, 'Tagged', '{}', $6, CASE WHEN $6 = 'agent' THEN '0190a8f0-0000-7000-8000-0000000000ee'::uuid END, now()
+             FROM c WHERE $6 IS NOT NULL",
+        )
+        .bind(at)
+        .bind(version)
+        .bind(from)
+        .bind(status)
+        .bind(said)
+        .bind(tagged)
+        .execute(&self.admin)
+        .await?;
+        Ok(())
+    }
+
+    /// Les passages à l'équipe des quatre semaines d'avant `NOW` : « origine classée nombre: derniers messages ».
+    async fn handed(&self) -> R<Vec<String>> {
+        let agent = AgentId::parse("0190a8f0-0000-7000-8000-0000000000ee")?;
+        let follows = can_follow_bot(&testkit::active_principal(agent, Role::Agent)?)?;
+        let now = at(Duration::ZERO)?;
+        let since = now.checked_sub(Duration::from_secs(28 * 86_400))?;
+        let (mut conn, journal) = (self.app.acquire().await?, self.journal().await?);
+        let handed = bot_stats::handed(&mut conn, &mut *journal.acquire().await?, &follows, (since, now)).await?;
+        let told = |h: bot_stats::Handed| {
+            let latest: Vec<_> = h.latest.iter().map(|s| format!("{} {}", s.day, s.said)).collect();
+            format!("{} {} {}: {}", h.origin.code(), h.filed, h.count, latest.join(" | "))
+        };
+        Ok(handed.into_iter().map(told).collect())
+    }
+}
+
+/// P6-T8 : les demandes de la période, regroupées par l'endroit d'où elles ont quitté le bot, les dernières d'abord ; ni indésirable,
+/// ni demande sans bot. Seule l'étiquette posée par le bot dit que l'équipe attendait ce sujet, pas celle d'un collègue.
+#[tokio::test]
+async fn ac_p6_t8_handoffs_grouped_by_where_they_left() -> R {
+    let room = room().await?;
+    room.version(2, "publish", "now()").await?;
+    assert_eq!(room.handed().await?, Vec::<String>::new());
+    let long = "é".repeat(200);
+    for (at, version, from, status, said) in [
+        ("2026-11-05 23:59:58.999999+00", 1, "1.2.0.d", "open", ("Trop vieux", None)),
+        ("2026-11-05 23:59:59+00", 1, "1.2.0.d", "pending", ("Un", None)),
+        ("2026-11-11 00:00:00+00", 2, "1.2.0.d", "open", ("Deux", Some("agent"))),
+        ("2026-11-12 00:00:00+00", 2, "1.2.0.d", "open", ("Trois", None)),
+        ("2026-11-13 00:00:00+00", 2, "1.2.0.d", "open", (long.as_str(), None)),
+        ("2026-11-14 00:00:00+00", 2, "1.2.0.d", "spam", ("Indésirable", None)),
+        ("2026-11-15 00:00:00+00", 2, "1.3.0.b", "open", ("Reçu fiscal", Some("system"))),
+        ("2026-11-16 00:00:00+00", 2, "1.3.0.b", "open", ("Autre", None)),
+        ("2026-12-03 23:59:59+00", 2, "1.3.0.b", "open", ("Pas encore", None)),
+    ] {
+        room.request(at, version, from, status, said).await?;
+    }
+    // Une personne effacée compte encore, mais ne prend pas la place d'un message lisible.
+    room.request("2026-11-17 00:00:00+00", 2, "1.3.0.b", "open", ("À effacer", None)).await?;
+    sqlx::query(
+        "SELECT erase_contact(contact_id, now()) FROM conversations WHERE created_at = '2026-11-17 00:00:00+00'",
+    )
+    .execute(&room.admin)
+    .await?;
+    let cut = "é".repeat(usize::from(limits::INBOX_PREVIEW_CHARS));
+    assert_eq!(
+        room.handed().await?,
+        [
+            format!("1.2.0.d false 4: 2026-11-13 {cut} | 2026-11-12 Trois | 2026-11-11 Deux"),
+            "1.3.0.b false 2: 2026-11-16 Autre | 2026-11-17 ".to_owned(),
+            "1.3.0.b true 1: 2026-11-15 Reçu fiscal".to_owned(),
+        ]
+    );
+    Ok(())
+}
+
+/// Après un import mis en ligne, les demandes d'avant désignent d'autres blocs : elles n'entrent plus.
+#[tokio::test]
+async fn ac_p6_t8_handoffs_restart_after_an_import() -> R {
+    let room = room().await?;
+    room.request("2026-11-10 00:00:00+00", 1, "1.2.0.d", "open", ("Un", None)).await?;
+    sqlx::query("SELECT audit.audit_append('system', NULL, 'bot.imported', NULL, NULL, '{}')")
+        .execute(&room.app)
+        .await?;
+    room.version(2, "publish", "now() + interval '1 hour'").await?;
+    room.request("2026-11-11 00:00:00+00", 2, "1.3.0.d", "open", ("Deux", None)).await?;
+    assert_eq!(room.handed().await?, ["1.3.0.d false 1: 2026-11-11 Deux"]);
     Ok(())
 }

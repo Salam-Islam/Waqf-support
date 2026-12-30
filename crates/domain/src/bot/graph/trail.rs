@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use super::table::taps;
 use super::walk::{Arrival, At, Origin, Screen, Tap, start, step};
-use super::{BlockId, BlockKind, FlowId, Graph};
+use super::{Block, BlockId, BlockKind, Filing, FlowId, Graph};
 use crate::bot::{Label, Texts};
 
 /// Début de l'empreinte de l'enregistrement d'une version : la désigne sans dire son numéro au public.
@@ -228,6 +228,20 @@ pub fn way(graph: &Graph, origin: Origin) -> Option<Vec<&Texts<Label>>> {
         }
     }
     Some(labels)
+}
+
+/// Une étiquette est posée sur ce chemin (« Classer la demande »), même si elle est archivée depuis. `false` aussi si personne n'a pu
+/// en venir.
+pub fn tagged(graph: &Graph, origin: Origin) -> bool {
+    let Some(root) = root(graph, origin.at()) else { return false };
+    let Some(taken) = shortest(graph, root, origin) else { return false };
+    let steps = taken.into_iter().filter_map(|(screen, tap)| step(graph, root, screen, tap));
+    let tag = |block: &Block| matches!(block.kind, BlockKind::Mark { set: Filing::Tag(_), .. });
+    start(graph, root)
+        .into_iter()
+        .chain(steps)
+        .flat_map(|arrival| arrival.passed)
+        .any(|id| graph.block(id).is_some_and(tag))
 }
 
 /// Le dernier bloc lu sur ce chemin : montré juste avant le formulaire, sinon l'écran d'où il part. Le bloc Équipe et un

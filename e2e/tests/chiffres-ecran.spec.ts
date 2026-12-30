@@ -138,6 +138,33 @@ test("ac_p5_t8_figures_screen_e2e", async ({ page, context }, info) => {
       await expect(page.locator('.signalements a[href^="/bot?flow=1#ouvrir-"]')).not.toHaveCount(0);
       await look(`a-faire-${lang}`);
     }
+    // P6-T8 : ce que le bot ne couvre pas, ouvert depuis « À faire », avec les messages reçus ; un message arabe reste lisible en français.
+    sql(`WITH v AS (SELECT * FROM (VALUES (1, '1.2.0.d', 'Je cherche comment déclarer une nouvelle mosquée dans ma ville, je ne vois rien pour cela.'), (2, '1.2.0.d', 'كيف أضيف مسجد الحي؟ الرقم 12 لا يظهر.'),
+          (3, '1.9.0.b', 'Je voudrais proposer mon aide comme traducteur.'), (4, '1.9.0.b', 'Peut-on imprimer les horaires ?'), (5, '1.9.0.b', 'Bonjour'), (6, '1.9.0.b', 'Bonsoir'),
+          (7, '1.8.0.w', 'L’heure est toujours fausse après avoir suivi vos étapes.'), (8, '1.3.0.w', 'Je préfère vous écrire.')) AS v (n, origin, said)),
+        p AS (INSERT INTO contacts (display_name) SELECT 'Sujet oublié ' || n FROM v RETURNING id, display_name),
+        c AS (INSERT INTO conversations (contact_id, channel, status, status_since, created_at, bot_version, bot_from)
+          SELECT p.id, 'widget', 'open', now(), now() - v.n * interval '1 day', 21, v.origin FROM v JOIN p ON p.display_name = 'Sujet oublié ' || v.n RETURNING id, contact_id)
+      INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+        SELECT c.id, 'inbound', c.contact_id, v.said FROM c JOIN p ON p.id = c.contact_id JOIN v ON p.display_name = 'Sujet oublié ' || v.n;`);
+    for (const lang of ["ar", "fr"]) {
+      await speak(lang);
+      for (const [width, height, colorScheme] of [[1440, 900, "light"], [1440, 900, "dark"], [390, 800, "light"], [320, 640, "light"]] as const) {
+        await page.setViewportSize({ width, height });
+        await page.emulateMedia({ colorScheme });
+        await page.goto("/bot/uncovered");
+        await expect(page.locator(".a-regarder > li")).toHaveCount(3);
+        await look(`oublis-${lang}-${width}-${colorScheme}`);
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/bot/todo");
+    await page.locator('a[href="/bot/uncovered"]').focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("4 demandes.")).toBeVisible();
+    await page.locator('.a-regarder h2 a[href$="#ouvrir-2"]').focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#fiche-2")).toBeFocused();
     // La revue du bot, dite faite au clavier par qui le modifie : la page le dit.
     sql(`UPDATE agents SET role = 'admin' WHERE id = '${agent}';`);
     await page.goto("/bot/todo");
@@ -156,7 +183,9 @@ test("ac_p5_t8_figures_screen_e2e", async ({ page, context }, info) => {
       expect(download.suggestedFilename()).toMatch(new RegExp(`^waqf-bot-${table}-13-\\d{4}-\\d{2}-\\d{2}\\.csv$`));
     }
   } finally {
-    sql(`DELETE FROM bot_stats_daily WHERE version = 21; DELETE FROM bot_draft; UPDATE bot_live SET version = ${live};`);
+    sql(`CREATE TEMP TABLE gone AS SELECT id FROM contacts WHERE display_name LIKE 'Sujet oublié %';
+      DELETE FROM messages WHERE author_contact_id IN (SELECT id FROM gone); DELETE FROM conversations WHERE contact_id IN (SELECT id FROM gone); DELETE FROM contacts WHERE id IN (SELECT id FROM gone);
+      DELETE FROM bot_stats_daily WHERE version = 21; DELETE FROM bot_draft; UPDATE bot_live SET version = ${live};`);
   }
   expect(problems).toEqual([]);
 });
