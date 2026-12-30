@@ -6986,6 +6986,9 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
     await expect(last).toHaveValue(secs % 2 ? "336" : "");
     await expect(soon).toHaveValue(String(secs));
     await tab.locator('input[name="auto_close_hours"]').fill("720");
+    // P2-T16 : l'âge d'archivage, 24 mois au départ.
+    await expect(tab.locator('input[name="mailbox_archive_months"]')).toHaveValue("24");
+    await tab.locator('input[name="mailbox_archive_months"]').fill("12");
     await tab.locator('form[action="/admin/settings/lasting"] button').click();
     await expect(tab.getByRole("heading", { level: 1, name: w.confirm })).toBeVisible();
     await expect(tab.locator(".tags tbody tr").first().locator("td").nth(1)).toHaveText(w.hours);
