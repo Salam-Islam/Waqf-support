@@ -534,7 +534,7 @@ async fn open(
     // trop court pour la dire (« Toujours pas. ») garde celle de la demande fermée qu'il suit.
     let known = match (previous, &r.email.language) {
         (Some(previous), None) => spoken_before(tx, previous, contact).await?,
-        (_, read) => read.clone(),
+        (_, read) => *read,
     };
     if let Some(spoken) = for_request(known.as_ref(), r.category, SenderCheck::Contact, false) {
         set_language(tx, &id.to_string(), *spoken, caps.language, r.now).await?;
