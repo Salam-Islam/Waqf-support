@@ -86,6 +86,8 @@ pub(crate) struct EraseRequest {
     contact: String,
     /// Les fiches montrées comme laissées entières : une fiche liée (`linked_contacts`) apparue depuis fait refuser.
     apart: Vec<String>,
+    /// Les fiches rangées dans la sienne, comptées par la page : une fusion faite depuis fait refuser.
+    merged: Vec<String>,
 }
 
 /// 204 : effacée (ou elle l'était déjà). 409 : la page ne dit plus vrai (autre personne, fiche liée). 423 : une réponse
@@ -103,13 +105,14 @@ pub(crate) async fn erase(
         Ok((_, who)) => who,
         Err(refusal) => return refusal.into_response(),
     };
-    let Ok(apart) = req.apart.iter().map(|id| ContactId::parse(id)).collect::<Result<Vec<_>, _>>() else {
+    let ids = |list: &[String]| list.iter().map(|id| ContactId::parse(id)).collect::<Result<Vec<_>, _>>();
+    let (Ok(apart), Ok(merged)) = (ids(&req.apart), ids(&req.merged)) else {
         return StatusCode::UNPROCESSABLE_ENTITY.into_response();
     };
     if ContactId::parse(&req.contact).ok() != Some(who.contact) {
         return StatusCode::CONFLICT.into_response();
     }
-    let reauth = ErasureReauth { session: &session, token: &token, apart: &apart };
+    let reauth = ErasureReauth { session: &session, token: &token, apart: &apart, merged: &merged };
     let done = async {
         let mut conn = state.pool.acquire().await?;
         erasure::erase(&mut conn, &cap, Some(reauth), who.contact, state.clock.now()).await

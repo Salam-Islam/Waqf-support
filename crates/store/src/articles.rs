@@ -250,7 +250,8 @@ pub(crate) async fn still_allowed(
             .await?;
     let role = Role::parse(&role.ok_or(ArticlesError::Denied)?).ok_or(ArticlesError::Corrupt)?;
     let grants = agents::grants(tx, agent).await.map_err(|_| ArticlesError::Corrupt)?;
-    let access = Access::new(role, active_extras(&grants, now)).map_err(|_| ArticlesError::Denied)?;
+    let table = crate::role_rights::held(tx, now).await.map_err(|_| ArticlesError::Corrupt)?;
+    let access = Access::new(role, active_extras(&grants, now), table).map_err(|_| ArticlesError::Denied)?;
     if access.allows(right) { Ok(()) } else { Err(ArticlesError::Denied) }
 }
 

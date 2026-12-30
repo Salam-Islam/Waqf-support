@@ -7,6 +7,7 @@ use crate::contact_form::{AdmittedRequest, ListRequest};
 use crate::ids::AgentId;
 use crate::rights::{Access, Extras, Right};
 use crate::role::Role;
+use crate::role_rights::RoleRights;
 use crate::tracking::TrackingToken;
 
 /// Jeton privé : rend les capacités impossibles à écrire littéralement hors de ce module.
@@ -33,12 +34,17 @@ impl Principal {
     /// Réservé à la couche d'authentification, une fois la session vérifiée : qui crée un `Principal` obtient
     /// toutes les capacités de son rôle. Interdit ailleurs par `disallowed-methods` (`clippy.toml`) ; exceptions dans
     /// le `Cargo.toml` des crates autorisées (`domain`, `testkit`, puis la crate `authn` de P0-T8b), relues une fois.
-    /// `extras` : droits en plus actifs à cet instant (`rights::active_extras`). Une combinaison interdite (droit en
+    /// `table` : tableau des droits en vigueur ; `extras` : droits en plus actifs à cet instant (`rights::active_extras`). Une combinaison interdite (droit en
     /// plus hors agent, D11 sans D10, D14 sans D13) ne donne rien : `Denied::Grants`, à signaler par l'appelant.
-    pub fn new(agent: AgentId, role: Role, extras: Extras, state: AccountState) -> Result<Self, Denied> {
+    pub fn new(
+        agent: AgentId,
+        role: Role,
+        (extras, table): (Extras, RoleRights),
+        state: AccountState,
+    ) -> Result<Self, Denied> {
         match state {
             AccountState::Active => {
-                Access::new(role, extras).map(|access| Self { agent, role, access }).map_err(|_| Denied::Grants)
+                Access::new(role, extras, table).map(|access| Self { agent, role, access }).map_err(|_| Denied::Grants)
             }
             AccountState::Disabled => Err(Denied::Disabled),
         }
@@ -151,7 +157,7 @@ pub struct CanStopBot {
     _p: Private,
 }
 
-/// D12 : relancer le bot après un arrêt. Dit aussi si l'auteur administre l'équipe (D16) : après un arrêt « compte
+/// D12 : relancer le bot après un arrêt. Dit aussi si l'auteur est administrateur ou propriétaire : après un arrêt « compte
 /// peut-être volé », seul un administrateur ou un propriétaire relance (G11).
 #[derive(Debug, PartialEq, Eq)]
 pub struct CanResumeBot {
@@ -163,6 +169,13 @@ pub struct CanResumeBot {
 /// D2 : ouvrir la copie reconstruite d'une pièce jointe (P1-T7c1). L'observateur lit sans les pièces jointes (D1).
 #[derive(Debug, PartialEq, Eq)]
 pub struct CanOpenAttachment {
+    agent: AgentId,
+    _p: Private,
+}
+
+/// D2 (« fusionner, corriger un contact ») : ranger une fiche contact dans une autre (P1-T16b).
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanMergeContacts {
     agent: AgentId,
     _p: Private,
 }
@@ -196,7 +209,7 @@ pub struct CanReception {
 }
 
 /// D5 ou D10 : créer, modifier, retirer une réponse publique de la bibliothèque (macros de l'équipe, textes du bot).
-/// Dit aussi si l'auteur administre l'équipe (D16) : seul un administrateur ou un propriétaire touche la réponse
+/// Dit aussi s'il est administrateur ou propriétaire : lui seul touche la réponse
 /// réservée aux agents d'un collègue (décision du 23 déc. 2026).
 #[derive(Debug, PartialEq, Eq)]
 pub struct CanEditSharedResponses {
@@ -334,6 +347,7 @@ pub struct CanSeeAgentFigures {
 pub struct CanManageTeam {
     agent: AgentId,
     role: Role,
+    access: Access,
     _p: Private,
 }
 
@@ -541,6 +555,13 @@ impl CanSeeAgentFigures {
     }
 }
 
+impl CanMergeContacts {
+    #[must_use]
+    pub fn agent(&self) -> AgentId {
+        self.agent
+    }
+}
+
 impl CanManageTags {
     #[must_use]
     pub fn agent(&self) -> AgentId {
@@ -603,6 +624,11 @@ impl CanManageTeam {
     pub fn role(&self) -> Role {
         self.role
     }
+    /// Les droits de la session, pour l'écran ; `store::team` les relit sous verrou.
+    #[must_use]
+    pub fn access(&self) -> Access {
+        self.access
+    }
 }
 
 /// Chaque capacité demande un droit de SPEC §0 (P5-T14c1).
@@ -629,6 +655,10 @@ pub fn can_assign(p: &Principal) -> Result<CanAssign, Denied> {
 
 pub fn can_open_attachment(p: &Principal) -> Result<CanOpenAttachment, Denied> {
     allow(p, Right::HandleConversations).map(|()| CanOpenAttachment { agent: p.agent, _p: Private })
+}
+
+pub fn can_merge_contacts(p: &Principal) -> Result<CanMergeContacts, Denied> {
+    allow(p, Right::HandleConversations).map(|()| CanMergeContacts { agent: p.agent, _p: Private })
 }
 
 pub fn can_manage_tags(p: &Principal) -> Result<CanManageTags, Denied> {
@@ -666,7 +696,7 @@ pub fn can_read_audit(p: &Principal) -> Result<CanReadAudit, Denied> {
 /// Une révision n'atteint le public qu'à la mise en ligne du bot, qui demande D11 (F-MACRO-4).
 pub fn can_edit_shared_responses(p: &Principal) -> Result<CanEditSharedResponses, Denied> {
     if p.access.allows(Right::SharedMacros) || p.access.allows(Right::EditBot) {
-        let administers = p.access.allows(Right::ManageTeam);
+        let administers = p.access.administers();
         Ok(CanEditSharedResponses { agent: p.agent, administers, _p: Private })
     } else {
         Err(Denied::Role)
@@ -684,7 +714,7 @@ pub fn can_add_images(p: &Principal) -> Result<CanAddImages, Denied> {
 
 /// D16 : gérer l'équipe des agents et des observateurs (et des administrateurs pour un propriétaire, D19).
 pub fn can_manage_team(p: &Principal) -> Result<CanManageTeam, Denied> {
-    allow(p, Right::ManageTeam).map(|()| CanManageTeam { agent: p.agent, role: p.role, _p: Private })
+    allow(p, Right::ManageTeam).map(|()| CanManageTeam { agent: p.agent, role: p.role, access: p.access, _p: Private })
 }
 
 /// D15 : tous les rôles.
@@ -764,6 +794,6 @@ pub fn can_stop_bot(p: &Principal) -> Result<CanStopBot, Denied> {
 }
 
 pub fn can_resume_bot(p: &Principal) -> Result<CanResumeBot, Denied> {
-    let administers = p.access.allows(Right::ManageTeam);
+    let administers = p.access.administers();
     allow(p, Right::ResumeBot).map(|()| CanResumeBot { agent: p.agent, administers, _p: Private })
 }

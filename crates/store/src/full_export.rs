@@ -118,6 +118,11 @@ pub const TABLES: &[Table] = &[
         insert: "INSERT INTO public.team_settings AS t OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_record(NULL::public.team_settings, $1::jsonb) RETURNING to_jsonb(t) = $1::jsonb",
     },
     Table {
+        name: "role_rights",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.role_rights t",
+        insert: "INSERT INTO public.role_rights AS t OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_record(NULL::public.role_rights, $1::jsonb) RETURNING to_jsonb(t) = $1::jsonb",
+    },
+    Table {
         name: "service_settings",
         open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.service_settings t",
         insert: "INSERT INTO public.service_settings AS t OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_record(NULL::public.service_settings, $1::jsonb) RETURNING to_jsonb(t) = $1::jsonb",
@@ -165,7 +170,7 @@ pub const TABLES: &[Table] = &[
     Table {
         name: "conversations",
         open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.conversations t",
-        insert: "INSERT INTO public.conversations AS t (id, number, contact_id, mailbox_id, channel, subject, status, status_since, snoozed_until, status_by_kind, status_by_agent, priority, assignee_id, team_id, language, product, topic, attributes, bot_path, first_response_due_at, resolution_due_at, first_responded_at, previous_conversation_id, merged_into, bulletin_id, version, created_at, updated_at, confirmed_email, disowned_at, bot_version, bot_from, bot_answers_lost) OVERRIDING SYSTEM VALUE SELECT id, number, contact_id, mailbox_id, channel, subject, status, status_since, snoozed_until, status_by_kind, status_by_agent, priority, assignee_id, team_id, language, product, topic, attributes, bot_path, first_response_due_at, resolution_due_at, first_responded_at, previous_conversation_id, merged_into, bulletin_id, version, created_at, updated_at, confirmed_email, disowned_at, bot_version, bot_from, bot_answers_lost FROM jsonb_populate_record(NULL::public.conversations, $1::jsonb) RETURNING to_jsonb(t) - 'subject_search' = $1::jsonb - 'subject_search'",
+        insert: "INSERT INTO public.conversations AS t (id, number, contact_id, mailbox_id, channel, subject, status, status_since, snoozed_until, status_by_kind, status_by_agent, priority, assignee_id, team_id, language, product, topic, attributes, bot_path, first_response_due_at, resolution_due_at, first_responded_at, previous_conversation_id, merged_into, bulletin_id, version, created_at, updated_at, confirmed_email, disowned_at, bot_version, bot_from, bot_answers_lost, reply_email) OVERRIDING SYSTEM VALUE SELECT id, number, contact_id, mailbox_id, channel, subject, status, status_since, snoozed_until, status_by_kind, status_by_agent, priority, assignee_id, team_id, language, product, topic, attributes, bot_path, first_response_due_at, resolution_due_at, first_responded_at, previous_conversation_id, merged_into, bulletin_id, version, created_at, updated_at, confirmed_email, disowned_at, bot_version, bot_from, bot_answers_lost, reply_email FROM jsonb_populate_record(NULL::public.conversations, $1::jsonb) RETURNING to_jsonb(t) - 'subject_search' = $1::jsonb - 'subject_search'",
     },
     Table {
         name: "tags",

@@ -1,4 +1,4 @@
-//! Mises à jour de l'application (P2-T52b, migration 0187, `domain::updates`) : le choix du propriétaire, et ce que la minuterie du
+//! Mises à jour de l'application (P2-T52b, migration 0188, `domain::updates`) : le choix du propriétaire, et ce que la minuterie du
 //! serveur a trouvé. Le serveur demande s'il est l'heure (`due`), dit ce qu'il a vu (`record`) et fait ce qui lui est répondu.
 
 use domain::notice::Notice;

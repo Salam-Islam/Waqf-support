@@ -102,7 +102,7 @@ async fn describe(pool: &PgPool) -> R<Vec<String>> {
 /// `pool` : base créée vide et migrée de zéro par `#[sqlx::test]`, comme avant P2-T2c.
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p2_t2c_copy_matches_database_migrated_from_scratch(pool: PgPool) -> R {
-    let (copy, _db) = db::fresh().await?;
+    let (copy, _db) = db::shipped().await?;
     let expected = describe(&pool).await?;
     let actual = describe(&copy).await?;
     assert!(

@@ -1,7 +1,9 @@
 //! Accord d'une deuxième personne (P5-T3c, décision V1, SECURITY §4bis) : un compte qui peut mettre en ligne (D11) signe
 //! avec sa clé d'accès l'empreinte d'un contenu. L'accord ne vaut que pour ce contenu, pendant `BOT_APPROVAL_VALIDITY`,
 //! et jusqu'à la version suivante. Il ne compte que si, au moment de la mise en ligne, son auteur a toujours D11, n'a
-//! connu aucun changement de sécurité depuis (G6 : l'accord d'un voleur ne revit pas après la remise à zéro du compte), et n'est ni le demandeur, ni quelqu'un que le demandeur a invité ou promu (`agent_sponsors`).
+//! connu aucun changement de sécurité depuis (G6 : l'accord d'un voleur ne revit pas après la remise à zéro du compte), et n'est ni le demandeur, ni
+//! quelqu'un que le demandeur a invité ou promu (`agent_sponsors`), même par un compte entre deux. Un agent peut inviter (P2-T39) : lui et les comptes
+//! qu'il a fait entrer ne comptent pas les uns pour les autres.
 
 use domain::audit::{AuditActor, AuditValue};
 use domain::authz::CanPublishBot;
@@ -14,6 +16,7 @@ use crate::bot_key::{self, BotKey};
 use crate::bot_live::{locked, record};
 use crate::bot_review::ContentDigest;
 use crate::bot_rules;
+use crate::role_rights;
 use crate::sessions::ReauthPurpose;
 
 pub use domain::bot_rules::SecondPersonPolicy;
@@ -62,7 +65,8 @@ pub struct Approval {
     pub name: String,
     /// Minute, en UTC.
     pub at: String,
-    /// Il compte si la personne demandée met en ligne : ce n'est pas le sien, et elle n'a ni invité ni promu son auteur.
+    /// Il compte si la personne demandée met en ligne : ce n'est pas le sien, et elle n'a ni invité ni promu son auteur (règle
+    /// entière en tête de module).
     pub counts: bool,
 }
 
@@ -80,8 +84,13 @@ pub(crate) async fn given(
     let lockout = rules.lockout.map(|delay| i32::try_from(delay.hours())).transpose();
     let since = now.checked_sub(limits::BOT_APPROVAL_VALIDITY).map_err(|_| BotStoreError::Corrupt)?;
     let rows: Vec<(String, String, String, bool)> = sqlx::query_as(
-        "SELECT g.id::text, g.display_name, to_char(a.approved_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'),
-                g.id <> $1::uuid AND NOT EXISTS (SELECT 1 FROM agent_sponsors s WHERE s.agent_id = g.id AND s.sponsor_id = $1::uuid)
+        "WITH RECURSIVE up (root, member) AS (
+           SELECT id, id FROM agents WHERE id = $1::uuid OR id IN (SELECT approver_id FROM bot_approvals WHERE content_digest = $2)
+           UNION SELECT up.root, s.sponsor_id FROM up JOIN agent_sponsors s ON s.agent_id = up.member)
+         SELECT g.id::text, g.display_name, to_char(a.approved_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'),
+                g.id <> $1::uuid AND NOT EXISTS (
+                  SELECT 1 FROM up mine JOIN up theirs USING (member) JOIN agents m ON m.id = mine.member
+                  WHERE mine.root = $1::uuid AND theirs.root = g.id AND (m.id = $1::uuid OR m.role NOT IN ('admin', 'owner')))
          FROM bot_approvals a JOIN agents g ON g.id = a.approver_id
          WHERE a.content_digest = $2 AND g.disabled_at IS NULL
            AND ($4::integer IS NULL OR a.approved_at >= g.security_changed_at + $4 * interval '1 hour')
@@ -120,6 +129,7 @@ pub(crate) async fn second_person(
     .bind(content.as_bytes().as_slice())
     .fetch_all(&mut **tx)
     .await?;
+    role_rights::hold(tx).await?;
     let given = given(tx, author, content, now).await?;
     given.iter().find(|approval| approval.counts).map(|approval| approval.by).ok_or(BotStoreError::NeedsApproval)
 }

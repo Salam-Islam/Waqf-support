@@ -4,10 +4,16 @@ use domain::authz::{self, AccountState, CanIngest, Denied, Principal};
 use domain::conversation::{Actor, ConversationStatus};
 use domain::decide::{Command, Event, State, apply, decide};
 use domain::rights::{Access, Extra, Extras, Right};
+use domain::role_rights::{self, RoleRights};
 use domain::{AgentId, ConversationId, IdError, Role, TagId, TagProposalId, Timestamp};
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+/// Le tableau d'avant P2-T39 : l'agent n'a aucun droit réglable, l'administrateur les a tous. Refusé, ce serait celui de départ, et ces tests échoueraient.
+fn strict() -> RoleRights {
+    RoleRights::new(&[], &role_rights::ADJUSTABLE.map(|(right, _)| right)).unwrap_or(RoleRights::STARTING)
+}
 
 fn agent(n: u128) -> Result<AgentId, IdError> {
     AgentId::from_uuid(Uuid::from_u128(n))
@@ -18,7 +24,7 @@ fn conversation(n: u128) -> Result<ConversationId, IdError> {
 }
 
 fn active(n: u128, role: Role) -> Result<Principal, Box<dyn std::error::Error>> {
-    Ok(Principal::new(agent(n)?, role, Extras::EMPTY, AccountState::Active)?)
+    Ok(Principal::new(agent(n)?, role, (Extras::EMPTY, strict()), AccountState::Active)?)
 }
 
 /// Ce qu'un rôle peut faire, d'après SPEC §0. `✓` = permis.
@@ -154,8 +160,8 @@ fn ac_p5_t14_capabilities_follow_rights() -> TestResult {
     for role in Role::ALL {
         for bits in 0..=u8::MAX {
             let extras = extras_of(bits);
-            let built = Principal::new(agent(1)?, role, extras, AccountState::Active);
-            if let Ok(access) = Access::new(role, extras) {
+            let built = Principal::new(agent(1)?, role, (extras, strict()), AccountState::Active);
+            if let Ok(access) = Access::new(role, extras, strict()) {
                 let expected = RIGHTS_OF.map(|rights| rights.iter().all(|r| access.allows(*r)));
                 let principal = built?;
                 assert_eq!(granted(&principal), expected, "{role:?} {bits:#010b}");
@@ -170,7 +176,7 @@ fn ac_p5_t14_capabilities_follow_rights() -> TestResult {
     assert_eq!(refused, 5 * 256 - 144 - 4);
     // Les quatre droits de `kb_editor` donnent ce que donne ce rôle.
     let four = [Extra::EditBot, Extra::PublishBot, Extra::EditHelpCenter, Extra::PublishHelpCenter];
-    let editor = Principal::new(agent(1)?, Role::Agent, Extras::from_list(&four), AccountState::Active)?;
+    let editor = Principal::new(agent(1)?, Role::Agent, (Extras::from_list(&four), strict()), AccountState::Active)?;
     assert_eq!(granted(&editor), granted(&active(1, Role::KbEditor)?));
     Ok(())
 }
@@ -179,7 +185,7 @@ fn ac_p5_t14_capabilities_follow_rights() -> TestResult {
 fn ac_p0_t4_disabled_agent_gets_no_capability() -> TestResult {
     for role in Role::ALL {
         assert_eq!(
-            Principal::new(agent(1)?, role, Extras::EMPTY, AccountState::Disabled).err(),
+            Principal::new(agent(1)?, role, (Extras::EMPTY, strict()), AccountState::Disabled).err(),
             Some(Denied::Disabled),
             "{role:?}"
         );
@@ -247,8 +253,8 @@ fn ac_p5_t14_capabilities_by_gesture() -> TestResult {
     for role in Role::ALL {
         for bits in 0..=u8::MAX {
             let extras = extras_of(bits);
-            let Ok(access) = Access::new(role, extras) else { continue };
-            let p = Principal::new(agent(3)?, role, extras, AccountState::Active)?;
+            let Ok(access) = Access::new(role, extras, strict()) else { continue };
+            let p = Principal::new(agent(3)?, role, (extras, strict()), AccountState::Active)?;
             let expected = GESTURE_RIGHTS.map(|any| any.iter().any(|r| access.allows(*r)));
             assert_eq!(by_gesture(&p), expected, "{role:?} {bits:#010b}");
         }
@@ -265,15 +271,23 @@ fn ac_p5_t14_capabilities_by_gesture() -> TestResult {
         assert_eq!(by_gesture(&active(3, role)?), expected, "{role:?}");
     }
     // Cochés sur un agent : chacun ouvre son geste, et seulement lui.
-    let tags = Principal::new(agent(3)?, Role::Agent, Extras::from_list(&[Extra::TagCatalog]), AccountState::Active)?;
+    let tags = Principal::new(
+        agent(3)?,
+        Role::Agent,
+        (Extras::from_list(&[Extra::TagCatalog]), strict()),
+        AccountState::Active,
+    )?;
     assert_eq!(by_gesture(&tags), [true, false, false]);
     let shared = Extras::from_list(&[Extra::SharedMacros]);
     assert_eq!(
-        by_gesture(&Principal::new(agent(3)?, Role::Agent, shared, AccountState::Active)?),
+        by_gesture(&Principal::new(agent(3)?, Role::Agent, (shared, strict()), AccountState::Active)?),
         [false, false, true]
     );
     let bot = Extras::from_list(&[Extra::EditBot]);
-    assert_eq!(by_gesture(&Principal::new(agent(3)?, Role::Agent, bot, AccountState::Active)?), [false, false, true]);
+    assert_eq!(
+        by_gesture(&Principal::new(agent(3)?, Role::Agent, (bot, strict()), AccountState::Active)?),
+        [false, false, true]
+    );
     assert_eq!(authz::can_manage_tags(&tags).map(|c| c.agent()), Ok(agent(3)?));
     assert_eq!(authz::can_reception(&active(3, Role::Admin)?).map(|c| c.agent()), Ok(agent(3)?));
     assert_eq!(authz::can_edit_shared_responses(&tags).err(), Some(Denied::Role));
@@ -290,7 +304,7 @@ fn ac_p4_t4_bulk_reply_needs_its_right() -> TestResult {
     }
     for bits in 0..=u8::MAX {
         let extras = extras_of(bits);
-        let Ok(p) = Principal::new(agent(3)?, Role::Agent, extras, AccountState::Active) else { continue };
+        let Ok(p) = Principal::new(agent(3)?, Role::Agent, (extras, strict()), AccountState::Active) else { continue };
         let expected = if extras.contains(Extra::BulkReply) { Ok(agent(3)?) } else { Err(Denied::Role) };
         assert_eq!(authz::can_bulk_reply(&p).map(|c| c.agent()), expected, "{bits:#010b}");
     }
@@ -300,7 +314,8 @@ fn ac_p4_t4_bulk_reply_needs_its_right() -> TestResult {
 /// Décision du 23 déc. 2026 : la capacité dit si l'auteur administre ; D5 ou D10 coché sur un agent n'y suffit pas.
 #[test]
 fn ac_p1_t12_shared_responses_cap_says_who_administers() -> TestResult {
-    let bot = Principal::new(agent(3)?, Role::Agent, Extras::from_list(&[Extra::EditBot]), AccountState::Active)?;
+    let bot =
+        Principal::new(agent(3)?, Role::Agent, (Extras::from_list(&[Extra::EditBot]), strict()), AccountState::Active)?;
     assert_eq!(authz::can_edit_shared_responses(&bot).map(|c| c.administers()), Ok(false));
     for role in [Role::Admin, Role::Owner] {
         assert_eq!(authz::can_edit_shared_responses(&active(3, role)?).map(|c| c.administers()), Ok(true), "{role:?}");
@@ -317,7 +332,7 @@ fn ac_p5_t15_images_added_by_help_or_bot_editors() -> TestResult {
     }
     for bits in 0..=u8::MAX {
         let extras = extras_of(bits);
-        let Ok(p) = Principal::new(agent(3)?, Role::Agent, extras, AccountState::Active) else { continue };
+        let Ok(p) = Principal::new(agent(3)?, Role::Agent, (extras, strict()), AccountState::Active) else { continue };
         let either = extras.contains(Extra::EditBot) || extras.contains(Extra::EditHelpCenter);
         let expected = if either { Ok(agent(3)?) } else { Err(Denied::Role) };
         assert_eq!(authz::can_add_images(&p).map(|c| c.agent()), expected, "{bits:#010b}");
@@ -331,10 +346,10 @@ fn ac_p5_t3_administer_bot_admin_only() -> TestResult {
     for role in Role::ALL {
         for bits in 0..=u8::MAX {
             let extras = extras_of(bits);
-            if Access::new(role, extras).is_err() {
+            if Access::new(role, extras, strict()).is_err() {
                 continue;
             }
-            let p = Principal::new(agent(4)?, role, extras, AccountState::Active)?;
+            let p = Principal::new(agent(4)?, role, (extras, strict()), AccountState::Active)?;
             let expected = if matches!(role, Role::Admin | Role::Owner) { Some(agent(4)?) } else { None };
             assert_eq!(authz::can_administer_bot(&p).map(|c| c.agent()).ok(), expected, "{role:?} {bits:#010b}");
         }
@@ -360,8 +375,8 @@ fn ac_p5_t14_bot_capabilities_follow_rights() -> TestResult {
     for role in Role::ALL {
         for bits in 0..=u8::MAX {
             let extras = extras_of(bits);
-            let Ok(access) = Access::new(role, extras) else { continue };
-            let p = Principal::new(agent(4)?, role, extras, AccountState::Active)?;
+            let Ok(access) = Access::new(role, extras, strict()) else { continue };
+            let p = Principal::new(agent(4)?, role, (extras, strict()), AccountState::Active)?;
             let expected = [
                 access.allows(Right::StopBot),
                 access.allows(Right::EditBot),
@@ -381,12 +396,28 @@ fn ac_p5_t14_bot_capabilities_follow_rights() -> TestResult {
     ] {
         assert_eq!(bot_gestures(&active(4, role)?), expected, "{role:?}");
     }
-    let resume = Principal::new(agent(4)?, Role::Agent, Extras::from_list(&[Extra::ResumeBot]), AccountState::Active)?;
+    let resume = Principal::new(
+        agent(4)?,
+        Role::Agent,
+        (Extras::from_list(&[Extra::ResumeBot]), strict()),
+        AccountState::Active,
+    )?;
     assert_eq!(bot_gestures(&resume), [true, false, false, true, false]);
     assert_eq!(authz::can_stop_bot(&resume).map(|c| c.agent()), Ok(agent(4)?));
     assert_eq!(authz::can_resume_bot(&resume).map(|c| c.agent()), Ok(agent(4)?));
     assert_eq!(authz::can_edit_bot(&active(4, Role::Admin)?).map(|c| c.agent()), Ok(agent(4)?));
     assert_eq!(authz::can_publish_bot(&active(4, Role::Admin)?).map(|c| c.agent()), Ok(agent(4)?));
+    Ok(())
+}
+
+/// P1-T16b (SPEC §0, D2) : fusionner deux fiches contact est un geste de traitement.
+#[test]
+fn ac_p1_t16_merge_contacts_needs_handling_right() -> Result<(), Box<dyn std::error::Error>> {
+    for role in Role::ALL {
+        assert_eq!(authz::can_merge_contacts(&active(6, role)?).is_ok(), role != Role::Viewer, "{role:?}");
+    }
+    assert_eq!(authz::can_merge_contacts(&active(6, Role::Viewer)?).err(), Some(Denied::Role));
+    assert_eq!(authz::can_merge_contacts(&active(6, Role::Agent)?).map(|c| c.agent()), Ok(agent(6)?));
     Ok(())
 }
 
@@ -456,8 +487,8 @@ fn ac_p2_t26_who_proposes_a_tag() -> TestResult {
     for role in Role::ALL {
         for bits in 0..=u8::MAX {
             let extras = extras_of(bits);
-            let Ok(access) = Access::new(role, extras) else { continue };
-            let p = Principal::new(agent(3)?, role, extras, AccountState::Active)?;
+            let Ok(access) = Access::new(role, extras, strict()) else { continue };
+            let p = Principal::new(agent(3)?, role, (extras, strict()), AccountState::Active)?;
             let expected = access.allows(Right::HandleConversations) && !access.allows(Right::TagCatalog);
             assert_eq!(authz::can_propose_tags(&p).is_ok(), expected, "{role:?} {bits:#010b}");
         }

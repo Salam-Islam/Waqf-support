@@ -50,7 +50,7 @@ pub(crate) async fn page(
     let Ok(cap) = can_manage_team(&principal) else { return StatusCode::NOT_FOUND.into_response() };
     let roles = [Role::Viewer, Role::Agent, Role::Admin, Role::Owner]
         .into_iter()
-        .filter(|role| may_change(cap.agent(), cap.role(), &TeamChange::Invite { role: *role }).is_ok())
+        .filter(|role| may_change(cap.agent(), cap.access(), &TeamChange::Invite { role: *role }).is_ok())
         .map(|role| RoleChoice { value: role.as_str(), key: role_key(role) })
         .collect();
     let (open, cut) = match open_rows(&state, &cap).await {

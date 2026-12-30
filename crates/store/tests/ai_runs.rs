@@ -123,6 +123,10 @@ async fn ac_p6_t5_run_from_the_ask_to_the_draft() -> R {
     let b = bench().await?;
     let id = b.request("nadia").await?;
     b.message(id, "Ancienne question", Some("en"), 0).await?;
+    // Une fiche rangée dans la sienne (P1-T16b) : son nom peut signer le message.
+    sqlx::query("INSERT INTO contacts (display_name, merged_into) SELECT 'nadia b.', id FROM contacts WHERE display_name = 'nadia'")
+        .execute(&b.pool)
+        .await?;
     b.message(id, "Où est le lien ?", Some("ar"), 1).await?;
     assert_eq!(b.seen(id).await?, None);
     assert_eq!(b.asked(id, 5).await?, Asked::Queued);
@@ -131,7 +135,7 @@ async fn ac_p6_t5_run_from_the_ask_to_the_draft() -> R {
 
     let job = b.taken(10).await?.ok_or("passage")?;
     assert_eq!((job.message.as_str(), job.lang.as_str()), ("Où est le lien ?", "ar"));
-    assert_eq!(job.names, ["nadia"]);
+    assert_eq!(job.names, ["nadia", "nadia b."]);
     let mut addresses = job.addresses.clone();
     addresses.sort();
     assert_eq!(addresses, ["nadia-autre@example.com", "nadia@example.net"]);

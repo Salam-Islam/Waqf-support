@@ -67,7 +67,15 @@ async fn erase_with(
 async fn erase(pool: &PgPool, contact: &str) -> TestResult<Result<Erased, ErasureError>> {
     reauthenticate_admin(pool, NOW * 1_000_000).await?;
     let (session, token) = (admin_session(), erase_token());
-    erase_with(pool, &admin_cap()?, Some(ErasureReauth { session: &session, token: &token, apart: &[] }), contact).await
+    // Les fiches rangées dans la sienne, comme la page les a lues.
+    let merged: Vec<String> =
+        sqlx::query_scalar("SELECT id::text FROM contacts WHERE merged_into = $1::uuid ORDER BY id")
+            .bind(contact)
+            .fetch_all(pool)
+            .await?;
+    let merged = merged.iter().map(|id| ContactId::parse(id)).collect::<Result<Vec<_>, _>>()?;
+    let reauth = ErasureReauth { session: &session, token: &token, apart: &[], merged: &merged };
+    erase_with(pool, &admin_cap()?, Some(reauth), contact).await
 }
 
 /// Une fiche notée, effacée à la suite comme par la tâche `effacement`, sous le rôle `app_rw`.
@@ -709,10 +717,10 @@ async fn ac_p2_t8b_erasure_requires_reauth() -> TestResult {
     assert!(matches!(erase_with(&pool, &cap, None, NADIA).await?, Err(ErasureError::Reauth)));
     reauthenticate_admin(&pool, NOW * 1_000_000).await?;
     let other = ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ManageTeam);
-    let wrong = Some(ErasureReauth { session: &session, token: &other, apart: &[] });
+    let wrong = Some(ErasureReauth { session: &session, token: &other, apart: &[], merged: &[] });
     assert!(matches!(erase_with(&pool, &cap, wrong, NADIA).await?, Err(ErasureError::Reauth)));
     let token = erase_token();
-    let good = || Some(ErasureReauth { session: &session, token: &token, apart: &[] });
+    let good = || Some(ErasureReauth { session: &session, token: &token, apart: &[], merged: &[] });
     assert_eq!(erase_with(&pool, &cap, good(), NADIA).await??, ALONE);
     assert!(matches!(erase_with(&pool, &cap, good(), KARIM).await?, Err(ErasureError::Reauth)), "déjà servie");
     let erased: Vec<String> =
@@ -857,6 +865,7 @@ async fn ac_p2_t8b_erasure_spares_the_linked_contacts_shown() -> TestResult {
         elsewhere: 1,
         files: 3,
         following: 0,
+        merged: Vec::new(),
         apart: Vec::new(),
     };
     assert_eq!(preview().await?, alone);
@@ -879,7 +888,7 @@ async fn ac_p2_t8b_erasure_spares_the_linked_contacts_shown() -> TestResult {
         (vec![other], Some(Links { following: 1, kept: 1 })),
     ] {
         reauthenticate_admin(&pool, NOW * 1_000_000).await?;
-        let reauth = Some(ErasureReauth { session: &session, token: &token, apart: &apart });
+        let reauth = Some(ErasureReauth { session: &session, token: &token, apart: &apart, merged: &[] });
         let done = erase_with(&pool, &admin_cap()?, reauth, NADIA).await?;
         assert_eq!(done.ok(), expected.map(Erased::Now));
     }
@@ -1138,7 +1147,7 @@ async fn ac_p2_t8b_lock_conflict_is_busy() -> TestResult {
     sqlx::query(hold).execute(&mut *held).await?;
     let mut conn = pool.acquire().await?;
     sqlx::query("SET lock_timeout = '50ms'").execute(&mut *conn).await?;
-    let reauth = Some(ErasureReauth { session: &session, token: &token, apart: &[] });
+    let reauth = Some(ErasureReauth { session: &session, token: &token, apart: &[], merged: &[] });
     let busy = erasure::erase(&mut conn, &admin_cap()?, reauth, ContactId::parse(NADIA)?, at()?).await;
     assert!(matches!(busy, Err(ErasureError::Busy)), "{busy:?}");
     held.rollback().await?;
@@ -1152,7 +1161,7 @@ async fn ac_p2_t8b_lock_conflict_is_busy() -> TestResult {
         .await?;
     let cap = admin_cap()?;
     let waiting = async {
-        let reauth = Some(ErasureReauth { session: &session, token: &token, apart: &[] });
+        let reauth = Some(ErasureReauth { session: &session, token: &token, apart: &[], merged: &[] });
         erasure::erase(&mut conn, &cap, reauth, ContactId::parse(NADIA)?, at()?).await.map_err(Into::into)
     };
     let release = async {
@@ -1645,7 +1654,9 @@ async fn ac_p3_t3_confirm_never_escapes_an_erasure() -> TestResult {
         let link = domain::tracking::TrackingToken::from_bytes([1; 16]);
         if confirmed_first {
             assert!(store::tracking::confirm(&pool, &link, at()?).await?);
-            assert_eq!(erase(&pool, NADIA).await??, ALONE);
+            // La fiche provisoire, rangée dans la sienne par le lien, suit (P1-T16b).
+            assert_eq!(erase(&pool, NADIA).await??, followed_by(1));
+            follow_up(&pool).await?;
         } else {
             assert_eq!(erase(&pool, NADIA).await??, followed_by(1));
             assert!(store::tracking::read(&pool, &link, at()?).await?.is_none());

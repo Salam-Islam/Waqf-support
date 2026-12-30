@@ -585,6 +585,7 @@ async fn last_inbound(
          FROM messages m JOIN email_meta e ON e.message_id_pk = m.id JOIN conversations c ON c.id = m.conversation_id
          WHERE m.conversation_id = $1::uuid AND m.kind = 'inbound'
            AND (m.author_contact_id = c.contact_id
+                OR EXISTS (SELECT 1 FROM contacts s WHERE s.id = m.author_contact_id AND s.merged_into = c.contact_id)
                 OR (c.channel = 'widget' AND EXISTS (SELECT 1 FROM contacts k WHERE k.id = c.contact_id
                                                        AND k.unverified_email = e.from_address)))
            AND ($2::uuid IS NULL OR m.id < $2::uuid)
