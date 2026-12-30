@@ -165,5 +165,4 @@ Relancer `install.sh` est sans danger : il reprend une installation interrompue 
 - **Mises à jour** : `sudo bash /srv/waqf/stack/update.sh`. La commande trouve la dernière
   [version numérotée](https://github.com/salam-islam/waqf-support/releases), montre ce qui change et ce qu'il faut faire avant, puis attend
   « oui ». Elle sauvegarde d'abord ; si la nouvelle version ne démarre pas, l'ancienne est remise. `--check` montre sans rien changer. La version en
-  service se lit en bas de la page « Réglages ». Installé avec la version 0.9.0, qui n'a pas encore cette commande : reprendre les trois lignes
-  « dernière version » plus haut (après `git -C waqf-support fetch --tags`), sans `install.sh`, puis `sudo bash waqf-support/deploy/stack/update.sh`.
+  service se lit en bas de la page « Réglages ».
