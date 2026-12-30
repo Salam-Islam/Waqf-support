@@ -52,7 +52,7 @@ fn app_with(
     form: bool,
     (bot, reports): (BotSource, Option<PgPool>),
 ) -> R<Router> {
-    app_serving(pool, clock, form, web::Options { bot, reports, ..web::Options::default() })
+    app_serving(pool, clock, form, web::Options { bot: Some(bot), reports, ..web::Options::default() })
 }
 
 /// La page du bot n'interroge pas les tâches de fond.
@@ -119,7 +119,7 @@ async fn in_service_with(pool: &PgPool, shared: web::Shared) -> R<Router> {
         sqlx::postgres::PgPoolOptions::new().max_connections(2).connect_with(options).await
     };
     let options =
-        web::Options { bot: BotSource::Live, reports: Some(as_role("app_ro").await?), ..web::Options::default() };
+        web::Options { bot: Some(BotSource::Live), reports: Some(as_role("app_ro").await?), ..web::Options::default() };
     let how = (options, AllowedLinks::default());
     app_sharing(&as_role("app_rw").await?, Arc::new(web::SystemClock), true, how, shared)
 }
@@ -456,7 +456,7 @@ async fn ac_p5_t4_slow_bot_keeps_the_home() -> R {
 #[tokio::test]
 async fn ac_p5_t4_button_says_the_page_only_with_a_bot() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
-    let (_, with) = get(&app(&pool, None)?, "/w/v1/button.js").await?;
+    let (_, with) = get(&app(&pool, Some(pool.clone()))?, "/w/v1/button.js").await?;
     assert!(with.contains("const saysPage = true;") && with.contains("encodeURIComponent(location.pathname)"));
     assert!(!with.contains("location.href") && !with.contains("location.search") && !with.contains("document.title"));
     let without = include_str!("../static/waqf-bouton.js");
@@ -560,7 +560,7 @@ async fn ac_p5_t15_unpublished_article_card_hidden() -> R {
     let clock = Arc::new(FakeClock::new(now()?));
     let serving = |help| {
         let options =
-            web::Options { bot: BotSource::Live, reports: Some(pool.clone()), help, ..web::Options::default() };
+            web::Options { bot: Some(BotSource::Live), reports: Some(pool.clone()), help, ..web::Options::default() };
         app_serving(&pool, clock.clone(), true, options)
     };
     let app = serving(HelpCenter::Preview)?;
@@ -619,7 +619,7 @@ async fn ac_p5_t12_who_sees_what_agrees_with_the_public_page() -> R {
         kb::bot_format::read_graph(file.to_string().as_bytes(), &links, &domain::bot::Label::parse("Essai")?)
             .map_err(|e| format!("{e:?}"))?;
     let (pool, _db) = running_in(exchange.draft(), &[Locale::parse("fr")?, Locale::parse("ar")?], &links).await?;
-    let options = web::Options { bot: BotSource::Live, reports: Some(pool.clone()), ..web::Options::default() };
+    let options = web::Options { bot: Some(BotSource::Live), reports: Some(pool.clone()), ..web::Options::default() };
     let app = app_linked(&pool, Arc::new(web::SystemClock), true, (options, links))?;
     let cookie = signed_in(&pool).await?;
     let who = async |asked: &str| -> R<String> {
@@ -679,10 +679,10 @@ async fn ac_p2_t36_bot_state_is_what_the_public_gets() -> R {
         Ok(String::from_utf8(to_bytes(res.into_body(), 1 << 20).await?.to_vec())?)
     };
     let page = shown().await?;
-    assert!(page.contains("<bdi>Allumé (se règle sur le serveur)</bdi>"), "{page}");
+    assert!(page.contains("<bdi>Allumé</bdi>"), "{page}");
     state(&pool, "stopped").await?;
     let page = shown().await?;
-    assert!(page.contains("<bdi>Arrêté ou indisponible (se règle sur le serveur)</bdi>"), "{page}");
+    assert!(page.contains("<bdi>Arrêté ou indisponible</bdi>"), "{page}");
     Ok(())
 }
 
@@ -1720,7 +1720,7 @@ async fn linking() -> R<(PgPool, testkit::db::TestDb, Router)> {
         kb::bot_format::read_graph(file.to_string().as_bytes(), &links, &domain::bot::Label::parse("Essai")?)
             .map_err(|e| format!("{e:?}"))?;
     let (pool, db) = running_in(exchange.draft(), &[Locale::parse("fr")?], &links).await?;
-    let options = web::Options { bot: BotSource::Live, reports: Some(pool.clone()), ..web::Options::default() };
+    let options = web::Options { bot: Some(BotSource::Live), reports: Some(pool.clone()), ..web::Options::default() };
     let app = app_linked(&pool, Arc::new(web::SystemClock), true, (options, links))?;
     Ok((pool, db, app))
 }
@@ -1794,5 +1794,103 @@ async fn ac_p2_t37_removing_a_link_of_the_bot_is_announced() -> R {
     // Un bot arrêté n'est pas contrôlé : aucune alerte de plus.
     assert_eq!(save(2, "").await?, StatusCode::NO_CONTENT);
     assert_eq!(sqlx::query_scalar::<_, i64>(told).fetch_one(&pool).await?, 1);
+    Ok(())
+}
+
+/// P2-T37d : la version en ligne se montre et se cache à l'écran, sans redémarrer ; ce que le serveur impose l'emporte, et une
+/// base muette au démarrage n'ouvre rien.
+#[tokio::test]
+async fn ac_p2_t37_public_bot_follows_the_screen() -> R {
+    let (pool, _db) = running().await?;
+    let cookie = signed_in(&pool).await?;
+    sqlx::query("UPDATE agents SET role = 'admin' WHERE id = $1::uuid").bind(KB).execute(&pool).await?;
+    let serve = |bot: Option<BotSource>, held: bool| -> R<Router> {
+        let options = web::Options { bot, reports: Some(pool.clone()), ..web::Options::default() };
+        let service = store::service_settings::Live::new(domain::service_settings::ServiceSettings::default());
+        if held {
+            service.hold();
+        }
+        app_sharing(
+            &pool,
+            Arc::new(web::SystemClock),
+            true,
+            (options, AllowedLinks::default()),
+            web::Shared { service: Some(service), ..web::Shared::default() },
+        )
+    };
+    let shown = async |app: &Router| -> R<bool> {
+        let (status, page) = get(app, BOT).await?;
+        // Base muette, le formulaire est fermé lui aussi : rien du tout.
+        assert!([StatusCode::OK, StatusCode::SEE_OTHER, StatusCode::NOT_FOUND].contains(&status), "{status}");
+        Ok(status == StatusCode::OK && page.contains("Quel souci ?"))
+    };
+    let (screen, live) = (serve(None, false)?, serve(Some(BotSource::Live), false)?);
+    let (off, example) = (serve(Some(BotSource::Off), false)?, serve(Some(BotSource::Example), false)?);
+    assert_eq!((shown(&screen).await?, shown(&live).await?), (false, true), "jamais enregistré : le serveur vaut");
+    assert!(!shown(&serve(Some(BotSource::Live), true)?).await?, "réglages pas encore lus");
+    for (version, state) in [(1, "live"), (2, "off"), (3, "live")] {
+        sqlx::query("UPDATE service_settings SET public_bot = $1, public_bot_version = $2")
+            .bind(state)
+            .bind(version)
+            .execute(&pool)
+            .await?;
+        for app in [&screen, &live, &off, &example] {
+            // La page des réglages relit la base, comme le fait chaque copie de l'application.
+            staff(app, &cookie, "/admin/public").await?;
+        }
+        assert_eq!((shown(&screen).await?, shown(&live).await?), (state == "live", state == "live"), "{state}");
+        assert!(!shown(&off).await? && !shown(&example).await?, "{state} : le serveur l'emporte");
+    }
+    // Choisi, mais arrêté : le formulaire.
+    self::state(&pool, "stopped").await?;
+    assert!(!shown(&screen).await?);
+    Ok(())
+}
+
+/// P2-T37d : caché à l'écran, le bot ne laisse rien derrière lui (images, entrée de l'accueil, page dite par le bouton,
+/// chiffres) ; montré de nouveau, tout revient. Sans le lecteur du journal, rien non plus.
+#[tokio::test]
+async fn ac_p2_t37_hidden_bot_leaves_nothing_public() -> R {
+    let shows = testkit::bot::image(&[Locale::parse("fr")?], IMAGE, "Écran d'accueil", 3)?;
+    let start = BlockKind::Start { next: Some(BlockId::new(2)?) };
+    let (pool, _db) = running_with(&testkit::bot::single_flow(vec![start, shows, BlockKind::Team])?).await?;
+    let cookie = signed_in(&pool).await?;
+    sqlx::query("UPDATE agents SET role = 'admin' WHERE id = $1::uuid").bind(KB).execute(&pool).await?;
+    let mark: String =
+        sqlx::query_scalar("SELECT left(encode(record_digest, 'hex'), 16) FROM bot_versions").fetch_one(&pool).await?;
+    let event =
+        serde_json::json!({ "version": mark, "lang": "fr", "channel": "site", "events": ["3.shown"] }).to_string();
+    let clock = Arc::new(FakeClock::new(now()?));
+    let serve = |reports: Option<PgPool>| {
+        let options = web::Options { bot: None, reports, ..web::Options::default() };
+        app_serving(&pool, clock.clone(), true, options)
+    };
+    let (app, blind) = (serve(Some(pool.clone()))?, serve(None)?);
+    let count = async || -> R<i64> {
+        Ok(sqlx::query_scalar("SELECT coalesce(sum(count), 0)::bigint FROM bot_stats_daily").fetch_one(&pool).await?)
+    };
+    for (version, chosen) in [(1, "off"), (2, "live"), (3, "off")] {
+        let set = "UPDATE service_settings SET public_bot = $1, public_bot_version = $2";
+        sqlx::query(set).bind(chosen).bind(version).execute(&pool).await?;
+        clock.advance(limits::HELP_LISTS_KEPT)?;
+        for (app, reader) in [(&app, true), (&blind, false)] {
+            staff(app, &cookie, "/admin/public").await?;
+            let open = chosen == "live" && reader;
+            let case = format!("{chosen}, lecteur : {reader}");
+            // Le corps d'une image ne se finit que lu morceau par morceau : son statut suffit.
+            let image = Request::get(format!("/media/{IMAGE}")).header("x-waqf-client-ip", "192.0.2.7");
+            assert_eq!(
+                app.clone().oneshot(image.body(Body::empty())?).await?.status() == StatusCode::OK,
+                open,
+                "{case}"
+            );
+            assert_eq!(get(app, "/w/v1/home?lang=fr").await?.1.contains("/w/v1/bot"), open, "{case}");
+            let (_, button) = get(app, "/w/v1/button.js").await?;
+            assert_eq!(button.contains("const saysPage = true;"), open, "{case}");
+            let before = count().await?;
+            tell(app, event.clone(), OURS, "192.0.2.7").await?;
+            assert_eq!(count().await? - before, i64::from(open), "{case}");
+        }
+    }
     Ok(())
 }

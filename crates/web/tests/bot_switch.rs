@@ -52,6 +52,11 @@ fn app(pool: &PgPool) -> R<Router> {
     app_with(pool, Some(form()?), BotSource::Live, None)
 }
 
+/// Avec le lecteur du journal, sans lequel le bot ne se montre à personne.
+fn shown_app(pool: &PgPool) -> R<Router> {
+    app_with(pool, Some(form()?), BotSource::Live, Some(pool.clone()))
+}
+
 struct Who {
     id: String,
     cookie: String,
@@ -216,7 +221,7 @@ async fn ac_p5_t5_role_gesture_matrix_exhaustive() -> R {
 #[tokio::test]
 async fn ac_p5_t5_stop_from_history() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
-    let app = app(&pool)?;
+    let app = shown_app(&pool)?;
     let (admin, agent, content) = setup(&pool).await?;
     let viewer = who(&pool, "viewer", "viewer", None).await?;
     let (_, html) = get(&app, "/bot/history", &agent).await?;
@@ -261,27 +266,29 @@ async fn ac_p5_t5_stop_from_history() -> R {
 async fn ac_p5_t5_state_says_what_visitors_see() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     let admin = who(&pool, "admin", "admin", None).await?;
-    let (_, html) = get(&app(&pool)?, "/bot/history", &admin).await?;
+    let (_, html) = get(&shown_app(&pool)?, "/bot/history", &admin).await?;
     for absent in ["Le bot est", "/bot/stop", "/bot/resume"] {
         assert!(!html.contains(absent), "{absent}");
     }
-    assert_eq!(get(&app(&pool)?, "/bot/resume", &admin).await?.0, StatusCode::SEE_OTHER);
+    assert_eq!(get(&shown_app(&pool)?, "/bot/resume", &admin).await?.0, StatusCode::SEE_OTHER);
     version(&pool, 2, &admin.id, &plan("Bonjour.")).await?;
     sqlx::query("UPDATE bot_live SET stop_reason = 'broken', stopped_at = to_timestamp(0)").execute(&pool).await?;
     // Sans le formulaire, la page publique du bot n'existe pas.
     let hidden = [(Some(form()?), BotSource::Off), (Some(form()?), BotSource::Example), (None, BotSource::Live)];
     for (form, source) in hidden {
-        let app = app_with(&pool, form, source, None)?;
+        let app = app_with(&pool, form, source, Some(pool.clone()))?;
         let (_, html) = get(&app, "/bot/history", &admin).await?;
         assert!(html.contains("ne montre pas encore") && html.contains("Arrêté par l’outil"), "{html}");
         let (_, resume) = get(&app, "/bot/resume", &admin).await?;
         assert!(!html.contains("Les visiteurs") && !resume.contains("Les visiteurs"), "{html} {resume}");
     }
-    assert!(get(&app(&pool)?, "/bot/resume", &admin).await?.1.contains("Les visiteurs verront de nouveau le bot."));
+    assert!(
+        get(&shown_app(&pool)?, "/bot/resume", &admin).await?.1.contains("Les visiteurs verront de nouveau le bot.")
+    );
     // Arrêt d'avant la migration 0144 : ni date ni nom, rien d'inventé.
     sqlx::query("UPDATE bot_live SET stopped_at = NULL").execute(&pool).await?;
-    assert!(!get(&app(&pool)?, "/bot/history", &admin).await?.1.contains("Arrêté par"));
-    assert!(!get(&app(&pool)?, "/bot/history", &admin).await?.1.contains("ne montre pas encore"));
+    assert!(!get(&shown_app(&pool)?, "/bot/history", &admin).await?.1.contains("Arrêté par"));
+    assert!(!get(&shown_app(&pool)?, "/bot/history", &admin).await?.1.contains("ne montre pas encore"));
     Ok(())
 }
 
@@ -477,7 +484,7 @@ async fn ac_p5_t5_resume_refusals_have_a_reason() -> R {
     sqlx::query(changed).bind(0_i64).execute(&pool).await?;
     // Journal d'audit lu quand le serveur l'a : aucune mise en ligne notée pour cette version.
     sign(&pool, &admin, ReauthPurpose::BotResume(content)).await?;
-    let audited = app_with(&pool, Some(form()?), BotSource::Live, Some(pool.clone()))?;
+    let audited = shown_app(&pool)?;
     assert_eq!(post(&audited, "/bot/resume", &admin, &body(&pool, content).await?, true).await?, why("unreadable"));
     // Un lien hors de la liste du jour.
     let link = r#"{"format":3,"flows":[{"id":1,"name":"Accueil","kind":"default","blocks":[{"id":1,"type":"start","next":2},

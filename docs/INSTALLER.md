@@ -236,8 +236,8 @@ Relancer `install.sh` est sans danger : il reprend une installation interrompue 
 - **Sauvegardes** : une par nuit, sur la même machine : si elle est perdue, elles le sont aussi. `sudo waqf offsite` les copie chaque nuit,
   chiffrées, dans votre propre stockage ([`OPERATIONS.md`](OPERATIONS.md) §3, « Mise en route »).
 - **Réglages** : nom de l'organisation, politique de confidentialité, délais et signature se règlent dans l'application, menu « Réglages ».
-- **Chiffres de l'équipe et bot public** : ils demandent en plus un réglage sur le serveur (secret `db_ro_password`, et `bot_source` pour le
-  bot), voir [`OPERATIONS.md`](OPERATIONS.md) §2.
+- **Chiffres de l'équipe et bot public** : ils demandent en plus un secret sur le serveur (`db_ro_password`) ; le bot se montre ensuite
+  dans « Réglages », « Site public ». Voir [`OPERATIONS.md`](OPERATIONS.md) §2.
 - **Mises à jour** : `sudo waqf update`. La commande trouve la dernière
   [version numérotée](https://github.com/salam-islam/waqf-support/releases), montre ce qui change et ce qu'il faut faire avant, puis attend
   « oui ». Elle sauvegarde d'abord ; si la nouvelle version ne démarre pas, l'ancienne est remise. `--check` montre sans rien changer. Le serveur cherche aussi

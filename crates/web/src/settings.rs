@@ -24,14 +24,13 @@ pub enum SettingsError {
 }
 
 /// Ce que l'adresse publique du bot sert (P5-T4, réglage `bot_source`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BotSource {
-    /// Rien : elle mène au formulaire.
-    #[default]
+    /// Rien, et l'écran ne peut pas l'allumer : elle mène au formulaire.
     Off,
-    /// Le bot d'exemple du dépôt, quelle que soit la base : pour un site d'essai.
+    /// Le bot d'exemple du dépôt, quelles que soient la base et l'écran : pour un site d'essai.
     Example,
-    /// La version en marche, contrôlée avec le journal d'audit (rôle `app_ro`).
+    /// La version en marche, contrôlée avec le journal d'audit (rôle `app_ro`), jusqu'au premier choix à l'écran.
     Live,
 }
 

@@ -24,7 +24,7 @@ avec la liste de la section 12.
 | Copie des images | `render`, même image, conteneur sans réseau ni secret | §2, §5 |
 | Fichiers | brut des emails et pièces jointes, sur le disque du serveur | §2 |
 | Extérieur | la boîte mail du support (IMAP et SMTP), et un service d'envoi SMTP séparé s'il est réglé (P2-T38a), rien d'autre | §1 |
-| Pages publiques | formulaire de contact, bot, centre d'aide, page de suivi : dans l'application, éteints au départ ; allumés à l'écran, sauf le bot (`bot_source`, sur le serveur) | §1, §12 |
+| Pages publiques | formulaire de contact, bot, centre d'aide, page de suivi : dans l'application, éteints au départ ; allumés à l'écran, sauf si `bot_source` fixe le bot sur le serveur | §1, §12 |
 | IA | brouillons proposés à l'agent par un modèle local ; facultative, éteinte au départ | §1, §4 |
 | Personnes | quatre rôles emboîtés, huit droits en plus cochables sur un agent, des capacités typées | §13 |
 
@@ -992,6 +992,8 @@ erDiagram
     bytea logo
     bigint help_version
     text help_center
+    bigint public_bot_version
+    text public_bot
     bigint form_version
     boolean form_on
     text_array form_sites
