@@ -321,11 +321,18 @@ impl Names {
         }))
     }
 
-    /// Le nom dans la langue de l'agent ; le code s'il n'est pas au catalogue.
+    /// Le nom dans la langue de l'agent, suivi du code si une autre entrée porte le même ; le code seul s'il n'est pas au
+    /// catalogue.
     fn of(&self, tr: &i18n::Tr<'_>, kind: CatalogueKind, code: Option<&str>) -> String {
         let Some(code) = code else { return tr.msg("reports-none") };
-        let item = self.0.iter().find(|item| item.kind == kind && item.code.as_str() == code);
-        neutralize_bidi(item.map_or(code, |item| label_in(&item.labels, tr.lang())))
+        let label = |item: &CatalogueItem| label_in(&item.labels, tr.lang()).to_owned();
+        let of_kind = || self.0.iter().filter(|item| item.kind == kind);
+        let Some(name) = of_kind().find(|item| item.code.as_str() == code).map(label) else {
+            return neutralize_bidi(code);
+        };
+        let shared = of_kind().filter(|item| label(item) == name).count() > 1;
+        let name = neutralize_bidi(&name);
+        if shared { format!("{name} ({code})") } else { name }
     }
 }
 

@@ -634,6 +634,16 @@ async fn ac_p2_t28_products_and_topics_show_their_catalogue_name() -> R {
             assert_eq!(page[1][0], name.trim_start_matches('\''), "{table} {lang}");
         }
     }
+    // Deux thèmes du même nom : le code les distingue ; un produit du même nom n'y change rien.
+    sqlx::raw_sql(
+        "INSERT INTO catalogue_items (kind, slug, label_fr, label_ar, label_en, position)
+         VALUES ('theme', 'son-2', 'Le son', 'x', 'y', 2), ('theme', 'son-3', 'z', 'z', 'Sound', 3), ('product', 'autre', 'Son', 'الصوت', 'z', 4)",
+    )
+    .execute(&pool)
+    .await?;
+    for (lang, name) in [("fr", "Le son (son)"), ("ar", "الصوت"), ("en", "Sound (son)")] {
+        assert_eq!(screen(&open(&app, "/reports", &cookie, lang).await?.2, "topics")?[1][0], name);
+    }
     sqlx::query("UPDATE conversations SET product = 'perdu'").execute(&pool).await?;
     assert_eq!(rows(&app, "?table=products", &cookie).await?[1][0], "perdu");
     sqlx::query("ALTER TABLE catalogue_items RENAME TO ailleurs").execute(&pool).await?;
