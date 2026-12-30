@@ -17,7 +17,7 @@
 {%- if !e.given.is_empty() %}
 <div>
 <h3 class="plus">{{ tr.msg("roles-given") }}</h3>
-<ul>
+<ul role="list">
 {%- for label in e.given %}
 <li class="plus"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#plus"/></svg><span>{{ label }}</span></li>
 {%- endfor %}
@@ -27,7 +27,7 @@
 {%- if !e.removed.is_empty() %}
 <div>
 <h3 class="moins">{{ tr.msg("roles-lost") }}</h3>
-<ul>
+<ul role="list">
 {%- for label in e.removed %}
 <li class="moins"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#minus"/></svg><span>{{ label }}</span></li>
 {%- endfor %}
@@ -40,7 +40,7 @@
 {%- if !dropped.is_empty() %}
 <section class="droits-role">
 <h2>{{ tr.msg("roles-dropped") }}</h2>
-<ul>
+<ul role="list">
 {%- for label in dropped %}
 <li><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#minus"/></svg><span>{{ label }}</span></li>
 {%- endfor %}

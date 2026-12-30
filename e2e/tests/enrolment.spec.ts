@@ -7177,6 +7177,10 @@ test("ac_p2_t39_role_rights_e2e", async ({ browser }, info) => {
     await tab.locator('input[name="hours"]').fill("24");
     await expect(tab.locator("#droits-compte")).toHaveText(`${w.count} 2`);
     await sound("coche");
+    // Page agrandie à 400 % : ni les titres ni la barre ne prennent la place du tableau.
+    await tab.setViewportSize({ width: 320, height: 256 });
+    for (const part of [heads.first(), bar]) await expect(part).toHaveCSS("position", "static");
+    await tab.setViewportSize({ width, height: 900 });
     await bar.getByRole("button").press("Enter");
     await expect(tab.getByRole("heading", { level: 1, name: w.check })).toBeVisible();
     await expect(tab.locator(".droits-revue li")).toHaveCount(1);
