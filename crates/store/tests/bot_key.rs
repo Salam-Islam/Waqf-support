@@ -287,11 +287,32 @@ async fn lift(pool: &PgPool) -> R {
     Ok(())
 }
 
-/// AC-BOT-7 : création, clé ajoutée et code de secours utilisé bloquent les gestes à clé, même si leur trace disparaît.
+/// P5-T17b : sans délai coché, un compte tout neuf, une clé ajoutée ou un changement daté de plus tard ne bloque rien ; la
+/// clé d'accès reste demandée.
+#[tokio::test]
+async fn ac_p5_t17_changed_account_does_not_wait_by_default() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let agent = AgentId::parse(KB)?;
+    let mut conn = pool.acquire().await?;
+    let changed = "UPDATE agents SET security_changed_at = to_timestamp(0) + $1 * interval '1 microsecond'";
+    for micros in [NOW - 1, NOW, NOW + DAY] {
+        sqlx::query(changed).bind(micros).execute(&pool).await?;
+        assert_eq!(probe(&pool, KB, NOW).await?, BotStoreError::Conflict, "la clé passe");
+        assert_eq!(bot_key::locked_until(&mut conn, agent, at(NOW)?).await?, None);
+    }
+    let seen = revision(&pool).await?;
+    sign(&pool, KB, ReauthPurpose::BotConfirm { mark: 8, revision: seen }, NOW).await?;
+    assert_eq!(confirm(&pool, KB, 99, seen, NOW).await?, Err(BotStoreError::KeyRequired), "signée pour un autre geste");
+    Ok(())
+}
+
+/// AC-BOT-7 : création, clé ajoutée et code de secours utilisé bloquent les gestes à clé si le délai est coché, même si leur trace disparaît.
 #[tokio::test]
 async fn ac_p5_t3_quarantine_all_triggers() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
+    testkit::bot::delay(&pool, 24, "risky").await?;
     let agent = AgentId::parse(KB)?;
     assert_eq!(probe(&pool, KB, NOW).await?, BotStoreError::Conflict);
 
@@ -354,6 +375,7 @@ async fn ac_p5_t3_quarantine_all_triggers() -> R {
 async fn ac_p5_t14_lockout_after_grant_and_role_change() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
+    testkit::bot::delay(&pool, 24, "risky").await?;
     let agent = AgentId::parse(KB)?;
     let manager = can_manage_team(&testkit::active_principal(AgentId::parse(OWNER)?, Role::Owner)?)?;
     let email = EmailAddress::parse(&format!("{KB}@example.org"))?;
@@ -382,6 +404,7 @@ async fn ac_p5_t14_lockout_after_grant_and_role_change() -> R {
 async fn ac_p5_t3_quarantine_boundaries() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
+    testkit::bot::delay(&pool, 24, "risky").await?;
     let agent = AgentId::parse(KB)?;
     for (n, when) in [(1, NOW), (2, NOW - DAY)] {
         let mut tx = pool.begin().await?;
@@ -400,6 +423,7 @@ async fn ac_p5_t3_quarantine_boundaries() -> R {
 async fn ac_p5_t3_quarantine_covers_every_gesture() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
+    testkit::bot::delay(&pool, 24, "risky").await?;
     let (one, two) = (digest(&pool, 1).await?, reviewed(&pool).await?);
     let block = "UPDATE agents SET security_changed_at = to_timestamp(0) + $1 * interval '1 microsecond'";
     sqlx::query(block).bind(NOW).execute(&pool).await?;
@@ -476,6 +500,7 @@ async fn ac_p5_t3_session_touched_meanwhile_replayed() -> R {
 async fn ac_p5_t6_lock_end_is_the_first_minute_that_works() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
+    testkit::bot::delay(&pool, 24, "risky").await?;
     let agent = AgentId::parse(KB)?;
     lift(&pool).await?;
     let mut conn = pool.acquire().await?;
@@ -498,7 +523,7 @@ async fn ac_p5_t6_lock_end_is_the_first_minute_that_works() -> R {
     Ok(())
 }
 
-/// P5-T17 : la durée réglée remplace les 24 heures pour chaque geste et pour l'heure affichée, à la microseconde près ; une
+/// P5-T17 : la durée réglée vaut pour chaque geste et pour l'heure affichée, à la microseconde près ; une
 /// durée plus courte qui attend ne vaut qu'à sa date.
 #[tokio::test]
 async fn ac_p5_t17_lockout_follows_the_setting() -> R {
@@ -509,10 +534,12 @@ async fn ac_p5_t17_lockout_follows_the_setting() -> R {
     let changed = "UPDATE agents SET security_changed_at = to_timestamp(0) + $1 * interval '1 microsecond'";
     let mut conn = pool.acquire().await?;
     for hours in [2, 72] {
-        sqlx::query("UPDATE service_settings SET bot_lockout_hours = $1, bot_second_person = 'risky'")
-            .bind(i32::try_from(hours)?)
-            .execute(&pool)
-            .await?;
+        sqlx::query(
+            "UPDATE service_settings SET bot_lockout_on = true, bot_lockout_hours = $1, bot_second_person = 'risky'",
+        )
+        .bind(i32::try_from(hours)?)
+        .execute(&pool)
+        .await?;
         sqlx::query(changed).bind(NOW - hours * hour + 1).execute(&pool).await?;
         assert_eq!(probe(&pool, KB, NOW).await?, BotStoreError::KeyLocked, "{hours} h");
         assert!(bot_key::locked_until(&mut conn, agent, at(NOW)?).await?.is_some());
@@ -521,7 +548,7 @@ async fn ac_p5_t17_lockout_follows_the_setting() -> R {
         assert_eq!(bot_key::locked_until(&mut conn, agent, at(NOW)?).await?, None);
     }
     sqlx::query(changed).bind(NOW - hour).execute(&pool).await?;
-    let next = "UPDATE service_settings SET bot_next_lockout_hours = 1, bot_next_second_person = 'risky',
+    let next = "UPDATE service_settings SET bot_next_lockout_on = true, bot_next_lockout_hours = 1, bot_next_second_person = 'risky',
                        bot_next_at = to_timestamp(0) + $1 * interval '1 microsecond'";
     sqlx::query(next).bind(NOW + 1).execute(&pool).await?;
     assert_eq!(probe(&pool, KB, NOW).await?, BotStoreError::KeyLocked);

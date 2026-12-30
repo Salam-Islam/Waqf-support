@@ -1,10 +1,11 @@
 //! Clé d'accès des gestes du bot (P5-T3c, SECURITY §4bis, AC-BOT-4 et 7) : le jeton de ré-authentification est comparé
 //! ici, dans la transaction du geste, au geste et à l'empreinte du contenu relus en base (jamais à ceux de la requête),
-//! puis consommé. Refusé après un changement de sécurité du compte (G6), pendant la durée que le propriétaire a choisie ([`bot_rules`]) ;
-//! 24 heures par défaut.
+//! puis consommé. Si un propriétaire a coché le délai de sécurité ([`bot_rules`]), refusé après un changement de sécurité
+//! du compte (G6), pendant la durée choisie.
 
 use std::time::Duration;
 
+use domain::bot_rules::KeyLockout;
 use domain::rights::{Access, Right, active_extras};
 use domain::{AgentId, Role, Timestamp};
 use sqlx::{PgConnection, Postgres, Transaction};
@@ -34,13 +35,15 @@ pub(crate) async fn require(
     (right, purpose): (Right, ReauthPurpose),
     now: Timestamp,
 ) -> Result<(), BotStoreError> {
-    let since = now.checked_sub(lockout(tx, now).await?).map_err(|_| BotStoreError::Corrupt)?;
+    let since = lockout(tx, now).await?.map(|delay| now.checked_sub(delay)).transpose();
+    let since = since.map_err(|_| BotStoreError::Corrupt)?;
     let account: Option<bool> = sqlx::query_scalar(
-        "SELECT security_changed_at > to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond'
+        "SELECT $2::bigint IS NOT NULL
+                AND security_changed_at > to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond'
          FROM agents WHERE id = $1::uuid AND disabled_at IS NULL FOR SHARE",
     )
     .bind(agent.to_string())
-    .bind(since.as_unix_micros())
+    .bind(since.map(|since| since.as_unix_micros()))
     .fetch_optional(&mut **tx)
     .await?;
     let locked = account.ok_or(BotStoreError::Denied)?;
@@ -61,9 +64,10 @@ pub(crate) async fn require(
     }
 }
 
-/// La durée du blocage en vigueur. Le réglage du serveur ne porte que sur l'accord : n'importe lequel convient ici.
-async fn lockout(conn: &mut PgConnection, now: Timestamp) -> Result<Duration, BotStoreError> {
-    Ok(bot_rules::in_force(conn, SecondPersonPolicy::default(), now).await?.lockout.duration())
+/// La durée du blocage en vigueur, s'il y en a un. Le réglage du serveur ne porte que sur l'accord : n'importe lequel convient ici.
+async fn lockout(conn: &mut PgConnection, now: Timestamp) -> Result<Option<Duration>, BotStoreError> {
+    let rules = bot_rules::in_force(conn, SecondPersonPolicy::default(), now).await?;
+    Ok(rules.lockout.map(KeyLockout::duration))
 }
 
 /// Fin du blocage de ce compte, pour l'écran : la première minute entière (UTC) où `require` ne refuse plus `KeyLocked`,
@@ -73,7 +77,7 @@ pub async fn locked_until(
     agent: AgentId,
     now: Timestamp,
 ) -> Result<Option<String>, BotStoreError> {
-    let lockout = lockout(conn, now).await?;
+    let Some(lockout) = lockout(conn, now).await? else { return Ok(None) };
     let since = now.checked_sub(lockout).map_err(|_| BotStoreError::Corrupt)?;
     let lockout = i64::try_from(lockout.as_secs()).map_err(|_| BotStoreError::Corrupt)?;
     Ok(sqlx::query_scalar(

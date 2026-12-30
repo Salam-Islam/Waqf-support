@@ -918,8 +918,10 @@ erDiagram
     timestamptz privacy_updated_at
     boolean routing_on
     bigint bot_version
+    boolean bot_lockout_on
     int bot_lockout_hours
     text bot_second_person
+    boolean bot_next_lockout_on
     int bot_next_lockout_hours
     text bot_next_second_person
     timestamptz bot_next_at

@@ -78,12 +78,13 @@ async fn traces(pool: &PgPool) -> R<(Vec<String>, i64)> {
     Ok((sqlx::query_scalar(lines).fetch_all(pool).await?, sqlx::query_scalar(told).fetch_one(pool).await?))
 }
 
-/// Chaque profil règle la répartition tout de suite, et l'accord : plus strict tout de suite, plus souple 24 heures après. Ce
+/// Chaque profil règle la répartition tout de suite, et l'accord : plus strict tout de suite, plus souple après le délai coché. Ce
 /// qu'il ne change pas n'est ni écrit, ni annoncé.
 #[tokio::test]
 async fn ac_p2_t36_profile_applies_its_settings() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     owner(&pool).await?;
+    testkit::bot::delay(&pool, 24, "risky").await?;
     assert_eq!(applied(&pool, Controlled, (0, On), NOW).await?, Saved::Changed);
     assert_eq!(state(&pool, NOW).await?, (true, Always, None, 1));
     let bot = ["bot_lockout_hours", "bot_second_person"];
@@ -109,11 +110,25 @@ async fn ac_p2_t36_profile_applies_its_settings() -> R {
     Ok(())
 }
 
+/// P5-T17b : sans délai coché, un profil plus souple vaut tout de suite et laisse le délai éteint.
+#[tokio::test]
+async fn ac_p5_t17_profile_does_not_wait_by_default() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    assert_eq!(applied(&pool, Controlled, (0, On), NOW).await?, Saved::Changed);
+    assert_eq!(applied(&pool, Solo, (1, On), NOW).await?, Saved::Changed);
+    assert_eq!(state(&pool, NOW).await?, (true, Never, None, 2));
+    let on: bool = sqlx::query_scalar("SELECT bot_lockout_on FROM service_settings").fetch_one(&pool).await?;
+    assert!(!on);
+    Ok(())
+}
+
 /// Page périmée, clé absente, compte qui vient de changer : rien n'est appliqué, même en partie.
 #[tokio::test]
 async fn ac_p2_t36_profile_refused_changes_nothing() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     owner(&pool).await?;
+    testkit::bot::delay(&pool, 24, "risky").await?;
     let sensitive = ReauthPurpose::SensitiveSettings;
     for seen in [(1, On), (-1, On), (0, Off)] {
         let done = signed(&pool, sensitive, SmallTeam, seen, NOW).await?;
@@ -166,7 +181,7 @@ async fn ac_p2_t36_profile_deletes_nothing() -> R {
     .bind(OWNER)
     .execute(&pool)
     .await?;
-    let others = "SELECT to_jsonb(s) - ARRAY['routing_on', 'bot_version', 'bot_lockout_hours', 'bot_second_person',
+    let others = "SELECT to_jsonb(s) - ARRAY['routing_on', 'bot_version', 'bot_lockout_on', 'bot_next_lockout_on', 'bot_lockout_hours', 'bot_second_person',
                   'bot_next_lockout_hours', 'bot_next_second_person', 'bot_next_at', 'setup_profile'] FROM service_settings s";
     let kept = async || sqlx::query_scalar::<_, serde_json::Value>(others).fetch_one(&pool).await;
     let settings = kept().await?;

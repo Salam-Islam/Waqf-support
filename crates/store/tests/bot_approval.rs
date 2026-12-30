@@ -242,6 +242,7 @@ async fn ac_p5_t3_risky_change_needs_second_person() -> R {
 async fn ac_p5_t3_approver_checked_when_publishing() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
+    testkit::bot::delay(&pool, 24, "risky").await?;
     risky(&pool).await?;
     let seen = reviewed(&pool).await?;
     approve(&pool, SECOND, seen, NOW).await?;
@@ -266,8 +267,8 @@ async fn ac_p5_t3_approver_checked_when_publishing() -> R {
         ),
         // Donné sous un blocage d'une heure, il ne compte plus si le blocage passe à 25 heures.
         (
-            "UPDATE service_settings SET bot_lockout_hours = 25, bot_second_person = 'risky'".to_owned(),
-            "UPDATE service_settings SET bot_lockout_hours = NULL, bot_second_person = NULL".to_owned(),
+            "UPDATE service_settings SET bot_lockout_hours = 25".to_owned(),
+            "UPDATE service_settings SET bot_lockout_hours = 24".to_owned(),
         ),
         (given(NOW - 7 * DAY), given(NOW - 7 * DAY + 1)),
         (sponsored, "DELETE FROM agent_sponsors".to_owned()),
@@ -292,11 +293,27 @@ async fn ac_p5_t3_approver_checked_when_publishing() -> R {
     Ok(())
 }
 
+/// P5-T17b : sans délai coché, un accord reste valable quand son auteur ajoute ensuite une clé d'accès.
+#[tokio::test]
+async fn ac_p5_t17_approval_survives_an_account_change_without_delay() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    risky(&pool).await?;
+    approve(&pool, SECOND, reviewed(&pool).await?, NOW).await?;
+    let changed = format!(
+        "UPDATE agents SET security_changed_at = to_timestamp(0) + {NOW} * interval '1 microsecond' + interval '1 second' WHERE id = '{SECOND}'"
+    );
+    run(&pool, &changed).await?;
+    assert_eq!(publish(&pool, 10, SecondPersonPolicy::Risky).await?, Ok(2));
+    Ok(())
+}
+
 /// Donner son accord exige la clé d'accès, signée pour ce geste et ce contenu ; un compte bloqué n'en donne pas.
 #[tokio::test]
 async fn ac_p5_t3_approval_needs_key() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
+    testkit::bot::delay(&pool, 24, "risky").await?;
     let (one, seen) = (digest(&pool, 1).await?, reviewed(&pool).await?);
     for wrong in [ReauthPurpose::BotPublish(seen), ReauthPurpose::BotApprove(one)] {
         assert_eq!(approve_with(&pool, SECOND, seen, wrong, NOW).await?, Err(BotStoreError::KeyRequired));
@@ -463,11 +480,12 @@ async fn ac_p5_t17_saved_rule_decides_who_publishes_alone() -> R {
 }
 
 /// P2-T36b : le profil « seul » appliqué, un propriétaire sans autre compte met en ligne un changement à risque, revient en
-/// arrière et relance un bot arrêté, sans l'accord de personne. Avant la fin de l'attente, la règle d'avant vaut encore.
+/// arrière et relance un bot arrêté, sans l'accord de personne. Avec un délai coché, la règle d'avant vaut jusqu'à sa fin.
 #[tokio::test]
 async fn ac_p2_t36_solo_never_needs_a_second_person() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
+    testkit::bot::delay(&pool, 24, "always").await?;
     risky(&pool).await?;
     run(&pool, &format!("DELETE FROM agent_grants WHERE agent_id = '{KB}'")).await?;
     run(&pool, &format!("UPDATE agents SET role = 'owner' WHERE id = '{KB}'")).await?;

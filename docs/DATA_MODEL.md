@@ -844,10 +844,12 @@ CREATE TABLE service_settings (
   privacy_updated_at timestamptz,                    -- dernier changement de l'association, d'une durée de conservation, ou de l'IA (allumée, éteinte)
   -- Protections de la mise en ligne du bot (migration 0153, P5-T17, `store::bot_rules`), avec leur propre version.
   bot_version            bigint NOT NULL DEFAULT 0,
-  bot_lockout_hours      integer,                    -- 1 à 168 ; NULL avec le suivant : 24 et le réglage du serveur
+  bot_lockout_on         boolean NOT NULL DEFAULT false, -- 0181 (P5-T17b) : délai de sécurité coché ; sinon rien n'attend
+  bot_lockout_hours      integer,                    -- 1 à 168, lu seulement si la case est cochée ; NULL avec le suivant : réglage du serveur
   bot_second_person      text,                       -- always | risky | risky_agents | never
   -- Assouplissement qui attend : les trois ensemble ou aucun, seulement si les deux précédents sont remplis. Passé
   -- `bot_next_at`, ces valeurs sont les règles, sans qu'aucune tâche ne réécrive la ligne.
+  bot_next_lockout_on    boolean NOT NULL DEFAULT false,
   bot_next_lockout_hours integer,
   bot_next_second_person text,
   bot_next_at            timestamptz

@@ -1,5 +1,5 @@
-//! Protections de la mise en ligne du bot (P5-T17, SECURITY §4bis), dans la page des réglages : la durée du blocage d'un
-//! compte qui vient de changer et l'accord d'une deuxième personne. Un propriétaire les change après une page qui dit ce
+//! Protections de la mise en ligne du bot (P5-T17, SECURITY §4bis), dans la page des réglages : le délai de sécurité (une
+//! option, éteinte par défaut) et l'accord d'une deuxième personne. Un propriétaire les change après une page qui dit ce
 //! qui vaut tout de suite et ce qui attend, puis sa clé d'accès ; un administrateur annule ce qui attend.
 
 use askama::Template;
@@ -27,6 +27,7 @@ use crate::reauth::presented;
 use crate::session::Signed;
 use crate::{AppState, assets, i18n, no_store, render, with_nav};
 
+const ON: &str = "bot_lockout_on";
 const HOURS: &str = "bot_lockout_hours";
 const SECOND: &str = "bot_second_person";
 
@@ -38,6 +39,11 @@ pub(crate) fn second_key(policy: SecondPersonPolicy) -> &'static str {
         SecondPersonPolicy::RiskyAgents => "bot-rules-agents",
         SecondPersonPolicy::Never => "bot-rules-never",
     }
+}
+
+/// « 48 heures », ou « aucun délai ».
+pub(crate) fn delay(tr: &i18n::Tr<'_>, rules: BotRules) -> String {
+    rules.lockout.map_or_else(|| tr.msg("bot-rules-no-delay"), |delay| tr.with("settings-hours", delay.hours()))
 }
 
 /// L'heure d'un changement, arrondie à la minute suivante : jamais annoncée trop tôt.
@@ -56,12 +62,14 @@ pub(crate) fn moment(at: Timestamp) -> Moment {
 /// La partie « bot » de la page des réglages.
 pub(crate) struct Section {
     pub(crate) version: i64,
-    /// Saisie refusée, ou règles en vigueur.
+    /// Le délai de sécurité est coché.
+    pub(crate) on: bool,
+    /// Saisie refusée, ou règles en vigueur (sans délai : la durée proposée).
     pub(crate) hours: String,
     pub(crate) choices: Vec<(&'static str, &'static str, bool)>,
     pub(crate) wrong: bool,
-    /// Assouplissement qui attend : durée, clé de l'accord, heure.
-    pub(crate) next: Option<(u32, &'static str, Moment)>,
+    /// Assouplissement qui attend : durée s'il reste un délai, clé de l'accord, heure.
+    pub(crate) next: Option<(Option<u32>, &'static str, Moment)>,
     pub(crate) limits: (u32, u32, u32),
 }
 
@@ -69,20 +77,26 @@ pub(crate) async fn stored(state: &AppState) -> Result<StoredRules, BotStoreErro
     bot_rules::stored(&mut *state.pool.acquire().await?, state.bot_second).await
 }
 
-/// `typed` : la durée et le choix d'une saisie refusée.
-pub(crate) async fn section(state: &AppState, typed: Option<(String, String)>) -> Result<Section, BotStoreError> {
+/// `typed` : la durée et le choix d'une saisie refusée, délai coché (sinon la durée ne se lit pas).
+pub(crate) async fn section(state: &AppState, typed: Option<Typed>) -> Result<Section, BotStoreError> {
     let StoredRules { version, schedule } = stored(state).await?;
     let schedule = schedule.settled(state.clock.now());
     let wrong = typed.is_some();
     let rules = schedule.current;
-    let (hours, second) = typed.unwrap_or_else(|| (rules.lockout.hours().to_string(), rules.second.as_str().into()));
+    let (on, hours, second) = typed.unwrap_or_else(|| {
+        let hours = rules.lockout.unwrap_or_default().hours().to_string();
+        (rules.lockout.is_some(), hours, rules.second.as_str().into())
+    });
     let choice = |policy: SecondPersonPolicy| (policy.as_str(), second_key(policy), policy.as_str() == second);
     Ok(Section {
         version,
+        on,
         hours,
         choices: SecondPersonPolicy::ALL.map(choice).into(),
         wrong,
-        next: schedule.next.map(|(rules, at)| (rules.lockout.hours(), second_key(rules.second), moment(at))),
+        next: schedule
+            .next
+            .map(|(rules, at)| (rules.lockout.map(KeyLockout::hours), second_key(rules.second), moment(at))),
         limits: (limits::BOT_KEY_LOCKOUT_MIN_HOURS, limits::BOT_KEY_LOCKOUT_MAX_HOURS, limits::BOT_KEY_LOCKOUT_HOURS),
     })
 }
@@ -97,10 +111,19 @@ pub(crate) async fn in_force(state: &AppState) -> Result<BotRules, BotStoreError
     bot_rules::in_force(&mut *state.pool.acquire().await?, state.bot_second, state.clock.now()).await
 }
 
-fn wanted(hours: &str, second: &str) -> Option<BotRules> {
-    let lockout = hours.trim().parse().ok().and_then(KeyLockout::from_hours)?;
+/// Case du délai, durée, accord. Case décochée : la durée ne se lit pas ; une valeur inconnue est refusée, jamais lue comme
+/// « pas de délai ».
+fn wanted(on: &str, hours: &str, second: &str) -> Option<BotRules> {
+    let lockout = match on {
+        "" | "off" => None,
+        "on" => Some(hours.trim().parse().ok().and_then(KeyLockout::from_hours)?),
+        _ => return None,
+    };
     Some(BotRules { lockout, second: SecondPersonPolicy::parse(second)? })
 }
+
+/// Saisie de la page : délai coché, durée, accord.
+pub(crate) type Typed = (bool, String, String);
 
 struct Effect {
     label: &'static str,
@@ -121,9 +144,13 @@ struct ConfirmPage<'a> {
     from: Option<Moment>,
     /// Un assouplissement attendait déjà : celui-ci le remplace.
     replaces: bool,
+    /// Le délai apparaît ou s'allonge : il vaut aussi pour qui le coche.
+    longer: bool,
     alone: bool,
     always: bool,
     version: i64,
+    /// Valeurs renvoyées à l'enregistrement.
+    on: &'static str,
     hours: u32,
     second: &'static str,
     lock: Option<Lock>,
@@ -140,9 +167,9 @@ pub(crate) async fn confirm(
         return StatusCode::NOT_FOUND.into_response();
     }
     let query = query.unwrap_or_default();
-    let (hours, second) = (field(query.as_bytes(), HOURS), field(query.as_bytes(), SECOND));
-    let Some(wanted) = wanted(&hours, &second) else {
-        let draft = Draft::bot(hours, second);
+    let [on, hours, second] = [ON, HOURS, SECOND].map(|name| field(query.as_bytes(), name));
+    let Some(wanted) = wanted(&on, &hours, &second) else {
+        let draft = Draft::bot((on == "on", hours, second));
         let notice = Some(Notice::Wrong(SettingError::OutOfRange(HOURS)));
         return show(&state, &headers, &principal, StatusCode::UNPROCESSABLE_ENTITY, notice, draft).await;
     };
@@ -162,13 +189,12 @@ pub(crate) async fn confirm(
         return show(&state, &headers, &principal, StatusCode::OK, Some(Notice::Unchanged), Draft::default()).await;
     }
     with_nav(&state, &headers, &principal, "/admin/settings", |tr, csrf_token, nav| {
-        let hours = |rules: BotRules| tr.with("settings-hours", rules.lockout.hours());
         let second = |rules: BotRules| tr.msg(second_key(rules.second));
         let effects = [
             Effect {
                 label: "setting-bot_lockout_hours",
-                before: hours(old.current),
-                after: hours(wanted),
+                before: delay(&tr, old.current),
+                after: delay(&tr, wanted),
                 waits: new.current.lockout != wanted.lockout,
             },
             Effect {
@@ -185,10 +211,12 @@ pub(crate) async fn confirm(
             effects,
             from: new.next.map(|(_, at)| moment(at)),
             replaces: old.next.is_some(),
+            longer: wanted.lockout > old.current.lockout,
             alone: wanted.second < SecondPersonPolicy::Risky,
             always: wanted.second == SecondPersonPolicy::Always,
             version,
-            hours: wanted.lockout.hours(),
+            on: if wanted.lockout.is_some() { "on" } else { "off" },
+            hours: wanted.lockout.unwrap_or_default().hours(),
             second: wanted.second.as_str(),
             lock,
             tr,
@@ -200,6 +228,7 @@ pub(crate) async fn confirm(
 #[derive(Deserialize)]
 pub(crate) struct RulesRequest {
     version: String,
+    bot_lockout_on: String,
     bot_lockout_hours: String,
     bot_second_person: String,
 }
@@ -212,7 +241,9 @@ pub(crate) async fn save(
 ) -> Response {
     let Ok(cap) = can_change_sensitive_settings(&principal) else { return StatusCode::NOT_FOUND.into_response() };
     let Some(token) = presented(&headers, ReauthPurpose::SensitiveSettings) else { return refused(&state, &headers) };
-    let (Some(wanted), Ok(seen)) = (wanted(&req.bot_lockout_hours, &req.bot_second_person), req.version.parse()) else {
+    let (Some(wanted), Ok(seen)) =
+        (wanted(&req.bot_lockout_on, &req.bot_lockout_hours, &req.bot_second_person), req.version.parse())
+    else {
         return StatusCode::UNPROCESSABLE_ENTITY.into_response();
     };
     let reauth = SettingsReauth { session: &session, token: &token };
