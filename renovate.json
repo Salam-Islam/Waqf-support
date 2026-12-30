@@ -21,6 +21,18 @@
         "major"
       ],
       "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Image de l'antivirus : refaite très souvent avec de nouvelles signatures, que freshclam met déjà à jour tout seul. Une PR par mois suffit.",
+      "matchPackageNames": [
+        "clamav/clamav-debian"
+      ],
+      "matchUpdateTypes": [
+        "digest"
+      ],
+      "schedule": [
+        "* * 1 * *"
+      ]
     }
   ],
   "customManagers": [

@@ -542,6 +542,7 @@ CREATE INDEX ON email_meta (from_address, received_at);  -- décompte des boucle
 -- app_rw : SELECT, INSERT ; ni UPDATE ni DELETE (effacement RGPD en P2). app_ro : category, sender_mismatch, from_junk, received_at.
 
 CREATE TYPE scan_status AS ENUM ('pending','clean','infected','rejected','error');
+CREATE TYPE antivirus_status AS ENUM ('pending','clean','infected','error');  -- 0184 (P1-T7c2)
 -- État : Existe (migration 0022, modifiée par 0021, 0023).
 CREATE TABLE attachments (
   id              uuid PRIMARY KEY DEFAULT uuidv7(),
@@ -558,10 +559,13 @@ CREATE TABLE attachments (
   rendered_sha256 bytea CHECK (length(rendered_sha256) = 32),  -- copie PNG reconstruite d'une image (P1-T7b2b) ; NULL après la purge
   render_attempts smallint NOT NULL DEFAULT 0,                 -- requêtes prises sans réponse, ou contenu absent ou abîmé ; `error` à limits::RENDER_MAX_ATTEMPTS
   thumbnail       bytea CHECK (length(thumbnail) BETWEEN 1 AND 262144),  -- vignette JPEG de l'aperçu (limits::RENDER_THUMBNAIL_MAX_BYTES) ; NULL après la purge ou si la copie date d'avant 0105
+  antivirus       antivirus_status NOT NULL DEFAULT 'pending',  -- avis de ClamAV sur l'original, à part de `scan` (état de la copie) ; `clean` seul ouvre le téléchargement
+  antivirus_attempts smallint NOT NULL DEFAULT 0,               -- fichier envoyé, aucune réponse, ou contenu absent ; `error` à limits::ANTIVIRUS_MAX_ATTEMPTS
   CONSTRAINT attachments_thumbnail_with_copy CHECK (thumbnail IS NULL OR (rendered_sha256 IS NOT NULL AND purged_at IS NULL))
 );
 -- Migrations 0022 (P1-T7a) et 0023 (P1-T7b2b : `rendered_sha256`). [DB] app_rw : SELECT, INSERT, UPDATE de `purged_at`,
 -- `rendered_sha256`, `thumbnail`, `render_attempts` et `scan` seulement (`scan` : `pending` → `clean` ou `error`, imposé par un déclencheur) ; app_ro : rien.
+-- 0184 : app_rw met à jour `antivirus` et `antivirus_attempts` ; un avis donné ne change plus, sauf vers `infected` (même contenu reconnu plus tard ; déclencheur) ; seul `migrator` remet `error` en `pending`.
 -- 0105 : `thumbnail`, dans la ligne et non dans les blobs : elle part avec la ligne à l'effacement d'une personne, et un déclencheur la retire avec la copie ou à la purge.
 -- 0070 : `migrator` seul peut aussi remettre `error` à `pending` (`app images-retry`).
 

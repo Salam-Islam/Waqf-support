@@ -3,6 +3,7 @@
 //! Liste fermée : seuls les formats reconnus ici pourront être montrés à un agent. Tout le reste est mis en
 //! quarantaine, quel que soit le nom ou le type déclaré par l'expéditeur.
 
+use crate::antivirus::Antivirus;
 use crate::limits;
 
 /// Type reconnu par la signature du contenu.
@@ -233,6 +234,8 @@ pub enum Shown {
     Waiting,
     /// Refusée, infectée ou illisible : jamais montrée.
     Unreadable,
+    /// Refusée par l'antivirus (P1-T7c2) : ni copie ni original.
+    Blocked,
     /// Contenu supprimé (reçu ou envoyé : durée réglée, P2-T40b et P2-T8b4) : le nom et la taille restent.
     Expired,
     /// Fichier que nous avons joint à une réponse partie (P1-T7d3) : nom et taille seulement, ni aperçu ni lien (aucun
@@ -255,9 +258,12 @@ pub enum Retention {
 }
 
 /// État affiché : la fin de la garde l'emporte, puis le refus ; une copie n'est montrée que si l'analyse l'a dite saine.
-pub fn shown(scan: Scan, copy: Rendered, retention: Retention) -> Shown {
+pub fn shown(scan: Scan, antivirus: Antivirus, copy: Rendered, retention: Retention) -> Shown {
     if retention == Retention::Ended {
         return Shown::Expired;
+    }
+    if antivirus == Antivirus::Infected {
+        return Shown::Blocked;
     }
     match scan {
         Scan::Clean if copy == Rendered::Yes => Shown::Visible,

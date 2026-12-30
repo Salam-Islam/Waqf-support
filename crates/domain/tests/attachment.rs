@@ -161,21 +161,30 @@ proptest! {
 /// même avec une copie.
 #[test]
 fn ac_p1_t7_attachment_shown_state() {
+    use domain::antivirus::Antivirus;
     use domain::attachment::{Rendered, Retention, Scan, Shown, shown};
     let all = [Scan::Pending, Scan::Clean, Scan::Infected, Scan::Rejected, Scan::Error];
     for scan in all {
         for copy in [Rendered::No, Rendered::Yes] {
-            assert_eq!(shown(scan, copy, Retention::Ended), Shown::Expired, "{scan:?} {copy:?}");
+            assert_eq!(shown(scan, Antivirus::Pending, copy, Retention::Ended), Shown::Expired, "{scan:?} {copy:?}");
         }
     }
     let kept = Retention::Kept;
-    assert_eq!(shown(Scan::Clean, Rendered::Yes, kept), Shown::Visible);
-    assert_eq!(shown(Scan::Clean, Rendered::No, kept), Shown::Waiting);
-    assert_eq!(shown(Scan::Pending, Rendered::No, kept), Shown::Waiting);
-    assert_eq!(shown(Scan::Pending, Rendered::Yes, kept), Shown::Waiting);
+    assert_eq!(shown(Scan::Clean, Antivirus::Pending, Rendered::Yes, kept), Shown::Visible);
+    assert_eq!(shown(Scan::Clean, Antivirus::Pending, Rendered::No, kept), Shown::Waiting);
+    assert_eq!(shown(Scan::Pending, Antivirus::Pending, Rendered::No, kept), Shown::Waiting);
+    assert_eq!(shown(Scan::Pending, Antivirus::Pending, Rendered::Yes, kept), Shown::Waiting);
     for scan in [Scan::Infected, Scan::Rejected, Scan::Error] {
-        assert_eq!(shown(scan, Rendered::Yes, kept), Shown::Unreadable, "{scan:?}");
-        assert_eq!(shown(scan, Rendered::No, kept), Shown::Unreadable, "{scan:?}");
+        assert_eq!(shown(scan, Antivirus::Pending, Rendered::Yes, kept), Shown::Unreadable, "{scan:?}");
+        assert_eq!(shown(scan, Antivirus::Pending, Rendered::No, kept), Shown::Unreadable, "{scan:?}");
+    }
+    // L'antivirus (P1-T7c2) : un refus cache aussi la copie ; un autre avis n'y change rien.
+    for copy in [Rendered::No, Rendered::Yes] {
+        assert_eq!(shown(Scan::Clean, Antivirus::Infected, copy, kept), Shown::Blocked);
+        assert_eq!(shown(Scan::Clean, Antivirus::Infected, copy, Retention::Ended), Shown::Expired);
+    }
+    for antivirus in [Antivirus::Clean, Antivirus::Error] {
+        assert_eq!(shown(Scan::Clean, antivirus, Rendered::Yes, kept), Shown::Visible);
     }
     let names = ["pending", "clean", "infected", "rejected", "error"];
     for (name, scan) in names.into_iter().zip(all) {

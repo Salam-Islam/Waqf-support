@@ -35,7 +35,7 @@ impl Sandbox {
             // `/readyz` n'est plus public (relecture P0, B9) : lu dans le conteneur Caddy, sur le réseau interne.
             (
                 "docker",
-                "echo \"docker-env config=${WAQF_CONFIG_SHA:-} caddyfile=${WAQF_CADDYFILE_SHA:-}\" >> \"$(dirname \"$0\")/../calls.log\"; case \"$*\" in 'volume inspect '*) [ \"$3\" = \"${FAKE_VOLUME:-$3}\" ] || exit 1;; 'ps '*) [ -z \"${FAKE_POSTGRES:-}\" ] || echo cid123;; *' exec '*) [ \"$WAQF_APP_DIGEST\" = \"${FAKE_HEALTHY:-}\" ] && printf ready;; esac; true",
+                "echo \"docker-env config=${WAQF_CONFIG_SHA:-} caddyfile=${WAQF_CADDYFILE_SHA:-} av=${WAQF_ANTIVIRUS_SHA:-}\" >> \"$(dirname \"$0\")/../calls.log\"; case \"$*\" in 'volume inspect '*) [ \"$3\" = \"${FAKE_VOLUME:-$3}\" ] || exit 1;; 'ps '*) [ -z \"${FAKE_POSTGRES:-}\" ] || echo cid123;; *' exec '*) [ \"$WAQF_APP_DIGEST\" = \"${FAKE_HEALTHY:-}\" ] && printf ready;; esac; true",
             ),
             ("curl", "if [ \"$WAQF_APP_DIGEST\" = \"${FAKE_HEALTHY:-}\" ]; then printf ok; fi"),
             ("sleep", "true"),
@@ -48,6 +48,10 @@ impl Sandbox {
         fs::copy(real, dir.join("scripts/deploy.sh"))?;
         // La configuration lue par défaut (celle du dossier du script) : sans adresse d'empreinte d'audit.
         fs::write(dir.join("scripts/config.toml"), "log_level = \"info\"\n")?;
+        fs::create_dir_all(dir.join("scripts/antivirus"))?;
+        for conf in ["clamd.conf", "freshclam.conf"] {
+            fs::write(dir.join("scripts/antivirus").join(conf), "LogTime no\n")?;
+        }
         fs::write(dir.join("scripts/Caddyfile"), "{$WAQF_DOMAIN} {\n}\n")?;
         let backup = format!(
             "#!/bin/sh\necho \"backup $* backups=${{WAQF_BACKUPS:-}}\" >> '{}'\n[ -z \"${{FAKE_BACKUP_FAIL:-}}\" ]\n",
@@ -353,6 +357,63 @@ fn ac_p2_t18_deploy_adds_the_audit_overlay_only_when_asked() -> TestResult {
     Ok(())
 }
 
+/// P1-T7c2 : `clamd_socket` dans la configuration ajoute l'antivirus à toutes les commandes. Il démarre après un succès, et sa
+/// panne n'annule pas la livraison. Sans filtre de sortie pour son pont, rien n'est livré.
+#[test]
+fn ac_p1_t7_deploy_adds_the_antivirus_only_when_asked() -> TestResult {
+    let (previous, new) = (digest('e'), digest('d'));
+    let prepared = |name: &str, text: &str, bridges: &str| -> Result<(Sandbox, String, String), Box<dyn Error>> {
+        let sandbox = Sandbox::new(name)?;
+        let (config, egress) = (sandbox.0.join("config.toml"), sandbox.0.join("ponts"));
+        fs::write(&config, text)?;
+        fs::write(&egress, bridges)?;
+        Ok((sandbox, config.display().to_string(), egress.display().to_string()))
+    };
+    let started = |s: &Sandbox| s.calls().iter().filter(|c| c.ends_with(" up --detach clamd freshclam")).count();
+    let on = "clamd_socket = \"/run/waqf-clamd/clamd.sock\"\n";
+
+    let (off, config, egress) = prepared("av-off", &format!("# {on}"), "waqf-mail\n")?;
+    assert!(
+        off.run(&new, &[("FAKE_HEALTHY", &new), ("WAQF_CONFIG", &config), ("WAQF_EGRESS", &egress)])?.status.success()
+    );
+    assert!(!off.calls().iter().any(|c| c.contains("antivirus") || c.contains("clamd")), "{:?}", off.calls());
+
+    let (with, config, egress) = prepared("av-on", on, "waqf-mail\nwaqf-av\n")?;
+    let env = [("FAKE_HEALTHY", new.as_str()), ("WAQF_CONFIG", &config), ("WAQF_EGRESS", &egress)];
+    assert!(with.run(&new, &env)?.status.success());
+    let calls = with.calls();
+    let composed: Vec<_> = calls.iter().filter(|c| c.starts_with("docker ") && c.contains(" compose ")).collect();
+    assert!(!composed.is_empty() && composed.iter().all(|c| c.contains("/compose.antivirus.yaml ")), "{composed:?}");
+    assert_eq!(started(&with), 1);
+    let sealed = |c: &&String| c.starts_with("docker-env") && c.split(" av=").nth(1).is_some_and(|sha| sha.len() == 64);
+    assert!(calls.iter().any(|c| sealed(&c)), "empreinte des réglages : {calls:?}");
+    assert!(composed.last().is_some_and(|c| c.ends_with(" up --detach clamd freshclam")), "en dernier : {composed:?}");
+
+    // Antivirus qui ne démarre pas : la livraison reste faite, et le dit.
+    let docker = with.0.join("bin/docker");
+    let failing =
+        fs::read_to_string(&docker)?.replace("case \"$*\" in", "case \"$*\" in *' clamd freshclam') exit 1;;");
+    fs::write(&docker, failing)?;
+    let out = with.run(&new, &env)?;
+    assert!(out.status.success() && String::from_utf8_lossy(&out.stderr).contains("antivirus non démarré"));
+    assert_eq!(with.current(), Some(new.clone()));
+
+    // Retour arrière : l'antivirus n'est pas démarré par une livraison refusée.
+    let (back, config, egress) = prepared("av-back", on, "waqf-mail\nwaqf-av\n")?;
+    fs::write(back.0.join("state/current-digest"), format!("{previous}\n"))?;
+    let env = [("FAKE_HEALTHY", previous.as_str()), ("WAQF_CONFIG", &config), ("WAQF_EGRESS", &egress)];
+    assert!(!back.run(&new, &env)?.status.success());
+    assert_eq!(started(&back), 0);
+
+    for bridges in ["waqf-mail\n", "waqf-av2\n", ""] {
+        let (bare, config, egress) = prepared("av-bare", on, bridges)?;
+        let out = bare.run(&new, &[("FAKE_HEALTHY", &new), ("WAQF_CONFIG", &config), ("WAQF_EGRESS", &egress)])?;
+        assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("waqf-av"), "{bridges:?}");
+        assert!(!bare.calls().iter().any(|c| c.starts_with("docker digest")), "{:?}", bare.calls());
+    }
+    Ok(())
+}
+
 /// Deux livraisons en même temps (P2-T22a) entrelaceraient sauvegarde, migration, démarrage et digest noté : la
 /// seconde s'arrête avant tout outil, sans toucher au digest en service.
 #[test]
@@ -408,7 +469,7 @@ fn ac_p2_t22e_config_change_recreates_services() -> TestResult {
         let out = Command::new("sha256sum").arg(sandbox.0.join("scripts").join(name)).output()?;
         Ok(String::from_utf8(out.stdout)?.split_whitespace().next().unwrap_or_default().to_owned())
     };
-    let wanted = format!("docker-env config={} caddyfile={}", sha("config.toml")?, sha("Caddyfile")?);
+    let wanted = format!("docker-env config={} caddyfile={} av=", sha("config.toml")?, sha("Caddyfile")?);
     assert!(sandbox.calls().contains(&wanted), "{wanted} attendu : {:?}", sandbox.calls());
     Ok(())
 }

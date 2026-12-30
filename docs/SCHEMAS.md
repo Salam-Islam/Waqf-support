@@ -75,6 +75,8 @@ Le dessin ne montre que les briques et leurs liens. C'est la même pile chez tou
 | `app` | `internal`, `mail` (sortie filtrée) | `csrf_key`, `db_password`, `ip_hash_key`, `reply_key`, `mailbox-support` | dossier blobs de l'hôte (0700), socket de la base, dossier d'échange | 1 Gio ; utilisateur 65532 ; aucune capacité |
 | `postgres` | aucun | `superuser_password`, `migrator_password`, `db_password` | données (volume), socket Unix en mémoire (0770) | 1 Gio ; utilisateur 999 ; aucune capacité |
 | `render` | aucun | aucun | dossier d'échange en mémoire (0700, 96 Mio) | 1,5 Gio, 1 processeur ; aucune capacité |
+| `clamd` (option) | aucun | aucun | signatures en lecture seule (volume), socket en mémoire (0750) | 2 Gio (environ 1 utilisé), 1 processeur ; utilisateur 1000 ; aucune capacité |
+| `freshclam` (option) | `signatures` (sortie filtrée) | aucun | signatures (volume) | 512 Mio ; utilisateur 1000 ; aucune capacité |
 | `migrate` | `internal` | `migrator_password` | socket de la base | lancé par `deploy.sh`, puis arrêté |
 | `bootstrap` | `internal` | `superuser_password` | socket de la base | lancé une fois, à la première installation |
 
@@ -86,6 +88,8 @@ Points à retenir :
 - **Base sans réseau** : `app` la joint par un socket Unix dans un dossier en mémoire, avec mot de passe (scram-sha-256).
 - **Trois réseaux** : `edge` (Caddy vers Internet), `internal` (Caddy vers `app`, sans sortie) et `mail` (sortie de `app`). Sur l'hôte,
   `waqf-egress` ne laisse sortir de `mail` que le courrier (TCP 465, 587, 993) et le DNS ; le reste est jeté, IPv6 compris.
+- **Option antivirus** (`compose.antivirus.yaml`, ajoutée par `deploy.sh` si la configuration règle `clamd_socket`) : `app` joint `clamd` par un
+  socket Unix ; `freshclam` a son pont à lui, d'où ne sortent que HTTPS et DNS. Absente du dessin.
 - **Sondes** : `/healthz` est public ; `/readyz` (base et rôle) et `/tasksz` (tâches de fond, §4) ne se lisent que depuis le
   réseau interne : Caddy les refuse de l'extérieur. Caddy écrase aussi l'en-tête `X-Waqf-Client-Ip`.
 - **Sauvegardes** : `pg_dump` chaque nuit et avant chaque migration, contrôle d'ancienneté (36 h) chaque jour, exercice de restauration
@@ -184,6 +188,7 @@ flowchart TB
         releve["releve"]
         traitement["traitement"]
         copie_images["copie_images"]
+        antivirus["antivirus"]
         purge_pieces_jointes["purge_pieces_jointes"]
         effacement["effacement"]
         retention["retention"]
@@ -203,6 +208,7 @@ flowchart TB
 | `releve` | toujours | relève les boîtes activées, range le brut, inscrit le registre (§5) |
 | `traitement` | si `blob_dir` est configuré | transforme chaque email du registre en message d'une demande (§5) |
 | `copie_images` | avec `traitement`, si `render_dir` est configuré | fait recopier les images jointes, puis celles du centre d'aide, par `render` (§5) |
+| `antivirus` | avec `traitement`, si `clamd_socket` est configuré | demande à `clamd` son avis sur chaque pièce jointe reçue, une à la fois (§5) |
 | `purge_pieces_jointes` | avec `traitement` | supprime le contenu des pièces jointes après la durée réglée (90 jours après la réception, sans réglage ; P2-T40b) ; la ligne reste. Efface aussi les images du centre d'aide que rien ne cite, 30 jours après leur envoi |
 | `effacement` | avec `traitement` | copie chaque contact effacé dans la liste hors base `<blob_dir>/erasures.list`, efface de nouveau ceux de la liste qu'une restauration a ramenés, purge les bruts dont l'empreinte est effacée, supprime du stockage les contenus effacés qui ne servent plus (P2-T8b) ; `releve` et `traitement` attendent son premier passage |
 | `retention` | avec `traitement` ; ne fait rien sans durée réglée, dans l'application (`service_settings`) ou par `[retention]` | chaque heure, relit les réglages, puis compte (`mode = "count"`) ou marque (`"delete"`) les bruts et les fichiers envoyés dont la durée est passée ; `effacement` supprime leurs contenus (P2-T8b4) |
@@ -314,6 +320,16 @@ erreur et l'image attend. Une requête prise sans réponse, ou un contenu absent
 `app images-retry` (rôle `migrator`) remet en attente.
 
 La file est servie **à tour de rôle entre les messages** (une image de chaque message, puis la deuxième de chacun), et relue au plus tard après 45 s de copie : un email chargé d'images ne retarde pas les aperçus des autres.
+### Fichier d'origine : avis de l'antivirus (option)
+
+Sources : `crates/jobs/src/antivirus.rs`, `crates/domain/src/antivirus.rs`, `crates/store/src/antivirus.rs`.
+
+`app` envoie chaque pièce jointe d'un format permis à `clamd` (`VERSION`, puis `INSTREAM`), au plus tard 30 s après son arrivée, et garde l'avis
+dans `attachments.antivirus`. `clamd` absent, ou signatures de plus de 7 jours : rien n'est compté, tout attend. Fichier envoyé
+sans réponse, ou contenu absent : un essai ; au troisième, `error`. Seul `clean` ouvre le téléchargement, écrit au journal d'audit avant l'envoi.
+
+### Ce que l'écran montre
+
 L'écran ne montre jamais l'image d'origine : l'aperçu sous le message est la vignette (320 × 240 au plus, `GET …/a/{id}/thumb`, ou la copie s'il n'y en a pas), le lien ouvre la copie. Le service `render` est tenu pour hostile : sa réponse est revérifiée par `app`.
 
 Les **images du centre d'aide et du bot** (P4-T1e, P5-T15f, `jobs::article_images`) suivent chaque lot dans la même tâche et le même dossier d'échange, même si ce lot
@@ -1333,8 +1349,7 @@ Sources : `.github/workflows/ci.yml`, `deploy/version.sh`, `deploy/stack/deploy.
 
 ## 12. Écart avec la cible, et tenue à jour
 
-Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : antivirus (`clamd`, P1-T7c2) et téléchargement de l'original d'une pièce
-jointe, fiche et fusion de contacts (P1-T16b), stockage objet, alerte externe qui lit `/tasksz` (P2-T7c), sauvegarde chiffrée hors du serveur
+Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : aperçu d'un PDF (P1-T7b3), fiche et fusion de contacts (P1-T16b), stockage objet, alerte externe qui lit `/tasksz` (P2-T7c), sauvegarde chiffrée hors du serveur
 (P2-T7b), mise à jour automatique au choix (P2-T52b), ajout d'une boîte mail à l'écran (P2-T38c), traduction et
 résumé par l'IA (P6-T3), réponse de l'IA au public (P7).
 
@@ -1356,7 +1371,7 @@ Présent, avec ses limites :
 - **Bot** : son graphe et ses règles (`domain::bot_flow`), son fichier d'échange (`kb`), sa mise en ligne, son retour arrière et son arrêt (`store`) existent ; `/bot` montre ses changements en attente et sa version en ligne (`web::bot_editor`) et modifie leurs textes, leurs réglages et leur forme : ajouter, relier, retirer un bloc (`web::bot_gesture`, `web::bot_new`), `/bot/review` les fait relire, reçoit l'accord d'une deuxième personne puis les met en ligne (`web::bot_publish`), `/bot/history` ses versions et ce que chacune a changé (`web::bot_history`), d'où l'on revient à l'une d'elles (`web::bot_back`), `/bot/import` remplace ses changements en attente par un fichier (`web::bot_import`), `/bot/figures` dit combien de visites chaque écran a reçues et comment elles l'ont quitté (`web::bot_figures`), `/bot/uncovered` les demandes qu'il aurait pu éviter (`web::bot_uncovered`), et sa page publique (`web::bot_page`, `/w/v1/bot`), éteinte par défaut, montre le bot d'exemple ou la version en marche, avec ses questions et le formulaire en dernier écran ; elle compte les écrans vus de la version en marche (`web::bot_events`, `store::bot_stats`).
 - **Formulaire de contact** : ses règles (`domain::contact_form`), sa preuve de travail (`domain::proof_of_work`, clé `web::contact_challenge`) et l'usage unique d'un défi (`store::contact_form`, table `contact_form_challenges`, sans lien avec les autres) existent (P3-T1a), ainsi que la création de la demande en une transaction (`store::contact_form::create`, relances dans `contact_form_replies`, P3-T1b ; ses fichiers joints dans `attachments`, `domain::contact_files`, P3-T3d) ; l'accusé de réception et son lien de suivi (`tracking_tokens`, P3-T1c) partent par la tâche `accuses` si `form_ack_from` est réglé ; deux adresses publiques les appellent (`web::contact_form`, P3-T1d1), éteintes sauf `widget_enabled = true`, comme la page du formulaire qui les appelle (`web::contact_page`, P3-T2a ; elle lit les produits de `catalogue_items`, et le produit choisi va dans `conversations.product`, P3-T3c2), que le bouton posé sur un site ouvre dans un cadre (`waqf-bouton.js`, P3-T2b) et la page de suivi (`web::tracking_page`, `store::tracking`, P3-T3) : confirmer, « ce n'est pas moi » (indésirable au nom du système), répondre.
 - **Mise à jour en direct** : la file (volet) est relue dès qu'une demande change, par le flux SSE `/events` (P1-T8c), et la demande ouverte quand le flux la nomme (P1-T8c2). La présence d'un collègue (« consulte » ou « écrit ») et la pastille d'une réponse en file sont relues par le navigateur à intervalle fixe (10 s pour la présence, `PRESENCE_BEAT_SECS`).
-- **Pièces jointes** : la page d'une demande liste celles de chaque message (nom, taille, état) et montre la copie reconstruite d'une image saine (`GET /c/{number}/a/{id}`, `web::attachment`, P1-T7c1), jamais à un observateur ; l'original, l'antivirus et la copie d'un PDF restent à faire (T7c2, T7b3). Un agent peut joindre des fichiers à sa réponse (liste sous le champ, retrait ; P1-T7d1) et ils partent avec l'email (P1-T7d2) ; « Annuler l'envoi » les rend au brouillon ; la réponse envoyée les montre (P1-T7d3).
+- **Pièces jointes** : la page d'une demande liste celles de chaque message (nom, taille, état) et montre la copie reconstruite d'une image saine (`GET /c/{number}/a/{id}`, `web::attachment`, P1-T7c1), jamais à un observateur. Avec l'antivirus installé, l'original dit sain se télécharge (`GET …/a/{id}/original`, P1-T7c2) ; la copie d'un PDF reste à faire (T7b3). Un agent peut joindre des fichiers à sa réponse (liste sous le champ, retrait ; P1-T7d1) et ils partent avec l'email (P1-T7d2) ; « Annuler l'envoi » les rend au brouillon ; la réponse envoyée les montre (P1-T7d3).
 - **Marche parallèle** (P2-T10) : l'envoi coupé par boîte (P2-T10a : `mailboxes.send_mode`, réponses retenues, commande `app mailbox-send-mode`) et le rapprochement quotidien de chaque boîte avec le registre (P2-T10b : tâche `rapprochement`, tables `reconcile_reports`, `reconcile_gaps`, `reconcile_pending` et `inbound_copies`, alertes dans `/tasksz`) existent ; le tableau d'écarts pour l'administration (P2-T10c, page `/admin/gaps`) existe aussi.
 - **Chiffres de l'équipe** (F-REPORT) : le calcul de priorité 1 existe (`domain::report`, lecture `store::report` au rôle `app_ro`, P2-T6a), avec les chiffres par agent, le masquage des petits nombres (`domain::report_mask`) et l'export CSV (`GET /reports/csv`, `web::reports`, P2-T6b1), servi seulement si `app` a le secret `db_ro_password` ; l'écran `/reports` montre les mêmes tableaux, ouvert depuis la navigation (P2-T6b2), avec les chiffres de priorité 2 (P2-T6c) ; les jours et les heures y sont en UTC (fuseau réglable : P2-T40a3).
 - **Empreinte d'audit** : la tâche, la commande `audit-check` et l'option de la pile existent (§4) ; elle n'est pas encore activée sur le staging (adresse de destination à choisir par le propriétaire).
