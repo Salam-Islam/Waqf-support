@@ -173,6 +173,13 @@ pub struct CanOpenAttachment {
     _p: Private,
 }
 
+/// D2 (« fusionner, corriger un contact ») : ranger une fiche contact dans une autre (P1-T16b).
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanMergeContacts {
+    agent: AgentId,
+    _p: Private,
+}
+
 /// D6 : créer, archiver, restaurer une étiquette du catalogue.
 #[derive(Debug, PartialEq, Eq)]
 pub struct CanManageTags {
@@ -548,6 +555,13 @@ impl CanSeeAgentFigures {
     }
 }
 
+impl CanMergeContacts {
+    #[must_use]
+    pub fn agent(&self) -> AgentId {
+        self.agent
+    }
+}
+
 impl CanManageTags {
     #[must_use]
     pub fn agent(&self) -> AgentId {
@@ -641,6 +655,10 @@ pub fn can_assign(p: &Principal) -> Result<CanAssign, Denied> {
 
 pub fn can_open_attachment(p: &Principal) -> Result<CanOpenAttachment, Denied> {
     allow(p, Right::HandleConversations).map(|()| CanOpenAttachment { agent: p.agent, _p: Private })
+}
+
+pub fn can_merge_contacts(p: &Principal) -> Result<CanMergeContacts, Denied> {
+    allow(p, Right::HandleConversations).map(|()| CanMergeContacts { agent: p.agent, _p: Private })
 }
 
 pub fn can_manage_tags(p: &Principal) -> Result<CanManageTags, Denied> {

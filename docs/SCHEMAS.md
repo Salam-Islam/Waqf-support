@@ -551,6 +551,7 @@ erDiagram
     conv_status status
     uuid assignee_id FK
     citext confirmed_email FK
+    citext reply_email FK
     bigint version
   }
   messages {

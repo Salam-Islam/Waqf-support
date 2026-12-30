@@ -45,7 +45,7 @@ async fn erase_by_admin(pool: &PgPool) -> TestResult {
     testkit::erasure::reauthenticate_admin(pool, NOW).await?;
     let (session, token) =
         (SessionHash::of_token(&ADMIN_SESSION), ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson));
-    let reauth = Some(ErasureReauth { session: &session, token: &token, apart: &[] });
+    let reauth = Some(ErasureReauth { session: &session, token: &token, apart: &[], merged: &[] });
     let mut conn = pool.acquire().await?;
     store::erasure::erase(&mut conn, &can_erase_person(&principal)?, reauth, ContactId::parse(NADIA)?, now()?).await?;
     Ok(())

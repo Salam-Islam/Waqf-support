@@ -45,6 +45,7 @@ pub mod canary;
 pub mod catalogue;
 pub mod contact_export;
 pub mod contact_form;
+pub mod contact_merge;
 pub mod conversation;
 pub mod drafts;
 pub mod erasure;

@@ -1,4 +1,4 @@
-//! Destinataire d'une réponse (P1-T9b1) : l'adresse confirmée par le lien de suivi (P3-T3a), sinon la première adresse du contact qui ne rebondit pas (`created_at`, puis
+//! Destinataire d'une réponse (P1-T9b1) : l'adresse confirmée par le lien de suivi (P3-T3a), sinon celle de la demande (`reply_email` : d'où elle a été écrite, ou où l'on répondait avant une fusion de fiches, P1-T16b), sinon la première adresse du contact qui ne rebondit pas (`created_at`, puis
 //! `email`) ; à défaut, pour une demande du formulaire, l'adresse que la personne y a tapée, jamais confirmée (P3-T1d3,
 //! décision du propriétaire, 23 déc. 2026). La page de la conversation, la mise en file et l'envoi lisent ce même résultat : l'agent voit l'adresse
 //! à laquelle la réponse partira. Le sous-select de la liste de l'inbox (`inbox::list`) suit la même règle, vérifiée par
@@ -22,7 +22,7 @@ pub async fn primary(conn: &mut PgConnection, conversation_id: &str) -> Result<O
          FROM conversations c JOIN contacts ct ON ct.id = c.contact_id
          LEFT JOIN contact_emails ce ON ce.contact_id = c.contact_id AND ce.status <> 'bouncing'
          WHERE c.id = $1::uuid AND (ce.email IS NOT NULL OR (c.channel = 'widget' AND ct.unverified_email IS NOT NULL))
-         ORDER BY ce.email = c.confirmed_email DESC NULLS LAST, ce.created_at, ce.email LIMIT 1",
+         ORDER BY ce.email = c.confirmed_email DESC NULLS LAST, ce.email = c.reply_email DESC NULLS LAST, ce.created_at, ce.email LIMIT 1",
     )
     .bind(conversation_id)
     .fetch_optional(&mut *conn)

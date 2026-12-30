@@ -109,6 +109,7 @@ mod installable;
 pub mod invitation;
 pub mod login;
 mod login_recovery;
+mod merge_person;
 mod message_action;
 mod missing_page;
 mod note;
@@ -566,6 +567,12 @@ fn build(
             post(export_person::export)
                 .layer(DefaultBodyLimit::max(limits::AUTH_BODY_MAX_BYTES))
                 .get(export_person::page),
+        )
+        .route(
+            "/c/{number}/merge",
+            post(merge_person::post)
+                .layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES))
+                .get(merge_person::page),
         )
         .route("/c/{number}/reply", post(reply::post).layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)))
         .route("/c/{number}/draft", post(draft::save).layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)))

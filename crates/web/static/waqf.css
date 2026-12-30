@@ -615,6 +615,8 @@ a:is(.btn, .btn-2, .btn-3, .button-neutral) { text-decoration: none; }
 .facts dt, .facts label { display: inline; margin: 0; color: var(--encre-3); }
 .facts dd { display: flex; flex-direction: column; align-items: flex-start; gap: var(--u1); min-inline-size: 0; }
 .facts form { display: flex; flex-direction: column; gap: var(--u1); inline-size: 100%; }
+.fiches-fusion { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); gap: var(--u4) var(--u6); max-inline-size: 48rem; }
+.fiches-fusion dd { overflow-wrap: anywhere; }
 .facts select, .facts form > button[data-save] { inline-size: 100%; min-inline-size: 0; }
 .facts form > button[data-save][hidden] { display: none; }
 @media (max-width: 84.9375rem) {
