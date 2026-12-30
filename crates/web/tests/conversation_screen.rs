@@ -665,6 +665,15 @@ async fn ac_p1_t15_banner_shows_open_duplicates_with_assignee() -> R<()> {
     assert!(yusuf.contains("Assignée à") && yusuf.contains("Yusuf") && !yusuf.contains("Doublon possible"), "{yusuf}");
     let twin_item = item(twin);
     assert!(twin_item.contains("Non assignée") && twin_item.contains("Doublon possible"), "{twin_item}");
+    // Ouverte après la fermeture de la demande lue (P1-T22o) : sa suite, jamais « doublon ».
+    sqlx::query("UPDATE conversations SET previous_conversation_id = (SELECT id FROM conversations WHERE number = $1) WHERE number = $2")
+        .bind(current)
+        .bind(twin)
+        .execute(&pool)
+        .await?;
+    let (_, later) = get(&app, &format!("/c/WS-{current}?view=open"), &agent).await?;
+    assert!(later.contains("Suite de cette demande") && !later.contains("Doublon possible"), "{later}");
+    assert!(!html.contains("Suite de cette demande"), "{html}");
     let (_, aside) = html.split_once("<details class=\"fiche\"").ok_or("panneau")?;
     assert!(aside.contains(&format!("WS-{done}?view=open")), "le panneau garde l'historique : {aside}");
     let marked = aside.split("<li").find(|li| li.contains(&format!("WS-{stranger}?"))).ok_or("provisoire")?;

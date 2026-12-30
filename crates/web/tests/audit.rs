@@ -140,6 +140,24 @@ async fn ac_p2_t24_entries_are_readable_and_carry_no_address() -> R {
     Ok(())
 }
 
+/// Un réglage modifié se lit dans l'ordre : lequel, avant, après, puis le reste (P1-T22o).
+#[tokio::test]
+async fn ac_p1_t22_setting_change_reads_before_then_after() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true).await?;
+    let (_, cookie) = signed_in(&pool, "Amina", "owner").await?;
+    let mut details = detail("setting", AuditValue::Code(AuditCode::from_static("languages")?))?;
+    details.insert(AuditCode::from_static("from")?, AuditValue::Int(12))?;
+    details.insert(AuditCode::from_static("to")?, AuditValue::Int(8))?;
+    details.insert(AuditCode::from_static("count")?, AuditValue::Int(3))?;
+    write(&pool, AuditActor::System, "settings.changed", details).await?;
+    let page = open(&app, "/admin/audit", &cookie, "fr").await?.1;
+    let at = |word: &str| page.find(word).ok_or_else(|| format!("{word} : {page}"));
+    let places = [at("réglage")?, at("avant")?, at("après")?, at("nombre")?];
+    assert!(places.is_sorted(), "{places:?}");
+    Ok(())
+}
+
 /// Les détails et la cible se lisent en mots : rôle, comptes nommés, dates, oui et non ; l'inconnu reste tel quel.
 #[tokio::test]
 async fn ac_p2_t24_details_and_target_read_in_words() -> R {

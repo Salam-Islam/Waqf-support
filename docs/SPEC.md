@@ -198,7 +198,7 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
   - **AC-NAV-1** : chacune porte la navigation, au même endroit que sur les demandes, avec au plus une entrée marquée (« Réglages » pour toute page qu'elle contient, « Équipe » mise à part), un seul titre et au plus un bouton plein ; rien ne déborde à 390 px ; axe sans violation en français et en arabe, clair et sombre ; Échap dans la recherche ramène à ma file.
   - **AC-NAV-2** : la page des comptes s'appelle « Équipe » partout, inviter est un bouton, et une date se lit en toutes lettres dans la langue de l'agent (« 23 décembre 2026 »).
   - **AC-NAV-3** : `/` mène un agent connecté à ses demandes et un visiteur à une page d'accueil qui offre de se connecter ; « Mon compte et sécurité » (`/passkeys`, depuis le menu du profil) réunit les passkeys, les codes de récupération et la déconnexion des autres sessions, avec les mêmes confirmations qu'avant ; après une confirmation, les autres gestes de la page marchent encore (déconnexion, langue, autres sessions) ; des codes ou un lien d'invitation montrés une seule fois ne se perdent pas d'un clic : quitter la page demande confirmation tant qu'ils ne sont pas copiés.
-  - **AC-NAV-4** (P1-T22j) : une adresse inconnue, une demande qui n'existe pas ou un écran dont le refus est un 404 donnent au navigateur la même page « Page introuvable » (404), dans sa langue, avec un lien vers l'accueil, sans nom ni cookie ; un script ou un échange htmx reçoit toujours un 404 vide.
+  - **AC-NAV-4** (P1-T22j) : une adresse inconnue, une demande qui n'existe pas ou un écran dont le refus est un 404 donnent au navigateur la même page « Page introuvable » (404), dans sa langue, avec un lien vers l'accueil, sans nom ni cookie ; un script ou un échange htmx reçoit toujours un 404 vide. Centre d'aide allumé, une adresse dont le premier mot n'est pas une langue (`/nexiste`, `/FR/…`) donne aussi cette page ; après une langue, c'est la page « introuvable » du centre d'aide, dans cette langue.
   - **AC-NAV-5** (P1-T22k) : un écran dont le refus est un 403, ouvert par un navigateur, dit « Accès refusé » au lieu d'une page blanche, dans sa langue, avec un lien vers l'accueil, sans nom ni cookie ; un script, un échange htmx ou un envoi de formulaire refusé gardent une réponse vide.
 
 ## 5. Conversation (F-CONV)
@@ -210,6 +210,7 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
 - **F-CONV-5** : *(reportée après la bascule, hors PLAN actuel)* fusion de deux conversations du même contact. L'historique est conservé et l'opération est réversible pendant 24 h.
 - **AC-CONV-1** : la table des transitions est vérifiée exhaustivement (Kani + proptest).
 - **AC-CONV-2** : l'auto-résolution à 168 h est testée avec une horloge simulée (juste avant, juste après).
+- **AC-CONV-3** (P1-T22o) : une demande fermée dit qu'elle ne se rouvre pas et qu'un nouveau message en crée une autre ; une demande en spam dit qui peut l'en retirer. La demande ouverte après une fermeture est montrée comme sa suite, jamais comme un doublon ; si son premier message ne dit pas sa langue, elle garde celle de la demande fermée, pour le même contact seulement.
 
 ## 6. Collaboration (F-COLLAB)
 
