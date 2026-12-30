@@ -676,7 +676,7 @@ pub(crate) async fn page(
                 None => (Vec::new(), Vec::new()),
             };
             // Produits et thèmes en service : seulement pour qui peut les choisir.
-            let offered = if page.is_some() && can_assign(&principal).is_ok() {
+            let offered = if can_assign(&principal).is_ok() {
                 let items = store::catalogue::list(&mut conn).await.map_err(|error| {
                     tracing::error!(%error, "conversation : catalogue des produits illisible");
                     RepoError::Corrupt
