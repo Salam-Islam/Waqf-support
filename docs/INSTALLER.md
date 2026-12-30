@@ -12,7 +12,7 @@ Guide court pour une première installation. Il suffit de savoir ouvrir une conn
 
 | Quoi | Détail |
 |---|---|
-| Une machine réservée à l'outil | Debian 13, processeur x86-64, 4 Go de mémoire (8 conseillés), 15 Go libres au moins. Un petit serveur loué (VPS) ou une machine virtuelle dans un cloud suffit. Kubernetes n'est pas pris en charge. |
+| Une machine réservée à l'outil | Debian 13, processeur x86-64, 4 Go de mémoire (8 conseillés), 15 Go libres au moins. Un petit serveur loué (VPS) ou une machine virtuelle dans un cloud suffit. Vous avez déjà un cluster Kubernetes : [`KUBERNETES.md`](KUBERNETES.md). |
 | Un compte personnel sur cette machine | avec `sudo` et une **clé SSH**. Pas `root` : le script va lui fermer la porte, ainsi qu'aux mots de passe. |
 | Un nom de domaine | par exemple `support.mon-association.org`, dont l'enregistrement DNS mène à la machine. |
 | Une boîte mail | avec IMAP (port 993) et SMTP (port 465 ou 587), de préférence un mot de passe d'application. |
