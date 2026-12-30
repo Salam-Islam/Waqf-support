@@ -548,7 +548,7 @@ async fn open(
 }
 
 /// Langue de la demande `previous`, si elle est du même contact : un tiers qui écrit à la suite n'a pas forcément sa langue.
-async fn spoken_before(
+pub async fn spoken_before(
     tx: &mut PgConnection,
     previous: ConversationId,
     contact: &str,

@@ -6,6 +6,7 @@ use domain::decide::{Command, State, decide};
 use domain::ports::SendFailure;
 use domain::reply::CancelWindow;
 use domain::role::Role;
+use domain::sla::AutoDelays;
 use domain::{AgentId, ConversationId, MessageId, Timestamp, limits};
 use sim::memory::{
     AgentState, Claim, DeadReason, Delivery, EmailKey, Inbound, Ingested, MemoryRepo, Outboxed, ReplyState, Swept,
@@ -563,11 +564,47 @@ async fn ac_p2_t1_memory_contact_message_reopens() -> TestResult {
     assert!(matches!(now.status(), ConversationStatus::Spam { .. }) && now.version() == spam.version);
 
     let closed = MemoryRepo::new();
+    closed.add_agent(agent(1)?, Role::Agent, AgentState::Active)?;
     let second = ConversationId::parse("0190a8f0-0000-7000-8000-0000000000c2")?;
     closed.insert(demand()?, ConversationStatus::Closed { at: at(0)? }, at(0)?)?;
     let french = Some(domain::Locale::parse("fr")?);
     assert_eq!(closed.ingest(EmailKey(1), Some(demand()?), second, french, at(1)?)?, Ingested::Opened(second));
     let opened = closed.conversations().into_iter().find(|(id, ..)| *id == second).ok_or("absente")?;
     assert_eq!((opened.1.language().copied(), opened.1.version().get(), opened.2), (french, 1, at(1)?));
+
+    // Un second message entre dans la suite ouverte ; en spam, elle n'en reçoit plus.
+    let third = ConversationId::parse("0190a8f0-0000-7000-8000-0000000000c3")?;
+    let write =
+        |key: u64, new_id| closed.ingest(EmailKey(key), Some(demand()?), new_id, None, at(2)?).map_err(Error::from);
+    assert_eq!(write(2, third)?, Ingested::Added(second));
+    let suite = State::Opened(Box::new(closed.load(second).await?.ok_or("absente")?));
+    let decided = decide(&suite, Command::MarkSpam { cap: cap()? }, at(3)?)?;
+    closed.commit(Change { decided: &decided, now: at(3)?, outbox: &[], audit: None }).await?;
+    assert_eq!(write(3, third)?, Ingested::Opened(third));
+    let fourth = ConversationId::parse("0190a8f0-0000-7000-8000-0000000000c4")?;
+    assert_eq!(
+        closed.ingest(EmailKey(4), Some(second), fourth, None, at(4)?)?,
+        Ingested::Added(second),
+        "spam : sans bruit"
+    );
+    let other = ConversationId::parse("0190a8f0-0000-7000-8000-0000000000c5")?;
+    closed.insert(other, ConversationStatus::Closed { at: at(0)? }, at(0)?)?;
+    assert_eq!(
+        closed.ingest(EmailKey(5), Some(other), fourth, None, at(5)?)?,
+        Ingested::Opened(fourth),
+        "autre demande"
+    );
+
+    // Fermée à son tour, la suivante garde sa langue si l'email ne dit pas la sienne.
+    let (delays, late) = (AutoDelays::default(), at(3_000_000)?);
+    let first = ConversationId::parse("0190a8f0-0000-7000-8000-0000000000c6")?;
+    closed.ingest(EmailKey(6), None, first, french, at(5)?)?;
+    for (command, now) in [(Command::Resolve { cap: cap()? }, at(6)?), (Command::AutoClose { delays }, late)] {
+        let current = State::Opened(Box::new(closed.load(first).await?.ok_or("absente")?));
+        closed.commit(Change { decided: &decide(&current, command, now)?, now, outbox: &[], audit: None }).await?;
+    }
+    let next = ConversationId::parse("0190a8f0-0000-7000-8000-0000000000c7")?;
+    assert_eq!(closed.ingest(EmailKey(7), Some(first), next, None, late)?, Ingested::Opened(next));
+    assert_eq!(closed.load(next).await?.ok_or("absente")?.language().copied(), french);
     Ok(())
 }

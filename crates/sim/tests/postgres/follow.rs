@@ -185,7 +185,9 @@ impl Model {
             self.registry.iter().enumerate().filter(|(_, r)| r.outcome.is_none()).map(|(i, _)| i).collect();
         for index in waiting.into_iter().take(usize::from(limits::PROCESS_BATCH_MAX)) {
             let entry = self.entry(index)?;
-            entry.starts += 1;
+            // Comme `ingest::count_start` : le compte s'arrête juste au-delà du plafond.
+            entry.starts =
+                entry.starts.saturating_add(1).min(i16::try_from(limits::PROCESS_MAX_STARTS)?.saturating_add(1));
             let (starts, sha) = (u32::try_from(entry.starts)?, entry.sha.clone());
             if self.stops(seen).await? {
                 return Ok(());
