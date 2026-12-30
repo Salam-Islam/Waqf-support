@@ -354,6 +354,69 @@ test("ac_p2_t36_profile_e2e", async ({ page, context }, info) => {
   expect(problems).toEqual([]);
 });
 
+test("ac_p2_t42_settings_file_e2e", async ({ page, context }, info) => {
+  test.setTimeout(120_000);
+  const problems = listen(page);
+  const email = "fichier-reglages@example.org";
+  await signIn(page, context, email, "Salma Propriétaire");
+  sql(`UPDATE agents SET role = 'owner', security_changed_at = now() - interval '2 days' WHERE email = '${email}';`);
+  const kept = "SELECT tool_name, sla_soon_hours, sent_file_days FROM service_settings;";
+  const before = sql(kept);
+  await page.goto("/admin");
+  await page.getByRole("link", { name: "Fichier des réglages" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Fichier des réglages" })).toBeVisible();
+  await expect(page.locator("#revue-cle")).toBeHidden();
+  await everywhere(page, context, info, "fichier-reglages");
+
+  // Le fichier téléchargé ici ne change rien ici.
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "Télécharger le fichier" }).click()]);
+  expect(download.suggestedFilename()).toBe("waqf-settings.json");
+  const source = page.getByLabel("Fichier des réglages");
+  await source.setInputFiles(await download.path());
+  await expect(page.locator("#revue")).toContainText("rien à changer");
+  await expect(page.locator("#revue-cle")).toBeHidden();
+
+  const file = (settings: object) => ({ name: "reglages.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ kind: "waqf-settings", format: 1, ...settings })) });
+  await source.setInputFiles(file({ reminders: { sla_soon_hours: 0 } }));
+  await expect(page.getByRole("alert").filter({ hasText: "Marquer une demande « Bientôt en retard »" })).toBeFocused();
+  await source.setInputFiles({ ...file({}), buffer: Buffer.alloc(40_000, " ") });
+  await expect(page.locator("#enrol-status")).toContainText("trop gros");
+  await expect(page.locator("#revue")).toBeEmpty();
+
+  const taken = file({ tool_name: "Aide Exemple", reminders: { sla_soon_hours: 9 }, lasting: { sent_file_days: 100 } });
+  for (const lang of ["ar", "fr"] as const) {
+    await speak(context, lang);
+    await page.reload();
+    await page.locator("#settings-source").setInputFiles(taken);
+    await expect(page.locator("#revue-titre")).toBeFocused();
+    await expect(page.locator("#revue tbody tr")).toHaveCount(3);
+    await expect(page.locator("#enrol-status")).toBeEmpty();
+    for (const [width, colorScheme] of [[1440, "dark"], [320, "light"], [1440, "light"]] as const) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme });
+      await look(page, info, `fichier-reglages-revue-${lang}-${width}-${colorScheme}`);
+    }
+  }
+  expect(sql(kept)).toBe(before);
+  await page.locator("#reauth button").focus();
+  await page.keyboard.press("Enter");
+  const confirm = page.getByRole("button", { name: "Reprendre ces réglages" });
+  await expect(confirm).toBeFocused();
+  // Un autre fichier demande une autre clé.
+  await page.locator("#settings-source").setInputFiles(taken);
+  await expect(page.locator("#revue tbody tr")).toHaveCount(3);
+  await expect(confirm).toBeHidden();
+  await page.locator("#reauth button").click();
+  await expect(confirm).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: "Réglages repris du fichier." })).toBeVisible();
+  await expect(page).toHaveTitle(/Aide Exemple/);
+  expect(sql(kept)).toBe("Aide Exemple|9|100");
+  sql("UPDATE service_settings SET tool_name = NULL, sla_soon_hours = 4, lasting_version = 0, auto_close_hours = NULL, raw_days = NULL, sent_file_days = NULL;");
+  // Attendus dans la console : le refus d’un fichier (422), et le navigateur qui laisse la page placer le clavier.
+  expect(problems.filter((said) => !/422|Autofocus/.test(said))).toEqual([]);
+});
+
 test("ac_p2_t42_first_setup_e2e", async ({ page, context }, info) => {
   test.setTimeout(120_000);
   const problems = listen(page);
