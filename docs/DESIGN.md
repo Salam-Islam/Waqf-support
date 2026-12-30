@@ -46,6 +46,7 @@ rester utilisable et ne jamais déborder sur un téléphone.
   événements au milieu. Contact sur ivoire, équipe sur lapis clair, note interne sur safran avec un cadenas et le mot « Note
   interne » ; une réponse annulée est en pointillé, sans fond. C'est la seule partie qui défile ; elle s'ouvre sur le dernier message.
 - Échanges précédents (P1-T23b) : au-dessus de la demande ouverte, chacun sous son titre centré entre deux traits, qui reste en vue pendant la lecture ; « Demande actuelle » marque la reprise. Le fil remonte d'une demi-hauteur pour montrer la fin de l'échange arrivé.
+- Trajet (P1-T22g) : en tête du fil d'une demande passée par le bot, une étape par ligne, reliées par un trait : « Parcours du bot » (chemin, réponses, « Signaler ce texte… » pour qui suit le bot), puis « Reçue par l'équipe » et sa date. L'icône est à la place du rond des messages, le texte sur le leur.
 - Un seul champ (P1-T22b), onglets « Répondre » et « Note interne » (flèches pour passer de l'un à l'autre, `r` et `n`
   directement) : chacun garde son texte. Un message pour la réponse pendant qu'on écrit une note marque l'onglet « Répondre » d'un
   point rouge et il est annoncé. Le destinataire reste écrit au-dessus de la réponse, en entier (une adresse longue a sa ligne).
