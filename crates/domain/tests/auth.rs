@@ -226,3 +226,104 @@ fn ac_p1_t4_display_name_impersonation_two_part_suffix() {
     assert!(imitates("Asso France", "asso.fr"));
     assert!(imitates("Serveur interne", "interne"));
 }
+
+/// Contrôle hebdomadaire du 30 déc. 2026 (P2-T2b) : chaque lettre sosie vaut la lettre qu'elle imite en minuscule, et sa
+/// majuscule est repliée de même. Une seule lettre oubliée suffirait à un nom affiché trompeur pour passer. Codes et non dessins : à l'écran, la
+/// sosie et la vraie lettre se confondent.
+#[test]
+fn ac_p2_t2b_every_lookalike_letter_is_caught() {
+    let lookalikes = [
+        ('o', "0\u{43e}\u{3bf}"),
+        ('l', "1|\u{4cf}"),
+        ('e', "3\u{435}\u{3b5}\u{451}"),
+        ('s', "5\u{455}"),
+        ('a', "\u{430}\u{3b1}"),
+        ('p', "\u{440}\u{3c1}"),
+        ('c', "\u{441}"),
+        ('x', "\u{445}\u{3c7}"),
+        ('y', "\u{443}\u{3c5}"),
+        ('i', "\u{456}\u{3b9}"),
+        ('j', "\u{458}"),
+        ('k', "\u{43a}\u{3ba}"),
+        ('m', "\u{43c}"),
+        ('t', "\u{442}\u{3c4}"),
+        ('d', "\u{501}"),
+        ('g', "\u{261}"),
+        ('v', "\u{3bd}"),
+    ];
+    for (real, fakes) in lookalikes {
+        // La lettre est au milieu du nom protégé : sans elle, il ne se reconnaît plus.
+        let protected = [format!("wq{real}wq.org")];
+        for fake in fakes.chars().flat_map(|c| [c.to_string(), c.to_uppercase().collect()]) {
+            let name = format!("Support wq{fake}wq");
+            assert!(
+                domain::auth::impersonates(Some(&name), Some("example.net"), &protected),
+                "{} imite « {real} »",
+                fake.escape_unicode()
+            );
+        }
+    }
+    let protected = ["wqtwq.org".to_owned()];
+    assert!(!domain::auth::impersonates(Some("Support wqkwq"), Some("example.net"), &protected), "une autre lettre");
+}
+
+/// P2-T2b : le tiret et le point sont permis dans un authserv-id, aucun autre signe.
+#[test]
+fn ac_p2_t2b_authserv_id_allows_only_dot_and_dash() -> TestResult {
+    assert_eq!(AuthservId::parse("MX-1.example.org")?.as_str(), "mx-1.example.org");
+    for refused in ["", "mx_1.example.org", "mx 1", "mx;1", "mx/1", "é.example.org"] {
+        assert!(AuthservId::parse(refused).is_err(), "{refused:?}");
+    }
+    Ok(())
+}
+
+/// P2-T2b : des commentaires imbriqués jusqu'à la limite exacte se lisent, un de plus rend l'en-tête illisible.
+#[test]
+fn ac_p2_t2b_comment_depth_limit_is_exact() -> TestResult {
+    let trusted = trusted()?;
+    let nested = |depth: usize| format!("mx.example.org; spf=pass {}x{}", "(".repeat(depth), ")".repeat(depth));
+    let max = limits::AUTH_RESULTS_MAX_COMMENT_DEPTH;
+    assert_eq!(summary(&parse_trusted(&[&nested(max)], &trusted)), "spf=pass dkim=- dmarc=- arc=- from=-");
+    assert_eq!(parse_trusted(&[&nested(max + 1)], &trusted), AuthResults::Unknown);
+    Ok(())
+}
+
+/// P2-T2b : une signature DKIM qui passe reste acquise, quel que soit l'ordre ; sans succès, le premier résultat est gardé.
+#[test]
+fn ac_p2_t2b_dkim_keeps_pass_then_first_result() -> TestResult {
+    let trusted = trusted()?;
+    for (value, expected) in [
+        ("mx.example.org; dkim=pass; dkim=fail", AuthVerdict::Pass),
+        ("mx.example.org; dkim=fail; dkim=pass", AuthVerdict::Pass),
+        ("mx.example.org; dkim=fail; dkim=neutral", AuthVerdict::Fail),
+    ] {
+        let expected = AuthResults::Trusted(Verified { dkim: Some(expected), ..Verified::default() });
+        assert_eq!(parse_trusted(&[value], &trusted), expected, "{value}");
+    }
+    Ok(())
+}
+
+/// P2-T2b : guillemets, commentaires et `\` ne se confondent pas. Un `(` ou un `)` entre guillemets n'est pas un commentaire,
+/// un `"` dans un commentaire n'ouvre rien, un `\` hors des deux n'échappe rien.
+#[test]
+fn ac_p2_t2b_quotes_comments_and_backslashes_do_not_mix() -> TestResult {
+    let trusted = trusted()?;
+    for value in [
+        r#"mx.example.org; spf=pass reason="a (b""#,
+        r#"mx.example.org; spf=pass reason="a) b""#,
+        r#"mx.example.org; spf=pass (il a dit ")"#,
+        r"mx.example.org; spf=pass \(x; dmarc=pass header.from=example.org)",
+        r"mx.example.org; spf=pass x\",
+    ] {
+        assert_eq!(summary(&parse_trusted(&[value], &trusted)), "spf=pass dkim=- dmarc=- arc=- from=-", "{value}");
+    }
+    Ok(())
+}
+
+/// P2-T2b : le premier résultat DMARC compte, avec son domaine ; un second, plus loin, ne transforme pas l'échec en succès.
+#[test]
+fn ac_p2_t2b_first_dmarc_result_wins() -> TestResult {
+    let value = "mx.example.org; dmarc=fail header.from=example.org; dmarc=pass header.from=example.net";
+    assert_eq!(summary(&parse_trusted(&[value], &trusted()?)), "spf=- dkim=- dmarc=fail arc=- from=example.org");
+    Ok(())
+}

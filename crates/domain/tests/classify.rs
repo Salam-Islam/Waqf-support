@@ -3,12 +3,16 @@
 
 use domain::EmailAddress;
 use domain::auth::AuthResults;
-use domain::classify::{AutoReplySignal, Category, classify};
+use domain::classify::{AutoReplySignal, Category, ReportKind, classify};
+use domain::limits;
 use domain::mailbox::MailFolder;
-use domain::parsed::{IdempotenceKey, ParsedEmail, Sender};
+use domain::parsed::{IdempotenceKey, ParsedEmail, Sender, SuspicionReason};
 
 fn email(headers: &[(&str, &str)]) -> ParsedEmail {
-    let from = "nadia@example.net";
+    email_from("nadia@example.net", headers)
+}
+
+fn email_from(from: &str, headers: &[(&str, &str)]) -> ParsedEmail {
     ParsedEmail {
         message_id: None,
         key: IdempotenceKey::Raw,
@@ -52,5 +56,37 @@ fn ac_p1_t4_only_the_junk_folder_means_spam() {
         let marked = [headers, &[("x-spam-flag", "YES"), ("x-spam-status", "Yes, score=9.1")]].concat();
         assert_eq!(classify(&email(&marked), MailFolder::Inbox, &[], 0), expected, "{marked:?}");
         assert_eq!(classify(&email(headers), MailFolder::Junk, &[], 0), Category::Spam, "indésirables {headers:?}");
+    }
+}
+
+/// Contrôle hebdomadaire du 30 déc. 2026 (P2-T2b) : notre propre boîte suffit pour une boucle, le débit seul aussi. Un email
+/// suspect qui porte notre adresse n'est pas une boucle : il doit rester visible comme une usurpation.
+#[test]
+fn ac_p2_t2b_loop_needs_our_mailbox_or_the_rate() {
+    let own = ["support@example.org".to_owned()];
+    let max = limits::LOOP_MAX_PER_SENDER_PER_HOUR;
+    let ours = email_from("Support@example.org", &[]);
+    assert_eq!(classify(&ours, MailFolder::Inbox, &own, 0), Category::Loop, "notre boîte, sans débit");
+    assert_eq!(classify(&email(&[]), MailFolder::Inbox, &own, max), Category::Loop, "débit seul");
+    assert_eq!(classify(&email(&[]), MailFolder::Inbox, &own, max - 1), Category::Human, "sous le débit");
+    let forged = ParsedEmail { suspicion: vec![SuspicionReason::DmarcNotPass], ..ours };
+    assert_eq!(classify(&forged, MailFolder::Inbox, &own, 0), Category::Human, "usurpation");
+}
+
+/// P2-T2b : un avis de non-remise se reconnaît à son rapport standard seul, ou à l'expéditeur système **et** au sujet ;
+/// l'un des deux ne suffit pas, sinon le message d'une personne serait pris pour un avis.
+#[test]
+fn ac_p2_t2b_bounce_needs_report_or_system_sender_and_subject() {
+    let (person, system) = ("nadia@example.net", "MAILER-DAEMON@example.net");
+    let (plain, failed) = ("Écran noir", "Undelivered Mail Returned to Sender");
+    for (from, subject, report, expected) in [
+        (person, plain, Some(ReportKind::DeliveryStatus), Category::Bounce),
+        (system, failed, None, Category::Bounce),
+        ("postmaster@example.net", failed, None, Category::Bounce),
+        (system, plain, None, Category::Human),
+        (person, failed, None, Category::Human),
+    ] {
+        let email = ParsedEmail { subject: subject.into(), report, ..email_from(from, &[]) };
+        assert_eq!(classify(&email, MailFolder::Inbox, &[], 0), expected, "{from} {subject} {report:?}");
     }
 }
