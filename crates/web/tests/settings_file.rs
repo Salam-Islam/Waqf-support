@@ -264,6 +264,20 @@ async fn ac_p2_t42_settings_file_effects_said() -> R {
     Ok(())
 }
 
+/// P2-T16 : repris d'un fichier, l'âge d'archivage n'annonce pas de nombre, et dit que rien n'est supprimé.
+#[tokio::test]
+async fn ac_p2_t16_settings_file_says_archive_age() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let owner = account(&pool, "owner", 1).await?;
+    let (_, html) = review(&app, &owner, &file(r#""lasting":{"mailbox_archive_months":12}"#)).await?;
+    let label = "Ranger les vieux emails de la boîte mail dans son dossier d&#39;archives, sans les supprimer, après";
+    let expected: [Vec<String>; 1] = [[label, "24 mois", "12 mois", "compté au passage"].map(String::from).to_vec()];
+    assert_eq!(rows(&html), expected, "{html}");
+    assert!(html.contains("Un email rangé n&#39;est pas supprimé"), "{html}");
+    Ok(())
+}
+
 /// Un fichier refusé dit pourquoi, sans répéter ce qu'il contient, et n'ouvre pas la clé.
 #[tokio::test]
 async fn ac_p2_t42_settings_file_refusal_explained() -> R {

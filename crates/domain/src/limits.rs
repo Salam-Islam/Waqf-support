@@ -78,6 +78,15 @@ pub const RECONCILE_PASS_BUDGET: Duration = Duration::from_mins(20);
 /// Rapprochement : une boîte activée sans rapport abouti depuis cette durée (une période et deux passages de marge)
 /// est en retard : alerte `rapprochement_en_retard`.
 pub const RECONCILE_OVERDUE: Duration = Duration::from_hours(26);
+/// Archivage des vieux emails de la boîte (P2-T16) : pause entre deux passages.
+pub const MAILBOX_ARCHIVE_PERIOD: Duration = Duration::from_hours(1);
+/// Archivage : âge minimal réglable, en mois : l'équipe retrouve toujours les emails récents dans la réception.
+pub const MAILBOX_ARCHIVE_MIN_MONTHS: u32 = 3;
+/// Archivage : emails déplacés par commande, et au plus par boîte et par passage (la suite au passage suivant).
+pub const MAILBOX_ARCHIVE_BATCH: usize = 100;
+pub const MAILBOX_ARCHIVE_PASS_MAX: usize = 2_000;
+/// Archivage : au-delà de ce temps, un passage ne commence plus ni boîte ni lot.
+pub const MAILBOX_ARCHIVE_BUDGET: Duration = Duration::from_mins(20);
 /// Brouillon d'une réponse (P1-T12f) : oublié 30 jours après son dernier enregistrement.
 pub const DRAFT_KEEP: Duration = Duration::from_hours(720);
 /// Brouillons oubliés par passage de purge, au plus (la suite au passage suivant).

@@ -59,6 +59,7 @@ pub mod inbound;
 pub mod inbox;
 pub mod ingest;
 pub mod invitations;
+pub mod mail_archive;
 pub mod mailboxes;
 pub mod note;
 pub mod notices;

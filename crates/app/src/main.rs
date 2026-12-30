@@ -1143,6 +1143,17 @@ async fn reconcile(
     Exit::Stopped
 }
 
+/// Archivage des vieux emails de chaque boîte en service (P2-T16), jusqu'à l'arrêt. Secret relu à chaque passage.
+async fn archive_mail(pool: sqlx::PgPool, live: Live, credentials_dir: PathBuf, mut pause: StopPause) -> Exit {
+    let connect = |mailbox: &MailboxConfig| {
+        let secret = mail::SecretRef::check(mailbox.secret_ref.clone(), &credentials_dir)
+            .map_err(|_| domain::mailbox::SourceError::SecretUnavailable)?;
+        imap_source(mailbox, secret)
+    };
+    jobs::mail_archive::run(&pool, &live, connect, &web::SystemClock, &mut pause).await;
+    Exit::Stopped
+}
+
 /// Rôle de lecture seule : le seul qui lit le journal d'audit, et celui des chiffres de l'équipe. Même hôte et même base que `database_url`, mot de passe
 /// dans son propre secret (`db_ro_password`), deux connexions au plus par groupe (un pour chacun des deux usages).
 fn read_only_pool(config: &Config) -> Result<sqlx::PgPool> {
@@ -1921,9 +1932,12 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     // relevée non plus) ; il ne fait que lire la boîte.
     let reconciled = Arc::new(jobs::reconcile::Verdict::default());
     if let Some(dir) = credentials_dir() {
-        let (pool, verdict) = (jobs_pool.clone(), reconciled.clone());
-        let start = move |pause| reconcile(pool.clone(), dir.clone(), verdict.clone(), pause);
+        let (pool, secrets, verdict) = (jobs_pool.clone(), dir.clone(), reconciled.clone());
+        let start = move |pause| reconcile(pool.clone(), secrets.clone(), verdict.clone(), pause);
         tasks.push(("rapprochement", spawn_supervised("rapprochement", start, pause.clone())));
+        let (pool, live) = (jobs_pool.clone(), live.clone());
+        let start = move |pause| archive_mail(pool.clone(), live.clone(), dir.clone(), pause);
+        tasks.push(("archivage", spawn_supervised("archivage", start, pause.clone())));
     }
     {
         let (pool, live) = (jobs_pool.clone(), live.clone());

@@ -38,7 +38,7 @@ struct Row {
     before: String,
     after: String,
     /// Éléments que la nouvelle durée emporterait tout de suite.
-    now: Option<i64>,
+    now: Option<String>,
 }
 
 /// Ce que l'enregistrement fait à la politique de confidentialité publique.
@@ -166,7 +166,7 @@ fn values(tr: &i18n::Tr<'_>, copy: &SettingsCopy) -> Vec<(&'static str, String)>
 }
 
 /// Les lignes du tableau : seulement ce qui change. `touched` : dans l'ordre de `Lasting::FIELDS`.
-fn rows(tr: &i18n::Tr<'_>, (old, new): (&SettingsCopy, &SettingsCopy), touched: [i64; 8]) -> Vec<Row> {
+fn rows(tr: &i18n::Tr<'_>, (old, new): (&SettingsCopy, &SettingsCopy), touched: [Option<i64>; 9]) -> Vec<Row> {
     let said = |text: String| if text.is_empty() { tr.msg("file-empty") } else { neutralize_bidi(&text) };
     let changed = values(tr, old).into_iter().zip(values(tr, new)).filter(|(old, new)| old != new);
     changed
@@ -178,7 +178,11 @@ fn rows(tr: &i18n::Tr<'_>, (old, new): (&SettingsCopy, &SettingsCopy), touched: 
             },
             before: said(before),
             after: said(after),
-            now: Lasting::FIELDS.iter().zip(touched).find(|(field, _)| field.name == name).map(|(_, count)| count),
+            now: Lasting::FIELDS
+                .iter()
+                .zip(touched)
+                .find(|(field, _)| field.name == name)
+                .map(|(_, count)| count.map_or_else(|| tr.msg("settings-not-counted"), |count| count.to_string())),
         })
         .collect()
 }
@@ -205,7 +209,7 @@ async fn compare(state: &AppState, tr: &i18n::Tr<'_>, file: &str) -> Result<Revi
     };
     drop(conn);
     let lasting = new.lasting != old.lasting;
-    let touched = if lasting { touched(state, new.lasting).await? } else { [0; 8] };
+    let touched = if lasting { touched(state, new.lasting).await? } else { [None; 9] };
     let policy = match (&old.organisation, &new.organisation) {
         (None, Some(_)) => Policy::Published,
         (Some(before), Some(after)) if lasting || before != after => Policy::Changed,
