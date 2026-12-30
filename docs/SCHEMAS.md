@@ -1337,17 +1337,17 @@ Fonctions qu'elle peut exécuter (`EXECUTE`, retiré à `PUBLIC`) : `audit.audit
 
 ## 11. De la PR au serveur
 
-Sources : `.github/workflows/ci.yml`, `deploy/stack/deploy.sh` (appelé par `deploy/stack/release.sh`, P2-T22k).
+Sources : `.github/workflows/ci.yml`, `deploy/version.sh`, `deploy/stack/deploy.sh` (appelé par `deploy/stack/release.sh`, P2-T22k).
 
-![Du code au serveur : contrôles de la CI sur la pull request, publication de l'image signée, puis mise en service avec sauvegarde, test et retour arrière](schemas/livraison.svg)
+![Du code au serveur : contrôles de la CI sur la pull request, publication de l'image signée et page de la version, puis mise en service avec sauvegarde, test et retour arrière](schemas/livraison.svg)
 
 `scope` décide d'abord si `kani` (code de `domain` ou outillage changé, toujours sur main) et `mutants` (code Rust changé) réservent des runners ; `mutants` (test de mutation sur le code modifié) ne tourne que sur les PR ; `publish` attend `check`, `gitleaks`, `kani`, `e2e` et
-`image`. Le retour arrière remet l'ancienne image, jamais l'ancien schéma : d'où la sauvegarde juste avant la migration.
+`image` ; `release` (P2-T51) attend `publish` et n'écrit la page GitHub d'une version que si le commit pose un nouveau numéro en tête de `docs/VERSIONS.md` (`deploy/version.sh`). Le retour arrière remet l'ancienne image, jamais l'ancien schéma : d'où la sauvegarde juste avant la migration.
 
 ## 12. Écart avec la cible, et tenue à jour
 
 Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : aperçu d'un PDF (P1-T7b3), fiche et fusion de contacts (P1-T16b), stockage objet, alerte externe qui lit `/tasksz` (P2-T7c), sauvegarde chiffrée hors du serveur
-(P2-T7b), versions numérotées et mise à jour en une commande (P2-T51, P2-T52), ajout d'une boîte mail à l'écran (P2-T38c), traduction et
+(P2-T7b), mise à jour automatique au choix (P2-T52b), ajout d'une boîte mail à l'écran (P2-T38c), traduction et
 résumé par l'IA (P6-T3), réponse de l'IA au public (P7).
 
 Présent, avec ses limites :

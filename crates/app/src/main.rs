@@ -358,6 +358,20 @@ fn sla_policy(config: &Config) -> Result<domain::sla::SlaPolicy> {
     Ok(policy)
 }
 
+/// Version inscrite dans l'image (P2-T51). Illisible : l'écran dit « développement », sans empêcher de démarrer.
+fn running_version(text: &str) -> web::Version {
+    match web::Version::parse(text) {
+        Ok(version) => {
+            tracing::info!(?version, "version en service");
+            version
+        }
+        Err(error) => {
+            tracing::warn!(%error, "WAQF_VERSION ignorée");
+            web::Version::Development
+        }
+    }
+}
+
 fn parse_config(text: &str) -> Result<(Config, Level, ConversationPrefix, web::client_ip::ClientIpSource)> {
     let config: Config = toml::from_str(text).context("configuration invalide")?;
     if let Some(address) = &config.audit_anchor_to {
@@ -1989,6 +2003,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         copies,
         ai: config.ai.is_some().then_some(jobs::ai_drafts::left_out),
         antivirus: if antivirus.is_some() { web::Installed::Yes } else { web::Installed::No },
+        version: running_version(&std::env::var("WAQF_VERSION").unwrap_or_default()),
     };
     let app = web::router_with_tasks(settings, pool, clock, Arc::new(health), shared, options)?;
     let listen = config.listen;
@@ -2043,6 +2058,13 @@ mod tests {
     }
 
     /// P1-T18 : une panique laisse au journal l'endroit du code, jamais son message (qui peut citer un email).
+    /// P2-T51 : un numéro illisible n'empêche pas de démarrer.
+    #[test]
+    fn ac_p2_t51_unreadable_version_still_starts() {
+        assert_eq!(super::running_version("1.2.3"), web::Version::Release("1.2.3".to_owned()));
+        assert_eq!(super::running_version("n'importe quoi"), web::Version::Development);
+    }
+
     #[test]
     fn ac_p1_t18_panic_log_has_no_payload() -> anyhow::Result<()> {
         let captured = Captured::default();

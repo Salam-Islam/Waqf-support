@@ -382,6 +382,9 @@ jobs:
     needs: [check, gitleaks, kani, e2e, image]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+      release: ${{ steps.version.outputs.release }}
     permissions:
       contents: read
       packages: write # pousser vers GHCR
@@ -393,6 +396,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2 # le commit précédent dit si le numéro de version est nouveau
+      # Numéro inscrit dans l'image (P2-T51) : « 1.2.3 » pour une version, « 1.2.3+<code> » entre deux ; dans le doute, arrêt.
+      - name: Version de ce commit (docs/VERSIONS.md)
+        id: version
+        run: |
+          version="$(bash deploy/version.sh name)"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          if [[ "$version" != *+* ]]; then echo "release=$version" >> "$GITHUB_OUTPUT"; fi
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v3.1.7
@@ -402,13 +413,15 @@ jobs:
           echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
           mkdir scan
           docker buildx create --use --driver docker-container --driver-opt "image=$BUILDKIT_IMAGE"
-          docker buildx build --provenance=false --output type=docker,dest=scan/image.tar .
+          docker buildx build --provenance=false --output type=docker,dest=scan/image.tar \
+            --build-arg "WAQF_VERSION=$VERSION" .
       - name: Trivy sur l'archive (bloquant sur CRITICAL et HIGH corrigeables), puis SBOM CycloneDX
         run: |
           trivy() { docker run --rm -v "$PWD/scan:/out" "$TRIVY_IMAGE" "$@"; }
           trivy image --no-progress --input /out/image.tar --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed
           trivy image --no-progress --input /out/image.tar --format cyclonedx --output /out/sbom.cdx.json
       - name: Pousser vers GHCR (jeton éphémère du job), avec la provenance de build
+        id: push
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -416,10 +429,12 @@ jobs:
           docker buildx build --push --provenance=mode=max \
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --build-arg "WAQF_VERSION=$VERSION" \
             --tag "$IMAGE:$GITHUB_SHA" --metadata-file build.json .
           digest="$(jq -r '."containerimage.digest"' build.json)"
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "digest introuvable"; exit 1; }
           echo "REF=$IMAGE@$digest" >> "$GITHUB_ENV"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
       # La seconde construction (poussée, avec sa provenance) reprend les couches du cache de la première : on le vérifie au
       # lieu de le supposer (P2-T22b). Mêmes couches (`rootfs.diff_ids`) que l'archive scannée par Trivy, sinon arrêt avant
       # toute signature : l'image poussée reste alors non signée, donc jamais livrable (deploy.sh exige la signature).
@@ -439,3 +454,39 @@ jobs:
             --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/ci.yml@$GITHUB_REF" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
           echo "Image publiée et signée : $REF" >> "$GITHUB_STEP_SUMMARY"
+
+  # Page d'une version numérotée (P2-T51 ; accord du propriétaire, 30 déc. 2026) : seulement quand la fusion écrit un nouveau
+  # numéro dans docs/VERSIONS.md, et après la publication signée. Job à part : son seul droit est d'écrire la page et son
+  # étiquette ; il ne touche ni à l'image ni à la signature. La page informe : un serveur croit la signature, pas elle.
+  release:
+    needs: [publish]
+    if: needs.publish.outputs.release != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write # créer l'étiquette et la page de la version
+    env:
+      DIGEST: ${{ needs.publish.outputs.digest }}
+      RELEASE: ${{ needs.publish.outputs.release }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Publier la page de la version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "digest introuvable" >&2; exit 1; }
+          tag="v$RELEASE"
+          # `gh release create` reprendrait sans rien dire une étiquette déjà posée sur un autre commit.
+          tags="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --jq '.[] | [.ref, .object.sha] | @tsv')"
+          found="$(awk -v ref="refs/tags/$tag" '$1 == ref { print $2 }' <<<"$tags")"
+          # CI relancée en entier après coup : la page est déjà là, pour ce commit.
+          if [ "$found" = "$GITHUB_SHA" ]; then echo "$tag est déjà publiée pour ce commit"; exit 0; fi
+          [ -z "$found" ] || { echo "l'étiquette $tag existe déjà sur un autre commit" >&2; exit 1; }
+          # Une version publiée en retard ne passe pas devant une plus récente.
+          highest="$(printf 'refs/tags/%s\n%s\n' "$tag" "$(cut -f1 <<<"$tags")" | sort -V | tail -1)"
+          latest=true; if [ "$highest" != "refs/tags/$tag" ]; then latest=false; fi
+          bash deploy/version.sh notes > notes.md
+          printf '\n- **Image signée** : `ghcr.io/%s@%s`\n- **Commit** : `%s`\n' "${GITHUB_REPOSITORY,,}" "$DIGEST" "$GITHUB_SHA" >> notes.md
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Version $RELEASE" --notes-file notes.md --latest="$latest"
