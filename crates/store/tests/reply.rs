@@ -1710,15 +1710,19 @@ async fn ac_p1_t9c_retry_after_the_last_attempt_stays_claimable() -> TestResult 
         for (code, blocked) in codes {
             sqlx::query("UPDATE outbox SET send_error = $1").bind(code).execute(&pool).await?;
             assert_eq!(
-                send::blocked_by_mailbox(&app, domain::outgoing::Sending::Replies).await?,
+                send::blocked_by_mailbox(&app, domain::outgoing::Sending::Replies, at_us(at)?).await?,
                 blocked,
                 "essai {rank}, {code}"
             );
         }
         send::finish_failed(&app, cap, &claimed, "smtp_transient:535", hour, at_us(at)?).await?;
-        assert_eq!(send::blocked_by_mailbox(&app, domain::outgoing::Sending::Replies).await?, rank > 1, "essai {rank}");
+        assert_eq!(
+            send::blocked_by_mailbox(&app, domain::outgoing::Sending::Replies, at_us(at)?).await?,
+            rank > 1,
+            "essai {rank}"
+        );
         // « Rien » aux personnes : une réponse qui attend n'est pas en panne (P2-T40a6).
-        assert!(!send::blocked_by_mailbox(&app, domain::outgoing::Sending::Off).await?);
+        assert!(!send::blocked_by_mailbox(&app, domain::outgoing::Sending::Off, at_us(at)?).await?);
     }
     let ranks: Vec<i32> =
         sqlx::query_scalar("SELECT attempt FROM outbound_emails ORDER BY attempt").fetch_all(&pool).await?;

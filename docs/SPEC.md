@@ -179,7 +179,7 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
 - **AC-MAIL-OUT-2** : en simulation, un SMTP qui échoue 3 fois puis réussit envoie exactement 1 email.
 - **AC-MAIL-OUT-3** : propriété/preuve : aucune séquence de commandes ne produit un `OutboundEmail` à partir d'une `InternalNote`.
 - **AC-MAIL-OUT-4** (P1-T22n) : sans langue connue pour la demande, l'aperçu, la réponse et l'accusé sont écrits dans la langue réglée par l'organisation ; une langue connue passe avant. La langue d'une réponse est figée à la mise en file : ni le réglage ni la langue de la demande, changés ensuite, ne la modifient ; un renvoi décidé par un humain prend celle du moment.
-- **AC-MAIL-OUT-5** (P1-T22r) : une réponse qui n'a pas pu partir dit à toute l'équipe, sous le message, pourquoi (refusée par le serveur du destinataire, sans adresse, fichier manquant, service injoignable, autre) et quoi faire, sans le texte brut du serveur ; « mise en file » s'efface dès que l'issue est connue.
+- **AC-MAIL-OUT-5** (P1-T22r) : une réponse qui n'a pas pu partir dit à toute l'équipe, sous le message, pourquoi (refusée par le serveur d'envoi, à cause de l'adresse du contact ou de celle de la boîte, revenue en non-remise, sans adresse, fichier manquant, service injoignable, autre) et quoi faire, sans le texte brut du serveur ; « mise en file » s'efface dès que l'issue est connue.
 
 ---
 

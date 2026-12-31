@@ -358,7 +358,16 @@ async fn ac_p2_t40_refused_sender_loses_no_alert() -> TestResult {
                 .await?;
         assert_eq!(closed, 0, "alerte perdue à l'heure {hour}");
         for sending in domain::outgoing::Sending::ALL {
-            assert_eq!(store::send::blocked_by_mailbox(&pool, sending).await?, hour > 0, "heure {hour}, {sending:?}");
+            assert_eq!(
+                store::send::blocked_by_mailbox(
+                    &pool,
+                    sending,
+                    domain::ports::Clock::now(&Clock(T0 + hour * 3_600_000_000))
+                )
+                .await?,
+                hour > 0,
+                "heure {hour}, {sending:?}"
+            );
         }
     }
     run_batch(&pool, ORIGIN, &ws()?, open, &Clock(T0 + 60 * 3_600_000_000), || false).await.1?;
@@ -368,7 +377,10 @@ async fn ac_p2_t40_refused_sender_loses_no_alert() -> TestResult {
     .fetch_one(&pool)
     .await?;
     assert_eq!((sent, accepted.load(std::sync::atomic::Ordering::SeqCst)), (3, 3));
-    assert!(!store::send::blocked_by_mailbox(&pool, domain::outgoing::Sending::Replies).await?);
+    assert!(
+        !store::send::blocked_by_mailbox(&pool, domain::outgoing::Sending::Replies, Timestamp::from_unix_micros(T0)?)
+            .await?
+    );
     Ok(())
 }
 
@@ -428,7 +440,7 @@ async fn ac_p2_t40_refused_address_is_given_up_when_others_leave() -> TestResult
                 .await?;
         assert_eq!(row, (attempts, last, Some("smtp_permanent:550".to_owned())), "heure {hour}");
         assert_eq!(
-            store::send::blocked_by_mailbox(&pool, domain::outgoing::Sending::Replies).await?,
+            store::send::blocked_by_mailbox(&pool, domain::outgoing::Sending::Replies, at).await?,
             blocked,
             "heure {hour}"
         );
