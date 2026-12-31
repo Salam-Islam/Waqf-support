@@ -474,6 +474,8 @@ fn ac_p6_t5_religious_guard_without_a_learned_word() {
         "لا يمكنني سماع الصلاة",
         "كيف أضيف رسالة عن رمضان في التطبيق؟",
         "أصلي عندكم والشاشة سوداء",
+        // Le refus dit juste avant suffit : « je ne peux pas » ne demande rien.
+        "L'écran est en panne. Je ne peux pas aller au hajj.",
     ] {
         assert!(!religious(text), "{text}");
         assert_eq!(question(text), None, "{text}");
