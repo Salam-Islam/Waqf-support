@@ -183,7 +183,8 @@ test("ac_p5_t11_keyboard_follows_links_e2e", async ({ page, context }, info) => 
   const problems = listen(page);
   try {
     // Fenêtre étroite : chaque bloc atteint doit venir sous les yeux.
-    await page.setViewportSize({ width: 980, height: 460 });
+    // 500 px de haut : à 460, la navigation étirait la page à 492 ; plus courte depuis P1-T26, elle n'agrandit plus la toile.
+    await page.setViewportSize({ width: 980, height: 500 });
     for (const [lang, ahead, back] of [["fr", "ArrowRight", "ArrowLeft"], ["ar", "ArrowLeft", "ArrowRight"]] as const) {
       await speak(context, lang);
       await page.goto("/bot");
