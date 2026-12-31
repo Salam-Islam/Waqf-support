@@ -93,14 +93,16 @@ impl Server {
                       case \"$q\" in
                       'DROP DATABASE'*) n=${{q#*EXISTS }}; sed -i \"/^${{n%% *}} /d\" '{bases}' ;;
                       'CREATE DATABASE'*) echo 'waqf_restauration vide' >> '{bases}' ;;
-                      'BEGIN; ALTER DATABASE waqf RENAME TO waqf_avant;'*) sed -i 's/^waqf /waqf_avant /; s/^waqf_restauration /waqf /' '{bases}' ;;
+                      'BEGIN; ALTER DATABASE waqf RENAME TO waqf_avant;'*) [ -z \"${{FAKE_SWAP:-}}\" ] || exit 1
+                        echo \"liste $(paste -sd' ' '{held}')\" >> '{log}'; sed -i 's/^waqf /waqf_avant /; s/^waqf_restauration /waqf /' '{bases}' ;;
                       'BEGIN; ALTER DATABASE waqf RENAME TO waqf_restauration;'*) sed -i 's/^waqf /waqf_restauration /; s/^waqf_avant /waqf /' '{bases}' ;;
                       *_sqlx_migrations*) if [ \"${{*: -1}}\" = waqf ]; then echo 190; else echo \"${{FAKE_VERSION:-180}}\"; fi ;;
                       *verify_chain*) echo \"${{FAKE_CHAIN:-intact}}\" ;;
-                      *mailboxes*) echo \"${{FAKE_LIVE-a@example.org}}\" ;;
+                      *mailboxes*) [ -z \"${{FAKE_CUT:-}}\" ] || exit 1; echo \"${{FAKE_LIVE-a@example.org}}\" ;;
                       *) echo '12 demande(s)' ;;
                       esac ;;
-                    esac"
+                    esac",
+                    held = this.root().join("state/send-held").display()
                 ),
             ),
             ("curl", "printf ok".to_owned()),
@@ -184,6 +186,8 @@ impl Drop for Server {
 fn ac_p2_t54_restore_checks_then_swaps_and_holds_replies() -> TestResult {
     let server = Server::new("ok")?;
     fs::write(server.root().join("backups/audit-heads.log"), "7 tete\n")?;
+    // Reste d'une restauration précédente, pas encore rallumée.
+    fs::write(server.root().join("state/send-held"), "b@example.org\n")?;
     // La plus récente d'abord, quel que soit son nom : la 2 est la nocturne. Un autre fichier n'est pas proposé.
     let said = server.run(&[], &format!("2\n{DOMAIN}\n"), &[])?;
     assert_eq!(said.code, Some(0), "{}", said.text);
@@ -194,7 +198,9 @@ fn ac_p2_t54_restore_checks_then_swaps_and_holds_replies() -> TestResult {
     );
     assert!(said.text.contains("RESTAURÉ : la base est celle du 02/01/2027 à 03 h 17 UTC"), "{}", said.text);
     assert_eq!(server.bases()?, format!("waqf {NIGHT}\n"), "seule la base restaurée reste");
-    assert_eq!(server.read("state/send-held")?, "a@example.org\n");
+    assert_eq!(server.read("state/send-held")?, "a@example.org\nb@example.org\n");
+    // Notées avant l'échange : une coupure de courant juste après laisse la liste, donc l'alerte.
+    assert!(said.calls.contains("liste a@example.org b@example.org\n"), "{}", said.calls);
     // Relevé des lignes d'audit d'avant : de côté, sinon l'exercice du dimanche verrait un journal tronqué.
     let heads = fs::read_dir(server.root().join("backups"))?
         .filter_map(|e| e.ok()?.file_name().into_string().ok())
@@ -240,6 +246,7 @@ fn ac_p2_t54_restore_refuses_without_touching_the_service() -> TestResult {
         ("disque plein", vec![NIGHT], yes.as_str(), vec![("FAKE_FREE", "1000")], "place libre"),
         ("illisible", vec![NIGHT], yes.as_str(), vec![("FAKE_UNREADABLE", "1")], "illisible"),
         ("version plus récente", vec![NIGHT], yes.as_str(), vec![("FAKE_VERSION", "191")], "waqf update d'abord"),
+        ("envoi pas coupé", vec![NIGHT], yes.as_str(), vec![("FAKE_CUT", "1")], "envoi impossible à couper"),
         ("journal rompu", vec![NIGHT], yes.as_str(), vec![("FAKE_CHAIN", "7")], "rompu"),
         ("copie pas ouverte", vec!["--from", "/tmp"], yes.as_str(), vec![], "offsite-open.sh"),
     ] {
@@ -255,7 +262,9 @@ fn ac_p2_t54_restore_refuses_without_touching_the_service() -> TestResult {
 #[test]
 fn ac_p2_t54_restore_failure_brings_the_service_back() -> TestResult {
     for (what, env) in [
+        ("arrêt", ("FAKE_FAIL", "stop app")),
         ("sauvegarde", ("FAKE_BACKUP", "1")),
+        ("échange", ("FAKE_SWAP", "1")),
         ("migration", ("FAKE_FAIL", "run --rm migrate")),
         ("redémarrage", ("FAKE_BROKEN", NIGHT)),
     ] {
@@ -266,6 +275,8 @@ fn ac_p2_t54_restore_failure_brings_the_service_back() -> TestResult {
         assert!(said.code == Some(1) && said.text.contains("restauration annulée"), "{what} : {}", said.text);
         assert!(!said.text.contains("RESTAURÉ"), "{what} : {}", said.text);
         assert_eq!(server.bases()?, "waqf service\n", "{what}");
+        // Application pas arrêtée : rien n'est remplacé sous elle.
+        assert!(what != "arrêt" || !said.calls.contains("backup.sh"), "{}", said.calls);
         assert!(said.calls.trim_end().ends_with("wget -q -T 2 -O- http://app:8080/readyz"), "{what} : {}", said.calls);
         assert_eq!(server.read("state/send-held")?, "b@example.org\n", "{what}");
     }
