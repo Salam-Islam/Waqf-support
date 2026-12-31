@@ -1,4 +1,4 @@
-//! Ce que le public trouve, réglé à l'écran (P2-T37a, F-ADMIN-1) : le centre d'aide et le formulaire de contact.
+//! Ce que le public trouve, réglé à l'écran (P2-T37a, F-ADMIN-1) : le centre d'aide, le bot et le formulaire de contact.
 
 use crate::EmailAddress;
 
@@ -25,6 +25,31 @@ impl HelpCenter {
             Self::Off => "off",
             Self::Preview => "preview",
             Self::Public => "public",
+        }
+    }
+}
+
+/// Le bot montré au public (P2-T37d).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PublicBot {
+    /// Le bouton d'aide mène droit au formulaire.
+    #[default]
+    Off,
+    /// La version en ligne, quand elle est en marche.
+    Live,
+}
+
+impl PublicBot {
+    pub const ALL: [Self; 2] = [Self::Off, Self::Live];
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.as_str() == value)
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Live => "live",
         }
     }
 }

@@ -281,7 +281,7 @@ pub(crate) async fn image(
     let mode = state.help_center();
     let open = Open {
         help: mode != HelpCenter::Off,
-        bot: state.desk().is_some() && matches!(state.bot, Some(Source::Live(_))),
+        bot: state.desk().is_some() && matches!(state.bot(), Some(Source::Live(_))),
     };
     let served = async {
         if open.help || open.bot {

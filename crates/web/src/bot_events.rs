@@ -38,7 +38,7 @@ pub(crate) async fn count(State(state): State<AppState>, peer: Peer, headers: He
 async fn counted(state: &AppState, peer: Peer, headers: &HeaderMap, body: Body) -> Option<()> {
     let desk = state.desk()?;
     // Le bot d'exemple et la démonstration ne comptent rien.
-    state.bot.as_ref().filter(|source| source.is_live())?;
+    state.bot().filter(|source| source.is_live())?;
     headers.get(ORIGIN).filter(|from| *from == state.settings.public_origin.as_str())?;
     desk.counting(state, headers, peer).ok()?;
     let body = to_bytes(body, limits::BOT_EVENTS_MAX_BYTES).await.ok()?;

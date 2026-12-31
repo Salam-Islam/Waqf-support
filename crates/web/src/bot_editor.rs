@@ -373,7 +373,7 @@ async fn read(state: &AppState, wanted: Wanted) -> Result<Read, ReadError> {
             Online::NoVersion => (Shown::NoVersion, None, Vec::new()),
             Online::Refused => (Shown::Refused, None, Vec::new()),
             Online::Version { running, exchange } => {
-                version(&exchange, running, matches!(state.bot, Some(Source::Live(_))))
+                version(&exchange, running, matches!(state.bot(), Some(Source::Live(_))))
             }
         },
     };

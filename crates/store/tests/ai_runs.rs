@@ -12,7 +12,7 @@ use sqlx::PgPool;
 use sqlx::postgres::{PgListener, PgPoolOptions};
 use store::ai_runs::{
     Asked, Cited, Job, Latest, Plan, State, Written, ask, claim, finish, interrupt, last_written, latest, purge, spent,
-    wanted,
+    waiting, wanted,
 };
 use store::conversation::RepoError;
 
@@ -440,5 +440,20 @@ async fn ac_p6_t5_a_run_taken_late_is_not_forgotten() -> R {
     assert!(b.taken(day).await?.is_some());
     assert_eq!(purge(&b.app, at(day + 1)?).await?, 0);
     assert_eq!(purge(&b.app, at(2 * day + 1)?).await?, 1);
+    Ok(())
+}
+
+/// Un agent attend tant que personne n'a commencé son brouillon.
+#[tokio::test]
+async fn ac_p6_t7_agent_waits_until_taken() -> R {
+    let b = bench().await?;
+    let waits = async || Ok::<_, Box<dyn std::error::Error>>(waiting(&mut *b.app.acquire().await?).await?);
+    assert!(!waits().await?);
+    let id = b.request("nadia").await?;
+    b.message(id, "Salam", None, 0).await?;
+    b.asked(id, 1).await?;
+    assert!(waits().await?);
+    b.taken(2).await?.ok_or("passage")?;
+    assert!(!waits().await?);
     Ok(())
 }

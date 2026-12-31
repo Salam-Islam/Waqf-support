@@ -265,7 +265,7 @@ struct AppState {
     /// Formulaire de contact public (P3-T1d) ; éteint, ses adresses répondent 404 (`AppState::desk`).
     door: Arc<contact_form::Door>,
     /// Bot public (P5-T4) ; sans lui, son adresse mène au formulaire.
-    bot: Option<bot_page::Source>,
+    bot: Arc<bot_page::Door>,
     /// Quand la mise en ligne du bot demande l'accord d'une deuxième personne (P5-T6e).
     bot_second: SecondPersonPolicy,
     /// Copies complètes à écrire (P2-T13d), une à la fois ; sans elle, le service n'a pas de dossier où les mettre.
@@ -288,6 +288,11 @@ impl AppState {
     fn help_center(&self) -> HelpCenter {
         let site = self.service.site();
         if site.unread { HelpCenter::Off } else { site.help.unwrap_or(self.help.server) }
+    }
+
+    /// Le bot que le public trouve : celui que le serveur impose, sinon celui de l'écran.
+    fn bot(&self) -> Option<&bot_page::Source> {
+        self.bot.source(&self.service.site())
     }
 
     /// Le formulaire de contact, s'il est ouvert. Sans accusés de réception, personne ne saurait que sa demande est arrivée :
@@ -328,7 +333,8 @@ pub struct Options {
     /// Ce qu'il faut pour l'ouvrir à l'écran (P2-T37a) ; absent, celui de `contact_form`.
     pub form_ground: Option<FormGround>,
     /// Bot public (P5-T4), éteint sauf réglage ; il n'est servi qu'avec le formulaire.
-    pub bot: BotSource,
+    /// `None` : l'écran « Site public » décide, éteint au départ (P2-T37d).
+    pub bot: Option<BotSource>,
     /// Accord d'une deuxième personne avant de mettre le bot en ligne (P5-T6e) ; changements à risque sauf réglage.
     pub bot_second: SecondPersonPolicy,
     /// File de la tâche qui écrit les copies complètes (P2-T13d).
@@ -443,7 +449,7 @@ pub fn router_with_bot(
     contact_form: Option<ContactForm>,
     (bot, reports): (BotSource, Option<PgPool>),
 ) -> Result<Router, RouterError> {
-    let options = Options { contact_form, bot, reports, ..Options::default() };
+    let options = Options { contact_form, bot: Some(bot), reports, ..Options::default() };
     build(settings, pool, clock, None, Shared::default(), options)
 }
 
@@ -500,11 +506,7 @@ fn build(
     });
     let door = contact_form::Door::new(options.contact_form, options.form_ground, &settings);
     let door = Arc::new(door.ok_or(RouterError::ContactForm)?);
-    let bot = match options.bot {
-        BotSource::Off => None,
-        BotSource::Example => Some(bot_page::Source::example().ok_or(RouterError::ExampleBot)?),
-        BotSource::Live => Some(bot_page::Source::live()),
-    };
+    let bot = Arc::new(bot_page::Door::new(options.bot, options.reports.is_some()).ok_or(RouterError::ExampleBot)?);
     let state = AppState {
         settings: Arc::new(settings),
         i18n: Arc::new(i18n::I18n::load()?.named_by(service.clone())),
@@ -986,6 +988,7 @@ fn build(
         )
         .route("/admin/public", get(admin_public::page))
         .route("/admin/public/help", post(admin_public::save_help))
+        .route("/admin/public/bot", post(admin_public::save_bot))
         .route(
             "/admin/public/form",
             post(admin_public::save_form).layer(DefaultBodyLimit::max(limits::PUBLIC_FORM_MAX_BYTES)),

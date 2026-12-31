@@ -226,7 +226,7 @@ pub async fn finish(
     Ok(true)
 }
 
-fn parts(source: SourceId) -> (&'static str, String, Option<i32>, Option<i32>) {
+pub(crate) fn parts(source: SourceId) -> (&'static str, String, Option<i32>, Option<i32>) {
     match source {
         SourceId::Response(id) => ("response", id.as_uuid().to_string(), None, None),
         SourceId::Bulletin(id) => ("bulletin", id.as_uuid().to_string(), None, None),
@@ -236,7 +236,7 @@ fn parts(source: SourceId) -> (&'static str, String, Option<i32>, Option<i32>) {
     }
 }
 
-fn source(kind: &str, id: &str, version: Option<i32>, section: Option<i32>) -> Option<SourceId> {
+pub(crate) fn source(kind: &str, id: &str, version: Option<i32>, section: Option<i32>) -> Option<SourceId> {
     Some(match kind {
         "response" => SourceId::Response(ResponseId::parse(id).ok()?),
         "bulletin" => SourceId::Bulletin(BulletinId::parse(id).ok()?),
@@ -260,6 +260,12 @@ pub async fn wanted(conn: &mut PgConnection, id: AiRunId) -> Result<bool, RepoEr
     Ok(wanted)
 }
 
+/// Un agent attend-il un brouillon que personne ne prépare encore ?
+pub async fn waiting(conn: &mut PgConnection) -> Result<bool, RepoError> {
+    let waiting = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM ai_runs WHERE started_at IS NULL)");
+    Ok(waiting.fetch_one(conn).await?)
+}
+
 /// Au démarrage de la tâche : un passage commencé et pas fini n'a plus personne pour le finir. Sa dépense au pire reste comptée.
 pub async fn interrupt(conn: &mut PgConnection, now: Timestamp) -> Result<u64, RepoError> {
     let count: i64 = sqlx::query_scalar(
@@ -275,12 +281,14 @@ pub async fn interrupt(conn: &mut PgConnection, now: Timestamp) -> Result<u64, R
     u64::try_from(count).map_err(|_| RepoError::Corrupt)
 }
 
-/// Dépense du jour UTC de `now`, d'après les passages commencés ce jour-là : elle fait foi, l'application n'en garde pas
+/// Dépense du jour UTC de `now`, d'après les passages et les essais (P6-T7) commencés ce jour-là : elle fait foi, l'application n'en garde pas
 /// d'autre. Un contact effacé emporte la dépense de ses passages : le budget protège le serveur, l'effacement passe avant.
 pub async fn spent(conn: &mut PgConnection, now: Timestamp) -> Result<Usage, RepoError> {
     let (calls, input, output): (i64, i64, i64) = sqlx::query_as(
         "SELECT coalesce(sum(calls), 0)::bigint, coalesce(sum(input_used), 0)::bigint, coalesce(sum(output_used), 0)::bigint
-         FROM ai_runs WHERE started_at >= 'epoch'::timestamptz + $1 * interval '1 day'",
+         FROM (SELECT started_at, calls, input_used, output_used FROM ai_runs
+               UNION ALL SELECT started_at, calls, input_used, output_used FROM ai_sandbox) r
+         WHERE started_at >= 'epoch'::timestamptz + $1 * interval '1 day'",
     )
     .bind(utc_day(now.as_unix_micros()))
     .fetch_one(conn)

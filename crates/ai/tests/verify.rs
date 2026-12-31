@@ -101,6 +101,28 @@ mod tests {
         assert_eq!(check("Bonjour [PERSONNE_1], débranchez votre écran, puis attendez une minute."), None);
     }
 
+    /// P6-T7 : le numéro que garde un essai est celui de la vérification.
+    #[test]
+    fn ac_p6_t7_check_has_its_number() {
+        let all = [
+            Blocked::Contract,
+            Blocked::UnknownSource,
+            Blocked::FakeQuote,
+            Blocked::Link,
+            Blocked::Time,
+            Blocked::Religious,
+            Blocked::MosqueAccount,
+            Blocked::Language,
+            Blocked::PersonalData,
+            Blocked::LowConfidence,
+            Blocked::UnknownTag,
+            Blocked::Promise,
+        ];
+        for blocked in all {
+            assert!(blocked.to_string().starts_with(&format!("V{} : ", blocked.number())), "{blocked}");
+        }
+    }
+
     #[test]
     fn ac_p6_t5_good_answer_accepted() {
         let Ok(Outcome::Answer(draft)) = check(&reply(GOOD)) else { panic!("refusé") };
