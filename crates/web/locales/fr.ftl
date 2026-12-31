@@ -2166,7 +2166,7 @@ privacy-who = Qui est responsable de vos données
 privacy-contact = Pour toute question sur vos données, écrivez à :
 privacy-what = Les informations que nous recevons
 privacy-what-form = Par le formulaire : votre adresse email, votre message et les fichiers que vous choisissez de joindre.
-privacy-what-bot = Par le bot du site : les boutons que vous y choisissez et vos réponses à ses questions. Ils ne nous parviennent que si vous envoyez une demande, et y sont joints.
+privacy-what-bot = Par le bot du site : les boutons que vous y choisissez, vos réponses à ses questions et l'écran d'où vous nous écrivez. Ils ne nous parviennent que si vous envoyez une demande, et y sont joints.
 privacy-what-list = Une idée ou une correction envoyée par le bot sans attendre de réponse : son texte, et votre prénom ou votre adresse email si vous les donnez.
 privacy-what-count = L'utilisation du bot, en nombres seulement : combien de fois chacun de ses écrans est vu et comment il est quitté, par jour, par langue, par version du bot, sur un site ou dans une application. Ces nombres sont gardés 25 mois au plus. Ils ne contiennent ni adresse IP, ni réponse, ni rien qui désigne une personne.
 privacy-what-email = Par email : votre adresse, le nom affiché, le sujet, le message, les fichiers joints et les informations techniques que tout email contient.
@@ -2204,7 +2204,7 @@ privacy-kept-closed = { $v } jours après la fermeture de la demande. Tant qu'el
 privacy-kept-mailbox = Jusqu'à ce que notre équipe les y supprime, ou à votre demande d'effacement.
 privacy-kept-link = { $v } jours après le dernier échange.
 privacy-kept-list-email = { $v } mois après l'envoi.
-privacy-kept-request = { $v } mois après la fin de votre dernière demande, ou avant si vous demandez leur effacement. Ensuite, elles deviennent anonymes : il reste leur numéro, leurs dates, leur langue, leur état et leur classement.
+privacy-kept-request = { $v } mois après la fin de votre dernière demande, ou avant si vous demandez leur effacement. Ensuite, elles deviennent anonymes : il reste surtout leur numéro, leurs dates, leur moyen d'arrivée (email ou formulaire), leur langue, leur état et leur classement.
 privacy-kept-list = { $v } mois après que nous l'avons traitée ou écartée. Avant cela, elle reste, sauf si vous demandez son effacement.
 privacy-kept-most = { $v ->
     [one] { $v } jour au plus.

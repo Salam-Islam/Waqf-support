@@ -383,6 +383,7 @@ async fn ac_p1_t16_erasing_the_kept_card_erases_the_merged_one() -> TestResult {
     let (pool, _db) = seeded().await?;
     let principal = testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?;
     let erase_cap = can_erase_person(&principal)?;
+    sqlx::query("UPDATE conversations SET bot_version = 7, bot_from = '1.4.0.b'").execute(&pool).await?;
     merged(&pool, NADIA, KARIM).await??;
     // Fiche du formulaire vidée par le lien de suivi (`tracking::confirm`) : un nom, plus d'adresse, aucun email.
     sqlx::query("INSERT INTO contacts (id, display_name, merged_into) VALUES ($1::uuid, 'nadia-formulaire', $2::uuid)")
@@ -428,6 +429,7 @@ async fn ac_p1_t16_erasing_the_kept_card_erases_the_merged_one() -> TestResult {
     for marker in ["nadia-", "karim-"] {
         assert_eq!(personal_data_left(&pool, None, marker).await?, Vec::<String>::new(), "{marker}");
     }
+    assert_eq!(text(&pool, "SELECT count(bot_from)::text FROM conversations").await?, "0", "ni l'étape du bot");
     Ok(())
 }
 

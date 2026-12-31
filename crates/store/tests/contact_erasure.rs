@@ -1672,3 +1672,83 @@ async fn ac_p3_t3_confirm_never_escapes_an_erasure() -> TestResult {
     }
     Ok(())
 }
+
+/// Le chemin suivi dans le bot part avec la personne, comme ses réponses au bot ; celui des autres reste.
+#[tokio::test]
+async fn ac_p2_t8_erasure_takes_the_bot_path() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sqlx::query("UPDATE conversations SET bot_path = '{0,1}'").execute(&pool).await?;
+    assert_eq!(erase(&pool, NADIA).await??, ALONE);
+    let kept = "SELECT DISTINCT (contact_id = '0190a8f0-0000-7000-8000-0000000000c1')::text || array_to_string(bot_path, '.') \
+                FROM conversations ORDER BY 1";
+    assert_eq!(texts(&pool, kept).await?, ["false0.1", "true"]);
+    Ok(())
+}
+
+/// Le dernier bloc du bot, sa version et la mention d'une réponse perdue partent aussi ; ceux des autres restent.
+#[tokio::test]
+async fn ac_p2_t8_erasure_takes_the_bot_step() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sqlx::query("UPDATE conversations SET bot_version = 7, bot_from = '1.4.0.b', bot_answers_lost = true")
+        .execute(&pool)
+        .await?;
+    assert_eq!(erase(&pool, NADIA).await??, ALONE);
+    assert_eq!(texts(&pool, BOT_STEPS).await?, ["c1 f", "c2 7 1.4.0.b t"]);
+    Ok(())
+}
+
+const BOT_STEPS: &str = "SELECT concat_ws(' ', right(contact_id::text, 2), bot_version, bot_from, bot_answers_lost) FROM conversations ORDER BY 1";
+
+/// L'application ne peut que vider l'étape du bot, et seulement dans la demande d'une personne effacée.
+#[tokio::test]
+async fn ac_p2_t8_bot_step_only_cleared_by_an_erasure() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let step = "UPDATE conversations SET bot_version = 7, bot_from = '1.4.0.b', bot_answers_lost = true";
+    sqlx::query(step).execute(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    let clear = "UPDATE conversations SET bot_version = NULL, bot_from = NULL, bot_answers_lost = false";
+    for sql in
+        [clear, "UPDATE conversations SET bot_from = '1.5.0.b'", "UPDATE conversations SET bot_answers_lost = false"]
+    {
+        assert_eq!(
+            as_role(&mut conn, "app_rw", sql).await?.as_deref(),
+            Some(INSUFFICIENT_PRIVILEGE),
+            "en service : {sql}"
+        );
+    }
+    assert_eq!(erase(&pool, NADIA).await??, ALONE);
+    for sql in [
+        "UPDATE conversations SET bot_version = 7, bot_from = '1.4.0.b' WHERE bot_version IS NULL",
+        "UPDATE conversations SET bot_answers_lost = true WHERE bot_version IS NULL",
+    ] {
+        assert_eq!(
+            as_role(&mut conn, "app_rw", sql).await?.as_deref(),
+            Some(INSUFFICIENT_PRIVILEGE),
+            "effacée : {sql}"
+        );
+    }
+    assert_eq!(texts(&pool, BOT_STEPS).await?, ["c1 f", "c2 7 1.4.0.b t"]);
+    Ok(())
+}
+
+/// Les personnes effacées avant la migration 0209 perdent leur étape à la mise à jour ; les autres gardent la leur.
+#[tokio::test]
+async fn ac_p2_t8_bot_steps_of_past_erasures_cleared() -> TestResult {
+    let (pool, _db) = seeded_and_erased().await?;
+    sqlx::query(
+        "UPDATE conversations SET bot_version = 7, bot_from = '1.4.0.b', bot_answers_lost = true, bot_path = '{0,1}'",
+    )
+    .execute(&pool)
+    .await?;
+    let migration = include_str!("../migrations/0209_bot_step_erasure.sql");
+    let start = migration.find("UPDATE public.conversations v").ok_or("reprise")?;
+    let backfill: &'static str = migration[start..].split_inclusive(';').next().ok_or("reprise")?;
+    sqlx::raw_sql(backfill).execute(&pool).await?;
+    assert_eq!(texts(&pool, BOT_STEPS).await?, ["c1 f", "c2 7 1.4.0.b t"]);
+    let paths = "SELECT array_to_string(bot_path, '.') FROM conversations ORDER BY contact_id";
+    assert_eq!(texts(&pool, paths).await?, ["", "0.1"]);
+    Ok(())
+}
