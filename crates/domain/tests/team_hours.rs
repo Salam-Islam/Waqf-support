@@ -35,6 +35,7 @@ fn ac_p2_t32_hours_end_after_they_start_the_same_day() {
 fn ac_p2_t32_hours_read_back_or_name_the_day() -> R {
     let week = ["09:00-12:00", "", "", "", "14:30-18:00", "", "00:00-23:59"];
     assert_eq!(hours(week)?.texts(), week.map(str::to_owned));
+    assert_eq!(TeamHours::new(hours(week)?.days()).texts(), week.map(str::to_owned));
     assert_eq!(hours([""; 7])?, TeamHours::default());
     for bad in ["09:00", "09:00 18:00", "18:00-09:00", "09:00-18:00-19:00", "x-y"] {
         for rank in [0, 6] {
