@@ -45,6 +45,8 @@ struct Page<'a> {
     /// Issue du geste qui vient d'être fait : (texte, erreur).
     notice: Option<(String, bool)>,
     contact: &'a str,
+    /// Quand l'équipe répond (P2-T32c) ; `None` : elle ne le dit pas.
+    hours: Option<String>,
 }
 
 impl Page<'_> {
@@ -106,7 +108,10 @@ fn answer(state: &AppState, desk: &Desk, headers: &HeaderMap, token: &str, done:
             let tr = state.i18n.negotiate_browser(headers);
             let contact = desk.contact();
             let notice = notice.map(|(key, error)| (tr.with(key, contact.to_owned()), error));
-            let page = render(&Page { tr, number, view, notice, contact });
+            let page = {
+                let hours = state.service.hours_said(tr.lang());
+                render(&Page { tr, number, view, notice, contact, hours })
+            };
             no_store(if page.status() == StatusCode::OK { (status, page).into_response() } else { page })
         }
     }

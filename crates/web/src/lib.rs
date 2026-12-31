@@ -997,6 +997,10 @@ fn build(
             "/admin/organisation/time-zone",
             post(admin_organisation::save_zone).layer(DefaultBodyLimit::max(limits::TOOL_NAME_FORM_MAX_BYTES)),
         )
+        .route(
+            "/admin/organisation/team-hours",
+            post(admin_organisation::save_hours).layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
+        )
         .route("/admin/public", get(admin_public::page))
         .route("/admin/public/help", post(admin_public::save_help))
         .route("/admin/public/bot", post(admin_public::save_bot))

@@ -28,7 +28,7 @@ impl From<TimeZoneError> for QuietHoursError {
 }
 
 /// Une heure du jour, à la minute, `HH:MM` de 00:00 à 23:59.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ClockTime {
     hour: u16,
     minute: u16,
