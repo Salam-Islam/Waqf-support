@@ -778,6 +778,12 @@ fn ac_p2_t53_offsite_runs_apart_from_the_application() -> TestResult {
         Ok(read(name)?.split("readonly KEPT=\"").nth(1).and_then(|s| s.split('"').next()).ok_or("KEPT")?.to_owned())
     };
     assert_eq!(kept("helm/waqf/files/backup.sh")?, kept("stack/offsite.sh")?, "même règle des fichiers gardés");
+    let erased = |name: &str| {
+        read(name)?.lines().find(|l| l.starts_with("readonly ERASED=")).map(str::to_owned).ok_or("ERASED".into())
+    };
+    let erased: [Result<String, Box<dyn Error>>; 2] = ["helm/waqf/files/backup.sh", "stack/offsite.sh"].map(erased);
+    let [cluster, server] = erased;
+    assert_eq!(cluster?, server?, "même règle des personnes effacées");
     Ok(())
 }
 
@@ -820,7 +826,8 @@ fn ac_p2_t53_offsite_copy_leaves_without_the_database() -> TestResult {
     let night = Command::new("date").args(["-u", "+waqf-%Y%m%dT%H%M%SZ"]).output()?.stdout;
     let night = String::from_utf8(night)?.trim().to_owned();
     sandbox.old(&night)?;
-    fs::write(root.join("kept"), format!("file {sha}\n"))?;
+    let erased = "contact 0190a8f0-0000-7000-8000-0000000000c1";
+    fs::write(root.join("kept"), format!("file {sha}\n{erased}\n"))?;
     let blob = root.join("blobs/sha256/ba/78");
     fs::create_dir_all(&blob)?;
     fs::write(blob.join(sha), "abc")?;
@@ -874,22 +881,30 @@ fn ac_p2_t53_offsite_copy_leaves_without_the_database() -> TestResult {
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    let results = (|| -> Result<[Output; 4], Box<dyn Error>> {
+    let results = (|| -> Result<[Output; 5], Box<dyn Error>> {
         let forged = copy(&[("AGE_SHA256", &"0".repeat(64))])?;
         let greedy = copy(&[("PROBE_CODE", "204")])?;
-        Ok([forged, greedy, copy(&[])?, copy(&[])?])
+        // La base nomme une personne effacée, la liste a disparu.
+        let forgetful = copy(&[])?;
+        fs::write(root.join("blobs/erasures.list"), format!("{erased} signature\n"))?;
+        Ok([forged, greedy, forgetful, copy(&[])?, copy(&[])?])
     })();
     let stopped = Command::new("kill").arg(watch.id().to_string()).status()?.success() && watch.wait()?.success();
-    let [forged, greedy, first, second] = results?;
+    let [forged, greedy, forgetful, first, second] = results?;
     assert!(stopped, "arrêt propre pendant l'attente");
     assert!(!forged.status.success() && said(&forged).contains("n'a pas l'empreinte attendue"), "{}", said(&forged));
     assert!(!greedy.status.success() && said(&greedy).contains("trop de droits"), "{}", said(&greedy));
-    assert!(first.status.success() && said(&first).contains("1 fichier(s) en 1 paquet(s)"), "{}", said(&first));
+    assert!(
+        !forgetful.status.success() && said(&forgetful).contains("1 personne(s) effacée(s)"),
+        "{}",
+        said(&forgetful)
+    );
+    assert!(first.status.success(), "{}", said(&first));
     assert!(second.status.success() && said(&second).contains("0 fichier(s) en 0 paquet(s)"), "{}", said(&second));
     assert!(root.join(format!("far/db/{night}.dump.age")).is_file() && root.join("far/files").is_dir());
     let inventory = fs::read_dir(root.join("far/inventory"))?.next().ok_or("inventaire")??.path();
     let inventory = fs::read_to_string(inventory)?;
-    assert!(inventory.contains(&format!("dump {night}.dump\nfile {sha}\n")), "{inventory}");
+    assert!(inventory.contains(&format!("dump {night}.dump\nfile {sha}\nerased {erased} signature\n")), "{inventory}");
     let log = sandbox.log();
     assert_eq!(log.matches("--request GET").count(), 2, "clé essayée jusqu'à la réussite, puis plus");
     // Le téléchargement refusé n'est jamais gardé ; le bon sert ensuite sans réseau.

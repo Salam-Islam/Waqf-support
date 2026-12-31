@@ -553,6 +553,8 @@ const KEPT: &str = "SELECT blob_sha256 FROM attachments WHERE purged_at IS NULL
               AND NOT EXISTS (SELECT 1 FROM inbound_purges p WHERE p.inbound_id = i.id)
               AND (NOT EXISTS (SELECT 1 FROM erased_raws e WHERE e.raw_sha256 = i.raw_sha256)
                    OR EXISTS (SELECT 1 FROM messages m WHERE m.raw_blob_sha256 = i.raw_sha256 AND NOT message_of_erased(m.id)))
+     UNION SELECT raw_blob_sha256 FROM messages m WHERE raw_blob_sha256 IS NOT NULL AND NOT message_of_erased(m.id)
+              AND NOT EXISTS (SELECT 1 FROM inbound_emails i WHERE i.raw_sha256 = m.raw_blob_sha256)
      ORDER BY 1 LIMIT $1";
 
 /// Exporte tout dans `dir`, qui ne doit pas exister et dont le parent est fermé (0700). Le dossier paraît entier sous son

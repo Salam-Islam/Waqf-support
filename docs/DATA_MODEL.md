@@ -432,7 +432,8 @@ CREATE TABLE inbound_purges (
 -- Effacement d'un contact (P2-T8b). État : Existe (migration 0091).
 -- Registre des contacts effacés, identifiants seulement ; `listed_at` : copié dans la liste hors base `<blob_dir>/erasures.list`
 -- (tâche `effacement`), rejouée après toute restauration. app_rw : SELECT, INSERT, UPDATE (listed_at).
--- Rempli aussitôt, sans y être copié, pour une personne rendue anonyme par la règle des vieilles demandes (P2-T8b5).
+-- Rempli aussitôt, sans y être copié, pour une personne rendue anonyme par la règle des vieilles demandes (P2-T8b5) :
+-- `listed_at = erased_at` ne veut dire que cela, une vraie copie est toujours notée après. Remis à NULL si la liste l'a perdu (P2-T8b8).
 CREATE TABLE contact_erasures (
   contact_id  uuid PRIMARY KEY REFERENCES contacts(id),
   erased_at   timestamptz NOT NULL,

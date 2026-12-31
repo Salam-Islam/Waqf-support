@@ -37,7 +37,12 @@ readonly KEPT="SELECT blob_sha256 FROM public.attachments WHERE purged_at IS NUL
 	UNION SELECT raw_sha256 FROM public.inbound_emails i WHERE raw_sha256 IS NOT NULL
 		AND NOT EXISTS (SELECT 1 FROM public.inbound_purges p WHERE p.inbound_id = i.id)
 		AND (NOT EXISTS (SELECT 1 FROM public.erased_raws e WHERE e.raw_sha256 = i.raw_sha256)
-			OR EXISTS (SELECT 1 FROM public.messages m WHERE m.raw_blob_sha256 = i.raw_sha256 AND NOT public.message_of_erased(m.id)))"
+			OR EXISTS (SELECT 1 FROM public.messages m WHERE m.raw_blob_sha256 = i.raw_sha256 AND NOT public.message_of_erased(m.id)))
+	UNION SELECT raw_blob_sha256 FROM public.messages m WHERE raw_blob_sha256 IS NOT NULL AND NOT public.message_of_erased(m.id)
+		AND NOT EXISTS (SELECT 1 FROM public.inbound_emails i WHERE i.raw_sha256 = m.raw_blob_sha256)"
+# Personnes effacées à la demande, notées depuis plus d'une heure : `erasures.list` doit toutes les nommer. Une personne rendue anonyme
+# n'y est pas (même date dans les deux colonnes, store::anonymise).
+readonly ERASED="SELECT contact_id FROM public.contact_erasures WHERE listed_at IS DISTINCT FROM erased_at AND erased_at < now() - interval '1 hour'"
 
 die() {
 	echo "offsite.sh : $*" >&2
@@ -182,6 +187,7 @@ if [[ -n ${WAQF_KEPT_LIST:-} ]]; then
 	kept >"$tmp/kept" || die "liste des fichiers pas reçue : le conteneur backup de l'application ne répond pas (voir son journal)"
 	days=$(sed -n 's/^days //p' "$WAQF_KEPT_LIST")
 	named=$(sed -n 's/^dump //p' "$WAQF_KEPT_LIST")
+	erased() { sed -n 's/^contact //p' "$WAQF_KEPT_LIST"; }
 fi
 
 # 1. La base : la dernière sauvegarde nocturne, si elle n'est pas déjà partie.
@@ -219,6 +225,7 @@ if [[ -z ${WAQF_KEPT_LIST:-} ]]; then
 		docker exec -i "$cid" sh -c 'PGPASSWORD=$(cat /run/secrets/superuser_password) exec psql -h /run/waqf-pg -U postgres -X -q -At -v ON_ERROR_STOP=1 -d waqf'
 	}
 	kept() { sql <<<"SELECT encode(blob_sha256, 'hex') FROM ($KEPT) k" | LC_ALL=C sort -u; }
+	erased() { sql <<<"$ERASED"; }
 	days=$(sql <<<"SELECT org_backup_days FROM public.service_settings") || die "réglages illisibles"
 	kept >"$tmp/kept" || die "liste des fichiers illisible"
 fi
@@ -287,6 +294,11 @@ kept | LC_ALL=C comm -12 - "$tmp/kept" >"$tmp/now" || die "liste des fichiers il
 	in_blobs 'if [[ -f /blobs/erasures.list ]]; then sed "s/^/erased /" /blobs/erasures.list; fi' </dev/null && echo fin
 } >"$tmp/inventory" || die "inventaire en échec"
 [[ $(tail -n 1 "$tmp/inventory") == fin ]] || die "inventaire en échec"
+# Une liste perdue ou coupée se lit comme une liste vide : sans ce contrôle, la copie ferait revenir les personnes effacées.
+erased >"$tmp/erased" || die "personnes effacées illisibles dans la base"
+sed -n 's/^erased contact \([0-9a-f-]*\).*/\1/p' "$tmp/inventory" | LC_ALL=C sort -u >"$tmp/listed"
+forgotten=$(LC_ALL=C sort -u "$tmp/erased" | LC_ALL=C comm -23 - "$tmp/listed" | wc -l)
+((forgotten == 0)) || die "$forgotten personne(s) effacée(s) absente(s) de la liste des effacements : copie pas finie (l'application refait la liste, voir OPERATIONS §3)"
 seal "$tmp/object" <"$tmp/inventory" || die "chiffrement de l'inventaire en échec"
 put "$tmp/object" "inventory/$stamp.txt.age"
 

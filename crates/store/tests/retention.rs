@@ -365,6 +365,23 @@ async fn ac_p2_t8b_raw_outside_the_register_still_holds_its_content() -> TestRes
         Ok(seen)
     };
     assert_eq!(removed().await?, [false], "seul le message connaît ce brut");
+    assert!(!cleaned(&app, 0x0c).await?, "l'effacement d'une autre personne non plus");
+    // Le message d'une personne effacée ne retient rien.
+    let mut tx = pool.begin().await?;
+    sqlx::raw_sql(
+        "SET LOCAL session_replication_role = replica;
+         UPDATE contacts SET erased_at = now(), display_name = NULL, notes = NULL, mosque_ref = NULL, unverified_email = NULL
+          WHERE id IN (SELECT author_contact_id FROM messages WHERE body_text = 'karim-texte')",
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    assert!(cleaned(&app, 0x0c).await?, "message d'une personne effacée");
+    let mut tx = pool.begin().await?;
+    sqlx::raw_sql("SET LOCAL session_replication_role = replica; UPDATE contacts SET erased_at = NULL")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
     sqlx::raw_sql(
         "UPDATE inbound_emails SET raw_sha256 = decode(repeat('0c', 32), 'hex') WHERE uid = 8;
          INSERT INTO inbound_purges (inbound_id, reason) SELECT id, 'retention' FROM inbound_emails WHERE uid = 8;

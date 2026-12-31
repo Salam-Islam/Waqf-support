@@ -499,7 +499,10 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   `traitement`, donc seulement avec `blob_dir`) copie chaque contact effacé dans `<blob_dir>/erasures.list` (identifiants seuls, 0600),
   supprime les fichiers effacés qui ne servent plus, et **rejoue la liste à chaque passage** : après une restauration de la base, tout contact
   de la liste revenu non effacé est effacé de nouveau (audit `contact.erasure.replayed`). Ce fichier n'est pas dans l'export de la base :
-  **ne jamais le supprimer**, et le garder avec le dossier des bruts dans toute copie ou migration de serveur. Une ligne illisible est ignorée
+  **ne jamais le supprimer**, et le garder avec le dossier des bruts dans toute copie ou migration de serveur.
+  S'il disparaît ou perd des lignes, la tâche le voit au passage suivant : erreur « liste des effacements incomplète ou perdue », `effacement_en_panne`,
+  puis elle le refait d'après la base (P2-T8b8). Dès qu'une personne a été rendue anonyme, seuls les contacts sont refaits, pas les empreintes
+  des bruts. La copie hors du serveur, elle, échoue tant qu'une personne effacée depuis plus d'une heure manque à la liste. Une ligne illisible est ignorée
   avec une erreur au journal (« lignes illisibles ignorées ») et le passage en échec, jusqu'à ce qu'elle soit retirée ou réécrite.
   La liste tient dans 4 Mio (environ 31 000 empreintes ou 38 000 contacts) : au-delà, l'ajout est refusé (« liste des effacements
   pleine »), ce qui y est déjà se rejoue toujours, et les effacements suivants ne survivraient pas à une restauration : faire relever
@@ -518,13 +521,12 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   **Liste signée et copiée hors serveur (P2-T8b1-suite)** : chaque ligne (`contact <uuid>` ou `raw <empreinte>`) est signée par une
   sous-clé de `ip_hash_key` ; une ligne modifiée, ajoutée à la main ou d'une autre clé est ignorée (« lignes illisibles ignorées »).
   **Changer `ip_hash_key` rend toute la liste illisible** (`effacement_en_panne`) : à la rotation, application arrêtée, mettre l'ancienne
-  liste de côté (la retirer de `blob_dir`), remettre `listed_at` à NULL dans `contact_erasures` et `erased_raws` (sous `migrator`), puis
-  redémarrer : la tâche réécrit la liste, 100 contacts et 100 empreintes par minute. Avec beaucoup de personnes rendues anonymes (P2-T8b5), ne remettre à NULL que
-  les autres : la liste est bornée à 4 Mio, environ 38 000 contacts. Même geste pour `contact_erasures` si une
-  version d'avant la signature (0094) a déjà écrit des lignes. Copier `erasures.list` **hors du serveur,
+  liste de côté (la retirer de `blob_dir`), puis redémarrer : la tâche refait la liste, avec une alerte au premier passage, 100 contacts et 100 empreintes par minute. Si des personnes ont été rendues anonymes
+  (P2-T8b5 : `listed_at = erased_at` dans `contact_erasures`), les empreintes ne sont pas refaites : remettre `listed_at` à NULL dans
+  `erased_raws` (sous `migrator`), en veillant à la borne de 4 Mio. Copier `erasures.list` **hors du serveur,
   à part de `blob_dir`** (après chaque effacement, ou au moins avec chaque sauvegarde) : un serveur perdu avec son disque la perdrait.
-  **Après une restauration** : la base reprend l'état d'envoi et la file du jour de la sauvegarde, dont des réponses déjà parties depuis ; mettre `send_replies = false` avant de démarrer, trier la file, puis retirer la ligne. Avant de démarrer aussi, remettre `erasures.list` dans `blob_dir` (absente, elle passe pour vide : rien ne serait
-  rejoué, sans alerte) et vérifier que `ip_hash_key` est le même. La relève et le traitement attendent d'eux-mêmes le premier passage de la
+  **Après une restauration** : la base reprend l'état d'envoi et la file du jour de la sauvegarde, dont des réponses déjà parties depuis ; mettre `send_replies = false` avant de démarrer, trier la file, puis retirer la ligne. Avant de démarrer aussi, remettre `erasures.list` dans `blob_dir` (absente, elle est refaite d'après
+  la base restaurée, avec une alerte : les personnes effacées depuis cette sauvegarde n'y seraient pas) et vérifier que `ip_hash_key` est le même. La relève et le traitement attendent d'eux-mêmes le premier passage de la
   tâche `effacement`. **Exceptions** : une liste inutilisable (illisible, trop grande, sans clé), ou une base qui refuse 5 passages sans être coupée, ne les retient pas, sinon plus aucun email ne
   deviendrait une demande ; `/tasksz` rend alors `effacement_en_panne`. Pour ne courir aucun risque, désactiver les boîtes avant de démarrer
   (sous `migrator`, `UPDATE mailboxes SET enabled = false`, en notant lesquelles l'étaient) et les réactiver quand `/tasksz` rend `ok`.

@@ -225,7 +225,7 @@ impl ErasureList {
 /// Ce qu'un passage a fait : lignes copiées dans la liste, contacts effacés de nouveau et empreintes remises en base, fiches
 /// liées effacées à la suite, contacts refusés pour l'instant (réponse en file, email en cours, conflit de verrou) ou
 /// en échec durable, contenus vérifiés ; et ce qui demande quelqu'un : lignes de la liste ignorées, entrées refusées par
-/// une liste pleine, messages en service venus d'un brut effacé.
+/// une liste pleine, entrées perdues par la liste et à y réécrire, messages en service venus d'un brut effacé.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Pass {
     pub listed: usize,
@@ -236,13 +236,14 @@ pub struct Pass {
     pub cleaned: usize,
     pub ignored: usize,
     pub refused: usize,
+    pub relisted: usize,
     pub revived: u32,
 }
 
 impl Pass {
     /// Rien n'a échoué ni été laissé de côté (un refus passager se reprend tout seul, un revenu a sa propre alerte).
     fn sound(&self) -> bool {
-        self.failed == 0 && self.ignored == 0 && self.refused == 0
+        self.failed == 0 && self.ignored == 0 && self.refused == 0 && self.relisted == 0
     }
 
     /// Éléments traités, annoncés sur la ligne « passage ».
@@ -323,6 +324,14 @@ async fn replay(
             ListEntry::Contact(id) => ids.push(id),
             ListEntry::Raw(sha) => shas.push(sha),
         }
+    }
+    // Avant le rejeu, qui note des effacements déjà dans la liste. Réécrit au passage suivant.
+    done.relisted = erasure::relist(pool, &ids, &shas).await?;
+    if done.relisted > 0 {
+        tracing::error!(
+            missing = done.relisted,
+            "liste des effacements incomplète ou perdue : refaite d'après la base"
+        );
     }
     for contact in erasure::not_erased(pool, &ids).await? {
         let mut conn = pool.acquire().await.map_err(RepoError::from)?;

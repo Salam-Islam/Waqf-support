@@ -11,7 +11,7 @@ use domain::authz::can_erase_person;
 use domain::ports::{BlobError, BlobStore, RawSha256};
 use domain::{AgentId, ContactId, Role, Timestamp, limits};
 use jobs::erasure::{ErasureList, LIST_FILE, Pass, Verdict, pass};
-use sqlx::PgPool;
+use sqlx::{PgPool, Row as _};
 use store::blobs::FsBlobStore;
 use store::erasure::ErasureReauth;
 use store::erasure::{ListEntry, ListKey};
@@ -132,6 +132,67 @@ async fn ac_p2_t8b_erasure_list_kept_outside_database() -> TestResult {
         .fetch_one(&pool)
         .await?;
     assert_eq!(listed, 1);
+    Ok(())
+}
+
+/// La liste disparaît du disque (ou n'a plus que d'autres personnes) : le passage le dit, compte comme raté, et la refait
+/// d'après la base. Une personne rendue anonyme, jamais inscrite, n'y entre pas et ne fait pas sonner.
+#[tokio::test]
+async fn ac_p2_t8b_lost_erasure_list_is_rebuilt() -> TestResult {
+    let dir = dir("lost")?;
+    let (pool, _db, blobs) = seeded(&dir).await?;
+    erase_by_admin(&pool).await?;
+    let list = signed(&dir)?;
+    pass(&pool, &blobs, &list, now()?).await?;
+    let path = dir.join(LIST_FILE);
+    let other = ListEntry::Contact(ContactId::parse("0190a8f0-0000-7000-8000-0000000000ff")?);
+    for left in [None, Some(String::new()), Some(sealed(&[other])?)] {
+        std::fs::remove_file(&path)?;
+        if let Some(left) = &left {
+            std::fs::write(&path, left)?;
+        }
+        let verdict = Verdict::default();
+        let lost = pass(&pool, &blobs, &list, now()?).await;
+        verdict.set(&lost);
+        assert_eq!(lost?, Pass { relisted: 3, ..Pass::default() });
+        assert!(verdict.broken(), "visible dans /tasksz");
+        assert_eq!(pass(&pool, &blobs, &list, now()?).await?, Pass { listed: 3, ..Pass::default() });
+        assert_eq!(std::fs::read_to_string(&path)?, left.unwrap_or_default() + &nadia_lines()?);
+        assert_eq!(pass(&pool, &blobs, &list, now()?).await?, Pass::default());
+    }
+    // Comme `anonymise` : la date de l'effacement. Les empreintes ne se distinguent plus, la liste ne les reprend pas.
+    sqlx::query("UPDATE contact_erasures SET listed_at = erased_at").execute(&pool).await?;
+    std::fs::remove_file(&path)?;
+    assert_eq!(pass(&pool, &blobs, &list, now()?).await?, Pass::default());
+    assert!(!path.exists());
+    Ok(())
+}
+
+/// La question que la copie hors du serveur pose à la base (`ERASED` de `offsite.sh`, comparée à celle du cluster par
+/// `testkit`) : qui doit être dans la liste. L'effacement d'il y a moins d'une heure peut encore y manquer, et une personne
+/// rendue anonyme n'y est jamais.
+#[tokio::test]
+async fn ac_p2_t8b_offsite_asks_who_must_be_listed() -> TestResult {
+    let script = include_str!("../../../deploy/stack/offsite.sh");
+    let sql: &'static str =
+        script.split_once("readonly ERASED=\"").and_then(|(_, rest)| rest.split('"').next()).ok_or("ERASED")?;
+    let dir = dir("asked")?;
+    let (pool, _db, _blobs) = seeded(&dir).await?;
+    erase_by_admin(&pool).await?;
+    // Comme `psql` : la réponse en texte.
+    let asked = async || -> Result<Vec<String>, sqlx::Error> {
+        let rows = sqlx::raw_sql(sql).fetch_all(&pool).await?;
+        rows.iter().map(|row| row.try_get_unchecked("contact_id")).collect()
+    };
+    sqlx::query("UPDATE contact_erasures SET erased_at = now(), listed_at = NULL").execute(&pool).await?;
+    assert!(asked().await?.is_empty(), "effacée à l'instant");
+    let age = "UPDATE contact_erasures SET erased_at = now() - interval '61 minutes', listed_at = NULL";
+    sqlx::query(age).execute(&pool).await?;
+    assert_eq!(asked().await?, [NADIA], "jamais écrite dans la liste");
+    sqlx::query("UPDATE contact_erasures SET listed_at = now()").execute(&pool).await?;
+    assert_eq!(asked().await?.len(), 1, "écrite");
+    sqlx::query("UPDATE contact_erasures SET listed_at = erased_at").execute(&pool).await?;
+    assert!(asked().await?.is_empty(), "rendue anonyme");
     Ok(())
 }
 
