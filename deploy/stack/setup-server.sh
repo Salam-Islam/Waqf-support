@@ -193,6 +193,9 @@ else
 	echo "update.sh ou waqf-update* absents à côté du script : mises à jour non surveillées" >&2
 fi
 
+# La commande de tous les jours (P2-T54a). Un lien : chaque livraison la met à jour avec la pile.
+ln -sfn /srv/waqf/stack/waqf /usr/local/bin/waqf
+
 echo
 echo "Terminé. Vérifications :"
 sshd -T 2>/dev/null | grep -E '^(passwordauthentication|permitrootlogin|allowusers) '

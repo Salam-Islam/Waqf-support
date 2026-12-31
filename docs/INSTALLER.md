@@ -146,12 +146,25 @@ Un écran est prévu (P2-T38). En attendant, trois commandes sur le serveur.
 encore** : l'envoi s'allume ensuite, avec un essai, en suivant « Activer l'envoi des réponses » dans [`OPERATIONS.md`](OPERATIONS.md) §2.
 Ouvrez aussi la boîte une fois chez votre hébergeur, pour vérifier les noms des dossiers « Envoyés » et « Indésirables ».
 
+## Tous les jours : la commande `waqf`
+
+| Commande | Ce qu'elle fait |
+|---|---|
+| `sudo waqf status` | Dit si tout va bien : site, tâches de fond, sauvegardes, place libre, version. Chaque problème est nommé avec quoi faire. |
+| `sudo waqf update` | Passe à la dernière version. Montre d'abord ce qui change, puis attend « oui ». |
+| `sudo waqf rollback` | Revient à la version d'avant, si elle marche encore sur la base. Les demandes et les réglages restent. |
+| `sudo waqf backup` | Sauvegarde tout de suite, et copie hors du serveur si c'est réglé. |
+| `sudo waqf restore` | Remet une sauvegarde : elle est vérifiée d'abord, et la base en service est gardée tant que la restaurée n'a pas démarré. |
+| `sudo waqf resume` | Rallume l'envoi après une restauration, une fois les demandes relues. |
+| `sudo waqf logs` | Montre les derniers messages de l'application. |
+
 ## Si quelque chose bloque
 
 Relancer `install.sh` est sans danger : il reprend une installation interrompue et ne modifie jamais une application déjà en service.
 
 | Message | Quoi faire |
 |---|---|
+| application installée, mais quelque chose ne va pas | `sudo waqf status` |
 | « à corriger : … » | Rien n'a été changé. Corriger chaque point, puis relancer. |
 | « image non lisible » | Accès manquant (voir plus haut), ou version pas encore publiée : attendre une heure et relancer. Vérifier que la commande « dernière version » (plus haut) a bien été lancée. |
 | « signature absente ou invalide », « image non signée » | Ne pas contourner. Relancer plus tard ; si cela dure, prévenir le projet. |
@@ -165,7 +178,7 @@ Relancer `install.sh` est sans danger : il reprend une installation interrompue 
 - **Réglages** : nom de l'organisation, politique de confidentialité, délais et signature se règlent dans l'application, menu « Réglages ».
 - **Chiffres de l'équipe et bot public** : ils demandent en plus un réglage sur le serveur (secret `db_ro_password`, et `bot_source` pour le
   bot), voir [`OPERATIONS.md`](OPERATIONS.md) §2.
-- **Mises à jour** : `sudo bash /srv/waqf/stack/update.sh`. La commande trouve la dernière
+- **Mises à jour** : `sudo waqf update`. La commande trouve la dernière
   [version numérotée](https://github.com/salam-islam/waqf-support/releases), montre ce qui change et ce qu'il faut faire avant, puis attend
   « oui ». Elle sauvegarde d'abord ; si la nouvelle version ne démarre pas, l'ancienne est remise. `--check` montre sans rien changer. Le serveur cherche aussi
   chaque jour : « Réglages », « Mises à jour » choisit entre prévenir par email (au départ) et installer seul. La version en
