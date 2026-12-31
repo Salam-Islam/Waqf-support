@@ -7156,6 +7156,9 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
     // La page dit déjà « enregistrés » : c'est la version qui montre que ce second envoi est revenu.
     const version = tab.locator('input[name="reminders_version"]');
     const seen = Number(await version.inputValue());
+    // Rappels et pauses sont sous un repli qui dit ce qui est en place (P1-T27).
+    const unfold = (field: string) => tab.locator(`details:has(input[name="${field}"]) > summary`).click();
+    await unfold("sla_soon_hours");
     await review.fill(secs % 2 ? "90" : "");
     await soon.focus();
     await tab.keyboard.press("ControlOrMeta+a");
@@ -7171,6 +7174,7 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
     // P2-T40a : les durées de pause aussi ; vidée, une durée n'est plus proposée.
     const [last, pauses] = [tab.locator('input[name="pause_5_hours"]'), tab.locator('input[name="pauses_version"]')];
     const before = Number(await pauses.inputValue());
+    await unfold("pause_5_hours");
     await last.fill(secs % 2 ? "336" : "");
     await tab.keyboard.press("Enter");
     await expect(pauses).toHaveValue(String(before + 1));

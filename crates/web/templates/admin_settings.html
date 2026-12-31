@@ -82,9 +82,11 @@
 <section class="reglage-bloc">
 <div>
 <h2 id="rappels">{{ tr.msg("settings-reminders") }}</h2>
-<p class="hint" id="aide-rappels">{{ tr.msg("settings-reminders-help") }}</p>
 </div>
 <div>
+<details class="plus"{% if unfolded %} open{% endif %}>
+<summary>{{ folded[0] }} <svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#chevron"/></svg></summary>
+<p class="hint" id="aide-rappels">{{ tr.msg("settings-reminders-help") }}</p>
 <form class="reglages-form" hx-post="/admin/settings/reminders" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="reminders_version" value="{{ reminders_version }}">
 {%- for f in reminders %}
@@ -94,14 +96,17 @@
 {%- endfor %}
 <p><button class="button-neutral">{{ tr.msg("settings-save-reminders") }}</button></p>
 </form>
+</details>
 </div>
 </section>
 <section class="reglage-bloc">
 <div>
 <h2 id="pauses">{{ tr.msg("settings-pauses") }}</h2>
-<p class="hint" id="aide-pauses">{{ tr.msg("settings-pauses-help") }}</p>
 </div>
 <div>
+<details class="plus"{% if unfolded %} open{% endif %}>
+<summary>{{ folded[1] }} <svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#chevron"/></svg></summary>
+<p class="hint" id="aide-pauses">{{ tr.msg("settings-pauses-help") }}</p>
 <form class="reglages-form" hx-post="/admin/settings/pauses" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="pauses_version" value="{{ pauses_version }}">
 {%- for f in pauses %}
@@ -111,14 +116,17 @@
 {%- endfor %}
 <p><button class="button-neutral">{{ tr.msg("settings-save-pauses") }}</button></p>
 </form>
+</details>
 </div>
 </section>
 <section class="reglage-bloc">
 <div>
 <h2 id="signature">{{ tr.msg("settings-signature") }}</h2>
-<p class="hint" id="aide-signature">{{ tr.msg("settings-signature-help") }}</p>
 </div>
 <div>
+<details class="plus"{% if unfolded %} open{% endif %}>
+<summary>{{ folded[2] }} <svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#chevron"/></svg></summary>
+<p class="hint" id="aide-signature">{{ tr.msg("settings-signature-help") }}</p>
 <form class="reglages-form" hx-post="/admin/settings/signature" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="signature_version" value="{{ signature_version }}">
 {%- for s in signatures %}
@@ -127,6 +135,7 @@
 {%- endfor %}
 <p><button class="button-neutral">{{ tr.msg("settings-signature-save") }}</button></p>
 </form>
+</details>
 </div>
 </section>
 <section class="reglage-bloc">

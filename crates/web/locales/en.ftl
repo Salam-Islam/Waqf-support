@@ -1478,6 +1478,7 @@ routing-trial-rule = Rule that decides
 routing-trial-part = Rule that decides for its share, the rest going by chance
 routing-trial-absent = By chance, as nobody is available for the rule
 settings-reminders = Reminders and thresholds
+settings-reminders-now = “Due soon” { $v } before the deadline, and four reminders
 settings-reminders-help = These reminders remove nothing from the site or the bot: they tell the team what is due for a look. Empty review field: no reminder, ever. Keep the threshold shorter than your response targets, or every open request would be “Due soon”. Empty give-up field: the notification waits without limit, and after a long outage one email gathers those that still matter. A mention or an assignment is kept for at least 48 hours. Security alerts do not follow this setting.
 setting-sla_soon_hours = Mark a request “Due soon” before its deadline (hours)
 setting-article_review_days = Review a published article after (days)
