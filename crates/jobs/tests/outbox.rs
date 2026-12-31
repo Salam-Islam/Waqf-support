@@ -5,6 +5,8 @@
 mod capture;
 #[path = "support/inbound.rs"]
 mod inbound;
+#[path = "support/sending.rs"]
+mod sending;
 
 use std::sync::Mutex;
 
@@ -919,12 +921,12 @@ async fn ac_p1_t9_automatic_email_before_send_does_not_hold_pending() -> TestRes
 
 /// La base refuse d'écrire l'issue d'un envoi, avec le code `sqlstate` ; `essais` compte les tentatives (une séquence
 /// garde son compte malgré l'annulation de la transaction).
-async fn refuse_failures(pool: &PgPool, sqlstate: &str) -> Result<(), Error> {
+async fn refuse_outcome(pool: &PgPool, delivery: &str, sqlstate: &str) -> Result<(), Error> {
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "CREATE SEQUENCE essais; GRANT USAGE ON SEQUENCE essais TO app_rw;
          CREATE FUNCTION refus() RETURNS trigger LANGUAGE plpgsql AS $$
-         BEGIN IF NEW.delivery = 'failed' AND NEW.id = '{MESSAGE}' THEN
-             PERFORM nextval('essais'); RAISE EXCEPTION 'refus injecté' USING ERRCODE = '{sqlstate}';
+         BEGIN IF NEW.delivery = '{delivery}' AND NEW.id = '{MESSAGE}' AND nextval('essais') <= 10 THEN
+             RAISE EXCEPTION 'refus injecté' USING ERRCODE = '{sqlstate}';
          END IF; RETURN NEW; END $$;
          CREATE TRIGGER refus BEFORE UPDATE ON messages FOR EACH ROW EXECUTE FUNCTION refus()"
     )))
@@ -944,11 +946,26 @@ async fn ac_p1_t9_known_failure_write_retried_only_when_transient() -> TestResul
     for (sqlstate, tries) in [("40001", i64::from(domain::limits::SEND_RECORD_ATTEMPTS)), ("23514", 1)] {
         let (pool, _db) = testkit::db::fresh().await?;
         fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
-        refuse_failures(&pool, sqlstate).await?;
+        refuse_outcome(&pool, "failed", sqlstate).await?;
         let app = app_pool(&pool).await?;
         let fake = Fake::new(vec![Err(SendFailure::Permanent { code: Some(550) })]);
         assert!(run(&app, &fake, T0).await.is_err(), "{sqlstate}");
         assert_eq!(attempts(&pool).await?, tries, "{sqlstate}");
+    }
+    Ok(())
+}
+
+/// Même règle pour « envoyé », une fois l'email parti : un nombre borné d'essais d'écriture, et un seul email.
+#[tokio::test]
+async fn ac_p2_t19_sent_write_retried_only_when_transient() -> TestResult {
+    for (sqlstate, tries) in [("40001", i64::from(domain::limits::SEND_RECORD_ATTEMPTS)), ("23514", 1)] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+        refuse_outcome(&pool, "sent", sqlstate).await?;
+        let app = app_pool(&pool).await?;
+        let fake = Fake::new(vec![]);
+        assert!(run(&app, &fake, T0).await.is_err(), "{sqlstate}");
+        assert_eq!((attempts(&pool).await?, fake.calls().len()), (tries, 1), "{sqlstate}");
     }
     Ok(())
 }
@@ -1043,7 +1060,7 @@ async fn ac_p1_t9_lost_sends_handled_once_per_batch() -> TestResult {
     .bind(MESSAGE)
     .execute(&pool)
     .await?;
-    refuse_failures(&pool, "23514").await?;
+    refuse_outcome(&pool, "failed", "23514").await?;
     let app = app_pool(&pool).await?;
     assert_eq!(batch(&app, &Fake::new(vec![]), T0).await?, 3);
     assert_eq!(attempts(&pool).await?, 1);
@@ -1798,5 +1815,90 @@ async fn ac_p2_t38_send_login_separate() -> TestResult {
         plus_addressing: false,
     };
     assert!(jobs::outbox::smtp_settings(&implicit).implicit_tls, "465 : chiffré dès la connexion");
+    Ok(())
+}
+
+/// P2-T19e : chaque tentative écrit une ligne « envoi », faite de ces champs et d'aucun autre : ni adresse, ni sujet, ni
+/// texte, ni nom de serveur. La même ligne d'outbox garde son identifiant d'un essai à l'autre.
+#[tokio::test]
+async fn ac_p2_t19_every_reply_attempt_writes_its_line() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    let app = app_pool(&pool).await?;
+    let id: String = sqlx::query_scalar("SELECT id::text FROM outbox").fetch_one(&pool).await?;
+    let fake = Fake::new(vec![Err(SendFailure::Transient { code: Some(451) })]);
+    let (capture, _guard) = capture::Capture::install();
+    assert_eq!(run(&app, &fake, T0).await?, Outcome::Retry);
+    let refused = capture.all();
+    assert_eq!(run(&app, &fake, T0 + 86_400_000_000).await?, Outcome::Sent);
+    let sent = capture.all();
+    let failure = sending::sending_line("WARN", "reponse", &id, 1, Some("smtp_transient:451"));
+    assert_eq!(sending::sendings(&refused), [failure]);
+    assert_eq!(sending::sendings(&sent), [sending::sending_line("INFO", "reponse", &id, 2, None)]);
+    let logged = format!("{refused:?}{sent:?}").to_lowercase();
+    for private in ["nadia", "support@", "example.", "écran", "corrigé", "aïcha", "ws-"] {
+        assert!(!logged.contains(private), "{private} : {logged}");
+    }
+    Ok(())
+}
+
+/// P2-T19e : la durée est celle de l'échange avec le serveur.
+#[tokio::test]
+async fn ac_p2_t19_reply_line_times_the_exchange() -> TestResult {
+    struct Slow;
+    impl OutboundMail for Slow {
+        async fn send(&self, _: &OutgoingMail) -> Result<(), SendFailure> {
+            tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+            Err(SendFailure::Unknown)
+        }
+    }
+    let (pool, _db) = testkit::db::fresh().await?;
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    let (keys, prefix) = (keys()?, ConversationPrefix::parse("WS")?);
+    let (capture, _guard) = capture::Capture::install();
+    let now = Timestamp::from_unix_micros(T0)?;
+    let done = run_once(&pool, keys.signer(), &prefix, None::<&FsBlobStore>, |_| Ok(Slow), now).await?;
+    assert_eq!(done, Outcome::Failed);
+    let [line] = <[_; 1]>::try_from(capture.messages("envoi")).map_err(|_| "une ligne attendue")?;
+    let duration: u64 = line.get("duration_ms").ok_or("sans durée")?.parse()?;
+    assert!((60..60_000).contains(&duration), "{duration} ms");
+    assert_eq!(line.get("code").map(String::as_str), Some("\"unknown_result\""));
+    Ok(())
+}
+
+/// P2-T19e : une réponse abandonnée avant tout échange n'est pas une tentative, mais sa ligne dit laquelle.
+#[tokio::test]
+async fn ac_p2_t19_dropped_reply_names_its_row() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    fixture(&pool, &[]).await?;
+    let id: String = sqlx::query_scalar("SELECT id::text FROM outbox").fetch_one(&pool).await?;
+    let (capture, _guard) = capture::Capture::install();
+    assert_eq!(run(&pool, &Fake::new(vec![]), T0).await?, Outcome::Failed);
+    let lines = capture.all();
+    assert!(sending::sendings(&lines).is_empty());
+    let dropped = lines.iter().find(|l| l.get("message").is_some_and(|m| m == "réponse abandonnée avant l'envoi"));
+    assert_eq!(dropped.and_then(|l| l.get("outbox_id")), Some(&format!("{id:?}")));
+    Ok(())
+}
+
+/// P2-T19e : un envoi coupé par l'arrêt de son travailleur n'a pas écrit sa ligne ; le passage qui le classe le nomme, une
+/// seule fois.
+#[tokio::test]
+async fn ac_p2_t19_interrupted_send_is_named_once() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    let id: String = sqlx::query_scalar(
+        "UPDATE outbox SET attempts = 1, lease_until = 'epoch'::timestamptz + $1 * interval '1 microsecond' RETURNING id::text",
+    )
+    .bind(T0)
+    .fetch_one(&pool)
+    .await?;
+    let (capture, _guard) = capture::Capture::install();
+    for expected in [vec![format!("{id:?}")], vec![]] {
+        assert_eq!(batch(&pool, &Fake::new(vec![]), T0).await?, 0);
+        let named: Vec<_> = capture.messages("envoi interrompu : résultat inconnu");
+        let ids: Vec<_> = named.iter().filter_map(|line| line.get("outbox_id").cloned()).collect();
+        assert_eq!(ids, expected);
+    }
     Ok(())
 }

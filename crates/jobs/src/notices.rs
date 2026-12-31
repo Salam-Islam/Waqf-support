@@ -18,6 +18,7 @@ use store::notices::{self, ClaimedNotice};
 use store::send::{MailboxSmtp, Refusal};
 
 use crate::outbox::Outcome;
+use crate::send_log::{self, Kind};
 
 /// Un passage : une annonce à la fois, jusqu'à `OUTBOX_BATCH_MAX` ou jusqu'à ce qu'il n'y ait plus rien à envoyer.
 /// Rend le nombre d'annonces prises en main, quelle qu'en soit l'issue, et l'erreur qui a interrompu le passage.
@@ -109,21 +110,17 @@ where
     let mail = match prepare(&mailbox, &claimed, origin, prefix, &tool, now) {
         Ok(mail) => mail,
         Err(code) => {
-            tracing::warn!(code, "annonce abandonnée avant l'envoi");
+            tracing::warn!(code, outbox_id = claimed.outbox_id, "annonce abandonnée avant l'envoi");
             notices::finish_failed(pool, &cap, &claimed, code, None, now).await?;
             return Ok(Outcome::Failed);
         }
     };
-    let result = match open(&mailbox) {
-        Ok(sender) => sender.send(&mail).await,
-        Err(failure) => Err(failure),
-    };
+    let result = send_log::deliver(Kind::Notice, &claimed.outbox_id, claimed.attempts, open(&mailbox), &mail).await;
     let failure = match result {
         // Le vrai expéditeur ne se connecte que dans `send` : une boîte injoignable sort de là, pas de `open`.
         Err(failure) if failure.mailbox_down() => {
             // Rien n'est parti vers personne : l'annonce est rendue sans compter de tentative, et le passage s'arrête
             // (les suivantes trouveraient la même boîte injoignable). Son âge seul borne l'attente (`sweep`).
-            tracing::warn!(code = %failure.error_code(), "boîte d'envoi des annonces inutilisable");
             let refused = matches!(failure, SendFailure::Auth { .. });
             // Mot de passe refusé : le barème des réponses, compté pour toute la boîte. Sinon, une minute.
             let tries = if refused { claimed.attempts.max(refusal.map_or(1, |refusal| refusal.tries + 1)) } else { 1 };
@@ -142,12 +139,11 @@ where
                 return Ok(Outcome::Sent);
             }
             // Le bail avait expiré et le balayage a clos la ligne : elle reste « résultat inconnu ».
-            tracing::warn!("annonce envoyée après la fin de sa ligne : résultat inconnu");
+            tracing::warn!(outbox_id = %claimed.outbox_id, "annonce envoyée après la fin de sa ligne : résultat inconnu");
             return Ok(Outcome::Failed);
         }
         Err(failure) => failure,
     };
-    tracing::warn!(code = %failure.error_code(), attempts = claimed.attempts, "envoi d'une annonce échoué");
     // Refus temporaire (4xx) : l'annonce attend comme pendant une panne, le barème continue à son dernier délai (P2-T40a,
     // AC-NOTIF-7 et 8) ; seul son âge le borne.
     if matches!(failure, SendFailure::Transient { .. }) {
