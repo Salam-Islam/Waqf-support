@@ -1457,7 +1457,7 @@ Sources : `.github/workflows/ci.yml`, `deploy/version.sh`, `deploy/stack/deploy.
 
 ## 12. Écart avec la cible, et tenue à jour
 
-Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : stockage objet, alerte externe qui lit `/tasksz` (P2-T7c), ajout d'une boîte mail à l'écran (P2-T38c), résumé par l'IA (P6-T3c), réponse de l'IA au public (P7).
+Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : stockage objet, alerte externe qui lit `/tasksz` (P2-T7c), ajout d'une boîte mail à l'écran (P2-T38c), réponse de l'IA au public (P7).
 
 Présent, avec ses limites :
 

@@ -673,5 +673,8 @@ fn ac_p5_t3_exports_at_once_limit() {
 #[test]
 fn ac_p6_t3_translation_limits() {
     assert_eq!((limits::AI_TRANSLATION_GROWTH, limits::AI_TRANSLATION_SPARE_CHARS), (3, 100));
+    assert_eq!((limits::AI_RECAP_MIN_MESSAGES, limits::AI_RECAP_MESSAGES_MAX), (4, 40));
+    assert_eq!((limits::AI_RECAP_MESSAGE_MAX_CHARS, limits::AI_RECAP_MAX_BYTES), (2_000, 12_000));
+    assert_eq!((limits::AI_RECAP_OUTPUT_TOKENS, limits::AI_RECAP_MAX_CHARS), (600, 2_000));
     assert_eq!(limits::AI_TRANSLATION_SHRINK, 6);
 }

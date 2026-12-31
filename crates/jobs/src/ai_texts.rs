@@ -1,16 +1,17 @@
-//! Textes que l'IA écrit pour un agent (P6-T3), dans la tâche des brouillons et sous le même budget : une traduction se fait quand aucun
-//! brouillon n'attend. Rien ne part : la page la montre « non relue », à côté de l'original.
+//! Textes que l'IA écrit pour un agent (P6-T3), traductions et résumés, dans la tâche des brouillons et sous le même budget : un texte s'écrit quand aucun
+//! brouillon n'attend. Rien ne part : la page le montre « non relu », à côté de l'original.
 
 use ai::budget::{DailyBudget, Ledger, Usage};
 use ai::llm::{LlmClient, LlmError};
 use ai::personal::Known;
 use ai::profile::Hosting;
-use ai::translate::{self, NoTranslation};
+use ai::recap::recap;
+use ai::translate::{self, Extent, NoText};
 use domain::Timestamp;
 use domain::ai_run::Reason;
 use domain::ports::Clock;
 use store::ai_runs::Plan;
-use store::ai_texts::{self, Text};
+use store::ai_texts::{self, Text, Work};
 use store::conversation::RepoError;
 
 use crate::ai_drafts::{Drafter, Trail, Wanted, Watched};
@@ -44,11 +45,20 @@ impl<C: LlmClient + Sync> Drafter<C> {
                     let names = job.names.iter().map(|name| Known::Name(name));
                     let known: Vec<Known<'_>> = names.chain(job.addresses.iter().map(|one| Known::Exact(one))).collect();
                     let client = Watched(&self.client, &trail);
-                    translate::translate(&client, &ledger, now, profile, (job.kind, &job.text, job.lang), &known).await
+                    let (extent, text) = match &job.work {
+                        Work::Summary { turns, older } => {
+                            let exchange = (turns.as_slice(), *older, job.lang);
+                            let done = recap(&client, &ledger, now, profile, exchange, &known).await?;
+                            return Ok(Text { body: done.body, cut: done.cut, numbers_differ: done.numbers_differ });
+                        }
+                        Work::Message(text) => (Extent::Start, text),
+                        Work::Reply(text) => (Extent::Whole, text),
+                    };
+                    let done = translate::translate(&client, &ledger, now, profile, (extent, text, job.lang), &known).await?;
+                    Ok(Text { body: done.body, cut: done.cut, numbers_differ: done.numbers_differ })
                 } => done.map_err(|failed| told(&failed)),
             },
         };
-        let outcome = outcome.map(|done| Text { body: done.body, cut: done.cut, numbers_differ: done.numbers_differ });
         let mut conn = self.pool.acquire().await?;
         // Faux : la personne a été effacée entre-temps, il n'y a plus rien à noter.
         let _noted =
@@ -58,25 +68,24 @@ impl<C: LlmClient + Sync> Drafter<C> {
 }
 
 /// Dit la panne au journal ; rend ce que l'agent lira.
-fn told(failed: &NoTranslation) -> Reason {
+fn told(failed: &NoText) -> Reason {
     let reason = reason(failed);
     if reason == Reason::Unavailable {
-        tracing::error!(error = %failed, "traduction par l'IA impossible");
+        tracing::error!(error = %failed, "texte de l'IA impossible");
     } else {
-        tracing::info!(error = %failed, "aucune traduction de l'IA");
+        tracing::info!(error = %failed, "aucun texte de l'IA");
     }
     reason
 }
 
-fn reason(failed: &NoTranslation) -> Reason {
+fn reason(failed: &NoText) -> Reason {
     match failed {
-        NoTranslation::Context(_) | NoTranslation::TooLong | NoTranslation::Model(LlmError::RequestTooLarge) => {
-            Reason::Unreadable
+        NoText::Context(_) | NoText::TooLong | NoText::Model(LlmError::RequestTooLarge) => Reason::Unreadable,
+        NoText::Model(LlmError::BudgetExhausted) => Reason::Budget,
+        NoText::Refused(_) | NoText::Model(LlmError::ReplyTooLarge | LlmError::Malformed | LlmError::Truncated) => {
+            Reason::Refused
         }
-        NoTranslation::Model(LlmError::BudgetExhausted) => Reason::Budget,
-        NoTranslation::Refused(_)
-        | NoTranslation::Model(LlmError::ReplyTooLarge | LlmError::Malformed | LlmError::Truncated) => Reason::Refused,
-        NoTranslation::Model(_) => Reason::Unavailable,
+        NoText::Model(_) => Reason::Unavailable,
     }
 }
 
@@ -92,7 +101,7 @@ mod tests {
         for (failed, expected) in [
             (ContextError::EmptyQuestion.into(), Reason::Unreadable),
             (LlmError::RequestTooLarge.into(), Reason::Unreadable),
-            (NoTranslation::TooLong, Reason::Unreadable),
+            (NoText::TooLong, Reason::Unreadable),
             (LlmError::BudgetExhausted.into(), Reason::Budget),
             (Unfaithful::Tag.into(), Reason::Refused),
             (LlmError::Truncated.into(), Reason::Refused),
@@ -101,7 +110,7 @@ mod tests {
             (LlmError::Timeout.into(), Reason::Unavailable),
             (LlmError::MessageNotAllowed.into(), Reason::Unavailable),
         ] {
-            let failed: NoTranslation = failed;
+            let failed: NoText = failed;
             assert_eq!(reason(&failed), expected, "{failed}");
         }
     }
