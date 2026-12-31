@@ -10,7 +10,7 @@ use domain::{AckId, EmailAddress, Timestamp};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use store::conversation::RepoError;
-use store::ingest::{Ingested, Pending, Received, ReceptionCaps, commit_inbound, pending};
+use store::ingest::{Ingested, Pending, Received, ReceptionCaps, commit_inbound, pending, recent_from_sender};
 use testkit::reception_capability;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -187,5 +187,24 @@ async fn ac_p1_t16_ack_bounce_leaves_the_request_in_place() -> TestResult {
     let attach = ThreadDecision::Attach { conversation, via: ThreadVia::Token, sender: SenderCheck::Contact };
     ingest(&app, follow_up, &email("trois@example.net", FROM), Category::Human, attach).await?;
     assert_eq!(count(&pool, moved).await?, 1);
+    Ok(())
+}
+
+/// Le débit d'un expéditeur se compte sur l'heure écoulée : ni ses emails plus anciens (un habitué passerait pour une
+/// boucle), ni ceux d'après.
+#[tokio::test]
+async fn ac_p1_t5_loop_rate_counts_only_the_last_hour() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let emails = stored(&pool, 1).await?;
+    let first = emails.first().ok_or("un email attendu")?;
+    let app = app_pool(&pool).await?;
+    ingest(&app, first, &email("un@example.net", FROM), Category::Human, ThreadDecision::New).await?;
+    let received = count(&pool, "SELECT (extract(epoch FROM received_at) * 1000000)::bigint FROM email_meta").await?;
+    let hour = 3_600_000_000;
+    for (after, expected) in [(-1, 0), (0, 1), (hour - 1, 1), (hour, 0)] {
+        let now = Timestamp::from_unix_micros(received + after)?;
+        let recent = recent_from_sender(&mut *app.acquire().await?, FROM, false, now).await?;
+        assert_eq!(recent, expected, "{after} µs après");
+    }
     Ok(())
 }
