@@ -1,5 +1,6 @@
 //! P6-T12a : le modèle de chaque fonction de l'IA.
 
+use domain::ai_service::Missing;
 use domain::ai_use::{AiUse, AiUses, UseModel, UsesError};
 use domain::service_settings::{AiDrafts, SettingError};
 
@@ -18,7 +19,9 @@ fn ac_p6_t12_every_combination_read_back() -> Result<(), UsesError> {
                     .with(AiUse::Drafts, drafts)
                     .with(AiUse::Translate, translate)
                     .with(AiUse::Summary, summary);
-                assert_eq!(AiUse::ALL.map(|of| uses.get(of)), [drafts, translate, summary]);
+                // Traduire et résumer lisent le message : jamais dehors (ADR 0026).
+                let ours = |model| if model == UseModel::Service { UseModel::Server } else { model };
+                assert_eq!(AiUse::ALL.map(|of| uses.get(of)), [drafts, ours(translate), ours(summary)]);
                 assert_eq!(AiUses::parse(&uses.lines())?, uses);
             }
         }
@@ -33,6 +36,8 @@ fn ac_p6_t12_unknown_choice_is_off_unknown_use_skipped() -> Result<(), UsesError
     let uses = read(&["later:off", "drafts:off"])?;
     assert_eq!(uses, AiUses::default().with(AiUse::Drafts, UseModel::Off));
     assert_eq!(read(&["later:off", "drafts:cloud"])?, uses);
+    let outside = read(&["translate:service", "summary:service", "drafts:service"])?;
+    assert_eq!(AiUse::ALL.map(|of| outside.get(of)), [UseModel::Service, UseModel::Off, UseModel::Off]);
     for line in ["drafts", ""] {
         assert_eq!(read(&[line]), Err(UsesError), "{line}");
     }
@@ -49,4 +54,22 @@ fn ac_p6_t12_use_runs_only_with_the_ai_on() -> Result<(), SettingError> {
         assert_eq!(set.uses(), uses);
     }
     Ok(())
+}
+
+#[test]
+fn ac_p6_t12_choices_have_their_own_numbers() {
+    assert_eq!(UseModel::ALL.map(UseModel::number), [0, 1, 2]);
+    assert!(UseModel::ALL.into_iter().all(|model| UseModel::from_number(model.number()) == Some(model)));
+    assert_eq!(UseModel::from_number(3), None);
+}
+
+/// ADR 0031 §4 : chaque condition qui manque est dite, dans l'ordre où une personne les remplit.
+#[test]
+fn ac_p6_t12_every_missing_condition_is_named() {
+    let all = [Missing::Service, Missing::Relay, Missing::Test, Missing::Contract, Missing::Register, Missing::Topics];
+    assert_eq!(Missing::among(|_| true), []);
+    assert_eq!(Missing::among(|_| false), all);
+    for one in all {
+        assert_eq!(Missing::among(|condition| condition != one), [one]);
+    }
 }

@@ -1250,6 +1250,15 @@ fn drafter(config: &Config, pool: &sqlx::PgPool) -> Result<Option<Arc<Drafter>>>
         OpenAiCompatible::new(&profile, endpoint, model, None, Reach::Direct, Dialect::LLAMA_CPP).context("[ai]")?;
     let nonce = || ai::context::Nonce::draw(&mut web::secret_rng());
     let allowed = allowed_links(config)?;
+    // Sans relais, aucun service extérieur n'est joignable, quoi que dise l'écran (ADR 0031 §3).
+    let outlet = |relay: ai::openai::Relay| -> Result<_> {
+        let key = Arc::new(store::ai_service::ServiceKey::derive_from_hex(&secret("ip_hash_key")?)?);
+        let connect: jobs::ai_drafts::Connect<OpenAiCompatible> = Box::new(move |open, profile| {
+            ai::trial::connect(relay.clone(), &open.address, &open.model, &open.key, profile)
+        });
+        Ok(jobs::ai_drafts::Outlet { key, connect })
+    };
+    let service = ai_relay(config)?.map(outlet).transpose()?;
     Ok(Some(Arc::new(Drafter {
         pool: pool.clone(),
         profile,
@@ -1258,12 +1267,18 @@ fn drafter(config: &Config, pool: &sqlx::PgPool) -> Result<Option<Arc<Drafter>>>
         allowed,
         nonce,
         recheck: limits::AI_DRAFT_POLL_INTERVAL,
+        service,
     })))
+}
+
+/// Le passage vers les services extérieurs, s'il est installé.
+fn ai_relay(config: &Config) -> Result<Option<ai::openai::Relay>> {
+    config.ai_relay.as_deref().map(ai::openai::Relay::parse).transpose().context("ai_relay")
 }
 
 /// Enregistrer et essayer un service d'IA extérieur à l'écran ; l'essai passe par le relais, ou n'existe pas.
 fn ai_service(config: &Config) -> Result<web::AiService> {
-    let relay = config.ai_relay.as_deref().map(ai::openai::Relay::parse).transpose().context("ai_relay")?;
+    let relay = ai_relay(config)?;
     let key = store::ai_service::ServiceKey::derive_from_hex(&secret("ip_hash_key")?)?;
     let trial = relay.map(|relay| -> web::TryService {
         Arc::new(move |it: store::ai_service::Trial| {

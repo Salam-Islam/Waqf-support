@@ -10,7 +10,6 @@ use domain::limits;
 use domain::organisation::Typed;
 use store::service_settings::{self, Privacy};
 
-use crate::admin_ai::place_of;
 use crate::contact_form::Peer;
 use crate::help_media::noindex;
 use crate::help_public::refused;
@@ -31,7 +30,7 @@ struct Page<'a> {
     org: Typed,
     updated: String,
     /// Une IA peut lire les messages : la page le dit, et où elle est.
-    ai: Option<&'a AiPlace>,
+    ai: Option<AiPlace>,
     /// Ce qui est gardé, et combien de temps.
     kept: Vec<(&'static str, String)>,
 }
@@ -56,10 +55,16 @@ async fn read<'a>(
     lang: &'static str,
 ) -> Result<Page<'a>, StatusCode> {
     state.help.pages.hit(state, headers, peer)?;
-    let live = state.service.clone();
-    let read =
-        state.help.read(&state.pool, move |conn| Box::pin(async move { service_settings::privacy(conn, &live).await }));
-    let Privacy { organisation: stored, settings, ai_on, ai_kept } = read.await?;
+    let (live, model) = (state.service.clone(), state.ai.clone());
+    let read = state.help.read(&state.pool, move |conn| {
+        Box::pin(async move {
+            Ok::<_, store::conversation::RepoError>((
+                service_settings::privacy(conn, &live).await?,
+                AiPlace::now(model.as_ref(), conn).await?,
+            ))
+        })
+    });
+    let (Privacy { organisation: stored, settings, ai_on, ai_kept }, place) = read.await?;
     let org = stored.organisation.ok_or(StatusCode::NOT_FOUND)?;
     let tr = state.i18n.of_address(lang);
     let [_, raw, sent, received, list_email, list_settled, _, feedback, _, anonymised] = settings.lasting().values();
@@ -86,14 +91,5 @@ async fn read<'a>(
         kept.push(("privacy-keep-ai", tr.with("privacy-kept-most", days(limits::DRAFT_KEEP))));
     }
     let updated = tr.day(&stored.updated.unwrap_or_default());
-    Ok(Page {
-        lang,
-        dir: tr.dir(),
-        noindex: true,
-        org: org.typed(),
-        updated,
-        kept,
-        ai: ai_on.then(|| place_of(state)),
-        tr,
-    })
+    Ok(Page { lang, dir: tr.dir(), noindex: true, org: org.typed(), updated, kept, ai: ai_on.then_some(place), tr })
 }

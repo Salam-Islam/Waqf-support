@@ -14,12 +14,13 @@ use domain::richtext::{Block, Inline, authored_blocks};
 use domain::{Locale, limits};
 use store::ai_sandbox::{self, Latest, State as Step, Tried};
 use store::bot::BotStoreError;
+use store::conversation::RepoError;
 
 use crate::admin_settings::{field, internal};
 use crate::ai_draft::{page as card_page, why};
 use crate::inbox::Nav;
 use crate::session::{Reread, Signed};
-use crate::{AppState, assets, i18n, render, with_nav};
+use crate::{AiPlace, AppState, assets, i18n, render, with_nav};
 
 /// Une fiche lue : son titre, sa page si la personne peut l'ouvrir, et si la réponse la cite.
 struct Card {
@@ -39,6 +40,8 @@ struct Done {
     blocks: Vec<Block>,
     /// Ce qui a été vérifié, en clé de traduction ; absente quand il n'y avait rien à vérifier.
     checks: Option<String>,
+    /// Le texte exact parti vers le service extérieur.
+    sent: Option<String>,
     raw: Option<String>,
     masked: Option<String>,
     cut: bool,
@@ -61,6 +64,7 @@ struct Page<'a> {
     /// Code, nom, sens d'écriture, choisie.
     languages: Vec<(&'static str, &'static str, &'static str, bool)>,
     last: Option<Shown>,
+    place: AiPlace,
     /// L'essai vient d'être demandé : le clavier va à son état, le formulaire a disparu.
     asked: bool,
 }
@@ -68,6 +72,12 @@ struct Page<'a> {
 impl Page<'_> {
     fn waiting(&self) -> bool {
         self.last.as_ref().is_some_and(|last| last.done.is_none())
+    }
+
+    /// Un service est choisi, et le modèle du serveur a écrit cette réponse : aucune fiche ne décrivait la question.
+    fn stayed(&self) -> bool {
+        let done = self.last.as_ref().and_then(|last| last.done.as_ref());
+        matches!(self.place, AiPlace::Outside(_)) && done.is_some_and(|done| !done.blocks.is_empty())
     }
 
     /// Rien à attendre sans modèle ; et relire effacerait une saisie refusée.
@@ -88,7 +98,7 @@ fn shown(latest: Latest, editor: bool) -> Shown {
         Step::Running => return Shown { question, said: "ai-sandbox-running", done: None },
         Step::Done(tried) => tried,
     };
-    let Tried { outcome, failed_check, masked, question_cut, raw, cards } = tried;
+    let Tried { outcome, failed_check, masked, question_cut, sent, raw, cards } = tried;
     let (said, blocks, passed) = match &outcome {
         Ok((Proposal::Answer, body)) => ("ai-draft-ready", authored_blocks(body), true),
         Ok((Proposal::Question, body)) => ("ai-draft-question", authored_blocks(body), true),
@@ -104,6 +114,7 @@ fn shown(latest: Latest, editor: bool) -> Shown {
     let done = Done {
         blocks,
         checks: checks.or_else(|| passed.then(|| "ai-check-passed".to_owned())),
+        sent: sent.as_deref().map(plain),
         raw: raw.as_deref().map(plain),
         masked: masked.as_deref().filter(|_| used.calls > 0).map(plain),
         cut: question_cut,
@@ -122,8 +133,14 @@ async fn show(
     refused: Option<(StatusCode, &'static str, String, String)>,
 ) -> Response {
     let Ok(cap) = can_change_settings(principal) else { return StatusCode::NOT_FOUND.into_response() };
-    let read = async { ai_sandbox::latest(&mut *state.pool.acquire().await?, &cap).await };
-    let latest = match read.await {
+    let read = async {
+        let mut conn = state.pool.acquire().await?;
+        Ok::<_, RepoError>((
+            ai_sandbox::latest(&mut conn, &cap).await?,
+            AiPlace::now(state.ai.as_ref(), &mut conn).await?,
+        ))
+    };
+    let (latest, place) = match read.await {
         Ok(latest) => latest,
         Err(error) => return internal(&error),
     };
@@ -139,7 +156,7 @@ async fn show(
     let last = latest.map(|latest| shown(latest, can_edit_help_center(principal).is_ok()));
     let model = state.ai.is_some();
     let mut res = with_nav(state, headers, principal, "/admin/ai", |tr, csrf_token, nav| {
-        render(&Page { tr, nav, csrf_token, model, error, typed, languages, last, asked })
+        render(&Page { tr, nav, csrf_token, model, error, typed, languages, last, place, asked })
     })
     .await;
     if res.status().is_success() {

@@ -7,6 +7,7 @@ use std::fmt;
 use aws_lc_rs::aead::{AES_256_GCM, Aad, Nonce, RandomizedNonceKey};
 use aws_lc_rs::hkdf::{HKDF_SHA256, Salt};
 use domain::ai_service::{ApiKey, ModelName, ServiceAddress};
+use domain::ai_use::{AiUse, AiUses, UseModel};
 use domain::audit::{AuditActor, AuditCode, AuditValue};
 use domain::authz::CanChangeSensitiveSettings;
 use domain::{AgentId, Timestamp, limits};
@@ -16,6 +17,7 @@ use crate::bot::BotStoreError;
 use crate::bot_key;
 use crate::bot_live::{alert, record};
 use crate::bot_rules::{RulesError, owner_confirmed};
+use crate::conversation::RepoError;
 use crate::service_settings::{Saved, SettingsReauth};
 
 /// Contexte de la dérivation : une autre utilisation du même secret ne donne jamais cette sous-clé.
@@ -218,6 +220,7 @@ pub async fn save(
     }
     if same.is_none() {
         sqlx::query("DELETE FROM ai_service").execute(&mut *tx).await?;
+        back_to_server(&mut tx, cap.agent(), now).await?;
     }
     if let Some(key) = key {
         let id: String = sqlx::query_scalar("SELECT coalesce((SELECT id FROM ai_service), gen_random_uuid())::text")
@@ -274,6 +277,7 @@ pub async fn forget(
         return Ok(Saved::Unchanged);
     }
     sqlx::query("DELETE FROM ai_service").execute(&mut *tx).await?;
+    back_to_server(&mut tx, cap.agent(), now).await?;
     trace(&mut tx, cap.agent(), [state(true), state(false)], &[]).await?;
     tx.commit().await?;
     Ok(Saved::Changed)
@@ -313,6 +317,82 @@ async fn trace(
     }
     let event = record(tx, AuditActor::Agent(agent), "settings.changed", details).await?;
     Ok(alert(tx, "ai_service_changed", event).await?)
+}
+
+/// Le service retiré ou remplacé, ce qui s'en servait revient au modèle du serveur : un accord donné pour l'un ne vaut pas pour
+/// l'autre (ADR 0031 §4). La politique de confidentialité change de lieu, donc de date.
+async fn back_to_server(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    agent: AgentId,
+    now: Timestamp,
+) -> Result<(), RulesError> {
+    let lines: Vec<String> = sqlx::query_scalar("SELECT ai_uses FROM service_settings").fetch_one(&mut **tx).await?;
+    let uses = AiUses::parse(&lines).map_err(|_| BotStoreError::Corrupt)?;
+    if uses.get(AiUse::Drafts) != UseModel::Service {
+        // Une confirmation ouverte avant nommait l'ancien service : elle ne vaut plus.
+        sqlx::query("UPDATE service_settings SET ai_version = ai_version + 1").execute(&mut **tx).await?;
+        return Ok(());
+    }
+    sqlx::query(
+        "UPDATE service_settings SET ai_version = ai_version + 1, ai_uses = $1,
+           privacy_updated_at = CASE WHEN ai_on THEN to_timestamp($2::bigint / 1000000.0) ELSE privacy_updated_at END",
+    )
+    .bind(uses.with(AiUse::Drafts, UseModel::Server).lines())
+    .bind(now.as_unix_micros())
+    .execute(&mut **tx)
+    .await?;
+    let states =
+        [("setting", AiUse::Drafts.setting()), ("from", UseModel::Service.code()), ("to", UseModel::Server.code())];
+    let mut details = Vec::new();
+    for (key, value) in states {
+        details.push((key, AuditValue::Code(AuditCode::from_static(value)?)));
+    }
+    record(tx, AuditActor::Agent(agent), "settings.changed", details).await?;
+    Ok(())
+}
+
+/// Le service prêt à servir, clé ouverte. Pas de `Debug` : la clé y est.
+pub struct Open {
+    pub address: ServiceAddress,
+    pub model: ModelName,
+    pub key: ApiKey,
+    revision: String,
+}
+
+/// Le service, s'il est choisi pour écrire les réponses, essayé et déclaré (ADR 0031 §4) **maintenant** ; sinon `None`, et rien ne doit
+/// partir.
+pub async fn open(conn: &mut PgConnection, sealing: &ServiceKey) -> Result<Option<Open>, BotStoreError> {
+    type Row = (String, String, String, Vec<u8>, Vec<u8>, String);
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT s.id::text, s.address, s.model, s.key_nonce, s.key_sealed, s.revision::text
+         FROM ai_service s, service_settings r
+         WHERE 'drafts:service' = ANY (r.ai_uses)
+           AND s.tested_at IS NOT NULL AND s.contract_at IS NOT NULL AND s.register_at IS NOT NULL",
+    )
+    .fetch_optional(conn)
+    .await?;
+    let Some((id, address, model, nonce, bytes, revision)) = row else { return Ok(None) };
+    let address = ServiceAddress::parse(&address).map_err(|_| BotStoreError::Corrupt)?;
+    let model = ModelName::parse(&model).map_err(|_| BotStoreError::Corrupt)?;
+    let key = sealing.open(&id, &address, &mut Sealed { nonce, bytes });
+    Ok(key.map(|key| Open { address, model, key, revision }))
+}
+
+/// Le service choisi pour écrire les réponses, que ses conditions soient réunies ou non : ce que l'écran et la politique nomment.
+pub async fn writer(conn: &mut PgConnection) -> Result<Option<ServiceAddress>, RepoError> {
+    let query = "SELECT s.address FROM ai_service s, service_settings r WHERE 'drafts:service' = ANY (r.ai_uses)";
+    let address: Option<String> = sqlx::query_scalar(query).fetch_optional(conn).await?;
+    address.map(|address| ServiceAddress::parse(&address).map_err(|_| RepoError::Corrupt)).transpose()
+}
+
+/// Rien n'a changé depuis [`open`] : même service, mêmes réglages, toujours choisi. À vérifier juste avant **chaque** envoi.
+pub async fn still(conn: &mut PgConnection, open: &Open) -> Result<bool, BotStoreError> {
+    let query = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM ai_service s, service_settings r
+           WHERE s.revision::text = $1 AND 'drafts:service' = ANY (r.ai_uses)
+             AND s.tested_at IS NOT NULL AND s.contract_at IS NOT NULL AND s.register_at IS NOT NULL)",
+    );
+    Ok(query.bind(&open.revision).fetch_one(conn).await?)
 }
 
 /// De quoi essayer le service enregistré.

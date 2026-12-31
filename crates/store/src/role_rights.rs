@@ -211,7 +211,7 @@ async fn journal(
         event = Some(record(tx, actor, "settings.changed", details).await?);
     }
     match event {
-        Some(event) => alert(tx, "role_rights_changed", event).await,
+        Some(event) => Ok(alert(tx, "role_rights_changed", event).await?),
         None => Ok(()),
     }
 }

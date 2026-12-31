@@ -369,7 +369,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
             "app_rw",
             "ai_sandbox",
             "UPDATE",
-            "started_at finished_at calls input_used output_used model rules_version proposal reason failed_check masked question_cut body raw cards"
+            "started_at finished_at calls input_used output_used model rules_version proposal reason failed_check masked question_cut body raw cards sent"
                 .to_string(),
         ),
         ("app_rw", "bot_presence", "UPDATE", "flow block kind expires_at".to_string()),

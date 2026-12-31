@@ -269,6 +269,22 @@ pub async fn wanted(conn: &mut PgConnection, id: AiRunId) -> Result<bool, RepoEr
     Ok(wanted)
 }
 
+/// Le passage devait finir chez un service extérieur, et rien n'est parti : sa trace ne nomme plus que le modèle du serveur.
+pub async fn stayed_here(
+    conn: &mut PgConnection,
+    id: AiRunId,
+    model: &str,
+    rules_version: u32,
+) -> Result<(), RepoError> {
+    sqlx::query("UPDATE ai_runs SET model = $2, rules_version = $3 WHERE id = $1::uuid AND finished_at IS NULL")
+        .bind(id.as_uuid().to_string())
+        .bind(model)
+        .bind(i64::from(rules_version))
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 /// Un agent attend-il un brouillon, ou un autre texte (P6-T3), que personne ne prépare encore ?
 pub async fn waiting(conn: &mut PgConnection) -> Result<bool, RepoError> {
     let waiting = sqlx::query_scalar(

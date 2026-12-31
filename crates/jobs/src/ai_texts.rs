@@ -47,7 +47,7 @@ impl<C: LlmClient + Sync> Drafter<C> {
             Some(reason) => Err(reason),
             None => tokio::select! {
                 biased;
-                () = self.withdrawn(Wanted::Text(job.id)) => Err(Reason::Unavailable),
+                () = self.withdrawn(Wanted::Text(job.id), None) => Err(Reason::Unavailable),
                 done = async {
                     let names = job.names.iter().map(|name| Known::Name(name));
                     let known: Vec<Known<'_>> = names.chain(job.addresses.iter().map(|one| Known::Exact(one))).collect();

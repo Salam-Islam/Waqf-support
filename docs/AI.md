@@ -36,19 +36,35 @@ refus d'un message vers un tiers. Écarts, à traiter en P6-T11 (rien n'est cass
 
 | Écart | Où |
 |---|---|
-| Seul le profil local se branche : un service extérieur s'enregistre et se teste à l'écran (P6-T11e), aucune fonction ne s'en sert. La tâche des brouillons suit déjà le profil qu'on lui donne (P6-T11a) et n'appelle jamais un profil externe | `[ai]` et `drafter` (`crates/app/src/main.rs`) ; suite : ADR 0031 |
+| Un seul service extérieur à la fois (P6-T11e), et seulement pour écrire les réponses proposées (P6-T12b). Deux services pour deux fonctions : P6-T12c | `store::ai_service` |
 | La pile ne laisse sortir l'application que vers le courrier. Une API se joint par le relais, option éteinte d'office (P6-T11c2 et c3) ; un serveur dédié, pas encore | `deploy/stack/compose.relay.yaml`, `waqf-egress.sh`, chart `aiRelay` ; OPERATIONS §2 |
 | Serveur dédié : accepté par le code s'il a un nom sans point qui donne une adresse privée ; jamais essayé, pas documenté. Il faudra ouvrir le filtre vers lui, et décider des adresses 100.64.0.0/10 (Tailscale), refusées (P6-T11f) | `ai::openai`, `targets` |
 | Le détecteur (`Detector`) n'a pas d'adaptateur réseau | `ai::detector`, mis de côté (ADR 0026) |
 | La voix n'a ni port ni adaptateur | rien n'existe ; à faire selon l'ADR 0021 |
 
-**Choix par fonction** (`domain::ai_use`, P6-T12a) : proposer une réponse, traduire et résumer ont chacun leur réglage, « le modèle du serveur » (départ) ou « aucun ».
+**Choix par fonction** (`domain::ai_use`, P6-T12a) : proposer une réponse, traduire et résumer ont chacun leur réglage, « le modèle du serveur » (départ) ou « aucun » ;
+écrire les réponses a un choix de plus, le service extérieur (« Réponse écrite par un service extérieur », ci-dessous).
 Une fonction éteinte ne prend plus rien, arrête l'appel en cours et retire ses boutons ; un choix enregistré que le code ne connaît pas éteint la fonction. Traduire et
 résumer lisent le message : ils n'auront jamais de choix extérieur (ADR 0026). Le bot et la voix n'appellent aucun modèle : la page le dit, sans choix à faire.
 Une fonction de plus : une valeur de `AiUse`, sans migration ; `AiDrafts::runs` dit si elle a le droit d'appeler.
 
 **Lieu dit aux personnes** (`web::AiPlace`, P6-T11d) : l'aide du bouton, la page de l'IA et la politique de confidentialité disent « nos serveurs », ou nomment le service
 extérieur des réponses proposées et ce qu'il reçoit (la fiche à choix fermés, jamais le message). Traduire et résumer se disent toujours chez nous (ADR 0026).
+
+**Réponse écrite par un service extérieur** (`ai::outside`, P6-T12b, ADR 0026 et 0031 §4). Existe, éteint au départ : il faut le relais, un service enregistré et ce choix.
+1. Chez nous : garde des sujets réservés, masquage, choix des fiches dans le sommaire, puis, à la suite de la même conversation, la fiche à choix fermés
+   (sujets et produits du catalogue, langue de la réponse).
+2. Dehors : nos consignes, les trois réponses types, articles ou bulletins publics choisis au plus, et la fiche. Rien d'autre : `ChatRequest::from_form` n'accepte que des
+   consignes d'un type fermé (`context::Instructions`), faites de phrases du code et de fiches publiques.
+3. Chez nous : les mêmes vérifications V1 à V13. Aucun repère de masquage n'est parti : une réponse qui en porte un est refusée.
+- **Conditions** (`domain::ai_service::Missing`) : relais, essai réussi avec ces réglages exacts, contrat, registre, un thème au catalogue. L'écran dit celles qui manquent et le
+  serveur refuse le choix. La tâche les relit avant chaque passage (`store::ai_service::open`), juste avant **chaque** envoi (`still`, avec la demande et l'IA allumée) et toutes les quelques secondes pendant l'appel.
+- **Jamais de repli silencieux** : une condition perdue donne « l'IA ne répond pas ». Seule exception, sans envoi : aucune fiche possible (sujet hors du catalogue, langue autre que
+  fr, ar, en), et le modèle du serveur écrit ; le bac à sable le dit, et la trace du passage (`ai_runs.model`) ne nomme alors que ce modèle : elle nomme le service dès qu'un texte est parti, ou si un arrêt brutal empêche de le savoir.
+- Choisir le service prévient les responsables par email. Changer d'adresse ou oublier le service rend l'écriture au modèle du serveur, avec une ligne au journal.
+- Le bac à sable suit le même choix et montre le dernier texte parti (`ai_sandbox.sent`), même si l'essai est interrompu ; avant l'essai, la page dit ce que le service recevra. Budget : trois ou quatre appels, dans la même limite du jour ; moins de trois par jour est refusé.
+- Limites : la formule d'appel au nom de la personne (ADR 0026 §4) n'est pas ajoutée, l'agent l'écrit ; le bac à sable envoie vraiment la fiche, il n'y a pas d'aperçu sans envoi ; la réponse est plus générale, car le service ne connaît que le sujet et le produit ; les étapes déjà essayées et la version ne sont pas encore dans la fiche ; jamais essayé
+  avec une vraie clé.
 
 **Différences entre serveurs** (`ai::openai::Dialect`, P6-T11b) : le réglage du raisonnement (`Thinking`) et le champ de la limite de sortie
 (`OutputLimit` : `max_tokens`, ou `max_completion_tokens` qu'exigent les modèles à raisonnement d'OpenAI) ; un seul des deux champs part.
@@ -338,12 +354,11 @@ que sur un clic, comme une proposition (« Écarter » rend le sien) et tant que
   - **Preuve** : le texte relu porte un jeton (`Passed`) que ce module seul fabrique ; la requête le reprend. **Il ne suffit plus** à partir vers un
     profil externe (ADR 0026).
   - Limites : la preuve dit que le détecteur n'a plus rien trouvé, pas qu'il ne reste rien ; elle ne couvre pas les consignes, qui sont nos textes.
-- **Fiche vers un profil externe (ADR 0026, P6-T9c1). Existe, pas encore branchée** (`ai::form`). Le modèle local rend un JSON strict : `topic`,
+- **Fiche vers un profil externe (ADR 0026, P6-T9c1). Existe** (`ai::form`), branchée par P6-T12b (§1 bis). Le modèle local rend un JSON strict : `topic`,
   `product`, `language` (`fr`, `ar`, `en`), `version` (parmi celles publiées par l'équipe) et `tried`. Chaque valeur est recopiée de **nos** listes
   (100 codes par liste au plus, 40 octets chacun) ; une valeur hors liste, un champ en trop ou le sujet `other`, et rien ne part. `Form::text` est
   le texte exact envoyé. `ChatRequest::from_form` est la seule requête qu'un profil externe accepte ; un message, même masqué et relu, est refusé
   (`LlmError::MessageNotAllowed`), à la requête et dans l'adaptateur, et ses consignes sont d'un type fermé. Limite : un profil local dont l'adresse est un relais vers une API externe ne se détecte pas : interdit en déploiement.
-- **Prévu (P6-T9c2)** : choix des données par profil et écran du propriétaire.
 - Contexte minimal : dernier message + résumé (A2) plutôt que tout l'historique.
 - Fournisseur : par défaut **le modèle local** (rien ne sort du serveur, ADR 0018). Une API (Bedrock EU, Anthropic avec DPA, Mistral…)
   reste possible par configuration ; avant de l'activer en production, l'inscrire au registre des traitements et compléter l'AIPD.
