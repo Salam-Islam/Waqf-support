@@ -208,3 +208,62 @@ async function settings(page: Page, context: BrowserContext, info: TestInfo, lan
 
 test("ac_p6_t5_settings_fr_e2e", ({ page, context }, info) => settings(page, context, info, "fr"));
 test("ac_p6_t5_settings_ar_e2e", ({ page, context }, info) => settings(page, context, info, "ar"));
+
+// P6-T7 : le bac à sable. La vraie tâche de fond répond (aucun modèle n'écoute), la page l'attend seule ; puis un essai réussi, écrit comme elle.
+async function sandbox(page: Page, context: BrowserContext, info: TestInfo, lang: "fr" | "ar") {
+  const t = {
+    fr: { title: "Essayer l’IA", question: "Mon écran est noir, je m’appelle Yacine.", waits: /Essai noté|L’IA prépare/, nothing: "Pas de proposition", empty: "Écrivez une question", passed: "passé toutes les vérifications", refused: "Voir le texte refusé" },
+    ar: { title: "تجربة الذكاء الاصطناعي", question: "شاشتي سوداء، اسمي ياسين.", waits: /سُجِّلت التجربة|يُعدّ/, nothing: "لا اقتراح", empty: "اكتبوا سؤالًا", passed: "اجتاز الرد", refused: "عرض النص المرفوض" },
+  }[lang];
+  const problems: string[] = [];
+  page.on("console", (msg) => problems.push(`${msg.type()}: ${msg.text()}`));
+  page.on("pageerror", (error) => problems.push(String(error)));
+  const admin = randomBytes(32);
+  sql(`UPDATE service_settings SET ai_on = false;
+    WITH a AS (INSERT INTO agents (email, display_name, role) VALUES ('essai-${lang}@example.org', 'Safiya Essai', 'admin') RETURNING id)
+    INSERT INTO sessions (id_hash, agent_id, expires_at) SELECT decode('${createHash("sha256").update(admin).digest("hex")}', 'hex'), id, now() + interval '1 day' FROM a;`);
+  await context.clearCookies();
+  await context.addCookies([
+    { name: "__Host-sid", value: admin.toString("base64url"), url: "https://localhost:8081", secure: true, httpOnly: true, sameSite: "Strict" },
+    { name: "__Host-waqf-lang", value: lang, url: "https://localhost:8081", secure: true },
+  ]);
+  await page.goto("/admin/ai");
+  await page.locator('main a[href="/admin/ai/sandbox"]').press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: t.title })).toBeVisible();
+  const field = page.locator('textarea[name="question"]');
+  await look(page, info, `essai-${lang}-vide`);
+  await field.fill("  ");
+  await page.locator("form.reglages-form button").press("Enter");
+  await expect(page.locator("#essai-erreur")).toContainText(t.empty);
+  await expect(page.locator("#essai-erreur")).toBeFocused();
+
+  await field.fill(t.question);
+  await page.locator("form.reglages-form button").press("Enter");
+  await expect(page.locator("#essai-etat")).toContainText(t.waits);
+  await expect(page.locator("#essai-etat")).toBeFocused();
+  await expect(field).toHaveCount(0);
+  await look(page, info, `essai-${lang}-attente`);
+  await expect(page.locator("#essai-etat")).toContainText(t.nothing, { timeout: 30_000 });
+  await expect(field).toBeVisible();
+
+  const last = `WHERE id = (SELECT id FROM ai_sandbox ORDER BY requested_at DESC LIMIT 1)`;
+  sql(`UPDATE ai_sandbox SET reason = NULL, proposal = 'answer', body = '${texts[lang].body}', masked = 'Je m’appelle [PERSONNE_1]', calls = 2, input_used = 9400, output_used = 310,
+    cards = '[{"kind":"response","id":"${card}","version":null,"section":null,"title":"Écran noir : débrancher","cited":true},{"kind":"bulletin","id":"${card}","version":null,"section":null,"title":"Panne en cours","cited":false}]' ${last};`);
+  await page.reload();
+  await expect(page.locator("#essai")).toContainText(t.passed);
+  await expect(page.locator("#essai ol li")).toHaveCount(2);
+  for (const [width, height, colorScheme] of [[1440, 900, "light"], [1440, 900, "dark"], [390, 844, "light"]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ colorScheme });
+    await look(page, info, `essai-${lang}-${width}-${colorScheme}`);
+  }
+  sql(`UPDATE ai_sandbox SET reason = 'refused', proposal = NULL, body = NULL, failed_check = 12, raw = '${"Nous avons réparé votre écran. ".repeat(20)}' ${last};`);
+  await page.reload();
+  await page.locator("#essai summary").press("Enter");
+  await expect(page.locator("#essai details")).toContainText("Nous avons réparé");
+  await look(page, info, `essai-${lang}-refus`);
+  expect(problems.filter((text) => !/422 \(Unprocessable|^info: Autofocus/.test(text))).toEqual([]);
+}
+
+test("ac_p6_t7_sandbox_fr_e2e", ({ page, context }, info) => sandbox(page, context, info, "fr"));
+test("ac_p6_t7_sandbox_ar_e2e", ({ page, context }, info) => sandbox(page, context, info, "ar"));

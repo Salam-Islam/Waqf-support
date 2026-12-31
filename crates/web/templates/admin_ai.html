@@ -31,6 +31,9 @@
 <p><button class="button-neutral">{{ tr.msg("settings-check") }}</button></p>
 {%- endif %}
 </form>
+{%- if model %}
+<p><a href="/admin/ai/sandbox">{{ tr.msg("ai-sandbox-title") }}</a> : {{ tr.msg("ai-sandbox-link") }}</p>
+{%- endif %}
 {%- if let Some(s) = service %}
 {% include "admin_ai_service.html" %}
 {%- endif %}
