@@ -104,12 +104,20 @@ async fn get(app: &Router, path: &str, who: &str) -> R<(StatusCode, String)> {
 
 /// Ce que le script envoie une fois la clé touchée (`token`).
 async fn save(app: &Router, who: &str, values: [i64; 4], token: bool) -> R<StatusCode> {
+    let [version, on, calls, days] = values;
+    let body = format!(
+        r#"{{"version":{version},"ai_on":{on},"ai_calls_a_day":{calls},"ai_fresh_days":{days},"ai_use_drafts":1,"ai_use_translate":1,"ai_use_summary":1}}"#
+    );
+    send(app, who, body, token).await
+}
+
+/// La même chose, avec le corps voulu.
+async fn send(app: &Router, who: &str, body: String, token: bool) -> R<StatusCode> {
     let res = app.clone().oneshot(Request::get("/login").header(header::COOKIE, who).body(Body::empty())?).await?;
     let cookie = res.headers().get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?;
     let cookie = cookie.split(';').next().ok_or("cookie vide")?.to_owned();
     let html = String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?;
     let after = html.split(r#"<meta name="csrf-token" content=""#).nth(1).ok_or("pas de jeton")?;
-    let [version, on, calls, days] = values;
     let mut req = Request::post(CONFIRM)
         .header(header::COOKIE, format!("{cookie}; {who}"))
         .header("HX-CSRF", after.split('"').next().ok_or("jeton mal formé")?)
@@ -118,7 +126,6 @@ async fn save(app: &Router, who: &str, values: [i64; 4], token: bool) -> R<Statu
     if token {
         req = req.header("X-Waqf-Reauth", BASE64URL_NOPAD.encode(&TOKEN));
     }
-    let body = format!(r#"{{"version":{version},"ai_on":{on},"ai_calls_a_day":{calls},"ai_fresh_days":{days}}}"#);
     Ok(app.clone().oneshot(req.body(Body::from(body))?).await?.status())
 }
 
@@ -144,7 +151,7 @@ async fn ac_p6_t5_settings_read_by_admins_changed_by_owners() -> R {
     let (status, html) = get(&app, PAGE, &admin).await?;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("Seul un propriétaire") && html.contains(r#"value="100""#), "{html}");
-    assert_eq!((html.matches(" disabled").count(), html.contains("Voir l&#39;effet")), (3, false), "{html}");
+    assert_eq!((html.matches(" disabled").count(), html.contains("Voir l&#39;effet")), (6, false), "{html}");
     assert!(get(&app, "/admin", &admin).await?.1.contains(r#"href="/admin/ai""#));
     key(&pool).await?;
     assert_eq!(get(&app, ON, &admin).await?.0, StatusCode::NOT_FOUND);
@@ -377,7 +384,7 @@ async fn ac_p6_t11_privacy_page_names_where_the_ai_runs() -> R {
             "@, reçoit seulement une courte fiche à choix fermés",
             "pour la courte fiche seulement",
             "@ reçoit une fiche à choix fermés et vos réponses",
-            "Proposer une réponse</th><td>@ :",
+            "@ : une fiche à choix fermés sort",
             "@ sert aux réponses proposées",
         ),
         (
@@ -385,7 +392,7 @@ async fn ac_p6_t11_privacy_page_names_where_the_ai_runs() -> R {
             "@, receives only a short multiple-choice form",
             "for the short form only",
             "@ receives a multiple-choice form and your responses",
-            "Suggest a reply</th><td>@:",
+            "@: a multiple-choice form",
             "@ is used for suggested replies",
         ),
         (
@@ -393,7 +400,7 @@ async fn ac_p6_t11_privacy_page_names_where_the_ai_runs() -> R {
             "@، بطاقة قصيرة ذات خيارات محددة فقط",
             "للبطاقة القصيرة فقط",
             "@ بطاقة ذات خيارات محددة مع ردودكم",
-            "اقتراح رد</th><td>@:",
+            "@: ",
             "تُستعمل @ لاقتراح الردود",
         ),
     ] {
@@ -415,9 +422,52 @@ async fn ac_p6_t11_privacy_page_names_where_the_ai_runs() -> R {
     // Traduire et résumer lisent un message : toujours chez nous, quel que soit le modèle des réponses.
     for app in [&ours, &outside] {
         let html = get(app, PAGE, &owner).await?.1;
-        assert!(html.contains("Traduire et résumer</th><td>Le modèle de votre serveur"), "{html}");
+        assert!(html.contains("qui ne sort jamais de votre serveur"), "{html}");
     }
     let html = get(&app_at(&pool, None, false, true)?, PAGE, &owner).await?.1;
-    assert!(html.contains("Traduire et résumer</th><td>Aucun"), "{html}");
+    assert!(!html.contains(r#"id="usages""#), "sans modèle, rien à choisir : {html}");
+    Ok(())
+}
+
+/// P6-T12a : chaque fonction a son choix, dit avant et après sur la page de confirmation, puis enregistré avec la clé. Les autres
+/// ne bougent pas, et le bot du site est dit sans modèle plutôt que montré avec un choix sans effet.
+#[tokio::test]
+async fn ac_p6_t12_each_use_has_its_own_choice() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true, false)?;
+    let owner = account(&pool, "owner", 1).await?;
+    let (_, html) = get(&app, PAGE, &owner).await?;
+    assert_eq!(html.matches(r#"<option value="1" selected>Le modèle de votre serveur"#).count(), 3, "{html}");
+    assert!(html.contains("Bot du site : il suit les parcours"), "{html}");
+    let base = "/admin/ai/confirm?ai_calls_a_day=100&ai_fresh_days=365";
+    let (_, html) = get(&app, &format!("{base}&ai_use_translate=0&ai_use_drafts=1"), &owner).await?;
+    let row =
+        r#"<th scope="row">Traduire un message ou une réponse</th><td>Le modèle de votre serveur</td><td>Éteinte</td>"#;
+    assert!(html.contains(row), "{html}");
+    assert_eq!(html.matches(r#"<th scope="row">"#).count(), 1, "seul ce qui change : {html}");
+    assert!(
+        html.contains(r#"name="ai_use_translate" value="0""#) && html.contains(r#"name="ai_use_summary" value="1""#)
+    );
+    let (status, html) = get(&app, &format!("{base}&ai_use_translate=0&ai_use_summary=9"), &owner).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("Valeur hors des limites : Résumer un échange"), "{html}");
+
+    let body = |uses: &str| format!(r#"{{"version":0,"ai_on":0,"ai_calls_a_day":100,"ai_fresh_days":365{uses}}}"#);
+    key(&pool).await?;
+    for bad in [
+        "",
+        r#","ai_use_drafts":1,"ai_use_translate":0"#,
+        r#","ai_use_drafts":1,"ai_use_translate":0,"ai_use_summary":2"#,
+    ] {
+        assert_eq!(send(&app, &owner, body(bad), true).await?, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+    }
+    let good = body(r#","ai_use_drafts":1,"ai_use_translate":0,"ai_use_summary":1"#);
+    assert_eq!(send(&app, &owner, good, true).await?, StatusCode::NO_CONTENT);
+    let kept: Vec<String> = sqlx::query_scalar("SELECT unnest(ai_uses) FROM service_settings").fetch_all(&pool).await?;
+    assert_eq!(kept, ["translate:off"]);
+    let (_, html) = get(&app, PAGE, &owner).await?;
+    assert_eq!(html.matches(r#"<option value="0" selected>Éteinte"#).count(), 1, "{html}");
+    // Un formulaire sans les fonctions ne change pas leur choix.
+    assert!(get(&app, base, &owner).await?.1.contains("Aucun changement"));
     Ok(())
 }
