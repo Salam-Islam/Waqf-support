@@ -6,6 +6,8 @@
 <p><a class="button" href="/bot/resume">{{ tr.msg("bot-resume-open") }}</a></p>
 {%- when Resume::AdminOnly %}
 <p>{{ tr.msg("bot-resume-admin") }}</p>
+{%- when Resume::TooFewAdmins %}
+<p>{{ tr.msg("bot-resume-admins") }}</p>
 {%- when Resume::No %}
 {%- endmatch %}
 {%- if s.stop != Stop::No %}

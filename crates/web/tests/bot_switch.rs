@@ -266,6 +266,7 @@ async fn ac_p5_t5_stop_from_history() -> R {
 async fn ac_p5_t5_state_says_what_visitors_see() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     let admin = who(&pool, "admin", "admin", None).await?;
+    who(&pool, "admin2", "admin", None).await?;
     let (_, html) = get(&shown_app(&pool)?, "/bot/history", &admin).await?;
     for absent in ["Le bot est", "/bot/stop", "/bot/resume"] {
         assert!(!html.contains(absent), "{absent}");
@@ -498,6 +499,10 @@ async fn ac_p5_t5_resume_refusals_have_a_reason() -> R {
     sqlx::query("UPDATE agents SET disabled_at = now() WHERE email = 'admin2@example.org'").execute(&pool).await?;
     sign(&pool, &admin, ReauthPurpose::BotResume(linked)).await?;
     assert_eq!(post(&plain, "/bot/resume", &admin, &body(&pool, linked).await?, true).await?, why("admins"));
+    // Dit avant la page et la clé d'accès (P1-T22r).
+    let (_, html) = get(&plain, "/bot/history", &admin).await?;
+    assert!(html.contains("au moins deux administrateurs actifs") && !html.contains(r#"href="/bot/resume""#), "{html}");
+    assert_eq!(get(&plain, "/bot/resume", &admin).await?.0, StatusCode::SEE_OTHER);
     assert_eq!(state(&pool).await?.0, "stopped");
     Ok(())
 }

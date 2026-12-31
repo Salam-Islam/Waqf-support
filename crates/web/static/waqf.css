@@ -585,6 +585,7 @@ bdi { overflow-wrap: anywhere; }
 /* Autres demandes de la personne : une information, pas une alerte (P1-T23). */
 details.history { padding: var(--u1) var(--u3); border: 0; background: var(--lettre); color: var(--encre-2); font-size: var(--t-13); }
 .badge-delivery { color: var(--ok); font-weight: 500; }
+.echec { margin: 0; color: var(--danger-text); font-size: var(--t-13); }
 /* Annulée : jamais partie, elle ne ressemble pas à une réponse envoyée. */
 .message-unsent .badge-delivery { color: var(--encre-2); }
 .message-unsent .bubble { background: none; border: 1px dashed var(--trait); color: var(--encre-2); }

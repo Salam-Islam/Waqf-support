@@ -188,7 +188,11 @@ async fn ac_p1_t16_card_edited_from_the_request() -> R<()> {
     let (status, ..) = post(&b.app, b.number, "contact", &b.agent, form.clone(), false).await?;
     assert_eq!((status, b.card().await?.as_str()), (StatusCode::FORBIDDEN, "Nadia B.|-|-|-"), "sans CSRF");
     let (status, to, _) = b.send(form).await?;
-    assert_eq!((status, to), (StatusCode::OK, Some(request.clone())));
+    assert_eq!((status, to), (StatusCode::OK, Some(format!("{request}?fiche=edited"))));
+    for (uri, said) in [(format!("{request}?fiche=edited"), true), (format!("{request}?fiche=x"), false)] {
+        let (_, page) = get(&b.app, &uri, &b.agent).await?;
+        assert_eq!(page.contains("La fiche contact est enregistrée."), said, "{uri}");
+    }
     assert_eq!(b.card().await?, "Nadia Benali|ar|Mosquée <des> Lilas|Imam.\n<b>Le soir</b>");
 
     let (_, page) = get(&b.app, &request, &b.agent).await?;

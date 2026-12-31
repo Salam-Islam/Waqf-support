@@ -192,7 +192,7 @@ pub(crate) async fn post(
         contact_merge::merge(&mut conn, &cap, kept, other).await
     };
     match merged.await {
-        Ok(_) => no_store([("HX-Redirect", format!("/c/{}", number.to_text(prefix)))].into_response()),
+        Ok(_) => no_store([("HX-Redirect", format!("/c/{}?fiche=merged", number.to_text(prefix)))].into_response()),
         Err(error) => match told(&error) {
             Some(key) => show(&state, &headers, (&cap, &principal), number, Some(typed), Some(key)).await,
             None => failure(&error),

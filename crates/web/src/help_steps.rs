@@ -57,6 +57,8 @@ pub(crate) struct Steps {
     pub(crate) menu: Vec<Offered>,
     /// En relecture, chez quelqu'un qui ne peut pas publier.
     pub(crate) waits: bool,
+    /// En relecture, mais à comparer à son original avant d'être publiée.
+    pub(crate) compare: bool,
 }
 
 impl Step {
@@ -94,10 +96,13 @@ impl Step {
     }
 }
 
-pub(crate) fn offered(state: ArticleState, may_publish: bool) -> Steps {
-    let waits = !may_publish && matches!(state, ArticleState::Review { .. });
-    let mut steps = Steps { waits, ..Steps::default() };
-    for step in STEPS.into_iter().filter(|s| s.possible(state) && (may_publish || !s.is_public())) {
+/// `pending` : traduction reprise d'un ancien outil, pas encore dite à jour ; la publier serait refusé (P1-T22r).
+pub(crate) fn offered(state: ArticleState, may_publish: bool, pending: bool) -> Steps {
+    let review = matches!(state, ArticleState::Review { .. });
+    let mut steps =
+        Steps { waits: !may_publish && review, compare: may_publish && review && pending, ..Steps::default() };
+    let open = |s: &Step| s.possible(state) && (may_publish || !s.is_public()) && !(pending && *s == Step::Publish);
+    for step in STEPS.into_iter().filter(open) {
         let (path, label, _) = step.words();
         let offer = Offered { path, label };
         match step {
@@ -285,6 +290,21 @@ mod tests {
 
     use super::*;
 
+    /// Reprise d'un ancien outil : « Publier » serait refusé, la page dit quoi faire à qui peut publier.
+    #[test]
+    fn ac_p1_t22_pending_translation_is_not_offered_for_publication() {
+        let (draft, review) = (ArticleState::Draft { live: None }, ArticleState::Review { live: None });
+        for (state, may_publish, pending, next, compare) in [
+            (review, true, true, "", true),
+            (review, true, false, "publish", false),
+            (review, false, true, "", false),
+            (draft, true, true, "submit", false),
+        ] {
+            let steps = offered(state, may_publish, pending);
+            assert_eq!((steps.next.map_or("", |o| o.path), steps.compare), (next, compare), "{state:?}");
+        }
+    }
+
     /// Chaque état × droit : les gestes offerts, et rien d'autre.
     #[test]
     fn ac_p4_t1f_offered_steps_by_state_and_right() -> Result<(), ArticleError> {
@@ -306,7 +326,7 @@ mod tests {
             (ArticleState::Archived, false, "", "", "", false),
             (ArticleState::Archived, true, "restore", "", "", false),
         ] {
-            let steps = offered(state, may_publish);
+            let steps = offered(state, may_publish, false);
             let path = |offer: Option<Offered>| offer.map_or("", |o| o.path);
             let listed: Vec<&str> = steps.menu.iter().map(|o| o.path).collect();
             let got = (path(steps.next), path(steps.beside), listed.join(" "), steps.waits);
