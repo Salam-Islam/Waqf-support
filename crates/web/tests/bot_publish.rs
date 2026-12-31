@@ -927,6 +927,25 @@ async fn mark(pool: &PgPool, change: &str) -> R<i64> {
     Ok(sqlx::query_scalar("SELECT id FROM bot_discarded WHERE change = $1").bind(change).fetch_one(pool).await?)
 }
 
+/// Des changements écartés attendent, et la version en ligne ne se lit plus : l'éditeur s'ouvre et dit n'avoir pas vérifié.
+#[tokio::test]
+async fn ac_p5_t18_unreadable_online_version_is_said_unchecked() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (team, app) = returned(&pool).await?;
+    let sql = "ALTER TABLE bot_versions DISABLE TRIGGER USER;
+        UPDATE bot_versions SET texts = '{}' WHERE number = (SELECT version FROM bot_live WHERE id = 1)";
+    sqlx::raw_sql(sql).execute(&pool).await?;
+    for page in ["/bot", "/bot?layer=changes"] {
+        let (status, html) = get(&app, page, &team.admin).await?;
+        assert_eq!(status, StatusCode::OK, "{page} : {html}");
+        assert!(
+            html.contains("Les erreurs n’ont pas pu être cherchées") && !html.contains("Rien à corriger"),
+            "{html}"
+        );
+    }
+    Ok(())
+}
+
 /// Après un retour, la page liste ce qu'il a écarté et ne se signe pas ; chacun se reprend ou se garde, puis tout repart.
 #[tokio::test]
 async fn ac_p5_t6_discarded_changes_are_settled_on_the_page() -> R {

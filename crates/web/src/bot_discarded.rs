@@ -58,16 +58,17 @@ pub(crate) struct Aside {
 pub(crate) fn place(asides: &mut [Aside], changes: &[Change], before: &Graph, after: &Graph, tr: &Tr<'_>) {
     let home = |graph: &Graph, id: BlockId| {
         let holds = |flow: &&Flow| flow.blocks.iter().any(|block| block.id == id);
-        graph.flows().iter().find(holds).map(|flow| flow.name.as_str().to_owned())
+        graph.flows().iter().find(holds).map(|flow| (flow.id, flow.name.as_str().to_owned()))
     };
     for aside in asides {
         aside.see = changes.iter().find(|change| Some(change.of) == aside.of).and_then(|change| change.see.clone());
         let Some(Target::Block(id)) = aside.of else { continue };
-        let is = home(after, id);
-        if aside.what == tr.msg("aside-block-removed") && is.is_some() {
+        let (was, is) = (home(before, id), home(after, id));
+        let moved = was.as_ref().zip(is.as_ref()).is_some_and(|((was, _), (is, _))| was != is);
+        if moved && aside.what == tr.msg("aside-block-removed") {
             aside.what = tr.msg("aside-block-moved");
         }
-        if let Some(name) = is.or_else(|| home(before, id)) {
+        if let Some((_, name)) = is.or(was) {
             aside.what.push_str(separators(tr).1);
             aside.what.push_str(&tr.with("bot-log-flow-title", name));
         }
@@ -443,6 +444,10 @@ mod tests {
                 ("bloc retiré", None),
             ]
         );
+        // Resté dans le sien : pas dit déplacé.
+        let mut found = asides(&[of("block_removed", 3)], &[], &tr);
+        place(&mut found, &[], &after, &after, &tr);
+        assert_eq!(found.first().map(|a| a.what.as_str()), Some("bloc retiré ; Parcours « Deux »"));
         Ok(())
     }
 

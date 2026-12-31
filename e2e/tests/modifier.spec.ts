@@ -951,7 +951,7 @@ test("ac_p5_t7_one_refusal_keeps_the_others_e2e", async ({ page }, info) => {
   await link(page, 3, 0, "5");
   await link(page, 3, 1, "4");
   await field(page, 3, "button-1-en").fill("Other");
-  await field(page, 3, "button-1-en").press("Enter");
+  await field(page, 3, "button-1-en").press("Tab");
   release();
   await expect(page.locator("#suite-3-0-refus")).toContainText("trop long");
   await expect(suite(page, 3, 0)).toHaveValue("4");
@@ -1134,7 +1134,7 @@ test("ac_p5_t7_double_click_moves_one_button_e2e", async ({ page }) => {
     await page.locator("#bouton-plus-3").click();
     await expect(field(page, 3, `button-${n}-fr`)).toBeFocused();
     await page.keyboard.type(name);
-    await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
     await expect(state(page)).toHaveText("Enregistré");
   }
   const labels = () => (kept(3).buttons as { label: { fr: string } }[]).map(({ label }) => label.fr);
