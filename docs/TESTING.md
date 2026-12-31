@@ -175,4 +175,6 @@ En local, données fictives, jamais sur un site en service. Application et Postg
 
 Sans correction nécessaire : 200 flux `/events` avec 20 changements par seconde (page relue en 149 ms, aucun refus), 1 000 emails traités en 14 s environ (73 par seconde) pendant que 20 pages/s restent à 36 ms, pages du bot et du formulaire à 600 requêtes/s (1 ms). **Limite connue** : avec 21 600 demandes ouvertes, NFR-2 (300 ms) n'est pas tenue ; ce qui reste est le compteur « En retard » (280 ms par calcul), qui lit toutes les demandes ouvertes. Non mesuré : serveur réel, réseau, envoi par un vrai fournisseur.
 
+**Lectures répétées (P2-T56d, migration 0214)**, PostgreSQL 18, 360 000 demandes et 1,44 million de lignes `outbox`, cache chaud, en ms : âge des annonces (toutes les 5 s) 71 → 0,03 ; mots de passe refusés (toutes les 5 s, plusieurs fois) 53 → 0,3 ; résultats inconnus (chaque minute) 53 → 0,1 ; copies d'images à faire (toutes les 15 s) 9 → 0,06 ; rapport par agent sur quatre semaines 115 → 9. Les quatre index prennent 24 Mio et se créent en moins d'une demi-seconde.
+
 Trois pièges : `jit = off` est posé par base, donc une base copiée d'un modèle ne l'a pas ; une requête nommée change de plan après cinq exécutions (`EXPLAIN` d'une requête isolée ne le montre pas, `plan_cache_mode = force_generic_plan` si) ; ne pas compiler pendant une mesure.
