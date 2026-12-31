@@ -541,9 +541,14 @@ fn ac_p6_t5_question_guard_on_prayer_times() {
     }
     // Une permission reste une règle, même dite avec « quand » ; un geste derrière « et » aussi.
     // Seul « can not » refuse après le verbe : « je peux ne pas y aller ? » reste une question.
-    for text in
-        ["Quand puis-je prier le fajr ?", "ونصلي جالسين؟", "L'écran est en panne. Je peux ne pas aller au hajj ?"]
-    {
+    // « Peut » sans verbe de geste, et « refaire » devant un écran, restent des règles.
+    for text in [
+        "Quand puis-je prier le fajr ?",
+        "ونصلي جالسين؟",
+        "L'écran est en panne. Je peux ne pas aller au hajj ?",
+        "L'écran est en panne. Can I go to hajj?",
+        "Devant l'écran, comment refaire la prière ?",
+    ] {
         assert_eq!(question(text), Some(Reserved::Religious), "{text}");
     }
     for text in [
