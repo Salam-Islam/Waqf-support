@@ -553,6 +553,12 @@ async fn ac_p2_t8b_revived_message_alerts() -> TestResult {
     // Empreinte inscrite en base (course avec le traitement) : comptée de même, une seule fois.
     sqlx::query("INSERT INTO erased_raws VALUES (decode(repeat('01', 32), 'hex'), now())").execute(&pool).await?;
     assert_eq!(pass(&pool, &blobs, &list, now()?).await?.revived, 1);
+    // Ce qu'elle a écrit dans la demande d'un autre est vidé avec elle : il ne fait pas sonner pour toujours.
+    sqlx::query(
+        "UPDATE messages SET raw_blob_sha256 = decode(repeat('02', 32), 'hex') WHERE body_text = 'nadia-chez-karim'",
+    )
+    .execute(&pool)
+    .await?;
     erase_by_admin(&pool).await?;
     assert_eq!(capture.messages(alert).len(), 1);
     assert_eq!(pass(&pool, &blobs, &list, now()?).await?.revived, 0);
