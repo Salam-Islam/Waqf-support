@@ -5,7 +5,8 @@
   const byId = (id) => document.getElementById(id);
   const main = byId("main");
   // Gardés quand un geste remplace la page ; `last` : le bloc où le clavier revient.
-  let [ids, last, net, open] = [new Set(), null, null, false];
+  // `name` : celui que l'on tapait pour un sous-parcours.
+  let [ids, last, net, open, name] = [new Set(), null, null, false, ""];
   const idOf = (block) => block.id.slice("bloc-".length);
   const blocks = () => [...main.querySelectorAll(".bloc")];
 
@@ -30,6 +31,7 @@
   // Un autre choix : la raison d'un refus ne vaut que pour les blocs d'avant.
   const forget = () => {
     for (const said of byId("fiche-groupe").querySelectorAll(".champ-refus")) said.remove();
+    for (const at of ["aria-invalid", "aria-describedby"]) byId("groupe-sous-nom")?.removeAttribute(at);
     document.dispatchEvent(new CustomEvent("waqf:etat"));
   };
   const drop = () => {
@@ -163,11 +165,15 @@
     settle();
     byId(`bloc-${last}`)?.focus();
   });
-  document.addEventListener("waqf:avant", () => { open = !byId("reglage").hidden; });
+  document.addEventListener("waqf:avant", () => {
+    open = !byId("reglage").hidden;
+    name = byId("groupe-sous-nom")?.value ?? "";
+  });
   document.addEventListener("waqf:dessin", () => {
     if (!ids.size) return;
     ids = new Set([...ids].filter((id) => byId(`bloc-${id}`)));
     if (ids.size < 2) ids.clear();
+    else if (byId("groupe-sous-nom")) byId("groupe-sous-nom").value = name;
     show();
     // Retirés : rien d'autre ne s'ouvre à leur place.
     byId("reglage").hidden = !ids.size || !open;

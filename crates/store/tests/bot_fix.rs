@@ -2,9 +2,9 @@
 //! Textes inventés.
 
 use domain::authz::{CanEditBot, CanPublishBot, can_edit_bot, can_follow_bot, can_publish_bot};
-use domain::bot::Message;
 use domain::bot::graph::second_person::SecondPerson;
 use domain::bot::graph::{BlockId, BlockKind, Button, Filing, Graph, GraphDraft, GraphOp};
+use domain::bot::{Label, Message};
 use domain::response::AllowedLinks;
 use domain::role::Role;
 use domain::{AgentId, BotOpId, Locale, ResponseId, TagId, Timestamp, limits};
@@ -374,6 +374,20 @@ async fn ac_p5_t6_withdrawn_subject_stays_out_until_decided() -> R {
     assert_eq!(draft.revision(), revision + 1);
     assert_eq!(publish(&pool, 15).await?, Ok(4));
     assert_eq!(marks(&pool).await?, []);
+    Ok(())
+}
+
+/// Un sujet retiré tout de suite ne revient pas parce que son bloc est passé dans un sous-parcours.
+#[tokio::test]
+async fn ac_p5_t7_withdrawn_subject_stays_out_of_a_sub_flow() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    assert_eq!(put(&pool, 10, gone(5)?).await?, Ok(2));
+    let ids = [BlockId::new(5)?, BlockId::new(6)?].into();
+    let (name, exits) = (Label::parse("Horaires")?, vec![Label::parse("Suite")?]);
+    edit(&pool, 11, GraphOp::IntoSub { ids, name, exits }).await?;
+    assert_eq!(publish(&pool, 12).await?, Err(BotStoreError::Discarded));
+    assert_eq!(marks(&pool).await?, [("kind".to_owned(), Some(5), false)]);
     Ok(())
 }
 

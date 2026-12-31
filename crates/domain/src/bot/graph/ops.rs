@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::mem::replace;
 
 use super::copy::{copied, copied_kind};
+use super::into_sub::into_sub;
 use super::{Block, BlockId, BlockKind, Flow, FlowId, FlowKind, Graph, GraphError};
 use crate::bot::Label;
 use crate::limits;
@@ -42,6 +43,9 @@ pub enum GraphOpError {
     /// Collés sur une sortie reliée, ces blocs finissent la marche : ce qui suivait resterait sans chemin.
     #[error("la suite de cette sortie n'aurait plus de chemin")]
     Ends,
+    /// On entre dans ces blocs par plusieurs d'entre eux : un sous-parcours n'a qu'un Début.
+    #[error("plusieurs entrées dans ces blocs")]
+    Entries,
 }
 
 /// Un geste logique. Un nouveau bloc va à la fin de son parcours ; un nouveau parcours à déclencheur juste avant le
@@ -69,6 +73,13 @@ pub enum GraphOp {
     /// Retire des blocs d'un même parcours, les derniers d'abord : ce qui menait à un bloc qui n'a plus qu'une suite y mène désormais.
     RemoveBlocks {
         ids: BTreeSet<BlockId>,
+    },
+    /// Fait de blocs d'un même parcours un nouveau sous-parcours, avec leurs numéros ; à leur place, un « Aller à » l'appelle, le dernier bloc
+    /// créé. Rien ne change pour le visiteur. `exits` : un nom par sortie de [`Graph::ways_out`], ou un seul si tout se finit là.
+    IntoSub {
+        ids: BTreeSet<BlockId>,
+        name: Label,
+        exits: Vec<Label>,
     },
     /// Inverse d'un geste sur plusieurs blocs : ces gestes l'un après l'autre. Jamais accepté d'une requête.
     Several(Vec<Self>),
@@ -156,6 +167,7 @@ impl GraphOp {
             Self::InsertBlock { .. } => "insert_block",
             Self::CopyBlocks { .. } => "copy_blocks",
             Self::RemoveBlocks { .. } => "remove_blocks",
+            Self::IntoSub { .. } => "into_sub",
             Self::Several(_) => "several",
             Self::RemoveBlock { .. } => "remove_block",
             Self::BypassBlock { .. } => "bypass_block",
@@ -178,7 +190,9 @@ impl GraphOp {
     pub fn target(&self) -> Option<u32> {
         match self {
             Self::NewFlow { .. } => None,
-            Self::CopyBlocks { ids, at: None } | Self::RemoveBlocks { ids } => ids.first().map(|id| id.0),
+            Self::CopyBlocks { ids, at: None } | Self::RemoveBlocks { ids } | Self::IntoSub { ids, .. } => {
+                ids.first().map(|id| id.0)
+            }
             Self::Several(ops) => ops.first().and_then(Self::target),
             Self::RemoveBlock { id }
             | Self::BypassBlock { id, .. }
@@ -266,6 +280,9 @@ impl GraphDraft {
                 copy_blocks(&mut flows, (&ids, at), fresh_block, &mut self.graph.answer_names())?
             }
             GraphOp::RemoveBlocks { ids } => remove_blocks(&mut flows, ids)?,
+            GraphOp::IntoSub { ids, name, exits } => {
+                into_sub(&mut flows, &ids, (fresh_flow(&mut next_flow)?, name, exits), fresh_block)?
+            }
             GraphOp::Several(ops) => return self.several(ops, revision),
             GraphOp::RemoveBlock { id } => remove_block(&mut flows, id, None)?,
             GraphOp::BypassBlock { id, to } => remove_block(&mut flows, id, to)?,
@@ -388,7 +405,7 @@ fn insert_block(
 }
 
 /// Le parcours qui contient tous ces blocs, au moins un.
-fn flow_of<'a>(flows: &'a [Flow], ids: &BTreeSet<BlockId>) -> Result<&'a Flow, GraphOpError> {
+pub(super) fn flow_of<'a>(flows: &'a [Flow], ids: &BTreeSet<BlockId>) -> Result<&'a Flow, GraphOpError> {
     let first = ids.first().ok_or(GraphOpError::Unknown)?;
     let flow = flows.iter().find(|f| f.blocks.iter().any(|b| b.id == *first)).ok_or(GraphOpError::Unknown)?;
     let here = flow.blocks.iter().filter(|b| ids.contains(&b.id)).count();
@@ -506,7 +523,7 @@ fn removal(id: BlockId, to: Option<BlockId>) -> GraphOp {
     if to.is_some() { GraphOp::BypassBlock { id, to } } else { GraphOp::RemoveBlock { id } }
 }
 
-fn remove_block(flows: &mut [Flow], id: BlockId, to: Option<BlockId>) -> Result<GraphOp, GraphOpError> {
+pub(super) fn remove_block(flows: &mut [Flow], id: BlockId, to: Option<BlockId>) -> Result<GraphOp, GraphOpError> {
     let flow = flows.iter_mut().find(|f| f.blocks.iter().any(|b| b.id == id)).ok_or(GraphOpError::Unknown)?;
     let at = flow.blocks.iter().position(|b| b.id == id).ok_or(GraphOpError::Unknown)?;
     let block = flow.blocks.remove(at);
@@ -637,7 +654,7 @@ fn flow_mut(flows: &mut [Flow], id: FlowId) -> Result<&mut Flow, GraphOpError> {
     flows.iter_mut().find(|f| f.id == id).ok_or(GraphOpError::Unknown)
 }
 
-fn block_mut(flows: &mut [Flow], id: BlockId) -> Result<&mut Block, GraphOpError> {
+pub(super) fn block_mut(flows: &mut [Flow], id: BlockId) -> Result<&mut Block, GraphOpError> {
     flows.iter_mut().flat_map(|f| f.blocks.iter_mut()).find(|b| b.id == id).ok_or(GraphOpError::Unknown)
 }
 

@@ -831,7 +831,7 @@ autorisés se remplit avant l'import.
   sur la première à relier ; si toutes mènent déjà quelque part, il demande où ; dans la vue Plan, sur la sortie de la ligne. Une touche sans effet se dit. Le navigateur ne garde, pour l'onglet et ce compte, que le numéro du bloc, son nom et une
   empreinte de son contenu : le serveur copie lui-même, et refuse un bloc changé depuis qu'on l'a vu (où il mène ne compte pas). Une question copiée porte
   un nom numéroté ; un texte cite toujours la même réponse. Ni le Début, ni une « Fin du sous-parcours » hors du sien, ni un appel dans un
-  sous-parcours. Un bloc que rien n'atteint se dessine juste avant sa suite, sous ceux du chemin ; sans suite, sous le Début. **Prévu** : en faire un sous-parcours.
+  sous-parcours. Un bloc que rien n'atteint se dessine juste avant sa suite, sous ceux du chemin ; sans suite, sous le Début.
 - **Plusieurs blocs à la fois** (P5-T7d3, `waqf-groupe.js`, `GraphOp::CopyBlocks`, `GraphOp::RemoveBlocks`, **existe**) : Maj (ou Ctrl) et un clic ajoute ou enlève un
   bloc ; avec Maj, un cadre tracé dans le vide choisit ceux qu'il touche ; au clavier, Maj et Espace, ou Ctrl A pour tous ; Échap laisse. Une seule fiche
   dit combien, et chaque geste vaut pour tous, en un seul « Annuler » : déplacer (glisser l'un d'eux, Alt et les flèches, les flèches de la fiche), dupliquer,
@@ -839,6 +839,13 @@ autorisés se remplit avant l'import.
   à la première copie où rien ne mène et d'où l'on peut continuer, et la première sortie libre en suivant le chemin mène à l'ancienne suite ; s'il n'y en a pas, le geste est refusé,
   pour ne jamais laisser une suite sans chemin. Retirer rattache ce qui précède à la suite, quand il n'en reste qu'une. Le Début se déplace avec les autres, mais ne se
   copie ni ne se retire. Changer de vue le défait ; la liste ne montre qu'un bloc choisi ; pas au doigt.
+- **En faire un sous-parcours** (P5-T7l, `GraphOp::IntoSub`, `domain::bot::graph::into_sub`, `web::bot_subs`, **existe**) : dans la fiche de plusieurs blocs choisis, un
+  nom et un bouton. Les blocs passent dans un nouveau sous-parcours avec leurs numéros : textes, notes, chiffres et réponses citées suivent. À leur place, un bloc « Aller à
+  un sous-parcours », qui s'ouvre ; il s'appelle ensuite de n'importe quel bloc d'un parcours, par la palette. Rien ne change pour le visiteur, et un seul « Annuler » défait tout. Chaque endroit où menaient
+  ces blocs devient une sortie, nommée d'après le début de ce que dit le bloc suivant, sinon sa sorte (à renommer sur la page « Parcours ») ; les suites à relier en font une aussi, « Suite ». Refusé, avec la raison : on y entre par
+  plusieurs blocs, plus de neuf sorties, l'un d'eux appelle déjà un sous-parcours, tout se finit dans ces blocs (en laisser une fin dehors), ou le chemin serait compté trop long (un appel compte
+  pour tout son sous-parcours). Le Début reste. Pas offert dans un sous-parcours. Jusqu'à la mise en ligne, un bloc ainsi déplacé ne se corrige ni ne s'annule plus seul (« mettre en ligne cette
+  seule correction », « Annuler ce changement ») : tout part ensemble, ou « Annuler ». Une marque d'écart (§6.3, §6.5) sur un tel bloc attend toujours une décision (`store::bot_rollback`, `elsewhere`).
 - **Relier à la souris** (P5-T7g, `waqf-canevas.js`, **existe**) : glisser le « + » d'une sortie jusqu'à un bloc. Les blocs qui feraient tourner en rond
   s'effacent, le bloc visé se marque ; lâché ailleurs, ou Échap, rien ne change. Au bord, le dessin défile. Au clavier et au doigt : « Mène à ».
 - **Commencer, appeler, finir** (P5-T7h, **existe**) : un bot vide ne montre aucun dessin, que l'on prendrait pour le sien ; le bot d'exemple a sa page (`/bot?version=example`), qui se dit exemple dans son titre, ses onglets et son aperçu, sans aucun geste sur le vrai bot. Un bot vide se commence d'un bouton, avec un parcours « Accueil » (nommé dans la langue de l'écran) et son Début ; un import peut
@@ -877,6 +884,7 @@ autorisés se remplit avant l'import.
   | Copier, coller un bloc | « Copier », puis « Coller la copie » de la palette | Les mêmes boutons | Ctrl C, Ctrl V, ou les mêmes boutons |
   | Choisir plusieurs blocs | Un cadre tracé avec Maj | Maj et un clic | Maj et Espace, Ctrl A |
   | Déplacer, copier, retirer plusieurs blocs | Glisser l'un d'eux ; boutons de leur fiche | Boutons de leur fiche | Alt et une flèche, Ctrl C, Ctrl D, ou les boutons |
+  | Faire un sous-parcours de plusieurs blocs | Bouton de leur fiche | Bouton de leur fiche | Le nom, puis Entrée |
   | Retirer un bloc | « Retirer ce bloc » | « Retirer ce bloc » | « Retirer ce bloc » |
   | Ajouter, monter, descendre, retirer un bouton | Boutons du panneau | Boutons du panneau | Boutons du panneau |
   | Annuler, rétablir | Boutons en tête | Boutons en tête | Ctrl Z, Ctrl Maj Z, ou les boutons |

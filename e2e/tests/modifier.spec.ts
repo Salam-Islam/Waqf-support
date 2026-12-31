@@ -717,6 +717,90 @@ test("ac_p5_t7_several_blocks_at_once_e2e", async ({ page, context }, info) => {
   expect(problems).toEqual([]);
 });
 
+// Deux blocs deviennent un sous-parcours, puis servent ailleurs : le même, appelé deux fois. En français à la souris, en arabe au clavier.
+test("ac_p5_t7_blocks_into_a_sub_flow_e2e", async ({ page, context }, info) => {
+  const problems = listen(page);
+  const at = (id: number) => page.locator(`#bloc-${id}`);
+  const flows = () => JSON.parse(sql("SELECT plan FROM bot_draft")).flows as { name: string; exits?: string[]; blocks: Kept[] }[];
+  const [name, make] = [page.locator("#groupe-sous-nom"), page.locator("#groupe-sous-fait")];
+  await page.goto("/bot");
+  // Deux entrées : la raison est sous le bouton, le nom tapé reste ; un autre choix l'efface.
+  await at(2).click();
+  await at(4).click({ modifiers: ["Shift"] });
+  await name.fill("Quel souci");
+  await make.click();
+  await expect(page.locator("#groupe-sous-nom-refus")).toContainText("par plusieurs");
+  await expect(name).toBeFocused();
+  await expect(name).toHaveAttribute("aria-describedby", /groupe-sous-nom-refus/);
+  await expect(name).toHaveValue("Quel souci");
+  await at(2).click({ modifiers: ["Shift"] });
+  await at(3).click({ modifiers: ["Shift"] });
+  await expect(page.locator("#groupe-sous-nom-refus")).toHaveCount(0);
+  await expect(name).not.toHaveAttribute("aria-invalid");
+  await look(page, info, "sous-parcours-choix-fr");
+  // Un autre geste pendant que l'on tape le nom : il reste.
+  await page.locator("#pousse-groupe-down").click();
+  await expect(state(page)).toHaveText("Enregistré");
+  await expect(name).toHaveValue("Quel souci");
+  // Sans nom, le navigateur le demande et rien ne part.
+  await name.fill("");
+  await make.click();
+  expect(flows().length).toBe(1);
+  await name.fill("Quel souci");
+  await name.press("Enter");
+  await expect(page.locator("#fiche-202")).toBeVisible();
+  await expect(page.locator("#copie")).toContainText("Sous-parcours créé");
+  await expect(page.locator("#fiche-groupe")).toBeHidden();
+  await expect(at(3)).toHaveCount(0);
+  expect(kept(2).received).toBe(202);
+  expect(kept(202)).toEqual({ id: 202, type: "go_to", flow: 2, exits: [5] });
+  const [, sub] = flows();
+  expect([sub.name, sub.exits, sub.blocks.map(({ id }) => id)]).toEqual(["Quel souci", ["Écrire à l’équipe"], [200, 3, 4, 201]]);
+  await look(page, info, "sous-parcours-fait-fr");
+  // Appelé d'un autre bloc : la palette le propose par son nom.
+  await page.locator("#bloc-2").click();
+  await page.locator("#ajoute-2-1").click();
+  await page.locator('[data-sorte="call"]').click();
+  await page.locator("#ajouter-options").selectOption({ label: "Quel souci" });
+  await page.locator("#ajouter-parmi button").click();
+  await expect(page.locator("#fiche-203")).toBeVisible();
+  expect([kept(203).flow, kept(2).skipped]).toEqual([2, 203]);
+  // Deux « Annuler » : le bot d'avant, puis rétablir.
+  await page.locator("#annuler").click();
+  await expect(at(203)).toHaveCount(0);
+  await page.locator("#annuler").click();
+  await expect(at(3)).toBeVisible();
+  expect(flows()).toEqual([{ id: 1, name: "Essai", kind: "default", blocks: expect.anything() }]);
+  expect(kept(2).received).toBe(3);
+
+  await speak(context, "ar");
+  await page.goto("/bot");
+  // Tout choisir : le Début reste.
+  await at(1).focus();
+  await page.keyboard.press("Control+a");
+  await name.focus();
+  await page.keyboard.type("كل شيء");
+  await look(page, info, "sous-parcours-choix-ar");
+  await page.keyboard.press("Enter");
+  // Tout s'y finirait : la raison se lit, et laisser la fin dehors suffit.
+  await expect(page.locator("#groupe-sous-nom-refus")).toContainText("كل شيء ينتهي");
+  await look(page, info, "sous-parcours-refus-ar");
+  await at(5).click({ modifiers: ["Shift"] });
+  await expect(name).toHaveValue("كل شيء");
+  await name.press("Enter");
+  await expect(page.locator(".bloc")).toHaveCount(3);
+  await expect(page.locator("#copie")).toContainText("أُنشئ المسار الفرعي");
+  expect(flows()[1].exits?.length).toBe(1);
+  await look(page, info, "sous-parcours-fait-ar");
+  // Dans un sous-parcours, on ne le propose pas.
+  await page.goto("/bot?flow=3");
+  await at(2).click();
+  await at(3).click({ modifiers: ["Shift"] });
+  await expect(page.locator("#fiche-groupe")).toBeVisible();
+  await expect(name).toHaveCount(0);
+  expect(problems).toEqual(Array(2).fill(expect.stringContaining("422 (Unprocessable")));
+});
+
 test("ac_p5_t7_shape_changed_meanwhile_e2e", async ({ page, context }) => {
   await page.goto("/bot");
   await page.locator("#bloc-3").click();
