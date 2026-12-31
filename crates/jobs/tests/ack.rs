@@ -878,6 +878,24 @@ async fn ac_p2_t35_ack_carries_the_chosen_name() -> R<()> {
     Ok(())
 }
 
+/// P2-T32c : l'accusé dit les horaires réglés au moment de l'envoi, pas à celui de l'écriture.
+#[tokio::test]
+async fn ac_p2_t32_sent_ack_reads_the_hours_in_force() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool.clone(), "horaires").await?;
+    f.receive(MailFolder::Inbox, simple("nadia@example.net"), AutoAcks::On).await?;
+    sqlx::query("UPDATE service_settings SET time_zone = 'Europe/Paris', team_hours[6] = '09:00-12:00'")
+        .execute(&pool)
+        .await?;
+    let fake = Fake::default();
+    f.send(&fake, T0).await?;
+    let [mail] = <[_; 1]>::try_from(fake.calls()).map_err(|_| "un seul accusé attendu")?;
+    let text = parsed(&mail)?.text.ok_or("pas de texte")?;
+    let said = "Notre équipe répond le samedi, de 09:00 à 12:00 (fuseau horaire : Europe/Paris).";
+    assert!(text.contains(said), "{text}");
+    Ok(())
+}
+
 /// P1-T22n : demande sans langue connue, l'accusé part dans la langue réglée.
 #[tokio::test]
 async fn ac_p1_t22_ack_written_in_the_set_language() -> R<()> {
