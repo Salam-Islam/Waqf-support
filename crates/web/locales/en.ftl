@@ -781,6 +781,11 @@ parole-absent = Understood, but this action is not available here.
 parole-changed = The request changed in the meantime. Read it again, then repeat the order.
 parole-refused = Sending is never done by voice: use the “Send” button or the keyboard.
 parole-failed = The bar is not responding. Try again.
+parole-guess = The AI suggests:
+parole-reading = The AI is reading your sentence…
+parole-unread = The AI could not read this sentence. Say it another way, or follow an example.
+parole-spent = The AI has reached its daily limit. Say it another way, or follow an example.
+parole-busy = The AI is already reading another sentence. Try again in a moment.
 parole-open = Ask
 parole-title = What would you like to do?
 parole-examples = For example
@@ -3352,7 +3357,7 @@ whole-start = Prepare the copy
 
 # AI draft settings (/admin/ai, P6-T5b2d)
 ai-title = Artificial intelligence (AI)
-ai-intro = When an agent asks, the AI installed on your servers suggests a reply based on your responses and articles. It sends nothing: a person reads, corrects and sends.
+ai-intro = When an agent asks, the AI installed on your servers suggests a reply based on your responses and articles. It sends nothing: a person reads, corrects and sends. It also reads the orders typed in “Ask” that the tool does not recognise, and suggests an action to confirm.
 ai-owner-only = Only an owner can change these settings.
 ai-no-model = No AI model is installed with this tool: there is nothing to turn on.
 ai-no-model-help = The person who runs the server can add one in its configuration.

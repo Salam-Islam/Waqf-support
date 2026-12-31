@@ -162,3 +162,94 @@ test("ac_p1_t25_order_from_every_screen_arabic_e2e", async ({ page, context }, i
   test.slow();
   await journey(page, context, info, "ar");
 });
+
+// P1-T25b : le modèle a choisi une ligne du menu. Son choix est simulé ici (le serveur est essayé en Rust, avec un faux modèle) ; la page dit
+// que l'IA lit, puis ce qu'elle propose, et rien ne se fait avant Valider.
+test("ac_p1_t25_model_proposal_waits_e2e", async ({ page, context }, info) => {
+  test.slow();
+  await context.addCookies([
+    { name: "__Host-sid", value: token.toString("base64url"), url, secure: true, httpOnly: true, sameSite: "Strict" },
+    { name: "__Host-waqf-lang", value: "fr", url, secure: true },
+  ]);
+  const problems: string[] = [];
+  page.on("pageerror", (error) => problems.push(String(error)));
+  let answer: object = {};
+  let release = () => {};
+  const read: string[] = [];
+  await page.route("**/parole", (route) => route.fulfill({ json: { kind: "ask" } }));
+  await page.route("**/parole/ia", async (route) => {
+    read.push(route.request().postData() ?? "");
+    await new Promise<void>((done) => (release = done));
+    await route.fulfill({ json: answer }).catch(() => {}); // abandonnée par la page
+  });
+  const said = page.getByRole("textbox", { name: "Dire un ordre" });
+  const heard = page.locator("#parole-etat");
+  const ok = page.getByRole("button", { name: "Valider", exact: true });
+  await page.goto("/inbox?view=open");
+  await page.keyboard.press("Control+j");
+  // Ouvrir une page : proposé, jamais fait d'office.
+  answer = { kind: "go", href: "/responses", guess: true, name: "Réponses types" };
+  await said.fill("je veux revoir nos textes tout prêts");
+  await said.press("Enter");
+  await expect(heard).toHaveText("L'IA lit votre phrase…");
+  await expect(ok).toBeHidden();
+  await expect(page.getByRole("button", { name: "Annuler", exact: true })).toBeVisible();
+  await look(page, info, "ia-lit");
+  release();
+  await expect(heard).toHaveText("L'IA propose : Réponses types");
+  // Le curseur reste dans le champ : une Entrée d'impatience ne valide rien.
+  await expect(said).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(ok).toBeVisible();
+  await look(page, info, "ia-propose");
+  await expect(page).toHaveURL(/view=open$/);
+  // Échap : rien n'est fait.
+  await page.keyboard.press("Escape");
+  await expect(ok).toBeHidden();
+  // Abandonnée pendant la lecture, la phrase suivante part aussitôt ; la première réponse, tardive, ne fait rien.
+  await said.fill("autre chose");
+  await said.press("Enter");
+  await expect.poll(() => read.length).toBe(2);
+  const late = release;
+  await page.keyboard.press("Escape");
+  await said.fill("montre ce que personne ne prend");
+  await said.press("Enter");
+  await expect.poll(() => read.length).toBe(3);
+  late();
+  answer = { kind: "show", target: "palette-view-unassigned", guess: true, name: "" };
+  // L'agent écrit déjà autre chose quand la réponse arrive : sa frappe reste dans le champ.
+  await said.fill("je tape la suite");
+  release();
+  await expect(ok).toBeVisible();
+  await expect(said).toBeFocused();
+  await expect(said).toHaveValue("je tape la suite");
+  await ok.click();
+  await expect(page).toHaveURL(/view=unassigned/);
+  await page.waitForLoadState();
+  // Budget du jour dépensé : dit en mots, la phrase reste.
+  await page.keyboard.press("Control+j");
+  answer = { kind: "unread", why: "budget" };
+  await said.fill("encore une");
+  await said.press("Enter");
+  await expect.poll(() => read.length).toBe(4);
+  release();
+  await expect(heard).toContainText("limite du jour");
+  await expect(said).toHaveValue("encore une");
+  // Sur une demande : un collègue la touche pendant la lecture, rien n'est proposé.
+  const number = sql(`WITH c AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id)
+    INSERT INTO conversations (contact_id, channel, subject, status, status_since) SELECT id, 'email', 'Essai du modèle', 'open', now() FROM c RETURNING number`);
+  await page.goto(`/c/WS-${number}`);
+  await page.keyboard.press("Control+j");
+  answer = { kind: "act", target: "palette-action-assign-me", guess: true, name: "" };
+  await said.fill("laisse, c'est pour ma pomme");
+  await said.press("Enter");
+  await expect.poll(() => read.length).toBe(5);
+  const version = page.locator('input[name="version"]').first();
+  const old = await version.inputValue();
+  sql(`UPDATE conversations SET version = version + 1 WHERE number = ${number}; SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${number}`);
+  await expect(version).not.toHaveValue(old);
+  release();
+  await expect(heard).toContainText("a changé entre-temps");
+  await expect(ok).toBeHidden();
+  expect(problems).toEqual([]);
+});

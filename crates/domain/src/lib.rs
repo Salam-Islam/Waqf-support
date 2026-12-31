@@ -48,6 +48,7 @@ pub mod old_path;
 pub mod organisation;
 pub mod outgoing;
 pub mod parole;
+pub mod parole_menu;
 pub mod parsed;
 pub mod pause;
 pub mod ports;

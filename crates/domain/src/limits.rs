@@ -1323,6 +1323,11 @@ pub const PAROLE_MAX_CHARS: usize = 200;
 pub const PAROLE_MAX_WORDS: usize = 24;
 /// Mots au plus du nom d'un collègue dans un ordre : au-delà, c'est une phrase, pas un nom.
 pub const PAROLE_NAME_MAX_WORDS: usize = 3;
+/// « Demander » (P1-T25b) : attente au plus d'une phrase lue par le modèle ; une page l'attend, un brouillon non.
+pub const AI_ORDER_TIMEOUT: Duration = Duration::from_secs(60);
+/// Dépense de ces lectures : gardée plus d'un jour, le budget est celui du jour.
+pub const AI_ORDERS_KEEP: Duration = Duration::from_hours(48);
+const _: () = assert!(AI_ORDERS_KEEP.as_secs() > 24 * 3_600);
 /// Formulaire de la barre : la phrase la plus longue, encodée (4 octets par caractère, `%XX`), et une marge.
 pub const PAROLE_FORM_MAX_BYTES: usize = PAROLE_MAX_CHARS * 4 * 3 + KIB;
 

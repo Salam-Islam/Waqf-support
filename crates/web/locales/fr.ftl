@@ -781,6 +781,11 @@ parole-absent = Compris, mais ce geste n'est pas possible ici.
 parole-changed = La demande a changé entre-temps. Relisez-la, puis redites l'ordre.
 parole-refused = Envoyer ne se fait pas à la parole : le bouton « Envoyer » ou le clavier.
 parole-failed = La barre ne répond pas. Réessayez.
+parole-guess = L'IA propose :
+parole-reading = L'IA lit votre phrase…
+parole-unread = L'IA n'a pas pu lire cette phrase. Dites-le autrement, ou suivez un exemple.
+parole-spent = L'IA a atteint sa limite du jour. Dites-le autrement, ou suivez un exemple.
+parole-busy = L'IA lit déjà une autre phrase. Réessayez bientôt.
 parole-open = Demander
 parole-title = Que voulez-vous faire ?
 parole-examples = Par exemple
@@ -3343,7 +3348,7 @@ whole-start = Préparer la copie
 
 # Réglages des brouillons de l’IA (/admin/ai, P6-T5b2d)
 ai-title = Intelligence artificielle (IA)
-ai-intro = Quand un agent le demande, l’IA installée sur vos serveurs propose une réponse d’après vos réponses types et vos articles. Elle n’envoie rien : une personne relit, corrige et envoie.
+ai-intro = Quand un agent le demande, l’IA installée sur vos serveurs propose une réponse d’après vos réponses types et vos articles. Elle n’envoie rien : une personne relit, corrige et envoie. Elle lit aussi les ordres de « Demander » que l’outil ne reconnaît pas, et propose un geste à valider.
 ai-owner-only = Seul un propriétaire change ces réglages.
 ai-no-model = Aucun modèle d’IA n’est installé avec cet outil : rien à allumer.
 ai-no-model-help = La personne qui gère le serveur en ajoute un dans sa configuration.

@@ -141,6 +141,15 @@ const NEGATIONS: &[&str] = &[
     "don", "isnt", "cant", "wont", "لا", "ليس", "ليست", "لم", "لن", "غير", "بدون",
 ];
 
+fn negates(words: &[&str]) -> bool {
+    words.iter().any(|word| NEGATIONS.contains(word))
+}
+
+/// Vrai si la phrase porte une négation : « ce n'est pas un spam ».
+pub fn negated(text: &str) -> bool {
+    negates(&fold(text).split_whitespace().collect::<Vec<_>>())
+}
+
 /// Petits mots retirés du titre d'une réponse cherchée : « insérer la réponse pour l'heure » cherche « heure ».
 const STOP_WORDS: &[&str] = &[
     "la", "le", "les", "l", "un", "une", "de", "du", "des", "d", "pour", "sur", "the", "a", "an", "for", "about", "of",
@@ -152,12 +161,15 @@ const TRIGGERS: &[&str] = &[
     "envoie",
     "envoyez",
     "expedier",
+    "expedie",
     "publier",
     "publie",
     "mettre en ligne",
     "send",
     "publish",
     "ارسل",
+    "ارسلها",
+    "ارسله",
     "ابعث",
     "انشر",
 ];
@@ -484,8 +496,10 @@ pub fn interpret(text: &str) -> Result<Order, NotUnderstood> {
     }
     let folded = fold(text);
     let words: Vec<&str> = folded.split_whitespace().collect();
+    let triggers = || TRIGGERS.iter().any(|t| !spans(&words, t).is_empty());
+    // Trop longue pour les tables, mais « envoie » y reste refusé : le modèle ne la lira pas (`parole_menu`).
     if words.is_empty() || words.len() > PAROLE_MAX_WORDS {
-        return Err(NotUnderstood);
+        return if triggers() { Ok(Order::Refused) } else { Err(NotUnderstood) };
     }
     if let Some(order) = request_number(text) {
         return Ok(order);
@@ -504,10 +518,10 @@ pub fn interpret(text: &str) -> Result<Order, NotUnderstood> {
         }
         return if title.is_empty() { Err(NotUnderstood) } else { Ok(Order::Prepare(title.join(" "))) };
     }
-    if TRIGGERS.iter().any(|t| !spans(&words, t).is_empty()) {
+    if triggers() {
         return Ok(Order::Refused);
     }
-    if !words.iter().any(|word| NEGATIONS.contains(word)) {
+    if !negates(&words) {
         if let Some(order) = page(&words) {
             return Ok(order);
         }

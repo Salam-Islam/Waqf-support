@@ -82,6 +82,7 @@ rester utilisable et ne jamais déborder sur un téléphone.
   change la demande montre « Compris : <geste> » puis Valider et Annuler (boutons à trait, focus sur Valider, Échap annule, puis
   ferme) ; aller se fait tout de suite (« Fait : … »), un geste validé dit « Demandé : … » (la page dit s'il est fait) ; une réponse type nommée arrive en
   proposition, sur sa propre ligne ; envoyer est refusé en mots.
+  Phrase lue par le modèle (P1-T25b) : « L'IA lit votre phrase… », puis « L'IA propose : <geste> » avec les mêmes boutons ; aucun autre signe.
 - Page « Demandes » (P1-T21e1, CIBLE écran 09) : pleine largeur, sans volet. En tête le titre, le compte trouvé, la
   période, et « Échap retour à ma file » ; le champ à trait avec la loupe ; « Regrouper par » en segments (le choisi
   souligné de lapis, `aria-current`) et, au bout, l'élargissement à toute la période. À gauche les groupes (titre, nombre,

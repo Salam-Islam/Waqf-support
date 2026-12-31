@@ -29,5 +29,6 @@ pub async fn run<C: Clock, P: Pause>(pool: &PgPool, clock: &C, pause: &mut P) {
 async fn purge(pool: &PgPool, now: Timestamp) -> Result<u64, RepoError> {
     Ok(store::drafts::purge(pool, now).await?
         + store::ai_runs::purge(pool, now).await?
-        + store::ai_sandbox::purge(pool, now).await?)
+        + store::ai_sandbox::purge(pool, now).await?
+        + store::ai_orders::purge(pool, now).await?)
 }

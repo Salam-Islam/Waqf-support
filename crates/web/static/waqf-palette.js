@@ -490,7 +490,8 @@
     const heard = document.getElementById("parole-etat");
     const confirm = document.getElementById("parole-gestes");
     const opener = document.getElementById("parole-ouvrir");
-    if (bar instanceof HTMLFormElement && said instanceof HTMLInputElement && heard && confirm && opener) {
+    const validate = document.getElementById("parole-valider");
+    if (bar instanceof HTMLFormElement && said instanceof HTMLInputElement && heard && confirm && validate && opener) {
       // Fermé, le focus revient où l'agent était (sa réponse en cours, par exemple), sinon au bouton.
       let before = null;
       const show = (on, from = document.activeElement) => {
@@ -516,11 +517,21 @@
       // nouvelle phrase (ou après Annuler) ne fait rien.
       let asked = 0;
       let busy = false;
+      let reading = null;
+      // La version de la demande quand l'agent a dit son ordre : il parlait de ce qu'il voyait.
+      let spoken;
+      // Abandonner la phrase en cours, sans attendre le modèle.
+      const drop = () => {
+        asked++;
+        reading?.abort();
+        busy = false;
+      };
       // Le même texte deux fois de suite est annoncé de nouveau : la zone est vidée, puis remplie à l'image suivante.
       const settle = (text) => {
         heard.textContent = "";
         if (text) requestAnimationFrame(() => (heard.textContent = text));
         confirm.hidden = true;
+        validate.hidden = false;
         awaiting = null;
       };
       // Vide, le champ suit la page (le texte d'aide en arabe se lit de droite à gauche) ; écrit, il suit la phrase.
@@ -551,18 +562,19 @@
           filter();
         });
       }
-      function propose(says, act) {
+      // `guess` : le modèle l'a choisi, la page le dit.
+      function propose(says, act, guess) {
         settle("");
-        requestAnimationFrame(() => (heard.textContent = `${bar.dataset.understood} ${says}`));
+        requestAnimationFrame(() => (heard.textContent = `${guess ? bar.dataset.guess : bar.dataset.understood} ${says}`));
         confirm.hidden = false;
-        awaiting = { says, act, version: version() };
+        awaiting = { says, act };
         // Le focus ne saute à Valider que si l'agent est resté dans la barre : ailleurs, sa frappe suivante ne
-        // doit pas valider un geste à son insu.
-        if (document.activeElement === said) document.getElementById("parole-valider")?.focus();
+        // doit pas valider un geste à son insu. Jamais pour le modèle, qui répond quand il veut : une Entrée d'impatience validerait.
+        if (document.activeElement === said && !guess) validate.focus();
       }
       // « Passer à » un nom : un des collègues que la page propose déjà ; sans nom, rendre la demande à l'équipe.
       const parts = (text) => fold(text).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-      function pass(words, done) {
+      function pass(words, done, guess) {
         const wanted = parts(words);
         const forms = Array.from(document.querySelectorAll('form[id^="pass-"]')).filter(
           (form) => (form.id === "pass-none") === (wanted.length === 0),
@@ -585,39 +597,52 @@
           const button = document.getElementById(id)?.querySelector("button");
           button?.click();
           return !!button;
-        });
+        }, guess);
       }
       // `text` : la phrase envoyée. Comprise, elle quitte le champ (sauf si l'agent l'a déjà changée) ; pas comprise,
       // elle y reste pour être reformulée.
       function understood(data, text) {
+        const guess = data?.guess === true;
         const done = () => {
           if (said.value.trim() === text) {
             said.value = "";
             said.removeAttribute("dir");
           }
         };
+        const waits = guess || data?.kind === "act" || data?.kind === "pass";
+        if (waits && spoken !== version()) return settle(bar.dataset.changed ?? "");
         if (data?.kind === "refused") return settle(bar.dataset.refused ?? "");
         if (data?.kind === "prepare") {
           done();
           return prepare(String(data.words ?? ""));
         }
-        if (data?.kind === "pass") return pass(String(data.words ?? ""), done);
+        if (data?.kind === "pass") return pass(String(data.words ?? ""), done, guess);
         // L'adresse vient de notre serveur ; elle reste sur ce site quoi qu'il arrive.
         if (data?.kind === "go" && /^\/(?!\/)/.test(String(data.href))) {
+          const leave = () => {
+            window.location.assign(data.href);
+            return true;
+          };
+          if (guess) return done(), propose(String(data.name ?? ""), leave, guess);
           settle(""); // la phrase reste : l'agent peut refuser de quitter une page non enregistrée
-          return window.location.assign(data.href);
+          leave();
+          return;
+        }
+        if (data?.kind === "unread") {
+          return settle((data.why === "budget" ? bar.dataset.spent : data.why === "busy" ? bar.dataset.busy : bar.dataset.unread) ?? "");
         }
         const option = typeof data?.target === "string" ? document.getElementById(data.target) : null;
         if (!option) return settle((data?.kind === "unknown" ? bar.dataset.unknown : bar.dataset.absent) ?? "");
         done();
-        if (data.kind === "act") {
+        if (data.kind === "act" || guess) {
           return propose(label(option), () => {
             // La page a pu être relue : la commande du même nom.
             const now = document.getElementById(option.id);
-            const there = now && document.querySelector(now.dataset.target ?? "");
+            // Une vue n'a pas de cible : elle porte son adresse.
+            const there = now && (now.dataset.run === "go" || document.querySelector(now.dataset.target));
             if (there) run(now);
             return !!there;
-          });
+          }, guess);
         }
         settle(`${bar.dataset.done} ${label(option)}`);
         run(option);
@@ -634,19 +659,33 @@
         settle(""); // la proposition d'avant ne vaut pas pour la page d'aujourd'hui
         busy = true;
         const mine = ++asked;
+        spoken = version();
+        const stop = (reading = new AbortController());
         const token = document.querySelector('meta[name="csrf-token"]')?.content ?? "";
-        fetch(bar.dataset.url, {
-          method: "POST",
-          headers: {
-            "HX-CSRF": token,
-            Accept: "application/json",
-            "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-          },
-          body: new URLSearchParams({ texte: text }),
-          credentials: "same-origin",
-          redirect: "error",
-        })
-          .then((res) => (res.ok ? res.json() : Promise.reject(res.status)))
+        let late;
+        const ask = (url) =>
+          fetch(url, {
+            method: "POST",
+            headers: {
+              "HX-CSRF": token,
+              Accept: "application/json",
+              "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+            },
+            body: new URLSearchParams({ texte: text }),
+            credentials: "same-origin",
+            redirect: "error",
+            signal: stop.signal,
+          }).then((res) => (res.ok ? res.json() : Promise.reject(res.status)));
+        ask(bar.dataset.url)
+          .then((data) => {
+            // Les tables n'ont rien reconnu : le modèle lit la phrase (P1-T25b), ce qui peut prendre une minute.
+            if (data?.kind !== "ask" || mine !== asked) return data;
+            settle(bar.dataset.reading ?? "");
+            confirm.hidden = false; // Annuler seul
+            validate.hidden = true;
+            late = setTimeout(() => stop.abort(), 70_000); // le serveur rend la main en une minute
+            return ask(`${bar.dataset.url}/ia`);
+          })
           .then((data) => {
             if (mine === asked) understood(data, text);
           })
@@ -654,22 +693,24 @@
             if (mine === asked) settle(bar.dataset.failed ?? "");
           })
           .finally(() => {
-            busy = false;
+            clearTimeout(late);
+            // Une phrase abandonnée ne libère pas la suivante.
+            if (reading === stop) busy = false;
           });
       });
-      document.getElementById("parole-valider")?.addEventListener("click", () => {
+      validate.addEventListener("click", () => {
         const order = awaiting;
         if (!order) return;
         said.focus(); // Valider disparaît : le focus revient au champ avant que le geste agisse
         // Le geste a pu disparaître entre-temps ; et c'est la page qui dit s'il est fait (il peut demander une confirmation).
         // Quelqu'un d'autre a touché la demande depuis : l'agent la relit et redit son ordre.
-        if (order.version !== version()) return settle(bar.dataset.changed ?? "");
+        if (spoken !== version()) return settle(bar.dataset.changed ?? "");
         const did = order.act();
         settle(did ? `${bar.dataset.asked} ${order.says}` : (bar.dataset.absent ?? ""));
         if (did && narrow.matches) show(false);
       });
       const cancel = () => {
-        asked++;
+        drop();
         settle("");
         said.focus();
       };
@@ -682,7 +723,7 @@
         });
       }
       const close = () => {
-        asked++;
+        drop();
         settle("");
         show(false);
       };

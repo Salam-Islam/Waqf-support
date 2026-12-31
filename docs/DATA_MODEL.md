@@ -1262,6 +1262,9 @@ CREATE TABLE tracking_tokens (
 --           chemin : masked (question lue par le modèle), failed_check (1 à 12, AI §4), raw (réponse refusée), body, cards (fiches lues, JSON).
 --           [DB] un seul essai pas fini par personne. Aucun lien avec une demande ou un contact. Oublié deux jours après son départ
 --           (`AI_SANDBOX_KEEP`, tâche `purge_brouillons`). Hors de l'export complet ; app_ro : aucun droit.
+-- ai_orders : (migration 0208, P1-T25b, `store::ai_orders`) dépense d'une phrase de « Demander » lue par le modèle : id, started_at, model, calls,
+--           input_used, output_used (le pire au départ, puis le réel), dans le même budget du jour. Ni la phrase, ni son auteur, ni le choix.
+--           Oubliée après deux jours (`AI_ORDERS_KEEP`, tâche `purge_brouillons`). Hors de l'export complet ; app_ro : aucun droit.
 -- Une autre fonction de l'IA (résumé, traduction) ajoutera sa colonne `task` avec son code.
 -- État : Prévu (P6-T5). Aucune migration ne la crée.
 CREATE TABLE ai_feedback (ai_run_id uuid REFERENCES ai_runs(id) ON DELETE CASCADE,
@@ -1437,6 +1440,7 @@ l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse
 | `bot_answers` | **Fait (0142)** : lignes de ses conversations supprimées, dans la transaction qui marque le contact effacé ; aucune ligne neuve ensuite |
 | `bot_list_entries`, `bot_list_answers` | **Fait (0145)** : toute entrée dont une réponse « email » est une adresse du contact, y compris celle qu'annonçaient ses emails sans être sur sa fiche, supprimée en entier dans la transaction qui marque le contact effacé (même règle qu'ailleurs pour une adresse annoncée qui est celle d'une autre fiche : elle reste) ; et l'entrée dont une demande du contact est née (0147), même si son email a déjà été purgé. Une adresse ou un nom écrits dans un texte libre ne se retrouvent pas seuls : recherche par un administrateur (P5-T16c). Sans contact, ni l'effacement ni l'export d'une fiche ne la trouvent : une entrée se cherche par son email et se supprime à la main (P5-T16c) ; restaurer une sauvegarde d'avant la ferait revenir |
 | `ai_runs`, `ai_drafts`, `ai_run_sources` | **Fait (0161)** : passages de ses demandes, et ceux qui répondent à un de ses messages dans la demande d'un autre, supprimés avec leur texte dans la transaction qui marque le contact effacé ; aucun neuf ensuite |
+| `ai_orders` | non concerné : une dépense, sans phrase ni personne ; oubliée en deux jours |
 | `ai_sandbox` | non concerné : question inventée par une personne de l'équipe, sans lien avec un contact ; oubliée en deux jours |
 | `ai_feedback` | `comment` à NULL pour les conversations du contact |
 | `kb_feedback` | non concerné (anonyme) |

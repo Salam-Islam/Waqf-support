@@ -1230,24 +1230,43 @@ async fn audit_anchor(
 
 type Drafter = jobs::ai_drafts::Drafter<ai::openai::OpenAiCompatible>;
 
+type LocalModel = (ai::profile::Profile, ai::openai::OpenAiCompatible, String);
+
 /// Le modèle de `[ai]`, refusé au démarrage s'il n'est pas local.
-fn drafter(config: &Config, pool: &sqlx::PgPool) -> Result<Option<Arc<Drafter>>> {
+fn local_model(config: &Config) -> Result<Option<LocalModel>> {
     use ai::openai::{Dialect, Endpoint, OpenAiCompatible, Reach};
     let Some(AiConfig { url, model }) = &config.ai else { return Ok(None) };
     let endpoint = Endpoint::parse(url).context("[ai] url")?;
     let profile = ai::profile::Profile::local();
     let client =
         OpenAiCompatible::new(&profile, endpoint, model, None, Reach::Direct, Dialect::LLAMA_CPP).context("[ai]")?;
+    Ok(Some((profile, client, model.clone())))
+}
+
+/// La tâche des brouillons, avec ce modèle.
+fn drafter(config: &Config, pool: &sqlx::PgPool) -> Result<Option<Arc<Drafter>>> {
+    let Some((profile, client, model)) = local_model(config)? else { return Ok(None) };
     let nonce = || ai::context::Nonce::draw(&mut web::secret_rng());
     let allowed = allowed_links(config)?;
     Ok(Some(Arc::new(Drafter {
         pool: pool.clone(),
         profile,
         client,
-        model: model.clone(),
+        model,
         allowed,
         nonce,
         recheck: limits::AI_DRAFT_POLL_INTERVAL,
+    })))
+}
+
+/// Lecture des phrases de « Demander » (P1-T25b), par le modèle des brouillons ; `None` sans `[ai]`.
+fn ai_orders(config: &Config, pool: &sqlx::PgPool) -> Result<Option<web::ReadOrder>> {
+    let Some((profile, client, model)) = local_model(config)? else { return Ok(None) };
+    let reader =
+        Arc::new(jobs::ai_orders::OrderReader::new(pool.clone(), profile, client, model, limits::AI_ORDER_TIMEOUT));
+    Ok(Some(Arc::new(move |menu: Vec<&'static str>, phrase: String, now| {
+        let reader = reader.clone();
+        Box::pin(async move { reader.read(&menu, &phrase, now).await })
     })))
 }
 
@@ -2208,6 +2227,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         copies,
         ai: config.ai.is_some().then_some(jobs::ai_drafts::left_out),
         ai_service: Some(ai_service(&config)?),
+        ai_orders: ai_orders(&config, &pool)?,
         antivirus: if antivirus.is_some() { web::Installed::Yes } else { web::Installed::No },
         version: running_version(&std::env::var("WAQF_VERSION").unwrap_or_default()),
         mail_secrets: credentials_dir(),
