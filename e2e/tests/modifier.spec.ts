@@ -366,7 +366,9 @@ test("ac_p5_t7_caret_and_state_stay_true_e2e", async ({ page }) => {
   await page.locator("#bloc-1").click();
   await expect(state(page)).toHaveText("Enregistré");
   await expect(page.locator("iframe[name=apercu]")).toHaveAttribute("src", /lang=ar(&block=\d+)?$/);
-  // Le droit de modifier est retiré : on le dit, et la saisie reste.
+  // Le droit de modifier est retiré : on le dit, et la saisie reste. Le battement de présence se tait : il l'apprendrait parfois avant
+  // le geste et rechargerait la page (c'est `ac_p5_t12_right_withdrawn_seen_on_the_page_e2e`).
+  await page.route("**/bot/presence", (route) => route.abort());
   sql(`UPDATE agents SET role = 'viewer' WHERE id = '${agent}';`);
   try {
     await page.locator("#bloc-4").click();
