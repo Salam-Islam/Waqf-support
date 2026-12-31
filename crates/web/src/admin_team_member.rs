@@ -44,6 +44,8 @@ struct ExtraChoice {
     by_role: bool,
     /// L'auteur ne l'a pas par son rôle : il peut le retirer, pas le donner.
     blocked: bool,
+    /// Celui qu'il exige (D11 sans D10 est refusé) : valeur et clé. La page coche les deux.
+    needs: Option<(&'static str, &'static str)>,
 }
 
 #[derive(Template)]
@@ -155,6 +157,7 @@ async fn extra_choices(state: &AppState, cap: &CanManageTeam, target: AgentId) -
             may_expire: extra.may_expire(),
             by_role: table.agent_has(extra.right()),
             blocked: !cap.access().may_give(extra) && !active.contains(extra),
+            needs: extra.requires().map(|needed| (needed.as_str(), extra_key(needed))),
         })
         .collect())
 }

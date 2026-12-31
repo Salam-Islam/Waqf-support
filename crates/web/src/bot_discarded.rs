@@ -9,7 +9,7 @@ use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use domain::authz::{can_edit_bot, can_edit_shared_responses, can_follow_bot, can_publish_bot};
-use domain::bot::graph::{BlockId, FlowId};
+use domain::bot::graph::{BlockId, Flow, FlowId, Graph};
 use domain::ports::SecretRng;
 use domain::{BotOpId, Locale, ResponseId};
 use serde::Deserialize;
@@ -19,7 +19,7 @@ use store::bot_rollback::{self, Discarded, Waiting};
 use store::responses::{Editor, ResponsesError};
 
 use crate::admin_tags::field;
-use crate::bot_changes::{Change, Target};
+use crate::bot_changes::{Change, Target, separators};
 use crate::bot_history::not_found;
 use crate::bot_publish::{answer, asked, failed, read, sheet};
 use crate::bot_switch::Lock;
@@ -50,6 +50,28 @@ pub(crate) struct Aside {
     /// Révision du texte de la réponse.
     pub(crate) seen: Option<u32>,
     of: Option<Target>,
+    /// Où le voir sur le dessin.
+    pub(crate) see: Option<String>,
+}
+
+/// Où est chaque écart : sa place sur le dessin, et son parcours, car deux blocs peuvent porter le même titre. Un bloc « retiré » qui n'a fait que changer de parcours le dit.
+pub(crate) fn place(asides: &mut [Aside], changes: &[Change], before: &Graph, after: &Graph, tr: &Tr<'_>) {
+    let home = |graph: &Graph, id: BlockId| {
+        let holds = |flow: &&Flow| flow.blocks.iter().any(|block| block.id == id);
+        graph.flows().iter().find(holds).map(|flow| flow.name.as_str().to_owned())
+    };
+    for aside in asides {
+        aside.see = changes.iter().find(|change| Some(change.of) == aside.of).and_then(|change| change.see.clone());
+        let Some(Target::Block(id)) = aside.of else { continue };
+        let is = home(after, id);
+        if aside.what == tr.msg("aside-block-removed") && is.is_some() {
+            aside.what = tr.msg("aside-block-moved");
+        }
+        if let Some(name) = is.or_else(|| home(before, id)) {
+            aside.what.push_str(separators(tr).1);
+            aside.what.push_str(&tr.with("bot-log-flow-title", name));
+        }
+    }
 }
 
 fn target(mark: &Discarded) -> Option<Target> {
@@ -114,6 +136,7 @@ pub(crate) fn asides(waiting: &[Waiting], changes: &[Change], tr: &Tr<'_>) -> Ve
             },
             seen: *revision,
             of,
+            see: None,
         }
     };
     waiting.iter().map(aside).collect()
@@ -288,7 +311,7 @@ mod tests {
     use store::bot_rollback::{Discarded, Waiting};
     use store::responses::ResponsesError;
 
-    use super::{ResponseId, Target, Undo, asides, refusal, refusal_said, target};
+    use super::{ResponseId, Target, Undo, asides, place, refusal, refusal_said, target};
     use crate::bot_changes::Change;
     use crate::i18n::I18n;
 
@@ -372,6 +395,52 @@ mod tests {
                 ("Bloc 3", "bouton 2 (Arabe)", Undo::No(Some("aside-no-undo"))),
                 ("Un élément du bot", "langue servie ou non", Undo::No(Some("aside-choose"))),
                 ("Un élément du bot", "bouton 2 (Arabe)", Undo::No(Some("aside-no-undo"))),
+            ]
+        );
+        Ok(())
+    }
+
+    /// Deux blocs de même titre se distinguent : le parcours de chacun, et un lien vers lui. Un bloc passé dans un autre
+    /// parcours n'est pas « retiré ».
+    #[test]
+    fn ac_p5_t18_set_aside_changes_say_where_they_are() -> R {
+        let graph = |inside: u32| -> R<_> {
+            let team = r#",{"id":3,"type":"team"},{"id":9,"type":"team"}"#;
+            let (one, two) = if inside == 1 { (team, "") } else { ("", team) };
+            let file = format!(
+                r#"{{"format":3,"flows":[
+                {{"id":1,"name":"Un","kind":"main","trigger":{{"channels":["site"],"paths":[],"locales":[]}},"blocks":[{{"id":1,"type":"start","next":null}}{one}]}},
+                {{"id":2,"name":"Deux","kind":"default","blocks":[{{"id":5,"type":"start","next":null}}{two}]}}],"responses":[]}}"#
+            );
+            Ok(kb::bot_format::read_graph_for_compare(file.as_bytes())?.0)
+        };
+        let (before, after) = (graph(1)?, graph(2)?);
+        let change = Change {
+            of: Target::Block(BlockId::new(3)?),
+            title: "Écrire à l’équipe".to_owned(),
+            state: "bot-log-changed",
+            lines: Vec::new(),
+            quiet: "",
+            take: None,
+            alone: None,
+            see: Some("/bot?flow=2#ouvrir-3".to_owned()),
+        };
+        let of = |change: &str, block| Waiting {
+            mark: Discarded { block: Some(block), ..mark(change) },
+            undo: true,
+            revision: None,
+        };
+        let waiting = [of("block_removed", 3), of("kind", 9), of("block_removed", 8)];
+        let i18n = I18n::load()?;
+        let tr = i18n.of_address("fr");
+        let mut found = asides(&waiting, std::slice::from_ref(&change), &tr);
+        place(&mut found, &[change], &before, &after, &tr);
+        assert_eq!(
+            found.iter().map(|a| (a.what.as_str(), a.see.as_deref())).collect::<Vec<_>>(),
+            [
+                ("bloc passé dans un autre parcours ; Parcours « Deux »", Some("/bot?flow=2#ouvrir-3")),
+                ("sorte ou réglages du bloc ; Parcours « Deux »", None),
+                ("bloc retiré", None),
             ]
         );
         Ok(())

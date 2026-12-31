@@ -104,7 +104,7 @@
       told = read ? sent : "";
       draw();
       // Droit retiré (403) : la page relue ne se modifie plus.
-      const late = read ? read.dataset.etat : req.status === 403 && "refus";
+      const late = read ? read.dataset.etat : { 401: "session", 403: "refus" }[req.status];
       if (late && bench() && late !== bench().dataset.empreinte) document.dispatchEvent(new CustomEvent("waqf:ailleurs", { detail: late }));
       if (again) soon();
       again = false;

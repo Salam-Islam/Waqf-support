@@ -55,7 +55,7 @@
 {%- for a in sheet.aside %}
 <li>
 <div id="ecarte-{{ a.id }}">
-<p><b><bdi>{{ a.title }}</bdi></b></p>
+<p><b>{% if let Some(see) = a.see %}<a href="{{ see }}"><bdi>{{ a.title }}</bdi></a>{% else %}<bdi>{{ a.title }}</bdi>{% endif %}</b></p>
 <p class="hint">{{ a.what }}</p>
 </div>
 <div class="ecarte-suite">

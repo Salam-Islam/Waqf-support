@@ -52,7 +52,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-passkey.js",
-        integrity: "sha384-LlPSUWm8jWt2/GOUJNXHZHRpDDutZUknXjngn1RsMsYyfGrZ9kdIcCP0lrKytsLG",
+        integrity: "sha384-jKAeYYnlgF9Oaa8bzCuNJbJ1Z0ne3mOX/robCpEMy9I28VqeUjAypxIJ/YXTscDg",
         body: include_bytes!("../static/waqf-passkey.js"),
     },
     Asset {
@@ -133,14 +133,14 @@ pub(crate) const MENU_SCRIPT: Asset = Asset {
 /// Modifier le bot à plusieurs (P5-T12b), avec les précédents.
 pub(crate) const COLLEAGUES_SCRIPT: Asset = Asset {
     name: "waqf-collegues.js",
-    integrity: "sha384-lVT5dXcirjDlXWjvDE+rCn1qdDT7qexrNAG+XEQqQPF+g2dM8Cm3pvlcF6XQOMN4",
+    integrity: "sha384-dHnB/AMJP98Y0pzHKiYst5PbOxzovcPlrZeIt5NDPzU2Wqo4itL8Q05DpUnLSeTI",
     body: include_bytes!("../static/waqf-collegues.js"),
 };
 
 /// Gestes de l'éditeur du bot (P5-T7), seul sur `/bot`, pour qui modifie le bot.
 pub(crate) const GESTURES_SCRIPT: Asset = Asset {
     name: "waqf-gestes.js",
-    integrity: "sha384-MTAR3dk0CpGS+8pAZaHTxajH50whTWO6GteioXCaYEMn3V5EghuYSN0dwVBLcV5d",
+    integrity: "sha384-xTrpvmBxSz4ANGcUNeSQuRHcmKx8ttxHlLNUpYMU6zPekAd+LPkbDOvrsER9cH4L",
     body: include_bytes!("../static/waqf-gestes.js"),
 };
 

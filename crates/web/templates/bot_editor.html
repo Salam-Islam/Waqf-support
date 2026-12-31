@@ -135,7 +135,7 @@
 {%- if edits %}
 {%- let [undo, redo] = steps %}
 {#- Après l'état : son texte change au moment du clic, et pousserait les boutons sous la souris. #}
-<p id="etat" class="etat" role="status" data-saving="{{ tr.msg("save-saving") }}" data-saved="{{ tr.msg("save-saved") }}" data-undo="{{ tr.msg("save-undone") }}" data-redo="{{ tr.msg("save-redone") }}" data-refused="{{ tr.msg("save-refused") }}" data-offline="{{ tr.msg("save-offline") }}" data-session="{{ tr.msg("save-session") }}" data-closed="{{ tr.msg("save-closed") }}" data-elsewhere="{{ tr.msg("save-elsewhere") }}" data-later="{{ tr.msg("save-later") }}"></p>
+<p id="etat" class="etat" role="status" data-saving="{{ tr.msg("save-saving") }}" data-saved="{{ tr.msg("save-saved") }}" data-undo="{{ tr.msg("save-undone") }}" data-redo="{{ tr.msg("save-redone") }}" data-refused="{{ tr.msg("save-refused") }}" data-offline="{{ tr.msg("save-offline") }}" data-session="{{ tr.msg("save-session") }}" data-closed="{{ tr.msg("save-closed") }}" data-elsewhere="{{ tr.msg("save-elsewhere") }}" data-later="{{ tr.msg("save-later") }}" data-barred="{{ tr.msg("save-barred") }}" data-ended="{{ tr.msg("save-ended") }}"></p>
 <button type="button" id="etat-voir" class="button-link" hidden>{{ tr.msg("save-see") }}</button>
 <button type="button" id="etat-encore" class="button-link" hidden>{{ tr.msg("save-retry") }}</button>
 <div class="reculer">
