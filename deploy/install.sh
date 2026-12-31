@@ -7,13 +7,11 @@
 # Avant le « oui », rien n'est écrit. L'image est celle du commit de ces fichiers, et sa signature doit le prouver.
 # Relançable : une installation interrompue reprend ; une application déjà en service n'est jamais modifiée, seul le lien
 # du premier compte est redemandé (refusé dès qu'un compte existe). Mettre à jour : stack/release.sh, pas ce script.
-# --check : contrôles seulement. WAQF_DOMAIN et WAQF_OWNER_EMAIL : réponses données d'avance.
+# --check : contrôles seulement. WAQF_DOMAIN, WAQF_OWNER_EMAIL et WAQF_SOURCE : réponses données d'avance.
 # WAQF_PREFIX (tests seulement) : dossier mis devant les chemins du serveur.
 set -euo pipefail
 umask 022
 
-readonly IMAGE=ghcr.io/salam-islam/waqf-support
-readonly IDENTITY=https://github.com/Salam-Islam/Waqf-support/.github/workflows/ci.yml@refs/heads/main
 readonly ISSUER=https://token.actions.githubusercontent.com
 readonly DOMAIN_PATTERN='^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'
 readonly EMAIL_PATTERN='^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$'
@@ -80,6 +78,25 @@ fi
 [[ $COMMIT =~ ^[0-9a-f]{40}$ ]] || die "version inconnue : cloner le dépôt avec git (docs/INSTALLER.md)"
 readonly COMMIT
 
+# Dépôt qui publie et signe l'image (P2-T54e) : celui d'où viennent ces fichiers. S'il ne se lit pas (archive, autre hébergeur, alias
+# SSH), la question est posée : jamais notre dépôt à la place du leur sans le dire. WAQF_SOURCE : réponse donnée d'avance.
+readonly SOURCE=$PREFIX/etc/waqf/source
+readonly OURS=Salam-Islam/Waqf-support
+readonly REPO_NAME='[A-Za-z0-9-]+/[A-Za-z0-9._-]+'
+repo=${WAQF_SOURCE:-}
+if [[ -z $repo && -e $REPO/.git ]]; then
+	origin=$(repo_git remote get-url origin 2>/dev/null || true)
+	origin=${origin%/}
+	[[ ! ${origin%.git} =~ ^(https://([^/@]+@)?github\.com/|(ssh://)?git@github\.com[:/])($REPO_NAME)$ ]] || repo=${BASH_REMATCH[4]}
+fi
+[[ -n $repo ]] || repo=$(ask "Dépôt GitHub qui publie l'image, « Organisation/Dépôt » (Entrée : $OURS) :")
+repo=${repo:-$OURS}
+[[ $repo =~ ^$REPO_NAME$ ]] || die "dépôt invalide : $repo (« Organisation/Dépôt » attendu)"
+[[ ${repo,,} != "${OURS,,}" ]] || repo=$OURS
+readonly repo
+readonly IMAGE=ghcr.io/${repo,,}
+readonly IDENTITY=https://github.com/$repo/.github/workflows/ci.yml@refs/heads/main
+
 echo "== Contrôles (rien n'est écrit)"
 problems=()
 problem() { problems+=("$1"); }
@@ -119,7 +136,7 @@ if ((${#problems[@]} > 0)); then
 	printf '   à corriger : %s\n' "${problems[@]}" >&2
 	die "${#problems[@]} point(s) à corriger, rien n'a été changé"
 fi
-echo "   machine prête, version $COMMIT"
+echo "   machine prête, version $COMMIT de $repo"
 own=$(ip -o addr show scope global | awk '{ sub("/.*", "", $4); print $4 }')
 other=$(grep -vxFf <(printf '%s\n' "$own") <<<"$addresses" || true)
 [[ -z $other ]] ||
@@ -132,7 +149,7 @@ Ce qui va changer sur cette machine, à réserver à l'outil :
   - SSH : par clé seulement, pour « $admin » et « deploy » ; plus de mot de passe, plus de root ;
   - pare-feu : remis à zéro, seuls SSH, 80 et 443 restent ouverts ;
   - Docker et cosign installés ; mises à jour de sécurité de Debian et sauvegarde chaque nuit activées ;
-  - l'application en ligne sur https://$DOMAIN
+  - l'application en ligne sur https://$DOMAIN ; elle et ses mises à jour viennent de github.com/$repo
 Gardez cette fenêtre ouverte jusqu'à avoir réussi une nouvelle connexion SSH.
 
 TXT
@@ -152,7 +169,10 @@ DIGEST=$(as_deploy docker buildx imagetools inspect "$IMAGE:$COMMIT" --format '{
 [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || die "réponse inattendue du registre d'images"
 as_deploy cosign verify "$IMAGE@$DIGEST" --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" \
 	--certificate-github-workflow-sha "$COMMIT" >/dev/null ||
-	die "image non signée, ou construite depuis un autre commit que $COMMIT"
+	die "image non signée par $repo (mêmes majuscules que sur GitHub), ou construite depuis un autre commit que $COMMIT"
+# Lu par tous les autres scripts ; seul root l'écrit, et il ne change plus ensuite (docs/INSTALLER.md).
+install -d -m 755 "$(dirname "$SOURCE")"
+printf '%s\n' "$repo" >"$SOURCE"
 
 echo "== Application"
 while IFS= read -r -d '' file; do

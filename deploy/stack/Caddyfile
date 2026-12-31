@@ -1,8 +1,14 @@
 # Caddy sur le serveur (P0-T9b2) : TLS automatique, seul accès public à l'application (réseau interne).
 {
 	admin off
+	# Un répartiteur de charge peut se connecter sans dire quel nom il demande : il reçoit le certificat du site.
+	default_sni {$WAQF_DOMAIN}
 	servers {
 		protocols h1 h2
+		# Personne par défaut (P2-T54e) : l'IP du visiteur est celle de la connexion. Derrière un répartiteur déclaré dans waqf.env, elle
+		# est lue dans X-Forwarded-For, de droite à gauche, jusqu'à la première adresse qui n'est pas de confiance.
+		trusted_proxies static {$WAQF_TRUSTED_PROXIES}
+		trusted_proxies_strict
 	}
 	# Aucun journal d'accès. Le journal d'erreurs ne garde ni IP, ni URL (qui peut porter un jeton), ni en-têtes.
 	log default {
@@ -32,7 +38,7 @@
 	# IP du client pour l'application (limitation des tentatives, audit) : la valeur envoyée par le client est toujours
 	# écrasée. L'application ne lit aucun autre en-tête (client_ip = "proxy" dans config.toml).
 	reverse_proxy app:8080 {
-		header_up X-Waqf-Client-Ip {remote_host}
+		header_up X-Waqf-Client-Ip {client_ip}
 	}
 	# En-têtes de sécurité (SECURITY §5) seulement s'ils manquent, par exemple sur une page d'erreur de Caddy :
 	# l'application reste maîtresse des siens. Mêmes valeurs (test `ac_p0_t9b_caddy_fallback_headers_match_app`).

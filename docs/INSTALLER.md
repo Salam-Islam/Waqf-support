@@ -20,13 +20,33 @@ Guide court pour une première installation. Il suffit de savoir ouvrir une conn
 ## Louer la machine
 
 Le montage est le même partout : une seule machine, un pare-feu devant, une adresse IP qui ne change pas. Ni base de données gérée,
-ni répartiteur de charge, ni stockage objet : tout est dans la machine.
+ni répartiteur de charge : tout est dans la machine, sauf la copie chiffrée des sauvegardes.
 
 ![Déploiement sur une machine virtuelle : pare-feu de l'hébergeur, pare-feu de la machine, quatre conteneurs, disque de la machine, boîte mail et registre d'images à l'extérieur](schemas/deploiement-vm.svg)
 
 ### Chez AWS (EC2)
 
 > Écrit d'après la documentation d'AWS et de Debian et les contrôles de `install.sh` ; **pas encore essayé sur AWS**.
+
+**En une fois, avec le modèle** [`deploy/aws/waqf.yaml`](../deploy/aws/waqf.yaml). Il crée la machine, son adresse fixe, son pare-feu, et un
+espace S3 verrouillé où elle dépose chaque nuit une copie chiffrée, sans aucune clé à garder. Tout reste dans votre compte, à vos frais.
+
+1. Dans la région choisie, créez une paire de clés SSH (EC2, « Key pairs ») et notez le numéro (`ami-…`) de l'image
+   [« Debian 13 »](https://aws.amazon.com/marketplace/pp/prodview-goqtn6wuqa2sc) 64-bit (x86), éditeur Debian.
+2. CloudFormation, « Create stack », « Upload a template file » : donnez ce fichier, puis répondez aux questions (adresse web, clé, votre
+   adresse IP suivie de `/32`, image). Cochez l'accord demandé pour le rôle IAM : il permet seulement de déposer des copies.
+3. L'onglet « Outputs » donne l'enregistrement DNS à créer (déjà fait si vous avez donné une zone Route 53), la commande de connexion et
+   l'adresse de l'espace. Passez à « Installer » ci-dessous, puis réglez la copie avec `sudo waqf offsite`.
+
+Trois précautions :
+
+- **Ne changez plus l'image, la clé ni la taille du disque dans la pile ensuite** : AWS remplacerait la machine par une machine vide. Pour
+  agrandir le disque : EC2, « Volumes », « Modify volume », puis redémarrez la machine, qui prend la place toute seule.
+- Une copie déposée ne peut pas être effacée avant 30 jours, même par vous.
+- Supprimer la pile n'arrête rien et ne supprime rien : machine, adresse, réseau et copies restent, et restent payants. Pour tout arrêter, il
+  faut les supprimer un par un dans la console.
+
+**À la main**, si vous préférez :
 
 1. **Lancer une instance** (EC2, « Launch instance »), dans une région proche de vos utilisateurs :
 
@@ -36,7 +56,7 @@ ni répartiteur de charge, ni stockage objet : tout est dans la machine.
    | Type | 4 Gio de mémoire au moins, processeur Intel ou AMD : `t3.medium` pour un essai, `t3.large` (8 Gio) pour être à l'aise. Pas `t4g` (Arm). |
    | Clé SSH | une paire de clés à vous ; gardez le fichier, il ne se retélécharge pas |
    | Disque | 30 Gio, type gp3, chiffré. La taille proposée d'office peut être trop petite : le script exige 15 Gio libres. |
-   | Métadonnées | version 2 exigée (« V2 only ») ; aucun rôle IAM : l'outil n'appelle aucun service AWS |
+   | Métadonnées | version 2 exigée (« V2 only ») ; un rôle IAM seulement pour copier les sauvegardes dans S3 sans clé ([`OPERATIONS.md`](OPERATIONS.md) §3) |
 
 2. **Régler le groupe de sécurité** (le pare-feu d'AWS). En entrée, trois règles ; en sortie, laisser la règle d'origine (tout permis) :
    la machine filtre elle-même ce que l'application envoie.
@@ -113,6 +133,47 @@ sudo -u deploy -H docker login ghcr.io             # nom GitHub, puis le jeton �
 sudo bash waqf-support/deploy/install.sh           # reprend là où il s'était arrêté
 ```
 
+### Depuis votre propre copie
+
+Facultatif : vous publiez et signez vous-même l'image, et ne dépendez plus de notre dépôt. **À choisir avant d'installer**, avec une version
+plus récente que la 0.9.0, qui ne le permet pas encore.
+
+1. Créez sur GitHub un dépôt **vide et public** (pas un « fork », qui arrive avec nos étiquettes et sa publication éteinte).
+2. Envoyez-y la version voulue, depuis votre ordinateur (remplacez `Mon-Asso/support`) :
+
+   ```sh
+   git clone https://github.com/salam-islam/waqf-support && cd waqf-support
+   git remote add copie git@github.com:Mon-Asso/support.git
+   git push copie "$(git describe --tags --match 'v[0-9]*' --abbrev=0)^{commit}:refs/heads/main"
+   ```
+
+   Votre dépôt la contrôle, publie l'image signée et sa page de version en une heure environ.
+3. Dans la page du paquet créé sur GitHub, rendez l'image publique, ou suivez « Accès à l'image » avec votre propre jeton.
+4. Installez comme plus haut, en clonant **votre** adresse, écrite avec les mêmes majuscules que sur GitHub. Le script dit d'où viennent
+   l'application et ses mises à jour avant de demander « oui », et le note dans `/etc/waqf/source` ; `sudo waqf status` le rappelle.
+
+Pour chaque nouvelle version : `git pull`, puis la même commande `git push`. `sudo waqf update` la trouve ensuite sur votre dépôt. Envoyez
+les versions une par une : une page n'est créée que pour la dernière reçue. Une application déjà installée depuis notre dépôt ne change
+pas de source sur place : installez une machine neuve depuis votre copie, puis `sudo waqf restore`.
+
+### Derrière un répartiteur de charge
+
+L'outil n'en a pas besoin : une seule machine répond. S'il est imposé chez vous :
+
+- **Répartiteur réseau** (Network Load Balancer chez AWS), le plus simple : il transmet les ports 80 et 443 sans ouvrir la connexion et garde l'adresse
+  du visiteur (réglage de départ chez AWS si la cible est une instance). Rien à régler sur le serveur.
+- **Répartiteur web** (Application Load Balancer) : port 80 vers le port 80 en HTTP (le certificat du serveur en dépend), port 443 vers le port
+  443 en HTTPS. Choisissez une règle de sécurité **TLS 1.3** : avec une autre, AWS joint le serveur en TLS 1.2, qu'il refuse. Puis déclarez les
+  sous-réseaux du répartiteur, et eux seuls (ici un exemple) :
+
+  ```sh
+  echo 'WAQF_TRUSTED_PROXIES="10.0.1.0/24 10.0.2.0/24"' | sudo tee -a /srv/waqf/stack/waqf.env
+  sudo -u deploy -H /srv/waqf/stack/waqf-compose up --detach caddy && sudo waqf status
+  ```
+
+  Sans cette ligne, tous les visiteurs ont la même adresse aux yeux de l'outil, et ses limites les bloquent ensemble. Toute machine de ces
+  sous-réseaux peut se faire passer pour un visiteur : fermez aussi les ports 80 et 443 du serveur à tout le reste.
+
 ## Première mise en route
 
 À la première connexion, « Mise en route » guide le propriétaire en cinq étapes : nom, seul ou en équipe, langues, boîte mail et email d'essai,
@@ -154,6 +215,7 @@ Ouvrez aussi la boîte une fois chez votre hébergeur, pour vérifier les noms d
 | `sudo waqf update` | Passe à la dernière version. Montre d'abord ce qui change, puis attend « oui ». |
 | `sudo waqf rollback` | Revient à la version d'avant, si elle marche encore sur la base. Les demandes et les réglages restent. |
 | `sudo waqf backup` | Sauvegarde tout de suite, et copie hors du serveur si c'est réglé. |
+| `sudo waqf offsite` | Règle la copie chiffrée chez un autre fournisseur, ou dans votre compte AWS : questions, essai, première copie. |
 | `sudo waqf restore` | Remet une sauvegarde : elle est vérifiée d'abord, et la base en service est gardée tant que la restaurée n'a pas démarré. |
 | `sudo waqf resume` | Rallume l'envoi après une restauration, une fois les demandes relues. |
 | `sudo waqf logs` | Montre les derniers messages de l'application. |
@@ -167,14 +229,15 @@ Relancer `install.sh` est sans danger : il reprend une installation interrompue 
 | application installée, mais quelque chose ne va pas | `sudo waqf status` |
 | « à corriger : … » | Rien n'a été changé. Corriger chaque point, puis relancer. |
 | « image non lisible » | Accès manquant (voir plus haut), ou version pas encore publiée : attendre une heure et relancer. Vérifier que la commande « dernière version » (plus haut) a bien été lancée. |
-| « signature absente ou invalide », « image non signée » | Ne pas contourner. Relancer plus tard ; si cela dure, prévenir le projet. |
+| « signature absente ou invalide », « image non signée » | Ne pas contourner. Depuis votre copie : cloner l'adresse avec les mêmes majuscules que sur GitHub. Relancer plus tard ; si cela dure, prévenir le projet. |
 | « tests de fumée en échec » | Le plus souvent, le domaine ne mène pas encore à la machine, donc pas de certificat HTTPS. Vérifier le DNS (et une ancienne adresse IPv6 oubliée), attendre, relancer. |
 | « pas de lien » | Un compte existe déjà, ou un premier lien est encore valable. Lien perdu : [`OPERATIONS.md`](OPERATIONS.md) §2. |
 
 ## Ensuite
 
 - **Le chemin d'une version**, du code au serveur, est dessiné dans [`SCHEMAS.md`](SCHEMAS.md) §11.
-- **Sauvegardes** : une par nuit, sur la même machine. Copiez-les régulièrement ailleurs : si la machine est perdue, elles le sont aussi.
+- **Sauvegardes** : une par nuit, sur la même machine : si elle est perdue, elles le sont aussi. `sudo waqf offsite` les copie chaque nuit,
+  chiffrées, dans votre propre stockage ([`OPERATIONS.md`](OPERATIONS.md) §3, « Mise en route »).
 - **Réglages** : nom de l'organisation, politique de confidentialité, délais et signature se règlent dans l'application, menu « Réglages ».
 - **Chiffres de l'équipe et bot public** : ils demandent en plus un réglage sur le serveur (secret `db_ro_password`, et `bot_source` pour le
   bot), voir [`OPERATIONS.md`](OPERATIONS.md) §2.

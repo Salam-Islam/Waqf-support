@@ -37,6 +37,11 @@ fi
 const CURL: &str = r#"#!/bin/bash
 echo "curl $*" >>"$HERE/calls.log"
 cat >>"$HERE/stdin.log"
+case ${!#} in
+*/api/token) [[ -n ${FAKE_ROLE:-} ]] || exit 22; echo jeton-machine==; exit 0 ;;
+*/security-credentials/) echo "$FAKE_ROLE"; exit 0 ;;
+*/security-credentials/*) printf '{\n  "Code" : "Success",\n  "AccessKeyId" : "ASIAROLE",\n  "SecretAccessKey" : "secret+du/role",\n  "Token" : "jeton/du+role==",\n  "Expiration" : "2026-12-30T23:00:00Z"\n}'; exit 0 ;;
+esac
 [[ -z ${FAKE_PUT_FAIL:-} || $* != *"$FAKE_PUT_FAIL"* ]] || exit 22
 url=${!#}
 while (($# > 1)); do
@@ -47,7 +52,8 @@ while (($# > 1)); do
 	esac
 	shift
 done
-to="$HERE/far/${url#https://s3.example.org/copie/}"
+url=${url#https://s3.example.org/copie/}
+to="$HERE/far/${url#https://copie.s3.eu-west-3.amazonaws.com/}"
 mkdir -p "$(dirname "$to")"
 cp "$from" "$to"
 [[ -n ${FAKE_NO_VERSION:-} ]] || printf 'x-amz-version-id: v1\r\n' >"$headers"
@@ -365,7 +371,51 @@ fn ac_p2_t7_offsite_not_configured_does_nothing() -> TestResult {
     assert!(sandbox.calls().is_empty(), "ni Docker ni réseau");
     // Réglages perdus après des copies : l'alerte ne s'éteint pas.
     fs::create_dir_all(sandbox.0.join("backups/offsite"))?;
+    assert!(sandbox.run(&["--check"], &[])?.status.success(), "un essai raté n'est pas une copie perdue");
+    fs::write(sandbox.0.join("backups/offsite/target"), "espace")?;
     assert!(!sandbox.run(&["--check"], &[])?.status.success());
+    Ok(())
+}
+
+/// Chez AWS, le rôle de la machine remplace la clé : accès relu avant chaque dépôt, jeton signé, rien dans les arguments.
+#[test]
+fn ac_p2_t54_offsite_uses_the_aws_machine_role() -> TestResult {
+    let sandbox = Sandbox::new("role")?;
+    let config = |url: &str, more: &str| -> TestResult {
+        let recipient = "q".repeat(58);
+        fs::write(
+            sandbox.0.join("offsite.env"),
+            format!("URL={url}\nREGION=eu-west-3\nRECIPIENT=age1{recipient}\nAUTH=instance\n{more}"),
+        )?;
+        Ok(())
+    };
+    let aws = "https://copie.s3.eu-west-3.amazonaws.com";
+    config(aws, "")?;
+    let out = sandbox.run(&[], &[("FAKE_ROLE", "waqf-machine")])?;
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(sandbox.far()?.len(), 4);
+    let given = fs::read_to_string(sandbox.0.join("stdin.log"))?;
+    assert_eq!(given.matches("user = \"ASIAROLE:secret+du/role\"").count(), 4);
+    assert_eq!(given.matches("header = \"x-amz-security-token: jeton/du+role==\"").count(), 4);
+    let calls = sandbox.calls();
+    assert_eq!(calls.matches("/security-credentials/waqf-machine").count(), 4, "relu avant chaque dépôt");
+    for secret in ["jeton", "secret+du/role"] {
+        assert!(!calls.contains(secret) && !text(&out).contains(secret), "{secret} visible");
+    }
+    let out = sandbox.run(&["--probe"], &[])?;
+    assert!(!out.status.success() && text(&out).contains("ne donne pas d'accès AWS"), "{}", text(&out));
+    // Les accès d'AWS ne partent jamais ailleurs, et une clé oubliée à côté du rôle se dit.
+    for (url, more) in [
+        ("https://s3.example.org/copie", ""),
+        ("https://s3.eu-west-3.amazonaws.com.example.org/copie", ""),
+        (aws, "SECRET_KEY=reste\n"),
+    ] {
+        config(url, more)?;
+        fs::remove_file(sandbox.0.join("calls.log"))?;
+        let out = sandbox.run(&["--probe"], &[("FAKE_ROLE", "waqf-machine")])?;
+        assert!(!out.status.success() && !sandbox.calls().contains("curl"), "{url} {more} : {}", text(&out));
+        fs::write(sandbox.0.join("calls.log"), "")?;
+    }
     Ok(())
 }
 

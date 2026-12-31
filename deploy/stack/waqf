@@ -4,6 +4,7 @@
 #   sudo waqf update     passer à la dernière version (update.sh ; « --check » montre seulement)
 #   sudo waqf rollback   revenir à la version d'avant la dernière livraison
 #   sudo waqf backup     sauvegarder maintenant, et copier hors du serveur si c'est réglé
+#   sudo waqf offsite    régler la copie chiffrée hors du serveur : questions, essai, première copie (offsite-setup.sh)
 #   sudo waqf restore    remettre une sauvegarde ; « --from <dossier> » : la copie d'un autre serveur (restore.sh)
 #   sudo waqf resume     rallumer l'envoi après une restauration, une fois les demandes relues
 #   sudo waqf logs       les derniers messages de l'application
@@ -14,7 +15,16 @@
 set -euo pipefail
 umask 022
 
-readonly IMAGE=ghcr.io/salam-islam/waqf-support
+# Dépôt d'où viennent le code, les images et leur signature : Salam-Islam/Waqf-support, ou la copie de l'organisation, notée par
+# root dans ce fichier à l'installation (P2-T54e). Même bloc dans chaque script : la copie de root ne lit rien qui soit à deploy.
+readonly SOURCE=${WAQF_PREFIX:-}/etc/waqf/source
+repo=Salam-Islam/Waqf-support
+[[ ! -e $SOURCE ]] || repo=$(<"$SOURCE")
+[[ $repo =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || {
+	echo "dépôt illisible dans $SOURCE : « Organisation/Dépôt » attendu" >&2
+	exit 1
+}
+readonly IMAGE=ghcr.io/${repo,,}
 readonly PREFIX=${WAQF_PREFIX:-}
 readonly ROOT=$PREFIX/srv/waqf
 readonly TARGET=$ROOT/stack
@@ -89,7 +99,7 @@ status() {
 		if [[ -e $OFFSITE ]]; then
 			ok "copie hors du serveur de moins de 36 h"
 		else
-			note "aucune copie hors de cette machine : si elle est perdue, tout l'est (docs/OPERATIONS.md §3)"
+			note "aucune copie hors de cette machine : si elle est perdue, tout l'est : sudo waqf offsite"
 		fi
 	else
 		bad "copie hors du serveur en retard" "sudo waqf backup montre pourquoi"
@@ -109,7 +119,7 @@ status() {
 	waiting=$(bash "$TARGET/update.sh" --check 2>/dev/null) || code=$?
 	waiting=$(sed -nE "s/^Nouvelle version : ($NUMBER)\$/\1/p" <<<"$waiting")
 	case $code in
-	0) ok "dernière version" ;;
+	0) ok "dernière version de $repo" ;;
 	10)
 		if [[ -n $waiting && $(cat "$WAQF_STATE/update-tried" 2>/dev/null) == "$waiting" ]]; then
 			note "la version $waiting existe, mais elle a déjà été essayée ici puis quittée : attendre la suivante, ou sudo waqf update"
@@ -248,7 +258,10 @@ shift || usage
 [[ $# -eq 0 || $command == update || $command == logs || $command == restore ]] || usage
 # `deploy` garde le dossier courant : lancé depuis un dossier personnel fermé (0700), Docker Compose échouerait.
 cd "$TARGET"
-case $command in update | restore) exec bash "$TARGET/$command.sh" "$@" ;; esac
+case $command in
+update | restore) exec bash "$TARGET/$command.sh" "$@" ;;
+offsite) exec bash "$TARGET/offsite-setup.sh" ;;
+esac
 set -a
 # shellcheck source=/dev/null
 . "$TARGET/waqf.env"
