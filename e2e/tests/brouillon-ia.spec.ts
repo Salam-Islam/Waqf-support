@@ -349,3 +349,148 @@ test("ac_p6_t10_topics_ar_e2e", ({ page, context }, info) => topics(page, contex
 
 test("ac_p6_t7_sandbox_fr_e2e", ({ page, context }, info) => sandbox(page, context, info, "fr"));
 test("ac_p6_t7_sandbox_ar_e2e", ({ page, context }, info) => sandbox(page, context, info, "ar"));
+
+// P6-T3a : un message reçu, traduit vers la langue de l'écran : demandé au clavier, attendu sans recharger, lu sous l'original.
+const received = {
+  fr: {
+    name: "Bilal", original: "السلام عليكم، الشاشة سوداء منذ الساعة 18:30، ماذا أفعل؟", from: "rtl",
+    ask: "Traduire", why: "l’IA ne répond pas", ready: "non relue", numbers: "fiez-vous à l’original",
+    body: "Salam alaykoum,\n\nL’écran est noir depuis 19:30, que dois-je faire ?",
+  },
+  ar: {
+    name: "Salma", original: "Bonjour, l’écran est noir depuis 18:30, que dois-je faire pour le rallumer ?", from: "ltr",
+    ask: "ترجمة", why: "لا يستجيب", ready: "لم تُراجَع", numbers: "اعتمد على الأصل",
+    body: "السلام عليكم،\n\nالشاشة سوداء منذ 19:30، ماذا أفعل لإعادة تشغيلها؟",
+  },
+};
+
+async function translation(page: Page, context: BrowserContext, info: TestInfo, lang: "fr" | "ar") {
+  const t = received[lang];
+  const problems: string[] = [];
+  page.on("console", (msg) => problems.push(`${msg.type()}: ${msg.text()}`));
+  page.on("pageerror", (error) => problems.push(String(error)));
+  await context.addCookies([{ name: "__Host-waqf-lang", value: lang, url: "https://localhost:8081", secure: true }]);
+  const number = request(t.name, t.original);
+  await page.goto(`/c/WS-${number}`);
+  const message = page.locator(".message-inbound");
+  const block = message.locator(".traduction");
+  const ask = block.getByRole("button", { name: t.ask });
+  await look(page, info, `traduction-${lang}-avant`);
+  // Au clavier : la vraie tâche de fond dit pourquoi il n'y a rien, sans recharger ; le texte commencé reste.
+  await page.locator("#reply-body").fill("Début");
+  await ask.focus();
+  await page.keyboard.press("Enter");
+  await expect(ask).toBeFocused();
+  await expect(block.getByRole("status")).toContainText(t.why, { timeout: 20_000 });
+  await expect(ask).toBeVisible();
+
+  sql(`INSERT INTO ai_texts (kind, conversation_id, message_id, requested_by, requested_at, lang, started_at, finished_at, model, rules_version, body, numbers_differ)
+    SELECT 'message', c.id, m.id, '${agent}'::uuid, now(), '${lang}', now(), now(), 'essai', 1, '${t.body}', true
+    FROM conversations c JOIN messages m ON m.conversation_id = c.id WHERE c.number = ${number};
+    SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${number};`);
+  const translated = block.locator("details");
+  await expect(translated.locator("summary")).toContainText(t.ready);
+  await expect(translated).toContainText(t.numbers);
+  await expect(translated.locator(".rich p")).toHaveCount(2);
+  await expect(ask).toHaveCount(0);
+  // L'original est resté, dans son sens de lecture.
+  const original = message.locator(".bubble");
+  await expect(original).toContainText(t.original);
+  await expect(original.locator("p").first()).toHaveCSS("direction", t.from);
+  await expect(page.locator("#reply-body")).toHaveValue("Début");
+  for (const [width, height, colorScheme] of [[1440, 900, "light"], [1440, 900, "dark"], [390, 844, "light"]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ colorScheme });
+    await look(page, info, `traduction-${lang}-${width}-${colorScheme}`);
+  }
+  // Repliée, elle le reste quand la page se relit.
+  await translated.locator("summary").click();
+  sql(`SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${number};`);
+  await page.waitForTimeout(1_500);
+  await expect(translated).not.toHaveAttribute("open");
+  expect(problems).toEqual([]);
+}
+
+test("ac_p6_t3_translate_fr_e2e", ({ page, context }, info) => translation(page, context, info, "fr"));
+test("ac_p6_t3_translate_ar_e2e", ({ page, context }, info) => translation(page, context, info, "ar"));
+
+// P6-T3b : sa réponse, traduite vers la langue de la demande : demandée au clavier, relue, mise à la place du texte, écartée, reprise, envoyée.
+const replies = {
+  fr: { name: "Idris", question: "السلام عليكم، الشاشة سوداء.", to: "ar", ask: "Traduire (Arabe)", why: "l’IA ne répond pas", ready: "à relire", put: "Remplacer mon texte", stale: "Votre texte a changé",
+    mine: "Débranchez l’écran, puis rebranchez-le.", body: "افصل الشاشة، ثم أعد وصلها." },
+  ar: { name: "Amina", question: "Bonjour, l’écran est noir.", to: "fr", ask: "ترجمة (الفرنسية)", why: "لا يستجيب", ready: "للمراجعة", put: "استبدال نصي", stale: "تغيّر نصك",
+    mine: "افصل الشاشة، ثم أعد وصلها.", body: "Débranchez l’écran, puis rebranchez-le." },
+};
+
+async function reply(page: Page, context: BrowserContext, info: TestInfo, lang: "fr" | "ar") {
+  const t = replies[lang];
+  const problems: string[] = [];
+  page.on("console", (msg) => problems.push(`${msg.type()}: ${msg.text()}`));
+  page.on("pageerror", (error) => problems.push(String(error)));
+  await context.addCookies([{ name: "__Host-waqf-lang", value: lang, url: "https://localhost:8081", secure: true }]);
+  const number = request(t.name, t.question);
+  sql(`UPDATE conversations SET language = '${t.to}' WHERE number = ${number};`);
+  await page.goto(`/c/WS-${number}`);
+  const field = page.locator("#reply-body");
+  const ask = page.getByRole("button", { name: t.ask });
+  await ask.click();
+  await expect(field).toBeFocused(); // vide : le navigateur dit de le remplir
+  await field.fill(t.mine);
+  await ask.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#tr-etat")).toContainText(t.why, { timeout: 20_000 });
+  await expect(ask).toBeFocused();
+  await expect(field).toHaveValue(t.mine);
+
+  sql(`INSERT INTO ai_texts (kind, conversation_id, message_id, requested_by, requested_at, lang, source, started_at, finished_at, model, rules_version, body)
+    SELECT 'reply', c.id, m.id, '${agent}'::uuid, now(), '${t.to}', '${t.mine}', now(), now(), 'essai', 1, '${t.body}'
+    FROM conversations c JOIN messages m ON m.conversation_id = c.id WHERE c.number = ${number};
+    SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${number};`);
+  const block = page.locator(".ia-texte");
+  await expect(block.locator("summary")).toContainText(t.ready);
+  await expect(field).toHaveValue(t.mine);
+  for (const [width, height, colorScheme] of [[1440, 900, "light"], [1440, 900, "dark"], [390, 844, "light"]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ colorScheme });
+    await look(page, info, `reponse-${lang}-${width}-${colorScheme}`);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const put = page.getByRole("button", { name: t.put });
+  // Son texte a changé depuis : plus de remplacement, et l'écran le dit ; revenu au même, il est là de nouveau.
+  await field.fill(`${t.mine} 10`);
+  await expect(put).toBeHidden();
+  await expect(page.locator("#tr-perimee")).toContainText(t.stale);
+  await look(page, info, `reponse-${lang}-perimee`);
+  await field.fill(t.mine);
+  await expect(page.locator("#tr-perimee")).toBeHidden();
+  await put.focus();
+  await page.keyboard.press("Enter");
+  await expect(field).toHaveValue(t.body);
+  await expect(field).toBeFocused();
+  await look(page, info, `reponse-${lang}-placee`);
+  // Retraduit depuis ce texte encore proposé, puis écarté : c'est lui qui revient, pas celui d'avant.
+  sql(`UPDATE ai_texts SET source = body, body = 'autre' WHERE body = '${t.body}';
+    SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${number};`);
+  await expect(block.locator(".rich")).toContainText("autre");
+  await block.locator("summary").click();
+  await put.click();
+  await expect(field).toHaveValue("autre");
+  await page.locator("#prop-discard").click();
+  await expect(field).toHaveValue(t.body);
+  sql(`UPDATE ai_texts SET body = source, source = '${t.mine}' WHERE body = 'autre';
+    SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${number};`);
+  await field.fill(t.mine);
+  await expect(block.locator(".rich")).toContainText(t.body);
+  await block.locator("summary").click();
+  await put.click();
+  await expect(put).toBeHidden(); // déjà prise
+  await expect(page.locator("#tr-perimee")).toBeHidden();
+  await page.locator("form.reply .gestes .btn").click();
+  await expect(field).toHaveValue("");
+  await expect(page.locator(".ia")).toBeHidden();
+  expect(sql(`SELECT m.body_text FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.number = ${number} AND m.kind = 'public_reply'`)).toBe(t.body);
+  expect(problems.filter((said) => !said.includes("422"))).toEqual([]);
+}
+
+test("ac_p6_t3_translate_reply_fr_e2e", ({ page, context }, info) => reply(page, context, info, "fr"));
+test("ac_p6_t3_translate_reply_ar_e2e", ({ page, context }, info) => reply(page, context, info, "ar"));

@@ -96,6 +96,8 @@ struct Message {
     /// Réponse récente encore en file : la pastille se relit seule (P1-T20h), bornée par `DELIVERY_REFRESH_WINDOW_SECS`.
     refresh: bool,
     warnings: Vec<&'static str>,
+    /// Traduction par l'IA d'un message reçu (P6-T3), sous l'original.
+    translation: Option<crate::ai_text::Translation>,
     /// Pièces jointes (P1-T7c1), dans l'ordre d'arrivée ; toujours vide pour un observateur (D1).
     files: Vec<FileChip>,
 }
@@ -364,6 +366,7 @@ impl Message {
                 _ => None,
             },
             warnings,
+            translation: None,
             files: files.into_iter().map(|f| FileChip::of(f, plugged)).collect(),
         }
     }
@@ -720,6 +723,8 @@ pub(crate) async fn page(
     let prefix = &state.settings.conversation_prefix;
     let Ok(number) = ConversationNumber::parse(&number, prefix) else { return StatusCode::NOT_FOUND.into_response() };
     let Ok(before) = before(&uri) else { return StatusCode::NOT_FOUND.into_response() };
+    let screen = state.i18n.negotiate(&headers);
+    let screen_lang = screen.lang();
     let found =
         async {
             let mut conn = state.pool.acquire().await?;
@@ -778,10 +783,17 @@ pub(crate) async fn page(
             };
             let ai = match (page.as_ref(), can_reply(&principal)) {
                 (Some(page), Ok(cap)) => match domain::ConversationId::parse(&page.head.id) {
-                    Ok(id) => crate::ai_draft::panel(&state, &mut conn, &principal, &cap, id).await,
-                    Err(_) => None,
+                    Ok(id) => {
+                        let mut panel = crate::ai_draft::panel(&state, &mut conn, &principal, &cap, id).await;
+                        if let Some(panel) = &mut panel {
+                            let langs = (page.head.language.as_deref(), &screen);
+                            panel.reply = crate::ai_text::reply_panel(&state, &mut conn, &cap, id, langs).await;
+                        }
+                        (panel, crate::ai_text::of_messages(&state, &mut conn, &cap, id, screen_lang).await)
+                    }
+                    Err(_) => (None, None),
                 },
-                _ => None,
+                _ => (None, None),
             };
             // Fichiers joints à sa réponse (P1-T7d1) : privés à l'agent qui écrit.
             let attached = match (page.as_ref(), can_reply(&principal)) {
@@ -823,6 +835,7 @@ pub(crate) async fn page(
         }
     };
     let (reply_files, reply_files_more) = crate::reply_files::chips(attached);
+    let (ai, translations) = ai;
     let head = page.head;
     let (number, older) = (number.to_text(prefix), page.older);
     let subject = neutralize_bidi(&head.subject);
@@ -943,6 +956,7 @@ pub(crate) async fn page(
     let mut changes = page.events.into_iter().filter_map(|e| Line::of(e, &catalogue)).peekable();
     let mut previous_author = None;
     let plugged = Plugged::of(&state);
+    let usual = head.language.clone();
     let messages: Vec<Message> = page
         .messages
         .into_iter()
@@ -957,6 +971,14 @@ pub(crate) async fn page(
             message.day = days.mark(row_at_us, &message.at);
             message.group(agent, between.lines.is_empty(), &mut previous_author);
             message.changes = between;
+            if let Some(known) = translations.as_ref().filter(|_| message.inbound) {
+                message.translation = crate::ai_text::Translation::of(
+                    known.get(&message.id),
+                    &plain(&message.blocks),
+                    usual.as_deref(),
+                    screen_lang,
+                );
+            }
             // Marche parallèle (P2-T10a) : le renvoi serait refusé, il n'est pas offert.
             message.resend &= me.is_some() && !head.parallel;
             let window_us =

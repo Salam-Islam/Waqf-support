@@ -1263,10 +1263,10 @@ CREATE TABLE tracking_tokens (
 --           [DB] un seul essai pas fini par personne. Aucun lien avec une demande ou un contact. Oublié deux jours après son départ
 --           (`AI_SANDBOX_KEEP`, tâche `purge_brouillons`). Hors de l'export complet ; app_ro : aucun droit.
 -- ai_texts : (migration 0205, P6-T3, `store::ai_texts`) un texte que l'IA écrit pour un agent, et sa file d'attente. id, kind (message : traduction d'un
---           message reçu, seul écrit pour l'instant ; reply et summary : lots b et c), conversation_id, message_id, requested_by → agents,
---           requested_at, lang (langue demandée), source (la réponse à traduire, lot b), puis comme `ai_runs` (started_at, finished_at, calls,
+--           message reçu, vue de l'équipe ; reply : celle de sa réponse, vue de son auteur ; summary : lot c), conversation_id, message_id, requested_by → agents,
+--           requested_at, lang (langue demandée), source (la réponse à traduire), puis comme `ai_runs` (started_at, finished_at, calls,
 --           input_used, output_used, dans le même budget du jour, model, rules_version) ; à la fin body ou reason, source_cut, numbers_differ.
---           [DB] une seule demande pas finie par message, sorte et langue. L'original n'est jamais touché. Oublié en 30 jours (`DRAFT_KEEP`), jamais
+--           [DB] une seule demande pas finie par message, sorte et langue ; pour une réponse, par demande et auteur. L'original n'est jamais touché. Oublié en 30 jours (`DRAFT_KEEP`), jamais
 --           fini : un jour (`purge_brouillons`). Hors de l'export complet ; app_ro : aucun droit.
 -- État : Prévu (P6-T5). Aucune migration ne la crée.
 CREATE TABLE ai_feedback (ai_run_id uuid REFERENCES ai_runs(id) ON DELETE CASCADE,
