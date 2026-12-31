@@ -221,6 +221,9 @@ async fn ac_p2_t38_mailbox_added_then_put_in_use() -> R {
     let (app, owner) = (app(&pool, Some(&dir), true)?, account(&pool, "owner", 1).await?);
     let (_, guide) = get(&app, "/admin/start", &owner).await?;
     assert!(guide.contains(r#"href="/admin/mailboxes""#), "{guide}");
+    // Une boîte neuve part du port chiffré dès la connexion.
+    let (_, html) = get(&app, EDIT, &owner).await?;
+    assert!(html.contains("<option selected>465</option>"), "{html}");
     // En service tout de suite : la confirmation dit ce qui manque, sans bouton ; l'envoi direct est refusé.
     let on = form(&[("enabled", "1")]);
     let (status, html) = get(&app, &query(&on), &owner).await?;
@@ -246,6 +249,8 @@ async fn ac_p2_t38_mailbox_added_then_put_in_use() -> R {
     for said in ["Enregistré.", "Hors service", command, &format!("{EDIT}?box={id}")] {
         assert!(html.contains(said), "{said} : {html}");
     }
+    let (_, home) = get(&app, "/admin?q=boites", &owner).await?;
+    assert!(home.contains(r#"href="/admin/mailboxes""#) && !home.contains("1 en service"), "hors service : {home}");
     // Le mot de passe posé : la page le dit, sans jamais le montrer.
     put(&dir.join("mailboxes/mailbox-support"), "tres-secret")?;
     let change = form(&[("box", id), ("version", "1"), ("address", ""), ("enabled", "1"), ("smtp_port", "587")]);
@@ -304,6 +309,11 @@ async fn ac_p2_t38_refused_mailbox_keeps_what_was_typed() -> R {
         key(&pool).await?;
         assert_eq!(save(&app, &owner, &typed, true).await?, StatusCode::UNPROCESSABLE_ENTITY, "{name}");
     }
+    // Un seul réglage facultatif rempli : la saisie rendue ne le cache pas.
+    for (name, value) in [("server_copies", "1"), ("plus_addressing", "1"), ("junk_folder", "Junk")] {
+        let (_, html) = get(&app, &query(&form(&[("address", "x"), (name, value)])), &owner).await?;
+        assert!(html.contains("<details open>"), "{name} : {html}");
+    }
     key(&pool).await?;
     let first = form(&[("enabled", "1")]);
     assert_eq!(save(&app, &owner, &first, true).await?, StatusCode::NO_CONTENT, "secret monté seul : accepté");
@@ -329,6 +339,11 @@ async fn ac_p2_t38_refused_mailbox_keeps_what_was_typed() -> R {
         key(&pool).await?;
         assert_eq!(save(&app, &owner, &typed, true).await?, StatusCode::CONFLICT, "{said}");
     }
+    // Une panne de la base n'est pas un refus : le script ne la confond pas avec le changement d'un collègue.
+    sqlx::query("ALTER TABLE mailboxes ADD CONSTRAINT panne CHECK (address <> 'c@example.org')").execute(&pool).await?;
+    key(&pool).await?;
+    let broken = save(&app, &owner, &form(&[("address", "c@example.org")]), true).await?;
+    assert_eq!(broken, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(stored(&pool).await?.len(), 1);
     Ok(())
 }
