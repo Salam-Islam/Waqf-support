@@ -279,7 +279,11 @@ reçu qui n'est pas dans la langue de l'écran, pour qui peut répondre ; rien n
 - refusée si elle est vide ou bien plus longue (`AI_TRANSLATION_GROWTH`), perd ou invente un repère, contient une adresse que le message n'a pas, recopie l'original, ou n'a ni la langue ni l'écriture demandées. Un nombre ou une heure qui change est **signalé**, pas refusé :
   le modèle écrit parfois « deux » pour « 2 ». Deux heures échangées entre elles ne se voient pas. Ces contrôles ne comprennent pas le texte : un contresens passe, d'où l'original à côté ;
 - un texte plus long que ce que le modèle peut rendre (`Profile::translation_max_bytes`) est coupé, et la page le dit ;
-- partagée entre collègues ; écrite, elle n'est plus refaite ; un message en deux langues, dont la principale est celle de l'écran, n'a pas de bouton ; oubliée en 30 jours, avec la personne si elle est effacée.
+- partagée entre collègues (celle d'un message reçu) ; écrite, elle n'est plus refaite ; un message en deux langues, dont la principale est celle de l'écran, n'a pas de bouton ; oubliée en 30 jours, avec la personne si elle est effacée.
+
+**Traduction de sa réponse avant l'envoi : existe (P6-T3b)** (`web::ai_text::translate_reply`). « Traduire (langue) », dans la barre du champ, paraît quand la langue de la demande est connue et n'est pas celle de
+l'écran. Même tâche et mêmes contrôles, avec des différences : le texte est traduit **en entier ou pas du tout** (trop long, ou une ligne, un lien nommé ou l'essentiel du texte manquent au retour : refusé ; une phrase oubliée au milieu d'une ligne ne se voit pas) ; un mot pris pour un secret lui est rendu, puisqu'il l'a écrit ; son auteur seul la voit, jusqu'à ce qu'il réponde ; elle ne remplace son texte
+que sur un clic, comme une proposition (« Écarter » rend le sien) et tant que le champ contient encore le texte traduit ; redemandée après une correction, la nouvelle demande remplace l'ancienne ; elle ne part que par « Envoyer ».
 
 - **V12** (`ai::guard::promises`) : listes de verbes en français, anglais et arabe, un membre de phrase à la fois. Dans le doute elle bloque ; « vous
   pouvez nous contacter », « l'équipe vérifie avant de publier » et « si votre compte a été supprimé » passent. « Votre compte sera supprimé au bout

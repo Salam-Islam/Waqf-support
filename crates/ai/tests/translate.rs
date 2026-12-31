@@ -6,6 +6,7 @@ use ai::personal::Known;
 use ai::profile::Profile;
 use ai::scripted::ScriptedLlm;
 use ai::translate::{NoTranslation, Translated, Unfaithful, translate, worst};
+use domain::ai_run::TextKind;
 use domain::{Locale, Timestamp, limits};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -14,12 +15,16 @@ const ARABIC: &str = "السلام عليكم، اسمي ياسين، الشاش
 
 /// La traduction de `text` vers le français si le modèle répond `reply`, et ce qu'il a lu.
 async fn tried(text: &str, reply: &str) -> R<(Result<Translated, NoTranslation>, String)> {
+    asked(TextKind::Message, text, reply).await
+}
+
+async fn asked(kind: TextKind, text: &str, reply: &str) -> R<(Result<Translated, NoTranslation>, String)> {
     let model = ScriptedLlm::new(vec![Ok(ChatReply { text: reply.to_owned(), input_tokens: 10, output_tokens: 5 })]);
     let now = Timestamp::from_unix_micros(1_796_121_600_000_000)?;
     let budget = DailyBudget { calls: 9, input_tokens: 1_000_000, output_tokens: 1_000_000 };
     let ledger = Ledger::new(budget, now, Usage::default());
     let known = [Known::Name("ياسين")];
-    let done = translate(&model, &ledger, now, &Profile::local(), (text, Locale::parse("fr")?), &known).await;
+    let done = translate(&model, &ledger, now, &Profile::local(), (kind, text, Locale::parse("fr")?), &known).await;
     let read = model.requests().iter().map(|r| format!("{r:?}\n{}", r.data())).collect();
     Ok((done, read))
 }
@@ -150,8 +155,69 @@ async fn ac_p6_t3_one_call_at_worst() -> R {
     let now = Timestamp::from_unix_micros(1_796_121_600_000_000)?;
     let budget = DailyBudget { calls: 9, input_tokens: 1_000_000, output_tokens: 1_000_000 };
     let ledger = Ledger::new(budget, now, Usage::default());
-    let failed = translate(&model, &ledger, now, &profile, (ARABIC, Locale::parse("fr")?), &[]).await;
+    let failed =
+        translate(&model, &ledger, now, &profile, (TextKind::Message, ARABIC, Locale::parse("fr")?), &[]).await;
     assert_eq!(failed.err(), Some(NoTranslation::Model(LlmError::Timeout)));
     assert_eq!(model.requests().len(), 1);
+    Ok(())
+}
+
+/// La réponse d'un agent se traduit en entier ou pas du tout : la fin d'une consigne ne se perd pas en route.
+#[tokio::test]
+async fn ac_p6_t3_reply_is_whole_or_nothing() -> R {
+    let short = "الشاشة سوداء منذ أمس. ".repeat(20);
+    let french = "L'écran est noir depuis hier. ".repeat(20);
+    assert!(asked(TextKind::Reply, &short, &french).await?.0.is_ok());
+    let long = "الشاشة سوداء منذ أمس. ".repeat(400);
+    let (done, read) = asked(TextKind::Reply, &long, &french).await?;
+    assert_eq!(done.err(), Some(NoTranslation::TooLong));
+    assert_eq!(read, "", "aucun appel");
+    Ok(())
+}
+
+/// Rien de visible n'y manque : ligne, lien nommé, grande partie du texte. L'agent ne lit pas cette langue.
+#[tokio::test]
+async fn ac_p6_t3_reply_with_a_missing_part_is_refused() -> R {
+    let steps = "- أغلق الشاشة\n- افتح الشاشة";
+    assert!(asked(TextKind::Reply, steps, "- Éteignez l'écran\n- Rallumez l'écran").await?.0.is_ok());
+    let link = "اقرأ [دليل الشاشة](https://exemple.org/guide) أولا";
+    let (done, read) = asked(TextKind::Reply, link, "Lisez d'abord [le guide de l'écran]([URL_1])").await?;
+    assert_eq!(done?.body, "Lisez d'abord [le guide de l'écran](https://exemple.org/guide)");
+    assert!(read.contains("[دليل الشاشة]([URL_1])"), "le libellé se traduit : {read}");
+    let long = "الشاشة سوداء منذ أمس. ".repeat(20);
+    for (text, reply) in [
+        (steps, "Éteignez l'écran puis rallumez-le"),
+        (link, "Lisez d'abord le guide de l'écran [URL_1]"),
+        (long.as_str(), "L'écran est noir depuis hier."),
+    ] {
+        assert_eq!(asked(TextKind::Reply, text, reply).await?.0.err(), Some(NoTranslation::Refused(Unfaithful::Shape)));
+        assert!(tried(text, reply).await?.0.is_ok(), "un message reçu garde son original à côté");
+    }
+    Ok(())
+}
+
+/// Une réponse très raccourcie est refusée au-delà de `AI_TRANSLATION_SPARE_CHARS` caractères, pas à cette taille.
+#[tokio::test]
+async fn ac_p6_t3_shortest_reply_is_exact() -> R {
+    let source = |chars| written("الشاشة سوداء يا إخوتي ", chars);
+    assert!(asked(TextKind::Reply, &source(limits::AI_TRANSLATION_SPARE_CHARS), "Écran noir.").await?.0.is_ok());
+    // Un sixième tout juste.
+    let sixth = "L'écran est noir.";
+    let from = sixth.chars().count() * limits::AI_TRANSLATION_SHRINK;
+    assert!(from > limits::AI_TRANSLATION_SPARE_CHARS && asked(TextKind::Reply, &source(from), sixth).await?.0.is_ok());
+    let refused = asked(TextKind::Reply, &source(limits::AI_TRANSLATION_SPARE_CHARS + 1), "Écran noir.").await?.0.err();
+    assert_eq!(refused, Some(NoTranslation::Refused(Unfaithful::Shape)));
+    Ok(())
+}
+
+/// Un mot pris pour un secret revient tel que l'agent l'a écrit : `[SECRET_1]` ne part jamais. Celui d'un message reçu reste masqué.
+#[tokio::test]
+async fn ac_p6_t3_reply_never_leaves_a_secret_tag() -> R {
+    let text = "Mot de passe : azerty42 puis validez";
+    let (done, read) = asked(TextKind::Reply, text, "Le code est [SECRET_1] et il faut valider").await?;
+    assert!(!read.contains("azerty42"), "{read}");
+    assert_eq!(done?.body, "Le code est azerty42 et il faut valider");
+    let (done, _) = tried(text, "Le code est [SECRET_1] et il faut valider").await?;
+    assert_eq!(done?.body, "Le code est [SECRET_1] et il faut valider");
     Ok(())
 }

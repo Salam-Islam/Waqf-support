@@ -937,3 +937,26 @@ async fn ac_p6_t3_task_drops_a_translation_no_longer_wanted() -> R {
     }
     Ok(())
 }
+
+/// La réponse de l'agent, traduite : le modèle ne lit pas le nom du contact, l'agent le retrouve ; rien ne part.
+#[tokio::test]
+async fn ac_p6_t3_task_translates_a_reply_for_its_author() -> R {
+    let b = bench().await?;
+    b.turned_on().await?;
+    translation_asked(&b).await?;
+    b.sql("DELETE FROM ai_texts").await?;
+    let now = Timestamp::from_unix_micros(NOW)?;
+    let body = domain::reply::ReplyBody::parse("Bonjour Zubayr, débranchez l'écran 5 minutes, puis rebranchez-le.")?;
+    let asked = (&body, Locale::parse("es")?);
+    assert_eq!(ai_texts::ask_reply(&b.pool, &b.cap, b.conversation, asked, now).await?, Asked::Queued);
+    let said = "Buenos días [PERSONNE_1], desenchufe la pantalla 5 minutos y vuelva a enchufarla.";
+    let requests = b.pass(vec![reply(said)]).await;
+    assert!(requests.iter().all(|sent| !sent.data().contains("Zubayr")));
+    let ai_texts::Asking { state, .. } =
+        ai_texts::reply(&mut *b.pool.acquire().await?, &b.cap, b.conversation).await?.ok_or("pas de traduction")?;
+    let body = said.replace("[PERSONNE_1]", "Zubayr");
+    assert_eq!(state, ai_texts::State::Written(ai_texts::Text { body, cut: false, numbers_differ: false }));
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox").fetch_one(&b.pool).await?;
+    assert_eq!(left, 0);
+    Ok(())
+}

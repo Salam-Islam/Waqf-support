@@ -680,4 +680,5 @@ fn ac_p5_t3_exports_at_once_limit() {
 #[test]
 fn ac_p6_t3_translation_limits() {
     assert_eq!((limits::AI_TRANSLATION_GROWTH, limits::AI_TRANSLATION_SPARE_CHARS), (3, 100));
+    assert_eq!(limits::AI_TRANSLATION_SHRINK, 6);
 }
