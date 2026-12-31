@@ -67,13 +67,13 @@ L'interface existe en français, en anglais et en arabe (de droite à gauche), e
 
 **Avant la mise en production**
 
-- [ ] Copie chiffrée des sauvegardes hors du serveur (aujourd'hui, elles sont sur le même serveur que la base)
+- [ ] Publier une version numérotée qui contient ce que décrivent les guides (la 0.9.0 est plus ancienne)
+- [ ] Une copie des sauvegardes hors du serveur réglée et relue en vrai (la fonction existe, éteinte tant qu'aucun stockage n'est donné)
 - [ ] Alerte automatique depuis une autre machine quand une tâche s'arrête ou qu'un email se perd (la sonde existe, personne n'est encore prévenu)
-- [ ] Test d'intrusion, et exercice de restauration sur une base vide
+- [ ] Test d'intrusion, et exercice de restauration sur une machine neuve
 - [ ] Essai en parallèle de l'outil actuel, avec de vrais bénévoles, dont un arabophone
 
-**Ensuite** : versions numérotées et mise à jour en une commande, boîtes mail
-ajoutées à l'écran, logo et couleur de l'organisation, traduction et résumé par l'IA, commandes dictées à la voix.
+**Ensuite** : traduction et résumé par l'IA, commandes dictées à la voix.
 
 Le détail, tâche par tâche : [`docs/PLAN.md`](docs/PLAN.md).
 

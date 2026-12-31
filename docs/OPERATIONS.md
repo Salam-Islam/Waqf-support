@@ -10,6 +10,10 @@
 
 ## 2. Déploiement (Docker Compose)
 
+**Lancer les commandes de cette page.** `./waqf-compose …` se lance sur le serveur, depuis le dossier de la pile et sous le compte
+`deploy` : `cd /srv/waqf/stack && sudo -u deploy -H ./waqf-compose …`. Sans cela : « No such file or directory » ou « permission denied ».
+Un mot de passe de la base se lit avec `sudo cat /srv/waqf/secrets/<nom>`.
+
 **État (29 déc. 2026).** La pile, une par organisation, est dessinée dans `SCHEMAS.md` §2 ; première installation : `INSTALLER.md`. Une seule pile existe, la même pour le staging et pour chaque organisation : `deploy/stack/compose.yaml` (services `caddy`, `app`, `render`, `postgres`, plus `migrate` et `bootstrap` lancés à la demande). Le fichier de production décrit ci-dessous est **prévu** : `deploy/compose.yaml` n'existe pas encore, et ni `pgbackrest`, ni `restic` ne tournent nulle part ; `clamd` est une option de la pile (« Installer l'antivirus » ci-dessous) (la sauvegarde actuelle du staging est décrite en §3).
 
 `deploy/compose.yaml` (production, prévu) contiendra :
@@ -290,12 +294,13 @@ La pile (`deploy/stack/compose.yaml`, P0-T9b2) :
 - **Sites autorisés dans les réponses et le bot** (`allowed_links`, P1-T12c1) : se règlent à l'écran, « Réglages », « Sites autorisés », par un propriétaire (P2-T37c). La liste `["hôte/début-de-chemin", …]` de `config.local.toml` (50 entrées au plus, `https` seulement, hôte exact, chemin limité à `A-Z a-z 0-9 / _ . -`) ne vaut que jusqu'au premier enregistrement à l'écran ; absente et jamais réglée, aucun lien n'est permis. Une entrée invalide empêche `app` de démarrer (message `allowed_links`). Une image d'avant la migration 0189 ignore la liste de l'écran et reprend celle du fichier : avant ce retour arrière, y recopier la liste de l'écran.
 
 - **Délai d'annulation d'une réponse** (`reply_cancel_secs`, P1-T9c5) : nombre de secondes pendant lesquelles l'agent peut annuler une réponse envoyée, de 0 (aucune annulation, départ au prochain passage du travailleur d'envoi) à 30 ; absent, 10. Une valeur au-delà de 30 empêche `app` de démarrer (message `reply_cancel_secs`) ; une valeur négative aussi (message « configuration invalide »). Changer la valeur dans `config.local.toml`, puis recréer `app`. Les réponses déjà en file gardent leur délai.
-- **Activer l'envoi des réponses** (à l'écran ; `send_replies = true` n'est que la valeur de départ, P1-T9c4b) : étape à faire une fois par boîte, par Bello, avant tout vrai client.
-  1. Créer les secrets `mailbox-…` et `reply_key` (voir ci-dessus), régler `smtp_host`/`smtp_port` et, si le serveur dépose lui-même la copie, `sent_copy = server` et `sent_folder`
-     (nom IMAP exact, p. ex. `Sent` ou `INBOX.Sent` ; laissé vide, le contrôle de « Envoyés » est simplement désactivé pour cette boîte).
-     Sinon (`append`, le défaut), l'application dépose la copie une à deux minutes après l'envoi : `sent_folder` peut rester vide si le serveur marque son dossier `\Sent`.
+- **Activer l'envoi des réponses** (à l'écran ; `send_replies = true` n'est que la valeur de départ, P1-T9c4b) : étape à faire une fois par boîte, avant tout vrai client.
+  1. Brancher d'abord la boîte (`INSTALLER.md`, « Brancher la boîte mail » ; le secret `reply_key` est créé à l'installation). Dans « Modifier », « Réglages facultatifs » :
+     si l'hébergeur range lui-même les réponses envoyées, cocher « L'hébergeur range lui-même les réponses » et écrire le nom exact du dossier (p. ex. `Sent` ou
+     `INBOX.Sent` ; « Tester » liste les dossiers ; vide, le contrôle de « Envoyés » est désactivé pour cette boîte). Sinon, l'application dépose la copie une à
+     deux minutes après l'envoi : le dossier peut rester vide si le serveur marque le sien `\Sent`.
      Au premier passage à cette version, seules les réponses envoyées ensuite ont leur copie.
-  2. Allumer « Les réponses de l'équipe » à l'écran « Envoi des emails », puis envoyer **un message de test vers une adresse de Bello** depuis une conversation de test.
+  2. Allumer « Les réponses de l'équipe » à l'écran « Envoi des emails », puis envoyer **un message de test vers une adresse à vous** depuis une conversation de test.
   3. Vérifier dans sa boîte : le message arrive (pas dans les indésirables), TLS dans les en-têtes `Received`, `Message-ID` `<uuid@domaine-de-réponse>`, `Reply-To` en
      `support+r.…@`, et la copie dans « Envoyés » de la boîte (le `Message-ID` y est le même). Répondre à ce message : la réponse doit se rattacher à la conversation de test.
   4. En cas de doute, éteindre l'envoi à l'écran : rien ne part, les lignes restent en file. Attention : au rallumage, ces lignes partent. Pour couper l'envoi d'une boîte sans rien laisser partir plus tard, utiliser la marche parallèle (ci-dessous).
@@ -385,7 +390,7 @@ Journal de la première mise en service du staging (4 déc. 2026 ; VPS sous Debi
   Il se refait avec `setup-server.sh` et `first-deploy.sh` de ce dépôt (noms `WAQF_*`, base `waqf`, groupe `waqf-secrets`, `/srv/waqf`) : nouveau volume de base, nouveaux secrets ; les données de test sont perdues.
 
 Lien de `bootstrap-admin` perdu avant usage : l'invitation reste valable 48 h, il faut donc la supprimer avant d'en créer une autre.
-1. `./waqf-compose exec postgres psql -h /run/waqf-pg -U migrator -d waqf` (mot de passe : secret `migrator_password`), puis
+1. `./waqf-compose exec postgres psql -h /run/waqf-pg -U migrator -d waqf` (voir « Lancer les commandes de cette page » ; mot de passe : `sudo cat /srv/waqf/secrets/migrator_password`), puis
    `DELETE FROM agent_invitations WHERE created_by IS NULL AND used_at IS NULL;`
 2. `./waqf-compose run --rm app bootstrap-admin --email <adresse> /etc/waqf/config.toml` : nouveau lien, affiché une seule fois
    (refusé dès qu'un agent existe ; dans ce cas, un admin invite depuis l'interface).

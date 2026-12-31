@@ -22,6 +22,8 @@ par l'entrée du cluster (Ingress).
 
 ## Installer
 
+> La version 0.9.0 n'a pas ce chart : tant que c'est la dernière version numérotée, l'installation dans un cluster attend la suivante.
+
 1. **Récupérer la dernière version** et lire l'empreinte de son image sur sa
    [page](https://github.com/salam-islam/waqf-support/releases) (« Image signée », `sha256:…`) :
 
