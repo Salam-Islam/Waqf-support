@@ -503,3 +503,20 @@ async fn ac_p0_t8b_verified_answer_adds_the_passkey() -> R<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn ac_p1_t22_passkey_default_name_read_on_the_page() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let session = agent_with_session(&pool, 1, "full").await?;
+    sqlx::query("UPDATE sessions SET expires_at = created_at + interval '7 days'").execute(&pool).await?;
+    sqlx::query("UPDATE agent_passkeys SET label = 'Passkey 1'").execute(&pool).await?;
+    for (lang, name) in [("fr", "Passkey 1 ·"), ("ar", "مفتاح المرور 1 ·")] {
+        let cookie = format!("{session}; __Host-waqf-lang={lang}");
+        let list = Request::get("/passkeys").header(header::COOKIE, cookie).body(Body::empty())?;
+        let (status, _, html) = send(&app, list).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert!(html.contains(name), "{html}");
+    }
+    Ok(())
+}
