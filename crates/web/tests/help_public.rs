@@ -1645,3 +1645,24 @@ async fn ac_p4_t3_old_addresses_limited_and_honest() -> R {
     assert!(get(&broken, "/a/b/c/d", &[]).await?.status.is_server_error());
     Ok(())
 }
+
+/// P1-T22q : dans une langue où seul un bulletin est en ligne, l'accueil n'offre pas une recherche qui n'aurait pas de page.
+#[tokio::test]
+async fn ac_p1_t22_no_search_field_without_an_article() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sql(
+        &pool,
+        "WITH b AS (INSERT INTO bulletins (severity, status, published_at, created_by, created_at)
+                    SELECT 2, 'monitoring', now(), id, now() FROM agents LIMIT 1 RETURNING id)
+         INSERT INTO bulletin_texts (bulletin_id, locale, title, message) SELECT b.id, 'ar', 'عطل', 'x' FROM b",
+    )
+    .await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    for (uri, searchable) in [("/ar", false), ("/fr", true)] {
+        let html = get(&app, uri, &[]).await?.html()?.to_owned();
+        assert!(html.contains("عطل"), "{uri} : {html}");
+        assert_eq!(html.contains(r#"role="search""#), searchable, "{uri} : {html}");
+    }
+    Ok(())
+}

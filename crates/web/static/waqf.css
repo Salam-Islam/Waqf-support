@@ -654,6 +654,7 @@ a:is(.btn, .btn-2, .btn-3, .button-neutral) { text-decoration: none; }
 #onglet-note[aria-selected="true"] { color: var(--prudence); }
 /* Un message attend dans l'onglet « Répondre » pendant qu'on écrit une note (il est aussi annoncé). */
 .onglets [data-attention]::after { content: ""; border: 4px solid var(--alerte); border-radius: 50%; }
+.composer .reply-files { padding-inline: var(--u4); }
 .composer .thread-note { padding: var(--u2) var(--u4) 0; }
 .composer #reply-closed { padding-block-end: var(--u3); }
 .reply { display: flex; flex-direction: column; }

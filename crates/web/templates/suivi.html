@@ -1,10 +1,15 @@
-{#- Page de suivi d'une demande du formulaire (P3-T3b) : ni script, ni jeton de session, ni lien vers l'outil de l'équipe. Le texte des messages est du texte brut. -#}
+{#- Page de suivi d'une demande du formulaire (P3-T3b) : ni script, ni jeton de session, ni lien vers l'outil de l'équipe. Le texte d'une personne est du texte brut ; celui de l'équipe a sa mise en forme (P1-T22q), jamais de HTML. -#}
+{%- import "rich.html" as rich -%}
 {% macro echanges(messages, author) %}
 <ol class="echanges" role="list">
 {%- for m in messages %}
 <li{% if m.ours %} class="nous"{% endif %}>
 <p class="qui"><span>{% if m.ours %}{{ tr.msg("track-team") }}{% else %}{{ tr.msg(author) }}{% endif %}</span> <time datetime="{{ self.iso(m) }}">{{ tr.day(m.at) }} <span dir="ltr">UTC</span></time></p>
+{%- if m.ours %}
+<div class="mise">{% call rich::blocks(self.formatted(m), true) %}{% endcall %}</div>
+{%- else %}
 <p class="texte" dir="auto">{{ m.body }}</p>
+{%- endif %}
 </li>
 {%- endfor %}
 </ol>

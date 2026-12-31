@@ -2,7 +2,7 @@
 <p class="avant-plus"><button type="button" class="btn-2" hx-get="/c/{{ from }}/previous?before={{ number }}" hx-target="closest .avant-plus" hx-swap="outerHTML" hx-sync="this:drop">{{ tr.msg("previous-load") }}</button></p>
 {%- endif %}
 <section class="avant-demande" aria-labelledby="avant-{{ number }}">
-<h2 id="avant-{{ number }}" tabindex="-1"><a href="/c/{{ number }}"><bdi>{{ subject }}</bdi></a> <span>{{ tr.msg(status) }}</span> <bdi dir="ltr">{{ number }}</bdi>{% if unconfirmed %} <span class="badge-alerte">{{ tr.msg("history-unconfirmed") }}</span>{% endif %}</h2>
+<h2 id="avant-{{ number }}" tabindex="-1"><a href="/c/{{ number }}"><bdi>{{ tr.subject(subject) }}</bdi></a> <span>{{ tr.msg(status) }}</span> <bdi dir="ltr">{{ number }}</bdi>{% if unconfirmed %} <span class="badge-alerte">{{ tr.msg("history-unconfirmed") }}</span>{% endif %}</h2>
 {%- if older > 0 %}
 <p class="thread-note"><a href="/c/{{ number }}">{{ tr.msg("conversation-older") }} {{ older }}</a></p>
 {%- endif %}

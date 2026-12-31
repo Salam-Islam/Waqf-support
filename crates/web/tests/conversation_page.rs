@@ -711,3 +711,48 @@ async fn ac_p5_t15_agent_reads_the_answers() -> R<()> {
     assert!(shown.contains("pas pu être lue") && !shown.contains("<dl>"), "{shown}");
     Ok(())
 }
+
+/// P1-T22q : une demande du formulaire n'a ni objet ni nom. Le fil dit quand même qui écrit, d'où, et « Sans objet » ; un
+/// nom fait de blancs ne vaut pas mieux qu'aucun.
+#[tokio::test]
+async fn ac_p1_t22_request_without_subject_or_name_is_readable() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    let number = conversation(&pool, " ", "open", None).await?;
+    sqlx::raw_sql(
+        "UPDATE contacts SET display_name = NULL;
+         UPDATE contact_emails SET email = 'karim@example.net';
+         INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+         SELECT id, 'inbound', contact_id, 'Du site' FROM conversations;
+         INSERT INTO conversations (contact_id, channel, subject, status, status_since)
+         SELECT contact_id, 'widget', '', 'open', now() FROM conversations",
+    )
+    .execute(&pool)
+    .await?;
+    let page = format!("/c/WS-{number}");
+    let (_, html) = get(&app, &page, &cookie).await?;
+    let thread = html.split("<article").nth(1).ok_or("message")?;
+    for shown in [
+        r#"<span class="avatar" aria-hidden="true">K</span>"#,
+        "<bdi>karim@example.net</bdi> <time",
+        r#"<span class="message-channel" title="site web">"#,
+    ] {
+        assert!(thread.contains(shown), "{shown} : {thread}");
+    }
+    assert!(html.contains("<h1><bdi>Sans objet</bdi></h1>"), "{html}");
+    let list = html.rsplit(r#"<ul class="recent">"#).next().ok_or("demandes récentes")?;
+    assert!(list.contains("<bdi>Sans objet</bdi></a>"), "{list}");
+    assert!(!html.contains("<bdi></bdi>"), "{html}");
+    let (_, history) = get(&app, &format!("{page}/history"), &cookie).await?;
+    assert_eq!(history.matches("<bdi>Sans objet</bdi>").count(), 2, "{history}");
+    let arabic = format!("{cookie}; __Host-waqf-lang=ar");
+    assert!(get(&app, &page, &arabic).await?.1.contains("<h1><bdi>بدون موضوع</bdi></h1>"));
+    // Un email sans nom : son adresse, même si la fiche en a une autre.
+    inbound(&pool, number, "Par email", false, &[], false).await?;
+    sqlx::query("UPDATE contacts SET display_name = ' '").execute(&pool).await?;
+    let (_, html) = get(&app, &page, &cookie).await?;
+    assert!(html.contains("<bdi>intrus@example.com</bdi> <time"), "{html}");
+    assert!(html.contains(r#"<span class="message-channel" title="email">"#), "{html}");
+    Ok(())
+}

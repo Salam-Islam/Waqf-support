@@ -85,9 +85,10 @@ pub(crate) async fn exchange(
     let mut days = Days { previous: None, today: utc_day(state.clock.now().as_unix_micros()) };
     let mut author = None;
     let plugged = Plugged::of(&state);
+    let person = super::person(&page.head);
     let messages = page.messages.into_iter().map(|row| {
         let (at_us, agent) = (row.at_us, row.author_agent_id.clone());
-        let mut message = Message::of(row, &files.files, plugged);
+        let mut message = Message::of(row, &person, &files.files, plugged);
         message.day = days.mark(at_us, &message.at);
         message.group(agent, true, &mut author);
         message.resend = false;

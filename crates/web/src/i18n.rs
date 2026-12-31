@@ -138,6 +138,12 @@ impl Tr<'_> {
         self.1.tool().chosen().map_or_else(|| self.msg("app-name"), str::to_owned)
     }
 
+    /// L'objet d'une demande, ou « Sans objet » (P1-T22q) : le formulaire du site n'en demande pas, un email peut n'en
+    /// avoir aucun, et un lien sans texte ne se lit ni ne se clique.
+    pub(crate) fn subject(&self, kept: &str) -> String {
+        if kept.trim().is_empty() { self.msg("no-subject") } else { kept.to_owned() }
+    }
+
     /// L'adresse du logo de l'organisation (P2-T35b) ; `None` : aucun.
     pub(crate) fn logo(&self) -> Option<String> {
         self.1.logo().map(|version| format!("/logo/{version}"))

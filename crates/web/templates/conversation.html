@@ -20,11 +20,11 @@
 {%- endif %}
 {%- endmacro %}
 {% block screen_class %} demande{% endblock %}
-{% block title %}{{ number }} · {{ subject }} · {% endblock %}
+{% block title %}{{ number }} · {{ tr.subject(subject) }} · {% endblock %}
 {% block main %}
 <section class="flux" data-conversation="{{ conversation_id }}">
 <header class="conv-header">
-<h1><bdi>{{ subject }}</bdi></h1>
+<h1><bdi>{{ tr.subject(subject) }}</bdi></h1>
 <div class="conv-ligne">
 <p class="conv-qui"><bdi class="conv-contact">{{ contact }}</bdi>{% if !email_verified && (!email.is_empty() || bouncing.is_empty()) %} <span class="badge-alerte" id="address-alert">{{ tr.msg("contact-unknown-address") }}</span>{% endif %}{% if !bouncing.is_empty() %} <span class="badge-alerte">{{ tr.msg("address-bouncing") }}</span>{% endif %} <span class="statut">{{ tr.msg(status) }}{% if let Some((iso, shown)) = snoozed_until %} · {{ tr.msg("statut-wakes") }} <span class="snoozed-until"><time dir="ltr" datetime="{{ iso }}">{{ shown }} UTC</time></span>{% endif %}{% if urgent %} · <span class="pri">{{ tr.msg(priority) }}</span>{% endif %} · {% if mine %}{{ tr.msg("statut-mine") }}{% else if assignee_name.is_empty() %}{{ tr.msg("statut-free") }}{% else %}<bdi>{{ assignee_name }}</bdi>{% if assignee_absent %} <span class="absent">({{ tr.msg("absent-away") }})</span>{% endif %}{% endif %}</span></p>
 {%- if let Some(t) = triage %}
@@ -120,7 +120,7 @@
 <summary>{{ tr.msg("history-open-title") }} <span class="count">{{ others_open_total }}</span>{% if others_duplicate %} <span class="badge">{{ tr.msg("history-duplicate") }}</span>{% endif %}</summary>
 <ul>
 {%- for r in others_open %}
-<li><a href="/c/{{ r.number }}?view={{ screen.view }}{{ screen.filter_query }}"><bdi dir="ltr">{{ r.number }}</bdi></a> <bdi>{{ r.subject }}</bdi> · {% if r.assignee.is_empty() %}{{ tr.msg("details-unassigned") }}{% else %}{{ tr.msg("history-assigned-to") }} <bdi>{{ r.assignee }}</bdi>{% endif %}{% if r.follows %} <span class="badge">{{ tr.msg("history-follows") }}</span>{% endif %}{% if r.duplicate %} <span class="badge">{{ tr.msg("history-duplicate") }}</span>{% endif %}</li>
+<li><a href="/c/{{ r.number }}?view={{ screen.view }}{{ screen.filter_query }}"><bdi dir="ltr">{{ r.number }}</bdi></a> <bdi>{{ tr.subject(r.subject) }}</bdi> · {% if r.assignee.is_empty() %}{{ tr.msg("details-unassigned") }}{% else %}{{ tr.msg("history-assigned-to") }} <bdi>{{ r.assignee }}</bdi>{% endif %}{% if r.follows %} <span class="badge">{{ tr.msg("history-follows") }}</span>{% endif %}{% if r.duplicate %} <span class="badge">{{ tr.msg("history-duplicate") }}</span>{% endif %}</li>
 {%- endfor %}
 </ul>
 </details>
@@ -382,7 +382,7 @@
 <p class="fiche-sous">{{ tr.msg("details-recent") }}</p>
 <ul class="recent">
 {%- for r in recent %}
-<li><a href="/c/{{ r.number }}?view={{ screen.view }}{{ screen.filter_query }}"><bdi>{{ r.subject }}</bdi></a> · {{ tr.msg(r.status) }}{% if r.unconfirmed %} · <span class="unverified">{{ tr.msg("history-unconfirmed") }}</span>{% endif %}</li>
+<li><a href="/c/{{ r.number }}?view={{ screen.view }}{{ screen.filter_query }}"><bdi>{{ tr.subject(r.subject) }}</bdi></a> · {{ tr.msg(r.status) }}{% if r.unconfirmed %} · <span class="unverified">{{ tr.msg("history-unconfirmed") }}</span>{% endif %}</li>
 {%- endfor %}
 </ul>
 <p class="back"><a href="/c/{{ number }}/history">{{ tr.msg("details-history-all") }}</a></p>
