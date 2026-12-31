@@ -259,7 +259,7 @@ redémarrage et remet la base d'avant : tant qu'elle n'est pas relancée, une ap
 le pod n'a pas redémarré dans l'heure est oubliée.
 
 Arrêtée avant la demande (terminal fermé, Ctrl-C, mot de passe d'une boîte illisible), la commande retire la sauvegarde qu'elle venait de
-charger. Si elle n'a pas pu le faire, le cluster la supprime de lui-même après un jour : c'est une copie de la base, personnes effacées depuis
+charger (jamais une restauration demandée ou faite depuis un autre poste). Si elle n'a pas pu le faire, le cluster la supprime de lui-même après un jour : c'est une copie de la base, personnes effacées depuis
 comprises. Après une restauration annulée, la base remise est sauvegardée aussitôt.
 
 **Aucune réponse ne part d'une base restaurée** : sa file contient des réponses peut-être déjà parties. Relisez les dernières demandes,
