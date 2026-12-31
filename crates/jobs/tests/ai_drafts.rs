@@ -841,6 +841,11 @@ async fn ac_p6_t3_task_reads_nothing_without_leave() -> R {
     for (setup, profile, reason) in [
         ("UPDATE service_settings SET ai_on = false", Profile::local(), Reason::Unavailable),
         ("UPDATE service_settings SET ai_on = true", external, Reason::Unavailable),
+        (
+            "UPDATE service_settings SET ai_on = true, ai_uses = '{translate:off}'",
+            Profile::local(),
+            Reason::Unavailable,
+        ),
     ] {
         let b = bench().await?;
         b.sql(setup).await?;
@@ -988,5 +993,22 @@ async fn ac_p6_t3_task_summarises_an_exchange() -> R {
     assert_eq!(seen.state, Some(ai_texts::State::Written(ai_texts::Text { body, cut: false, numbers_differ: false })));
     let left: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox").fetch_one(&b.pool).await?;
     assert_eq!(left, 0);
+    Ok(())
+}
+
+/// P6-T12a : chaque fonction suit son propre choix, même demandée juste avant d'être éteinte.
+#[tokio::test]
+async fn ac_p6_t12_task_follows_the_choice_of_each_use() -> R {
+    let b = bench().await?;
+    b.card(0).await?;
+    b.sql("UPDATE service_settings SET ai_on = true, ai_uses = '{drafts:off,summary:off}'").await?;
+    b.asked(QUESTION).await?;
+    translation_asked(&b).await?;
+    assert_eq!(b.pass(vec![chosen()]).await, [], "le brouillon n'appelle pas le modèle");
+    let translation = reply("Bonjour, je suis [PERSONNE_1], l'écran est noir depuis 18:30, [EMAIL_1]");
+    assert_eq!(b.pass(vec![translation]).await.len(), 1, "la traduction, si");
+    let told: Vec<Option<String>> = sqlx::query_scalar("SELECT reason FROM ai_runs").fetch_all(&b.pool).await?;
+    assert_eq!(told, [Some("unavailable".to_owned())]);
+    assert!(matches!(translated(&b).await?, Some(ai_texts::State::Written(_))));
     Ok(())
 }

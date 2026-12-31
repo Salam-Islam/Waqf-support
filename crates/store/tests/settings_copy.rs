@@ -123,7 +123,7 @@ async fn ac_p2_t42_settings_file_every_column_placed() -> R {
     // Ouverture au public, liens permis et envoi ; boîte et adresses de cette base ; IA ; protections du bot ; mises à jour de ce serveur ; état de cette installation ; logo, une image.
     let left_out =
         "singleton allowed_links help_center public_bot form_on form_sites form_disposable form_mailbox mail_sending mail_canary mail_origin
-        ai_on ai_calls_a_day ai_fresh_days ai_topics bot_lockout_on bot_lockout_hours bot_second_person bot_next_lockout_on
+        ai_on ai_calls_a_day ai_fresh_days ai_topics ai_uses bot_lockout_on bot_lockout_hours bot_second_person bot_next_lockout_on
         bot_next_lockout_hours bot_next_second_person
         bot_next_at privacy_updated_at updates_mode updates_hour updates_checked_at updates_found updates_security
         updates_by_hand setup_passed setup_ended setup_profile logo";

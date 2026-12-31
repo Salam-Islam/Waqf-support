@@ -1,11 +1,14 @@
-//! Page `/admin/ai` (P6-T5b2d, F-AI-ASSIST) : allumer les brouillons de l'IA, leur limite du jour et l'âge des fiches, et ce que
+//! Page `/admin/ai` (P6-T5b2d, F-AI-ASSIST) : allumer l'IA, le modèle de chaque fonction (P6-T12), sa limite du jour et l'âge des fiches, et ce que
 //! l'IA ne connaît pas. Un administrateur la lit ; un propriétaire la change après une page de confirmation et sa clé (D20).
+
+use std::collections::HashMap;
 
 use askama::Template;
 use axum::Json;
 use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use domain::ai_use::{AiUse, AiUses, UseModel};
 use domain::authz::{Principal, can_change_sensitive_settings, can_change_settings};
 use domain::service_settings::{AI_DRAFTS, AiDrafts, Field, SettingError};
 use serde::Deserialize;
@@ -56,6 +59,25 @@ struct Cards {
     missing: Vec<(&'static str, usize)>,
 }
 
+/// Une fonction et son choix.
+struct UseRow {
+    of: AiUse,
+    /// Valeur, libellé, choisi.
+    choices: Vec<(u32, &'static str, bool)>,
+}
+
+/// Le modèle du serveur d'abord : c'est le choix de départ.
+fn choices(chosen: UseModel) -> Vec<(u32, &'static str, bool)> {
+    [UseModel::Server, UseModel::Off].map(|one| (one.number(), model_key(one), one == chosen)).to_vec()
+}
+
+/// Ce qui a été tapé dans la page, quand elle est refusée.
+struct Typed {
+    on: bool,
+    uses: AiUses,
+    texts: [String; 2],
+}
+
 #[derive(Template)]
 #[template(path = "admin_ai.html")]
 struct Page<'a> {
@@ -68,6 +90,8 @@ struct Page<'a> {
     place: &'a AiPlace,
     /// Ce qui est coché : le réglage en vigueur, ou la saisie refusée.
     on: bool,
+    /// Le modèle de chaque fonction (P6-T12).
+    uses: Vec<UseRow>,
     inputs: Vec<Input>,
     /// Sans modèle, l'IA ne lit rien.
     cards: Option<Cards>,
@@ -139,7 +163,7 @@ async fn show(
     headers: &HeaderMap,
     principal: &Principal,
     (status, notice): (StatusCode, Option<Notice>),
-    draft: Option<(bool, [String; 2])>,
+    draft: Option<Typed>,
 ) -> Response {
     render_page(state, headers, principal, (status, notice), draft, (None, None)).await
 }
@@ -160,7 +184,7 @@ async fn render_page(
     headers: &HeaderMap,
     principal: &Principal,
     (status, notice): (StatusCode, Option<Notice>),
-    draft: Option<(bool, [String; 2])>,
+    draft: Option<Typed>,
     (service_notice, service_draft): (Option<ServiceNotice>, Option<Draft>),
 ) -> Response {
     let service = match section(state, service_notice, service_draft).await {
@@ -171,7 +195,12 @@ async fn render_page(
         Ok(read) => read,
         Err(refused) => return refused.into_response(),
     };
-    let (on, texts) = draft.unwrap_or_else(|| (settings.on(), shown(FIELDS, settings.values())));
+    let Typed { on, uses, texts } = draft.unwrap_or_else(|| Typed {
+        on: settings.on(),
+        uses: settings.uses(),
+        texts: shown(FIELDS, settings.values()),
+    });
+    let uses = AiUse::ALL.into_iter().map(|of| UseRow { of, choices: choices(uses.get(of)) }).collect();
     let wrong = |name| matches!(notice, Some(Notice::Wrong(wrong)) if wrong == name);
     let inputs = FIELDS.iter().zip(texts);
     let inputs =
@@ -180,7 +209,7 @@ async fn render_page(
     let (owner, model) = (can_change_sensitive_settings(principal).is_ok(), state.ai.is_some());
     let place = place_of(state);
     let mut res = with_nav(state, headers, principal, "/admin/ai", |tr, csrf_token, nav| {
-        render(&Page { tr, nav, csrf_token, notice, owner, model, place, on, inputs, cards, service })
+        render(&Page { tr, nav, csrf_token, notice, owner, model, place, on, uses, inputs, cards, service })
     })
     .await;
     if res.status().is_success() {
@@ -234,12 +263,29 @@ pub(crate) async fn confirm(
     let query = query.unwrap_or_default();
     let on = field(query.as_bytes(), "ai_on") == "1";
     let typed = typed(FIELDS, query.as_bytes());
-    let refuse = async |notice, typed| {
+    let current = async { ai_drafts(&mut *state.pool.acquire().await?).await };
+    let (old, version) = match current.await {
+        Ok(current) => current,
+        Err(error) => return internal(&error),
+    };
+    // Une fonction absente du formulaire garde son choix.
+    let uses = AiUse::ALL.into_iter().try_fold(old.uses(), |uses, of| {
+        let text = field(query.as_bytes(), of.setting());
+        let model =
+            if text.is_empty() { Some(uses.get(of)) } else { text.parse().ok().and_then(UseModel::from_number) };
+        model.map(|model| uses.with(of, model)).ok_or(of.setting())
+    });
+    let refuse = async |notice, texts| {
         let answer = (StatusCode::UNPROCESSABLE_ENTITY, Some(notice));
-        show(&state, &headers, &principal, answer, Some((on, typed))).await
+        let typed = Typed { on, uses: uses.unwrap_or(old.uses()), texts };
+        show(&state, &headers, &principal, answer, Some(typed)).await
+    };
+    let uses = match uses {
+        Ok(uses) => uses,
+        Err(name) => return refuse(Notice::Wrong(name), typed).await,
     };
     let new = match numbers(FIELDS, &typed).and_then(|values| AiDrafts::new(on, values)) {
-        Ok(new) => new,
+        Ok(new) => new.with_uses(uses),
         Err(SettingError::OutOfRange(name) | SettingError::FirstAfterResolution(name)) => {
             return refuse(Notice::Wrong(name), typed).await;
         }
@@ -248,12 +294,8 @@ pub(crate) async fn confirm(
     if on && state.ai.is_none() {
         return refuse(Notice::NoModel, typed).await;
     }
-    let read = async {
-        let (old, version) = ai_drafts(&mut *state.pool.acquire().await?).await?;
-        Ok::<_, RepoError>((old, version, notes(&state, old, new).await?))
-    };
-    let (old, version, notes) = match read.await {
-        Ok(read) => read,
+    let notes = match notes(&state, old, new).await {
+        Ok(notes) => notes,
         Err(error) => return internal(&error),
     };
     if old == new {
@@ -266,13 +308,21 @@ pub(crate) async fn confirm(
             let ([_, field], [_, days]) = (FIELDS, set.values());
             spoken(&tr, field, days)
         };
+        let model = |set: AiDrafts, of| tr.msg(model_key(set.uses().get(of)));
+        let uses = [
+            ("setting-ai_use_drafts", AiUse::Drafts),
+            ("setting-ai_use_translate", AiUse::Translate),
+            ("setting-ai_use_summary", AiUse::Summary),
+        ];
+        let uses = uses.map(|(label, of)| (label, model(old, of), model(new, of)));
         let effects = [
             ("setting-ai_on", state(old), state(new)),
             ("setting-ai_calls_a_day", old.calls().to_string(), new.calls().to_string()),
             ("setting-ai_fresh_days", days(old), days(new)),
         ];
-        let effects = effects.into_iter().filter(|(_, before, after)| before != after).collect();
-        let values = FIELDS.iter().map(|field| field.name).zip(new.values()).collect();
+        let effects = uses.into_iter().chain(effects).filter(|(_, before, after)| before != after).collect();
+        let values = FIELDS.iter().map(|field| field.name).zip(new.values());
+        let values = values.chain(AiUse::ALL.map(|of| (of.setting(), new.uses().get(of).number()))).collect();
         render(&ConfirmPage {
             nav,
             csrf_token,
@@ -296,6 +346,28 @@ pub(crate) struct AiRequest {
     ai_on: u32,
     ai_calls_a_day: u32,
     ai_fresh_days: u32,
+    /// Le choix de chaque fonction, sous le nom de son réglage.
+    #[serde(flatten)]
+    uses: HashMap<String, u32>,
+}
+
+impl AiRequest {
+    /// `None` : une valeur hors bornes, ou une fonction sans choix.
+    fn settings(&self) -> Option<AiDrafts> {
+        let on = matches!(self.ai_on, 0 | 1).then_some(self.ai_on == 1)?;
+        let uses = AiUse::ALL.into_iter().try_fold(AiUses::default(), |uses, of| {
+            Some(uses.with(of, UseModel::from_number(*self.uses.get(of.setting())?)?))
+        })?;
+        Some(AiDrafts::new(on, [self.ai_calls_a_day, self.ai_fresh_days]).ok()?.with_uses(uses))
+    }
+}
+
+/// Le nom d'un choix, à l'écran.
+const fn model_key(model: UseModel) -> &'static str {
+    match model {
+        UseModel::Off => "ai-model-off",
+        UseModel::Server => "ai-model-server",
+    }
 }
 
 pub(crate) async fn save(
@@ -306,9 +378,7 @@ pub(crate) async fn save(
 ) -> Response {
     let Ok(cap) = can_change_sensitive_settings(&principal) else { return StatusCode::NOT_FOUND.into_response() };
     let Some(token) = presented(&headers, ReauthPurpose::SensitiveSettings) else { return refused(&state, &headers) };
-    let on = matches!(req.ai_on, 0 | 1).then_some(req.ai_on == 1);
-    let new = on.and_then(|on| AiDrafts::new(on, [req.ai_calls_a_day, req.ai_fresh_days]).ok());
-    let Some(new) = new.filter(|new| !new.on() || state.ai.is_some()) else {
+    let Some(new) = req.settings().filter(|new| !new.on() || state.ai.is_some()) else {
         return StatusCode::UNPROCESSABLE_ENTITY.into_response();
     };
     let reauth = SettingsReauth { session: &session, token: &token };

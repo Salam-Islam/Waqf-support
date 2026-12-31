@@ -5,6 +5,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::ai_run::{Proposal, Reason};
+use domain::ai_use::AiUse;
 use domain::authz::{CanReply, Principal, can_edit_help_center, can_reply};
 use domain::inbox::neutralize_bidi;
 use domain::richtext::{Block, authored_blocks};
@@ -23,6 +24,10 @@ use crate::{AppState, no_store};
 /// Ce que la page montre au-dessus du champ de réponse.
 #[derive(Default)]
 pub(crate) struct Panel {
+    /// L'IA propose des réponses ; sinon, seulement ce qui suit.
+    pub(crate) drafts: bool,
+    /// Elle résume les échanges.
+    pub(crate) summary: bool,
     /// Où en est le dernier brouillon demandé : clé de traduction, vide si rien n'a été demandé.
     pub(crate) said: &'static str,
     /// Le dernier brouillon écrit, gardé pendant qu'un autre se prépare.
@@ -47,7 +52,7 @@ pub(crate) struct Draft {
     pub(crate) sources: Vec<(String, Option<String>)>,
 }
 
-/// `None` : pas de modèle, IA éteinte, ou lecture impossible (la demande s'ouvre quand même).
+/// `None` : pas de modèle, IA éteinte ou aucune fonction allumée, ou lecture impossible (la demande s'ouvre quand même).
 pub(crate) async fn panel(
     state: &AppState,
     conn: &mut PgConnection,
@@ -58,13 +63,21 @@ pub(crate) async fn panel(
     state.ai.as_ref()?;
     let read = async {
         let (settings, _) = service_settings::ai_drafts(conn).await?;
-        if !settings.on() {
+        if !AiUse::ALL.into_iter().any(|of| settings.runs(of)) {
             return Ok(None);
         }
-        let Some(latest) = ai_runs::latest(conn, cap, conversation).await? else { return Ok(Some(Panel::default())) };
+        let (drafts, summary) = (settings.runs(AiUse::Drafts), settings.runs(AiUse::Summary));
+        if !drafts {
+            return Ok(Some(Panel { summary, ..Panel::default() }));
+        }
+        let Some(latest) = ai_runs::latest(conn, cap, conversation).await? else {
+            return Ok(Some(Panel { drafts, summary, ..Panel::default() }));
+        };
         let written = ai_runs::last_written(conn, cap, conversation).await?;
         let said = said(&latest.state);
         Ok::<_, RepoError>(Some(Panel {
+            drafts,
+            summary,
             said,
             draft: written.and_then(|written| shown(written, principal)),
             reply: None,
@@ -152,7 +165,7 @@ pub(crate) async fn ask(
     let refused = |code, id: &str| no_store((code, state.i18n.negotiate(&headers).msg(id)).into_response());
     let asked = async {
         let (settings, _) = service_settings::ai_drafts(&mut *state.pool.acquire().await?).await?;
-        if state.ai.is_none() || !settings.on() {
+        if state.ai.is_none() || !settings.runs(AiUse::Drafts) {
             return Ok(None);
         }
         let id = find(&state.pool, number).await?.ok_or(RepoError::NotFound)?;

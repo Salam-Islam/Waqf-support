@@ -790,7 +790,9 @@ pub(crate) async fn page(
                         if let Some(panel) = &mut panel {
                             let langs = (page.head.language.as_deref(), &screen);
                             panel.reply = crate::ai_text::reply_panel(&state, &mut conn, &cap, id, langs).await;
-                            panel.recap = crate::ai_text::recap_panel(&mut conn, &cap, id, screen_lang).await;
+                            if panel.summary {
+                                panel.recap = crate::ai_text::recap_panel(&mut conn, &cap, id, screen_lang).await;
+                            }
                         }
                         (panel, crate::ai_text::of_messages(&state, &mut conn, &cap, id, screen_lang).await)
                     }

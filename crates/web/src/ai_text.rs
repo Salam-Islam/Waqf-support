@@ -8,6 +8,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::ai_run::Reason;
+use domain::ai_use::AiUse;
 use domain::authz::{CanReply, can_reply};
 use domain::reply::{ReplyBody, ReplyBodyError};
 use domain::richtext::{Block, authored_blocks, blocks};
@@ -48,7 +49,7 @@ pub(crate) async fn of_messages(
 ) -> Option<HashMap<String, TextState>> {
     state.ai.as_ref()?;
     let read = async {
-        if !service_settings::ai_drafts(conn).await?.0.on() {
+        if !service_settings::ai_drafts(conn).await?.0.runs(AiUse::Translate) {
             return Ok(None);
         }
         let lang = Locale::parse(lang).map_err(|_| RepoError::Corrupt)?;
@@ -116,7 +117,7 @@ pub(crate) async fn reply_panel(
     state.ai.as_ref()?;
     let lang = to.filter(|to| *to != tr.lang())?.to_owned();
     let read = async {
-        if !service_settings::ai_drafts(conn).await?.0.on() {
+        if !service_settings::ai_drafts(conn).await?.0.runs(AiUse::Translate) {
             return Ok(None);
         }
         let asked = ai_texts::reply(conn, cap, conversation).await?.filter(|asked| asked.lang.as_str() == lang);
@@ -153,7 +154,7 @@ pub(crate) struct Recap {
     pub(crate) stale: bool,
 }
 
-/// `None` : échange court, ou lecture impossible. À n'appeler que si l'IA est allumée.
+/// `None` : échange court, ou lecture impossible. À n'appeler que si l'IA résume.
 pub(crate) async fn recap_panel(
     conn: &mut PgConnection,
     cap: &CanReply,
@@ -220,7 +221,7 @@ pub(crate) async fn translate(
     let refused = |id: &str| no_store((StatusCode::CONFLICT, tr.msg(id)).into_response());
     let asked = async {
         let (settings, _) = service_settings::ai_drafts(&mut *state.pool.acquire().await?).await?;
-        if state.ai.is_none() || !settings.on() {
+        if state.ai.is_none() || !settings.runs(AiUse::Translate) {
             return Ok(None);
         }
         let id = find(&state.pool, number).await?.ok_or(RepoError::NotFound)?;
@@ -270,7 +271,7 @@ pub(crate) async fn translate_reply(
     };
     let asked = async {
         let (settings, _) = service_settings::ai_drafts(&mut *state.pool.acquire().await?).await?;
-        if state.ai.is_none() || !settings.on() {
+        if state.ai.is_none() || !settings.runs(AiUse::Translate) {
             return Ok(Err("ai-draft-off"));
         }
         let id = find(&state.pool, number).await?.ok_or(RepoError::NotFound)?;
@@ -309,7 +310,7 @@ pub(crate) async fn summarize(
     let refused = |id: &str| no_store((StatusCode::CONFLICT, tr.msg(id)).into_response());
     let asked = async {
         let (settings, _) = service_settings::ai_drafts(&mut *state.pool.acquire().await?).await?;
-        if state.ai.is_none() || !settings.on() {
+        if state.ai.is_none() || !settings.runs(AiUse::Summary) {
             return Ok(None);
         }
         let id = find(&state.pool, number).await?.ok_or(RepoError::NotFound)?;

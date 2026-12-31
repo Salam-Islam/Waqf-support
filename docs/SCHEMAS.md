@@ -952,6 +952,7 @@ erDiagram
     boolean ai_on
     int ai_calls_a_day
     int ai_fresh_days
+    text[] ai_uses
     bigint ai_topics_version
     text[] ai_topics
     bigint signed_in_version

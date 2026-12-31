@@ -21,6 +21,23 @@
 <form class="reglages-form" action="/admin/ai/confirm" method="get">
 <label><input type="checkbox" name="ai_on" value="1"{% if on %} checked{% endif %}{% if !owner || !model && !on %} disabled{% endif %} aria-describedby="aide-ai_on{% if !model %} sans-modele{% endif %}"> {{ tr.msg("setting-ai_on") }}</label>
 <p class="hint" id="aide-ai_on">{{ tr.msg("ai-on-help") }}{% if !owner %} {{ tr.msg("ai-owner-only") }}{% endif %}</p>
+{%- if model %}
+<fieldset id="usages" aria-describedby="aide-usages">
+<legend>{{ tr.msg("ai-uses") }}</legend>
+<p class="hint" id="aide-usages">{{ tr.msg("ai-uses-help") }}</p>
+{%- for u in uses %}
+<label>{{ tr.msg(&format!("setting-{}", u.of.setting())) }}
+<select name="{{ u.of.setting() }}" aria-describedby="lit-{{ u.of.code() }}"{% if !owner %} disabled{% endif %}>
+{%- for (value, key, chosen) in u.choices %}
+<option value="{{ value }}"{% if *chosen %} selected{% endif %}>{{ tr.msg(key) }}</option>
+{%- endfor %}
+</select></label>
+<p class="hint" id="lit-{{ u.of.code() }}">{% if u.of == AiUse::Drafts %}{{ place.say(tr, "ai-use-drafts-reads") }}{% else %}{{ tr.msg(&format!("ai-use-{}-reads", u.of.code())) }}{% endif %}</p>
+{%- endfor %}
+<p>{{ tr.msg("ai-use-bot") }}</p>
+<p>{{ tr.msg("ai-use-voice") }}</p>
+</fieldset>
+{%- endif %}
 {%- for f in inputs %}
 <label>{{ tr.msg(f.label) }}
 {% call fields::number(f, "quoi-" ~ f.field.name ~ " aide-" ~ f.field.name) %}{% endcall %}{% if !owner %} disabled{% endif %}></label>
