@@ -62,6 +62,7 @@ test("ac_p1_t16_merge_two_cards_e2e", async ({ context, page }, info) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.emulateMedia({ colorScheme });
     await page.goto(`/c/${number}`);
+    await page.locator("#gerer-personne").press("Enter");
     await page.getByRole("link", { name: w.link }).press("Enter");
     await page.setViewportSize({ width, height: 900 });
     const field = page.locator('input[name="with"]');

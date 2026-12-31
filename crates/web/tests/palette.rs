@@ -159,6 +159,7 @@ async fn ac_p1_t8d_palette_lists_views_and_actions() -> R<()> {
             "Priorité",
             "Langue",
             "Classer en spam",
+            "Gérer cette personne",
             "Raccourcis clavier",
             "Dire un ordre",
             "À moi",
@@ -174,6 +175,9 @@ async fn ac_p1_t8d_palette_lists_views_and_actions() -> R<()> {
             "Résolues",
             "Spam",
             "Chercher des demandes",
+            "Réponses types",
+            "Bot",
+            "Chiffres",
         ],
         "{p}"
     );
@@ -186,7 +190,8 @@ async fn ac_p1_t8d_palette_lists_views_and_actions() -> R<()> {
         // Une vue s'ouvre par son adresse (P1-T22c) : son lien peut être rangé derrière un onglet ou un menu.
         if attr(attrs, "data-run") == Some("go") {
             assert!(
-                attr(attrs, "data-href").is_some_and(|href| href.starts_with("/inbox?view=") || href == "/search"),
+                attr(attrs, "data-href").is_some_and(|href| href.starts_with("/inbox?view=")
+                    || ["/search", "/responses", "/bot", "/reports"].contains(&href)),
                 "{label} : {attrs}"
             );
             continue;
@@ -255,7 +260,9 @@ async fn ac_p1_t8d_palette_hides_forbidden_actions() -> R<()> {
             "En pause",
             "Résolues",
             "Spam",
-            "Chercher des demandes"
+            "Chercher des demandes",
+            "Bot",
+            "Chiffres"
         ],
         "{p}"
     );
@@ -287,7 +294,7 @@ async fn ac_p1_t8d_palette_on_inbox_has_navigation_and_filters() -> R<()> {
         .iter()
         .filter(|(_, attrs, _)| attr(attrs, "data-href") != Some("/search"))
         .partition(|(_, attrs, _)| attr(attrs, "data-run") == Some("go"));
-    assert_eq!((views.len(), filters.len()), (12, 6), "{p}");
+    assert_eq!((views.len(), filters.len()), (15, 6), "{p}");
     assert!(views.iter().all(|(_, _, key)| key.is_none()), "{p}");
     for (_, attrs, key) in filters {
         let target = target(attrs);
@@ -320,5 +327,52 @@ async fn ac_p1_t21_palette_keys_read_left_to_right() -> R<()> {
     for word in ["choisir", "Entrée", "Échap"] {
         assert!(foot.contains(word), "{word} : {foot}");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p1_t26_rare_gestures_are_folded_and_in_the_palette() -> R<()> {
+    // Fusionner, exporter et effacer sont repliés sous un nom clair ; la palette y mène, pour qui en a le droit seulement.
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let contact = new_contact(&pool, "Omar", "omar@example.org", true).await?;
+    let number = conv(&pool, &contact, "Écran éteint", "open", 60).await?;
+    let (_, admin) = signed_in(&pool, "admin@example.org", "admin").await?;
+    let (_, viewer) = signed_in(&pool, "viewer@example.org", "viewer").await?;
+    let (status, html) = get(&app, &format!("/c/WS-{number}"), &admin).await?;
+    assert_eq!(status, StatusCode::OK);
+    let fold = html.split("id=\"gerer\"").nth(1).and_then(|s| s.split("</details>").next()).ok_or("repli")?;
+    for link in ["merge", "export", "erase"] {
+        let href = format!("href=\"/c/WS-{number}/{link}\"");
+        assert!(fold.contains(&href), "{link} dans le repli");
+        assert_eq!(html.matches(&href).count(), 1, "{link} à un seul endroit");
+    }
+    assert!(html.contains("id=\"gerer-personne\""));
+    assert!(palette(&html).ok_or("palette")?.contains("#gerer-personne"));
+    let (_, html) = get(&app, &format!("/c/WS-{number}"), &viewer).await?;
+    assert!(!html.contains("gerer-personne"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p1_t26_rare_pages_are_under_more_and_in_the_palette() -> R<()> {
+    // Les pages rares sont sous « Plus » et dans la palette ; ouverte, une page garde sa marque. Peu de pages : pas de menu.
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, admin) = signed_in(&pool, "admin@example.org", "admin").await?;
+    let (_, viewer) = signed_in(&pool, "viewer@example.org", "viewer").await?;
+    let (status, html) = get(&app, "/kb", &admin).await?;
+    assert_eq!(status, StatusCode::OK);
+    let more = html.split("class=\"rail-autres\"").nth(1).and_then(|s| s.split("</details>").next()).ok_or("Plus")?;
+    assert!(more.contains("href=\"/kb\" aria-current=\"true\""), "{more}");
+    assert!(!more.contains("href=\"/responses\""), "les réponses types restent en vue");
+    let list = palette(&html).ok_or("palette")?;
+    for href in more.split("href=\"/").skip(1).filter_map(|s| s.split('"').next()).filter(|h| !h.starts_with("static/"))
+    {
+        assert!(list.contains(&format!("data-href=\"/{href}\"")), "/{href} dans la palette");
+    }
+    let (_, html) = get(&app, "/inbox?view=mine", &viewer).await?;
+    let pages = html.split("class=\"rail-pages\"").nth(1).and_then(|s| s.split("</nav>").next()).unwrap_or_default();
+    assert!(!pages.contains("<details class=\"rail-autres\"") || pages.matches("rail-lien").count() > 4);
     Ok(())
 }
