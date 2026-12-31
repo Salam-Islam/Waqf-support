@@ -132,6 +132,7 @@ async fn ac_p6_t5_run_from_the_ask_to_the_draft() -> R {
         .execute(&b.pool)
         .await?;
     b.message(id, "Où est le lien ?", Some("ar"), 1).await?;
+    sqlx::query("UPDATE conversations SET language = 'ar'").execute(&b.pool).await?;
     assert_eq!(b.seen(id).await?, None);
     assert_eq!(b.asked(id, 5).await?, Asked::Queued);
     assert_eq!(b.state(id).await?, Some(State::Waiting));
@@ -195,12 +196,15 @@ async fn ac_p6_t5_run_from_the_ask_to_the_draft() -> R {
     Ok(())
 }
 
-/// La langue de la demande passe avant celle du message ; sans aucune des deux, celle des réponses de l'équipe.
+/// La langue de la demande, sinon celle réglée pour une langue inconnue ; ni celle du message, ni celle des réponses de l'équipe.
 #[tokio::test]
 async fn ac_p6_t5_run_language() -> R {
     let b = bench().await?;
+    sqlx::query("UPDATE team_settings SET responses_unknown_lang = 'es', responses_source_lang = 'fr'")
+        .execute(&b.pool)
+        .await?;
     for (of_request, of_message, expected) in
-        [(Some("en"), Some("ar"), "en"), (None, Some("ar"), "ar"), (None, None, "fr")]
+        [(Some("en"), Some("ar"), "en"), (None, Some("ar"), "es"), (None, None, "es")]
     {
         let id = b.request("samir").await?;
         b.message(id, "Bonjour", of_message, 0).await?;

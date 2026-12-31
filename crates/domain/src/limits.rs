@@ -998,6 +998,15 @@ const _: () = assert!(AI_SANDBOX_KEEP.as_secs() > 24 * 3_600);
 pub const AI_SANDBOX_RAW_MAX_CHARS: usize = 8_000;
 /// Secondes entre deux regards de la page sur un essai en cours.
 pub const AI_SANDBOX_REFRESH_SECS: u64 = 5;
+/// Sujets réservés par l'organisation (P6-T10) : au plus, et mots par sujet.
+pub const AI_TOPICS_MAX: usize = 20;
+pub const AI_TOPIC_WORDS_MAX: usize = 20;
+pub const AI_TOPIC_NAME_MAX_CHARS: usize = 60;
+pub const AI_TOPIC_WORD_MAX_CHARS: usize = 40;
+/// Un mot plus court se trouverait dans presque toutes les demandes.
+pub const AI_TOPIC_WORD_MIN_LETTERS: usize = 3;
+/// La liste entière, telle que tapée.
+pub const AI_TOPICS_FORM_MAX_BYTES: usize = 256 * KIB;
 /// IA : réponses comparées à une question, et fiches lues pour le sommaire, au plus, les plus récemment vérifiées d'abord.
 pub const AI_SOURCES_SCANNED_MAX: usize = 500;
 /// IA (ADR 0025) : article donné en une seule fiche jusqu'à cette taille, en caractères ; au-delà, une fiche par section.

@@ -133,6 +133,7 @@ struct EditPage<'a> {
     title_lang: Locale,
     public: bool,
     official: bool,
+    after_action: bool,
     archived: bool,
     /// Reprise d'un ancien outil, pas encore en service (P4-T3c).
     to_review: bool,
@@ -372,6 +373,7 @@ async fn show(
             title_lang,
             public: response.scope == ResponseScope::Public,
             official: response.official,
+            after_action: response.after_action,
             archived: response.state == ResponseState::Archived,
             to_review: response.state == ResponseState::ToReview,
             in_service: in_service && response.state == ResponseState::Active,

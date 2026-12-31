@@ -188,7 +188,7 @@ async fn ac_p6_t2_sources_ranked_and_bounded() -> R {
     assert_eq!(found.len(), limits::AI_SOURCES_MAX);
     // À égalité, une procédure officielle passe devant.
     let mut conn = pool.acquire().await?;
-    responses::set_scope(&mut conn, &library.kb, common[0], ResponseScope::Public, true).await?;
+    responses::set_scope(&mut conn, &library.kb, common[0], ResponseScope::Public, true, None).await?;
     assert_eq!(library.ids("conseil").await?.first(), Some(&common[0]));
     // Le repère d'un lien n'est pas du texte.
     library.public("Aide", "Voir [la page](https://example.org/aide/heure).").await?;
@@ -316,7 +316,7 @@ async fn ac_p6_t2_chosen_cards_checked_again() -> R {
     assert_eq!(ids(&found), [cards[2], cards[4], cards[0], cards[1], cards[3]]);
     assert_eq!((found[1].title(), found[0].lang()), ("Card", locale("fr")?));
     responses::set_state(&mut conn, Editor::Kb(&library.kb), cards[2], ResponseState::Archived, at(60)?).await?;
-    responses::set_scope(&mut conn, &library.kb, cards[1], ResponseScope::Agents, false).await?;
+    responses::set_scope(&mut conn, &library.kb, cards[1], ResponseScope::Agents, false, None).await?;
     let found = sources::chosen(&mut conn, &asked(&[2, 4, 0, 1, 3]), locale("fr")?, at(60)?, Some(at(30)?)).await?;
     assert_eq!(ids(&found), [cards[4], cards[3]]);
     assert!(sources::chosen(&mut conn, &[], locale("fr")?, at(60)?, None).await?.is_empty());
@@ -536,5 +536,43 @@ async fn ac_p6_t2_mini_golden_hit_at_5() -> R {
         }
     }
     assert!(answered.is_empty(), "sources données à tort : {answered:#?}");
+    Ok(())
+}
+
+/// Une réponse « après action » n'est ni cherchée, ni au sommaire, ni donnée, même choisie juste avant la marque ; démarquée,
+/// elle revient.
+#[tokio::test]
+async fn ac_p6_t2_after_action_never_given() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let library = Library { pool: &pool, kb: kb(&pool).await? };
+    let done = library.add(ResponseScope::Public, "fr", "Mosquée corrigée", "Votre mosquée est corrigée.", 0).await?;
+    let mut conn = pool.acquire().await?;
+    let asked = [SourceId::Response(done)];
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    for (after, seen) in [(false, 1), (true, 0), (false, 1)] {
+        responses::set_scope(&mut conn, &library.kb, done, ResponseScope::Public, false, Some(after)).await?;
+        assert_eq!(responses::get(&mut conn, done).await?.after_action, after);
+        assert_eq!(find(&mut conn, "mosquée corrigée", "fr").await?.len(), seen, "{after}");
+        assert_eq!(sources::cards(&mut conn, at(60)?, None).await?.cards.len(), seen, "{after}");
+        assert_eq!(sources::chosen(&mut conn, &asked, locale("fr")?, at(60)?, None).await?.len(), seen, "{after}");
+    }
+    // Ni une autre marque, ni un passage aux archives ne la retirent.
+    let kb = Editor::Kb(&library.kb);
+    responses::set_scope(&mut conn, &library.kb, done, ResponseScope::Public, false, Some(true)).await?;
+    responses::set_scope(&mut conn, &library.kb, done, ResponseScope::Public, true, None).await?;
+    for state in [ResponseState::Archived, ResponseState::Active] {
+        responses::set_state(&mut conn, kb, done, state, at(60)?).await?;
+        assert!(responses::get(&mut conn, done).await?.after_action, "{state:?}");
+    }
+    assert!(responses::list(&mut conn).await?.rows[0].after_action);
+    assert!(sources::cards(&mut conn, at(60)?, None).await?.cards.is_empty());
+    sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+    let marks: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT details->>'after_action' FROM audit.audit_log WHERE action = 'response.scope_changed' ORDER BY seq",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let expected = [Some("false"), Some("true"), Some("false"), Some("true"), None];
+    assert_eq!(marks, expected.map(|m| m.map(str::to_owned)));
     Ok(())
 }

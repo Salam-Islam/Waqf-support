@@ -6,6 +6,7 @@
 //! réservés, [`choose`] fait choisir les fiches, puis [`write`] fait rédiger. Une réponse illisible, dans une autre langue ou
 //! qui promet une action est redemandée **une** fois ; tout autre refus laisse l'agent écrire.
 
+use domain::ai_topics::Topics;
 use domain::response::AllowedLinks;
 use domain::source::{Source, SourceId};
 use domain::timestamp::Timestamp;
@@ -111,6 +112,8 @@ pub struct Material<'a> {
     pub lang: Locale,
     /// Adresses qu'une réponse de la bibliothèque peut citer.
     pub allowed: &'a AllowedLinks,
+    /// Sujets que l'organisation réserve à une personne.
+    pub topics: &'a Topics,
     pub reasoning: Reasoning,
 }
 
@@ -139,10 +142,10 @@ pub async fn choose<C: LlmClient>(
     material: &Material<'_>,
     question: Question,
 ) -> Result<Choice, NoDraft> {
-    if let Some(reserved) = question.reserved() {
+    let Material { profile, summary, reasoning, topics, .. } = *material;
+    if let Some(reserved) = question.reserved_by(topics) {
         return Err(reserved.into());
     }
-    let Material { profile, summary, reasoning, .. } = *material;
     if summary.is_empty() {
         return Err(ContextError::NoSource.into());
     }
@@ -188,9 +191,9 @@ pub async fn write<C: LlmClient>(
     material: &Material<'_>,
     ready: Ready,
 ) -> Result<Written, NoDraft> {
-    let Material { profile, lang, allowed, .. } = *material;
+    let Material { profile, lang, allowed, topics, .. } = *material;
     let Ready { context, request, reply } = ready;
-    let asked = Asked { profile, lang, question: &context.question, sources: &context.sources, allowed };
+    let asked = Asked { profile, lang, question: &context.question, sources: &context.sources, allowed, topics };
     let attempt = async |instructions: String| -> Result<Result<Outcome, Blocked>, LlmError> {
         let request = request.clone().followed_by(profile, &reply, instructions)?;
         let draft = complete(client, ledger, now, request).await?;
@@ -299,7 +302,14 @@ mod tests {
         let now = Timestamp::from_unix_micros(0)?;
         let ledger = Ledger::new(DailyBudget::for_profile(&profile, calls, 30_000), now, Usage::default());
         let (lang, reasoning) = (Locale::parse("fr")?, Reasoning::Off);
-        let material = Material { profile: &profile, summary: &summary, lang, allowed: &allowed, reasoning };
+        let material = Material {
+            profile: &profile,
+            summary: &summary,
+            lang,
+            allowed: &allowed,
+            topics: &Topics::default(),
+            reasoning,
+        };
         let choice = match choose(llm, &ledger, now, &material, question).await {
             Ok(choice) => choice,
             Err(refused) => return Ok(Err(refused)),
@@ -462,8 +472,14 @@ mod tests {
         let (now, allowed) = (Timestamp::from_unix_micros(0)?, AllowedLinks::parse(&["example.org/aide"])?);
         let ledger = Ledger::new(DailyBudget::for_profile(&profile, 5, 30_000), now, Usage::default());
         let (lang, summary) = (Locale::parse("fr")?, Summary::build(&profile, RULES, &sources()?));
-        let material =
-            Material { profile: &profile, summary: &summary, lang, allowed: &allowed, reasoning: Reasoning::Off };
+        let material = Material {
+            profile: &profile,
+            summary: &summary,
+            lang,
+            allowed: &allowed,
+            topics: &Topics::default(),
+            reasoning: Reasoning::Off,
+        };
         let choice = choose(&llm, &ledger, now, &material, screen(&profile, QUESTION, &[])?).await?;
         let refused = ready(&material, choice, &[], Nonce::fixed()).map(|_| ());
         assert_eq!((refused, llm.requests().len()), (Err(NoDraft::Context(ContextError::NoSource)), 1));
@@ -556,6 +572,7 @@ mod tests {
             summary: &summary,
             lang: Locale::parse("fr")?,
             allowed: &allowed,
+            topics: &Topics::default(),
             reasoning: Reasoning::On,
         };
         let question = screen(profile, &"سؤال ".repeat(400), &[])?;

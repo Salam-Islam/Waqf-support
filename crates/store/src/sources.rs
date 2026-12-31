@@ -2,7 +2,7 @@
 //! recherche par mots dans la seule bibliothèque (P6-T2a), que le sommaire remplace. Sources : les réponses publiques et
 //! actives de la bibliothèque, écrites par qui gère les réponses partagées ; les articles en ligne du centre d'aide, dans
 //! leur période, que ses pages publiques soient allumées ou non ; les bulletins en cours. Jamais une réponse réservée aux
-//! agents (tout agent en écrit), un brouillon, une page archivée, une ancienne version, ni rien d'une demande ou d'un contact.
+//! agents (tout agent en écrit) ou marquée « après action » (P6-T2b3), un brouillon, une page archivée, une ancienne version, ni rien d'une demande ou d'un contact.
 //!
 //! Recherche par mots : chaque mot de la question est cherché n'importe où dans le titre et le texte de la dernière
 //! révision de chaque langue, dans la forme de `search_normalize`. Un mot compte trois fois plus dans le titre, et d'autant plus que peu de réponses
@@ -29,7 +29,8 @@ pub async fn find(conn: &mut PgConnection, words: &QuestionWords, lang: Locale) 
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
     let ids: Vec<String> = sqlx::query_scalar(
         "WITH live AS MATERIALIZED (
-           SELECT id, title, official, verified_at FROM responses WHERE scope = 'public' AND archived_at IS NULL
+           SELECT id, title, official, verified_at FROM responses
+           WHERE scope = 'public' AND archived_at IS NULL AND NOT after_action
            ORDER BY verified_at DESC, id LIMIT $2),
          last AS (
            SELECT live.id, live.title, v.lang, max(v.revision) AS revision
@@ -105,7 +106,7 @@ struct Live {
     fresh: bool,
 }
 
-/// Réponses publiques et actives, et originaux du centre d'aide en ligne et dans leur période à `now`, le plus récemment
+/// Réponses publiques et actives, sauf celles d'« après action », et originaux du centre d'aide en ligne et dans leur période à `now`, le plus récemment
 /// vérifié d'abord ; seulement ceux de `only`, s'il est donné. Un original retiré emporte ses traductions : plus personne ne dit
 /// qu'elles sont justes. Deux tables bornées à l'écriture.
 async fn live(
@@ -118,7 +119,7 @@ async fn live(
         "SELECT article, id::text,
                 $2::bigint IS NULL OR seen >= 'epoch'::timestamptz + $2 * interval '1 microsecond' AS fresh
          FROM (SELECT false AS article, id, verified_at AS seen FROM responses
-               WHERE scope = 'public' AND archived_at IS NULL
+               WHERE scope = 'public' AND archived_at IS NULL AND NOT after_action
                UNION ALL
                SELECT true, a.id, coalesce(a.last_reviewed_at, v.created_at)
                FROM articles a JOIN article_versions v ON v.article_id = a.id AND v.number = a.live_version
@@ -243,7 +244,7 @@ async fn live_pages(
 
 /// Le texte des fiches choisies, dans leur ordre : dans la langue `lang`, sinon en anglais, sinon l'original ; jamais une
 /// traduction en retard, ni la section d'une traduction qui n'a pas les mêmes titres. Mêmes règles que [`cards`], relues ici : une
-/// fiche archivée, réservée aux agents, dépubliée, échue, close ou dépassée depuis le sommaire manque, comme un article
+/// fiche archivée, marquée « après action », réservée aux agents, dépubliée, échue, close ou dépassée depuis le sommaire manque, comme un article
 /// republié entre-temps (le numéro d'une section peut désigner un autre texte).
 pub async fn chosen(
     conn: &mut PgConnection,

@@ -31,6 +31,8 @@ pub enum Reason {
     Religious,
     /// Compte ou propriété d'une mosquée (F-SENSITIVE-3).
     MosqueAccount,
+    /// Sujet réservé par l'organisation (P6-T10).
+    Topic,
     /// Aucune fiche ne répond à la demande.
     NotCovered,
     /// L'IA n'a pas compris la demande, ou y lit de la colère : une personne répond mieux.
@@ -48,10 +50,11 @@ pub enum Reason {
 }
 
 impl Reason {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::PrayerTime,
         Self::Religious,
         Self::MosqueAccount,
+        Self::Topic,
         Self::NotCovered,
         Self::Unclear,
         Self::Unreadable,
@@ -67,6 +70,7 @@ impl Reason {
             Self::PrayerTime => "prayer_time",
             Self::Religious => "religious",
             Self::MosqueAccount => "mosque_account",
+            Self::Topic => "topic",
             Self::NotCovered => "not_covered",
             Self::Unclear => "unclear",
             Self::Unreadable => "unreadable",

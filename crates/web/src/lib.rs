@@ -7,6 +7,7 @@ mod address;
 mod admin_ai;
 mod admin_ai_sandbox;
 mod admin_ai_service;
+mod admin_ai_topics;
 mod admin_audit;
 mod admin_audit_export;
 mod admin_bot_rules;
@@ -1012,6 +1013,12 @@ fn build(
             get(admin_ai_sandbox::page)
                 .post(admin_ai_sandbox::ask)
                 .layer(DefaultBodyLimit::max(limits::AI_SANDBOX_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/admin/ai/topics",
+            get(admin_ai_topics::page)
+                .post(admin_ai_topics::save)
+                .layer(DefaultBodyLimit::max(limits::AI_TOPICS_FORM_MAX_BYTES)),
         )
         .route("/admin/ai/service/test", post(admin_ai_service::test))
         .route("/admin/links", get(admin_links::page))

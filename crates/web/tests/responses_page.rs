@@ -357,14 +357,16 @@ async fn ac_p1_t22_responses_list_tells_state_in_words() -> R<()> {
         .execute(&pool)
         .await?;
     sqlx::query("UPDATE responses SET archived_at = now() WHERE title = 'Rangée'").execute(&pool).await?;
-    sqlx::query("UPDATE responses SET scope = 'public', official = true WHERE title = 'Seule'").execute(&pool).await?;
+    sqlx::query("UPDATE responses SET scope = 'public', official = true, after_action = true WHERE title = 'Seule'")
+        .execute(&pool)
+        .await?;
     let html = get(&app, "/responses", &agent).await?.1;
     for (title, words) in [
         ("À jour", vec!["3 langues à jour"]),
         ("Arabe en retard", vec!["Arabe à revoir"]),
         ("Deux en retard", vec!["2 langues à revoir"]),
         ("Rangée", vec!["Archivée"]),
-        ("Seule", vec!["Français seulement", "Procédure officielle", "Publique"]),
+        ("Seule", vec!["Français seulement", "Procédure officielle", "Après action", "Publique"]),
     ] {
         let line = line(&html, title)?;
         assert!(words.iter().all(|word| line.contains(&format!(">{word}</span>"))), "{title} : {line}");

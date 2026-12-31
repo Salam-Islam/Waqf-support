@@ -576,6 +576,16 @@ fn ac_p6_t7_sandbox_limits() {
     assert_eq!(limits::AI_SANDBOX_RAW_MAX_CHARS, 8_000);
 }
 
+/// P6-T10 : la liste entière tient dans le formulaire, même encodée au pire (12 octets par caractère, virgule et espace compris).
+#[test]
+fn ac_p6_t10_topics_limits() {
+    let (topics, words) = (limits::AI_TOPICS_MAX, limits::AI_TOPIC_WORDS_MAX);
+    assert_eq!((topics, words, limits::AI_TOPIC_WORD_MIN_LETTERS), (20, 20, 3));
+    assert_eq!((limits::AI_TOPIC_NAME_MAX_CHARS, limits::AI_TOPIC_WORD_MAX_CHARS), (60, 40));
+    let most = limits::AI_TOPIC_NAME_MAX_CHARS + 4 + words * (limits::AI_TOPIC_WORD_MAX_CHARS + 2);
+    assert!(most * topics * 12 < limits::AI_TOPICS_FORM_MAX_BYTES);
+}
+
 /// P1-T23c : le HTML des emails mis en page, 2 Mio par page.
 #[test]
 fn ac_p1_t23_letters_budget_is_two_mebibytes() {
