@@ -816,15 +816,21 @@ autorisés se remplit avant l'import.
   les quatre flèches du panneau (« Place dans le dessin », pour qui ne peut pas glisser), sur une grille de 8 px ; ses liens le suivent. Seul l'**écart** avec la place calculée est gardé : un bloc ajouté ou retiré ailleurs décale tout le
   parcours ensemble, et le bloc garde son écart. Là où un bloc en cacherait un autre, l'un des deux se dessine juste au-dessus ou au-dessous, au plus près ; la place demandée reste gardée. « Ranger » rend à tous leur place calculée. Ni la version, ni
   l'empreinte, ni le journal ne changent. « Annuler » rend d'abord les places déplacées depuis le dernier changement du bot, tant que la page
-  reste ouverte. Deux personnes qui déplacent le même bloc : la dernière place l'emporte. La version en ligne se dessine à ses places calculées. Au doigt, le dessin défile sans rien déplacer. **Prévu** : guides, sélection multiple, notes.
-- **Copier un bloc** (P5-T7k, `GraphOp::CopyBlock`, `web::bot_gesture`, `waqf-blocs.js`, **existe**) : « Dupliquer » (Ctrl D) pose la copie juste avant la suite de l'original,
+  reste ouverte. Deux personnes qui déplacent le même bloc : la dernière place l'emporte. La version en ligne se dessine à ses places calculées. Au doigt, le dessin défile sans rien déplacer. **Prévu** : guides, notes.
+- **Copier un bloc** (P5-T7k, `GraphOp::CopyBlocks`, `web::bot_gesture`, `waqf-blocs.js`, **existe**) : « Dupliquer » (Ctrl D) pose la copie juste avant la suite de l'original,
   ouverte, avec les mêmes suites ; rien n'y mène encore, et la page le dit. « Copier » (Ctrl C), puis « Coller la copie » dans la palette (Ctrl V) la pose sur une
   sortie, même d'un autre parcours, comme un bloc neuf : sa première suite reprend le chemin, les autres se relient. Ctrl V colle sur la seule suite du bloc, ou
   sur la première à relier ; si toutes mènent déjà quelque part, il demande où ; dans la vue Plan, sur la sortie de la ligne. Une touche sans effet se dit. Le navigateur ne garde, pour l'onglet et ce compte, que le numéro du bloc, son nom et une
   empreinte de son contenu : le serveur copie lui-même, et refuse un bloc changé depuis qu'on l'a vu (où il mène ne compte pas). Une question copiée porte
   un nom numéroté ; un texte cite toujours la même réponse. Ni le Début, ni une « Fin du sous-parcours » hors du sien, ni un appel dans un
-  sous-parcours. Un bloc que rien n'atteint se dessine juste avant sa suite, sous ceux du chemin ; sans suite, sous le Début. **Prévu** : plusieurs blocs à la fois,
-  en faire un sous-parcours.
+  sous-parcours. Un bloc que rien n'atteint se dessine juste avant sa suite, sous ceux du chemin ; sans suite, sous le Début. **Prévu** : en faire un sous-parcours.
+- **Plusieurs blocs à la fois** (P5-T7d3, `waqf-groupe.js`, `GraphOp::CopyBlocks`, `GraphOp::RemoveBlocks`, **existe**) : Maj (ou Ctrl) et un clic ajoute ou enlève un
+  bloc ; avec Maj, un cadre tracé dans le vide choisit ceux qu'il touche ; au clavier, Maj et Espace, ou Ctrl A pour tous ; Échap laisse. Une seule fiche
+  dit combien, et chaque geste vaut pour tous, en un seul « Annuler » : déplacer (glisser l'un d'eux, Alt et les flèches, les flèches de la fiche), dupliquer,
+  copier, coller, retirer. Les copies se mènent et se citent entre elles comme les originaux, et sont choisies à leur tour. Collées sur une sortie, elle mène
+  à la première copie où rien ne mène et d'où l'on peut continuer, et la première sortie libre en suivant le chemin mène à l'ancienne suite ; s'il n'y en a pas, le geste est refusé,
+  pour ne jamais laisser une suite sans chemin. Retirer rattache ce qui précède à la suite, quand il n'en reste qu'une. Le Début se déplace avec les autres, mais ne se
+  copie ni ne se retire. Changer de vue le défait ; la liste ne montre qu'un bloc choisi ; pas au doigt.
 - **Relier à la souris** (P5-T7g, `waqf-canevas.js`, **existe**) : glisser le « + » d'une sortie jusqu'à un bloc. Les blocs qui feraient tourner en rond
   s'effacent, le bloc visé se marque ; lâché ailleurs, ou Échap, rien ne change. Au bord, le dessin défile. Au clavier et au doigt : « Mène à ».
 - **Commencer, appeler, finir** (P5-T7h, **existe**) : un bot vide ne montre aucun dessin, que l'on prendrait pour le sien ; le bot d'exemple a sa page (`/bot?version=example`), qui se dit exemple dans son titre, ses onglets et son aperçu, sans aucun geste sur le vrai bot. Un bot vide se commence d'un bouton, avec un parcours « Accueil » (nommé dans la langue de l'écran) et son Début ; un import peut
@@ -861,6 +867,8 @@ autorisés se remplit avant l'import.
   | Ajouter un bloc | « + » du bloc | « Ajouter un bloc ici » | « Ajouter un bloc ici » |
   | Dupliquer un bloc | « Dupliquer » | « Dupliquer » | Ctrl D, ou « Dupliquer » |
   | Copier, coller un bloc | « Copier », puis « Coller la copie » de la palette | Les mêmes boutons | Ctrl C, Ctrl V, ou les mêmes boutons |
+  | Choisir plusieurs blocs | Un cadre tracé avec Maj | Maj et un clic | Maj et Espace, Ctrl A |
+  | Déplacer, copier, retirer plusieurs blocs | Glisser l'un d'eux ; boutons de leur fiche | Boutons de leur fiche | Alt et une flèche, Ctrl C, Ctrl D, ou les boutons |
   | Retirer un bloc | « Retirer ce bloc » | « Retirer ce bloc » | « Retirer ce bloc » |
   | Ajouter, monter, descendre, retirer un bouton | Boutons du panneau | Boutons du panneau | Boutons du panneau |
   | Annuler, rétablir | Boutons en tête | Boutons en tête | Ctrl Z, Ctrl Maj Z, ou les boutons |

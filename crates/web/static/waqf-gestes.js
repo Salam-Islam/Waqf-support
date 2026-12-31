@@ -169,13 +169,15 @@
     const rest = (root) => JSON.stringify([...root.querySelectorAll("[data-champ], [data-suite]")]
       .filter(({ id, dataset }) => dataset.de === done.body.block && !aside.has(id)).map(({ id, dataset }) => [id, dataset.was ?? dataset.etait]));
     if (rest(main) !== rest(page)) return;
-    for (const item of queue.filter(({ body }) => ["remove", "buttons"].includes(body.gesture) && body.block === done.body.block)) {
+    const { block } = done.body;
+    for (const item of queue.filter(({ body }) => body.gesture === "buttons" && body.block === block)) {
       item.body.was = seen(page.getElementById(item.id)) ?? item.body.was;
     }
+    // Retirés ou copiés ensemble : chacun a son état, séparé par une virgule.
+    const renew = (ids, states, now) => states.split(",").map((state, at) => (ids.split(",")[at] === block ? now ?? state : state)).join(",");
+    for (const { body } of queue) if (body.gesture === "remove") body.was = renew(body.block, body.was, page.getElementById(`retire-${block}`)?.dataset.etait);
     // Une copie demandée juste après l'avoir changé : celle du bloc tel qu'il est maintenant.
-    for (const { body } of queue.filter(({ body }) => "copied" in body && (body.source ?? body.block) === done.body.block)) {
-      body.copied = page.getElementById(`fiche-${done.body.block}`)?.dataset.sceau ?? body.copied;
-    }
+    for (const { body } of queue) if ("copied" in body) body.copied = renew(body.source ?? body.block, body.copied, page.getElementById(`fiche-${block}`)?.dataset.sceau);
   };
 
   // Un bouton du bloc retiré ou déplacé : les champs des autres changent de rang, et ce qui y est tapé les suit.
@@ -240,7 +242,7 @@
     const opened = [...main.querySelectorAll("details[id][open]")].map((details) => details.id);
     for (const id of opened) page.getElementById(id)?.setAttribute("open", "");
     // L'état et les textes perdus restent les mêmes éléments : un lecteur d'écran suit ceux qu'il connaît.
-    for (const id of ["etat", "etat-voir", "etat-encore", "perdus", "copie"]) page.getElementById(id).replaceWith(byId(id));
+    for (const id of ["etat", "etat-voir", "etat-encore", "perdus", "copie", "groupe-dit"]) page.getElementById(id).replaceWith(byId(id));
     const frame = next.querySelector("iframe");
     // Sans `ask` : la personne qui modifie ne choisit pas la langue à chaque enregistrement.
     if (frame) {
@@ -324,7 +326,7 @@
     const place = byId(item.refused?.() ?? item.id);
     // Pour une copie, la phrase du serveur dit quoi refaire.
     const said = page && !("copied" in item.body) ? byId("perdus").dataset.moved : why(answer);
-    if (!place) {
+    if (!place || place.closest("#fiche-groupe[hidden]")) {
       // Retiré par une autre personne : l'annonce le dit, sinon la page paraîtrait avoir fait ce que l'on demandait.
       byId("copie").textContent = said;
       byId("copie").dataset.attention = "";
@@ -563,7 +565,10 @@
       return;
     }
     if (target.closest("#etat-voir")) {
-      document.dispatchEvent(new CustomEvent("waqf:ouvre", { detail: wrong().closest("section").id.slice("fiche-".length) }));
+      const sheet = wrong().closest("section");
+      // La fiche de plusieurs blocs ne porte une raison que tant qu'ils sont choisis : elle est là, au plus cachée par l'aperçu.
+      if (sheet.id === "fiche-groupe") byId("reglage").hidden = false;
+      else document.dispatchEvent(new CustomEvent("waqf:ouvre", { detail: sheet.id.slice("fiche-".length) }));
       const at = wrong();
       document.dispatchEvent(new CustomEvent("waqf:parle", { detail: at.closest("[data-langue]")?.dataset.langue }));
       at.focus();

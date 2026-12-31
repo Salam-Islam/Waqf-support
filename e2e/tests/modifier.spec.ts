@@ -583,7 +583,7 @@ test("ac_p5_t7_copy_a_block_by_keys_e2e", async ({ page }, info) => {
   sql(`UPDATE bot_draft SET revision = revision + 1, plan = replace(plan, 'Ouvrez votre profil.', 'Fermez tout.');`);
   await page.locator('#plan [data-montre][data-bloc="1"]').first().focus();
   await page.keyboard.press("Control+v");
-  await expect(page.locator("#suite-1-0-refus")).toHaveText("Le bloc copié a changé ou n’existe plus : copiez-le de nouveau.");
+  await expect(page.locator("#suite-1-0-refus")).toHaveText("Ce que vous avez copié a changé ou n’existe plus : copiez-le de nouveau.");
   await expect(page.locator("#fiche-4-nom")).toContainText("Fermez tout.");
   await page.locator("#etat-voir").click();
   await expect(page.locator("#suite-1-0-refus")).toBeVisible();
@@ -620,6 +620,103 @@ test("ac_p5_t7_copy_a_block_by_keys_e2e", async ({ page }, info) => {
   expect(problems).toEqual(Array(3).fill(expect.stringContaining("409 (Conflict)")));
 });
 
+test("ac_p5_t7_several_blocks_at_once_e2e", async ({ page, context }, info) => {
+  const problems = listen(page);
+  const at = (id: number) => page.locator(`#bloc-${id}`);
+  const picked = () => page.locator(".bloc[data-groupe]").evaluateAll((all) => all.map((block) => Number(block.id.slice(5))));
+  await page.goto("/bot");
+  // Un clic, puis Maj et un clic : deux blocs, une seule fiche ; un de trop s'enlève.
+  await at(3).click();
+  await at(4).click({ modifiers: ["Shift"] });
+  await at(5).click({ modifiers: ["Shift"] });
+  await expect(page.locator("#fiche-groupe-nom")).toHaveText("Blocs choisis : 3");
+  await at(5).click({ modifiers: ["Shift"] });
+  expect(await picked()).toEqual([3, 4]);
+  await expect(page.locator("#reglage > section:visible")).toHaveCount(1);
+  await look(page, info, "groupe-fr");
+  // Glisser l'un déplace les deux, en un seul geste, et ils restent choisis.
+  const [three, four] = [await box(page, 3), await box(page, 4)];
+  await page.mouse.move(three.x + 60, three.y + 15);
+  await page.mouse.down();
+  await page.mouse.move(three.x + 60, three.y + 95, { steps: 4 });
+  await page.mouse.up();
+  await expect(state(page)).toHaveText("Enregistré");
+  expect(offset(3)).not.toBe("");
+  expect(offset(4)).toBe(offset(3));
+  expect(await picked()).toEqual([3, 4]);
+  expect((await box(page, 4)).y - four.y).toBeCloseTo((await box(page, 3)).y - three.y, 0);
+  // Les flèches du panneau aussi ; un seul « Annuler » pour les deux.
+  const before = offset(4);
+  await page.locator("#pousse-groupe-down").click();
+  await expect.poll(() => offset(4)).not.toBe(before);
+  expect(offset(3)).toBe(offset(4));
+  await page.locator("#annuler").click();
+  await expect.poll(() => [offset(3), offset(4)]).toEqual([before, before]);
+  // Dupliquer : les copies se mènent l'une à l'autre et sont choisies à leur tour.
+  await page.locator("#double-groupe").click();
+  await expect.poll(picked).toEqual([200, 201]);
+  expect((kept(200).buttons as { next: number }[]).map(({ next }) => next)).toEqual([201, 5]);
+  await expect(page.locator("#fiche-groupe-nom")).toHaveText("Blocs choisis : 2");
+  // Retirer les deux, puis annuler.
+  await page.locator("#retire-groupe").click();
+  await expect(at(200)).toHaveCount(0);
+  await expect(at(201)).toHaveCount(0);
+  await expect(page.locator("#fiche-groupe")).toBeHidden();
+  await page.locator("#annuler").click();
+  await expect(at(201)).toHaveCount(1);
+  await expect(at(200)).toHaveCount(1);
+  await page.locator("#retablir").click();
+  await expect(at(201)).toHaveCount(0);
+  // Un cadre tracé avec Maj, dans le vide.
+  await page.locator("#zoom-fit").click();
+  const [first, second] = [await box(page, 3), await box(page, 4)];
+  const top = Math.min(first.y, second.y);
+  await page.keyboard.down("Shift");
+  await page.mouse.move(first.x + 5, top - 12);
+  await page.mouse.down();
+  await page.mouse.move(second.x + 20, Math.max(first.y, second.y) + 10, { steps: 4 });
+  await expect(page.locator(".lasso")).toBeVisible();
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  await expect(page.locator(".lasso")).toHaveCount(0);
+  expect(await picked()).toEqual([3, 4]);
+  // Un clic simple : un seul bloc.
+  await at(2).click();
+  expect(await picked()).toEqual([]);
+  await expect(page.locator("#fiche-2")).toBeVisible();
+  await expect(page.locator("#fiche-groupe")).toBeHidden();
+
+  // Au clavier, en arabe : Maj et Espace, copier, coller, tout choisir, Échap.
+  await speak(context, "ar");
+  await page.goto("/bot");
+  await at(3).focus();
+  await page.keyboard.press("Shift+Space");
+  await at(4).focus();
+  await page.keyboard.press("Shift+Space");
+  await expect(page.locator("#fiche-groupe-nom")).toHaveText("المربعات المختارة: 2");
+  await expect(at(4)).toBeFocused();
+  await look(page, info, "groupe-ar");
+  await page.keyboard.press("Control+c");
+  await expect(page.locator("#copie")).toContainText("المربعات المختارة: 2");
+  await at(1).focus();
+  await page.keyboard.press("Control+v");
+  await expect.poll(picked).toEqual([202, 203]);
+  expect(kept(1).next).toBe(202);
+  expect((kept(202).buttons as { next: number | null }[]).map(({ next }) => next ?? null)).toEqual([203, 2]);
+  await page.keyboard.press("Control+a");
+  expect((await picked()).length).toBe(7);
+  // Le Début ne se copie pas et ne se retire pas : les autres, si.
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect.poll(() => offset(1)).toBe("0,40");
+  await page.keyboard.press("Escape");
+  expect(await picked()).toEqual([]);
+  await expect(page.locator("#reglage")).toBeHidden();
+  await page.keyboard.press("Control+a");
+  await page.locator("#retire-groupe").click();
+  await expect(page.locator(".bloc")).toHaveCount(1);
+  expect(problems).toEqual([]);
+});
+
 test("ac_p5_t7_shape_changed_meanwhile_e2e", async ({ page, context }) => {
   await page.goto("/bot");
   await page.locator("#bloc-3").click();
@@ -635,6 +732,69 @@ test("ac_p5_t7_shape_changed_meanwhile_e2e", async ({ page, context }) => {
   await link(page, 3, 0, "4");
   await expect(state(page)).toHaveText("Enregistré");
   expect((kept(3).buttons as { next: number }[])[0].next).toBe(4);
+});
+
+test("ac_p5_t7_several_blocks_refused_e2e", async ({ page }) => {
+  const problems = listen(page);
+  const at = (id: number) => page.locator(`#bloc-${id}`);
+  const both = async () => {
+    await at(3).click();
+    await at(4).click({ modifiers: ["Shift"] });
+    await expect(page.locator("#fiche-groupe-nom")).toHaveText("Blocs choisis : 2");
+  };
+  const moved = "Le bot a changé entre-temps. Voici la page à jour : recommencez si c’est encore utile.";
+  await page.goto("/bot");
+  // Un texte tapé, puis un geste sur le groupe aussitôt : il part avec ce que cette page vient d'écrire.
+  await at(4).click();
+  await field(page, 4, "text-fr").fill("Un autre texte.");
+  await at(3).click({ modifiers: ["Shift"] });
+  await page.locator("#double-groupe").click();
+  await expect(at(201)).toBeVisible();
+  expect(kept(201).text).toEqual({ fr: "Un autre texte." });
+  // Changé par une autre personne : la raison est sous le bouton, « Voir » y mène ; un autre choix l'efface.
+  await both();
+  sql(`UPDATE bot_draft SET revision = revision + 1, plan = replace(plan, 'Quel souci', 'Quel sujet');`);
+  await page.locator("#double-groupe").click();
+  await expect(page.locator("#double-groupe-refus")).toHaveText(moved);
+  await page.locator("#etat-voir").click();
+  await expect(page.locator("#double-groupe")).toBeFocused();
+  await at(5).click({ modifiers: ["Shift"] });
+  await expect(page.locator("#double-groupe-refus")).toHaveCount(0);
+  await expect(state(page)).toHaveText("Enregistré");
+  // L'un des deux n'est plus là : le groupe se défait, et la page le dit quand même.
+  await both();
+  sql(`UPDATE bot_draft SET plan = regexp_replace(plan, '"(id|next)": ?4\\M', '"\\1": 240', 'g'), next_id = 241, revision = revision + 1;`);
+  await page.locator("#retire-groupe").click();
+  await expect(page.locator("#copie")).toHaveText(moved);
+  await expect(page.locator("#reglage")).toBeHidden();
+  await expect(at(3)).toHaveCount(1);
+  // Dans la liste, une seule copie s'ouvre ; la vue changée ne prend pas le clavier.
+  await at(3).click();
+  await at(240).click({ modifiers: ["Shift"] });
+  await page.keyboard.press("Control+c");
+  await page.locator('[data-vue="plan"]').focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator('[data-vue="plan"]')).toBeFocused();
+  await expect(page.locator("#reglage")).toBeHidden();
+  await page.locator('#plan [data-montre][data-bloc="1"]').first().focus();
+  await page.keyboard.press("Control+v");
+  await expect(page.locator("#fiche-241")).toBeFocused();
+  expect(await page.locator(".bloc[data-groupe]").count()).toBe(0);
+  await page.locator('[data-vue="dessin"]').click();
+  // Le cadre : Échap l'abandonne.
+  await page.locator("#zoom-fit").click();
+  const stage = (await page.locator("#toile").boundingBox())!;
+  await page.keyboard.down("Shift");
+  await page.mouse.move(stage.x + 10, stage.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(stage.x + stage.width - 30, stage.y + stage.height - 90, { steps: 3 });
+  await expect(page.locator(".lasso")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".lasso")).toHaveCount(0);
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  expect(await page.locator(".bloc[data-groupe]").count()).toBe(0);
+  expect(problems).toEqual(Array(2).fill(expect.stringContaining("409 (Conflict)")));
 });
 
 /** Chaque enregistrement attend `release` : ce que la personne fait pendant ce temps se voit. */

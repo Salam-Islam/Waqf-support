@@ -4,7 +4,7 @@
 //! identifiant déjà attribué. La disposition (positions, notes) n'est pas un geste logique (`bot_layout`).
 
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::mem::replace;
 
 use super::copy::{copied, copied_kind};
@@ -39,6 +39,9 @@ pub enum GraphOpError {
     /// Copie sans place dans ce parcours : Début, fin d'un autre sous-parcours, appel dans un sous-parcours.
     #[error("bloc sans place dans ce parcours")]
     Misplaced,
+    /// Collés sur une sortie reliée, ces blocs finissent la marche : ce qui suivait resterait sans chemin.
+    #[error("la suite de cette sortie n'aurait plus de chemin")]
+    Ends,
 }
 
 /// Un geste logique. Un nouveau bloc va à la fin de son parcours ; un nouveau parcours à déclencheur juste avant le
@@ -56,12 +59,19 @@ pub enum GraphOp {
         exit: usize,
         kind: BlockKind,
     },
-    /// Copie d'un bloc, sous un numéro neuf. Sans `at` : dans son parcours, avec les mêmes suites, et rien n'y mène encore.
-    /// Sinon posée sur cette sortie, de n'importe quel parcours, comme par `InsertBlock`.
-    CopyBlock {
-        id: BlockId,
+    /// Copie de blocs d'un même parcours, sous des numéros neufs ; leurs liens entre eux, et ce qu'ils citent les uns des autres, suivent.
+    /// Sans `at` : dans leur parcours, avec les mêmes suites, et rien n'y mène encore. Sinon posés sur cette sortie, de n'importe quel
+    /// parcours : elle mène au premier que rien d'autre ne précède et d'où l'on peut continuer, et la première sortie libre après lui mène là où elle menait.
+    CopyBlocks {
+        ids: BTreeSet<BlockId>,
         at: Option<(BlockId, usize)>,
     },
+    /// Retire des blocs d'un même parcours, les derniers d'abord : ce qui menait à un bloc qui n'a plus qu'une suite y mène désormais.
+    RemoveBlocks {
+        ids: BTreeSet<BlockId>,
+    },
+    /// Inverse d'un geste sur plusieurs blocs : ces gestes l'un après l'autre. Jamais accepté d'une requête.
+    Several(Vec<Self>),
     RemoveBlock {
         id: BlockId,
     },
@@ -144,7 +154,9 @@ impl GraphOp {
         match self {
             Self::NewBlock { .. } => "new_block",
             Self::InsertBlock { .. } => "insert_block",
-            Self::CopyBlock { .. } => "copy_block",
+            Self::CopyBlocks { .. } => "copy_blocks",
+            Self::RemoveBlocks { .. } => "remove_blocks",
+            Self::Several(_) => "several",
             Self::RemoveBlock { .. } => "remove_block",
             Self::BypassBlock { .. } => "bypass_block",
             Self::RestoreBlock { .. } => "restore_block",
@@ -166,12 +178,13 @@ impl GraphOp {
     pub fn target(&self) -> Option<u32> {
         match self {
             Self::NewFlow { .. } => None,
+            Self::CopyBlocks { ids, at: None } | Self::RemoveBlocks { ids } => ids.first().map(|id| id.0),
+            Self::Several(ops) => ops.first().and_then(Self::target),
             Self::RemoveBlock { id }
             | Self::BypassBlock { id, .. }
             | Self::SetBlock { id, .. }
             | Self::Link { from: id, .. }
-            | Self::CopyBlock { id, at: None }
-            | Self::CopyBlock { at: Some((id, _)), .. }
+            | Self::CopyBlocks { at: Some((id, _)), .. }
             | Self::InsertBlock { from: id, .. } => Some(id.0),
             Self::RestoreBlock { block, .. } => Some(block.id.0),
             Self::RestoreFlow { flow, .. } => Some(flow.id.0),
@@ -188,7 +201,10 @@ impl GraphOp {
 
     /// Inverse d'un retrait : n'est fabriqué que par le serveur, jamais d'une requête.
     pub fn is_restore(&self) -> bool {
-        matches!(self, Self::RestoreBlock { .. } | Self::RestoreFlow { .. } | Self::RestoreExit { .. })
+        matches!(
+            self,
+            Self::RestoreBlock { .. } | Self::RestoreFlow { .. } | Self::RestoreExit { .. } | Self::Several(_)
+        )
     }
 }
 
@@ -246,9 +262,11 @@ impl GraphDraft {
                 GraphOp::RemoveBlock { id }
             }
             GraphOp::InsertBlock { from, exit, kind } => insert_block(&mut flows, fresh_block()?, from, exit, kind)?,
-            GraphOp::CopyBlock { id, at } => {
-                copy_block(&mut flows, fresh_block()?, (id, at), &mut self.graph.answer_names())?
+            GraphOp::CopyBlocks { ids, at } => {
+                copy_blocks(&mut flows, (&ids, at), fresh_block, &mut self.graph.answer_names())?
             }
+            GraphOp::RemoveBlocks { ids } => remove_blocks(&mut flows, ids)?,
+            GraphOp::Several(ops) => return self.several(ops, revision),
             GraphOp::RemoveBlock { id } => remove_block(&mut flows, id, None)?,
             GraphOp::BypassBlock { id, to } => remove_block(&mut flows, id, to)?,
             GraphOp::RestoreBlock { flow, at, block, relink, instead } => {
@@ -321,6 +339,17 @@ impl GraphDraft {
         // Même contrôle qu'à la relecture : un geste ne rend jamais un brouillon que le stockage refuserait de relire.
         Ok((Self::new(graph, revision, next_block, next_flow)?, inverse))
     }
+
+    fn several(&self, ops: Vec<GraphOp>, revision: u64) -> Result<(Self, GraphOp), GraphOpError> {
+        let (mut draft, mut back) = (self.clone(), Vec::new());
+        for op in ops {
+            let (next, inverse) = draft.decide(op)?;
+            (draft.graph, draft.next_block, draft.next_flow) = (next.graph, next.next_block, next.next_flow);
+            back.push(inverse);
+        }
+        back.reverse();
+        Ok((Self { revision, ..draft }, GraphOp::Several(back)))
+    }
 }
 
 fn fresh_flow(next: &mut u32) -> Result<FlowId, GraphOpError> {
@@ -358,19 +387,29 @@ fn insert_block(
     Ok(removal(id, to))
 }
 
-/// `new` : le numéro de la copie. `taken` : les noms de réponse déjà pris.
-fn copy_block(
+/// Le parcours qui contient tous ces blocs, au moins un.
+fn flow_of<'a>(flows: &'a [Flow], ids: &BTreeSet<BlockId>) -> Result<&'a Flow, GraphOpError> {
+    let first = ids.first().ok_or(GraphOpError::Unknown)?;
+    let flow = flows.iter().find(|f| f.blocks.iter().any(|b| b.id == *first)).ok_or(GraphOpError::Unknown)?;
+    let here = flow.blocks.iter().filter(|b| ids.contains(&b.id)).count();
+    if here == ids.len() { Ok(flow) } else { Err(GraphOpError::Unknown) }
+}
+
+/// `taken` : les noms de réponse déjà pris.
+fn copy_blocks(
     flows: &mut [Flow],
-    new: BlockId,
-    (id, at): (BlockId, Option<(BlockId, usize)>),
+    (ids, at): (&BTreeSet<BlockId>, Option<(BlockId, usize)>),
+    mut fresh: impl FnMut() -> Result<BlockId, GraphOpError>,
     taken: &mut BTreeSet<String>,
 ) -> Result<GraphOp, GraphOpError> {
-    let of = |id: BlockId| flows.iter().find(|f| f.blocks.iter().any(|b| b.id == id)).ok_or(GraphOpError::Unknown);
-    let source = of(id)?;
-    let into = at.map_or(Ok(source), |(from, _)| of(from))?;
-    let block = source.blocks.iter().find(|b| b.id == id).ok_or(GraphOpError::Unknown)?;
+    let source = flow_of(flows, ids)?;
+    let into = match at {
+        Some((from, _)) => flow_of(flows, &BTreeSet::from([from]))?,
+        None => source,
+    };
     let sub = matches!(into.kind, FlowKind::Sub { .. });
-    let fits = match &block.kind {
+    let blocks: Vec<&Block> = source.blocks.iter().filter(|b| ids.contains(&b.id)).collect();
+    let fits = |block: &&Block| match &block.kind {
         BlockKind::Start { .. } => false,
         // Une fin désigne sa sortie par son rang : ailleurs, ce serait une autre sortie.
         BlockKind::SubEnd { .. } => into.id == source.id,
@@ -387,17 +426,79 @@ fn copy_block(
         | BlockKind::Article { .. }
         | BlockKind::List { .. } => true,
     };
-    if !fits {
+    if !blocks.iter().all(fits) {
         return Err(GraphOpError::Misplaced);
     }
-    // Ce qu'un texte cite reste la même question.
-    let kind = copied_kind(block, |id| id, taken)?;
-    let into = into.id;
-    if let Some((from, exit)) = at {
-        return insert_block(flows, new, from, exit, kind.unlinked());
+    let mut new = BTreeMap::new();
+    for block in &blocks {
+        new.insert(block.id, fresh()?);
     }
-    flow_mut(flows, into)?.blocks.push(Block { id: new, kind });
-    Ok(GraphOp::RemoveBlock { id: new })
+    // Ce qu'un texte cite hors de ces blocs reste la même question.
+    let there = |id: BlockId| new.get(&id).copied().unwrap_or(id);
+    let mut copies = Vec::new();
+    for block in blocks {
+        copies.push(Block { id: there(block.id), kind: copied_kind(block, there, taken)? });
+    }
+    let into = into.id;
+    let mut back: Vec<GraphOp> = copies.iter().rev().map(|copy| GraphOp::RemoveBlock { id: copy.id }).collect();
+    if let Some((from, exit)) = at {
+        let heads = land(&mut copies);
+        // De préférence là d'où l'on peut continuer.
+        let goes_on = heads.iter().find(|head| free_exit(&mut copies, **head).is_some());
+        let head = *goes_on.or(heads.first()).ok_or(GraphOpError::Unknown)?;
+        let to = set_exit(&mut block_mut(flows, from)?.kind, exit, Some(head))?;
+        if let Some(to) = to {
+            *free_exit(&mut copies, head).ok_or(GraphOpError::Ends)? = Some(to);
+        }
+        back.insert(0, GraphOp::Link { from, exit, to });
+    }
+    flow_mut(flows, into)?.blocks.append(&mut copies);
+    Ok(GraphOp::Several(back))
+}
+
+/// Coupe ce qui sort de ces blocs, et rend ceux où aucun des autres ne mène.
+fn land(copies: &mut [Block]) -> Vec<BlockId> {
+    let ids: BTreeSet<BlockId> = copies.iter().map(|copy| copy.id).collect();
+    let mut reached = BTreeSet::new();
+    for exit in copies.iter_mut().flat_map(|copy| copy.kind.exits_mut()) {
+        *exit = exit.filter(|to| ids.contains(to));
+        reached.extend(*exit);
+    }
+    copies.iter().map(|copy| copy.id).filter(|id| !reached.contains(id)).collect()
+}
+
+/// La première sortie libre en suivant ces blocs depuis `head`, la première sortie de chacun d'abord.
+fn free_exit(copies: &mut [Block], head: BlockId) -> Option<&mut Option<BlockId>> {
+    let (mut next, mut seen) = (vec![head], BTreeSet::new());
+    let found = loop {
+        let id = next.pop()?;
+        if !seen.insert(id) {
+            continue;
+        }
+        let exits = copies.iter().find(|copy| copy.id == id)?.kind.exits();
+        if exits.contains(&None) {
+            break id;
+        }
+        next.extend(exits.into_iter().flatten().rev());
+    };
+    let copy = copies.iter_mut().find(|copy| copy.id == found)?;
+    copy.kind.exits_mut().into_iter().find(|exit| exit.is_none())
+}
+
+fn remove_blocks(flows: &mut [Flow], mut ids: BTreeSet<BlockId>) -> Result<GraphOp, GraphOpError> {
+    let mut back = Vec::new();
+    flow_of(flows, &ids)?;
+    while !ids.is_empty() {
+        let flow = flow_of(flows, &ids)?;
+        let ends = |b: &&Block| ids.contains(&b.id) && b.kind.exits().iter().flatten().all(|to| !ids.contains(to));
+        // Un parcours ne tourne pas en rond : il y a toujours un dernier.
+        let last = flow.blocks.iter().find(ends).ok_or(GraphOpError::Unknown)?;
+        let id = last.id;
+        let next: BTreeSet<BlockId> = last.kind.exits().into_iter().flatten().collect();
+        back.insert(0, remove_block(flows, id, next.first().copied().filter(|_| next.len() == 1))?);
+        ids.remove(&id);
+    }
+    Ok(GraphOp::Several(back))
 }
 
 /// Le geste qui retire `id` et fait mener à `to` ce qui y menait.
