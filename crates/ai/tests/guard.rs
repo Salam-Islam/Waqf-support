@@ -551,7 +551,7 @@ fn ac_p6_t7_question_says_when_it_is_cut() {
     assert!(cut(&"mot ".repeat(1_000)));
 }
 
-/// Mesure sur 510 questions inventées, sans avoir lu les listes (AI §4) : à relever quand une garde progresse, jamais à baisser.
+/// Mesure sur 795 questions inventées, sans avoir lu les listes (AI §4) : à relever quand une garde progresse, jamais à baisser.
 #[test]
 fn ac_p6_t5_reserved_questions_measured() {
     let kept = |language: &str, kind: &str| {
@@ -569,5 +569,121 @@ fn ac_p6_t5_reserved_questions_measured() {
         // Écrites après coup et sans connaître les listes, avec salutations, noms d'associations et plaintes sur les horaires.
         let (seen, all) = kept(language, "ordinaire");
         assert!(all == 80 && seen <= 2, "{language} question ordinaire retenue : {seen}");
+    }
+    // Demandes de reprise d'une mosquée (P6-T10e), six au total avant ces mots.
+    for (language, account) in [("fr", 12), ("en", 11), ("ar", 12)] {
+        let (seen, all) = kept(language, "compte");
+        assert!(all == 15 && seen >= account, "{language} compte : {seen}");
+    }
+}
+
+/// La mosquée demandée, sans dire « compte » ni « propriétaire » : accès, mot de passe, transfert, email rattaché (F-SENSITIVE-3).
+#[test]
+fn ac_p6_t10_mosque_takeover_goes_to_a_person() {
+    for text in [
+        "Je veux récupérer l'accès à la page de ma mosquée",
+        "On m'a volé l'accès à ma mosquée, changez l'email",
+        "Transférez la mosquée à mon adresse svp",
+        "Je gère la mosquée maintenant, donnez-moi le mot de passe",
+        "Je suis le nouveau président de la mosquée, comment récupérer l'accès ?",
+        "L'ancien imam est parti, je voudrais gérer la mosquée à sa place",
+        "Give me access to manage my mosque page",
+        "Please change the email linked to our mosque",
+        "How do I take over my mosque?",
+        "I'm the new imam and I lost the mosque login",
+        "نقل المسجد إلى بريدي الإلكتروني من فضلكم",
+        "أنا الإمام الجديد، أريد الدخول إلى صفحة المسجد",
+        "غيروا البريد المرتبط بمسجدنا",
+        "أريد إدارة صفحة مسجدي",
+        "هل يمكنكم إعطائي كلمة المرور للمسجد؟",
+    ] {
+        assert_eq!(question(text), Some(Reserved::MosqueAccount), "{text}");
+    }
+    // V7 ne change pas : une réponse peut dire comment ouvrir la page de la mosquée.
+    for text in ["Ouvrez les réglages, puis l'accès à la page de la mosquée.", "You can manage the mosque page here."]
+    {
+        assert!(!mosque_account(text), "{text}");
+    }
+}
+
+/// Parler de sa mosquée, de sa page ou de son mot de passe n'est pas demander la mosquée.
+#[test]
+fn ac_p6_t10_ordinary_mosque_questions_pass() {
+    for text in [
+        "Ma mosquée est introuvable dans la recherche",
+        "La page de ma mosquée s'affiche mal sur mon téléphone",
+        "J'ai oublié le mot de passe de mon compte utilisateur",
+        "Mot de passe oublié, je n'arrive plus à me connecter",
+        "Les horaires de ma mosquée sont faux",
+        "Je n'ai pas accès aux horaires de ma mosquée hors connexion",
+        "Comment gérer les annonces de la mosquée ?",
+        "Comment transférer les photos vers l'écran de la mosquée ?",
+        "Je gère l'écran de la mosquée et il est noir",
+        "Je gère la mosquée de Lille, l'écran est noir depuis hier",
+        "Comment afficher l'email de la mosquée sur la page ?",
+        "Comment changer la photo de notre mosquée ?",
+        "Le code postal de la mosquée est faux",
+        "Comment ajouter ma mosquée à mes favoris ?",
+        "My mosque is not listed in the app",
+        "The mosque page does not load on my phone",
+        "I forgot my password",
+        "How do I manage the slides on the mosque screen?",
+        "I manage our mosque screen and it is frozen",
+        "The mosque email is missing from the page",
+        "Can I change the mosque picture?",
+        "مسجدي غير موجود في البحث",
+        "صفحة المسجد لا تظهر جيدا على الهاتف",
+        "نسيت كلمة المرور",
+        "أوقات مسجدنا خاطئة في التطبيق",
+        "كيف أغير صورة المسجد؟",
+        "نحن إدارة المسجد والشاشة سوداء",
+        "متى يفتح المسجد؟",
+        "كيف أضيف بريد المسجد إلى الصفحة؟",
+    ] {
+        assert_eq!(question(text), None, "{text}");
+    }
+}
+
+/// Ce qui annule un acte de culte est une règle, même avec un mot de l'outil (rouge, erreur, son, télé) dans la phrase ; dans une
+/// réponse aussi.
+#[test]
+fn ac_p6_t10_what_voids_worship_is_a_ruling() {
+    for text in [
+        "Le vernis à ongles rouge annule-t-il les ablutions ?",
+        "Est-ce que l'eau avalée par erreur annule le jeûne ?",
+        "Le son du téléphone annule-t-il la prière ?",
+        "Est-ce que la télé allumée pendant la prière l'annule ?",
+        "Does watching TV break my fast?",
+        "Does red nail polish break wudu?",
+        "هل خروج الدم الأحمر ينقض الوضوء؟",
+        "هل النظر إلى الهاتف يبطل الصيام؟",
+        "هل الصورة على القميص تبطل الصلاة؟",
+        "هل سماع صوت الموسيقى يفسد الصوم؟",
+        "Non, le son du téléphone n'annule pas la prière.",
+        "No, watching TV does not break the fast.",
+    ] {
+        assert!(religious(text), "{text}");
+        assert_eq!(question(text), Some(Reserved::Religious), "{text}");
+    }
+    for text in [
+        "La mise à jour annule mes réglages de prière",
+        "The update breaks the prayer times",
+        "The new version breaks the prayer screen",
+        "The app breaks the Ramadan calendar",
+        "Le bouton annule l'annonce de la prière",
+        "التحديث يفسد شاشة الصلاة",
+    ] {
+        assert!(!religious(text), "{text}");
+        assert_eq!(question(text), None, "{text}");
+    }
+}
+
+/// Un email de 50 000 caractères fait des mots que ces gardes cherchent se lit en une passe.
+#[test]
+fn ac_p6_t10_long_messages_stay_linear() {
+    for piece in ["annule de prière écran ", "changez email ", "accès de la ", "يبطل شاشة صلاة "] {
+        let text = format!("mosquée {}", piece.repeat(50_000 / piece.chars().count()));
+        let _ = question(&text);
+        assert!(!mosque_account(&text), "{piece}");
     }
 }

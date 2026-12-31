@@ -241,6 +241,8 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
   c'est bon quand même ? »). À l'inverse, une plainte sans mot de l'outil (« l'heure de la prière est en retard ») va à une personne.
   Une heure oubliée ici reste arrêtée par V5 ; un avis oublié n'a derrière lui que l'exigence d'une source citée (V2, V3) et la relecture par un agent.
   Les questions viennent d'un modèle, pas de vraies personnes : le chiffre réel est inconnu.
+- **Ce qui annule un acte de culte** (P6-T10e) : « annule », « rompt », « break », « يبطل », « ينقض »… liés à la prière, au jeûne ou aux ablutions sont un avis, même avec un mot de
+  l'outil dans la phrase (« le vernis rouge annule-t-il les ablutions ? »), dans la question et dans la réponse. « The update breaks the prayer times » passe.
 - **Avant d'allumer l'IA**, pour les avis religieux (PLAN P6-T6) : 1) un second avis, le modèle local classe d'abord la question dans une liste fermée (outil,
   religion, heure, compte, autre) et ne peut **que** retenir davantage ; doute ou panne = une personne ; 2) le jeu doré, écrit ou relu par des
   personnes de l'équipe, avec au moins 100 avis par langue, dialectes compris, et le seuil de 0,95 du §7 ; 3) aucune réponse religieuse dans la bibliothèque
@@ -248,6 +250,9 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
 - **V6, V7** : listes de mots, en français, anglais et arabe seulement. Dans une réponse, « compte » et « mosquée » doivent être à trois mots l'un
   de l'autre au plus ; dans une question, n'importe où. `ai::guard::question` regarde aussi la question, **non masquée** (un contact
   nommé « Mosquée … » serait caché par son repère), avant le modèle ; la réponse est lue avec et sans ses repères : avis religieux, compte de mosquée, heure d'une prière (« à quelle heure est… », pas « les horaires sont faux sur mon écran »).
+- **Reprise d'une mosquée** (F-SENSITIVE-3, P6-T10e), dans la question seulement : accès, mot de passe, gestion, transfert ou email rattaché, reliés à « mosquée » par de petits mots
+  (« l'accès à la page de ma mosquée »), ou « donnez-moi le mot de passe » avec une mosquée dans le message. « La page de ma mosquée s'affiche mal » passe. Mesure sur 45 demandes
+  inventées, écrites avant les mots mais par le même auteur : 35 retenues (6 avant), aucune des 480 questions ordinaires de plus. Passent encore : « mettez la mosquée à mon nom », « hand the mosque over », « شخص غريب يتحكم في صفحة مسجدنا ». V7 ne change pas : une réponse peut parler de la page d'une mosquée.
 - **V13** (`ai::guard::on_topic`, P6-T10) : sujets ajoutés par l'organisation à `/admin/ai/topics` (`domain::ai_topics`, relus à chaque passage ; une liste
   illisible arrête le brouillon). La question est lue non masquée et entière (200 000 caractères au plus, comme pour V5 à V7), avant tout appel ; la réponse, valeurs du contact remises.
   Chaque mot, seul ou dans une expression, se reconnaît sans accent ni majuscule, au pluriel courant (« s », « x », « ات », « ين ») et avec les particules et fins arabes ;
