@@ -1390,6 +1390,7 @@ settings-lasting = الإغلاق والحذف
 settings-lasting-help = ما يُغلق أو يُحذف لا يعود. الحقل الفارغ يعني: أبدًا، حيث يُسمح بذلك. وما دام الطلب غير مغلق، لا تُحذف ملفاته المُرسلة.
 settings-owner-only = لا يغيّر هذه الإعدادات إلا المالك.
 settings-check = عرض الأثر قبل التأكيد
+settings-check-lasting = عرض الأثر على الإغلاق والحذف
 settings-min = من { $v }
 settings-max = إلى { $v }.
 settings-proposed = الموصى به: { $v }.

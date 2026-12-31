@@ -1362,6 +1362,7 @@ settings-lasting = Fermeture et suppression
 settings-lasting-help = Ce qui est fermé ou supprimé ne revient pas. Champ vide : jamais, là où c'est permis. Tant qu'une demande n'est pas fermée, ses fichiers envoyés ne sont pas supprimés.
 settings-owner-only = Seul un propriétaire change ces réglages.
 settings-check = Voir l'effet avant de confirmer
+settings-check-lasting = Voir l'effet sur la fermeture et la suppression
 settings-min = De { $v }
 settings-max = à { $v }.
 settings-proposed = Conseillé : { $v }.

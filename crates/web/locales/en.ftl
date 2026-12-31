@@ -1362,6 +1362,7 @@ settings-lasting = Closing and deletion
 settings-lasting-help = What is closed or deleted does not come back. Empty field: never, where allowed. Until a request is closed, its sent files are not deleted.
 settings-owner-only = Only an owner can change these settings.
 settings-check = See the effect before confirming
+settings-check-lasting = See the effect on closing and deletion
 settings-min = From { $v }
 settings-max = to { $v }.
 settings-proposed = Recommended: { $v }.
