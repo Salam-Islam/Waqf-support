@@ -270,8 +270,11 @@ async fn ac_p0_t7_htmx_served_with_sri() -> R<()> {
         "/static/htmx-4.0.2.min.js",
         "/static/waqf-htmx.js",
         "/static/waqf-keys.js",
-        "/static/waqf-login.js",
+        "/static/waqf-palette.js",
         "/static/waqf-compose.js",
+        "/static/waqf-time.js",
+        "/static/waqf-passkey.js",
+        "/static/waqf-login.js",
         "/static/waqf-search.js",
     ] {
         let (status, headers, body) = get(path, None).await?;
