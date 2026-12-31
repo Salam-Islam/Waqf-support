@@ -174,11 +174,12 @@ impl FileChip {
 }
 
 /// Initiales d'un auteur : première lettre des deux premiers mots ; une seule hors de l'alphabet latin, où deux lettres
-/// se lieraient (arabe).
+/// se lieraient (arabe). « ? » sans nom : le rond n'est jamais vide.
 pub(crate) fn initials(name: &str) -> String {
     let letters = || name.split_whitespace().filter_map(|word| word.chars().find(|c| c.is_alphanumeric()));
     let latin = letters().take(2).all(|c| c < '\u{250}');
-    letters().take(if latin { 2 } else { 1 }).flat_map(char::to_uppercase).collect()
+    let found: String = letters().take(if latin { 2 } else { 1 }).flat_map(char::to_uppercase).collect();
+    if found.is_empty() { "?".to_owned() } else { found }
 }
 
 /// Comment nommer la personne d'une demande : son nom, sinon son adresse, sinon celle dont les emails reviennent.

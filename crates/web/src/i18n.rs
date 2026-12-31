@@ -144,6 +144,11 @@ impl Tr<'_> {
         if kept.trim().is_empty() { self.msg("no-subject") } else { kept.to_owned() }
     }
 
+    /// Le nom d'une personne, ou « Sans nom » : une fiche effacée n'a plus ni nom ni adresse (P1-T22q).
+    pub(crate) fn person(&self, name: &str) -> String {
+        if name.trim().is_empty() { self.msg("merge-no-name") } else { name.to_owned() }
+    }
+
     /// L'adresse du logo de l'organisation (P2-T35b) ; `None` : aucun.
     pub(crate) fn logo(&self) -> Option<String> {
         self.1.logo().map(|version| format!("/logo/{version}"))

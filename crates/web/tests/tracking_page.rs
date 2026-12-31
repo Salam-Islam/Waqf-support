@@ -346,5 +346,15 @@ async fn ac_p1_t22_tracking_page_formats_the_team_only() -> R {
     ] {
         assert!(html.contains(shown), "{shown} : {html}");
     }
+    // En arabe, une liste de seuls liens suit la page au lieu de s'aligner à gauche ; un texte garde son propre sens.
+    sqlx::query("UPDATE messages SET body_text = $1 WHERE kind = 'public_reply'")
+        .bind("**افتح** القائمة\n\n- https://example.org/a\n- [الدليل](https://example.org/b)")
+        .execute(&pool)
+        .await?;
+    let html = site.get(LINK, "ar").await?.html;
+    for shown in [r#"<p dir="auto"><strong>افتح</strong> القائمة</p>"#, "<ul><li><a href=", "<bdi>الدليل</bdi>"]
+    {
+        assert!(html.contains(shown), "{shown} : {html}");
+    }
     Ok(())
 }

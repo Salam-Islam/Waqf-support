@@ -756,3 +756,47 @@ async fn ac_p1_t22_request_without_subject_or_name_is_readable() -> R<()> {
     assert!(html.contains(r#"<span class="message-channel" title="email">"#), "{html}");
     Ok(())
 }
+
+/// P1-T22q : dans la liste et la recherche aussi, une personne sans nom porte son adresse, même si les emails en reviennent ;
+/// une fiche effacée se lit « Sans nom », jamais un lien vide. L'objet absent se dit partout.
+#[tokio::test]
+async fn ac_p1_t22_nobody_is_blank_in_the_lists() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    let number = conversation(&pool, "", "open", None).await?;
+    let page = format!("/c/WS-{number}");
+    inbound(&pool, number, "Bonjour", false, &[], false).await?;
+    sqlx::raw_sql(
+        "UPDATE contacts SET display_name = NULL;
+         UPDATE contact_emails SET email = 'karim@example.net', status = 'bouncing', bounced_at = now();
+         UPDATE email_meta SET from_address = ''",
+    )
+    .execute(&pool)
+    .await?;
+    let views = ["/inbox?view=unassigned".to_owned(), format!("/search?q=WS-{number}"), page.clone()];
+    for uri in &views {
+        let (_, html) = get(&app, uri, &cookie).await?;
+        assert!(html.contains("karim@example.net</bdi>"), "{uri} : {html}");
+        assert!(html.contains("Sans objet</bdi>") && !html.contains("<bdi></bdi>"), "{uri} : {html}");
+    }
+    assert!(get(&app, &page, &cookie).await?.1.contains("<bdi>karim@example.net</bdi> <time"));
+    // Une autre adresse saine passe devant.
+    sqlx::query(
+        "INSERT INTO contact_emails (email, contact_id) SELECT 'saine@example.net', contact_id FROM contact_emails",
+    )
+    .execute(&pool)
+    .await?;
+    for uri in views.iter().take(2) {
+        let (_, html) = get(&app, uri, &cookie).await?;
+        assert!(html.contains("saine@example.net</bdi>") && !html.contains("karim@"), "{uri} : {html}");
+    }
+    sqlx::query("DELETE FROM contact_emails").execute(&pool).await?;
+    for uri in &views {
+        let (_, html) = get(&app, uri, &cookie).await?;
+        assert!(html.contains("Sans nom</bdi>") && !html.contains("<bdi></bdi>"), "{uri} : {html}");
+    }
+    let (_, html) = get(&app, &page, &cookie).await?;
+    assert!(html.contains(r#"<span class="avatar" aria-hidden="true">?</span>"#), "{html}");
+    Ok(())
+}

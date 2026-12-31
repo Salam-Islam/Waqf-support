@@ -82,7 +82,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-CONV-1 | P0-T3 | `prop_transitions_only_from_table`, `ac_p0_t3_table_exhaustive`, preuve K1 (`kani_transition_total_and_sound`) |
 | AC-CONV-2 | P2-T4b | `ac_p2_t4_auto_resolve_at_168_hours`, `ac_p2_t4_auto_resolve_refused_just_before_168_hours`, `ac_p2_t4_pending_resolved_after_168_hours`, `ac_p2_t4_resolved_closed_after_720_hours`, `ac_p2_t4_auto_resolve_yields_to_contact_message` |
 | AC-CONV-3 | P1-T22 (lot T22o), P1-T15, P1-T9a | `ac_p1_t9a_no_reply_field_on_spam_or_closed`, `ac_p1_t15_banner_shows_open_duplicates_with_assignee`, `ac_p1_t22_follow_up_keeps_the_language_of_the_contact`, `ac_p1_t22_language_of_the_closed_request_for_its_contact_only` |
-| AC-CONV-4 | P1-T22 (lot T22q) | `ac_p1_t22_request_without_subject_or_name_is_readable` |
+| AC-CONV-4 | P1-T22 (lot T22q) | `ac_p1_t22_request_without_subject_or_name_is_readable`, `ac_p1_t22_nobody_is_blank_in_the_lists` |
 | AC-COLLAB-1 | P1-T11, P1-T8c | `ac_p1_t11_concurrent_replies_e2e`, `ac_p1_t11_concurrent_replies_exactly_one_queued` ; page relue en direct : `ac_p1_t8c_open_request_live` ; relue après une note de l'agent : `ac_p1_t11_own_note_never_hides_a_colleague_change_e2e`, `ac_p1_t11_cancel_or_resend_never_hides_a_colleague_change_e2e`, `ac_p1_t11_gestures_in_a_row_keep_the_draft_e2e`, `ac_p1_t11_gestures_say_the_versions_around_them` |
 | AC-COLLAB-3 | P1-T10 | `ac_p1_t10_note_body_parsed`, `ac_p1_t10_note_written_without_outbox`, `ac_p1_t10_note_on_unknown_conversation`, `ac_p1_t10_note_posted_and_shown_apart`, `ac_p1_t10_note_refusals`, `ac_p1_t10_note_absent_from_contact_views`, `ac_p1_t10_note_keyboard_e2e`, `ac_p1_t10_double_click_writes_once_e2e`, `ac_p1_t10_quick_clicks_on_other_buttons_all_count_e2e`, `ac_p1_t10_every_writing_form_drops_a_second_submit` |
 | AC-COLLAB-4 | P1-T10 | `ac_p1_t10_mentions_found`, `ac_p1_t10_mentions_kept_with_note`, `ac_p1_t10_note_mentions_shown`, `ac_p1_t10_mention_keyboard_e2e` |
@@ -109,7 +109,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-WIDGET-4 | P3-T1c | `prop_ack_never_echoes_input` (emails et formulaire), `ac_p3_t1c_form_ack_never_echoes_input` (de la demande à l'email remis) |
 | AC-WIDGET-5 | P3-T1 | `ac_p3_t1_no_token_in_response`, `ac_p3_t1_no_host_storage_e2e` |
 | AC-WIDGET-6 | P3-T1, P3-T3 | `ac_p3_t1_unverified_not_linked_to_contact`, `ac_p3_t3_confirm_links_provisional_contact` |
-| AC-WIDGET-7 | P1-T22 (lot T22q) | `ac_p1_t22_tracking_page_formats_the_team_only` |
+| AC-WIDGET-7 | P1-T22 (lot T22q) | `ac_p1_t22_tracking_page_formats_the_team_only`, `ac_p1_t22_links_alone_have_no_direction` |
 | F-WIDGET-1 (accueil) | P3-T5 | `ac_p3_t5_home_hides_disabled_entries`, `ac_p3_t5_home_keyboard_and_rtl`, `ac_p3_t5_home_shows_active_bulletins`, `ac_p3_t5_home_is_kept_a_few_seconds`, `ac_p3_t5_home_survives_a_silent_database`, `ac_p3_t5_button_says_the_title_of_the_home`, `ac_p3_t5_home_closes_on_escape_and_starts_fresh` |
 | AC-BOT-1 | P5-T1 | `prop_bot_tree_human_exit`, `prop_bot_every_screen_has_fixed_buttons`, preuve K10 (`kani_bot_outline_human_exit` ; graphe : `kani_bot_graph_human_exit`, `kani_bot_graph_step_stays_human`) |
 | AC-BOT-2 | P5-T1 | `prop_bot_outline_always_well_formed`, `ac_p5_t1_malformed_outline_rejected`, `ac_p5_t1_findings_complete_and_ordered`, `ac_p5_t1_findings_carry_no_text` |

@@ -215,3 +215,25 @@ fn ac_p1_t12_bold_first_name_cannot_build_an_address() {
         assert_eq!(rendered.empty, ["contact.prenom"]);
     }
 }
+
+/// P1-T22q : `dir="auto"` ne lit pas un lien isolé ; un bloc fait de seuls liens suit donc le sens de la page.
+#[test]
+fn ac_p1_t22_links_alone_have_no_direction() {
+    let read = |text: &str, linked| match authored_blocks(text).as_slice() {
+        [Block::Paragraph(lines) | Block::Bullets(lines) | Block::Numbered(lines)] => {
+            Some(domain::richtext::has_direction(lines, linked))
+        }
+        _ => None,
+    };
+    for (text, linked, directed) in [
+        ("https://example.org/a", true, false),
+        ("- https://example.org/a\n- [الدليل](https://example.org/b)", true, false),
+        ("[الدليل](https://example.org/b)", false, true),
+        ("https://example.org/a", false, false),
+        ("1) https://example.org/a : 12", true, false),
+        ("- https://example.org/a\n- ثم", true, true),
+        ("**ثم** https://example.org/a", true, true),
+    ] {
+        assert_eq!(read(text, linked), Some(directed), "{text} {linked}");
+    }
+}
