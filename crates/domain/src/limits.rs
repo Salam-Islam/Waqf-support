@@ -23,6 +23,10 @@ pub const INGEST_BATCH_MAX_BYTES: usize = 32 * MIB;
 pub const MEMORY_SOURCE_MAX_MESSAGES: usize = 10_000;
 /// Boîtes activées relevées par une instance : au-delà, le démarrage est refusé plutôt que d'en ignorer une.
 pub const MAX_MAILBOXES: usize = 50;
+/// Boîtes montrées dans les réglages, en service ou non (P2-T38c).
+pub const MAILBOX_LIST_MAX: usize = 200;
+/// Réglages des boîtes relus par la relève (P2-T38c) : une boîte ajoutée ou changée à l'écran est prise en compte dans ce délai.
+pub const MAILBOX_RELOAD_INTERVAL: Duration = Duration::from_secs(30);
 /// Job de réception (P1-T2) : au moins ce délai entre deux cycles de relève, même si la source rend la main tout de suite.
 pub const INGEST_MIN_POLL_INTERVAL: Duration = Duration::from_secs(5);
 /// Attente maximale après des échecs répétés (le délai double à chaque échec, à partir du délai minimal).

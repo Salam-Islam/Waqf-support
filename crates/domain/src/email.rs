@@ -104,7 +104,7 @@ fn check_local_part(local: &str) -> Result<(), EmailError> {
 
 /// Au moins deux libellés de lettres, chiffres et traits d'union (sans trait en bord) ; dernier libellé de 2 caractères
 /// minimum et jamais numérique (pas d'adresse IP, pas de `localhost`).
-fn check_domain(domain: &str) -> Result<(), EmailError> {
+pub(crate) fn check_domain(domain: &str) -> Result<(), EmailError> {
     if domain.is_empty() {
         return Err(EmailError::EmptyDomain);
     }

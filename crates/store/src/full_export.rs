@@ -133,6 +133,11 @@ pub const TABLES: &[Table] = &[
         insert: "INSERT INTO public.settings AS t OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_record(NULL::public.settings, $1::jsonb) RETURNING to_jsonb(t) = $1::jsonb",
     },
     Table {
+        name: "mailbox_servers",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.mailbox_servers t",
+        insert: "INSERT INTO public.mailbox_servers AS t OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_record(NULL::public.mailbox_servers, $1::jsonb) RETURNING to_jsonb(t) = $1::jsonb",
+    },
+    Table {
         name: "mailboxes",
         open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.mailboxes t",
         insert: "INSERT INTO public.mailboxes AS t OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_record(NULL::public.mailboxes, $1::jsonb) RETURNING to_jsonb(t) = $1::jsonb",

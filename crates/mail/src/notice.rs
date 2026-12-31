@@ -156,6 +156,10 @@ fn french(notice: Notice) -> Lines {
             "Droits des rôles modifiés",
             "Un propriétaire a modifié ce que les agents ou les administrateurs peuvent faire dans l'outil. Si vous ne vous y attendiez pas, parlez-en tout de suite à un propriétaire. Le détail est dans le journal et dans les réglages.",
         ),
+        Notice::MailboxChanged => same(
+            "Boîte mail ajoutée ou modifiée",
+            "Une boîte mail de l'outil a été ajoutée ou modifiée : serveurs, dossiers, ou mise en service. Vérifiez-la : si ce n'est pas un propriétaire que vous connaissez, prévenez l'équipe, mettez la boîte hors service et éteignez l'envoi des emails.",
+        ),
         Notice::Mentioned => {
             same("Mention dans la demande {n}", "Un collègue vous a nommé dans une note interne de la demande {n}.")
         }
@@ -251,6 +255,10 @@ fn arabic(notice: Notice) -> Lines {
         Notice::RoleRightsChanged => same(
             "تعديل صلاحيات الأدوار",
             "عدّل أحد المالكين ما يستطيع موظفو الدعم أو المسؤولون فعله في الأداة. إن لم تكن تتوقع ذلك، فأخبر أحد المالكين فورًا. التفاصيل في السجل وفي الإعدادات.",
+        ),
+        Notice::MailboxChanged => same(
+            "إضافة صندوق بريد أو تعديله",
+            "أُضيف صندوق بريد إلى الأداة أو عُدّل: الخوادم أو المجلدات أو التشغيل. يُرجى التحقق منه: إن لم يفعل ذلك مالك تعرفه، فأبلغ الفريق وأوقف الصندوق وإرسال البريد.",
         ),
         Notice::Mentioned => same("إشارة إليك في الطلب {n}", "أشار إليك أحد الزملاء في ملاحظة داخلية على الطلب {n}."),
         Notice::Assigned => same("طلب مُسند إليك: {n}", "أُسند إليك الطلب {n}."),
@@ -366,6 +374,10 @@ fn english(notice: Notice) -> Lines {
         Notice::RoleRightsChanged => same(
             "Role permissions changed",
             "An owner changed what agents or administrators can do in the tool. If you were not expecting this, tell an owner right away. The details are in the audit log and in the settings.",
+        ),
+        Notice::MailboxChanged => same(
+            "Mailbox added or changed",
+            "A mailbox of the tool was added or changed: servers, folders, or whether it is in use. Check it: if this was not done by an owner you know, tell the team, take the mailbox out of use and turn outgoing email off.",
         ),
         Notice::Mentioned => {
             same("Mentioned in request {n}", "A teammate mentioned you in an internal note on request {n}.")
@@ -519,6 +531,7 @@ pub fn text(
         Link::BotRules => format!("{see_rules}\r\n{origin}/admin/settings#bot\r\n\r\n"),
         Link::AllowedLinks => format!("{see_rules}\r\n{origin}/admin/links\r\n\r\n"),
         Link::Updates => format!("{see_rules}\r\n{origin}/admin/updates\r\n\r\n"),
+        Link::Mailboxes => format!("{see_rules}\r\n{origin}/admin/mailboxes\r\n\r\n"),
         Link::HelpCenter => format!("{see_articles}\r\n{origin}/kb\r\n\r\n"),
         Link::Conversation if number.is_empty() => return None,
         Link::Conversation => format!("{open_request}\r\n{origin}/c/{number}\r\n\r\n"),
@@ -595,6 +608,7 @@ mod tests {
                     Link::BotRules => Some("\r\nhttps://x.example/admin/settings#bot\r\n"),
                     Link::AllowedLinks => Some("\r\nhttps://x.example/admin/links\r\n"),
                     Link::Updates => Some("\r\nhttps://x.example/admin/updates\r\n"),
+                    Link::Mailboxes => Some("\r\nhttps://x.example/admin/mailboxes\r\n"),
                     Link::HelpCenter => Some("\r\nhttps://x.example/kb\r\n"),
                     Link::Conversation | Link::Conversations => Some("\r\nhttps://x.example/c/WS-12\r\n"),
                 };

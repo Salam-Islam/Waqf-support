@@ -290,6 +290,11 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
 - **Clés exigées au démarrage** : sans `csrf_key` ou `ip_hash_key` valide (au moins 32 octets), `app` refuse de démarrer. De même sans `reply_key`
   quand l'envoi est actif ou qu'une boîte utilise les adresses de réponse signées, et sans le secret de chaque boîte activée. L'erreur nomme
   le secret, jamais sa valeur. Base injoignable au démarrage : les boîtes sont contrôlées par la relève, avant de commencer.
+- **Mot de passe d'une boîte mail** (P2-T38c) : un fichier du serveur, jamais dans la base ni à l'écran. Les réglages d'une boîte se changent à
+  l'écran, par un propriétaire avec sa clé, avec une ligne au journal et un email aux administrateurs et aux propriétaires. La base
+  (`mailbox_servers`) tient chaque secret aux serveurs de sa première utilisation : ni un compte volé, ni une faille du web limitée au rôle SQL de
+  l'application ne l'envoient ailleurs. Limite acceptée : ce rôle peut mettre une boîte hors service ou changer son `authserv_id` (à qui l'outil fait
+  confiance pour l'authentification) ; l'email aux administrateurs et le journal le montrent si le geste passe par l'écran.
 - Clé HMAC de réponse, deux cas :
   - **rotation normale** : l'ancienne clé reste valable **en vérification seule pendant 6 mois** (les clients qui répondent à d'anciens emails restent rattachés) ;
   - **compromission** : l'ancienne clé est **révoquée immédiatement**. Les réponses signées avec elle tombent alors en `sender_mismatch` (si un en-tête les rattache) ou en nouvelle conversation, ce qui est sûr (EMAIL §3).
