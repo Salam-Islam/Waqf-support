@@ -87,14 +87,18 @@
   <text x="362.0" y="516" class="note" text-anchor="middle">refait les images</text>
   <text x="362.0" y="532" class="note" text-anchor="middle">reçues</text>
   <text x="362.0" y="550" class="code" text-anchor="middle">aucun réseau</text>
-  <rect x="750" y="440" width="152" height="74" rx="8" class="option" data-service="migrate" data-networks="internal"/>
-  <text x="826.0" y="465" class="nom" text-anchor="middle">migrate</text>
-  <text x="826.0" y="482" class="note" text-anchor="middle">schéma de la base</text>
-  <text x="826.0" y="499" class="code" text-anchor="middle">internal</text>
-  <rect x="750" y="524" width="152" height="74" rx="8" class="option" data-service="bootstrap" data-networks="internal"/>
-  <text x="826.0" y="549" class="nom" text-anchor="middle">bootstrap</text>
-  <text x="826.0" y="566" class="note" text-anchor="middle">première fois seulement</text>
-  <text x="826.0" y="583" class="code" text-anchor="middle">internal</text>
+  <rect x="750" y="438" width="152" height="52" rx="8" class="option" data-service="migrate" data-networks="internal"/>
+  <text x="826.0" y="455" class="nom" text-anchor="middle">migrate</text>
+  <text x="826.0" y="470" class="note" text-anchor="middle">schéma de la base</text>
+  <text x="826.0" y="484" class="code" text-anchor="middle">internal</text>
+  <rect x="750" y="495" width="152" height="52" rx="8" class="option" data-service="bootstrap" data-networks="internal"/>
+  <text x="826.0" y="512" class="nom" text-anchor="middle">bootstrap</text>
+  <text x="826.0" y="527" class="note" text-anchor="middle">première fois seulement</text>
+  <text x="826.0" y="541" class="code" text-anchor="middle">internal</text>
+  <rect x="750" y="552" width="152" height="52" rx="8" class="option" data-service="read-only-role" data-networks=""/>
+  <text x="826.0" y="569" class="nom" text-anchor="middle">read-only-role</text>
+  <text x="826.0" y="584" class="note" text-anchor="middle">accès de lecture</text>
+  <text x="826.0" y="598" class="code" text-anchor="middle">aucun réseau</text>
   <rect x="750" y="246" width="152" height="64" rx="8" class="controle"/>
   <text x="826.0" y="274" class="nom" text-anchor="middle">Filtre de sortie</text>
   <text x="826.0" y="292" class="note" text-anchor="middle">courrier et DNS</text>
@@ -114,9 +118,10 @@
   <text x="477" y="420.5" class="note" text-anchor="middle">dossier</text>
   <text x="477" y="435.5" class="note" text-anchor="middle">en mémoire</text>
   <path d="M688 278 L750 278" class="lien" marker-end="url(#p)"/>
-  <path d="M750 478 L688 478" class="lien pointille" marker-end="url(#p)"/>
-  <path d="M750 560 L688 560" class="lien pointille" marker-end="url(#p)"/>
-  <path d="M826 414 L826 440" class="lien" marker-end="url(#p)"/>
+  <path d="M750 464 L688 464" class="lien pointille" marker-end="url(#p)"/>
+  <path d="M750 521 L688 521" class="lien pointille" marker-end="url(#p)"/>
+  <path d="M750 578 L688 578" class="lien pointille" marker-end="url(#p)"/>
+  <path d="M826 414 L826 438" class="lien" marker-end="url(#p)"/>
 
   <!-- Disque de la machine -->
   <rect x="266" y="634" width="670" height="160" rx="10" class="zone2"/>

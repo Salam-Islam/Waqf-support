@@ -204,6 +204,12 @@ prepare() {
 	} >"$NEW/waqf.env" || return 1
 	chmod --reference="$OLD/staging.env" "$NEW/waqf.env" && chown -R --reference="$OLD" "$NEW" || return 1
 	[[ ! -f $HOOK ]] || bash "$HOOK" "$NEW" >/dev/null || return 1
+	# Exigé par la nouvelle pile (P2-T54j) ; un serveur aux noms d'avant peut ne pas l'avoir. Même geste que release.sh.
+	local ro=$ROOT/secrets/db_ro_password
+	if [[ ! -s $ro ]]; then
+		rm -f "$ro.nouveau" && (umask 077 && openssl rand -hex 32 | tr -d '\n' >"$ro.nouveau") && chown root:waqf-secrets "$ro.nouveau" &&
+			chmod 0440 "$ro.nouveau" && mv -f "$ro.nouveau" "$ro" || return 1
+	fi
 	as_deploy "$NEW/waqf-compose" config --quiet
 }
 if ! prepare; then

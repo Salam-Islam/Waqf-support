@@ -180,7 +180,12 @@ fn ac_p0_t9b_deploy_records_digest_after_smoke() -> TestResult {
     // Ordre : vérifications, image tirée, migrations, démarrage, tests de fumée par Caddy sur la machine locale.
     let docker: Vec<String> = sandbox.calls().into_iter().filter(|c| c.starts_with("docker ")).collect();
     let position = |step: &str| docker.iter().position(|c| c.contains(step));
-    let order = [position("pull"), position("run --rm migrate"), position("up --detach --wait")];
+    let order = [
+        position("pull"),
+        position("run --rm migrate"),
+        position("run --rm read-only-role"),
+        position("up --detach --wait app"),
+    ];
     assert!(order.iter().all(Option::is_some) && order.is_sorted(), "{docker:?}");
     assert!(docker.iter().all(|c| c.contains("compose") && c.contains(&format!("digest={new}"))), "{docker:?}");
     // Relecture de sécurité de P0 (B9) : `/readyz` lu dans le conteneur Caddy sur le réseau interne ; de l'extérieur,
@@ -198,6 +203,27 @@ fn ac_p0_t9b_deploy_records_digest_after_smoke() -> TestResult {
         !sandbox.calls().iter().any(|c| c.starts_with("curl ") && c.contains("/readyz")),
         "/readyz n'est pas public"
     );
+    Ok(())
+}
+
+/// P2-T54j : le rôle de lecture reçoit son mot de passe à chaque livraison, avant le démarrage de l'application, donc aussi
+/// à la première et à la mise à jour d'un serveur qui ne l'avait pas. En échec, la version en service ne bouge pas.
+#[test]
+fn ac_p2_t54_deploy_gives_the_read_only_role_its_password() -> TestResult {
+    let sandbox = Sandbox::new("read-role")?;
+    let (previous, new) = (digest('7'), digest('8'));
+    fs::write(sandbox.0.join("state/current-digest"), format!("{previous}\n"))?;
+    let docker = sandbox.0.join("bin/docker");
+    let failing =
+        fs::read_to_string(&docker)?.replace("case \"$*\" in", "case \"$*\" in *' run --rm read-only-role') exit 1;;");
+    fs::write(&docker, failing)?;
+    let out = sandbox.run(&new, &[("FAKE_HEALTHY", &new)])?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && stderr.contains("rôle de lecture seule"), "{stderr}");
+    let calls = sandbox.calls();
+    assert!(calls.iter().any(|c| c.ends_with(" run --rm read-only-role")), "{calls:?}");
+    assert!(!calls.iter().any(|c| c.contains("app caddy render")), "rien n'est démarré : {calls:?}");
+    assert_eq!(sandbox.current(), Some(previous));
     Ok(())
 }
 
