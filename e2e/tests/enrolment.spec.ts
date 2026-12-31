@@ -6229,6 +6229,8 @@ test("ac_p4_t1f_help_center_editor_with_keyboard_e2e", async ({ browser }, info)
     };
     const { keyboard } = tab;
     await tab.goto("/inbox");
+    // Page rangée sous « Plus » (P1-T26) : ouverte au clavier, comme le menu.
+    await tab.locator(".rail-autres > summary").press("Enter");
     await tab.locator('#volet a[href="/kb"]').press("Enter");
     await tab.waitForURL("**/kb");
     await accessible("liste");
