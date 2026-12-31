@@ -21,7 +21,7 @@ use store::contact_form::{Creation, Spend, purge, spend};
 use store::conversation::RepoError;
 use store::erasure::{self, Erased, ErasureReauth};
 use store::inbox::{AddressRequests, address_requests};
-use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
+use store::sessions::SessionHash;
 use testkit::erasure::{ADMIN, ADMIN_SESSION, ERASE_TOKEN, reauthenticate_admin, seed};
 use testkit::send_worker_capability as cap;
 
@@ -899,9 +899,8 @@ async fn ac_p3_t1c_erasure_ends_form_ack_and_revokes_token() -> TestResult {
             .await?;
     reauthenticate_admin(&admin, &contact, now()?.as_unix_micros()).await?;
     let session = SessionHash::of_token(&ADMIN_SESSION);
-    let reauth = ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson(ContactId::parse(&contact)?));
     let erase = domain::authz::can_erase_person(&testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?)?;
-    let reauth = Some(ErasureReauth { session: &session, token: &reauth, apart: &[], merged: &[] });
+    let reauth = Some(ErasureReauth { session: &session, token: &ERASE_TOKEN, apart: &[], merged: &[] });
     let mut conn = pool.acquire().await?;
     let role: String = sqlx::query_scalar("SELECT current_user::text").fetch_one(&mut *conn).await?;
     assert_eq!(role, "app_rw", "l'effacement tourne avec les droits de l'application");
