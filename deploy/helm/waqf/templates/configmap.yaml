@@ -22,7 +22,7 @@ data:
     ai_relay = "http://{{ include "waqf.name" . }}-relay:3128"
     {{- end }}
     {{- .Values.extraConfig | nindent 4 }}
-  {{- range $file := list "Caddyfile" "pg_hba.conf" "10-waqf.sql" "backup.sh" "app-ro.sh" }}
+  {{- range $file := list "Caddyfile" "pg_hba.conf" "10-waqf.sql" "backup.sh" "restore.sh" "app-ro.sh" }}
   {{ $file }}: |
     {{- $.Files.Get (printf "files/%s" $file) | nindent 4 }}
   {{- end }}
