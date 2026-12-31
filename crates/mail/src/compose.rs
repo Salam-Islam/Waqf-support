@@ -195,7 +195,8 @@ fn subject_of(subject: &str, number: &str) -> String {
     while let Some(rest) = text.get(..3).filter(|p| p.eq_ignore_ascii_case("re:")).and_then(|_| text.get(3..)) {
         text = rest.trim_start();
     }
-    let text: String = text.chars().take(limits::REPLY_SUBJECT_MAX_CHARS).collect();
+    // Un mot encodé (RFC 2047) écrit en clair serait décodé par la messagerie du client, après nos filtres.
+    let text: String = text.replace("=?", "= ?").chars().take(limits::REPLY_SUBJECT_MAX_CHARS).collect();
     format!("Re: {text} [{number}]")
 }
 
