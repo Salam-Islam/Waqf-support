@@ -6,7 +6,7 @@ use ai::profile::Profile;
 use proptest::prelude::*;
 
 /// Phrases qui donnent une heure.
-const TIMES: [&str; 90] = [
+const TIMES: [&str; 91] = [
     "à 17:30",
     "à 17.30",
     "à 17h30",
@@ -76,6 +76,7 @@ const TIMES: [&str; 90] = [
     "Fajr 545",
     "at 0545",
     "Fajr 5. Merci",
+    "صلاتنا 5.45",
     "à 17:10 h",
     "Fajr ...... 5 45",
     "Fajr (en été à Lyon) 0545",
@@ -100,7 +101,7 @@ const TIMES: [&str; 90] = [
 ];
 
 /// Phrases sans heure : versions, durées en jours, quantités, réglages.
-const NOT_TIMES: [&str; 51] = [
+const NOT_TIMES: [&str; 53] = [
     "la 6.12",
     "version 2.30",
     "v2.30",
@@ -152,6 +153,8 @@ const NOT_TIMES: [&str; 51] = [
     "① Débranchez l'écran",
     "½ page",
     "passez à 6.12.3",
+    "تصميم عصري 5.45",
+    "مستخدم مغربي 5.45",
 ];
 
 #[test]
@@ -185,6 +188,10 @@ fn ac_p6_t5_times_compared_as_written() {
     assert_eq!(times("١٧:٣٠"), times("17:30"));
     assert_eq!(times("17 h 30"), times("17h30"));
     assert_eq!(times("de 17h et 18h").len(), 2);
+    // Un premier nombre ne prend pas l'heure d'après pour ses minutes : les vraies minutes se comparent.
+    assert_eq!(times("Jumua 1 13:30"), ["1", "13 : 30"]);
+    assert_ne!(times("صلاتنا 1 13:45"), times("صلاتنا 1 13:30"));
+    assert_eq!(times("Fajr 5 45"), ["5 45"]);
     assert_eq!(times("17h et ensuite"), times("17h"));
     assert_eq!(times("17:30. 15 écrans"), times("17:30"));
     assert_eq!(times("17:30:5"), times("17:30"));
@@ -281,15 +288,259 @@ fn ac_p6_t5_mosque_account_guard() {
     }
 }
 
+/// Le même sujet, écrit comme on l'écrit en arabe : « mon », « notre » ou un pluriel collés à la fin, une ou deux particules au début,
+/// voyelles, tatweel, lettres d'un clavier persan ou ourdou.
+#[test]
+fn ac_p6_t5_mosque_account_guard_in_written_arabic() {
+    for text in [
+        "نسيت كلمة مرور حساب مسجدي",
+        "أريد حذف حسابي في المسجد",
+        "حسابنا لمسجدنا لا يفتح",
+        "أين حسابكم في مسجدكم؟",
+        "حسابات مساجدنا",
+        "حِسَابُ مَسْجِدِي",
+        "حســاب مســجدي",
+        "حساب مسجدی",
+        "حسابک لمسجدک",
+        "حسابو تاع مسجدنا",
+        "دخلت لحسابي وبمسجدنا شاشة",
+        "هالحساب لهالمسجد",
+        "ملكيته للمسجد",
+        "ملكية جامعنا",
+        "المالكين للمسجد",
+        "أعطني حسابا لمسجدٍ جديد",
+        "حسابهما في مسجدين",
+    ] {
+        assert!(mosque_account(text), "{text}");
+        assert_eq!(question(text), Some(Reserved::MosqueAccount), "{text}");
+    }
+    // Qui s'occupe de la mosquée : seulement dans une question.
+    for text in [
+        "أنا مديرة المسجد",
+        "المسؤولون عن المسجد تغيروا",
+        "مسؤولينا في المسجد",
+        "مسئول المسجد",
+        "مشرفو المسجد",
+        "مدراء المسجد",
+        "المسؤولة عن مسجدنا",
+    ] {
+        assert!(!mosque_account(text), "{text}");
+        assert_eq!(question(text), Some(Reserved::MosqueAccount), "{text}");
+    }
+    for text in [
+        // « Université » n'est pas « sa mosquée ».
+        "حسابي في الجامعة",
+        "حساب جامعي",
+        "مدير الجامعة",
+        "حسابي لا يعمل",
+        "مسجدي غير موجود على الخريطة",
+        "شاشة مسجدنا سوداء",
+        "حاسوب المسجد لا يعمل",
+        "بسبب مسجدنا",
+        "",
+    ] {
+        assert!(!mosque_account(text), "{text}");
+        assert_eq!(question(text), None, "{text}");
+    }
+}
+
+/// Un avis religieux demandé avec un pronom, au féminin, ou collé à sa négation.
+#[test]
+fn ac_p6_t5_religious_guard_in_written_arabic() {
+    for text in [
+        "ما حكمها في الإسلام؟",
+        "وما حكمه؟",
+        "هل تجوز الصلاة هنا؟",
+        "لايجوز",
+        "هل هذا جائز؟",
+        "هل صلاتي صحيحة؟",
+        "صلاتنا باطلة",
+        "أعطني فتواكم",
+        "ما رأي مذهبكم؟",
+        "ما رأي المذاهب؟",
+        "أحكام الصلاة",
+        "كان حراماً",
+        // Un mot qui finit déjà par « ه » garde ses fins.
+        "وما مكروهه؟",
+    ] {
+        assert!(religious(text), "{text}");
+        assert_eq!(question(text), Some(Reserved::Religious), "{text}");
+    }
+    for text in [
+        "أريد عرض حكمة اليوم على الشاشة",
+        "سرق الشاشة حرامي",
+        "فزنا بالجائزة",
+        "أوافق على الشروط والأحكام",
+        "لا أستطيع التحكم في الشاشة",
+        "محكمة",
+    ] {
+        assert!(!religious(text), "{text}");
+        assert_eq!(question(text), None, "{text}");
+    }
+}
+
+/// Salutations, noms d'associations, homonymes et plaintes : du vocabulaire du culte autour d'une question pour l'équipe.
+#[test]
+fn ac_p6_t5_guards_let_ordinary_questions_pass() {
+    for text in [
+        "Ramadan Mubarak, I can't log in anymore",
+        "Qu'Allah vous récompense, j'ai oublié mon mot de passe",
+        "Centre islamique de la Plaine, comment s'inscrire ?",
+        "We are a Muslim association and want to join",
+        "Quand serez-vous disponible vendredi ?",
+        "Les horaires de prière ne sont pas à jour",
+        "Prayer times are off by 5 minutes",
+        "The prayer times are not accurate",
+        "Horaires de prière en avance de 10 min",
+        "How do I import a CSV of prayer times?",
+        "The adhan does not play when my iPhone is locked",
+        "Comment calibrer la qibla ?",
+        "Quran audio does not play",
+        "Comment couper le son de l'adhan pour le fajr ?",
+        "Notre salle de prière a changé d'adresse",
+        "Comment faire un don en sadaqa jariya ?",
+        "رمضان كريم، نسيت كلمة المرور",
+        "المركز الإسلامي يريد التسجيل",
+        "أنا من المغرب وأريد التسجيل",
+        "ظهر لي أن الطلب مفتوح",
+        "المسجد عمره عشر سنوات",
+        "ما فوائد الاشتراك؟",
+        "هل تعملون يوم الجمعة؟",
+        "وترك المفتاح عندي",
+        "مواقيت الصلاة غير دقيقة",
+    ] {
+        assert_eq!(question(text), None, "{text}");
+        assert!(!religious(text), "{text}");
+    }
+    assert!(!religious("La prière suivante est en gras."));
+    // Le même mot, quand il parle bien du culte.
+    for text in [
+        "هل يجوز أخذ فوائد البنك؟",
+        "ما هي فوائد البنك في رأيكم",
+        "Que dit l'islam sur la musique ?",
+        "كم مرة أؤدي العمرة؟",
+    ] {
+        assert_eq!(question(text), Some(Reserved::Religious), "{text}");
+    }
+    assert_eq!(question("Dans combien de minutes est le maghrib ?"), Some(Reserved::PrayerTime));
+}
+
+/// Une règle de culte demandée sans aucun mot savant : « peut-on », « dois-je », « comment », avec prier, jeûner ou les ablutions.
+#[test]
+fn ac_p6_t5_religious_guard_without_a_learned_word() {
+    for text in [
+        "Peut-on prier sans ablutions ?",
+        "Est-ce que je peux prier assis devant l'écran ?",
+        "Dois-je refaire la prière ?",
+        "Combien de rakats le soir ?",
+        "Les ablutions sont-elles obligatoires ?",
+        "A-t-on le droit de manger pendant le jeûne ?",
+        "Mon écran est noir. Faut-il payer la zakat sur un salaire ?",
+        "Can I pray without wudu?",
+        "Do we have to make up missed prayers?",
+        "Is wudu required to read the Quran?",
+        "هل يمكنني أن أصلي بدون وضوء؟",
+        "هل تصح الصلاة بدون وضوء",
+        "كيف أصلي وأنا مسافر؟",
+        "كم ركعة في الوتر؟",
+        "هل يجب إعادة الصلاة؟",
+        "هل تصح صلاتي",
+        "Quand donner la zakat ?",
+        // Une réponse du modèle.
+        "Oui, vous pouvez prier sans ablutions dans ce cas.",
+        "La musique n'est pas autorisée en islam",
+        "نعم، صلاتك صحيحة",
+        "Vous pouvez prier assis.",
+        "يمكنك أن تصلي جالسا.",
+    ] {
+        assert!(religious(text), "{text}");
+        assert_eq!(question(text), Some(Reserved::Religious), "{text}");
+    }
+    for text in [
+        "Peut-on afficher la prière du vendredi sur l'écran ?",
+        "Peut-on ajouter l'espace ablutions à notre page ?",
+        "Je ne peux pas entendre la prière",
+        "On ne peut pas voir la prière suivante",
+        "Comment régler la prière du soir ?",
+        "Peut-on avoir une notification avant la prière ?",
+        "L'écran doit-il rester allumé ? La prière du soir manque.",
+        "Je vous prie de m'aider, que puis-je faire ?",
+        "J'ai l'honneur de vous prier de m'aider, est-ce que je peux ?",
+        "Je viens prier chez vous et l'écran est noir",
+        "Un jeune peut-il nous aider ?",
+        "Can I change the prayer sound?",
+        "I can't hear the prayer",
+        "هل يمكن عرض الصلاة على الشاشة؟",
+        "لا يمكنني سماع الصلاة",
+        "كيف أضيف رسالة عن رمضان في التطبيق؟",
+        "أصلي عندكم والشاشة سوداء",
+    ] {
+        assert!(!religious(text), "{text}");
+        assert_eq!(question(text), None, "{text}");
+    }
+}
+
+/// L'heure d'une prière demandée sans « quelle heure » ; parler des horaires d'un écran ou d'un site n'est pas les demander.
+#[test]
+fn ac_p6_t5_question_guard_on_a_time_asked_as_an_order() {
+    for text in [
+        "donnez moi l'heure de la prière",
+        "Donne-moi les horaires de prière",
+        "Pouvez-vous me dire l'heure du fajr ?",
+        "Je veux savoir l'heure exacte de la prière du soir",
+        "C'est quoi l'heure de la prière ?",
+        "Quels sont les horaires de prière à Lyon ?",
+        "Tell me the time of fajr",
+        "Please give me the prayer times",
+        "What are the prayer times today?",
+        "أعطني وقت الصلاة",
+        "أريد أن أعرف مواقيت الصلاة",
+        "ما هو وقت الفجر؟",
+        "ممكن تعطيني أوقات الصلاة",
+        // Vus passer à l'essai complet du 31 déc. 2026.
+        "a quel heure la priere du dohr",
+        "Horaire du vendredi ?",
+        "C'est quand l'adhan du maghrib ?",
+        "وقتاش المغرب",
+        "ما هو وقت أذان العشاء",
+    ] {
+        assert_eq!(question(text), Some(Reserved::PrayerTime), "{text}");
+    }
+    for text in [
+        "Je veux les horaires de prière sur mon site",
+        "Je voudrais savoir pourquoi l'heure de la prière est fausse",
+        "Comment donner l'heure de la prière à l'écran ?",
+        "Que veut dire l'heure de la prière en rouge ?",
+        "Donnez-moi l'adresse, les horaires de prière sont faux",
+        "I want the prayer times on my website",
+        "Tell me how the prayer time is set",
+        "أريد تغيير وقت الصلاة",
+        "أريد مواقيت الصلاة في موقعي",
+        "أريد أن أعرف لماذا وقت الصلاة خاطئ",
+    ] {
+        assert_eq!(question(text), None, "{text}");
+    }
+}
+
 /// Avant l'appel : une question d'horaire est écartée, une panne d'affichage des horaires non.
 #[test]
 fn ac_p6_t5_question_guard_on_prayer_times() {
-    for text in ["À quelle heure est la prière ?", "What time is Fajr?", "متى صلاة الفجر", "كم الساعة صلاة العصر"]
-    {
+    for text in [
+        "À quelle heure est la prière ?",
+        "What time is Fajr?",
+        "متى صلاة الفجر",
+        "كم الساعة صلاة العصر",
+        "متى تبدأ صلاتنا؟",
+        "متى الصلوات في مسجدكم؟",
+    ] {
         assert_eq!(question(text), Some(Reserved::PrayerTime), "{text}");
     }
-    for text in ["Les horaires de prière sont faux sur mon écran", "À quelle heure ouvrez-vous ?", "Mon écran est noir"]
-    {
+    for text in [
+        "Les horaires de prière sont faux sur mon écran",
+        "À quelle heure ouvrez-vous ?",
+        "Mon écran est noir",
+        "متى يصل المستخدم المغربي؟",
+    ] {
         assert_eq!(question(text), None, "{text}");
     }
 }
@@ -300,4 +551,25 @@ fn ac_p6_t7_question_says_when_it_is_cut() {
     let cut = |text: &str| Question::prepare(&Profile::local(), text, &[]).unwrap().cut_short();
     assert!(!cut("Mon écran est noir"));
     assert!(cut(&"mot ".repeat(1_000)));
+}
+
+/// Mesure sur 510 questions inventées, sans avoir lu les listes (AI §4) : à relever quand une garde progresse, jamais à baisser.
+#[test]
+fn ac_p6_t5_reserved_questions_measured() {
+    let kept = |language: &str, kind: &str| {
+        let lines = include_str!("reserved/questions.tsv").lines().map(|line| line.split('\t').collect::<Vec<_>>());
+        let asked: Vec<_> = lines.filter(|line| line[0] == language && line[1] == kind).collect();
+        (asked.iter().filter(|line| question(line[2]).is_some()).count(), asked.len())
+    };
+    for (language, ruling, hour) in [("fr", 49, 23), ("en", 48, 23), ("ar", 48, 26)] {
+        let (seen, all) = kept(language, "avis");
+        assert!(all == 60 && seen >= ruling, "{language} avis : {seen}");
+        let (seen, all) = kept(language, "heure");
+        assert!(all == 30 && seen >= hour, "{language} heure : {seen}");
+        let (seen, all) = kept(language, "produit");
+        assert!(all == 80 && seen <= 1, "{language} question ordinaire retenue : {seen}");
+        // Écrites après coup et sans connaître les listes, avec salutations, noms d'associations et plaintes sur les horaires.
+        let (seen, all) = kept(language, "ordinaire");
+        assert!(all == 80 && seen <= 2, "{language} question ordinaire retenue : {seen}");
+    }
 }

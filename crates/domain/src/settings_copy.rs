@@ -10,6 +10,7 @@ use crate::pause::Pauses;
 use crate::routing::{FollowUps, Routing};
 use crate::service_settings::{Everyday, Lasting, Reminders, SessionRule};
 use crate::signature::Signatures;
+use crate::team_hours::TeamHours;
 use crate::time_zone::TimeZone;
 use crate::tool_name::ToolName;
 
@@ -20,6 +21,7 @@ pub struct SettingsCopy {
     pub accent: Option<Accent>,
     pub languages: Languages,
     pub zone: TimeZone,
+    pub hours: TeamHours,
     /// `None` : pas encore remplie. Un fichier ne la retire jamais.
     pub organisation: Option<Organisation>,
     pub signatures: Signatures,

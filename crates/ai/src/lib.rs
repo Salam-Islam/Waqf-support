@@ -33,3 +33,4 @@ pub mod summary;
 pub mod translate;
 pub mod trial;
 pub mod verify;
+mod worship;

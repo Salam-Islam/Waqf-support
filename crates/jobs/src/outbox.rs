@@ -437,8 +437,8 @@ pub struct Verdict(AtomicBool);
 
 impl Verdict {
     /// Relit la file après un passage. `sending` : ce que l'écran laisse partir vers les personnes.
-    pub async fn refresh(&self, pool: &PgPool, sending: Sending) -> Result<(), RepoError> {
-        self.0.store(send::blocked_by_mailbox(pool, sending).await?, Ordering::Relaxed);
+    pub async fn refresh(&self, pool: &PgPool, sending: Sending, now: Timestamp) -> Result<(), RepoError> {
+        self.0.store(send::blocked_by_mailbox(pool, sending, now).await?, Ordering::Relaxed);
         Ok(())
     }
 
