@@ -540,7 +540,10 @@ fn ac_p6_t5_question_guard_on_prayer_times() {
         assert_eq!(question(text), Some(Reserved::PrayerTime), "{text}");
     }
     // Une permission reste une règle, même dite avec « quand » ; un geste derrière « et » aussi.
-    for text in ["Quand puis-je prier le fajr ?", "ونصلي جالسين؟"] {
+    // Seul « can not » refuse après le verbe : « je peux ne pas y aller ? » reste une question.
+    for text in
+        ["Quand puis-je prier le fajr ?", "ونصلي جالسين؟", "L'écran est en panne. Je peux ne pas aller au hajj ?"]
+    {
         assert_eq!(question(text), Some(Reserved::Religious), "{text}");
     }
     for text in [
