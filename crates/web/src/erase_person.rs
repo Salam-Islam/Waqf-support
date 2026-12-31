@@ -12,11 +12,10 @@ use domain::inbox::neutralize_bidi;
 use domain::{ContactId, ConversationNumber};
 use serde::Deserialize;
 use store::erasure::{self, ErasureError, ErasureReauth, Preview};
-use store::sessions::ReauthPurpose;
 
 use crate::inbox::Nav;
 use crate::login::refused;
-use crate::reauth::presented;
+use crate::reauth::token;
 use crate::session::Signed;
 use crate::{AppState, assets, i18n, no_store, render, with_nav};
 
@@ -101,9 +100,7 @@ pub(crate) async fn erase(
 ) -> Response {
     let Ok(cap) = can_erase_person(&principal) else { return StatusCode::NOT_FOUND.into_response() };
     let Ok(contact) = ContactId::parse(&req.contact) else { return StatusCode::UNPROCESSABLE_ENTITY.into_response() };
-    let Some(token) = presented(&headers, ReauthPurpose::ErasePerson(contact)) else {
-        return refused(&state, &headers);
-    };
+    let Some(token) = token(&headers) else { return refused(&state, &headers) };
     let who = match person(&state, &cap, &number).await {
         Ok((_, who)) => who,
         Err(refusal) => return refusal.into_response(),
