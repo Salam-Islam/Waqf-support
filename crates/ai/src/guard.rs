@@ -644,3 +644,22 @@ fn line_times(line: &str, carried: (bool, u8), found: &mut Vec<String>) -> (bool
     // Au-delà du nom, un nombre seul en début de ligne est plutôt une puce ou une quantité.
     (named, if near == NEAR_PRAYER { near } else { 0 })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{limits, without_endings};
+
+    #[test]
+    fn ac_p6_t10c_endings_only_from_real_stems() {
+        // La borne : lu jusqu'à la limite, plus rien au-delà.
+        let letters = limits::AI_GUARD_WORD_MAX_BYTES / 2;
+        let longest = format!("{}ي", "ب".repeat(letters - 1));
+        assert_eq!(without_endings(&longest), ["ب".repeat(letters - 1)]);
+        assert!(without_endings(&format!("{}ي", "ب".repeat(letters))).is_empty());
+        // Moins de trois lettres avant la fin : ce n'est pas un mot.
+        assert!(without_endings("بي").is_empty());
+        // Le pluriel ne perd son « ن » que devant « notre », « leur »… : « مسووليه » est « responsabilité ».
+        assert!(without_endings("مسوولينا").contains(&"مسوول".to_owned()));
+        assert!(!without_endings("مسووليه").contains(&"مسوول".to_owned()));
+    }
+}
