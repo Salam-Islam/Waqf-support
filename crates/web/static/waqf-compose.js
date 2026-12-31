@@ -179,9 +179,9 @@
     tabs?.postMessage("logout");
   });
   // Ce que l'onglet sait du brouillon du serveur (audit du 22 déc. 2026) : `at`, l'instant du dernier enregistrement
-  // connu ; `version`, celle de la demande quand le texte a été écrit ; `sent`, les textes partis depuis la dernière réponse
-  // du serveur, et `saved` si le dernier a été accepté. Gardé avec le texte de l'onglet : un vieil onglet se sait dépassé, un brouillon repris sait que la
-  // demande a changé.
+  // connu ; `version`, celle de la demande quand le texte a été écrit ; `sents`, les textes partis depuis la dernière
+  // réponse du serveur, et `saved` si le dernier a été accepté. Gardé avec le texte de l'onglet : un vieil onglet se sait
+  // dépassé, un brouillon repris sait que la demande a changé.
   let base = {};
   const setBase = (change) => {
     base = { ...base, ...change };
@@ -190,13 +190,13 @@
   const formVersion = () => field()?.form?.querySelector('input[name="version"]')?.value ?? "";
   const same = (one, two) => (one ?? "").trim() === (two ?? "").trim();
   // Un texte parti sans réponse lue (page rechargée, réseau coupé) a pu être enregistré : le reconnaître évite de le dire
-  // « écrit ailleurs ». Au-delà de `SENT_MAX`, on garde le premier, le plus sûr d'être arrivé, et les derniers.
+  // « écrit ailleurs ». Dès que `at` avance, les textes d'avant ne comptent plus : le serveur les refuserait. Au-delà de
+  // `SENT_MAX`, on garde le premier, le plus sûr d'être arrivé, et les derniers.
   const SENT_MAX = 5;
-  const sentTexts = () => [base.sent ?? []].flat();
-  const ours = (text) => sentTexts().some((sent) => same(sent, text));
+  const ours = (text) => (base.sents ?? []).some((sent) => same(sent, text));
   const noteSent = (text) => {
-    const list = [...sentTexts().filter((sent) => sent !== text), text];
-    setBase({ sent: list.length > SENT_MAX ? [list[0], ...list.slice(1 - SENT_MAX)] : list, saved: false });
+    const list = [...(base.saved ? [] : (base.sents ?? [])).filter((sent) => sent !== text), text];
+    setBase({ sents: list.length > SENT_MAX ? [list[0], ...list.slice(1 - SENT_MAX)] : list, saved: false });
   };
   // Les autres textes de l'agent, que le bouton met dans le champ tour à tour : celui du serveur (avec `at`) et ceux de
   // cet onglet, qui n'existent nulle part ailleurs. Ces derniers sont gardés avec le brouillon, jusqu'à l'envoi, dans la
@@ -371,6 +371,7 @@
     else store.set(keyOf("actions"), "");
     lastSaved = same(text, saved) ? text : saved;
     lastVersion = formVersion();
+    if (base.at !== savedAt) base.sents = [];
     base.at = savedAt;
     setOthers([...others, ...(lost ? [{ text: tab }] : [])].filter((item) => !same(item.text, text)));
     const said = [];
@@ -432,7 +433,7 @@
           lastSaved = value;
           lastVersion = version;
           conflict = false;
-          setBase({ at, sent: [value], saved: true });
+          setBase({ at, sents: [value], saved: true });
           // Comme une page relue : ce brouillon est sur le serveur (lu par `losesText` de waqf-htmx.js).
           const area = field();
           if (area) Object.assign(area.dataset, { saved: value, savedAt: at, savedVersion: version });
@@ -441,7 +442,7 @@
         // enregistrement précédent, dont la réponse s'était perdue : le suivant repart de lui.
         else if (res.status === 409) {
           const newer = await res.text();
-          if (ours(newer)) setBase({ at });
+          if (ours(newer)) setBase({ at, sents: [] });
           else {
             refused = value;
             setOthers([{ text: newer, at }, ...others.filter((item) => item.at === undefined)]);
