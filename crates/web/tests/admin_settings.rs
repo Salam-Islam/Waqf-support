@@ -165,10 +165,15 @@ async fn ac_p2_t8a_settings_page_by_role() -> R<()> {
         .filter(|field| field.split('>').next().is_some_and(|tag| tag.contains(" disabled")))
         .filter_map(|field| field.split_once("name=\"")?.1.split('"').next())
         .collect();
-    let expected: Vec<&str> = std::iter::once("anonymise_on")
+    let expected: Vec<&str> = ["anonymise_on", "bot_lockout_on", "bot_lockout_hours"]
+        .into_iter()
         .chain(domain::service_settings::Lasting::FIELDS.iter().map(|field| field.name))
         .collect();
-    assert_eq!(BTreeSet::from_iter(disabled), BTreeSet::from_iter(expected), "tout ce qui dure, et rien d'autre");
+    assert_eq!(
+        BTreeSet::from_iter(disabled),
+        BTreeSet::from_iter(expected),
+        "ce qui dure et le blocage du bot, rien d'autre"
+    );
     assert_eq!(get(&app, &lasting, &admin).await?.0, StatusCode::NOT_FOUND);
     assert_eq!(post(&app, LASTING, &admin, body, true).await?.0, StatusCode::NOT_FOUND);
     let (_, owner) = account(&pool, "o@example.org", "owner", Some(4)).await?;
