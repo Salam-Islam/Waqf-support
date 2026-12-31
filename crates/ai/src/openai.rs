@@ -16,13 +16,14 @@ use hyper::{Method, Request, StatusCode};
 use hyper_util::rt::TokioIo;
 use rustls::ClientConfig;
 use rustls::pki_types::ServerName;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 
 use crate::context::neutral;
 use crate::llm::{ChatReply, ChatRequest, FollowUp, LlmClient, LlmError, Reasoning, Shape};
+use crate::opinion::FIELDS;
 use crate::profile::{Hosting, Profile};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -264,8 +265,13 @@ impl OpenAiCompatible {
         }
         let Some(map) = body.as_object_mut() else { return Vec::new() };
         map.insert(self.dialect.output_limit.field().into(), json!(request.max_output_tokens));
-        if let Shape::Numbers { last } = request.shape {
-            map.insert("response_format".into(), numbers_format(last));
+        let format = match request.shape {
+            Shape::Text => None,
+            Shape::Numbers { last } => Some(numbers_format(last)),
+            Shape::Opinion => Some(opinion_format()),
+        };
+        if let Some(format) = format {
+            map.insert("response_format".into(), format);
         }
         if self.dialect.thinking == Thinking::ChatTemplateKwargs {
             // Le même réglage aux deux étapes : il change le début du texte, que le serveur garde en mémoire.
@@ -314,10 +320,22 @@ fn numbers_format(last: usize) -> Value {
         "type": "array", "maxItems": limits::AI_CHOICE_MAX,
         "items": { "type": "integer", "minimum": 1, "maximum": last },
     });
-    let schema = json!({
-        "type": "object", "properties": { "fiches": numbers }, "required": ["fiches"], "additionalProperties": false,
-    });
-    json!({ "type": "json_schema", "json_schema": { "name": "choix", "strict": true, "schema": schema } })
+    exactly("choix", &[("fiches", numbers)])
+}
+
+/// Le second avis : ses deux réponses, chacune dans sa liste.
+fn opinion_format() -> Value {
+    exactly("avis", &FIELDS.map(|(field, words)| (field, json!({ "type": "string", "enum": words }))))
+}
+
+/// Un objet de ces champs, tous exigés et dans cet ordre, au format commun.
+fn exactly(name: &str, fields: &[(&str, Value)]) -> Value {
+    let names: Vec<&str> = fields.iter().map(|(field, _)| *field).collect();
+    let properties: Map<String, Value> =
+        fields.iter().map(|(field, value)| ((*field).to_owned(), value.clone())).collect();
+    let schema =
+        json!({ "type": "object", "properties": properties, "required": names, "additionalProperties": false });
+    json!({ "type": "json_schema", "json_schema": { "name": name, "strict": true, "schema": schema } })
 }
 
 /// Le modèle local ou le relais : le nom doit se résoudre uniquement en adresses de la machine ou d'un réseau privé (le réseau
@@ -511,6 +529,31 @@ mod tests {
             assert!(plain.get("temperature").is_none() && plain.get("thinking_budget_tokens").is_none());
             assert_eq!(&plain["response_format"], format);
         }
+        Ok(())
+    }
+
+    /// P6-T10d : le second avis impose un mot de sa liste, au format commun, et coupe la réflexion.
+    #[test]
+    fn ac_p6_t10_second_opinion_imposes_its_list() -> Result<(), Box<dyn std::error::Error>> {
+        let profile = Profile::local();
+        let data = redact(&profile, "Écran noir", &[])?;
+        let request = ChatRequest::new(&profile, "Consignes", &data, 30, Reasoning::Off)?.sorting();
+        let endpoint = Endpoint::parse("http://llm/v1")?;
+        let client = OpenAiCompatible::new(&profile, endpoint, "m", None, Reach::Direct, Dialect::LLAMA_CPP)?;
+        let sent: Value = serde_json::from_slice(&client.body(&request))?;
+        assert_eq!((&sent["thinking_budget_tokens"], &sent["max_tokens"]), (&json!(0), &json!(30)));
+        let format = &sent["response_format"];
+        assert_eq!((&format["type"], &format["json_schema"]["strict"]), (&json!("json_schema"), &json!(true)));
+        assert_eq!(
+            format["json_schema"]["schema"],
+            json!({
+                "type": "object", "additionalProperties": false, "required": ["avis_religieux", "sujet"],
+                "properties": {
+                    "avis_religieux": { "type": "string", "enum": ["oui", "doute", "non"] },
+                    "sujet": { "type": "string", "enum": ["outil", "heure", "compte", "autre"] },
+                },
+            })
+        );
         Ok(())
     }
 

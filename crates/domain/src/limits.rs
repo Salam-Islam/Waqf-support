@@ -967,6 +967,8 @@ pub const AI_CHOICE_MAX: usize = 5;
 pub const AI_DRAFT_SOURCES_MAX: usize = 3;
 /// IA : jetons de sortie du choix des fiches, au plus (cinq numéros en JSON).
 pub const AI_CHOICE_OUTPUT_TOKENS: u32 = 60;
+/// IA : jetons de sortie du second avis, au plus (deux mots de nos listes, en JSON).
+pub const AI_OPINION_OUTPUT_TOKENS: u32 = 40;
 /// IA : début du texte d'une fiche écrit dans sa ligne du sommaire, en caractères au plus.
 pub const AI_SUMMARY_EXCERPT_CHARS: usize = 80;
 /// IA : ligne d'une fiche trop courte pour dire son sujet (« Bonjour, ») : la suivante sert d'extrait.
@@ -983,8 +985,8 @@ pub const AI_BORROWED_DRAFTS_MAX: i64 = 10;
 pub const AI_RUN_OPEN_MAX_AGE: Duration = Duration::from_hours(24);
 /// IA : pause entre deux regards sur les brouillons demandés.
 pub const AI_DRAFT_POLL_INTERVAL: Duration = Duration::from_secs(5);
-/// Durée au plus d'un passage : trois appels au plus long (`AI_CALL_TIMEOUT_MAX`) et une marge. Au-delà, il est bloqué.
-pub const AI_DRAFT_PASS_MAX: Duration = Duration::from_mins(35);
+/// Durée au plus d'un passage : cinq appels au plus long (`AI_CALL_TIMEOUT_MAX`) et une marge. Au-delà, il est bloqué.
+pub const AI_DRAFT_PASS_MAX: Duration = Duration::from_mins(55);
 /// IA : trace d'un passage (coût, issue, fiches citées), gardée 12 mois ; son texte, comme un brouillon (`DRAFT_KEEP`).
 pub const AI_RUN_KEEP: Duration = Duration::from_hours(365 * 24);
 /// Bac à sable de l'IA (P6-T7) : question tapée, en caractères au plus.

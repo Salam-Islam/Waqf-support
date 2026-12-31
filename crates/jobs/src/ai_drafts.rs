@@ -16,6 +16,7 @@ use ai::context::{ContextError, Nonce};
 use ai::draft::{self, Material, NoDraft};
 use ai::guard::Reserved;
 use ai::llm::{ChatReply, ChatRequest, LlmClient, LlmError, Reasoning};
+use ai::opinion::Held;
 use ai::personal::Known;
 use ai::profile::{Hosting, Profile};
 use ai::summary::Summary;
@@ -359,6 +360,8 @@ impl Trail {
 fn refused_by(failed: &Failed) -> Option<u8> {
     match failed {
         Failed::NoDraft(NoDraft::Blocked(blocked)) => Some(blocked.number()),
+        // V14, une panne du second avis exceptée : elle ne juge pas la réponse.
+        Failed::NoDraft(NoDraft::Reply(Held::Subject(_) | Held::Unsure)) => Some(14),
         _ => None,
     }
 }
@@ -377,6 +380,18 @@ fn told(failed: &Failed) -> Reason {
 /// Ce que l'agent lit à la place d'un brouillon.
 fn reason(failed: &Failed) -> Reason {
     match failed {
+        // Le second avis donne la raison de la garde qu'il double, ou son doute.
+        Failed::NoDraft(NoDraft::Opinion(Held::Subject(subject))) => reason(&NoDraft::Reserved(*subject).into()),
+        Failed::NoDraft(NoDraft::Reply(Held::Subject(Reserved::Religious))) => Reason::Religious,
+        Failed::NoDraft(NoDraft::Opinion(Held::Unsure)) => Reason::Unclear,
+        Failed::NoDraft(
+            NoDraft::Opinion(Held::Model(LlmError::BudgetExhausted))
+            | NoDraft::Reply(Held::Model(LlmError::BudgetExhausted)),
+        ) => Reason::Budget,
+        // Un avis coupé ou illisible ne dit rien du texte : c'est le modèle qui ne marche pas, et le journal le dit.
+        Failed::NoDraft(
+            NoDraft::Opinion(Held::Unreadable | Held::Model(_)) | NoDraft::Reply(Held::Unreadable | Held::Model(_)),
+        ) => Reason::Unavailable,
         Failed::NoDraft(NoDraft::Reserved(Reserved::PrayerTime)) => Reason::PrayerTime,
         Failed::NoDraft(NoDraft::Reserved(Reserved::Religious) | NoDraft::Blocked(Blocked::Religious))
         | Failed::Handoff(HandoffReason::Religious) => Reason::Religious,
@@ -391,6 +406,7 @@ fn reason(failed: &Failed) -> Reason {
         Failed::NoDraft(NoDraft::Model(LlmError::BudgetExhausted)) => Reason::Budget,
         Failed::NoDraft(
             NoDraft::Choice
+            | NoDraft::Reply(_)
             | NoDraft::Blocked(_)
             | NoDraft::Model(LlmError::ReplyTooLarge | LlmError::Malformed | LlmError::Truncated),
         ) => Reason::Refused,
@@ -408,7 +424,10 @@ struct Watched<'a, C>(&'a C, &'a Trail);
 impl<C: LlmClient + Sync> LlmClient for Watched<'_, C> {
     async fn complete(&self, request: &ChatRequest) -> Result<ChatReply, LlmError> {
         // Un appel qui échoue ne doit pas laisser passer la réponse d'avant pour la sienne.
-        self.1.note(|seen| seen.last_reply = None);
+        // Un second avis, lui, juge cette réponse : le bac à sable montre le texte jugé.
+        if !request.is_opinion() {
+            self.1.note(|seen| seen.last_reply = None);
+        }
         let reply = self.0.complete(request).await?;
         if reply.input_tokens > request.input_tokens() {
             tracing::warn!(
@@ -417,7 +436,9 @@ impl<C: LlmClient + Sync> LlmClient for Watched<'_, C> {
                 "le modèle compte plus de jetons que notre estimation"
             );
         }
-        self.1.note(|seen| seen.last_reply = Some(reply.text.clone()));
+        if !request.is_opinion() {
+            self.1.note(|seen| seen.last_reply = Some(reply.text.clone()));
+        }
         Ok(reply)
     }
 }
@@ -429,7 +450,7 @@ mod tests {
     /// Chaque façon de ne pas donner de brouillon dit à l'agent la raison qui l'aide.
     #[test]
     fn ac_p6_t5_every_failure_has_a_reason() {
-        let cases: [(Failed, Reason); 23] = [
+        let cases: [(Failed, Reason); 32] = [
             (NoDraft::Reserved(Reserved::PrayerTime).into(), Reason::PrayerTime),
             (NoDraft::Reserved(Reserved::Religious).into(), Reason::Religious),
             (NoDraft::Blocked(Blocked::Religious).into(), Reason::Religious),
@@ -451,6 +472,15 @@ mod tests {
             (NoDraft::Model(LlmError::Truncated).into(), Reason::Refused),
             (NoDraft::Model(LlmError::Timeout).into(), Reason::Unavailable),
             (NoDraft::Model(LlmError::Rejected).into(), Reason::Unavailable),
+            (NoDraft::Opinion(Held::Subject(Reserved::Religious)).into(), Reason::Religious),
+            (NoDraft::Opinion(Held::Subject(Reserved::PrayerTime)).into(), Reason::PrayerTime),
+            (NoDraft::Opinion(Held::Unsure).into(), Reason::Unclear),
+            (NoDraft::Opinion(Held::Unreadable).into(), Reason::Unavailable),
+            (NoDraft::Opinion(Held::Model(LlmError::BudgetExhausted)).into(), Reason::Budget),
+            (NoDraft::Reply(Held::Subject(Reserved::Religious)).into(), Reason::Religious),
+            (NoDraft::Reply(Held::Subject(Reserved::MosqueAccount)).into(), Reason::Refused),
+            (NoDraft::Reply(Held::Model(LlmError::Timeout)).into(), Reason::Unavailable),
+            (NoDraft::Reply(Held::Model(LlmError::Truncated)).into(), Reason::Unavailable),
             (SecretRngError::Unavailable.into(), Reason::Unavailable),
             (sqlx::Error::PoolTimedOut.into(), Reason::Unavailable),
         ];

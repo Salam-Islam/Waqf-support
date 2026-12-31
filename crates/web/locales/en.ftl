@@ -3347,7 +3347,7 @@ ai-no-model-help = The person who runs the server can add one in its configurati
 setting-ai_on = The AI suggests replies to agents
 ai-on-help = When off, it reads no messages and its button disappears from requests.
 setting-ai_calls_a_day = Calls to the model per day
-setting-ai_calls_a_day-help = One suggestion takes two or three. Once the limit is reached, the AI resumes the next day, at midnight UTC.
+setting-ai_calls_a_day-help = One suggestion takes four or five; below four, the AI suggests nothing. Once the limit is reached, the AI resumes the next day, at midnight UTC.
 setting-ai_fresh_days = Maximum age of a card (days)
 setting-ai_fresh_days-help = The AI stops using a response or an article that nobody has checked within this time. Empty: no limit.
 ai-cards = What the AI knows
@@ -3752,6 +3752,7 @@ ai-check-10 = Rejected: the AI is not sure enough.
 ai-check-11 = Rejected: it damaged a tag that stands for a name or a number.
 ai-check-12 = Rejected: it announces an action by the team.
 ai-check-13 = Rejected: it touches a topic your organisation keeps for a person.
+ai-check-14 = Rejected: on a second reading, the AI is not sure it is only about the tool.
 
 # Sujets réservés à une personne, page /admin/ai/topics (P6-T10)
 ai-topics-title = Topics kept for a person

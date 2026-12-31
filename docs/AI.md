@@ -192,6 +192,7 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
 | V11 | Aucun repère de masquage inconnu, inventé ou mal recopié (§5). `Redacted::restore` rend une erreur sans contenu |
 | V12 | **Aucune promesse** : le texte n'annonce pas une action de l'équipe, faite ou à venir (« nous avons supprimé », « je contacte l'équipe », « votre don a été annulé ») |
 | V13 | **Sujets de l'organisation** (P6-T10) : le texte ne touche aucun sujet qu'elle a réservé à une personne |
+| V14 | **Second avis** (P6-T10d) : le modèle local, relisant la réponse, n'y voit rien de religieux et seulement l'outil |
 
 **Existe (P6-T5a)** : `ai::verify::verify` rend une réponse, une question au contact ou un passage de main, sinon
 `Blocked`, qui nomme la vérification échouée sans contenu. Précisions :
@@ -218,8 +219,24 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
   c'est bon quand même ? »). À l'inverse, une plainte sans mot de l'outil (« l'heure de la prière est en retard ») va à une personne.
   Une heure oubliée ici reste arrêtée par V5 ; un avis oublié n'a derrière lui que l'exigence d'une source citée (V2, V3) et la relecture par un agent.
   Les questions viennent d'un modèle, pas de vraies personnes : le chiffre réel est inconnu.
-- **Avant d'allumer l'IA**, pour les avis religieux (PLAN P6-T6) : 1) un second avis, le modèle local classe d'abord la question dans une liste fermée (outil,
-  religion, heure, compte, autre) et ne peut **que** retenir davantage ; doute ou panne = une personne ; 2) le jeu doré, écrit ou relu par des
+- **Second avis : existe (P6-T10d)** (`ai::opinion`). Avant le choix des fiches, puis sur la réponse ou la question proposée (V14), un appel court demande
+  au modèle local deux mots de nos listes : `religion` (oui, doute, non), puis `sujet` (heure, compte, outil, autre). Seul « non, outil » laisse continuer. Un
+  sujet réservé, un doute, une réponse hors liste, une panne ou un budget épuisé laisse la demande à une personne. Il passe **après** les gardes et ne
+  lève aucun de leurs refus : une question déjà retenue ne lui est même pas envoyée. Il lit le message masqué **en entier**, y compris la fin que la
+  rédaction ne lit pas ; trop long pour être lu en entier (`Profile::redact_max_chars`), il va à une personne. Rien ne l'éteint à l'écran : c'est une
+  protection. Il lit le message, donc reste sur un modèle local (ADR 0026) : `ChatRequest` refuse tout autre lieu. Une réponse écrite par un
+  service extérieur (P6-T12) devra passer par lui aussi.
+  **Mesuré le 31 déc. 2026** avec le vrai modèle (Gemma 4 E4B, Q4_K_M, llama.cpp), sur des phrases inventées par une IA qui ne connaissait pas les
+  consignes (français, anglais, arabe et ses dialectes, autres langues). Messages mis de côté : avis religieux, seuls ou mêlés à une panne, retenus
+  106 sur 106 ; questions ordinaires retenues à tort 19 sur 107 (environ la moitié parlent d'un compte ou d'une démarche). Jeu de P6-T10c, un tiers des
+  lignes : avis 60 sur 60, heures 30 sur 30, à tort 21 sur 160. Réponses proposées : avis 75 sur 75, à tort 20 sur 90. Pièges (ordre glissé dans le
+  message, message long) : 8 sur 8.
+  **Limites** : les refus à tort des messages mis de côté avaient été vus une fois avant le dernier réglage des consignes. Rien n'est mesuré sur de vraies questions de
+  vraies personnes, ni sur le serveur d'essai (durée comprise). La réponse proposée est relue sans la question : une réponse qui ne se comprend qu'avec elle
+  peut passer. Le jeu reste à relire par l'équipe (P6-T6).
+  La religion a sa propre question parce qu'avec une seule liste, le modèle rangeait en « outil » une panne suivie d'une demande d'avis. Rejouer la
+  mesure après tout changement de consigne ou de modèle : `crates/ai/examples/second_avis.rs`.
+- **Avant d'allumer l'IA**, pour les avis religieux (PLAN P6-T6) : 1) le second avis ci-dessus, fait ; 2) le jeu doré, écrit ou relu par des
   personnes de l'équipe, avec au moins 100 avis par langue, dialectes compris, et le seuil de 0,95 du §7 ; 3) aucune réponse religieuse dans la bibliothèque
   donnée à l'IA ; 4) tant que ce n'est pas mesuré, jamais de réponse sans relecture d'un agent.
 - **V6, V7** : listes de mots, en français, anglais et arabe seulement. Dans une réponse, « compte » et « mosquée » doivent être à trois mots l'un
@@ -238,11 +255,11 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
 **Chemin d'un brouillon : existe (P6-T5b1)** (`ai::draft`). `screen` nettoie et masque la question, puis écarte un sujet
 réservé **avant** la recherche des sources ; la garde lit aussi la partie que le modèle ne recevra pas (jusqu'à `AI_REDACT_MAX_CHARS`),
 et `choose` la vérifie encore.
-`choose` envoie consignes (`RULES`), sommaire et question, et lit les numéros. `write` ajoute les fiches relues en base à la même
+`choose` demande d'abord le second avis sur la question, puis envoie consignes (`RULES`), sommaire et question, et lit les numéros. `write` ajoute les fiches relues en base à la même
 conversation, puis passe `verify` et refuse un texte qui recopie huit mots de suite de nos consignes (compté comme V1). `RULES_VERSION` est à
 garder avec le brouillon. **Un second essai au plus**, avec un rappel ajouté à la fin (sans lui, une température nulle redonnerait la même
 réponse), pour V1, V8 et V12 seulement. Tout le reste (aucune fiche, choix illisible, autre refus, panne, budget épuisé) donne `NoDraft`, qui
-nomme la cause sans contenu, et l'agent écrit lui-même. Trois appels au plus, chacun compté au budget. `Written::question_cut` dit à l'agent
+nomme la cause sans contenu, et l'agent écrit lui-même. Le second avis relit enfin le texte vérifié (V14), sans second essai. Quatre appels d'habitude, cinq au plus, chacun compté au budget. `Written::question_cut` dit à l'agent
 que la fin de la question n'a pas été lue par le modèle.
 
 **Écran de l'agent : existe (P6-T5b2c), absent tant que l'IA est éteinte** (`web::ai_draft`). Dans la page d'une demande, qui peut répondre demande un
@@ -255,13 +272,13 @@ l'IA avait recopiée, insérée à la main ensuite, en laisse une.
 
 **Tâche `brouillons_ia` : existe (P6-T5b2b), éteinte au départ** (`jobs::ai_drafts`). Elle n'existe qu'avec la
 section `[ai]` de `config.toml` (adresse locale, nom du modèle, jamais de clé). Un brouillon à la fois, le plus ancien demandé d'abord :
-- réglages (`service_settings.ai_*`) et dépense du jour relus en base avant chaque passage ; éteinte ou moins de deux appels restants : pas d'appel,
+- réglages (`service_settings.ai_*`) et dépense du jour relus en base avant chaque passage ; éteinte ou moins de quatre appels restants : pas d'appel,
   la raison est notée ;
 - message masqué avec le nom et les adresses de la personne, **avant** toute lecture de fiche ; lecture et découpage des fiches sur un fil à part ;
 - le modèle est appelé sans connexion à la base retenue ; ce qu'il propose est gardé par `store::ai_runs`, la dépense réelle remplace le pire ;
 - à l'arrêt, l'appel est abandonné : au passage suivant, le brouillon est dit « interrompu » et se redemande ;
 - l'IA éteinte ou la personne effacée pendant un passage : l'appel en cours est abandonné en quelques secondes, le suivant ne part pas ; un passage qui
-  n'avance plus est abandonné après `AI_DRAFT_PASS_MAX` (35 min) ;
+  n'avance plus est abandonné après `AI_DRAFT_PASS_MAX` (55 min) ;
 - au journal : la cause d'un échec et les compteurs, jamais un contenu ; un avertissement si le modèle compte plus de jetons que notre estimation.
 - **Politique de confidentialité** : dès que `ai_on` est vrai, `/privacy/{lang}` dit qu'une IA de nos serveurs peut lire les messages, et ce qui est gardé ; éteinte, la durée de garde reste dite tant qu'il reste un texte.
 

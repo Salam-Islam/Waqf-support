@@ -61,7 +61,7 @@ pub const BOT_REVIEW: Field = Field::or_never("bot_review_days", 7, 366, 30);
 pub const ANONYMISE: Field =
     Field::or_never("anonymise_months", limits::ANONYMISE_MIN_MONTHS, limits::KEPT_MAX_MONTHS, 0);
 
-/// Brouillons de l'IA (P6-T5b2) : appels au modèle par jour UTC (un brouillon en demande deux ou trois), puis jours pendant
+/// Brouillons de l'IA (P6-T5b2) : appels au modèle par jour UTC (un brouillon en demande quatre ou cinq), puis jours pendant
 /// lesquels une fiche vérifiée sert encore de source.
 pub const AI_DRAFTS: [Field; 2] =
     [Field::new("ai_calls_a_day", 2, 2_000, 100), Field::or_never("ai_fresh_days", 30, 3_650, 365)];

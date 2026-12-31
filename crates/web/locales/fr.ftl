@@ -3338,7 +3338,7 @@ ai-no-model-help = La personne qui gère le serveur en ajoute un dans sa configu
 setting-ai_on = L’IA propose des réponses aux agents
 ai-on-help = Éteinte, elle ne lit aucun message et son bouton disparaît des demandes.
 setting-ai_calls_a_day = Appels au modèle par jour
-setting-ai_calls_a_day-help = Une proposition en demande deux ou trois. Une fois la limite atteinte, l’IA reprend le lendemain, à minuit UTC.
+setting-ai_calls_a_day-help = Une proposition en demande quatre ou cinq ; en dessous de quatre, l’IA ne propose rien. Une fois la limite atteinte, l’IA reprend le lendemain, à minuit UTC.
 setting-ai_fresh_days = Âge maximal d’une fiche (jours)
 setting-ai_fresh_days-help = L’IA n’utilise plus une réponse type ou un article que personne n’a vérifié depuis ce délai. Vide : sans limite.
 ai-cards = Ce que l’IA connaît
@@ -3743,6 +3743,7 @@ ai-check-10 = Refusée : l’IA n’est pas assez sûre d’elle.
 ai-check-11 = Refusée : elle a abîmé un repère qui remplace un nom ou un numéro.
 ai-check-12 = Refusée : elle annonce une action de l’équipe.
 ai-check-13 = Refusée : elle touche un sujet que votre organisation réserve à une personne.
+ai-check-14 = Refusée : à la seconde lecture, l’IA n’est pas sûre qu’elle parle seulement de l’outil.
 
 # Sujets réservés à une personne, page /admin/ai/topics (P6-T10)
 ai-topics-title = Sujets réservés à une personne

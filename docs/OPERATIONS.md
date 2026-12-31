@@ -238,7 +238,8 @@ La pile (`deploy/stack/compose.yaml`, P0-T9b2) :
 - **Modèle local des brouillons de l'IA** (`[ai]`, P6-T5b2b) : absent par défaut, **à ne pas ajouter sans l'accord du propriétaire**. À la fin de `config.local.toml` :
   `[ai]`, `url = "http://<service>:<port>/v1"` (un service de la pile, sur le réseau `internal` ; tout autre hôte est refusé au démarrage, et un modèle posé sur la machine elle-même est injoignable depuis `app`), `model = "<nom>"`. Le serveur du
   modèle doit **refuser** une requête plus longue que son contexte (24 000 jetons au moins), jamais la couper : le début porte les consignes. Même alors, rien n'est lu tant qu'un
-  propriétaire n'allume pas l'IA (« Réglages », « Intelligence artificielle », avec sa clé). **Avant d'ajouter la section** : montrer par un essai que ce serveur refuse une requête trop longue ; s'il la coupe, rien
+  propriétaire n'allume pas l'IA (« Réglages », « Intelligence artificielle », avec sa clé). Le serveur garde **deux conversations** en mémoire (llama.cpp : `--parallel 2 --kv-unified`, contexte de
+  26 000 jetons) : le second avis (AI §4) a ses propres consignes, et avec une seule place chaque avis ferait relire tout le sommaire, plusieurs minutes. **Avant d'ajouter la section** : montrer par un essai que ce serveur refuse une requête trop longue ; s'il la coupe, rien
   ne l'alerterait. **En urgence** (`psql`, rôle `migrator`) : `UPDATE service_settings SET ai_on = false, ai_version = ai_version + 1, privacy_updated_at = now();` (geste absent du journal d'audit : le noter ailleurs) : l'appel en cours est abandonné en quelques secondes (`AI_DRAFT_POLL_INTERVAL`), plus rien ne part au modèle.
   **Avant de retirer la section**, éteindre l'IA à l'écran : sinon la politique de confidentialité la dit encore, et la remettre la rallume sans rien demander.
   Avant de revenir à une image plus ancienne, éteindre puis retirer la section (clé inconnue : elle refuserait de démarrer).
