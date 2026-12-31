@@ -63,6 +63,7 @@ mod bot_new;
 mod bot_page;
 mod bot_panel;
 mod bot_plan;
+mod bot_presence;
 mod bot_preview;
 mod bot_publish;
 mod bot_redact;
@@ -743,6 +744,7 @@ fn build(
             "/bot",
             get(bot_editor::page).post(bot_gesture::gesture).layer(DefaultBodyLimit::max(limits::BOT_EDIT_MAX_BYTES)),
         )
+        .route("/bot/presence", post(bot_presence::beat).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route("/bot/flows", get(bot_flows::page))
         .route(
             "/bot/flows/{gesture}",

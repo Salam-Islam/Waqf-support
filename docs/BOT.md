@@ -512,7 +512,8 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
 | Glisser-déposer | Oui depuis le 17 déc. 2026, toujours doublé d'un geste au clavier et d'un menu (§16) |
 | Question libre au visiteur | Plus tard, si un sujet exige un identifiant dans une demande sur cinq |
 | Dates de début et de fin par sujet | Plus tard, si deux sujets saisonniers par an le demandent |
-| Commentaires entre rédacteurs, présence en direct (P5-T12b) | Plus tard, au-delà de trois refus « modifié entre-temps » par mois |
+| Présence en direct des collègues (P5-T12b) | Oui depuis le 31 déc. 2026, sans attendre les trois refus « modifié entre-temps » par mois : le propriétaire a demandé tous les lots (§17) |
+| Commentaires entre rédacteurs | Plus tard ; les notes de l'équipe sur un bloc en tiennent lieu (§17) |
 | Suggestions par l'IA | Plus tard, hors de l'éditeur, après trois mois de chiffres |
 
 ## 15. Réutilisation par d'autres associations
@@ -927,6 +928,12 @@ autorisés se remplit avant l'import.
   comprises ; le détail est dans le panneau du bloc, et ce qu'aucun bloc ne montre (langues, parcours, blocs retirés) en tête de page.
   « Chiffres ». **Existe** (P5-T8b5, `web::bot_figures`), pour la version en ligne et pour les changements en attente : les visites de chaque
   écran sur les quatre dernières semaines entières, et ce qu'en perdent les écrans « à regarder » (§11) ; le détail est dans le panneau du bloc.
+- **Plusieurs personnes à la fois** (P5-T12b, `store::bot_presence`, `web::bot_presence`, `waqf-collegues.js`, **existe**), entre personnes qui modifient
+  le bot (D10) : en tête de page, qui est là, et sur quel bloc (« modifie » ou « regarde ») ; une marque sur ce bloc, dans le dessin et la liste ;
+  un avertissement dans le panneau d'un bloc qu'un collègue a ouvert. Rien n'est réservé : la protection reste le refus « modifié entre-temps ».
+  Quand un collègue change le bot, la page se met à jour seule, en gardant le bloc ouvert, le zoom et la recherche ; jamais pendant que l'on tape,
+  dans une fenêtre ouverte ou dans l'aperçu : elle le dit et attend. Une mise en ligne se voit au battement suivant (10 s au plus).
+  Deux fenêtres visibles de la même personne : la dernière qui bat compte, donc son nom peut passer de l'une à l'autre toutes les 10 s. Un onglet caché ne dit rien, et ces requêtes, cadre de l'aperçu compris (`alone=1`), ne prolongent pas la session.
 - **Aperçu** : le rendu du bouton public, demandé au serveur après chaque geste, dans un cadre isolé ; langue au choix, bloc affiché teinté sur la
   page, « Recommencer ». Il ne crée ni demande ni chiffre. À la fin, il montre ce que l'équipe reçoit. **Existe** (P5-T5b) : le cadre à côté du
   dessin ou de la liste (le panneau du bloc choisi passe devant ; troisième vue sous 960 px), la langue, « Retour au début » ; un texte manquant nomme le bloc à compléter. Rechargé après chaque geste (P5-T7a), au même écran ; il va à l'écran du bloc choisi, et le dessin marque les blocs de l'écran montré (P5-T7j). **Prévu** :

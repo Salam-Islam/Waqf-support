@@ -1064,6 +1064,7 @@ erDiagram
   agents ||--o| bot_approvals : "accord en attente"
   agents ||--o{ bot_reports : "auteur, suite"
   agents ||--o{ bot_reviews : "revue faite"
+  agents ||--o| bot_presence : "dans l'éditeur"
   agents ||--o{ ai_runs : "demande un brouillon"
   conversations ||--o{ ai_runs : "brouillons de l'IA"
   messages ||--o{ ai_runs : "message lu"
@@ -1123,6 +1124,13 @@ erDiagram
   bot_notes {
     bigint block PK
     text text
+  }
+  bot_presence {
+    uuid agent_id PK, FK
+    bigint flow
+    bigint block
+    presence_kind kind
+    timestamptz expires_at
   }
   bot_approvals {
     uuid approver_id PK

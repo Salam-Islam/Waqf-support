@@ -116,10 +116,17 @@ pub(crate) const GROUP_SCRIPT: Asset = Asset {
     body: include_bytes!("../static/waqf-groupe.js"),
 };
 
+/// Modifier le bot à plusieurs (P5-T12b), avec les précédents.
+pub(crate) const COLLEAGUES_SCRIPT: Asset = Asset {
+    name: "waqf-collegues.js",
+    integrity: "sha384-lVT5dXcirjDlXWjvDE+rCn1qdDT7qexrNAG+XEQqQPF+g2dM8Cm3pvlcF6XQOMN4",
+    body: include_bytes!("../static/waqf-collegues.js"),
+};
+
 /// Gestes de l'éditeur du bot (P5-T7), seul sur `/bot`, pour qui modifie le bot.
 pub(crate) const GESTURES_SCRIPT: Asset = Asset {
     name: "waqf-gestes.js",
-    integrity: "sha384-8/0lAWNmZtj9ylsLvOcH6+NPfRdvYQ4tjscYoxtVuyL4kY30ERWtHCPYYOGWYDwf",
+    integrity: "sha384-MTAR3dk0CpGS+8pAZaHTxajH50whTWO6GteioXCaYEMn3V5EghuYSN0dwVBLcV5d",
     body: include_bytes!("../static/waqf-gestes.js"),
 };
 
@@ -141,7 +148,7 @@ pub(crate) const HOME_SCRIPT: Asset = Asset {
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-969r8yLFUWxrygAgTzRn8vDi25n9rq9jrIqQSYScF2X93RuX9IveHbtubtL/UOOG",
+    integrity: "sha384-JSSJjb5+66xFZTrXoHNz/HoZ2scEW31QHcB8GMiwVLpSyAqQyz5Fdf2mHCOGhkws",
     body: include_bytes!("../static/waqf.css"),
 };
 
@@ -291,6 +298,7 @@ fn file_of(file: &str) -> Response {
             &GESTURES_SCRIPT,
             &SHAPES_SCRIPT,
             &GROUP_SCRIPT,
+            &COLLEAGUES_SCRIPT,
             &HOME_SCRIPT,
             &LOGO_SCRIPT,
             &SITE_SCRIPT,

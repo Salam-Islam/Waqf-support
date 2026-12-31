@@ -29,6 +29,7 @@ pub mod bot_layout;
 pub mod bot_lists;
 pub mod bot_live;
 pub mod bot_notes;
+pub mod bot_presence;
 pub mod bot_preview;
 pub mod bot_proposal;
 pub mod bot_redact;

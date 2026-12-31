@@ -152,11 +152,11 @@ test("ac_p5_t7_two_people_same_field_e2e", async ({ page, context }) => {
   await field(page, 4, "text-en").press("Control+Enter");
   await expect(state(page)).toHaveText("Enregistré");
   await expect(field(page, 4, "text-fr")).toHaveValue("Version de l'autre.");
-  // Le même champ : rien n'est écrasé sans le dire, et renvoyer remplace.
+  // Le même champ, écrit en même temps : rien n'est écrasé sans le dire, et renvoyer remplace.
+  await field(page, 4, "text-fr").fill("La mienne.");
   await field(other, 4, "text-fr").fill("Encore l'autre.");
   await field(other, 4, "text-fr").press("Control+Enter");
   await expect(state(other)).toHaveText("Enregistré");
-  await field(page, 4, "text-fr").fill("La mienne.");
   await field(page, 4, "text-fr").press("Control+Enter");
   await expect(page.locator("#champ-4-text-fr-refus")).toContainText("Encore l'autre.");
   await expect(field(page, 4, "text-fr")).toHaveValue("La mienne.");
@@ -164,12 +164,12 @@ test("ac_p5_t7_two_people_same_field_e2e", async ({ page, context }) => {
   // Quitter le champ ne tranche pas à sa place ; un bouton, si.
   await page.locator("#champ-4-text-en").click();
   expect((kept(4).text as Record<string, string>).fr).toBe("Encore l'autre.");
+  await field(other, 4, "text-fr").fill("Tant pis.");
   await page.getByRole("button", { name: "Remplacer par ma saisie" }).click();
   await expect(state(page)).toHaveText("Enregistré");
   expect(kept(4).text).toEqual({ en: "Mine.", fr: "La mienne." });
   await expect(field(page, 4, "text-fr")).toBeFocused();
   // L'inverse : garder ce que l'autre a écrit.
-  await field(other, 4, "text-fr").fill("Tant pis.");
   await field(other, 4, "text-fr").press("Control+Enter");
   await expect(other.locator("#champ-4-text-fr-refus")).toContainText("La mienne.");
   await other.getByRole("button", { name: "Garder l’autre texte" }).click();

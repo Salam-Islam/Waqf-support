@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use domain::{ConversationId, limits};
 use sqlx::postgres::PgListener;
-use sqlx::{Executor, PgPool};
+use sqlx::{Executor, PgConnection, PgPool};
 use tokio::sync::{broadcast, watch};
 use tokio::time::timeout;
 
@@ -19,10 +19,20 @@ const CHANNEL: &str = "conv_changed";
 /// Annonce qui ne nomme aucune demande : ce qui a changé se voit sur tous les écrans (bulletin), tout est relu.
 pub(crate) const REREAD: &str = "relire";
 
-/// Ce qu'un navigateur apprend : telle demande a changé, ou « des changements ont pu manquer, tout relire ».
+/// Annonce pour les pages de l'éditeur du bot seulement (P5-T12b) : son contenu, ou qui le modifie, a changé.
+const BOT: &str = "bot";
+
+/// Prévient les éditeurs du bot ouverts, à la validation de la transaction s'il y en a une.
+pub(crate) async fn bot_changed(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_notify('conv_changed', $1)").bind(BOT).execute(conn).await?;
+    Ok(())
+}
+
+/// Ce qu'un navigateur apprend : telle demande a changé, le bot en préparation aussi, ou « des changements ont pu manquer, tout relire ».
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Change {
     Conversation(ConversationId),
+    Bot,
     Resync,
 }
 
@@ -95,8 +105,10 @@ pub async fn relay(pool: &PgPool, changes: &Changes, silence: Duration, mut link
             match timeout(silence, listener.try_recv()).await {
                 Ok(Ok(Some(notification))) => {
                     // `REREAD`, ou illisible, donc jamais émise par l'application : ne rien deviner, tout relire.
-                    let change =
-                        ConversationId::parse(notification.payload()).map_or(Change::Resync, Change::Conversation);
+                    let change = match notification.payload() {
+                        BOT => Change::Bot,
+                        id => ConversationId::parse(id).map_or(Change::Resync, Change::Conversation),
+                    };
                     changes.publish(change);
                 }
                 Ok(Ok(None)) => break,

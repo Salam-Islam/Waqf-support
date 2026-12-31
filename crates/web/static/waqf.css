@@ -1292,7 +1292,18 @@ button[data-fautif]::after { background: var(--alerte); }
 .champ > [aria-invalid="true"] { border-color: var(--danger-line); }
 .champ-refus { margin-block-start: var(--u1); color: var(--danger-text); font-size: var(--t-13); overflow-wrap: anywhere; }
 .champ-refus bdi { color: var(--encre); }
+/* Une autre personne sur ce bloc (P5-T12b) : son nom, au bout du titre. */
+.bloc-qui { flex: none; box-sizing: border-box; max-inline-size: 96px; margin-inline-start: auto; padding-inline: 6px; border-radius: var(--angle-ligne); background: var(--action); color: var(--papier); font-size: var(--t-12); font-weight: var(--gras-nom); line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan .bloc-qui { display: inline-block; margin-inline-start: var(--u2); vertical-align: middle; }
+.bloc:has(.bloc-qui) { border-color: var(--action); }
+.bloc:is(:hover, [aria-selected="true"]):has(> .bloc-plus) .bloc-qui { margin-inline-end: 20px; }
 /* Ajouter sur une sortie (P5-T7b) : à la souris ou au doigt, sur le dessin ; au clavier, le même geste est dans le panneau. */
+.bot-tete > .presence-list:empty { display: none; }
+.bot-tete > .presence-list { flex: 0 1 auto; min-inline-size: 0; margin: 0; }
+#collegues-ici { display: flex; flex-wrap: wrap; gap: var(--u1) var(--u2); margin: 0 0 var(--u3); padding: var(--u2) var(--u3); border-radius: var(--angle-ligne); background: var(--prudence-fond); color: var(--prudence); font-size: var(--t-13); }
+#collegues-ici[hidden] { display: none; }
+#collegues-ici .presence-list { margin: 0; color: inherit; }
+#collegues-ici .presence-composing { color: inherit; }
 .bloc-plus { position: absolute; inset-inline-end: 5px; inset-block-start: 5px; display: none; box-sizing: border-box; inline-size: 20px; block-size: 20px; border: 1px solid var(--action); border-radius: 50%; background: var(--papier); color: var(--action); cursor: pointer; }
 .bloc-plus::before { content: "+" / ""; display: block; font-size: 16px; line-height: 17px; text-align: center; }
 .bloc li { position: relative; }

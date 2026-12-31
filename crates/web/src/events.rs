@@ -1,6 +1,7 @@
 //! Flux du temps réel (P1-T8c, F-INBOX-3) : `GET /events`, en Server-Sent Events. Il dit seulement « telle demande a
-//! changé » (`conv`, son identifiant) ou « des changements ont pu manquer, tout relire » (`resync`) ; la page relit
-//! ce qu'elle montre, avec les droits de l'agent. Toute l'équipe voit toutes les demandes : aucun filtre par rôle.
+//! changé » (`conv`, son identifiant), « le bot en préparation a changé » (`bot`, rien de plus) ou « des changements ont pu manquer,
+//! tout relire » (`resync`) ; la page relit ce qu'elle montre, avec les droits de l'agent. Toute l'équipe voit toutes les demandes :
+//! aucun filtre par rôle.
 //!
 //! Bornes : `EVENTS_STREAMS_MAX` flux en tout, `EVENTS_STREAMS_PER_AGENT_MAX` par agent (429 au-delà). Un flux dure
 //! `EVENTS_STREAM_MAX_SECS` puis se ferme ; le navigateur le rouvre seul et la session est alors vérifiée de nouveau.
@@ -69,6 +70,7 @@ fn event(change: Change) -> Event {
     match change {
         Change::Conversation(id) => Event::default().event("conv").data(id.to_string()),
         // Un navigateur ignore un événement sans donnée, et `data("")` n'en écrit aucune.
+        Change::Bot => Event::default().event("bot").data("change"),
         Change::Resync => Event::default().event("resync").data("tout"),
     }
 }

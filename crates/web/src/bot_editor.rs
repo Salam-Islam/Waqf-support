@@ -25,6 +25,7 @@ use store::bot_history::{self, Content, Kept};
 use store::bot_layout::{self, Offsets};
 use store::bot_live::{Online, online};
 use store::bot_notes::{self, Notes};
+use store::bot_presence;
 use store::bot_review::{check_draft, late};
 use store::bot_undo;
 use store::responses::{LateTranslation, ResponsesError};
@@ -42,7 +43,7 @@ use crate::bot_plan::{Line, Note, Row};
 use crate::bot_preview::language;
 use crate::bot_todo::reminder;
 use crate::inbox::Nav;
-use crate::session::Signed;
+use crate::session::{Reread, Signed};
 use crate::{AppState, assets, i18n, render, with_nav};
 
 /// Ce que montre la page.
@@ -251,6 +252,8 @@ struct Page<'a> {
     steps: [Option<u64>; 2],
     /// Le bloc que l'on vient de changer en annulant : le script l'ouvre.
     open: Option<u32>,
+    /// Empreinte de ce que montre la page (`store::bot_presence::stamp`).
+    stamp: String,
 }
 
 /// Ce que la page lit en base ; les libellés attendent la langue de l'écran.
@@ -266,6 +269,8 @@ struct Read {
     offsets: Offsets,
     /// Notes de l'équipe, aux mêmes conditions.
     notes: Notes,
+    /// Lue avant tout le reste ; vide hors des changements en attente.
+    stamp: String,
 }
 
 /// `None` : un de ces textes ne se lit plus.
@@ -357,6 +362,10 @@ async fn read(state: &AppState, wanted: Wanted) -> Result<Read, ReadError> {
     let mut conn = state.pool.acquire().await?;
     let allowed = &state.links(&mut conn).await?;
     let mut found: Option<Found> = None;
+    let stamp = match wanted {
+        Wanted::Pending(..) => bot_presence::stamp(&mut conn).await?,
+        _ => String::new(),
+    };
     let (shown, graph, responses) = match wanted {
         Wanted::Pending(follows, layer) => match pending(&mut conn, &follows, allowed, layer).await? {
             Some((graph, responses, findings)) => {
@@ -385,7 +394,7 @@ async fn read(state: &AppState, wanted: Wanted) -> Result<Read, ReadError> {
         _ => (Offsets::new(), Notes::new()),
     };
     let empty = shown == Shown::Empty && bot::never_started(&mut conn).await?;
-    Ok(Read { shown, empty, graph, cited, found, offsets, notes })
+    Ok(Read { shown, empty, graph, cited, found, offsets, notes, stamp })
 }
 
 /// La dernière version mise en ligne : ce que la page en dit, puis son contenu quand elle se montre.
@@ -422,7 +431,8 @@ fn drawn(
 
 pub(crate) async fn page(
     State(state): State<AppState>,
-    Signed { principal, .. }: Signed,
+    // Relue aussi par la page seule, quand une autre personne change le bot (`waqf-collegues.js`).
+    Reread(Signed { principal, .. }, _): Reread,
     uri: Uri,
     headers: HeaderMap,
 ) -> Response {
@@ -458,7 +468,7 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
-    let Read { shown, empty, graph, cited, found, offsets, notes } = read;
+    let Read { shown, empty, graph, cited, found, offsets, notes, stamp } = read;
     let recent = match layer {
         Layer::Figures => Some(Recent::read(state, principal, !live).await),
         _ => None,
@@ -521,6 +531,7 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
             news,
             steps,
             open,
+            stamp,
         })
     })
     .await

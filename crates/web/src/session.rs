@@ -105,6 +105,9 @@ pub(crate) struct Signed {
 /// `Activity` dit qui la demande : l'agent, ou la page seule.
 pub(crate) struct Reread(pub(crate) Signed, pub(crate) Activity);
 
+/// Comme `Signed`, pour un cadre, qui ne porte aucun en-tête : avec `alone=1` dans son adresse, la page seule l'a rechargé.
+pub(crate) struct Framed(pub(crate) Signed);
+
 /// Comme `Signed`, pour une route que seule la page appelle d'elle-même (présence, flux du temps réel).
 pub(crate) struct Background(pub(crate) Signed);
 
@@ -123,6 +126,17 @@ impl FromRequestParts<AppState> for Reread {
         let alone = parts.headers.contains_key(BACKGROUND_HEADER);
         let activity = if alone { Activity::Background } else { Activity::Agent };
         required(parts, state, activity).await.map(|signed| Self(signed, activity)).map_err(|refused| *refused)
+    }
+}
+
+impl FromRequestParts<AppState> for Framed {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
+        let query = parts.uri.query().unwrap_or_default().as_bytes();
+        let alone = url::form_urlencoded::parse(query).any(|(name, value)| name == "alone" && value == "1");
+        let activity = if alone { Activity::Background } else { Activity::Agent };
+        required(parts, state, activity).await.map(Self).map_err(|refused| *refused)
     }
 }
 
