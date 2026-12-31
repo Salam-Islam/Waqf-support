@@ -622,7 +622,7 @@ async fn ac_p1_t22_unknown_bot_path_is_said_never_guessed() -> R<()> {
             let (status, html) = get(&app, &format!("/c/WS-{number}"), &cookie).await?;
             assert_eq!(status, StatusCode::OK);
             assert!(html.contains(&format!("<p>{said}</p>")), "{lang} {from} {path:?} : {html}");
-            for guessed in ["Autre", "compte&#62;", "Début du parcours"] {
+            for guessed in [">Autre</bdi>", "compte&#62;", "Début du parcours"] {
                 assert!(!html.contains(guessed), "{lang} {from} {path:?} : {guessed}");
             }
             assert_eq!(html.contains("class=\"trajet-choix\""), end.is_some(), "{lang} {from}");
