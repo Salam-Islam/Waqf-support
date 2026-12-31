@@ -782,3 +782,23 @@ fn ac_p1_t28_reply_uses_the_colours_of_the_pages() -> R<()> {
     }
     Ok(())
 }
+
+/// P1-T28 : dans un email arabe, un message cité en français garde son sens (et l'inverse) ; une ligne sans lettre suit la
+/// précédente ; un message dans le sens de l'email ne change pas.
+#[test]
+fn ac_p1_t28_quote_keeps_its_own_direction() -> R<()> {
+    let (ltr, rtl) = ("<div dir=\"ltr\" style=\"text-align:left\">", "<div dir=\"rtl\" style=\"text-align:right\">");
+    let quoted = |locale: &str, text: &str| -> R<String> {
+        let html = html_of(&build(&fixture(locale, "Salam")?, |r| r.quoted = Some(text))?)?;
+        let quote = html.split("<blockquote").nth(1).and_then(|q| q.split_once('>')).ok_or("citation")?.1;
+        Ok(quote.split("</blockquote>").next().ok_or("fin")?.to_owned())
+    };
+    assert_eq!(
+        quoted("ar", "Bonjour,\n!\nl'écran <b>.")?,
+        format!("{ltr}Bonjour,<br>\n!<br>\nl&#39;écran &lt;b&gt;.</div>")
+    );
+    assert_eq!(quoted("fr", "السلام عليكم،\nBonjour.")?, format!("{rtl}السلام عليكم،</div>\nBonjour."));
+    assert_eq!(quoted("ar", "السلام عليكم،\n123.")?, "السلام عليكم،<br>\n123.");
+    assert_eq!(quoted("fr", "Bonjour,\n123.")?, "Bonjour,<br>\n123.");
+    Ok(())
+}

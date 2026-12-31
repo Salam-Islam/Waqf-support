@@ -225,8 +225,31 @@ fn escape(text: &str) -> String {
         .concat()
 }
 
-fn paragraphs(text: &str) -> String {
-    escape(text).replace('\n', "<br>\n")
+/// Sens d'une ligne : celui de sa première lettre (hébreu, syriaque, thâna, n'ko et arabe se lisent de droite à gauche).
+/// `None` : aucune lettre.
+fn line_rtl(line: &str) -> Option<bool> {
+    let first = line.chars().find(|c| c.is_alphabetic())?;
+    Some(matches!(first, '\u{590}'..='\u{8FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}'))
+}
+
+/// Le message cité, échappé. Les lignes écrites dans l'autre sens que l'email gardent le leur, sinon leur ponctuation
+/// passe du mauvais côté (P1-T28) ; le sens est écrit, car des messageries ignorent `dir="auto"`.
+fn quoted_html(text: &str, rtl: bool) -> String {
+    let mut runs: Vec<(bool, Vec<&str>)> = Vec::new();
+    for line in text.split('\n') {
+        let current = runs.last().map_or(rtl, |(run, _)| *run);
+        let own = line_rtl(line).unwrap_or(current);
+        match runs.last_mut() {
+            Some((run, lines)) if *run == own => lines.push(line),
+            _ => runs.push((own, vec![line])),
+        }
+    }
+    let run = |(own, lines): &(bool, Vec<&str>)| {
+        let lines = escape(&lines.join("\n")).replace('\n', "<br>\n");
+        let (dir, align) = if *own { ("rtl", "right") } else { ("ltr", "left") };
+        if *own == rtl { lines } else { format!("<div dir=\"{dir}\" style=\"text-align:{align}\">{lines}</div>") }
+    };
+    runs.iter().map(run).collect::<Vec<_>>().join("\n")
 }
 
 /// Police du message : celles du système, aucune n'est téléchargée.
@@ -287,7 +310,7 @@ fn html_of(t: &Texts, agent: &str, quote: Option<&str>, preview: &EmailPreview<'
         format!(
             "<p style=\"margin:20px 0 6px;font-size:13px;font-weight:bold;color:#4c5160\">{}</p>\n<blockquote style=\"margin:0;padding:14px 16px;background:#f5f2ea;border-radius:6px;font-size:14px;line-height:1.55;color:#4c5160\">{}</blockquote>\n",
             escape(t.quote_intro),
-            paragraphs(q)
+            quoted_html(q, t.rtl)
         )
     });
     format!(
