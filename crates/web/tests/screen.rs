@@ -178,7 +178,7 @@ async fn ac_p1_t8d_list_shows_only_exceptions() -> R<()> {
     assert_eq!(line.matches("class=\"mark").count(), 3, "priorité, expéditeur, indésirable : {line}");
     assert!(!line.contains("Suspect") && !line.contains("Expéditeur différent"), "anciennes marques retirées : {line}");
 
-    assert!(row(&open, "sujet-urgent")?.contains("Priorité urgente"));
+    assert!(row(&open, "sujet-urgent")?.contains("Urgente"));
     let (_, pending_view) = get(&app, "/inbox?view=pending", &cookie).await?;
     let line = row(&pending_view, "sujet-attente")?;
     assert!(!line.contains(">En attente<"), "l'onglet dit déjà le statut : {line}");

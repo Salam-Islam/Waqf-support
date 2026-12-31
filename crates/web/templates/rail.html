@@ -15,9 +15,19 @@
 {%- if !nav.tools.is_empty() %}
 <nav aria-label='{{ tr.msg("rail-pages") }}'>
 <ul class="rail-pages" role="list">
-{%- for (href, label, icon) in nav.tools %}
+{%- for (href, label, icon) in nav.front() %}
 <li><a class="rail-lien" href="{{ href }}"{% if *href == nav.here %} aria-current="true"{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ icon }}"/></svg>{{ tr.msg(label) }}</a></li>
 {%- endfor %}
+{%- if !nav.beyond().is_empty() %}
+{#- Pages de gestion, rangées sous « Plus » (P1-T26) ; au téléphone, `#rail-plus` les montre déjà. #}
+<li><details class="rail-autres" data-menu><summary class="rail-lien"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#more"/></svg>{{ tr.msg("rail-more") }}</summary>
+<ul role="list">
+{%- for (href, label, icon) in nav.beyond() %}
+<li><a class="rail-lien" href="{{ href }}"{% if *href == nav.here %} aria-current="true"{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ icon }}"/></svg>{{ tr.msg(label) }}</a></li>
+{%- endfor %}
+</ul>
+</details></li>
+{%- endif %}
 </ul>
 </nav>
 {%- endif %}

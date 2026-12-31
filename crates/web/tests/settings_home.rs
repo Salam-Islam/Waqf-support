@@ -189,7 +189,7 @@ async fn ac_p2_t36_home_follows_the_rights() -> R {
     // Une seule entrée marquée dans la navigation, ici comme sur une page de réglage.
     for page in [HOME, "/admin/tags", "/admin/settings", "/admin/routing", "/admin/audit"] {
         let (_, html) = get(&app, page, &admin, "fr").await?;
-        let rail = html.split_once(r#"class="rail""#).ok_or("bande")?.1.split("</details>").next().ok_or("fin")?;
+        let rail = html.split_once(r#"class="rail""#).ok_or("bande")?.1.split("profile-menu").next().ok_or("fin")?;
         assert_eq!(rail.matches("aria-current").count(), 1, "{page}");
         let marked =
             if page == HOME { r#"href="/admin" aria-current="page""# } else { r#"href="/admin" aria-current="true""# };

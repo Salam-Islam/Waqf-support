@@ -424,7 +424,7 @@ async fn ac_p1_t8d_no_fake_controls() -> R<()> {
         "{html}"
     );
     assert!(html.contains("placeholder=\"Votre réponse…\""), "{html}");
-    assert!(html.contains("<button class=\"btn\">Envoyer</button>"), "{html}");
+    assert!(html.contains("<button class=\"btn\" aria-keyshortcuts=\"Control+Enter Meta+Enter\" title=\"Envoyer (Ctrl Entrée)\">Envoyer</button>"), "{html}");
     Ok(())
 }
 
@@ -1013,7 +1013,14 @@ async fn ac_p1_t22_request_reads_as_one_flow() -> R<()> {
         assert_eq!(opened.ends_with(" hidden"), tab == "onglet-note", "{opened}");
     }
     assert_eq!(html.matches("class=\"btn\"").count(), 1, "un seul bouton plein : {html}");
-    assert_eq!(between(&html, "<button class=\"btn\">", "</button>")?, "Envoyer");
+    assert_eq!(
+        between(
+            &html,
+            "<button class=\"btn\" aria-keyshortcuts=\"Control+Enter Meta+Enter\" title=\"Envoyer (Ctrl Entrée)\">",
+            "</button>"
+        )?,
+        "Envoyer"
+    );
     // L'exception sur l'adresse : en mots, une fois, à côté du nom ; rien quand l'adresse est vérifiée.
     let header = between(&html, "<header class=\"conv-header\">", "</header>")?;
     assert!(header.contains("id=\"address-alert\">adresse non confirmée<"), "{header}");

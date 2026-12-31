@@ -579,6 +579,8 @@ Hors de cette tâche : la voix elle-même (transcription branchable, locale au d
 
 **[x] P1-T24 — Demandes d'un collègue absent, et suite d'une demande fermée** (ajoutée le 31 déc. 2026, issues 56 point 4 et 60 point 3) : l'absence d'un collègue se voit dans la liste, sur la demande et dans « Passer à » ; filtre « Un collègue absent » et ligne en tête de liste ; la suite d'une demande fermée revient à qui la suivait, au choix de l'organisation. Aucune demande ne change de main toute seule. Tests : AC-COLLAB-7, AC-INBOX-19.
 
+**[x] P1-T26 — L'écran des demandes : le nécessaire visible, le rare replié** (ajoutée le 31 déc. 2026, demande du propriétaire) : a) éléments communs (choix d'un menu en lien, repli `details.plus`, `select.calme`, alerte de prudence) ; b) Ctrl Entrée envoie, annulation gardée ; c) en-tête, liste, panneau, champ et filtres allégés ; d) pages rares sous « Plus ». Chaque choix vient d'une source citée dans la PR. Tests : AC-INBOX-22.
+
 ---
 
 ## P2 — Robustesse, exploitation, marche parallèle (≈ 20 sessions)

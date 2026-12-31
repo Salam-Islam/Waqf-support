@@ -898,8 +898,10 @@ pub(crate) async fn page(
         };
         can_triage && (chosen.is_some() || offered.iter().any(|item| item.kind == field.kind()))
     };
+    let manages = can_erase_person(&principal).is_ok() || (head.mergeable && can_merge_contacts(&principal).is_ok());
     let shortcuts = [
         (can, "r", "shortcut-reply"),
+        (can, "Ctrl Enter", "shortcut-send"),
         (notes, "n", "shortcut-note"),
         (triage.is_some(), "a", "shortcut-assign"),
         (resolvable, "e", "shortcut-resolve"),
@@ -929,6 +931,7 @@ pub(crate) async fn page(
         (can_choose(CatalogueField::Theme), "theme", "reports-topic", "focus", "#triage-theme", None),
         (can_tag, "tag", "palette-tag", "focus", "#triage-tag", Some("t")),
         (offers("spam"), "spam", "action-spam", "click", "#status-spam", None),
+        (manages, "person", "person-manage", "focus", "#gerer-personne", None),
         (true, "shortcuts", "shortcuts-open", "click", "#shortcuts-open", Some("?")),
         (true, "parole", "parole-label", "focus", "#parole-texte", None),
     ];

@@ -68,6 +68,15 @@
     const area = field();
     if (button && area && Object.hasOwn(actions, button.dataset.format)) actions[button.dataset.format](area);
   });
+  // Ctrl Entrée (Cmd Entrée sur Mac) dans le champ : même chemin qu'un clic sur « Envoyer » ou « Ajouter la note » (annulation,
+  // fichier en route, collègue qui écrit). Une touche tenue n'envoie qu'une fois (P1-T26).
+  document.addEventListener("keydown", (event) => {
+    const area = event.target;
+    if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.isComposing) return;
+    if (event.defaultPrevented || !(area instanceof HTMLTextAreaElement) || !area.matches("#reply-body, #note-body")) return;
+    event.preventDefault();
+    if (!event.repeat) area.form?.requestSubmit();
+  });
   // Ctrl B (Cmd B sur Mac) dans le champ : gras. La touche est lue aussi par sa position (clavier arabe).
   document.addEventListener("keydown", (event) => {
     const key = (event.key || "").toLowerCase();

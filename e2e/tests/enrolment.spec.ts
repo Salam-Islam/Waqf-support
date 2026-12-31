@@ -2038,6 +2038,38 @@ test("ac_p1_t20_draft_survives_a_panel_change", async ({ browser }, info) => {
   await context.close();
 });
 
+test("ac_p1_t26_ctrl_enter_sends_once_and_can_be_undone", async ({ browser }, info) => {
+  // Ctrl Entrée dans le champ : même envoi que le bouton, annulable. Entrée seule va à la ligne, une touche tenue n'envoie rien
+  // de plus, et le même geste range une note interne sans rien envoyer.
+  const number = replyableConversation("Envoi au clavier");
+  const count = (where: string) => sql(`SELECT count(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id
+                                        WHERE c.number = ${number} AND ${where}`);
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  const reply = tab.getByLabel("Répondre au contact");
+  await reply.fill("Bonjour,");
+  await reply.press("Enter");
+  await reply.pressSequentially("on regarde.");
+  await expect(reply).toHaveValue("Bonjour,\non regarde.");
+  await reply.evaluate((area) => area.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, repeat: true, bubbles: true, cancelable: true })));
+  expect(await count("m.kind = 'public_reply'")).toBe("0");
+  await reply.press("Control+Enter");
+  const cancel = tab.locator("form[data-hide-after-ms]").getByRole("button");
+  await expect(cancel).toBeVisible();
+  expect(await count("m.kind = 'public_reply'")).toBe("1");
+  await cancel.click();
+  await expect(reply).toHaveValue("Bonjour,\non regarde.");
+  await expect.poll(() => sql(`SELECT count(*) FROM outbox o JOIN messages m ON m.id = o.message_id
+                                JOIN conversations c ON c.id = m.conversation_id
+                                WHERE c.number = ${number} AND o.cancelled_at IS NOT NULL`)).toBe("1");
+  await tab.locator("#onglet-note").click();
+  await tab.locator("#note-body").fill("Vu avec le bureau.");
+  await tab.locator("#note-body").press("Meta+Enter");
+  await expect(tab.locator("#main").getByText("Vu avec le bureau.").first()).toBeVisible();
+  expect(await count("m.kind = 'public_reply'")).toBe("1");
+  await context.close();
+});
+
 test("ac_p1_t20_draft_cleared_after_send_and_back_after_cancel", async ({ browser }, info) => {
   // Après l'envoi, le champ est vide ; « Annuler l'envoi » remet le texte annulé dans le champ (il était perdu).
   const number = replyableConversation("Envoi puis annulation");
@@ -7027,6 +7059,9 @@ test("ac_p2_t6b_team_figures_e2e", async ({ browser }, info) => {
     const w = words[language];
     await tab.goto("/inbox?view=mine");
     await openRailMenu(tab);
+    // Page moins courante : sous « Plus » sur un grand écran, déjà dans le menu d'un téléphone (P1-T26).
+    const others = tab.locator(".rail-autres > summary");
+    if (await others.isVisible()) await others.click();
     await tab.locator(".rail-pages").getByRole("link", { name: w.nav }).click();
     await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
     await expect(tab.locator('.rail-lien[href="/reports"]')).toHaveAttribute("aria-current", "true");
@@ -7939,6 +7974,7 @@ test("ac_p2_t8b_export_screen_e2e", async ({ browser }, info) => {
     const w = words[language];
     if (width > 390) {
       await tab.goto(`/c/${number}`);
+      await tab.locator("#gerer-personne").click();
       await tab.getByRole("link", { name: w.link }).click();
     } else await tab.goto(`/c/${number}/export`);
     await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
@@ -8121,6 +8157,7 @@ test("ac_p2_t8b_erase_screen_e2e", async ({ browser }, info) => {
     const w = words[language];
     if (width > 390) {
       await tab.goto(`/c/${number}`);
+      await tab.locator("#gerer-personne").click();
       await tab.getByRole("link", { name: w.link }).click();
     } else await tab.goto(`/c/${number}/erase`);
     await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
