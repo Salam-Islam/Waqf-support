@@ -3,6 +3,8 @@
 
 #[path = "support/capture.rs"]
 mod capture;
+#[path = "support/sending.rs"]
+mod sending;
 
 use std::sync::Mutex;
 
@@ -672,5 +674,82 @@ async fn ac_p2_t12_one_pass_serves_every_digest_due() -> TestResult {
     let mut to: Vec<String> = fake.calls().iter().map(|mail| mail.to.as_str().to_owned()).collect();
     to.sort();
     assert_eq!(to, ["idriss@example.org", "zaynab@example.org"]);
+    Ok(())
+}
+
+/// P2-T19e : une annonce écrit la même ligne « envoi » qu'une réponse, boîte injoignable comprise.
+#[tokio::test]
+async fn ac_p2_t19_every_notice_attempt_writes_its_line() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool, true).await?;
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO outbox (kind, idempotency_key, payload) VALUES ('notify_agent', 'agent_login:1',
+           jsonb_build_object('template', 'agent_login', 'agent_id', $1::text, 'about', $1::text)) RETURNING id::text",
+    )
+    .bind(AGENT)
+    .fetch_one(&pool)
+    .await?;
+    let fake = Fake::new(vec![Err(SendFailure::Network), Err(SendFailure::Permanent { code: Some(550) })]);
+    let (capture, _guard) = capture::Capture::install();
+    for at in [T0, T0 + 3_600_000_000] {
+        run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(at), || false).await.1?;
+    }
+    let lines = capture.all();
+    // Une panne de la boîte ne compte pas de tentative : les deux essais portent le numéro 1.
+    let expected =
+        ["network", "smtp_permanent:550"].map(|code| sending::sending_line("WARN", "annonce", &id, 1, Some(code)));
+    assert_eq!(sending::sendings(&lines), expected);
+    let logged = format!("{lines:?}").to_lowercase();
+    assert!(!logged.contains("zaynab") && !logged.contains("example."), "{logged}");
+    Ok(())
+}
+
+/// Issue 74 : chaque type d'annonce a un travailleur qui la prend et l'envoie ; aucune ne reste en file.
+#[tokio::test]
+async fn ac_p2_t19_every_notice_kind_is_sent() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool, true).await?;
+    // Une demande pour laquelle chaque avis sert encore : assignée, note pas lue, réponse en échec.
+    sqlx::query(
+        "WITH contact AS (INSERT INTO contacts DEFAULT VALUES RETURNING id),
+              c AS (INSERT INTO conversations (number, contact_id, channel, status, status_since, assignee_id)
+                    SELECT 70, id, 'email', 'open', now(), $1::uuid FROM contact RETURNING id),
+              reply AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+                        SELECT id, 'public_reply', $1::uuid, 'x', 'failed' FROM c),
+              note AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+                       SELECT id, 'internal_note', $2::uuid, 'x', 'none' FROM c RETURNING id, conversation_id)
+         INSERT INTO note_mentions (message_id, agent_id, conversation_id) SELECT id, $1::uuid, conversation_id FROM note",
+    )
+    .bind(ADMIN)
+    .bind(AGENT)
+    .execute(&pool)
+    .await?;
+    let kinds = domain::notice::Notice::ALL.map(domain::notice::Notice::as_str);
+    // Le résumé à part : il réunirait en un seul email les avis de demande encore en file.
+    let (digest, alone): (Vec<&str>, Vec<&str>) = kinds.into_iter().partition(|kind| *kind == "conversation_digest");
+    let fake = Fake::new(Vec::new());
+    for (queued, expected) in [(alone, kinds.len() - 1), (digest, kinds.len())] {
+        sqlx::query(
+            "INSERT INTO outbox (kind, idempotency_key, payload)
+             SELECT 'notify_agent', t || ':1', jsonb_build_object('template', t, 'agent_id', $2::text, 'about', $2::text,
+                    'at_us', $3::bigint, 'conversation', 70, 'mentioned', jsonb_build_array(70))
+             FROM unnest($1::text[]) t",
+        )
+        .bind(queued)
+        .bind(ADMIN)
+        .bind(T0)
+        .execute(&pool)
+        .await?;
+        // Un passage envoie au plus `OUTBOX_BATCH_MAX` annonces.
+        for pass in 1..=3 {
+            let clock = Clock(T0 + pass * 1_000_000);
+            run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &clock, || false).await.1?;
+        }
+        let left: Vec<String> = sqlx::query_scalar("SELECT payload->>'template' FROM outbox WHERE sent_at IS NULL")
+            .fetch_all(&pool)
+            .await?;
+        assert!(left.is_empty(), "{left:?}");
+        assert_eq!(fake.calls().len(), expected);
+    }
     Ok(())
 }

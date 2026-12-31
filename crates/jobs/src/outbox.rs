@@ -26,6 +26,8 @@ use store::conversation::RepoError;
 use store::mailboxes::{MailboxConfig, MailboxError};
 use store::send::{self, Claimed, MailboxSmtp, SendContext, SentFile, Unsettled};
 
+use crate::send_log::{self, Kind};
+
 /// Port SMTP du TLS dès la connexion ; tout autre port exige STARTTLS.
 const IMPLICIT_TLS_PORT: u16 = 465;
 
@@ -101,8 +103,14 @@ where
 /// reprise au passage suivant et n'empêche ni les autres ni les envois : elle ne peut plus être réservée.
 async fn finish_lost(pool: &PgPool, now: Timestamp) -> Result<(), RepoError> {
     for lost in send::lost(pool, &CanRecordSend::for_send_worker(), now).await? {
-        if let Err(error) = send::finish_lost(pool, CanRecordSend::for_send_worker(), &lost, now).await {
-            tracing::warn!(%error, "envoi au résultat inconnu non classé, nouvel essai au passage suivant");
+        let (outbox_id, attempts) = (&lost.outbox_id, lost.attempts);
+        match send::finish_lost(pool, CanRecordSend::for_send_worker(), &lost, now).await {
+            // Cette tentative n'a pas pu écrire sa ligne « envoi » : son travailleur s'est arrêté avant.
+            Ok(true) => tracing::warn!(outbox_id, attempts, "envoi interrompu : résultat inconnu"),
+            Ok(false) => {}
+            Err(error) => {
+                tracing::warn!(%error, outbox_id, "envoi au résultat inconnu non classé, nouvel essai au passage suivant");
+            }
         }
     }
     Ok(())
@@ -168,7 +176,7 @@ where
         Err(FileError::Unavailable) => {
             // Stockage momentanément illisible : rien ne part, nouvel essai au barème d'une panne de réseau.
             let retry = SendFailure::Network.retry_after(claimed.attempts);
-            tracing::warn!(attempts = claimed.attempts, "fichier joint illisible : réponse non envoyée");
+            tracing::warn!(outbox_id = %claimed.outbox_id, attempts = claimed.attempts, "fichier joint illisible : réponse non envoyée");
             record_failure(pool, &claimed, "attachment_unavailable", retry, now).await?;
             return Ok(if retry.is_some() { Outcome::Retry } else { Outcome::Failed });
         }
@@ -182,45 +190,42 @@ where
     // Jamais d'envoi sans trace : l'adresse réelle et l'empreinte du brut sont inscrites avant de présenter le message.
     let digest = store::blobs::sha256(&mail.raw);
     let traced = send::record_handover(pool, &cap, &claimed, mail.to.as_str(), &digest, mail.raw.len(), now).await;
-    let failure = match traced
+    let opened = traced
         .map_err(|error| {
             // Rien n'est parti, on le sait : la ligne est reprise plus tard comme après une panne de réseau, au lieu de
             // finir « au résultat inconnu » à l'expiration du bail.
-            tracing::error!(%error, "trace de remise non écrite : réponse non envoyée, nouvel essai plus tard");
+            tracing::error!(%error, outbox_id = %claimed.outbox_id, "trace de remise non écrite : réponse non envoyée, nouvel essai plus tard");
             SendFailure::Network
         })
-        .and_then(|()| open(&context.mailbox))
-    {
-        Ok(sender) => match sender.send(&mail).await {
-            Ok(()) => {
-                let now = clock.now();
-                // L'email est parti : une base gênée un instant ne doit pas laisser cet envoi « au résultat inconnu ».
-                let mut attempt = 1;
-                let mut cap = cap;
-                let recorded = loop {
-                    match send::finish_sent(pool, cap, &claimed, now).await {
-                        Err(error) if error.is_transient() && attempt < limits::SEND_RECORD_ATTEMPTS => {
-                            tracing::warn!(%error, attempt, "« envoyé » non écrit, nouvel essai");
-                            attempt += 1;
-                            cap = CanRecordSend::for_send_worker();
-                        }
-                        result => break result?,
+        .and_then(|()| open(&context.mailbox));
+    let failure = match send_log::deliver(Kind::Reply, &claimed.outbox_id, claimed.attempts, opened, &mail).await {
+        Ok(()) => {
+            let now = clock.now();
+            // L'email est parti : une base gênée un instant ne doit pas laisser cet envoi « au résultat inconnu ».
+            let mut attempt = 1;
+            let mut cap = cap;
+            let recorded = loop {
+                match send::finish_sent(pool, cap, &claimed, now).await {
+                    Err(error) if error.is_transient() && attempt < limits::SEND_RECORD_ATTEMPTS => {
+                        tracing::warn!(%error, attempt, "« envoyé » non écrit, nouvel essai");
+                        attempt += 1;
+                        cap = CanRecordSend::for_send_worker();
                     }
-                };
-                if recorded {
-                    // Après « envoyé » (qui passe la demande « en attente ») : un « résolue » de la macro n'est pas
-                    // écrasé. Les actions s'exécutent une fois, au nom de l'auteur ; leur échec ne change rien à l'envoi.
-                    if let Err(error) = crate::macro_actions::apply(pool, &claimed.message_id, now).await {
-                        tracing::warn!(%error, "actions de macro non exécutées");
-                    }
-                    return Ok(Outcome::Sent);
+                    result => break result?,
                 }
-                // Le bail avait expiré et un autre travailleur a classé la ligne : le message reste en échec.
-                tracing::warn!("réponse envoyée après la fin de sa ligne : résultat inconnu");
-                return Ok(Outcome::Failed);
+            };
+            if recorded {
+                // Après « envoyé » (qui passe la demande « en attente ») : un « résolue » de la macro n'est pas
+                // écrasé. Les actions s'exécutent une fois, au nom de l'auteur ; leur échec ne change rien à l'envoi.
+                if let Err(error) = crate::macro_actions::apply(pool, &claimed.message_id, now).await {
+                    tracing::warn!(%error, "actions de macro non exécutées");
+                }
+                return Ok(Outcome::Sent);
             }
-            Err(failure) => failure,
-        },
+            // Le bail avait expiré et un autre travailleur a classé la ligne : le message reste en échec.
+            tracing::warn!(outbox_id = %claimed.outbox_id, "réponse envoyée après la fin de sa ligne : résultat inconnu");
+            return Ok(Outcome::Failed);
+        }
         Err(failure) => failure,
     };
     let now = clock.now();
@@ -236,7 +241,6 @@ where
     }
     let due = Timestamp::from_unix_micros(claimed.due_us).map_err(|_| RepoError::Corrupt)?;
     let retry = failure.reply_retry_after(claimed.attempts, now.duration_since(due).unwrap_or_default());
-    tracing::warn!(code = %failure.error_code(), attempts = claimed.attempts, "envoi d'une réponse échoué");
     record_failure(pool, &claimed, &failure.error_code(), retry, now).await?;
     if matches!(failure, SendFailure::Auth { .. }) {
         password_refused(pool, &context.mailbox.address, failure, now).await?;
@@ -351,7 +355,7 @@ pub(crate) async fn cite_as_sent<B: BlobStore + Clone + Send + 'static>(blobs: O
 
 /// Fin définitive sans envoi.
 async fn end(pool: &PgPool, claimed: &Claimed, code: &str, now: Timestamp) -> Result<Outcome, OutboxError> {
-    tracing::warn!(code, "réponse abandonnée avant l'envoi");
+    tracing::warn!(code, outbox_id = claimed.outbox_id, "réponse abandonnée avant l'envoi");
     record_failure(pool, claimed, code, None, now).await?;
     Ok(Outcome::Failed)
 }

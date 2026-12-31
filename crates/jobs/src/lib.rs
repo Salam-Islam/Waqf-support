@@ -25,6 +25,7 @@ pub mod reception;
 pub mod reconcile;
 pub mod render;
 pub mod retention;
+mod send_log;
 pub mod sent_copy;
 pub mod supervise;
 pub mod timers;
