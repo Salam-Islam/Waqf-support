@@ -1,0 +1,38 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("mailbox-confirm-title") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="{{ back }}">{{ tr.msg("settings-back") }}</a></p>
+<h1>{{ tr.msg("mailbox-confirm-title") }}</h1>
+<p>{{ tr.msg("links-confirm-intro") }}</p>
+</div>
+</header>
+<h2><bdi dir="ltr">{{ address }}</bdi></h2>
+<ul id="changements">
+{%- for c in changes %}
+<li>{{ c.label }} : {% if let Some(before) = c.before %}<bdi>{{ before }}</bdi> → {% endif %}<strong><bdi>{{ c.after }}</bdi></strong></li>
+{%- endfor %}
+</ul>
+{%- if starts && missing.is_none() %}
+<p id="mise-en-service">{{ tr.msg("mailbox-starts") }}</p>
+{%- endif %}
+{% include "mailbox_secret.html" %}
+{%- if binds && missing.is_none() %}
+<p class="hint" id="lien-serveur">{{ tr.msg("mailbox-binds") }}</p>
+{%- endif %}
+{%- if let Some(key) = missing %}
+<p id="manque" class="form-error">{{ tr.msg(key) }}</p>
+{%- else if let Some(lock) = lock %}
+{% include "bot_locked.html" %}
+{%- else %}
+{% include "reauth_form.html" %}
+<form id="settings-mailbox" data-after-reauth hidden data-error='{{ tr.msg("mailbox-error") }}' data-conflict='{{ tr.msg("settings-conflict") }}' data-locked='{{ tr.msg("bot-gesture-locked") }}'>
+{%- for (name, value) in hidden %}
+<input type="hidden" name="{{ name }}" value="{{ value }}">
+{%- endfor %}
+<button>{{ tr.msg("settings-save") }}</button>
+</form>
+<p id="enrol-status" aria-live="polite"></p>
+{%- endif %}
+{% endblock %}

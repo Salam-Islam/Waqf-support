@@ -334,3 +334,58 @@ async fn ac_p2_t29_list_filters_by_product_and_theme() -> TestResult {
     assert_eq!(numbers(&pool, mine).await?, all.get(..1).ok_or("vide")?);
     Ok(())
 }
+
+/// P1-T24 : les demandes d'un collègue absent sont marquées, filtrées et
+/// comptées ; jamais les miennes, même en absence, ni celles d'un présent. Une demande finie n'est plus à reprendre : pas de marque.
+#[tokio::test]
+async fn ac_p1_t24_requests_of_an_absent_colleague_marked_filtered_counted() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let away = "0190a8f0-0000-7000-8000-00000000000c";
+    for (id, available) in [(ME, false), (OTHER, true), (away, false)] {
+        sqlx::query(
+            "INSERT INTO agents (id, email, display_name, role, available)
+             VALUES ($1::uuid, $1 || '@example.org', 'Agent', 'agent', $2)",
+        )
+        .bind(id)
+        .bind(available)
+        .execute(&pool)
+        .await?;
+    }
+    let mine = conv(&pool, Some(ME), 1).await?;
+    let hers = conv(&pool, Some(OTHER), 2).await?;
+    let nobody = conv(&pool, None, 3).await?;
+    let kept = [conv(&pool, Some(away), 4).await?, conv(&pool, Some(away), 5).await?];
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let me = AgentId::parse(ME)?;
+    let filter = ListFilter { assignee: Some(AssigneeFilter::Away), ..ListFilter::default() };
+    let mut found = Vec::new();
+    for filter in [ListFilter::default(), filter.clone()] {
+        let page = inbox::list(&mut conn, InboxView::Open, me, None, filter, sla()?).await?;
+        let mut rows: Vec<_> = page.rows.iter().map(|row| (row.number, row.absent)).collect();
+        rows.sort_unstable_by_key(|(number, _)| *number);
+        found.push(rows);
+    }
+    let marked = kept.map(|number| (number, true)).into_iter();
+    let present = [mine, hers, nobody].map(|number| (number, false));
+    assert_eq!(found, [present.into_iter().chain(marked.clone()).collect::<Vec<_>>(), marked.collect()]);
+    assert_eq!(inbox::counts(&mut conn, me, sla()?).await?.absent, 2);
+    sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+    // Résolue : le filtre la retrouve dans sa vue, sans marque, et le compteur ne la compte plus.
+    let done = "UPDATE conversations SET status = 'resolved', status_by_kind = 'system' WHERE number = $1";
+    sqlx::query(done).bind(kept[0]).execute(&pool).await?;
+    let page = inbox::list(&mut conn, InboxView::Resolved, me, None, filter, sla()?).await?;
+    assert_eq!(page.rows.iter().map(|r| (r.number, r.absent)).collect::<Vec<_>>(), [(kept[0], false)]);
+    assert_eq!(inbox::counts(&mut conn, me, sla()?).await?.absent, 1);
+    let head = async |number: i64| -> TestResult<bool> {
+        let number = domain::ConversationNumber::new(u64::try_from(number)?)?;
+        let page = inbox::conversation(&mut *pool.acquire().await?, number, None).await?;
+        Ok(page.ok_or("demande")?.head.assignee_absent)
+    };
+    assert_eq!((head(kept[0]).await?, head(kept[1]).await?), (false, true));
+    assert_eq!((head(hers).await?, head(nobody).await?), (false, false));
+    let there = store::agents::assignable(&mut conn).await?;
+    let there: Vec<_> = there.iter().map(|a| (a.id.as_str(), a.available)).collect();
+    assert_eq!(there, [(ME, false), (OTHER, true), (away, false)]);
+    Ok(())
+}

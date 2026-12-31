@@ -14,6 +14,7 @@ mod admin_export;
 mod admin_gaps;
 mod admin_home;
 mod admin_links;
+mod admin_mailboxes;
 mod admin_organisation;
 mod admin_profiles;
 mod admin_public;
@@ -116,6 +117,7 @@ mod installable;
 pub mod invitation;
 pub mod login;
 mod login_recovery;
+mod logo;
 mod merge_person;
 mod message_action;
 mod missing_page;
@@ -264,6 +266,8 @@ struct AppState {
     /// Le modèle d'IA configuré (P6-T5b2) ; l'allumer reste un réglage.
     ai: Option<LeftOut>,
     version: Version,
+    /// Dossier des secrets du serveur, pour dire si le mot de passe d'une boîte y est (P2-T38c).
+    mail_secrets: Option<Arc<std::path::Path>>,
 }
 
 impl AppState {
@@ -325,6 +329,8 @@ pub struct Options {
     pub ai: Option<LeftOut>,
     /// Version en service (P2-T51).
     pub version: Version,
+    /// Dossier des secrets du serveur (P2-T38c) ; sans lui, aucune boîte n'entre en service depuis l'écran.
+    pub mail_secrets: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -519,6 +525,7 @@ fn build(
         bot_second: options.bot_second,
         ai: options.ai,
         version: options.version,
+        mail_secrets: options.mail_secrets.map(Arc::from),
         copies: options.copies,
         kb_previews: Arc::new(tokio::sync::Semaphore::new(limits::ARTICLE_PREVIEWS_MAX)),
         bot_previews: Arc::new(tokio::sync::Semaphore::new(limits::BOT_PREVIEWS_MAX)),
@@ -952,6 +959,11 @@ fn build(
             post(admin_organisation::save_accent_colour).layer(DefaultBodyLimit::max(limits::TOOL_NAME_FORM_MAX_BYTES)),
         )
         .route(
+            "/admin/organisation/logo",
+            post(logo::save).layer(DefaultBodyLimit::max(limits::TOOL_NAME_FORM_MAX_BYTES)),
+        )
+        .route("/admin/organisation/logo/{id}", get(logo::candidate))
+        .route(
             "/admin/organisation/languages",
             post(admin_organisation::save_spoken).layer(DefaultBodyLimit::max(limits::TOOL_NAME_FORM_MAX_BYTES)),
         )
@@ -983,6 +995,14 @@ fn build(
             get(admin_role_rights::confirm)
                 .post(admin_role_rights::save)
                 .layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
+        )
+        .route("/admin/mailboxes", get(admin_mailboxes::page))
+        .route("/admin/mailboxes/edit", get(admin_mailboxes::edit))
+        .route(
+            "/admin/mailboxes/confirm",
+            get(admin_mailboxes::confirm)
+                .post(admin_mailboxes::save)
+                .layer(DefaultBodyLimit::max(limits::MAILBOX_FORM_MAX_BYTES)),
         )
         .route("/admin/sessions", get(admin_sessions::page))
         .route(
@@ -1022,6 +1042,7 @@ fn build(
         .route("/admin/sending", get(admin_sending::page).post(admin_sending::save))
         .route("/admin/settings/signature", post(admin_settings::save_signature))
         .route("/admin/settings/routing", post(admin_settings::save_routing))
+        .route("/admin/settings/follow-ups", post(admin_settings::save_follow_ups))
         .route("/admin/settings/reminders", post(admin_settings::save_reminders))
         .route("/admin/settings/pauses", post(admin_settings::save_pauses))
         .route("/admin/settings/bot-review", post(admin_settings::save_bot_review))
@@ -1076,6 +1097,7 @@ fn build(
         .route("/sw.js", get(installable::service_worker))
         // Centre d'aide public (P4-T2a). Une adresse écrite en toutes lettres ci-dessus passe toujours avant `{lang}`.
         .route("/media/{id}", get(help_media::image))
+        .route("/logo/{version}", get(logo::public))
         .route("/robots.txt", get(help_sitemap::robots))
         .route("/sitemap.xml", get(help_sitemap::sitemap))
         .route("/{lang}", get(help_shelf::home).layer(moved.clone()))
@@ -1093,7 +1115,7 @@ fn build(
         .route("/tasksz", get(tasksz))
         .fallback(help_moved::unknown)
         // Corps borné à `HTTP_BODY_MAX_BYTES` pour tout ce qui est au-dessus ; seuls l'envoi d'un fichier joint à une
-        // réponse (P1-T7d1), d'une image d'article (P4-T1f3b) et d'un bot (P5-T3f), déclarés juste après, ont leur propre borne.
+        // réponse (P1-T7d1), d'une image d'article (P4-T1f3b), du logo (P2-T35b) et d'un bot (P5-T3f), déclarés juste après, ont leur propre borne.
         .layer(RequestBodyLimitLayer::new(limits::HTTP_BODY_MAX_BYTES))
         .route(
             "/c/{number}/files/new",
@@ -1102,6 +1124,10 @@ fn build(
         .route(
             "/kb/images",
             post(help_images::upload).layer(RequestBodyLimitLayer::new(limits::ARTICLE_IMAGE_MAX_BYTES)),
+        )
+        .route(
+            "/admin/organisation/logo/new",
+            post(logo::upload).layer(RequestBodyLimitLayer::new(limits::LOGO_FILE_MAX_BYTES)),
         )
         .route(
             "/bot/import",

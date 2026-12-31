@@ -324,6 +324,7 @@ fn ac_p4_t1e_image_limits_match_brief() {
     assert_eq!(limits::ARTICLE_IMAGE_TEXT_MAX_CHARS, 300);
     assert_eq!(limits::ARTICLE_IMAGES_STORED_MAX_BYTES, 2_147_483_648);
     assert_eq!(limits::ARTICLE_IMAGE_UNUSED_AFTER, std::time::Duration::from_hours(720));
+    assert_eq!((limits::LOGO_FILE_MAX_BYTES, limits::LOGO_MAX_BYTES), (2 * MIB, MIB / 2));
     assert_eq!((limits::ARTICLE_IMAGE_PURGE_BATCH_MAX, limits::ARTICLE_DROPPED_MAX), (100, 50));
 }
 
@@ -625,6 +626,7 @@ fn ac_p1_t7_pdf_page_time_limit() {
 fn ac_p2_t38_mailbox_setup_limits() {
     assert_eq!((limits::MAX_MAILBOXES, limits::MAILBOX_LIST_MAX), (50, 200));
     assert_eq!(limits::MAILBOX_RELOAD_INTERVAL.as_secs(), 30);
+    assert_eq!((limits::MAILBOX_FORM_FIELDS_MAX, limits::MAILBOX_FORM_MAX_BYTES), (20, 8_192));
 }
 
 /// Relais vers les services d'IA (P6-T11c, ADR 0031) : un passage dure plus longtemps que l'appel le plus long.

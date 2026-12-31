@@ -214,7 +214,7 @@ async fn ac_p2_t42_step_done_by_the_normal_page() -> R {
         ("name", "/admin/organisation#nom-outil"),
         ("profile", "/admin/profiles"),
         ("languages", "/admin/organisation#langues"),
-        ("mailbox", "/admin/sending"),
+        ("mailbox", "/admin/mailboxes"),
         ("form", "/admin/public#formulaire"),
     ] {
         let part = step(&html, name)?;
@@ -248,9 +248,10 @@ async fn ac_p2_t42_step_done_by_the_normal_page() -> R {
     sqlx::query("UPDATE service_settings SET setup_profile = true").execute(&pool).await?;
     let html = get(&app, PAGE, &owner).await?.1;
     assert_eq!((current(&html), left(&html)), (Some("mailbox"), Some("2")));
-    assert!(!html.contains(r#"class="button""#), "sans boîte, cette page ne suffit pas : {html}");
+    assert!(step(&html, "mailbox")?.contains(r#"<a class="button" href="/admin/mailboxes""#), "{html}");
     mailbox(&pool, true).await?;
-    assert!(step(&get(&app, PAGE, &owner).await?.1, "mailbox")?.contains(r#"<a class="button""#));
+    let html = get(&app, PAGE, &owner).await?.1;
+    assert!(step(&html, "mailbox")?.contains(r#"<a class="button" href="/admin/sending""#), "{html}");
     Ok(())
 }
 

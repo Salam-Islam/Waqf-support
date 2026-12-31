@@ -351,7 +351,11 @@ pub(crate) async fn page(
             .filter(|t| can_bulk && t.state == TagState::Active)
             .map(|t| (t.id.as_uuid().to_string(), tag_label(t, tr.lang())))
             .collect();
-        let bulk_people = people.iter().map(|a| (a.id.clone(), neutralize_bidi(&a.display_name))).collect();
+        let bulk_people = people.iter().map(|a| {
+            let name = neutralize_bidi(&a.display_name);
+            (a.id.clone(), if a.available { name } else { format!("{name} ({})", tr.msg("absent-away")) })
+        });
+        let bulk_people = bulk_people.collect();
         let bulk_bulletins = choices(&tr, &bulletins, now);
         let to_answer = bulletins.iter().filter(|b| to_answer.contains(&b.id));
         let to_answer = to_answer.map(|b| (b.id.as_uuid().to_string(), bulletin_title(&tr, b))).collect();

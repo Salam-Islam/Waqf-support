@@ -7277,6 +7277,70 @@ test("ac_p2_t37_allowed_sites_e2e", async ({ browser }, info) => {
   expect(problems.filter((text) => !/422 \(Unprocessable/.test(text))).toEqual([]);
 });
 
+test("ac_p2_t38_mailboxes_e2e", async ({ browser }, info) => {
+  // P2-T38c (AC-ADMIN-5-2) : une boîte s'ajoute depuis les réglages, une faute est nommée sans perdre la saisie, la confirmation
+  // dit ce qui manque au serveur, la clé enregistre hors service. Français et arabe, clair et sombre, large et téléphone, axe.
+  sql("UPDATE agents SET role = 'owner' WHERE email = 'admin@example.org'");
+  const words = {
+    fr: { title: "Boîtes mail", add: "Ajouter une boîte", confirm: "Confirmer la boîte" },
+    ar: { title: "صناديق البريد", add: "إضافة صندوق بريد", confirm: "تأكيد صندوق البريد" },
+  } as const;
+  for (const [language, colorScheme, width] of [
+    ["fr", "light", 1280], ["ar", "dark", 1280], ["fr", "dark", 390], ["ar", "light", 390],
+  ] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    const w = words[language];
+    const name = `p2-t38c-${language}-${colorScheme}-${width}`;
+    const sound = async (screen: string) => {
+      await expect(tab.locator("html")).toHaveAttribute("dir", language === "ar" ? "rtl" : "ltr");
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} ${screen} : rien ne déborde`).toBe(true);
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${name} ${screen} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await tab.screenshot({ path: info.outputPath(`${name}-${screen}.png`), fullPage: true });
+    };
+    await tab.goto("/admin");
+    await tab.locator('main a[href="/admin/mailboxes"]').first().click();
+    await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
+    await sound("liste");
+    await tab.getByRole("link", { name: w.add }).click();
+    const field = (id: string) => tab.locator(`input[name="${id}"]`);
+    await field("address").fill("nouvelle@example.org");
+    await field("imap_host").fill("192.0.2.1");
+    await field("smtp_host").fill("smtp.example.org");
+    await field("secret").fill("mailbox-nouvelle");
+    await tab.locator("main summary").click();
+    await sound("ajouter");
+    await field("secret").press("Enter");
+    await expect(tab.locator("#reglage-erreur")).toBeVisible();
+    await expect(field("imap_host")).toHaveAttribute("aria-invalid", "true");
+    await expect(field("secret")).toHaveValue("mailbox-nouvelle");
+    await sound("refus");
+    await field("imap_host").fill("imap.example.org");
+    await field("enabled").check();
+    await field("secret").press("Enter");
+    await expect(tab.getByRole("heading", { level: 1, name: w.confirm })).toBeVisible();
+    await expect(tab.locator("#manque")).toBeVisible();
+    await expect(tab.locator("#settings-mailbox")).toHaveCount(0);
+    await sound("manque");
+    await context.close();
+  }
+  expect(sql("SELECT count(*) FROM mailboxes WHERE address = 'nouvelle@example.org'")).toBe("0");
+
+  sql("UPDATE agent_passkeys SET passkey_json = jsonb_set(passkey_json, '{cred,counter}', '0')");
+  problems.length = 0;
+  await page.goto("/admin/mailboxes/confirm?version=0&address=nouvelle@example.org&imap_host=imap.example.org&smtp_host=smtp.example.org&smtp_port=465&secret=mailbox-nouvelle");
+  const save = page.locator("#settings-mailbox button");
+  await page.locator("#reauth button").click();
+  await expect(save).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: "Enregistré." })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: "nouvelle@example.org" })).toBeVisible();
+  await expect(page.getByText("mailbox-secret.sh mailbox-nouvelle")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("p2-t38c-enregistree.png"), fullPage: true });
+  expect(sql("SELECT enabled, setup_version FROM mailboxes WHERE address = 'nouvelle@example.org'")).toBe("f|1");
+  sql("DELETE FROM mailboxes WHERE address = 'nouvelle@example.org'");
+  expect(problems.filter((text) => !/422 \(Unprocessable/.test(text))).toEqual([]);
+});
 
 test("ac_p2_t36_one_settings_page_e2e", async ({ browser }, info) => {
   // P2-T36a (F-ADMIN-4) : la page unique « Réglages », trouvée et parcourue au clavier. La recherche filtre pendant la frappe, sans
@@ -7452,6 +7516,78 @@ test("ac_p2_t35_accent_page_e2e", async ({ browser }, info) => {
     await context.close();
   }
 });
+
+// Un essai par langue : ensemble, ils dépasseraient la limite de temps sur une machine lente.
+for (const [language, colorScheme, width] of [["fr", "light", 1280], ["ar", "dark", 390]] as const) {
+  test(`ac_p2_t35_logo_page_e2e (${language})`, async ({ browser }, info) => {
+    // P2-T35b (F-ADMIN-3) : un logo choisi dans un fichier, suivi jusqu'à sa copie, montré, puis pris ; un visiteur le voit à la
+    // connexion ; retiré, il n'y est plus. Aucun service de copie ici : la base joue son rôle.
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    const words = {
+    fr: { wait: "préparation", use: "Utiliser ce logo", remove: "Retirer le logo", heavy: "trop lourde", format: "n'est pas une image" },
+    ar: { wait: "تجهيزها", use: "استخدام هذا الشعار", remove: "إزالة الشعار", heavy: "كبيرة جدًا", format: "ليس صورة" },
+    } as const;
+    const settle = (what: string) => sql(`UPDATE article_images SET source = NULL, settled_at = now(), ${what} WHERE state = 'pending'`);
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    const w = words[language];
+    const problems: string[] = [];
+    // Un refus (415, 422) s'écrit de lui-même dans la console.
+    tab.on("console", (msg) => { if (["error", "warning"].includes(msg.type()) && !/ 4(15|22) /.test(msg.text())) problems.push(msg.text()); });
+    tab.on("pageerror", (err) => problems.push(err.message));
+    await tab.goto("/admin/organisation");
+    const [file, told, use] = [tab.locator("#logo-fichier"), tab.locator("#logo-etat"), tab.getByRole("button", { name: w.use })];
+    const pick = (buffer: Buffer) => file.setInputFiles({ name: "nom-du-fichier.png", mimeType: "image/png", buffer });
+    await pick(Buffer.from("<svg/>"));
+    await expect(told).toContainText(w.format);
+    await pick(Buffer.alloc(2 * 1024 * 1024 + 1));
+    await expect(told).toContainText(w.heavy);
+    await pick(png);
+    await expect(told).toContainText(w.wait);
+    await expect.poll(() => sql("SELECT count(*) FROM article_images WHERE state = 'pending'")).toBe("1");
+    settle("state = 'refused', refusal = 'too_heavy'");
+    await expect(told).toContainText(w.heavy);
+    await expect(use).toHaveCount(0);
+
+    // Une saisie en cours dans un autre formulaire reste.
+    await tab.locator('input[name="host"]').fill("Hébergeur en cours");
+    const [sent] = await Promise.all([tab.waitForRequest("**/admin/organisation/logo/new"), pick(png)]);
+    expect(JSON.stringify(await sent.allHeaders()) + (sent.postData() ?? "")).not.toContain("nom-du-fichier");
+    await expect.poll(() => sql("SELECT count(*) FROM article_images WHERE state = 'pending'")).toBe("1");
+    // Un autre fichier choisi pendant la préparation : lui seul est montré, même si le premier est prêt avant.
+    const first = sql("SELECT id FROM article_images WHERE state = 'pending'");
+    await tab.waitForTimeout(300);
+    await pick(png);
+    await expect.poll(() => sql("SELECT count(*) FROM article_images WHERE state = 'pending'")).toBe("2");
+    const ready = `state = 'ready', png = decode('${png.toString("hex")}', 'hex'), width = 1, height = 1`;
+    sql(`UPDATE article_images SET source = NULL, settled_at = now(), ${ready} WHERE id = '${first}'`);
+    await tab.waitForTimeout(2_500);
+    await expect(use).toHaveCount(0);
+    settle(ready);
+    await expect(use).toBeFocused();
+    await expect(tab.locator('#logo input[name="logo"][value]')).not.toHaveValue(first);
+    const shown = () => tab.locator("#logo img").evaluateAll((all) => all.map((img) => (img as HTMLImageElement).naturalWidth));
+    await expect.poll(shown).toEqual([1, 1]);
+    const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations.map((v) => `${language} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+    expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "rien ne déborde").toBe(true);
+    await use.press("Enter");
+    await expect(tab.locator("#logo p.fait")).toBeVisible();
+    await expect(tab.locator('input[name="host"]')).toHaveValue("Hébergeur en cours");
+
+    const visitor = await browser.newContext({ baseURL: info.project.use.baseURL, colorScheme });
+    const login = await visitor.newPage();
+    await login.goto("/login");
+    await expect.poll(() => login.locator("img.logo").evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBe(1);
+    await tab.getByRole("button", { name: w.remove }).press("Enter");
+    await expect(tab.locator("#logo img")).toHaveCount(0);
+    await login.reload();
+    await expect(login.locator("img.logo")).toHaveCount(0);
+    await visitor.close();
+    expect(problems).toEqual([]);
+    sql("DELETE FROM article_images");
+    await context.close();
+  });
+}
 
 test("ac_p2_t35_tool_name_page_e2e", async ({ browser }, info) => {
   // P2-T35a (F-ADMIN-3) : le nom de l'outil changé au clavier, lu aussitôt dans le titre de l'onglet, puis par un visiteur ;

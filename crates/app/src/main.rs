@@ -2154,6 +2154,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         ai: config.ai.is_some().then_some(jobs::ai_drafts::left_out),
         antivirus: if antivirus.is_some() { web::Installed::Yes } else { web::Installed::No },
         version: running_version(&std::env::var("WAQF_VERSION").unwrap_or_default()),
+        mail_secrets: credentials_dir(),
     };
     let app = web::router_with_tasks(settings, pool, clock, Arc::new(health), shared, options)?;
     let listen = config.listen;

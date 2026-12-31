@@ -868,6 +868,10 @@ pub const RESPONSE_DIGITS_MAX: usize = 6;
 pub const RESPONSE_ALLOWED_LINKS_MAX: usize = 50;
 /// Formulaire des liens permis (P2-T37c) : autant que l'adresse de la page de confirmation peut en porter.
 pub const LINKS_FORM_MAX_BYTES: usize = 64 * KIB;
+/// Champs lus dans le formulaire d'une boîte mail (P2-T38c) : il en a quinze.
+pub const MAILBOX_FORM_FIELDS_MAX: usize = 20;
+/// Taille de ce formulaire : ses champs font au plus 255 caractères.
+pub const MAILBOX_FORM_MAX_BYTES: usize = 8 * KIB;
 /// Longueur d'une valeur insérée dans une réponse (prénom, numéro de demande), en caractères, après nettoyage.
 pub const RESPONSE_VALUE_MAX_CHARS: usize = 60;
 /// Bibliothèque de réponses : titre d'une réponse, en caractères au plus.
@@ -1437,6 +1441,10 @@ pub const ARTICLE_IMAGES_STORED_MAX_BYTES: i64 = 2 * 1024 * 1024 * 1024;
 /// Une image que rien ne cite est effacée ce temps après son envoi, par lots, à chaque passage de la purge.
 pub const ARTICLE_IMAGE_UNUSED_AFTER: Duration = Duration::from_hours(30 * 24);
 pub const ARTICLE_IMAGE_PURGE_BATCH_MAX: u16 = 100;
+/// Logo de l'organisation (P2-T35b) : le fichier envoyé, puis sa copie PNG, lue par chaque visiteur. Un dessin de 1 000 pixels de
+/// côté y tient ; une photo, non. La copie est recopiée dans le CHECK de la migration 0199.
+pub const LOGO_FILE_MAX_BYTES: usize = 2 * MIB;
+pub const LOGO_MAX_BYTES: usize = 512 * KIB;
 /// Liens et images écartés que le rendu signale à l'auteur, au plus.
 pub const ARTICLE_DROPPED_MAX: usize = 50;
 /// Historique d'un article (P4-T1g) : versions lues par page.

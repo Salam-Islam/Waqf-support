@@ -15,7 +15,7 @@ use domain::authz::{Principal, can_change_sensitive_settings, can_change_setting
 use domain::bot::review::ReviewEvery;
 use domain::limits;
 use domain::pause::Pauses;
-use domain::routing::Routing;
+use domain::routing::{FollowUps, Routing};
 use domain::service_settings::{ANONYMISE, BOT_REVIEW, Everyday, Field, Lasting, Reminders, SettingError};
 use domain::signature::{SignatureError, Signatures};
 use serde::Deserialize;
@@ -124,6 +124,7 @@ struct SettingsPage<'a> {
     csrf_token: String,
     notice: Option<Notice>,
     routing: Routing,
+    follow_ups: FollowUps,
     version: i64,
     /// Résolution automatique et annulation d'une réponse.
     everyday: Vec<Input>,
@@ -276,12 +277,13 @@ pub(crate) async fn show(
         let mut conn = state.pool.acquire().await?;
         let routing = store::routing::state(&mut conn).await?;
         let every = store::bot_reviews::every(&mut conn).await?;
-        Ok::<_, RepoError>((signatures(&mut conn).await?, routing, every))
+        let shared = (routing, store::routing::follow_ups(&mut conn).await?);
+        Ok::<_, RepoError>((signatures(&mut conn).await?, shared, every))
     };
-    let ((signed, signature_version), routing, every) = match read.await {
-        Ok(((signed, current), routing, every)) => {
+    let ((signed, signature_version), (routing, follow_ups), every) = match read.await {
+        Ok(((signed, current), shared, every)) => {
             let typed = draft.signatures.unwrap_or_else(|| (current, signed.texts().map(|t| t.unwrap_or("").into())));
-            ((typed.1, typed.0), routing, every)
+            ((typed.1, typed.0), shared, every)
         }
         Err(error) => return internal(&error),
     };
@@ -340,6 +342,7 @@ pub(crate) async fn show(
             csrf_token,
             notice,
             routing,
+            follow_ups,
             version,
             everyday,
             targets,
@@ -420,6 +423,26 @@ pub(crate) async fn save_routing(
     let Ok(cap) = can_change_settings(&principal) else { return StatusCode::NOT_FOUND.into_response() };
     let Some(to) = Routing::parse(&field(&form, "routing")) else { return StatusCode::BAD_REQUEST.into_response() };
     let saved = async { store::service_settings::save_routing(&mut *state.pool.acquire().await?, &cap, to).await };
+    let notice = match saved.await {
+        Ok(Saved::Changed) => Notice::Saved,
+        Ok(Saved::Unchanged) => Notice::Unchanged,
+        Err(error) => return internal(&error),
+    };
+    show(&state, &headers, &principal, StatusCode::OK, Some(notice), Draft::default()).await
+}
+
+/// Suite d'une demande fermée (P1-T24) : un bouton la rend à la même personne, ou la donne comme une demande nouvelle.
+pub(crate) async fn save_follow_ups(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    form: Bytes,
+) -> Response {
+    let Ok(cap) = can_change_settings(&principal) else { return StatusCode::NOT_FOUND.into_response() };
+    let Some(to) = FollowUps::parse(&field(&form, "follow_ups")) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let saved = async { store::service_settings::save_follow_ups(&mut *state.pool.acquire().await?, &cap, to).await };
     let notice = match saved.await {
         Ok(Saved::Changed) => Notice::Saved,
         Ok(Saved::Unchanged) => Notice::Unchanged,

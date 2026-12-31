@@ -74,7 +74,7 @@ Le dessin ne montre que les briques et leurs liens. C'est la même pile chez tou
 | Service | Réseaux | Secrets lus | Stockage | Limites |
 |---|---|---|---|---|
 | `caddy` | `edge` (Internet), `internal` | aucun | certificats (volume) | 256 Mio ; seule capacité : écouter sur 80 et 443 |
-| `app` | `internal`, `mail` (sortie filtrée) | `csrf_key`, `db_password`, `ip_hash_key`, `reply_key`, `mailbox-support` | dossier blobs de l'hôte (0700), socket de la base, dossier d'échange | 1 Gio ; utilisateur 65532 ; aucune capacité |
+| `app` | `internal`, `mail` (sortie filtrée) | `csrf_key`, `db_password`, `ip_hash_key`, `reply_key`, `mailbox-support`, dossier `mailboxes` (lecture) | dossier blobs de l'hôte (0700), socket de la base, dossier d'échange | 1 Gio ; utilisateur 65532 ; aucune capacité |
 | `postgres` | aucun | `superuser_password`, `migrator_password`, `db_password` | données (volume), socket Unix en mémoire (0770) | 1 Gio ; utilisateur 999 ; aucune capacité |
 | `render` | aucun | aucun | dossier d'échange en mémoire (0700, 96 Mio) | 1,5 Gio, 1 processeur ; aucune capacité |
 | `clamd` (option) | aucun | aucun | signatures en lecture seule (volume), socket en mémoire (0750) | 2 Gio (environ 1 utilisé), 1 processeur ; utilisateur 1000 ; aucune capacité |
@@ -296,7 +296,7 @@ le serveur, sans réponse automatique. Deux cas particuliers : un email pendant 
 (`canary_probes`) et ne crée aucune demande. La langue lue à l'analyse (`domain::language`, EMAIL §5bis) est gardée avec chaque
 message ; celle de la demande est fixée une fois, par le premier message concluant de son contact, par `decide`
 (`SetLanguageFromEmail`, événement `LanguageChanged` au nom du système) ; une langue déjà connue, ou corrigée par un agent, ne change plus.
-Une demande ouverte par un email d'une personne (ou par le formulaire) est ensuite donnée, dans la même transaction, à un agent présent, choisi par la première règle qui convient (P1-T13e), sinon au hasard
+Une demande ouverte par un email d'une personne (ou par le formulaire) est ensuite donnée, dans la même transaction, à un agent présent : pour la suite d'une demande fermée, qui la suivait (P1-T24, réglable) ; sinon choisi par la première règle qui convient (P1-T13e), sinon au hasard
 (`store::routing::give`, commande `Route`, événement `Assigned` au nom du système, P1-T13d) ; personne de présent ou répartition coupée : elle reste sans assigné.
 Juste avant, la première règle qui convient et dit une priorité la fixe, même répartition coupée (`store::routing::prioritize`, P2-T23), sauf si le bot l'a déjà dite.
 Un avis de non-remise qui cite exactement une de nos réponses entre dans sa demande ; s'il annonce un échec définitif, la même transaction
@@ -972,6 +972,7 @@ erDiagram
     boolean org_outside_eu
     timestamptz privacy_updated_at
     boolean routing_on
+    boolean follow_up_same_person
     bigint bot_version
     boolean bot_lockout_on
     int bot_lockout_hours
@@ -984,6 +985,8 @@ erDiagram
     organisation_line tool_name
     bigint accent_version
     text accent
+    bigint logo_version
+    bytea logo
     bigint help_version
     text help_center
     bigint form_version

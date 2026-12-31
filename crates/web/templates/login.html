@@ -2,6 +2,9 @@
 {% block title %}{{ tr.msg("login-title") }} · {% endblock %}
 {% block content %}
 <main id="main">
+{%- if let Some(logo) = tr.logo() %}
+<p><img class="logo" src="{{ logo }}" alt=""></p>
+{%- endif %}
 <h1>{{ tr.msg("login-title") }}</h1>
 <form id="login" method="post" data-next="{{ next }}" data-error='{{ tr.msg("login-error") }}' data-reminder='{{ tr.msg("login-reminder") }}'>
 <label>{{ tr.msg("login-email") }} <input name="email" type="email" required autocomplete="username"></label>

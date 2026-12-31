@@ -1026,3 +1026,69 @@ async fn ac_p2_t29_filter_by_product_and_theme() -> R<()> {
     assert_eq!(chips(&beside).len(), 1);
     Ok(())
 }
+
+/// P1-T24 : une demande d'un collègue absent se voit dans la liste, par un filtre et une ligne qui y mène, et sur sa page ;
+/// « Passer à » dit qui est en absence. Un lecteur, qui ne peut pas la reprendre, n'a pas la ligne ; seul, on n'a pas le choix du filtre.
+#[tokio::test]
+async fn ac_p1_t24_absent_colleague_is_shown_to_the_team() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let me = signed_in(&app, &pool, "moi@example.org", "agent").await?;
+    let numbers = seeded(&pool, &[("a-moi", "normal", Some("moi@example.org"), false)]).await?;
+    let mine = numbers.first().ok_or("demande")?.clone();
+    sqlx::query("UPDATE agents SET available = false").execute(&pool).await?;
+    let link = r#"id="requests-away""#;
+    let (_, alone) = get(&app, "/inbox?view=open", &me, "fr").await?;
+    assert!(!alone.contains(link) && !alone.contains("mark-away") && !alone.contains(r#"value="away" dir"#), "{alone}");
+    let bilal = colleague(&pool, "bilal@example.org", "Bilal <b>", "agent").await?;
+    colleague(&pool, "dina@example.org", "Dina", "agent").await?;
+    let mut others = Vec::new();
+    for name in ["bilal", "dina"] {
+        let n = conv(&pool, name).await?;
+        set(&pool, n, "normal", Some(&format!("{name}@example.org"))).await?;
+        others.push(ws(n));
+    }
+    let [his, hers] = others.as_slice() else { return Err("deux demandes".into()) };
+    let (_, calm) = get(&app, "/inbox?view=open", &me, "fr").await?;
+    assert!(
+        !calm.contains(link) && !calm.contains("mark-away") && calm.contains(r#"<option value="away" dir"#),
+        "{calm}"
+    );
+    sqlx::query("UPDATE agents SET available = false WHERE id = $1::uuid").bind(&bilal).execute(&pool).await?;
+    let (_, html) = get(&app, "/inbox?view=mine", &me, "fr").await?;
+    let line = html.split(link).nth(1).and_then(|p| p.split("</p>").next()).ok_or("ligne des absents")?;
+    assert!(line.contains("D&#39;un collègue absent") || line.contains("D'un collègue absent"), "{line}");
+    assert!(line.contains("view=open&amp;assignee=away") && line.contains(r#"<span class="count">1</span>"#), "{line}");
+    assert!(!line.contains("aria-current"), "{line}");
+    let (status, html) = get(&app, "/inbox?view=open&assignee=away", &me, "fr").await?;
+    assert_eq!((status, listed(&html)), (StatusCode::OK, vec![his.clone()]));
+    let line = html.split(link).nth(1).and_then(|p| p.split('>').next()).ok_or("ligne des absents")?;
+    assert!(line.contains(r#"aria-current="page""#), "{line}");
+    assert!(html.contains("<bdi>Bilal &#60;b&#62;</bdi> (En absence)</span>"), "{html}");
+    assert_eq!(chips(&html), vec![("Assignation Un collègue absent".to_owned(), "/inbox?view=open".to_owned())]);
+    // La page de la demande, et « Passer à » : le nom et l'absence.
+    let absent = r#"<bdi>Bilal &#60;b&#62;</bdi> <span class="absent">(En absence)</span>"#;
+    for (number, says) in [(his, true), (hers, true), (&mine, true)] {
+        let (_, page) = get(&app, &format!("/c/{number}?view=open"), &me, "fr").await?;
+        assert_eq!(page.contains(absent), says, "{number}");
+        assert!(!page.contains(r#"<bdi>Dina</bdi> <span class="absent">"#), "{number}");
+    }
+    let (_, page) = get(&app, &format!("/c/{his}?view=open"), &me, "fr").await?;
+    let head = page.split(r#"class="statut">"#).nth(1).and_then(|p| p.split("</p>").next()).ok_or("statut")?;
+    assert!(head.contains(absent), "{head}");
+    let (_, arabic) = get(&app, &format!("/c/{his}?view=open"), &me, "ar").await?;
+    assert!(arabic.contains("(في وضع الغياب)"), "{arabic}");
+    let (_, search) = get(&app, "/search?q=bilal", &me, "fr").await?;
+    assert!(
+        search.contains(&format!(r#"<option value="{bilal}">Bilal &#60;b&#62; (En absence)</option>"#)),
+        "{search}"
+    );
+    let (_, html) = get(&app, "/inbox?view=open", &me, "fr").await?;
+    // La même vue sans le filtre n'est pas la page du lien .
+    let line = html.split(link).nth(1).and_then(|p| p.split('>').next()).ok_or("ligne des absents")?;
+    assert!(!line.contains("aria-current"), "{line}");
+    let reader = signed_in(&app, &pool, "lectrice@example.org", "viewer").await?;
+    let (_, html) = get(&app, "/inbox?view=open", &reader, "fr").await?;
+    assert!(html.contains("(En absence)</span>") && !html.contains(link), "{html}");
+    Ok(())
+}

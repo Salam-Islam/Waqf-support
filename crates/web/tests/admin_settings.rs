@@ -578,6 +578,44 @@ async fn ac_p1_t13d_routing_switch_needs_right_and_audited() -> R<()> {
     Ok(())
 }
 
+/// P1-T24 : « Suite d'une demande fermée » : allumée d'office, changée avec le droit « réglages » seulement, au journal une fois.
+#[tokio::test]
+async fn ac_p1_t24_follow_up_choice_needs_right_and_audited() -> R<()> {
+    const PATH: &str = "/admin/settings/follow-ups";
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    for (seed, role) in [(1, "agent"), (2, "viewer")] {
+        let (_, who) = account(&pool, &format!("{role}@example.org"), role, Some(seed)).await?;
+        assert_eq!(post(&app, PATH, &who, "follow_ups=as_new", false).await?.0, StatusCode::NOT_FOUND, "{role}");
+    }
+    let (_, admin) = account(&pool, "a@example.org", "admin", Some(3)).await?;
+    for body in ["", "follow_ups=on", "x=as_new"] {
+        assert_eq!(post(&app, PATH, &admin, body, false).await?.0, StatusCode::BAD_REQUEST, "{body}");
+    }
+    let (_, html) = get(&app, PAGE, &admin).await?;
+    assert!(
+        html.contains(r#"name="follow_ups" value="as_new""#) && html.contains("Elle revient à la personne"),
+        "{html}"
+    );
+    let steps = [
+        ("as_new", "Réglages enregistrés.", r#"name="follow_ups" value="same_person""#),
+        ("as_new", "Elle est donnée comme une demande nouvelle.", r#"name="follow_ups" value="same_person""#),
+        ("same_person", "Réglages enregistrés.", r#"name="follow_ups" value="as_new""#),
+    ];
+    for (to, said, next) in steps {
+        let (status, html) = post(&app, PATH, &admin, &format!("follow_ups={to}"), false).await?;
+        assert!(status == StatusCode::OK && html.contains(said) && html.contains(next), "{to} : {html}");
+    }
+    let journal: Vec<String> = sqlx::query_scalar(
+        "SELECT concat_ws('|', actor_kind, details->>'setting', details->>'to') FROM audit.audit_log
+         WHERE action = 'settings.changed' ORDER BY seq",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(journal, ["agent|follow_ups|as_new", "agent|follow_ups|same_person"]);
+    Ok(())
+}
+
 const TEAMS: &str = "/admin/routing/teams";
 
 /// Équipes : nom, version, membres (par adresse), en service ou non.

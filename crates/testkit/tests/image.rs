@@ -200,6 +200,8 @@ fn staging_stack() -> Result<(DirGuard, Stack, u16), Box<dyn Error>> {
         std::fs::write(secrets.join(name), format!("{value}\n"))?;
     }
     lock_secrets(&secrets)?;
+    // Mots de passe des boîtes (P2-T38c) : créé ici, sinon Docker le crée en root et le test ne peut plus l'effacer.
+    std::fs::create_dir(secrets.join("mailboxes"))?;
     // L'image locale n'a pas de digest de registre : elle remplace celle de GHCR pour ce test seulement.
     let image = image();
     let services = APP_SERVICES_OVERRIDE.iter().map(|s| format!("  {s}:\n    image: {image}\n")).collect::<String>();

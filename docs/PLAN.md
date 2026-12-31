@@ -571,6 +571,8 @@ Hors de cette tâche : la voix elle-même (transcription branchable, locale au d
 **[x] P1-T23d** : l'original d'un email mis en page tient dans la largeur du téléphone (en arabe, il paraissait vide) ; dans la bulle, chaque colonne d'un reçu garde son titre et sa valeur ensemble. Tests : AC-INBOX-16.
 **[x] P1-T23e** : « ••• » ouvre l'original à la place de la bulle, entier dans la zone de lecture (il s'ouvrait dessous, hors de l'écran) ; une longue adresse dans une cellule ou une ligne de code n'élargit plus l'email, coupé à droite. Tests : AC-INBOX-13, AC-INBOX-16.
 
+**[x] P1-T24 — Demandes d'un collègue absent, et suite d'une demande fermée** (ajoutée le 31 déc. 2026, issues 56 point 4 et 60 point 3) : l'absence d'un collègue se voit dans la liste, sur la demande et dans « Passer à » ; filtre « Un collègue absent » et ligne en tête de liste ; la suite d'une demande fermée revient à qui la suivait, au choix de l'organisation. Aucune demande ne change de main toute seule. Tests : AC-COLLAB-7, AC-INBOX-19.
+
 ---
 
 ## P2 — Robustesse, exploitation, marche parallèle (≈ 20 sessions)
@@ -764,10 +766,10 @@ Choix du propriétaire (14 déc. 2026) : un email quotidien envoyé par l'outil,
 
 Demande du propriétaire : l'outil s'adapte à une personne seule comme à une équipe, et aux règles de chaque organisation, depuis des pages claires. Audit du même jour : les délais des demandes, la conservation, la signature, l'équipe, les étiquettes, le catalogue, la répartition et la fiche de l'association se règlent déjà à l'écran. L'accord à deux et le délai du bot sont les tâches P5-T17 et P5-T17b. Il reste :
 
-- **[~] P2-T35 — Nom et apparence de l'organisation** (F-ADMIN-3, D17). « Waqf Support » est écrit dans les emails, les pages publiques et la connexion.
+- **[x] P2-T35 — Nom et apparence de l'organisation** (F-ADMIN-3, D17). « Waqf Support » est écrit dans les emails, les pages publiques et la connexion.
   - **[x] a** (migration 0154) : nom de l'outil réglable, partout où il s'affiche (expéditeur et pied des emails, accusés, titres, formulaire, centre d'aide, suivi, demande de clé d'accès). Une réponse déjà en file garde le nom du moment. Test : `ac_p2_t35_name_shown_everywhere`.
   - **[x] b1** (migration 0194) : couleur de l'organisation, refusée si le texte devient illisible (contraste AA, clair et sombre), avec une teinte proche proposée ; pages publiques, bouton du site, connexion et outil. Les emails gardent leur couleur. Test : `ac_p2_t35_unreadable_accent_refused`.
-  - **b2** : logo (copie sûre par `render`), montré avant d'être choisi, sur les pages publiques et à la connexion.
+  - **[x] b2** (migration 0199) : logo (copie sûre par `render`), montré avant d'être choisi, sur les pages publiques et à la connexion. Pas dans les emails. Test : `ac_p2_t35_logo_chosen_then_on_public_pages`.
 - **[x] P2-T36 — Une seule entrée « Réglages », et des profils** (F-ADMIN-4). Six pages sont côte à côte dans un menu, et d'autres (catalogue, répartition) ne s'atteignent que depuis l'une d'elles.
   - **[x] a** : page d'accueil par sujet (organisation, équipe et droits, demandes, emails, public, données ; l'IA avec P6), l'état de chaque réglage lisible sans l'ouvrir, recherche d'un réglage. Test : `ac_p2_t36_every_setting_reachable`.
   - **[x] b** (sans migration, `/admin/profiles`) : profils « seul », « petite équipe », « équipe avec contrôle » ; l'écran montre avant et après, puis applique ; un profil ne supprime jamais rien. Il règle ce qui dépend du nombre de personnes : la répartition et l'accord d'une deuxième personne (P5-T17). Les droits de chaque rôle (P2-T39) n'en font pas partie : leur page a ses propres valeurs de départ. Tests : `ac_p2_t36_profile_*`, `ac_p2_t36_solo_never_needs_a_second_person`.
@@ -777,10 +779,10 @@ Demande du propriétaire : l'outil s'adapte à une personne seule comme à une �
   - **[x] c — Liens permis** dans les réponses et le bot (migration 0189, `/admin/links`, AC-ADMIN-1-11) : propriétaire seul, avec sa clé, sans attente, email à tous les administrateurs (accord et décision du propriétaire du 30 déc. 2026). Les coordonnées officielles restent au serveur.
 - **[~] P2-T38 — Boîtes mail et fournisseurs d'envoi à l'écran** (F-ADMIN-5, D20). Aujourd'hui, une boîte s'ajoute par une commande SQL, et l'envoi reprend l'adresse et le mot de passe de la réception : un service d'envoi séparé (Brevo, Scaleway) ne peut pas être branché.
   - **[x] a** (migration 0156, réglé en base comme le reste de la boîte jusqu'au lot c) : identifiant et secret d'envoi distincts de ceux de la réception ; absents, ceux de la réception. Test : `ac_p2_t38_send_login_separate`.
-  - **b** : page des boîtes : état, dernière relève, dernier envoi, bouton « Tester » (réception, envoi, dossiers), dossiers choisis dans la liste lue chez le fournisseur. Tests : `ac_p2_t38_test_names_what_fails`, `ac_p2_t38_folders_come_from_the_server`.
-  - **[~] c** : ajouter et modifier une boîte depuis l'écran (accord du propriétaire du 30 déc. 2026 ; le mot de passe reste un fichier du serveur, jamais tapé à l'écran ; sans attente), AC-ADMIN-5-2. En deux PR :
+  - **b** : page des boîtes : état, dernière relève, dernier envoi, bouton « Tester » (réception, envoi, dossiers), dossiers choisis dans la liste lue chez le fournisseur. À ajouter : changer d'hébergeur à l'écran, permis si l'essai lit un autre `UIDVALIDITY` que celui déjà relevé. Tests : `ac_p2_t38_test_names_what_fails`, `ac_p2_t38_folders_come_from_the_server`.
+  - **[x] c** : ajouter et modifier une boîte depuis l'écran (accord du propriétaire du 30 déc. 2026 ; le mot de passe reste un fichier du serveur, jamais tapé à l'écran ; sans attente), AC-ADMIN-5-2. En deux PR :
     - **[x] c1** (migration 0193, `store::mailbox_setup`, `domain::mailbox_setup`) : enregistrement par le propriétaire avec sa clé, secret tenu à ses premiers serveurs par la base, relève qui suit les réglages sans redémarrer.
-    - **c2** : la page `/admin/mailboxes`, le dossier des mots de passe sur le serveur, l'étape « boîte » du guide de mise en route.
+    - **[x] c2** (sans migration) : les pages `/admin/mailboxes`, le mot de passe posé par `mailbox-secret.sh` dans un dossier monté entier (visible sans redémarrer), l'étape « boîte » du guide de mise en route.
   - **d** : connexion OAuth2 (`XOAUTH2`, EMAIL §1) pour les fournisseurs qui refusent un mot de passe. Dépendance éventuelle à faire approuver.
 - **[~] P2-T39 — Droits réglables par l'organisation** (F-RBAC-6, D19). Les quatre rôles restent, et le propriétaire règle, dans un tableau, ce que l'agent et l'administrateur peuvent faire ; il garde tout, les droits à clé gardent leur clé, personne ne change ses propres droits. Revient sur « pas de rôle sur mesure » (ADR 0020) : maquette et valeurs de départ validées par le propriétaire le 30 déc. 2026, sans attente par défaut.
   - **[x] a** (migration 0186) : `domain::role_rights`, `store::role_rights`, droits relus à chaque requête et à chaque geste, invitations. Tests : `ac_p2_t39_*` (TRACEABILITY, AC-RBAC-6-1 à 6-4).

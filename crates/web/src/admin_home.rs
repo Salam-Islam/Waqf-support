@@ -24,6 +24,7 @@ use store::inbound::{self, InboundError};
 use store::service_settings::{Overview, overview, updates};
 
 use crate::admin_bot_rules::{delay, in_force, second_key};
+use crate::admin_mailboxes;
 use crate::admin_profiles;
 use crate::admin_settings::{internal, label};
 use crate::admin_team::owner_warning;
@@ -93,6 +94,8 @@ struct Read {
     profile: Option<Profile>,
     /// Sites que les réponses et le bot peuvent citer.
     links: usize,
+    /// Boîtes mail en service.
+    mailboxes: usize,
     /// Durée des connexions.
     sessions: SessionRule,
     /// Mises à jour : le choix, et la version qui attend.
@@ -141,6 +144,7 @@ async fn read(state: &AppState, principal: &Principal) -> Result<Read, ReadError
     Ok(Read {
         owner_warning,
         links,
+        mailboxes: admin_mailboxes::in_use(state).await?,
         settings,
         overview: overview(&state.pool).await?,
         unprocessed,
@@ -236,12 +240,14 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
     let updates = waiting
         .map_or_else(|| tr.msg(&mode_key(mode)), |waiting| tr.with("updates-waiting", waiting.release.to_string()));
     let colour = tr.accent().map_or_else(|| tr.msg("org-accent-original"), |sheet| sheet.colour);
+    let logo = if tr.logo().is_some() { "org-logo-on" } else { "org-logo-none" };
     let groups = [
         (
             "hub-organisation",
             vec![
                 link(can_change_sensitive_settings(principal).is_ok(), first_setup::PATH, "start-title", guide),
                 link(everyday, "/admin/organisation#nom-outil", "tool-name", neutralize_bidi(&tr.app_name())),
+                link(everyday, "/admin/organisation#logo", "org-logo", tr.msg(logo)),
                 link(everyday, "/admin/organisation#couleur", "org-accent", colour),
                 link(everyday, "/admin/organisation#langues", "org-languages", offered.join(" · ")),
                 link(everyday, "/admin/organisation#fuseau", "org-zone", read.zone.spoken()),
@@ -287,6 +293,12 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
         (
             "hub-emails",
             vec![
+                link(
+                    everyday,
+                    admin_mailboxes::PATH,
+                    "mailboxes-title",
+                    active(i64::try_from(read.mailboxes).unwrap_or(i64::MAX)),
+                ),
                 link(everyday, "/admin/sending", "sending-title", tr.msg(sending)),
                 link(
                     everyday,

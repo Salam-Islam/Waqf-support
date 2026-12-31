@@ -177,31 +177,24 @@ L'outil n'en a pas besoin : une seule machine répond. S'il est imposé chez vou
 ## Première mise en route
 
 À la première connexion, « Mise en route » guide le propriétaire en cinq étapes : nom, seul ou en équipe, langues, boîte mail et email d'essai,
-formulaire. Chacune se passe et se reprend. Seule la boîte demande encore le serveur : c'est la partie suivante.
+formulaire. Chacune se passe et se reprend. Seul le mot de passe de la boîte se tape sur le serveur : c'est la partie suivante.
 
 Une autre installation est déjà réglée comme vous le voulez : « Réglages », puis « Fichier des réglages », donne un fichier à reprendre
 ici. Il ne contient aucun secret. Le site public, l'envoi, la boîte, l'IA et les protections du bot restent à régler à la main.
 
 ## Brancher la boîte mail
 
-Un écran est prévu (P2-T38). En attendant, trois commandes sur le serveur.
-
-1. Le mot de passe de la boîte, tapé sans s'afficher :
-
-   ```sh
-   sudo bash -c 'umask 077; read -rs p && printf %s "$p" > /srv/waqf/secrets/mailbox-support && chown root:waqf-secrets /srv/waqf/secrets/mailbox-support && chmod 0440 /srv/waqf/secrets/mailbox-support'
-   ```
-
-2. Les serveurs de la boîte (remplacez les adresses par les vôtres) :
+1. Dans l'application : « Réglages », « Boîtes mail », « Ajouter une boîte ». Recopiez les serveurs donnés par votre hébergeur, gardez
+   `mailbox-support` comme nom du mot de passe, ne cochez pas encore « En service », puis confirmez avec votre clé d'accès.
+   Relisez les serveurs : ce nom leur est lié pour toujours. Après une faute de frappe, prenez un autre nom (`mailbox-support2`).
+2. Sur le serveur, le mot de passe, tapé sans s'afficher (la page montre la commande exacte) :
 
    ```sh
-   sudo -u deploy -H /srv/waqf/stack/waqf-compose exec -T postgres sh -c 'PGPASSWORD=$(cat /run/secrets/migrator_password) psql -v ON_ERROR_STOP=1 -h /run/waqf-pg -U migrator -d waqf' <<'SQL'
-   INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, enabled)
-   VALUES ('support@mon-association.org', 'mon-association.org', 'imap.hebergeur.example', 993, 'smtp.hebergeur.example', 587, 'mailbox-support', true);
-   SQL
+   sudo bash /srv/waqf/stack/mailbox-secret.sh mailbox-support
    ```
 
-3. Redémarrer l'application : `sudo -u deploy -H /srv/waqf/stack/waqf-compose restart app`
+3. Dans l'application : « Modifier », cochez « En service », confirmez. Rien à redémarrer. Les emails déjà dans la boîte deviennent aussi des
+   demandes.
 
 Écrivez à la boîte depuis une autre adresse : le message doit apparaître dans « Libres » en quelques minutes. **Les réponses ne partent pas
 encore** : l'envoi s'allume ensuite, avec un essai, en suivant « Activer l'envoi des réponses » dans [`OPERATIONS.md`](OPERATIONS.md) §2.

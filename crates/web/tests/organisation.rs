@@ -896,3 +896,212 @@ fn ac_p2_t35_accent_uses_the_design_papers() -> R {
     assert!(sheet.contains("--surface: color-mix(in srgb, var(--encre) 5%, var(--lettre));"));
     Ok(())
 }
+
+const LOGO: &str = "/admin/organisation/logo";
+/// Le plus petit en-tête que `FileKind` tient pour un PNG.
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR-invente";
+
+fn logo_part(html: &str) -> R<String> {
+    let part = html.split_once(r#"<section id="logo">"#).and_then(|(_, rest)| rest.split_once("</section>"));
+    Ok(part.ok_or("partie")?.0.to_owned())
+}
+
+/// Comme `get`, pour une réponse qui n'est pas du texte.
+async fn bytes(app: &Router, request: axum::http::request::Builder) -> R<(StatusCode, HeaderMap, Vec<u8>)> {
+    let request = request.header("x-waqf-client-ip", "192.0.2.7").body(Body::empty())?;
+    let (parts, body) = app.clone().oneshot(request).await?.into_parts();
+    // Chaque morceau est rendu avant de lire la suite, comme le fait un serveur : l'envoi d'une image compte ses morceaux.
+    let (mut stream, mut all) = (body.into_data_stream(), Vec::new());
+    while let Some(part) = futures_util::StreamExt::next(&mut stream).await {
+        all.extend_from_slice(&part?);
+    }
+    Ok((parts.status, parts.headers, all))
+}
+
+/// Le fichier envoyé, puis la copie que le service `render` en aurait faite.
+async fn sent_logo(app: &Router, pool: &PgPool, who: &str) -> R<String> {
+    let (status, _, id) = upload_logo(app, who, "GIF89a".to_owned()).await?;
+    assert_eq!(status, StatusCode::CREATED, "{id}");
+    assert_eq!(get(app, &format!("{LOGO}/{id}"), who).await?.0, StatusCode::ACCEPTED);
+    let waiting = get(app, &format!("{PAGE}?logo={id}"), who).await?.2;
+    assert!(!logo_part(&waiting)?.contains("Utiliser ce logo"), "copie pas prête");
+    sqlx::query("UPDATE article_images SET state = 'ready', source = NULL, png = $2, width = 3, height = 2, settled_at = now() WHERE id = $1::uuid")
+        .bind(&id)
+        .bind(PNG)
+        .execute(pool)
+        .await?;
+    Ok(id)
+}
+
+async fn upload_logo(app: &Router, who: &str, content: String) -> R<(StatusCode, HeaderMap, String)> {
+    post_to(app, &format!("{LOGO}/new"), "/login", who, "application/octet-stream", content).await
+}
+
+/// AC-ADMIN-3-3 : envoyé, le logo n'est montré qu'à qui l'a envoyé ; choisi, il est sur les pages publiques et à la connexion, à une
+/// adresse qui meurt avec lui ; retiré, tout redevient comme avant.
+#[tokio::test]
+async fn ac_p2_t35_logo_chosen_then_on_public_pages() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app_with_form(&pool, None)?;
+    let admin = account(&pool, "admin", 1).await?;
+    let pages = ["/login", "/w/v1/home?lang=ar", "/w/v1/form?lang=fr", "/nulle-part"];
+    let rule = |headers: &HeaderMap| -> R<String> {
+        let policy = headers[header::CONTENT_SECURITY_POLICY].to_str()?;
+        Ok(policy.split("; ").find(|rule| rule.starts_with("img-src")).ok_or("img-src")?.to_owned())
+    };
+    for page in pages {
+        assert!(!get(&app, page, "").await?.2.contains("/logo/"), "{page}");
+    }
+    assert_eq!(rule(&get(&app, "/w/v1/form", "").await?.1)?, "img-src data:", "rien de plus sans logo");
+    assert!(get(&app, "/admin", &admin).await?.2.contains("Aucun logo"));
+
+    let id = sent_logo(&app, &pool, &admin).await?;
+    let own = format!("{LOGO}/{id}");
+    let (status, headers, png) = bytes(&app, Request::get(&own).header(header::COOKIE, &admin)).await?;
+    assert_eq!((status, headers[header::CONTENT_TYPE].to_str()?, png.as_slice()), (StatusCode::OK, "image/png", PNG));
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    let html = get(&app, &format!("{PAGE}?logo={id}"), &admin).await?.2;
+    let part = logo_part(&html)?;
+    assert_eq!(part.matches(&format!(r#"src="{own}""#)).count(), 2, "clair et sombre : {part}");
+    assert!(part.contains("Utiliser ce logo") && !part.contains("Retirer le logo"), "{part}");
+    assert!(!get(&app, "/login", "").await?.2.contains("/logo/"), "montré, pas choisi");
+    assert_eq!(get(&app, "/logo/0", "").await?.0, StatusCode::NOT_FOUND);
+
+    let (status, html) = post_form(&app, LOGO, &admin, &[("logo_version", "0"), ("logo", &id)]).await?;
+    let part = logo_part(&html)?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(part.contains("Réglages enregistrés.") && part.contains(r#"src="/logo/1""#), "{part}");
+    assert!(part.contains("Retirer le logo") && !part.contains("Utiliser ce logo"), "{part}");
+    assert!(get(&app, "/admin", &admin).await?.2.contains("Logo en place"));
+    for page in pages {
+        let (_, headers, html) = get(&app, page, "").await?;
+        assert_eq!(html.matches(r#"<img class="logo" src="/logo/1" alt="">"#).count(), 1, "{page} : {html}");
+        assert!(rule(&headers)?.starts_with("img-src 'self' data:"), "{page}");
+    }
+    let (status, headers, png) = bytes(&app, Request::get("/logo/1")).await?;
+    assert_eq!((status, png.as_slice()), (StatusCode::OK, PNG));
+    for (name, value) in [
+        ("content-type", "image/png"),
+        ("cache-control", "public, max-age=300"),
+        ("etag", "\"logo-1\""),
+        ("x-robots-tag", "noindex, nofollow"),
+        ("x-content-type-options", "nosniff"),
+    ] {
+        assert_eq!(headers[name], value, "{name}");
+    }
+    assert!(headers[header::CONTENT_SECURITY_POLICY].to_str()?.contains("default-src 'none'"));
+    let again = bytes(&app, Request::get("/logo/1").header(header::IF_NONE_MATCH, "\"logo-1\"")).await?;
+    assert_eq!((again.0, again.2.len()), (StatusCode::NOT_MODIFIED, 0));
+    for other in ["0", "2", "01", "+1", "-1", "x", "1.png"] {
+        assert_eq!(get(&app, &format!("/logo/{other}"), "").await?.0, StatusCode::NOT_FOUND, "{other}");
+    }
+
+    // Une seule adresse IP n'en demande pas sans fin.
+    let asks = |ip: &'static str| Request::get("/logo/1").header("x-waqf-client-ip", ip).body(Body::empty());
+    for _ in 0..limits::HELP_IMAGES_MAX_PER_IP {
+        assert_eq!(app.clone().oneshot(asks("198.51.100.9")?).await?.status(), StatusCode::OK);
+    }
+    let refused = app.clone().oneshot(asks("198.51.100.9")?).await?;
+    assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(refused.headers().contains_key(header::RETRY_AFTER));
+
+    let (status, html) = post_form(&app, LOGO, &admin, &[("logo_version", "1"), ("remove", "1")]).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!logo_part(&html)?.contains("<img"), "{html}");
+    assert!(!get(&app, "/login", "").await?.2.contains("/logo/"));
+    assert_eq!(get(&app, "/logo/1", "").await?.0, StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+/// D17 pour envoyer, voir et choisir ; le fichier est jugé par son contenu et son poids ; une page périmée n'écrase rien.
+#[tokio::test]
+async fn ac_p2_t35_logo_refused_without_right_or_image() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let admin = account(&pool, "admin", 1).await?;
+    let id = sent_logo(&app, &pool, &admin).await?;
+    let own = format!("{LOGO}/{id}");
+    let choice = [("logo_version", "0"), ("logo", id.as_str())];
+    for (seed, role) in [(2, "agent"), (3, "viewer")] {
+        let who = account(&pool, role, seed).await?;
+        assert_eq!(upload_logo(&app, &who, "GIF89a".to_owned()).await?.0, StatusCode::NOT_FOUND, "{role}");
+        assert_eq!(get(&app, &own, &who).await?.0, StatusCode::NOT_FOUND, "{role}");
+        assert_eq!(post_form(&app, LOGO, &who, &choice).await?.0, StatusCode::NOT_FOUND, "{role}");
+    }
+    // Une autre personne qui a le droit : l'envoi reste à son auteur.
+    let owner = account(&pool, "owner", 4).await?;
+    assert_eq!(get(&app, &own, &owner).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(post_form(&app, LOGO, &owner, &choice).await?.0, StatusCode::CONFLICT);
+    assert_ne!(get(&app, &own, "").await?.0, StatusCode::OK, "sans session");
+
+    for (content, expected) in [
+        ("<svg/>".to_owned(), StatusCode::UNSUPPORTED_MEDIA_TYPE),
+        (String::new(), StatusCode::UNSUPPORTED_MEDIA_TYPE),
+        ("GIF89a".to_owned() + &"x".repeat(limits::LOGO_FILE_MAX_BYTES), StatusCode::PAYLOAD_TOO_LARGE),
+    ] {
+        assert_eq!(upload_logo(&app, &admin, content).await?.0, expected);
+    }
+    let largest = "GIF89a".to_owned() + &"x".repeat(limits::LOGO_FILE_MAX_BYTES - 6);
+    let (status, _, heavy) = upload_logo(&app, &admin, largest).await?;
+    assert_eq!(status, StatusCode::CREATED);
+    sqlx::query("UPDATE article_images SET state = 'refused', source = NULL, refusal = 'too_heavy', settled_at = now() WHERE id = $1::uuid")
+        .bind(&heavy)
+        .execute(&pool)
+        .await?;
+    let (status, _, why) = get(&app, &format!("{LOGO}/{heavy}"), &admin).await?;
+    assert_eq!((status, why.as_str()), (StatusCode::UNPROCESSABLE_ENTITY, "too_heavy"));
+
+    for bad in ["", "x", "../x"] {
+        let sent = post_form(&app, LOGO, &admin, &[("logo_version", "0"), ("logo", bad)]).await?;
+        assert_eq!(sent.0, StatusCode::BAD_REQUEST, "{bad:?}");
+    }
+    assert_eq!(get(&app, &format!("{LOGO}/x"), &admin).await?.0, StatusCode::NOT_FOUND);
+    // Périmée, ou sans version.
+    for form in [vec![("logo_version", "1"), choice[1]], vec![choice[1]]] {
+        let (status, html) = post_form(&app, LOGO, &admin, &form).await?;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(logo_part(&html)?.contains(r#"role="alert""#), "{html}");
+    }
+    assert_eq!(post_form(&app, LOGO, &admin, &choice).await?.0, StatusCode::OK);
+    assert_eq!(
+        post_form(&app, LOGO, &admin, &[choice[1]]).await?.0,
+        StatusCode::CONFLICT,
+        "sans version, à la version 1"
+    );
+    Ok(())
+}
+
+/// Chaque page publique qui nomme l'outil montre son logo devant, sauf l'aperçu du bot, enfermé, et le site inventé de la démonstration.
+#[test]
+fn ac_p2_t35_every_named_page_has_the_logo() -> R {
+    let mut seen = 0;
+    for file in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/templates"))? {
+        let path = file?.path();
+        let text = std::fs::read_to_string(&path)?;
+        let named = text.lines().filter(|line| line.contains(r#"<p class="marque""#) && line.contains("tr.app_name()"));
+        for line in named.filter(|_| !path.ends_with("demo.html")) {
+            seen += 1;
+            assert!(line.contains(r#"<img class="logo" src="{{ logo }}" alt="">"#), "{}", path.display());
+            assert_eq!(line.contains("preview.is_none()"), path.ends_with("parcours.html"), "{}", path.display());
+        }
+    }
+    assert_eq!(seen, 6);
+    Ok(())
+}
+
+/// Serveur plein : l'envoi est refusé, rien n'est gardé.
+#[tokio::test]
+async fn ac_p2_t35_logo_upload_refused_when_full() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let admin = account(&pool, "admin", 1).await?;
+    sqlx::query(
+        "INSERT INTO article_images (state, refusal, author_id, created_at, settled_at)
+         SELECT 'refused', 'unreadable', (SELECT id FROM agents), now(), now() FROM generate_series(1, $1)",
+    )
+    .bind(i32::try_from(limits::ARTICLE_IMAGES_STORED_MAX)?)
+    .execute(&pool)
+    .await?;
+    assert_eq!(upload_logo(&app, &admin, "GIF89a".to_owned()).await?.0, StatusCode::CONFLICT);
+    Ok(())
+}
