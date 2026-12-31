@@ -4,10 +4,10 @@
 # remplacée d'un seul geste, gardée jusqu'au redémarrage réussi ; aucune réponse ne part d'une base restaurée.
 # Un pod ne sait pas arrêter un seul de ses conteneurs : l'échange se fait donc au démarrage du pod, avant l'application (`apply`).
 #   list                 une ligne par sauvegarde, de la plus récente à la plus ancienne
-#   state                où en est la restauration : aucune, chargee, voulue, essai, annulee ou retenue
+#   state                où en est la restauration (aucune, chargee, voulue, essai, annulee ou retenue) et sa sauvegarde
 #   load <nom>.dump      charge et vérifie, sans rien changer au service
-#   want | undo          demande l'échange, ou la remise de la base d'avant ; fait au prochain démarrage du pod (rien à remettre : oublie la
-#                        sauvegarde chargée)
+#   want <nom>.dump      demande l'échange, fait au prochain démarrage du pod s'il a lieu dans l'heure
+#   undo <nom>.dump      demande la remise de la base d'avant, de même ; rien à remettre : oublie la sauvegarde chargée
 #   apply                au démarrage du pod seulement : fait ce qui a été demandé
 #   confirm              l'application marche sur la base restaurée : l'ancienne est supprimée
 #   held | release       boîtes dont l'envoi est coupé depuis la restauration ; oublie cette liste
@@ -26,6 +26,7 @@ readonly NAME='(waqf|avant-changement|avant-restauration)-([0-9]{4})([0-9]{2})([
 readonly SPREAD=8 # une sauvegarde est compressée : place comptée pour la base qu'elle rend
 readonly MARGIN_KIB=$((2 * 1024 * 1024))
 readonly DOT_SECONDS=20
+readonly WANTED_SECONDS=${WAQF_WANTED_SECONDS:-3600} # au-delà, une demande que personne n'a menée au bout ne vaut plus
 readonly RESULT=$DIR/restore-check.last
 readonly HEADS=$DIR/audit-heads.log
 readonly KEEP_HEADS=60
@@ -43,10 +44,10 @@ die() {
 # sql <base> [options de psql] : requête lue sur l'entrée standard.
 sql() { psql -X -q -At -v ON_ERROR_STOP=1 -d "$@"; }
 drop() { sql postgres <<<"DROP DATABASE IF EXISTS $1 WITH (FORCE)"; }
-# note <base> : première ligne « waqf-restauration <état> <sauvegarde> », puis une adresse de boîte par ligne.
+# note <base> : première ligne « waqf-restauration <état> <sauvegarde> <heure> », puis une adresse de boîte par ligne.
 note() { sql postgres <<<"SELECT coalesce(shobj_description(oid, 'pg_database'), '') FROM pg_database WHERE datname = '$1'"; }
 # write <base> <état> <sauvegarde> <adresses>
-write() { sql postgres -v note="waqf-restauration $2 $3${4:+$'\n'$4}" <<<"COMMENT ON DATABASE $1 IS :'note';"; }
+write() { sql postgres -v note="waqf-restauration $2 $3 $(date +%s)${4:+$'\n'$4}" <<<"COMMENT ON DATABASE $1 IS :'note';"; }
 # has_schema <base> : t ou f.
 has_schema() { sql "$1" <<<"SELECT to_regclass('public._sqlx_migrations') IS NOT NULL"; }
 # taken <nom> : date lisible d'une sauvegarde.
@@ -57,12 +58,12 @@ taken() {
 # read_state [base…] : remplit `state`, `dump` et `held`. Une demande en attente est sur la base chargée ; le reste, sur la base en service.
 read_state() {
 	local text base
-	state=aucune dump="" held=""
+	state=aucune dump="" held="" since=0
 	(($# > 0)) || set -- "$LOADED" waqf
 	for base in "$@"; do
 		text=$(note "$base") || die "état illisible : PostgreSQL ne répond pas"
-		if [[ ${text%%$'\n'*} =~ ^waqf-restauration\ (chargee|voulue|essai|annulee|retenue)\ ($NAME)$ ]]; then
-			state=${BASH_REMATCH[1]} dump=${BASH_REMATCH[2]}
+		if [[ ${text%%$'\n'*} =~ ^waqf-restauration\ (chargee|voulue|essai|annulee|retenue)\ ($NAME)\ ([0-9]+)$ ]]; then
+			state=${BASH_REMATCH[1]} dump=${BASH_REMATCH[2]} since=${BASH_REMATCH[10]}
 			[[ $text != *$'\n'* ]] || held=${text#*$'\n'}
 			return 0
 		fi
@@ -82,6 +83,18 @@ room() {
 	free=$(sql postgres <<<"CREATE TEMP TABLE room (line text); COPY room FROM PROGRAM 'df -Pk /var/lib/postgresql | tail -n 1 | tr -s \" \" | cut -d \" \" -f 4'; SELECT line FROM room;") || return 1
 	[[ $free =~ ^[0-9]+$ ]] && ((free > $1))
 }
+# Un signe de vie pendant un long travail : une connexion muette est coupée par certains hébergeurs.
+dots=
+talk() {
+	(exec 9>&-; while sleep "$DOT_SECONDS" >/dev/null 2>&1; do printf . >&2; done) &
+	dots=$!
+}
+hush() {
+	[[ -n $dots ]] || return 0
+	kill "$dots" 2>/dev/null || true
+	wait "$dots" 2>/dev/null || true
+	dots=
+}
 one_at_a_time() {
 	exec 9>"$DIR/.restore.lock"
 	flock --nonblock 9 || die "une restauration ou un exercice est déjà en cours"
@@ -97,10 +110,8 @@ load() {
 	drop "$LOADED" && drop "$BEFORE" || die "base d'un passage précédent impossible à supprimer ; rien n'a été changé"
 	read_state waqf
 	room $((SPREAD * $(du -k "$DIR/$name" | cut -f1) + MARGIN_KIB)) || die "pas assez de place libre sur le disque de la base (persistence.database.size) ; rien n'a été changé"
-	trap 'drop "$LOADED" >/dev/null 2>&1 || true; [[ -z ${dots:-} ]] || kill "$dots" 2>/dev/null || true' EXIT
-	# Un signe de vie : une connexion muette est coupée par certains hébergeurs.
-	(exec 9>&-; while sleep "$DOT_SECONDS" >/dev/null 2>&1; do printf . >&2; done) &
-	dots=$!
+	trap 'drop "$LOADED" >/dev/null 2>&1 || true; hush' EXIT
+	talk
 	schema=$(has_schema waqf) || die "base en service illisible ; rien n'a été changé"
 	if [[ $schema == f && -s $DIR/${name%.dump}.roles.sql ]]; then
 		# Disque de la base perdu : la base neuve n'a pas encore les rôles que l'export cite. Ceux qui existent déjà donnent une erreur
@@ -121,30 +132,37 @@ load() {
 	chain=$(sql "$LOADED" <<<"$CHAIN") || die "journal d'audit illisible ; rien n'a été changé"
 	[[ $chain == intact ]] || die "journal d'audit rompu dans cette sauvegarde (ligne $chain) : en choisir une autre ; rien n'a été changé"
 	# Envoi coupé dès maintenant, avant que cette base puisse servir. L'application retient ensuite elle-même la file d'une boîte coupée
-	# (store::send). Restent aussi à rallumer les boîtes qu'une restauration précédente avait coupées.
+	# (store::send). Restent aussi à rallumer les boîtes qu'une restauration précédente avait coupées, ici ou dans cette sauvegarde (`.held`).
 	live=$(sql "$LOADED" <<<"UPDATE public.mailboxes SET send_mode = 'parallel' WHERE send_mode = 'live' RETURNING address") ||
 		die "envoi impossible à couper dans cette sauvegarde ; rien n'a été changé"
-	write "$LOADED" chargee "$name" "$(printf '%s\n' "$held" "$live" | sed '/^$/d' | sort -u)" || die "état impossible à écrire ; rien n'a été changé"
-	kill "$dots" 2>/dev/null || true
-	wait "$dots" 2>/dev/null || true
+	write "$LOADED" chargee "$name" "$({
+		printf '%s\n' "$held" "$live"
+		cat "$DIR/${name%.dump}.held" 2>/dev/null || true
+	} | sed '/^$/d' | sort -u)" || die "état impossible à écrire ; rien n'a été changé"
+	hush
 	trap - EXIT
 	echo "Base en service  : $now"
 	echo "Sauvegarde       : $when"
+	[[ $schema == t ]] || echo "ATTENTION : version de la sauvegarde pas comparée. L'application installée doit être de la même version, ou plus récente."
 }
 
+# Le nom est exigé : quelqu'un d'autre a pu charger une autre sauvegarde entre la question et la réponse.
 want() {
+	one_at_a_time
 	read_state
-	[[ $state == chargee ]] || die "aucune sauvegarde chargée"
+	[[ ($state == chargee || $state == voulue) && $dump == "$1" ]] || die "$1 n'est plus la sauvegarde chargée"
 	write "$LOADED" voulue "$dump" "$held"
 }
 
 undo() {
+	one_at_a_time
 	read_state
+	[[ $dump == "$1" ]] || die "aucune restauration de $1 à annuler"
 	case $state in
 	chargee | voulue) drop "$LOADED" ;;
 	essai) write waqf annulee "$dump" "$held" ;;
 	annulee) ;;
-	*) die "aucune restauration à annuler" ;;
+	*) die "restauration de $1 déjà confirmée" ;;
 	esac
 }
 
@@ -153,6 +171,11 @@ apply() {
 	read_state
 	case $state in
 	voulue)
+		if (($(date +%s) - since > WANTED_SECONDS)); then
+			drop "$LOADED" || die "demande trop ancienne, base chargée impossible à supprimer"
+			echo "restauration : ABANDONNÉE, demandée il y a trop longtemps ; rien n'a changé" >&2
+			return 0
+		fi
 		# Un échec ici abandonne la restauration et laisse démarrer l'application sur sa base : personne n'est peut-être devant l'écran.
 		schema=$(has_schema waqf) || die "base en service illisible"
 		if [[ $schema == t ]] && ! bash "$HERE/backup.sh" before-restore; then
@@ -160,7 +183,7 @@ apply() {
 			echo "restauration : ABANDONNÉE, la base en service n'a pas pu être sauvegardée (raison plus haut) ; rien n'a changé" >&2
 			return 0
 		fi
-		sql postgres -v note="waqf-restauration essai $dump${held:+$'\n'$held}" >/dev/null <<SQL || die "échange des bases en échec, nouvel essai dans un instant"
+		sql postgres -v note="waqf-restauration essai $dump $(date +%s)${held:+$'\n'$held}" >/dev/null <<SQL || die "échange des bases en échec, nouvel essai dans un instant"
 SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname IN ('waqf', '$LOADED');
 BEGIN;
 ALTER DATABASE waqf RENAME TO $BEFORE;
@@ -171,6 +194,9 @@ SQL
 		echo "restauration : la base est celle de $dump, l'ancienne est gardée jusqu'à la confirmation"
 		;;
 	annulee)
+		# L'équipe a pu travailler sur la base restaurée : elle part avec une sauvegarde, ou elle reste.
+		local saved=1
+		bash "$HERE/backup.sh" before-restore || saved=0
 		sql postgres >/dev/null <<SQL || die "remise de la base d'avant en échec : elle s'appelle $BEFORE, et sa sauvegarde est la plus récente « avant-restauration »"
 SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname IN ('waqf', '$BEFORE');
 BEGIN;
@@ -179,7 +205,11 @@ ALTER DATABASE $BEFORE RENAME TO waqf;
 COMMENT ON DATABASE $LOADED IS NULL;
 COMMIT;
 SQL
-		drop "$LOADED" || echo "restauration : base $LOADED pas supprimée, elle prend de la place" >&2
+		if ((saved == 0)); then
+			echo "restauration : la base quittée n'a pas pu être sauvegardée ; elle reste sous le nom $LOADED jusqu'à la prochaine restauration" >&2
+		else
+			drop "$LOADED" || echo "restauration : base $LOADED pas supprimée, elle prend de la place" >&2
+		fi
 		echo "restauration : ANNULÉE, la base d'avant est remise"
 		;;
 	esac
@@ -197,8 +227,9 @@ confirm() {
 	fi
 	drop "$BEFORE" || echo "restauration : ancienne base $BEFORE pas supprimée, elle prend de la place" >&2
 	# L'exercice et la prochaine nuit partent de cette base, pas de celle d'avant.
+	talk
 	bash "$HERE/backup.sh" now >/dev/null || echo "restauration : base restaurée pas encore sauvegardée, elle le sera cette nuit" >&2
-	echo "La base est celle du $(taken "$dump")."
+	hush
 }
 
 # Boîtes encore coupées parmi celles de la liste : relancer la commande après une coupure ne rallume rien deux fois.
@@ -230,6 +261,9 @@ finish_check() {
 check() {
 	local latest taken size migrations chain head missing expected accounts passkeys lost line kept=()
 	one_at_a_time
+	read_state
+	# Le relevé des lignes d'audit est encore celui de la base d'avant : l'exercice crierait à tort.
+	[[ $state != essai && $state != annulee ]] || die "exercice remis : une restauration n'est pas finie"
 	reason="arrêt inattendu" verdict=
 	trap finish_check EXIT
 	latest=$(find "$DIR" -maxdepth 1 -type f -regextype posix-extended -regex ".*/waqf-[0-9]{8}T[0-9]{6}Z\.dump" -printf '%f\n' | sort | tail -n 1)
@@ -314,10 +348,10 @@ list:1)
 	;;
 state:1)
 	read_state
-	echo "$state"
+	echo "$state $dump"
 	;;
-load:2) load "$2" ;;
-want:1 | undo:1 | apply:1 | confirm:1 | release:1 | check:1) "$1" ;;
+load:2 | want:2 | undo:2) "$1" "$2" ;;
+apply:1 | confirm:1 | release:1 | check:1) "$1" ;;
 held:1) held_boxes ;;
 *) die "usage : voir l'en-tête de ce fichier" ;;
 esac
