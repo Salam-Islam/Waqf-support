@@ -16,6 +16,9 @@
 <p class="back"><a href="/admin/mailboxes">{{ tr.msg("settings-back") }}</a></p>
 <h1>{% if id.is_empty() %}{{ tr.msg("mailbox-add") }}{% else %}<bdi dir="ltr">{{ address }}</bdi>{% endif %}</h1>
 <p>{{ tr.msg("mailbox-edit-intro") }}</p>
+{%- if id.is_empty() %}
+<p id="serveur-d-abord"><strong>{{ tr.msg("mailbox-server-first") }}</strong></p>
+{%- endif %}
 </div>
 </header>
 {%- if let Some(n) = notice %}
@@ -57,6 +60,6 @@
 {% call coche("plus_addressing", typed.plus_addressing) %}{% endcall %}
 </details>
 {% call coche("enabled", typed.enabled) %}{% endcall %}
-<p><button class="button-neutral">{{ tr.msg("settings-check") }}</button></p>
+<p><button>{{ tr.msg("settings-check") }}</button></p>
 </form>
 {% endblock %}

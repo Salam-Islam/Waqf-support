@@ -75,7 +75,7 @@
 {%- endfor %}
 </tbody>
 </table>
-<p><button class="button-neutral">{{ tr.msg("settings-save") }}</button></p>
+<p><button class="button-neutral">{{ tr.msg("settings-save-everyday") }}</button></p>
 </form>
 </div>
 </section>
@@ -92,7 +92,7 @@
 {% call fields::number(f, "aide-rappels aide-" ~ f.field.name) %}{% endcall %}></label>
 {% call fields::hint(f) %}{% endcall %}
 {%- endfor %}
-<p><button class="button-neutral">{{ tr.msg("settings-save") }}</button></p>
+<p><button class="button-neutral">{{ tr.msg("settings-save-reminders") }}</button></p>
 </form>
 </div>
 </section>
@@ -109,7 +109,7 @@
 {% call fields::number(f, "aide-pauses aide-" ~ f.field.name) %}{% endcall %}></label>
 {% call fields::hint(f) %}{% endcall %}
 {%- endfor %}
-<p><button class="button-neutral">{{ tr.msg("settings-save") }}</button></p>
+<p><button class="button-neutral">{{ tr.msg("settings-save-pauses") }}</button></p>
 </form>
 </div>
 </section>
@@ -144,7 +144,7 @@
 {% call fields::number(f, "aide-" ~ f.field.name) %}{% endcall %}></label>
 {% call fields::hint(f) %}{% endcall %}
 {%- endfor %}
-<p><button class="button-neutral">{{ tr.msg("settings-save") }}</button></p>
+<p><button class="button-neutral">{{ tr.msg("settings-save-review") }}</button></p>
 </form>
 </div>
 </section>

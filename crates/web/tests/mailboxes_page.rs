@@ -224,6 +224,9 @@ async fn ac_p2_t38_mailbox_added_then_put_in_use() -> R {
     // Une boîte neuve part du port chiffré dès la connexion.
     let (_, html) = get(&app, EDIT, &owner).await?;
     assert!(html.contains("<option selected>465</option>"), "{html}");
+    // P1-T27 : avant le premier champ, la page dit qu'il faudra la personne qui gère le serveur.
+    let (before, _) = html.split_once("<form class=\"reglages-form\"").ok_or("formulaire")?;
+    assert!(before.contains("le mot de passe ne se tape pas ici"), "{before}");
     // En service tout de suite : la confirmation dit ce qui manque, sans bouton ; l'envoi direct est refusé.
     let on = form(&[("enabled", "1")]);
     let (status, html) = get(&app, &query(&on), &owner).await?;
