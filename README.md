@@ -124,7 +124,7 @@ secrets et l'analyse de l'image. Méthode : [`docs/TESTING.md`](docs/TESTING.md)
 
 ## Installer et développer
 
-Il faut une machine virtuelle Debian 13 (chez AWS, OVHcloud, Hetzner ou un autre hébergeur), un nom de domaine et une boîte mail.
+Il faut une machine virtuelle Debian 13 ou Ubuntu LTS (chez AWS, OVHcloud, Hetzner ou un autre hébergeur), un nom de domaine et une boîte mail.
 Une commande contrôle la machine, la prépare, vérifie la signature de l'image et démarre l'application. L'image est encore privée :
 un accès se demande au responsable du projet.
 

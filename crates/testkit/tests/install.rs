@@ -200,7 +200,7 @@ fn ac_p2_t50_install_refuses_an_unfit_machine() -> TestResult {
         assert!(shown.contains("1 point(s) à corriger") && sandbox.untouched(), "{env:?} : {shown}");
     }
     for (file, content, said) in [
-        ("etc/os-release", "ID=ubuntu\nVERSION_ID=\"24.04\"\n", "Debian 13"),
+        ("etc/os-release", "ID=ubuntu\nVERSION_ID=\"22.04\"\n", "Debian 13"),
         ("proc/meminfo", "MemTotal: 2000000 kB\n", "4 Go"),
     ] {
         let sandbox = Sandbox::new("inapte")?;
@@ -366,5 +366,28 @@ fn ac_p2_t54_install_follows_the_cloned_copy() -> TestResult {
     let sandbox = Sandbox::new("copie-refus")?;
     assert!(!sandbox.run(&[], ANSWERS, &[("FAKE_UNSIGNED", "verify")])?.status.success());
     assert!(!sandbox.0.join("server/etc/waqf").exists());
+    Ok(())
+}
+
+#[test]
+fn ac_p2_t50_install_accepts_debian_and_ubuntu_lts() -> TestResult {
+    let setup = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/stack/setup-server.sh"))?;
+    let env = [("WAQF_DOMAIN", "support.example.org"), ("WAQF_OWNER_EMAIL", "responsable@example.org")];
+    for (id, version, accepted) in [
+        ("debian", "13", true),
+        ("ubuntu", "24.04", true),
+        ("ubuntu", "26.04", true),
+        ("debian", "12", false),
+        ("ubuntu", "24.10", false),
+        ("linuxmint", "24.04", false),
+    ] {
+        let sandbox = Sandbox::new("systeme")?;
+        let release = format!("NAME=x\nID={id}\nVERSION_ID=\"{version}\"\n");
+        fs::write(sandbox.0.join("server/etc/os-release"), release)?;
+        let out = sandbox.run(&["--check"], "", &env)?;
+        assert_eq!(out.status.success(), accepted, "{id} {version} : {}", text(&out));
+        // Les deux scripts acceptent les mêmes.
+        assert_eq!(setup.contains(&format!("\"{id} {version}\"")), accepted, "{id} {version}");
+    }
     Ok(())
 }

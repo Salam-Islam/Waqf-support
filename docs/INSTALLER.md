@@ -12,7 +12,7 @@ Guide court pour une première installation. Il suffit de savoir ouvrir une conn
 
 | Quoi | Détail |
 |---|---|
-| Une machine réservée à l'outil | Debian 13, processeur x86-64, 4 Go de mémoire (8 conseillés), 15 Go libres au moins. Un petit serveur loué (VPS) ou une machine virtuelle dans un cloud suffit. Vous avez déjà un cluster Kubernetes : [`KUBERNETES.md`](KUBERNETES.md). |
+| Une machine réservée à l'outil | Debian 13, Ubuntu 24.04 ou Ubuntu 26.04, processeur x86-64, 4 Go de mémoire (8 conseillés), 15 Go libres au moins. Un petit serveur loué (VPS) ou une machine virtuelle dans un cloud suffit. Vous avez déjà un cluster Kubernetes : [`KUBERNETES.md`](KUBERNETES.md). |
 | Un compte personnel sur cette machine | avec `sudo` et une **clé SSH**. Pas `root` : le script va lui fermer la porte, ainsi qu'aux mots de passe. |
 | Un nom de domaine | par exemple `support.mon-association.org`, dont l'enregistrement DNS mène à la machine. |
 | Une boîte mail | avec IMAP (port 993) et SMTP (port 465 ou 587), de préférence un mot de passe d'application. |
@@ -86,10 +86,10 @@ copie hors de la machine, simple à mettre en place, à compléter par une copie
 
 | Chez AWS | Ailleurs (OVHcloud, Hetzner, Scaleway, Azure…) |
 |---|---|
-| instance EC2 | VPS ou machine virtuelle, Debian 13, x86-64 |
+| instance EC2 | VPS ou machine virtuelle, Debian 13 ou Ubuntu (24.04, 26.04), x86-64 |
 | groupe de sécurité | pare-feu de l'hébergeur, mêmes trois ports ; s'il n'y en a pas, celui de la machine (posé par le script) suffit |
 | Elastic IP | adresse IP fixe ou réservée ; souvent incluse avec un VPS |
-| compte `admin` | `debian`, un compte choisi, ou seulement `root` (voir ci-dessous) |
+| compte `admin` | `debian`, `ubuntu`, un compte choisi, ou seulement `root` (voir ci-dessous) |
 
 Si votre hébergeur ne donne que `root`, déposez d'abord votre clé SSH chez lui (sinon la dernière ligne échoue), créez votre compte
 (remplacez `amina`), puis reconnectez-vous avec :
@@ -206,12 +206,16 @@ Ouvrez aussi la boîte une fois chez votre hébergeur, pour vérifier les noms d
 |---|---|
 | `sudo waqf status` | Dit si tout va bien : site, tâches de fond, sauvegardes, place libre, version. Chaque problème est nommé avec quoi faire. |
 | `sudo waqf update` | Passe à la dernière version. Montre d'abord ce qui change, puis attend « oui ». |
-| `sudo waqf rollback` | Revient à la version d'avant, si elle marche encore sur la base. Les demandes et les réglages restent. |
+| `sudo waqf rollback` | Revient à la version d'avant. Les demandes et les réglages restent, sauf si elle ne marche plus sur la base : elle revient alors avec la sauvegarde faite juste avant la mise à jour, et la commande le dit avant de commencer. |
 | `sudo waqf backup` | Sauvegarde tout de suite, et copie hors du serveur si c'est réglé. |
 | `sudo waqf offsite` | Règle la copie chiffrée chez un autre fournisseur, ou dans votre compte AWS : questions, essai, première copie. |
 | `sudo waqf restore` | Remet une sauvegarde : elle est vérifiée d'abord, et la base en service est gardée tant que la restaurée n'a pas démarré. |
 | `sudo waqf resume` | Rallume l'envoi après une restauration, une fois les demandes relues. |
+| `sudo waqf domain <adresse>` | Change l'adresse web, par exemple d'un nom d'essai au vrai. Les clés d'accès sont à refaire ; la commande dit ce qui cesse de marcher avant de demander « oui ». Connexion coupée pendant ce temps : relancer la même commande, elle finit et donne le lien. |
 | `sudo waqf logs` | Montre les derniers messages de l'application. |
+
+Vous essayez l'outil sous un nom provisoire ? Prenez dès le début le nom définitif si vous le connaissez : avec une autre adresse, chacun doit
+refaire sa clé d'accès, et le formulaire posé sur votre site est à remplacer.
 
 ## Si quelque chose bloque
 

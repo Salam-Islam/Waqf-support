@@ -8,6 +8,8 @@
 # s'arrête, la base en service est sauvegardée puis remplacée d'un seul geste. Si l'application ne redémarre pas, tout est remis.
 # Aucune réponse ne part d'une base restaurée : sa file contient des réponses peut-être déjà parties. Elles sont retenues, et l'envoi
 # attend « waqf resume ». Les personnes effacées depuis la sauvegarde le sont de nouveau (liste `erasures.list`, gardée hors de la base).
+# WAQF_BACK_FROM, WAQF_BACK_FILES, WAQF_BACK_DIGEST, WAQF_BACK_COPY (waqf rollback seulement) : image en service, fichiers et image de la version d'avant à remettre avec sa
+# sauvegarde, et dossier où copier ceux en service pour revenir ; `lay`, `place` et HOOK viennent de cette commande.
 # WAQF_PREFIX (tests seulement) : dossier mis devant les chemins du serveur.
 set -euo pipefail
 umask 077
@@ -30,10 +32,13 @@ die() {
 	exit 1
 }
 as_deploy() { runuser -u deploy -- env HOME="$PREFIX/home/deploy" "$@"; }
-compose() { as_deploy "$TARGET/waqf-compose" "$@"; }
+# setsid : un Ctrl-C arrêterait Docker au milieu de l'échange, malgré le trap.
+compose() { as_deploy setsid --wait "$TARGET/waqf-compose" "$@"; }
+# base : conteneur de PostgreSQL, relu à chaque fois : un retour arrière peut le recréer en chemin.
+base() { docker ps --quiet --filter label=com.docker.compose.project=waqf --filter label=com.docker.compose.service=postgres; }
 # sql <base> : requête lue sur l'entrée standard, mot de passe lu par le conteneur seul (comme restore-check.sh).
 sql() {
-	docker exec -i "$cid" sh -c 'PGPASSWORD=$(cat /run/secrets/superuser_password) PGOPTIONS="-c client_min_messages=warning" exec psql -h /run/waqf-pg -U postgres -X -q -At -v ON_ERROR_STOP=1 -d "$1"' sh "$1"
+	docker exec -i "$(base)" sh -c 'PGPASSWORD=$(cat /run/secrets/superuser_password) PGOPTIONS="-c client_min_messages=warning" exec psql -h /run/waqf-pg -U postgres -X -q -At -v ON_ERROR_STOP=1 -d "$1"' sh "$1"
 }
 # taken <nom> : date lisible d'une sauvegarde.
 taken() {
@@ -67,7 +72,9 @@ exec 8>"$TARGET.lock"
 flock --nonblock 8 || die "une livraison ou une restauration est en cours"
 exec 9>>"$WAQF_STATE/deploy.lock"
 flock --nonblock 9 || die "une livraison est en cours"
-cid=$(docker ps --quiet --filter label=com.docker.compose.project=waqf --filter label=com.docker.compose.service=postgres) || die "Docker ne répond pas"
+readonly BACK=${WAQF_BACK_FILES:-} FROM=${WAQF_BACK_FROM:-}
+[[ -z $BACK || $(<"$WAQF_STATE/current-digest") == "$FROM" ]] || die "la version en service vient de changer ; rien n'a été changé"
+cid=$(base) || die "Docker ne répond pas"
 [[ -n $cid && $cid != *$'\n'* ]] || die "la base ne tourne pas : sudo waqf status"
 
 folder=$BACKUPS
@@ -80,6 +87,7 @@ mapfile -t found < <(find "$folder" -maxdepth 1 -type f -regextype posix-extende
 	awk '{ stamp = $0; sub(/^[a-z-]*-/, "", stamp); print stamp, $0 }' | sort -r | cut -d' ' -f2)
 ((${#found[@]} > 0)) || die "aucune sauvegarde dans $folder"
 dump=${1:-}
+dump=${dump#"$folder/"} # le chemin complet est accepté, celui d'un autre dossier non
 if [[ -z $dump && ${#found[@]} -eq 1 ]]; then
 	dump=${found[0]}
 elif [[ -z $dump ]]; then
@@ -166,23 +174,41 @@ hold() {
 		as_deploy rm -f "$WAQF_STATE/send-held"
 	fi
 }
+# files <lay ou place> <dossier> : lisibles par deploy et par les conteneurs, comme release.sh.
+files() (umask 022 && "$1" "$2")
+# chosen <digest> : à côté puis renommé, jamais vide après une coupure.
+chosen() { as_deploy tee "$WAQF_STATE/current-digest.tmp" <<<"$1" >/dev/null && as_deploy mv -f "$WAQF_STATE/current-digest.tmp" "$WAQF_STATE/current-digest"; }
+laid=0
+start() {
+	compose up --detach --wait --force-recreate app </dev/null || return 1
+	((laid == 0)) || compose up --detach --wait caddy render </dev/null || return 1
+	smoke
+}
 undo() {
 	trap - EXIT
 	echo "waqf restore : $1 ; la base d'avant est remise" >&2
 	compose stop app </dev/null || true
-	local name
+	local name broken=0
 	for name in "${kept[@]}"; do mv -f "${WAQF_SECRETS:?}/${name:?}.avant" "${WAQF_SECRETS:?}/${name:?}"; done
 	for name in "${added[@]}"; do rm -f -- "${WAQF_SECRETS:?}/${name:?}"; done
 	if ((swapped == 1)); then
+		compose up --detach --wait --no-recreate postgres </dev/null || true
 		sql postgres <<<"BEGIN; ALTER DATABASE waqf RENAME TO $LOADED; ALTER DATABASE $BEFORE RENAME TO waqf; COMMIT;" ||
 			die "remise en échec : la base d'avant s'appelle $BEFORE, et sa sauvegarde est la plus récente « avant-restauration » (docs/OPERATIONS.md §3)"
 	fi
+	drop "$LOADED" || true # d'abord : rend la place dont la suite peut avoir besoin
+	if ((laid == 1)); then
+		files lay "$WAQF_BACK_COPY" || broken=1
+		chosen "$FROM" || broken=1
+		as_deploy tee "$WAQF_STATE/previous" <<<"$return_before" >/dev/null || broken=1
+	fi
 	hold "$held_before" || true
-	drop "$LOADED" || true
-	compose up --detach --wait --force-recreate app </dev/null && smoke || die "application pas relancée : sudo waqf status"
+	((broken == 0)) || die "base remise, mais des fichiers de la pile sont à remettre à la main depuis $WAQF_BACK_COPY, puis : sudo waqf status"
+	start || die "application pas relancée : sudo waqf status"
 	die "restauration annulée, rien n'a changé dans l'application"
 }
 trap 'undo "arrêt inattendu"' EXIT
+[[ -z $BACK ]] || { [[ ! -e $WAQF_BACK_COPY ]] && cp -a "$TARGET" "$WAQF_BACK_COPY"; } || undo "copie des fichiers en service impossible"
 compose stop app </dev/null || undo "arrêt en échec"
 as_deploy env WAQF_BACKUPS="$BACKUPS" "$TARGET/backup.sh" --before-restore || undo "sauvegarde de la base en service en échec"
 
@@ -213,16 +239,29 @@ fi
 hold "$(printf '%s\n' "$held_before" "$live" | sed '/^$/d' | sort -u)" || undo "liste des boîtes coupées en échec"
 sql postgres <<<"BEGIN; ALTER DATABASE waqf RENAME TO $BEFORE; ALTER DATABASE $LOADED RENAME TO waqf; COMMIT;" || undo "échange des bases en échec"
 swapped=1
+if [[ -n $BACK ]]; then
+	return_before=$(<"$WAQF_STATE/previous")
+	laid=1
+	# Le chemin inverse est noté en même temps : une coupure de courant ici laisse un serveur que « waqf rollback » sait reprendre.
+	files place "$BACK" && as_deploy tee "$WAQF_STATE/previous" <<<"$FROM $(basename "$WAQF_BACK_COPY") $WAQF_BACK_DIGEST -" >/dev/null &&
+		chosen "$WAQF_BACK_DIGEST" && as_deploy rm -f "$WAQF_STATE/leaving" || undo "fichiers de la version d'avant pas posés"
+fi
 compose run --rm migrate </dev/null || undo "migrations en échec"
 
 echo "== 4/4 Redémarrage"
-compose up --detach --wait --force-recreate app </dev/null && smoke || undo "l'application ne répond pas sur la base restaurée"
+start || undo "l'application ne répond pas sur la base restaurée"
 trap - EXIT
 drop "$BEFORE" || echo "waqf restore : ancienne base $BEFORE pas supprimée, elle prend de la place" >&2
 for name in "${kept[@]}"; do rm -f -- "${WAQF_SECRETS:?}/${name:?}.avant"; done
 cat <<TXT
 
 RESTAURÉ : la base est celle du $when.
+TXT
+if [[ ! -s $WAQF_STATE/send-held ]]; then
+	echo "Aucune boîte n'envoyait : rien à rallumer. Le bot public s'est peut-être arrêté : le relancer depuis sa page."
+	exit 0
+fi
+cat <<TXT
 Avant de rallumer l'envoi : ouvrir le site, relire les dernières demandes et refaire les réponses qui manquent. Le bot public s'est
 peut-être arrêté : le relancer depuis sa page. Puis : sudo waqf resume
 TXT

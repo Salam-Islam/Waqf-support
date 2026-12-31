@@ -35,7 +35,7 @@ impl Sandbox {
             // `/readyz` n'est plus public (relecture P0, B9) : lu dans le conteneur Caddy, sur le réseau interne.
             (
                 "docker",
-                "echo \"docker-env config=${WAQF_CONFIG_SHA:-} caddyfile=${WAQF_CADDYFILE_SHA:-} av=${WAQF_ANTIVIRUS_SHA:-}\" >> \"$(dirname \"$0\")/../calls.log\"; case \"$*\" in 'volume inspect '*) [ \"$3\" = \"${FAKE_VOLUME:-$3}\" ] || exit 1;; 'ps '*) [ -z \"${FAKE_POSTGRES:-}\" ] || echo cid123;; *' exec '*) [ \"$WAQF_APP_DIGEST\" = \"${FAKE_HEALTHY:-}\" ] && printf ready;; esac; true",
+                "echo \"docker-env config=${WAQF_CONFIG_SHA:-} caddyfile=${WAQF_CADDYFILE_SHA:-} av=${WAQF_ANTIVIRUS_SHA:-}\" >> \"$(dirname \"$0\")/../calls.log\"; case \"$*\" in 'volume inspect '*) [ \"$3\" = \"${FAKE_VOLUME:-$3}\" ] || exit 1;; 'ps '*) [ -z \"${FAKE_POSTGRES:-}\" ] || echo cid123;; *psql*) cat \"$(dirname \"$0\")/../schema\";; *' run --rm migrate') [ -z \"${FAKE_MIGRATE:-}\" ] || echo 200 > \"$(dirname \"$0\")/../schema\";; *' exec '*) [ \"$WAQF_APP_DIGEST\" = \"${FAKE_HEALTHY:-}\" ] && printf ready;; esac; true",
             ),
             ("curl", "if [ \"$WAQF_APP_DIGEST\" = \"${FAKE_HEALTHY:-}\" ]; then printf ok; fi"),
             ("sleep", "true"),
@@ -54,7 +54,7 @@ impl Sandbox {
         }
         fs::write(dir.join("scripts/Caddyfile"), "{$WAQF_DOMAIN} {\n}\n")?;
         let backup = format!(
-            "#!/bin/sh\necho \"backup $* backups=${{WAQF_BACKUPS:-}}\" >> '{}'\n[ -z \"${{FAKE_BACKUP_FAIL:-}}\" ]\n",
+            "#!/bin/sh\necho \"backup $* backups=${{WAQF_BACKUPS:-}}\" >> '{}'\n[ ! -d \"$WAQF_BACKUPS\" ] || echo x > \"$WAQF_BACKUPS/$FAKE_DUMP\"\n[ -z \"${{FAKE_BACKUP_FAIL:-}}\" ]\n",
             log.display()
         );
         fs::write(dir.join("scripts/backup.sh"), backup)?;
@@ -511,5 +511,41 @@ fn ac_p2_t50_deploy_never_starts_on_an_empty_base() -> TestResult {
     // Première livraison : aucune base à retrouver.
     let first = Sandbox::new("volumes-premiere")?;
     assert!(first.run(&new, &[("FAKE_HEALTHY", &new), kept])?.status.success());
+    Ok(())
+}
+
+/// Ce que lit « waqf rollback » quand la base a changé : la dernière sauvegarde que la version remplacée sait lire, même après des
+/// livraisons ratées, quel que soit le script qui a appelé celui-ci.
+#[test]
+fn ac_p2_t54_deploy_notes_the_last_backup_the_old_version_reads() -> TestResult {
+    let (old, new) = (digest('1'), digest('2'));
+    let dump = |n: u8| format!("avant-migration-2027010{n}T000000Z.dump");
+    let sandbox = Sandbox::new("lisible")?;
+    let (state, backups) = (sandbox.0.join("state"), sandbox.0.join("backups"));
+    fs::create_dir(&backups)?;
+    fs::write(sandbox.0.join("schema"), "190\n")?;
+    fs::write(state.join("current-digest"), format!("{old}\n"))?;
+    let folder = backups.display().to_string();
+    let run = |to: &str, healthy: &str, n: u8, more: &[(&str, &str)]| -> Result<bool, Box<dyn Error>> {
+        let name = dump(n);
+        let mut env =
+            vec![("FAKE_HEALTHY", healthy), ("FAKE_POSTGRES", "1"), ("WAQF_BACKUPS", &folder), ("FAKE_DUMP", &name)];
+        env.extend(more);
+        Ok(sandbox.run(to, &env)?.status.success())
+    };
+    let leaving = || fs::read_to_string(state.join("leaving"));
+    // Ratée sans toucher à la base, puis après l'avoir changée : la deuxième sauvegarde est la bonne, les suivantes trop tardives.
+    assert!(!run(&new, &old, 1, &[])?);
+    assert_eq!(leaving()?, format!("{old} 190 {}\n", dump(1)));
+    assert!(!run(&new, &old, 2, &[("FAKE_MIGRATE", "1")])?);
+    assert!(run(&old, &old, 3, &[])?, "la même version, livrée de nouveau");
+    assert_eq!(leaving()?, format!("{old} 190 {}\n", dump(2)));
+    assert!(run(&new, &new, 4, &[])?);
+    assert!(!state.join("leaving").exists());
+    assert_eq!(fs::read_to_string(state.join("replaced"))?, format!("{old} 190 {}\n", dump(2)));
+    // Schéma illisible : rien n'est promis, et la livraison continue.
+    fs::remove_file(sandbox.0.join("schema"))?;
+    assert!(run(&old, &old, 5, &[])?);
+    assert_eq!(fs::read_to_string(state.join("replaced"))?, format!("{new} 0 -\n"));
     Ok(())
 }
