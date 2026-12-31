@@ -103,6 +103,17 @@ rester utilisable et ne jamais déborder sur un téléphone.
   ou de celle qui la contient ; « Réglages » (P2-T36a) mène à une page qui range chaque réglage par sujet : son nom à gauche, son état à droite. Une date s'écrit en toutes lettres (« 23 décembre 2026 »). Au
   téléphone, la navigation est en haut et un tableau trop large défile seul. Le journal d'audit, lui, ne défile
   pas : au téléphone, chaque ligne se lit de haut en bas, chaque case précédée de son nom (P1-T22p).
+- Pages de réglages (P1-T27). Chaque règle a sa source :
+  - « À regarder » ouvre `/admin` : ce qui est anormal, avec son lien ; la ligne porte aussi un badge de prudence. Le normal reste
+    en gris, sans pastille (GOV.UK, « Task list » : attirer l'œil sur ce qui demande un geste).
+  - Un réglage rare va sous `details.plus`, dont le nom dit le contenu, jamais « Avancé » ni « Plus » (Nielsen, « Progressive
+    disclosure » : « Say what's inside », deux niveaux au plus). Un repli ne cache ni une protection, ni un effacement de données
+    personnelles, ni un état anormal (même source : les risques restent au premier niveau), ni ce que la plupart utilisent (GOV.UK,
+    « Details »). Un sujet n'a un repli que pour deux réglages rares au moins.
+  - Une ligne montre l'état, pas une description (Android, « Settings ») ; toute la ligne s'ouvre. Des jours pleins se disent en
+    jours : « 7 jours », pas « 168 heures ».
+  - Sur une page de réglage (`.reglage-bloc`) : le nom et l'explication d'un côté, ce qu'on règle de l'autre (Shopify, modèle
+    « Settings ») ; un nombre se lit en face de son nom ; un bouton d'enregistrement par bloc (Primer, « Saving »).
 - Une vue a une seule place (P1-T22c) : trois onglets « À traiter », « En attente », « En pause » pour « À moi » et pour
   « Toutes » ; « En retard » en tête de liste, sur fond rouge clair, seulement s'il y en a ; le reste (bientôt en retard,
   résolues, spam) en tête du menu « Trier et filtrer », avec les filtres. L'onglet ou la vue ouverte porte

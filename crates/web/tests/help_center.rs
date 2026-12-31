@@ -2042,10 +2042,10 @@ async fn ac_p4_t4_screen_shows_texts_phase_and_refusals(pool: PgPool) -> R {
     let publisher = Agent::new(&pool, "p@example.org", "agent", &["kb_edit", "kb_publish"]).await?;
     let (status, html) = publisher.get("/kb/bulletins").await?;
     assert_eq!(status, StatusCode::OK);
-    // Les langues de l'outil d'abord ; les autres repliées, et ouvertes dès qu'elles portent un texte (P1-T22s).
+    // La langue de l'écran d'abord ; les autres repliées, et ouvertes dès qu'elles portent un texte (P1-T22s, P1-T27).
     let folded = |html: &str| html.split_once(r#"<details class="repli" id="autres-langues""#).map(|p| p.0.to_owned());
     let first = folded(&html).ok_or("repli absent")?;
-    for (lang, before) in [("fr", true), ("ar", true), ("en", true), ("es", false), ("it", false)] {
+    for (lang, before) in [("fr", true), ("ar", false), ("en", false), ("es", false), ("it", false)] {
         assert_eq!(first.contains(&format!(r#"name="message-{lang}""#)), before, "{lang} : {html}");
         assert!(html.contains(&format!(r#"name="message-{lang}""#)), "{lang} : {html}");
     }

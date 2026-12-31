@@ -404,7 +404,7 @@ Le bot est un parcours à boutons écrit par l'équipe, sans IA jusqu'à P7. L'a
 - **F-BULLETIN-3** : un agent peut lier des conversations à un bulletin. À sa résolution, une personne qui a le droit **D24** (administrateur, ou agent à qui il est coché, SPEC §0) PEUT envoyer une réponse groupée (macro) aux conversations liées, avec prévisualisation et confirmation.
 - **AC-BULLETIN-1** : un bulletin expiré n'est plus servi (horloge simulée).
 - **AC-BULLETIN-2** (P4-T4d) : dès qu'un bulletin est en ligne, la liste des demandes le montre en tête à toute l'équipe, seule ou à côté d'une demande : une ligne avec le nombre d'incidents, puis au clic, du plus grave au moins grave, le titre, l'avancement, la fin prévue, les produits concernés s'il y en a, le message et le contournement, dans la langue de l'agent (sinon le français). Un écran déjà ouvert le montre sans être rechargé, en moins de 60 s, et l'oublie une fois le bulletin clos ; un bulletin échu disparaît à la relecture suivante. La liste repliée, ou la page d'une demande au téléphone, ne le montre pas : il faut ouvrir la liste. Rien en cours : rien d'affiché. Des bulletins illisibles ne coupent pas l'accès aux demandes.
-- **AC-BULLETIN-3** (P1-T22s) : le formulaire d'un bulletin montre les langues de l'outil et celles qui portent déjà un texte ; les autres sont repliées, jamais retirées.
+- **AC-BULLETIN-3** (P1-T22s, P1-T27c) : le formulaire d'un bulletin montre la langue de l'écran et celles qui portent déjà un texte ; les autres sont repliées, jamais retirées.
 
 ## 14. IA (F-AI) — détails dans AI.md
 
@@ -471,12 +471,13 @@ entières, jamais le jour en cours.
     part dans l'objectif) sont exactement ceux attendus, semaine par semaine.
   - **AC-REPORT-2** : une demande résolue par le système n'entre pas dans le délai de résolution et est comptée à part ; une demande rouverte
     deux fois dans les 7 jours compte une seule réouverture ; une rouverte au 8ᵉ jour n'en compte aucune.
-  - **AC-REPORT-3** : sous 5, l'écran et le CSV disent « moins de 5 » ; sous 20 demandes, aucun pourcentage, à l'écran comme dans le CSV.
+  - **AC-REPORT-3** : sous 5, le CSV dit « moins de 5 » et l'écran « < 5 », expliqué une fois au-dessus et lu en entier par un lecteur d'écran ; sous 20 demandes, aucun pourcentage, à l'écran comme dans le CSV.
   - **AC-REPORT-4** : un `agent` qui demande les chiffres d'un autre agent reçoit 403 ; un `viewer` ne voit aucun chiffre par agent ; un
     `admin` voit chaque agent, par ordre alphabétique.
   - **AC-REPORT-5** : aucun export ne contient d'adresse, de nom de contact ni de texte ; les requêtes passent par `app_ro`.
   - **AC-REPORT-6** : insérer une réponse de la bibliothèque écrit un `ResponseInserted` sans texte, et le compte de cette réponse augmente de 1.
   - **AC-REPORT-7** : 13 semaines de chiffres s'affichent en moins de 2 s sur 200 000 demandes synthétiques.
+  - **AC-REPORT-8** (P1-T27c) : l'écran montre d'abord neuf lignes par semaine ; les autres tableaux sont sous des replis nommés, sur un seul niveau, jamais retirés.
 
 ## 16. Administration et conformité (F-ADMIN, F-GDPR)
 
@@ -501,6 +502,7 @@ entières, jamais le jour en cours.
   - **AC-ADMIN-3-4** (P1-T22t) : sans nom choisi, un email en arabe porte « دعم الوقف », comme les pages ; un nom choisi est le même dans toutes les langues.
 - **F-ADMIN-4** (ADR 0028) : tous les réglages s'atteignent depuis une seule page, rangés par sujet, avec leur état. Des profils (seul, petite équipe, équipe avec contrôle) les remplissent d'un geste, après avoir montré ce qui change.
   - **AC-ADMIN-4-2** (P2-T36a) : chaque page de réglage et chaque réglage de l'outil s'atteint depuis `/admin` ; chacun n'y voit que ce que ses droits ouvrent, et la page répond 404 à qui n'en a aucun ; l'état se lit sans ouvrir et suit la base (le journal d'audit et les écarts, à consulter, n'en ont pas) ; ce qui se règle encore sur le serveur est montré et dit ; la recherche ignore accents, voyelles et ordre des mots.
+  - **AC-ADMIN-4-3** (P1-T27a) : sur `/admin`, un réglage qui sert rarement est sous un repli qui dit ce qu'il contient ; ce qui protège un compte, efface une donnée personnelle ou est dans un état anormal n'y est jamais ; un état anormal (aucune boîte, envoi éteint, accusé de réception impossible, bot arrêté, IA sans modèle, politique absente quand le formulaire est ouvert, mise à jour en attente, un seul propriétaire) est redit en haut, avec son lien, à qui a le droit de l'ouvrir ; une recherche montre tout.
   - **AC-ADMIN-4-1** (P2-T36) : avec le profil « seul », un propriétaire sans autre compte fait chaque geste de l'outil sans l'accord d'une autre personne ; appliquer un profil ne supprime ni ne ferme rien. La page `/admin/profiles` (D17 pour lire) montre avant et après, puis un propriétaire applique avec sa clé (D20). « Seul » : demandes réparties, donc toutes données à la personne ; jamais d'accord pour le bot. « Petite équipe » : demandes dans « Libres » ; accord pour un changement à risque d'un agent. « Équipe avec contrôle » : demandes réparties ; accord pour chaque mise en ligne du bot. Un accord assoupli n'attend que si le délai de sécurité est coché, comme en AC-ADMIN-1-3. Rien d'autre ne change : ni ce délai de sécurité, ni les délais, ni la conservation, ni les droits.
 - **F-ADMIN-5** (ADR 0028) : la réception et l'envoi d'une boîte peuvent passer par deux fournisseurs. L'écran dit l'état de chaque boîte et essaie la connexion ; un mot de passe n'est jamais montré.
   - **AC-ADMIN-5-1** (P2-T38) : une boîte dont l'envoi a son identifiant et son secret envoie avec eux et reçoit avec les siens ; l'essai nomme ce qui échoue (connexion, mot de passe, dossier) sans rien envoyer à un contact. Un administrateur la lance ; le formulaire de la boîte propose ensuite les dossiers lus chez l'hébergeur.

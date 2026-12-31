@@ -569,6 +569,12 @@ Hors de cette tâche : la voix elle-même (transcription branchable, locale au d
 **[x] P1-T22u** : suite de l'audit du 31 déc. 2026 (G) : l'anonymisation reportée ne disait rien au journal ; elle dit maintenant combien de personnes attendent, une fois par tour. Test : AC-ADMIN-1-12.
 **[x] P1-T22v** : deuxième essai complet du 31 déc. 2026 (lot 1) : recharger la page en écrivant remettait un texte plus ancien, dit « écrit ailleurs » : la page ne reconnaissait que son dernier enregistrement, pas le précédent dont la réponse s'était perdue. Test : `ac_p1_t22_reload_while_writing_keeps_the_last_text_e2e`.
 
+**[~] P1-T27 — Réglages et administration plus simples** (ajoutée le 31 déc. 2026, demande du propriétaire : montrer le nécessaire, ranger le reste, une vraie touche humaine). Principes et sources : `docs/DESIGN.md`, « Pages de réglages ».
+**[x] P1-T27a** : page « Réglages » : ce qui demande qu'on le regarde en haut, les sujets sur deux colonnes, le rare sous un repli nommé. Tests : AC-ADMIN-4-3.
+**[x] P1-T27b** : « Délais et conservation » et « Association et confidentialité » : l'explication d'un côté, le réglage de l'autre ; le repli d'une boîte mail dit ce qu'il contient.
+**[x] P1-T27c** : chiffres de l'équipe sur un écran, le détail sous des replis nommés ; un bulletin commence par la langue de l'écran. Tests : AC-REPORT-3, AC-REPORT-8, AC-BULLETIN-3.
+**[ ] P1-T27d** : page « IA » et boîtes mail, même disposition, après la fusion de P6-T12.
+
 **[x] P1-T23 — Lire les emails comme une discussion** (ajoutée le 28 déc. 2026, demande du propriétaire : « moche à lire, il faut cliquer, pas bien clair », « quelque chose qui ressemble à un chat »).
 **[x] P1-T23a** : bulles du contact et de l'équipe de part et d'autre, email d'origine à un clic à côté de la bulle, citations et marques d'image nettoyées à l'affichage. Tests : AC-INBOX-13.
 **[x] P1-T23b** : échanges précédents de la même personne dans le même fil, au-dessus de la demande, un par clic ; mêmes limites que l'historique (P1-T15) : rien pour une adresse non confirmée. Dans l'aperçu de la liste, une image porte son nom sans `[image: …]`. Tests : AC-INBOX-14.

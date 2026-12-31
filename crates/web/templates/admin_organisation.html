@@ -21,21 +21,28 @@
 <h1>{{ tr.msg("org-title") }}</h1>
 </div>
 </header>
-<section id="nom-outil">
+<section id="nom-outil" class="reglage-bloc">
+<div>
 <h2>{{ tr.msg("tool-name") }}</h2>
-{% call said(self.said(Part::Name), "reglage-erreur-nom") %}{% endcall %}
 <p class="hint" id="aide-nom">{{ tr.msg("tool-name-help") }}</p>
+</div>
+<div>
+{% call said(self.said(Part::Name), "reglage-erreur-nom") %}{% endcall %}
 <form class="reglages-form" hx-post="/admin/organisation/tool-name" hx-sync="this:drop" hx-target="#nom-outil" hx-select="#nom-outil" hx-swap="outerHTML">
 <input type="hidden" name="tool_version" value="{{ tool_version }}">
-<label>{{ tr.msg("tool-name") }}
+<label><span class="visually-hidden">{{ tr.msg("tool-name") }}</span>
 <input type="text" name="tool_name" value="{{ tool_name }}" maxlength="{{ limits::TOOL_NAME_MAX_CHARS }}" placeholder="{{ tr.msg("app-name") }}" dir="auto" autocomplete="off"{% if self.wrong("tool_name") %} aria-invalid="true"{% endif %} aria-describedby="aide-nom{% if self.wrong("tool_name") %} reglage-erreur-nom{% endif %}"></label>
 <p><button class="button-neutral">{{ tr.msg("tool-name-save") }}</button></p>
 </form>
+</div>
 </section>
-<section id="logo">
+<section id="logo" class="reglage-bloc">
+<div>
 <h2>{{ tr.msg("org-logo") }}</h2>
-{% call said(self.said(Part::Logo), "reglage-erreur-logo") %}{% endcall %}
 <p class="hint" id="aide-logo">{{ tr.msg("org-logo-help") }}</p>
+</div>
+<div>
+{% call said(self.said(Part::Logo), "reglage-erreur-logo") %}{% endcall %}
 {%- let current = tr.logo() %}
 {%- if candidate.is_some() || current.is_some() %}
 <form class="reglages-form" hx-post="/admin/organisation/logo" hx-sync="this:drop" hx-target="#logo" hx-select="#logo" hx-swap="outerHTML">
@@ -59,14 +66,18 @@
 <input type="file" id="logo-fichier" accept="image/png,image/jpeg,image/webp,image/gif" aria-describedby="aide-logo logo-etat"></label>
 <p id="logo-etat" role="status" data-envoi='{{ tr.msg("org-logo-sending") }}' data-lourd='{{ tr.msg("org-logo-heavy") }}' data-format='{{ tr.msg("org-logo-format") }}' data-illisible='{{ tr.msg("org-logo-unreadable") }}' data-plein='{{ tr.msg("org-logo-full") }}' data-lent='{{ tr.msg("org-logo-slow") }}' data-session='{{ tr.msg("error-session") }}' data-perime='{{ tr.msg("error-stale") }}' data-occupe='{{ tr.msg("org-logo-busy") }}' data-echec='{{ tr.msg("org-logo-failed") }}'></p>
 </form>
+</div>
 </section>
-<section id="couleur">
+<section id="couleur" class="reglage-bloc">
+<div>
 <h2>{{ tr.msg("org-accent") }}</h2>
-{% call said(self.said(Part::Accent), "reglage-erreur-couleur") %}{% endcall %}
 <p class="hint" id="aide-couleur">{{ tr.msg("org-accent-help") }}</p>
+</div>
+<div>
+{% call said(self.said(Part::Accent), "reglage-erreur-couleur") %}{% endcall %}
 <form class="reglages-form" hx-post="/admin/organisation/accent" hx-sync="this:drop" hx-target="#couleur" hx-select="#couleur" hx-swap="outerHTML">
 <input type="hidden" name="accent_version" value="{{ accent_version }}">
-<label>{{ tr.msg("org-accent") }}
+<label><span class="visually-hidden">{{ tr.msg("org-accent") }}</span>
 <input type="color" name="accent" value="{{ accent }}"{% if self.wrong("accent") %} aria-invalid="true"{% endif %} aria-describedby="aide-couleur{% if self.wrong("accent") %} reglage-erreur-couleur{% endif %}"></label>
 {%- if let Some([light, dark]) = shades %}
 <p class="teintes">
@@ -77,15 +88,19 @@
 <p><button class="button-neutral">{{ tr.msg("org-accent-save") }}</button>
 {%- if shades.is_some() %} <button class="button-link" name="original" value="1">{{ tr.msg("org-accent-back") }}</button>{% endif %}</p>
 </form>
+</div>
 </section>
-<section id="langues">
+<section id="langues" class="reglage-bloc">
+<div>
 <h2>{{ tr.msg("org-languages") }}</h2>
-{% call said(self.said(Part::Languages), "reglage-erreur-langues") %}{% endcall %}
 <p class="hint" id="aide-langues">{{ tr.msg("org-languages-help") }}</p>
+</div>
+<div>
+{% call said(self.said(Part::Languages), "reglage-erreur-langues") %}{% endcall %}
 <form class="reglages-form" hx-post="/admin/organisation/languages" hx-sync="this:drop" hx-target="#langues" hx-select="#langues" hx-swap="outerHTML">
 <input type="hidden" name="languages_version" value="{{ languages_version }}">
 <fieldset aria-describedby="aide-langues{% if self.wrong("language") %} reglage-erreur-langues{% endif %}">
-<legend>{{ tr.msg("org-languages-offered") }}</legend>
+<legend class="visually-hidden">{{ tr.msg("org-languages-offered") }}</legend>
 {%- for l in &SHIPPED %}
 <label><input type="checkbox" name="language" value="{{ l.code }}"{% if self.speaks(l.code) %} checked{% endif %}{% if self.wrong("language") %} aria-invalid="true"{% endif %}> <span lang="{{ l.code }}" dir="{{ l.dir }}">{{ l.name }}</span></label>
 {%- endfor %}
@@ -98,14 +113,18 @@
 </select></label>
 <p><button class="button-neutral">{{ tr.msg("org-languages-save") }}</button></p>
 </form>
+</div>
 </section>
-<section id="fuseau">
+<section id="fuseau" class="reglage-bloc">
+<div>
 <h2>{{ tr.msg("org-zone") }}</h2>
-{% call said(self.said(Part::Zone), "reglage-erreur-fuseau") %}{% endcall %}
 <p class="hint" id="aide-fuseau">{{ tr.msg("org-zone-help") }}</p>
+</div>
+<div>
+{% call said(self.said(Part::Zone), "reglage-erreur-fuseau") %}{% endcall %}
 <form class="reglages-form" hx-post="/admin/organisation/time-zone" hx-sync="this:drop" hx-target="#fuseau" hx-select="#fuseau" hx-swap="outerHTML">
 <input type="hidden" name="zone_version" value="{{ zone_version }}">
-<label>{{ tr.msg("org-zone") }}
+<label><span class="visually-hidden">{{ tr.msg("org-zone") }}</span>
 <select name="time_zone" dir="ltr"{% if self.wrong("time_zone") %} aria-invalid="true"{% endif %} aria-describedby="aide-fuseau{% if self.wrong("time_zone") %} reglage-erreur-fuseau{% endif %}">
 {%- for z in zones %}
 <option value="{{ z }}"{% if *z == zone.as_str() %} selected{% endif %}>{{ z.replace('_', " ") }}</option>
@@ -113,11 +132,15 @@
 </select></label>
 <p><button class="button-neutral">{{ tr.msg("org-zone-save") }}</button></p>
 </form>
+</div>
 </section>
-<section id="confidentialite">
+<section id="confidentialite" class="reglage-bloc">
+<div>
 <h2>{{ tr.msg("org-policy") }}</h2>
+<p class="hint">{{ tr.msg("org-intro") }}</p>
+</div>
+<div>
 {% call said(self.said(Part::Policy), "reglage-erreur") %}{% endcall %}
-<p>{{ tr.msg("org-intro") }}</p>
 {%- if let Some(address) = online %}
 <p id="politique">{{ tr.msg("org-online") }} <a href="{{ address }}" target="_blank" rel="noopener">{{ tr.msg("org-read") }}</a></p>
 {%- else %}
@@ -138,5 +161,6 @@
 <p class="hint">{{ tr.msg("org-help") }}</p>
 <p><button>{{ tr.msg("org-save") }}</button></p>
 </form>
+</div>
 </section>
 {% endblock %}

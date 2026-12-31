@@ -455,7 +455,7 @@ async fn ac_p2_t35_name_shown_everywhere() -> R {
     assert!(html.contains("Réglages enregistrés.") && html.contains(r#"value="Aide &#60;Exemple&#62;""#), "{html}");
     // Dit dans la partie enregistrée, pas dans l'autre.
     let (part, rest) = html
-        .split_once(r#"<section id="nom-outil">"#)
+        .split_once(r#"<section id="nom-outil""#)
         .and_then(|(_, rest)| rest.split_once("</section>"))
         .ok_or("partie")?;
     assert!(part.contains("Réglages enregistrés.") && !rest.contains("Réglages enregistrés."), "{html}");
@@ -539,7 +539,7 @@ async fn ac_p2_t40_zone_saved_or_explained() -> R {
     assert_eq!(post_form(&app, ZONE, &agent, &zone("0", "Europe/Paris")).await?.0, StatusCode::NOT_FOUND);
     let admin = account(&pool, "admin", 2).await?;
     let part = |html: &str| -> R<String> {
-        let part = html.split_once(r#"<section id="fuseau">"#).and_then(|(_, rest)| rest.split_once("</section>"));
+        let part = html.split_once(r#"<section id="fuseau""#).and_then(|(_, rest)| rest.split_once("</section>"));
         Ok(part.ok_or("partie")?.0.to_owned())
     };
     let first = part(&get(&app, PAGE, &admin).await?.2)?;
@@ -626,7 +626,7 @@ async fn ac_p2_t41_unused_language_never_offered() -> R {
 
     let english = format!("{admin}; __Host-waqf-lang=en");
     let html = save_languages(&app, &english, "0", &["ar", "en"], "ar").await?;
-    let part = html.split_once(r#"<section id="langues">"#).ok_or("partie")?.1;
+    let part = html.split_once(r#"<section id="langues""#).ok_or("partie")?.1;
     assert!(part.split("</section>").next().is_some_and(|part| part.contains(r#"<p role="status""#)), "{part}");
 
     // Chaque page suit le navigateur parmi les langues proposées, sinon celle par défaut ; ni cookie ni adresse n'y échappent.
@@ -681,7 +681,7 @@ async fn ac_p2_t41_languages_saved_or_explained() -> R {
         form
     };
     let part = |html: &str| -> R<String> {
-        let part = html.split_once(r#"<section id="langues">"#).and_then(|(_, rest)| rest.split_once("</section>"));
+        let part = html.split_once(r#"<section id="langues""#).and_then(|(_, rest)| rest.split_once("</section>"));
         Ok(part.ok_or("partie")?.0.to_owned())
     };
     let checked = |part: &str| part.matches(" checked").count();
@@ -748,7 +748,7 @@ async fn save_accent(app: &Router, who: &str, fields: &[(&str, &str)]) -> R<Stri
 }
 
 fn accent_part(html: &str) -> R<String> {
-    let part = html.split_once(r#"<section id="couleur">"#).and_then(|(_, rest)| rest.split_once("</section>"));
+    let part = html.split_once(r#"<section id="couleur""#).and_then(|(_, rest)| rest.split_once("</section>"));
     Ok(part.ok_or("partie")?.0.to_owned())
 }
 
@@ -902,7 +902,7 @@ const LOGO: &str = "/admin/organisation/logo";
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR-invente";
 
 fn logo_part(html: &str) -> R<String> {
-    let part = html.split_once(r#"<section id="logo">"#).and_then(|(_, rest)| rest.split_once("</section>"));
+    let part = html.split_once(r#"<section id="logo""#).and_then(|(_, rest)| rest.split_once("</section>"));
     Ok(part.ok_or("partie")?.0.to_owned())
 }
 

@@ -61,6 +61,28 @@ impl Table {
     ];
 }
 
+/// Les lignes à lire chaque semaine, en vue ; les autres sont sous un repli nommé (P1-T27).
+const WEEKLY_FIRST: [&str; 9] = [
+    "reports-received",
+    "reports-trend",
+    "reports-open-new",
+    "reports-open-days",
+    "reports-open-old",
+    "reports-first-median",
+    "reports-first-target",
+    "reports-resolved",
+    "reports-reopened",
+];
+
+/// Les replis sous « Par semaine » : leur nom, sauf pour un tableau seul, qui a déjà le sien.
+const FOLDS: [(Option<&str>, &[Table]); 5] = [
+    (Some("reports-fold-breakdowns"), &[Table::Channels, Table::Languages, Table::Products, Table::Topics]),
+    (None, &[Table::Agents]),
+    (None, &[Table::Responses]),
+    (Some("reports-fold-topics"), &[Table::Exchanges, Table::Automation]),
+    (None, &[Table::Load]),
+];
+
 /// Tableau, nombre de semaines et agent demandés ; `None` si l'adresse est illisible.
 struct Asked {
     table: Table,
@@ -88,8 +110,8 @@ impl Asked {
 /// Une case, déjà masquée. L'écran et l'export écrivent autrement un jour et un délai.
 enum Cell {
     Text(String),
-    /// Ce qui s'écrit à la place d'une valeur qui ne se montre pas.
-    Hidden(String),
+    /// Une valeur qui ne se montre pas : la clé de ce qui s'écrit à sa place.
+    Hidden(&'static str),
     Number(i64),
     /// Lundi de la semaine, AAAA-MM-JJ.
     Day(String),
@@ -119,13 +141,9 @@ fn zone(period: &Period) -> String {
 }
 
 impl Cells<'_> {
-    fn hidden(&self, key: &str) -> Cell {
-        Cell::Hidden(self.0.msg(key))
-    }
-
-    /// `hidden` : ce qui s'écrit à la place d'une valeur masquée.
-    fn number(&self, n: Option<u64>, hidden: &str) -> Cell {
-        n.and_then(|n| i64::try_from(n).ok()).map_or_else(|| self.hidden(hidden), Cell::Number)
+    /// `hidden` : la clé de ce qui s'écrit à la place d'une valeur masquée.
+    fn number(&self, n: Option<u64>, hidden: &'static str) -> Cell {
+        n.and_then(|n| i64::try_from(n).ok()).map_or(Cell::Hidden(hidden), Cell::Number)
     }
 
     fn count(&self, n: Option<u64>) -> Cell {
@@ -138,12 +156,12 @@ impl Cells<'_> {
     }
 
     fn delay(&self, d: Option<Duration>) -> Cell {
-        d.map_or_else(|| self.hidden("reports-no-delay"), |d| Cell::Minutes(d.as_secs() / 60))
+        d.map_or(Cell::Hidden("reports-no-delay"), |d| Cell::Minutes(d.as_secs() / 60))
     }
 
     fn share(&self, share: Option<Share>) -> Cell {
         let (key, n) = match share {
-            None => return self.hidden("reports-no-share"),
+            None => return Cell::Hidden("reports-no-share"),
             Some(Share::Exact(n)) => ("reports-share", n),
             Some(Share::AtLeast(n)) => ("reports-at-least", n),
             Some(Share::AtMost(n)) => ("reports-at-most", n),
@@ -207,7 +225,7 @@ fn weekly(tr: &i18n::Tr<'_>, weeks: &[ShownWeek], period: &Period) -> Sheet {
         vec![
             Cell::Day(date(w.week.start_micros())),
             c.count(w.received),
-            w.trend.map_or_else(|| c.hidden("reports-no-trend"), Cell::Number),
+            w.trend.map_or(Cell::Hidden("reports-no-trend"), Cell::Number),
             c.count(w.open_under_3_days),
             c.count(w.open_3_to_7_days),
             c.count(w.open_over_7_days),
@@ -409,7 +427,8 @@ pub(crate) fn quoted(text: &str) -> String {
 
 fn csv(sheet: &Sheet, tr: &i18n::Tr<'_>) -> String {
     let field = |cell: &Cell| match cell {
-        Cell::Text(text) | Cell::Hidden(text) | Cell::Day(text) => quoted(text),
+        Cell::Text(text) | Cell::Day(text) => quoted(text),
+        Cell::Hidden(key) => quoted(&tr.msg(key)),
         Cell::Number(n) => n.to_string(),
         Cell::Minutes(n) => n.to_string(),
     };
@@ -549,10 +568,10 @@ struct Line {
     cells: Vec<Shown>,
 }
 
-/// Une case écrite pour l'écran ; `hidden` : la valeur ne se montre pas.
+/// Une case écrite pour l'écran ; `short` : la valeur ne se montre pas, et `text` se dit en entier au lecteur d'écran.
 struct Shown {
     text: String,
-    hidden: bool,
+    short: Option<String>,
 }
 
 struct View {
@@ -560,6 +579,21 @@ struct View {
     title: String,
     head: Vec<String>,
     lines: Vec<Line>,
+}
+
+/// Des tableaux en vue (`fold` vide) ou sous un repli qui porte ce nom.
+struct Group {
+    fold: Option<String>,
+    views: Vec<View>,
+}
+
+/// La forme courte d'une valeur masquée. « masqué » ne dit pas « moins de 5 » : la case peut l'être à cause d'une voisine.
+fn short(key: &str) -> &'static str {
+    match key {
+        "reports-few" => "reports-short-few",
+        "reports-few-or-masked" => "reports-short-masked",
+        _ => "reports-short-none",
+    }
 }
 
 /// « 2 j 3 h », « 5 h 10 min » ou « 12 min ».
@@ -577,13 +611,15 @@ fn delay(tr: &i18n::Tr<'_>, minutes: u64) -> String {
 
 fn shown(tr: &i18n::Tr<'_>, cell: &Cell) -> Shown {
     let text = match cell {
-        Cell::Text(text) | Cell::Hidden(text) => text.clone(),
+        Cell::Text(text) => text.clone(),
+        Cell::Hidden(key) => tr.msg(key),
         // Isolé : le signe reste devant le nombre dans une page en arabe.
         Cell::Number(n) => format!("\u{2066}{n}\u{2069}"),
         Cell::Day(day) => tr.day(day),
         Cell::Minutes(n) => delay(tr, *n),
     };
-    Shown { text, hidden: matches!(cell, Cell::Hidden(_)) }
+    let short = if let Cell::Hidden(key) = cell { Some(tr.msg(short(key))) } else { None };
+    Shown { text, short }
 }
 
 fn title(tr: &i18n::Tr<'_>, head: &Head) -> String {
@@ -601,6 +637,15 @@ fn turned(tr: &i18n::Tr<'_>, sheet: &Sheet) -> (Vec<String>, Vec<Line>) {
     head.extend(next().into_iter().map(|week| week.text));
     let line = |label: &Head| Line { agent: None, label: title(tr, label), cells: next() };
     (head, sheet.head.iter().skip(1).map(line).collect())
+}
+
+/// « Par semaine » en deux : les lignes de [`WEEKLY_FIRST`] en vue, les autres sous un repli.
+fn weekly_groups(tr: &i18n::Tr<'_>, all: View) -> [Group; 2] {
+    let first = WEEKLY_FIRST.map(|key| tr.msg(key));
+    let (seen, rest) = all.lines.into_iter().partition(|line| first.contains(&line.label));
+    let title = tr.msg("reports-fold-weeks");
+    let detail = View { name: "weeks-detail", title: title.clone(), head: all.head.clone(), lines: rest };
+    [Group { fold: None, views: vec![View { lines: seen, ..all }] }, Group { fold: Some(title), views: vec![detail] }]
 }
 
 /// Une ligne par rangée. `weeks` : nombre de semaines par agent, quand la première case est son nom.
@@ -623,7 +668,7 @@ struct ReportsPage<'a> {
     moving: String,
     /// Fuseau des semaines et de la charge.
     zone: String,
-    views: Vec<View>,
+    groups: Vec<Group>,
     /// Pourquoi il n'y a pas de tableaux (clé de traduction).
     refused: Option<&'static str>,
 }
@@ -694,15 +739,24 @@ pub(crate) async fn page(
         Some(View { name, title, head, lines })
     };
     let mut page = with_nav(&state, &headers, &principal, "/reports", |tr, csrf_token, nav| {
-        let tables = if refused.is_none() { Table::ALL.as_slice() } else { &[] };
-        let views = tables.iter().filter_map(|(table, name)| view(&tr, *table, *name)).collect();
+        let mut groups = Vec::new();
+        if refused.is_none() {
+            groups.extend(view(&tr, Table::Weeks, "weeks").map(|all| weekly_groups(&tr, all)).into_iter().flatten());
+            for (label, tables) in FOLDS {
+                let listed = Table::ALL.into_iter().filter(|(table, _)| tables.contains(table));
+                let views: Vec<_> = listed.filter_map(|(table, name)| view(&tr, table, name)).collect();
+                let Some(only) = views.first() else { continue };
+                let fold = Some(label.map_or_else(|| only.title.clone(), |key| tr.msg(key)));
+                groups.push(Group { fold, views });
+            }
+        }
         render(&ReportsPage {
             moving: moving(&tr, &period),
             zone: zone(&period),
             nav,
             csrf_token,
             weeks: asked.weeks,
-            views,
+            groups,
             refused,
             tr,
         })

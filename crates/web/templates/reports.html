@@ -15,9 +15,19 @@
 {%- if let Some(reason) = refused %}
 <div class="warnings"><p>{{ tr.msg(reason) }}</p></div>
 {%- endif %}
-{%- for v in views %}
+{%- if !groups.is_empty() %}
+<p class="hint">{{ tr.msg("reports-legend") }}</p>
+{%- endif %}
+{#- Un repli d'un seul tableau porte son titre ; un repli de plusieurs, un nom qui dit lesquels. #}
+{%- for g in groups %}
+{%- if let Some(fold) = g.fold %}
+<details class="plus"><summary>{% if g.views.len() == 1 %}{% for v in g.views %}<h2 id="{{ v.name }}">{{ v.title }}</h2>{% endfor %}{% else %}{{ fold }}{% endif %} <svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#chevron"/></svg></summary>
+{%- endif %}
+{%- for v in g.views %}
 <section>
+{%- if g.fold.is_none() || g.views.len() > 1 %}
 <h2 id="{{ v.name }}">{{ v.title }}</h2>
+{%- endif %}
 <div class="tableau{% if v.name != "agents" %} semaines{% endif %}" role="region" aria-labelledby="{{ v.name }}" tabindex="0">
 <table class="tags">
 <thead>
@@ -29,7 +39,7 @@
 </tbody>
 <tbody>
 {%- endif %}
-<tr>{% if let Some((agent, weeks)) = l.agent %}<th scope="rowgroup" rowspan="{{ weeks }}"><bdi>{{ agent }}</bdi></th>{% endif %}<th scope="row">{{ l.label }}</th>{% for c in l.cells %}<td>{% if c.hidden %}<span class="hint">{{ c.text }}</span>{% else %}{{ c.text }}{% endif %}</td>{% endfor %}</tr>
+<tr>{% if let Some((agent, weeks)) = l.agent %}<th scope="rowgroup" rowspan="{{ weeks }}"><bdi>{{ agent }}</bdi></th>{% endif %}<th scope="row">{{ l.label }}</th>{% for c in l.cells %}<td>{% if let Some(short) = c.short %}<span class="hint"><span aria-hidden="true">{{ short }}</span><span class="visually-hidden">{{ c.text }}</span></span>{% else %}{{ c.text }}{% endif %}</td>{% endfor %}</tr>
 {%- endfor %}
 </tbody>
 </table>
@@ -37,7 +47,13 @@
 {%- if v.name == "weeks" %}
 <p class="hint">{{ moving }}</p>
 {%- endif %}
+{%- if v.name != "weeks-detail" %}
 <p class="hint"><a href="/reports/csv?table={{ v.name }}&amp;weeks={{ weeks }}">{{ tr.msg("reports-export") }}<span class="visually-hidden"> : {{ v.title }}</span></a></p>
+{%- endif %}
 </section>
+{%- endfor %}
+{%- if g.fold.is_some() %}
+</details>
+{%- endif %}
 {%- endfor %}
 {% endblock %}

@@ -2,6 +2,7 @@
 //! s'enregistre d'un geste (D17) ; ce qui ferme ou supprime passe par une confirmation et la clé du propriétaire (D20).
 //! Données inventées, domaines example.*.
 
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::sync::Arc;
 
@@ -155,11 +156,19 @@ async fn ac_p2_t8a_settings_page_by_role() -> R<()> {
     assert!(get(&app, "/admin", &admin).await?.1.contains(r#"href="/admin/settings#"#), "lien dans les réglages");
     let field = r#"name="auto_resolve_hours" value="168" min="24" max="8760""#;
     assert!(
-        html.contains(field) && html.contains("Maximum 8760. Conseillé : jamais.") && html.contains("Conseillé : 365."),
+        html.contains(field) && html.contains("à 8760. Conseillé : jamais.") && html.contains("Conseillé : 365."),
         "{html}"
     );
     assert!(html.contains("Seul un propriétaire") && !html.contains(r#"class="button-neutral">Voir"#), "{html}");
-    assert_eq!(html.matches(" disabled placeholder=").count(), 9);
+    let disabled: Vec<&str> = html
+        .split("<input ")
+        .filter(|field| field.split('>').next().is_some_and(|tag| tag.contains(" disabled")))
+        .filter_map(|field| field.split_once("name=\"")?.1.split('"').next())
+        .collect();
+    let expected: Vec<&str> = std::iter::once("anonymise_on")
+        .chain(domain::service_settings::Lasting::FIELDS.iter().map(|field| field.name))
+        .collect();
+    assert_eq!(BTreeSet::from_iter(disabled), BTreeSet::from_iter(expected), "tout ce qui dure, et rien d'autre");
     assert_eq!(get(&app, &lasting, &admin).await?.0, StatusCode::NOT_FOUND);
     assert_eq!(post(&app, LASTING, &admin, body, true).await?.0, StatusCode::NOT_FOUND);
     let (_, owner) = account(&pool, "o@example.org", "owner", Some(4)).await?;
@@ -169,7 +178,7 @@ async fn ac_p2_t8a_settings_page_by_role() -> R<()> {
         let html = get(&app, PAGE, &format!("{owner}; __Host-waqf-lang={language}")).await?.1;
         assert!(html.contains(&format!("<h1>{title}</h1>")), "{language} : {html}");
         assert!(!html.contains("setting-") && !html.contains(">settings-"), "clé non traduite, {language}");
-        assert_eq!(html.matches("disabled placeholder").count(), 0);
+        assert!(!html.contains(" disabled>"), "{language}");
     }
     assert_eq!(versions(&pool).await?, (0, 0));
     Ok(())
@@ -1428,7 +1437,7 @@ async fn ac_p2_t40_reminders_saved_or_explained() -> R<()> {
     let (status, html) = post(&app, REMINDERS, &admin, &keep("23"), false).await?;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.contains("Valeur hors des limites : Abandonner un avis"), "{html}");
-    assert!(html.contains("Maximum 8760. Conseillé : jamais."), "{html}");
+    assert!(html.contains("à 8760. Conseillé : jamais."), "{html}");
     assert_eq!(post(&app, REMINDERS, &admin, &keep("24"), false).await?.0, StatusCode::OK);
     let html = get(&app, "/admin", &admin).await?.1;
     let (_, item) = html.split_once("/admin/settings#notice_keep_hours\"").ok_or("sommaire")?;

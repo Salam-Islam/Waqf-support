@@ -21,6 +21,22 @@
 {%- if now.sending == Sending::Off %}
 <p id="attente">{% if waiting.replies + waiting.notices == 0 %}{{ tr.msg("sending-waiting-none") }}{% endif %}{% if waiting.replies > 0 %}{{ tr.with("sending-waiting-replies", waiting.replies) }}{% endif %}{% if waiting.notices > 0 %} {{ tr.with("sending-waiting-notices", waiting.notices) }}{% endif %}</p>
 {%- endif %}
+{%- if !gaps.is_empty() %}
+<div class="a-regarder">
+<h2>{{ tr.msg("sending-gaps") }}</h2>
+<ul>
+{%- for gap in gaps %}
+{%- if gap.no_acks %}
+<li><bdi dir="ltr">{{ gap.address }}</bdi> : {{ tr.msg("sending-gap-acks") }}</li>
+{%- endif %}
+{%- if gap.no_check %}
+<li><bdi dir="ltr">{{ gap.address }}</bdi> : {{ tr.msg("sending-gap-check") }}</li>
+{%- endif %}
+{%- endfor %}
+</ul>
+<p class="hint">{{ tr.msg("sending-gaps-hint") }}</p>
+</div>
+{%- endif %}
 <form class="reglages-form" hx-post="/admin/sending" hx-sync="this:drop" hx-target="#envoi" hx-select="#envoi" hx-swap="outerHTML">
 <input type="hidden" name="version" value="{{ version }}">
 <fieldset aria-describedby="aide-sending{% if self.held().is_some() %} verrou{% endif %}">
@@ -34,19 +50,5 @@
 <p class="hint" id="aide-canary">{{ tr.msg("sending-canary-hint") }}</p>
 <p><button>{{ tr.msg("sending-save") }}</button></p>
 </form>
-{%- if !gaps.is_empty() %}
-<h2>{{ tr.msg("sending-gaps") }}</h2>
-<ul>
-{%- for gap in gaps %}
-{%- if gap.no_acks %}
-<li><bdi dir="ltr">{{ gap.address }}</bdi> : {{ tr.msg("sending-gap-acks") }}</li>
-{%- endif %}
-{%- if gap.no_check %}
-<li><bdi dir="ltr">{{ gap.address }}</bdi> : {{ tr.msg("sending-gap-check") }}</li>
-{%- endif %}
-{%- endfor %}
-</ul>
-<p class="hint">{{ tr.msg("sending-gaps-hint") }}</p>
-{%- endif %}
 </section>
 {% endblock %}

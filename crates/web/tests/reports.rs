@@ -100,11 +100,14 @@ fn screen(page: &str, table: &str) -> R<Vec<Vec<String>>> {
     let (_, section) = page.split_once(&format!("<h2 id=\"{table}\">")).ok_or("tableau absent")?;
     let (section, _) = section.split_once("</table>").ok_or("fin du tableau")?;
     let text = |cell: &str| -> String {
-        let inside: String = cell
+        let spoken = cell.split_once("<span aria-hidden=\"true\">").and_then(|(_, c)| c.split_once("</span>"));
+        let inside: String = spoken
+            .map_or(cell, |(_, full)| full)
             .split('<')
             .enumerate()
             .filter_map(|(n, part)| if n == 0 { Some(part) } else { part.split_once('>').map(|p| p.1) })
             .collect();
+        // Une valeur masquée s'écrit en court pour l'œil, et en entier pour le lecteur d'écran : seul l'entier compte ici.
         inside.replace("&#39;", "'").replace(['\u{2066}', '\u{2069}'], "")
     };
     let cells = |row: &str| {
@@ -428,10 +431,14 @@ async fn ac_p2_t6b_small_counts_masked_screen_and_csv() -> R {
         assert_eq!(screen(&page, "channels")?.get(1).and_then(|r| r.get(1)).map(String::as_str), Some(MASKED));
         // Les semaines sont en colonnes : chaque indicateur de l'export est une ligne, dans le même ordre.
         let sheet = rows(&app, &format!("?table=weeks&weeks={weeks}"), &cookie).await?;
-        let shown = screen(&page, "weeks")?;
-        assert_eq!(shown.len(), 18);
-        for (at, line) in shown.iter().enumerate().skip(1) {
-            let (head, weeks) = sheet.split_first().ok_or("en-tête")?;
+        // Neuf lignes en vue, huit sous le repli : ensemble, chaque indicateur une seule fois (P1-T27).
+        let (seen, detail) = (screen(&page, "weeks")?, screen(&page, "weeks-detail")?);
+        assert_eq!((seen.len(), detail.len()), (10, 9));
+        let shown: Vec<_> = seen.iter().chain(&detail).collect();
+        let (head, weeks) = sheet.split_first().ok_or("en-tête")?;
+        for at in 1..18 {
+            let label = head.get(at).ok_or("indicateur")?.trim_end_matches(" (minutes)");
+            let line = shown.iter().find(|line| line.first().is_some_and(|l| l == label)).ok_or(label)?;
             let column: Vec<_> =
                 std::iter::once(head).chain(weeks.iter().rev()).filter_map(|row| row.get(at)).collect();
             let expected: Vec<_> = column
@@ -468,7 +475,7 @@ async fn ac_p2_t28_screen_and_csv_name_the_applied_target() -> R {
         };
         let (_, _, page) = open(&app, "/reports", &cookie, lang).await?;
         let (_, _, sheet) = get(&app, "?table=weeks&weeks=4", &cookie, lang).await?;
-        let labels = screen(&page, "weeks")?;
+        let labels = [screen(&page, "weeks")?, screen(&page, "weeks-detail")?].concat();
         for label in [format!("{first} {target}"), format!("{resolution} {target}")] {
             assert!(labels.iter().any(|line| line.first() == Some(&label)), "écran {lang} : {label}");
             assert!(sheet.lines().next().is_some_and(|head| head.contains(&label)), "CSV {lang} : {label}");

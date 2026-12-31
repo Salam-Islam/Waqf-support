@@ -21,6 +21,7 @@ use domain::updates::{UpdateMode, Waiting};
 use store::bot::BotStoreError;
 use store::conversation::RepoError;
 use store::inbound::{self, InboundError};
+use store::mailboxes;
 use store::service_settings::{Overview, overview, updates};
 
 use crate::admin_bot_rules::{delay, in_force, second_key};
@@ -36,16 +37,54 @@ use crate::session::Signed;
 use crate::triage::spoken_pause;
 use crate::{AppState, HelpCenter, Version, assets, i18n, render, with_nav};
 
+/// Comme `spoken`, mais des jours pleins se disent en jours : « 7 jours », pas « 168 heures ».
+fn plainly(tr: &i18n::Tr<'_>, field: &Field, value: u32) -> String {
+    match field.name.ends_with("_hours") && value >= 48 && value.is_multiple_of(24) {
+        true => tr.with("settings-days", value.div_euclid(24)),
+        false => spoken(tr, field, value),
+    }
+}
+
 /// Un réglage : son nom, son état, et où il se change. `None` : sur le serveur.
 struct Item {
     href: Option<String>,
     label: String,
     state: String,
+    /// Sert à peu de monde : rangé sous une ligne nommée.
+    rare: bool,
+    /// Demande qu'on le regarde : redit en haut de la page, jamais rangé.
+    watch: bool,
 }
 
 struct Topic {
+    /// Clé de traduction du sujet ; celle de son repli la suit de `-more`.
+    key: &'static str,
     title: String,
     items: Vec<Item>,
+    /// Le nom du repli, qui dit ce qu'il contient, et ses réglages.
+    more: Option<(String, Vec<Item>)>,
+}
+
+impl Topic {
+    /// Range les réglages rares, s'ils sont au moins deux : un repli pour une seule ligne ne fait rien gagner.
+    fn fold(&mut self, name: String) {
+        let (rare, items): (Vec<_>, Vec<_>) = self.items.drain(..).partition(|item| item.rare && !item.watch);
+        if rare.len() > 1 && !items.is_empty() {
+            (self.items, self.more) = (items, Some((name, rare)));
+        } else {
+            self.items = items.into_iter().chain(rare).collect();
+        }
+    }
+}
+
+/// Un réglage qui sert rarement.
+fn rare(item: Option<Item>) -> Option<Item> {
+    item.map(|item| Item { rare: true, ..item })
+}
+
+/// Un réglage dont l'état demande qu'on le regarde, si `watch`.
+fn watched(item: Option<Item>, watch: bool) -> Option<Item> {
+    item.map(|item| Item { watch, ..item })
 }
 
 #[derive(Template)]
@@ -59,6 +98,8 @@ struct HomePage<'a> {
     found: Option<usize>,
     too_long: bool,
     topics: Vec<Topic>,
+    /// Ce qui demande qu'on le regarde : adresse, nom et état.
+    watch: Vec<(Option<String>, String, String)>,
     version: Version,
     /// Avertissement G13, pour qui gère l'équipe.
     owner_warning: Option<&'static str>,
@@ -96,6 +137,8 @@ struct Read {
     links: usize,
     /// Boîtes mail en service.
     mailboxes: usize,
+    /// Une boîte au moins ne peut envoyer aucun accusé de réception.
+    no_acks: bool,
     /// Durée des connexions.
     sessions: SessionRule,
     /// Mises à jour : le choix, et la version qui attend.
@@ -114,6 +157,8 @@ enum ReadError {
     Inbound(#[from] InboundError),
     #[error(transparent)]
     Bot(#[from] BotStoreError),
+    #[error(transparent)]
+    Mailbox(#[from] mailboxes::MailboxError),
 }
 
 async fn read(state: &AppState, principal: &Principal) -> Result<Read, ReadError> {
@@ -145,6 +190,7 @@ async fn read(state: &AppState, principal: &Principal) -> Result<Read, ReadError
         owner_warning,
         links,
         mailboxes: admin_mailboxes::in_use(state).await?,
+        no_acks: mailboxes::gaps(&state.pool).await?.iter().any(|gap| gap.no_acks),
         settings,
         overview: overview(&state.pool).await?,
         unprocessed,
@@ -181,12 +227,27 @@ pub(crate) fn spoken(tr: &i18n::Tr<'_>, field: &Field, value: u32) -> String {
     tr.with(unit, value)
 }
 
+/// Durées qu'on ne change presque jamais. Une durée qui protège un compte ou
+/// efface une donnée personnelle n'y est pas : elle reste à l'écran.
+const SELDOM: [&str; 10] = [
+    "sla_soon_hours",
+    "reply_cancel_secs",
+    "notice_keep_hours",
+    "article_review_days",
+    "answer_review_days",
+    "translation_late_days",
+    "bot_list_settled_months",
+    "bot_report_days",
+    "article_feedback_days",
+    "mailbox_archive_months",
+];
+
 /// Les réglages que `principal` atteint, par sujet.
 fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Read, setup: Option<usize>) -> Vec<Topic> {
     let (known, live) = (&read.overview, &read.settings);
     let everyday = can_change_settings(principal).is_ok();
     let link = |allowed: bool, href: &str, key: &str, state: String| {
-        allowed.then(|| Item { href: Some(href.to_owned()), label: tr.msg(key), state })
+        allowed.then(|| Item { href: Some(href.to_owned()), label: tr.msg(key), state, rare: false, watch: false })
     };
     let duration = |name: &str| {
         let days = Everyday::FIELDS.iter().zip(live.everyday().values());
@@ -195,19 +256,22 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
         let (field, value) = days.chain(lasting).chain(reminders).find(|(f, _)| f.name == name)?;
         // L'unité est dans l'état : « (heures) » ne sert que devant un champ vide.
         let label = tr.msg(&label(name)).split(" (").next().unwrap_or_default().to_owned();
-        everyday.then(|| Item { href: Some(format!("/admin/settings#{name}")), label, state: spoken(tr, field, value) })
+        let state = plainly(tr, field, value);
+        let href = Some(format!("/admin/settings#{name}"));
+        everyday.then(|| Item { href, label, state, rare: SELDOM.contains(&name), watch: false })
     };
     let server = |key: &str, state: &str| {
         let state = format!("{} {}", tr.msg(state), tr.msg("hub-on-server"));
-        everyday.then(|| Item { href: None, label: tr.msg(key), state })
+        everyday.then(|| Item { href: None, label: tr.msg(key), state, rare: false, watch: false })
     };
     // Le propriétaire les change, un administrateur les lit.
     let protection = |key: &str, state: String| {
         let label = tr.msg(key).split(" (").next().unwrap_or_default().to_owned();
-        everyday.then(|| Item { href: Some("/admin/settings#bot".to_owned()), label, state })
+        let href = Some("/admin/settings#bot".to_owned());
+        everyday.then_some(Item { href, label, state, rare: false, watch: false })
     };
     let first = Everyday::FIELDS.iter().zip(live.everyday().values()).find(|(f, _)| f.name == "sla_normal_first_hours");
-    let target = first.map(|(field, value)| tr.with("hub-target", spoken(tr, field, value))).unwrap_or_default();
+    let target = first.map(|(field, value)| tr.with("hub-target", plainly(tr, field, value))).unwrap_or_default();
     let pauses: Vec<_> = live.pauses.choices().into_iter().map(|pause| spoken_pause(tr, pause)).collect();
     let pauses = pauses.join(" · ");
     let policy = if known.policy { "hub-online" } else { "hub-offline" };
@@ -227,6 +291,7 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
         Sending::Off if elsewhere => "hub-to-confirm",
         Sending::Off => "hub-off",
         Sending::Replies => "sending-replies",
+        Sending::RepliesAndAcks if read.no_acks => "hub-no-acks",
         Sending::RepliesAndAcks => "sending-replies-acks",
     };
     let sessions: Vec<_> =
@@ -247,13 +312,16 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
             vec![
                 link(can_change_sensitive_settings(principal).is_ok(), first_setup::PATH, "start-title", guide),
                 link(everyday, "/admin/organisation#nom-outil", "tool-name", neutralize_bidi(&tr.app_name())),
-                link(everyday, "/admin/organisation#logo", "org-logo", tr.msg(logo)),
-                link(everyday, "/admin/organisation#couleur", "org-accent", colour),
+                rare(link(everyday, "/admin/organisation#logo", "org-logo", tr.msg(logo))),
+                rare(link(everyday, "/admin/organisation#couleur", "org-accent", colour)),
                 link(everyday, "/admin/organisation#langues", "org-languages", offered.join(" · ")),
-                link(everyday, "/admin/organisation#fuseau", "org-zone", read.zone.spoken()),
-                link(everyday, "/admin/organisation#confidentialite", "org-policy", tr.msg(policy)),
-                link(everyday, "/admin/updates", "updates-title", updates),
-                link(everyday, "/admin/settings-file", "file-title", String::new()),
+                rare(link(everyday, "/admin/organisation#fuseau", "org-zone", read.zone.spoken())),
+                watched(
+                    link(everyday, "/admin/organisation#confidentialite", "org-policy", tr.msg(policy)),
+                    state.desk().is_some() && !known.policy,
+                ),
+                watched(link(everyday, "/admin/updates", "updates-title", updates), waiting.is_some()),
+                rare(link(everyday, "/admin/settings-file", "file-title", String::new())),
             ],
         ),
         (
@@ -284,22 +352,28 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
                 link(everyday, "/admin/settings#objectifs", "hub-targets", target),
                 duration("sla_soon_hours"),
                 duration("auto_resolve_hours"),
-                link(everyday, "/admin/settings#pauses", "settings-pauses", pauses),
+                rare(link(everyday, "/admin/settings#pauses", "settings-pauses", pauses)),
                 link(can_manage_tags(principal).is_ok(), "/admin/tags", "admin-tags-title", active(known.tags)),
                 link(everyday, "/admin/catalogue", "catalogue-title", active(known.catalogue)),
-                link(everyday, "/admin/ai", "ai-title", tr.msg(read.ai)),
+                watched(link(everyday, "/admin/ai", "ai-title", tr.msg(read.ai)), read.ai == "hub-ai-no-model"),
             ],
         ),
         (
             "hub-emails",
             vec![
-                link(
-                    everyday,
-                    admin_mailboxes::PATH,
-                    "mailboxes-title",
-                    active(i64::try_from(read.mailboxes).unwrap_or(i64::MAX)),
+                watched(
+                    link(
+                        everyday,
+                        admin_mailboxes::PATH,
+                        "mailboxes-title",
+                        active(i64::try_from(read.mailboxes).unwrap_or(i64::MAX)),
+                    ),
+                    read.mailboxes == 0,
                 ),
-                link(everyday, "/admin/sending", "sending-title", tr.msg(sending)),
+                watched(
+                    link(everyday, "/admin/sending", "sending-title", tr.msg(sending)),
+                    matches!(sending, "hub-to-confirm" | "hub-off" | "hub-no-acks"),
+                ),
                 link(
                     everyday,
                     "/admin/settings#signature",
@@ -320,25 +394,32 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
                 duration("article_review_days"),
                 link(everyday, "/admin/links", "links-title", active(i64::try_from(read.links).unwrap_or(i64::MAX))),
                 match *state.bot {
-                    Door::Server(_) => server("rail-bot", read.bot),
-                    Door::Screen { .. } => link(everyday, "/admin/public#bot", "rail-bot", tr.msg(read.bot)),
+                    Door::Server(_) => watched(server("rail-bot", read.bot), read.bot == "hub-bot-stopped"),
+                    Door::Screen { .. } => watched(
+                        link(everyday, "/admin/public#bot", "rail-bot", tr.msg(read.bot)),
+                        read.bot == "hub-bot-stopped",
+                    ),
                 },
                 protection("setting-bot_lockout_hours", delay(tr, read.rules)),
                 protection("setting-bot_second_person", tr.msg(second_key(read.rules.second))),
-                link(
+                rare(link(
                     everyday,
                     "/admin/settings#bot_review_days",
                     "bot-review-title",
                     spoken(tr, &BOT_REVIEW, read.review),
-                ),
+                )),
                 duration("answer_review_days"),
                 duration("translation_late_days"),
             ],
         ),
         ("hub-data", kept.chain([copy]).collect()),
     ];
-    let topics =
-        groups.map(|(title, items)| Topic { title: tr.msg(title), items: items.into_iter().flatten().collect() });
+    let topics = groups.map(|(title, items)| Topic {
+        key: title,
+        title: tr.msg(title),
+        items: items.into_iter().flatten().collect(),
+        more: None,
+    });
     topics.into_iter().filter(|topic| !topic.items.is_empty()).collect()
 }
 
@@ -377,12 +458,18 @@ pub(crate) async fn page(
     };
     with_nav(&state, &headers, &principal, "/admin", |tr, csrf_token, nav| {
         let mut topics = topics(&state, &principal, &tr, &read, nav.setup);
+        let watch = topics.iter().flat_map(|topic| &topic.items).filter(|item| item.watch);
+        let watch = watch.map(|item| (item.href.clone(), item.label.clone(), item.state.clone()));
+        let watch = watch.collect();
+        // Une recherche montre tout ce qu'elle trouve : rien n'y est rangé.
         if let Some(words) = &words {
             topics = matching(topics, words);
+        } else {
+            topics.iter_mut().for_each(|topic| topic.fold(tr.msg(&format!("{}-more", topic.key))));
         }
         let found = words.is_some().then(|| topics.iter().map(|topic| topic.items.len()).sum());
         let (version, owner_warning) = (state.version.clone(), read.owner_warning);
-        render(&HomePage { tr, nav, csrf_token, typed, found, too_long, topics, version, owner_warning })
+        render(&HomePage { tr, nav, csrf_token, typed, found, too_long, topics, watch, version, owner_warning })
     })
     .await
 }
