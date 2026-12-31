@@ -122,7 +122,7 @@ test("ac_p5_t7_refused_text_stays_e2e", async ({ page }, info) => {
   await text.fill("Écrivez à aide@example.org");
   await text.press("Control+s");
   await expect(page.locator("#champ-4-text-fr-refus")).toContainText("Pas d’adresse email");
-  await expect(state(page)).toHaveText("Pas enregistré : lisez le message dans le panneau");
+  await expect(state(page)).toHaveText("Pas enregistré : lisez le message affiché");
   await expect(text).toHaveValue("Écrivez à aide@example.org");
   await look(page, info, "refus");
   // Un autre geste ne l'efface pas.
@@ -290,7 +290,7 @@ test("ac_p5_t7_vanished_block_text_kept_e2e", async ({ page }, info) => {
   sql(`UPDATE bot_draft SET plan = $plan$${plan}$plan$;`);
   await field(page, 4, "text-fr").press("Control+Enter");
   await expect(page.locator("#perdus")).toContainText("Un long texte.");
-  await expect(state(page)).toHaveText("Pas enregistré : lisez le message dans le panneau");
+  await expect(state(page)).toHaveText("Pas enregistré : lisez le message affiché");
   await look(page, info, "perdu");
   await page.locator("#perdus").getByRole("button", { name: "Fermer" }).click();
   await expect(page.locator("#perdus")).toBeHidden();
@@ -492,7 +492,7 @@ test("ac_p5_t7_copy_a_block_by_clicks_e2e", async ({ page, context }, info) => {
   const sub = { id: 2, name: "Connexion", kind: "sub", exits: ["Réglé"], blocks: [{ id: 20, type: "start", next: 21 }, { id: 21, type: "sub_end", exit: 0 }] };
   sql(`UPDATE bot_draft SET next_flow = 3, plan = jsonb_insert(plan::jsonb, '{flows,1}', $sub$${JSON.stringify(sub)}$sub$)::text;`);
   const problems = listen(page);
-  for (const [lang, first, paste, copied] of [["fr", 200, "Coller la copie", "Bloc copié"], ["ar", 201, "لصق النسخة", "نُسخ المربع"]] as const) {
+  for (const [lang, first, paste, copied] of [["fr", 200, "Coller la copie", "Copié :"], ["ar", 201, "لصق النسخة", "نُسخ:"]] as const) {
     await speak(context, lang);
     await page.goto("/bot");
     await page.locator("#bloc-4").click();
@@ -556,7 +556,7 @@ test("ac_p5_t7_copy_a_block_by_keys_e2e", async ({ page }, info) => {
   await expect(said).toHaveText("Le Début ne se copie pas");
   await at(4).focus();
   await page.keyboard.press("Control+c");
-  await expect(said).toHaveText("Bloc copié Message : Ouvrez votre profil.");
+  await expect(said).toHaveText("Copié : Message : Ouvrez votre profil.");
   await at(5).focus();
   await page.keyboard.press("Control+v");
   await expect(said).toHaveText("Rien ne suit ce bloc : choisissez-en un autre");
@@ -958,7 +958,7 @@ test("ac_p5_t7_one_refusal_keeps_the_others_e2e", async ({ page }, info) => {
   await expect.poll(gestures).toBe("2");
   await expect(suite(page, 3, 1)).toHaveValue("4");
   // Les gestes suivants sont gardés, et la raison du refus se lit encore.
-  await expect(state(page)).toHaveText("Pas enregistré : lisez le message dans le panneau");
+  await expect(state(page)).toHaveText("Pas enregistré : lisez le message affiché");
   await expect(page.locator("#suite-3-0-refus")).toBeVisible();
   await look(page, info, "refus-relier");
   await page.locator("#bloc-4").click();

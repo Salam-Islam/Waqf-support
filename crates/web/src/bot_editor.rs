@@ -22,10 +22,10 @@ use domain::response::AllowedLinks;
 use domain::{Locale, ResponseId};
 use kb::bot_format::{CitedResponse, GraphExchange, read_graph};
 use sqlx::PgConnection;
-use store::bot;
+use store::bot::{self, Live};
 use store::bot_history::{self, Content, Kept};
 use store::bot_layout::{self, Offsets};
-use store::bot_live::{Online, online};
+use store::bot_live::{self, Online, online};
 use store::bot_notes::{self, Notes};
 use store::bot_presence;
 use store::bot_review::{check_draft, late};
@@ -48,6 +48,30 @@ use crate::inbox::Nav;
 use crate::session::{Reread, Signed};
 use crate::{AppState, assets, i18n, render, with_nav};
 
+/// Ce que voient les visiteurs pendant que l'équipe prépare la suite.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Visitors {
+    /// La version en ligne.
+    Online,
+    /// Le formulaire : le bot est arrêté.
+    Stopped,
+    /// Le formulaire : `bot_source` ne sert pas la version en ligne.
+    Closed,
+    /// Le formulaire : rien n'a encore été mis en ligne.
+    Nothing,
+}
+
+impl Visitors {
+    fn of(live: Live, served: bool) -> Self {
+        match live {
+            Live::Stopped { version: None } => Self::Nothing,
+            Live::Stopped { version: Some(_) } => Self::Stopped,
+            Live::Running { .. } if served => Self::Online,
+            Live::Running { .. } => Self::Closed,
+        }
+    }
+}
+
 /// Ce que montre la page.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Shown {
@@ -55,7 +79,8 @@ pub(crate) enum Shown {
     Empty,
     /// Le bot d'exemple, demandé par son adresse seulement.
     Example,
-    Pending,
+    /// Les changements en attente, et ce que voient les visiteurs pendant ce temps.
+    Pending(Visitors),
     Running,
     /// En ligne, mais le réglage `bot_source` ne la sert pas au public.
     Closed,
@@ -77,7 +102,10 @@ impl Shown {
         match self {
             Self::Empty => "canvas-empty",
             Self::Example => "canvas-example",
-            Self::Pending => "canvas-draft",
+            Self::Pending(Visitors::Online) => "canvas-draft",
+            Self::Pending(Visitors::Stopped) => "canvas-draft-stopped",
+            Self::Pending(Visitors::Closed) => "canvas-draft-closed",
+            Self::Pending(Visitors::Nothing) => "canvas-draft-first",
             Self::Running => "canvas-running",
             Self::Closed => "canvas-closed",
             Self::Stopped => "canvas-stopped",
@@ -163,10 +191,12 @@ enum Check {
     No,
     /// Un texte cité ne se lit plus : on ne sait pas.
     Failed,
-    /// Le total du parcours et du bot entier, et leurs phrases ; celles d'un bloc sont dans le bloc.
+    /// Le total de tout le bot ; les phrases du bot entier et du parcours montré, celles d'un bloc étant dans le bloc.
     Done {
         count: usize,
         told: Vec<Told>,
+        /// Changements écartés à trancher avant la mise en ligne.
+        aside: usize,
         languages: String,
     },
 }
@@ -181,6 +211,8 @@ pub(crate) struct Found {
     compared: Compared,
     /// Révisions des gestes à annuler et à rétablir.
     steps: [Option<u64>; 2],
+    /// Changements écartés qui bloquent la mise en ligne.
+    aside: usize,
 }
 
 impl Found {
@@ -223,14 +255,16 @@ impl Seen {
     }
 }
 
-fn check(found: Option<&Found>, faults: &Faults, flow: Option<&Flow>, tr: &i18n::Tr<'_>) -> Check {
+fn check(found: Option<&Found>, faults: &Faults, flows: &[Flow], flow: Option<&Flow>, tr: &i18n::Tr<'_>) -> Check {
     let (Some(found), Some(flow)) = (found, flow) else { return Check::No };
     if found.findings.is_none() {
         return Check::Failed;
     }
     let own = faults.flows.get(&flow.id).cloned().unwrap_or_default();
-    let count = faults.bot.errors.len() + faults.count(flow);
-    Check::Done { count, told: vec![faults.bot.clone(), own], languages: languages(&found.languages, tr) }
+    let aside = found.aside;
+    // « Rien à corriger » vaut pour tout le bot : la mise en ligne ne regarde pas quel parcours est ouvert.
+    let count = faults.bot.errors.len() + flows.iter().map(|flow| faults.count(flow)).sum::<usize>() + aside;
+    Check::Done { count, told: vec![faults.bot.clone(), own], aside, languages: languages(&found.languages, tr) }
 }
 
 /// `after` : le contenu comparé ; `reader` lit celui-là, ou celui d'avant.
@@ -396,7 +430,8 @@ pub(crate) async fn pending(
     }
     let steps = bot_undo::next(conn).await?;
     let compared = Compared::Draft;
-    let found = Found { languages: checked.languages, findings: checked.findings, layer, compared, steps };
+    let aside = checked.aside;
+    let found = Found { languages: checked.languages, findings: checked.findings, layer, compared, steps, aside };
     Ok(Some((graph, cited, found)))
 }
 
@@ -443,7 +478,11 @@ async fn held(
     let compared = Compared::Version(number);
     Ok((
         Shown::Held,
-        Some((graph, cited, Found { languages, findings: Some(Vec::new()), layer, compared, steps: [None; 2] })),
+        Some((
+            graph,
+            cited,
+            Found { languages, findings: Some(Vec::new()), layer, compared, steps: [None; 2], aside: 0 },
+        )),
     ))
 }
 
@@ -462,6 +501,7 @@ async fn read(state: &AppState, wanted: Wanted) -> Result<Read, ReadError> {
         _ => String::new(),
     };
     let back = matches!(wanted, Wanted::Pending(_, _, true) | Wanted::Held(_, _, true));
+    let served = matches!(state.bot(), Some(Source::Live(_)));
     let (shown, mut graph, responses) = match wanted {
         Wanted::Held(follows, number, _) => match held(&mut conn, &follows, number).await? {
             (shown, Some((graph, responses, comparison))) => {
@@ -473,7 +513,8 @@ async fn read(state: &AppState, wanted: Wanted) -> Result<Read, ReadError> {
         Wanted::Pending(follows, layer, _) => match pending(&mut conn, &follows, allowed, layer).await? {
             Some((graph, responses, findings)) => {
                 found = Some(findings);
-                (Shown::Pending, Some(graph), responses)
+                let live = bot_live::status(&mut conn, &follows).await?.live;
+                (Shown::Pending(Visitors::of(live, served)), Some(graph), responses)
             }
             None => (Shown::Empty, None, Vec::new()),
         },
@@ -484,9 +525,7 @@ async fn read(state: &AppState, wanted: Wanted) -> Result<Read, ReadError> {
         Wanted::Live(sees) => match online(&mut conn, reader.as_deref_mut(), &sees, allowed).await? {
             Online::NoVersion => (Shown::NoVersion, None, Vec::new()),
             Online::Refused => (Shown::Refused, None, Vec::new()),
-            Online::Version { running, exchange } => {
-                version(&exchange, running, matches!(state.bot(), Some(Source::Live(_))))
-            }
+            Online::Version { running, exchange } => version(&exchange, running, served),
         },
     };
     let old = found.as_ref().and_then(Found::old);
@@ -500,7 +539,7 @@ async fn read(state: &AppState, wanted: Wanted) -> Result<Read, ReadError> {
     let old = found.as_ref().and_then(Found::old).filter(|_| back).cloned();
     let after = old.and_then(|old| graph.replace(old));
     let (offsets, notes) = match shown {
-        Shown::Pending if !back => (bot_layout::all(&mut conn).await?, bot_notes::all(&mut conn).await?),
+        Shown::Pending(_) if !back => (bot_layout::all(&mut conn).await?, bot_notes::all(&mut conn).await?),
         _ => (Offsets::new(), Notes::new()),
     };
     let empty = shown == Shown::Empty && bot::never_started(&mut conn).await?;
@@ -616,7 +655,7 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
         let faults = Faults::new(findings.unwrap_or_default(), checked, &tr);
         let seen = (found.as_ref(), after.as_ref(), edits, &offsets, recent.as_ref());
         let drawn = graph.as_ref().zip(flow).and_then(|at| drawn(at, &names, &faults, seen, &tr));
-        let check = check(own, &faults, chosen, &tr);
+        let check = check(own, &faults, listed, chosen, &tr);
         let preview =
             drawn.as_ref().zip(flow).filter(|_| !live && !past).map(|(_, id)| (id.get(), language(None, tr.lang())));
         let flows = listed.iter().map(|f| FlowLink {

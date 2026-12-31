@@ -171,7 +171,11 @@ async fn ac_p5_t11_draft_drawn_block_by_block() -> R {
     seed(&pool, agent).await?;
     let (status, html) = get(&app, "/bot", &cookie, "fr").await?;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains("Les visiteurs voient la version en ligne.") && !html.contains("version=example"), "{html}");
+    assert!(
+        html.contains("Rien n’est encore en ligne : les visiteurs voient le formulaire.")
+            && !html.contains("version=example"),
+        "{html}"
+    );
     for (id, wanted) in [
         (1, vec!["<span>Début</span>"]),
         (2, vec!["Question : <bdi>Prénom</bdi>", "Votre prénom ?", ">Répondu</span><span", ">Passé</span><span"]),
@@ -631,16 +635,20 @@ async fn ac_p5_t11_errors_told_on_the_block() -> R {
     assert!(!block(&html, 10)?.contains("bloc-faute") && !sheet(&html, 10)?.contains("fautes"), "{html}");
     assert!(sheet(&html, 6)?.contains("Aucun chemin n’arrive ici"), "{html}");
     // 2, 3, 4, 5, 6, 9, 15, 16 et 17 ; l'autre parcours : 12.
-    assert!(html.contains("</svg> À corriger : 9</summary>"), "{html}");
+    assert!(html.contains("</svg> À corriger : 10</summary>"), "tout le bot : {html}");
     assert!(html.contains("(1 à corriger)") && html.contains("(9 à corriger)"), "{html}");
     let list =
         html.split(r#"id="a-corriger""#).nth(1).and_then(|rest| rest.split("</details>").next()).ok_or("liste")?;
     assert_eq!(list.matches("data-vers=").count(), 9, "{list}");
+    assert!(
+        list.contains(r#"<a href="/bot?flow=2">"#) && list.contains("</a> (1 à corriger)"),
+        "l'autre parcours : {list}"
+    );
     let plan = html.split(r#"<div id="plan""#).nth(1).and_then(|rest| rest.split("<aside").next()).ok_or("plan")?;
     assert_eq!(plan.matches("plan-faute").count(), 9, "un renvoi ne se répète pas : {plan}");
     let (_, sub) = get(&app, "/bot?flow=2", &cookie, "fr").await?;
     assert!(
-        sub.contains("</svg> À corriger : 1</summary>") && sub.contains("Ce sous-parcours ne sert qu’une fois"),
+        sub.contains("</svg> À corriger : 10</summary>") && sub.contains("Ce sous-parcours ne sert qu’une fois"),
         "{sub}"
     );
     // Un texte de la bibliothèque qui ne se lit plus : le bot se montre, et la page dit qu'elle ne sait pas.
@@ -668,6 +676,27 @@ async fn ac_p5_t11_errors_follow_the_served_languages() -> R {
     assert!(block(&html, 3)?.contains("Réponse archivée</span></p>"), "une seule erreur : {html}");
     let (_, live) = get(&app, "/bot?version=live", &cookie, "fr").await?;
     assert!(!live.contains("a-corriger") && !live.contains("Réponse archivée"), "{live}");
+    Ok(())
+}
+
+/// Ce que voient les visiteurs, dit sans se tromper pendant que l'équipe prépare la suite : la version en ligne seulement si le bot
+/// tourne et que le site la sert.
+#[tokio::test]
+async fn ac_p5_t18_pending_page_tells_what_visitors_see() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let public = app_serving(&pool, web::BotSource::Live, Some(pool.clone()))?;
+    let (agent, cookie) = signed_in(&pool, "agent").await?;
+    seed(&pool, agent).await?;
+    sqlx::query("DELETE FROM bot_draft").execute(&pool).await?;
+    online(&pool, agent).await?;
+    let (_, html) = get(&public, "/bot", &cookie, "fr").await?;
+    assert!(html.contains("Le bot est arrêté : les visiteurs voient le formulaire."), "{html}");
+    sqlx::query("UPDATE bot_live SET state = 'running'").execute(&pool).await?;
+    let (_, html) = get(&app, "/bot", &cookie, "fr").await?;
+    assert!(html.contains("Le bot n’est pas ouvert sur le site : les visiteurs voient le formulaire."), "{html}");
+    let (_, html) = get(&public, "/bot", &cookie, "fr").await?;
+    assert!(html.contains("Les visiteurs voient la version en ligne."), "{html}");
     Ok(())
 }
 

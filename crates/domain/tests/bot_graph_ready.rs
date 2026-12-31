@@ -284,7 +284,7 @@ fn ac_p5_t1_graph_ready_sub_flows() {
     let graph = Graph::new(vec![caller(2, 10, 9, FlowKind::Default), sub(9, 90)]).unwrap();
     assert_eq!(seen(&graph, &served()), one(Level::Advice, GraphCode::SubCalledOnce, GraphPlace::Flow(f(9))));
     assert!(ready_graph(&graph, &served()).is_ok(), "un conseil seul ne bloque pas");
-    // Deux appels depuis le même parcours : un seul parcours appelant.
+    // Deux appels depuis le même parcours : il sert deux fois.
     let twice = flow(
         2,
         FlowKind::Default,
@@ -297,7 +297,7 @@ fn ac_p5_t1_graph_ready_sub_flows() {
         ],
     );
     let graph = Graph::new(vec![twice, sub(9, 90)]).unwrap();
-    assert_eq!(seen(&graph, &served()), one(Level::Advice, GraphCode::SubCalledOnce, GraphPlace::Flow(f(9))));
+    assert_eq!(seen(&graph, &served()), []);
     // Suite d'« Aller à » non reliée ; bloc non atteint dans un sous-parcours.
     let mut lost = sub(9, 90);
     lost.blocks.push(block(99, BlockKind::SubEnd { exit: 0 }));
