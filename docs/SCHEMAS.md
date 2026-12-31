@@ -74,7 +74,7 @@ Le dessin ne montre que les briques et leurs liens. C'est la même pile chez tou
 | Service | Réseaux | Secrets lus | Stockage | Limites |
 |---|---|---|---|---|
 | `caddy` | `edge` (Internet), `internal` | aucun | certificats (volume) | 256 Mio ; seule capacité : écouter sur 80 et 443 |
-| `app` | `internal`, `mail` (sortie filtrée) | `csrf_key`, `db_password`, `ip_hash_key`, `reply_key`, `mailbox-support`, dossier `mailboxes` (lecture) | dossier blobs de l'hôte (0700), socket de la base, dossier d'échange | 1 Gio ; utilisateur 65532 ; aucune capacité |
+| `app` | `internal`, `mail` (sortie filtrée) | `csrf_key`, `db_password`, `db_ro_password`, `ip_hash_key`, `reply_key`, `mailbox-support`, dossier `mailboxes` (lecture) | dossier blobs de l'hôte (0700), socket de la base, dossier d'échange | 1 Gio ; utilisateur 65532 ; aucune capacité |
 | `postgres` | aucun | `superuser_password`, `migrator_password`, `db_password` | données (volume), socket Unix en mémoire (0770) | 1 Gio ; utilisateur 999 ; aucune capacité |
 | `render` | aucun | aucun | dossier d'échange en mémoire (0700, 96 Mio) | 1,5 Gio, 1 processeur ; aucune capacité |
 | `clamd` (option) | aucun | aucun | signatures en lecture seule (volume), socket en mémoire (0750) | 2 Gio (environ 1 utilisé), 1 processeur ; utilisateur 1000 ; aucune capacité |
@@ -82,6 +82,7 @@ Le dessin ne montre que les briques et leurs liens. C'est la même pile chez tou
 | `relay` (option) | `relay` (sans sortie, avec `app` seul), `ai` (sortie filtrée) | aucun | aucun | 128 Mio, 0,5 processeur ; utilisateur 65532 ; aucune capacité |
 | `migrate` | `internal` | `migrator_password` | socket de la base | lancé par `deploy.sh`, puis arrêté |
 | `bootstrap` | `internal` | `superuser_password` | socket de la base | lancé une fois, à la première installation |
+| `read-only-role` | aucun | `superuser_password`, `db_ro_password` | socket de la base | lancé par `deploy.sh` après `migrate` : donne au rôle de lecture seule son mot de passe, puis s'arrête |
 
 Points à retenir :
 
@@ -255,7 +256,7 @@ Surveillance, en trois étages :
 
 Limite à connaître : **rien ne lit encore `/tasksz` automatiquement**. L'alerte externe est prévue (P2-T7) ; aujourd'hui la sonde se
 lit à la main sur le serveur. L'empreinte d'audit est une option de la pile (`compose.audit.yaml`, ajoutée par `deploy.sh` quand la configuration règle `audit_anchor_to`) : elle
-monte le secret `db_ro_password` dans `app` et déclare la commande ponctuelle `audit-check`. Sans ce secret, les chiffres de l'équipe ne sont pas servis (503, P2-T6b1) et la page du journal d'audit ne lit rien (P2-T24). De même, `compose.send.yaml` (ajoutée si `waqf.env` contient `WAQF_SEND_SECRET=oui`, P2-T38a) monte dans `app` le secret `mailbox-send` d'un fournisseur d'envoi séparé.
+déclare la commande ponctuelle `audit-check`. De même, `compose.send.yaml` (ajoutée si `waqf.env` contient `WAQF_SEND_SECRET=oui`, P2-T38a) monte dans `app` le secret `mailbox-send` d'un fournisseur d'envoi séparé.
 
 ## 5. Réception d'un email
 
