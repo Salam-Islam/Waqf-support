@@ -65,7 +65,7 @@ chaque membre concerné, par la même file d'envoi.
 
 Sources : `deploy/stack/compose.yaml`, `Caddyfile`, `waqf-egress.sh`, `backup.sh`, `offsite.sh`, `restore-check.sh`, les unités `waqf-*.timer`, `Dockerfile`.
 
-Dans un cluster (P2-T53), les mêmes services sont réunis dans un seul pod par le chart `deploy/helm/waqf` : [`KUBERNETES.md`](KUBERNETES.md).
+Dans un cluster (P2-T53), les mêmes services sont réunis dans un seul pod par le chart `deploy/helm/waqf`, sauf la copie hors du cluster, chaque nuit dans un pod à part : [`KUBERNETES.md`](KUBERNETES.md).
 
 ![Déploiement sur une machine virtuelle : pare-feu de l'hébergeur, pare-feu de la machine, quatre conteneurs, disque de la machine, boîte mail et registre d'images à l'extérieur](schemas/deploiement-vm.svg)
 

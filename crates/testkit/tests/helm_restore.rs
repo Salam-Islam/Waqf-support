@@ -1,4 +1,4 @@
-//! Restaurer dans un cluster (P2-T53b). Côté pod, `restore.sh` et `backup.sh` du chart tournent dans l'image de PostgreSQL du chart, avec les
+//! Restaurer dans un cluster (P2-T53b). Côté pod, `restore.sh`, `backup.sh` et `files.sh` du chart tournent dans l'image de PostgreSQL du chart, avec les
 //! vraies migrations. Côté poste, `deploy/helm/restore.sh` parle à un faux `kubectl`. Le pod lui-même n'est pas rejoué ici.
 
 use std::error::Error;
@@ -197,6 +197,10 @@ async fn ac_p2_t53_restore_swaps_at_start_and_holds_replies() -> TestResult {
     let said = db.restore(&["load", &night])?;
     assert!(said.contains("0 demande(s)") && said.contains(" UTC"), "{said}");
     assert_eq!((db.contacts()?.as_str(), db.sending()?.as_str()), ("avant depuis", "live"), "le service continue");
+    assert_eq!(db.restore(&["passwords"])?, "mailbox-support");
+    db.sql("waqf_restauration", "UPDATE mailboxes SET enabled = false")?;
+    assert_eq!(db.restore(&["passwords"])?, "", "une boîte éteinte n'exige rien");
+    db.sql("waqf_restauration", "UPDATE mailboxes SET enabled = true")?;
     // Un pod qui redémarre sans demande ne change rien.
     db.restore(&["apply"])?;
     assert_eq!((db.contacts()?.as_str(), db.state()?.as_str()), ("avant depuis", "chargee"));
@@ -295,9 +299,12 @@ async fn ac_p2_t53_restore_failure_keeps_the_service() -> TestResult {
     db.ok(&["rmdir", "/backups/waqf/.part.dump"])?;
     let left = db.sql("waqf_restauration", "SELECT count(*) FROM contacts WHERE display_name = 'entre-temps'")?;
     assert_eq!((left.as_str(), db.contacts()?.as_str()), ("1", "avant depuis"));
-    for step in [&["load", night.as_str()][..], &["want", &night], &["apply"], &["undo", &night], &["apply"]] {
+    for step in [&["load", night.as_str()][..], &["want", &night], &["apply"], &["undo", &night]] {
         db.restore(step)?;
     }
+    // Le nom d'une sauvegarde porte la seconde : deux dans la même n'en feraient qu'une.
+    db.ok(&["sleep", "1.1"])?;
+    db.restore(&["apply"])?;
     let copies = db.restore(&["list"])?.matches("avant-restauration-").count();
     assert_eq!(copies, 3, "une avant chaque échange, une avant la remise");
     service("annulée")?;
@@ -318,13 +325,25 @@ async fn ac_p2_t53_restore_on_a_new_disk() -> TestResult {
     old.migrate().await?;
     let night = old.night()?;
     let new = Database::start("neuf")?;
-    let archive = Command::new("docker").args(["exec", &old.name, "tar", "-C", "/backups", "-c", "waqf"]).output()?;
-    let mut receive = Command::new("docker")
-        .args(["exec", "-i", &new.name, "tar", "-C", "/backups", "-x"])
-        .stdin(Stdio::piped())
-        .spawn()?;
-    receive.stdin.take().ok_or("entrée")?.write_all(&archive.stdout)?;
-    assert!(receive.wait()?.success());
+    // Comme `restore.sh --from` : rangée seulement si elle est arrivée entière, et jamais à la place d'une autre.
+    let send = |name: &str, content: &[u8], sum: &str| -> Result<bool, Box<dyn Error>> {
+        let mut receive = Command::new("docker")
+            .args(["exec", "-i", &new.name, "bash", "/etc/waqf/restore.sh", "receive", name, sum])
+            .stdin(Stdio::piped())
+            .spawn()?;
+        let _ = receive.stdin.take().ok_or("entrée")?.write_all(content);
+        Ok(receive.wait()?.success())
+    };
+    for name in [night.replace(".dump", ".roles.sql"), night.clone()] {
+        let file = format!("/backups/waqf/{name}");
+        let content = Command::new("docker").args(["exec", &old.name, "cat", &file]).output()?.stdout;
+        let sum = old.ok(&["sha256sum", &file])?.split(' ').next().ok_or("empreinte")?.to_owned();
+        assert!(!send(&name, content.get(..100).ok_or("contenu")?, &sum)?, "coupée");
+        assert!(!send(&format!("../{name}"), &content, &sum)?, "nom inattendu");
+        assert!(send(&name, &content, &sum)? && send(&name, &content, &sum)?, "rejouable");
+        assert!(!send(&name, b"abc", &sha("abc")?)?, "même nom, autre contenu");
+        assert_eq!(new.ok(&["sha256sum", &file])?.split(' ').next(), Some(sum.as_str()));
+    }
     let (started, text) = new.inside(&["env", "WAQF_IMAGE=x", "bash", "/etc/waqf/backup.sh", "before-change"])?;
     assert!(!started && text.contains("base vide"), "{text}");
 
@@ -350,12 +369,119 @@ async fn ac_p2_t53_restore_drill_sees_every_loss() -> TestResult {
     let result = last()?;
     assert!(result.starts_with("OK ") && result.contains("têtes=1 comptes=1 clés=0"), "{result}");
     assert_eq!(db.bases()?, "waqf", "base jetable supprimée");
+    // Les fichiers des emails, relus par l'autre conteneur du pod.
+    let (good, bad) = (sha("abc")?, sha("autre")?);
+    for (n, name) in [&good, &bad].into_iter().enumerate() {
+        db.sql(
+            "waqf",
+            &format!(
+                "SET session_replication_role = replica; INSERT INTO inbound_emails (id, mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes) VALUES \
+                 (gen_random_uuid(), (SELECT id FROM mailboxes), 'inbox', 1, {}, 'stored', decode('{name}', 'hex'), 1)",
+                n + 1
+            ),
+        )?;
+    }
+    db.ok(&["sleep", "1.1"])?;
+    let script = "mkdir -p /tmp/files/blobs /tmp/desk; bash /etc/waqf/backup.sh now >/dev/null; printf abc | sha256sum >/dev/null
+        for text in abc autre; do sha=$(printf $text | sha256sum | cut -c1-64); dir=/tmp/files/blobs/sha256/${sha:0:2}/${sha:2:2}; mkdir -p $dir; printf $text > $dir/$sha; done";
+    db.ok(&["bash", "-c", script])?;
+    let reader =
+        "WAQF_BLOBS=/tmp/files/blobs WAQF_DESK=/tmp/desk WAQF_WATCH_SECONDS=1 exec bash /etc/waqf/files.sh watch";
+    assert!(Command::new("docker").args(["exec", "--detach", &db.name, "bash", "-c", reader]).status()?.success());
+    let drill = [
+        "env",
+        "WAQF_DESK=/tmp/desk",
+        "WAQF_RECHECK_SECONDS=1",
+        "WAQF_DESK_SECONDS=20",
+        "bash",
+        "/etc/waqf/restore.sh",
+        "check",
+    ];
+    db.ok(&drill)?;
+    assert!(last()?.contains("fichiers=2 lus=2"), "{}", last()?);
+    let file = format!("/tmp/files/blobs/sha256/{}/{}/{bad}", bad.get(..2).ok_or("nom")?, bad.get(2..4).ok_or("nom")?);
+    db.ok(&["sh", "-c", &format!("echo x > {file}")])?;
+    assert!(
+        !db.inside(&drill)?.0
+            && last()?.contains(&format!(
+                "1 fichier(s) encore attendu(s) par la base, absent(s) du disque ou abîmé(s), dont : {}",
+                bad.get(..12).ok_or("nom")?
+            )),
+        "{}",
+        last()?
+    );
+    assert_eq!(db.ok(&["cat", "/backups/waqf/files-damaged.log"])?, bad);
+    // Purgé depuis la sauvegarde : ce n'est pas une perte.
+    db.ok(&["rm", &file])?;
+    assert!(!db.inside(&drill)?.0, "absent");
+    db.sql("waqf", &format!("SET session_replication_role = replica; DELETE FROM inbound_emails WHERE raw_sha256 = decode('{bad}', 'hex')"))?;
+    db.ok(&drill)?;
+    assert!(last()?.contains("fichiers=2 lus=1") && db.bases()? == "waqf", "{}", last()?);
+    // Disque des fichiers perdu : des centaines d'absents se disent vite, au lieu de figer l'exercice et les sauvegardes avec lui.
+    db.sql("waqf", "SET session_replication_role = replica; INSERT INTO inbound_emails (id, mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes)
+        SELECT gen_random_uuid(), (SELECT id FROM mailboxes), 'inbox', 2, n, 'stored', sha256(n::text::bytea), 1 FROM generate_series(1, 1000) n")?;
+    db.ok(&["sh", "-c", "sleep 1.1; bash /etc/waqf/backup.sh now"])?;
+    let began = std::time::Instant::now();
+    assert!(!db.inside(&drill)?.0 && last()?.contains("1000 fichier(s) encore attendu(s)"), "{}", last()?);
+    assert!(began.elapsed() < Duration::from_secs(60), "{:?}", began.elapsed());
+    // Un seul exercice à la fois, lecture des fichiers comprise ; une restauration, elle, n'attend pas cette lecture.
+    let slow = "WAQF_DESK=/tmp WAQF_DESK_SECONDS=15 exec bash /etc/waqf/restore.sh check";
+    assert!(Command::new("docker").args(["exec", "--detach", &db.name, "bash", "-c", slow]).status()?.success());
+    db.ok(&["bash", "-c", "for i in {1..60}; do ls /tmp/ask.* 2>/dev/null && exit; sleep 0.2; done; exit 1"])?;
+    let (done, text) = db.inside(&drill)?;
+    assert!(!done && text.contains("un exercice est déjà en cours"), "{text}");
+    let list = db.restore(&["list"])?;
+    let newest = list.split(' ').next().unwrap_or("").to_owned();
+    db.restore(&["load", &newest])?;
+    db.restore(&["undo", &newest])?;
+    db.ok(&["bash", "-c", "exec 7>>/backups/waqf/.drill.lock; flock --timeout 30 7"])?;
+    // Personne ne répond : un échec, pas un exercice réussi sans les fichiers.
+    let alone = ["env", "WAQF_DESK=/tmp", "WAQF_DESK_SECONDS=1", "bash", "/etc/waqf/restore.sh", "check"];
+    assert!(!db.inside(&alone)?.0 && last()?.contains("ne répond pas"), "{}", last()?);
+    db.sql("waqf", "SET session_replication_role = replica; DELETE FROM inbound_emails")?;
+    db.ok(&["sh", "-c", "sleep 1.1; bash /etc/waqf/backup.sh now"])?;
     db.sql("waqf", "INSERT INTO agents (email, display_name, role, created_at) VALUES ('b@example.org', 'b', 'owner', now() - interval '1 hour')")?;
     db.refused(&["check"], "1 compte(s)")?;
     db.sql("waqf", "DELETE FROM agents WHERE display_name = 'b'")?;
     db.sql("waqf", "ALTER TABLE audit.audit_log DISABLE TRIGGER ALL; DELETE FROM audit.audit_log")?;
     db.refused(&["check"], "n'existent plus à l'identique")?;
     assert!(last()?.starts_with("ECHEC ") && db.bases()? == "waqf");
+    Ok(())
+}
+
+/// Copie hors du cluster (P2-T53b2) : la liste des fichiers gardés, demandée à la vraie base.
+#[tokio::test]
+async fn ac_p2_t53_offsite_list_comes_from_the_real_database() -> TestResult {
+    let database = Database::start("liste")?;
+    database.migrate().await?;
+    database.sql("waqf", "UPDATE service_settings SET (org_name, org_address, org_contact, org_host, org_mail_host, org_backup_days, org_outside_eu, privacy_updated_at) = ('Asso', 'Adresse', 'a@example.org', 'H', 'M', 90, false, now())")?;
+    // Un email gardé, un email purgé. Sans leur boîte ni les autres lignes d'une vraie réception.
+    let raw = |id: u8, byte: &str| {
+        format!(
+            "INSERT INTO inbound_emails (id, mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes) VALUES \
+             ('00000000-0000-0000-0000-00000000000{id}', gen_random_uuid(), 'inbox', 1, {id}, 'stored', decode(repeat('{byte}', 32), 'hex'), 1);"
+        )
+    };
+    database.sql(
+        "waqf",
+        &format!(
+            "SET session_replication_role = replica; {} {} INSERT INTO inbound_purges (inbound_id, reason) VALUES ('00000000-0000-0000-0000-000000000002', 'retention');",
+            raw(1, "aa"),
+            raw(2, "bb")
+        ),
+    )?;
+    // Dossier créé par Kubernetes, à root : remplacé.
+    database.ok(&["mkdir", "-m", "700", "/backups/waqf"])?;
+    let root = Command::new("docker")
+        .args(["exec", "--user=0", &database.name, "mkdir", "-p", "/backups/waqf/offsite"])
+        .status()?;
+    assert!(root.success());
+    let script = "WAQF_OFFSITE=true bash /etc/waqf/backup.sh now >/dev/null && [ -O /backups/waqf/offsite ] && touch /backups/waqf/offsite/ask && \
+                  WAQF_OFFSITE=true WAQF_APP_PORT=1 WAQF_BACKUP_HOUR=24 timeout 3 bash /etc/waqf/backup.sh watch; cat /backups/waqf/kept.list";
+    let list = database.ok(&["bash", "-c", script])?;
+    let (dump, rest) = list.split_once('\n').ok_or("liste")?;
+    assert!(dump.starts_with("dump waqf-") && dump.ends_with("Z.dump"), "{dump}");
+    assert_eq!(rest, format!("days 90\nfile {}\nfin", "aa".repeat(32)));
     Ok(())
 }
 
@@ -395,8 +521,32 @@ case "$*" in
   undo\ *) if [ "$state" = essai ]; then echo annulee; else echo aucune; fi > "$BOX/state" ;;
   confirm) echo retenue > "$BOX/state"; [ -z "${CUT_CONFIRM:-}" ] || exit 1 ;;
   held) printf '%s' "${HELD:-}" ;;
+  passwords) printf '%s\n' ${NEEDED:-} ;;
   esac ;;
+'exec waqf-0 -c backup -- bash /etc/waqf/backup.sh kept waqf_restauration') printf '%s' "${KEPT:-}" ;;
+'exec -i waqf-0 -c backup -- bash /etc/waqf/restore.sh receive '* | 'exec -i waqf-0 -c files -- bash /etc/waqf/files.sh '*)
+  # Les vrais scripts du pod, sur des dossiers d'ici.
+  export WAQF_BACKUPS=$BOX/backups WAQF_SUPERUSER_SECRET=$BOX/state WAQF_BLOBS=$BOX/files/blobs
+  mkdir -p "$BOX/files/blobs"
+  if [ "$9" = receive ] && [ "$5" = files ] && [ -e "$BOX/cut" ]; then
+    rm "$BOX/cut"; head -c 2600 | bash "$CHART/files.sh" receive; exit 1
+  fi
+  [ "$9" != receive ] || [ -z "${NO_FILES:-}" ] || [ "$5" != files ] || exit 1
+  exec bash "$CHART/${8##*/}" "${@:9}" ;;
+'get statefulset waqf '*volumes*) echo waqf-secrets ;;
+"get secret waqf-secrets"*' --ignore-not-found '*) [ ! -d "$BOX/${3/waqf-/}" ] || echo "secret/$3" ;;
+'get secret waqf-secrets'*'range $key'*) ls "$BOX/${3/waqf-/}" 2>/dev/null | tr '\n' ' ' ;;
+'get secret waqf-secrets'*) key=${5#*index . \"}; cat "$BOX/${3/waqf-/}/${key%%\"*}" 2>/dev/null || true ;;
+'create secret generic waqf-secrets-mailboxes') mkdir "$BOX/secrets-mailboxes" ;;
+'patch secret waqf-secrets'*)
+  [ -z "${NO_PATCH:-}" ] || [ "$3" = waqf-secrets ] || exit 1
+  grep -oE '"[a-z_.-]+":("[^"]*"|null)' | while IFS=: read -r key value; do
+    key=${key//\"/}
+    if [ "$value" = null ]; then rm "$BOX/${3/waqf-/}/$key"; else printf %s "${value//\"/}" > "$BOX/${3/waqf-/}/$key"; fi
+  done ;;
 'delete pod waqf-0 '*)
+  [ ! -d "$BOX/secrets" ] || { rm -rf "$BOX/read" "$BOX/read-mailboxes"; cp -r "$BOX/secrets" "$BOX/read"; }
+  [ ! -d "$BOX/secrets-mailboxes" ] || cp -r "$BOX/secrets-mailboxes" "$BOX/read-mailboxes"
   [ -z "${NO_DELETE:-}" ] || exit 1
   echo "uid-$RANDOM$RANDOM" > "$BOX/uid"
   case "$state" in voulue) echo "${APPLIED:-essai}" ;; annulee) echo aucune ;; *) echo "$state" ;; esac > "$BOX/state" ;;
@@ -435,6 +585,7 @@ impl Cluster {
             .env("KUBECTL", self.0.join("kubectl"))
             .env("BOX", &self.0)
             .env("NIGHT", NIGHT)
+            .env("CHART", deploy().join("helm/waqf/files"))
             .env("WAQF_POLL_SECONDS", "0")
             .env("WAQF_START_SECONDS", "1")
             .envs(env.iter().copied())
@@ -556,5 +707,178 @@ fn ac_p2_t53_restore_command_sends_again_only_when_asked() -> TestResult {
     assert!(said.code == Some(1) && said.text.contains("n'est pas finie"), "{}", said.text);
     let said = cluster.run(&["support", "--check"], "", &[])?;
     assert!(said.code == Some(0) && said.calls.trim_end().ends_with("restore.sh check"), "{}", said.calls);
+    Ok(())
+}
+
+fn sha(text: &str) -> Result<String, Box<dyn Error>> {
+    let out = Command::new("sh").args(["-c", "printf %s \"$1\" | sha256sum", "sh", text]).output()?;
+    Ok(String::from_utf8(out.stdout)?.split(' ').next().ok_or("empreinte")?.to_owned())
+}
+
+/// Chemin d'un fichier d'email, rangé par son empreinte.
+fn place(blobs: &Path, content: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let name = sha(content)?;
+    Ok(blobs.join("sha256").join(name.get(..2).ok_or("nom")?).join(name.get(2..4).ok_or("nom")?).join(name))
+}
+
+const EMAILS: [&str; 4] = ["un", "deux", "trois", "quatre"];
+
+/// Une copie ouverte par `offsite-open.sh`, et des secrets gardés à part.
+fn opened(cluster: &Cluster) -> Result<PathBuf, Box<dyn Error>> {
+    let from = cluster.0.join("copie");
+    for dir in ["backups", "secrets", "blobs/sha256"] {
+        fs::create_dir_all(from.join(dir))?;
+    }
+    fs::write(from.join("backups").join(NIGHT), "PGDMP")?;
+    fs::write(from.join("backups").join(NIGHT.replace(".dump", ".roles.sql")), "CREATE ROLE app_rw;")?;
+    for content in EMAILS {
+        let path = place(&from.join("blobs"), content)?;
+        fs::create_dir_all(path.parent().ok_or("dossier")?)?;
+        fs::write(path, content)?;
+    }
+    fs::write(from.join("blobs/erasures.list"), "efface-1\nefface-2\n")?;
+    fs::write(from.join("secrets/reply_key"), "ancien")?;
+    // Comme sur une machine : une boîte ajoutée depuis l'écran, et le premier fournisseur d'envoi, resté hors du dossier.
+    fs::create_dir_all(from.join("secrets/mailboxes"))?;
+    fs::write(from.join("secrets/mailboxes/mailbox-ventes.fr"), "mot-de-passe")?;
+    fs::write(from.join("secrets/mailbox-send"), "envoi")?;
+    fs::write(from.join("secrets/mailbox-support"), "")?;
+    fs::create_dir_all(cluster.0.join("secrets"))?;
+    fs::create_dir_all(cluster.0.join("backups"))?;
+    fs::write(cluster.0.join("secrets/reply_key"), "Y2xlLWQtaWNp")?; // cle-d-ici
+    fs::write(cluster.0.join("secrets/superuser_password"), "eA==")?;
+    Ok(from)
+}
+
+impl Cluster {
+    /// Le Secret, ou ce que le dernier pod démarré en a lu.
+    fn keys(&self, folder: &str) -> Result<String, Box<dyn Error>> {
+        let mut found = Vec::new();
+        let boxes = self.0.join(format!("{folder}-mailboxes"));
+        for entry in fs::read_dir(self.0.join(folder))?
+            .chain(boxes.is_dir().then(|| fs::read_dir(boxes)).transpose()?.into_iter().flatten())
+        {
+            let entry = entry?;
+            found.push(format!("{}={}", entry.file_name().to_string_lossy(), fs::read_to_string(entry.path())?));
+        }
+        found.sort();
+        Ok(found.join(" "))
+    }
+
+    fn emails(&self) -> usize {
+        let there = |content: &&&str| {
+            place(&self.0.join("files/blobs"), content)
+                .is_ok_and(|path| fs::read_to_string(path).is_ok_and(|t| t == **content))
+        };
+        EMAILS.iter().filter(there).count()
+    }
+}
+
+const TRUSTED: &str = "oui\nsupport.example.org\n";
+const HERE_BEFORE: &str = "reply_key=Y2xlLWQtaWNp superuser_password=eA==";
+const BROUGHT: &str =
+    "mailbox-send=ZW52b2k= mailbox-ventes.fr=bW90LWRlLXBhc3Nl reply_key=YW5jaWVu superuser_password=eA==";
+
+/// Cluster neuf : la copie hors du cluster y arrive en une commande, fichiers et secrets compris, même si l'envoi est coupé.
+#[test]
+fn ac_p2_t53_restore_from_a_copy_brings_files_and_secrets() -> TestResult {
+    let cluster = Cluster::new("copie", "aucune")?;
+    let from = opened(&cluster)?;
+    let path = from.display().to_string();
+    // Un fichier abîmé et une liste déjà commencée dans ce cluster ; le premier envoi est coupé au milieu.
+    let damaged = place(&cluster.0.join("files/blobs"), "deux")?;
+    fs::create_dir_all(damaged.parent().ok_or("dossier")?)?;
+    fs::write(&damaged, "de")?;
+    fs::write(cluster.0.join("files/blobs/erasures.list"), "efface-1\n")?;
+    fs::write(cluster.0.join("cut"), "")?;
+    let said = cluster.run(&["support", "--from", &path], TRUSTED, &[])?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    assert!(said.text.contains("RESTAURÉ") && said.text.contains("secrets/ip_hash_key absent"), "{}", said.text);
+    assert!(said.text.contains("en clair"), "{}", said.text);
+    assert!(said.text.matches("à envoyer").count() >= 2, "envoi coupé puis repris : {}", said.text);
+    assert_eq!((cluster.emails(), cluster.state()?.as_str()), (4, "retenue"));
+    assert_eq!(fs::read_to_string(cluster.0.join("files/blobs/erasures.list"))?, "efface-1\nefface-2\n");
+    assert_eq!(fs::read_to_string(cluster.0.join("backups").join(NIGHT))?, "PGDMP");
+    assert!(cluster.0.join("backups").join(NIGHT.replace(".dump", ".roles.sql")).is_file());
+    assert_eq!(cluster.keys("secrets")?, BROUGHT, "les anciens ne sont gardés que le temps de la restauration");
+    let (sent, want) = (said.calls.rfind("files.sh erasures"), said.calls.find("restore.sh want"));
+    assert!(sent.is_some() && sent < want, "les fichiers arrivent avant l'échange : {}", said.calls);
+    for secret in ["cle-d", "Y2xl", "mot-de-passe", "bW90", "ZW52"] {
+        assert!(!said.calls.contains(secret) && !said.text.contains(secret), "{secret}");
+    }
+    Ok(())
+}
+
+/// Rien ne change si la copie est douteuse, si on renonce, si un envoi échoue ; une restauration annulée remet aussi les secrets.
+#[test]
+fn ac_p2_t53_restore_from_a_copy_changes_nothing_on_failure() -> TestResult {
+    let cluster = Cluster::new("copie-refus", "aucune")?;
+    let from = opened(&cluster)?;
+    let path = from.display().to_string();
+    for (answer, env, expected) in [
+        ("non\n", vec![], "rien n'a été changé"),
+        ("oui\nnon\n", vec![], "rien n'a été changé"),
+        (TRUSTED, vec![("REFUSE", "1")], "sauvegarde refusée"),
+        (TRUSTED, vec![("NO_FILES", "1")], "pas tous envoyés"),
+        (TRUSTED, vec![("CUT_WANT", "1")], "rien n'a été changé"),
+        (TRUSTED, vec![("NO_DELETE", "1")], "rien n'a été changé"),
+        (TRUSTED, vec![("NO_PATCH", "1")], "secrets pas enregistrés"),
+    ] {
+        let said = cluster.run(&["support", "--from", &path], answer, &env)?;
+        assert!(said.code == Some(1) && said.text.contains(expected), "{answer:?} {env:?} : {}", said.text);
+        assert_eq!((cluster.state()?.as_str(), cluster.keys("secrets")?.as_str()), ("aucune", HERE_BEFORE), "{env:?}");
+        assert!(answer != "non\n" || !said.calls.contains("receive"), "rien n'est envoyé avant le premier « oui »");
+    }
+    // L'application ne démarre pas, ou le pod abandonne : elle repart avec les secrets d'avant.
+    for env in [[("BROKEN", "essai")], [("APPLIED", "aucune")]] {
+        let said = cluster.run(&["support", "--from", &path], TRUSTED, &env)?;
+        assert!(said.code == Some(1) && !said.text.contains("RESTAURÉ"), "{}", said.text);
+        assert_eq!((cluster.state()?.as_str(), said.calls.matches("delete pod").count()), ("aucune", 2), "{env:?}");
+        assert_eq!(cluster.keys("secrets")?, HERE_BEFORE, "{env:?}");
+        assert_eq!(cluster.keys("read")?, cluster.keys("secrets")?, "lus par le dernier pod");
+    }
+    // Poste arrêté plus tôt, secrets de l'ancien serveur peut-être déjà lus par le pod : il repart avec ceux d'ici avant toute question.
+    fs::write(cluster.0.join("secrets/reply_key"), "autre")?;
+    fs::write(cluster.0.join("secrets/avant.reply_key"), "Y2xlLWQtaWNp")?;
+    let said = cluster.run(&["support", "--from", &path], "non\n", &[])?;
+    assert_eq!((said.code, said.calls.matches("delete pod").count()), (Some(1), 1), "{}", said.text);
+    assert_eq!((cluster.keys("secrets")?.as_str(), cluster.keys("read")?.as_str()), (HERE_BEFORE, HERE_BEFORE));
+    // Copie incomplète : dit avant la dernière question.
+    let kept = format!("{}\n{}\n", sha("un")?, sha("perdu")?);
+    let said = cluster.run(&["support", "--from", &path], "oui\nnon\n", &[("KEPT", &kept)])?;
+    assert!(said.text.contains("ATTENTION : 1 fichier(s) d'emails attendus"), "{}", said.text);
+    // Un mot de passe que rien n'apporte : dit avant la dernière question, avec la commande. Celui de la copie ne manque pas.
+    let needed = [("NEEDED", "mailbox-perdue mailbox-ici mailbox-ventes.fr")];
+    fs::create_dir_all(cluster.0.join("secrets-mailboxes"))?;
+    fs::write(cluster.0.join("secrets-mailboxes/mailbox-ici"), "eA==")?;
+    let said = cluster.run(&["support", "--from", &path], "oui\nnon\n", &needed)?;
+    assert!(said.text.contains("« mailbox-perdue » absent") && said.text.contains("--mailbox mailbox-perdue"));
+    assert_eq!(said.text.matches("absent, l'application").count(), 1, "{}", said.text);
+    // Ordinateur plein : une liste mal écrite n'est pas une liste vide.
+    let bad = cluster.0.join("bad");
+    fs::create_dir_all(&bad)?;
+    for tool in ["sort", "cp"] {
+        fs::write(bad.join(tool), "#!/bin/sh\nexit 2\n")?;
+        fs::set_permissions(bad.join(tool), fs::Permissions::from_mode(0o755))?;
+        let said = cluster.run(
+            &["support", "--from", &path],
+            TRUSTED,
+            &[("PATH", &format!("{}:/usr/bin:/bin", bad.display()))],
+        )?;
+        assert!(said.code == Some(1) && !said.calls.contains("restore.sh want"), "{tool} : {}", said.text);
+        fs::remove_file(bad.join(tool))?;
+    }
+    // Dossier qui n'est pas une copie ouverte.
+    fs::write(from.join("backups/waqf-20270103T031700Z.dump"), "PGDMP")?;
+    let said = cluster.run(&["support", "--from", &path], TRUSTED, &[])?;
+    assert!(
+        said.code == Some(1) && said.text.contains("une seule sauvegarde") && said.calls.is_empty(),
+        "{}",
+        said.text
+    );
+    fs::remove_file(from.join("backups/waqf-20270103T031700Z.dump"))?;
+    std::os::unix::fs::symlink("/etc/passwd", from.join("blobs/sha256/lien"))?;
+    let said = cluster.run(&["support", "--from", &path], TRUSTED, &[])?;
+    assert!(said.code == Some(1) && said.text.contains("autre chose") && said.calls.is_empty(), "{}", said.text);
     Ok(())
 }

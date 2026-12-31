@@ -213,6 +213,26 @@ fn ac_p2_t22k_release_copies_deploys_and_proves() -> TestResult {
 }
 
 #[test]
+fn ac_p2_t54_release_modes_do_not_depend_on_a_noexec_tmp() -> TestResult {
+    // Essai du 31 déc. 2026 : l'archive est extraite dans /tmp ; monté en « noexec » (serveur durci), `[[ -x ]]` y répond non
+    // pour tout fichier, et les scripts étaient posés sans droit d'exécution. Imité ici par un fichier qui porte le droit pour
+    // d'autres que celui qui lance : le mode posé vient des bits du fichier, pas de ce que le système laisse exécuter là.
+    let sandbox = Sandbox::new("noexec")?;
+    fs::set_permissions(sandbox.archive().join("deploy.sh"), fs::Permissions::from_mode(0o655))?;
+    let out = sandbox.run(&[])?;
+    let said = text(&out);
+    assert!(out.status.success(), "{said}");
+    let mode = fs::metadata(sandbox.target().join("deploy.sh"))?.permissions().mode();
+    assert_eq!(mode & 0o777, 0o755, "{said}");
+    // Même règle dans les deux autres scripts qui posent des fichiers depuis un dossier copié.
+    for name in ["deploy/install.sh", "deploy/stack/release.sh", "deploy/stack/rename-stack.sh"] {
+        let script = fs::read_to_string(repo().join(name))?;
+        assert!(!script.contains("-x $file"), "{name}");
+    }
+    Ok(())
+}
+
+#[test]
 fn ac_p2_t22k_release_stops_before_writing() -> TestResult {
     let cases = [
         ("signature", ("FAKE_COSIGN_FAIL", "1"), "autre commit"),

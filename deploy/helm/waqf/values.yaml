@@ -11,10 +11,9 @@ image:
   # Secrets d'accès au registre, tant que l'image est privée : [{ name: waqf-registry }]
   pullSecrets: []
 
-# Secret créé par deploy/helm/create-secrets.sh, dans le même espace de noms.
+# Secret créé par deploy/helm/create-secrets.sh, dans le même espace de noms. Les mots de passe des boîtes mail sont à part, dans
+# `<ce nom>-mailboxes`, créé par le même script avec `--mailbox`.
 secretName: waqf-secrets
-# `true` si ce Secret contient aussi `mailbox-send` (fournisseur d'envoi séparé, OPERATIONS §2).
-mailboxSendSecret: false
 
 # Préfixe des numéros de demande : 1 à 5 lettres majuscules.
 conversationPrefix: WS
@@ -56,7 +55,7 @@ networkPolicy:
   extraEgress: []
 
 # Disques. `storageClass` vide : celle du cluster par défaut. `existingClaim` : un volume déjà créé.
-# Ils survivent à `helm uninstall`. Agrandir se fait ici ; réduire est impossible.
+# `backups` : 4 Gio libres de plus que les sauvegardes si la copie hors du cluster est réglée. Ils survivent à `helm uninstall`. Agrandir se fait ici ; réduire est impossible.
 persistence:
   database: { size: 20Gi, storageClass: "", existingClaim: "" }
   files: { size: 20Gi, storageClass: "", existingClaim: "" }
@@ -67,6 +66,21 @@ acceptEmptyDatabase: false
 
 # Heure UTC à partir de laquelle la base est sauvegardée, chaque jour (0 à 23).
 backupHour: 3
+
+# Copie chiffrée hors du cluster, chaque nuit après la sauvegarde (docs/KUBERNETES.md). `url` vide : éteinte.
+offsite:
+  # Espace S3 verrouillé, créé par deploy/offsite-bucket.sh : https://<serveur du fournisseur>/<nom de l'espace>
+  url: ""
+  region: ""
+  # Clé PUBLIQUE de chiffrement (age1…). La clé privée reste chez vous, jamais dans le cluster.
+  recipient: ""
+  # Secret créé par `create-secrets.sh <espace de noms> --offsite` : la clé d'accès, qui sait seulement déposer.
+  secretName: waqf-offsite
+  # Image officielle de Docker, avec curl et openssl.
+  image: buildpack-deps:trixie-curl@sha256:0ef1f7985094f84de459839374fcab108f9d03dd4b324b68bdc6daf7a7905f4c
+  # Outil de chiffrement, téléchargé une fois et comparé à son empreinte avant chaque usage. Sans accès à GitHub : votre propre adresse.
+  ageUrl: https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz
+  ageSha256: cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10
 
 # Mêmes images que deploy/stack/compose.yaml (comparées par un test).
 caddy:

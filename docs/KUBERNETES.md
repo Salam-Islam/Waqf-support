@@ -3,7 +3,7 @@
 Pour une organisation qui a **déjà** un cluster et quelqu'un pour l'entretenir. Sinon, une simple machine ([`INSTALLER.md`](INSTALLER.md))
 est plus simple et tout aussi solide : l'outil tourne en un seul exemplaire, un cluster n'y ajoute aucune haute disponibilité.
 
-> Essayé dans un cluster k3s 1.34 d'un seul nœud : installation, mise à jour, version cassée, retour arrière, restauration. **Pas encore essayé** sur
+> Essayé dans un cluster k3s 1.34 d'un seul nœud : installation, mise à jour, version cassée, retour arrière, restauration, copie hors du cluster (vers un serveur S3 de test), et sa remise en service dans un second cluster, vide. **Pas encore essayé** sur
 > AWS (EKS), Azure (AKS) ou Google (GKE), ni avec une vraie boîte mail, ni derrière une vraie entrée HTTPS.
 
 ## Ce que le chart installe
@@ -47,7 +47,8 @@ par l'entrée du cluster (Ingress).
    bash deploy/helm/create-secrets.sh support
    ```
 
-   Gardez-en une copie dans votre coffre de mots de passe (`kubectl -n support get secret waqf-secrets -o yaml`). Tant que l'image est
+   Gardez-en une copie dans votre coffre de mots de passe (`kubectl -n support get secret waqf-secrets -o yaml`), et plus tard une de
+   `waqf-secrets-mailboxes`, où vont les mots de passe des boîtes. Tant que l'image est
    privée, ajoutez l'accès : `kubectl -n support create secret docker-registry waqf-registry --docker-server=ghcr.io
    --docker-username=… --docker-password=…`, et `pullSecrets` ci-dessous.
 
@@ -113,18 +114,23 @@ kubectl -n support exec waqf-0 -c backup -- bash -c 'getent hosts github.com >/d
   if timeout 5 bash -c "</dev/tcp/github.com/443" 2>/dev/null; then echo OUVERT; else echo bloqué; fi'
 ```
 
-## Brancher la boîte mail
+## Brancher une boîte mail
 
-```sh
-bash deploy/helm/create-secrets.sh support --mailbox      # demande le mot de passe, sans l'afficher
-kubectl -n support exec -i waqf-0 -c postgres -- sh -c 'PGPASSWORD=$(cat /run/secrets/migrator_password) psql -v ON_ERROR_STOP=1 -h /run/waqf-pg -U migrator -d waqf' <<'SQL'
-INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, enabled)
-VALUES ('support@mon-association.org', 'mon-association.org', 'imap.hebergeur.example', 993, 'smtp.hebergeur.example', 587, 'mailbox-support', true);
-SQL
-kubectl -n support rollout restart statefulset/waqf
-```
+Autant de boîtes que vous voulez, sans redémarrer :
 
-La suite (envoi, dossiers) est la même que sur une machine : [`INSTALLER.md`](INSTALLER.md). Un secret changé n'est lu qu'après ce redémarrage.
+1. À l'écran, avec un compte propriétaire : « Boîtes mail », « Ajouter une boîte ». Donner à son mot de passe un nom, par exemple
+   `mailbox-support`.
+2. La page montre alors la commande à lancer sur votre poste, depuis le dossier de l'outil. Elle demande le mot de passe deux fois, sans l'afficher :
+
+   ```sh
+   bash deploy/helm/create-secrets.sh support --mailbox mailbox-support
+   ```
+
+3. Attendre deux minutes environ, puis « Tester » à l'écran, et mettre la boîte en service.
+
+La même commande remplace un mot de passe. Changer d'hébergeur, ou envoyer par un autre fournisseur, demande un **nouveau** nom : l'ancien
+continue de servir jusqu'à la fin du changement. Ces mots de passe sont dans un Secret à part, `waqf-secrets-mailboxes` : gardez-en aussi une copie dans votre coffre.
+La suite (envoi, dossiers) est la même que sur une machine : [`INSTALLER.md`](INSTALLER.md).
 
 ## Joindre un service d'IA extérieur
 
@@ -158,8 +164,12 @@ L'application précédente revient avec les données d'aujourd'hui. **Seulement 
 sinon, l'ancienne application tournerait sur une base qu'elle ne comprend pas. Dans ce cas, prenez un instantané des disques avant la
 mise à jour : c'est lui qui permet de revenir. Même règle pour `--rollback-on-failure` (Helm 4) ou `--atomic` (Helm 3), qui font ce retour seuls.
 
+**Installé depuis `main` avant janvier 2027** : le mot de passe de la boîte a changé de Secret. Le poser **avant** `helm upgrade`, sinon
+l'application ne redémarre pas : `create-secrets.sh support --mailbox mailbox-support` (et `mailbox-send` s'il existe). Retirer `mailboxSendSecret` de vos réglages.
+
 **Agrandir un disque** se fait à part d'une mise à jour : un disque ne rétrécit pas, donc `helm rollback` vers une révision où il était plus
-petit est refusé. Pour revenir quand même, relancez `helm upgrade` avec l'ancienne empreinte et la nouvelle taille.
+petit est refusé. Pour revenir quand même, relancez `helm upgrade` avec l'ancienne empreinte et la nouvelle taille, après
+vous être replacé sur l'étiquette de cette ancienne version (`git checkout v…`) : le chart et l'image vont ensemble.
 
 **« base vide alors que des sauvegardes existent »** dans le journal de `backup-before-change` : l'application refuse de démarrer, car la vraie
 base n'est pas sur le disque monté. Vérifiez `persistence.database` avant tout ; `acceptEmptyDatabase: true` repart de zéro, exprès.
@@ -175,9 +185,59 @@ kubectl -n support exec waqf-0 -c backup -- bash /etc/waqf/backup.sh check && ec
 kubectl -n support exec waqf-0 -c backup -- bash /etc/waqf/backup.sh now     # une tout de suite
 ```
 
-**Ce n'est pas suffisant seul** : ces sauvegardes sont dans le même cluster, et les fichiers des emails n'y sont pas. Programmez des
-instantanés réguliers des trois disques (`VolumeSnapshot`, ou l'outil de votre hébergeur), et gardez les secrets ailleurs. Il n'y a pas
-encore ici de copie chiffrée vers un stockage S3, qui existe sur une machine.
+**Ce n'est pas suffisant seul** : ces sauvegardes sont dans le même cluster, et les fichiers des emails n'y sont pas. Réglez la copie
+ci-dessous, gardez les secrets ailleurs, et programmez si possible des instantanés des trois disques (`VolumeSnapshot`, ou l'outil de
+votre hébergeur) : c'est le retour le plus rapide.
+
+### Copie chiffrée hors du cluster
+
+Chaque nuit, la dernière sauvegarde et les fichiers des emails partent, chiffrés, vers un stockage S3 qui interdit de les effacer pendant
+30 jours. Mêmes protections, mêmes limites et même coût que sur une machine : [`OPERATIONS.md`](OPERATIONS.md) §3, « Copie hors du serveur ».
+
+1. **Sur votre ordinateur**, suivre les étapes 1 à 3 de cette page : la clé de chiffrement, l'espace verrouillé
+   (`deploy/offsite-bucket.sh`), et une clé d'accès qui sait **seulement déposer**. Le rôle AWS sans clé n'est pas encore pris en charge ici.
+2. **Enregistrer la clé d'accès** dans le cluster ; rien ne s'affiche :
+
+   ```sh
+   bash deploy/helm/create-secrets.sh support --offsite
+   ```
+
+3. **Ajouter à `mes-reglages.yaml`**, puis relancer la commande `helm upgrade` de l'installation :
+
+   ```yaml
+   offsite:
+     url: https://s3.eu-west-3.amazonaws.com/mon-espace
+     region: eu-west-3
+     recipient: age1… # la clé PUBLIQUE ; la clé privée reste chez vous
+   ```
+
+4. **Lancer la première copie** sans attendre la nuit, et lire ce qu'elle dit. Elle commence par vérifier que la clé ne sait ni lire ni effacer :
+
+   ```sh
+   kubectl -n support exec waqf-0 -c backup -- bash /etc/waqf/backup.sh now
+   kubectl -n support delete job premiere-copie --ignore-not-found
+   kubectl -n support create job --from=cronjob/waqf-offsite premiere-copie
+   kubectl -n support wait --for=condition=Ready pod -l job-name=premiere-copie --timeout=3m
+   kubectl -n support logs -f job/premiere-copie
+   ```
+
+5. **La relire une fois** sur votre ordinateur (« Relire la copie », même page) : une copie jamais relue ne compte pas. Y vérifier aussi le verrou, et
+   ajouter le fournisseur à la page de confidentialité.
+
+La copie demande 4 Gio libres de plus que les sauvegardes sur le disque `backups`. Un essai raté se refait seul deux fois, puis la nuit suivante. La commande `backup.sh check` ci-dessus échoue aussi quand la dernière copie
+réussie a plus de 36 h : branchez-la sur votre surveillance. Pour arrêter la copie, vider `offsite.url`.
+
+**Ce que cela change dans le cluster.** La copie tourne dans un pod à part, qui sort vers le Web (port 443, et celui du stockage) ;
+la règle du pod de l'application ne bouge pas. Il lit les sauvegardes et les fichiers des emails sans pouvoir les modifier, et ne joint ni la base
+ni ses mots de passe. Pris en défaut, il pourrait remplir le disque des sauvegardes, donc les faire échouer. La règle réseau peut prendre quelques secondes à s'appliquer à un pod qui démarre. Il tourne sur la même machine
+que l'application, dont il partage les disques (`ReadWriteOnce` ; `ReadWriteOncePod` ne marche pas). Avec plusieurs machines, une mise à
+jour lancée **pendant** une copie peut faire repartir l'application ailleurs, où elle attendrait ses disques jusqu'à la fin de la copie, 6 heures
+au plus : le chart l'évite de son mieux, le sûr est de supprimer d'abord le job (la copie reprend la nuit suivante). Sur des machines avec
+SELinux (Bottlerocket, RHEL), partager un disque entre deux pods n'a pas été essayé. L'outil de chiffrement (`age`) est téléchargé une fois
+chez GitHub et comparé à son empreinte avant chaque usage ; sans accès à GitHub, donner votre adresse dans `offsite.ageUrl`.
+
+**Restaurer depuis cette copie** : « Cluster perdu » ci-dessous. Elle se remet aussi en service sur une simple machine (`waqf restore --from`,
+[`INSTALLER.md`](INSTALLER.md)) ; y vérifier ensuite l'envoi de chaque boîte, si une restauration le tenait coupé.
 
 ### Restaurer
 
@@ -185,7 +245,7 @@ encore ici de copie chiffrée vers un stockage S3, qui existe sur une machine.
 bash deploy/helm/restore.sh support
 ```
 
-La commande montre les sauvegardes, demande laquelle, puis demande d'écrire l'adresse du site avant de changer quoi que ce soit
+Votre accès au cluster doit permettre `exec`, supprimer le pod et lire le Secret (`--from` le modifie aussi). La commande montre les sauvegardes, demande laquelle, puis demande d'écrire l'adresse du site avant de changer quoi que ce soit
 (installée sous un autre nom : `WAQF_RELEASE=<nom>` devant).
 
 1. La sauvegarde est chargée **à côté** de la base en service et vérifiée, pendant que l'application tourne. Une sauvegarde d'une version
@@ -209,12 +269,40 @@ Les personnes effacées depuis la sauvegarde le sont de nouveau au démarrage. L
 
 **Disque de la base perdu** (« base vide alors que des sauvegardes existent ») : la même commande marche, même si l'application n'a jamais
 démarré sur le disque neuf. La version de la sauvegarde n'est alors pas comparée : installez d'abord la même version, ou une plus récente.
-**Disque des sauvegardes perdu aussi** : revenir d'abord à vos instantanés.
+**Disque des sauvegardes perdu aussi** : suivre « Cluster perdu », ou revenir à vos instantanés.
+
+### Cluster perdu : repartir de la copie, dans un cluster neuf
+
+Il faut la clé **privée** de la copie, une clé d'accès de **lecture** au stockage, et les secrets que vous aviez gardés à part. Au plus un jour de demandes est perdu.
+
+1. **Éteindre l'ancien cluster** s'il existe encore : deux applications relèveraient les mêmes boîtes.
+2. **Télécharger et ouvrir la copie** sur votre ordinateur : [`OPERATIONS.md`](OPERATIONS.md) §3, « Relire la copie », étapes 1 et 2. Le dossier
+   obtenu est en clair.
+3. **Remettre les secrets de l'ancien cluster** dans l'espace de noms du nouveau, à la place de `create-secrets.sh` :
+   `kubectl -n support apply -f <votre copie de waqf-secrets>`, puis la même commande avec celle de `waqf-secrets-mailboxes`. S'ils sont perdus, ou si l'ancien serveur était une machine : lancer
+   `create-secrets.sh`, puis ranger ceux que vous avez (`reply_key`, `ip_hash_key`), un par fichier, dans
+   `secrets/` du dossier ouvert, et les mots de passe des boîtes (`mailbox-…`) dans `secrets/mailboxes/` ; la commande de l'étape 5 les enregistre.
+4. **Installer** comme la première fois, avec le **même domaine** (sinon les clés d'accès de l'équipe ne marchent plus) et la même version ou une
+   plus récente. Sans le réglage `offsite` pour l'instant, et sans demander le lien du premier compte.
+5. **Restaurer**, en une commande :
+
+   ```sh
+   bash deploy/helm/restore.sh support --from <dossier ouvert>
+   ```
+
+   Elle demande si la copie vient de vous, l'envoie, la vérifie, puis demande l'adresse du site. Les fichiers des emails partent ensuite, chacun
+   comparé à son empreinte. Des fichiers attendus par la base manquent à la copie : c'est dit avant la dernière question. Connexion coupée :
+   relancer la même commande, seuls les fichiers qui manquent repartent. Si on renonce, les fichiers déjà envoyés restent sur le disque. La suite est celle d'une
+   restauration ordinaire : base d'avant et secrets d'avant remis si l'application ne démarre pas, aucune réponse ne part avant `--resume`.
+6. **Supprimer le dossier ouvert**, puis remettre `offsite` (et sa clé : `create-secrets.sh support --offsite`) et relancer `helm upgrade`.
+
+Le disque `files` doit tenir tous les fichiers des emails, plus 2 Gio. Une personne effacée **après** la nuit choisie reviendrait : voir « Relire la copie », étape 3.
+Une boîte déjà coupée quand la copie a été faite, par une restauration d'avant, n'est pas rallumée par `--resume` : vérifier l'envoi de chaque boîte.
 
 ### Exercice de restauration
 
 Une fois par semaine, le conteneur `backup` rejoue la dernière sauvegarde de nuit dans une base jetable, sans toucher au service. Il contrôle
-le schéma, le journal d'audit, les comptes et les clés d'accès. Un échec se réessaie le lendemain. Le résultat (`OK …` ou `ECHEC …`), et
+le schéma, le journal d'audit, les comptes et les clés d'accès, puis les fichiers des emails : tous présents, et 2 000 relus en entier, tirés au hasard. Un échec se réessaie le lendemain. Le résultat (`OK …` ou `ECHEC …`), et
 l'exercice à la demande :
 
 ```sh
@@ -222,8 +310,8 @@ kubectl -n support exec waqf-0 -c backup -- cat /backups/waqf/restore-check.last
 bash deploy/helm/restore.sh support --check
 ```
 
-Rien ne prévient tout seul d'un échec : branchez la première commande sur votre surveillance. À la différence d'une machine, l'exercice ne
-relit **pas** les fichiers des emails. Il demande une place libre de trois fois la taille de la base sur son disque.
+Rien ne prévient tout seul d'un échec : branchez la première commande sur votre surveillance. Les fichiers relus sont ceux du disque en
+service, pas leur copie hors du cluster. L'exercice demande une place libre de trois fois la taille de la base sur son disque.
 
 `helm uninstall` garde les trois disques et les secrets. Pour tout effacer, il faut supprimer les `PersistentVolumeClaim` à la main.
 

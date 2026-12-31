@@ -3659,6 +3659,7 @@ mailbox-held = Ses réponses sont retenues (marche parallèle, réglée sur le s
 mailbox-secret-present = Mot de passe « { $v } » : présent sur le serveur.
 mailbox-secret-absent = Mot de passe « { $v } » : absent du serveur ou illisible.
 mailbox-secret-how = Pour le poser, connectez-vous au serveur et lancez cette commande. Elle demande le mot de passe sans l’afficher.
+mailbox-secret-how-cluster = Pour le poser, lancez cette commande depuis l’ordinateur qui a accès au cluster, dans le dossier du projet. Elle demande le mot de passe sans l’afficher ; il arrive ici en deux minutes environ.
 mailbox-edit-intro = Votre hébergeur donne ces informations dans son aide, souvent sous « IMAP et SMTP ».
 mailbox-more = Réglages facultatifs
 mailbox-wrong = À corriger : { $v }. L’aide sous ce champ dit ce qui est attendu.

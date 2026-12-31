@@ -193,7 +193,8 @@ prepare() {
 	rm "$NEW/staging.env" || return 1
 	while IFS= read -r -d '' file; do
 		mode=644
-		[[ ! -x $file ]] || mode=755
+		# Les bits du fichier, pas « -x » : dans un /tmp monté en noexec, « -x » répond non et le script serait posé sans droit.
+		[[ $(stat -c %A "$file") != *x* ]] || mode=755
 		install -D -m "$mode" "$file" "$NEW/${file#"$HERE/"}" || return 1
 	done < <(find "$HERE" -type f -print0)
 	# `$a\` : une dernière ligne sans retour à la ligne ne doit pas avaler WAQF_VOLUMES.
