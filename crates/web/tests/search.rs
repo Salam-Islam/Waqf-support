@@ -353,7 +353,7 @@ async fn ac_p2_t5_search_page_refuses_bad_filters() -> R<()> {
         ("tag:a tag:b", "fr", "Filtre tag: répété"),
         ("lang:ar lang:fr", "en", "lang: filter repeated"),
         ("from:a@example.org from:b@example.org", "fr", "Filtre from: répété"),
-        ("from:omar", "ar", "المرشح from: غير صحيح"),
+        ("from:omar", "ar", "المرشح \u{2066}from:\u{2069} غير صحيح"),
     ];
     for (q, lang, message) in cases {
         let (status, html) = get(&app, &format!("/search?q={}", url_encode(q)), Some(&agent), lang).await?;

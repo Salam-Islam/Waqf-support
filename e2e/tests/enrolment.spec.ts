@@ -4089,7 +4089,7 @@ test("ac_p2_t5_search_normalized_and_filter_error", async ({ browser }, info) =>
   await expect(tab.getByRole("alert")).toHaveCount(0);
   await field.fill(`${word} lang:arabe`);
   await field.press("Enter");
-  await expect(tab.getByRole("alert")).toContainText("المرشح lang: غير صحيح");
+  await expect(tab.getByRole("alert")).toContainText("المرشح \u2066lang:\u2069 غير صحيح");
   await expect(field).toHaveValue(`${word} lang:arabe`);
   await expect(field).toHaveAttribute("aria-invalid", "true");
   await expect(tab.locator("a.res")).toHaveCount(0);
