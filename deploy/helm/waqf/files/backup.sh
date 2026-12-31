@@ -18,6 +18,7 @@ readonly KEEP=14
 readonly KEEP_BEFORE=5
 readonly LOCK_SECONDS=600
 readonly DRILL_DAYS=7
+readonly DRILL_SECONDS=7200
 readonly MAX_AGE_MINUTES=2160 # 36 h
 readonly BACKUP_DAYS_MAX=3650 # domain::limits::BACKUP_DAYS_MAX
 readonly BACKUP_DAYS_FLOOR=15
@@ -199,7 +200,8 @@ watch)
 			wait "$child" || echo "backup.sh : ECHEC de la sauvegarde du jour, nouvel essai dans $WATCH_SECONDS s" >&2
 		fi
 		if app_up && drill_due; then
-			bash "${0%/*}/restore.sh" check &
+			# Borné : un exercice qui se fige arrêterait aussi les sauvegardes.
+			timeout "$DRILL_SECONDS" bash "${0%/*}/restore.sh" check &
 			child=$!
 			wait "$child" || echo "backup.sh : ECHEC de l'exercice de restauration, nouvel essai demain" >&2
 		fi

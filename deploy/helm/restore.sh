@@ -35,38 +35,56 @@ inside() { kube exec "$POD" -c backup -- bash /etc/waqf/restore.sh "$@" </dev/nu
 # feed <conteneur> <script> <arguments…> : ce qui arrive sur l'entrée standard part dans le conteneur.
 feed() { kube exec -i "$POD" -c "$1" -- bash "/etc/waqf/$2" "${@:3}"; }
 
+sum_of() {
+	local line
+	if command -v sha256sum >/dev/null; then line=$(sha256sum <"$1"); else line=$(shasum -a 256 <"$1"); fi || return 1
+	echo "${line%% *}"
+}
+# again <essai raté> : attend de plus en plus, environ deux minutes en tout ; échoue après le dernier essai.
+again() { (($1 < SEND_TRIES)) && sleep $((POLL_SECONDS * 4 * $1)); }
+# send <fichier> <conteneur> <script> <arguments…> : envoi rejoué ; son empreinte est le dernier argument.
+send() {
+	local file=$1 sum tries
+	shift
+	sum=$(sum_of "$file") || return 1
+	for ((tries = 1; ; tries++)); do
+		! feed "$@" "$sum" <"$file" || return 0
+		again "$tries" || return 1
+	done
+}
 # send_dump : la sauvegarde et ses rôles, ceux-ci d'abord : la liste ne montre jamais une sauvegarde sans ses rôles.
 send_dump() {
-	local name sum tries
+	local name
 	for name in "${dump%.dump}.roles.sql" "$dump"; do
-		sum=$(sha256sum <"$from/backups/$name") || die "$from/backups/$name illisible"
-		for ((tries = 1; ; tries++)); do
-			! feed backup restore.sh receive "$name" "${sum%% *}" <"$from/backups/$name" || break
-			((tries < SEND_TRIES)) || die "sauvegarde pas envoyée (raison plus haut) ; rien n'a été changé"
-			sleep "$POLL_SECONDS"
-		done
+		send "$from/backups/$name" backup restore.sh receive "$name" || die "sauvegarde pas envoyée (raison plus haut) ; rien n'a été changé"
 	done
 }
 # send_files : le cluster dit ce qui lui manque, on l'envoie, on redemande. Il ne range que des fichiers dont le contenu est le bon.
+# Appelée dans une condition : chaque échec s'y dit par `return`, sinon une liste mal écrite (poste plein) passerait pour un succès.
 send_files() {
-	local total left before="" fails=0 kib
-	find "$from/blobs/sha256" -type f | sed 's|.*/||' | LC_ALL=C sort -u >"$tmp/wanted"
-	while total=$(grep -c . "$tmp/wanted"); do
+	local total before="" fails=0 kib
+	cp "$tmp/copied" "$tmp/wanted" || return 1
+	while true; do
+		total=$(wc -l <"$tmp/wanted" | tr -d ' ') || return 1
+		((total > 0)) || return 0
 		if feed files files.sh missing <"$tmp/wanted" >"$tmp/answer" && [[ $(tail -n 1 "$tmp/answer") == "fin $total "* ]]; then
-			sed -nE 's/^(absent|altere) ([0-9a-f]{64})$/\2/p' "$tmp/answer" >"$tmp/wanted"
-			left=$(grep -c . "$tmp/wanted") || return 0
+			sed -nE 's/^(absent|altere) ([0-9a-f]{64})$/\2/p' "$tmp/answer" >"$tmp/left" && mv "$tmp/left" "$tmp/wanted" || return 1
+			total=$(wc -l <"$tmp/wanted" | tr -d ' ') || return 1
+			((total > 0)) || return 0
 			# Un envoi coupé qui avance n'est pas un échec.
-			[[ $left == "$before" ]] || fails=0
-			before=$left
-			echo "Fichiers des emails à envoyer : $left"
-			sed -E 's#^(..)(..)(.*)$#sha256/\1/\2/\1\2\3#' "$tmp/wanted" >"$tmp/paths"
+			[[ $total == "$before" ]] || fails=0
+			before=$total
+			echo "Fichiers des emails à envoyer : $total"
+			sed -E 's#^(..)(..)(.*)$#sha256/\1/\2/\1\2\3#' "$tmp/wanted" >"$tmp/paths" || return 1
 			kib=$(cd "$from/blobs" && xargs du -k <"$tmp/paths" | awk '{ sum += $1 } END { print sum }') || return 1
 			feed files files.sh room "$kib" </dev/null || return 1
-			COPYFILE_DISABLE=1 tar -c -f - -C "$from/blobs" -T "$tmp/paths" | feed files files.sh receive || true
+			COPYFILE_DISABLE=1 tar -c -f - --no-xattrs -C "$from/blobs" -T "$tmp/paths" | feed files files.sh receive || true
 		fi
 		fails=$((fails + 1))
-		((fails < SEND_TRIES)) || return 1
-		sleep "$POLL_SECONDS"
+		again "$fails" || {
+			echo "restore.sh : $total fichier(s) toujours absents ou refusés, dont $(head -n 1 "$tmp/wanted")" >&2
+			return 1
+		}
 	done
 }
 
@@ -129,6 +147,8 @@ wait_ready() {
 	return 1
 }
 
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
 from=""
 if [[ ${2:-} == --from ]]; then
 	[[ $# -eq 3 ]] || usage
@@ -143,23 +163,28 @@ if [[ -n $from ]]; then
 	[[ -d $from/backups && -d $from/blobs/sha256 ]] || die "$from ne contient pas backups/ et blobs/ : l'ouvrir d'abord avec deploy/stack/offsite-open.sh"
 	dump=$(find "$from/backups" -type f -name '*.dump' | sed 's|.*/||')
 	[[ $dump =~ ^waqf-[0-9]{8}T[0-9]{6}Z\.dump$ && -s $from/backups/${dump%.dump}.roles.sql ]] || die "$from/backups doit contenir une seule sauvegarde et ses rôles"
-	[[ -z $(find "$from/blobs/sha256" ! -type d ! -type f) && -z $(find "$from/blobs/sha256" -type f | grep -vE '/[0-9a-f]{64}$') ]] ||
-		die "$from/blobs contient autre chose que des fichiers d'emails"
+	# `.DS_Store` : écrit par macOS dans tout dossier regardé.
+	odd=$(find "$from/blobs/sha256" ! -type d ! -name .DS_Store) || die "$from/blobs illisible"
+	odd=$(grep -vE '/[0-9a-f]{64}$' <<<"$odd" || true)
+	[[ -z $odd && -z $(find "$from/blobs/sha256" -type l) ]] || die "$from/blobs contient autre chose que des fichiers d'emails"
+	find "$from/blobs/sha256" -type f ! -name .DS_Store | sed 's|.*/||' | LC_ALL=C sort -u >"$tmp/copied" || die "liste des fichiers pas écrite (place libre sur cet ordinateur ?)"
 fi
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
 where() { # remplit `state` et `current`
 	local line
 	line=$(inside state) || return 1
 	read -r state current <<<"$line" || true
 }
 # Le pod est peut-être en train de redémarrer, surtout quand on relance cette commande après une coupure.
-for ((tries = 1; ; tries++)); do
-	! where 2>/dev/null || break
-	((tries < REACH_TRIES)) || die "conteneur « backup » du pod $POD injoignable : kubectl -n $NAMESPACE describe pod $POD (chart d'avant cette commande : le mettre à jour)"
-	((tries > 1)) || echo "Le pod $POD ne répond pas encore, nouvel essai…"
-	sleep "$POLL_SECONDS"
-done
+reach() {
+	local tries
+	for ((tries = 1; ; tries++)); do
+		! where 2>/dev/null || break
+		((tries < REACH_TRIES)) || die "conteneur « backup » du pod $POD injoignable : kubectl -n $NAMESPACE describe pod $POD (chart d'avant cette commande : le mettre à jour)"
+		((tries > 1)) || echo "Le pod $POD ne répond pas encore, nouvel essai…"
+		sleep "$POLL_SECONDS"
+	done
+}
+reach
 
 if [[ $dump == --check ]]; then
 	inside check
@@ -205,6 +230,13 @@ aucune | chargee | retenue)
 	domain=$(kube get configmap "$NAME" -o 'jsonpath={.data.config\.toml}' | sed -n 's|^public_origin = "https://\(.*\)"$|\1|p') && [[ -n $domain ]] || die "adresse du site illisible"
 	# Un passage coupé avant l'échange avait peut-être déjà apporté ceux d'un autre serveur.
 	settle_secrets back || die "Secret $secret illisible ; rien n'a été changé"
+	if ((settled == 1)); then
+		# Le pod les a peut-être lus. S'il ne démarre plus, c'est peut-être pour cela qu'on restaure : on continue.
+		echo "Secrets d'un passage précédent retirés."
+		restart || die "redémarrage impossible (accès, réseau) ; relancer cette commande"
+		wait_ready || echo "L'application ne répond pas sur la base en service."
+		reach
+	fi
 	if [[ -n $from ]]; then
 		# Charger une sauvegarde exécute ce qu'elle contient, en maître de la base : rien ne prouve l'origine d'une copie.
 		echo "ATTENTION : ne continuer que si cette copie vient de vous. Après un piratage, prendre l'état du stockage d'avant (docs/OPERATIONS.md §3)."
@@ -230,6 +262,11 @@ aucune | chargee | retenue)
 	fi
 	echo "Chargement et vérification, à côté de la base en service…"
 	summary=$(inside load "$dump") || die "sauvegarde refusée (raison plus haut)"
+	if [[ -n $from ]]; then
+		kube exec "$POD" -c backup -- bash /etc/waqf/backup.sh kept waqf_restauration </dev/null | LC_ALL=C sort -u >"$tmp/kept" || die "fichiers attendus illisibles ; rien n'a été changé"
+		gone=$(LC_ALL=C comm -23 "$tmp/kept" "$tmp/copied" | wc -l | tr -d ' ')
+		[[ $gone == 0 ]] || summary+=$'\n'"ATTENTION : $gone fichier(s) d'emails attendus par cette sauvegarde ne sont pas dans la copie : purgés pendant qu'elle se faisait, ou perdus."
+	fi
 	cat <<TXT
 
 $summary
@@ -244,9 +281,9 @@ TXT
 	fi
 	if [[ -n $from ]]; then
 		# Avant l'échange : une base ne sert jamais sans ses fichiers. Un fichier en trop ne gêne pas, et une personne effacée le reste.
-		if ! send_files || { [[ -s $from/blobs/erasures.list ]] && ! feed files files.sh erasures <"$from/blobs/erasures.list"; }; then
+		if ! send_files || { [[ -s $from/blobs/erasures.list ]] && ! send "$from/blobs/erasures.list" files files.sh erasures; }; then
 			inside undo "$dump" || true
-			die "fichiers des emails pas tous envoyés (raison plus haut) ; l'application n'a pas changé. Relancer cette commande reprend l'envoi"
+			die "fichiers des emails pas tous envoyés (raison plus haut) ; la base n'a pas changé. Relancer cette commande reprend l'envoi ; les fichiers déjà arrivés restent sur le disque"
 		fi
 		if ! bring_secrets; then
 			inside undo "$dump" || true
