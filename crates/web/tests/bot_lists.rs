@@ -6,11 +6,12 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
+use data_encoding::BASE64URL_NOPAD;
 use domain::contact_form::DisposableDomains;
 use domain::proof_of_work::Difficulty;
 use domain::{AgentId, EmailAddress, Timestamp};
 use sqlx::PgPool;
-use store::sessions;
+use store::sessions::{self, ReauthPurpose, ReauthTokenHash};
 use testkit::FakeClock;
 use tower::ServiceExt;
 use web::client_ip::ClientIpSource;
@@ -21,6 +22,7 @@ type R<T = ()> = Result<T, Box<dyn Error>>;
 
 const ORIGIN: &str = "https://support.example.org";
 const NOW: i64 = 1_796_000_000_000_000;
+const TOKEN: [u8; 32] = [7; 32];
 const PAGE: &str = "/bot/lists";
 const IDEAS: &str = "0190a8f0-0000-7000-8000-0000000000d1";
 const WORDS: &str = "0190a8f0-0000-7000-8000-0000000000d2";
@@ -139,6 +141,11 @@ impl Site {
     }
 
     async fn post(&self, path: &str, who: &str, body: &str) -> R<(StatusCode, String)> {
+        self.post_with(path, who, body, false).await
+    }
+
+    /// Avec `key`, le jeton de la clé d'accès.
+    async fn post_with(&self, path: &str, who: &str, body: &str, key: bool) -> R<(StatusCode, String)> {
         let login = Request::get("/login").header(header::COOKIE, who).body(Body::empty())?;
         let res = self.app.clone().oneshot(login).await?;
         let cookie = res.headers().get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?;
@@ -151,7 +158,27 @@ impl Site {
             .header("HX-CSRF", csrf)
             .header(header::ORIGIN, ORIGIN)
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        let req = if key { req.header("X-Waqf-Reauth", BASE64URL_NOPAD.encode(&TOKEN)) } else { req };
         self.send(req.body(Body::from(body.to_owned()))?).await
+    }
+
+    /// La clé d'accès que l'agent vient de donner pour ce geste.
+    async fn signed(&self, purpose: ReauthPurpose) -> R {
+        sqlx::query(
+            "UPDATE sessions SET reauth_at = to_timestamp($1::bigint / 1000000), reauth_token_hash = $2
+             WHERE agent_id = (SELECT id FROM agents WHERE email = 'agent@example.org')",
+        )
+        .bind(NOW)
+        .bind(ReauthTokenHash::of(&TOKEN, purpose).as_bytes().as_slice())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// L'export de cette recherche par l'agent, sa clé d'accès donnée.
+    async fn export(&self, query: &str) -> R<(StatusCode, String)> {
+        self.signed(ReauthPurpose::ExportLists).await?;
+        self.post_with(&format!("{PAGE}/export{query}"), &self.agent, "{}", true).await
     }
 
     /// Un geste de l'agent sur une entrée.
@@ -458,27 +485,67 @@ async fn ac_p5_t16_csv_formula_neutralised() -> R {
             .await?;
     }
     sqlx::query("UPDATE bot_list_entries SET note = '-2' WHERE id = $1::uuid").bind(DARK).execute(&site.pool).await?;
-    let csv = format!("{PAGE}/csv");
-    assert!(site.get(&format!("{PAGE}?q=%40SUM"), &site.agent).await?.1.contains(&format!("{csv}?q=%40SUM")));
-    assert_eq!(site.get(&csv, &site.viewer).await?.0, StatusCode::NOT_FOUND);
-    let (status, file) = site.get(&format!("{csv}?list={IDEAS}"), &site.agent).await?;
+    let (status, file) = site.export(&format!("?list={IDEAS}")).await?;
     let lines = concat!(
         "\u{feff}\"Envoyée le (UTC)\";\"Liste\";\"État\";\"Langue\";\"Texte\";\"Adresse\";\"Note de l’équipe\";\"Nombre d’envois\";\"Doublon rangé\"\r\n",
         "\"2026-11-30 10:02\";\"Idées <b>\";\"Nouvelle\";\"Français\";\"'\t'@SUM(A1)\nsuite \"\"citée\"\"\";\"p2@example.net\";\"\";1;\"\"\r\n",
         "\"2026-11-30 10:01\";\"Idées <b>\";\"Nouvelle\";\"Français\";\"'=1+1\";\"p1@example.net\";\"'-2\";1;\"\"\r\n",
     );
     assert_eq!((status, file.as_str()), (StatusCode::OK, lines));
-    let found = site.get(&format!("{csv}?q=p3%40example.net"), &site.agent).await?.1;
+    let found = site.export("?q=p3%40example.net").await?.1;
     assert!(found.contains("\"'+33\"") && found.lines().count() == 2, "{found}");
     let logged = "SELECT string_agg(details::text || coalesce(target, ''), ' ' ORDER BY seq) FROM audit.audit_log
                   WHERE action = 'bot.lists.exported'";
     let logged = site.one(logged).await?;
     assert!(logged.contains(IDEAS) && !logged.contains("example"), "{logged}");
-    assert_eq!(site.get(&format!("{csv}?q={}", "a".repeat(101)), &site.agent).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(site.export(&format!("?q={}", "a".repeat(101))).await?.0, StatusCode::NOT_FOUND);
     for _ in 2..domain::limits::REPORT_EXPORT_MAX_PER_WINDOW {
-        assert_eq!(site.get(&csv, &site.agent).await?.0, StatusCode::OK);
+        assert_eq!(site.export("").await?.0, StatusCode::OK);
     }
-    assert_eq!(site.get(&csv, &site.agent).await?.0, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(site.export("").await?.0, StatusCode::TOO_MANY_REQUESTS);
+    Ok(())
+}
+
+/// L'export demande la clé d'accès, pour ce geste et une fois : une session restée ouverte ne suffit pas. Sans elle, rien ne sort et
+/// rien ne s'écrit au journal.
+#[tokio::test]
+async fn ac_p5_t16_export_needs_the_key() -> R {
+    let site = site().await?;
+    let page = format!("{PAGE}/export");
+    let shown = site.get(&format!("{PAGE}?q=%40example"), &site.agent).await?.1;
+    assert!(shown.contains(&format!(r#"href="{page}?q=%40example""#)), "{shown}");
+    assert_eq!(site.get(&format!("{PAGE}/csv"), &site.agent).await?.0, StatusCode::NOT_FOUND, "l'ancienne adresse");
+    for (language, title) in [("fr", "Exporter les listes"), ("en", "Export the lists"), ("ar", "تصدير القوائم")]
+    {
+        let who = format!("{}; __Host-waqf-lang={language}", site.agent);
+        let (status, html) = site.get(&format!("{page}?list={IDEAS}&status=new&q=%40example"), &who).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert!(html.contains(&format!("<h1>{title}</h1>")), "{language} : {html}");
+        for part in ["Idées &#60;b&#62;", "@example", r#"data-purpose="export_lists""#, r#"id="export-lists""#] {
+            assert!(html.contains(part), "{language}, {part} : {html}");
+        }
+        assert!(!html.contains(">lists-export-") && !html.contains("'lists-export-"), "{language} : {html}");
+        assert!(!html.contains("p1@example.net"), "aucune entrée sur la page : {html}");
+    }
+    assert_eq!(site.get(&page, &site.viewer).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(site.post_with(&page, &site.viewer, "{}", true).await?.0, StatusCode::NOT_FOUND);
+    for unknown in ["?list=0190a8f0-0000-7000-8000-000000000999", "?status=x"] {
+        assert_eq!(site.get(&format!("{page}{unknown}"), &site.agent).await?.0, StatusCode::NOT_FOUND, "{unknown}");
+    }
+    // Ni sans jeton, ni avec un jeton que rien n'a signé, ni avec celui d'un autre geste.
+    for key in [false, true] {
+        let (status, said) = site.post_with(&page, &site.agent, "{}", key).await?;
+        assert!(status == StatusCode::UNAUTHORIZED && !said.contains("example.net"), "{status} : {said}");
+    }
+    site.signed(ReauthPurpose::ExportAudit).await?;
+    assert_eq!(site.post_with(&page, &site.agent, "{}", true).await?.0, StatusCode::UNAUTHORIZED);
+    let logged = "SELECT count(*)::text FROM audit.audit_log WHERE action = 'bot.lists.exported'";
+    assert_eq!(site.one(logged).await?, "0");
+    let (status, file) = site.export("").await?;
+    assert!(status == StatusCode::OK && file.contains("p1@example.net"), "{status} : {file}");
+    let again = site.post_with(&page, &site.agent, "{}", true).await?.0;
+    assert_eq!(again, StatusCode::UNAUTHORIZED, "la clé ne sert qu'une fois");
+    assert_eq!(site.one(logged).await?, "1");
     Ok(())
 }
 

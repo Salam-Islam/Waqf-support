@@ -7972,6 +7972,50 @@ test("ac_p2_t8b_export_screen_e2e", async ({ browser }, info) => {
   expect(problems).toEqual([]);
 });
 
+test("ac_p5_t16_export_with_the_key_e2e", async ({ browser }, info) => {
+  // P5-T16 : de l'écran « Listes » à la page d'export, puis le fichier de cette recherche avec la vraie clé. Français et arabe,
+  // clair et sombre, large et téléphone, axe sans violation. Données inventées.
+  sql(`INSERT INTO bot_versions (number, origin, languages, texts, content_digest, record_digest, author_id, created_at)
+         SELECT 9051, 'publish', '{fr}', '{"format":3,"flows":[],"responses":[]}', sha256('contenu-9051'), sha256('version-9051'), id, now() FROM agents ORDER BY created_at, id LIMIT 1;
+       WITH l AS (INSERT INTO bot_lists (name, created_at) VALUES ('Idées à garder', now()) RETURNING id),
+         e AS (INSERT INTO bot_list_entries (list_id, bot_version, bot_at, locale, created_at, status_since)
+               SELECT id, 9051, '1.4.0', 'fr', now(), now() FROM l, generate_series(1, 2) RETURNING id),
+         n AS (SELECT id, row_number() OVER () AS n FROM e)
+       INSERT INTO bot_list_answers (entry_id, rank, question, is_email, value)
+         SELECT id, 1, 3, true, 'idee' || n || '@example.net' FROM n`);
+  const words = { fr: ["Exporter les listes", "Exporter en CSV"], ar: ["تصدير القوائم", ""] } as const;
+  const tags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
+  for (const [language, colorScheme, width] of [["fr", "light", 1440], ["ar", "dark", 1440], ["fr", "dark", 390], ["ar", "light", 390]] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    await tab.goto("/bot/lists/export?status=new&q=idee1");
+    await expect(tab.getByRole("heading", { level: 1, name: words[language][0] })).toBeVisible();
+    await expect(tab.locator("#export-lists button")).toBeHidden();
+    const name = `p5-t16-export-${language}-${colorScheme}-${width}`;
+    expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} : rien ne déborde`).toBe(true);
+    const results = await new AxeBuilder({ page: tab }).withTags(tags).analyze();
+    expect(results.violations.map((v) => `${name} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+    await tab.screenshot({ path: info.outputPath(`${name}.png`), fullPage: true });
+    await context.close();
+  }
+  sql("UPDATE agent_passkeys SET passkey_json = jsonb_set(passkey_json, '{cred,counter}', '0')");
+  problems.length = 0;
+  await page.goto("/bot/lists?q=idee1");
+  await page.getByRole("link", { name: words.fr[1] }).click();
+  await page.locator("#reauth button").focus();
+  await page.keyboard.press("Enter");
+  const button = page.locator("#export-lists button");
+  await expect(button).toBeFocused();
+  const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Enter")]);
+  expect(download.suggestedFilename()).toBe("waqf-lists.csv");
+  const file = info.outputPath("p5-t16-listes.csv");
+  await download.saveAs(file);
+  const csv = fs.readFileSync(file, "utf8");
+  expect(csv.includes("idee1@example.net") && !csv.includes("idee2@example.net"), "la recherche de la page").toBe(true);
+  await expect(page.locator("#enrol-status")).toHaveText("Le fichier est dans vos téléchargements. Pour un autre export, rechargez cette page.");
+  await expect(button).toBeHidden();
+  expect(problems).toEqual([]);
+});
+
 test("ac_p2_t13_full_copy_screen_e2e", async ({ browser }, info) => {
   // P2-T13d (F-GDPR-3) : des réglages à la page, la vraie clé, puis la copie faite par le service et la page qui se met à jour
   // seule ; suppression. Français et arabe, clair et sombre, large et téléphone, axe sans violation. Données inventées.

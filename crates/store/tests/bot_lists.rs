@@ -18,12 +18,15 @@ use domain::{
 };
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
-use store::bot_entries::{self, Asked, Entry, Place};
-use store::bot_lists::{self, ListError, NewEntry, Seen, Sent};
+use store::bot_entries::{self, Asked, Entry, Line, Place};
+use store::bot_lists::{self, ExportKey, ListError, NewEntry, Seen, Sent};
+use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 const NOW: i64 = 1_796_205_600_000_000;
+const SESSION: [u8; 32] = [5; 32];
+const TOKEN: [u8; 32] = [7; 32];
 
 fn at(offset: Duration) -> R<Timestamp> {
     Ok(Timestamp::from_unix_micros(NOW + i64::try_from(offset.as_micros())?)?)
@@ -73,6 +76,23 @@ fn name(text: &str) -> R<ListName> {
 }
 
 impl Room {
+    /// La clé d'accès que cette personne vient de donner pour exporter les listes.
+    async fn sign(&self) -> R {
+        sqlx::query(
+            "INSERT INTO sessions (id_hash, agent_id, created_at, last_seen_at, expires_at, kind, reauth_at, reauth_token_hash)
+             SELECT sha256($1), $2::uuid, t, t, t + interval '1 day', 'full', t, $3
+             FROM (SELECT 'epoch'::timestamptz + $4 * interval '1 microsecond' AS t) AS now
+             ON CONFLICT (id_hash) DO UPDATE SET reauth_at = EXCLUDED.reauth_at, reauth_token_hash = EXCLUDED.reauth_token_hash",
+        )
+        .bind(SESSION.as_slice())
+        .bind(self.handle.agent().to_string())
+        .bind(ReauthTokenHash::of(&TOKEN, ReauthPurpose::ExportLists).as_bytes().as_slice())
+        .bind(NOW)
+        .execute(&self.admin)
+        .await?;
+        Ok(())
+    }
+
     async fn list(&self, text: &str) -> R<BotListId> {
         Ok(bot_lists::create(&mut *self.app.acquire().await?, &self.edit, &name(text)?, now()?).await?)
     }
@@ -882,13 +902,18 @@ async fn ac_p5_t16_export_is_whole_or_nothing() -> R {
     let twin = room.entry(ideas, "Mode nuit", None, now()?).await?;
     room.entry(words, "« Asr » mal écrit", None, at(Duration::from_secs(1))?).await?;
     room.group((twin, 0), (kept, 0)).await??;
-    let mut conn = room.app.acquire().await?;
     let asked = |list, words| -> R<Asked> { Ok(Asked { list, words: SearchText::parse(words)?, ..Asked::default() }) };
-    let lines = bot_entries::export(&mut conn, &room.handle, &asked(Some(ideas), "")?).await?.ok_or("trop")?;
+    let export = async |asked: &Asked| -> R<Option<Vec<Line>>> {
+        room.sign().await?;
+        let token = ReauthTokenHash::of(&TOKEN, ReauthPurpose::ExportLists);
+        let key = ExportKey { session: &SessionHash::of_token(&SESSION), token: &token };
+        Ok(bot_lists::export(&mut *room.app.acquire().await?, &room.handle, asked, key, now()?).await?)
+    };
+    let lines = export(&asked(Some(ideas), "")?).await?.ok_or("trop")?;
     let read: Vec<_> = lines.iter().map(|l| (l.text.as_str(), l.email.as_str(), l.duplicates)).collect();
     assert_eq!(read, [("Un thème sombre", "samira@example.net", 1)]);
-    assert_eq!(bot_entries::export(&mut conn, &room.handle, &asked(None, "")?).await?.map(|l| l.len()), Some(2));
-    assert_eq!(bot_entries::export(&mut conn, &room.handle, &asked(None, "ـ")?).await?.map(|l| l.len()), Some(0));
+    assert_eq!(export(&asked(None, "")?).await?.map(|l| l.len()), Some(2));
+    assert_eq!(export(&asked(None, "ـ")?).await?.map(|l| l.len()), Some(0));
     sqlx::query(
         "INSERT INTO bot_list_entries (list_id, bot_version, bot_at, locale, created_at, status_since)
          SELECT $1::uuid, 1, '1.4.0', 'fr', now(), now() FROM generate_series(1, $2)",
@@ -897,21 +922,28 @@ async fn ac_p5_t16_export_is_whole_or_nothing() -> R {
     .bind(i32::try_from(limits::BOT_LIST_EXPORT_MAX)? - 1)
     .execute(&room.admin)
     .await?;
-    let many = bot_entries::export(&mut conn, &room.handle, &asked(Some(words), "")?).await?;
+    let many = export(&asked(Some(words), "")?).await?;
     assert_eq!(many.map(|l| l.len()), Some(limits::BOT_LIST_EXPORT_MAX), "pile la limite");
-    assert!(bot_entries::export(&mut conn, &room.handle, &asked(None, "")?).await?.is_none());
-    let found = bot_entries::export(&mut conn, &room.handle, &asked(Some(ideas), "mode")?).await?.ok_or("trop")?;
+    assert!(export(&asked(None, "")?).await?.is_none());
+    let found = export(&asked(Some(ideas), "mode")?).await?.ok_or("trop")?;
     assert_eq!(found.iter().map(|l| l.grouped).collect::<Vec<_>>(), [true], "un doublon rangé se dit");
     assert!(lines.iter().all(|l| !l.grouped));
-    bot_lists::exported(&mut conn, &room.handle, Some(ideas), 7).await?;
-    bot_lists::exported(&mut conn, &room.handle, None, 8).await?;
     let logged: Vec<(Option<String>, String)> = sqlx::query_as(
         "SELECT target, details::text FROM audit.audit_log WHERE action = 'bot.lists.exported' ORDER BY seq",
     )
     .fetch_all(&room.admin)
     .await?;
-    let [(Some(list), one), (None, all)] = logged.as_slice() else { return Err(format!("{logged:?}").into()) };
-    assert!(list.contains(&ideas.as_uuid().to_string()) && one.contains('7') && all.contains('8'), "{logged:?}");
+    // Une ligne par fichier, avec sa liste s'il n'y en a qu'une ; aucune pour l'export refusé.
+    let read: Vec<_> = logged.iter().map(|(list, said)| (list.is_some(), said.as_str())).collect();
+    let many = format!("{{\"entries\": {}}}", limits::BOT_LIST_EXPORT_MAX);
+    let one = r#"{"entries": 1}"#;
+    assert_eq!(
+        read,
+        [(true, one), (false, r#"{"entries": 2}"#), (false, r#"{"entries": 0}"#), (true, &many), (true, one)]
+    );
+    assert!(
+        logged.first().and_then(|(list, _)| list.as_ref()).is_some_and(|l| l.contains(&ideas.as_uuid().to_string()))
+    );
     // Des notes qui font pile la limite, puis un octet de trop.
     let heavy = room.list("Lourde").await?;
     let note = limits::BOT_LIST_EXPORT_MAX_BYTES / 2048;
@@ -923,9 +955,16 @@ async fn ac_p5_t16_export_is_whole_or_nothing() -> R {
     .bind(i32::try_from(note)?)
     .execute(&room.admin)
     .await?;
-    let full = bot_entries::export(&mut conn, &room.handle, &asked(Some(heavy), "")?).await?;
+    let full = export(&asked(Some(heavy), "")?).await?;
     assert_eq!(full.map(|l| l.len()), Some(2048));
     room.entry(heavy, "a", None, now()?).await?;
-    assert!(bot_entries::export(&mut conn, &room.handle, &asked(Some(heavy), "")?).await?.is_none());
+    assert!(export(&asked(Some(heavy), "")?).await?.is_none());
+    // Refusé faute de place, l'export n'a pas pris la clé ; elle sert ensuite une fois, et une seule.
+    let (session, token) = (SessionHash::of_token(&SESSION), ReauthTokenHash::of(&TOKEN, ReauthPurpose::ExportLists));
+    let (key, one) = (ExportKey { session: &session, token: &token }, asked(Some(ideas), "")?);
+    let mut conn = room.app.acquire().await?;
+    assert!(bot_lists::export(&mut conn, &room.handle, &one, key, now()?).await?.is_some());
+    let again = bot_lists::export(&mut conn, &room.handle, &one, key, now()?).await;
+    assert!(matches!(again, Err(ListError::Reauth)));
     Ok(())
 }

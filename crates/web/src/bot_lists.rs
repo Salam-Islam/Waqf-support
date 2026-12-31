@@ -14,14 +14,17 @@ use domain::bot::list::{EntryStatus, ListName};
 use domain::search::SearchText;
 use domain::{BotListId, limits};
 use store::bot_entries::{self, Asked, Place};
-use store::bot_lists::{self, BotList, ListError};
+use store::bot_lists::{self, BotList, ExportKey, ListError};
 use store::conversation::RepoError;
+use store::sessions::ReauthPurpose;
 
 use crate::admin_tags::field;
 use crate::bot_entries::{Row, row};
 use crate::help_history::parameter;
 use crate::inbox::Nav;
+use crate::login::refused;
 use crate::rate_limit::Verdict;
+use crate::reauth::presented;
 use crate::reports::{csv_file, quoted};
 use crate::response_list::language_name;
 use crate::session::Signed;
@@ -127,10 +130,24 @@ struct ListsPage<'a> {
     rows: Vec<Row>,
     newest: Option<String>,
     older: Option<String>,
-    /// L'export de cette recherche ; `None` : rien à exporter.
-    csv: Option<String>,
+    /// La page qui exporte cette recherche ; `None` : rien à exporter.
+    export: Option<String>,
     manages: bool,
     refused: Refused,
+}
+
+#[derive(Template)]
+#[template(path = "bot_lists_export.html")]
+struct ExportPage<'a> {
+    tr: i18n::Tr<'a>,
+    nav: Nav,
+    csrf_token: String,
+    purpose: &'static str,
+    back: String,
+    /// La liste exportée ; `None` : toutes.
+    list: Option<String>,
+    status: Option<&'static str>,
+    typed: String,
 }
 
 pub(crate) fn status_key(status: EntryStatus) -> &'static str {
@@ -168,7 +185,8 @@ pub(crate) fn explained(error: &ListError) -> (StatusCode, Option<&'static str>)
         ListError::Stale | ListError::Grouped | ListError::CannotGroup => "lists-stale",
         ListError::CannotAsk => "lists-cannot-ask",
         ListError::Gone => return (StatusCode::NOT_FOUND, None),
-        ListError::AuditEntry(_) | ListError::Audit(_) | ListError::Store(_) => {
+        ListError::Reauth => return (StatusCode::UNAUTHORIZED, None),
+        ListError::Session(_) | ListError::AuditEntry(_) | ListError::Audit(_) | ListError::Store(_) => {
             tracing::error!(%error, "listes sans demande : erreur");
             return (StatusCode::INTERNAL_SERVER_ERROR, None);
         }
@@ -209,7 +227,7 @@ async fn show(state: &AppState, headers: &HeaderMap, team: &Team, filter: Filter
             statuses: EntryStatus::ALL.map(|status| (status, status_key(status), filter.asked.status == Some(status))),
             any_status: filter.asked.status.is_none(),
             too_long: filter.too_long,
-            csv: page.entries.first().map(|_| format!("/bot/lists/csv?{}", filter.query(here, None))),
+            export: page.entries.first().map(|_| format!("/bot/lists/export?{}", filter.query(here, None))),
             rows: page
                 .entries
                 .into_iter()
@@ -238,9 +256,8 @@ pub(crate) async fn page(
     show(&state, &headers, &team, filter, Refused::default()).await
 }
 
-/// Les entrées de cette recherche, sans pages, pour un tableur. Même droit que l'écran ; limité par compte et noté au journal, comme
-/// l'export des chiffres.
-pub(crate) async fn export(
+/// Ce que l'export contiendra, et la clé d'accès à donner : le fichier porte les adresses des visiteurs.
+pub(crate) async fn export_page(
     State(state): State<AppState>,
     team: Team,
     headers: HeaderMap,
@@ -249,25 +266,59 @@ pub(crate) async fn export(
     let Some(filter) = Filter::read(query.as_deref()).filter(|filter| !filter.too_long) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let tr = state.i18n.negotiate(&headers);
-    if state.exports.hit(team.principal.agent(), state.clock.now()) == Verdict::Limited {
-        return no_store((StatusCode::TOO_MANY_REQUESTS, tr.msg("reports-export-limited")).into_response());
+    let lists = match async { bot_lists::lists(&mut *state.pool.acquire().await?).await }.await {
+        Ok(lists) => lists,
+        Err(error) => return internal(&error),
+    };
+    let here = filter.asked.list;
+    let list = lists.into_iter().find(|list| here == Some(list.id)).map(|list| list.name.as_str().to_owned());
+    if here.is_some() && list.is_none() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    with_nav(&state, &headers, &team.principal, "/bot", |tr, csrf_token, nav| {
+        render(&ExportPage {
+            tr,
+            nav,
+            csrf_token,
+            purpose: "export_lists",
+            back: filter.address(here, None),
+            list,
+            status: filter.asked.status.map(status_key),
+            typed: filter.typed,
+        })
+    })
+    .await
+}
+
+/// Les entrées de cette recherche, sans pages, pour un tableur. Même droit que l'écran, avec la clé d'accès signée pour ce geste ;
+/// limité par compte et noté au journal, comme l'export des chiffres.
+pub(crate) async fn export(
+    State(state): State<AppState>,
+    Signed { session, .. }: Signed,
+    team: Team,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let Some(filter) = Filter::read(query.as_deref()).filter(|filter| !filter.too_long) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Some(token) = presented(&headers, ReauthPurpose::ExportLists) else { return refused(&state, &headers) };
+    let (tr, now) = (state.i18n.negotiate(&headers), state.clock.now());
+    if state.exports.hit(team.principal.agent(), now) == Verdict::Limited {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
     }
     // Chacun son tour : le fichier est fait en mémoire.
     let _turn = state.list_exports.acquire().await;
     let read = async {
         let mut conn = state.pool.acquire().await?;
-        let Some(lines) = bot_entries::export(&mut conn, &team.handle, &filter.asked).await? else { return Ok(None) };
-        // Pas d'export sans sa ligne d'audit.
-        bot_lists::exported(&mut conn, &team.handle, filter.asked.list, lines.len()).await?;
-        Ok::<_, ListError>(Some(lines))
+        let key = ExportKey { session: &session, token: &token };
+        bot_lists::export(&mut conn, &team.handle, &filter.asked, key, now).await
     };
     let lines = match read.await {
         Ok(Some(lines)) => lines,
-        Ok(None) => {
-            let said = tr.with("lists-export-many", limits::BOT_LIST_EXPORT_MAX);
-            return no_store((StatusCode::CONFLICT, said).into_response());
-        }
+        // Trop d'entrées : la page le dit.
+        Ok(None) => return StatusCode::CONFLICT.into_response(),
+        Err(ListError::Reauth) => return refused(&state, &headers),
         Err(error) => return internal(&error),
     };
     let titles = ["sent", "list", "status", "language", "text", "email", "note", "times", "grouped"];
@@ -381,6 +432,7 @@ mod tests {
             (ListError::Grouped, (conflict, Some("lists-stale"))),
             (ListError::CannotGroup, (conflict, Some("lists-stale"))),
             (ListError::CannotAsk, (conflict, Some("lists-cannot-ask"))),
+            (ListError::Reauth, (StatusCode::UNAUTHORIZED, None)),
             (ListError::Gone, (StatusCode::NOT_FOUND, None)),
             (ListError::Store(RepoError::Corrupt), (StatusCode::INTERNAL_SERVER_ERROR, None)),
         ] {
