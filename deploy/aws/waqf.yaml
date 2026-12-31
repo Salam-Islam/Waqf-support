@@ -1,0 +1,204 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Waqf Support (P2-T54d) : une machine Debian 13 a adresse fixe, son pare-feu, et un espace S3 verrouille ou elle depose chaque nuit une copie
+  chiffree, par son role, sans cle. Cree dans votre compte, a vos frais. Guide : docs/INSTALLER.md, "Chez AWS".
+
+Parameters:
+  Domain:
+    Type: String
+    Description: Adresse web de l'outil, par exemple support.mon-association.org
+    AllowedPattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'
+  HostedZoneId:
+    Type: String
+    Default: ""
+    Description: Zone Route 53 de ce domaine (Z...), pour creer l'enregistrement DNS ici. Vide si le DNS est ailleurs.
+    AllowedPattern: '^(Z[A-Z0-9]+)?$'
+  KeyName:
+    Type: AWS::EC2::KeyPair::KeyName
+    Description: Votre paire de cles SSH, deja creee dans cette region
+  AdminCidr:
+    Type: String
+    Description: Adresse autorisee en SSH, la votre suivie de /32 (par exemple 203.0.113.7/32)
+    # Jamais tout Internet : /8 au plus large.
+    AllowedPattern: '^([0-9]{1,3}\.){3}[0-9]{1,3}/([89]|[12][0-9]|3[0-2])$'
+  InstanceType:
+    Type: String
+    Default: t3.large
+    AllowedValues: [t3.medium, t3.large, t3a.medium, t3a.large, m7i.large, m7a.large]
+    Description: t3.medium (4 Gio) pour un essai, t3.large (8 Gio) pour servir
+  DiskGiB:
+    Type: Number
+    Default: 40
+    MinValue: 30
+    MaxValue: 1000
+    Description: Taille au depart. Ne plus jamais la changer ici ensuite, la machine serait remplacee (agrandir le volume, voir le guide).
+  DebianImage:
+    # Un numero fixe, pas "la derniere" : une mise a jour de la pile remplacerait alors la machine par une machine vide.
+    Type: AWS::EC2::Image::Id
+    Description: Image Debian 13 amd64 (ami-...) de cette region, editeur Debian. Ne plus jamais la changer ensuite.
+
+Conditions:
+  WithDns: !Not [!Equals [!Ref HostedZoneId, ""]]
+
+Resources:
+  # Rien ne part avec la pile, adresse et reseau compris : le service continue. Seule une creation ratee est defaite.
+  Vpc:
+    Type: AWS::EC2::VPC
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      CidrBlock: 10.83.0.0/24
+      EnableDnsHostnames: true
+      Tags: [{ Key: Name, Value: !Ref AWS::StackName }]
+  Internet:
+    Type: AWS::EC2::InternetGateway
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+  InternetLink:
+    Type: AWS::EC2::VPCGatewayAttachment
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties: { VpcId: !Ref Vpc, InternetGatewayId: !Ref Internet }
+  Subnet:
+    Type: AWS::EC2::Subnet
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties: { VpcId: !Ref Vpc, CidrBlock: 10.83.0.0/26 }
+  Routes:
+    Type: AWS::EC2::RouteTable
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties: { VpcId: !Ref Vpc }
+  DefaultRoute:
+    Type: AWS::EC2::Route
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    DependsOn: InternetLink
+    Properties: { RouteTableId: !Ref Routes, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref Internet }
+  SubnetRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties: { SubnetId: !Ref Subnet, RouteTableId: !Ref Routes }
+  Firewall:
+    Type: AWS::EC2::SecurityGroup
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      GroupDescription: Waqf Support, web pour tous et SSH pour une adresse
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0, Description: certificat HTTPS }
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: application }
+        - { IpProtocol: tcp, FromPort: 22, ToPort: 22, CidrIp: !Ref AdminCidr, Description: SSH }
+      # Sortie ouverte ici : la machine filtre elle-meme ce que l'application envoie (waqf-egress.sh).
+
+  # Copies chiffrees : memes regles que deploy/offsite-bucket.sh (comparees par un test). Garde si la pile est supprimee.
+  Copies:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls: { Rules: [{ ObjectOwnership: BucketOwnerEnforced }] }
+      VersioningConfiguration: { Status: Enabled }
+      ObjectLockEnabled: true
+      ObjectLockConfiguration:
+        ObjectLockEnabled: Enabled
+        Rule: { DefaultRetention: { Mode: COMPLIANCE, Days: 30 } }
+      LifecycleConfiguration:
+        Rules:
+          - { Id: copies, Status: Enabled, ExpirationInDays: 31, NoncurrentVersionExpiration: { NoncurrentDays: 1 } }
+          - { Id: restes, Status: Enabled, ExpiredObjectDeleteMarker: true }
+  CopiesPolicy:
+    Type: AWS::S3::BucketPolicy
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Bucket: !Ref Copies
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: HttpsSeulement
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource: [!GetAtt Copies.Arn, !Sub "${Copies.Arn}/*"]
+            Condition: { Bool: { "aws:SecureTransport": "false" } }
+
+  # Tout ce que la machine peut faire dans le compte : deposer une copie. Ni lire, ni effacer.
+  Role:
+    Type: AWS::IAM::Role
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: "sts:AssumeRole" }]
+      Policies:
+        - PolicyName: deposer-les-copies
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement: [{ Effect: Allow, Action: "s3:PutObject", Resource: !Sub "${Copies.Arn}/*" }]
+  Profile:
+    Type: AWS::IAM::InstanceProfile
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties: { Roles: [!Ref Role] }
+
+  Machine:
+    Type: AWS::EC2::Instance
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    DependsOn: DefaultRoute
+    Properties:
+      ImageId: !Ref DebianImage
+      InstanceType: !Ref InstanceType
+      KeyName: !Ref KeyName
+      SubnetId: !Ref Subnet
+      SecurityGroupIds: [!Ref Firewall]
+      IamInstanceProfile: !Ref Profile
+      # Supprimer la pile laisse la machine et son disque ; detruire la machine exige de lever d'abord cette protection.
+      DisableApiTermination: true
+      InstanceInitiatedShutdownBehavior: stop
+      # Version 2, et un seul saut : les conteneurs, donc l'application, n'atteignent pas les acces du role.
+      MetadataOptions: { HttpTokens: required, HttpPutResponseHopLimit: 1, HttpEndpoint: enabled }
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeSize: !Ref DiskGiB, VolumeType: gp3, Encrypted: true, DeleteOnTermination: false }
+      Tags:
+        - { Key: Name, Value: !Ref AWS::StackName }
+        # Citer le DNS le fait creer d'abord : une zone refusee arrete tout avant qu'une machine protegee existe.
+        - { Key: Site, Value: !If [WithDns, !Ref Dns, !Ref Domain] }
+  Address:
+    Type: AWS::EC2::EIP
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    DependsOn: InternetLink
+    Properties: { Domain: vpc }
+  AddressLink:
+    Type: AWS::EC2::EIPAssociation
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties: { AllocationId: !GetAtt Address.AllocationId, InstanceId: !Ref Machine }
+  Dns:
+    Type: AWS::Route53::RecordSet
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Condition: WithDns
+    Properties: { HostedZoneId: !Ref HostedZoneId, Name: !Ref Domain, Type: A, TTL: "300", ResourceRecords: [!Ref Address] }
+
+Outputs:
+  Dns1:
+    Description: Enregistrement DNS a creer, sauf si une zone Route 53 a ete donnee
+    Value: !Sub "${Domain} A ${Address}"
+  Ssh:
+    Description: Connexion, puis suivre "Installer" dans docs/INSTALLER.md
+    Value: !Sub "ssh -i votre-cle.pem admin@${Address}"
+  CopyUrl:
+    Description: Adresse de l'espace, a donner a "sudo waqf offsite" (choisir le role de la machine)
+    Value: !Sub "https://${Copies}.s3.${AWS::Region}.amazonaws.com"

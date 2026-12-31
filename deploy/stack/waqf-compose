@@ -6,6 +6,16 @@
 # Usage, depuis n'importe quel dossier : waqf-compose <arguments de docker compose>, par exemple `waqf-compose ps`.
 set -euo pipefail
 
+# Dépôt d'où viennent le code, les images et leur signature : Salam-Islam/Waqf-support, ou la copie de l'organisation, notée par
+# root dans ce fichier à l'installation (P2-T54e). Même bloc dans chaque script : la copie de root ne lit rien qui soit à deploy.
+readonly SOURCE=${WAQF_PREFIX:-}/etc/waqf/source
+repo=Salam-Islam/Waqf-support
+[[ ! -e $SOURCE ]] || repo=$(<"$SOURCE")
+[[ $repo =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || {
+	echo "dépôt illisible dans $SOURCE : « Organisation/Dépôt » attendu" >&2
+	exit 1
+}
+readonly IMAGE=ghcr.io/${repo,,}
 readonly DIGEST_PATTERN='^sha256:[0-9a-f]{64}$'
 
 die() {
@@ -25,7 +35,7 @@ readonly STATE=${WAQF_STATE:?dossier WAQF_STATE exigé (waqf.env)}
 [[ -r $STATE/current-digest ]] || die "aucune version en service : $STATE/current-digest absent"
 digest=$(<"$STATE/current-digest")
 [[ $digest =~ $DIGEST_PATTERN ]] || die "digest en service illisible : $STATE/current-digest"
-export WAQF_APP_DIGEST=$digest
+export WAQF_APP_DIGEST=$digest WAQF_IMAGE=$IMAGE
 
 readonly CONFIG=${WAQF_CONFIG:-$DIR/config.toml}
 [[ -r $CONFIG ]] || die "configuration illisible : $CONFIG"

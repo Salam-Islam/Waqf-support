@@ -38,6 +38,8 @@ services:
       - "${WAQF_HTTPS_PORT:-443}:443"
     environment:
       WAQF_DOMAIN: ${WAQF_DOMAIN:?domaine public exigé}
+      # Répartiteur de charge placé devant (docs/INSTALLER.md) ; sans lui, la boucle locale du conteneur : personne.
+      WAQF_TRUSTED_PROXIES: ${WAQF_TRUSTED_PROXIES:-127.0.0.1/32}
     # Empreinte du Caddyfile (posée par deploy.sh et waqf-compose, P2-T22e) : Compose ne regarde pas le contenu d'un
     # fichier monté ; un Caddyfile changé change l'étiquette, donc recrée le service.
     labels:
@@ -54,7 +56,7 @@ services:
 
   app:
     logging: *logging
-    image: ghcr.io/salam-islam/waqf-support@${WAQF_APP_DIGEST:?digest sha256 de l'image signée exigé}
+    image: ${WAQF_IMAGE:-ghcr.io/salam-islam/waqf-support}@${WAQF_APP_DIGEST:?digest sha256 de l'image signée exigé}
     read_only: true
     cap_drop: [ALL]
     security_opt:
@@ -101,7 +103,7 @@ services:
   # `app`. Plafond de mémoire d'au moins 1,5 Gio (OPERATIONS §7) : un arrêt du processus rend « image illisible ».
   render:
     logging: *logging
-    image: ghcr.io/salam-islam/waqf-support@${WAQF_APP_DIGEST:?digest sha256 de l'image signée exigé}
+    image: ${WAQF_IMAGE:-ghcr.io/salam-islam/waqf-support}@${WAQF_APP_DIGEST:?digest sha256 de l'image signée exigé}
     entrypoint: ["/usr/local/bin/render"]
     command: ["/var/lib/waqf/render"]
     read_only: true
@@ -120,7 +122,7 @@ services:
   # Commandes ponctuelles (`docker compose run --rm …`), même image, chacune avec son seul secret.
   migrate:
     logging: *logging
-    image: ghcr.io/salam-islam/waqf-support@${WAQF_APP_DIGEST:?digest sha256 de l'image signée exigé}
+    image: ${WAQF_IMAGE:-ghcr.io/salam-islam/waqf-support}@${WAQF_APP_DIGEST:?digest sha256 de l'image signée exigé}
     read_only: true
     cap_drop: [ALL]
     security_opt:
@@ -143,7 +145,7 @@ services:
 
   bootstrap:
     logging: *logging
-    image: ghcr.io/salam-islam/waqf-support@${WAQF_APP_DIGEST:?digest sha256 de l'image signée exigé}
+    image: ${WAQF_IMAGE:-ghcr.io/salam-islam/waqf-support}@${WAQF_APP_DIGEST:?digest sha256 de l'image signée exigé}
     read_only: true
     cap_drop: [ALL]
     security_opt:
