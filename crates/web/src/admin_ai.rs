@@ -14,6 +14,7 @@ use store::service_settings::{SaveError, SettingsReauth, ai_drafts, overview, sa
 use store::sessions::ReauthPurpose;
 use store::sources::{self, SourcesError};
 
+use crate::admin_ai_service::{Draft, Notice as ServiceNotice, Section, section};
 use crate::admin_home::spoken;
 use crate::admin_settings::{Input, field, internal, label, numbers, shown, typed};
 use crate::help_media::place;
@@ -69,6 +70,8 @@ struct Page<'a> {
     inputs: Vec<Input>,
     /// Sans modèle, l'IA ne lit rien.
     cards: Option<Cards>,
+    /// Un autre service que le modèle du serveur (P6-T11e2).
+    service: Option<Section>,
 }
 
 #[derive(Template)]
@@ -131,6 +134,32 @@ async fn show(
     (status, notice): (StatusCode, Option<Notice>),
     draft: Option<(bool, [String; 2])>,
 ) -> Response {
+    render_page(state, headers, principal, (status, notice), draft, (None, None)).await
+}
+
+/// La même page, avec ce qu'il advient du service extérieur et sa saisie refusée.
+pub(crate) async fn with_service(
+    state: &AppState,
+    headers: &HeaderMap,
+    principal: &Principal,
+    status: StatusCode,
+    (notice, draft): (ServiceNotice, Option<Draft>),
+) -> Response {
+    render_page(state, headers, principal, (status, None), None, (Some(notice), draft)).await
+}
+
+async fn render_page(
+    state: &AppState,
+    headers: &HeaderMap,
+    principal: &Principal,
+    (status, notice): (StatusCode, Option<Notice>),
+    draft: Option<(bool, [String; 2])>,
+    (service_notice, service_draft): (Option<ServiceNotice>, Option<Draft>),
+) -> Response {
+    let service = match section(state, service_notice, service_draft).await {
+        Ok(service) => service,
+        Err(error) => return internal(&error),
+    };
     let (settings, cards) = match read(state).await {
         Ok(read) => read,
         Err(refused) => return refused.into_response(),
@@ -143,7 +172,7 @@ async fn show(
     let inputs = inputs.collect();
     let (owner, model) = (can_change_sensitive_settings(principal).is_ok(), state.ai.is_some());
     let mut res = with_nav(state, headers, principal, "/admin/ai", |tr, csrf_token, nav| {
-        render(&Page { tr, nav, csrf_token, notice, owner, model, on, inputs, cards })
+        render(&Page { tr, nav, csrf_token, notice, owner, model, on, inputs, cards, service })
     })
     .await;
     if res.status().is_success() {

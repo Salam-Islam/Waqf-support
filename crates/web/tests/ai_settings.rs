@@ -134,7 +134,8 @@ async fn ac_p6_t5_settings_read_by_admins_changed_by_owners() -> R {
     assert_eq!(get(&app, ON, &admin).await?.0, StatusCode::NOT_FOUND);
     assert_eq!(save(&app, &admin, [0, 1, 40, 0], true).await?, StatusCode::NOT_FOUND);
     let owner = account(&pool, "owner", 4).await?;
-    for (lang, title) in [("fr", "Brouillons de l’IA"), ("en", "AI drafts"), ("ar", "مسودات الذكاء الاصطناعي")]
+    for (lang, title) in
+        [("fr", "Intelligence artificielle (IA)"), ("en", "Artificial intelligence (AI)"), ("ar", "الذكاء الاصطناعي")]
     {
         for path in [PAGE, ON] {
             let (_, html) = get(&app, path, &format!("{owner}; __Host-waqf-lang={lang}")).await?;
@@ -182,7 +183,7 @@ async fn ac_p6_t5_settings_turned_on_with_the_key() -> R {
             && html.contains(r#"value="1" checked"#),
         "{html}"
     );
-    let state = async || Ok::<_, Box<dyn Error>>(get(&app, "/admin?q=brouillons+IA", &owner).await?.1);
+    let state = async || Ok::<_, Box<dyn Error>>(get(&app, "/admin?q=intelligence+IA", &owner).await?.1);
     assert!(state().await?.contains("Allumé"));
     assert!(get(&app, ON, &owner).await?.1.contains("Aucun changement"));
 
@@ -231,7 +232,7 @@ async fn ac_p6_t5_settings_need_a_model() -> R {
     sqlx::query("UPDATE service_settings SET ai_on = true").execute(&pool).await?;
     let (_, html) = get(&app, PAGE, &owner).await?;
     assert!(html.contains(r#"name="ai_on" value="1" checked aria"#), "{html}");
-    assert!(get(&app, "/admin?q=brouillons+IA", &owner).await?.1.contains("Allumé, mais sans modèle"));
+    assert!(get(&app, "/admin?q=intelligence+IA", &owner).await?.1.contains("Allumé, mais sans modèle"));
     assert_eq!(save(&app, &owner, [0, 0, 40, 0], true).await?, StatusCode::NO_CONTENT);
     assert_eq!(stored(&pool).await?, (1, false, 40, 0));
     Ok(())

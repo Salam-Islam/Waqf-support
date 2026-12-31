@@ -123,6 +123,7 @@ pub async fn complete<C: LlmClient>(
             LlmError::Unavailable
             | LlmError::NotOnRelayList
             | LlmError::Rejected
+            | LlmError::KeyRefused
             | LlmError::RequestTooLarge
             | LlmError::MessageNotAllowed,
         ) => {
@@ -319,6 +320,7 @@ mod tests {
         assert!(room_for(LlmError::Unavailable).await?);
         assert!(room_for(LlmError::NotOnRelayList).await?);
         assert!(room_for(LlmError::Rejected).await?);
+        assert!(room_for(LlmError::KeyRefused).await?);
         assert!(room_for(LlmError::MessageNotAllowed).await?);
         Ok(())
     }
