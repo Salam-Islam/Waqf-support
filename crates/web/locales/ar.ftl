@@ -1959,6 +1959,7 @@ audit-a-response-scope_changed = تغيير نطاق رد نموذجي
 audit-a-response-verified = التحقق من رد نموذجي
 audit-a-responses-source_lang_changed = تغيير لغة المصدر للردود النموذجية
 audit-a-responses-unknown_lang_changed = تغيّرت لغة الطلبات المجهولة اللغة
+audit-a-settings-ai_tried = تجربة الذكاء الاصطناعي بسؤال مُختلَق
 audit-a-settings-changed = تعديل إعداد
 audit-a-settings-rule-created = إنشاء قاعدة توزيع
 audit-a-settings-rule-disabled = إيقاف قاعدة توزيع

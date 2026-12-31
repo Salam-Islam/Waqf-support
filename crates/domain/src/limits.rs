@@ -987,6 +987,17 @@ pub const AI_DRAFT_POLL_INTERVAL: Duration = Duration::from_secs(5);
 pub const AI_DRAFT_PASS_MAX: Duration = Duration::from_mins(35);
 /// IA : trace d'un passage (coût, issue, fiches citées), gardée 12 mois ; son texte, comme un brouillon (`DRAFT_KEEP`).
 pub const AI_RUN_KEEP: Duration = Duration::from_hours(365 * 24);
+/// Bac à sable de l'IA (P6-T7) : question tapée, en caractères au plus.
+pub const AI_SANDBOX_QUESTION_MAX_CHARS: usize = 2_000;
+/// Formulaire du bac à sable : la question, encodée au pire (12 octets par caractère), et la langue.
+pub const AI_SANDBOX_FORM_MAX_BYTES: usize = 32 * KIB;
+/// Un essai et ses textes sont oubliés après ce délai ; plus d'un jour, car sa dépense compte dans le budget du jour.
+pub const AI_SANDBOX_KEEP: Duration = Duration::from_hours(48);
+const _: () = assert!(AI_SANDBOX_KEEP.as_secs() > 24 * 3_600);
+/// Réponse refusée du modèle gardée avec un essai, en caractères au plus.
+pub const AI_SANDBOX_RAW_MAX_CHARS: usize = 8_000;
+/// Secondes entre deux regards de la page sur un essai en cours.
+pub const AI_SANDBOX_REFRESH_SECS: u64 = 5;
 /// IA : réponses comparées à une question, et fiches lues pour le sommaire, au plus, les plus récemment vérifiées d'abord.
 pub const AI_SOURCES_SCANNED_MAX: usize = 500;
 /// IA (ADR 0025) : article donné en une seule fiche jusqu'à cette taille, en caractères ; au-delà, une fiche par section.

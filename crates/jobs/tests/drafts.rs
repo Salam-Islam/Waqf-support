@@ -56,11 +56,21 @@ async fn ac_p1_t12_draft_purge_pass() -> TestResult {
     .bind(keep)
     .execute(&pool)
     .await?;
+    // Et un essai de l'IA, même âge (P6-T7).
+    sqlx::query(
+        "INSERT INTO ai_sandbox (requested_by, requested_at, lang, question)
+         SELECT id, 'epoch'::timestamptz + ($1 - ($2 + 1) * 1000000) * interval '1 microsecond', 'fr', 'Ancien' FROM agents
+         WHERE email = 'a@example.org'",
+    )
+    .bind(NOW)
+    .bind(keep)
+    .execute(&pool)
+    .await?;
     let clock = testkit::FakeClock::new(Timestamp::from_unix_micros(NOW)?);
     let (capture, _guard) = support::Capture::install();
     let mut pause = StopAtFirst(Vec::new());
     jobs::drafts::run(&pool, &clock, &mut pause).await;
-    assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 2, "purge_brouillons")]);
+    assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 3, "purge_brouillons")]);
     assert_eq!(pause.0, [limits::DRAFT_PURGE_INTERVAL]);
     let left: Vec<String> = sqlx::query_scalar("SELECT body FROM drafts").fetch_all(&pool).await?;
     assert_eq!(left, ["Récent"]);

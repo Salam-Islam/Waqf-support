@@ -1,5 +1,5 @@
 //! Purge des brouillons (P1-T12f) : un brouillon non enregistré depuis `DRAFT_KEEP` est oublié. Le texte en cours
-//! d'écriture est une donnée personnelle : il ne reste pas en base sans limite. De même pour ceux de l'IA (P6-T5b2), même
+//! d'écriture est une donnée personnelle : il ne reste pas en base sans limite. De même pour ceux de l'IA (P6-T5b2) et ses essais (P6-T7), même
 //! éteinte entre-temps.
 
 use domain::ports::Clock;
@@ -27,5 +27,7 @@ pub async fn run<C: Clock, P: Pause>(pool: &PgPool, clock: &C, pause: &mut P) {
 }
 
 async fn purge(pool: &PgPool, now: Timestamp) -> Result<u64, RepoError> {
-    Ok(store::drafts::purge(pool, now).await? + store::ai_runs::purge(pool, now).await?)
+    Ok(store::drafts::purge(pool, now).await?
+        + store::ai_runs::purge(pool, now).await?
+        + store::ai_sandbox::purge(pool, now).await?)
 }

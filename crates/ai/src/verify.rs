@@ -48,6 +48,27 @@ pub enum Blocked {
     Promise,
 }
 
+impl Blocked {
+    /// Numéro de la vérification (AI §4) : V1 donne 1.
+    #[must_use]
+    pub fn number(self) -> u8 {
+        match self {
+            Self::Contract => 1,
+            Self::UnknownSource => 2,
+            Self::FakeQuote => 3,
+            Self::Link => 4,
+            Self::Time => 5,
+            Self::Religious => 6,
+            Self::MosqueAccount => 7,
+            Self::Language => 8,
+            Self::PersonalData => 9,
+            Self::LowConfidence => 10,
+            Self::UnknownTag => 11,
+            Self::Promise => 12,
+        }
+    }
+}
+
 /// Pourquoi le modèle passe la main.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HandoffReason {
