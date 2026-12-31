@@ -1781,6 +1781,12 @@ async fn ac_p1_t9c_overdue_replies_claimed_once_for_their_mailbox() -> TestResul
     let ours = "support@example.org";
     assert!(send::claim_overdue(&app, &cap, ours, at_us(T0 + day - SECOND)?).await?.is_empty(), "avant 24 h");
     assert!(send::claim_overdue(&app, &cap, "autre@example.org", at_us(T0 + day)?).await?.is_empty(), "autre boîte");
+    sqlx::query("UPDATE mailboxes SET send_mode = 'parallel'").execute(&pool).await?;
+    assert!(
+        send::claim_overdue(&app, &cap, ours, at_us(T0 + day)?).await?.is_empty(),
+        "envoi coupé : retenue, pas en échec"
+    );
+    sqlx::query("UPDATE mailboxes SET send_mode = 'live'").execute(&pool).await?;
     let claimed = send::claim_overdue(&app, &cap, ours, at_us(T0 + day)?).await?;
     assert_eq!(claimed.iter().map(|c| c.message_id.clone()).collect::<Vec<_>>(), [message.to_string()]);
     assert!(send::claim_overdue(&app, &cap, ours, at_us(T0 + day)?).await?.is_empty(), "déjà réservée");
@@ -2135,5 +2141,60 @@ async fn ac_p1_t22_preview_context_follows_the_setting() -> TestResult {
     sqlx::query("UPDATE conversations SET language = 'fr'").execute(&pool).await?;
     let read = send::preview_context(&mut conn, &id).await?.ok_or("demande absente")?;
     assert_eq!(read.language.as_deref(), Some("fr"));
+    Ok(())
+}
+
+/// Un autre travailleur est en train de réserver la ligne, sa transaction encore ouverte. Celui-ci passe son chemin : s'il la
+/// réservait à son tour après l'autre, la même réponse partirait deux fois. `tokio::join!` ne force pas ce croisement.
+#[tokio::test]
+async fn ac_p1_t9b_row_being_claimed_is_never_claimed_again() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    queued_reply(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let mut other = app.begin().await?;
+    let taken = sqlx::query(
+        "UPDATE outbox SET attempts = attempts + 1, lease_until = 'epoch'::timestamptz + $1 * interval '1 microsecond'",
+    )
+    .bind(T0 + 300 * SECOND)
+    .execute(&mut *other)
+    .await?;
+    assert_eq!(taken.rows_affected(), 1);
+    let mut second = {
+        let (app, now) = (app.clone(), at_us(T0)?);
+        tokio::spawn(async move { send::claim(&app, &testkit::send_worker_capability(), now).await })
+    };
+    let released = async {
+        testkit::db::wait_for_locks(&pool, 1).await?;
+        other.commit().await
+    };
+    // Code sain : la ligne prise est sautée, sans attendre. Sinon la réservation attend l'autre, puis reprend la ligne.
+    let claimed = tokio::select! {
+        claimed = &mut second => claimed,
+        done = released => { done?; second.await }
+    };
+    assert_eq!(claimed??, None, "réservée deux fois");
+    Ok(())
+}
+
+/// Une réponse automatique authentifiée (« absent du bureau ») ne confirme pas l'adresse : personne n'a répondu.
+#[tokio::test]
+async fn ac_p1_t22_autoreply_alone_never_confirms_the_address() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?.to_string();
+    let mut conn = pool.acquire().await?;
+    for (category, confirmed) in [("auto_reply_header", false), ("human", true)] {
+        sqlx::query(
+            "WITH m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+                        SELECT id, 'inbound', contact_id, 'Salam' FROM conversations RETURNING id)
+             INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category)
+             SELECT id, sha256($1::bytea), sha256($1::bytea || 'r'::bytea), 'nadia@example.net',
+                    '{\"dmarc\":\"pass\",\"dmarc_from\":\"example.net\"}', $2 FROM m",
+        )
+        .bind(category.as_bytes())
+        .bind(category)
+        .execute(&pool)
+        .await?;
+        assert_eq!(store::recipient::proven(&mut conn, &id, "nadia@example.net").await?, confirmed, "{category}");
+    }
     Ok(())
 }
