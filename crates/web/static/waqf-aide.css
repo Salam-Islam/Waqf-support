@@ -94,6 +94,8 @@ em:dir(rtl) { font-style: normal; text-decoration: underline dotted 1px; text-un
 .echanges li { padding: var(--u3) var(--u4); border: 1px solid var(--trait-doux); border-radius: var(--angle); }
 .echanges .nous { background: var(--lettre); }
 .echanges p { margin: 0; }
+.mise { display: grid; gap: var(--u3); overflow-wrap: anywhere; }
+.mise :is(ul, ol) { margin: 0; padding-inline-start: var(--u6); }
 .echanges .texte, .joint .texte { white-space: pre-wrap; }
 .qui { display: flex; flex-wrap: wrap; gap: 0 var(--u3); color: var(--encre-2); }
 .fait { margin-block: 0 var(--u4); font-weight: var(--gras-titre); }

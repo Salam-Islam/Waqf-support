@@ -26,7 +26,8 @@
 {%- endif %}
 {% include "aide_bulletins.html" %}
 {%- let text = "" %}
-{%- if !single %}
+{#- Un bulletin suffit à ouvrir l'accueil ; sans article en ligne, il n'y a rien à chercher (P1-T22q). #}
+{%- if !single && !shelves.is_empty() %}
 {% include "aide_champ.html" %}
 {%- endif %}
 {%- for shelf in shelves %}

@@ -10,6 +10,7 @@ use axum::http::header::ORIGIN;
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Redirect, Response};
 use domain::contact_form::{ContactMessage, ContactMessageError};
+use domain::richtext::{Block, Inline, authored_blocks};
 use domain::tracking::TrackingToken;
 use domain::{ConversationNumber, limits};
 use store::conversation::RepoError;
@@ -50,6 +51,11 @@ impl Page<'_> {
     /// Date ISO 8601 (UTC) de l'attribut `datetime`.
     fn iso(&self, message: &TrackedMessage) -> String {
         message.at.replace(' ', "T") + "Z"
+    }
+
+    /// Le texte de l'équipe, mis en forme comme dans l'outil et dans l'email.
+    fn formatted(&self, message: &TrackedMessage) -> Vec<Block> {
+        authored_blocks(&message.body)
     }
 
     /// Le message tapé vient d'être refusé.

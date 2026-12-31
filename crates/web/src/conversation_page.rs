@@ -26,7 +26,7 @@ use domain::{ConversationNumber, MessageId, Timestamp, limits};
 use store::bot_trail::GivenAnswer;
 use store::catalogue::CatalogueItem;
 use store::conversation::RepoError;
-use store::inbox::{self, AddressRequests, MessageRow, OtherRequest};
+use store::inbox::{self, AddressRequests, ConversationHead, MessageRow, OtherRequest};
 use store::sessions::Activity;
 use store::tags::{CatalogueTag, TagState};
 
@@ -56,6 +56,8 @@ struct Message {
     /// Date ISO 8601 (UTC) de l'attribut `datetime`.
     datetime: Option<String>,
     inbound: bool,
+    /// Reçu par email ; sinon, écrit sur le site : formulaire, bot ou page de suivi.
+    by_email: bool,
     /// Note interne (P1-T10) : lue par l'équipe seulement, sur fond safran, avec le mot « Note interne ».
     note: bool,
     /// Collègues nommés par la note (P1-T10b), noms neutralisés.
@@ -179,6 +181,14 @@ pub(crate) fn initials(name: &str) -> String {
     letters().take(if latin { 2 } else { 1 }).flat_map(char::to_uppercase).collect()
 }
 
+/// Comment nommer la personne d'une demande : son nom, sinon son adresse, sinon celle dont les emails reviennent.
+fn person(head: &ConversationHead) -> String {
+    let bouncing = head.bouncing.first().map(|(email, ..)| email.as_str());
+    let names = [head.contact_name.as_deref(), head.contact_email.as_deref(), bouncing];
+    let name = names.into_iter().flatten().map(neutralize_bidi).find(|name| !name.trim().is_empty());
+    name.unwrap_or_default()
+}
+
 /// Le texte de blocs mis en forme, sans leurs adresses web.
 fn plain(blocks: &[Block]) -> String {
     let lines = blocks.iter().flat_map(|(Block::Paragraph(l) | Block::Bullets(l) | Block::Numbered(l))| l);
@@ -225,6 +235,11 @@ fn letter(html: &str, text: &str, links: bool) -> Option<Letter> {
 type Author = (Option<String>, bool, String, String);
 
 impl Message {
+    /// Clé du canal d'un message reçu.
+    fn channel(&self) -> &'static str {
+        if self.by_email { "channel-email" } else { "channel-site" }
+    }
+
     /// Réponse annulée : elle n'est jamais partie.
     fn unsent(&self) -> bool {
         self.delivery == Some("reply-cancelled")
@@ -238,7 +253,8 @@ impl Message {
         *previous = author;
     }
 
-    fn of(row: MessageRow, files: &[store::attachments::ShownFile], plugged: Plugged) -> Self {
+    /// `person` : comment l'en-tête nomme la personne, pour un message reçu sans nom ni adresse (P1-T22q).
+    fn of(row: MessageRow, person: &str, files: &[store::attachments::ShownFile], plugged: Plugged) -> Self {
         let suspicion = |reason: &str| row.suspicion.iter().any(|s| s == reason);
         let warnings = [
             (row.sender_mismatch, "warn-sender-mismatch"),
@@ -281,7 +297,11 @@ impl Message {
         // Lue dans son HTML : sa version texte, qui peut dire autre chose, reste sous « ••• ».
         let rest = rest.or_else(|| is_letter.then(|| (row.body.clone(), "conversation-show-all")));
         let rest = rest.filter(|(text, _)| !text.is_empty());
-        let author = neutralize_bidi(row.author_name.as_deref().unwrap_or_default());
+        let from_address = neutralize_bidi(row.from_address.as_deref().unwrap_or_default());
+        let mut author = neutralize_bidi(row.author_name.as_deref().unwrap_or_default());
+        if inbound && author.trim().is_empty() {
+            author = if from_address.trim().is_empty() { person.to_owned() } else { from_address.clone() };
+        }
         let warnings: Vec<_> = warnings.into_iter().filter(|(on, _)| *on).map(|(_, key)| key).collect();
         Self {
             grouped: false,
@@ -311,11 +331,12 @@ impl Message {
             refresh: false,
             changes: Run::default(),
             inbound,
+            by_email: row.from_address.is_some(),
             note,
             mentioned: row.mentioned.iter().map(|name| neutralize_bidi(name)).collect(),
             initials: initials(&author),
             author,
-            from_address: neutralize_bidi(row.from_address.as_deref().unwrap_or_default()),
+            from_address,
             has_html: row.has_html,
             delivery: match row.delivery.as_str() {
                 "queued" => Some("reply-queued"),
@@ -788,12 +809,9 @@ pub(crate) async fn page(
     let (number, older) = (number.to_text(prefix), page.older);
     let subject = neutralize_bidi(&head.subject);
     let email = neutralize_bidi(head.contact_email.as_deref().unwrap_or_default());
-    let name = neutralize_bidi(head.contact_name.as_deref().unwrap_or_default());
     let bouncing: Vec<(String, i64, Option<String>)> =
         head.bouncing.iter().map(|(email, since, day)| (neutralize_bidi(email), *since, day.clone())).collect();
-    // Sans nom ni autre adresse, celle en échec nomme la personne.
-    let unnamed = || bouncing.first().filter(|_| email.is_empty()).map_or_else(|| email.clone(), |b| b.0.clone());
-    let contact = if name.trim().is_empty() { unnamed() } else { name };
+    let contact = person(&head);
     let Some(status) = crate::inbox::status_key(&head.status) else {
         tracing::error!("conversation : statut incohérent en base");
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -917,7 +935,7 @@ pub(crate) async fn page(
             // Seul l'auteur d'une réponse peut l'annuler (F-MAIL-OUT-4) : le bouton n'est offert qu'à lui.
             let own = me.is_some() && row.author_agent_id == me;
             let agent = row.author_agent_id.clone();
-            let mut message = Message::of(row, &files.files, plugged);
+            let mut message = Message::of(row, &contact, &files.files, plugged);
             message.day = days.mark(row_at_us, &message.at);
             message.group(agent, between.lines.is_empty(), &mut previous_author);
             message.changes = between;

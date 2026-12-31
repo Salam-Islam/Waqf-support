@@ -29,7 +29,7 @@
 <p class="response-text" dir="auto">{{ g.text }}</p>
 <ul class="cles" role="list">
 {%- for r in g.rows %}
-<li><span>{% if !r.contact.is_empty() %}<bdi>{{ r.contact }}</bdi> · {% endif %}<bdi>{{ r.email }}</bdi> · <bdi>{{ r.subject }}</bdi>{% if let Some(key) = r.note %} <span class="mark mark-status">{{ tr.msg(key) }}</span>{% endif %}</span> <a href="/c/{{ r.number }}"><bdi>{{ r.number }}</bdi></a><input type="hidden" name="pick" value="{{ r.pick }}"></li>
+<li><span>{% if !r.contact.is_empty() %}<bdi>{{ r.contact }}</bdi> · {% endif %}<bdi>{{ r.email }}</bdi> · <bdi>{{ tr.subject(r.subject) }}</bdi>{% if let Some(key) = r.note %} <span class="mark mark-status">{{ tr.msg(key) }}</span>{% endif %}</span> <a href="/c/{{ r.number }}"><bdi>{{ r.number }}</bdi></a><input type="hidden" name="pick" value="{{ r.pick }}"></li>
 {%- endfor %}
 </ul>
 </section>
@@ -56,7 +56,7 @@
 {{ g.text }}</textarea>
 <ul class="cles" role="list">
 {%- for r in g.rows %}
-<li><label><input type="checkbox" name="pick" value="{{ r.pick }}"{% if r.checked %} checked{% endif %}> <span>{% if !r.contact.is_empty() %}<bdi>{{ r.contact }}</bdi> · {% endif %}<bdi>{{ r.email }}</bdi> · <bdi>{{ r.subject }}</bdi>{% if let Some(key) = r.note %} <span class="mark mark-status">{{ tr.msg(key) }}</span>{% endif %}</span></label> <a href="/c/{{ r.number }}"><bdi>{{ r.number }}</bdi></a></li>
+<li><label><input type="checkbox" name="pick" value="{{ r.pick }}"{% if r.checked %} checked{% endif %}> <span>{% if !r.contact.is_empty() %}<bdi>{{ r.contact }}</bdi> · {% endif %}<bdi>{{ r.email }}</bdi> · <bdi>{{ tr.subject(r.subject) }}</bdi>{% if let Some(key) = r.note %} <span class="mark mark-status">{{ tr.msg(key) }}</span>{% endif %}</span></label> <a href="/c/{{ r.number }}"><bdi>{{ r.number }}</bdi></a></li>
 {%- endfor %}
 </ul>
 </fieldset>
