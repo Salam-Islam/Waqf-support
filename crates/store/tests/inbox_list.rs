@@ -243,7 +243,7 @@ async fn ac_p1_t22_my_tabs_list_and_count_the_same() -> TestResult {
     }
     let mut conn = pool.acquire().await?;
     let me = AgentId::parse(ME)?;
-    let counts = inbox::counts(&mut conn, me, sla()?).await?;
+    let counts = inbox::counts(&mut conn, me, store::inbox::LateCounts::default()).await?;
     for (view, status, count) in [
         (InboxView::Mine, "open", counts.mine),
         (InboxView::MinePending, "pending", counts.mine_pending),
@@ -369,14 +369,14 @@ async fn ac_p1_t24_requests_of_an_absent_colleague_marked_filtered_counted() -> 
     let marked = kept.map(|number| (number, true)).into_iter();
     let present = [mine, hers, nobody].map(|number| (number, false));
     assert_eq!(found, [present.into_iter().chain(marked.clone()).collect::<Vec<_>>(), marked.collect()]);
-    assert_eq!(inbox::counts(&mut conn, me, sla()?).await?.absent, 2);
+    assert_eq!(inbox::counts(&mut conn, me, store::inbox::LateCounts::default()).await?.absent, 2);
     sqlx::query("RESET ROLE").execute(&mut *conn).await?;
     // Résolue : le filtre la retrouve dans sa vue, sans marque, et le compteur ne la compte plus.
     let done = "UPDATE conversations SET status = 'resolved', status_by_kind = 'system' WHERE number = $1";
     sqlx::query(done).bind(kept[0]).execute(&pool).await?;
     let page = inbox::list(&mut conn, InboxView::Resolved, me, None, filter, sla()?).await?;
     assert_eq!(page.rows.iter().map(|r| (r.number, r.absent)).collect::<Vec<_>>(), [(kept[0], false)]);
-    assert_eq!(inbox::counts(&mut conn, me, sla()?).await?.absent, 1);
+    assert_eq!(inbox::counts(&mut conn, me, store::inbox::LateCounts::default()).await?.absent, 1);
     let head = async |number: i64| -> TestResult<bool> {
         let number = domain::ConversationNumber::new(u64::try_from(number)?)?;
         let page = inbox::conversation(&mut *pool.acquire().await?, number, None).await?;

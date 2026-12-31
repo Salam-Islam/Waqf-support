@@ -263,7 +263,8 @@ async fn ac_p2_t4_sla_counts_match_lists() -> TestResult {
     let policy = SlaPolicy::default().with(Priority::Urgent, SlaTargets::from_hours(4, 24)?);
     let sla = clock(policy)?;
     let mut conn = pool.acquire().await?;
-    let counts = inbox::counts(&mut conn, me()?, sla).await?;
+    let late = inbox::late_counts(&mut conn, sla).await?;
+    let counts = inbox::counts(&mut conn, me()?, late).await?;
     drop(conn);
     // En retard : 100 h, 30 h, 25 h, l'urgente ; bientôt : 22 h, 21 h, la retenue (70 h), la rouverte (69 h depuis la réouverture).
     assert_eq!((counts.late, counts.soon), (4, 4));
@@ -374,14 +375,17 @@ async fn ac_p2_t56_deadlines_of_every_open_request_only_for_the_late_views() -> 
     setup(&pool, "live").await?;
     let (_, late) = request(&pool, "normal", 100 * HOUR_S).await?;
     let sla = clock(SlaPolicy::default())?;
-    for (view, expected) in [(InboxView::Open, 0), (InboxView::Unassigned, 0), (InboxView::Late, 1), (InboxView::Soon, 1)] {
+    for (view, expected) in
+        [(InboxView::Open, 0), (InboxView::Unassigned, 0), (InboxView::Late, 1), (InboxView::Soon, 1)]
+    {
         let mut tx = pool.begin().await?;
         sqlx::query("SET LOCAL track_functions = 'all'").execute(&mut *tx).await?;
         let page = inbox::list(&mut tx, view, me()?, None, inbox::ListFilter::default(), sla).await?;
-        let calls: Vec<(String, i64)> =
-            sqlx::query_as("SELECT funcname::text, calls FROM pg_stat_xact_user_functions WHERE funcname LIKE 'conversation%'")
-                .fetch_all(&mut *tx)
-                .await?;
+        let calls: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT funcname::text, calls FROM pg_stat_xact_user_functions WHERE funcname LIKE 'conversation%'",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
         let all: i64 = calls.iter().filter(|(name, _)| name == "conversation_sla").map(|(_, calls)| calls).sum();
         assert_eq!(all, expected, "{view:?} : {calls:?}");
         assert!(calls.iter().all(|(name, _)| name != "conversation_due"), "{view:?} : pas fondue dans la requête");
@@ -404,7 +408,7 @@ async fn ac_p2_t56_the_list_is_planned_for_the_view_it_shows() -> TestResult {
     inbox::list(&mut conn, InboxView::Open, me()?, None, inbox::ListFilter::default(), sla).await?;
     let after: i64 = sqlx::query_scalar(named).persistent(false).fetch_one(&mut *conn).await?;
     assert_eq!(after, before, "aucun plan gardé d'une vue à l'autre");
-    inbox::counts(&mut conn, me()?, sla).await?;
+    inbox::counts(&mut conn, me()?, inbox::LateCounts::default()).await?;
     let witness: i64 = sqlx::query_scalar(named).persistent(false).fetch_one(&mut *conn).await?;
     assert_eq!(witness, before + 1, "témoin : une requête nommée se voit");
     Ok(())
