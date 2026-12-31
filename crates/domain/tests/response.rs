@@ -173,7 +173,12 @@ fn ac_p1_t12_emoji_with_presentation_selector_accepted() {
 #[test]
 fn ac_p1_t12_bold_does_not_hide_a_web_address() {
     let input = |text: &str| ResponseText::parse_input(text, TextKind::Common, &allowed());
-    for text in ["Voir **exemple**.com", "Voir exemple.**com**", "[exemple](https://example.org/aide).com"] {
+    for text in [
+        "Voir **exemple**.com",
+        "Voir exemple.**com**",
+        "Voir exem**ple**.com",
+        "[exemple](https://example.org/aide).com",
+    ] {
         assert_eq!(input(text).unwrap_err(), ResponseError::WebAddress, "{text}");
     }
     let hidden = "Voir **{{contact.prenom}}exemple**.com";
@@ -297,6 +302,15 @@ fn ac_p1_t12_stored_text_round_trip() {
     let back = ResponseText::from_stored(text.template(), &links, TextKind::Email).unwrap();
     assert_eq!(back, text);
     assert_eq!(back.authored(), typed);
+    // Enregistrés avant le gras au milieu d'un mot (P1-T22p) : des étoiles collées à une lettre, autour d'un lien ou non.
+    let link = [("example.org".to_owned(), "/aide".to_owned())];
+    for old in
+        ["ال**[دليل](lien:1)**", "Voir l**[aide](lien:1)** ici", "a**voir [aide](lien:1)**", "a** b**[c](lien:1)**"]
+    {
+        let back = ResponseText::from_stored(old, &link, TextKind::Common).unwrap();
+        assert_eq!((back.template(), back.links().len()), (old, 1), "{old}");
+    }
+    assert_eq!(ResponseText::from_stored("mot**gras**", &[], TextKind::Common).unwrap().template(), "mot**gras**");
     // Un lien stocké qui n'a pas la forme admise, ou un repère sans lien, ne se recharge pas.
     let bad = [("example.org".to_owned(), "/aide?x=1".to_owned())];
     assert!(ResponseText::from_stored("[a](lien:1)", &bad, TextKind::Common).is_err());

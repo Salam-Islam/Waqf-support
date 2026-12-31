@@ -1024,6 +1024,16 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .semaines tr > :first-child { position: sticky; inset-inline-start: 0; min-inline-size: min(14rem, 30vw); background: var(--bg); }
 .tags th[scope="rowgroup"] { vertical-align: top; }
 @media (max-width: 47.9375rem) { .tableau :is(th, td) { padding-inline: var(--u1); font-size: var(--t-13); } .tableau time { white-space: normal; } }
+/* Journal au téléphone : une ligne se lit de haut en bas, chaque case précédée de son nom. Les rôles sont dans la page : `display`
+   retire ceux du tableau. */
+@media (max-width: 47.9375rem) {
+  .journal thead { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+  .journal, .journal tbody, .journal tr { display: block; }
+  .journal tr { padding-block: var(--u3); border-block-end: 1px solid var(--trait); }
+  .journal td { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: var(--u2); padding: var(--u1) 0; border: 0; overflow-wrap: anywhere; }
+  .journal td:empty { display: none; }
+  .journal td::before { content: attr(data-nom); color: var(--encre-2); }
+}
 :where(.seule) h2 { font-size: var(--t-15); }
 :where(.seule) h3 { font-size: var(--t-14); }
 .seule > main > section + section { margin-block-start: var(--u9); }

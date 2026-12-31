@@ -34,24 +34,24 @@
 <p>{{ tr.msg("audit-empty") }}</p>
 {%- else %}
 <div class="tableau" role="region" aria-label='{{ tr.msg("audit-title") }}' tabindex="0">
-<table class="tags" aria-describedby="audit-intro">
-<thead>
-<tr>
-<th scope="col">{{ tr.msg("audit-date") }}</th>
-<th scope="col">{{ tr.msg("audit-actor") }}</th>
-<th scope="col">{{ tr.msg("audit-action") }}</th>
-<th scope="col">{{ tr.msg("audit-target") }}</th>
-<th scope="col">{{ tr.msg("audit-details") }}</th>
+<table class="tags journal" role="table" aria-describedby="audit-intro">
+<thead role="rowgroup">
+<tr role="row">
+<th scope="col" role="columnheader">{{ tr.msg("audit-date") }}</th>
+<th scope="col" role="columnheader">{{ tr.msg("audit-actor") }}</th>
+<th scope="col" role="columnheader">{{ tr.msg("audit-action") }}</th>
+<th scope="col" role="columnheader">{{ tr.msg("audit-target") }}</th>
+<th scope="col" role="columnheader">{{ tr.msg("audit-details") }}</th>
 </tr>
 </thead>
-<tbody>
+<tbody role="rowgroup">
 {%- for l in lines %}
-<tr data-action="{{ l.action }}">
-<td><time dir="ltr" data-local{% if let Some(d) = l.datetime %} datetime="{{ d }}"{% endif %}>{{ l.at }} UTC</time></td>
-<td><bdi>{{ l.actor }}</bdi></td>
-<td>{% if let Some(s) = l.sentence %}{{ s }}{% else %}<bdi dir="ltr">{{ l.action }}</bdi>{% endif %}</td>
-<td>{% if !l.target_name.is_empty() %}<bdi>{{ l.target_name }}</bdi>{% elif l.target.raw %}<bdi dir="ltr">{{ l.target.text }}</bdi>{% else %}<bdi>{{ l.target.text }}</bdi>{% endif %}</td>
-<td>{% if !l.details.is_empty() %}<ul class="audit-details">{% for (key, value) in l.details %}<li>{% if key.raw %}<bdi dir="ltr">{{ key.text }}</bdi>{% else %}<bdi>{{ key.text }}</bdi>{% endif %} : {% if value.raw %}<bdi dir="ltr">{{ value.text }}</bdi>{% else %}<bdi>{{ value.text }}</bdi>{% endif %}</li>{% endfor %}</ul>{% endif %}</td>
+<tr role="row" data-action="{{ l.action }}">
+<td role="cell" data-nom='{{ tr.msg("audit-date") }}'><time dir="ltr" data-local{% if let Some(d) = l.datetime %} datetime="{{ d }}"{% endif %}>{{ l.at }} UTC</time></td>
+<td role="cell" data-nom='{{ tr.msg("audit-actor") }}'><bdi>{{ l.actor }}</bdi></td>
+<td role="cell" data-nom='{{ tr.msg("audit-action") }}'>{% if let Some(s) = l.sentence %}{{ s }}{% else %}<bdi dir="ltr">{{ l.action }}</bdi>{% endif %}</td>
+<td role="cell" data-nom='{{ tr.msg("audit-target") }}'>{% if !l.target_name.is_empty() %}<bdi>{{ l.target_name }}</bdi>{% elif l.target.raw %}<bdi dir="ltr">{{ l.target.text }}</bdi>{% else %}<bdi>{{ l.target.text }}</bdi>{% endif %}</td>
+<td role="cell" data-nom='{{ tr.msg("audit-details") }}'>{% if !l.details.is_empty() %}<ul class="audit-details">{% for (key, value) in l.details %}<li>{% if key.raw %}<bdi dir="ltr">{{ key.text }}</bdi>{% else %}<bdi>{{ key.text }}</bdi>{% endif %} : {% if value.raw %}<bdi dir="ltr">{{ value.text }}</bdi>{% else %}<bdi>{{ value.text }}</bdi>{% endif %}</li>{% endfor %}</ul>{% endif %}</td>
 </tr>
 {%- endfor %}
 </tbody>

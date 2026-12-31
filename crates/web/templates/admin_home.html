@@ -7,6 +7,9 @@
 <p>{{ tr.msg("hub-intro") }}</p>
 </div>
 </header>
+{%- if let Some(warning) = owner_warning %}
+<div class="warnings"><p>{{ tr.msg(warning) }} <a href="/admin/team">{{ tr.msg("rail-team") }}</a></p></div>
+{%- endif %}
 <form class="entrees-cherche" role="search" method="get" action="/admin" hx-get="/admin" hx-trigger="input delay:250ms, submit" hx-target="#reglages-liste" hx-select="#reglages-liste" hx-swap="outerMorph" hx-sync="this:replace">
 <label>{{ tr.msg("hub-search") }}
 <input type="search" name="q" value="{{ typed }}" autocomplete="off" spellcheck="false" dir="auto"></label>

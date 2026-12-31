@@ -49,6 +49,9 @@
 {%- if let Some(key) = alert %}
 <p role="alert" class="form-error" tabindex="-1" autofocus>{{ tr.msg(key) }}</p>
 {%- endif %}
+{%- if in_service %}
+<p role="status" class="fait">{{ tr.msg("responses-in-service") }}</p>
+{%- endif %}
 {%- if to_review %}
 <p id="to-review-help">{{ tr.msg("responses-to-review-help") }}</p>
 {%- if can_manage %}

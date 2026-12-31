@@ -12,11 +12,16 @@ use crate::inbox::Nav;
 use crate::responses_page::{Rights, internal};
 use crate::{AppState, i18n, no_store};
 
+/// `?done=` d'une réponse qui vient d'être mise en service.
+const IN_SERVICE: &str = "service";
+
 /// Ce que l'adresse demande : la langue à montrer, et l'onglet « À revoir » de la liste.
 #[derive(Default)]
 pub(crate) struct Asked {
     pub(crate) lang: Option<Locale>,
     pub(crate) late: bool,
+    /// La réponse vient d'être mise en service.
+    pub(crate) in_service: bool,
 }
 
 impl Asked {
@@ -27,6 +32,7 @@ impl Asked {
             match key.as_ref() {
                 "lang" => asked.lang = Locale::parse(&value).ok(),
                 "view" => asked.late = value == "late",
+                "done" => asked.in_service = value == IN_SERVICE,
                 _ => {}
             }
         }
@@ -42,9 +48,19 @@ impl Asked {
 
 /// Geste accepté : la réponse rouverte sur `lang` (sinon la langue affichée), l'onglet de la liste gardé.
 pub(crate) fn reopened(headers: &HeaderMap, id: ResponseId, lang: Option<Locale>) -> Response {
+    reopen(headers, id, lang, false)
+}
+
+/// Comme `reopened`, et la page dit que la réponse est en service.
+pub(crate) fn in_service(headers: &HeaderMap, id: ResponseId) -> Response {
+    reopen(headers, id, None, true)
+}
+
+fn reopen(headers: &HeaderMap, id: ResponseId, lang: Option<Locale>, in_service: bool) -> Response {
     let asked = Asked::current(headers);
     let lang = lang.or(asked.lang).map(|lang| format!("lang={}", lang.as_str()));
-    let kept: Vec<String> = lang.into_iter().chain(asked.late.then(|| "view=late".to_owned())).collect();
+    let kept = lang.into_iter().chain(asked.late.then(|| "view=late".to_owned()));
+    let kept: Vec<String> = kept.chain(in_service.then(|| format!("done={IN_SERVICE}"))).collect();
     let query = if kept.is_empty() { String::new() } else { format!("?{}", kept.join("&")) };
     match HeaderValue::from_str(&format!("/responses/{}{query}", id.as_uuid().hyphenated())) {
         Ok(to) => no_store([("HX-Redirect", to)].into_response()),

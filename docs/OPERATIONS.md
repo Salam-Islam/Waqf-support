@@ -520,8 +520,8 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
      Liste perdue : `SELECT encode(i.raw_sha256, 'hex') FROM inbound_emails i JOIN inbound_purges p ON p.inbound_id = i.id WHERE p.reason = 'erasure';`
      redonne tous les bruts purgés (supprimer un fichier déjà absent ne fait rien). Les sauvegardes s'effacent au fil de leur rotation.
   4. Dans la boîte mail, supprimer à la main les emails de la personne : boîte de réception, archives, indésirables **et « Envoyés »** (copies de nos réponses), puis la corbeille. L'application n'y supprime rien.
-  Ce que la procédure ne fait pas encore (P2-T8b) : fiche du contact, textes des messages, métadonnées, **pièces jointes et copies PNG** (fichiers
-  à part, partagés par contenu entre messages). Elle ne retrouve pas un brut refusé, doublon ou en échec dont l'expéditeur était illisible ou dont
+  Ce que cette procédure ne fait pas, et que l'écran d'effacement fait (P2-T8b2, DATA_MODEL) : fiche du contact, textes des messages, métadonnées,
+  **pièces jointes et copies PNG** (fichiers à part, partagés par contenu entre messages). Reprendre par l'écran dès que l'application remarche. Cette procédure ne retrouve pas un brut refusé, doublon ou en échec dont l'expéditeur était illisible ou dont
   le fichier était déjà illisible au traitement, ni ceux d'une adresse retirée de la fiche. Elle purge aussi le brut d'un tiers écrit dans une
   conversation du contact (il le cite ou s'adresse à lui). Un brut déjà purgé par la rétention n'est pas repris par elle : son empreinte ne rejoint
   la liste des effacements qu'avec l'effacement complet (`erase_contact`).

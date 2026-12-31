@@ -136,6 +136,8 @@ struct EditPage<'a> {
     archived: bool,
     /// Reprise d'un ancien outil, pas encore en service (P4-T3c).
     to_review: bool,
+    /// Mise en service à l'instant : la page le dit.
+    in_service: bool,
     can_edit: bool,
     /// Dernière révision de l'original, citée par une traduction.
     origin_revision: Option<u32>,
@@ -246,6 +248,8 @@ pub(crate) struct Typed {
 pub(crate) enum Shown {
     /// La langue demandée ; sans texte, sa section vide s'ouvre pour qui peut l'écrire (P1-T21f4b).
     Plain(Option<Locale>),
+    /// Comme `Plain`, juste après la mise en service.
+    InService(Option<Locale>),
     Refused(Locale, Refused),
     /// Refus sur une langue : clé du message, texte du passage s'il y en a un.
     Alert(Locale, &'static str, Option<Typed>),
@@ -264,8 +268,9 @@ async fn show(
     late: bool,
 ) -> Response {
     let managed = matches!(shown, Shown::Managed(_, true));
+    let in_service = matches!(shown, Shown::InService(_));
     let (wanted, refused, alert, mut typed) = match shown {
-        Shown::Plain(lang) => (lang, None, None, None),
+        Shown::Plain(lang) | Shown::InService(lang) => (lang, None, None, None),
         Shown::Refused(lang, refused) => (Some(lang), Some(refused), None, None),
         Shown::Alert(lang, key, typed) => (Some(lang), None, Some(key), typed),
         Shown::Managed(key, _) => (Asked::current(headers).lang, None, Some(key), None),
@@ -369,6 +374,7 @@ async fn show(
             official: response.official,
             archived: response.state == ResponseState::Archived,
             to_review: response.state == ResponseState::ToReview,
+            in_service: in_service && response.state == ResponseState::Active,
             can_edit,
             origin_revision,
             tabs,
@@ -408,7 +414,8 @@ pub(crate) async fn page(
 ) -> Response {
     let Ok(id) = ResponseId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
     let asked = Asked::of(uri.query().unwrap_or_default());
-    show(&state, &headers, &rights, id, StatusCode::OK, Shown::Plain(asked.lang), asked.late).await
+    let shown = if asked.in_service { Shown::InService(asked.lang) } else { Shown::Plain(asked.lang) };
+    show(&state, &headers, &rights, id, StatusCode::OK, shown, asked.late).await
 }
 
 /// La page après un refus : l'onglet de la liste reste celui de la page d'où part le geste.

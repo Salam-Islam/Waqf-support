@@ -105,7 +105,7 @@ Ce document est **protégé** : Claude Code ne le modifie que sur demande explic
 | G10 | Un administrateur ne peut ni nommer, ni modifier, ni désactiver un administrateur ou un propriétaire | Existe (`store::team` pour modifier et désactiver, rôles de l'auteur et de la cible relus sous verrou, P5-T14d1 ; invitation par `store::team::invite` avec la même règle, écran Équipe, P5-T14d2b3) |
 | G11 | Après un arrêt du bot pour « compte à risque », seul un administrateur ou un propriétaire relance ; D12 donné à un agent ne suffit pas | Existe (`store::bot_live::resume`, P5-T14c2b) |
 | G12 | Une page « Qui peut quoi » montre chaque personne, son rôle, ses droits en plus avec leur date de fin et sa dernière connexion, pour la revue trimestrielle des accès (§15) | Existe (`/admin/team`, P5-T14d2a) |
-| G13 | S'il ne reste qu'un propriétaire actif, un avertissement s'affiche aux propriétaires et aux administrateurs jusqu'à ce qu'un deuxième soit nommé | Existe en partie : sur `/admin/team` seulement (P5-T14d2a), avec un avertissement à part quand il n'en reste aucun ; pas encore sur l'écran principal |
+| G13 | S'il ne reste qu'un propriétaire actif, un avertissement s'affiche aux propriétaires et aux administrateurs jusqu'à ce qu'un deuxième soit nommé | Existe : sur `/admin/team` (P5-T14d2a) et en haut de `/admin` (P1-T22p), avec un avertissement à part quand il n'en reste aucun ; pas sur la liste des demandes |
 
 « Envoi des emails réglé » (P2-T37b) : l'envoi s'allume à l'écran « Envoi des emails », par un propriétaire. Une fois réglé là, « Rien » arrête
 ce qui part aux personnes, pas les annonces à l'équipe. `send_replies` dans la configuration ne vaut que jusqu'au premier enregistrement, sauf
