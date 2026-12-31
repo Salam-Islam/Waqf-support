@@ -21,8 +21,10 @@ data:
     {{- if (.Values.aiRelay).enabled }}
     ai_relay = "http://{{ include "waqf.name" . }}-relay:3128"
     {{- end }}
+    # Pour les commandes montrées à l'écran.
+    cluster = { namespace = "{{ .Release.Namespace }}", secret = "{{ .Values.secretName }}" }
     {{- .Values.extraConfig | nindent 4 }}
-  {{- range $file := list "Caddyfile" "pg_hba.conf" "10-waqf.sql" "backup.sh" "app-ro.sh" }}
+  {{- range $file := list "Caddyfile" "pg_hba.conf" "10-waqf.sql" "backup.sh" "restore.sh" "files.sh" "mailboxes.sh" "app-ro.sh" "offsite.sh" "offsite-job.sh" }}
   {{ $file }}: |
     {{- $.Files.Get (printf "files/%s" $file) | nindent 4 }}
   {{- end }}
