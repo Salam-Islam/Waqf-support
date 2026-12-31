@@ -10,6 +10,7 @@
 #     sur le serveur : ni l'hébergeur de la copie, ni un pirate du serveur ne peut relire les copies ;
 #   - la clé d'accès au stockage sait seulement déposer, et le stockage verrouille chaque dépôt 30 jours : un serveur
 #     piraté ne peut pas effacer les copies déjà faites. `offsite.sh --probe` essaie la clé ;
+#   - chez AWS, `AUTH=instance` remplace la clé : le rôle de la machine donne des accès de quelques heures (P2-T54c) ;
 #   - le script n'efface rien au loin : le stockage efface lui-même au-delà de 31 jours (règle posée à l'installation).
 #     Les fichiers sont donc renvoyés tous les SLOT_DAYS jours. Une personne effacée disparaît des copies en 35 jours.
 # `offsite.sh --check` (waqf-backup-check) échoue si la copie est réglée et que la dernière réussie a plus de 36 h.
@@ -42,7 +43,8 @@ die() {
 [[ $# -eq 0 || ($# -eq 1 && $1 =~ ^--(check|probe)$) ]] || die "usage : offsite.sh [--check | --probe]"
 if [[ ! -e $CONFIG ]]; then
 	# Un fichier perdu ne doit pas éteindre l'alerte en silence.
-	[[ ! -d $STATE ]] || die "$CONFIG a disparu alors que des copies ont été faites (pour arrêter la copie : supprimer aussi $STATE)"
+	# `target` n'est écrit que par une vraie copie : un premier essai raté (`waqf offsite`) ne laisse pas d'alerte.
+	[[ ! -e $STATE/target ]] || die "$CONFIG a disparu alors que des copies ont été faites (pour arrêter la copie : supprimer aussi $STATE)"
 	[[ ${1:-} != --probe ]] || die "copie hors du serveur pas réglée ($CONFIG absent)"
 	echo "copie hors du serveur : pas réglée ($CONFIG absent)"
 	exit 0
@@ -58,14 +60,45 @@ fi
 declare -A conf=()
 while IFS= read -r line || [[ -n $line ]]; do
 	[[ -z $line || $line == \#* ]] && continue
-	[[ $line =~ ^(URL|REGION|RECIPIENT|ACCESS_KEY|SECRET_KEY)=(.*)$ ]] || die "ligne inconnue dans $CONFIG"
+	[[ $line =~ ^(URL|REGION|RECIPIENT|AUTH|ACCESS_KEY|SECRET_KEY)=(.*)$ ]] || die "ligne inconnue dans $CONFIG"
 	conf[${BASH_REMATCH[1]}]=${BASH_REMATCH[2]}
 done <"$CONFIG"
 [[ ${conf[URL]:-} =~ ^https://[a-z0-9.:-]+(/[a-z0-9.-]+)?$ ]] || die "URL absente ou invalide (https://<serveur>/<espace>, sans / final)"
 [[ ${conf[REGION]:-} =~ ^[a-z0-9-]+$ ]] || die "REGION absente ou invalide"
 [[ ${conf[RECIPIENT]:-} =~ ^age1[a-z0-9]{58}$ ]] || die "RECIPIENT absent ou invalide (clé publique age1…)"
-[[ ${conf[ACCESS_KEY]:-} =~ ^[A-Za-z0-9]+$ ]] || die "ACCESS_KEY absente ou invalide"
-[[ ${conf[SECRET_KEY]:-} =~ ^[A-Za-z0-9/+=-]+$ ]] || die "SECRET_KEY absente ou invalide"
+case ${conf[AUTH]:-key} in
+key) ;;
+instance)
+	[[ -z ${conf[ACCESS_KEY]:-}${conf[SECRET_KEY]:-} ]] || die "AUTH=instance remplace ACCESS_KEY et SECRET_KEY : les retirer de $CONFIG"
+	# Un accès temporaire d'AWS n'est présenté qu'à AWS.
+	[[ ${conf[URL]} =~ ^https://([a-z0-9.-]+\.)?s3\.[a-z0-9-]+\.amazonaws\.com(\.cn)?(/[a-z0-9.-]+)?$ ]] || die "AUTH=instance n'existe que chez AWS (URL en amazonaws.com)"
+	;;
+*) die "AUTH inconnu dans $CONFIG (« instance », ou pas de ligne AUTH)" ;;
+esac
+# keys : clé valable maintenant, du fichier ou du rôle de la machine.
+keys() {
+	[[ ${conf[AUTH]:-key} == key ]] || role
+	[[ ${conf[ACCESS_KEY]:-} =~ ^[A-Za-z0-9]+$ ]] || die "ACCESS_KEY absente ou invalide"
+	[[ ${conf[SECRET_KEY]:-} =~ ^[A-Za-z0-9/+=-]+$ ]] || die "SECRET_KEY absente ou invalide"
+}
+# role : accès temporaire donné par le service de la machine (AWS, IMDSv2), sur une adresse qui ne sort pas de la machine. Relu avant
+# chaque dépôt : il expire en quelques heures, et la première copie peut durer plus.
+readonly METADATA=http://169.254.169.254/latest
+imds() { curl --disable --config - --silent --show-error --fail --proto =http --noproxy '*' --connect-timeout 5 --max-time 20 --retry 2 "$@"; }
+role() {
+	local token name json
+	token=$(imds --request PUT --header 'X-aws-ec2-metadata-token-ttl-seconds: 60' "$METADATA/api/token" </dev/null) && [[ $token =~ ^[A-Za-z0-9_=+/-]+$ ]] ||
+		die "cette machine ne donne pas d'accès AWS (service de métadonnées muet)"
+	token="header = \"X-aws-ec2-metadata-token: $token\""
+	name=$(imds "$METADATA/meta-data/iam/security-credentials/" <<<"$token") && [[ $name =~ ^[A-Za-z0-9_+=,.@-]+$ ]] || die "aucun rôle attaché à cette machine"
+	json=$(imds "$METADATA/meta-data/iam/security-credentials/$name" <<<"$token") || die "accès du rôle $name illisible"
+	field() { grep -oE "\"$1\" *: *\"[^\"]*\"" <<<"$json" | sed -E 's/^.*: *"([^"]*)"$/\1/'; }
+	conf[ACCESS_KEY]=$(field AccessKeyId) || true
+	conf[SECRET_KEY]=$(field SecretAccessKey) || true
+	conf[SESSION]=$(field Token) || true
+	[[ ${conf[SESSION]} =~ ^[A-Za-z0-9/+=_-]+$ ]] || die "accès du rôle $name inattendu"
+}
+[[ ${conf[AUTH]:-key} != key ]] || keys
 
 umask 077
 install -d -m 700 "$STATE"
@@ -77,7 +110,11 @@ find "$STATE" -maxdepth 1 -name '.tmp-*' ! -path "$tmp" -exec rm -rf -- {} +
 
 # s3 <options curl…> : la clé passe par l'entrée standard, jamais par les arguments (visibles de tous dans `ps`).
 s3() {
-	printf 'user = "%s:%s"\naws-sigv4 = "aws:amz:%s:s3"\n' "${conf[ACCESS_KEY]}" "${conf[SECRET_KEY]}" "${conf[REGION]}" |
+	keys
+	{
+		printf 'user = "%s:%s"\naws-sigv4 = "aws:amz:%s:s3"\n' "${conf[ACCESS_KEY]}" "${conf[SECRET_KEY]}" "${conf[REGION]}"
+		[[ -z ${conf[SESSION]:-} ]] || printf 'header = "x-amz-security-token: %s"\n' "${conf[SESSION]}"
+	} |
 		curl --disable --config - --silent --show-error --proto =https --connect-timeout 30 --speed-limit 1024 --speed-time 60 "$@"
 }
 

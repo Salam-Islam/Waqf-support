@@ -6,8 +6,17 @@
 # la main à deploy.sh. Les livraisons suivantes : `set -a; . ./waqf.env; set +a; ./deploy.sh sha256:<digest>`.
 set -euo pipefail
 
-readonly IMAGE=ghcr.io/salam-islam/waqf-support
-readonly IDENTITY=https://github.com/Salam-Islam/Waqf-support/.github/workflows/ci.yml@refs/heads/main
+# Dépôt d'où viennent le code, les images et leur signature : Salam-Islam/Waqf-support, ou la copie de l'organisation, notée par
+# root dans ce fichier à l'installation (P2-T54e). Même bloc dans chaque script : la copie de root ne lit rien qui soit à deploy.
+readonly SOURCE=${WAQF_PREFIX:-}/etc/waqf/source
+repo=Salam-Islam/Waqf-support
+[[ ! -e $SOURCE ]] || repo=$(<"$SOURCE")
+[[ $repo =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || {
+	echo "dépôt illisible dans $SOURCE : « Organisation/Dépôt » attendu" >&2
+	exit 1
+}
+readonly IMAGE=ghcr.io/${repo,,}
+readonly IDENTITY=https://github.com/$repo/.github/workflows/ci.yml@refs/heads/main
 readonly ISSUER=https://token.actions.githubusercontent.com
 readonly DIGEST_PATTERN='^sha256:[0-9a-f]{64}$'
 readonly DOMAIN_PATTERN='^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'
@@ -50,7 +59,7 @@ set -a
 . "$DIR/waqf.env"
 set +a
 
-export WAQF_APP_DIGEST=$DIGEST
+export WAQF_APP_DIGEST=$DIGEST WAQF_IMAGE=$IMAGE
 compose() { docker compose --project-directory "$DIR" --file "$DIR/compose.yaml" "$@"; }
 compose pull postgres caddy
 compose pull app

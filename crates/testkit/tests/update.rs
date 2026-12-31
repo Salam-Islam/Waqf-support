@@ -395,3 +395,16 @@ fn ac_p2_t52_timer_runs_the_root_copy() -> TestResult {
     assert!(setup.contains("systemctl enable --now waqf-update.timer"));
     Ok(())
 }
+
+/// P2-T54e : les versions suivies sont celles du dépôt noté par root à l'installation, jamais les nôtres.
+#[test]
+fn ac_p2_t54_update_follows_the_noted_copy() -> TestResult {
+    let server = Server::new("copie", "0.9.0", &["0.10.0"], "0.10.0")?;
+    fs::create_dir_all(server.0.join("server/etc/waqf"))?;
+    fs::write(server.0.join("server/etc/waqf/source"), "Autre-Asso/Support\n")?;
+    let said = server.run(&["--check"], "", &[])?;
+    assert_eq!(said.code, Some(1), "ce faux GitHub ne connaît que notre dépôt : {}", said.text);
+    assert!(said.calls.contains("https://raw.githubusercontent.com/autre-asso/support/main/docs/VERSIONS.md"));
+    assert!(!said.calls.contains("salam-islam"), "{}", said.calls);
+    Ok(())
+}

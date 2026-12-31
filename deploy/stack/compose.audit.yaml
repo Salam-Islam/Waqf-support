@@ -16,7 +16,7 @@ services:
       options:
         max-size: "10m"
         max-file: "5"
-    image: ghcr.io/salam-islam/waqf-support@${WAQF_APP_DIGEST:?digest sha256 de l'image signée exigé}
+    image: ${WAQF_IMAGE:-ghcr.io/salam-islam/waqf-support}@${WAQF_APP_DIGEST:?digest sha256 de l'image signée exigé}
     entrypoint: ["/usr/local/bin/app", "audit-check"]
     read_only: true
     cap_drop: [ALL]

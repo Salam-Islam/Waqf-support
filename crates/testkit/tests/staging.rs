@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 type TestResult = Result<(), Box<dyn Error>>;
 
 /// Image de l'application : toujours par digest, jamais par étiquette.
-const APP_IMAGE: &str = "image: ghcr.io/salam-islam/waqf-support@${WAQF_APP_DIGEST:?";
+const APP_IMAGE: &str = "image: ${WAQF_IMAGE:-ghcr.io/salam-islam/waqf-support}@${WAQF_APP_DIGEST:?";
 /// Services qui exécutent l'image de l'application (le service et ses commandes ponctuelles).
 const APP_SERVICES: [&str; 4] = ["app", "migrate", "bootstrap", "render"];
 const ALL_SERVICES: [&str; 6] = ["caddy", "postgres", "app", "migrate", "bootstrap", "render"];
@@ -160,8 +160,13 @@ fn ac_p0_t9b_caddy_logs_without_ip() -> TestResult {
         .skip_while(|l| *l != "reverse_proxy app:8080 {")
         .take_while(|l| *l != "}")
         .collect();
-    assert!(proxy.contains(&"header_up X-Waqf-Client-Ip {remote_host}"), "en-tête posé par Caddy : {proxy:?}");
+    assert!(proxy.contains(&"header_up X-Waqf-Client-Ip {client_ip}"), "en-tête posé par Caddy : {proxy:?}");
     assert!(has_line(&read("config.toml")?, "client_ip = \"proxy\""));
+    // P2-T54e : personne n'est cru par défaut ; un répartiteur déclaré l'est, de droite à gauche seulement.
+    assert!(has_line(&caddy, "trusted_proxies static {$WAQF_TRUSTED_PROXIES}"));
+    assert!(has_line(&caddy, "trusted_proxies_strict"));
+    let default = "WAQF_TRUSTED_PROXIES: ${WAQF_TRUSTED_PROXIES:-127.0.0.1/32}";
+    assert!(has_line(&service(&read("compose.yaml")?, "caddy")?, default));
     // Aucun journal d'accès ; le journal d'erreurs ne garde ni IP, ni URL (qui peut porter un jeton), ni en-têtes.
     for field in ["request>remote_ip", "request>client_ip", "request>remote_port", "request>uri", "request>headers"] {
         assert!(has_line(&caddy, &format!("{field} delete")), "journal de Caddy : {field} supprimé");
