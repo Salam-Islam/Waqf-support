@@ -107,8 +107,10 @@ fn pages() -> R<BTreeSet<String>> {
 }
 
 /// Étapes d'un geste, ouvertes depuis la page qui les contient.
-const INSIDE: [&str; 14] = [
+const INSIDE: [&str; 16] = [
     "/admin/ai/confirm",
+    "/admin/ai/service/confirm",
+    "/admin/ai/service/test",
     "/admin/audit/export",
     "/admin/links/confirm",
     "/admin/mailboxes/confirm",

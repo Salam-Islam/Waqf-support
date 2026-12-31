@@ -58,6 +58,8 @@ async function begin(page: Page, context: BrowserContext, info: TestInfo, { vers
 
 // Ouvert depuis l'éditeur par un observateur, clair et sombre, au téléphone, au clavier.
 test("ac_p5_t8_figures_screen_e2e", async ({ page, context }, info) => {
+  // Une trentaine d'écrans : 19 à 27 s sur une machine ordinaire de la CI, trop près des 30 s d'un test simple.
+  test.slow();
   const { problems, agent, plan, live, look, speak } = await begin(page, context, info, { version: 21, role: "viewer" });
   try {
     await page.goto("/bot/figures");

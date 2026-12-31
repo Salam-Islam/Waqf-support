@@ -161,6 +161,9 @@ struct Config {
     /// l'allume encore dans l'application (éteint au départ).
     #[serde(default)]
     ai: Option<AiConfig>,
+    /// Relais vers les services d'IA extérieurs (P6-T11, ADR 0031), `http://nom:port`. Absent : aucun n'est joignable, même pour un test.
+    #[serde(default)]
+    ai_relay: Option<String>,
 }
 
 /// La table `[ai]` : sur cette machine ou dans la pile seulement, sans clé (un modèle externe : P6-T9c2).
@@ -1235,6 +1238,43 @@ fn drafter(config: &Config, pool: &sqlx::PgPool) -> Result<Option<Arc<Drafter>>>
     })))
 }
 
+/// Enregistrer et essayer un service d'IA extérieur à l'écran ; l'essai passe par le relais, ou n'existe pas.
+fn ai_service(config: &Config) -> Result<web::AiService> {
+    let relay = config.ai_relay.as_deref().map(ai::openai::Relay::parse).transpose().context("ai_relay")?;
+    let key = store::ai_service::ServiceKey::derive_from_hex(&secret("ip_hash_key")?)?;
+    let trial = relay.map(|relay| -> web::TryService {
+        Arc::new(move |it: store::ai_service::Trial| {
+            let relay = relay.clone();
+            Box::pin(async move {
+                ai::trial::run(relay, &it.address, &it.model, &it.key).await.map_err(|error| trial_failure(&error))
+            })
+        })
+    });
+    Ok(web::AiService { key: Arc::new(key), trial })
+}
+
+/// Ce que la page dit d'un essai manqué.
+fn trial_failure(error: &ai::trial::TrialError) -> web::TrialFailure {
+    use ai::llm::LlmError;
+    use ai::trial::TrialError;
+    use web::TrialFailure;
+    // Sans contenu : ni la clé, ni la réponse du service.
+    tracing::warn!(%error, "service d'IA : essai manqué");
+    match error {
+        TrialError::Model(LlmError::NotOnRelayList) => TrialFailure::NotAllowed,
+        TrialError::Model(LlmError::KeyRefused) => TrialFailure::KeyRefused,
+        TrialError::Model(LlmError::Timeout) => TrialFailure::TooSlow,
+        TrialError::Model(LlmError::Malformed | LlmError::Truncated | LlmError::ReplyTooLarge) => {
+            TrialFailure::BadReply
+        }
+        TrialError::Model(LlmError::Unavailable | LlmError::Interrupted) => TrialFailure::Unreachable,
+        TrialError::Model(LlmError::Rejected) => TrialFailure::Refused,
+        TrialError::Model(LlmError::RequestTooLarge | LlmError::MessageNotAllowed | LlmError::BudgetExhausted)
+        | TrialError::Profile(_)
+        | TrialError::Config(_) => TrialFailure::NotSent,
+    }
+}
+
 /// Tâche `brouillons_ia`, jusqu'à l'arrêt.
 async fn draft_with_ai(drafter: Arc<Drafter>, mut pause: StopPause) -> Exit {
     jobs::ai_drafts::run(&drafter, &web::SystemClock, &mut pause).await;
@@ -2152,6 +2192,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         bot_second,
         copies,
         ai: config.ai.is_some().then_some(jobs::ai_drafts::left_out),
+        ai_service: Some(ai_service(&config)?),
         antivirus: if antivirus.is_some() { web::Installed::Yes } else { web::Installed::No },
         version: running_version(&std::env::var("WAQF_VERSION").unwrap_or_default()),
         mail_secrets: credentials_dir(),
@@ -2194,6 +2235,28 @@ mod tests {
     use domain::sla::AutoClose;
     use domain::updates::{Content, Install, Release, Waiting as Update};
     use tracing::Level;
+
+    /// P6-T11e2 : chaque échec d'un essai a sa phrase.
+    #[test]
+    fn ac_p6_t11_each_trial_failure_has_its_sentence() {
+        use ai::llm::LlmError;
+        use web::TrialFailure;
+        for (error, said) in [
+            (LlmError::NotOnRelayList, TrialFailure::NotAllowed),
+            (LlmError::KeyRefused, TrialFailure::KeyRefused),
+            (LlmError::Timeout, TrialFailure::TooSlow),
+            (LlmError::Malformed, TrialFailure::BadReply),
+            (LlmError::Truncated, TrialFailure::BadReply),
+            (LlmError::ReplyTooLarge, TrialFailure::BadReply),
+            (LlmError::Unavailable, TrialFailure::Unreachable),
+            (LlmError::Interrupted, TrialFailure::Unreachable),
+            (LlmError::Rejected, TrialFailure::Refused),
+            (LlmError::MessageNotAllowed, TrialFailure::NotSent),
+        ] {
+            assert_eq!(super::trial_failure(&error.into()), said, "{error}");
+        }
+        assert_eq!(super::trial_failure(&ai::openai::ConfigError::Relay.into()), TrialFailure::NotSent);
+    }
 
     /// Journal d'essai : tout ce que `tracing` écrit va dans un tampon partagé.
     #[derive(Clone, Default)]
