@@ -734,6 +734,7 @@ ai-draft-off = أُوقف الذكاء الاصطناعي للتوّ.
 ai-draft-prayer-time = لا اقتراح: يتعلق الطلب بوقت صلاة، والذكاء الاصطناعي لا يعطيه أبدًا.
 ai-draft-religious = لا اقتراح: يتعلق الطلب برأي ديني، ويجيب عنه شخص.
 ai-draft-mosque-account = لا اقتراح: يتعلق الطلب بحساب مسجد، ويتحقق منه شخص.
+ai-draft-topic = لا اقتراح: خصّصت مؤسستكم هذا الموضوع لشخص يجيب عنه.
 ai-draft-not-covered = لا اقتراح: لا يوجد ردّ جاهز ولا مقال يتناول هذا الموضوع.
 ai-draft-unclear = لا اقتراح: الطلب غير واضح بما يكفي للذكاء الاصطناعي.
 ai-draft-unreadable = لا اقتراح: الرسالة فارغة أو أطول مما يقرؤه الذكاء الاصطناعي.
@@ -1807,6 +1808,7 @@ audit-v-every = تثبيت كل الإصدارات
 audit-v-frozen = الإبقاء على الإصدار الحالي
 audit-v-ai_calls_a_day = عدد مرات استدعاء نموذج الذكاء الاصطناعي في اليوم
 audit-v-ai_fresh_days = أقصى عمر لبطاقات الذكاء الاصطناعي (بالأيام)
+audit-v-ai_topics = المواضيع المحجوبة عن الذكاء الاصطناعي
 audit-v-auto_resolve_hours = الإنهاء التلقائي (بالساعات)
 audit-v-auto_close_hours = الإغلاق التلقائي (بالساعات)
 audit-v-reply_cancel_secs = مهلة إلغاء الإرسال (بالثواني)
@@ -3562,7 +3564,9 @@ links-outside = { $v ->
 }
 audit-v-allowed_links = المواقع المسموح بها
 audit-k-links_added = المضافة
+audit-k-topics_added = المضافة
 audit-k-links_removed = المحذوفة
+audit-k-topics_removed = المحذوفة
 # Droits de chaque rôle (P2-T39, `/admin/role-rights`)
 roles-title = صلاحيات كل دور
 roles-intro = حدّد ما يستطيع كل دور فعله.
@@ -3765,6 +3769,25 @@ ai-check-9 = مرفوض: يحتوي على بيانات شخصية.
 ai-check-10 = مرفوض: الذكاء الاصطناعي غير متأكد بما يكفي.
 ai-check-11 = مرفوض: أفسد علامة تحل محل اسم أو رقم.
 ai-check-12 = مرفوض: يعلن عن إجراء يقوم به الفريق.
+ai-check-13 = مرفوض: يتناول موضوعًا خصّصته مؤسستكم لشخص يجيب عنه.
+
+# Sujets réservés à une personne, page /admin/ai/topics (P6-T10)
+ai-topics-title = مواضيع يجيب عنها شخص
+ai-topics-link = ما لا يعالجه الذكاء الاصطناعي أبدًا.
+ai-topics-intro = في هذه المواضيع لا يقترح الذكاء الاصطناعي شيئًا: يجيب شخص.
+ai-topics-always = محجوبة دائمًا
+ai-topics-prayer = مواقيت الصلاة
+ai-topics-religious = الآراء الدينية
+ai-topics-mosque = حساب مسجد أو ملكيته
+ai-topics-yours = أضافتها مؤسستكم
+ai-topics-field = مواضيعكم، واحد في كل سطر
+ai-topics-example = التبرعات: تبرع، استرداد
+ai-topics-hint = اسم الموضوع، ثم نقطتان، ثم الكلمات التي تدل عليه مفصولة بفواصل. اكتبوها بكل لغة من لغات الطلبات وبصيغة المفرد: يُعرف الجمع السالم تلقائيًا. أضيفوا بأنفسكم الأفعال وجموع التكسير. لا أثر للتشكيل ولا للأحرف الكبيرة.
+ai-topics-too-many = عدد المواضيع كبير: { $v } على الأكثر.
+ai-topics-too-long = السطر { $v }: طويل جدًا، أو يضم أكثر من 20 كلمة.
+ai-topics-too-short = السطر { $v }: تنقص كلمة، أو فيها أقل من ثلاثة أحرف.
+ai-topics-too-common = السطر { $v }: هذه الكلمة موجودة في معظم الطلبات. اختاروا كلمة أدق.
+ai-topics-sign = السطر { $v }: يحتوي على علامة غير مرئية. أعيدوا كتابته.
 
 # Service d'IA extérieur, page /admin/ai (P6-T11e2)
 ai-uses = نموذج لكل استخدام

@@ -11,6 +11,7 @@
 //! - **Taille** : en tiers de jeton, majorée pour la question ([`bytes_weight`]), estimée pour nos textes ([`weight`]),
 //!   au plus la requête du profil ([`Profile`]). Une source qui ne tient pas est laissée de côté, jamais coupée.
 
+use domain::ai_topics::Topics;
 use domain::ports::{SecretRng, SecretRngError};
 use domain::response::forbidden;
 use domain::source::{QuestionWords, Source, SourceId};
@@ -62,6 +63,8 @@ pub struct Question {
     masked: Redacted,
     cut: bool,
     reserved: Option<Reserved>,
+    /// Tout le message lu, en mots repliés, avant le masquage et la coupe.
+    heard: String,
 }
 
 impl Question {
@@ -69,7 +72,7 @@ impl Question {
     pub fn prepare(profile: &Profile, raw: &str, known: &[Known<'_>]) -> Result<Self, ContextError> {
         let (text, overflow) = clean(raw, profile.redact_max_chars());
         let masked = redact(profile, &text, known).map_err(|_| ContextError::TooLarge)?;
-        Self::cut(profile, masked, overflow, known, guard::question(&text))
+        Self::cut(profile, masked, overflow, known, raw)
     }
 
     /// Comme [`Question::prepare`], relue par le second filet.
@@ -81,7 +84,7 @@ impl Question {
     ) -> Result<Self, ContextError> {
         let (text, overflow) = clean(raw, profile.redact_max_chars());
         let mut masked = redact_checked(profile, &[&text], known, detector).await.map_err(ContextError::Check)?;
-        Self::cut(profile, masked.pop().ok_or(ContextError::TooLarge)?, overflow, known, guard::question(&text))
+        Self::cut(profile, masked.pop().ok_or(ContextError::TooLarge)?, overflow, known, raw)
     }
 
     /// Coupe la question masquée à la taille du profil.
@@ -90,7 +93,7 @@ impl Question {
         masked: Redacted,
         overflow: bool,
         known: &[Known<'_>],
-        reserved: Option<Reserved>,
+        raw: &str,
     ) -> Result<Self, ContextError> {
         let whole = masked.text().len();
         let sure = if overflow {
@@ -103,14 +106,20 @@ impl Question {
             return Err(ContextError::EmptyQuestion);
         }
         let cut = overflow || masked.text().len() < whole;
-        Ok(Self { masked, cut, reserved })
+        let (heard, _) = clean(raw, limits::AI_REDACT_CHARS_CEILING);
+        Ok(Self { masked, cut, reserved: guard::question(&heard), heard: guard::words(&heard) })
     }
 
     /// Sujet que l'IA ne traite pas ([`guard::question`]), à regarder avant toute recherche. Lu **avant** le
     /// masquage et la coupe : « Mosquée An-Nour » devenue `[PERSONNE_1]` compte encore, et la fin d'un long message aussi
-    /// (jusqu'à [`Profile::redact_max_chars`]).
+    /// (jusqu'à `AI_REDACT_CHARS_CEILING` caractères, quel que soit le profil).
     pub fn reserved(&self) -> Option<Reserved> {
         self.reserved
+    }
+
+    /// Le même regard, sujets de l'organisation compris (V13).
+    pub fn reserved_by(&self, topics: &Topics) -> Option<Reserved> {
+        self.reserved.or_else(|| guard::on_topic(&self.heard, topics).then_some(Reserved::Topic))
     }
 
     /// Texte masqué, tel qu'il part au modèle.
@@ -231,7 +240,7 @@ pub fn assemble(
     if sources.is_empty() {
         return Err(ContextError::NoSource);
     }
-    let Question { masked: question, cut: question_cut, reserved: _ } = question;
+    let Question { masked: question, cut: question_cut, reserved: _, heard: _ } = question;
     let tag = letters(&nonce);
     let (open, close) = (format!("<<<SOURCES {tag}>>>"), format!("<<<FIN SOURCES {tag}>>>"));
     let intro = format!(

@@ -119,6 +119,7 @@ pub(crate) fn why(reason: Reason) -> &'static str {
         Reason::PrayerTime => "ai-draft-prayer-time",
         Reason::Religious => "ai-draft-religious",
         Reason::MosqueAccount => "ai-draft-mosque-account",
+        Reason::Topic => "ai-draft-topic",
         Reason::NotCovered => "ai-draft-not-covered",
         Reason::Unclear => "ai-draft-unclear",
         Reason::Unreadable => "ai-draft-unreadable",

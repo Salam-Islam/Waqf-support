@@ -718,6 +718,7 @@ ai-draft-off = L’IA vient d’être éteinte.
 ai-draft-prayer-time = Pas de proposition : la demande touche un horaire de prière, l’IA n’en donne jamais.
 ai-draft-religious = Pas de proposition : la demande touche un avis religieux, une personne répond.
 ai-draft-mosque-account = Pas de proposition : la demande touche le compte d’une mosquée, une personne vérifie.
+ai-draft-topic = Pas de proposition : votre organisation réserve ce sujet à une personne.
 ai-draft-not-covered = Pas de proposition : aucune réponse type ni aucun article ne traite ce sujet.
 ai-draft-unclear = Pas de proposition : la demande n’est pas assez claire pour l’IA.
 ai-draft-unreadable = Pas de proposition : le message est vide ou trop long pour l’IA.
@@ -1763,6 +1764,7 @@ audit-v-every = installer toutes les versions
 audit-v-frozen = garder la version actuelle
 audit-v-ai_calls_a_day = appels au modèle d'IA par jour
 audit-v-ai_fresh_days = âge maximal des fiches de l'IA (jours)
+audit-v-ai_topics = sujets réservés de l’IA
 audit-v-auto_resolve_hours = résolution automatique (heures)
 audit-v-auto_close_hours = fermeture automatique (heures)
 audit-v-reply_cancel_secs = délai pour annuler un envoi (secondes)
@@ -3464,7 +3466,9 @@ links-outside = { $v ->
 }
 audit-v-allowed_links = sites autorisés
 audit-k-links_added = ajoutés
+audit-k-topics_added = ajoutés
 audit-k-links_removed = retirés
+audit-k-topics_removed = retirés
 # Droits de chaque rôle (P2-T39, `/admin/role-rights`)
 roles-title = Droits de chaque rôle
 roles-intro = Cochez ce que chaque rôle peut faire.
@@ -3663,6 +3667,25 @@ ai-check-9 = Refusée : elle contient une donnée personnelle.
 ai-check-10 = Refusée : l’IA n’est pas assez sûre d’elle.
 ai-check-11 = Refusée : elle a abîmé un repère qui remplace un nom ou un numéro.
 ai-check-12 = Refusée : elle annonce une action de l’équipe.
+ai-check-13 = Refusée : elle touche un sujet que votre organisation réserve à une personne.
+
+# Sujets réservés à une personne, page /admin/ai/topics (P6-T10)
+ai-topics-title = Sujets réservés à une personne
+ai-topics-link = ce que l’IA ne traite jamais.
+ai-topics-intro = Sur ces sujets, l’IA ne propose rien : une personne répond.
+ai-topics-always = Toujours réservés
+ai-topics-prayer = Les horaires de prière
+ai-topics-religious = Les avis religieux
+ai-topics-mosque = Le compte ou la propriété d’une mosquée
+ai-topics-yours = Ajoutés par votre organisation
+ai-topics-field = Vos sujets, un par ligne
+ai-topics-example = Dons : don, remboursement
+ai-topics-hint = Le nom du sujet, deux-points, puis les mots qui le font reconnaître, séparés par des virgules. Écrivez-les dans chaque langue de vos demandes, au singulier : le pluriel courant suit. Ajoutez vous-même les verbes et les pluriels irréguliers. Accents et majuscules ne comptent pas.
+ai-topics-too-many = Trop de sujets : { $v } au plus.
+ai-topics-too-long = Ligne { $v } : trop longue, ou plus de 20 mots.
+ai-topics-too-short = Ligne { $v } : il manque un mot, ou il a moins de trois lettres.
+ai-topics-too-common = Ligne { $v } : ce mot est dans presque toutes les demandes. Choisissez-en un plus précis.
+ai-topics-sign = Ligne { $v } : elle contient un signe invisible. Retapez-la.
 
 # Service d'IA extérieur, page /admin/ai (P6-T11e2)
 ai-uses = Un modèle par usage

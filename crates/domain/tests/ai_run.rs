@@ -8,10 +8,15 @@ use domain::{AiRunId, AiSandboxId, IdError, limits};
 /// Chaque raison se relit, et la base n'en connaît pas d'autre.
 #[test]
 fn ac_p6_t5_reasons_match_the_database() {
+    // La dernière migration qui les écrit, pour `ai_runs` puis `ai_sandbox`.
+    let sql = include_str!("../../store/migrations/0203_ai_topics.sql");
+    let lists: Vec<&str> = sql.split("reason IN (").skip(1).filter_map(|rest| rest.split(')').next()).collect();
+    assert_eq!(lists.len(), 2);
+    for list in lists {
+        let known: BTreeSet<&str> = list.split(',').map(|word| word.trim().trim_matches('\'')).collect();
+        assert_eq!(known, Reason::ALL.map(Reason::as_str).into());
+    }
     let sql = include_str!("../../store/migrations/0161_ai_runs.sql");
-    let list = sql.split("reason IN (").nth(1).and_then(|rest| rest.split(')').next()).unwrap_or_default();
-    let known: BTreeSet<&str> = list.split(',').map(|word| word.trim().trim_matches('\'')).collect();
-    assert_eq!(known, Reason::ALL.map(Reason::as_str).into());
     for reason in Reason::ALL {
         assert_eq!(Reason::parse(reason.as_str()), Some(reason));
     }
@@ -58,9 +63,6 @@ fn ac_p6_t7_question_is_bounded() {
     assert_eq!(parse(&format!("{most}ش")), Err(SandboxQuestionError::TooLong));
     let sql = include_str!("../../store/migrations/0201_ai_sandbox.sql");
     assert!(sql.contains(&format!("BETWEEN 1 AND {}", limits::AI_SANDBOX_QUESTION_MAX_CHARS)));
-    for reason in Reason::ALL {
-        assert!(sql.contains(&format!("'{}'", reason.as_str())), "{reason:?}");
-    }
     let id = "0190a8f0-0000-7000-8000-0000000000e1";
     assert_eq!(AiSandboxId::parse(id).map(|id| id.as_uuid().to_string()), Ok(id.to_owned()));
 }

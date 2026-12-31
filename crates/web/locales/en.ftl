@@ -718,6 +718,7 @@ ai-draft-off = The AI has just been turned off.
 ai-draft-prayer-time = No suggestion: the request is about a prayer time, which the AI never gives.
 ai-draft-religious = No suggestion: the request is about a religious opinion, a person answers.
 ai-draft-mosque-account = No suggestion: the request is about a mosque’s account, a person checks.
+ai-draft-topic = No suggestion: your organisation keeps this topic for a person.
 ai-draft-not-covered = No suggestion: no saved reply or article covers this subject.
 ai-draft-unclear = No suggestion: the request is not clear enough for the AI.
 ai-draft-unreadable = No suggestion: the message is empty or too long for the AI.
@@ -1766,6 +1767,7 @@ audit-v-every = install every version
 audit-v-frozen = keep the current version
 audit-v-ai_calls_a_day = AI model calls per day
 audit-v-ai_fresh_days = maximum age of AI cards (days)
+audit-v-ai_topics = topics kept from the AI
 audit-v-auto_resolve_hours = automatic resolution (hours)
 audit-v-auto_close_hours = automatic closing (hours)
 audit-v-reply_cancel_secs = time to cancel a send (seconds)
@@ -3473,7 +3475,9 @@ links-outside = { $v ->
 }
 audit-v-allowed_links = allowed sites
 audit-k-links_added = added
+audit-k-topics_added = added
 audit-k-links_removed = removed
+audit-k-topics_removed = removed
 # Droits de chaque rôle (P2-T39, `/admin/role-rights`)
 roles-title = What each role can do
 roles-intro = Tick what each role can do.
@@ -3672,6 +3676,25 @@ ai-check-9 = Rejected: it contains personal data.
 ai-check-10 = Rejected: the AI is not sure enough.
 ai-check-11 = Rejected: it damaged a tag that stands for a name or a number.
 ai-check-12 = Rejected: it announces an action by the team.
+ai-check-13 = Rejected: it touches a topic your organisation keeps for a person.
+
+# Sujets réservés à une personne, page /admin/ai/topics (P6-T10)
+ai-topics-title = Topics kept for a person
+ai-topics-link = what the AI never handles.
+ai-topics-intro = On these topics the AI suggests nothing: a person answers.
+ai-topics-always = Always kept
+ai-topics-prayer = Prayer times
+ai-topics-religious = Religious opinions
+ai-topics-mosque = A mosque’s account or ownership
+ai-topics-yours = Added by your organisation
+ai-topics-field = Your topics, one per line
+ai-topics-example = Donations: donation, refund
+ai-topics-hint = The topic’s name, a colon, then the words that reveal it, separated by commas. Write them in every language of your requests, in the singular: regular plurals follow. Add verbs and irregular plurals yourself. Accents and capitals do not matter.
+ai-topics-too-many = Too many topics: { $v } at most.
+ai-topics-too-long = Line { $v }: too long, or more than 20 words.
+ai-topics-too-short = Line { $v }: a word is missing, or has fewer than three letters.
+ai-topics-too-common = Line { $v }: this word is in almost every request. Choose a more precise one.
+ai-topics-sign = Line { $v }: it contains an invisible sign. Type it again.
 
 # Service d'IA extérieur, page /admin/ai (P6-T11e2)
 ai-uses = One model per use

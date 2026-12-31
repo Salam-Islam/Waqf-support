@@ -7,6 +7,7 @@ mod tests {
     use ai::profile::Profile;
     use ai::redact::{Redacted, redact};
     use ai::verify::{Asked, Blocked, HandoffReason, Outcome, verify};
+    use domain::ai_topics::Topics;
     use domain::article::ArticleVersion;
     use domain::response::AllowedLinks;
     use domain::source::SourceId;
@@ -43,6 +44,7 @@ mod tests {
             question: &question(),
             sources: &sources,
             allowed: &allowed,
+            topics: &Topics::default(),
         };
         verify(reply, &asked)
     }
@@ -92,7 +94,14 @@ mod tests {
         let allowed = AllowedLinks::parse(&["example.org/aide"]).unwrap();
         let sources = [SentSource { id: id(ID), text: SOURCE.to_owned() }];
         let lang = Locale::parse("fr").unwrap();
-        let asked = Asked { profile: &profile, lang, question: &question, sources: &sources, allowed: &allowed };
+        let asked = Asked {
+            profile: &profile,
+            lang,
+            question: &question,
+            sources: &sources,
+            allowed: &allowed,
+            topics: &Topics::default(),
+        };
         let check = |text: &str| verify(&reply(text).to_string(), &asked).err();
         assert_eq!(check("Bonjour, le compte de [PERSONNE_1] vous sera rendu demain."), Some(Blocked::MosqueAccount));
         let tag = question.text().rsplit(' ').next().unwrap();
@@ -117,6 +126,7 @@ mod tests {
             Blocked::LowConfidence,
             Blocked::UnknownTag,
             Blocked::Promise,
+            Blocked::Topic,
         ];
         for blocked in all {
             assert!(blocked.to_string().starts_with(&format!("V{} : ", blocked.number())), "{blocked}");
@@ -152,7 +162,14 @@ mod tests {
         ];
         let allowed = AllowedLinks::parse(&["example.org/aide"]).unwrap();
         let (profile, lang, question) = (Profile::local(), Locale::parse("fr").unwrap(), question());
-        let asked = Asked { profile: &profile, lang, question: &question, sources: &sources, allowed: &allowed };
+        let asked = Asked {
+            profile: &profile,
+            lang,
+            question: &question,
+            sources: &sources,
+            allowed: &allowed,
+            topics: &Topics::default(),
+        };
         let cites = |source: String| {
             verify(
                 &with(reply(GOOD), "citations", json!([{ "source_id": source, "quote": QUOTE }])).to_string(),
@@ -318,13 +335,55 @@ mod tests {
         let sources = [SentSource { id: id(ID), text: SOURCE.to_owned() }];
         let allowed = AllowedLinks::parse(&["example.org/aide"]).unwrap();
         let lang = Locale::parse("fr").unwrap();
-        let asked =
-            Asked { profile: &Profile::local(), lang, question: &question, sources: &sources, allowed: &allowed };
+        let asked = Asked {
+            profile: &Profile::local(),
+            lang,
+            question: &question,
+            sources: &sources,
+            allowed: &allowed,
+            topics: &Topics::default(),
+        };
         let tags: Vec<&str> = question.text().split_whitespace().map(|word| word.trim_matches(',')).collect();
         let answer = |tag: &str| verify(&reply(&format!("{GOOD} Voir {tag}")).to_string(), &asked).err();
         assert_eq!(answer(tags[0]), Some(Blocked::Link), "{tags:?}");
         assert_eq!(answer(tags[2]), Some(Blocked::Link), "{tags:?}");
         assert_eq!((answer(tags[3]), answer(tags[4])), (None, None), "{tags:?}");
+    }
+
+    /// V13 (P6-T10) : la réponse, ou la question au contact, qui touche un sujet de l'organisation est refusée, même par la valeur
+    /// d'un repère ; une garde de l'application passe avant.
+    #[test]
+    fn ac_p6_t10_answer_on_a_reserved_topic_refused() {
+        let profile = Profile::local();
+        let question = redact(&profile, "Je suis Karim, mon écran est noir.", &[Known::Name("Karim")]).unwrap();
+        let allowed = AllowedLinks::parse(&["example.org/aide"]).unwrap();
+        let sources = [SentSource { id: id(ID), text: SOURCE.to_owned() }];
+        let lang = Locale::parse("fr").unwrap();
+        let check = |topics: &str, text: &str| {
+            let topics = Topics::parse(topics).unwrap();
+            let asked = Asked {
+                profile: &profile,
+                lang,
+                question: &question,
+                sources: &sources,
+                allowed: &allowed,
+                topics: &topics,
+            };
+            let asks = with(with(reply(text), "answer_markdown", Value::Null), "citations", json!([]));
+            let asks = with(with(asks, "clarifying_question", json!(text)), "decision", json!("ask_clarification"));
+            let [answer, asks] = [reply(text), asks].map(|reply| verify(&reply.to_string(), &asked).err());
+            assert_eq!(answer, asks, "{text}");
+            answer
+        };
+        let gift = "Bonjour, votre **don** se règle dans la page des réglages de votre écran.";
+        assert_eq!(check("don", gift), Some(Blocked::Topic));
+        assert_eq!(check("écrans\nréglage", gift), Some(Blocked::Topic), "le pluriel se reconnaît");
+        assert_eq!(check("abonnement", gift), None);
+        let named = "Bonjour [PERSONNE_1], débranchez votre écran puis rebranchez-le.";
+        assert_eq!((check("Karim", named), check("Nadia", named)), (Some(Blocked::Topic), None));
+        assert_eq!(check("personne", named), None, "le nom d'un repère n'est pas un mot de la réponse");
+        let halal = "Bonjour, c'est halal, débranchez votre écran puis rebranchez-le.";
+        assert_eq!(check("écran", halal), Some(Blocked::Religious));
     }
 
     /// Le gras ne cache ni une heure ni un mot.

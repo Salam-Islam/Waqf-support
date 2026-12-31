@@ -836,6 +836,8 @@ CREATE TABLE service_settings (
   ai_on              boolean NOT NULL DEFAULT false,
   ai_calls_a_day     integer NOT NULL DEFAULT 100,   -- appels au modèle par jour UTC, 2 à 2 000 (un brouillon : 2 ou 3)
   ai_fresh_days      integer NOT NULL DEFAULT 365,   -- âge d'une fiche encore utilisée ; 0 : sans limite ; sinon 30 à 3 650
+  ai_topics_version  bigint NOT NULL DEFAULT 0,      -- migration 0203 (P6-T10), avec sa propre version
+  ai_topics          text[] NOT NULL DEFAULT '{}',   -- sujets réservés par l'organisation, « nom : mot, mot », 20 au plus
   -- Durée des connexions (migration 0172, P2-T40c), avec sa propre version. Le maximum est la règle du service.
   signed_in_version    bigint NOT NULL DEFAULT 0,
   signed_in_idle_hours integer NOT NULL DEFAULT 12,    -- 1 à 12

@@ -187,6 +187,7 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
 | V10 | `confidence` < seuil (défaut 0,6) ⇒ `handoff` (le score du modèle n'est qu'un signal parmi d'autres, jamais suffisant seul) |
 | V11 | Aucun repère de masquage inconnu, inventé ou mal recopié (§5). `Redacted::restore` rend une erreur sans contenu |
 | V12 | **Aucune promesse** : le texte n'annonce pas une action de l'équipe, faite ou à venir (« nous avons supprimé », « je contacte l'équipe », « votre don a été annulé ») |
+| V13 | **Sujets de l'organisation** (P6-T10) : le texte ne touche aucun sujet qu'elle a réservé à une personne |
 
 **Existe (P6-T5a)** : `ai::verify::verify` rend une réponse, une question au contact ou un passage de main, sinon
 `Blocked`, qui nomme la vérification échouée sans contenu. Précisions :
@@ -203,6 +204,10 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
 - **V6, V7** : listes de mots, en français, anglais et arabe seulement. Dans une réponse, « compte » et « mosquée » doivent être à trois mots l'un
   de l'autre au plus ; dans une question, n'importe où. `ai::guard::question` regarde aussi la question, **non masquée** (un contact
   nommé « Mosquée … » serait caché par son repère), avant le modèle ; la réponse est lue avec et sans ses repères : avis religieux, compte de mosquée, heure d'une prière (« à quelle heure est… », pas « les horaires sont faux sur mon écran »).
+- **V13** (`ai::guard::on_topic`, P6-T10) : sujets ajoutés par l'organisation à `/admin/ai/topics` (`domain::ai_topics`, relus à chaque passage ; une liste
+  illisible arrête le brouillon). La question est lue non masquée et entière (200 000 caractères au plus, comme pour V5 à V7), avant tout appel ; la réponse, valeurs du contact remises.
+  Chaque mot, seul ou dans une expression, se reconnaît sans accent ni majuscule, au pluriel courant (« s », « x », « ات ») et derrière une particule arabe ;
+  « don't » n'est pas « don ». Limites : pluriels irréguliers et verbes s'ajoutent à la main ; l'objet d'un email n'est lu ni par les gardes ni par le modèle. V5 à V7 passent d'abord et n'ont aucun réglage.
 - **V8** : langue déclarée, langue détectée, et écriture (latine ou arabe). À partir de 40 lettres, un texte que la détection ne reconnaît pas est
   refusé si elle connaît la langue demandée ; plus court, il passe.
 - **V9** : une date longue (`16/12/2026`) est lue comme un numéro et bloque aussi.

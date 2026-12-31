@@ -265,5 +265,49 @@ async function sandbox(page: Page, context: BrowserContext, info: TestInfo, lang
   expect(problems.filter((text) => !/422 \(Unprocessable|^info: Autofocus/.test(text))).toEqual([]);
 }
 
+/** Réserver un sujet au clavier : la ligne fautive est dite, la saisie reste, la liste enregistrée revient. */
+async function topics(page: Page, context: BrowserContext, info: TestInfo, lang: "fr" | "ar") {
+  const t = {
+    fr: { title: "Sujets réservés à une personne", typed: "Dons : don, remboursement\nxx", wrong: "Ligne 2", saved: "Dons : don, remboursement" },
+    ar: { title: "مواضيع يجيب عنها شخص", typed: "التبرعات : تبرع\nxx", wrong: "السطر 2", saved: "التبرعات : تبرع" },
+  }[lang];
+  const problems: string[] = [];
+  page.on("console", (msg) => problems.push(`${msg.type()}: ${msg.text()}`));
+  page.on("pageerror", (error) => problems.push(String(error)));
+  const admin = randomBytes(32);
+  sql(`UPDATE service_settings SET ai_topics = '{}';
+    WITH a AS (INSERT INTO agents (email, display_name, role) VALUES ('sujets-${lang}@example.org', 'Safiya Sujets', 'admin') RETURNING id)
+    INSERT INTO sessions (id_hash, agent_id, expires_at) SELECT decode('${createHash("sha256").update(admin).digest("hex")}', 'hex'), id, now() + interval '1 day' FROM a;`);
+  await context.clearCookies();
+  await context.addCookies([
+    { name: "__Host-sid", value: admin.toString("base64url"), url: "https://localhost:8081", secure: true, httpOnly: true, sameSite: "Strict" },
+    { name: "__Host-waqf-lang", value: lang, url: "https://localhost:8081", secure: true },
+  ]);
+  await page.goto("/admin/ai");
+  await page.locator('main a[href="/admin/ai/topics"]').press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: t.title })).toBeVisible();
+  const field = page.locator('textarea[name="topics"]');
+  await field.fill(t.typed);
+  await page.locator("form.reglages-form button").press("Enter");
+  await expect(page.locator("#reglage-erreur")).toContainText(t.wrong);
+  await expect(page.locator("#reglage-erreur")).toBeFocused();
+  await expect(field).toHaveValue(t.typed);
+  await field.fill(t.saved);
+  await page.locator("form.reglages-form button").press("Enter");
+  await expect(page.locator("p.fait")).toBeFocused();
+  await page.reload();
+  await expect(field).toHaveValue(t.saved);
+  for (const [width, height, colorScheme] of [[1440, 900, "light"], [390, 844, "dark"]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ colorScheme });
+    await look(page, info, `sujets-${lang}-${width}-${colorScheme}`);
+  }
+  sql(`UPDATE service_settings SET ai_topics = '{}';`);
+  expect(problems.filter((text) => !/422 \(Unprocessable|^info: Autofocus/.test(text))).toEqual([]);
+}
+
+test("ac_p6_t10_topics_fr_e2e", ({ page, context }, info) => topics(page, context, info, "fr"));
+test("ac_p6_t10_topics_ar_e2e", ({ page, context }, info) => topics(page, context, info, "ar"));
+
 test("ac_p6_t7_sandbox_fr_e2e", ({ page, context }, info) => sandbox(page, context, info, "fr"));
 test("ac_p6_t7_sandbox_ar_e2e", ({ page, context }, info) => sandbox(page, context, info, "ar"));

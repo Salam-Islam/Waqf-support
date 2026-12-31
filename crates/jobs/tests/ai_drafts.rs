@@ -12,6 +12,7 @@ use ai::profile::{Hosting, Profile};
 use ai::scripted::ScriptedLlm;
 use ai::summary::Summary;
 use domain::ai_run::{Proposal, Reason, SandboxQuestion, Usage};
+use domain::ai_topics::Topics;
 use domain::authz::{CanReply, can_change_settings, can_edit_shared_responses, can_reply};
 use domain::response::{AllowedLinks, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation};
 use domain::rights::{Extra, Extras};
@@ -22,6 +23,7 @@ use jobs::ai_drafts::{Drafter, left_out, run};
 use sqlx::PgPool;
 use store::ai_runs::{self, Asked, Cited, State};
 use store::ai_sandbox::{self, Card, State as Trial, Tried};
+use store::ai_topics;
 use store::responses::{self, Editor, NewResponse};
 use tokio::sync::Notify;
 
@@ -731,4 +733,38 @@ async fn ac_p6_t7_agent_interrupts_a_trial() -> R {
     assert_eq!(b.tried().await?, Tried::without(Reason::Interrupted));
     assert_eq!(b.state().await?, Some(State::Waiting), "son tour vient au passage suivant");
     Ok(())
+}
+
+/// AC P6-T10 : un sujet que l'organisation réserve n'appelle pas le modèle ; dans la réponse, il la refuse. La liste se relit à
+/// chaque passage.
+#[tokio::test]
+async fn ac_p6_t10_task_leaves_reserved_topics_to_a_person() -> R {
+    let b = bench().await?;
+    b.turned_on().await?;
+    let card = b.card(0).await?;
+    let cap = can_change_settings(&testkit::active_principal(self::admin(&b).await?, Role::Admin)?)?;
+    let set = async |list: &str, seen: i64| -> R {
+        ai_topics::save(&mut *b.pool.acquire().await?, &cap, &Topics::parse(list)?, seen).await?;
+        Ok(())
+    };
+    set("Écrans : noir", 0).await?;
+    b.asked(QUESTION).await?;
+    assert_eq!(b.pass(vec![chosen(), answer(card)]).await, []);
+    assert_eq!(b.state().await?, Some(State::Nothing(Reason::Topic)));
+    set("Attente : minute", 1).await?;
+    b.trial(QUESTION).await?;
+    b.pass(vec![chosen(), answer(card)]).await;
+    let tried = b.tried().await?;
+    assert_eq!((tried.outcome, tried.failed_check), (Err(Reason::Topic), Some(13)));
+    assert!(tried.raw.is_some_and(|raw| raw.contains("attendez une minute")));
+    Ok(())
+}
+
+async fn admin(b: &Bench) -> R<AgentId> {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) VALUES ('safiya@example.org', 'Safiya', 'admin') RETURNING id::text",
+    )
+    .fetch_one(&b.pool)
+    .await?;
+    Ok(AgentId::parse(&id)?)
 }
