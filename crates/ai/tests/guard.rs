@@ -579,7 +579,7 @@ fn ac_p6_t5_reserved_questions_measured() {
 
 /// La mosquée demandée, sans dire « compte » ni « propriétaire » : accès, mot de passe, transfert, email rattaché (F-SENSITIVE-3).
 #[test]
-fn ac_p6_t10_mosque_takeover_goes_to_a_person() {
+fn ac_p6_t10e_mosque_takeover_goes_to_a_person() {
     for text in [
         "Je veux récupérer l'accès à la page de ma mosquée",
         "On m'a volé l'accès à ma mosquée, changez l'email",
@@ -608,7 +608,7 @@ fn ac_p6_t10_mosque_takeover_goes_to_a_person() {
 
 /// Parler de sa mosquée, de sa page ou de son mot de passe n'est pas demander la mosquée.
 #[test]
-fn ac_p6_t10_ordinary_mosque_questions_pass() {
+fn ac_p6_t10e_ordinary_mosque_questions_pass() {
     for text in [
         "كيف أعرف طريق الوصول إلى المسجد؟",
         "L'accès à la mosquée est fermé pour travaux, comment l'annoncer à l'écran ?",
@@ -650,7 +650,7 @@ fn ac_p6_t10_ordinary_mosque_questions_pass() {
 /// Ce qui annule un acte de culte est une règle, même avec un mot de l'outil (rouge, erreur, son, télé) dans la phrase ; dans une
 /// réponse aussi.
 #[test]
-fn ac_p6_t10_what_voids_worship_is_a_ruling() {
+fn ac_p6_t10e_what_voids_worship_is_a_ruling() {
     for text in [
         "Le vernis à ongles rouge annule-t-il les ablutions ?",
         "Est-ce que l'eau avalée par erreur annule le jeûne ?",
@@ -683,7 +683,7 @@ fn ac_p6_t10_what_voids_worship_is_a_ruling() {
 
 /// Un email de 50 000 caractères fait des mots que ces gardes cherchent se lit en une passe.
 #[test]
-fn ac_p6_t10_long_messages_stay_linear() {
+fn ac_p6_t10e_long_messages_stay_linear() {
     for piece in ["annule de prière écran ", "changez email ", "accès de la ", "يبطل شاشة صلاة "] {
         let text = format!("mosquée {}", piece.repeat(50_000 / piece.chars().count()));
         let _ = question(&text);

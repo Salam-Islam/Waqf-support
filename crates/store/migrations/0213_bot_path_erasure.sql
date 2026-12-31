@@ -12,6 +12,4 @@ REVOKE ALL ON FUNCTION public.clear_bot_path_of_erased() FROM PUBLIC;
 CREATE TRIGGER contacts_erased_clear_bot_path AFTER UPDATE OF erased_at ON public.contacts
   FOR EACH ROW WHEN (OLD.erased_at IS NULL AND NEW.erased_at IS NOT NULL)
   EXECUTE FUNCTION public.clear_bot_path_of_erased();
--- Personnes déjà effacées.
-UPDATE public.conversations c SET bot_path = '{}' FROM public.contacts k
- WHERE k.id = c.contact_id AND k.erased_at IS NOT NULL AND c.bot_path <> '{}';
+-- Pas de rattrapage : aucune version livrée n'a encore écrit `bot_path`.
