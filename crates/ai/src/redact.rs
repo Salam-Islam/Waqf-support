@@ -10,7 +10,7 @@
 //! exact, secrets exceptés, et une seule règle ([`tag_like`]) dit ce qui ressemble à un repère à l'aller et au retour.
 //! Limites assumées : une date (`16/12/2026`) est masquée comme un numéro ; une heure (`17:30`) reste lisible.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::sync::Arc;
 
@@ -85,7 +85,17 @@ impl Redacted {
 
     /// Le texte masqué sans ses repères : ce qui peut servir à une recherche.
     pub(crate) fn without_tags(&self) -> String {
-        self.replace_tags(&self.text, |_| Ok(" ")).unwrap_or_default()
+        self.outside_tags(&self.text)
+    }
+
+    /// `text` sans ce qui ressemble à un repère.
+    pub(crate) fn outside_tags(&self, text: &str) -> String {
+        self.replace_tags(text, |_| Ok(" ")).unwrap_or_default()
+    }
+
+    /// Repères de cette conversation présents dans `text`.
+    pub(crate) fn tags(&self, text: &str) -> BTreeSet<&str> {
+        self.originals.keys().map(String::as_str).filter(|tag| text.contains(tag)).collect()
     }
 
     /// Vrai si une valeur que `draft` ferait revenir est une adresse web, même masquée sous un autre repère (`[EMAIL_1]` pour
@@ -279,6 +289,14 @@ fn word_kind(word: &str) -> Option<Kind> {
     } else {
         None
     }
+}
+
+/// Une adresse email, web ou IP est-elle écrite en clair dans `text` ?
+pub(crate) fn has_address(text: &str) -> bool {
+    text.split_whitespace().any(|word| {
+        let word: String = word.chars().map(fold).collect();
+        word_kind(word.trim_matches(edge)).is_some()
+    })
 }
 
 /// Zone déjà prise ou fin du texte : ni chiffre, ni lettre, ni trou. Un `\0` du texte est lu comme une espace.

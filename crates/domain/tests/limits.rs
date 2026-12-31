@@ -599,6 +599,13 @@ fn ac_p2_t52_update_limits() {
     assert_eq!(limits::UPDATE_CHECK_LATE_AFTER.as_secs(), 180_000);
 }
 
+/// P2-T53e : fichier de la vérification dans un cluster.
+#[test]
+fn ac_p2_t53_update_list_limits() {
+    assert_eq!(limits::UPDATE_LIST_INTERVAL.as_secs(), 600);
+    assert_eq!(limits::UPDATE_LIST_MAX_BYTES, 1_048_640);
+}
+
 /// P4-T3a : reprise des articles d'un ancien outil.
 #[test]
 fn ac_p4_t3_import_limits() {
@@ -666,4 +673,10 @@ fn ac_p6_t11_service_and_relay_limits() {
 #[test]
 fn ac_p5_t3_exports_at_once_limit() {
     assert_eq!(limits::BOT_EXPORTS_AT_ONCE, 2);
+}
+
+/// Traduction par l'IA (P6-T3) : au-delà, le modèle a ajouté du texte.
+#[test]
+fn ac_p6_t3_translation_limits() {
+    assert_eq!((limits::AI_TRANSLATION_GROWTH, limits::AI_TRANSLATION_SPARE_CHARS), (3, 100));
 }

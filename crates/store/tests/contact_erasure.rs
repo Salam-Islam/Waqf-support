@@ -216,6 +216,7 @@ async fn ac_p6_t5_erasure_takes_the_ai_drafts() -> TestResult {
     let (pool, _db) = seeded_and_erased().await?;
     assert_eq!(texts(&pool, "SELECT body FROM ai_drafts").await?, ["karim-ia"]);
     assert_eq!(texts(&pool, "SELECT right(id::text, 3) FROM ai_runs").await?, ["503"], "la trace part aussi");
+    assert_eq!(texts(&pool, "SELECT body FROM ai_texts").await?, ["karim-traduite"]);
     let mut conn = pool.acquire().await?;
     let hers = "INSERT INTO ai_runs (conversation_id, message_id, requested_by, requested_at, lang)
                 SELECT conversation_id, id, '0190a8f0-0000-7000-8000-0000000000a1', now(), 'fr' FROM messages
@@ -448,6 +449,7 @@ async fn ac_p2_t8b_inv7_no_personal_data_left() -> TestResult {
 /// a écrit : codes, langues, réglages de l'outil, titres de l'équipe, empreintes. En ajouter une ici, c'est dire qu'elle
 /// peut rester après un effacement.
 const NOT_PERSONAL: &str = "ai_run_sources.kind ai_run_sources.title ai_runs.lang ai_runs.model ai_runs.proposal ai_runs.reason \
+    ai_texts.kind ai_texts.lang ai_texts.model ai_texts.read_mark ai_texts.reason \
     attachments.blob_sha256 attachments.rendered_sha256 attachments.sniffed_mime \
     bot_list_entries.bot_at bot_list_entries.locale bot_list_entries.status contact_form_replies.key_sha256 contact_form_replies.request_sha256 contacts.locale \
     conversation_events.actor_kind conversation_events.payload conversation_events.type \
@@ -481,7 +483,10 @@ async fn ac_p2_t8b_inv7_every_column_of_a_person_is_erased() -> TestResult {
          UPDATE conversations SET reply_email = 'nadia-perso@example.net' WHERE subject = 'nadia-sujet';
          UPDATE attachments SET declared_mime = 'image/nadia', thumbnail = 'nadia-vignette' WHERE filename = 'nadia-photo.png';
          UPDATE email_meta SET to_addresses = to_addresses || '{nadia-pro@example.org}' WHERE from_address = 'nadia-perso@example.net';
-         UPDATE bot_list_entries SET note = 'nadia-suivi' WHERE id = '0190a8f0-0000-7000-8000-000000000411'",
+         UPDATE bot_list_entries SET note = 'nadia-suivi' WHERE id = '0190a8f0-0000-7000-8000-000000000411';
+         INSERT INTO ai_texts (kind, conversation_id, message_id, requested_by, requested_at, lang, source)
+           SELECT 'reply', conversation_id, id, '0190a8f0-0000-7000-8000-0000000000a1', now(), 'ar', 'nadia-reponse'
+             FROM messages WHERE body_text = 'nadia-texte'",
     )
     .execute(&pool)
     .await?;

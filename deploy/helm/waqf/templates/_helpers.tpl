@@ -23,6 +23,19 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{ .Values.image.repository }}@{{ .Values.image.digest }}
 {{- end }}
 
+{{/* Dépôt GitHub d'où viennent les versions : celui de l'image, sauf réglage. Une image d'un autre registre n'en dit rien : le même nom sur
+GitHub peut être à n'importe qui. Vide : inconnu, permis seulement si personne ne cherche les versions. */}}
+{{- define "waqf.source" -}}
+{{- $source := .Values.updates.source }}
+{{- if and (not $source) (regexMatch "^ghcr\\.io/[A-Za-z0-9-]+/[A-Za-z0-9._-]+$" .Values.image.repository) }}
+{{- $source = trimPrefix "ghcr.io/" .Values.image.repository }}
+{{- end }}
+{{- if and (not $source) .Values.updates.check }}
+{{- fail "updates.source : « organisation/dépôt » attendu, celui des versions, car l'image ne vient pas de ghcr.io" }}
+{{- end -}}
+{{ $source }}
+{{- end }}
+
 {{/* Nom des objets : celui de l'installation, borné pour laisser la place des suffixes. */}}
 {{- define "waqf.name" -}}
 {{- if not (regexMatch "^[a-z]([-a-z0-9]*[a-z0-9])?$" .Release.Name) }}

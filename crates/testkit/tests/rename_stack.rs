@@ -40,7 +40,7 @@ impl Sandbox {
         for d in ["bin", "run", "archive/initdb", "server/etc/systemd/system", "server/srv/extra-sites"] {
             fs::create_dir_all(this.0.join(d))?;
         }
-        for d in ["staging", "state"] {
+        for d in ["staging", "state", "secrets"] {
             fs::create_dir_all(this.srv(d))?;
         }
         let (old, archive) = (this.srv("staging"), this.0.join("archive"));
@@ -78,6 +78,7 @@ impl Sandbox {
             ),
             ("curl", "case \"$*\" in *healthz) printf ok;; *) printf '%s' \"${FAKE_SITE:-200}\";; esac"),
             ("sleep", "true"),
+            ("chown", "case \"$1\" in root:*) true;; *) exec /usr/bin/chown \"$@\";; esac"),
         ];
         for (tool, body) in tools {
             script(&this.0.join("bin").join(tool), body)?;
@@ -189,6 +190,8 @@ fn ac_p2_t50_rename_keeps_data_and_settings() -> TestResult {
     assert_eq!(fs::read_to_string(sandbox.srv("stack/config.local.toml"))?, "local\n");
     assert_eq!(fs::read_to_string(sandbox.srv("stack/initdb/10-waqf.sql"))?, "neuf\n");
     assert_eq!(fs::read_to_string(sandbox.srv("stack/raccord"))?, "raccord\n");
+    // P2-T54j : le secret exigé par la nouvelle pile est créé s'il manque.
+    assert_eq!(fs::read_to_string(sandbox.srv("secrets/db_ro_password"))?.len(), 64);
     // Une unité que le serveur n'avait pas n'est pas ajoutée.
     assert!(!sandbox.unit("waqf-restore-check.timer").exists());
     // Sauvegarde, puis arrêt complet, puis démarrage.

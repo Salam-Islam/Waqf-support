@@ -13,7 +13,7 @@ type TestResult = Result<(), Box<dyn Error>>;
 const APP_IMAGE: &str = "image: ${WAQF_IMAGE:-ghcr.io/salam-islam/waqf-support}@${WAQF_APP_DIGEST:?";
 /// Services qui exécutent l'image de l'application (le service et ses commandes ponctuelles).
 const APP_SERVICES: [&str; 4] = ["app", "migrate", "bootstrap", "render"];
-const ALL_SERVICES: [&str; 6] = ["caddy", "postgres", "app", "migrate", "bootstrap", "render"];
+const ALL_SERVICES: [&str; 7] = ["caddy", "postgres", "app", "migrate", "bootstrap", "render", "read-only-role"];
 
 fn staging() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/stack")
@@ -35,6 +35,15 @@ fn block(text: &str, name: &str) -> Option<String> {
 
 fn service(compose: &str, name: &str) -> Result<String, Box<dyn Error>> {
     block(compose, name).ok_or_else(|| format!("service {name} absent de compose.yaml").into())
+}
+
+/// Les secrets listés à la fin d'un service. Un commentaire au milieu de la liste ne la termine pas.
+fn secrets_of(service: &str) -> Vec<&str> {
+    let list = service.split_once("    secrets:\n").map_or("", |(_, rest)| rest);
+    list.lines()
+        .take_while(|l| l.starts_with("      - ") || l.starts_with("      #"))
+        .filter_map(|l| l.strip_prefix("      - "))
+        .collect()
 }
 
 fn has_line(block: &str, line: &str) -> bool {
@@ -93,8 +102,8 @@ fn ac_p0_t9b_staging_socket_volume_restricted() -> TestResult {
         let app = block.lines().any(|l| l.trim_start().starts_with(APP_IMAGE));
         assert_eq!(
             mounted,
-            name == "postgres" || (app && name != "render"),
-            "{name} : socket monté seulement pour l'application et PostgreSQL"
+            matches!(name, "postgres" | "read-only-role") || (app && name != "render"),
+            "{name} : socket monté seulement pour l'application, PostgreSQL et le mot de passe du rôle de lecture"
         );
         assert_eq!(app, APP_SERVICES.contains(&name), "{name} : image de l'application par digest");
     }
@@ -124,25 +133,17 @@ fn ac_p0_t9b_staging_containers_hardened() -> TestResult {
     }
     // Chaque conteneur ne reçoit que ses secrets : l'application jamais ceux de migrator ou du superutilisateur.
     let expected = [
-        ("app", &["csrf_key", "db_password", "ip_hash_key", "reply_key", "mailbox-support"][..]),
+        ("app", &["csrf_key", "db_password", "db_ro_password", "ip_hash_key", "reply_key", "mailbox-support"][..]),
         ("migrate", &["migrator_password"]),
         ("bootstrap", &["superuser_password"]),
+        ("read-only-role", &["superuser_password", "db_ro_password"]),
         ("postgres", &["superuser_password", "migrator_password", "db_password"]),
         ("caddy", &[]),
         ("render", &[]),
     ];
     for (name, secrets) in expected {
         let block = service(&compose, name)?;
-        let listed: Vec<&str> = block
-            .split_once("    secrets:\n")
-            .map_or("", |(_, rest)| rest)
-            .lines()
-            // Un commentaire au milieu de la liste ne la termine pas : toute la liste est comparée.
-            .take_while(|l| l.starts_with("      - ") || l.starts_with("      #"))
-            .filter(|l| l.starts_with("      - "))
-            .map(|l| l.trim_start_matches("      - "))
-            .collect();
-        assert_eq!(listed, secrets, "{name} : secrets reçus");
+        assert_eq!(secrets_of(&block), secrets, "{name} : secrets reçus");
     }
     Ok(())
 }
@@ -206,7 +207,7 @@ fn ac_p0_t9b_staging_ipv6_and_secrets_group() -> TestResult {
     let edge: Vec<&str> =
         networks.lines().skip_while(|l| l.trim() != "edge:").skip(1).take_while(|l| l.starts_with("    ")).collect();
     assert!(edge.iter().any(|l| l.trim() == "enable_ipv6: true"), "edge en IPv6 : {edge:?}");
-    for name in ["app", "migrate", "bootstrap", "postgres"] {
+    for name in ["app", "migrate", "bootstrap", "postgres", "read-only-role"] {
         let block = service(&compose, name)?;
         let groups = block.lines().map(str::trim).find(|l| l.starts_with("group_add:")).ok_or("group_add absent")?;
         assert!(groups.contains("\"10999\""), "{name} : groupe waqf-secrets : {groups}");
@@ -274,15 +275,39 @@ fn ac_p1_t7_render_service_isolated() -> TestResult {
     Ok(())
 }
 
-/// P2-T18 : l'empreinte d'audit est une option de la pile (`compose.audit.yaml`, ajoutée par `deploy.sh` quand la configuration règle l'adresse). La
-/// pile ordinaire n'exige pas le secret du rôle de lecture : une livraison ne peut pas échouer parce qu'il manque.
-/// L'option le donne à l'application et à la commande de vérification, qui ne reçoit que lui et aucune sortie.
+/// P2-T54j : toute installation lit les chiffres de l'équipe. L'application a le secret du rôle de lecture ; une commande
+/// ponctuelle, sans réseau et sans l'image de l'application, donne ce mot de passe au rôle. Personne d'autre ne le voit.
+/// Le script est celui du cluster (chart Helm), au mot près.
 #[test]
-fn ac_p2_t18_audit_overlay_adds_only_the_read_secret() -> TestResult {
-    assert!(!read("compose.yaml")?.contains("db_ro_password"), "la pile ordinaire n'exige pas ce secret");
+fn ac_p2_t54_every_install_reads_with_the_read_only_role() -> TestResult {
+    let compose = read("compose.yaml")?;
+    let role = service(&compose, "read-only-role")?;
+    assert!(secrets_of(&service(&compose, "app")?).contains(&"db_ro_password"), "app lit avec ce rôle");
+    for line in [
+        "network_mode: none",
+        "user: \"999:999\"",
+        "profiles: [tools]",
+        "entrypoint: [bash, /etc/waqf/app-ro.sh]",
+        "- ./app-ro.sh:/etc/waqf/app-ro.sh:ro",
+    ] {
+        assert!(has_line(&role, line), "read-only-role : {line}");
+    }
+    let image = |s: &str| s.lines().find(|l| l.trim_start().starts_with("image: ")).map(str::to_owned);
+    assert_eq!(image(&role), image(&service(&compose, "postgres")?), "même image que la base");
+    assert!(
+        compose.contains("  db_ro_password:\n    file: ${WAQF_SECRETS:?dossier des secrets exigé}/db_ro_password\n")
+    );
+    assert_eq!(read("app-ro.sh")?, read("../helm/waqf/files/app-ro.sh")?, "même script que dans un cluster");
+    Ok(())
+}
+
+/// P2-T18 : l'empreinte d'audit est une option de la pile (`compose.audit.yaml`, ajoutée par `deploy.sh` quand la
+/// configuration règle l'adresse). Elle n'ajoute que la commande de vérification, qui ne reçoit que le secret du rôle de
+/// lecture et aucune sortie.
+#[test]
+fn ac_p2_t18_audit_overlay_adds_only_the_check_command() -> TestResult {
     let overlay = read("compose.audit.yaml")?;
-    let app = service(&overlay, "app")?;
-    assert_eq!(app.trim_end(), "  app:\n    secrets:\n      - db_ro_password", "rien d'autre ne change pour app");
+    assert!(block(&overlay, "app").is_none(), "rien ne change pour app");
     let check = service(&overlay, "audit-check")?;
     for line in [
         "read_only: true",
@@ -300,11 +325,12 @@ fn ac_p2_t18_audit_overlay_adds_only_the_read_secret() -> TestResult {
     ] {
         assert!(has_line(&check, line), "audit-check : {line}");
     }
-    let secrets = check.split_once("    secrets:\n").map(|(_, rest)| rest).ok_or("audit-check sans secrets")?;
-    let listed: Vec<&str> = secrets.lines().map_while(|l| l.trim().strip_prefix("- ")).collect();
-    assert_eq!(listed, ["db_ro_password"], "la commande de vérification ne lit que le secret du rôle de lecture");
+    assert_eq!(
+        secrets_of(&check),
+        ["db_ro_password"],
+        "la commande de vérification ne lit que le secret du rôle de lecture"
+    );
     assert!(!check.contains("mail"), "aucune sortie vers Internet");
-    assert!(overlay.contains("  db_ro_password:\n    file: ${WAQF_SECRETS:?dossier des secrets exigé}/db_ro_password"));
     Ok(())
 }
 

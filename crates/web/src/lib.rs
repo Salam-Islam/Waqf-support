@@ -187,7 +187,7 @@ use crate::inbox::Nav;
 pub use clock::SystemClock;
 pub use contact_form::{ContactForm, ContactFormError, FormGround, PrivacyUrls};
 pub use domain::public_site::HelpCenter;
-pub use hosting::{Cluster, HostingError};
+pub use hosting::{Cluster, HostingError, Source};
 pub use i18n::I18nError;
 pub use settings::{BotSource, CsrfKey, IpHashKey, PublicOrigin, Settings, SettingsError};
 pub use version::{Version, VersionError};
@@ -283,6 +283,7 @@ struct AppState {
     mail_secrets: Option<Arc<std::path::Path>>,
     /// Installée dans un cluster (P2-T53d) : commandes et choix y sont autres.
     cluster: Option<Arc<Cluster>>,
+    source: Arc<Source>,
 }
 
 impl AppState {
@@ -356,6 +357,8 @@ pub struct Options {
     pub mail_secrets: Option<std::path::PathBuf>,
     /// Le cluster où l'application est installée (P2-T53d) ; absent : une simple machine.
     pub cluster: Option<Cluster>,
+    /// Le dépôt d'où viennent les versions (P2-T53e).
+    pub source: Source,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -549,6 +552,7 @@ fn build(
         version: options.version,
         mail_secrets: options.mail_secrets.map(Arc::from),
         cluster: options.cluster.map(Arc::new),
+        source: Arc::new(options.source),
         copies: options.copies,
         kb_previews: Arc::new(tokio::sync::Semaphore::new(limits::ARTICLE_PREVIEWS_MAX)),
         bot_previews: Arc::new(tokio::sync::Semaphore::new(limits::BOT_PREVIEWS_MAX)),
