@@ -263,6 +263,8 @@ async function sandbox(page: Page, context: BrowserContext, info: TestInfo, lang
   await expect(page.locator("#essai details")).toContainText("Nous avons réparé");
   await look(page, info, `essai-${lang}-refus`);
   expect(problems.filter((text) => !/422 \(Unprocessable|^info: Autofocus/.test(text))).toEqual([]);
+  // Éteinte pour cet essai seulement : ceux d'après la veulent allumée.
+  sql("UPDATE service_settings SET ai_on = true;");
 }
 
 /** Réserver un sujet au clavier : la ligne fautive est dite, la saisie reste, la liste enregistrée revient. */
