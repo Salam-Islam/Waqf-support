@@ -111,6 +111,8 @@ async fn ac_p2_t53_stale_or_odd_list_ignored() -> R {
     folder.put(&list("0.10.0"), 0)?;
     std::os::unix::fs::symlink(folder.file(), &link)?;
     assert!(matches!(pass(&pool, &link, None, now).await, Err(CheckError::Shape)));
+    // Illisible n'est pas absent : ici, le « dossier » du chemin est un fichier. L'erreur est dite.
+    assert!(matches!(pass(&pool, &folder.file().join("liste"), None, now).await, Err(CheckError::File(_))));
     assert_eq!(updates::seen(&mut *pool.acquire().await?).await?.checked_at, None);
     folder.put(&padded(big), late)?;
     assert!(pass(&pool, &folder.file(), None, now).await?, "la limite est admise");
