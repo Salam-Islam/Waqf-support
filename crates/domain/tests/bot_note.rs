@@ -19,5 +19,5 @@ fn ac_p5_t7_note_cleaned_and_bounded() {
     assert_eq!(text(&format!("{most}ن")), Err(TooLong));
     assert_eq!(text(&"a".repeat(limits::NOTE_MAX_CHARS + 1)), Err(TooLong));
     // Jamais dans un journal.
-    assert!(!format!("{:?}", BlockNote::parse("secret")).contains("secret"));
+    assert_eq!(format!("{:?}", BlockNote::parse("secret")), "Ok(Some(BlockNote(<masquée>)))");
 }
