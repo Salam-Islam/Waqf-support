@@ -28,7 +28,7 @@ use crate::admin_mailboxes;
 use crate::admin_profiles;
 use crate::admin_settings::{internal, label};
 use crate::admin_team::owner_warning;
-use crate::admin_updates::{mode_key, still_waiting};
+use crate::admin_updates::{in_effect, mode_key, still_waiting};
 use crate::bot_page::{Door, Source, today};
 use crate::first_setup;
 use crate::inbox::Nav;
@@ -132,8 +132,10 @@ async fn read(state: &AppState, principal: &Principal) -> Result<Read, ReadError
         (false, _) => "hub-off",
     };
     let (sessions, _) = store::service_settings::session_rule(&mut conn).await?;
-    let updates =
-        (updates::rule(&mut conn).await?.0.mode(), still_waiting(updates::seen(&mut conn).await?, &state.version));
+    let updates = (
+        in_effect(state, updates::rule(&mut conn).await?.0.mode()),
+        still_waiting(updates::seen(&mut conn).await?, &state.version),
+    );
     let (zone, _) = store::service_settings::time_zone(&mut *conn).await?;
     let links = state.links(&mut conn).await?.entries().len();
     let owner_warning = match can_manage_team(principal) {

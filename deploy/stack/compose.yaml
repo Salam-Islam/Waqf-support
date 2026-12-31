@@ -67,6 +67,8 @@ services:
     group_add: ["999", "10999"]
     environment:
       CREDENTIALS_DIRECTORY: /run/secrets
+      # Dépôt d'où viennent les versions, pour le lien vers leurs pages (P2-T53e).
+      WAQF_SOURCE: ${WAQF_IMAGE:-ghcr.io/salam-islam/waqf-support}
     # `mail` : seule sortie vers Internet, filtrée sur l'hôte par waqf-egress.sh (ports du courrier et DNS seulement).
     networks: [internal, mail]
     mem_limit: 1g

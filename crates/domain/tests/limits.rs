@@ -599,6 +599,13 @@ fn ac_p2_t52_update_limits() {
     assert_eq!(limits::UPDATE_CHECK_LATE_AFTER.as_secs(), 180_000);
 }
 
+/// P2-T53e : fichier de la vérification dans un cluster.
+#[test]
+fn ac_p2_t53_update_list_limits() {
+    assert_eq!(limits::UPDATE_LIST_INTERVAL.as_secs(), 600);
+    assert_eq!(limits::UPDATE_LIST_MAX_BYTES, 1_048_640);
+}
+
 /// P4-T3a : reprise des articles d'un ancien outil.
 #[test]
 fn ac_p4_t3_import_limits() {
