@@ -12,7 +12,7 @@
 use domain::audit::{AuditActor, AuditCode, AuditValue};
 use domain::authz::{CanEditBot, CanFollowBot, CanPublishBot};
 use domain::bot::Message;
-use domain::bot::graph::{self, BlockId, BlockKind, FlowId, Graph, GraphChange, GraphDraft, TextOf, compare};
+use domain::bot::graph::{self, BlockId, BlockKind, Flow, FlowId, Graph, GraphChange, GraphDraft, TextOf, compare};
 use domain::response::{AllowedLinks, ResponseError, ResponseText, TextKind};
 use domain::rights::Right;
 use domain::{BotOpId, Locale, ResponseId, Timestamp, limits};
@@ -625,6 +625,10 @@ async fn judged(
         }
     }
     let changes = marks(&live, next)?;
+    let moved = |d: &Discarded| {
+        let block = d.block.and_then(|id| u32::try_from(id).ok()).and_then(|id| BlockId::new(id).ok());
+        block.is_some_and(|block| elsewhere(&live.graph, &next.graph, block))
+    };
     let fate = |d: &Discarded| {
         if let (Some(response), Some(lang)) = (&d.response, &d.lang) {
             let Some(text) = next.text(response, lang) else { return Fate::Hidden };
@@ -632,11 +636,25 @@ async fn judged(
             let place = live.text(response, lang).or_else(back);
             return if Some(text) == place { Fate::Undone } else { Fate::Blocks { undo: place.is_some() } };
         }
+        if moved(d) {
+            return Fate::Blocks { undo: false };
+        }
         // Le même écart, et non un autre qui a depuis remanié son bloc : [`undo`] ne reprend que lui.
         let undo = changes.iter().any(|m| same(d, m));
         if changes.iter().any(|m| still(d, m)) { Fate::Blocks { undo } } else { Fate::Undone }
     };
     Ok(left.into_iter().map(|d| (fate(&d), d)).map(|(fate, d)| (d, fate)).collect())
+}
+
+/// Vrai si ce bloc part en ligne dans un autre parcours que celui de la version en ligne, ou dans un parcours neuf (P5-T7l). La
+/// comparaison ne dit alors que « retiré » et « parcours ajouté » : ce qu'il porte ne se juge plus, donc se confirme.
+fn elsewhere(live: &Graph, next: &Graph, block: BlockId) -> bool {
+    let home = |graph: &Graph| {
+        let holds = |flow: &&Flow| flow.blocks.iter().any(|b| b.id == block);
+        graph.flows().iter().find(holds).map(|flow| flow.id)
+    };
+    let Some(there) = home(next) else { return false };
+    home(live).map_or_else(|| live.flows().iter().all(|flow| flow.id != there), |here| here != there)
 }
 
 /// Un écart qui bloque la prochaine mise en ligne (P5-T6d).

@@ -29,6 +29,7 @@ use crate::bot_canvas::named_exit;
 use crate::bot_choices::{offered, sub_end};
 use crate::bot_fields::{Field, NOT_OFFERED, Questions, Refused, Rework, changed, content_seal, reworked, seal, value};
 use crate::bot_new::New;
+use crate::bot_subs::exits_after;
 use crate::i18n::Tr;
 use crate::session::Signed;
 use crate::{AppState, bot_editor, no_store};
@@ -69,6 +70,8 @@ enum Asked {
     },
     /// Les blocs à retirer, chacun avec ses suites à l'écran.
     Remove(Vec<(BlockId, String)>),
+    /// Les blocs dont faire un sous-parcours, chacun avec ses suites à l'écran, et son nom.
+    Into(Vec<(BlockId, String)>, String),
     /// Ajouter, retirer ou déplacer un bouton ; `was` : l'état des boutons à l'écran.
     Buttons {
         block: BlockId,
@@ -167,6 +170,7 @@ impl Asked {
                 at: Some((block()?, exit()?, was()?)),
             },
             "remove" => Self::Remove(marked(&field("block")?, &field("was")?)?),
+            "into" => Self::Into(marked(&field("block")?, &field("was")?)?, field("value")?.into_owned()),
             "buttons" => {
                 let rank = field("rank").filter(|rank| !rank.is_empty()).map(|rank| rank.parse());
                 let rework = Rework::parse(&field("change")?, rank.transpose().ok()?)?;
@@ -206,12 +210,14 @@ impl From<BotStoreError> for Refusal {
                 GraphError::TooManyFlows => "flows-full",
                 GraphError::TooManyScreens(_) | GraphError::TooManyPathBlocks(_) => "gesture-long-path",
                 GraphError::TooManyQuestions(_) => "gesture-questions",
+                GraphError::SubExits(_) => "into-exits",
                 GraphError::QuestionTwice(_) => "gesture-question-twice",
                 _ => "gesture-refused",
             }),
             BotStoreError::Edit(GraphOpError::CopyText(_)) => refused("flows-copy-long"),
             BotStoreError::Edit(GraphOpError::Misplaced) => refused("copy-misplaced"),
             BotStoreError::Edit(GraphOpError::Ends) => refused("gesture-ends"),
+            BotStoreError::Edit(GraphOpError::Entries) => refused("into-entries"),
             BotStoreError::Edit(_) => refused("gesture-refused"),
             BotStoreError::TooLarge => refused("gesture-too-large"),
             BotStoreError::TooManyGestures => refused("gesture-too-many"),
@@ -254,8 +260,18 @@ fn still_ends(graph: &Graph, at: BlockId, choice: &str) -> Result<(), Refusal> {
     if named_exit(graph, flow.id, rank) == Some(name) { Ok(()) } else { Err(NOT_OFFERED.into()) }
 }
 
-/// Le geste à écrire dans `draft` ; `None` : c'est déjà fait (même texte, même lien). `name` : le nom d'une réponse neuve.
-fn plan(draft: &GraphDraft, asked: &Asked, (allowed, name): (&AllowedLinks, &str)) -> Result<Option<GraphOp>, Refusal> {
+/// Les blocs mènent encore là où la page le montrait.
+fn same_ways(graph: &Graph, seen: &[(BlockId, String)]) -> Result<(), Refusal> {
+    let same = |(id, was): &(BlockId, String)| kind_of(graph, *id).is_some_and(|kind| targets(kind) == *was);
+    if seen.iter().all(same) { Ok(()) } else { Err(GONE) }
+}
+
+/// Le geste à écrire dans `draft` ; `None` : c'est déjà fait (même texte, même lien).
+fn plan(
+    draft: &GraphDraft,
+    asked: &Asked,
+    (allowed, tr): (&AllowedLinks, &Tr<'_>),
+) -> Result<Option<GraphOp>, Refusal> {
     let graph = draft.graph();
     match asked {
         // Décidés avant : `step_back` remet le graphe gardé ; une place et une note ne sont pas dans le graphe.
@@ -282,7 +298,7 @@ fn plan(draft: &GraphDraft, asked: &Asked, (allowed, name): (&AllowedLinks, &str
             if new.ends() && was.is_some() {
                 return Err(Refused("gesture-ends").into());
             }
-            let kind = new.block(address, name, (graph, allowed))?;
+            let kind = new.block(address, &tr.msg("canvas-block-answer"), (graph, allowed))?;
             Ok(Some(GraphOp::InsertBlock { from: *from, exit: exit.rank, kind }))
         }
         Asked::Copy { seen, at } => {
@@ -307,14 +323,26 @@ fn plan(draft: &GraphDraft, asked: &Asked, (allowed, name): (&AllowedLinks, &str
         }
         Asked::Remove(seen) => {
             let starts = |(id, _): &(BlockId, String)| matches!(kind_of(graph, *id), Some(BlockKind::Start { .. }));
-            if !seen.iter().all(|(id, was)| kind_of(graph, *id).is_some_and(|kind| targets(kind) == *was)) {
-                return Err(GONE);
-            }
+            same_ways(graph, seen)?;
             if seen.iter().any(starts) {
                 return Err(Refused("gesture-refused").into());
             }
             // Ce qui menait à un bloc qui n'a qu'une suite y mène désormais, et le chemin reste entier.
             Ok(Some(GraphOp::RemoveBlocks { ids: seen.iter().map(|(id, _)| *id).collect() }))
+        }
+        Asked::Into(seen, name) => {
+            same_ways(graph, seen)?;
+            let name = Label::parse(name.trim()).map_err(|_| Refused("flows-bad-name"))?;
+            if seen.iter().any(|(id, _)| kind_of(graph, *id).is_some_and(|kind| kind.called().is_some())) {
+                return Err(Refused("into-call").into());
+            }
+            let ids = seen.iter().map(|(id, _)| *id).collect();
+            let ways = graph.ways_out(&ids);
+            if ways.is_empty() {
+                return Err(Refused("into-ends").into());
+            }
+            let exits = exits_after(graph, &ways, tr)?;
+            Ok(Some(GraphOp::IntoSub { ids, name, exits }))
         }
     }
 }
@@ -398,12 +426,15 @@ async fn write(
             return Err(if new.sends() { Refused("image-gone") } else { NOT_OFFERED }.into());
         }
     }
-    let name = tr.msg("canvas-block-answer");
     let links = state.links(conn).await?;
-    let plan = |draft: &GraphDraft| plan(draft, asked, (&links, &name));
-    let after = decided(conn, (state, cap), op, plan).await?;
-    // La page choisit la copie, le dernier bloc ; s'il y en a plusieurs, leurs numéros se suivent.
-    let Asked::Copy { .. } = asked else { return Ok(None) };
+    let plan = |draft: &GraphDraft| plan(draft, asked, (&links, tr));
+    let after = decided(conn, (state, cap), op, plan).await.map_err(|refusal| match (asked, refusal) {
+        // Un appel compte pour tout son sous-parcours, donc parfois plus que ce que suit un visiteur.
+        (Asked::Into(..), Refusal(_, "gesture-long-path" | "gesture-questions")) => Refused("into-long").into(),
+        (_, refusal) => refusal,
+    })?;
+    // La page choisit la copie, ou l'appel du sous-parcours, le dernier bloc ; s'il y a plusieurs copies, leurs numéros se suivent.
+    let (Asked::Copy { .. } | Asked::Into(..)) = asked else { return Ok(None) };
     let made = |after: GraphDraft| {
         let id = BlockId::new(after.next_block().checked_sub(1)?).ok()?;
         place_of(after.graph().flows(), id)
@@ -551,6 +582,8 @@ mod tests {
             (BotStoreError::Edit(GraphOpError::CopyText(block)), refused, "flows-copy-long"),
             (BotStoreError::Edit(GraphOpError::Misplaced), refused, "copy-misplaced"),
             (BotStoreError::Edit(GraphOpError::Ends), refused, "gesture-ends"),
+            (BotStoreError::Edit(GraphOpError::Entries), refused, "into-entries"),
+            (shape(GraphError::SubExits(flow)), refused, "into-exits"),
             (shape(GraphError::TooManyScreens(flow)), refused, "gesture-long-path"),
             (shape(GraphError::TooManyPathBlocks(flow)), refused, "gesture-long-path"),
             (shape(GraphError::TooManyQuestions(flow)), refused, "gesture-questions"),

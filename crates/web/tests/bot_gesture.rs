@@ -1111,3 +1111,109 @@ async fn ac_p5_t7_copied_block_pasted_on_an_exit() -> R {
     assert_eq!(bench.at("3/buttons/1/next").await?, json!(31));
     Ok(())
 }
+
+/// Des blocs choisis deviennent un sous-parcours, appelé à leur place, puis d'ailleurs ; chaque refus dit quoi faire.
+#[tokio::test]
+async fn ac_p5_t7_blocks_become_a_sub_flow() -> R {
+    let bench = Bench::new("admin").await?;
+    let first = bench.kept().await?;
+    let form = r#"<form id="groupe-sous""#;
+    assert!(bench.get("/bot").await?.1.contains(form));
+    let into = |was, name| [("gesture", "into"), ("was", was), ("value", name)];
+    let refused = StatusCode::UNPROCESSABLE_ENTITY;
+    for (blocks, was, name, status, why) in [
+        ("3,4", "4,5", "  ", refused, "un nom court"),
+        ("3,4", "4,6", "Accueil", StatusCode::CONFLICT, "Modifié entre-temps"),
+        ("3,99", "4,5", "Accueil", StatusCode::CONFLICT, "Modifié entre-temps"),
+        ("3,4", "4", "Accueil", StatusCode::BAD_REQUEST, ""),
+        ("1,2", "2,3 8", "Accueil", refused, "pas sa place"),
+        ("3,8", "4,9", "Accueil", refused, "par plusieurs"),
+        ("9", "", "Accueil", refused, "Tout se finit"),
+    ] {
+        let (got, said) = bench.shape(1, blocks, &into(was, name)).await?;
+        assert!(got == status && said.contains(why), "{blocks} {name} : {got} {said}");
+    }
+    assert_eq!(bench.gestures().await?, 0);
+    let (status, html) = bench.shape(2, "3,4", &into("4,5", " Quel souci ")).await?;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let made = bench.kept().await?;
+    let sub = made.pointer("/flows/1").ok_or("sous-parcours")?;
+    assert_eq!((sub.get("name"), sub.get("exits")), (Some(&json!("Quel souci")), Some(&json!(["Voir", "Suite"]))));
+    assert_eq!(sub.pointer("/blocks/1"), first.pointer("/flows/0/blocks/2"), "le même bloc, sous son numéro");
+    assert_eq!(bench.at("1/received").await?, json!(13));
+    assert_eq!(bench.at("7").await?, json!({"id": 13, "type": "go_to", "flow": 2, "exits": [5, null]}));
+    assert!(html.contains(r#"data-ouvre="13""#), "l'appel s'ouvre");
+    // Appelé aussi d'ailleurs : le même sous-parcours.
+    let call = [("gesture", "add"), ("exit", "0"), ("was", "9"), ("kind", "call"), ("address", "2")];
+    let (status, html) = bench.shape(3, "8", &call).await?;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert_eq!(bench.at("8").await?, json!({"id": 14, "type": "go_to", "flow": 2, "exits": [9, null]}));
+    let (status, said) = bench.shape(4, "8,14", &into("14,9", "Encore")).await?;
+    assert!(status == refused && said.contains("appelle déjà"), "{status} {said}");
+    // Dans un sous-parcours, rien à en faire.
+    assert!(!bench.get("/bot?flow=2").await?.1.contains(form));
+    // Annulés tous les deux : le bot d'avant, d'un coup chacun.
+    for (n, was) in [(5, "2"), (6, "1")] {
+        let (status, html) = bench.shape(n, "", &[("gesture", "undo"), ("was", was)]).await?;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        if n == 5 {
+            assert_eq!(bench.kept().await?, made);
+        }
+    }
+    assert_eq!(bench.kept().await?.pointer("/flows"), first.pointer("/flows"));
+    Ok(())
+}
+
+/// Une sortie porte le début de ce que dit le bloc où elle menait, sinon sa sorte ; numérotée si le nom est pris.
+#[tokio::test]
+async fn ac_p5_t7_sub_flow_exits_are_named() -> R {
+    let bench = Bench::new("admin").await?;
+    let long = "Voici comment retrouver votre compte sur le site en trois gestes.";
+    let text = |id: u32, said: &str| json!({"id": id, "type": "message", "text": {"fr": said}, "next": 20});
+    let ways: Vec<Value> = (3..12).map(|n| json!({"label": {"fr": "Choix"}, "next": n})).collect();
+    let mut blocks = vec![
+        json!({"id": 1, "type": "start", "next": 2}),
+        json!({"id": 2, "type": "buttons", "text": {"fr": "Quel souci ?"}, "buttons": ways}),
+        text(3, long),
+        text(4, long),
+        text(5, "Bonjour.\nEncore."),
+        text(6, "bonjour. Encore."),
+        json!({"id": 7, "type": "message", "text": {}, "next": 20}),
+        json!({"id": 8, "type": "message", "text": {}, "next": 20}),
+        json!({"id": 9, "type": "team"}),
+        json!({"id": 10, "type": "team"}),
+        json!({"id": 11, "type": "video", "text": {"fr": "Film"}, "url": "https://www.youtube.com/watch?v=dQw4w9_Wg-Q", "next": 20}),
+        json!({"id": 20, "type": "team"}),
+    ];
+    let write = async |blocks: &[Value]| -> R {
+        let plan = json!({"format": 3, "responses": [], "flows": [{"id": 1, "name": "Accueil", "kind": "default", "blocks": blocks}]});
+        let sql = "UPDATE bot_draft SET plan = $1, next_id = 30, next_flow = 2";
+        sqlx::query(sql).bind(plan.to_string()).execute(&bench.pool).await?;
+        Ok(())
+    };
+    write(&blocks).await?;
+    let into = |was| [("gesture", "into"), ("was", was), ("value", "Souci")];
+    let (status, html) = bench.shape(1, "2", &into("3 4 5 6 7 8 9 10 11")).await?;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let cut = "Voici comment retrouver votre compte sur…";
+    let names = json!([
+        cut,
+        format!("{cut} 2"),
+        "Bonjour. Encore.",
+        "bonjour. Encore. 2",
+        "Message",
+        "Message 2",
+        "Écrire à l’équipe",
+        "Écrire à l’équipe 2",
+        "Film"
+    ]);
+    assert_eq!(bench.kept().await?.pointer("/flows/1/exits"), Some(&names));
+    // Une dixième suite : trop pour un sous-parcours, et la page le dit.
+    if let Some(block) = blocks.get_mut(2) {
+        *block = json!({"id": 3, "type": "buttons", "text": {"fr": "Et ?"}, "buttons": [{"label": {}, "next": 20}, {"label": {}, "next": null}]});
+    }
+    write(&blocks).await?;
+    let (status, said) = bench.shape(2, "2,3", &into("3 4 5 6 7 8 9 10 11,20")).await?;
+    assert!(status == StatusCode::UNPROCESSABLE_ENTITY && said.contains("trop d’endroits"), "{status} {said}");
+    Ok(())
+}

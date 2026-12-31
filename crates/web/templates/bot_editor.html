@@ -154,7 +154,7 @@
 {%- let canvas = &drawn.canvas %}
 <div class="etabli"{% if edits %} data-flow="{% for flow in flows %}{% if flow.here %}{{ flow.id }}{% endif %}{% endfor %}" data-layer="{{ layer.code() }}"{% if let Some(open) = open %} data-ouvre="{{ open }}"{% endif %}{% endif %}>
 {%- if edits %}
-<p id="copie" role="status" data-fait="{{ tr.msg("copy-done") }}" data-fixe="{{ tr.msg("copy-fixed") }}" data-rien="{{ tr.msg("paste-nothing") }}" data-ou="{{ tr.msg("paste-where") }}" data-fin="{{ tr.msg("paste-after-end") }}" data-plusieurs="{{ tr.msg("group-title") }}"></p>
+<p id="copie" role="status" data-fait="{{ tr.msg("copy-done") }}" data-fixe="{{ tr.msg("copy-fixed") }}" data-rien="{{ tr.msg("paste-nothing") }}" data-ou="{{ tr.msg("paste-where") }}" data-fin="{{ tr.msg("paste-after-end") }}" data-plusieurs="{{ tr.msg("group-title") }}" data-sous="{{ tr.msg("into-done") }}"></p>
 <p id="groupe-dit" class="visually-hidden" role="status"></p>
 {%- endif %}
 <div class="canevas">
@@ -425,6 +425,15 @@
 <button type="button" id="double-groupe" class="button-neutral" data-double="groupe" aria-keyshortcuts="Control+D">{{ tr.msg("block-duplicate") }}</button>
 <button type="button" id="copie-groupe" class="button-neutral" data-copie="groupe" aria-keyshortcuts="Control+C">{{ tr.msg("block-copy") }}</button>
 </p>
+{%- for flow in flows %}
+{%- if flow.here && !flow.sub %}
+<form id="groupe-sous" class="champ">
+<label for="groupe-sous-nom">{{ tr.msg("into-name") }}</label>
+<input id="groupe-sous-nom" required maxlength="{{ domain::limits::BOT_LABEL_MAX_CHARS }}" autocomplete="off" dir="auto">
+<p class="reglage-citer"><button id="groupe-sous-fait" class="button-neutral">{{ tr.msg("into-do") }}</button></p>
+</form>
+{%- endif %}
+{%- endfor %}
 <p><button type="button" id="retire-groupe" class="button-link danger">{{ tr.msg("group-remove") }}</button></p>
 </section>
 {%- endif %}

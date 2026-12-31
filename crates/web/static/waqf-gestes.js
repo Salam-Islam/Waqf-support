@@ -177,7 +177,7 @@
     }
     // Retirés ou copiés ensemble : chacun a son état, séparé par une virgule.
     const renew = (ids, states, now) => states.split(",").map((state, at) => (ids.split(",")[at] === block ? now ?? state : state)).join(",");
-    for (const { body } of queue) if (body.gesture === "remove") body.was = renew(body.block, body.was, page.getElementById(`retire-${block}`)?.dataset.etait);
+    for (const { body } of queue) if (["remove", "into"].includes(body.gesture)) body.was = renew(body.block, body.was, page.getElementById(`retire-${block}`)?.dataset.etait);
     // Une copie demandée juste après l'avoir changé : celle du bloc tel qu'il est maintenant.
     for (const { body } of queue) if ("copied" in body) body.copied = renew(body.source ?? body.block, body.copied, page.getElementById(`fiche-${block}`)?.dataset.sceau);
   };

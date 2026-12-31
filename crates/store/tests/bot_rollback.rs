@@ -11,10 +11,10 @@ use domain::authz::{
     CanEditBot, CanPublishBot, can_administer_bot, can_edit_bot, can_edit_shared_responses, can_follow_bot,
     can_publish_bot,
 };
-use domain::bot::Message;
 use domain::bot::graph::{
     BlockId, BlockKind, Button, FlowId, FlowKind, GraphChange, GraphDraft, GraphOp, Part, compare,
 };
+use domain::bot::{Label, Message};
 use domain::response::AllowedLinks;
 use domain::role::Role;
 use domain::{AgentId, BotOpId, Locale, ResponseId, Timestamp, limits};
@@ -1031,6 +1031,67 @@ async fn ac_p5_t3_discarded_text_survives_reshaped_block() -> R {
     assert_eq!(rollback(&pool, 12, 11).await, Ok(13));
     assert_eq!(publish(&pool, act(set(2, menu(&["Compte", "Bon", "Fautif"])?)?).await?).await, refused);
     assert_eq!(publish(&pool, act(set(2, menu(&["Compte", "Bon"])?)?).await?).await, Ok(14));
+    Ok(())
+}
+
+/// Un bloc passé dans un sous-parcours garde son numéro, mais plus rien ne dit ce qui change en lui : sa marque attend une
+/// décision, qu'il soit écarté pour son texte ou pour avoir été ajouté.
+#[tokio::test]
+async fn ac_p5_t7_discarded_block_stays_marked_in_a_sub_flow() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    let id = BlockId::new;
+    let say =
+        |t: &str, next| -> R<BlockKind> { Ok(BlockKind::Message { text: testkit::bot::message(&[fr()?], t)?, next }) };
+    let into = |block: u32| -> R<GraphOp> {
+        let (ids, exits) = ([id(block)?].into(), vec![Label::parse("Suite")?]);
+        Ok(GraphOp::IntoSub { ids, name: Label::parse("Accueil")?, exits })
+    };
+    let mut n = 100;
+    let mut act = async |gestures: Vec<GraphOp>| -> R<u32> {
+        for gesture in gestures {
+            let revision = bot::draft(&mut conn).await?.ok_or("aucun changement")?.revision();
+            bot::apply(&mut conn, &editor()?, op(n)?, revision, gesture, now()?).await?;
+            n += 1;
+        }
+        n += 1;
+        Ok(n - 1)
+    };
+    let refused = Err(BotStoreError::Discarded);
+    let add = |t: &str| -> R<GraphOp> { Ok(GraphOp::InsertBlock { from: id(1)?, exit: 0, kind: say(t, None)? }) };
+    // Un texte fautif, puis retour : le bloc 5 passe dans un sous-parcours avec ce texte.
+    assert_eq!(publish(&pool, act(vec![add("Bon.")?]).await?).await, Ok(3));
+    let wrong = GraphOp::SetBlock { id: id(5)?, kind: say("Fautif.", Some(id(2)?))? };
+    assert_eq!(publish(&pool, act(vec![wrong]).await?).await, Ok(4));
+    assert_eq!(rollback(&pool, 10, 3).await, Ok(5));
+    assert_eq!(publish(&pool, act(vec![into(5)?]).await?).await, refused);
+    // Gardé après signature : il part, et rien ne bloque ensuite.
+    let mark = mark_of(&pool, "text").await?;
+    confirm(&pool, mark).await?;
+    assert_eq!(publish(&pool, act(vec![]).await?).await, Ok(6));
+
+    // Un bloc ajouté, puis retour : même règle.
+    let next = bot::draft(&mut *pool.acquire().await?).await?.ok_or("aucun changement")?.next_block();
+    assert_eq!(publish(&pool, act(vec![add("Ajouté.")?]).await?).await, Ok(7));
+    assert_eq!(rollback(&pool, 11, 6).await, Ok(8));
+    assert_eq!(publish(&pool, act(vec![into(next)?]).await?).await, refused);
+    // Le lien du Début, écarté lui aussi, est gardé : la marque du bloc suffit à retenir la mise en ligne.
+    let others = "SELECT id FROM bot_discarded WHERE change <> 'block_added'";
+    let others: Vec<i64> = sqlx::query_scalar(others).fetch_all(&pool).await?;
+    assert!(!others.is_empty());
+    for other in others {
+        confirm(&pool, other).await?;
+    }
+    assert_eq!(publish(&pool, act(vec![]).await?).await, refused);
+    // Retiré avec son sous-parcours : la marque ne compte plus.
+    let undone = act(vec![]).await?;
+    let mut own = pool.acquire().await?;
+    let revision = bot::draft(&mut own).await?.ok_or("aucun changement")?.revision();
+    bot_undo::step(&mut own, &editor()?, op(900)?, (Way::Undo, revision), now()?).await?;
+    let away = GraphOp::RemoveBlocks { ids: [id(next)?].into() };
+    bot::apply(&mut own, &editor()?, op(901)?, revision + 1, away, now()?).await?;
+    assert_ne!(publish(&pool, undone).await, refused);
     Ok(())
 }
 
