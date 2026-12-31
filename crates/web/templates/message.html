@@ -3,7 +3,7 @@
 <article class="message {% if m.note %}note{% else if m.inbound %}message-inbound{% else %}message-outbound{% endif %}{% if m.grouped %} message-grouped{% endif %}{% if m.unsent() %} message-unsent{% endif %}" id="msg-{{ m.id }}">
 {% if !m.grouped %}<span class="avatar" aria-hidden="true">{{ m.initials }}</span>
 {% endif %}<div class="message-main">
-<p class="message-meta">{% if m.note %}<span class="note-mot"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#lock"/></svg>{{ tr.msg("note-label") }}</span> {% endif %}<bdi>{{ m.author }}</bdi> <time dir="ltr"{% if let Some(d) = m.datetime %} datetime="{{ d }}"{% endif %} title="{{ m.at }} UTC">{{ m.shown }} UTC</time>
+<p class="message-meta"{% if m.translation.is_some() %} id="meta-{{ m.id }}"{% endif %}>{% if m.note %}<span class="note-mot"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#lock"/></svg>{{ tr.msg("note-label") }}</span> {% endif %}<bdi>{{ m.author }}</bdi> <time dir="ltr"{% if let Some(d) = m.datetime %} datetime="{{ d }}"{% endif %} title="{{ m.at }} UTC">{{ m.shown }} UTC</time>
 {%- if m.inbound %} <span class="message-channel" title="{{ tr.msg("channel-email") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#mail"/></svg><span class="visually-hidden">{{ tr.msg("channel-email") }}</span></span>{% endif %}
 {%- if let Some(key) = m.delivery %} <span id="delivery-{{ m.id }}" class="{% if m.delivery_failed %}badge badge-danger{% else %}badge-delivery{% endif %}"{% if m.refresh %} hx-get="/c/{{ number }}" hx-select="#delivery-{{ m.id }}" hx-swap="outerHTML ignoreTitle:true" hx-headers='{"X-Waqf-Background":"1"}' hx-trigger="load delay:{{ refresh_secs }}s"{% endif %}>{{ tr.msg(key) }}</span>{% endif %}</p>
 {%- if !m.warnings.is_empty() %}
@@ -46,6 +46,29 @@
 </details>
 {%- endif %}
 </div>
+{%- if let Some(t) = m.translation %}
+{#- Traduction par l'IA (P6-T3) : demandée d'un clic, « non relue », sous l'original qui reste entier. #}
+<div class="traduction" id="tr-{{ m.id }}">
+{%- if !t.blocks.is_empty() %}
+<details id="tr-texte-{{ m.id }}" class="ia-texte" data-morph-keep="open" open>
+<summary>{{ tr.msg(t.said) }}</summary>
+{%- if t.numbers_differ %}
+<p class="ia-prudence">{{ tr.msg("ai-text-numbers") }}</p>
+{%- endif %}
+{%- if t.cut %}
+<p class="ia-prudence">{{ tr.msg("ai-text-cut") }}</p>
+{%- endif %}
+<div class="rich ia-lu" lang="{{ t.lang }}" tabindex="0" role="group" aria-label="{{ tr.msg(t.said) }}">
+{%- call rich::blocks(&t.blocks, false) %}{% endcall %}
+</div>
+</details>
+{%- endif %}
+<p id="tr-etat-{{ m.id }}" class="ia-etat{% if !t.blocks.is_empty() %} visually-hidden{% endif %}" role="status">{% if !t.said.is_empty() %}{{ tr.msg(t.said) }}{% endif %}</p>
+{%- if t.ask %}
+<form hx-post="/c/{{ number }}/m/{{ m.id }}/translate" hx-sync="this:drop" hx-target="#tr-etat-{{ m.id }}"><button class="btn-3" aria-describedby="meta-{{ m.id }}" title="{{ tr.msg("ai-text-help") }}">{{ tr.msg("ai-text-ask") }}</button></form>
+{%- endif %}
+</div>
+{%- endif %}
 {%- if !m.files.is_empty() %}
 <ul class="pj" aria-label="{{ tr.msg("attachments-label") }}">
 {%- for f in m.files %}
