@@ -151,6 +151,7 @@ impl Bench {
 
     /// Un message du contact, et le brouillon demandé pour lui.
     async fn asked(&self, text: &str) -> R {
+        sqlx::query("UPDATE conversations SET language = 'fr'").execute(&self.pool).await?;
         sqlx::query(
             "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, body_new_text, language, created_at)
              SELECT id, 'inbound', contact_id, $2, $2, 'fr', 'epoch'::timestamptz + $3 * interval '1 microsecond'

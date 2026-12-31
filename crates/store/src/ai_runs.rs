@@ -30,8 +30,9 @@ pub enum Asked {
     Closed,
 }
 
-/// Demande un brouillon pour le dernier message reçu, dans la langue de la demande, sinon celle du message, sinon celle des
-/// réponses de l'équipe. `NotFound` : demande inconnue ; `Erased` : contact effacé.
+/// Demande un brouillon pour le dernier message reçu, dans la langue de la demande, sinon celle que l'équipe a réglée pour une
+/// langue inconnue : la même règle qu'une réponse type et qu'un envoi (F-MACRO-3, AC-MAIL-OUT-4). La langue du seul message n'y
+/// entre pas : `domain::language` ne la donne pas à la demande quand l'auteur n'est pas sûr. `NotFound` : demande inconnue ; `Erased` : contact effacé.
 pub async fn ask(
     pool: &PgPool,
     cap: &CanReply,
@@ -49,7 +50,7 @@ pub async fn ask(
         return Ok(Asked::Closed);
     }
     let read: Option<(String, String)> = sqlx::query_as(
-        "SELECT m.id::text, coalesce(c.language, m.language, t.responses_source_lang)
+        "SELECT m.id::text, coalesce(c.language, t.responses_unknown_lang)
          FROM conversations c JOIN messages m ON m.conversation_id = c.id AND m.kind = 'inbound' CROSS JOIN team_settings t
          WHERE c.id = $1::uuid
            AND NOT EXISTS (SELECT 1 FROM email_meta e WHERE e.message_id_pk = m.id AND e.category = 'ack_bounce')
