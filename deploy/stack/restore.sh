@@ -3,7 +3,7 @@
 #   restore.sh                          montre les sauvegardes de ce serveur, demande laquelle
 #   restore.sh <nom>.dump               celle-là, dans le dossier des sauvegardes
 #   restore.sh --from <dossier>         machine neuve : copie ouverte par offsite-open.sh (backups/ et blobs/), et dans secrets/, si on
-#                                       les a gardés, reply_key, ip_hash_key, mailbox-support, mailbox-send de l'ancien serveur
+#                                       les a gardés, reply_key, ip_hash_key, mailbox-support, mailbox-send et le dossier mailboxes/ de l'ancien serveur
 # La sauvegarde est d'abord chargée et vérifiée À CÔTÉ de la base en service, qui continue de tourner. Ensuite seulement l'application
 # s'arrête, la base en service est sauvegardée puis remplacée d'un seul geste. Si l'application ne redémarre pas, tout est remis.
 # Aucune réponse ne part d'une base restaurée : sa file contient des réponses peut-être déjà parties. Elles sont retenues, et l'envoi
@@ -21,7 +21,7 @@ readonly BACKUPS=$ROOT/backups
 readonly LOADED=waqf_restauration # base où la sauvegarde est chargée
 readonly BEFORE=waqf_avant        # base en service, gardée jusqu'à ce que la restaurée ait démarré
 readonly NAME='(waqf|avant-migration|avant-restauration)-([0-9]{4})([0-9]{2})([0-9]{2})T([0-9]{2})([0-9]{2})[0-9]{2}Z\.dump'
-readonly CARRIED=(reply_key ip_hash_key mailbox-support mailbox-send)
+CARRIED=(reply_key ip_hash_key mailbox-support mailbox-send) # et chaque mailboxes/mailbox-…, plus bas
 readonly LISTED=20
 readonly MARGIN_KIB=$((2 * 1024 * 1024))
 readonly SPREAD=8 # une sauvegarde est compressée : place comptée pour la base qu'elle rend
@@ -139,6 +139,10 @@ drop() { sql postgres <<<"DROP DATABASE IF EXISTS $1 WITH (FORCE)"; }
 # Restes d'un passage interrompu : la base remplacée avait été sauvegardée avant l'échange.
 drop "$LOADED" && drop "$BEFORE" || die "base d'un passage précédent impossible à supprimer ; rien n'a été changé"
 trap 'drop "$LOADED" >/dev/null 2>&1 || true' EXIT
+# Mots de passe des boîtes (mailbox-secret.sh), même forme de nom : ceux de la copie, et ceux d'ici qu'un passage interrompu a mis de côté.
+mapfile -t -O "${#CARRIED[@]}" CARRIED < <(find ${from:+"$from/secrets/mailboxes"} "$WAQF_SECRETS/mailboxes" -maxdepth 1 -type f -printf 'mailboxes/%f\n' 2>/dev/null |
+	sed 's/\.avant$//' | grep -E '^mailboxes/mailbox-[a-z0-9_-][a-z0-9_.-]{0,55}$' | sort -u)
+readonly CARRIED
 for name in "${CARRIED[@]}"; do
 	# Secret d'ici mis de côté par un passage interrompu : il revient avant tout, sinon il serait perdu.
 	[[ ! -e $WAQF_SECRETS/$name.avant ]] || mv -f "$WAQF_SECRETS/$name.avant" "$WAQF_SECRETS/$name" || die "secret $name impossible à remettre ; rien n'a été changé"
@@ -223,6 +227,7 @@ if [[ -n $from ]]; then
 		as_app bash -c 'set -e; cd "$1"; touch erasures.list; new=$(grep -vxFf erasures.list) || [[ $? -eq 1 ]]; [[ -z $new ]] || printf "%s\n" "$new" >>erasures.list' bash "$WAQF_BLOBS" <"$from/blobs/erasures.list" ||
 			undo "liste des personnes effacées en échec"
 	fi
+	install -d -m 0750 -o root -g waqf-secrets "$WAQF_SECRETS/mailboxes" || undo "dossier des mots de passe des boîtes impossible à créer"
 	for name in "${CARRIED[@]}"; do
 		[[ -s $from/secrets/$name ]] || continue
 		if [[ -e $WAQF_SECRETS/$name ]]; then

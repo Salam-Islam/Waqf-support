@@ -112,7 +112,7 @@ impl Server {
                     .to_owned(),
             ),
             // Propriétaire et groupe demandent root.
-            ("install", "exec /usr/bin/install -m \"$2\" \"${@: -2}\"".to_owned()),
+            ("install", "[ \"$1\" != -d ] || exec mkdir -p \"${@: -1}\"; exec /usr/bin/install -m \"$2\" \"${@: -2}\"".to_owned()),
             ("df", "echo Avail; echo \"${FAKE_FREE:-9999999}\"".to_owned()),
         ] {
             script(&this.0.join("bin").join(tool), &body)?;
@@ -338,8 +338,17 @@ fn ac_p2_t54_restore_from_another_server() -> TestResult {
     let args = ["--from", from.to_str().ok_or("chemin")?];
     fs::write(server.root().join("secrets/reply_key"), "neuve")?;
     fs::write(server.root().join("blobs/erasures.list"), "contact 2 s\ncontact 3 s\n")?;
+    // Mots de passe des boîtes : un déjà posé ici, un absent, et un fichier au nom interdit.
+    fs::create_dir(from.join("secrets/mailboxes"))?;
+    for name in ["mailbox-support", "mailbox-dons", "autre"] {
+        fs::write(from.join("secrets/mailboxes").join(name), "ancien")?;
+    }
+    fs::create_dir(server.root().join("secrets/mailboxes"))?;
+    fs::write(server.root().join("secrets/mailboxes/mailbox-support"), "neuf")?;
     let yes = format!("{DOMAIN}\n");
     let failed = server.run(&args, &yes, &[("FAKE_BROKEN", "ailleurs")])?;
+    assert_eq!(server.read("secrets/mailboxes/mailbox-support")?, "neuf");
+    assert!(!server.root().join("secrets/mailboxes/mailbox-dons").exists());
     assert_eq!(failed.code, Some(1), "{}", failed.text);
     assert_eq!(server.read("secrets/reply_key")?, "neuve");
 
@@ -358,6 +367,10 @@ fn ac_p2_t54_restore_from_another_server() -> TestResult {
     assert_eq!(server.read("blobs/sha256/ab/cd/abcd")?, "email");
     assert_eq!(server.read("blobs/erasures.list")?, "contact 2 s\ncontact 3 s\ncontact 1 s\n");
     assert_eq!(server.read("secrets/reply_key")?, "ancienne");
+    for name in ["mailbox-support", "mailbox-dons"] {
+        assert_eq!(server.read(&format!("secrets/mailboxes/{name}"))?, "ancien", "{name}");
+    }
+    assert_eq!(fs::read_dir(server.root().join("secrets/mailboxes"))?.count(), 2);
     assert!(!server.root().join("secrets/reply_key.avant").exists());
     std::os::unix::fs::symlink("/etc/passwd", from.join("blobs/sha256/lien"))?;
     let said = server.run(&args, &yes, &[])?;
