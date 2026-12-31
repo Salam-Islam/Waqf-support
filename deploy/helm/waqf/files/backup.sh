@@ -58,6 +58,11 @@ written() {
 save() {
 	local prefix=$1 keep=$2 final days cutoff old taken held
 	final=$DIR/$prefix-$(date -u +%Y%m%dT%H%M%SZ)
+	# Une sauvegarde n'en écrase jamais une autre : le nom est à la seconde près.
+	if [[ -e $final.dump ]]; then
+		sleep 1
+		final=$DIR/$prefix-$(date -u +%Y%m%dT%H%M%SZ)
+	fi
 	# Restes d'une sauvegarde coupée : réécrits à chaque passage.
 	pg_dump -d waqf --format=custom >"$DIR/.part.dump" || die "export en échec"
 	[[ -s $DIR/.part.dump ]] || die "export vide"
