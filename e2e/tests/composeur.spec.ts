@@ -9,6 +9,7 @@ import { type Browser, type Page, expect, test } from "@playwright/test";
 const people = {
   agent: { id: "0190a8f0-0000-7000-8000-0000000000b1", token: randomBytes(32) },
   viewer: { id: "0190a8f0-0000-7000-8000-0000000000b2", token: randomBytes(32) },
+  mate: { id: "0190a8f0-0000-7000-8000-0000000000b4", token: randomBytes(32) },
 };
 const url = "https://localhost:8080";
 const hash = (token: Buffer) => createHash("sha256").update(token).digest("hex");
@@ -22,7 +23,7 @@ const open = (id: string, token: Buffer) =>
 
 test.beforeAll(() => {
   for (const [role, { id, token }] of Object.entries(people)) {
-    sql(`INSERT INTO agents (id, email, display_name, role) VALUES ('${id}', 'composeur-${role}@example.org', 'Composeur', '${role}') ON CONFLICT DO NOTHING;`);
+    sql(`INSERT INTO agents (id, email, display_name, role) VALUES ('${id}', 'composeur-${role}@example.org', '${role === "mate" ? "Zohra" : "Composeur"}', '${role === "mate" ? "agent" : role}') ON CONFLICT DO NOTHING;`);
     open(id, token);
   }
 });
@@ -340,5 +341,114 @@ test("ac_p0_t8b_signed_out_for_good_e2e", async ({ browser }) => {
   await tab.goto(at);
   await expect(tab).toHaveURL(/\/login/);
   expect(await tab.evaluate(() => JSON.stringify(sessionStorage))).not.toContain("Texte privé");
+  await context.close();
+});
+
+test("ac_p1_t10_mention_reaches_the_colleague_e2e", async ({ browser }) => {
+  // Parcours 4 de TESTING §5 : une note nomme une collègue au clavier ; elle trouve la demande dans « Mentions », la lit, et
+  // rien de la note n'entre dans ce qui part par email, pas même dans l'annonce qui la prévient.
+  const { context, tab, problems } = await enter(browser);
+  const { path: at, written, emails } = request();
+  const { note, toNote, add } = parts(tab);
+  await tab.goto(at);
+  await toNote.click();
+  await note.pressSequentially("Peux-tu regarder, @Zoh");
+  await expect(tab.getByRole("option", { name: "@Zohra" })).toBeVisible();
+  await tab.keyboard.press("Enter");
+  await expect(note).toHaveValue("Peux-tu regarder, @Zohra ");
+  await tab.keyboard.type("secret-interne");
+  await add.press("Enter");
+  await expect.poll(written).toBe("internal_note:Peux-tu regarder, @Zohra secret-interne");
+  expect(emails()).toBe("0");
+  expect(sql("SELECT count(*) FROM outbox WHERE payload::text LIKE '%secret-interne%'")).toBe("0");
+  const mate = await enter(browser, "fr", "mate");
+  await mate.tab.goto("/inbox?view=mentions");
+  await mate.tab.locator(`a[href^="${at}?"]`).first().click();
+  await expect(mate.tab.locator("#main article").getByText("secret-interne")).toBeVisible();
+  // Celle ou celui qui a écrit la note n'est pas nommé : sa propre vue reste sans cette demande.
+  await tab.goto("/inbox?view=mentions");
+  await expect(tab.locator("h1")).toBeVisible();
+  await expect(tab.locator(`a[href^="${at}?"]`)).toHaveCount(0);
+  expect([...problems, ...mate.problems]).toEqual([]);
+  await mate.context.close();
+  await context.close();
+});
+
+test("ac_p1_t7_leaving_during_an_upload_warns_e2e", async ({ browser }) => {
+  // Un fichier en route : recharger demande d'abord. Rester laisse l'envoi finir ; ensuite, plus rien n'est demandé.
+  const { context, tab } = await enter(browser);
+  const { path: at } = request();
+  let release = () => {};
+  const held = new Promise<void>((done) => { release = done; });
+  await tab.route(`**${at}/files/new`, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await tab.goto(at);
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  const started = tab.waitForRequest(`**${at}/files/new`);
+  await parts(tab).reply.fill("Avec une photo");
+  await tab.locator('input[type="file"]').setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: png });
+  await started;
+  const asked = tab.waitForEvent("dialog");
+  const reload = tab.reload({ timeout: 2000 }).catch(() => null);
+  const dialog = await asked;
+  expect(dialog.type()).toBe("beforeunload");
+  await dialog.dismiss();
+  await reload;
+  release();
+  const joined = tab.locator("#reply-files").getByText("photo.png");
+  await expect(joined).toBeVisible();
+  const dialogs: string[] = [];
+  tab.on("dialog", (one) => {
+    dialogs.push(one.type());
+    void one.accept();
+  });
+  await tab.reload();
+  await expect(joined).toBeVisible();
+  expect(dialogs).toEqual([]);
+  await context.close();
+});
+
+test("ac_p1_t20_next_account_in_the_same_tab_finds_no_text_e2e", async ({ browser }) => {
+  // Session finie sans déconnexion, puis un autre compte dans le même onglet : aucun autre onglet n'est là pour le dire, les textes
+  // du premier quittent quand même le navigateur.
+  const { context, tab, sign } = await enter(browser);
+  const { path: at } = request();
+  await tab.route("**/draft", (route) => route.abort());
+  await tab.goto(at);
+  await parts(tab).reply.fill("Texte privé");
+  await tab.reload();
+  await expect(parts(tab).reply).toHaveValue("Texte privé");
+  const stored = () => tab.evaluate(() => JSON.stringify(sessionStorage));
+  expect(await stored()).toContain("Texte privé");
+  await sign(people.mate.token);
+  await tab.goto("/inbox");
+  await expect(tab.locator("h1")).toBeVisible();
+  await expect.poll(stored).not.toContain("Texte privé");
+  await tab.goto(at);
+  await expect(parts(tab).reply).toHaveValue("");
+  await context.close();
+});
+
+test("ac_p1_t12_text_chosen_after_a_conflict_is_saved_e2e", async ({ browser }) => {
+  // Deux onglets : le vieux est refusé. L'agent regarde l'autre texte, revient au sien : c'est son choix, il s'enregistre.
+  const { context, tab } = await enter(browser);
+  const { path: at, draft } = request();
+  const other = await context.newPage();
+  await tab.goto(at);
+  await other.goto(at);
+  await parts(other).reply.fill("Écrit dans l'autre onglet");
+  await expect.poll(draft, { timeout: 15_000 }).toBe("Écrit dans l'autre onglet");
+  await other.close();
+  const refused = tab.waitForResponse((r) => r.url().endsWith("/draft") && r.status() === 409, { timeout: 15_000 });
+  await parts(tab).reply.fill("Écrit ici");
+  await refused;
+  const swap = tab.getByRole("button", { name: "Afficher l'autre texte" });
+  await swap.click();
+  await expect(parts(tab).reply).toHaveValue("Écrit dans l'autre onglet");
+  await swap.click();
+  await expect(parts(tab).reply).toHaveValue("Écrit ici");
+  await expect.poll(draft, { timeout: 15_000 }).toBe("Écrit ici");
   await context.close();
 });
