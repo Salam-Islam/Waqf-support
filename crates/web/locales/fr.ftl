@@ -128,6 +128,7 @@ status-resolved = Résolue
 status-closed = Fermée
 status-spam = Spam
 mark-from-junk = Courrier indésirable
+mark-send-failed = Échec d'envoi
 mark-mention-unseen = Mention non lue
 mark-sla-late = En retard
 mark-sla-soon = Bientôt en retard
@@ -3761,6 +3762,7 @@ ai-topics-hint = Le nom du sujet, deux-points, puis les mots qui le font reconna
 ai-topics-too-many = Trop de sujets : { $v } au plus.
 ai-topics-too-long = Ligne { $v } : trop longue, ou plus de 20 mots.
 ai-topics-too-short = Ligne { $v } : il manque un mot, ou il a moins de trois lettres.
+ai-topics-no-name = Ligne { $v } : il manque le nom du sujet avant les deux-points.
 ai-topics-too-common = Ligne { $v } : ce mot est dans presque toutes les demandes. Choisissez-en un plus précis.
 ai-topics-sign = Ligne { $v } : elle contient un signe invisible. Retapez-la.
 

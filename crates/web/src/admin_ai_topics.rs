@@ -34,6 +34,7 @@ impl Notice {
             Self::Wrong(TopicsError::TooMany) => tr.with("ai-topics-too-many", limits::AI_TOPICS_MAX),
             Self::Wrong(TopicsError::TooLong(line)) => tr.with("ai-topics-too-long", line),
             Self::Wrong(TopicsError::TooShort(line)) => tr.with("ai-topics-too-short", line),
+            Self::Wrong(TopicsError::NoName(line)) => tr.with("ai-topics-no-name", line),
             Self::Wrong(TopicsError::TooCommon(line)) => tr.with("ai-topics-too-common", line),
             Self::Wrong(TopicsError::Sign(line)) => tr.with("ai-topics-sign", line),
         }

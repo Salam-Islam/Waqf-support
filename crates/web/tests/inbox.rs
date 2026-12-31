@@ -516,3 +516,51 @@ async fn ac_p4_t4_current_incidents_above_the_requests() -> R<()> {
     assert!(incidents(&html).is_none() && html.contains("Horaires"));
     Ok(())
 }
+
+async fn message(pool: &PgPool, number: i64, kind: &str, delivery: &str, body: &str, age: i32) -> R<()> {
+    sqlx::query(
+        "INSERT INTO messages (conversation_id, kind, author_contact_id, author_agent_id, body_text, delivery, created_at)
+         SELECT c.id, $2::message_kind, CASE WHEN $2 = 'inbound' THEN c.contact_id END,
+                CASE WHEN $2 <> 'inbound' THEN (SELECT id FROM agents LIMIT 1) END,
+                $3, $4::message_delivery, now() - make_interval(mins => $5)
+         FROM conversations c WHERE c.number = $1",
+    )
+    .bind(number)
+    .bind(kind)
+    .bind(body)
+    .bind(delivery)
+    .bind(age)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p1_t22_failed_reply_marked_in_the_list() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    let refused = conversation(&pool, "refusee", "open", None).await?;
+    message(&pool, refused, "inbound", "none", "Bonjour", 10).await?;
+    message(&pool, refused, "public_reply", "failed", "Salam", 5).await?;
+    let mark = "Échec d&#39;envoi";
+    let (_, body) = get(&app, "/inbox?view=open", &cookie).await?;
+    assert!(body.contains(mark) || body.contains("Échec d'envoi"), "{body}");
+    // Une réponse partie ou un email venu après lève la marque.
+    message(&pool, refused, "inbound", "none", "Toujours là", 1).await?;
+    let (_, body) = get(&app, "/inbox?view=open", &cookie).await?;
+    assert!(!body.contains(mark) && !body.contains("Échec d'envoi"), "{body}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p1_t22_preview_shows_no_bold_marks() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool, "gras", "open", None).await?;
+    message(&pool, n, "inbound", "none", "Un **mot** et **deux mots** puis ** seul", 1).await?;
+    let (_, body) = get(&app, "/inbox?view=open", &cookie).await?;
+    assert!(body.contains("Un mot et deux mots puis ** seul"), "{body}");
+    Ok(())
+}

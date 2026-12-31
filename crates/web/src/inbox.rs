@@ -72,9 +72,22 @@ pub(crate) fn when(updated_us: i64, now: i64) -> (Option<u32>, Option<&'static s
     }
 }
 
+/// Les `**` qui vont par paire (le gras d'une réponse) sont retirés ; un dernier `**` seul reste.
+fn without_bold_marks(line: &str) -> String {
+    let mut parts: Vec<&str> = line.split("**").collect();
+    let lone = if parts.len().is_multiple_of(2) { parts.pop() } else { None };
+    let mut out = parts.concat();
+    if let Some(rest) = lone {
+        out.push_str("**");
+        out.push_str(rest);
+    }
+    out
+}
+
 /// Aperçu affiché : nom des images au lieu de leur marque, sans contrôle bidirectionnel, blancs réduits à une espace ; `None` s'il ne reste rien.
 pub(crate) fn preview_text(text: &str) -> Option<String> {
     let line = neutralize_bidi(&domain::quote::name_images(text)).split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = without_bold_marks(&line);
     (!line.is_empty()).then_some(line)
 }
 
@@ -93,6 +106,7 @@ impl Row {
             (row.suspicious || row.sender_mismatch).then_some(("warn", "mark-unverified-sender")),
             row.from_junk.then_some(("warn", "mark-from-junk")),
             row.mention_unseen.then_some(("mention", "mark-mention-unseen")),
+            row.send_failed.then_some(("late", "mark-send-failed")),
             match row.sla {
                 SlaMark::Late => Some(("late", "mark-sla-late")),
                 SlaMark::Soon => Some(("soon", "mark-sla-soon")),

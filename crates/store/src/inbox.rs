@@ -37,6 +37,8 @@ pub struct InboxRow {
     pub preview: Option<String>,
     /// Conversation ouverte dont le dernier message vient du contact (il n'y a pas d'état lu/non lu par agent).
     pub awaiting_reply: bool,
+    /// La dernière réponse n'est pas partie, et personne n'a écrit depuis.
+    pub send_failed: bool,
     /// L'agent qui lit la liste a un brouillon non vide sur cette demande : une réponse est prête, pas encore envoyée.
     pub reply_ready: bool,
     /// Une note de cette demande nomme l'agent qui lit la liste, et il ne l'a pas encore ouverte depuis (P1-T10c).
@@ -202,6 +204,12 @@ pub async fn list(
                 coalesce(cardinality(e.suspicion) > 0, false) AS suspicious, c.priority::text AS priority,
                 left(CASE WHEN p.new_text ~ '[^[:space:]]' THEN p.new_text ELSE p.body END, $5) AS preview,
                 coalesce(c.status = 'open' AND p.kind = 'inbound', false) AS awaiting_reply,
+                coalesce((SELECT m.delivery = 'failed' AND NOT EXISTS (SELECT 1 FROM outbox o
+                                  WHERE o.kind = 'send_email' AND o.message_id = m.id AND o.send_error = 'unknown_result')
+                          FROM messages m
+                          WHERE m.conversation_id = c.id
+                            AND (m.kind = 'inbound' OR (m.kind = 'public_reply' AND m.delivery IN ('queued', 'sent', 'failed', 'held')))
+                          ORDER BY m.created_at DESC, m.id DESC LIMIT 1), false) AS send_failed,
                 EXISTS (SELECT 1 FROM drafts d WHERE d.conversation_id = c.id AND d.agent_id = $2::uuid
                         AND d.body IS NOT NULL) AS reply_ready,
                 EXISTS (SELECT 1 FROM note_mentions nm WHERE nm.conversation_id = c.id AND nm.agent_id = $2::uuid

@@ -523,13 +523,13 @@ bdi { overflow-wrap: anywhere; }
 /* Pièces jointes sous le message (P1-T7c1) : nom, taille, et l'aperçu de la copie reconstruite ou la raison écrite. */
 .pj { display: flex; flex-wrap: wrap; gap: var(--u2) var(--u4); margin: var(--u2) 0 0; padding: 0; list-style: none; color: var(--encre-2); font-family: var(--outil); font-size: var(--t-13); }
 .pj li { display: flex; flex-wrap: wrap; align-items: last baseline; gap: var(--u1) var(--u2); min-inline-size: 0; }
-.pj a { display: inline-flex; flex-direction: column; gap: var(--u1); color: var(--action); }
+.pj a { display: inline-flex; flex-direction: column; align-items: flex-start; gap: var(--u1); color: var(--action); }
 /* « Télécharger l'original » (P1-T7c2) : un geste à part, à côté de la taille. */
 .pj .pj-original { display: inline; font-size: var(--t-12); }
 .message:not(.message-inbound) .pj { justify-content: flex-end; }
 .message:not(.message-inbound) .pj li:has(img) { align-items: flex-end; }
 .pj img { display: block; max-inline-size: min(260px, 100%); max-block-size: 200px; border: 1px solid var(--trait-doux); border-radius: var(--angle); background: var(--lettre); }
-.pj li:has(img) { flex-direction: column; align-items: flex-start; }
+.pj li:has(img) { flex-basis: 100%; flex-direction: column; align-items: flex-start; }
 .pj bdi { overflow-wrap: anywhere; }
 :is(.pj-taille, .pj-etat) { color: var(--encre-3); font-size: var(--t-12); }
 .note-form textarea { max-block-size: 25vh; margin: 0; }
@@ -586,6 +586,8 @@ bdi { overflow-wrap: anywhere; }
 details.history { padding: var(--u1) var(--u3); border: 0; background: var(--lettre); color: var(--encre-2); font-size: var(--t-13); }
 .badge-delivery { color: var(--ok); font-weight: 500; }
 .echec { margin: 0; color: var(--danger-text); font-size: var(--t-13); }
+/* La raison d'un refus se lit du côté de la réponse, pas à l'autre bout de la ligne. */
+.message:not(.message-inbound) .echec { text-align: end; margin-inline-start: auto; max-inline-size: 35rem; }
 /* Annulée : jamais partie, elle ne ressemble pas à une réponse envoyée. */
 .message-unsent .badge-delivery { color: var(--encre-2); }
 .message-unsent .bubble { background: none; border: 1px dashed var(--trait); color: var(--encre-2); }
@@ -1630,3 +1632,6 @@ main > .droits-revue { max-inline-size: var(--texte); }
 }
 /* Page très agrandie ou fenêtre très basse : rien ne reste collé, sinon il ne reste presque plus de place pour le tableau. */
 @media (max-height: 20rem) { .droits thead th, .droits-barre { position: static; } }
+
+/* Le message d'un bulletin reste sous son titre, quelle que soit sa langue. */
+.bulletin-message { text-align: match-parent; }

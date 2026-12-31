@@ -128,6 +128,7 @@ status-resolved = محلولة
 status-closed = مغلقة
 status-spam = رسالة مزعجة
 mark-from-junk = بريد غير مرغوب فيه
+mark-send-failed = تعذّر الإرسال
 mark-mention-unseen = إشارة غير مقروءة
 mark-sla-late = متأخرة
 mark-sla-soon = تتأخر قريبًا
@@ -3863,6 +3864,7 @@ ai-topics-hint = اسم الموضوع، ثم نقطتان، ثم الكلمات
 ai-topics-too-many = عدد المواضيع كبير: { $v } على الأكثر.
 ai-topics-too-long = السطر { $v }: طويل جدًا، أو يضم أكثر من 20 كلمة.
 ai-topics-too-short = السطر { $v }: تنقص كلمة، أو فيها أقل من ثلاثة أحرف.
+ai-topics-no-name = السطر { $v }: ينقص اسم الموضوع قبل النقطتين.
 ai-topics-too-common = السطر { $v }: هذه الكلمة موجودة في معظم الطلبات. اختاروا كلمة أدق.
 ai-topics-sign = السطر { $v }: يحتوي على علامة غير مرئية. أعيدوا كتابته.
 

@@ -83,3 +83,14 @@ test("ac_p1_t22_phone_latin_pieces_keep_their_order_e2e", async ({ context, page
   await expect(page.locator("#aide-secret")).toContainText("mailbox-support");
   await expect(page.locator("#aide-secret")).not.toContainText(/mailbox-»|[\u2066-\u2069]/);
 });
+
+// P1-T22y : la raison d'un refus se lit à côté de la réponse refusée, pas à l'autre bout de la ligne.
+test("ac_p1_t22_refusal_reads_beside_the_reply_e2e", async ({ context, page }) => {
+  const number = sql(`SELECT c.number FROM conversations c WHERE c.subject = 'Essai du telephone' ORDER BY c.number DESC LIMIT 1`);
+  sql(`INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery) SELECT id, 'public_reply', '${id}', 'Salam', 'failed' FROM conversations WHERE number = ${number}`);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(context, page, "fr", `/c/WS-${number}`);
+  const why = (await page.locator(".message-outbound .echec").boundingBox())!;
+  const bubble = (await page.locator(".message-outbound .bubble").boundingBox())!;
+  expect(Math.abs(why.x + why.width - (bubble.x + bubble.width))).toBeLessThanOrEqual(16);
+});

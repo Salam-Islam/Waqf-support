@@ -19,7 +19,7 @@
 <ul class="cles" role="list">
 {%- for r in rows %}
 <li class="entree"><span class="article-nom"><span id="name-{{ r.id }}" lang="{{ r.name.lang }}" dir="{{ r.name.dir }}"><bdi>{{ r.name.title }}</bdi></span> <span class="mark mark-status">{{ tr.msg(r.state) }}</span> <span class="hint">{{ tr.with("kb-bulletin-level", r.severity) }}{% if !r.symptoms.is_empty() %} · <bdi>{{ r.symptoms }}</bdi>{% endif %}</span></span>
-<p lang="{{ r.name.lang }}" dir="{{ r.name.dir }}">{{ r.name.message }}</p>
+<p class="bulletin-message" lang="{{ r.name.lang }}" dir="{{ r.name.dir }}">{{ r.name.message }}</p>
 {%- if !r.name.workaround.is_empty() %}
 <p class="hint">{{ tr.msg("kb-bulletin-workaround") }} : <bdi lang="{{ r.name.lang }}">{{ r.name.workaround }}</bdi></p>
 {%- endif %}
@@ -58,7 +58,7 @@
 {%- if r.live %}
 <form method="post" action="/kb/bulletins/{{ r.id }}/resolve" hx-post="/kb/bulletins/{{ r.id }}/resolve" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="expected" value="{{ r.revision }}">
-<button class="btn-3" aria-describedby="name-{{ r.id }}">{{ tr.msg("kb-bulletin-close") }}</button>
+<button class="btn-2" aria-describedby="name-{{ r.id }}">{{ tr.msg("kb-bulletin-close") }}</button>
 </form>
 {%- endif %}
 </div>
