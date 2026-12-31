@@ -139,7 +139,7 @@ async fn ac_p1_t11_admin_tags_page_lists_catalogue() -> R<()> {
         "<bdi>urgent</bdi>",
         "<bdi>عاجل</bdi>",
         r##"fill="#2e7d32""##,
-        r#"<th scope="col">"#,
+        r#"<th role="columnheader" scope="col">"#,
         r#"type="color""#,
         r#"lang="ar""#,
         r#"dir="rtl""#,
