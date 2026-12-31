@@ -2,7 +2,8 @@
 //! personne et l'ordre choisi ne sont jamais écrits.
 
 use domain::ai_run::Usage;
-use domain::{Timestamp, limits};
+use domain::authz::CanReply;
+use domain::{ConversationId, Locale, Timestamp, limits};
 use sqlx::{PgConnection, PgPool};
 
 use crate::conversation::RepoError;
@@ -37,6 +38,22 @@ pub async fn settle(conn: &mut PgConnection, reading: &Reading, used: Usage) -> 
         .execute(conn)
         .await?;
     Ok(())
+}
+
+/// Langue d'une réponse dictée : celle de la demande, sinon celle de l'organisation ; `None` : demande absente, close ou indésirable.
+pub async fn language(
+    conn: &mut PgConnection,
+    _cap: &CanReply,
+    conversation: ConversationId,
+) -> Result<Option<Locale>, RepoError> {
+    let lang: Option<String> = sqlx::query_scalar(
+        "SELECT coalesce(c.language, t.responses_unknown_lang) FROM conversations c CROSS JOIN team_settings t
+         WHERE c.id = $1::uuid AND c.status NOT IN ('closed', 'spam')",
+    )
+    .bind(conversation.to_string())
+    .fetch_optional(conn)
+    .await?;
+    lang.map(|lang| Locale::parse(&lang)).transpose().map_err(|_| RepoError::Corrupt)
 }
 
 /// Oublie les lectures d'il y a plus de `AI_ORDERS_KEEP`, rend leur nombre.

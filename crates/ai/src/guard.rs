@@ -332,6 +332,13 @@ const NUMBER_WORDS: &str = "zero un une deux trois quatre cinq six sept huit neu
      sixteen seventeen eighteen nineteen twenty thirty forty fifty half quarter \
      واحده اثنان اثنتين ثلاث ثلاثه اربع اربعه خمس خمسه ست سته سبع سبعه ثمان ثماني ثمانيه تسع تسعه عشر عشره احدي \
      الواحده الثانيه الثالثه الرابعه الخامسه السادسه السابعه الثامنه التاسعه العاشره الحاديه";
+/// Un nombre écrit en lettres, hors des mots qui disent souvent autre chose (« un », « neuf », « half »).
+pub(crate) fn counts_in_words(text: &str) -> bool {
+    words(text)
+        .split_whitespace()
+        .any(|word| listed(NUMBER_WORDS, word) && !listed("un une one neuf half quarter", word))
+}
+
 const HOURS: &str = "h hs hr hrs heure heures uhr ساعه ساعات";
 /// Moitiés de journée, y compris en arabe (`ص` matin, `م` soir).
 const HALF_DAYS: &str = "am pm oclock صباحا مساء ظهرا فجرا ليلا عصرا ص م";

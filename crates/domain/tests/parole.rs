@@ -374,3 +374,32 @@ fn ac_p1_t25_order_puts_the_request_aside() {
     }
     assert_eq!(interpret("demandes en pause"), Ok(go(InboxView::Snoozed)));
 }
+
+/// P1-T25c : les mots dictés pour le contact, tels que tapés ; rien n'est envoyé, même s'ils parlent d'envoyer.
+#[test]
+fn ac_p1_t25_order_tells_the_contact_in_the_words_as_typed() {
+    let tell = |words: &str| Ok(Order::Tell(words.to_owned()));
+    for (text, words) in [
+        ("dis-lui que c'est réparé", "c'est réparé"),
+        ("Dis lui que C'est réparé !", "C'est réparé !"),
+        ("dites-lui qu'il peut réessayer", "il peut réessayer"),
+        ("dites-lui qu’il peut réessayer", "il peut réessayer"),
+        ("réponds-lui de relancer l'application", "de relancer l'application"),
+        ("tell him that it is fixed", "it is fixed"),
+        ("let them know it's not fixed yet", "it's not fixed yet"),
+        ("قل له تم الإصلاح", "تم الإصلاح"),
+        (" dis-lui que j'envoie le colis", "j'envoie le colis"),
+        ("dis-lui que le WS-1010 est réglé", "le WS-1010 est réglé"),
+    ] {
+        assert_eq!(interpret(text), tell(words), "{text}");
+    }
+    let long = format!("dis-lui que{}", " x".repeat(PAROLE_MAX_WORDS + 5));
+    assert!(matches!(interpret(&long), Ok(Order::Tell(_))));
+    for text in ["dis-lui", "dis-lui que", "dis-lui que !", "dis-lui:que c'est réparé"] {
+        assert_eq!(interpret(text), Err(NotUnderstood), "{text}");
+    }
+    assert_eq!(interpret("réponds-lui"), Ok(act(Gesture::Reply)));
+    assert_eq!(interpret("اكتب له"), Ok(act(Gesture::Reply)));
+    // Pas en tête : une autre phrase.
+    assert!(!matches!(interpret("ne dis-lui rien"), Ok(Order::Tell(_))));
+}

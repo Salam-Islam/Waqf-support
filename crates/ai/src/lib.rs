@@ -15,6 +15,7 @@
 //! - [`trial`] : essai d'un service extérieur, avec une phrase inventée ;
 //! - [`scripted`] : faux modèle aux réponses écrites d'avance (tests, simulation) ;
 //! - [`order`] : un ordre tapé par l'équipe, une ligne d'un menu fermé (P1-T25b) ;
+//! - [`tell`] : ce que l'équipe dicte, mis en une réponse à relire (P1-T25c) ;
 //! - [`openai`] : adaptateur réseau au format compatible OpenAI (llama.cpp, vLLM, Mistral, etc.), seule I/O de la crate.
 
 pub mod budget;
@@ -31,5 +32,6 @@ pub mod profile;
 pub mod redact;
 pub mod scripted;
 pub mod summary;
+pub mod tell;
 pub mod trial;
 pub mod verify;

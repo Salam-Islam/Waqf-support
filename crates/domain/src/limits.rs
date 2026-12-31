@@ -1325,6 +1325,9 @@ pub const PAROLE_MAX_WORDS: usize = 24;
 pub const PAROLE_NAME_MAX_WORDS: usize = 3;
 /// « Demander » (P1-T25b) : attente au plus d'une phrase lue par le modèle ; une page l'attend, un brouillon non.
 pub const AI_ORDER_TIMEOUT: Duration = Duration::from_secs(60);
+/// « Dis-lui que… » (P1-T25c) : sortie du modèle, en jetons, et longueur du texte proposé, au plus. Une phrase dictée fait une courte réponse.
+pub const AI_TELL_OUTPUT_TOKENS: u32 = 400;
+pub const AI_TELL_MAX_CHARS: usize = 600;
 /// Dépense de ces lectures : gardée plus d'un jour, le budget est celui du jour.
 pub const AI_ORDERS_KEEP: Duration = Duration::from_hours(48);
 const _: () = assert!(AI_ORDERS_KEEP.as_secs() > 24 * 3_600);

@@ -16,6 +16,8 @@ pub enum Unread {
     Busy,
     /// Le modèle ne répond pas, ou pas comme demandé.
     Failed,
+    /// Ce qu'il fallait écrire, ou ce qu'il a écrit, n'est pas pour lui : heure, avis religieux, sujet réservé, lien, chiffre nouveau (P1-T25c).
+    Refused,
 }
 
 const VIEWS: &[(InboxView, &str)] = &[

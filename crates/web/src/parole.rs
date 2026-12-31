@@ -12,12 +12,14 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::Timestamp;
 use domain::authz::{Principal, can_reply};
 use domain::parole::{NotUnderstood, Order, Page, interpret};
 use domain::parole_menu::{Unread, menu};
+use domain::{ConversationNumber, Locale, Timestamp};
 use serde_json::{Value, json};
-use store::service_settings;
+use store::conversation::RepoError;
+use store::reply::find;
+use store::{ai_orders, service_settings};
 
 use crate::admin_home::has_settings;
 use crate::inbox::tool_links;
@@ -42,9 +44,17 @@ fn opens(principal: &Principal, page: Page) -> bool {
 pub type ReadOrder = Arc<dyn Fn(Vec<&'static str>, String, Timestamp) -> Reading + Send + Sync>;
 type Reading = Pin<Box<dyn Future<Output = Result<Option<usize>, Unread>> + Send>>;
 
+/// La réponse que le modèle écrit, dans cette langue, avec les mots dictés (P1-T25c).
+pub type WriteTold = Arc<dyn Fn(Locale, String, Timestamp) -> Writing + Send + Sync>;
+type Writing = Pin<Box<dyn Future<Output = Result<String, Unread>> + Send>>;
+
 /// La phrase, une fois et une seule.
 fn phrase(form: &[u8]) -> Option<String> {
-    let mut fields = url::form_urlencoded::parse(form).filter(|(key, _)| key == "texte");
+    once(form, "texte")
+}
+
+fn once(form: &[u8], name: &str) -> Option<String> {
+    let mut fields = url::form_urlencoded::parse(form).filter(|(key, _)| key == name);
     match (fields.next(), fields.next()) {
         (Some((_, text)), None) => Some(text.into_owned()),
         _ => None,
@@ -91,6 +101,8 @@ fn told(state: &AppState, principal: &Principal, order: Result<Order, NotUnderst
         }
         Ok(Order::Pass(name)) => json!({ "kind": "pass", "words": name }),
         Ok(Order::PassToTeam) => json!({ "kind": "pass", "words": "" }),
+        // Écrire demande l'IA (`understand`) : ici, elle est éteinte, ou la personne ne répond pas aux demandes.
+        Ok(Order::Tell(_)) => json!({ "kind": "untold" }),
         Ok(Order::Refused) => json!({ "kind": "refused" }),
         Err(NotUnderstood) => json!({ "kind": "unknown" }),
     }
@@ -99,13 +111,21 @@ fn told(state: &AppState, principal: &Principal, order: Result<Order, NotUnderst
 /// Le modèle qui lit cette phrase à la place des tables : l'IA allumée, pour qui répond aux demandes (le budget du jour est celui des
 /// brouillons), et une phrase dont le menu n'est pas vide.
 async fn reader(state: &AppState, principal: &Principal, text: &str) -> Option<ReadOrder> {
-    let reader = state.ai_orders.clone().filter(|_| can_reply(principal).is_ok() && !menu(text).is_empty())?;
+    let reader = state.ai_orders.clone().filter(|_| !menu(text).is_empty())?;
+    lit(state, principal).await.then_some(reader)
+}
+
+/// L'IA est allumée, et cette personne répond aux demandes.
+async fn lit(state: &AppState, principal: &Principal) -> bool {
+    if can_reply(principal).is_err() {
+        return false;
+    }
     let read = async { service_settings::ai_drafts(&mut *state.pool.acquire().await?).await };
     match read.await {
-        Ok((settings, _)) => settings.on().then_some(reader),
+        Ok((settings, _)) => settings.on(),
         Err(error) => {
             tracing::error!(%error, "« Demander » : réglages de l'IA illisibles");
-            None
+            false
         }
     }
 }
@@ -120,6 +140,8 @@ pub(crate) async fn understand(
     let body = if order.is_err() && reader(&state, &principal, &text).await.is_some() {
         // La page dit que l'IA lit, puis le lui demande (`read_by_model`) : le modèle peut prendre une minute.
         json!({ "kind": "ask" })
+    } else if matches!(order, Ok(Order::Tell(_))) && state.ai_told.is_some() && lit(&state, &principal).await {
+        json!({ "kind": "tell" })
     } else {
         told(&state, &principal, order)
     };
@@ -158,9 +180,53 @@ pub(crate) async fn read_by_model(
             body
         }
         Err(Unread::Off) => json!({ "kind": "unknown" }),
-        Err(Unread::Budget) => json!({ "kind": "unread", "why": "budget" }),
-        Err(Unread::Busy) => json!({ "kind": "unread", "why": "busy" }),
-        Err(Unread::Failed) => json!({ "kind": "unread", "why": "failed" }),
+        Err(why) => unread(why),
     };
     no_store(Json(body).into_response())
+}
+
+fn unread(why: Unread) -> Value {
+    let why = match why {
+        Unread::Off => return json!({ "kind": "untold" }),
+        Unread::Budget => "budget",
+        Unread::Busy => "busy",
+        Unread::Failed => "failed",
+        Unread::Refused => "refused",
+    };
+    json!({ "kind": "unread", "why": why })
+}
+
+/// `POST /parole/ecrire` (P1-T25c) : « dis-lui que c'est réparé » sur la demande `demande`. Le modèle met ces mots en une réponse, dans la langue
+/// de la demande, dont il ne lit rien d'autre. Rien n'est gardé ni envoyé : la page le propose dans le champ, la personne relit et envoie.
+pub(crate) async fn write_told(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    form: Bytes,
+) -> Response {
+    let prefix = &state.settings.conversation_prefix;
+    let number = once(&form, "demande").and_then(|number| ConversationNumber::parse(&number, prefix).ok());
+    let (Some(text), Some(number)) = (phrase(&form), number) else { return StatusCode::BAD_REQUEST.into_response() };
+    let Ok(Order::Tell(said)) = interpret(&text) else { return StatusCode::BAD_REQUEST.into_response() };
+    let Ok(cap) = can_reply(&principal) else { return StatusCode::FORBIDDEN.into_response() };
+    let answer = |body: Value| no_store(Json(body).into_response());
+    let Some(write) = state.ai_told.clone() else { return answer(unread(Unread::Off)) };
+    if !lit(&state, &principal).await {
+        return answer(unread(Unread::Off));
+    }
+    let language = async {
+        let id = find(&state.pool, number).await?.ok_or(RepoError::NotFound)?;
+        ai_orders::language(&mut *state.pool.acquire().await?, &cap, id).await
+    };
+    match language.await {
+        Ok(Some(lang)) => answer(match write(lang, said, state.clock.now()).await {
+            Ok(text) => json!({ "kind": "told", "text": text }),
+            Err(why) => unread(why),
+        }),
+        Ok(None) => answer(json!({ "kind": "absent" })),
+        Err(RepoError::NotFound | RepoError::Erased) => StatusCode::NOT_FOUND.into_response(),
+        Err(error) => {
+            tracing::error!(%error, "« Demander » : langue de la demande illisible");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
 }

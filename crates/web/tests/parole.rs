@@ -16,7 +16,7 @@ use testkit::FakeClock;
 use tower::ServiceExt;
 use web::client_ip::ClientIpSource;
 use web::session::new_session_token;
-use web::{CsrfKey, IpHashKey, Options, PublicOrigin, ReadOrder, Settings, Shared};
+use web::{CsrfKey, IpHashKey, Options, PublicOrigin, ReadOrder, Settings, Shared, WriteTold};
 
 type R<T> = Result<T, Box<dyn Error>>;
 
@@ -36,6 +36,10 @@ fn app(pool: &PgPool) -> R<Router> {
 }
 
 fn app_with(pool: &PgPool, ai_orders: Option<ReadOrder>) -> R<Router> {
+    app_told(pool, ai_orders, None)
+}
+
+fn app_told(pool: &PgPool, ai_orders: Option<ReadOrder>, ai_told: Option<WriteTold>) -> R<Router> {
     let settings = Settings {
         public_origin: PublicOrigin::parse(ORIGIN)?,
         client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
@@ -48,7 +52,7 @@ fn app_with(pool: &PgPool, ai_orders: Option<ReadOrder>) -> R<Router> {
         sla: domain::sla::SlaPolicy::default(),
     };
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
-    let options = Options { ai_orders, ..Options::default() };
+    let options = Options { ai_orders, ai_told, ..Options::default() };
     Ok(web::router_with_tasks(settings, pool.clone(), clock, Arc::new(NoTasks), Shared::default(), options)?)
 }
 
@@ -340,5 +344,57 @@ async fn ac_p1_t25_order_read_by_the_model_only_proposes() -> R<()> {
     // Sans jeton, sans phrase, ou avec deux : refusé comme `/parole`.
     assert_eq!(say_to(&app, "/parole/ia", &agent, &texte(phrase), false).await?.0, StatusCode::FORBIDDEN);
     assert_eq!(say_to(&app, "/parole/ia", &agent, "texte=a&texte=b", true).await?.0, StatusCode::BAD_REQUEST);
+    Ok(())
+}
+
+/// P1-T25c : le modèle écrit dans la langue de la demande avec les seuls mots dictés ; rien n'est gardé ni envoyé.
+#[tokio::test]
+async fn ac_p1_t25_told_words_come_back_as_a_text_to_read() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let heard: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
+    let seen = heard.clone();
+    let model: WriteTold = Arc::new(move |lang, said, _| {
+        let refused = said.contains("don");
+        if let Ok(mut seen) = seen.lock() {
+            seen.push((lang.as_str().to_owned(), said));
+        }
+        Box::pin(async move { if refused { Err(Unread::Refused) } else { Ok("تم الإصلاح.".to_owned()) } })
+    });
+    let app = app_told(&pool, None, Some(model))?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
+    let n = conversation(&pool).await?;
+    sqlx::query("UPDATE conversations SET language = 'ar'").execute(&pool).await?;
+    let phrase = "dis-lui que c'est réparé";
+    let form = |text: &str, number: &str| format!("{}&demande={number}", texte(text));
+    let ours = format!("WS-{n}");
+    let write = async |who: &Agent, form: &str| say_to(&app, "/parole/ecrire", who, form, true).await;
+    let untold = json!({ "kind": "untold" });
+    // Éteinte, puis allumée.
+    assert_eq!(understood(&app, &agent, phrase).await?, untold);
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&write(&agent, &form(phrase, &ours)).await?.2)?, untold);
+    sqlx::query("UPDATE service_settings SET ai_on = true").execute(&pool).await?;
+    assert_eq!(understood(&app, &agent, phrase).await?, json!({ "kind": "tell" }));
+    assert_eq!(understood(&app, &viewer, phrase).await?, untold);
+    assert_eq!(write(&viewer, &form(phrase, &ours)).await?.0, StatusCode::FORBIDDEN);
+    for bad in [texte(phrase), form("résoudre", &ours), form(phrase, "AB-1")] {
+        assert_eq!(write(&agent, &bad).await?.0, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    assert_eq!(write(&agent, &form(phrase, "WS-999999")).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(heard.lock().map(|h| h.len()).map_err(|_| "verrou")?, 0);
+    let (status, cache, body) = write(&agent, &form(phrase, &ours)).await?;
+    assert_eq!((status, cache.as_deref()), (StatusCode::OK, Some("no-store")), "{body}");
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&body)?, json!({ "kind": "told", "text": "تم الإصلاح." }));
+    let body = write(&agent, &form("dis-lui que son don est là", &ours)).await?.2;
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&body)?, json!({ "kind": "unread", "why": "refused" }));
+    let heard = heard.lock().map(|h| h.clone()).map_err(|_| "verrou")?;
+    assert_eq!(heard.first(), Some(&("ar".to_owned(), "c'est réparé".to_owned())));
+    // Aucun message écrit, et une demande close n'a pas de réponse à écrire.
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM messages").fetch_one(&pool).await?, 0);
+    sqlx::query("UPDATE conversations SET status = 'spam', status_since = now(), status_by_kind = 'system'")
+        .execute(&pool)
+        .await?;
+    let body = write(&agent, &form(phrase, &ours)).await?.2;
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&body)?, json!({ "kind": "absent" }));
     Ok(())
 }
