@@ -394,7 +394,7 @@ async fn ac_p1_t9c_reply_waits_for_a_broken_mailbox() -> TestResult {
         assert_eq!(refused.len(), usize::from(done < 7), "essai {done}");
         assert!(refused.iter().all(|line| line.get("level").is_some_and(|level| level == "ERROR")));
         // Un refus isolé n'alerte pas ; dès le deuxième, la surveillance le dit.
-        health.sending.refresh(&app).await?;
+        health.sending.refresh(&app, domain::outgoing::Sending::Replies).await?;
         let named = health.stalled(Timestamp::from_unix_micros(at)?);
         assert_eq!(named, if done >= 1 { vec!["envoi_bloque"] } else { vec![] }, "essai {done}");
         assert_eq!(batch(&app, &fake, at + (wait - 1) * SECOND).await?, 0, "essai avant l'échéance de {wait} s");
@@ -405,7 +405,7 @@ async fn ac_p1_t9c_reply_waits_for_a_broken_mailbox() -> TestResult {
     assert_eq!(run(&app, &fake, at + 86_400 * SECOND).await?, Outcome::Idle);
     assert_eq!(fake.calls().len(), 10, "neuf refus, puis un seul envoi accepté");
     assert_eq!(state(&pool).await?, (None, "sent".to_owned()));
-    health.sending.refresh(&app).await?;
+    health.sending.refresh(&app, domain::outgoing::Sending::Replies).await?;
     assert!(health.stalled(Timestamp::from_unix_micros(at)?).is_empty(), "la file est débloquée");
     // La trace de remise garde une ligne par essai.
     assert_eq!(handovers(&pool).await?.iter().map(|r| r.3).collect::<Vec<_>>(), (1..=10).collect::<Vec<_>>());
@@ -470,7 +470,7 @@ async fn ac_p1_t9c_reply_survives_a_long_server_outage() -> TestResult {
     for hours in 2..5 {
         assert_eq!(run(&app, &fake, T0 + hours * HOUR).await?, Outcome::Retry, "{hours} h");
         assert_eq!(run(&app, &fake, T0 + (hours + 1) * HOUR - 1_000_000).await?, Outcome::Idle, "{hours} h");
-        verdict.refresh(&app).await?;
+        verdict.refresh(&app, domain::outgoing::Sending::Replies).await?;
         assert!(verdict.blocked(), "une longue panne se voit : {hours} h");
     }
     assert_eq!(run(&app, &fake, T0 + 5 * HOUR).await?, Outcome::Sent);
@@ -482,7 +482,7 @@ async fn ac_p1_t9c_reply_survives_a_long_server_outage() -> TestResult {
         .collect();
     assert_eq!(ids.len(), 4, "trois pannes, puis un seul envoi accepté");
     assert!(ids.iter().all(|id| id.is_some() && *id == ids[0]), "{ids:?}");
-    verdict.refresh(&app).await?;
+    verdict.refresh(&app, domain::outgoing::Sending::Replies).await?;
     assert!(!verdict.blocked());
 
     let (pool, _db) = testkit::db::fresh().await?;
@@ -580,7 +580,7 @@ async fn ac_p1_t9c_notices_and_replies_share_one_try_per_hour() -> TestResult {
             jobs::notices::run_batch(&app, "https://support.example.org", &prefix, open, &clock, || false).await.1?;
             batch(&app, &fake, T0 + minute * MINUTE).await?;
             tries.extend(std::iter::repeat_n(minute, fake.calls().len() - before));
-            verdict.refresh(&app).await?;
+            verdict.refresh(&app, domain::outgoing::Sending::Replies).await?;
             if minute < 1_440 {
                 assert_eq!(verdict.blocked(), (1..1_401).contains(&minute) || (!repaired && minute > 0), "{minute}");
             }
@@ -669,21 +669,21 @@ async fn ac_p1_t9c_wait_for_a_broken_mailbox_is_bounded() -> TestResult {
     .await?;
     let app = app_pool(&pool).await?;
     let verdict = jobs::outbox::Verdict::default();
-    verdict.refresh(&app).await?;
+    verdict.refresh(&app, domain::outgoing::Sending::Replies).await?;
     assert!(!verdict.blocked(), "451 : échec ordinaire");
     let fake = Fake::new(vec![Err(SendFailure::Auth { code: None }); 2]);
     let day = 86_400_000_000;
     assert_eq!(run(&app, &fake, T0 + day - 3_600_000_000).await?, Outcome::Retry);
-    verdict.refresh(&app).await?;
+    verdict.refresh(&app, domain::outgoing::Sending::Replies).await?;
     assert!(verdict.blocked());
     verdict.clear();
     assert!(!verdict.blocked(), "envoi éteint à l'écran : plus rien en panne");
-    verdict.refresh(&app).await?;
+    verdict.refresh(&app, domain::outgoing::Sending::Replies).await?;
     assert!(verdict.blocked());
     assert_eq!(run(&app, &fake, T0 + day).await?, Outcome::Failed);
     assert_eq!(state(&pool).await?, (Some("smtp_transient".to_owned()), "failed".to_owned()));
     assert_eq!(conversation(&pool).await?.0, "open");
-    verdict.refresh(&app).await?;
+    verdict.refresh(&app, domain::outgoing::Sending::Replies).await?;
     assert!(!verdict.blocked());
     Ok(())
 }

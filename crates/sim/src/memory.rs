@@ -295,7 +295,16 @@ impl Tables {
             return Err(database(UNIQUE_VIOLATION));
         }
         let delivery = Delivery::Queued { attempts: 0, not_before: now };
-        Ok(Outboxed { kind, key: key.to_owned(), subject, queued_at: now, delivery, refused: None })
+        Ok(Outboxed {
+            kind,
+            key: key.to_owned(),
+            subject,
+            queued_at: now,
+            delivery,
+            refused: None,
+            rejected_at: None,
+            sent_at: None,
+        })
     }
 
     /// L'avis « une demande vous est assignée », pour la demande `id` passée à `version`.

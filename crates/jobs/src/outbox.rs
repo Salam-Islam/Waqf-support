@@ -13,6 +13,7 @@ use domain::authz::CanRecordSend;
 use domain::limits;
 use domain::mailbox::SecretName;
 use domain::mailbox::{SentMessageId, SourceError};
+use domain::outgoing::Sending;
 use domain::ports::{BlobError, BlobStore, Clock, OutboundMail, OutgoingMail, SendFailure, SentLookup};
 use domain::reply::ReplyBody;
 use domain::reply_token::ReplySigner;
@@ -435,13 +436,13 @@ pub const BLOCKED: &str = "envoi_bloque";
 pub struct Verdict(AtomicBool);
 
 impl Verdict {
-    /// Relit la file après un passage.
-    pub async fn refresh(&self, pool: &PgPool) -> Result<(), RepoError> {
-        self.0.store(send::blocked_by_mailbox(pool).await?, Ordering::Relaxed);
+    /// Relit la file après un passage. `sending` : ce que l'écran laisse partir vers les personnes.
+    pub async fn refresh(&self, pool: &PgPool, sending: Sending) -> Result<(), RepoError> {
+        self.0.store(send::blocked_by_mailbox(pool, sending).await?, Ordering::Relaxed);
         Ok(())
     }
 
-    /// Envoi éteint à l'écran (P2-T37b) : une réponse qui attend n'est pas en panne.
+    /// Rien ne part, annonces comprises (P2-T37b) : ce qui attend n'est pas en panne.
     pub fn clear(&self) {
         self.0.store(false, Ordering::Relaxed);
     }

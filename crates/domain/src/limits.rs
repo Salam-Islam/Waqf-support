@@ -1283,6 +1283,9 @@ pub const NOTICE_MAX_AGE: Duration = Duration::from_hours(24);
 /// résumé quotidien (P2-T12d), 25 h la nuit du passage à l'heure d'hiver, puis la fin des heures calmes. Au-delà, un avis de
 /// demande ne part plus seul : une panne l'a retenu, `store::notices::gather` réunit tous ceux de l'agent en un email.
 pub const NOTICE_LATE_AFTER: Duration = Duration::from_hours(48);
+/// Annonce refusée définitivement (5xx) par le serveur d'envoi (P2-T40a6) : délai avant le nouvel essai. Le refus peut viser
+/// l'expéditeur, donc la boîte, et non la personne : l'annonce attend que la boîte soit corrigée.
+pub const NOTICE_REFUSED_RETRY: Duration = Duration::from_hours(1);
 /// Résumé quotidien (P2-T12d) : demandes citées au plus par liste ; au-delà, l'email dit qu'il y en a d'autres.
 pub const DIGEST_LISTED_MAX: u16 = 50;
 /// … et avis réunis au plus dans un résumé ; le reste attend le suivant.

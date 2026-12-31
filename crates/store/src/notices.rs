@@ -380,7 +380,9 @@ pub async fn sweep(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
 ///
 /// Rattrapage (P2-T40a) : dès qu'un avis de demande attend depuis `NOTICE_LATE_AFTER` (longue panne, envoi coupé), ou qu'un résumé
 /// n'a pas pu partir, tous ceux de l'agent, réponses en échec et délais proches compris, sont réunis tout de suite, qu'il ait
-/// choisi un résumé ou non. Le résumé qui attendait est refondu dans le neuf : dix jours de panne finissent en un email.
+/// choisi un résumé ou non. Le résumé qui attendait est refondu dans le neuf : dix jours de panne finissent en un email. S'il
+/// était refusé définitivement (`refused`), le neuf garde son compte et l'heure de son essai : sinon chaque nouvel avis relancerait
+/// sans fin une adresse disparue.
 ///
 /// L'heure est la dernière `digest_at` passée, à l'heure de son fuseau : ses mentions et assignations écrites jusque-là
 /// (`Notice::GROUPED`) sont réunies dans une annonce `Notice::Digest`, et annulées dans la même transaction. Pas pendant ses
@@ -438,7 +440,7 @@ pub async fn gather(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resu
              WHERE o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL AND o.lease_until IS NULL
              FOR UPDATE OF o SKIP LOCKED),
          merged AS (
-             SELECT o.id, o.payload FROM ready r JOIN held h ON h.agent = r.id::text JOIN outbox o ON o.id = h.id
+             SELECT o.id, o.payload, o.attempts, o.send_error, o.next_attempt_at, o.created_at FROM ready r JOIN held h ON h.agent = r.id::text JOIN outbox o ON o.id = h.id
              WHERE o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL AND o.lease_until IS NULL AND EXISTS (SELECT 1 FROM due)
              FOR UPDATE OF o SKIP LOCKED),
          listed AS (
@@ -450,15 +452,17 @@ pub async fn gather(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resu
              SELECT EXISTS (SELECT 1 FROM listed WHERE place > $5) OR (SELECT count(*) FROM due) >= $4
                  OR EXISTS (SELECT 1 FROM merged WHERE payload->>'more' = 'true') AS more),
          written AS (
-             INSERT INTO outbox (kind, idempotency_key, payload)
-             SELECT 'notify_agent', r.key, jsonb_build_object('template', 'conversation_digest', 'agent_id', r.id::text,
+             INSERT INTO outbox (kind, idempotency_key, attempts, send_error, next_attempt_at, created_at, payload)
+             SELECT 'notify_agent', r.key, coalesce(refused.attempts, 0), refused.send_error, coalesce(refused.next_attempt_at, now()),
+                 coalesce(refused.created_at, now()), jsonb_build_object('template', 'conversation_digest', 'agent_id', r.id::text,
                  'about', r.id::text, 'at_us', $1::bigint,
                  'mentioned', coalesce((SELECT jsonb_agg(number ORDER BY number) FROM listed WHERE template = 'conversation_mentioned' AND place <= $5), '[]'),
                  'assigned', coalesce((SELECT jsonb_agg(number ORDER BY number) FROM listed WHERE template = 'conversation_assigned' AND place <= $5), '[]'),
                  'reply_failed', coalesce((SELECT jsonb_agg(number ORDER BY number) FROM listed WHERE template = 'conversation_reply_failed' AND place <= $5), '[]'),
                  'sla_warning', coalesce((SELECT jsonb_agg(number ORDER BY number) FROM listed WHERE template = 'conversation_sla_warning' AND place <= $5), '[]'),
                  'more', more.more)
-             FROM ready r, more WHERE EXISTS (SELECT 1 FROM listed) OR EXISTS (SELECT 1 FROM merged WHERE payload->>'more' = 'true')
+             FROM ready r CROSS JOIN more LEFT JOIN (SELECT * FROM merged WHERE starts_with(send_error, 'smtp_permanent') LIMIT 1) refused ON true
+             WHERE EXISTS (SELECT 1 FROM listed) OR EXISTS (SELECT 1 FROM merged WHERE payload->>'more' = 'true')
              ON CONFLICT (idempotency_key) DO NOTHING RETURNING id),
          closed AS (
              UPDATE outbox SET cancelled_at = clock.now FROM clock WHERE id IN (SELECT id FROM due UNION ALL SELECT id FROM merged)
@@ -610,6 +614,42 @@ pub async fn finish_failed(
     .await?
     .rows_affected();
     Ok(done == 1)
+}
+
+/// Refus définitif du serveur d'envoi (5xx, P2-T40a6). Rien ne dit s'il vise l'expéditeur, donc toute la boîte, ou la seule
+/// adresse du compte : certains serveurs refusent l'expéditeur à `RCPT TO` ou après le contenu. L'annonce attend donc
+/// `NOTICE_REFUSED_RETRY` et réessaie. Le refus ne compte que si un autre email (annonce, réponse ou accusé) est parti de la
+/// boîte depuis le refus précédent : la boîte marche, c'est l'annonce qui ne passe pas. Au `OUTBOX_MAX_ATTEMPTS`-ième refus
+/// compté, elle est close (`Some(false)`) ; un refus sans rien de parti entre-temps ne change pas le compte. `None` : elle l'était déjà.
+pub async fn refused(
+    pool: &PgPool,
+    _cap: &CanRecordSend,
+    claimed: &ClaimedNotice,
+    code: &str,
+    now: Timestamp,
+) -> Result<Option<bool>, RepoError> {
+    // Entre deux essais, `next_attempt_at` garde l'heure du refus précédent, plus le délai.
+    Ok(sqlx::query_scalar(
+        "WITH proof AS (
+             SELECT EXISTS (SELECT 1 FROM outbox r JOIN outbox s ON s.id <> r.id AND s.sent_at > r.next_attempt_at - $4::bigint * interval '1 second'
+                 LEFT JOIN messages m ON m.id = s.message_id LEFT JOIN conversations c ON c.id = m.conversation_id
+                 WHERE r.id = $2::uuid AND starts_with(r.send_error, 'smtp_permanent')
+                   AND (s.kind = 'notify_agent' OR (s.kind IN ('send_email', 'ack_email')
+                        AND c.mailbox_id = (SELECT id FROM mailboxes WHERE enabled ORDER BY id LIMIT 1)))) AS works)
+         UPDATE outbox o SET send_error = $3, lease_until = NULL,
+                attempts = CASE WHEN proof.works THEN o.attempts WHEN starts_with(o.send_error, 'smtp_permanent') THEN greatest(o.attempts - 1, 0) ELSE 0 END,
+                dead_at = CASE WHEN proof.works AND o.attempts >= $5 THEN 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' END,
+                next_attempt_at = 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' + $4::bigint * interval '1 second'
+         FROM proof WHERE o.id = $2::uuid AND o.kind = 'notify_agent' AND o.sent_at IS NULL AND o.dead_at IS NULL AND o.cancelled_at IS NULL
+         RETURNING o.dead_at IS NULL",
+    )
+    .bind(now.as_unix_micros())
+    .bind(&claimed.outbox_id)
+    .bind(code)
+    .bind(i64::try_from(limits::NOTICE_REFUSED_RETRY.as_secs()).map_err(|_| RepoError::Corrupt)?)
+    .bind(i32::try_from(limits::OUTBOX_MAX_ATTEMPTS).map_err(|_| RepoError::Corrupt)?)
+    .fetch_optional(pool)
+    .await?)
 }
 
 /// Rend une annonce réservée sans la compter : rien n'a été tenté vers son destinataire (serveur de la boîte
