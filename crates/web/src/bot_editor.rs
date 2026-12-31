@@ -40,7 +40,7 @@ use crate::bot_layers::{Before, Compared, Layer, Mark, Shades};
 use crate::bot_names::{Cited, ReadError, cited_responses};
 use crate::bot_new::New;
 use crate::bot_page::{EXAMPLE, LANGUAGES, Source};
-use crate::bot_panel::{Control, Edits, Go, Sheet};
+use crate::bot_panel::{Control, Edits, Go, Input, Sheet, shown};
 use crate::bot_plan::{Line, Note, Row};
 use crate::bot_preview::language;
 use crate::bot_todo::reminder;
@@ -170,6 +170,16 @@ impl Drawn {
 
     fn note(&self, id: &u32) -> Option<&str> {
         self.canvas.cards.iter().find(|card| card.id == *id)?.note.as_deref()
+    }
+
+    /// Le champ du panneau qui écrit ce que le bloc montre, ou le bouton de rang `rank` : un double clic l'ouvre là où il se lit.
+    fn writes(&self, id: &u32, rank: Option<&usize>) -> Option<String> {
+        let sheet = self.sheets.iter().find(|sheet| sheet.id == *id)?;
+        let inputs = match rank {
+            Some(rank) => &sheet.ways.get(*rank)?.inputs,
+            None => &sheet.facts.iter().find(|fact| fact.inputs.iter().any(Input::is_told))?.inputs,
+        };
+        Some(format!("champ-{id}-{}", shown(inputs)?.code))
     }
 
     fn changes(&self, id: &u32) -> Option<&Vec<Change>> {

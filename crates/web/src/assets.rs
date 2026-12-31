@@ -91,21 +91,21 @@ pub(crate) const PREVIEW_SCRIPT: Asset = Asset {
 /// Script du dessin du bot dans l'éditeur (P5-T11), seul sur `/bot`.
 pub(crate) const CANVAS_SCRIPT: Asset = Asset {
     name: "waqf-canevas.js",
-    integrity: "sha384-/+sB4L4IuG68DmnX40E6Szpnca4LaChCxokE1PwQM+glxgFSGgztMqD4Hb0NhAsy",
+    integrity: "sha384-E8Zxj2jmcJDiMqOyNVqSz8ZD9mEw+WQvmESxWD5Y82gcP23Xf2zKmltewhGkwyz2",
     body: include_bytes!("../static/waqf-canevas.js"),
 };
 
 /// Bloc choisi et son panneau, vue Plan et recherche dans l'éditeur (P5-T5a), seul sur `/bot`.
 pub(crate) const EDITOR_SCRIPT: Asset = Asset {
     name: "waqf-editeur.js",
-    integrity: "sha384-UZf3m072jS7ZT9dc7T24jny6pEyLxIooc/kfpok8GnqSueGa8dIzGAGrV+Ttc72G",
+    integrity: "sha384-rBRslmJbklg5Uh2rkvwYIH8TWAiimgcnqWUwy6HxsuDcHAQ2K9GjzVGryZ6VR4Zm",
     body: include_bytes!("../static/waqf-editeur.js"),
 };
 
 /// Ajouter, relier et retirer un bloc du bot (P5-T7b), avec le précédent.
 pub(crate) const SHAPES_SCRIPT: Asset = Asset {
     name: "waqf-blocs.js",
-    integrity: "sha384-MWDxTdS+BNOEhOQwbOa9iNLOQKBx2FuJGZvPp2B5VRD0ZkegUMOkXudjlGWIAYiM",
+    integrity: "sha384-cciXCBTmwGLyp2HryAIeaJIre8I84mpKbir2fG+aIE0CWVvpinoKPo8GV2oMEcMk",
     body: include_bytes!("../static/waqf-blocs.js"),
 };
 
@@ -114,6 +114,20 @@ pub(crate) const GROUP_SCRIPT: Asset = Asset {
     name: "waqf-groupe.js",
     integrity: "sha384-fYPWmOxNR3lje5Tno2MOIIq9/KK+B+fkV0d9Aane7BqIt+qUQKwerRy8m3MhUCFC",
     body: include_bytes!("../static/waqf-groupe.js"),
+};
+
+/// Écrire sur le bloc lui-même (P5-T18b), avec les précédents.
+pub(crate) const WRITE_SCRIPT: Asset = Asset {
+    name: "waqf-ecrire.js",
+    integrity: "sha384-le0leg06mnRsEwghT6eLQcU+ej+ccdJhiuyhKlsoLknoieLZb1ArzU/wk3NnBXwv",
+    body: include_bytes!("../static/waqf-ecrire.js"),
+};
+
+/// Le clic droit sur un bloc (P5-T18b), avec les précédents.
+pub(crate) const MENU_SCRIPT: Asset = Asset {
+    name: "waqf-menu.js",
+    integrity: "sha384-+WcYU7jj21RQv0htydirTycsDc+NPo2pkmgB1FczleASg6rawj4+3QTcLsMzoLKB",
+    body: include_bytes!("../static/waqf-menu.js"),
 };
 
 /// Modifier le bot à plusieurs (P5-T12b), avec les précédents.
@@ -148,7 +162,7 @@ pub(crate) const HOME_SCRIPT: Asset = Asset {
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-0qtez0gFdjWDSh+FN49GPEz68/6OSOHQ/+Z+ykQWCuUEi4Cu7aRj5MewSRe2o6lN",
+    integrity: "sha384-y6W0ZNGUwBd8kmMsRTr2CFo7s+OiuafGI1mDoaDO6dthDO1Q4qG5LoPAS2W7ueMG",
     body: include_bytes!("../static/waqf.css"),
 };
 
@@ -298,6 +312,8 @@ fn file_of(file: &str) -> Response {
             &GESTURES_SCRIPT,
             &SHAPES_SCRIPT,
             &GROUP_SCRIPT,
+            &WRITE_SCRIPT,
+            &MENU_SCRIPT,
             &COLLEAGUES_SCRIPT,
             &HOME_SCRIPT,
             &LOGO_SCRIPT,

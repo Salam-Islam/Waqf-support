@@ -1285,6 +1285,20 @@ button[data-fautif]::after { background: var(--alerte); }
 .reglage li + li { margin-block-start: var(--u2); }
 .reglage li:has(.champ) { padding: var(--u3); border: var(--trait-l) solid var(--trait-doux); border-radius: var(--angle-ligne); }
 .reglage li:has(.champ) + li { margin-block-start: var(--u2); }
+/* Une sortie en deux lignes (P5-T18d) : son texte et ses gestes, puis où elle mène ; sept boutons tiennent sans défiler deux écrans. */
+.reglage li.suite { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px var(--u2); padding: var(--u2); }
+.suite > .bouton-tete { display: contents; }
+.suite > .bouton-tete > .champ-titre { grid-area: 1 / 1; min-inline-size: 1ch; margin: 0; }
+.suite > .bouton-tete > [role=group] { grid-area: 1 / 3; flex-wrap: nowrap; }
+.suite > .champ { grid-column: 2; margin: 0; }
+.suite > .champ:has(> [data-suite]) { grid-column: 1 / 3; display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--u2); }
+.suite > .champ:has(> [data-suite]) > label { flex: none; margin: 0; }
+.suite [data-suite] { flex: 1; min-inline-size: 0; inline-size: 0; }
+.suite [data-suite] ~ .champ-refus, .suite [role=group] > .champ-refus { flex: 1 0 100%; }
+.suite:has([role=group] > .champ-refus) > .bouton-tete > [role=group] { flex-wrap: wrap; grid-area: auto / 1 / auto / 4; }
+.suite > .suite-gestes { grid-column: 3; display: flex; flex-wrap: wrap; justify-content: end; }
+.suite:has(.suite-gestes > .champ-refus) > .suite-gestes { grid-column: 1 / 4; }
+.reglage li.suite .icon-button { inline-size: 1.75rem; block-size: 1.75rem; }
 .reglage li button { block-size: auto; min-block-size: 1.5rem; padding-block: 0; text-align: start; white-space: normal; font-size: var(--t-13); }
 .reglage-langue { color: var(--encre-3); font-size: var(--t-12); }
 .reglage-texte { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
@@ -1333,6 +1347,30 @@ button[data-fautif]::after { background: var(--alerte); }
 .bloc li .bloc-plus { inset-block-start: 3px; }
 .bloc-plus:hover { background: var(--action); color: var(--papier); }
 .bloc:hover .bloc-plus, .bloc[aria-selected="true"] .bloc-plus { display: block; }
+/* Écrire sur le bloc (P5-T18b) : le champ vient par-dessus le texte, à sa place ; sa langue dessous. */
+[data-ecrit]:hover { cursor: text; }
+.ecrire { position: fixed; z-index: var(--z-flotte); box-sizing: border-box; }
+.ecrire[hidden], .bloc-menu[hidden], .bloc-menu button[hidden] { display: none; }
+.ecrire textarea { display: block; box-sizing: border-box; field-sizing: content; inline-size: 100%; max-inline-size: none; max-block-size: 40dvh; margin: 0; padding: 5px 9px; border: 2px solid var(--action); border-radius: var(--angle-ligne); background: var(--papier); box-shadow: var(--ombre); font-size: var(--t-14); line-height: 1.5; resize: none; }
+.ecrire textarea:focus-visible { outline: none; }
+.ecrire p { inline-size: fit-content; margin: 2px 0 0; margin-inline-start: auto; padding: 0 6px; border-radius: var(--angle); background: var(--action); color: var(--papier); font-size: var(--t-12); }
+.bloc-menu { position: fixed; inset: auto; }
+.bloc-menu button { display: flex; flex: none; align-items: center; justify-content: space-between; gap: var(--u4); min-block-size: 32px; }
+.bloc-menu .danger { color: var(--danger-text); }
+/* Les actions du bloc, sous son titre : au bas d'un bloc à sept boutons, personne ne les trouvait. */
+.fiche-gestes { display: flex; flex-wrap: wrap; gap: var(--u1) var(--u3); }
+.reglage section > .fiche-gestes { margin-block-start: var(--u2); }
+.fiche-gestes button { display: inline-flex; gap: 6px; align-items: center; min-block-size: 28px; font-size: var(--t-13); }
+.fiche-gestes [data-retire] { margin-inline-start: auto; }
+.fiche-gestes > .champ-refus { flex: 1 0 100%; }
+.touches dd { color: var(--encre-2); }
+.touches form { margin-block-start: var(--u3); }
+/* La prise d'une flèche (P5-T18c), invisible : sous la souris, un halo dit qu'elle se clique. */
+.liens path[data-prise-de] { stroke: transparent; stroke-width: 16; pointer-events: stroke; cursor: pointer; }
+.liens path[data-prise-de]:is(:hover, [data-ouvert]) { stroke: color-mix(in srgb, var(--action) 18%, transparent); }
+.toile[data-tire] .liens path[data-prise-de] { pointer-events: none; }
+.lien-plus[data-montre] { display: block; inset: auto; z-index: 1; }
+[data-loin] .liens path[data-prise-de] { stroke-width: 24; }
 .ajouter ul { margin: 0 0 var(--u3); padding: 0; list-style: none; }
 .ajouter li button { display: flex; align-items: center; gap: var(--u3); inline-size: 100%; block-size: auto; min-block-size: 3rem; padding: var(--u2) var(--u3); border: 0; border-radius: var(--angle); background: none; color: var(--encre-2); font-size: var(--t-14); font-weight: var(--gras-texte); text-align: start; white-space: normal; }
 .ajouter li button:hover { background: var(--trait-doux); }
@@ -1408,10 +1446,6 @@ div[data-boutons] > [data-change=add] { margin-block-start: var(--u3); }
 .outils output { min-inline-size: 3.25rem; text-align: center; font-size: var(--t-13); color: var(--encre-2); }
 .outils .button-link { flex: none; margin-inline-start: var(--u2); font-size: var(--t-14); white-space: nowrap; }
 .outils [aria-disabled="true"] { opacity: 0.45; cursor: default; }
-#aide-toile { display: none; margin: 0; margin-inline-start: var(--u2); font-size: var(--t-13); color: var(--encre-2); }
-.canevas:has(.bloc:focus-visible) #aide-toile { display: block; }
-/* Fenêtre basse : l'aide entière ne laisserait pas la place du bloc ; un lecteur d'écran la dit toujours. */
-@media (max-height: 45rem) { #aide-toile > span { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); } }
 /* Au clavier, la carte cacherait le bloc atteint. */
 .canevas:has(.bloc:focus-visible) .mini-carte { visibility: hidden; }
 .mini-carte { position: absolute; inset-block-end: var(--u4); inset-inline-end: var(--u4); padding: 6px; box-shadow: var(--ombre); border: var(--trait-l) solid var(--trait-doux); border-radius: var(--angle-ligne); background: var(--papier); cursor: pointer; touch-action: none; }
@@ -1431,8 +1465,29 @@ div[data-boutons] > [data-change=add] { margin-block-start: var(--u3); }
   .atelier-gestes .bascule { flex: 1 1 100%; }
   .atelier-gestes .bascule > button { flex: 1; justify-content: center; min-block-size: 36px; }
   .page-tete .etat { flex: 1 1 100%; text-align: start; }
+  /* L'en-tête prenait la moitié de l'écran (P5-T18d) : le titre et le menu, puis la version et la mise en ligne. */
+  .bot-tete { gap: var(--u2); padding-block: var(--u2); }
+  .bot-titre { flex: 1 1 auto; }
+  .bot-dit { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+  .bot-tete:has(.bot-dit) > .bot-suites { display: contents; }
+  .bot-tete:has(.bot-dit) > .bascule { order: 1; flex: 0 1 auto; }
+  .bot-tete:has(.bot-dit) > .presence-list { order: 3; flex: 1 1 100%; }
+  .bot-tete:has(.bot-dit) > .bot-suites > .button { order: 2; flex: 1 1 0; padding-inline: var(--u2); white-space: nowrap; }
+  .bot-tete:has(.bot-dit) .button { min-block-size: 36px; }
+  .bot-tete { position: relative; }
+  .bot-tete:has(.bot-dit) .menu { position: static; }
+  .bot-tete:has(.bot-dit) .menu > .menu-choix { inset-block-start: 3rem; inset-inline: var(--u4); }
+  .bot-barre { gap: 6px var(--u2); }
+  .bot-barre > .bascule { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .atelier-gestes { gap: 6px var(--u2); }
+  .atelier-gestes input { min-block-size: 36px; }
+  .atelier-gestes .bascule > button { min-block-size: 32px; padding-inline: 6px; }
+  /* Un bloc ouvert : il reste de quoi annuler, et ce qui s'enregistre. */
+  main:has(> .etabli > .reglage:not([hidden])) .bot-tete { position: absolute; padding: 0; clip-path: inset(50%); }
+  main:has(> .etabli > .reglage:not([hidden])) :is(.bot-tete > :not(.bot-titre), .bot-titre > :not(h1), .bot-barre > nav, .bot-couche, .atelier-gestes > .bascule, .atelier-gestes:has(> :placeholder-shown) > :is(input, output)) { display: none; }
+  main:has(> .etabli > .reglage:not([hidden])) .page-tete .etat { flex: 1; order: 1; }
   .page-tete .etat:empty { display: none; }
-  .canevas { block-size: 60dvh; }
+  .canevas { block-size: max(60dvh, calc(100dvh - 18.5rem)); }
   .mini-carte { display: none; }
 }
 @media (forced-colors: active) { .liens :is(path, polyline), .mini-carte rect { stroke: CanvasText; } }

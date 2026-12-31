@@ -28,7 +28,7 @@
     const rows = [...new Set([...document.querySelectorAll("#plan [data-montre]")].map((row) => row.dataset.bloc))];
     const options = rows.filter((id) => id !== select.dataset.de && !("debut" in byId(`fiche-${id}`).dataset)).map((id) => {
       const loops = before.has(id);
-      const option = new Option(byId(`fiche-${id}-nom`).textContent.trim() + (loops ? ` (${palette.dataset.boucle})` : ""), id);
+      const option = new Option(byId(`fiche-${id}-nom`).dataset.court + (loops ? ` (${palette.dataset.boucle})` : ""), id);
       option.disabled = loops;
       return option;
     });
@@ -40,11 +40,11 @@
       if (target.matches?.("[data-suite]")) fill(target);
     });
   }
-  const relink = (select) => {
+  const relink = (select, calls) => {
     const { de, rang, nom, etait } = select.dataset;
     if (select.value === etait) return;
     select.dataset.etait = select.value;
-    ask(select.id, { gesture: "link", block: de, exit: rang, name: nom ?? "", was: etait, to: select.value });
+    ask(select.id, { gesture: "link", block: de, exit: rang, name: nom ?? "", was: etait, to: select.value }, calls);
   };
   // Du « + » d'une sortie, glissé dans le dessin : d'abord où elle peut mener, puis le bloc choisi. C'est la liste « Mène à », remplie à la souris.
   document.addEventListener("waqf:relier", ({ detail }) => {
@@ -127,6 +127,7 @@
   });
   const show = (what, form) => {
     wanted = what;
+    if (form !== "ajouter-choix") byId("ajouter-fins").hidden = true;
     for (const id of ["ajouter-choix", "ajouter-lien", "ajouter-parmi", "ajouter-image"]) byId(id).hidden = id !== form;
     byId("ajouter-titre").textContent = palette.dataset[other ? "autreTitre" : "titre"];
   };
@@ -345,16 +346,71 @@
     const { nom, etait } = at;
     ask(way.id, { gesture: "paste", block: at.de, exit: at.rang, name: nom ?? "", was: etait, source: copy.ids.join(","), copied: copy.seen }, { then: landed(copy.ids.length) });
   };
+  // Dans la vue Plan, la ligne d'une sortie dit laquelle.
+  const wayAt = (id, row, ways) => (row?.matches(".plan-sortie") ? ways[[...document.querySelectorAll(`.plan-sortie[data-bloc="${id}"]`)].indexOf(row)] : null);
   // Au clavier, sur sa seule suite, ou sur la première à relier ; sinon, c'est à la personne de dire où.
   const pasteAfter = (id, row) => {
     const ways = [...byId(`fiche-${id}`).querySelectorAll("[data-suite]")];
-    // Dans la vue Plan, la ligne d'une sortie dit laquelle.
-    const chosen = row.matches(".plan-sortie") ? ways[[...document.querySelectorAll(`.plan-sortie[data-bloc="${id}"]`)].indexOf(row)] : null;
-    const way = chosen ?? (ways.length === 1 ? ways[0] : ways.find(({ dataset }) => !dataset.etait));
+    const way = wayAt(id, row, ways) ?? (ways.length === 1 ? ways[0] : ways.find(({ dataset }) => !dataset.etait));
     if (!copy) tell("rien");
     else if (way) paste(way.dataset);
     else tell(ways.length || id === "groupe" ? "ou" : "fin");
   };
+  // Le bloc retiré se dit, avec de quoi le reprendre : la touche est à côté de celles que l'on tape.
+  const drop = (id) => {
+    const many = group(id).length > 1;
+    const button = byId(many ? "retire-groupe" : `retire-${id}`);
+    if (!button) {
+      tell("debut");
+      return;
+    }
+    const from = byId(`fiche-${id}`)?.querySelector("[data-origine]")?.dataset.vers;
+    const body = many ? together() : { block: id, was: button.dataset.etait };
+    ask(button.id, { gesture: "remove", ...body }, { then: (calm) => {
+      tell("retire");
+      if (!calm) return;
+      const next = byId(`bloc-${from}`) ?? document.querySelector(".bloc");
+      if (!next.getClientRects().length) {
+        open(next.id.slice("bloc-".length));
+        return;
+      }
+      next.click();
+      next.focus();
+    } });
+  };
+  // Ajouter à la suite, sans chercher le « + » : sur sa seule sortie, ou sur la première qui ne mène nulle part.
+  const grow = (id, row) => {
+    const ways = [...byId(`fiche-${id}`)?.querySelectorAll("[data-suite]") ?? []];
+    const way = wayAt(id, row, ways) ?? (ways.length === 1 ? ways[0] : ways.find(({ dataset }) => !dataset.etait));
+    if (way) byId(`ajoute-${way.dataset.de}-${way.dataset.rang}`).click();
+    else tell(ways.length ? "plus" : "fin");
+  };
+  // La flèche défaite : sa sortie ne mène plus nulle part, et cela se dit.
+  const cut = (at) => {
+    const select = wayOf(at);
+    fill(select);
+    select.value = "";
+    relink(select, { then: () => tell("delie") });
+  };
+  document.addEventListener("waqf:fais", ({ detail: { id, what, at } }) => {
+    if (at) {
+      if (what === "delie") cut(at);
+      else byId(`ajoute-${at.de}-${at.rang}`).click();
+      return;
+    }
+    ({ ajoute: grow, colle: () => pasteAfter(id, byId(`bloc-${id}`)), double: duplicate, copie: take, retire: drop, "retire-tous": drop })[what](id);
+  });
+  // Aucune touche-lettre seule : clavier arabe, lecteurs d'écran.
+  main.addEventListener("keydown", (event) => {
+    if (event.altKey || event.shiftKey || !event.target.matches(".bloc, [role=treeitem]")) return;
+    const { target } = event;
+    const ctrl = event.ctrlKey || event.metaKey;
+    // La ligne d'une sortie n'est pas le bloc : la touche ne retire pas celui qui la porte.
+    const act = !ctrl && ["Delete", "Backspace"].includes(event.key) && !target.matches(".plan-sortie") ? drop : ctrl && event.key === "Enter" ? grow : null;
+    if (!act) return;
+    event.preventDefault();
+    if (!event.repeat) act(target.dataset.bloc ?? target.id.slice("bloc-".length), target);
+  });
   main.addEventListener("keydown", (event) => {
     if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.isComposing) return;
     const { target } = event;
@@ -410,6 +466,7 @@
       // Un bloc qui finit le parcours ne se pose pas entre deux blocs.
       const linked = Boolean(etait);
       for (const choice of palette.querySelectorAll("[data-finit]")) choice.hidden = linked;
+      byId("ajouter-fins").hidden = !linked;
       const held = byId("ajouter-copie");
       held.hidden = !copy || (linked && copy.ends);
       held.querySelector("bdi").textContent = copy?.name ?? "";

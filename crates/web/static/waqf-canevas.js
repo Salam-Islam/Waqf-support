@@ -19,12 +19,14 @@
   const byId = (id) => document.getElementById(id);
   // Gardés quand un geste remplace la page (`waqf-gestes.js`) : le zoom, et où se trouvait à l'écran le bloc que l'on regardait.
   let [kept, place, watching, stop] = [null, null, null, null];
-  let [remember, follow, abandon, push] = [() => {}, () => {}, () => {}, () => {}];
+  let [remember, follow, abandon, push, near] = [() => {}, () => {}, () => {}, () => {}, () => {}];
   // Blocs déplacés, en attente de la réponse du serveur : leur écart avec la place calculée, dans le sens de lecture, en pixels.
   const [GRID, NUDGE, FARTHEST] = [8, 40, 20_000];
   const wish = new Map();
   // Défilement au bord pendant un glisser : à quelle distance du bord, combien par milliseconde, et jusqu'où après le dessin.
   const [EDGE, PACE, BEYOND] = [28, 0.7, 240];
+  // À quelle distance de la souris vient le « + » d'une flèche.
+  const ASIDE = 26;
   // À quelle distance d'un bloc, en pixels de l'écran, celui que l'on glisse s'aligne sur lui.
   const REACH = 6;
   let [nudged, timer] = [null, null];
@@ -92,6 +94,14 @@
       const bend = flip * Math.max(44, Math.min(160, Math.abs(x2 - x1) / 2));
       return `M${x1} ${y1}C${x1 + bend} ${y1} ${x2 - bend} ${y2} ${x2} ${y2}`;
     };
+    // Une flèche fait un trait et demi de large : une prise invisible, plus épaisse, la suit pour la souris et le doigt (P5-T18c).
+    const grips = new Map(movable ? [...wires.querySelectorAll("[data-rang]")].map((wire) => {
+      const grip = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      grip.setAttribute("d", wire.getAttribute("d"));
+      Object.assign(grip.dataset, { priseDe: wire.dataset.de, priseRang: wire.dataset.rang });
+      return [wire, grip];
+    }) : []);
+    wires.append(...grips.values());
     // Un bloc bouge : ses liens le suivent tout droit, comme le serveur les tracera (`web::bot_canvas`).
     const move = (block) => {
       lay(block);
@@ -102,6 +112,7 @@
         const [start, end] = flip > 0 ? [x1 + wide, x2] : [x1, x2 + wide];
         const [from, to] = [y1 + Number(wire.dataset.depart), y2 + Number(wires.dataset.arrivee)];
         wire.setAttribute("d", curve(start, from, end, to));
+        grips.get(wire)?.setAttribute("d", wire.getAttribute("d"));
       }
     };
     for (const block of blocks) {
@@ -124,6 +135,32 @@
       const [outer, inner] = [stage.getBoundingClientRect(), drawing.getBoundingClientRect()];
       return { x: (outer.x - inner.x) / zoom, y: (outer.y - inner.y) / zoom, w: stage.clientWidth / zoom, h: stage.clientHeight / zoom };
     };
+    // Le « + » d'une flèche, en son milieu visible : ajouter un bloc entre les deux qu'elle relie, sans rien défaire d'abord.
+    if (grips.size) {
+      const plus = document.createElement("span");
+      [plus.className, plus.title] = ["bloc-plus lien-plus", drawing.querySelector(".bloc-plus")?.title ?? ""];
+      plus.setAttribute("aria-hidden", "true");
+      wires.after(plus);
+      wires.addEventListener("pointerover", ({ target, clientX, clientY }) => {
+        if (!target.dataset.priseDe || dragged || pulled) return;
+        const inside = drawing.getBoundingClientRect();
+        const wanted = [(clientX - inside.x) / zoom, (clientY - inside.y) / zoom];
+        // Sur la flèche, juste à côté de la souris : à portée, sans couvrir l'endroit que l'on allait cliquer.
+        const [long, away] = [target.getTotalLength(), ({ x, y }) => Math.abs(Math.hypot(x - wanted[0], y - wanted[1]) - ASIDE)];
+        const count = Math.min(200, Math.ceil(long / 8));
+        const points = Array.from({ length: count + 1 }, (_, i) => target.getPointAtLength((long * i) / count));
+        const at = points.reduce((best, point) => (away(point) < away(best) ? point : best));
+        Object.assign(plus.dataset, { ajoute: "", de: target.dataset.priseDe, rang: target.dataset.priseRang });
+        [plus.style.left, plus.style.top] = [`${at.x - 10}px`, `${at.y - 10}px`];
+        plus.dataset.montre = "";
+      });
+      drawing.addEventListener("pointerover", ({ target }) => {
+        if (target !== plus && !target.dataset.priseDe) delete plus.dataset.montre;
+      });
+      stage.addEventListener("pointerover", ({ target }) => {
+        if (target === stage || target === world) delete plus.dataset.montre;
+      });
+    }
     const showMap = () => {
       const { x, y, w, h } = seen();
       // Tout est visible : la carte ne dirait rien.
@@ -168,6 +205,15 @@
       centre(drawing.dir === "rtl" ? width - half : half, Number(start.dataset.y) + Number(start.dataset.height) / 2);
     };
 
+    // Écrire sur un bloc vu de trop loin : le dessin s'approche d'abord de lui.
+    near = (block) => {
+      if (zoom < OPENING) {
+        const { x, y, width: w, height: h } = block.getBoundingClientRect();
+        setZoom(1, x + w / 2, y + h / 2);
+      }
+      block.scrollIntoView({ block: "nearest", inline: "nearest" });
+    };
+
     byId("zoom-in").addEventListener("click", () => setZoom(zoom * STEP));
     byId("zoom-out").addEventListener("click", () => setZoom(zoom / STEP));
     byId("zoom-fit").addEventListener("click", () => {
@@ -189,7 +235,7 @@
     const within = (n) => Math.max(-FARTHEST, Math.min(FARTHEST, n));
     const step = (n) => Math.round(n / GRID) * GRID;
     // Où s'aligner : le bord le plus proche de `wanted` parmi ceux des autres blocs ; `undefined` : aucun assez près.
-    const near = (edges, wanted) => edges.filter((edge) => Math.abs(edge - wanted) <= REACH / zoom).sort((a, b) => Math.abs(a - wanted) - Math.abs(b - wanted))[0];
+    const nearest = (edges, wanted) => edges.filter((edge) => Math.abs(edge - wanted) <= REACH / zoom).sort((a, b) => Math.abs(a - wanted) - Math.abs(b - wanted))[0];
     // Un trait d'un bloc à l'autre, le long du bord qu'ils partagent.
     const guide = (block, [column, row]) => {
       const line = wires.querySelector("[data-guide]") ?? document.createElementNS("http://www.w3.org/2000/svg", "path");
@@ -237,7 +283,7 @@
       // Le bloc tenu revient sur la grille. Le même pas pour tous : ils gardent leur place les uns par rapport aux autres.
       const { all, others, from } = dragged;
       const [{ seen }] = all;
-      const [column, row] = [near(others.map(({ at }) => at[0]), from[0] + x / zoom), near(others.map(({ at }) => at[1]), from[1] + y / zoom)];
+      const [column, row] = [nearest(others.map(({ at }) => at[0]), from[0] + x / zoom), nearest(others.map(({ at }) => at[1]), from[1] + y / zoom)];
       const right = column === undefined ? step(seen.x + (flip * x) / zoom) - seen.x : flip * (column - from[0]);
       const down = row === undefined ? step(seen.y + y / zoom) - seen.y : row - from[1];
       for (const { id, seen: at } of all) wish.set(id, { x: within(at.x + right), y: within(at.y + down) });
@@ -482,14 +528,14 @@
       kept = zoom;
       const outer = stage.getBoundingClientRect();
       const [midX, midY] = [outer.x + outer.width / 2, outer.y + outer.height / 2];
-      const near = blocks.map((block) => {
+      const seen = blocks.map((block) => {
         const { x, y, width: w, height: h } = block.getBoundingClientRect();
         const shown = x < outer.right && x + w > outer.x && y < outer.bottom && y + h > outer.y;
         const chosen = shown && block.getAttribute("aria-selected") === "true";
         return { id: block.id, x: x - outer.x, y: y - outer.y, far: chosen ? -1 : Math.hypot(x + w / 2 - midX, y + h / 2 - midY) };
       });
-      near.sort((a, b) => a.far - b.far);
-      place = near;
+      seen.sort((a, b) => a.far - b.far);
+      place = seen;
     };
     // Le même bloc au même endroit de l'écran : après un geste, tout le tracé peut avoir bougé.
     const putBack = () => {
@@ -537,6 +583,7 @@
     remember();
   });
   document.addEventListener("waqf:dessin", mount);
+  document.addEventListener("waqf:lisible", ({ detail }) => near(detail));
   // « Annuler » rend des places : les blocs y vont tout de suite, sans attendre la réponse.
   document.addEventListener("waqf:places", ({ detail }) => {
     detail.kept = hope(detail.body.places.split(" ").map((one) => {

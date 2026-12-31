@@ -16,6 +16,9 @@
 <symbol id="more" viewBox="0 0 16 16"><path d="M3.5 8.5a.5.5 0 100-1 .5.5 0 000 1z M8 8.5a.5.5 0 100-1 .5.5 0 000 1z M12.5 8.5a.5.5 0 100-1 .5.5 0 000 1z"/></symbol>
 <symbol id="list" viewBox="0 0 16 16"><path d="M6 4h8M6 8h8M6 12h8 M2.5 4h.01M2.5 8h.01M2.5 12h.01"/></symbol>
 <symbol id="link" viewBox="0 0 16 16"><path d="M6.8 9.2a2.6 2.6 0 003.7 0l2-2a2.6 2.6 0 00-3.7-3.7l-.7.7 M9.2 6.8a2.6 2.6 0 00-3.7 0l-2 2a2.6 2.6 0 003.7 3.7l.7-.7"/></symbol>
+<symbol id="tag" viewBox="0 0 16 16"><path d="M2.500 2.500h5l6 6a1 1 0 010 1.400l-3.600 3.600a1 1 0 01-1.400 0l-6-6z M5.500 5.500h.01"/></symbol>
+<symbol id="double" viewBox="0 0 16 16"><path d="M2.500 2.500h8v8h-8z M5.500 13.500h8v-8 M6.500 4.500v4 M4.500 6.500h4"/></symbol>
+<symbol id="trash" viewBox="0 0 16 16"><path d="M2.500 4.500h11 M6 4.500V2.500h4v2 M4 4.500l.700 9h6.600l.700-9 M6.800 7v4 M9.200 7v4"/></symbol>
 <symbol id="pass" viewBox="0 0 16 16"><path d="M9.5 3.5L14 8l-4.500 4.500 M14 8H6.500a4 4 0 00-4 4"/></symbol>
 <symbol id="check" viewBox="0 0 16 16"><path d="M3 8.500l3.300 3.300L13 5"/></symbol>
 <symbol id="lock" viewBox="0 0 16 16"><path d="M3.500 7.500h9V14h-9z M5.500 7.500V5a2.500 2.500 0 015 0v2.500"/></symbol>
