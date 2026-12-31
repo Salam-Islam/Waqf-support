@@ -322,7 +322,7 @@ impl Page<'_> {
 }
 
 /// La même CSP, avec en plus les images servies par l'outil (ADR 0027).
-fn with_images(policy: &HeaderValue) -> HeaderValue {
+pub(crate) fn with_images(policy: &HeaderValue) -> HeaderValue {
     let open = policy.to_str().map(|policy| policy.replacen("img-src data:", "img-src 'self' data:", 1));
     // Illisible (jamais) : la règle fermée, et l'image ne se montre pas.
     open.ok().and_then(|open| HeaderValue::from_str(&open).ok()).unwrap_or_else(|| policy.clone())
@@ -400,7 +400,7 @@ pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: Heade
     let policy = if form.is_some() { desk.frame_policy() } else { desk.home_policy() };
     let said = screens.map_or(&[][..], Screens::views).iter().flat_map(|view| &view.said);
     let images = said.into_iter().any(|said| matches!(said, Said::Image(..)));
-    let policy = if images { with_images(&policy) } else { policy };
+    let policy = if images || tr.logo().is_some() { with_images(&policy) } else { policy };
     let mut response = no_store(render(&Page {
         tr,
         languages,

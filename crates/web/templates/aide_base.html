@@ -19,7 +19,7 @@
 <body>
 <a class="saut" href="#main" lang="{{ tr.lang() }}" dir="{{ tr.dir() }}">{{ tr.msg("skip-to-content") }}</a>
 <header>
-<p class="marque" lang="{{ tr.lang() }}" dir="{{ tr.dir() }}"><bdi>{{ tr.app_name() }}</bdi></p>
+<p class="marque" lang="{{ tr.lang() }}" dir="{{ tr.dir() }}">{% if let Some(logo) = tr.logo() %}<img class="logo" src="{{ logo }}" alt=""> {% endif %}<bdi>{{ tr.app_name() }}</bdi></p>
 {%- block languages %}{% endblock %}
 </header>
 <main id="main">

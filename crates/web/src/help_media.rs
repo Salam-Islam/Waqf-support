@@ -320,6 +320,23 @@ async fn public_image(
     Ok(png.and_then(|png| picture(png, place)).map(|picture| cached(headers, &tag, picture)))
 }
 
+/// Une image publique qui ne dépend ni du centre d'aide ni du bot (le logo, P2-T35b) : mêmes limites, mêmes places.
+pub(crate) async fn public_png<E: fmt::Display + Send + 'static>(
+    state: &AppState,
+    headers: &HeaderMap,
+    peer: Peer,
+    tag: &str,
+    read: impl for<'a> FnOnce(&'a mut PgConnection) -> BoxFuture<'a, Result<Option<Vec<u8>>, E>> + Send + 'static,
+) -> Result<Option<Response>, StatusCode> {
+    let network = state.help.images.hit(state, headers, peer)?;
+    if known(headers, tag) {
+        return Ok(Some(cached(headers, tag, ())));
+    }
+    let place = state.help.sending.place(network).await?;
+    let png = state.help.read(&state.pool, read).await?;
+    Ok(png.and_then(|png| picture(png, place)).map(|picture| cached(headers, tag, picture)))
+}
+
 async fn draft_image(
     state: &AppState,
     headers: &HeaderMap,
@@ -338,7 +355,7 @@ async fn draft_image(
 }
 
 /// Une image enfermée, comme la copie d'une pièce jointe (`attachment`) ; seul un PNG part.
-fn picture(png: Vec<u8>, place: impl Send + 'static) -> Option<Response> {
+pub(crate) fn picture(png: Vec<u8>, place: impl Send + 'static) -> Option<Response> {
     if FileKind::sniff(&png) != FileKind::Png {
         failed(&"la copie rangée n'est pas un PNG");
         return None;

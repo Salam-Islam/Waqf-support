@@ -863,6 +863,10 @@ CREATE TABLE service_settings (
   -- illisible ; lue ainsi en base, celle d'origine vaut. Journal : jamais la valeur.
   accent_version     bigint NOT NULL DEFAULT 0,
   accent             text,                           -- `#rrggbb`, en minuscules
+  -- Logo de l'organisation (migration 0199, P2-T35b) : la copie faite par `render`, prise dans `article_images` au moment du choix, sans lien avec
+  -- elle. Sa version fait son adresse, `/logo/{version}`. NULL : aucun. Jamais dans le fichier des réglages.
+  logo_version       bigint NOT NULL DEFAULT 0,
+  logo               bytea,                          -- PNG, 512 Kio au plus
   -- Ce que le public trouve (migrations 0155 et 0157, P2-T37a). Version 0 : jamais enregistré, la configuration du serveur vaut.
   -- Journal : `help_center` ou `contact_form`, état avant et après, et le nom de ce qui change (`mailbox`, `sites`, `disposable`), jamais un site ni un domaine.
   help_version       bigint NOT NULL DEFAULT 0,

@@ -319,6 +319,7 @@ async fn ac_p2_t36_search_finds_a_setting() -> R {
                 "/admin/organisation#couleur",
                 "/admin/organisation#fuseau",
                 "/admin/organisation#langues",
+                "/admin/organisation#logo",
                 "/admin/organisation#nom-outil",
                 "/admin/settings-file",
                 "/admin/start",

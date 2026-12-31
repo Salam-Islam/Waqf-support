@@ -138,6 +138,11 @@ impl Tr<'_> {
         self.1.tool().chosen().map_or_else(|| self.msg("app-name"), str::to_owned)
     }
 
+    /// L'adresse du logo de l'organisation (P2-T35b) ; `None` : aucun.
+    pub(crate) fn logo(&self) -> Option<String> {
+        self.1.logo().map(|version| format!("/logo/{version}"))
+    }
+
     /// La feuille de la couleur choisie par l'organisation (P2-T35b), à charger après celle de la page ; `None` : couleur d'origine.
     pub(crate) fn accent(&self) -> Option<AccentSheet> {
         self.1.accent().map(AccentSheet::new)

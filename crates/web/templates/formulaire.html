@@ -16,7 +16,7 @@
 </head>
 <body>
 <header>
-<p class="marque"><bdi>{{ tr.app_name() }}</bdi></p>
+<p class="marque">{% if let Some(logo) = tr.logo() %}<img class="logo" src="{{ logo }}" alt=""> {% endif %}<bdi>{{ tr.app_name() }}</bdi></p>
 {%- let languages = tr.choices() %}
 {%- if !languages.is_empty() %}
 <nav aria-label="{{ tr.msg("help-languages") }}">

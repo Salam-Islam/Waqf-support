@@ -226,12 +226,14 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
     let updates = waiting
         .map_or_else(|| tr.msg(&mode_key(mode)), |waiting| tr.with("updates-waiting", waiting.release.to_string()));
     let colour = tr.accent().map_or_else(|| tr.msg("org-accent-original"), |sheet| sheet.colour);
+    let logo = if tr.logo().is_some() { "org-logo-on" } else { "org-logo-none" };
     let groups = [
         (
             "hub-organisation",
             vec![
                 link(can_change_sensitive_settings(principal).is_ok(), first_setup::PATH, "start-title", guide),
                 link(everyday, "/admin/organisation#nom-outil", "tool-name", neutralize_bidi(&tr.app_name())),
+                link(everyday, "/admin/organisation#logo", "org-logo", tr.msg(logo)),
                 link(everyday, "/admin/organisation#couleur", "org-accent", colour),
                 link(everyday, "/admin/organisation#langues", "org-languages", offered.join(" · ")),
                 link(everyday, "/admin/organisation#fuseau", "org-zone", read.zone.spoken()),

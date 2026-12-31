@@ -985,6 +985,8 @@ erDiagram
     organisation_line tool_name
     bigint accent_version
     text accent
+    bigint logo_version
+    bytea logo
     bigint help_version
     text help_center
     bigint form_version

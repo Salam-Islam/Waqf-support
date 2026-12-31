@@ -7,7 +7,7 @@ use domain::article::{ArticleBody, ArticleVersion};
 use domain::article_image::{ArticleImageFile, ImageCopy, Refusal, cited};
 use domain::audit::{AuditTarget, AuditValue};
 use domain::authz::CanAddImages;
-use domain::{ArticleId, ArticleImageId, Timestamp, limits};
+use domain::{AgentId, ArticleId, ArticleImageId, Timestamp, limits};
 use sqlx::{Connection, PgConnection, PgPool};
 
 use crate::articles::{ArticlesError, record, room};
@@ -26,6 +26,16 @@ pub enum ImageState {
 pub async fn add(
     conn: &mut PgConnection,
     editor: &CanAddImages,
+    file: &ArticleImageFile,
+    now: Timestamp,
+) -> Result<ArticleImageId, ArticlesError> {
+    add_by(conn, editor.agent(), file, now).await
+}
+
+/// Comme `add`, pour l'auteur que l'appelant a autorisé.
+pub(crate) async fn add_by(
+    conn: &mut PgConnection,
+    author: AgentId,
     file: &ArticleImageFile,
     now: Timestamp,
 ) -> Result<ArticleImageId, ArticlesError> {
@@ -50,14 +60,14 @@ pub async fn add(
          VALUES ($1, $2::uuid, 'epoch'::timestamptz + $3 * interval '1 microsecond') RETURNING id::text",
     )
     .bind(file.as_bytes())
-    .bind(editor.agent().as_uuid().to_string())
+    .bind(author.as_uuid().to_string())
     .bind(now.as_unix_micros())
     .fetch_one(&mut *tx)
     .await?;
     let id = ArticleImageId::parse(&id)?;
     let detail = ("bytes", AuditValue::Int(i64::try_from(file.as_bytes().len()).unwrap_or(i64::MAX)));
     let target = AuditTarget::new("article_image", id.as_uuid());
-    record(&mut tx, editor.agent(), "article_image.added", Some(target), Some(detail)).await?;
+    record(&mut tx, author, "article_image.added", Some(target), Some(detail)).await?;
     tx.commit().await?;
     Ok(id)
 }

@@ -28,6 +28,7 @@ use crate::conversation::RepoError;
 use crate::sessions::{self, ReauthTokenHash, SessionError, SessionHash};
 
 pub mod copy;
+pub mod logo;
 pub mod updates;
 
 #[derive(Debug, thiserror::Error)]
@@ -134,6 +135,8 @@ pub struct Live {
     tool: Arc<RwLock<(ToolName, i64)>>,
     /// La couleur de l'organisation et sa version.
     accent: Arc<RwLock<(Option<Accent>, i64)>>,
+    /// L'organisation a un logo, et sa version.
+    logo: Arc<RwLock<(bool, i64)>>,
     /// Les langues proposées et leur version.
     languages: Arc<RwLock<(Arc<Languages>, i64)>>,
     site: Arc<RwLock<PublicSite>>,
@@ -155,6 +158,7 @@ impl Live {
             })),
             tool: Arc::default(),
             accent: Arc::default(),
+            logo: Arc::default(),
             languages: Arc::default(),
             site: Arc::default(),
             ground: None,
@@ -238,6 +242,21 @@ impl Live {
         self.accent.read().unwrap_or_else(PoisonError::into_inner).0
     }
 
+    /// La version du logo en service ; `None` : aucun.
+    #[must_use]
+    pub fn logo(&self) -> Option<i64> {
+        let (shown, version) = *self.logo.read().unwrap_or_else(PoisonError::into_inner);
+        shown.then_some(version)
+    }
+
+    /// Comme `publish`, pour le logo.
+    fn publish_logo(&self, shown: bool, version: i64) {
+        let mut current = self.logo.write().unwrap_or_else(PoisonError::into_inner);
+        if version >= current.1 {
+            *current = (shown, version);
+        }
+    }
+
     /// Comme `publish`, pour la couleur.
     fn publish_accent(&self, new: Option<Accent>, version: i64) {
         let mut current = self.accent.write().unwrap_or_else(PoisonError::into_inner);
@@ -299,6 +318,8 @@ impl Live {
         self.publish_tool(name, version);
         let (colour, version) = accent(pool).await?;
         self.publish_accent(colour, version);
+        let (shown, version) = logo::logo(pool).await?;
+        self.publish_logo(shown, version);
         let (spoken, version) = languages(pool).await?;
         self.publish_languages(spoken, version);
         let loaded = load(pool, &self.server).await?;

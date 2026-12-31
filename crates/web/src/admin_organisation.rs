@@ -1,12 +1,13 @@
 //! Page `/admin/organisation` (P2-T34, SPEC F-GDPR-2, D17) : l'association dit qui elle est, et la politique de
 //! confidentialité (`privacy_page`) est en ligne dès que tout est rempli. Tout vider la retire, sauf si le formulaire du
-//! site y mène. Le nom de l'outil et sa couleur (P2-T35, F-ADMIN-3), les langues proposées (P2-T41) et le fuseau s'y règlent à part.
+//! site y mène. Le nom de l'outil, son logo et sa couleur (P2-T35, F-ADMIN-3), les langues proposées (P2-T41) et le fuseau s'y règlent à part.
 
 use askama::Template;
 use axum::body::Bytes;
 use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use domain::ArticleImageId;
 use domain::accent::{Accent, AccentError, Shades};
 use domain::authz::{Principal, can_change_settings};
 use domain::display_name::DisplayNameError;
@@ -16,6 +17,7 @@ use domain::organisation::{Organisation, OrganisationError, Typed};
 use domain::time_zone::TimeZone;
 use domain::tool_name::ToolName;
 use store::conversation::RepoError;
+use store::service_settings::logo::{Candidate, logo, logo_candidate};
 use store::service_settings::{
     SaveError, Saved, accent, languages, organisation, save_accent, save_languages, save_organisation, save_time_zone,
     save_tool_name, time_zone, tool_name,
@@ -29,10 +31,11 @@ use crate::{AppState, assets, i18n, no_store, privacy_page, render, with_nav};
 /// Jeton `--action` clair : la couleur d'origine, montrée dans le champ tant qu'aucune n'est choisie.
 const ORIGINAL: &str = "#2743b8";
 
-/// Les cinq formulaires de la page. Un enregistrement ne remplace que le sien : la saisie de l'autre reste.
+/// Les six formulaires de la page. Un enregistrement ne remplace que le sien : la saisie de l'autre reste.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Part {
+pub(crate) enum Part {
     Name,
+    Logo,
     Accent,
     Languages,
     Zone,
@@ -111,6 +114,9 @@ struct Page<'a> {
     typed: Typed,
     tool_version: i64,
     tool_name: String,
+    logo_version: i64,
+    /// Un envoi prêt, à choisir ou non.
+    candidate: Option<ArticleImageId>,
     accent_version: i64,
     /// Celle du champ : en vigueur, ou proposée à la place d'une couleur refusée.
     accent: String,
@@ -145,6 +151,8 @@ impl Page<'_> {
 enum Draft {
     Organisation(i64, Typed),
     Name(i64, String),
+    /// Un logo envoyé, montré avant d'être choisi.
+    Logo(ArticleImageId),
     /// La couleur proposée ; `None` : celle en vigueur.
     Accent(i64, Option<Accent>),
     Languages(i64, (Vec<String>, String)),
@@ -166,10 +174,12 @@ async fn show(
         let stored = organisation(&mut conn).await?;
         let (name, zone) = (tool_name(&mut *conn).await?, time_zone(&mut *conn).await?);
         let (spoken, colour) = (languages(&mut *conn).await?, accent(&mut *conn).await?);
+        let (_, logo_version) = logo(&mut *conn).await?;
         drop(conn);
-        Ok::<_, RepoError>((stored, name, colour, spoken, zone, store::notices::time_zones(&state.pool).await?))
+        let zones = store::notices::time_zones(&state.pool).await?;
+        Ok::<_, RepoError>((stored, name, (logo_version, colour), spoken, zone, zones))
     };
-    let (stored, name, colour, spoken, zone, mut zones) = match read.await {
+    let (stored, name, (logo_version, colour), spoken, zone, mut zones) = match read.await {
         Ok(stored) => stored,
         Err(error) => return internal(&error),
     };
@@ -184,10 +194,11 @@ async fn show(
     let (mut version, mut typed) = (stored.version, current);
     let (mut tool_version, mut tool_name) = (tool_version, name.chosen().unwrap_or_default().to_owned());
     let mut languages = (spoken.codes().into_iter().map(str::to_owned).collect(), spoken.default_code().to_owned());
-    let mut field_colour = colour;
+    let (mut field_colour, mut candidate) = (colour, None);
     match draft {
         Some(Draft::Organisation(seen, draft)) => (version, typed) = (seen, draft),
         Some(Draft::Name(seen, draft)) => (tool_version, tool_name) = (seen, draft),
+        Some(Draft::Logo(id)) => candidate = Some(id),
         Some(Draft::Accent(seen, proposed)) => (accent_version, field_colour) = (seen, proposed.or(colour)),
         Some(Draft::Languages(seen, draft)) => (languages_version, languages) = (seen, draft),
         Some(Draft::Zone(seen)) => zone_version = seen,
@@ -204,6 +215,8 @@ async fn show(
             typed,
             tool_version,
             tool_name,
+            logo_version,
+            candidate,
             accent_version,
             accent: field_colour.map_or_else(|| ORIGINAL.to_owned(), Accent::hex),
             shades: colour.map(|colour| [colour.light(), colour.dark()]),
@@ -228,16 +241,24 @@ pub(crate) async fn page(
     headers: HeaderMap,
     RawQuery(query): RawQuery,
 ) -> Response {
-    if can_change_settings(&principal).is_err() {
-        return StatusCode::NOT_FOUND.into_response();
-    }
+    let Ok(cap) = can_change_settings(&principal) else { return StatusCode::NOT_FOUND.into_response() };
     // Retour de l'enregistrement des langues ou de la couleur, qui changent toute la page.
     let notice = match query.as_deref() {
         Some("saved=1") => Some((Part::Languages, Notice::Saved)),
         Some("saved=accent") => Some((Part::Accent, Notice::Saved)),
         _ => None,
     };
-    show(&state, &headers, &principal, StatusCode::OK, notice, None).await
+    // Un logo envoyé, une fois sa copie prête ; sinon la page ordinaire.
+    let sent = query.as_deref().and_then(|query| query.strip_prefix("logo="));
+    let draft = match sent.and_then(|id| ArticleImageId::parse(id).ok()) {
+        None => None,
+        Some(id) => match logo_candidate(&state.pool, &cap, id).await {
+            Ok(Some(Candidate::Ready(_))) => Some(Draft::Logo(id)),
+            Ok(_) => None,
+            Err(error) => return internal(&error),
+        },
+    };
+    show(&state, &headers, &principal, StatusCode::OK, notice, draft).await
 }
 
 pub(crate) async fn save(
@@ -277,7 +298,7 @@ pub(crate) async fn save(
 }
 
 /// La page après un enregistrement.
-async fn outcome(
+pub(crate) async fn outcome(
     state: &AppState,
     headers: &HeaderMap,
     principal: &Principal,

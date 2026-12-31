@@ -27,7 +27,8 @@
 </head>
 <body>
 <header>
-<p class="marque"><bdi>{{ tr.app_name() }}</bdi></p>
+{#- L'aperçu, enfermé, n'appelle rien : il n'a pas le logo. -#}
+<p class="marque">{% if preview.is_none() %}{% if let Some(logo) = tr.logo() %}<img class="logo" src="{{ logo }}" alt=""> {% endif %}{% endif %}<bdi>{{ tr.app_name() }}</bdi></p>
 {%- if screens.is_some() && preview.is_none() %}
 <nav aria-label="{{ tr.msg("help-languages") }}">
 <ul class="langues" role="list">
