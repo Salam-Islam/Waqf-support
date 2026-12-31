@@ -897,9 +897,9 @@ async fn ac_p3_t1c_erasure_ends_form_ack_and_revokes_token() -> TestResult {
         sqlx::query_scalar("SELECT id::text FROM contacts WHERE unverified_email = 'piege@example.net'")
             .fetch_one(&admin)
             .await?;
-    reauthenticate_admin(&admin, now()?.as_unix_micros()).await?;
+    reauthenticate_admin(&admin, &contact, now()?.as_unix_micros()).await?;
     let session = SessionHash::of_token(&ADMIN_SESSION);
-    let reauth = ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson);
+    let reauth = ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson(ContactId::parse(&contact)?));
     let erase = domain::authz::can_erase_person(&testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?)?;
     let reauth = Some(ErasureReauth { session: &session, token: &reauth, apart: &[], merged: &[] });
     let mut conn = pool.acquire().await?;

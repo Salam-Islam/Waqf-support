@@ -324,8 +324,8 @@ pub enum ReauthPurpose {
     RemovePasskey,
     /// Un geste de l'écran Équipe (P5-T14d2b) : rôle, droits en plus, désactivation.
     ManageTeam,
-    /// Effacement d'une personne (P2-T8b, D3).
-    ErasePerson,
+    /// Effacement de cette personne, et d'elle seule (P2-T8b, D3).
+    ErasePerson(ContactId),
     /// Export des données de cette personne, et d'elle seule (P2-T8b6, D3).
     ExportPerson(ContactId),
     /// Mettre en ligne ce contenu du bot, et lui seul (P5-T3c, AC-BOT-4) : l'empreinte montrée à la relecture.
@@ -375,7 +375,10 @@ impl ReauthTokenHash {
             ReauthPurpose::RenewCodes => b"waqf:reauth:renew_codes:",
             ReauthPurpose::RemovePasskey => b"waqf:reauth:remove_passkey:",
             ReauthPurpose::ManageTeam => b"waqf:reauth:manage_team:",
-            ReauthPurpose::ErasePerson => b"waqf:reauth:erase_person:",
+            ReauthPurpose::ErasePerson(contact) => {
+                aim.extend_from_slice(contact.as_uuid().as_bytes());
+                b"waqf:reauth:erase_person:"
+            }
             ReauthPurpose::ExportPerson(contact) => {
                 aim.extend_from_slice(contact.as_uuid().as_bytes());
                 b"waqf:reauth:export_person:"

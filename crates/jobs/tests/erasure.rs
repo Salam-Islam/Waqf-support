@@ -42,9 +42,11 @@ async fn seeded(dir: &Path) -> Result<(PgPool, testkit::db::TestDb, FsBlobStore)
 
 async fn erase_by_admin(pool: &PgPool) -> TestResult {
     let principal = testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?;
-    testkit::erasure::reauthenticate_admin(pool, NOW).await?;
-    let (session, token) =
-        (SessionHash::of_token(&ADMIN_SESSION), ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson));
+    testkit::erasure::reauthenticate_admin(pool, NADIA, NOW).await?;
+    let (session, token) = (
+        SessionHash::of_token(&ADMIN_SESSION),
+        ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson(ContactId::parse(NADIA)?)),
+    );
     let reauth = Some(ErasureReauth { session: &session, token: &token, apart: &[], merged: &[] });
     let mut conn = pool.acquire().await?;
     store::erasure::erase(&mut conn, &can_erase_person(&principal)?, reauth, ContactId::parse(NADIA)?, now()?).await?;

@@ -195,11 +195,13 @@ async fn ac_p2_t8b_erased_after_retention_never_resurrected() -> TestResult {
     .execute(&f.pool)
     .await?;
     let at = now()?;
-    testkit::erasure::reauthenticate_admin(&f.pool, at.as_unix_micros()).await?;
     let nadia: String = sqlx::query_scalar("SELECT id::text FROM contacts").fetch_one(&f.pool).await?;
+    testkit::erasure::reauthenticate_admin(&f.pool, &nadia, at.as_unix_micros()).await?;
     let cap = can_erase_person(&testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?)?;
-    let (session, token) =
-        (SessionHash::of_token(&ADMIN_SESSION), ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson));
+    let (session, token) = (
+        SessionHash::of_token(&ADMIN_SESSION),
+        ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson(ContactId::parse(&nadia)?)),
+    );
     let reauth = Some(ErasureReauth { session: &session, token: &token, apart: &[], merged: &[] });
     store::erasure::erase(&mut *f.app.acquire().await?, &cap, reauth, ContactId::parse(&nadia)?, at).await?;
     f.clean().await?;

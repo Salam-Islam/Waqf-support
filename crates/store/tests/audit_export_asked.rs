@@ -9,7 +9,7 @@ use sqlx::{Executor, PgPool};
 use store::audit::{AuditExport, AuditExportKey, AuditStoreError, verify_export};
 use store::audit_export::{Asked, AuditExportError, Last, export, last};
 use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
-use testkit::erasure::{ADMIN, ADMIN_SESSION, ERASE_TOKEN, reauthenticate_admin};
+use testkit::erasure::{ADMIN, ADMIN_SESSION, ERASE_TOKEN, NADIA, reauthenticate_admin};
 
 const NOW: i64 = 1_796_000_000_000_000;
 
@@ -42,7 +42,7 @@ async fn base(lines: i32) -> R<(PgPool, testkit::db::TestDb)> {
 }
 
 async fn sign(pool: &PgPool, purpose: ReauthPurpose) -> R {
-    reauthenticate_admin(pool, NOW).await?;
+    reauthenticate_admin(pool, NADIA, NOW).await?;
     sqlx::query("UPDATE sessions SET reauth_token_hash = $1 WHERE id_hash = sha256($2)")
         .bind(ReauthTokenHash::of(&ERASE_TOKEN, purpose).as_bytes().as_slice())
         .bind(ADMIN_SESSION.as_slice())

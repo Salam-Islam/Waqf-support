@@ -69,7 +69,7 @@ pub struct Links {
     pub kept: usize,
 }
 
-/// Preuve de la ré-authentification récente d'un agent (session complète et jeton pour `ReauthPurpose::ErasePerson`),
+/// Preuve de la ré-authentification récente d'un agent (session complète et jeton pour `ReauthPurpose::ErasePerson` de cette personne),
 /// exigée et consommée par un effacement fait par un agent.
 #[derive(Clone, Copy)]
 pub struct ErasureReauth<'a> {

@@ -405,20 +405,22 @@ async fn ac_p1_t16_erasing_the_kept_card_erases_the_merged_one() -> TestResult {
     let (shell, karim) = (ContactId::parse(THIRD)?, ContactId::parse(KARIM)?);
     assert_eq!(seen.merged, [karim, shell]);
 
-    let (session, token) =
-        (SessionHash::of_token(&ADMIN_SESSION), ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson));
+    let session = SessionHash::of_token(&ADMIN_SESSION);
+    let key = |contact| ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson(contact));
     let now = domain::Timestamp::from_unix_micros(NOW)?;
     // Une fiche rangée depuis la page, ou que la page n'a pas montrée comme telle : rien n'est effacé.
     let before = text(&pool, ALL).await?;
     for (contact, merged) in [(NADIA, &[][..]), (NADIA, &[karim]), (KARIM, &[])] {
-        reauthenticate_admin(&pool, NOW).await?;
+        reauthenticate_admin(&pool, contact, NOW).await?;
+        let token = key(ContactId::parse(contact)?);
         let reauth = ErasureReauth { session: &session, token: &token, apart: &[], merged };
         let refused =
             erasure::erase(&mut app(&pool).await?, &erase_cap, Some(reauth), ContactId::parse(contact)?, now).await;
         assert!(matches!(refused, Err(erasure::ErasureError::Linked(_))), "{contact} {merged:?}");
     }
     assert_eq!(text(&pool, ALL).await?, before);
-    reauthenticate_admin(&pool, NOW).await?;
+    reauthenticate_admin(&pool, NADIA, NOW).await?;
+    let token = key(ContactId::parse(NADIA)?);
     let reauth = ErasureReauth { session: &session, token: &token, apart: &[], merged: &seen.merged };
     let done = erasure::erase(&mut conn, &erase_cap, Some(reauth), ContactId::parse(NADIA)?, now).await?;
     assert_eq!(done, Erased::Now(Links { following: 2, kept: 0 }));

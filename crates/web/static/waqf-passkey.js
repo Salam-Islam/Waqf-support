@@ -18,6 +18,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const member = document.getElementById("team-member");
   const invite = document.getElementById("team-invite");
   const take = document.getElementById("export-person");
+  const erase = document.getElementById("erase-person");
   const invited = document.getElementById("team-invitations");
   const bot = document.getElementById("bot-gesture");
   const load = document.getElementById("bot-import");
@@ -133,7 +134,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const signing = file;
     const compared = source?.files[0];
     try {
-      const { publicKey } = await (await post("/reauth/options", { purpose: reauth.dataset.purpose, contact: take?.dataset.contact, content: file?.digest ?? bot?.elements.content?.value, mark: bot?.elements.mark?.value, revision: bot?.elements.revision?.value, version: (out ?? bot)?.elements.version?.value })).json();
+      const { publicKey } = await (await post("/reauth/options", { purpose: reauth.dataset.purpose, contact: (take ?? erase)?.dataset.contact, content: file?.digest ?? bot?.elements.content?.value, mark: bot?.elements.mark?.value, revision: bot?.elements.revision?.value, version: (out ?? bot)?.elements.version?.value })).json();
       publicKey.challenge = decode(publicKey.challenge);
       for (const c of publicKey.allowCredentials ?? []) c.id = decode(c.id);
       const cred = await navigator.credentials.get({ publicKey });
@@ -291,7 +292,6 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
   // Effacement d'une personne (P2-T8b2) : un seul envoi ; la page relue dit que c'est fait.
-  const erase = document.getElementById("erase-person");
   erase?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const go = erase.querySelector("button");
