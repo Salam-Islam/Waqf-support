@@ -408,6 +408,8 @@ pub struct MessageRow {
     /// `message_delivery`, avec `unknown` pour un message en échec dont une tentative a un résultat inconnu (P1-T9c) : il est
     /// peut-être arrivé, même si un renvoi a été refusé depuis.
     pub delivery: String,
+    /// Réponse en échec : le code de sa dernière tentative (`outbox.send_error`), jamais le texte du serveur.
+    pub send_error: Option<String>,
     /// Un renvoi humain est permis : la règle de `reply::resend_unknown` (dernière tentative inconnue, `REPLY_RESEND_MAX`).
     pub resendable: bool,
     /// Fin du délai d'annulation (µs depuis l'epoch) tant que la ligne d'envoi n'est pas réservée ; `None` sinon.
@@ -489,6 +491,9 @@ pub async fn conversation(
                 CASE WHEN m.delivery = 'failed' AND EXISTS (SELECT 1 FROM outbox o
                          WHERE o.kind = 'send_email' AND o.message_id = m.id AND o.send_error = 'unknown_result')
                      THEN 'unknown' ELSE m.delivery::text END AS delivery,
+                CASE WHEN m.delivery = 'failed' THEN (SELECT o.send_error FROM outbox o
+                         WHERE o.kind = 'send_email' AND o.message_id = m.id
+                         ORDER BY o.created_at DESC, o.id DESC LIMIT 1) END AS send_error,
                 m.delivery = 'failed' AND coalesce((SELECT o.send_error = 'unknown_result' AND count(*) OVER () <= $4 FROM outbox o
                          WHERE o.kind = 'send_email' AND o.message_id = m.id
                          ORDER BY o.created_at DESC, o.id DESC LIMIT 1), false) AS resendable,

@@ -80,6 +80,8 @@ pub(crate) enum Resume {
     Yes,
     /// Après un arrêt « compte à risque », seulement un administrateur (G11).
     AdminOnly,
+    /// Il faut deux administrateurs actifs : dit ici, avant la page et la clé d'accès (P1-T22r).
+    TooFewAdmins,
 }
 
 pub(crate) fn reason_key(reason: StopReason) -> &'static str {
@@ -139,7 +141,13 @@ pub(crate) async fn read(state: &AppState, cap: &CanFollowBot, principal: &Princ
     // Sans formulaire de contact, la page publique du bot n'existe pas non plus.
     let public = state.desk().is_some() && state.bot().is_some_and(crate::bot_page::Source::is_live);
     let loosening = can_change_settings(principal).is_ok() && crate::admin_bot_rules::waits(state).await?;
-    Ok(Switch { loosening, ..switch(status, principal, (needs_key, lock), public) })
+    let mut switch = switch(status, principal, (needs_key, lock), public);
+    if let (Resume::Yes, Ok(resumer)) = (switch.resume, can_resume_bot(principal))
+        && bot_live::resume_lacks_admins(&mut conn, &resumer, state.bot_second, state.clock.now()).await?
+    {
+        switch.resume = Resume::TooFewAdmins;
+    }
+    Ok(Switch { loosening, ..switch })
 }
 
 /// Ce que la relance remettrait en ligne.

@@ -42,12 +42,33 @@
     const fine = status >= 200 && status < 300 && !ctx.response?.raw?.redirected;
     if (!fine || !String(ctx.text ?? "").includes(`id="${source.id}"`)) event.preventDefault();
   });
+  // La pastille d'un échec dont la raison reste à annoncer, une fois la demande relue.
+  let failed = "";
   document.addEventListener("htmx:after:swap", (event) => {
     const badge = event.target;
     if (!isBadge(badge) || badge.hasAttribute("hx-get")) return;
     const news = document.getElementById("delivery-news");
     if (news) news.textContent = badge.textContent;
+    dropQueued();
+    // La raison d'un échec est à côté de la pastille : la demande est relue pour la montrer.
+    if (!badge.classList.contains("badge-danger")) return;
+    failed = badge.id;
+    liveChanged(null);
   });
+  // « Réponse mise en file d'envoi. » n'est plus vrai une fois l'issue connue (P1-T22r). En marche parallèle, rien n'est
+  // en file : le message reste. Qui ne peut pas répondre n'a pas cette zone.
+  const dropQueued = () => {
+    const status = document.getElementById("reply-status");
+    if (!status?.dataset.saved || status.querySelector(".enregistre")?.textContent !== status.dataset.saved) return;
+    if (!document.querySelector("[data-in-queue], .reply-parallel")) status.replaceChildren();
+  };
+  // L'échec a pu arriver par la pastille ou par la relecture de la demande : dans les deux cas, sa raison est annoncée.
+  const sayWhy = (waiting) => {
+    const badge = [failed, ...waiting].map((id) => id && document.getElementById(id)).find((found) => found && found.matches(".badge-danger"));
+    const [news, why] = [document.getElementById("delivery-news"), badge && document.getElementById(badge.id.replace("delivery-", "why-"))];
+    if (news && why) news.textContent = `${badge.textContent}. ${why.textContent}`;
+    failed = "";
+  };
   // Refus et pannes (P2-T21) : toute requête htmx refusée ou perdue se dit dans `#request-error` (annoncé tout de suite, dans
   // chaque page), et ne remplace rien. Un refus qui porte son texte va dans la zone de son formulaire, comme avant, et
   // l'aperçu d'email garde son propre message. Ce que la page demande seule (présence, pastille, temps réel) ne parle
@@ -379,6 +400,13 @@
     history.replaceState(history.state, "", url);
   };
   document.addEventListener("DOMContentLoaded", forgetDone);
+  // Fiche modifiée ou fusionnée (P1-T22r) : dit une fois ; la page rechargée ne le répète pas.
+  document.addEventListener("DOMContentLoaded", () => {
+    const url = new URL(location.href);
+    if (!url.searchParams.has("fiche")) return;
+    url.searchParams.delete("fiche");
+    history.replaceState(history.state, "", url);
+  });
   const LIVE_BACKOFF_MAX = 6;
   // Durée sans flux ouvert (refus du serveur ou réseau coupé) après laquelle la page dit qu'elle n'est plus à jour : une
   // fois par panne, et jamais à la place d'un autre message (nouvel essai toutes les `LIVE_TOLD_AGAIN_MS`).
@@ -504,6 +532,7 @@
       const skip = asks ? "hx-morph-skip" : "hx-morph-skip-children";
       for (const root of [document, fresh]) root?.querySelector(`#${id}`)?.setAttribute(skip, "");
     }
+    ctx.live.waiting = Array.from(document.querySelectorAll("[data-in-queue]"), (badge) => badge.id);
     ctx.live.aside = document.querySelector("form.reply")?.hidden;
     const thread = document.getElementById("fil");
     ctx.live.count = document.querySelectorAll("#main article.message-inbound").length;
@@ -513,6 +542,7 @@
     const ctx = event.detail?.ctx;
     if (ctx?.target?.id !== "main") return;
     forgetDone();
+    if (ctx.live) dropQueued();
     if (!ctx.live) {
       // Brouillon écrit sur une version plus ancienne : la fusion d'un autre geste ne la remplace pas.
       const version = replyVersion(document);
@@ -522,6 +552,7 @@
     for (const id of LIVE_KEPT_ZONES) {
       for (const skip of ["hx-morph-skip", "hx-morph-skip-children"]) document.getElementById(id)?.removeAttribute(skip);
     }
+    sayWhy(ctx.live.waiting ?? []);
     syncAll();
     // Le bandeau, la confirmation ou le champ qui avait le focus n'est plus là : il va aux gestes de l'en-tête, qui disent
     // l'état.

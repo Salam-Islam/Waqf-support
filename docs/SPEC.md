@@ -179,6 +179,7 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
 - **AC-MAIL-OUT-2** : en simulation, un SMTP qui échoue 3 fois puis réussit envoie exactement 1 email.
 - **AC-MAIL-OUT-3** : propriété/preuve : aucune séquence de commandes ne produit un `OutboundEmail` à partir d'une `InternalNote`.
 - **AC-MAIL-OUT-4** (P1-T22n) : sans langue connue pour la demande, l'aperçu, la réponse et l'accusé sont écrits dans la langue réglée par l'organisation ; une langue connue passe avant. La langue d'une réponse est figée à la mise en file : ni le réglage ni la langue de la demande, changés ensuite, ne la modifient ; un renvoi décidé par un humain prend celle du moment.
+- **AC-MAIL-OUT-5** (P1-T22r) : une réponse qui n'a pas pu partir dit à toute l'équipe, sous le message, pourquoi (refusée par le serveur du destinataire, sans adresse, fichier manquant, service injoignable, autre) et quoi faire, sans le texte brut du serveur ; « mise en file » s'efface dès que l'issue est connue.
 
 ---
 
@@ -279,6 +280,7 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
 - **F-CONTACT-4** : **effacement RGPD** : un admin efface le contact. Les données personnelles et les pièces jointes sont purgées, les conversations sont anonymisées, les statistiques sont conservées. L'opération est journalisée sans données personnelles.
 - **F-CONTACT-5** : **export RGPD** (droit d'accès) au format JSON + emails `.eml`, en un clic, par un admin.
 - **AC-CONTACT-1** : après effacement, une recherche de l'email ou du nom ne renvoie rien (y compris dans `kb`, `ai_runs` et les fichiers).
+- **AC-CONTACT-2** (P1-T22r) : après l'enregistrement d'une fiche ou une fusion, la demande le dit.
 
 ## 9. Demandes de compte et de propriété de mosquée (F-SENSITIVE)
 
@@ -375,6 +377,7 @@ Le bot est un parcours à boutons écrit par l'équipe, sans IA jusqu'à P7. L'a
 - **AC-BOT-23** : effacer un contact ou anonymiser une demande efface aussi les réponses données au bot.
 - **AC-BOT-25** : un envoi vers une liste crée une entrée et une seule, même renvoyé, et ne crée ni demande, ni email, ni tâche d'envoi.
 - **AC-BOT-26** : une coupure du réseau pendant une modification ne perd aucun geste et n'en applique aucun deux fois.
+- **AC-BOT-27** (P1-T22r) : un administrateur qui ne peut pas relancer le bot faute d'un deuxième administrateur le lit sur l'historique, avant toute page et toute clé d'accès.
 - **AC-BOT-24** : toute suite de gestes suivie d'autant d'annulations (50 au plus) rend le parcours de départ.
 
 ## 12. Centre d'aide (F-HC) et éditeur (F-KB)
@@ -391,6 +394,7 @@ Le bot est un parcours à boutons écrit par l'équipe, sans IA jusqu'à P7. L'a
 - **AC-HC-2** : Lighthouse SEO ≥ 95 et accessibilité ≥ 95 sur un article FR et un article AR.
 - **AC-HC-3** (P1-T22q) : dans une langue où seul un bulletin est en ligne, l'accueil du centre d'aide n'offre pas de recherche.
 
+- **AC-HC-4** (P1-T22r) : « Publier » n'est pas proposé pour une traduction importée tant qu'elle n'est pas dite à jour ; la page dit quoi faire d'abord.
 ## 13. Bulletins d'incident (F-BULLETIN)
 
 - **F-BULLETIN-1** : champs : titre et message par langue, produits concernés (cochés dans le catalogue, facultatifs, montrés à l'équipe seulement ; les versions viendront si le catalogue en porte), symptômes (mots-clés), contournement, sévérité, statut (`investigating`, `identified`, `monitoring`, `resolved`), début, fin prévue.

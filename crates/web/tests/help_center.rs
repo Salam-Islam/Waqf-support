@@ -1161,6 +1161,11 @@ async fn ac_p4_t3_imported_translation_says_what_it_waits_for() -> R {
     let saved = who.post(&page_of(id), &[("title", "الساعة"), ("body", "نص ثان"), ("expected", "0")]).await?;
     assert_eq!((saved.0, stored(&pool, id).await?.3), (StatusCode::OK, None), "{}", saved.2);
     desk.submit(id).await?;
+    let html = who.get(&page_of(id)).await?.1;
+    assert!(
+        !html.contains("/step/publish") && html.contains("Avant d&#39;être publiée, cette traduction est à comparer"),
+        "{html}"
+    );
     let (code, _, html) = who.step(id, "publish", (2, "الساعة", "نص ثان"), false).await?;
     assert_eq!(code, StatusCode::CONFLICT);
     assert!(html.contains("comparez d&#39;abord cette traduction"), "{html}");

@@ -181,7 +181,9 @@ async fn ac_p1_t16_merge_from_the_request() -> R<()> {
     let (status, ..) = post(&b.app, b.work, "merge", &b.agent, form.clone(), false).await?;
     assert_eq!((status, merged(&b.pool).await?), (StatusCode::FORBIDDEN, 0), "sans CSRF");
     let (status, to, _) = post(&b.app, b.work, "merge", &b.agent, form.clone(), true).await?;
-    assert_eq!((status, to), (StatusCode::OK, Some(format!("/c/WS-{}", b.work))));
+    let done = format!("/c/WS-{}?fiche=merged", b.work);
+    assert_eq!((status, to.as_ref()), (StatusCode::OK, Some(&done)));
+    assert!(get(&b.app, &done, &b.agent).await?.1.contains("Les deux fiches sont fusionnées."));
     assert_eq!(merged(&b.pool).await?, 1);
     for (number, other) in [(b.work, "nadia@example.net"), (b.home, "nadia@example.org")] {
         let (_, page) = get(&b.app, &format!("/c/WS-{number}"), &b.agent).await?;

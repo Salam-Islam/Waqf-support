@@ -206,6 +206,23 @@ async fn ac_p5_t3_resume_admin_needs_two_admins() -> R {
     Ok(())
 }
 
+/// L'écran sait avant la clé d'accès ce que la relance refuserait : seul, elle manque d'un administrateur ; à deux, ou si
+/// l'organisation n'en demande pas, non.
+#[tokio::test]
+async fn ac_p1_t22_screen_knows_when_an_admin_is_missing() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool, true).await?;
+    stop(&pool, StopReason::Other).await?;
+    let cap = can_resume_bot(&testkit::active_principal_with(AgentId::parse(ADMIN)?, Role::Admin, Extras::EMPTY)?)?;
+    let at = now()?;
+    let lacks = async |second| bot_live::resume_lacks_admins(&mut *pool.acquire().await?, &cap, second, at).await;
+    assert!(!lacks(SecondPersonPolicy::Always).await?, "à deux");
+    sqlx::query("UPDATE agents SET disabled_at = now() WHERE id = $1::uuid").bind(ADMIN2).execute(&pool).await?;
+    assert!(lacks(SecondPersonPolicy::Always).await?, "seul");
+    assert!(!lacks(SecondPersonPolicy::Never).await?, "seul, sans deuxième personne demandée");
+    Ok(())
+}
+
 #[tokio::test]
 async fn ac_p5_t3_resume_without_version_refused() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
