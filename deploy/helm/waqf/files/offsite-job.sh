@@ -16,7 +16,8 @@ die() {
 }
 genuine() { echo "$AGE_SHA256  $1" | sha256sum --check --status 2>/dev/null; }
 
-[[ -d $STATE && -w $STATE ]] || die "dossier $STATE absent : l'application n'a pas encore démarré avec ce réglage"
+# Créé par la sauvegarde, avec son propre propriétaire ; à root, c'est Kubernetes qui l'a créé faute de mieux (backup.sh le remplace).
+[[ -w $STATE && $(stat -c %u "$STATE") == "$(stat -c %u "$WAQF_BACKUPS")" ]] || die "dossier $STATE absent : l'application n'a pas encore démarré avec ce réglage"
 if ! genuine "$AGE"; then
 	curl --disable --silent --show-error --fail --location --proto =https --connect-timeout 30 --max-time 600 --retry 3 --max-filesize 104857600 \
 		--output "$AGE.part" "$AGE_URL" || die "outil de chiffrement pas téléchargé ($AGE_URL)"

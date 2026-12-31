@@ -13,8 +13,8 @@
 #   - chez AWS, `AUTH=instance` remplace la clé : le rôle de la machine donne des accès de quelques heures (P2-T54c) ;
 #   - le script n'efface rien au loin : le stockage efface lui-même au-delà de 31 jours (règle posée à l'installation).
 #     Les fichiers sont donc renvoyés tous les SLOT_DAYS jours. Une personne effacée disparaît des copies en 35 jours.
-# Dans un cluster (P2-T53b2), le chart lance ce même script avec WAQF_KEPT_LIST, à la place de Docker et de la base que ce pod ne
-# joint pas : la liste des fichiers gardés, écrite par deploy/helm/waqf/files/backup.sh dès que `offsite/ask` est plus récent qu'elle.
+# Dans un cluster (P2-T53b2), le chart lance ce même script avec WAQF_KEPT_LIST et WAQF_BLOBS, à la place de Docker et de la base que ce pod ne
+# joint pas : le dossier des fichiers, et la liste de ceux que la base garde, écrite par deploy/helm/waqf/files/backup.sh dès que `offsite/ask` est plus récent qu'elle.
 # `offsite.sh --check` (waqf-backup-check) échoue si la copie est réglée et que la dernière réussie a plus de 36 h.
 set -euo pipefail
 
@@ -163,8 +163,9 @@ if [[ $(cat "$STATE/target" 2>/dev/null) != "$target" ]]; then
 	echo "$target" >"$STATE/target"
 fi
 
+named=
 if [[ -n ${WAQF_KEPT_LIST:-} ]]; then
-	in_blobs() { bash -c "$1"; }
+	in_blobs() { bash -c "${1//\/blobs/$WAQF_BLOBS}"; }
 	# Redemandée à chaque appel : elle doit dire ce que la base garde maintenant.
 	kept() {
 		local waited=0
@@ -177,13 +178,14 @@ if [[ -n ${WAQF_KEPT_LIST:-} ]]; then
 		[[ $(tail -n 1 "$WAQF_KEPT_LIST") == fin ]] || return 1
 		sed -n 's/^file //p' "$WAQF_KEPT_LIST" | LC_ALL=C sort -u
 	}
-	# Avant de choisir la sauvegarde : celle de cette nuit est alors finie.
+	# La sauvegarde est celle que nomme la liste : celle de cette nuit, une fois finie.
 	kept >"$tmp/kept" || die "liste des fichiers pas reçue : le conteneur backup de l'application ne répond pas (voir son journal)"
 	days=$(sed -n 's/^days //p' "$WAQF_KEPT_LIST")
+	named=$(sed -n 's/^dump //p' "$WAQF_KEPT_LIST")
 fi
 
 # 1. La base : la dernière sauvegarde nocturne, si elle n'est pas déjà partie.
-latest=$(find "$BACKUPS" -maxdepth 1 -name 'waqf-*.dump' -mmin "-$MAX_AGE_MINUTES" -printf '%f\n' | sort | tail -n 1)
+latest=$(find "$BACKUPS" -maxdepth 1 -name "${named:-waqf-*.dump}" -mmin "-$MAX_AGE_MINUTES" -printf '%f\n' | sort | tail -n 1)
 [[ -n $latest ]] || die "aucune sauvegarde de moins de 36 h à copier"
 [[ $latest =~ ^waqf-[0-9]{8}T[0-9]{6}Z\.dump$ ]] || die "nom de sauvegarde inattendu : $latest"
 if [[ $(cat "$STATE/last-dump" 2>/dev/null) != "$latest" ]]; then

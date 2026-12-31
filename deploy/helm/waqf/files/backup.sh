@@ -105,11 +105,16 @@ app_up() { (exec 3<>"/dev/tcp/127.0.0.1/${WAQF_APP_PORT:-8080}") 2>/dev/null; }
 
 # answer : ce que la copie hors du cluster demande. Rien n'est écrit dans `offsite/`, le seul dossier où l'autre pod peut écrire.
 answer() {
-	local latest
+	local latest state
 	[[ ${WAQF_OFFSITE:-} == true && $OFFSITE/ask -nt $DIR/kept.list ]] || return 0
+	# La copie attend : sauvegarde du jour pas encore faite, ou restauration pas confirmée (la dernière sauvegarde est celle d'une autre base).
+	! due || return 0
+	state=$(psql -d waqf -v ON_ERROR_STOP=1 -tAXc "SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname = 'waqf'") || return 1
+	[[ ! $state =~ ^waqf-restauration\ (essai|annulee)\  ]] || return 0
 	latest=$(written waqf | tail -n 1)
 	[[ -z $latest ]] || chmod 640 "$DIR/$latest" "$DIR/${latest%.dump}.roles.sql" || return 1
-	psql -d waqf -v ON_ERROR_STOP=1 -tAX >"$DIR/.part.list" <<<"SELECT 'days ' || org_backup_days FROM public.service_settings WHERE org_backup_days IS NOT NULL;
+	echo "dump $latest" >"$DIR/.part.list"
+	psql -d waqf -v ON_ERROR_STOP=1 -tAX >>"$DIR/.part.list" <<<"SELECT 'days ' || org_backup_days FROM public.service_settings WHERE org_backup_days IS NOT NULL;
 SELECT 'file ' || encode(blob_sha256, 'hex') FROM ($KEPT) k;
 SELECT 'fin';" || return 1
 	chmod 640 "$DIR/.part.list" && mv "$DIR/.part.list" "$DIR/kept.list"
@@ -126,8 +131,10 @@ umask 077
 mkdir -p "$DIR"
 if [[ ${WAQF_OFFSITE:-} == true ]]; then
 	# Le groupe est celui des seuls conteneurs de l'application et de la copie. Chaque sauvegarde reste en 0600 jusqu'à ce qu'elle parte.
-	mkdir -p "$OFFSITE"
-	chmod 750 "$DIR" && chmod 770 "$OFFSITE" || die "dossier de la copie hors du cluster impossible à ouvrir"
+	# Un job parti avant ce conteneur l'a fait créer par Kubernetes, à root : remplacé. Rien de tout cela n'arrête les sauvegardes.
+	[[ ! -e $OFFSITE || -O $OFFSITE ]] || rmdir "$OFFSITE" 2>/dev/null || mv "$OFFSITE" "$DIR/.offsite-$(date +%s)" || true
+	{ mkdir -p "$OFFSITE" && chmod 750 "$DIR" && chmod 770 "$OFFSITE"; } ||
+		echo "backup.sh : dossier de la copie hors du cluster impossible à préparer, elle échouera" >&2
 fi
 case ${1:-} in
 check)
@@ -190,6 +197,7 @@ watch)
 		# Entre deux contrôles, répondre à la copie hors du cluster. Une panne se dit une fois par contrôle.
 		left=$WATCH_SECONDS said=
 		while ((left > 0)); do
+			began=$SECONDS
 			if ! answer && [[ -z $said ]]; then
 				echo "backup.sh : ECHEC de la liste des fichiers pour la copie hors du cluster, nouvel essai" >&2
 				said=1
@@ -197,7 +205,7 @@ watch)
 			sleep "$pause" &
 			child=$!
 			wait "$child"
-			left=$((left - pause))
+			left=$((left - (SECONDS - began > pause ? SECONDS - began : pause)))
 		done
 	done
 	;;
