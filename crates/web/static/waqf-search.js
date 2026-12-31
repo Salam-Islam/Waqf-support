@@ -70,6 +70,11 @@
         return true;
       }
     };
+    // Clavier qui n'écrit pas en lettres latines (arabe) : la touche de la même place sur un clavier latin, comme waqf-keys.js.
+    const keyOf = (event) => {
+      if (/^[\x00-\x7f]/.test(event.key) || event.shiftKey) return event.key;
+      return event.code === "Slash" ? "/" : (/^Key([A-Z])$/.exec(event.code)?.[1].toLowerCase() ?? event.key);
+    };
     const move = (step) => {
       const list = rows();
       if (list.length === 0) return false;
@@ -86,6 +91,7 @@
       if (document.querySelector("dialog[open]")) return;
       // Une case cochée n'est pas un champ de saisie : les flèches, j, k et x y restent actives.
       const typing = event.target instanceof Element && event.target.closest('input:not([type="checkbox"]), textarea, select');
+      const key = keyOf(event);
       let acted = false;
       if (event.key === "Escape") {
         // Dans le champ rempli, Échap le vide ; ailleurs, retour à ma file.
@@ -96,11 +102,11 @@
         acted = move(1);
       } else if (event.key === "ArrowUp" && !typing) {
         acted = move(-1);
-      } else if (!typing && single() && (event.key === "j" || event.key === "k")) {
-        acted = move(event.key === "j" ? 1 : -1);
-      } else if (!typing && single() && event.key === "x") {
+      } else if (!typing && single() && (key === "j" || key === "k")) {
+        acted = move(key === "j" ? 1 : -1);
+      } else if (!typing && single() && key === "x") {
         acted = toggle();
-      } else if (!typing && single() && event.key === "/") {
+      } else if (!typing && single() && key === "/") {
         field.focus();
         field.select();
         acted = true;
