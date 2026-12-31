@@ -57,7 +57,7 @@
   <text x="28" y="60" class="sous">Quatre étapes sont à vous, une commande fait le reste.</text>
   <rect x="28" y="112" width="196" height="106" rx="8" class="acteur"/>
   <text x="126.0" y="144" class="nom" text-anchor="middle">La machine</text>
-  <text x="126.0" y="162" class="note" text-anchor="middle">Debian 13, x86-64</text>
+  <text x="126.0" y="162" class="note" text-anchor="middle">Debian ou Ubuntu, x86-64</text>
   <text x="126.0" y="178" class="note" text-anchor="middle">4 Go, disque de 30 Go</text>
   <text x="126.0" y="196" class="note" text-anchor="middle">22, 80, 443 ouverts</text>
   <circle cx="32" cy="112" r="11" class="puce"/>

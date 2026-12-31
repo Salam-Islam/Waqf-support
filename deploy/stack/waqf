@@ -7,6 +7,7 @@
 #   sudo waqf offsite    régler la copie chiffrée hors du serveur : questions, essai, première copie (offsite-setup.sh)
 #   sudo waqf restore    remettre une sauvegarde ; « --from <dossier> » : la copie d'un autre serveur (restore.sh)
 #   sudo waqf resume     rallumer l'envoi après une restauration, une fois les demandes relues
+#   sudo waqf domain     changer l'adresse web : « sudo waqf domain support.mon-association.org » (domain.sh)
 #   sudo waqf logs       les derniers messages de l'application
 # Rien ici ne sait mieux faire que les scripts qu'il appelle : il les trouve, les lance sous le bon compte et traduit leur réponse.
 # Retour arrière : release.sh note dans `state/previous` la version remplacée et ses fichiers, et VERSIONS.md dit si le retour
@@ -153,6 +154,7 @@ limits() {
 # lay <dossier> : remet les fichiers de la pile de ce dossier. Les réglages du serveur restent, et la liste des versions la plus récente aussi.
 lay() {
 	local file name
+	: "${TARGET:?}"
 	while IFS= read -r -d '' file; do
 		name=${file#"$1/"}
 		case $name in waqf.env | config.local.toml | VERSIONS.md | *.nouveau) continue ;; esac
@@ -160,14 +162,17 @@ lay() {
 	done < <(find "$1" -type f -print0)
 }
 
+# place <dossier> : fichiers posés, puis raccord des sites voisins (voir release.sh).
+place() { lay "$1" && { [[ ! -f $HOOK ]] || bash "$HOOK" "$TARGET" >/dev/null; }; }
+
 rollback() {
-	local previous files replaced from to said="" sure=1 answer copy free
+	local previous files replaced from to said="" sure=1 answer copy free readable dump=""
 	exec 8>"$TARGET.lock"
 	flock --nonblock 8 || die "une livraison est en cours"
 	# Écrit par `deploy` : chaque champ a un format fermé, et le dossier est cherché à côté de la pile, où seul root écrit.
-	[[ -r $WAQF_STATE/previous && $(<"$WAQF_STATE/previous") =~ ^($DIGEST)\ (stack\.avant-[0-9]{8}T[0-9]{6}Z)\ ($DIGEST)$ ]] ||
+	[[ -r $WAQF_STATE/previous && $(<"$WAQF_STATE/previous") =~ ^($DIGEST)\ (stack\.avant-[0-9]{8}T[0-9]{6}Z)\ ($DIGEST)(\ (-|avant-migration-[0-9]{8}T[0-9]{6}Z\.dump))?$ ]] ||
 		die "aucune version d'avant notée sur ce serveur : retour à la main, docs/OPERATIONS.md §2"
-	previous=${BASH_REMATCH[1]} files=$ROOT/${BASH_REMATCH[2]} replaced=${BASH_REMATCH[3]}
+	previous=${BASH_REMATCH[1]} files=$ROOT/${BASH_REMATCH[2]} replaced=${BASH_REMATCH[3]} readable=${BASH_REMATCH[5]:--}
 	[[ $replaced == "$digest" ]] || die "la version en service a été livrée à la main : la version d'avant n'est pas sûre (docs/OPERATIONS.md §2)"
 	[[ -x $files/deploy.sh && ! -L $files ]] || die "fichiers de la version d'avant absents ($files) : docs/OPERATIONS.md §2"
 	free=$(df --output=avail -k "$TARGET" | tail -1)
@@ -181,11 +186,29 @@ rollback() {
 		# Une image sans numéro est d'avant la première version.
 		said=$(limits "${from%%+*}" "$(sed 's/+.*//' <<<"${to:-0.0.0}")")
 		[[ -z $said ]] || printf 'Retour arrière, version par version :\n%s\n' "$said"
-		[[ -z $said ]] || ! grep -qvE '^[0-9.]+ : possible\b' <<<"$said" ||
-			die "la version d'avant ne marche plus sur la base : restaurer la sauvegarde faite avant la mise à jour (docs/OPERATIONS.md §3) ; rien n'a été changé"
+		if [[ -n $said ]] && grep -qvE '^[0-9.]+ : possible\b' <<<"$said"; then
+			grep -qE '^[0-9.]+ : impossible\b' <<<"$said" || die "VERSIONS.md ne dit pas si la version d'avant marche encore sur la base (docs/OPERATIONS.md §2) ; rien n'a été changé"
+			# Celle que deploy.sh a notée, jamais une autre : une plus récente peut déjà être au nouveau schéma, que rien ne refuserait.
+			[[ $readable != - && -s $BACKUPS/$readable ]] || die "la version d'avant ne marche plus sur la base, et la sauvegarde qu'elle sait lire n'est plus là (docs/OPERATIONS.md §3) ; rien n'a été changé"
+			dump=$readable
+		fi
 		grep -qF "## ${from%%+*} (" "$TARGET/VERSIONS.md" || sure=0
 	else
 		sure=0
+	fi
+	if [[ -n $dump ]]; then
+		echo "La version d'avant ne marche plus sur la base actuelle. Elle revient avec la dernière sauvegarde qu'elle sait lire, faite avant la mise à jour."
+		copy=$TARGET.avant-$(date -u +%Y%m%dT%H%M%SZ)
+		# restore.sh prend les mêmes verrous, copie les fichiers en service, dit ce qui disparaît, demande l'adresse du site, et remet tout au premier échec.
+		exec 8>&-
+		export -f lay place
+		export HOOK
+		# Une connexion coupée tue ce script, pas restore.sh : il doit rester pour noter le retour. Une commande vide, pas '', que
+		# restore.sh hériterait jusque dans sa question.
+		trap : HUP PIPE INT TERM
+		WAQF_BACK_FROM=$digest WAQF_BACK_FILES=$files WAQF_BACK_DIGEST=$previous WAQF_BACK_COPY=$copy bash "$TARGET/restore.sh" "$dump" || exit 1
+		exec > >(exec tee -p -a "$TARGET.log") 2>&1
+		returned
 	fi
 	[[ $from != *+* && $to != *+* && -n $to && $sure == 1 ]] ||
 		echo "ATTENTION : rien ne garantit que l'ancienne version marche encore sur la base (version sans numéro ou absente de la liste ; docs/OPERATIONS.md §2)."
@@ -199,7 +222,7 @@ rollback() {
 	copy=$TARGET.avant-$(date -u +%Y%m%dT%H%M%SZ)
 	[[ ! -e $copy ]] || die "$copy existe déjà"
 	cp -a "$TARGET" "$copy" || die "copie des fichiers en service impossible ; rien n'a été changé"
-	if ! lay "$files" || { [[ -f $HOOK ]] && ! bash "$HOOK" "$TARGET" >/dev/null; }; then
+	if ! place "$files"; then
 		lay "$copy" || die "fichiers de la pile à remettre à la main depuis $copy"
 		die "fichiers de la version d'avant pas posés ; ceux en service sont remis, rien n'a été redémarré"
 	fi
@@ -213,14 +236,24 @@ rollback() {
 		status || true
 		exit 1
 	fi
-	as_deploy tee "$WAQF_STATE/previous" <<<"$digest $(basename "$copy") $previous" >/dev/null
+	returned
+}
+
+# returned : suite commune d'un retour réussi, avec les variables de rollback.
+returned() {
+	readable=-
+	# Écrite par deploy.sh ; celle d'une autre version ne compte pas.
+	if [[ -r $WAQF_STATE/replaced && $(<"$WAQF_STATE/replaced") == "$digest "* ]]; then readable=$(awk '{ print $3 }' "$WAQF_STATE/replaced"); fi
+	as_deploy tee "$WAQF_STATE/previous" <<<"$digest $(basename "$copy") $previous ${readable:--}" >/dev/null
 	# La minuterie des mises à jour ne remet pas seule la version qu'on vient de quitter (update.sh).
 	[[ -z $from ]] || as_deploy tee "$WAQF_STATE/update-tried" <<<"${from%%+*}" >/dev/null
+	as_deploy rm -f "$WAQF_STATE/leaving"
 	digest=$previous
 	echo
-	echo "REVENU à la version d'avant (${to:-sans numéro}). « sudo waqf rollback » de nouveau annulerait ce retour."
+	echo "REVENU à la version d'avant (${to:-sans numéro}). « sudo waqf rollback » de nouveau annulerait ce retour${dump:+, sans rendre les données}."
 	# Code 2, comme release.sh : c'est fait, mais un point est à voir.
 	status || exit 2
+	exit 0
 }
 
 backup() {
@@ -255,11 +288,11 @@ resume() {
 [[ -r $TARGET/waqf.env ]] || die "application pas installée ici ($TARGET/waqf.env absent) : docs/INSTALLER.md"
 command=${1:-}
 shift || usage
-[[ $# -eq 0 || $command == update || $command == logs || $command == restore ]] || usage
+[[ $# -eq 0 || $command == update || $command == logs || $command == restore || $command == domain ]] || usage
 # `deploy` garde le dossier courant : lancé depuis un dossier personnel fermé (0700), Docker Compose échouerait.
 cd "$TARGET"
 case $command in
-update | restore) exec bash "$TARGET/$command.sh" "$@" ;;
+update | restore | domain) exec bash "$TARGET/$command.sh" "$@" ;;
 offsite) exec bash "$TARGET/offsite-setup.sh" ;;
 esac
 set -a

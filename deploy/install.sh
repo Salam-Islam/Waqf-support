@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Première installation chez une organisation, en une commande (P2-T50b, guide : docs/INSTALLER.md). Sur une machine
-# neuve et réservée à l'outil, Debian 13, depuis un compte qui a sudo et une clé SSH :
+# neuve et réservée à l'outil, Debian 13 ou Ubuntu LTS (24.04, 26.04), depuis un compte qui a sudo et une clé SSH :
 #   (cloner puis choisir la dernière version numérotée : docs/INSTALLER.md)   sudo bash waqf-support/deploy/install.sh
 # Pose deux questions (domaine, adresse du premier propriétaire), contrôle la machine, demande « oui », puis enchaîne
 # setup-server.sh (serveur), first-deploy.sh (application) et bootstrap-admin (lien du premier compte).
@@ -100,7 +100,7 @@ readonly IDENTITY=https://github.com/$repo/.github/workflows/ci.yml@refs/heads/m
 echo "== Contrôles (rien n'est écrit)"
 problems=()
 problem() { problems+=("$1"); }
-[[ $(. "$PREFIX/etc/os-release" && echo "${ID:-} ${VERSION_ID:-}") == "debian 13" ]] || problem "il faut Debian 13"
+[[ $(. "$PREFIX/etc/os-release" && echo "${ID:-} ${VERSION_ID:-}") =~ ^(debian\ 13|ubuntu\ (24|26)\.04)$ ]] || problem "il faut Debian 13, Ubuntu 24.04 ou Ubuntu 26.04"
 [[ $(uname -m) == x86_64 ]] || problem "il faut un processeur x86-64 (l'image n'existe pas encore pour ARM)"
 memory=$(awk '$1 == "MemTotal:" { print $2 }' "$PREFIX/proc/meminfo")
 ((memory >= MIN_MEMORY_KIB)) || problem "il faut 4 Go de mémoire au moins"
@@ -124,6 +124,7 @@ own_caddy=""
 if command -v docker >/dev/null; then
 	own_caddy=$(docker ps --quiet --filter label=com.docker.compose.project=waqf --filter label=com.docker.compose.service=caddy 2>/dev/null || true)
 	# setup-server.sh garde un Docker déjà installé : il lui faut ces deux compléments.
+	[[ $(command -v docker) != /snap/* ]] || problem "Docker vient de « snap », qui ne voit pas les fichiers de l'outil : sudo snap remove docker, le script installera le bon"
 	docker compose version >/dev/null 2>&1 && docker buildx version >/dev/null 2>&1 ||
 		problem "Docker est déjà installé sans « compose » ou « buildx » : le retirer, le script installera le bon"
 fi
@@ -148,7 +149,7 @@ cat <<TXT
 Ce qui va changer sur cette machine, à réserver à l'outil :
   - SSH : par clé seulement, pour « $admin » et « deploy » ; plus de mot de passe, plus de root ;
   - pare-feu : remis à zéro, seuls SSH, 80 et 443 restent ouverts ;
-  - Docker et cosign installés ; mises à jour de sécurité de Debian et sauvegarde chaque nuit activées ;
+  - Docker et cosign installés ; mises à jour de sécurité du système et sauvegarde chaque nuit activées ;
   - l'application en ligne sur https://$DOMAIN ; elle et ses mises à jour viennent de github.com/$repo
 Gardez cette fenêtre ouverte jusqu'à avoir réussi une nouvelle connexion SSH.
 
