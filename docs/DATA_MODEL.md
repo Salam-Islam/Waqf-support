@@ -495,6 +495,9 @@ CREATE TABLE conversations (
   first_response_due_at timestamptz,            -- non remplie : échéances SLA calculées à la lecture (P2-T4c1), règle écrite une
                                                 --   seule fois : fonction conversation_sla(objectifs, instant), STABLE, search_path
                                                 --   figé, EXECUTE pour app_rw seul (migration 0090), lue par la liste et les compteurs
+                                                --   la règle est dans conversation_due(objectifs), 0212 : une échéance par demande,
+                                                --   sans SET pour être fondue dans la requête, EXECUTE pour app_rw seul ; la liste la
+                                                --   lit pour les lignes de la page
   resolution_due_at     timestamptz,            -- non remplie (idem)
   first_responded_at    timestamptz,            -- non remplie : lue dans messages (réponse publique partie)
   confirmed_email  citext REFERENCES contact_emails(email) ON UPDATE CASCADE ON DELETE SET NULL, -- 0112 : adresse du formulaire confirmée par le lien de suivi ; on y répond

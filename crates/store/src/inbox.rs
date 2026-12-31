@@ -71,8 +71,8 @@ impl TryFrom<Option<String>> for SlaMark {
 }
 
 /// Lecture des échéances SLA (F-SLA-1, P2-T4c) : les objectifs de chaque priorité et l'instant de la lecture. La règle
-/// est écrite une seule fois, dans la fonction SQL `conversation_sla` (migration 0090) ; les colonnes `*_due_at`
-/// restent vides.
+/// est écrite une seule fois, dans la fonction SQL `conversation_due` (migration 0212), que lit `conversation_sla` ; les
+/// colonnes `*_due_at` restent vides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SlaClock {
     pub policy: SlaPolicy,
@@ -143,9 +143,15 @@ pub async fn list(
     // `page` choisit d'abord les demandes de la page ; contact, aperçu et marques ne sont lus que pour elles, et non
     // pour toute la vue avant le tri (budget de vitesse, P2-T20). Tri « récentes » : le curseur est une comparaison de
     // lignes, que l'index `(status, updated_at DESC, id DESC)` sait suivre ; un numéro inconnu la rend nulle (page vide).
+    // `sla` lit toutes les demandes ouvertes, donc seulement pour les vues « En retard » et « Bientôt en retard » (une CTE
+    // jamais lue n'est pas calculée) ; l'échéance montrée sur chaque ligne ne se calcule que pour la page (P2-T56a).
+    // `OFFSET 0` oblige PostgreSQL à partir des lignes de la page : sans lui, il peut préférer calculer toutes les demandes
+    // ouvertes puis les joindre (51 ms mesurées au lieu de 4 sur 36 000 demandes).
     let mut rows: Vec<InboxRow> = sqlx::query_as(
         "WITH cursor AS (SELECT priority, updated_at, id FROM conversations WHERE number = $3),
          sla AS MATERIALIZED (SELECT * FROM conversation_sla($15, $16, $17, $18, $19)),
+         instants AS (SELECT 'epoch'::timestamptz + $18::bigint * interval '1 microsecond' AS now,
+                             'epoch'::timestamptz + $19::bigint * interval '1 microsecond' AS soon),
          page AS (
            SELECT c.id, c.channel, c.confirmed_email, c.reply_email, c.number, c.subject, c.contact_id, c.status, c.assignee_id, c.updated_at, c.priority
            FROM conversations c
@@ -206,8 +212,11 @@ pub async fn list(
                         AND d.body IS NOT NULL) AS reply_ready,
                 EXISTS (SELECT 1 FROM note_mentions nm WHERE nm.conversation_id = c.id AND nm.agent_id = $2::uuid
                         AND nm.seen_at IS NULL) AS mention_unseen,
-                (SELECT s.sla FROM sla s WHERE s.conversation_id = c.id) AS sla
+                CASE WHEN due.at <= i.now THEN 'late' WHEN due.at <= i.soon THEN 'soon' END AS sla
          FROM page c
+         CROSS JOIN instants i
+         LEFT JOIN LATERAL (SELECT d.due AS at FROM conversation_due($15, $16, $17) d
+                            WHERE d.conversation_id = c.id AND d.status = 'open' OFFSET 0) due ON true
          JOIN contacts ct ON ct.id = c.contact_id
          LEFT JOIN agents a ON a.id = c.assignee_id
          LEFT JOIN LATERAL (SELECT em.from_junk, em.sender_mismatch, em.suspicion FROM messages m
@@ -251,6 +260,9 @@ pub async fn list(
     .bind(filter.product.as_ref().map(CodeFilter::as_str))
     .bind(filter.theme.as_ref().map(CodeFilter::as_str))
     .bind(filter.assignee == Some(AssigneeFilter::Away))
+    // Sans nom, donc planifiée avec les vraies valeurs (comme `search`) : le plan générique, possible après cinq exécutions,
+    // ne connaît pas la vue demandée et relit toute la table (110 ms mesurées au lieu de 4 sur 360 000 demandes).
+    .persistent(false)
     .fetch_all(conn)
     .await?;
     let full = rows.len() > usize::from(limits::INBOX_PAGE_MAX);
