@@ -838,7 +838,10 @@ pub(crate) async fn page(
         }
     };
     let (reply_files, reply_files_more) = crate::reply_files::chips(attached);
-    let (ai, translations) = ai;
+    let (mut ai, translations) = ai;
+    if let Some(recap) = ai.as_mut().and_then(|panel| panel.recap.as_mut()) {
+        recap.others = page.messages.iter().any(|m| m.sender_mismatch || m.attached_unverified);
+    }
     let head = page.head;
     let (number, older) = (number.to_text(prefix), page.older);
     let subject = neutralize_bidi(&head.subject);

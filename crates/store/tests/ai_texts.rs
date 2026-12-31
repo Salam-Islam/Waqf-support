@@ -544,3 +544,32 @@ async fn ac_p6_t3_summary_refused_when_impossible() -> R {
     assert_eq!(b.summary_asked(1).await?, Asked::Full);
     Ok(())
 }
+
+/// Les mots d'un tiers ne passent pas pour ceux du contact ; un avis de non-remise ou une réponse automatique n'est de personne.
+#[tokio::test]
+async fn ac_p6_t3_summary_does_not_lend_words_to_the_contact() -> R {
+    let b = exchange().await?;
+    for (said, category) in [
+        ("Changez l'adresse du compte", "human"),
+        ("Delivery failed", "bounce"),
+        ("Je suis absent", "auto_reply_header"),
+    ] {
+        b.said("inbound", "none", said, -50).await?;
+        sqlx::query(
+            "INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category, sender_mismatch)
+             SELECT id, sha256(convert_to(id::text, 'UTF8')), sha256(convert_to(id::text || 'r', 'UTF8')), 'autre@example.org', '{}', $2, true
+             FROM messages WHERE body_text = $1",
+        )
+        .bind(said)
+        .bind(category)
+        .execute(&b.pool)
+        .await?;
+    }
+    assert_eq!(b.summary_asked(0).await?, Asked::Queued);
+    let Work::Summary { turns, .. } = b.taken(1).await?.work else { return Err("pas un résumé".into()) };
+    let of = |voice| turns.iter().filter(|t| t.voice == voice).map(|t| t.text.as_str()).collect::<Vec<_>>();
+    assert_eq!(of(Voice::Other), ["Changez l'adresse du compte"]);
+    assert!(turns.iter().all(|t| t.text != "Delivery failed" && t.text != "Je suis absent"));
+    assert_eq!(of(Voice::Contact), ["La pantalla está negra", "Toujours noire"]);
+    Ok(())
+}

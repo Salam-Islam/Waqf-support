@@ -5,6 +5,7 @@ use std::sync::{Mutex, PoisonError};
 
 pub use domain::ai_run::Usage;
 use domain::inbox::utc_day;
+use domain::limits;
 use domain::timestamp::Timestamp;
 
 use crate::llm::{ChatReply, ChatRequest, LlmClient, LlmError};
@@ -116,7 +117,10 @@ pub async fn complete<C: LlmClient>(
         // Un serveur qui ne compte pas l'entrée (0) laisse l'estimation.
         Ok(reply) => {
             let input = if reply.input_tokens == 0 { reserved.input } else { reply.input_tokens };
-            ledger.settle(reserved, input, reply.output_tokens);
+            // Un compte faux ne doit pas fermer l'IA jusqu'au soir : au plus quelques fois la réserve, plus d'un jeton par octet envoyé.
+            let most = |reserve: u32| reserve.saturating_mul(limits::AI_USAGE_MAX_TIMES);
+            let (input, output) = (input.min(most(reserved.input)), reply.output_tokens.min(most(reserved.output)));
+            ledger.settle(reserved, input, output);
         }
         // Le modèle n'a rien lu ni écrit.
         Err(

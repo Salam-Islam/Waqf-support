@@ -1672,3 +1672,16 @@ async fn ac_p3_t3_confirm_never_escapes_an_erasure() -> TestResult {
     }
     Ok(())
 }
+
+/// Le chemin suivi dans le bot part avec la personne, comme ses réponses au bot ; celui des autres reste.
+#[tokio::test]
+async fn ac_p2_t8_erasure_takes_the_bot_path() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sqlx::query("UPDATE conversations SET bot_path = '{0,1}'").execute(&pool).await?;
+    assert_eq!(erase(&pool, NADIA).await??, ALONE);
+    let kept = "SELECT DISTINCT (contact_id = '0190a8f0-0000-7000-8000-0000000000c1')::text || array_to_string(bot_path, '.') \
+                FROM conversations ORDER BY 1";
+    assert_eq!(texts(&pool, kept).await?, ["false0.1", "true"]);
+    Ok(())
+}

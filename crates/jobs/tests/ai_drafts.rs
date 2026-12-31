@@ -883,7 +883,7 @@ async fn ac_p6_t3_task_refuses_an_unfaithful_text() -> R {
     let (capture, _guard) = support::Capture::install();
     let told = || {
         let lines = capture.all();
-        ["aucune traduction de l'IA", "traduction par l'IA impossible"]
+        ["aucun texte de l'IA", "texte de l'IA impossible"]
             .map(|text| lines.iter().filter(|line| line.get("message").is_some_and(|m| m == text)).count())
     };
     b.pass(vec![reply("L'écran est noir depuis 18:30")]).await;
@@ -1329,4 +1329,36 @@ impl LlmClient for Either {
             }
         }
     }
+}
+
+/// Un service qui compte des milliards de jetons ne ferme pas l'IA jusqu'au soir : son compte est borné.
+#[tokio::test]
+async fn ac_p6_t12_inflated_usage_does_not_stop_the_server_model() -> R {
+    let b = bench().await?;
+    b.turned_on().await?;
+    b.service_chosen().await?;
+    let card = b.card(0).await?;
+    b.trial(QUESTION).await?;
+    let huge = written_outside(card).map(|mut reply| {
+        reply.input_tokens = u32::MAX;
+        reply
+    });
+    b.both(vec![chosen(), reply(FORM)], vec![huge]).await?;
+    b.sql("UPDATE service_settings SET ai_uses = '{}'").await?;
+    b.asked(QUESTION).await?;
+    let local = b.pass(vec![chosen(), answer(card)]).await;
+    assert_eq!(local.len(), 2);
+    assert!(matches!(b.state().await?, Some(State::Written(_))));
+    Ok(())
+}
+
+/// Un caractère nul rendu par le modèle, que PostgreSQL refuse : la traduction est écartée, pas une panne.
+#[tokio::test]
+async fn ac_p6_t3_nul_from_the_model_is_refused() -> R {
+    let b = bench().await?;
+    b.turned_on().await?;
+    translation_asked(&b).await?;
+    b.pass(vec![reply("L'écran est\0 noir depuis 18:30")]).await;
+    assert_eq!(translated(&b).await?, Some(ai_texts::State::Nothing(Reason::Refused)));
+    Ok(())
 }

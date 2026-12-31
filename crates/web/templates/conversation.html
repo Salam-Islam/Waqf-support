@@ -272,6 +272,9 @@
 {%- if r.cut %}
 <p class="ia-prudence">{{ tr.msg("ai-recap-cut") }}</p>
 {%- endif %}
+{%- if r.others %}
+<p class="ia-prudence">{{ tr.msg("ai-recap-others") }}</p>
+{%- endif %}
 <div class="rich ia-lu" lang="{{ r.lang }}" tabindex="0" role="group" aria-label="{{ tr.msg("ai-recap-ready") }}">
 {%- call rich::blocks(&r.blocks, false) %}{% endcall %}
 </div>

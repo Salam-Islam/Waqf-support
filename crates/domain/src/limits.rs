@@ -906,6 +906,9 @@ pub const RESPONSE_LIST_MAX: usize = 500;
 /// Formulaire d'une réponse : titre, texte et texte d'email encodés (un caractère peut prendre 12 octets).
 pub const RESPONSE_FORM_MAX_BYTES: usize = 96 * KIB;
 
+/// Jetons comptés par un serveur d'IA pour un appel, au plus tant de fois la réserve (un jeton pour 3 octets) : au-delà, son compte est faux.
+pub const AI_USAGE_MAX_TIMES: u32 = 4;
+
 /// IA (P6-T1, AI §5) : chiffres (séparés au plus par de petits trous) à partir desquels un nombre est masqué avant
 /// l'envoi au modèle (téléphone, IBAN, carte) ; en dessous, une version ou un petit code reste lisible.
 pub const AI_REDACT_MIN_DIGITS: usize = 7;

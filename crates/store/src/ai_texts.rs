@@ -277,23 +277,24 @@ async fn authors(conn: &mut PgConnection, conversation: &str) -> Result<Vec<Stri
     Ok(authors.bind(conversation).bind(limits::AI_RECAP_MESSAGES_MAX).fetch_all(conn).await?)
 }
 
-/// Ce qu'un résumé peut lire : messages reçus d'une personne et réponses parties ; jamais une note interne, ni une réponse qu'on peut
+/// Ce qu'un résumé peut lire : messages reçus d'une personne (ni avis de non-remise, ni réponse automatique) et réponses parties ; jamais une note interne, ni une réponse qu'on peut
 /// encore annuler. Vrai s'il y en a assez pour un résumé, et leur empreinte : une réponse partie plus tard ou un message daté d'avant la
 /// changent aussi. Même filtre que [`turns`].
 async fn exchange(conn: &mut PgConnection, conversation: &str) -> Result<(bool, Option<String>), RepoError> {
     let found = sqlx::query_as(
         "SELECT count(*) >= $2 AND coalesce(bool_or(m.kind = 'inbound'), false), md5(string_agg(m.id::text, ',' ORDER BY m.id))
-         FROM messages m WHERE m.conversation_id = $1::uuid AND (m.kind = 'inbound' AND NOT EXISTS (SELECT 1 FROM email_meta e WHERE e.message_id_pk = m.id AND e.category = 'ack_bounce')
+         FROM messages m WHERE m.conversation_id = $1::uuid AND (m.kind = 'inbound' AND NOT EXISTS (SELECT 1 FROM email_meta e WHERE e.message_id_pk = m.id AND e.category IN ('ack_bounce', 'bounce', 'auto_reply_header', 'auto_reply_subject', 'read_receipt'))
                 OR m.kind = 'public_reply' AND m.delivery IN ('held', 'sent'))",
     );
     Ok(found.bind(conversation).bind(limits::AI_RECAP_MIN_MESSAGES).fetch_one(conn).await?)
 }
 
 async fn turns(conn: &mut PgConnection, conversation: &str) -> Result<Work, RepoError> {
-    let turns: Vec<(bool, String, bool)> = sqlx::query_as(
+    let turns: Vec<(bool, String, bool, bool)> = sqlx::query_as(
         "SELECT m.kind = 'inbound', left(coalesce(m.body_new_text, m.body_text), $2),
-                char_length(coalesce(m.body_new_text, m.body_text)) > $2
-         FROM messages m WHERE m.conversation_id = $1::uuid AND (m.kind = 'inbound' AND NOT EXISTS (SELECT 1 FROM email_meta e WHERE e.message_id_pk = m.id AND e.category = 'ack_bounce')
+                char_length(coalesce(m.body_new_text, m.body_text)) > $2,
+                EXISTS (SELECT 1 FROM email_meta e WHERE e.message_id_pk = m.id AND (e.sender_mismatch OR e.attached_unverified))
+         FROM messages m WHERE m.conversation_id = $1::uuid AND (m.kind = 'inbound' AND NOT EXISTS (SELECT 1 FROM email_meta e WHERE e.message_id_pk = m.id AND e.category IN ('ack_bounce', 'bounce', 'auto_reply_header', 'auto_reply_subject', 'read_receipt'))
                 OR m.kind = 'public_reply' AND m.delivery IN ('held', 'sent'))
          ORDER BY m.created_at DESC, m.id DESC LIMIT $3",
     )
@@ -304,9 +305,14 @@ async fn turns(conn: &mut PgConnection, conversation: &str) -> Result<Work, Repo
     .await?;
     let max = usize::try_from(limits::AI_RECAP_MESSAGES_MAX).map_err(|_| RepoError::Corrupt)?;
     let older = turns.len() > max;
-    let voice = |contact| if contact { Voice::Contact } else { Voice::Team };
+    let voice = |contact, unproven| match (contact, unproven) {
+        (false, _) => Voice::Team,
+        (true, true) => Voice::Other,
+        (true, false) => Voice::Contact,
+    };
     let said = turns.into_iter().take(max).rev();
-    let turns = said.map(|(contact, text, cut)| Turn { voice: voice(contact), text, cut }).collect();
+    let turns =
+        said.map(|(contact, text, cut, unproven)| Turn { voice: voice(contact, unproven), text, cut }).collect();
     Ok(Work::Summary { turns, older })
 }
 
