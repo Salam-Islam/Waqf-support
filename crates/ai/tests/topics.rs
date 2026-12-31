@@ -69,6 +69,8 @@ fn ac_p6_t10_topic_forms() {
         ("شاشة", "الشاشات", true),
         // « es » ne s'enlève qu'après x, z, ch, sh ou ss : « portes » n'est pas « port ».
         ("port", "Les portes sont fermées", false),
+        // Le « x » du pluriel ne suit qu'un « u » : « index » n'est pas « inde ».
+        ("inde", "Voir l'index", false),
     ];
     for (topic, text, wanted) in cases {
         assert_eq!(reserved(text, topic).unwrap(), wanted.then_some(Reserved::Topic), "{topic} : {text}");
