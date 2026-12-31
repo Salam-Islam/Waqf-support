@@ -80,6 +80,7 @@ pub mod signature;
 pub mod sla;
 pub mod source;
 pub mod tag;
+pub mod team_hours;
 pub mod text_diff;
 pub mod threading;
 pub mod time_zone;

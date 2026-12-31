@@ -16,6 +16,7 @@ use domain::profile::Profile;
 use domain::routing::Routing;
 use domain::search::{SearchText, Words, normalize};
 use domain::service_settings::{BOT_REVIEW, Everyday, Field, Lasting, Reminders, ServiceSettings, SessionRule};
+use domain::team_hours::TeamHours;
 use domain::time_zone::TimeZone;
 use domain::updates::{UpdateMode, Waiting};
 use store::bot::BotStoreError;
@@ -90,6 +91,7 @@ struct Read {
     review: u32,
     /// Fuseau de l'organisation.
     zone: TimeZone,
+    hours: TeamHours,
     /// Profil que suivent les réglages.
     profile: Option<Profile>,
     /// Sites que les réponses et le bot peuvent citer.
@@ -136,7 +138,7 @@ async fn read(state: &AppState, principal: &Principal) -> Result<Read, ReadError
         in_effect(state, updates::rule(&mut conn).await?.0.mode()),
         still_waiting(updates::seen(&mut conn).await?, &state.version),
     );
-    let (zone, _) = store::service_settings::time_zone(&mut *conn).await?;
+    let ((hours, zone), _) = store::service_settings::team_hours::team_hours(&mut *conn).await?;
     let links = state.links(&mut conn).await?.entries().len();
     let owner_warning = match can_manage_team(principal) {
         Ok(cap) => owner_warning(store::team::owners(&mut conn, &cap).await.map_err(RepoError::from)?),
@@ -154,6 +156,7 @@ async fn read(state: &AppState, principal: &Principal) -> Result<Read, ReadError
         rules,
         review,
         zone,
+        hours,
         profile,
         sessions,
         updates,
@@ -241,6 +244,7 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
     let (mode, waiting) = read.updates;
     let updates = waiting
         .map_or_else(|| tr.msg(&mode_key(mode)), |waiting| tr.with("updates-waiting", waiting.release.to_string()));
+    let hours = read.hours.spoken(tr.lang()).unwrap_or_else(|| tr.msg("org-hours-none"));
     let colour = tr.accent().map_or_else(|| tr.msg("org-accent-original"), |sheet| sheet.colour);
     let logo = if tr.logo().is_some() { "org-logo-on" } else { "org-logo-none" };
     let groups = [
@@ -253,6 +257,7 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
                 link(everyday, "/admin/organisation#couleur", "org-accent", colour),
                 link(everyday, "/admin/organisation#langues", "org-languages", offered.join(" · ")),
                 link(everyday, "/admin/organisation#fuseau", "org-zone", read.zone.spoken()),
+                link(everyday, "/admin/organisation#horaires", "org-hours", hours),
                 link(everyday, "/admin/organisation#confidentialite", "org-policy", tr.msg(policy)),
                 link(everyday, "/admin/updates", "updates-title", updates),
                 link(everyday, "/admin/settings-file", "file-title", String::new()),

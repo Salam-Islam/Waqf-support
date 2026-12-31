@@ -939,6 +939,8 @@ erDiagram
     int notice_keep_hours
     bigint zone_version
     text time_zone
+    bigint hours_version
+    text[] team_hours
     bigint languages_version
     text[] languages
     text default_language
