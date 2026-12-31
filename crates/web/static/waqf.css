@@ -1354,17 +1354,17 @@ button[data-fautif]::after { background: var(--alerte); }
 .reglage li.suite { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px var(--u2); padding: var(--u2); }
 .suite > .bouton-tete { display: contents; }
 .suite > .bouton-tete > .champ-titre { grid-area: 1 / 1; min-inline-size: 1ch; margin: 0; }
-.suite > .bouton-tete > [role=group] { grid-area: 3 / 2 / auto / 4; flex-wrap: nowrap; justify-content: end; }
+.suite > .bouton-tete > [role=group] { grid-area: 3 / 2 / auto / 4; justify-self: end; flex-wrap: nowrap; }
 .suite [data-change="remove"] { margin-inline-start: var(--u4); }
 .suite > .champ { grid-column: 2 / 4; margin: 0; }
 .suite > .champ:has(> [data-suite]) { grid-column: 1 / 4; display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--u2); }
 .suite > .champ:has(> [data-suite]) > label { flex: none; margin: 0; }
 .suite [data-suite] { flex: 1; min-inline-size: 0; inline-size: 0; }
 .suite [data-suite] ~ .champ-refus, .suite [role=group] > .champ-refus { flex: 1 0 100%; }
-.suite:has([role=group] > .champ-refus) > .bouton-tete > [role=group] { flex-wrap: wrap; grid-area: auto / 1 / auto / 4; }
+.suite:has([role=group] > .champ-refus) > .bouton-tete > [role=group] { flex-wrap: wrap; grid-area: auto / 1 / auto / 4; justify-self: stretch; }
 .suite > .suite-gestes { grid-column: 1 / 4; display: flex; flex-wrap: wrap; justify-self: start; }
 .suite:has(> .bouton-tete) > .suite-gestes { grid-area: 3 / 1 / auto / 3; }
-.suite:has(.suite-gestes > .champ-refus) > .suite-gestes { grid-column: 1 / 4; }
+.suite:has(.suite-gestes > .champ-refus) > .suite-gestes { grid-area: auto / 1 / auto / 4; justify-self: stretch; }
 .reglage li.suite .icon-button { inline-size: 1.75rem; block-size: 1.75rem; }
 .reglage li button { block-size: auto; min-block-size: 1.5rem; padding-block: 0; text-align: start; white-space: normal; font-size: var(--t-13); }
 .reglage-langue { color: var(--encre-3); font-size: var(--t-12); }
