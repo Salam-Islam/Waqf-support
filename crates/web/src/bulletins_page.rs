@@ -83,7 +83,10 @@ struct ProductChoice {
 
 /// Les champs d'un bulletin (`bulletin_fields.html`), à la création comme à la correction.
 struct Form {
+    /// Les langues de l'outil, et celles qui portent déjà un texte.
     fields: Vec<Field>,
+    /// Les autres, repliées.
+    others: Vec<Field>,
     severities: [(u8, bool); 4],
     durations: Vec<(u32, &'static str, bool)>,
     symptoms: String,
@@ -293,6 +296,11 @@ fn form(tr: &i18n::Tr<'_>, typed: &Typed, live: bool, items: &[CatalogueItem]) -
         let [title, message, workaround] = kept.unwrap_or_default();
         Field { lang: code, dir: direction(code), language: language_name(tr, code), title, message, workaround }
     };
+    let offered = tr.languages();
+    let (fields, others) = LANGUAGES.into_iter().map(field).partition(|f: &Field| {
+        offered.iter().any(|l| l.code == f.lang)
+            || [&f.title, &f.message, &f.workaround].iter().any(|text| !text.is_empty())
+    });
     let severity = typed.severity.parse().unwrap_or(2);
     let hours = typed.hours.parse().unwrap_or(24);
     let product = |item: &CatalogueItem| {
@@ -302,7 +310,8 @@ fn form(tr: &i18n::Tr<'_>, typed: &Typed, live: bool, items: &[CatalogueItem]) -
         (chosen || !item.retired).then_some(ProductChoice { id, name, chosen, retired: item.retired })
     };
     Form {
-        fields: LANGUAGES.into_iter().map(field).collect(),
+        fields,
+        others,
         severities: [1, 2, 3, 4].map(|level| (level, level == severity)),
         durations: DURATIONS.map(|(h, key)| (h, key, h == hours)).to_vec(),
         symptoms: typed.symptoms.clone(),

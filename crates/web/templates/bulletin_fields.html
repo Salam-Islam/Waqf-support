@@ -1,14 +1,14 @@
 {#- Champs d'un bulletin (`Form`), à la création comme à la correction. #}
 {%- for f in form.fields %}
-<fieldset class="langue"><legend>{{ f.language }}</legend>
-<label>{{ tr.msg("kb-bulletin-title") }}
-<input name="title-{{ f.lang }}" maxlength="150" autocomplete="off" lang="{{ f.lang }}" dir="{{ f.dir }}" value="{{ f.title }}"></label>
-<label>{{ tr.msg("kb-bulletin-message") }}
-<textarea name="message-{{ f.lang }}" maxlength="2000" rows="3" lang="{{ f.lang }}" dir="{{ f.dir }}">{{ f.message }}</textarea></label>
-<label>{{ tr.msg("kb-bulletin-workaround") }}
-<textarea name="workaround-{{ f.lang }}" maxlength="2000" rows="2" lang="{{ f.lang }}" dir="{{ f.dir }}">{{ f.workaround }}</textarea></label>
-</fieldset>
+{%- include "bulletin_langue.html" %}
 {%- endfor %}
+{%- if !form.others.is_empty() %}
+<details class="repli" id="autres-langues"><summary>{{ tr.msg("kb-bulletin-others") }}</summary>
+{%- for f in form.others %}
+{%- include "bulletin_langue.html" %}
+{%- endfor %}
+</details>
+{%- endif %}
 <label>{{ tr.msg("kb-bulletin-severity") }}
 <select name="severity">
 {%- for (level, chosen) in form.severities %}

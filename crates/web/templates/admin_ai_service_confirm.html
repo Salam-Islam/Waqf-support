@@ -8,16 +8,22 @@
 <p>{{ tr.msg("ai-confirm-intro") }}</p>
 </div>
 </header>
+{%- if effects.is_empty() %}
+{%- if lock.is_none() %}
+<p>{{ tr.msg("ai-service-only-key") }}</p>
+{%- endif %}
+{%- else %}
 <div class="tableau" role="region" aria-label='{{ tr.msg("ai-service-confirm-title") }}' tabindex="0">
 <table class="tags">
 <thead><tr><th scope="col">{{ tr.msg("settings-column") }}</th><th scope="col">{{ tr.msg("settings-before") }}</th><th scope="col">{{ tr.msg("settings-after") }}</th></tr></thead>
 <tbody>
 {%- for (label, before, after) in effects %}
-<tr><th scope="row">{{ tr.msg(label) }}</th><td><bdi>{{ before }}</bdi></td><td><bdi>{{ after }}</bdi></td></tr>
+<tr><th scope="row">{{ tr.msg(label) }}</th><td><bdi class="valeur">{{ before }}</bdi></td><td><bdi class="valeur">{{ after }}</bdi></td></tr>
 {%- endfor %}
 </tbody>
 </table>
 </div>
+{%- endif %}
 {%- if let Some(lock) = lock %}
 {% include "bot_locked.html" %}
 {%- else %}

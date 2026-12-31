@@ -157,6 +157,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | F-BULLETIN-1 (produits) | P4-T4 | `ac_p4_t4_products_are_stored_and_checked`, `ac_p4_t4_screen_chooses_products`, `ac_p4_t4_current_incidents_above_the_requests`, `ac_p4_t4_incident_reaches_open_screens_e2e` |
 | AC-BULLETIN-2 | P4-T4 | `ac_p4_t4_current_incidents_above_the_requests`, `ac_p4_t4_public_step_makes_open_screens_reread`, `ac_p4_t4_gravest_is_served_beyond_the_list_limit`, `ac_p4_t4_incident_reaches_open_screens_e2e` |
 | AC-AI-1 | P6-T7 | `ac_p6_t7_trial_from_the_question_to_the_result`, `ac_p6_t7_trial_shows_the_way_of_a_draft` |
+| AC-BULLETIN-3 | P4-T4, P1-T22 (lot T22s) | `ac_p4_t4_screen_shows_texts_phase_and_refusals` |
 | AC-AI-2 | P6-T8 | `ac_p6_t8_intentional_handoffs_not_gaps` (partie bot ; les raisons de l'IA restent à écrire avec elle) |
 | AC-NOTIF-1 | P2-T12 | `ac_p2_t12_push_payload_has_no_content` (à écrire) |
 | AC-NOTIF-2 | P2-T12 | `ac_p2_t12_push_subscription_removed_on_logout` (à écrire) |

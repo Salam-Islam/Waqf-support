@@ -198,6 +198,7 @@ async fn ac_p6_t5_settings_turned_on_with_the_key() -> R {
     // Une limite changée seule n'annonce rien de plus ; éteindre, si.
     let (_, html) = get(&app, "/admin/ai/confirm?ai_on=1&ai_calls_a_day=50&ai_fresh_days=", &owner).await?;
     assert!(html.contains("<td>40</td><td>50</td>") && !html.contains("L’IA lira"), "{html}");
+    assert_eq!(html.matches(r#"<th scope="row">"#).count(), 1, "seul ce qui change est listé : {html}");
     let (_, html) = get(&app, "/admin/ai/confirm?ai_calls_a_day=40&ai_fresh_days=", &owner).await?;
     assert!(html.contains("abandonnée en quelques secondes") && html.contains(r#"name="ai_on" value="0""#), "{html}");
     key(&pool).await?;
