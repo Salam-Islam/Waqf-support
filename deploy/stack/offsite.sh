@@ -13,6 +13,8 @@
 #   - chez AWS, `AUTH=instance` remplace la clé : le rôle de la machine donne des accès de quelques heures (P2-T54c) ;
 #   - le script n'efface rien au loin : le stockage efface lui-même au-delà de 31 jours (règle posée à l'installation).
 #     Les fichiers sont donc renvoyés tous les SLOT_DAYS jours. Une personne effacée disparaît des copies en 35 jours.
+# Dans un cluster (P2-T53b2), le chart lance ce même script avec WAQF_KEPT_LIST et WAQF_BLOBS, à la place de Docker et de la base que ce pod ne
+# joint pas : le dossier des fichiers, et la liste de ceux que la base garde, écrite par deploy/helm/waqf/files/backup.sh dès que `offsite/ask` est plus récent qu'elle.
 # `offsite.sh --check` (waqf-backup-check) échoue si la copie est réglée et que la dernière réussie a plus de 36 h.
 set -euo pipefail
 
@@ -25,6 +27,8 @@ readonly SLOT_DAYS=10
 readonly BUNDLE_BYTES=${WAQF_BUNDLE_BYTES:-536870912} # 512 Mio de fichiers par paquet (réduit par les tests)
 readonly OBJECT_MAX_BYTES=5000000000                 # un dépôt simple S3 s'arrête à 5 Go
 readonly DISK_MARGIN_BYTES=2147483648                # 2 Gio laissés libres pour la base
+readonly LIST_WAIT_SECONDS=${WAQF_LIST_WAIT_SECONDS:-7200} # cluster : une sauvegarde ou un exercice en cours finit d'abord
+readonly LIST_POLL_SECONDS=2
 readonly BLOB_DIR=/var/lib/waqf/blobs                # `blob_dir` de config.toml, dans le conteneur app
 # Fichiers encore gardés : même règle que l'export complet (`KEPT` de store::full_export, comparés par un test).
 readonly KEPT="SELECT blob_sha256 FROM public.attachments WHERE purged_at IS NULL
@@ -101,7 +105,7 @@ role() {
 [[ ${conf[AUTH]:-key} != key ]] || keys
 
 umask 077
-install -d -m 700 "$STATE"
+[[ -n ${WAQF_KEPT_LIST:-} ]] || install -d -m 700 "$STATE"
 exec 9>"$STATE/.lock"
 flock --nonblock 9 || die "une autre copie est en cours"
 tmp=$(mktemp -d "$STATE/.tmp-XXXXXX")
@@ -159,8 +163,29 @@ if [[ $(cat "$STATE/target" 2>/dev/null) != "$target" ]]; then
 	echo "$target" >"$STATE/target"
 fi
 
+named=
+if [[ -n ${WAQF_KEPT_LIST:-} ]]; then
+	in_blobs() { bash -c "${1//\/blobs/$WAQF_BLOBS}"; }
+	# Redemandée à chaque appel : elle doit dire ce que la base garde maintenant.
+	kept() {
+		local waited=0
+		touch "$STATE/ask" || return 1
+		until [[ $WAQF_KEPT_LIST -nt $STATE/ask ]]; do
+			((waited < LIST_WAIT_SECONDS)) || return 1
+			sleep "$LIST_POLL_SECONDS"
+			waited=$((waited + LIST_POLL_SECONDS))
+		done
+		[[ $(tail -n 1 "$WAQF_KEPT_LIST") == fin ]] || return 1
+		sed -n 's/^file //p' "$WAQF_KEPT_LIST" | LC_ALL=C sort -u
+	}
+	# La sauvegarde est celle que nomme la liste : celle de cette nuit, une fois finie.
+	kept >"$tmp/kept" || die "liste des fichiers pas reçue : le conteneur backup de l'application ne répond pas (voir son journal)"
+	days=$(sed -n 's/^days //p' "$WAQF_KEPT_LIST")
+	named=$(sed -n 's/^dump //p' "$WAQF_KEPT_LIST")
+fi
+
 # 1. La base : la dernière sauvegarde nocturne, si elle n'est pas déjà partie.
-latest=$(find "$BACKUPS" -maxdepth 1 -name 'waqf-*.dump' -mmin "-$MAX_AGE_MINUTES" -printf '%f\n' | sort | tail -n 1)
+latest=$(find "$BACKUPS" -maxdepth 1 -name "${named:-waqf-*.dump}" -mmin "-$MAX_AGE_MINUTES" -printf '%f\n' | sort | tail -n 1)
 [[ -n $latest ]] || die "aucune sauvegarde de moins de 36 h à copier"
 [[ $latest =~ ^waqf-[0-9]{8}T[0-9]{6}Z\.dump$ ]] || die "nom de sauvegarde inattendu : $latest"
 if [[ $(cat "$STATE/last-dump" 2>/dev/null) != "$latest" ]]; then
@@ -175,27 +200,30 @@ fi
 
 # 2. Les fichiers. Le dossier est fermé à deploy : un conteneur sans réseau, sans droit et en lecture seule les lit, à
 # l'utilisateur des fichiers (comme restore-check.sh).
-only() { [[ -n $1 && $1 != *$'\n'* ]]; }
-cid=$(docker ps --quiet --filter label=com.docker.compose.project=waqf --filter label=com.docker.compose.service=postgres) || die "Docker ne répond pas"
-only "$cid" || die "conteneur postgres de la pile waqf introuvable (ou plusieurs)"
-app=$(docker ps --all --quiet --filter label=com.docker.compose.project=waqf --filter label=com.docker.compose.service=app --filter label=com.docker.compose.oneoff=False) || die "Docker ne répond pas"
-only "$app" || die "conteneur app de la pile waqf introuvable (ou plusieurs)"
-blobs=$(docker inspect --format "{{range .Mounts}}{{if eq .Destination \"$BLOB_DIR\"}}{{if eq .Type \"volume\"}}type=volume,source={{.Name}}{{else}}type=bind,source={{.Source}}{{end}}{{end}}{{end}}" "$app") ||
-	die "dossier des fichiers illisible"
-[[ -n $blobs ]] || die "dossier des fichiers introuvable dans le conteneur app"
-image=$(docker inspect --format '{{.Image}}' "$cid") || die "image de PostgreSQL illisible"
-# in_blobs <script> : le lance dans ce conteneur, l'entrée et la sortie standard reliées aux nôtres.
-in_blobs() {
-	docker run --rm --init --interactive --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-		--user 65532:65532 --memory 256m --pids-limit 32 --mount "$blobs,target=/blobs,readonly" --entrypoint bash "$image" -c "$1"
-}
+if [[ -z ${WAQF_KEPT_LIST:-} ]]; then
+	only() { [[ -n $1 && $1 != *$'\n'* ]]; }
+	cid=$(docker ps --quiet --filter label=com.docker.compose.project=waqf --filter label=com.docker.compose.service=postgres) || die "Docker ne répond pas"
+	only "$cid" || die "conteneur postgres de la pile waqf introuvable (ou plusieurs)"
+	app=$(docker ps --all --quiet --filter label=com.docker.compose.project=waqf --filter label=com.docker.compose.service=app --filter label=com.docker.compose.oneoff=False) || die "Docker ne répond pas"
+	only "$app" || die "conteneur app de la pile waqf introuvable (ou plusieurs)"
+	blobs=$(docker inspect --format "{{range .Mounts}}{{if eq .Destination \"$BLOB_DIR\"}}{{if eq .Type \"volume\"}}type=volume,source={{.Name}}{{else}}type=bind,source={{.Source}}{{end}}{{end}}{{end}}" "$app") ||
+		die "dossier des fichiers illisible"
+	[[ -n $blobs ]] || die "dossier des fichiers introuvable dans le conteneur app"
+	image=$(docker inspect --format '{{.Image}}' "$cid") || die "image de PostgreSQL illisible"
+	# in_blobs <script> : le lance dans ce conteneur, l'entrée et la sortie standard reliées aux nôtres.
+	in_blobs() {
+		docker run --rm --init --interactive --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+			--user 65532:65532 --memory 256m --pids-limit 32 --mount "$blobs,target=/blobs,readonly" --entrypoint bash "$image" -c "$1"
+	}
+	sql() {
+		docker exec -i "$cid" sh -c 'PGPASSWORD=$(cat /run/secrets/superuser_password) exec psql -h /run/waqf-pg -U postgres -X -q -At -v ON_ERROR_STOP=1 -d waqf'
+	}
+	kept() { sql <<<"SELECT encode(blob_sha256, 'hex') FROM ($KEPT) k" | LC_ALL=C sort -u; }
+	days=$(sql <<<"SELECT org_backup_days FROM public.service_settings") || die "réglages illisibles"
+	kept >"$tmp/kept" || die "liste des fichiers illisible"
+fi
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
-sql() {
-	docker exec -i "$cid" sh -c 'PGPASSWORD=$(cat /run/secrets/superuser_password) exec psql -h /run/waqf-pg -U postgres -X -q -At -v ON_ERROR_STOP=1 -d waqf'
-}
-kept() { sql <<<"SELECT encode(blob_sha256, 'hex') FROM ($KEPT) k" | LC_ALL=C sort -u; }
-days=$(sql <<<"SELECT org_backup_days FROM public.service_settings") || die "réglages illisibles"
 if [[ -n $days ]] && ((days < 35)); then
 	echo "offsite.sh : la politique de confidentialité annonce $days jours de sauvegarde, la copie hors du serveur en garde 35" >&2
 fi
@@ -204,7 +232,6 @@ slot=$(($(date -u +%s) / 86400 / SLOT_DAYS))
 sent="$STATE/sent-$slot"
 touch "$sent"
 find "$STATE" -maxdepth 1 -name 'sent-*' ! -name "sent-$slot" -delete
-kept >"$tmp/kept" || die "liste des fichiers illisible"
 LC_ALL=C comm -23 "$tmp/kept" <(LC_ALL=C sort -u "$sent") >"$tmp/todo"
 # shellcheck disable=SC2016 # développé dans le conteneur
 in_blobs 'while read -r sha; do

@@ -193,7 +193,8 @@ prepare() {
 	rm "$NEW/staging.env" || return 1
 	while IFS= read -r -d '' file; do
 		mode=644
-		[[ ! -x $file ]] || mode=755
+		# Les bits du fichier, pas « -x » : dans un /tmp monté en noexec, « -x » répond non et le script serait posé sans droit.
+		[[ $(stat -c %A "$file") != *x* ]] || mode=755
 		install -D -m "$mode" "$file" "$NEW/${file#"$HERE/"}" || return 1
 	done < <(find "$HERE" -type f -print0)
 	# `$a\` : une dernière ligne sans retour à la ligne ne doit pas avaler WAQF_VOLUMES.
@@ -203,6 +204,12 @@ prepare() {
 	} >"$NEW/waqf.env" || return 1
 	chmod --reference="$OLD/staging.env" "$NEW/waqf.env" && chown -R --reference="$OLD" "$NEW" || return 1
 	[[ ! -f $HOOK ]] || bash "$HOOK" "$NEW" >/dev/null || return 1
+	# Exigé par la nouvelle pile (P2-T54j) ; un serveur aux noms d'avant peut ne pas l'avoir. Même geste que release.sh.
+	local ro=$ROOT/secrets/db_ro_password
+	if [[ ! -s $ro ]]; then
+		rm -f "$ro.nouveau" && (umask 077 && openssl rand -hex 32 | tr -d '\n' >"$ro.nouveau") && chown root:waqf-secrets "$ro.nouveau" &&
+			chmod 0440 "$ro.nouveau" && mv -f "$ro.nouveau" "$ro" || return 1
+	fi
 	as_deploy "$NEW/waqf-compose" config --quiet
 }
 if ! prepare; then

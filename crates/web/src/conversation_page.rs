@@ -96,6 +96,8 @@ struct Message {
     /// Réponse récente encore en file : la pastille se relit seule (P1-T20h), bornée par `DELIVERY_REFRESH_WINDOW_SECS`.
     refresh: bool,
     warnings: Vec<&'static str>,
+    /// Traduction par l'IA d'un message reçu (P6-T3), sous l'original.
+    translation: Option<crate::ai_text::Translation>,
     /// Pièces jointes (P1-T7c1), dans l'ordre d'arrivée ; toujours vide pour un observateur (D1).
     files: Vec<FileChip>,
 }
@@ -192,10 +194,12 @@ fn person(head: &ConversationHead) -> String {
     name.unwrap_or_default()
 }
 
-/// La raison d'un échec et la suite, d'après `outbox.send_error` (`SendFailure::error_code`, codes du travailleur). Seul un
-/// refus définitif accuse l'adresse ; le reste vient de chez nous ou du réseau.
+/// La raison d'un échec et la suite, d'après `outbox.send_error` (`SendFailure::error_code`, codes du travailleur). Seule une
+/// non-remise (`smtp_permanent` sans code, ou plus rarement une adresse que nous ne savons pas écrire) accuse la seule adresse du contact ; un refus de notre serveur d'envoi, avec son
+/// code, peut aussi viser l'adresse de la boîte (P2-T40a7) ; le reste vient de chez nous ou du réseau.
 fn why_failed(code: Option<&str>) -> &'static str {
     match code.map(|code| code.split_once(':').map_or(code, |(kind, _)| kind)) {
+        Some("smtp_permanent") if code != Some("smtp_permanent") => "reply-why-rejected",
         Some("smtp_permanent") => "reply-why-refused",
         Some("no_recipient") => "reply-why-no-address",
         Some("attachment_missing") => "reply-why-file",
@@ -364,6 +368,7 @@ impl Message {
                 _ => None,
             },
             warnings,
+            translation: None,
             files: files.into_iter().map(|f| FileChip::of(f, plugged)).collect(),
         }
     }
@@ -565,16 +570,20 @@ pub(crate) fn bot_way(tr: &i18n::Tr<'_>, labels: &[Texts<Label>], origin: Origin
         let (locale, text) = own.or(label.entries().first())?;
         Some((locale.as_str().to_owned(), neutralize_bidi(text.as_str())))
     };
-    let fixed = match origin {
-        Origin::DontKnow(_) => Some("bot-unknown"),
-        Origin::Solved(_) => Some("bot-solved"),
-        Origin::WriteTeam(_) => Some("home-write"),
-        // Un parcours qui mène droit à l'équipe.
-        Origin::Block(_) | Origin::Gap(_) if labels.is_empty() => Some("details-bot-start"),
-        Origin::Block(_) | Origin::Gap(_) => None,
+    // Un parcours qui mène droit à l'équipe.
+    let start = || labels.is_empty().then(|| (tr.lang().to_owned(), tr.msg("details-bot-start").to_string()));
+    labels.iter().filter_map(shown).chain(bot_end(tr, origin).or_else(start)).collect()
+}
+
+/// Le bouton fixe par lequel le visiteur est venu écrire, et sa langue ; `None` : un bouton du bot l'y a mené.
+pub(crate) fn bot_end(tr: &i18n::Tr<'_>, origin: Origin) -> Option<(String, String)> {
+    let key = match origin {
+        Origin::DontKnow(_) => "bot-unknown",
+        Origin::Solved(_) => "bot-solved",
+        Origin::WriteTeam(_) => "home-write",
+        Origin::Block(_) | Origin::Gap(_) => return None,
     };
-    let fixed = fixed.map(|key| (tr.lang().to_owned(), tr.msg(key).to_string()));
-    labels.iter().filter_map(shown).chain(fixed).collect()
+    Some((tr.lang().to_owned(), tr.msg(key).to_string()))
 }
 
 /// Celui des trois noms (français, arabe, anglais) qui est dans la langue de la page.
@@ -720,6 +729,8 @@ pub(crate) async fn page(
     let prefix = &state.settings.conversation_prefix;
     let Ok(number) = ConversationNumber::parse(&number, prefix) else { return StatusCode::NOT_FOUND.into_response() };
     let Ok(before) = before(&uri) else { return StatusCode::NOT_FOUND.into_response() };
+    let screen = state.i18n.negotiate(&headers);
+    let screen_lang = screen.lang();
     let found =
         async {
             let mut conn = state.pool.acquire().await?;
@@ -778,10 +789,17 @@ pub(crate) async fn page(
             };
             let ai = match (page.as_ref(), can_reply(&principal)) {
                 (Some(page), Ok(cap)) => match domain::ConversationId::parse(&page.head.id) {
-                    Ok(id) => crate::ai_draft::panel(&state, &mut conn, &principal, &cap, id).await,
-                    Err(_) => None,
+                    Ok(id) => {
+                        let mut panel = crate::ai_draft::panel(&state, &mut conn, &principal, &cap, id).await;
+                        if let Some(panel) = &mut panel {
+                            let langs = (page.head.language.as_deref(), &screen);
+                            panel.reply = crate::ai_text::reply_panel(&state, &mut conn, &cap, id, langs).await;
+                        }
+                        (panel, crate::ai_text::of_messages(&state, &mut conn, &cap, id, screen_lang).await)
+                    }
+                    Err(_) => (None, None),
                 },
-                _ => None,
+                _ => (None, None),
             };
             // Fichiers joints à sa réponse (P1-T7d1) : privés à l'agent qui écrit.
             let attached = match (page.as_ref(), can_reply(&principal)) {
@@ -801,7 +819,7 @@ pub(crate) async fn page(
             };
             // Une version illisible n'empêche pas d'ouvrir la demande.
             let bot = match page.as_ref().and_then(|page| page.head.bot.as_ref()) {
-                Some((version, from)) => store::bot_trail::read(&mut conn, *version, from).await?,
+                Some((version, from, path)) => store::bot_trail::read(&mut conn, *version, from, path).await?,
                 None => None,
             };
             // Seule une demande du formulaire en a.
@@ -823,6 +841,7 @@ pub(crate) async fn page(
         }
     };
     let (reply_files, reply_files_more) = crate::reply_files::chips(attached);
+    let (ai, translations) = ai;
     let head = page.head;
     let (number, older) = (number.to_text(prefix), page.older);
     let subject = neutralize_bidi(&head.subject);
@@ -943,6 +962,7 @@ pub(crate) async fn page(
     let mut changes = page.events.into_iter().filter_map(|e| Line::of(e, &catalogue)).peekable();
     let mut previous_author = None;
     let plugged = Plugged::of(&state);
+    let usual = head.language.clone();
     let messages: Vec<Message> = page
         .messages
         .into_iter()
@@ -957,6 +977,14 @@ pub(crate) async fn page(
             message.day = days.mark(row_at_us, &message.at);
             message.group(agent, between.lines.is_empty(), &mut previous_author);
             message.changes = between;
+            if let Some(known) = translations.as_ref().filter(|_| message.inbound) {
+                message.translation = crate::ai_text::Translation::of(
+                    known.get(&message.id),
+                    &plain(&message.blocks),
+                    usual.as_deref(),
+                    screen_lang,
+                );
+            }
             // Marche parallèle (P2-T10a) : le renvoi serait refusé, il n'est pas offert.
             message.resend &= me.is_some() && !head.parallel;
             let window_us =

@@ -6,7 +6,7 @@
 # Le nom du dossier de l'archive donne le commit ; la signature de l'image doit porter ce même commit, vérifié avant toute
 # écriture : les fichiers et l'image viennent donc de la même version.
 # Une seule sauvegarde : celle que deploy.sh fait juste avant la migration, sans laquelle rien n'est migré.
-# Jamais touchés : waqf.env, config.local.toml, secrets, pare-feu, unités systemd (une différence est signalée).
+# Jamais touchés : waqf.env, config.local.toml, secrets présents, pare-feu, unités systemd (une différence est signalée).
 # Arrêt au premier écart. Codes : 0 livré et contrôlé ; 1 pas livré ; 2 livré, mais un contrôle a échoué.
 # WAQF_PREFIX (tests seulement) : dossier mis devant les chemins du serveur.
 set -euo pipefail
@@ -69,6 +69,7 @@ set -a
 set +a
 readonly STATE=${WAQF_STATE:?dossier WAQF_STATE exigé (waqf.env)}
 readonly DOMAIN=${WAQF_DOMAIN:?domaine exigé (waqf.env)}
+readonly SECRETS=${WAQF_SECRETS:?dossier WAQF_SECRETS exigé (waqf.env)}
 exec 8>"$TARGET.lock"
 flock --nonblock 8 || die "une autre livraison est en cours"
 [[ -r $STATE/current-digest ]] || die "aucune version en service : $STATE/current-digest illisible"
@@ -95,7 +96,8 @@ while IFS= read -r -d '' file; do
 	# Copie à côté puis renommage : jamais un fichier à moitié écrit. Droits posés ici, pas repris de l'archive : extraite
 	# sous un umask strict, elle donnerait un Caddyfile ou un pg_hba.conf illisible par son conteneur.
 	mode=644
-	[[ ! -x $file ]] || mode=755
+	# Les bits du fichier, pas « -x » : dans un /tmp monté en noexec, « -x » répond non et le script serait posé sans droit.
+	[[ $(stat -c %A "$file") != *x* ]] || mode=755
 	install -m "$mode" "$file" "$TARGET/$name.nouveau"
 	chown --reference="$TARGET" "$(dirname "$TARGET/$name")" "$TARGET/$name.nouveau"
 	mv -f "$TARGET/$name.nouveau" "$TARGET/$name"
@@ -105,6 +107,16 @@ if [[ -f $HERE/../../docs/VERSIONS.md ]]; then install -m 644 "$HERE/../../docs/
 if [[ -f $HOOK ]] && ! bash "$HOOK" "$TARGET" >/dev/null; then
 	cp -a "$copy/." "$TARGET/"
 	die "raccord des sites voisins en échec : fichiers d'avant remis, rien n'est redémarré"
+fi
+# Exigé par la pile (P2-T54j). Un serveur préparé avant ce secret ne l'a pas : créé ici, comme setup-server.sh ; jamais remplacé.
+ro=$SECRETS/db_ro_password
+if [[ ! -s $ro ]]; then
+	{ rm -f "$ro.nouveau" && (umask 077 && openssl rand -hex 32 | tr -d '\n' >"$ro.nouveau") && chown root:waqf-secrets "$ro.nouveau" &&
+		chmod 0440 "$ro.nouveau" && mv -f "$ro.nouveau" "$ro"; } || {
+		cp -a "$copy/." "$TARGET/"
+		die "secret $ro impossible à créer : fichiers d'avant remis, rien n'est redémarré"
+	}
+	echo "   secret db_ro_password créé (rôle de lecture seule)"
 fi
 changed=$(diff -rq "$copy" "$TARGET" || true)
 echo "${changed:-   aucun fichier changé}"

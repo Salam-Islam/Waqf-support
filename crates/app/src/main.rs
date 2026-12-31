@@ -164,6 +164,20 @@ struct Config {
     /// Relais vers les services d'IA extérieurs (P6-T11, ADR 0031), `http://nom:port`. Absent : aucun n'est joignable, même pour un test.
     #[serde(default)]
     ai_relay: Option<String>,
+    /// Le cluster où tourne l'application (P2-T53d), écrit par le chart : `{ namespace = "…", secret = "…" }`. Change les commandes
+    /// montrées à l'écran ; absent, celles d'une simple machine.
+    #[serde(default)]
+    cluster: Option<ClusterConfig>,
+    /// Fichier où la vérification quotidienne d'un cluster dépose la liste des versions (P2-T53e). Absent : `app update-seen` seulement.
+    #[serde(default)]
+    updates_file: Option<PathBuf>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClusterConfig {
+    namespace: String,
+    secret: String,
 }
 
 /// La table `[ai]` : sur cette machine ou dans la pile seulement, sans clé (un modèle externe : P6-T9c2).
@@ -365,6 +379,17 @@ fn sla_policy(config: &Config) -> Result<domain::sla::SlaPolicy> {
         }
     }
     Ok(policy)
+}
+
+/// Dépôt d'où vient l'image (P2-T53e), donné par la pile ou le chart. Illisible : les liens mènent au dépôt d'origine.
+fn source(text: Option<&str>) -> web::Source {
+    text.map(web::Source::parse)
+        .transpose()
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "WAQF_SOURCE ignorée");
+            None
+        })
+        .unwrap_or_default()
 }
 
 /// Version inscrite dans l'image (P2-T51). Illisible : l'écran dit « développement », sans empêcher de démarrer.
@@ -968,7 +993,9 @@ async fn send_replies(
             }
         }
         // « Rien » aux personnes : les annonces partent encore, leur boîte reste surveillée (P2-T40a6).
-        if let Err(error) = verdict.refresh(&pool, live.outgoing().sending).await {
+        if let Err(error) =
+            verdict.refresh(&pool, live.outgoing().sending, domain::ports::Clock::now(&web::SystemClock)).await
+        {
             tracing::warn!(%error, "réponses bloquées non comptées : la surveillance garde le dernier état connu");
         }
     })
@@ -1131,6 +1158,17 @@ async fn wake_snoozed(pool: sqlx::PgPool, live: Live, mut pause: StopPause) -> E
         jobs::access_purge::run(&pool, &live, &web::SystemClock, &mut access_pause),
         jobs::timers::run_auto_status(&repo, &pool, &live, &web::SystemClock, &mut aging_pause),
     );
+    Exit::Stopped
+}
+
+/// Versions plus récentes déposées par la vérification d'un cluster (P2-T53e).
+async fn watch_versions(
+    pool: sqlx::PgPool,
+    path: PathBuf,
+    running: Option<domain::updates::Release>,
+    mut pause: StopPause,
+) -> Exit {
+    jobs::updates::run(&pool, &path, running, &web::SystemClock, &mut pause).await;
     Exit::Stopped
 }
 
@@ -1966,6 +2004,8 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         auto_close = config.auto_close,
         "délais d'auto-résolution et d'auto-clôture (valeurs de départ, sauf réglage dans l'application)"
     );
+    let cluster = config.cluster.as_ref().map(|c| web::Cluster::new(&c.namespace, &c.secret)).transpose();
+    let cluster = cluster.context("cluster")?;
     let retention = retention(&config)?;
     match retention {
         Some(set) => tracing::info!(
@@ -2122,6 +2162,12 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         let start = move |pause| wake_snoozed(pool.clone(), live.clone(), pause);
         tasks.push(("reveil", spawn_supervised("reveil", start, pause.clone())));
     }
+    let version = running_version(&std::env::var("WAQF_VERSION").unwrap_or_default());
+    if let Some(path) = config.updates_file.clone() {
+        let (pool, running) = (jobs_pool.clone(), version.release());
+        let start = move |pause| watch_versions(pool.clone(), path.clone(), running, pause);
+        tasks.push(("versions", spawn_supervised("versions", start, pause.clone())));
+    }
     let copies = match full_copies(&config, &jobs_pool)? {
         Some((send, copies)) => {
             let start = move |pause| copy_everything(copies.clone(), pause);
@@ -2196,8 +2242,10 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         ai: config.ai.is_some().then_some(jobs::ai_drafts::left_out),
         ai_service: Some(ai_service(&config)?),
         antivirus: if antivirus.is_some() { web::Installed::Yes } else { web::Installed::No },
-        version: running_version(&std::env::var("WAQF_VERSION").unwrap_or_default()),
+        version,
         mail_secrets: credentials_dir(),
+        cluster,
+        source: source(std::env::var("WAQF_SOURCE").ok().as_deref()),
     };
     let app = web::router_with_tasks(settings, pool, clock, Arc::new(health), shared, options)?;
     let listen = config.listen;
@@ -2280,6 +2328,16 @@ mod tests {
     fn ac_p2_t51_unreadable_version_still_starts() {
         assert_eq!(super::running_version("1.2.3"), web::Version::Release("1.2.3".to_owned()));
         assert_eq!(super::running_version("n'importe quoi"), web::Version::Development);
+    }
+
+    /// P2-T53e : un dépôt illisible n'empêche pas de démarrer, et ne fait pas de lien vers ailleurs.
+    #[test]
+    fn ac_p2_t53_source_read_from_the_image_name() -> anyhow::Result<()> {
+        assert_eq!(super::source(Some("ghcr.io/autre/support")), web::Source::parse("ghcr.io/autre/support")?);
+        assert_ne!(super::source(Some("ghcr.io/autre/support")), web::Source::default());
+        assert_eq!(super::source(Some("https://example.org/a/b")), web::Source::default());
+        assert_eq!(super::source(None), web::Source::default());
+        Ok(())
     }
 
     #[test]

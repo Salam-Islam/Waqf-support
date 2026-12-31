@@ -68,3 +68,18 @@ fn ac_p6_t7_question_is_bounded() {
     let id = "0190a8f0-0000-7000-8000-0000000000e1";
     assert_eq!(AiSandboxId::parse(id).map(|id| id.as_uuid().to_string()), Ok(id.to_owned()));
 }
+
+#[test]
+fn ac_p6_t3_text_id_reads_back() {
+    let id = "0190a8f0-0000-7000-8000-000000000001";
+    assert_eq!(domain::AiTextId::parse(id).map(|id| id.as_uuid().to_string()), Ok(id.to_owned()));
+}
+
+#[test]
+fn ac_p6_t3_text_kind_reads_back() {
+    use domain::ai_run::TextKind;
+    for kind in [TextKind::Message, TextKind::Reply] {
+        assert_eq!(TextKind::parse(kind.as_str()), Some(kind));
+    }
+    assert_eq!(TextKind::parse("autre"), None);
+}

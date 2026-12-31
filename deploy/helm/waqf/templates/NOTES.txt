@@ -6,6 +6,10 @@ Puis demander le lien du premier compte (valable 48 h, affiché une seule fois, 
 
 Adresse : https://{{ .Values.domain }}
 Boîte mail, mises à jour, sauvegardes : docs/KUBERNETES.md
+{{- if not .Values.offsite.url }}
+
+À RÉGLER : les sauvegardes restent dans ce cluster, perdues avec lui. Copie chiffrée ailleurs : `offsite` (docs/KUBERNETES.md).
+{{- end }}
 {{- if not (and .Values.networkPolicy.enabled .Values.networkPolicy.from) }}
 
 À RÉGLER : tout pod du cluster peut joindre l'application et se faire passer pour n'importe quel visiteur. N'admettre que l'entrée du

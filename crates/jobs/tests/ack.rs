@@ -576,7 +576,15 @@ async fn ac_p1_t16_acks_share_the_pace_of_a_refused_password() -> R<()> {
         let before = fake.calls().len();
         f.send(&fake, T0 + minute * MINUTE).await?;
         tries.extend(std::iter::repeat_n(minute, fake.calls().len() - before));
-        assert_eq!(store::send::blocked_by_mailbox(&f.pool, domain::outgoing::Sending::Replies).await?, minute >= 1);
+        assert_eq!(
+            store::send::blocked_by_mailbox(
+                &f.pool,
+                domain::outgoing::Sending::Replies,
+                Timestamp::from_unix_micros(T0 + minute * MINUTE)?
+            )
+            .await?,
+            minute >= 1
+        );
     }
     assert_eq!(tries, [0, 1, 6, 21, 81, 141, 201, 261, 321]);
     f.send(&Fake::default(), T0 + 381 * MINUTE).await?;
@@ -875,6 +883,24 @@ async fn ac_p2_t35_ack_carries_the_chosen_name() -> R<()> {
     assert!(raw.contains("From: \"Aide Exemple\" <support@example.org>\r\n"), "{raw}");
     assert!(parsed(&mail)?.text.is_some_and(|text| text.trim_end().ends_with("\nAide Exemple")), "{raw}");
     assert!(!raw.contains("Waqf Support"), "{raw}");
+    Ok(())
+}
+
+/// P2-T32c : l'accusé dit les horaires réglés au moment de l'envoi, pas à celui de l'écriture.
+#[tokio::test]
+async fn ac_p2_t32_sent_ack_reads_the_hours_in_force() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool.clone(), "horaires").await?;
+    f.receive(MailFolder::Inbox, simple("nadia@example.net"), AutoAcks::On).await?;
+    sqlx::query("UPDATE service_settings SET time_zone = 'Europe/Paris', team_hours[6] = '09:00-12:00'")
+        .execute(&pool)
+        .await?;
+    let fake = Fake::default();
+    f.send(&fake, T0).await?;
+    let [mail] = <[_; 1]>::try_from(fake.calls()).map_err(|_| "un seul accusé attendu")?;
+    let text = parsed(&mail)?.text.ok_or("pas de texte")?;
+    let said = "Notre équipe répond le samedi, de 09:00 à 12:00 (fuseau horaire : Europe/Paris).";
+    assert!(text.contains(said), "{text}");
     Ok(())
 }
 

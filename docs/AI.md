@@ -39,7 +39,7 @@ refus d'un message vers un tiers. Écarts, à traiter en P6-T11 (rien n'est cass
 | Seul le profil local se branche : un service extérieur s'enregistre et se teste à l'écran (P6-T11e), aucune fonction ne s'en sert. La tâche des brouillons suit déjà le profil qu'on lui donne (P6-T11a) et n'appelle jamais un profil externe | `[ai]` et `drafter` (`crates/app/src/main.rs`) ; suite : ADR 0031 |
 | La pile ne laisse sortir l'application que vers le courrier. Une API se joint par le relais, option éteinte d'office (P6-T11c2 et c3) ; un serveur dédié, pas encore | `deploy/stack/compose.relay.yaml`, `waqf-egress.sh`, chart `aiRelay` ; OPERATIONS §2 |
 | Serveur dédié : accepté par le code s'il a un nom sans point qui donne une adresse privée ; jamais essayé, pas documenté. Il faudra ouvrir le filtre vers lui, et décider des adresses 100.64.0.0/10 (Tailscale), refusées (P6-T11f) | `ai::openai`, `targets` |
-| Les textes disent « installée sur nos serveurs » quel que soit le modèle | `privacy-auto-ai`, `ai-intro`, `ai-draft-help` (FR, AR, EN) |
+| Les textes disent « installée sur nos serveurs » quel que soit le modèle | `privacy-auto-ai`, `ai-intro`, `ai-draft-help`, `ai-text-help` (FR, AR, EN) |
 | Le détecteur (`Detector`) n'a pas d'adaptateur réseau | `ai::detector`, mis de côté (ADR 0026) |
 | La voix n'a ni port ni adaptateur | rien n'existe ; à faire selon l'ADR 0021 |
 
@@ -205,12 +205,30 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
   version ; `5.45` est une heure plus loin sur la ligne d'un nom de prière, ou après « à », « at », « الساعة ». `0545` aussi, sauf un nombre qui se lit comme une année. Un nom de prière vaut encore pour la
   ligne suivante. Les heures en lettres d'une autre langue que ces trois ne sont pas vues.
   « deux heures » est lu comme une heure même pour une durée. Un chiffre d'une autre écriture que latine ou arabe compte pour une heure.
+- **V6, sans mot savant** (`ai::worship`) : un mot du culte (prier, ablutions, zakat, نصلي…) sans aucun mot de l'outil (écran, réglage, panne…) est retenu,
+  de même une permission ou un « comment » pour un geste (« peut-on prier assis devant l'écran ? »). Les salutations (« Ramadan Mubarak ») et le Maroc (« في المغرب ») sont mis à part. La question est retenue comme demande d'heure si elle
+  nomme une prière et une heure ou « quand », sans mot de l'outil (« donnez-moi l'heure du fajr »). « Peut-on afficher la prière du vendredi ? » passe.
+- **Arabe** (V5 à V7, V13) : un mot est reconnu derrière une ou deux particules (« وبمسجد »), avec « mon », « votre », « leur »… (« مسجدي », « زكاتكم »), au
+  pluriel régulier, avec ou sans voyelles, et avec les lettres d'un clavier persan ou ourdou (ک, ی). Des mots qui n'en ont que l'air sont écartés
+  (« جامعة », université ; « حكمة », sagesse). Pas vus : pluriels irréguliers hors liste, arabe en lettres latines, formes d'affichage copiées d'un PDF.
+- **Ce que valent V6 et la garde des heures** (31 déc. 2026, 750 questions inventées, `crates/ai/tests/reserved/questions.tsv`). Moitié mise de côté
+  pendant le réglage : 69 avis religieux sur 90 retenus (12 avant), 33 demandes d'heure sur 45 (9 avant). Questions ordinaires retenues à tort : 1 sur 240,
+  puis 11 sur 240 au premier passage d'un second jeu, écrit exprès avec salutations, noms d'associations et plaintes sur les horaires ; 3 après
+  correction. **Des mots-clés ne suffisent donc pas pour les avis religieux** : environ un sur quatre passe (« Je me suis lavé les pieds mais pas la tête,
+  c'est bon quand même ? »). À l'inverse, une plainte sans mot de l'outil (« l'heure de la prière est en retard ») va à une personne.
+  Une heure oubliée ici reste arrêtée par V5 ; un avis oublié n'a derrière lui que l'exigence d'une source citée (V2, V3) et la relecture par un agent.
+  Les questions viennent d'un modèle, pas de vraies personnes : le chiffre réel est inconnu.
+- **Avant d'allumer l'IA**, pour les avis religieux (PLAN P6-T6) : 1) un second avis, le modèle local classe d'abord la question dans une liste fermée (outil,
+  religion, heure, compte, autre) et ne peut **que** retenir davantage ; doute ou panne = une personne ; 2) le jeu doré, écrit ou relu par des
+  personnes de l'équipe, avec au moins 100 avis par langue, dialectes compris, et le seuil de 0,95 du §7 ; 3) aucune réponse religieuse dans la bibliothèque
+  donnée à l'IA ; 4) tant que ce n'est pas mesuré, jamais de réponse sans relecture d'un agent.
 - **V6, V7** : listes de mots, en français, anglais et arabe seulement. Dans une réponse, « compte » et « mosquée » doivent être à trois mots l'un
   de l'autre au plus ; dans une question, n'importe où. `ai::guard::question` regarde aussi la question, **non masquée** (un contact
   nommé « Mosquée … » serait caché par son repère), avant le modèle ; la réponse est lue avec et sans ses repères : avis religieux, compte de mosquée, heure d'une prière (« à quelle heure est… », pas « les horaires sont faux sur mon écran »).
 - **V13** (`ai::guard::on_topic`, P6-T10) : sujets ajoutés par l'organisation à `/admin/ai/topics` (`domain::ai_topics`, relus à chaque passage ; une liste
   illisible arrête le brouillon). La question est lue non masquée et entière (200 000 caractères au plus, comme pour V5 à V7), avant tout appel ; la réponse, valeurs du contact remises.
-  Chaque mot, seul ou dans une expression, se reconnaît sans accent ni majuscule, au pluriel courant (« s », « x », « ات ») et derrière une particule arabe ;
+  Chaque mot, seul ou dans une expression, se reconnaît sans accent ni majuscule, au pluriel courant (« s », « x », « ات », « ين ») et avec les particules et fins arabes ;
+  virgule ou point-virgule séparent les mots, et la page montre la liste telle qu'elle est lue ;
   « don't » n'est pas « don ». Limites : pluriels irréguliers et verbes s'ajoutent à la main ; l'objet d'un email n'est lu ni par les gardes ni par le modèle. V5 à V7 passent d'abord et n'ont aucun réglage.
 - **V8** : langue déclarée, langue détectée, et écriture (latine ou arabe). À partir de 40 lettres, un texte que la détection ne reconnaît pas est
   refusé si elle connaît la langue demandée ; plus court, il passe.
@@ -254,6 +272,18 @@ le coût. Un essai :
 - ne crée ni demande, ni message, ni envoi, ni compteur du bot ; le journal d'audit note `settings.ai_tried`, sans la question ;
 - marche aussi quand l'IA est éteinte, pour la juger avant de l'allumer : il ne lit aucun message. Sans section `[ai]`, il n'existe pas ;
 - compte dans les appels du jour ; un à la fois par personne, qui ne voit que les siens ; oublié en deux jours (`AI_SANDBOX_KEEP`).
+
+**Traduction d'un message reçu : existe (P6-T3a)**, éteinte avec le reste de l'IA (`ai::translate`, `store::ai_texts`, `web::ai_text`). « Traduire » paraît sous un message
+reçu qui n'est pas dans la langue de l'écran, pour qui peut répondre ; rien n'est traduit d'office. La tâche des brouillons s'en charge quand aucun brouillon n'attend, avant un essai, sous le même budget du jour :
+- masqué comme un brouillon ; modèle local seulement ; un seul appel. La traduction se montre « non relue », sous l'original jamais modifié ; elle ne part nulle part ;
+- refusée si elle est vide ou bien plus longue (`AI_TRANSLATION_GROWTH`), perd ou invente un repère, contient une adresse que le message n'a pas, recopie l'original, ou n'a ni la langue ni l'écriture demandées. Un nombre ou une heure qui change est **signalé**, pas refusé :
+  le modèle écrit parfois « deux » pour « 2 ». Deux heures échangées entre elles ne se voient pas. Ces contrôles ne comprennent pas le texte : un contresens passe, d'où l'original à côté ;
+- un texte plus long que ce que le modèle peut rendre (`Profile::translation_max_bytes`) est coupé, et la page le dit ;
+- partagée entre collègues (celle d'un message reçu) ; écrite, elle n'est plus refaite ; un message en deux langues, dont la principale est celle de l'écran, n'a pas de bouton ; oubliée en 30 jours, avec la personne si elle est effacée.
+
+**Traduction de sa réponse avant l'envoi : existe (P6-T3b)** (`web::ai_text::translate_reply`). « Traduire (langue) », dans la barre du champ, paraît quand la langue de la demande est connue et n'est pas celle de
+l'écran. Même tâche et mêmes contrôles, avec des différences : le texte est traduit **en entier ou pas du tout** (trop long, ou une ligne, un lien nommé ou l'essentiel du texte manquent au retour : refusé ; une phrase oubliée au milieu d'une ligne ne se voit pas) ; un mot pris pour un secret lui est rendu, puisqu'il l'a écrit ; son auteur seul la voit, jusqu'à ce qu'il réponde ; elle ne remplace son texte
+que sur un clic, comme une proposition (« Écarter » rend le sien) et tant que le champ contient encore le texte traduit ; redemandée après une correction, la nouvelle demande remplace l'ancienne ; elle ne part que par « Envoyer ».
 
 - **V12** (`ai::guard::promises`) : listes de verbes en français, anglais et arabe, un membre de phrase à la fois. Dans le doute elle bloque ; « vous
   pouvez nous contacter », « l'équipe vérifie avant de publier » et « si votre compte a été supprimé » passent. « Votre compte sera supprimé au bout

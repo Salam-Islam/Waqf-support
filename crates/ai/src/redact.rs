@@ -10,7 +10,7 @@
 //! exact, secrets exceptés, et une seule règle ([`tag_like`]) dit ce qui ressemble à un repère à l'aller et au retour.
 //! Limites assumées : une date (`16/12/2026`) est masquée comme un numéro ; une heure (`17:30`) reste lisible.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::sync::Arc;
 
@@ -83,9 +83,24 @@ impl Redacted {
         })
     }
 
+    /// Comme [`Redacted::restore`], secrets compris : pour rendre à une personne le texte qu'elle vient elle-même d'écrire.
+    pub(crate) fn restore_all(&self, draft: &str) -> Result<String, UnknownTag> {
+        self.replace_tags(draft, |found| found.map(|(_, (_, original))| original.as_str()).ok_or(UnknownTag))
+    }
+
     /// Le texte masqué sans ses repères : ce qui peut servir à une recherche.
     pub(crate) fn without_tags(&self) -> String {
-        self.replace_tags(&self.text, |_| Ok(" ")).unwrap_or_default()
+        self.outside_tags(&self.text)
+    }
+
+    /// `text` sans ce qui ressemble à un repère.
+    pub(crate) fn outside_tags(&self, text: &str) -> String {
+        self.replace_tags(text, |_| Ok(" ")).unwrap_or_default()
+    }
+
+    /// Repères de cette conversation présents dans `text`.
+    pub(crate) fn tags(&self, text: &str) -> BTreeSet<&str> {
+        self.originals.keys().map(String::as_str).filter(|tag| text.contains(tag)).collect()
     }
 
     /// Vrai si une valeur que `draft` ferait revenir est une adresse web, même masquée sous un autre repère (`[EMAIL_1]` pour
@@ -110,7 +125,7 @@ impl Redacted {
     /// Texte d'origine, secrets compris : preuve que le masquage ne perd rien.
     #[cfg(test)]
     pub(crate) fn original(&self) -> Result<String, UnknownTag> {
-        self.replace_tags(&self.text, |found| found.map(|(_, (_, original))| original.as_str()).ok_or(UnknownTag))
+        self.restore_all(&self.text)
     }
 
     fn replace_tags<'a>(
@@ -279,6 +294,23 @@ fn word_kind(word: &str) -> Option<Kind> {
     } else {
         None
     }
+}
+
+/// Début de l'adresse dans la fin d'un lien nommé (`guide](https://…)`), entre `start` et `end` ; l'adresse, elle, est toujours masquée.
+fn address_after_label(text: &[char], start: usize, end: usize) -> Option<usize> {
+    let word = text.get(start..end)?;
+    let at = start + word.windows(2).position(|pair| pair == [']', '('])? + 2;
+    let address: String = text.get(at..end)?.iter().take(8).collect();
+    let address = address.to_lowercase();
+    (address.starts_with("http://") || address.starts_with("https://")).then_some(at)
+}
+
+/// Une adresse email, web ou IP est-elle écrite en clair dans `text` ?
+pub(crate) fn has_address(text: &str) -> bool {
+    text.split_whitespace().any(|word| {
+        let word: String = word.chars().map(fold).collect();
+        word_kind(word.trim_matches(edge)).is_some()
+    })
 }
 
 /// Zone déjà prise ou fin du texte : ni chiffre, ni lettre, ni trou. Un `\0` du texte est lu comme une espace.
@@ -583,6 +615,14 @@ fn spans(
     for (j, c) in folded.iter().chain([&' ']).enumerate() {
         match (c.is_whitespace(), start) {
             (true, Some(s)) => {
+                // Un lien nommé, `[notre guide](https://…)` : le libellé reste lisible, l'adresse est un mot à part.
+                let s = match address_after_label(folded, s, j) {
+                    Some(address) => {
+                        words.push((s, address));
+                        address
+                    }
+                    None => s,
+                };
                 words.push((s, j));
                 start = None;
             }

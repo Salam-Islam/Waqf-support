@@ -35,7 +35,13 @@ impl Sandbox {
         let dir = std::env::temp_dir().join(format!("waqf-release-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let this = Self(dir);
-        for d in ["bin", "server/srv/waqf/stack", "server/srv/waqf/state", "server/srv/extra-sites"] {
+        for d in [
+            "bin",
+            "server/srv/waqf/stack",
+            "server/srv/waqf/state",
+            "server/srv/waqf/secrets",
+            "server/srv/extra-sites",
+        ] {
             fs::create_dir_all(this.0.join(d))?;
         }
         for d in ["server/usr/local/sbin", "server/etc/systemd/system"] {
@@ -75,8 +81,13 @@ impl Sandbox {
         let state = this.0.join("server/srv/waqf/state");
         fs::write(
             target.join("waqf.env"),
-            format!("WAQF_DOMAIN=staging.example.org\nWAQF_STATE={}\n", state.display()),
+            format!(
+                "WAQF_DOMAIN=staging.example.org\nWAQF_STATE={}\nWAQF_SECRETS={}\n",
+                state.display(),
+                this.0.join("server/srv/waqf/secrets").display()
+            ),
         )?;
+        fs::write(this.0.join("server/srv/waqf/secrets/db_ro_password"), "ab".repeat(32))?;
         fs::write(state.join("current-digest"), format!("{OLD}\n"))?;
 
         let tools = [
@@ -97,6 +108,13 @@ impl Sandbox {
         for (tool, body) in tools {
             script(&this.0.join("bin").join(tool), &format!("echo \"{tool} home=$HOME $*\" >> '{log}'\n{body}"))?;
         }
+        // Le groupe des secrets n'existe pas ici : ce geste est noté seulement, les autres sont les vrais.
+        script(
+            &this.0.join("bin/chown"),
+            &format!(
+                "case \"$1\" in root:*) echo \"chown $1\" >> '{log}'; [ -z \"${{FAKE_CHOWN_FAIL:-}}\" ];; *) exec /usr/bin/chown \"$@\";; esac"
+            ),
+        )?;
         Ok(this)
     }
 
@@ -191,6 +209,26 @@ fn ac_p2_t22k_release_copies_deploys_and_proves() -> TestResult {
         ),
         "{said}"
     );
+    Ok(())
+}
+
+#[test]
+fn ac_p2_t54_release_modes_do_not_depend_on_a_noexec_tmp() -> TestResult {
+    // Essai du 31 déc. 2026 : l'archive est extraite dans /tmp ; monté en « noexec » (serveur durci), `[[ -x ]]` y répond non
+    // pour tout fichier, et les scripts étaient posés sans droit d'exécution. Imité ici par un fichier qui porte le droit pour
+    // d'autres que celui qui lance : le mode posé vient des bits du fichier, pas de ce que le système laisse exécuter là.
+    let sandbox = Sandbox::new("noexec")?;
+    fs::set_permissions(sandbox.archive().join("deploy.sh"), fs::Permissions::from_mode(0o655))?;
+    let out = sandbox.run(&[])?;
+    let said = text(&out);
+    assert!(out.status.success(), "{said}");
+    let mode = fs::metadata(sandbox.target().join("deploy.sh"))?.permissions().mode();
+    assert_eq!(mode & 0o777, 0o755, "{said}");
+    // Même règle dans les deux autres scripts qui posent des fichiers depuis un dossier copié.
+    for name in ["deploy/install.sh", "deploy/stack/release.sh", "deploy/stack/rename-stack.sh"] {
+        let script = fs::read_to_string(repo().join(name))?;
+        assert!(!script.contains("-x $file"), "{name}");
+    }
     Ok(())
 }
 
@@ -372,5 +410,36 @@ fn ac_p2_t50_release_asks_for_the_rename_first() -> TestResult {
     assert!(text(&out).contains(&format!("sudo bash {}", rename.display())), "{}", text(&out));
     assert!(sandbox.copies()?.is_empty() && sandbox.calls().is_empty(), "{}", sandbox.calls());
     assert_eq!(sandbox.compose()?, "ancien\n");
+    Ok(())
+}
+
+/// P2-T54j : la pile exige le secret du rôle de lecture. Un serveur préparé avant lui le reçoit avant la livraison, sans que
+/// sa valeur s'affiche ; un secret présent n'est jamais remplacé ; s'il ne peut pas être créé, rien n'est livré.
+#[test]
+fn ac_p2_t54_release_creates_the_missing_read_only_secret() -> TestResult {
+    let sandbox = Sandbox::new("read-secret")?;
+    let secret = sandbox.0.join("server/srv/waqf/secrets/db_ro_password");
+    assert!(sandbox.run(&[])?.status.success());
+    assert_eq!(fs::read_to_string(&secret)?, "ab".repeat(32), "secret présent gardé");
+
+    let sandbox = Sandbox::new("no-read-secret")?;
+    let secret = sandbox.0.join("server/srv/waqf/secrets/db_ro_password");
+    fs::remove_file(&secret)?;
+    let out = sandbox.run(&[("FAKE_CHOWN_FAIL", "1")])?;
+    assert!(!out.status.success() && text(&out).contains("impossible à créer"), "{}", text(&out));
+    assert!(!secret.exists() && !sandbox.calls().contains("deploy.sh"), "{}", sandbox.calls());
+    assert_eq!(sandbox.compose()?, "ancien\n");
+
+    let sandbox = Sandbox::new("new-read-secret")?;
+    let secret = sandbox.0.join("server/srv/waqf/secrets/db_ro_password");
+    fs::remove_file(&secret)?;
+    let out = sandbox.run(&[])?;
+    assert!(out.status.success(), "{}", text(&out));
+    let value = fs::read_to_string(&secret)?;
+    assert!(value.len() == 64 && value.chars().all(|c| c.is_ascii_hexdigit()), "forme attendue par app-ro.sh");
+    assert_eq!(fs::metadata(&secret)?.permissions().mode() & 0o777, 0o440);
+    assert!(!text(&out).contains(&value) && !sandbox.calls().contains(&value), "jamais affiché");
+    let calls = sandbox.calls();
+    assert!(calls.contains("chown root:waqf-secrets\n") && calls.contains("deploy.sh "), "{calls}");
     Ok(())
 }

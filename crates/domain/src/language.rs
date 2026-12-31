@@ -201,6 +201,24 @@ pub fn detect(subject: &str, body: &str, content_language: Option<&str>) -> Opti
     reading.language().or_else(|| reading.header_language(content_language?))
 }
 
+/// Un texte écrit par une machine peut-il être en `lang` ? Non s'il est reconnu dans une autre langue, ou dans l'écriture d'une autre.
+#[must_use]
+pub fn plausible(lang: Locale, text: &str) -> bool {
+    let reading = Reading::of(text);
+    if let Some(found) = reading.language() {
+        return found == lang;
+    }
+    let code = lang.as_str();
+    let (arabic_letters, other) = (ARABIC_SCRIPT.contains(&code), OTHER_SCRIPTS.contains(&code));
+    match reading.script {
+        Script::Arabic => arabic_letters,
+        Script::ArabicLettersOfAnotherLanguage => arabic_letters && code != "ar",
+        Script::Latin => !arabic_letters && !other,
+        Script::Other => other,
+        Script::Mixed | Script::NoLetters => true,
+    }
+}
+
 /// Ordre de priorité : langue choisie par la personne, puis langue détectée, puis langue du contact, sinon inconnue.
 #[must_use]
 pub fn resolve(chosen: Option<Locale>, detected: Option<Locale>, contact: Option<Locale>) -> Option<Locale> {

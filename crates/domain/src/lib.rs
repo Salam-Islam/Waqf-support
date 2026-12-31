@@ -80,6 +80,7 @@ pub mod signature;
 pub mod sla;
 pub mod source;
 pub mod tag;
+pub mod team_hours;
 pub mod text_diff;
 pub mod threading;
 pub mod time_zone;
@@ -96,9 +97,9 @@ pub use conversation_number::{
 pub use display_name::{DisplayName, DisplayNameError};
 pub use email::{EmailAddress, EmailError};
 pub use ids::{
-    AckId, AgentId, AiRunId, AiSandboxId, ArticleId, ArticleImageId, BotListId, BotOpId, BotReportId, BulletinId,
-    CatalogueItemId, CollectionId, ContactId, ConversationId, IdError, ListEntryId, MailboxId, MessageId, ResponseId,
-    RuleId, TagId, TagProposalId, TeamId,
+    AckId, AgentId, AiRunId, AiSandboxId, AiTextId, ArticleId, ArticleImageId, BotListId, BotOpId, BotReportId,
+    BulletinId, CatalogueItemId, CollectionId, ContactId, ConversationId, IdError, ListEntryId, MailboxId, MessageId,
+    ResponseId, RuleId, TagId, TagProposalId, TeamId,
 };
 pub use locale::{Locale, LocaleError};
 pub use role::Role;

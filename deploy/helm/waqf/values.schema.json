@@ -20,8 +20,7 @@
         "pullSecrets": { "type": "array", "items": { "type": "object" } }
       }
     },
-    "secretName": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$" },
-    "mailboxSendSecret": { "type": "boolean" },
+    "secretName": { "type": "string", "maxLength": 243, "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$" },
     "conversationPrefix": { "type": "string", "pattern": "^[A-Z]{1,5}$" },
     "extraConfig": { "type": "string" },
     "imagePreviews": { "type": "boolean" },
@@ -72,6 +71,29 @@
     },
     "acceptEmptyDatabase": { "type": "boolean" },
     "backupHour": { "type": "integer", "minimum": 0, "maximum": 23 },
+    "updates": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "check": { "type": "boolean" },
+        "source": { "type": "string", "maxLength": 200, "pattern": "^([A-Za-z0-9-]+/[A-Za-z0-9._-]+)?$" }
+      }
+    },
+    "offsite": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "url": { "type": "string", "pattern": "^(https://[a-z0-9.-]+(:[0-9]{1,5})?(/[a-z0-9.-]+)?)?$" },
+        "region": { "type": "string", "pattern": "^[a-z0-9-]*$" },
+        "recipient": { "type": "string", "pattern": "^(age1[a-z0-9]{58})?$" },
+        "secretName": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$" },
+        "image": { "type": "string", "pattern": "@sha256:[0-9a-f]{64}$" },
+        "ageUrl": { "type": "string", "pattern": "^https://[A-Za-z0-9._~:/-]+$" },
+        "ageSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      },
+      "if": { "properties": { "url": { "const": "" } } },
+      "else": { "properties": { "region": { "minLength": 1 }, "recipient": { "minLength": 1 } } }
+    },
     "caddy": { "$ref": "#/definitions/pinned" },
     "postgres": { "$ref": "#/definitions/pinned" },
     "resources": { "type": "object" },

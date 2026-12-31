@@ -43,14 +43,22 @@ spec:
       {{- with .Values.tolerations }}
       tolerations: {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.affinity }}
+      {{- $affinity := deepCopy .Values.affinity }}
+      {{- if .Values.offsite.url }}
+      {{- /* Une copie en cours tient les disques : de préférence, repartir sur sa machine. */}}
+      {{- $near := dict "weight" 100 "podAffinityTerm" (dict "topologyKey" "kubernetes.io/hostname" "labelSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "waqf-offsite" "app.kubernetes.io/instance" .Release.Name))) }}
+      {{- $key := "preferredDuringSchedulingIgnoredDuringExecution" }}
+      {{- $affinity = mergeOverwrite $affinity (dict "podAffinity" (dict $key (append (dig "podAffinity" $key list $affinity) $near))) }}
+      {{- end }}
+      {{- with $affinity }}
       affinity: {{- toYaml . | nindent 8 }}
       {{- end }}
       initContainers:
         # Brut des emails : dossier à l'utilisateur de l'application, fermé aux autres (sinon elle le refuse).
         - name: folders
           image: {{ .Values.postgres.image }}
-          command: [mkdir, -p, -m, "0700", /files/blobs]
+          # `updates` : un job parti avant ce conteneur l'a fait créer par Kubernetes, à root ; vide, il est refait.
+          command: [bash, -ec, "mkdir -p -m 0700 /files/blobs; [[ ! -e /files/updates || -O /files/updates ]] || rmdir /files/updates || true; mkdir -p -m 0700 /files/updates"]
           {{- include "waqf.locked" $app | nindent 10 }}
           resources: {{- toYaml .Values.resources.backup | nindent 12 }}
           volumeMounts:
@@ -97,14 +105,43 @@ spec:
           command: [bash, /etc/waqf/backup.sh, watch]
           env:
             - { name: WAQF_BACKUP_HOUR, value: {{ .Values.backupHour | quote }} }
+            - { name: WAQF_OFFSITE, value: {{ ne .Values.offsite.url "" | quote }} }
           {{- include "waqf.locked" $pg | nindent 10 }}
           resources: {{- toYaml .Values.resources.backup | nindent 12 }}
           volumeMounts:
             - { name: backups, mountPath: /backups }
+            - { name: desk, mountPath: /desk }
             - { name: pgsocket, mountPath: /run/waqf-pg }
             - { name: config, mountPath: /etc/waqf/backup.sh, subPath: backup.sh, readOnly: true }
             - { name: config, mountPath: /etc/waqf/restore.sh, subPath: restore.sh, readOnly: true }
             {{- include "waqf.secrets" (list "superuser_password") | nindent 12 }}
+        # Seul à lire les fichiers des emails avec l'application : l'exercice les lui fait relire, une copie d'un autre cluster arrive par lui.
+        - name: files
+          image: {{ .Values.postgres.image }}
+          restartPolicy: Always
+          command: [bash, /etc/waqf/files.sh, watch]
+          {{- include "waqf.locked" $app | nindent 10 }}
+          resources: {{- toYaml .Values.resources.backup | nindent 12 }}
+          volumeMounts:
+            - { name: files, mountPath: /files }
+            - { name: desk, mountPath: /desk }
+            - { name: config, mountPath: /etc/waqf/files.sh, subPath: files.sh, readOnly: true }
+        # Mots de passe des boîtes : posés ou changés sans redémarrer, comme sur une machine (P2-T53d).
+        - name: mailboxes
+          image: {{ .Values.postgres.image }}
+          restartPolicy: Always
+          command: [bash, /etc/waqf/mailboxes.sh]
+          {{- include "waqf.locked" $app | nindent 10 }}
+          # L'application refuse de démarrer sans le mot de passe d'une boîte en service : elle attend la première copie.
+          startupProbe:
+            exec: { command: [test, -e, /mailboxes/.ready] }
+            periodSeconds: 1
+            failureThreshold: 60
+          resources: {{- toYaml .Values.resources.backup | nindent 12 }}
+          volumeMounts:
+            - { name: mailbox-secret, mountPath: /from, readOnly: true }
+            - { name: mailboxes, mountPath: /mailboxes }
+            - { name: config, mountPath: /etc/waqf/mailboxes.sh, subPath: mailboxes.sh, readOnly: true }
         # Une restauration demandée par restore.sh se fait ici, application arrêtée ; sinon, rien.
         - name: restore
           image: {{ .Values.postgres.image }}
@@ -160,6 +197,9 @@ spec:
           args: [/etc/waqf/config.toml]
           env:
             - { name: CREDENTIALS_DIRECTORY, value: /run/secrets }
+            {{- with include "waqf.source" . }}
+            - { name: WAQF_SOURCE, value: "ghcr.io/{{ . }}" }
+            {{- end }}
           {{- include "waqf.locked" $app | nindent 10 }}
           resources: {{- toYaml .Values.resources.app | nindent 12 }}
           volumeMounts:
@@ -169,10 +209,8 @@ spec:
             {{- if .Values.imagePreviews }}
             - { name: render, mountPath: /var/lib/waqf/render }
             {{- end }}
-            {{- include "waqf.secrets" (list "csrf_key" "db_password" "db_ro_password" "ip_hash_key" "reply_key" "mailbox-support") | nindent 12 }}
-            {{- if .Values.mailboxSendSecret }}
-            {{- include "waqf.secrets" (list "mailbox-send") | nindent 12 }}
-            {{- end }}
+            {{- include "waqf.secrets" (list "csrf_key" "db_password" "db_ro_password" "ip_hash_key" "reply_key") | nindent 12 }}
+            - { name: mailboxes, mountPath: /run/secrets/mailboxes, readOnly: true }
         - name: caddy
           image: {{ .Values.caddy.image }}
           env:
@@ -209,6 +247,8 @@ spec:
         {{- end }}
         - { name: pgsocket, emptyDir: { medium: Memory, sizeLimit: 1Mi } }
         - { name: scratch, emptyDir: { medium: Memory, sizeLimit: 64Mi } }
+        # Empreintes des fichiers à relire, 65 octets chacune.
+        - { name: desk, emptyDir: { sizeLimit: 256Mi } }
         {{- if .Values.imagePreviews }}
         - { name: render, emptyDir: { medium: Memory, sizeLimit: 96Mi } }
         {{- end }}
@@ -216,3 +256,7 @@ spec:
           configMap: { name: {{ $name }} }
         - name: secrets
           secret: { secretName: {{ .Values.secretName }}, defaultMode: 0440 }
+        # Absent tant qu'aucune boîte n'a de mot de passe.
+        - name: mailbox-secret
+          secret: { secretName: {{ .Values.secretName }}-mailboxes, defaultMode: 0440, optional: true }
+        - { name: mailboxes, emptyDir: { medium: Memory, sizeLimit: 8Mi } }

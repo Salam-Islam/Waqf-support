@@ -40,7 +40,7 @@ Il est écrit pour être repris par d'autres associations.
 - **Suivre** : l'écran change en direct ; avis par email, avec heures calmes et résumé quotidien au choix ; chiffres de l'équipe et
   export (à activer sur le serveur).
 
-**Pour le public** (éteint au départ ; formulaire, centre d'aide et bot s'allument à l'écran ; le bot demande en plus un secret sur le serveur)
+**Pour le public** (éteint au départ ; formulaire, centre d'aide et bot s'allument à l'écran)
 
 - **Un bouton « Aide »** à poser sur un site : bulletins d'incident, recherche, bot, puis formulaire avec fichiers et page de suivi.
 - **Un bot à boutons**, sans IA : l'équipe le dessine dans un éditeur visuel, l'essaie sur un faux site, le fait relire, le met en

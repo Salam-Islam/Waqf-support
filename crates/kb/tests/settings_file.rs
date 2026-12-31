@@ -10,6 +10,7 @@ use domain::routing::{FollowUps, Routing};
 use domain::service_settings::{Everyday, Lasting, Reminders, SessionRule};
 use domain::settings_copy::SettingsCopy;
 use domain::signature::Signatures;
+use domain::team_hours::TeamHours;
 use domain::time_zone::TimeZone;
 use domain::tool_name::ToolName;
 use kb::settings_file::{FileError, read, write};
@@ -27,6 +28,7 @@ fn plain() -> R<SettingsCopy> {
         accent: None,
         languages: Languages::default(),
         zone: TimeZone::default(),
+        hours: TeamHours::default(),
         organisation: None,
         signatures: Signatures::default(),
         routing: Routing::On,
@@ -38,6 +40,10 @@ fn plain() -> R<SettingsCopy> {
         lasting: Lasting::from_values(LASTING)?,
         sessions: SessionRule::default(),
     })
+}
+
+fn hours(days: [&str; 7]) -> R<TeamHours> {
+    TeamHours::from_texts(&days.map(str::to_owned)).map_err(|rank| format!("jour {rank}").into())
 }
 
 /// Tout y est changé.
@@ -56,6 +62,7 @@ fn full() -> R<SettingsCopy> {
         accent: Some(Accent::parse("#7a1f5c")?),
         languages: Languages::new(&["ar", "en"], "ar")?,
         zone: TimeZone::parse("Europe/Paris")?,
+        hours: hours(["09:00-18:00", "", "", "", "", "", "10:00-12:00"])?,
         organisation: Organisation::parse(&typed).map_err(|(_, error)| error)?,
         signatures: Signatures::parse(["L'équipe", "الفريق", ""]).map_err(|(_, error)| error)?,
         routing: Routing::Off,
@@ -122,6 +129,9 @@ fn ac_p2_t42_settings_file_refused_value_named() -> R {
         (json!({"accent": "#ffd400"}), "accent"),
         (json!({"languages": {"offered": ["fr"], "default": "ar"}}), "languages"),
         (json!({"time_zone": "a b"}), "time_zone"),
+        (json!({"team_hours": {"monday": "18:00-09:00"}}), "team_hours"),
+        (json!({"team_hours": {"sunday": "9h"}}), "team_hours"),
+        (json!({"team_hours": {"lundi": "09:00-18:00"}}), "team_hours"),
         (json!({"routing": "maybe"}), "routing"),
         (json!({"follow_ups": "maybe"}), "follow_ups"),
         (json!({"signatures": {"ar": "x".repeat(301)}}), "signature_ar"),
@@ -161,5 +171,14 @@ fn ac_p2_t42_settings_file_other_files_refused() -> R {
     let padded = |size: usize| file(&json!({})).map(|text| text.clone() + &" ".repeat(size - text.len()));
     assert_eq!(read(&padded(limits::SETTINGS_FILE_MAX_BYTES)?, &now)?, now);
     assert_eq!(read(&padded(limits::SETTINGS_FILE_MAX_BYTES + 1)?, &now), Err(FileError::TooLarge));
+    Ok(())
+}
+
+/// P2-T32c : un jour du fichier remplace le même jour, les autres restent ; vide, il ferme.
+#[test]
+fn ac_p2_t32_hours_file_changes_only_its_days() -> R {
+    let part = json!({"team_hours": {"monday": "", "friday": "08:00-12:00"}});
+    let expected = hours(["", "", "", "", "08:00-12:00", "", "10:00-12:00"])?;
+    assert_eq!(read(&file(&part)?, &full()?)?, SettingsCopy { hours: expected, ..full()? });
     Ok(())
 }

@@ -148,3 +148,27 @@ impl fmt::Debug for SandboxQuestion {
         write!(f, "SandboxQuestion({} octets)", self.0.len())
     }
 }
+
+/// Ce que l'IA écrit pour un agent (P6-T3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextKind {
+    /// La traduction d'un message reçu : coupée s'il est trop long.
+    Message,
+    /// La traduction de la réponse de l'agent : entière, ou rien.
+    Reply,
+}
+
+impl TextKind {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Message => "message",
+            Self::Reply => "reply",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        [Self::Message, Self::Reply].into_iter().find(|kind| kind.as_str() == raw)
+    }
+}

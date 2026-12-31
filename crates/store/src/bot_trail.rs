@@ -1,10 +1,10 @@
 //! Parcours du bot joint à une demande du formulaire (P5-T4c2, F-BOT-4, BOT §9) et réponses du visiteur (P5-T15d, F-BOT-14, BOT
 //! §17) : jugés à la création, relus pour l'agent et pour l'export d'une personne. Du bot, la base garde la version, le dernier
-//! bloc et le numéro des questions, jamais un texte.
+//! bloc, les sorties prises (`bot_path`) et le numéro des questions, jamais un texte.
 
 use domain::bot::graph::joined::{Listed, Told, asked_as};
-use domain::bot::graph::trail::{VersionMark, last_read, way};
-use domain::bot::graph::walk::Origin;
+use domain::bot::graph::trail::{VersionMark, chosen, last_read, way};
+use domain::bot::graph::walk::{Origin, Tap};
 use domain::bot::graph::{BlockId, Graph};
 use domain::bot::list::AdmittedEntry;
 use domain::bot::{Label, Texts};
@@ -25,6 +25,13 @@ pub(crate) struct Judged {
     /// Les réponses ont été jugées sur leur version.
     pub verified: bool,
     pub told: Told,
+}
+
+impl Judged {
+    /// Les sorties prises, comme la base les garde ; vide si le chemin n'est pas vérifié, ou s'il n'a demandé aucun geste.
+    pub(crate) fn path(&self) -> Vec<String> {
+        self.told.taps.iter().flatten().filter_map(|tap| tap.code()).collect()
+    }
 }
 
 /// La version que la page désigne : son numéro, et si elle est en service : ni caviardée, le bot en marche, et elle est la sienne ou
@@ -111,21 +118,32 @@ pub(crate) async fn insert(tx: &mut PgConnection, conversation: &str, judged: &J
     Ok(())
 }
 
-/// Boutons choisis par le visiteur, dans l'ordre et dans chaque langue servie, et d'où il est venu écrire.
+/// Ce que le visiteur a fait dans le bot, et d'où il est venu écrire.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Journey {
-    pub labels: Vec<Texts<Label>>,
+    /// Boutons choisis, dans l'ordre et dans chaque langue servie ; `None` : chemin inconnu.
+    pub labels: Option<Vec<Texts<Label>>>,
     pub origin: Origin,
-    /// Le dernier bloc qu'il a lu ; `None` : rien avant le formulaire.
+    /// Le dernier bloc qu'il a lu ; `None` : rien avant le formulaire, ou cela ne se sait pas.
     pub last_read: Option<BlockId>,
 }
 
-/// `None` : version caviardée depuis, ou illisible.
-pub async fn read(conn: &mut PgConnection, version: i64, from: &str) -> Result<Option<Journey>, RepoError> {
+/// `path` : les sorties prises ([`Judged::path`]). Une demande d'avant n'en a pas : son chemin est inconnu. `None` : version
+/// caviardée depuis, ou illisible.
+pub async fn read(
+    conn: &mut PgConnection,
+    version: i64,
+    from: &str,
+    path: &[String],
+) -> Result<Option<Journey>, RepoError> {
     let Some((texts, origin)) = texts(conn, version).await?.zip(Origin::parse(from)) else { return Ok(None) };
+    let taps: Option<Vec<Tap>> = path.iter().map(|code| Tap::parse(code)).collect();
     let journey = in_graph(texts, move |graph| {
-        let labels = way(graph, origin)?.into_iter().cloned().collect();
-        Some(Journey { labels, origin, last_read: last_read(graph, origin) })
+        // Un bloc que personne n'atteint : rien à montrer.
+        way(graph, origin)?;
+        let labels = taps.as_ref().and_then(|taps| chosen(graph, origin, taps));
+        let labels = labels.map(|labels| labels.into_iter().cloned().collect());
+        Some(Journey { labels, origin, last_read: last_read(graph, origin, &taps.unwrap_or_default()) })
     });
     Ok(journey.await.flatten())
 }

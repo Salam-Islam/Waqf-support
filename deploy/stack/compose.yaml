@@ -5,15 +5,16 @@
 # Variables (environnement du déploiement, voir OPERATIONS §2) :
 #   WAQF_APP_DIGEST  digest `sha256:…` de l'image signée (jamais une étiquette)
 #   WAQF_DOMAIN      domaine public servi par Caddy (certificat automatique)
-#   WAQF_SECRETS     dossier des secrets : csrf_key, db_password, ip_hash_key, migrator_password, superuser_password,
+#   WAQF_SECRETS     dossier des secrets : csrf_key, db_password, db_ro_password, ip_hash_key, migrator_password, superuser_password,
 #                       reply_key et mailbox-support (mot de passe de la boîte mail, écrit par le propriétaire)
 #                       (root:waqf-secrets, GID 10999, en 0440)
 #   WAQF_VOLUMES     début du nom des volumes durables (`waqf` par défaut ; l'ancien nom sur un serveur renommé, P2-T50d)
 #   WAQF_CONFIG      config.toml de l'application (par défaut celui de ce dossier)
-# Option : compose.audit.yaml (empreinte d'audit, avec le secret du rôle de lecture), ajoutée par deploy.sh si la configuration règle audit_anchor_to ;
+# Option : compose.audit.yaml (vérification d'une empreinte d'audit), ajoutée par deploy.sh si la configuration règle audit_anchor_to ;
 # compose.antivirus.yaml (contrôle des pièces jointes), si elle règle clamd_socket ; compose.relay.yaml (relais vers les services
 # d'IA, avec WAQF_AI_HOSTS), si elle règle ai_relay.
-# Premier déploiement : `up -d --wait postgres`, `run --rm bootstrap`, puis `run --rm migrate` et `up -d` à chaque livraison.
+# Premier déploiement : `up -d --wait postgres`, `run --rm bootstrap`, puis `run --rm migrate`,
+# `run --rm read-only-role` et `up -d` à chaque livraison.
 name: waqf
 
 # Journaux des conteneurs : au plus 5 fichiers de 10 Mio chacun, sinon le disque du serveur se remplit (P0-T9c1).
@@ -67,6 +68,8 @@ services:
     group_add: ["999", "10999"]
     environment:
       CREDENTIALS_DIRECTORY: /run/secrets
+      # Dépôt d'où viennent les versions, pour le lien vers leurs pages (P2-T53e).
+      WAQF_SOURCE: ${WAQF_IMAGE:-ghcr.io/salam-islam/waqf-support}
     # `mail` : seule sortie vers Internet, filtrée sur l'hôte par waqf-egress.sh (ports du courrier et DNS seulement).
     networks: [internal, mail]
     mem_limit: 1g
@@ -94,6 +97,8 @@ services:
     secrets:
       - csrf_key
       - db_password
+      # Rôle de lecture seule (P2-T54j) : chiffres de l'équipe, journal d'audit et contrôle du bot.
+      - db_ro_password
       - ip_hash_key
       # Adresses de réponse signées et mot de passe de la boîte (OPERATIONS §2) : lus par l'application seule.
       - reply_key
@@ -169,6 +174,29 @@ services:
       - pgsocket:/run/waqf-pg
     secrets:
       - superuser_password
+
+  # Donne au rôle de lecture seule, créé par les migrations, le mot de passe de son secret (P2-T54j) : même image et mêmes
+  # règles que la base, aucun réseau. Lancé par deploy.sh à chaque livraison ; à la main après un changement du secret.
+  read-only-role:
+    logging: *logging
+    image: postgres:18.7-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+    entrypoint: [bash, /etc/waqf/app-ro.sh]
+    user: "999:999"
+    group_add: ["10999"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    network_mode: none
+    mem_limit: 256m
+    pids_limit: 64
+    profiles: [tools]
+    volumes:
+      - pgsocket:/run/waqf-pg
+      - ./app-ro.sh:/etc/waqf/app-ro.sh:ro
+    secrets:
+      - superuser_password
+      - db_ro_password
 
   postgres:
     logging: *logging
@@ -263,6 +291,8 @@ secrets:
     file: ${WAQF_SECRETS:?dossier des secrets exigé}/csrf_key
   db_password:
     file: ${WAQF_SECRETS:?dossier des secrets exigé}/db_password
+  db_ro_password:
+    file: ${WAQF_SECRETS:?dossier des secrets exigé}/db_ro_password
   ip_hash_key:
     file: ${WAQF_SECRETS:?dossier des secrets exigé}/ip_hash_key
   migrator_password:
