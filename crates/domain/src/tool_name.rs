@@ -3,9 +3,11 @@
 
 use crate::display_name::{DisplayName, DisplayNameError};
 use crate::limits;
+use crate::locale::Locale;
 
-/// Ce que porte un email quand l'organisation n'a pas choisi de nom.
+/// Ce que porte un email quand l'organisation n'a pas choisi de nom ; en arabe, le nom que montrent les pages.
 const DEFAULT: &str = "Waqf Support";
+const DEFAULT_AR: &str = "دعم الوقف";
 
 /// Aux règles du nom d'un agent (rien d'invisible, rien qui inverse la lecture), `TOOL_NAME_MAX_CHARS` au plus. `None` : le
 /// nom d'origine.
@@ -31,9 +33,9 @@ impl ToolName {
         self.0.as_ref().map(DisplayName::as_str)
     }
 
-    /// Le nom choisi, sinon celui d'origine.
+    /// Le nom choisi, sinon celui d'origine, écrit dans cette langue.
     #[must_use]
-    pub fn as_str(&self) -> &str {
-        self.chosen().unwrap_or(DEFAULT)
+    pub fn in_language(&self, locale: &Locale) -> &str {
+        self.chosen().unwrap_or(if locale.as_str() == "ar" { DEFAULT_AR } else { DEFAULT })
     }
 }

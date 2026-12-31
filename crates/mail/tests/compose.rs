@@ -751,14 +751,16 @@ fn ac_p2_t32_preview_is_the_sent_html() -> R<()> {
 fn ac_p2_t35_reply_carries_the_chosen_name() -> R<()> {
     let mut f = fixture("ar", "Salam.")?;
     let (plain_before, html_before) = parts(&build(&f, |_| {})?)?;
-    assert_eq!((plain_before.matches("Waqf Support").count(), html_before.matches("Waqf Support").count()), (1, 2));
+    let origin = "دعم الوقف";
+    assert_eq!((plain_before.matches(origin).count(), html_before.matches(origin).count()), (1, 2));
+    assert!(!plain_before.contains("Waqf Support") && !html_before.contains("Waqf Support"), "{plain_before}");
     f.tool = ToolName::parse("<Aide>")?;
     let after = build(&f, |_| {})?;
     let from = MessageParser::default().parse(&after.raw).and_then(|m| m.from()?.first()?.name().map(str::to_owned));
     assert_eq!(from.as_deref(), Some("Aïcha — <Aide>"));
     let (plain, html) = parts(&after)?;
-    assert_eq!(plain, plain_before.replace("Waqf Support", "<Aide>"));
-    assert_eq!(html, html_before.replace("Waqf Support", "<span dir=\"auto\">&lt;Aide&gt;</span>"));
+    assert_eq!(plain, plain_before.replace(origin, "<Aide>"));
+    assert_eq!(html, html_before.replace(origin, "<span dir=\"auto\">&lt;Aide&gt;</span>"));
     // Un agent sans nom : l'initiale est celle de l'outil.
     let html = parts(&build(&f, |r| r.agent_name = "")?)?.1;
     assert!(html.contains(">A</td>") && html.contains(">&lt;Aide&gt;</span></strong></td>"), "{html}");

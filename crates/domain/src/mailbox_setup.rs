@@ -121,10 +121,19 @@ pub struct MailboxSettings {
 
 impl MailboxSettings {
     pub fn parse(typed: &Typed) -> Result<Self, Field> {
+        Self::read(typed, false)
+    }
+
+    /// Une boîte qui existe : le dossier qui manquait déjà peut manquer encore, sinon rien d'autre ne se changerait.
+    pub fn parse_change(was: &Typed, typed: &Typed) -> Result<Self, Field> {
+        Self::read(typed, was.server_copies && was.sent_folder.trim().is_empty())
+    }
+
+    fn read(typed: &Typed, may_lack_folder: bool) -> Result<Self, Field> {
         let secret = SecretName::parse(typed.secret.trim()).map_err(|_| Field::Secret)?;
         let sent_folder = folder(&typed.sent_folder, Field::SentFolder)?;
         // Le contrôle d'un envoi au résultat inconnu cherche la réponse dans ce dossier (EMAIL §4.4).
-        if typed.server_copies && sent_folder.is_none() {
+        if typed.server_copies && sent_folder.is_none() && !may_lack_folder {
             return Err(Field::SentFolder);
         }
         Ok(Self {

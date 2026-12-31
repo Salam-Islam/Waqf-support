@@ -1054,6 +1054,8 @@ pub const BOT_LANGUAGES_MAX: usize = RESPONSE_LANGUAGES_MAX;
 pub const BOT_TOPICS_PER_THEME_MIN: usize = 2;
 /// Sujets d'un thème au-delà desquels la vérification conseille de regrouper.
 pub const BOT_TOPICS_PER_THEME_ADVICE: usize = 7;
+/// Une réponse prend pour titre le bouton qui y mène, à partir de ce nombre de caractères : « Non » ne dit rien sans sa question.
+pub const BOT_ANSWER_TITLE_MIN_CHARS: usize = 4;
 /// Texte d'un bouton au-delà duquel la vérification conseille de raccourcir.
 pub const BOT_LABEL_ADVICE_CHARS: usize = 40;
 /// Texte d'une réponse au-delà duquel la vérification conseille de raccourcir.

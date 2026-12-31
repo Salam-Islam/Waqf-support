@@ -50,6 +50,21 @@ fn ac_p2_t38_mailbox_settings_are_read() {
     assert_eq!(reply_domain(&EmailAddress::parse("support@aide.example.org").unwrap()), "aide.example.org");
 }
 
+/// Une boîte réglée hors de l'écran sans dossier « Envoyés » se modifie sans le trouver d'abord (P1-T22t) ; le manque ne
+/// peut pas être créé à l'écran.
+#[test]
+fn ac_p1_t22_mailbox_keeps_a_gap_it_already_had() {
+    let gap = Typed { server_copies: true, ..typed() };
+    let moved = Typed { smtp_port: "587".into(), ..gap.clone() };
+    assert_eq!(MailboxSettings::parse_change(&gap, &moved).map(|read| read.smtp_port), Ok(SmtpPort::StartTls));
+    let filled = Typed { sent_folder: "Envoyés".into(), ..gap.clone() };
+    assert!(MailboxSettings::parse_change(&gap, &filled).is_ok());
+    assert_eq!(MailboxSettings::parse_change(&filled, &gap), Err(Field::SentFolder), "dossier retiré");
+    assert_eq!(MailboxSettings::parse_change(&typed(), &gap), Err(Field::SentFolder), "case cochée");
+    let wrong = Typed { imap_host: "postgres".into(), ..gap.clone() };
+    assert_eq!(MailboxSettings::parse_change(&gap, &wrong), Err(Field::ImapHost));
+}
+
 type Case = (&'static str, Field, fn(&mut Typed));
 
 /// Un refus nomme son champ : serveur de la machine ou adresse IP, secret d'un autre usage, compte d'envoi à moitié rempli.

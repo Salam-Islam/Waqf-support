@@ -286,7 +286,12 @@ async fn show(
 fn parsed(known: Option<&Mailbox>, form: &Form) -> Result<(EmailAddress, MailboxSettings), Field> {
     let address = known.map(|found| &found.address).or_else(|| form.get("address")).map(|a| a.trim());
     let address = EmailAddress::parse(address.unwrap_or_default()).map_err(|_| Field::Address)?;
-    Ok((address, MailboxSettings::parse(&typed(form))?))
+    let typed = typed(form);
+    let settings = match known {
+        Some(found) => MailboxSettings::parse_change(&found.settings, &typed)?,
+        None => MailboxSettings::parse(&typed)?,
+    };
+    Ok((address, settings))
 }
 
 /// Un refus que la personne peut corriger, en clé de traduction.

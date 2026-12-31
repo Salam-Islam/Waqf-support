@@ -629,7 +629,7 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
 | Article | Un article publié du centre d'aide | Titre et résumé dans sa langue, lien vers l'article |
 | Vidéo | Titre par langue, adresse YouTube, début en secondes | Titre et « YouTube » ; s'ouvre ailleurs, sans lecteur ni traceur |
 | Lien | Texte par langue, site de la liste autorisée, page | Le texte et le site où il mène |
-| Réponse | Réponse de la bibliothèque | Le nom du bouton qui y mène, s'il est le même par tous les chemins (sinon « Réponse » ; un bouton « Oui » donne un titre « Oui »), le texte, « C'est réglé » |
+| Réponse | Réponse de la bibliothèque | Le nom du bouton qui y mène, s'il est le même par tous les chemins et s'il a au moins 4 caractères (sinon « Réponse » : « Oui » ne dit rien sans sa question, P1-T22t), le texte, « C'est réglé » |
 | Écrire à l'équipe | Phrase d'accompagnement facultative | Le formulaire, sur la même page |
 | Ajouter à une liste | La liste, le remerciement par langue | Ce qu'il va envoyer, « Envoyer », puis le remerciement ; aucune demande |
 | Classer la demande | Une étiquette, un produit ou une priorité par bloc (un thème se dit par une étiquette ; la répartition suit l'étiquette, F-COLLAB-6) | Rien |

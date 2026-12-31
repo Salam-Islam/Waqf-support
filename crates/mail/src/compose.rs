@@ -272,7 +272,7 @@ fn body_html(text: &str, rtl: bool) -> String {
 /// Le message HTML (EMAIL §4.1) : une carte de 600 px au plus, en tableaux et styles en ligne (seule mise en page lue
 /// partout), sans image, sans script et sans ressource distante. La citation reste du texte échappé.
 fn html_of(t: &Texts, agent: &str, quote: Option<&str>, preview: &EmailPreview<'_>) -> String {
-    let tool = preview.tool.as_str();
+    let tool = preview.tool.in_language(preview.locale);
     let number = one_line(preview.number, limits::REPLY_NUMBER_MAX_CHARS);
     let dir = if t.rtl { "rtl" } else { "ltr" };
     let align = if t.rtl { "right" } else { "left" };
@@ -379,7 +379,8 @@ pub fn compose(reply: &OutgoingReply<'_>, signer: &dyn ReplySigner) -> Result<Co
     let agent = one_line(reply.agent_name, limits::AGENT_DISPLAY_NAME_MAX_CHARS);
     let number = one_line(reply.number, limits::REPLY_NUMBER_MAX_CHARS);
     let address = |text: &str| text.parse().map_err(|_| ComposeError::Address);
-    let from = Mailbox::new(Some(format!("{agent} — {}", reply.tool.as_str())), address(reply.mailbox.as_str())?);
+    let tool = reply.tool.in_language(reply.locale);
+    let from = Mailbox::new(Some(format!("{agent} — {tool}")), address(reply.mailbox.as_str())?);
     let reply_to = reply_to_of(reply.mailbox, reply.reply_domain, reply.reply_address, reply.conversation, signer)?;
     let to = Mailbox::new(None, address(reply.to.as_str())?);
     let message_id = reply.message_id.to_string();
@@ -387,7 +388,7 @@ pub fn compose(reply: &OutgoingReply<'_>, signer: &dyn ReplySigner) -> Result<Co
     let micros = u64::try_from(reply.now.as_unix_micros()).map_err(|_| ComposeError::Time)?;
     let date = UNIX_EPOCH.checked_add(Duration::from_micros(micros)).ok_or(ComposeError::Time)?;
 
-    let signature = format!("{}\n{agent}\n{}", t.closing, reply.signature.unwrap_or(reply.tool.as_str()));
+    let signature = format!("{}\n{agent}\n{}", t.closing, reply.signature.unwrap_or(tool));
     let quote = reply.quoted.map(quote_of).filter(|q| !q.is_empty());
     let mut plain = format!("{}\n\n{signature}", authored_plain(reply.body.as_str()));
     if let Some(quote) = &quote {

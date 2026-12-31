@@ -237,6 +237,8 @@ async fn ac_p2_t38_mailbox_added_then_put_in_use() -> R {
     let off = form(&[]);
     let (_, html) = get(&app, &query(&off), &owner).await?;
     assert!(html.contains(r#"id="settings-mailbox""#) && !html.contains(r#"id="manque""#), "{html}");
+    // Le même délai avant et après l'enregistrement (P1-T22t).
+    assert!(html.contains("en moins d’une minute") && !html.contains("tout de suite"), "{html}");
     assert!(html.contains(r#"id="lien-serveur""#), "{html}");
     for said in ["imap.example.org", "465", "non réglé", r#"<input type="hidden" name="enabled" value="">"#] {
         assert!(html.contains(said), "{said} : {html}");
@@ -345,6 +347,26 @@ async fn ac_p2_t38_refused_mailbox_keeps_what_was_typed() -> R {
     let broken = save(&app, &owner, &form(&[("address", "c@example.org")]), true).await?;
     assert_eq!(broken, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(stored(&pool).await?.len(), 1);
+    Ok(())
+}
+
+/// P1-T22t : une boîte réglée hors de l'écran, sans le dossier où l'hébergeur range les réponses, se modifie quand même.
+#[tokio::test]
+async fn ac_p1_t22_mailbox_without_its_folder_still_changes() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (app, owner) = (app(&pool, Some(&folder("sans-dossier")?), true)?, account(&pool, "owner", 1).await?);
+    key(&pool).await?;
+    let neuf = form(&[("server_copies", "1")]);
+    assert_eq!(save(&app, &owner, &neuf, true).await?, StatusCode::UNPROCESSABLE_ENTITY, "une boîte neuve le demande");
+    assert_eq!(save(&app, &owner, &form(&[]), true).await?, StatusCode::NO_CONTENT);
+    sqlx::query("UPDATE mailboxes SET sent_copy = 'server'").execute(&pool).await?;
+    let id = stored(&pool).await?[0].0.clone();
+    let change = form(&[("box", &id), ("version", "1"), ("server_copies", "1"), ("smtp_port", "587")]);
+    let (status, html) = get(&app, &query(&change), &owner).await?;
+    assert!(status == StatusCode::OK && html.contains(r#"id="settings-mailbox""#), "{html}");
+    key(&pool).await?;
+    assert_eq!(save(&app, &owner, &change, true).await?, StatusCode::NO_CONTENT);
+    assert_eq!(stored(&pool).await?[0].2, 587);
     Ok(())
 }
 
