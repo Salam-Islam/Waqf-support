@@ -1007,6 +1007,10 @@ pub const AI_TOPIC_WORD_MAX_CHARS: usize = 40;
 pub const AI_TOPIC_WORD_MIN_LETTERS: usize = 3;
 /// La liste entière, telle que tapée.
 pub const AI_TOPICS_FORM_MAX_BYTES: usize = 256 * KIB;
+/// IA : une traduction a au plus `AI_TRANSLATION_GROWTH` fois les caractères de l'original, plus `AI_TRANSLATION_SPARE_CHARS` : au-delà,
+/// le modèle a ajouté du texte (P6-T3).
+pub const AI_TRANSLATION_GROWTH: usize = 3;
+pub const AI_TRANSLATION_SPARE_CHARS: usize = 100;
 /// IA : réponses comparées à une question, et fiches lues pour le sommaire, au plus, les plus récemment vérifiées d'abord.
 pub const AI_SOURCES_SCANNED_MAX: usize = 500;
 /// IA (ADR 0025) : article donné en une seule fiche jusqu'à cette taille, en caractères ; au-delà, une fiche par section.

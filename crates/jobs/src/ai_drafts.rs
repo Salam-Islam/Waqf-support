@@ -5,7 +5,7 @@
 //! relus en base avant chaque passage ; l'IA éteinte ou la personne effacée en cours de route abandonne aussi l'appel. À l'arrêt, l'appel en cours est abandonné : un modèle local peut mettre des minutes. Son
 //! passage est dit interrompu au tour suivant de la boucle, comme après une panne : cette tâche est la seule à en commencer.
 //!
-//! Elle fait aussi les essais du bac à sable (P6-T7), par le même chemin, quand aucun agent n'attend.
+//! Elle fait aussi les traductions ([`crate::ai_texts`], P6-T3), après les brouillons, puis les essais du bac à sable (P6-T7), par le même chemin, quand aucun agent n'attend.
 
 use std::pin::pin;
 use std::sync::{Mutex, PoisonError};
@@ -24,10 +24,11 @@ use domain::ai_run::{Proposal, Reason, Usage};
 use domain::ports::{Clock, SecretRngError};
 use domain::response::AllowedLinks;
 use domain::source::{Source, SourceId};
-use domain::{AiRunId, Locale, Timestamp, limits};
+use domain::{AiRunId, AiTextId, Locale, Timestamp, limits};
 use sqlx::PgPool;
 use store::ai_runs::{self, Cited, Plan, Written};
 use store::ai_sandbox::{self, Card, Tried};
+use store::ai_texts;
 use store::conversation::RepoError;
 use store::service_settings;
 use store::sources::{self, SourcesError};
@@ -50,6 +51,13 @@ pub struct Drafter<C> {
     pub nonce: fn() -> Result<Nonce, SecretRngError>,
     /// Pendant un passage, délai entre deux vérifications qu'il est toujours voulu.
     pub recheck: Duration,
+}
+
+/// Ce qui peut ne plus être voulu pendant que le modèle travaille.
+#[derive(Clone, Copy)]
+pub(crate) enum Wanted {
+    Draft(AiRunId),
+    Text(AiTextId),
 }
 
 /// Pourquoi un passage n'a rien donné : le détail va au journal, l'agent lit la [`Reason`]. Sans contenu.
@@ -123,7 +131,9 @@ impl<C: LlmClient + Sync> Drafter<C> {
         let now = clock.now();
         let profile = &self.profile;
         let mut conn = self.pool.acquire().await?;
-        let cut = ai_runs::interrupt(&mut conn, now).await? + ai_sandbox::interrupt(&mut conn, now).await?;
+        let cut = ai_runs::interrupt(&mut conn, now).await?
+            + ai_texts::interrupt(&mut conn, now).await?
+            + ai_sandbox::interrupt(&mut conn, now).await?;
         if cut > 0 {
             tracing::warn!(count = cut, "brouillons de l'IA interrompus par un arrêt ou une panne");
         }
@@ -146,6 +156,11 @@ impl<C: LlmClient + Sync> Drafter<C> {
             Plan { model: &self.model, rules_version: draft::RULES_VERSION, worst }
         };
         let Some(job) = ai_runs::claim(&mut conn, plan(barred), now).await? else {
+            drop(conn);
+            if self.text_pass(clock, settings.on(), left, now).await? {
+                return Ok(1);
+            }
+            let mut conn = self.pool.acquire().await?;
             // Un essai ne lit aucun message : il se fait aussi quand l'IA est éteinte, pour la juger avant de l'allumer.
             let Some(job) = ai_sandbox::claim(&mut conn, plan(limited), now).await? else { return Ok(0) };
             drop(conn);
@@ -166,7 +181,7 @@ impl<C: LlmClient + Sync> Drafter<C> {
             Some(reason) => Err(reason),
             None => tokio::select! {
                 biased;
-                () = self.withdrawn(job.id) => Err(Reason::Unavailable),
+                () = self.withdrawn(Wanted::Draft(job.id)) => Err(Reason::Unavailable),
                 done = async {
                     let names = job.names.iter().map(|name| Known::Name(name));
                     let known: Vec<Known<'_>> = names.chain(job.addresses.iter().map(|one| Known::Exact(one))).collect();
@@ -183,10 +198,16 @@ impl<C: LlmClient + Sync> Drafter<C> {
     }
 
     /// Finit dès que le passage n'est plus voulu : IA éteinte, ou personne effacée. Une base illisible l'arrête aussi.
-    async fn withdrawn(&self, run: AiRunId) {
+    pub(crate) async fn withdrawn(&self, what: Wanted) {
         loop {
             tokio::time::sleep(self.recheck).await;
-            let wanted = async { ai_runs::wanted(&mut *self.pool.acquire().await?, run).await };
+            let wanted = async {
+                let mut conn = self.pool.acquire().await?;
+                match what {
+                    Wanted::Draft(id) => ai_runs::wanted(&mut conn, id).await,
+                    Wanted::Text(id) => ai_texts::wanted(&mut conn, id).await,
+                }
+            };
             match wanted.await {
                 Ok(true) => {}
                 Ok(false) => {
@@ -337,7 +358,7 @@ fn titled(card: &Source) -> Cited {
 
 /// Par où passe un brouillon ; seul le bac à sable le montre.
 #[derive(Default)]
-struct Trail(Mutex<Seen>);
+pub(crate) struct Trail(Mutex<Seen>);
 
 #[derive(Default)]
 struct Seen {
@@ -403,7 +424,7 @@ fn reason(failed: &Failed) -> Reason {
 }
 
 /// Le modèle, dont le compte de jetons lus est comparé à notre estimation : au-delà, une requête pourrait dépasser son contexte.
-struct Watched<'a, C>(&'a C, &'a Trail);
+pub(crate) struct Watched<'a, C>(pub(crate) &'a C, pub(crate) &'a Trail);
 
 impl<C: LlmClient + Sync> LlmClient for Watched<'_, C> {
     async fn complete(&self, request: &ChatRequest) -> Result<ChatReply, LlmError> {

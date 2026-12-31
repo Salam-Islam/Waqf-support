@@ -1,0 +1,238 @@
+//! Textes que l'IA écrit pour un agent (P6-T3, migration 0205), sans jamais les envoyer ni toucher à l'original : ici la traduction
+//! d'un message reçu. Demandés d'un clic (`ask_message`), pris par la tâche des brouillons (`claim`) quand aucun brouillon n'attend,
+//! notés (`finish`) puis lus par la page (`of_messages`). La dépense compte dans le budget du jour de `ai_runs::spent`.
+
+use std::fmt;
+
+use domain::ai_run::{Reason, Usage};
+use domain::authz::CanReply;
+use domain::{AiTextId, ConversationId, Locale, MessageId, Timestamp, limits};
+use sqlx::{PgConnection, PgPool};
+
+use crate::ai_runs::{self, Asked, Plan};
+use crate::conversation::RepoError;
+
+/// Demande la traduction vers `lang` d'un message reçu de cette demande. `NotFound` : message inconnu ici ; `Erased` : contact effacé.
+pub async fn ask_message(
+    pool: &PgPool,
+    cap: &CanReply,
+    (conversation, message): (ConversationId, MessageId),
+    lang: Locale,
+    now: Timestamp,
+) -> Result<Asked, RepoError> {
+    let mut tx = pool.begin().await?;
+    // La demande d'abord, comme un effacement : ce qui suit voit s'il vient de passer.
+    let known: Option<bool> = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM messages m WHERE m.id = $2::uuid AND m.conversation_id = c.id AND m.kind = 'inbound')
+         FROM conversations c WHERE c.id = $1::uuid FOR KEY SHARE",
+    )
+    .bind(conversation.to_string())
+    .bind(message.to_string())
+    .fetch_optional(&mut *tx)
+    .await?;
+    if known != Some(true) {
+        return Err(RepoError::NotFound);
+    }
+    // Borne souple : deux demandes au même instant peuvent la dépasser d'une. Une traduction écrite n'est jamais refaite : un clic sur
+    // une page en retard ne la remplace pas par un échec.
+    let (open, known): (i64, bool) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM ai_texts WHERE finished_at IS NULL),
+                EXISTS (SELECT 1 FROM ai_texts WHERE message_id = $1::uuid AND kind = 'message' AND lang = $2 AND reason IS NULL)",
+    )
+    .bind(message.to_string())
+    .bind(lang.as_str())
+    .fetch_one(&mut *tx)
+    .await?;
+    if known {
+        return Ok(Asked::Already);
+    }
+    if open >= limits::AI_RUNS_OPEN_MAX {
+        return Ok(Asked::Full);
+    }
+    let queued = sqlx::query(
+        "INSERT INTO ai_texts (kind, conversation_id, message_id, requested_by, requested_at, lang)
+         VALUES ('message', $1::uuid, $2::uuid, $3::uuid, 'epoch'::timestamptz + $4 * interval '1 microsecond', $5)
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(conversation.to_string())
+    .bind(message.to_string())
+    .bind(cap.agent().to_string())
+    .bind(now.as_unix_micros())
+    .bind(lang.as_str())
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("SELECT pg_notify('conv_changed', $1)").bind(conversation.to_string()).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(if queued.rows_affected() == 1 { Asked::Queued } else { Asked::Already })
+}
+
+/// Un texte à écrire. Pas de `Debug` dérivé : il porte le message et l'identité du contact, à masquer avant tout appel.
+pub struct Job {
+    pub id: AiTextId,
+    pub lang: Locale,
+    pub text: String,
+    pub names: Vec<String>,
+    pub addresses: Vec<String>,
+}
+
+impl fmt::Debug for Job {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Job({}, {} octets)", self.id.as_uuid(), self.text.len())
+    }
+}
+
+/// Prend le plus ancien en attente.
+pub async fn claim(conn: &mut PgConnection, plan: Plan<'_>, now: Timestamp) -> Result<Option<Job>, RepoError> {
+    let row: Option<(String, String, String, String)> = sqlx::query_as(
+        "WITH taken AS (
+           UPDATE ai_texts SET started_at = 'epoch'::timestamptz + $1 * interval '1 microsecond', model = $2, rules_version = $3,
+                               calls = $4, input_used = $5, output_used = $6
+           WHERE id = (SELECT id FROM ai_texts WHERE started_at IS NULL ORDER BY requested_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
+           RETURNING id, lang, message_id)
+         SELECT t.id::text, t.lang, m.id::text, coalesce(m.body_new_text, m.body_text)
+         FROM taken t JOIN messages m ON m.id = t.message_id",
+    )
+    .bind(now.as_unix_micros())
+    .bind(plan.model)
+    .bind(i64::from(plan.rules_version))
+    .bind(i64::from(plan.worst.calls))
+    .bind(i64::from(plan.worst.input_tokens))
+    .bind(i64::from(plan.worst.output_tokens))
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((id, lang, message, text)) = row else { return Ok(None) };
+    let (names, addresses) = ai_runs::known(conn, &message).await?;
+    let id = AiTextId::parse(&id).map_err(|_| RepoError::Corrupt)?;
+    let lang = Locale::parse(&lang).map_err(|_| RepoError::Corrupt)?;
+    Ok(Some(Job { id, lang, text, names, addresses }))
+}
+
+/// Un texte écrit et vérifié. À montrer échappé. `Debug` ne dit que sa taille.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Text {
+    pub body: String,
+    /// La fin de l'original n'a pas été lue par le modèle.
+    pub cut: bool,
+    /// Un nombre n'est pas le même que dans l'original.
+    pub numbers_differ: bool,
+}
+
+impl fmt::Debug for Text {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Text({} octets)", self.body.len())
+    }
+}
+
+/// Note l'issue et prévient les pages ouvertes. Faux : il n'est plus en cours (contact effacé, passage oublié).
+pub async fn finish(
+    conn: &mut PgConnection,
+    id: AiTextId,
+    outcome: Result<&Text, Reason>,
+    used: Usage,
+    now: Timestamp,
+) -> Result<bool, RepoError> {
+    let (text, reason) = (outcome.ok(), outcome.err());
+    let noted: Option<String> = sqlx::query_scalar(
+        "WITH done AS (
+           UPDATE ai_texts SET finished_at = greatest('epoch'::timestamptz + $2 * interval '1 microsecond', started_at),
+                               body = $3, reason = $4, source_cut = $5, numbers_differ = $6,
+                               calls = $7, input_used = $8, output_used = $9
+           WHERE id = $1::uuid AND started_at IS NOT NULL AND finished_at IS NULL RETURNING conversation_id)
+         SELECT pg_notify('conv_changed', conversation_id::text)::text FROM done",
+    )
+    .bind(id.as_uuid().to_string())
+    .bind(now.as_unix_micros())
+    .bind(text.map(|t| t.body.as_str()))
+    .bind(reason.map(Reason::as_str))
+    .bind(text.is_some_and(|t| t.cut))
+    .bind(text.is_some_and(|t| t.numbers_differ))
+    .bind(i64::from(used.calls))
+    .bind(i64::from(used.input_tokens))
+    .bind(i64::from(used.output_tokens))
+    .fetch_optional(conn)
+    .await?;
+    Ok(noted.is_some())
+}
+
+/// Toujours voulu ? Non si l'IA vient d'être éteinte, ou la personne effacée.
+pub async fn wanted(conn: &mut PgConnection, id: AiTextId) -> Result<bool, RepoError> {
+    let wanted = sqlx::query_scalar(
+        "SELECT ai_on AND EXISTS (SELECT 1 FROM ai_texts WHERE id = $1::uuid AND finished_at IS NULL) FROM service_settings",
+    );
+    Ok(wanted.bind(id.as_uuid().to_string()).fetch_one(conn).await?)
+}
+
+/// Un texte commencé et pas fini n'a plus personne pour le finir (arrêt, panne). Sa dépense au pire reste comptée.
+pub async fn interrupt(conn: &mut PgConnection, now: Timestamp) -> Result<u64, RepoError> {
+    let count: i64 = sqlx::query_scalar(
+        "WITH cut AS (
+           UPDATE ai_texts SET reason = 'interrupted',
+                               finished_at = greatest('epoch'::timestamptz + $1 * interval '1 microsecond', started_at)
+           WHERE started_at IS NOT NULL AND finished_at IS NULL RETURNING conversation_id)
+         SELECT count(pg_notify('conv_changed', conversation_id::text)::text) FROM cut",
+    )
+    .bind(now.as_unix_micros())
+    .fetch_one(conn)
+    .await?;
+    u64::try_from(count).map_err(|_| RepoError::Corrupt)
+}
+
+/// Où en est un texte demandé.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum State {
+    Waiting,
+    Running,
+    Nothing(Reason),
+    Written(Text),
+}
+
+/// La dernière traduction vers `lang` de chaque message de la demande, s'il y en a une ; à montrer **à côté** de l'original.
+pub async fn of_messages(
+    conn: &mut PgConnection,
+    _cap: &CanReply,
+    conversation: ConversationId,
+    lang: Locale,
+) -> Result<Vec<(String, State)>, RepoError> {
+    type Row = (String, bool, bool, Option<String>, Option<String>, bool, bool);
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT DISTINCT ON (message_id) message_id::text, started_at IS NOT NULL, finished_at IS NOT NULL, reason, body, source_cut,
+                numbers_differ
+         FROM ai_texts WHERE conversation_id = $1::uuid AND kind = 'message' AND lang = $2
+         ORDER BY message_id, requested_at DESC, id DESC",
+    )
+    .bind(conversation.to_string())
+    .bind(lang.as_str())
+    .fetch_all(conn)
+    .await?;
+    rows.into_iter()
+        .map(|(message, started, finished, reason, body, cut, numbers_differ)| {
+            let state = match (started, finished, reason, body) {
+                (false, ..) => State::Waiting,
+                (true, false, ..) => State::Running,
+                (true, true, None, Some(body)) => State::Written(Text { body, cut, numbers_differ }),
+                (true, true, reason, _) => {
+                    State::Nothing(reason.as_deref().and_then(Reason::parse).ok_or(RepoError::Corrupt)?)
+                }
+            };
+            Ok((message, state))
+        })
+        .collect()
+}
+
+/// Oublie un texte après `DRAFT_KEEP`, comme un brouillon, et un texte jamais fini après `AI_RUN_OPEN_MAX_AGE`. Au plus
+/// `DRAFT_PURGE_BATCH_MAX` ; rend leur nombre.
+pub async fn purge(pool: &PgPool, now: Timestamp) -> Result<u64, RepoError> {
+    let secs = |age: std::time::Duration| i64::try_from(age.as_secs()).map_err(|_| RepoError::Corrupt);
+    let deleted = sqlx::query(
+        "DELETE FROM ai_texts WHERE id IN (
+           SELECT id FROM ai_texts WHERE coalesce(started_at, requested_at) < 'epoch'::timestamptz + $1 * interval '1 microsecond'
+                    - CASE WHEN finished_at IS NULL THEN $2 ELSE $3 END * interval '1 second' LIMIT $4)",
+    )
+    .bind(now.as_unix_micros())
+    .bind(secs(limits::AI_RUN_OPEN_MAX_AGE)?)
+    .bind(secs(limits::DRAFT_KEEP)?)
+    .bind(limits::DRAFT_PURGE_BATCH_MAX)
+    .execute(pool)
+    .await?;
+    Ok(deleted.rows_affected())
+}

@@ -85,6 +85,20 @@ impl AiSandboxId {
     }
 }
 
+/// Texte écrit par l'IA pour un agent (table `ai_texts`, P6-T3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct AiTextId(u128);
+
+impl AiTextId {
+    pub fn parse(input: &str) -> Result<Self, IdError> {
+        parse_hyphenated(input).map(|u| Self(u.as_u128()))
+    }
+    #[must_use]
+    pub fn as_uuid(&self) -> Uuid {
+        Uuid::from_u128(self.0)
+    }
+}
+
 /// Ligne d'envoi (table `outbox`) d'un accusé de réception : son Message-ID la porte (`ack-<ligne>`, P1-T16c).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct AckId(u128);

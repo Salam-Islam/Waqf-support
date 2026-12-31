@@ -3,6 +3,7 @@
 pub mod access_purge;
 pub mod ack;
 pub mod ai_drafts;
+mod ai_texts;
 pub mod anonymise;
 pub mod antivirus;
 pub mod article_images;
