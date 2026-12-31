@@ -338,6 +338,44 @@ async fn ac_p2_t8b_content_in_use_survives_every_purge() -> TestResult {
     Ok(())
 }
 
+/// Le brut d'un message absent du registre de réception (0095, `raw_in_use`) sert encore : un fichier joint au même
+/// contenu ne l'emporte pas en partant. Inscrit au registre puis purgé, il ne retient plus rien.
+#[tokio::test]
+async fn ac_p2_t8b_raw_outside_the_register_still_holds_its_content() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    aged(&pool).await?;
+    sqlx::raw_sql(
+        "UPDATE messages SET raw_blob_sha256 = decode(repeat('0c', 32), 'hex') WHERE body_text = 'karim-texte';
+         INSERT INTO reply_file_cleanups (blob_sha256, not_before) VALUES (decode(repeat('0c', 32), 'hex'), '-infinity')",
+    )
+    .execute(&pool)
+    .await?;
+    let app = app_pool(&pool).await?;
+    let removed = async || -> TestResult<Vec<bool>> {
+        let mut seen = Vec::new();
+        for cleanup in store::reply_files::due_cleanups(&app, ago(0)?).await? {
+            let mut deleted = false;
+            store::reply_files::clean_one(&app, &cleanup, async |_| {
+                deleted = true;
+                Ok::<_, RepoError>(())
+            })
+            .await?;
+            seen.push(deleted);
+        }
+        Ok(seen)
+    };
+    assert_eq!(removed().await?, [false], "seul le message connaît ce brut");
+    sqlx::raw_sql(
+        "UPDATE inbound_emails SET raw_sha256 = decode(repeat('0c', 32), 'hex') WHERE uid = 8;
+         INSERT INTO inbound_purges (inbound_id, reason) SELECT id, 'retention' FROM inbound_emails WHERE uid = 8;
+         INSERT INTO reply_file_cleanups (blob_sha256, not_before) VALUES (decode(repeat('0c', 32), 'hex'), '-infinity')",
+    )
+    .execute(&pool)
+    .await?;
+    assert_eq!(removed().await?, [true]);
+    Ok(())
+}
+
 /// Un brut purgé pour rétention, puis son contact effacé : l'effacement aboutit, l'empreinte reste au registre (l'email
 /// est encore reconnu si la boîte est relue) et le brut n'est pas marqué deux fois.
 #[tokio::test]
