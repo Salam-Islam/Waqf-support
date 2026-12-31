@@ -12,6 +12,7 @@
 
 **Lancer les commandes de cette page.** `./waqf-compose …` se lance sur le serveur, depuis le dossier de la pile et sous le compte
 `deploy` : `cd /srv/waqf/stack && sudo -u deploy -H ./waqf-compose …`. Sans cela : « No such file or directory » ou « permission denied ».
+Un fichier lu avec `<` se donne par son chemin complet.
 Un mot de passe de la base se lit avec `sudo cat /srv/waqf/secrets/<nom>`.
 
 **État (29 déc. 2026).** La pile, une par organisation, est dessinée dans `SCHEMAS.md` §2 ; première installation : `INSTALLER.md`. Une seule pile existe, la même pour le staging et pour chaque organisation : `deploy/stack/compose.yaml` (services `caddy`, `app`, `render`, `postgres`, plus `migrate` et `bootstrap` lancés à la demande). Le fichier de production décrit ci-dessous est **prévu** : `deploy/compose.yaml` n'existe pas encore, et ni `pgbackrest`, ni `restic` ne tournent nulle part ; `clamd` est une option de la pile (« Installer l'antivirus » ci-dessous) (la sauvegarde actuelle du staging est décrite en §3).
@@ -296,8 +297,8 @@ La pile (`deploy/stack/compose.yaml`, P0-T9b2) :
 - **Délai d'annulation d'une réponse** (`reply_cancel_secs`, P1-T9c5) : nombre de secondes pendant lesquelles l'agent peut annuler une réponse envoyée, de 0 (aucune annulation, départ au prochain passage du travailleur d'envoi) à 30 ; absent, 10. Une valeur au-delà de 30 empêche `app` de démarrer (message `reply_cancel_secs`) ; une valeur négative aussi (message « configuration invalide »). Changer la valeur dans `config.local.toml`, puis recréer `app`. Les réponses déjà en file gardent leur délai.
 - **Activer l'envoi des réponses** (à l'écran ; `send_replies = true` n'est que la valeur de départ, P1-T9c4b) : étape à faire une fois par boîte, avant tout vrai client.
   1. Brancher d'abord la boîte (`INSTALLER.md`, « Brancher la boîte mail » ; le secret `reply_key` est créé à l'installation). Dans « Modifier », « Réglages facultatifs » :
-     si l'hébergeur range lui-même les réponses envoyées, cocher « L'hébergeur range lui-même les réponses » et écrire le nom exact du dossier (p. ex. `Sent` ou
-     `INBOX.Sent` ; « Tester » liste les dossiers ; vide, le contrôle de « Envoyés » est désactivé pour cette boîte). Sinon, l'application dépose la copie une à
+     si l'hébergeur range lui-même les réponses envoyées, cocher « L'hébergeur range lui-même les réponses dans ce dossier » et écrire le nom exact du dossier (p. ex. `Sent` ou
+     `INBOX.Sent` ; ce nom est alors obligatoire, et « Tester » liste les dossiers). Sinon, l'application dépose la copie une à
      deux minutes après l'envoi : le dossier peut rester vide si le serveur marque le sien `\Sent`.
      Au premier passage à cette version, seules les réponses envoyées ensuite ont leur copie.
   2. Allumer « Les réponses de l'équipe » à l'écran « Envoi des emails », puis envoyer **un message de test vers une adresse à vous** depuis une conversation de test.
