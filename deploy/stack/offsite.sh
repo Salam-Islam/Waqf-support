@@ -280,11 +280,11 @@ flush
 # 3. L'inventaire de la nuit, en dernier : seulement ce que la base garde encore maintenant (un fichier purgé pendant la
 # copie n'y est pas). Un fichier perdu y reste, pour que l'ouverture de la copie le dise.
 kept | LC_ALL=C comm -12 - "$tmp/kept" >"$tmp/now" || die "liste des fichiers illisible"
+# À gauche de `||`, `set -e` ne vaut plus : sans la liste des effacements, pas de `fin`, donc pas d'envoi.
 {
 	echo "dump $latest"
 	sed 's/^/file /' "$tmp/now"
-	in_blobs 'if [[ -f /blobs/erasures.list ]]; then sed "s/^/erased /" /blobs/erasures.list; fi' </dev/null
-	echo fin
+	in_blobs 'if [[ -f /blobs/erasures.list ]]; then sed "s/^/erased /" /blobs/erasures.list; fi' </dev/null && echo fin
 } >"$tmp/inventory" || die "inventaire en échec"
 [[ $(tail -n 1 "$tmp/inventory") == fin ]] || die "inventaire en échec"
 seal "$tmp/object" <"$tmp/inventory" || die "chiffrement de l'inventaire en échec"
