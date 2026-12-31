@@ -355,6 +355,22 @@ async fn ac_p2_t40_memory_refused_notice_waits_until_others_leave() -> TestResul
     Ok(())
 }
 
+/// Un email parti à l'instant même du refus précédent ne prouve rien : il est peut-être parti juste avant lui (P2-T40a6).
+#[tokio::test]
+async fn ac_p2_t40_memory_email_sent_with_the_refusal_is_no_proof() -> TestResult {
+    let repo = repo()?;
+    assign(&repo, 0).await?;
+    reply(&repo, 1, 0).await?;
+    let refusal = Err(SendFailure::Permanent { code: Some(550) });
+    let notice = claim(&repo, OutboxKind::NotifyAgent, 60)?;
+    repo.finish(&claim(&repo, OutboxKind::SendEmail, 60)?, Ok(()), at(60)?)?;
+    repo.finish(&notice, refusal, at(60)?)?;
+    repo.finish(&claim(&repo, OutboxKind::NotifyAgent, 3_660)?, refusal, at(3_660)?)?;
+    let row = rows(&repo).into_iter().find(|o| o.key == notice.key).map(|o| o.delivery);
+    assert_eq!(row, Some(Delivery::Queued { attempts: 0, not_before: at(7_260)? }));
+    Ok(())
+}
+
 /// Mot de passe refusé : une réponse essaie pour toute la boîte, les autres attendent son heure puis son issue, et elle
 /// passe devant. Les annonces attendent aussi.
 #[tokio::test]
