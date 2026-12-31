@@ -65,7 +65,7 @@ chaque membre concerné, par la même file d'envoi.
 
 Sources : `deploy/stack/compose.yaml`, `Caddyfile`, `waqf-egress.sh`, `backup.sh`, `offsite.sh`, `restore-check.sh`, les unités `waqf-*.timer`, `Dockerfile`.
 
-Dans un cluster (P2-T53), les mêmes services sont réunis dans un seul pod par le chart `deploy/helm/waqf`, sauf la copie hors du cluster, chaque nuit dans un pod à part : [`KUBERNETES.md`](KUBERNETES.md).
+Dans un cluster (P2-T53), les mêmes services sont réunis dans un seul pod par le chart `deploy/helm/waqf`, sauf la copie hors du cluster et la recherche d'une nouvelle version, chacune une fois par jour dans un pod à part : [`KUBERNETES.md`](KUBERNETES.md).
 
 ![Déploiement sur une machine virtuelle : pare-feu de l'hébergeur, pare-feu de la machine, quatre conteneurs, disque de la machine, boîte mail et registre d'images à l'extérieur](schemas/deploiement-vm.svg)
 
@@ -158,7 +158,7 @@ flowchart TD
 
 Sources : `crates/app/src/main.rs` (lancement, contrôlé par le test), `crates/jobs/src/`, `crates/domain/src/limits.rs`, `docs/OPERATIONS.md` §4.
 
-Le conteneur `app` est **un seul processus** : le serveur web et vingt-trois tâches de fond, chacune surveillée. Il n'y a pas de service
+Le conteneur `app` est **un seul processus** : le serveur web et vingt-quatre tâches de fond, chacune surveillée. Il n'y a pas de service
 « worker » séparé : à l'échelle visée (quelques milliers de demandes par mois), un second service coûterait plus qu'il ne rapporte.
 
 <!-- schema: tasks -->
@@ -166,7 +166,7 @@ Le conteneur `app` est **un seul processus** : le serveur web et vingt-trois tâ
 flowchart TB
   subgraph proc["Processus app"]
     web["Serveur web<br/>pages et sondes"]
-    subgraph tasks["Vingt-trois tâches de fond, surveillées et relancées"]
+    subgraph tasks["Vingt-quatre tâches de fond, surveillées et relancées"]
       direction LR
       subgraph watch["Échéances et contrôles"]
         direction TB
@@ -181,6 +181,7 @@ flowchart TB
         temps_reel["temps_reel"]
         copie_complete["copie_complete"]
         brouillons_ia["brouillons_ia"]
+        versions["versions"]
       end
       subgraph outbound["Courrier envoyé"]
         direction TB
@@ -234,6 +235,7 @@ flowchart TB
 | `empreinte_audit` | si `audit_anchor_to` est renseigné (secret `db_ro_password` exigé) | envoie hors du serveur le numéro et l'empreinte de la dernière ligne d'audit |
 | `copie_complete` | si `blob_dir` est lisible | écrit la copie de toutes les données qu'un propriétaire vient de demander (§12) ; chaque minute hors écriture, et avant chaque copie, supprime de `<blob_dir>/exports/` tout ce qui n'est pas la copie prête, et celle-ci au bout de 7 jours ou dès qu'une personne ou un texte du bot est effacé (P2-T13d) |
 | `brouillons_ia` | si `[ai]` est configurée ; n'appelle pas le modèle tant que l'IA est éteinte (`service_settings.ai_on`, éteinte au départ) | prend un par un les brouillons demandés, masque le message, appelle le modèle local et note la proposition ou la raison de son absence (AI §4, P6-T5b2b) ; n'écrit à personne |
+| `versions` | si `updates_file` est configuré (dans un cluster) | toutes les 10 minutes, relit la liste des versions déposée par un pod à part, garde la plus récente et prévient les propriétaires une fois ; n'installe rien, ne sort pas vers le Web (P2-T53e) |
 
 À l'arrêt, chaque lot (`envoi`, `traitement`, `copie_images`) finit l'élément en cours sans commencer le suivant. Les délais courent ensemble : 250 s pour
 `envoi`, 10 s pour les autres tâches, 30 s pour les requêtes web (OPERATIONS, « Arrêt de `app` »).

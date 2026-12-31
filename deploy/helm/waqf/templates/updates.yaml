@@ -1,0 +1,89 @@
+{{- if .Values.updates.check }}
+{{- $name := include "waqf.name" . }}
+{{- $labels := printf "app.kubernetes.io/name: waqf-updates\napp.kubernetes.io/instance: %s" .Release.Name }}
+# Vérification quotidienne des versions (P2-T53e) : un pod à part cherche s'il y en a une plus récente, l'application prévient. Il ne
+# voit que son dossier : ni secret, ni base, ni emails. Rien ne s'installe.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  # 52 caractères au plus pour un CronJob.
+  name: {{ $name | trunc 44 | trimSuffix "-" }}-updates
+  labels:
+    {{- $labels | nindent 4 }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  schedule: "41 {{ .Values.backupHour }} * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 21600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels: {{- $labels | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            # Mêmes valeurs que le pod de l'application, dont il partage un disque.
+            fsGroup: 999
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile: { type: RuntimeDefault }
+          # Un disque ne s'attache qu'à une machine : celle de l'application.
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels: {{- include "waqf.selector" . | nindent 22 }}
+          {{- with .Values.nodeSelector }}
+          nodeSelector: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.tolerations }}
+          tolerations: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: updates
+              image: {{ .Values.offsite.image }}
+              command: [bash, /etc/waqf/updates.sh]
+              env:
+                - { name: SOURCE, value: {{ include "waqf.source" . | quote }} }
+                - { name: OUT, value: /updates }
+              # Utilisateur de l'application, qui relit ce fichier.
+              {{- include "waqf.locked" 65532 | nindent 14 }}
+              resources: {{- toYaml .Values.resources.backup | nindent 16 }}
+              volumeMounts:
+                - { name: files, mountPath: /updates, subPath: updates }
+                - { name: tmp, mountPath: /tmp }
+                - { name: config, mountPath: /etc/waqf/updates.sh, subPath: updates.sh, readOnly: true }
+          volumes:
+            - name: files
+              persistentVolumeClaim:
+                claimName: {{ .Values.persistence.files.existingClaim | default (printf "%s-files" $name) }}
+            - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 16Mi } }
+            - name: config
+              configMap: { name: {{ $name }} }
+{{- if .Values.networkPolicy.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-updates
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- $labels | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - ports:
+        - { port: 443, protocol: TCP }
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+{{- end }}
+{{- end }}

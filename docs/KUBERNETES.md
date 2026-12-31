@@ -10,7 +10,7 @@ est plus simple et tout aussi solide : l'outil tourne en un seul exemplaire, un 
 
 Un pod, avec le même contenu que la machine unique : l'application, PostgreSQL, Caddy, la sauvegarde et l'aperçu des images. La base se
 joint par un fichier du pod, jamais par le réseau. Trois disques : base, fichiers des emails, sauvegardes. Le certificat HTTPS est tenu
-par l'entrée du cluster (Ingress).
+par l'entrée du cluster (Ingress). Une fois par jour, un second pod, très court, cherche s'il y a une version plus récente.
 
 | Il faut | Détail |
 |---|---|
@@ -151,6 +151,25 @@ mise à jour : c'est lui qui permet de revenir. Même règle pour `--rollback-on
 
 **Installé depuis `main` avant janvier 2027** : le mot de passe de la boîte a changé de Secret. Le poser **avant** `helm upgrade`, sinon
 l'application ne redémarre pas : `create-secrets.sh support --mailbox mailbox-support` (et `mailbox-send` s'il existe). Retirer `mailboxSendSecret` de vos réglages.
+
+### Être prévenu d'une nouvelle version
+
+Chaque jour, le pod `waqf-updates` lit la liste des versions publiées ; chaque propriétaire reçoit un email quand il y en a une plus récente,
+et la page « Mises à jour » dit si elle corrige une faille. **Rien ne s'installe seul dans un cluster** : c'est toujours la commande
+`helm upgrade` ci-dessus. Pour vérifier tout de suite, après l'installation par exemple (la page suit en dix minutes) :
+
+```sh
+kubectl -n support delete job premiere-verification --ignore-not-found
+kubectl -n support create job --from=cronjob/waqf-updates premiere-verification
+kubectl -n support wait --for=condition=Ready pod -l job-name=premiere-verification --timeout=3m
+kubectl -n support logs -f job/premiere-verification
+```
+
+Ce pod sort vers le Web (port 443, `raw.githubusercontent.com`), mais ne voit ni la base, ni un secret, ni un email. Il n'envoie rien. Il tourne sur la
+même machine que l'application, dont il partage un disque. Votre copie de l'image est sur un autre registre que `ghcr.io` : dire quel dépôt publie les
+versions, `updates: { source: organisation/dépôt }`. Pour l'éteindre, `updates: { check: false }` : plus personne n'est prévenu, même d'une faille corrigée.
+La page le montre quand la dernière vérification date de plus de deux jours. Mêmes limites que la copie hors du cluster pour un disque partagé
+entre deux pods : pas de `ReadWriteOncePod`, et SELinux (Bottlerocket, RHEL) pas essayé.
 
 **Agrandir un disque** se fait à part d'une mise à jour : un disque ne rétrécit pas, donc `helm rollback` vers une révision où il était plus
 petit est refusé. Pour revenir quand même, relancez `helm upgrade` avec l'ancienne empreinte et la nouvelle taille, après

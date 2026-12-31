@@ -60,7 +60,7 @@ fn secrets(container: &str) -> Vec<&str> {
 
 #[test]
 fn ac_p2_t53_every_container_is_locked_down() -> TestResult {
-    let manifest = render(&[])?;
+    let manifest = render(&["updates.check=false"])?;
     for (name, user, expected) in [
         ("folders", 65532, vec![]),
         ("postgres", 999, vec!["superuser_password", "migrator_password", "db_password"]),
@@ -124,7 +124,10 @@ fn ac_p2_t53_only_the_checked_door_is_open() -> TestResult {
         assert!(manifest.lines().any(|l| l.trim() == line), "{line}");
     }
     assert!(manifest.contains("ports: [{ port: http, protocol: TCP }]"), "seul port ouvert au cluster");
-    let policy = manifest.split("---").find(|d| d.contains("kind: NetworkPolicy")).ok_or("règle réseau absente")?;
+    let policy = manifest
+        .split("---")
+        .find(|d| d.contains("kind: NetworkPolicy") && !d.contains("waqf-updates"))
+        .ok_or("règle réseau absente")?;
     assert!(policy.contains("policyTypes: [Ingress, Egress]"));
     let open: Vec<&str> =
         policy.split("egress:").nth(1).unwrap_or("").lines().filter(|l| l.contains("port:")).map(str::trim).collect();
@@ -163,6 +166,8 @@ fn ac_p2_t53_doubtful_settings_refused() -> TestResult {
         "postgres.image=\"postgres:18\"",
         "backupHour=24",
         "domaine=\"faute.de.frappe\"",
+        "updates.source=\"https://example.org/a/b\"",
+        "updates.check=\"non\"",
         "offsite.url=\"http://s3.example.org/copie\"",
         "offsite.url=\"https://s3.example.org/copie\"",
         "offsite.recipient=\"AGE-SECRET-KEY-1\"",
@@ -217,10 +222,11 @@ fn ac_p2_t53_chart_follows_the_stack() -> TestResult {
     // config.toml : mêmes réglages, sauf ce qui change dans un pod.
     let config =
         manifest.split("config.toml: |").nth(1).and_then(|s| s.split("Caddyfile: |").next()).ok_or("config")?;
-    let moved = |l: &&&str| ["listen", "public_origin", "blob_dir", "cluster"].iter().any(|k| l.starts_with(k));
+    let moved =
+        |l: &&&str| ["listen", "public_origin", "blob_dir", "cluster", "updates_file"].iter().any(|k| l.starts_with(k));
     let stack_config = read("stack/config.toml")?;
     let (mut ours, mut theirs) = (keys(config), keys(&stack_config));
-    assert_eq!(ours.iter().filter(moved).count(), 4);
+    assert_eq!(ours.iter().filter(moved).count(), 5);
     ours.retain(|l| !moved(&l));
     theirs.retain(|l| !moved(&l));
     assert_eq!(ours, theirs);
@@ -648,9 +654,9 @@ const OFFSITE: [&str; 3] = [
 /// Copie hors du cluster (P2-T53b2) : éteinte au départ ; allumée, un pod à part sort vers le Web, jamais celui de l'application.
 #[test]
 fn ac_p2_t53_offsite_runs_apart_from_the_application() -> TestResult {
-    let off = render(&[])?;
+    let off = render(&["updates.check=false"])?;
     assert!(!off.contains("kind: CronJob") && container(&off, "backup")?.contains("WAQF_OFFSITE, value: \"false\""));
-    let on = render(&OFFSITE)?;
+    let on = render(&[&OFFSITE[..], &["updates.check=false"]].concat())?;
     let documents = |kind: &str| -> Vec<&str> {
         on.split("\n---\n").filter(|d| d.lines().any(|l| l == format!("kind: {kind}"))).collect()
     };
@@ -702,6 +708,117 @@ fn ac_p2_t53_offsite_runs_apart_from_the_application() -> TestResult {
         Ok(read(name)?.split("readonly KEPT=\"").nth(1).and_then(|s| s.split('"').next()).ok_or("KEPT")?.to_owned())
     };
     assert_eq!(kept("helm/waqf/files/backup.sh")?, kept("stack/offsite.sh")?, "même règle des fichiers gardés");
+    Ok(())
+}
+
+/// Recherche des versions (P2-T53e) : un pod à part, qui ne voit qu'un dossier vide au départ ; celui de l'application ne sort pas plus.
+#[test]
+fn ac_p2_t53_updates_looked_for_apart_from_the_application() -> TestResult {
+    let off = render(&["updates.check=false"])?;
+    assert!(!off.contains("kind: CronJob") && !off.contains("updates_file") && !off.contains("name: waqf-updates"));
+    let on = render(&[])?;
+    let of = |kind: &str, name: &str| -> Result<String, Box<dyn Error>> {
+        let found = on
+            .split("\n---\n")
+            .find(|d| d.contains(&format!("kind: {kind}\n")) && d.contains(&format!("\n  name: {name}\n")));
+        Ok(found.ok_or(format!("{kind} {name} absent"))?.to_owned())
+    };
+    let job = of("CronJob", "waqf-updates")?;
+    for line in [
+        "schedule: \"41 3 * * *\"",
+        "concurrencyPolicy: Forbid",
+        "automountServiceAccountToken: false",
+        "runAsNonRoot: true",
+        "runAsUser: 65532",
+        "allowPrivilegeEscalation: false",
+        "readOnlyRootFilesystem: true",
+        "capabilities: { drop: [ALL] }",
+        "seccompProfile: { type: RuntimeDefault }",
+        "- topologyKey: kubernetes.io/hostname",
+        "- { name: files, mountPath: /updates, subPath: updates }",
+        "- { name: SOURCE, value: \"salam-islam/waqf-support\" }",
+    ] {
+        assert!(job.lines().any(|l| l.trim() == line), "{line}");
+    }
+    assert!(!job.contains("secretName") && !job.contains("waqf-pg") && !job.contains("backups"), "{job}");
+    assert_eq!(job.matches("claimName").count(), 1);
+    assert!(job.contains("@sha256:") && job.matches("kubernetes.io/name: waqf\n").count() == 1, "sans porter son nom");
+    let policy = of("NetworkPolicy", "waqf-updates")?;
+    let open: Vec<&str> = policy.lines().map(str::trim).filter(|l| l.contains("port:")).collect();
+    assert_eq!(
+        open,
+        ["- { port: 443, protocol: TCP }", "- { port: 53, protocol: UDP }", "- { port: 53, protocol: TCP }"]
+    );
+    assert!(policy.contains("policyTypes: [Ingress, Egress]") && !policy.contains("ingress:"), "rien n'entre");
+    // Écrit là où l'application le relit.
+    assert!(on.contains("updates_file = \"/var/lib/waqf/files/updates/versions\""));
+    assert!(container(&on, "app")?.contains("mountPath: /var/lib/waqf/files }"));
+    assert!(on.contains("cluster = { namespace = \"default\", secret = \"waqf-secrets\" }"));
+    // Copie de l'organisation, et image prise dans un autre registre.
+    let own = render(&["image.repository=\"ghcr.io/autre-asso/support\""])?;
+    let both = |text: &str| {
+        text.contains("{ name: SOURCE, value: \"autre-asso/support\" }")
+            && text.contains("{ name: WAQF_SOURCE, value: \"ghcr.io/autre-asso/support\" }")
+    };
+    assert!(both(&own), "l'application et la vérification");
+    // Le même nom sur GitHub peut être à n'importe qui : jamais deviné.
+    for mirror in ["registre.example.org/outils/support", "outils/support"] {
+        let mirror = format!("image.repository=\"{mirror}\"");
+        let refused = helm(&[&BASE[..], &[mirror.as_str()]].concat())?;
+        assert!(!refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("updates.source"));
+        assert!(both(&render(&[&mirror, "updates.source=\"autre-asso/support\""])?));
+        assert!(
+            !render(&[&mirror, "updates.check=false"])?.contains("WAQF_SOURCE"),
+            "personne ne cherche : rien à dire"
+        );
+    }
+    // Mêmes titres de version que sur une machine.
+    let title = |text: &str| text.lines().find(|l| l.starts_with("readonly TITLE=")).map(str::to_owned);
+    assert_eq!(title(&read("helm/waqf/files/updates.sh")?), title(&read("stack/update.sh")?));
+    Ok(())
+}
+
+/// GitHub, vu par `curl` : la liste de `main`, et les étiquettes publiées (`$TAGS`).
+const GITHUB: &str = r#"
+echo "$*" >> "$BOX/log"
+url=${!#}
+while (($# > 1)); do [[ $1 != --output ]] || to=$2; shift; done
+case $url in
+https://raw.githubusercontent.com/autre-asso/support/main/docs/VERSIONS.md) [[ -z "${DOWN:-}" ]] || exit 22; cat "$BOX/list" > "$to" ;;
+https://raw.githubusercontent.com/autre-asso/support/v*/docs/VERSIONS.md)
+  tag=${url#*support/v}; tag=${tag%%/*}
+  if [[ " $TAGS " == *" $tag "* ]]; then echo -n 200; else echo -n "${ELSE:-404}"; fi ;;
+*) exit 9 ;;
+esac"#;
+
+#[test]
+fn ac_p2_t53_updates_list_left_for_the_application() -> TestResult {
+    let sandbox = Sandbox::new("versions", &[("curl", GITHUB)])?;
+    let list =
+        "# Versions\n\n## 0.9.0 (x)\n- **Sécurité** : non.\n\n## 0.11.0 (x)\n\n## 0.10.0 (x)\n- **Sécurité** : oui.\n";
+    fs::write(sandbox.0.join("list"), list)?;
+    let out = sandbox.0.join("out");
+    let folder = out.display().to_string();
+    let run = |env: &[(&str, &str)]| {
+        let base = [("SOURCE", "autre-asso/support"), ("OUT", folder.as_str())];
+        sandbox.run("waqf/files/updates.sh", &[], &[&base[..], env].concat(), "")
+    };
+    let refused = run(&[("TAGS", "0.10.0")])?;
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("pas encore démarré"), "{refused:?}");
+    fs::create_dir(&out)?;
+    // La plus récente publiée, même si la liste n'est pas dans l'ordre.
+    let done = run(&[("TAGS", "0.9.0 0.10.0")])?;
+    assert!(done.status.success(), "{done:?}");
+    assert_eq!(fs::read_to_string(out.join("versions"))?, format!("publiee 0.10.0\n{list}"));
+    assert_eq!(fs::read_dir(&out)?.count(), 1, "aucun reste");
+    // Panne : la dernière liste reste en place, et l'échec se voit.
+    for env in [[("TAGS", "0.10.0"), ("DOWN", "1")], [("TAGS", ""), ("ELSE", "404")], [("TAGS", ""), ("ELSE", "500")]] {
+        assert!(!run(&env)?.status.success(), "{env:?}");
+        assert!(fs::read_to_string(out.join("versions"))?.starts_with("publiee 0.10.0\n"), "{env:?}");
+    }
+    fs::write(sandbox.0.join("list"), "rien\n")?;
+    assert!(!run(&[("TAGS", "0.10.0")])?.status.success());
+    assert!(sandbox.log().lines().all(|l| l.contains("--proto =https --proto-redir =https")), "{}", sandbox.log());
     Ok(())
 }
 
@@ -909,8 +1026,8 @@ fn ac_p2_t53_offsite_name_fits_a_cronjob() -> TestResult {
         .skip(1)
         .filter_map(|job| job.lines().find_map(|l| l.strip_prefix("  name: ")))
         .collect();
-    assert_eq!(names.len(), 1);
-    for (name, end) in names.iter().zip(["-offsite"]) {
+    assert_eq!(names.len(), 2);
+    for (name, end) in names.iter().zip(["-offsite", "-updates"]) {
         assert!(name.len() <= 52 && name.ends_with(end), "{name}");
     }
     Ok(())

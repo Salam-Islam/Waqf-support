@@ -60,6 +60,13 @@ acceptEmptyDatabase: false
 # Heure UTC à partir de laquelle la base est sauvegardée, chaque jour (0 à 23).
 backupHour: 3
 
+# Chaque jour, chercher si une version plus récente est publiée ; les propriétaires reçoivent un email. Rien ne s'installe seul. Un pod à
+# part sort pour cela vers raw.githubusercontent.com (image : `offsite.image`). `false` : personne n'est prévenu, même d'une faille corrigée.
+updates:
+  check: true
+  # « organisation/dépôt » des versions. Vide : celui de `image.repository` ; à donner si l'image vient d'un autre registre que ghcr.io.
+  source: ""
+
 # Copie chiffrée hors du cluster, chaque nuit après la sauvegarde (docs/KUBERNETES.md). `url` vide : éteinte.
 offsite:
   # Espace S3 verrouillé, créé par deploy/offsite-bucket.sh : https://<serveur du fournisseur>/<nom de l'espace>
@@ -69,7 +76,7 @@ offsite:
   recipient: ""
   # Secret créé par `create-secrets.sh <espace de noms> --offsite` : la clé d'accès, qui sait seulement déposer.
   secretName: waqf-offsite
-  # Image officielle de Docker, avec curl et openssl.
+  # Image officielle de Docker, avec curl et openssl. Sert aussi à chercher les versions (`updates`).
   image: buildpack-deps:trixie-curl@sha256:0ef1f7985094f84de459839374fcab108f9d03dd4b324b68bdc6daf7a7905f4c
   # Outil de chiffrement, téléchargé une fois et comparé à son empreinte avant chaque usage. Sans accès à GitHub : votre propre adresse.
   ageUrl: https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz

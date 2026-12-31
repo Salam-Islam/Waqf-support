@@ -9,7 +9,7 @@ use axum::response::{IntoResponse, Response};
 use domain::Timestamp;
 use domain::authz::{Principal, can_change_sensitive_settings, can_change_settings};
 use domain::limits;
-use domain::updates::{Content, Install, Release, UpdateMode, UpdateRule, Waiting};
+use domain::updates::{Content, Install, UpdateMode, UpdateRule, Waiting};
 use serde::Deserialize;
 use store::conversation::RepoError;
 use store::service_settings::updates::{self, Seen};
@@ -26,8 +26,6 @@ use crate::{AppState, Version, assets, i18n, no_store, render, with_nav};
 
 const MODE: &str = "updates_mode";
 const HOUR: &str = "updates_hour";
-/// Pages publiques des versions ; l'étiquette suit.
-const RELEASES: &str = "https://github.com/salam-islam/waqf-support/releases/tag/v";
 
 #[derive(Clone, Copy)]
 enum Notice {
@@ -57,11 +55,18 @@ pub(crate) fn mode_key(mode: UpdateMode) -> String {
 
 /// Un numéro déjà installé (à la main depuis la dernière vérification) n'attend plus.
 pub(crate) fn still_waiting(seen: Seen, running: &Version) -> Option<Waiting> {
-    let running = match running {
-        Version::Development => None,
-        Version::Release(release) | Version::After { release, .. } => Release::parse(release).ok(),
-    };
+    let running = running.release();
     seen.waiting.filter(|waiting| running.is_none_or(|running| waiting.release > running))
+}
+
+/// Le choix tel qu'il s'applique ici : dans un cluster, rien ne s'installe seul (P2-T53e).
+pub(crate) fn in_effect(state: &AppState, mode: UpdateMode) -> UpdateMode {
+    if state.cluster.is_some() { mode.without_install() } else { mode }
+}
+
+/// Un choix que la page propose ici.
+fn offered(state: &AppState, name: &str) -> Option<UpdateMode> {
+    UpdateMode::parse(name).filter(|mode| in_effect(state, *mode) == *mode)
 }
 
 /// La dernière vérification.
@@ -93,9 +98,12 @@ struct Page<'a> {
     owner: bool,
     version: Version,
     waiting: Option<Waiting>,
+    /// Page de la version qui attend, et guide du cluster dans cette version.
+    links: Option<[String; 2]>,
+    cluster: bool,
     check: Check,
     /// Valeur, clé de traduction, choisi.
-    choices: [(&'static str, String, bool); 4],
+    choices: Vec<(&'static str, String, bool)>,
     hour: Input,
 }
 
@@ -107,7 +115,7 @@ struct ConfirmPage<'a> {
     csrf_token: String,
     purpose: &'static str,
     /// Libellé, avant, après.
-    effects: [(&'static str, String, String); 2],
+    effects: Vec<(&'static str, String, String)>,
     /// Ce que le nouveau choix veut dire.
     meaning: String,
     version: i64,
@@ -134,16 +142,19 @@ async fn show(
         Ok(read) => read,
         Err(error) => return internal(&error),
     };
-    let (mode, value) = draft.unwrap_or_else(|| (rule.mode(), rule.hour().to_string()));
+    let cluster = state.cluster.is_some();
+    let (mode, value) = draft.unwrap_or_else(|| (in_effect(state, rule.mode()), rule.hour().to_string()));
     let [field] = &UpdateRule::FIELDS;
     let wrong = notice.is_some_and(Notice::is_error);
     let hour = Input { field, label: label(HOUR), value, wrong };
     let owner = can_change_sensitive_settings(principal).is_ok();
     let (waiting, check) = (still_waiting(seen, &state.version), check(seen, state.clock.now()));
     let version = state.version.clone();
-    let choices = UpdateMode::ALL.map(|choice| (choice.as_str(), mode_key(choice), choice == mode));
+    let links = waiting.map(|w| [state.source.notes(w.release), state.source.cluster_guide(w.release)]);
+    let choices = UpdateMode::ALL.into_iter().filter(|choice| in_effect(state, *choice) == *choice);
+    let choices = choices.map(|choice| (choice.as_str(), mode_key(choice), choice == mode)).collect();
     let mut res = with_nav(state, headers, principal, "/admin/updates", |tr, csrf_token, nav| {
-        render(&Page { tr, nav, csrf_token, notice, owner, version, waiting, check, choices, hour })
+        render(&Page { tr, nav, csrf_token, notice, owner, version, waiting, links, cluster, check, choices, hour })
     })
     .await;
     if res.status().is_success() {
@@ -177,7 +188,7 @@ pub(crate) async fn confirm(
     }
     let query = query.unwrap_or_default();
     // Le choix vient d'une liste fermée : une autre valeur n'est pas une faute de frappe.
-    let Some(mode) = UpdateMode::parse(&field(query.as_bytes(), MODE)) else {
+    let Some(mode) = offered(&state, &field(query.as_bytes(), MODE)) else {
         return StatusCode::UNPROCESSABLE_ENTITY.into_response();
     };
     let hour = field(query.as_bytes(), HOUR).trim().to_owned();
@@ -190,14 +201,18 @@ pub(crate) async fn confirm(
         Ok(read) => read,
         Err(error) => return internal(&error),
     };
-    if old == new {
+    if UpdateRule::new(in_effect(&state, old.mode()), old.hour()) == Ok(new) {
         return show(&state, &headers, &principal, (StatusCode::OK, Some(Notice::Unchanged)), None).await;
     }
     with_nav(&state, &headers, &principal, "/admin/updates", |tr, csrf_token, nav| {
-        let effects = [
+        let mut effects = vec![
             ("updates-mode", tr.msg(&mode_key(old.mode())), tr.msg(&mode_key(new.mode()))),
             ("setting-updates_hour", spoken_hour(old.hour()), spoken_hour(new.hour())),
         ];
+        if state.cluster.is_some() {
+            // L'heure ne compte que là où une version s'installe.
+            effects.truncate(1);
+        }
         let meaning = tr.msg(&format!("{}-help", mode_key(new.mode())));
         render(&ConfirmPage { nav, csrf_token, purpose: "sensitive_settings", effects, meaning, version, new, tr })
     })
@@ -220,7 +235,7 @@ pub(crate) async fn save(
 ) -> Response {
     let Ok(cap) = can_change_sensitive_settings(&principal) else { return StatusCode::NOT_FOUND.into_response() };
     let Some(token) = presented(&headers, ReauthPurpose::SensitiveSettings) else { return refused(&state, &headers) };
-    let new = UpdateMode::parse(&req.updates_mode).zip(req.updates_hour.parse().ok());
+    let new = offered(&state, &req.updates_mode).zip(req.updates_hour.parse().ok());
     let new = new.and_then(|(mode, hour)| UpdateRule::new(mode, hour).ok());
     let Some((new, seen)) = new.zip(req.version.parse().ok()) else {
         return StatusCode::UNPROCESSABLE_ENTITY.into_response();
