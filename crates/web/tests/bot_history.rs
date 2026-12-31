@@ -282,3 +282,100 @@ async fn ac_p5_t5_history_names_what_a_version_cites() -> R {
     }
     Ok(())
 }
+
+/// Le dessin du bloc `id`, jusqu'au suivant.
+fn drawn(html: &str, id: u32) -> R<&str> {
+    let (_, rest) = html.split_once(&format!(r#"id="bloc-{id}""#)).ok_or_else(|| format!("bloc {id} : {html}"))?;
+    rest.split(r#"<li class="bloc""#).next().ok_or_else(|| "bloc".into())
+}
+
+/// Une version se dessine comme elle était, comparée à la précédente ; « Avant » montre l'autre côté, avec ce qui a disparu.
+#[tokio::test]
+async fn ac_p5_t12_version_drawn_against_the_one_before() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (author, agent) = signed_in(&pool, "agent").await?;
+    let (_, viewer) = signed_in(&pool, "viewer").await?;
+    version(&pool, 1, &author, &["fr"], FIRST).await?;
+    version(&pool, 2, &author, &["fr", "ar"], SECOND).await?;
+    let (status, after) = get(&app, "/bot?version=2", &agent, "fr").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(drawn(&after, 2)?.contains("Quel &#60;i&#62;besoin&#60;/i&#62; ?"), "{after}");
+    assert!(drawn(&after, 2)?.contains("<span>Modifié : "), "{after}");
+    assert!(!after.contains(r#"id="bloc-3""#), "retiré : {after}");
+    assert!(after.contains("Cette version, comparée à la version 1.") && after.contains("Changements : 3."), "{after}");
+    assert!(after.contains(r#"href="/bot/history/2""#), "retour à la liste : {after}");
+    // Dans son propre panneau, un changement ne mène pas à lui-même.
+    let own = after.split(r#"<section id="fiche-2""#).nth(1).and_then(|rest| rest.split("</section>").next());
+    let own = own.ok_or("panneau")?;
+    assert!(own.contains("Quel &#60;b&#62;souci") && !own.contains("#ouvrir-2"), "{own}");
+    // Ce qui n'est plus là se trouve de l'autre côté.
+    assert!(after.contains(r##"href="/bot?version=2&#38;side=before&#38;flow=1#ouvrir-3""##), "{after}");
+    let (_, before) = get(&app, "/bot?version=2&side=before&flow=1", &agent, "fr").await?;
+    assert!(
+        drawn(&before, 3)?.contains("<span>Retiré</span>") && drawn(&before, 3)?.contains("Un instant."),
+        "{before}"
+    );
+    assert!(drawn(&before, 2)?.contains("Quel &#60;b&#62;souci&#60;/b&#62; ?"), "{before}");
+    assert!(before.contains("La version 1, avant les changements de la suivante."), "{before}");
+    assert!(before.contains(r#"<a href="/bot?version=2&#38;flow=1">Après</a>"#), "{before}");
+    // La lecture seule : ni champ, ni geste, ni aperçu, ni autre couche.
+    for html in [&after, &before] {
+        for never in ["data-deplace", "waqf-gestes", r#"name="apercu""#, "layer=", "/bot/report?", r#"id="a-corriger""#]
+        {
+            assert!(!html.contains(never), "{never} : {html}");
+        }
+    }
+    let (_, first) = get(&app, "/bot?version=1&side=before", &agent, "fr").await?;
+    assert!(first.contains("Première version : tout est nouveau.") && drawn(&first, 3).is_ok(), "{first}");
+    assert!(!first.contains("side=before") && !first.contains("bloc-couche"), "{first}");
+    for uri in ["/bot?version=3", "/bot?version=0", "/bot?version=18446744073709551615"] {
+        assert_eq!(get(&app, uri, &agent, "fr").await?.0, StatusCode::NOT_FOUND, "{uri}");
+    }
+    assert_eq!(get(&app, "/bot?version=1", &viewer, "fr").await?.0, StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+/// Chaque changement mène à son bloc sur le dessin, du côté où il se voit.
+#[tokio::test]
+async fn ac_p5_t12_each_change_leads_to_the_drawing() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (author, agent) = signed_in(&pool, "agent").await?;
+    version(&pool, 1, &author, &["fr"], FIRST).await?;
+    version(&pool, 2, &author, &["fr", "ar"], SECOND).await?;
+    let (_, html) = get(&app, "/bot/history/2", &agent, "fr").await?;
+    for link in [
+        r#"href="/bot?version=2""#,
+        r##"href="/bot?version=2&#38;flow=1#ouvrir-2""##,
+        r##"href="/bot?version=2&#38;side=before&#38;flow=1#ouvrir-3""##,
+    ] {
+        assert!(html.contains(link), "{link} : {html}");
+    }
+    let (_, first) = get(&app, "/bot/history/1", &agent, "fr").await?;
+    assert!(first.contains(r##"href="/bot?version=1&#38;flow=1#ouvrir-3""##), "{first}");
+    assert!(first.contains(r#"href="/bot?version=1&#38;flow=1""#), "le parcours : {first}");
+    Ok(())
+}
+
+/// Effacée ou réécrite, une version ne se dessine pas ; la suivante se dessine sans comparaison.
+#[tokio::test]
+async fn ac_p5_t12_unreadable_version_is_not_drawn() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (author, agent) = signed_in(&pool, "agent").await?;
+    version(&pool, 1, &author, &["fr"], FIRST).await?;
+    version(&pool, 2, &author, &["fr", "ar"], SECOND).await?;
+    sqlx::query("ALTER TABLE bot_versions DISABLE TRIGGER USER").execute(&pool).await?;
+    sqlx::query("UPDATE bot_versions SET texts = replace(texts, 'instant', 'moment') WHERE number = 1")
+        .execute(&pool)
+        .await?;
+    let (status, html) = get(&app, "/bot?version=1", &agent, "fr").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("modifiée hors de l’outil") && !html.contains(r#"id="bloc-"#), "{html}");
+    let (_, html) = get(&app, "/bot?version=2&side=before", &agent, "fr").await?;
+    assert!(html.contains("La version d’avant ne se lit plus") && drawn(&html, 2).is_ok(), "{html}");
+    assert!(!html.contains("side=before") && !html.contains("bloc-couche") && !html.contains("moment"), "{html}");
+    assert!(!get(&app, "/bot/history/1", &agent, "fr").await?.1.contains("/bot?version=1"));
+    Ok(())
+}

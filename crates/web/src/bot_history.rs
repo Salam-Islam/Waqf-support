@@ -14,7 +14,7 @@ use store::bot::{BotStoreError, Live};
 use store::bot_history::{self, Content, History, Kept, Version};
 use store::bot_live;
 
-use crate::bot_changes::{Change, changes, separators};
+use crate::bot_changes::{Change, changes, separators, show_drawn};
 use crate::bot_names::{Cited, ReadError};
 use crate::bot_switch::{self, Resume, Stop, Switch};
 use crate::help_history::parameter;
@@ -83,6 +83,8 @@ struct VersionPage<'a> {
     csrf_token: String,
     line: Line,
     shown: Shown,
+    /// Son contenu se lit, donc se dessine.
+    drawn: bool,
     /// Cette personne peut remettre cette version en ligne.
     back: bool,
     /// Elle peut l'exporter, en effacer les textes (P5-T3g).
@@ -209,16 +211,23 @@ pub(crate) async fn version(
     let redact = admin && !version.redacted && !version.designated;
     with_nav(&state, &headers, &principal, "/bot", |tr, csrf_token, nav| {
         let names = cited.names(&tr);
+        let base = format!("/bot?version={}", version.number);
+        let listed = |before: Option<&Content>, after: &Content| {
+            let mut found = changes(before.map(Content::shown), after.shown(), &names, &tr);
+            show_drawn(&mut found, &base, before.map(|before| &before.graph), &after.graph);
+            found
+        };
         let shown = match (&kept, &previous) {
             (Kept::Redacted, _) => Shown::Redacted,
             (Kept::Unreadable, _) => Shown::Unreadable,
-            (Kept::Content(after), None) => Shown::First(changes(None, after.shown(), &names, &tr)),
+            (Kept::Content(after), None) => Shown::First(listed(None, after)),
             (Kept::Content(after), Some(before)) => {
                 let before = content(before);
-                Shown::Changes(changes(before.map(Content::shown), after.shown(), &names, &tr), before.is_some())
+                Shown::Changes(listed(before, after), before.is_some())
             }
         };
-        render(&VersionPage { line: line(&tr, version), shown, back, export, redact, tr, nav, csrf_token })
+        let drawn = content(&kept).is_some();
+        render(&VersionPage { line: line(&tr, version), shown, drawn, back, export, redact, tr, nav, csrf_token })
     })
     .await
 }

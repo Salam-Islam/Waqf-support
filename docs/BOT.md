@@ -928,6 +928,12 @@ autorisés se remplit avant l'import.
   comprises ; le détail est dans le panneau du bloc, et ce qu'aucun bloc ne montre (langues, parcours, blocs retirés) en tête de page.
   « Chiffres ». **Existe** (P5-T8b5, `web::bot_figures`), pour la version en ligne et pour les changements en attente : les visites de chaque
   écran sur les quatre dernières semaines entières, et ce qu'en perdent les écrans « à regarder » (§11) ; le détail est dans le panneau du bloc.
+- **Avant et après** (P5-T12c, `web::bot_editor`, `web::bot_changes::show_drawn`, **existe**), pour qui suit le bot (D8) : dans la couche « Changements », « Avant »
+  dessine la version en ligne, avec ce qui va disparaître (« Retiré ») et ce qui change ; « Après », les changements en attente. Une version de
+  l'historique se dessine pareil (`/bot?version=12`), telle qu'elle a été mise en ligne (texte des réponses compris, titres du jour), à côté de celle d'avant.
+  Toujours en lecture seule. À la relecture, dans l'historique et en tête du dessin, le titre d'un changement mène à son bloc, du côté où il se
+  voit. Une version effacée ou réécrite ne se dessine pas ; la suivante se dessine alors sans comparaison. Limite : « Voir sur le dessin »
+  compare dans les langues de la version en ligne, pas dans celles choisies à la relecture.
 - **Plusieurs personnes à la fois** (P5-T12b, `store::bot_presence`, `web::bot_presence`, `waqf-collegues.js`, **existe**), entre personnes qui modifient
   le bot (D10) : en tête de page, qui est là, et sur quel bloc (« modifie » ou « regarde ») ; une marque sur ce bloc, dans le dessin et la liste ;
   un avertissement dans le panneau d'un bloc qu'un collègue a ouvert. Rien n'est réservé : la protection reste le refus « modifié entre-temps ».

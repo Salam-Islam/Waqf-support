@@ -189,19 +189,24 @@ test("ac_p5_t12_late_page_never_lands_on_a_text_e2e", async ({ browser }) => {
   expect(frames.every((url) => url.includes("alone=1"))).toBe(true);
 });
 
-// Le droit retiré pendant que la page est ouverte : elle se relit seule, sans plus rien à modifier.
+// Le droit retiré pendant que la page est ouverte : elle se relit seule, sans plus rien à modifier. Retiré pour de vrai, en base : une
+// réponse remplacée dans le navigateur ne l'était pas à chaque rechargement, et l'essai échouait au hasard.
 test("ac_p5_t12_right_withdrawn_seen_on_the_page_e2e", async ({ browser }) => {
   const { page } = await open(browser, 0);
   await page.locator("#bloc-2").click();
   await expect(field(page, 2)).toBeVisible();
-  await page.route("**/bot/presence", (route) => route.fulfill({ status: 403, body: "" }));
-  await page.route((url) => url.pathname === "/bot", async (route) => {
-    const answer = await route.fetch();
-    await route.fulfill({ response: answer, body: (await answer.text()).replaceAll('id="etat"', 'id="plus-etat"') });
-  });
   const again = page.waitForEvent("load", { timeout: 15_000 });
-  await again;
-  await expect(page.locator("#etat")).toHaveCount(0);
+  sql(`UPDATE agents SET role = 'viewer' WHERE id = '${people[0].id}';`);
+  try {
+    await again;
+    await expect(page.locator("#etat")).toHaveCount(0);
+    // Relue une seule fois : sans le droit, plus de battement, donc plus de rechargement.
+    await page.evaluate(() => document.body.setAttribute("data-meme-page", ""));
+    await page.waitForTimeout(1_500);
+    await expect(page.locator("body")).toHaveAttribute("data-meme-page", "");
+  } finally {
+    sql(`UPDATE agents SET role = 'admin' WHERE id = '${people[0].id}';`);
+  }
 });
 
 test("ac_p5_t12_followed_without_the_live_stream_e2e", async ({ browser }) => {

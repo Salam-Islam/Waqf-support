@@ -9,8 +9,11 @@
 {% include "bot_version_line.html" %}
 </div>
 </header>
-{%- if back || export || redact %}
+{%- if drawn || back || export || redact %}
 <p class="gestes-article">
+{%- if drawn %}
+<a class="button button-neutral" href="/bot?version={{ line.v.number }}">{{ tr.msg("drawn-open") }}</a>
+{%- endif %}
 {%- if back %}
 <a class="button button-neutral" href="/bot/history/{{ line.v.number }}/back">{{ tr.msg("back-open") }}</a>
 {%- endif %}
