@@ -105,7 +105,7 @@ fn shown(latest: Latest, principal: &Principal) -> Option<Draft> {
 }
 
 /// La page d'une fiche ; celles du centre d'aide ne s'ouvrent qu'à qui peut l'écrire.
-fn page(source: SourceId, editor: bool) -> Option<String> {
+pub(crate) fn page(source: SourceId, editor: bool) -> Option<String> {
     match source {
         SourceId::Response(id) => Some(format!("/responses/{}", id.as_uuid())),
         SourceId::Article { id, .. } => editor.then(|| format!("/kb/{}", id.as_uuid())),
@@ -114,7 +114,7 @@ fn page(source: SourceId, editor: bool) -> Option<String> {
 }
 
 /// Pourquoi il n'y a pas de proposition, et quoi faire.
-fn why(reason: Reason) -> &'static str {
+pub(crate) fn why(reason: Reason) -> &'static str {
     match reason {
         Reason::PrayerTime => "ai-draft-prayer-time",
         Reason::Religious => "ai-draft-religious",

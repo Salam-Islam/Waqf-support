@@ -5,6 +5,7 @@ mod access_log;
 mod add_passkey;
 mod address;
 mod admin_ai;
+mod admin_ai_sandbox;
 mod admin_ai_service;
 mod admin_audit;
 mod admin_audit_export;
@@ -993,6 +994,12 @@ fn build(
             get(admin_ai_service::confirm)
                 .post(admin_ai_service::save)
                 .layer(DefaultBodyLimit::max(limits::AI_SERVICE_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/admin/ai/sandbox",
+            get(admin_ai_sandbox::page)
+                .post(admin_ai_sandbox::ask)
+                .layer(DefaultBodyLimit::max(limits::AI_SANDBOX_FORM_MAX_BYTES)),
         )
         .route("/admin/ai/service/test", post(admin_ai_service::test))
         .route("/admin/links", get(admin_links::page))

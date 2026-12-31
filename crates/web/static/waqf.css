@@ -685,6 +685,8 @@ a:is(.btn, .btn-2, .btn-3, .button-neutral) { text-decoration: none; }
 .ia .ia-prudence { margin-block-end: var(--u1); color: var(--prudence); }
 .ia-lu { max-block-size: 30vh; margin: var(--u1) 0 var(--u2); overflow-y: auto; font-size: var(--t-15); line-height: 1.6; overflow-wrap: anywhere; }
 .ia-fiches { color: var(--encre-2); overflow-wrap: anywhere; }
+.essai-texte { overflow-wrap: anywhere; white-space: pre-line; }
+.essai-reponse { padding: var(--u2) var(--u3); border: 1px dashed var(--action); border-radius: var(--angle); overflow-wrap: anywhere; }
 .ia .ia-gestes { margin: var(--u2) 0 var(--u1); }
 .reply-insert-note { margin: 0.25rem var(--u5) 0; color: var(--warn-text); font-size: 0.8125rem; line-height: 1.25; overflow-wrap: anywhere; }
 .reply-insert-note:empty { margin: 0; } /* reste dans l'arbre d'accessibilité : la zone `status` est annoncée */

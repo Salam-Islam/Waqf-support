@@ -3625,6 +3625,45 @@ mailbox-h-enabled = Cochez une fois le mot de passe posé sur le serveur. Décoc
 mailbox-binds = Le nom du mot de passe sera lié pour toujours aux serveurs ci-dessus : relisez-les.
 mailbox-received = Cette boîte a déjà reçu des emails. Changer son serveur de réception ou son dossier des indésirables se fait sur le serveur : voyez « Changer l’hébergeur d’une boîte » dans le guide d’exploitation. Le reste se change ici.
 
+# Bac à sable de l’IA, page /admin/ai/sandbox (P6-T7)
+ai-sandbox-title = Essayer l’IA
+ai-sandbox-link = une question inventée, et ce qu’elle répondrait.
+ai-sandbox-intro = Posez une question inventée et voyez ce que l’IA proposerait à un agent. Rien n’est envoyé, rien ne s’ajoute aux demandes. L’essai marche même quand l’IA est éteinte.
+ai-sandbox-bot = Le bot du site n’appelle pas l’IA : il suit son plan, puis passe la demande à une personne.
+ai-sandbox-question = Votre question
+ai-sandbox-question-help = N’y mettez pas le message d’une vraie personne. L’essai est effacé au bout de deux jours et compte dans la limite d’appels du jour.
+ai-sandbox-reply-in = Langue de la réponse
+ai-sandbox-try = Essayer
+ai-sandbox-last = Votre dernier essai
+ai-sandbox-waiting = Essai noté. L’IA répond d’abord aux agents ; le résultat paraîtra ici.
+ai-sandbox-running = L’IA prépare sa réponse, en une à trois minutes. Elle paraîtra ici.
+ai-sandbox-empty = Écrivez une question.
+ai-sandbox-long = Question trop longue : 2 000 caractères au plus.
+ai-sandbox-language = Choisissez une langue de la liste.
+ai-sandbox-busy = Votre essai précédent n’est pas fini.
+ai-sandbox-checks = Vérifications
+ai-sandbox-raw = Voir le texte refusé
+ai-sandbox-cards = Fiches lues, la plus utile d’abord
+ai-sandbox-cited = citée
+ai-sandbox-masked = Ce que l’IA a lu de la question
+ai-sandbox-no-call = Le modèle n’a pas été appelé.
+ai-sandbox-calls = Appels au modèle : { $v }
+ai-sandbox-read = jetons lus : { $v }
+ai-sandbox-wrote = jetons écrits : { $v }
+ai-check-passed = La réponse a passé toutes les vérifications.
+ai-check-1 = Refusée : réponse mal formée ou trop longue, ou qui recopie nos consignes.
+ai-check-2 = Refusée : elle ne cite rien, ou cite une fiche que l’IA n’a pas lue.
+ai-check-3 = Refusée : le passage cité est trop court ou n’est pas dans la fiche.
+ai-check-4 = Refusée : elle donne une adresse web qui n’est pas permise.
+ai-check-5 = Refusée : elle donne une heure absente du passage cité.
+ai-check-6 = Refusée : elle touche à un avis religieux.
+ai-check-7 = Refusée : elle parle du compte d’une mosquée.
+ai-check-8 = Refusée : elle n’est pas dans la langue demandée.
+ai-check-9 = Refusée : elle contient une donnée personnelle.
+ai-check-10 = Refusée : l’IA n’est pas assez sûre d’elle.
+ai-check-11 = Refusée : elle a abîmé un repère qui remplace un nom ou un numéro.
+ai-check-12 = Refusée : elle annonce une action de l’équipe.
+
 # Service d'IA extérieur, page /admin/ai (P6-T11e2)
 ai-uses = Un modèle par usage
 ai-use = Usage
