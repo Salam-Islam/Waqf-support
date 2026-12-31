@@ -151,7 +151,8 @@ fn named(id: ResponseId, titles: &Titles) -> Answer {
 pub(crate) fn due(read: &Read, reader: &Reader<'_>, places: &Places) -> Due {
     let (tr, served) = (reader.tr, &read.found.languages);
     // Rien n'attend : rien à dire.
-    let changes = shades(reader, &read.found).says.into_iter().filter(|said| *said != tr.msg("layer-no-change"));
+    let changes =
+        shades(reader, reader.graph, &read.found).says.into_iter().filter(|said| *said != tr.msg("layer-no-change"));
     let blocks = read.graph.flows().iter().flat_map(|flow| &flow.blocks);
     let articles: Vec<_> = blocks.filter_map(|block| Some((block.id, article(&block.kind)?))).collect();
     let card = |(id, article): &(BlockId, ArticleId)| {

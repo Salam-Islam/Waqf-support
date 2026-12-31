@@ -456,6 +456,37 @@ test("ac_p5_t11_errors_and_long_links_e2e", async ({ page, context }, info) => {
   expect(problems).toEqual([]);
 });
 
+// AC-BOT-18 : la liste des parcours, le dessin, la liste des blocs et le panneau, dans chaque langue de l'outil, en clair et en sombre.
+async function everyView(page: Page, context: BrowserContext, info: TestInfo, lang: string) {
+  test.setTimeout(60_000);
+  const problems = listen(page);
+  await speak(context, lang);
+  await withFlow(linked, async () => {
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await page.goto("/bot/flows");
+      await expect(page.locator("html")).toHaveAttribute("lang", lang);
+      await look(page, info, `vues-${lang}-${colorScheme}-parcours`);
+      await page.goto("/bot");
+      await expect(page.locator("#dessin")).toHaveAttribute("data-pose", "");
+      await look(page, info, `vues-${lang}-${colorScheme}-dessin`);
+      await page.locator("#bloc-2").click();
+      await expect(page.locator("#fiche-2")).toBeVisible();
+      await look(page, info, `vues-${lang}-${colorScheme}-panneau`);
+      await page.locator("[data-vue=plan]").click();
+      await expect(page.locator("#plan")).toBeVisible();
+      await look(page, info, `vues-${lang}-${colorScheme}-liste`);
+      // La page garde la vue choisie.
+      await page.locator("[data-vue=dessin]").click();
+    }
+  });
+  expect(problems).toEqual([]);
+}
+
+test("ac_p5_t12_axe_clean_all_views_fr_e2e", ({ page, context }, info) => everyView(page, context, info, "fr"));
+test("ac_p5_t12_axe_clean_all_views_ar_e2e", ({ page, context }, info) => everyView(page, context, info, "ar"));
+test("ac_p5_t12_axe_clean_all_views_en_e2e", ({ page, context }, info) => everyView(page, context, info, "en"));
+
 test("ac_p5_t11_layers_e2e", async ({ page, context }, info) => {
   const problems = listen(page);
   const said = (text: string) => ({ fr: text, ar: "نص" });

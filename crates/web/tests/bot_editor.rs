@@ -820,3 +820,45 @@ async fn ac_p5_t11_changes_layer() -> R {
     assert!(html.contains("modifiée hors de l’outil") && !html.contains("bloc-couche"), "{html}");
     Ok(())
 }
+
+/// « Avant », dans la couche « Changements » : la version en ligne, avec ce qui va disparaître, en lecture seule même pour qui modifie.
+#[tokio::test]
+async fn ac_p5_t12_changes_seen_from_the_version_online() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (editor, cookie) = signed_in(&pool, "admin").await?;
+    seed(&pool, editor).await?;
+    let (_, never) = get(&app, "/bot?layer=changes&side=before", &cookie, "fr").await?;
+    assert!(never.contains("Rien n’est encore en ligne") && !never.contains("side=before"), "{never}");
+    sqlx::query("DELETE FROM bot_draft").execute(&pool).await?;
+    online(&pool, editor).await?;
+    // Le bloc 3 laisse la réponse de la bibliothèque, dont le texte a changé depuis, pour l'équipe.
+    sqlx::query(
+        r#"UPDATE bot_draft SET plan = regexp_replace(replace(plan, 'Pas encore en ligne', 'Lequel ?'),
+         '"type":\s*"answer",\s*"response":\s*"[^"]*"', '"type":"team"')"#,
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query("UPDATE response_revisions SET body = 'Texte du jour', body_links = '[]'").execute(&pool).await?;
+    let (_, after) = get(&app, "/bot?layer=changes", &cookie, "fr").await?;
+    assert!(after.contains(r#"<a href="/bot?layer=changes&#38;side=before&#38;flow=1">Avant</a>"#), "{after}");
+    assert!(after.contains("data-deplace") && block(&after, 2)?.contains("Lequel ?"), "{after}");
+    let (_, before) = get(&app, "/bot?layer=changes&side=before&flow=1", &cookie, "fr").await?;
+    assert!(block(&before, 2)?.contains("Quel souci ?") && !block(&before, 2)?.contains("Lequel ?"), "{before}");
+    assert!(mark(&before, 2)?.is_some_and(|told| told.starts_with("Modifié")), "{before}");
+    let panel = sheet(&before, 3)?;
+    assert!(panel.contains("Ouvrez") && !panel.contains("Texte du jour"), "le texte d'alors : {panel}");
+    assert!(before.contains(r#"<a href="/bot?layer=changes&#38;flow=1">Après</a>"#), "{before}");
+    assert!(before.contains("La dernière version mise en ligne, avant les changements"), "{before}");
+    for never in ["data-deplace", "waqf-gestes", "waqf-collegues", r#"name="apercu""#, r#"id="a-corriger""#] {
+        assert!(!before.contains(never), "{never} : {before}");
+    }
+    // La réponse ne se lit plus aujourd'hui : la version garde son texte, seul le titre du jour manque.
+    sqlx::query("UPDATE response_revisions SET body = E'\\x01'").execute(&pool).await?;
+    let (_, unread) = get(&app, "/bot?layer=changes&side=before&flow=1", &cookie, "fr").await?;
+    let panel = sheet(&unread, 3)?;
+    assert!(panel.contains("Introuvable") && panel.contains("Ouvrez"), "{panel}");
+    let (_, texts) = get(&app, "/bot?side=before", &cookie, "fr").await?;
+    assert!(texts.contains("data-deplace") && !texts.contains("side=before"), "{texts}");
+    Ok(())
+}

@@ -1,8 +1,10 @@
 //! Page `/bot` (P5-T11, P5-T5a, P5-T7, BOT §16 et §17) : un parcours du bot, dessiné et en liste, et le panneau du bloc choisi :
 //! la version en ligne pour qui voit le bot (`CanSeeBot`, D7), les changements en attente pour qui le suit (`CanFollowBot`,
-//! D8), et les champs du panneau pour qui le modifie (`CanEditBot`, D10 ; écriture dans `web::bot_gesture`). Un bot vide ne montre aucun dessin ; le bot d'exemple a sa page (`version=example`), dite comme telle.
+//! D8), et les champs du panneau pour qui le modifie (`CanEditBot`, D10 ; écriture dans `web::bot_gesture`). Un bot vide ne montre aucun dessin ; le bot d'exemple a sa page (`version=example`), dite comme telle ; une version de l'historique aussi (`version=12`), et le côté « Avant » d'une comparaison (`side=before`, P5-T12c).
 //! `waqf-canevas.js` place les blocs aux coordonnées écrites ici, `waqf-editeur.js` montre le panneau, la liste et la
 //! recherche ; sans eux, la page est une liste.
+
+use std::collections::BTreeSet;
 
 use askama::Template;
 use axum::extract::State;
@@ -34,7 +36,7 @@ use crate::bot_canvas::{Canvas, Look, Names, Reader, draw};
 use crate::bot_changes::Change;
 use crate::bot_faults::{Faults, Told, languages};
 use crate::bot_figures::{self, Recent};
-use crate::bot_layers::{Before, Layer, Mark, Shades};
+use crate::bot_layers::{Before, Compared, Layer, Mark, Shades};
 use crate::bot_names::{Cited, ReadError, cited_responses};
 use crate::bot_new::New;
 use crate::bot_page::{EXAMPLE, LANGUAGES, Source};
@@ -61,6 +63,13 @@ pub(crate) enum Shown {
     Stopped,
     NoVersion,
     Refused,
+    /// Une version de l'historique (P5-T12c).
+    Held,
+    /// Une version effacée, ou qui ne se lit plus : aucun dessin.
+    Erased,
+    Lost,
+    /// Aucune version de ce numéro.
+    Unknown,
 }
 
 impl Shown {
@@ -74,7 +83,37 @@ impl Shown {
             Self::Stopped => "canvas-stopped",
             Self::NoVersion => "canvas-no-version",
             Self::Refused => "canvas-refused",
+            Self::Held => "drawn-alone",
+            Self::Erased => "bot-log-redacted",
+            Self::Lost | Self::Unknown => "bot-log-unreadable",
         }
+    }
+}
+
+/// Les deux côtés d'une comparaison qui se dessine (P5-T12c).
+struct Sides {
+    compared: Compared,
+    /// Le côté montré est « Avant » : lecture seule.
+    before: bool,
+}
+
+impl Sides {
+    fn says(&self, tr: &i18n::Tr<'_>) -> Option<String> {
+        match (self.compared, self.before) {
+            (Compared::Draft, false) => None,
+            (Compared::Draft, true) => Some(tr.msg("drawn-online")),
+            (Compared::Version(number), false) => Some(tr.with("drawn-after", number.saturating_sub(1))),
+            (Compared::Version(number), true) => Some(tr.with("drawn-before", number.saturating_sub(1))),
+        }
+    }
+
+    /// Le nom de chaque côté, et l'adresse de celui que l'on ne voit pas.
+    fn links(&self) -> [(&'static str, Option<String>); 2] {
+        let address = self.compared.address();
+        [
+            ("drawn-side-before", (!self.before).then(|| format!("{address}&side=before"))),
+            ("drawn-side-after", self.before.then_some(address)),
+        ]
     }
 }
 
@@ -139,6 +178,7 @@ pub(crate) struct Found {
     /// `None` : un texte cité ne se lit plus.
     pub(crate) findings: Option<Vec<GraphFinding>>,
     layer: Seen,
+    compared: Compared,
     /// Révisions des gestes à annuler et à rétablir.
     steps: [Option<u64>; 2],
 }
@@ -150,6 +190,9 @@ impl Found {
     }
 }
 
+/// Le texte de chaque réponse citée, dans chaque langue.
+type Texts = Vec<(ResponseId, Vec<(Locale, String)>)>;
+
 /// Ce que la couche choisie lit en plus.
 enum Seen {
     Texts,
@@ -158,8 +201,8 @@ enum Seen {
     Changes {
         /// La version désignée.
         before: Option<Kept>,
-        /// Les réponses citées par les changements en attente, dans les langues servies.
-        responses: Vec<(ResponseId, Vec<(Locale, String)>)>,
+        /// Les réponses citées par le contenu comparé, dans les langues servies.
+        responses: Texts,
         official: Vec<ResponseId>,
     },
 }
@@ -168,6 +211,15 @@ impl Seen {
     fn before(&self) -> Option<&Content> {
         let Self::Changes { before: Some(Kept::Content(before)), .. } = self else { return None };
         Some(before)
+    }
+
+    /// Les textes des réponses de ce côté de la comparaison.
+    fn responses(&self, before: bool) -> Option<&Texts> {
+        match self {
+            Self::Changes { .. } if before => self.before().map(|before| &before.responses),
+            Self::Changes { responses, .. } => Some(responses),
+            _ => None,
+        }
     }
 }
 
@@ -181,7 +233,8 @@ fn check(found: Option<&Found>, faults: &Faults, flow: Option<&Flow>, tr: &i18n:
     Check::Done { count, told: vec![faults.bot.clone(), own], languages: languages(&found.languages, tr) }
 }
 
-pub(crate) fn shades(reader: &Reader<'_>, found: &Found) -> Shades {
+/// `after` : le contenu comparé ; `reader` lit celui-là, ou celui d'avant.
+pub(crate) fn shades(reader: &Reader<'_>, after: &Graph, found: &Found) -> Shades {
     let languages = found.languages.as_slice();
     match &found.layer {
         Seen::Texts => Shades::default(),
@@ -193,7 +246,7 @@ pub(crate) fn shades(reader: &Reader<'_>, found: &Found) -> Shades {
                 Some(Kept::Content(before)) => Before::Version(before.shown()),
                 Some(Kept::Redacted | Kept::Unreadable) => Before::Unreadable,
             };
-            reader.changed(before, Side { graph: reader.graph, languages, responses, official })
+            reader.changed(before, Side { graph: after, languages, responses, official }, found.compared)
         }
     }
 }
@@ -219,6 +272,9 @@ struct Page<'a> {
     live: bool,
     /// Le bot d'exemple, et rien du vrai.
     example: bool,
+    /// Une version de l'historique.
+    held: Option<u64>,
+    sides: Option<Sides>,
     /// Bot vide : l'exemple est offert.
     vacant: bool,
     follows: bool,
@@ -261,10 +317,17 @@ struct Read {
     shown: Shown,
     /// Ni brouillon ni version : on peut commencer. Un bot vidé de ses parcours reste un bot.
     empty: bool,
+    /// Le bot dessiné.
     graph: Option<Graph>,
     cited: Cited,
+    /// Les textes des réponses, tels que la version dessinée les portait ; aucun : ceux du jour.
+    then: Option<Texts>,
     /// Aucun pour l'exemple et pour la version en ligne.
     found: Option<Found>,
+    /// Deux versions qui se comparent.
+    sides: Option<Sides>,
+    /// Le contenu comparé, quand c'est l'autre côté qui est dessiné.
+    after: Option<Graph>,
     /// Blocs déplacés à la main, dans les changements en attente seulement : un import a pu renuméroter les blocs depuis la mise en ligne.
     offsets: Offsets,
     /// Notes de l'équipe, aux mêmes conditions.
@@ -332,7 +395,8 @@ pub(crate) async fn pending(
         cited.extend(readable(cited_responses(conn, &gone).await)?.unwrap_or_default());
     }
     let steps = bot_undo::next(conn).await?;
-    let found = Found { languages: checked.languages, findings: checked.findings, layer, steps };
+    let compared = Compared::Draft;
+    let found = Found { languages: checked.languages, findings: checked.findings, layer, compared, steps };
     Ok(Some((graph, cited, found)))
 }
 
@@ -347,9 +411,40 @@ fn version(exchange: &GraphExchange, running: bool, served: bool) -> (Shown, Opt
 
 /// Quelle version lire, avec le droit de la lire.
 enum Wanted {
-    Pending(CanFollowBot, Layer),
+    /// `true` : le côté « Avant », s'il y en a un.
+    Pending(CanFollowBot, Layer, bool),
+    Held(CanFollowBot, u64, bool),
     Live(CanSeeBot),
     Example,
+}
+
+/// La version `number` telle qu'elle a été mise en ligne, et celle d'avant.
+async fn held(
+    conn: &mut PgConnection,
+    cap: &CanFollowBot,
+    number: u64,
+) -> Result<(Shown, Option<(Graph, Vec<CitedResponse>, Found)>), ReadError> {
+    let version = match bot_history::content(conn, cap, number).await? {
+        None => return Ok((Shown::Unknown, None)),
+        Some(Kept::Redacted) => return Ok((Shown::Erased, None)),
+        Some(Kept::Unreadable) => return Ok((Shown::Lost, None)),
+        Some(Kept::Content(version)) => version,
+    };
+    let before = match number.checked_sub(1) {
+        Some(before) => bot_history::content(conn, cap, before).await?,
+        None => None,
+    };
+    let Content { languages, graph, responses, official, .. } = version;
+    let layer = Seen::Changes { before, responses, official };
+    // Pour leur titre, qui est celui du jour.
+    let ids: BTreeSet<ResponseId> =
+        layer.responses(false).into_iter().chain(layer.responses(true)).flatten().map(|(id, _)| *id).collect();
+    let cited = readable(cited_responses(conn, &ids.into_iter().collect::<Vec<_>>()).await)?.unwrap_or_default();
+    let compared = Compared::Version(number);
+    Ok((
+        Shown::Held,
+        Some((graph, cited, Found { languages, findings: Some(Vec::new()), layer, compared, steps: [None; 2] })),
+    ))
 }
 
 /// L'erreur ne porte aucun texte du bot.
@@ -366,8 +461,16 @@ async fn read(state: &AppState, wanted: Wanted) -> Result<Read, ReadError> {
         Wanted::Pending(..) => bot_presence::stamp(&mut conn).await?,
         _ => String::new(),
     };
-    let (shown, graph, responses) = match wanted {
-        Wanted::Pending(follows, layer) => match pending(&mut conn, &follows, allowed, layer).await? {
+    let back = matches!(wanted, Wanted::Pending(_, _, true) | Wanted::Held(_, _, true));
+    let (shown, mut graph, responses) = match wanted {
+        Wanted::Held(follows, number, _) => match held(&mut conn, &follows, number).await? {
+            (shown, Some((graph, responses, comparison))) => {
+                found = Some(comparison);
+                (shown, Some(graph), responses)
+            }
+            (shown, None) => (shown, None, Vec::new()),
+        },
+        Wanted::Pending(follows, layer, _) => match pending(&mut conn, &follows, allowed, layer).await? {
             Some((graph, responses, findings)) => {
                 found = Some(findings);
                 (Shown::Pending, Some(graph), responses)
@@ -389,12 +492,19 @@ async fn read(state: &AppState, wanted: Wanted) -> Result<Read, ReadError> {
     let old = found.as_ref().and_then(Found::old);
     let graphs: Vec<&Graph> = graph.iter().chain(old).collect();
     let cited = Cited::around(&mut conn, responses, &graphs).await?;
+    let comparable = found.as_ref().filter(|found| found.findings.is_some() && found.old().is_some());
+    let sides = comparable.map(|found| Sides { compared: found.compared, before: back });
+    let back = sides.as_ref().is_some_and(|sides| sides.before);
+    let then = found.as_ref().filter(|_| back || shown == Shown::Held).and_then(|found| found.layer.responses(back));
+    let then = then.cloned();
+    let old = found.as_ref().and_then(Found::old).filter(|_| back).cloned();
+    let after = old.and_then(|old| graph.replace(old));
     let (offsets, notes) = match shown {
-        Shown::Pending => (bot_layout::all(&mut conn).await?, bot_notes::all(&mut conn).await?),
+        Shown::Pending if !back => (bot_layout::all(&mut conn).await?, bot_notes::all(&mut conn).await?),
         _ => (Offsets::new(), Notes::new()),
     };
     let empty = shown == Shown::Empty && bot::never_started(&mut conn).await?;
-    Ok(Read { shown, empty, graph, cited, found, offsets, notes, stamp })
+    Ok(Read { shown, empty, graph, cited, then, found, sides, after, offsets, notes, stamp })
 }
 
 /// La dernière version mise en ligne : ce que la page en dit, puis son contenu quand elle se montre.
@@ -410,14 +520,14 @@ fn drawn(
     (graph, flow): (&Graph, FlowId),
     names: &Names,
     faults: &Faults,
-    (found, edits, offsets, recent): (Option<&Found>, bool, &Offsets, Option<&Recent>),
+    (found, after, edits, offsets, recent): (Option<&Found>, Option<&Graph>, bool, &Offsets, Option<&Recent>),
     tr: &i18n::Tr<'_>,
 ) -> Option<Drawn> {
     let edits = found.filter(|_| edits).map(|found| Edits::new(graph, &found.languages));
     let reader = Reader::new(graph, flow, names, tr)?;
     let shades = match recent {
         Some(recent) => bot_figures::shades(&reader, recent),
-        None => found.map(|found| shades(&reader, found)).unwrap_or_default(),
+        None => found.map(|found| shades(&reader, after.unwrap_or(graph), found)).unwrap_or_default(),
     };
     let wrong = faults.wrong(reader.flow).into_iter().map(|block| reader.go(block)).collect();
     Some(Drawn {
@@ -455,10 +565,20 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
         (_, true) => &[],
         (false, false) => &Layer::ALL,
     };
+    let number = query().find(|(name, _)| name == "version").and_then(|(_, version)| version.parse::<u64>().ok());
+    if number.is_some() && !follows {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let number = number.filter(|_| !live && !example);
+    let layers = if number.is_some() { &[] } else { layers };
+    let back = query().any(|(name, value)| name == "side" && value == "before");
     let layer = layers.iter().find(|layer| asked(layer)).copied().unwrap_or(Layer::Texts);
     let wanted = match cap.filter(|_| !live) {
         Some(_) if example => Wanted::Example,
-        Some(cap) => Wanted::Pending(cap, layer),
+        Some(cap) => match number {
+            Some(number) => Wanted::Held(cap, number, back),
+            None => Wanted::Pending(cap, layer, back),
+        },
         None => Wanted::Live(sees),
     };
     let read = match read(state, wanted).await {
@@ -468,7 +588,13 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
-    let Read { shown, empty, graph, cited, found, offsets, notes, stamp } = read;
+    let Read { shown, empty, graph, cited, then, found, sides, after, offsets, notes, stamp } = read;
+    if shown == Shown::Unknown {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let back = sides.as_ref().is_some_and(|sides| sides.before);
+    // Une version, ou la version en ligne vue depuis les changements : rien à corriger, à modifier ni à essayer.
+    let past = back || number.is_some();
     let recent = match layer {
         Layer::Figures => Some(Recent::read(state, principal, !live).await),
         _ => None,
@@ -479,17 +605,20 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
     let listed = graph.as_ref().map_or(&[][..], Graph::flows);
     let chosen = listed.iter().find(|f| Some(f.id.get()) == wanted).or_else(|| listed.first());
     let flow = chosen.map(|f| f.id);
-    let edits = found.is_some() && can_edit_bot(principal).is_ok();
+    let edits = found.is_some() && !past && can_edit_bot(principal).is_ok();
     let review = reminder(state, principal).await;
     with_nav(state, headers, principal, "/bot", |tr, csrf_token, nav| {
-        let names = Names { notes, ..cited.names(&tr) };
-        let findings = found.as_ref().and_then(|found| found.findings.as_deref());
-        let checked = found.as_ref().map(|found| found.languages.as_slice()).unwrap_or_default();
+        let mut names = Names { notes, ..cited.names(&tr) };
+        names.texts.extend(then.unwrap_or_default());
+        let own = found.as_ref().filter(|_| !past);
+        let findings = own.and_then(|found| found.findings.as_deref());
+        let checked = own.map(|found| found.languages.as_slice()).unwrap_or_default();
         let faults = Faults::new(findings.unwrap_or_default(), checked, &tr);
-        let seen = (found.as_ref(), edits, &offsets, recent.as_ref());
+        let seen = (found.as_ref(), after.as_ref(), edits, &offsets, recent.as_ref());
         let drawn = graph.as_ref().zip(flow).and_then(|at| drawn(at, &names, &faults, seen, &tr));
-        let check = check(found.as_ref(), &faults, chosen, &tr);
-        let preview = drawn.as_ref().zip(flow).filter(|_| !live).map(|(_, id)| (id.get(), language(None, tr.lang())));
+        let check = check(own, &faults, chosen, &tr);
+        let preview =
+            drawn.as_ref().zip(flow).filter(|_| !live && !past).map(|(_, id)| (id.get(), language(None, tr.lang())));
         let flows = listed.iter().map(|f| FlowLink {
             id: f.id.get(),
             name: f.name.as_str().to_owned(),
@@ -501,9 +630,12 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
         let fits = |new: &New| graph.as_ref().zip(chosen).is_some_and(|(graph, flow)| new.fits(flow, graph));
         let news = New::ALL.into_iter().filter(fits).collect();
         let steps = found.as_ref().map(|found| found.steps).unwrap_or_default();
-        let (flows, says) = (flows.collect(), tr.msg(shown.says()));
-        let keep = keep(live.then_some("live").or(example.then_some("example")), layer);
-        let opens = follows && !example;
+        let says = sides.as_ref().and_then(|sides| sides.says(&tr)).unwrap_or_else(|| tr.msg(shown.says()));
+        let flows = flows.collect();
+        let held = number.map(|number| number.to_string());
+        let version = live.then_some("live").or(example.then_some("example")).or(held.as_deref());
+        let keep = format!("{}{}", keep(version, layer), if back { "&side=before" } else { "" });
+        let opens = follows && !example && !past;
         let can_import = can_administer_bot(principal).is_ok();
         render(&Page {
             tr,
@@ -512,6 +644,8 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
             says,
             live,
             example,
+            held: number,
+            sides,
             vacant: shown == Shown::Empty,
             follows,
             review,

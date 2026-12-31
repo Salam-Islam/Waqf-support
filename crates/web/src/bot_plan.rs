@@ -110,7 +110,9 @@ impl Reader<'_> {
 
 #[cfg(test)]
 mod tests {
-    use domain::bot::graph::{BlockId, BlockKind, Button, FlowId};
+    use domain::bot::graph::{Block, BlockId, BlockKind, Button, FlowId, GraphOp};
+    use domain::ports::Rng;
+    use testkit::SeededRng;
 
     use super::{Note, Row};
     use crate::bot_canvas::{Names, Reader};
@@ -180,6 +182,80 @@ mod tests {
         let reader = Reader::new(draft.graph(), FlowId::new(1)?, &names, &tr).ok_or("parcours")?;
         let row = reader.plan().pop().ok_or("ligne")?.row;
         assert_eq!(row, Row::Block { id: 1, title: "Début".into(), icon: "block-start", note: Some(Note::Unlinked) });
+        Ok(())
+    }
+
+    /// Tout parcours bien formé obtenu par des gestes (tirage reproductible) : chaque bloc une fois, hors renvois, et chaque lien une
+    /// fois, suivi de son arrivée (AC-BOT-12).
+    #[test]
+    fn ac_p5_t12_plan_view_covers_graph() -> R {
+        let fr = [domain::Locale::parse("fr")?];
+        let (i18n, names) = (crate::i18n::I18n::load()?, Names::default());
+        let tr = i18n.of_address("fr");
+        let flow = FlowId::new(1)?;
+        let (mut shared, mut orphans, mut free) = (0, 0, 0);
+        for seed in 0..200 {
+            let mut rng = SeededRng::new(seed);
+            let mut pick = |n: u64| rng.next_u64() % n;
+            let mut draft = testkit::bot::small("0190a8f0-0000-7000-8000-00000000000a")?;
+            for _ in 0..30 {
+                let mut any = || -> R<BlockId> { Ok(BlockId::new(u32::try_from(pick(14))? + 1)?) };
+                let (id, one, two) = (any()?, any()?, any()?);
+                let text = testkit::bot::message(&fr, "Texte")?;
+                let button = |next| -> R<_> { Ok(Button { label: testkit::bot::label(&fr, "Choix")?, next }) };
+                let buttons = vec![button(Some(one))?, button(None)?, button(Some(two))?];
+                let op = match pick(6) {
+                    0 => GraphOp::NewBlock { flow, kind: BlockKind::Message { text, next: Some(one) } },
+                    1 => GraphOp::NewBlock { flow, kind: BlockKind::Buttons { text, buttons } },
+                    2 => GraphOp::SetBlock { id, kind: BlockKind::Buttons { text, buttons } },
+                    3 => GraphOp::RemoveBlock { id },
+                    _ => GraphOp::Link { from: id, exit: usize::try_from(pick(3))?, to: Some(one) },
+                };
+                // Un geste refusé (boucle, bloc absent) ne change rien.
+                if let Ok((next, _)) = draft.decide(op) {
+                    draft = next;
+                }
+            }
+            let reader = Reader::new(draft.graph(), flow, &names, &tr).ok_or("parcours")?;
+            let lines = reader.plan();
+            let at = |rank: usize| match lines.get(rank).map(|line| (&line.row, line.level)) {
+                Some((Row::Block { id, .. }, level)) => Some((*id, level)),
+                _ => None,
+            };
+            let (mut blocks, mut links) = (Vec::new(), Vec::new());
+            for (rank, line) in lines.iter().enumerate() {
+                let next = at(rank + 1);
+                match &line.row {
+                    Row::Block { note: Some(Note::Again), .. } => shared += 1,
+                    Row::Block { id, note, .. } => {
+                        blocks.push(*id);
+                        orphans += usize::from(*note == Some(Note::Orphan));
+                        let block = reader.flow.blocks.iter().find(|block| block.id.get() == *id).ok_or("bloc")?;
+                        if reader.exits(&block.kind).is_empty() && block.kind.exits().iter().any(Option::is_some) {
+                            links.push((*id, next.filter(|(_, level)| *level == line.level).map(|(to, _)| to)));
+                        }
+                    }
+                    Row::Exit { of, linked: true, .. } => {
+                        links.push((*of, next.filter(|(_, level)| *level == line.level + 1).map(|(to, _)| to)));
+                    }
+                    Row::Exit { linked: false, .. } => free += 1,
+                }
+            }
+            let mut wanted: Vec<_> = reader.flow.blocks.iter().map(|block| block.id.get()).collect();
+            let out = |block: &Block| {
+                let from = block.id.get();
+                block.kind.exits().into_iter().flatten().map(move |to| (from, Some(to.get()))).collect::<Vec<_>>()
+            };
+            let mut led: Vec<_> = reader.flow.blocks.iter().flat_map(out).collect();
+            for list in [&mut blocks, &mut wanted] {
+                list.sort_unstable();
+            }
+            for list in [&mut links, &mut led] {
+                list.sort_unstable();
+            }
+            assert_eq!((blocks, links), (wanted, led), "graine {seed}");
+        }
+        assert!(shared > 100 && orphans > 100 && free > 100, "tirage trop pauvre : {shared} {orphans} {free}");
         Ok(())
     }
 }

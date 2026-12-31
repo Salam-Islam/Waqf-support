@@ -88,6 +88,9 @@
 {%- when Some(version) %}
 <h2>{{ tr.msg("publish-changes") }}</h2>
 <p class="hint">{{ tr.with("publish-since", *version) }}</p>
+{%- if !sheet.changes.is_empty() %}
+<p><a href="/bot?layer=changes">{{ tr.msg("drawn-open") }}</a></p>
+{%- endif %}
 {%- if sheet.same %}
 <p>{{ tr.msg("bot-log-same") }}</p>
 {%- endif %}
