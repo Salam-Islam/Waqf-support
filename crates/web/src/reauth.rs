@@ -55,6 +55,8 @@ enum Purpose {
     BotStop,
     BotResume,
     BotImport,
+    BotExport,
+    BotRedact,
     BotPublish,
     BotApprove,
     BotRollback,
@@ -73,6 +75,8 @@ pub(crate) struct OptionsRequest {
     /// L'écart à confirmer, et la révision des changements en attente où il a été lu (`bot_confirm`).
     mark: Option<String>,
     revision: Option<String>,
+    /// Ce qui s'exporte, `pending` ou un numéro de version (`bot_export`), ou la version dont les textes s'effacent (`bot_redact`).
+    version: Option<String>,
 }
 
 /// Empreinte du jeton présenté par la requête pour `purpose`, s'il a la bonne forme.
@@ -123,6 +127,14 @@ pub(crate) async fn options(
             let Some(file) = file else { return StatusCode::UNPROCESSABLE_ENTITY.into_response() };
             ReauthPurpose::BotImport(FileDigest::claimed(file))
         }
+        Purpose::BotExport => match req.version.as_deref().and_then(crate::bot_export::target) {
+            Some(of) => ReauthPurpose::BotExport(of),
+            None => return StatusCode::UNPROCESSABLE_ENTITY.into_response(),
+        },
+        Purpose::BotRedact => match req.version.map(|version| version.parse()) {
+            Some(Ok(version)) => ReauthPurpose::BotRedact(version),
+            _ => return StatusCode::UNPROCESSABLE_ENTITY.into_response(),
+        },
         Purpose::BotConfirm => {
             let mark = req.mark.and_then(|mark| mark.parse().ok());
             let revision = req.revision.and_then(|revision| revision.parse().ok());

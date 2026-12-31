@@ -7,10 +7,10 @@ use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::ResponseId;
-use domain::authz::{CanFollowBot, Principal, can_follow_bot, can_publish_bot};
+use domain::authz::{CanFollowBot, Principal, can_administer_bot, can_follow_bot, can_publish_bot};
 use domain::bot::graph::Graph;
 use sqlx::PgConnection;
-use store::bot::Live;
+use store::bot::{BotStoreError, Live};
 use store::bot_history::{self, Content, History, Kept, Version};
 use store::bot_live;
 
@@ -43,7 +43,7 @@ fn origin(code: &str) -> &'static str {
     }
 }
 
-fn line(tr: &i18n::Tr<'_>, v: Version) -> Line {
+pub(crate) fn line(tr: &i18n::Tr<'_>, v: Version) -> Line {
     let languages: Vec<String> = v.languages.iter().map(|code| language_name(tr, code)).collect();
     Line { datetime: iso_minute(&v.at), languages: languages.join(separators(tr).0), origin: origin(&v.origin), v }
 }
@@ -85,6 +85,9 @@ struct VersionPage<'a> {
     shown: Shown,
     /// Cette personne peut remettre cette version en ligne.
     back: bool,
+    /// Elle peut l'exporter, en effacer les textes (P5-T3g).
+    export: bool,
+    redact: bool,
 }
 
 pub(crate) fn failed(error: &ReadError) -> Response {
@@ -159,13 +162,22 @@ pub(crate) fn content(kept: &Kept) -> Option<&Content> {
     }
 }
 
+/// Une version et ce qui en reste ; `None` : un numéro qui n'existe pas.
+pub(crate) async fn held(
+    conn: &mut PgConnection,
+    cap: &CanFollowBot,
+    number: u64,
+) -> Result<Option<(Version, Kept)>, BotStoreError> {
+    let listed = bot_history::versions(conn, cap, number.checked_add(1)).await?.versions;
+    let Some(version) = listed.into_iter().next().filter(|v| v.number == number) else { return Ok(None) };
+    let Some(kept) = bot_history::content(conn, cap, number).await? else { return Ok(None) };
+    // La liste ne relit pas les textes ; ici, un contenu réécrit retire aussi la note et l'origine.
+    Ok(Some((Version { intact: version.intact && kept != Kept::Unreadable, ..version }, kept)))
+}
+
 async fn read(state: &AppState, cap: &CanFollowBot, number: u64) -> Result<Option<Read>, ReadError> {
     let mut conn = state.pool.acquire().await?;
-    let listed = bot_history::versions(&mut conn, cap, number.checked_add(1)).await?.versions;
-    let Some(version) = listed.into_iter().next().filter(|v| v.number == number) else { return Ok(None) };
-    let Some(kept) = bot_history::content(&mut conn, cap, number).await? else { return Ok(None) };
-    // La liste ne relit pas les textes ; ici, un contenu réécrit retire aussi la note et l'origine.
-    let version = Version { intact: version.intact && kept != Kept::Unreadable, ..version };
+    let Some((version, kept)) = held(&mut conn, cap, number).await? else { return Ok(None) };
     let previous = match number.checked_sub(1) {
         Some(before) => bot_history::content(&mut conn, cap, before).await?,
         None => None,
@@ -192,6 +204,9 @@ pub(crate) async fn version(
         Err(error) => return failed(&error),
     };
     let back = can_back(&principal, live, &version);
+    let admin = can_administer_bot(&principal).is_ok();
+    let export = admin && content(&kept).is_some();
+    let redact = admin && !version.redacted && !version.designated;
     with_nav(&state, &headers, &principal, "/bot", |tr, csrf_token, nav| {
         let names = cited.names(&tr);
         let shown = match (&kept, &previous) {
@@ -203,7 +218,7 @@ pub(crate) async fn version(
                 Shown::Changes(changes(before.map(Content::shown), after.shown(), &names, &tr), before.is_some())
             }
         };
-        render(&VersionPage { line: line(&tr, version), shown, back, tr, nav, csrf_token })
+        render(&VersionPage { line: line(&tr, version), shown, back, export, redact, tr, nav, csrf_token })
     })
     .await
 }

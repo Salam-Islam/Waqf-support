@@ -46,6 +46,7 @@ mod bot_editor;
 mod bot_entries;
 mod bot_entry;
 mod bot_events;
+mod bot_export;
 mod bot_faults;
 mod bot_fields;
 mod bot_figures;
@@ -63,6 +64,7 @@ mod bot_panel;
 mod bot_plan;
 mod bot_preview;
 mod bot_publish;
+mod bot_redact;
 mod bot_reports;
 mod bot_site;
 mod bot_subs;
@@ -759,6 +761,15 @@ fn build(
         .route("/bot/history", get(bot_history::list))
         .route("/bot/history/{number}", get(bot_history::version))
         .route("/bot/history/{number}/back", get(bot_back::page))
+        .route("/bot/history/{number}/export", get(bot_export::version))
+        .route("/bot/history/{number}/redact", get(bot_redact::page))
+        .route(
+            "/bot/export",
+            get(bot_export::pending)
+                .post(bot_export::export)
+                .layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)),
+        )
+        .route("/bot/redact", post(bot_redact::redact).layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)))
         .route("/bot/stop", post(bot_switch::stop).layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)))
         .route(
             "/bot/resume",

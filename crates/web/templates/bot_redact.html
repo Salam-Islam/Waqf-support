@@ -1,0 +1,41 @@
+{#- Effacer les textes d'une ancienne version (P5-T3g, BOT §6.7) : la page est la confirmation, la clé d'accès la signature. Le bouton plein laisse la version telle quelle. #}
+{% extends "page.html" %}
+{% block title %}{{ tr.with("bot-redact-title", line.v.number) }} · {% endblock %}
+{% block main_attrs %} class="corps"{% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/bot/history/{{ line.v.number }}">{{ tr.with("bot-log-version", line.v.number) }}</a></p>
+<h1>{{ tr.with("bot-redact-title", line.v.number) }}</h1>
+{% include "bot_version_line.html" %}
+</div>
+</header>
+{%- if line.v.designated %}
+<p>{{ tr.msg("bot-redact-live") }}</p>
+{%- else %}
+<p>{{ tr.msg("bot-redact-gone") }}</p>
+<p>{{ tr.msg("bot-redact-kept") }}</p>
+<h2>{{ tr.msg("bot-redact-elsewhere") }}</h2>
+<ul>
+<li>{{ tr.msg("bot-redact-in-versions") }}</li>
+<li>{{ tr.msg("bot-redact-in-pending") }}</li>
+<li>{{ tr.msg("bot-redact-in-library") }}</li>
+<li>{{ tr.msg("bot-redact-in-files") }}</li>
+<li>{{ tr.msg("bot-redact-in-backups") }}</li>
+</ul>
+<h2>{{ tr.msg("back-do") }}</h2>
+<div class="laisser">
+<p><a class="button" href="/bot/history/{{ line.v.number }}">{{ tr.msg("bot-redact-leave") }}</a></p>
+{%- if let Some(lock) = lock %}
+{% include "bot_locked.html" %}
+{%- else %}
+{% include "reauth_form.html" %}
+<form id="bot-gesture" method="post" action="/bot/redact" data-next="/bot/history/{{ line.v.number }}" data-error='{{ tr.msg("bot-redact-error") }}' data-locked='{{ tr.msg("bot-gesture-locked") }}' data-live='{{ tr.msg("bot-redact-live") }}'>
+<input type="hidden" name="version" value="{{ line.v.number }}">
+<p data-after-reauth hidden><button class="button-neutral">{{ tr.msg("bot-redact-do") }}</button></p>
+</form>
+<p id="enrol-status" aria-live="polite"></p>
+{%- endif %}
+</div>
+{%- endif %}
+{% endblock %}

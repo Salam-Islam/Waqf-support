@@ -1,0 +1,33 @@
+{#- Exporter le bot (P5-T3g, BOT §8) : les changements en attente ou une version, un fichier par clé d'accès. #}
+{% extends "page.html" %}
+{% block title %}{% if let Some(v) = version %}{{ tr.with("bot-export-version", *v) }}{% else %}{{ tr.msg("bot-export-title") }}{% endif %} · {% endblock %}
+{% block main_attrs %} class="corps"{% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+{%- if let Some(v) = version %}
+<p class="back"><a href="/bot/history/{{ v }}">{{ tr.with("bot-log-version", *v) }}</a></p>
+<h1>{{ tr.with("bot-export-version", *v) }}</h1>
+{%- else %}
+<p class="back"><a href="/bot">{{ tr.msg("canvas-title") }}</a></p>
+<h1>{{ tr.msg("bot-export-title") }}</h1>
+{%- endif %}
+</div>
+</header>
+{%- if !ready %}
+<p>{{ tr.msg("bot-export-none") }} <a href="/bot/history">{{ tr.msg("bot-log-title") }}</a></p>
+{%- else %}
+<p>{% if version.is_some() %}{{ tr.msg("bot-export-version-help") }}{% else %}{{ tr.msg("bot-export-help") }}{% endif %}</p>
+<p>{{ tr.msg("bot-export-care") }}</p>
+{%- if let Some(lock) = lock %}
+{% include "bot_locked.html" %}
+{%- else %}
+{% include "reauth_form.html" %}
+<form id="bot-export" method="post" action="/bot/export" data-after-reauth hidden data-done='{{ tr.msg("bot-export-done") }}' data-error='{{ tr.msg("bot-export-error") }}' data-conflict='{{ tr.msg("bot-export-stale") }}' data-locked='{{ tr.msg("bot-gesture-locked") }}' data-large='{{ tr.msg("bot-export-large") }}' data-missing='{{ tr.msg("bot-export-missing") }}' data-unreadable='{{ tr.msg("bot-log-unreadable") }}'>
+<input type="hidden" name="version" value="{% if let Some(v) = version %}{{ v }}{% else %}pending{% endif %}">
+<button>{{ tr.msg("bot-export-do") }}</button>
+</form>
+<p id="enrol-status" aria-live="polite" tabindex="-1"></p>
+{%- endif %}
+{%- endif %}
+{% endblock %}
