@@ -509,7 +509,8 @@ mod tests {
         assert!(html.contains(r#"aria-describedby="s0""#) && html.contains(r#"<div id="s0">"#));
         assert!(shown(&card("")?)?.contains(&format!("{link}</p>")), "article sans texte simple");
         let html = shown(&Cards::new())?;
-        assert!(!html.contains("s0") && !html.contains("<p></p>") && html.contains(r#"<h2 id="t0">"#), "{html}");
+        // Entre guillemets : l'empreinte d'une feuille peut contenir « s0 » par hasard.
+        assert!(!html.contains(r#""s0""#) && !html.contains("<p></p>") && html.contains(r#"<h2 id="t0">"#), "{html}");
         Ok(())
     }
 
