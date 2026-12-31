@@ -1,6 +1,6 @@
 //! P2-T52b : numéros de version, et ce qu'il faut faire d'une version qui attend selon le choix du propriétaire.
 
-use domain::updates::{Content, Install, Release, Step, UpdateMode, UpdateRule, Waiting};
+use domain::updates::{Content, Install, Release, Step, UpdateMode, UpdateRule, Waiting, read_list};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -65,4 +65,69 @@ fn ac_p2_t52_rule_starts_by_telling_only() -> R {
     assert_eq!((night.mode(), night.hour()), (UpdateMode::Every, 23));
     assert!(UpdateRule::new(UpdateMode::Every, 0).is_ok() && UpdateRule::new(UpdateMode::Every, 24).is_err());
     Ok(())
+}
+
+const LIST: &str = "# Versions\n\n- **Sécurité** : oui, dans l'introduction\n\n\
+## 0.11.0 (3 février 2027)\n\n- **Ce qui change** : pas encore publiée.\n- **Sécurité** : oui.\n\n\
+## 0.10.1 (2 février 2027)\n\n- **Ce qui change** : corrections.\n- **Sécurité** : non.\n\n\
+## 0.10.0 (1er février 2027)\n\n- **Sécurité** : oui, une faille.\n\n\
+## 0.9.0 (30 décembre 2026)\n\n- **Sécurité** : non.\n";
+
+/// P2-T53e : dans un cluster, la liste dit la version publiée, et si une faille est corrigée depuis celle en service. Jamais seule.
+#[test]
+fn ac_p2_t53_list_tells_what_is_newer() -> R {
+    let release = |text: &str| Release::parse(text);
+    let (plain, flaw) = (Content::Ordinary, Content::Security);
+    for (published, running, expected) in [
+        ("0.10.1", Some("0.10.0"), Some(plain)),
+        ("0.10.1", Some("0.9.0"), Some(flaw)),
+        ("0.10.1", None, Some(flaw)),
+        ("0.10.0", Some("0.9.0"), Some(flaw)),
+        ("0.9.0", None, Some(plain)),
+        ("0.11.0", Some("0.10.1"), Some(flaw)),
+        ("0.10.1", Some("0.10.1"), None),
+        ("0.10.1", Some("0.11.0"), None),
+    ] {
+        let running = running.map(release).transpose()?;
+        let waiting = read_list(&format!("publiee {published}\n{LIST}"), running)?;
+        let expected = expected.map(|content| {
+            Ok::<_, domain::updates::ReleaseError>(Waiting {
+                release: release(published)?,
+                content,
+                install: Install::ByHand,
+            })
+        });
+        assert_eq!(waiting, expected.transpose()?, "{published} {running:?}");
+    }
+    let word =
+        |line: &str| read_list(&format!("publiee 1.0.0\n## 1.0.0 (x)\n{line}\n"), None).map(|w| w.map(|w| w.content));
+    for (line, content) in [
+        ("- **Sécurité** : oui", flaw),
+        ("- **Sécurité** : oui, deux", flaw),
+        ("- **Sécurité** : ouistiti", plain),
+        ("- **Sécurité** : non", plain),
+        ("Sécurité : oui", plain),
+    ] {
+        assert_eq!(word(line)?, Some(content), "{line}");
+    }
+    for wrong in [
+        String::new(),
+        "publiee 0.9.0".to_owned(),
+        LIST.to_owned(),
+        format!("publiee v0.9.0\n{LIST}"),
+        format!("publiee 0.12.0\n{LIST}"),
+        "publiee 1.0.0\n## 1.0.0\n".to_owned(),
+        "publiee 1.0.0\n## 1.0.0 ()\n".to_owned(),
+        "publiee 1.0.0\n## 1.0.0 (x\n".to_owned(),
+        "publiee 1.0.0\n# 1.0.0 (x)\n".to_owned(),
+    ] {
+        assert!(read_list(&wrong, None).is_err(), "{wrong:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn ac_p2_t53_nothing_installs_alone_in_a_cluster() {
+    let kept = UpdateMode::ALL.map(UpdateMode::without_install);
+    assert_eq!(kept, [UpdateMode::Tell, UpdateMode::Tell, UpdateMode::Tell, UpdateMode::Frozen]);
 }
