@@ -3301,9 +3301,9 @@ sending-waiting-notices = { $v ->
    *[other] Au plus { $v } annonces à l'équipe en attente : elles partent dès l'enregistrement par un propriétaire.
  }
 sending-gaps = Ce qui manque
-sending-gap-acks = aucun accusé de réception, car l'expéditeur ne peut pas être vérifié (« authserv_id »).
-sending-gap-check = un envoi au résultat inconnu n'est pas cherché dans les messages envoyés (« sent_folder »).
-sending-gaps-hint = Cela se règle sur le serveur, boîte par boîte.
+sending-gap-acks = aucun accusé de réception, car l'expéditeur ne peut pas être vérifié (réglage « Serveur qui vérifie les expéditeurs »).
+sending-gap-check = un envoi au résultat inconnu n'est pas cherché dans les messages envoyés (réglage « Dossier des emails envoyés »).
+sending-gaps-hint = Cela se règle dans « Boîtes mail », boîte par boîte.
 
 # Copie de toutes les données (P2-T13d)
 whole-title = Copie de toutes les données
