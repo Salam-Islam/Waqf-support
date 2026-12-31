@@ -648,7 +648,7 @@ fn admin() -> TestResult<CanExportPerson> {
 
 /// L'administrateur vient de confirmer avec sa clé, pour `purpose`.
 async fn confirmed(pool: &PgPool, purpose: ReauthPurpose) -> TestResult {
-    reauthenticate_admin(pool, NOW).await?;
+    reauthenticate_admin(pool, NADIA, NOW).await?;
     sqlx::query("UPDATE sessions SET reauth_token_hash = $1 WHERE id_hash = sha256($2)")
         .bind(ReauthTokenHash::of(&ERASE_TOKEN, purpose).as_bytes().as_slice())
         .bind(ADMIN_SESSION.as_slice())
@@ -688,7 +688,9 @@ fn has(zip: &[u8], text: &str) -> bool {
 async fn ac_p2_t8b_export_archive_needs_the_key_for_this_person() -> TestResult {
     let (pool, _db) = base().await?;
     let nadia = ReauthPurpose::ExportPerson(ContactId::parse(NADIA)?);
-    for other in [ReauthPurpose::ErasePerson, ReauthPurpose::ExportPerson(ContactId::parse(KARIM)?)] {
+    for other in
+        [ReauthPurpose::ErasePerson(ContactId::parse(NADIA)?), ReauthPurpose::ExportPerson(ContactId::parse(KARIM)?)]
+    {
         confirmed(&pool, other).await?;
         let refused = screen(&pool, &BLOBS, Bounds::screen()).await?;
         assert!(matches!(refused, Err(ExportError::Reauth)), "{other:?} : {refused:?}");
@@ -775,7 +777,7 @@ async fn ac_p2_t8b_export_summary_tells_what_the_file_holds() -> TestResult {
     assert_eq!((shown.notes, shown.replies, shown.returned), (2, 1, 0));
     let packed = gathered.pack(&BLOBS, now)?;
     let session = SessionHash::of_token(&ADMIN_SESSION);
-    let token = ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson);
+    let token = ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson(ContactId::parse(NADIA)?));
     let server = export_capability();
     let done = packed.release(&mut conn, &server, ExportReauth { session: &session, token: &token }, now);
     assert_eq!(done.await?.1.files, shown.files);

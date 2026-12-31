@@ -7,12 +7,12 @@ use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 use domain::authz::{CanExportEverything, can_export_everything};
-use domain::{AgentId, Role, Timestamp, limits};
+use domain::{AgentId, ContactId, Role, Timestamp, limits};
 use sqlx::{PgConnection, PgPool};
 use store::full_copies::{self, Copy, CopyError, Failure, Order, Removal, State};
 use store::full_export::Exported;
 use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
-use testkit::erasure::{ADMIN, ADMIN_SESSION, ERASE_TOKEN, KARIM, reauthenticate_admin};
+use testkit::erasure::{ADMIN, ADMIN_SESSION, ERASE_TOKEN, KARIM, NADIA, reauthenticate_admin};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -55,7 +55,7 @@ async fn app(pool: &PgPool) -> TestResult<PgConnection> {
 
 /// Le propriétaire signe pour `purpose`, puis demande une copie.
 async fn ask(pool: &PgPool, purpose: ReauthPurpose) -> TestResult<Result<Order, CopyError>> {
-    reauthenticate_admin(pool, NOW).await?;
+    reauthenticate_admin(pool, NADIA, NOW).await?;
     sqlx::query("UPDATE sessions SET reauth_token_hash = $1 WHERE id_hash = sha256($2)")
         .bind(ReauthTokenHash::of(&ERASE_TOKEN, purpose).as_bytes().as_slice())
         .bind(ADMIN_SESSION.as_slice())
@@ -109,7 +109,7 @@ async fn ac_p2_t13_copy_needs_the_key_and_warns_the_owners() -> TestResult {
     .await?;
     let warned = "SELECT a.email::text FROM outbox o JOIN agents a ON a.id::text = o.payload->>'agent_id'
                   WHERE o.payload->>'template' = 'data_export_requested' ORDER BY 1";
-    for other in [ReauthPurpose::SensitiveSettings, ReauthPurpose::ErasePerson] {
+    for other in [ReauthPurpose::SensitiveSettings, ReauthPurpose::ErasePerson(ContactId::parse(NADIA)?)] {
         assert!(matches!(ask(&pool, other).await?, Err(CopyError::Reauth)), "{other:?}");
     }
     assert_eq!(audited(&pool).await?, Vec::<String>::new());

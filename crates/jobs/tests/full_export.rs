@@ -18,7 +18,7 @@ use store::blobs::FsBlobStore;
 use store::full_copies::{Failure, Order, State, last, remove, request};
 use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
 use testkit::FakeClock;
-use testkit::erasure::{ADMIN, ADMIN_SESSION, ERASE_TOKEN, reauthenticate_admin};
+use testkit::erasure::{ADMIN, ADMIN_SESSION, ERASE_TOKEN, NADIA, reauthenticate_admin};
 use tokio::sync::mpsc::{Receiver, Sender, channel};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -87,7 +87,7 @@ async fn site(pool: PgPool, name: &str) -> TestResult<Site> {
 
 impl Site {
     async fn ask(&self) -> TestResult<Order> {
-        reauthenticate_admin(&self.pool, NOW).await?;
+        reauthenticate_admin(&self.pool, NADIA, NOW).await?;
         let token = ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ExportEverything);
         sqlx::query("UPDATE sessions SET reauth_token_hash = $1")
             .bind(token.as_bytes().as_slice())

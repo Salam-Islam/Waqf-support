@@ -4,7 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use testkit::erasure::{
-    ADMIN, ADMIN_SESSION, ERASE_TOKEN, SHAS, content, personal_data_left, reauthenticate_admin, seed, store_files,
+    ADMIN, ADMIN_SESSION, ERASE_TOKEN, NADIA, SHAS, content, personal_data_left, reauthenticate_admin, seed,
+    store_files,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -96,14 +97,15 @@ async fn ac_p2_t8b_admin_reauthenticated_for_erasure() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     for at in [1_796_205_600_000_000_i64, 1_796_205_700_000_000] {
-        reauthenticate_admin(&pool, at).await?;
+        reauthenticate_admin(&pool, NADIA, at).await?;
         let row: (String, bool, i64) = sqlx::query_as(
-            "SELECT agent_id::text, reauth_token_hash = sha256('waqf:reauth:erase_person:'::bytea || $2),
+            "SELECT agent_id::text, reauth_token_hash = sha256('waqf:reauth:erase_person:'::bytea || uuid_send($3::uuid) || $2),
                     (extract(epoch FROM reauth_at) * 1000000)::bigint
              FROM sessions WHERE id_hash = sha256($1) AND kind = 'full' AND revoked_at IS NULL",
         )
         .bind(ADMIN_SESSION.as_slice())
         .bind(ERASE_TOKEN.as_slice())
+        .bind(NADIA)
         .fetch_one(&pool)
         .await?;
         assert_eq!(row, (ADMIN.to_owned(), true, at));

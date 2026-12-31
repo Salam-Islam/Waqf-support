@@ -327,10 +327,12 @@ const ERASED: &str = "SELECT left(encode(raw_sha256, 'hex'), 2) FROM erased_raws
 /// L'administrateur efface Nadia, sous `app_rw`.
 async fn erase_nadia(pool: &PgPool, app: &PgPool) -> TestResult<Result<Erased, ErasureError>> {
     let now = ago(0)?;
-    reauthenticate_admin(pool, now.as_unix_micros()).await?;
+    reauthenticate_admin(pool, NADIA, now.as_unix_micros()).await?;
     let cap = can_erase_person(&testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?)?;
-    let (session, token) =
-        (SessionHash::of_token(&ADMIN_SESSION), ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson));
+    let (session, token) = (
+        SessionHash::of_token(&ADMIN_SESSION),
+        ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson(ContactId::parse(NADIA)?)),
+    );
     let reauth = Some(ErasureReauth { session: &session, token: &token, apart: &[], merged: &[] });
     let mut conn = app.acquire().await?;
     Ok(erasure::erase(&mut conn, &cap, reauth, ContactId::parse(NADIA)?, now).await)

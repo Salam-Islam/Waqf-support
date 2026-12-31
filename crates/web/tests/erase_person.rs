@@ -8,7 +8,7 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use data_encoding::BASE64URL_NOPAD;
-use domain::Timestamp;
+use domain::{ContactId, Timestamp};
 use sqlx::PgPool;
 use store::sessions::{ReauthPurpose, ReauthTokenHash};
 use testkit::FakeClock;
@@ -151,7 +151,10 @@ async fn ac_p2_t8b_erase_screen_needs_the_right_and_the_key() -> R<()> {
     assert_eq!(erase(body(NADIA, &[]), false).await?, StatusCode::UNAUTHORIZED);
     reauthenticated(&pool, "a@example.org", ReauthPurpose::ManageTeam).await?;
     assert_eq!(erase(body(NADIA, &[]), true).await?, StatusCode::UNAUTHORIZED, "autre geste");
-    reauthenticated(&pool, "a@example.org", ReauthPurpose::ErasePerson).await?;
+    reauthenticated(&pool, "a@example.org", ReauthPurpose::ErasePerson(ContactId::parse(KARIM)?)).await?;
+    assert_eq!(erase(body(NADIA, &[]), true).await?, StatusCode::UNAUTHORIZED, "clé donnée pour une autre personne");
+    reauthenticated(&pool, "a@example.org", ReauthPurpose::ErasePerson(ContactId::parse(NADIA)?)).await?;
+    assert_eq!(erase(body("x", &[]), true).await?, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(erase(body(NADIA, &["x"]), true).await?, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(erase(body(KARIM, &[]), true).await?, StatusCode::CONFLICT, "la page montrait une autre personne");
     assert_eq!(erase(body(NADIA, &[]), true).await?, StatusCode::NO_CONTENT);
@@ -206,7 +209,7 @@ async fn ac_p2_t8b_erase_screen_says_what_stands_in_the_way() -> R<()> {
     let html = get(&app, &page, &admin).await?.1;
     assert!(html.contains("Une autre fiche utilise une de ces adresses") && html.contains(other), "{html}");
     let erase = async |apart: &[&str]| {
-        reauthenticated(&pool, "a@example.org", ReauthPurpose::ErasePerson).await?;
+        reauthenticated(&pool, "a@example.org", ReauthPurpose::ErasePerson(ContactId::parse(NADIA)?)).await?;
         Ok::<_, Box<dyn Error>>(post(&app, &page, &admin, &body(NADIA, apart), true).await?.0)
     };
     assert_eq!(erase(&[]).await?, StatusCode::CONFLICT, "fiche liée pas encore vue");
