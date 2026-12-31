@@ -8,6 +8,7 @@
 # l'option compose.audit.yaml est ajoutée à la pile : elle exige le secret db_ro_password. De même,
 # `WAQF_SEND_SECRET=oui` ajoute compose.send.yaml, qui exige le secret mailbox-send (P2-T38a), et `clamd_socket` dans la
 # configuration ajoute compose.antivirus.yaml (P1-T7c2) : l'antivirus démarre après un succès, et sa panne n'annule rien.
+# De même, `ai_relay` vers le relais de la pile ajoute compose.relay.yaml (P6-T11c2).
 # Étapes : signature et attestation SBOM vérifiées (identité exacte du workflow de main) avant toute commande Docker ;
 # image tirée ; dès qu'une base existe, sauvegarde (backup.sh --before-migration) juste avant la migration, et sans
 # sauvegarde réussie rien n'est migré (le retour arrière remet l'ancienne image, jamais l'ancien schéma) ;
@@ -64,6 +65,16 @@ if grep -Eq '^[[:space:]]*clamd_socket[[:space:]]*=' "$CONFIG"; then
 	antivirus_sha=$(cat "$DIR/antivirus/clamd.conf" "$DIR/antivirus/freshclam.conf" | sha256sum) || die "réglages de l'antivirus illisibles ($DIR/antivirus)"
 	export WAQF_ANTIVIRUS_SHA=${antivirus_sha%% *}
 fi
+# Option du relais d'IA (P6-T11c2) : de même. Un proxy de l'organisation, à une autre adresse, n'ajoute rien.
+relay=non
+if grep -Eq "^[[:space:]]*ai_relay[[:space:]]*=[[:space:]]*[\"']http://relay:3128[\"']" "$CONFIG"; then
+	relay=oui
+	files+=(--file "$DIR/compose.relay.yaml")
+	# Une seule apostrophe rendrait toute commande `docker compose` illisible : refusée ici, avec son nom.
+	[[ ${WAQF_AI_HOSTS:-} != *[!A-Za-z0-9.\ -]* ]] || die "WAQF_AI_HOSTS : des noms seuls, séparés par des espaces, sans port ni chemin (waqf.env)"
+elif grep -Eq '^[[:space:]]*ai_relay[[:space:]]*=' "$CONFIG"; then
+	echo "deploy.sh : ai_relay n'est pas \"http://relay:3128\" : proxy de l'organisation, relais de la pile non ajouté (OPERATIONS §2)" >&2
+fi
 # Option du fournisseur d'envoi séparé (P2-T38a) : un secret de plus pour app. Toute autre valeur est une faute de frappe.
 case ${WAQF_SEND_SECRET:-non} in
 oui) files+=(--file "$DIR/compose.send.yaml") ;;
@@ -87,10 +98,12 @@ cosign verify-attestation --type cyclonedx "$ref" --certificate-identity "$IDENT
 systemctl is-active --quiet waqf-egress.service ||
 	die "filtre de sortie inactif (waqf-egress.service) : relancer setup-server.sh, voir docs/OPERATIONS.md"
 
-# L'antivirus a son propre pont vers Internet (signatures) : la version du filtre posée sur l'hôte doit le connaître.
+# L'antivirus et le relais d'IA ont chacun leur pont vers Internet : la version du filtre posée sur l'hôte doit le connaître.
 readonly EGRESS=${WAQF_EGRESS:-/run/waqf-egress}
 [[ $antivirus == non ]] || grep -qxF waqf-av "$EGRESS" 2>/dev/null ||
 	die "filtre de sortie sans l'antivirus (pont waqf-av absent de $EGRESS) : relancer setup-server.sh, voir docs/OPERATIONS.md"
+[[ $relay == non ]] || grep -qxF waqf-ai "$EGRESS" 2>/dev/null ||
+	die "filtre de sortie sans le relais d'IA (pont waqf-ai absent de $EGRESS) : relancer setup-server.sh, voir docs/OPERATIONS.md"
 
 previous=""
 if [[ -f $STATE/current-digest ]]; then
@@ -100,6 +113,13 @@ fi
 
 compose() {
 	docker compose --project-directory "$DIR" "${files[@]}" "$@"
+}
+
+# Un nom refusé arrête le relais après `up`, qui réussit quand même : il doit tourner sans redémarrer pendant quelques secondes.
+relay_state() { docker inspect --format '{{.State.Status}} {{.RestartCount}}' "$(compose ps --quiet relay)"; }
+relay_steady() {
+	local before
+	before=$(relay_state) && sleep 4 && [[ $before == "running "* && $(relay_state) == "$before" ]]
 }
 
 # `/readyz` (base et rôle) n'est pas public : lu depuis le conteneur Caddy, sur le réseau interne. Puis `/healthz` par
@@ -166,6 +186,8 @@ if compose up --detach --wait app caddy render && smoke; then
 	# Sans lui, les originaux restent fermés : un échec se dit, sans annuler la livraison.
 	[[ $antivirus == non ]] || compose up --detach clamd freshclam ||
 		echo "deploy.sh : antivirus non démarré, les originaux des pièces jointes restent fermés (OPERATIONS §7)" >&2
+	[[ $relay == non ]] || { compose up --detach relay && relay_steady; } ||
+		echo "deploy.sh : relais d'IA non démarré, aucun service d'IA extérieur n'est joignable (OPERATIONS §2)" >&2
 	exit 0
 fi
 

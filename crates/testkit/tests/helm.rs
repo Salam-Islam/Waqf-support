@@ -163,11 +163,73 @@ fn ac_p2_t53_doubtful_settings_refused() -> TestResult {
         "postgres.image=\"postgres:18\"",
         "backupHour=24",
         "domaine=\"faute.de.frappe\"",
+        "aiRelay.hosts=[\"api.example.org:80\"]",
+        "aiRelay.hosts=[\"10.0.0.5\"]",
+        "aiRelay.hosts=[\"--option\"]",
     ] {
         let out = helm(&[&BASE[..], &[bad]].concat())?;
         assert!(!out.status.success(), "accepté : {bad}");
         assert!(String::from_utf8_lossy(&out.stderr).contains("specifications of the schema"), "{bad}");
     }
+    Ok(())
+}
+
+/// P6-T11c3 : le relais est un pod à part, éteint d'office. Lui seul sort en HTTPS, jamais vers le cluster ; l'application ne gagne que
+/// le droit de le joindre, et elle seule le peut.
+#[test]
+fn ac_p6_t11_relay_in_its_own_pod_only_when_asked() -> TestResult {
+    let off = render(&[])?;
+    assert!(!off.contains("3128") && !off.contains("waqf-relay") && !off.contains("ai_relay"));
+
+    let extra = "extraConfig=\"[ai]\\nmodel = 1\"";
+    let manifest = render(&["aiRelay.enabled=true", "aiRelay.hosts=[\"api.example.org\"]", extra])?;
+    let documents: Vec<&str> = manifest.split("\n---\n").collect();
+    let find = |kind: &str, name: &str| -> Result<&str, Box<dyn Error>> {
+        let wanted = (format!("kind: {kind}\n"), format!("  name: {name}\n"));
+        let mut found = documents.iter().filter(|d| d.contains(&wanted.0) && d.contains(&wanted.1));
+        Ok(*found.next().ok_or(format!("{kind} {name} absent"))?)
+    };
+    let pod = find("Deployment", "waqf-relay")?;
+    let relay = container(pod, "relay")?;
+    for line in [
+        "command: [/usr/local/bin/relay]",
+        "args: [\"0.0.0.0:3128\",\"api.example.org\"]",
+        "runAsUser: 65532",
+        "allowPrivilegeEscalation: false",
+        "readOnlyRootFilesystem: true",
+        "capabilities: { drop: [ALL] }",
+    ] {
+        assert!(relay.lines().any(|l| l.trim() == line), "{line} : {relay}");
+    }
+    assert!(relay.contains(DIGEST) && relay.contains("memory: 128Mi"));
+    assert!(pod.contains("automountServiceAccountToken: false") && pod.contains("runAsNonRoot: true"));
+    assert!(
+        !pod.contains("volumeMounts:") && !pod.contains("volumes:") && !pod.contains("env"),
+        "ni disque ni secret : {pod}"
+    );
+    assert!(container(find("StatefulSet", "waqf")?, "relay").is_err(), "jamais dans le pod de l'application");
+
+    // Le Service et la règle réseau de l'application ne prennent pas le pod du relais, et l'inverse.
+    let name = |text: &str| text.contains("app.kubernetes.io/name: waqf-relay");
+    assert!(!name(find("Service", "waqf")?) && name(find("Service", "waqf-relay")?));
+    let spec = |kind: &str| find("NetworkPolicy", kind).map(|d| d.split("\nspec:\n").nth(1).unwrap_or("").to_owned());
+    let (app, own) = (spec("waqf")?, spec("waqf-relay")?);
+    let (app_in, app_out) = app.split_once("  egress:").ok_or("sortie")?;
+    assert!(!app_in.contains("relay") && name(app_out) && app_out.matches("3128").count() == 1, "{app}");
+    assert!(!app_out.contains("443"), "l'application ne sort pas en HTTPS");
+    let (own_in, own_out) = own.split_once("  egress:").ok_or("sortie")?;
+    let from = own_in.split_once("from:").ok_or("entrée libre")?.1;
+    assert!(from.contains("name: waqf\n") && !name(from), "l'application seule : {own}");
+    let ports: Vec<&str> = own_out.lines().filter(|l| l.contains("port: ")).map(str::trim).collect();
+    assert_eq!(
+        ports,
+        ["- { port: 53, protocol: UDP }", "- { port: 53, protocol: TCP }", "- ports: [{ port: 443, protocol: TCP }]"]
+    );
+    assert!(own_out.contains("except: [10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 168.63.129.16/32, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15]"));
+
+    // La clé de l'application, avant toute table ajoutée par `extraConfig`.
+    let at = |text: &str| manifest.find(text).ok_or(format!("{text} absent"));
+    assert!(at("    ai_relay = \"http://waqf-relay:3128\"\n")? < at("    [ai]\n")?);
     Ok(())
 }
 

@@ -126,6 +126,21 @@ kubectl -n support rollout restart statefulset/waqf
 
 La suite (envoi, dossiers) est la même que sur une machine : [`INSTALLER.md`](INSTALLER.md). Un secret changé n'est lu qu'après ce redémarrage.
 
+## Joindre un service d'IA extérieur
+
+Éteint d'office, et rien n'en a besoin. Pour enregistrer un service (OpenAI, Mistral…) et le tester à l'écran, il faut un relais : un petit
+pod à part, sans secret, qui n'ouvre un passage que vers une liste fermée de noms. L'application, elle, ne sort toujours pas vers Internet.
+
+```yaml
+aiRelay:
+  enabled: true
+  hosts: [api.mon-service.org] # seulement pour un service absent de la liste de l'écran
+```
+
+Puis relancer la commande `helm upgrade` de l'installation, et « Tester » à la page « Intelligence artificielle ». Cette option n'a pas encore
+été essayée dans un vrai cluster. Le cluster doit donner à ses services des adresses privées ordinaires (10.x, 172.16 à 172.31, 192.168.x), sinon
+l'application refuse le relais. Avec `networkPolicy.enabled: false`, tout pod du cluster peut passer par le relais vers les noms de la liste. Avant de revenir à une version qui n'a pas cette option : `enabled: false`.
+
 ## Mettre à jour, revenir en arrière
 
 Lire « À faire avant » sur la page de la version, se placer sur elle (`git fetch --tags && git checkout v…`), vérifier sa signature, puis

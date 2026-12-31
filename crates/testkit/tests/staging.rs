@@ -376,3 +376,37 @@ fn ac_p1_t7_clamd_config_fails_closed() -> TestResult {
     assert!(scan < domain::limits::ANTIVIRUS_DEADLINE.as_millis(), "l'analyse finit avant l'attente de app");
     Ok(())
 }
+
+/// P6-T11c2, ADR 0031 §3 : le relais vers les services d'IA est une option. Il n'a ni secret, ni volume, ni port publié, ne voit que
+/// `app`, et ne sort que par son pont filtré ; `app` n'y gagne qu'un réseau sans sortie.
+#[test]
+fn ac_p6_t11_relay_overlay_isolated() -> TestResult {
+    assert!(!read("compose.yaml")?.contains("  relay:"), "la pile ordinaire n'a pas de relais");
+    let overlay = read("compose.relay.yaml")?;
+    let app = service(&overlay, "app")?;
+    assert_eq!(app.trim_end(), "  app:\n    networks: [relay]", "rien d'autre pour app");
+    let relay = service(&overlay, "relay")?;
+    for line in [
+        "entrypoint: [\"/usr/local/bin/relay\"]",
+        "command: \"0.0.0.0:3128 ${WAQF_AI_HOSTS:-}\"",
+        "read_only: true",
+        "cap_drop: [ALL]",
+        "- no-new-privileges:true",
+        "networks: [relay, ai]",
+        "max-size: \"10m\"",
+        "max-file: \"5\"",
+        "mem_limit: 128m",
+        "pids_limit: 64",
+    ] {
+        assert!(has_line(&relay, line), "relay : {line}");
+    }
+    assert!(relay.contains(APP_IMAGE), "même image signée que l'application");
+    for forbidden in ["secrets:", "volumes:", "ports:", "environment:", "group_add:", "user:"] {
+        assert!(!relay.contains(forbidden), "relay : {forbidden}");
+    }
+    let networks = overlay.split("\nnetworks:\n").nth(1).ok_or("clé networks absente")?;
+    let (inside, outside) = (block(networks, "relay").ok_or("relay")?, block(networks, "ai").ok_or("ai")?);
+    assert!(has_line(&inside, "internal: true"), "entre app et le relais, aucune sortie");
+    assert!(has_line(&outside, "com.docker.network.bridge.name: waqf-ai") && has_line(&outside, "enable_ipv6: false"));
+    Ok(())
+}

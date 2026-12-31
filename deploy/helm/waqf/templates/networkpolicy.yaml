@@ -21,6 +21,12 @@ spec:
         - { port: 993, protocol: TCP }
         - { port: 53, protocol: UDP }
         - { port: 53, protocol: TCP }
+    {{- if (.Values.aiRelay).enabled }}
+    - ports: [{ port: 3128, protocol: TCP }]
+      to:
+        - podSelector:
+            matchLabels: {{- include "waqf.relaySelector" . | nindent 14 }}
+    {{- end }}
     {{- with .Values.networkPolicy.extraEgress }}
     {{- toYaml . | nindent 4 }}
     {{- end }}

@@ -27,6 +27,13 @@ extraConfig: ""
 # base. `false` : les agents voient le nom du fichier, pas l'image (docs/KUBERNETES.md).
 imagePreviews: true
 
+# Relais vers les services d'IA extérieurs (ADR 0031), éteint. Sans lui, aucun n'est joignable, même pour un test. L'allumer n'envoie
+# rien : le service se règle à l'écran, « Intelligence artificielle » (docs/KUBERNETES.md).
+aiRelay:
+  enabled: false
+  # Noms permis en plus des services connus, 20 au plus : [api.mon-service.org]. Port 443 seulement.
+  hosts: []
+
 # Entrée HTTPS du cluster. `false` : à brancher soi-même sur le Service (Gateway API…).
 ingress:
   enabled: true
@@ -74,6 +81,7 @@ resources:
   caddy: { requests: { cpu: 20m, memory: 64Mi }, limits: { memory: 256Mi } }
   backup: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 512Mi } }
   render: { requests: { cpu: 20m, memory: 64Mi }, limits: { cpu: "1", memory: 1536Mi } }
+  relay: { requests: { cpu: 10m, memory: 16Mi }, limits: { cpu: 500m, memory: 128Mi } }
 
 # Choix des machines du cluster. L'image n'existe que pour x86-64.
 nodeSelector: { kubernetes.io/arch: amd64 }

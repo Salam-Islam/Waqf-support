@@ -548,3 +548,42 @@ fn ac_p1_t7_real_antivirus_refuses_eicar() -> TestResult {
     assert!(ask("1234:1234", &[]).is_err(), "un autre utilisateur atteint le socket");
     Ok(())
 }
+
+/// P6-T11c2 : le relais de l'image, lancé par l'option de la pile. Un nom hors de la liste est refusé ; ceux de
+/// `WAQF_AI_HOSTS` y entrent un par un (ici introuvables : 502, pas 403). Il s'arrête de lui-même à la demande.
+#[test]
+fn ac_p6_t11_relay_answers_from_the_image() -> TestResult {
+    let (dir, mut stack, _) = staging_stack()?;
+    let bridge = format!("com.docker.network.bridge.name: waqf-i{}", std::process::id());
+    std::fs::write(
+        dir.0.join("relay.yaml"),
+        format!("services:\n  relay:\n    image: {}\nnetworks:\n  ai:\n    driver_opts:\n      {bridge}\n", image()),
+    )?;
+    stack.files.push(concat!(env!("CARGO_MANIFEST_DIR"), "/../../deploy/stack/compose.relay.yaml").to_owned());
+    stack.files.push(dir.0.join("relay.yaml").display().to_string());
+    stack.env.push(("WAQF_AI_HOSTS".into(), "premier.invalid second.invalid".into()));
+    stack.ok(&["up", "--detach", "relay"])?;
+
+    // Sur le réseau que seul `app` partage avec lui.
+    let network = format!("{}_relay", stack.project);
+    let ask = |target: &str| {
+        let script = format!(
+            "for i in {{1..50}}; do exec 3<>/dev/tcp/relay/3128 && break; sleep 0.2; done 2>/dev/null
+             printf 'CONNECT {target} HTTP/1.1\\r\\n\\r\\n' >&3; head -n 1 <&3 | tr -d '\\r'"
+        );
+        docker(&["run", "--rm", "--network", &network, "--entrypoint", "bash", postgres_image()?, "-c", &script])
+    };
+    assert_eq!(ask("api.example.org:443")?, "HTTP/1.1 403 Forbidden");
+    assert_eq!(ask("premier.invalid:443")?, "HTTP/1.1 502 Bad Gateway");
+    assert_eq!(ask("second.invalid:443")?, "HTTP/1.1 502 Bad Gateway");
+    assert_eq!(ask("premier.invalid:80")?, "HTTP/1.1 400 Bad Request");
+    let id = stack.ok(&["ps", "--quiet", "relay"])?;
+    let user = docker(&["top", &id, "-o", "pid,uid"])?;
+    assert!(user.lines().skip(1).all(|l| l.split_whitespace().nth(1) == Some("65532")), "{user}");
+    let logs = stack.ok(&["logs", "--no-color", "relay"])?;
+    assert_eq!(logs.matches("passage refusé").count(), 4, "{logs}");
+    assert!(!logs.contains("example.org") && !logs.contains(".invalid"), "aucun nom au journal : {logs}");
+    stack.ok(&["stop", "relay"])?;
+    assert_eq!(docker(&["inspect", "--format", "{{.State.ExitCode}}", &id])?, "0", "arrêt propre");
+    Ok(())
+}

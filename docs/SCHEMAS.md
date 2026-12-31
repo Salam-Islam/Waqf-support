@@ -79,6 +79,7 @@ Le dessin ne montre que les briques et leurs liens. C'est la même pile chez tou
 | `render` | aucun | aucun | dossier d'échange en mémoire (0700, 96 Mio) | 1,5 Gio, 1 processeur ; aucune capacité |
 | `clamd` (option) | aucun | aucun | signatures en lecture seule (volume), socket en mémoire (0750) | 2 Gio (environ 1 utilisé), 1 processeur ; utilisateur 1000 ; aucune capacité |
 | `freshclam` (option) | `signatures` (sortie filtrée) | aucun | signatures (volume) | 512 Mio ; utilisateur 1000 ; aucune capacité |
+| `relay` (option) | `relay` (sans sortie, avec `app` seul), `ai` (sortie filtrée) | aucun | aucun | 128 Mio, 0,5 processeur ; utilisateur 65532 ; aucune capacité |
 | `migrate` | `internal` | `migrator_password` | socket de la base | lancé par `deploy.sh`, puis arrêté |
 | `bootstrap` | `internal` | `superuser_password` | socket de la base | lancé une fois, à la première installation |
 
@@ -86,12 +87,14 @@ Points à retenir :
 
 - **Un seul point d'entrée** : `caddy` (TLS 1.3, en-têtes de sécurité). `app` n'a pas de port publié, `postgres` et `render` n'ont aucun réseau.
 - **Tous les conteneurs** sont en lecture seule, sans élévation de privilège possible (`no-new-privileges`), avec plafond de mémoire et de processus.
-- **Même image** pour `app`, `render`, `migrate` et `bootstrap` (distroless, utilisateur 65532), désignée par son digest signé, jamais par une étiquette.
+- **Même image** pour `app`, `render`, `relay`, `migrate` et `bootstrap` (distroless, utilisateur 65532), désignée par son digest signé, jamais par une étiquette.
 - **Base sans réseau** : `app` la joint par un socket Unix dans un dossier en mémoire, avec mot de passe (scram-sha-256).
 - **Trois réseaux** : `edge` (Caddy vers Internet), `internal` (Caddy vers `app`, sans sortie) et `mail` (sortie de `app`). Sur l'hôte,
   `waqf-egress` ne laisse sortir de `mail` que le courrier (TCP 465, 587, 993) et le DNS ; le reste est jeté, IPv6 compris.
 - **Option antivirus** (`compose.antivirus.yaml`, ajoutée par `deploy.sh` si la configuration règle `clamd_socket`) : `app` joint `clamd` par un
   socket Unix ; `freshclam` a son pont à lui, d'où ne sortent que HTTPS et DNS. Absente du dessin.
+- **Option relais d'IA** (`compose.relay.yaml`, ajoutée de même si la configuration règle `ai_relay = "http://relay:3128"`, P6-T11c2) : `app` le joint par
+  un réseau sans sortie ; lui seul a le pont `waqf-ai`, d'où ne sortent que HTTPS et DNS. Dans un cluster, c'est un pod à part. Absente du dessin.
 - **Sondes** : `/healthz` est public ; `/readyz` (base et rôle) et `/tasksz` (tâches de fond, §4) ne se lisent que depuis le
   réseau interne : Caddy les refuse de l'extérieur. Caddy écrase aussi l'en-tête `X-Waqf-Client-Ip`.
 - **Sauvegardes** : `pg_dump` chaque nuit et avant chaque migration, contrôle d'ancienneté (36 h) chaque jour, exercice de restauration
@@ -147,7 +150,7 @@ flowchart TD
 | `render` | Décoder puis réencoder en PNG une image ou la première page d'un PDF, avec sa vignette JPEG ; second binaire de l'image | fichiers du dossier d'échange |
 | `app` | Binaire : configuration, démarrage, tâches, arrêt propre ; commandes `migrate`, `import-all`, `bootstrap-admin`, `owner-add`, `owner-remove`, `agent-reset`, `mailbox-send-mode`, `contact-export`, `articles-import`, `responses-import`, `bot-first-version`, `audit-check`, `audit-file`, `images-retry`, `update-due`, `update-seen` | tout |
 | `ai` | Port du modèle d'IA (format compatible OpenAI, ADR 0018), masquage, budget, sommaire des fiches et choix par le modèle (ADR 0029, P6-T2b1), assemblage du contexte (sources entre marqueurs, P6-T2a), contrat de sortie et vérifications (P6-T5a), faux modèle, adaptateur HTTP | réseau (vers le modèle de `[ai]`, un service de la pile, par la tâche `brouillons_ia`) |
-| `relay` | Relais de sortie vers les services d'IA (ADR 0031, P6-T11c) : proxy `CONNECT` à liste fermée, sans secret ni déchiffrement ; troisième programme, pas encore dans l'image | réseau |
+| `relay` | Relais de sortie vers les services d'IA (ADR 0031, P6-T11c) : proxy `CONNECT` à liste fermée, sans secret ni déchiffrement ; troisième programme de l'image, option de la pile (§2) | réseau |
 | `testkit` | Horloge et aléa de test, règles du dépôt vérifiées par des tests | aucun |
 | `kb` | Fichier d'échange du bot (`bot_format`, JSON canonique) ; rendu d'un article en HTML sûr (`article_html`), ses sections pour l'IA (`article_sections`, P6-T2b2) | aucun |
 | `sim` | Simulation (P2-T1, de développement seulement, jamais dans `app`) : trait `Repo` (le seul du dépôt) et `MemoryRepo`, qui passe la même batterie de contrat que `PgRepo` (`sim/tests/contract.rs`) ; simulateur à graine `sim::world` (P2-T1b, `just sim SEED=…`) ; rejeu du vrai code de `store` et `jobs` sur PostgreSQL, comparé au modèle (P2-T1c1, `just sim-pg`), et croisé avec un second processus (P2-T1c2) | aucun |
