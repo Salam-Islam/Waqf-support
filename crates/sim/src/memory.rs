@@ -24,7 +24,7 @@ use domain::conversation::{Actor, ConversationStatus, Outcome, Priority, Trigger
 use domain::decide::{Conversation, Decided, Event, State, apply};
 use domain::report::Channel;
 use domain::role::Role;
-use domain::routing::{Arrival, Availability, Draw, Given, Roster, give};
+use domain::routing::{Arrival, Availability, Draw, Given, Roster, Why, give};
 use domain::{AgentId, ConversationId, Locale, MessageId, TagId, Timestamp, Version, limits};
 use store::conversation::{Aging, Change, Committed, Due, OutboxKind, RepoError};
 
@@ -312,13 +312,17 @@ impl Tables {
     }
 
     /// La répartition (P1-T13d, modèle de `store::routing`) : la demande neuve `id` va au hasard à un agent présent et
-    /// assignable ; la simulation n'a pas de règle.
+    /// assignable, ou à celui qui suivait la demande fermée dont elle est la suite (P1-T24) ; la simulation n'a pas de règle.
     fn route(&mut self, id: ConversationId, now: Timestamp) -> Result<(), RepoError> {
         let present = self.present.iter().copied().filter(|agent| self.assignable(*agent));
-        let arrival = Arrival { language: None, channel: Channel::Email, tags: vec![], product: None };
+        let follows = self.conversations.get(&id).and_then(|row| row.follows);
+        let before = follows.and_then(|(to, _)| self.conversations.get(&to)?.conversation.assignee());
+        let arrival = Arrival { language: None, channel: Channel::Email, tags: vec![], product: None, before };
         let roster = Roster { agents: present.map(|agent| (agent, Availability::Here)).collect(), ..Roster::default() };
-        let Some(Given { agent, .. }) = give(&[], &arrival, &roster, Draw::of(id)) else { return Ok(()) };
-        self.system_events(id, vec![Event::Assigned { agent, rule: None }], now)?;
+        let Some(Given { agent, why }) = give(&[], &arrival, &roster, Draw::of(id)) else { return Ok(()) };
+        let event =
+            if why == Why::FollowUp { Event::GivenBack { agent } } else { Event::Assigned { agent, rule: None } };
+        self.system_events(id, vec![event], now)?;
         let version = self.conversations.get(&id).ok_or(RepoError::NotFound)?.conversation.version();
         let notice = self.assigned_notice(&[], id, agent, version, now)?;
         self.outbox.push(notice);
@@ -345,7 +349,7 @@ impl Tables {
             {
                 return Err(RepoError::StaleVersion);
             }
-            if let Event::Assigned { agent, .. } = event {
+            if let Event::Assigned { agent, .. } | Event::GivenBack { agent } = event {
                 if !self.assignable(*agent) {
                     return Err(RepoError::AssigneeUnavailable);
                 }

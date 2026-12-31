@@ -117,6 +117,7 @@ impl Line {
                 };
                 (key, Value::Name(neutralize_bidi(&name)))
             }
+            Change::GivenBack(name) => ("change-routed-follow-up", Value::Name(neutralize_bidi(&name))),
             Change::Unassigned(name) => ("change-unassigned", Value::Name(neutralize_bidi(&name))),
             Change::Tagged(id) => ("change-tagged", tag(id)?),
             Change::Untagged(id) => ("change-untagged", tag(id)?),

@@ -148,7 +148,7 @@ async fn ac_p2_t42_settings_file_taken_by_admins_given_by_owners() -> R {
     }
     let owner = account(&pool, "owner", 4).await?;
     let all = file(
-        r##""tool_name":"Autre","accent":"#7a1f5c","languages":{"offered":["fr","ar","en"],"default":"en"},"time_zone":"Africa/Tunis","routing":"off",
+        r##""tool_name":"Autre","accent":"#7a1f5c","languages":{"offered":["fr","ar","en"],"default":"en"},"time_zone":"Africa/Tunis","routing":"off","follow_ups":"as_new",
            "signatures":{"fr":"a","ar":"b","en":"c"},"everyday":{"reply_cancel_secs":0},"bot_review_days":0,
            "lasting":{"raw_days":90},"sessions":{"signed_in_max_days":1},"organisation":{"name":"N","address":"A",
            "contact":"c@example.org","host":"H","mail_host":"M","backup_days":3,"outside_eu":true}"##,
@@ -157,7 +157,7 @@ async fn ac_p2_t42_settings_file_taken_by_admins_given_by_owners() -> R {
         let who = format!("{owner}; __Host-waqf-lang={lang}");
         let (_, _, html) = get(&app, PAGE, &who).await?;
         let (_, shown) = review(&app, &who, &all).await?;
-        assert_eq!(rows(&shown).len(), 19, "{shown}");
+        assert_eq!(rows(&shown).len(), 20, "{shown}");
         for key in [">file-", "> file-", ">org-", ">setting", ">hub-", ">sessions-", ">tool-name"] {
             assert!(!html.contains(key) && !shown.contains(key), "{key} non traduite, {lang} : {shown}");
         }
@@ -171,6 +171,12 @@ async fn ac_p2_t42_settings_file_taken_by_admins_given_by_owners() -> R {
         "{table:?}"
     );
     assert_eq!(said("Répartition des nouvelles demandes"), Some(["Allumée".into(), "Coupée".into()]), "{table:?}");
+    // P1-T24
+    let follow = [
+        "Elle revient à la personne qui suivait la demande, si elle est présente.",
+        "Elle est donnée comme une demande nouvelle.",
+    ];
+    assert_eq!(said("Suite d&#39;une demande fermée"), Some(follow.map(String::from)), "{table:?}");
     let (_, headers, text) = get(&app, DOWNLOAD, &owner).await?;
     assert_eq!(headers[header::CONTENT_DISPOSITION], "attachment; filename=\"waqf-settings.json\"");
     assert_eq!(

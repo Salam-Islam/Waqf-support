@@ -104,6 +104,7 @@ async fn ac_p2_t30_events_are_typed_ordered_and_named() -> R {
     status(&pool, &seed, 12, ConversationStatus::Open).await?;
     status(&pool, &seed, 13, ConversationStatus::Closed { at: t }).await?;
     status(&pool, &seed, 14, ConversationStatus::Open).await?;
+    event(&pool, &seed, 15, Event::GivenBack { agent }, "system").await?;
 
     let events = page(&pool, &seed, None).await?.events;
     let name = || "Aïcha".to_owned();
@@ -125,6 +126,7 @@ async fn ac_p2_t30_events_are_typed_ordered_and_named() -> R {
             Change::Reopened,
             Change::Closed,
             Change::Reopened,
+            Change::GivenBack(name()),
         ]
     );
     let actors: Vec<Actor> = events.iter().map(|e| e.actor.clone()).collect();

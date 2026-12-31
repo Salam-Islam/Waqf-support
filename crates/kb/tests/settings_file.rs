@@ -6,7 +6,7 @@ use domain::languages::Languages;
 use domain::limits;
 use domain::organisation::{Organisation, Typed};
 use domain::pause::Pauses;
-use domain::routing::Routing;
+use domain::routing::{FollowUps, Routing};
 use domain::service_settings::{Everyday, Lasting, Reminders, SessionRule};
 use domain::settings_copy::SettingsCopy;
 use domain::signature::Signatures;
@@ -30,6 +30,7 @@ fn plain() -> R<SettingsCopy> {
         organisation: None,
         signatures: Signatures::default(),
         routing: Routing::On,
+        follow_ups: FollowUps::SamePerson,
         everyday: Everyday::from_values(EVERYDAY)?,
         reminders: Reminders::default(),
         pauses: Pauses::default(),
@@ -58,6 +59,7 @@ fn full() -> R<SettingsCopy> {
         organisation: Organisation::parse(&typed).map_err(|(_, error)| error)?,
         signatures: Signatures::parse(["L'équipe", "الفريق", ""]).map_err(|(_, error)| error)?,
         routing: Routing::Off,
+        follow_ups: FollowUps::AsNew,
         everyday: Everyday::from_values([200, 5, 1, 2, 3, 4, 5, 6, 7, 8])?,
         reminders: Reminders::from_values([2, 0, 40, 20, 48])?,
         pauses: Pauses::from_values([12, 0, 2, 3, 0])?,
@@ -121,6 +123,7 @@ fn ac_p2_t42_settings_file_refused_value_named() -> R {
         (json!({"languages": {"offered": ["fr"], "default": "ar"}}), "languages"),
         (json!({"time_zone": "a b"}), "time_zone"),
         (json!({"routing": "maybe"}), "routing"),
+        (json!({"follow_ups": "maybe"}), "follow_ups"),
         (json!({"signatures": {"ar": "x".repeat(301)}}), "signature_ar"),
         (json!({"signatures": {"es": "x"}}), "signatures"),
         (json!({"everyday": {"reply_cancel_secs": 31}}), "reply_cancel_secs"),

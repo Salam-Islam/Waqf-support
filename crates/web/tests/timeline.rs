@@ -299,7 +299,15 @@ async fn ac_p1_t13e_thread_says_which_rule_or_chance_gave_the_request() -> R {
         .bind([chance, ruled])
         .execute(&page.pool)
         .await?;
+    // P1-T24 : la suite d'une demande fermée, rendue à la même personne.
+    let back = page.event(90, "Assigned", &given(r#","follow_up":true"#)).await?;
+    sqlx::query("UPDATE conversation_events SET actor_kind = 'system', actor_id = NULL WHERE id = $1::uuid")
+        .bind(back)
+        .execute(&page.pool)
+        .await?;
     let fr = page.thread(&page.cookie, "fr").await?;
+    let back = "Suite d'une demande fermée, rendue à <bdi>Aïcha</bdi></p>";
+    assert!(fr.replace("&#39;", "'").contains(back), "{fr}");
     assert!(fr.contains("<bdi>Automatique</bdi> · Assignée au hasard à <bdi>Aïcha</bdi></p>"), "{fr}");
     let by_rule = "Assignée par une règle à <bdi>Aïcha</bdi> · <bdi>&#60;i&#62;Arabe&#60;/i&#62;</bdi></p>";
     assert!(fr.contains(by_rule), "{fr}");
