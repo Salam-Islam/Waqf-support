@@ -488,7 +488,7 @@ CREATE TABLE conversations (
   product          text,                          -- code d'un produit de `catalogue_items` (P3-T3c2 : choisi dans le formulaire ; P2-T29b : par l'agent)
   topic            text,                          -- code d'un thème de `catalogue_items` (P2-T29b : choisi par l'agent)
   attributes       jsonb NOT NULL DEFAULT '{}',    -- plateforme, versions… (schéma validé dans domain)
-  bot_path         text[] NOT NULL DEFAULT '{}',   -- jamais écrit, remplacé par les deux suivantes ; à retirer une version plus tard
+  bot_path         text[] NOT NULL DEFAULT '{}',   -- P1-T22w : sorties prises dans le bot (`Tap::code`), si elles mènent à `bot_from` ; vide : aucune, ou chemin inconnu (demandes d'avant)
   bot_version      bigint REFERENCES bot_versions(number), -- 0141 : version du bot suivie avant d'écrire, déclarée par le visiteur
   bot_from         text,                          -- 0141 : dernier bloc, « parcours.bloc.appel.sorte » ; les deux ou aucune, jamais modifiées ; lue aussi par `bot_stats::handed` (P6-T8)
   bot_answers_lost boolean NOT NULL DEFAULT false, -- 0142 : une réponse au bot au moins n'a pas pu être lue ; écrite à la création seulement

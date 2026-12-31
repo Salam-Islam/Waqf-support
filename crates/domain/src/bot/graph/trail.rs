@@ -1,6 +1,6 @@
 //! D'où vient, dans le bot, la demande d'un visiteur (P5-T4c2, F-BOT-4, BOT §9) : la version suivie et le dernier bloc, tels
 //! que le lien vers le formulaire les porte. **Déclaré par le visiteur** : rien ici ne prouve qu'il a suivi le parcours ;
-//! [`way`] dit seulement si un visiteur a pu en venir. [`replay`] suit au contraire chaque sortie prise : deux chemins qui
+//! [`way`] dit seulement si un visiteur a pu en venir, et par où au plus court. [`replay`] suit au contraire chaque sortie prise : deux chemins qui
 //! se rejoignent y restent distincts (ADR 0027 §5). Aucun texte, aucun identifiant de personne.
 
 use std::collections::BTreeMap;
@@ -136,6 +136,8 @@ pub struct Path {
     pub blocks: Vec<BlockId>,
     /// Questions auxquelles il a répondu : « Continuer », pas « Passer ».
     pub received: Vec<BlockId>,
+    /// Boutons du bot choisis : leur bloc et leur rang.
+    pub chosen: Vec<(BlockId, usize)>,
 }
 
 impl Path {
@@ -154,15 +156,17 @@ impl Path {
 /// soit la longueur reçue.
 pub fn replay(graph: &Graph, root: FlowId, taps: &[Tap]) -> Option<Path> {
     let first = start(graph, root)?;
-    let mut path = Path { screen: first.screen, blocks: Vec::new(), received: Vec::new() };
+    let mut path = Path { screen: first.screen, blocks: Vec::new(), received: Vec::new(), chosen: Vec::new() };
     path.reach(first);
     for tap in taps {
         if *tap == Tap::Restart {
             return None;
         }
         let next = step(graph, root, path.screen, *tap)?;
-        if let (Screen::Block(at), Tap::Received) = (path.screen, tap) {
-            path.received.push(at.block);
+        match (path.screen, tap) {
+            (Screen::Block(at), Tap::Received) => path.received.push(at.block),
+            (Screen::Block(at), Tap::Choice(rank)) => path.chosen.push((at.block, *rank)),
+            _ => {}
         }
         path.reach(next);
     }
@@ -219,7 +223,8 @@ fn shortest(graph: &Graph, root: FlowId, origin: Origin) -> Option<Vec<(Screen, 
     Some(steps)
 }
 
-/// Les boutons du bot sur ce chemin. `None` : aucun visiteur n'a pu en venir.
+/// Les boutons du bot sur le plus court chemin : pour dire comment on y vient, jamais ce qu'un visiteur a fait (voir
+/// [`chosen`]). `None` : aucun visiteur n'a pu en venir.
 pub fn way(graph: &Graph, origin: Origin) -> Option<Vec<&Texts<Label>>> {
     let mut labels = Vec::new();
     for (screen, tap) in shortest(graph, root(graph, origin.at())?, origin)? {
@@ -244,21 +249,23 @@ pub fn tagged(graph: &Graph, origin: Origin) -> bool {
         .any(|id| graph.block(id).is_some_and(tag))
 }
 
-/// Le dernier bloc lu sur ce chemin : montré juste avant le formulaire, sinon l'écran d'où il part. Le bloc Équipe et un
-/// classement ne disent rien. `None` : le visiteur n'a rien lu, ou n'a pas pu en venir.
-pub fn last_read(graph: &Graph, origin: Origin) -> Option<BlockId> {
-    let root = root(graph, origin.at())?;
-    let last = shortest(graph, root, origin)?.last().copied();
-    let arrival = match last {
-        Some((screen, tap)) => step(graph, root, screen, tap)?,
-        None => start(graph, root)?,
+/// Les boutons du bot que le visiteur a choisis, dans l'ordre, selon les sorties prises `taps`. `None` : elles ne mènent pas au
+/// formulaire par `origin`, le chemin n'est pas connu.
+pub fn chosen<'a>(graph: &'a Graph, origin: Origin, taps: &[Tap]) -> Option<Vec<&'a Texts<Label>>> {
+    let path = followed(graph, origin, taps)?;
+    path.chosen.into_iter().map(|(block, rank)| label(graph, block, rank)).collect()
+}
+
+/// Le dernier bloc que le visiteur a lu avant le formulaire. Le bloc Équipe et un classement ne disent rien. Chemin inconnu :
+/// l'écran d'où il est venu écrire, s'il en a un. `None` : il n'a rien lu, ou cela ne se sait pas.
+pub fn last_read(graph: &Graph, origin: Origin, taps: &[Tap]) -> Option<BlockId> {
+    let told = |id: &BlockId| {
+        graph.block(*id).is_some_and(|block| !matches!(block.kind, BlockKind::Mark { .. } | BlockKind::Team))
     };
-    let told = |id: &BlockId| graph.block(*id).is_some_and(|block| !matches!(block.kind, BlockKind::Mark { .. }));
-    let screen = last.and_then(|(screen, _)| match screen {
-        Screen::Block(at) | Screen::Solved(at) => Some(at.block),
-        Screen::Team(_) => None,
-    });
-    arrival.passed.into_iter().rev().find(told).or(screen)
+    match followed(graph, origin, taps) {
+        Some(path) => path.blocks.into_iter().rev().find(told),
+        None => Some(origin.at().block).filter(told),
+    }
 }
 
 fn label(graph: &Graph, block: BlockId, rank: usize) -> Option<&Texts<Label>> {

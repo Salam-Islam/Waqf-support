@@ -109,6 +109,9 @@ fn ac_p5_t15_answers_of_the_followed_path_kept() {
     let team = Origin::Block(form(1, 6, None));
     let sent = joined(Some("0.r.r"), &[(4, "2026-12-01"), (3, " Amina <b> ")]);
     assert_eq!(shown(&sent.check(&graph(), team)), (vec![(3, "Amina <b>"), (4, "2026-12-01")], false));
+    // P1-T22w : le chemin vérifié est rendu avec elles.
+    let taps = vec![Tap::Choice(0), Tap::Received, Tap::Received];
+    assert_eq!(sent.check(&graph(), team).taps, Some(taps));
     // Question passée, ou réponse retirée avant l'envoi : rien ne manque.
     for (path, answers) in [("0.p.r", &[(4, "2026-12-01")][..]), ("0.r.r", &[(4, "2026-12-01")]), ("0.p.p", &[])] {
         let told = joined(Some(path), answers).check(&graph(), team);
@@ -150,6 +153,7 @@ fn ac_p5_t15_forged_answers_dropped() {
     ] {
         let told = joined(path, answers).check(&graph(), team);
         assert_eq!(shown(&told), (kept.to_vec(), true), "{path:?} {answers:?}");
+        assert_eq!(told.taps.is_some(), !kept.is_empty(), "{path:?} : chemin gardé seulement s'il est vérifié");
     }
     let sub = Origin::WriteTeam(form(9, 91, Some(99)));
     assert_eq!(shown(&joined(Some("2.w"), &[(91, "a@example.net")]).check(&graph(), sub)), (vec![], true));

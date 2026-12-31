@@ -9,13 +9,15 @@ use store::inbox::ConversationHead;
 use store::tags::CatalogueTag;
 use store::timeline::{Actor, Change, TimelineEvent};
 
-use crate::conversation_page::{Given, bot_way, given, known_language, name_in, priority_key, tag_label};
+use crate::conversation_page::{Given, bot_end, bot_way, given, known_language, name_in, priority_key, tag_label};
 use crate::i18n::Tr;
 
 /// Le trajet d'une demande passée par le bot (P1-T22g, AC-INBOX-18) : ce que le visiteur y a fait, puis l'arrivée chez l'équipe.
 pub(crate) struct RequestPath {
-    /// Les boutons choisis, puis le bouton fixe par lequel il est venu écrire (P5-T4c2) ; `None` : chemin inconnu.
-    pub way: Option<Vec<(String, String)>>,
+    /// Les boutons choisis, puis le bouton fixe par lequel il est venu écrire (P5-T4c2) ; chemin inconnu : ce dernier seul.
+    pub way: Vec<(String, String)>,
+    /// Passé par le bot sans que le chemin soit connu (P1-T22w) : l'écran le dit, il n'en devine pas.
+    pub unknown: bool,
     /// Le bloc du bot d'où il est venu écrire, et sa version : à signaler, pour qui suit le bot (P5-T5d).
     pub block: Option<(u32, i64)>,
     /// Réponses données au bot (P5-T15d).
@@ -42,10 +44,14 @@ impl RequestPath {
         if bot.is_none() && told.is_empty() && !head.bot_answers_lost {
             return None;
         }
-        let version = head.bot.as_ref().map(|(version, _)| *version).filter(|_| follows);
+        let version = head.bot.as_ref().map(|(version, ..)| *version).filter(|_| follows);
         let read = bot.and_then(|journey| journey.last_read);
         Some(Self {
-            way: bot.map(|journey| bot_way(tr, &journey.labels, journey.origin)),
+            way: bot.map_or_default(|journey| match &journey.labels {
+                Some(labels) => bot_way(tr, labels, journey.origin),
+                None => bot_end(tr, journey.origin).into_iter().collect(),
+            }),
+            unknown: bot.is_some_and(|journey| journey.labels.is_none()),
             block: read.zip(version).map(|(block, version)| (block.get(), version)),
             given: told.iter().map(|answer| given(tr, answer)).collect(),
             unverified: told.iter().any(|answer| !answer.verified),

@@ -274,10 +274,10 @@ async fn open(
     let opening = opening(conversation)?;
     sqlx::query(
         "INSERT INTO conversations (id, contact_id, channel, status, status_since, version, mailbox_id, product,
-                                    bot_version, bot_from, bot_answers_lost)
+                                    bot_version, bot_from, bot_answers_lost, bot_path)
          VALUES ($1::uuid, $2::uuid, 'widget', 'open', 'epoch'::timestamptz + $3::bigint * interval '1 microsecond', $4,
                  $5::uuid, coalesce((SELECT slug FROM catalogue_items WHERE kind = 'product' AND slug = $6),
-                                   (SELECT slug FROM catalogue_items WHERE kind = 'product' AND slug = $10 AND NOT retired)), $7, $8, $9)",
+                                   (SELECT slug FROM catalogue_items WHERE kind = 'product' AND slug = $10 AND NOT retired)), $7, $8, $9, $11)",
     )
     .bind(&id)
     .bind(&contact)
@@ -289,6 +289,7 @@ async fn open(
     .bind(asks.from.as_deref())
     .bind(judged.told.lost)
     .bind(judged.told.filed.product.as_ref().map(CatalogueCode::as_str))
+    .bind(judged.path())
     .execute(&mut *tx)
     .await?;
     bot_trail::insert(tx, &id, judged).await?;

@@ -570,16 +570,20 @@ pub(crate) fn bot_way(tr: &i18n::Tr<'_>, labels: &[Texts<Label>], origin: Origin
         let (locale, text) = own.or(label.entries().first())?;
         Some((locale.as_str().to_owned(), neutralize_bidi(text.as_str())))
     };
-    let fixed = match origin {
-        Origin::DontKnow(_) => Some("bot-unknown"),
-        Origin::Solved(_) => Some("bot-solved"),
-        Origin::WriteTeam(_) => Some("home-write"),
-        // Un parcours qui mène droit à l'équipe.
-        Origin::Block(_) | Origin::Gap(_) if labels.is_empty() => Some("details-bot-start"),
-        Origin::Block(_) | Origin::Gap(_) => None,
+    // Un parcours qui mène droit à l'équipe.
+    let start = || labels.is_empty().then(|| (tr.lang().to_owned(), tr.msg("details-bot-start").to_string()));
+    labels.iter().filter_map(shown).chain(bot_end(tr, origin).or_else(start)).collect()
+}
+
+/// Le bouton fixe par lequel le visiteur est venu écrire, et sa langue ; `None` : un bouton du bot l'y a mené.
+pub(crate) fn bot_end(tr: &i18n::Tr<'_>, origin: Origin) -> Option<(String, String)> {
+    let key = match origin {
+        Origin::DontKnow(_) => "bot-unknown",
+        Origin::Solved(_) => "bot-solved",
+        Origin::WriteTeam(_) => "home-write",
+        Origin::Block(_) | Origin::Gap(_) => return None,
     };
-    let fixed = fixed.map(|key| (tr.lang().to_owned(), tr.msg(key).to_string()));
-    labels.iter().filter_map(shown).chain(fixed).collect()
+    Some((tr.lang().to_owned(), tr.msg(key).to_string()))
 }
 
 /// Celui des trois noms (français, arabe, anglais) qui est dans la langue de la page.
@@ -815,7 +819,7 @@ pub(crate) async fn page(
             };
             // Une version illisible n'empêche pas d'ouvrir la demande.
             let bot = match page.as_ref().and_then(|page| page.head.bot.as_ref()) {
-                Some((version, from)) => store::bot_trail::read(&mut conn, *version, from).await?,
+                Some((version, from, path)) => store::bot_trail::read(&mut conn, *version, from, path).await?,
                 None => None,
             };
             // Seule une demande du formulaire en a.

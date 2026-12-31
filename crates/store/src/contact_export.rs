@@ -354,7 +354,7 @@ async fn read(
     let contacts = rows.iter().map(|row| parse(row)).collect::<Result<_, _>>()?;
     let rows: Vec<(String, i64, String)> = sqlx::query_as(
         "SELECT v.id::text, v.number, jsonb_build_object('subject', v.subject, 'channel', v.channel, 'status', v.status,
-                  'language', v.language, 'product', v.product, 'topic', v.topic, 'attributes', v.attributes, 'bot_version', v.bot_version, 'bot_from', v.bot_from,
+                  'language', v.language, 'product', v.product, 'topic', v.topic, 'attributes', v.attributes, 'bot_version', v.bot_version, 'bot_from', v.bot_from, 'bot_path', v.bot_path,
                   'created_at', to_char(v.created_at AT TIME ZONE 'UTC', $2),
                   'tags', (SELECT coalesce(jsonb_agg(t.slug ORDER BY t.slug), '[]')
                            FROM conversation_tags ct JOIN tags t ON t.id = ct.tag_id WHERE ct.conversation_id = v.id))::text
