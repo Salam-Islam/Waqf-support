@@ -39,23 +39,25 @@ async function open(context: BrowserContext, page: Page, lang: string, address: 
 
 const width = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth);
 
-for (const lang of ["fr", "ar"]) {
-  test(`ac_p1_t22_phone_long_names_stay_on_screen_e2e (${lang})`, async ({ context, page }) => {
+test("ac_p1_t22_phone_long_names_stay_on_screen_e2e", async ({ context, page }) => {
+  for (const lang of ["fr", "ar"]) {
     for (const address of ["/search?q=telephone", "/admin/routing/rules/new", "/admin/tags", "/admin/catalogue"]) {
       await open(context, page, lang, address);
       await expect(page.locator("#main h1")).toBeVisible();
-      expect(await width(page), address).toBeLessThanOrEqual(390);
+      expect(await width(page), `${lang} ${address}`).toBeLessThanOrEqual(390);
     }
-  });
-}
+  }
+});
 
 test("ac_p1_t22_phone_tag_actions_visible_and_catalogue_accessible_e2e", async ({ context, page }) => {
   await open(context, page, "ar", "/admin/tags");
   const edit = page.locator("table.tags a.btn-2").first();
   const box = await edit.boundingBox();
   expect(box && box.x >= 0 && box.x + box.width <= 390).toBe(true);
-  await page.goto("/admin/catalogue");
-  expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id)).toEqual([]);
+  for (const address of ["/admin/tags", "/admin/catalogue"]) {
+    await page.goto(address);
+    expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id), address).toEqual([]);
+  }
 });
 
 test("ac_p1_t22_phone_small_links_are_24px_e2e", async ({ context, page }) => {
@@ -77,5 +79,7 @@ test("ac_p1_t22_phone_latin_pieces_keep_their_order_e2e", async ({ context, page
   await open(context, page, "ar", `/c/WS-${number}`);
   await expect(page.locator(".bubble bdi[dir=ltr]")).toHaveText("+33 6 12 34 56 78");
   await page.goto("/admin/mailboxes/edit");
-  await expect(page.locator("#main")).toContainText("\u2066mailbox-\u2069");
+  // Aucun signe collé à un mot latin, et aucun caractère invisible dans un exemple à recopier.
+  await expect(page.locator("#aide-secret")).toContainText("mailbox-support");
+  await expect(page.locator("#aide-secret")).not.toContainText(/mailbox-»|[\u2066-\u2069]/);
 });

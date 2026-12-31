@@ -667,3 +667,9 @@ fn ac_p6_t11_service_and_relay_limits() {
 fn ac_p5_t3_exports_at_once_limit() {
     assert_eq!(limits::BOT_EXPORTS_AT_ONCE, 2);
 }
+
+#[test]
+fn ac_p1_t22_phone_limits() {
+    assert_eq!((limits::PHONE_MIN_DIGITS, limits::PHONE_MAX_DIGITS), (8, 18));
+    assert_eq!((limits::PHONE_MAX_GAP, limits::PHONE_FULL_DIGITS), (2, 10));
+}
