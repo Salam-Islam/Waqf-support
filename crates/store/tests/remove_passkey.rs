@@ -113,3 +113,23 @@ async fn ac_p0_t8b_remove_other_passkeys_keeps_new() -> R<()> {
     assert_eq!(count(&pool, "SELECT count(*) FROM agent_passkeys").await?, 2);
     Ok(())
 }
+
+/// Deux retraits en même temps des deux dernières passkeys : le second attend le premier, puis garde la dernière.
+#[tokio::test]
+async fn ac_p0_t8b_concurrent_passkey_removals_keep_one() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let id = agent(&pool, "a@example.org", &[1, 2]).await?;
+    let mut first = app_rw(&pool).await?;
+    let mut tx = first.begin().await?;
+    assert_eq!(passkeys::remove(&mut tx, id, &[1; 16], Timestamp::from_unix_micros(NOW)?).await?, Removal::Removed);
+    let commit = async {
+        testkit::db::wait_for_locks(&pool, 1).await?;
+        tx.commit().await?;
+        R::Ok(())
+    };
+    let (second, committed) = tokio::join!(remove(&pool, id, 2), commit);
+    committed?;
+    assert_eq!(second?, Removal::Last);
+    assert_eq!(count(&pool, "SELECT count(*) FROM agent_passkeys").await?, 1);
+    Ok(())
+}
