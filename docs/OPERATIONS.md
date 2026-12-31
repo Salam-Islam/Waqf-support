@@ -409,7 +409,7 @@ Réponses à plus de trois liens (P5-T9a, migration 0150) : une image d'avant ce
 Couleur de l'organisation (P2-T35b, migration 0194) : une image d'avant ce lot la garde en base sans la lire et montre la couleur d'origine. Elle refuse un fichier de réglages qui la porte.
 Son logo (migration 0199) demande le service `render` (sans lui, un envoi attend) ; une image d'avant ce lot le garde en base sans le montrer.
 
-Nom de l'outil (P2-T35a, migration 0154) : une image d'avant ce lot garde le nom en base sans le lire. Les réponses en file partent alors sous « Waqf Support », et une réponse envoyée sous un nom choisi mais pas encore copiée n'est pas rangée dans « Envoyés » (son contenu ne se recompose plus à l'identique) ; l'envoi, lui, a bien eu lieu.
+Nom de l'outil (P2-T35a, migration 0154) : une image d'avant ce lot garde le nom en base sans le lire. Les réponses en file partent alors sous « Waqf Support », et une réponse envoyée sous un nom choisi mais pas encore copiée n'est pas rangée dans « Envoyés » (son contenu ne se recompose plus à l'identique) ; l'envoi, lui, a bien eu lieu. De même, sans nom choisi, pour une réponse en arabe envoyée juste avant la mise à jour qui apporte P1-T22t.
 
 Langue de l'email (P1-T22n, migration 0167) : une image d'avant ce lot ne lit pas la langue figée. Une réponse en file pour une demande sans langue connue part alors en français, et une réponse déjà partie dans une autre langue mais pas encore copiée n'est pas rangée dans « Envoyés » ; l'envoi, lui, a bien eu lieu.
 

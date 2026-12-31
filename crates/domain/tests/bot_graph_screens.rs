@@ -210,8 +210,12 @@ fn ac_p5_t9_answer_named_after_its_button() {
         ];
         Graph::new(vec![flow(1, FlowKind::Default, main)]).unwrap()
     };
-    assert_eq!(names(&two("Un", "Un")), [button("Un")]);
-    assert_eq!(names(&two("Un", "Deux")), [None]);
+    assert_eq!(names(&two("Heures", "Heures")), [button("Heures")]);
+    assert_eq!(names(&two("Heures", "Dates")), [None]);
+    // Un mot qui ne dit rien sans sa question n'est pas un titre (P1-T22t) : quatre signes en font un, trois non.
+    for (short, name) in [("Non", None), ("Oui", None), ("Dons", button("Dons"))] {
+        assert_eq!(names(&two(short, short)), [name], "{short}");
+    }
     // Un bouton et une question mènent à la même réponse : la question n'a pas de libellé.
     let ask = BlockKind::Question {
         name: AnswerName::parse("Ville").unwrap(),
@@ -223,7 +227,10 @@ fn ac_p5_t9_answer_named_after_its_button() {
     };
     let main = vec![
         block(1, BlockKind::Start { next: Some(b(2)) }),
-        block(2, BlockKind::Buttons { text: say("Quoi ?"), buttons: vec![tap("Un", Some(3)), tap("Deux", Some(4))] }),
+        block(
+            2,
+            BlockKind::Buttons { text: say("Quoi ?"), buttons: vec![tap("Heures", Some(3)), tap("Dates", Some(4))] },
+        ),
         block(3, answer()),
         block(4, ask),
     ];

@@ -116,7 +116,7 @@ pub fn compose(ack: &OutgoingAck<'_>, signer: &dyn ReplySigner) -> Result<Compos
     let date = UNIX_EPOCH.checked_add(Duration::from_micros(micros)).ok_or(ComposeError::Time)?;
     let mut builder = Message::builder()
         .date(date)
-        .from(Mailbox::new(Some(ack.tool.as_str().to_owned()), address(ack.mailbox)?))
+        .from(Mailbox::new(Some(ack.tool.in_language(ack.locale).to_owned()), address(ack.mailbox)?))
         .to(Mailbox::new(None, address(ack.to)?))
         .subject(subject.replace("{n}", &number))
         .message_id(Some(format!("<{id}@{}>", ack.reply_domain)))
@@ -138,7 +138,7 @@ pub fn compose(ack: &OutgoingAck<'_>, signer: &dyn ReplySigner) -> Result<Compos
         .replace("{d}", data_notice(ack.locale))
         .replace("{n}", &number)
         .replace("{l}", ack.tracking_link.unwrap_or_default());
-    let body = format!("{body}\r\n{}\r\n", ack.tool.as_str());
+    let body = format!("{body}\r\n{}\r\n", ack.tool.in_language(ack.locale));
     let message = builder.singlepart(SinglePart::plain(body)).map_err(|_| ComposeError::Build)?;
     Ok(ComposedEmail { raw: message.formatted() })
 }

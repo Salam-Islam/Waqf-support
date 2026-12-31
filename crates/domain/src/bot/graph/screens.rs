@@ -260,7 +260,8 @@ pub fn screens<'a>(
     }
     for (rank, view) in views.iter_mut().enumerate() {
         if let Body::Answer(title, _) = &mut view.body {
-            *title = names.remove(&rank).flatten();
+            let says = |name: &String| name.chars().count() >= limits::BOT_ANSWER_TITLE_MIN_CHARS;
+            *title = names.remove(&rank).flatten().filter(says);
             weight += title.as_deref().map_or(0, written);
         }
     }
