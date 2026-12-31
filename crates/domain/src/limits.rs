@@ -1366,6 +1366,8 @@ pub const NOTICE_SWEEP_MAX: u32 = 100;
 // Barre de parole (P1-T21d2) : une phrase d'ordre, pas un texte. Au-delà, rien n'est compris.
 pub const PAROLE_MAX_CHARS: usize = 200;
 pub const PAROLE_MAX_WORDS: usize = 24;
+/// Mots au plus du nom d'un collègue dans un ordre : au-delà, c'est une phrase, pas un nom.
+pub const PAROLE_NAME_MAX_WORDS: usize = 3;
 /// Formulaire de la barre : la phrase la plus longue, encodée (4 octets par caractère, `%XX`), et une marge.
 pub const PAROLE_FORM_MAX_BYTES: usize = PAROLE_MAX_CHARS * 4 * 3 + KIB;
 

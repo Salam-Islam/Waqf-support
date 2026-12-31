@@ -366,8 +366,8 @@ type ToolLink = (&'static str, &'static str, &'static str);
 type FilterOption = (&'static str, &'static str, bool);
 
 /// Touches des pages sans liste, pour l'aide : (touche, clé de traduction).
-pub(crate) const PAGE_SHORTCUTS: [(&str, &str); 3] =
-    [("/", "go-search"), ("Ctrl K", "shortcut-palette"), ("?", "shortcut-help")];
+pub(crate) const PAGE_SHORTCUTS: [(&str, &str); 4] =
+    [("/", "go-search"), ("Ctrl K", "shortcut-palette"), ("Ctrl J", "parole-label"), ("?", "shortcut-help")];
 
 /// Navigation commune (`rail.html`) et palette, sur les demandes comme sur les autres pages (P1-T22e).
 pub(crate) struct Nav {
@@ -456,6 +456,19 @@ impl Nav {
     /// En absence : la bande le rappelle, dès qu'elle est dépliée.
     pub(crate) fn away(&self) -> bool {
         self.availability == Some(Availability::Away)
+    }
+
+    /// Exemples d'ordres sous « Demander » (P1-T25a), en clés de traduction : seulement ce que cet écran et ce rôle permettent.
+    pub(crate) fn examples(&self) -> Vec<&'static str> {
+        let offers = |id: &str| self.actions.iter().any(|action| action.id == id);
+        let examples = [
+            (offers("resolve"), "parole-example-resolve"),
+            (offers("assign"), "parole-example-pass"),
+            (true, "parole-example-search"),
+            (true, "parole-example-request"),
+            (self.settings, "parole-example-setting"),
+        ];
+        examples.into_iter().filter(|(on, _)| *on).map(|(_, key)| key).collect()
     }
 
     /// Marque de l'entrée « Réglages » : sa page, ou une page qu'elle contient. L'équipe a sa propre entrée.
@@ -754,7 +767,7 @@ pub(crate) async fn load_screen(
 }
 
 /// Autres pages de la navigation, selon les droits : réponses types, bot, centre d'aide, équipe, chiffres.
-fn tool_links(principal: &Principal) -> Vec<ToolLink> {
+pub(crate) fn tool_links(principal: &Principal) -> Vec<ToolLink> {
     let tools = [
         (domain::authz::can_reply(principal).is_ok(), ("/responses", "rail-responses", "book")),
         (domain::authz::can_see_bot(principal).is_ok(), ("/bot", "rail-bot", "bot")),
