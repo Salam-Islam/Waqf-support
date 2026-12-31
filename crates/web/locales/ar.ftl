@@ -1348,7 +1348,7 @@ settings-months = { $v ->
 }
 settings-confirm-title = تأكيد الإغلاق والحذف
 settings-confirm-intro = لم يُحفظ شيء بعد. ما سيُغلق أو يُحذف لن يعود.
-settings-only-changed = تظهر المدد التي تتغير فقط، أما البقية فتبقى كما هي.
+settings-only-changed = تظهر المدد التي تتغير فقط.
 settings-column = الإعداد
 settings-before = اليوم
 settings-after = بعد ذلك

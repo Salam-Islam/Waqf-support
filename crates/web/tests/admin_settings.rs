@@ -369,6 +369,20 @@ async fn ac_p2_t8a_confirmation_shows_only_what_changes() -> R<()> {
     // Rien ne change, mais rien n'a jamais été enregistré : tout est montré.
     let html = ask(&format!("auto_close_hours=&raw_days=&sent_file_days={KEPT}")).await?;
     assert!(rows(&html) == 10 && told(&html) == [true; 5] && !html.contains(only), "{html}");
+    // L'avertissement en rouge suit la même règle : l'anonymisation, déjà choisie, ne se rappelle que si elle change.
+    let never = "Une demande rendue anonyme ne revient pas";
+    let months = |n: u32| format!("&anonymise_on=on&anonymise_months={n}");
+    let html = ask(&format!("auto_close_hours=&raw_days=&sent_file_days={KEPT}{}", months(24))).await?;
+    assert!(rows(&html) == 1 && html.contains(never), "{html}");
+    sqlx::query(
+        "UPDATE service_settings SET anonymise_months = 24, auto_close_hours = 0, raw_days = 0, sent_file_days = 0, lasting_version = 1",
+    )
+    .execute(&pool)
+    .await?;
+    for (raw, chosen, warned) in [("90", 24, false), ("90", 36, true), ("", 36, true)] {
+        let html = ask(&format!("auto_close_hours=&raw_days={raw}&sent_file_days={KEPT}{}", months(chosen))).await?;
+        assert_eq!(html.contains(never), warned, "{raw} {chosen} : {html}");
+    }
     Ok(())
 }
 

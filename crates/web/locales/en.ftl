@@ -1312,7 +1312,7 @@ settings-months = { $v ->
 }
 settings-confirm-title = Confirm closing and deletion
 settings-confirm-intro = Nothing is saved yet. What gets closed or deleted will not come back.
-settings-only-changed = Only the durations that change are shown; the others stay as they are.
+settings-only-changed = Only the durations that change are shown.
 settings-column = Setting
 settings-before = Today
 settings-after = After

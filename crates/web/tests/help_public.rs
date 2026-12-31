@@ -2,6 +2,7 @@
 
 use std::error::Error;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
@@ -322,7 +323,8 @@ async fn ac_p4_t2_language_without_interface() -> R {
 async fn ac_p1_t22_missing_help_page_leads_to_the_help_center() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
-    let app = app(&pool, HelpCenter::Public)?;
+    let (app, clock) = app_at(&pool, HelpCenter::Public)?;
+    let kept = limits::HELP_LISTS_KEPT;
     let home = r#"<a href="/fr">Aller au centre d&#39;aide</a>"#;
     for uri in ["/fr/ecran/inconnu", "/fr/ecran/VEILLE", "/fr/inconnue"] {
         let html = get(&app, uri, &[]).await?;
@@ -341,11 +343,16 @@ async fn ac_p1_t22_missing_help_page_leads_to_the_help_center() -> R {
     }
     // Une langue hors de la liste de l'outil, mais avec un article en ligne, garde la page du centre d'aide.
     publish(&pool, ARABIC, ("fa", "saat"), ("ساعت", "متن"), 1, Some(1)).await?;
+    // Les langues sont gardées un moment : une page introuvable ne lit pas la base à chaque fois.
+    clock.advance(kept - Duration::from_millis(1))?;
+    assert_eq!(get(&app, "/fa/ecran/x", &[]).await?.body.len(), 0);
+    clock.advance(Duration::from_millis(1))?;
     let html = get(&app, "/fa/ecran/x", &[]).await?;
     assert!(html.html()?.contains(r#"<a href="/fa">Go to the help centre</a>"#), "{}", html.html()?);
     assert!(html.html()?.contains(french), "{}", html.html()?);
     // Plus aucun article en ligne : aucun lien.
     sql(&pool, "UPDATE articles SET live_version = NULL, status = 'draft'").await?;
+    clock.advance(kept)?;
     let html = get(&app, "/fr/ecran/inconnu", &[]).await?;
     assert_eq!(html.status, StatusCode::NOT_FOUND);
     assert!(!html.html()?.contains(r#"<a href="/"#), "{}", html.html()?);

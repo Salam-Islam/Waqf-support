@@ -189,7 +189,7 @@ struct ConfirmPage<'a> {
     values: Vec<(&'static str, u32)>,
     /// Fichiers envoyés à durée limitée, mais clôture automatique éteinte : aucune demande ne se ferme, rien ne part.
     never_closed: bool,
-    /// Les vieilles demandes deviendront anonymes.
+    /// Les vieilles demandes deviendront anonymes, ce qu'elles ne faisaient pas, ou pas au même âge.
     anonymise: bool,
 }
 
@@ -620,6 +620,8 @@ pub(crate) async fn confirm(
     let never_closed = close == 0 && sent > 0;
     let (before, after) = (old.settings.lasting().values(), new.values());
     let partial = before != after;
+    let anonymise = new.kept().anonymise();
+    let anonymise = anonymise.is_some() && anonymise != old.settings.lasting().kept().anonymise();
     with_nav(&state, &headers, &principal, "/admin/settings", |tr, csrf_token, nav| {
         let effects = LASTING
             .iter()
@@ -644,7 +646,7 @@ pub(crate) async fn confirm(
             version,
             values,
             never_closed,
-            anonymise: new.kept().anonymise().is_some(),
+            anonymise,
             tr,
         })
     })

@@ -3,7 +3,7 @@
 //! Un article caché et un article inconnu ont la même réponse. Le rendu d'une version, immuable, est gardé en mémoire ;
 //! sa visibilité est relue en base à chaque requête.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
@@ -276,18 +276,35 @@ pub(crate) async fn guarded<T>(
 }
 
 /// La page « introuvable », qui mène aux accueils en ligne. `None` : `lang` n'est ni une langue de l'outil ni celle d'un article en
-/// ligne (`/faq`). Les langues illisibles (base en panne), la page reste, sans lien.
+/// ligne (`/faq`). Base illisible : une langue de l'outil garde la page, sans lien ; pour une autre, `None`.
 async fn missing(state: &AppState, lang: &str) -> Option<Response> {
     let locale = language(lang).ok()?;
-    let now = state.clock.now();
-    let live = state.help.read(&state.pool, move |conn| Box::pin(async move { shelf::languages(conn, now).await }));
-    let mut live = live.await.unwrap_or_default();
-    let here = live.remove(&locale);
+    let live = online(state).await.unwrap_or_default();
+    let here = live.contains(&locale);
     if !here && known_language(lang).is_none() {
         return None;
     }
-    let others = live.into_iter().map(|other| Other::new(other, format!("/{other}"))).collect();
+    let others = live.iter().filter(|other| **other != locale);
+    let others = others.map(|other| Other::new(*other, format!("/{other}"))).collect();
     Some(error_page(state.i18n.of_address(lang), StatusCode::NOT_FOUND, here.then(|| format!("/{locale}")), others))
+}
+
+/// Les langues qui ont un article en ligne.
+pub(crate) type Online = Arc<BTreeSet<Locale>>;
+
+/// Gardées `HELP_LISTS_KEPT` : une page introuvable, que n'importe qui peut demander, ne coûte pas une lecture à chaque fois.
+async fn online(state: &AppState) -> Result<Online, StatusCode> {
+    let now = state.clock.now();
+    if let Some((read_at, live)) = state.help.online.get(&())
+        // Horloge revenue en arrière (`None`) : relues.
+        && now.duration_since(read_at).is_some_and(|age| age < limits::HELP_LISTS_KEPT)
+    {
+        return Ok(live);
+    }
+    let live = state.help.read(&state.pool, move |conn| Box::pin(async move { shelf::languages(conn, now).await }));
+    let live = Arc::new(live.await?);
+    state.help.online.keep((), (now, Arc::clone(&live)));
+    Ok(live)
 }
 
 /// La langue d'une adresse. Une seule écriture : `FR` ou `fr-FR` n'est pas `fr`.

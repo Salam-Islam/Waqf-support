@@ -465,7 +465,7 @@ async fn ac_p4_t3_response_to_review_is_put_in_service() -> R<()> {
     let html = get(&app, &told, &owner).await?.1;
     assert!(!html.contains("À relire") && html.contains("Marquer vérifiée"), "{html}");
     assert!(html.contains(&format!(r#"<p role="status" class="fait">{done}"#)), "{html}");
-    assert!(!get(&app, &page, &owner).await?.1.contains(done), "dit une seule fois");
+    assert!(!get(&app, &page, &owner).await?.1.contains(done), "seulement à l'adresse d'après le geste");
     assert_eq!(row(&pool, &id).await?.4, NOW);
     assert_eq!(actions(&pool, &id).await?, ["response.reviewed"]);
     assert!(get(&app, "/responses?view=late", &owner).await?.1.contains(r#"À revoir <span class="count">0</span>"#));

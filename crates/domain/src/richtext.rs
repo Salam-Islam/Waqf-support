@@ -212,6 +212,11 @@ fn bold(rest: &str) -> Option<(Inline, &str)> {
     ok.then(|| (Inline::Bold(content.to_owned()), tail))
 }
 
+/// Ce gras contient le début d'une adresse web.
+fn holds_address(part: &Inline) -> bool {
+    matches!(part, Inline::Bold(text) if text.contains("://"))
+}
+
 /// Ponctuation admise dans un libellé, en plus des lettres, des chiffres, du point et des voyelles brèves de l'arabe.
 const LABEL_PUNCTUATION: &str = " '’-–,;:!?()«»\"&+%#/،؛؟";
 
@@ -276,7 +281,10 @@ fn inline(line: &str, syntax: Syntax) -> Line {
     while let Some(c) = rest.chars().next() {
         let marked = match syntax {
             // Collées à un chiffre (`2**3**4`), les étoiles restent des étoiles ; après une lettre, un bout de mot en gras.
-            Syntax::Authored => bold(rest).filter(|_| !after_number).or_else(|| named(rest)),
+            // Autour d'un lien, là, elles restent des étoiles : des textes déjà enregistrés gardent ainsi leur lien.
+            Syntax::Authored => bold(rest)
+                .filter(|(part, _)| !after_number && !(after_word && holds_address(part)))
+                .or_else(|| named(rest)),
             Syntax::Received => None,
         };
         // `link_len` n'est jamais nul : la boucle avance toujours.
@@ -599,6 +607,11 @@ mod tests {
         assert_eq!(authored_blocks("re**dé**marrer"), para(vec![t("re"), b("dé"), t("marrer")]));
         assert_eq!(authored_blocks("ال**مهم**"), para(vec![t("ال"), b("مهم")]));
         assert_eq!(authored_plain("mot**gras**"), "motgras");
+        // Autour d'un lien, les étoiles restent des étoiles et le lien reste un lien ; loin d'un mot, rien ne change.
+        let url = "https://example.org/a";
+        assert_eq!(authored_blocks(&format!("ال**[دليل]({url})**")), para(vec![t("ال**"), n("دليل", url), t("**")]));
+        assert_eq!(authored_blocks(&format!("mot**[aide]({url})**")), para(vec![t("mot**"), n("aide", url), t("**")]));
+        assert_eq!(authored_blocks(&format!("**voir {url}**")), para(vec![b(&format!("voir {url}"))]));
         // Une adresse web, elle, ne commence pas au milieu d'un mot.
         assert_eq!(authored_blocks("mothttps://example.org"), para(vec![t("mothttps://example.org")]));
     }
