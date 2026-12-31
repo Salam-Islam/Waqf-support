@@ -840,10 +840,13 @@ async fn ac_p5_t12_changes_seen_from_the_version_online() -> R {
     .execute(&pool)
     .await?;
     sqlx::query("UPDATE response_revisions SET body = 'Texte du jour', body_links = '[]'").execute(&pool).await?;
+    // Une note est celle des changements en attente, pas de la version d'alors.
+    sqlx::query("INSERT INTO bot_notes (block, text) VALUES (2, 'Entre nous')").execute(&pool).await?;
     let (_, after) = get(&app, "/bot?layer=changes", &cookie, "fr").await?;
     assert!(after.contains(r#"<a href="/bot?layer=changes&#38;side=before&#38;flow=1">Avant</a>"#), "{after}");
     assert!(after.contains("data-deplace") && block(&after, 2)?.contains("Lequel ?"), "{after}");
     let (_, before) = get(&app, "/bot?layer=changes&side=before&flow=1", &cookie, "fr").await?;
+    assert!(after.contains("Entre nous") && !before.contains("Entre nous"), "{before}");
     assert!(block(&before, 2)?.contains("Quel souci ?") && !block(&before, 2)?.contains("Lequel ?"), "{before}");
     assert!(mark(&before, 2)?.is_some_and(|told| told.starts_with("Modifié")), "{before}");
     let panel = sheet(&before, 3)?;
@@ -853,11 +856,23 @@ async fn ac_p5_t12_changes_seen_from_the_version_online() -> R {
     for never in ["data-deplace", "waqf-gestes", "waqf-collegues", r#"name="apercu""#, r#"id="a-corriger""#] {
         assert!(!before.contains(never), "{never} : {before}");
     }
+    // Ouverte depuis l'historique, la version montre elle aussi le texte d'alors.
+    let (_, held) = get(&app, "/bot?version=1", &cookie, "fr").await?;
+    let panel = sheet(&held, 3)?;
+    assert!(panel.contains("Ouvrez") && !panel.contains("Texte du jour"), "{panel}");
     // La réponse ne se lit plus aujourd'hui : la version garde son texte, seul le titre du jour manque.
     sqlx::query("UPDATE response_revisions SET body = E'\\x01'").execute(&pool).await?;
     let (_, unread) = get(&app, "/bot?layer=changes&side=before&flow=1", &cookie, "fr").await?;
     let panel = sheet(&unread, 3)?;
     assert!(panel.contains("Introuvable") && panel.contains("Ouvrez"), "{panel}");
+    let (_, held) = get(&app, "/bot?version=1", &cookie, "fr").await?;
+    let panel = sheet(&held, 3)?;
+    assert!(panel.contains("Introuvable") && panel.contains("Ouvrez"), "sans comparaison : {panel}");
+    // Deux versions demandées : la version en ligne l'emporte, avec ses couches.
+    let (_, live) = get(&app, "/bot?version=1&version=live", &cookie, "fr").await?;
+    assert!(live.contains("version=live&#38;layer=") && !live.contains("version=1"), "{live}");
+    let (_, other) = get(&app, "/bot?layer=changes&side=after", &cookie, "fr").await?;
+    assert!(block(&other, 2)?.contains("Lequel ?"), "un autre côté se lit « Après » : {other}");
     let (_, texts) = get(&app, "/bot?side=before", &cookie, "fr").await?;
     assert!(texts.contains("data-deplace") && !texts.contains("side=before"), "{texts}");
     Ok(())
