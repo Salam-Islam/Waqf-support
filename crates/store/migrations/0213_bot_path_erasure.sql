@@ -1,5 +1,6 @@
--- Audit du 31 déc. 2026 : le chemin suivi dans le bot (`bot_path`, rangs des boutons choisis) disparaît avec la personne, comme ses
--- réponses au bot (0142) : dans la transaction qui marque son contact effacé. L'écran dit alors « chemin non connu ».
+-- Audit du 31 déc. 2026 : les boutons choisis dans le bot (`bot_path`, écrit à partir de P1-T22w) disparaissent avec la personne, comme ses
+-- réponses au bot (0142) : dans la transaction qui marque son contact effacé. `bot_from` et `bot_version`
+-- (dernier bloc) restent : les chiffres du bot les lisent.
 CREATE FUNCTION public.clear_bot_path_of_erased() RETURNS trigger
   LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN

@@ -396,7 +396,7 @@ async fn ac_p6_t3_screen_shows_the_summary() -> R {
     let others = "un expéditeur non vérifié, a écrit";
     assert!(!html.contains(others));
     sqlx::query(
-        "INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category, sender_mismatch)
+        "INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category, attached_unverified)
          SELECT id, sha256('m'), sha256('r'), 'autre@example.org', '{}', 'human', true FROM messages ORDER BY created_at DESC LIMIT 1",
     )
     .execute(&pool)

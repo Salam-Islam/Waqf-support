@@ -152,7 +152,7 @@ pub(crate) struct Recap {
     pub(crate) cut: bool,
     pub(crate) numbers_differ: bool,
     pub(crate) stale: bool,
-    /// Un tiers ou un expéditeur non prouvé a écrit dans l'échange ; posé par la page, qui a lu les messages.
+    /// Un tiers ou un expéditeur non prouvé a écrit dans l'échange.
     pub(crate) others: bool,
 }
 
@@ -190,7 +190,7 @@ pub(crate) async fn recap_panel(
             cut: false,
             numbers_differ: false,
             stale: false,
-            others: false,
+            others: found.others,
         },
         Some((text, stale)) => Recap {
             said,
@@ -200,7 +200,7 @@ pub(crate) async fn recap_panel(
             cut: text.cut,
             numbers_differ: text.numbers_differ,
             stale,
-            others: false,
+            others: found.others,
         },
     };
     Some(recap)

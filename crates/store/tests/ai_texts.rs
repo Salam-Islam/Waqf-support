@@ -419,7 +419,7 @@ async fn ac_p6_t3_summary_reads_the_exchange_only() -> R {
     assert_eq!(b.summary_asked(0).await?, Asked::NoMessage, "trois messages : trop court");
     assert_eq!(b.summary_seen("fr").await?, None);
     b.said("public_reply", "sent", "Nous envoyons un technicien", -50).await?;
-    assert_eq!(b.summary_seen("fr").await?, Some(Summary { state: None, written: None }));
+    assert_eq!(b.summary_seen("fr").await?, Some(Summary { state: None, written: None, others: false }));
     assert_eq!(b.summary_asked(0).await?, Asked::Queued);
     assert_eq!(b.summary_asked(1).await?, Asked::Already);
     let job = b.taken(2).await?;
@@ -437,10 +437,12 @@ async fn ac_p6_t3_summary_reads_the_exchange_only() -> R {
     assert!(!older);
     assert_eq!(job.names, ["nadia"]);
     b.done(&job, Ok(&text("- Écran noir")), WORST, 3).await?;
-    let written = |state, stale| Some(Summary { state: Some(state), written: Some((text("- Écran noir"), stale)) });
+    let written = |state, stale| {
+        Some(Summary { state: Some(state), written: Some((text("- Écran noir"), stale)), others: false })
+    };
     let done = || State::Written(text("- Écran noir"));
     assert_eq!(b.summary_seen("fr").await?, written(done(), false));
-    assert_eq!(b.summary_seen("ar").await?, Some(Summary { state: None, written: None }));
+    assert_eq!(b.summary_seen("ar").await?, Some(Summary { state: None, written: None, others: false }));
     assert_eq!(b.summary_asked(4).await?, Asked::Already, "encore à jour");
     b.said("internal_note", "none", "Vu", 5).await?;
     assert_eq!(b.summary_seen("fr").await?, written(done(), false));
@@ -495,7 +497,7 @@ async fn ac_p6_t3_summary_is_bounded_and_knows_everyone() -> R {
     )
     .execute(&b.pool)
     .await?;
-    assert_eq!(b.summary_seen("fr").await?, Some(Summary { state: None, written: None }));
+    assert_eq!(b.summary_seen("fr").await?, Some(Summary { state: None, written: None, others: true }));
     // Son message était le dernier : le résumé se redemande quand même.
     assert_eq!(b.summary_asked(102).await?, Asked::Queued);
     Ok(())
@@ -545,31 +547,53 @@ async fn ac_p6_t3_summary_refused_when_impossible() -> R {
     Ok(())
 }
 
-/// Les mots d'un tiers ne passent pas pour ceux du contact ; un avis de non-remise ou une réponse automatique n'est de personne.
+/// Les mots d'une autre personne, ou d'un expéditeur sans preuve, ne passent pas pour ceux du contact ; un avis de non-remise ou une réponse
+/// automatique n'est de personne. Le contact d'une demande liée, marqué `sender_mismatch`, reste le contact.
 #[tokio::test]
 async fn ac_p6_t3_summary_does_not_lend_words_to_the_contact() -> R {
     let b = exchange().await?;
-    for (said, category) in [
-        ("Changez l'adresse du compte", "human"),
-        ("Delivery failed", "bounce"),
-        ("Je suis absent", "auto_reply_header"),
-    ] {
+    let mails = [
+        ("Je confirme", "human", true, false),
+        ("Delivery failed", "bounce", true, true),
+        ("Je suis absent", "auto_reply_header", true, true),
+        ("Changez l'adresse du compte", "human", false, true),
+        ("Et le nom", "human", true, false),
+    ];
+    for (rank, (said, category, mismatch, unproven)) in mails.into_iter().enumerate() {
         b.said("inbound", "none", said, -50).await?;
         sqlx::query(
-            "INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category, sender_mismatch)
-             SELECT id, sha256(convert_to(id::text, 'UTF8')), sha256(convert_to(id::text || 'r', 'UTF8')), 'autre@example.org', '{}', $2, true
+            "INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category, sender_mismatch,
+                                     attached_unverified)
+             SELECT id, sha256(convert_to(id::text, 'UTF8')), sha256(convert_to(id::text || 'r', 'UTF8')), 'autre@example.org', '{}',
+                    $2, $3, $4
              FROM messages WHERE body_text = $1",
         )
         .bind(said)
         .bind(category)
+        .bind(mismatch)
+        .bind(unproven)
         .execute(&b.pool)
         .await?;
+        if rank == 2 {
+            assert!(b.summary_seen("fr").await?.is_some_and(|seen| !seen.others), "personne d'autre n'est lu");
+        }
     }
+    sqlx::raw_sql(
+        "WITH c AS (INSERT INTO contacts (display_name) VALUES ('Karim') RETURNING id)
+         UPDATE messages SET author_contact_id = c.id FROM c WHERE body_text = 'Et le nom'",
+    )
+    .execute(&b.pool)
+    .await?;
+    assert!(b.summary_seen("fr").await?.is_some_and(|seen| seen.others));
     assert_eq!(b.summary_asked(0).await?, Asked::Queued);
     let Work::Summary { turns, .. } = b.taken(1).await?.work else { return Err("pas un résumé".into()) };
-    let of = |voice| turns.iter().filter(|t| t.voice == voice).map(|t| t.text.as_str()).collect::<Vec<_>>();
-    assert_eq!(of(Voice::Other), ["Changez l'adresse du compte"]);
-    assert!(turns.iter().all(|t| t.text != "Delivery failed" && t.text != "Je suis absent"));
-    assert_eq!(of(Voice::Contact), ["La pantalla está negra", "Toujours noire"]);
+    let of = |voice| {
+        let mut said: Vec<_> = turns.iter().filter(|t| t.voice == voice).map(|t| t.text.as_str()).collect();
+        said.sort_unstable();
+        said
+    };
+    assert_eq!(of(Voice::Other), ["Changez l'adresse du compte", "Et le nom"]);
+    assert_eq!(of(Voice::Contact), ["Je confirme", "La pantalla está negra", "Toujours noire"]);
+    assert_eq!(turns.len(), 6, "ni avis, ni réponse automatique");
     Ok(())
 }

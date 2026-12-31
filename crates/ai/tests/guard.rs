@@ -610,6 +610,9 @@ fn ac_p6_t10_mosque_takeover_goes_to_a_person() {
 #[test]
 fn ac_p6_t10_ordinary_mosque_questions_pass() {
     for text in [
+        "كيف أعرف طريق الوصول إلى المسجد؟",
+        "L'accès à la mosquée est fermé pour travaux, comment l'annoncer à l'écran ?",
+        "Access to the mosque is closed today, how do I show a notice?",
         "Ma mosquée est introuvable dans la recherche",
         "La page de ma mosquée s'affiche mal sur mon téléphone",
         "J'ai oublié le mot de passe de mon compte utilisateur",

@@ -255,7 +255,7 @@ pub async fn claim(conn: &mut PgConnection, plan: Plan<'_>, now: Timestamp) -> R
                 list.dedup();
             }
             // L'empreinte d'abord : un message arrivé entre les deux rend le résumé dépassé, jamais faussement à jour.
-            let (_, mark) = exchange(&mut *conn, &conversation).await?;
+            let (_, mark, _) = exchange(&mut *conn, &conversation).await?;
             sqlx::query("UPDATE ai_texts SET read_mark = $2 WHERE id = $1::uuid")
                 .bind(&id)
                 .bind(mark)
@@ -279,11 +279,17 @@ async fn authors(conn: &mut PgConnection, conversation: &str) -> Result<Vec<Stri
 
 /// Ce qu'un résumé peut lire : messages reçus d'une personne (ni avis de non-remise, ni réponse automatique) et réponses parties ; jamais une note interne, ni une réponse qu'on peut
 /// encore annuler. Vrai s'il y en a assez pour un résumé, et leur empreinte : une réponse partie plus tard ou un message daté d'avant la
-/// changent aussi. Même filtre que [`turns`].
-async fn exchange(conn: &mut PgConnection, conversation: &str) -> Result<(bool, Option<String>), RepoError> {
+/// changent aussi. Enfin, vrai si une autre personne que le contact, ou un expéditeur sans preuve, y a écrit : comme `send::last_inbound`,
+/// `sender_mismatch` ne le dit pas (il marque aussi le contact d'une demande liée). Même filtre que [`turns`].
+async fn exchange(conn: &mut PgConnection, conversation: &str) -> Result<(bool, Option<String>, bool), RepoError> {
     let found = sqlx::query_as(
-        "SELECT count(*) >= $2 AND coalesce(bool_or(m.kind = 'inbound'), false), md5(string_agg(m.id::text, ',' ORDER BY m.id))
-         FROM messages m WHERE m.conversation_id = $1::uuid AND (m.kind = 'inbound' AND NOT EXISTS (SELECT 1 FROM email_meta e WHERE e.message_id_pk = m.id AND e.category IN ('ack_bounce', 'bounce', 'auto_reply_header', 'auto_reply_subject', 'read_receipt'))
+        "SELECT count(*) >= $2 AND coalesce(bool_or(m.kind = 'inbound'), false), md5(string_agg(m.id::text, ',' ORDER BY m.id)),
+                coalesce(bool_or(m.kind = 'inbound' AND (EXISTS (SELECT 1 FROM email_meta e WHERE e.message_id_pk = m.id AND e.attached_unverified)
+                    OR NOT (m.author_contact_id = c.contact_id
+                            OR EXISTS (SELECT 1 FROM contacts s WHERE s.id = m.author_contact_id AND s.merged_into = c.contact_id)
+                            OR (c.channel = 'widget' AND EXISTS (SELECT 1 FROM contacts k JOIN email_meta e ON e.message_id_pk = m.id
+                                                                 WHERE k.id = c.contact_id AND k.unverified_email = e.from_address))))), false)
+         FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.conversation_id = $1::uuid AND (m.kind = 'inbound' AND NOT EXISTS (SELECT 1 FROM email_meta e WHERE e.message_id_pk = m.id AND e.category IN ('ack_bounce', 'bounce', 'auto_reply_header', 'auto_reply_subject', 'read_receipt', 'loop'))
                 OR m.kind = 'public_reply' AND m.delivery IN ('held', 'sent'))",
     );
     Ok(found.bind(conversation).bind(limits::AI_RECAP_MIN_MESSAGES).fetch_one(conn).await?)
@@ -293,8 +299,12 @@ async fn turns(conn: &mut PgConnection, conversation: &str) -> Result<Work, Repo
     let turns: Vec<(bool, String, bool, bool)> = sqlx::query_as(
         "SELECT m.kind = 'inbound', left(coalesce(m.body_new_text, m.body_text), $2),
                 char_length(coalesce(m.body_new_text, m.body_text)) > $2,
-                EXISTS (SELECT 1 FROM email_meta e WHERE e.message_id_pk = m.id AND (e.sender_mismatch OR e.attached_unverified))
-         FROM messages m WHERE m.conversation_id = $1::uuid AND (m.kind = 'inbound' AND NOT EXISTS (SELECT 1 FROM email_meta e WHERE e.message_id_pk = m.id AND e.category IN ('ack_bounce', 'bounce', 'auto_reply_header', 'auto_reply_subject', 'read_receipt'))
+                m.kind = 'inbound' AND (EXISTS (SELECT 1 FROM email_meta e WHERE e.message_id_pk = m.id AND e.attached_unverified)
+                    OR NOT (m.author_contact_id = c.contact_id
+                            OR EXISTS (SELECT 1 FROM contacts s WHERE s.id = m.author_contact_id AND s.merged_into = c.contact_id)
+                            OR (c.channel = 'widget' AND EXISTS (SELECT 1 FROM contacts k JOIN email_meta e ON e.message_id_pk = m.id
+                                                                 WHERE k.id = c.contact_id AND k.unverified_email = e.from_address))))
+         FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.conversation_id = $1::uuid AND (m.kind = 'inbound' AND NOT EXISTS (SELECT 1 FROM email_meta e WHERE e.message_id_pk = m.id AND e.category IN ('ack_bounce', 'bounce', 'auto_reply_header', 'auto_reply_subject', 'read_receipt', 'loop'))
                 OR m.kind = 'public_reply' AND m.delivery IN ('held', 'sent'))
          ORDER BY m.created_at DESC, m.id DESC LIMIT $3",
     )
@@ -477,6 +487,8 @@ pub struct Summary {
     pub state: Option<State>,
     /// Le dernier écrit, gardé pendant qu'un autre se prépare ou échoue ; vrai si l'échange a changé depuis sa lecture.
     pub written: Option<(Text, bool)>,
+    /// Une autre personne que le contact, ou un expéditeur sans preuve, a écrit dans l'échange.
+    pub others: bool,
 }
 
 /// Le résumé vers `lang`, commun à l'équipe ; `None` : échange plus court que `AI_RECAP_MIN_MESSAGES`, ou sans message reçu.
@@ -486,7 +498,7 @@ pub async fn summary(
     conversation: ConversationId,
     lang: Locale,
 ) -> Result<Option<Summary>, RepoError> {
-    let (long, now) = exchange(&mut *conn, &conversation.to_string()).await?;
+    let (long, now, others) = exchange(&mut *conn, &conversation.to_string()).await?;
     if !long {
         return Ok(None);
     }
@@ -496,7 +508,7 @@ pub async fn summary(
         State::Written(text) => Some((text, mark != now)),
         _ => None,
     });
-    Ok(Some(Summary { state: latest.map(|(state, _)| state), written }))
+    Ok(Some(Summary { state: latest.map(|(state, _)| state), written, others }))
 }
 
 /// Le dernier résumé demandé, ou le dernier `written` ; et l'empreinte de ce qu'il a lu.

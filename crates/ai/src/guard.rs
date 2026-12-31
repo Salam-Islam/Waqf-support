@@ -116,8 +116,10 @@ const ADMINS: &str = "admin admins administrateur administratrice administrateur
 
 /// Reprise d'une mosquée (P6-T10e), dans une question seulement : ce qui en donne la main, puis des mots de liaison, puis la
 /// mosquée (« l'accès à la page de ma mosquée »). « L'accès aux horaires de ma mosquée » n'en est pas une.
-const HANDS: &str = "acces access password login gerer transferer transferez transfert transfer takeover reprendre \
-     نقل تحويل حولوا ادير استرجاع استرداد استلم الوصول";
+const HANDS: &str = "password login gerer transferer transferez transfert transfer takeover reprendre \
+     نقل تحويل حولوا ادير استرجاع استرداد استلم";
+/// « L'accès à la mosquée est fermé » parle de la porte : l'accès ne compte qu'avec un de ces mots avant la mosquée.
+const OURS: &str = "ma mon notre my our page fiche";
 /// Mots de liaison entre deux de ces mots.
 const LINKS: &str = "a au l la le les de du des d ma mon mes notre nos votre vos moi me nous pour to the of for my our us page \
      fiche adresse address lie liee associe associee rattache rattachee linked attached manage \
@@ -130,7 +132,7 @@ const CHANGES: &str = "changer changez change modifier modifiez update غير غ
 const EMAILS: &str = "email mail courriel بريد ايميل";
 /// Expressions relues avant : le mot de passe, « gérer » seulement comme but (« I manage our mosque screen » raconte), et la
 /// direction de la mosquée (« إدارة المسجد ») qui n'est pas la gestion de sa page.
-const HAND_SAID: [(&str, &str); 12] = [
+const HAND_SAID: [(&str, &str); 13] = [
     (" mot de passe ", " password "),
     (" mots de passe ", " password "),
     (" كلمه المرور ", " password "),
@@ -140,7 +142,8 @@ const HAND_SAID: [(&str, &str); 12] = [
     (" to manage ", " gerer "),
     (" take over ", " takeover "),
     (" recuperer la page ", " reprendre "),
-    (" الدخول الي صفحه ", " access "),
+    (" الدخول الي صفحه ", " gerer "),
+    (" الوصول الي صفحه ", " gerer "),
     (" اداره صفحه ", " gerer "),
     (" e mail ", " email "),
 ];
@@ -422,7 +425,11 @@ fn takeover(words: &str) -> bool {
     named
         || list.iter().enumerate().any(|(at, word)| {
             let to_mosque = |at: usize| next(at).is_some_and(|(_, word)| mosque(word));
+            let ours = |at: usize| {
+                next(at).is_some_and(|(end, _)| list.iter().take(end).skip(at).any(|word| listed(OURS, word)))
+            };
             any_listed(word, HANDS) && to_mosque(at)
+                || listed("acces access", word) && to_mosque(at) && ours(at)
                 || any_listed(word, GIVES) && next(at).is_some_and(|(_, key)| listed(KEYS, key))
                 || any_listed(word, CHANGES)
                     && next(at).is_some_and(|(email, word)| any_listed(word, EMAILS) && to_mosque(email))
