@@ -1,7 +1,7 @@
 //! Gestes logiques sur le graphe (P5-T1e3, BOT §16 « Enregistrement et versions ») : chaque geste est décidé ici, rend
 //! le graphe suivant, relu par [`Graph::new`] (donc bien formé par construction), et son inverse exact (annuler). Un
 //! identifiant de bloc ou de parcours est attribué ici et n'est jamais rendu : une restauration ne reprend qu'un
-//! identifiant déjà attribué. La disposition (positions, notes) n'est pas un geste logique (`bot_layout`).
+//! identifiant déjà attribué. La disposition (positions, notes) n'est pas un geste logique (`bot_layout`, `bot_notes`).
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};

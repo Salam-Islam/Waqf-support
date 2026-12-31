@@ -24,6 +24,7 @@ use store::bot;
 use store::bot_history::{self, Content, Kept};
 use store::bot_layout::{self, Offsets};
 use store::bot_live::{Online, online};
+use store::bot_notes::{self, Notes};
 use store::bot_review::{check_draft, late};
 use store::bot_undo;
 use store::responses::{LateTranslation, ResponsesError};
@@ -97,6 +98,10 @@ struct Drawn {
 impl Drawn {
     fn mark(&self, id: &u32) -> Option<&Mark> {
         self.canvas.cards.iter().find(|card| card.id == *id)?.mark.as_ref()
+    }
+
+    fn note(&self, id: &u32) -> Option<&str> {
+        self.canvas.cards.iter().find(|card| card.id == *id)?.note.as_deref()
     }
 
     fn changes(&self, id: &u32) -> Option<&Vec<Change>> {
@@ -259,6 +264,8 @@ struct Read {
     found: Option<Found>,
     /// Blocs déplacés à la main, dans les changements en attente seulement : un import a pu renuméroter les blocs depuis la mise en ligne.
     offsets: Offsets,
+    /// Notes de l'équipe, aux mêmes conditions.
+    notes: Notes,
 }
 
 /// `None` : un de ces textes ne se lit plus.
@@ -373,9 +380,12 @@ async fn read(state: &AppState, wanted: Wanted) -> Result<Read, ReadError> {
     let old = found.as_ref().and_then(Found::old);
     let graphs: Vec<&Graph> = graph.iter().chain(old).collect();
     let cited = Cited::around(&mut conn, responses, &graphs).await?;
-    let offsets = if shown == Shown::Pending { bot_layout::all(&mut conn).await? } else { Offsets::new() };
+    let (offsets, notes) = match shown {
+        Shown::Pending => (bot_layout::all(&mut conn).await?, bot_notes::all(&mut conn).await?),
+        _ => (Offsets::new(), Notes::new()),
+    };
     let empty = shown == Shown::Empty && bot::never_started(&mut conn).await?;
-    Ok(Read { shown, empty, graph, cited, found, offsets })
+    Ok(Read { shown, empty, graph, cited, found, offsets, notes })
 }
 
 /// La dernière version mise en ligne : ce que la page en dit, puis son contenu quand elle se montre.
@@ -448,7 +458,7 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
-    let Read { shown, empty, graph, cited, found, offsets } = read;
+    let Read { shown, empty, graph, cited, found, offsets, notes } = read;
     let recent = match layer {
         Layer::Figures => Some(Recent::read(state, principal, !live).await),
         _ => None,
@@ -462,7 +472,7 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
     let edits = found.is_some() && can_edit_bot(principal).is_ok();
     let review = reminder(state, principal).await;
     with_nav(state, headers, principal, "/bot", |tr, csrf_token, nav| {
-        let names = cited.names(&tr);
+        let names = Names { notes, ..cited.names(&tr) };
         let findings = found.as_ref().and_then(|found| found.findings.as_deref());
         let checked = found.as_ref().map(|found| found.languages.as_slice()).unwrap_or_default();
         let faults = Faults::new(findings.unwrap_or_default(), checked, &tr);

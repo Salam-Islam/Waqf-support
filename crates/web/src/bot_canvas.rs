@@ -13,6 +13,7 @@ use domain::bot::{Message, Piece, Texts};
 use domain::conversation::Priority;
 use domain::{ArticleId, BotListId, Locale, ResponseId, TagId};
 use store::bot_layout::{Offset, Offsets};
+use store::bot_notes::Notes;
 
 use crate::bot_faults::{Faults, Told};
 use crate::bot_layers::{Mark, Shades};
@@ -27,7 +28,7 @@ const EDGE: usize = 40;
 const HEAD: usize = 33;
 const BODY: usize = 52;
 const EXIT: usize = 28;
-/// Ce que dit la couche choisie, puis ce qui est à corriger, sous le texte.
+/// Ce que dit la couche choisie, puis ce qui est à corriger, puis la note de l'équipe, sous le texte.
 const NOTE: usize = 28;
 const FOOT: usize = 5;
 /// D'une colonne à la suivante ; les deux marges ; bloc sans texte ni sortie nommée.
@@ -57,6 +58,8 @@ pub(crate) struct Names {
     /// Langues où il a une page en ligne.
     pub(crate) pages: BTreeMap<ArticleId, Vec<Locale>>,
     pub(crate) lists: BTreeMap<BotListId, String>,
+    /// Notes de l'équipe, par bloc.
+    pub(crate) notes: Notes,
 }
 
 /// Morceau d'un texte.
@@ -117,6 +120,7 @@ pub(crate) struct Card {
     pub(crate) fault: Option<(String, usize)>,
     /// Ce que dit la couche choisie.
     pub(crate) mark: Option<Mark>,
+    pub(crate) note: Option<String>,
     /// Sorties nommées ; un bloc à une seule suite n'en a pas.
     pub(crate) exits: Vec<Exit>,
     /// Où mène la suite d'un bloc qui n'en a qu'une, sans nom.
@@ -249,6 +253,11 @@ impl<'a> Reader<'a> {
         named.unwrap_or_else(|| self.lost())
     }
 
+    /// La note de l'équipe sur un bloc.
+    pub(crate) fn note(&self, id: BlockId) -> Option<String> {
+        self.names.notes.get(&id).map(|note| note.as_str().to_owned())
+    }
+
     pub(crate) fn lost(&self) -> String {
         self.tr.msg("canvas-lost")
     }
@@ -373,8 +382,9 @@ impl<'a> Reader<'a> {
         let has_body = body.is_some();
         let errors = told.map_or(&[][..], |told| told.errors.as_slice());
         let fault = errors.first().map(|first| (first.clone(), errors.len() - 1));
-        let notes = usize::from(fault.is_some()) + usize::from(mark.is_some());
-        let height = BARE + if has_body { BODY } else { 0 } + notes * NOTE + exits.len() * EXIT;
+        let note = self.note(block.id);
+        let lines = [fault.is_some(), mark.is_some(), note.is_some()].map(usize::from).iter().sum::<usize>();
+        let height = BARE + if has_body { BODY } else { 0 } + lines * NOTE + exits.len() * EXIT;
         Card {
             id: block.id.get(),
             x: 0,
@@ -391,6 +401,7 @@ impl<'a> Reader<'a> {
             address: kind.outside().map(|(_, url)| url.trim_start_matches("https://").to_owned()),
             fault,
             mark: mark.cloned(),
+            note,
             exits,
             leads,
             next: next.join(" "),
@@ -999,6 +1010,25 @@ mod tests {
             canvas.links.iter().map(|link| link.path.as_str()).collect::<Vec<_>>(),
             ["M272 56C316 56 316 56 360 56", "M592 139C636 139 636 96 680 96", "M592 167C636 167 636 210 680 210",]
         );
+        Ok(())
+    }
+
+    /// Une note prend une ligne de plus, sur son bloc seulement.
+    #[test]
+    fn ac_p5_t7_note_takes_its_line() -> R {
+        let draft = testkit::bot::small("0190a8f0-0000-7000-8000-00000000000a")?;
+        let (bare, i18n) = (drawn(&draft, "fr")?, crate::i18n::I18n::load()?);
+        let tr = i18n.of_address("fr");
+        let note = domain::bot::note::BlockNote::parse("À revoir")?.ok_or("vide")?;
+        let names = Names { notes: super::Notes::from([(BlockId::new(4)?, note)]), ..Names::default() };
+        let reader = Reader::new(draft.graph(), FlowId::new(1)?, &names, &tr).ok_or("parcours inconnu")?;
+        let noted = draw(&reader, &Faults::default(), &crate::bot_layers::Shades::default(), &Offsets::new())
+            .ok_or("sans dessin")?;
+        sound(&noted);
+        for (before, after) in bare.cards.iter().zip(&noted.cards) {
+            let (note, more) = if after.id == 4 { (Some("À revoir"), 28) } else { (None, 0) };
+            assert_eq!((after.note.as_deref(), after.height), (note, before.height + more), "{}", after.id);
+        }
         Ok(())
     }
 

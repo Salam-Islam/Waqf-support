@@ -38,11 +38,11 @@ test.beforeEach(async ({ context }) => {
   });
   await context.addCookies([{ name: "__Host-sid", value: token.toString("base64url"), url: "https://localhost:8081", secure: true, httpOnly: true, sameSite: "Strict" }]);
   const plan = JSON.stringify({ format: 3, flows: [{ id: 1, name: "Essai", kind: "default", blocks }], responses: [] });
-  sql(`DELETE FROM bot_layout; DELETE FROM bot_draft_ops; DELETE FROM bot_draft; INSERT INTO bot_draft (id, format, revision, next_id, next_flow, plan, updated_by, updated_at) VALUES (1, 3, 0, 200, 2, $plan$${plan}$plan$, '${agent}', now());`);
+  sql(`DELETE FROM bot_layout; DELETE FROM bot_notes; DELETE FROM bot_draft_ops; DELETE FROM bot_draft; INSERT INTO bot_draft (id, format, revision, next_id, next_flow, plan, updated_by, updated_at) VALUES (1, 3, 0, 200, 2, $plan$${plan}$plan$, '${agent}', now());`);
 });
 
 test.afterAll(() => {
-  sql("DELETE FROM bot_layout; DELETE FROM bot_draft_ops; DELETE FROM bot_draft;");
+  sql("DELETE FROM bot_layout; DELETE FROM bot_notes; DELETE FROM bot_draft_ops; DELETE FROM bot_draft;");
 });
 
 const speak = (context: BrowserContext, lang: string) =>
@@ -1734,6 +1734,150 @@ test("ac_p5_t7_every_gesture_has_keyboard_path", async ({ page }) => {
   await press("Enter");
   await expect(page.locator("#ote-3-2")).toHaveCount(0);
   await saved();
+  expect(problems).toEqual([]);
+});
+
+const note = (id: number) => sql(`SELECT text FROM bot_notes WHERE block = ${id}`);
+
+test("ac_p5_t7_team_note_on_a_block_e2e", async ({ page, context }, info) => {
+  const problems = listen(page);
+  await page.goto("/bot");
+  await page.locator("#bloc-4").click();
+  await field(page, 4, "note").fill("  Texte à relire avec Aïcha.  ");
+  await field(page, 4, "note").press("Control+Enter");
+  await expect(state(page)).toHaveText("Enregistré");
+  expect([note(4), gestures()]).toEqual(["Texte à relire avec Aïcha.", "0"]);
+  const line = page.locator("#bloc-4 .bloc-note");
+  await expect(line).toBeVisible();
+  // La ligne est dans le bloc, dont la hauteur calculée ici est celle de l'écran.
+  const [inside, whole] = [(await line.boundingBox())!, await box(page, 4)];
+  expect(inside.y + inside.height).toBeLessThanOrEqual(whole.y + whole.height + 1);
+  await look(page, info, "note");
+  // « Annuler » rend la note d'avant sans toucher au bot, une par une, puis le bot lui-même.
+  await field(page, 4, "text-fr").fill("Un.");
+  await field(page, 4, "text-fr").press("Control+Enter");
+  await expect(state(page)).toHaveText("Enregistré");
+  for (const text of ["Deux", "Trois"]) {
+    await field(page, 4, "note").fill(text);
+    await field(page, 4, "note").press("Control+Enter");
+    await expect.poll(() => note(4)).toBe(text);
+    await expect(state(page)).toHaveText("Enregistré");
+  }
+  await page.locator("#annuler").click();
+  await expect.poll(() => note(4)).toBe("Deux");
+  await expect(state(page)).toHaveText("Annulé");
+  await expect(field(page, 4, "note")).toHaveValue("Deux");
+  await page.locator("#annuler").click();
+  await expect.poll(() => note(4)).toBe("Texte à relire avec Aïcha.");
+  await expect(state(page)).toHaveText("Annulé");
+  expect(kept(4).text).toEqual({ fr: "Un." });
+  await page.locator("#annuler").click();
+  await expect.poll(() => kept(4).text).toEqual({ fr: "Ouvrez votre profil." });
+  expect(note(4)).toBe("Texte à relire avec Aïcha.");
+  // Écrite et annulée d'un seul élan, puis retapée aussitôt : aucun conflit avec soi-même.
+  await expect(state(page)).toHaveText("Annulé");
+  await field(page, 4, "note").fill("Un instant");
+  await field(page, 4, "note").press("Control+Enter");
+  await expect(state(page)).toHaveText("Enregistré");
+  await field(page, 4, "note").fill("Vite");
+  await page.locator("#annuler").click();
+  await field(page, 4, "note").fill("Encore");
+  await field(page, 4, "note").press("Control+Enter");
+  await expect.poll(() => note(4)).toBe("Encore");
+  await expect(page.locator("#champ-4-note-refus")).toHaveCount(0);
+  // Une autre personne l'a changée : rien n'est écrasé sans le dire.
+  sql("UPDATE bot_notes SET text = 'De Samira' WHERE block = 4");
+  await field(page, 4, "note").fill("De moi");
+  await field(page, 4, "note").press("Control+Enter");
+  await expect(page.locator("#champ-4-note-refus")).toContainText("De Samira");
+  expect(note(4)).toBe("De Samira");
+  await page.getByRole("button", { name: "Garder l’autre texte" }).click();
+  await expect(field(page, 4, "note")).toHaveValue("De Samira");
+  // Deux « Annuler » pendant une réponse lente, le premier refusé : l'autre part quand même, et le bot ne bouge pas.
+  for (const id of [2, 5]) {
+    await page.locator(`#bloc-${id}`).click();
+    await field(page, id, "note").fill(`Note ${id}`);
+    await field(page, id, "note").press("Control+Enter");
+    await expect.poll(() => note(id)).toBe(`Note ${id}`);
+    await expect(state(page)).toHaveText("Enregistré");
+  }
+  sql("UPDATE bot_notes SET text = 'De Samira' WHERE block = 5");
+  const before = gestures();
+  const release = await held(page);
+  await page.locator("#annuler").click();
+  await page.locator("#annuler").click();
+  release();
+  await expect.poll(() => note(2)).toBe("");
+  expect([note(5), gestures()]).toEqual(["De Samira", before]);
+  await page.locator("#bloc-4").click();
+  // Trop longue : dite sous le champ, la saisie reste.
+  await field(page, 4, "note").fill("a".repeat(501));
+  await field(page, 4, "note").press("Control+Enter");
+  await expect(page.locator("#champ-4-note-refus")).toContainText("500 caractères");
+  await field(page, 4, "note").fill("");
+  await field(page, 4, "note").press("Control+Enter");
+  await expect(line).toHaveCount(0);
+  expect(note(4)).toBe("");
+  // En arabe, au téléphone, en sombre.
+  sql("INSERT INTO bot_notes (block, text) VALUES (3, 'راجعوا هذا النص مع عائشة قبل النشر من فضلكم'), (4, 'Voir avec Aïcha')");
+  await speak(context, "ar");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/bot");
+  await page.locator("#bloc-3").click();
+  await expect(field(page, 3, "note")).toHaveValue(/عائشة/);
+  await look(page, info, "note-ar-sombre");
+  await page.emulateMedia({ colorScheme: "light" });
+  await look(page, info, "note-ar");
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto("/bot");
+  await look(page, info, "note-ar-390");
+  expect(problems.filter((said) => !/ (409|422) /.test(said))).toEqual([]);
+});
+
+test("ac_p5_t7_dragged_block_aligns_e2e", async ({ page, context }, info) => {
+  const problems = listen(page);
+  for (const lang of ["fr", "ar"]) {
+    sql("DELETE FROM bot_layout;");
+    await speak(context, lang);
+    await page.goto("/bot");
+    if (lang === "fr") await page.locator("#apercu-ferme").click();
+    await page.locator("#zoom-in").click();
+    const guide = page.locator(".liens [data-guide]");
+    // Le bord de départ : à gauche, à droite en arabe.
+    const edge = async (id: number) => {
+      const { x, width } = await box(page, id);
+      return lang === "ar" ? x + width : x;
+    };
+    const top = async (id: number) => (await box(page, id)).y;
+    // À quelques pixels du haut du bloc 3, pas pile : le bloc 4 s'y met, et le trait le montre.
+    const off = (await top(3)) - (await top(4));
+    await drag(page, 4, [0, off + 4], false);
+    await expect(guide).toHaveAttribute("d", /^M-?[\d.]+ [\d.]+H/);
+    expect(Math.abs((await top(4)) - (await top(3)))).toBeLessThan(1);
+    await look(page, info, `aligner-${lang}`);
+    // Échap : tout revient, sans trait ni envoi.
+    await page.keyboard.press("Escape");
+    await expect(guide).toHaveCount(0);
+    await page.mouse.up();
+    expect(sql("SELECT count(*) FROM bot_layout")).toBe("0");
+    await drag(page, 4, [0, off + 4]);
+    await expect.poll(() => offset(4)).not.toBe("");
+    await expect(guide).toHaveCount(0);
+    await page.reload();
+    expect(Math.abs((await top(4)) - (await top(3)))).toBeLessThan(1);
+    // De côté : sous le bloc 3, au même bord, quel que soit son écart de hauteur.
+    const across = (await edge(3)) - (await edge(4));
+    await drag(page, 4, [across - 5, 190], false);
+    await expect(guide).toHaveAttribute("d", /^M-?[\d.]+ -?[\d.]+V/);
+    expect(Math.abs((await edge(4)) - (await edge(3)))).toBeLessThan(1);
+    await page.mouse.up();
+    // Loin de tout bord : aucun trait.
+    await expect(page.locator("#etat")).toHaveText(lang === "ar" ? "تم الحفظ" : "Enregistré");
+    await drag(page, 4, [across / 4, 33], false);
+    await expect(guide).toHaveAttribute("d", "");
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+  }
   expect(problems).toEqual([]);
 });
 

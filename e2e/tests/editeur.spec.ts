@@ -222,7 +222,7 @@ async function withFlow(blocks: unknown[], body: () => Promise<void>) {
     await body();
   } finally {
     // L'agent modifie le bot (P2-T39) : un bloc glissé garde sa place, que le parcours suivant ne doit pas reprendre.
-    sql("DELETE FROM bot_layout; DELETE FROM bot_draft_ops; DELETE FROM bot_draft;");
+    sql("DELETE FROM bot_layout; DELETE FROM bot_notes; DELETE FROM bot_draft_ops; DELETE FROM bot_draft;");
   }
 }
 

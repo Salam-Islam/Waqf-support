@@ -509,6 +509,7 @@ async fn ac_p5_t5_viewer_sees_the_online_version_only() -> R {
     seed(&pool, agent).await?;
     sqlx::query("DELETE FROM bot_draft").execute(&pool).await?;
     online(&pool, agent).await?;
+    sqlx::query("INSERT INTO bot_notes (block, text) VALUES (2, 'Entre nous')").execute(&pool).await?;
     for asked in ["/bot", "/bot?version=draft", "/bot?version=live", "/bot?layer=changes", "/bot?layer=translations"] {
         let (_, html) = get(&app, asked, &viewer, "fr").await?;
         assert!(html.contains("Le bot est arrêté"), "{html}");
@@ -519,6 +520,7 @@ async fn ac_p5_t5_viewer_sees_the_online_version_only() -> R {
         );
         for hidden in [
             "Pas encore en ligne",
+            "Entre nous",
             "Titre changé depuis",
             r#"href="/responses/"#,
             "En préparation",
@@ -536,12 +538,18 @@ async fn ac_p5_t5_viewer_sees_the_online_version_only() -> R {
     let (_, other) = get(&app, "/bot?version=draft", &cookie, "fr").await?;
     assert!(block(&other, 2)?.contains("Pas encore en ligne"), "{other}");
     let (_, pending) = get(&app, "/bot", &cookie, "fr").await?;
-    assert!(block(&pending, 2)?.contains("Pas encore en ligne"), "{pending}");
+    assert!(
+        block(&pending, 2)?.contains("Pas encore en ligne") && block(&pending, 2)?.contains("Entre nous"),
+        "{pending}"
+    );
     assert!(pending.contains(r#"<a href="/bot?version=live">En ligne</a>"#), "{pending}");
     sqlx::query("UPDATE bot_live SET state = 'running'").execute(&pool).await?;
     let (_, live) = get(&app, "/bot?version=live", &cookie, "fr").await?;
     assert!(live.contains("n’est pas ouvert sur le site") && live.contains(r#"<a href="/bot">En préparation</a>"#));
-    assert!(block(&live, 2)?.contains("Quel souci ?") && !live.contains("<iframe"), "{live}");
+    assert!(
+        block(&live, 2)?.contains("Quel souci ?") && !live.contains("<iframe") && !live.contains("Entre nous"),
+        "{live}"
+    );
     // Servie au public, et contrôlée comme pour lui : ses empreintes sont aussi celles du journal d'audit.
     let app = app_serving(&pool, web::BotSource::Live, Some(pool.clone()))?;
     let (_, live) = get(&app, "/bot", &viewer, "fr").await?;

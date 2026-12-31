@@ -12,7 +12,7 @@ use domain::{Locale, ResponseId, limits};
 use crate::bot_canvas::{Look, Part, Reader, named_exit};
 use crate::bot_faults::{Faults, Told};
 use crate::bot_fields::{ANSWERS, Field, Questions, SKIPS, content_seal, seal, value as field_value};
-use crate::bot_gesture::targets;
+use crate::bot_gesture::{NOTE, targets};
 use crate::bot_new::New;
 use crate::response_list::language_name;
 
@@ -35,6 +35,8 @@ pub(crate) enum Control {
     /// Une ligne, et sa longueur au plus.
     Line(usize),
     Lines,
+    /// La note de l'équipe, dans sa langue à elle.
+    Note,
     /// Une adresse web, toujours de gauche à droite.
     Address,
     /// Code et nom de chaque choix.
@@ -99,6 +101,8 @@ pub(crate) struct Sheet {
     pub(crate) picture: Option<String>,
     /// L'état de ses boutons, et s'il y a encore place pour un de plus, puis pour un de moins ; `None` : pas de boutons.
     pub(crate) buttons: Option<(String, bool, bool)>,
+    /// La note de l'équipe : un champ pour qui modifie le bot, sinon à lire.
+    pub(crate) note: Option<Fact>,
     /// Un visiteur y lit quelque chose : il se signale (P5-T5d).
     pub(crate) seen: bool,
     /// Il peut mener à l'équipe à la place (P5-T6).
@@ -343,6 +347,18 @@ impl Reader<'_> {
             .collect()
     }
 
+    /// `None` : pas de note, pour qui ne peut pas en écrire.
+    fn noted(&self, id: BlockId, edits: bool) -> Option<Fact> {
+        let note = self.note(id);
+        let label = self.tr.msg("bot-note-title");
+        if edits {
+            let value = note.unwrap_or_default();
+            let input = Input { code: NOTE.to_owned(), lang: None, value, control: Control::Note };
+            return Some(Fact { label, said: Vec::new(), inputs: vec![input], cites: Vec::new() });
+        }
+        note.map(|note| Fact { label, said: wrote(note), inputs: Vec::new(), cites: Vec::new() })
+    }
+
     fn block(&self, id: BlockId) -> Option<Go> {
         self.flow.blocks.iter().find(|block| block.id == id).map(|block| self.go(block))
     }
@@ -384,6 +400,7 @@ impl Reader<'_> {
                     let count = kind.buttons().len();
                     (seal(kind.buttons()), count < limits::BOT_BUTTONS_MAX, count > limits::BOT_BUTTONS_MIN)
                 }),
+                note: self.noted(block.id, edits.is_some()),
                 seen: seen(kind),
                 leaves: is_subject(kind),
             }

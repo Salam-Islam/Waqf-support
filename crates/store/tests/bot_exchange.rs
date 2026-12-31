@@ -13,6 +13,7 @@ use store::bot_approval::SecondPersonPolicy;
 use store::bot_exchange::{ExportOf, FileDigest, Gap, Import, Imported, export, import};
 use store::bot_key::BotKey;
 use store::bot_review::{self, Publish, Rules};
+use store::bot_undo::{self, Outcome, Way};
 use store::responses;
 use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
 
@@ -211,6 +212,31 @@ async fn ac_p5_t15_import_over_old_draft() -> R {
     Ok(())
 }
 
+/// Un import, l'annuler, puis le rétablir changent les numéros des blocs, même quand les deux bots se ressemblent : notes et places partent.
+#[tokio::test]
+async fn ac_p5_t7_undone_import_drops_notes() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    accounts(&pool).await?;
+    for (n, seen, response) in [(1, None, R1), (2, Some(0), R2)] {
+        assert!(
+            send(&pool, n, seen, &file(vec![cited(response, "Connexion", false, &[("fr", "Oui.")])?])?).await?.is_ok()
+        );
+    }
+    let editor = can_edit_bot(&testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?)?;
+    let left = "SELECT (SELECT count(*) FROM bot_layout) + (SELECT count(*) FROM bot_notes)";
+    for (n, way) in [(3, Way::Undo), (4, Way::Redo), (5, Way::Undo)] {
+        run(&pool, "INSERT INTO bot_notes (block, text) VALUES (2, 'Ici')").await?;
+        run(&pool, "INSERT INTO bot_layout (block, x, y) VALUES (2, 8, 8)").await?;
+        let mut conn = pool.acquire().await?;
+        let [undo, redo] = bot_undo::next(&mut conn).await?;
+        let seen = if way == Way::Undo { undo } else { redo }.ok_or("rien à défaire")?;
+        let done = bot_undo::step(&mut conn, &editor, op(n)?, (way, seen), at(NOW)?).await?;
+        assert!(matches!(done, Outcome::Done { .. }), "{done:?}");
+        assert_eq!(count(&pool, left).await?, 0, "{n}");
+    }
+    Ok(())
+}
+
 /// Premier import, sur une base vide : le graphe en attente, les réponses créées sous l'identifiant du fichier, chaque
 /// langue à jour, rien en ligne. Le même fichier ne change plus rien, même identifiant ou non.
 #[tokio::test]
@@ -222,10 +248,12 @@ async fn ac_p5_t3_import_first_content() -> R {
         cited(R2, "Règles", true, &[("en", "Rules."), ("ar", "قواعد.")])?,
     ])?;
     run(&pool, "INSERT INTO bot_layout (block, x, y) VALUES (9, 8, 8)").await?;
+    run(&pool, "INSERT INTO bot_notes (block, text) VALUES (9, 'Avant')").await?;
     assert_eq!(send(&pool, 1, None, &bytes).await?, done(0, 2, 0, &[])?);
     // Les places gardées valaient pour d'autres numéros ; le même fichier, renvoyé, ne défait pas les nouvelles.
-    let places = "SELECT count(*) FROM bot_layout";
+    let places = "SELECT (SELECT count(*) FROM bot_layout) + (SELECT count(*) FROM bot_notes)";
     assert_eq!(count(&pool, places).await?, 0);
+    run(&pool, "INSERT INTO bot_notes (block, text) VALUES (2, 'Après')").await?;
     run(&pool, "INSERT INTO bot_layout (block, x, y) VALUES (2, 8, 8)").await?;
     let pending = draft(&pool).await?;
     assert_eq!((pending.next_block(), pending.next_flow()), (6, 2));
@@ -245,7 +273,7 @@ async fn ac_p5_t3_import_first_content() -> R {
     assert_eq!(unsigned(&pool, 1, None, &bytes).await?, done(0, 0, 0, &[])?);
     assert_eq!(send(&pool, 2, Some(0), &bytes).await?, done(0, 0, 0, &[])?);
     assert_eq!(count(&pool, "SELECT count(*) FROM response_revisions").await?, 4);
-    assert_eq!(count(&pool, places).await?, 1);
+    assert_eq!(count(&pool, places).await?, 2);
     // Le même identifiant pour un autre fichier ne se tait pas.
     let other = file(vec![cited(R1, "Connexion", false, &[("fr", "Autre.")])?])?;
     assert_eq!(send(&pool, 1, Some(0), &other).await?, Err(BotStoreError::Conflict));

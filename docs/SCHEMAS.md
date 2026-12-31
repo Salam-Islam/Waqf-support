@@ -1116,6 +1116,10 @@ erDiagram
     integer x
     integer y
   }
+  bot_notes {
+    bigint block PK
+    text text
+  }
   bot_approvals {
     uuid approver_id PK
     bytea content_digest

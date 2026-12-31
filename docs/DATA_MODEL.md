@@ -1084,7 +1084,7 @@ CREATE UNIQUE INDEX messages_one_bulletin_reply ON messages (bulletin_id, conver
 -- État : jamais créée, REMPLACÉE par les tables bot_* ci-dessous (ADR 0016, BOT §5).
 
 -- État : Prévu (ADR 0019, BOT §16) :
---   notes du dessin (hors empreinte, sans audit ; la place des blocs existe, 0149),
+--   (la place des blocs et leurs notes, hors empreinte et sans audit, existent : 0149 et 0196),
 --   bot_flow_stops (arrêt d'un parcours, motif en liste fermée) ; compteurs par bloc (P5-T8). La délégation
 --   (ancienne P5-T13) devient les droits en plus bot_publish et bot_resume de agent_grants (P5-T14b).
 
@@ -1169,6 +1169,10 @@ CREATE UNIQUE INDEX messages_one_bulletin_reply ON messages (bulletin_id, conver
 --                 PK, x, y (écart avec la place calculée, pixels, sens de lecture ; ±20 000, pas tous deux nuls). Sans ligne : place
 --                 calculée. Hors empreinte, révision et journal. Lignes de blocs retirés gardées pour « Annuler », ôtées au-delà de
 --                 600 lignes [DOM] ; un import qui change le graphe vide la table. app_ro : aucun droit.
+-- 0196 (P5-T7, `store::bot_notes`) : bot_notes, notes de l'équipe sur les blocs des changements en attente : block (numéro) PK, text (1 à
+--                 500 caractères [DB]). Hors empreinte, révision, journal et versions. Note d'un bloc retiré gardée pour « Annuler », ôtée au-delà
+--                 de 600 lignes [DOM] ; un import qui change le graphe vide la table, comme son annulation et son rétablissement : `undo` et `redo`
+--                 d'un import gardent son `file_digest` dans bot_draft_ops. app_rw : SELECT, INSERT, DELETE, UPDATE (text). app_ro : aucun droit.
 -- 0143 (P5-T15f, `store::bot_review`) : bot_version_images, (version, image_id) PK, écrites avec la version ; image_id →
 --                 article_images [DB] : l'image d'une version ne s'efface pas. app_rw : SELECT, INSERT, DELETE (déclencheur
 --                 bot_version_images_kept : version caviardée seulement ; tout rôle sauf migrator et superutilisateur). app_ro : rien.
@@ -1411,6 +1415,7 @@ l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse
 | `ai_feedback` | `comment` à NULL pour les conversations du contact |
 | `kb_feedback` | non concerné (anonyme) |
 | `bot_layout` | non concerné : place des blocs du bot dans le dessin, sans lien avec une personne |
+| `bot_notes` | non concerné : textes de l'équipe sur le bot, sans lien avec un contact (règle d'écriture dite avec le champ, aucun contrôle automatique) |
 | `bot_stats_daily` | non concerné : des nombres par jour, sans lien avec une personne |
 | `bot_reports` | non concerné : textes de l'équipe sur le bot, sans lien avec un contact (règle d'écriture dite sous le champ, aucun contrôle automatique) ; supprimés après la durée réglée (366 jours après la suite donnée, sans réglage) |
 | `bot_reviews` | non concerné : un membre de l'équipe et une date, sans lien avec un contact |

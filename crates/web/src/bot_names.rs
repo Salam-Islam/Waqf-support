@@ -98,6 +98,7 @@ impl Cited {
                 .collect(),
             articles: titles(self.articles, tr.lang()),
             lists: self.lists.into_iter().map(|(id, name)| (id, name.as_str().to_owned())).collect(),
+            ..Names::default()
         }
     }
 }

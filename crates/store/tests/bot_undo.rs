@@ -4,11 +4,13 @@ use std::collections::BTreeMap;
 
 use domain::authz::{CanEditBot, can_edit_bot};
 use domain::bot::graph::{BlockId, BlockKind, GraphDraft, GraphOp};
+use domain::bot::note::BlockNote;
 use domain::role::Role;
 use domain::{AgentId, BotOpId, Timestamp, limits};
 use sqlx::PgPool;
 use store::bot::{self, BotStoreError};
 use store::bot_layout::{self, Offset};
+use store::bot_notes;
 use store::bot_undo::{self, Outcome, Way};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -159,12 +161,17 @@ async fn ac_p5_t7_undo_keeps_places_of_the_same_blocks() -> R {
     let (mut bench, kb) = Bench::new().await?;
     let place = BTreeMap::from([(BlockId::new(2)?, Offset::new(8, 8).ok_or("hors du dessin")?)]);
     bot_layout::set(&mut *bench.pool.acquire().await?, &kb, &place).await?;
+    let note = BlockNote::parse("À revoir")?;
+    bot_notes::set(&mut *bench.pool.acquire().await?, &kb, BlockId::new(2)?, "", note.as_ref()).await?;
     bench.apply(&kb, gesture(0)?).await?;
     bench.back(&kb, Way::Undo).await?;
     bench.back(&kb, Way::Redo).await?;
     assert_eq!(bot_layout::all(&mut *bench.pool.acquire().await?).await?, place);
+    assert_eq!(bot_notes::all(&mut *bench.pool.acquire().await?).await?.len(), 1);
     bench.apply(&kb, GraphOp::SetBlock { id: BlockId::new(2)?, kind: BlockKind::Team }).await?;
     bench.back(&kb, Way::Undo).await?;
-    assert!(bot_layout::all(&mut *bench.pool.acquire().await?).await?.is_empty());
+    // Une autre sorte de bloc sous le même numéro n'est pas un import : rien ne se perd.
+    assert_eq!(bot_layout::all(&mut *bench.pool.acquire().await?).await?, place);
+    assert_eq!(bot_notes::all(&mut *bench.pool.acquire().await?).await?.len(), 1);
     Ok(())
 }

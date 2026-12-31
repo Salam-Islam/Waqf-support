@@ -91,7 +91,7 @@ pub(crate) const PREVIEW_SCRIPT: Asset = Asset {
 /// Script du dessin du bot dans l'éditeur (P5-T11), seul sur `/bot`.
 pub(crate) const CANVAS_SCRIPT: Asset = Asset {
     name: "waqf-canevas.js",
-    integrity: "sha384-GHHyTLJnm76xRmKespSvV+F1mFbh9g5+1JwGFLBcchliel1GmZeC9Ulp4lWsF6f4",
+    integrity: "sha384-/+sB4L4IuG68DmnX40E6Szpnca4LaChCxokE1PwQM+glxgFSGgztMqD4Hb0NhAsy",
     body: include_bytes!("../static/waqf-canevas.js"),
 };
 
@@ -119,7 +119,7 @@ pub(crate) const GROUP_SCRIPT: Asset = Asset {
 /// Gestes de l'éditeur du bot (P5-T7), seul sur `/bot`, pour qui modifie le bot.
 pub(crate) const GESTURES_SCRIPT: Asset = Asset {
     name: "waqf-gestes.js",
-    integrity: "sha384-K9P1AHOJmaxLpC7zB5UqqcAYnCTPLwrJ5Y0EeRZxGD2JL7sPXNX5RnD61cmlsP6x",
+    integrity: "sha384-fs3i+t9jAms2AFwcv2Wt1oeb+BjQ1yKVz7M9w1umTgsQYfQ2JU1Z94YU8JCYriDe",
     body: include_bytes!("../static/waqf-gestes.js"),
 };
 
@@ -134,7 +134,7 @@ pub(crate) const HOME_SCRIPT: Asset = Asset {
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-6W8Gg8ILv2gflU6DZ8U1OjKvGwheyTnnRPweZi3cznR/WvasMWRz/W5sFWHgpold",
+    integrity: "sha384-UTOw05m5agzKeNjSV0UFh5wQ/X70OHfLy5dxZ4bEk3fsGpbbHmUu3NJrOKhHPtXK",
     body: include_bytes!("../static/waqf.css"),
 };
 

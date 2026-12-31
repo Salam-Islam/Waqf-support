@@ -2,7 +2,7 @@
 //! sous-parcours (sorties nommées, un niveau d'appel), faits de blocs typés, le Début en premier ; chaque sortie porte un
 //! lien au plus vers un bloc du même parcours. [`Graph::new`] refuse tout graphe qui ne tient pas les règles « bien
 //! formé », quel que soit le chemin ; ce qui ne bloque que la mise en ligne relève de « prêt » (e2). La disposition
-//! (positions, notes) vit hors du contenu (`bot_layout`, ADR 0019 §3).
+//! (positions, notes) vit hors du contenu (`bot_layout`, `bot_notes`, ADR 0019 §3).
 //!
 //! Ajouter une sorte de bloc à [`BlockKind`] ne compile pas tant que chaque règle ne la traite pas : une règle qui regarde
 //! toutes les sortes les nomme, sans cas « le reste » (BOT §17).

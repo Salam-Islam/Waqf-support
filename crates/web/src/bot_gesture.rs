@@ -3,7 +3,7 @@
 //! phrase, dans la langue de la personne ; rien n'est écrit et sa saisie reste dans le champ.
 //!
 //! Un champ part avec ce qu'il contenait à l'ouverture (`was`) : deux personnes ne se gênent que sur le même champ, et rien
-//! n'est écrasé sans être lu. Seule la place d'un bloc dans le dessin, qui ne change rien au bot, prend la dernière demandée.
+//! n'est écrasé sans être lu. Une note de l'équipe s'écrit de même, sans changer le bot. Seule la place d'un bloc dans le dessin, qui ne change rien au bot, prend la dernière demandée.
 
 use axum::body::Bytes;
 use axum::extract::State;
@@ -14,6 +14,7 @@ use domain::bot::Label;
 use domain::bot::graph::{
     BlockId, BlockKind, Flow, FlowId, FlowKind, Graph, GraphDraft, GraphError, GraphOp, GraphOpError,
 };
+use domain::bot::note::BlockNote;
 use domain::response::AllowedLinks;
 use domain::{ArticleImageId, BotOpId, limits};
 use sqlx::PgConnection;
@@ -21,6 +22,7 @@ use store::agents;
 use store::article_images::{self, ImageState};
 use store::bot::{self, BotStoreError};
 use store::bot_layout::{self, Offset, Offsets};
+use store::bot_notes;
 use store::bot_undo::{self, Outcome, Way};
 
 use crate::bot_canvas::named_exit;
@@ -36,6 +38,12 @@ enum Asked {
     Set {
         block: BlockId,
         field: Field,
+        was: String,
+        typed: String,
+    },
+    /// La note de l'équipe sur un bloc, d'un champ comme les autres : le bot ne change pas.
+    Note {
+        block: BlockId,
         was: String,
         typed: String,
     },
@@ -129,6 +137,9 @@ impl Asked {
         };
         let was = || target(&field("was")?);
         let asked = match field("gesture")?.as_ref() {
+            "set" if field("field")? == NOTE => {
+                Self::Note { block: block()?, was: field("was")?.into_owned(), typed: field("value")?.into_owned() }
+            }
             "set" => Self::Set {
                 block: block()?,
                 field: Field::parse(&field("field")?)?,
@@ -167,6 +178,9 @@ impl Asked {
         Some((op, asked))
     }
 }
+
+/// Le champ d'une note, à la place d'un code de `Field`.
+pub(crate) const NOTE: &str = "note";
 
 const START_OP: &str = "0193b5f0-0000-7000-8000-000000000b07";
 
@@ -244,8 +258,8 @@ fn still_ends(graph: &Graph, at: BlockId, choice: &str) -> Result<(), Refusal> {
 fn plan(draft: &GraphDraft, asked: &Asked, (allowed, name): (&AllowedLinks, &str)) -> Result<Option<GraphOp>, Refusal> {
     let graph = draft.graph();
     match asked {
-        // Décidés avant : `step_back` remet le graphe gardé, et une place n'est pas dans le graphe.
-        Asked::Step(..) | Asked::Place(_) | Asked::Start => Err(GONE),
+        // Décidés avant : `step_back` remet le graphe gardé ; une place et une note ne sont pas dans le graphe.
+        Asked::Step(..) | Asked::Place(_) | Asked::Note { .. } | Asked::Start => Err(GONE),
         Asked::Set { block, field, was, typed } => {
             if matches!((field, kind_of(graph, *block)), (Field::Cited, Some(BlockKind::SubEnd { .. }))) {
                 still_ends(graph, *block, typed)?;
@@ -489,6 +503,11 @@ pub(crate) async fn gesture(
         }
         if let Asked::Place(places) = &asked {
             bot_layout::set(&mut conn, &cap, places).await?;
+            return Ok(Ok(None));
+        }
+        if let Asked::Note { block, was, typed } = &asked {
+            let note = BlockNote::parse(typed).map_err(|_| Refused("bot-note-too-long"))?;
+            bot_notes::set(&mut conn, &cap, *block, was, note.as_ref()).await?;
             return Ok(Ok(None));
         }
         write(&mut conn, (&state, &cap, &images), (op, &asked), &tr).await.map(Ok)

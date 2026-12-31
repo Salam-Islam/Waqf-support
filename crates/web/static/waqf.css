@@ -1102,7 +1102,7 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
   .res .q { inline-size: auto; }
 }
 /* Éditeur du bot (P5-T11) : un parcours dessiné. `waqf-canevas.js` pose les blocs (`data-pose`) ; sans lui, une liste. Les hauteurs
-   d'un bloc sont celles de `web::bot_canvas` : 33 px d'en-tête, 52 de texte, 28 pour la couche choisie, 28 à corriger, 28 par sortie, 5 en bas. */
+   d'un bloc sont celles de `web::bot_canvas` : 33 px d'en-tête, 52 de texte, 28 pour la couche choisie, 28 à corriger, 28 pour la note, 28 par sortie, 5 en bas. */
 .seule > main.atelier { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
 .seule > main.atelier > * { max-inline-size: none; }
 .atelier > .page-tete { display: block; margin: 0; border-block-end: var(--trait-l) solid var(--trait-doux); }
@@ -1162,6 +1162,7 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .liens [data-lie] { stroke: var(--action); stroke-width: 2.5; }
 .liens #fleche polyline { stroke: var(--trait); }
 .liens #fleche-liee polyline { stroke: var(--action); }
+.liens [data-guide] { stroke: var(--action); stroke-width: 1; stroke-dasharray: 3 3; }
 .liens [data-neuf] { stroke: var(--action); stroke-width: 2; stroke-dasharray: 6 4; }
 .toile[data-tire] .bloc[data-vise] { border-color: var(--action); box-shadow: 0 0 0 2px var(--action); }
 /* La couleur d'un bloc dit sa famille ; son nom et son icône aussi. */
@@ -1177,7 +1178,7 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .bloc:focus-visible { outline-width: min(24px, 3px / var(--zoom, 1)); outline-offset: 0; scroll-margin: 12px 32px; z-index: 1; }
 .bloc-tete { display: flex; gap: 6px; align-items: center; block-size: 32px; padding-inline: 10px; background: var(--genre-fond); color: var(--genre); font-weight: var(--gras-nom); }
 .bloc:not(:has(.bloc-texte, ul)) { background: var(--genre-fond); }
-.bloc-tete span, :is(.bloc-couche, .bloc-faute) > span, .bloc li, .bloc li > [dir], .bloc-adresse { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bloc-tete span, :is(.bloc-couche, .bloc-faute, .bloc-note) > span, .bloc li, .bloc li > [dir], .bloc-adresse { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bloc-texte { box-sizing: border-box; block-size: 52px; padding: 6px 10px; overflow-wrap: anywhere; }
 .bloc-texte p:only-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .bloc-texte p:not(:only-child) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1186,8 +1187,13 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .bloc li { box-sizing: border-box; block-size: 28px; padding: 3px 10px; border-block-start: var(--trait-l) solid var(--trait-doux); }
 .bloc-couche { background: var(--cote); color: var(--encre-2); }
 .bloc-couche[data-reste] { background: var(--prudence-fond); color: var(--prudence); }
-:is(.bloc-couche, .bloc-faute) { display: flex; gap: 6px; align-items: center; box-sizing: border-box; block-size: 28px; padding-inline: 10px; border-block-start: var(--trait-l) solid var(--trait-doux); }
+:is(.bloc-couche, .bloc-faute, .bloc-note) { display: flex; gap: 6px; align-items: center; box-sizing: border-box; block-size: 28px; padding-inline: 10px; border-block-start: var(--trait-l) solid var(--trait-doux); }
 .bloc-faute { background: var(--prudence-fond); color: var(--prudence); }
+/* Une note de l'équipe : la barre safran des notes internes. */
+.bloc-note { border-inline-start: 3px solid var(--prudence-trait); padding-inline-start: 7px; color: var(--encre-2); font-size: var(--t-12); }
+.bloc-note .icon, .plan-note .icon { color: var(--prudence); }
+.reglage-note { padding-inline-start: var(--u3); border-inline-start: 3px solid var(--prudence-trait); }
+.reglage-note small { font-weight: var(--gras-texte); }
 :is(.bloc-couche, .bloc-faute) b { flex: none; font-weight: var(--gras-nom); }
 .bloc[role="option"] { cursor: pointer; }
 .bloc[role="option"]:hover { border-color: var(--genre); }
@@ -1208,6 +1214,8 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .plan small { color: var(--encre-3); font-size: var(--t-12); }
 :is(.a-corriger summary, .fautes h3) .icon { vertical-align: -3px; }
 .plan small.plan-faute { display: inline-flex; flex: none; white-space: nowrap; gap: var(--u1); align-items: center; color: var(--prudence); }
+.plan .plan-note { display: inline-flex; gap: var(--u1); min-inline-size: 0; }
+.plan .plan-note bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-inline-size: 24rem; }
 .plan .plan-faute .icon { align-self: center; margin: 0; color: inherit; }
 .fautes-nombre { color: var(--prudence); font-weight: 400; }
 .a-corriger { font-size: var(--t-13); }
@@ -1343,7 +1351,7 @@ div[data-boutons] > [data-change=add] { margin-block-start: var(--u3); }
   .etabli:has(> .reglage:not([hidden])) > :is(.canevas, .plan) { display: none; }
 }
 /* De loin : le texte du bloc seul, en grand ; le reste est encore lu par un lecteur d'écran. */
-[data-loin] .bloc:has(.bloc-texte) .bloc-tete, [data-loin] .bloc :is(li, .bloc-adresse) { opacity: 0; }
+[data-loin] .bloc:has(.bloc-texte) .bloc-tete, [data-loin] .bloc :is(li, .bloc-adresse, .bloc-note) { opacity: 0; }
 [data-loin] .bloc .bloc-plus { display: none; }
 [data-loin] .bloc { border-width: 2px; border-color: var(--genre); background: var(--genre-fond); }
 [data-loin] .bloc-tete { font-size: 26px; line-height: 32px; }
