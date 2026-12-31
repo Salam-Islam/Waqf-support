@@ -196,6 +196,20 @@ async fn ac_p6_t3_reply_with_a_missing_part_is_refused() -> R {
     Ok(())
 }
 
+/// Une réponse très raccourcie est refusée au-delà de `AI_TRANSLATION_SPARE_CHARS` caractères, pas à cette taille.
+#[tokio::test]
+async fn ac_p6_t3_shortest_reply_is_exact() -> R {
+    let source = |chars| written("الشاشة سوداء يا إخوتي ", chars);
+    assert!(asked(TextKind::Reply, &source(limits::AI_TRANSLATION_SPARE_CHARS), "Écran noir.").await?.0.is_ok());
+    // Un sixième tout juste.
+    let sixth = "L'écran est noir.";
+    let from = sixth.chars().count() * limits::AI_TRANSLATION_SHRINK;
+    assert!(from > limits::AI_TRANSLATION_SPARE_CHARS && asked(TextKind::Reply, &source(from), sixth).await?.0.is_ok());
+    let refused = asked(TextKind::Reply, &source(limits::AI_TRANSLATION_SPARE_CHARS + 1), "Écran noir.").await?.0.err();
+    assert_eq!(refused, Some(NoTranslation::Refused(Unfaithful::Shape)));
+    Ok(())
+}
+
 /// Un mot pris pour un secret revient tel que l'agent l'a écrit : `[SECRET_1]` ne part jamais. Celui d'un message reçu reste masqué.
 #[tokio::test]
 async fn ac_p6_t3_reply_never_leaves_a_secret_tag() -> R {
