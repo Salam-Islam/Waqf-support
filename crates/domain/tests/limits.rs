@@ -640,3 +640,8 @@ fn ac_p6_t11_service_and_relay_limits() {
     assert_eq!(limits::AI_RELAY_ANSWER_TIMEOUT.as_secs(), limits::AI_RELAY_OPEN_TIMEOUT.as_secs() + 5);
     assert_eq!(limits::AI_RELAY_TUNNEL_MAX.as_secs(), limits::AI_CALL_TIMEOUT_MAX.as_secs() + 60);
 }
+
+#[test]
+fn ac_p5_t3_exports_at_once_limit() {
+    assert_eq!(limits::BOT_EXPORTS_AT_ONCE, 2);
+}

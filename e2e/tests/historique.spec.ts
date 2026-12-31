@@ -211,6 +211,7 @@ test("ac_p5_t3_redact_and_export_a_version_e2e", async ({ page, context }, info)
   await page.goto("/bot/history/41");
   await page.getByRole("link", { name: "Exporter cette version…" }).click();
   await confirm.click();
+  await expect(page.locator("#bot-export button")).toBeFocused();
   const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Enter")]);
   expect(download.suggestedFilename()).toBe("bot-version-41.json");
   expect(readFileSync(await download.path(), "utf8")).toBe(plan("Quel souci ?", "", 3));

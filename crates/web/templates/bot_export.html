@@ -23,7 +23,7 @@
 {% include "bot_locked.html" %}
 {%- else %}
 {% include "reauth_form.html" %}
-<form id="bot-export" method="post" action="/bot/export" data-after-reauth hidden data-done='{{ tr.msg("bot-export-done") }}' data-error='{{ tr.msg("bot-export-error") }}' data-conflict='{{ tr.msg("bot-export-stale") }}' data-locked='{{ tr.msg("bot-gesture-locked") }}' data-large='{{ tr.msg("bot-export-large") }}' data-missing='{{ tr.msg("bot-export-missing") }}' data-unreadable='{{ tr.msg("bot-log-unreadable") }}'>
+<form id="bot-export" method="post" action="/bot/export" data-after-reauth hidden data-done='{{ tr.msg("bot-export-done") }}' data-error='{{ tr.msg("bot-export-error") }}' data-conflict='{{ tr.msg("bot-export-stale") }}' data-locked='{{ tr.msg("bot-gesture-locked") }}' data-busy='{{ tr.msg("bot-export-busy") }}' data-large='{{ tr.msg("bot-export-large") }}' data-missing='{{ tr.msg("bot-export-missing") }}' data-unreadable='{{ tr.msg("bot-log-unreadable") }}'>
 <input type="hidden" name="version" value="{% if let Some(v) = version %}{{ v }}{% else %}pending{% endif %}">
 <button>{{ tr.msg("bot-export-do") }}</button>
 </form>

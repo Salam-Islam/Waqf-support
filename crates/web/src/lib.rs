@@ -240,6 +240,8 @@ struct AppState {
     list_exports: Arc<tokio::sync::Semaphore>,
     /// Export du journal d'audit en cours (P2-T24), au plus `AUDIT_EXPORTS_AT_ONCE` ; et ces exports, comptés par compte.
     audit_slot: Arc<tokio::sync::Semaphore>,
+    /// Exports du bot en cours (P5-T3g), au plus `BOT_EXPORTS_AT_ONCE`.
+    bot_exports: Arc<tokio::sync::Semaphore>,
     audit_exports: Arc<rate_limit::RateLimiter<domain::AgentId>>,
     /// Aperçus d'articles en cours (P4-T1f), au plus `ARTICLE_PREVIEWS_MAX`.
     kb_previews: Arc<tokio::sync::Semaphore>,
@@ -508,6 +510,7 @@ fn build(
         person_exports: Arc::new(tokio::sync::Semaphore::new(limits::CONTACT_EXPORT_SCREENS_AT_ONCE)),
         list_exports: Arc::new(tokio::sync::Semaphore::new(limits::BOT_LIST_EXPORTS_AT_ONCE)),
         audit_slot: Arc::new(tokio::sync::Semaphore::new(limits::AUDIT_EXPORTS_AT_ONCE)),
+        bot_exports: Arc::new(tokio::sync::Semaphore::new(limits::BOT_EXPORTS_AT_ONCE)),
         audit_exports: Arc::new(rate_limit::RateLimiter::audit_export()),
         reports: options.reports,
         help: Arc::new(help_media::Help::new(options.help)),

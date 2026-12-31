@@ -103,6 +103,15 @@ fn on_content(aim: &Purpose, content: ContentDigest) -> Option<ReauthPurpose> {
     }
 }
 
+/// L'export ou l'effacement que la clé signe pour cette version ; `None` : ce geste n'en a pas, ou elle est mal écrite.
+fn on_version(aim: &Purpose, version: &str) -> Option<ReauthPurpose> {
+    match aim {
+        Purpose::BotExport => crate::bot_export::target(version).map(ReauthPurpose::BotExport),
+        Purpose::BotRedact => version.parse().ok().map(ReauthPurpose::BotRedact),
+        _ => None,
+    }
+}
+
 pub(crate) async fn options(
     State(state): State<AppState>,
     Signed { session: hash, principal }: Signed,
@@ -127,14 +136,11 @@ pub(crate) async fn options(
             let Some(file) = file else { return StatusCode::UNPROCESSABLE_ENTITY.into_response() };
             ReauthPurpose::BotImport(FileDigest::claimed(file))
         }
-        Purpose::BotExport => match req.version.as_deref().and_then(crate::bot_export::target) {
-            Some(of) => ReauthPurpose::BotExport(of),
-            None => return StatusCode::UNPROCESSABLE_ENTITY.into_response(),
-        },
-        Purpose::BotRedact => match req.version.map(|version| version.parse()) {
-            Some(Ok(version)) => ReauthPurpose::BotRedact(version),
-            _ => return StatusCode::UNPROCESSABLE_ENTITY.into_response(),
-        },
+        aim @ (Purpose::BotExport | Purpose::BotRedact) => {
+            let signed = req.version.as_deref().and_then(|version| on_version(&aim, version));
+            let Some(signed) = signed else { return StatusCode::UNPROCESSABLE_ENTITY.into_response() };
+            signed
+        }
         Purpose::BotConfirm => {
             let mark = req.mark.and_then(|mark| mark.parse().ok());
             let revision = req.revision.and_then(|revision| revision.parse().ok());
@@ -271,10 +277,11 @@ pub(crate) async fn finish(
 
 #[cfg(test)]
 mod tests {
+    use store::bot_exchange::ExportOf;
     use store::bot_review::ContentDigest;
     use store::sessions::ReauthPurpose;
 
-    use super::{Purpose, on_content};
+    use super::{Purpose, on_content, on_version};
 
     /// Chaque geste du bot a sa propre signature : celle d'un arrêt ne met rien en ligne.
     #[test]
@@ -293,5 +300,19 @@ mod tests {
             assert_eq!(on_content(&aim, content), signed);
         }
         Ok(())
+    }
+
+    /// Exporter et effacer ne se signent pas l'un pour l'autre.
+    #[test]
+    fn ac_p5_t3_export_and_redact_sign_their_own_purpose() {
+        for (aim, version, signed) in [
+            (Purpose::BotExport, "7", Some(ReauthPurpose::BotExport(ExportOf::Version(7)))),
+            (Purpose::BotExport, "pending", Some(ReauthPurpose::BotExport(ExportOf::Pending))),
+            (Purpose::BotRedact, "7", Some(ReauthPurpose::BotRedact(7))),
+            (Purpose::BotRedact, "pending", None),
+            (Purpose::ManageTeam, "7", None),
+        ] {
+            assert_eq!(on_version(&aim, version), signed, "{version}");
+        }
     }
 }

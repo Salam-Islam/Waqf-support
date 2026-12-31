@@ -7,6 +7,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Request, StatusCode, header};
+use axum::response::Response;
 use data_encoding::BASE64URL_NOPAD;
 use domain::{AgentId, Timestamp, limits};
 use sqlx::PgPool;
@@ -92,7 +93,7 @@ impl Said {
     }
 }
 
-async fn post(app: &Router, path: &str, who: &Who, body: &str, signed: bool) -> R<Said> {
+async fn send(app: &Router, path: &str, who: &Who, body: &str, signed: bool) -> R<Response> {
     let res =
         app.clone().oneshot(Request::get("/login").header(header::COOKIE, &who.cookie).body(Body::empty())?).await?;
     let cookie = res.headers().get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?;
@@ -109,7 +110,11 @@ async fn post(app: &Router, path: &str, who: &Who, body: &str, signed: bool) -> 
     if signed {
         req = req.header("X-Waqf-Reauth", BASE64URL_NOPAD.encode(&TOKEN));
     }
-    let res = app.clone().oneshot(req.body(Body::from(body.to_owned()))?).await?;
+    Ok(app.clone().oneshot(req.body(Body::from(body.to_owned()))?).await?)
+}
+
+async fn post(app: &Router, path: &str, who: &Who, body: &str, signed: bool) -> R<Said> {
+    let res = send(app, path, who, body, signed).await?;
     let why = res.headers().get("X-Waqf-Refused").map(|why| why.to_str().map(str::to_owned)).transpose()?;
     let (status, headers) = (res.status(), res.headers().clone());
     Ok(Said { status, why, headers, body: to_bytes(res.into_body(), 1 << 23).await?.to_vec() })
@@ -307,6 +312,8 @@ async fn ac_p5_t3_redact_screen_erases_an_old_version() -> R {
         r#"name="version" value="1""#,
         "sans retour possible",
         "sauvegardes",
+        "avant ou après celle-ci",
+        "Les images de cette version restent",
         "bibliothèque",
         "Note 1",
     ] {
@@ -316,7 +323,9 @@ async fn ac_p5_t3_redact_screen_erases_an_old_version() -> R {
     assert_eq!(redact(&app, &admin, "1", true).await?.status, StatusCode::UNAUTHORIZED);
     sign(&pool, &admin, ReauthPurpose::BotRedact(1)).await?;
     for _ in 0..2 {
-        assert_eq!(redact(&app, &admin, "1", true).await?.refusal(), (StatusCode::NO_CONTENT, None));
+        let said = redact(&app, &admin, "1", true).await?;
+        assert_eq!(said.refusal(), (StatusCode::NO_CONTENT, None));
+        assert_eq!(said.headers.get(header::CACHE_CONTROL).ok_or("cache")?, "no-store");
     }
     let left =
         "SELECT count(*) FROM bot_versions WHERE number = 1 AND texts = '' AND note = '' AND redacted_at IS NOT NULL";
@@ -424,6 +433,42 @@ async fn ac_p5_t3_export_and_redact_bodies_are_bounded() -> R {
     for path in ["/bot/export", "/bot/redact"] {
         let body = format!(r#"{{"version":"{}"}}"#, "1".repeat(limits::BOT_GESTURE_MAX_BYTES));
         assert_eq!(post(&app, path, &admin, &body, true).await?.status, StatusCode::PAYLOAD_TOO_LARGE, "{path}");
+    }
+    Ok(())
+}
+
+/// Un export tient sa place jusqu'au bout du téléchargement, sans prendre celles des fichiers joints ; puis il la rend.
+#[tokio::test]
+async fn ac_p5_t3_exports_at_once_are_bounded() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let admin = who(&pool, "admin").await?;
+    version(&pool, 1, &plan("Une.")).await?;
+    let one = r#"{"version":"1"}"#;
+    let mut held = Vec::new();
+    for _ in 0..limits::BOT_EXPORTS_AT_ONCE {
+        sign(&pool, &admin, ReauthPurpose::BotExport(ExportOf::Version(1))).await?;
+        let res = send(&app, "/bot/export", &admin, one, true).await?;
+        assert_eq!(res.status(), OK);
+        held.push(res);
+    }
+    sign(&pool, &admin, ReauthPurpose::BotExport(ExportOf::Version(1))).await?;
+    assert_eq!(export(&app, &admin, "1", true).await?.refusal(), (StatusCode::LOCKED, Some("busy")));
+    drop(held);
+    assert_eq!(export(&app, &admin, "1", true).await?.status, OK);
+    Ok(())
+}
+
+/// Une base qui ne répond pas comme prévu se dit en panne, jamais par une page vide.
+#[tokio::test]
+async fn ac_p5_t3_export_and_redact_screens_say_a_failure() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let admin = who(&pool, "admin").await?;
+    sqlx::query("ALTER TABLE bot_draft RENAME TO bot_draft_absente").execute(&pool).await?;
+    sqlx::query("ALTER TABLE bot_versions RENAME TO bot_versions_absente").execute(&pool).await?;
+    for uri in ["/bot/export", "/bot/history/1/export", "/bot/history/1/redact"] {
+        assert_eq!(get(&app, uri, &admin).await?.0, StatusCode::INTERNAL_SERVER_ERROR, "{uri}");
     }
     Ok(())
 }

@@ -149,9 +149,9 @@ pub(crate) async fn export(
     let Ok(cap) = can_administer_bot(&principal) else { return StatusCode::FORBIDDEN.into_response() };
     let Some(of) = target(&req.version) else { return StatusCode::UNPROCESSABLE_ENTITY.into_response() };
     let Some(token) = token(&headers) else { return refused(&state, &headers) };
-    // Mêmes places que l'import : la mémoire que prennent ces fichiers a une seule borne.
-    let Ok(slot) = state.uploads.clone().try_acquire_owned() else {
-        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    // Des places à part : un téléchargement figé ne bloque pas les fichiers que les agents joignent.
+    let Ok(slot) = state.bot_exports.clone().try_acquire_owned() else {
+        return (StatusCode::LOCKED, [("X-Waqf-Refused", "busy")]).into_response();
     };
     let key = BotKey { session: &session, token: &token };
     let made =

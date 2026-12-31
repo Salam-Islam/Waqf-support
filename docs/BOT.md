@@ -202,9 +202,10 @@ opaque propre à la version, jamais son numéro.
    contenu illicite publiés par erreur). La note part aussi. L'empreinte d'origine et une ligne d'audit restent ; la version ne peut plus être remise
    en ligne ni exportée (écran `/bot/history/{numéro}/redact`, P5-T3g). C'est la seule exception à l'ajout seul : un déclencheur de la base n'admet que ce changement (P5-T3d,
    `store::bot_redact`). La version désignée ne se caviarde pas, même bot arrêté : en mettre d'abord une autre en ligne. **Le même texte peut
-   rester ailleurs**, à effacer à part : une autre version (un retour arrière est une copie), les changements en attente et leurs gestes, la
+   rester ailleurs**, à effacer à part : toute autre version mise en ligne tant qu'il y était (chacune est une copie complète), les changements en attente et leurs gestes, la
    bibliothèque, un fichier exporté, les sauvegardes et, un temps, les fichiers de la base (journal, lignes pas encore nettoyées). L'empreinte de
-   l'enregistrement, gardée, couvre la note : qui a accès à la base peut retrouver une note très courte par essais. L'écran dit tout cela avant la clé d'accès, et que les demandes arrivées
+   l'enregistrement, gardée, couvre la note : qui a accès à la base peut retrouver une note très courte par essais, et celle
+   du contenu un numéro, si une version presque identique existe encore. Les images restent jusqu'à la purge, si rien d'autre ne les cite. L'écran dit tout cela avant la clé d'accès, et que les demandes arrivées
    par cette version perdent l'intitulé des questions. Une version réécrite en base ne s'exporte pas, mais ses textes s'effacent.
 
 - **Première mise en service** : le contenu entre par import dans les changements en attente ; la première version est créée par une commande
