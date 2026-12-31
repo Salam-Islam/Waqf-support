@@ -53,6 +53,8 @@ pub async fn pass(
 /// Un tour par `RETENTION_PERIOD`, lot par lot. Réglages illisibles : rien ne change.
 pub async fn run<C: Clock, P: Pause>(pool: &PgPool, live: &Live, clock: &C, pause: &mut P) {
     let mut after = None;
+    // Personnes reportées depuis le début du tour.
+    let mut postponed = 0_usize;
     loop {
         let work = async {
             let keep = live.reload(pool).await?.settings.kept.anonymise();
@@ -60,6 +62,7 @@ pub async fn run<C: Clock, P: Pause>(pool: &PgPool, live: &Live, clock: &C, paus
             // Option éteinte, ou date d'avant 1970.
             let Some(before) = keep.and_then(|keep| now.checked_sub(keep).ok()) else {
                 after = None;
+                postponed = 0;
                 return Ok(Pass::default());
             };
             pass(pool, before, now, &mut after).await
@@ -76,7 +79,20 @@ pub async fn run<C: Clock, P: Pause>(pool: &PgPool, live: &Live, clock: &C, paus
                 } else {
                     timed.done(pass_log::count(pass.done));
                 }
-                if after.is_some() { limits::RETENTION_BATCH_PAUSE } else { limits::RETENTION_PERIOD }
+                postponed = postponed.saturating_add(pass.busy);
+                if after.is_some() {
+                    limits::RETENTION_BATCH_PAUSE
+                } else {
+                    // Voulu, mais dit une fois par tour : sinon l'option cochée semble ne rien faire.
+                    if postponed > 0 {
+                        tracing::info!(
+                            contacts = postponed,
+                            "personnes reportées au prochain tour : un email attend son traitement, ou leur fiche est occupée"
+                        );
+                    }
+                    postponed = 0;
+                    limits::RETENTION_PERIOD
+                }
             }
             Err(error) => {
                 tracing::warn!(%error, "anonymisation interrompue, nouvel essai");

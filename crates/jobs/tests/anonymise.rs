@@ -212,6 +212,52 @@ async fn ac_p2_t8b_old_requests_wait_for_the_mail() -> TestResult {
     Ok(())
 }
 
+/// Reportées, les personnes se disent au journal, par leur nombre et une fois par tour, même en plusieurs lots (P1-T22u).
+#[tokio::test]
+async fn ac_p1_t22_postponed_people_are_said_once_a_round() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app_pool(&pool).await?;
+    let live = Live::new(ServiceSettings::default());
+    seed(&pool).await?;
+    sqlx::raw_sql(OLD).execute(&pool).await?;
+    people(&pool, BATCH, 800).await?;
+    choose(&pool, 24).await?;
+    sqlx::query(
+        "INSERT INTO inbound_emails (mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes)
+         VALUES ('0190a8f0-0000-7000-8000-0000000000b1', 'inbox', 1, 9, 'stored', decode(repeat('09', 32), 'hex'), 1)",
+    )
+    .execute(&pool)
+    .await?;
+    let (capture, _guard) = support::Capture::install();
+    let postponed = || {
+        let lines = capture.all().into_iter();
+        let said = lines.filter(|line| line.get("message").is_some_and(|text| text.contains("reportées")));
+        said.map(|mut line| (line.remove("level"), line.remove("contacts"))).collect::<Vec<_>>()
+    };
+    // Deux tours de suite : chacun dit son nombre, pas le total depuis le démarrage.
+    let mut pause = FakePause::new(4);
+    run(&app, &live, &clock()?, &mut pause).await;
+    assert_eq!(pause.asked, [RETENTION_BATCH_PAUSE, RETENTION_PERIOD, RETENTION_BATCH_PAUSE, RETENTION_PERIOD]);
+    let once = (Some("INFO".to_owned()), Some((BATCH + 2).to_string()));
+    assert_eq!(postponed(), [once.clone(), once]);
+
+    // Option décochée entre deux lots : rien ne sera repris, donc rien n'est annoncé.
+    let mut pause = FakePause { then: Some((1, 0, pool.clone())), ..FakePause::new(2) };
+    run(&app, &live, &clock()?, &mut pause).await;
+    assert_eq!((pause.asked, postponed()), (vec![RETENTION_BATCH_PAUSE, RETENTION_PERIOD], Vec::new()));
+    choose(&pool, 24).await?;
+
+    // Plus rien n'attend : la ligne ne revient pas.
+    sqlx::query(
+        "INSERT INTO inbound_outcomes (inbound_id, outcome) SELECT id, 'canary' FROM inbound_emails WHERE uid = 9",
+    )
+    .execute(&pool)
+    .await?;
+    run(&app, &live, &clock()?, &mut FakePause::new(2)).await;
+    assert_eq!((postponed(), named(&pool).await?), (Vec::new(), 0));
+    Ok(())
+}
+
 /// Ses fichiers partent par la tâche `effacement`, sans que la liste hors base la reçoive. Une base et un stockage d'avant, remis en
 /// place : la liste ne rejoue rien, la règle la rend anonyme de nouveau.
 #[tokio::test]
