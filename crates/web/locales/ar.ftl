@@ -247,6 +247,7 @@ details-unspecified = غير محدد
 path-title = مسار الطلب
 path-bot = مسار الروبوت
 path-declared = كما صرّح به الزائر
+path-unknown = المسار المتّبع غير معروف.
 path-team = وصل إلى الفريق
 details-bot-start = بداية المسار
 bot-given-unverified = غير متحقَّق منها: نسخة الروبوت المستعملة غير معروفة أو لم تعد في الخدمة.

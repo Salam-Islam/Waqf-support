@@ -1,7 +1,7 @@
 //! P5-T4c2 : d'où vient, dans le bot, la demande d'un visiteur (F-BOT-4, BOT §9). Textes inventés.
 
 use domain::bot::graph::Filing;
-use domain::bot::graph::trail::{Path, Trail, VersionMark, last_read, replay, tagged, way};
+use domain::bot::graph::trail::{Path, Trail, VersionMark, chosen, last_read, replay, tagged, way};
 use domain::bot::graph::walk::{At, Origin, Screen, Tap};
 use domain::bot::graph::{
     AnswerKind, AnswerName, Block, BlockId, BlockKind, Button, Flow, FlowId, FlowKind, Graph, Skip,
@@ -114,19 +114,44 @@ fn ac_p5_t4_way_to_the_form() {
     }
 }
 
+/// P1-T22w : les boutons choisis se lisent dans les sorties prises : deux chemins vers le même bloc restent distincts. Une suite
+/// qui n'y mène pas ne dit rien.
+#[test]
+fn ac_p1_t22_buttons_chosen_read_from_the_exits() {
+    let graph = sample();
+    let read = |origin, taps: &[Tap]| {
+        let labels = chosen(&graph, origin, taps)?;
+        Some(labels.iter().map(|l| l.get(&fr()).unwrap().as_str().to_owned()).collect::<Vec<_>>())
+    };
+    let team = Origin::Block(at(1, 5, None));
+    let said = |labels: &[&str]| Some(labels.iter().map(|l| (*l).to_owned()).collect::<Vec<_>>());
+    assert_eq!(read(team, &[Tap::Choice(1)]), said(&["Direct"]));
+    assert_eq!(read(team, &[Tap::Choice(0), Tap::Choice(1)]), said(&["Compte", "Équipe"]));
+    assert_eq!(read(Origin::WriteTeam(at(1, 2, None)), &[Tap::WriteTeam]), said(&[]));
+    let call = [Tap::Choice(2), Tap::Choice(1), Tap::WriteTeam];
+    assert_eq!(read(Origin::WriteTeam(at(1, 4, None)), &call), said(&["Appel", "Non"]));
+    for unknown in [&[][..], &[Tap::Choice(0)], &[Tap::Choice(1), Tap::Choice(1)], &[Tap::WriteTeam]] {
+        assert_eq!(read(team, unknown), None, "{unknown:?}");
+    }
+}
+
 /// P5-T5d : ce que le visiteur a lu en dernier, jamais le bloc Équipe ni un classement, qui ne disent rien.
 #[test]
 fn ac_p5_t5_last_text_read_before_the_form() {
     let graph = sample();
-    for (origin, expected) in [
-        (Origin::WriteTeam(at(1, 2, None)), Some(2)),
-        (Origin::Solved(at(1, 4, None)), Some(4)),
-        (Origin::Block(at(1, 5, None)), Some(2)),
-        (Origin::WriteTeam(at(9, 91, Some(6))), Some(91)),
-        (Origin::Gap(at(1, 2, None)), Some(2)),
-        (Origin::WriteTeam(at(1, 7, None)), None),
+    for (origin, taps, expected) in [
+        (Origin::WriteTeam(at(1, 2, None)), vec![Tap::WriteTeam], Some(2)),
+        (Origin::Solved(at(1, 4, None)), vec![Tap::Choice(0), Tap::Choice(0), Tap::Solved, Tap::WriteTeam], Some(4)),
+        (Origin::Block(at(1, 5, None)), vec![Tap::Choice(1)], Some(2)),
+        (Origin::Block(at(1, 5, None)), vec![Tap::Choice(0), Tap::Choice(1)], Some(3)),
+        (Origin::WriteTeam(at(9, 91, Some(6))), vec![Tap::Choice(2), Tap::WriteTeam], Some(91)),
+        (Origin::Gap(at(1, 2, None)), vec![Tap::Choice(3)], Some(2)),
+        // Chemin inconnu : l'écran d'où il est venu écrire est sûr, celui d'avant le bloc Équipe ne l'est pas.
+        (Origin::WriteTeam(at(1, 4, None)), vec![], Some(4)),
+        (Origin::Block(at(1, 5, None)), vec![], None),
+        (Origin::Block(at(1, 5, None)), vec![Tap::Choice(0)], None),
     ] {
-        assert_eq!(last_read(&graph, origin), expected.map(b), "{origin:?}");
+        assert_eq!(last_read(&graph, origin, &taps), expected.map(b), "{origin:?}");
     }
     let mark = |next| BlockKind::Mark { set: Filing::Priority(Priority::High), next: Some(b(next)) };
     let direct = |blocks| Graph::new(vec![flow(1, FlowKind::Default, blocks)]).unwrap();
@@ -136,9 +161,10 @@ fn ac_p5_t5_last_text_read_before_the_form() {
         (3, mark(4)),
         (4, BlockKind::Team),
     ]);
-    assert_eq!(last_read(&told, Origin::Block(at(1, 4, None))), Some(b(2)));
+    assert_eq!(last_read(&told, Origin::Block(at(1, 4, None)), &[]), Some(b(2)));
     let silent = direct(vec![(1, BlockKind::Start { next: Some(b(3)) }), (3, mark(4)), (4, BlockKind::Team)]);
-    assert_eq!(last_read(&silent, Origin::Block(at(1, 4, None))), None);
+    assert_eq!(last_read(&silent, Origin::Block(at(1, 4, None)), &[]), None);
+    assert_eq!(last_read(&silent, Origin::Gap(at(1, 3, None)), &[]), None, "un classement ne dit rien");
 }
 
 /// P6-T8 : une étiquette posée au début ou après un bouton se voit sur le chemin ; une priorité n'en est pas une.

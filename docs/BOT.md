@@ -151,7 +151,7 @@ ordinaire : son dernier texte enregistré sert tout de suite. Le contrat que la 
 | `bot_approvals` | Dernier accord de chaque approbateur : empreinte approuvée, date (migration 0135) | Un accord vaut pour une empreinte, 7 jours au plus ; vidée à chaque nouvelle version |
 | `bot_reports` | Signalements : bloc, version lue, motif (liste fermée), commentaire facultatif, auteur, suite donnée (migration 0148, `store::bot_reports`) | Le commentaire n'entre ni dans l'audit ni dans les journaux ; 200 ouverts au plus, dont 50 par personne ; supprimé après la durée réglée (366 jours après la suite donnée, sans réglage) |
 | `bot_reviews` | Revues faites : qui et quand (migration 0160, `store::bot_reviews`) | Ajout seul ; une par heure au plus |
-| `conversations` | Dernier bloc et version suivie (`bot_from`, `bot_version`, migration 0141 ; remplacent `bot_path`) ; `bot_answers_lost` : une réponse n'a pas pu être lue (0142) | Écrits à la création, jamais modifiés |
+| `conversations` | Dernier bloc et version suivie (`bot_from`, `bot_version`, migration 0141), sorties prises (`bot_path`, codes de `Tap::code`, P1-T22w ; vide : aucune, ou chemin inconnu) ; `bot_answers_lost` : une réponse n'a pas pu être lue (0142) | Écrits à la création, jamais modifiés |
 | `bot_lists`, `bot_list_entries`, `bot_list_answers` | Listes sans demande, leurs entrées et les réponses des visiteurs (migration 0145, §17) | Une liste s'archive ; une entrée se supprime ; une réponse ne se modifie pas |
 | `bot_version_images` | Images que montre chaque version (migration 0143, §17) | Écrites avec la version, retirées à son caviardage seulement |
 | `bot_answers` | Réponses données au bot avant d'écrire : question, valeur, version, vérifiée ou non (migration 0142, §17) | Écrites à la création de la demande, jamais modifiées ; supprimées avec l'effacement du contact |
@@ -280,8 +280,9 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
   arrêté.
 - Un parcours commencé sur une version qui vient d'être remplacée se termine sur la table déjà reçue ; ses compteurs sont acceptés 24 heures.
 - Le chemin joint à une demande n'est accepté que pour la version en ligne ou celle remplacée depuis moins de 24 heures ; sinon il est écarté,
-  la demande est créée et la réponse publique est la même. Le serveur ne garde que le dernier bloc et la version (`bot_version`, `bot_from`) et en déduit le chemin ; l'agent le voit
-  « déclaré par le visiteur ». **Existe** (P5-T4c2, `domain::bot::graph::trail`, `store::bot_trail`) : le lien vers le formulaire porte le début de
+  la demande est créée et la réponse publique est la même. Le serveur garde la version, le dernier bloc (`bot_version`, `bot_from`) et, quand elles y mènent, les sorties
+  prises (`bot_path`), jamais un libellé ; l'agent lit le chemin suivi, « déclaré par le visiteur ». Sorties absentes (demande d'avant P1-T22w) ou qui n'y
+  mènent pas : « Chemin suivi non connu », avec le seul geste sûr (« Je ne sais pas », « Écrire à l'équipe »), jamais le plus court chemin. **Existe** (P5-T4c2, `domain::bot::graph::trail`, `store::bot_trail`) : le lien vers le formulaire porte le début de
   l'empreinte de la version, jamais son numéro ; un bloc qu'aucun visiteur n'atteint est écarté ; une version caviardée ne montre plus rien. Le bot
   d'exemple ne dit rien.
 - La **source publique** se règle par environnement : « exemple » sur le site d'essai, quelle que soit la base ; « version en ligne » en
@@ -474,7 +475,7 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
   modifié la cible depuis. Pas de glisser-déposer. Un thème plein n'offre plus « Ajouter » ; seul le retrait d'un thème non vide ouvre un
   dialogue, qui compte ses sujets.
 - **Signaler un texte** (**Existe**, P5-T5d, `/bot/report`, `web::bot_reports`) : depuis le panneau d'un bloc où le visiteur lit quelque chose, ou depuis une
-  demande venue du bot : c'est alors le dernier texte lu avant le formulaire, sur le chemin que la demande affiche. La page montre le bloc tel qu'il a été lu (la version suivie par le visiteur, avec ses textes copiés ; sinon les
+  demande venue du bot : c'est alors le dernier texte lu avant le formulaire, sur le chemin que la demande affiche ; chemin inconnu, l'écran d'où il est venu écrire, s'il est sûr. La page montre le bloc tel qu'il a été lu (la version suivie par le visiteur, avec ses textes copiés ; sinon les
   changements en attente, dits comme tels ; une version effacée ou modifiée depuis est nommée), puis un motif (texte faux ou dépassé, le bot aurait dû répondre, traduction fausse dans une langue
   où le bloc est écrit) et une précision facultative. La même personne ne signale pas deux fois la même chose tant qu'elle attend une réponse.
 - **À faire** (**Existe**, P5-T5d, `/bot/todo`, `web::bot_todo` et `web::bot_due`) : les signalements ouverts, vus par qui suit le bot (D8), classés par qui

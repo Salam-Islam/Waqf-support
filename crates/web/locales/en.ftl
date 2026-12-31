@@ -247,6 +247,7 @@ details-unspecified = Not specified
 path-title = Path of the request
 path-bot = Bot journey
 path-declared = declared by the visitor
+path-unknown = Path followed unknown.
 path-team = Received by the team
 details-bot-start = Start of the journey
 bot-given-unverified = Not verified: the bot version followed is unknown or was no longer in service.

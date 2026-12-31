@@ -34,6 +34,8 @@ pub struct Told {
     pub lost: bool,
     /// Ce que les blocs « Classer » du chemin posent sur la demande ; rien si le chemin n'est pas vérifié.
     pub filed: Filed,
+    /// Les sorties prises, si le chemin est vérifié.
+    pub taps: Option<Vec<Tap>>,
 }
 
 /// Ce que le visiteur envoie depuis un bloc Liste, vérifié sur la version suivie.
@@ -75,13 +77,14 @@ impl Joined {
     /// Les réponses que le chemin suivi jusqu'à `origin` explique, et son classement ; rien si les sorties n'y mènent pas.
     pub fn check(&self, graph: &Graph, origin: Origin) -> Told {
         let path = self.taps.as_ref().and_then(|taps| followed(graph, origin, taps));
+        let taps = self.taps.clone().filter(|_| path.is_some());
         let (asked, blocks) = path.map_or_default(|path| (path.received, path.blocks));
         let told = self.told(asked.into_iter().filter_map(|id| {
             let BlockKind::Question { answer, .. } = &graph.block(id)?.kind else { return None };
             let (_, text) = self.answers.iter().find(|(asked, _)| *asked == id)?;
             Some((id, answer.read(text).ok()?))
         }));
-        Told { filed: filed(graph, &blocks), ..told }
+        Told { filed: filed(graph, &blocks), taps, ..told }
     }
 
     /// L'envoi vers la liste du bloc `at`. Aucun humain ne démêlera une entrée : contrairement à [`Joined::check`], tout ou rien.
@@ -107,7 +110,7 @@ impl Joined {
     fn told(&self, kept: impl Iterator<Item = (BlockId, Answer)>) -> Told {
         let answers: Vec<_> = kept.collect();
         let lost = self.lost || answers.len() < self.answers.len();
-        Told { answers, lost, filed: Filed::default() }
+        Told { answers, lost, ..Told::default() }
     }
 }
 

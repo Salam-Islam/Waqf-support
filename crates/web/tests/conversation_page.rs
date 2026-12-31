@@ -546,43 +546,45 @@ async fn ac_p5_t4_agent_reads_the_bot_journey() -> R<()> {
     let title = "<strong>Parcours du bot</strong> déclaré par le visiteur</p>";
     for (role, email) in [("agent", "a@example.org"), ("viewer", "v@example.org")] {
         let (_, cookie) = signed_in(&pool, email, role).await?;
-        for (from, steps) in [
-            (None, None),
+        for (from, path, steps) in [
+            (None, vec![], None),
             (
                 Some("1.3.0.d"),
+                vec!["0", "d"],
                 Some("<bdi lang=\"fr\">Mon &#60;compte&#62;</bdi> / <bdi lang=\"fr\">Je ne sais pas</bdi>"),
             ),
-            (Some("1.4.0.b"), Some("<bdi lang=\"fr\">Autre</bdi>")),
-            (Some("1.2.0.w"), Some("<bdi lang=\"fr\">Écrire à l’équipe</bdi>")),
-            (Some("1.9.0.w"), None),
+            (Some("1.4.0.b"), vec!["1"], Some("<bdi lang=\"fr\">Autre</bdi>")),
+            // P1-T22w : le même bloc d'arrivée, par un autre chemin.
+            (
+                Some("1.4.0.b"),
+                vec!["0", "1"],
+                Some("<bdi lang=\"fr\">Mon &#60;compte&#62;</bdi> / <bdi lang=\"fr\">Fermer</bdi>"),
+            ),
+            (Some("1.2.0.w"), vec!["w"], Some("<bdi lang=\"fr\">Écrire à l’équipe</bdi>")),
+            (Some("1.9.0.w"), vec!["w"], None),
             // Version 2 : le parcours mène droit à l'équipe.
-            (Some("1.2.0.b"), Some("<bdi lang=\"fr\">Début du parcours</bdi>")),
+            (Some("1.2.0.b"), vec![], Some("<bdi lang=\"fr\">Début du parcours</bdi>")),
             // Version 3 : deux langues servies, celle de l'agent se lit.
-            (Some("1.3.0.b"), Some("<bdi lang=\"fr\">Compte</bdi>")),
+            (Some("1.3.0.b"), vec!["0"], Some("<bdi lang=\"fr\">Compte</bdi>")),
         ] {
-            sqlx::query(
-                "UPDATE conversations SET bot_version = CASE WHEN $1 = '1.2.0.b' THEN 2 WHEN $1 = '1.3.0.b' THEN 3 WHEN $1::text IS NOT NULL THEN 1 END, bot_from = $1",
-            )
-            .bind(from)
-            .execute(&pool)
-            .await?;
+            came_by(&pool, from, &path).await?;
             let (status, html) = get(&app, &page, &cookie).await?;
             assert_eq!(status, StatusCode::OK);
             match steps {
                 Some(steps) => {
                     assert!(
                         html.contains(&format!("{title}\n<p class=\"trajet-choix\">{steps}</p>")),
-                        "{role} {from:?} : {html}"
+                        "{role} {from:?} {path:?} : {html}"
                     );
                     // P5-T5d : qui suit le bot (D8) signale le dernier bloc que le visiteur a lu, dans sa version ;
                     // le bloc Équipe ne dit rien.
-                    let (block, version) = match from {
-                        Some("1.2.0.b") => {
+                    let (block, version) = match (from, path.len()) {
+                        (Some("1.2.0.b"), _) => {
                             assert!(!html.contains("/bot/report"), "{role} : rien lu avant le formulaire");
                             continue;
                         }
-                        Some("1.3.0.b") => (2, 3),
-                        Some("1.3.0.d") => (3, 1),
+                        (Some("1.3.0.b"), _) => (2, 3),
+                        (_, 2) => (3, 1),
                         _ => (2, 1),
                     };
                     let link = format!(r#"href="/bot/report?block={block}&#38;version={version}""#);
@@ -592,6 +594,62 @@ async fn ac_p5_t4_agent_reads_the_bot_journey() -> R<()> {
             }
         }
     }
+    Ok(())
+}
+
+/// P1-T22w : chemin inconnu (demande d'avant, ou suite que la version n'explique pas) : l'écran le dit et n'en devine aucun. Il
+/// garde ce qui est certain : le geste qui a mené au formulaire et l'écran où il a été fait.
+#[tokio::test]
+async fn ac_p1_t22_unknown_bot_path_is_said_never_guessed() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    testkit::bot::raw_running(&pool).await?;
+    let number = conversation(&pool, "Écran", "open", None).await?;
+    inbound(&pool, number, "Bonjour", false, &[], false).await?;
+    let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    for (from, path, end, block) in [
+        ("1.4.0.b", vec![], None, None),
+        ("1.4.0.b", vec!["7"], None, None),
+        ("1.4.0.b", vec!["<b>"], None, None),
+        ("1.3.0.d", vec![], Some("Je ne sais pas"), Some(3)),
+        ("1.3.0.w", vec!["w"], Some("Écrire à l’équipe"), Some(3)),
+    ] {
+        came_by(&pool, Some(from), &path).await?;
+        for (lang, said) in
+            [("fr", "Chemin suivi non connu."), ("en", "Path followed unknown."), ("ar", "المسار المتّبع غير معروف.")]
+        {
+            let cookie = format!("{cookie}; __Host-waqf-lang={lang}");
+            let (status, html) = get(&app, &format!("/c/WS-{number}"), &cookie).await?;
+            assert_eq!(status, StatusCode::OK);
+            assert!(html.contains(&format!("<p>{said}</p>")), "{lang} {from} {path:?} : {html}");
+            for guessed in ["Autre", "compte&#62;", "Début du parcours"] {
+                assert!(!html.contains(guessed), "{lang} {from} {path:?} : {guessed}");
+            }
+            assert_eq!(html.contains("class=\"trajet-choix\""), end.is_some(), "{lang} {from}");
+            if let Some(end) = end.filter(|_| lang == "fr") {
+                assert!(
+                    html.contains(&format!("<p class=\"trajet-choix\"><bdi lang=\"fr\">{end}</bdi></p>")),
+                    "{html}"
+                );
+            }
+            let link = block.map(|block| format!(r#"href="/bot/report?block={block}&#38;version=1""#));
+            assert_eq!(html.contains("/bot/report"), link.is_some(), "{lang} {from}");
+            assert!(link.is_none_or(|link| html.contains(&link)), "{lang} {from} : {html}");
+        }
+    }
+    Ok(())
+}
+
+/// Toute demande est venue du bot par `from`, avec ces sorties prises ; `None` : sans lui.
+async fn came_by(pool: &PgPool, from: Option<&str>, path: &[&str]) -> R<()> {
+    sqlx::query(
+        "UPDATE conversations SET bot_version = CASE WHEN $1 = '1.2.0.b' THEN 2 WHEN $1 = '1.3.0.b' THEN 3 WHEN $1::text IS NOT NULL THEN 1 END,
+                                  bot_from = $1, bot_path = $2",
+    )
+    .bind(from)
+    .bind(path)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 

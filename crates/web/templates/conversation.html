@@ -145,8 +145,11 @@
 <ol role="list">
 <li><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#bot"/></svg>
 <p><strong>{{ tr.msg("path-bot") }}</strong> {{ tr.msg("path-declared") }}</p>
-{%- if let Some(way) = p.way %}
-<p class="trajet-choix">{% for (lang, step) in way %}{% if !loop.first %} / {% endif %}<bdi lang="{{ lang }}">{{ step }}</bdi>{% endfor %}</p>
+{%- if p.unknown %}
+<p>{{ tr.msg("path-unknown") }}</p>
+{%- endif %}
+{%- if !p.way.is_empty() %}
+<p class="trajet-choix">{% for (lang, step) in p.way %}{% if !loop.first %} / {% endif %}<bdi lang="{{ lang }}">{{ step }}</bdi>{% endfor %}</p>
 {%- endif %}
 {%- if let Some((block, version)) = p.block %}
 <p><a href="/bot/report?block={{ block }}&#38;version={{ version }}">{{ tr.msg("bot-report-open") }}</a></p>
