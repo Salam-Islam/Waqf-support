@@ -70,7 +70,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
 /// Script du formulaire du site (P3-T2a), seul sur sa page et dernier écran du bot ; l'interface de l'équipe ne le charge pas.
 pub(crate) const FORM_SCRIPT: Asset = Asset {
     name: "waqf-formulaire.js",
-    integrity: "sha384-MYPblqW4+RhvUYK0NLr6G/4rBvPFzzSU6C6AW+JQKdTQBHZbq9FDwiDTtq0/40qm",
+    integrity: "sha384-GYWBv/uDt1rB5V1oFV+IH/ZheXFAK7L/ZZc5UyCiI7SwH5Eojwc8W8noYPzDRV/6",
     body: include_bytes!("../static/waqf-formulaire.js"),
 };
 
@@ -164,14 +164,14 @@ pub(crate) const FONT_STYLESHEET: Asset = Asset {
 /// sont ceux de `docs/design/jetons.json` (test `ac_p4_t2_stylesheet_small_and_on_tokens`).
 pub(crate) const HELP_STYLESHEET: Asset = Asset {
     name: "waqf-aide.css",
-    integrity: "sha384-4Hu6R4vnNRIuqugh+at2yK/s020/weKEMsZVHPkiLplUgBkJLjMXF8RgV6FcwPYV",
+    integrity: "sha384-0cgh/u0a3IOuI/e8KZmGCCTS8xQ75GRXXB9iwjvgzspP5VJ6rGLjXdQlqmf7UGGL",
     body: include_bytes!("../static/waqf-aide.css"),
 };
 
 /// Écrire et suivre (accueil du cadre, formulaire, bot, suivi ; P3-T6) : en plus de la précédente, que les articles lisent seule.
 pub(crate) const REQUEST_STYLESHEET: Asset = Asset {
     name: "waqf-demande.css",
-    integrity: "sha384-9uSZm2bjdfBCdNSlRxlvWaIi/5KrVQ8AYKeDvyusxrhRnWBrR224r2TN1Iel+pDE",
+    integrity: "sha384-0wCR0aTaR9QIUX4YPm2hhR2H6LUvVG19yivRf+1Z2m9OkCrm0qT6wL9GBbs+na8r",
     body: include_bytes!("../static/waqf-demande.css"),
 };
 

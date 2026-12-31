@@ -113,7 +113,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-WIDGET-6 | P3-T1, P3-T3 | `ac_p3_t1_unverified_not_linked_to_contact`, `ac_p3_t3_confirm_links_provisional_contact` |
 | AC-WIDGET-7 | P1-T22 (lot T22q) | `ac_p1_t22_tracking_page_formats_the_team_only`, `ac_p1_t22_links_alone_have_no_direction` |
 | F-WIDGET-1 (accueil) | P3-T5 | `ac_p3_t5_home_hides_disabled_entries`, `ac_p3_t5_home_keyboard_and_rtl`, `ac_p3_t5_home_shows_active_bulletins`, `ac_p3_t5_home_is_kept_a_few_seconds`, `ac_p3_t5_home_survives_a_silent_database`, `ac_p3_t5_button_says_the_title_of_the_home`, `ac_p3_t5_home_closes_on_escape_and_starts_fresh` |
-| F-WIDGET-1 (écrire et suivre, plus simple) | P3-T6 | `ac_p3_t6_home_says_who_answers`, `ac_p3_t6_form_says_what_to_do_next`, `ac_p3_t6_tracking_page_says_where_the_request_stands`, `ac_p3_t6_request_stylesheet_small_and_on_tokens` |
+| F-WIDGET-1 (écrire et suivre, plus simple) | P3-T6 | `ac_p3_t6_home_says_who_answers`, `ac_p3_t6_form_says_what_to_do_next`, `ac_p3_t6_two_empty_fields_told_at_once`, `ac_p3_t6_tracking_page_says_where_the_request_stands`, `ac_p3_t6_request_stylesheet_small_and_on_tokens` |
 | AC-BOT-1 | P5-T1 | `prop_bot_tree_human_exit`, `prop_bot_every_screen_has_fixed_buttons`, preuve K10 (`kani_bot_outline_human_exit` ; graphe : `kani_bot_graph_human_exit`, `kani_bot_graph_step_stays_human`) |
 | AC-BOT-2 | P5-T1 | `prop_bot_outline_always_well_formed`, `ac_p5_t1_malformed_outline_rejected`, `ac_p5_t1_findings_complete_and_ordered`, `ac_p5_t1_findings_carry_no_text` |
 | AC-BOT-3 | P5-T3, P5-T6 | `ac_p5_t3_response_edit_not_live_until_published` (à écrire), `ac_p5_t3_macro_of_cited_response_uses_live_text` (à écrire), `ac_p5_t6_publishes_what_was_read_with_a_key` |

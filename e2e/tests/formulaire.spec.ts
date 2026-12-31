@@ -225,6 +225,20 @@ test("ac_p3_t2_stale_challenge_is_replaced", async ({ page }) => {
   expect(seen[1]).toBe(seen[0]);
 });
 
+// P3-T6 : email et message vides sont dits en une fois, et les deux champs sont marqués.
+test("ac_p3_t6_two_empty_fields_told_at_once", async ({ page }) => {
+  await page.goto("/w/v1/form?lang=fr");
+  await page.getByRole("button", { name: "Envoyer" }).click();
+  await expect(page.getByRole("alert")).toContainText(/adresse email.*message/);
+  const [email, message] = [page.getByLabel("Votre adresse email"), page.getByLabel("Votre message", { exact: true })];
+  await expect(email).toBeFocused();
+  for (const at of [email, message]) await expect(at).toHaveAttribute("aria-invalid", "true");
+  await email.fill("nadia@example.net");
+  await page.getByRole("button", { name: "Envoyer" }).click();
+  await expect(message).toBeFocused();
+  await expect(email).not.toHaveAttribute("aria-invalid");
+});
+
 // Refusé avant d'envoyer : message trop long, compté comme le serveur, et fichiers trop nombreux, qui se retirent.
 test("ac_p3_t2_limits_told_before_sending", async ({ page }) => {
   await page.goto("/w/v1/form?lang=fr");

@@ -1,7 +1,9 @@
 /* Écrire et suivre : accueil du cadre, formulaire, bot, page de suivi. En plus de `waqf-aide.css`, qui a les jetons. */
 .echanges { display: grid; gap: var(--u4); margin: var(--u6) 0; padding: 0; list-style: none; }
 .echanges > li { padding: var(--u3) var(--u4); border: 1px solid var(--trait-doux); border-radius: var(--angle); }
-.echanges .nous { background: var(--lettre); }
+/* Comme dans l'outil : la personne sur beige, l'équipe sur bleu pâle. */
+.echanges > li { background: var(--lettre); }
+.echanges .nous { background: var(--action-fond); }
 .echanges p { margin: 0; }
 .mise { display: grid; gap: var(--u3); overflow-wrap: anywhere; }
 .mise :is(ul, ol) { margin: 0; padding-inline-start: var(--u6); }
