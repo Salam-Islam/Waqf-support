@@ -165,11 +165,12 @@
     if (event.data === "logout" || (agent && signedIn() && signedIn() !== agent)) cover();
     if (agent) forget(agent);
   });
-  // Présence et langue (menu du profil) rechargent la page : la note en cours est gardée et reprise, comme la réponse.
-  document.addEventListener("submit", (event) => {
+  // Page quittée ou rechargée : la note en cours est gardée et reprise, comme la réponse, sauf si elle vient d'être ajoutée.
+  let noted = "";
+  window.addEventListener("pagehide", () => {
     const note = document.getElementById("note-body")?.value;
-    if (note && event.target.closest('form[hx-post^="/preferences/"]')) store.set(keyOf("note"), note);
-  }, true);
+    if (note && note !== noted) store.set(keyOf("note"), note);
+  });
   document.addEventListener("htmx:after:request", (event) => {
     const ctx = event.detail?.ctx;
     const form = ctx?.sourceElement instanceof Element ? ctx.sourceElement.closest('form[hx-post="/logout"]') : null;
@@ -287,6 +288,7 @@
     const ctx = event.detail?.ctx;
     const source = ctx?.sourceElement;
     if (!(source instanceof Element) || !accepted(ctx)) return;
+    if (source.closest(".note-form")) noted = ctx.request?.body?.get?.("body") ?? "";
     const area = field();
     const cancel = source.closest("form[data-hide-after-ms]");
     if (source.closest("form.reply") && area) {
