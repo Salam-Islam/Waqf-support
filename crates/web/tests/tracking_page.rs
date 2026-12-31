@@ -215,7 +215,7 @@ async fn ac_p3_t3_page_keeps_a_refused_message() -> R {
     sqlx::query("UPDATE conversations SET status = 'closed'").execute(&pool).await?;
     let got = site.act("do=reply&message=Trop+tard").await?;
     assert_eq!(got.status, StatusCode::CONFLICT);
-    for shown in ["Cette demande est close", "Votre message n&#39;a pas été envoyé.", " readonly>Trop tard</textarea>"]
+    for shown in ["Cette demande est fermée", "Votre message n&#39;a pas été envoyé.", " readonly>Trop tard</textarea>"]
     {
         assert!(got.html.contains(shown), "{shown} : {}", got.html);
     }
