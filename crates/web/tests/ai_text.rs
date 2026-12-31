@@ -257,3 +257,88 @@ async fn ac_p6_t3_screen_says_when_the_queue_is_full() -> R {
     assert!(said.contains("Trop de traductions"), "{said}");
     Ok(())
 }
+
+/// Clic sur « Traduire (langue) » dans la barre du champ de réponse.
+async fn post_reply(app: &Router, n: i64, body: &str, who: &Agent, csrf: bool) -> R<(StatusCode, String)> {
+    let mut req = Request::post(format!("/c/WS-{n}/translate"))
+        .header(header::COOKIE, &who.cookies)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded;charset=UTF-8");
+    if csrf {
+        req = req.header("HX-CSRF", &who.token);
+    }
+    let res = app.clone().oneshot(req.body(Body::from(body.to_owned()))?).await?;
+    let status = res.status();
+    Ok((status, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
+}
+
+/// La traduction de sa réponse attend l'agent : montrée à lui seul, « à relire », avec un geste pour la prendre ; rien n'est écrit dans
+/// la demande ni envoyé.
+#[tokio::test]
+async fn ac_p6_t3_outgoing_translation_needs_agent() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true)?;
+    let (n, _, agent) = ready(&pool, &app, SPANISH).await?;
+    sqlx::query("UPDATE conversations SET language = 'es'").execute(&pool).await?;
+    let uri = format!("/c/WS-{n}");
+    assert!(get(&app, &uri, &agent).await?.1.contains("Traduire (Espagnol)</button>"));
+    assert_eq!(post_reply(&app, n, "body=D%C3%A9branchez+5+minutes.", &agent, true).await?.0, StatusCode::OK);
+    assert!(get(&app, &uri, &agent).await?.1.contains("Traduction demandée"));
+    let body = "Desenchufe la pantalla **6 minutos**.".to_owned();
+    done(&pool, Ok(&Text { body, cut: false, numbers_differ: true })).await?;
+    let (_, html) = get(&app, &uri, &agent).await?;
+    for part in [
+        "Votre réponse traduite par l’IA, à relire",
+        "<strong>6 minutos</strong>",
+        "corrigez avant d’envoyer",
+        r#"id="tr-remplacer""#,
+    ] {
+        assert!(html.contains(part), "{part} : {html}");
+    }
+    let colleague = signed_in(&app, &pool, "b@example.org", "agent").await?;
+    assert!(!get(&app, &uri, &colleague).await?.1.contains("Desenchufe"), "privée à son auteur");
+    let left: (i64, i64) = sqlx::query_as("SELECT (SELECT count(*) FROM messages), (SELECT count(*) FROM outbox)")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(left, (1, 0));
+    // La langue de la demande change : cette traduction ne sert plus.
+    sqlx::query("UPDATE conversations SET language = 'ar'").execute(&pool).await?;
+    assert!(!get(&app, &uri, &agent).await?.1.contains("Desenchufe"));
+    Ok(())
+}
+
+/// Chaque refus dit quoi faire ; sans langue, dans sa propre langue ou IA éteinte, le bouton n'est pas là.
+#[tokio::test]
+async fn ac_p6_t3_reply_translation_refusals() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true)?;
+    let (n, _, agent) = ready(&pool, &app, SPANISH).await?;
+    let reader = signed_in(&app, &pool, "lecteur@example.org", "viewer").await?;
+    let uri = format!("/c/WS-{n}");
+    let offered = async || Ok::<_, Box<dyn Error>>(get(&app, &uri, &agent).await?.1.contains("tr-demander"));
+    let (status, said) = post_reply(&app, n, "body=Salam", &agent, true).await?;
+    assert_eq!((status, said.as_str()), (StatusCode::CONFLICT, "Choisissez d’abord la langue de la demande."));
+    assert!(!offered().await?);
+    sqlx::query("UPDATE conversations SET language = 'fr'").execute(&pool).await?;
+    assert!(!offered().await?);
+    sqlx::query("UPDATE conversations SET language = 'es'").execute(&pool).await?;
+    assert!(offered().await?);
+    for (body, who, csrf, expected) in [
+        ("body=+", &agent, true, StatusCode::UNPROCESSABLE_ENTITY),
+        ("text=Salam", &agent, true, StatusCode::BAD_REQUEST),
+        ("body=a&body=b", &agent, true, StatusCode::BAD_REQUEST),
+        ("body=Salam", &agent, false, StatusCode::FORBIDDEN),
+        ("body=Salam", &reader, true, StatusCode::FORBIDDEN),
+    ] {
+        assert_eq!(post_reply(&app, n, body, who, csrf).await?.0, expected, "{body}");
+    }
+    let long = format!("body={}", "a".repeat(domain::limits::REPLY_MAX_CHARS + 1));
+    assert_eq!(post_reply(&app, n, &long, &agent, true).await?.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(post_reply(&app, n, "body=Salam", &agent, true).await?.0, StatusCode::OK);
+    done(&pool, Err(Reason::Unreadable)).await?;
+    assert!(get(&app, &uri, &agent).await?.1.contains("Essayez en plusieurs fois."));
+    sqlx::query("UPDATE service_settings SET ai_on = false").execute(&pool).await?;
+    assert!(!offered().await?);
+    assert_eq!(post_reply(&app, n, "body=Salam", &agent, true).await?.0, StatusCode::CONFLICT);
+    Ok(())
+}

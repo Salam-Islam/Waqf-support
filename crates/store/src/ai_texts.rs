@@ -1,11 +1,12 @@
-//! Textes que l'IA écrit pour un agent (P6-T3, migration 0205), sans jamais les envoyer ni toucher à l'original : ici la traduction
-//! d'un message reçu. Demandés d'un clic (`ask_message`), pris par la tâche des brouillons (`claim`) quand aucun brouillon n'attend,
-//! notés (`finish`) puis lus par la page (`of_messages`). La dépense compte dans le budget du jour de `ai_runs::spent`.
+//! Textes que l'IA écrit pour un agent (P6-T3, migration 0205), sans jamais les envoyer ni toucher à l'original : la traduction d'un
+//! message reçu, et celle de sa réponse avant l'envoi. Demandés d'un clic (`ask_message`, `ask_reply`), pris par la tâche des brouillons (`claim`) quand aucun brouillon n'attend,
+//! notés (`finish`) puis lus par la page (`of_messages`, `reply`). La dépense compte dans le budget du jour de `ai_runs::spent`.
 
 use std::fmt;
 
-use domain::ai_run::{Reason, Usage};
+use domain::ai_run::{Reason, TextKind, Usage};
 use domain::authz::CanReply;
+use domain::reply::ReplyBody;
 use domain::{AiTextId, ConversationId, Locale, MessageId, Timestamp, limits};
 use sqlx::{PgConnection, PgPool};
 
@@ -66,9 +67,78 @@ pub async fn ask_message(
     Ok(if queued.rows_affected() == 1 { Asked::Queued } else { Asked::Already })
 }
 
+/// Demande la traduction vers `lang` de la réponse que l'agent écrit, telle qu'elle est à cet instant. Elle n'est qu'à lui.
+pub async fn ask_reply(
+    pool: &PgPool,
+    cap: &CanReply,
+    conversation: ConversationId,
+    (body, lang): (&ReplyBody, Locale),
+    now: Timestamp,
+) -> Result<Asked, RepoError> {
+    let mut tx = pool.begin().await?;
+    let closed: Option<bool> =
+        sqlx::query_scalar("SELECT status IN ('closed', 'spam') FROM conversations WHERE id = $1::uuid FOR KEY SHARE")
+            .bind(conversation.to_string())
+            .fetch_optional(&mut *tx)
+            .await?;
+    if closed.ok_or(RepoError::NotFound)? {
+        return Ok(Asked::Closed);
+    }
+    let open: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM ai_texts WHERE finished_at IS NULL").fetch_one(&mut *tx).await?;
+    if open >= limits::AI_RUNS_OPEN_MAX {
+        return Ok(Asked::Full);
+    }
+    // Une seule demande en cours par agent. Le même texte garde sa place ; un autre, ou une autre langue, remplace l'ancien, dont la
+    // tâche s'arrête (`wanted`) et dont la dépense reste comptée.
+    if let Some(Asking { source, lang: to, state: State::Waiting | State::Running, .. }) =
+        reply(&mut tx, cap, conversation).await?
+        && (source.as_str(), to) == (body.as_str(), lang)
+    {
+        return Ok(Asked::Already);
+    }
+    sqlx::query(
+        "DELETE FROM ai_texts WHERE conversation_id = $1::uuid AND requested_by = $2::uuid AND kind = 'reply' AND started_at IS NULL",
+    )
+    .bind(conversation.to_string())
+    .bind(cap.agent().to_string())
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE ai_texts SET reason = 'interrupted', finished_at = greatest('epoch'::timestamptz + $3 * interval '1 microsecond', started_at)
+         WHERE conversation_id = $1::uuid AND requested_by = $2::uuid AND kind = 'reply' AND finished_at IS NULL",
+    )
+    .bind(conversation.to_string())
+    .bind(cap.agent().to_string())
+    .bind(now.as_unix_micros())
+    .execute(&mut *tx)
+    .await?;
+    // Le dernier message reçu dit de qui masquer le nom et les adresses.
+    let asked: Option<(bool, bool)> = sqlx::query_as(
+        "WITH last AS (SELECT id FROM messages WHERE conversation_id = $1::uuid AND kind = 'inbound'
+                       ORDER BY created_at DESC, id DESC LIMIT 1),
+              queued AS (INSERT INTO ai_texts (kind, conversation_id, message_id, requested_by, requested_at, lang, source)
+                         SELECT 'reply', $1::uuid, id, $2::uuid, 'epoch'::timestamptz + $3 * interval '1 microsecond', $4, $5 FROM last
+                         ON CONFLICT DO NOTHING RETURNING id)
+         SELECT EXISTS (SELECT 1 FROM last), EXISTS (SELECT 1 FROM queued)",
+    )
+    .bind(conversation.to_string())
+    .bind(cap.agent().to_string())
+    .bind(now.as_unix_micros())
+    .bind(lang.as_str())
+    .bind(body.as_str())
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((true, queued)) = asked else { return Ok(Asked::NoMessage) };
+    sqlx::query("SELECT pg_notify('conv_changed', $1)").bind(conversation.to_string()).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(if queued { Asked::Queued } else { Asked::Already })
+}
+
 /// Un texte à écrire. Pas de `Debug` dérivé : il porte le message et l'identité du contact, à masquer avant tout appel.
 pub struct Job {
     pub id: AiTextId,
+    pub kind: TextKind,
     pub lang: Locale,
     pub text: String,
     pub names: Vec<String>,
@@ -83,13 +153,13 @@ impl fmt::Debug for Job {
 
 /// Prend le plus ancien en attente.
 pub async fn claim(conn: &mut PgConnection, plan: Plan<'_>, now: Timestamp) -> Result<Option<Job>, RepoError> {
-    let row: Option<(String, String, String, String)> = sqlx::query_as(
+    let row: Option<(String, String, String, String, String)> = sqlx::query_as(
         "WITH taken AS (
            UPDATE ai_texts SET started_at = 'epoch'::timestamptz + $1 * interval '1 microsecond', model = $2, rules_version = $3,
                                calls = $4, input_used = $5, output_used = $6
            WHERE id = (SELECT id FROM ai_texts WHERE started_at IS NULL ORDER BY requested_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-           RETURNING id, lang, message_id)
-         SELECT t.id::text, t.lang, m.id::text, coalesce(m.body_new_text, m.body_text)
+           RETURNING id, kind, lang, message_id, source)
+         SELECT t.id::text, t.kind, t.lang, m.id::text, coalesce(t.source, m.body_new_text, m.body_text)
          FROM taken t JOIN messages m ON m.id = t.message_id",
     )
     .bind(now.as_unix_micros())
@@ -100,11 +170,12 @@ pub async fn claim(conn: &mut PgConnection, plan: Plan<'_>, now: Timestamp) -> R
     .bind(i64::from(plan.worst.output_tokens))
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((id, lang, message, text)) = row else { return Ok(None) };
+    let Some((id, kind, lang, message, text)) = row else { return Ok(None) };
     let (names, addresses) = ai_runs::known(conn, &message).await?;
     let id = AiTextId::parse(&id).map_err(|_| RepoError::Corrupt)?;
     let lang = Locale::parse(&lang).map_err(|_| RepoError::Corrupt)?;
-    Ok(Some(Job { id, lang, text, names, addresses }))
+    let kind = TextKind::parse(&kind).ok_or(RepoError::Corrupt)?;
+    Ok(Some(Job { id, kind, lang, text, names, addresses }))
 }
 
 /// Un texte écrit et vérifié. À montrer échappé. `Debug` ne dit que sa taille.
@@ -206,17 +277,57 @@ pub async fn of_messages(
     .await?;
     rows.into_iter()
         .map(|(message, started, finished, reason, body, cut, numbers_differ)| {
-            let state = match (started, finished, reason, body) {
-                (false, ..) => State::Waiting,
-                (true, false, ..) => State::Running,
-                (true, true, None, Some(body)) => State::Written(Text { body, cut, numbers_differ }),
-                (true, true, reason, _) => {
-                    State::Nothing(reason.as_deref().and_then(Reason::parse).ok_or(RepoError::Corrupt)?)
-                }
-            };
-            Ok((message, state))
+            Ok((message, state((started, finished), reason, body, (cut, numbers_differ))?))
         })
         .collect()
+}
+
+fn state(
+    (started, finished): (bool, bool),
+    reason: Option<String>,
+    body: Option<String>,
+    (cut, numbers_differ): (bool, bool),
+) -> Result<State, RepoError> {
+    Ok(match (started, finished, reason, body) {
+        (false, ..) => State::Waiting,
+        (true, false, ..) => State::Running,
+        (true, true, None, Some(body)) => State::Written(Text { body, cut, numbers_differ }),
+        (true, true, reason, _) => State::Nothing(reason.as_deref().and_then(Reason::parse).ok_or(RepoError::Corrupt)?),
+    })
+}
+
+/// La réponse qu'un agent a donnée à traduire. Pas de `Debug` : c'est son texte.
+pub struct Asking {
+    pub id: AiTextId,
+    /// Le texte à cet instant ; il a pu changer depuis dans le champ.
+    pub source: String,
+    pub lang: Locale,
+    pub state: State,
+}
+
+/// La dernière traduction de sa réponse demandée par cet agent sur cette demande, tant qu'il n'a pas répondu depuis.
+pub async fn reply(
+    conn: &mut PgConnection,
+    cap: &CanReply,
+    conversation: ConversationId,
+) -> Result<Option<Asking>, RepoError> {
+    type Row = (String, String, String, bool, bool, Option<String>, Option<String>, bool, bool);
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT t.id::text, t.source, t.lang, t.started_at IS NOT NULL, t.finished_at IS NOT NULL, t.reason, t.body, t.source_cut,
+                t.numbers_differ
+         FROM (SELECT * FROM ai_texts WHERE conversation_id = $1::uuid AND requested_by = $2::uuid AND kind = 'reply'
+               ORDER BY requested_at DESC, id DESC LIMIT 1) t
+         WHERE NOT EXISTS (SELECT 1 FROM messages p WHERE p.conversation_id = $1::uuid AND p.author_agent_id = $2::uuid
+                             AND p.kind = 'public_reply' AND p.delivery IN ('queued', 'held', 'sent') AND p.created_at >= t.requested_at)",
+    )
+    .bind(conversation.to_string())
+    .bind(cap.agent().to_string())
+    .fetch_optional(conn)
+    .await?;
+    let Some((id, source, lang, started, finished, reason, body, cut, numbers_differ)) = row else { return Ok(None) };
+    let id = AiTextId::parse(&id).map_err(|_| RepoError::Corrupt)?;
+    let lang = Locale::parse(&lang).map_err(|_| RepoError::Corrupt)?;
+    Ok(Some(Asking { id, source, lang, state: state((started, finished), reason, body, (cut, numbers_differ))? }))
 }
 
 /// Oublie un texte après `DRAFT_KEEP`, comme un brouillon, et un texte jamais fini après `AI_RUN_OPEN_MAX_AGE`. Au plus

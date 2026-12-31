@@ -624,6 +624,10 @@ fn build(
             "/c/{number}/m/{message}/translate",
             post(ai_text::translate).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
         )
+        .route(
+            "/c/{number}/translate",
+            post(ai_text::translate_reply).layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)),
+        )
         .route("/c/{number}/ai-draft", post(ai_draft::ask).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route("/c/{number}/files", get(reply_files::list))
         // Le bouton « Retirer » est dans le formulaire de réponse : htmx envoie aussi son texte, jamais lu (corps borné

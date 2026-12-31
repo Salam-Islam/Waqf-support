@@ -744,10 +744,14 @@ pub(crate) async fn page(
             };
             let ai = match (page.as_ref(), can_reply(&principal)) {
                 (Some(page), Ok(cap)) => match domain::ConversationId::parse(&page.head.id) {
-                    Ok(id) => (
-                        crate::ai_draft::panel(&state, &mut conn, &principal, &cap, id).await,
-                        crate::ai_text::of_messages(&state, &mut conn, &cap, id, screen_lang).await,
-                    ),
+                    Ok(id) => {
+                        let mut panel = crate::ai_draft::panel(&state, &mut conn, &principal, &cap, id).await;
+                        if let Some(panel) = &mut panel {
+                            let langs = (page.head.language.as_deref(), &screen);
+                            panel.reply = crate::ai_text::reply_panel(&state, &mut conn, &cap, id, langs).await;
+                        }
+                        (panel, crate::ai_text::of_messages(&state, &mut conn, &cap, id, screen_lang).await)
+                    }
                     Err(_) => (None, None),
                 },
                 _ => (None, None),

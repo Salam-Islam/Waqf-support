@@ -44,7 +44,7 @@ impl<C: LlmClient + Sync> Drafter<C> {
                     let names = job.names.iter().map(|name| Known::Name(name));
                     let known: Vec<Known<'_>> = names.chain(job.addresses.iter().map(|one| Known::Exact(one))).collect();
                     let client = Watched(&self.client, &trail);
-                    translate::translate(&client, &ledger, now, profile, (&job.text, job.lang), &known).await
+                    translate::translate(&client, &ledger, now, profile, (job.kind, &job.text, job.lang), &known).await
                 } => done.map_err(|failed| told(&failed)),
             },
         };
@@ -70,7 +70,9 @@ fn told(failed: &NoTranslation) -> Reason {
 
 fn reason(failed: &NoTranslation) -> Reason {
     match failed {
-        NoTranslation::Context(_) | NoTranslation::Model(LlmError::RequestTooLarge) => Reason::Unreadable,
+        NoTranslation::Context(_) | NoTranslation::TooLong | NoTranslation::Model(LlmError::RequestTooLarge) => {
+            Reason::Unreadable
+        }
         NoTranslation::Model(LlmError::BudgetExhausted) => Reason::Budget,
         NoTranslation::Refused(_)
         | NoTranslation::Model(LlmError::ReplyTooLarge | LlmError::Malformed | LlmError::Truncated) => Reason::Refused,
@@ -90,6 +92,7 @@ mod tests {
         for (failed, expected) in [
             (ContextError::EmptyQuestion.into(), Reason::Unreadable),
             (LlmError::RequestTooLarge.into(), Reason::Unreadable),
+            (NoTranslation::TooLong, Reason::Unreadable),
             (LlmError::BudgetExhausted.into(), Reason::Budget),
             (Unfaithful::Tag.into(), Reason::Refused),
             (LlmError::Truncated.into(), Reason::Refused),

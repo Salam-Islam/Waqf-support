@@ -1,14 +1,17 @@
 //! P6-T3 (migration 0205) : textes que l'IA écrit pour un agent, ici la traduction d'un message reçu. Rôle de l'application, données
 //! inventées.
 
-use domain::ai_run::{Reason, Usage};
+use domain::ai_run::{Reason, TextKind, Usage};
 use domain::authz::{CanReply, can_reply};
+use domain::reply::ReplyBody;
 use domain::role::Role;
 use domain::{AgentId, ConversationId, Locale, MessageId, Timestamp, limits};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use store::ai_runs::{self, Asked, Plan};
-use store::ai_texts::{self, Job, State, Text, ask_message, claim, finish, interrupt, of_messages, purge, wanted};
+use store::ai_texts::{
+    self, Job, State, Text, ask_message, ask_reply, claim, finish, interrupt, of_messages, purge, reply, wanted,
+};
 use store::conversation::RepoError;
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -87,6 +90,16 @@ impl Bench {
     async fn seen(&self, lang: &str) -> R<Vec<(String, State)>> {
         let mut conn = self.app.acquire().await?;
         Ok(of_messages(&mut conn, &self.cap, self.conversation, Locale::parse(lang)?).await?)
+    }
+
+    async fn reply_asked(&self, cap: &CanReply, body: &str, secs: i64) -> R<Asked> {
+        let asked = (&ReplyBody::parse(body)?, Locale::parse("es")?);
+        Ok(ask_reply(&self.app, cap, self.conversation, asked, at(secs)?).await?)
+    }
+
+    async fn reply_state(&self, cap: &CanReply) -> R<Option<State>> {
+        let found = reply(&mut *self.app.acquire().await?, cap, self.conversation).await?;
+        Ok(found.map(|asked| asked.state))
     }
 
     fn at_message(&self, state: State) -> Vec<(String, State)> {
@@ -255,5 +268,94 @@ async fn ac_p6_t3_erased_contact_loses_the_translations() -> R {
     let place = (b.conversation, b.message);
     let again = ai_texts::ask_message(&b.app, &b.cap, place, Locale::parse("fr")?, at(3)?).await;
     assert!(matches!(again, Err(RepoError::Erased)), "{again:?}");
+    Ok(())
+}
+
+async fn colleague(pool: &PgPool) -> R<CanReply> {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) VALUES ('omar@example.org', 'Omar', 'agent') RETURNING id::text",
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok(can_reply(&testkit::active_principal(AgentId::parse(&id)?, Role::Agent)?)?)
+}
+
+/// Sa réponse à traduire : la tâche reçoit son texte et les noms à masquer ; lui seul voit le résultat, jusqu'à ce qu'il réponde.
+#[tokio::test]
+async fn ac_p6_t3_reply_translation_belongs_to_its_author() -> R {
+    let b = bench().await?;
+    let other = colleague(&b.pool).await?;
+    assert_eq!(b.reply_asked(&b.cap, "Débranchez l'écran, Nadia.", 0).await?, Asked::Queued);
+    assert_eq!(b.reply_asked(&b.cap, "Débranchez l'écran, Nadia.", 1).await?, Asked::Already);
+    assert_eq!(b.reply_asked(&other, "Le mien", 2).await?, Asked::Queued, "chacun la sienne");
+    let job = b.taken(3).await?;
+    assert_eq!(
+        (job.kind, job.text.as_str(), job.lang),
+        (TextKind::Reply, "Débranchez l'écran, Nadia.", Locale::parse("es")?)
+    );
+    assert_eq!(job.names, ["nadia"]);
+    assert_eq!(b.reply_state(&b.cap).await?, Some(State::Running));
+    assert_eq!(b.reply_state(&other).await?, Some(State::Waiting));
+    b.done(&job, Ok(&text("Desenchufe la pantalla")), WORST, 4).await?;
+    assert_eq!(b.reply_state(&b.cap).await?, Some(State::Written(text("Desenchufe la pantalla"))));
+    assert_eq!(b.seen("es").await?, [], "pas prise pour la traduction du message reçu");
+    // Redemandée après une correction : la nouvelle remplace l'ancienne.
+    assert_eq!(b.reply_asked(&b.cap, "Débranchez-le.", 5).await?, Asked::Queued);
+    assert_eq!(b.reply_state(&b.cap).await?, Some(State::Waiting));
+    // Il a répondu : elle ne sert plus. Celle du collègue reste.
+    sqlx::query(
+        "INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery, created_at)
+         VALUES ($1::uuid, 'public_reply', $2::uuid, 'Fait', 'sent', 'epoch'::timestamptz + $3 * interval '1 microsecond')",
+    )
+    .bind(b.conversation.to_string())
+    .bind(b.cap.agent().to_string())
+    .bind(at(6)?.as_unix_micros())
+    .execute(&b.pool)
+    .await?;
+    assert_eq!(b.reply_state(&b.cap).await?, None);
+    assert_eq!(b.reply_state(&other).await?, Some(State::Waiting));
+    Ok(())
+}
+
+/// Le texte a changé pendant l'attente : la nouvelle demande prend la place, la tâche en cours s'arrête et sa dépense reste comptée.
+#[tokio::test]
+async fn ac_p6_t3_changed_reply_replaces_the_request() -> R {
+    let b = bench().await?;
+    assert_eq!(b.reply_asked(&b.cap, "5 minutes", 0).await?, Asked::Queued);
+    assert_eq!(b.reply_asked(&b.cap, "10 minutes", 1).await?, Asked::Queued);
+    let first = b.taken(2).await?;
+    assert_eq!(first.text, "10 minutes");
+    let english = (&ReplyBody::parse("10 minutes")?, Locale::parse("en")?);
+    assert_eq!(ask_reply(&b.app, &b.cap, b.conversation, english, at(3)?).await?, Asked::Queued, "une autre langue");
+    assert!(!wanted(&mut *b.app.acquire().await?, first.id).await?);
+    assert!(!b.done(&first, Ok(&text("10 minutos")), WORST, 4).await?, "trop tard");
+    assert_eq!(b.reply_state(&b.cap).await?, Some(State::Waiting));
+    let spent: i64 = sqlx::query_scalar("SELECT sum(calls)::bigint FROM ai_texts").fetch_one(&b.pool).await?;
+    assert_eq!(spent, i64::from(WORST.calls));
+    Ok(())
+}
+
+/// Une demande fermée, sans message reçu ou inconnue, ou une file pleine : rien n'est demandé.
+#[tokio::test]
+async fn ac_p6_t3_reply_translation_refused_when_useless() -> R {
+    let b = bench().await?;
+    let nobody = ConversationId::parse("0190a8f0-0000-7000-8000-00000000ffff")?;
+    let asked = (&ReplyBody::parse("Salam")?, Locale::parse("es")?);
+    let unknown = ask_reply(&b.app, &b.cap, nobody, asked, at(0)?).await;
+    assert!(matches!(unknown, Err(RepoError::NotFound)), "{unknown:?}");
+    for i in 0..limits::AI_RUNS_OPEN_MAX {
+        let place = request(&b.pool, &format!("contact{i}")).await?;
+        ask_message(&b.app, &b.cap, place, Locale::parse("fr")?, at(0)?).await?;
+    }
+    assert_eq!(b.reply_asked(&b.cap, "Salam", 1).await?, Asked::Full);
+    sqlx::query("DELETE FROM ai_texts").execute(&b.pool).await?;
+    sqlx::query("UPDATE messages SET kind = 'internal_note', author_contact_id = NULL, author_agent_id = (SELECT id FROM agents LIMIT 1)")
+        .execute(&b.pool)
+        .await?;
+    assert_eq!(b.reply_asked(&b.cap, "Salam", 2).await?, Asked::NoMessage);
+    sqlx::query("UPDATE conversations SET status = 'closed'").execute(&b.pool).await?;
+    assert_eq!(b.reply_asked(&b.cap, "Salam", 3).await?, Asked::Closed);
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM ai_texts").fetch_one(&b.pool).await?;
+    assert_eq!(left, 0);
     Ok(())
 }
