@@ -250,7 +250,7 @@ fn ac_p1_t19_email_has_paragraphs_lists_and_links() -> R<()> {
     assert_eq!((ol.matches("<li ").count(), ol.contains(">Ouvrir</li>"), ol.contains(">Régler</li>")), (2, true, true));
     let ul = html.split("<ul ").nth(1).and_then(|s| s.split("</ul>").next()).ok_or("pas de liste à puces")?;
     assert_eq!((ul.matches("<li ").count(), ul.contains(">deux</li>")), (2, true));
-    let link = "<a href=\"https://example.org/aide?a=1&amp;b=2\" dir=\"ltr\" style=\"color:#2a3c9c\">https://example.org/aide?a=1&amp;b=2</a>.";
+    let link = "<a href=\"https://example.org/aide?a=1&amp;b=2\" dir=\"ltr\" style=\"color:#2743b8\">https://example.org/aide?a=1&amp;b=2</a>.";
     assert!(html.contains(link), "{html}");
     assert_eq!(html.matches("<a ").count(), 1);
     Ok(())
@@ -264,7 +264,7 @@ fn ac_p1_t19c_email_has_bold_and_labelled_link() -> R<()> {
     let email = build(&fixture("fr", body)?, |_| {})?;
     let html = html_of(&email)?;
     assert!(html.contains(">Appuyez sur <strong>Enregistrer</strong>.</p>"), "{html}");
-    let link = "<a href=\"https://example.org/aide?a=1&amp;b=2\" style=\"color:#2a3c9c\">Le guide &quot;complet&quot; &amp; l&#39;aide</a></li>";
+    let link = "<a href=\"https://example.org/aide?a=1&amp;b=2\" style=\"color:#2743b8\">Le guide &quot;complet&quot; &amp; l&#39;aide</a></li>";
     assert!(html.contains(link), "{html}");
     assert!(!html.contains("**") && !html.contains("]("), "{html}");
     let parsed = MessageParser::default().parse(&email.raw).ok_or("email illisible")?;
@@ -303,12 +303,12 @@ fn ac_p1_t19_quoted_text_is_never_formatted() -> R<()> {
     Ok(())
 }
 
-/// Signature (initiale, nom, marque), rappel « répondez à cet email » avec le numéro, et sens d'écriture : tout est
+/// Signature (nom, marque ; ni initiale ni image), rappel « répondez à cet email » avec le numéro, et sens d'écriture : tout est
 /// aligné à droite en arabe. Le nom de l'agent est échappé.
 #[test]
 fn ac_p1_t19_email_signature_reference_and_direction() -> R<()> {
     let fr = html_of(&build(&fixture("fr", "Salam")?, |r| r.agent_name = "élise <b>")?)?;
-    assert!(fr.contains(">É</td>") && fr.contains(">élise &lt;b&gt;</strong><br>Waqf Support</td>"), "{fr}");
+    assert!(fr.contains(">élise &lt;b&gt;</strong><br>Waqf Support</p>"), "{fr}");
     assert!(
         fr.contains("répondez simplement à cet email")
             && fr.contains("<span dir=\"ltr\" style=\"white-space:nowrap\">WS-1234</span>"),
@@ -317,13 +317,14 @@ fn ac_p1_t19_email_signature_reference_and_direction() -> R<()> {
     assert!(fr.contains("text-align:left") && !fr.contains("text-align:right"), "{fr}");
     let ar = html_of(&build(&fixture("ar", "السلام عليكم\n\n- واحد")?, |r| r.agent_name = "عائشة")?)?;
     assert!(
-        ar.contains(">ع</td>") && ar.contains("<span dir=\"ltr\" style=\"white-space:nowrap\">WS-1234</span>"),
+        ar.contains(">عائشة</strong><br>")
+            && ar.contains("<span dir=\"ltr\" style=\"white-space:nowrap\">WS-1234</span>"),
         "{ar}"
     );
     assert!(ar.contains("text-align:right") && !ar.contains("text-align:left"), "{ar}");
     assert!(ar.contains("<ul style=\"margin:0 0 14px;padding:0 24px 0 0\">"), "{ar}");
     let en = html_of(&build(&fixture("en", "Hello\n\n- one")?, |r| r.agent_name = "  ")?)?;
-    assert!(en.contains(">W</td>") && en.contains(">Waqf Support</strong></td>"), "{en}");
+    assert!(en.contains(">Waqf Support</strong></p>"), "{en}");
     assert!(en.contains("simply reply to this email"), "{en}");
     assert!(en.contains("<ul style=\"margin:0 0 14px;padding:0 0 0 24px\">"), "{en}");
     Ok(())
@@ -686,7 +687,7 @@ fn ac_p2_t32_signature_replaces_only_the_brand_line() -> R<()> {
     assert!(plain_before.contains("Cordialement,\nAïcha\nWaqf Support\n"), "{plain_before}");
     assert_eq!(plain, plain_before.replace("Aïcha\nWaqf Support", "Aïcha\nSupport du Waqf\nexample.org"),);
     let lines = "<span dir=\"auto\">Support du Waqf</span><br><span dir=\"auto\">example.org</span>";
-    assert_eq!(html, html_before.replace("<br>Waqf Support</td>", &format!("<br>{lines}</td>")));
+    assert_eq!(html, html_before.replace("<br>Waqf Support</p>", &format!("<br>{lines}</p>")));
     assert_ne!(html, html_before);
     Ok(())
 }
@@ -714,10 +715,7 @@ fn ac_p2_t32_arabic_signature_stays_right_to_left() -> R<()> {
     let (plain, html) = parts(&email)?;
     assert!(plain.contains("مع أطيب التحيات،\nAïcha\nدعم الوقف\n"), "{plain}");
     assert!(html.contains("<html lang=\"ar\" dir=\"rtl\">"), "{html}");
-    assert!(
-        html.contains("text-align:right\"><strong") && html.contains("<span dir=\"auto\">دعم الوقف</span></td>"),
-        "{html}"
-    );
+    assert!(html.contains("text-align:right") && html.contains("<span dir=\"auto\">دعم الوقف</span></p>"), "{html}");
     Ok(())
 }
 
@@ -761,8 +759,25 @@ fn ac_p2_t35_reply_carries_the_chosen_name() -> R<()> {
     let (plain, html) = parts(&after)?;
     assert_eq!(plain, plain_before.replace(origin, "<Aide>"));
     assert_eq!(html, html_before.replace(origin, "<span dir=\"auto\">&lt;Aide&gt;</span>"));
-    // Un agent sans nom : l'initiale est celle de l'outil.
+    // Un agent sans nom : l'outil signe seul.
     let html = parts(&build(&f, |r| r.agent_name = "")?)?.1;
-    assert!(html.contains(">A</td>") && html.contains(">&lt;Aide&gt;</span></strong></td>"), "{html}");
+    assert!(html.contains(">&lt;Aide&gt;</span></strong></p>"), "{html}");
+    Ok(())
+}
+
+/// P1-T28 : les couleurs de l'email sont des jetons clairs du design, comme les pages publiques ; ni trait coloré, ni initiale.
+#[test]
+fn ac_p1_t28_reply_uses_the_colours_of_the_pages() -> R<()> {
+    let tokens = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/design/jetons.json");
+    let tokens = std::fs::read_to_string(tokens)?.to_lowercase();
+    for (locale, body) in [("fr", "Bonjour,\n\n- un\n\nhttps://example.org/aide"), ("ar", "السلام عليكم")] {
+        let html = html_of(&build(&fixture(locale, body)?, |_| {})?)?;
+        let colours: Vec<&str> = html.split('#').skip(1).filter_map(|rest| rest.get(..6)).collect();
+        assert!(colours.len() > 6, "{html}");
+        for colour in colours.into_iter().filter(|c| c.bytes().all(|b| b.is_ascii_hexdigit())) {
+            assert!(tokens.contains(&format!("#{colour}")), "{colour} : {html}");
+        }
+        assert!(!html.contains("border-top:3px") && !html.contains("width=\"40\""), "{html}");
+    }
     Ok(())
 }

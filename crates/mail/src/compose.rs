@@ -238,11 +238,11 @@ fn line_html(line: &Line) -> String {
     let part = |inline: &Inline| match inline {
         Inline::Text(text) => escape(text),
         // `dir="ltr"` : dans un message en arabe, l'adresse se lit dans l'ordre où elle est suivie.
-        Inline::Link(url) => format!("<a href=\"{0}\" dir=\"ltr\" style=\"color:#2a3c9c\">{0}</a>", escape(url)),
+        Inline::Link(url) => format!("<a href=\"{0}\" dir=\"ltr\" style=\"color:#2743b8\">{0}</a>", escape(url)),
         Inline::Bold(text) => format!("<strong>{}</strong>", escape(text)),
         // Le libellé a été écrit par l'agent et ne ressemble pas à une adresse (`domain::richtext`).
         Inline::Named { label, url } => {
-            format!("<a href=\"{}\" style=\"color:#2a3c9c\">{}</a>", escape(url), escape(label))
+            format!("<a href=\"{}\" style=\"color:#2743b8\">{}</a>", escape(url), escape(label))
         }
     };
     line.iter().map(part).collect::<Vec<_>>().concat()
@@ -276,8 +276,6 @@ fn html_of(t: &Texts, agent: &str, quote: Option<&str>, preview: &EmailPreview<'
     let number = one_line(preview.number, limits::REPLY_NUMBER_MAX_CHARS);
     let dir = if t.rtl { "rtl" } else { "ltr" };
     let align = if t.rtl { "right" } else { "left" };
-    let initial = agent.chars().chain(tool.chars()).find(|c| c.is_alphanumeric());
-    let initial: String = initial.map_or_else(String::new, |c| c.to_uppercase().collect());
     // Texte brut, échappé ; `dir="auto"` : un numéro ou une adresse se lit à l'endroit dans un message en arabe.
     let line = |line: &str| format!("<span dir=\"auto\">{}</span>", escape(line));
     let shown = preview.tool.chosen().map_or_else(|| escape(tool), line);
@@ -287,29 +285,25 @@ fn html_of(t: &Texts, agent: &str, quote: Option<&str>, preview: &EmailPreview<'
         if agent.is_empty() { format!("{under}</strong>") } else { format!("{}</strong><br>{under}", escape(agent)) };
     let quote = quote.map_or_else(String::new, |q| {
         format!(
-            "<p style=\"margin:20px 0 6px;font-size:13px;font-weight:bold;color:#5c5a54\">{}</p>\n<blockquote style=\"margin:0;padding:14px 16px;background:#f5f4f1;border-radius:8px;font-size:14px;line-height:1.55;color:#5c5a54\">{}</blockquote>\n",
+            "<p style=\"margin:20px 0 6px;font-size:13px;font-weight:bold;color:#4c5160\">{}</p>\n<blockquote style=\"margin:0;padding:14px 16px;background:#f5f2ea;border-radius:6px;font-size:14px;line-height:1.55;color:#4c5160\">{}</blockquote>\n",
             escape(t.quote_intro),
             paragraphs(q)
         )
     });
     format!(
-        "<!DOCTYPE html>\n<html lang=\"{lang}\" dir=\"{dir}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"></head><body dir=\"{dir}\" style=\"margin:0;padding:0;background:#efede8\">\n\
-<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"background:#efede8\"><tr><td align=\"center\" style=\"padding:24px 12px\">\n\
-<table role=\"presentation\" dir=\"{dir}\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:600px;background:#ffffff;border-top:3px solid #2a3c9c;border-radius:10px\"><tr><td style=\"padding:24px 28px;{FONT};font-size:16px;line-height:1.6;color:#1b1a17;text-align:{align}\">\n\
-<p style=\"margin:0 0 14px;font-size:13px;font-weight:bold;color:#2a3c9c\">{tool}</p>\n\
+        "<!DOCTYPE html>\n<html lang=\"{lang}\" dir=\"{dir}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"></head><body dir=\"{dir}\" style=\"margin:0;padding:0;background:#f5f2ea\">\n\
+<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"background:#f5f2ea\"><tr><td align=\"center\" style=\"padding:24px 12px\">\n\
+<table role=\"presentation\" dir=\"{dir}\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:600px;background:#ffffff;border:1px solid #e3ded1;border-radius:6px\"><tr><td style=\"padding:24px;{FONT};font-size:16px;line-height:1.6;color:#1a1d27;text-align:{align}\">\n\
+<p style=\"margin:0 0 14px;font-size:14px;font-weight:bold;color:#1a1d27\">{tool}</p>\n\
 {body}<p style=\"margin:0 0 14px\">{closing}</p>\n\
-<table role=\"presentation\" dir=\"{dir}\" cellpadding=\"0\" cellspacing=\"0\"><tr>\n\
-<td width=\"40\" height=\"40\" align=\"center\" valign=\"middle\" style=\"background:#2a3c9c;border-radius:10px;{FONT};font-size:16px;font-weight:bold;color:#ffffff\">{initial}</td>\n\
-<td style=\"padding:0 12px;{FONT};font-size:14px;line-height:1.4;color:#5c5a54;text-align:{align}\"><strong style=\"font-size:15px;color:#1b1a17\">{name}</td>\n\
-</tr></table>\n\
-{quote}<p style=\"margin:20px 0 0;font-size:13px;line-height:1.5;color:#5c5a54\">{before}<span dir=\"ltr\" style=\"white-space:nowrap\">{number}</span>{after}</p>\n\
+<p style=\"margin:0;font-size:14px;line-height:1.5;color:#4c5160\"><strong style=\"font-size:16px;color:#1a1d27\">{name}</p>\n\
+{quote}<p style=\"margin:20px 0 0;padding:14px 0 0;border-top:1px solid #e3ded1;font-size:13px;line-height:1.5;color:#4c5160\">{before}<span dir=\"ltr\" style=\"white-space:nowrap\">{number}</span>{after}</p>\n\
 </td></tr></table>\n\
 </td></tr></table>\n</body></html>\n",
         lang = t.lang,
         tool = shown,
         body = body_html(preview.body.as_str(), t.rtl),
         closing = escape(t.closing),
-        initial = escape(&initial),
         number = escape(&number),
         before = escape(t.footer.0),
         after = escape(t.footer.1),
