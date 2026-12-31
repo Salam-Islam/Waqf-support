@@ -10,6 +10,7 @@
 //! - [`verify`] : contrat de sortie du modèle et ses vérifications, avant de montrer quoi que ce soit ;
 //! - [`summary`] : sommaire des fiches que le modèle lit pour choisir (ADR 0029) ;
 //! - [`draft`] : un brouillon, de la question à la réponse vérifiée ;
+//! - [`outside`] : la même réponse, écrite par un service extérieur à qui seule la fiche part ;
 //! - [`personal`] : noms, adresses et secrets annoncés ou déjà connus, pour le masquage ;
 //! - [`budget`] : plafond journalier d'appels et de jetons, vérifié avant chaque appel ;
 //! - [`recap`] : résumé d'un échange pour un agent, vérifié de même ;
@@ -26,6 +27,7 @@ pub mod form;
 pub mod guard;
 pub mod llm;
 pub mod openai;
+pub mod outside;
 pub mod personal;
 pub mod profile;
 pub mod recap;
