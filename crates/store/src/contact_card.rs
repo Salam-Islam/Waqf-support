@@ -28,6 +28,7 @@ pub enum CardError {
 
 impl From<sqlx::Error> for CardError {
     fn from(error: sqlx::Error) -> Self {
+        crate::tally::note_error(&error);
         if conflict(error.as_database_error().and_then(|e| e.code()).as_deref()) {
             Self::Busy
         } else {

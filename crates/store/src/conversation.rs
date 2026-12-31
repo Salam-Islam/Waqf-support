@@ -107,6 +107,7 @@ impl RepoError {
 
 impl From<sqlx::Error> for RepoError {
     fn from(error: sqlx::Error) -> Self {
+        crate::tally::note_error(&error);
         match error.as_database_error().and_then(|e| e.code()) {
             Some(code) if code == "55000" => Self::Erased,
             code => Self::Database { sqlstate: code.map(|c| c.into_owned()) },

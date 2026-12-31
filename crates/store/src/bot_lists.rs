@@ -57,6 +57,7 @@ pub enum ListError {
 
 impl From<sqlx::Error> for ListError {
     fn from(error: sqlx::Error) -> Self {
+        crate::tally::note_error(&error);
         match error.as_database_error() {
             Some(e) if e.is_unique_violation() => Self::NameTaken,
             _ => Self::Store(error.into()),

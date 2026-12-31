@@ -518,6 +518,9 @@ pub const DB_IDLE_IN_TRANSACTION_TIMEOUT: Duration = Duration::from_mins(1);
 /// Attente maximale d'une connexion à PostgreSQL (`/readyz` répond 503 au-delà au lieu de rester bloqué).
 pub const DB_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// `Retry-After` d'une page refusée faute de connexion libre à la base (P2-T56b), en secondes.
+pub const CROWDED_RETRY_SECS: u16 = 5;
+
 /// Nom affiché d'un agent (contrainte SQL de `DATA_MODEL.md`).
 pub const AGENT_DISPLAY_NAME_MAX_CHARS: usize = 80;
 

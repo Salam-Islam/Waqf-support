@@ -35,6 +35,7 @@ pub enum OwnerError {
 
 impl From<sqlx::Error> for OwnerError {
     fn from(error: sqlx::Error) -> Self {
+        crate::tally::note_error(&error);
         match error {
             sqlx::Error::Database(e) => OwnerError::Database { code: e.code().map(|c| c.into_owned()) },
             _ => OwnerError::Database { code: None },

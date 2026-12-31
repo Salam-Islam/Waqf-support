@@ -33,11 +33,18 @@ use sqlx::{PgPool, Row};
 #[derive(Debug, thiserror::Error)]
 pub enum ReportError {
     #[error("base de données : {0}")]
-    Db(#[from] sqlx::Error),
+    Db(#[source] sqlx::Error),
     #[error("donnée illisible en base")]
     Corrupt,
     #[error("trop de demandes ou d'agents pour un calcul")]
     TooMany,
+}
+
+impl From<sqlx::Error> for ReportError {
+    fn from(error: sqlx::Error) -> Self {
+        crate::tally::note_error(&error);
+        Self::Db(error)
+    }
 }
 
 /// `invalid_parameter_value` : ce que dit PostgreSQL d'un fuseau inconnu.

@@ -158,6 +158,7 @@ pub(crate) async fn page(
         Ok(Some((found, actors))) => (true, found, actors),
         Ok(None) => (false, (Vec::new(), None), Vec::new()),
         Err(error) => {
+            store::tally::note_error(&error);
             tracing::error!(%error, "journal d'audit : lecture impossible");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }

@@ -33,7 +33,14 @@ pub enum CatalogueStoreError {
     #[error(transparent)]
     Audit(#[from] AuditStoreError),
     #[error(transparent)]
-    Database(#[from] sqlx::Error),
+    Database(sqlx::Error),
+}
+
+impl From<sqlx::Error> for CatalogueStoreError {
+    fn from(error: sqlx::Error) -> Self {
+        crate::tally::note_error(&error);
+        Self::Database(error)
+    }
 }
 
 /// Une entrée du catalogue.

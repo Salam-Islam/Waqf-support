@@ -78,6 +78,7 @@ pub enum ArticlesError {
 
 impl From<sqlx::Error> for ArticlesError {
     fn from(error: sqlx::Error) -> Self {
+        crate::tally::note_error(&error);
         if matches!(error, sqlx::Error::ColumnDecode { .. } | sqlx::Error::Decode(_)) {
             return Self::Corrupt;
         }

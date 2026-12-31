@@ -56,7 +56,10 @@ pub(crate) async fn page(
     };
     let last = match last {
         Ok(last) => last,
-        Err(error) => return failure(&error),
+        Err(error) => {
+            store::tally::note_error(&error);
+            return failure(&error);
+        }
     };
     let served = state.reports.is_some();
     with_nav(&state, &headers, &principal, "/admin/audit", |tr, csrf_token, nav| {
