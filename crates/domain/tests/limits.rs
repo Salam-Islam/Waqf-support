@@ -665,3 +665,9 @@ fn ac_p6_t11_service_and_relay_limits() {
 fn ac_p5_t3_exports_at_once_limit() {
     assert_eq!(limits::BOT_EXPORTS_AT_ONCE, 2);
 }
+
+/// Traduction par l'IA (P6-T3) : au-delà, le modèle a ajouté du texte.
+#[test]
+fn ac_p6_t3_translation_limits() {
+    assert_eq!((limits::AI_TRANSLATION_GROWTH, limits::AI_TRANSLATION_SPARE_CHARS), (3, 100));
+}

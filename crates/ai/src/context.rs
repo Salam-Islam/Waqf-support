@@ -72,7 +72,14 @@ impl Question {
     pub fn prepare(profile: &Profile, raw: &str, known: &[Known<'_>]) -> Result<Self, ContextError> {
         let (text, overflow) = clean(raw, profile.redact_max_chars());
         let masked = redact(profile, &text, known).map_err(|_| ContextError::TooLarge)?;
-        Self::cut(profile, masked, overflow, known, raw)
+        Self::cut(profile.question_max_bytes(), masked, overflow, known, raw)
+    }
+
+    /// Un texte à traduire : seul dans sa requête, il a la place que la traduction laisse, pas celle d'une question.
+    pub fn to_translate(profile: &Profile, raw: &str, known: &[Known<'_>]) -> Result<Self, ContextError> {
+        let (text, overflow) = clean(raw, profile.redact_max_chars());
+        let masked = redact(profile, &text, known).map_err(|_| ContextError::TooLarge)?;
+        Self::cut(profile.translation_max_bytes(), masked, overflow, known, raw)
     }
 
     /// Comme [`Question::prepare`], relue par le second filet.
@@ -84,12 +91,12 @@ impl Question {
     ) -> Result<Self, ContextError> {
         let (text, overflow) = clean(raw, profile.redact_max_chars());
         let mut masked = redact_checked(profile, &[&text], known, detector).await.map_err(ContextError::Check)?;
-        Self::cut(profile, masked.pop().ok_or(ContextError::TooLarge)?, overflow, known, raw)
+        Self::cut(profile.question_max_bytes(), masked.pop().ok_or(ContextError::TooLarge)?, overflow, known, raw)
     }
 
-    /// Coupe la question masquée à la taille du profil.
+    /// Coupe la question masquée à `max_bytes`.
     fn cut(
-        profile: &Profile,
+        max_bytes: usize,
         masked: Redacted,
         overflow: bool,
         known: &[Known<'_>],
@@ -101,7 +108,7 @@ impl Question {
         } else {
             whole
         };
-        let masked = masked.head(sure.min(profile.question_max_bytes()));
+        let masked = masked.head(sure.min(max_bytes));
         if !masked.text().chars().any(char::is_alphanumeric) {
             return Err(ContextError::EmptyQuestion);
         }

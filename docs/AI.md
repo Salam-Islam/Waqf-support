@@ -39,7 +39,7 @@ refus d'un message vers un tiers. Écarts, à traiter en P6-T11 (rien n'est cass
 | Seul le profil local se branche : un service extérieur s'enregistre et se teste à l'écran (P6-T11e), aucune fonction ne s'en sert. La tâche des brouillons suit déjà le profil qu'on lui donne (P6-T11a) et n'appelle jamais un profil externe | `[ai]` et `drafter` (`crates/app/src/main.rs`) ; suite : ADR 0031 |
 | La pile ne laisse sortir l'application que vers le courrier : ni API, ni serveur dédié ne sont joignables | `deploy/stack/waqf-egress.sh` ; le relais existe (crate `relay`, P6-T11c1), pas encore dans la pile (c2) |
 | Serveur dédié : accepté par le code s'il a un nom sans point qui donne une adresse privée ; jamais essayé, pas documenté. Il faudra ouvrir le filtre vers lui, et décider des adresses 100.64.0.0/10 (Tailscale), refusées (P6-T11f) | `ai::openai`, `targets` |
-| Les textes disent « installée sur nos serveurs » quel que soit le modèle | `privacy-auto-ai`, `ai-intro`, `ai-draft-help` (FR, AR, EN) |
+| Les textes disent « installée sur nos serveurs » quel que soit le modèle | `privacy-auto-ai`, `ai-intro`, `ai-draft-help`, `ai-text-help` (FR, AR, EN) |
 | Le détecteur (`Detector`) n'a pas d'adaptateur réseau | `ai::detector`, mis de côté (ADR 0026) |
 | La voix n'a ni port ni adaptateur | rien n'existe ; à faire selon l'ADR 0021 |
 
@@ -254,6 +254,14 @@ le coût. Un essai :
 - ne crée ni demande, ni message, ni envoi, ni compteur du bot ; le journal d'audit note `settings.ai_tried`, sans la question ;
 - marche aussi quand l'IA est éteinte, pour la juger avant de l'allumer : il ne lit aucun message. Sans section `[ai]`, il n'existe pas ;
 - compte dans les appels du jour ; un à la fois par personne, qui ne voit que les siens ; oublié en deux jours (`AI_SANDBOX_KEEP`).
+
+**Traduction d'un message reçu : existe (P6-T3a)**, éteinte avec le reste de l'IA (`ai::translate`, `store::ai_texts`, `web::ai_text`). « Traduire » paraît sous un message
+reçu qui n'est pas dans la langue de l'écran, pour qui peut répondre ; rien n'est traduit d'office. La tâche des brouillons s'en charge quand aucun brouillon n'attend, avant un essai, sous le même budget du jour :
+- masqué comme un brouillon ; modèle local seulement ; un seul appel. La traduction se montre « non relue », sous l'original jamais modifié ; elle ne part nulle part ;
+- refusée si elle est vide ou bien plus longue (`AI_TRANSLATION_GROWTH`), perd ou invente un repère, contient une adresse que le message n'a pas, recopie l'original, ou n'a ni la langue ni l'écriture demandées. Un nombre ou une heure qui change est **signalé**, pas refusé :
+  le modèle écrit parfois « deux » pour « 2 ». Deux heures échangées entre elles ne se voient pas. Ces contrôles ne comprennent pas le texte : un contresens passe, d'où l'original à côté ;
+- un texte plus long que ce que le modèle peut rendre (`Profile::translation_max_bytes`) est coupé, et la page le dit ;
+- partagée entre collègues ; écrite, elle n'est plus refaite ; un message en deux langues, dont la principale est celle de l'écran, n'a pas de bouton ; oubliée en 30 jours, avec la personne si elle est effacée.
 
 - **V12** (`ai::guard::promises`) : listes de verbes en français, anglais et arabe, un membre de phrase à la fois. Dans le doute elle bloque ; « vous
   pouvez nous contacter », « l'équipe vérifie avant de publier » et « si votre compte a été supprimé » passent. « Votre compte sera supprimé au bout

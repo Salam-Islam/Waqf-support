@@ -1074,6 +1074,9 @@ erDiagram
   ai_runs ||--o{ ai_run_sources : "fiches citées"
   agents |o--o| ai_service : "déclare contrat et registre"
   agents ||--o{ ai_sandbox : "essaie l'IA"
+  conversations ||--o{ ai_texts : "textes de l'IA"
+  messages ||--o{ ai_texts : "message traduit"
+  agents ||--o{ ai_texts : "demande une traduction"
   bot_versions |o--o{ bot_reports : "version lue"
   bot_versions ||--o{ bot_stats_daily : "écrans vus"
   bot_lists ||--o{ bot_list_entries : "range"
@@ -1168,6 +1171,16 @@ erDiagram
   ai_drafts {
     uuid run_id PK
     text body
+  }
+  ai_texts {
+    uuid id PK
+    uuid conversation_id FK
+    uuid message_id FK
+    uuid requested_by FK
+    text kind
+    text lang
+    text body
+    text reason
   }
   ai_sandbox {
     uuid id PK
@@ -1431,8 +1444,8 @@ Sources : `.github/workflows/ci.yml`, `deploy/version.sh`, `deploy/stack/deploy.
 
 ## 12. Écart avec la cible, et tenue à jour
 
-Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : stockage objet, alerte externe qui lit `/tasksz` (P2-T7c), ajout d'une boîte mail à l'écran (P2-T38c), traduction et
-résumé par l'IA (P6-T3), réponse de l'IA au public (P7).
+Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : stockage objet, alerte externe qui lit `/tasksz` (P2-T7c), ajout d'une boîte mail à l'écran (P2-T38c), traduction d'une réponse et
+résumé par l'IA (P6-T3b, c), réponse de l'IA au public (P7).
 
 Présent, avec ses limites :
 

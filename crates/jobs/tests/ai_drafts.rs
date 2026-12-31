@@ -18,11 +18,12 @@ use domain::response::{AllowedLinks, ResponseScope, ResponseText, ResponseTitle,
 use domain::rights::{Extra, Extras};
 use domain::role::Role;
 use domain::source::{Source, SourceId};
-use domain::{AgentId, ConversationId, Locale, ResponseId, Timestamp, limits};
+use domain::{AgentId, ConversationId, Locale, MessageId, ResponseId, Timestamp, limits};
 use jobs::ai_drafts::{Drafter, left_out, run};
 use sqlx::PgPool;
 use store::ai_runs::{self, Asked, Cited, State};
 use store::ai_sandbox::{self, Card, State as Trial, Tried};
+use store::ai_texts;
 use store::ai_topics;
 use store::responses::{self, Editor, NewResponse};
 use tokio::sync::Notify;
@@ -768,4 +769,148 @@ async fn admin(b: &Bench) -> R<AgentId> {
     .fetch_one(&b.pool)
     .await?;
     Ok(AgentId::parse(&id)?)
+}
+
+/// Un message en espagnol, dont un agent demande la traduction en français.
+async fn translation_asked(b: &Bench) -> R<MessageId> {
+    let text = "Hola, soy Zubayr, la pantalla está negra desde las 18:30, zubayr@example.net";
+    let message: String = sqlx::query_scalar(
+        "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, body_new_text)
+         SELECT id, 'inbound', contact_id, $2, $2 FROM conversations WHERE id = $1::uuid RETURNING id::text",
+    )
+    .bind(b.conversation.to_string())
+    .bind(text)
+    .fetch_one(&b.pool)
+    .await?;
+    let message = MessageId::parse(&message)?;
+    let now = Timestamp::from_unix_micros(NOW)?;
+    let asked = ai_texts::ask_message(&b.pool, &b.cap, (b.conversation, message), Locale::parse("fr")?, now).await?;
+    assert_eq!(asked, Asked::Queued);
+    Ok(message)
+}
+
+async fn translated(b: &Bench) -> R<Option<ai_texts::State>> {
+    let mut conn = b.pool.acquire().await?;
+    let all = ai_texts::of_messages(&mut conn, &b.cap, b.conversation, Locale::parse("fr")?).await?;
+    Ok(all.into_iter().next().map(|(_, state)| state))
+}
+
+/// Du clic à la traduction montrée : nom et adresse masqués pour le modèle, remis pour l'agent ; l'original reste ; rien ne part.
+#[tokio::test]
+async fn ac_p6_t3_task_translates_and_sends_nothing() -> R {
+    let b = bench().await?;
+    b.turned_on().await?;
+    translation_asked(&b).await?;
+    let requests = b.pass(vec![reply("Bonjour, je suis [PERSONNE_1], l'écran est noir depuis 18:30, [EMAIL_1]")]).await;
+    assert_eq!(requests.len(), 1);
+    for sent in requests.iter().map(ChatRequest::data) {
+        assert!(sent.contains("pantalla"), "{sent}");
+        assert!(!sent.to_lowercase().contains("zubayr"), "{sent}");
+    }
+    let body = "Bonjour, je suis Zubayr, l'écran est noir depuis 18:30, zubayr@example.net".to_owned();
+    let expected = ai_texts::Text { body, cut: false, numbers_differ: false };
+    assert_eq!(translated(&b).await?, Some(ai_texts::State::Written(expected)));
+    assert_eq!(b.spent().await?, Usage { calls: 1, input_tokens: 500, output_tokens: 100 });
+    let kept: (i64, i64) = sqlx::query_as("SELECT (SELECT count(*) FROM messages), (SELECT count(*) FROM outbox)")
+        .fetch_one(&b.pool)
+        .await?;
+    assert_eq!(kept, (1, 0));
+    Ok(())
+}
+
+/// Éteinte ou chez un tiers : le modèle ne lit rien, et l'agent lit pourquoi.
+#[tokio::test]
+async fn ac_p6_t3_task_reads_nothing_without_leave() -> R {
+    let external = Profile::new("api", Hosting::External, 24_000, 3_000, Duration::from_secs(5))?;
+    for (setup, profile, reason) in [
+        ("UPDATE service_settings SET ai_on = false", Profile::local(), Reason::Unavailable),
+        ("UPDATE service_settings SET ai_on = true", external, Reason::Unavailable),
+    ] {
+        let b = bench().await?;
+        b.sql(setup).await?;
+        translation_asked(&b).await?;
+        assert_eq!(b.pass_with(profile, vec![reply("L'écran est noir")]).await, [], "{setup}");
+        assert_eq!(translated(&b).await?, Some(ai_texts::State::Nothing(reason)), "{setup}");
+        assert_eq!(b.spent().await?, Usage::default());
+    }
+    Ok(())
+}
+
+/// La limite du jour atteinte arrête aussi les traductions ; un seul appel restant suffit à une.
+#[tokio::test]
+async fn ac_p6_t3_last_call_of_the_day_translates() -> R {
+    let b = bench().await?;
+    b.sql("UPDATE service_settings SET ai_on = true, ai_calls_a_day = 2").await?;
+    let bad = || reply("L'écran est noir depuis 18:30");
+    for called in [1, 1, 0] {
+        translation_asked(&b).await?;
+        assert_eq!(b.pass(vec![bad()]).await.len(), called);
+    }
+    let told: Vec<String> = sqlx::query_scalar("SELECT reason FROM ai_texts ORDER BY id").fetch_all(&b.pool).await?;
+    assert_eq!(told, ["refused", "refused", "budget"]);
+    Ok(())
+}
+
+/// Une réponse qui perd un repère n'est pas montrée ; sa dépense compte.
+#[tokio::test]
+async fn ac_p6_t3_task_refuses_an_unfaithful_text() -> R {
+    let b = bench().await?;
+    b.turned_on().await?;
+    translation_asked(&b).await?;
+    b.pass(vec![reply("L'écran est noir depuis 18:30")]).await;
+    assert_eq!(translated(&b).await?, Some(ai_texts::State::Nothing(Reason::Refused)));
+    assert_eq!(b.spent().await?.calls, 1);
+    Ok(())
+}
+
+/// Un brouillon passe avant une traduction, même demandée plus tôt : un contact attend.
+#[tokio::test]
+async fn ac_p6_t3_draft_goes_before_a_translation() -> R {
+    let b = bench().await?;
+    b.turned_on().await?;
+    translation_asked(&b).await?;
+    let card = b.card(0).await?;
+    b.asked(QUESTION).await?;
+    b.pass(vec![chosen(), answer(card)]).await;
+    assert!(matches!(b.state().await?, Some(State::Written(_))));
+    assert_eq!(translated(&b).await?, Some(ai_texts::State::Waiting));
+    Ok(())
+}
+
+/// Un arrêt pendant une traduction : au retour, l'agent lit qu'elle a été interrompue.
+#[tokio::test]
+async fn ac_p6_t3_translation_cut_by_a_stop_is_told() -> R {
+    let b = bench().await?;
+    b.turned_on().await?;
+    translation_asked(&b).await?;
+    sqlx::query("UPDATE ai_texts SET started_at = requested_at, model = 'm', rules_version = 1, calls = 1")
+        .execute(&b.pool)
+        .await?;
+    assert_eq!(b.pass(Vec::new()).await, []);
+    assert_eq!(translated(&b).await?, Some(ai_texts::State::Nothing(Reason::Interrupted)));
+    Ok(())
+}
+
+/// L'IA éteinte, ou la personne effacée, pendant que le modèle traduit : l'appel s'arrête, et rien n'est montré.
+#[tokio::test]
+async fn ac_p6_t3_task_drops_a_translation_no_longer_wanted() -> R {
+    for (change, seen) in [
+        ("UPDATE service_settings SET ai_on = false", Some(ai_texts::State::Nothing(Reason::Unavailable))),
+        ("DELETE FROM ai_texts", None),
+    ] {
+        let b = bench().await?;
+        b.turned_on().await?;
+        translation_asked(&b).await?;
+        let silent = Silent::default();
+        let called = Arc::clone(&silent.0);
+        let (drafter, mut pause) = (b.drafter(silent), OnePass(true));
+        let changed = async {
+            called.notified().await;
+            b.sql(change).await
+        };
+        let both = async { tokio::join!(run(&drafter, &b.clock, &mut pause), changed) };
+        tokio::time::timeout(Duration::from_secs(60), both).await?.1?;
+        assert_eq!(translated(&b).await?, seen, "{change}");
+    }
+    Ok(())
 }
