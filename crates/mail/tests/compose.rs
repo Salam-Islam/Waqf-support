@@ -321,7 +321,9 @@ fn ac_p1_t19_email_signature_reference_and_direction() -> R<()> {
             && ar.contains("<span dir=\"ltr\" style=\"white-space:nowrap\">WS-1234</span>"),
         "{ar}"
     );
-    assert!(ar.contains("text-align:right") && !ar.contains("text-align:left"), "{ar}");
+    // La citation, en français, garde son sens (P1-T28).
+    let reply = ar.split("<blockquote").next().ok_or("réponse")?;
+    assert!(reply.contains("text-align:right") && !reply.contains("text-align:left"), "{ar}");
     assert!(ar.contains("<ul style=\"margin:0 0 14px;padding:0 24px 0 0\">"), "{ar}");
     let en = html_of(&build(&fixture("en", "Hello\n\n- one")?, |r| r.agent_name = "  ")?)?;
     assert!(en.contains(">Waqf Support</strong></p>"), "{en}");
