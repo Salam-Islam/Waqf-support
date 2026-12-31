@@ -258,6 +258,44 @@ async fn ac_p2_t40_one_digest_waits_at_a_time_and_stays_true() -> R {
     Ok(())
 }
 
+/// P2-T40a6 : un résumé refusé définitivement puis refondu garde son compte de refus et l'heure de son prochain essai ; sinon
+/// chaque nouvel avis relancerait sans fin une adresse disparue. Un résumé retenu par une panne, lui, repart à neuf.
+#[tokio::test]
+async fn ac_p2_t40_refused_digest_keeps_its_count_when_merged() -> R {
+    for (error, attempts, kept) in [("smtp_permanent:550", 3, true), ("network", 1, false)] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        let app = fixture(&pool, 2).await?;
+        let all = numbers(&pool).await?;
+        let [one, two] = all.as_slice() else { return Err("deux demandes".into()) };
+        choose(&app, AGENT, Some(("08:00", "UTC")), None).await?;
+        let cap = testkit::send_worker_capability();
+        queue(&pool, Notice::Assigned, AGENT, *one, "2026-12-01 12:00:00").await?;
+        assert!(notices::gather(&app, &cap, at(&pool, "2026-12-02 08:00:00").await?).await?);
+        sqlx::query(
+            "UPDATE outbox SET attempts = $1, send_error = $2, next_attempt_at = '2026-12-02 12:30:00+00', created_at = '2026-12-02 08:00:00+00'
+             WHERE payload->>'template' = 'conversation_digest'",
+        )
+        .bind(attempts)
+        .bind(error)
+        .execute(&pool)
+        .await?;
+        queue(&pool, Notice::Assigned, AGENT, *two, "2026-12-02 11:00:00").await?;
+        let now = at(&pool, "2026-12-02 12:00:00").await?;
+        assert!(notices::gather(&app, &cap, now).await?, "{error}");
+        assert_eq!(waiting(&pool).await?, 1, "{error}");
+        let row: (i32, Option<String>, bool, bool) = sqlx::query_as(
+            "SELECT attempts, send_error, next_attempt_at = '2026-12-02 12:30:00+00', created_at = '2026-12-02 08:00:00+00' FROM outbox
+             WHERE sent_at IS NULL AND cancelled_at IS NULL",
+        )
+        .fetch_one(&pool)
+        .await?;
+        let fresh = (0, None, false, false);
+        assert_eq!(row, if kept { (attempts, Some(error.to_owned()), true, true) } else { fresh });
+        assert_eq!(notices::claim(&app, &cap, now).await?.is_none(), kept, "{error}");
+    }
+    Ok(())
+}
+
 /// AC-NOTIF-8 : dès qu'un email est déjà parti, une alerte de sécurité n'est plus jamais abandonnée, et dit quand le fait a eu
 /// lieu, à l'heure de l'organisation. Avant, l'envoi n'a jamais marché : les alertes de l'installation ne s'accumulent pas.
 #[tokio::test]

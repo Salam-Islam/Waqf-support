@@ -152,6 +152,18 @@ where
         notices::release(pool, &cap, &claimed, &failure.error_code(), delay, Some(claimed.attempts), now).await?;
         return Ok(Outcome::Retry);
     }
+    // Refus définitif (5xx) : il peut viser l'expéditeur, donc la boîte. L'annonce attend que la boîte soit corrigée
+    // (P2-T40a6) ; seule celle qui est refusée pendant que d'autres partent finit par être close.
+    if matches!(failure, SendFailure::Permanent { .. }) {
+        return Ok(match notices::refused(pool, &cap, &claimed, &failure.error_code(), now).await? {
+            Some(true) => Outcome::Retry,
+            Some(false) => {
+                tracing::warn!(outbox_id = %claimed.outbox_id, "annonce abandonnée : refusée alors que d'autres emails partent");
+                Outcome::Failed
+            }
+            None => Outcome::Failed,
+        });
+    }
     notices::finish_failed(pool, &cap, &claimed, &failure.error_code(), None, now).await?;
     Ok(Outcome::Failed)
 }

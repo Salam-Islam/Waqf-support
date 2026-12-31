@@ -917,15 +917,15 @@ mod tests {
             crashes: 4,
             conversations: 33,
             emails: 46,
-            sent: 35,
+            sent: 38,
             unknown: 2,
             replies: 12,
             refused_replies: 5,
             cancelled_replies: 0,
             alerts: 0,
             decisions: 90,
-            elapsed_secs: 1_313_160,
-            trace: 9_816_443_085_299_383_924,
+            elapsed_secs: 1_315_560,
+            trace: 14_482_867_962_289_669_482,
         };
         assert_eq!(report(1)?, one);
         assert_eq!(report(42)?, forty_two);

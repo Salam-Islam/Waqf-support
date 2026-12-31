@@ -157,8 +157,8 @@ async fn ac_p5_t14_team_notice_emailed() -> TestResult {
     Ok(())
 }
 
-/// Sans boîte activée, rien n'est réservé : les annonces attendent. Un refus temporaire est repris plus tard, un
-/// refus définitif clôt la ligne ; aucune autre annonce n'est perdue.
+/// Sans boîte activée, rien n'est réservé : les annonces attendent. Un refus temporaire est repris plus tard ; un résultat
+/// inconnu clôt la ligne ; aucune autre annonce n'est perdue.
 #[tokio::test]
 async fn ac_p5_t14_team_notice_failures() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -174,10 +174,7 @@ async fn ac_p5_t14_team_notice_failures() -> TestResult {
 
     add_mailbox(&pool).await?;
     let now = T0 + 2_000_000;
-    let fake = Fake::new(vec![
-        Err(SendFailure::Transient { code: Some(451) }),
-        Err(SendFailure::Permanent { code: Some(550) }),
-    ]);
+    let fake = Fake::new(vec![Err(SendFailure::Transient { code: Some(451) }), Err(SendFailure::Unknown)]);
     let first =
         jobs::notices::run_once(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), Timestamp::from_unix_micros(now)?)
             .await?;
@@ -199,8 +196,8 @@ async fn ac_p5_t14_team_notice_failures() -> TestResult {
         ends,
         [
             (None, true, false),
-            (Some("smtp_permanent:550".to_owned()), false, true),
             (Some("smtp_transient:451".to_owned()), false, false),
+            (Some("unknown_result".to_owned()), false, true),
         ]
     );
     // Boîte injoignable : l'annonce est rendue sans compter de tentative et le passage s'arrête ; une panne de la boîte
@@ -263,12 +260,6 @@ async fn ac_p2_t40_temporary_refusals_never_lose_a_notice() -> TestResult {
     let fake = Fake::new(Vec::new());
     let at = Timestamp::from_unix_micros(now)?;
     assert_eq!(jobs::notices::run_once(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), at).await?, Outcome::Sent);
-    // Un refus définitif, lui, clôt l'avis : le redemander chaque heure n'y changerait rien.
-    sqlx::query("UPDATE outbox SET sent_at = NULL, attempts = 0, send_error = NULL").execute(&pool).await?;
-    let fake = Fake::new(vec![Err(SendFailure::Permanent { code: Some(550) })]);
-    let end = jobs::notices::run_once(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), at).await?;
-    let dead: bool = sqlx::query_scalar("SELECT dead_at IS NOT NULL FROM outbox").fetch_one(&pool).await?;
-    assert_eq!((end, dead), (Outcome::Failed, true));
     // Une alerte de l'équipe n'est pas perdue non plus (AC-NOTIF-8).
     sqlx::query("DELETE FROM outbox").execute(&pool).await?;
     change(&pool).await?;
@@ -280,6 +271,183 @@ async fn ac_p2_t40_temporary_refusals_never_lose_a_notice() -> TestResult {
         let end = jobs::notices::run_once(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), at).await?;
         assert_eq!(end, Outcome::Retry, "essai {attempt}");
         now += 3_600_000_000;
+    }
+    Ok(())
+}
+
+/// Serveur SMTP qui accepte la connexion et refuse l'expéditeur : à `MAIL FROM` (Postfix), ou après le contenu (Amazon SES).
+/// Une session après l'autre, dans l'ordre de `refusals` ; ensuite il accepte tout. Rend le nombre de messages acceptés.
+fn picky_server(
+    refusals: Vec<(&'static str, &'static str)>,
+) -> Result<(std::net::SocketAddr, std::sync::Arc<std::sync::atomic::AtomicUsize>), Error> {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let addr = listener.local_addr()?;
+    let accepted = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = accepted.clone();
+    std::thread::spawn(move || {
+        let mut refusals = refusals.into_iter();
+        for stream in listener.incoming().map_while(Result::ok) {
+            let refusal = refusals.next();
+            let Ok(mut out) = stream.try_clone() else { return };
+            let _ = out.write_all(b"220 test ESMTP\r\n");
+            let mut body = false;
+            for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                let step = if body { "END" } else { line.get(..4).unwrap_or_default() };
+                if body && line != "." {
+                    continue;
+                }
+                body = false;
+                let reply = match refusal {
+                    Some((at, reply)) if at == step => reply,
+                    _ if step == "DATA" => {
+                        body = true;
+                        "354 go"
+                    }
+                    _ => {
+                        if step == "END" {
+                            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        }
+                        "250 ok"
+                    }
+                };
+                if out.write_all(format!("{reply}\r\n").as_bytes()).is_err() || step == "QUIT" {
+                    break;
+                }
+            }
+        }
+    });
+    Ok((addr, accepted))
+}
+
+/// P2-T40a6 : le vrai expéditeur, face à un serveur qui accepte la boîte mais refuse l'expéditeur pendant des jours. Aucune
+/// alerte n'est close, chacune réessaie une fois par heure, la surveillance le dit dès le deuxième refus, et toutes partent
+/// une fois la boîte corrigée.
+#[tokio::test]
+async fn ac_p2_t40_refused_sender_loses_no_alert() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool, true).await?;
+    change(&pool).await?;
+    sqlx::query("UPDATE outbox SET created_at = 'epoch'::timestamptz + $1::bigint * interval '1 microsecond'")
+        .bind(T0)
+        .execute(&pool)
+        .await?;
+    // Une annonce est déjà partie un jour : l'installation est faite, rien n'est plus abandonné pour son âge (P2-T40a5).
+    sqlx::query(
+        "INSERT INTO outbox (kind, idempotency_key, payload, sent_at)
+         VALUES ('notify_agent', 'agent_login:0', '{}', 'epoch'::timestamptz + ($1::bigint - 60000000) * interval '1 microsecond')",
+    )
+    .bind(T0)
+    .execute(&pool)
+    .await?;
+    let refusals =
+        [("MAIL", "550 5.7.60 not allowed to send as this sender"), ("END", "554 5.7.1 sender not verified")];
+    let days = refusals.into_iter().cycle().take(3 * 60).collect();
+    let (addr, accepted) = picky_server(days)?;
+    let open = |_: &store::send::MailboxSmtp| mail::smtp::SmtpSender::plaintext_loopback(addr);
+    for hour in 0..60 {
+        for (minute, tries) in [(0, 3), (59, 0)] {
+            let clock = Clock(T0 + (hour * 60 + minute) * 60_000_000);
+            let (handled, result) = run_batch(&pool, ORIGIN, &ws()?, open, &clock, || false).await;
+            result?;
+            assert_eq!(handled, tries, "heure {hour}, minute {minute}");
+        }
+        let closed: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM outbox WHERE dead_at IS NOT NULL OR cancelled_at IS NOT NULL")
+                .fetch_one(&pool)
+                .await?;
+        assert_eq!(closed, 0, "alerte perdue à l'heure {hour}");
+        for sending in domain::outgoing::Sending::ALL {
+            assert_eq!(store::send::blocked_by_mailbox(&pool, sending).await?, hour > 0, "heure {hour}, {sending:?}");
+        }
+    }
+    run_batch(&pool, ORIGIN, &ws()?, open, &Clock(T0 + 60 * 3_600_000_000), || false).await.1?;
+    let sent: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM outbox WHERE sent_at IS NOT NULL AND idempotency_key <> 'agent_login:0'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!((sent, accepted.load(std::sync::atomic::Ordering::SeqCst)), (3, 3));
+    assert!(!store::send::blocked_by_mailbox(&pool, domain::outgoing::Sending::Replies).await?);
+    Ok(())
+}
+
+/// P2-T40a6 : une seule adresse refusée pendant que les autres emails partent. Ses annonces finissent par être closes, après
+/// cinq refus comptés, un par heure ; ni le premier ni un refus sans rien de parti depuis le précédent ne comptent. Seule la boîte qui envoie les annonces sert de preuve.
+#[tokio::test]
+async fn ac_p2_t40_refused_address_is_given_up_when_others_leave() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool, true).await?;
+    sqlx::raw_sql(
+        "INSERT INTO mailboxes (id, address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+         VALUES ('0190a8f0-0000-7000-8000-0000000000b2', 'autre@example.org', 'reply.example.org', 'imap.example.org',
+                 993, 'smtp.example.org', 587, 'mailbox-autre');
+         INSERT INTO contacts (id) VALUES ('0190a8f0-0000-7000-8000-0000000000d1');
+         INSERT INTO conversations (id, number, contact_id, channel, status, status_since, mailbox_id) VALUES
+           ('0190a8f0-0000-7000-8000-0000000000c1', 71, '0190a8f0-0000-7000-8000-0000000000d1', 'email', 'open', now(), '0190a8f0-0000-7000-8000-0000000000b1'),
+           ('0190a8f0-0000-7000-8000-0000000000c2', 72, '0190a8f0-0000-7000-8000-0000000000d1', 'email', 'open', now(), '0190a8f0-0000-7000-8000-0000000000b2');
+         INSERT INTO messages (id, conversation_id, kind, body_text, delivery, author_agent_id) VALUES
+           ('0190a8f0-0000-7000-8000-0000000000e1', '0190a8f0-0000-7000-8000-0000000000c1', 'public_reply', 'x', 'sent', '0190a8f0-0000-7000-8000-00000000000a'),
+           ('0190a8f0-0000-7000-8000-0000000000e2', '0190a8f0-0000-7000-8000-0000000000c2', 'public_reply', 'x', 'sent', '0190a8f0-0000-7000-8000-00000000000a');",
+    )
+    .execute(&pool)
+    .await?;
+    let refused: String = sqlx::query_scalar(
+        "INSERT INTO outbox (kind, idempotency_key, payload, created_at) VALUES ('notify_agent', 'agent_login:1',
+           jsonb_build_object('template', 'agent_login', 'agent_id', $1::text, 'about', $1::text), 'epoch'::timestamptz + $2::bigint * interval '1 microsecond')
+         RETURNING id::text",
+    )
+    .bind(AGENT)
+    .bind(T0)
+    .fetch_one(&pool)
+    .await?;
+    // Ce qui part une demi-heure après chaque refus, le compte attendu au refus suivant, et la surveillance.
+    let (reply, notice, elsewhere, nothing) = ("send_email", "notify_agent", "autre boîte", "rien");
+    let steps = [
+        (reply, 0, false),
+        (nothing, 1, false),
+        (reply, 1, true),
+        (elsewhere, 2, false),
+        (notice, 2, true),
+        (reply, 3, false),
+        (notice, 4, false),
+        (nothing, 5, false),
+    ];
+    let count = steps.len();
+    for (hour, (sent, attempts, blocked)) in (0_i64..).zip(steps) {
+        let now = T0 + hour * 3_600_000_000;
+        let fake = Fake::new(vec![Err(SendFailure::Permanent { code: Some(550) })]);
+        let at = Timestamp::from_unix_micros(now)?;
+        let end = jobs::notices::run_once(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), at).await?;
+        let last = usize::try_from(hour)? + 1 == count;
+        assert_eq!(end, if last { Outcome::Failed } else { Outcome::Retry }, "heure {hour}");
+        let row: (i32, bool, Option<String>) =
+            sqlx::query_as("SELECT attempts, dead_at IS NOT NULL, send_error FROM outbox WHERE id = $1::uuid")
+                .bind(&refused)
+                .fetch_one(&pool)
+                .await?;
+        assert_eq!(row, (attempts, last, Some("smtp_permanent:550".to_owned())), "heure {hour}");
+        assert_eq!(
+            store::send::blocked_by_mailbox(&pool, domain::outgoing::Sending::Replies).await?,
+            blocked,
+            "heure {hour}"
+        );
+        let (kind, message) = match sent {
+            "rien" => continue,
+            "notify_agent" => (sent, None),
+            "send_email" => (sent, Some("0190a8f0-0000-7000-8000-0000000000e1")),
+            _ => ("send_email", Some("0190a8f0-0000-7000-8000-0000000000e2")),
+        };
+        sqlx::query(
+            "INSERT INTO outbox (kind, idempotency_key, payload, message_id, sent_at)
+             VALUES ($1::outbox_kind, 'parti:' || $2, '{}', $3::uuid, 'epoch'::timestamptz + $4::bigint * interval '1 microsecond')",
+        )
+        .bind(kind)
+        .bind(hour)
+        .bind(message)
+        .bind(now + 1_800_000_000)
+        .execute(&pool)
+        .await?;
     }
     Ok(())
 }

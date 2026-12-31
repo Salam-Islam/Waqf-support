@@ -1,0 +1,72 @@
+{% extends "page.html" %}
+{% import "rich.html" as rich %}
+{% block title %}{{ tr.msg("ai-sandbox-title") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p><a href="/admin/ai">{{ tr.msg("ai-title") }}</a></p>
+<h1>{{ tr.msg("ai-sandbox-title") }}</h1>
+<p>{{ tr.msg("ai-sandbox-intro") }}</p>
+</div>
+</header>
+<p class="hint">{{ tr.msg("ai-sandbox-bot") }}</p>
+{%- if let Some(key) = error %}
+<p role="alert" id="essai-erreur" class="form-error" tabindex="-1" autofocus>{{ tr.msg(key) }}</p>
+{%- endif %}
+{%- if !model %}
+<p id="sans-modele">{{ tr.msg("ai-no-model") }} {{ tr.msg("ai-no-model-help") }}</p>
+{%- else if !self.waiting() || error.is_some() %}
+<form class="reglages-form" hx-post="/admin/ai/sandbox" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<label>{{ tr.msg("ai-sandbox-question") }}
+<textarea name="question" rows="4" required dir="auto" maxlength="{{ domain::limits::AI_SANDBOX_QUESTION_MAX_CHARS }}" aria-describedby="aide-question{% if error.is_some() %} essai-erreur{% endif %}">{{ typed }}</textarea></label>
+<p class="hint" id="aide-question">{{ tr.msg("ai-sandbox-question-help") }}</p>
+<label>{{ tr.msg("ai-sandbox-reply-in") }}
+<select name="lang">
+{%- for (code, name, dir, chosen) in languages %}
+<option value="{{ code }}" lang="{{ code }}" dir="{{ dir }}"{% if *chosen %} selected{% endif %}>{{ name }}</option>
+{%- endfor %}
+</select></label>
+<p><button class="button-neutral">{{ tr.msg("ai-sandbox-try") }}</button></p>
+</form>
+{%- endif %}
+{%- if let Some(last) = last %}
+<section id="essai"{% if self.rereads() %} hx-get="/admin/ai/sandbox" hx-trigger="every {{ limits::AI_SANDBOX_REFRESH_SECS }}s" hx-status:5xx="swap:none" hx-target="#main" hx-select="#main" hx-swap="outerMorph ignoreTitle:true" hx-headers='{"X-Waqf-Background":"1"}'{% endif %}>
+<h2>{{ tr.msg("ai-sandbox-last") }}</h2>
+<blockquote class="essai-texte" dir="auto">{{ last.question }}</blockquote>
+<p id="essai-etat" role="status"{% if asked %} tabindex="-1" autofocus{% endif %}>{{ tr.msg(last.said) }}</p>
+{%- if let Some(d) = last.done %}
+{%- if !d.blocks.is_empty() %}
+<div class="rich essai-reponse">
+{%- call rich::blocks(&d.blocks, true) %}{% endcall %}
+</div>
+{%- endif %}
+{%- if let Some(checks) = d.checks %}
+<h3>{{ tr.msg("ai-sandbox-checks") }}</h3>
+<p>{{ tr.msg(checks) }}</p>
+{%- endif %}
+{%- if let Some(raw) = d.raw %}
+<details>
+<summary>{{ tr.msg("ai-sandbox-raw") }}</summary>
+<p class="essai-texte" dir="auto">{{ raw }}</p>
+</details>
+{%- endif %}
+{%- if !d.cards.is_empty() %}
+<h3>{{ tr.msg("ai-sandbox-cards") }}</h3>
+<ol>
+{%- for card in d.cards %}
+<li>{% if let Some(page) = card.page %}<a href="{{ page }}"><bdi>{{ card.title }}</bdi></a>{% else %}<bdi>{{ card.title }}</bdi>{% endif %}{% if card.cited %} · {{ tr.msg("ai-sandbox-cited") }}{% endif %}</li>
+{%- endfor %}
+</ol>
+{%- endif %}
+{%- if let Some(masked) = d.masked %}
+<h3>{{ tr.msg("ai-sandbox-masked") }}</h3>
+<p class="essai-texte" dir="auto">{{ masked }}</p>
+{%- if d.cut %}
+<p>{{ tr.msg("ai-draft-cut") }}</p>
+{%- endif %}
+{%- endif %}
+<p class="hint">{% let [calls, read, wrote] = d.used %}{% if *calls == 0 %}{{ tr.msg("ai-sandbox-no-call") }}{% else %}{{ tr.with("ai-sandbox-calls", *calls) }} · {{ tr.with("ai-sandbox-read", *read) }} · {{ tr.with("ai-sandbox-wrote", *wrote) }}{% endif %}</p>
+{%- endif %}
+</section>
+{%- endif %}
+{% endblock %}

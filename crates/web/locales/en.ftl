@@ -3685,6 +3685,45 @@ mailbox-h-enabled = Tick once the password is set on the server. Unticking stops
 mailbox-binds = The password name will be tied for good to the servers above: check them.
 mailbox-received = This mailbox has already received emails. Its incoming server or junk folder is changed on the server: see “Changer l’hébergeur d’une boîte” in the operations guide (in French). Everything else is changed here.
 
+# Bac à sable de l’IA, page /admin/ai/sandbox (P6-T7)
+ai-sandbox-title = Try the AI
+ai-sandbox-link = an invented question, and what it would reply.
+ai-sandbox-intro = Ask an invented question and see what the AI would suggest to an agent. Nothing is sent, nothing is added to the requests. It works even when the AI is off.
+ai-sandbox-bot = The website bot does not call the AI: it follows its plan, then hands the request to a person.
+ai-sandbox-question = Your question
+ai-sandbox-question-help = Do not paste a real person’s message. The trial is deleted after two days and counts towards the daily call limit.
+ai-sandbox-reply-in = Reply language
+ai-sandbox-try = Try
+ai-sandbox-last = Your last trial
+ai-sandbox-waiting = Trial noted. The AI answers agents first; the result will appear here.
+ai-sandbox-running = The AI is preparing its reply, in one to three minutes. It will appear here.
+ai-sandbox-empty = Write a question.
+ai-sandbox-long = Question too long: 2,000 characters at most.
+ai-sandbox-language = Choose a language from the list.
+ai-sandbox-busy = Your previous trial is not finished.
+ai-sandbox-checks = Checks
+ai-sandbox-raw = See the rejected text
+ai-sandbox-cards = Entries read, most useful first
+ai-sandbox-cited = quoted
+ai-sandbox-masked = What the AI read of the question
+ai-sandbox-no-call = The model was not called.
+ai-sandbox-calls = Model calls: { $v }
+ai-sandbox-read = tokens read: { $v }
+ai-sandbox-wrote = tokens written: { $v }
+ai-check-passed = The reply passed every check.
+ai-check-1 = Rejected: badly formed, too long, or copying our instructions.
+ai-check-2 = Rejected: it quotes nothing, or quotes an entry the AI did not read.
+ai-check-3 = Rejected: the quoted passage is too short or is not in the entry.
+ai-check-4 = Rejected: it gives a web address that is not allowed.
+ai-check-5 = Rejected: it gives a time that is not in the quoted passage.
+ai-check-6 = Rejected: it touches on a religious ruling.
+ai-check-7 = Rejected: it talks about a mosque’s account.
+ai-check-8 = Rejected: it is not in the language asked for.
+ai-check-9 = Rejected: it contains personal data.
+ai-check-10 = Rejected: the AI is not sure enough.
+ai-check-11 = Rejected: it damaged a tag that stands for a name or a number.
+ai-check-12 = Rejected: it announces an action by the team.
+
 # Service d'IA extérieur, page /admin/ai (P6-T11e2)
 ai-uses = One model per use
 ai-use = Use

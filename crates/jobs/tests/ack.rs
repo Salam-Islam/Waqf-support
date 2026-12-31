@@ -576,7 +576,7 @@ async fn ac_p1_t16_acks_share_the_pace_of_a_refused_password() -> R<()> {
         let before = fake.calls().len();
         f.send(&fake, T0 + minute * MINUTE).await?;
         tries.extend(std::iter::repeat_n(minute, fake.calls().len() - before));
-        assert_eq!(store::send::blocked_by_mailbox(&f.pool).await?, minute >= 1);
+        assert_eq!(store::send::blocked_by_mailbox(&f.pool, domain::outgoing::Sending::Replies).await?, minute >= 1);
     }
     assert_eq!(tries, [0, 1, 6, 21, 81, 141, 201, 261, 321]);
     f.send(&Fake::default(), T0 + 381 * MINUTE).await?;
