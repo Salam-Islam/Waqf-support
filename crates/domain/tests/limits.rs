@@ -567,6 +567,14 @@ fn ac_p6_t5_run_limits() {
     assert_eq!(limits::AI_RUN_KEEP.as_secs(), 31_536_000);
 }
 
+/// P6-T7 : un essai reste plus d'un jour, car sa dépense compte dans le budget du jour.
+#[test]
+fn ac_p6_t7_sandbox_limits() {
+    assert_eq!((limits::AI_SANDBOX_QUESTION_MAX_CHARS, limits::AI_SANDBOX_FORM_MAX_BYTES), (2_000, 32_768));
+    assert_eq!((limits::AI_SANDBOX_KEEP.as_secs(), limits::AI_SANDBOX_REFRESH_SECS), (172_800, 5));
+    assert_eq!(limits::AI_SANDBOX_RAW_MAX_CHARS, 8_000);
+}
+
 /// P1-T23c : le HTML des emails mis en page, 2 Mio par page.
 #[test]
 fn ac_p1_t23_letters_budget_is_two_mebibytes() {

@@ -4,8 +4,11 @@
 //! Le message ne quitte jamais cette tâche sans être masqué (`ai::draft::screen`). Les réglages et la dépense du jour sont
 //! relus en base avant chaque passage ; l'IA éteinte ou la personne effacée en cours de route abandonne aussi l'appel. À l'arrêt, l'appel en cours est abandonné : un modèle local peut mettre des minutes. Son
 //! passage est dit interrompu au tour suivant de la boucle, comme après une panne : cette tâche est la seule à en commencer.
+//!
+//! Elle fait aussi les essais du bac à sable (P6-T7), par le même chemin, quand aucun agent n'attend.
 
 use std::pin::pin;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use ai::budget::{DailyBudget, Ledger};
@@ -23,7 +26,8 @@ use domain::response::AllowedLinks;
 use domain::source::{Source, SourceId};
 use domain::{AiRunId, Locale, Timestamp, limits};
 use sqlx::PgPool;
-use store::ai_runs::{self, Cited, Job, Plan, Written};
+use store::ai_runs::{self, Cited, Plan, Written};
+use store::ai_sandbox::{self, Card, Tried};
 use store::conversation::RepoError;
 use store::service_settings;
 use store::sources::{self, SourcesError};
@@ -119,7 +123,7 @@ impl<C: LlmClient + Sync> Drafter<C> {
         let now = clock.now();
         let profile = &self.profile;
         let mut conn = self.pool.acquire().await?;
-        let cut = ai_runs::interrupt(&mut conn, now).await?;
+        let cut = ai_runs::interrupt(&mut conn, now).await? + ai_sandbox::interrupt(&mut conn, now).await?;
         if cut > 0 {
             tracing::warn!(count = cut, "brouillons de l'IA interrompus par un arrêt ou une panne");
         }
@@ -131,16 +135,30 @@ impl<C: LlmClient + Sync> Drafter<C> {
             settings.calls().saturating_mul(profile.output_tokens()),
         )
         .after(used);
-        let barred = if !settings.on() || profile.hosting() == Hosting::External {
+        let limited = if profile.hosting() == Hosting::External {
             Some(Reason::Unavailable)
-        } else if left.calls < draft::CALLS_MIN {
-            Some(Reason::Budget)
         } else {
-            None
+            (left.calls < draft::CALLS_MIN).then_some(Reason::Budget)
         };
-        let worst = if barred.is_some() { Usage::default() } else { draft::worst(profile) };
-        let plan = Plan { model: &self.model, rules_version: draft::RULES_VERSION, worst };
-        let Some(job) = ai_runs::claim(&mut conn, plan, now).await? else { return Ok(0) };
+        let barred = if settings.on() { limited } else { Some(Reason::Unavailable) };
+        let plan = |barred: Option<Reason>| {
+            let worst = if barred.is_some() { Usage::default() } else { draft::worst(profile) };
+            Plan { model: &self.model, rules_version: draft::RULES_VERSION, worst }
+        };
+        let Some(job) = ai_runs::claim(&mut conn, plan(barred), now).await? else {
+            // Un essai ne lit aucun message : il se fait aussi quand l'IA est éteinte, pour la juger avant de l'allumer.
+            let Some(job) = ai_sandbox::claim(&mut conn, plan(limited), now).await? else { return Ok(0) };
+            drop(conn);
+            let ledger = Ledger::new(left, now, Usage::default());
+            let tried = tokio::select! {
+                biased;
+                () = self.agent_waits() => Tried::without(Reason::Interrupted),
+                tried = self.tried(&job, limited, &ledger, (now, settings.verified_since(now))) => tried,
+            };
+            let mut conn = self.pool.acquire().await?;
+            let _noted = ai_sandbox::finish(&mut conn, job.id, &tried, ledger.used(), clock.now()).await?;
+            return Ok(1);
+        };
         // Rendue au groupe : le modèle peut mettre des minutes.
         drop(conn);
         let ledger = Ledger::new(left, now, Usage::default());
@@ -149,7 +167,12 @@ impl<C: LlmClient + Sync> Drafter<C> {
             None => tokio::select! {
                 biased;
                 () = self.withdrawn(job.id) => Err(Reason::Unavailable),
-                done = self.draft(profile, &job, &ledger, (now, settings.verified_since(now))) => done.map_err(told),
+                done = async {
+                    let names = job.names.iter().map(|name| Known::Name(name));
+                    let known: Vec<Known<'_>> = names.chain(job.addresses.iter().map(|one| Known::Exact(one))).collect();
+                    let trail = Trail::default();
+                    self.draft((&job.message, job.lang), &known, &ledger, (now, settings.verified_since(now)), &trail).await
+                } => done.map_err(|failed| told(&failed)),
             },
         };
         let mut conn = self.pool.acquire().await?;
@@ -178,26 +201,80 @@ impl<C: LlmClient + Sync> Drafter<C> {
         }
     }
 
-    /// Du message à la proposition vérifiée.
+    /// Finit dès qu'un agent attend un brouillon : il passe avant l'essai en cours. Une base illisible n'arrête rien : l'essai
+    /// ne lit aucun message, et un brouillon n'y serait pas demandé non plus.
+    async fn agent_waits(&self) {
+        loop {
+            tokio::time::sleep(self.recheck).await;
+            let waiting = async { ai_runs::waiting(&mut *self.pool.acquire().await?).await };
+            match waiting.await {
+                Ok(true) => {
+                    tracing::info!("essai de l'IA abandonné : un agent attend un brouillon");
+                    return;
+                }
+                Ok(false) => {}
+                Err(error) => tracing::warn!(%error, "attente des agents illisible pendant un essai de l'IA"),
+            }
+        }
+    }
+
+    /// Un essai du bac à sable : le même chemin qu'un brouillon, et ce qu'il a traversé.
+    async fn tried(
+        &self,
+        job: &ai_sandbox::Job,
+        barred: Option<Reason>,
+        ledger: &Ledger,
+        times: (Timestamp, Option<Timestamp>),
+    ) -> Tried {
+        let trail = Trail::default();
+        let done = match barred {
+            Some(reason) => Err((reason, None)),
+            None => {
+                let done = self.draft((job.question.as_str(), job.lang), &[], ledger, times, &trail).await;
+                done.map_err(|failed| (told(&failed), refused_by(&failed)))
+            }
+        };
+        let seen = trail.0.into_inner().unwrap_or_else(PoisonError::into_inner);
+        let cited: &[Cited] = done.as_ref().map_or(&[], |written| &written.sources);
+        let cards = seen.cards.into_iter();
+        let cards = cards.map(|card| Card { cited: cited.iter().any(|one| one.source == card.source), card }).collect();
+        let refused = matches!(done, Err((Reason::Refused, _) | (_, Some(_))));
+        let raw = seen.last_reply.filter(|_| refused);
+        Tried {
+            failed_check: done.as_ref().err().and_then(|(_, check)| *check),
+            question_cut: seen.question_cut,
+            outcome: done.map(|written| (written.proposal, written.body)).map_err(|(reason, _)| reason),
+            masked: seen.masked,
+            // PostgreSQL refuse un caractère nul, qu'un modèle peut rendre.
+            raw: raw.map(|text| text.chars().filter(|c| *c != '\0').take(limits::AI_SANDBOX_RAW_MAX_CHARS).collect()),
+            cards,
+        }
+    }
+
+    /// Du message à la proposition vérifiée ; `trail` garde les étapes.
     async fn draft(
         &self,
-        profile: &Profile,
-        job: &Job,
+        (message, lang): (&str, Locale),
+        known: &[Known<'_>],
         ledger: &Ledger,
         (now, since): (Timestamp, Option<Timestamp>),
+        trail: &Trail,
     ) -> Result<Written, Failed> {
-        let names = job.names.iter().map(|name| Known::Name(name));
-        let known: Vec<Known<'_>> = names.chain(job.addresses.iter().map(|one| Known::Exact(one))).collect();
-        let question = draft::screen(profile, &job.message, &known)?;
+        let profile = &self.profile;
+        let question = draft::screen(profile, message, known)?;
         let summary = self.summary(profile, now, since).await?;
         let allowed = store::links::in_force(&mut *self.pool.acquire().await?, &self.allowed).await?;
-        let client = Watched(&self.client);
-        let material =
-            Material { profile, summary: &summary, lang: job.lang, allowed: &allowed, reasoning: Reasoning::Off };
+        let client = Watched(&self.client, trail);
+        let material = Material { profile, summary: &summary, lang, allowed: &allowed, reasoning: Reasoning::Off };
+        trail.note(|seen| {
+            seen.masked = Some(question.masked().text().to_owned());
+            seen.question_cut = question.cut_short();
+        });
         let choice = draft::choose(&client, ledger, now, &material, question).await?;
-        let cards = self.cards(choice.ids().to_vec(), job.lang, now, since).await?;
-        let nonce = (self.nonce)()?;
-        let written = draft::write(&client, ledger, now, &material, choice, &cards, nonce).await?;
+        let cards = self.cards(choice.ids().to_vec(), lang, now, since).await?;
+        let ready = draft::ready(&material, choice, &cards, (self.nonce)()?)?;
+        trail.note(|seen| seen.cards = cited(&ready.given(), &cards));
+        let written = draft::write(&client, ledger, now, &material, ready).await?;
         let (proposal, draft) = match written.outcome {
             Outcome::Answer(draft) => (Proposal::Answer, draft),
             Outcome::Clarify(draft) => (Proposal::Question, draft),
@@ -247,19 +324,50 @@ async fn aside<T: Send + 'static>(work: impl Future<Output = Result<T, Failed>> 
     tokio::task::spawn_blocking(move || handle.block_on(work)).await?
 }
 
-/// Les fiches citées, avec le titre que le modèle a lu.
+/// Les fiches de cette liste, avec le titre que le modèle a lu.
 fn cited(ids: &[SourceId], cards: &[Source]) -> Vec<Cited> {
-    let title = |id: &SourceId| cards.iter().find(|card| card.id() == *id).map(|card| card.title().to_owned());
-    ids.iter().filter_map(|id| Some(Cited { source: *id, title: title(id)? })).collect()
+    ids.iter().filter_map(|id| cards.iter().find(|card| card.id() == *id).map(titled)).collect()
+}
+
+fn titled(card: &Source) -> Cited {
+    Cited { source: card.id(), title: card.title().to_owned() }
+}
+
+/// Par où passe un brouillon ; seul le bac à sable le montre.
+#[derive(Default)]
+struct Trail(Mutex<Seen>);
+
+#[derive(Default)]
+struct Seen {
+    /// La question que le modèle a lue.
+    masked: Option<String>,
+    question_cut: bool,
+    cards: Vec<Cited>,
+    /// Celle du dernier appel, s'il a répondu.
+    last_reply: Option<String>,
+}
+
+impl Trail {
+    fn note(&self, write: impl FnOnce(&mut Seen)) {
+        write(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner));
+    }
+}
+
+/// La vérification qui a refusé la réponse du modèle.
+fn refused_by(failed: &Failed) -> Option<u8> {
+    match failed {
+        Failed::NoDraft(NoDraft::Blocked(blocked)) => Some(blocked.number()),
+        _ => None,
+    }
 }
 
 /// Dit la panne au journal ; rend ce que l'agent lira.
-fn told(failed: Failed) -> Reason {
-    let reason = reason(&failed);
+fn told(failed: &Failed) -> Reason {
+    let reason = reason(failed);
     if reason == Reason::Unavailable {
         tracing::error!(error = %failed, "brouillon de l'IA impossible");
     } else {
-        tracing::info!(error = %failed, "aucun brouillon de l'IA pour cette demande");
+        tracing::info!(error = %failed, "aucune proposition de l'IA");
     }
     reason
 }
@@ -292,10 +400,12 @@ fn reason(failed: &Failed) -> Reason {
 }
 
 /// Le modèle, dont le compte de jetons lus est comparé à notre estimation : au-delà, une requête pourrait dépasser son contexte.
-struct Watched<'a, C>(&'a C);
+struct Watched<'a, C>(&'a C, &'a Trail);
 
 impl<C: LlmClient + Sync> LlmClient for Watched<'_, C> {
     async fn complete(&self, request: &ChatRequest) -> Result<ChatReply, LlmError> {
+        // Un appel qui échoue ne doit pas laisser passer la réponse d'avant pour la sienne.
+        self.1.note(|seen| seen.last_reply = None);
         let reply = self.0.complete(request).await?;
         if reply.input_tokens > request.input_tokens() {
             tracing::warn!(
@@ -304,6 +414,7 @@ impl<C: LlmClient + Sync> LlmClient for Watched<'_, C> {
                 "le modèle compte plus de jetons que notre estimation"
             );
         }
+        self.1.note(|seen| seen.last_reply = Some(reply.text.clone()));
         Ok(reply)
     }
 }

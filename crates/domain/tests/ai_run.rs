@@ -2,8 +2,8 @@
 
 use std::collections::BTreeSet;
 
-use domain::ai_run::{Proposal, Reason, borrows};
-use domain::{AiRunId, IdError};
+use domain::ai_run::{Proposal, Reason, SandboxQuestion, SandboxQuestionError, borrows};
+use domain::{AiRunId, AiSandboxId, IdError, limits};
 
 /// Chaque raison se relit, et la base n'en connaît pas d'autre.
 #[test]
@@ -45,4 +45,22 @@ fn ac_p6_t5_reply_borrows_from_a_draft() {
     assert!(!borrows("Quel écran ?", "Quel modèle ?"));
     assert!(borrows("السلام عليكم، افصل الشاشة", "افصل الشاشة."));
     assert!(!borrows("Bonjour", " … "), "aucun mot : rien à reprendre");
+}
+
+/// Question d'un essai : entre 1 et 2 000 caractères, blancs de bord et caractères nuls retirés.
+#[test]
+fn ac_p6_t7_question_is_bounded() {
+    let parse = |text: &str| SandboxQuestion::parse(text).map(|q| q.as_str().to_owned());
+    assert_eq!(parse(" Mon écran\r\nest noir\0 "), Ok("Mon écran\nest noir".to_owned()));
+    assert_eq!(parse(" \n\0"), Err(SandboxQuestionError::Empty));
+    let most = "ش".repeat(limits::AI_SANDBOX_QUESTION_MAX_CHARS);
+    assert_eq!(parse(&most), Ok(most.clone()));
+    assert_eq!(parse(&format!("{most}ش")), Err(SandboxQuestionError::TooLong));
+    let sql = include_str!("../../store/migrations/0201_ai_sandbox.sql");
+    assert!(sql.contains(&format!("BETWEEN 1 AND {}", limits::AI_SANDBOX_QUESTION_MAX_CHARS)));
+    for reason in Reason::ALL {
+        assert!(sql.contains(&format!("'{}'", reason.as_str())), "{reason:?}");
+    }
+    let id = "0190a8f0-0000-7000-8000-0000000000e1";
+    assert_eq!(AiSandboxId::parse(id).map(|id| id.as_uuid().to_string()), Ok(id.to_owned()));
 }

@@ -1910,6 +1910,7 @@ audit-a-response-scope_changed = Saved reply scope changed
 audit-a-response-verified = Saved reply verified
 audit-a-responses-source_lang_changed = Saved replies source language changed
 audit-a-responses-unknown_lang_changed = Language for requests of unknown language changed
+audit-a-settings-ai_tried = AI tried on an invented question
 audit-a-settings-changed = Setting changed
 audit-a-settings-rule-created = Routing rule created
 audit-a-settings-rule-disabled = Routing rule turned off

@@ -1,6 +1,7 @@
 //! Passage de l'IA (P6-T5b2) : ce qu'il propose, pourquoi il n'y a rien, et ce qu'il a coûté. Des mots fermés, sans contenu.
 
 use std::collections::HashSet;
+use std::fmt;
 
 use crate::limits;
 use crate::search::normalize;
@@ -105,4 +106,41 @@ pub fn borrows(sent: &str, draft: &str) -> bool {
     }
     let runs: HashSet<&[String]> = draft.windows(run).collect();
     sent.windows(run).any(|words| runs.contains(words))
+}
+
+/// Question inventée d'un essai (P6-T7). `Debug` ne dit que sa taille : rien n'empêche d'y coller un vrai message.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SandboxQuestion(String);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum SandboxQuestionError {
+    #[error("question vide")]
+    Empty,
+    #[error("question trop longue")]
+    TooLong,
+}
+
+impl SandboxQuestion {
+    pub fn parse(text: &str) -> Result<Self, SandboxQuestionError> {
+        let text = text.replace("\r\n", "\n").replace('\0', "");
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(SandboxQuestionError::Empty);
+        }
+        if text.chars().count() > limits::AI_SANDBOX_QUESTION_MAX_CHARS {
+            return Err(SandboxQuestionError::TooLong);
+        }
+        Ok(Self(text.to_owned()))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for SandboxQuestion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "SandboxQuestion({} octets)", self.0.len())
+    }
 }

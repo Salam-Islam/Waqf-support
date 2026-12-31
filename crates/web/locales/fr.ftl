@@ -1907,6 +1907,7 @@ audit-a-response-scope_changed = Portée d'une réponse type changée
 audit-a-response-verified = Réponse type vérifiée
 audit-a-responses-source_lang_changed = Langue source des réponses types changée
 audit-a-responses-unknown_lang_changed = Langue des demandes sans langue connue changée
+audit-a-settings-ai_tried = Essai de l’IA sur une question inventée
 audit-a-settings-changed = Réglage modifié
 audit-a-settings-rule-created = Règle de répartition créée
 audit-a-settings-rule-disabled = Règle de répartition coupée
