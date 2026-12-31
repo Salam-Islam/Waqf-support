@@ -258,6 +258,44 @@ async fn ac_p2_t40_one_digest_waits_at_a_time_and_stays_true() -> R {
     Ok(())
 }
 
+/// P2-T40a6 : avec le rôle de l'application, une annonce refusée définitivement est gardée une heure de plus ; un refus compte
+/// quand une autre est partie depuis le précédent, le cinquième compté la clôt, et une ligne close ne change plus.
+#[tokio::test]
+async fn ac_p2_t40_refused_notice_kept_then_closed() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = fixture(&pool, 1).await?;
+    let cap = testkit::send_worker_capability();
+    let alert = async |agent: &str, n: i32| {
+        sqlx::query(
+            "INSERT INTO outbox (kind, idempotency_key, payload) VALUES ('notify_agent', 'agent_login:' || $2,
+               jsonb_build_object('template', 'agent_login', 'agent_id', $1::text, 'about', $1::text, 'at_us', $3::bigint))",
+        )
+        .bind(agent)
+        .bind(n)
+        .bind(at(&pool, "2026-12-01 08:00:00").await?.as_unix_micros())
+        .execute(&pool)
+        .await?;
+        R::Ok(())
+    };
+    alert(AGENT, 0).await?;
+    for (hour, end) in (8..14).zip([Some(true), Some(true), Some(true), Some(true), Some(true), Some(false)]) {
+        let now = at(&pool, &format!("2026-12-01 {hour:02}:00:00")).await?;
+        let claimed = notices::claim(&app, &cap, now).await?.ok_or("rien à envoyer")?;
+        assert_eq!(notices::refused(&app, &cap, &claimed, "smtp_permanent:550", now).await?, end, "{hour} h");
+        assert_eq!(notices::claim(&app, &cap, now).await?, None, "{hour} h : pas avant une heure");
+        if end == Some(false) {
+            assert_eq!(notices::refused(&app, &cap, &claimed, "smtp_permanent:550", now).await?, None);
+            break;
+        }
+        alert(OTHER, hour).await?;
+        let half = at(&pool, &format!("2026-12-01 {hour:02}:30:00")).await?;
+        let other = notices::claim(&app, &cap, half).await?.ok_or("l'autre annonce")?;
+        assert!(notices::finish_sent(&app, &cap, &other, half).await?);
+    }
+    assert_eq!(waiting(&pool).await?, 0);
+    Ok(())
+}
+
 /// P2-T40a6 : un résumé refusé définitivement puis refondu garde son compte de refus et l'heure de son prochain essai ; sinon
 /// chaque nouvel avis relancerait sans fin une adresse disparue. Un résumé retenu par une panne, lui, repart à neuf.
 #[tokio::test]
