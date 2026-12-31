@@ -238,6 +238,14 @@ section `[ai]` de `config.toml` (adresse locale, nom du modèle, jamais de clé)
 - au journal : la cause d'un échec et les compteurs, jamais un contenu ; un avertissement si le modèle compte plus de jetons que notre estimation.
 - **Politique de confidentialité** : dès que `ai_on` est vrai, `/privacy/{lang}` dit qu'une IA de nos serveurs peut lire les messages, et ce qui est gardé ; éteinte, la durée de garde reste dite tant qu'il reste un texte.
 
+**Bac à sable : existe (P6-T7)** (`web::admin_ai_sandbox`, `/admin/ai/sandbox`, F-AI-SANDBOX). Qui a le droit « Réglages » tape une question **inventée** ; la même tâche y
+répond par le même chemin, quand aucun agent n'attend ; un agent qui demande un brouillon pendant un essai l'interrompt. La page montre la proposition ou la raison de passer la main, la vérification qui a refusé et le
+texte refusé, les fiches lues dans l'ordre du choix (le sommaire ne donne pas de score) et celles qui sont citées, la question telle que le modèle l'a lue, et
+le coût. Un essai :
+- ne crée ni demande, ni message, ni envoi, ni compteur du bot ; le journal d'audit note `settings.ai_tried`, sans la question ;
+- marche aussi quand l'IA est éteinte, pour la juger avant de l'allumer : il ne lit aucun message. Sans section `[ai]`, il n'existe pas ;
+- compte dans les appels du jour ; un à la fois par personne, qui ne voit que les siens ; oublié en deux jours (`AI_SANDBOX_KEEP`).
+
 - **V12** (`ai::guard::promises`) : listes de verbes en français, anglais et arabe, un membre de phrase à la fois. Dans le doute elle bloque ; « vous
   pouvez nous contacter », « l'équipe vérifie avant de publier » et « si votre compte a été supprimé » passent. « Votre compte sera supprimé au bout
   d'un an » et « le problème a été corrigé » passent aussi : des faits, le plus souvent. Une tournure hors de ces listes passe : l'agent relit.
