@@ -6,7 +6,8 @@
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: {{ $name }}-offsite
+  # 52 caractères au plus pour un CronJob.
+  name: {{ $name | trunc 44 | trimSuffix "-" }}-offsite
   labels:
     {{- $labels | nindent 4 }}
     app.kubernetes.io/managed-by: {{ .Release.Service }}
@@ -61,6 +62,7 @@ spec:
                 - { name: AGE_SHA256, value: {{ .Values.offsite.ageSha256 | quote }} }
                 - { name: WAQF_BACKUPS, value: /backups/waqf }
                 - { name: WAQF_KEPT_LIST, value: /backups/waqf/kept.list }
+                - { name: WAQF_BLOBS, value: /files/blobs }
                 - { name: WAQF_OFFSITE, value: /tmp/offsite.env }
               # Utilisateur de l'application : ses fichiers sont fermés à tout autre.
               {{- include "waqf.locked" 65532 | nindent 14 }}
@@ -68,7 +70,7 @@ spec:
               volumeMounts:
                 - { name: backups, mountPath: /backups, readOnly: true }
                 - { name: backups, mountPath: /backups/waqf/offsite, subPath: waqf/offsite }
-                - { name: files, mountPath: /blobs, subPath: blobs, readOnly: true }
+                - { name: files, mountPath: /files, readOnly: true }
                 - { name: tmp, mountPath: /tmp }
                 - { name: config, mountPath: /etc/waqf/offsite-job.sh, subPath: offsite-job.sh, readOnly: true }
                 - { name: config, mountPath: /etc/waqf/offsite.sh, subPath: offsite.sh, readOnly: true }

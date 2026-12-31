@@ -56,7 +56,7 @@ networkPolicy:
   extraEgress: []
 
 # Disques. `storageClass` vide : celle du cluster par défaut. `existingClaim` : un volume déjà créé.
-# Ils survivent à `helm uninstall`. Agrandir se fait ici ; réduire est impossible.
+# `backups` : 4 Gio libres de plus que les sauvegardes si la copie hors du cluster est réglée. Ils survivent à `helm uninstall`. Agrandir se fait ici ; réduire est impossible.
 persistence:
   database: { size: 20Gi, storageClass: "", existingClaim: "" }
   files: { size: 20Gi, storageClass: "", existingClaim: "" }

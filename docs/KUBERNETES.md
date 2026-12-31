@@ -205,25 +205,29 @@ Chaque nuit, la dernière sauvegarde et les fichiers des emails partent, chiffr�
 
    ```sh
    kubectl -n support exec waqf-0 -c backup -- bash /etc/waqf/backup.sh now
+   kubectl -n support delete job premiere-copie --ignore-not-found
    kubectl -n support create job --from=cronjob/waqf-offsite premiere-copie
+   kubectl -n support wait --for=condition=Ready pod -l job-name=premiere-copie --timeout=3m
    kubectl -n support logs -f job/premiere-copie
    ```
 
 5. **La relire une fois** sur votre ordinateur (« Relire la copie », même page) : une copie jamais relue ne compte pas. Y vérifier aussi le verrou, et
    ajouter le fournisseur à la page de confidentialité.
 
-Un essai raté se refait seul deux fois, puis la nuit suivante. La commande `backup.sh check` ci-dessus échoue aussi quand la dernière copie
+La copie demande 4 Gio libres de plus que les sauvegardes sur le disque `backups`. Un essai raté se refait seul deux fois, puis la nuit suivante. La commande `backup.sh check` ci-dessus échoue aussi quand la dernière copie
 réussie a plus de 36 h : branchez-la sur votre surveillance. Pour arrêter la copie, vider `offsite.url`.
 
 **Ce que cela change dans le cluster.** La copie tourne dans un pod à part, le seul qui sort vers le Web (port 443, et celui du stockage) ;
 la règle du pod de l'application ne bouge pas. Il lit les sauvegardes et les fichiers des emails sans pouvoir les modifier, et ne joint ni la base
-ni ses mots de passe. La règle réseau peut prendre quelques secondes à s'appliquer à un pod qui démarre. Il tourne sur la même machine
-que l'application, dont il partage les disques (`ReadWriteOnce` ; `ReadWriteOncePod` ne marche pas) : si celle-ci doit changer de machine pendant une
-copie, elle attend sa fin, 6 heures au plus ; supprimer le job la libère. L'outil de chiffrement (`age`) est téléchargé une fois
+ni ses mots de passe. Pris en défaut, il pourrait remplir le disque des sauvegardes, donc les faire échouer. La règle réseau peut prendre quelques secondes à s'appliquer à un pod qui démarre. Il tourne sur la même machine
+que l'application, dont il partage les disques (`ReadWriteOnce` ; `ReadWriteOncePod` ne marche pas). Avec plusieurs machines, une mise à
+jour lancée **pendant** une copie peut faire repartir l'application ailleurs, où elle attendrait ses disques jusqu'à la fin de la copie, 6 heures
+au plus : le chart l'évite de son mieux, le sûr est de supprimer d'abord le job (la copie reprend la nuit suivante). Sur des machines avec
+SELinux (Bottlerocket, RHEL), partager un disque entre deux pods n'a pas été essayé. L'outil de chiffrement (`age`) est téléchargé une fois
 chez GitHub et comparé à son empreinte avant chaque usage ; sans accès à GitHub, donner votre adresse dans `offsite.ageUrl`.
 
 **Restaurer depuis cette copie** : `offsite-open.sh` la rouvre sur votre ordinateur, et `waqf restore --from` la remet en service sur une
-**machine** ([`INSTALLER.md`](INSTALLER.md)). La remettre dans un cluster neuf en une commande n'existe pas encore.
+**machine** ([`INSTALLER.md`](INSTALLER.md)) ; y vérifier ensuite l'envoi de chaque boîte, si une restauration le tenait coupé. La remettre dans un cluster neuf en une commande n'existe pas encore.
 
 ### Restaurer
 

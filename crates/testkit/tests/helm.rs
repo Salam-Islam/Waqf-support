@@ -659,12 +659,22 @@ fn ac_p2_t53_offsite_runs_apart_from_the_application() -> TestResult {
         "seccompProfile: { type: RuntimeDefault }",
         "- topologyKey: kubernetes.io/hostname",
         "- { name: backups, mountPath: /backups, readOnly: true }",
-        "- { name: files, mountPath: /blobs, subPath: blobs, readOnly: true }",
+        "- { name: files, mountPath: /files, readOnly: true }",
     ] {
         assert!(job.lines().any(|l| l.trim() == line), "{line}");
     }
     assert_eq!(secrets(&job), ["access_key", "secret_key"]);
     assert!(job.contains("@sha256:") && !job.contains("waqf-pg"), "image épinglée, aucun accès à la base");
+    // L'application repart de préférence près d'une copie en cours, sans perdre l'affinité réglée.
+    let zone =
+        "affinity={\"nodeAffinity\":{\"requiredDuringSchedulingIgnoredDuringExecution\":{\"nodeSelectorTerms\":[]}}}";
+    let near = render(&[&OFFSITE[..], &[zone]].concat())?;
+    let pod = near.split("kind: StatefulSet").nth(1).and_then(|s| s.split("initContainers:").next()).ok_or("pod")?;
+    assert!(
+        pod.contains("weight: 100")
+            && pod.contains("kubernetes.io/name: waqf-offsite")
+            && pod.contains("nodeAffinity:")
+    );
     // Le Service et la règle du pod de l'application ne doivent pas prendre celui-ci.
     assert_eq!(job.matches("kubernetes.io/name: waqf\n").count(), 1, "voisin de l'application, sans porter son nom");
     assert!(container(&on, "backup")?.contains("WAQF_OFFSITE, value: \"true\""));
@@ -715,7 +725,6 @@ fn ac_p2_t53_offsite_copy_leaves_without_the_database() -> TestResult {
     let night = String::from_utf8(night)?.trim().to_owned();
     sandbox.old(&night)?;
     fs::write(root.join("kept"), format!("file {sha}\n"))?;
-    // `/blobs`, cherché ici dans le dossier du test.
     let blob = root.join("blobs/sha256/ba/78");
     fs::create_dir_all(&blob)?;
     fs::write(blob.join(sha), "abc")?;
@@ -725,11 +734,10 @@ fn ac_p2_t53_offsite_copy_leaves_without_the_database() -> TestResult {
     fs::write(root.join("keys/access_key"), "CLE")?;
     fs::write(root.join("keys/secret_key"), "tres-secret")?;
     fs::copy(deploy().join("helm/waqf/files/offsite-job.sh"), root.join("etc/offsite-job.sh"))?;
-    let script = read("helm/waqf/files/offsite.sh")?
-        .replace("in_blobs() { bash -c \"$1\"; }", "in_blobs() { bash -c \"${1//\\/blobs/$BOX/blobs}\"; }");
-    fs::write(root.join("etc/offsite.sh"), script)?;
+    fs::copy(deploy().join("helm/waqf/files/offsite.sh"), root.join("etc/offsite.sh"))?;
     let path = |name: &str| root.join(name).display().to_string();
     let (offsite, keys, list) = (path("tmp/offsite.env"), path("keys"), path("backups/kept.list"));
+    let blobs = path("blobs");
     let copy = |extra: &[(&str, &str)]| {
         let recipient = format!("age1{}", "q".repeat(58));
         let mut env = vec![
@@ -741,6 +749,7 @@ fn ac_p2_t53_offsite_copy_leaves_without_the_database() -> TestResult {
             ("WAQF_OFFSITE", offsite.as_str()),
             ("WAQF_KEYS", keys.as_str()),
             ("WAQF_KEPT_LIST", list.as_str()),
+            ("WAQF_BLOBS", blobs.as_str()),
             ("WAQF_LIST_WAIT_SECONDS", "20"),
         ];
         env.extend(extra);
@@ -834,5 +843,49 @@ fn ac_p2_t53_offsite_key_kept_apart_and_never_shown() -> TestResult {
         );
         assert!(!sandbox.log().contains("se/cr") && !String::from_utf8_lossy(&out.stderr).contains("se/cr"));
     }
+    Ok(())
+}
+
+/// Sauvegarde du jour pas encore faite, ou dossier créé par Kubernetes : la copie attend, les sauvegardes continuent.
+#[test]
+fn ac_p2_t53_offsite_never_gets_in_the_way_of_backups() -> TestResult {
+    // `sleep` s'arrête au premier tour ; PostgreSQL répond, l'application n'écoute pas.
+    let tools: Vec<_> = POSTGRES.iter().copied().chain([("sleep", "kill -TERM $PPID")]).collect();
+    let on = |hour: &'static str| [("WAQF_OFFSITE", "true"), ("WAQF_APP_PORT", "1"), ("WAQF_BACKUP_HOUR", hour)];
+    let sandbox = Sandbox::new("offsite-wait", &tools)?;
+    sandbox.old("waqf-20200101T030000Z")?;
+    let backups = sandbox.0.join("backups");
+    fs::create_dir_all(backups.join("offsite"))?;
+    fs::write(backups.join("offsite/ask"), "")?;
+    assert!(sandbox.backup(&["watch"], &on("0"))?.status.success());
+    assert!(!backups.join("kept.list").exists(), "la sauvegarde du jour manque encore");
+    let restoring = [&on("24")[..], &[("DAYS", "waqf-restauration essai waqf-20200101T030000Z.dump 1")]].concat();
+    assert!(sandbox.backup(&["watch"], &restoring)?.status.success());
+    assert!(!backups.join("kept.list").exists(), "restauration pas confirmée");
+    assert!(sandbox.backup(&["watch"], &on("24"))?.status.success());
+    assert!(fs::read_to_string(backups.join("kept.list"))?.starts_with("dump waqf-20200101T030000Z.dump\n"));
+    // Un dossier impossible à préparer (ici, un fichier à sa place) se dit et n'arrête rien.
+    fs::remove_dir_all(backups.join("offsite"))?;
+    fs::write(backups.join("offsite"), "")?;
+    let out = sandbox.backup(&["now"], &on("0"))?;
+    assert!(out.status.success() && String::from_utf8_lossy(&out.stderr).contains("impossible à préparer"));
+    assert_eq!(sandbox.dumps("waqf-2")?.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn ac_p2_t53_offsite_name_fits_a_cronjob() -> TestResult {
+    let chart = deploy().join("helm/waqf").canonicalize()?;
+    let name = "a".repeat(53);
+    let mut command = Command::new("docker");
+    command.args(["run", "--rm", "--network", "none", "--volume", &format!("{}:/chart:ro", chart.display()), HELM]);
+    command.args(["template", &name, "/chart", "--kube-version", "1.33.0", "--show-only", "templates/offsite.yaml"]);
+    for setting in BASE.iter().chain(&OFFSITE) {
+        command.args(["--set-json", setting]);
+    }
+    let out = String::from_utf8(command.output()?.stdout)?;
+    let job = out.split("kind: CronJob").nth(1).ok_or("CronJob")?;
+    let name = job.lines().find_map(|l| l.strip_prefix("  name: ")).ok_or("nom")?;
+    assert!(name.len() <= 52 && name.ends_with("-offsite"), "{name}");
     Ok(())
 }
