@@ -215,7 +215,7 @@ async fn ac_p6_t7_page_explains_every_refusal() -> R {
     assert!(!html.contains("Ce qui est parti"), "{html}");
     for lang in ["fr", "en", "ar"] {
         let who = format!("{admin}; __Host-waqf-lang={lang}");
-        for check in 1_i16..=13 {
+        for check in 1_i16..=14 {
             sqlx::query("UPDATE ai_sandbox SET failed_check = $1").bind(check).execute(&pool).await?;
             let (_, html) = get(&app, PAGE, &who).await?;
             assert!(!html.contains(">ai-") && !html.contains("ai-check-"), "{lang} {check} : {html}");

@@ -843,7 +843,7 @@ CREATE TABLE service_settings (
   -- Brouillons de l'IA (migration 0163, P6-T5b2b), avec leur propre version. Éteints au départ.
   ai_version         bigint NOT NULL DEFAULT 0,
   ai_on              boolean NOT NULL DEFAULT false,
-  ai_calls_a_day     integer NOT NULL DEFAULT 100,   -- appels au modèle par jour UTC, 2 à 2 000 (un brouillon : 2 ou 3)
+  ai_calls_a_day     integer NOT NULL DEFAULT 100,   -- appels au modèle par jour UTC, 2 à 2 000 (un brouillon : 4 ou 5)
   ai_fresh_days      integer NOT NULL DEFAULT 365,   -- âge d'une fiche encore utilisée ; 0 : sans limite ; sinon 30 à 3 650
   ai_uses            text[] NOT NULL DEFAULT '{}',   -- migration 0207 (P6-T12), sous ai_version : « fonction:choix », seulement ce qui n'est pas le modèle du serveur
   ai_topics_version  bigint NOT NULL DEFAULT 0,      -- migration 0203 (P6-T10), avec sa propre version

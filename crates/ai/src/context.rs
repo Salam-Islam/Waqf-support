@@ -61,6 +61,8 @@ impl Nonce {
 /// `Debug` : elle garde les valeurs d'origine.
 pub struct Question {
     masked: Redacted,
+    /// Tout le message masqué, pour le second avis ; `None` : trop long pour être lu en entier.
+    whole: Option<Redacted>,
     cut: bool,
     reserved: Option<Reserved>,
     /// Tout le message lu, en mots repliés, avant le masquage et la coupe.
@@ -104,13 +106,14 @@ impl Question {
     ) -> Result<Self, ContextError> {
         let whole = masked.text().len();
         let sure = if overflow { sure_end(&masked, known) } else { whole };
+        let all = (!overflow).then(|| masked.clone());
         let masked = masked.head(sure.min(max_bytes));
         if !masked.text().chars().any(char::is_alphanumeric) {
             return Err(ContextError::EmptyQuestion);
         }
         let cut = overflow || masked.text().len() < whole;
         let (heard, _) = clean(raw, limits::AI_REDACT_CHARS_CEILING);
-        Ok(Self { masked, cut, reserved: guard::question(&heard), heard: guard::words(&heard) })
+        Ok(Self { masked, whole: all, cut, reserved: guard::question(&heard), heard: guard::words(&heard) })
     }
 
     /// Sujet que l'IA ne traite pas ([`guard::question`]), à regarder avant toute recherche. Lu **avant** le
@@ -128,6 +131,11 @@ impl Question {
     /// Texte masqué, tel qu'il part au modèle.
     pub fn masked(&self) -> &Redacted {
         &self.masked
+    }
+
+    /// Tout le message masqué, sans la coupe : le second avis lit aussi ce que la rédaction ne lira pas.
+    pub(crate) fn whole(&self) -> Option<&Redacted> {
+        self.whole.as_ref()
     }
 
     /// La fin du message ne tient pas : le modèle ne la lira pas.
@@ -280,7 +288,7 @@ pub fn assemble(
     question: Question,
     nonce: Nonce,
 ) -> Result<Context, ContextError> {
-    let Question { masked: question, cut: question_cut, reserved: _, heard: _ } = question;
+    let Question { masked: question, cut: question_cut, .. } = question;
     let spent = before + bytes_weight(question.text());
     let (instructions, sources) = laid_out(profile, spent, rules, lang, sources, &nonce)?;
     Ok(Context { instructions, question, sources, question_cut })

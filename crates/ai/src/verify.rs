@@ -1,4 +1,4 @@
-//! Contrat de sortie du modèle et ses vérifications V1 à V13 (AI §4, P6-T5). Pur : ni réseau, ni base, ni horloge.
+//! Contrat de sortie du modèle et ses vérifications V1 à V13 (AI §4, P6-T5) ; V14, le second avis, est un appel ([`crate::opinion`]). Pur : ni réseau, ni base, ni horloge.
 //!
 //! Le modèle rend un JSON strict ; ce module en fait une [`Outcome`] seulement si toutes les vérifications passent, sinon
 //! un [`Blocked`] qui dit laquelle a échoué, sans contenu. Un brouillon accepté reste une proposition à l'agent.
@@ -101,6 +101,8 @@ impl HandoffReason {
 #[derive(Clone, PartialEq, Eq)]
 pub struct Draft {
     text: String,
+    /// Le même, valeurs du contact encore masquées : seul texte que le second avis reçoit.
+    masked: Redacted,
     sources: Vec<SourceId>,
 }
 
@@ -108,6 +110,10 @@ impl Draft {
     #[must_use]
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    pub(crate) fn masked(&self) -> &Redacted {
+        &self.masked
     }
 
     #[must_use]
@@ -246,8 +252,8 @@ fn cited(citations: &[Citation], sources: &[SentSource]) -> Result<(Vec<SourceId
     Ok((ids, times))
 }
 
-/// V4 à V9 et V11 à V13, sur le texte encore masqué ; rend le texte avec les valeurs du contact.
-fn checked(asked: &Asked<'_>, language: Locale, text: &str, times: &[String]) -> Result<String, Blocked> {
+/// V4 à V9 et V11 à V13, sur le texte encore masqué ; rend le texte avec les valeurs du contact, et sans elles.
+fn checked(asked: &Asked<'_>, language: Locale, text: &str, times: &[String]) -> Result<(String, Redacted), Blocked> {
     // V4 : les règles d'une réponse écrite par l'équipe (liens nommés vers la liste blanche seulement, aucun signe
     // invisible, ni adresse ni long numéro). Un repère d'adresse web remettrait celle du contact : refusé aussi.
     let parsed = ResponseText::parse_input(text, TextKind::Common, asked.allowed).map_err(|error| match error {
@@ -298,7 +304,7 @@ fn checked(asked: &Asked<'_>, language: Locale, text: &str, times: &[String]) ->
     if personal.holds_contact_details() {
         return Err(Blocked::PersonalData);
     }
-    Ok(draft)
+    Ok((draft, personal))
 }
 
 /// Texte tel qu'il s'affiche : gras et libellés sans leurs marques, adresses des liens retirées.
@@ -327,13 +333,13 @@ pub fn verify(reply: &str, asked: &Asked<'_>) -> Result<Outcome, Blocked> {
     match decision {
         Decision::Handoff(reason) => Ok(Outcome::Handoff(reason)),
         Decision::Clarify(question) => {
-            let text = checked(asked, language, &question, &[])?;
-            sure(Outcome::Clarify(Draft { text, sources: Vec::new() }))
+            let (text, masked) = checked(asked, language, &question, &[])?;
+            sure(Outcome::Clarify(Draft { text, masked, sources: Vec::new() }))
         }
         Decision::Answer { text, citations } => {
             let (sources, times) = cited(&citations, asked.sources)?;
-            let text = checked(asked, language, &text, &times)?;
-            sure(Outcome::Answer(Draft { text, sources }))
+            let (text, masked) = checked(asked, language, &text, &times)?;
+            sure(Outcome::Answer(Draft { text, masked, sources }))
         }
     }
 }

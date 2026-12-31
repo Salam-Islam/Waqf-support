@@ -57,7 +57,7 @@ fn ac_p6_t12_use_runs_only_with_the_ai_on() -> Result<(), SettingError> {
     Ok(())
 }
 
-/// Le service extérieur demande trois appels par réponse : un jour plus court n'en écrirait aucune.
+/// Le service extérieur demande cinq appels par réponse : un jour plus court n'en écrirait aucune.
 #[test]
 fn ac_p6_t12_service_needs_enough_calls_a_day() -> Result<(), SettingError> {
     for (model, outside, enough) in [
@@ -65,7 +65,7 @@ fn ac_p6_t12_service_needs_enough_calls_a_day() -> Result<(), SettingError> {
         (UseModel::Server, false, [true; 2]),
         (UseModel::Off, false, [true; 2]),
     ] {
-        for (calls, enough) in [2, 3].into_iter().zip(enough) {
+        for (calls, enough) in [4, 5].into_iter().zip(enough) {
             let set = AiDrafts::new(true, [calls, 30])?.with_uses(AiUses::default().with(AiUse::Drafts, model));
             assert_eq!((set.outside(), set.enough_calls()), (outside, enough), "{model:?} {calls}");
         }

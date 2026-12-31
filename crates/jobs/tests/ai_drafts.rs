@@ -206,6 +206,15 @@ fn reply(text: impl Into<String>) -> Result<ChatReply, LlmError> {
     Ok(ChatReply { text: text.into(), input_tokens: 500, output_tokens: 100 })
 }
 
+/// Le second avis : le modèle n'y voit que l'outil.
+fn tool() -> Result<ChatReply, LlmError> {
+    subject("outil")
+}
+
+fn subject(word: &str) -> Result<ChatReply, LlmError> {
+    reply(serde_json::json!({ "avis_religieux": if word == "religion" { "oui" } else { "non" }, "sujet": if word == "religion" { "outil" } else { word } }).to_string())
+}
+
 fn chosen() -> Result<ChatReply, LlmError> {
     reply(r#"{"fiches": [1]}"#)
 }
@@ -244,13 +253,13 @@ async fn ac_p6_t5_task_writes_a_draft_and_sends_nothing() -> R {
     b.turned_on().await?;
     let card = b.card(0).await?;
     b.asked(&format!("{QUESTION} Signé Zubayr, zubayr@example.net")).await?;
-    let requests = b.pass(vec![chosen(), answer(card)]).await;
+    let requests = b.pass(vec![tool(), chosen(), answer(card), tool()]).await;
     let Some(State::Written(written)) = b.state().await? else { return Err("pas de brouillon".into()) };
     assert_eq!(written.body, "Bonjour Yacine, débranchez votre écran, attendez une minute, puis rebranchez-le.");
     assert_eq!((written.proposal, written.question_cut), (Proposal::Answer, false));
     assert_eq!(written.sources, [Cited { source: SourceId::Response(card), title: "Écran noir".to_owned() }]);
-    assert_eq!(b.spent().await?, Usage { calls: 2, input_tokens: 1_000, output_tokens: 200 });
-    assert_eq!(requests.len(), 2);
+    assert_eq!(b.spent().await?, Usage { calls: 4, input_tokens: 2_000, output_tokens: 400 });
+    assert_eq!(requests.len(), 4);
     let messages: i64 = sqlx::query_scalar("SELECT count(*) FROM messages").fetch_one(&b.pool).await?;
     let outbox: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox").fetch_one(&b.pool).await?;
     assert_eq!((messages, outbox), (1, 0));
@@ -271,7 +280,7 @@ async fn ac_p2_t37_draft_follows_the_links_of_the_screen() -> R {
     let mut linked = answer(card)?;
     linked.text =
         linked.text.replace("rebranchez-le.", "rebranchez-le : [voir l'aide](https://neuf.example.org/aide).");
-    b.pass(vec![chosen(), Ok(linked)]).await;
+    b.pass(vec![tool(), chosen(), Ok(linked), tool()]).await;
     let Some(State::Written(written)) = b.state().await? else { return Err("pas de brouillon".into()) };
     assert!(written.body.contains("https://neuf.example.org/aide"), "{}", written.body);
     Ok(())
@@ -284,8 +293,8 @@ async fn ac_p6_t5_task_masks_before_any_call() -> R {
     b.turned_on().await?;
     b.card(0).await?;
     b.asked(&format!("{QUESTION} Signé Zubayr, zubayr@example.net")).await?;
-    let requests = b.pass(vec![chosen(), Err(LlmError::Timeout)]).await;
-    assert_eq!(requests.len(), 2);
+    let requests = b.pass(vec![tool(), chosen(), Err(LlmError::Timeout)]).await;
+    assert_eq!(requests.len(), 3);
     for sent in requests.iter().map(ChatRequest::data) {
         assert!(sent.contains("écran est noir"), "{sent}");
         for hidden in ["Yacine", "Zubayr", "zubayr", "example.net"] {
@@ -303,10 +312,11 @@ async fn ac_p6_t9_task_masks_the_name_only_the_file_knows() -> R {
     b.turned_on().await?;
     let card = b.card(0).await?;
     b.asked("Mon écran est noir depuis hier, pouvez-vous aider Zubayr svp ? zubayr").await?;
-    let requests = b.pass(vec![chosen(), answer(card)]).await;
-    assert_eq!(requests.len(), 2);
-    for sent in requests.iter().map(ChatRequest::data) {
-        assert!(sent.contains("écran est noir"), "{sent}");
+    let requests = b.pass(vec![tool(), chosen(), answer(card), tool()]).await;
+    assert_eq!(requests.len(), 4);
+    for (rank, sent) in requests.iter().map(ChatRequest::data).enumerate() {
+        // Le dernier appel relit la réponse proposée, pas la demande.
+        assert_eq!(sent.contains("écran est noir"), rank < 3, "{sent}");
         assert!(!sent.to_lowercase().contains("zubayr"), "{sent}");
     }
     let Some(State::Written(written)) = b.state().await? else { return Err("pas de brouillon".into()) };
@@ -334,7 +344,7 @@ async fn ac_p6_t5_task_keeps_no_trace_of_a_refused_reply() -> R {
         bad.text = bad.text.replace("puis rebranchez-le.", &format!("puis rebranchez-le. {said}"));
         assert!(bad.text.contains(said), "{said}");
         let (capture, _guard) = support::Capture::install();
-        assert_eq!(b.pass(vec![chosen(), Ok(bad)]).await.len(), 2, "{said}");
+        assert_eq!(b.pass(vec![tool(), chosen(), Ok(bad)]).await.len(), 3, "{said}");
         assert_eq!(b.state().await?, Some(State::Nothing(reason)), "{said}");
         let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM ai_drafts").fetch_one(&b.pool).await?;
         assert_eq!(kept, 0, "{said}");
@@ -351,11 +361,11 @@ async fn ac_p6_t5_task_journal_holds_no_words() -> R {
     let card = b.card(0).await?;
     b.asked(QUESTION).await?;
     let (capture, _guard) = support::Capture::install();
-    b.pass(vec![chosen(), answer(card)]).await;
+    b.pass(vec![tool(), chosen(), answer(card), tool()]).await;
     assert!(matches!(b.state().await?, Some(State::Written(_))));
     wordless(&capture, &[]);
     b.trial(QUESTION).await?;
-    b.pass(vec![chosen(), answer(card)]).await;
+    b.pass(vec![tool(), chosen(), answer(card), tool()]).await;
     assert!(b.tried().await?.outcome.is_ok());
     wordless(&capture, &[]);
     Ok(())
@@ -377,7 +387,7 @@ async fn ac_p6_t5_task_keeps_a_question_to_ask() -> R {
     b.turned_on().await?;
     b.card(0).await?;
     b.asked(QUESTION).await?;
-    b.pass(vec![chosen(), asks("Quel est le modèle de votre écran ?")]).await;
+    b.pass(vec![tool(), chosen(), asks("Quel est le modèle de votre écran ?"), tool()]).await;
     let Some(State::Written(written)) = b.state().await? else { return Err("pas de question".into()) };
     assert_eq!((written.proposal, written.sources.len()), (Proposal::Question, 0));
     Ok(())
@@ -397,7 +407,7 @@ async fn ac_p6_t5_task_calls_no_model_without_leave() -> R {
         b.sql(setup).await?;
         let card = b.card(age).await?;
         b.asked(text).await?;
-        assert_eq!(b.pass(vec![chosen(), answer(card)]).await, [], "{reason:?}");
+        assert_eq!(b.pass(vec![tool(), chosen(), answer(card), tool()]).await, [], "{reason:?}");
         assert_eq!(b.state().await?, Some(State::Nothing(reason)));
         assert_eq!(b.spent().await?, Usage::default(), "{reason:?}");
     }
@@ -405,7 +415,7 @@ async fn ac_p6_t5_task_calls_no_model_without_leave() -> R {
     b.sql("UPDATE service_settings SET ai_on = true, ai_fresh_days = 0").await?;
     let card = b.card(old).await?;
     b.asked(QUESTION).await?;
-    b.pass(vec![chosen(), answer(card)]).await;
+    b.pass(vec![tool(), chosen(), answer(card), tool()]).await;
     assert!(matches!(b.state().await?, Some(State::Written(_))), "0 jour : sans limite d'âge");
     Ok(())
 }
@@ -426,10 +436,10 @@ async fn ac_p6_t5_task_turned_off_sends_nothing_even_unchecked() -> R {
     Ok(())
 }
 
-/// Les appels du jour, en base, font le budget : il en faut deux pour un brouillon ; ceux d'hier ne comptent plus.
+/// Les appels du jour, en base, font le budget : il en faut quatre pour un brouillon ; ceux d'hier ne comptent plus.
 #[tokio::test]
 async fn ac_p6_t5_task_stops_at_the_daily_budget() -> R {
-    for (spent, day, written) in [(9, 0, false), (8, 0, true), (10, DAY, true)] {
+    for (spent, day, written) in [(7, 0, false), (6, 0, true), (10, DAY, true)] {
         let b = bench().await?;
         b.sql("UPDATE service_settings SET ai_on = true, ai_calls_a_day = 10").await?;
         let card = b.card(0).await?;
@@ -445,10 +455,10 @@ async fn ac_p6_t5_task_stops_at_the_daily_budget() -> R {
         .await?;
         let now = Timestamp::from_unix_micros(NOW)?;
         assert_eq!(ai_runs::ask(&b.pool, &b.cap, b.conversation, now).await?, Asked::Queued);
-        let calls = b.pass(vec![chosen(), answer(card)]).await.len();
+        let calls = b.pass(vec![tool(), chosen(), answer(card), tool()]).await.len();
         let state = b.state().await?;
         if written {
-            assert!(calls == 2 && matches!(state, Some(State::Written(_))), "{spent} : {state:?}");
+            assert!(calls == 4 && matches!(state, Some(State::Written(_))), "{spent} : {state:?}");
         } else {
             assert_eq!((calls, state), (0, Some(State::Nothing(Reason::Budget))));
         }
@@ -519,7 +529,7 @@ async fn ac_p6_t5_task_stops_during_a_call() -> R {
     assert_eq!(b.spent().await?, ai::draft::worst(&ai::profile::Profile::local()));
     let later = Timestamp::from_unix_micros(NOW + 1)?;
     assert_eq!(ai_runs::ask(&b.pool, &b.cap, b.conversation, later).await?, Asked::Queued);
-    b.pass(vec![chosen(), answer(card)]).await;
+    b.pass(vec![tool(), chosen(), answer(card), tool()]).await;
     assert!(matches!(b.state().await?, Some(State::Written(_))));
     assert_eq!(cut(), 0, "rien d'interrompu depuis, rien à dire");
     Ok(())
@@ -544,7 +554,7 @@ async fn ac_p6_t5_task_warns_when_tokens_are_underestimated() -> R {
         b.asked(QUESTION).await?;
         let (capture, _guard) = support::Capture::install();
         run(&b.drafter(Counts(more)), &b.clock, &mut OnePass(true)).await;
-        assert_eq!(b.state().await?, Some(State::Nothing(Reason::Refused)));
+        assert_eq!(b.state().await?, Some(State::Nothing(Reason::Unavailable)));
         let said = capture.messages("le modèle compte plus de jetons que notre estimation");
         assert_eq!(!said.is_empty(), warned, "{more} : {said:?}");
     }
@@ -618,10 +628,10 @@ async fn ac_p6_t5_task_idle_is_silent() -> R {
     b.turned_on().await?;
     let card = b.card(0).await?;
     let (capture, _guard) = support::Capture::install();
-    assert_eq!(b.pass(vec![chosen()]).await, []);
+    assert_eq!(b.pass(vec![tool(), chosen()]).await, []);
     assert!(capture.passes().is_empty());
     b.asked(QUESTION).await?;
-    b.pass(vec![chosen(), answer(card)]).await;
+    b.pass(vec![tool(), chosen(), answer(card), tool()]).await;
     assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 1, "brouillons_ia")]);
     Ok(())
 }
@@ -653,10 +663,10 @@ async fn ac_p6_t11_each_function_has_its_profile() -> R {
     let card = b.card(0).await?;
     b.asked(QUESTION).await?;
     let small = Profile::new("petit", Hosting::Local, 24_000, 1_000, Duration::from_secs(5))?;
-    let requests = b.pass_with(small, vec![chosen(), answer(card)]).await;
+    let requests = b.pass_with(small, vec![tool(), chosen(), answer(card), tool()]).await;
     assert!(matches!(b.state().await?, Some(State::Written(_))));
     let shown: Vec<String> = requests.iter().map(|request| format!("{request:?}")).collect();
-    let [choice, draft] = shown.as_slice() else { return Err("deux appels".into()) };
+    let [_, choice, draft, _] = shown.as_slice() else { return Err("quatre appels".into()) };
     assert!(choice.contains("max_output_tokens: 60,") && draft.contains("max_output_tokens: 1000,"), "{draft}");
     Ok(())
 }
@@ -671,7 +681,7 @@ async fn ac_p6_t11_external_profile_never_gets_a_message() -> R {
     // Un sujet réservé : lu jusqu'au bout, il donnerait « horaire de prière ». L'arrêt vient donc avant toute lecture.
     b.asked("À quelle heure est la prière du fajr ?").await?;
     let external = Profile::new("api", Hosting::External, 24_000, 3_000, Duration::from_secs(5))?;
-    let requests = b.pass_with(external, vec![chosen(), answer(card)]).await;
+    let requests = b.pass_with(external, vec![tool(), chosen(), answer(card), tool()]).await;
     assert!(requests.is_empty());
     assert!(matches!(b.state().await?, Some(State::Nothing(Reason::Unavailable))));
     assert_eq!(b.spent().await?, Usage::default());
@@ -715,7 +725,7 @@ async fn ac_p6_t7_trial_shows_the_way_of_a_draft() -> R {
     let b = bench().await?;
     let card = b.card(0).await?;
     b.trial(QUESTION).await?;
-    b.pass(vec![chosen(), answer(card)]).await;
+    b.pass(vec![tool(), chosen(), answer(card), tool()]).await;
     let source = Cited { source: SourceId::Response(card), title: "Écran noir".to_owned() };
     let expected = Tried {
         outcome: Ok((
@@ -730,7 +740,7 @@ async fn ac_p6_t7_trial_shows_the_way_of_a_draft() -> R {
         cards: vec![Card { card: source.clone(), cited: true }],
     };
     assert_eq!(b.tried().await?, expected);
-    assert_eq!(b.spent().await?, Usage { calls: 2, input_tokens: 1_000, output_tokens: 200 });
+    assert_eq!(b.spent().await?, Usage { calls: 4, input_tokens: 2_000, output_tokens: 400 });
     let written: i64 = sqlx::query_scalar("SELECT (SELECT count(*) FROM messages) + (SELECT count(*) FROM outbox)")
         .fetch_one(&b.pool)
         .await?;
@@ -738,7 +748,7 @@ async fn ac_p6_t7_trial_shows_the_way_of_a_draft() -> R {
 
     // Une question à poser ne cite rien : la fiche est lue, pas citée.
     b.trial(QUESTION).await?;
-    b.pass(vec![chosen(), asks("Quel est le modèle de votre écran ?")]).await;
+    b.pass(vec![tool(), chosen(), asks("Quel est le modèle de votre écran ?"), tool()]).await;
     let tried = b.tried().await?;
     assert_eq!(tried.cards, [Card { card: source, cited: false }]);
     assert!(matches!(tried.outcome, Ok((Proposal::Question, _))));
@@ -756,18 +766,49 @@ async fn ac_p6_t7_trial_says_which_check_refused() -> R {
     haram.text = haram.text.replace("débranchez votre écran", "c'est halal, débranchez votre écran");
     let long = "x".repeat(limits::AI_SANDBOX_RAW_MAX_CHARS + 1);
     let nothing = || (None, None, None);
+    let good = answer(card)?.text;
+    let judged = |said| vec![tool(), chosen(), answer(card), said];
     let cases = [
-        (QUESTION, vec![chosen(), Ok(fake.clone())], Reason::Refused, (Some(3), Some(fake.text.clone()), Some(1))),
-        (QUESTION, vec![reply("a\0b")], Reason::Refused, (None, Some("ab".to_owned()), Some(0))),
-        (QUESTION, vec![reply(long.clone())], Reason::Refused, (None, Some(long[1..].to_owned()), Some(0))),
-        (QUESTION, vec![chosen(), Err(LlmError::Timeout)], Reason::Unavailable, (None, None, Some(1))),
+        (
+            QUESTION,
+            vec![tool(), chosen(), Ok(fake.clone())],
+            Reason::Refused,
+            (Some(3), Some(fake.text.clone()), Some(1)),
+        ),
+        (QUESTION, vec![tool(), reply("a\0b")], Reason::Refused, (None, Some("ab".to_owned()), Some(0))),
+        (QUESTION, vec![tool(), reply(long.clone())], Reason::Refused, (None, Some(long[1..].to_owned()), Some(0))),
+        (QUESTION, vec![tool(), chosen(), Err(LlmError::Timeout)], Reason::Unavailable, (None, None, Some(1))),
         // Un appel qui échoue ne montre pas la réponse d'avant.
-        (QUESTION, vec![chosen(), Err(LlmError::Truncated)], Reason::Refused, (None, None, Some(1))),
-        (QUESTION, vec![chosen(), reply("[1]"), Err(LlmError::Truncated)], Reason::Refused, (None, None, Some(1))),
+        (QUESTION, vec![tool(), chosen(), Err(LlmError::Truncated)], Reason::Refused, (None, None, Some(1))),
+        (
+            QUESTION,
+            vec![tool(), chosen(), reply("[1]"), Err(LlmError::Truncated)],
+            Reason::Refused,
+            (None, None, Some(1)),
+        ),
         // Une garde sur la réponse donne la raison du sujet, avec le texte : elle a pu se tromper.
-        (QUESTION, vec![chosen(), Ok(haram.clone())], Reason::Religious, (Some(6), Some(haram.text.clone()), Some(1))),
-        (QUESTION, vec![chosen(), hands_over("religious")], Reason::Religious, (None, None, Some(1))),
+        (
+            QUESTION,
+            vec![tool(), chosen(), Ok(haram.clone())],
+            Reason::Religious,
+            (Some(6), Some(haram.text.clone()), Some(1)),
+        ),
+        (QUESTION, vec![tool(), chosen(), hands_over("religious")], Reason::Religious, (None, None, Some(1))),
         ("La musique est-elle haram ?", vec![], Reason::Religious, nothing()),
+        // Second avis (P6-T10d) : la demande retenue ne lit aucune fiche ; la réponse retenue se lit, avec V14.
+        (QUESTION, vec![subject("religion")], Reason::Religious, (None, None, Some(0))),
+        (QUESTION, vec![subject("heure")], Reason::PrayerTime, (None, None, Some(0))),
+        (QUESTION, vec![subject("compte")], Reason::MosqueAccount, (None, None, Some(0))),
+        (QUESTION, vec![subject("autre")], Reason::Unclear, (None, None, Some(0))),
+        (QUESTION, vec![reply("outil")], Reason::Unavailable, (None, None, Some(0))),
+        (QUESTION, vec![Err(LlmError::Timeout)], Reason::Unavailable, (None, None, Some(0))),
+        (QUESTION, judged(subject("religion")), Reason::Religious, (Some(14), Some(good.clone()), Some(1))),
+        (QUESTION, judged(subject("heure")), Reason::Refused, (Some(14), Some(good.clone()), Some(1))),
+        (QUESTION, judged(subject("autre")), Reason::Refused, (Some(14), Some(good.clone()), Some(1))),
+        (QUESTION, judged(reply("outil")), Reason::Unavailable, (None, None, Some(1))),
+        // Le texte n'est pas en cause : il ne se montre pas comme refusé.
+        (QUESTION, judged(Err(LlmError::Truncated)), Reason::Unavailable, (None, None, Some(1))),
+        (QUESTION, judged(Err(LlmError::Timeout)), Reason::Unavailable, (None, None, Some(1))),
     ];
     for (question, replies, reason, (check, raw, cards)) in cases {
         b.trial(question).await?;
@@ -784,24 +825,24 @@ async fn ac_p6_t7_trial_says_which_check_refused() -> R {
 #[tokio::test]
 async fn ac_p6_t7_trial_shares_the_budget_and_waits_its_turn() -> R {
     let b = bench().await?;
-    b.sql("UPDATE service_settings SET ai_on = true, ai_calls_a_day = 4").await?;
+    b.sql("UPDATE service_settings SET ai_on = true, ai_calls_a_day = 8").await?;
     let card = b.card(0).await?;
     b.trial(QUESTION).await?;
     b.asked(QUESTION).await?;
-    b.pass(vec![chosen(), answer(card)]).await;
+    b.pass(vec![tool(), chosen(), answer(card), tool()]).await;
     assert!(matches!(b.state().await?, Some(State::Written(_))), "l'agent d'abord");
     assert!(b.tried().await.is_err());
-    b.pass(vec![chosen(), answer(card)]).await;
+    b.pass(vec![tool(), chosen(), answer(card), tool()]).await;
     assert!(b.tried().await?.outcome.is_ok());
     b.sql("UPDATE ai_sandbox SET requested_at = requested_at - interval '1 hour'").await?;
     b.trial(QUESTION).await?;
-    assert_eq!(b.pass(vec![chosen(), answer(card)]).await, []);
+    assert_eq!(b.pass(vec![tool(), chosen(), answer(card), tool()]).await, []);
     assert_eq!(b.tried().await?.outcome, Err(Reason::Budget));
 
     let b = bench().await?;
     b.trial(QUESTION).await?;
     let external = Profile::new("api", Hosting::External, 24_000, 3_000, Duration::from_secs(5))?;
-    assert_eq!(b.pass_with(external, vec![chosen()]).await, []);
+    assert_eq!(b.pass_with(external, vec![tool(), chosen()]).await, []);
     assert_eq!(b.tried().await?.outcome, Err(Reason::Unavailable));
     Ok(())
 }
@@ -815,7 +856,7 @@ async fn ac_p6_t7_trial_shows_only_what_the_model_read() -> R {
         b.card(0).await?;
     }
     b.trial(&"شاشة سوداء ".repeat(120)).await?;
-    b.pass(vec![reply(r#"{"fiches": [1, 2, 3, 4]}"#), hands_over("not_covered")]).await;
+    b.pass(vec![tool(), reply(r#"{"fiches": [1, 2, 3, 4]}"#), hands_over("not_covered")]).await;
     let tried = b.tried().await?;
     assert_eq!((tried.outcome, tried.question_cut), (Err(Reason::NotCovered), true));
     assert_eq!(tried.cards.len(), limits::AI_DRAFT_SOURCES_MAX);
@@ -860,11 +901,11 @@ async fn ac_p6_t10_task_leaves_reserved_topics_to_a_person() -> R {
     };
     set("Écrans : noir", 0).await?;
     b.asked(QUESTION).await?;
-    assert_eq!(b.pass(vec![chosen(), answer(card)]).await, []);
+    assert_eq!(b.pass(vec![tool(), chosen(), answer(card), tool()]).await, []);
     assert_eq!(b.state().await?, Some(State::Nothing(Reason::Topic)));
     set("Attente : minute", 1).await?;
     b.trial(QUESTION).await?;
-    b.pass(vec![chosen(), answer(card)]).await;
+    b.pass(vec![tool(), chosen(), answer(card), tool()]).await;
     let tried = b.tried().await?;
     assert_eq!((tried.outcome, tried.failed_check), (Err(Reason::Topic), Some(13)));
     assert!(tried.raw.is_some_and(|raw| raw.contains("attendez une minute")));
@@ -995,7 +1036,7 @@ async fn ac_p6_t3_draft_goes_before_a_translation() -> R {
     translation_asked(&b).await?;
     let card = b.card(0).await?;
     b.asked(QUESTION).await?;
-    b.pass(vec![chosen(), answer(card)]).await;
+    b.pass(vec![tool(), chosen(), answer(card), tool()]).await;
     assert!(matches!(b.state().await?, Some(State::Written(_))));
     assert_eq!(translated(&b).await?, Some(ai_texts::State::Waiting));
     Ok(())
@@ -1209,20 +1250,20 @@ async fn ac_p6_t12_service_writes_from_the_form_only() -> R {
     b.service_chosen().await?;
     let card = b.card(0).await?;
     b.asked(&format!("{QUESTION} Signé Zubayr, zubayr@example.net")).await?;
-    let (local, outside) = b.both(vec![chosen(), reply(FORM)], vec![written_outside(card)]).await?;
+    let (local, outside) = b.both(vec![tool(), chosen(), reply(FORM), tool()], vec![written_outside(card)]).await?;
     let Some(State::Written(written)) = b.state().await? else { return Err("pas de brouillon".into()) };
     assert_eq!(written.body, "Bonjour, débranchez votre écran, attendez une minute, puis rebranchez-le.");
     assert_eq!(written.sources.len(), 1);
-    assert_eq!((local.len(), outside.len()), (2, 1));
+    assert_eq!((local.len(), outside.len()), (4, 1));
     assert_eq!(outside[0].data(), "sujet: ecran\nlangue: fr");
     let model: String = sqlx::query_scalar("SELECT model FROM ai_runs").fetch_one(&b.pool).await?;
     assert_eq!(model, "grand-modele + modele-essai");
-    assert_eq!(b.spent().await?, Usage { calls: 3, input_tokens: 1_500, output_tokens: 300 });
+    assert_eq!(b.spent().await?, Usage { calls: 5, input_tokens: 2_500, output_tokens: 500 });
 
     // Le bac à sable montre le texte exact, sans un mot de la question, même quand l'IA est éteinte.
     b.sql("UPDATE service_settings SET ai_on = false").await?;
     b.trial(QUESTION).await?;
-    b.both(vec![chosen(), reply(FORM)], vec![written_outside(card)]).await?;
+    b.both(vec![tool(), chosen(), reply(FORM), tool()], vec![written_outside(card)]).await?;
     let sent = b.tried().await?.sent.ok_or("texte parti")?;
     assert!(sent.ends_with("\n\nsujet: ecran\nlangue: fr") && sent.contains("rebranchez-le"), "{sent}");
     for word in ["Yacine", "PERSONNE", "hier"] {
@@ -1245,7 +1286,8 @@ async fn ac_p6_t12_without_a_form_the_server_writes() -> R {
         let card = b.card(0).await?;
         b.trial(QUESTION).await?;
         let form = (!form.is_empty()).then(|| reply(form));
-        let local = [Some(chosen()), form, Some(answer(card))].into_iter().flatten().collect();
+        let local =
+            [Some(tool()), Some(chosen()), form, Some(answer(card)), Some(tool())].into_iter().flatten().collect();
         let (_, outside) = b.both(local, vec![]).await?;
         let tried = b.tried().await?;
         assert!(tried.outcome.is_ok_and(|(_, body)| body.contains("Yacine")), "{theme}");
@@ -1256,8 +1298,8 @@ async fn ac_p6_t12_without_a_form_the_server_writes() -> R {
     b.service_chosen().await?;
     b.card(0).await?;
     b.trial(QUESTION).await?;
-    let (local, outside) = b.both(vec![reply(r#"{"fiches": []}"#), reply(FORM)], vec![]).await?;
-    assert_eq!((local.len(), outside.len()), (1, 0));
+    let (local, outside) = b.both(vec![tool(), reply(r#"{"fiches": []}"#), reply(FORM), tool()], vec![]).await?;
+    assert_eq!((local.len(), outside.len()), (2, 0));
     assert_eq!(b.tried().await?.outcome, Err(Reason::NotCovered));
     // La trace d'une demande ne nomme le service que si quelque chose est parti.
     let b = bench().await?;
@@ -1265,7 +1307,7 @@ async fn ac_p6_t12_without_a_form_the_server_writes() -> R {
     b.service_chosen().await?;
     let card = b.card(0).await?;
     b.asked(QUESTION).await?;
-    b.both(vec![chosen(), reply(FORM.replace("ecran", "other")), answer(card)], vec![]).await?;
+    b.both(vec![tool(), chosen(), reply(FORM.replace("ecran", "other")), answer(card), tool()], vec![]).await?;
     assert!(matches!(b.state().await?, Some(State::Written(_))));
     let named: (String, i32) =
         sqlx::query_as("SELECT model, rules_version::int FROM ai_runs").fetch_one(&b.pool).await?;
@@ -1288,7 +1330,7 @@ async fn ac_p6_t12_second_sending_checked_too() -> R {
         b.service_chosen().await?;
         let card = b.card(0).await?;
         b.trial(QUESTION).await?;
-        let local = Shared(Arc::new(ScriptedLlm::new(vec![chosen(), reply(FORM)])));
+        let local = Shared(Arc::new(ScriptedLlm::new(vec![tool(), chosen(), reply(FORM), tool()])));
         let outside = Shared(Arc::new(ScriptedLlm::new(vec![promise(card), written_outside(card)])));
         let (pool, joined) = (b.pool.clone(), outside.clone());
         let connect: jobs::ai_drafts::Connect<Withdrawn> =
@@ -1320,7 +1362,7 @@ async fn ac_p6_t12_stopped_trial_says_what_left() -> R {
         b.sql("CREATE TABLE kept_run AS SELECT * FROM ai_runs").await?;
         b.sql("DELETE FROM ai_runs").await?;
         b.trial(QUESTION).await?;
-        let local = Shared(Arc::new(ScriptedLlm::new(vec![chosen(), reply(FORM)])));
+        let local = Shared(Arc::new(ScriptedLlm::new(vec![tool(), chosen(), reply(FORM), tool()])));
         let pool = b.pool.clone();
         let connect: jobs::ai_drafts::Connect<Either> = Box::new(move |_, _| Ok(Either::Stuck(pool.clone(), event)));
         let service = Some(Outlet { key: Arc::new(sealing()?), connect });
@@ -1349,7 +1391,8 @@ async fn ac_p6_t12_missing_condition_stops_the_drafts() -> R {
         b.sql(gone).await?;
         let card = b.card(0).await?;
         b.asked(QUESTION).await?;
-        let (local, outside) = b.both(vec![chosen(), answer(card)], vec![written_outside(card)]).await?;
+        let (local, outside) =
+            b.both(vec![tool(), chosen(), answer(card), tool()], vec![written_outside(card)]).await?;
         assert_eq!((local.len(), outside.len()), (0, 0), "{gone}");
         assert_eq!(b.state().await?, Some(State::Nothing(Reason::Unavailable)), "{gone}");
         assert_eq!(b.spent().await?, Usage::default(), "{gone}");
@@ -1360,7 +1403,7 @@ async fn ac_p6_t12_missing_condition_stops_the_drafts() -> R {
     b.service_chosen().await?;
     b.card(0).await?;
     b.asked(QUESTION).await?;
-    assert_eq!(b.pass(vec![chosen()]).await, []);
+    assert_eq!(b.pass(vec![tool(), chosen()]).await, []);
     assert_eq!(b.state().await?, Some(State::Nothing(Reason::Unavailable)));
     Ok(())
 }
@@ -1377,15 +1420,15 @@ async fn ac_p6_t12_service_checked_again_before_sending() -> R {
         b.service_chosen().await?;
         b.card(0).await?;
         b.trial(QUESTION).await?;
-        let local = Shared(Arc::new(ScriptedLlm::new(vec![chosen(), reply(FORM)])));
+        let local = Shared(Arc::new(ScriptedLlm::new(vec![tool(), chosen(), reply(FORM), tool()])));
         let outside = Shared(Arc::new(ScriptedLlm::new(vec![])));
         let (pool, joined) = (b.pool.clone(), outside.clone());
         let connect: jobs::ai_drafts::Connect<Withdrawn> =
             Box::new(move |_, _| Ok(Withdrawn(pool.clone(), joined.clone(), "SELECT 1", 1)));
         let service = Some(Outlet { key: Arc::new(sealing()?), connect });
-        let drafter = Drafter { service, ..b.drafter(Withdrawn(b.pool.clone(), local.clone(), gone, 2)) };
+        let drafter = Drafter { service, ..b.drafter(Withdrawn(b.pool.clone(), local.clone(), gone, 3)) };
         run(&drafter, &b.clock, &mut OnePass(true)).await;
-        assert_eq!((local.0.requests().len(), outside.0.requests().len()), (2, 0), "{gone}");
+        assert_eq!((local.0.requests().len(), outside.0.requests().len()), (3, 0), "{gone}");
         let tried = b.tried().await?;
         assert_eq!((tried.outcome, tried.sent), (Err(Reason::Unavailable), None), "{gone}");
     }
@@ -1400,7 +1443,7 @@ async fn ac_p6_t12_service_withdrawn_stops_the_call() -> R {
     b.service_chosen().await?;
     b.card(0).await?;
     b.asked(QUESTION).await?;
-    let local = Shared(Arc::new(ScriptedLlm::new(vec![chosen(), reply(FORM)])));
+    let local = Shared(Arc::new(ScriptedLlm::new(vec![tool(), chosen(), reply(FORM), tool()])));
     let pool = b.pool.clone();
     let connect: jobs::ai_drafts::Connect<Either> =
         Box::new(move |_, _| Ok(Either::Stuck(pool.clone(), "UPDATE service_settings SET ai_uses = '{}'")));
@@ -1442,11 +1485,11 @@ async fn ac_p6_t12_inflated_usage_does_not_stop_the_server_model() -> R {
         reply.input_tokens = u32::MAX;
         reply
     });
-    b.both(vec![chosen(), reply(FORM)], vec![huge]).await?;
+    b.both(vec![tool(), chosen(), reply(FORM), tool()], vec![huge]).await?;
     b.sql("UPDATE service_settings SET ai_uses = '{}'").await?;
     b.asked(QUESTION).await?;
-    let local = b.pass(vec![chosen(), answer(card)]).await;
-    assert_eq!(local.len(), 2);
+    let local = b.pass(vec![tool(), chosen(), answer(card), tool()]).await;
+    assert_eq!(local.len(), 4);
     assert!(matches!(b.state().await?, Some(State::Written(_))));
     Ok(())
 }
