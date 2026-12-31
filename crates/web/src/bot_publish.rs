@@ -26,7 +26,7 @@ use store::bot_proposal::{Proposal, Ready, propose};
 use store::bot_review::{self, ContentDigest, Publish, Review, Rules};
 
 use crate::bot_canvas::{Names, Reader};
-use crate::bot_changes::{Change, Target, changes, separators};
+use crate::bot_changes::{Change, Target, changes, separators, show_drawn};
 use crate::bot_discarded::{Aside, Undo, asides, refusal_said};
 use crate::bot_due::{Answer, Titles, late};
 use crate::bot_faults::{Faults, Told, languages};
@@ -405,6 +405,9 @@ pub(crate) fn sheet(state: &AppState, read: Read, principal: &Principal, tr: &Tr
         changes,
         authors: p.authors,
     };
+    if let Some(old) = old {
+        show_drawn(&mut sheet.changes, "/bot?layer=changes", Some(&old.graph), graph);
+    }
     if let (Some(old), Some(version), Ok(_)) = (old, p.version, can_edit_bot(principal)) {
         bot_take_back::offer(&mut sheet, version, (&old.graph, graph));
     }
@@ -702,6 +705,7 @@ mod tests {
                 quiet: "",
                 take: None,
                 alone: None,
+                see: None,
             })
         };
         let some = |n: u32| (1..=n).map(change).collect::<R<Vec<_>>>();

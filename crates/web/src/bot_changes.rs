@@ -51,6 +51,8 @@ pub(crate) struct Change {
     pub(crate) take: Option<String>,
     /// « Mettre en ligne seulement ce changement » : l'élément, comme l'adresse de sa page le dit.
     pub(crate) alone: Option<String>,
+    /// Où le voir sur le dessin ([`show_drawn`]).
+    pub(crate) see: Option<String>,
 }
 
 /// De quoi parle une ligne : la même des deux côtés, même si son libellé change (nom d'un bouton).
@@ -143,7 +145,7 @@ fn change(tr: &Tr<'_>, of: Target, title: String, old: Option<Vec<Fact>>, new: O
         (about, Line { label, lang: spoken(tr, about), before: Some(value), after: None })
     }));
     let lines = lines.into_iter().filter(|(about, _)| whole || *about != About::Kind).map(|(_, line)| line);
-    Change { of, title, state, lines: lines.collect(), quiet: "bot-log-other", take: None, alone: None }
+    Change { of, title, state, lines: lines.collect(), quiet: "bot-log-other", take: None, alone: None, see: None }
 }
 
 fn each<T: AsRef<str>>(
@@ -358,6 +360,30 @@ fn touched(before: Option<&Graph>, after: &Graph) -> Vec<Target> {
     };
     let mut seen = BTreeSet::new();
     found.into_iter().filter(|target| seen.insert(*target)).collect()
+}
+
+/// Où chaque changement se voit sur le dessin (P5-T12c) : son bloc dans `after`, sinon « Avant », où ce qui est retiré se montre encore.
+/// `base` : la page du dessin et ce qu'elle compare.
+pub(crate) fn show_drawn(changes: &mut [Change], base: &str, before: Option<&Graph>, after: &Graph) {
+    let place = |graph: &Graph, of: Target| {
+        let shows = |block: &Block| match of {
+            Target::Block(id) => block.id == id,
+            Target::Response(id) => block.kind.response() == Some(id),
+            Target::Languages | Target::Flow(_) => false,
+        };
+        graph.flows().iter().find_map(|flow| {
+            let here = format!("flow={}", flow.id.get());
+            if of == Target::Flow(flow.id) {
+                return Some(here);
+            }
+            flow.blocks.iter().find(|block| shows(block)).map(|block| format!("{here}#ouvrir-{}", block.id.get()))
+        })
+    };
+    for change in changes {
+        let now = place(after, change.of).map(|at| format!("{base}&{at}"));
+        let was = || Some(format!("{base}&side=before&{}", place(before?, change.of)?));
+        change.see = now.or_else(was);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -819,6 +845,27 @@ mod tests {
         let team = r#",{"id":3,"type":"team"}"#;
         let found = said(&of(&format!("{start}{team}"), other)?, &of(start, &format!("{other}{team}"))?)?;
         assert_eq!(flat(&found), ["Écrire à l’équipe / bot-log-changed / Parcours : Un > Deux"]);
+        Ok(())
+    }
+
+    /// Une réponse réécrite mène au bloc qui la cite, pas à celui qui en cite une autre.
+    #[test]
+    fn ac_p5_t12_rewritten_answer_leads_to_its_block() -> R {
+        const OTHER: &str = "0190a8f0-0000-7000-8000-00000000000b";
+        let blocks = format!(
+            r#"{{"id":1,"type":"start","next":2}},{{"id":2,"type":"buttons","text":{{"fr":"Quoi ?"}},"buttons":[{{"label":{{"fr":"Un"}},"next":3}},{{"label":{{"fr":"Deux"}},"next":4}}]}},{{"id":3,"type":"answer","response":"{OTHER}"}},{{"id":4,"type":"answer","response":"{ANSWER}"}}"#
+        );
+        let with = |text: &str| {
+            let answer = |id: &str, text: &str| {
+                format!(r#"{{"id":"{id}","title":"T","official":false,"texts":{{"fr":"{text}"}}}}"#)
+            };
+            content(&flow(1, "Un", DEFAULT, &blocks), &format!("{},{}", answer(ANSWER, text), answer(OTHER, "Pareil.")))
+        };
+        let (before, after) = (with("Avant.")?, with("Après.")?);
+        let mut found = said(&before, &after)?;
+        super::show_drawn(&mut found, "/bot?version=2", Some(&before.graph), &after.graph);
+        let see: Vec<_> = found.iter().map(|change| change.see.as_deref()).collect();
+        assert_eq!(see, [Some("/bot?version=2&flow=1#ouvrir-4")]);
         Ok(())
     }
 }

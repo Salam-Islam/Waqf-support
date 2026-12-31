@@ -4,7 +4,7 @@
 <ul class="ecarts diff" role="list">
 {%- for change in changes %}
 <li>
-<h3{% if change.take.is_some() || change.alone.is_some() %} id="change-{{ loop.index }}"{% endif %}><bdi>{{ change.title }}</bdi> <span class="mark mark-status">{{ tr.msg(change.state) }}</span></h3>
+<h3{% if change.take.is_some() || change.alone.is_some() %} id="change-{{ loop.index }}"{% endif %}>{% if let Some(see) = &change.see %}<a href="{{ see }}"><bdi>{{ change.title }}</bdi></a>{% else %}<bdi>{{ change.title }}</bdi>{% endif %} <span class="mark mark-status">{{ tr.msg(change.state) }}</span></h3>
 {%- if change.lines.is_empty() %}
 <p class="hint">{{ tr.msg(change.quiet) }}</p>
 {%- else %}

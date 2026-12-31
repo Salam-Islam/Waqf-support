@@ -298,6 +298,26 @@ async fn ac_p5_t6_review_page_says_what_changes() -> R {
     Ok(())
 }
 
+/// Chaque changement relu mène à son bloc sur le dessin ; ce qui disparaît, du côté « Avant ».
+#[tokio::test]
+async fn ac_p5_t12_review_leads_to_the_drawing() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(NEW, SAID)).await?;
+    let app = app(&pool)?;
+    let (_, html) = get(&app, "/bot/review", &team.admin).await?;
+    let drawn = [r#"href="/bot?layer=changes""#, r##"href="/bot?layer=changes&#38;flow=1#ouvrir-2""##];
+    for link in drawn {
+        assert!(html.contains(link), "{link} : {html}");
+    }
+    assert!(!html.contains("side=before"), "rien n'a disparu : {html}");
+    // Rien de changé : rien à dessiner.
+    let (pool, _db) = testkit::db::fresh().await?;
+    let team = setup(&pool, &plan(OLD, SAID)).await?;
+    let (_, html) = get(&self::app(&pool)?, "/bot/review", &team.admin).await?;
+    assert!(html.contains("Rien ne change pour les visiteurs.") && !html.contains("layer=changes"), "{html}");
+    Ok(())
+}
+
 /// Le canevas, l'aperçu et leurs scripts ne sont pas sur la page qui signe.
 #[tokio::test]
 async fn ac_p5_t6_review_page_has_no_component_script() -> R {

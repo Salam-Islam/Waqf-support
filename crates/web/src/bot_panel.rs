@@ -297,11 +297,12 @@ impl Reader<'_> {
                 fact("panel-fallback", fallback, each(Field::Fallback));
             }
             BlockKind::Answer(id) => {
-                let Some(title) = self.names.responses.get(id) else {
-                    fact("panel-title", value(self.lost()), Vec::new());
+                // Une version porte ses textes : ils se lisent même quand la réponse, et son titre, ne se lisent plus aujourd'hui.
+                let title = self.names.responses.get(id).cloned().map_or_else(|| value(self.lost()), wrote);
+                fact("panel-title", title, Vec::new());
+                if !self.names.responses.contains_key(id) && !self.names.texts.contains_key(id) {
                     return facts;
-                };
-                fact("panel-title", wrote(title.clone()), Vec::new());
+                }
                 let texts = self.names.texts.get(id).map_or(&[][..], Vec::as_slice).iter();
                 let said =
                     |(l, text): &(Locale, String)| Said { lang: Some(self.lang(l)), parts: written(text), own: true };

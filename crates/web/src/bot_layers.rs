@@ -11,7 +11,7 @@ use domain::{Locale, ResponseId};
 use store::responses::LateTranslation;
 
 use crate::bot_canvas::Reader;
-use crate::bot_changes::{Change, Target, changes};
+use crate::bot_changes::{Change, Target, changes, show_drawn};
 use crate::bot_faults::languages;
 use crate::bot_figures::Told;
 
@@ -74,9 +74,34 @@ fn spoken<T: AsRef<str>>(texts: &Texts<T>) -> Vec<Locale> {
     texts.entries().iter().map(|(locale, _)| *locale).collect()
 }
 
-/// Ce à quoi se compare le brouillon.
+/// Ce que l'on compare : les changements en attente à la version désignée, ou une version à celle d'avant (P5-T12c).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Compared {
+    Draft,
+    Version(u64),
+}
+
+impl Compared {
+    /// La page de cette comparaison, côté « Après ».
+    pub(crate) fn address(self) -> String {
+        match self {
+            Self::Draft => format!("/bot?layer={}", Layer::Changes.code()),
+            Self::Version(number) => format!("/bot?version={number}"),
+        }
+    }
+
+    /// Rien avant ; avant ne se lit plus ; rien ne change ; combien de changements.
+    fn says(self) -> [&'static str; 4] {
+        match self {
+            Self::Draft => ["layer-never-online", "bot-log-unreadable", "layer-no-change", "layer-change-count"],
+            Self::Version(_) => ["drawn-first", "bot-log-uncompared", "bot-log-same", "drawn-count"],
+        }
+    }
+}
+
+/// Ce à quoi se compare le contenu.
 pub(crate) enum Before<'a> {
-    /// Aucune version en ligne.
+    /// Aucune version avant.
     Nothing,
     /// Réécrite en base, ou qui ne se lit plus.
     Unreadable,
@@ -158,25 +183,27 @@ impl Reader<'_> {
     }
 
     /// Son titre, avec le parcours où trouver ce bloc.
-    fn placed(&self, change: &Change, before: &Graph) -> String {
+    fn placed(&self, change: &Change, [after, before]: [&Graph; 2]) -> String {
         let Target::Block(id) = change.of else { return change.title.clone() };
-        let mut flows = self.graph.flows().iter().chain(before.flows());
+        let mut flows = after.flows().iter().chain(before.flows());
         match flows.find(|flow| flow.blocks.iter().any(|block| block.id == id)) {
             Some(flow) => format!("{} › {}", flow.name.as_str(), change.title),
             None => change.title.clone(),
         }
     }
 
-    pub(crate) fn changed(&self, before: Before<'_>, after: Shown<'_>) -> Shades {
+    /// Le parcours lu est l'un des deux côtés : `after`, ou `before` pour montrer ce qui disparaît.
+    pub(crate) fn changed(&self, before: Before<'_>, after: Shown<'_>, compared: Compared) -> Shades {
         let mut shades = Shades::default();
+        let [first, unreadable, same, count] = compared.says();
         let before = match before {
             Before::Version(before) => before,
             Before::Nothing => {
-                shades.says.push(self.tr.msg("layer-never-online"));
+                shades.says.push(self.tr.msg(first));
                 return shades;
             }
             Before::Unreadable => {
-                shades.says.push(self.tr.msg("bot-log-unreadable"));
+                shades.says.push(self.tr.msg(unreadable));
                 return shades;
             }
             Before::Library => {
@@ -184,25 +211,25 @@ impl Reader<'_> {
                 return shades;
             }
         };
-        let found = changes(Some(before), after, self.names, self.tr);
+        let mut found = changes(Some(before), after, self.names, self.tr);
         shades.says.push(match found.len() {
-            0 => self.tr.msg("layer-no-change"),
-            count => self.tr.with("layer-change-count", count),
+            0 => self.tr.msg(same),
+            changes => self.tr.with(count, changes),
         });
+        show_drawn(&mut found, &compared.address(), Some(before.graph), after.graph);
         for change in found {
             let blocks = self.concerned(&change);
             for block in &blocks {
-                shades.blocks.entry(block.id.get()).or_default().push(change.clone());
+                shades.blocks.entry(block.id.get()).or_default().push(Change { see: None, ..change.clone() });
             }
             if blocks.is_empty() {
-                let title = self.placed(&change, before.graph);
+                let title = self.placed(&change, [after.graph, before.graph]);
                 shades.elsewhere.push(Change { title, ..change });
             }
         }
         for block in &self.flow.blocks {
             let Some(found) = shades.blocks.get(&block.id.get()) else { continue };
-            let added =
-                found.iter().any(|change| change.of == Target::Block(block.id) && change.state == "bot-log-added");
+            let own = |state| found.iter().any(|c| c.of == Target::Block(block.id) && c.state == state);
             let mut labels: Vec<&str> = Vec::new();
             for line in found.iter().flat_map(|change| &change.lines) {
                 if !labels.contains(&line.label.as_str()) {
@@ -210,13 +237,16 @@ impl Reader<'_> {
                 }
             }
             let comma = crate::bot_changes::separators(self.tr).0;
-            let mark = match (added, labels.is_empty()) {
-                (true, _) => Mark { sign: "+", text: self.tr.msg("layer-added"), todo: false },
-                (false, true) => Mark { sign: "±", text: self.tr.msg("layer-changed"), todo: false },
-                (false, false) => {
-                    Mark { sign: "±", text: self.tr.with("layer-changed-what", labels.join(comma)), todo: false }
-                }
+            let (sign, text) = if own("bot-log-added") {
+                ("+", self.tr.msg("layer-added"))
+            } else if own("bot-log-removed") {
+                ("−", self.tr.msg("layer-removed"))
+            } else if labels.is_empty() {
+                ("±", self.tr.msg("layer-changed"))
+            } else {
+                ("±", self.tr.with("layer-changed-what", labels.join(comma)))
             };
+            let mark = Mark { sign, text, todo: false };
             shades.marks.insert(block.id, mark);
         }
         shades
@@ -230,7 +260,7 @@ mod tests {
     use domain::{ArticleId, Locale, ResponseId};
     use store::responses::LateTranslation;
 
-    use super::Before;
+    use super::{Before, Compared};
     use crate::bot_canvas::{Names, Reader};
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -313,12 +343,12 @@ mod tests {
         let reader = Reader::new(&new, FlowId::new(1)?, &names, &tr).ok_or("parcours")?;
         let after = Shown { graph: &new, languages: &languages, responses: &is, official: &[] };
         let before = Shown { graph: &old, languages: &languages, responses: &was, official: &[] };
-        let shades = reader.changed(Before::Version(before), after);
+        let shades = reader.changed(Before::Version(before), after, Compared::Draft);
         let told: Vec<_> = shades.marks.iter().map(|(id, mark)| (id.get(), mark.text.as_str())).collect();
         assert_eq!(told, [(3, "Modifié : Texte"), (4, "Modifié : Texte")]);
         let elsewhere: Vec<_> = shades.elsewhere.iter().map(|change| change.title.as_str()).collect();
         assert_eq!(elsewhere, ["Suite › Message « Après »"]);
-        let shades = reader.changed(Before::Library, after);
+        let shades = reader.changed(Before::Library, after, Compared::Draft);
         assert_eq!((shades.marks.len(), shades.says.len()), (0, 1));
         Ok(())
     }

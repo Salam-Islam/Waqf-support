@@ -1,6 +1,6 @@
 {#- Éditeur du bot (P5-T11, P5-T5a, P5-T7) : un parcours dessiné et en liste, le panneau du bloc choisi, en champs pour qui modifie le bot (`waqf-gestes.js` envoie chaque geste et remplace le contenu de `main` par la page reçue). Les places sont dans `data-` : la CSP refuse `style=`, `waqf-canevas.js` les pose. Sans lui, une liste. #}
 {% extends "page.html" %}
-{% block title %}{% if example %}{{ tr.msg("canvas-example-name") }}{% else %}{{ tr.msg("canvas-title") }}{% endif %} · {% endblock %}
+{% block title %}{% if let Some(number) = held %}{{ tr.with("bot-log-version", *number) }} · {% endif %}{% if example %}{{ tr.msg("canvas-example-name") }}{% else %}{{ tr.msg("canvas-title") }}{% endif %} · {% endblock %}
 {% block head %}
 {%- if drawn.is_some() %}
 <script src="/static/{{ assets::CANVAS_SCRIPT.name }}" integrity="{{ assets::CANVAS_SCRIPT.integrity }}" defer></script>
@@ -19,7 +19,7 @@
 <div class="bot-tete">
 <div class="bot-titre">
 <h1>{% if example %}{{ tr.msg("canvas-example-name") }}{% else %}{{ tr.msg("canvas-title") }}{% endif %}</h1>
-<p>{{ says }}</p>
+<p>{{ says }}{% if let Some(number) = held %} <a href="/bot/history/{{ number }}">{{ tr.msg("drawn-list") }}</a>{% endif %}</p>
 {%- if vacant %}
 <p><a href="/bot?version=example">{{ tr.msg("canvas-see-example") }}</a></p>
 {%- endif %}
@@ -33,10 +33,13 @@
 </div>
 {%- if follows %}
 <nav class="bascule" aria-label="{{ tr.msg("canvas-version") }}">
-{% if live || example %}<a href="/bot">{{ tr.msg("canvas-pending") }}</a>{% else %}<span class="ici" aria-current="page">{{ tr.msg("canvas-pending") }}</span>{% endif %}
+{% if live || example || held.is_some() %}<a href="/bot">{{ tr.msg("canvas-pending") }}</a>{% else %}<span class="ici" aria-current="page">{{ tr.msg("canvas-pending") }}</span>{% endif %}
 {% if live %}<span class="ici" aria-current="page">{{ tr.msg("canvas-live") }}</span>{% else %}<a href="/bot?version=live">{{ tr.msg("canvas-live") }}</a>{% endif %}
 {%- if example %}
 <span class="ici" aria-current="page">{{ tr.msg("canvas-example-name") }}</span>
+{%- endif %}
+{%- if let Some(number) = held %}
+<span class="ici" aria-current="page">{{ tr.with("bot-log-version", *number) }}</span>
 {%- endif %}
 </nav>
 {%- endif %}
@@ -108,6 +111,13 @@
 <nav class="bascule" aria-label="{{ tr.msg("layer-title") }}">
 {%- for other in *layers %}
 {% if *other == layer %}<span class="ici" aria-current="page">{{ tr.msg(other.key()) }}</span>{% else %}<a href="/bot?{% for flow in flows %}{% if flow.here %}flow={{ flow.id }}&#38;{% endif %}{% endfor %}{% if live %}version=live&#38;{% endif %}layer={{ other.code() }}">{{ tr.msg(other.key()) }}</a>{% endif %}
+{%- endfor %}
+</nav>
+{%- endif %}
+{%- if let Some(sides) = sides %}
+<nav class="bascule" aria-label="{{ tr.msg("drawn-sides") }}">
+{%- for (key, other) in sides.links() %}
+{% if other.is_none() %}<span class="ici" aria-current="page">{{ tr.msg(key) }}</span>{% else if let Some(other) = other %}<a href="{{ other }}{% for flow in flows %}{% if flow.here %}&#38;flow={{ flow.id }}{% endif %}{% endfor %}">{{ tr.msg(key) }}</a>{% endif %}
 {%- endfor %}
 </nav>
 {%- endif %}

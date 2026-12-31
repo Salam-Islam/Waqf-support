@@ -74,6 +74,36 @@ async function read(page: Page, context: BrowserContext, info: TestInfo, lang: "
 test("ac_p5_t5_history_fr_e2e", ({ page, context }, info) => read(page, context, info, "fr"));
 test("ac_p5_t5_history_ar_e2e", ({ page, context }, info) => read(page, context, info, "ar"));
 
+// P5-T12c : du changement lu au bloc dessiné, puis « Avant » et « Après », ordinateur et téléphone.
+test("ac_p5_t12_compare_on_the_drawing_e2e", async ({ page, context }, info) => {
+  const problems: string[] = [];
+  page.on("console", (msg) => problems.push(`${msg.type()}: ${msg.text()}`));
+  page.on("pageerror", (error) => problems.push(String(error)));
+  for (const [lang, before, after, asked] of [["fr", "Avant", "Après", "Quel est votre besoin ?"], ["ar", "قبل", "بعد", "كيف نساعدكم؟"]] as const) {
+    await context.addCookies([{ name: "__Host-waqf-lang", value: lang, url: "https://localhost:8081", secure: true }]);
+    for (const [width, colorScheme] of [[1440, "light"], [1440, "dark"], [390, "light"], [320, "dark"]] as const) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.emulateMedia({ colorScheme });
+      await page.goto("/bot/history/42");
+      await page.locator('.ecarts a[href$="#ouvrir-2"]').click();
+      await expect(page.locator("#fiche-2")).toBeVisible();
+      await expect(page.locator("#fiche-2 ins", { hasText: "Quel est votre besoin ?" }).first()).toBeVisible();
+      // Rien ne se modifie ici.
+      await expect(page.locator("#fiche-2 :is(input, textarea, select)")).toHaveCount(0);
+      if (width < 960) await page.locator("#reglage-ferme").click();
+      await look(page, info, `apres-${lang}-${width}-${colorScheme}`);
+      await page.getByRole("link", { name: before, exact: true }).click();
+      await expect(page.getByRole("link", { name: after, exact: true })).toBeVisible();
+      const block = width < 960 ? '#plan [data-bloc="2"][data-montre]' : "#bloc-2";
+      await expect(page.locator(block)).toContainText("Quel souci ?");
+      await look(page, info, `avant-${lang}-${width}-${colorScheme}`);
+      await page.getByRole("link", { name: after, exact: true }).click();
+      await expect(page.locator(block)).toContainText(asked);
+    }
+  }
+  expect(problems).toEqual([]);
+});
+
 // Un administrateur invité crée sa clé, arrête deux fois et relance deux fois : la seconde fois, l'arrêt demande aussi la clé.
 test("ac_p5_t5_stop_and_resume_e2e", async ({ page, context }, info) => {
   const problems: string[] = [];
