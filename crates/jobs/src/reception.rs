@@ -313,6 +313,10 @@ where
             return exit;
         }
         tracing::info!("réglages des boîtes mail changés : relève reprise avec les nouveaux");
+        // Reprises espacées comme deux relèves : des réglages qui changent sans arrêt ne font pas tourner la reprise à vide.
+        if !pause.pause(limits::INGEST_MIN_POLL_INTERVAL).await {
+            return Exit::Stopped;
+        }
     }
 }
 
