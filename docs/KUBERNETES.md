@@ -3,7 +3,7 @@
 Pour une organisation qui a **déjà** un cluster et quelqu'un pour l'entretenir. Sinon, une simple machine ([`INSTALLER.md`](INSTALLER.md))
 est plus simple et tout aussi solide : l'outil tourne en un seul exemplaire, un cluster n'y ajoute aucune haute disponibilité.
 
-> Essayé dans un cluster k3s 1.34 d'un seul nœud : installation, mise à jour, version cassée, retour arrière, restauration. **Pas encore essayé** sur
+> Essayé dans un cluster k3s 1.34 d'un seul nœud : installation, mise à jour, version cassée, retour arrière, restauration, copie hors du cluster (vers un serveur S3 de test). **Pas encore essayé** sur
 > AWS (EKS), Azure (AKS) ou Google (GKE), ni avec une vraie boîte mail, ni derrière une vraie entrée HTTPS.
 
 ## Ce que le chart installe
@@ -175,9 +175,55 @@ kubectl -n support exec waqf-0 -c backup -- bash /etc/waqf/backup.sh check && ec
 kubectl -n support exec waqf-0 -c backup -- bash /etc/waqf/backup.sh now     # une tout de suite
 ```
 
-**Ce n'est pas suffisant seul** : ces sauvegardes sont dans le même cluster, et les fichiers des emails n'y sont pas. Programmez des
-instantanés réguliers des trois disques (`VolumeSnapshot`, ou l'outil de votre hébergeur), et gardez les secrets ailleurs. Il n'y a pas
-encore ici de copie chiffrée vers un stockage S3, qui existe sur une machine.
+**Ce n'est pas suffisant seul** : ces sauvegardes sont dans le même cluster, et les fichiers des emails n'y sont pas. Réglez la copie
+ci-dessous, gardez les secrets ailleurs, et programmez si possible des instantanés des trois disques (`VolumeSnapshot`, ou l'outil de
+votre hébergeur) : c'est le retour le plus rapide.
+
+### Copie chiffrée hors du cluster
+
+Chaque nuit, la dernière sauvegarde et les fichiers des emails partent, chiffrés, vers un stockage S3 qui interdit de les effacer pendant
+30 jours. Mêmes protections, mêmes limites et même coût que sur une machine : [`OPERATIONS.md`](OPERATIONS.md) §3, « Copie hors du serveur ».
+
+1. **Sur votre ordinateur**, suivre les étapes 1 à 3 de cette page : la clé de chiffrement, l'espace verrouillé
+   (`deploy/offsite-bucket.sh`), et une clé d'accès qui sait **seulement déposer**. Le rôle AWS sans clé n'est pas encore pris en charge ici.
+2. **Enregistrer la clé d'accès** dans le cluster ; rien ne s'affiche :
+
+   ```sh
+   bash deploy/helm/create-secrets.sh support --offsite
+   ```
+
+3. **Ajouter à `mes-reglages.yaml`**, puis relancer la commande `helm upgrade` de l'installation :
+
+   ```yaml
+   offsite:
+     url: https://s3.eu-west-3.amazonaws.com/mon-espace
+     region: eu-west-3
+     recipient: age1… # la clé PUBLIQUE ; la clé privée reste chez vous
+   ```
+
+4. **Lancer la première copie** sans attendre la nuit, et lire ce qu'elle dit. Elle commence par vérifier que la clé ne sait ni lire ni effacer :
+
+   ```sh
+   kubectl -n support exec waqf-0 -c backup -- bash /etc/waqf/backup.sh now
+   kubectl -n support create job --from=cronjob/waqf-offsite premiere-copie
+   kubectl -n support logs -f job/premiere-copie
+   ```
+
+5. **La relire une fois** sur votre ordinateur (« Relire la copie », même page) : une copie jamais relue ne compte pas. Y vérifier aussi le verrou, et
+   ajouter le fournisseur à la page de confidentialité.
+
+Un essai raté se refait seul deux fois, puis la nuit suivante. La commande `backup.sh check` ci-dessus échoue aussi quand la dernière copie
+réussie a plus de 36 h : branchez-la sur votre surveillance. Pour arrêter la copie, vider `offsite.url`.
+
+**Ce que cela change dans le cluster.** La copie tourne dans un pod à part, le seul qui sort vers le Web (port 443, et celui du stockage) ;
+la règle du pod de l'application ne bouge pas. Il lit les sauvegardes et les fichiers des emails sans pouvoir les modifier, et ne joint ni la base
+ni ses mots de passe. La règle réseau peut prendre quelques secondes à s'appliquer à un pod qui démarre. Il tourne sur la même machine
+que l'application, dont il partage les disques (`ReadWriteOnce` ; `ReadWriteOncePod` ne marche pas) : si celle-ci doit changer de machine pendant une
+copie, elle attend sa fin, 6 heures au plus ; supprimer le job la libère. L'outil de chiffrement (`age`) est téléchargé une fois
+chez GitHub et comparé à son empreinte avant chaque usage ; sans accès à GitHub, donner votre adresse dans `offsite.ageUrl`.
+
+**Restaurer depuis cette copie** : `offsite-open.sh` la rouvre sur votre ordinateur, et `waqf restore --from` la remet en service sur une
+**machine** ([`INSTALLER.md`](INSTALLER.md)). La remettre dans un cluster neuf en une commande n'existe pas encore.
 
 ### Restaurer
 

@@ -7,8 +7,10 @@
 #   backup.sh before-restore   avant qu'une restauration remplace la base (restore.sh)
 #   backup.sh watch            une par jour, après $WAQF_BACKUP_HOUR (UTC) ; un échec se réessaie, sans jamais arrêter le pod. Une fois
 #                              par semaine, l'exercice de restauration (restore.sh check) ; en échec, réessayé chaque jour
-#   backup.sh check            échoue si la dernière a plus de 36 h
+#   backup.sh check            échoue si la dernière a plus de 36 h ; copie hors du cluster réglée : elle aussi
 # Attention : ces fichiers sont dans le même cluster, et les pièces jointes n'y sont pas (docs/KUBERNETES.md).
+# Copie hors du cluster (WAQF_OFFSITE=true, P2-T53b2) : le pod qui l'envoie ne joint pas la base. `watch` lui ouvre en lecture la dernière
+# sauvegarde de nuit et lui écrit la liste des fichiers que la base garde (`kept.list`), chaque fois qu'il touche `offsite/ask`.
 set -euo pipefail
 
 readonly KEEP=14
@@ -20,6 +22,16 @@ readonly BACKUP_DAYS_MAX=3650 # domain::limits::BACKUP_DAYS_MAX
 readonly BACKUP_DAYS_FLOOR=15
 readonly WATCH_SECONDS=${WAQF_WATCH_SECONDS:-600}
 readonly DIR=${WAQF_BACKUPS:-/backups/waqf}
+readonly ANSWER_SECONDS=5 # délai de réponse à la copie hors du cluster
+readonly OFFSITE=$DIR/offsite
+# Fichiers encore gardés : même règle que deploy/stack/offsite.sh (comparés par un test).
+readonly KEPT="SELECT blob_sha256 FROM public.attachments WHERE purged_at IS NULL
+	UNION SELECT rendered_sha256 FROM public.attachments WHERE purged_at IS NULL AND rendered_sha256 IS NOT NULL
+	UNION SELECT blob_sha256 FROM public.reply_files WHERE purged_at IS NULL
+	UNION SELECT raw_sha256 FROM public.inbound_emails i WHERE raw_sha256 IS NOT NULL
+		AND NOT EXISTS (SELECT 1 FROM public.inbound_purges p WHERE p.inbound_id = i.id)
+		AND (NOT EXISTS (SELECT 1 FROM public.erased_raws e WHERE e.raw_sha256 = i.raw_sha256)
+			OR EXISTS (SELECT 1 FROM public.messages m WHERE m.raw_blob_sha256 = i.raw_sha256 AND NOT public.message_of_erased(m.id)))"
 readonly SECRET=${WAQF_SUPERUSER_SECRET:-/run/secrets/superuser_password}
 export PGHOST=/run/waqf-pg PGUSER=postgres
 
@@ -91,6 +103,18 @@ due() {
 # L'application écoute : ses migrations sont finies, une sauvegarde ne les gêne pas (ce conteneur démarre avant elles).
 app_up() { (exec 3<>"/dev/tcp/127.0.0.1/${WAQF_APP_PORT:-8080}") 2>/dev/null; }
 
+# answer : ce que la copie hors du cluster demande. Rien n'est écrit dans `offsite/`, le seul dossier où l'autre pod peut écrire.
+answer() {
+	local latest
+	[[ ${WAQF_OFFSITE:-} == true && $OFFSITE/ask -nt $DIR/kept.list ]] || return 0
+	latest=$(written waqf | tail -n 1)
+	[[ -z $latest ]] || chmod 640 "$DIR/$latest" "$DIR/${latest%.dump}.roles.sql" || return 1
+	psql -d waqf -v ON_ERROR_STOP=1 -tAX >"$DIR/.part.list" <<<"SELECT 'days ' || org_backup_days FROM public.service_settings WHERE org_backup_days IS NOT NULL;
+SELECT 'file ' || encode(blob_sha256, 'hex') FROM ($KEPT) k;
+SELECT 'fin';" || return 1
+	chmod 640 "$DIR/.part.list" && mv "$DIR/.part.list" "$DIR/kept.list"
+}
+
 drill_due() {
 	local days=$DRILL_DAYS
 	[[ -n $(written waqf) ]] || return 1
@@ -100,9 +124,16 @@ drill_due() {
 
 umask 077
 mkdir -p "$DIR"
+if [[ ${WAQF_OFFSITE:-} == true ]]; then
+	# Le groupe est celui des seuls conteneurs de l'application et de la copie. Chaque sauvegarde reste en 0600 jusqu'à ce qu'elle parte.
+	mkdir -p "$OFFSITE"
+	chmod 750 "$DIR" && chmod 770 "$OFFSITE" || die "dossier de la copie hors du cluster impossible à ouvrir"
+fi
 case ${1:-} in
 check)
 	[[ -n $(find "$DIR" -maxdepth 1 -name 'waqf-*.dump' -mmin "-$MAX_AGE_MINUTES" -print -quit) ]] || die "aucune sauvegarde de moins de 36 h"
+	[[ ${WAQF_OFFSITE:-} != true || -n $(find "$OFFSITE" -maxdepth 1 -name last-ok -mmin "-$MAX_AGE_MINUTES") ]] ||
+		die "aucune copie hors du cluster réussie depuis 36 h"
 	exit 0
 	;;
 now | before-change | before-restore | watch) ;;
@@ -141,7 +172,8 @@ before-change)
 	;;
 watch)
 	# L'arrêt du pod n'attend pas la fin d'un export.
-	child=
+	child= pause=$WATCH_SECONDS
+	[[ ${WAQF_OFFSITE:-} != true ]] || pause=$ANSWER_SECONDS
 	trap '[[ -z $child ]] || kill "$child" 2>/dev/null || true; exit 0' TERM INT
 	while true; do
 		# Processus à part : son échec se dit et se réessaie.
@@ -155,9 +187,18 @@ watch)
 			child=$!
 			wait "$child" || echo "backup.sh : ECHEC de l'exercice de restauration, nouvel essai demain" >&2
 		fi
-		sleep "$WATCH_SECONDS" &
-		child=$!
-		wait "$child"
+		# Entre deux contrôles, répondre à la copie hors du cluster. Une panne se dit une fois par contrôle.
+		left=$WATCH_SECONDS said=
+		while ((left > 0)); do
+			if ! answer && [[ -z $said ]]; then
+				echo "backup.sh : ECHEC de la liste des fichiers pour la copie hors du cluster, nouvel essai" >&2
+				said=1
+			fi
+			sleep "$pause" &
+			child=$!
+			wait "$child"
+			left=$((left - pause))
+		done
 	done
 	;;
 esac

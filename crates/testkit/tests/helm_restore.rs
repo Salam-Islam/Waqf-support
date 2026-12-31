@@ -295,9 +295,12 @@ async fn ac_p2_t53_restore_failure_keeps_the_service() -> TestResult {
     db.ok(&["rmdir", "/backups/waqf/.part.dump"])?;
     let left = db.sql("waqf_restauration", "SELECT count(*) FROM contacts WHERE display_name = 'entre-temps'")?;
     assert_eq!((left.as_str(), db.contacts()?.as_str()), ("1", "avant depuis"));
-    for step in [&["load", night.as_str()][..], &["want", &night], &["apply"], &["undo", &night], &["apply"]] {
+    for step in [&["load", night.as_str()][..], &["want", &night], &["apply"], &["undo", &night]] {
         db.restore(step)?;
     }
+    // Le nom d'une sauvegarde porte la seconde : deux dans la même n'en feraient qu'une.
+    db.ok(&["sleep", "1.1"])?;
+    db.restore(&["apply"])?;
     let copies = db.restore(&["list"])?.matches("avant-restauration-").count();
     assert_eq!(copies, 3, "une avant chaque échange, une avant la remise");
     service("annulée")?;
@@ -356,6 +359,18 @@ async fn ac_p2_t53_restore_drill_sees_every_loss() -> TestResult {
     db.sql("waqf", "ALTER TABLE audit.audit_log DISABLE TRIGGER ALL; DELETE FROM audit.audit_log")?;
     db.refused(&["check"], "n'existent plus à l'identique")?;
     assert!(last()?.starts_with("ECHEC ") && db.bases()? == "waqf");
+    Ok(())
+}
+
+/// Copie hors du cluster (P2-T53b2) : la liste des fichiers gardés, demandée à la vraie base.
+#[tokio::test]
+async fn ac_p2_t53_offsite_list_comes_from_the_real_database() -> TestResult {
+    let database = Database::start("liste")?;
+    database.migrate().await?;
+    database.sql("waqf", "UPDATE service_settings SET (org_name, org_address, org_contact, org_host, org_mail_host, org_backup_days, org_outside_eu, privacy_updated_at) = ('Asso', 'Adresse', 'a@example.org', 'H', 'M', 90, false, now())")?;
+    let script = "mkdir -p /backups/waqf/offsite && touch /backups/waqf/offsite/ask && \
+                  WAQF_OFFSITE=true WAQF_APP_PORT=1 WAQF_BACKUP_HOUR=24 timeout 3 bash /etc/waqf/backup.sh watch; cat /backups/waqf/kept.list";
+    assert_eq!(database.ok(&["bash", "-c", script])?, "days 90\nfin");
     Ok(())
 }
 
