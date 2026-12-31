@@ -870,6 +870,15 @@ pub const RESPONSE_ALLOWED_LINKS_MAX: usize = 50;
 pub const LINKS_FORM_MAX_BYTES: usize = 64 * KIB;
 /// Champs lus dans le formulaire d'une boîte mail (P2-T38c) : il en a quinze.
 pub const MAILBOX_FORM_FIELDS_MAX: usize = 20;
+/// Essai d'une boîte (P2-T38b) : réception et envoi ensemble, connexions et mots de passe compris.
+pub const MAILBOX_TEST_TIMEOUT: Duration = Duration::from_secs(45);
+/// Essais de boîtes en même temps ; au-delà, la page demande de recommencer.
+pub const MAILBOX_TESTS_MAX: usize = 1;
+/// Essais d'une même boîte par `MAILBOX_TEST_WINDOW` : un hébergeur bloque un compte après trop de mots de passe refusés.
+pub const MAILBOX_TESTS_PER_WINDOW: u32 = 5;
+pub const MAILBOX_TEST_WINDOW: Duration = Duration::from_mins(15);
+/// Dossiers d'une boîte montrés après un essai.
+pub const MAILBOX_FOLDERS_MAX: usize = 100;
 /// Taille de ce formulaire : ses champs font au plus 255 caractères.
 pub const MAILBOX_FORM_MAX_BYTES: usize = 8 * KIB;
 /// Longueur d'une valeur insérée dans une réponse (prénom, numéro de demande), en caractères, après nettoyage.

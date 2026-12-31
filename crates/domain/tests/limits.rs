@@ -626,6 +626,7 @@ fn ac_p1_t7_pdf_page_time_limit() {
 fn ac_p2_t38_mailbox_setup_limits() {
     assert_eq!((limits::MAX_MAILBOXES, limits::MAILBOX_LIST_MAX), (50, 200));
     assert_eq!(limits::MAILBOX_RELOAD_INTERVAL.as_secs(), 30);
+    assert_eq!((limits::MAILBOX_TESTS_PER_WINDOW, limits::MAILBOX_TEST_WINDOW.as_secs()), (5, 900));
     assert_eq!((limits::MAILBOX_FORM_FIELDS_MAX, limits::MAILBOX_FORM_MAX_BYTES), (20, 8_192));
 }
 

@@ -3,7 +3,7 @@
 {% macro marks(name) %} aria-describedby="aide-{{ name }}{% if self.wrong(name) %} reglage-erreur{% endif %}"{% if self.wrong(name) %} aria-invalid="true"{% endif %}{% endmacro %}
 {% macro texte(name, value, needed) %}
 <label>{{ tr.msg(&format!("mailbox-f-{}", name)) }}
-<input name="{{ name }}" value="{{ value }}" maxlength="255" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false"{% if name == "secret" || name == "send_secret" %} pattern="mailbox-[a-z0-9_\-][a-z0-9_.\-]*"{% endif %}{% if needed %} required{% endif %}{% call marks(name) %}{% endcall %}></label>
+<input name="{{ name }}" value="{{ value }}" maxlength="255" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false"{% if name == "secret" || name == "send_secret" %} pattern="mailbox-[a-z0-9_\-][a-z0-9_.\-]*"{% endif %}{% if name == "junk_folder" || name == "sent_folder" %} list="dossiers"{% endif %}{% if needed %} required{% endif %}{% call marks(name) %}{% endcall %}></label>
 <p class="hint" id="aide-{{ name }}">{{ tr.msg(&format!("mailbox-h-{}", name)) }}</p>
 {% endmacro %}
 {% macro coche(name, on) %}
@@ -26,7 +26,7 @@
 {%- endmatch %}</p>
 {%- endif %}
 <form class="reglages-form" action="/admin/mailboxes/confirm" method="get">
-<input type="hidden" name="id" value="{{ id }}">
+<input type="hidden" name="box" value="{{ id }}">
 <input type="hidden" name="version" value="{{ version }}">
 {%- if id.is_empty() %}
 {% call texte("address", address, true) %}{% endcall %}
@@ -45,6 +45,11 @@
 <summary>{{ tr.msg("mailbox-more") }}</summary>
 {% call texte("send_user", typed.send_user, false) %}{% endcall %}
 {% call texte("send_secret", typed.send_secret, false) %}{% endcall %}
+{%- if !id.is_empty() %}
+<p><button type="button" class="btn-2" hx-post="/admin/mailboxes/test" hx-sync="this:drop" hx-vals='{"box":"{{ id }}","folders":"1"}' hx-target="#dossiers-lus" hx-swap="innerHTML" aria-describedby="aide-dossiers">{{ tr.msg("mailbox-read-folders") }}</button></p>
+<p class="hint" id="aide-dossiers">{{ tr.msg("mailbox-read-folders-how") }}</p>
+<div id="dossiers-lus" role="status"></div>
+{%- endif %}
 {% call texte("junk_folder", typed.junk_folder, false) %}{% endcall %}
 {% call texte("sent_folder", typed.sent_folder, false) %}{% endcall %}
 {% call coche("server_copies", typed.server_copies) %}{% endcall %}

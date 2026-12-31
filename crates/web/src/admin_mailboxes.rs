@@ -22,6 +22,7 @@ use store::mailbox_setup::{self, Mailbox, SetupError};
 use store::service_settings::SettingsReauth;
 use store::sessions::ReauthPurpose;
 
+use crate::admin_bot_rules::{Moment, moment};
 use crate::admin_settings::internal;
 use crate::bot_switch::{Lock, lock};
 use crate::inbox::Nav;
@@ -33,7 +34,7 @@ use crate::{AppState, assets, i18n, no_store, render, with_nav};
 pub(crate) const PATH: &str = "/admin/mailboxes";
 
 /// Une saisie, celle de l'adresse ou celle du script : au plus un champ de chaque nom.
-type Form = HashMap<String, String>;
+pub(crate) type Form = HashMap<String, String>;
 
 /// Les champs dans l'ordre de l'écran.
 fn fields(typed: &Typed) -> [(&'static str, &str); 9] {
@@ -114,6 +115,8 @@ struct Line {
     settings: Typed,
     held: bool,
     secrets: Vec<Secret>,
+    received: Option<Moment>,
+    sent: Option<Moment>,
 }
 
 #[derive(Template)]
@@ -204,7 +207,14 @@ pub(crate) async fn page(
         Ok(boxes) => boxes,
         Err(error) => return internal(&error),
     };
+    let activity = match mailbox_setup::activity(&state.pool).await {
+        Ok(activity) => activity,
+        Err(error) => return internal(&error),
+    };
+    let of = |id: MailboxId| activity.iter().find(|(other, _)| *other == id).map(|(_, activity)| *activity);
     let line = |found: Mailbox| Line {
+        received: of(found.id).and_then(|a| a.received).map(moment),
+        sent: of(found.id).and_then(|a| a.sent).map(moment),
         id: found.id.to_string(),
         address: neutralize_bidi(&found.address),
         held: found.held,
@@ -220,15 +230,15 @@ pub(crate) async fn page(
     .await
 }
 
-/// La boîte que nomme la saisie : `None`, une boîte neuve ; `Err`, un numéro inconnu ou une base muette.
-async fn named(state: &AppState, form: &Form) -> Result<Option<Mailbox>, StatusCode> {
-    let Some(id) = form.get("id").filter(|id| !id.is_empty()) else { return Ok(None) };
+/// La boîte que nomme la saisie (`box` : un champ nommé `id` cacherait l'identifiant du formulaire à htmx) : `None`, une boîte neuve ; `Err`, un numéro inconnu ou une base muette.
+pub(crate) async fn named(state: &AppState, form: &Form) -> Result<Option<Mailbox>, StatusCode> {
+    let Some(id) = form.get("box").filter(|id| !id.is_empty()) else { return Ok(None) };
     let id = MailboxId::parse(id).map_err(|_| StatusCode::NOT_FOUND)?;
     let found = mailbox_setup::list(&state.pool, Some(id)).await.map_err(|error| internal(&error).status())?.pop();
     found.map(Some).ok_or(StatusCode::NOT_FOUND)
 }
 
-fn read(query: Option<String>) -> Form {
+pub(crate) fn read(query: Option<String>) -> Form {
     let query = query.unwrap_or_default();
     url::form_urlencoded::parse(query.as_bytes()).into_owned().take(limits::MAILBOX_FORM_FIELDS_MAX).collect()
 }
@@ -372,7 +382,7 @@ pub(crate) async fn confirm(
     let starts = new.enabled && !known.as_ref().is_some_and(|found| found.settings.enabled);
     let id = known.as_ref().map(|found| found.id.to_string()).unwrap_or_default();
     let version = known.as_ref().map_or(0, |found| found.version).to_string();
-    let head = [("id", id), ("version", version), ("address", address.as_str().to_owned())];
+    let head = [("box", id), ("version", version), ("address", address.as_str().to_owned())];
     let texts = fields(&typed).map(|(name, value)| (name, value.to_owned()));
     let ticks = switches(&typed).map(|(name, on)| (name, if on { "1" } else { "" }.to_owned()));
     let hidden: Vec<_> = head.into_iter().chain(texts).chain(ticks).collect();
