@@ -229,7 +229,7 @@ async fn ac_p2_t36_state_read_without_opening() -> R {
         ("/admin/emails", "Aucun"),
         ("#formulaire", "Éteint"),
         ("#centre-aide", "Éteint"),
-        (">Bot<", "Éteint (se règle sur le serveur)"),
+        ("/admin/public#bot", "Éteint"),
         ("Délai de sécurité du bot", "aucun délai"),
         ("Accord d’une deuxième personne", "Pour les changements à risque"),
     ] {
@@ -284,10 +284,17 @@ async fn ac_p2_t36_state_read_without_opening() -> R {
         (None, BotSource::Example, "Éteint"),
         (None, BotSource::Live, "Éteint"),
         (Some(form()?), BotSource::Live, "Arrêté ou indisponible"),
+        (Some(form()?), BotSource::Off, "Éteint"),
     ] {
         let app = web::router_with_bot(settings()?, pool.clone(), clock()?, form, (source, Some(pool.clone())))?;
-        let line = line(&get(&app, HOME, &owner, "fr").await?.1, ">Bot<")?;
-        assert_eq!(line, format!("Bot {state} (se règle sur le serveur)"));
+        let html = get(&app, HOME, &owner, "fr").await?.1;
+        // La version en ligne se règle à l'écran ; éteint ou d'exemple par le serveur, l'écran n'y peut rien (P2-T37d).
+        if source == BotSource::Live {
+            assert_eq!(line(&html, "/admin/public#bot")?, format!("Bot {state}"));
+        } else {
+            assert_eq!(line(&html, ">Bot<")?, format!("Bot {state} (se règle sur le serveur)"));
+            assert!(!html.contains("/admin/public#bot"));
+        }
     }
     // Zéro n'est pas « jamais » : la réponse part tout de suite.
     sqlx::query(

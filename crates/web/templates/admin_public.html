@@ -35,6 +35,31 @@
 <p><button class="button-neutral">{{ tr.msg("public-help-save") }}</button></p>
 </form>
 </section>
+<section id="bot">
+<h2>{{ tr.msg("rail-bot") }}</h2>
+{% call said(self.said(Part::Bot), "erreur-bot") %}{% endcall %}
+{%- if let Some(bot) = bot %}
+<form class="reglages-form" hx-post="/admin/public/bot" hx-sync="this:drop" hx-target="#bot" hx-select="#bot" hx-swap="outerHTML">
+<input type="hidden" name="bot_version" value="{{ bot_version }}">
+<fieldset aria-describedby="aide-bot">
+<legend class="visually-hidden">{{ tr.msg("rail-bot") }}</legend>
+{%- for mode in PublicBot::ALL %}
+<label><input type="radio" name="bot" value="{{ mode.as_str() }}"{% if mode == *bot %} checked{% endif %}{% if mode == PublicBot::Live && mode != *bot && (!owner || !reader) %} disabled{% endif %}> {{ tr.msg(&format!("public-bot-{}", mode.as_str())) }}</label>
+{%- endfor %}
+</fieldset>
+<p class="hint" id="aide-bot">{{ tr.msg("public-bot-hint") }}{% if !owner %} {{ tr.msg("public-owner") }}{% endif %}</p>
+{%- if !reader %}
+<p>{{ tr.msg("public-bot-reader") }}</p>
+{%- else if !open %}
+<p>{{ tr.msg("public-bot-form") }}</p>
+{%- endif %}
+<p><a href="/bot">{{ tr.msg("public-bot-see") }}</a></p>
+<p><button class="button-neutral">{{ tr.msg("public-bot-save") }}</button></p>
+</form>
+{%- else %}
+<p>{% if example %}{{ tr.msg("public-bot-example") }}{% else %}{{ tr.msg("public-bot-server") }}{% endif %}</p>
+{%- endif %}
+</section>
 <section id="formulaire">
 <h2>{{ tr.msg("hub-form") }}</h2>
 {% call said(self.said(Part::Form), "erreur-formulaire") %}{% endcall %}

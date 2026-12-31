@@ -120,7 +120,7 @@ struct Demo<'a> {
 
 /// `GET /demo` (P5-T4d) : 404 sans le formulaire et le bot d'exemple.
 pub(crate) async fn demo(State(state): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
-    if state.desk().is_none() || !matches!(state.bot, Some(Source::Example(_))) {
+    if state.desk().is_none() || !matches!(state.bot(), Some(Source::Example(_))) {
         return StatusCode::NOT_FOUND.into_response();
     }
     let tr = asked_language(&state, &uri, &headers);
@@ -235,7 +235,7 @@ async fn home_entries(state: &AppState, lang: &str) -> Result<Arc<HomeEntries>, 
         return Ok(entries);
     }
     let bot = async {
-        match &state.bot {
+        match state.bot() {
             Some(source) => {
                 matches!(tokio::time::timeout(limits::WIDGET_HOME_BOT_WAIT, source.bot(state)).await, Ok(Some(_)))
             }
@@ -300,7 +300,7 @@ pub(crate) async fn button(State(state): State<AppState>) -> Response {
     }
     let headers = [(CONTENT_TYPE, "text/javascript; charset=utf-8"), (CACHE_CONTROL, "public, max-age=300")];
     let mut response =
-        (headers, button_script(state.bot.is_some(), &state.service.languages(), state.service.accent()))
+        (headers, button_script(state.bot().is_some(), &state.service.languages(), state.service.accent()))
             .into_response();
     response.extensions_mut().insert(ForOtherSites);
     response

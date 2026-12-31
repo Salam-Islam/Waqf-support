@@ -12,7 +12,7 @@ use domain::notice::Notice;
 use domain::organisation::{Organisation, Typed};
 use domain::outgoing::{Chosen, Ground, Outgoing, Sending};
 use domain::pause::Pauses;
-use domain::public_site::{FormSettings, FormState, HelpCenter};
+use domain::public_site::{FormSettings, FormState, HelpCenter, PublicBot};
 use domain::routing::{FollowUps, Routing};
 use domain::service_settings::{
     AI_DRAFTS, AiDrafts, BOT_REVIEW, Everyday, Field, Lasting, Reminders, ServiceSettings, SessionRule,
@@ -99,6 +99,8 @@ pub struct Loaded {
 pub struct PublicSite {
     pub help: Option<HelpCenter>,
     pub help_version: i64,
+    pub bot: Option<PublicBot>,
+    pub bot_version: i64,
     /// Partagé : sa liste de domaines peut être longue.
     pub form: Option<Arc<FormSettings>>,
     pub form_version: i64,
@@ -303,6 +305,9 @@ impl Live {
         current.unread = false;
         if new.help_version >= current.help_version {
             (current.help, current.help_version) = (new.help, new.help_version);
+        }
+        if new.bot_version >= current.bot_version {
+            (current.bot, current.bot_version) = (new.bot, new.bot_version);
         }
         if new.form_version >= current.form_version {
             (current.form, current.form_version) = (new.form, new.form_version);
@@ -899,6 +904,8 @@ async fn write_time_zone(tx: &mut Transaction<'_, Postgres>, agent: AgentId, new
 struct SiteRow {
     help_center: Option<String>,
     help_version: i64,
+    public_bot: Option<String>,
+    public_bot_version: i64,
     form_version: i64,
     form_on: bool,
     form_sites: Vec<String>,
@@ -908,13 +915,14 @@ struct SiteRow {
 
 pub async fn public_site(conn: &mut PgConnection) -> Result<PublicSite, RepoError> {
     let row: SiteRow = sqlx::query_as(
-        "SELECT s.help_center, s.help_version, s.form_version, s.form_on, s.form_sites, s.form_disposable,
-                b.address::text AS mailbox
+        "SELECT s.help_center, s.help_version, s.public_bot, s.public_bot_version, s.form_version, s.form_on, s.form_sites,
+                s.form_disposable, b.address::text AS mailbox
          FROM service_settings s LEFT JOIN mailboxes b ON b.id = s.form_mailbox",
     )
     .fetch_one(conn)
     .await?;
     let help = row.help_center.map(|mode| HelpCenter::parse(&mode).ok_or(RepoError::Corrupt)).transpose()?;
+    let bot = row.public_bot.map(|mode| PublicBot::parse(&mode).ok_or(RepoError::Corrupt)).transpose()?;
     let mailbox = row.mailbox.map(|address| EmailAddress::parse(&address)).transpose();
     let state = match (row.form_on, mailbox.map_err(|_| RepoError::Corrupt)?) {
         (true, mailbox) => FormState::Open(mailbox.ok_or(RepoError::Corrupt)?),
@@ -924,6 +932,8 @@ pub async fn public_site(conn: &mut PgConnection) -> Result<PublicSite, RepoErro
     Ok(PublicSite {
         help,
         help_version: row.help_version,
+        bot,
+        bot_version: row.public_bot_version,
         form: (row.form_version > 0).then(|| Arc::new(form)),
         form_version: row.form_version,
         unread: false,
@@ -957,6 +967,37 @@ pub async fn save_help_center(
     site.help_version = sqlx::query_scalar(update).bind(to.as_str()).fetch_one(&mut *tx).await?;
     site.help = Some(to);
     append_switch(&mut tx, cap.agent(), "help_center", [old.as_str(), to.as_str()], &[]).await?;
+    tx.commit().await?;
+    live.publish_site(site);
+    Ok(Saved::Changed)
+}
+
+/// De même, pour le bot montré au public (P2-T37d).
+pub async fn save_public_bot(
+    conn: &mut PgConnection,
+    (cap, owner): (&CanChangeSettings, Option<&CanChangeSensitiveSettings>),
+    live: &Live,
+    (server, to): (PublicBot, PublicBot),
+    seen: i64,
+) -> Result<Saved, SaveError> {
+    let mut tx = conn.begin().await?;
+    sqlx::query("SELECT 1 FROM service_settings FOR UPDATE").execute(&mut *tx).await?;
+    let mut site = public_site(&mut tx).await?;
+    if site.bot_version != seen {
+        return Err(SaveError::Stale);
+    }
+    let old = site.bot.unwrap_or(server);
+    if old == to && seen > 0 {
+        return Ok(Saved::Unchanged);
+    }
+    if to == PublicBot::Live && old != to && owner.is_none() {
+        return Err(SaveError::OwnerOnly);
+    }
+    let update = "UPDATE service_settings SET public_bot_version = public_bot_version + 1, public_bot = $1
+                  RETURNING public_bot_version";
+    site.bot_version = sqlx::query_scalar(update).bind(to.as_str()).fetch_one(&mut *tx).await?;
+    site.bot = Some(to);
+    append_switch(&mut tx, cap.agent(), "public_bot", [old.as_str(), to.as_str()], &[]).await?;
     tx.commit().await?;
     live.publish_site(site);
     Ok(Saved::Changed)

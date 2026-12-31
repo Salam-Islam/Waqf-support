@@ -1,4 +1,4 @@
-//! P2-T37a : page `/admin/public`, le centre d'aide et le formulaire de contact réglés à l'écran. Données inventées, domaines
+//! P2-T37a et P2-T37d : page `/admin/public`, le centre d'aide, le bot et le formulaire de contact réglés à l'écran. Données inventées, domaines
 //! example.*.
 
 use std::error::Error;
@@ -15,7 +15,7 @@ use sqlx::PgPool;
 use testkit::FakeClock;
 use tower::ServiceExt;
 use web::client_ip::ClientIpSource;
-use web::{ContactForm, CsrfKey, FormGround, HelpCenter, IpHashKey, Options, PublicOrigin, Settings};
+use web::{BotSource, ContactForm, CsrfKey, FormGround, HelpCenter, IpHashKey, Options, PublicOrigin, Settings};
 
 type R<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -24,6 +24,7 @@ const ORIGIN: &str = "https://support.example.org";
 const NOW: i64 = 1_796_128_000_000_000;
 const PAGE: &str = "/admin/public";
 const HELP: &str = "/admin/public/help";
+const BOT: &str = "/admin/public/bot";
 const FORM: &str = "/admin/public/form";
 const MAILBOX: &str = "aide@example.org";
 
@@ -62,6 +63,7 @@ fn app(pool: &PgPool, file: bool) -> R<Router> {
         help: if file { HelpCenter::Preview } else { HelpCenter::Off },
         contact_form: file.then(form).transpose()?,
         form_ground: Some(FormGround { difficulty: Difficulty::default(), privacy: None }),
+        reports: Some(pool.clone()),
         ..Options::default()
     };
     Ok(web::router_with_options(settings()?, pool.clone(), clock()?, options)?)
@@ -372,7 +374,8 @@ async fn ac_p2_t37_only_the_owner_opens_to_the_public() -> R {
     assert_eq!(post_form(&app, HELP, &owner, &help("1", "public")).await?.0, StatusCode::OK);
     assert_eq!(post_form(&app, FORM, &owner, &OPEN).await?.0, StatusCode::OK);
     let html = get(&app, PAGE, &admin).await?.2;
-    assert!(!html.contains(" disabled"), "déjà ouverts : un administrateur peut les refermer : {html}");
+    // Le bot, encore éteint, reste au propriétaire.
+    assert_eq!(html.matches(" disabled").count(), 1, "déjà ouverts : un administrateur peut les refermer : {html}");
     let changed = reopened();
     assert_eq!(post_form(&app, FORM, &admin, &changed).await?.0, StatusCode::OK);
     assert_eq!(post_form(&app, HELP, &admin, &help("2", "off")).await?.0, StatusCode::OK);
@@ -443,5 +446,78 @@ async fn ac_p2_t37_refusals_name_what_is_missing() -> R {
     let again = reopened();
     let (status, html) = post_form(&mute, FORM, &owner, &again).await?;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    Ok(())
+}
+
+/// Le bouton du bot : ce que le serveur impose, ce qu'il faut pour l'allumer, et qui le peut (P2-T37d).
+#[tokio::test]
+async fn ac_p2_t37_public_bot_shown_by_an_owner_only() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let serve = |bot: Option<BotSource>, reader: bool| -> R<Router> {
+        let options = Options { bot, reports: reader.then(|| pool.clone()), ..Options::default() };
+        Ok(web::router_with_options(settings()?, pool.clone(), clock()?, options)?)
+    };
+    let owner = account(&pool, "owner", 1).await?;
+    let admin = account(&pool, "admin", 2).await?;
+    let agent = account(&pool, "agent", 3).await?;
+    let box_of = |html: &str, value: &str| -> R<String> {
+        let after = html.split(&format!(r#"name="bot" value="{value}""#)).nth(1).ok_or("choix absent")?;
+        Ok(after.split('>').next().ok_or("balise")?.trim().to_owned())
+    };
+
+    // Décidé par le serveur : ni choix à l'écran, ni enregistrement, même par un propriétaire.
+    for (file, said) in [(BotSource::Off, "garde le bot éteint"), (BotSource::Example, "montre le bot d&#39;exemple")]
+    {
+        let app = serve(Some(file), true)?;
+        let html = get(&app, PAGE, &owner).await?.2;
+        assert!(html.contains(said) && !html.contains(r#"name="bot""#), "{html}");
+        for to in ["live", "off", "autre"] {
+            let (status, html) = post_form(&app, BOT, &owner, &[("bot_version", "0"), ("bot", to)]).await?;
+            assert!(
+                status == StatusCode::UNPROCESSABLE_ENTITY && html.contains("La configuration du serveur"),
+                "{html}"
+            );
+        }
+    }
+    // Sans le rôle qui contrôle les versions, personne ne l'allume ; l'éteindre reste possible.
+    let blind = serve(None, false)?;
+    let html = get(&blind, PAGE, &owner).await?.2;
+    assert_eq!((box_of(&html, "off")?.as_str(), box_of(&html, "live")?.as_str()), ("checked", "disabled"));
+    assert!(html.contains("db_ro_password"), "{html}");
+    let (status, html) = post_form(&blind, BOT, &owner, &[("bot_version", "0"), ("bot", "live")]).await?;
+    assert!(status == StatusCode::UNPROCESSABLE_ENTITY && html.contains("db_ro_password"), "{html}");
+    let saved: i64 = sqlx::query_scalar("SELECT public_bot_version FROM service_settings").fetch_one(&pool).await?;
+    assert_eq!(saved, 0, "rien d'écrit jusque-là");
+
+    let app = serve(None, true)?;
+    let (_, _, html) = get(&app, PAGE, &admin).await?;
+    assert_eq!((box_of(&html, "off")?.as_str(), box_of(&html, "live")?.as_str()), ("checked", "disabled"));
+    let (_, _, html) = get(&app, PAGE, &owner).await?;
+    assert_eq!((box_of(&html, "off")?.as_str(), box_of(&html, "live")?.as_str()), ("checked", ""));
+    assert!(html.contains("fermé en ce moment") && !html.contains("db_ro_password"), "{html}");
+    let live = |version| [("bot_version", version), ("bot", "live")];
+    for (who, fields, expected) in [
+        (&agent, live("0"), StatusCode::NOT_FOUND),
+        (&admin, live("0"), StatusCode::FORBIDDEN),
+        (&owner, [("bot_version", "0"), ("bot", "example")], StatusCode::UNPROCESSABLE_ENTITY),
+        (&owner, live("7"), StatusCode::CONFLICT),
+        (&owner, live(""), StatusCode::CONFLICT),
+        (&owner, live("0"), StatusCode::OK),
+        // Une version illisible n'est jamais celle de la base.
+        (&owner, [("bot_version", ""), ("bot", "off")], StatusCode::CONFLICT),
+        // Un administrateur l'éteint, sans pouvoir le rallumer.
+        (&admin, [("bot_version", "1"), ("bot", "off")], StatusCode::OK),
+        (&admin, live("2"), StatusCode::FORBIDDEN),
+    ] {
+        let (status, html) = post_form(&app, BOT, who, &fields).await?;
+        assert_eq!(status, expected, "{fields:?} : {html}");
+        if status == StatusCode::OK {
+            // Dit dans la partie enregistrée seulement.
+            let own = html.split(r#"<section id="bot">"#).nth(1).ok_or("partie")?;
+            let own = own.split("</section>").next().ok_or("fin")?;
+            assert!(own.contains("Réglages enregistrés."), "{html}");
+            assert_eq!(html.matches("Réglages enregistrés.").count(), 1, "{html}");
+        }
+    }
     Ok(())
 }

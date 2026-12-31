@@ -135,7 +135,7 @@ struct Config {
     /// Centre d'aide public (P4-T2a) : `off` (absent : pareil), `preview` (visible, sans moteur de recherche) ou `public`.
     #[serde(default)]
     help_center: Option<String>,
-    /// Bot public (P5-T4) : `off` (absent : pareil), `example` (bot d'exemple du dépôt) ou `live` (version en ligne). Sans effet sans `widget_enabled`.
+    /// Bot public (P5-T4). Absent : l'écran « Site public » décide (P2-T37d). `off` ou `example` (bot d'exemple du dépôt) : fixé ici, l'écran n'y peut rien. `live` : version en ligne jusqu'au premier choix à l'écran. Sans effet sans formulaire ouvert.
     #[serde(default)]
     bot_source: Option<String>,
     /// Accord d'une deuxième personne avant de mettre le bot en ligne (P5-T6e) : `risky` (absent : pareil), `always`, `risky_agents` ou `never`. Ne vaut que jusqu'au premier réglage fait à l'écran (P5-T17).
@@ -299,8 +299,8 @@ fn help_center(config: &Config) -> Result<web::HelpCenter> {
 }
 
 /// Le réglage `bot_source` de la configuration.
-fn bot_source(config: &Config) -> Result<web::BotSource> {
-    Ok(config.bot_source.as_deref().map(web::BotSource::parse).transpose()?.unwrap_or_default())
+fn bot_source(config: &Config) -> Result<Option<web::BotSource>> {
+    Ok(config.bot_source.as_deref().map(web::BotSource::parse).transpose()?)
 }
 
 /// Le rappel écrit au journal à chaque démarrage quand la règle des deux personnes est levée.
@@ -318,8 +318,11 @@ fn bot_second_person(config: &Config) -> Result<SecondPersonPolicy> {
 }
 
 /// La version en ligne ne se montre qu'après comparaison avec le journal d'audit, lu au rôle `app_ro`.
-fn check_bot_reader(bot: web::BotSource, reader: bool) -> Result<()> {
-    anyhow::ensure!(bot != web::BotSource::Live || reader, "bot_source = \"live\" exige le secret db_ro_password");
+fn check_bot_reader(bot: Option<web::BotSource>, reader: bool) -> Result<()> {
+    anyhow::ensure!(
+        bot != Some(web::BotSource::Live) || reader,
+        "bot_source = \"live\" exige le secret db_ro_password"
+    );
     Ok(())
 }
 
@@ -2015,7 +2018,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     // Avant la première page : un centre d'aide éteint à l'écran ne se montre pas, même un instant.
     if let Err(error) = live.reload(&pool).await {
         live.hold();
-        tracing::warn!(%error, "réglages non lus au démarrage : centre d'aide, formulaire et envoi fermés en attendant");
+        tracing::warn!(%error, "réglages non lus au démarrage : centre d'aide, bot, formulaire et envoi fermés en attendant");
     }
     log_help_center(live.site().help.unwrap_or(help));
     tracing::info!(outgoing = ?live.outgoing(), "envoi des emails");
@@ -3973,15 +3976,15 @@ mod tests {
         use web::BotSource::{Example, Live, Off};
         let dev = include_str!("../../../deploy/dev/config.toml");
         for shipped in [dev, include_str!("../../../deploy/stack/config.toml")] {
-            assert_eq!(bot_source(&parse_config(shipped)?.0)?, Off);
+            assert_eq!(bot_source(&parse_config(shipped)?.0)?, None, "éteint tant que l'écran ne l'allume pas");
         }
         for (value, expected) in [("off", Off), ("example", Example), ("live", Live)] {
-            assert_eq!(bot_source(&parse_config(&format!("bot_source = \"{value}\"\n{dev}"))?.0)?, expected);
+            assert_eq!(bot_source(&parse_config(&format!("bot_source = \"{value}\"\n{dev}"))?.0)?, Some(expected));
         }
         for (source, reader, starts) in
             [(Off, false, true), (Example, false, true), (Live, false, false), (Live, true, true)]
         {
-            assert_eq!(super::check_bot_reader(source, reader).is_ok(), starts, "{source:?} {reader}");
+            assert_eq!(super::check_bot_reader(Some(source), reader).is_ok(), starts, "{source:?} {reader}");
         }
         for bad in ["", "on", "true", "Example"] {
             assert!(bot_source(&parse_config(&format!("bot_source = \"{bad}\"\n{dev}"))?.0).is_err(), "{bad}");

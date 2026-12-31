@@ -1,6 +1,6 @@
-//! Page `/admin/public` (P2-T37a, F-ADMIN-1, D17) : ce que le public trouve. Le centre d'aide (éteint, aperçu, public) et le
-//! formulaire de contact (ouvert, boîte, sites, adresses jetables) s'y règlent sans redémarrer ; jamais enregistrés, ils
-//! suivent la configuration du serveur. Ouvrir au public est au propriétaire (D20) ; fermer, à un administrateur aussi.
+//! Page `/admin/public` (P2-T37a, F-ADMIN-1, D17) : ce que le public trouve. Le centre d'aide (éteint, aperçu, public), le
+//! bot (P2-T37d) et le formulaire de contact (ouvert, boîte, sites, adresses jetables) s'y règlent sans redémarrer ; jamais
+//! enregistrés, ils suivent la configuration du serveur. Ouvrir au public est au propriétaire (D20) ; fermer, à un administrateur aussi.
 
 use askama::Template;
 use axum::body::Bytes;
@@ -9,22 +9,24 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{Principal, can_change_sensitive_settings, can_change_settings};
 use domain::contact_form::{DisposableDomains, DomainListError};
-use domain::public_site::{FormSettings, FormState};
+use domain::public_site::{FormSettings, FormState, PublicBot};
 use domain::{EmailAddress, limits};
 use store::conversation::RepoError;
 use store::mailboxes::{self, MailboxError};
-use store::service_settings::{SaveError, Saved, organisation, save_contact_form, save_help_center};
+use store::service_settings::{SaveError, Saved, organisation, save_contact_form, save_help_center, save_public_bot};
 
 use crate::admin_settings::{field, internal};
+use crate::bot_page::Door;
 use crate::contact_form::{ContactForm, ContactFormError};
 use crate::inbox::Nav;
 use crate::session::Signed;
 use crate::{AppState, HelpCenter, assets, i18n, render, with_nav};
 
-/// Les deux formulaires de la page. Un enregistrement ne remplace que le sien : la saisie de l'autre reste.
+/// Les trois formulaires de la page. Un enregistrement ne remplace que le sien : la saisie des autres reste.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Part {
     Help,
+    Bot,
     Form,
 }
 
@@ -35,6 +37,10 @@ enum Notice {
     OwnerOnly,
     /// Aucun état choisi.
     Mode,
+    /// La configuration du serveur décide pour le bot.
+    Server,
+    /// La base ne se lit pas au rôle `app_ro` : aucune version du bot ne se contrôle.
+    Reader,
     /// Aucune boîte choisie, ou une boîte hors service.
     Mailbox,
     /// Le serveur n'envoie pas les accusés de réception.
@@ -56,6 +62,8 @@ impl Notice {
             Self::Stale => tr.msg("settings-stale"),
             Self::OwnerOnly => tr.msg("public-owner"),
             Self::Mode => tr.msg("public-mode"),
+            Self::Server => tr.msg("public-bot-server"),
+            Self::Reader => tr.msg("public-bot-reader"),
             Self::Mailbox => tr.msg("public-mailbox-missing"),
             Self::Acks => tr.msg("public-no-acks"),
             Self::Policy => tr.msg("public-no-policy"),
@@ -77,7 +85,7 @@ impl Notice {
             Self::ManySites | Self::Site(_) => field == "sites",
             Self::ManyDomains | Self::Domain(_) => field == "disposable",
             Self::Acks | Self::Policy => field == "open",
-            Self::Saved | Self::Unchanged | Self::Stale | Self::OwnerOnly => false,
+            Self::Saved | Self::Unchanged | Self::Stale | Self::OwnerOnly | Self::Server | Self::Reader => false,
         }
     }
 }
@@ -153,6 +161,12 @@ struct Page<'a> {
     owner: bool,
     help_version: i64,
     help: HelpCenter,
+    bot_version: i64,
+    /// `None` : le serveur décide, avec le bot d'exemple (`example`) ou rien.
+    bot: Option<PublicBot>,
+    example: bool,
+    /// Peut-on l'allumer sur ce serveur ?
+    reader: bool,
     form: Typed,
     /// Le formulaire est-il ouvert en ce moment ?
     open: bool,
@@ -219,6 +233,11 @@ async fn show(
     let mailboxes: Vec<_> = live.into_iter().map(|address| (address, true)).chain(out).collect();
     let owner = can_change_sensitive_settings(principal).is_ok();
     let (help, open) = (state.help_center(), state.desk().is_some());
+    let (bot, reader) = match &*state.bot {
+        Door::Server(_) => (None, false),
+        door @ Door::Screen { reader, .. } => (Some(door.chosen(&site)), *reader),
+    };
+    let example = state.bot().is_some_and(|source| !source.is_live());
     let locked = !owner && !stored.state.is_open();
     let mut res = with_nav(state, headers, principal, "/admin/public", |tr, csrf_token, nav| {
         let (help_version, origin) = (site.help_version, state.settings.public_origin.as_str());
@@ -230,6 +249,10 @@ async fn show(
             owner,
             help_version,
             help,
+            bot_version: site.bot_version,
+            bot,
+            example,
+            reader,
             form,
             open,
             locked,
@@ -297,6 +320,36 @@ pub(crate) async fn save_help(
         save_help_center(&mut conn, (&cap, owner.as_ref()), &state.service, change, seen).await
     };
     outcome(&state, &headers, &principal, Part::Help, saved.await, None).await
+}
+
+/// `POST /admin/public/bot` (P2-T37d).
+pub(crate) async fn save_bot(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    form: Bytes,
+) -> Response {
+    let Ok(cap) = can_change_settings(&principal) else { return StatusCode::NOT_FOUND.into_response() };
+    let owner = can_change_sensitive_settings(&principal).ok();
+    let refused = match (&*state.bot, PublicBot::parse(&field(&form, "bot"))) {
+        (Door::Server(_), _) => Err(Notice::Server),
+        (_, None) => Err(Notice::Mode),
+        (Door::Screen { reader: false, .. }, Some(PublicBot::Live)) => Err(Notice::Reader),
+        (Door::Screen { start, .. }, Some(to)) => Ok((*start, to)),
+    };
+    let change = match refused {
+        Ok(change) => change,
+        Err(notice) => {
+            let code = StatusCode::UNPROCESSABLE_ENTITY;
+            return show(&state, &headers, &principal, code, Some((Part::Bot, notice)), None).await;
+        }
+    };
+    let seen = field(&form, "bot_version").parse().unwrap_or(-1);
+    let saved = async {
+        let mut conn = state.pool.acquire().await?;
+        save_public_bot(&mut conn, (&cap, owner.as_ref()), &state.service, change, seen).await
+    };
+    outcome(&state, &headers, &principal, Part::Bot, saved.await, None).await
 }
 
 /// `POST /admin/public/form`.

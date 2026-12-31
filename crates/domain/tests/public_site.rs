@@ -2,7 +2,7 @@
 
 use domain::EmailAddress;
 use domain::contact_form::DisposableDomains;
-use domain::public_site::{FormState, HelpCenter};
+use domain::public_site::{FormState, HelpCenter, PublicBot};
 
 #[test]
 fn ac_p2_t37_help_center_state_is_read_back_or_refused() {
@@ -12,6 +12,17 @@ fn ac_p2_t37_help_center_state_is_read_back_or_refused() {
     assert_eq!(HelpCenter::ALL.map(HelpCenter::as_str), ["off", "preview", "public"]);
     for unknown in ["", "ouvert", "Public"] {
         assert_eq!(HelpCenter::parse(unknown), None, "{unknown}");
+    }
+}
+
+#[test]
+fn ac_p2_t37_public_bot_state_is_read_back_or_refused() {
+    for mode in PublicBot::ALL {
+        assert_eq!(PublicBot::parse(mode.as_str()), Some(mode));
+    }
+    assert_eq!((PublicBot::ALL.map(PublicBot::as_str), PublicBot::default()), (["off", "live"], PublicBot::Off));
+    for unknown in ["", "example", "Live"] {
+        assert_eq!(PublicBot::parse(unknown), None, "{unknown}");
     }
 }
 

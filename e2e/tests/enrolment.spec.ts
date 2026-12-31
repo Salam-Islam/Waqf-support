@@ -8115,6 +8115,18 @@ test("ac_p2_t37_public_page_e2e", async ({ browser }, info) => {
     await tab.locator("#centre-aide form button").press("Enter");
     await expect(tab.locator("#centre-aide").getByRole("status")).toBeVisible();
     await expect(domains).toHaveValue("jetable.example.com");
+    // Le bot montré, puis caché (P2-T37d) ; la page dit que le formulaire, fermé, l'empêche encore de paraître.
+    const bot = tab.locator("#bot");
+    for (const [from, to] of [["off", "live"], ["live", "off"]]) {
+      const choice = bot.locator(`input[name="bot"][value="${from}"]`);
+      await expect(choice).toBeChecked();
+      await choice.press(from === "off" ? "ArrowDown" : "ArrowUp");
+      await expect(bot.locator(`input[name="bot"][value="${to}"]`)).toBeChecked();
+      await bot.locator("form button").press("Enter");
+      await expect(bot.getByRole("status")).toHaveText(w.saved);
+      await sound(`bot-${to}`);
+    }
+    await expect(domains).toHaveValue("jetable.example.com");
     await save.press("Enter");
     await expect(tab.locator("#formulaire").getByRole("status")).toHaveText(w.saved);
     await tab.reload();

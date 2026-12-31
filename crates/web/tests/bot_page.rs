@@ -78,7 +78,6 @@ fn is_screen(id: &str) -> bool {
 /// Bot éteint (le réglage par défaut) : le formulaire, dans la langue demandée, sans dire pourquoi. Formulaire éteint : rien.
 #[tokio::test]
 async fn ac_p5_t4_fail_closed_to_form() -> R {
-    assert_eq!(BotSource::default(), BotSource::Off);
     for (value, source) in [("off", BotSource::Off), ("example", BotSource::Example), ("live", BotSource::Live)] {
         assert_eq!(BotSource::parse(value)?, source);
     }

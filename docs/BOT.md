@@ -42,7 +42,7 @@ dans `DECISIONS.md`.
 | Fin (après « C'est réglé ») | « Écrire à l'équipe » · « Retour au début » |
 | Équipe | Le formulaire de contact, thème et produit déjà remplis ; au besoin un identifiant numérique de 10 chiffres au plus |
 
-- **Existe** (P5-T4a, `web::bot_page`, `/w/v1/bot`) éteint par défaut (`bot_source`). Le serveur choisit le
+- **Existe** (P5-T4a, `web::bot_page`, `/w/v1/bot`) éteint par défaut (écran « Site public », P2-T37d). Le serveur choisit le
   parcours, puis écrit tous ses écrans dans une page (`domain::bot::graph::screens`) : chaque bouton est un lien vers un écran de la même
   page, et la feuille de style n'en montre qu'un. Aucun script ne choisit la suite ; le bouton Retour du navigateur
   revient à l'écran précédent. Dans un site, une application ou l'aperçu, rien ne l'offre : chaque écran sauf le premier a donc « Écran
@@ -285,7 +285,7 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
   l'empreinte de la version, jamais son numéro ; un bloc qu'aucun visiteur n'atteint est écarté ; une version caviardée ne montre plus rien. Le bot
   d'exemple ne dit rien.
 - La **source publique** se règle par environnement : « exemple » sur le site d'essai, quelle que soit la base ; « version en ligne » en
-  production. Réglage `bot_source` : `off` (absent : pareil), `example` ou `live`
+  production. Réglage `bot_source` : absent, l'écran « Site public » décide (P2-T37d), éteint au départ ; `off` ou `example`, l'écran n'y peut rien ; `live`, version en ligne jusqu'au premier choix à l'écran
   (P5-T4b ; exige `db_ro_password`, à n'allumer qu'une fois P5-T3c4 en service). Le vrai contenu peut aller sur le site d'essai (décision du propriétaire, 26 déc. 2026) pour que l'équipe l'essaie : il ne s'y lit qu'après connexion, dans l'éditeur et l'aperçu, et la source publique y reste `example` ou `off` : règle d'exploitation, `live` ne s'y allume pas. Il n'entre par aucun autre chemin que l'écran d'import, depuis le poste qui le détient, et jamais dans le dépôt.
 - **Aperçu** : même composant et même compilation que le bouton public, dans un cadre isolé, sans accès à la page de l'éditeur ni à la session,
   sans droit d'appeler le réseau ; la table lui est fournie au rendu. Il ne compte rien et ne crée rien. La page de relecture ne charge aucun
@@ -909,7 +909,7 @@ autorisés se remplit avant l'import.
   suivent restent au même niveau, chaque sortie nommée en ouvre un ; toujours dépliée. **Recherche** dans tous les textes du parcours affiché ;
   Entrée passe au bloc suivant. Sous 60 rem, la liste s'ouvre d'office et le panneau prend toute la place.
   **Version en ligne** pour qui a D7 : l'observateur ne voit qu'elle ; qui a D8 passe de « En préparation » à « En ligne ». D'un bot arrêté, la
-  dernière version, dite comme telle ; si `bot_source` ne sert pas la version en ligne, la page le dit. Elle passe les contrôles du public
+  dernière version, dite comme telle ; si le public ne voit pas la version en ligne, la page le dit. Elle passe les contrôles du public
   (empreintes, liens, et journal d'audit quand le serveur sait le lire) ; refusée, elle n'est pas montrée.
 - **Quatre zones** à partir de 1180 px : ajouter, la page des blocs, régler le bloc choisi, « Ce que voit le visiteur ». En dessous : trois onglets
   Blocs, Régler, Essayer. Sur téléphone, « Blocs » s'ouvre sur la vue en liste (W6).

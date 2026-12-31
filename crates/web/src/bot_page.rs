@@ -21,6 +21,7 @@ use domain::bot::graph::{
     AnswerKind, Body, Channel, Choice, DIGIT_ZEROS, Flow, FlowId, FlowKind, Go, Graph, Said, Screens, ScreensError,
     View, VisitPage, Word,
 };
+use domain::public_site::PublicBot;
 use domain::response::AllowedLinks;
 use domain::richtext::{Block, Inline};
 use domain::{ArticleId, ArticleImageId, Locale, Timestamp, limits};
@@ -28,6 +29,7 @@ use kb::bot_format::{GraphExchange, read_graph};
 use sqlx::PgPool;
 use store::bot::BotStoreError;
 use store::bot_live::{self, Pointer};
+use store::service_settings::PublicSite;
 use tokio::sync::Mutex;
 use tracing::Instrument;
 
@@ -35,7 +37,7 @@ use crate::bot_cards::{self, Card, Cards};
 use crate::contact_page::{Form, asked_language, language_codes};
 use crate::frame::OwnPolicy;
 use crate::help_media::Peer;
-use crate::{AppState, assets, i18n, no_store, render};
+use crate::{AppState, BotSource, assets, i18n, no_store, render};
 
 /// La page de démonstration (P5-T4d), que le bouton nomme à l'outil comme toute page visitée.
 pub(crate) const DEMO: &str = "/demo";
@@ -130,11 +132,48 @@ pub(crate) struct Kept {
     bot: Option<Arc<Bot>>,
 }
 
-/// D'où vient le bot montré au public (réglage `bot_source`).
+/// D'où vient le bot montré au public (voir [`Door`]).
 #[derive(Clone)]
 pub(crate) enum Source {
     Example(Arc<Bot>),
     Live(Arc<Mutex<Option<Kept>>>),
+}
+
+/// Qui décide de ce que le public trouve (P2-T37d).
+pub(crate) enum Door {
+    /// La configuration du serveur (`"off"` ou `"example"`) : l'écran n'y peut rien.
+    Server(Option<Source>),
+    /// L'écran « Site public » ; `start` vaut jusqu'à son premier enregistrement.
+    Screen { start: PublicBot, live: Source, reader: bool },
+}
+
+impl Door {
+    /// `reader` : la base se lit au rôle `app_ro`, sans quoi aucune version ne se contrôle. `None` : bot d'exemple illisible.
+    pub(crate) fn new(file: Option<BotSource>, reader: bool) -> Option<Self> {
+        let start = match file {
+            Some(BotSource::Off) => return Some(Self::Server(None)),
+            Some(BotSource::Example) => return Some(Self::Server(Some(Source::example()?))),
+            Some(BotSource::Live) => PublicBot::Live,
+            None => PublicBot::Off,
+        };
+        Some(Self::Screen { start, live: Source::live(), reader })
+    }
+
+    pub(crate) fn source(&self, site: &PublicSite) -> Option<&Source> {
+        match self {
+            Self::Server(source) => source.as_ref(),
+            // Sans lecteur, aucune version ne se contrôle : ni page, ni image, ni chiffre, même déjà choisi.
+            Self::Screen { live, reader, .. } => (*reader && self.chosen(site) == PublicBot::Live).then_some(live),
+        }
+    }
+
+    /// Ce que l'écran a choisi, sinon le départ. Base muette depuis le démarrage : rien ne s'ouvre.
+    pub(crate) fn chosen(&self, site: &PublicSite) -> PublicBot {
+        match self {
+            Self::Screen { start, .. } if !site.unread => site.bot.unwrap_or(*start),
+            _ => PublicBot::Off,
+        }
+    }
 }
 
 impl Source {
@@ -342,7 +381,7 @@ impl Asked {
         let find = |wanted: &str| url::form_urlencoded::parse(query).find(|(name, _)| name == wanted).map(|(_, v)| v);
         let channel = if find("channel").as_deref() == Some("app") { Channel::App } else { Channel::Site };
         let page = find("page").and_then(|page| VisitPage::read(&page));
-        let demo = matches!(state.bot, Some(Source::Example(_)))
+        let demo = matches!(state.bot(), Some(Source::Example(_)))
             && page.as_ref().is_some_and(|page| page.as_prefix().as_str() == DEMO);
         Self { page, channel, demo }
     }
@@ -371,7 +410,7 @@ pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: Heade
     let tr = asked_language(&state, &uri, &headers);
     let asked = Asked::read(&state, &uri);
     let form = no_store(Redirect::to(&asked.form(tr.lang())).into_response());
-    let Some(source) = &state.bot else { return form };
+    let Some(source) = state.bot() else { return form };
     // Mêmes limites que les pages du centre d'aide, comptées à part.
     if state.help.bot.hit(&state, &headers, peer).is_err() {
         return form;
@@ -743,5 +782,28 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    /// L'écran l'emporte sur le départ ; tant que ses choix ne sont pas lus, rien ne se montre.
+    #[test]
+    fn ac_p2_t37_nothing_shown_before_the_first_reading() {
+        let (off, live) = (PublicBot::Off, PublicBot::Live);
+        for (file, bot, unread, expected) in [
+            (None, None, false, off),
+            (None, Some(live), false, live),
+            (None, Some(live), true, off),
+            (Some(BotSource::Live), None, false, live),
+            (Some(BotSource::Live), None, true, off),
+            (Some(BotSource::Live), Some(off), false, off),
+            (Some(BotSource::Off), Some(live), false, off),
+        ] {
+            let site = PublicSite { bot, unread, ..PublicSite::default() };
+            let door = Door::new(file, true);
+            let said = door.as_ref().map(|door| (door.chosen(&site), door.source(&site).is_some()));
+            assert_eq!(said, Some((expected, expected == live)), "{file:?} {bot:?} {unread}");
+            // Choisi, puis le lecteur du journal a disparu : le choix reste, rien ne se montre.
+            let blind = Door::new(file, false).map(|door| (door.chosen(&site), door.source(&site).is_some()));
+            assert_eq!(blind, Some((expected, false)), "{file:?} {bot:?} {unread}");
+        }
     }
 }

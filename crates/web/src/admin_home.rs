@@ -29,7 +29,7 @@ use crate::admin_profiles;
 use crate::admin_settings::{internal, label};
 use crate::admin_team::owner_warning;
 use crate::admin_updates::{mode_key, still_waiting};
-use crate::bot_page::{Source, today};
+use crate::bot_page::{Door, Source, today};
 use crate::first_setup;
 use crate::inbox::Nav;
 use crate::session::Signed;
@@ -161,7 +161,7 @@ async fn read(state: &AppState, principal: &Principal) -> Result<Read, ReadError
 
 /// Même règle que « Qui voit quoi ? » (`bot_who`) : sans formulaire de contact, la page publique du bot n'existe pas.
 async fn bot(state: &AppState) -> &'static str {
-    match (&state.bot, &state.desk()) {
+    match (state.bot(), &state.desk()) {
         (None, _) | (_, None) => "hub-off",
         (Some(Source::Example(_)), _) => "hub-bot-example",
         (Some(source), _) if today(state, source).await.is_some() => "hub-on",
@@ -319,7 +319,10 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
                 link(everyday, "/admin/public#centre-aide", "rail-kb", tr.msg(help)),
                 duration("article_review_days"),
                 link(everyday, "/admin/links", "links-title", active(i64::try_from(read.links).unwrap_or(i64::MAX))),
-                server("rail-bot", read.bot),
+                match *state.bot {
+                    Door::Server(_) => server("rail-bot", read.bot),
+                    Door::Screen { .. } => link(everyday, "/admin/public#bot", "rail-bot", tr.msg(read.bot)),
+                },
                 protection("setting-bot_lockout_hours", delay(tr, read.rules)),
                 protection("setting-bot_second_person", tr.msg(second_key(read.rules.second))),
                 link(

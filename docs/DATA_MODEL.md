@@ -871,6 +871,8 @@ CREATE TABLE service_settings (
   -- Journal : `help_center` ou `contact_form`, état avant et après, et le nom de ce qui change (`mailbox`, `sites`, `disposable`), jamais un site ni un domaine.
   help_version       bigint NOT NULL DEFAULT 0,
   help_center        text,                           -- off, preview ou public ; NULL avec la version 0
+  public_bot_version bigint NOT NULL DEFAULT 0,      -- migration 0200, P2-T37d ; journal : `public_bot`
+  public_bot         text,                           -- off ou live ; NULL avec la version 0
   form_version       bigint NOT NULL DEFAULT 0,
   form_on            boolean NOT NULL DEFAULT false, -- exige `form_mailbox`
   form_sites         text[] NOT NULL DEFAULT '{}',   -- origines, 20 au plus, sans joker (elles vont dans une CSP)
