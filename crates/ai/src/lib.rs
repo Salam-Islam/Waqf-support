@@ -12,6 +12,7 @@
 //! - [`draft`] : un brouillon, de la question à la réponse vérifiée ;
 //! - [`personal`] : noms, adresses et secrets annoncés ou déjà connus, pour le masquage ;
 //! - [`budget`] : plafond journalier d'appels et de jetons, vérifié avant chaque appel ;
+//! - [`translate`] : traduction d'un texte pour un agent, vérifiée sans la comprendre ;
 //! - [`trial`] : essai d'un service extérieur, avec une phrase inventée ;
 //! - [`scripted`] : faux modèle aux réponses écrites d'avance (tests, simulation) ;
 //! - [`openai`] : adaptateur réseau au format compatible OpenAI (llama.cpp, vLLM, Mistral, etc.), seule I/O de la crate.
@@ -29,5 +30,6 @@ pub mod profile;
 pub mod redact;
 pub mod scripted;
 pub mod summary;
+pub mod translate;
 pub mod trial;
 pub mod verify;
