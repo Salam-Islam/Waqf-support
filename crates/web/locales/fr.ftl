@@ -1432,6 +1432,7 @@ routing-trial-rule = Règle qui décide
 routing-trial-part = Règle qui décide pour sa part, le reste allant au hasard
 routing-trial-absent = Au hasard, car personne n'est présent pour la règle
 settings-reminders = Rappels et seuils
+settings-reminders-now = « Bientôt en retard » { $v } avant l'échéance, et quatre rappels
 settings-reminders-help = Ces rappels ne retirent rien du site ni du bot : ils disent à l'équipe ce qu'il est temps de regarder. Champ de relecture vide : jamais de rappel. Gardez le seuil plus court que vos objectifs de réponse, sinon toutes les demandes ouvertes seraient « Bientôt en retard ». Champ d'abandon vide : l'avis attend sans limite, et après une longue panne un seul email réunit ceux qui servent encore. Une mention ou une assignation est gardée 48 heures au moins. Les alertes de sécurité ne suivent pas ce réglage.
 setting-sla_soon_hours = Marquer une demande « Bientôt en retard » avant l'échéance (heures)
 setting-article_review_days = Relire un article en ligne au bout de (jours)

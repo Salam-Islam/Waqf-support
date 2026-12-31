@@ -1442,6 +1442,8 @@ async fn ac_p2_t40_reminders_saved_or_explained() -> R<()> {
     let (status, html) = post(&app, REMINDERS, &admin, &keep("23"), false).await?;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.contains("Valeur hors des limites : Abandonner un avis"), "{html}");
+    // La saisie refusée se voit : son repli est ouvert (P1-T27).
+    assert!(html.contains(r#"<details class="plus" open>"#), "{html}");
     assert!(html.contains("à 8760. Conseillé : jamais."), "{html}");
     assert_eq!(post(&app, REMINDERS, &admin, &keep("24"), false).await?.0, StatusCode::OK);
     let html = get(&app, "/admin", &admin).await?.1;

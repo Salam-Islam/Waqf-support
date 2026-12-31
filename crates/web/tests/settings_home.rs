@@ -517,3 +517,32 @@ async fn ac_p1_t27_each_save_button_says_what_it_saves() -> R {
     }
     Ok(())
 }
+
+/// P1-T27 : rappels, pauses et signature sont sous un repli qui dit ce qui est en place ; ce qui ferme, supprime ou
+/// protège le bot n'y est jamais.
+#[tokio::test]
+async fn ac_p1_t27_seldom_sections_say_their_value_when_folded() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let owner = account(&pool, "owner", 1).await?;
+    let (_, html) = get(&app, "/admin/settings", &owner, "fr").await?;
+    let folds: Vec<_> = html
+        .split("<details class=\"plus\">")
+        .skip(1)
+        .filter_map(|f| f.split_once("</details>"))
+        .map(|f| f.0)
+        .collect();
+    let [reminders, pauses, signature] = folds.as_slice() else { return Err(format!("{} replis", folds.len()).into()) };
+    for (fold, said, field) in [
+        (reminders, "4 heures avant", "article_review_days"),
+        (pauses, "1 heure · 4 heures · 1 jour", "pause_5_hours"),
+        (signature, "Aucune", "signature_fr"),
+    ] {
+        let (summary, inside) = fold.split_once("</summary>").ok_or("repli")?;
+        assert!(summary.contains(said) && inside.contains(field), "{said} : {summary}");
+        for name in ["auto_close_hours", "raw_days", "anonymise_on", "bot_lockout_on"] {
+            assert!(!fold.contains(name), "{name}");
+        }
+    }
+    Ok(())
+}
