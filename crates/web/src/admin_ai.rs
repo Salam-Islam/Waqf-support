@@ -22,7 +22,7 @@ use crate::inbox::Nav;
 use crate::login::refused;
 use crate::reauth::presented;
 use crate::session::Signed;
-use crate::{AppState, assets, i18n, no_store, render, with_nav};
+use crate::{AiModel, AiPlace, AppState, assets, i18n, no_store, render, with_nav};
 
 const FIELDS: &[Field; 2] = &AI_DRAFTS;
 
@@ -65,6 +65,7 @@ struct Page<'a> {
     notice: Option<Notice>,
     owner: bool,
     model: bool,
+    place: &'a AiPlace,
     /// Ce qui est coché : le réglage en vigueur, ou la saisie refusée.
     on: bool,
     inputs: Vec<Input>,
@@ -85,6 +86,7 @@ struct ConfirmPage<'a> {
     effects: Vec<(&'static str, String, String)>,
     /// Ce que le changement demande de savoir, en clés de traduction.
     notes: Vec<&'static str>,
+    place: &'a AiPlace,
     version: i64,
     on: bool,
     values: Vec<(&'static str, u32)>,
@@ -101,12 +103,12 @@ enum ReadError {
 /// Les fiches sont lues et découpées sur un fil à part, chacun son tour : des centaines d'articles gêneraient les autres pages.
 async fn read(state: &AppState) -> Result<(AiDrafts, Option<Cards>), StatusCode> {
     let place = place(&state.help.renders).await?;
-    let (pool, now, model) = (state.pool.clone(), state.clock.now(), state.ai);
+    let (pool, now, model) = (state.pool.clone(), state.clock.now(), state.ai.clone());
     let work = store::tally::carried(async move {
         let _place = place;
         let mut conn = pool.acquire().await.map_err(RepoError::from)?;
         let (settings, _) = ai_drafts(&mut conn).await?;
-        let Some(left_out) = model else { return Ok((settings, None)) };
+        let Some(AiModel { left_out, .. }) = model else { return Ok((settings, None)) };
         let read = sources::cards(&mut conn, now, settings.verified_since(now)).await?;
         drop(conn);
         Ok::<_, ReadError>((settings, Some(cards(&read, left_out(&read.cards)))))
@@ -114,6 +116,11 @@ async fn read(state: &AppState) -> Result<(AiDrafts, Option<Cards>), StatusCode>
     let handle = tokio::runtime::Handle::current();
     let read = tokio::task::spawn_blocking(move || handle.block_on(work)).await;
     read.map_err(|error| internal(&error).status())?.map_err(|error| internal(&error).status())
+}
+
+/// Sans modèle, rien ne part : la page parle du serveur.
+pub(crate) fn place_of(state: &AppState) -> &AiPlace {
+    state.ai.as_ref().map_or(&AiPlace::Ours, |model| &model.place)
 }
 
 fn cards(read: &sources::Cards, left_out: usize) -> Cards {
@@ -171,8 +178,9 @@ async fn render_page(
         inputs.map(|(field, value)| Input { field, label: label(field.name), value, wrong: wrong(field.name) });
     let inputs = inputs.collect();
     let (owner, model) = (can_change_sensitive_settings(principal).is_ok(), state.ai.is_some());
+    let place = place_of(state);
     let mut res = with_nav(state, headers, principal, "/admin/ai", |tr, csrf_token, nav| {
-        render(&Page { tr, nav, csrf_token, notice, owner, model, on, inputs, cards, service })
+        render(&Page { tr, nav, csrf_token, notice, owner, model, place, on, inputs, cards, service })
     })
     .await;
     if res.status().is_success() {
@@ -251,6 +259,7 @@ pub(crate) async fn confirm(
     if old == new {
         return show(&state, &headers, &principal, (StatusCode::OK, Some(Notice::Unchanged)), None).await;
     }
+    let place = place_of(&state);
     with_nav(&state, &headers, &principal, "/admin/ai", |tr, csrf_token, nav| {
         let state = |set: AiDrafts| tr.msg(if set.on() { "hub-on" } else { "hub-off" });
         let days = |set: AiDrafts| {
@@ -264,7 +273,18 @@ pub(crate) async fn confirm(
         ];
         let effects = effects.into_iter().filter(|(_, before, after)| before != after).collect();
         let values = FIELDS.iter().map(|field| field.name).zip(new.values()).collect();
-        render(&ConfirmPage { nav, csrf_token, purpose: "sensitive_settings", effects, notes, version, on, values, tr })
+        render(&ConfirmPage {
+            nav,
+            csrf_token,
+            purpose: "sensitive_settings",
+            effects,
+            notes,
+            place,
+            version,
+            on,
+            values,
+            tr,
+        })
     })
     .await
 }

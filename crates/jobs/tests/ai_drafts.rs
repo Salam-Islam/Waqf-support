@@ -543,10 +543,13 @@ fn ac_p6_t5_task_counts_the_cards_left_out() -> R {
         Ok(Source::response(id, Locale::parse("fr")?, &ResponseTitle::parse("Titre")?, &text))
     };
     let cards = (1..=1_000).map(card).collect::<R<Vec<_>>>()?;
-    assert_eq!(left_out(&cards[..5]), 0);
+    assert_eq!(left_out(&Profile::local(), &cards[..5]), 0);
     let built = Summary::build(&Profile::local(), RULES, &cards);
     assert!(built.left_out() > 1 && built.len() > 1, "{}", built.left_out());
-    assert_eq!(left_out(&cards), built.left_out());
+    assert_eq!(left_out(&Profile::local(), &cards), built.left_out());
+    // Un modèle plus grand en lit davantage (P6-T11d).
+    let large = Profile::new("grand", Hosting::Local, 200_000, 16_000, Duration::from_secs(20))?;
+    assert!(left_out(&large, &cards) < built.left_out());
     Ok(())
 }
 

@@ -35,12 +35,15 @@
 <p>{{ tr.msg("privacy-sensitive") }}</p>
 <h2>{{ tr.msg("privacy-why") }}</h2>
 <p>{{ tr.msg("privacy-basis") }}</p>
-<p>{% if ai %}{{ tr.msg("privacy-auto-ai") }}{% else %}{{ tr.msg("privacy-auto") }}{% endif %}</p>
+<p>{% if let Some(place) = ai %}{{ place.say(tr, "privacy-auto-ai") }}{% else %}{{ tr.msg("privacy-auto") }}{% endif %}</p>
 <h2>{{ tr.msg("privacy-seen") }}</h2>
 <ul>
 <li>{{ tr.msg("privacy-seen-team") }}</li>
 <li>{{ tr.msg("privacy-seen-host") }} <bdi>{{ org.host }}</bdi></li>
 <li>{{ tr.msg("privacy-seen-mail") }} <bdi>{{ org.mail_host }}</bdi></li>
+{%- if let Some(AiPlace::Outside(name)) = ai %}
+<li>{{ tr.msg("privacy-seen-ai") }} <bdi>{{ name }}</bdi></li>
+{%- endif %}
 </ul>
 <p>{{ tr.msg("privacy-law") }}</p>
 {%- if org.outside_eu %}

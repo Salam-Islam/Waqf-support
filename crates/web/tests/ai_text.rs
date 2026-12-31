@@ -46,7 +46,7 @@ fn app(pool: &PgPool, ai: bool) -> R<Router> {
         sla: domain::sla::SlaPolicy::default(),
     };
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
-    let options = Options { ai: ai.then_some(|_| 0), ..Options::default() };
+    let options = Options { ai: ai.then(|| web::AiModel::new(web::AiPlace::Ours, |_| 0)), ..Options::default() };
     Ok(web::router_with_tasks(settings, pool.clone(), clock, Arc::new(NoTasks), Shared::default(), options)?)
 }
 

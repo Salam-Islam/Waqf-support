@@ -55,7 +55,7 @@ pub(crate) async fn panel(
     cap: &CanReply,
     conversation: ConversationId,
 ) -> Option<Panel> {
-    state.ai?;
+    state.ai.as_ref()?;
     let read = async {
         let (settings, _) = service_settings::ai_drafts(conn).await?;
         if !settings.on() {
