@@ -6,7 +6,7 @@
 # elle ferait refuser le retour arrière). Affiche sinon ce qui change et la commande exacte à lancer sur le serveur.
 set -euo pipefail
 
-readonly REPO=salam-islam/waqf-support
+readonly REPO=${WAQF_SOURCE:-salam-islam/waqf-support} # sa propre copie : WAQF_SOURCE=Organisation/Dépôt
 readonly MIGRATIONS=crates/store/migrations
 
 die() {

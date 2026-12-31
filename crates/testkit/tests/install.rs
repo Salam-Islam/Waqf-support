@@ -40,7 +40,9 @@ impl Sandbox {
         let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/install.sh");
         fs::copy(real, archive.join("install.sh"))?;
         fs::write(archive.join("stack/initdb/10-waqf.sql"), "neuf\n")?;
-        fs::write(this.0.join("server/etc/os-release"), "ID=debian\nVERSION_ID=\"13\"\n")?;
+        // Les noms du vrai fichier : une constante du script qui en porterait un ferait échouer la lecture.
+        let release = "PRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"\nNAME=\"Debian GNU/Linux\"\nVERSION_ID=\"13\"\nVERSION=\"13 (trixie)\"\nVERSION_CODENAME=trixie\nID=debian\nHOME_URL=\"https://www.debian.org/\"\n";
+        fs::write(this.0.join("server/etc/os-release"), release)?;
         fs::write(this.0.join("server/proc/meminfo"), "MemTotal:        4000000 kB\n")?;
         fs::write(this.0.join("server/home/admin/.ssh/authorized_keys"), "cle fictive\n")?;
         let log = this.0.join("calls.log");
@@ -106,6 +108,7 @@ impl Sandbox {
             .env("PATH", format!("{}:/usr/bin:/bin", self.0.join("bin").display()))
             .env("WAQF_PREFIX", self.0.join("server"))
             .env("SUDO_USER", "admin")
+            .env("WAQF_SOURCE", "Salam-Islam/Waqf-support")
             .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -319,5 +322,49 @@ fn ac_p2_t50_install_refuses_the_old_names() -> TestResult {
     let out = sandbox.run(&[], ANSWERS, &[])?;
     assert!(!out.status.success() && text(&out).contains("rename-stack.sh"), "{}", text(&out));
     assert!(!sandbox.calls().contains("setup "), "{}", sandbox.calls());
+    Ok(())
+}
+
+/// P2-T54e : cloné depuis la copie de l'organisation, tout vient d'elle (image, signature, mises à jour), sans question de plus.
+#[test]
+fn ac_p2_t54_install_follows_the_cloned_copy() -> TestResult {
+    let cases = [
+        ("https", "https://github.com/Autre-Asso/Support.git", "Autre-Asso/Support"),
+        ("jeton", "https://x:secret-fictif@github.com/Autre-Asso/Support", "Autre-Asso/Support"),
+        ("ssh", "git@github.com:Autre-Asso/Support.git", "Autre-Asso/Support"),
+        ("nous", "https://github.com/salam-islam/waqf-support", "Salam-Islam/Waqf-support"),
+        ("barre", "https://github.com/Autre-Asso/Support/", "Autre-Asso/Support"),
+        // Origine qui ne dit pas quel dépôt GitHub publie : la question est posée, et la réponse suivie.
+        ("ailleurs", "https://git.example.org/github.com/a/b.git", "Reponse/Donnee"),
+        ("imite", "https://github.com.example.org/a/b.git", "Reponse/Donnee"),
+        ("alias", "github-asso:Autre-Asso/Support.git", "Reponse/Donnee"),
+    ];
+    for (name, origin, source) in cases {
+        let sandbox = Sandbox::new(&format!("copie-{name}"))?;
+        let clone = sandbox.archive();
+        let clone = clone.parent().ok_or("dossier")?;
+        for args in [
+            &["init", "-q"][..],
+            &["remote", "add", "origin", origin],
+            &["add", "."],
+            &["-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "-m", "x"],
+        ] {
+            assert!(Command::new("git").arg("-C").arg(clone).args(args).status()?.success(), "git {args:?}");
+        }
+        let asked = source == "Reponse/Donnee";
+        let answers = if asked { ANSWERS.replacen("oui", "Reponse/Donnee\noui", 1) } else { ANSWERS.to_owned() };
+        let out = sandbox.run(&[], &answers, &[("WAQF_SOURCE", "")])?;
+        assert!(out.status.success(), "{name} : {}", text(&out));
+        assert!(text(&out).contains(&format!("viennent de github.com/{source}\n")), "{name} : {}", text(&out));
+        assert!(!text(&out).contains("secret-fictif"), "{}", text(&out));
+        let calls = sandbox.calls();
+        assert!(calls.contains(&format!("imagetools inspect ghcr.io/{}:", source.to_lowercase())), "{calls}");
+        assert!(calls.contains(&format!("--certificate-identity https://github.com/{source}/.github/")), "{calls}");
+        assert_eq!(fs::read_to_string(sandbox.0.join("server/etc/waqf/source"))?, format!("{source}\n"));
+    }
+    // Image pas signée par cette copie : rien n'est noté.
+    let sandbox = Sandbox::new("copie-refus")?;
+    assert!(!sandbox.run(&[], ANSWERS, &[("FAKE_UNSIGNED", "verify")])?.status.success());
+    assert!(!sandbox.0.join("server/etc/waqf").exists());
     Ok(())
 }
