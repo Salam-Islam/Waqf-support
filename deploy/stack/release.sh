@@ -69,6 +69,7 @@ set -a
 set +a
 readonly STATE=${WAQF_STATE:?dossier WAQF_STATE exigé (waqf.env)}
 readonly DOMAIN=${WAQF_DOMAIN:?domaine exigé (waqf.env)}
+readonly SECRETS=${WAQF_SECRETS:?dossier WAQF_SECRETS exigé (waqf.env)}
 exec 8>"$TARGET.lock"
 flock --nonblock 8 || die "une autre livraison est en cours"
 [[ -r $STATE/current-digest ]] || die "aucune version en service : $STATE/current-digest illisible"
@@ -107,7 +108,7 @@ if [[ -f $HOOK ]] && ! bash "$HOOK" "$TARGET" >/dev/null; then
 	die "raccord des sites voisins en échec : fichiers d'avant remis, rien n'est redémarré"
 fi
 # Exigé par la pile (P2-T54j). Un serveur préparé avant ce secret ne l'a pas : créé ici, comme setup-server.sh ; jamais remplacé.
-ro=${WAQF_SECRETS:?dossier WAQF_SECRETS exigé (waqf.env)}/db_ro_password
+ro=$SECRETS/db_ro_password
 if [[ ! -s $ro ]]; then
 	{ (umask 077 && openssl rand -hex 32 | tr -d '\n' >"$ro.nouveau") && chown root:waqf-secrets "$ro.nouveau" &&
 		chmod 0440 "$ro.nouveau" && mv -f "$ro.nouveau" "$ro"; } || {
