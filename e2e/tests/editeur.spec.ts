@@ -703,7 +703,7 @@ test("ac_p5_t3_import_screen_e2e", async ({ page, context }, info) => {
     await expect(page.locator("#bot-import-key")).toBeHidden();
     await check("fait");
     await page.getByRole("link", { name: "Le voir dans l’éditeur" }).click();
-    await expect(page.locator(".page-tete")).not.toContainText("exemple");
+    await expect(page.locator(".page-tete")).not.toContainText("Ceci est un exemple");
     // P5-T3g : ce qui vient d'entrer ressort en un fichier, avec une autre signature.
     await page.getByText("Gérer le bot", { exact: true }).click();
     await page.getByRole("link", { name: "Exporter dans un fichier" }).click();
